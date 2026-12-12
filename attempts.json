@@ -154,5 +154,18 @@
     "eligible": false,
     "reason": "Native semantic proof missing",
     "autoReleaseTag": null
+  },
+  {
+    "runId": 49036819461,
+    "runAttempt": 1,
+    "date": "2026-12-12",
+    "startedAt": "2026-12-12T22:52:24Z",
+    "sourceSha": "9114eb32971fde09f57df99c2cff57e10ce56977",
+    "event": "schedule",
+    "verdict": "failure",
+    "runUrl": "https://github.com/tuna-os/media-writer/actions/runs/49036819461",
+    "eligible": false,
+    "reason": "Native semantic proof missing",
+    "autoReleaseTag": null
   }
 ]

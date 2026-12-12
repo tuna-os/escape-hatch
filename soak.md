@@ -8,6 +8,7 @@ Only completed UTC days count. Every scheduled attempt is retained. Wails, missi
 
 | UTC date | Source / attempt | Verdict | Native artifact | Auto release | Diagnosis / exclusion |
 |---|---|---|---|---|---|
+| 2026-12-12 | [9114eb32971f / 49036819461:1](https://github.com/tuna-os/media-writer/actions/runs/49036819461) | failure | unproven / — | — | Native semantic proof missing |
 | 2026-12-12 | [014757bed562 / 48902984310:1](https://github.com/tuna-os/media-writer/actions/runs/48902984310) | failure | unproven / — | — | Native semantic proof missing |
 | 2026-12-10 | [bbdb6c0de0e4 / 48674851037:1](https://github.com/tuna-os/media-writer/actions/runs/48674851037) | failure | unproven / — | — | Native semantic proof missing |
 | 2026-12-09 | [1e36f28f50bf / 48414831344:1](https://github.com/tuna-os/media-writer/actions/runs/48414831344) | failure | unproven / — | — | Native semantic proof missing |
