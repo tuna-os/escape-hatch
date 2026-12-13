@@ -202,6 +202,13 @@ jobs:
           - 'windows/tests/offline-image-native.py'
           - 'windows/tests/unit/test_offline_image_bundle.py'
           - '.github/workflows/windows-offline-image-bundle.yml'
+        windows-custom-image:
+          - 'windows/app/custom_image*.go'
+          - 'windows/app/ocipull.go'
+          - 'windows/app/hardware_preflight.go'
+          - 'helper/cmd/tunaos-media-helper/**'
+          - 'helper/internal/imagesig/**'
+          - '.github/workflows/windows-custom-image.yml'
         windows-readonly-cli-status:
           - 'windows/app/main.go'
           - 'windows/app/headless*.go'
@@ -484,6 +491,14 @@ jobs:
       (needs.changes.outputs.detected != 'true' || contains(needs.changes.outputs.changes, '"windows-offline-image-bundle"'))
     uses: $/.github/workflows/windows-offline-image-bundle.yml
 
+  windows-custom-image:
+    needs: changes
+    if: >-
+      !cancelled() &&
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+      (needs.changes.outputs.detected != 'true' || contains(needs.changes.outputs.changes, '"windows-custom-image"'))
+    uses: $/.github/workflows/windows-custom-image.yml
+
   windows-readonly-cli-status:
     needs: changes
     if: >-
@@ -565,6 +580,7 @@ jobs:
       - windows-native-original-user
       - windows-native-rpc-capabilities
       - windows-offline-image-bundle
+      - windows-custom-image
       - windows-readonly-cli-status
       - windows-vm-first-hosted
       - windows-vm-guest-observer-controls

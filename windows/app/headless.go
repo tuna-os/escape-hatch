@@ -111,6 +111,10 @@ func headlessGraduate(args []string) int {
 // firmware the build host does not have.
 var headlessSystemInfo = getSystemInfo
 
+// headlessSupportPolicy is the active channel's policy, swappable so tests
+// can stand in a channel.
+var headlessSupportPolicy = func() SupportPolicy { return supportPolicyAt(wootcDir()) }
+
 // headlessDetectedApps is detectInstalledApps, swappable so tests can stand
 // in Windows programs the build host does not have.
 var headlessDetectedApps = detectInstalledApps
@@ -141,6 +145,7 @@ func headlessInstall(args []string) int {
 	fs.StringVar(&cfg.Password, "password", "", "initial user password (required; hashed before persisting)")
 	fs.StringVar(&cfg.Hostname, "hostname", "tunaos", "target hostname")
 	fs.StringVar(&cfg.Bootloader, "bootloader", "auto", "bootloader chain (auto|grub2|systemd-boot; auto lets the deployer detect the image's backend)")
+	fs.StringVar(&cfg.SignedBy, "signed-by", "", "custom image only: the GitHub repository (owner/name) whose main branch must have signed -image")
 	fs.StringVar(&cfg.FaultInject, "fault-inject", "", "inject simulated fault at boundary (root-disk|image-pull|efi-staging|bcd-arming|pre-reboot)")
 	noReboot := fs.Bool("no-reboot", true, "do not reboot after arming (default true; pass -no-reboot=false to reboot)")
 	flatpaks := fs.String("flatpaks", "", "comma-separated Flathub IDs of detected Windows apps to pre-install (default none)")
@@ -177,6 +182,13 @@ func headlessInstall(args []string) int {
 		return code
 	}
 	cfg = gated
+	// A signed custom image (#212) only where custom images are offered.
+	// The signature itself is checked by the engine's first download step,
+	// before any change to this PC.
+	if err := customImageGate(cfg, headlessSupportPolicy()); err != nil {
+		fmt.Fprintf(os.Stderr, "install: %v\n", err)
+		return 2
+	}
 	// headless bypasses StartInstall, so validate the chain here too rather
 	// than letting a typo'd -bootloader fall through to the auto path.
 	bootloader, err := normalizeBootloader(cfg.Bootloader)

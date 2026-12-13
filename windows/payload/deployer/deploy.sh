@@ -14,6 +14,7 @@
 #   wootc.luks-passphrase=...                        (optional)
 #   wootc.bootloader=grub2|systemd                   (optional)
 #   wootc.composefs=0|1                              (optional)
+#   wootc.require_bundle=1                           (optional, signed custom image: install only the app's checked bundle)
 #   wootc.debug                                      (optional, drops to shell)
 #   wootc.debug_ssh_key=<base64 pubkey>              (optional, enables root SSH)
 
@@ -932,6 +933,24 @@ if [[ -f "$BUNDLE_OCI/index.json" ]]; then
     elif [[ -n "$_bundle_ref" ]]; then
         log "Bundle holds ${_bundle_ref}, not ${IMAGE}; ignoring it and pulling instead"
     fi
+fi
+
+# ── Signed custom image: the checked bundle or nothing (#212) ───────────────
+# The app checked the custom image's signature on Windows and downloaded only
+# the digest that it checked. A pull from the network here would install
+# bytes that nobody checked, so refuse instead.
+REQUIRE_BUNDLE="$(read_cmdline wootc.require_bundle)"
+if [[ "$REQUIRE_BUNDLE" != 1 ]] && \
+    jq -e --arg image "$IMAGE" '.image == $image and ((.signedBy // "") != "")' \
+        /mnt/ntfs/wootc/bundle/bundle.json >/dev/null 2>&1; then
+    REQUIRE_BUNDLE=1
+fi
+if [[ "$REQUIRE_BUNDLE" == 1 && "$WOOTC_OFFLINE" != 1 ]]; then
+    err "  [FAIL] ${IMAGE} is a signed custom image, and its checked download is missing or failed its check"
+    err "  Refusing to download it again here, where its signature cannot be checked."
+    splash_set "The checked download of this system is missing. Restarting into Windows - run the installer again."
+    sleep 5 2>/dev/null || true
+    if [[ "$DEBUG" ]]; then exec /bin/bash; else exit 1; fi
 fi
 
 # ── Wait for a network (only when one is actually needed) ───────────────────

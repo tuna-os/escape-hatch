@@ -87,6 +87,12 @@ type InstallConfig struct {
 	// FaultInject injects a simulated failure or cancellation at a specific
 	// install boundary (root-disk|image-pull|efi-staging|bcd-arming|pre-reboot).
 	FaultInject string `json:"faultInject,omitempty"`
+	// SignedBy names the GitHub repository (owner/name) whose main branch
+	// must have signed ImageRef, for a custom image (#212). Empty installs
+	// as before. When set, the engine checks the signature with the bundled
+	// helper before any change to the PC, downloads only the digest that it
+	// checked, and the deployer installs only that download.
+	SignedBy string `json:"signedBy,omitempty"`
 }
 
 // ProgressEvent is emitted during install for the frontend progress bar.

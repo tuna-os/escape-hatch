@@ -57,6 +57,14 @@ Fork this repository, edit `brand/brand.json`, and run
 lists the parts to replace by hand: the icons, the image catalog and the
 secrets that sign the apps.
 
+## Your own image
+
+You can also keep this app as it is and install your own image with it. The
+image must be public on `ghcr.io`, and a workflow on the `main` branch of your
+GitHub repository must sign it. The helper builds an ISO from it
+([`helper/README.md`](helper/README.md)). The Windows engine moves a PC to it
+([`windows/docs/custom-images.md`](windows/docs/custom-images.md)).
+
 ## Status
 
 - All three apps have both modes. CI builds and tests the macOS app, the

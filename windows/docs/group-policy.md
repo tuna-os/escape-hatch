@@ -131,6 +131,8 @@ Progress lines go to standard error when you use `--json`.
 
 The older command, `install --image … --username … --password …`, still works.
 It also obeys `DisableMigrate`, `AllowedImages` and `DiskSizeGB`.
+To install a custom image that your GitHub repository signed, add `--signed-by owner/name`.
+See [Custom images on Windows](custom-images.md).
 
 ## Exit codes
 

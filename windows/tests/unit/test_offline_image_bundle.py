@@ -96,6 +96,8 @@ class BundleTests(unittest.TestCase):
 wootc-json-check() { "$CHECKER" "$@"; }
 timeout() { shift; "$@"; }
 phase() { :; }; log() { :; }; err() { printf '%s\\n' "$*"; }
+splash_set() { :; }; DEBUG=
+read_cmdline() { if [[ "$1" == wootc.require_bundle ]]; then printf '%s' "${REQUIRE:-}"; fi; }
 # Scratch sizing has its own suite (deployer-scratch-capacity.bats).
 ensure_scratch_capacity() { :; }
 IMAGE=example.test/os:tag
@@ -131,6 +133,20 @@ podman() {
         tag=self.folder/'tagged';tag.unlink(missing_ok=True)
         result=subprocess.run(['bash','-c',prefix+body+'echo LATER_LOCAL_IMAGE_PROBE; echo "$WOOTC_OFFLINE"'],env=dict(os.environ,CHECKER=str(self.checker),TAGGED=str(tag),MODE='valid',IDENTITY=inspected),capture_output=True,text=True)
         self.assertEqual(result.returncode,0,result.stderr);self.assertFalse(tag.exists());self.assertTrue(result.stdout.endswith('0\n'))
+        # A signed custom image (#212) has no network fallback: the same bad
+        # bundle refuses when bundle.json names a signer or the cmdline asks.
+        def run(require=''):
+            return subprocess.run(['bash','-c',prefix+body+'echo LATER_LOCAL_IMAGE_PROBE'],env=dict(os.environ,CHECKER=str(self.checker),TAGGED=str(tag),MODE='valid',IDENTITY=inspected,REQUIRE=require),capture_output=True,text=True)
+        self.assertEqual(run('1').returncode,1)
+        (self.bundle/'bundle.json').write_text(json.dumps({'image':'example.test/os:tag','digest':self.manifest['digest'],'signedBy':'owner/name'}))
+        result=run()
+        self.assertEqual(result.returncode,1,result.stderr);self.assertNotIn('LATER_LOCAL_IMAGE_PROBE',result.stdout);self.assertIn('signed custom image',result.stdout)
+        # A signer recorded for another image does not bind this one.
+        (self.bundle/'bundle.json').write_text(json.dumps({'image':'example.test/other:tag','digest':self.manifest['digest'],'signedBy':'owner/name'}))
+        self.assertEqual(run().returncode,0)
+        # With no bundle at all, only the cmdline can ask.
+        (self.bundle/'oci/index.json').unlink();(self.bundle/'bundle.json').unlink()
+        self.assertEqual(run().returncode,0);self.assertEqual(run('1').returncode,1)
     def test_imported_wrong_identity_cannot_tag(self):
         prefix='''timeout() { shift; "$@"; }; podman() { if [[ $1 == pull ]]; then printf '%064d\\n' 1; elif [[ $1 == image ]]; then echo '[{"Id":"sha256:wrong","Digest":"sha256:wrong"}]'; else echo TAGGED; fi; }'''
         result=self.run_helper('wootc_bundle_ingest',prefix);self.assertNotEqual(result.returncode,0);self.assertNotIn('TAGGED',result.stdout)

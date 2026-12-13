@@ -76,6 +76,10 @@ func registryRef(imageRef string) (host, repo, ref string, err error) {
 	return host, rest, ref, nil
 }
 
+// ociHTTPClient makes a pull's client, swappable so tests can reach a
+// local TLS registry.
+var ociHTTPClient = func() *http.Client { return &http.Client{Timeout: 0} }
+
 // ociPuller carries one pull's registry session (anonymous bearer token).
 type ociPuller struct {
 	client *http.Client
@@ -290,11 +294,18 @@ func discardIncompleteBlobs(blobDir string) error {
 // Returns the platform manifest digest and the total layout size. progress is
 // called with cumulative verified bytes against the expected total.
 func pullImageToOCILayout(ctx context.Context, imageRef, destDir string, progress func(done, total int64)) (string, int64, error) {
-	host, repo, ref, err := registryRef(imageRef)
+	return pullImageAsToOCILayout(ctx, imageRef, imageRef, destDir, progress)
+}
+
+// pullImageAsToOCILayout downloads pullRef and names it imageRef in the
+// layout: a custom image is downloaded by the digest that was checked
+// (#212) but keeps its tag, so the installed system follows the tag.
+func pullImageAsToOCILayout(ctx context.Context, pullRef, imageRef, destDir string, progress func(done, total int64)) (string, int64, error) {
+	host, repo, ref, err := registryRef(pullRef)
 	if err != nil {
 		return "", 0, err
 	}
-	p := &ociPuller{client: &http.Client{Timeout: 0}, host: host, repo: repo}
+	p := &ociPuller{client: ociHTTPClient(), host: host, repo: repo}
 	if err := p.authorize(ctx); err != nil {
 		return "", 0, err
 	}
@@ -375,8 +386,14 @@ func pullImageToOCILayout(ctx context.Context, imageRef, destDir string, progres
 // reached the layout commit point with an orphaned .part from an older pull;
 // skipping the network must not preserve that unfinished artifact.
 func reuseStagedBundleAt(dir, imageRef string) (bool, error) {
+	return reusePinnedBundleAt(dir, imageRef, "")
+}
+
+// reusePinnedBundleAt is reuseStagedBundleAt for a download pinned to
+// digest: a bundle of the same tag with other bytes is not reused.
+func reusePinnedBundleAt(dir, imageRef, digest string) (bool, error) {
 	b := readBundleInfoAt(dir)
-	if b == nil || b.Image != imageRef {
+	if b == nil || b.Image != imageRef || (digest != "" && b.Digest != digest) {
 		return false, nil
 	}
 	blobDir := filepath.Join(dir, "oci", "blobs", "sha256")
@@ -397,25 +414,55 @@ func reuseStagedBundleAt(dir, imageRef string) (bool, error) {
 // finds and verifies it. A bundle already staged for this exact ref is reused
 // (its blob names are its checksums), so retries and reinstalls skip the
 // gigabytes.
-func stageImageBundle(ctx context.Context, imageRef string, progress func(done, total int64)) error {
-	dir := bundleDir()
+//
+// pin, when set, is the digest a signature check approved (#212): the
+// download is that digest and nothing else, and bundle.json records signedBy
+// so the deployer refuses any other source for this image.
+func stageImageBundle(ctx context.Context, imageRef, pin, signedBy string, progress func(done, total int64)) error {
+	return stageImageBundleAt(ctx, bundleDir(), imageRef, pin, signedBy, progress)
+}
+
+// stageImageBundleAt is stageImageBundle at dir, for tests.
+func stageImageBundleAt(ctx context.Context, dir, imageRef, pin, signedBy string, progress func(done, total int64)) error {
 	ociDir := filepath.Join(dir, "oci")
-	reused, err := reuseStagedBundleAt(dir, imageRef)
+	pullRef := imageRef
+	if pin != "" {
+		var err error
+		if pullRef, err = pinnedRef(imageRef, pin); err != nil {
+			return err
+		}
+	}
+	reused, err := reusePinnedBundleAt(dir, imageRef, pin)
 	if err != nil {
 		return fmt.Errorf("cleaning incomplete image download: %w", err)
 	}
 	if reused {
-		return nil
+		if b := readBundleInfoAt(dir); pin == "" || b.SignedBy == signedBy {
+			return nil
+		}
+		// Same bytes, checked for another signer: record this signer.
+	} else {
+		digest, size, err := pullImageAsToOCILayout(ctx, pullRef, imageRef, ociDir, progress)
+		if err != nil {
+			return fmt.Errorf("downloading %s for offline install: %w — check the internet connection and try again", imageRef, err)
+		}
+		if pin != "" && digest != pin {
+			return fmt.Errorf("downloaded %s as %s, not the checked %s", imageRef, digest, pin)
+		}
+		info := BundleInfo{
+			Image: imageRef, Digest: digest, StoreBytes: size,
+			CreatedAt: time.Now().UTC().Format(time.RFC3339),
+			Source:    "predownload",
+			SignedBy:  signedBy,
+		}
+		return writeBundleInfoAt(dir, info)
 	}
-	digest, size, err := pullImageToOCILayout(ctx, imageRef, ociDir, progress)
-	if err != nil {
-		return fmt.Errorf("downloading %s for offline install: %w — check the internet connection and try again", imageRef, err)
-	}
-	info := BundleInfo{
-		Image: imageRef, Digest: digest, StoreBytes: size,
-		CreatedAt: time.Now().UTC().Format(time.RFC3339),
-		Source:    "predownload",
-	}
+	b := readBundleInfoAt(dir)
+	b.SignedBy = signedBy
+	return writeBundleInfoAt(dir, *b)
+}
+
+func writeBundleInfoAt(dir string, info BundleInfo) error {
 	data, err := json.MarshalIndent(info, "", "  ")
 	if err != nil {
 		return err

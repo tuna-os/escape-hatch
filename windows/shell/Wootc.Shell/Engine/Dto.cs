@@ -846,6 +846,16 @@ public class InstallConfig
     /// </summary>
     [JsonPropertyName("faultInject")]
     public string? FaultInject { get; set; }
+
+    /// <summary>
+    /// SignedBy names the GitHub repository (owner/name) whose main branch
+    /// must have signed ImageRef, for a custom image (#212). Empty installs
+    /// as before. When set, the engine checks the signature with the bundled
+    /// helper before any change to the PC, downloads only the digest that it
+    /// checked, and the deployer installs only that download.
+    /// </summary>
+    [JsonPropertyName("signedBy")]
+    public string? SignedBy { get; set; }
 }
 
 /// <summary>
@@ -1727,4 +1737,12 @@ public class BundleInfo
     /// </summary>
     [JsonPropertyName("source")]
     public string? Source { get; set; }
+
+    /// <summary>
+    /// SignedBy is the GitHub repository whose signature on Digest the app
+    /// checked, for a custom image (#212). The deployer installs such an
+    /// image only from this bundle, never from the network.
+    /// </summary>
+    [JsonPropertyName("signedBy")]
+    public string? SignedBy { get; set; }
 }
