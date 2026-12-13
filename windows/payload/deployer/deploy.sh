@@ -950,7 +950,8 @@ if [[ "$REQUIRE_BUNDLE" == 1 && "$WOOTC_OFFLINE" != 1 ]]; then
     err "  Refusing to download it again here, where its signature cannot be checked."
     splash_set "The checked download of this system is missing. Restarting into Windows - run the installer again."
     sleep 5 2>/dev/null || true
-    if [[ "$DEBUG" ]]; then exec /bin/bash; else exit 1; fi
+    if [[ "$DEBUG" ]]; then exec /bin/bash; fi
+    exit 1
 fi
 
 # ── Wait for a network (only when one is actually needed) ───────────────────
