@@ -742,6 +742,7 @@ class MigratePages:
         self.controller = controller
         self._rendered_step: MigrateStep | None = None
         self._rendered_offers: list[Offer] | None = None
+        self._rendered_link: Offer | None = None  # the linked offer the rows were marked for
         self.offer_rows: list[Adw.ActionRow] = []  # in flow.visible_offers order
         self._offer_groups: list[Adw.PreferencesGroup] = []  # the group of each offer row
         self.nav = Adw.NavigationView()
@@ -991,10 +992,12 @@ class MigratePages:
 
     def _fill_offers(self, offers: list[Offer]) -> None:
         """Proven systems first; the experimental ones last, in their own
-        group and tagged."""
-        if offers == self._rendered_offers:
+        group and tagged. The system a link named gets a tag of its own."""
+        linked = self.flow.linked_offer
+        if offers == self._rendered_offers and linked is self._rendered_link:
             return
         self._rendered_offers = offers
+        self._rendered_link = linked
         for row, group in zip(self.offer_rows, self._offer_groups):
             group.remove(row)
         self.offer_rows = []
@@ -1012,6 +1015,10 @@ class MigratePages:
             row.set_subtitle(subtitle)
             if offer.emoji:
                 row.add_prefix(_label(offer.emoji, "title-3", wrap=False))
+            if linked is not None and offer.id == linked.id:
+                tag = _label(strings.MIGRATE_LINKED, "caption", "tag", wrap=False)
+                tag.set_valign(Gtk.Align.CENTER)
+                row.add_suffix(tag)
             if offer.experimental:
                 tag = _label(strings.MIGRATE_EXPERIMENTAL, "caption", "tag", wrap=False)
                 tag.set_valign(Gtk.Align.CENTER)

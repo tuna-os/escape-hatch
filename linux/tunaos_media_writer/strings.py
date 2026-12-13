@@ -176,6 +176,7 @@ MIGRATE_NOT_BOOTC = _("This computer runs a system that cannot switch to TunaOS 
 MIGRATE_PROBE_PERMISSION = _("Checking this computer needs your permission. Try again and confirm when asked.")
 MIGRATE_CHOOSE_TITLE = _("Choose a system")
 MIGRATE_CHOOSE_DESCRIPTION = _("This computer switches to the system you pick the next time it restarts.")
+MIGRATE_LINKED = _("From a link")
 # One system in the list (catalog/README.md "Display names"). A TunaOS
 # image: "TunaOS GNOME (Fedora base)" over "Based on Fedora 44", with the
 # code name in small print. Any other product: "Bluefin" over "GNOME,

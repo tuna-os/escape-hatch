@@ -15,6 +15,10 @@ The apps have two modes:
 - **Write a USB installer** — fetch the installer image that CI qualified
   (tunaOS ADR 0018). Then write it to a USB stick and read it back.
 
+A link can open either mode on a system: `tunaos-media-writer://build?target=ID`
+opens the writer, `tunaos-media-writer://migrate?image=ID` opens "Move this
+computer" with that system pre-selected ([`helper/PROTOCOL.md`](helper/PROTOCOL.md)).
+
 | Directory | What | License |
 |---|---|---|
 | [`windows/`](windows/) | wootc: WinUI app and Go engine; migrates into `root.disk` beside Windows | GPL-2.0 + MIT |

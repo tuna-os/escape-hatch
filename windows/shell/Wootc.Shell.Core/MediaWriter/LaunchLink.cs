@@ -7,35 +7,49 @@ namespace Wootc.Shell.Core.MediaWriter;
 // A Bootables link names only a listing (OWNER/ID) and leaves TargetId "".
 public sealed record LaunchRequest(string TargetId, string Cell = "", string Digest = "", string Bootables = "");
 
-// A parsed link: exactly one of Request and Refusal is set. A refusal is the
-// visible message; nothing is selected from a refused link.
-public sealed record LaunchParse(LaunchRequest? Request, string? Refusal)
+// What a migrate link or --migrate asks for: the image to move to, its
+// manifest digest pin ("" when absent) and the switch mode to pre-select
+// ("keep" when absent).
+public sealed record MigrateRequest(string Image, string Digest = "", string Switch = "keep");
+
+// A parsed link: exactly one of Request, Migrate and Refusal is set. A
+// refusal is the visible message; nothing is selected from a refused link.
+public sealed record LaunchParse(LaunchRequest? Request, MigrateRequest? Migrate, string? Refusal)
 {
-    public static LaunchParse Accept(LaunchRequest request) => new(request, null);
-    public static LaunchParse Refuse(string message) => new(null, message);
+    public static LaunchParse Accept(LaunchRequest request) => new(request, null, null);
+    public static LaunchParse AcceptMigrate(MigrateRequest request) => new(null, request, null);
+    public static LaunchParse Refuse(string message) => new(null, null, message);
 }
 
-// helper/PROTOCOL.md "Opening the app on a target":
+// helper/PROTOCOL.md "Opening the app on a target" and "Migrating this
+// computer from a link":
 //   tunaos-media-writer://build?target=yellowfin%3Agnome%3Alinux%2Famd64[&cell=REF&digest=sha256:…]
 //   tunaos-media-writer://build?bootables=OWNER%2FID
 //   Wootc.Shell.exe --target yellowfin:gnome:linux/amd64
+//   tunaos-media-writer://migrate?image=ohio[&digest=sha256:…&switch=replace]
+//   Wootc.Shell.exe --migrate ohio
 // The setup registers the scheme so Windows passes the link as the only
 // argument. Only the form is checked here; whether the catalog offers the
-// target, and whether a write is running, is MediaWriterFlow's decision. A
-// link has exactly one target or exactly one Bootables listing, never both.
+// target or the image, whether a Bootables listing is signed, and whether
+// a write is running, is the flow's decision. A build link has exactly one
+// target or one Bootables listing, never both.
 public static partial class LaunchLink
 {
     public const string Scheme = "tunaos-media-writer";
     public const string NotABuildLink = "This link cannot be opened. An Escape Hatch link is tunaos-media-writer://build with exactly one target or one Bootables listing.";
+    public const string NotAMigrateLink = "This link cannot be opened. An Escape Hatch link is tunaos-media-writer://migrate with exactly one image.";
     public const string BadCell = "This link cannot be opened. It names the installer image or its digest more than once, or names an empty image.";
     public const string BadDigest = "This link cannot be opened. Its image digest is not sha256: followed by 64 hexadecimal digits, or it names no image.";
+    public const string BadSwitch = "This link cannot be opened. Its switch is not keep, replace or try.";
 
     public static string BadListing(string listing) => $"This link cannot be opened. \"{listing}\" is not a Bootables listing such as owner/name.";
 
     public static string BadTarget(string id) => $"This link cannot be opened. \"{id}\" is not a catalog target such as yellowfin:gnome:linux/amd64.";
 
+    public static string BadMigrate(string image) => $"This link cannot be opened. \"{image}\" is not a migrate-catalog entry id or an image reference such as ghcr.io/tuna-os/ohio:stable.";
+
     // The launch request in the process arguments, or null when there is
-    // none. The first link or --target wins.
+    // none. The first link or --target/--migrate wins.
     public static LaunchParse? FromArguments(IReadOnlyList<string> arguments)
     {
         for (int index = 0; index < arguments.Count; index++)
@@ -45,12 +59,18 @@ public static partial class LaunchLink
             if (argument.StartsWith("--target=", StringComparison.Ordinal)) return FromTarget(argument["--target=".Length..]);
             if (argument == "--target")
                 return index + 1 < arguments.Count ? FromTarget(arguments[index + 1]) : LaunchParse.Refuse(BadTarget(""));
+            if (argument.StartsWith("--migrate=", StringComparison.Ordinal)) return FromMigrate(argument["--migrate=".Length..]);
+            if (argument == "--migrate")
+                return index + 1 < arguments.Count ? FromMigrate(arguments[index + 1]) : LaunchParse.Refuse(BadMigrate(""));
         }
         return null;
     }
 
     public static LaunchParse FromTarget(string id) =>
         IsTargetId(id) ? LaunchParse.Accept(new LaunchRequest(id)) : LaunchParse.Refuse(BadTarget(id));
+
+    public static LaunchParse FromMigrate(string image) =>
+        IsMigrateImage(image) ? LaunchParse.AcceptMigrate(new MigrateRequest(image)) : LaunchParse.Refuse(BadMigrate(image));
 
     public static LaunchParse Parse(string link)
     {
@@ -61,18 +81,11 @@ public static partial class LaunchLink
         if (fragment >= 0) rest = rest[..fragment];
         int question = rest.IndexOf('?');
         string action = question < 0 ? rest : rest[..question];
+        if (action.Equals("migrate", StringComparison.OrdinalIgnoreCase) || action.Equals("migrate/", StringComparison.OrdinalIgnoreCase))
+            return ParseMigrate(rest, question);
         if (!action.Equals("build", StringComparison.OrdinalIgnoreCase) && !action.Equals("build/", StringComparison.OrdinalIgnoreCase))
             return LaunchParse.Refuse(NotABuildLink);
-        var parameters = new Dictionary<string, List<string>>(StringComparer.Ordinal);
-        if (question >= 0)
-            foreach (string pair in rest[(question + 1)..].Split('&', StringSplitOptions.RemoveEmptyEntries))
-            {
-                int equals = pair.IndexOf('=');
-                string name = Uri.UnescapeDataString(equals < 0 ? pair : pair[..equals]);
-                string value = equals < 0 ? "" : Uri.UnescapeDataString(pair[(equals + 1)..]);
-                if (!parameters.TryGetValue(name, out var values)) parameters[name] = values = [];
-                values.Add(value);
-            }
+        var parameters = ParseParameters(rest, question);
         List<string> Values(string name) => parameters.TryGetValue(name, out var values) ? values : [];
         if (parameters.ContainsKey("bootables"))
         {
@@ -94,6 +107,38 @@ public static partial class LaunchLink
         return LaunchParse.Accept(new LaunchRequest(targets[0], cells.Count == 1 ? cells[0] : "", digests.Count == 1 ? digests[0] : ""));
     }
 
+    private static LaunchParse ParseMigrate(string rest, int question)
+    {
+        var parameters = ParseParameters(rest, question);
+        List<string> Values(string name) => parameters.TryGetValue(name, out var values) ? values : [];
+        var images = Values("image");
+        if (images.Count != 1 || images[0].Length == 0) return LaunchParse.Refuse(NotAMigrateLink);
+        if (!IsMigrateImage(images[0])) return LaunchParse.Refuse(BadMigrate(images[0]));
+        var digests = Values("digest");
+        var switches = Values("switch");
+        if (digests.Count > 1) return LaunchParse.Refuse(BadDigest);
+        if (switches.Count > 1 || (switches.Count == 1 && switches[0] is not ("keep" or "replace" or "try"))) return LaunchParse.Refuse(BadSwitch);
+        if (digests.Count == 1 && (!DigestPattern().IsMatch(digests[0]) || !CellRefPattern().IsMatch(images[0])))
+            return LaunchParse.Refuse(BadDigest);
+        return LaunchParse.AcceptMigrate(new MigrateRequest(images[0], digests.Count == 1 ? digests[0] : "",
+            switches.Count == 1 ? switches[0] : "keep"));
+    }
+
+    private static Dictionary<string, List<string>> ParseParameters(string rest, int question)
+    {
+        var parameters = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        if (question >= 0)
+            foreach (string pair in rest[(question + 1)..].Split('&', StringSplitOptions.RemoveEmptyEntries))
+            {
+                int equals = pair.IndexOf('=');
+                string name = Uri.UnescapeDataString(equals < 0 ? pair : pair[..equals]);
+                string value = equals < 0 ? "" : Uri.UnescapeDataString(pair[(equals + 1)..]);
+                if (!parameters.TryGetValue(name, out var values)) parameters[name] = values = [];
+                values.Add(value);
+            }
+        return parameters;
+    }
+
     // base:desktop:os/arch[/variant], lower-case a-z 0-9 . _ -
     public static bool IsTargetId(string id) => TargetIdPattern().IsMatch(id);
 
@@ -101,11 +146,23 @@ public static partial class LaunchLink
     public static bool IsListing(string listing) =>
         ListingPattern().Match(listing) is { Success: true } match && !match.Groups["owner"].Value.Contains("--", StringComparison.Ordinal);
 
+    // A migrate-catalog entry id ([a-z0-9][a-z0-9._-]*) or an OCI ref in the
+    // shape cell takes (registry host, /org/name path, :tag or @sha256:…),
+    // at most 1024 characters, no "..", no local path.
+    public static bool IsMigrateImage(string image) =>
+        image.Length is > 0 and <= 1024 && (EntryIdPattern().IsMatch(image) || CellRefPattern().IsMatch(image));
+
     [GeneratedRegex(@"\A(?<owner>[A-Za-z0-9][A-Za-z0-9-]{0,38})/[a-z0-9][a-z0-9-]{1,62}\z")]
     private static partial Regex ListingPattern();
 
     [GeneratedRegex(@"\A[a-z0-9._-]+:[a-z0-9._-]+:[a-z0-9._-]+/[a-z0-9._-]+(/[a-z0-9._-]+)?\z")]
     private static partial Regex TargetIdPattern();
+
+    [GeneratedRegex(@"\A[a-z0-9][a-z0-9._-]*\z")]
+    private static partial Regex EntryIdPattern();
+
+    [GeneratedRegex(@"\A[a-z0-9.-]+(?::[0-9]{1,5})?((?:/[a-z0-9]+(?:[._-][a-z0-9]+)*)+)(?::([A-Za-z0-9_][A-Za-z0-9_.-]{0,127})|@sha256:([0-9a-fA-F]{64}))\z")]
+    private static partial Regex CellRefPattern();
 
     [GeneratedRegex(@"\Asha256:[0-9a-fA-F]{64}\z")]
     private static partial Regex DigestPattern();

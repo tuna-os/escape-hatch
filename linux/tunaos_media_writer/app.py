@@ -9,7 +9,7 @@ from gi.repository import Gio, GLib
 
 from . import APP_ID, VERSION, launch, strings
 from .controller import Controller
-from .flow import Flow
+from .flow import Flow, Step
 from .helper import HelperMissing, find_helper
 from .host import Host
 from .migrate import MigrateFlow
@@ -45,8 +45,14 @@ class Application(Adw.Application):
             "Open on this catalog target, e.g. yellowfin:gnome:linux/amd64", "ID",
         )
         self.add_main_option(
+            "migrate", 0, GLib.OptionFlags.NONE, GLib.OptionArg.STRING,
+            "Move this computer to this system, e.g. ohio or ghcr.io/tuna-os/ohio:stable", "IMAGE",
+        )
+        self.add_main_option(
             GLib.OPTION_REMAINING, 0, GLib.OptionFlags.NONE, GLib.OptionArg.STRING_ARRAY,
-            "", f"[{launch.SCHEME}://{launch.ACTION}?target=ID | {launch.SCHEME}://{launch.ACTION}?bootables=OWNER/ID]",
+            "", f"[{launch.SCHEME}://{launch.ACTION}?target=ID | "
+                f"{launch.SCHEME}://{launch.ACTION}?bootables=OWNER/ID | "
+                f"{launch.SCHEME}://{launch.MIGRATE_ACTION}?image=ID]",
         )
         self.fake_helper: str | None = None
         self.base_url: str | None = None
@@ -72,10 +78,45 @@ class Application(Adw.Application):
         target = options.lookup_value("target", None)
         if target is not None:
             self.open_link(target.get_string(), launch.target_id)
+        migrate = options.lookup_value("migrate", None)
+        if migrate is not None:
+            self.open_migrate(migrate.get_string(), launch.migrate_image)
         uris = options.lookup_value(GLib.OPTION_REMAINING, None)
         for uri in uris.unpack() if uris is not None else []:
-            self.open_link(uri, launch.link_from_uri)
+            self.open_uri(uri)
         return 0
+
+    def open_uri(self, uri: str) -> None:
+        """A tunaos-media-writer:// link: build goes to the writer (a
+        target or a Bootables listing), migrate to "Move this computer".
+        Anything else is refused, visibly."""
+        try:
+            action = launch.action_from_uri(uri)
+        except launch.LinkError as exc:
+            self.controller.details.append(str(exc))
+            self.flow.link_rejected()
+            return
+        if action == launch.MIGRATE_ACTION:
+            self.open_migrate(uri, launch.migrate_from_uri)
+        else:
+            self.open_link(uri, launch.link_from_uri)
+
+    def open_migrate(self, value: str, parse) -> None:
+        """A migrate link or --migrate value: remember the image, open
+        "Move this computer", and let the probe resolve it to an offer."""
+        try:
+            link = parse(value)
+            if isinstance(link, str):
+                link = launch.MigrateLink(link)
+        except launch.LinkError as exc:
+            self.controller.details.append(str(exc))
+            self.flow.link_rejected()
+            return
+        if self.migrate_flow.busy or self.flow.step is Step.PROGRESS:
+            self.flow.link_busy()
+            return
+        self.migrate_flow.set_link(link.image, link.digest, link.switch)
+        self.modes.set(Mode.MIGRATE)
 
     def open_link(self, value: str, parse) -> None:
         try:

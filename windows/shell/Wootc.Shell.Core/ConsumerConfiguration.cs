@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Wootc.Shell.Core.MediaWriter;
 using Wootc.Shell.Engine;
 
 namespace Wootc.Shell.Core;
@@ -90,6 +91,18 @@ public sealed class ConsumerConfiguration
     public bool ImageMismatch { get; private set; }
     public ConfigurationImage? SelectedImage => selected;
     public ConfigurationStorage? SelectedStorage => storage;
+    // The image a migrate link named, once the catalogue is known. The
+    // system page marks it "From a link".
+    public ConfigurationImage? LinkedImage { get; private set; }
+    // The exact ref the install pulls for the linked image ("" with no link).
+    public string LinkedImageRef { get; private set; } = "";
+    // The link's switch mode, recorded; this flow shows no switch mode, so
+    // it is accepted and kept, not applied. (ReplaceWindows is not the
+    // wholesale move; it is never set from a link.)
+    public string LinkedSwitch { get; private set; } = "keep";
+    // A migrate link the catalogue does not offer.
+    public string LinkNotice { get; private set; } = "";
+    private MigrateRequest? pendingMigrate;
     public IReadOnlyList<ConfigurationImage> Images => catalogue?.Images ?? Array.Empty<ConfigurationImage>();
     // Null until the authenticated configuration has been read.
     public IReadOnlyList<ConfigurationStorage>? ObservedStorage => catalogue?.Storage;
@@ -155,6 +168,50 @@ public sealed class ConsumerConfiguration
         installSpaces.Clear();
         profileAccounts = null;
         ProfileWarnings = Array.Empty<string>();
+        ResolveLink();
+    }
+
+    // A migrate link: remember the image, and resolve it to an offered image
+    // once the catalogue is known. Never starts anything: the user still
+    // picks, checks and confirms, and can pick another system instead.
+    public void SetMigrateLink(MigrateRequest link)
+    {
+        pendingMigrate = link;
+        LinkedImage = null;
+        LinkedImageRef = "";
+        LinkedSwitch = "keep";
+        LinkNotice = "";
+        ResolveLink();
+    }
+
+    private void ResolveLink()
+    {
+        if (pendingMigrate is not { } link || catalogue is null) return;
+        var resolved = MigrateLinkResolution.Resolve(link, Images);
+        if (resolved is null)
+        {
+            LinkNotice = $"This link cannot be opened. The catalogue does not offer {link.Image}.";
+            return;
+        }
+        LinkNotice = "";
+        LinkedImage = resolved.Value.Image;
+        LinkedImageRef = resolved.Value.EffectiveRef;
+        LinkedSwitch = link.Switch;
+        SelectImage(resolved.Value.Image.Id);
+    }
+
+    // The ref the install pulls for this image: the link's digest pin when
+    // the image is the linked one, else the image's own ref.
+    public string EffectiveImageRef(ConfigurationImage image) =>
+        LinkedImage is not null && image.Id == LinkedImage.Id ? LinkedImageRef : image.ImageRef;
+
+    // The user picked another system: the link no longer marks one.
+    private void ClearLink()
+    {
+        pendingMigrate = null;
+        LinkedImage = null;
+        LinkedImageRef = "";
+        LinkedSwitch = "keep";
     }
 
     // Machine policy on the observed catalogue. The engine already drops
@@ -171,6 +228,7 @@ public sealed class ConsumerConfiguration
     {
         selected = catalogue?.Images.SingleOrDefault(image => image.Id == id);
         ImageMismatch = false;
+        if (LinkedImage is not null && selected?.Id != LinkedImage.Id) ClearLink();
         return selected is not null;
     }
 
@@ -196,10 +254,10 @@ public sealed class ConsumerConfiguration
 
     // The image and drive whose install space the form still needs, or null.
     public (string ImageRef, string StorageDrive)? PendingInstallSpace =>
-        selected is null || storage is null || InstallSpaceFor(selected, storage) is not null ? null : (selected.ImageRef, storage.DriveLetter);
+        selected is null || storage is null || InstallSpaceFor(selected, storage) is not null ? null : (EffectiveImageRef(selected), storage.DriveLetter);
 
     private ConfigurationInstallSpace? InstallSpaceFor(ConfigurationImage image, ConfigurationStorage volume) =>
-        installSpaces.TryGetValue((image.ImageRef, volume.DriveLetter), out var space) ? space : null;
+        installSpaces.TryGetValue((EffectiveImageRef(image), volume.DriveLetter), out var space) ? space : null;
 
     // The engine's answer for one image and drive, kept per pair so a late
     // answer for an earlier choice never stands in for the current one. The
@@ -207,7 +265,7 @@ public sealed class ConsumerConfiguration
     public void ApplyInstallSpace(ConfigurationInstallSpace space)
     {
         if (space is null || catalogue is null || space.ReserveGb is < MinimumInstallReserveGb or > 4096 ||
-            !catalogue.Images.Any(image => image.ImageRef == space.ImageRef) ||
+            !catalogue.Images.Any(image => EffectiveImageRef(image) == space.ImageRef) ||
             !catalogue.Storage.Any(volume => volume.DriveLetter == space.StorageDrive) ||
             space.SizeSource is not ("bundle" or "registry" or "default" or "unavailable"))
             throw new InvalidDataException("Install space observation is unsupported");
@@ -283,7 +341,7 @@ public sealed class ConsumerConfiguration
     public InstallConfig CreateDraft()
     {
         if (FormProblem.Length != 0) throw new InvalidOperationException("Linux configuration is incomplete");
-        return new InstallConfig { ImageRef = selected!.ImageRef, Username = Username, Password = Password,
+        return new InstallConfig { ImageRef = EffectiveImageRef(selected!), Username = Username, Password = Password,
             Hostname = Hostname, DiskSizeGB = DiskSizeGb, Encryption = Encryption, LuksPassphrase = LuksPassphrase,
             WindowsLook = WindowsLook, ReplaceWindows = ReplaceWindows, Bootloader = catalogue!.Defaults.Bootloader,
             ComposeFs = catalogue.Defaults.ComposeFs, StorageDrive = storage!.DriveLetter,

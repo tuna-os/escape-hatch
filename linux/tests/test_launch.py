@@ -5,13 +5,108 @@ import pytest
 from tunaos_media_writer.launch import (
     Link,
     LinkError,
+    MigrateLink,
+    action_from_uri,
     bootables_listing,
     cell_and_digest,
     cell_in_namespace,
     link_from_uri,
+    migrate_from_uri,
+    migrate_image,
     target_from_uri,
     target_id,
 )
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["ohio", "bazzite", "yellowfin-gnome", "ghcr.io/tuna-os/ohio:stable",
+     "ghcr.io/tuna-os/ohio@sha256:" + "0" * 64, "ghcr.io:443/tuna-os/ohio:stable"],
+)
+def test_migrate_image_valid(value):
+    assert migrate_image(value) == value
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["", "Ohio", "ohio gnome", "/home/u/ohio.iso", "https://iso.tunaos.org/ohio.iso",
+     "ghcr.io/tuna-os/ohio", "ghcr.io/tuna-os/../other:stable",
+     "user:pass@ghcr.io/tuna-os/ohio:stable", "x" * 1025],
+)
+def test_migrate_image_invalid(value):
+    with pytest.raises(LinkError):
+        migrate_image(value)
+
+
+@pytest.mark.parametrize(
+    "uri,expected",
+    [
+        ("tunaos-media-writer://migrate?image=ohio", MigrateLink("ohio")),
+        ("tunaos-media-writer://migrate?image=ghcr.io%2Ftuna-os%2Fohio%3Astable",
+         MigrateLink("ghcr.io/tuna-os/ohio:stable")),
+        ("tunaos-media-writer://migrate?image=bazzite&switch=replace",
+         MigrateLink("bazzite", switch="replace")),
+        ("tunaos-media-writer://migrate?image=ohio&switch=try", MigrateLink("ohio", switch="try")),
+        ("tunaos-media-writer://migrate?image=ghcr.io%2Ftuna-os%2Fohio%3Astable&digest=sha256:" + "a" * 64,
+         MigrateLink("ghcr.io/tuna-os/ohio:stable", digest="sha256:" + "a" * 64)),
+        ("tunaos-media-writer://migrate/?image=ohio", MigrateLink("ohio")),
+        ("TUNAOS-MEDIA-WRITER://MIGRATE?image=ohio", MigrateLink("ohio")),
+    ],
+)
+def test_migrate_uri_valid(uri, expected):
+    assert migrate_from_uri(uri) == expected
+
+
+@pytest.mark.parametrize(
+    "uri",
+    [
+        "https://iso.tunaos.org/?image=ohio",  # unknown scheme
+        "file:///home/u/ohio.iso",
+        "tunaos-media-writer://build?image=ohio",  # the build action takes target=, not image=
+        "tunaos-media-writer://write?image=ohio",  # unknown action
+        "tunaos-media-writer://migrate/extra?image=ohio",
+        "tunaos-media-writer://migrate",  # no image
+        "tunaos-media-writer://migrate?image=",
+        "tunaos-media-writer://migrate?image=ohio&image=bazzite",
+        "tunaos-media-writer://migrate?image=Ohio",  # entry ids are lower-case
+        "tunaos-media-writer://migrate?image=ohio&digest=sha256:" + "a" * 64,  # digest needs an OCI ref
+        "tunaos-media-writer://migrate?image=ohio&digest=sha256:xyz",
+        "tunaos-media-writer://migrate?image=ohio&digest=sha256:" + "a" * 64 + "&digest=sha256:" + "b" * 64,
+        "tunaos-media-writer://migrate?image=ohio&switch=replace&switch=keep",
+        "tunaos-media-writer://migrate?image=ohio&switch=whole",  # unknown switch mode
+        "tunaos-media-writer://migrate?image=/home/u/ohio.iso",  # a local path is not an image
+        "tunaos-media-writer://migrate?image=https%3A%2F%2Fiso.tunaos.org%2Fohio.iso",
+    ],
+)
+def test_migrate_uri_invalid(uri):
+    with pytest.raises(LinkError):
+        migrate_from_uri(uri)
+
+
+@pytest.mark.parametrize(
+    "uri,expected",
+    [
+        ("tunaos-media-writer://build?target=yellowfin%3Agnome%3Alinux%2Famd64", "build"),
+        ("tunaos-media-writer://build?bootables=ublue-os%2Fbazzite", "build"),
+        ("tunaos-media-writer://migrate?image=ohio", "migrate"),
+        ("TUNAOS-MEDIA-WRITER://MIGRATE?image=ohio", "migrate"),
+    ],
+)
+def test_action_from_uri(uri, expected):
+    assert action_from_uri(uri) == expected
+
+
+@pytest.mark.parametrize(
+    "uri",
+    [
+        "https://iso.tunaos.org/?image=ohio",
+        "tunaos-media-writer://write?image=ohio",
+        "tunaos-media-writer://migrate/extra?image=ohio",
+    ],
+)
+def test_action_from_uri_invalid(uri):
+    with pytest.raises(LinkError):
+        action_from_uri(uri)
 
 
 @pytest.mark.parametrize(

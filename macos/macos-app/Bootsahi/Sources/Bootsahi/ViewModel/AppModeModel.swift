@@ -6,7 +6,8 @@ import MediaWriterCore
 /// installer writer (MediaWriterCore's FlowController).
 ///
 /// The two flows keep their own state; this only decides which one the
-/// window shows, and routes tunaos-media-writer:// links into the writer.
+/// window shows, and routes tunaos-media-writer:// links into the writer or
+/// the Mac install.
 @MainActor
 final class AppModeModel: ObservableObject {
     enum Screen: Equatable {
@@ -109,12 +110,29 @@ final class AppModeModel: ObservableObject {
     }
 
     /// A tunaos-media-writer:// link (helper/PROTOCOL.md "Opening the app on
-    /// a target"). A well-formed link switches to the writer, which selects
-    /// the target and waits on the USB-stick step; it never starts a write.
-    /// A malformed link changes nothing, and neither does any link while the
-    /// Mac install is busy.
-    func open(link url: URL, writer: FlowController, installStep: InstallFlowViewModel.Step) {
-        if refusedByPolicy() { return }
+    /// a target" and "Migrating this computer from a link"). A build link
+    /// switches to the writer, which selects the target and waits on the
+    /// USB-stick step; a migrate link switches to the Mac install, which
+    /// pre-selects the linked system on the catalog step. Neither starts a
+    /// job. A malformed link changes nothing, and neither does any link while
+    /// the Mac install is busy. Each action answers to its own policy:
+    /// DisableWriteMedia refuses build links, DisableMigrate refuses
+    /// migrate links.
+    func open(link url: URL, writer: FlowController, install: InstallFlowViewModel,
+              installStep: InstallFlowViewModel.Step) {
+        guard let action = LaunchLink.action(from: url) else {
+            linkRefusal = Strings.linkInvalid
+            return
+        }
+        if refusedByPolicy(action: action) { return }
+        if action == LaunchLink.migrateAction {
+            guard let link = try? LaunchLink.migrate(from: url) else {
+                linkRefusal = Strings.linkInvalid
+                return
+            }
+            routeMigrate(link, install: install, installStep: installStep)
+            return
+        }
         guard let link = try? LaunchLink.parse(url) else {
             linkRefusal = Strings.linkInvalid
             return
@@ -122,9 +140,10 @@ final class AppModeModel: ObservableObject {
         route(link, writer: writer, installStep: installStep)
     }
 
-    /// The `--target ID` launch argument, handled exactly like a link.
-    func open(targetArgument value: String, writer: FlowController, installStep: InstallFlowViewModel.Step) {
-        if refusedByPolicy() { return }
+    /// The `--target ID` launch argument, handled exactly like a build link.
+    func open(targetArgument value: String, writer: FlowController, install: InstallFlowViewModel,
+              installStep: InstallFlowViewModel.Step) {
+        if refusedByPolicy(action: LaunchLink.action) { return }
         guard let id = try? LaunchLink.targetID(value) else {
             linkRefusal = Strings.linkInvalid
             return
@@ -132,12 +151,40 @@ final class AppModeModel: ObservableObject {
         route(LaunchLink.Link(target: id), writer: writer, installStep: installStep)
     }
 
-    /// Links open the writer, so DisableWriteMedia refuses every link, even
-    /// a malformed one, with the organization's text.
-    private func refusedByPolicy() -> Bool {
-        guard policy.disableWriteMedia else { return false }
+    /// The `--migrate IMAGE` launch argument, handled exactly like a migrate
+    /// link.
+    func open(migrateArgument value: String, install: InstallFlowViewModel,
+              installStep: InstallFlowViewModel.Step) {
+        if refusedByPolicy(action: LaunchLink.migrateAction) { return }
+        guard let image = try? LaunchLink.migrateImage(value) else {
+            linkRefusal = Strings.linkInvalid
+            return
+        }
+        routeMigrate(LaunchLink.MigrateLink(image: image), install: install, installStep: installStep)
+    }
+
+    /// A link into a mode the policy turns off is refused with the
+    /// organization's text, even a malformed one: the action is known before
+    /// the rest of the link is read.
+    private func refusedByPolicy(action: String) -> Bool {
+        let disabled = action == LaunchLink.migrateAction ? policy.disableMigrate : policy.disableWriteMedia
+        guard disabled else { return false }
         linkRefusal = ManagedPolicy.turnedOffText
         return true
+    }
+
+    /// A migrate link opens the Mac install and pre-selects its system. The
+    /// install flow refuses on its own (with its notice on the catalog step)
+    /// an image its catalog does not offer, and a link that arrives before
+    /// the catalog loads resolves when it does.
+    private func routeMigrate(_ link: LaunchLink.MigrateLink, install: InstallFlowViewModel,
+                              installStep: InstallFlowViewModel.Step) {
+        if screen == .install, Self.installIsBusy(installStep) {
+            linkRefusal = Strings.linkBusyInstall
+            return
+        }
+        screen = .install
+        install.open(migrate: link)
     }
 
     private func route(_ link: LaunchLink.Link, writer: FlowController, installStep: InstallFlowViewModel.Step) {

@@ -1,5 +1,6 @@
-"""Links from iso.tunaos.org that open the app on a catalog target, and
-links from the Bootables site that open it on a Bootables listing.
+"""Links from iso.tunaos.org that open the app on a catalog target,
+links from the Bootables site that open it on a Bootables listing, and
+links that open it on "Move this computer".
 
 Two equivalent forms for a target (see helper/PROTOCOL.md, "Opening the app
 on a target"):
@@ -7,13 +8,21 @@ on a target"):
     tunaos-media-writer --target yellowfin:gnome:linux/amd64
     tunaos-media-writer 'tunaos-media-writer://build?target=yellowfin%3Agnome%3Alinux%2Famd64'
 
-and one for a listing:
+one for a listing:
 
     tunaos-media-writer 'tunaos-media-writer://build?bootables=ublue-os%2Fbazzite'
 
+and the migrate form (helper/PROTOCOL.md, "Migrating this computer from
+a link"):
+
+    tunaos-media-writer --migrate ohio
+    tunaos-media-writer 'tunaos-media-writer://migrate?image=ohio'
+
 This module only checks the form. Whether the catalog offers the target is
 the flow's decision (Flow.open_target); whether Bootables offers the
-listing, and who signed its image, is the helper's (Controller.open_bootables).
+listing, and who signed its image, is the helper's (Controller.open_bootables);
+whether the migrate catalog offers the image is MigrateFlow's
+(MigrateFlow.set_link).
 """
 
 from __future__ import annotations
@@ -24,9 +33,17 @@ from urllib.parse import parse_qs, urlsplit
 
 SCHEME = "tunaos-media-writer"
 ACTION = "build"
+MIGRATE_ACTION = "migrate"
 
 # base:desktop:os/arch[/variant], as the catalog's target ids are spelled.
 _TARGET_ID = re.compile(r"[a-z0-9][a-z0-9._-]*:[a-z0-9][a-z0-9._-]*:[a-z0-9]+(?:/[a-z0-9._-]+)+")
+
+# A migrate-catalog entry id, as catalog/catalog.json spells it.
+_ENTRY_ID = re.compile(r"[a-z0-9][a-z0-9._-]*")
+
+# The switch modes (docs/migrators.md): keep the old system, replace it
+# wholesale, or try first.
+SWITCH_MODES = ("keep", "replace", "try")
 
 # A manifest digest pins the exact image bytes the link means.
 _DIGEST = re.compile(r"sha256:[0-9a-fA-F]{64}")
@@ -62,6 +79,16 @@ class Link:
     bootables: str = ""
 
 
+@dataclass(frozen=True)
+class MigrateLink:
+    """A parsed migrate link: the image to move to, the manifest digest
+    pin ("" when absent) and the switch mode to pre-select."""
+
+    image: str
+    digest: str = ""
+    switch: str = "keep"
+
+
 def target_id(value: str) -> str:
     """The `--target` value, checked for the shape of a catalog target id."""
     if not _TARGET_ID.fullmatch(value):
@@ -75,6 +102,15 @@ def bootables_listing(value: str) -> str:
     if not match or "--" in match.group("owner"):
         raise LinkError(f"{value!r} is not a Bootables listing (owner/name)")
     return value
+
+
+def migrate_image(value: str) -> str:
+    """The `--migrate` value: a migrate-catalog entry id or an OCI ref."""
+    if len(value) > 1024:
+        raise LinkError(f"{value!r} is too long for a migrate image")
+    if _ENTRY_ID.fullmatch(value) or _CELL_REF.fullmatch(value):
+        return value
+    raise LinkError(f"{value!r} is not a migrate-catalog entry id or an image reference")
 
 
 def _build_link(uri: str):
@@ -145,3 +181,42 @@ def cell_in_namespace(cell: str, image: str) -> bool:
     if len(parts) < 3 or not all(parts[:2]):
         return False
     return cell.startswith(f"{parts[0]}/{parts[1]}/")
+
+
+def action_from_uri(uri: str) -> str:
+    """`build` or `migrate`, from the action of a tunaos-media-writer:// link."""
+    parts = urlsplit(uri)
+    if parts.scheme.lower() != SCHEME:
+        raise LinkError(f"{uri!r} is not a {SCHEME}:// link")
+    action = parts.netloc.lower()
+    if action not in (ACTION, MIGRATE_ACTION) or parts.path not in ("", "/"):
+        raise LinkError(f"{uri!r}: unknown action (expected {SCHEME}://{ACTION} or {SCHEME}://{MIGRATE_ACTION})")
+    return action
+
+
+def migrate_from_uri(uri: str) -> MigrateLink:
+    """The image of a `tunaos-media-writer://migrate?image=ID` link, with
+    its optional digest pin and switch mode."""
+    parts = urlsplit(uri)
+    if parts.scheme.lower() != SCHEME:
+        raise LinkError(f"{uri!r} is not a {SCHEME}:// link")
+    if parts.netloc.lower() != MIGRATE_ACTION or parts.path not in ("", "/"):
+        raise LinkError(f"{uri!r}: unknown action (expected {SCHEME}://{MIGRATE_ACTION}?image=ID)")
+    query = parse_qs(parts.query)
+    images = query.get("image", [])
+    digests = query.get("digest", [])
+    switches = query.get("switch", [])
+    if len(images) != 1:
+        raise LinkError(f"{uri!r}: needs exactly one image=ID")
+    if len(digests) > 1 or len(switches) > 1:
+        raise LinkError(f"{uri!r}: at most one digest= and one switch=")
+    image = migrate_image(images[0])
+    digest = digests[0] if digests else ""
+    if digest and not _DIGEST.fullmatch(digest):
+        raise LinkError(f"{digest!r} is not a manifest digest (sha256:...)")
+    if digest and not _CELL_REF.fullmatch(image):
+        raise LinkError(f"{uri!r}: digest= needs an image reference, not an entry id")
+    switch = switches[0] if switches else "keep"
+    if switch not in SWITCH_MODES:
+        raise LinkError(f"{switch!r} is not a switch mode (keep, replace, try)")
+    return MigrateLink(image, digest, switch)

@@ -102,6 +102,9 @@ public sealed class MediaWriterFlow
     // the target. A refused link selects nothing.
     public void OpenLink(LaunchParse link)
     {
+        // A migrate link is not the writer's: the window routes it to
+        // "Move this PC" instead.
+        if (link.Migrate is not null) return;
         if (Screen == WriterScreen.Working) { Refuse("A write is running, so the link was not opened."); return; }
         if (link.Request is not { } request) { Refuse(link.Refusal ?? LaunchLink.NotABuildLink); return; }
         if (request.Bootables.Length != 0 && bootablesRefusal.Length != 0) { Refuse(bootablesRefusal); return; }

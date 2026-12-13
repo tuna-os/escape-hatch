@@ -458,6 +458,65 @@ from TunaOS.
 | macOS | `CFBundleURLTypes` in `Info.plist`; SwiftUI `onOpenURL` | Launch Services delivers it to the running app's one window |
 | Windows | The MSI (and the setup) writes `HKLM\Software\Classes\tunaos-media-writer` (`URL Protocol`, `shell\open\command` = `"…\bundle\Wootc.Shell.exe" "%1"`); removal deletes the key while it still names that shell | A new instance (the app has no single-instance mode) |
 
+`//migrate` (below) is a second action under the same scheme, not a new
+scheme: the registration above serves both actions, and no platform
+registers anything more for it.
+
+## Migrating this computer from a link
+
+The website opens Escape Hatch on the system the visitor wants to move
+to. That is a GUI contract, not a helper subcommand; all three apps
+implement it the same way.
+
+```
+tunaos-media-writer://migrate?image=ohio
+<app> --migrate ohio
+```
+
+- `image` is a migrate-catalog entry id (the `id` of a
+  `catalog/catalog.json` entry, e.g. `ohio`, `bazzite`,
+  `yellowfin-gnome`) or a full OCI ref (`ghcr.io/tuna-os/ohio:stable`),
+  URL-encoded in the link. An entry id matches
+  `[a-z0-9][a-z0-9._-]*`. An OCI ref has the same shape `cell` takes
+  above, at most 1024 characters, no `..`, no local path.
+- A migrate link selects "Move this computer". Once the probe finishes,
+  the app lands on the choose step with the linked system marked. It
+  never starts a move; the user still picks, checks, reviews and
+  confirms. Back returns to the start page, where "Write a USB
+  installer" is still there.
+- `digest` pins the manifest of an OCI ref (`sha256:` plus 64 hex digits);
+  the move then pulls exactly that digest. The app refuses a `digest`
+  without an OCI ref.
+- `switch` pre-selects the switch mode where the app shows one. Values:
+  `keep` ("Switch now, keep the old system", the default), `replace`
+  (the wholesale direct move), `try` ("Try first"). Any other value
+  refuses the link. Where an app shows no switch mode, the app accepts
+  and records the value. The review shows what will happen.
+- A link that arrives before the probe finishes applies once the offers
+  are known.
+- Refused, with a visible message and nothing selected:
+  - anything that is not `tunaos-media-writer://migrate` with exactly
+    one `image`;
+  - an entry id the migrate catalog does not offer, or an OCI ref that
+    names no offered system;
+  - a `digest` that is not `sha256:` plus 64 hex digits, or a `digest`
+    without an OCI ref;
+  - an unknown `switch` value;
+  - any link while a build, write or migration runs;
+  - a migrate link on a managed device with migration disabled.
+
+  A link is not a source of trust. Any web page can open one. The
+  catalog is.
+- A bare `https://` ISO URL is not an image. The app has no flow that
+  installs from one. A link must not turn the app into a generic
+  downloader.
+
+| | A migrate link while the app runs |
+|---|---|
+| Linux | `GApplication` forwards it to the running window, as for a build link |
+| macOS | Launch Services delivers it to the running app's one window, as for a build link |
+| Windows | A new instance (the app has no single-instance mode), as for a build link |
+
 ## Release assets
 
 `release.yml` publishes, under stable names the website links as

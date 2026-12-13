@@ -68,17 +68,22 @@ public sealed partial record OrganizationPolicy(bool DisableMigrate, bool Disabl
 public enum ShellMode { Migrate, Write, TurnedOff }
 
 // Which modes the window offers, which one it opens on, and the launch link
-// it may open. A link is refused, and selects nothing, when policy turns off
-// writing USB installers.
+// it may open. Each action answers to its own policy: DisableWriteMedia
+// refuses a build link (and a malformed one, which has no action to name),
+// DisableMigrate refuses a migrate link. A refused link selects nothing.
 public sealed record ModeDecision(bool MigrateAvailable, bool WriteAvailable, ShellMode Initial, LaunchParse? Launch, string LinkRefusal)
 {
     public static ModeDecision Decide(OrganizationPolicy policy, LaunchParse? launch)
     {
         bool migrate = !policy.DisableMigrate, write = !policy.DisableWriteMedia;
-        string refusal = launch is not null && !write ? PolicyText.LinkRefused : "";
-        if (!write) launch = null;
+        // A migrate link answers to DisableMigrate; anything else answers to
+        // DisableWriteMedia, as before.
+        bool refused = launch is not null && (launch.Migrate is not null ? !migrate : !write);
+        string refusal = refused ? PolicyText.LinkRefused : "";
+        if (refused) launch = null;
         var initial = !migrate && !write ? ShellMode.TurnedOff
-            : !migrate || launch is not null ? ShellMode.Write
+            : launch?.Migrate is not null ? ShellMode.Migrate
+            : !migrate || launch?.Request is not null ? ShellMode.Write
             : ShellMode.Migrate;
         return new(migrate, write, initial, launch, refusal);
     }

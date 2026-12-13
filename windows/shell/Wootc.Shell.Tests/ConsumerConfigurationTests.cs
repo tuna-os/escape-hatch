@@ -1,4 +1,5 @@
 using Wootc.Shell.Core;
+using Wootc.Shell.Core.MediaWriter;
 using Wootc.Shell.Engine;
 using Xunit;
 
@@ -475,5 +476,101 @@ public sealed class ConsumerConfigurationTests
         }, "hosted-current").Mapped);
         Assert.True(named.ReplaceWindows);
         Assert.True(named.CreateDraft().ReplaceWindows);
+    }
+
+    // Migrate links (tunaos-media-writer://migrate?image=…)
+
+    private const string DakotaReference = "ghcr.io/projectbluefin/dakota:stable";
+    private const string Digest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    private static ConfigurationCatalogue TwoImageCatalogue() => new(1, "wootc", "embedded", new string('a', 64),
+        new[]
+        {
+            new ConfigurationImage("yellowfin", "Yellowfin GNOME", Reference, "green", true, "", false, "", false),
+            new ConfigurationImage("dakota", "Dakota", DakotaReference, "experimental", true, "", false, "", false),
+        }, "alpha", false,
+        new ConfigurationDefaults(40, "tpm2-luks", "auto", false, false), new[] { new ConfigurationStorage(StorageId, "F",
+            "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222", "0123456789abcdef", 128L * 1024 * 1024 * 1024, 100) });
+
+    private static ConsumerConfiguration Linked(string image, string digest = "", string mode = "keep")
+    {
+        var model = new ConsumerConfiguration("wootc");
+        model.ApplyCatalogue(TwoImageCatalogue());
+        model.SetMigrateLink(new MigrateRequest(image, digest, mode));
+        return model;
+    }
+
+    [Fact]
+    public void AMigrateLinkPreselectsItsSystemByEntryId()
+    {
+        var model = Linked("dakota");
+        Assert.Equal("dakota", model.SelectedImage?.Id);
+        Assert.Equal("dakota", model.LinkedImage?.Id);
+        Assert.Equal(DakotaReference, model.LinkedImageRef);
+        Assert.Equal("keep", model.LinkedSwitch);
+        Assert.Equal("", model.LinkNotice);
+    }
+
+    [Fact]
+    public void AMigrateLinkPreselectsItsSystemByImageReference()
+    {
+        var model = Linked(DakotaReference);
+        Assert.Equal("dakota", model.SelectedImage?.Id);
+        Assert.Equal(DakotaReference, model.EffectiveImageRef(model.SelectedImage!));
+    }
+
+    [Fact]
+    public void AMigrateLinkDigestPinReplacesTheTagInTheDraft()
+    {
+        var model = Linked(DakotaReference, Digest);
+        string pinned = "ghcr.io/projectbluefin/dakota@" + Digest;
+        Assert.Equal(pinned, model.LinkedImageRef);
+        Assert.Equal(pinned, model.EffectiveImageRef(model.SelectedImage!));
+        Assert.True(model.SelectStorage(StorageId));
+        model.Username = "linux_user";
+        model.Password = model.PasswordConfirmation = "public fixture password";
+        model.Hostname = "linux-pc";
+        model.ApplyInstallSpace(new(pinned, "F", ConsumerConfiguration.MinimumInstallReserveGb, "registry"));
+        Assert.Equal(pinned, model.CreateDraft().ImageRef);
+        Assert.False(model.ReplaceWindows, "a link's switch=replace is recorded, never applied to ReplaceWindows");
+    }
+
+    [Fact]
+    public void AMigrateLinkSwitchModeIsRecordedNotApplied()
+    {
+        var model = Linked("dakota", "", "replace");
+        Assert.Equal("replace", model.LinkedSwitch);
+        Assert.False(model.ReplaceWindows);
+    }
+
+    [Fact]
+    public void AMigrateLinkWaitsForTheCatalogue()
+    {
+        var model = new ConsumerConfiguration("wootc");
+        model.SetMigrateLink(new MigrateRequest("dakota"));
+        Assert.Null(model.SelectedImage); // nothing to match before the catalogue loads
+        model.ApplyCatalogue(TwoImageCatalogue());
+        Assert.Equal("dakota", model.SelectedImage?.Id);
+        Assert.Equal("dakota", model.LinkedImage?.Id);
+    }
+
+    [Fact]
+    public void AMigrateLinkForAnUnknownSystemIsRefused()
+    {
+        var model = Linked("ohio");
+        Assert.Null(model.SelectedImage);
+        Assert.Null(model.LinkedImage);
+        Assert.Equal("This link cannot be opened. The catalogue does not offer ohio.", model.LinkNotice);
+    }
+
+    [Fact]
+    public void PickingAnotherSystemClearsTheLink()
+    {
+        var model = Linked("dakota");
+        Assert.True(model.SelectImage("yellowfin"));
+        Assert.Null(model.LinkedImage);
+        Assert.Equal("", model.LinkedImageRef);
+        Assert.Equal("keep", model.LinkedSwitch);
+        Assert.Equal(Reference, model.EffectiveImageRef(model.SelectedImage!));
     }
 }
