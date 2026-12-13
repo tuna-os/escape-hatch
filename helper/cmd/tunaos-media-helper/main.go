@@ -366,7 +366,7 @@ func checkImage(ctx context.Context, stderr io.Writer, image, signedBy string) (
 	}
 	checker, err := customChecker()
 	if err != nil {
-		return nil, err
+		return nil, setupError(err)
 	}
 	res, err := checker.Resolve(ctx, registry.New(customRegistry), image, signer)
 	switch {
@@ -388,6 +388,10 @@ func checkImage(ctx context.Context, stderr io.Writer, image, signedBy string) (
 	if errors.As(err, &fe) {
 		return nil, protocol.Wrap(protocol.KindNetwork, err, "Could not check the image on the server. Check your internet connection and try again.")
 	}
+	var se *imagesig.SetupError
+	if errors.As(err, &se) {
+		return nil, setupError(err)
+	}
 	return nil, signatureError(err, "other-signer", signer, fmt.Sprintf("%s did not sign this image on its main branch. The app does not build it.", signer))
 }
 
@@ -397,6 +401,12 @@ func checkImage(ctx context.Context, stderr io.Writer, image, signedBy string) (
 func signatureError(err error, reason string, signer imagesig.Signer, message string) error {
 	return &protocol.Error{Kind: protocol.KindSignature, Message: message, Err: err,
 		Extra: map[string]any{"reason": reason, "signedBy": signer.String()}}
+}
+
+// setupError reports a fault in the helper's own signature check. The image
+// and the signer are not at fault, so it is not a `signature` error.
+func setupError(err error) error {
+	return protocol.Wrap(protocol.KindEngine, err, "The app could not start its signature check. Install the app again.")
 }
 
 func isForbidden(err error) bool {

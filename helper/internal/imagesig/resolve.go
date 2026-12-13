@@ -110,12 +110,13 @@ func (c *Checker) Resolve(ctx context.Context, cl *registry.Client, ref string, 
 		return nil, &FetchError{err}
 	}
 	if len(pm.Manifests) > 0 {
-		return nil, fmt.Errorf("%s@%s is an index, not a platform manifest", repo, pick.Digest)
+		return nil, fmt.Errorf("%s@%s is an index, not a platform manifest: %w", repo, pick.Digest, registry.PlatformNotFound)
 	}
 	r.CompressedSize = layerBytes(pm)
 	indexErr := c.Verify(ctx, cl, repo, top, signer)
 	var fe *FetchError
-	if errors.As(indexErr, &fe) {
+	var se *SetupError
+	if errors.As(indexErr, &fe) || errors.As(indexErr, &se) {
 		return nil, indexErr
 	}
 	if indexErr == nil {
@@ -123,7 +124,7 @@ func (c *Checker) Resolve(ctx context.Context, cl *registry.Client, ref string, 
 		return r, nil
 	}
 	if err := c.Verify(ctx, cl, repo, pick.Digest, signer); err != nil {
-		if errors.As(err, &fe) {
+		if errors.As(err, &fe) || errors.As(err, &se) {
 			return nil, err
 		}
 		if errors.Is(indexErr, ErrNoSignature) && errors.Is(err, ErrNoSignature) {

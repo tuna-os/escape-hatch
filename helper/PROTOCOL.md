@@ -200,7 +200,9 @@ Error kinds with extra fields:
    workflow) does not pass: the run must belong to `OWNER/REPO`. A bundle
    signed with a key, not keyless, does not pass. An image that is not
    found or not public is a `usage` error; a registry that cannot be read
-   is a `network` error, never a `signature` error.
+   is a `network` error, never a `signature` error. A fault in the helper's
+   own check, such as a trust root that does not load, is an `engine`
+   error.
 
 ## Opening the app on a target
 

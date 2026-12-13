@@ -132,19 +132,27 @@ type FetchError struct{ Err error }
 func (e *FetchError) Error() string { return e.Err.Error() }
 func (e *FetchError) Unwrap() error { return e.Err }
 
+// SetupError is a fault in the helper's own signature check (its trust root
+// or verifier), not in the image. A caller never reports it as a wrong
+// signer.
+type SetupError struct{ Err error }
+
+func (e *SetupError) Error() string { return e.Err.Error() }
+func (e *SetupError) Unwrap() error { return e.Err }
+
 // VerifyBundle checks one Sigstore bundle: it signs digest, and signer's
 // main branch made it.
 func (c *Checker) VerifyBundle(raw []byte, digest string, signer Signer) error {
 	if c == nil || c.Roots == nil {
-		return errors.New("signature check needs a Sigstore trust root")
+		return &SetupError{errors.New("signature check needs a Sigstore trust root")}
 	}
 	sum, err := digestBytes(digest)
 	if err != nil {
-		return err
+		return &FetchError{err}
 	}
 	sanRE, err := regexp.Compile(signer.IdentityRegexp())
 	if err != nil {
-		return err
+		return &SetupError{err}
 	}
 	id := verify.CertificateIdentity{
 		SubjectAlternativeName: verify.SubjectAlternativeNameMatcher{Regexp: *sanRE},
@@ -153,7 +161,7 @@ func (c *Checker) VerifyBundle(raw []byte, digest string, signer Signer) error {
 	}
 	v, err := verify.NewVerifier(c.Roots, c.options()...)
 	if err != nil {
-		return fmt.Errorf("signature verifier: %w", err)
+		return &SetupError{fmt.Errorf("signature verifier: %w", err)}
 	}
 	var b bundle.Bundle
 	if err := b.UnmarshalJSON(raw); err != nil {
@@ -208,6 +216,11 @@ func (c *Checker) Verify(ctx context.Context, cl *registry.Client, repo, digest 
 		if err == nil {
 			return nil
 		}
+		var se *SetupError
+		var fe *FetchError
+		if errors.As(err, &se) || errors.As(err, &fe) {
+			return err
+		}
 		errs = append(errs, err)
 	}
 	return fmt.Errorf("no signature of %s by %s: %w", digest, signer, errors.Join(errs...))
@@ -236,7 +249,9 @@ func FetchBundles(ctx context.Context, cl *registry.Client, repo, digest string)
 		Manifests []registry.Descriptor `json:"manifests"`
 	}
 	if err := json.Unmarshal(raw, &idx); err != nil {
-		return nil, fmt.Errorf("referrers of %s: %w", digest, err)
+		// The registry sent something that is not a referrers index: a
+		// fault in what it served, never a statement about the signer.
+		return nil, &FetchError{fmt.Errorf("referrers of %s: %w", digest, err)}
 	}
 	var out [][]byte
 	for _, d := range idx.Manifests {

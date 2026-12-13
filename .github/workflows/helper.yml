@@ -193,6 +193,11 @@ jobs:
             local ev; ev="$(tail -n 1 "$RUNNER_TEMP/ev.jsonl")"
             echo "$1 signed by $2 -> exit $rc: $ev"
             echo "| \`$1\` | \`$2\` | \`$ev\` |" >> "$GITHUB_STEP_SUMMARY"
+            # ghcr.io could not be read: that says nothing about the helper.
+            if [ "$rc" != 0 ] && jq -e '.event == "error" and .kind == "network"' <<<"$ev" > /dev/null; then
+              echo "::warning::$1: ghcr.io could not be read, case not checked"
+              return 0
+            fi
             if [ "$3" = signature ]; then
               [ "$rc" = 0 ] && jq -e --arg s "$2" '.event == "signature" and .signedBy == $s' <<<"$ev" > /dev/null
             else

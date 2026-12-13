@@ -57,6 +57,22 @@ func TestCheckImage(t *testing.T) {
 	}
 }
 
+// A fault in the helper's own check is an engine error, not a wrong signer.
+func TestCheckImageSetupFault(t *testing.T) {
+	ca, reg, d := fakeCustomRegistry(t)
+	reg.Attach(d, ca.Signature(t, imagesigtest.GoodCert(), d))
+	for name, checker := range map[string]func() (*imagesig.Checker, error){
+		"no trust root":     func() (*imagesig.Checker, error) { return &imagesig.Checker{}, nil },
+		"broken trust root": func() (*imagesig.Checker, error) { return imagesig.NewChecker([]byte("{")) },
+	} {
+		customChecker = checker
+		code, evs := call(t, "check-image", "--image", customRef, "--signed-by", imagesigtest.Repo)
+		if e := last(evs); code != protocol.ExitFailure || e["kind"] != "engine" {
+			t.Errorf("%s: %d %v", name, code, evs)
+		}
+	}
+}
+
 func TestCustomImageUsageErrors(t *testing.T) {
 	for _, args := range [][]string{
 		{"check-image"},

@@ -2,6 +2,7 @@ package imagesig_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http/httptest"
 	"strings"
@@ -237,5 +238,53 @@ func TestResolvePinsTheCheckedDigest(t *testing.T) {
 	var fe *imagesig.FetchError
 	if !errors.As(err, &fe) || !registry.IsNotFound(err) {
 		t.Fatalf("missing tag: %v", err)
+	}
+}
+
+// A fault that is not about the signer is never reported as a wrong signer.
+func TestFaultsAreNotWrongSigners(t *testing.T) {
+	ca := imagesigtest.NewCA(t)
+	d := imageDigest("image")
+	ctx := context.Background()
+	signer := mustSigner(t, testRepo)
+
+	// The registry serves something that is not a referrers index.
+	reg := imagesigtest.NewRegistry()
+	reg.Manifests[strings.Replace(d, ":", "-", 1)] = []byte("not json")
+	var fe *imagesig.FetchError
+	if err := ca.Checker().Verify(ctx, serve(t, reg), testRepo, d, signer); !errors.As(err, &fe) {
+		t.Fatalf("broken referrers index: %v, want a FetchError", err)
+	}
+
+	// The helper has no trust root: a setup fault, even with bundles present.
+	reg = imagesigtest.NewRegistry()
+	reg.Attach(d, ca.Signature(t, imagesigtest.CertFor("someone/else"), d))
+	reg.Attach(d, ca.Signature(t, imagesigtest.GoodCert(), d))
+	var se *imagesig.SetupError
+	if err := (&imagesig.Checker{}).Verify(ctx, serve(t, reg), testRepo, d, signer); !errors.As(err, &se) {
+		t.Fatalf("no trust root: %v, want a SetupError", err)
+	}
+	if err := (&imagesig.Checker{}).VerifyBundle(ca.Signature(t, imagesigtest.GoodCert(), d), d, signer); !errors.As(err, &se) {
+		t.Fatalf("no trust root, one bundle: %v, want a SetupError", err)
+	}
+}
+
+func TestResolveRefusesANestedIndex(t *testing.T) {
+	ca := imagesigtest.NewCA(t)
+	reg := imagesigtest.NewRegistry()
+	// The amd64 entry of :multi is itself an index.
+	inner, _ := reg.PushIndex("inner")
+	outer, _ := json.Marshal(map[string]any{
+		"schemaVersion": 2,
+		"mediaType":     "application/vnd.oci.image.index.v1+json",
+		"manifests": []map[string]any{{
+			"mediaType": "application/vnd.oci.image.index.v1+json", "digest": inner, "size": len(reg.Manifests[inner]),
+			"platform": map[string]string{"architecture": "amd64", "os": "linux"},
+		}},
+	})
+	reg.Manifests[imagesigtest.Digest(outer)], reg.Manifests["multi"] = outer, outer
+	_, err := ca.Checker().Resolve(context.Background(), serve(t, reg), "ghcr.io/"+testRepo+":multi", mustSigner(t, testRepo))
+	if !errors.Is(err, registry.PlatformNotFound) {
+		t.Fatalf("nested index: %v, want PlatformNotFound", err)
 	}
 }
