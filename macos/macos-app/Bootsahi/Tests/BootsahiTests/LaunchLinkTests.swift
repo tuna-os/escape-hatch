@@ -193,18 +193,22 @@ final class LaunchLinkTests: XCTestCase {
     }
 
     func testMigrateLinkResolvesByEntryIDAndByImageRef() {
-        XCTAssertEqual(LaunchLink.MigrateLink(image: "dakota").resolve(in: offers),
-                       ("ghcr.io/projectbluefin/dakota:stable", "ghcr.io/projectbluefin/dakota:stable"))
-        XCTAssertEqual(LaunchLink.MigrateLink(image: "ghcr.io/projectbluefin/dakota:stable").resolve(in: offers),
-                       ("ghcr.io/projectbluefin/dakota:stable", "ghcr.io/projectbluefin/dakota:stable"))
+        let byID = LaunchLink.MigrateLink(image: "dakota").resolve(in: offers)
+        XCTAssertEqual(byID?.imgref, "ghcr.io/projectbluefin/dakota:stable")
+        XCTAssertEqual(byID?.effectiveRef, "ghcr.io/projectbluefin/dakota:stable")
+        let byRef = LaunchLink.MigrateLink(image: "ghcr.io/projectbluefin/dakota:stable").resolve(in: offers)
+        XCTAssertEqual(byRef?.imgref, "ghcr.io/projectbluefin/dakota:stable")
+        XCTAssertEqual(byRef?.effectiveRef, "ghcr.io/projectbluefin/dakota:stable")
     }
 
     func testMigrateLinkDigestPinReplacesTheTag() {
         let pinned = "ghcr.io/projectbluefin/dakota@\(digest)"
-        XCTAssertEqual(LaunchLink.MigrateLink(image: "ghcr.io/projectbluefin/dakota:stable", digest: digest).resolve(in: offers),
-                       ("ghcr.io/projectbluefin/dakota:stable", pinned))
-        XCTAssertEqual(LaunchLink.MigrateLink(image: "ghcr.io/projectbluefin/dakota@\(digest)").resolve(in: offers),
-                       ("ghcr.io/projectbluefin/dakota:stable", pinned))
+        let byDigest = LaunchLink.MigrateLink(image: "ghcr.io/projectbluefin/dakota:stable", digest: digest).resolve(in: offers)
+        XCTAssertEqual(byDigest?.imgref, "ghcr.io/projectbluefin/dakota:stable")
+        XCTAssertEqual(byDigest?.effectiveRef, pinned)
+        let byRef = LaunchLink.MigrateLink(image: "ghcr.io/projectbluefin/dakota@\(digest)").resolve(in: offers)
+        XCTAssertEqual(byRef?.imgref, "ghcr.io/projectbluefin/dakota:stable")
+        XCTAssertEqual(byRef?.effectiveRef, pinned)
     }
 
     func testMigrateLinkRefusesWhatNoOfferNames() {

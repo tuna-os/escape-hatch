@@ -157,7 +157,9 @@ final class InstallFlowViewModelTests: XCTestCase {
     private var grouper: CatalogEntry {
         entry("ghcr.io/tuna-os/grouper:gnome-asahi", catalogId: "grouper-gnome")
     }
-    private var catalog: Catalog { Catalog(generatedAt: "t", entries: [bonito, grouper]) }
+    // Bootsahi.Catalog: MediaWriterCore has a Catalog of its own, and the
+    // test target imports both modules.
+    private var catalog: Bootsahi.Catalog { Bootsahi.Catalog(generatedAt: "t", entries: [bonito, grouper]) }
     private let digest = "sha256:" + String(repeating: "0123456789abcdef", count: 4)
 
     func testMigrateLinkPreselectsByEntryID() {
