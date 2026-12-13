@@ -215,6 +215,12 @@ func build(ctx context.Context, em *protocol.Emitter, stderr io.Writer, target, 
 		if err != nil {
 			return protocol.Wrap(protocol.KindUsage, err, "This image cannot be built.")
 		}
+		// A target with a pinned installer image stages the prepared
+		// image instead of building one; targets without a pin keep the
+		// old builder.
+		if req.Cell != "" {
+			return medium(ctx, em, stderr, req.Cell, out, true, "")
+		}
 		if doc, err = json.Marshal(req); err != nil {
 			return err
 		}

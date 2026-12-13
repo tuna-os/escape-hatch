@@ -253,7 +253,16 @@ public struct FlowState: Equatable, Sendable {
     }
 
     public var source: BuildSource? {
-        request ?? selectedTarget.map(BuildSource.target)
+        if let request { return request }
+        guard let target = selectedTarget else { return nil }
+        // A target with a pinned installer image stages the prepared image
+        // instead of building one: the cell and its manifest digest ride
+        // the source exactly like a deep link's, so the cell path (medium
+        // + digest check) applies unchanged.
+        if let pin = target.installer {
+            return .cell(target: target, ref: pin.ref, digest: pin.manifestDigest)
+        }
+        return .target(target)
     }
 
     public var selectedDrive: Drive? {

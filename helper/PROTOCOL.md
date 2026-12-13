@@ -65,6 +65,24 @@ Error kinds with extra fields:
    builder-config facet order. GUIs show standard/generic targets for the host
    architecture by default.
 
+   A target whose snapshot entry carries a pinned prepared installer image
+   also carries it, with all six fields:
+
+   ```
+   "installer":{"ref":"ghcr.io/tuna-os/ohio-installer:ohio-tuna-20261213",
+                "manifestDigest":"sha256:...","sha256":"sha256:...",
+                "sizeBytes":22579003904,
+                "receiptDigest":"sha256:...",
+                "cosignIdentity":"https://github.com/tuna-os/tunaOS/.github/workflows/image-installer.yml@<sha>"}
+   ```
+
+   The pin is the exact image CI qualified, by digest. A missing or
+   malformed pin reads as no pin: no installer medium for that cell, never
+   a guessed reference. The apps fetch a pinned image with `medium`
+   instead of building an ISO for the target, and the helper verifies the
+   cell's keyless signature and qualification receipt before a byte is
+   written.
+
    A base `label` names the distribution ("Fedora 44"), never the code name.
    An app shows the pair as "TunaOS GNOME · based on Fedora 44"
    (`catalog/README.md`, "Display names"). The `id` is the code name in lower
@@ -75,6 +93,8 @@ Error kinds with extra fields:
    that catalog target (BuildRequest v1 constructed the same way as
    `buildRequestFromForm` in `app/public/app.js`: pinned resolvedInputs,
    per-desktop `default_flatpaks` from builder-config, outputFilename, label).
+   When the target carries a pinned installer image (see `catalog` above),
+   `build --target` stages that image with `medium` instead of building.
    Emits progress events, then
    `{"event":"done","path":"/abs/out.iso","bytes":N,"sha256":"..."}`.
 

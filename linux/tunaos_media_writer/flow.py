@@ -115,6 +115,18 @@ class Source:
             desktop=desktop.label if desktop else target.desktop,
             base=base.label if base else target.base,
         )
+        # A target with a pinned installer image stages the prepared image
+        # instead of building one: the cell and its manifest digest ride
+        # the source exactly like a deep link's, so the controller's cell
+        # path (medium + digest check) applies unchanged.
+        if target.installer is not None:
+            return cls(
+                label=label,
+                save_name=f"tunaos-{target.base}-{target.desktop}.iso",
+                target_id=target.id,
+                cell=target.installer.ref,
+                digest=target.installer.manifest_digest,
+            )
         return cls(label=label, save_name=f"tunaos-{target.base}-{target.desktop}.iso", target_id=target.id)
 
     @classmethod

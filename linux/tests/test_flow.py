@@ -150,6 +150,47 @@ def test_source_from_target_and_request(tmp_path):
             Source.from_request(path, bad)
 
 
+def test_source_from_target_with_installer_pin_stages_the_cell():
+    # The pin values are Ohio's published installer image (image-installer
+    # run 49049779386). The pinned source rides the existing cell path:
+    # medium + the manifest-digest check, exactly like a deep link's.
+    from tunaos_media_writer.catalog import InstallerPin
+
+    catalog = Catalog.from_event(
+        {
+            "desktops": [{"id": "tuna", "label": "Tuna Desktop"}],
+            "bases": [{"id": "ohio", "label": "GNOME OS"}],
+            "targets": [
+                {
+                    "id": "ohio:tuna:linux/amd64",
+                    "base": "ohio",
+                    "desktop": "tuna",
+                    "platform": "linux/amd64",
+                    "image": "ghcr.io/tuna-os/ohio:stable",
+                    "installer": {
+                        "ref": "ghcr.io/tuna-os/ohio-installer:ohio-tuna-20261213",
+                        "manifestDigest": "sha256:a886d4719f2a6384989471762e52c4cebaa63d3c1d4ab47085bbebd99ec8a7ed",
+                        "sha256": "sha256:327cabd40d2e7fac48affaad686b49639bcfbfb0547bbae4c1a573e070dc9921",
+                        "sizeBytes": 22579003904,
+                        "receiptDigest": "sha256:111da880268b37131ffcff2c08de15b66c895ce835e00670c0b59b428ad964f6",
+                        "cosignIdentity": "https://github.com/tuna-os/tunaOS/.github/workflows/image-installer.yml@c8eb42170503ea21e9f3d93e373df78ec612906f",
+                    },
+                }
+            ],
+        }
+    )
+    source = Source.from_target(catalog, catalog.targets[0])
+    assert source.cell == "ghcr.io/tuna-os/ohio-installer:ohio-tuna-20261213"
+    assert source.digest == "sha256:a886d4719f2a6384989471762e52c4cebaa63d3c1d4ab47085bbebd99ec8a7ed"
+    assert source.target_id == "ohio:tuna:linux/amd64"
+    assert source.build_args() == ["--cell", "ghcr.io/tuna-os/ohio-installer:ohio-tuna-20261213"]
+    assert source.cell_text == (
+        "ghcr.io/tuna-os/ohio-installer:ohio-tuna-20261213 "
+        "(sha256:a886d4719f2a6384989471762e52c4cebaa63d3c1d4ab47085bbebd99ec8a7ed)"
+    )
+    assert isinstance(catalog.targets[0].installer, InstallerPin)
+
+
 def test_open_target_before_catalog_waits_then_selects(catalog_event):
     flow = Flow()
     flow.open_target("yellowfin:kde:linux/amd64")

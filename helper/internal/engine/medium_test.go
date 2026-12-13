@@ -261,7 +261,7 @@ func TestSignerFor(t *testing.T) {
 }
 
 func TestSiblingIdentityNeedsTheTunaOSWorkflowAtACommit(t *testing.T) {
-	re := regexp.MustCompile(siblingSigner("brussels").IdentityRegexp)
+	re := regexp.MustCompile(siblingSigner("brussels", "refs/heads/main").IdentityRegexp)
 	ok := "https://github.com/tuna-os/tunaOS/.github/workflows/image-installer.yml@2c2c2f1023a9132caa1ac49138e54e3fdbdf14d4"
 	if !re.MatchString(ok) {
 		t.Fatalf("%s refused", ok)

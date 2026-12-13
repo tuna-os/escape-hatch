@@ -99,10 +99,26 @@ public struct Catalog: Codable, Equatable, Sendable {
         public var image: String?
         public var compressedSize: Int64?
         public var browserQualified: Bool?
+        /// A pinned prepared installer image for this target, when the
+        /// catalog carries one. The app fetches it with `medium` instead
+        /// of building an ISO for the target. Absent when there is no pin.
+        public var installer: InstallerPin?
 
         public var isStandardGeneric: Bool {
             (edition ?? "standard") == "standard" && (hardware ?? "generic") == "generic"
         }
+    }
+
+    /// A pinned prepared installer image: the exact image CI qualified, by
+    /// digest (the helper's catalog event carries the same six fields). The
+    /// helper validates the pin; the app never guesses one.
+    public struct InstallerPin: Codable, Equatable, Hashable, Sendable {
+        public var ref: String
+        public var manifestDigest: String
+        public var sha256: String
+        public var sizeBytes: Int64
+        public var receiptDigest: String
+        public var cosignIdentity: String
     }
 }
 
