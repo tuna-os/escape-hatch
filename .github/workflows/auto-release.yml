@@ -52,7 +52,7 @@ concurrency:
 jobs:
   release:
     if: >-
-      github.repository == 'tuna-os/media-writer' &&
+      github.repository == 'tuna-os/escape-hatch' &&
       (github.event_name != 'workflow_run' ||
        (github.event.workflow_run.event == 'push' &&
         github.event.workflow_run.head_branch == 'main' &&
