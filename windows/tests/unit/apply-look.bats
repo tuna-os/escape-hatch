@@ -180,3 +180,30 @@ CFG
     [ "$status" -eq 0 ]
     [[ "$output" != *"import Windows wallpapers"* ]]
 }
+
+# niri keeps the wallpaper in a shell file that runs at each login, so the
+# file name must never be able to add a command to it.
+niri_with_swaybg() {
+    mkdir -p "$BATS_TEST_TMPDIR/bin"
+    printf '#!/bin/sh\nexit 0\n' >"$BATS_TEST_TMPDIR/bin/swaybg"
+    chmod +x "$BATS_TEST_TMPDIR/bin/swaybg"
+    WOOTC_DRYRUN=0 PATH="$BATS_TEST_TMPDIR/bin:$PATH" XDG_CURRENT_DESKTOP=niri run bash "$AL"
+}
+
+@test "niri: a wallpaper name with shell characters is not used" {
+    printf '{"keyboardLayout":"us"}\n' >"$SLURP/slurp.json"
+    touch "$SLURP/wallpaper.\$(touch ran).jpg" "$SLURP/wallpaper.\`touch ran\`" "$SLURP/wallpaper.a\"; touch ran; \"b"
+    niri_with_swaybg
+    [ "$status" -eq 0 ]
+    [ ! -e "$HOME/.config/wootc/wallpaper.sh" ]
+}
+
+@test "niri: a plain wallpaper name is still used" {
+    printf '{"keyboardLayout":"us"}\n' >"$SLURP/slurp.json"
+    touch "$SLURP/wallpaper.\$(touch ran).jpg" "$SLURP/wallpaper.png"
+    niri_with_swaybg
+    [ "$status" -eq 0 ]
+    grep -qxF "exec swaybg -m fill -i \"$SLURP/wallpaper.png\"" "$HOME/.config/wootc/wallpaper.sh"
+    (cd "$BATS_TEST_TMPDIR" && PATH="$BATS_TEST_TMPDIR/bin:$PATH" sh "$HOME/.config/wootc/wallpaper.sh")
+    [ ! -e "$BATS_TEST_TMPDIR/ran" ]
+}

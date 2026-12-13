@@ -244,13 +244,14 @@ find_bitlocker_profiles() {
     # FUSE mount without allow_other is closed to every account but root: the
     # Documents copy runs as the Linux user and the read-only binds are read
     # as that user, so without it nothing reached the home (run 47550326867).
-    # Same options as the host volume's own ntfs-3g mount.
+    # Same options as the host volume's own ntfs-3g mount. nosuid,nodev
+    # as on the host volume: no file there gets another account's rights.
     local driver=""
-    if mount -t ntfs3 -o ro "/dev/mapper/${mapper}" "$mnt" 2>/dev/null; then
+    if mount -t ntfs3 -o ro,nosuid,nodev "/dev/mapper/${mapper}" "$mnt" 2>/dev/null; then
         driver=ntfs3
-    elif mount -t ntfs3 -o ro,force "/dev/mapper/${mapper}" "$mnt" 2>/dev/null; then
+    elif mount -t ntfs3 -o ro,force,nosuid,nodev "/dev/mapper/${mapper}" "$mnt" 2>/dev/null; then
         driver="ntfs3 (forced: Windows left the volume dirty)"
-    elif mount -t ntfs-3g -o ro,allow_other "/dev/mapper/${mapper}" "$mnt" 2>/dev/null; then
+    elif mount -t ntfs-3g -o ro,allow_other,nosuid,nodev "/dev/mapper/${mapper}" "$mnt" 2>/dev/null; then
         driver=ntfs-3g
     else
         warn "could not mount unlocked BitLocker volume — NTFS driver issue"
@@ -546,6 +547,36 @@ mkdir_in_home() {
 # user-places.xbel instead, so KDE gets its own entry below or the bookmark
 # simply does not exist on half the catalog.
 add_host_bookmark() {
+    local home="$1"
+    as_home_owner "$home" bash -c "$(declare -f mkdir_in_home write_host_bookmarks add_host_bookmark_kde)
+write_host_bookmarks \"\$1\"" wootc-bookmarks "$home" ||
+        warn "the Windows drive bookmark was not added in $home"
+}
+
+# as_home_owner <home> <command...>: run <command> with the uid and gid of
+# the account that owns <home>, and with no other group.
+#
+# This unit is root, and the account can put a symlink at any path below its
+# home. A write, a create or a chown that root does there goes where the
+# symlink points: the bookmark line landed in a root-owned file of the
+# account's choice, and that file was then given to the account. A check for
+# a symlink before the write does not help, because the account can change
+# the path after the check. With the account's own uid a symlink gives it
+# nothing that it did not have. A home that root owns is refused.
+as_home_owner() {
+    local home="$1" owner
+    shift
+    owner=$(stat -c %u:%g -- "$home" 2>/dev/null) || return 1
+    [[ "${owner%%:*}" != 0 ]] || return 1
+    if [[ "${owner%%:*}" == "$(id -u)" ]]; then
+        "$@"
+        return
+    fi
+    setpriv --reuid="${owner%%:*}" --regid="${owner##*:}" --clear-groups -- "$@"
+}
+
+# Runs as the home's owner (as_home_owner), never as root.
+write_host_bookmarks() {
     local home="$1" uri="file:///run/wootc/host Windows drive (read-only)" gen bm
     for gen in gtk-3.0 gtk-4.0; do
         bm="$home/.config/$gen/bookmarks"
@@ -553,7 +584,6 @@ add_host_bookmark() {
         if ! grep -qsF "$uri" "$bm" 2>/dev/null; then
             echo "$uri" >> "$bm" 2>/dev/null || true
         fi
-        chown --reference="$home" "${bm%/*}" "$bm" 2>/dev/null || true
     done
     add_host_bookmark_kde "$home"
 }
@@ -564,6 +594,7 @@ add_host_bookmark() {
 # on first load, so seeding a minimal XBEL with only our entry is safe — the
 # defaults still appear. When it exists, append the bookmark before the
 # closing tag, never duplicated (keyed on the href).
+# Runs as the home's owner (as_home_owner), never as root.
 add_host_bookmark_kde() {
     # Two statements: `local a=$1 b=$a/...` expands $a BEFORE the first
     # assignment lands, so xbel silently became "/.local/…" (filesystem root).
@@ -596,7 +627,6 @@ add_host_bookmark_kde() {
             "$entry" \
             '</xbel>' > "$xbel" 2>/dev/null || true
     fi
-    chown --reference="$home" "${xbel%/*}" "$xbel" 2>/dev/null || true
 }
 
 # A boot that ended without a clean shutdown left Windows' read-only folder

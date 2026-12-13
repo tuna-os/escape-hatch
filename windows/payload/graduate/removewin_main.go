@@ -92,6 +92,7 @@ func removeWindowsMain(args []string) int {
 			return 0
 		}
 		*resume, *reboot = true, true
+		r.Auto = true
 		fallthrough
 	case "run":
 		if !*confirm && !*resume {

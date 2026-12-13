@@ -58,6 +58,9 @@ const (
 
 	rwBootsNeeded = 3
 	rwWaitNeeded  = 24 * time.Hour
+	// rwVarArmsMax is how many times the boot service arms the /var move
+	// again by itself after a restart that did not move /var.
+	rwVarArmsMax = 3
 
 	exitRebootRequired = 10
 )
@@ -93,6 +96,8 @@ type rwState struct {
 	VarPartUUID   string           `json:"varPartUuid,omitempty"`
 	VarFSUUID     string           `json:"varFsUuid,omitempty"`
 	VarFS         string           `json:"varFs,omitempty"`
+	VarArms       int              `json:"varArms,omitempty"`
+	VarMoveError  string           `json:"varMoveError,omitempty"`
 	Converted     []string         `json:"converted,omitempty"`
 	Reason        string           `json:"reason,omitempty"`
 }
@@ -113,6 +118,7 @@ type removeWindows struct {
 	Now   func() time.Time
 	Out   io.Writer
 	Drive bool // E2E drive mode: no wait for 3 boots and 24 hours
+	Auto  bool // the boot service runs this, not a person
 }
 
 func (r *removeWindows) p(path string) string { return filepath.Join(r.Root, path) }
@@ -555,7 +561,7 @@ func (r *removeWindows) convert(s *rwState) (string, error) {
 					// continues from this stage.
 					return "", refuse("%s", why)
 				}
-				if strings.Contains(out, "is empty") {
+				if convertEmpty(out) {
 					// Nothing to copy: retire the bind mount with an empty folder.
 					if _, uerr := r.Sys.Run("umount", m.Point); uerr != nil {
 						return "", fmt.Errorf("unmount the empty Windows %s of %s: %w", folder, user, uerr)
@@ -586,6 +592,20 @@ func convertBusy(out string) string {
 		}
 	}
 	return ""
+}
+
+// convertEmpty reports the line that wootc-convert-dir prints for a Windows
+// folder with no files. Only that whole line counts. The output also holds
+// the copy tool's errors, and those name files: a file name with the words
+// "is empty" in a failed copy must not retire a folder that was not copied.
+func convertEmpty(out string) bool {
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, "[wootc-convert-dir] ERROR: ") &&
+			strings.HasSuffix(strings.TrimSpace(line), " exists but is empty (no files to migrate) — nothing to convert") {
+			return true
+		}
+	}
+	return false
 }
 
 // detachArm turns off the bridge, lets wootc-esp-sync write a native entry
@@ -743,6 +763,9 @@ func (r *removeWindows) deleteWindows(s *rwState) (string, error) {
 	if !samePlan(win, s.Windows) {
 		return "", refuse("the Windows partitions changed since the confirmation")
 	}
+	if err := r.varFits(ri.Table, win); err != nil {
+		return "", err
+	}
 	args := []string{"--no-reread", "--no-tell-kernel", "--delete", "/dev/" + ri.Disk}
 	for _, p := range win {
 		name, err := r.partName(ri.Disk, p.Number)
@@ -762,6 +785,36 @@ func (r *removeWindows) deleteWindows(s *rwState) (string, error) {
 		_, _ = r.Sys.Run("partx", "-d", "--nr", strconv.Itoa(p.Number), "/dev/"+ri.Disk)
 	}
 	return "windows-deleted", nil
+}
+
+// varFits refuses, while Windows is still there, when /var cannot move to
+// the space of C: (the largest partition to delete, as in freedRegion).
+// One eighth of that space is kept for the filesystem itself. After the
+// commit point a /var that does not fit could only stay where it is.
+func (r *removeWindows) varFits(t gptTable, win []rwPart) error {
+	var space uint64
+	for _, p := range win {
+		if n := (p.LastLBA - p.FirstLBA + 1) * t.SectorSize; n > space {
+			space = n
+		}
+	}
+	need, err := treeNeed(r.p("/var"))
+	if err != nil {
+		return fmt.Errorf("measure /var: %w", err)
+	}
+	if room := space - space/8; need > room {
+		return refuse("the files in /var take %s and the space of Windows has room for %s; nothing was deleted. Remove files, then continue",
+			sizeText(need), sizeText(room))
+	}
+	return nil
+}
+
+func sizeText(n uint64) string {
+	const gib, mib = 1 << 30, 1 << 20
+	if n >= gib {
+		return fmt.Sprintf("%.1f GiB", float64(n)/gib)
+	}
+	return fmt.Sprintf("%d MiB", (n+mib-1)/mib)
 }
 
 func samePlan(a, b []rwPart) bool {
@@ -995,7 +1048,24 @@ func (r *removeWindows) verifyVar(s *rwState) (string, error) {
 		}
 	}
 	// The one-time copy did not run (for example GRUB could not keep the
-	// variable): arm it again.
+	// variable) or did not finish: arm it again. The boot service does that
+	// a limited number of times, or a /var that cannot move would restart
+	// the computer on every boot. A person's run starts the count again.
+	if r.Auto && s.VarArms >= rwVarArmsMax {
+		why := s.VarMoveError
+		if why == "" {
+			why = "the copy did not run"
+		}
+		return "", refuse("/var did not move in %d restarts: %s. Linux keeps using the old /var. To try again: wootc-graduate remove-windows run --resume --reboot",
+			rwVarArmsMax, why)
+	}
+	if !r.Auto {
+		s.VarArms = 0
+	}
+	s.VarArms++
+	if err := r.saveState(s); err != nil {
+		return "", err
+	}
 	if err := r.armVarMove(s); err != nil {
 		return "", err
 	}

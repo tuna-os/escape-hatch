@@ -90,7 +90,7 @@ block_device() {
     echo "$output" | grep -q 'host NTFS mounted via kernel-ntfs3'
     echo "$output" | grep -q 'requested root UUID 0a1b2c3d-4e5f confirmed present'
     [ -e "$T/run/wootc-loop-attached" ]
-    grep -q "mount -t ntfs3 -o rw,force,umask=000 $T/by-uuid/abcd1234ef $T/run/initramfs/wootc-host" "$CALLS"
+    grep -q "mount -t ntfs3 -o rw,force,umask=000,nosuid,nodev $T/by-uuid/abcd1234ef $T/run/initramfs/wootc-host" "$CALLS"
 }
 
 @test "behavioral: under dash root=PARTUUID= is parsed, a malformed root= is not" {
@@ -142,7 +142,7 @@ block_device() {
     ' dash "$T/hook.sh"
     [ "$status" -eq 0 ]
     echo "$output" | grep -q 'host NTFS mounted via fuse-ntfs-3g'
-    grep -q "^@ntfs-3g -o rw,umask=000 $T/by-uuid/abcd1234ef $T/run/initramfs/wootc-host$" "$CALLS"
+    grep -q "^@ntfs-3g -o rw,umask=000,nosuid,nodev $T/by-uuid/abcd1234ef $T/run/initramfs/wootc-host$" "$CALLS"
 }
 
 wait_for_exec() { # <pid> <not-this-argv0> — the cmdline after exec, NUL-split

@@ -76,6 +76,35 @@ home=$(getent passwd "$name" | cut -d: -f6)
 dst="$home/$folder"
 staging="$home/.wootc-convert-$folder.partial"
 
+# This script is root, and the account can put a symlink at any path below
+# its home. Each write that root does there goes where the symlink points:
+# the copy landed in a directory of the account's choice, and the state
+# directory was given to the account with chown. A check before the write
+# does not help, because the account can change the path after the check.
+# So every write into the home runs as the account (as_account). Root keeps
+# only the unmount and the removal of the empty mount point.
+account_ids=$(getent passwd "$name" | cut -d: -f3,4)
+[[ "$account_ids" =~ ^[1-9][0-9]*:[0-9]+$ ]] || { log "ERROR: $name is not an account of a person"; exit 2; }
+as_account() {
+    if [[ "${account_ids%%:*}" == "$(id -u)" ]]; then
+        "$@"
+        return
+    fi
+    setpriv --reuid="${account_ids%%:*}" --regid="${account_ids##*:}" --clear-groups -- "$@"
+}
+
+# The mount check below follows a symlink, and the unmount would then take
+# away the mount that the symlink points at.
+[[ ! -L "$dst" ]] || { log "ERROR: destination is a symbolic link"; exit 2; }
+# The copy runs as the account, so it cannot continue in a staging directory
+# that is not the account's own (a copy that an earlier version made as root).
+if [[ -e "$staging" || -L "$staging" ]]; then
+    [[ -d "$staging" && ! -L "$staging" && "$(stat -c %u -- "$staging")" == "${account_ids%%:*}" ]] || {
+        log "ERROR: $staging is not a directory of $name; remove it and convert again"
+        exit 2
+    }
+fi
+
 # An existing native folder can contain work from an earlier conversion or
 # files hidden beneath the bind mount. Never merge/nest the staging copy into
 # it and then claim the Windows folder was converted.
@@ -128,23 +157,23 @@ RSYNC_SAFE=(-a --safe-links
     --exclude 'desktop.ini' --exclude 'Thumbs.db' --exclude 'ehthumbs.db'
     --exclude '$RECYCLE.BIN' --exclude 'System Volume Information'
     --exclude '*:Zone.Identifier')
-mkdir -p "$staging"
+as_account mkdir -p "$staging"
 total_kb=$(du -sk --exclude='System Volume Information' "$src" 2>/dev/null | cut -f1)
 if command -v rsync >/dev/null; then
-    rsync "${RSYNC_SAFE[@]}" --info=progress2 "$src/" "$staging/" | \
+    as_account rsync "${RSYNC_SAFE[@]}" --info=progress2 "$src/" "$staging/" | \
         stdbuf -oL grep -oP '\d+(?=%)' | \
         while read -r pct; do echo "PROGRESS $pct"; done || true
     # rsync exit status is lost in the pipe; verify by re-running quietly —
     # a clean second pass is cheap and proves completeness.
-    rsync "${RSYNC_SAFE[@]}" --quiet "$src/" "$staging/"
+    as_account rsync "${RSYNC_SAFE[@]}" --quiet "$src/" "$staging/"
 else
     # Some images have no rsync (Fedora bonito, hosted run 47711380368: rc=127
     # and ~/Music stayed a mount). cp -a keeps links as links, like rsync -a;
     # then drop what the excludes and --safe-links would have left out.
     log "rsync is not installed; copying with cp"
     echo "PROGRESS 0"
-    cp -a -- "$src/." "$staging/"
-    find "$staging" -depth \( -name 'desktop.ini' -o -name 'Thumbs.db' -o -name 'ehthumbs.db' \
+    as_account cp -a -- "$src/." "$staging/"
+    as_account find "$staging" -depth \( -name 'desktop.ini' -o -name 'Thumbs.db' -o -name 'ehthumbs.db' \
         -o -name '$RECYCLE.BIN' -o -name 'System Volume Information' -o -name '*:Zone.Identifier' \) \
         -exec rm -rf -- {} +
     # A link is safe only if its text stays inside the copied folder.
@@ -152,7 +181,7 @@ else
         target=$(readlink -- "$link")
         resolved=$(realpath -m -s -- "$(dirname -- "$link")/$target")
         if [[ "$target" == /* || ( "$resolved" != "$staging" && "$resolved" != "$staging"/* ) ]]; then
-            rm -f -- "$link"
+            as_account rm -f -- "$link"
         fi
     done < <(find "$staging" -type l -print0)
 fi
@@ -229,14 +258,13 @@ if [[ -e "$dst" || -L "$dst" ]]; then
     rmdir -- "$dst" || { log "ERROR: native destination is not empty; conversion stopped"; exit 2; }
 fi
 # -T forbids nesting if another directory appears after the empty check.
-mv -T -- "$staging" "$dst"
-chown -R "$name:" "$dst"
+# The account made every file of the copy, so no chown is needed.
+as_account mv -T -- "$staging" "$dst"
 
 # 3. Record the conversion so wootc-mount-user-dirs stops bridging it.
 state_dir="$home/.config/wootc"
-mkdir -p "$state_dir"
-touch "$state_dir/converted-$folder"
-chown -R "$name:" "$state_dir"
+as_account mkdir -p "$state_dir"
+as_account touch "$state_dir/converted-$folder"
 
 log "converted $folder for $name (${total_kb:-?} KB) — Windows copy untouched"
 

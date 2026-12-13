@@ -61,7 +61,7 @@ SH
     ' dash "$T/mount-host.sh"
     [ "$status" -eq 0 ]
     [ "$output" = "fuse-ntfs-3g" ]
-    grep -q 'ntfs-3g -o rw,umask=000 /dev/windows /run/initramfs/wootc-host' "$CALLS"
+    grep -q 'ntfs-3g -o rw,umask=000,nosuid,nodev /dev/windows /run/initramfs/wootc-host' "$CALLS"
 }
 
 @test "legacy kernel NTFS fallback keeps private writes available to root services" {
@@ -95,7 +95,7 @@ SH
     ' dash "$T/mount-host.sh"
     [ "$status" -eq 0 ]
     [ "$output" = "kernel-ntfs" ]
-    grep -q 'mount -t ntfs -o rw,umask=000 /dev/windows /run/initramfs/wootc-host' "$CALLS"
+    grep -q 'mount -t ntfs -o rw,umask=000,nosuid,nodev /dev/windows /run/initramfs/wootc-host' "$CALLS"
 }
 @test "folder redirects cannot export installer state or the whole volume" {
     mkdir -p "$T/host/wootc/install" "$T/host/Users/fixture/Documents"
@@ -157,4 +157,20 @@ SH
     [ "$status" -eq 0 ]
     grep -q 'mount --bind .*hidden .*public/wootc$' "$CALLS"
     ! grep -q 'hidden .*Users/wootc' "$CALLS"
+}
+
+@test "every mount of a Windows volume refuses setuid files and device files" {
+    # NTFS can hold Linux owner and mode data, and every bind of a mount takes
+    # the flags of that mount. So each mount of the Windows volume, and of the
+    # unlocked BitLocker volume, has nosuid and nodev, with each driver.
+    local file line bad="" seen=0
+    for file in "$ROOT/platform/dracut/99wootc-boot/wootc-attach-loop.sh" \
+                "$ROOT/payload/migration/wootc-mount-user-dirs"; do
+        while IFS= read -r line; do
+            seen=$((seen + 1))
+            [[ "$line" == *nosuid* && "$line" == *nodev* ]] || bad+="${file##*/}: $line"$'\n'
+        done < <(grep -E '^[^#]*(mount -t ntfs|exec_storage_daemon "\$drv" -o)' "$file")
+    done
+    [ "$seen" -ge 6 ]
+    [ -z "$bad" ] || { printf '%s' "$bad"; return 1; }
 }

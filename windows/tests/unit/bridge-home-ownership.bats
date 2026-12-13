@@ -75,3 +75,72 @@ teardown() {
     ! grep -qxF "$HOMEDIR/.config" "$CHOWNED"
     grep -qxF "$HOMEDIR/.config/gtk-3.0" "$CHOWNED"
 }
+
+# The bookmark files are in the home, and the account can put a symlink at
+# their path. The unit is root. So the unit must not write or chown them as
+# root: it writes them with the account's own uid, where a symlink gives the
+# account nothing new.
+
+# Report <uid>:<gid> as the owner of every home, and record what setpriv is
+# asked to do before it runs the command.
+other_owner() {
+    local real_stat
+    real_stat=$(PATH="${PATH#"$STUBDIR":}" command -v stat)
+    cat >"$STUBDIR/stat" <<STUB
+#!/bin/bash
+[[ "\$1 \$2" == "-c %u:%g" ]] && { echo "$1"; exit 0; }
+exec "$real_stat" "\$@"
+STUB
+    cat >"$STUBDIR/setpriv" <<'STUB'
+#!/bin/bash
+opts=()
+while [[ "$1" == --* && "$1" != -- ]]; do opts+=("$1"); shift; done
+shift
+printf '%s\n' "${opts[*]} $1" >>"$SETPRIV_LOG"
+exec "$@"
+STUB
+    chmod +x "$STUBDIR/stat" "$STUBDIR/setpriv"
+    export SETPRIV_LOG="$T/setpriv.log"
+}
+
+@test "the unit never gives a bookmark file to the account with chown" {
+    [ "$(id -u)" -ge 1000 ] || skip "needs a uid >= 1000 account"
+    run bash "$ROOT/payload/migration/wootc-mount-user-dirs"
+    [ "$status" -eq 0 ]
+    [ -s "$HOMEDIR/.config/gtk-3.0/bookmarks" ]
+    [ -s "$HOMEDIR/.local/share/user-places.xbel" ]
+    ! grep -E '/(bookmarks|user-places\.xbel)$' "$CHOWNED"
+}
+
+@test "the bookmarks are written with the uid and gid of the home's owner and no other group" {
+    [ "$(id -u)" -ge 1000 ] || skip "needs a uid >= 1000 account"
+    other_owner 4242:4343
+    run bash "$ROOT/payload/migration/wootc-mount-user-dirs"
+    [ "$status" -eq 0 ]
+    [ "$(wc -l <"$SETPRIV_LOG")" -eq 1 ]
+    grep -qxF -- "--reuid=4242 --regid=4343 --clear-groups bash" "$SETPRIV_LOG"
+    # The command that setpriv ran is the one that wrote them.
+    [ -s "$HOMEDIR/.config/gtk-3.0/bookmarks" ]
+    [ -s "$HOMEDIR/.config/gtk-4.0/bookmarks" ]
+    [ -s "$HOMEDIR/.local/share/user-places.xbel" ]
+}
+
+@test "no bookmark is written when the privilege drop is not available" {
+    [ "$(id -u)" -ge 1000 ] || skip "needs a uid >= 1000 account"
+    other_owner 4242:4343
+    printf '#!/bin/bash\nexit 127\n' >"$STUBDIR/setpriv"
+    run bash "$ROOT/payload/migration/wootc-mount-user-dirs"
+    [ "$status" -eq 0 ]
+    [ ! -e "$HOMEDIR/.config" ]
+    [ ! -e "$HOMEDIR/.local" ]
+}
+
+@test "no bookmark is written in a home that root owns" {
+    [ "$(id -u)" -ge 1000 ] || skip "needs a uid >= 1000 account"
+    other_owner 0:0
+    run bash "$ROOT/payload/migration/wootc-mount-user-dirs"
+    [ "$status" -eq 0 ]
+    [ ! -e "$SETPRIV_LOG" ]
+    [ ! -e "$HOMEDIR/.config" ]
+    [ ! -e "$HOMEDIR/.local" ]
+}

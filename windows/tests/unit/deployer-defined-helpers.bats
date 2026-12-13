@@ -14,3 +14,48 @@ DEPLOY="$BATS_TEST_DIRNAME/../../payload/deployer/deploy.sh"
         fi
     done
 }
+
+# A key in <volume>/wootc/install/debug_authorized_keys gives root on the
+# installed system through SSH. The file is on the Windows volume, so a
+# normal install must not read it. A debug run and an observed run do.
+staged_key() {
+    local fn
+    fn=$(sed -n '/^staged_debug_ssh_key()/,/^}/p' "$DEPLOY")
+    [ -n "$fn" ] || return 1
+    printf 'not a key\nssh-ed25519 AAAAfirst one\nssh-ed25519 AAAAsecond two\n' >"$BATS_TEST_TMPDIR/keys"
+    WOOTC_OBSERVED="$1" DEBUG="$2" bash -c "log() { printf 'LOG %s\n' \"\$*\"; }
+$fn
+staged_debug_ssh_key '$BATS_TEST_TMPDIR/${3:-keys}'" 2>"$BATS_TEST_TMPDIR/stderr"
+}
+
+@test "a normal install ignores a staged debug SSH key and says so" {
+    run staged_key "" ""
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+    grep -q '^LOG ' "$BATS_TEST_TMPDIR/stderr"
+}
+
+@test "a debug run and an observed run take the first staged debug SSH key" {
+    run staged_key "" 1
+    [ "$status" -eq 0 ]
+    [ "$output" = "ssh-ed25519 AAAAfirst one" ]
+    run staged_key 1 ""
+    [ "$status" -eq 0 ]
+    [ "$output" = "ssh-ed25519 AAAAfirst one" ]
+}
+
+@test "no staged debug SSH key file gives no key and no message" {
+    run staged_key 1 1 absent
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+    [ ! -s "$BATS_TEST_TMPDIR/stderr" ]
+}
+
+@test "the deployer takes the staged debug SSH key only through the gated helper" {
+    # Every line of deploy.sh that reads the staged file is in the helper.
+    local outside
+    outside=$(sed '/^staged_debug_ssh_key()/,/^}/d' "$DEPLOY" |
+        grep -E '^[^#]*(grep|cat|head|read|<)[^#]*\$DEBUG_SSH_KEY_FILE' || true)
+    [ -z "$outside" ] || { echo "$outside"; return 1; }
+    grep -Fq 'DEBUG_SSH_KEY="$(staged_debug_ssh_key "$DEBUG_SSH_KEY_FILE")"' "$DEPLOY"
+}
