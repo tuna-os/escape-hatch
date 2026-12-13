@@ -18,6 +18,11 @@ import (
 //go:embed sigstore-trusted-root.json
 var sigstoreTrustedRoot []byte
 
+// SigstoreTrustedRoot is the embedded Sigstore trusted root. The custom
+// image check (internal/imagesig) verifies against the same file as
+// write-medium.
+func SigstoreTrustedRoot() []byte { return sigstoreTrustedRoot }
+
 // Signer is the CI run that must have signed an installer image: the
 // certificate identity (the workflow file that holds the signing job), and
 // the repository and ref the run belonged to. write-medium checks all three

@@ -112,6 +112,17 @@ darwin/amd64, windows/amd64, linux/amd64 and linux/arm64 as
   of another target, or `--clean` deletes the folder. The ISO is written as
   `<out>.partial` and renamed only after it is complete and hashed.
 
+- **Custom images.** `build --image REF --signed-by OWNER/REPO` builds an
+  image that is not in the catalog, for example a copy of
+  [bst-image-template](https://github.com/tuna-os/bst-image-template). The
+  helper builds it only with a keyless cosign signature from the main
+  branch of that GitHub repository. Then the helper builds the
+  digest that it checked (`internal/imagesig`, `PROTOCOL.md` item 7,
+  tuna-os/escape-hatch#212). TunaOS did not build or qualify such an
+  image; the signature says only who did. `check-image` does the check
+  alone. CI job `custom-image-ghcr` runs it against real images on
+  ghcr.io.
+
 ## How the helper writes
 
 `write` re-enumerates right before writing and refuses with `device-changed`

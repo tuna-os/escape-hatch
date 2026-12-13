@@ -25,7 +25,7 @@ helper polls it every second).
 ```
 {"event":"progress","phase":"download|unpack|overlay|erofs|esp|iso|write|verify","current":123,"total":456,"unit":"bytes|layers|steps","message":"Unpacking layer 3/12"}
 {"event":"log","level":"info|warn","message":"..."}
-{"event":"error","kind":"network|storage|permission|device-changed|verify-mismatch|image-mismatch|engine|cancelled|usage","message":"human readable, one sentence"}
+{"event":"error","kind":"network|storage|permission|device-changed|verify-mismatch|image-mismatch|signature|engine|cancelled|usage","message":"human readable, one sentence"}
 ```
 
 `total` is `0` when unknown. GUIs must ignore unknown fields and unknown
@@ -41,6 +41,13 @@ Error kinds with extra fields:
 - `image-mismatch` (no extra fields): the published live overlay does not fit
   any copy of the image that the registry still has. `build` finds this
   before it downloads the image.
+- `signature` (custom images, `check-image` and `build --image`): no
+  signature of the image passes the check. The error adds `"reason"` and
+  `"signedBy":"owner/repo"`, the repository that the user named.
+  `"reason":"unsigned"` means that the image has no signature.
+  `"reason":"other-signer"` means that the image has signatures, but none
+  from the main branch of that repository. The helper downloads only
+  manifests and signature bundles before this error.
 
 ## Subcommands
 
@@ -70,7 +77,7 @@ Error kinds with extra fields:
    (`catalog/README.md`, "Display names"). The `id` is the code name in lower
    case; apps do not show it as a name.
 
-3. `build (--target ID | --request build-request.json) --out PATH [--workdir DIR] [--flatpaks default|none|id,id] [--base-url URL] [--clean]`
+3. `build (--target ID | --request build-request.json | --image REF --signed-by OWNER/REPO) --out PATH [--workdir DIR] [--flatpaks default|none|id,id] [--base-url URL] [--clean]`
    → builds the ISO with the tacklebox engine exactly as the browser does for
    that catalog target (BuildRequest v1 constructed the same way as
    `buildRequestFromForm` in `app/public/app.js`: pinned resolvedInputs,
@@ -98,6 +105,20 @@ Error kinds with extra fields:
      both are on the same disk, the sum applies: 16 × `compressedSize` plus
      1.25 GiB. Downloads kept from an earlier try are already on the disk,
      so the helper subtracts them. The website shows the same number.
+
+   `--image REF --signed-by OWNER/REPO` builds a custom image, one that is
+   not in the catalog. `REF` is `ghcr.io/owner/name[:tag]`. The tag
+   defaults to `latest`. First the helper does the `check-image` check
+   (item 7) and emits the same `signature` event. Then it logs an `info`
+   line that says that the image does not come from TunaOS, and names the
+   repository.
+
+   Then the helper builds a `customImage` request for `linux/amd64`.
+   The request sets `resolvedInputs.platformManifestDigest` to the digest
+   that the helper checked, and `indexDigest` for an index. The engine
+   fetches that manifest by digest and does not read the tag again.
+   `--flatpaks default` adds no Flatpaks to a custom image. A custom image
+   has no live overlay and no qualification.
 
    Work happens in `<workdir>/build-<key>`, one folder per target (image,
    platform and pinned digest). `--workdir` defaults to an OS cache folder.
@@ -149,6 +170,37 @@ Error kinds with extra fields:
    path (Linux Flatpak: the GUI gets the fd from udisks2
    `Block.OpenDevice("w")` with polkit and passes it). Emits
    `{"event":"done","device":"...","bytes":N,"verified":true}`.
+
+7. `check-image --image REF --signed-by OWNER/REPO` → checks that the main
+   branch of the GitHub repository `OWNER/REPO` signed the image `REF`
+   (`ghcr.io/owner/name[:tag]`). It downloads only manifests and signature
+   bundles (tuna-os/escape-hatch#212). Emits
+
+   ```
+   {"event":"signature","image":"ghcr.io/owner/name:latest","signedBy":"owner/name",
+    "signedByUrl":"https://github.com/owner/name","signedDigest":"sha256:...","platformDigest":"sha256:..."}
+   ```
+
+   or a `signature` error. The check:
+
+   - reads the tag once and checks the manifest it names (an index, or its
+     `linux/amd64` entry when only that is signed);
+   - takes the keyless Sigstore bundles that cosign stores as referrers of
+     that digest (the referrers API, or the `sha256-<hex>` tag on ghcr.io);
+   - accepts a bundle only when it verifies against the Sigstore trusted root
+     embedded in the helper, with a transparency log entry, and its
+     certificate says all of: the identity is a workflow file in
+     `.github/workflows/` of `OWNER/REPO` at `refs/heads/main`; GitHub
+     Actions issued it; the run belonged to `https://github.com/OWNER/REPO`
+     on `refs/heads/main`. Owner and repository names match without case,
+     as on GitHub. A DSSE bundle must carry the cosign signature predicate
+     (`https://sigstore.dev/cosign/sign/v1`), not another attestation.
+
+   A workflow in `OWNER/REPO` that another repository calls (a reusable
+   workflow) does not pass: the run must belong to `OWNER/REPO`. A bundle
+   signed with a key, not keyless, does not pass. An image that is not
+   found or not public is a `usage` error; a registry that cannot be read
+   is a `network` error, never a `signature` error.
 
 ## Opening the app on a target
 

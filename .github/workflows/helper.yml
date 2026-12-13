@@ -162,6 +162,54 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
+  # The custom image check against real keyless signatures on GHCR
+  # (tuna-os/escape-hatch#212). Images built from bst-image-template are
+  # signed by the build.yml of their own repository on main: the template
+  # itself, and hanthor/bst-template-test, a public copy of it. The live ISO
+  # package of that copy carries no signature. check-image reads manifests
+  # and signature bundles only; nothing is built.
+  custom-image-ghcr:
+    name: custom image signature (GHCR)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: helper/go.mod
+          cache-dependency-path: helper/go.sum
+
+      - name: build the helper
+        run: CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/tunaos-media-helper" ./cmd/tunaos-media-helper
+
+      - name: signed images pass, others are refused
+        run: |
+          check() { # image signer want: signature | unsigned | other-signer
+            local rc=0
+            "$RUNNER_TEMP/tunaos-media-helper" check-image --image "$1" --signed-by "$2" > "$RUNNER_TEMP/ev.jsonl" || rc=$?
+            local ev; ev="$(tail -n 1 "$RUNNER_TEMP/ev.jsonl")"
+            echo "$1 signed by $2 -> exit $rc: $ev"
+            echo "| \`$1\` | \`$2\` | \`$ev\` |" >> "$GITHUB_STEP_SUMMARY"
+            if [ "$3" = signature ]; then
+              [ "$rc" = 0 ] && jq -e --arg s "$2" '.event == "signature" and .signedBy == $s' <<<"$ev" > /dev/null
+            else
+              [ "$rc" != 0 ] && jq -e --arg r "$3" '.event == "error" and .kind == "signature" and .reason == $r' <<<"$ev" > /dev/null
+            fi || { echo "::error::$1 signed by $2: want $3"; exit 1; }
+          }
+          {
+            echo "### check-image"
+            echo "| image | --signed-by | last event |"
+            echo "|---|---|---|"
+          } >> "$GITHUB_STEP_SUMMARY"
+          check ghcr.io/tuna-os/bst-image-template:latest tuna-os/bst-image-template signature
+          check ghcr.io/hanthor/bst-template-test:latest hanthor/bst-template-test signature
+          check ghcr.io/hanthor/bst-template-test:latest tuna-os/bst-image-template other-signer
+          check ghcr.io/tuna-os/bst-image-template:latest hanthor/bst-template-test other-signer
+          check ghcr.io/hanthor/bst-template-test/live-iso:latest hanthor/bst-template-test unsigned
+
   cross:
     name: build (${{ matrix.goos }}/${{ matrix.goarch }})
     strategy:

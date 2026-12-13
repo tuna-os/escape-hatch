@@ -1,0 +1,136 @@
+package imagesig
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/tuna-os/media-writer/helper/internal/registry"
+)
+
+// Platform is the only platform a custom image is built for. The engine
+// builds a custom image for amd64; it has no target to name another.
+const Platform = "linux/amd64"
+
+// Host is the only registry a custom image may come from. The signer is a
+// GitHub repository, and the helper's registry client speaks ghcr.io's
+// anonymous token protocol.
+const Host = "ghcr.io"
+
+// Resolved is a custom image after its signature was checked.
+type Resolved struct {
+	// Image is the reference as the user gave it, with its tag
+	// (ghcr.io/owner/name:tag).
+	Image string
+	Repo  string // owner/name
+	Tag   string
+	// SignedDigest is the manifest the signature covers: the index, or the
+	// platform manifest when only that is signed.
+	SignedDigest string
+	// IndexDigest is the index the tag named, or "" for a single manifest.
+	IndexDigest string
+	// PlatformDigest is the amd64 manifest to build. It is SignedDigest or
+	// an entry of the signed index, so the signature covers it.
+	PlatformDigest string
+	Signer         Signer
+	// CompressedSize is the sum of the platform manifest's layer sizes,
+	// for the free space check.
+	CompressedSize int64
+}
+
+func layerBytes(m *registry.Manifest) int64 {
+	var n int64
+	for _, l := range m.Layers {
+		n += l.Size
+	}
+	return n
+}
+
+// ParseRef reads ghcr.io/OWNER/NAME[:TAG]. The tag defaults to latest. A
+// digest reference is refused: the engine resolves a tag, and the helper pins
+// the digest it checked.
+func ParseRef(ref string) (repo, tag string, err error) {
+	s := strings.TrimSpace(ref)
+	s = strings.TrimPrefix(s, "docker://")
+	rest, ok := strings.CutPrefix(s, Host+"/")
+	if !ok {
+		return "", "", fmt.Errorf("%q is not on %s; only images on %s can be checked", ref, Host, Host)
+	}
+	if strings.Contains(rest, "@") {
+		return "", "", fmt.Errorf("%q names a digest; give the tag instead", ref)
+	}
+	repo, tag = rest, "latest"
+	if slash := strings.LastIndex(rest, "/"); slash >= 0 {
+		if colon := strings.LastIndex(rest[slash:], ":"); colon >= 0 {
+			repo, tag = rest[:slash+colon], rest[slash+colon+1:]
+		}
+	}
+	if !strings.Contains(repo, "/") || tag == "" || repo != strings.ToLower(repo) {
+		return "", "", fmt.Errorf("%q is not an image reference like %s/owner/name:tag", ref, Host)
+	}
+	for _, part := range strings.Split(repo, "/") {
+		if part == "" || strings.Trim(part, "abcdefghijklmnopqrstuvwxyz0123456789._-") != "" {
+			return "", "", fmt.Errorf("%q is not an image reference like %s/owner/name:tag", ref, Host)
+		}
+	}
+	if strings.Trim(tag, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-") != "" || len(tag) > 128 {
+		return "", "", fmt.Errorf("%q has a tag that is not valid", ref)
+	}
+	return repo, tag, nil
+}
+
+// Resolve reads the tag once, checks the signature of what it names, and
+// returns the digests to build from. An index is accepted when the index is
+// signed or, failing that, its amd64 entry is.
+func (c *Checker) Resolve(ctx context.Context, cl *registry.Client, ref string, signer Signer) (*Resolved, error) {
+	repo, tag, err := ParseRef(ref)
+	if err != nil {
+		return nil, err
+	}
+	m, top, err := cl.Manifest(ctx, repo, tag)
+	if err != nil {
+		return nil, &FetchError{err}
+	}
+	r := &Resolved{Image: Host + "/" + repo + ":" + tag, Repo: repo, Tag: tag, Signer: signer}
+	if len(m.Manifests) == 0 {
+		if err := c.Verify(ctx, cl, repo, top, signer); err != nil {
+			return nil, err
+		}
+		r.SignedDigest, r.PlatformDigest, r.CompressedSize = top, top, layerBytes(m)
+		return r, nil
+	}
+	pick := registry.PickPlatform(m.Manifests, Platform)
+	if pick == nil {
+		return nil, fmt.Errorf("%s has no %s image: %w", r.Image, Platform, registry.PlatformNotFound)
+	}
+	r.IndexDigest, r.PlatformDigest = top, pick.Digest
+	pm, _, err := cl.Manifest(ctx, repo, pick.Digest)
+	if err != nil {
+		return nil, &FetchError{err}
+	}
+	if len(pm.Manifests) > 0 {
+		return nil, fmt.Errorf("%s@%s is an index, not a platform manifest", repo, pick.Digest)
+	}
+	r.CompressedSize = layerBytes(pm)
+	indexErr := c.Verify(ctx, cl, repo, top, signer)
+	var fe *FetchError
+	if errors.As(indexErr, &fe) {
+		return nil, indexErr
+	}
+	if indexErr == nil {
+		r.SignedDigest = top
+		return r, nil
+	}
+	if err := c.Verify(ctx, cl, repo, pick.Digest, signer); err != nil {
+		if errors.As(err, &fe) {
+			return nil, err
+		}
+		if errors.Is(indexErr, ErrNoSignature) && errors.Is(err, ErrNoSignature) {
+			return nil, ErrNoSignature
+		}
+		return nil, errors.Join(indexErr, err)
+	}
+	r.SignedDigest = pick.Digest
+	return r, nil
+}

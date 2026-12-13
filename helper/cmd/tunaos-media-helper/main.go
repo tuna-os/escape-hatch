@@ -18,6 +18,7 @@ import (
 	"github.com/tuna-os/media-writer/helper/internal/catalog"
 	"github.com/tuna-os/media-writer/helper/internal/drives"
 	"github.com/tuna-os/media-writer/helper/internal/engine"
+	"github.com/tuna-os/media-writer/helper/internal/imagesig"
 	"github.com/tuna-os/media-writer/helper/internal/protocol"
 	"github.com/tuna-os/media-writer/helper/internal/registry"
 	"github.com/tuna-os/media-writer/helper/internal/writer"
@@ -34,7 +35,8 @@ const usage = `usage: tunaos-media-helper <command> [flags]
 commands:
   version
   catalog [--base-url URL]
-  build (--target ID | --request FILE) --out PATH [--workdir DIR] [--flatpaks default|none|id,id] [--base-url URL] [--clean]
+  check-image --image REF --signed-by OWNER/REPO
+  build (--target ID | --request FILE | --image REF --signed-by OWNER/REPO) --out PATH [--workdir DIR] [--flatpaks default|none|id,id] [--base-url URL] [--clean]
   medium --cell REF --out PATH [--resume] [--layout-name NAME]
   drives [--exclude PATH]
   write --iso PATH --device ID [--fd N] [--no-verify]
@@ -102,16 +104,44 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "build":
 		target := fs.String("target", "", "catalog target ID, e.g. yellowfin:gnome:linux/amd64")
 		request := fs.String("request", "", "build-request.json exported from iso.tunaos.org")
+		image := fs.String("image", "", "custom image on ghcr.io, e.g. ghcr.io/owner/name:latest")
+		signedBy := fs.String("signed-by", "", "GitHub repository (owner/name) whose main branch must have signed --image")
 		out := fs.String("out", "", "where to save the ISO")
 		workdir := fs.String("workdir", "", "parent directory for temporary files (default: the user cache directory)")
 		flatpaks := fs.String("flatpaks", "default", "default | none | comma-separated Flatpak IDs")
 		baseURL := fs.String("base-url", catalog.DefaultBaseURL, "catalog location")
 		clean := fs.Bool("clean", false, "delete files kept from an earlier failed try before building")
 		cmd = func(ctx context.Context, em *protocol.Emitter) error {
-			if (*target == "") == (*request == "") || *out == "" {
-				return protocol.Errorf(protocol.KindUsage, "build needs exactly one of --target or --request, and --out.")
+			sources := 0
+			for _, v := range []string{*target, *request, *image} {
+				if v != "" {
+					sources++
+				}
+			}
+			if sources != 1 || *out == "" {
+				return protocol.Errorf(protocol.KindUsage, "build needs exactly one of --target, --request or --image, and --out.")
+			}
+			if (*image == "") != (*signedBy == "") {
+				return protocol.Errorf(protocol.KindUsage, "--image and --signed-by go together.")
+			}
+			if *image != "" {
+				return buildCustom(ctx, em, stderr, *image, *signedBy, *out, *workdir, *flatpaks, *baseURL, *clean)
 			}
 			return build(ctx, em, stderr, *target, *request, *out, *workdir, *flatpaks, *baseURL, *clean)
+		}
+	case "check-image":
+		image := fs.String("image", "", "custom image on ghcr.io, e.g. ghcr.io/owner/name:latest")
+		signedBy := fs.String("signed-by", "", "GitHub repository (owner/name) whose main branch must have signed it")
+		cmd = func(ctx context.Context, em *protocol.Emitter) error {
+			if *image == "" || *signedBy == "" {
+				return protocol.Errorf(protocol.KindUsage, "check-image needs --image and --signed-by.")
+			}
+			res, err := checkImage(ctx, stderr, *image, *signedBy)
+			if err != nil {
+				return err
+			}
+			em.Emit(signatureEvent(res))
+			return nil
 		}
 	case "medium":
 		cell := fs.String("cell", "", "installer cell: registry ref or OCI layout directory")
@@ -311,5 +341,131 @@ func medium(ctx context.Context, em *protocol.Emitter, stderr io.Writer, cell, o
 		Event string `json:"event"`
 		engine.MediumResult
 	}{"done", res})
+	return nil
+}
+
+// customRegistry is where custom images are read; tests point it at a fake.
+var customRegistry = buildreq.DirectRegistry
+
+// customChecker returns the signature checker; tests replace it with one
+// that trusts a local test CA.
+var customChecker = func() (*imagesig.Checker, error) {
+	return imagesig.NewChecker(engine.SigstoreTrustedRoot())
+}
+
+// checkImage resolves a custom image and checks that signedBy's main branch
+// signed it (tuna-os/escape-hatch#212). Nothing but manifests and signature
+// bundles is downloaded.
+func checkImage(ctx context.Context, stderr io.Writer, image, signedBy string) (*imagesig.Resolved, error) {
+	signer, err := imagesig.ParseSigner(signedBy)
+	if err != nil {
+		return nil, protocol.Wrap(protocol.KindUsage, err, "Write the repository that built the image as owner/name, as on GitHub.")
+	}
+	if _, _, err := imagesig.ParseRef(image); err != nil {
+		return nil, protocol.Wrap(protocol.KindUsage, err, "Write the image as ghcr.io/owner/name:tag.")
+	}
+	checker, err := customChecker()
+	if err != nil {
+		return nil, err
+	}
+	res, err := checker.Resolve(ctx, registry.New(customRegistry), image, signer)
+	switch {
+	case err == nil:
+		fmt.Fprintf(stderr, "%s: signed by %s (%s), building %s\n", res.Image, signer.URL(), res.SignedDigest, res.PlatformDigest)
+		return res, nil
+	case ctx.Err() != nil:
+		return nil, ctx.Err()
+	case registry.IsNotFound(err) || isForbidden(err):
+		// ghcr.io refuses a pull token (403) for a repository that does not
+		// exist or is private.
+		return nil, protocol.Wrap(protocol.KindUsage, err, "This image was not found. Check the name, and that the image is public.")
+	case errors.Is(err, registry.PlatformNotFound):
+		return nil, protocol.Wrap(protocol.KindUsage, err, "This image has no version for 64-bit PCs (amd64).")
+	case errors.Is(err, imagesig.ErrNoSignature):
+		return nil, signatureError(err, "unsigned", signer, fmt.Sprintf("This image has no signature. The app builds an image only when %s signed it.", signer))
+	}
+	var fe *imagesig.FetchError
+	if errors.As(err, &fe) {
+		return nil, protocol.Wrap(protocol.KindNetwork, err, "Could not check the image on the server. Check your internet connection and try again.")
+	}
+	return nil, signatureError(err, "other-signer", signer, fmt.Sprintf("%s did not sign this image on its main branch. The app does not build it.", signer))
+}
+
+// signatureError is the `signature` error event: reason is "unsigned" (no
+// signature at all) or "other-signer" (signatures exist, none by signer's
+// main branch).
+func signatureError(err error, reason string, signer imagesig.Signer, message string) error {
+	return &protocol.Error{Kind: protocol.KindSignature, Message: message, Err: err,
+		Extra: map[string]any{"reason": reason, "signedBy": signer.String()}}
+}
+
+func isForbidden(err error) bool {
+	var se *registry.StatusError
+	return errors.As(err, &se) && se.Status == 403
+}
+
+// signatureEvent tells the GUI who built the image it is about to use.
+func signatureEvent(r *imagesig.Resolved) any {
+	return struct {
+		Event          string `json:"event"`
+		Image          string `json:"image"`
+		SignedBy       string `json:"signedBy"`
+		SignedByURL    string `json:"signedByUrl"`
+		SignedDigest   string `json:"signedDigest"`
+		PlatformDigest string `json:"platformDigest"`
+	}{"signature", r.Image, r.Signer.String(), r.Signer.URL(), r.SignedDigest, r.PlatformDigest}
+}
+
+// buildCustom builds an ISO from a custom image after checkImage, pinned to
+// the digest that was checked: the engine fetches that manifest by digest
+// and never reads the tag again.
+func buildCustom(ctx context.Context, em *protocol.Emitter, stderr io.Writer, image, signedBy, out, workdir, flatpaks, baseURL string, clean bool) error {
+	enginePath, err := engine.Locate()
+	if err != nil {
+		return err
+	}
+	res, err := checkImage(ctx, stderr, image, signedBy)
+	if err != nil {
+		return err
+	}
+	em.Emit(signatureEvent(res))
+	em.Info("This image does not come from TunaOS. %s built and signed it.", res.Signer)
+	c, err := catalog.Load(ctx, baseURL, em.Warn)
+	if err != nil {
+		return protocol.Wrap(protocol.KindNetwork, err, "Could not load the list of images.")
+	}
+	// A custom image brings its own apps: add Flatpaks only when asked.
+	if flatpaks == "default" {
+		flatpaks = "none"
+	}
+	ids, err := buildreq.FlatpakChoice(c, "", flatpaks)
+	if err != nil {
+		return protocol.Wrap(protocol.KindUsage, err, "The app list is not valid.")
+	}
+	req := buildreq.FromForm(c, buildreq.Form{Image: res.Image, Platform: imagesig.Platform, Flatpaks: ids})
+	if !req.CustomImage {
+		return protocol.Errorf(protocol.KindUsage, "%s is a TunaOS image. Choose it from the list of images instead.", res.Image)
+	}
+	req.ResolvedInputs = &buildreq.ResolvedInputs{PlatformManifestDigest: res.PlatformDigest, IndexDigest: res.IndexDigest}
+	doc, err := json.Marshal(req)
+	if err != nil {
+		return err
+	}
+	native, err := buildreq.Native(doc)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(stderr, "engine %s (tacklebox %s)\nrequest:\n%s\n", enginePath, engineVersion(), native)
+	built, err := engine.Build(ctx, engine.Options{
+		Engine: enginePath, Request: native, Out: out, WorkParent: workdir, Clean: clean,
+		CompressedSize: res.CompressedSize, Emitter: em, Stderr: stderr,
+	})
+	if err != nil {
+		return err
+	}
+	em.Emit(struct {
+		Event string `json:"event"`
+		engine.Result
+	}{"done", built})
 	return nil
 }

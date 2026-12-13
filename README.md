@@ -22,7 +22,7 @@ The apps have two modes:
 | [`linux/`](linux/) | GTK4/libadwaita app (Flatpak); migrates with `bootc-rebase` | Apache-2.0 |
 | [`bootc-migrate/`](bootc-migrate/) | `bootc-migrate` and `bootc-rebase`: in-place migration of bootc and package-based Linux hosts (Rust) | MIT OR Apache-2.0 |
 | [`iso-builder/`](iso-builder/) | iso.tunaos.org, the browser ISO builder; the Fyne multi-boot writer (`native/`); the drive filters (`safedrives/`) | Apache-2.0 |
-| [`helper/`](helper/) | `tunaos-media-helper`: catalog, drives, `medium`, `write` (JSON Lines, [`PROTOCOL.md`](helper/PROTOCOL.md)) | Apache-2.0 |
+| [`helper/`](helper/) | `tunaos-media-helper`: catalog, drives, `medium`, `write`, and a signature check for custom images (JSON Lines, [`PROTOCOL.md`](helper/PROTOCOL.md)) | Apache-2.0 |
 | [`catalog/`](catalog/) | Shared Migrate catalog and its offer gate | Apache-2.0 |
 | [`brand/`](brand/) | Product name, app ID, link scheme, icons and links in one file, and the script that applies them | Apache-2.0 |
 
