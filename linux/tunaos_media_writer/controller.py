@@ -143,6 +143,7 @@ class Controller:
         self._poll_id = 0
         self._settle_id = 0
         self._job: HelperProcess | None = None
+        self._bootables_check: HelperProcess | None = None
         self._open_cancellable: Gio.Cancellable | None = None
         self._built: tuple[str, str] | None = None  # (source key, iso path) kept for "Try again"
         if udisks is not None:
@@ -188,6 +189,43 @@ class Controller:
 
         args = ["catalog"] + (["--base-url", self._base_url] if self._base_url else [])
         proc = self._spawn(args, on_event, on_exit)
+
+    # -- a Bootables link --------------------------------------------
+    def open_bootables(self, listing: str) -> None:
+        """A tunaos-media-writer://build?bootables=OWNER/ID link: the helper
+        reads the listing from the signed Bootables catalog and checks the
+        image signature (`check-image --bootables`). Only then does the flow
+        show step 2. Nothing is built or written here; a refusal selects
+        nothing. A newer link replaces a check that still runs."""
+        if self.flow.step is Step.PROGRESS:
+            self.flow.link_busy()
+            return
+        if self._bootables_check is not None:
+            self._bootables_check.signal(signal.SIGTERM)
+        state: dict = {}
+
+        def on_event(event):
+            if isinstance(event, (protocol.Bootables, protocol.Signature, protocol.Error)):
+                state[type(event)] = event
+
+        def on_exit(code):
+            if self._bootables_check is not proc:
+                return  # a newer link replaced this check
+            self._bootables_check = None
+            self.details.extend(proc.log)
+            listed, signed = state.get(protocol.Bootables), state.get(protocol.Signature)
+            if (code == protocol.EXIT_OK and listed is not None and signed is not None
+                    and listed.listing == listing and signed.image == listed.image and signed.signed_by):
+                self.flow.open_bootables(Source.from_bootables(listed, signed))
+                return
+            error = state.get(protocol.Error)
+            self.flow.bootables_refused(error.message if error is not None and error.message
+                                        else strings.LINK_BOOTABLES_FAILED)
+
+        proc = self._spawn(["check-image", "--bootables", listing], on_event, on_exit)
+        self._bootables_check = proc
+        if proc is not None:
+            self.flow.bootables_checking()
 
     # -- step 2: drives ----------------------------------------------
     def connect_drives(self, listener: Callable[[list[DriveChoice]], None]) -> None:
@@ -418,4 +456,6 @@ class Controller:
         self.watch_drives(False)
         if self._job is not None:
             self._job.signal(signal.SIGTERM)
+        if self._bootables_check is not None:
+            self._bootables_check.signal(signal.SIGTERM)
         self.discard_build()

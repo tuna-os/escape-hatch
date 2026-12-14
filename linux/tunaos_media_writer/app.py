@@ -46,7 +46,7 @@ class Application(Adw.Application):
         )
         self.add_main_option(
             GLib.OPTION_REMAINING, 0, GLib.OptionFlags.NONE, GLib.OptionArg.STRING_ARRAY,
-            "", f"[{launch.SCHEME}://{launch.ACTION}?target=ID]",
+            "", f"[{launch.SCHEME}://{launch.ACTION}?target=ID | {launch.SCHEME}://{launch.ACTION}?bootables=OWNER/ID]",
         )
         self.fake_helper: str | None = None
         self.base_url: str | None = None
@@ -74,13 +74,14 @@ class Application(Adw.Application):
             self.open_link(target.get_string(), launch.target_id)
         uris = options.lookup_value(GLib.OPTION_REMAINING, None)
         for uri in uris.unpack() if uris is not None else []:
-            self.open_link(uri, launch.target_from_uri)
+            self.open_link(uri, launch.link_from_uri)
         return 0
 
     def open_link(self, value: str, parse) -> None:
         try:
-            target_id = parse(value)
-            cell, digest = launch.cell_and_digest(value) if "://" in value else ("", "")
+            link = parse(value)
+            if isinstance(link, str):  # --target ID
+                link = launch.Link(target=link)
         except launch.LinkError as exc:
             self.controller.details.append(str(exc))
             self.flow.link_rejected()
@@ -89,7 +90,10 @@ class Application(Adw.Application):
             self.flow.link_busy()
             return
         self.modes.set(Mode.WRITE)
-        self.flow.open_target(target_id, cell, digest)
+        if link.bootables:
+            self.controller.open_bootables(link.bootables)
+        else:
+            self.flow.open_target(link.target, link.cell, link.digest)
 
     def do_startup(self) -> None:
         Adw.Application.do_startup(self)

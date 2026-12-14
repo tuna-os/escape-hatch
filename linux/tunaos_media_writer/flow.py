@@ -69,6 +69,8 @@ class Notice(enum.Enum):
     LINK_INVALID = "link-invalid"
     LINK_UNKNOWN_TARGET = "link-unknown-target"
     LINK_BUSY = "link-busy"
+    LINK_CHECKING = "link-checking"  # a Bootables link: the helper checks the listing
+    LINK_REFUSED = "link-refused"  # the helper refused a Bootables link: Flow.link_message says why
 
 
 class InvalidTransition(RuntimeError):
@@ -78,7 +80,8 @@ class InvalidTransition(RuntimeError):
 @dataclass(frozen=True)
 class Source:
     """What to fetch or build: a catalog target, a build-request.json file,
-    or (with cell set) a prepared installer image."""
+    (with cell set) a prepared installer image, or (with bootables set) a
+    Bootables listing that does not come from TunaOS."""
 
     label: str
     save_name: str
@@ -86,9 +89,13 @@ class Source:
     request_path: str = ""
     cell: str = ""
     digest: str = ""
+    bootables: str = ""
+    signed_by: str = ""  # the repository that signed a Bootables image
 
     @property
     def key(self) -> str:
+        if self.bootables:
+            return f"bootables:{self.bootables}"
         base = self.target_id or f"request:{self.request_path}"
         if self.cell:
             base += f"|cell:{self.cell}"
@@ -101,6 +108,10 @@ class Source:
         return f"{self.cell} ({self.digest})" if self.digest else self.cell
 
     def build_args(self) -> list[str]:
+        if self.bootables:
+            # The helper reads the listing from the signed catalog and
+            # checks the image again; the app passes no image or signer.
+            return ["--bootables", self.bootables]
         if self.cell:
             return ["--cell", self.cell]
         if self.target_id:
@@ -116,6 +127,13 @@ class Source:
             base=base.label if base else target.base,
         )
         return cls(label=label, save_name=f"tunaos-{target.base}-{target.desktop}.iso", target_id=target.id)
+
+    @classmethod
+    def from_bootables(cls, listing: protocol.Bootables, signature: protocol.Signature) -> "Source":
+        """A Bootables listing after `check-image --bootables` passed."""
+        name = listing.listing.rsplit("/", 1)[-1]
+        return cls(label=listing.display_name or listing.listing, save_name=f"{name}.iso",
+                   bootables=listing.listing, signed_by=signature.signed_by)
 
     @classmethod
     def from_request(cls, path: str, data: object) -> "Source":
@@ -191,6 +209,8 @@ class Flow:
         self.result: protocol.Done | None = None
         self._notice: Notice | None = None
         self.pending_target: tuple[str, str, str] | None = None  # a link that arrived before the catalog
+        self.pending_bootables: Source | None = None  # a checked Bootables link that arrived before the catalog
+        self.link_message = ""  # why the helper refused a Bootables link
         self._listeners: list[Callable[["Flow"], None]] = []
         self._clock = clock
         self._download_mark: tuple[float, int] | None = None  # (time, bytes) of the first download event
@@ -275,6 +295,9 @@ class Flow:
         if self.pending_target is not None:
             pending, self.pending_target = self.pending_target, None
             self.open_target(*pending)
+        elif self.pending_bootables is not None:
+            source, self.pending_bootables = self.pending_bootables, None
+            self.open_bootables(source)
 
     def open_target(self, target_id: str, cell: str = "", digest: str = "") -> None:
         """A link (`--target ID` or tunaos-media-writer://build?target=ID):
@@ -288,6 +311,7 @@ class Flow:
             return
         if self.catalog is None:
             self.pending_target = (target_id, cell, digest)  # applied by catalog_loaded
+            self.pending_bootables = None  # the last link wins
             return
         target = self.catalog.target(target_id)
         if target is None:
@@ -296,10 +320,36 @@ class Flow:
         if cell and not launch.cell_in_namespace(cell, target.image):
             self._notify(Notice.LINK_INVALID)
             return
-        self.source = Source.from_target(self.catalog, target)
+        source = Source.from_target(self.catalog, target)
         if cell:
-            self.source = Source(label=self.source.label, save_name=self.source.save_name,
-                                 target_id=self.source.target_id, cell=cell, digest=digest)
+            source = Source(label=source.label, save_name=source.save_name,
+                            target_id=source.target_id, cell=cell, digest=digest)
+        self._open(source)
+
+    def open_bootables(self, source: Source) -> None:
+        """A Bootables link whose listing and image signature the helper
+        checked (Controller.open_bootables): select it like a target link
+        and wait on step 2. Never starts a job."""
+        if self.step is Step.PROGRESS:
+            self._notify(Notice.LINK_BUSY)
+            return
+        if self.catalog is None:
+            self.pending_bootables = source  # applied by catalog_loaded
+            self.pending_target = None  # the last link wins
+            return
+        self._open(source)
+
+    def bootables_checking(self) -> None:
+        """The helper checks a Bootables link; nothing is selected yet."""
+        self._notify(Notice.LINK_CHECKING)
+
+    def bootables_refused(self, message: str) -> None:
+        """The helper refused a Bootables link: nothing is selected."""
+        self.link_message = message
+        self._notify(Notice.LINK_REFUSED)
+
+    def _open(self, source: Source) -> None:
+        self.source = source
         self.destination = None
         self.error = None
         self.result = None

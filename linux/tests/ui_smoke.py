@@ -213,6 +213,21 @@ def scenario(app: Application, out: str):
     for toast in shown:  # keep them off the next pages' screenshots
         toast.dismiss()
 
+    # A Bootables link: the helper checks the listing and the image
+    # signature, then step 2 names who signed it and waits for the user.
+    second = launch_again(f"tunaos-media-writer://build?bootables={quote('fake/known-os', safe='')}")
+    yield lambda: second.poll() is not None and flow.step is Step.DESTINATION and flow.source.bootables
+    assert flow.source.bootables == "fake/known-os" and flow.destination is None, flow.source
+    assert strings.LINK_BOOTABLES_CHECKING in toasts
+    assert win.drives_group.get_description() == strings.BOOTABLES_IMAGE.format(signer="fake/known-os")
+    shot("6-bootables-link")
+    # A listing that the helper refuses: a visible notice, nothing selected.
+    third = launch_again("tunaos-media-writer://build?bootables=fake%2Funknown-os")
+    yield lambda: third.poll() is not None and any("fake/unknown-os" in title for title in toasts)
+    assert flow.source.bootables == "fake/known-os"
+    for toast in shown:
+        toast.dismiss()
+
     # Move this computer to TunaOS, on the fake host. Not a bootc system:
     # the way out is the USB installer.
     migrate = win.migrate

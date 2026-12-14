@@ -344,3 +344,54 @@ def test_fail_with_keeps_the_whole_event_and_choose_another():
     assert flow.step is Step.ERROR and flow.error is error
     flow.choose_another()
     assert flow.step is Step.CHOOSE and flow.error is None and flow.destination is None
+
+
+LISTED = protocol.Bootables(listing="ublue-os/bazzite", display_name="Bazzite GNOME",
+                            image="ghcr.io/ublue-os/bazzite:stable", digest=DIGEST)
+SIGNED = protocol.Signature(image="ghcr.io/ublue-os/bazzite:stable", signed_by="ublue-os/bazzite")
+
+
+def test_source_from_bootables():
+    source = Source.from_bootables(LISTED, SIGNED)
+    assert source.label == "Bazzite GNOME" and source.signed_by == "ublue-os/bazzite"
+    assert source.build_args() == ["--bootables", "ublue-os/bazzite"]
+    assert source.save_name == "bazzite.iso" and not source.cell and not source.target_id
+    assert source.key != Source(label="x", save_name="x.iso", target_id="ublue-os/bazzite").key
+    # The steps of a build: a Bootables image is built, not fetched.
+    flow = Flow()
+    flow.catalog_loaded(Catalog([], [], []))
+    flow.open_bootables(source)
+    assert flow.parts == [Part.DOWNLOAD, Part.BUILD]
+
+
+def test_open_bootables_before_catalog_waits_then_selects(catalog_event):
+    flow = Flow()
+    flow.open_target("yellowfin:kde:linux/amd64")
+    flow.open_bootables(Source.from_bootables(LISTED, SIGNED))  # the last link wins
+    assert flow.step is Step.LOADING and flow.source is None
+    flow.catalog_loaded(Catalog.from_event(catalog_event))
+    assert flow.step is Step.DESTINATION and flow.source.bootables == "ublue-os/bazzite"
+    assert flow.pending_bootables is None and flow.pending_target is None
+    assert flow.destination is None  # waits for the user; nothing started
+    flow.back()
+    assert flow.step is Step.CHOOSE
+
+
+def test_open_bootables_never_interrupts_a_job(catalog_event):
+    flow = Flow()
+    flow.catalog_loaded(Catalog.from_event(catalog_event))
+    flow.open_target("yellowfin:gnome:linux/amd64")
+    flow.start(FileDestination("/x.iso"))
+    flow.open_bootables(Source.from_bootables(LISTED, SIGNED))
+    assert flow.step is Step.PROGRESS and flow.source.target_id == "yellowfin:gnome:linux/amd64"
+    assert flow.take_notice() is Notice.LINK_BUSY
+
+
+def test_bootables_refused_selects_nothing(catalog_event):
+    flow = Flow()
+    flow.catalog_loaded(Catalog.from_event(catalog_event))
+    flow.bootables_checking()
+    assert flow.take_notice() is Notice.LINK_CHECKING
+    flow.bootables_refused("Bootables has no listing a/bb.")
+    assert flow.step is Step.CHOOSE and flow.source is None
+    assert flow.take_notice() is Notice.LINK_REFUSED and flow.link_message == "Bootables has no listing a/bb."

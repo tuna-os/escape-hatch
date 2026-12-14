@@ -2,7 +2,16 @@ from urllib.parse import quote
 
 import pytest
 
-from tunaos_media_writer.launch import LinkError, cell_and_digest, cell_in_namespace, target_from_uri, target_id
+from tunaos_media_writer.launch import (
+    Link,
+    LinkError,
+    bootables_listing,
+    cell_and_digest,
+    cell_in_namespace,
+    link_from_uri,
+    target_from_uri,
+    target_id,
+)
 
 
 @pytest.mark.parametrize(
@@ -120,3 +129,50 @@ def test_uri_cell_must_be_a_registry_reference(cell):
 ])
 def test_cell_in_namespace(cell, image, expected):
     assert cell_in_namespace(cell, image) is expected
+
+
+@pytest.mark.parametrize("uri,listing", [
+    ("tunaos-media-writer://build?bootables=ublue-os%2Fbazzite", "ublue-os/bazzite"),
+    ("tunaos-media-writer://build?bootables=ublue-os/bazzite", "ublue-os/bazzite"),
+    ("tunaos-media-writer://build/?bootables=wayblueorg%2Fwayfire", "wayblueorg/wayfire"),
+    ("TUNAOS-MEDIA-WRITER://BUILD?bootables=Zirconium-Dev%2Fzirconium", "Zirconium-Dev/zirconium"),
+])
+def test_bootables_link(uri, listing):
+    assert link_from_uri(uri) == Link(bootables=listing)
+
+
+@pytest.mark.parametrize("uri", [
+    "tunaos-media-writer://build?bootables=",
+    "tunaos-media-writer://build?bootables=bazzite",
+    "tunaos-media-writer://build?bootables=ublue-os%2FBazzite",
+    "tunaos-media-writer://build?bootables=ublue-os%2Fbazzite%2Fx",
+    "tunaos-media-writer://build?bootables=ublue-os%2Fbazzite%0A",
+    "tunaos-media-writer://build?bootables=..%2Fbazzite",
+    "tunaos-media-writer://build?bootables=ub--lue%2Fbazzite",
+    "tunaos-media-writer://build?bootables=ghcr.io%2Fublue-os%2Fbazzite",
+    "tunaos-media-writer://build?bootables=ublue-os%2Fbazzite&bootables=ublue-os%2Faurora",
+    "tunaos-media-writer://build?bootables=ublue-os%2Fbazzite&target=yellowfin%3Agnome%3Alinux%2Famd64",
+    "tunaos-media-writer://build?target=yellowfin%3Agnome%3Alinux%2Famd64&bootables=ublue-os%2Fbazzite",
+    "tunaos-media-writer://build?bootables=ublue-os%2Fbazzite&target=",
+    "tunaos-media-writer://build?bootables=ublue-os%2Fbazzite&cell=ghcr.io%2Fublue-os%2Fx%3Alatest",
+    "tunaos-media-writer://build?bootables=ublue-os%2Fbazzite&digest=sha256%3A" + "0" * 64,
+    "tunaos-media-writer://write?bootables=ublue-os%2Fbazzite",
+    "https://tuna-os.github.io/bootables/?bootables=ublue-os%2Fbazzite",
+])
+def test_bootables_link_refused(uri):
+    with pytest.raises(LinkError):
+        link_from_uri(uri)
+
+
+def test_link_from_uri_keeps_target_links():
+    uri = ("tunaos-media-writer://build?target=yellowfin%3Agnome%3Alinux%2Famd64"
+           "&cell=ghcr.io%2Ftuna-os%2Fexample-installer%3Astable")
+    assert link_from_uri(uri) == Link(target="yellowfin:gnome:linux/amd64", cell="ghcr.io/tuna-os/example-installer:stable")
+    with pytest.raises(LinkError):
+        link_from_uri("tunaos-media-writer://build")
+
+
+@pytest.mark.parametrize("value", ["", "a/b", "x" * 40 + "/os", "owner/" + "a" * 64, "owner/-os", "-owner/os"])
+def test_bootables_listing_limits(value):
+    with pytest.raises(LinkError):
+        bootables_listing(value)
