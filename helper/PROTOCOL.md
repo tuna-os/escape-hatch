@@ -54,9 +54,14 @@ Error kinds with extra fields:
   - `key-changed`: the key file is not the file that `--key-sha256` names.
   - `bad-key`: the key file is not a PEM file with one ECDSA key on the
     P-256 curve.
+  - `catalog` (`--bootables` only): the Bootables catalog does not have a
+    valid signature from Bootables (item 8). This error has `listing` and
+    no signer fields.
 
   The helper downloads only manifests, signatures and the key file before
   this error.
+- `usage` from `--bootables` adds `"reason"` and `"listing"` (item 8) when
+  the catalog does not offer the listing.
 
 ## Subcommands
 
@@ -86,7 +91,7 @@ Error kinds with extra fields:
    (`catalog/README.md`, "Display names"). The `id` is the code name in lower
    case; apps do not show it as a name.
 
-3. `build (--target ID | --request build-request.json | --image REF SIGNER) --out PATH [--workdir DIR] [--flatpaks default|none|id,id] [--base-url URL] [--clean]`
+3. `build (--target ID | --request build-request.json | --image REF SIGNER | --bootables OWNER/ID) --out PATH [--workdir DIR] [--flatpaks default|none|id,id] [--base-url URL] [--clean]`
    → builds the ISO with the tacklebox engine exactly as the browser does for
    that catalog target (BuildRequest v1 constructed the same way as
    `buildRequestFromForm` in `app/public/app.js`: pinned resolvedInputs,
@@ -128,6 +133,13 @@ Error kinds with extra fields:
    `--flatpaks default` adds no Flatpaks to a custom image. A custom image
    has no live overlay and no qualification. The request's `registry` is
    the registry of `REF`, `https://ghcr.io` or `https://quay.io`.
+
+   `--bootables OWNER/ID` builds the image of a Bootables listing (item 8).
+   The helper emits the `bootables` event, and then does the same steps as
+   for `--image`, with the image and the signer that the catalog names.
+   The helper builds the digest that the catalog names, not the digest
+   that the tag names now. The request keeps the tag, so the installed
+   system gets its updates from that tag.
 
    Work happens in `<workdir>/build-<key>`, one folder per target (image,
    platform and pinned digest). `--workdir` defaults to an OS cache folder.
@@ -180,7 +192,7 @@ Error kinds with extra fields:
    `Block.OpenDevice("w")` with polkit and passes it). Emits
    `{"event":"done","device":"...","bytes":N,"verified":true}`.
 
-7. `check-image --image REF SIGNER` → checks that `SIGNER` signed the
+7. `check-image (--image REF SIGNER | --bootables OWNER/ID)` → checks that `SIGNER` signed the
    image `REF`. `REF` is `ghcr.io/owner/name[:tag]` or
    `quay.io/owner/name[:tag]`; the tag defaults to `latest`. The helper
    reads no other registry. It downloads only manifests, signatures and the
@@ -285,6 +297,85 @@ Error kinds with extra fields:
    - The helper reads images only from ghcr.io and quay.io, and key files
      only from raw.githubusercontent.com.
 
+   `check-image --bootables OWNER/ID` gets the image and the signer from
+   the Bootables catalog (item 8). It emits the `bootables` event, and then
+   does the check above for that image and signer, with the digest that the
+   catalog names. Then it emits the `signature` event, or the `signature`
+   error.
+
+8. Bootables listings (`--bootables OWNER/ID` of `check-image` and
+   `build`, tuna-os/escape-hatch#226). [Bootables](https://github.com/tuna-os/bootables)
+   is a public catalog of bootc images. A listing is the folder
+   `images/OWNER/ID` in that repository. `OWNER` is a GitHub owner name
+   (letters, digits and single `-`, at most 39). `ID` is lower-case letters,
+   digits and `-`, 2 to 63, as `id` in `schema/image.schema.json`. The
+   helper refuses all other text with a `usage` error.
+
+   The helper downloads these two files. Their addresses are in the helper,
+   and a caller cannot change them:
+
+   - `https://tuna-os.github.io/bootables/v1/catalog.json`
+   - `https://tuna-os.github.io/bootables/v1/catalog.json.sigstore.json`
+
+   The second file is a Sigstore bundle for the first. The helper verifies
+   it as `cosign verify-blob` does, against the Sigstore trusted root in the
+   helper, with a transparency log entry.
+
+   The certificate must say all of these things. The identity is
+   `https://github.com/tuna-os/bootables/.github/workflows/publish.yml@refs/heads/main`.
+   GitHub Actions issued it. The run belonged to
+   `https://github.com/tuna-os/bootables` on `refs/heads/main`. If one of
+   these checks fails, the helper stops with the `signature` error, reason
+   `catalog`, and uses nothing from the catalog. When the helper cannot
+   download a file, it reports a `network` error.
+
+   Then the helper finds the entry whose `owner` is `OWNER` and whose `id`
+   is `ID`. It refuses the listing with a `usage` error, with `reason` and
+   `listing`, in these cases:
+
+   - `unknown`: the catalog has no such entry, or has it two times.
+   - `hidden`: the entry has `hidden` true.
+   - `check-failed`: the entry has no `check`, or `check.ok` is false.
+   - `no-amd64`: `architectures` does not have `amd64`.
+   - `not-offered`: `escapeHatch.signer` is missing or is not a signer that
+     the helper accepts, or `escapeHatch.imageRef` is not
+     `IMAGE@sha256:DIGEST` for the entry's own `image`.
+
+   A catalog with a `schemaVersion` other than 1 is a `usage` error with
+   reason `catalog-version`.
+
+   `escapeHatch.signer` is `{"keyless": "OWNER/REPO[@BRANCH]"}` or
+   `{"key": "OWNER/REPO@BRANCH:PATH", "keySha256": "HEX"}`. The helper
+   reads these fields with the parsers of `--signed-by` and
+   `--signed-by-key`. It does not read `args`.
+
+   Then the helper emits
+
+   ```
+   {"event":"bootables","listing":"ublue-os/bazzite","name":"Bazzite","variant":"GNOME",
+    "displayName":"Bazzite GNOME","image":"ghcr.io/ublue-os/bazzite:stable","digest":"sha256:..."}
+   ```
+
+   `image` is the entry's `image` and `tag`. `digest` is the digest in
+   `escapeHatch.imageRef`, which Bootables checked. The helper removes
+   control characters from `name` and `variant`, and keeps at most 60
+   characters. Show `displayName` as the name of the system.
+
+   Security notes:
+
+   - The Bootables catalog tells the helper which signer to expect for a
+     listing. It does not replace the check of the image: the helper checks
+     the image signature itself, for that signer. A catalog that names the
+     wrong signer does not make the helper build an image that the signer
+     did not sign.
+   - Only a run of `publish.yml` on `main` of tuna-os/bootables can make a
+     catalog that the helper accepts. A change to that workflow or to the
+     listings needs a merge to `main` of that repository.
+   - The helper does not check the date of the catalog. An old catalog that
+     is still signed can name an old digest or an old key. The helper still
+     checks the image signature, and the key file must have the hash that
+     the catalog names.
+
 ## Opening the app on a target
 
 The website opens Escape Hatch on the image the visitor picked. That is a
@@ -320,6 +411,43 @@ tunaos-media-writer://build?target=yellowfin%3Agnome%3Alinux%2Famd64
   catalog does not offer; any link while a build or write is running.
 - Cell links add three refusals: more than one `cell` or `digest`; a
   `digest` without `cell`; a `digest` that is not `sha256:` plus 64 hex digits.
+
+### A Bootables listing
+
+The Bootables site opens Escape Hatch on one of its listings with this link:
+
+```
+tunaos-media-writer://build?bootables=ublue-os%2Fbazzite
+```
+
+- `bootables` is a listing, `OWNER/ID`, as `--bootables` takes it (item 8
+  of "Subcommands"). A link names a listing, never an image, a digest or a
+  signer.
+- The app runs `check-image --bootables OWNER/ID`. When the check passes,
+  the app shows step 2, as for a `target` link. The app shows the
+  `displayName` of the `bootables` event. It says that the image does not
+  come from TunaOS. It names the repository that signed the image (the
+  `signedBy` of the `signature` event). The app never starts a build or a
+  write. The user still picks the drive and confirms the erase.
+- The build is `build --bootables OWNER/ID`. The helper reads the catalog
+  and checks the image again.
+- The app refuses these links with a visible message, and selects
+  nothing:
+  - a link with `bootables` and `target`, or with `cell` or `digest`;
+  - a link with more than one `bootables`;
+  - a listing that is not `OWNER/ID`;
+  - a listing that the helper refuses (item 8);
+  - a listing whose image signature does not pass;
+  - any link during a build or a write.
+
+Any web page can open a link, thus the link is not a source of trust. The
+app takes only the name of a listing from it. The Bootables catalog names
+the image and its signer. The helper checks the signature of the catalog and
+of the image.
+
+This proves who built the image. It does not prove that the image is safe or
+that it starts on a computer. Thus the app says that the image does not come
+from TunaOS.
 
 | | Scheme registration | A link while the app runs |
 |---|---|---|

@@ -126,6 +126,13 @@ darwin/amd64, windows/amd64, linux/amd64 and linux/arm64 as
   `check-image` does the check alone. CI job `custom-image-ghcr` runs it
   against real images on ghcr.io and quay.io.
 
+- **Bootables listings.** `check-image --bootables OWNER/ID` and
+  `build --bootables OWNER/ID` take the image and its signer from the
+  [Bootables](https://github.com/tuna-os/bootables) catalog. The helper
+  uses the catalog only when the `publish.yml` workflow of tuna-os/bootables
+  on main signed it. Then it checks the image signature as for `--image`
+  (`internal/bootables`, `PROTOCOL.md` item 8, tuna-os/escape-hatch#226).
+
 ## How the helper writes
 
 `write` re-enumerates right before writing and refuses with `device-changed`

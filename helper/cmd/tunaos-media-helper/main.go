@@ -14,6 +14,7 @@ import (
 	"runtime/debug"
 	"strings"
 
+	"github.com/tuna-os/media-writer/helper/internal/bootables"
 	"github.com/tuna-os/media-writer/helper/internal/buildreq"
 	"github.com/tuna-os/media-writer/helper/internal/catalog"
 	"github.com/tuna-os/media-writer/helper/internal/drives"
@@ -35,8 +36,8 @@ const usage = `usage: tunaos-media-helper <command> [flags]
 commands:
   version
   catalog [--base-url URL]
-  check-image --image REF SIGNER
-  build (--target ID | --request FILE | --image REF SIGNER) --out PATH [--workdir DIR] [--flatpaks default|none|id,id] [--base-url URL] [--clean]
+  check-image (--image REF SIGNER | --bootables OWNER/ID)
+  build (--target ID | --request FILE | --image REF SIGNER | --bootables OWNER/ID) --out PATH [--workdir DIR] [--flatpaks default|none|id,id] [--base-url URL] [--clean]
   medium --cell REF --out PATH [--resume] [--layout-name NAME]
   drives [--exclude PATH]
   write --iso PATH --device ID [--fd N] [--no-verify]
@@ -108,6 +109,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		target := fs.String("target", "", "catalog target ID, e.g. yellowfin:gnome:linux/amd64")
 		request := fs.String("request", "", "build-request.json exported from iso.tunaos.org")
 		image, sf := signerFlags(fs)
+		listing := bootablesFlag(fs)
 		out := fs.String("out", "", "where to save the ISO")
 		workdir := fs.String("workdir", "", "parent directory for temporary files (default: the user cache directory)")
 		flatpaks := fs.String("flatpaks", "default", "default | none | comma-separated Flatpak IDs")
@@ -115,37 +117,60 @@ func run(args []string, stdout, stderr io.Writer) int {
 		clean := fs.Bool("clean", false, "delete files kept from an earlier failed try before building")
 		cmd = func(ctx context.Context, em *protocol.Emitter) error {
 			sources := 0
-			for _, v := range []string{*target, *request, *image} {
+			for _, v := range []string{*target, *request, *image, *listing} {
 				if v != "" {
 					sources++
 				}
 			}
 			if sources != 1 || *out == "" {
-				return protocol.Errorf(protocol.KindUsage, "build needs exactly one of --target, --request or --image, and --out.")
+				return protocol.Errorf(protocol.KindUsage, "build needs exactly one of --target, --request, --image or --bootables, and --out.")
+			}
+			if *image == "" && sf.given() {
+				return protocol.Errorf(protocol.KindUsage, "--signed-by, --signed-by-key and --key-sha256 go only with --image.")
+			}
+			if *listing != "" {
+				entry, err := resolveBootables(ctx, em, *listing)
+				if err != nil {
+					return err
+				}
+				return buildCustom(ctx, em, stderr, entry.Image, entry.Digest, entry.Signer, *out, *workdir, *flatpaks, *baseURL, *clean)
 			}
 			if *image == "" {
-				if sf.given() {
-					return protocol.Errorf(protocol.KindUsage, "--signed-by, --signed-by-key and --key-sha256 go only with --image.")
-				}
 				return build(ctx, em, stderr, *target, *request, *out, *workdir, *flatpaks, *baseURL, *clean)
 			}
 			signer, err := sf.parse()
 			if err != nil {
 				return err
 			}
-			return buildCustom(ctx, em, stderr, *image, signer, *out, *workdir, *flatpaks, *baseURL, *clean)
+			return buildCustom(ctx, em, stderr, *image, "", signer, *out, *workdir, *flatpaks, *baseURL, *clean)
 		}
 	case "check-image":
 		image, sf := signerFlags(fs)
+		listing := bootablesFlag(fs)
 		cmd = func(ctx context.Context, em *protocol.Emitter) error {
+			if *listing != "" {
+				if *image != "" || sf.given() {
+					return protocol.Errorf(protocol.KindUsage, "--bootables goes alone: the catalog names the image and its signer.")
+				}
+				entry, err := resolveBootables(ctx, em, *listing)
+				if err != nil {
+					return err
+				}
+				res, err := checkImage(ctx, stderr, entry.Image, entry.Digest, entry.Signer)
+				if err != nil {
+					return err
+				}
+				em.Emit(signatureEvent(res))
+				return nil
+			}
 			if *image == "" {
-				return protocol.Errorf(protocol.KindUsage, "check-image needs --image and --signed-by or --signed-by-key.")
+				return protocol.Errorf(protocol.KindUsage, "check-image needs --image and --signed-by or --signed-by-key, or --bootables.")
 			}
 			signer, err := sf.parse()
 			if err != nil {
 				return err
 			}
-			res, err := checkImage(ctx, stderr, *image, signer)
+			res, err := checkImage(ctx, stderr, *image, "", signer)
 			if err != nil {
 				return err
 			}
@@ -410,8 +435,9 @@ var customChecker = func() (*imagesig.Checker, error) {
 
 // checkImage resolves a custom image and checks that signer signed it
 // (tuna-os/escape-hatch#212, #236). Nothing but manifests, signatures and
-// the signer's key file is downloaded.
-func checkImage(ctx context.Context, stderr io.Writer, image string, signer imagesig.Signer) (*imagesig.Resolved, error) {
+// the signer's key file is downloaded. A pin ("" for none) is the manifest
+// digest to check instead of the one the tag names now.
+func checkImage(ctx context.Context, stderr io.Writer, image, pin string, signer imagesig.Signer) (*imagesig.Resolved, error) {
 	host, _, _, err := imagesig.ParseRef(image)
 	if err != nil {
 		return nil, protocol.Wrap(protocol.KindUsage, err, "Write the image as ghcr.io/owner/name:tag or quay.io/owner/name:tag.")
@@ -421,7 +447,12 @@ func checkImage(ctx context.Context, stderr io.Writer, image string, signer imag
 		return nil, setupError(err)
 	}
 	checker.KeyBase = customKeyBase
-	res, err := checker.Resolve(ctx, registry.New(customRegistry(host)), image, signer)
+	var res *imagesig.Resolved
+	if pin != "" {
+		res, err = checker.ResolvePinned(ctx, registry.New(customRegistry(host)), image, pin, signer)
+	} else {
+		res, err = checker.Resolve(ctx, registry.New(customRegistry(host)), image, signer)
+	}
 	var ke *imagesig.KeyError
 	switch {
 	case err == nil:
@@ -510,12 +541,12 @@ func signatureEvent(r *imagesig.Resolved) any {
 // buildCustom builds an ISO from a custom image after checkImage, pinned to
 // the digest that was checked: the engine fetches that manifest by digest
 // and never reads the tag again.
-func buildCustom(ctx context.Context, em *protocol.Emitter, stderr io.Writer, image string, signer imagesig.Signer, out, workdir, flatpaks, baseURL string, clean bool) error {
+func buildCustom(ctx context.Context, em *protocol.Emitter, stderr io.Writer, image, pin string, signer imagesig.Signer, out, workdir, flatpaks, baseURL string, clean bool) error {
 	enginePath, err := engine.Locate()
 	if err != nil {
 		return err
 	}
-	res, err := checkImage(ctx, stderr, image, signer)
+	res, err := checkImage(ctx, stderr, image, pin, signer)
 	if err != nil {
 		return err
 	}
@@ -563,4 +594,89 @@ func buildCustom(ctx context.Context, em *protocol.Emitter, stderr io.Writer, im
 		engine.Result
 	}{"done", built})
 	return nil
+}
+
+func bootablesFlag(fs *flag.FlagSet) *string {
+	return fs.String("bootables", "", "Bootables listing (owner/id): the signed Bootables catalog names the image and who must have signed it")
+}
+
+// bootablesFetcher downloads the Bootables catalog; tests replace it.
+var bootablesFetcher = func() bootables.Fetcher {
+	return bootables.Fetcher{UserAgent: "tunaos-media-helper/" + version + " (+https://github.com/tuna-os/escape-hatch)"}
+}
+
+// resolveBootables reads one listing from the signed Bootables catalog
+// (tuna-os/escape-hatch#226) and emits the `bootables` event. The catalog
+// decides only which image digest and which signer to expect: the caller
+// checks the image signature after this.
+func resolveBootables(ctx context.Context, em *protocol.Emitter, spec string) (*bootables.Entry, error) {
+	listing, err := bootables.ParseListing(spec)
+	if err != nil {
+		return nil, protocol.Wrap(protocol.KindUsage, err, "Write the Bootables listing as owner/name, as in its address on the Bootables site.")
+	}
+	raw, bundleJSON, err := bootablesFetcher().Fetch(ctx)
+	var ce *bootables.CatalogError
+	switch {
+	case ctx.Err() != nil:
+		return nil, ctx.Err()
+	case errors.As(err, &ce):
+		return nil, catalogError(err, listing)
+	case err != nil:
+		return nil, protocol.Wrap(protocol.KindNetwork, err, "Could not download the Bootables catalog. Check your internet connection and try again.")
+	}
+	checker, err := customChecker()
+	if err != nil {
+		return nil, setupError(err)
+	}
+	if err := bootables.Verify(raw, bundleJSON, checker.Roots, checker.Options); err != nil {
+		var se *bootables.SetupError
+		if errors.As(err, &se) {
+			return nil, setupError(err)
+		}
+		return nil, catalogError(err, listing)
+	}
+	entry, err := bootables.Find(raw, listing)
+	var re *bootables.RefusedError
+	switch {
+	case errors.As(err, &re):
+		return nil, refusedListing(err, re)
+	case err != nil:
+		return nil, &protocol.Error{Kind: protocol.KindUsage, Err: err,
+			Message: "This app cannot read the Bootables catalog. Update the app and try again.",
+			Extra:   map[string]any{"reason": "catalog-version", "listing": listing.String()}}
+	}
+	em.Emit(map[string]any{
+		"event": "bootables", "listing": entry.Listing.String(), "name": entry.Name, "variant": entry.Variant,
+		"displayName": entry.DisplayName(), "image": entry.Image, "digest": entry.Digest,
+	})
+	return entry, nil
+}
+
+// catalogError is the `signature` error for a Bootables catalog that does
+// not verify. Nothing from that catalog is used.
+func catalogError(err error, listing bootables.Listing) error {
+	return &protocol.Error{Kind: protocol.KindSignature, Err: err,
+		Message: "The Bootables catalog does not have a valid signature from Bootables. The app does not open this listing.",
+		Extra:   map[string]any{"reason": "catalog", "listing": listing.String()}}
+}
+
+// refusedListing is the `usage` error for a listing that the catalog does
+// not offer to Escape Hatch.
+func refusedListing(err error, re *bootables.RefusedError) error {
+	l := re.Listing.String()
+	var msg string
+	switch re.Reason {
+	case bootables.ReasonUnknown:
+		msg = fmt.Sprintf("Bootables has no listing %s.", l)
+	case bootables.ReasonHidden:
+		msg = fmt.Sprintf("Bootables hides %s because its image did not pass the Bootables check for a long time. The app does not open it.", l)
+	case bootables.ReasonCheckFailed:
+		msg = fmt.Sprintf("The latest Bootables check of %s did not pass. The app does not open it.", l)
+	case bootables.ReasonNoAMD64:
+		msg = fmt.Sprintf("%s has no image for 64-bit PCs (amd64).", l)
+	default:
+		msg = fmt.Sprintf("Bootables does not offer %s for Escape Hatch.", l)
+	}
+	return &protocol.Error{Kind: protocol.KindUsage, Err: err, Message: msg,
+		Extra: map[string]any{"reason": re.Reason, "listing": l}}
 }

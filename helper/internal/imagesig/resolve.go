@@ -95,9 +95,29 @@ func ParseRef(ref string) (host, repo, tag string, err error) {
 // signed or, failing that, its amd64 entry is. cl reads the registry that
 // ref names. For a key signer, the key is fetched and checked first.
 func (c *Checker) Resolve(ctx context.Context, cl *registry.Client, ref string, signer Signer) (*Resolved, error) {
+	return c.resolve(ctx, cl, ref, "", signer)
+}
+
+// ResolvePinned is Resolve for the manifest digest pin instead of the
+// manifest that the tag names now. The tag stays in Image: the installed
+// system follows the tag for its updates. A caller that knows which bytes
+// were checked elsewhere (the Bootables catalog) uses it, so that a tag
+// that moved since then does not change what is built.
+func (c *Checker) ResolvePinned(ctx context.Context, cl *registry.Client, ref, pin string, signer Signer) (*Resolved, error) {
+	if _, err := digestBytes(pin); err != nil {
+		return nil, err
+	}
+	return c.resolve(ctx, cl, ref, pin, signer)
+}
+
+func (c *Checker) resolve(ctx context.Context, cl *registry.Client, ref, pin string, signer Signer) (*Resolved, error) {
 	host, repo, tag, err := ParseRef(ref)
 	if err != nil {
 		return nil, err
+	}
+	manifest := tag
+	if pin != "" {
+		manifest = pin
 	}
 	if signer.Key != nil {
 		base := c.KeyBase
@@ -108,7 +128,7 @@ func (c *Checker) Resolve(ctx context.Context, cl *registry.Client, ref string, 
 			return nil, err
 		}
 	}
-	m, top, err := cl.Manifest(ctx, repo, tag)
+	m, top, err := cl.Manifest(ctx, repo, manifest)
 	if err != nil {
 		return nil, &FetchError{err}
 	}
