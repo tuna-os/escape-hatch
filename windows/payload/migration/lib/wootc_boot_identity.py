@@ -202,6 +202,33 @@ def mount_rows(proc):
                      'source': unescape(fields[split + 2])})
     return rows
 
+
+def mount_block_device(row, sysfs):
+    """The sysfs directory of the block device a mountinfo row sits on.
+
+    btrfs and overlay/composefs report an anonymous device (major 0) in
+    mountinfo, which has no /sys/dev/block entry (#220). For those, follow
+    the mount source (/dev/loop0p3, /dev/mapper/...) to /sys/class/block.
+    """
+    sysfs = Path(sysfs)
+    if row['device'].split(':', 1)[0] != '0':
+        return sysfs / 'dev/block' / row['device']
+    source = row['source']
+    require(source.startswith('/dev/'), 'mount has no block-device source')
+    name = os.path.basename(os.path.realpath(source))
+    found = sysfs / 'class/block' / name
+    if not found.exists() and source.startswith('/dev/mapper/'):
+        wanted = os.path.basename(source)
+        for entry in sorted((sysfs / 'class/block').iterdir()):
+            try:
+                if read(entry / 'dm/name', 256).decode().strip() == wanted:
+                    found = entry
+                    break
+            except OSError:
+                continue
+    require(found.exists(), 'mount source has no sysfs block device')
+    return found
+
 def loop_ancestors(device, seen=None):
     """The loop devices (sysfs directories) a block device is built on."""
     seen = set() if seen is None else seen
@@ -288,7 +315,7 @@ def observe_installed_boot(esp, host, expected_esp_uuid, proc=Path('/proc'),
     roots = [row for row in mounts if row['target'] == root_target]
     require(len(roots) == 1, 'missing installed root mount')
     require((host / disk_path.lstrip('/')).is_file(), 'actual root.disk absent')
-    require(backed_by_root_disk(sysroot / 'dev/block' / roots[0]['device'],
+    require(backed_by_root_disk(mount_block_device(roots[0], sysroot),
                                 host / disk_path.lstrip('/'), disk_path),
             'installed root is not this root.disk')
     mounted_esp = [row for row in mounts if row['target'] == str(esp)]

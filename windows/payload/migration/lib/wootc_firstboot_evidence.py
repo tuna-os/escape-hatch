@@ -37,7 +37,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from wootc_boot_identity import (EFI_GUID, backed_by_root_disk, boot_argument,  # noqa: E402
                                  booted_image, bootc_status, command,
                                  decode_boot_option, decode_efibootmgr,
-                                 loop_backing_name, loop_backs_file, mount_rows,
+                                 loop_backing_name, loop_backs_file, mount_block_device, mount_rows,
                                  read, require)
 
 SCHEMA = 1
@@ -167,7 +167,7 @@ def root_disk(tokens, host, rows, sysfs, run=command, plan=None):
     # root.disk, by the rule the ESP controller uses.
     sysroots = [row for row in rows if row['target'] == '/sysroot']
     require(len(sysroots) == 1, 'missing installed sysroot mount')
-    require(backed_by_root_disk(sysfs / 'dev/block' / sysroots[0]['device'], disk, path),
+    require(backed_by_root_disk(mount_block_device(sysroots[0], sysfs), disk, path),
             'installed sysroot is not this root.disk')
     return {'path': path, 'hostUuid': observed}
 
