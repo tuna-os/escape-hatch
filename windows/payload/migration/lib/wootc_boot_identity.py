@@ -5,6 +5,7 @@ Source:63a0d7ce654addf821ccfd0f99e4678ccbac5972 collector file SHA256
 This module reads the current boot. It never reads a cached success record.
 """
 from pathlib import Path
+import configparser
 import json
 import os
 import re
@@ -90,6 +91,101 @@ def booted_image(status):
             isinstance(digest, str) and re.fullmatch('sha256:[0-9a-f]{64}', digest),
             'missing actual booted deployment identity')
     return ref, digest
+
+COMPOSEFS_DIGEST = re.compile('[0-9a-f]{64}|[0-9a-f]{128}')
+# The OstreeImageReference forms bootc writes to a composefs .origin file
+# (ostree-ext container/mod.rs); the transport prefix then follows.
+ORIGIN_SIGNATURE_PREFIXES = ('ostree-unverified-image:', 'ostree-unverified-registry:',
+                             'ostree-image-signed:', 'ostree-remote-image:',
+                             'ostree-remote-registry:')
+
+
+def composefs_root_digest(rows):
+    """The composefs image digest the running root was mounted from, or None.
+
+    bootc reads the same mount source (status.rs
+    reconcile_composefs_cmdline_with_mount_source): composefs:<digest>, or
+    transient:composefs=<digest>.
+    """
+    roots = [row for row in rows if row['target'] == '/']
+    if not roots:
+        return None
+    source = roots[-1]['source']
+    for prefix in ('composefs:', 'transient:composefs='):
+        if source.startswith(prefix):
+            digest = source[len(prefix):]
+            require(COMPOSEFS_DIGEST.fullmatch(digest), 'invalid composefs root digest')
+            return digest
+    return None
+
+
+def origin_image_name(value):
+    """The image name of a .origin container-image-reference, as bootc
+    status reports it (status.image.image.image): signature and transport
+    stripped."""
+    require(isinstance(value, str) and value and value == value.strip(), 'empty origin image reference')
+    if value.startswith('ostree-unverified-registry:'):
+        name = value[len('ostree-unverified-registry:'):]
+    else:
+        prefix = next((p for p in ORIGIN_SIGNATURE_PREFIXES if value.startswith(p)), None)
+        require(prefix is not None, 'unsupported origin image reference')
+        rest = value[len(prefix):]
+        if prefix.startswith('ostree-remote-'):
+            remote, separator, rest = rest.partition(':')
+            require(remote and separator, 'origin remote has no image')
+            if prefix == 'ostree-remote-registry:':
+                rest = 'registry:' + rest
+        if rest.startswith('docker://'):
+            name = rest[len('docker://'):]
+        else:
+            transport, separator, name = rest.partition(':')
+            require(separator and transport in ('registry', 'oci', 'oci-archive', 'dir',
+                                                'containers-storage', 'docker-daemon'),
+                    'unsupported origin image transport')
+    require(name and not any(c.isspace() for c in name), 'empty origin image name')
+    return name
+
+
+def composefs_origin_image(digest, sysroot=Path('/sysroot')):
+    """(reference, digest) from the booted composefs deployment's .origin.
+
+    bootc status answers from the same file (status.rs image_status_from_origin
+    and get_imginfo: [origin] container-image-reference and
+    [image] manifest_digest), but first finds the ESP it booted from. On a
+    root.disk install that ESP is the Windows disk's, beside no root bootc
+    knows, so status exits 1 (Dakota, run 49199101589).
+    """
+    require(COMPOSEFS_DIGEST.fullmatch(digest), 'invalid composefs deployment digest')
+    path = Path(sysroot) / 'state/deploy' / digest / (digest + '.origin')
+    origin = configparser.ConfigParser(interpolation=None, strict=True)
+    try:
+        origin.read_string(read(path, 65536).decode('utf-8'))
+        ref = origin.get('origin', 'container-image-reference')
+        manifest = origin.get('image', 'manifest_digest')
+    except (configparser.Error, UnicodeDecodeError) as error:
+        raise ValueError('unreadable composefs origin: %s' % error) from error
+    require(re.fullmatch('sha256:[0-9a-f]{64}', manifest), 'composefs origin has no manifest digest')
+    return origin_image_name(ref), manifest
+
+
+def measure_booted_image(run=command, proc=Path('/proc'), sysroot=Path('/sysroot')):
+    """(reference, digest) of the booted bootc deployment.
+
+    bootc status first. When it gives no answer on a composefs root, the
+    deployment's own .origin, which bootc status itself reads. FileNotFoundError
+    (no bootc) passes through, as from bootc_status.
+    """
+    try:
+        return booted_image(bootc_status(run))
+    except ValueError as error:
+        digest = composefs_root_digest(mount_rows(proc))
+        if digest is None:
+            raise
+        try:
+            return composefs_origin_image(digest, sysroot)
+        except (OSError, ValueError) as fallback:
+            raise ValueError('%s; composefs origin %s: %s' % (error, digest[:12], fallback)) from error
+
 
 def boot_argument(tokens, name):
     """One kernel command line argument, read the way the attach hook reads it.
@@ -306,12 +402,12 @@ def observe_installed_boot(esp, host, expected_esp_uuid, proc=Path('/proc'),
     observed_host = run('blkid', '-s', 'UUID', '-o', 'value', private[0]['source']).strip().upper()
     require(observed_host == host_uuid, 'mounted NTFS UUID differs from cmdline')
     try:
-        status = bootc_status(run)
+        identity = measure_booted_image(run, proc)
     except FileNotFoundError:
-        status = None
+        identity = None
     except ValueError as error:
         raise ValueError('cannot measure installed bootc deployment: %s' % error) from error
-    root_target = '/sysroot' if status is not None else '/'
+    root_target = '/sysroot' if identity is not None else '/'
     roots = [row for row in mounts if row['target'] == root_target]
     require(len(roots) == 1, 'missing installed root mount')
     require((host / disk_path.lstrip('/')).is_file(), 'actual root.disk absent')
@@ -335,13 +431,13 @@ def observe_installed_boot(esp, host, expected_esp_uuid, proc=Path('/proc'),
     observed = {'bootId': boot_id, 'bootCurrent': boot, 'secureBoot': secure,
                 'hostEspUuid': observed_esp_uuid, 'loaderVendor': match[1],
                 'rootKind': 'loop', 'rootDiskPath': disk_path, 'hostUuid': observed_host}
-    if status is None:
+    if identity is None:
         root_uuid = run('blkid', '-s', 'UUID', '-o', 'value', roots[0]['source']).strip()
         require(root_uuid and roots[0]['type'] not in ('overlay', 'tmpfs'),
                 'missing classic root filesystem identity')
         observed.update(deploymentKind='classic', rootDevice=roots[0]['device'],
                         rootFsUuid=root_uuid, rootFsType=roots[0]['type'])
         return observed
-    image, image_digest = booted_image(status)
+    image, image_digest = identity
     observed.update(deploymentKind='bootc', imageRef=image, imageDigest=image_digest)
     return observed

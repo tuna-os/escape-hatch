@@ -973,3 +973,9 @@ the import code path that the other cells proved.
   refuses su from `nobody` before the password matters. The checker now runs
   su from the account itself, an administrator, which must still give the
   password. PAM must still refuse a wrong password.
+- On Dakota, `bootc status` exits 1 on a root.disk install. It does not
+  find the ESP that GRUB started from (`ESP with uuid … not found`). GRUB names the Windows
+  disk's ESP in `LoaderDevicePartUUID`, and bootc looks only beside its own
+  root. The first-boot collector and the ESP controller now read the booted
+  deployment's `.origin` file when the root is composefs
+  (`measure_booted_image`). bootc status reads the same file.
