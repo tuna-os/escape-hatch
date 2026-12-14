@@ -188,17 +188,28 @@ def crypt_verify(password, stored):
 SU_ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C", "LC_ALL": "C"}
 
 
-def su_login(user, password, nonce, su=None, drop_privileges=True):
+def su_login(user, password, nonce, su=None, drop_privileges=True, caller=None):
     """A real PAM password login: an unprivileged process runs su, which
-    must authenticate the password through PAM before running anything."""
+    must authenticate the password through PAM before running anything.
+
+    caller is the account su runs from (default nobody). Dakota's su
+    requires pam_wheel use_uid: su from nobody is refused with "Permission
+    denied" before the password matters (run 48860901034), so check_account
+    runs su as the account itself, an administrator, which still has to give
+    its password."""
     su = su or shutil.which("su") or "/usr/bin/su"
     pid, fd = pty.fork()
     if pid == 0:
         try:
             if drop_privileges:
-                os.setgroups([])
-                os.setgid(65534)
-                os.setuid(65534)
+                if caller is None:
+                    os.setgroups([])
+                    os.setgid(65534)
+                    os.setuid(65534)
+                else:
+                    os.setgroups([g.gr_gid for g in grp.getgrall() if caller.pw_name in g.gr_mem])
+                    os.setgid(caller.pw_gid)
+                    os.setuid(caller.pw_uid)
             os.execve(su, [su, "-", user, "-c", f"echo {nonce}"], SU_ENV)
         finally:
             os._exit(127)
@@ -257,10 +268,10 @@ def check_account(header, account):
         problems.append("the Windows-chosen password does not match the account's hash")
     else:
         nonce = "WOOTC_LOGIN_" + os.urandom(6).hex()
-        ok, transcript = su_login(account.pw_name, password, nonce)
+        ok, transcript = su_login(account.pw_name, password, nonce, caller=account)
         if not ok:
             problems.append("PAM login with the chosen password failed: " + transcript)
-        bad_ok, _ = su_login(account.pw_name, password + "-wrong", nonce)
+        bad_ok, _ = su_login(account.pw_name, password + "-wrong", nonce, caller=account)
         if bad_ok:
             problems.append("PAM accepted a WRONG password: the login check proves nothing")
     if problems:

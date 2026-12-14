@@ -952,3 +952,24 @@ while bootable media is present. A restored base image boots without it. The
 harness now ejects the ISO through QMP before setup
 (`bitlocker_eject_installer_media`). The deployer's reboot is the restart that
 Windows asks for.
+
+## 39. A service account is not a person, on every image
+
+Dakota (run 48860901034) wrote every session record except
+`bridge-steam.json`, and its account check failed with
+`su: Permission denied`. Both came from a difference in the image, not in
+the import code path that the other cells proved.
+
+- The Steam bridge picked "people" with a shell that was not exactly
+  `/usr/sbin/nologin` or `/bin/false`. Dakota's `nobody` has the shell
+  `/usr/bin/nologin` and the home `/`. The bridge took it, refused the home
+  that root owns, and stopped before it got to the person. Use
+  `people()` in `wootc_import_safety.py`: UID 1000 to 65533, any shell that
+  ends in `/nologin` or `/false` is not a person. That is the rule that
+  `wootc-mount-user-dirs` and `wootc-wifi-bridge` already used.
+- One account that the run cannot use now gives a failed entry for that
+  account. The run does not stop for the other accounts.
+- Dakota's `/etc/pam.d/su` has `auth required pam_wheel.so use_uid`. su from
+  `nobody` is refused before the password matters. The checker now runs su
+  from the account itself, an administrator, which must still give the
+  password. A wrong password must still be refused.

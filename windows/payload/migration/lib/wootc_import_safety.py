@@ -1114,6 +1114,19 @@ def external_categories(account, winuser, target, categories):
     return result
 
 
+def people():
+    """The accounts a person signs in to, as wootc-mount-user-dirs counts them.
+
+    Images name the no-login shell differently (/usr/sbin/nologin on Fedora,
+    /sbin/nologin or /usr/bin/nologin elsewhere) and give service accounts
+    such as gdm-greeter a UID of 1000 or more. nobody (65534) has the home /.
+    """
+    return [account for account in pwd.getpwall()
+            if 1000 <= account.pw_uid < 65534
+            and not account.pw_shell.endswith(('/nologin', '/false'))
+            and Path(account.pw_dir).is_dir()]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('category', choices=('office', 'steam', 'files', 'wsl', 'developer', 'external',
@@ -1146,7 +1159,7 @@ def main():
         if args.target:
             accounts = [pwd.getpwnam(args.target)]
         else:
-            accounts = [account for account in pwd.getpwall() if account.pw_uid >= 1000 and Path(account.pw_dir).is_dir() and account.pw_shell not in ('/usr/sbin/nologin', '/bin/false')]
+            accounts = people()
     else:
         accounts = [pwd.getpwnam(args.target or args.winuser)]
     results = []
@@ -1158,7 +1171,18 @@ def main():
             if original_uid == 0:
                 os.setegid(account.pw_gid)
                 os.seteuid(account.pw_uid)
-            home = Home(account)
+            try:
+                home = Home(account)
+            except (OSError, ValueError) as error:
+                # One home this run cannot use must not cost the other
+                # accounts their record (Dakota, run 48860901034).
+                if len(accounts) == 1:
+                    raise
+                failed = outcome()
+                failed['status'] = 'failed'
+                failed['failed'].append({'user': account.pw_name, 'error': str(error)})
+                results.append(failed)
+                continue
             with home.lock():
                 record = '.config/wootc/' + {'office': 'bridge-office.json',
                          'steam': 'bridge-steam.json', 'files': 'import-files.json',
