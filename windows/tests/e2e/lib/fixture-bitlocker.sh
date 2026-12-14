@@ -280,6 +280,31 @@ if ((-not $v) -or ([string]$v.ProtectionStatus -eq "Off" -and [string]$v.VolumeS
     GUI_STORAGE_ROOT="$root"
     export WOOTC_E2E_NATIVE_STORAGE="$root"
     pass "BitLocker GUI cell: Linux goes on the unencrypted volume $root (C: stays encrypted)"
+    gui_storage_query_probe
+}
+
+# Diagnostic only: run the engine's storage query (app/native_storage_query.ps1,
+# unpaired) in the guest and print its phases, exit code and rows. Nightly
+# 49257556657 stopped with "StorageObservationFailure: Native configuration
+# observation refused" on this cell, and the shell keeps the failing phase
+# only in an accessibility property. The rows hold no secrets.
+gui_storage_query_probe() {
+    local script b64 out
+    script="$SCRIPT_DIR/../../app/native_storage_query.ps1"
+    [ -f "$script" ] || { info "storage query probe: script not found"; return 0; }
+    b64=$(base64 -w0 < "$script")
+    # shellcheck disable=SC2016 # Literal PowerShell.
+    out=$(WOOTC_QGA_CALL_TIMEOUT=120 qga_powershell '$p = "C:\wootc-storage-query-probe.ps1"
+[IO.File]::WriteAllBytes($p, [Convert]::FromBase64String("'"$b64"'"))
+$sw = [Diagnostics.Stopwatch]::StartNew()
+$o = & "$env:windir\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $p 2>&1
+$rc = $LASTEXITCODE
+Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue
+"probe-exit=" + $rc + " ms=" + $sw.ElapsedMilliseconds
+$o | ForEach-Object { "probe: " + [string]$_ }' 2>&1 | tr -d '
+') || true
+    printf '%s
+' "$out" | grep -E '^(probe-exit=|probe: )' | grep -v 'storage-cost|' | tail -25 | sed 's/^/    storage-query: /'
 }
 
 # PowerShell for the GUI staging script: the storage volume gets the same

@@ -349,9 +349,14 @@ func TestReplaceWindowsIsOfferedOnlyForTheProvenCase(t *testing.T) {
 			t.Errorf("%s: accepted", name)
 		}
 	}
-	// A BitLocker C: (#232): only with Linux stored on another drive, and
-	// only once Windows has finished encrypting C:.
+	// A BitLocker C: (#232) is not proven yet: refused for real users.
 	si = SystemInfo{BitLockerOn: true, BitLockerState: "on"}
+	if _, err := policy.validate(context.Background(), InstallConfig{Username: "alice", ReplaceWindows: true, StorageDrive: "D"}); err == nil {
+		t.Error("BitLocker C: accepted outside E2E drive mode")
+	}
+	// In E2E drive mode: only with Linux stored on another drive, and only
+	// once Windows has finished encrypting C:.
+	policy.support = supportPolicyFor("stable", Branding{}, true)
 	if _, err := policy.validate(context.Background(), ok); err == nil {
 		t.Error("BitLocker C: accepted with Linux stored on C:")
 	}
@@ -370,7 +375,7 @@ func TestReplaceWindowsIsOfferedOnlyForTheProvenCase(t *testing.T) {
 		t.Error("accepted while C: is still being encrypted")
 	}
 	// The alpha channel still installs nothing on a BitLocker PC (#34).
-	policy.support = supportPolicyFor("alpha", Branding{}, false)
+	policy.support = supportPolicyFor("alpha", Branding{}, true)
 	si.BitLockerState = "on"
 	if _, err := policy.validate(context.Background(), other); err == nil {
 		t.Error("alpha accepted a BitLocker PC")

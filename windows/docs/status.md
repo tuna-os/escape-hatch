@@ -231,14 +231,16 @@ goes for good.
   BitLocker, other images, btrfs or composefs.
 - The app offers "Replace Windows" on every channel since that run. Before
   it takes space, it refuses the cases that no E2E has run:
+  - BitLocker on C: (only the E2E cell can run it, see below);
   - root.disk on a drive other than C:, if C: does not use BitLocker;
   - an encrypted Linux root;
   - composefs or systemd-boot.
 
 ### BitLocker on C: (#232)
 
-Most Windows 11 laptops have device encryption on. Before #232, the app
-refused "Replace Windows" on these PCs.
+Most Windows 11 laptops have device encryption on. The app still refuses
+"Replace Windows" on these PCs. The code for this case is in place, but no
+E2E run has carried it through yet. Only E2E drive mode allows it.
 
 - Linux cannot start from a file in an encrypted C:. Thus `root.disk` is on
   an unencrypted volume, and C: stays encrypted. The app refuses "Replace
@@ -256,11 +258,17 @@ refused "Replace Windows" on these PCs.
   cell uses the beta channel.
 - After the removal, the volume that held `root.disk` stays on the disk.
   Linux does not use its space yet.
-- Status: not proven yet. The E2E cell is the nightly with `bitlocker=on`,
+- Status: not proven. The E2E cell is the nightly with `bitlocker=on`,
   `gui_install`, `replace_windows` and `remove_windows`. In that cell, the
   harness makes the unencrypted volume before the GUI starts. The installer
   cannot make that volume yet, so on a PC with only C:, the installer
   offers no storage.
+- Nightly 49257556657 (on the branch of #232) made the volume, but the
+  native shell then stopped before the install form. Its storage query
+  failed with a `StorageObservationFailure`. This failure is in the normal install on a BitLocker C:, before
+  any "Replace Windows" step. The run did not record the phase that failed.
+  The harness now runs the same query before the shell starts and prints
+  its phases.
 
 ## Historical native-cycle evidence (KVM E2E rig: Windows 11 + TPM 2.0 + Secure Boot)
 

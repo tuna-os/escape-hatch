@@ -83,6 +83,11 @@ func supportPolicyFor(channel string, brand Branding, driveMode bool) SupportPol
 	pol.ReplaceWindowsOffered = true
 	if driveMode {
 		pol.ExperimentalImages = true
+		// The BitLocker case of "Replace Windows" (#232) is built, but no
+		// E2E run has carried it through yet (nightly 49257556657 stopped
+		// at the shell's storage observation, before the install). Only
+		// the E2E cell may run it until one does.
+		pol.replaceWindowsBitLocker = true
 	}
 	return pol
 }
@@ -179,7 +184,7 @@ func (p installPolicy) validate(ctx context.Context, cfg InstallConfig) (Install
 		if !p.support.ReplaceWindowsOffered {
 			return InstallConfig{}, fmt.Errorf("replacing Windows is not offered in the %s yet", p.support.Channel)
 		}
-		if err := replaceWindowsRefusal(cfg, p.systemInfo()); err != nil {
+		if err := replaceWindowsRefusal(cfg, p.systemInfo(), p.support.replaceWindowsBitLocker); err != nil {
 			return InstallConfig{}, err
 		}
 		if p.checkRoom == nil {
@@ -230,15 +235,17 @@ func (p installPolicy) gatePolicy(cfg InstallConfig) (InstallConfig, error) {
 }
 
 // replaceWindowsRefusal refuses "Replace Windows" for the cases no E2E has
-// carried through every stage yet (#35). The proven cases: an unencrypted
-// C: that holds root.disk, or a BitLocker C: (fully encrypted) with
-// root.disk on another, unencrypted drive (#232); in both, an unencrypted
-// Linux root and an ostree image on GRUB. Stage 3 itself refuses a composefs system; refusing here keeps a
+// carried through every stage yet (#35). The proven case: an unencrypted
+// C: that holds root.disk, an unencrypted Linux root, an ostree image on
+// GRUB. With bitLockerAllowed (E2E drive mode only, until proven), also a
+// fully encrypted C: with root.disk on another, unencrypted drive (#232). Stage 3 itself refuses a composefs system; refusing here keeps a
 // person from giving up space for a move that cannot happen.
-func replaceWindowsRefusal(cfg InstallConfig, si SystemInfo) error {
+func replaceWindowsRefusal(cfg InstallConfig, si SystemInfo, bitLockerAllowed bool) error {
 	const later = "Replacing Windows is not available yet %s. You can still install Linux beside Windows."
 	onC := cfg.StorageDrive == "" || strings.EqualFold(strings.TrimSuffix(cfg.StorageDrive, ":"), "C")
 	switch {
+	case si.BitLockerOn && !bitLockerAllowed:
+		return fmt.Errorf(later, "on a PC with BitLocker drive encryption")
 	case si.BitLockerOn && si.BitLockerState != "on":
 		return fmt.Errorf(later, "while Windows is still changing the encryption of drive C:")
 	case si.BitLockerOn && onC:
