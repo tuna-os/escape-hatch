@@ -412,6 +412,11 @@
       "platforms": {
         "linux": {
           "imageRef": "ghcr.io/tuna-os/ohio:stable"
+        },
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/tuna-os/ohio:stable",
+          "status": "experimental",
+          "bootloader": "systemd-boot"
         }
       }
     },
