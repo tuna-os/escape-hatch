@@ -236,6 +236,11 @@ from beside itself, `tunaos-media-engine.exe` (ISO builds). The cell fetcher
 tuna-os/tacklebox#512 merges. The package ships it only when it is present.
 Without it, a cell link fails with the helper's own error.
 
+`tunaos-media-writer://build?bootables=OWNER/ID` runs
+`check-image --bootables OWNER/ID` first. When the check passes, the window
+selects the listing and names the repository that signed it. The build is
+`build --bootables OWNER/ID`.
+
 Testable logic lives in `Wootc.Shell.Core/MediaWriter`, with tests in
 `Wootc.Shell.Tests` (`MediaHelperClientTests`, `MediaWriterFlowTests`,
 `LaunchLinkTests`); the screens are `Wootc.Shell/MediaWriter/MediaWriterView`.
@@ -254,6 +259,8 @@ changes what the window offers.
   turned off the app.
 - With `DisableWriteMedia` set, the window refuses a `tunaos-media-writer://`
   link or `--target` with the same text and selects nothing.
+- With `AllowedImages` set, or with `hideCustomImage` in the brand, the
+  window refuses a `bootables` link and selects nothing.
 - The engine's configuration snapshot holds only the images that match
   `AllowedImages`. The shell shows that list and selects `DefaultImage` when
   the list holds it.

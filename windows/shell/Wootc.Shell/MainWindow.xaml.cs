@@ -102,8 +102,10 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         ProductName.Text = brand.ProductName;
         DistributionName.Text = brand.Name;
         ApplyBrand(brand, BrandTheme.From(brand));
-        writer = CreateWriter();
         policy = RegistryPolicySource.ReadMachinePolicy(OrganizationPolicy.PolicyKey(brandJson));
+        // Bootables links open systems from outside the catalog; a limited
+        // choice of systems, by policy or by brand, refuses them.
+        writer = CreateWriter(policy.AllowedImages.Count != 0 || brand.HideCustomImage ? PolicyText.BootablesRefused : "");
         // A tunaos-media-writer:// link (the setup registers the scheme and
         // passes the link as the only argument) or --target opens the writer,
         // unless policy turns that mode off.
@@ -136,11 +138,11 @@ public sealed partial class MainWindow : Window, IE2EDriveView
 
     // The helper and its write-medium engine sit beside the shell; staged
     // images and the helper's event files go to the user's cache.
-    private static MediaWriterFlow CreateWriter()
+    private static MediaWriterFlow CreateWriter(string bootablesRefusal)
     {
         string cache = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Escape Hatch");
         var helper = new MediaHelperClient(Path.Combine(AppContext.BaseDirectory, MediaHelperClient.HelperFileName), new SystemHelperProcessLauncher(), Path.Combine(cache, "runs"));
-        return new MediaWriterFlow(helper, cache, MediaWriterFlow.HostPlatform());
+        return new MediaWriterFlow(helper, cache, MediaWriterFlow.HostPlatform(), bootablesRefusal);
     }
 
     private bool MigrateShown => modes.Initial != ShellMode.TurnedOff && ModeChoice.SelectedIndex != 1;

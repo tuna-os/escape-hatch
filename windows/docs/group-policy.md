@@ -28,7 +28,7 @@ The engine takes the key from the brand in its own binary.
 |---|---|---|
 | `DisableMigrate` | `REG_DWORD` 1 | The app shows "Move this computer" as "Turned off by your organization." The engine refuses every install with `policy-migrate-disabled`. |
 | `DisableWriteMedia` | `REG_DWORD` 1 | The app shows "Write a USB installer" as "Turned off by your organization." It also refuses `tunaos-media-writer://` links. |
-| `AllowedImages` | subkey with `REG_SZ` values | Each value is a catalog ID or an exact image reference. The value names do not matter. The app offers only the matching images and hides the custom image field. The engine refuses other images with `policy-image-not-allowed`. If no value has the right type, the engine offers no image. |
+| `AllowedImages` | subkey with `REG_SZ` values | Each value is a catalog ID or an exact image reference. The value names do not matter. The app offers only the matching images and hides the custom image field. It also refuses `tunaos-media-writer://build?bootables=` links. The engine refuses other images with `policy-image-not-allowed`. If no value has the right type, the engine offers no image. |
 | `DefaultImage` | `REG_SZ` | The app selects this catalog ID first. It ignores an image that it does not offer. |
 | `DiskSizeGB` | `REG_DWORD` 20 to 2048 | The app hides the disk size control. The engine uses this size and refuses other sizes with `policy-disk-size`. |
 | `ManagedInstall` | subkey | The settings for `install --managed`. See the next table. |

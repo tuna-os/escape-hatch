@@ -79,6 +79,63 @@ public sealed class LaunchLinkTests
         Assert.Equal(refusal, parsed.Refusal);
     }
 
+    [Theory]
+    [InlineData("tunaos-media-writer://build?bootables=ublue-os%2Fbazzite", "ublue-os/bazzite")]
+    [InlineData("tunaos-media-writer://build?bootables=ublue-os/bazzite", "ublue-os/bazzite")]
+    [InlineData("tunaos-media-writer://build/?utm_source=site&bootables=Some-Owner%2Fos-2", "Some-Owner/os-2")]
+    public void BootablesLinksNameOnlyTheirListing(string link, string listing)
+    {
+        var parsed = LaunchLink.Parse(link);
+        Assert.Null(parsed.Refusal);
+        Assert.Equal(new LaunchRequest("", Bootables: listing), parsed.Request);
+        Assert.Equal(listing, LaunchLink.FromArguments([link])!.Request!.Bootables);
+    }
+
+    [Theory]
+    [InlineData("bootables=ublue-os%2Fbazzite&bootables=ublue-os%2Faurora")]
+    [InlineData("bootables=")]
+    [InlineData("bootables")]
+    [InlineData("bootables=ublue-os%2Fbazzite&target=yellowfin%3Agnome%3Alinux%2Famd64")]
+    [InlineData("target=yellowfin%3Agnome%3Alinux%2Famd64&bootables=ublue-os%2Fbazzite")]
+    [InlineData("bootables=ublue-os%2Fbazzite&cell=ghcr.io%2Fx")]
+    [InlineData("bootables=ublue-os%2Fbazzite&digest=" + Digest)]
+    public void ABootablesListingGoesAlone(string query)
+    {
+        var parsed = LaunchLink.Parse("tunaos-media-writer://build?" + query);
+        Assert.Null(parsed.Request);
+        Assert.Equal(LaunchLink.NotABuildLink, parsed.Refusal);
+    }
+
+    [Theory]
+    [InlineData("bazzite")]
+    [InlineData("ublue-os/")]
+    [InlineData("/bazzite")]
+    [InlineData("ublue-os/b")]
+    [InlineData("ublue-os/Bazzite")]
+    [InlineData("ublue-os/-bazzite")]
+    [InlineData("ublue-os/bazzite/extra")]
+    [InlineData("ublue--os/bazzite")]
+    [InlineData("-ublue/bazzite")]
+    [InlineData("ublue_os/bazzite")]
+    [InlineData("ublue-os/bazzite;calc.exe")]
+    [InlineData("ublue-os/bazzite ")]
+    [InlineData("a234567890123456789012345678901234567890/bazzite")]
+    public void ListingsNotShapedLikeOwnerSlashIdAreRefused(string listing)
+    {
+        var parsed = LaunchLink.Parse($"tunaos-media-writer://build?bootables={Uri.EscapeDataString(listing)}");
+        Assert.Null(parsed.Request);
+        Assert.Equal(LaunchLink.BadListing(listing), parsed.Refusal);
+    }
+
+    [Fact]
+    public void ListingLimitsMatchTheHelper()
+    {
+        Assert.True(LaunchLink.IsListing("a/bb"));
+        Assert.True(LaunchLink.IsListing("a23456789012345678901234567890123456789/b" + new string('c', 62)));
+        Assert.False(LaunchLink.IsListing("a/b" + new string('c', 63)));
+        Assert.True(LaunchLink.IsListing("ublue-os/bazzite-deck"));
+    }
+
     [Fact]
     public void ArgumentsCarryALinkOrATarget()
     {

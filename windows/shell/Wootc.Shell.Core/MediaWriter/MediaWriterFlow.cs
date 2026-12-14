@@ -5,7 +5,10 @@ namespace Wootc.Shell.Core.MediaWriter;
 public enum WriterScreen { Loading, CatalogFailed, Choose, Confirm, Working, Done, Failed, Cancelled }
 public enum WriterStage { None, Staging, Writing, Cancelling }
 
-public sealed record WriterImage(string TargetId, string Label, CatalogTarget Target);
+public sealed record WriterImage(string TargetId, string Label, CatalogTarget Target, WriterBootables? Bootables = null);
+// A Bootables listing that check-image --bootables accepted: the image the
+// signed Bootables catalog names, and the repository that signed it.
+public sealed record WriterBootables(string Listing, string Image, string Digest, string SignedBy);
 public sealed record WriterDrive(string Id, string Label, HelperDrive Drive);
 
 // The "Write a USB installer" mode: pick an image and a USB stick, confirm
@@ -21,14 +24,21 @@ public sealed class MediaWriterFlow
     private LaunchRequest? pendingLink;
     private LaunchRequest? linkedSource;
     private CancellationTokenSource? job;
+    private CancellationTokenSource? bootablesCheck;
+    private int bootablesGeneration;
+    private readonly string bootablesRefusal;
     private bool loadingCatalog;
     private readonly List<string> details = [];
 
-    public MediaWriterFlow(IMediaHelper helper, string cacheDirectory, string hostPlatform)
+    // bootablesRefusal, when not "", refuses every Bootables link with that
+    // message: for an organization or a brand that limits which systems the
+    // app offers.
+    public MediaWriterFlow(IMediaHelper helper, string cacheDirectory, string hostPlatform, string bootablesRefusal = "")
     {
         this.helper = helper;
         this.cacheDirectory = cacheDirectory;
         this.hostPlatform = hostPlatform;
+        this.bootablesRefusal = bootablesRefusal;
     }
 
     public event Action? Changed;
@@ -44,6 +54,10 @@ public sealed class MediaWriterFlow
     // What happened to the last link: its refusal, or what it opened.
     public string LinkMessage { get; private set; } = "";
     public bool LinkRefused { get; private set; }
+    // True while the helper checks a Bootables listing from a link.
+    public bool CheckingLink { get; private set; }
+    // The check of the last Bootables link; complete when there is none.
+    public Task LinkCheck { get; private set; } = Task.CompletedTask;
     public string ProgressTitle { get; private set; } = "";
     public string ProgressMessage { get; private set; } = "";
     public double? ProgressFraction { get; private set; }
@@ -90,6 +104,7 @@ public sealed class MediaWriterFlow
     {
         if (Screen == WriterScreen.Working) { Refuse("A write is running, so the link was not opened."); return; }
         if (link.Request is not { } request) { Refuse(link.Refusal ?? LaunchLink.NotABuildLink); return; }
+        if (request.Bootables.Length != 0 && bootablesRefusal.Length != 0) { Refuse(bootablesRefusal); return; }
         if (catalog is null)
         {
             pendingLink = request;
@@ -104,6 +119,9 @@ public sealed class MediaWriterFlow
 
     private void Apply(LaunchRequest request)
     {
+        // The newest link wins: a listing still being checked is dropped.
+        StopBootablesCheck();
+        if (request.Bootables.Length != 0) { LinkCheck = CheckBootablesAsync(request.Bootables); return; }
         var target = catalog!.Targets.FirstOrDefault(candidate => candidate.Id == request.TargetId);
         if (target is null) { Refuse($"This link cannot be opened. The catalog does not offer {request.TargetId}."); return; }
         var image = Images.FirstOrDefault(candidate => candidate.TargetId == target.Id);
@@ -120,6 +138,57 @@ public sealed class MediaWriterFlow
         LinkMessage = request.Cell.Length == 0 ? $"Opened from a link: {image.Label}."
             : $"Opened from a link: {image.Label}, from the prepared installer image {request.Cell}.";
         if (Screen is WriterScreen.Confirm or WriterScreen.Done or WriterScreen.Failed or WriterScreen.Cancelled) Screen = WriterScreen.Choose;
+    }
+
+    // The helper reads the signed Bootables catalog, finds the listing and
+    // checks the image's signature against the signer the catalog names.
+    // Only then is the listing offered; it is selected, never written.
+    private async Task CheckBootablesAsync(string listing)
+    {
+        int generation = ++bootablesGeneration;
+        using var cancel = new CancellationTokenSource();
+        bootablesCheck = cancel;
+        CheckingLink = true;
+        LinkRefused = false;
+        LinkMessage = $"Checking the Bootables listing {listing}…";
+        Raise();
+        HelperBootables? listed = null;
+        HelperOutcome outcome;
+        try
+        {
+            outcome = await helper.RunAsync(["check-image", "--bootables", listing], false,
+                update => { if (update is HelperBootables received) listed = received; }, cancel.Token);
+        }
+        finally
+        {
+            if (generation == bootablesGeneration) { bootablesCheck = null; CheckingLink = false; }
+        }
+        if (generation != bootablesGeneration) return;
+        if (Screen == WriterScreen.Working) { Refuse("A write is running, so the link was not opened."); return; }
+        if (!outcome.Succeeded || outcome.Result is not HelperSignature signature || listed is null
+            || listed.Listing != listing || listed.Image != signature.Image || signature.SignedBy.Length == 0 || listed.Digest.Length == 0)
+        {
+            Refuse(outcome.Succeeded || outcome.Message.Length == 0 ? MediaWriterText.BootablesNotChecked : outcome.Message);
+            return;
+        }
+        string id = "bootables:" + listing;
+        string name = listed.DisplayName.Length != 0 ? listed.DisplayName : listing;
+        var target = new CatalogTarget(id, "", "", "linux/amd64", "bootables", "generic", listed.Image, 0);
+        var image = new WriterImage(id, name, target, new WriterBootables(listing, listed.Image, listed.Digest, signature.SignedBy));
+        Images = [.. Images.Where(candidate => candidate.TargetId != id), image];
+        SelectedImage = image;
+        LinkRefused = false;
+        LinkMessage = $"Opened from a link: {name}, from Bootables. {MediaWriterText.BootablesSigner(image.Bootables!)}";
+        if (Screen is WriterScreen.Confirm or WriterScreen.Done or WriterScreen.Failed or WriterScreen.Cancelled) Screen = WriterScreen.Choose;
+        Raise();
+    }
+
+    private void StopBootablesCheck()
+    {
+        bootablesGeneration++;
+        bootablesCheck?.Cancel();
+        bootablesCheck = null;
+        CheckingLink = false;
     }
 
     private void Refuse(string message)
@@ -190,6 +259,9 @@ public sealed class MediaWriterFlow
         using var cancel = new CancellationTokenSource();
         job = cancel;
         string cell = SourceCell, digest = SourceDigest, staged = StagedPath;
+        // A newer link must not change the selection under a running write.
+        StopBootablesCheck();
+        HelperSignature? signed = null;
         Screen = WriterScreen.Working;
         Outcome = null;
         Written = null;
@@ -199,9 +271,24 @@ public sealed class MediaWriterFlow
             Directory.CreateDirectory(cacheDirectory);
             Stage = WriterStage.Staging;
             Show(cell.Length != 0 ? MediaWriterText.Downloading : MediaWriterText.Building, "", null);
-            string[] staging = cell.Length != 0 ? ["medium", "--cell", cell, "--out", staged] : ["build", "--target", image.TargetId, "--out", staged];
-            var stagedOutcome = await helper.RunAsync(staging, false, Receive, cancel.Token);
+            // A Bootables image: the helper reads the signed catalog again,
+            // builds the digest the catalog names, and checks its signature.
+            string[] staging = cell.Length != 0 ? ["medium", "--cell", cell, "--out", staged]
+                : image.Bootables is { } listed ? ["build", "--bootables", listed.Listing, "--out", staged]
+                : ["build", "--target", image.TargetId, "--out", staged];
+            var stagedOutcome = await helper.RunAsync(staging, false, update =>
+            {
+                if (update is HelperSignature signature) signed = signature;
+                Receive(update);
+            }, cancel.Token);
             if (!stagedOutcome.Succeeded) { Finish(stagedOutcome); return; }
+            if (image.Bootables is { } shown && (signed is null || signed.SignedBy != shown.SignedBy || signed.Image != shown.Image))
+            {
+                // The catalog changed since the link was checked: the person
+                // saw one signer, so nothing signed by another is written.
+                Finish(Failure("verify-mismatch", $"The image is no longer the one that the app showed ({shown.SignedBy} signed {shown.Image}). Nothing was written. Open the link again."));
+                return;
+            }
             var done = stagedOutcome.Done!;
             if (cell.Length != 0 && done.Verified != true)
             {
@@ -333,8 +420,13 @@ public static class MediaWriterText
         return $"{name} — {Size(drive.SizeBytes)} ({drive.Bus}, {drive.Path}{mounted})";
     }
 
+    public const string BootablesNotChecked = "This link cannot be opened. The app could not check the Bootables listing.";
+
+    public static string BootablesSigner(WriterBootables listed) => $"This system does not come from TunaOS. {listed.SignedBy} built and signed it.";
+
     public static string EraseWarning(WriterImage image, WriterDrive drive) =>
-        $"Everything on {drive.Label} will be erased and replaced with the {image.Label} installer. This cannot be undone.";
+        $"Everything on {drive.Label} will be erased and replaced with the {image.Label} installer. This cannot be undone."
+        + (image.Bootables is { } listed ? " " + BootablesSigner(listed) : "");
 
     public static string DoneBody(WriterImage? image, HelperDone written) =>
         $"The {image?.Label ?? "system"} installer is on the USB stick, and reading it back matched what was written ({Size(written.Bytes)}). You can remove the stick.";

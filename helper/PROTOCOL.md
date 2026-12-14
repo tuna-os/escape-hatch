@@ -430,7 +430,8 @@ tunaos-media-writer://build?bootables=ublue-os%2Fbazzite
   `signedBy` of the `signature` event). The app never starts a build or a
   write. The user still picks the drive and confirms the erase.
 - The build is `build --bootables OWNER/ID`. The helper reads the catalog
-  and checks the image again.
+  and checks the image again. If the `signedBy` of the build is not the
+  repository that the app showed, the app does not write the image.
 - The app refuses these links with a visible message, and selects
   nothing:
   - a link with `bootables` and `target`, or with `cell` or `digest`;
@@ -438,7 +439,9 @@ tunaos-media-writer://build?bootables=ublue-os%2Fbazzite
   - a listing that is not `OWNER/ID`;
   - a listing that the helper refuses (item 8);
   - a listing whose image signature does not pass;
-  - any link during a build or a write.
+  - any link during a build or a write;
+  - on Windows, any `bootables` link when the organization sets
+    `AllowedImages` or the brand hides the custom image field.
 
 Any web page can open a link, thus the link is not a source of trust. The
 app takes only the name of a listing from it. The Bootables catalog names

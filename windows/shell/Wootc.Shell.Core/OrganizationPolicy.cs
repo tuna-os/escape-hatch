@@ -89,6 +89,9 @@ public static class PolicyText
     public const string TurnedOff = "Turned off by your organization.";
     public const string Managed = "Managed by your organization.";
     public const string LinkRefused = "This link cannot be opened. " + TurnedOff;
+    // A Bootables link names a system that neither TunaOS nor the
+    // organization chose, so it is refused where the choice is limited.
+    public const string BootablesRefused = "This link cannot be opened. This app offers only the systems that your organization or the app's publisher chose.";
 
     public static string AppTurnedOff(string productName) =>
         $"Your organization turned off {productName} on this PC. Ask your IT team for help.";

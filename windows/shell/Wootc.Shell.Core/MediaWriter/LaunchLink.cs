@@ -4,7 +4,8 @@ namespace Wootc.Shell.Core.MediaWriter;
 
 // What a link or --target asks for: a catalog target id and, for a prepared
 // installer image, its cell and optional manifest digest ("" when absent).
-public sealed record LaunchRequest(string TargetId, string Cell = "", string Digest = "");
+// A Bootables link names only a listing (OWNER/ID) and leaves TargetId "".
+public sealed record LaunchRequest(string TargetId, string Cell = "", string Digest = "", string Bootables = "");
 
 // A parsed link: exactly one of Request and Refusal is set. A refusal is the
 // visible message; nothing is selected from a refused link.
@@ -16,16 +17,20 @@ public sealed record LaunchParse(LaunchRequest? Request, string? Refusal)
 
 // helper/PROTOCOL.md "Opening the app on a target":
 //   tunaos-media-writer://build?target=yellowfin%3Agnome%3Alinux%2Famd64[&cell=REF&digest=sha256:…]
+//   tunaos-media-writer://build?bootables=OWNER%2FID
 //   Wootc.Shell.exe --target yellowfin:gnome:linux/amd64
 // The setup registers the scheme so Windows passes the link as the only
 // argument. Only the form is checked here; whether the catalog offers the
-// target, and whether a write is running, is MediaWriterFlow's decision.
+// target, and whether a write is running, is MediaWriterFlow's decision. A
+// link has exactly one target or exactly one Bootables listing, never both.
 public static partial class LaunchLink
 {
     public const string Scheme = "tunaos-media-writer";
-    public const string NotABuildLink = "This link cannot be opened. An Escape Hatch link is tunaos-media-writer://build with exactly one target.";
+    public const string NotABuildLink = "This link cannot be opened. An Escape Hatch link is tunaos-media-writer://build with exactly one target or one Bootables listing.";
     public const string BadCell = "This link cannot be opened. It names the installer image or its digest more than once, or names an empty image.";
     public const string BadDigest = "This link cannot be opened. Its image digest is not sha256: followed by 64 hexadecimal digits, or it names no image.";
+
+    public static string BadListing(string listing) => $"This link cannot be opened. \"{listing}\" is not a Bootables listing such as owner/name.";
 
     public static string BadTarget(string id) => $"This link cannot be opened. \"{id}\" is not a catalog target such as yellowfin:gnome:linux/amd64.";
 
@@ -69,6 +74,16 @@ public static partial class LaunchLink
                 values.Add(value);
             }
         List<string> Values(string name) => parameters.TryGetValue(name, out var values) ? values : [];
+        if (parameters.ContainsKey("bootables"))
+        {
+            // A listing goes alone: the signed Bootables catalog names the
+            // image, its digest and its signer.
+            var listings = Values("bootables");
+            if (listings.Count != 1 || listings[0].Length == 0 || parameters.ContainsKey("target") || parameters.ContainsKey("cell") || parameters.ContainsKey("digest"))
+                return LaunchParse.Refuse(NotABuildLink);
+            if (!IsListing(listings[0])) return LaunchParse.Refuse(BadListing(listings[0]));
+            return LaunchParse.Accept(new LaunchRequest("", Bootables: listings[0]));
+        }
         var targets = Values("target");
         if (targets.Count != 1 || targets[0].Length == 0) return LaunchParse.Refuse(NotABuildLink);
         if (!IsTargetId(targets[0])) return LaunchParse.Refuse(BadTarget(targets[0]));
@@ -81,6 +96,13 @@ public static partial class LaunchLink
 
     // base:desktop:os/arch[/variant], lower-case a-z 0-9 . _ -
     public static bool IsTargetId(string id) => TargetIdPattern().IsMatch(id);
+
+    // OWNER/ID as Bootables names a listing: a GitHub owner and a listing id.
+    public static bool IsListing(string listing) =>
+        ListingPattern().Match(listing) is { Success: true } match && !match.Groups["owner"].Value.Contains("--", StringComparison.Ordinal);
+
+    [GeneratedRegex(@"\A(?<owner>[A-Za-z0-9][A-Za-z0-9-]{0,38})/[a-z0-9][a-z0-9-]{1,62}\z")]
+    private static partial Regex ListingPattern();
 
     [GeneratedRegex(@"\A[a-z0-9._-]+:[a-z0-9._-]+:[a-z0-9._-]+/[a-z0-9._-]+(/[a-z0-9._-]+)?\z")]
     private static partial Regex TargetIdPattern();
