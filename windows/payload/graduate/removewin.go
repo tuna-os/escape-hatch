@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -119,6 +120,48 @@ type removeWindows struct {
 	Out   io.Writer
 	Drive bool // E2E drive mode: no wait for 3 boots and 24 hours
 	Auto  bool // the boot service runs this, not a person
+	// Free reports the bytes free on the filesystem at path. nil: statfs.
+	Free func(path string) (uint64, error)
+}
+
+// rwFreeNeeded is the free space the Linux root must have before the removal
+// starts: the converted folders and the state land there (#35 design 1).
+const rwFreeNeeded = 2 << 30
+
+func (r *removeWindows) free(path string) (uint64, error) {
+	if r.Free != nil {
+		return r.Free(path)
+	}
+	var fs syscall.Statfs_t
+	if err := syscall.Statfs(path, &fs); err != nil {
+		return 0, err
+	}
+	return fs.Bavail * uint64(fs.Bsize), nil
+}
+
+// onBattery reports whether the computer runs on battery: a battery is
+// present and no mains supply is online. A desktop or a VM has no battery.
+func (r *removeWindows) onBattery() bool {
+	dir := r.p("/sys/class/power_supply")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	battery, mains := false, false
+	for _, e := range entries {
+		typ, _ := os.ReadFile(filepath.Join(dir, e.Name(), "type"))
+		switch strings.TrimSpace(string(typ)) {
+		case "Battery":
+			if scope, _ := os.ReadFile(filepath.Join(dir, e.Name(), "scope")); strings.TrimSpace(string(scope)) != "Device" {
+				battery = true
+			}
+		case "Mains", "USB":
+			if on, _ := os.ReadFile(filepath.Join(dir, e.Name(), "online")); strings.TrimSpace(string(on)) == "1" {
+				mains = true
+			}
+		}
+	}
+	return battery && !mains
 }
 
 func (r *removeWindows) p(path string) string { return filepath.Join(r.Root, path) }
@@ -386,6 +429,11 @@ func (r *removeWindows) offerReasons(s *rwState, ms []mountEntry, st *rwStatus) 
 		return append(reasons, err.Error())
 	}
 	st.Windows, st.WinRE = win, winre
+	if len(hostDevices(ms)) == 0 {
+		// A BitLocker C: that is not unlocked, or a host bind that failed:
+		// the files on Windows cannot be read, so none could be copied.
+		reasons = append(reasons, "the Windows drive is not open on this start, so the files on it cannot be copied")
+	}
 	boots := r.boots()
 	if !r.Drive {
 		if len(boots) < rwBootsNeeded {
@@ -393,6 +441,12 @@ func (r *removeWindows) offerReasons(s *rwState, ms []mountEntry, st *rwStatus) 
 		} else if first, err := time.Parse(time.RFC3339, boots[0].At); err != nil || r.Now().Sub(first) < rwWaitNeeded {
 			reasons = append(reasons, "Linux has run from its own partitions for less than one day")
 		}
+	}
+	if r.onBattery() {
+		reasons = append(reasons, "the computer runs on battery; plug it in")
+	}
+	if n, err := r.free(r.p("/")); err == nil && n < rwFreeNeeded {
+		reasons = append(reasons, fmt.Sprintf("Linux has %s free; it needs %s", sizeText(n), sizeText(rwFreeNeeded)))
 	}
 	return reasons
 }
@@ -538,6 +592,11 @@ func (r *removeWindows) convert(s *rwState) (string, error) {
 		return "", err
 	}
 	devs := hostDevices(ms)
+	if len(devs) == 0 {
+		// Without the Windows volume no bridged folder shows, and the step
+		// would pass with nothing copied. Refuse; the next boot retries.
+		return "", refuse("the Windows drive is not open on this start, so the files on it cannot be copied")
+	}
 	homes, _ := filepath.Glob(r.p("/var/home/*"))
 	for _, home := range homes {
 		user := filepath.Base(home)

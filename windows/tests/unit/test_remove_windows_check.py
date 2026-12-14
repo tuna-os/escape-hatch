@@ -25,7 +25,8 @@ GPT = {'partitiontable': {'partitions': [
 def observed(**changes):
     v = {'cmdline': 'BOOT_IMAGE=/EFI/wootc/native-vmlinuz root=UUID=r rw', 'gpt': json.dumps(GPT),
          'var_source': '/dev/sda7', 'var_partuuid': STATE['varPartUuid'], 'var_fsuuid': STATE['varFsUuid'],
-         'home_source': '/dev/sda7', 'home_size': str(87 * GIB), 'loop_devices': '0', 'host_mount': '',
+         'home_source': '/dev/sda7', 'home_size': str(87 * GIB), 'var_size': str(87 * GIB),
+         'files_size': str(87 * GIB), 'files_free': str(80 * GIB), 'loop_devices': '0', 'host_mount': '',
          'esp_microsoft': 'absent', 'userdata': 'seeded RUN-1'}
     v.update(changes)
     efi = changes.pop('efi', None) if 'efi' in changes else None
@@ -56,6 +57,8 @@ class RemoveWindowsCheckTests(unittest.TestCase):
             'other /var filesystem': observed(var_fsuuid='x'),
             'home not on /var': observed(home_source='/dev/sda5'),
             'small /var': observed(home_size=str(10 * GIB)),
+            'Files app shows the root': observed(files_size=str(30 * GIB)),
+            'no Files app number': observed(files_size=''),
             'no file': observed(userdata=''),
             'loop boot': observed(cmdline='root=UUID=r loop=/wootc/disks/root.disk'),
             'Windows mounted': observed(host_mount='/dev/sda3'),

@@ -295,6 +295,22 @@ func TestRemoveWindowsIsOfferedOnlyAfterThreeBootsAndADay(t *testing.T) {
 	if st, _ = fx.r.status(); !st.Offered {
 		t.Fatalf("drive mode still waits: %+v", st.Reasons)
 	}
+	// On battery, or with less than 2 GiB free on the root, it is not offered.
+	writeFile(t, fx.path("sys/class/power_supply/BAT0/type"), []byte("Battery\n"))
+	writeFile(t, fx.path("sys/class/power_supply/AC/type"), []byte("Mains\n"))
+	writeFile(t, fx.path("sys/class/power_supply/AC/online"), []byte("0\n"))
+	if st, _ = fx.r.status(); st.Offered {
+		t.Fatal("offered on battery")
+	}
+	writeFile(t, fx.path("sys/class/power_supply/AC/online"), []byte("1\n"))
+	if st, _ = fx.r.status(); !st.Offered {
+		t.Fatalf("not offered on mains: %+v", st.Reasons)
+	}
+	fx.r.Free = func(string) (uint64, error) { return 1 << 30, nil }
+	if st, _ = fx.r.status(); st.Offered {
+		t.Fatal("offered with 1 GiB free")
+	}
+	fx.r.Free = nil
 	// A Phase 2 boot (root.disk) is never offered.
 	writeFile(t, fx.path("proc/cmdline"), []byte("root=UUID=x loop=/wootc/disks/root.disk\n"))
 	if st, _ = fx.r.status(); st.Offered {
@@ -617,5 +633,34 @@ func TestRemoveWindowsMasksBridgeUnitsInstalledInEtc(t *testing.T) {
 	// Retiring again (a retried run) is harmless.
 	if err := fx.r.retireUnit("wootc-passthrough.service"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A C: that is not open on this start (BitLocker locked, host bind failed)
+// shows no bridged folder. Stage 4 must not take that as "nothing to copy".
+func TestRemoveWindowsRefusesWhileTheWindowsDriveIsClosed(t *testing.T) {
+	fx := newRWFixture(t)
+	fx.r.Drive = true
+	fx.mountinfo(mRoot)
+	st, err := fx.r.status()
+	if err != nil || st.Offered {
+		t.Fatalf("offered with the Windows drive closed: %+v %v", st, err)
+	}
+	if err := fx.r.run(true); err == nil {
+		t.Fatal("started with the Windows drive closed")
+	}
+	if _, err := os.Stat(fx.path("var/lib/wootc/remove-windows.json")); err == nil {
+		t.Fatal("a refused start wrote the stage record")
+	}
+	// A run confirmed earlier that resumes on a start without the drive
+	// refuses at the copy step instead of passing it with nothing copied.
+	fx.mountinfo(mRoot, mHost, mBridge)
+	s, err := fx.r.start()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fx.mountinfo(mRoot)
+	if next, err := fx.r.convert(s); err == nil || next != "" {
+		t.Fatalf("convert passed with the Windows drive closed: %q %v", next, err)
 	}
 }

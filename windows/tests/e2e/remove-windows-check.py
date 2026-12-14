@@ -11,6 +11,8 @@ The claims:
     the first entry of BootOrder starts a shim;
   - /var is the partition stage 4 made (its PARTUUID and filesystem UUID),
     /var/home lives on it, and it holds about the space C: had;
+  - the Files app (GIO filesystem::size of the user's home) reports the
+    size of that /var filesystem, so the person sees the space Windows had;
   - the file seeded in Windows Documents is in the Linux home folder;
   - this boot is native: no loop=, no wootc.host_uuid=, nothing from Windows.
 Exit 0 passes; exit 3 prints each violated claim; exit 2 is a usage error.
@@ -74,6 +76,13 @@ def check(observed_text, state, room, run_id):
         home = 0
     if freed <= 0 or home < (freed - 4 * GIB) * 0.9:
         problems.append('/var/home has %d bytes, not about the %d bytes of C:' % (home, freed))
+    try:
+        files_size, var_size = int(values.get('files_size', '0')), int(values.get('var_size', '0'))
+    except ValueError:
+        files_size, var_size = 0, 0
+    if not files_size or not var_size or abs(files_size - var_size) > max(var_size // 100, 64 << 20):
+        problems.append('the Files app reports %d bytes for the home folder, not the %d bytes of /var'
+                        % (files_size, var_size))
     if run_id not in values.get('userdata', ''):
         problems.append('the Windows Documents file is not in the Linux home folder')
     cmdline = values.get('cmdline', '').split()

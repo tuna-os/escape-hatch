@@ -108,7 +108,7 @@ remove_windows_check() {
             "$ARTIFACT_DIR/remove-windows-state.json" "$ARTIFACT_DIR/linux-graduation-room.json" "$RUN_ID" 2>&1); then
         product_pass windows-removed "Remove Windows: C:, the MSR and WinRE are gone, and so are the Windows boot entry and EFI\\Microsoft"
         product_pass windows-removed-files "Remove Windows: the Windows Documents file is in the Linux home folder"
-        product_pass windows-removed-space "Remove Windows: /var (and /var/home) is the partition that took the space of C:"
+        product_pass windows-removed-space "Remove Windows: /var (and /var/home) is the partition that took the space of C:, and the Files app shows it"
     else
         printf '%s\n' "$out" | sed 's/^/    remove-windows: /'
         product_fail "Remove Windows: the result does not match its claims"
@@ -144,6 +144,11 @@ echo "var_partuuid=$(blkid -s PARTUUID -o value "$v" 2>/dev/null)"
 echo "var_fsuuid=$(blkid -s UUID -o value "$v" 2>/dev/null)"
 echo "home_source=$(findmnt -n -o SOURCE -T /var/home 2>/dev/null)"
 echo "home_size=$(df -B1 --output=size /var/home 2>/dev/null | tail -1 | tr -d " ")"
+echo "var_size=$(df -B1 --output=size /var 2>/dev/null | tail -1 | tr -d " ")"
+h=$(getent passwd 1000 | cut -d: -f6)
+echo "user_home=$h"
+# What the Files app shows: GIO filesystem::size/free of the home folder.
+gio info -f -a filesystem::size,filesystem::free "${h:-/var/home}" 2>/dev/null | sed -n "s/^ *filesystem::\(size\|free\): */files_\1=/p"
 echo "loop_devices=$(losetup -n -l 2>/dev/null | wc -l)"
 echo "host_mount=$(findmnt -n -o SOURCE /run/initramfs/wootc-host 2>/dev/null)"
 efibootmgr -v 2>/dev/null | sed "s/^/efi=/"
