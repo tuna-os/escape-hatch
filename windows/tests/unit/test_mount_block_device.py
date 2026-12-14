@@ -1,8 +1,8 @@
 """mount_block_device: btrfs and composefs roots report major 0 (#220)."""
-import sys
 from pathlib import Path
-
-import pytest
+import sys
+import tempfile
+import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'payload/migration/lib'))
 import wootc_boot_identity as b  # noqa: E402
@@ -25,28 +25,35 @@ def fake_sysfs(t, size=16):
     return disk
 
 
-def test_real_device_number_uses_dev_block(tmp_path):
-    fake_sysfs(tmp_path)
-    row = {'device': '7:3', 'source': '/dev/loop0p3'}
-    assert b.mount_block_device(row, tmp_path / 'sys') == tmp_path / 'sys/dev/block/7:3'
+class MountBlockDeviceTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.t = Path(self._tmp.name)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_real_device_number_uses_dev_block(self):
+        fake_sysfs(self.t)
+        row = {'device': '7:3', 'source': '/dev/loop0p3'}
+        self.assertEqual(b.mount_block_device(row, self.t / 'sys'), self.t / 'sys/dev/block/7:3')
+
+    def test_btrfs_anonymous_device_follows_the_source(self):
+        disk = fake_sysfs(self.t)
+        device = b.mount_block_device({'device': '0:37', 'source': '/dev/loop0p3'}, self.t / 'sys')
+        self.assertEqual(device, self.t / 'sys/class/block/loop0p3')
+        self.assertTrue(b.backed_by_root_disk(device, disk, '/wootc/disks/root.disk'))
+
+    def test_anonymous_device_on_another_disk_is_refused(self):
+        disk = fake_sysfs(self.t, size=32)
+        device = b.mount_block_device({'device': '0:37', 'source': '/dev/loop0p3'}, self.t / 'sys')
+        self.assertFalse(b.backed_by_root_disk(device, disk, '/wootc/disks/root.disk'))
+
+    def test_anonymous_device_without_a_block_source_is_refused(self):
+        fake_sysfs(self.t)
+        with self.assertRaises(Exception):
+            b.mount_block_device({'device': '0:40', 'source': 'composefs'}, self.t / 'sys')
 
 
-def test_btrfs_anonymous_device_follows_the_source(tmp_path):
-    disk = fake_sysfs(tmp_path)
-    row = {'device': '0:37', 'source': '/dev/loop0p3'}
-    device = b.mount_block_device(row, tmp_path / 'sys')
-    assert device == tmp_path / 'sys/class/block/loop0p3'
-    assert b.backed_by_root_disk(device, disk, '/wootc/disks/root.disk')
-
-
-def test_anonymous_device_on_another_disk_is_refused(tmp_path):
-    disk = fake_sysfs(tmp_path, size=32)
-    row = {'device': '0:37', 'source': '/dev/loop0p3'}
-    device = b.mount_block_device(row, tmp_path / 'sys')
-    assert not b.backed_by_root_disk(device, disk, '/wootc/disks/root.disk')
-
-
-def test_anonymous_device_without_a_block_source_is_refused(tmp_path):
-    fake_sysfs(tmp_path)
-    with pytest.raises(Exception):
-        b.mount_block_device({'device': '0:40', 'source': 'composefs'}, tmp_path / 'sys')
+if __name__ == '__main__':
+    unittest.main()
