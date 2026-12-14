@@ -969,7 +969,7 @@ the import code path that the other cells proved.
   `wootc-mount-user-dirs` and `wootc-wifi-bridge` already used.
 - One account that the run cannot use now gives a failed entry for that
   account. The run does not stop for the other accounts.
-- Dakota's `/etc/pam.d/su` has `auth required pam_wheel.so use_uid`. su from
-  `nobody` is refused before the password matters. The checker now runs su
-  from the account itself, an administrator, which must still give the
-  password. A wrong password must still be refused.
+- Dakota's `/etc/pam.d/su` has `auth required pam_wheel.so use_uid`. PAM
+  refuses su from `nobody` before the password matters. The checker now runs
+  su from the account itself, an administrator, which must still give the
+  password. PAM must still refuse a wrong password.
