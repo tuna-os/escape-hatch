@@ -2443,10 +2443,10 @@ demo_check_login_keyring() {
     local out
     sleep 15
     # shellcheck disable=SC2016  # expanded in the guest
+    # busctl reaches the user's bus by itself: Dakota has no runuser
+    # (run 49226101782).
     out=$(qga_call exec /bin/sh -c '
-        uid=$(id -u wootc 2>/dev/null) || exit 0
-        runuser -u wootc -- env "XDG_RUNTIME_DIR=/run/user/$uid" "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus" \
-            busctl --user get-property org.freedesktop.secrets /org/freedesktop/secrets/collection/login \
+        busctl -M wootc@.host --user get-property org.freedesktop.secrets /org/freedesktop/secrets/collection/login \
             org.freedesktop.Secret.Collection Locked 2>&1' 2>/dev/null | tr -d '\r' || true)
     case "$out" in
         *"b false"*) product_pass login-keyring-open "First login: the Login keyring is open after the GDM password login, so no keyring password prompt" ;;

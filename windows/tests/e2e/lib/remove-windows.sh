@@ -210,7 +210,10 @@ rw_notice_check() {
 for i in $(seq 1 30); do [ -s /run/wootc/remove-windows-offer.json ] && break; sleep 2; done
 echo "offer=$(cat /run/wootc/remove-windows-offer.json 2>/dev/null)"
 u=$(getent passwd 1000 | cut -d: -f1)
-n=$(runuser -u "$u" -- /var/usrlocal/bin/wootc-remove-windows-notice --check 2>&1); echo "notice_exit=$?"
+notice=/var/usrlocal/bin/wootc-remove-windows-notice
+if command -v runuser >/dev/null; then n=$(runuser -u "$u" -- "$notice" --check 2>&1)
+else n=$(setpriv --reuid "$u" --regid "$u" --init-groups env HOME="$(getent passwd "$u" | cut -d: -f6)" "$notice" --check 2>&1); fi
+echo "notice_exit=$?"
 echo "notice=$n"
 test -f /etc/xdg/autostart/wootc-remove-windows-notice.desktop && echo autostart=yes
 echo "offer_timer=$(systemctl is-enabled wootc-remove-windows-offer.timer 2>/dev/null)/$(systemctl is-active wootc-remove-windows-offer.timer 2>/dev/null)"' 120 || true)
