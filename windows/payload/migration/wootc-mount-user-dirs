@@ -479,6 +479,10 @@ bind_profile() {
         # ever writing through to the encrypted Windows source. Other known
         # folders keep their existing read-only passthrough behavior.
         if [[ "$folder" == Documents && -n "$BITLOCKER_PROFILES" && "$src" == "$BITLOCKER_PROFILES"/* ]]; then
+            # Recorded before the copy: a copy that fails here is retried by
+            # "Remove Windows", which refuses while it still fails.
+            printf '%s\t%s\t%s\t%s\n' "$luser" "$home" "$src" "$winprofile" >> "$DOCUMENT_COPIES" ||
+                warn "could not record the Documents copy of $luser for Remove Windows"
             copy_helper=""
             if [[ -x /var/usrlocal/bin/wootc-copy-windows-documents ]]; then
                 copy_helper=/var/usrlocal/bin/wootc-copy-windows-documents
@@ -640,6 +644,19 @@ fi
 # Attempt BitLocker unlock before scanning for profiles when the host
 # mount has no Users/ directory (the encrypted-C: signature, #61).
 find_bitlocker_profiles
+
+# Each Documents folder of a BitLocker C: that this boot copies instead of
+# binding, one line per folder: user, home, source, Windows profile. "Remove
+# Windows" (wootc-graduate, #35 stage 4) reads it: the copy is made once, so
+# before C: goes it copies what changed in Windows since then.
+DOCUMENT_COPIES="${WOOTC_DOCUMENT_COPIES:-/run/wootc/documents-copies.tsv}"
+if [[ -n "$BITLOCKER_PROFILES" ]]; then
+    mkdir -p "$(dirname -- "$DOCUMENT_COPIES")"
+    : > "$DOCUMENT_COPIES"
+    chmod 0600 "$DOCUMENT_COPIES"
+else
+    rm -f -- "$DOCUMENT_COPIES"
+fi
 
 shopt -s nullglob
 real_profiles=()

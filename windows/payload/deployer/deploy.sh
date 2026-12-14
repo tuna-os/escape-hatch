@@ -2860,6 +2860,16 @@ QGAEOF
         mkdir -p "$DEPLOY_ROOT/etc/systemd/system/multi-user.target.wants"
         ln -sf ../wootc-remove-windows.service \
             "$DEPLOY_ROOT/etc/systemd/system/multi-user.target.wants/wootc-remove-windows.service"
+        # The boot publishes the offer once; the timer publishes it again so
+        # AC power or the day of waiting that arrives in the same session
+        # reaches the login notice without a restart (#231).
+        install -D -m644 /usr/lib/wootc/migration/wootc-remove-windows-offer.service \
+            "$DEPLOY_ROOT/etc/systemd/system/wootc-remove-windows-offer.service"
+        install -D -m644 /usr/lib/wootc/migration/wootc-remove-windows-offer.timer \
+            "$DEPLOY_ROOT/etc/systemd/system/wootc-remove-windows-offer.timer"
+        mkdir -p "$DEPLOY_ROOT/etc/systemd/system/timers.target.wants"
+        ln -sf ../wootc-remove-windows-offer.timer \
+            "$DEPLOY_ROOT/etc/systemd/system/timers.target.wants/wootc-remove-windows-offer.timer"
         # The login notice (#231): one notification per login once the
         # service publishes the offer; a click opens the Remove Windows dialog.
         mig_opt 755 wootc-remove-windows-notice "$DEPLOY_ROOT/var/usrlocal/bin/wootc-remove-windows-notice"

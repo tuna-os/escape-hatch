@@ -174,3 +174,127 @@ print(len(r["removed"]))' "$receipt" 2>/dev/null) || {
         infra_fail "BitLocker fixture: the optical-media receipt does not show an empty drive"; return 1; }
     pass "BitLocker fixture: installer ISO ejected ($removed medium removed; drive reads empty)"
 }
+
+# ── The GUI cell of the BitLocker axis (gui_install + bitlocker=on, #232) ──
+# The OEM path (setup-wootc.ps1) makes an unencrypted volume for Linux when
+# C: is encrypted. The GUI path never runs it, and the native shell offers
+# only unencrypted volumes, so on this axis it had no storage to offer. This
+# makes that volume the same way, before the shell starts, and records what
+# the FDE assertion and the directive need:
+#   GUI_BL_SEEN       "on" once C: is fully encrypted (the app refuses a C:
+#                     that Windows is still encrypting)
+#   GUI_STORAGE_ROOT  the new volume, e.g. E: (C: off this axis)
+# The C: of this fixture has no recovery password until the activation after
+# the deploy (bitlocker_prepare_fixture). A person's encrypted PC has one,
+# and "Replace Windows" refuses without it, so it is added here, as the OEM
+# path does (Export-WootcFixtureBitLockerKeyCore -EnsureProtector). The key
+# itself never crosses QGA.
+# shellcheck disable=SC2034 # Read by run-e2e.sh.
+GUI_BL_SEEN=""
+GUI_STORAGE_ROOT="C:"
+GUI_STORAGE_GIB="${WOOTC_E2E_GUI_STORAGE_GIB:-64}"
+
+gui_bitlocker_prepare_storage() {
+    [ "${WOOTC_E2E_BITLOCKER:-off}" = on ] || return 0
+    local deadline result out root clean=0
+    step "BitLocker GUI cell: waiting for C: to be fully encrypted, then making a volume for Linux..."
+    deadline=$(deadline_in 1800)
+    while :; do
+        if past_deadline "$deadline"; then
+            infra_fail "BitLocker GUI cell: C: was not fully encrypted within 30 minutes"
+            return 1
+        fi
+        # shellcheck disable=SC2016 # Literal PowerShell.
+        if result=$(WOOTC_QGA_CALL_TIMEOUT=10 qga_powershell '$ErrorActionPreference="Stop"; . "C:\OEM\fixture-bitlocker-readiness.ps1"; Get-WootcFixtureBitLockerReadiness' 2>/dev/null); then
+            result=$(printf '%s' "$result" | tr -d '\r')
+            if [[ "$result" =~ ^bitlocker-fixture\ status=([A-Za-z]+)\ percentage=([0-9]{1,3})\ protection=(On|Off|Unknown)\ ready=(True|False)$ ]]; then
+                info "$result"
+                [ "${BASH_REMATCH[1]}" = FullyEncrypted ] && [ "${BASH_REMATCH[2]}" = 100 ] && [ "${BASH_REMATCH[3]}" != Unknown ] && break
+            fi
+        fi
+        sleep 10
+    done
+    # shellcheck disable=SC2034 # Read by run-e2e.sh.
+    GUI_BL_SEEN=on
+
+    # shellcheck disable=SC2016 # Literal PowerShell.
+    out=$(WOOTC_QGA_CALL_TIMEOUT=120 qga_powershell '$ErrorActionPreference = "Stop"
+$has = { @((Get-BitLockerVolume -MountPoint "C:").KeyProtector | Where-Object { [string]$_.KeyProtectorType -eq "RecoveryPassword" }).Count -gt 0 }
+if (-not (& $has)) {
+    Add-BitLockerKeyProtector -MountPoint "C:" -RecoveryPasswordProtector -ErrorAction Stop -WarningAction SilentlyContinue -InformationAction SilentlyContinue *> $null
+}
+if (-not (& $has)) { throw "no recovery protector" }
+"recovery-protector=present"' 2>/dev/null | tr -d '\r') || out=""
+    if ! printf '%s\n' "$out" | grep -qx 'recovery-protector=present'; then
+        infra_fail "BitLocker GUI cell: C: has no recovery password protector"
+        return 1
+    fi
+    pass "BitLocker GUI cell: C: is fully encrypted and has a recovery password"
+
+    # The volume for root.disk and the deployer's working space, after C:.
+    # The room of "Replace Windows" goes between the two later. Same size
+    # rule as setup-wootc.ps1: the Linux disk (30 GiB, gui-drive-directive.py)
+    # plus about 23 GiB to unpack the image, with headroom.
+    # shellcheck disable=SC2016 # Literal PowerShell.
+    out=$(WOOTC_QGA_CALL_TIMEOUT=600 qga_powershell '$ErrorActionPreference = "Stop"
+. "\\host.lan\Data\state-trust.ps1"
+$need = [int64]'"$GUI_STORAGE_GIB"' * 1GB
+$c = Get-Partition -DriveLetter C
+$sup = Get-PartitionSupportedSize -DriveLetter C
+$target = [int64]$c.Size - $need
+if ($target -lt [int64]$sup.SizeMin) { throw "not enough room on C: for a volume for Linux" }
+Resize-Partition -DriveLetter C -Size $target
+$p = New-Partition -DiskNumber $c.DiskNumber -UseMaximumSize -AssignDriveLetter
+Format-Volume -Partition $p -FileSystem NTFS -NewFileSystemLabel "wootc-data" -Confirm:$false | Out-Null
+$root = [string]$p.DriveLetter + ":"
+Set-Acl -LiteralPath ($root + [IO.Path]::DirectorySeparatorChar) -AclObject (New-WootcStateSecurity)
+"storage-root=" + $root' 2>&1 | tr -d '\r') || true
+    printf '%s\n' "$out" | sed 's/^/    storage: /' | tail -5
+    root=$(printf '%s\n' "$out" | sed -n 's/^storage-root=\([A-Za-z]:\)$/\1/p' | tail -1)
+    if [ -z "$root" ] || [ "$root" = "C:" ]; then
+        infra_fail "BitLocker GUI cell: could not make an unencrypted volume for Linux"
+        return 1
+    fi
+
+    # Device encryption encrypts new fixed volumes too: keep this one
+    # decrypted, and require two clean readings in a row (setup-wootc.ps1).
+    deadline=$(deadline_in 1800)
+    while [ "$clean" -lt 2 ]; do
+        if past_deadline "$deadline"; then
+            infra_fail "BitLocker GUI cell: $root did not stay decrypted"
+            return 1
+        fi
+        # shellcheck disable=SC2016 # Literal PowerShell.
+        result=$(WOOTC_QGA_CALL_TIMEOUT=30 qga_powershell '$v = Get-BitLockerVolume -MountPoint "'"$root"'" -ErrorAction SilentlyContinue
+if ((-not $v) -or ([string]$v.ProtectionStatus -eq "Off" -and [string]$v.VolumeStatus -eq "FullyDecrypted")) { "volume=clear" } else {
+    try { Disable-BitLocker -MountPoint "'"$root"'" -ErrorAction SilentlyContinue | Out-Null } catch {}
+    "volume=" + [string]$v.VolumeStatus + "/" + [string]$v.ProtectionStatus }' 2>/dev/null | tr -d '\r' | grep '^volume=' | tail -1) || result=""
+        if [ "$result" = volume=clear ]; then
+            clean=$((clean + 1))
+        else
+            clean=0
+            [ -z "$result" ] || info "  $root: ${result#volume=}"
+        fi
+        sleep 10
+    done
+    GUI_STORAGE_ROOT="$root"
+    export WOOTC_E2E_NATIVE_STORAGE="$root"
+    pass "BitLocker GUI cell: Linux goes on the unencrypted volume $root (C: stays encrypted)"
+}
+
+# PowerShell for the GUI staging script: the storage volume gets the same
+# staged installer files as C:\wootc\install, since the engine reads them
+# from the drive that holds Linux. The BitLocker cell also runs on the beta
+# channel: the alpha channel installs nothing on a BitLocker PC (#34).
+gui_storage_stage_ps() {
+    [ "${WOOTC_E2E_BITLOCKER:-off}" = on ] || return 0
+    printf '%s\n' '$storageRoot = "'"$GUI_STORAGE_ROOT"'"' \
+        'if ($storageRoot -ne "C:") {' \
+        '    Initialize-WootcStateDirectory -Path ($storageRoot + "\wootc")' \
+        '    New-Item -ItemType Directory -Force -Path ($storageRoot + "\wootc\install") | Out-Null' \
+        '    foreach ($f in Get-ChildItem -LiteralPath C:\wootc\install -File) { Copy-Item -LiteralPath $f.FullName -Destination ($storageRoot + "\wootc\install\" + $f.Name) -Force }' \
+        '    Set-Content -LiteralPath ($storageRoot + "\wootc\channel.txt") -Value "beta" -Encoding ascii' \
+        '}' \
+        'Set-Content -LiteralPath C:\wootc\channel.txt -Value "beta" -Encoding ascii' \
+        'Write-Output ("staged for storage " + $storageRoot + " on the beta channel")'
+}

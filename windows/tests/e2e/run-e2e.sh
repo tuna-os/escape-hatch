@@ -2560,7 +2560,12 @@ $parts = @(Get-Partition -DiskNumber $c.DiskNumber | ForEach-Object {
     [pscustomobject]@{ guid = [string]$_.Guid; type = [string]$_.GptType; size = [uint64]$_.Size; offset = [uint64]$_.Offset; letter = $letter }
 })
 $receiptPath = Join-Path $env:ProgramData "wootc-partition-receipts\linux-room.json"
+# The copy is on the drive that holds root.disk: not C: on a BitLocker PC.
 $copyPath = "C:\wootc\install\linux-room.json"
+foreach ($v in @(Get-Volume | Where-Object { [string]$_.DriveLetter -match "^[A-Za-z]$" })) {
+    $d = [string]$v.DriveLetter + ":\wootc"
+    if ((Test-Path -LiteralPath ($d + "\disks\root.disk")) -and (Test-Path -LiteralPath ($d + "\install\linux-room.json"))) { $copyPath = $d + "\install\linux-room.json" }
+}
 $receipt = ""
 if (Test-Path -LiteralPath $receiptPath) { $receipt = [IO.File]::ReadAllText($receiptPath) }
 $copy = ""
@@ -3087,6 +3092,9 @@ gui_install_arm() {
             || { capture_vm_diagnostics; exit 1; }
     fi
     gui_wait_interactive_session || { capture_vm_diagnostics; exit 1; }
+    # BitLocker axis: the shell offers only unencrypted volumes, so make one
+    # for Linux first, as setup-wootc.ps1 does on the OEM path (#232).
+    gui_bitlocker_prepare_storage || { capture_vm_diagnostics; exit 1; }
 
     # What launch-gui.cmd starts. The native shell must run from its protected
     # package (ProtectedPackage refuses any other location), so its path is
@@ -3111,6 +3119,7 @@ New-Item -ItemType Directory -Force -Path C:\wootc\install | Out-Null
 Copy-WootcStatusCLI -SourceDirectory "\\host.lan\Data" -Destination "C:\wootc\wootc.exe"
 foreach ($f in "deployer-vmlinuz","deployer-initramfs.img","shimx64.efi","grubx64.efi","mmx64.efi","wubildr.efi","mirror.txt","SHA256SUMS","SHA256SUMS.sig","shim-authorities.json") { if (Test-Path "\\host.lan\Data\$f") { Copy-Item "\\host.lan\Data\$f" "C:\wootc\install\$f" -Force } }
 Remove-Item C:\wootc\e2e-drive.json,C:\wootc\e2e-drive-state.json,C:\wootc\e2e-ready.json -Force -ErrorAction SilentlyContinue
+'"$(gui_storage_stage_ps)"'
 '"$gui_launch_ps"'
 Write-Output ("launch target: " + $launch)
 '"$(gui_launcher_ps)"'
@@ -4323,6 +4332,13 @@ fi
 OEM_LOG=$(qga_safe_log 'C:\OEM\wootc-e2e.log' 2>/dev/null | tr -d '\r' || true)
 BL_SEEN=$(printf '%s' "$OEM_LOG" | { grep -aoE 'C: BitLocker state: [a-z]+' || true; } | tail -1 | awk '{print $NF}')
 BL_ROOT=$(printf '%s' "$OEM_LOG" | { grep -aoE 'WOOTC_STORAGE_ROOT=[A-Za-z]:' || true; } | tail -1 | cut -d= -f2)
+# The GUI path has no OEM log: gui_bitlocker_prepare_storage observed C:,
+# and root.disk is wherever the engine put it.
+if [ "$GUI_INSTALL" = true ] && [ "${WOOTC_E2E_BITLOCKER:-off}" = on ]; then
+    BL_SEEN="$GUI_BL_SEEN"
+    WOOTC_GUEST_ROOT=""
+    BL_ROOT=$(guest_wootc_root 2>/dev/null || true)
+fi
 info "BitLocker axis=${WOOTC_E2E_BITLOCKER:-off} observed C: state=${BL_SEEN:-unknown} storage=${BL_ROOT:-unknown}"
 if [ "${WOOTC_E2E_BITLOCKER:-off}" = "on" ]; then
     case "$BL_SEEN" in

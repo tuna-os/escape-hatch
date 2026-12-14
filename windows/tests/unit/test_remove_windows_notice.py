@@ -52,6 +52,39 @@ class DecisionTests(unittest.TestCase):
         self.assertFalse(notice.is_admin({'users'}))
 
 
+class WaitTests(unittest.TestCase):
+    """#231: AC power or the day of waiting can arrive after login. The
+    offer timer publishes the offer again, and the notice started at login
+    waits for it instead of exiting, so it can show in the same session."""
+
+    def run_wait(self, offers, state=None, admin=True):
+        offers = list(offers)
+        sleeps = []
+
+        def read_offer():
+            return offers.pop(0) if len(offers) > 1 else offers[0]
+
+        due = notice.wait_until_due(read_offer, lambda: dict(state or {}), admin,
+                                    sleep=sleeps.append, interval=60)
+        return due, sleeps
+
+    def test_shows_once_the_offer_comes_later_in_the_session(self):
+        pending = {'offered': False, 'stage': ''}
+        due, sleeps = self.run_wait([pending, pending, OFFERED])
+        self.assertTrue(due)
+        self.assertEqual(sleeps, [60, 60])
+
+    def test_due_at_login_needs_no_wait(self):
+        self.assertEqual(self.run_wait([OFFERED]), (True, []))
+
+    def test_stops_waiting_when_it_can_no_longer_come(self):
+        started = {'offered': False, 'stage': 'confirmed'}
+        self.assertEqual(self.run_wait([{'offered': False, 'stage': ''}, started]), (False, [60]))
+        self.assertEqual(self.run_wait([{}], admin=False), (False, []))
+        self.assertEqual(self.run_wait([{}], state={'notNow': 2}), (False, []))
+        self.assertEqual(self.run_wait([{'offered': False, 'stage': 'done'}]), (False, []))
+
+
 class StateTests(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()

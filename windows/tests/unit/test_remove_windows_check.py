@@ -67,6 +67,12 @@ class RemoveWindowsCheckTests(unittest.TestCase):
             self.assertTrue(check.check(text, STATE, ROOM, 'RUN-1'), name)
         self.assertTrue(check.check(observed(), dict(STATE, stage='var-armed'), ROOM, 'RUN-1'))
 
+    def test_a_bitlocker_c_needs_the_late_document(self):
+        # #232: a file saved in Windows after the first copy of Documents.
+        late = observed(late_expected='1', late_userdata='wootc-e2e-late RUN-1')
+        self.assertEqual(check.check(late, STATE, ROOM, 'RUN-1'), [])
+        self.assertTrue(check.check(observed(late_expected='1', late_userdata=''), STATE, ROOM, 'RUN-1'))
+
     def test_usage(self):
         self.assertEqual(check.main(['x']), 2)
 

@@ -181,10 +181,15 @@ goes for good.
   there is no wait. `wootc-remove-windows.service` counts the boots.
 - The person gets a notification when the offer is available (#231). At each
   boot, the service writes the offer to `/run/wootc/remove-windows-offer.json`.
-  At each login, `wootc-remove-windows-notice` reads it and shows one
+  `wootc-remove-windows-offer.timer` writes it again every 15 minutes. Thus
+  AC power or the end of the 24 hours can make the offer available in the
+  same session. The timer runs `remove-windows offer`. That command only
+  writes the offer. It does not count a boot or continue a removal.
+  At each login, `wootc-remove-windows-notice` reads the offer and shows one
   notification to an administrator. A click opens the dialog. After two
   "Not now" answers, or after the removal starts, it shows no more
-  notifications. The app also reads this file when it runs without root.
+  notifications. If the offer is not available at login, the notice waits.
+  It reads the file again every minute. The app also reads this file when it runs without root.
   The E2E cell checks that the notice is due before the removal and stops
   after it. A unit test checks the notification on a test D-Bus service. No
   run has seen it on a desktop yet.
@@ -194,6 +199,15 @@ goes for good.
   BitLocker C:, or a failed host bind). In the last case, the copy step also
   stops. Without the drive, it sees no bridged folder and copies nothing.
   The next boot tries again.
+- Linux must have the Windows drive C: itself open. The host volume is not
+  enough. On a BitLocker PC, the host volume is the unencrypted volume with
+  `root.disk`, and C: can stay locked.
+- On a BitLocker C:, Linux makes a copy of Documents at the first boot and
+  does not update it. Before the removal, `wootc-copy-windows-documents
+  --final` compares each Windows document with the copies in Linux. It
+  copies each file that has no identical copy into a new folder of
+  Documents. It does not change Linux files. If the copy fails,
+  the removal stops, and Windows stays.
 - After the confirmation, it copies each bridged folder into Linux. It turns
   off the bridge, drops `wootc.host_uuid=` from the native entry, and puts the
   Linux firmware entry first. Then the computer restarts.
@@ -217,10 +231,36 @@ goes for good.
   BitLocker, other images, btrfs or composefs.
 - The app offers "Replace Windows" on every channel since that run. Before
   it takes space, it refuses the cases that no E2E has run:
-  - BitLocker on C:;
-  - root.disk on a drive other than C:;
+  - root.disk on a drive other than C:, if C: does not use BitLocker;
   - an encrypted Linux root;
   - composefs or systemd-boot.
+
+### BitLocker on C: (#232)
+
+Most Windows 11 laptops have device encryption on. Before #232, the app
+refused "Replace Windows" on these PCs.
+
+- Linux cannot start from a file in an encrypted C:. Thus `root.disk` is on
+  an unencrypted volume, and C: stays encrypted. The app refuses "Replace
+  Windows" with BitLocker on C: and Linux stored on C:. It also refuses
+  while Windows encrypts or decrypts C:.
+- Before it shrinks C:, the app stores the BitLocker recovery key, as for
+  each BitLocker install. Linux needs the key to open C: and copy the files
+  of the person. Without the key, the app takes no space from Windows.
+- Stage 1 shrinks the encrypted C:. The room goes after C:. The volume with
+  `root.disk` stays after the room. `wootc.exe graduate` finds the install
+  on that volume.
+- Stage 4 needs C: open in Linux, with the recovery key. It updates
+  the copy of Documents first (see above).
+- The alpha channel still refuses each BitLocker install (#34). The E2E
+  cell uses the beta channel.
+- After the removal, the volume that held `root.disk` stays on the disk.
+  Linux does not use its space yet.
+- Status: not proven yet. The E2E cell is the nightly with `bitlocker=on`,
+  `gui_install`, `replace_windows` and `remove_windows`. In that cell, the
+  harness makes the unencrypted volume before the GUI starts. The installer
+  cannot make that volume yet, so on a PC with only C:, the installer
+  offers no storage.
 
 ## Historical native-cycle evidence (KVM E2E rig: Windows 11 + TPM 2.0 + Secure Boot)
 

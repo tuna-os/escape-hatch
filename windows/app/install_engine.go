@@ -94,6 +94,9 @@ func productionInstallSteps(ctx context.Context, cfg InstallConfig, emit func(Pr
 			// "Replace Windows" (#35 stage 1): shrink C: and leave the empty
 			// Linux partitions first, so a refusal changes nothing else.
 			if cfg.ReplaceWindows {
+				if err := keepRoomRecoveryKey(cDriveBitLockerState(), captureBitLockerRecoveryKey, writeBitLockerKey); err != nil {
+					return err
+				}
 				if err := makeLinuxRoom(cfg.DiskSizeGB); err != nil {
 					return err
 				}

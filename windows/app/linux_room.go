@@ -261,3 +261,28 @@ func checkLinuxRoom(ctx context.Context, cfg InstallConfig) error {
 	}
 	return checkLinuxRoomWith(cfg.DiskSizeGB, free, alsoOnC)
 }
+
+// keepRoomRecoveryKey stores the recovery key of a BitLocker C: before
+// "Replace Windows" takes any space from it (#232). Linux unlocks C: with it
+// to copy the person's files before Windows is removed; without it, the
+// removal could never start, and the space would be given up for nothing.
+// The key goes where every BitLocker install keeps it (writeBitLockerKey).
+// A C: that Windows is still encrypting or decrypting is refused: Linux
+// cannot open a partly encrypted drive.
+func keepRoomRecoveryKey(state string, capture func(string) string, write func(string) error) error {
+	switch state {
+	case "off", "":
+		return nil
+	case "on":
+	default:
+		return fmt.Errorf("Windows is still changing the encryption of drive C:. Wait for it to finish, then try again")
+	}
+	key := capture("C:")
+	if key == "" {
+		return fmt.Errorf("the BitLocker recovery key of drive C: could not be read. Linux needs it to copy your files before Windows is removed, so no space was taken from Windows")
+	}
+	if err := write(key); err != nil {
+		return fmt.Errorf("the BitLocker recovery key could not be stored safely, so no space was taken from Windows: %w", err)
+	}
+	return nil
+}

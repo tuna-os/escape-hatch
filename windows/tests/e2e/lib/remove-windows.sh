@@ -56,6 +56,14 @@ remove_windows_check() {
         return 0
     fi
 
+    # On a BitLocker C:, Documents is a copy made at the first Linux boot
+    # and never refreshed. A file the person saves in Windows after it must
+    # reach Linux before Windows goes (#232): save one now, while Windows
+    # runs, and rw_observe looks for it.
+    if [ "${WOOTC_E2E_BITLOCKER:-off}" = on ]; then
+        rw_seed_late_document || return 0
+    fi
+
     # 1. Native boot, then the engine command of the dialog.
     if ! graduation_restart_into_linux "$guid" "$root"; then
         infra_fail "Remove Windows: BCD bootsequence was not set to $guid"
@@ -130,6 +138,24 @@ remove_windows_check() {
     return 0
 }
 
+RW_LATE_FILE=wootc-e2e-late.txt
+RW_LATE_LINUX="/home/wootc/Documents/From Windows (before Windows was removed)/$RW_LATE_FILE"
+
+# rw_seed_late_document — save a file in the Windows Documents on C: after
+# the first Linux boot copied that folder.
+rw_seed_late_document() {
+    local guser out
+    guser=$(guest_windows_user) || { infra_fail "Remove Windows: no Windows user for the late document"; return 1; }
+    out=$(qga_powershell "\$p = 'C:\\Users\\${guser}\\Documents\\${RW_LATE_FILE}'
+Set-Content -LiteralPath \$p -Value 'wootc-e2e-late ${RUN_ID}' -Encoding ascii
+if ((Get-Content -LiteralPath \$p) -eq 'wootc-e2e-late ${RUN_ID}') { 'late-document=saved' }" 2>/dev/null | tr -d '\r') || out=""
+    if ! printf '%s\n' "$out" | grep -qx 'late-document=saved'; then
+        infra_fail "Remove Windows: could not save the late document in Windows"
+        return 1
+    fi
+    info "Remove Windows: saved $RW_LATE_FILE in the Windows Documents of $guser after the first copy"
+}
+
 # rw_observe <file> — what the Linux guest says about itself after stage 4.
 rw_observe() {
     local script userdata
@@ -161,6 +187,9 @@ umount /run/wootc-e2e-esp 2>/dev/null
 '
     userdata=$(printf '%q' "$USERDATA_PATH")
     script+="echo \"userdata=\$(cat $userdata 2>/dev/null | head -1)\""
+    if [ "${WOOTC_E2E_BITLOCKER:-off}" = on ]; then
+        script+=$'\n'"echo late_expected=1; echo \"late_userdata=\$(cat $(printf '%q' "$RW_LATE_LINUX") 2>/dev/null | head -1)\""
+    fi
     rw_linux_sh "$script" 300 > "$1" || true
 }
 
@@ -174,7 +203,8 @@ rw_notice_check() {
     local want="$1" publish="" out
     # The service runs `boot` at each start; in drive mode the harness runs
     # it again so the offer has no wait in it.
-    [ "$want" = due ] && publish="WOOTC_E2E_DRIVE=1 $RW_ENGINE remove-windows boot --e2e >/dev/null 2>&1"
+    # The timer's own command (#231): it publishes the offer, nothing else.
+    [ "$want" = due ] && publish="WOOTC_E2E_DRIVE=1 $RW_ENGINE remove-windows offer --e2e >/dev/null 2>&1"
     # shellcheck disable=SC2016  # expanded in the guest
     out=$(rw_linux_sh "$publish"'
 for i in $(seq 1 30); do [ -s /run/wootc/remove-windows-offer.json ] && break; sleep 2; done
@@ -182,11 +212,13 @@ echo "offer=$(cat /run/wootc/remove-windows-offer.json 2>/dev/null)"
 u=$(getent passwd 1000 | cut -d: -f1)
 n=$(runuser -u "$u" -- /var/usrlocal/bin/wootc-remove-windows-notice --check 2>&1); echo "notice_exit=$?"
 echo "notice=$n"
-test -f /etc/xdg/autostart/wootc-remove-windows-notice.desktop && echo autostart=yes' 120 || true)
+test -f /etc/xdg/autostart/wootc-remove-windows-notice.desktop && echo autostart=yes
+echo "offer_timer=$(systemctl is-enabled wootc-remove-windows-offer.timer 2>/dev/null)/$(systemctl is-active wootc-remove-windows-offer.timer 2>/dev/null)"' 120 || true)
     printf '%s\n' "$out" | sed 's/^/    notice: /'
     if [ "$want" = due ]; then
         if printf '%s\n' "$out" | grep -qx 'notice_exit=0' && printf '%s\n' "$out" | grep -qx 'autostart=yes' \
-            && printf '%s\n' "$out" | grep -q '^offer=.*"offered":true'; then
+            && printf '%s\n' "$out" | grep -q '^offer=.*"offered":true' \
+            && printf '%s\n' "$out" | grep -qx 'offer_timer=enabled/active'; then
             product_pass windows-removal-notice "Remove Windows: once it is offered, the login notice is due for the person and starts with each login"
         else
             product_fail "Remove Windows: the offer stands, but the login notice is not due or not installed"

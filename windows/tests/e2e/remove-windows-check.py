@@ -14,6 +14,9 @@ The claims:
   - the Files app (GIO filesystem::size of the user's home) reports the
     size of that /var filesystem, so the person sees the space Windows had;
   - the file seeded in Windows Documents is in the Linux home folder;
+  - on a BitLocker C: (late_expected=1), the file saved in Windows after the
+    first copy of Documents is in "From Windows (before Windows was
+    removed)": nothing on C: is deleted before it is copied (#232);
   - this boot is native: no loop=, no wootc.host_uuid=, nothing from Windows.
 Exit 0 passes; exit 3 prints each violated claim; exit 2 is a usage error.
 """
@@ -85,6 +88,8 @@ def check(observed_text, state, room, run_id):
                         % (files_size, var_size))
     if run_id not in values.get('userdata', ''):
         problems.append('the Windows Documents file is not in the Linux home folder')
+    if values.get('late_expected') == '1' and run_id not in values.get('late_userdata', ''):
+        problems.append('the file saved in Windows after the first copy of Documents is not in Linux')
     cmdline = values.get('cmdline', '').split()
     if any(a.startswith(('loop=', 'wootc.host_uuid=')) for a in cmdline) or not cmdline:
         problems.append('this boot still names root.disk or the Windows volume')

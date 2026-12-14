@@ -29,6 +29,11 @@ directive also sets replaceWindows: the "Replace Windows" proof of
 media-writer#35. The engine then makes the room through the same plan check
 as a person's choice. --disk-gb prints the Linux disk size, which is also
 the size of the root partition that the proof asserts.
+
+On the BitLocker axis C: is encrypted, so the shell offers it no storage:
+the harness makes an unencrypted volume first (lib/fixture-bitlocker.sh,
+gui_bitlocker_prepare_storage) and names its drive letter in
+WOOTC_E2E_NATIVE_STORAGE, which the native directive then targets.
 """
 import base64
 import json
@@ -45,6 +50,15 @@ NATIVE_FLATPAKS = ('org.audacityteam.Audacity', 'org.inkscape.Inkscape')
 NATIVE_DESELECTED = ('org.gimp.GIMP',)
 
 
+def native_target():
+    """The volume of the native directive: C:, or the drive letter the
+    harness made for Linux (WOOTC_E2E_NATIVE_STORAGE)."""
+    target = os.environ.get('WOOTC_E2E_NATIVE_STORAGE') or NATIVE_TARGET
+    if not re.fullmatch(r'[A-Za-z]:', target):
+        raise ValueError('WOOTC_E2E_NATIVE_STORAGE must be a drive letter such as E:')
+    return target.upper()
+
+
 def install_directive(frontend, run_id, directive_id, image):
     if frontend not in FRONTENDS:
         raise ValueError('unknown GUI frontend')
@@ -57,7 +71,7 @@ def install_directive(frontend, run_id, directive_id, image):
                  action='install', image=image, username='wootc',
                  password='wootc-e2e-pass', hostname='wootc-test')
     if frontend == 'native':
-        value['storageId'] = NATIVE_TARGET
+        value['storageId'] = native_target()
         value['diskSizeGb'] = NATIVE_DISK_GB
         value['windowsLook'] = NATIVE_WINDOWS_LOOK
         value['flatpaks'] = list(NATIVE_FLATPAKS)

@@ -211,7 +211,32 @@ block_device() {
     grep -q 'inst /usr/lib/wootc/migration/wootc-remove-windows.service$' "$REPO_ROOT/payload/deployer/module-setup.sh"
     U="$REPO_ROOT/payload/migration/wootc-remove-windows.service"
     [ "$(unit_value "$U" ExecStart)" = "/var/usrlocal/bin/wootc-graduate remove-windows boot" ]
+    # A BitLocker C: is open only after the bridge, and the copy step at
+    # boot needs it (#232). Ordering only: without Windows it still runs.
+    unit_value "$U" After | grep -qw wootc-passthrough.service
+    run grep -E '^Requires=' "$U"
+    [ "$status" -ne 0 ]
     # Without Windows the kernel refresh still runs.
     run grep -E '^Requires=.*wootc-host-bind' "$REPO_ROOT/payload/migration/wootc-esp-sync.service"
     [ "$status" -ne 0 ]
+}
+
+# #231: the boot publishes the "Remove Windows" offer once. The timer
+# publishes it again in the same session, with the command that only
+# publishes (never `boot`, which would continue a removal and restart).
+@test "a timer publishes the Remove Windows offer again during the session" {
+    D="$REPO_ROOT/payload/migration"
+    S="$D/wootc-remove-windows-offer.service"
+    T="$D/wootc-remove-windows-offer.timer"
+    [ "$(unit_value "$S" ExecStart)" = "/var/usrlocal/bin/wootc-graduate remove-windows offer" ]
+    [ "$(unit_value "$S" Type)" = oneshot ]
+    [ "$(unit_value "$T" OnUnitActiveSec)" = 15min ]
+    [ -n "$(unit_value "$T" OnBootSec)" ]
+    [ "$(unit_value "$T" WantedBy)" = timers.target ]
+    grep -q 'timers.target.wants/wootc-remove-windows-offer.timer' "$REPO_ROOT/payload/deployer/deploy.sh"
+    grep -q 'install -D -m644 /usr/lib/wootc/migration/wootc-remove-windows-offer.service' "$REPO_ROOT/payload/deployer/deploy.sh"
+    grep -q 'inst /usr/lib/wootc/migration/wootc-remove-windows-offer.service$' "$REPO_ROOT/payload/deployer/module-setup.sh"
+    grep -q 'inst /usr/lib/wootc/migration/wootc-remove-windows-offer.timer$' "$REPO_ROOT/payload/deployer/module-setup.sh"
+    # The engine knows the command, and it only publishes.
+    grep -q 'case "offer":' "$REPO_ROOT/payload/graduate/removewin_main.go"
 }

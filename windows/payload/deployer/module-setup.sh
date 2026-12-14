@@ -154,6 +154,8 @@ install() {
     inst /usr/lib/wootc/99wootc-boot/wootc-graduate.service
     inst /usr/lib/wootc/99wootc-boot/wootc-varmove.service
     inst /usr/lib/wootc/migration/wootc-remove-windows.service
+    inst /usr/lib/wootc/migration/wootc-remove-windows-offer.service
+    inst /usr/lib/wootc/migration/wootc-remove-windows-offer.timer
     inst /usr/lib/wootc/migration/wootc-remove-windows-notice
     inst /usr/lib/wootc/migration/wootc-remove-windows-notice.desktop
     inst /usr/lib/wootc/99wootc-boot/wootc-umount-host.sh

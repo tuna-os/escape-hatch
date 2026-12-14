@@ -12,8 +12,12 @@
 #
 # The status needs root, so wootc-remove-windows.service (as root, at each
 # boot) writes the one fact this reads: /run/wootc/remove-windows-offer.json.
+# wootc-remove-windows-offer.timer writes it again every 15 minutes, so a
+# gate that passes later in the session (AC power, the day of waiting) shows
+# up there too. While the offer can still come in this session, the notice
+# waits for it and reads the file again every minute.
 #
-#   wootc-remove-windows-notice           show the notice if it is due
+#   wootc-remove-windows-notice           show the notice when it is due
 #   wootc-remove-windows-notice --check   print the decision, exit 0 if due
 import gettext
 import grp
@@ -21,12 +25,14 @@ import json
 import os
 import subprocess
 import sys
+import time
 
 _ = gettext.translation("wootc", fallback=True).gettext
 
 OFFER_FILE = os.environ.get("WOOTC_RW_OFFER", "/run/wootc/remove-windows-offer.json")
 GUI = os.environ.get("WOOTC_GO_NATIVE_GUI", "/var/usrlocal/bin/wootc-go-native-gui")
 NOT_NOW_LIMIT = 2
+WAIT_SECONDS = 60
 ADMIN_GROUPS = ("wheel", "sudo", "admin")
 
 
@@ -80,6 +86,26 @@ def decide(offer, state, admin=True):
     if not isinstance(not_now, int) or not_now >= NOT_NOW_LIMIT:
         return False, "the person picked Not now %d times" % NOT_NOW_LIMIT
     return True, "Remove Windows is available"
+
+
+def can_come(offer, state, admin=True):
+    """True while only the offer itself is missing: a gate that passes later
+    in this session (AC power, the day of waiting) can still make it due."""
+    not_now = state.get("notNow", 0)
+    return (admin and not offer.get("stage") and isinstance(not_now, int)
+            and not_now < NOT_NOW_LIMIT)
+
+
+def wait_until_due(read_offer, read_state, admin, sleep=time.sleep, interval=WAIT_SECONDS):
+    """Return True once the notice is due, False when it cannot become due
+    in this session (the removal started, Not now twice, not an admin)."""
+    while True:
+        offer, state = read_offer(), read_state()
+        if decide(offer, state, admin)[0]:
+            return True
+        if not can_come(offer, state, admin):
+            return False
+        sleep(interval)
 
 
 def record_not_now(path=None):
@@ -145,6 +171,9 @@ def main(argv):
     if "--check" in argv:
         print(("notify: " if due else "quiet: ") + reason)
         return 0 if due else 1
+    if not due:
+        admin = is_admin()
+        due = wait_until_due(lambda: read_json(OFFER_FILE), lambda: read_json(state_path()), admin)
     if due:
         try:
             notify()

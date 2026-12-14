@@ -349,12 +349,63 @@ func TestReplaceWindowsIsOfferedOnlyForTheProvenCase(t *testing.T) {
 			t.Errorf("%s: accepted", name)
 		}
 	}
-	si.BitLockerOn = true
+	// A BitLocker C: (#232): only with Linux stored on another drive, and
+	// only once Windows has finished encrypting C:.
+	si = SystemInfo{BitLockerOn: true, BitLockerState: "on"}
 	if _, err := policy.validate(context.Background(), ok); err == nil {
-		t.Error("BitLocker C: accepted")
+		t.Error("BitLocker C: accepted with Linux stored on C:")
+	}
+	if _, err := policy.validate(context.Background(), InstallConfig{Username: "alice", ReplaceWindows: true, StorageDrive: "C:"}); err == nil {
+		t.Error("BitLocker C: accepted with Linux stored on C:")
 	}
 	if roomChecks != 1 {
 		t.Fatalf("a refused plan reached the room check (%d)", roomChecks)
+	}
+	other := InstallConfig{Username: "alice", ReplaceWindows: true, StorageDrive: "D"}
+	if _, err := policy.validate(context.Background(), other); err != nil || roomChecks != 2 {
+		t.Fatalf("BitLocker C: with Linux on D: refused: err=%v room checks=%d", err, roomChecks)
+	}
+	si.BitLockerState = "encrypting"
+	if _, err := policy.validate(context.Background(), other); err == nil {
+		t.Error("accepted while C: is still being encrypted")
+	}
+	// The alpha channel still installs nothing on a BitLocker PC (#34).
+	policy.support = supportPolicyFor("alpha", Branding{}, false)
+	si.BitLockerState = "on"
+	if _, err := policy.validate(context.Background(), other); err == nil {
+		t.Error("alpha accepted a BitLocker PC")
+	}
+	if roomChecks != 2 {
+		t.Fatalf("a refused plan reached the room check (%d)", roomChecks)
+	}
+}
+
+// On a BitLocker C:, Linux reads C: with its recovery key to copy the
+// person's files before Windows is removed (#232). Without the key no space
+// is taken from Windows.
+func TestReplaceWindowsKeepsTheRecoveryKeyBeforeTheRoom(t *testing.T) {
+	const key = "111111-222222-333333-444444-555555-666666-777777-888888"
+	var written []string
+	capture := func(k string) func(string) string { return func(string) string { return k } }
+	write := func(err error) func(string) error {
+		return func(k string) error { written = append(written, k); return err }
+	}
+	if err := keepRoomRecoveryKey("off", capture(""), write(nil)); err != nil || len(written) != 0 {
+		t.Fatalf("an unencrypted C: needs no key: %v %v", err, written)
+	}
+	if err := keepRoomRecoveryKey("on", capture(key), write(nil)); err != nil || strings.Join(written, ",") != key {
+		t.Fatalf("the key was not stored: %v %v", err, written)
+	}
+	if err := keepRoomRecoveryKey("on", capture(""), write(nil)); err == nil {
+		t.Fatal("a BitLocker C: without a readable key was accepted")
+	}
+	if err := keepRoomRecoveryKey("on", capture(key), write(errors.New("acl"))); err == nil {
+		t.Fatal("a key that could not be stored was accepted")
+	}
+	for _, state := range []string{"encrypting", "decrypting", "unknown"} {
+		if err := keepRoomRecoveryKey(state, capture(key), write(nil)); err == nil {
+			t.Fatalf("%s accepted", state)
+		}
 	}
 }
 
