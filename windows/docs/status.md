@@ -179,6 +179,15 @@ goes for good.
 
 - The app offers it after 3 native boots and 24 hours. In E2E drive mode,
   there is no wait. `wootc-remove-windows.service` counts the boots.
+- The person gets a notification when the offer is available (#231). At each
+  boot, the service writes the offer to `/run/wootc/remove-windows-offer.json`.
+  At each login, `wootc-remove-windows-notice` reads it and shows one
+  notification to an administrator. A click opens the dialog. After two
+  "Not now" answers, or after the removal starts, it shows no more
+  notifications. The app also reads this file when it runs without root.
+  The E2E cell checks that the notice is due before the removal and stops
+  after it. A unit test checks the notification on a test D-Bus service. No
+  run has seen it on a desktop yet.
 - The app does not offer it, and the engine does not start it, in three
   cases. The computer runs on battery. The Linux root has less than 2 GiB
   free. Linux cannot read the Windows drive on this start (a locked

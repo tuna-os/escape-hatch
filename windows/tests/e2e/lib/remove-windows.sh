@@ -63,6 +63,7 @@ remove_windows_check() {
     fi
     qga_wait_down "Remove Windows boot" 300 || return 1
     rw_wait_linux "Remove Windows boot" 900 || { rc=$?; [ "$rc" -eq 2 ] && return 0; return 1; }
+    rw_notice_check due
     out=$(rw_linux_sh "WOOTC_E2E_DRIVE=1 $RW_ENGINE remove-windows status --e2e; WOOTC_E2E_DRIVE=1 $RW_ENGINE remove-windows run --confirm --e2e 2>&1; echo EXIT=\$?" 1800)
     printf '%s\n' "$out" | tail -15 | sed 's/^/    remove-windows: /'
     if ! printf '%s' "$out" | grep -qx 'EXIT=10'; then
@@ -124,6 +125,7 @@ remove_windows_check() {
         else
             product_fail "Remove Windows: the restart after stage 4 did not start the native Linux"
         fi
+        rw_notice_check quiet
     fi
     return 0
 }
@@ -160,4 +162,38 @@ umount /run/wootc-e2e-esp 2>/dev/null
     userdata=$(printf '%q' "$USERDATA_PATH")
     script+="echo \"userdata=\$(cat $userdata 2>/dev/null | head -1)\""
     rw_linux_sh "$script" 300 > "$1" || true
+}
+
+# rw_notice_check <due|quiet> — the login notice (#231), as the person.
+# due: with the gates met (drive mode drops the wait for 3 boots and 24
+# hours), the boot service publishes the offer and the notice is due, with
+# its autostart entry in place. quiet: after the removal, it is not. The
+# notification itself needs a desktop session, which this cell has not;
+# tests/unit/test_remove_windows_notice.py covers the D-Bus side.
+rw_notice_check() {
+    local want="$1" publish="" out
+    # The service runs `boot` at each start; in drive mode the harness runs
+    # it again so the offer has no wait in it.
+    [ "$want" = due ] && publish="WOOTC_E2E_DRIVE=1 $RW_ENGINE remove-windows boot --e2e >/dev/null 2>&1"
+    # shellcheck disable=SC2016  # expanded in the guest
+    out=$(rw_linux_sh "$publish"'
+for i in $(seq 1 30); do [ -s /run/wootc/remove-windows-offer.json ] && break; sleep 2; done
+echo "offer=$(cat /run/wootc/remove-windows-offer.json 2>/dev/null)"
+u=$(getent passwd 1000 | cut -d: -f1)
+n=$(runuser -u "$u" -- /var/usrlocal/bin/wootc-remove-windows-notice --check 2>&1); echo "notice_exit=$?"
+echo "notice=$n"
+test -f /etc/xdg/autostart/wootc-remove-windows-notice.desktop && echo autostart=yes' 120 || true)
+    printf '%s\n' "$out" | sed 's/^/    notice: /'
+    if [ "$want" = due ]; then
+        if printf '%s\n' "$out" | grep -qx 'notice_exit=0' && printf '%s\n' "$out" | grep -qx 'autostart=yes' \
+            && printf '%s\n' "$out" | grep -q '^offer=.*"offered":true'; then
+            product_pass windows-removal-notice "Remove Windows: once it is offered, the login notice is due for the person and starts with each login"
+        else
+            product_fail "Remove Windows: the offer stands, but the login notice is not due or not installed"
+        fi
+    elif printf '%s\n' "$out" | grep -qx 'notice_exit=1' && printf '%s\n' "$out" | grep -q '^offer=.*"stage":"done"'; then
+        product_pass windows-removal-notice-quiet "Remove Windows: after the removal, the login notice is quiet"
+    else
+        product_fail "Remove Windows: after the removal, the login notice is still due or the offer is not published"
+    fi
 }

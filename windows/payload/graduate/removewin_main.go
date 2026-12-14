@@ -47,7 +47,8 @@ func (execSystem) RunInput(input, name string, args ...string) (string, error) {
 //	status [--json]          what the Linux app shows; read-only
 //	run --confirm [--reboot] start after the person's confirmation
 //	run --resume [--reboot]  continue (wootc-remove-windows.service)
-//	boot                     note a healthy native boot, then resume
+//	boot                     note a healthy native boot, publish the offer
+//	                         for the login notice, then resume
 //
 // --e2e (with WOOTC_E2E_DRIVE=1) drops the wait for 3 boots and 24 hours.
 // Exit codes: 0 done or nothing to do, 1 error, 2 usage, 3 refused,
@@ -88,6 +89,9 @@ func removeWindowsMain(args []string) int {
 		if err := r.noteBoot(); err != nil {
 			fmt.Fprintln(os.Stderr, "remove-windows: note boot:", err)
 		}
+		if err := r.publishOffer(); err != nil {
+			fmt.Fprintln(os.Stderr, "remove-windows: publish offer:", err)
+		}
 		if s, err := r.loadState(); err != nil || s == nil {
 			return 0
 		}
@@ -100,6 +104,10 @@ func removeWindowsMain(args []string) int {
 			return 2
 		}
 		err := r.run(*confirm)
+		// A started removal is no longer an offer: the login notice stops.
+		if perr := r.publishOffer(); perr != nil {
+			fmt.Fprintln(os.Stderr, "remove-windows: publish offer:", perr)
+		}
 		var ref refusal
 		switch {
 		case err == nil:

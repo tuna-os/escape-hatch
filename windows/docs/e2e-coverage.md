@@ -43,6 +43,7 @@ Paths are relative to the repository. "P2" = Phase 2 (loop-mounted root.disk),
 | Category | Implemented (where) | When | Seeded | Asserted P2 | Asserted P3 |
 |---|---|---|---|---|---|
 | Account: name, admin, password | `app/vault_windows.go:58` → `payload/deployer/deploy.sh` vault ingest (~987) + recipe `user` (~1571); P3 `wootc-go-native` graduate (~535) | deployer; P3 recipe | directive username/password | `account`: uid≥1000, owns home, wheel, `sudo -l` ALL, shadow hash verifies, real PAM `su` login as an unprivileged user + wrong password refused | same, on the native disk |
+| Login keyring (#230) | the image: `gdm-password` runs `pam_oo7.so` (Dakota) or `pam_gnome_keyring.so` in auth and session | first login | the password chosen on Windows | `login-keyring`: the PAM stack; on oo7, `oo7-daemon --login` opens the Login keyring with that password and keeps it locked for a wrong one. The video login types the password into GDM, then `login-keyring-open` reads the session keyring | same, on the native disk |
 | Hostname | vault/cmdline → recipe `hostname`; P3 hardcoded `"wootc"` (bug) | deployer; P3 | directive `hostname` | `hostname` | `hostname` |
 | Full name | claimed `payload/migration/wootc-identity`; never collected (`slurp/look.go` has no field) | — | — | GAP `account-fullname` | GAP |
 | Account picture | `wootc-identity apply` from `wootc-mount-user-dirs` | P2 every boot | real PNG in `AccountPictures` | `identity-picture` (~/.face bytes), `identity-accountsservice` | `identity-picture` |

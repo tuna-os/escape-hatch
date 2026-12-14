@@ -367,5 +367,57 @@ class SuLogin(unittest.TestCase):
         self.assertTrue(ok, transcript)
 
 
+class LoginKeyring(unittest.TestCase):
+    """#230: the GDM password login must hand the password to the keyring."""
+
+    def pam(self, files):
+        directory = tempfile.mkdtemp()
+        for name, text in files.items():
+            Path(directory, name).write_text(text)
+        return [directory]
+
+    # Dakota (oo7): auth through a substack, the module in auth and session.
+    DAKOTA = {"gdm-password": "auth substack password-auth\nauth optional pam_oo7.so\n"
+                              "account include password-auth\n-password optional pam_oo7.so use_authtok\n"
+                              "session include password-auth\nsession optional pam_oo7.so auto_start\n",
+              "password-auth": "auth sufficient pam_unix.so try_first_pass\nsession required pam_unix.so\n"}
+
+    def test_dakota_oo7_stack(self):
+        self.assertEqual(check.pam_keyring_module(dirs=self.pam(self.DAKOTA)), "pam_oo7.so")
+
+    def test_gnome_keyring_through_an_include(self):
+        dirs = self.pam({"gdm-password": "auth include common\nsession include common\n",
+                         "common": "-auth optional pam_gnome_keyring.so\n"
+                                   "session optional pam_gnome_keyring.so auto_start\n"})
+        self.assertEqual(check.pam_keyring_module(dirs=dirs), "pam_gnome_keyring.so")
+
+    def test_a_module_in_session_only_does_not_unlock(self):
+        dirs = self.pam({"gdm-password": "auth include password-auth\n"
+                                         "session optional pam_oo7.so auto_start\n"
+                                         "# auth optional pam_oo7.so\n",
+                         "password-auth": "auth sufficient pam_unix.so\n"})
+        self.assertIsNone(check.pam_keyring_module(dirs=dirs))
+        self.assertIsNone(check.pam_keyring_module(dirs=self.pam({})))
+
+    def test_a_locked_keyring_fails(self):
+        account = SimpleNamespace(pw_uid=1000, pw_name="wootc", pw_dir="/var/home/wootc")
+        seen = {"existing": [], "written": False,
+                "right": {"locked": "true", "stored": "1", "out": "", "log": ""},
+                "wrong": {"locked": "true", "stored": None, "out": "", "log": ""}}
+        with mock.patch.object(check, "PAM_DIRS", self.pam(self.DAKOTA)), \
+                mock.patch.object(check, "pam_keyring_module", return_value="pam_oo7.so"), \
+                mock.patch.object(check.os, "access", return_value=True), \
+                mock.patch.object(check.shutil, "which", return_value="/usr/bin/x"), \
+                mock.patch.object(check, "user_runs", return_value=False), \
+                mock.patch.object(check, "as_user", return_value=seen):
+            self.assertEqual(results(check.check_login_keyring, {"password": "pw"}, account)[0][0], "FAIL")
+            seen["right"] = {"locked": "false", "stored": "0", "out": "", "log": ""}
+            seen["written"] = True
+            self.assertEqual(results(check.check_login_keyring, {"password": "pw"}, account)[0][0], "PASS")
+            # A probe that cannot tell a wrong password apart proves nothing.
+            seen["wrong"] = {"locked": "false", "stored": None, "out": "", "log": ""}
+            self.assertEqual(results(check.check_login_keyring, {"password": "pw"}, account)[0][0], "FAIL")
+
+
 if __name__ == "__main__":
     unittest.main()

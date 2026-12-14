@@ -2860,6 +2860,11 @@ QGAEOF
         mkdir -p "$DEPLOY_ROOT/etc/systemd/system/multi-user.target.wants"
         ln -sf ../wootc-remove-windows.service \
             "$DEPLOY_ROOT/etc/systemd/system/multi-user.target.wants/wootc-remove-windows.service"
+        # The login notice (#231): one notification per login once the
+        # service publishes the offer; a click opens the Remove Windows dialog.
+        mig_opt 755 wootc-remove-windows-notice "$DEPLOY_ROOT/var/usrlocal/bin/wootc-remove-windows-notice"
+        mig_opt 644 wootc-remove-windows-notice.desktop \
+            "$DEPLOY_ROOT/etc/xdg/autostart/wootc-remove-windows-notice.desktop"
     fi
     install -m755 /usr/lib/wootc/migration/wootc-firstboot-evidence \
         "$DEPLOY_ROOT/var/usrlocal/bin/wootc-firstboot-evidence"

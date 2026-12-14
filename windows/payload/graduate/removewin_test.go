@@ -664,3 +664,45 @@ func TestRemoveWindowsRefusesWhileTheWindowsDriveIsClosed(t *testing.T) {
 		t.Fatalf("convert passed with the Windows drive closed: %q %v", next, err)
 	}
 }
+
+// The login notice (#231) reads one world-readable file that root writes at
+// each boot: offered only once the gates pass, and never once a removal
+// started.
+func TestPublishOfferTellsTheLoginNotice(t *testing.T) {
+	fx := newRWFixture(t)
+	read := func() (rwOffer, os.FileMode) {
+		t.Helper()
+		data, err := os.ReadFile(fx.path(rwOfferFile))
+		if err != nil {
+			t.Fatal(err)
+		}
+		info, _ := os.Stat(fx.path(rwOfferFile))
+		var o rwOffer
+		if err := json.Unmarshal(data, &o); err != nil {
+			t.Fatal(err)
+		}
+		return o, info.Mode().Perm()
+	}
+	if err := fx.r.publishOffer(); err != nil {
+		t.Fatal(err)
+	}
+	if o, mode := read(); o.Offered || mode != 0o644 {
+		t.Fatalf("offered before the gates, or not world-readable: %+v %o", o, mode)
+	}
+	fx.boots(3, fx.now.Add(-25*time.Hour))
+	if err := fx.r.publishOffer(); err != nil {
+		t.Fatal(err)
+	}
+	if o, _ := read(); !o.Offered || o.Stage != "" || len(o.Bridged) != 1 {
+		t.Fatalf("not offered after 3 boots and a day: %+v", o)
+	}
+	if err := fx.r.saveState(&rwState{Stage: "done"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := fx.r.publishOffer(); err != nil {
+		t.Fatal(err)
+	}
+	if o, _ := read(); o.Offered || o.Stage != "done" {
+		t.Fatalf("still offered after Windows was removed: %+v", o)
+	}
+}

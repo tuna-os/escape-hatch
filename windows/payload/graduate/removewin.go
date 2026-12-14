@@ -51,6 +51,11 @@ const (
 	rwRecordCopy  = "/var/lib/wootc/linux-graduation.json"
 	rwRoomCopy    = "/var/lib/wootc/linux-room.json"
 	rwHostInstall = "/run/initramfs/wootc-host/wootc/install"
+	// rwOfferFile tells the signed-in person's session that "Remove
+	// Windows" is ready (#231). The status needs root (the GPT and
+	// /var/lib/wootc), so root writes this one world-readable fact at each
+	// boot and the login notice (wootc-remove-windows-notice) reads it.
+	rwOfferFile = "/run/wootc/remove-windows-offer.json"
 
 	typeBasicData = "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7"
 	typeMSR       = "e3c9e316-0b5c-4db8-817d-f92df00215ae"
@@ -449,6 +454,35 @@ func (r *removeWindows) offerReasons(s *rwState, ms []mountEntry, st *rwStatus) 
 		reasons = append(reasons, fmt.Sprintf("Linux has %s free; it needs %s", sizeText(n), sizeText(rwFreeNeeded)))
 	}
 	return reasons
+}
+
+// rwOffer is the content of rwOfferFile: only what the login notice needs.
+// The Linux app reads it too when it runs without root and the engine
+// cannot read the disk; bridged names the folders the dialog lists.
+type rwOffer struct {
+	Offered bool     `json:"offered"`
+	Stage   string   `json:"stage"`
+	Bridged []string `json:"bridged"`
+}
+
+// publishOffer writes rwOfferFile from the current status, mode 0644.
+func (r *removeWindows) publishOffer() error {
+	st, err := r.status()
+	if err != nil {
+		return err
+	}
+	data, err := json.Marshal(rwOffer{Offered: st.Offered, Stage: st.Stage, Bridged: st.Bridged})
+	if err != nil {
+		return err
+	}
+	path := r.p(rwOfferFile)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	if err := plainWrite(path, data); err != nil {
+		return err
+	}
+	return os.Chmod(path, 0o644)
 }
 
 // noteBoot records a healthy native boot (wootc-remove-windows.service runs

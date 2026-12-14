@@ -279,6 +279,7 @@ if [ "$GUI_INSTALL" = true ] && [ "$RECOVERY_CHECK" = false ] && [ "$RESULT_SCEN
         # Stage 4 ends in Linux: no give-back, but the removal's own proof.
         if [ "$REMOVE_WINDOWS" = true ]; then
             RESULT_REQUIRED="$RESULT_REQUIRED,windows-removed,windows-removed-boot,windows-removed-files,windows-removed-space"
+            RESULT_REQUIRED="$RESULT_REQUIRED,windows-removal-notice,windows-removal-notice-quiet"
         else
             RESULT_REQUIRED="$RESULT_REQUIRED,linux-room-returned"
         fi
@@ -2367,35 +2368,125 @@ freeze_frame() {
 # E2E VM — a demo that cannot run must never fail a run. WOOTC_E2E_DEMO=0
 # disables both; WOOTC_E2E_DEMO_DWELL tunes how long each scene holds.
 
+# demo_sendkeys <key>... — QEMU sendkey, one monitor connection.
+demo_sendkeys() {
+    $DOCKER exec "$CONTAINER_NAME" python3 -c '
+import socket, sys, time
+s = socket.socket(socket.AF_UNIX); s.connect("/run/shm/monitor.sock"); time.sleep(.2); s.recv(4096)
+for key in sys.argv[1:]:
+    s.sendall(("sendkey %s\n" % key).encode()); time.sleep(.15); s.recv(4096)
+s.close()' "$@" >/dev/null 2>&1
+}
+
+# demo_sessions — one line per login session: "Name=… Class=… Type=…".
+# Class matters: with lingering on, the user's service manager has a
+# session of class "manager", which is not a login.
+demo_sessions() {
+    # shellcheck disable=SC2016  # expanded in the guest
+    qga_call exec /bin/sh -c 'for s in $(loginctl list-sessions --no-legend 2>/dev/null | awk "{print \$1}"); do
+        loginctl show-session "$s" -p Name -p Class -p Type 2>/dev/null | tr "\n" " "; echo; done' 2>/dev/null | tr -d '\r'
+}
+
+# demo_wait_session <seconds> — wait for a graphical login of the wootc user.
+demo_wait_session() {
+    local demo_deadline
+    demo_deadline=$(deadline_in "$1")
+    while ! past_deadline "$demo_deadline"; do
+        if demo_sessions | grep 'Name=wootc ' | grep 'Class=user ' | grep -Eq 'Type=(wayland|x11) '; then
+            return 0
+        fi
+        sleep 5
+    done
+    return 1
+}
+
+# demo_gdm_typed_login — on a GDM greeter, pick the user and type the
+# password chosen on Windows. Returns 0 once the user's session is up.
+demo_gdm_typed_login() {
+    local password keys=() ch i
+    password=$(migration_password)
+    qga_call exec /bin/sh -c '[ -x /usr/sbin/gdm ] || [ -x /usr/bin/gdm ] || [ -d /etc/gdm ] && echo HAS_GDM' 2>/dev/null \
+        | grep -q HAS_GDM || return 1
+    # The greeter session must be up before a key can reach it.
+    local demo_deadline
+    demo_deadline=$(deadline_in 120)
+    until demo_sessions | grep -q 'Class=greeter '; do
+        past_deadline "$demo_deadline" && return 1
+        sleep 5
+    done
+    for ((i = 0; i < ${#password}; i++)); do
+        ch=${password:i:1}
+        case "$ch" in
+            [a-z0-9]) keys+=("$ch") ;;
+            [A-Z]) keys+=("shift-${ch,,}") ;;
+            -) keys+=(minus) ;;
+            *) warn "Timelapse demo: the password has a character the greeter driver cannot type"; return 1 ;;
+        esac
+    done
+    # Wake the screen, pick the (only) user, then type the password.
+    demo_sendkeys shift || return 1
+    sleep 3
+    demo_sendkeys ret
+    sleep 4
+    demo_sendkeys "${keys[@]}" ret
+    if demo_wait_session 90; then
+        pass "Timelapse demo: logged in through the GDM greeter with the password chosen on Windows"
+        return 0
+    fi
+    warn "Timelapse demo: the typed GDM login reached no session; using autologin"
+    return 1
+}
+
+# demo_check_login_keyring — after a typed GDM login, the session's Login
+# keyring is open: nothing asks for its password (#230).
+demo_check_login_keyring() {
+    local out
+    sleep 15
+    # shellcheck disable=SC2016  # expanded in the guest
+    out=$(qga_call exec /bin/sh -c '
+        uid=$(id -u wootc 2>/dev/null) || exit 0
+        runuser -u wootc -- env "XDG_RUNTIME_DIR=/run/user/$uid" "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus" \
+            busctl --user get-property org.freedesktop.secrets /org/freedesktop/secrets/collection/login \
+            org.freedesktop.Secret.Collection Locked 2>&1' 2>/dev/null | tr -d '\r' || true)
+    case "$out" in
+        *"b false"*) product_pass login-keyring-open "First login: the Login keyring is open after the GDM password login, so no keyring password prompt" ;;
+        *"b true"*) product_fail "First login: the Login keyring is locked after the GDM password login (a keyring password prompt follows)" ;;
+        *) info "First login: the Login keyring state could not be read: $(printf '%s' "$out" | tr '\n' ' ' | cut -c1-160)" ;;
+    esac
+}
+
 demo_linux_userdata() {
     [ "${WOOTC_E2E_DEMO:-1}" = 1 ] || return 0
     [ "${VIDEO_STARTED:-false}" = true ] || return 0
     step "Timelapse demo: putting the migrated files on camera..."
-    # Log the user in on camera: an autologin drop-in for whichever display
-    # manager the image ships (SDDM for KDE/Bazzite, GDM for GNOME), then a
-    # greeter restart. The first-login welcome opens the Bring Over From
-    # Windows dashboard on its own — the migration demonstrating itself.
-    # E2E-VM-only state: nothing here is staged by the product installer.
-    qga_call exec /bin/sh -c '
-        u=wootc
-        if [ -x /usr/bin/sddm ] || [ -x /usr/sbin/sddm ]; then
-            mkdir -p /etc/sddm.conf.d
-            printf "[Autologin]\nUser=%s\nSession=plasma\n" "$u" > /etc/sddm.conf.d/90-wootc-e2e-demo.conf
-        fi
-        if [ -x /usr/sbin/gdm ] || [ -x /usr/bin/gdm ] || [ -d /etc/gdm ]; then
-            mkdir -p /etc/gdm
-            printf "[daemon]\nAutomaticLoginEnable=True\nAutomaticLogin=%s\n" "$u" > /etc/gdm/custom.conf
-        fi
-        systemctl restart display-manager 2>/dev/null || true' >/dev/null 2>&1 || true
-    # Wait for the user session, then give the desktop time to paint.
-    local demo_deadline
-    demo_deadline=$(deadline_in 120)
-    while ! past_deadline "$demo_deadline"; do
-        if qga_call exec /bin/sh -c 'loginctl list-sessions --no-legend 2>/dev/null | grep -q wootc && echo WOOTC_SESSION_UP' 2>/dev/null | grep -q WOOTC_SESSION_UP; then
-            break
-        fi
-        sleep 5
-    done
+    # Log the user in on camera the way a person does: on GDM, type the
+    # password into the greeter. GDM autologin has no password to hand to
+    # the keyring, so the session's Login keyring stays locked and the
+    # first program that stores a secret asks for it (#230, run
+    # 49205587835). Autologin stays the fallback, and the only path for SDDM.
+    # The first-login welcome opens the Bring Over From Windows dashboard
+    # on its own: the migration demonstrating itself.
+    local typed=false
+    if demo_gdm_typed_login; then
+        typed=true
+    else
+        # E2E-VM-only state: nothing here is staged by the product installer.
+        qga_call exec /bin/sh -c '
+            u=wootc
+            if [ -x /usr/bin/sddm ] || [ -x /usr/sbin/sddm ]; then
+                mkdir -p /etc/sddm.conf.d
+                printf "[Autologin]\nUser=%s\nSession=plasma\n" "$u" > /etc/sddm.conf.d/90-wootc-e2e-demo.conf
+            fi
+            if [ -x /usr/sbin/gdm ] || [ -x /usr/bin/gdm ] || [ -d /etc/gdm ]; then
+                mkdir -p /etc/gdm
+                printf "[daemon]\nAutomaticLoginEnable=True\nAutomaticLogin=%s\n" "$u" > /etc/gdm/custom.conf
+            fi
+            systemctl restart display-manager 2>/dev/null || true' >/dev/null 2>&1 || true
+        demo_wait_session 120 || true
+    fi
+    if [ "$typed" = true ]; then
+        demo_check_login_keyring
+    fi
     mark_phase userdata
     sleep 20
     # Open the file manager on the bridged Documents folder. Best-effort: a

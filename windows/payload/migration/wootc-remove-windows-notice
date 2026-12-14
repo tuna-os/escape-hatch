@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+# /var/usrlocal/bin/wootc-remove-windows-notice — tell the person when
+# "Remove Windows" is ready (#231).
+#
+# After stage 3, Linux starts by itself, and "Remove Windows" becomes
+# available after 3 native starts, 24 hours, mains power and 2 GiB free
+# (payload/graduate/removewin.go). Nobody opens the Linux app to look, so
+# this login autostart shows one notification per login while the offer
+# stands. A click opens the Remove Windows dialog of wootc-go-native-gui.
+# The notice stops for good after the person picks "Not now" twice, and
+# when the offer goes (a removal started, or Windows is removed).
+#
+# The status needs root, so wootc-remove-windows.service (as root, at each
+# boot) writes the one fact this reads: /run/wootc/remove-windows-offer.json.
+#
+#   wootc-remove-windows-notice           show the notice if it is due
+#   wootc-remove-windows-notice --check   print the decision, exit 0 if due
+import gettext
+import grp
+import json
+import os
+import subprocess
+import sys
+
+_ = gettext.translation("wootc", fallback=True).gettext
+
+OFFER_FILE = os.environ.get("WOOTC_RW_OFFER", "/run/wootc/remove-windows-offer.json")
+GUI = os.environ.get("WOOTC_GO_NATIVE_GUI", "/var/usrlocal/bin/wootc-go-native-gui")
+NOT_NOW_LIMIT = 2
+ADMIN_GROUPS = ("wheel", "sudo", "admin")
+
+
+def state_path():
+    base = os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state")
+    return os.path.join(base, "wootc", "remove-windows-notice.json")
+
+
+def read_json(path):
+    try:
+        with open(path, encoding="utf-8") as stream:
+            data = json.load(stream)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_state(state, path=None):
+    path = path or state_path()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as stream:
+        json.dump(state, stream)
+    os.replace(tmp, path)
+
+
+def is_admin(groups=None):
+    """Only an administrator can confirm the removal (polkit), so only an
+    administrator is told about it."""
+    if groups is None:
+        groups = set()
+        for gid in os.getgroups():
+            try:
+                groups.add(grp.getgrgid(gid).gr_name)
+            except KeyError:
+                pass
+    return any(g in groups for g in ADMIN_GROUPS)
+
+
+def decide(offer, state, admin=True):
+    """(due, reason). Pure, so the rules are tested without a session."""
+    if offer.get("stage") == "done":
+        return False, "Windows is removed"
+    if offer.get("stage"):
+        return False, "the removal has started"
+    if offer.get("offered") is not True:
+        return False, "Remove Windows is not available yet"
+    if not admin:
+        return False, "this account is not an administrator"
+    not_now = state.get("notNow", 0)
+    if not isinstance(not_now, int) or not_now >= NOT_NOW_LIMIT:
+        return False, "the person picked Not now %d times" % NOT_NOW_LIMIT
+    return True, "Remove Windows is available"
+
+
+def record_not_now(path=None):
+    state = read_json(path or state_path())
+    count = state.get("notNow", 0)
+    state["notNow"] = (count if isinstance(count, int) else 0) + 1
+    save_state(state, path)
+    return state["notNow"]
+
+
+def open_dialog():
+    """Open the Linux app on its Remove Windows dialog, detached."""
+    subprocess.Popen([GUI, "--remove-windows"], start_new_session=True,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def notify():
+    """Show the notification and act on the person's answer. Uses the
+    freedesktop notification service, which GNOME Shell and Plasma both
+    provide, and waits until the notification closes."""
+    from gi.repository import Gio, GLib
+
+    bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+    loop = GLib.MainLoop()
+    sent = {"id": None}
+
+    def on_signal(_conn, _sender, _path, _iface, signal, params):
+        nid = params.unpack()[0]
+        if sent["id"] is None or nid != sent["id"]:
+            return
+        if signal == "ActionInvoked":
+            action = params.unpack()[1]
+            if action == "not-now":
+                record_not_now()
+            elif action in ("default", "remove"):
+                open_dialog()
+        loop.quit()
+
+    for signal in ("ActionInvoked", "NotificationClosed"):
+        bus.signal_subscribe("org.freedesktop.Notifications", "org.freedesktop.Notifications",
+                             signal, "/org/freedesktop/Notifications", None,
+                             Gio.DBusSignalFlags.NONE, on_signal)
+    actions = ["default", _("Remove Windows…"), "remove", _("Remove Windows…"),
+               "not-now", _("Not Now")]
+    hints = {"desktop-entry": GLib.Variant("s", "wootc-go-native"),
+             "urgency": GLib.Variant("y", 1)}
+    reply = bus.call_sync(
+        "org.freedesktop.Notifications", "/org/freedesktop/Notifications",
+        "org.freedesktop.Notifications", "Notify",
+        GLib.Variant("(susssasa{sv}i)", (
+            _("Move Fully to Linux"), 0, "drive-harddisk",
+            _("You Can Remove Windows Now"),
+            _("Linux works well on this computer. Remove Windows to give its space to Linux. "
+              "Your files are copied to Linux first."),
+            actions, hints, 0)),
+        GLib.VariantType("(u)"), Gio.DBusCallFlags.NONE, 10000, None)
+    sent["id"] = reply.unpack()[0]
+    loop.run()
+
+
+def main(argv):
+    due, reason = decide(read_json(OFFER_FILE), read_json(state_path()), is_admin())
+    if "--check" in argv:
+        print(("notify: " if due else "quiet: ") + reason)
+        return 0 if due else 1
+    if due:
+        try:
+            notify()
+        except Exception as error:  # no session bus or notification service
+            print("wootc-remove-windows-notice: %s" % error, file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

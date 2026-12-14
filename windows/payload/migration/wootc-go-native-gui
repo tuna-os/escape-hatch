@@ -37,6 +37,11 @@ ENGINE = os.environ.get("WOOTC_GN_BIN", helper_path("wootc-go-native"))
 GRADUATE = os.environ.get("WOOTC_GRADUATE_BIN", "/var/usrlocal/bin/wootc-graduate")
 RW_EXIT_RESTART = 10  # a restart continues the removal
 RW_EXIT_REFUSED = 3
+# What root's boot service publishes for the session (#231): the engine's
+# status needs root (the GPT and /var/lib/wootc), so without root this file
+# is how the app knows the offer stands. The removal itself runs through
+# pkexec, and the engine checks every gate again.
+RW_OFFER = os.environ.get("WOOTC_RW_OFFER", "/run/wootc/remove-windows-offer.json")
 
 
 def remove_windows_text(status):
@@ -145,22 +150,28 @@ class GoNativeEngine:
         root.disk untouched). Elevated + gated."""
         return self._run_root(f"migrate --to-disk {device} --execute")
 
-    def remove_windows_status(self, graduate=None):
-        """`wootc-graduate remove-windows status --json`, or None when the
-        engine is not installed or cannot tell."""
+    def remove_windows_status(self, graduate=None, offer=None):
+        """`wootc-graduate remove-windows status --json`; without root that
+        fails, and then the offer the boot service published. None when
+        neither can tell."""
         graduate = graduate or GRADUATE
         try:
             p = subprocess.run([graduate, "remove-windows", "status", "--json"],
                                capture_output=True, text=True, timeout=60)
-        except (OSError, subprocess.TimeoutExpired):
-            return None
-        if p.returncode != 0:
-            return None
+            data = json.loads(p.stdout or "{}") if p.returncode == 0 else None
+        except (OSError, subprocess.TimeoutExpired, ValueError):
+            data = None
+        if isinstance(data, dict):
+            return data
         try:
-            data = json.loads(p.stdout or "{}")
-        except ValueError:
+            with open(offer or RW_OFFER, encoding="utf-8") as stream:
+                data = json.load(stream)
+        except (OSError, ValueError):
             return None
-        return data if isinstance(data, dict) else None
+        if not isinstance(data, dict):
+            return None
+        return {"offered": data.get("offered") is True, "stage": data.get("stage") or "",
+                "reasons": [], "bridged": data.get("bridged") or []}
 
     def remove_windows(self, graduate=None):
         """Start the removal after the person's confirmation. It runs as root
@@ -230,7 +241,12 @@ def self_test():
     return 0
 
 
-def build_gui():
+def wants_remove_windows_dialog(status):
+    """Open the dialog by itself only while the removal is offered."""
+    return bool(status and status.get("offered") and not status.get("stage"))
+
+
+def build_gui(open_remove_windows=False):
     import gi
     gi.require_version("Gtk", "4.0")
     gi.require_version("Adw", "1")
@@ -507,7 +523,14 @@ def build_gui():
             super().__init__(application_id="org.tunaos.wootc.GoNative")
 
         def do_activate(self):
-            Win(self).present()
+            win = Win(self)
+            win.present()
+            # From the login notice (wootc-remove-windows-notice, #231):
+            # go straight to the Remove Windows dialog while it is offered.
+            if open_remove_windows:
+                rw = eng.remove_windows_status()
+                if wants_remove_windows_dialog(rw):
+                    win.confirm_remove_windows(rw)
 
     return App().run(None)
 
@@ -515,4 +538,4 @@ def build_gui():
 if __name__ == "__main__":
     if "--self-test" in sys.argv:
         sys.exit(self_test())
-    sys.exit(build_gui())
+    sys.exit(build_gui(open_remove_windows="--remove-windows" in sys.argv))
