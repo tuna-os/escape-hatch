@@ -686,6 +686,17 @@ func (a *App) BootIntoLinux() error {
 	return rebootWindows()
 }
 
+// MoveLinuxIntoRoom is "Replace Windows" stage 3 (#35) from the Manage
+// screen: it arms the one-time move of Linux into the space set aside for
+// it (the same arming as `wootc.exe graduate`) and restarts to run it.
+// Windows and root.disk stay; the boot menu keeps the way back.
+func (a *App) MoveLinuxIntoRoom() error {
+	if err := armLinuxGraduationFn(); err != nil {
+		return err
+	}
+	return rebootWindows()
+}
+
 // GetUninstallInfo inspects the machine for an existing wootc install.
 func (a *App) GetUninstallInfo() UninstallInfo {
 	return getUninstallInfo()

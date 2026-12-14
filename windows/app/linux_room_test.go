@@ -315,28 +315,46 @@ func TestInstallPolicyChecksTheRoomOnlyForReplaceWindows(t *testing.T) {
 	}
 }
 
-// "Replace Windows" is offered on no channel until the stages that use the
-// room exist (#35); only the E2E drive mode offers it, to keep it tested.
-func TestReplaceWindowsIsOfferedOnlyInDriveMode(t *testing.T) {
+// "Replace Windows" is offered on every channel now that the full cell
+// passed (#35), but not for the cases no E2E has carried through.
+func TestReplaceWindowsIsOfferedOnlyForTheProvenCase(t *testing.T) {
 	for _, channel := range []string{"alpha", "beta", "stable"} {
-		if supportPolicyFor(channel, Branding{}, false).ReplaceWindowsOffered {
-			t.Fatalf("%s offers Replace Windows to people", channel)
-		}
-		if !supportPolicyFor(channel, Branding{}, true).ReplaceWindowsOffered {
-			t.Fatalf("%s drive mode does not offer Replace Windows to the E2E", channel)
+		for _, drive := range []bool{false, true} {
+			if !supportPolicyFor(channel, Branding{}, drive).ReplaceWindowsOffered {
+				t.Fatalf("%s (drive mode %v) does not offer Replace Windows", channel, drive)
+			}
 		}
 	}
 	var roomChecks int
+	si := SystemInfo{}
 	policy := installPolicy{
 		support:       supportPolicyFor("stable", Branding{}, false),
-		systemInfo:    func() SystemInfo { return SystemInfo{} },
+		systemInfo:    func() SystemInfo { return si },
 		checkPlatform: func(InstallConfig) error { return nil },
 		checkSpace:    func(context.Context, InstallConfig) error { return nil },
 		checkRoom:     func(context.Context, InstallConfig) error { roomChecks++; return nil },
 		profiles:      func(string, []ProfileAccount) ([]ProfileAccount, error) { return nil, nil },
 	}
-	if _, err := policy.validate(context.Background(), InstallConfig{Username: "alice", ReplaceWindows: true}); err == nil || roomChecks != 0 {
-		t.Fatalf("a plan the policy does not offer was accepted: err=%v room checks=%d", err, roomChecks)
+	ok := InstallConfig{Username: "alice", ReplaceWindows: true}
+	if _, err := policy.validate(context.Background(), ok); err != nil || roomChecks != 1 {
+		t.Fatalf("the proven case was refused: err=%v room checks=%d", err, roomChecks)
+	}
+	for name, cfg := range map[string]InstallConfig{
+		"Linux encrypted": {Username: "alice", ReplaceWindows: true, Encryption: "luks-passphrase"},
+		"composefs":       {Username: "alice", ReplaceWindows: true, ComposeFS: true},
+		"systemd-boot":    {Username: "alice", ReplaceWindows: true, Bootloader: "systemd-boot"},
+		"other drive":     {Username: "alice", ReplaceWindows: true, StorageDrive: "D"},
+	} {
+		if _, err := policy.validate(context.Background(), cfg); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	si.BitLockerOn = true
+	if _, err := policy.validate(context.Background(), ok); err == nil {
+		t.Error("BitLocker C: accepted")
+	}
+	if roomChecks != 1 {
+		t.Fatalf("a refused plan reached the room check (%d)", roomChecks)
 	}
 }
 

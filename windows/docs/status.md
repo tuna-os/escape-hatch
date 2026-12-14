@@ -122,8 +122,11 @@ first supported system is ostree on xfs. The move refuses composefs (no `/boot`)
 
 - `wootc.exe graduate` arms the move. It checks the room, writes
   `wootc_graduate=<boot>,<root>` into `EFI\wootc\grubenv` and arms the one-time
-  boot of the wootc entry. No screen offers it. `replaceWindowsOffered` stays
-  false on every channel.
+  boot of the wootc entry. The Manage screen of the Windows app offers the
+  same step as "Move <name>…" (maintenance action `move-linux`) once Linux has
+  started and while the room waits for it; it asks once, then restarts. The
+  E2E still arms the move with `wootc.exe graduate`: drive mode has no
+  directive for the Manage screen yet.
 - GRUB clears the variable before the kernel starts, so the move runs once.
 - In the Phase 2 initramfs, `wootc-graduate.service` runs after the attach of
   `root.disk` and before `sysroot.mount`. The static binary is
@@ -165,14 +168,22 @@ first supported system is ostree on xfs. The move refuses composefs (no `/boot`)
   refuses and that the partitions stay. The last uninstall uses
   `-remove-partition -remove-linux`.
 
-## "Replace Windows", stage 4 (Remove Windows): engine only, unproven, 2026-12-06
+## "Replace Windows", stage 4 (Remove Windows): proven on one cell, 2026-12-14
 
 Stage 4 deletes Windows and gives its space to Linux. The decisions are in
-#35 (comments 7443807905 and 7443812991). This first part is the engine,
-`wootc-graduate remove-windows`. No screen offers it, and no E2E has run it.
+#35 (comments 7443807905 and 7443812991). The engine is
+`wootc-graduate remove-windows`; the Linux app (`wootc-go-native-gui`) offers
+it as "Remove Windows…" in an `AdwAlertDialog` whose destructive button stays
+off until the person ticks "I understand Windows and its programs will be
+removed for good".
 
 - The app offers it after 3 native boots and 24 hours. In E2E drive mode,
   there is no wait. `wootc-remove-windows.service` counts the boots.
+- It is not offered, and a confirmed run does not start, on battery, with
+  less than 2 GiB free on the Linux root, or while the Windows drive is not
+  open on this start (a locked BitLocker C:, or a failed host bind). Without
+  the drive no bridged folder shows, so the copy step would pass with
+  nothing copied; it refuses instead and the next boot retries.
 - After the confirmation, it copies each bridged folder into Linux. It turns
   off the bridge, drops `wootc.host_uuid=` from the native entry, and puts the
   Linux firmware entry first. Then the computer restarts.
@@ -186,6 +197,17 @@ Stage 4 deletes Windows and gives its space to Linux. The decisions are in
   Windows Boot Manager entry, `EFI/Microsoft` and the Phase 2 files.
 - Each step writes its stage to `/var/lib/wootc/remove-windows.json` on the
   Linux root. Until the commit point, Windows still starts after a refusal.
+- Status: proven on one cell, yellowfin:gnome (ostree, ext4 `/boot`, xfs
+  root, C: not encrypted), in E2E nightly 49196929194 on main (`gui_install`,
+  `replace_windows`, `remove_windows`): every stage from making room to the
+  removal passed, the seeded Documents file was in the Linux home folder,
+  `/var` (135 GB) was the partition in the space of C:, and Linux started
+  again by itself with no `loop=` and no `wootc.host_uuid=`. The BitLocker
+  variant, other images, btrfs and composefs are not run.
+- "Replace Windows" is offered on every channel since that run, except where
+  no E2E has carried it through: BitLocker on C:, root.disk on another drive,
+  an encrypted Linux root, composefs or systemd-boot. The app refuses those
+  before it takes any space.
 
 ## Historical native-cycle evidence (KVM E2E rig: Windows 11 + TPM 2.0 + Secure Boot)
 

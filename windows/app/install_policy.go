@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"strings"
 )
 
 // installPolicy consumes observed facts and explicit platform gates. It owns
@@ -75,15 +76,13 @@ func supportPolicyFor(channel string, brand Branding, driveMode bool) SupportPol
 	// default instead (run 32581422435: "bazzite" installed bluefin-lts —
 	// the drive loop now also refuses on mismatch, this is the enabling
 	// half). Real users never run with this environment variable set.
-	// "Replace Windows" (#35) is offered on no channel yet. Stage 1 only
-	// takes room from C:; the stages that move Linux into that room and
-	// remove Windows are not built. A person who ticks it today gives up
-	// space and gets nothing for it. The E2E harness keeps the round trip
-	// (make room, give it back on uninstall) under test until they land.
-	pol.ReplaceWindowsOffered = false
+	// "Replace Windows" (#35): every stage, from making room to removing
+	// Windows, passed end to end in E2E nightly 49196929194, so it is
+	// offered (the owner's stage 4 decision 5). replaceWindowsRefusal keeps
+	// the cases no E2E has proven out.
+	pol.ReplaceWindowsOffered = true
 	if driveMode {
 		pol.ExperimentalImages = true
-		pol.ReplaceWindowsOffered = true
 	}
 	return pol
 }
@@ -180,6 +179,9 @@ func (p installPolicy) validate(ctx context.Context, cfg InstallConfig) (Install
 		if !p.support.ReplaceWindowsOffered {
 			return InstallConfig{}, fmt.Errorf("replacing Windows is not offered in the %s yet", p.support.Channel)
 		}
+		if err := replaceWindowsRefusal(cfg, p.systemInfo()); err != nil {
+			return InstallConfig{}, err
+		}
 		if p.checkRoom == nil {
 			return InstallConfig{}, fmt.Errorf("replacing Windows is not available in this installer")
 		}
@@ -225,4 +227,24 @@ func (p installPolicy) gatePolicy(cfg InstallConfig) (InstallConfig, error) {
 		}
 	}
 	return m.gateInstall(cfg, catalog)
+}
+
+// replaceWindowsRefusal refuses "Replace Windows" for the cases no E2E has
+// carried through every stage yet (#35). The proven case: an unencrypted
+// C: that holds root.disk, an unencrypted Linux root, an ostree image on
+// GRUB. Stage 3 itself refuses a composefs system; refusing here keeps a
+// person from giving up space for a move that cannot happen.
+func replaceWindowsRefusal(cfg InstallConfig, si SystemInfo) error {
+	const later = "Replacing Windows is not available yet %s. You can still install Linux beside Windows."
+	switch {
+	case si.BitLockerOn:
+		return fmt.Errorf(later, "on a PC with BitLocker drive encryption")
+	case cfg.StorageDrive != "" && !strings.EqualFold(strings.TrimSuffix(cfg.StorageDrive, ":"), "C"):
+		return fmt.Errorf(later, "when Linux is stored on a drive other than C:")
+	case cfg.Encryption != "" && cfg.Encryption != "none":
+		return fmt.Errorf(later, "with an encrypted Linux system")
+	case cfg.ComposeFS || cfg.Bootloader == "systemd-boot":
+		return fmt.Errorf(later, "for this system image")
+	}
+	return nil
 }

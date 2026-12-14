@@ -226,6 +226,32 @@ public sealed class MaintenanceScreenTests
         Assert.Equal("01234567-89ab-cdef-0123-456789abcdef", Line(view, "InstalledBootId"));
     }
 
+    // "Replace Windows" stage 3 (media-writer#35): offered only while a
+    // verified space waits for a Linux that has started but not moved.
+    [Fact]
+    public async Task ManageOffersTheMoveOnlyIntoAWaitingRoom()
+    {
+        await using var waiting = await Opened(session => { session.Info.LinuxRoom = true; session.Info.LinuxRoomGB = 41; });
+        var view = MaintenanceScreen.For(StartupRoute.Manage, Snapshot(), waiting, Brand, id => id)!;
+        Assert.Equal("Fixture OS can move into the space set aside for it", Line(view, "ManageMoveTitle"));
+        Assert.True(Enabled(view, "MoveLinux"));
+        Assert.Equal("Move Fixture OS…", Assert.Single(view.Buttons, button => button.Id == "MoveLinux").Label);
+
+        await using var moved = await Opened(session => { session.Info.LinuxRoom = true; session.Info.LinuxRoomGB = 41; session.Info.LinuxInRoom = true; });
+        Assert.DoesNotContain(MaintenanceScreen.For(StartupRoute.Manage, Snapshot(), moved, Brand, id => id)!.Buttons, button => button.Id == "MoveLinux");
+        await using var none = await Opened();
+        Assert.DoesNotContain(MaintenanceScreen.For(StartupRoute.Manage, Snapshot(), none, Brand, id => id)!.Buttons, button => button.Id == "MoveLinux");
+        await using var notStarted = await Opened(session => { session.Info.LinuxRoom = true; session.Info.LinuxRoomGB = 41; session.Info.Deployed = false; });
+        Assert.DoesNotContain(MaintenanceScreen.For(StartupRoute.Manage, Snapshot(), notStarted, Brand, id => id)!.Buttons, button => button.Id == "MoveLinux");
+
+        var grant = new NativeMaintenanceGrant { Action = MaintenanceActions.MoveLinux, LinuxRoomGB = 41 };
+        string question = MaintenanceText.Confirmation(grant, false, Brand)!;
+        Assert.Contains("41 GB", question);
+        Assert.Contains("Windows and your files stay", question);
+        Assert.DoesNotContain("partition", question, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("", MaintenanceText.Outcome(MaintenanceActions.MoveLinux, false, Brand, null));
+    }
+
     [Fact]
     public async Task ManageNamesLeftoverBootFilesAndKeepsAUnremovableVolume()
     {

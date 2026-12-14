@@ -920,6 +920,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
                 "RepairBoot" => MaintenanceActions.RepairBoot,
                 "TryAgain" => MaintenanceActions.TryAgain,
                 "RestartIntoLinux" => MaintenanceActions.BootLinux,
+                "MoveLinux" => MaintenanceActions.MoveLinux,
                 _ => throw new InvalidDataException("Unsupported maintenance action"),
             },
             // The Recovery screen's Remove keeps the Linux data, as the legacy one did.

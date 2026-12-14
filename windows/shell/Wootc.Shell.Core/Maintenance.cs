@@ -10,6 +10,8 @@ public static class MaintenanceActions
     public const string RestoreWindowsBoot = "restore-windows-boot";
     public const string TryAgain = "try-again";
     public const string BootLinux = "boot-linux";
+    // "Replace Windows" stage 3 (media-writer#35).
+    public const string MoveLinux = "move-linux";
 }
 
 // The Manage and Recovery actions of an install-purpose session: two reads,
@@ -235,6 +237,17 @@ public static class MaintenanceText
         OffersDrive(info) ? $"Removes the {Label(info.VolumeLabel)} drive ({info.StorageDrive}:) and extends C: into the freed space." : "",
         OffersRoom(info) ? "Gives drive C: back the space that was set aside to replace Windows." : "",
     }.Where(text => text.Length != 0));
+    // "Replace Windows" stage 3 (media-writer#35): Linux moves from its file
+    // on drive C: into the space set aside for it. Windows stays.
+    public static bool OffersMove(UninstallInfo info) => info.Deployed && info.LinuxRoom && !info.LinuxInRoom && info.LinuxRoomGB > 0;
+    public static string MoveTitle(Branding brand) => $"{brand.Name} can move into the space set aside for it";
+    public static string MoveBody(Branding brand) =>
+        $"{brand.Name} runs from a file on drive C: now. Move it into its own space to make it faster and to be able to remove Windows later. Windows and your files stay as they are.";
+    public static string Move(Branding brand) => $"Move {brand.Name}…";
+    public static string ConfirmMove(Branding brand, NativeMaintenanceGrant grant) =>
+        $"Move {brand.Name} into its own space?\n\nThe PC restarts and copies {brand.Name} into the {Round(grant.LinuxRoomGB)} GB set aside for it. This takes a few minutes. Keep the PC plugged in." +
+        $"\n\nWindows and your files stay as they are. You can still start Windows from the startup menu.";
+    public static string MoveFailed(Branding brand, string error) => $"{brand.Name} could not be moved, and nothing was changed: " + error;
     public const string Reinstall = "Reinstall";
     public static string Uninstall(Branding brand) => $"Uninstall {brand.Name}";
     public const string Close = "Close";
@@ -314,6 +327,8 @@ public static class MaintenanceText
         (MaintenanceActions.TryAgain, _) => TryAgainFailed(error),
         (MaintenanceActions.BootLinux, null) => "",
         (MaintenanceActions.BootLinux, _) => RestartFailed(brand, error),
+        (MaintenanceActions.MoveLinux, null) => "",
+        (MaintenanceActions.MoveLinux, _) => MoveFailed(brand, error),
         _ => error ?? "",
     };
 
@@ -321,8 +336,12 @@ public static class MaintenanceText
     // legacy screen ran the action on the click itself (Keep Windows only,
     // Repair boot, Try again, Restart into). The engine's grant and its
     // single-use intent still sit between that click and the action.
-    public static string? Confirmation(NativeMaintenanceGrant grant, bool recovery, Branding brand) =>
-        grant.Action == MaintenanceActions.Uninstall ? (recovery ? ConfirmRemove(brand) : ConfirmUninstall(brand, grant)) : null;
+    public static string? Confirmation(NativeMaintenanceGrant grant, bool recovery, Branding brand) => grant.Action switch
+    {
+        MaintenanceActions.Uninstall => recovery ? ConfirmRemove(brand) : ConfirmUninstall(brand, grant),
+        MaintenanceActions.MoveLinux => ConfirmMove(brand, grant),
+        _ => null,
+    };
 }
 
 public sealed record MaintenanceLine(string Id, string Text, bool ReadOnlyValue = false);
@@ -387,6 +406,12 @@ public static class MaintenanceScreen
                             lines.Add(new("InstalledBootBridge", $"boundFolders={bridge.BoundFolders};matchedUsers={bridge.MatchedUsers};bitlockerUnlocked={bridge.BitlockerUnlocked.ToString().ToLowerInvariant()}", true));
                     }
                     buttons.Add(new("RestartIntoLinux", MaintenanceText.RestartInto(brand), open));
+                }
+                if (MaintenanceText.OffersMove(info))
+                {
+                    lines.Add(new("ManageMoveTitle", MaintenanceText.MoveTitle(brand)));
+                    lines.Add(new("ManageMoveBody", MaintenanceText.MoveBody(brand)));
+                    buttons.Add(new("MoveLinux", MaintenanceText.Move(brand), open));
                 }
                 offerDelete = open;
                 offerPartition = open && MaintenanceText.OffersPartition(info);
