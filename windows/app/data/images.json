@@ -223,6 +223,20 @@
     "status": "experimental"
   },
   {
+    "id": "ohio",
+    "name": "Ohio",
+    "emoji": "🐟",
+    "base": "GNOME OS (composefs)",
+    "desktop": "tuna",
+    "desktopName": "Tuna Desktop",
+    "imageRef": "ghcr.io/tuna-os/ohio:stable",
+    "description": "Dakota with Tuna Desktop instead of GNOME Shell.",
+    "bootloader": "systemd-boot",
+    "composeFs": true,
+    "family": "custom",
+    "status": "experimental"
+  },
+  {
     "id": "bonito-xfce",
     "name": "Bonito",
     "emoji": "🎣",
