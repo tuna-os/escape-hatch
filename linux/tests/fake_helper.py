@@ -11,6 +11,7 @@ Environment:
   FAKE_HELPER_FAIL       "<subcommand>:<error kind>", e.g. "build:network" or "check-image:signature"
   FAKE_HELPER_DELAY      seconds between progress events (default 0.02)
   FAKE_HELPER_ISO_BYTES  size of the fake ISO (default 2 MiB)
+  FAKE_HELPER_BUILD_SIGNER  the repository that build --bootables reports as the signer
 """
 
 import argparse
@@ -140,7 +141,7 @@ def cmd_drives(_args):
 FAKE_LISTINGS = {"fake/known-os": "Fake OS", "fake/other-os": "Other OS"}
 
 
-def bootables(listing):
+def bootables(listing, signer=""):
     """The `bootables` and `signature` events of `--bootables`, or the
     refusal of an unknown listing."""
     if listing not in FAKE_LISTINGS:
@@ -151,7 +152,8 @@ def bootables(listing):
     emit("bootables", listing=listing, name=FAKE_LISTINGS[listing], variant="", displayName=FAKE_LISTINGS[listing],
          image=image, digest=digest)
     maybe_fail("check-image", True)
-    emit("signature", image=image, signedBy=listing, signedByUrl=f"https://github.com/{listing}", branch="main",
+    signer = signer or listing
+    emit("signature", image=image, signedBy=signer, signedByUrl=f"https://github.com/{signer}", branch="main",
          method="keyless", signedDigest=digest, platformDigest=digest)
 
 
@@ -167,7 +169,7 @@ def cmd_build(args):
     if sum(map(bool, (args.target, args.request, args.bootables))) != 1:
         fail("usage", "build needs --target, --request or --bootables", 2)
     if args.bootables:
-        bootables(args.bootables)
+        bootables(args.bootables, os.environ.get("FAKE_HELPER_BUILD_SIGNER", ""))
     size = int(os.environ.get("FAKE_HELPER_ISO_BYTES", str(2 * 1024 * 1024)))
     log(f"building {args.target or args.request or args.bootables} -> {args.out}")
     # Forward compatibility: unknown events and stray lines must be ignored.

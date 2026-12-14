@@ -326,6 +326,8 @@ class Controller:
                 state["done"] = event
             elif isinstance(event, protocol.Error):
                 state["error"] = event
+            elif isinstance(event, protocol.Signature):
+                state["signature"] = event
 
         def on_exit(code):
             self._job = None
@@ -344,6 +346,13 @@ class Controller:
             if source.cell and source.digest and done.manifest != source.digest:
                 self._remove_uncached(out)
                 self.flow.fail("verify-mismatch", strings.CELL_DIGEST_CHANGED)
+                return
+            signed = state.get("signature")
+            if source.bootables and (signed is None or signed.signed_by != source.signed_by):
+                # The Bootables catalog changed after the link was checked:
+                # nothing signed by another repository than the one shown.
+                self._remove_uncached(out)
+                self.flow.fail("image-mismatch", strings.BOOTABLES_SIGNER_CHANGED.format(signer=source.signed_by))
                 return
             if source.cell:
                 self.details.append(strings.CELL_FETCHED.format(manifest=done.manifest or done.sha256))

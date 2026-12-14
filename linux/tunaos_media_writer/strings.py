@@ -142,6 +142,7 @@ ERROR_UNMOUNT = _("The USB stick is in use. Close any files open on it and try a
 ERROR_DRIVE_GONE = _("The USB stick was removed. Plug it back in and try again.")
 ERROR_OPEN_DEVICE = _("Could not open the USB stick for writing.")
 CELL_DIGEST_CHANGED = _("The installer image changed since the link was made. Ask for a fresh link and try again.")
+BOOTABLES_SIGNER_CHANGED = _("The system changed after the app checked it. {signer} no longer signs it. Nothing was written. Open the link again.")
 CELL_FETCHED = _("Fetched installer image {manifest}.")
 TRY_AGAIN = _("Try Again")
 CHOOSE_ANOTHER = _("Choose a Different System")

@@ -406,6 +406,19 @@ def test_bootables_link_checks_then_waits_on_step_two(fake_env, run_until):
     assert any("build --bootables fake/known-os --out" in line for line in ctl.details)
 
 
+def test_bootables_image_signed_by_another_repository_at_build_is_not_kept(fake_env, run_until, monkeypatch):
+    monkeypatch.setenv("FAKE_HELPER_BUILD_SIGNER", "someone/else")
+    flow, ctl = loaded(fake_env, run_until)
+    ctl.open_bootables("fake/known-os")
+    run_until(lambda: flow.step is Step.DESTINATION)
+    out = fake_env / "Downloads" / "known.iso"
+    out.parent.mkdir()
+    ctl.start(FileDestination(str(out)))
+    run_until(lambda: flow.step is not Step.PROGRESS)
+    assert flow.step is Step.ERROR and flow.error.kind == "image-mismatch"
+    assert not out.exists()
+
+
 @pytest.mark.parametrize("listing,fail", [("fake/unknown-os", ""), ("fake/known-os", "check-image:signature")])
 def test_bootables_link_refused_selects_nothing(fake_env, run_until, monkeypatch, listing, fail):
     if fail:
