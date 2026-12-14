@@ -481,7 +481,7 @@ bind_profile() {
         if [[ "$folder" == Documents && -n "$BITLOCKER_PROFILES" && "$src" == "$BITLOCKER_PROFILES"/* ]]; then
             # Recorded before the copy: a copy that fails here is retried by
             # "Remove Windows", which refuses while it still fails.
-            printf '%s\t%s\t%s\t%s\n' "$luser" "$home" "$src" "$winprofile" >> "$DOCUMENT_COPIES" ||
+            printf '%s\t%s\t%s\t%s\n' "$luser" "$home" "$src" "$winprofile" >> "${DOCUMENT_COPIES:-/run/wootc/documents-copies.tsv}" ||
                 warn "could not record the Documents copy of $luser for Remove Windows"
             copy_helper=""
             if [[ -x /var/usrlocal/bin/wootc-copy-windows-documents ]]; then
