@@ -30,10 +30,10 @@ media-writer#35. The engine then makes the room through the same plan check
 as a person's choice. --disk-gb prints the Linux disk size, which is also
 the size of the root partition that the proof asserts.
 
-On the BitLocker axis C: is encrypted, so the shell offers it no storage:
-the harness makes an unencrypted volume first (lib/fixture-bitlocker.sh,
-gui_bitlocker_prepare_storage) and names its drive letter in
-WOOTC_E2E_NATIVE_STORAGE, which the native directive then targets.
+On the BitLocker axis C: is encrypted and is the only drive, so the shell
+offers a new volume made from free space on C:, under the drive letter C:.
+WOOTC_E2E_NATIVE_STORAGE can still name another drive letter for the
+native directive.
 """
 import base64
 import json
@@ -51,8 +51,8 @@ NATIVE_DESELECTED = ('org.gimp.GIMP',)
 
 
 def native_target():
-    """The volume of the native directive: C:, or the drive letter the
-    harness made for Linux (WOOTC_E2E_NATIVE_STORAGE)."""
+    """The volume of the native directive: C:, or the drive letter in
+    WOOTC_E2E_NATIVE_STORAGE."""
     target = os.environ.get('WOOTC_E2E_NATIVE_STORAGE') or NATIVE_TARGET
     if not re.fullmatch(r'[A-Za-z]:', target):
         raise ValueError('WOOTC_E2E_NATIVE_STORAGE must be a drive letter such as E:')

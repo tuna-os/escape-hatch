@@ -259,20 +259,37 @@ E2E run has carried it through yet. Only E2E drive mode allows it.
 - After the removal, the volume that held `root.disk` stays on the disk.
   Linux does not use its space yet.
 - Status: not proven. The E2E cell is the nightly with `bitlocker=on`,
-  `gui_install`, `replace_windows` and `remove_windows`. In that cell, the
-  harness makes the unencrypted volume before the GUI starts. The installer
-  cannot make that volume yet, so on a PC with only C:, the installer
-  offers no storage.
-- Nightly 49257556657 (on the branch of #232) made the volume, but the
-  native shell then stopped before the install form. Its storage query
-  failed with a `StorageObservationFailure`. This failure is in the normal install on a BitLocker C:, before
-  any "Replace Windows" step. The run did not record the phase that failed.
-  The harness now runs the same query before the shell starts and prints
-  its phases.
-- Nightly 49403148521 stopped in the harness, before the shell started.
-  The query probe had a bug: with no output, it ended the run. The probe
-  now cannot fail the run. The cause of the storage query failure is still
-  not known.
+  `gui_install`, `replace_windows` and `remove_windows`. It now uses the
+  new volume that the installer makes (see below).
+- Nightly 49257556657 (on the branch of #232) stopped before the install
+  form, with a `StorageObservationFailure`. The cause was in the harness:
+  it put `channel.txt` in `C:\wootc` and also in `F:\wootc`. Neither drive
+  had an install, so the engine had two roots for its configuration. It
+  refused them, and the shell showed this as a storage failure.
+
+### Install beside Windows on a BitLocker C:
+
+On a PC with only a BitLocker C:, the installer now offers a new drive for
+Linux. It uses the method of `setup-wootc.ps1`, which the BitLocker cell of
+the script path proves (`el10-gnome-win11pro-bitlocker`):
+
+- The engine makes the offer only when BitLocker has fully encrypted C: and
+  no other volume can hold Linux. The offer shows as drive C:, the drive that gives
+  the space. Linux is never stored on C:.
+- The engine keeps 20 GB free on C: for Windows. It refuses before any
+  change when C: has less room.
+- Before any change, the engine reads the recovery key of C: and stores it.
+  Without the key, nothing changes.
+- The engine shrinks C: and formats a new NTFS volume, `wootc-data`, from
+  the free space. A receipt records the volume, so "give the space back"
+  can remove it later. C: stays encrypted.
+- Device encryption also encrypts new volumes. The engine turns it off on
+  the new volume only. It continues after two readings in a row show no
+  encryption on that volume.
+- The install then runs on the new volume, as on any unencrypted volume.
+- Only E2E drive mode offers the new volume until an E2E run proves it.
+- Status: not proven. The E2E cell is the nightly with `bitlocker=on` and
+  `gui_install`.
 
 ## Historical native-cycle evidence (KVM E2E rig: Windows 11 + TPM 2.0 + Secure Boot)
 

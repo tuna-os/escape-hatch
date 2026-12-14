@@ -93,6 +93,11 @@ type InstallConfig struct {
 	// helper before any change to the PC, downloads only the digest that it
 	// checked, and the deployer installs only that download.
 	SignedBy string `json:"signedBy,omitempty"`
+	// newVolume is set only by the engine, from the observed storage the
+	// plan is bound to (nativeInstallPlanBinding.apply), never from a
+	// request: the install first makes a new, unencrypted volume from free
+	// space on the BitLocker C: and stores Linux there.
+	newVolume bool
 }
 
 // ProgressEvent is emitted during install for the frontend progress bar.

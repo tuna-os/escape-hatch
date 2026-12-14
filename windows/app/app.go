@@ -288,6 +288,10 @@ type SupportPolicy struct {
 	// replaceWindowsBitLocker allows "Replace Windows" on a BitLocker C:
 	// (#232). Only E2E drive mode sets it until an E2E run proves the case.
 	replaceWindowsBitLocker bool
+	// bitLockerNewVolume offers a new, unencrypted volume made from free
+	// space on a BitLocker C: when no other volume can hold Linux. Only E2E
+	// drive mode sets it until an E2E run proves the case.
+	bitLockerNewVolume bool
 }
 
 // supportChannel resolves the active release channel. Default is the

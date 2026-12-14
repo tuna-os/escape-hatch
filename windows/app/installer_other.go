@@ -139,3 +139,8 @@ func cDriveBitLockerState() string { return "off" }
 func makeLinuxRoom(int) error {
 	return fmt.Errorf("setting aside space for Linux is only available on Windows")
 }
+
+// makeNewLinuxVolume is Windows-only: no new-volume offer exists elsewhere.
+func makeNewLinuxVolume(context.Context, InstallConfig, func(ProgressEvent)) (string, error) {
+	return "", fmt.Errorf("making a new drive for Linux is only available on Windows")
+}
