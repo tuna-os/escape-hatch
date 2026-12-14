@@ -9,6 +9,7 @@ go 1.27.5
 require (
 	github.com/secure-systems-lab/go-securesystemslib v0.11.1
 	github.com/sigstore/protobuf-specs v0.5.3-0.20261124074135-7eccec11d5be
+	github.com/sigstore/sigstore v1.11.4
 	github.com/sigstore/sigstore-go v1.4.1
 	github.com/tuna-os/iso-builder/safedrives v0.0.0-20261124153751-ac498c3fe74a
 	github.com/tuna-os/tacklebox v0.2.1-0.20261205072050-6c77538bc970
@@ -64,7 +65,6 @@ require (
 	github.com/shibumi/go-pathspec v1.3.0 // indirect
 	github.com/sigstore/rekor v1.6.1 // indirect
 	github.com/sigstore/rekor-tiles/v2 v2.4.2 // indirect
-	github.com/sigstore/sigstore v1.11.4 // indirect
 	github.com/sigstore/timestamp-authority/v2 v2.2.0 // indirect
 	github.com/spf13/cobra v1.10.2 // indirect
 	github.com/spf13/pflag v1.1.0 // indirect

@@ -1,6 +1,7 @@
-// Package imagesigtest mints Sigstore bundles with a local test CA and
-// serves them from a fake ghcr.io, so the custom image check is tested
-// without the network or the public Sigstore. Only tests import it.
+// Package imagesigtest mints Sigstore bundles with a local test CA, and
+// cosign key signatures with a local key pair, and serves them from a fake
+// ghcr.io or quay.io, so the custom image check is tested without the
+// network or the public Sigstore. Only tests import it.
 package imagesigtest
 
 import (
@@ -11,8 +12,10 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/asn1"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"math/big"
 	"net/http"
 	"net/url"
@@ -227,10 +230,18 @@ func Digest(b []byte) string {
 // Registry is a fake ghcr.io for Repo: anonymous tokens, manifests by tag
 // or digest, blobs, and cosign's fallback tag sha256-<hex> (there is no
 // referrers API, as on ghcr.io).
+//
+// With Challenge set it is a fake quay.io instead: it has no /token, and
+// answers every request without its token with 401 and a Bearer challenge
+// whose realm is its /v2/auth and whose service is Challenge.
 type Registry struct {
 	Manifests map[string][]byte // by digest or tag
 	Blobs     map[string][]byte
+	Challenge string
 }
+
+// challengeToken is the token the fake quay.io issues.
+const challengeToken = "quay-token"
 
 // NewRegistry is an empty registry.
 func NewRegistry() *Registry {
@@ -238,7 +249,22 @@ func NewRegistry() *Registry {
 }
 
 func (r *Registry) ServeHTTP(w http.ResponseWriter, req *http.Request) {
-	if req.URL.Path == "/token" {
+	if r.Challenge != "" {
+		scope := "repository:" + Repo + ":pull"
+		switch {
+		case req.URL.Path == "/v2/auth":
+			if req.URL.Query().Get("service") != r.Challenge || req.URL.Query().Get("scope") != scope {
+				http.Error(w, "wrong service or scope", http.StatusBadRequest)
+				return
+			}
+			_, _ = w.Write([]byte(`{"access_token":"` + challengeToken + `"}`))
+			return
+		case req.Header.Get("Authorization") != "Bearer "+challengeToken:
+			w.Header().Set("WWW-Authenticate", `Bearer realm="http://`+req.Host+`/v2/auth",service="`+r.Challenge+`",scope="`+scope+`"`)
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+	} else if req.URL.Path == "/token" {
 		_, _ = w.Write([]byte(`{"token":"t"}`))
 		return
 	}
@@ -323,4 +349,124 @@ func (r *Registry) Attach(subject string, bundle []byte) {
 		"artifactType": "application/vnd.dev.sigstore.bundle.v0.3+json",
 	})
 	r.Manifests[tag], _ = json.Marshal(idx)
+}
+
+// KeyPair is a cosign key pair, as `cosign generate-key-pair` makes.
+type KeyPair struct {
+	key *ecdsa.PrivateKey
+}
+
+// NewKeyPair makes an ECDSA P-256 key pair.
+func NewKeyPair(t testing.TB) *KeyPair {
+	t.Helper()
+	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &KeyPair{key: k}
+}
+
+// PEM is the public key file (cosign.pub).
+func (k *KeyPair) PEM(t testing.TB) []byte {
+	t.Helper()
+	der, err := x509.MarshalPKIXPublicKey(&k.key.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})
+}
+
+// SHA256 is the hex SHA-256 of PEM.
+func (k *KeyPair) SHA256(t testing.TB) string {
+	sum := sha256.Sum256(k.PEM(t))
+	return hex.EncodeToString(sum[:])
+}
+
+// Payload is the simple signing payload cosign signs for image (host/repo)
+// at digest.
+func Payload(image, digest string) []byte {
+	b, _ := json.Marshal(map[string]any{
+		"critical": map[string]any{
+			"identity": map[string]string{"docker-reference": image},
+			"image":    map[string]string{"docker-manifest-digest": digest},
+			"type":     "cosign container image signature",
+		},
+		"optional": nil,
+	})
+	return b
+}
+
+// Sign signs payload as cosign does: ECDSA over its SHA-256, ASN.1.
+func (k *KeyPair) Sign(t testing.TB, payload []byte) []byte {
+	t.Helper()
+	h := sha256.Sum256(payload)
+	sig, err := ecdsa.SignASN1(rand.Reader, k.key, h[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sig
+}
+
+// MessageBundle is a cosign 3 key signature: a Sigstore bundle with a
+// message signature over digest and a public key hint.
+func (k *KeyPair) MessageBundle(t testing.TB, digest string) []byte {
+	t.Helper()
+	raw, err := hex.DecodeString(strings.TrimPrefix(digest, "sha256:"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig, err := ecdsa.SignASN1(rand.Reader, k.key, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return marshal(t, &protobundle.Bundle{
+		MediaType: "application/vnd.dev.sigstore.bundle.v0.3+json",
+		VerificationMaterial: &protobundle.VerificationMaterial{Content: &protobundle.VerificationMaterial_PublicKey{
+			PublicKey: &common.PublicKeyIdentifier{Hint: "cosign.pub"},
+		}},
+		Content: &protobundle.Bundle_MessageSignature{MessageSignature: &common.MessageSignature{
+			MessageDigest: &common.HashOutput{Algorithm: common.HashAlgorithm_SHA2_256, Digest: raw},
+			Signature:     sig,
+		}},
+	})
+}
+
+// AttachClassic stores a classic cosign signature of subject: the tag
+// sha256-<hex>.sig, a manifest with one simple signing layer per call.
+func (r *Registry) AttachClassic(subject string, payload, sig []byte) {
+	pd := Digest(payload)
+	r.Blobs[pd] = payload
+	tag := strings.Replace(subject, ":", "-", 1) + ".sig"
+	var m struct {
+		SchemaVersion int              `json:"schemaVersion"`
+		MediaType     string           `json:"mediaType"`
+		Config        map[string]any   `json:"config"`
+		Layers        []map[string]any `json:"layers"`
+	}
+	if old, ok := r.Manifests[tag]; ok {
+		_ = json.Unmarshal(old, &m)
+	}
+	cfg := []byte(`{}`)
+	r.Blobs[Digest(cfg)] = cfg
+	m.SchemaVersion, m.MediaType = 2, "application/vnd.oci.image.manifest.v1+json"
+	m.Config = map[string]any{"mediaType": "application/vnd.oci.image.config.v1+json", "digest": Digest(cfg), "size": len(cfg)}
+	m.Layers = append(m.Layers, map[string]any{
+		"mediaType": "application/vnd.dev.cosign.simplesigning.v1+json", "digest": pd, "size": len(payload),
+		"annotations": map[string]string{"dev.cosignproject.cosign/signature": base64.StdEncoding.EncodeToString(sig)},
+	})
+	r.Manifests[tag], _ = json.Marshal(m)
+}
+
+// KeyServer is a fake raw.githubusercontent.com: Files by path, such as
+// "/owner/repo/refs/heads/main/cosign.pub".
+type KeyServer struct {
+	Files map[string][]byte
+}
+
+func (k *KeyServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	if b, ok := k.Files[req.URL.Path]; ok {
+		_, _ = w.Write(b)
+		return
+	}
+	http.NotFound(w, req)
 }

@@ -91,17 +91,20 @@ func TestVerifyBundleRefuses(t *testing.T) {
 }
 
 func TestParseSigner(t *testing.T) {
-	for in, want := range map[string]string{
-		"hanthor/bst-template-test":                    "hanthor/bst-template-test",
-		" github.com/tuna-os/escape-hatch/ ":           "tuna-os/escape-hatch",
-		"https://github.com/projectbluefin/dakota.git": "projectbluefin/dakota.git",
+	for in, want := range map[string][2]string{
+		"hanthor/bst-template-test":                    {"hanthor/bst-template-test", "main"},
+		" github.com/tuna-os/escape-hatch/ ":           {"tuna-os/escape-hatch", "main"},
+		"https://github.com/projectbluefin/dakota.git": {"projectbluefin/dakota.git", "main"},
+		"projectbluefin/dakota@testing":                {"projectbluefin/dakota", "testing"},
+		"github.com/a/b@release-1.2_x":                 {"a/b", "release-1.2_x"},
 	} {
 		got, err := imagesig.ParseSigner(in)
-		if err != nil || got.String() != want {
-			t.Errorf("ParseSigner(%q) = %q, %v; want %q", in, got, err, want)
+		if err != nil || got.String() != want[0] || got.Branch != want[1] || got.Key != nil {
+			t.Errorf("ParseSigner(%q) = %+v, %v; want %q", in, got, err, want)
 		}
 	}
-	for _, in := range []string{"", "hanthor", "hanthor/", "/repo", "a/b/c", "own er/repo", "owner/..", "-owner/repo", "a--b/repo", "owner/re po", "owner/repo$", "https://gitlab.com/a/b"} {
+	for _, in := range []string{"", "hanthor", "hanthor/", "/repo", "a/b/c", "own er/repo", "owner/..", "-owner/repo", "a--b/repo", "owner/re po", "owner/repo$", "https://gitlab.com/a/b",
+		"a/b@", "a/b@x/y", "a/b@..", "a/b@a..b", "a/b@-x", "a/b@.x", "a/b@x.", "a/b@x.lock", "a/b@x y", "a/b@x@y", "a/b@x:cosign.pub", "a/b@x?y"} {
 		if _, err := imagesig.ParseSigner(in); err == nil {
 			t.Errorf("ParseSigner(%q) accepted", in)
 		}
@@ -115,19 +118,20 @@ func TestIdentityRegexpQuotesTheName(t *testing.T) {
 }
 
 func TestParseRef(t *testing.T) {
-	for in, want := range map[string][2]string{
-		"ghcr.io/hanthor/bst-template-test":          {testRepo, "latest"},
-		"ghcr.io/hanthor/bst-template-test:20261213": {testRepo, "20261213"},
-		" docker://ghcr.io/a/b/c:v1.2 ":              {"a/b/c", "v1.2"},
+	for in, want := range map[string][3]string{
+		"ghcr.io/hanthor/bst-template-test":          {"ghcr.io", testRepo, "latest"},
+		"ghcr.io/hanthor/bst-template-test:20261213": {"ghcr.io", testRepo, "20261213"},
+		" docker://ghcr.io/a/b/c:v1.2 ":              {"ghcr.io", "a/b/c", "v1.2"},
+		"quay.io/almalinuxorg/atomic-desktop-gnome":  {"quay.io", "almalinuxorg/atomic-desktop-gnome", "latest"},
 	} {
-		repo, tag, err := imagesig.ParseRef(in)
-		if err != nil || repo != want[0] || tag != want[1] {
-			t.Errorf("ParseRef(%q) = %q %q %v", in, repo, tag, err)
+		host, repo, tag, err := imagesig.ParseRef(in)
+		if err != nil || host != want[0] || repo != want[1] || tag != want[2] {
+			t.Errorf("ParseRef(%q) = %q %q %q %v", in, host, repo, tag, err)
 		}
 	}
-	for _, in := range []string{"", "hanthor/x:latest", "docker.io/library/fedora:43", "ghcr.io/x:latest",
+	for _, in := range []string{"", "hanthor/x:latest", "docker.io/library/fedora:43", "ghcr.io/x:latest", "quay.io.evil.test/a/b:t", "registry.example/ghcr.io/a/b:t",
 		"ghcr.io/a/b@sha256:" + strings.Repeat("0", 64), "ghcr.io/A/b:latest", "ghcr.io/a/b:", "ghcr.io/a//b:t", "ghcr.io/a/b:t?x"} {
-		if _, _, err := imagesig.ParseRef(in); err == nil {
+		if _, _, _, err := imagesig.ParseRef(in); err == nil {
 			t.Errorf("ParseRef(%q) accepted", in)
 		}
 	}
@@ -148,20 +152,20 @@ func TestVerifyFetchesFromTheRegistry(t *testing.T) {
 	ctx := context.Background()
 	signer := mustSigner(t, testRepo)
 
-	if err := ca.Checker().Verify(ctx, cl, testRepo, d, signer); !errors.Is(err, imagesig.ErrNoSignature) {
+	if err := ca.Checker().Verify(ctx, cl, "ghcr.io", testRepo, d, signer); !errors.Is(err, imagesig.ErrNoSignature) {
 		t.Fatalf("unsigned image: %v, want ErrNoSignature", err)
 	}
 	// Signed by someone else only: refused, and not reported as unsigned.
 	reg.Attach(d, ca.Signature(t, imagesigtest.CertFor("someone/else"), d))
-	if err := ca.Checker().Verify(ctx, cl, testRepo, d, signer); err == nil || errors.Is(err, imagesig.ErrNoSignature) {
+	if err := ca.Checker().Verify(ctx, cl, "ghcr.io", testRepo, d, signer); err == nil || errors.Is(err, imagesig.ErrNoSignature) {
 		t.Fatalf("image signed by another repository: %v", err)
 	}
 	// A good signature next to the foreign one: accepted.
 	reg.Attach(d, ca.Signature(t, imagesigtest.GoodCert(), d))
-	if err := ca.Checker().Verify(ctx, cl, testRepo, d, signer); err != nil {
+	if err := ca.Checker().Verify(ctx, cl, "ghcr.io", testRepo, d, signer); err != nil {
 		t.Fatalf("signed image: %v", err)
 	}
-	if err := ca.Checker().Verify(ctx, cl, testRepo, imageDigest("other"), signer); !errors.Is(err, imagesig.ErrNoSignature) {
+	if err := ca.Checker().Verify(ctx, cl, "ghcr.io", testRepo, imageDigest("other"), signer); !errors.Is(err, imagesig.ErrNoSignature) {
 		t.Fatalf("other image: %v, want ErrNoSignature", err)
 	}
 }
@@ -252,7 +256,7 @@ func TestFaultsAreNotWrongSigners(t *testing.T) {
 	reg := imagesigtest.NewRegistry()
 	reg.Manifests[strings.Replace(d, ":", "-", 1)] = []byte("not json")
 	var fe *imagesig.FetchError
-	if err := ca.Checker().Verify(ctx, serve(t, reg), testRepo, d, signer); !errors.As(err, &fe) {
+	if err := ca.Checker().Verify(ctx, serve(t, reg), "ghcr.io", testRepo, d, signer); !errors.As(err, &fe) {
 		t.Fatalf("broken referrers index: %v, want a FetchError", err)
 	}
 
@@ -261,7 +265,7 @@ func TestFaultsAreNotWrongSigners(t *testing.T) {
 	reg.Attach(d, ca.Signature(t, imagesigtest.CertFor("someone/else"), d))
 	reg.Attach(d, ca.Signature(t, imagesigtest.GoodCert(), d))
 	var se *imagesig.SetupError
-	if err := (&imagesig.Checker{}).Verify(ctx, serve(t, reg), testRepo, d, signer); !errors.As(err, &se) {
+	if err := (&imagesig.Checker{}).Verify(ctx, serve(t, reg), "ghcr.io", testRepo, d, signer); !errors.As(err, &se) {
 		t.Fatalf("no trust root: %v, want a SetupError", err)
 	}
 	if err := (&imagesig.Checker{}).VerifyBundle(ca.Signature(t, imagesigtest.GoodCert(), d), d, signer); !errors.As(err, &se) {

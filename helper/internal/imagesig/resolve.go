@@ -13,16 +13,20 @@ import (
 // builds a custom image for amd64; it has no target to name another.
 const Platform = "linux/amd64"
 
-// Host is the only registry a custom image may come from. The signer is a
-// GitHub repository, and the helper's registry client speaks ghcr.io's
-// anonymous token protocol.
-const Host = "ghcr.io"
+// Hosts are the registries a custom image may come from. The helper reads
+// them anonymously: ghcr.io with its /token address, quay.io through the
+// Bearer challenge it sends. Any other registry is refused.
+var Hosts = []string{"ghcr.io", "quay.io"}
+
+// HostList is Hosts for a message: "ghcr.io or quay.io".
+func HostList() string { return strings.Join(Hosts, " or ") }
 
 // Resolved is a custom image after its signature was checked.
 type Resolved struct {
 	// Image is the reference as the user gave it, with its tag
 	// (ghcr.io/owner/name:tag).
 	Image string
+	Host  string // ghcr.io or quay.io
 	Repo  string // owner/name
 	Tag   string
 	// SignedDigest is the manifest the signature covers: the index, or the
@@ -47,18 +51,24 @@ func layerBytes(m *registry.Manifest) int64 {
 	return n
 }
 
-// ParseRef reads ghcr.io/OWNER/NAME[:TAG]. The tag defaults to latest. A
-// digest reference is refused: the engine resolves a tag, and the helper pins
-// the digest it checked.
-func ParseRef(ref string) (repo, tag string, err error) {
+// ParseRef reads HOST/OWNER/NAME[:TAG], where HOST is one of Hosts. The tag
+// defaults to latest. A digest reference is refused: the engine resolves a
+// tag, and the helper pins the digest it checked.
+func ParseRef(ref string) (host, repo, tag string, err error) {
 	s := strings.TrimSpace(ref)
 	s = strings.TrimPrefix(s, "docker://")
-	rest, ok := strings.CutPrefix(s, Host+"/")
-	if !ok {
-		return "", "", fmt.Errorf("%q is not on %s; only images on %s can be checked", ref, Host, Host)
+	var rest string
+	for _, h := range Hosts {
+		if r, ok := strings.CutPrefix(s, h+"/"); ok {
+			host, rest = h, r
+			break
+		}
+	}
+	if host == "" {
+		return "", "", "", fmt.Errorf("%q is not on %s; only images there can be checked", ref, HostList())
 	}
 	if strings.Contains(rest, "@") {
-		return "", "", fmt.Errorf("%q names a digest; give the tag instead", ref)
+		return "", "", "", fmt.Errorf("%q names a digest; give the tag instead", ref)
 	}
 	repo, tag = rest, "latest"
 	if slash := strings.LastIndex(rest, "/"); slash >= 0 {
@@ -67,34 +77,44 @@ func ParseRef(ref string) (repo, tag string, err error) {
 		}
 	}
 	if !strings.Contains(repo, "/") || tag == "" || repo != strings.ToLower(repo) {
-		return "", "", fmt.Errorf("%q is not an image reference like %s/owner/name:tag", ref, Host)
+		return "", "", "", fmt.Errorf("%q is not an image reference like %s/owner/name:tag", ref, host)
 	}
 	for _, part := range strings.Split(repo, "/") {
 		if part == "" || strings.Trim(part, "abcdefghijklmnopqrstuvwxyz0123456789._-") != "" {
-			return "", "", fmt.Errorf("%q is not an image reference like %s/owner/name:tag", ref, Host)
+			return "", "", "", fmt.Errorf("%q is not an image reference like %s/owner/name:tag", ref, host)
 		}
 	}
 	if strings.Trim(tag, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-") != "" || len(tag) > 128 {
-		return "", "", fmt.Errorf("%q has a tag that is not valid", ref)
+		return "", "", "", fmt.Errorf("%q has a tag that is not valid", ref)
 	}
-	return repo, tag, nil
+	return host, repo, tag, nil
 }
 
 // Resolve reads the tag once, checks the signature of what it names, and
 // returns the digests to build from. An index is accepted when the index is
-// signed or, failing that, its amd64 entry is.
+// signed or, failing that, its amd64 entry is. cl reads the registry that
+// ref names. For a key signer, the key is fetched and checked first.
 func (c *Checker) Resolve(ctx context.Context, cl *registry.Client, ref string, signer Signer) (*Resolved, error) {
-	repo, tag, err := ParseRef(ref)
+	host, repo, tag, err := ParseRef(ref)
 	if err != nil {
 		return nil, err
+	}
+	if signer.Key != nil {
+		base := c.KeyBase
+		if base == "" {
+			base = RawBase
+		}
+		if signer, err = LoadKey(ctx, c.HTTP, base, signer); err != nil {
+			return nil, err
+		}
 	}
 	m, top, err := cl.Manifest(ctx, repo, tag)
 	if err != nil {
 		return nil, &FetchError{err}
 	}
-	r := &Resolved{Image: Host + "/" + repo + ":" + tag, Repo: repo, Tag: tag, Signer: signer}
+	r := &Resolved{Image: host + "/" + repo + ":" + tag, Host: host, Repo: repo, Tag: tag, Signer: signer}
 	if len(m.Manifests) == 0 {
-		if err := c.Verify(ctx, cl, repo, top, signer); err != nil {
+		if err := c.Verify(ctx, cl, host, repo, top, signer); err != nil {
 			return nil, err
 		}
 		r.SignedDigest, r.PlatformDigest, r.CompressedSize = top, top, layerBytes(m)
@@ -113,7 +133,7 @@ func (c *Checker) Resolve(ctx context.Context, cl *registry.Client, ref string, 
 		return nil, fmt.Errorf("%s@%s is an index, not a platform manifest: %w", repo, pick.Digest, registry.PlatformNotFound)
 	}
 	r.CompressedSize = layerBytes(pm)
-	indexErr := c.Verify(ctx, cl, repo, top, signer)
+	indexErr := c.Verify(ctx, cl, host, repo, top, signer)
 	var fe *FetchError
 	var se *SetupError
 	if errors.As(indexErr, &fe) || errors.As(indexErr, &se) {
@@ -123,7 +143,7 @@ func (c *Checker) Resolve(ctx context.Context, cl *registry.Client, ref string, 
 		r.SignedDigest = top
 		return r, nil
 	}
-	if err := c.Verify(ctx, cl, repo, pick.Digest, signer); err != nil {
+	if err := c.Verify(ctx, cl, host, repo, pick.Digest, signer); err != nil {
 		if errors.As(err, &fe) || errors.As(err, &se) {
 			return nil, err
 		}

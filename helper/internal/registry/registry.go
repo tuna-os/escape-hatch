@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 )
@@ -63,12 +64,20 @@ func IsNotFound(err error) bool {
 }
 
 // Client talks to one registry (e.g. https://ghcr.io) anonymously.
+//
+// It first asks <Base>/token for a pull token, as ghcr.io serves it. A
+// registry without that address (quay.io) answers 401 with a Bearer
+// challenge that names its token service. The client then gets the token
+// there, but only from a service on the same scheme and host as Base.
 type Client struct {
 	Base string
 	HTTP *http.Client
 
 	mu     sync.Mutex
 	tokens map[string]string
+	// realm and service come from a Bearer challenge; realm is "" until
+	// the registry sends one.
+	realm, service string
 }
 
 // New returns a client for base.
@@ -82,30 +91,132 @@ func (c *Client) token(ctx context.Context, repo string, fresh bool) (string, er
 	if t, ok := c.tokens[repo]; ok && !fresh {
 		return t, nil
 	}
-	u := fmt.Sprintf("%s/token?scope=repository:%s:pull", c.Base, repo)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	scope := url.Values{"scope": {"repository:" + repo + ":pull"}}
+	learned := c.realm != ""
+	u := c.tokenURL(scope)
+	tok, resp, err := c.fetchToken(ctx, u)
 	if err != nil {
 		return "", err
 	}
-	resp, err := c.HTTP.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("token: %w", err)
+	if resp.StatusCode != http.StatusOK && !learned && c.learnLocked(resp.Header) {
+		// <Base>/token is not the token service; the challenge named it.
+		learned, u = true, c.tokenURL(scope)
+		if tok, resp, err = c.fetchToken(ctx, u); err != nil {
+			return "", err
+		}
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
+	switch {
+	case resp.StatusCode == http.StatusOK:
+	case !learned && resp.StatusCode != http.StatusUnauthorized && resp.StatusCode != http.StatusForbidden:
+		// No <Base>/token and no challenge yet: ask without a token. A
+		// registry that needs one answers with a challenge (see Get).
+		tok = ""
+	default:
 		return "", &StatusError{URL: u, Status: resp.StatusCode}
-	}
-	var t struct {
-		Token string `json:"token"`
-	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&t); err != nil {
-		return "", fmt.Errorf("token decode: %w", err)
 	}
 	if c.tokens == nil {
 		c.tokens = map[string]string{}
 	}
-	c.tokens[repo] = t.Token
-	return t.Token, nil
+	c.tokens[repo] = tok
+	return tok, nil
+}
+
+func (c *Client) tokenURL(scope url.Values) string {
+	if c.realm == "" {
+		return c.Base + "/token?" + scope.Encode()
+	}
+	q := url.Values{"scope": scope["scope"]}
+	if c.service != "" {
+		q.Set("service", c.service)
+	}
+	return c.realm + "?" + q.Encode()
+}
+
+// fetchToken GETs a token address. The token is "" unless the answer is
+// 200 with a token in JSON; a 200 without one is an error.
+func (c *Client) fetchToken(ctx context.Context, u string) (string, *http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return "", nil, err
+	}
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return "", nil, fmt.Errorf("token: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
+		return "", resp, nil
+	}
+	var t struct {
+		Token       string `json:"token"`
+		AccessToken string `json:"access_token"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&t); err != nil {
+		return "", nil, fmt.Errorf("token decode: %w", err)
+	}
+	if t.Token == "" {
+		t.Token = t.AccessToken
+	}
+	return t.Token, resp, nil
+}
+
+// learnChallenge reads a Bearer challenge (WWW-Authenticate) and keeps its
+// token service when it is on the registry's own scheme and host. It
+// reports whether the client now knows a token service.
+func (c *Client) learnChallenge(h http.Header) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.learnLocked(h)
+}
+
+func (c *Client) learnLocked(h http.Header) bool {
+	realm, service, ok := parseBearer(h.Get("WWW-Authenticate"))
+	if !ok {
+		return c.realm != ""
+	}
+	base, err1 := url.Parse(c.Base)
+	ru, err2 := url.Parse(realm)
+	if err1 != nil || err2 != nil || ru.Scheme != base.Scheme || !strings.EqualFold(ru.Host, base.Host) ||
+		ru.User != nil || ru.RawQuery != "" || ru.Fragment != "" {
+		return c.realm != ""
+	}
+	c.realm, c.service = ru.String(), service
+	return true
+}
+
+// parseBearer reads realm and service from `Bearer realm="...",service="..."`.
+func parseBearer(v string) (realm, service string, ok bool) {
+	scheme, rest, found := strings.Cut(strings.TrimSpace(v), " ")
+	if !found || !strings.EqualFold(scheme, "Bearer") {
+		return "", "", false
+	}
+	for rest = strings.TrimSpace(rest); rest != ""; {
+		k, after, found := strings.Cut(rest, "=")
+		if !found {
+			break
+		}
+		k = strings.ToLower(strings.TrimSpace(k))
+		var val string
+		if strings.HasPrefix(after, `"`) {
+			end := strings.Index(after[1:], `"`)
+			if end < 0 {
+				return "", "", false
+			}
+			val, rest = after[1:1+end], after[2+end:]
+		} else {
+			val, rest, _ = strings.Cut(after, ",")
+		}
+		rest = strings.TrimLeft(strings.TrimSpace(rest), ",")
+		rest = strings.TrimSpace(rest)
+		switch k {
+		case "realm":
+			realm = val
+		case "service":
+			service = val
+		}
+	}
+	return realm, service, realm != ""
 }
 
 // Get performs an authorized GET of /v2/<repo>/<path>. header is copied onto
@@ -133,8 +244,11 @@ func (c *Client) Get(ctx context.Context, repo, path string, header http.Header)
 			return nil, err
 		}
 		if resp.StatusCode == http.StatusUnauthorized && attempt == 0 {
+			// An expired token, or a registry whose challenge names its
+			// token service: fetch a fresh token once.
+			c.learnChallenge(resp.Header)
 			resp.Body.Close()
-			continue // expired token: fetch a fresh one once
+			continue
 		}
 		if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent {
 			resp.Body.Close()

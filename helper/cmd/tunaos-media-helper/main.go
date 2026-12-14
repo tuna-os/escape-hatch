@@ -35,11 +35,14 @@ const usage = `usage: tunaos-media-helper <command> [flags]
 commands:
   version
   catalog [--base-url URL]
-  check-image --image REF --signed-by OWNER/REPO
-  build (--target ID | --request FILE | --image REF --signed-by OWNER/REPO) --out PATH [--workdir DIR] [--flatpaks default|none|id,id] [--base-url URL] [--clean]
+  check-image --image REF SIGNER
+  build (--target ID | --request FILE | --image REF SIGNER) --out PATH [--workdir DIR] [--flatpaks default|none|id,id] [--base-url URL] [--clean]
   medium --cell REF --out PATH [--resume] [--layout-name NAME]
   drives [--exclude PATH]
   write --iso PATH --device ID [--fd N] [--no-verify]
+
+SIGNER is --signed-by OWNER/REPO[@BRANCH]
+       or --signed-by-key OWNER/REPO@BRANCH:PATH --key-sha256 HEX
 
 every command: [--events PATH] [--cancel-file PATH]
 `
@@ -104,8 +107,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "build":
 		target := fs.String("target", "", "catalog target ID, e.g. yellowfin:gnome:linux/amd64")
 		request := fs.String("request", "", "build-request.json exported from iso.tunaos.org")
-		image := fs.String("image", "", "custom image on ghcr.io, e.g. ghcr.io/owner/name:latest")
-		signedBy := fs.String("signed-by", "", "GitHub repository (owner/name) whose main branch must have signed --image")
+		image, sf := signerFlags(fs)
 		out := fs.String("out", "", "where to save the ISO")
 		workdir := fs.String("workdir", "", "parent directory for temporary files (default: the user cache directory)")
 		flatpaks := fs.String("flatpaks", "default", "default | none | comma-separated Flatpak IDs")
@@ -121,22 +123,29 @@ func run(args []string, stdout, stderr io.Writer) int {
 			if sources != 1 || *out == "" {
 				return protocol.Errorf(protocol.KindUsage, "build needs exactly one of --target, --request or --image, and --out.")
 			}
-			if (*image == "") != (*signedBy == "") {
-				return protocol.Errorf(protocol.KindUsage, "--image and --signed-by go together.")
+			if *image == "" {
+				if sf.given() {
+					return protocol.Errorf(protocol.KindUsage, "--signed-by, --signed-by-key and --key-sha256 go only with --image.")
+				}
+				return build(ctx, em, stderr, *target, *request, *out, *workdir, *flatpaks, *baseURL, *clean)
 			}
-			if *image != "" {
-				return buildCustom(ctx, em, stderr, *image, *signedBy, *out, *workdir, *flatpaks, *baseURL, *clean)
+			signer, err := sf.parse()
+			if err != nil {
+				return err
 			}
-			return build(ctx, em, stderr, *target, *request, *out, *workdir, *flatpaks, *baseURL, *clean)
+			return buildCustom(ctx, em, stderr, *image, signer, *out, *workdir, *flatpaks, *baseURL, *clean)
 		}
 	case "check-image":
-		image := fs.String("image", "", "custom image on ghcr.io, e.g. ghcr.io/owner/name:latest")
-		signedBy := fs.String("signed-by", "", "GitHub repository (owner/name) whose main branch must have signed it")
+		image, sf := signerFlags(fs)
 		cmd = func(ctx context.Context, em *protocol.Emitter) error {
-			if *image == "" || *signedBy == "" {
-				return protocol.Errorf(protocol.KindUsage, "check-image needs --image and --signed-by.")
+			if *image == "" {
+				return protocol.Errorf(protocol.KindUsage, "check-image needs --image and --signed-by or --signed-by-key.")
 			}
-			res, err := checkImage(ctx, stderr, *image, *signedBy)
+			signer, err := sf.parse()
+			if err != nil {
+				return err
+			}
+			res, err := checkImage(ctx, stderr, *image, signer)
 			if err != nil {
 				return err
 			}
@@ -344,8 +353,54 @@ func medium(ctx context.Context, em *protocol.Emitter, stderr io.Writer, cell, o
 	return nil
 }
 
-// customRegistry is where custom images are read; tests point it at a fake.
-var customRegistry = buildreq.DirectRegistry
+// signerFlagSet holds the flags that name who must have signed --image.
+type signerFlagSet struct {
+	signedBy, signedByKey, keySHA256 *string
+}
+
+func signerFlags(fs *flag.FlagSet) (*string, signerFlagSet) {
+	image := fs.String("image", "", "custom image on "+imagesig.HostList()+", e.g. ghcr.io/owner/name:latest")
+	return image, signerFlagSet{
+		signedBy:    fs.String("signed-by", "", "GitHub repository (owner/name, or owner/name@branch) whose workflow on that branch (main by default) must have signed --image without a key"),
+		signedByKey: fs.String("signed-by-key", "", "owner/name@branch:path of the cosign public key in a GitHub repository that must have signed --image"),
+		keySHA256:   fs.String("key-sha256", "", "SHA-256 (hex) that the key file of --signed-by-key must have"),
+	}
+}
+
+func (f signerFlagSet) given() bool {
+	return *f.signedBy != "" || *f.signedByKey != "" || *f.keySHA256 != ""
+}
+
+// parse reads exactly one signer: --signed-by, or --signed-by-key with
+// --key-sha256.
+func (f signerFlagSet) parse() (imagesig.Signer, error) {
+	switch {
+	case *f.signedBy != "" && (*f.signedByKey != "" || *f.keySHA256 != ""):
+		return imagesig.Signer{}, protocol.Errorf(protocol.KindUsage, "Give --signed-by or --signed-by-key, not both.")
+	case *f.signedBy != "":
+		s, err := imagesig.ParseSigner(*f.signedBy)
+		if err != nil {
+			return s, protocol.Wrap(protocol.KindUsage, err, "Write the repository that built the image as owner/name, or owner/name@branch, as on GitHub.")
+		}
+		return s, nil
+	case *f.signedByKey == "" && *f.keySHA256 == "":
+		return imagesig.Signer{}, protocol.Errorf(protocol.KindUsage, "--image needs --signed-by or --signed-by-key.")
+	case *f.signedByKey == "" || *f.keySHA256 == "":
+		return imagesig.Signer{}, protocol.Errorf(protocol.KindUsage, "--signed-by-key and --key-sha256 go together.")
+	}
+	s, err := imagesig.ParseKeySigner(*f.signedByKey, *f.keySHA256)
+	if err != nil {
+		return s, protocol.Wrap(protocol.KindUsage, err, "Write the key as owner/name@branch:path, as on GitHub, with its SHA-256.")
+	}
+	return s, nil
+}
+
+// customRegistry is the address the helper reads a custom image's registry
+// at; tests point it at a fake.
+var customRegistry = func(host string) string { return "https://" + host }
+
+// customKeyBase is where key files are read; tests point it at a fake.
+var customKeyBase = imagesig.RawBase
 
 // customChecker returns the signature checker; tests replace it with one
 // that trusts a local test CA.
@@ -353,28 +408,29 @@ var customChecker = func() (*imagesig.Checker, error) {
 	return imagesig.NewChecker(engine.SigstoreTrustedRoot())
 }
 
-// checkImage resolves a custom image and checks that signedBy's main branch
-// signed it (tuna-os/escape-hatch#212). Nothing but manifests and signature
-// bundles is downloaded.
-func checkImage(ctx context.Context, stderr io.Writer, image, signedBy string) (*imagesig.Resolved, error) {
-	signer, err := imagesig.ParseSigner(signedBy)
+// checkImage resolves a custom image and checks that signer signed it
+// (tuna-os/escape-hatch#212, #236). Nothing but manifests, signatures and
+// the signer's key file is downloaded.
+func checkImage(ctx context.Context, stderr io.Writer, image string, signer imagesig.Signer) (*imagesig.Resolved, error) {
+	host, _, _, err := imagesig.ParseRef(image)
 	if err != nil {
-		return nil, protocol.Wrap(protocol.KindUsage, err, "Write the repository that built the image as owner/name, as on GitHub.")
-	}
-	if _, _, err := imagesig.ParseRef(image); err != nil {
-		return nil, protocol.Wrap(protocol.KindUsage, err, "Write the image as ghcr.io/owner/name:tag.")
+		return nil, protocol.Wrap(protocol.KindUsage, err, "Write the image as ghcr.io/owner/name:tag or quay.io/owner/name:tag.")
 	}
 	checker, err := customChecker()
 	if err != nil {
 		return nil, setupError(err)
 	}
-	res, err := checker.Resolve(ctx, registry.New(customRegistry), image, signer)
+	checker.KeyBase = customKeyBase
+	res, err := checker.Resolve(ctx, registry.New(customRegistry(host)), image, signer)
+	var ke *imagesig.KeyError
 	switch {
 	case err == nil:
-		fmt.Fprintf(stderr, "%s: signed by %s (%s), building %s\n", res.Image, signer.URL(), res.SignedDigest, res.PlatformDigest)
+		fmt.Fprintf(stderr, "%s: signed by %s (%s), building %s\n", res.Image, signer.Spec(), res.SignedDigest, res.PlatformDigest)
 		return res, nil
 	case ctx.Err() != nil:
 		return nil, ctx.Err()
+	case errors.As(err, &ke):
+		return nil, keyError(err, ke.Reason, signer)
 	case registry.IsNotFound(err) || isForbidden(err):
 		// ghcr.io refuses a pull token (403) for a repository that does not
 		// exist or is private.
@@ -392,15 +448,45 @@ func checkImage(ctx context.Context, stderr io.Writer, image, signedBy string) (
 	if errors.As(err, &se) {
 		return nil, setupError(err)
 	}
-	return nil, signatureError(err, "other-signer", signer, fmt.Sprintf("%s did not sign this image on its main branch. The app does not build it.", signer))
+	msg := fmt.Sprintf("%s did not sign this image on its %s branch. The app does not build it.", signer, signer.Branch)
+	if signer.Key != nil {
+		msg = fmt.Sprintf("The key %s in %s (branch %s) did not sign this image. The app does not build it.", signer.Key.Path, signer, signer.Branch)
+	}
+	return nil, signatureError(err, "other-signer", signer, msg)
 }
 
-// signatureError is the `signature` error event: reason is "unsigned" (no
-// signature at all) or "other-signer" (signatures exist, none by signer's
-// main branch).
+// keyError is the `signature` error for a key that the helper could not
+// use: missing from the repository, changed, or of a kind it does not take.
+func keyError(err error, reason string, signer imagesig.Signer) error {
+	var msg string
+	switch reason {
+	case imagesig.KeyMissing:
+		msg = fmt.Sprintf("%s has no key file %s on its %s branch. The app does not build this image.", signer, signer.Key.Path, signer.Branch)
+	case imagesig.KeyChanged:
+		msg = fmt.Sprintf("The key file %s in %s (branch %s) is not the expected key. The app does not build this image.", signer.Key.Path, signer, signer.Branch)
+	default:
+		msg = fmt.Sprintf("The app cannot use the key file %s in %s. The app does not build this image.", signer.Key.Path, signer)
+	}
+	return signatureError(err, reason, signer, msg)
+}
+
+// signatureError is the `signature` error event. reason is "unsigned" (no
+// signature at all), "other-signer" (signatures exist, none by signer), or
+// for a key signer "no-key", "key-changed" or "bad-key".
 func signatureError(err error, reason string, signer imagesig.Signer, message string) error {
-	return &protocol.Error{Kind: protocol.KindSignature, Message: message, Err: err,
-		Extra: map[string]any{"reason": reason, "signedBy": signer.String()}}
+	extra := signerFields(signer)
+	extra["reason"] = reason
+	return &protocol.Error{Kind: protocol.KindSignature, Message: message, Err: err, Extra: extra}
+}
+
+// signerFields name the signer in `signature` events and errors.
+func signerFields(s imagesig.Signer) map[string]any {
+	f := map[string]any{"signedBy": s.String(), "signedByUrl": s.URL(), "branch": s.Branch, "method": "keyless"}
+	if s.Key != nil {
+		f["method"] = "key"
+		f["keyPath"], f["keyUrl"], f["keySha256"] = s.Key.Path, s.KeyURL(), s.Key.SHA256
+	}
+	return f
 }
 
 // setupError reports a fault in the helper's own signature check. The image
@@ -416,30 +502,29 @@ func isForbidden(err error) bool {
 
 // signatureEvent tells the GUI who built the image it is about to use.
 func signatureEvent(r *imagesig.Resolved) any {
-	return struct {
-		Event          string `json:"event"`
-		Image          string `json:"image"`
-		SignedBy       string `json:"signedBy"`
-		SignedByURL    string `json:"signedByUrl"`
-		SignedDigest   string `json:"signedDigest"`
-		PlatformDigest string `json:"platformDigest"`
-	}{"signature", r.Image, r.Signer.String(), r.Signer.URL(), r.SignedDigest, r.PlatformDigest}
+	ev := signerFields(r.Signer)
+	ev["event"], ev["image"], ev["signedDigest"], ev["platformDigest"] = "signature", r.Image, r.SignedDigest, r.PlatformDigest
+	return ev
 }
 
 // buildCustom builds an ISO from a custom image after checkImage, pinned to
 // the digest that was checked: the engine fetches that manifest by digest
 // and never reads the tag again.
-func buildCustom(ctx context.Context, em *protocol.Emitter, stderr io.Writer, image, signedBy, out, workdir, flatpaks, baseURL string, clean bool) error {
+func buildCustom(ctx context.Context, em *protocol.Emitter, stderr io.Writer, image string, signer imagesig.Signer, out, workdir, flatpaks, baseURL string, clean bool) error {
 	enginePath, err := engine.Locate()
 	if err != nil {
 		return err
 	}
-	res, err := checkImage(ctx, stderr, image, signedBy)
+	res, err := checkImage(ctx, stderr, image, signer)
 	if err != nil {
 		return err
 	}
 	em.Emit(signatureEvent(res))
-	em.Info("This image does not come from TunaOS. %s built and signed it.", res.Signer)
+	if res.Signer.Key != nil {
+		em.Info("This image does not come from TunaOS. %s signed it with the key %s from its %s branch.", res.Signer, res.Signer.Key.Path, res.Signer.Branch)
+	} else {
+		em.Info("This image does not come from TunaOS. %s built and signed it.", res.Signer)
+	}
 	c, err := catalog.Load(ctx, baseURL, em.Warn)
 	if err != nil {
 		return protocol.Wrap(protocol.KindNetwork, err, "Could not load the list of images.")

@@ -1,18 +1,24 @@
 // Package imagesig checks that a custom image was signed by a GitHub
-// repository the user names (tuna-os/escape-hatch#212).
+// repository the user names (tuna-os/escape-hatch#212, #236).
 //
 // A catalog image is trusted because TunaOS built and qualified it. A custom
 // image is not: the user picks it. What the helper can still promise is that
-// the image is the one the named repository's GitHub Actions built on its main
-// branch, and not a copy someone else pushed under a similar name. The check
-// is a keyless cosign signature (a Sigstore bundle stored as an OCI referrer
+// the image is the one the named repository signed, and not a copy someone
+// else pushed under a similar name. A signer is one of two kinds.
+//
+// Keyless: a cosign signature (a Sigstore bundle stored as an OCI referrer
 // of the image) whose certificate says:
 //
-//   - the signing workflow is a file in the named repository, run on main
-//     (certificate identity);
+//   - the signing workflow is a file in the named repository, run on the
+//     named branch, main by default (certificate identity);
 //   - GitHub Actions issued the identity (OIDC issuer);
-//   - the run belonged to the named repository, on refs/heads/main (Fulcio
+//   - the run belonged to the named repository, on that branch (Fulcio
 //     extensions source repository URI and source repository ref).
+//
+// Key (keysig.go): a cosign signature made with a key pair whose public key
+// is a file on a named branch of the named repository. The helper fetches
+// that file itself, refuses it unless its SHA-256 is the one the caller
+// pinned, and checks the signature with it.
 //
 // The image is then built from the digest that was checked, never from the
 // tag again, so a tag that moves after the check cannot change the result.
@@ -41,8 +47,11 @@ import (
 // Issuer is the OIDC issuer of a GitHub Actions run.
 const Issuer = "https://token.actions.githubusercontent.com"
 
-// MainRef is the only ref a signing run may be on.
-const MainRef = "refs/heads/main"
+// MainBranch is the branch a signer means when it names none.
+const MainBranch = "main"
+
+// MainRef is the ref of MainBranch.
+const MainRef = "refs/heads/" + MainBranch
 
 // SignPredicateType is the predicate of a cosign 3 image signature: an
 // in-toto statement about the image, not a message signature.
@@ -58,42 +67,90 @@ const maxBundleBytes = 4 << 20
 // signature per build; a long list is junk.
 const maxCandidates = 32
 
-// GitHub owner and repository names: an owner is letters, digits and single
-// hyphens; a repository is letters, digits, '.', '_' and '-'.
+// GitHub owner, repository and branch names: an owner is letters, digits
+// and single hyphens; a repository is letters, digits, '.', '_' and '-'. A
+// branch is taken from the same characters as a repository, without a
+// leading '.' or '-' (see validBranch); a branch with '/' is not accepted.
 var (
-	ownerRE = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$`)
-	repoRE  = regexp.MustCompile(`^[A-Za-z0-9._-]{1,100}$`)
+	ownerRE  = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$`)
+	repoRE   = regexp.MustCompile(`^[A-Za-z0-9._-]{1,100}$`)
+	branchRE = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$`)
 )
 
-// Signer is the GitHub repository whose main branch must have signed the
-// image.
+// Signer is the GitHub repository that must have signed the image, and how.
 type Signer struct {
 	Owner, Repo string
+	// Branch is the branch the signing run was on (keyless), or the branch
+	// the key file is read from (key). It is never "".
+	Branch string
+	// Key is nil for a keyless signer.
+	Key *Key
 }
 
-// ParseSigner reads "OWNER/REPO" (a github.com/ prefix or URL is accepted).
+// ParseSigner reads a keyless signer, "OWNER/REPO" or "OWNER/REPO@BRANCH"
+// (a github.com/ prefix or URL is accepted). Without a branch it is main.
 func ParseSigner(s string) (Signer, error) {
+	orig := s
 	s = strings.TrimSpace(s)
 	s = strings.TrimPrefix(s, "https://")
 	s = strings.TrimPrefix(s, "github.com/")
 	s = strings.TrimSuffix(s, "/")
+	branch := MainBranch
+	if repo, b, ok := strings.Cut(s, "@"); ok {
+		if !validBranch(b) {
+			return Signer{}, fmt.Errorf("%q does not name a branch that the app accepts; write it as owner/repository@branch", strings.TrimSpace(orig))
+		}
+		s, branch = repo, b
+	}
 	owner, repo, ok := strings.Cut(s, "/")
-	if !ok || !ownerRE.MatchString(owner) || !repoRE.MatchString(repo) || repo == "." || repo == ".." || strings.Contains(owner, "--") {
+	if !ok || !validOwner(owner) || !validRepo(repo) {
 		return Signer{}, fmt.Errorf("%q is not a GitHub repository; write it as owner/repository", s)
 	}
-	return Signer{Owner: owner, Repo: repo}, nil
+	return Signer{Owner: owner, Repo: repo, Branch: branch}, nil
 }
 
+func validOwner(o string) bool { return ownerRE.MatchString(o) && !strings.Contains(o, "--") }
+func validRepo(r string) bool  { return repoRE.MatchString(r) && r != "." && r != ".." }
+
+// validBranch accepts a git branch name of one path component.
+func validBranch(b string) bool {
+	return branchRE.MatchString(b) && !strings.Contains(b, "..") && !strings.HasSuffix(b, ".") && !strings.HasSuffix(b, ".lock")
+}
+
+// String is "owner/repo", the repository alone.
 func (s Signer) String() string { return s.Owner + "/" + s.Repo }
+
+// Spec is the signer as the caller wrote it: "owner/repo" for a keyless
+// signer on main, "owner/repo@branch" for another branch, and
+// "owner/repo@branch:path" for a key.
+func (s Signer) Spec() string {
+	switch {
+	case s.Key != nil:
+		return s.String() + "@" + s.branch() + ":" + s.Key.Path
+	case s.branch() != MainBranch:
+		return s.String() + "@" + s.branch()
+	}
+	return s.String()
+}
+
+func (s Signer) branch() string {
+	if s.Branch == "" {
+		return MainBranch
+	}
+	return s.Branch
+}
+
+// Ref is the git ref of the signer's branch.
+func (s Signer) Ref() string { return "refs/heads/" + s.branch() }
 
 // URL is the repository's address, as the certificate records it.
 func (s Signer) URL() string { return "https://github.com/" + s.String() }
 
-// IdentityRegexp matches a workflow file of the repository at main. GitHub
-// names are not case sensitive, so the owner and repository part is matched
-// without case.
+// IdentityRegexp matches a workflow file of the repository at the signer's
+// branch. GitHub names are not case sensitive, so the owner and repository
+// part is matched without case.
 func (s Signer) IdentityRegexp() string {
-	return `^https://github\.com/(?i:` + regexp.QuoteMeta(s.String()) + `)/\.github/workflows/[A-Za-z0-9._-]+\.ya?ml@` + regexp.QuoteMeta(MainRef) + `$`
+	return `^https://github\.com/(?i:` + regexp.QuoteMeta(s.String()) + `)/\.github/workflows/[A-Za-z0-9._-]+\.ya?ml@` + regexp.QuoteMeta(s.Ref()) + `$`
 }
 
 // Checker verifies bundles against a trust root.
@@ -103,6 +160,11 @@ type Checker struct {
 	// Options overrides the verifier strictness. Nil means a transparency
 	// log entry plus an observer timestamp, as for installer images.
 	Options []verify.VerifierOption
+	// KeyBase is where key files are read; "" means RawBase. Tests point
+	// it at a fake.
+	KeyBase string
+	// HTTP fetches key files; nil means http.DefaultClient.
+	HTTP *http.Client
 }
 
 // NewChecker parses a Sigstore trusted root JSON document.
@@ -140,9 +202,13 @@ type SetupError struct{ Err error }
 func (e *SetupError) Error() string { return e.Err.Error() }
 func (e *SetupError) Unwrap() error { return e.Err }
 
-// VerifyBundle checks one Sigstore bundle: it signs digest, and signer's
-// main branch made it.
+// VerifyBundle checks one Sigstore bundle: it signs digest, and a run of
+// signer's branch made it. For a key signer it checks the bundle with the
+// key instead (see verifyKeyBundle).
 func (c *Checker) VerifyBundle(raw []byte, digest string, signer Signer) error {
+	if signer.Key != nil {
+		return verifyKeyBundle(raw, digest, signer.Key)
+	}
 	if c == nil || c.Roots == nil {
 		return &SetupError{errors.New("signature check needs a Sigstore trust root")}
 	}
@@ -157,7 +223,7 @@ func (c *Checker) VerifyBundle(raw []byte, digest string, signer Signer) error {
 	id := verify.CertificateIdentity{
 		SubjectAlternativeName: verify.SubjectAlternativeNameMatcher{Regexp: *sanRE},
 		Issuer:                 verify.IssuerMatcher{Issuer: Issuer},
-		Extensions:             certificate.Extensions{SourceRepositoryRef: MainRef},
+		Extensions:             certificate.Extensions{SourceRepositoryRef: signer.Ref()},
 	}
 	v, err := verify.NewVerifier(c.Roots, c.options()...)
 	if err != nil {
@@ -181,36 +247,59 @@ func (c *Checker) VerifyBundle(raw []byte, digest string, signer Signer) error {
 		}
 		return fmt.Errorf("the signing run belongs to %q, not %s", got, signer.URL())
 	}
-	// Any attestation about the digest verifies above. It is a signature of
-	// the image only as a message signature or with the cosign predicate.
-	if b.GetDsseEnvelope() != nil {
-		env, err := b.Envelope()
-		if err != nil {
-			return err
-		}
-		st, err := env.Statement()
-		if err != nil {
-			return err
-		}
-		if st.GetPredicateType() != SignPredicateType {
-			return fmt.Errorf("predicate type %q is not an image signature", st.GetPredicateType())
-		}
+	return checkPredicate(&b)
+}
+
+// checkPredicate refuses a DSSE bundle that is not an image signature. Any
+// attestation about the digest verifies; it is a signature of the image
+// only as a message signature or with the cosign predicate.
+func checkPredicate(b *bundle.Bundle) error {
+	if b.GetDsseEnvelope() == nil {
+		return nil
+	}
+	env, err := b.Envelope()
+	if err != nil {
+		return err
+	}
+	st, err := env.Statement()
+	if err != nil {
+		return err
+	}
+	if st.GetPredicateType() != SignPredicateType {
+		return fmt.Errorf("predicate type %q is not an image signature", st.GetPredicateType())
 	}
 	return nil
 }
 
-// Verify fetches the signature bundles of repo@digest and accepts the image
-// if one of them verifies for signer. Only a bundle that verifies counts, so
-// a foreign referrer can hide nothing and prove nothing.
-func (c *Checker) Verify(ctx context.Context, cl *registry.Client, repo, digest string, signer Signer) error {
+// Verify fetches the signatures of host/repo@digest and accepts the image
+// if one of them verifies for signer. Only a signature that verifies
+// counts, so a foreign referrer can hide nothing and prove nothing. A key
+// signer must have its key loaded (LoadKey) first.
+func (c *Checker) Verify(ctx context.Context, cl *registry.Client, host, repo, digest string, signer Signer) error {
 	bundles, err := FetchBundles(ctx, cl, repo, digest)
 	if err != nil {
 		return err
 	}
-	if len(bundles) == 0 {
+	var classic []ClassicSignature
+	if signer.Key != nil {
+		if signer.Key.public == nil {
+			return &SetupError{errors.New("the signing key was not loaded")}
+		}
+		if classic, err = FetchClassic(ctx, cl, repo, digest); err != nil {
+			return err
+		}
+	}
+	if len(bundles) == 0 && len(classic) == 0 {
 		return ErrNoSignature
 	}
 	var errs []error
+	for _, sig := range classic {
+		err := sig.Verify(signer.Key, digest, host+"/"+repo)
+		if err == nil {
+			return nil
+		}
+		errs = append(errs, err)
+	}
 	for _, raw := range bundles {
 		err := c.VerifyBundle(raw, digest, signer)
 		if err == nil {
@@ -223,7 +312,7 @@ func (c *Checker) Verify(ctx context.Context, cl *registry.Client, repo, digest 
 		}
 		errs = append(errs, err)
 	}
-	return fmt.Errorf("no signature of %s by %s: %w", digest, signer, errors.Join(errs...))
+	return fmt.Errorf("no signature of %s by %s: %w", digest, signer.Spec(), errors.Join(errs...))
 }
 
 // FetchBundles returns the signature bundles stored as referrers of

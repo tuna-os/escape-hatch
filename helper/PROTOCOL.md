@@ -43,11 +43,20 @@ Error kinds with extra fields:
   before it downloads the image.
 - `signature` (custom images, `check-image` and `build --image`): no
   signature of the image passes the check. The error adds `"reason"` and
-  `"signedBy":"owner/repo"`, the repository that the user named.
-  `"reason":"unsigned"` means that the image has no signature.
-  `"reason":"other-signer"` means that the image has signatures, but none
-  from the main branch of that repository. The helper downloads only
-  manifests and signature bundles before this error.
+  the signer fields of the `signature` event (item 7). These are
+  `signedBy` (`"owner/repo"`, the repository that the caller named),
+  `signedByUrl`, `branch` and `method`. A key adds `keyPath`, `keyUrl`
+  and `keySha256`. The reasons are these:
+  - `unsigned`: the image has no signature.
+  - `other-signer`: the image has signatures, but none from the signer
+    (the workflow on that branch, or that key).
+  - `no-key`: the repository has no key file at that path on that branch.
+  - `key-changed`: the key file is not the file that `--key-sha256` names.
+  - `bad-key`: the key file is not a PEM file with one ECDSA key on the
+    P-256 curve.
+
+  The helper downloads only manifests, signatures and the key file before
+  this error.
 
 ## Subcommands
 
@@ -77,7 +86,7 @@ Error kinds with extra fields:
    (`catalog/README.md`, "Display names"). The `id` is the code name in lower
    case; apps do not show it as a name.
 
-3. `build (--target ID | --request build-request.json | --image REF --signed-by OWNER/REPO) --out PATH [--workdir DIR] [--flatpaks default|none|id,id] [--base-url URL] [--clean]`
+3. `build (--target ID | --request build-request.json | --image REF SIGNER) --out PATH [--workdir DIR] [--flatpaks default|none|id,id] [--base-url URL] [--clean]`
    → builds the ISO with the tacklebox engine exactly as the browser does for
    that catalog target (BuildRequest v1 constructed the same way as
    `buildRequestFromForm` in `app/public/app.js`: pinned resolvedInputs,
@@ -106,19 +115,19 @@ Error kinds with extra fields:
      1.25 GiB. Downloads kept from an earlier try are already on the disk,
      so the helper subtracts them. The website shows the same number.
 
-   `--image REF --signed-by OWNER/REPO` builds a custom image, one that is
-   not in the catalog. `REF` is `ghcr.io/owner/name[:tag]`. The tag
-   defaults to `latest`. First the helper does the `check-image` check
-   (item 7) and emits the same `signature` event. Then it logs an `info`
-   line that says that the image does not come from TunaOS, and names the
-   repository.
+   `--image REF SIGNER` builds a custom image, one that is not in the
+   catalog. `REF` and `SIGNER` are as for `check-image` (item 7). First the
+   helper does the `check-image` check and emits the same `signature`
+   event. Then it logs an `info` line that says that the image does not
+   come from TunaOS, and names the repository.
 
    Then the helper builds a `customImage` request for `linux/amd64`.
    The request sets `resolvedInputs.platformManifestDigest` to the digest
    that the helper checked, and `indexDigest` for an index. The engine
    fetches that manifest by digest and does not read the tag again.
    `--flatpaks default` adds no Flatpaks to a custom image. A custom image
-   has no live overlay and no qualification.
+   has no live overlay and no qualification. The request's `registry` is
+   the registry of `REF`, `https://ghcr.io` or `https://quay.io`.
 
    Work happens in `<workdir>/build-<key>`, one folder per target (image,
    platform and pinned digest). `--workdir` defaults to an OS cache folder.
@@ -171,38 +180,110 @@ Error kinds with extra fields:
    `Block.OpenDevice("w")` with polkit and passes it). Emits
    `{"event":"done","device":"...","bytes":N,"verified":true}`.
 
-7. `check-image --image REF --signed-by OWNER/REPO` → checks that the main
-   branch of the GitHub repository `OWNER/REPO` signed the image `REF`
-   (`ghcr.io/owner/name[:tag]`). It downloads only manifests and signature
-   bundles (tuna-os/escape-hatch#212). Emits
+7. `check-image --image REF SIGNER` → checks that `SIGNER` signed the
+   image `REF`. `REF` is `ghcr.io/owner/name[:tag]` or
+   `quay.io/owner/name[:tag]`; the tag defaults to `latest`. The helper
+   reads no other registry. It downloads only manifests, signatures and the
+   key file (tuna-os/escape-hatch#212, #236). `SIGNER` is one of these:
+
+   - `--signed-by OWNER/REPO`: a keyless signature by a workflow of the
+     GitHub repository `OWNER/REPO` on its `main` branch.
+   - `--signed-by OWNER/REPO@BRANCH`: the same, on the branch `BRANCH`
+     only. Use it when the repository signs from a branch other than
+     `main`. A signature from `main` does not pass.
+   - `--signed-by-key OWNER/REPO@BRANCH:PATH --key-sha256 HEX`: a cosign
+     signature made with the key pair whose public key is the file `PATH`
+     on the branch `BRANCH` of `OWNER/REPO`. `HEX` is the SHA-256 of that
+     file, 64 hex digits.
+
+   A branch is one name of letters, digits, `.`, `_` and `-`, with no `/`.
+   A path is names of the same letters, with `/` between them. `.` and
+   `..` are not names.
+
+   On success the helper emits
 
    ```
    {"event":"signature","image":"ghcr.io/owner/name:latest","signedBy":"owner/name",
-    "signedByUrl":"https://github.com/owner/name","signedDigest":"sha256:...","platformDigest":"sha256:..."}
+    "signedByUrl":"https://github.com/owner/name","branch":"main","method":"keyless",
+    "signedDigest":"sha256:...","platformDigest":"sha256:..."}
    ```
 
-   or a `signature` error. The check:
+   A key signer adds the key fields, and `method` is `key`:
 
-   - reads the tag once and checks the manifest it names (an index, or its
-     `linux/amd64` entry when only that is signed);
-   - takes the keyless Sigstore bundles that cosign stores as referrers of
-     that digest (the referrers API, or the `sha256-<hex>` tag on ghcr.io);
-   - accepts a bundle only when it verifies against the Sigstore trusted root
-     embedded in the helper, with a transparency log entry, and its
-     certificate says all of: the identity is a workflow file in
-     `.github/workflows/` of `OWNER/REPO` at `refs/heads/main`; GitHub
-     Actions issued it; the run belonged to `https://github.com/OWNER/REPO`
-     on `refs/heads/main`. Owner and repository names match without case,
-     as on GitHub. A DSSE bundle must carry the cosign signature predicate
+   ```
+   {"event":"signature","image":"ghcr.io/ublue-os/bluefin:stable","signedBy":"ublue-os/bluefin",
+    "signedByUrl":"https://github.com/ublue-os/bluefin","branch":"main","method":"key",
+    "keyPath":"cosign.pub","keyUrl":"https://raw.githubusercontent.com/ublue-os/bluefin/refs/heads/main/cosign.pub",
+    "keySha256":"...","signedDigest":"sha256:...","platformDigest":"sha256:..."}
+   ```
+
+   Show `signedBy` as the repository that signed the image. For a key,
+   also say that the key comes from that repository. On failure the helper
+   emits a `signature` error (see "Common events").
+
+   The check for each signer:
+
+   - The helper reads the tag once. It checks the manifest that the tag
+     names: an index, or its `linux/amd64` entry when only that is signed.
+   - Keyless: the helper takes the Sigstore bundles that cosign stores as
+     referrers of that digest (the referrers API, or the `sha256-<hex>`
+     tag). A bundle passes only when it verifies against the Sigstore
+     trusted root in the helper, with a transparency log entry. Its
+     certificate must say all of these things. The identity is a workflow
+     file in `.github/workflows/` of `OWNER/REPO` at `refs/heads/BRANCH`.
+     GitHub Actions issued it. The run belonged to
+     `https://github.com/OWNER/REPO` on `refs/heads/BRANCH`. Owner and
+     repository names match without case, as on GitHub. A DSSE bundle must
+     carry the cosign signature predicate
      (`https://sigstore.dev/cosign/sign/v1`), not another attestation.
+   - Key: before it reads the image, the helper downloads
+     `https://raw.githubusercontent.com/OWNER/REPO/refs/heads/BRANCH/PATH`.
+     The helper makes this address from the parts above. It takes no
+     address from its caller, follows no redirect and reads at most 16 KiB.
+     When the SHA-256 of the file is not `HEX`, the check stops with
+     `key-changed`. The file must be a PEM file with one ECDSA key on the
+     P-256 curve, as `cosign generate-key-pair` makes. Then the helper takes two
+     kinds of signature of the digest. The first kind is the classic cosign
+     signature: the tag `sha256-<hex>.sig`, with one simple signing payload
+     in each layer and the signature in the layer annotation
+     `dev.cosignproject.cosign/signature`. The second kind is a Sigstore
+     bundle that names a public key, as cosign 3 writes. A classic
+     signature passes when the key verifies it, and its payload has the
+     type `cosign container image signature`, the digest that the helper
+     checks, and the same repository (`HOST/OWNER/NAME`, a tag or digest
+     after it is ignored). A bundle passes when the key verifies it and it
+     signs the digest. A DSSE bundle must carry the cosign signature
+     predicate.
 
    A workflow in `OWNER/REPO` that another repository calls (a reusable
-   workflow) does not pass: the run must belong to `OWNER/REPO`. A bundle
-   signed with a key, not keyless, does not pass. An image that is not
-   found or not public is a `usage` error; a registry that cannot be read
-   is a `network` error, never a `signature` error. A fault in the helper's
-   own check, such as a trust root that does not load, is an `engine`
-   error.
+   workflow) does not pass: the run must belong to `OWNER/REPO`. A keyless
+   signature does not pass for a key signer, and a key signature does not
+   pass for a keyless signer. An image that is not found or not public is a
+   `usage` error. When the helper cannot read the registry or the key file,
+   it reports a `network` error, never a `signature` error. A fault in the
+   helper's own check, such as a trust root that does not load, is an
+   `engine` error.
+
+   The helper reads quay.io as it reads ghcr.io, without an account. When
+   the registry has no `/token` address, its 401 answer names the token
+   service (a Bearer challenge). The helper uses that service only when it
+   is on the same scheme and host as the registry.
+
+   Security notes:
+
+   - These signers let the helper build more images than keyless signatures
+     from `main` do. The caller decides which signer to trust. The Bootables
+     catalog is such a caller: it names the key and its hash for each image.
+   - The pinned hash makes a changed key file a refusal, not a new trust
+     root. When a project changes its key, the caller must give the new
+     hash.
+   - A branch other than `main` can have less protection in its
+     repository. The helper accepts one only when the caller names it.
+   - A key signature does not need a transparency log entry, because many
+     projects sign without one. Thus the helper cannot see when a key was
+     used, and a stolen key signs images until the project changes it.
+   - The helper reads images only from ghcr.io and quay.io, and key files
+     only from raw.githubusercontent.com.
 
 ## Opening the app on a target
 

@@ -162,14 +162,16 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
-  # The custom image check against real keyless signatures on GHCR
-  # (tuna-os/escape-hatch#212). Images built from bst-image-template are
-  # signed by the build.yml of their own repository on main: the template
-  # itself, and hanthor/bst-template-test, a public copy of it. The live ISO
-  # package of that copy carries no signature. check-image reads manifests
-  # and signature bundles only; nothing is built.
+  # The custom image check against real signatures on GHCR and Quay
+  # (tuna-os/escape-hatch#212, #236). Images built from bst-image-template
+  # are signed keyless by the build.yml of their own repository on main: the
+  # template itself, and hanthor/bst-template-test, a public copy of it. The
+  # live ISO package of that copy carries no signature. Bluefin and AlmaLinux
+  # Atomic sign with the cosign key in their source repository; the hashes
+  # are of those key files. check-image reads manifests, signatures and key
+  # files only; nothing is built.
   custom-image-ghcr:
-    name: custom image signature (GHCR)
+    name: custom image signature (GHCR, Quay)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -187,26 +189,34 @@ jobs:
 
       - name: signed images pass, others are refused
         run: |
-          check() { # image signer want: signature | unsigned | other-signer
-            local rc=0
-            "$RUNNER_TEMP/tunaos-media-helper" check-image --image "$1" --signed-by "$2" > "$RUNNER_TEMP/ev.jsonl" || rc=$?
+          # image want signer-flags...; want: signature | unsigned |
+          # other-signer | key-changed | no-key
+          run() {
+            local image="$1" want="$2"; shift 2
+            local repo="${2%%@*}" rc=0
+            "$RUNNER_TEMP/tunaos-media-helper" check-image --image "$image" "$@" > "$RUNNER_TEMP/ev.jsonl" || rc=$?
             local ev; ev="$(tail -n 1 "$RUNNER_TEMP/ev.jsonl")"
-            echo "$1 signed by $2 -> exit $rc: $ev"
-            echo "| \`$1\` | \`$2\` | \`$ev\` |" >> "$GITHUB_STEP_SUMMARY"
-            # ghcr.io could not be read: that says nothing about the helper.
+            echo "$image signed by $* -> exit $rc: $ev"
+            echo "| \`$image\` | \`$*\` | \`$ev\` |" >> "$GITHUB_STEP_SUMMARY"
+            # The registry could not be read: that says nothing about the helper.
             if [ "$rc" != 0 ] && jq -e '.event == "error" and .kind == "network"' <<<"$ev" > /dev/null; then
-              echo "::warning::$1: ghcr.io could not be read, case not checked"
+              echo "::warning::$image: the registry could not be read, case not checked"
               return 0
             fi
-            if [ "$3" = signature ]; then
-              [ "$rc" = 0 ] && jq -e --arg s "$2" '.event == "signature" and .signedBy == $s' <<<"$ev" > /dev/null
+            if [ "$want" = signature ]; then
+              [ "$rc" = 0 ] && jq -e --arg s "$repo" '.event == "signature" and .signedBy == $s' <<<"$ev" > /dev/null
             else
-              [ "$rc" != 0 ] && jq -e --arg r "$3" '.event == "error" and .kind == "signature" and .reason == $r' <<<"$ev" > /dev/null
-            fi || { echo "::error::$1 signed by $2: want $3"; exit 1; }
+              [ "$rc" != 0 ] && jq -e --arg r "$want" '.event == "error" and .kind == "signature" and .reason == $r' <<<"$ev" > /dev/null
+            fi || { echo "::error::$image signed by $*: want $want"; exit 1; }
           }
+          check() { run "$1" "$3" --signed-by "$2"; }
+          checkkey() { run "$1" "$4" --signed-by-key "$2" --key-sha256 "$3"; }
+          ublue=af78ecfda6eb21c35195af3739341715e9cfc3f2f5911dd9c10b0670547bf6e8
+          wayblue=88300bee6d819af7c1ef5914febcbf63c5106abe99c8a89b621bc75545f0f2a0
+          alma=66f7b8c1852c96702fbde91cbfdef644f52cf8b287ab6d7baf2ef579dcb0a2b0
           {
             echo "### check-image"
-            echo "| image | --signed-by | last event |"
+            echo "| image | signer | last event |"
             echo "|---|---|---|"
           } >> "$GITHUB_STEP_SUMMARY"
           check ghcr.io/tuna-os/bst-image-template:latest tuna-os/bst-image-template signature
@@ -214,6 +224,13 @@ jobs:
           check ghcr.io/hanthor/bst-template-test:latest tuna-os/bst-image-template other-signer
           check ghcr.io/tuna-os/bst-image-template:latest hanthor/bst-template-test other-signer
           check ghcr.io/hanthor/bst-template-test/live-iso:latest hanthor/bst-template-test unsigned
+          check ghcr.io/hanthor/bst-template-test:latest hanthor/bst-template-test@testing other-signer
+          checkkey ghcr.io/ublue-os/bluefin:stable ublue-os/bluefin@main:cosign.pub "$ublue" signature
+          checkkey ghcr.io/ublue-os/bluefin:stable ublue-os/bluefin@main:cosign.pub "$wayblue" key-changed
+          checkkey ghcr.io/ublue-os/bluefin:stable wayblueorg/wayblue@live:cosign.pub "$wayblue" other-signer
+          checkkey ghcr.io/ublue-os/bluefin:stable ublue-os/bluefin@main:no-such-key.pub "$ublue" no-key
+          checkkey ghcr.io/hanthor/bst-template-test/live-iso:latest ublue-os/bluefin@main:cosign.pub "$ublue" unsigned
+          checkkey quay.io/almalinuxorg/atomic-desktop-gnome:latest AlmaLinux/atomic-desktop@main:cosign.pub "$alma" signature
 
   cross:
     name: build (${{ matrix.goos }}/${{ matrix.goarch }})

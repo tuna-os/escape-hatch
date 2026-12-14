@@ -115,13 +115,16 @@ darwin/amd64, windows/amd64, linux/amd64 and linux/arm64 as
 - **Custom images.** `build --image REF --signed-by OWNER/REPO` builds an
   image that is not in the catalog, for example a copy of
   [bst-image-template](https://github.com/tuna-os/bst-image-template). The
-  helper builds it only with a keyless cosign signature from the main
-  branch of that GitHub repository. Then the helper builds the
-  digest that it checked (`internal/imagesig`, `PROTOCOL.md` item 7,
-  tuna-os/escape-hatch#212). TunaOS did not build or qualify such an
-  image; the signature says only who did. `check-image` does the check
-  alone. CI job `custom-image-ghcr` runs it against real images on
-  ghcr.io.
+  image is on ghcr.io or quay.io. The helper builds it only with a cosign
+  signature from that GitHub repository. The signature is keyless from a
+  workflow on the main branch, or on the branch that `@BRANCH` names. Or
+  it is made with the cosign key in the repository, from
+  `--signed-by-key OWNER/REPO@BRANCH:PATH --key-sha256 HEX`. Then the
+  helper builds the digest that it checked (`internal/imagesig`,
+  `PROTOCOL.md` item 7, tuna-os/escape-hatch#212 and #236). TunaOS did not
+  build or qualify such an image; the signature says only who did.
+  `check-image` does the check alone. CI job `custom-image-ghcr` runs it
+  against real images on ghcr.io and quay.io.
 
 ## How the helper writes
 
