@@ -153,11 +153,12 @@ class Session:
         )
         wait_for(
             lambda: (
-                self.has_owner("org.gnome.Shell.Screenshot")
+                self.has_owner("org.gnome.Shell")
+                and self.has_owner("org.gnome.Shell.Screenshot")
                 and self.has_owner("org.gnome.Mutter.RemoteDesktop")
             ),
             120,
-            "GNOME Shell's Screenshot and RemoteDesktop services",
+            "GNOME Shell's D-Bus, Screenshot and RemoteDesktop services",
             alive=lambda: self.shell.poll() is None,
         )
         # The Screenshot API checks the caller against its allow list.
@@ -233,6 +234,47 @@ class Session:
             # Latin-1 keysyms equal the code point; others are 0x01000000 + it.
             self.key(code if 0x20 <= code <= 0x7E or 0xA0 <= code <= 0xFF else 0x01000000 + code)
             time.sleep(0.05)
+
+    def overview_active(self) -> bool:
+        reply = self.call(
+            "org.gnome.Shell",
+            "/org/gnome/Shell",
+            "org.freedesktop.DBus.Properties",
+            "Get",
+            GLib.Variant("(ss)", ("org.gnome.Shell", "OverviewActive")),
+        )
+        return bool(reply.unpack()[0])
+
+    def leave_overview(self) -> bool:
+        """GNOME Shell starts a fresh session in the Activities overview, whose
+        search entry holds keyboard focus instead of the app window."""
+        if not self.overview_active():
+            return False
+        log("closing GNOME Shell overview")
+
+        def _dismiss() -> bool:
+            if not self.overview_active():
+                return True
+            self.call(
+                "org.gnome.Shell",
+                "/org/gnome/Shell",
+                "org.freedesktop.DBus.Properties",
+                "Set",
+                GLib.Variant(
+                    "(ssv)", ("org.gnome.Shell", "OverviewActive", GLib.Variant("b", False))
+                ),
+            )
+            return not self.overview_active()
+
+        wait_for(
+            _dismiss,
+            15,
+            "GNOME Shell overview to close",
+            alive=lambda: self.shell is not None and self.shell.poll() is None,
+            interval=0.5,
+        )
+        time.sleep(0.5)
+        return True
 
     def stop(self) -> None:
         for proc in (self.app, self.shell):
@@ -358,36 +400,39 @@ class Person:
     def app_alive(self) -> bool:
         return self.session.app is not None and self.session.app.poll() is None
 
+    def _has_focus(self) -> bool:
+        return find(self.app, predicate=lambda node: state(node, Atspi.StateType.FOCUSED)) is not None
+
+    def _tab_until(self, check, what: str, delay: float = 0.12):
+        for attempt in range(MAX_TABS):
+            result = check()
+            if result is not None:
+                return result
+            if attempt % 5 == 0 and not self._has_focus():
+                self.session.leave_overview()
+            self.session.key(KEY_TAB)
+            time.sleep(delay)
+        raise DriverError(f"Tab never reached {what}")
+
     def tab_to(self, predicate, what: str):
         """Tab until the focused widget matches; it is returned. GTK puts a
         row that is scrolled out of view on the accessibility bus only when
         the focus scrolls it in, so a list is searched this way."""
-        for _ in range(MAX_TABS):
+
+        def _match():
             focused = find(self.app, predicate=lambda node: state(node, Atspi.StateType.FOCUSED))
-            if focused is not None and predicate(focused):
-                return focused
-            self.session.key(KEY_TAB)
-            time.sleep(0.15)
-        raise DriverError(f"Tab never reached {what}")
+            return focused if focused is not None and predicate(focused) else None
+
+        return self._tab_until(_match, what, delay=0.15)
 
     def activate(self, node, what: str) -> None:
         """Tab until node has the focus, then press Return."""
-        for _ in range(MAX_TABS):
-            if state(node, Atspi.StateType.FOCUSED):
-                log(f"activate {what}")
-                self.session.key(KEY_RETURN)
-                return
-            self.session.key(KEY_TAB)
-            time.sleep(0.12)
-        raise DriverError(f"Tab never reached {what}")
+        self.focus(node, what)
+        log(f"activate {what}")
+        self.session.key(KEY_RETURN)
 
     def focus(self, node, what: str) -> None:
-        for _ in range(MAX_TABS):
-            if state(node, Atspi.StateType.FOCUSED):
-                return
-            self.session.key(KEY_TAB)
-            time.sleep(0.12)
-        raise DriverError(f"Tab never reached {what}")
+        self._tab_until(lambda: node if state(node, Atspi.StateType.FOCUSED) else None, what)
 
     def dump(self, name: str) -> None:
         """The text of the window next to the screenshot of the same step:
@@ -441,6 +486,7 @@ def run(args, session: Session) -> str:
 
     # 1. The start page.
     row = person.wait("the start page", 60, role="list item", name=strings.MODE_MIGRATE)
+    session.leave_overview()
     session.screenshot("start")
     person.dump("start")
     person.activate(row, strings.MODE_MIGRATE)
