@@ -6,7 +6,8 @@ name: E2E macOS Intel base image (prime → GHCR/ORAS)
 # more, so the E2E restores this image instead.
 #
 # The tag is a cache key: a hash of the dockur commit, VERSION, MODEL,
-# DISK_SIZE and every priming file (macos/tests/e2e-intel/prime.sh). A run whose
+# DISK_SIZE and every file that shapes the image (macos/tests/e2e-intel:
+# prime.sh, lib/dockur.sh and the files in prime/). A run whose
 # key is already in GHCR stops after the check, so a pull request that does not
 # change priming costs a minute.
 #
@@ -135,7 +136,7 @@ jobs:
           retention-days: 14
           path: |
             /var/tmp/macbase/base.json
-            /var/tmp/macbase/serial.log
+            /var/tmp/macbase/serial*.log
             /var/tmp/macbase/screens/
             /var/tmp/macbase/installstate/
             /var/tmp/macbase/guest-logs/

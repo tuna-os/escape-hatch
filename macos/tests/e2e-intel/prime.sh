@@ -61,6 +61,10 @@ MAC_RECOVERY_LAUNCH="$WORK/recovery-launch.sh"
 export MAC_RECOVERY_LAUNCH
 chmod 0755 "$WORK/firstboot.sh"
 python3 -I "$E2E_DIR/prime/make-custom-plist.py" "$WORK/dockur-src/assets/config.plist" "$WORK/custom.plist"
+python3 -I "$E2E_DIR/prime/make-custom-plist.py" --recovery-only \
+	"$WORK/dockur-src/assets/config.plist" "$WORK/recovery-only.plist"
+install -m 0755 "$E2E_DIR/prime/repair-launch.sh" "$WORK/repair-launch.sh"
+bash -n "$WORK/repair-launch.sh"
 
 echo "==> Starting the unattended macOS $MAC_VERSION install"
 rm -rf "$MAC_STORAGE"
@@ -80,6 +84,55 @@ save_install_logs() {
 	docker exec "$MAC_CONTAINER" tar -C /run/shm/installstate -cf - . 2>/dev/null |
 		tar -C "$OUT/installstate" -xf - 2>/dev/null || true
 }
+# The repair pass (prime/repair-launch.sh). On macOS 13 the final install
+# stage moves dockur's first-boot files into "/Previous Content", and macOS
+# stops at Setup Assistant (run 48560700122, dockur/macos#590). When SSH does
+# not answer REPAIR_MINUTES after the Recovery stage is done, stop the VM,
+# start Recovery alone to put the files back, then start macOS again.
+: "${REPAIR_MINUTES:=25}"
+bootstrap_done_at=""
+repaired=no
+repair_pass() {
+	echo "==> No SSH ${REPAIR_MINUTES} min after the Recovery stage: repair pass"
+	dockur_screenshot "$OUT/screens/before-repair.png" || true
+	docker stop -t 120 "$MAC_CONTAINER" >/dev/null 2>&1 || true
+	kill "$LOGS_PID" 2>/dev/null || true
+	# Recovery only (OpenCore scans HFS+ only), with the repair script.
+	MAC_RECOVERY_LAUNCH="$WORK/repair-launch.sh" \
+		dockur_up localhost/escape-hatch-dockur-macos:e2e "$WORK/recovery-only.plist" "$WORK/firstboot.sh"
+	docker logs -f "$MAC_CONTAINER" >"$OUT/serial-repair.log" 2>&1 &
+	LOGS_PID=$!
+	local t=$SECONDS state=""
+	while [ $((SECONDS - t)) -lt 1800 ]; do
+		sleep 20
+		docker inspect -f '{{.State.Running}}' "$MAC_CONTAINER" 2>/dev/null | grep -qx true ||
+			{ state=stopped; break; }
+		for state in "done" "failed"; do
+			docker exec "$MAC_CONTAINER" test -e "/run/shm/installstate/repair.$state" 2>/dev/null && break 2
+		done
+		state=""
+	done
+	save_install_logs
+	dockur_screenshot "$OUT/screens/repair.png" || true
+	docker stop -t 120 "$MAC_CONTAINER" >/dev/null 2>&1 || true
+	kill "$LOGS_PID" 2>/dev/null || true
+	cat "$OUT/installstate/repair.log" 2>/dev/null || true
+	if [ "$state" != "done" ]; then
+		echo "::error::the repair pass did not finish (state: ${state:-timeout})"
+		macos_guest_logs "$OUT" || true
+		exit 1
+	fi
+	# macOS again, with the normal configuration. The repair script stays over
+	# the Recovery launch script: it never erases, unlike dockur's own.
+	echo "==> Repair done; starting macOS"
+	MAC_RECOVERY_LAUNCH="$WORK/repair-launch.sh" \
+		dockur_up localhost/escape-hatch-dockur-macos:e2e "$WORK/custom.plist" "$WORK/firstboot.sh"
+	docker logs -f "$MAC_CONTAINER" >"$OUT/serial-after-repair.log" 2>&1 &
+	LOGS_PID=$!
+	repaired=yes
+	last_growth=$SECONDS
+}
+
 # A stall: the disk did not grow for STALL_MINUTES and SSH never answered.
 # Run 48303005044 sat on the Recovery screen for 3.5 hours after the disk
 # stopped at 25G; stop early instead.
@@ -95,6 +148,17 @@ while [ $((SECONDS - start)) -lt "$PRIME_TIMEOUT" ]; do
 		echo "::error::the dockur container stopped before SSH answered"
 		tail -n 60 "$OUT/serial.log"
 		exit 1
+	fi
+	if [ -z "$bootstrap_done_at" ] &&
+		docker exec "$MAC_CONTAINER" test -e /run/shm/installstate/bootstrap.done 2>/dev/null; then
+		bootstrap_done_at=$SECONDS
+		echo "    $(((SECONDS - start) / 60)) min: the Recovery stage is done"
+	fi
+	if [ "$repaired" = no ] && [ -n "$bootstrap_done_at" ] &&
+		[ $((SECONDS - bootstrap_done_at)) -ge $((REPAIR_MINUTES * 60)) ]; then
+		save_install_logs
+		repair_pass
+		continue
 	fi
 	if [ "$SECONDS" -ge "$next_shot" ]; then
 		elapsed=$(((SECONDS - start) / 60))
@@ -132,8 +196,8 @@ dockur_screenshot "$OUT/screens/desktop.png" || true
 # The serial marker is the second, read-only channel (D18). It is recorded,
 # not required: the base image is still good when only SSH works.
 serial_marker=no
-grep -q 'TUNAOS-E2E: darwin up' "$OUT/serial.log" && serial_marker=yes
-echo "    serial marker seen: $serial_marker"
+cat "$OUT"/serial*.log 2>/dev/null | grep -q 'TUNAOS-E2E: darwin up' && serial_marker=yes
+echo "    serial marker seen: $serial_marker; repair pass: $repaired"
 
 echo "==> Shutting macOS down cleanly"
 mac_ssh sudo /sbin/shutdown -h now >/dev/null 2>&1 || true
@@ -167,6 +231,7 @@ json.dump({
     "disk_size": "$MAC_DISK_SIZE",
     "dockur_commit": "$repo_commit",
     "serial_marker": "$serial_marker",
+    "repair_pass": "$repaired",
     "darwin_probe": json.loads('''$probe'''),
 }, open(sys.argv[1], "w"), indent=2, sort_keys=True)
 PY

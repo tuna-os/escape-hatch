@@ -26,7 +26,8 @@ image, and each E2E run restores it from GHCR.
 - The workflow `macos-e2e-intel-base.yml` pushes the pack, the probe record
   and the harness key to `ghcr.io/tuna-os/escape-hatch-macbase` with ORAS.
   The tag is `v<VERSION>-<key>`. The key is a hash of the dockur commit,
-  `VERSION`, `MODEL`, `DISK_SIZE` and the files in `prime/`.
+  `VERSION`, `MODEL`, `DISK_SIZE`, `prime.sh`, `lib/dockur.sh` and the
+  files in `prime/`.
 
 ### macOS 15 is blocked
 
@@ -55,6 +56,32 @@ check fails and the script cancels the install
 dockur fixes it, `prime/make-recovery-launch.sh` makes a copy of the script
 that compares with `cmp`, `md5` or the byte count, whichever exists. The
 prime mounts it over `/run/install/recovery/launch.sh`.
+
+### macOS 13: the final install stage removes the first-boot files
+
+With the `cmp` workaround, macOS 13.7.8 installs and starts, but it stops at
+Setup Assistant with no account (run 48560700122). The Recovery stage puts
+the first-boot LaunchDaemon of dockur, its files and the Setup Assistant
+markers on the data volume. The final stage of the macOS installer then
+moves them into `/Previous Content`
+([dockur/macos#590](https://github.com/dockur/macos/issues/590)).
+
+Thus `prime.sh` has a repair pass. If SSH does not answer 25 minutes
+(`REPAIR_MINUTES`) after the Recovery stage writes `bootstrap.done`, it does
+these steps:
+
+1. It stops the VM and starts it again with two changes. The first change
+   is the OpenCore configuration from `make-custom-plist.py --recovery-only`,
+   which scans only HFS+ volumes. The macOS 13 Recovery image is HFS+ and the
+   installed macOS is APFS, so OpenCore can start only Recovery. The second
+   change is `prime/repair-launch.sh` over the Recovery launch script.
+2. `repair-launch.sh` puts the first-boot files and the Setup Assistant
+   markers back on the data volume and writes `repair.done`.
+3. `prime.sh` stops the VM and starts macOS with the normal configuration.
+   The first boot makes the account and the harness.
+
+`repair-launch.sh` never erases a disk. It also stays over the Recovery
+launch script for the last start.
 
 ## The control plane
 

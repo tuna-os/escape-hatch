@@ -42,7 +42,7 @@ macos_guest_logs() { # OUT_DIR
 			sudo apfs-fuse -o ro,allow_other -v "$vol" "$part" "$mnt" >/dev/null 2>&1 || continue
 			{
 				echo "== $part volume $vol"
-				sudo ls -la "$mnt/root" "$mnt/root/Users" "$mnt/root/Library/LaunchDaemons" \
+				sudo ls -la "$mnt/root" "$mnt/root/Users" "$mnt/root/Library/LaunchDaemons" "$mnt/root/Previous Content" \
 					"$mnt/root/private/var/log" 2>&1 | head -80
 			} >>"$out/listing.txt"
 			for f in private/var/log/macos-unattended-firstboot.log private/var/log/tunaos-e2e-harness.log \

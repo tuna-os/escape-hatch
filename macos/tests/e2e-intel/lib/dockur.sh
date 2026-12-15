@@ -46,12 +46,13 @@ dockur_build() {
 }
 
 # base_key prints the cache key of the primed base image: a hash of the dockur
-# commit, VERSION, MODEL, DISK_SIZE and every file that priming uses.
+# commit, VERSION, MODEL, DISK_SIZE and every file that shapes the image:
+# prime.sh, this file and the files in prime/.
 base_key() {
 	{
 		dockur_pin
 		printf 'VERSION=%s\nMODEL=%s\nDISK_SIZE=%s\n' "${MAC_VERSION:?}" "$MAC_MODEL" "$MAC_DISK_SIZE"
-		(cd "${E2E_DIR:?}" && find prime -type f -print0 | sort -z | xargs -0 sha256sum)
+		(cd "${E2E_DIR:?}" && find prime.sh lib/dockur.sh prime -type f -print0 | sort -z | xargs -0 sha256sum)
 	} | sha256sum | cut -c1-16
 }
 
