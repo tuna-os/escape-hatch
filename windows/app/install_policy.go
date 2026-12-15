@@ -81,6 +81,12 @@ func supportPolicyFor(channel string, brand Branding, driveMode bool) SupportPol
 	// offered (the owner's stage 4 decision 5). replaceWindowsRefusal keeps
 	// the cases no E2E has proven out.
 	pol.ReplaceWindowsOffered = true
+	// A PC whose only drive is a BitLocker C: gets a new, unencrypted volume
+	// for Linux from free space on C:, as setup-wootc.ps1 makes one. E2E
+	// nightly 49452507059 installed through it from the GUI: C: stayed
+	// fully encrypted, and Linux read the Documents of the person from it.
+	// It follows BitLockerSupported, so the alpha channel still refuses (#34).
+	pol.bitLockerNewVolume = pol.BitLockerSupported
 	if driveMode {
 		pol.ExperimentalImages = true
 		// The BitLocker case of "Replace Windows" (#232) is built, but no
@@ -88,9 +94,6 @@ func supportPolicyFor(channel string, brand Branding, driveMode bool) SupportPol
 		// at the shell's storage observation, before the install). Only
 		// the E2E cell may run it until one does.
 		pol.replaceWindowsBitLocker = true
-		// A PC whose only drive is a BitLocker C: gets a new, unencrypted
-		// volume for Linux from free space on C:, as setup-wootc.ps1 makes
-		// one. Only the E2E cell may run it until an E2E run proves it.
 		pol.bitLockerNewVolume = true
 	}
 	return pol

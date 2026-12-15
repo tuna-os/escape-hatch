@@ -66,9 +66,9 @@ func TestNewVolumeOfferFollowsPolicy(t *testing.T) {
 	}{
 		{"alpha", supportPolicyFor("alpha", Branding{}, false), 1},
 		{"alpha in drive mode", supportPolicyFor("alpha", Branding{}, true), 1},
-		{"beta", supportPolicyFor("beta", Branding{}, false), 1},
+		{"beta", supportPolicyFor("beta", Branding{}, false), 2},
 		{"beta in drive mode", supportPolicyFor("beta", Branding{}, true), 2},
-		{"stable", supportPolicyFor("stable", Branding{}, false), 1},
+		{"stable", supportPolicyFor("stable", Branding{}, false), 2},
 	}
 	for _, c := range cases {
 		got := filterNewVolumeOffers(storage, c.pol)
@@ -128,8 +128,11 @@ func TestNewVolumeBindingIsEngineOwned(t *testing.T) {
 
 func TestNewVolumeRefusal(t *testing.T) {
 	cfg := InstallConfig{newVolume: true}
-	if err := newVolumeRefusal(cfg, supportPolicyFor("beta", Branding{}, false)); err == nil {
-		t.Fatal("outside drive mode the new volume is not offered yet")
+	if err := newVolumeRefusal(cfg, supportPolicyFor("beta", Branding{}, false)); err != nil {
+		t.Fatalf("beta offers the new volume since nightly 49452507059: %v", err)
+	}
+	if err := newVolumeRefusal(cfg, supportPolicyFor("alpha", Branding{}, false)); err == nil {
+		t.Fatal("alpha supports no BitLocker PC")
 	}
 	if err := newVolumeRefusal(cfg, supportPolicyFor("alpha", Branding{}, true)); err == nil {
 		t.Fatal("alpha supports no BitLocker PC")
@@ -186,9 +189,9 @@ func TestInstallPolicyKeepsTheNewVolumeChoice(t *testing.T) {
 		profiles:      func(string, []ProfileAccount) ([]ProfileAccount, error) { return nil, nil },
 	}
 	cfg := InstallConfig{Username: "alice", StorageDrive: "C", newVolume: true}
-	policy.support = supportPolicyFor("beta", Branding{}, false)
+	policy.support = supportPolicyFor("alpha", Branding{}, false)
 	if _, err := policy.validate(context.Background(), cfg); err == nil {
-		t.Fatal("outside drive mode a plan with a new volume must refuse")
+		t.Fatal("alpha must refuse a plan with a new volume")
 	}
 	policy.support = supportPolicyFor("beta", Branding{}, true)
 	validated, err := policy.validate(context.Background(), cfg)

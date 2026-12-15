@@ -287,8 +287,10 @@ the script path proves (`el10-gnome-win11pro-bitlocker`):
   the new volume only. It continues after two readings in a row show no
   encryption on that volume.
 - The install then runs on the new volume, as on any unencrypted volume.
-- Only E2E drive mode offers the new volume until an E2E run proves it.
-- Status: not proven. The E2E cell is the nightly with `bitlocker=on` and
+- E2E nightly 49452507059 proved the new volume through the GUI. The beta
+  and stable channels offer it. The alpha channel refuses each BitLocker
+  install (#34).
+- Status: proven. The E2E cell is the nightly with `bitlocker=on` and
   `gui_install`.
 - Nightly 49416426220 restored the base image of Windows from the cache.
   For 30 minutes, the fixture script did not show the state of C:. The
