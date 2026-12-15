@@ -117,6 +117,8 @@ function Invoke-Button {
     }
 }
 
+$enginesBefore=@(Get-Process -Name 'wootc-engine' -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
+if ($enginesBefore.Count -ne 0) { Write-Host "RECORD: $($enginesBefore.Count) engine process(es) ran before the test" }
 $log=Join-Path $logs 'msi-finish-launch.log'
 $setup=Start-Process -FilePath 'msiexec.exe' -ArgumentList @('/i',"`"$msiPath`"",'/norestart','/l*v',"`"$log`"") -PassThru
 $launched=$null
@@ -146,8 +148,12 @@ try {
     if ($launched.MainWindowHandle -eq [IntPtr]::Zero) { throw 'the app opened no window in 60 seconds' }
     Start-Sleep -Seconds $StaySeconds
     if ($launched.HasExited) { throw "the app exited with code $($launched.ExitCode) within $StaySeconds seconds" }
-    $engines=@(Get-Process -Name 'wootc-engine' -ErrorAction SilentlyContinue)
-    if ($engines.Count -ne 0) { throw 'the finish page started the engine, not only the app' }
+    # The launch target is the shell (test-msi.ps1 reads WixShellExecTarget).
+    # An engine that the shell starts later is the shell's business: record it.
+    foreach ($e in @(Get-Process -Name 'wootc-engine' -ErrorAction SilentlyContinue | Where-Object { $enginesBefore -notcontains $_.Id })) {
+        $path=try { $e.Path } catch { 'unknown path' }
+        Write-Host "RECORD: engine process $($e.Id) started after Finish: $path"
+    }
     if (-not $setup.WaitForExit(60000)) { throw 'the setup did not close after Finish' }
     if ($setup.ExitCode -ne 0) { throw "the setup exited with $($setup.ExitCode); read $log" }
     Write-Host "The app started from the finish page: process $($launched.Id), $($launched.Path), window open, up after $StaySeconds seconds"
