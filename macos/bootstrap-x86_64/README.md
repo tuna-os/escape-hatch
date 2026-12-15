@@ -55,9 +55,15 @@ partition with another label.
    the platform `intel-mac`. The agent checks the SMBIOS vendor, sets the
    partition types, verifies the amd64 image signature and runs fisherman.
    Fisherman puts the image store on TUNAROOT, not in RAM.
-3. After a good install, the agent deletes `install-config.json`, and the
-   computer restarts into the installed system. bootupd puts the loader of
-   the installed system on TUNAESP.
+3. After a good install, the bootstrap copies the wootc migration helpers
+   into `/var/usrlocal/bin` of the installed system. It copies their
+   libraries, the app map and the app catalog (`app-catalog.json`) into
+   `/var/usrlocal/lib/wootc`. These helpers read the moving box on Linux.
+   The build script takes them from `windows/payload/migration` and
+   `bootc-migrate/catalog/apps.json`. Nothing goes under `/usr`.
+4. The agent deletes `install-config.json`, and the computer restarts into
+   the installed system. bootupd puts the loader of the installed system on
+   TUNAESP.
 
 Each step writes a `bootsahi-intel:` line to the kernel log. The VM E2E reads
 these lines on the serial port.

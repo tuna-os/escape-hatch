@@ -112,6 +112,10 @@ jobs:
           - 'macos/scripts/test-bootstrap-x86_64-boot.sh'
           - 'macos/scripts/fisherman-rev.sh'
           - '.github/workflows/macos-bootstrap-x86_64.yml'
+          # The bootstrap ships the wootc migration helpers and the app catalog.
+          - 'windows/payload/migration/**'
+          - 'windows/app/data/app-flatpaks.json'
+          - 'bootc-migrate/catalog/apps.json'
         macos-move:
           - 'macos/macos-app/MacMove/**'
           - 'macos/scripts/mac-move-*'

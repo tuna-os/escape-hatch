@@ -11,6 +11,8 @@ public enum ExportCategory: String, Codable, CaseIterable, Comparable {
     case firefox
     /// Chrome bookmarks and history. Passwords stay in the macOS keychain.
     case chrome
+    /// Edge bookmarks and history, as for Chrome. Passwords stay in the keychain.
+    case edge
     /// Fonts that the person added (~/Library/Fonts), never system fonts.
     case fonts
     /// Wallpaper (only one the person added, D14), dark mode, accent colour.
@@ -171,6 +173,7 @@ public enum ExportError: Error, Equatable {
 ///     Users/<name>/{Desktop,Documents,Downloads,Pictures,Music,Videos}/...
 ///     Users/<name>/AppData/Roaming/Mozilla/Firefox/{profiles.ini,Profiles/...}
 ///     Users/<name>/AppData/Local/Google/Chrome/User Data/Default/{Bookmarks,History}
+///     Users/<name>/AppData/Local/Microsoft/Edge/User Data/Default/{Bookmarks,History}
 ///     Users/<name>/AppData/Local/Microsoft/Windows/Fonts/...
 ///     wootc/install/slurp/{slurp.json,wallpaper.<ext>}
 ///     wootc/install/wifi/<ssid>.xml
@@ -299,11 +302,18 @@ public struct BoxExporter {
                 }
                 addTree(firefox.appendingPathComponent("Profiles"), to: "\(target)/Profiles", category: .firefox)
             }
-            if categories.contains(.chrome) {
-                let chrome = support.appendingPathComponent("Google/Chrome/Default")
-                let target = "\(profileRoot)/AppData/Local/Google/Chrome/User Data/Default"
+            // Chromium browsers: only Bookmarks and History, never Cookies or
+            // Login Data (bound to the macOS keychain). The box has the
+            // Windows paths that wootc-import-browser reads.
+            let chromium: [(ExportCategory, mac: String, windows: String)] = [
+                (.chrome, "Google/Chrome/Default", "Google/Chrome/User Data/Default"),
+                (.edge, "Microsoft Edge/Default", "Microsoft/Edge/User Data/Default"),
+            ]
+            for (category, mac, windows) in chromium where categories.contains(category) {
+                let profile = support.appendingPathComponent(mac)
+                let target = "\(profileRoot)/AppData/Local/\(windows)"
                 for name in ["Bookmarks", "History"] {
-                    addFile(chrome.appendingPathComponent(name), to: "\(target)/\(name)", category: .chrome)
+                    addFile(profile.appendingPathComponent(name), to: "\(target)/\(name)", category: category)
                 }
             }
             if categories.contains(.fonts) {

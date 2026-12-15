@@ -102,10 +102,12 @@ for entry in by_category.get("firefox", []):
 ini = os.path.join(firefox, "profiles.ini")
 emit(os.path.isfile(ini) and any(d in open(ini).read() for d in imported), "firefox", "profiles.ini names the import")
 
-# Chrome: bookmarks (and history).
-for entry in by_category.get("chrome", []):
-    name = entry["path"].rsplit("/", 1)[1]
-    same_file("chrome", entry, os.path.join(HOME, ".config/google-chrome/Default", name))
+# Chrome and Edge: bookmarks and history, into each browser's own profile.
+for category, profile in (("chrome", ".config/google-chrome/Default"), ("edge", ".config/microsoft-edge/Default")):
+    for entry in by_category.get(category, []):
+        name = entry["path"].rsplit("/", 1)[1]
+        same_file(category, entry, os.path.join(HOME, profile, name))
+emit(len(by_category.get("edge", [])) == 2, "edge", f"{len(by_category.get('edge', []))} Edge files in the box (Bookmarks, History)")
 
 # Fonts: through the Office bridge, into the user's font folder.
 for entry in by_category.get("fonts", []):

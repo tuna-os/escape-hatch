@@ -73,7 +73,8 @@ mountpoint -q /run/wootc/host || mount --bind /run/wootc/host /run/wootc/host
 useradd -m -u 1000 -c "Mo Ver" mover
 H=/home/mover
 # Empty browser targets, as a fresh desktop image has them.
-install -d -o mover -g mover "$H/.mozilla" "$H/.mozilla/firefox" "$H/.config" "$H/.config/google-chrome" "$H/.config/google-chrome/Default"
+install -d -o mover -g mover "$H/.mozilla" "$H/.mozilla/firefox" "$H/.config" "$H/.config/google-chrome" "$H/.config/google-chrome/Default" \
+    "$H/.config/microsoft-edge" "$H/.config/microsoft-edge/Default"
 
 echo "== wootc-mount-user-dirs"
 bash /usr/local/bin/wootc-mount-user-dirs 2>&1 | tee /tmp/mount-user-dirs.log || true

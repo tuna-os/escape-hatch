@@ -21,6 +21,9 @@ on:
       - "macos/scripts/test-bootstrap-x86_64-boot.sh"
       - "macos/scripts/fisherman-rev.sh"
       - ".github/workflows/macos-bootstrap-x86_64.yml"
+      - "windows/payload/migration/**"
+      - "windows/app/data/app-flatpaks.json"
+      - "bootc-migrate/catalog/apps.json"
   workflow_dispatch:
     inputs:
       image:

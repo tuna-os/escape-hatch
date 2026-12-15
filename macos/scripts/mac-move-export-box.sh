@@ -43,11 +43,15 @@ jq -e '.source == "macos" and .profile == "mover" and .mode == "copy-in"' "$OUT/
 for path in "Users/mover/Documents/taxes.txt" "Users/mover/Videos/clip.mov" \
         "Users/mover/AppData/Roaming/Mozilla/Firefox/profiles.ini" \
         "Users/mover/AppData/Local/Google/Chrome/User Data/Default/Bookmarks" \
+        "Users/mover/AppData/Local/Microsoft/Edge/User Data/Default/Bookmarks" \
+        "Users/mover/AppData/Local/Microsoft/Edge/User Data/Default/History" \
         "Users/mover/AppData/Local/Microsoft/Windows/Fonts/FixtureSans.ttf" \
         "wootc/install/slurp/slurp.json" "wootc/install/slurp/wallpaper.jpg" \
         "wootc/install/wifi/TunaMove Test.xml" "macos/apps.json"; do
     [[ -f "$box_mount/$path" ]] || fail "missing in the box: $path"
 done
+[[ ! -e "$box_mount/Users/mover/AppData/Local/Microsoft/Edge/User Data/Default/Login Data" ]] \
+    || fail "Edge Login Data is in the box: only bookmarks and history may move"
 # Plain byte copies: macOS must not have written AppleDouble files.
 appledouble=$(find "$box_mount/Users" "$box_mount/wootc" "$box_mount/macos" -name '._*' | head -n 5)
 [[ -z "$appledouble" ]] || fail "AppleDouble files in the box: $appledouble"

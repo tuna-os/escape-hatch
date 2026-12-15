@@ -34,6 +34,9 @@ final class BoxExporterTests: XCTestCase {
         try write("Library/Application Support/Firefox/Profiles/abc.default-release/lock", "")
         try write("Library/Application Support/Google/Chrome/Default/Bookmarks", #"{"roots":{}}"#)
         try write("Library/Application Support/Google/Chrome/Default/Cookies", "never")
+        try write("Library/Application Support/Microsoft Edge/Default/Bookmarks", #"{"roots":{"edge":{}}}"#)
+        try write("Library/Application Support/Microsoft Edge/Default/History", "edge-history")
+        try write("Library/Application Support/Microsoft Edge/Default/Login Data", "never")
         try write("Library/Fonts/Mine.ttf", "font")
         try FileManager.default.createDirectory(at: home.appendingPathComponent("Downloads"), withIntermediateDirectories: true)
         try FileManager.default.createSymbolicLink(at: home.appendingPathComponent("Downloads/link"),
@@ -86,6 +89,8 @@ final class BoxExporterTests: XCTestCase {
         XCTAssertEqual(try boxText("\(u)/AppData/Roaming/Mozilla/Firefox/Profiles/abc.default-release/places.sqlite"), "places")
         XCTAssertTrue(try boxText("\(u)/AppData/Roaming/Mozilla/Firefox/profiles.ini").contains("Profiles/abc.default-release"))
         XCTAssertEqual(try boxText("\(u)/AppData/Local/Google/Chrome/User Data/Default/Bookmarks"), #"{"roots":{}}"#)
+        XCTAssertEqual(try boxText("\(u)/AppData/Local/Microsoft/Edge/User Data/Default/Bookmarks"), #"{"roots":{"edge":{}}}"#)
+        XCTAssertEqual(try boxText("\(u)/AppData/Local/Microsoft/Edge/User Data/Default/History"), "edge-history")
         XCTAssertEqual(try boxText("\(u)/AppData/Local/Microsoft/Windows/Fonts/Mine.ttf"), "font")
         XCTAssertEqual(try boxText("wootc/install/slurp/wallpaper.jpg"), "beach-picture")
 
@@ -95,6 +100,8 @@ final class BoxExporterTests: XCTestCase {
             "\(u)/AppData/Roaming/Mozilla/Firefox/Profiles/abc.default-release/lock").path))
         XCTAssertFalse(fm.fileExists(atPath: box.appendingPathComponent(
             "\(u)/AppData/Local/Google/Chrome/User Data/Default/Cookies").path), "only bookmarks and history")
+        XCTAssertFalse(fm.fileExists(atPath: box.appendingPathComponent(
+            "\(u)/AppData/Local/Microsoft/Edge/User Data/Default/Login Data").path), "Edge: only bookmarks and history")
         XCTAssertFalse(fm.fileExists(atPath: box.appendingPathComponent("\(u)/Downloads/link").path))
         XCTAssertFalse(fm.fileExists(atPath: box.appendingPathComponent("\(u)/Pictures/Photos Library.photoslibrary").path))
     }

@@ -300,6 +300,7 @@ TUNABOX/
   Users/<name>/Documents ... Desktop    the user folders
   Users/<name>/AppData/Roaming/Mozilla/Firefox/Profiles/...   Firefox profile
   Users/<name>/AppData/Local/Google/Chrome/User Data/Default/Bookmarks
+  Users/<name>/AppData/Local/Microsoft/Edge/User Data/Default/Bookmarks
   wootc/install/wifi/*.xml              WLAN profile XML (cleartext key, shredded after import)
   wootc/install/look/...                slurp look bundle
   wootc/install/firmware/...            T2 Wi-Fi and Bluetooth firmware (Intel T2 only)

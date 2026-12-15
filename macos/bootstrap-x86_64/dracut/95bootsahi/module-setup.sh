@@ -32,6 +32,12 @@ install() {
     inst_simple /usr/share/bootsahi/trusted-signers.json
     inst_simple /usr/share/bootsahi/bootstrap-release
     inst /usr/bin/fisherman
+    # The wootc migration helpers, copied to the installed system after the
+    # install (stage_migration_helpers in bootsahi-intel.sh).
+    local f
+    while IFS= read -r f; do
+        inst_simple "$f"
+    done < <(find /usr/lib/wootc/migration -type f)
     inst /usr/bin/cosign
 
     # This initramfs mounts what it needs itself and has no root= to find.
