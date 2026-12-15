@@ -7,7 +7,8 @@
 // else pushed under a similar name. A signer is one of two kinds.
 //
 // Keyless: a cosign signature (a Sigstore bundle stored as an OCI referrer
-// of the image) whose certificate says:
+// of the image, or a classic signature in the sha256-<hex>.sig tag with its
+// certificate and log evidence, see classic.go) whose certificate says:
 //
 //   - the signing workflow is a file in the named repository, run on the
 //     named branch, main by default (certificate identity);
@@ -216,6 +217,20 @@ func (c *Checker) VerifyBundle(raw []byte, digest string, signer Signer) error {
 	if err != nil {
 		return &FetchError{err}
 	}
+	var b bundle.Bundle
+	if err := b.UnmarshalJSON(raw); err != nil {
+		return fmt.Errorf("signature bundle: %w", err)
+	}
+	if err := c.verifyKeyless(&b, verify.WithArtifactDigest("sha256", sum), signer, c.options()); err != nil {
+		return err
+	}
+	return checkPredicate(&b)
+}
+
+// verifyKeyless checks a keyless signature against the trust root with
+// opts: it signs artifact, and its certificate is of a run of signer's
+// branch in signer's repository, issued by GitHub Actions.
+func (c *Checker) verifyKeyless(b *bundle.Bundle, artifact verify.ArtifactPolicyOption, signer Signer, opts []verify.VerifierOption) error {
 	sanRE, err := regexp.Compile(signer.IdentityRegexp())
 	if err != nil {
 		return &SetupError{err}
@@ -225,15 +240,11 @@ func (c *Checker) VerifyBundle(raw []byte, digest string, signer Signer) error {
 		Issuer:                 verify.IssuerMatcher{Issuer: Issuer},
 		Extensions:             certificate.Extensions{SourceRepositoryRef: signer.Ref()},
 	}
-	v, err := verify.NewVerifier(c.Roots, c.options()...)
+	v, err := verify.NewVerifier(c.Roots, opts...)
 	if err != nil {
 		return &SetupError{fmt.Errorf("signature verifier: %w", err)}
 	}
-	var b bundle.Bundle
-	if err := b.UnmarshalJSON(raw); err != nil {
-		return fmt.Errorf("signature bundle: %w", err)
-	}
-	res, err := v.Verify(&b, verify.NewPolicy(verify.WithArtifactDigest("sha256", sum), verify.WithCertificateIdentity(id)))
+	res, err := v.Verify(b, verify.NewPolicy(artifact, verify.WithCertificateIdentity(id)))
 	if err != nil {
 		return err
 	}
@@ -247,7 +258,7 @@ func (c *Checker) VerifyBundle(raw []byte, digest string, signer Signer) error {
 		}
 		return fmt.Errorf("the signing run belongs to %q, not %s", got, signer.URL())
 	}
-	return checkPredicate(&b)
+	return nil
 }
 
 // checkPredicate refuses a DSSE bundle that is not an image signature. Any
@@ -275,6 +286,10 @@ func checkPredicate(b *bundle.Bundle) error {
 // if one of them verifies for signer. Only a signature that verifies
 // counts, so a foreign referrer can hide nothing and prove nothing. A key
 // signer must have its key loaded (LoadKey) first.
+//
+// A keyless signature is read from the Sigstore bundles first, then from the
+// classic sha256-<hex>.sig tag (tuna-os/escape-hatch#254), which is read
+// only when no bundle passes. Both are held to the same certificate rules.
 func (c *Checker) Verify(ctx context.Context, cl *registry.Client, host, repo, digest string, signer Signer) error {
 	bundles, err := FetchBundles(ctx, cl, repo, digest)
 	if err != nil {
@@ -288,11 +303,25 @@ func (c *Checker) Verify(ctx context.Context, cl *registry.Client, host, repo, d
 		if classic, err = FetchClassic(ctx, cl, repo, digest); err != nil {
 			return err
 		}
-	}
-	if len(bundles) == 0 && len(classic) == 0 {
-		return ErrNoSignature
+		if len(bundles) == 0 && len(classic) == 0 {
+			return ErrNoSignature
+		}
 	}
 	var errs []error
+	// try reports whether err ends the search: a pass, or a fault that is
+	// not a statement about the signer.
+	try := func(err error) bool {
+		if err == nil {
+			return true
+		}
+		var se *SetupError
+		var fe *FetchError
+		if errors.As(err, &se) || errors.As(err, &fe) {
+			return true
+		}
+		errs = append(errs, err)
+		return false
+	}
 	for _, sig := range classic {
 		err := sig.Verify(signer.Key, digest, host+"/"+repo)
 		if err == nil {
@@ -301,16 +330,22 @@ func (c *Checker) Verify(ctx context.Context, cl *registry.Client, host, repo, d
 		errs = append(errs, err)
 	}
 	for _, raw := range bundles {
-		err := c.VerifyBundle(raw, digest, signer)
-		if err == nil {
-			return nil
-		}
-		var se *SetupError
-		var fe *FetchError
-		if errors.As(err, &se) || errors.As(err, &fe) {
+		if err := c.VerifyBundle(raw, digest, signer); try(err) {
 			return err
 		}
-		errs = append(errs, err)
+	}
+	if signer.Key == nil {
+		if classic, err = FetchClassic(ctx, cl, repo, digest); err != nil {
+			return err
+		}
+		if len(bundles) == 0 && len(classic) == 0 {
+			return ErrNoSignature
+		}
+		for _, sig := range classic {
+			if err := c.VerifyClassic(sig, digest, host+"/"+repo, signer); try(err) {
+				return err
+			}
+		}
 	}
 	return fmt.Errorf("no signature of %s by %s: %w", digest, signer.Spec(), errors.Join(errs...))
 }

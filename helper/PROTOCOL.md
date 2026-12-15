@@ -268,6 +268,13 @@ Error kinds with extra fields:
      repository names match without case, as on GitHub. A DSSE bundle must
      carry the cosign signature predicate
      (`https://sigstore.dev/cosign/sign/v1`), not another attestation.
+     When no bundle passes, the helper also reads the classic cosign
+     signatures in the tag `sha256-<hex>.sig` (tuna-os/escape-hatch#254).
+     A classic keyless signature keeps its certificate and its transparency
+     log entry in the layer annotations. It passes only when it meets the
+     rules for a bundle, and it must also have a signed certificate
+     timestamp. Its payload must name the digest and the repository, as for
+     a key signature.
    - Key: before it reads the image, the helper downloads
      `https://raw.githubusercontent.com/OWNER/REPO/refs/heads/BRANCH/PATH`.
      The helper makes this address from the parts above. It takes no

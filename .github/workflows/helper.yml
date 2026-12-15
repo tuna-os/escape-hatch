@@ -231,6 +231,11 @@ jobs:
           checkkey ghcr.io/ublue-os/bluefin:stable ublue-os/bluefin@main:no-such-key.pub "$ublue" no-key
           checkkey ghcr.io/hanthor/bst-template-test/live-iso:latest ublue-os/bluefin@main:cosign.pub "$ublue" unsigned
           checkkey quay.io/almalinuxorg/atomic-desktop-gnome:latest AlmaLinux/atomic-desktop@main:cosign.pub "$alma" signature
+          # Dakota signs keyless from its testing branch, in the classic
+          # sha256-<hex>.sig tag only (tuna-os/escape-hatch#254).
+          check ghcr.io/projectbluefin/dakota:stable projectbluefin/dakota@testing signature
+          check ghcr.io/projectbluefin/dakota:stable projectbluefin/dakota other-signer
+          check ghcr.io/projectbluefin/dakota:stable someone/dakota@testing other-signer
 
   cross:
     name: build (${{ matrix.goos }}/${{ matrix.goarch }})

@@ -194,9 +194,16 @@ func parsePublicKey(raw []byte) (*ecdsa.PublicKey, error) {
 }
 
 // ClassicSignature is one cosign signature in the classic format: the
-// simple signing payload and the signature over it.
+// simple signing payload and the signature over it. A keyless signature
+// also carries the signing certificate (PEM) and the transparency log
+// evidence that cosign stores beside it (see classic.go).
 type ClassicSignature struct {
 	Payload, Signature []byte
+	// Certificate is the PEM leaf certificate of a keyless signature.
+	Certificate []byte
+	// RekorBundle is the JSON transparency log evidence of a keyless
+	// signature: the signed entry timestamp and the entry it covers.
+	RekorBundle []byte
 }
 
 // FetchClassic returns the classic cosign signatures of repo@digest, from
@@ -237,7 +244,11 @@ func FetchClassic(ctx context.Context, cl *registry.Client, repo, digest string)
 		if err != nil {
 			return nil, &FetchError{fmt.Errorf("signature payload %s: %w", l.Digest, err)}
 		}
-		out = append(out, ClassicSignature{Payload: payload, Signature: sig})
+		out = append(out, ClassicSignature{
+			Payload: payload, Signature: sig,
+			Certificate: []byte(l.Annotations[certificateAnnotation]),
+			RekorBundle: []byte(l.Annotations[rekorBundleAnnotation]),
+		})
 	}
 	return out, nil
 }
@@ -252,6 +263,12 @@ func (c ClassicSignature) Verify(key *Key, digest, image string) error {
 	if !ecdsa.VerifyASN1(key.public, h[:], c.Signature) {
 		return errors.New("a signature does not match the key")
 	}
+	return checkPayload(c.Payload, digest, image)
+}
+
+// checkPayload checks that a classic signature's payload is a cosign image
+// signature of digest in the repository image (host/repo).
+func checkPayload(payload []byte, digest, image string) error {
 	var p struct {
 		Critical struct {
 			Identity struct {
@@ -263,16 +280,16 @@ func (c ClassicSignature) Verify(key *Key, digest, image string) error {
 			Type string `json:"type"`
 		} `json:"critical"`
 	}
-	if err := json.Unmarshal(c.Payload, &p); err != nil {
+	if err := json.Unmarshal(payload, &p); err != nil {
 		return fmt.Errorf("signed payload: %w", err)
 	}
 	switch {
 	case p.Critical.Type != simpleSigningType:
 		return fmt.Errorf("signed payload of type %q is not an image signature", p.Critical.Type)
 	case p.Critical.Image.DockerManifestDigest != digest:
-		return fmt.Errorf("the key signed %s, not %s", p.Critical.Image.DockerManifestDigest, digest)
+		return fmt.Errorf("the signature is of %s, not %s", p.Critical.Image.DockerManifestDigest, digest)
 	case repositoryOf(p.Critical.Identity.DockerReference) != image:
-		return fmt.Errorf("the key signed an image of %q, not %s", p.Critical.Identity.DockerReference, image)
+		return fmt.Errorf("the signature is of an image of %q, not %s", p.Critical.Identity.DockerReference, image)
 	}
 	return nil
 }

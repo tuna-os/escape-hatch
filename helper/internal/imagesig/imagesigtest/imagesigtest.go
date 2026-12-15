@@ -1,5 +1,6 @@
-// Package imagesigtest mints Sigstore bundles with a local test CA, and
-// cosign key signatures with a local key pair, and serves them from a fake
+// Package imagesigtest mints Sigstore bundles and classic keyless
+// signatures with a local test CA, and cosign key signatures with a local
+// key pair, and serves them from a fake
 // ghcr.io or quay.io, so the custom image check is tested without the
 // network or the public Sigstore. Only tests import it.
 package imagesigtest
@@ -434,6 +435,35 @@ func (k *KeyPair) MessageBundle(t testing.TB, digest string) []byte {
 // AttachClassic stores a classic cosign signature of subject: the tag
 // sha256-<hex>.sig, a manifest with one simple signing layer per call.
 func (r *Registry) AttachClassic(subject string, payload, sig []byte) {
+	r.attachClassic(subject, payload, map[string]string{"dev.cosignproject.cosign/signature": base64.StdEncoding.EncodeToString(sig)})
+}
+
+// ClassicKeyless is a keyless cosign signature in the classic format: the
+// simple signing payload for image (host/repo) at digest, signed by a
+// leaf certificate of ct (PEM). It carries no transparency log evidence.
+func (c *CA) ClassicKeyless(t testing.TB, ct Cert, image, digest string) (payload, sig, cert []byte) {
+	t.Helper()
+	leaf, key := c.leaf(t, ct)
+	payload = Payload(image, digest)
+	h := sha256.Sum256(payload)
+	sig, err := ecdsa.SignASN1(rand.Reader, key, h[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return payload, sig, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leaf})
+}
+
+// AttachClassicKeyless stores a keyless classic signature of subject: a
+// simple signing layer in the tag sha256-<hex>.sig, with the signature and
+// the certificate in its annotations.
+func (r *Registry) AttachClassicKeyless(subject string, payload, sig, cert []byte) {
+	r.attachClassic(subject, payload, map[string]string{
+		"dev.cosignproject.cosign/signature": base64.StdEncoding.EncodeToString(sig),
+		"dev.sigstore.cosign/certificate":    string(cert),
+	})
+}
+
+func (r *Registry) attachClassic(subject string, payload []byte, annotations map[string]string) {
 	pd := Digest(payload)
 	r.Blobs[pd] = payload
 	tag := strings.Replace(subject, ":", "-", 1) + ".sig"
@@ -452,7 +482,7 @@ func (r *Registry) AttachClassic(subject string, payload, sig []byte) {
 	m.Config = map[string]any{"mediaType": "application/vnd.oci.image.config.v1+json", "digest": Digest(cfg), "size": len(cfg)}
 	m.Layers = append(m.Layers, map[string]any{
 		"mediaType": "application/vnd.dev.cosign.simplesigning.v1+json", "digest": pd, "size": len(payload),
-		"annotations": map[string]string{"dev.cosignproject.cosign/signature": base64.StdEncoding.EncodeToString(sig)},
+		"annotations": annotations,
 	})
 	r.Manifests[tag], _ = json.Marshal(m)
 }
