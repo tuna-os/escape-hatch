@@ -242,7 +242,7 @@ jobs:
       # signature for a build link; the shipped migrate catalog resolves a
       # migrate link to the listing's own tag (escape-hatch#245).
       - name: Bootables links open the app and pass the helper's checks
-        run: python3 linux/tests/bootables_links_e2e.py --helper "$RUNNER_TEMP/tunaos-media-helper" --max-checks 8
+        run: python3 ../linux/tests/bootables_links_e2e.py --helper "$RUNNER_TEMP/tunaos-media-helper" --max-checks 8
 
   cross:
     name: build (${{ matrix.goos }}/${{ matrix.goarch }})
