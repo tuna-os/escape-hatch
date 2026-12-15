@@ -195,7 +195,7 @@ GUI_STORAGE_ROOT="C:"
 
 gui_bitlocker_prepare_storage() {
     [ "${WOOTC_E2E_BITLOCKER:-off}" = on ] || return 0
-    local deadline result out raw="" last_raw=0
+    local deadline result out raw="" last_raw=0 now_s observed
     step "BitLocker GUI cell: waiting for C: to be fully encrypted..."
     deadline=$(deadline_in 1800)
     while :; do
@@ -203,22 +203,33 @@ gui_bitlocker_prepare_storage() {
             infra_fail "BitLocker GUI cell: C: was not fully encrypted within 30 minutes (last reading: ${raw:-none})"
             return 1
         fi
+        # An observation is only a reading when the fixture script prints a
+        # line this wait can parse. Run 49416426220 restored the base image
+        # and the script gave nothing for 30 minutes; the raw state below is
+        # the only evidence such a wait can leave. Its QGA call may still
+        # exit 0 with empty or malformed output, so the exit status is not
+        # the test for "no reading" (review finding on #242).
+        observed=false
         # shellcheck disable=SC2016 # Literal PowerShell.
         if result=$(WOOTC_QGA_CALL_TIMEOUT=10 qga_powershell '$ErrorActionPreference="Stop"; . "C:\OEM\fixture-bitlocker-readiness.ps1"; Get-WootcFixtureBitLockerReadiness' 2>/dev/null); then
             result=$(printf '%s' "$result" | tr -d '\r')
             if [[ "$result" =~ ^bitlocker-fixture\ status=([A-Za-z]+)\ percentage=([0-9]{1,3})\ protection=(On|Off|Unknown)\ ready=(True|False)$ ]]; then
+                observed=true
                 info "$result"
                 [ "${BASH_REMATCH[1]}" = FullyEncrypted ] && [ "${BASH_REMATCH[2]}" = 100 ] && [ "${BASH_REMATCH[3]}" != Unknown ] && break
             fi
-        elif [ $(($(date +%s) - last_raw)) -ge 60 ]; then
-            # The fixture script refuses states it does not know. Nightly
-            # 49416426220 (restored base image) waited 30 minutes with no
-            # reading at all: print the raw state, once a minute.
-            last_raw=$(date +%s)
-            # shellcheck disable=SC2016 # Literal PowerShell.
-            raw=$(WOOTC_QGA_CALL_TIMEOUT=30 qga_powershell '$v = Get-BitLockerVolume -MountPoint "C:" -ErrorAction SilentlyContinue
+        fi
+        if [ "$observed" = false ]; then
+            now_s=$(date +%s)
+            if [ $((now_s - last_raw)) -ge 60 ]; then
+                # The fixture script refuses states it does not know. Print
+                # the raw state, once a minute, while it gives no reading.
+                last_raw=$now_s
+                # shellcheck disable=SC2016 # Literal PowerShell.
+                raw=$(WOOTC_QGA_CALL_TIMEOUT=30 qga_powershell '$v = Get-BitLockerVolume -MountPoint "C:" -ErrorAction SilentlyContinue
 if ($v) { "status=" + [string]$v.VolumeStatus + " percentage=" + [string]$v.EncryptionPercentage + " protection=" + [string]$v.ProtectionStatus } else { "status=none" }' 2>&1 | tr -d '\r' | grep -E '^status=' | tail -1 || true)
-            info "BitLocker GUI cell: C: raw reading: ${raw:-no answer}"
+                info "BitLocker GUI cell: C: raw reading: ${raw:-no answer}"
+            fi
         fi
         sleep 10
     done
