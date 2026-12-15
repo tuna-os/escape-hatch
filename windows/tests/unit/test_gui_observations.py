@@ -175,14 +175,17 @@ gui_wait_handover 1
         source = (ROOT/'tests/e2e/run-e2e.sh').read_text()
         tail = source.split('step "Waiting for Windows to reboot after GUI install..."',1)[1]
         tail = tail.split('\n}\n\nif [ "$GUI_INSTALL" = true ]; then',1)[0]
-        body = 'step() { :; }; info() { echo "$*"; }; capture_vm_diagnostics() { echo DIAGNOSTICS; };'+tail.replace('gui_wait_handover 180','gui_wait_handover 1')
+        body = 'step() { :; }; info() { echo "$*"; }; capture_vm_diagnostics() { echo DIAGNOSTICS; }; gui_restart_evidence() { echo RESTART-EVIDENCE; };'+tail.replace('gui_wait_handover 600','gui_wait_handover 1')
         unknown, _ = self.run_shell(body)
         self.assertNotEqual(unknown.returncode,0)
         self.assertIn('DIAGNOSTICS',unknown.stdout)
+        # Windows that does not restart leaves the restart evidence first.
+        self.assertIn('RESTART-EVIDENCE',unknown.stdout)
         loss, _ = self.run_shell(body,PING_RC='42')
         self.assertEqual(loss.returncode,0,loss.stderr)
         self.assertIn('transport unavailable',loss.stdout)
         self.assertNotIn('confirmed',loss.stdout)
+        self.assertNotIn('RESTART-EVIDENCE',loss.stdout)
         linux, _ = self.run_shell(body,LINUX='Linux',LINUX_RC='0')
         self.assertEqual(linux.returncode,0,linux.stderr)
         self.assertIn('Positive Linux identity',linux.stdout)
@@ -203,7 +206,7 @@ gui_wait_handover 1
         call=next(line.strip() for line in source.splitlines() if line.strip().startswith('gui_write_reboot_directive ') and 'capture_vm_diagnostics' in line)
         tail=source.split('    '+call,1)[1]
         tail=call+tail.split('\n}\n\nif [ "$GUI_INSTALL" = true ]; then',1)[0]
-        body='info() { echo "$*"; }; step() { :; }; capture_vm_diagnostics() { echo DIAGNOSTICS; };'+tail.replace('gui_wait_handover 180','gui_wait_handover 1')
+        body='info() { echo "$*"; }; step() { :; }; capture_vm_diagnostics() { echo DIAGNOSTICS; }; gui_restart_evidence() { echo RESTART-EVIDENCE; };'+tail.replace('gui_wait_handover 600','gui_wait_handover 1')
         result,calls=self.run_shell(body,WINDOWS='Windows_NT',WINDOWS_RC='0',WRITE_RC='7')
         self.assertNotEqual(result.returncode,0)
         self.assertNotIn('Reboot directive written',result.stdout)
@@ -239,7 +242,7 @@ gui_wait_handover 1
     def test_actual_runner_does_not_claim_reboot_from_unknown_windows(self):
         source = (ROOT/'tests/e2e/run-e2e.sh').read_text()
         gui = source.split('gui_install_arm() {',1)[1].split('\nif [ "$GUI_INSTALL" = true ]; then',1)[0]
-        self.assertIn('gui_wait_handover 180 || { capture_vm_diagnostics; exit 1; }',gui)
+        self.assertIn('gui_wait_handover 600 || { gui_restart_evidence; capture_vm_diagnostics; exit 1; }',gui)
         self.assertNotIn('if ! qga_windows_probe',gui)
         self.assertNotIn('Windows reboot confirmed',gui)
         self.assertIn('deployer monitor must establish the actual boot',gui)

@@ -662,13 +662,17 @@ public sealed partial class MainWindow : Window, IE2EDriveView
 
     private async void RebootNow_Click(object sender, RoutedEventArgs args) => await RebootNowAsync();
 
-    private async Task RebootNowAsync()
+    // Returns the failure of the restart call, or null when the engine
+    // accepted it. The button shows the failure; the E2E drive reports it.
+    private async Task<string?> RebootNowAsync()
     {
-        if (installGate is null) return;
+        if (installGate is null) return "There is no install session to restart from.";
         RebootNowButton.IsEnabled = false;
+        string? failure = null;
         try { await installGate.RebootAsync(); }
-        catch (Exception error) { InstallGateStatus.Text = error.Message; }
+        catch (Exception error) { failure = error.Message; InstallGateStatus.Text = error.Message; }
         UpdateInstallGate();
+        return failure;
     }
 
     private async void PrepareInstall_Click(object sender, RoutedEventArgs args)
@@ -1245,5 +1249,8 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         return gate.State is InstallGateState.Confirming or InstallGateState.Started or InstallGateState.Finished;
     }
 
-    Task IE2EDriveView.RebootAsync() => RebootNowAsync();
+    async Task IE2EDriveView.RebootAsync()
+    {
+        if (await RebootNowAsync() is string failure) throw new InvalidOperationException(failure);
+    }
 }

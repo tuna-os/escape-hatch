@@ -2591,6 +2591,24 @@ $newVolume = ""
 if (Test-Path -LiteralPath $newVolumePath) { $newVolume = [IO.File]::ReadAllText($newVolumePath) }
 [pscustomobject]@{ cSize = [uint64]$c.Size; cGuid = [string]$c.Guid; cOffset = [uint64]$c.Offset; partitions = $parts; receipt = $receipt; copy = $copy; newVolume = $newVolume } | ConvertTo-Json -Compress -Depth 4'
 
+# Why Windows did not restart after the reboot directive: the shell's
+# reboot report ("restart call: ok" or the failure, in hint and error) and
+# the engine's record of `shutdown /r` (exit code and output). Evidence only.
+gui_restart_evidence() {
+    local name raw
+    for name in e2e-drive-state.json e2e-restart.json; do
+        raw=$(qga_read "C:\\wootc\\$name" 2>/dev/null | tr -d '\r' || true)
+        if [ -n "$raw" ]; then
+            printf '%s\n' "$raw" > "$ARTIFACT_DIR/restart-$name"
+            printf '%s\n' "$raw" | head -c 3000 | sed "s/^/    restart: $name: /"
+            echo
+        else
+            info "restart: C:\\wootc\\$name could not be read"
+        fi
+    done
+    return 0
+}
+
 linux_room_observe() {
     local raw
     raw=$(qga_powershell "$LINUX_ROOM_OBSERVE" 2>/dev/null | tr -d '\r' | grep '^{' | tail -1 || true)
@@ -3776,7 +3794,12 @@ PYREBOOT
     # transport observation. Positive Linux or channel loss hands observation
     # to the deployer monitor, which must still prove the actual boot and work.
     step "Waiting for Windows to reboot after GUI install..."
-    gui_wait_handover 180 || { capture_vm_diagnostics; exit 1; }
+    # 600 s, not 180 s: the passing new-volume run 49452507059 needed 171 s
+    # from this directive to the handover, and in 49501043926 Windows was
+    # still up 4.5 minutes after it. When Windows does not restart, the
+    # reason is printed: the reboot report of the shell (its restart call)
+    # and what `shutdown /r` answered in the engine.
+    gui_wait_handover 600 || { gui_restart_evidence; capture_vm_diagnostics; exit 1; }
     if [ "$WOOTC_GUI_HANDOVER_OBSERVATION" = linux ]; then
         info "Positive Linux identity observed after the GUI reboot directive"
     else
