@@ -56,7 +56,7 @@ bookmarks = {
 write(f"{support}/Google/Chrome/Default/Bookmarks", json.dumps(bookmarks, indent=2))
 write(f"{support}/Google/Chrome/Default/History", os.urandom(32768))
 edge_bookmarks = json.loads(json.dumps(bookmarks))
-edge_bookmarks["roots"]["bookmark_bar"]["children"][0].update(name="Escape Hatch", url="https://tunaos.org/escape-hatch/")
+edge_bookmarks["roots"]["bookmark_bar"]["children"][0].update(name="Edge fixture", url="https://tunaos.org/edge-fixture/")
 write(f"{support}/Microsoft Edge/Default/Bookmarks", json.dumps(edge_bookmarks, indent=2))
 write(f"{support}/Microsoft Edge/Default/History", os.urandom(24576))
 write(f"{support}/Microsoft Edge/Default/Login Data", os.urandom(1024))
