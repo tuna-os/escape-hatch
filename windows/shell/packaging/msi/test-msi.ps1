@@ -52,7 +52,7 @@ function Get-MsiRows {
     while ($true) {
         $record=$view.GetType().InvokeMember('Fetch','InvokeMethod',$null,$view,$null)
         if ($null -eq $record) { break }
-        $rows+=,@(1..$Columns | ForEach-Object { $record.GetType().InvokeMember('StringData','GetProperty',$null,$record,@($_)) })
+        $rows+=,@(foreach ($i in 1..$Columns) { $record.GetType().InvokeMember('StringData','GetProperty',$null,$record,[object[]]@([int]$i)) })
     }
     $view.GetType().InvokeMember('Close','InvokeMethod',$null,$view,$null) | Out-Null
     ,$rows
