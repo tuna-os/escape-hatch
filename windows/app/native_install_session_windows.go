@@ -31,15 +31,17 @@ func newWindowsNativeInstallPrepare(ctx context.Context, app *App, user *nativeO
 		// only the facts the check uses; the launchpad's advisory probes,
 		// such as the unbounded defrag analysis of C:, stay out of it.
 		systemInfo := sync.OnceValue(readPlanSystemInfo)
-		validated, err := app.validateInstallConfigWith(plan, systemInfo)
-		if err != nil {
-			return nil, NativeInstallGrant{}, err
-		}
+		// The storage is read first: whether the plan makes a new volume
+		// changes what the policy allows (withObservedNewVolume).
 		readCtx, cancel := context.WithTimeout(ctx, nativeConfigurationBudget)
 		snapshot, err := observe(readCtx)
 		cancel()
 		if err != nil {
 			return nil, NativeInstallGrant{}, fmt.Errorf("the engine could not observe this computer's storage; try again")
+		}
+		validated, err := app.validateInstallConfigWith(withObservedNewVolume(snapshot, plan), systemInfo)
+		if err != nil {
+			return nil, NativeInstallGrant{}, err
 		}
 		binding, err := bindNativeInstallPlan(snapshot, validated)
 		if err != nil {

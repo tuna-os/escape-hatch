@@ -210,3 +210,48 @@ func TestInstallPolicyKeepsTheNewVolumeChoice(t *testing.T) {
 		t.Fatal("validation dropped the new-volume choice")
 	}
 }
+
+// The first validation of a native plan sees the new-volume choice of the
+// observation (#232): nightly 49492576042 refused "Replace Windows" as
+// "Linux stored on the BitLocker drive C:" because it did not.
+func TestValidationSeesTheObservedNewVolume(t *testing.T) {
+	offer, _ := newVolumeOffer(bitLockerC("FullyEncrypted", "On", 100), "0123456789abcdef", uint64(200)<<30)
+	snapshot := NativeConfigurationSnapshot{StorageStatus: "observed", Storage: []NativeConfigurationStorage{offer}}
+	plan := InstallConfig{Username: "alice", StorageDrive: "C", DiskSizeGB: 30, ReplaceWindows: true}
+	if !withObservedNewVolume(snapshot, plan).newVolume {
+		t.Fatal("the offer of a new volume did not reach the plan")
+	}
+	policy := installPolicy{
+		support:       supportPolicyFor("beta", Branding{}, true),
+		systemInfo:    func() SystemInfo { return SystemInfo{BitLockerOn: true, BitLockerState: "on"} },
+		checkPlatform: func(InstallConfig) error { return nil },
+		checkSpace:    func(context.Context, InstallConfig) error { return nil },
+		checkRoom:     func(context.Context, InstallConfig) error { return nil },
+		profiles:      func(string, []ProfileAccount) ([]ProfileAccount, error) { return nil, nil },
+	}
+	if _, err := policy.validate(context.Background(), withObservedNewVolume(snapshot, plan)); err != nil {
+		t.Fatalf("Replace Windows through the new volume refused: %v", err)
+	}
+	if _, err := policy.validate(context.Background(), plan); err == nil {
+		t.Fatal("without the observation the plan is Linux on the BitLocker C:, and must refuse")
+	}
+
+	forged := plan
+	forged.newVolume = true
+	plain := snapshot
+	plain.Storage = []NativeConfigurationStorage{offer}
+	plain.Storage[0].NewVolume = false
+	if withObservedNewVolume(plain, forged).newVolume {
+		t.Fatal("an ordinary volume kept a new-volume choice")
+	}
+	twice := snapshot
+	twice.Storage = []NativeConfigurationStorage{offer, offer}
+	if withObservedNewVolume(twice, plan).newVolume {
+		t.Fatal("an ambiguous drive letter made a new volume")
+	}
+	unobserved := snapshot
+	unobserved.StorageStatus = "failed"
+	if withObservedNewVolume(unobserved, plan).newVolume {
+		t.Fatal("storage that was not observed made a new volume")
+	}
+}
