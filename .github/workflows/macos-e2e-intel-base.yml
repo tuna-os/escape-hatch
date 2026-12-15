@@ -52,6 +52,17 @@ jobs:
         with:
           persist-credentials: false
 
+      # macOS needs an Intel host; the hosted pool also has AMD EPYC hosts
+      # (run 49576528752). Stop in the first second, before any setup.
+      # prime.sh checks again for local runs.
+      - name: Require an Intel host CPU
+        run: |
+          grep -m1 '^model name' /proc/cpuinfo
+          if ! grep -q -m1 '^vendor_id.*GenuineIntel' /proc/cpuinfo; then
+            echo "::error::this runner has no Intel CPU; the macOS VM needs an Intel host. Push or dispatch again to draw another runner."
+            exit 1
+          fi
+
       - name: Confirm KVM and install tools
         run: |
           ls -l /dev/kvm || { echo "::error::no /dev/kvm on this runner"; exit 1; }
