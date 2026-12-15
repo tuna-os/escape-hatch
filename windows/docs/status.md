@@ -294,6 +294,11 @@ the script path proves (`el10-gnome-win11pro-bitlocker`):
   For 30 minutes, the fixture script did not show the state of C:. The
   run stopped before the installer started. The harness now prints the raw
   state of C: when the fixture script shows no state.
+- Nightly 49425534811 installed Windows on the default 80G disk. C: had
+  56 GiB free, and the 30 GB disk of the test needs about 76 GiB. The
+  engine correctly made no offer. This cell now uses a 160G disk. A
+  restored base image keeps its small C:, so the cell always installs
+  Windows in full.
 
 ## Historical native-cycle evidence (KVM E2E rig: Windows 11 + TPM 2.0 + Secure Boot)
 
