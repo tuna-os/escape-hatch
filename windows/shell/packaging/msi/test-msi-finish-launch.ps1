@@ -127,7 +127,7 @@ try {
     $state=[MsiFinishTest.Win]::SendMessage($box.Handle,$BM_GETCHECK,[IntPtr]::Zero,[IntPtr]::Zero).ToInt32()
     if ($state -ne 1) { throw "the finish page shows '$launchText', but its check state is $state, not ticked (1)" }
     Write-Host "The finish page shows '$launchText', ticked"
-    $early=Get-ShellProcesses
+    $early=@(Get-ShellProcesses)
     if ($early.Count -ne 0) { throw "the app runs before Finish: process $($early[0].Id)" }
     Invoke-Button $setup.Id 'Finish' 30
 
