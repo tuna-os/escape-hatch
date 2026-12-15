@@ -1,84 +1,84 @@
-# Getting started — downloading and opening wootc
+# Getting started — downloading and opening Escape Hatch
 
-This page walks you from "I found wootc" to the installer's first screen,
-including Windows prompts that you **may** see on the way.
-Their appearance and available choices depend on your Windows settings.
+This page takes you from the download to the first screen of the app. It
+shows each Windows warning that you can see on the way, and what to click.
+
+The Windows files of Escape Hatch have no publisher signature yet. Because
+of this, Windows shows more warnings than for a signed app. The warnings
+are normal for this download. Before you click through them, make sure that
+you got the file from the
+[release page](https://github.com/tuna-os/escape-hatch/releases/latest).
 
 ## 1. Download
 
-**[⬇ Download TunaOS-Media-Writer-Windows-x64.msi](https://github.com/tuna-os/media-writer/releases/latest/download/TunaOS-Media-Writer-Windows-x64.msi)**
-from the latest [release](https://github.com/tuna-os/media-writer/releases/latest) of Escape Hatch (the name was TunaOS Media Writer until December 2026).
-The MSI installs the WinUI shell and its protected engine. The engine downloads
-the boot files during the install, so this one file is enough. The native
-shell does not need WebView2.
+**[Download TunaOS-Media-Writer-Windows-x64.msi](https://github.com/tuna-os/escape-hatch/releases/latest/download/TunaOS-Media-Writer-Windows-x64.msi)**
+from the latest release of Escape Hatch. Until December 2026, the name of
+the app was TunaOS Media Writer. This one file is enough: the app gets the
+other files that it needs during the move.
 
-The last release in the old wootc repository, `v0.1.0-alpha.2`, also has
-`wootc-Installer-Setup.exe`, `Bazzite-Installer-Setup.exe`,
-`Bluefin-Installer-Setup.exe` and `Aurora-Installer-Setup.exe`, with
-`native-SHA256SUMS`. Each setup is also there under the name that earlier
-releases used, for example `TunaOS-Installer.exe` and `wootc.exe`.
-`wootc-legacy.exe`, the Wails build, shipped in that release only and is gone from source ([#346](https://github.com/tuna-os/wootc/issues/346)).
-**Older tags such as `v0.1.0-alpha.1` have only the Wails executables.**
-See the [native shell status](winui-shell.md) and [verification matrix](status.md)
-before you test a preview or source build.
+Use the `.msi` file. Do not use `EscapeHatch.msix`. That file is for the
+Microsoft Store. Windows does not install it from a download, because it
+has no signature. If you open it, Windows says "Ask the developer for a
+new app package" and the **Install** button does not work.
 
-Save the chosen installer anywhere — Downloads is fine. Verify it before
-you run it, then use only the instructions for that tag and frontend.
-Distribution-specific builds select their own image. Check offline/preloaded
-behavior for the particular package; do not assume it from the brand name.
-The planned winget command is `winget install TunaOS.wootc`.
-It is not an installation route until Microsoft's package review is complete.
+Edge can say that the file "isn't commonly downloaded" and keep it back.
+To keep the file:
 
-To check an older published download, compare its `SHA256SUMS` entry with
-PowerShell's output:
+1. Click **...** next to the file in the download list.
+2. Click **Keep**.
+3. Click **Show more**, then click **Keep anyway**.
+
+To check the file (you can skip this step): the release page gives a
+SHA-256 checksum for each file. In PowerShell, run this command, then
+compare the result with the line for the `.msi` file in `SHA256SUMS`:
 
 ```powershell
-Get-FileHash .\wootc.exe -Algorithm SHA256
+Get-FileHash .\TunaOS-Media-Writer-Windows-x64.msi -Algorithm SHA256
 ```
 
-For a native setup, use that package's actual filename and its release's
-`native-SHA256SUMS`. A checksum match does not identify the publisher.
-Current engine source also authenticates a signed manifest for boot artifacts;
-that is separate from a Windows executable's publisher signature.
-
-Your browser may say something like *"wootc.exe isn't commonly
-downloaded"* and hide the file behind a menu. SmartScreen checks file and
-publisher reputation. A warning can reflect an unknown or negative reputation.
-If you trust the source and want to continue, choose **Keep** in Edge: `…` →
-*Keep* → *Keep anyway*.
+A correct checksum shows that the file is complete. It does not identify
+the publisher.
 
 ## 2. The blue "Windows protected your PC" screen
 
-When you run the selected executable, SmartScreen can show **Windows protected
-your PC**. Check the actual artifact's signature. Main's package definition
-does not prove that a publisher signed a published Windows binary.
-A signature identifies a publisher; it does not guarantee that SmartScreen will accept a new file.
-[Microsoft describes the checks for file and publisher reputation](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation).
+Open your Downloads folder, then double-click the `.msi` file.
 
-If you trust the source and Windows offers the choice, click **More info**, then **Run anyway**.
-First check the download against the published SHA-256 checksum.
-Windows policy can prevent continuation.
+Windows SmartScreen can show a blue screen: **Windows protected your PC**.
+It shows because the file has no signature and few people have it yet.
 
-If you want to verify the download first (a good habit): the Releases page
-lists a SHA-256 checksum for each file. In PowerShell,
-`Get-FileHash .\wootc.exe -Algorithm SHA256` prints the older generic download's
-hash; substitute your actual filename.
+1. Click **More info**.
+2. Click **Run anyway**.
+
+If you see no **Run anyway** button, a setting or a policy on this PC
+stops the file. On a work PC, ask your IT department.
+
+If Windows says that **Smart App Control** blocked the file, stop. Smart
+App Control is on some new Windows 11 PCs. It stops all files that have no
+signature, and it gives no **Run anyway** button. Do not turn off Smart App
+Control: you cannot turn it on again without a new install of Windows. Ask
+for help in the [issues](https://github.com/tuna-os/escape-hatch/issues).
 
 ## 3. The administrator prompt
 
-Windows can ask: *"Do you want to allow this app to make changes to your device?"*
-The publisher text depends on the artifact's signature.
+Next, Windows shows the administrator prompt. It asks if the app can make
+changes to your device. The publisher line says **Unknown**, because the
+file has no signature. Click **Yes** to install the app.
 
-wootc needs administrator rights to create the Linux disk file and change the boot setup.
-It also reads the system information that it shows you.
-An unsigned executable has no verified publisher identity. Choose **Yes** only
-if you trust this exact download and intend to allow those changes. The native
-shell normally remains unelevated and requests elevation for its protected
-engine; the older Wails app uses a different launch path.
+The app shows this prompt again when you start a move. The move needs
+administrator rights to make the Linux disk file and to change the start
+settings of the computer. Click **Yes** only when you want to start that
+change.
 
-## 4. You're in
+## 4. Open the app
 
-From here, the matching installer takes over. Current source uses the tagline:
+The install shows a short progress bar, then closes. The app does not open
+by itself. To open it:
+
+1. Open the **Start** menu.
+2. Type `Escape Hatch`.
+3. Press **Enter**.
+
+From here, the app takes over. Current source uses the tagline:
 
 > Bring Windows to Linux — keep everything.
 
@@ -91,9 +91,8 @@ The **Install** button starts changes before you restart.
 The app creates the Linux disk file, copies boot files to the EFI system partition, and changes Windows startup settings.
 The installer describes each step as it happens.
 
-To uninstall, find the matching product under **Settings → Apps**. The older
-generic build registers **TunaOS (wootc)**; native setup uses its brand/package
-identity, so the entry can differ. Cleanup can fail and leave files or boot
+To remove the app, find **Escape Hatch** under **Settings → Apps**. Older
+builds use other names, for example **TunaOS (wootc)**. Cleanup can fail and leave files or boot
 state behind. Linux data removal is a separate choice in Manage.
 See the [user guide](user-guide.md#9-uninstall--put-everything-back) for the
 cleanup actions and data choices.

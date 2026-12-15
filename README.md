@@ -27,10 +27,41 @@ the newest release.
 | System | Download |
 |---|---|
 | Windows (installer) | [TunaOS-Media-Writer-Windows-x64.msi](https://github.com/tuna-os/escape-hatch/releases/latest/download/TunaOS-Media-Writer-Windows-x64.msi) |
-| Windows (Store package) | [EscapeHatch.msix](https://github.com/tuna-os/escape-hatch/releases/latest/download/EscapeHatch.msix) |
 | macOS | [TunaOS-Media-Writer-macOS.dmg](https://github.com/tuna-os/escape-hatch/releases/latest/download/TunaOS-Media-Writer-macOS.dmg) |
 | Linux (x86_64) | [TunaOS-Media-Writer-Linux-x86_64.flatpak](https://github.com/tuna-os/escape-hatch/releases/latest/download/TunaOS-Media-Writer-Linux-x86_64.flatpak) |
 | Linux (aarch64) | [TunaOS-Media-Writer-Linux-aarch64.flatpak](https://github.com/tuna-os/escape-hatch/releases/latest/download/TunaOS-Media-Writer-Linux-aarch64.flatpak) |
+
+On Windows, use the `.msi` file. The release also has `EscapeHatch.msix`.
+That file is for the Microsoft Store only. Windows does not install it
+from a download: the file has no signature.
+
+### Windows: the first start
+
+The Windows files have no publisher signature yet. Windows shows some
+warnings before the app opens. Each step is safe if you got the file from
+this page.
+
+1. **The browser warns.** Edge can say that the file "isn't commonly
+   downloaded". Click **...** next to the file, then **Keep**. Then click
+   **Show more**, then **Keep anyway**.
+2. **Open the file.** Open your Downloads folder, then double-click the
+   `.msi` file.
+3. **Windows protected your PC.** Click **More info**, then click
+   **Run anyway**.
+4. **The administrator prompt.** Windows asks: "Do you want to allow this
+   app to make changes to your device?" Click **Yes**.
+5. **Open the app.** The install shows a short progress bar, then closes.
+   The app does not open by itself. Open the **Start** menu, type
+   `Escape Hatch`, then press **Enter**.
+
+If Windows says that **Smart App Control** blocked the file, stop. You
+cannot continue with this file on that PC. Do not turn off Smart App
+Control: you cannot turn it on again without a new install of Windows.
+Ask for help in the
+[issues](https://github.com/tuna-os/escape-hatch/issues).
+
+The [Windows start guide](windows/docs/getting-started.md) shows each
+step in more detail.
 
 All releases, with checksums and signatures, are on the
 [releases page](https://github.com/tuna-os/escape-hatch/releases). To make install media with no app, use the browser builder at
