@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 )
 
@@ -211,47 +213,81 @@ func TestInstallPolicyKeepsTheNewVolumeChoice(t *testing.T) {
 	}
 }
 
-// The first validation of a native plan sees the new-volume choice of the
-// observation (#232): nightly 49492576042 refused "Replace Windows" as
-// "Linux stored on the BitLocker drive C:" because it did not.
-func TestValidationSeesTheObservedNewVolume(t *testing.T) {
+// The native plan check validates first, then binds the observed storage
+// and validates again (#232). The new-volume choice, and the "Replace
+// Windows" case of a C:-only BitLocker PC with it, comes only from the
+// observation. Nightly 49492576042 refused that case when the check
+// validated once before binding.
+func TestValidateNativePlanTakesTheNewVolumeOnlyFromTheObservation(t *testing.T) {
+	const image = "ghcr.io/tuna-os/yellowfin:gnome"
 	offer, _ := newVolumeOffer(bitLockerC("FullyEncrypted", "On", 100), "0123456789abcdef", uint64(200)<<30)
-	snapshot := NativeConfigurationSnapshot{StorageStatus: "observed", Storage: []NativeConfigurationStorage{offer}}
-	plan := InstallConfig{Username: "alice", StorageDrive: "C", DiskSizeGB: 30, ReplaceWindows: true}
-	if !withObservedNewVolume(snapshot, plan).newVolume {
-		t.Fatal("the offer of a new volume did not reach the plan")
-	}
+	snapshot := NativeConfigurationSnapshot{StorageStatus: "observed", Storage: []NativeConfigurationStorage{offer},
+		Images: []NativeConfigurationImage{{Image: Image{ImageRef: image}, Admitted: true}}}
+	var rooms int
 	policy := installPolicy{
 		support:       supportPolicyFor("beta", Branding{}, true),
 		systemInfo:    func() SystemInfo { return SystemInfo{BitLockerOn: true, BitLockerState: "on"} },
 		checkPlatform: func(InstallConfig) error { return nil },
 		checkSpace:    func(context.Context, InstallConfig) error { return nil },
-		checkRoom:     func(context.Context, InstallConfig) error { return nil },
-		profiles:      func(string, []ProfileAccount) ([]ProfileAccount, error) { return nil, nil },
+		checkRoom: func(_ context.Context, cfg InstallConfig) error {
+			rooms++
+			if !cfg.newVolume || cfg.storageUnbound {
+				return errors.New("room checked without the observed storage")
+			}
+			return nil
+		},
+		profiles: func(string, []ProfileAccount) ([]ProfileAccount, error) { return nil, nil },
 	}
-	if _, err := policy.validate(context.Background(), withObservedNewVolume(snapshot, plan)); err != nil {
-		t.Fatalf("Replace Windows through the new volume refused: %v", err)
+	var order []string
+	validate := func(cfg InstallConfig) (InstallConfig, error) {
+		order = append(order, fmt.Sprintf("validate unbound=%v new=%v", cfg.storageUnbound, cfg.newVolume))
+		return policy.validate(context.Background(), cfg)
 	}
-	if _, err := policy.validate(context.Background(), plan); err == nil {
-		t.Fatal("without the observation the plan is Linux on the BitLocker C:, and must refuse")
+	observe := func() (NativeConfigurationSnapshot, error) { order = append(order, "observe"); return snapshot, nil }
+	forged := InstallConfig{Username: "alice", ImageRef: image, StorageDrive: "C", DiskSizeGB: 30, ReplaceWindows: true, newVolume: true}
+	validated, binding, err := validateNativePlan(forged, validate, observe)
+	if err != nil {
+		t.Fatalf("Replace Windows through the observed new volume refused: %v", err)
+	}
+	want := []string{"validate unbound=true new=false", "observe", "validate unbound=false new=true"}
+	if fmt.Sprint(order) != fmt.Sprint(want) {
+		t.Fatalf("order %v, want %v", order, want)
+	}
+	if !validated.newVolume || validated.storageUnbound || !binding.volume.NewVolume || rooms != 1 {
+		t.Fatalf("validated=%+v rooms=%d", validated, rooms)
 	}
 
-	forged := plan
-	forged.newVolume = true
+	// The same letter as an ordinary volume: the second validation refuses
+	// Linux on the BitLocker C:, whatever the request said.
 	plain := snapshot
 	plain.Storage = []NativeConfigurationStorage{offer}
 	plain.Storage[0].NewVolume = false
-	if withObservedNewVolume(plain, forged).newVolume {
-		t.Fatal("an ordinary volume kept a new-volume choice")
+	if _, _, err := validateNativePlan(forged, validate, func() (NativeConfigurationSnapshot, error) { return plain, nil }); err == nil {
+		t.Fatal("a request lifted the refusal without the observed offer")
 	}
-	twice := snapshot
-	twice.Storage = []NativeConfigurationStorage{offer, offer}
-	if withObservedNewVolume(twice, plan).newVolume {
-		t.Fatal("an ambiguous drive letter made a new volume")
+
+	// Outside drive mode the pair stays refused (until an E2E passes).
+	policy.support = supportPolicyFor("stable", Branding{}, false)
+	if _, _, err := validateNativePlan(forged, validate, observe); err == nil {
+		t.Fatal("stable accepted Replace Windows through the new volume")
 	}
-	unobserved := snapshot
-	unobserved.StorageStatus = "failed"
-	if withObservedNewVolume(unobserved, plan).newVolume {
-		t.Fatal("storage that was not observed made a new volume")
+	policy.support = supportPolicyFor("beta", Branding{}, true)
+
+	// A plan the first validation refuses never reaches the observation.
+	order = nil
+	if _, _, err := validateNativePlan(InstallConfig{Username: "alice", ImageRef: image, StorageDrive: "C", DiskSizeGB: 30, Encryption: "tpm2-luks"}, validate, observe); err == nil || len(order) != 1 {
+		t.Fatalf("refused plan: err=%v order=%v", err, order)
+	}
+}
+
+// A failed storage read returns its own cause, not only "could not
+// observe" (nightly 49514805141 recorded no reason).
+func TestValidateNativePlanReturnsTheObservationError(t *testing.T) {
+	cause := errors.New("native storage query: context deadline exceeded in phase read-protection")
+	validate := func(cfg InstallConfig) (InstallConfig, error) { return cfg, nil }
+	_, _, err := validateNativePlan(InstallConfig{StorageDrive: "C"}, validate,
+		func() (NativeConfigurationSnapshot, error) { return NativeConfigurationSnapshot{}, cause })
+	if !errors.Is(err, cause) || !strings.Contains(err.Error(), "read-protection") {
+		t.Fatalf("the cause was lost: %v", err)
 	}
 }

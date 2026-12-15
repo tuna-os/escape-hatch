@@ -200,8 +200,12 @@ func (p installPolicy) validate(ctx context.Context, cfg InstallConfig) (Install
 		if p.checkRoom == nil {
 			return InstallConfig{}, fmt.Errorf("replacing Windows is not available in this installer")
 		}
-		if err := p.checkRoom(ctx, cfg); err != nil {
-			return InstallConfig{}, err
+		// The room depends on where root.disk goes: the second validation,
+		// with the observed storage, checks it.
+		if !cfg.storageUnbound {
+			if err := p.checkRoom(ctx, cfg); err != nil {
+				return InstallConfig{}, err
+			}
 		}
 	}
 	accounts, err := p.profiles(cfg.Username, cfg.ProfileAccounts)
@@ -262,7 +266,7 @@ func replaceWindowsRefusal(cfg InstallConfig, si SystemInfo, bitLockerAllowed bo
 		return fmt.Errorf(later, "on a PC with BitLocker drive encryption")
 	case si.BitLockerOn && si.BitLockerState != "on":
 		return fmt.Errorf(later, "while Windows is still changing the encryption of drive C:")
-	case si.BitLockerOn && onC:
+	case si.BitLockerOn && onC && !cfg.storageUnbound:
 		// A BitLocker C: keeps Linux on an unencrypted drive (#61); Linux
 		// cannot start from a file inside the encrypted C:.
 		return fmt.Errorf(later, "when Linux is stored on the BitLocker drive C:")

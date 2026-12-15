@@ -98,6 +98,11 @@ type InstallConfig struct {
 	// request: the install first makes a new, unencrypted volume from free
 	// space on the BitLocker C: and stores Linux there.
 	newVolume bool
+	// storageUnbound is set only by the engine, for the first validation of
+	// a native plan, before the storage is observed (validateNativePlan).
+	// The checks that depend on the bound storage wait for the second
+	// validation, which runs with the observed choice.
+	storageUnbound bool
 }
 
 // ProgressEvent is emitted during install for the frontend progress bar.

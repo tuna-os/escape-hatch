@@ -48,29 +48,45 @@ func bindNativeInstallPlan(snapshot NativeConfigurationSnapshot, plan InstallCon
 	return binding, nil
 }
 
-// withObservedNewVolume marks a plan whose chosen storage is the engine's
-// offer of a new volume, before the plan is validated. The policy then sees
-// the plan as it runs: root.disk on the new volume, not on the BitLocker C:
-// that gives the space (#232). Nightly 49492576042 refused "Replace Windows"
-// here as "Linux stored on the BitLocker drive C:", because the first
-// validation ran before the binding set the choice. Only the observation
-// sets it, never a request; apply sets it again from the binding.
-func withObservedNewVolume(snapshot NativeConfigurationSnapshot, plan InstallConfig) InstallConfig {
+// validateNativePlan is the order of the native plan check (#232):
+//
+//  1. Validate the plan as requested, with the storage not yet bound
+//     (storageUnbound): the checks that depend on where root.disk goes wait.
+//  2. Observe the storage. A failure returns the observation's own error.
+//  3. Bind the plan to the observed volume and image, and apply what the
+//     binding decided (a new-volume offer sets newVolume).
+//  4. Validate again, fully, with the observed choice.
+//
+// The new-volume choice, and with it the "Replace Windows" case of a
+// C:-only BitLocker PC, comes only from the observation, never from the
+// request. Nightly 49492576042 refused that case in step 1 of the old
+// order, which validated once before binding; 49514805141 lost the plan
+// check when the storage read ran first, before validation.
+func validateNativePlan(plan InstallConfig, validate func(InstallConfig) (InstallConfig, error),
+	observe func() (NativeConfigurationSnapshot, error)) (InstallConfig, nativeInstallPlanBinding, error) {
 	plan.newVolume = false
-	if snapshot.StorageStatus != "observed" {
-		return plan
+	plan.storageUnbound = true
+	first, err := validate(plan)
+	if err != nil {
+		return InstallConfig{}, nativeInstallPlanBinding{}, err
 	}
-	var match *NativeConfigurationStorage
-	for i := range snapshot.Storage {
-		if snapshot.Storage[i].DriveLetter == plan.StorageDrive {
-			if match != nil {
-				return plan
-			}
-			match = &snapshot.Storage[i]
-		}
+	snapshot, err := observe()
+	if err != nil {
+		return InstallConfig{}, nativeInstallPlanBinding{}, fmt.Errorf("the engine could not observe this computer's storage: %w", err)
 	}
-	plan.newVolume = match != nil && match.NewVolume
-	return plan
+	first.storageUnbound = false
+	binding, err := bindNativeInstallPlan(snapshot, first)
+	if err != nil {
+		return InstallConfig{}, nativeInstallPlanBinding{}, err
+	}
+	second, err := validate(binding.apply(first))
+	if err != nil {
+		return InstallConfig{}, nativeInstallPlanBinding{}, err
+	}
+	if second.storageUnbound || second.newVolume != binding.volume.NewVolume {
+		return InstallConfig{}, nativeInstallPlanBinding{}, fmt.Errorf("the plan check lost the observed storage choice")
+	}
+	return second, binding, nil
 }
 
 // apply carries what the binding decided into the validated plan: an offer of
