@@ -290,6 +290,10 @@ the script path proves (`el10-gnome-win11pro-bitlocker`):
 - Only E2E drive mode offers the new volume until an E2E run proves it.
 - Status: not proven. The E2E cell is the nightly with `bitlocker=on` and
   `gui_install`.
+- Nightly 49416426220 restored the base image of Windows from the cache.
+  For 30 minutes, the fixture script did not show the state of C:. The
+  run stopped before the installer started. The harness now prints the raw
+  state of C: when the fixture script shows no state.
 
 ## Historical native-cycle evidence (KVM E2E rig: Windows 11 + TPM 2.0 + Secure Boot)
 
