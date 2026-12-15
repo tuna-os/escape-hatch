@@ -82,6 +82,12 @@ jobs:
           - 'iso-builder/native/go.mod'
           - 'iso-builder/app/public/**'
           - '.github/workflows/helper.yml'
+          # The Bootables link check (helper.yml) uses the Linux link parser
+          # and the migrate catalog.
+          - 'linux/tests/bootables_links_e2e.py'
+          - 'linux/tunaos_media_writer/launch.py'
+          - 'linux/tunaos_media_writer/migrate.py'
+          - 'catalog/catalog.json'
         iso-builder-ci:
           - 'iso-builder/**'
           - '.github/workflows/iso-builder-*.yml'

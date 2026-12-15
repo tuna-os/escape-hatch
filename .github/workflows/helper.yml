@@ -24,6 +24,10 @@ on:
       - iso-builder/native/go.mod
       - iso-builder/app/public/**
       - .github/workflows/helper.yml
+      - linux/tests/bootables_links_e2e.py
+      - linux/tunaos_media_writer/launch.py
+      - linux/tunaos_media_writer/migrate.py
+      - catalog/catalog.json
   workflow_dispatch:
     inputs:
       engine_smoke:
@@ -231,6 +235,14 @@ jobs:
           checkkey ghcr.io/ublue-os/bluefin:stable ublue-os/bluefin@main:no-such-key.pub "$ublue" no-key
           checkkey ghcr.io/hanthor/bst-template-test/live-iso:latest ublue-os/bluefin@main:cosign.pub "$ublue" unsigned
           checkkey quay.io/almalinuxorg/atomic-desktop-gnome:latest AlmaLinux/atomic-desktop@main:cosign.pub "$alma" signature
+
+      # The install buttons of https://bootables.org, followed as a person
+      # does: the site's signed catalog names each link; the Linux app's own
+      # parser opens it; the helper verifies the catalog bundle and the image
+      # signature for a build link; the shipped migrate catalog resolves a
+      # migrate link to the listing's own tag (escape-hatch#245).
+      - name: Bootables links open the app and pass the helper's checks
+        run: python3 linux/tests/bootables_links_e2e.py --helper "$RUNNER_TEMP/tunaos-media-helper" --max-checks 8
 
   cross:
     name: build (${{ matrix.goos }}/${{ matrix.goarch }})
