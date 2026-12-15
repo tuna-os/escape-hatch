@@ -142,6 +142,17 @@ apps_path = os.path.join(BOX, "macos/apps.json")
 if "apps" in by_category:
     apps = json.load(open(apps_path)) if os.path.isfile(apps_path) else {}
     emit(apps.get("source") == "macos" and bool(apps.get("apps")), "apps", f"{len(apps.get('apps', []))} apps listed")
+    # wootc-detect-apps matched each bundle ID that the catalog knows (D13).
+    catalog_path = "/usr/lib/wootc/migration/lib/app-catalog.json"
+    catalog = json.load(open(catalog_path)).get("applications", []) if os.path.isfile(catalog_path) else []
+    by_bundle = {b.lower(): a for a in catalog for b in a.get("match", {}).get("macosBundleId", [])}
+    bridge_path = os.path.join(HOME, ".config/wootc/bridge-apps.json")
+    bridge = json.load(open(bridge_path)) if os.path.isfile(bridge_path) else {}
+    found = {a.get("app"): a.get("flatpak") for a in bridge.get("apps", [])}
+    known = [by_bundle[a["bundleId"].lower()] for a in apps.get("apps", []) if a.get("bundleId", "").lower() in by_bundle]
+    emit(bool(known), "apps", f"{len(known)} listed apps are in the catalog")
+    for app in known:
+        emit(found.get(app["id"]) == app["flatpak"], "apps", f"{app['id']} -> {found.get(app['id'])}")
 
 print(f"SUMMARY\t{failures} failed")
 sys.exit(1 if failures else 0)

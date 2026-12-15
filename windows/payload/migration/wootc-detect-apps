@@ -360,6 +360,75 @@ PY
 )
 fi
 
+# ── macOS app list (D13 in macos/docs/MIGRATION.md) ────────────────────────
+# A Mac moving box has no registry list. The Mac exporter writes
+# macos/apps.json instead: the bundle ID, name and version of each .app.
+# A bundle ID matches a catalog app when it is equal, case ignored, to one of
+# the app's match.macosBundleId values in the shared app catalog
+# (bootc-migrate/catalog/apps.json). The first app in file order wins. These
+# entries get "origin":"macos", and no Windows app data is copied for them.
+MAC_APPS="$INSTALL_ROOT/macos/apps.json"
+APP_CATALOG=""
+for candidate in "${WOOTC_APP_CATALOG:-}" \
+    "$base/lib/app-catalog.json" \
+    "$base/../lib/wootc/app-catalog.json" \
+    /usr/lib/wootc/migration/lib/app-catalog.json \
+    "$base/../../../bootc-migrate/catalog/apps.json"; do
+    if [[ -n "$candidate" && -f "$candidate" ]]; then
+        APP_CATALOG="$candidate"
+        break
+    fi
+done
+mac_first=${#entries[@]}
+if [[ -f "$MAC_APPS" && -z "$APP_CATALOG" ]]; then
+    log "WARNING: the app catalog is not installed; apps from the Mac are not matched"
+elif [[ -f "$MAC_APPS" ]]; then
+    declare -A mac_have
+    for entry in "${entries[@]}"; do
+        app_name=$(echo "$entry" | sed -n 's/.*"app":"\([^"]*\)".*/\1/p')
+        [[ -n "$app_name" ]] && mac_have["$app_name"]=1
+    done
+
+    while IFS=$'\t' read -r app_key flatpak session note bundle_id; do
+        if [[ -z "${mac_have[$app_key]:-}" ]]; then
+            add "$app_key" "$flatpak" "$session" false "$note"
+            mac_have["$app_key"]=1
+            log "macOS: $bundle_id → $app_key ($flatpak)"
+        fi
+    done < <(python3 - "$MAC_APPS" "$APP_CATALOG" <<'PY'
+import json
+import sys
+
+try:
+    with open(sys.argv[1], encoding="utf-8") as stream:
+        listing = json.load(stream)
+    programs = listing.get("apps", []) if listing.get("source") == "macos" else []
+except (OSError, ValueError, AttributeError):
+    programs = []
+with open(sys.argv[2], encoding="utf-8") as stream:
+    catalog = json.load(stream).get("applications", [])
+SESSIONS = {"portable", "signin", "none"}
+for program in programs if isinstance(programs, list) else []:
+    bundle_id = program.get("bundleId", "") if isinstance(program, dict) else ""
+    if not isinstance(bundle_id, str) or not bundle_id.strip():
+        continue
+    wanted = bundle_id.strip().lower()
+    for app in catalog:
+        ids = app.get("match", {}).get("macosBundleId", [])
+        if not app.get("flatpak") or wanted not in (i.lower() for i in ids):
+            continue
+        session = app.get("portability", "signin")
+        note = " ".join(app.get("note", "Installed on the Mac.").split())
+        print("\t".join((app["id"], app["flatpak"], session if session in SESSIONS else "signin",
+                         note, bundle_id.strip())))
+        break
+PY
+)
+fi
+for ((i = mac_first; i < ${#entries[@]}; i++)); do
+    entries[i]="${entries[$i]%\}},\"origin\":\"macos\"}"
+done
+
 # ── Flatpak state ───────────────────────────────────────────────────────────
 # `installed` is what this system's Flatpak installation says, checked per
 # app — not whether the installer was asked for it.
@@ -637,6 +706,9 @@ try:
         home.record(".config/wootc/bridge-apps.json", {**result, "status": "partial"})
         for app in entries:
             if app["app"] not in ("vscode", "telegram", "signal", "thunderbird", "obs"):
+                continue
+            # A Mac app has no Windows app data to copy.
+            if app.get("origin") == "macos":
                 continue
             app["copied"] = False
             try:

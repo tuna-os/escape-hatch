@@ -400,6 +400,11 @@ a plain result: "moves", "moves, sign in again", or "stays on the Mac".
 - **D13: the app map.** Recommendation: add a `macosBundleId` match to the
   shared `bootc-migrate/catalog/apps.json`. `wootc-detect-apps` then reads the
   same source on both platforms.
+  Built: `wootc-detect-apps` reads `macos/apps.json` from the box. It
+  compares each bundle ID with `match.macosBundleId` in the catalog, case
+  ignored. The Linux import job installs the catalog as
+  `/usr/lib/wootc/migration/lib/app-catalog.json`. The tests are in
+  `windows/tests/unit/app-catalog-macos.bats`.
 - **D14: Apple wallpapers.** Apple's wallpapers are under Apple's licence.
   Recommendation: copy only pictures that the person added. For an Apple
   wallpaper, choose the TunaOS wallpaper that is closest in colour.
