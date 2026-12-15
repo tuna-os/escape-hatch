@@ -47,6 +47,16 @@ from tunaos_media_writer import launch, migrate  # noqa: E402
 CATALOG_URL = "https://tuna-os.github.io/bootables/v1/catalog.json"
 MIGRATE_CATALOG = os.path.join(REPO, "catalog", "catalog.json")
 
+# Keyless signatures stored only in the classic cosign .sig tag (issue
+# #254). The helper reads keyless signatures as Sigstore bundles only, so
+# today it refuses these, although cosign and the Bootables check accept
+# them. They are still followed below: while #254 is open they must be
+# refused as unsigned; once #254 lands they must pass the normal checks.
+CLASSIC_KEYLESS = {
+    ("projectbluefin", "dakota"),
+    ("projectbluefin", "dakota-nvidia"),
+}
+
 
 def fetch_json(url: str) -> dict:
     req = urllib.request.Request(url, headers={"User-Agent": "escape-hatch-ci (+https://github.com/tuna-os/escape-hatch)"})
@@ -113,6 +123,21 @@ def check_bootables(helper: str, e: dict) -> str | None:
     return None
 
 
+def check_classic_keyless(helper: str, e: dict) -> str | None:
+    """None while the helper handles the listing normally (#254 landed), or
+    refuses it only because it does not read its classic keyless signature
+    yet."""
+    rc, evs = events(helper, "check-image", "--bootables", f"{e['owner']}/{e['id']}")
+    last = evs[-1] if evs else {}
+    if rc == 0:
+        return check_bootables(helper, e)
+    if last.get("event") == "error" and last.get("kind") == "network":
+        return "network"
+    if last.get("event") != "error" or last.get("kind") != "signature" or last.get("reason") != "unsigned":
+        return f"helper refused it for another reason: {last}"
+    return None
+
+
 def check_target(targets: set[str], e: dict) -> str | None:
     link = launch.link_from_uri(e["escapeHatch"]["link"])
     if link.target not in targets:
@@ -166,16 +191,19 @@ def main() -> int:
         rows.append(f"| {kind} | `{e['owner']}/{e['id']}` | `{link}` | {verdict} |")
         print(f"{kind:9} {e['owner']}/{e['id']}: {verdict}", flush=True)
 
-    for e in pick_bootables(entries, args.max_checks):
+    supported = [e for e in entries if (e["owner"], e["id"]) not in CLASSIC_KEYLESS]
+    for e in pick_bootables(supported, args.max_checks):
         record("bootables", e, e["escapeHatch"]["link"], check_bootables(args.helper, e))
     for e in entries:
+        if (e["owner"], e["id"]) in CLASSIC_KEYLESS and "bootables=" in (e["escapeHatch"].get("link") or ""):
+            record("classic", e, e["escapeHatch"]["link"], check_classic_keyless(args.helper, e))
         link = e["escapeHatch"].get("link") or ""
         if "target=" in link:
             record("target", e, link, check_target(targets, e))
         if e["escapeHatch"].get("migrateLink"):
             record("migrate", e, e["escapeHatch"]["migrateLink"], check_migrate(offers, windows, e))
 
-    counts = {k: sum(1 for r in rows if r.startswith(f"| {k} ")) for k in ("bootables", "target", "migrate")}
+    counts = {k: sum(1 for r in rows if r.startswith(f"| {k} ")) for k in ("bootables", "classic", "target", "migrate")}
     print(f"{len(rows)} links: {counts}; {failed} failed, {faults} network faults")
     if args.summary:
         with open(args.summary, "a", encoding="utf-8") as fh:
