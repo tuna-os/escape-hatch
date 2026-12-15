@@ -269,6 +269,10 @@ E2E run has carried it through yet. Only E2E drive mode allows it.
   any "Replace Windows" step. The run did not record the phase that failed.
   The harness now runs the same query before the shell starts and prints
   its phases.
+- Nightly 49403148521 stopped in the harness, before the shell started.
+  The query probe had a bug: with no output, it ended the run. The probe
+  now cannot fail the run. The cause of the storage query failure is still
+  not known.
 
 ## Historical native-cycle evidence (KVM E2E rig: Windows 11 + TPM 2.0 + Secure Boot)
 

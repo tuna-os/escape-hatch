@@ -301,10 +301,16 @@ $o = & "$env:windir\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -
 $rc = $LASTEXITCODE
 Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue
 "probe-exit=" + $rc + " ms=" + $sw.ElapsedMilliseconds
-$o | ForEach-Object { "probe: " + [string]$_ }' 2>&1 | tr -d '
-') || true
-    printf '%s
-' "$out" | grep -E '^(probe-exit=|probe: )' | grep -v 'storage-cost|' | tail -25 | sed 's/^/    storage-query: /'
+$o | ForEach-Object { "probe: " + [string]$_ }' 2>&1 | tr -d '\r') || true
+    # Diagnostic only: never the verdict of the caller. Under pipefail a grep
+    # that matched nothing ended nightly 49403148521 here.
+    out=$(printf '%s\n' "$out" | grep -E '^(probe-exit=|probe: )' | grep -v 'storage-cost|' | tail -25 || true)
+    if [ -n "$out" ]; then
+        printf '%s\n' "$out" | sed 's/^/    storage-query: /'
+    else
+        info "storage query probe: no output from the guest"
+    fi
+    return 0
 }
 
 # PowerShell for the GUI staging script: the storage volume gets the same
