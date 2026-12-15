@@ -19,7 +19,7 @@ import Foundation
 ///     tunaos-media-writer://build?target=…&cell=REF&digest=sha256:…
 ///     Bootsahi --migrate ohio
 ///     tunaos-media-writer://migrate?image=ohio
-///     tunaos-media-writer://migrate?image=…&digest=sha256:…&switch=replace
+///     tunaos-media-writer://migrate?image=…&switch=replace
 ///
 /// Only the form is checked here; whether the catalog offers the target is
 /// `FlowAction.openTarget`'s decision, and whether it offers the migrate
@@ -41,7 +41,9 @@ public enum LaunchLink {
         case digestWithoutCell
         case missingImage
         case invalidImage
-        case digestWithoutImageRef
+        /// A migrate link names a system, never a digest: the catalog
+        /// decides which build is installed.
+        case migrateDigest
         case invalidSwitch
     }
 
@@ -77,46 +79,36 @@ public enum LaunchLink {
         return host
     }
 
-    /// A parsed migrate link. `digest` is "" when absent; `switchMode` is
-    /// "keep" when absent.
+    /// A parsed migrate link. `switchMode` is "keep" when absent. It
+    /// carries no digest: the install pulls the catalog's own ref, so the
+    /// new system follows that tag for its updates.
     public struct MigrateLink: Equatable, Sendable {
         public var image: String
-        public var digest: String
         public var switchMode: String
 
-        public init(image: String, digest: String = "", switchMode: String = "keep") {
+        public init(image: String, switchMode: String = "keep") {
             self.image = image
-            self.digest = digest
             self.switchMode = switchMode
         }
 
-        /// The offered entry a link names and the exact ref the install
-        /// pulls, or nil when no offered entry matches. An entry id names
-        /// the entry; an OCI ref names the entry whose image it is. A
-        /// digest pin (from `digest=` or from a `@sha256:` ref) names the
-        /// same image by its repository, and the install then pulls the
-        /// pinned digest instead of the tag. A ref that names no offered
-        /// image is refused: the catalog, not the link, decides what this
-        /// Mac may install. `id` is "" for an entry without a catalog id.
+        /// The offered entry a link names and the ref the install pulls,
+        /// or nil when no offered entry matches. An entry id names the
+        /// entry; an OCI ref names the entry whose image it is, tag
+        /// included. The install always pulls the entry's own catalog ref.
+        /// A ref with a digest, or one that names no offered image, is
+        /// refused: the catalog, not the link, decides what this Mac may
+        /// install. `id` is "" for an entry without a catalog id.
         public func resolve(in offers: [(id: String, imgref: String)])
             -> (imgref: String, effectiveRef: String)? {
+            let parts = LaunchLink.ociParts(image)
             for offer in offers {
                 if !offer.id.isEmpty, offer.id == image {
-                    let pin = digest.dropFirst(7) // digest is "" or "sha256:…"
-                    if !pin.isEmpty, let parts = LaunchLink.ociParts(offer.imgref) {
-                        return (offer.imgref, "\(parts.host)\(parts.path)@sha256:\(pin)")
-                    }
                     return (offer.imgref, offer.imgref)
                 }
-                guard let parts = LaunchLink.ociParts(image),
+                guard let parts, parts.digest.isEmpty, !parts.tag.isEmpty,
                       let offerParts = LaunchLink.ociParts(offer.imgref),
-                      (parts.host, parts.path) == (offerParts.host, offerParts.path)
+                      (parts.host, parts.path, parts.tag) == (offerParts.host, offerParts.path, offerParts.tag)
                 else { continue }
-                let pin = digest.isEmpty ? parts.digest : String(digest.dropFirst(7))
-                if !parts.tag.isEmpty, parts.tag != offerParts.tag, pin.isEmpty { continue }
-                if !pin.isEmpty {
-                    return (offer.imgref, "\(parts.host)\(parts.path)@sha256:\(pin)")
-                }
                 return (offer.imgref, offer.imgref)
             }
             return nil
@@ -124,7 +116,7 @@ public enum LaunchLink {
     }
 
     /// The `tunaos-media-writer://migrate?image=ID` link: the image to move
-    /// to, with its optional digest pin and switch mode.
+    /// to, with its optional switch mode. A `digest` is refused.
     public static func migrate(from url: URL) throws -> MigrateLink {
         guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
               parts.scheme?.lowercased() == scheme
@@ -134,29 +126,23 @@ public enum LaunchLink {
         }
         let items = parts.queryItems ?? []
         let images = items.filter { $0.name == "image" }.compactMap(\.value)
-        let digests = items.filter { $0.name == "digest" }.compactMap(\.value)
         let switches = items.filter { $0.name == "switch" }.compactMap(\.value)
         guard images.count == 1, !images[0].isEmpty else { throw Failure.missingImage }
-        guard digests.count <= 1 else { throw Failure.invalidDigest }
+        guard !items.contains(where: { $0.name == "digest" }) else { throw Failure.migrateDigest }
         guard switches.count <= 1 else { throw Failure.invalidSwitch }
         let image = try migrateImage(images[0])
-        let digest = digests.first ?? ""
-        if !digest.isEmpty {
-            guard digest.hasPrefix("sha256:"),
-                  digest.count == 7 + 64,
-                  digest.dropFirst(7).allSatisfy({ $0.isASCII && $0.isHexDigit })
-            else { throw Failure.invalidDigest }
-            guard ociParts(image) != nil else { throw Failure.digestWithoutImageRef }
-        }
         let switchMode = switches.first ?? "keep"
         guard switchModes.contains(switchMode) else { throw Failure.invalidSwitch }
-        return MigrateLink(image: image, digest: digest, switchMode: switchMode)
+        return MigrateLink(image: image, switchMode: switchMode)
     }
 
-    /// The `--migrate` value: a migrate-catalog entry id or an OCI ref.
+    /// The `--migrate` value: a migrate-catalog entry id or an OCI ref with
+    /// a tag. A ref with @sha256: is refused: the catalog, not the link,
+    /// decides which build is installed.
     public static func migrateImage(_ value: String) throws -> String {
-        guard !value.isEmpty, value.count <= 1024,
-              isName(value[...]) || ociParts(value) != nil
+        guard !value.isEmpty, value.count <= 1024 else { throw Failure.invalidImage }
+        guard !value.contains("@sha256:") else { throw Failure.migrateDigest }
+        guard isName(value[...]) || (ociParts(value).map { $0.digest.isEmpty } ?? false)
         else { throw Failure.invalidImage }
         return value
     }

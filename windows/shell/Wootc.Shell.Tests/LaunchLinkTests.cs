@@ -156,7 +156,6 @@ public sealed class LaunchLinkTests
     [InlineData("bazzite")]
     [InlineData("yellowfin-gnome")]
     [InlineData("ghcr.io/tuna-os/ohio:stable")]
-    [InlineData("ghcr.io/tuna-os/ohio@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")]
     [InlineData("ghcr.io:443/tuna-os/ohio:stable")]
     public void MigrateImagesAreEntryIdsOrImageReferences(string image)
     {
@@ -188,12 +187,10 @@ public sealed class LaunchLinkTests
             LaunchLink.Parse("tunaos-media-writer://migrate?image=ohio").Migrate);
         Assert.Equal(new MigrateRequest("ghcr.io/tuna-os/ohio:stable"),
             LaunchLink.Parse("tunaos-media-writer://migrate?image=ghcr.io%2Ftuna-os%2Fohio%3Astable").Migrate);
-        Assert.Equal(new MigrateRequest("bazzite", "", "replace"),
+        Assert.Equal(new MigrateRequest("bazzite", "replace"),
             LaunchLink.Parse("tunaos-media-writer://migrate?image=bazzite&switch=replace").Migrate);
-        Assert.Equal(new MigrateRequest("ohio", "", "try"),
+        Assert.Equal(new MigrateRequest("ohio", "try"),
             LaunchLink.Parse("tunaos-media-writer://migrate?image=ohio&switch=try").Migrate);
-        Assert.Equal(new MigrateRequest("ghcr.io/tuna-os/ohio:stable", Digest),
-            LaunchLink.Parse($"tunaos-media-writer://migrate?image=ghcr.io%2Ftuna-os%2Fohio%3Astable&digest={Digest}").Migrate);
         Assert.Equal(new MigrateRequest("ohio"),
             LaunchLink.Parse("tunaos-media-writer://migrate/?image=ohio").Migrate);
         Assert.Equal(new MigrateRequest("ohio"),
@@ -215,9 +212,12 @@ public sealed class LaunchLinkTests
     }
 
     [Theory]
-    [InlineData("tunaos-media-writer://migrate?image=ohio&digest=" + Digest, LaunchLink.BadDigest)]
-    [InlineData("tunaos-media-writer://migrate?image=ohio&digest=sha256:xyz", LaunchLink.BadDigest)]
-    [InlineData("tunaos-media-writer://migrate?image=ohio&digest=" + Digest + "&digest=" + Digest, LaunchLink.BadDigest)]
+    [InlineData("tunaos-media-writer://migrate?image=ohio&digest=" + Digest, LaunchLink.MigrateDigest)]
+    [InlineData("tunaos-media-writer://migrate?image=ghcr.io%2Ftuna-os%2Fohio%3Astable&digest=" + Digest, LaunchLink.MigrateDigest)]
+    [InlineData("tunaos-media-writer://migrate?image=ghcr.io%2Ftuna-os%2Fohio%3Aanything&digest=" + Digest, LaunchLink.MigrateDigest)]
+    [InlineData("tunaos-media-writer://migrate?image=ohio&digest=sha256:xyz", LaunchLink.MigrateDigest)]
+    [InlineData("tunaos-media-writer://migrate?image=ohio&digest=" + Digest + "&digest=" + Digest, LaunchLink.MigrateDigest)]
+    [InlineData("tunaos-media-writer://migrate?image=ghcr.io%2Ftuna-os%2Fohio%40" + Digest, "This link cannot be opened. \"ghcr.io/tuna-os/ohio@" + Digest + "\" is not a migrate-catalog entry id or an image reference such as ghcr.io/tuna-os/ohio:stable.")]
     [InlineData("tunaos-media-writer://migrate?image=ohio&switch=replace&switch=keep", LaunchLink.BadSwitch)]
     [InlineData("tunaos-media-writer://migrate?image=ohio&switch=whole", LaunchLink.BadSwitch)]
     public void MigrateLinksAddTheirRefusals(string link, string refusal)

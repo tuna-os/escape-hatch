@@ -45,7 +45,7 @@ _ENTRY_ID = re.compile(r"[a-z0-9][a-z0-9._-]*")
 # wholesale, or try first.
 SWITCH_MODES = ("keep", "replace", "try")
 
-# A manifest digest pins the exact image bytes the link means.
+# A manifest digest pins the exact image bytes a build link's cell means.
 _DIGEST = re.compile(r"sha256:[0-9a-fA-F]{64}")
 
 # A cell in a link is a registry reference and nothing else: host/path:tag or
@@ -81,11 +81,11 @@ class Link:
 
 @dataclass(frozen=True)
 class MigrateLink:
-    """A parsed migrate link: the image to move to, the manifest digest
-    pin ("" when absent) and the switch mode to pre-select."""
+    """A parsed migrate link: the image to move to and the switch mode to
+    pre-select. It carries no digest: the move installs the catalog's own
+    reference, so the new system follows that tag for its updates."""
 
     image: str
-    digest: str = ""
     switch: str = "keep"
 
 
@@ -105,9 +105,13 @@ def bootables_listing(value: str) -> str:
 
 
 def migrate_image(value: str) -> str:
-    """The `--migrate` value: a migrate-catalog entry id or an OCI ref."""
+    """The `--migrate` value: a migrate-catalog entry id or an OCI ref with
+    a tag. A ref with @sha256: is refused: the catalog, not the link,
+    decides which build is installed."""
     if len(value) > 1024:
         raise LinkError(f"{value!r} is too long for a migrate image")
+    if "@" in value:
+        raise LinkError(f"{value!r}: a migrate link names a system, never a digest")
     if _ENTRY_ID.fullmatch(value) or _CELL_REF.fullmatch(value):
         return value
     raise LinkError(f"{value!r} is not a migrate-catalog entry id or an image reference")
@@ -196,7 +200,7 @@ def action_from_uri(uri: str) -> str:
 
 def migrate_from_uri(uri: str) -> MigrateLink:
     """The image of a `tunaos-media-writer://migrate?image=ID` link, with
-    its optional digest pin and switch mode."""
+    its optional switch mode. A `digest` is refused."""
     parts = urlsplit(uri)
     if parts.scheme.lower() != SCHEME:
         raise LinkError(f"{uri!r} is not a {SCHEME}:// link")
@@ -204,19 +208,15 @@ def migrate_from_uri(uri: str) -> MigrateLink:
         raise LinkError(f"{uri!r}: unknown action (expected {SCHEME}://{MIGRATE_ACTION}?image=ID)")
     query = parse_qs(parts.query)
     images = query.get("image", [])
-    digests = query.get("digest", [])
     switches = query.get("switch", [])
     if len(images) != 1:
         raise LinkError(f"{uri!r}: needs exactly one image=ID")
-    if len(digests) > 1 or len(switches) > 1:
-        raise LinkError(f"{uri!r}: at most one digest= and one switch=")
+    if "digest" in parse_qs(parts.query, keep_blank_values=True):
+        raise LinkError(f"{uri!r}: a migrate link names a system, never a digest")
+    if len(switches) > 1:
+        raise LinkError(f"{uri!r}: at most one switch=")
     image = migrate_image(images[0])
-    digest = digests[0] if digests else ""
-    if digest and not _DIGEST.fullmatch(digest):
-        raise LinkError(f"{digest!r} is not a manifest digest (sha256:...)")
-    if digest and not _CELL_REF.fullmatch(image):
-        raise LinkError(f"{uri!r}: digest= needs an image reference, not an entry id")
     switch = switches[0] if switches else "keep"
     if switch not in SWITCH_MODES:
         raise LinkError(f"{switch!r} is not a switch mode (keep, replace, try)")
-    return MigrateLink(image, digest, switch)
+    return MigrateLink(image, switch)

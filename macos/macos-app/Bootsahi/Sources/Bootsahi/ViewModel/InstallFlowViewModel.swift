@@ -226,8 +226,8 @@ final class InstallFlowViewModel: ObservableObject {
         linkedSwitch = "keep"
     }
 
-    /// The ref the install pulls for this entry: the link's digest pin when
-    /// the entry is the linked one, else the entry's own ref.
+    /// The ref the install pulls for this entry: the catalog's own ref. A
+    /// link only marks an entry (`MigrateLink.resolve` never changes it).
     func effectiveImgref(for entry: CatalogEntry) -> String {
         if let linked = linkedEntry, linked == entry { return linkedImgref }
         return entry.imgref

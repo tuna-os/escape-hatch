@@ -256,35 +256,23 @@ def _oci_parts(ref: str) -> tuple[str, str, str, str] | None:
     return host, path, tag or "", digest or ""
 
 
-def resolve_linked_image(offers: list[Offer], image: str, digest: str = "") -> tuple[Offer, str] | None:
-    """The offer a migrate link names and the exact ref the move pulls, or
-    None when no offer matches. An entry id names the offer; an OCI ref
-    names the offer whose image it is. A digest pin (from `digest=` or
-    from a `@sha256:` ref) names the same image by its repository, and the
-    move then pulls the pinned digest instead of the tag. A ref that names
-    no offered image is refused: the catalog, not the link, decides what
-    this computer may move to."""
+def resolve_linked_image(offers: list[Offer], image: str) -> tuple[Offer, str] | None:
+    """The offer a migrate link names and the ref the move pulls, or None
+    when no offer matches. An entry id names the offer; an OCI ref names
+    the offer whose image it is, tag included. The move always pulls the
+    offer's own catalog ref, so the new system follows that tag for its
+    updates. A ref with a digest, or one that names no offered image, is
+    refused: the catalog, not the link, decides what this computer may
+    move to."""
+    parts = _oci_parts(image)
     for offer in offers:
         if offer.id == image:
-            pin = digest.removeprefix("sha256:")
-            if pin:
-                offer_parts = _oci_parts(offer.image_ref)
-                if offer_parts is not None:
-                    return offer, f"{offer_parts[0]}{offer_parts[1]}@sha256:{pin}"
             return offer, offer.image_ref
-        parts = _oci_parts(image)
-        if parts is None:
+        if parts is None or parts[3] or not parts[2]:
             continue
-        host, path, tag, ref_digest = parts
         offer_parts = _oci_parts(offer.image_ref)
-        if offer_parts is None or (host, path) != (offer_parts[0], offer_parts[1]):
-            continue
-        pin = (digest or ref_digest).removeprefix("sha256:")
-        if tag and tag != offer_parts[2] and not pin:
-            continue
-        if pin:
-            return offer, f"{host}{path}@sha256:{pin}"
-        return offer, offer.image_ref
+        if offer_parts is not None and parts[:3] == offer_parts[:3]:
+            return offer, offer.image_ref
     return None
 
 
@@ -415,7 +403,6 @@ class MigrateFlow:
         self.going_back = False  # `bootc-rebase undo` is running
         self.removing = False  # `bootc-rebase commit` is running
         self.linked_image: str = ""  # the image value of a migrate link, until it resolves
-        self.linked_digest: str = ""  # the link's manifest digest pin ("" when absent)
         self.linked_switch: str = "keep"  # the link's switch mode (no Linux control shows it yet)
         self.linked_offer: Offer | None = None  # the offer the link resolved to
         self.linked_ref: str = ""  # the exact ref the move pulls for the linked offer
@@ -550,11 +537,10 @@ class MigrateFlow:
         self._changed()
         self._resolve_link()
 
-    def set_link(self, image: str, digest: str = "", switch: str = "keep") -> None:
+    def set_link(self, image: str, switch: str = "keep") -> None:
         """A migrate link arrived: remember it; resolve once the offers
         are known (now, when the choose step is already showing)."""
         self.linked_image = image
-        self.linked_digest = digest
         self.linked_switch = switch
         self.linked_offer = None
         self.linked_ref = ""
@@ -566,10 +552,9 @@ class MigrateFlow:
         Unknown image: clear the link and say so; the user picks by hand."""
         if not self.linked_image or self.step is not MigrateStep.CHOOSE:
             return
-        resolved = resolve_linked_image(self.visible_offers, self.linked_image, self.linked_digest)
+        resolved = resolve_linked_image(self.visible_offers, self.linked_image)
         if resolved is None:
             self.linked_image = ""
-            self.linked_digest = ""
             self.linked_switch = "keep"
             self.notify(strings.LINK_UNKNOWN_TARGET)
             return
@@ -581,14 +566,13 @@ class MigrateFlow:
     def clear_link(self) -> None:
         """The user picked a different system: the link no longer marks one."""
         self.linked_image = ""
-        self.linked_digest = ""
         self.linked_switch = "keep"
         self.linked_offer = None
         self.linked_ref = ""
 
     def effective_image_ref(self, offer: Offer) -> str:
-        """The ref the move pulls for this offer: the link's digest pin
-        when the offer is the linked one, else the offer's own ref."""
+        """The ref the move pulls for this offer: the catalog's own ref. A
+        link only marks an offer (resolve_linked_image never changes it)."""
         if self.linked_offer is not None and offer.id == self.linked_offer.id:
             return self.linked_ref
         return offer.image_ref

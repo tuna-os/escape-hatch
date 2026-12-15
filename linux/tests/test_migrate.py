@@ -235,11 +235,9 @@ def test_linked_image_resolves_by_image_ref():
     assert resolve_linked_image(OFFERS, DAKOTA) == (OFFERS[1], DAKOTA)
 
 
-def test_linked_image_digest_pin_replaces_the_tag():
-    assert resolve_linked_image(OFFERS, DAKOTA, DIGEST) == (
-        OFFERS[1], "ghcr.io/projectbluefin/dakota@sha256:" + "a" * 64)
-    assert resolve_linked_image(OFFERS, "ghcr.io/projectbluefin/dakota@" + DIGEST) == (
-        OFFERS[1], "ghcr.io/projectbluefin/dakota@sha256:" + "a" * 64)
+def test_linked_image_never_takes_a_digest():
+    # The move installs the catalog's tag, so the new system keeps its updates.
+    assert resolve_linked_image(OFFERS, "ghcr.io/projectbluefin/dakota@" + DIGEST) is None
 
 
 def test_linked_image_refuses_what_no_offer_names():
@@ -264,9 +262,9 @@ def test_flow_marks_the_linked_offer_once_probed():
 def test_flow_resolves_a_link_set_on_the_choose_step():
     flow = MigrateFlow()
     flow.probed(BLUEFIN, OFFERS)
-    flow.set_link("dakota", DIGEST)
+    flow.set_link(DAKOTA)
     assert flow.linked_offer is OFFERS[1]
-    assert flow.effective_image_ref(OFFERS[1]) == "ghcr.io/projectbluefin/dakota@sha256:" + "a" * 64
+    assert flow.effective_image_ref(OFFERS[1]) == DAKOTA
 
 
 def test_flow_refuses_an_unknown_linked_image_and_says_so():

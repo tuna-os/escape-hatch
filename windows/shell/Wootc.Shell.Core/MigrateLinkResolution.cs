@@ -2,39 +2,26 @@ using Wootc.Shell.Core.MediaWriter;
 
 namespace Wootc.Shell.Core;
 
-// Which offered image a migrate link names, and the exact ref the install
-// pulls for it. An entry id names the image; an OCI ref names the image
-// whose ref it is. A digest pin (from `digest=` or from a `@sha256:` ref)
-// names the same image by its repository, and the install then pulls the
-// pinned digest instead of the tag. A ref that names no offered image is
-// refused: the catalog, not the link, decides what this PC may move to.
-// Mirrors the Linux app's `migrate.resolve_linked_image`.
+// Which offered image a migrate link names. An entry id names the image;
+// an OCI ref names the image whose ref it is, tag included. The install
+// always pulls the image's own catalogue ref, so the new system follows
+// that tag for updates. A ref with a digest, or one that names no offered
+// image, is refused: the catalogue, not the link, decides what this PC may
+// move to. Mirrors the Linux app's `migrate.resolve_linked_image`.
 public static class MigrateLinkResolution
 {
     public static (ConfigurationImage Image, string EffectiveRef)? Resolve(MigrateRequest link, IReadOnlyList<ConfigurationImage> images)
     {
         foreach (var image in images)
         {
-            if (image.Id == link.Image)
-            {
-                string pin = Pin(link.Digest);
-                if (pin.Length != 0 && OciParts(image.ImageRef) is { } parts)
-                    return (image, $"{parts.Host}{parts.Path}@sha256:{pin}");
-                return (image, image.ImageRef);
-            }
+            if (image.Id == link.Image) return (image, image.ImageRef);
             if (OciParts(link.Image) is not { } linkParts || OciParts(image.ImageRef) is not { } imageParts) continue;
-            if ((linkParts.Host, linkParts.Path) != (imageParts.Host, imageParts.Path)) continue;
-            string pinForRef = link.Digest.Length != 0 ? Pin(link.Digest) : linkParts.Digest;
-            if (linkParts.Tag.Length != 0 && linkParts.Tag != imageParts.Tag && pinForRef.Length == 0) continue;
-            if (pinForRef.Length != 0) return (image, $"{linkParts.Host}{linkParts.Path}@sha256:{pinForRef}");
-            return (image, image.ImageRef);
+            if (linkParts.Digest.Length != 0 || linkParts.Tag.Length == 0) continue;
+            if ((linkParts.Host, linkParts.Path, linkParts.Tag) == (imageParts.Host, imageParts.Path, imageParts.Tag))
+                return (image, image.ImageRef);
         }
         return null;
     }
-
-    // The bare hex of a "sha256:…" digest pin, or "" when there is none.
-    private static string Pin(string digest) =>
-        digest.StartsWith("sha256:", StringComparison.Ordinal) ? digest["sha256:".Length..] : "";
 
     // (host, path, tag, digest) of an OCI ref, or null when it has no such
     // shape. Exactly one of tag and digest is set.

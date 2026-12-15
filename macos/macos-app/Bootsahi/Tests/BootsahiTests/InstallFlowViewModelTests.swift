@@ -160,7 +160,6 @@ final class InstallFlowViewModelTests: XCTestCase {
     // Bootsahi.Catalog: MediaWriterCore has a Catalog of its own, and the
     // test target imports both modules.
     private var catalog: Bootsahi.Catalog { Bootsahi.Catalog(generatedAt: "t", entries: [bonito, grouper]) }
-    private let digest = "sha256:" + String(repeating: "0123456789abcdef", count: 4)
 
     func testMigrateLinkPreselectsByEntryID() {
         let flow = InstallFlowViewModel.fixture(step: .catalog, catalog: catalog)
@@ -177,14 +176,13 @@ final class InstallFlowViewModelTests: XCTestCase {
         XCTAssertEqual(flow.linkedEntry, grouper)
     }
 
-    func testMigrateLinkDigestPinReplacesTheTag() {
+    func testMigrateLinkInstallsTheCatalogRef() {
         let flow = InstallFlowViewModel.fixture(step: .catalog, catalog: catalog)
-        XCTAssertTrue(flow.open(migrate: LaunchLink.MigrateLink(
-            image: "ghcr.io/tuna-os/bonito:gnome-asahi", digest: digest)))
-        XCTAssertEqual(flow.effectiveImgref(for: bonito), "ghcr.io/tuna-os/bonito@\(digest)")
+        XCTAssertTrue(flow.open(migrate: LaunchLink.MigrateLink(image: "ghcr.io/tuna-os/bonito:gnome-asahi")))
+        XCTAssertEqual(flow.effectiveImgref(for: bonito), bonito.imgref)
         XCTAssertEqual(flow.effectiveImgref(for: grouper), grouper.imgref)
         flow.advanceToOptions()
-        XCTAssertEqual(flow.config.targetImgref, "ghcr.io/tuna-os/bonito@\(digest)")
+        XCTAssertEqual(flow.config.targetImgref, bonito.imgref)
     }
 
     func testMigrateLinkWaitsForTheCatalog() throws {

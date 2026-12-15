@@ -115,7 +115,7 @@ class Application(Adw.Application):
         if self.migrate_flow.busy or self.flow.step is Step.PROGRESS:
             self.flow.link_busy()
             return
-        self.migrate_flow.set_link(link.image, link.digest, link.switch)
+        self.migrate_flow.set_link(link.image, link.switch)
         self.modes.set(Mode.MIGRATE)
 
     def open_link(self, value: str, parse) -> None:

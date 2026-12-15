@@ -112,9 +112,15 @@ final class LaunchLinkTests: XCTestCase {
 
     func testValidMigrateImages() throws {
         for image in ["ohio", "bazzite", "yellowfin-gnome", "ghcr.io/tuna-os/ohio:stable",
-                      "ghcr.io/tuna-os/ohio@sha256:" + String(repeating: "0", count: 64),
                       "ghcr.io:443/tuna-os/ohio:stable"] {
             XCTAssertEqual(try LaunchLink.migrateImage(image), image, image)
+        }
+    }
+
+    func testMigrateImagesNeverPinADigest() {
+        let pinned = "ghcr.io/tuna-os/ohio@sha256:" + String(repeating: "0", count: 64)
+        XCTAssertThrowsError(try LaunchLink.migrateImage(pinned)) {
+            XCTAssertEqual($0 as? LaunchLink.Failure, .migrateDigest)
         }
     }
 
@@ -138,8 +144,6 @@ final class LaunchLinkTests: XCTestCase {
              LaunchLink.MigrateLink(image: "bazzite", switchMode: "replace")),
             ("tunaos-media-writer://migrate?image=ohio&switch=try",
              LaunchLink.MigrateLink(image: "ohio", switchMode: "try")),
-            ("tunaos-media-writer://migrate?image=ghcr.io%2Ftuna-os%2Fohio%3Astable&digest=\(digest)",
-             LaunchLink.MigrateLink(image: "ghcr.io/tuna-os/ohio:stable", digest: digest)),
             ("tunaos-media-writer://migrate/?image=ohio",
              LaunchLink.MigrateLink(image: "ohio")),
             ("TUNAOS-MEDIA-WRITER://MIGRATE?image=ohio",
@@ -161,9 +165,12 @@ final class LaunchLinkTests: XCTestCase {
             ("tunaos-media-writer://migrate?image=", .missingImage),
             ("tunaos-media-writer://migrate?image=ohio&image=bazzite", .missingImage),
             ("tunaos-media-writer://migrate?image=Ohio", .invalidImage),
-            ("tunaos-media-writer://migrate?image=ohio&digest=\(digest)", .digestWithoutImageRef),
-            ("tunaos-media-writer://migrate?image=ohio&digest=sha256:xyz", .invalidDigest),
-            ("tunaos-media-writer://migrate?image=ohio&digest=\(digest)&digest=\(digest)", .invalidDigest),
+            ("tunaos-media-writer://migrate?image=ohio&digest=\(digest)", .migrateDigest),
+            ("tunaos-media-writer://migrate?image=ghcr.io%2Ftuna-os%2Fohio%3Astable&digest=\(digest)", .migrateDigest),
+            ("tunaos-media-writer://migrate?image=ghcr.io%2Ftuna-os%2Fohio%3Aanything&digest=\(digest)", .migrateDigest),
+            ("tunaos-media-writer://migrate?image=ghcr.io%2Ftuna-os%2Fohio%40\(digest)", .migrateDigest),
+            ("tunaos-media-writer://migrate?image=ohio&digest=sha256:xyz", .migrateDigest),
+            ("tunaos-media-writer://migrate?image=ohio&digest=\(digest)&digest=\(digest)", .migrateDigest),
             ("tunaos-media-writer://migrate?image=ohio&switch=replace&switch=keep", .invalidSwitch),
             ("tunaos-media-writer://migrate?image=ohio&switch=whole", .invalidSwitch),
             ("tunaos-media-writer://migrate?image=/home/u/ohio.iso", .invalidImage),
@@ -201,14 +208,9 @@ final class LaunchLinkTests: XCTestCase {
         XCTAssertEqual(byRef?.effectiveRef, "ghcr.io/projectbluefin/dakota:stable")
     }
 
-    func testMigrateLinkDigestPinReplacesTheTag() {
-        let pinned = "ghcr.io/projectbluefin/dakota@\(digest)"
-        let byDigest = LaunchLink.MigrateLink(image: "ghcr.io/projectbluefin/dakota:stable", digest: digest).resolve(in: offers)
-        XCTAssertEqual(byDigest?.imgref, "ghcr.io/projectbluefin/dakota:stable")
-        XCTAssertEqual(byDigest?.effectiveRef, pinned)
-        let byRef = LaunchLink.MigrateLink(image: "ghcr.io/projectbluefin/dakota@\(digest)").resolve(in: offers)
-        XCTAssertEqual(byRef?.imgref, "ghcr.io/projectbluefin/dakota:stable")
-        XCTAssertEqual(byRef?.effectiveRef, pinned)
+    func testMigrateLinkNeverTakesADigest() {
+        // The install follows the catalog's tag, so the Mac keeps its updates.
+        XCTAssertNil(LaunchLink.MigrateLink(image: "ghcr.io/projectbluefin/dakota@\(digest)").resolve(in: offers))
     }
 
     func testMigrateLinkRefusesWhatNoOfferNames() {

@@ -481,7 +481,6 @@ public sealed class ConsumerConfigurationTests
     // Migrate links (tunaos-media-writer://migrate?image=…)
 
     private const string DakotaReference = "ghcr.io/projectbluefin/dakota:stable";
-    private const string Digest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
     private static ConfigurationCatalogue TwoImageCatalogue() => new(1, "wootc", "embedded", new string('a', 64),
         new[]
@@ -492,11 +491,11 @@ public sealed class ConsumerConfigurationTests
         new ConfigurationDefaults(40, "tpm2-luks", "auto", false, false), new[] { new ConfigurationStorage(StorageId, "F",
             "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222", "0123456789abcdef", 128L * 1024 * 1024 * 1024, 100) });
 
-    private static ConsumerConfiguration Linked(string image, string digest = "", string mode = "keep")
+    private static ConsumerConfiguration Linked(string image, string mode = "keep")
     {
         var model = new ConsumerConfiguration("wootc");
         model.ApplyCatalogue(TwoImageCatalogue());
-        model.SetMigrateLink(new MigrateRequest(image, digest, mode));
+        model.SetMigrateLink(new MigrateRequest(image, mode));
         return model;
     }
 
@@ -520,25 +519,23 @@ public sealed class ConsumerConfigurationTests
     }
 
     [Fact]
-    public void AMigrateLinkDigestPinReplacesTheTagInTheDraft()
+    public void AMigrateLinkInstallsTheCatalogueReferenceInTheDraft()
     {
-        var model = Linked(DakotaReference, Digest);
-        string pinned = "ghcr.io/projectbluefin/dakota@" + Digest;
-        Assert.Equal(pinned, model.LinkedImageRef);
-        Assert.Equal(pinned, model.EffectiveImageRef(model.SelectedImage!));
+        var model = Linked(DakotaReference);
+        Assert.Equal(DakotaReference, model.LinkedImageRef);
         Assert.True(model.SelectStorage(StorageId));
         model.Username = "linux_user";
         model.Password = model.PasswordConfirmation = "public fixture password";
         model.Hostname = "linux-pc";
-        model.ApplyInstallSpace(new(pinned, "F", ConsumerConfiguration.MinimumInstallReserveGb, "registry"));
-        Assert.Equal(pinned, model.CreateDraft().ImageRef);
+        model.ApplyInstallSpace(new(DakotaReference, "F", ConsumerConfiguration.MinimumInstallReserveGb, "registry"));
+        Assert.Equal(DakotaReference, model.CreateDraft().ImageRef);
         Assert.False(model.ReplaceWindows, "a link's switch=replace is recorded, never applied to ReplaceWindows");
     }
 
     [Fact]
     public void AMigrateLinkSwitchModeIsRecordedNotApplied()
     {
-        var model = Linked("dakota", "", "replace");
+        var model = Linked("dakota", "replace");
         Assert.Equal("replace", model.LinkedSwitch);
         Assert.False(model.ReplaceWindows);
     }

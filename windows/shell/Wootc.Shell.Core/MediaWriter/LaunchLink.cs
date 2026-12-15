@@ -7,10 +7,11 @@ namespace Wootc.Shell.Core.MediaWriter;
 // A Bootables link names only a listing (OWNER/ID) and leaves TargetId "".
 public sealed record LaunchRequest(string TargetId, string Cell = "", string Digest = "", string Bootables = "");
 
-// What a migrate link or --migrate asks for: the image to move to, its
-// manifest digest pin ("" when absent) and the switch mode to pre-select
-// ("keep" when absent).
-public sealed record MigrateRequest(string Image, string Digest = "", string Switch = "keep");
+// What a migrate link or --migrate asks for: the image to move to and the
+// switch mode to pre-select ("keep" when absent). It carries no digest: the
+// catalogue's own reference is what gets installed, so the new system
+// follows that tag for its updates.
+public sealed record MigrateRequest(string Image, string Switch = "keep");
 
 // A parsed link: exactly one of Request, Migrate and Refusal is set. A
 // refusal is the visible message; nothing is selected from a refused link.
@@ -26,7 +27,7 @@ public sealed record LaunchParse(LaunchRequest? Request, MigrateRequest? Migrate
 //   tunaos-media-writer://build?target=yellowfin%3Agnome%3Alinux%2Famd64[&cell=REF&digest=sha256:…]
 //   tunaos-media-writer://build?bootables=OWNER%2FID
 //   Wootc.Shell.exe --target yellowfin:gnome:linux/amd64
-//   tunaos-media-writer://migrate?image=ohio[&digest=sha256:…&switch=replace]
+//   tunaos-media-writer://migrate?image=ohio[&switch=replace]
 //   Wootc.Shell.exe --migrate ohio
 // The setup registers the scheme so Windows passes the link as the only
 // argument. Only the form is checked here; whether the catalog offers the
@@ -41,6 +42,7 @@ public static partial class LaunchLink
     public const string BadCell = "This link cannot be opened. It names the installer image or its digest more than once, or names an empty image.";
     public const string BadDigest = "This link cannot be opened. Its image digest is not sha256: followed by 64 hexadecimal digits, or it names no image.";
     public const string BadSwitch = "This link cannot be opened. Its switch is not keep, replace or try.";
+    public const string MigrateDigest = "This link cannot be opened. A migrate link names a system, never a digest. The catalogue decides what is installed.";
 
     public static string BadListing(string listing) => $"This link cannot be opened. \"{listing}\" is not a Bootables listing such as owner/name.";
 
@@ -114,14 +116,10 @@ public static partial class LaunchLink
         var images = Values("image");
         if (images.Count != 1 || images[0].Length == 0) return LaunchParse.Refuse(NotAMigrateLink);
         if (!IsMigrateImage(images[0])) return LaunchParse.Refuse(BadMigrate(images[0]));
-        var digests = Values("digest");
+        if (parameters.ContainsKey("digest")) return LaunchParse.Refuse(MigrateDigest);
         var switches = Values("switch");
-        if (digests.Count > 1) return LaunchParse.Refuse(BadDigest);
         if (switches.Count > 1 || (switches.Count == 1 && switches[0] is not ("keep" or "replace" or "try"))) return LaunchParse.Refuse(BadSwitch);
-        if (digests.Count == 1 && (!DigestPattern().IsMatch(digests[0]) || !CellRefPattern().IsMatch(images[0])))
-            return LaunchParse.Refuse(BadDigest);
-        return LaunchParse.AcceptMigrate(new MigrateRequest(images[0], digests.Count == 1 ? digests[0] : "",
-            switches.Count == 1 ? switches[0] : "keep"));
+        return LaunchParse.AcceptMigrate(new MigrateRequest(images[0], switches.Count == 1 ? switches[0] : "keep"));
     }
 
     private static Dictionary<string, List<string>> ParseParameters(string rest, int question)
@@ -146,11 +144,12 @@ public static partial class LaunchLink
     public static bool IsListing(string listing) =>
         ListingPattern().Match(listing) is { Success: true } match && !match.Groups["owner"].Value.Contains("--", StringComparison.Ordinal);
 
-    // A migrate-catalog entry id ([a-z0-9][a-z0-9._-]*) or an OCI ref in the
-    // shape cell takes (registry host, /org/name path, :tag or @sha256:…),
-    // at most 1024 characters, no "..", no local path.
+    // A migrate-catalog entry id ([a-z0-9][a-z0-9._-]*) or an OCI ref with a
+    // tag (registry host, /org/name path, :tag), at most 1024 characters, no
+    // "..", no local path. A ref with @sha256: is refused: the catalogue, not
+    // the link, decides which build is installed.
     public static bool IsMigrateImage(string image) =>
-        image.Length is > 0 and <= 1024 && (EntryIdPattern().IsMatch(image) || CellRefPattern().IsMatch(image));
+        image.Length is > 0 and <= 1024 && !image.Contains('@') && (EntryIdPattern().IsMatch(image) || CellRefPattern().IsMatch(image));
 
     [GeneratedRegex(@"\A(?<owner>[A-Za-z0-9][A-Za-z0-9-]{0,38})/[a-z0-9][a-z0-9-]{1,62}\z")]
     private static partial Regex ListingPattern();

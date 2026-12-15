@@ -26,13 +26,11 @@ public sealed class MigrateLinkResolutionTests
     }
 
     [Fact]
-    public void ADigestPinReplacesTheTag()
+    public void ADigestNeverReplacesTheCatalogueReference()
     {
-        string pinned = "ghcr.io/projectbluefin/dakota@" + Digest;
-        Assert.Equal((Images()[1], pinned),
-            MigrateLinkResolution.Resolve(new MigrateRequest(Dakota, Digest), Images()));
-        Assert.Equal((Images()[1], pinned),
-            MigrateLinkResolution.Resolve(new MigrateRequest("ghcr.io/projectbluefin/dakota@" + Digest), Images()));
+        // The install follows the catalogue's tag, so the system keeps its updates.
+        Assert.Null(MigrateLinkResolution.Resolve(new MigrateRequest("ghcr.io/projectbluefin/dakota@" + Digest), Images()));
+        Assert.Null(MigrateLinkResolution.Resolve(new MigrateRequest("ghcr.io/projectbluefin/dakota:anything@" + Digest), Images()));
     }
 
     [Theory]

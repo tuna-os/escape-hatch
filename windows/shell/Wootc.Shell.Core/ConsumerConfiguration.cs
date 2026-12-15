@@ -202,8 +202,8 @@ public sealed class ConsumerConfiguration
         SelectImage(resolved.Value.Image.Id);
     }
 
-    // The ref the install pulls for this image: the link's digest pin when
-    // the image is the linked one, else the image's own ref.
+    // The ref the install pulls for this image: the catalogue's own ref. A
+    // link only marks an image (MigrateLinkResolution never changes the ref).
     public string EffectiveImageRef(ConfigurationImage image) =>
         LinkedImage is not null && image.Id == LinkedImage.Id ? LinkedImageRef : image.ImageRef;
 

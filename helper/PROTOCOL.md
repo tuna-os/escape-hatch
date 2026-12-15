@@ -495,18 +495,20 @@ tunaos-media-writer://migrate?image=ohio
 
 - `image` is a migrate-catalog entry id (the `id` of a
   `catalog/catalog.json` entry, e.g. `ohio`, `bazzite`,
-  `yellowfin-gnome`) or a full OCI ref (`ghcr.io/tuna-os/ohio:stable`),
-  URL-encoded in the link. An entry id matches
-  `[a-z0-9][a-z0-9._-]*`. An OCI ref has the same shape `cell` takes
-  above, at most 1024 characters, no `..`, no local path.
+  `yellowfin-gnome`) or a full OCI ref with a tag
+  (`ghcr.io/tuna-os/ohio:stable`), URL-encoded in the link. An entry id
+  matches `[a-z0-9][a-z0-9._-]*`. An OCI ref has the shape `cell` takes
+  above, with a tag and no `@sha256:`, at most 1024 characters, no `..`,
+  no local path. An OCI ref names the entry with the same host, path and
+  tag.
 - A migrate link selects "Move this computer". Once the probe finishes,
   the app lands on the choose step with the linked system marked. It
   never starts a move; the user still picks, checks, reviews and
   confirms. Back returns to the start page, where "Write a USB
   installer" is still there.
-- `digest` pins the manifest of an OCI ref (`sha256:` plus 64 hex digits);
-  the move then pulls exactly that digest. The app refuses a `digest`
-  without an OCI ref.
+- The move installs the entry's own `imageRef` from the catalog. A link
+  only marks an entry. It never changes the reference. The new system
+  thus follows the catalog's tag for its updates.
 - `switch` pre-selects the switch mode where the app shows one. Values:
   `keep` ("Switch now, keep the old system", the default), `replace`
   (the wholesale direct move), `try` ("Try first"). Any other value
@@ -519,8 +521,7 @@ tunaos-media-writer://migrate?image=ohio
     one `image`;
   - an entry id the migrate catalog does not offer, or an OCI ref that
     names no offered system;
-  - a `digest` that is not `sha256:` plus 64 hex digits, or a `digest`
-    without an OCI ref;
+  - any `digest`, and any OCI ref with `@sha256:`;
   - an unknown `switch` value;
   - any link while a build, write or migration runs;
   - a migrate link on a managed device with migration disabled.

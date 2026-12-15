@@ -21,7 +21,7 @@ from tunaos_media_writer.launch import (
 @pytest.mark.parametrize(
     "value",
     ["ohio", "bazzite", "yellowfin-gnome", "ghcr.io/tuna-os/ohio:stable",
-     "ghcr.io/tuna-os/ohio@sha256:" + "0" * 64, "ghcr.io:443/tuna-os/ohio:stable"],
+     "ghcr.io:443/tuna-os/ohio:stable"],
 )
 def test_migrate_image_valid(value):
     assert migrate_image(value) == value
@@ -47,8 +47,6 @@ def test_migrate_image_invalid(value):
         ("tunaos-media-writer://migrate?image=bazzite&switch=replace",
          MigrateLink("bazzite", switch="replace")),
         ("tunaos-media-writer://migrate?image=ohio&switch=try", MigrateLink("ohio", switch="try")),
-        ("tunaos-media-writer://migrate?image=ghcr.io%2Ftuna-os%2Fohio%3Astable&digest=sha256:" + "a" * 64,
-         MigrateLink("ghcr.io/tuna-os/ohio:stable", digest="sha256:" + "a" * 64)),
         ("tunaos-media-writer://migrate/?image=ohio", MigrateLink("ohio")),
         ("TUNAOS-MEDIA-WRITER://MIGRATE?image=ohio", MigrateLink("ohio")),
     ],
@@ -69,7 +67,13 @@ def test_migrate_uri_valid(uri, expected):
         "tunaos-media-writer://migrate?image=",
         "tunaos-media-writer://migrate?image=ohio&image=bazzite",
         "tunaos-media-writer://migrate?image=Ohio",  # entry ids are lower-case
-        "tunaos-media-writer://migrate?image=ohio&digest=sha256:" + "a" * 64,  # digest needs an OCI ref
+        # A migrate link never pins a build: the catalog's ref is installed.
+        "tunaos-media-writer://migrate?image=ohio&digest=sha256:" + "a" * 64,
+        "tunaos-media-writer://migrate?image=ghcr.io%2Ftuna-os%2Fohio%3Astable&digest=sha256:" + "a" * 64,
+        "tunaos-media-writer://migrate?image=ghcr.io%2Ftuna-os%2Fohio%3Aanything&digest=sha256:" + "a" * 64,
+        "tunaos-media-writer://migrate?image=ghcr.io%2Ftuna-os%2Fohio%40sha256:" + "a" * 64,
+        "tunaos-media-writer://migrate?image=ghcr.io%2Ftuna-os%2Fohio%40sha256:" + "a" * 64 + "&switch=replace",
+        "tunaos-media-writer://migrate?image=ohio&digest=",
         "tunaos-media-writer://migrate?image=ohio&digest=sha256:xyz",
         "tunaos-media-writer://migrate?image=ohio&digest=sha256:" + "a" * 64 + "&digest=sha256:" + "b" * 64,
         "tunaos-media-writer://migrate?image=ohio&switch=replace&switch=keep",
