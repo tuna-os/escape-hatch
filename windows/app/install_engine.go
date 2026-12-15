@@ -18,6 +18,10 @@ type installRunner interface {
 // Keeping these effects behind one adapter lets the engine test ordering,
 // cancellation, and rollback without constructing a Wails App.
 type installPlatform interface {
+	// makeNewVolume makes the new, unencrypted volume of a plan bound to
+	// a new-volume offer (native_storage_offer.go) and returns its drive
+	// letter. It runs before prepare, which takes that drive.
+	makeNewVolume(context.Context, InstallConfig, func(ProgressEvent)) (string, error)
 	prepare(string) (func(), error)
 	steps(context.Context, InstallConfig, func(ProgressEvent)) []installPipelineStep
 	newJournal(InstallConfig) *installJournalRecorder
@@ -66,6 +70,10 @@ func (windowsInstallPlatform) writeState(state, phase, errMsg string) {
 	writeState(state, phase, errMsg)
 }
 
+func (windowsInstallPlatform) makeNewVolume(ctx context.Context, cfg InstallConfig, emit func(ProgressEvent)) (string, error) {
+	return makeNewLinuxVolume(ctx, cfg, emit)
+}
+
 func (windowsInstallPlatform) disarmOneShot() {
 	disarmOneShot()
 }
@@ -82,7 +90,7 @@ func productionInstallSteps(ctx context.Context, cfg InstallConfig, emit func(Pr
 		{StepInstallerCheckingYourPC, 2, func() error { return checkSystem() }},
 		// The image must be inspected before any power-state, disk or boot
 		// changes. This also owns offline preloading, once, on Windows.
-		{StepInstallerDownloadingYourLinuxSystem, 3, func() error { return preloadAndCheckImageHardware(ctx, cfg.ImageRef, emit) }},
+		{StepInstallerDownloadingYourLinuxSystem, 3, func() error { return preloadAndCheckImageHardware(ctx, cfg.ImageRef, cfg.SignedBy, emit) }},
 		{StepInstallerPreparingWindows, 5, func() error { return disableFastStartup() }},
 		{StepInstallerSettingThingsUp, 8, func() error { return createDirectories() }},
 		// Resolve where the user's files ACTUALLY live while Windows is still
@@ -94,6 +102,9 @@ func productionInstallSteps(ctx context.Context, cfg InstallConfig, emit func(Pr
 			// "Replace Windows" (#35 stage 1): shrink C: and leave the empty
 			// Linux partitions first, so a refusal changes nothing else.
 			if cfg.ReplaceWindows {
+				if err := keepRoomRecoveryKey(cDriveBitLockerState(), captureBitLockerRecoveryKey, writeBitLockerKey); err != nil {
+					return err
+				}
 				if err := makeLinuxRoom(cfg.DiskSizeGB); err != nil {
 					return err
 				}
@@ -243,6 +254,21 @@ func productionInstallSteps(ctx context.Context, cfg InstallConfig, emit func(Pr
 func (e *installEngine) Run(ctx context.Context, cfg InstallConfig, emit func(ProgressEvent)) (result error) {
 	diagnostics := newMigrationDiagnostics(os.Stderr, time.Now)
 	defer func() { diagnostics.finish(result) }()
+	if cfg.newVolume {
+		// The plan chose a new volume made from space on the BitLocker C:.
+		// It is made first, so the install state and root.disk live there
+		// from the start; C: itself never holds Linux.
+		diagnostics.begin("new-volume")
+		drive, err := e.platform.makeNewVolume(ctx, cfg, emit)
+		if err != nil {
+			return err
+		}
+		if len(drive) != 1 || drive[0] < 'A' || drive[0] > 'Z' || drive == "C" {
+			return fmt.Errorf("the new drive for Linux has no valid drive letter")
+		}
+		cfg.StorageDrive, cfg.newVolume = drive, false
+		diagnostics.complete()
+	}
 	diagnostics.begin("prepare")
 	release, err := e.platform.prepare(cfg.StorageDrive)
 	if err != nil {

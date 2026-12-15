@@ -136,3 +136,72 @@ func TestVarMoveRefusals(t *testing.T) {
 		})
 	}
 }
+
+func TestVarMoveRefusesAVarThatDoesNotFit(t *testing.T) {
+	fx, v, _ := varMoveFixture(t)
+	v.free = func(string) (uint64, error) { return 8192, nil }
+	err := v.run()
+	var r refusal
+	if !errors.As(err, &r) || !strings.Contains(r.msg, "/var take") {
+		t.Fatalf("not refused for the size: %v", err)
+	}
+	if _, ok := fx.tools.files[fx.dev("vda2")]["home/alice/Documents/a.txt"]; ok {
+		t.Fatal("the copy started")
+	}
+	old := fx.tools.files[fx.dev("vda3")]
+	if old["ostree/deploy/default/var/home/alice/Documents/a.txt"] != "from Windows" {
+		t.Fatal("the refusal changed the old /var")
+	}
+	var st rwState
+	if json.Unmarshal([]byte(old["ostree/deploy/default/var/lib/wootc/remove-windows.json"]), &st) != nil ||
+		st.Stage != "var-armed" || !strings.Contains(st.VarMoveError, "/var take") {
+		t.Fatalf("stage 4 was not told why: %+v", st)
+	}
+}
+
+func TestVarMoveRemovesAnUnfinishedCopyAndCopiesAgain(t *testing.T) {
+	fx, v, _ := varMoveFixture(t)
+	fx.tools.trees[fx.dev("vda2")] = map[string]string{varCopyMarker: "", "home/alice/Documents/half.txt": "from a try that lost power"}
+	if err := v.run(); err != nil {
+		t.Fatalf("%v\n%s", err, strings.Join(fx.logs, "\n"))
+	}
+	newVar := fx.tools.files[fx.dev("vda2")]
+	if _, ok := newVar["home/alice/Documents/half.txt"]; ok || newVar["home/alice/Documents/a.txt"] != "from Windows" {
+		t.Fatalf("the unfinished copy was not replaced: %v", newVar)
+	}
+	if _, ok := newVar[varCopyMarker]; ok {
+		t.Fatal("a finished copy still has the marker")
+	}
+}
+
+func TestVarMoveKeepsATargetThatAnFstabNames(t *testing.T) {
+	fx, v, varFS := varMoveFixture(t)
+	fx.tools.trees[fx.dev("vda2")] = map[string]string{varCopyMarker: "", "home/alice/new.txt": "written after the move"}
+	fx.tools.trees[fx.dev("vda3")]["ostree/deploy/default/deploy/abc.0/etc/fstab"] = "UUID=" + varFS + " /var xfs defaults 0 0\n"
+	err := v.run()
+	var r refusal
+	if !errors.As(err, &r) {
+		t.Fatalf("not refused: %v", err)
+	}
+	if fx.tools.files[fx.dev("vda2")]["home/alice/new.txt"] != "written after the move" {
+		t.Fatal("a /var that an fstab names was emptied")
+	}
+}
+
+func TestTreeNeedCountsEveryByteThatTheCopyWrites(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "a"), make([]byte, 5000))
+	os.Link(filepath.Join(dir, "a"), filepath.Join(dir, "b"))
+	f, err := os.Create(filepath.Join(dir, "sparse"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Truncate(1 << 30)
+	f.Close()
+	// The directory, a (two blocks), its second name, and the sparse file
+	// at its full length.
+	want := uint64(4096 + (4096 + 8192) + 4096 + (4096 + 1<<30))
+	if got, err := treeNeed(dir); err != nil || got != want {
+		t.Fatalf("need %d %v, want %d", got, err, want)
+	}
+}

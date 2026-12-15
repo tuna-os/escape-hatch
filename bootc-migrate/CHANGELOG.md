@@ -24,6 +24,126 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
 
 ## [Unreleased]
 
+### Fixed (composefs store on btrfs, #167)
+- On btrfs without LUKS the kernel also reported fs-verity failures
+  ("FILE CORRUPTED") while the migration built and read the composefs store,
+  in every E2E run that reached Phase 3. The read-back check passed anyway,
+  because a retried read hid each failure and pages cached from the writes
+  were never read from the disk. Every btrfs root now gets the ext4 loopback
+  store, as XFS and btrfs on LUKS already did. The free-space check no
+  longer counts on reflinks into that store, and it counts the source repo
+  only when Phase 1 imports it (not with `--skip-import`).
+- The Phase 3 check now drops each object's cached pages before it reads
+  the object, and it fails when the kernel logged any fs-verity failure
+  since the migration started. Both happen before the boot path changes.
+
+### Changed (Secure Boot key screen, #167 C2)
+- With Secure Boot on, the end of the migration and the TUI's last screen
+  draw each MokManager screen the user sees on the next start, with what to
+  choose and the password.
+- A missed MokManager screen no longer depends on the user knowing mokutil.
+  The old system starts, and a unit in it queues the key again, so the
+  screen comes back on the next restart, up to 3 times. It stops when the
+  key is enrolled or when the new system's entry is no longer first. The
+  key is also on the ESP for MokManager's "Enroll key from disk".
+  `rollback` stops it.
+
+### Fixed (Secure Boot, #167 C2)
+- With Secure Boot on, a migration to Dakota left a system that the firmware
+  could not start through the new boot entry: the migration installed the
+  unsigned systemd-boot, and Dakota signs its signed copy and its kernel with
+  its own key, which the firmware does not trust. The migration now takes the
+  signed systemd-boot when the image ships one, as `bootctl install` does.
+  With Secure Boot on and a target that ships its own shim (Dakota), it puts
+  that chain on the ESP as `dakota-secure-boot enroll` does (shim, MokManager,
+  systemd-boot as `grubx64.efi`, in `\EFI\dakota` and `\EFI\BOOT`), makes it
+  the first boot entry, and queues the target's key with mokutil. The first
+  start shows MokManager once to confirm the key. The readiness report and
+  the end of the migration say what to choose and the password.
+- The Secure Boot preflight checks the target's shim against the firmware
+  `db` when the migration starts through it, and refuses before any change
+  when mokutil is missing.
+- `rollback` no longer takes the target's own shim entry for the way back
+  to the OSTree system.
+- The Secure Boot preflight now reads the firmware `db`. It looked for it
+  under the global variable GUID, where firmware never puts it, so it
+  reported "UEFI db unreadable" and checked no loader's signer.
+
+### Fixed (containers after the migration, #167 D6)
+- On a target with SELinux disabled, such as Dakota, the first-boot repair
+  clears the SELinux labels that podman containers kept from an SELinux
+  source such as Bluefin. Before, every carried container and distrobox
+  failed to start ("failed to mount shm tmpfs: invalid argument"). The new
+  repair class is `container-labels`. It changes podman's `db.sql`, and
+  containers/storage's `containers.json` and `layers.json`, for the system
+  storage and each user's storage. A BoltDB podman database is reported, not changed.
+
+### Fixed (btrfs on LUKS, #167 B3/B4)
+- On btrfs on dm-crypt (LUKS), the composefs store lives in an ext4
+  loopback image, as it does on XFS. A store written on btrfs on LUKS failed
+  fs-verity ("FILE CORRUPTED") on kernels 7.2.5 to 7.3.8, and the integrity
+  check refused the migration, so a Bluefin installed with "encrypt my data"
+  could not move to Dakota. The image file is created without copy-on-write.
+
+### Fixed (a run after a power cut, #167 E3)
+- The free-space check counts the target data that an interrupted run left
+  (the composefs store and the target image in podman storage) as free,
+  because this run reuses it. Before, a run after a power cut in Phase 3
+  refused because those leftovers had used the free space, and the user
+  could not try again without cleaning up by hand.
+
+### Fixed (Bluefin on Fedora 45, #167)
+- The binaries link OpenSSL statically on every target. The GNU build
+  linked the build host's `libssl.so.3`, and it did not start on Fedora 45,
+  which has only OpenSSL 4 (`libssl.so.4`). Current Bluefin is Fedora 45.
+
+### Fixed (rpm-ostree changes, #167 D4)
+- The readiness report names each rpm-ostree change on the booted
+  deployment: layered packages, layered local RPMs, and removed or replaced
+  base packages. The target image does not have them, and the migration did
+  not tell the user that they will not carry over. The TUI preflight screen
+  shows them too, and the preflight snapshot JSON records them under
+  `local_package_changes`.
+
+### Fixed (a second run, #167 E4)
+- On a system that already runs the target image, the image swap says that
+  there is nothing to do and how to get a newer build (`bootc upgrade`),
+  and exits with success. Before, a second run after the migration ended
+  with "no staged deployment found after bootc switch".
+
+### Fixed (legacy BIOS, #167 C3)
+- The OSTree to composefs migration refuses a computer that starts with
+  legacy BIOS, before it changes anything. Before, it added a composefs
+  entry to the source's GRUB, which a composefs target such as Dakota never
+  updates, because it ships no GRUB. `--force` keeps the old behaviour. The
+  OSTree re-base (`bootc-rebase`) is not affected.
+
+### Fixed (TUI targets, #167 A6)
+- The catalog's Bluefin and Bluefin LTS targets are the images that users
+  run, `ghcr.io/ublue-os/bluefin:stable` and `:lts`. The old references
+  were last built in September and October 2026.
+- On a host booted from an NVIDIA Bluefin image, the target list starts
+  with Dakota NVIDIA, so the driver that the host uses today is in the
+  image it moves to.
+
+### Fixed (/boot remount on Fedora 45 Bluefin, #167)
+- The migration remounts `/sysroot` and `/boot` with `remount,bind,rw` when
+  a plain `remount,rw` fails. On Fedora 45 Bluefin the plain remount of
+  `/boot` failed now and then ("btrfs: Unknown parameter 'fd'"), and the
+  migration stopped before it changed anything.
+
+### Fixed (TPM2 unlock, #167 B4)
+- A LUKS root that unlocks with the TPM keeps unlocking with it after the
+  switch to systemd-boot, with no passphrase prompt. Shim measures itself
+  into PCR 7 and systemd-boot does not. So the migration adds a temporary
+  TPM2 key slot bound to no PCRs, and a one-shot unit on the new system
+  enrolls a slot bound to PCR 7 as systemd-boot measures it and then removes
+  the temporary slot. When a step fails, the unit keeps the temporary slot
+  and tries again on the next boot. The source's slot stays for a boot back.
+  The readiness report and the TUI say that the disk stays encrypted and
+  keeps its TPM unlock. The preflight snapshot records the devices under
+  `tpm2_unlocked_luks`.
+
 ### Fixed (himachal, Utah to Ohio, 2026-12-04)
 - The first-boot repair checks the identity manifest on up to 8 threads
   (`BOOTC_MIGRATE_REPAIR_JOBS`). It shows its progress on the boot splash

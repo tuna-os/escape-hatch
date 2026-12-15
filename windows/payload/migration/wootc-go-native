@@ -827,6 +827,13 @@ graduate_to_disk_execute() {
 
     # Fisherman recipe; fisherman handles partitioning, formatting,
     # bootc install (via podman run), user creation, EFI boot entry, cleanup.
+    # The recipe holds the account's password hash, and every account can
+    # read /run. So the file is for root only. An old file is removed first,
+    # because a file that exists keeps the mode it has.
+    rm -f -- "$recipe"
+    local recipe_umask
+    recipe_umask=$(umask)
+    umask 077
     cat > "$recipe" <<EOF
 {
   "disk": "$target",
@@ -838,6 +845,7 @@ graduate_to_disk_execute() {
   "flatpaks": ${gflatpakjson}$guserjson
 }
 EOF
+    umask "$recipe_umask"
     # fisherman checks the recipe, the target's size among it, only when the
     # install starts, which is after the pull. Ask it before: probe 44807218628
     # pulled for 41 minutes and then learned that the 40 GiB target was under

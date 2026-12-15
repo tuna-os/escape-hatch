@@ -138,7 +138,9 @@ type fakeRW struct {
 	calls    []string
 	failConv bool
 	busyConv bool
+	convOut  string // when set: wootc-convert-dir fails with this output
 	varUUID  string
+	docsOut  string // when set: wootc-copy-windows-documents fails with this output
 }
 
 func (f *fakeRW) Run(name string, args ...string) (string, error) {
@@ -150,9 +152,17 @@ func (f *fakeRW) RunInput(input, name string, args ...string) (string, error) {
 	f.calls = append(f.calls, call)
 	fx := f.fx
 	switch name {
+	case "wootc-copy-windows-documents":
+		if f.docsOut != "" {
+			return f.docsOut, errors.New("wootc-copy-windows-documents: exit status 1")
+		}
+		return "[wootc-files-copy] every Windows document already has an identical copy in Linux\n", nil
 	case "wootc-convert-dir":
 		if f.failConv {
 			return "", errors.New("rsync failed")
+		}
+		if f.convOut != "" {
+			return f.convOut, errors.New("wootc-convert-dir: exit status 23")
 		}
 		if f.busyConv {
 			return "PROGRESS 100\n[wootc-convert-dir] BUSY: Music is open in rhythmbox. Close these apps and try again.\n",
@@ -212,15 +222,6 @@ func (f *fakeRW) RunInput(input, name string, args ...string) (string, error) {
 		}
 	}
 	return "", nil
-}
-
-func contains(xs []string, x string) bool {
-	for _, v := range xs {
-		if v == x {
-			return true
-		}
-	}
-	return false
 }
 
 // writeDiskKeepingSlots rewrites the GPT with empty slots for deleted
@@ -291,6 +292,22 @@ func TestRemoveWindowsIsOfferedOnlyAfterThreeBootsAndADay(t *testing.T) {
 	if st, _ = fx.r.status(); !st.Offered {
 		t.Fatalf("drive mode still waits: %+v", st.Reasons)
 	}
+	// On battery, or with less than 2 GiB free on the root, it is not offered.
+	writeFile(t, fx.path("sys/class/power_supply/BAT0/type"), []byte("Battery\n"))
+	writeFile(t, fx.path("sys/class/power_supply/AC/type"), []byte("Mains\n"))
+	writeFile(t, fx.path("sys/class/power_supply/AC/online"), []byte("0\n"))
+	if st, _ = fx.r.status(); st.Offered {
+		t.Fatal("offered on battery")
+	}
+	writeFile(t, fx.path("sys/class/power_supply/AC/online"), []byte("1\n"))
+	if st, _ = fx.r.status(); !st.Offered {
+		t.Fatalf("not offered on mains: %+v", st.Reasons)
+	}
+	fx.r.Free = func(string) (uint64, error) { return 1 << 30, nil }
+	if st, _ = fx.r.status(); st.Offered {
+		t.Fatal("offered with 1 GiB free")
+	}
+	fx.r.Free = nil
 	// A Phase 2 boot (root.disk) is never offered.
 	writeFile(t, fx.path("proc/cmdline"), []byte("root=UUID=x loop=/wootc/disks/root.disk\n"))
 	if st, _ = fx.r.status(); st.Offered {
@@ -434,6 +451,11 @@ func TestRemoveWindowsRefusesBeforeTheCommitPoint(t *testing.T) {
 		"the root is not the room's": func(fx *rwFixture) {
 			fx.mountinfo("8:4 /sysroot xfs /dev/vda4")
 		},
+		"/var does not fit in the space of Windows": func(fx *rwFixture) {
+			f, _ := os.Create(fx.path("var/home/alice/big.img"))
+			f.Truncate(64 * mib) // C: is 100000 sectors, about 49 MiB
+			f.Close()
+		},
 	}
 	for name, change := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -452,6 +474,82 @@ func TestRemoveWindowsRefusesBeforeTheCommitPoint(t *testing.T) {
 				t.Fatalf("stage %s after a refusal", s.Stage)
 			}
 		})
+	}
+}
+
+func TestAFailedCopyIsNotAnEmptyFolder(t *testing.T) {
+	const empty = "[wootc-convert-dir] ERROR: /run/wootc/host/Users/alice/Documents exists but is empty (no files to migrate) — nothing to convert\n"
+	for name, c := range map[string]struct {
+		out     string
+		retired bool
+	}{
+		"the tool's own line":            {empty, true},
+		"a file name in a copy error":    {"rsync: [sender] read errors mapping \"/run/wootc/host/Users/alice/Documents/why the inbox is empty.txt\": Input/output error (5)\n", false},
+		"the line inside a copy error":   {"rsync: [sender] send_files failed to open \"/x/" + strings.TrimSpace(empty) + "\": Permission denied (13)\n", false},
+		"a file name that ends the line": {"cp: cannot open '/x/a exists but is empty (no files to migrate) — nothing to convert\n", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fx := newRWFixture(t)
+			fx.r.Drive = true
+			fx.sys.convOut = c.out
+			err := fx.r.run(true)
+			if err == nil || errors.Is(err, errRebootRequired) {
+				t.Fatalf("the removal went on: %v", err)
+			}
+			retired := contains(fx.sys.calls, "umount /var/home/alice/Documents")
+			if retired != c.retired {
+				t.Fatalf("folder retired: %v, want %v\n%s", retired, c.retired, strings.Join(fx.sys.calls, "\n"))
+			}
+			if s := fx.state(); s.Stage != "confirmed" || len(s.Converted) != 0 {
+				t.Fatalf("state %+v", s)
+			}
+		})
+	}
+}
+
+func TestTheBootServiceStopsArmingTheVarMove(t *testing.T) {
+	fx := newRWFixture(t)
+	fx.r.Drive = true
+	if err := fx.r.run(true); !errors.Is(err, errRebootRequired) {
+		t.Fatal(err)
+	}
+	writeFile(t, fx.path("proc/cmdline"), []byte("root=UUID=x rw\n"))
+	fx.mountinfo(mRoot)
+	if err := fx.r.run(false); !errors.Is(err, errRebootRequired) {
+		t.Fatalf("to var-armed: %v", err)
+	}
+	// /var never moves. The boot service arms the move again, but not for
+	// ever.
+	fx.r.Auto = true
+	for i := 1; i <= rwVarArmsMax; i++ {
+		if err := fx.r.run(false); !errors.Is(err, errRebootRequired) {
+			t.Fatalf("restart %d: %v", i, err)
+		}
+	}
+	s := fx.state()
+	s.VarMoveError = "the files in /var take 9.0 GiB and the new partition has room for 8.0 GiB"
+	if err := fx.r.saveState(s); err != nil {
+		t.Fatal(err)
+	}
+	os.Remove(fx.path("esp/EFI/wootc/grubenv"))
+	err := fx.r.run(false)
+	var ref refusal
+	if !errors.As(err, &ref) || !strings.Contains(ref.msg, "9.0 GiB") {
+		t.Fatalf("not refused with the reason: %v", err)
+	}
+	if _, serr := os.Stat(fx.path("esp/EFI/wootc/grubenv")); serr == nil {
+		t.Fatal("the move was armed once more")
+	}
+	if s := fx.state(); s.Stage != "var-armed" {
+		t.Fatalf("stage %s", s.Stage)
+	}
+	// A person's run arms it and starts the count again.
+	fx.r.Auto = false
+	if err := fx.r.run(false); !errors.Is(err, errRebootRequired) {
+		t.Fatalf("a person's run: %v", err)
+	}
+	if s := fx.state(); s.VarArms != 1 {
+		t.Fatalf("count %d", s.VarArms)
 	}
 }
 
@@ -532,5 +630,267 @@ func TestRemoveWindowsMasksBridgeUnitsInstalledInEtc(t *testing.T) {
 	// Retiring again (a retried run) is harmless.
 	if err := fx.r.retireUnit("wootc-passthrough.service"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A C: that is not open on this start (BitLocker locked, host bind failed)
+// shows no bridged folder. Stage 4 must not take that as "nothing to copy".
+func TestRemoveWindowsRefusesWhileTheWindowsDriveIsClosed(t *testing.T) {
+	fx := newRWFixture(t)
+	fx.r.Drive = true
+	fx.mountinfo(mRoot)
+	st, err := fx.r.status()
+	if err != nil || st.Offered {
+		t.Fatalf("offered with the Windows drive closed: %+v %v", st, err)
+	}
+	if err := fx.r.run(true); err == nil {
+		t.Fatal("started with the Windows drive closed")
+	}
+	if _, err := os.Stat(fx.path("var/lib/wootc/remove-windows.json")); err == nil {
+		t.Fatal("a refused start wrote the stage record")
+	}
+	// A run confirmed earlier that resumes on a start without the drive
+	// refuses at the copy step instead of passing it with nothing copied.
+	fx.mountinfo(mRoot, mHost, mBridge)
+	s, err := fx.r.start()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fx.mountinfo(mRoot)
+	if next, err := fx.r.convert(s); err == nil || next != "" {
+		t.Fatalf("convert passed with the Windows drive closed: %q %v", next, err)
+	}
+}
+
+// The login notice (#231) reads one world-readable file that root writes at
+// each boot: offered only once the gates pass, and never once a removal
+// started.
+func TestPublishOfferTellsTheLoginNotice(t *testing.T) {
+	fx := newRWFixture(t)
+	read := func() (rwOffer, os.FileMode) {
+		t.Helper()
+		data, err := os.ReadFile(fx.path(rwOfferFile))
+		if err != nil {
+			t.Fatal(err)
+		}
+		info, _ := os.Stat(fx.path(rwOfferFile))
+		var o rwOffer
+		if err := json.Unmarshal(data, &o); err != nil {
+			t.Fatal(err)
+		}
+		return o, info.Mode().Perm()
+	}
+	if err := fx.r.publishOffer(); err != nil {
+		t.Fatal(err)
+	}
+	if o, mode := read(); o.Offered || mode != 0o644 {
+		t.Fatalf("offered before the gates, or not world-readable: %+v %o", o, mode)
+	}
+	fx.boots(3, fx.now.Add(-25*time.Hour))
+	if err := fx.r.publishOffer(); err != nil {
+		t.Fatal(err)
+	}
+	if o, _ := read(); !o.Offered || o.Stage != "" || len(o.Bridged) != 1 {
+		t.Fatalf("not offered after 3 boots and a day: %+v", o)
+	}
+	if err := fx.r.saveState(&rwState{Stage: "done"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := fx.r.publishOffer(); err != nil {
+		t.Fatal(err)
+	}
+	if o, _ := read(); o.Offered || o.Stage != "done" {
+		t.Fatalf("still offered after Windows was removed: %+v", o)
+	}
+}
+
+// A BitLocker PC (#232): root.disk lives on an unencrypted volume, which is
+// the host mount; C: is vda3, and the bridge unlocks it as a device-mapper
+// device stacked on vda3 (ntfs-3g, so the mounts carry a FUSE number).
+const (
+	mStorage   = "8:17 /run/initramfs/wootc-host fuseblk /dev/vdb1"
+	mBitlk     = "0:50 /run/wootc/bitlk-tmp fuseblk /dev/mapper/wootc-bitlk-1"
+	mBitlkPics = "0:50 /var/home/alice/Pictures fuseblk /dev/mapper/wootc-bitlk-1"
+)
+
+func newBitLockerFixture(t *testing.T) *rwFixture {
+	fx := newRWFixture(t)
+	fx.r.Drive = true
+	fx.mountinfo(mRoot, mStorage)
+	return fx
+}
+
+// unlock is what wootc-passthrough does when the recovery key opens C:.
+func (fx *rwFixture) unlock() {
+	os.MkdirAll(fx.path("sys/devices/vda/vda3/holders/dm-0"), 0o755)
+	writeFile(fx.t, fx.path("sys/class/block/dm-0/dev"), []byte("253:0\n"))
+	writeFile(fx.t, fx.path("dev/dm-0"), nil)
+	os.MkdirAll(fx.path("dev/mapper"), 0o755)
+	os.Symlink("../dm-0", fx.path("dev/mapper/wootc-bitlk-1"))
+	fx.mountinfo(mRoot, mStorage, mBitlk, mBitlkPics)
+}
+
+func (fx *rwFixture) documentCopy(source string) {
+	writeFile(fx.t, fx.path(rwDocumentCopies), []byte("alice\t/var/home/alice\t"+source+"\t/run/wootc/bitlk-tmp/Users/alice/\n"))
+}
+
+func callsOf(fx *rwFixture, prefix string) []string {
+	var out []string
+	for _, c := range fx.sys.calls {
+		if strings.HasPrefix(c, prefix) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// The host volume alone is not C:. With C: locked, nothing is offered and
+// nothing starts, though the host volume is mounted.
+func TestBitLockerRemovalNeedsCItselfOpen(t *testing.T) {
+	fx := newBitLockerFixture(t)
+	st, err := fx.r.status()
+	if err != nil || st.Offered {
+		t.Fatalf("offered with a locked BitLocker C:: %+v %v", st, err)
+	}
+	if !strings.Contains(strings.Join(st.Reasons, ";"), "not open") {
+		t.Fatalf("no reason names the closed drive: %v", st.Reasons)
+	}
+	if err := fx.r.run(true); err == nil {
+		t.Fatal("started with a locked BitLocker C:")
+	}
+	fx.unlock()
+	if st, err = fx.r.status(); err != nil || !st.Offered || strings.Join(st.Bridged, ",") != "/var/home/alice/Pictures" {
+		t.Fatalf("not offered with C: unlocked: %+v %v", st, err)
+	}
+}
+
+// Documents of a BitLocker C: is a copy, made once; it is brought up to date
+// before the bound folders are converted (and the recovery key retired).
+func TestBitLockerRemovalCopiesDocumentsFirst(t *testing.T) {
+	fx := newBitLockerFixture(t)
+	fx.unlock()
+	fx.documentCopy("/run/wootc/bitlk-tmp/Users/alice/Documents")
+	if err := fx.r.run(true); !errors.Is(err, errRebootRequired) {
+		t.Fatalf("first run: %v", err)
+	}
+	s := fx.state()
+	if s.Stage != "detach-armed" || strings.Join(s.Converted, ",") != "alice/Documents,alice/Pictures" {
+		t.Fatalf("state %+v", s)
+	}
+	docs := callsOf(fx, "wootc-copy-windows-documents")
+	if len(docs) != 1 || docs[0] != "wootc-copy-windows-documents --final /run/wootc/bitlk-tmp/Users/alice/Documents /var/home/alice alice /run/wootc/bitlk-tmp/Users/alice/" {
+		t.Fatalf("documents copy calls: %v", docs)
+	}
+	first := -1
+	for i, c := range fx.sys.calls {
+		if strings.HasPrefix(c, "wootc-convert-dir") && first < 0 {
+			first = i
+		}
+		if strings.HasPrefix(c, "wootc-copy-windows-documents") && first >= 0 {
+			t.Fatal("a folder was converted before the Documents copy was finished")
+		}
+	}
+	// The next boot is detached only when C: is not open either.
+	writeFile(t, fx.path("proc/cmdline"), []byte("root=UUID=x rw\n"))
+	fx.mountinfo(mRoot, mBitlk)
+	if err := fx.r.run(false); err == nil || errors.Is(err, errRebootRequired) {
+		t.Fatalf("a boot with C: unlocked passed as detached: %v", err)
+	}
+	if s := fx.state(); s.Stage != "detach-armed" {
+		t.Fatalf("stage %s", s.Stage)
+	}
+}
+
+func TestBitLockerRemovalRefusesWhileDocumentsAreNotCopied(t *testing.T) {
+	cases := map[string]func(fx *rwFixture){
+		"the copy fails": func(fx *rwFixture) {
+			fx.documentCopy("/run/wootc/bitlk-tmp/Users/alice/Documents")
+			fx.sys.docsOut = "[wootc-files-copy] WARNING: not enough free Linux space to copy 3 changed Windows document(s)\n"
+		},
+		"the source is not on C:": func(fx *rwFixture) {
+			fx.documentCopy("/run/initramfs/wootc-host/Users/alice/Documents")
+		},
+		"the record is damaged": func(fx *rwFixture) {
+			writeFile(t, fx.path(rwDocumentCopies), []byte("alice\trelative/home\n"))
+		},
+	}
+	for name, change := range cases {
+		t.Run(name, func(t *testing.T) {
+			fx := newBitLockerFixture(t)
+			fx.unlock()
+			change(fx)
+			err := fx.r.run(true)
+			if err == nil || errors.Is(err, errRebootRequired) {
+				t.Fatalf("not refused: %v", err)
+			}
+			if c := callsOf(fx, "wootc-convert-dir"); len(c) != 0 {
+				t.Fatalf("folders converted: %v", c)
+			}
+			if c := callsOf(fx, "systemctl mask"); len(c) != 0 {
+				t.Fatalf("the bridge was turned off: %v", c)
+			}
+			if s := fx.state(); s.Stage != "confirmed" {
+				t.Fatalf("stage %s after a refusal", s.Stage)
+			}
+		})
+	}
+}
+
+// #231: the offer is published at boot, and again by
+// wootc-remove-windows-offer.timer, so a gate that passes later in the same
+// session (AC power, the day of waiting) reaches the login notice without a
+// restart. The command only publishes: it counts no boot and does not
+// continue a removal.
+func TestOfferCommandRepublishesWithinTheSession(t *testing.T) {
+	fx := newRWFixture(t)
+	rwSysRoot = fx.root
+	t.Cleanup(func() { rwSysRoot = "" })
+	offered := func() bool {
+		t.Helper()
+		data, err := os.ReadFile(fx.path(rwOfferFile))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var o rwOffer
+		if err := json.Unmarshal(data, &o); err != nil {
+			t.Fatal(err)
+		}
+		return o.Offered
+	}
+	// A day has passed (since the boots), but the laptop is on battery.
+	fx.boots(3, time.Now().Add(-25*time.Hour))
+	writeFile(t, fx.path("sys/class/power_supply/BAT0/type"), []byte("Battery\n"))
+	writeFile(t, fx.path("sys/class/power_supply/AC/type"), []byte("Mains\n"))
+	writeFile(t, fx.path("sys/class/power_supply/AC/online"), []byte("0\n"))
+	if code := removeWindowsMain([]string{"offer"}); code != 0 || offered() {
+		t.Fatalf("offered on battery (exit %d)", code)
+	}
+	boots, _ := os.ReadFile(fx.path(rwBootsFile))
+	// Plugged in later in the same session: the next timer run offers it.
+	writeFile(t, fx.path("sys/class/power_supply/AC/online"), []byte("1\n"))
+	if code := removeWindowsMain([]string{"offer"}); code != 0 || !offered() {
+		t.Fatalf("not offered after AC power came (exit %d)", code)
+	}
+	if after, _ := os.ReadFile(fx.path(rwBootsFile)); !bytes.Equal(after, boots) {
+		t.Fatal("the offer command counted a boot")
+	}
+	// The 24 hours pass within the session: same.
+	fx.boots(3, time.Now().Add(-23*time.Hour))
+	if removeWindowsMain([]string{"offer"}); offered() {
+		t.Fatal("offered before the day passed")
+	}
+	fx.boots(3, time.Now().Add(-24*time.Hour-time.Minute))
+	if removeWindowsMain([]string{"offer"}); !offered() {
+		t.Fatal("not offered once the day passed")
+	}
+	// A started removal: the offer goes away and nothing continues.
+	if err := fx.r.saveState(&rwState{Stage: "confirmed"}); err != nil {
+		t.Fatal(err)
+	}
+	if code := removeWindowsMain([]string{"offer"}); code != 0 || offered() {
+		t.Fatalf("still offered after the removal started (exit %d)", code)
+	}
+	if s := fx.state(); s.Stage != "confirmed" || len(s.Converted) != 0 {
+		t.Fatalf("the offer command continued the removal: %+v", s)
 	}
 }

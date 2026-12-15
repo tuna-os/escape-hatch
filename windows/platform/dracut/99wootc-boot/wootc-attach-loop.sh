@@ -234,7 +234,11 @@ exec_storage_daemon() {
 }
 mount_host() {
     local err_out
-    if err_out=$(mount -t ntfs3 -o rw,force,umask=000 "$HOST_DEV" "$HOST_MNT" 2>&1); then
+    # nosuid,nodev: a file on the Windows volume must never run with another
+    # account's rights, and a device file there must never open a device.
+    # NTFS can hold Linux owner and mode data, and each bind of this mount
+    # takes the same flags. (No noexec: games start from this volume.)
+    if err_out=$(mount -t ntfs3 -o rw,force,umask=000,nosuid,nodev "$HOST_DEV" "$HOST_MNT" 2>&1); then
         NTFS_DRIVER="kernel-ntfs3"; return 0
     else
         say "ntfs3 mount failed: $err_out"
@@ -243,11 +247,11 @@ mount_host() {
     for drv in ntfs-3g lowntfs-3g mount.ntfs-3g; do
         command -v "$drv" >/dev/null 2>&1 || continue
         # argv[0] '@' so systemd's initrd switch-root does NOT SIGKILL the FUSE daemon.
-        if ( exec_storage_daemon "$drv" -o rw,umask=000 "$HOST_DEV" "$HOST_MNT" 2>/dev/null ); then
+        if ( exec_storage_daemon "$drv" -o rw,umask=000,nosuid,nodev "$HOST_DEV" "$HOST_MNT" 2>/dev/null ); then
             NTFS_DRIVER="fuse-$drv"; return 0
         fi
     done
-    if err_out=$(mount -t ntfs -o rw,umask=000 "$HOST_DEV" "$HOST_MNT" 2>&1); then
+    if err_out=$(mount -t ntfs -o rw,umask=000,nosuid,nodev "$HOST_DEV" "$HOST_MNT" 2>&1); then
         NTFS_DRIVER="kernel-ntfs"; return 0
     fi
     return 1

@@ -6,11 +6,19 @@ GUIs show standard/generic targets for the host architecture by default.
 from __future__ import annotations
 
 import platform as _platform
+import re
 from dataclasses import dataclass
 from typing import Any
 
 DEFAULT_EDITION = "standard"
 DEFAULT_HARDWARE = "generic"
+
+_OCI_REF_RE = re.compile(
+    r"^[a-z0-9.-]+(?::[0-9]{1,5})?/[a-z0-9]+(?:[._-][a-z0-9]+)*"
+    r"(?:/[a-z0-9]+(?:[._-][a-z0-9]+)*)*"
+    r"(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}|@sha256:[0-9a-f]{64})$"
+)
+_DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 
 _MACHINE_PLATFORMS = {
     "x86_64": "linux/amd64",
@@ -39,6 +47,21 @@ class Base:
 
 
 @dataclass(frozen=True)
+class InstallerPin:
+    """A pinned prepared installer image for a target: the exact image CI
+    qualified, by digest (the helper's catalog event carries the same six
+    fields). The app fetches it with `medium` instead of building an ISO
+    for the target."""
+
+    ref: str
+    manifest_digest: str
+    sha256: str
+    size_bytes: int
+    receipt_digest: str
+    cosign_identity: str
+
+
+@dataclass(frozen=True)
 class Target:
     id: str
     base: str
@@ -48,11 +71,47 @@ class Target:
     hardware: str = DEFAULT_HARDWARE
     image: str = ""
     compressed_size: int = 0
+    # None when the catalog carries no pin for this target: the target is
+    # built, not fetched.
+    installer: InstallerPin | None = None
 
 
 def _s(obj: dict[str, Any], key: str) -> str:
     value = obj.get(key)
     return value if isinstance(value, str) else ""
+
+
+def _installer_pin(obj: Any) -> InstallerPin | None:
+    """Validate a catalog `installer` pin the way the browser's
+    installerForEntry does. A missing or malformed pin is None: no
+    installer medium for this cell, never a guessed reference."""
+    if not isinstance(obj, dict):
+        return None
+    ref = _s(obj, "ref")
+    manifest_digest = _s(obj, "manifestDigest")
+    sha256 = _s(obj, "sha256")
+    receipt_digest = _s(obj, "receiptDigest")
+    cosign_identity = _s(obj, "cosignIdentity").strip()
+    size = obj.get("sizeBytes")
+    if (
+        not _OCI_REF_RE.match(ref)
+        or not _DIGEST_RE.match(manifest_digest)
+        or not _DIGEST_RE.match(sha256)
+        or not _DIGEST_RE.match(receipt_digest)
+        or not cosign_identity
+        or isinstance(size, bool)
+        or not isinstance(size, int)
+        or size <= 0
+    ):
+        return None
+    return InstallerPin(
+        ref=ref,
+        manifest_digest=manifest_digest,
+        sha256=sha256,
+        size_bytes=size,
+        receipt_digest=receipt_digest,
+        cosign_identity=cosign_identity,
+    )
 
 
 class Catalog:
@@ -84,6 +143,7 @@ class Catalog:
                     hardware=_s(t, "hardware") or DEFAULT_HARDWARE,
                     image=_s(t, "image"),
                     compressed_size=size if isinstance(size, int) and not isinstance(size, bool) else 0,
+                    installer=_installer_pin(t.get("installer")),
                 )
             )
         return cls(desktops, bases, targets, _s(data, "defaultTarget"), _s(data, "snapshotDigest"))

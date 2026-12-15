@@ -83,3 +83,50 @@ def test_fixture_catalog(catalog_event):
 def test_malformed_catalog_entries_are_dropped():
     catalog = Catalog.from_event({"desktops": [{"label": "no id"}, "x"], "targets": None})
     assert catalog.desktops == () and catalog.targets == ()
+
+
+# A pinned installer image is offered on its target, and a malformed pin
+# reads as no pin. The pin values are Ohio's published installer image
+# (image-installer run 49049779386).
+OHIO_PIN = {
+    "ref": "ghcr.io/tuna-os/ohio-installer:ohio-tuna-20261213",
+    "manifestDigest": "sha256:a886d4719f2a6384989471762e52c4cebaa63d3c1d4ab47085bbebd99ec8a7ed",
+    "sha256": "sha256:327cabd40d2e7fac48affaad686b49639bcfbfb0547bbae4c1a573e070dc9921",
+    "sizeBytes": 22579003904,
+    "receiptDigest": "sha256:111da880268b37131ffcff2c08de15b66c895ce835e00670c0b59b428ad964f6",
+    "cosignIdentity": "https://github.com/tuna-os/tunaOS/.github/workflows/image-installer.yml@c8eb42170503ea21e9f3d93e373df78ec612906f",
+}
+
+
+def test_installer_pin_offered_and_malformed_pins_dropped():
+    catalog = Catalog.from_event(
+        {
+            "desktops": [{"id": "tuna", "label": "Tuna Desktop"}],
+            "bases": [{"id": "ohio", "label": "GNOME OS"}],
+            "targets": [
+                {"id": "ohio:tuna:linux/amd64", "base": "ohio", "desktop": "tuna", "platform": AMD64,
+                 "image": "ghcr.io/tuna-os/ohio:stable", "installer": OHIO_PIN},
+                {"id": "plain:tuna:linux/amd64", "base": "plain", "desktop": "tuna", "platform": AMD64},
+            ],
+        }
+    )
+    pinned = catalog.target("ohio:tuna:linux/amd64")
+    assert pinned.installer is not None
+    assert pinned.installer.ref == "ghcr.io/tuna-os/ohio-installer:ohio-tuna-20261213"
+    assert pinned.installer.manifest_digest == "sha256:a886d4719f2a6384989471762e52c4cebaa63d3c1d4ab47085bbebd99ec8a7ed"
+    assert pinned.installer.size_bytes == 22579003904
+    assert catalog.target("plain:tuna:linux/amd64").installer is None
+
+    for bad in (
+        {**OHIO_PIN, "ref": "not a ref"},
+        {**OHIO_PIN, "manifestDigest": "nope"},
+        {**OHIO_PIN, "sizeBytes": 0},
+        {**OHIO_PIN, "sizeBytes": 1.5},
+        {k: v for k, v in OHIO_PIN.items() if k != "receiptDigest"},
+        {**OHIO_PIN, "cosignIdentity": "  "},
+        "ghcr.io/tuna-os/ohio-installer:ohio-tuna-20261213",
+    ):
+        catalog = Catalog.from_event(
+            {"targets": [{"id": "t", "base": "b", "desktop": "d", "platform": AMD64, "installer": bad}]}
+        )
+        assert catalog.targets[0].installer is None, bad

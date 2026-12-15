@@ -198,3 +198,21 @@ STUB
     [ "$status" -eq 0 ]
     [ ! -e "$BATS_TEST_TMPDIR/failures" ]
 }
+
+# The storage query probe of the BitLocker GUI cell is diagnostic only. In
+# nightly 49403148521 a probe with no output stopped the run under pipefail.
+@test "the storage query probe never fails the BitLocker GUI cell" {
+    run bash -c 'set -Eeuo pipefail
+        info() { echo "INFO $*"; }
+        SCRIPT_DIR="'"$BATS_TEST_DIRNAME"'/../e2e"
+        source "$SCRIPT_DIR/lib/fixture-bitlocker.sh"
+        qga_powershell() { return 1; }
+        gui_storage_query_probe
+        qga_powershell() { printf "probe-exit=1 ms=5\r\nprobe: storage-phase|read-protection\r\n"; }
+        gui_storage_query_probe
+        echo survived'
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"no output from the guest"* ]]
+    [[ "$output" == *"    storage-query: probe-exit=1 ms=5"$'\n'"    storage-query: probe: storage-phase|read-protection"* ]]
+    [[ "$output" == *survived ]]
+}

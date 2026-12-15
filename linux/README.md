@@ -26,7 +26,7 @@ has the newest set from `main`.
 | `tunaos_media_writer/protocol.py` | JSONL event parser (protocol v1) |
 | `tunaos_media_writer/catalog.py` | `catalog` event model, host-arch standard/generic defaults |
 | `tunaos_media_writer/flow.py` | the four-step write flow as a pure state machine |
-| `tunaos_media_writer/launch.py` | `--target ID` / `tunaos-media-writer://build?target=ID` parsing |
+| `tunaos_media_writer/launch.py` | `--target ID` / `tunaos-media-writer://build?target=ID` / `?bootables=OWNER/ID` parsing |
 | `tunaos_media_writer/helper.py` | `Gio.Subprocess` line reader; `HelperProcess`: events from stdout, stderr kept for "Show Details" |
 | `tunaos_media_writer/udisks.py` | udisks2 over GDBus: hotplug, unmount/lock, `Block.OpenDevice` |
 | `tunaos_media_writer/controller.py` | runs helper subcommands and udisks2 calls, feeds the flow |
@@ -210,6 +210,12 @@ runs is forwarded to the running window and the second process exits.
 python3 -m tunaos_media_writer --fake-helper tests/fake_helper.py --target yellowfin:kde:linux/amd64
 python3 -m tunaos_media_writer 'tunaos-media-writer://build?target=yellowfin%3Agnome%3Alinux%2Famd64'  # to the running one
 ```
+
+`tunaos-media-writer://build?bootables=OWNER/ID` opens a listing of the
+[Bootables](https://github.com/tuna-os/bootables) catalog. The app runs
+`check-image --bootables OWNER/ID`. The helper verifies the signed catalog
+and the image signature. Then the app shows the USB-stick step, and says who
+signed the image. A refusal shows the helper's message and selects nothing.
 
 ## Tests
 

@@ -25,7 +25,7 @@ helper polls it every second).
 ```
 {"event":"progress","phase":"download|unpack|overlay|erofs|esp|iso|write|verify","current":123,"total":456,"unit":"bytes|layers|steps","message":"Unpacking layer 3/12"}
 {"event":"log","level":"info|warn","message":"..."}
-{"event":"error","kind":"network|storage|permission|device-changed|verify-mismatch|image-mismatch|engine|cancelled|usage","message":"human readable, one sentence"}
+{"event":"error","kind":"network|storage|permission|device-changed|verify-mismatch|image-mismatch|signature|engine|cancelled|usage","message":"human readable, one sentence"}
 ```
 
 `total` is `0` when unknown. GUIs must ignore unknown fields and unknown
@@ -41,6 +41,27 @@ Error kinds with extra fields:
 - `image-mismatch` (no extra fields): the published live overlay does not fit
   any copy of the image that the registry still has. `build` finds this
   before it downloads the image.
+- `signature` (custom images, `check-image` and `build --image`): no
+  signature of the image passes the check. The error adds `"reason"` and
+  the signer fields of the `signature` event (item 7). These are
+  `signedBy` (`"owner/repo"`, the repository that the caller named),
+  `signedByUrl`, `branch` and `method`. A key adds `keyPath`, `keyUrl`
+  and `keySha256`. The reasons are these:
+  - `unsigned`: the image has no signature.
+  - `other-signer`: the image has signatures, but none from the signer
+    (the workflow on that branch, or that key).
+  - `no-key`: the repository has no key file at that path on that branch.
+  - `key-changed`: the key file is not the file that `--key-sha256` names.
+  - `bad-key`: the key file is not a PEM file with one ECDSA key on the
+    P-256 curve.
+  - `catalog` (`--bootables` only): the Bootables catalog does not have a
+    valid signature from Bootables (item 8). This error has `listing` and
+    no signer fields.
+
+  The helper downloads only manifests, signatures and the key file before
+  this error.
+- `usage` from `--bootables` adds `"reason"` and `"listing"` (item 8) when
+  the catalog does not offer the listing.
 
 ## Subcommands
 
@@ -65,16 +86,36 @@ Error kinds with extra fields:
    builder-config facet order. GUIs show standard/generic targets for the host
    architecture by default.
 
+   A target whose snapshot entry carries a pinned prepared installer image
+   also carries it, with all six fields:
+
+   ```
+   "installer":{"ref":"ghcr.io/tuna-os/ohio-installer:ohio-tuna-20261213",
+                "manifestDigest":"sha256:...","sha256":"sha256:...",
+                "sizeBytes":22579003904,
+                "receiptDigest":"sha256:...",
+                "cosignIdentity":"https://github.com/tuna-os/tunaOS/.github/workflows/image-installer.yml@<sha>"}
+   ```
+
+   The pin is the exact image CI qualified, by digest. A missing or
+   malformed pin reads as no pin: no installer medium for that cell, never
+   a guessed reference. The apps fetch a pinned image with `medium`
+   instead of building an ISO for the target, and the helper verifies the
+   cell's keyless signature and qualification receipt before a byte is
+   written.
+
    A base `label` names the distribution ("Fedora 44"), never the code name.
    An app shows the pair as "TunaOS GNOME · based on Fedora 44"
    (`catalog/README.md`, "Display names"). The `id` is the code name in lower
    case; apps do not show it as a name.
 
-3. `build (--target ID | --request build-request.json) --out PATH [--workdir DIR] [--flatpaks default|none|id,id] [--base-url URL] [--clean]`
+3. `build (--target ID | --request build-request.json | --image REF SIGNER | --bootables OWNER/ID) --out PATH [--workdir DIR] [--flatpaks default|none|id,id] [--base-url URL] [--clean]`
    → builds the ISO with the tacklebox engine exactly as the browser does for
    that catalog target (BuildRequest v1 constructed the same way as
    `buildRequestFromForm` in `app/public/app.js`: pinned resolvedInputs,
    per-desktop `default_flatpaks` from builder-config, outputFilename, label).
+   When the target carries a pinned installer image (see `catalog` above),
+   `build --target` stages that image with `medium` instead of building.
    Emits progress events, then
    `{"event":"done","path":"/abs/out.iso","bytes":N,"sha256":"..."}`.
 
@@ -98,6 +139,27 @@ Error kinds with extra fields:
      both are on the same disk, the sum applies: 16 × `compressedSize` plus
      1.25 GiB. Downloads kept from an earlier try are already on the disk,
      so the helper subtracts them. The website shows the same number.
+
+   `--image REF SIGNER` builds a custom image, one that is not in the
+   catalog. `REF` and `SIGNER` are as for `check-image` (item 7). First the
+   helper does the `check-image` check and emits the same `signature`
+   event. Then it logs an `info` line that says that the image does not
+   come from TunaOS, and names the repository.
+
+   Then the helper builds a `customImage` request for `linux/amd64`.
+   The request sets `resolvedInputs.platformManifestDigest` to the digest
+   that the helper checked, and `indexDigest` for an index. The engine
+   fetches that manifest by digest and does not read the tag again.
+   `--flatpaks default` adds no Flatpaks to a custom image. A custom image
+   has no live overlay and no qualification. The request's `registry` is
+   the registry of `REF`, `https://ghcr.io` or `https://quay.io`.
+
+   `--bootables OWNER/ID` builds the image of a Bootables listing (item 8).
+   The helper emits the `bootables` event, and then does the same steps as
+   for `--image`, with the image and the signer that the catalog names.
+   The helper builds the digest that the catalog names, not the digest
+   that the tag names now. The request keeps the tag, so the installed
+   system gets its updates from that tag.
 
    Work happens in `<workdir>/build-<key>`, one folder per target (image,
    platform and pinned digest). `--workdir` defaults to an OS cache folder.
@@ -150,6 +212,190 @@ Error kinds with extra fields:
    `Block.OpenDevice("w")` with polkit and passes it). Emits
    `{"event":"done","device":"...","bytes":N,"verified":true}`.
 
+7. `check-image (--image REF SIGNER | --bootables OWNER/ID)` → checks that `SIGNER` signed the
+   image `REF`. `REF` is `ghcr.io/owner/name[:tag]` or
+   `quay.io/owner/name[:tag]`; the tag defaults to `latest`. The helper
+   reads no other registry. It downloads only manifests, signatures and the
+   key file (tuna-os/escape-hatch#212, #236). `SIGNER` is one of these:
+
+   - `--signed-by OWNER/REPO`: a keyless signature by a workflow of the
+     GitHub repository `OWNER/REPO` on its `main` branch.
+   - `--signed-by OWNER/REPO@BRANCH`: the same, on the branch `BRANCH`
+     only. Use it when the repository signs from a branch other than
+     `main`. A signature from `main` does not pass.
+   - `--signed-by-key OWNER/REPO@BRANCH:PATH --key-sha256 HEX`: a cosign
+     signature made with the key pair whose public key is the file `PATH`
+     on the branch `BRANCH` of `OWNER/REPO`. `HEX` is the SHA-256 of that
+     file, 64 hex digits.
+
+   A branch is one name of letters, digits, `.`, `_` and `-`, with no `/`.
+   A path is names of the same letters, with `/` between them. `.` and
+   `..` are not names.
+
+   On success the helper emits
+
+   ```
+   {"event":"signature","image":"ghcr.io/owner/name:latest","signedBy":"owner/name",
+    "signedByUrl":"https://github.com/owner/name","branch":"main","method":"keyless",
+    "signedDigest":"sha256:...","platformDigest":"sha256:..."}
+   ```
+
+   A key signer adds the key fields, and `method` is `key`:
+
+   ```
+   {"event":"signature","image":"ghcr.io/ublue-os/bluefin:stable","signedBy":"ublue-os/bluefin",
+    "signedByUrl":"https://github.com/ublue-os/bluefin","branch":"main","method":"key",
+    "keyPath":"cosign.pub","keyUrl":"https://raw.githubusercontent.com/ublue-os/bluefin/refs/heads/main/cosign.pub",
+    "keySha256":"...","signedDigest":"sha256:...","platformDigest":"sha256:..."}
+   ```
+
+   Show `signedBy` as the repository that signed the image. For a key,
+   also say that the key comes from that repository. On failure the helper
+   emits a `signature` error (see "Common events").
+
+   The check for each signer:
+
+   - The helper reads the tag once. It checks the manifest that the tag
+     names: an index, or its `linux/amd64` entry when only that is signed.
+   - Keyless: the helper takes the Sigstore bundles that cosign stores as
+     referrers of that digest (the referrers API, or the `sha256-<hex>`
+     tag). A bundle passes only when it verifies against the Sigstore
+     trusted root in the helper, with a transparency log entry. Its
+     certificate must say all of these things. The identity is a workflow
+     file in `.github/workflows/` of `OWNER/REPO` at `refs/heads/BRANCH`.
+     GitHub Actions issued it. The run belonged to
+     `https://github.com/OWNER/REPO` on `refs/heads/BRANCH`. Owner and
+     repository names match without case, as on GitHub. A DSSE bundle must
+     carry the cosign signature predicate
+     (`https://sigstore.dev/cosign/sign/v1`), not another attestation.
+   - Key: before it reads the image, the helper downloads
+     `https://raw.githubusercontent.com/OWNER/REPO/refs/heads/BRANCH/PATH`.
+     The helper makes this address from the parts above. It takes no
+     address from its caller, follows no redirect and reads at most 16 KiB.
+     When the SHA-256 of the file is not `HEX`, the check stops with
+     `key-changed`. The file must be a PEM file with one ECDSA key on the
+     P-256 curve, as `cosign generate-key-pair` makes. Then the helper takes two
+     kinds of signature of the digest. The first kind is the classic cosign
+     signature: the tag `sha256-<hex>.sig`, with one simple signing payload
+     in each layer and the signature in the layer annotation
+     `dev.cosignproject.cosign/signature`. The second kind is a Sigstore
+     bundle that names a public key, as cosign 3 writes. A classic
+     signature passes when the key verifies it, and its payload has the
+     type `cosign container image signature`, the digest that the helper
+     checks, and the same repository (`HOST/OWNER/NAME`, a tag or digest
+     after it is ignored). A bundle passes when the key verifies it and it
+     signs the digest. A DSSE bundle must carry the cosign signature
+     predicate.
+
+   A workflow in `OWNER/REPO` that another repository calls (a reusable
+   workflow) does not pass: the run must belong to `OWNER/REPO`. A keyless
+   signature does not pass for a key signer, and a key signature does not
+   pass for a keyless signer. An image that is not found or not public is a
+   `usage` error. When the helper cannot read the registry or the key file,
+   it reports a `network` error, never a `signature` error. A fault in the
+   helper's own check, such as a trust root that does not load, is an
+   `engine` error.
+
+   The helper reads quay.io as it reads ghcr.io, without an account. When
+   the registry has no `/token` address, its 401 answer names the token
+   service (a Bearer challenge). The helper uses that service only when it
+   is on the same scheme and host as the registry.
+
+   Security notes:
+
+   - These signers let the helper build more images than keyless signatures
+     from `main` do. The caller decides which signer to trust. The Bootables
+     catalog is such a caller: it names the key and its hash for each image.
+   - The pinned hash makes a changed key file a refusal, not a new trust
+     root. When a project changes its key, the caller must give the new
+     hash.
+   - A branch other than `main` can have less protection in its
+     repository. The helper accepts one only when the caller names it.
+   - A key signature does not need a transparency log entry, because many
+     projects sign without one. Thus the helper cannot see when a key was
+     used, and a stolen key signs images until the project changes it.
+   - The helper reads images only from ghcr.io and quay.io, and key files
+     only from raw.githubusercontent.com.
+
+   `check-image --bootables OWNER/ID` gets the image and the signer from
+   the Bootables catalog (item 8). It emits the `bootables` event, and then
+   does the check above for that image and signer, with the digest that the
+   catalog names. Then it emits the `signature` event, or the `signature`
+   error.
+
+8. Bootables listings (`--bootables OWNER/ID` of `check-image` and
+   `build`, tuna-os/escape-hatch#226). [Bootables](https://github.com/tuna-os/bootables)
+   is a public catalog of bootc images. A listing is the folder
+   `images/OWNER/ID` in that repository. `OWNER` is a GitHub owner name
+   (letters, digits and single `-`, at most 39). `ID` is lower-case letters,
+   digits and `-`, 2 to 63, as `id` in `schema/image.schema.json`. The
+   helper refuses all other text with a `usage` error.
+
+   The helper downloads these two files. Their addresses are in the helper,
+   and a caller cannot change them:
+
+   - `https://tuna-os.github.io/bootables/v1/catalog.json`
+   - `https://tuna-os.github.io/bootables/v1/catalog.json.sigstore.json`
+
+   The second file is a Sigstore bundle for the first. The helper verifies
+   it as `cosign verify-blob` does, against the Sigstore trusted root in the
+   helper, with a transparency log entry.
+
+   The certificate must say all of these things. The identity is
+   `https://github.com/tuna-os/bootables/.github/workflows/publish.yml@refs/heads/main`.
+   GitHub Actions issued it. The run belonged to
+   `https://github.com/tuna-os/bootables` on `refs/heads/main`. If one of
+   these checks fails, the helper stops with the `signature` error, reason
+   `catalog`, and uses nothing from the catalog. When the helper cannot
+   download a file, it reports a `network` error.
+
+   Then the helper finds the entry whose `owner` is `OWNER` and whose `id`
+   is `ID`. It refuses the listing with a `usage` error, with `reason` and
+   `listing`, in these cases:
+
+   - `unknown`: the catalog has no such entry, or has it two times.
+   - `hidden`: the entry has `hidden` true.
+   - `check-failed`: the entry has no `check`, or `check.ok` is false.
+   - `no-amd64`: `architectures` does not have `amd64`.
+   - `not-offered`: `escapeHatch.signer` is missing or is not a signer that
+     the helper accepts, or `escapeHatch.imageRef` is not
+     `IMAGE@sha256:DIGEST` for the entry's own `image`.
+
+   A catalog with a `schemaVersion` other than 1 is a `usage` error with
+   reason `catalog-version`.
+
+   `escapeHatch.signer` is `{"keyless": "OWNER/REPO[@BRANCH]"}` or
+   `{"key": "OWNER/REPO@BRANCH:PATH", "keySha256": "HEX"}`. The helper
+   reads these fields with the parsers of `--signed-by` and
+   `--signed-by-key`. It does not read `args`.
+
+   Then the helper emits
+
+   ```
+   {"event":"bootables","listing":"ublue-os/bazzite","name":"Bazzite","variant":"GNOME",
+    "displayName":"Bazzite GNOME","image":"ghcr.io/ublue-os/bazzite:stable","digest":"sha256:..."}
+   ```
+
+   `image` is the entry's `image` and `tag`. `digest` is the digest in
+   `escapeHatch.imageRef`, which Bootables checked. The helper removes
+   control characters from `name` and `variant`, and keeps at most 60
+   characters. Show `displayName` as the name of the system.
+
+   Security notes:
+
+   - The Bootables catalog tells the helper which signer to expect for a
+     listing. It does not replace the check of the image: the helper checks
+     the image signature itself, for that signer. A catalog that names the
+     wrong signer does not make the helper build an image that the signer
+     did not sign.
+   - Only a run of `publish.yml` on `main` of tuna-os/bootables can make a
+     catalog that the helper accepts. A change to that workflow or to the
+     listings needs a merge to `main` of that repository.
+   - The helper does not check the date of the catalog. An old catalog that
+     is still signed can name an old digest or an old key. The helper still
+     checks the image signature, and the key file must have the hash that
+     the catalog names.
+
 ## Opening the app on a target
 
 The website opens Escape Hatch on the image the visitor picked. That is a
@@ -186,11 +432,110 @@ tunaos-media-writer://build?target=yellowfin%3Agnome%3Alinux%2Famd64
 - Cell links add three refusals: more than one `cell` or `digest`; a
   `digest` without `cell`; a `digest` that is not `sha256:` plus 64 hex digits.
 
+### A Bootables listing
+
+The Bootables site opens Escape Hatch on one of its listings with this link:
+
+```
+tunaos-media-writer://build?bootables=ublue-os%2Fbazzite
+```
+
+- `bootables` is a listing, `OWNER/ID`, as `--bootables` takes it (item 8
+  of "Subcommands"). A link names a listing, never an image, a digest or a
+  signer.
+- The app runs `check-image --bootables OWNER/ID`. When the check passes,
+  the app shows step 2, as for a `target` link. The app shows the
+  `displayName` of the `bootables` event. It says that the image does not
+  come from TunaOS. It names the repository that signed the image (the
+  `signedBy` of the `signature` event). The app never starts a build or a
+  write. The user still picks the drive and confirms the erase.
+- The build is `build --bootables OWNER/ID`. The helper reads the catalog
+  and checks the image again. If the `signedBy` of the build is not the
+  repository that the app showed, the app does not write the image.
+- The app refuses these links with a visible message, and selects
+  nothing:
+  - a link with `bootables` and `target`, or with `cell` or `digest`;
+  - a link with more than one `bootables`;
+  - a listing that is not `OWNER/ID`;
+  - a listing that the helper refuses (item 8);
+  - a listing whose image signature does not pass;
+  - any link during a build or a write;
+  - on Windows, any `bootables` link when the organization sets
+    `AllowedImages` or the brand hides the custom image field.
+
+Any web page can open a link, thus the link is not a source of trust. The
+app takes only the name of a listing from it. The Bootables catalog names
+the image and its signer. The helper checks the signature of the catalog and
+of the image.
+
+This proves who built the image. It does not prove that the image is safe or
+that it starts on a computer. Thus the app says that the image does not come
+from TunaOS.
+
 | | Scheme registration | A link while the app runs |
 |---|---|---|
 | Linux | `MimeType=x-scheme-handler/tunaos-media-writer;` and `Exec=tunaos-media-writer %u` in the desktop file (Flatpak exports it) | `GApplication` is unique: the second launch forwards its command line to the running window and exits |
 | macOS | `CFBundleURLTypes` in `Info.plist`; SwiftUI `onOpenURL` | Launch Services delivers it to the running app's one window |
 | Windows | The MSI (and the setup) writes `HKLM\Software\Classes\tunaos-media-writer` (`URL Protocol`, `shell\open\command` = `"…\bundle\Wootc.Shell.exe" "%1"`); removal deletes the key while it still names that shell | A new instance (the app has no single-instance mode) |
+
+`//migrate` (below) is a second action under the same scheme, not a new
+scheme: the registration above serves both actions, and no platform
+registers anything more for it.
+
+## Migrating this computer from a link
+
+The website opens Escape Hatch on the system the visitor wants to move
+to. That is a GUI contract, not a helper subcommand; all three apps
+implement it the same way.
+
+```
+tunaos-media-writer://migrate?image=ohio
+<app> --migrate ohio
+```
+
+- `image` is a migrate-catalog entry id (the `id` of a
+  `catalog/catalog.json` entry, e.g. `ohio`, `bazzite`,
+  `yellowfin-gnome`) or a full OCI ref (`ghcr.io/tuna-os/ohio:stable`),
+  URL-encoded in the link. An entry id matches
+  `[a-z0-9][a-z0-9._-]*`. An OCI ref has the same shape `cell` takes
+  above, at most 1024 characters, no `..`, no local path.
+- A migrate link selects "Move this computer". Once the probe finishes,
+  the app lands on the choose step with the linked system marked. It
+  never starts a move; the user still picks, checks, reviews and
+  confirms. Back returns to the start page, where "Write a USB
+  installer" is still there.
+- `digest` pins the manifest of an OCI ref (`sha256:` plus 64 hex digits);
+  the move then pulls exactly that digest. The app refuses a `digest`
+  without an OCI ref.
+- `switch` pre-selects the switch mode where the app shows one. Values:
+  `keep` ("Switch now, keep the old system", the default), `replace`
+  (the wholesale direct move), `try` ("Try first"). Any other value
+  refuses the link. Where an app shows no switch mode, the app accepts
+  and records the value. The review shows what will happen.
+- A link that arrives before the probe finishes applies once the offers
+  are known.
+- Refused, with a visible message and nothing selected:
+  - anything that is not `tunaos-media-writer://migrate` with exactly
+    one `image`;
+  - an entry id the migrate catalog does not offer, or an OCI ref that
+    names no offered system;
+  - a `digest` that is not `sha256:` plus 64 hex digits, or a `digest`
+    without an OCI ref;
+  - an unknown `switch` value;
+  - any link while a build, write or migration runs;
+  - a migrate link on a managed device with migration disabled.
+
+  A link is not a source of trust. Any web page can open one. The
+  catalog is.
+- A bare `https://` ISO URL is not an image. The app has no flow that
+  installs from one. A link must not turn the app into a generic
+  downloader.
+
+| | A migrate link while the app runs |
+|---|---|
+| Linux | `GApplication` forwards it to the running window, as for a build link |
+| macOS | Launch Services delivers it to the running app's one window, as for a build link |
+| Windows | A new instance (the app has no single-instance mode), as for a build link |
 
 ## Release assets
 

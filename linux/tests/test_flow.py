@@ -150,6 +150,47 @@ def test_source_from_target_and_request(tmp_path):
             Source.from_request(path, bad)
 
 
+def test_source_from_target_with_installer_pin_stages_the_cell():
+    # The pin values are Ohio's published installer image (image-installer
+    # run 49049779386). The pinned source rides the existing cell path:
+    # medium + the manifest-digest check, exactly like a deep link's.
+    from tunaos_media_writer.catalog import InstallerPin
+
+    catalog = Catalog.from_event(
+        {
+            "desktops": [{"id": "tuna", "label": "Tuna Desktop"}],
+            "bases": [{"id": "ohio", "label": "GNOME OS"}],
+            "targets": [
+                {
+                    "id": "ohio:tuna:linux/amd64",
+                    "base": "ohio",
+                    "desktop": "tuna",
+                    "platform": "linux/amd64",
+                    "image": "ghcr.io/tuna-os/ohio:stable",
+                    "installer": {
+                        "ref": "ghcr.io/tuna-os/ohio-installer:ohio-tuna-20261213",
+                        "manifestDigest": "sha256:a886d4719f2a6384989471762e52c4cebaa63d3c1d4ab47085bbebd99ec8a7ed",
+                        "sha256": "sha256:327cabd40d2e7fac48affaad686b49639bcfbfb0547bbae4c1a573e070dc9921",
+                        "sizeBytes": 22579003904,
+                        "receiptDigest": "sha256:111da880268b37131ffcff2c08de15b66c895ce835e00670c0b59b428ad964f6",
+                        "cosignIdentity": "https://github.com/tuna-os/tunaOS/.github/workflows/image-installer.yml@c8eb42170503ea21e9f3d93e373df78ec612906f",
+                    },
+                }
+            ],
+        }
+    )
+    source = Source.from_target(catalog, catalog.targets[0])
+    assert source.cell == "ghcr.io/tuna-os/ohio-installer:ohio-tuna-20261213"
+    assert source.digest == "sha256:a886d4719f2a6384989471762e52c4cebaa63d3c1d4ab47085bbebd99ec8a7ed"
+    assert source.target_id == "ohio:tuna:linux/amd64"
+    assert source.build_args() == ["--cell", "ghcr.io/tuna-os/ohio-installer:ohio-tuna-20261213"]
+    assert source.cell_text == (
+        "ghcr.io/tuna-os/ohio-installer:ohio-tuna-20261213 "
+        "(sha256:a886d4719f2a6384989471762e52c4cebaa63d3c1d4ab47085bbebd99ec8a7ed)"
+    )
+    assert isinstance(catalog.targets[0].installer, InstallerPin)
+
+
 def test_open_target_before_catalog_waits_then_selects(catalog_event):
     flow = Flow()
     flow.open_target("yellowfin:kde:linux/amd64")
@@ -344,3 +385,54 @@ def test_fail_with_keeps_the_whole_event_and_choose_another():
     assert flow.step is Step.ERROR and flow.error is error
     flow.choose_another()
     assert flow.step is Step.CHOOSE and flow.error is None and flow.destination is None
+
+
+LISTED = protocol.Bootables(listing="ublue-os/bazzite", display_name="Bazzite GNOME",
+                            image="ghcr.io/ublue-os/bazzite:stable", digest=DIGEST)
+SIGNED = protocol.Signature(image="ghcr.io/ublue-os/bazzite:stable", signed_by="ublue-os/bazzite")
+
+
+def test_source_from_bootables():
+    source = Source.from_bootables(LISTED, SIGNED)
+    assert source.label == "Bazzite GNOME" and source.signed_by == "ublue-os/bazzite"
+    assert source.build_args() == ["--bootables", "ublue-os/bazzite"]
+    assert source.save_name == "bazzite.iso" and not source.cell and not source.target_id
+    assert source.key != Source(label="x", save_name="x.iso", target_id="ublue-os/bazzite").key
+    # The steps of a build: a Bootables image is built, not fetched.
+    flow = Flow()
+    flow.catalog_loaded(Catalog([], [], []))
+    flow.open_bootables(source)
+    assert flow.parts == [Part.DOWNLOAD, Part.BUILD]
+
+
+def test_open_bootables_before_catalog_waits_then_selects(catalog_event):
+    flow = Flow()
+    flow.open_target("yellowfin:kde:linux/amd64")
+    flow.open_bootables(Source.from_bootables(LISTED, SIGNED))  # the last link wins
+    assert flow.step is Step.LOADING and flow.source is None
+    flow.catalog_loaded(Catalog.from_event(catalog_event))
+    assert flow.step is Step.DESTINATION and flow.source.bootables == "ublue-os/bazzite"
+    assert flow.pending_bootables is None and flow.pending_target is None
+    assert flow.destination is None  # waits for the user; nothing started
+    flow.back()
+    assert flow.step is Step.CHOOSE
+
+
+def test_open_bootables_never_interrupts_a_job(catalog_event):
+    flow = Flow()
+    flow.catalog_loaded(Catalog.from_event(catalog_event))
+    flow.open_target("yellowfin:gnome:linux/amd64")
+    flow.start(FileDestination("/x.iso"))
+    flow.open_bootables(Source.from_bootables(LISTED, SIGNED))
+    assert flow.step is Step.PROGRESS and flow.source.target_id == "yellowfin:gnome:linux/amd64"
+    assert flow.take_notice() is Notice.LINK_BUSY
+
+
+def test_bootables_refused_selects_nothing(catalog_event):
+    flow = Flow()
+    flow.catalog_loaded(Catalog.from_event(catalog_event))
+    flow.bootables_checking()
+    assert flow.take_notice() is Notice.LINK_CHECKING
+    flow.bootables_refused("Bootables has no listing a/bb.")
+    assert flow.step is Step.CHOOSE and flow.source is None
+    assert flow.take_notice() is Notice.LINK_REFUSED and flow.link_message == "Bootables has no listing a/bb."

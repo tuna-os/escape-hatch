@@ -273,7 +273,74 @@ class BootcStatusTests(unittest.TestCase):
 
     def test_collector_reads_bootc_through_the_same_helpers(self):
         import wootc_firstboot_evidence as f
-        self.assertIs(f.booted_image,b.booted_image);self.assertIs(f.bootc_status,b.bootc_status)
+        self.assertIs(f.measure_booted_image,b.measure_booted_image)
+
+
+COMPOSEFS = 'a'*128
+ESP_FAULT = ('error: Status: Finding ESP used for booting: '
+             'ESP with uuid 646b5a27-5cf0-49d8-94d1-e594db642a72 not found\n')
+
+
+class ComposefsOriginTests(unittest.TestCase):
+    """Dakota (composefs) on root.disk: bootc status exits 1 looking for the
+    ESP it booted from, which is the Windows disk's (run 49199101589)."""
+
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
+        base=Path(self.temp.name)
+        self.proc=base/'proc';(self.proc/'self').mkdir(parents=True)
+        self.sysroot=base/'sysroot'
+        self.mount('composefs:'+COMPOSEFS)
+        self.origin('[origin]\ncontainer-image-reference = ostree-unverified-image:docker://ghcr.io/projectbluefin/dakota:stable\n'
+                    '\n[boot]\nboot_type = bls\n\n[image]\nmanifest_digest = '+STABLE_DIGEST+'\n')
+
+    def mount(self,source):
+        (self.proc/'self/mountinfo').write_text(
+            '24 1 259:3 / /sysroot rw,relatime - ext4 /dev/loop0p3 rw\n'
+            '25 1 0:37 / / ro,relatime - overlay '+source+' ro\n')
+
+    def origin(self,text):
+        state=self.sysroot/'state/deploy'/COMPOSEFS;state.mkdir(parents=True,exist_ok=True)
+        (state/(COMPOSEFS+'.origin')).write_text(text)
+
+    def esp_fault(self,*args):
+        raise subprocess.CalledProcessError(1,args,stderr=ESP_FAULT)
+
+    def test_esp_fault_on_composefs_reads_the_deployment_origin(self):
+        self.assertEqual(b.measure_booted_image(self.esp_fault,self.proc,self.sysroot),
+                         ('ghcr.io/projectbluefin/dakota:stable',STABLE_DIGEST))
+
+    def test_status_that_answers_is_still_used_first(self):
+        status=json.dumps(STABLE_STATUS)
+        self.assertEqual(b.measure_booted_image(lambda *a:status,self.proc,self.sysroot),
+                         ('ghcr.io/projectbluefin/bluefin:stable',STABLE_DIGEST))
+
+    def test_classic_root_keeps_the_refusal(self):
+        self.mount('/dev/loop0p3')
+        with self.assertRaisesRegex(ValueError,'Finding ESP used for booting'):
+            b.measure_booted_image(self.esp_fault,self.proc,self.sysroot)
+
+    def test_origin_without_a_manifest_digest_is_a_refusal_that_says_both(self):
+        self.origin('[origin]\ncontainer-image-reference = ostree-unverified-registry:ghcr.io/x/y:z\n')
+        with self.assertRaisesRegex(ValueError,'Finding ESP.*composefs origin aaaaaaaaaaaa'):
+            b.measure_booted_image(self.esp_fault,self.proc,self.sysroot)
+
+    def test_origin_for_another_deployment_is_not_read(self):
+        self.mount('composefs:'+'b'*128)
+        with self.assertRaisesRegex(ValueError,'composefs origin bbbbbbbbbbbb'):
+            b.measure_booted_image(self.esp_fault,self.proc,self.sysroot)
+
+    def test_origin_reference_forms(self):
+        for value,name in (('ostree-unverified-image:docker://ghcr.io/a/b:c','ghcr.io/a/b:c'),
+                           ('ostree-unverified-registry:ghcr.io/a/b:c','ghcr.io/a/b:c'),
+                           ('ostree-unverified-image:registry:ghcr.io/a/b:c','ghcr.io/a/b:c'),
+                           ('ostree-image-signed:docker://ghcr.io/a/b:c','ghcr.io/a/b:c'),
+                           ('ostree-remote-registry:fedora:quay.io/f/g:1','quay.io/f/g:1'),
+                           ('ostree-unverified-image:containers-storage:localhost/wootc:x','localhost/wootc:x')):
+            with self.subTest(value):self.assertEqual(b.origin_image_name(value),name)
+        for value in ('','docker://ghcr.io/a/b','ostree-unverified-image:ftp:x','ostree-unverified-registry:'):
+            with self.subTest(value):
+                with self.assertRaises(ValueError):b.origin_image_name(value)
 
 
 if __name__=='__main__':unittest.main()

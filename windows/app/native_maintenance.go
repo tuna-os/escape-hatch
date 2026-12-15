@@ -21,6 +21,9 @@ const (
 	nativeMaintenanceRestoreWindows = "restore-windows-boot"
 	nativeMaintenanceTryAgain       = "try-again"
 	nativeMaintenanceBootLinux      = "boot-linux"
+	// "Replace Windows" stage 3 (#35): move Linux from root.disk into the
+	// space set aside for it, then restart to do it.
+	nativeMaintenanceMoveLinux = "move-linux"
 )
 
 // NativeMaintenancePlan is what the person chose on the Manage or Recovery
@@ -95,7 +98,7 @@ func decodeNativeMaintenancePlan(raw json.RawMessage) (NativeMaintenancePlan, er
 	}
 	switch plan.Action {
 	case nativeMaintenanceUninstall:
-	case nativeMaintenanceRepairBoot, nativeMaintenanceRestoreWindows, nativeMaintenanceTryAgain, nativeMaintenanceBootLinux:
+	case nativeMaintenanceRepairBoot, nativeMaintenanceRestoreWindows, nativeMaintenanceTryAgain, nativeMaintenanceBootLinux, nativeMaintenanceMoveLinux:
 		if plan.DeleteRootDisk || plan.RemovePartition {
 			return NativeMaintenancePlan{}, refused
 		}
@@ -189,6 +192,19 @@ func admitNativeMaintenance(plan NativeMaintenancePlan, observed nativeMaintenan
 			return "", fmt.Errorf("the installation has not finished on this PC, so there is nothing to start")
 		}
 		return fmt.Sprintf("boot-linux|%t|%s", info.Deployed, info.DiskPath), nil
+	case nativeMaintenanceMoveLinux:
+		switch {
+		case !info.Deployed:
+			return "", fmt.Errorf("Linux has not started on this PC yet, so it cannot move")
+		case info.LinuxInRoom:
+			return "", fmt.Errorf("Linux already runs from the space set aside for it")
+		case !info.LinuxRoom || info.LinuxRoomGB <= 0:
+			if info.LinuxRoomReason != "" {
+				return "", fmt.Errorf("%s", info.LinuxRoomReason)
+			}
+			return "", fmt.Errorf("no space is set aside for Linux on this PC")
+		}
+		return fmt.Sprintf("move-linux|%t|%s|%g", info.Deployed, info.DiskPath, info.LinuxRoomGB), nil
 	default:
 		return "", fmt.Errorf("maintenance plan refused")
 	}
@@ -307,15 +323,21 @@ func runNativeMaintenance(app *App, plan NativeMaintenancePlan) error {
 		return app.TryAgain()
 	case nativeMaintenanceBootLinux:
 		return app.BootIntoLinux()
+	case nativeMaintenanceMoveLinux:
+		return app.MoveLinuxIntoRoom()
 	}
 	return fmt.Errorf("maintenance plan refused")
 }
 
-// linuxRoomGrantGB is the "Replace Windows" space the confirmation names: only
-// for an uninstall that gives space back, and only when it was verified.
+// linuxRoomGrantGB is the "Replace Windows" space the confirmation names: for
+// an uninstall that gives space back, or the move of Linux into it, and only
+// when it was verified.
 func linuxRoomGrantGB(plan NativeMaintenancePlan, info UninstallInfo) float64 {
-	if plan.Action != nativeMaintenanceUninstall || !plan.RemovePartition || !info.LinuxRoom {
+	if !info.LinuxRoom {
 		return 0
 	}
-	return info.LinuxRoomGB
+	if plan.Action == nativeMaintenanceMoveLinux || (plan.Action == nativeMaintenanceUninstall && plan.RemovePartition) {
+		return info.LinuxRoomGB
+	}
+	return 0
 }

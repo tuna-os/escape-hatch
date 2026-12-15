@@ -66,6 +66,7 @@ and plans are context, not current operating instructions.
 - [WSL migration](wsl-migration.md) — manual transfer boundaries; no automatic WSL distro or account import.
 - [IT-admin quick start](it-admin-quick-start.md) — bounded single-machine evaluation, not fleet rollout.
 - [Group Policy and unattended migration](group-policy.md) — policy keys, templates, `assess` and `install --managed`.
+- [Custom images](custom-images.md) — install your own image when your GitHub repository signed it.
 - [Adoption outreach](adoption-outreach.md) — approval-gated invitations and scenario briefs, not claimed success stories.
 - [E2E migration coverage](e2e-coverage.md) — each migrated item, its code, and its hosted E2E check.
 - [Native GUI soak](soak.md) — shell stability ledger for long runs.

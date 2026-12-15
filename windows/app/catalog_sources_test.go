@@ -26,7 +26,9 @@ func TestEmbeddedCatalogStatusesAreReviewed(t *testing.T) {
 		"marlin-niri": "experimental", "marlin-gnome": "experimental", "aurora": "green",
 		"bazzite": "green", "bazzite-deck": "experimental",
 		"bazzite-nvidia-open": "experimental", "bazzite-nvidia": "experimental", "flounder-gnome": "experimental",
+		"dakota-nvidia": "experimental",
 		"grouper-gnome": "green", "flounder-gnome-sid": "green",
+		"ohio": "experimental",
 	}
 	if len(embeddedCatalog) != len(wantStatuses) {
 		t.Fatalf("catalog membership changed without wootc review: %d", len(embeddedCatalog))

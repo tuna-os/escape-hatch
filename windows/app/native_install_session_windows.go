@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"os"
 	"sync"
 )
 
@@ -31,18 +32,18 @@ func newWindowsNativeInstallPrepare(ctx context.Context, app *App, user *nativeO
 		// only the facts the check uses; the launchpad's advisory probes,
 		// such as the unbounded defrag analysis of C:, stay out of it.
 		systemInfo := sync.OnceValue(readPlanSystemInfo)
-		validated, err := app.validateInstallConfigWith(plan, systemInfo)
+		validated, binding, err := validateNativePlan(plan,
+			func(config InstallConfig) (InstallConfig, error) {
+				return app.validateInstallConfigWith(config, systemInfo)
+			},
+			func() (NativeConfigurationSnapshot, error) {
+				readCtx, cancel := context.WithTimeout(ctx, nativeConfigurationBudget)
+				defer cancel()
+				return observe(readCtx)
+			})
 		if err != nil {
-			return nil, NativeInstallGrant{}, err
-		}
-		readCtx, cancel := context.WithTimeout(ctx, nativeConfigurationBudget)
-		snapshot, err := observe(readCtx)
-		cancel()
-		if err != nil {
-			return nil, NativeInstallGrant{}, fmt.Errorf("the engine could not observe this computer's storage; try again")
-		}
-		binding, err := bindNativeInstallPlan(snapshot, validated)
-		if err != nil {
+			// The engine log keeps the cause; the response carries it too.
+			fmt.Fprintf(os.Stderr, "native-install: plan check refused: %v\n", err)
 			return nil, NativeInstallGrant{}, err
 		}
 		revalidate := func() error {

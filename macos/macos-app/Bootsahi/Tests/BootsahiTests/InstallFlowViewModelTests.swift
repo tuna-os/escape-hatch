@@ -1,3 +1,5 @@
+import Foundation
+import MediaWriterCore
 import XCTest
 @testable import Bootsahi
 
@@ -20,10 +22,11 @@ final class InstallFlowViewModelTests: XCTestCase {
     private let identity = "https://github.com/tuna-os/tunaOS/.github/workflows/reusable-build-image.yml@refs/heads/main"
     private let issuer = "https://token.actions.githubusercontent.com"
 
-    private func entry(_ imgref: String = "ghcr.io/tuna-os/bonito:gnome-asahi") -> CatalogEntry {
+    private func entry(_ imgref: String = "ghcr.io/tuna-os/bonito:gnome-asahi", catalogId: String? = nil) -> CatalogEntry {
         CatalogEntry(variant: "bonito", desktop: "gnome", stream: "stable",
                      imgref: imgref, description: "fixture",
-                     cosignIdentity: identity, cosignIssuer: issuer, verified: true)
+                     cosignIdentity: identity, cosignIssuer: issuer, verified: true,
+                     catalogId: catalogId)
     }
 
     private func ask() -> BackendAsk {
@@ -146,6 +149,86 @@ final class InstallFlowViewModelTests: XCTestCase {
         let flow = InstallFlowViewModel.fixture(step: .catalog)
         flow.loadCatalog(from: url)
         XCTAssertNil(flow.catalog)
+    }
+
+    // ── migrate links ─────────────────────────────────────────────────────
+
+    private var bonito: CatalogEntry { entry(catalogId: "bonito-gnome") }
+    private var grouper: CatalogEntry {
+        entry("ghcr.io/tuna-os/grouper:gnome-asahi", catalogId: "grouper-gnome")
+    }
+    // Bootsahi.Catalog: MediaWriterCore has a Catalog of its own, and the
+    // test target imports both modules.
+    private var catalog: Bootsahi.Catalog { Bootsahi.Catalog(generatedAt: "t", entries: [bonito, grouper]) }
+    private let digest = "sha256:" + String(repeating: "0123456789abcdef", count: 4)
+
+    func testMigrateLinkPreselectsByEntryID() {
+        let flow = InstallFlowViewModel.fixture(step: .catalog, catalog: catalog)
+        XCTAssertTrue(flow.open(migrate: LaunchLink.MigrateLink(image: "bonito-gnome")))
+        XCTAssertEqual(flow.selectedEntry, bonito)
+        XCTAssertEqual(flow.linkedEntry, bonito)
+        XCTAssertNil(flow.linkNotice)
+    }
+
+    func testMigrateLinkPreselectsByImageRef() {
+        let flow = InstallFlowViewModel.fixture(step: .catalog, catalog: catalog)
+        XCTAssertTrue(flow.open(migrate: LaunchLink.MigrateLink(image: "ghcr.io/tuna-os/grouper:gnome-asahi")))
+        XCTAssertEqual(flow.selectedEntry, grouper)
+        XCTAssertEqual(flow.linkedEntry, grouper)
+    }
+
+    func testMigrateLinkDigestPinReplacesTheTag() {
+        let flow = InstallFlowViewModel.fixture(step: .catalog, catalog: catalog)
+        XCTAssertTrue(flow.open(migrate: LaunchLink.MigrateLink(
+            image: "ghcr.io/tuna-os/bonito:gnome-asahi", digest: digest)))
+        XCTAssertEqual(flow.effectiveImgref(for: bonito), "ghcr.io/tuna-os/bonito@\(digest)")
+        XCTAssertEqual(flow.effectiveImgref(for: grouper), grouper.imgref)
+        flow.advanceToOptions()
+        XCTAssertEqual(flow.config.targetImgref, "ghcr.io/tuna-os/bonito@\(digest)")
+    }
+
+    func testMigrateLinkWaitsForTheCatalog() throws {
+        let url = try tempFile("")
+        try JSONEncoder().encode(catalog).write(to: url)
+        let flow = InstallFlowViewModel.fixture(step: .catalog)
+        XCTAssertTrue(flow.open(migrate: LaunchLink.MigrateLink(image: "grouper-gnome")))
+        XCTAssertNil(flow.selectedEntry, "nothing to match before the catalog loads")
+        flow.loadCatalog(from: url)
+        XCTAssertEqual(flow.selectedEntry, grouper)
+        XCTAssertEqual(flow.linkedEntry, grouper)
+    }
+
+    func testMigrateLinkForAnUnknownSystemIsRefused() {
+        let flow = InstallFlowViewModel.fixture(step: .catalog, catalog: catalog)
+        XCTAssertFalse(flow.open(migrate: LaunchLink.MigrateLink(image: "ohio")))
+        XCTAssertEqual(flow.linkNotice, Strings.linkUnknownTarget)
+        XCTAssertNil(flow.selectedEntry, "no policy: nothing is preselected")
+        XCTAssertNil(flow.linkedEntry)
+    }
+
+    func testMigrateLinkUnknownOnLoadFallsBackToTheDefaultImage() throws {
+        let url = try tempFile("")
+        try JSONEncoder().encode(catalog).write(to: url)
+        let flow = InstallFlowViewModel(policy: ManagedPolicy(defaultImage: "grouper-gnome"))
+        XCTAssertTrue(flow.open(migrate: LaunchLink.MigrateLink(image: "ohio")))
+        flow.loadCatalog(from: url)
+        XCTAssertEqual(flow.linkNotice, Strings.linkUnknownTarget)
+        XCTAssertEqual(flow.selectedEntry, grouper, "the policy default still applies")
+    }
+
+    func testPickingAnotherSystemClearsTheLink() {
+        let flow = InstallFlowViewModel.fixture(step: .catalog, catalog: catalog)
+        XCTAssertTrue(flow.open(migrate: LaunchLink.MigrateLink(image: "bonito-gnome")))
+        flow.selectedEntry = grouper
+        XCTAssertNil(flow.linkedEntry)
+        XCTAssertEqual(flow.effectiveImgref(for: bonito), bonito.imgref)
+    }
+
+    func testMigrateLinkSwitchModeIsRecordedNotApplied() {
+        let flow = InstallFlowViewModel.fixture(step: .catalog, catalog: catalog)
+        XCTAssertTrue(flow.open(migrate: LaunchLink.MigrateLink(image: "bonito-gnome", switchMode: "replace")))
+        XCTAssertEqual(flow.linkedSwitch, "replace")
+        XCTAssertEqual(flow.step, .catalog, "the link never advances the flow")
     }
 
     // ── finishBackendForTesting ───────────────────────────────────────────

@@ -982,3 +982,25 @@ STUB
         [ "$(set -o pipefail; PATH="$stubs:$PATH" first_person_account)" = wootc ]
     done
 }
+
+@test "Phase-3 recipe with the account's password hash is a file for root only" {
+    # /run is open to every account, and the recipe holds the hash from
+    # /etc/shadow. The block that writes it must give mode 0600 under any
+    # umask, must not keep the mode of an old file, and must leave the umask
+    # of the caller as it was.
+    local block out="$TMP/recipe-mode"
+    block=$(sed -n '/^    rm -f -- "\$recipe"$/,/^    umask "\$recipe_umask"$/p' "$GN" | sed '/^    local /d')
+    [ -n "$block" ]
+    mkdir -p "$out"
+    : > "$out/recipe.json"
+    chmod 0644 "$out/recipe.json"
+    run bash -c "umask 022
+recipe='$out/recipe.json'
+$block
+: > '$out/later'
+stat -c '%a' '$out/recipe.json' '$out/later'"
+    [ "$status" -eq 0 ]
+    [ "${lines[0]}" = 600 ]
+    [ "${lines[1]}" = 644 ]
+    [ -s "$out/recipe.json" ]
+}

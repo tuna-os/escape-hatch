@@ -39,7 +39,7 @@ below; the runner skips a lane when its executable is missing.
 | [just](https://just.systems/man/en/packages.html) | Follow the package instructions for your platform, or use `cargo install --locked just` with Rust installed. The repository does not pin a just version. | Recipe launcher; optional when invoking `bash tests/run.sh fast` directly |
 | [Bats](https://bats-core.readthedocs.io/en/stable/installation.html) | Debian/Ubuntu: `sudo apt-get install bats`; Fedora: `sudo dnf install bats`; macOS: `brew install bats-core`. No Bats minimum is pinned. | `bats tests/unit/*.bats` |
 | [Python 3](https://www.python.org/downloads/) | Debian/Ubuntu: `sudo apt-get install python3`; Fedora: `sudo dnf install python3`; macOS: `brew install python`. Use Python **3.11 or later** for the package consumer controls, as required by `ci.yml`; there is no single repository-wide Python pin. | Each `tests/unit/test_*.py`, directly, without pytest |
-| [Go](https://go.dev/doc/install) | Use the official installer/archive or your platform package manager. `app/go.mod` declares **1.26.11**; the fast CI job selects **1.27**. Use that CI toolchain to match CI, and honor each submodule's own `go.mod`. | `go test ./...` in `app`, `fisherman/tui`, and `fisherman/fisherman` |
+| [Go](https://go.dev/doc/install) | Use the official installer/archive or your platform package manager. `app/go.mod` declares **1.26.12**; the fast CI job selects **1.27**. Use that CI toolchain to match CI, and honor each submodule's own `go.mod`. | `go test ./...` in `app`, `fisherman/tui`, and `fisherman/fisherman` |
 | [PowerShell](https://learn.microsoft.com/en-us/powershell/scripting/install/installing-powershell) | Follow the Linux, macOS, or Windows instructions and make **`pwsh`** available in Bash's `PATH`. Windows PowerShell's `powershell.exe` is not the runner's executable. No PowerShell version is pinned for this tier. | `tests/lint-ps1.ps1` and each `tests/unit/test-*.ps1` |
 
 The fixtures also use standard Unix tools such as `rsync`, `jq`, QEMU's
@@ -137,7 +137,8 @@ also packages all brands each night.
 
 Other workflows can also fail a pull request:
 
-- `actions-security.yml` runs on every PR. It verifies
+- `actions-security.yml` runs on a PR that changes a workflow, an action or
+  the lockfile. It verifies
   `.github/workflows/actions.lock` (`gh actions-lock`) and scans the workflows
   with zizmor. If you change a `uses:` line in a workflow, update
   `actions.lock` in the same pull request.
@@ -148,10 +149,11 @@ Other workflows can also fail a pull request:
 - Some control workflows run only when a PR changes the files that they
   check. For example, `windows-native-rpc-capabilities.yml` runs for a change to
   `app/serve.go`, and `windows-offline-image-bundle.yml` runs for a change to
-  `payload/bundle/`. The `on.pull_request.paths` list in each workflow names
-  its inputs. A change to the workflow file also runs it. To see each
-  workflow that a pull request can start, run this from the repository root:
-  `grep -l pull_request .github/workflows/*.yml`.
+  `payload/bundle/`. A change to the workflow file also runs it. Pull
+  requests start these workflows only through `.github/workflows/pr.yml`. The
+  `changes` job in that file has one path filter for each workflow, with the
+  name of the workflow file. To see each workflow that a pull request can
+  start, and its inputs, read those filters.
 
 ## Before opening a PR
 

@@ -285,6 +285,13 @@ type SupportPolicy struct {
 	CustomImageAllowed    bool   `json:"customImageAllowed"`    // arbitrary OCI ref?
 	ReplaceWindowsOffered bool   `json:"replaceWindowsOffered"` // offer "Replace Windows" (#35)?
 	Reason                string `json:"reason"`                // one-liner for the UI
+	// replaceWindowsBitLocker allows "Replace Windows" on a BitLocker C:
+	// (#232). Only E2E drive mode sets it until an E2E run proves the case.
+	replaceWindowsBitLocker bool
+	// bitLockerNewVolume offers a new, unencrypted volume made from free
+	// space on a BitLocker C: when no other volume can hold Linux. Only E2E
+	// drive mode sets it until an E2E run proves the case.
+	bitLockerNewVolume bool
 }
 
 // supportChannel resolves the active release channel. Default is the
@@ -681,6 +688,17 @@ func (a *App) BootIntoLinux() error {
 	}
 	defer release()
 	if err := armOneShotFromPersistedGUID(); err != nil {
+		return err
+	}
+	return rebootWindows()
+}
+
+// MoveLinuxIntoRoom is "Replace Windows" stage 3 (#35) from the Manage
+// screen: it arms the one-time move of Linux into the space set aside for
+// it (the same arming as `wootc.exe graduate`) and restarts to run it.
+// Windows and root.disk stay; the boot menu keeps the way back.
+func (a *App) MoveLinuxIntoRoom() error {
+	if err := armLinuxGraduationFn(); err != nil {
 		return err
 	}
 	return rebootWindows()

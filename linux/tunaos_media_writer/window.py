@@ -62,6 +62,7 @@ _NOTICES = {
     Notice.LINK_INVALID: strings.LINK_INVALID,
     Notice.LINK_UNKNOWN_TARGET: strings.LINK_UNKNOWN_TARGET,
     Notice.LINK_BUSY: strings.LINK_BUSY,
+    Notice.LINK_CHECKING: strings.LINK_BOOTABLES_CHECKING,
 }
 
 
@@ -381,6 +382,9 @@ class MainWindow(Adw.ApplicationWindow):
             if flow.source is not None and flow.source.cell:
                 self.drives_group.set_description(
                     strings.CELL_IMAGE.format(digest=flow.source.cell_text))
+            elif flow.source is not None and flow.source.bootables:
+                self.drives_group.set_description(
+                    strings.BOOTABLES_IMAGE.format(signer=flow.source.signed_by))
             else:
                 self.drives_group.set_description(strings.DRIVES_GROUP_DESCRIPTION)
             if flow.source != self._rendered_source:
@@ -401,7 +405,10 @@ class MainWindow(Adw.ApplicationWindow):
         self._navigate(_STEP_PAGES[step])
 
         notice = flow.take_notice()
-        if notice is not None:
+        if notice is Notice.LINK_REFUSED:
+            # The helper's sentence: why the listing or its image was refused.
+            self.toasts.add_toast(Adw.Toast(title=GLib.markup_escape_text(flow.link_message), timeout=10))
+        elif notice is not None:
             self.toasts.add_toast(Adw.Toast(title=_NOTICES[notice]))
 
     def _show_on_choose(self, source: Source | None) -> None:
@@ -642,6 +649,8 @@ class MainWindow(Adw.ApplicationWindow):
         body = strings.ERASE_BODY_CONTENTS.format(summary=choice.summary) if choice.summary else strings.ERASE_BODY
         if source is not None and source.cell:
             body = f"{body} {strings.ERASE_CELL.format(digest=source.cell_text)}"
+        if source is not None and source.bootables:
+            body = f"{body} {strings.ERASE_BOOTABLES.format(signer=source.signed_by)}"
         dialog = Adw.AlertDialog(
             heading=strings.ERASE_HEADING.format(name=choice.label, size=format_size(choice.size_bytes)),
             body=body,
@@ -733,6 +742,7 @@ class MigratePages:
         self.controller = controller
         self._rendered_step: MigrateStep | None = None
         self._rendered_offers: list[Offer] | None = None
+        self._rendered_link: Offer | None = None  # the linked offer the rows were marked for
         self.offer_rows: list[Adw.ActionRow] = []  # in flow.visible_offers order
         self._offer_groups: list[Adw.PreferencesGroup] = []  # the group of each offer row
         self.nav = Adw.NavigationView()
@@ -982,10 +992,12 @@ class MigratePages:
 
     def _fill_offers(self, offers: list[Offer]) -> None:
         """Proven systems first; the experimental ones last, in their own
-        group and tagged."""
-        if offers == self._rendered_offers:
+        group and tagged. The system a link named gets a tag of its own."""
+        linked = self.flow.linked_offer
+        if offers == self._rendered_offers and linked is self._rendered_link:
             return
         self._rendered_offers = offers
+        self._rendered_link = linked
         for row, group in zip(self.offer_rows, self._offer_groups):
             group.remove(row)
         self.offer_rows = []
@@ -1003,6 +1015,10 @@ class MigratePages:
             row.set_subtitle(subtitle)
             if offer.emoji:
                 row.add_prefix(_label(offer.emoji, "title-3", wrap=False))
+            if linked is not None and offer.id == linked.id:
+                tag = _label(strings.MIGRATE_LINKED, "caption", "tag", wrap=False)
+                tag.set_valign(Gtk.Align.CENTER)
+                row.add_suffix(tag)
             if offer.experimental:
                 tag = _label(strings.MIGRATE_EXPERIMENTAL, "caption", "tag", wrap=False)
                 tag.set_valign(Gtk.Align.CENTER)

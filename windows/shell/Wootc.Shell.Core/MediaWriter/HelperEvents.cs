@@ -22,6 +22,12 @@ public sealed record CatalogLabel(string Id, string Label);
 public sealed record CatalogTarget(string Id, string Base, string Desktop, string Platform, string Edition, string Hardware, string Image, long CompressedSize);
 public sealed record HelperCatalog(string SnapshotDigest, string DefaultTarget, IReadOnlyList<CatalogLabel> Desktops, IReadOnlyList<CatalogLabel> Bases, IReadOnlyList<CatalogTarget> Targets) : HelperEvent;
 public sealed record HelperVersion(string Helper, string Engine, int Protocol) : HelperEvent;
+// check-image and build: who signed the image the helper checked. Method is
+// "keyless" or "key"; KeyPath is "" for keyless.
+public sealed record HelperSignature(string Image, string SignedBy, string Method, string KeyPath, string PlatformDigest) : HelperEvent;
+// check-image --bootables and build --bootables: the listing the signed
+// Bootables catalog offers, before its image is checked.
+public sealed record HelperBootables(string Listing, string Name, string Variant, string DisplayName, string Image, string Digest) : HelperEvent;
 
 public static class HelperEventParser
 {
@@ -49,6 +55,8 @@ public static class HelperEventParser
                     Objects(root, "desktops").Select(Label).Where(label => label.Id.Length != 0).ToArray(),
                     Objects(root, "bases").Select(Label).Where(label => label.Id.Length != 0).ToArray(),
                     Objects(root, "targets").Select(Target).Where(target => target.Id.Length != 0).ToArray()),
+                "signature" => new HelperSignature(Text(root, "image"), Text(root, "signedBy"), Text(root, "method"), Text(root, "keyPath"), Text(root, "platformDigest")),
+                "bootables" => new HelperBootables(Text(root, "listing"), Text(root, "name"), Text(root, "variant"), Text(root, "displayName"), Text(root, "image"), Text(root, "digest")),
                 "version" => new HelperVersion(Text(root, "helper"), Text(root, "engine"), (int)Math.Clamp(Number(root, "protocol"), 0, int.MaxValue)),
                 _ => null,
             };

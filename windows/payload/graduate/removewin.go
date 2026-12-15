@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -50,6 +51,11 @@ const (
 	rwRecordCopy  = "/var/lib/wootc/linux-graduation.json"
 	rwRoomCopy    = "/var/lib/wootc/linux-room.json"
 	rwHostInstall = "/run/initramfs/wootc-host/wootc/install"
+	// rwOfferFile tells the signed-in person's session that "Remove
+	// Windows" is ready (#231). The status needs root (the GPT and
+	// /var/lib/wootc), so root writes this one world-readable fact at each
+	// boot and the login notice (wootc-remove-windows-notice) reads it.
+	rwOfferFile = "/run/wootc/remove-windows-offer.json"
 
 	typeBasicData = "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7"
 	typeMSR       = "e3c9e316-0b5c-4db8-817d-f92df00215ae"
@@ -58,6 +64,9 @@ const (
 
 	rwBootsNeeded = 3
 	rwWaitNeeded  = 24 * time.Hour
+	// rwVarArmsMax is how many times the boot service arms the /var move
+	// again by itself after a restart that did not move /var.
+	rwVarArmsMax = 3
 
 	exitRebootRequired = 10
 )
@@ -93,6 +102,8 @@ type rwState struct {
 	VarPartUUID   string           `json:"varPartUuid,omitempty"`
 	VarFSUUID     string           `json:"varFsUuid,omitempty"`
 	VarFS         string           `json:"varFs,omitempty"`
+	VarArms       int              `json:"varArms,omitempty"`
+	VarMoveError  string           `json:"varMoveError,omitempty"`
 	Converted     []string         `json:"converted,omitempty"`
 	Reason        string           `json:"reason,omitempty"`
 }
@@ -113,6 +124,49 @@ type removeWindows struct {
 	Now   func() time.Time
 	Out   io.Writer
 	Drive bool // E2E drive mode: no wait for 3 boots and 24 hours
+	Auto  bool // the boot service runs this, not a person
+	// Free reports the bytes free on the filesystem at path. nil: statfs.
+	Free func(path string) (uint64, error)
+}
+
+// rwFreeNeeded is the free space the Linux root must have before the removal
+// starts: the converted folders and the state land there (#35 design 1).
+const rwFreeNeeded = 2 << 30
+
+func (r *removeWindows) free(path string) (uint64, error) {
+	if r.Free != nil {
+		return r.Free(path)
+	}
+	var fs syscall.Statfs_t
+	if err := syscall.Statfs(path, &fs); err != nil {
+		return 0, err
+	}
+	return fs.Bavail * uint64(fs.Bsize), nil
+}
+
+// onBattery reports whether the computer runs on battery: a battery is
+// present and no mains supply is online. A desktop or a VM has no battery.
+func (r *removeWindows) onBattery() bool {
+	dir := r.p("/sys/class/power_supply")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	battery, mains := false, false
+	for _, e := range entries {
+		typ, _ := os.ReadFile(filepath.Join(dir, e.Name(), "type"))
+		switch strings.TrimSpace(string(typ)) {
+		case "Battery":
+			if scope, _ := os.ReadFile(filepath.Join(dir, e.Name(), "scope")); strings.TrimSpace(string(scope)) != "Device" {
+				battery = true
+			}
+		case "Mains", "USB":
+			if on, _ := os.ReadFile(filepath.Join(dir, e.Name(), "online")); strings.TrimSpace(string(on)) == "1" {
+				mains = true
+			}
+		}
+	}
+	return battery && !mains
 }
 
 func (r *removeWindows) p(path string) string { return filepath.Join(r.Root, path) }
@@ -323,9 +377,69 @@ func hostDevices(ms []mountEntry) map[string]bool {
 	return devs
 }
 
+// windowsMounts returns the major:minor numbers of the mounts that read the
+// Windows partition C: itself: C: (the room receipt's GUID on the root's
+// disk) mounted directly, or a device stacked on it, which is how an
+// unlocked BitLocker C: appears (/dev/mapper/wootc-bitlk-*). A bind of such
+// a mount has the same number, also for an ntfs-3g (FUSE) mount.
+//
+// hostDevices is not enough to say "C: is open": on a BitLocker PC the host
+// volume is the unencrypted volume that holds root.disk, and it is mounted
+// while C: stays locked.
+func (r *removeWindows) windowsMounts(ms []mountEntry, t gptTable, disk string, room roomReceipt) map[string]bool {
+	out := map[string]bool{}
+	c, ok := t.find(room.SourceCPartitionGUID)
+	if !ok || disk == "" {
+		return out
+	}
+	name, err := r.partName(disk, c.Number)
+	if err != nil {
+		return out
+	}
+	names, numbers := map[string]bool{name: true}, map[string]bool{}
+	readDev := func(n string) {
+		if b, err := os.ReadFile(r.p("/sys/class/block/" + n + "/dev")); err == nil {
+			numbers[strings.TrimSpace(string(b))] = true
+		}
+	}
+	readDev(name)
+	holders, _ := os.ReadDir(r.p("/sys/class/block/" + name + "/holders"))
+	for _, h := range holders {
+		names[h.Name()] = true
+		readDev(h.Name())
+	}
+	for _, m := range ms {
+		if numbers[m.MajMin] || (strings.HasPrefix(m.Source, "/dev/") && names[r.deviceName(m.Source)]) {
+			out[m.MajMin] = true
+		}
+	}
+	return out
+}
+
+// deviceName is the kernel name of a /dev path: /dev/sda3 is sda3, and
+// /dev/mapper/x is the dm-N it links to.
+func (r *removeWindows) deviceName(source string) string {
+	if real, err := filepath.EvalSymlinks(r.p(source)); err == nil {
+		return filepath.Base(real)
+	}
+	return filepath.Base(source)
+}
+
+// windowsOpen reports whether this boot can read C: (see windowsMounts).
+func (r *removeWindows) windowsOpen(ms []mountEntry, room roomReceipt) (map[string]bool, error) {
+	ri, err := r.root(ms)
+	if err != nil {
+		return nil, err
+	}
+	return r.windowsMounts(ms, ri.Table, ri.Disk, room), nil
+}
+
 // bridged lists the mounts outside /run that come from a Windows volume.
 func bridged(ms []mountEntry) []string {
-	devs := hostDevices(ms)
+	return bridgedFrom(ms, hostDevices(ms))
+}
+
+func bridgedFrom(ms []mountEntry, devs map[string]bool) []string {
 	var out []string
 	for _, m := range ms {
 		if devs[m.MajMin] && !strings.HasPrefix(m.Point, "/run/") {
@@ -380,6 +494,13 @@ func (r *removeWindows) offerReasons(s *rwState, ms []mountEntry, st *rwStatus) 
 		return append(reasons, err.Error())
 	}
 	st.Windows, st.WinRE = win, winre
+	if len(r.windowsMounts(ms, ri.Table, ri.Disk, room)) == 0 {
+		// A BitLocker C: that is not unlocked, or a host bind that failed:
+		// the files on Windows cannot be read, so none could be copied.
+		// On a BitLocker PC the host volume can be mounted while C: is
+		// locked, so only C: itself counts.
+		reasons = append(reasons, "the Windows drive is not open on this start, so the files on it cannot be copied")
+	}
 	boots := r.boots()
 	if !r.Drive {
 		if len(boots) < rwBootsNeeded {
@@ -388,7 +509,42 @@ func (r *removeWindows) offerReasons(s *rwState, ms []mountEntry, st *rwStatus) 
 			reasons = append(reasons, "Linux has run from its own partitions for less than one day")
 		}
 	}
+	if r.onBattery() {
+		reasons = append(reasons, "the computer runs on battery; plug it in")
+	}
+	if n, err := r.free(r.p("/")); err == nil && n < rwFreeNeeded {
+		reasons = append(reasons, fmt.Sprintf("Linux has %s free; it needs %s", sizeText(n), sizeText(rwFreeNeeded)))
+	}
 	return reasons
+}
+
+// rwOffer is the content of rwOfferFile: only what the login notice needs.
+// The Linux app reads it too when it runs without root and the engine
+// cannot read the disk; bridged names the folders the dialog lists.
+type rwOffer struct {
+	Offered bool     `json:"offered"`
+	Stage   string   `json:"stage"`
+	Bridged []string `json:"bridged"`
+}
+
+// publishOffer writes rwOfferFile from the current status, mode 0644.
+func (r *removeWindows) publishOffer() error {
+	st, err := r.status()
+	if err != nil {
+		return err
+	}
+	data, err := json.Marshal(rwOffer{Offered: st.Offered, Stage: st.Stage, Bridged: st.Bridged})
+	if err != nil {
+		return err
+	}
+	path := r.p(rwOfferFile)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	if err := plainWrite(path, data); err != nil {
+		return err
+	}
+	return os.Chmod(path, 0o644)
 }
 
 // noteBoot records a healthy native boot (wootc-remove-windows.service runs
@@ -531,7 +687,26 @@ func (r *removeWindows) convert(s *rwState) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	cdevs, err := r.windowsOpen(ms, s.Room)
+	if err != nil {
+		return "", err
+	}
+	if len(cdevs) == 0 {
+		// Without C: no bridged folder shows, and the step would pass with
+		// nothing copied. Refuse; the next boot retries. On a BitLocker PC
+		// the host volume is mounted even while C: stays locked.
+		return "", refuse("the Windows drive is not open on this start, so the files on it cannot be copied")
+	}
 	devs := hostDevices(ms)
+	for k := range cdevs {
+		devs[k] = true
+	}
+	// The Documents copies of a BitLocker C: first, while the bridge still
+	// holds the recovery key: wootc-convert-dir removes the key once the
+	// last bound folder is converted.
+	if err := r.finishDocumentCopies(ms, cdevs, s); err != nil {
+		return "", err
+	}
 	homes, _ := filepath.Glob(r.p("/var/home/*"))
 	for _, home := range homes {
 		user := filepath.Base(home)
@@ -555,7 +730,7 @@ func (r *removeWindows) convert(s *rwState) (string, error) {
 					// continues from this stage.
 					return "", refuse("%s", why)
 				}
-				if strings.Contains(out, "is empty") {
+				if convertEmpty(out) {
 					// Nothing to copy: retire the bind mount with an empty folder.
 					if _, uerr := r.Sys.Run("umount", m.Point); uerr != nil {
 						return "", fmt.Errorf("unmount the empty Windows %s of %s: %w", folder, user, uerr)
@@ -570,7 +745,14 @@ func (r *removeWindows) convert(s *rwState) (string, error) {
 	if ms, err = r.mounts(); err != nil {
 		return "", err
 	}
-	if left := bridged(ms); len(left) > 0 {
+	devs = hostDevices(ms)
+	if cdevs, err = r.windowsOpen(ms, s.Room); err != nil {
+		return "", err
+	}
+	for k := range cdevs {
+		devs[k] = true
+	}
+	if left := bridgedFrom(ms, devs); len(left) > 0 {
 		return "", refuse("these folders still come from Windows: %s", strings.Join(left, ", "))
 	}
 	return "converted", nil
@@ -586,6 +768,113 @@ func convertBusy(out string) string {
 		}
 	}
 	return ""
+}
+
+// convertEmpty reports the line that wootc-convert-dir prints for a Windows
+// folder with no files. Only that whole line counts. The output also holds
+// the copy tool's errors, and those name files: a file name with the words
+// "is empty" in a failed copy must not retire a folder that was not copied.
+func convertEmpty(out string) bool {
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, "[wootc-convert-dir] ERROR: ") &&
+			strings.HasSuffix(strings.TrimSpace(line), " exists but is empty (no files to migrate) — nothing to convert") {
+			return true
+		}
+	}
+	return false
+}
+
+// rwDocumentCopies is where the bridge (wootc-mount-user-dirs) records, at
+// each boot, every Documents folder of a BitLocker C: that it copies into
+// Linux instead of binding it: user, Linux home, Windows source and Windows
+// profile, separated by tabs.
+const rwDocumentCopies = "/run/wootc/documents-copies.tsv"
+
+type documentCopy struct{ User, Home, Source, Profile string }
+
+func (r *removeWindows) documentCopies() ([]documentCopy, error) {
+	data, err := os.ReadFile(r.p(rwDocumentCopies))
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var out []documentCopy
+	seen := map[documentCopy]bool{}
+	for _, line := range strings.Split(string(data), "\n") {
+		if line == "" {
+			continue
+		}
+		f := strings.Split(line, "\t")
+		if len(f) != 4 || f[0] == "" || strings.Contains(f[0], "/") ||
+			!filepath.IsAbs(f[1]) || !filepath.IsAbs(f[2]) || !filepath.IsAbs(f[3]) {
+			return nil, fmt.Errorf("%s has an invalid line", rwDocumentCopies)
+		}
+		c := documentCopy{User: f[0], Home: f[1], Source: f[2], Profile: f[3]}
+		if !seen[c] {
+			seen[c] = true
+			out = append(out, c)
+		}
+	}
+	return out, nil
+}
+
+// mountOf is the mount that holds path: the longest mount point above it.
+func mountOf(ms []mountEntry, path string) (mountEntry, bool) {
+	var best mountEntry
+	found := false
+	for _, m := range ms {
+		if (path == m.Point || m.Point == "/" || strings.HasPrefix(path, strings.TrimSuffix(m.Point, "/")+"/")) &&
+			(!found || len(m.Point) >= len(best.Point)) {
+			best, found = m, true
+		}
+	}
+	return best, found
+}
+
+// finishDocumentCopies brings every Windows document of a BitLocker C:
+// into Linux before Windows can go. The bridge copies such a Documents
+// folder once, at the first boot, and never again; files that the person
+// added or changed in Windows after that exist only on C:.
+// `wootc-copy-windows-documents --final` copies each Windows file that has
+// no identical copy in Linux into a new folder beside the first copy (or
+// makes the first copy, if that never finished). A failure refuses: Windows
+// stays, and the next start tries again.
+func (r *removeWindows) finishDocumentCopies(ms []mountEntry, cdevs map[string]bool, s *rwState) error {
+	copies, err := r.documentCopies()
+	if err != nil {
+		return err
+	}
+	for _, c := range copies {
+		if m, ok := mountOf(ms, c.Source); !ok || !cdevs[m.MajMin] {
+			return refuse("the Windows Documents of %s (%s) cannot be read on this start; nothing was deleted", c.User, c.Source)
+		}
+		r.say("copying what changed in the Windows Documents of %s into Linux", c.User)
+		if out, err := r.Sys.Run("wootc-copy-windows-documents", "--final", c.Source, c.Home, c.User, c.Profile); err != nil {
+			why := strings.TrimSpace(out)
+			if i := strings.LastIndex(why, "\n"); i >= 0 {
+				why = why[i+1:]
+			}
+			if why == "" {
+				why = err.Error()
+			}
+			return refuse("the Windows Documents of %s could not be copied into Linux, so Windows stays: %s", c.User, why)
+		}
+		if done := c.User + "/Documents"; !contains(s.Converted, done) {
+			s.Converted = append(s.Converted, done)
+		}
+	}
+	return nil
+}
+
+func contains(xs []string, x string) bool {
+	for _, v := range xs {
+		if v == x {
+			return true
+		}
+	}
+	return false
 }
 
 // detachArm turns off the bridge, lets wootc-esp-sync write a native entry
@@ -718,6 +1007,11 @@ func (r *removeWindows) verifyDetached(s *rwState) (string, error) {
 	if len(hostDevices(ms)) > 0 {
 		return "", refuse("the Windows drive is mounted")
 	}
+	if c, err := r.windowsOpen(ms, s.Room); err != nil {
+		return "", err
+	} else if len(c) > 0 {
+		return "", refuse("the Windows drive is open on this start")
+	}
 	return "detached", nil
 }
 
@@ -743,6 +1037,9 @@ func (r *removeWindows) deleteWindows(s *rwState) (string, error) {
 	if !samePlan(win, s.Windows) {
 		return "", refuse("the Windows partitions changed since the confirmation")
 	}
+	if err := r.varFits(ri.Table, win); err != nil {
+		return "", err
+	}
 	args := []string{"--no-reread", "--no-tell-kernel", "--delete", "/dev/" + ri.Disk}
 	for _, p := range win {
 		name, err := r.partName(ri.Disk, p.Number)
@@ -762,6 +1059,36 @@ func (r *removeWindows) deleteWindows(s *rwState) (string, error) {
 		_, _ = r.Sys.Run("partx", "-d", "--nr", strconv.Itoa(p.Number), "/dev/"+ri.Disk)
 	}
 	return "windows-deleted", nil
+}
+
+// varFits refuses, while Windows is still there, when /var cannot move to
+// the space of C: (the largest partition to delete, as in freedRegion).
+// One eighth of that space is kept for the filesystem itself. After the
+// commit point a /var that does not fit could only stay where it is.
+func (r *removeWindows) varFits(t gptTable, win []rwPart) error {
+	var space uint64
+	for _, p := range win {
+		if n := (p.LastLBA - p.FirstLBA + 1) * t.SectorSize; n > space {
+			space = n
+		}
+	}
+	need, err := treeNeed(r.p("/var"))
+	if err != nil {
+		return fmt.Errorf("measure /var: %w", err)
+	}
+	if room := space - space/8; need > room {
+		return refuse("the files in /var take %s and the space of Windows has room for %s; nothing was deleted. Remove files, then continue",
+			sizeText(need), sizeText(room))
+	}
+	return nil
+}
+
+func sizeText(n uint64) string {
+	const gib, mib = 1 << 30, 1 << 20
+	if n >= gib {
+		return fmt.Sprintf("%.1f GiB", float64(n)/gib)
+	}
+	return fmt.Sprintf("%d MiB", (n+mib-1)/mib)
 }
 
 func samePlan(a, b []rwPart) bool {
@@ -995,7 +1322,24 @@ func (r *removeWindows) verifyVar(s *rwState) (string, error) {
 		}
 	}
 	// The one-time copy did not run (for example GRUB could not keep the
-	// variable): arm it again.
+	// variable) or did not finish: arm it again. The boot service does that
+	// a limited number of times, or a /var that cannot move would restart
+	// the computer on every boot. A person's run starts the count again.
+	if r.Auto && s.VarArms >= rwVarArmsMax {
+		why := s.VarMoveError
+		if why == "" {
+			why = "the copy did not run"
+		}
+		return "", refuse("/var did not move in %d restarts: %s. Linux keeps using the old /var. To try again: wootc-graduate remove-windows run --resume --reboot",
+			rwVarArmsMax, why)
+	}
+	if !r.Auto {
+		s.VarArms = 0
+	}
+	s.VarArms++
+	if err := r.saveState(s); err != nil {
+		return "", err
+	}
 	if err := r.armVarMove(s); err != nil {
 		return "", err
 	}

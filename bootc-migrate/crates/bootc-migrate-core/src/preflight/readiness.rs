@@ -145,9 +145,7 @@ pub fn readiness_issues(report: &PreflightReport) -> Vec<String> {
         issues.push("Not booted into a bootc deployment — nothing to migrate from.".to_string());
     }
     if !report.is_uefi {
-        issues.push(
-            "Legacy BIOS boot detected — systemd-boot unavailable; will stay on GRUB2.".to_string(),
-        );
+        issues.push("Legacy BIOS boot detected — systemd-boot needs UEFI.".to_string());
     }
     if report.is_uefi && !report.nvram_writable {
         issues.push(
@@ -190,6 +188,36 @@ pub fn readiness_issues(report: &PreflightReport) -> Vec<String> {
     // target image into podman's storage under /var. On a dedicated /var those
     // are different volumes, and only this check looks at the one the pull
     // actually writes to (bootc-migrate#185).
+    // #167 D4: the target's /usr replaces the client-side commit that holds
+    // these changes. Name each one before the user starts.
+    for line in report.local_package_changes.summary_lines() {
+        issues.push(format!(
+            "rpm-ostree change that the target image does not include; it will not carry over: {line}"
+        ));
+    }
+    // #167 B4: shim measures itself into PCR 7 and systemd-boot does not, so
+    // a TPM2 key slot bound to PCR 7 stops working after the switch. The
+    // migration hands over to a new slot (tpm_bridge); say so.
+    if tpm2_slots_need_reenrolling(report) {
+        for dev in &report.tpm2_unlocked_luks {
+            issues.push(format!(
+                "The disk {dev} unlocks with the TPM today. It stays encrypted and keeps \
+                 unlocking with the TPM: the migration adds a temporary TPM key slot, and \
+                 the first boot of the new system replaces it with one for the new boot chain."
+            ));
+        }
+    }
+    // #167 C2: a target signed with its own key (Dakota) starts through its
+    // shim, and the firmware asks once to trust that key.
+    if secure_boot_key_may_need_enrolling(report) {
+        issues.push(
+            "Secure Boot is on. If the new system is signed with its own key, as Dakota is, \
+             the next start shows a blue \"Perform MOK management\" screen once, to approve \
+             that key. The end of the migration draws each screen and gives the password. If \
+             you miss it, the old system starts, and the screen comes back on the next restart."
+                .to_string(),
+        );
+    }
     if !container_storage_has_room(report.container_storage_free_bytes) {
         let free_gb = report.container_storage_free_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
         let min_gb = MIN_CONTAINER_STORAGE_BYTES as f64 / (1024.0 * 1024.0 * 1024.0);
@@ -205,6 +233,26 @@ pub fn readiness_issues(report: &PreflightReport) -> Vec<String> {
         ));
     }
     issues
+}
+
+/// Whether the migration moves an OSTree host from shim + GRUB to
+/// systemd-boot, which changes PCR 7 for its TPM2 key slots.
+pub fn tpm2_slots_need_reenrolling(report: &PreflightReport) -> bool {
+    !report.tpm2_unlocked_luks.is_empty()
+        && report.booted_backend == Some(Backend::Ostree)
+        && report.is_uefi
+        && report.nvram_writable
+        && report.esp_ready_for_systemd_boot
+}
+
+/// Whether the migration switches an OSTree host with Secure Boot on to
+/// systemd-boot, where a target signed with its own key needs a MOK.
+pub fn secure_boot_key_may_need_enrolling(report: &PreflightReport) -> bool {
+    report.secure_boot.enabled == Some(true)
+        && report.booted_backend == Some(Backend::Ostree)
+        && report.is_uefi
+        && report.nvram_writable
+        && report.esp_ready_for_systemd_boot
 }
 
 /// Print the readiness summary and the bootloader plan.
@@ -338,6 +386,8 @@ mod tests {
             systemd_boot_binaries_present: true,
             grub_tools_available: true,
             sysroot_was_ro: false,
+            local_package_changes: Default::default(),
+            tpm2_unlocked_luks: Vec::new(),
         }
     }
 
@@ -575,5 +625,48 @@ mod tests {
             "{:?}",
             readiness_issues(&r)
         );
+    }
+
+    #[test]
+    fn rpm_ostree_changes_are_named_before_the_migration() {
+        let mut r = healthy();
+        r.local_package_changes = crate::preflight::LocalPackageChanges {
+            layered_packages: vec!["sl".into()],
+            removed_base_packages: vec!["firefox".into()],
+            ..Default::default()
+        };
+        let issues = readiness_issues(&r);
+        assert_eq!(issues.len(), 2, "{issues:?}");
+        assert!(issues.iter().any(|i| i.contains("sl")), "{issues:?}");
+        assert!(issues.iter().any(|i| i.contains("firefox")), "{issues:?}");
+        // Named, not refused: the user decides.
+        assert_eq!(gate(&r, false, false), MigrationGate::Proceed);
+    }
+
+    #[test]
+    fn secure_boot_names_the_key_enrollment_screen_without_refusing() {
+        let mut r = healthy();
+        assert!(!secure_boot_key_may_need_enrolling(&r));
+        r.secure_boot.enabled = Some(true);
+        assert!(secure_boot_key_may_need_enrolling(&r));
+        let before = readiness_issues(&healthy()).len();
+        assert_eq!(readiness_issues(&r).len(), before + 1);
+        assert_eq!(gate(&r, false, false), MigrationGate::Proceed);
+        r.esp_ready_for_systemd_boot = false;
+        assert!(!secure_boot_key_may_need_enrolling(&r));
+    }
+
+    #[test]
+    fn a_tpm2_unlocked_disk_is_named_only_when_systemd_boot_takes_over() {
+        let mut r = healthy();
+        r.tpm2_unlocked_luks = vec!["/dev/vda3".into()];
+        let issues = readiness_issues(&r);
+        assert!(issues.iter().any(|i| i.contains("/dev/vda3")), "{issues:?}");
+        // Staying on GRUB (no room for systemd-boot on the ESP): PCR 7 stays.
+        r.esp_ready_for_systemd_boot = false;
+        assert!(!readiness_issues(&r).iter().any(|i| i.contains("/dev/vda3")));
+        // Named, not refused.
+        r.esp_ready_for_systemd_boot = true;
+        assert_eq!(gate(&r, false, false), MigrationGate::Proceed);
     }
 }

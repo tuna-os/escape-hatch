@@ -177,3 +177,33 @@ Users/$ME/Documents/Custom 0x10000021" ]
     [ ! -e "$STATE" ]
     grep -qxF "mount --bind $B $HOMEDIR/Pictures" "$CALLS"
 }
+
+# "Remove Windows" (#35 stage 4) copies what changed in a BitLocker
+# Documents folder before C: goes, so the bridge records each such copy,
+# also one that failed at this boot.
+@test "a Documents copy from the unlocked BitLocker volume is recorded for Remove Windows" {
+    BITLOCKER_PROFILES="$T/bitlk"
+    B="$BITLOCKER_PROFILES/Users/fixture/Documents"
+    mkdir -p "$B"
+    printf 'report\n' > "$B/report.txt"
+    HOST="$WOOTC_HOST"
+    DOCUMENT_COPIES="$T/run/documents-copies.tsv"
+    mkdir -p "$T/run"
+    printf '#!/bin/sh\nexit 1\n' > "$STUBDIR/wootc-copy-windows-documents"
+    chmod +x "$STUBDIR/wootc-copy-windows-documents"
+    eval "$(sed -n '/^safe_folder_source()/,/^}/p' "$ROOT/payload/migration/wootc-mount-user-dirs")"
+    eval "$(sed -n '/^folder_flags()/,/^}/p' "$ROOT/payload/migration/wootc-mount-user-dirs")"
+    eval "$(sed -n '/^bind_profile()/,/^}/p' "$ROOT/payload/migration/wootc-mount-user-dirs")"
+    sel_on() { return 0; }
+    resolved_folder() { return 0; }
+    add_host_bookmark() { :; }
+    log() { echo "$*"; }
+    warn() { echo "$*" >&2; }
+    FOLDERS=(Documents)
+    bound=0 copied=0
+    run bind_profile "$BITLOCKER_PROFILES/Users/fixture/" "$ME" "$HOMEDIR"
+    [ "$status" -eq 0 ]
+    [ "$(cat "$DOCUMENT_COPIES")" = "$(printf '%s\t%s\t%s\t%s' "$ME" "$HOMEDIR" "$B" "$BITLOCKER_PROFILES/Users/fixture/")" ]
+    # The copy failed: Documents is neither copied nor bound.
+    ! grep -q "mount --bind $B" "$CALLS"
+}

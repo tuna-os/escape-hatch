@@ -150,6 +150,8 @@ mod tests {
             grub_tools_available: true,
             esp_detected: true,
             sysroot_was_ro: true,
+            local_package_changes: Default::default(),
+            tpm2_unlocked_luks: Vec::new(),
         }
     }
 

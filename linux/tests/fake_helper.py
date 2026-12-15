@@ -8,9 +8,10 @@ $FAKE_HELPER_DIR, and `write --fd N` writes to whatever file the caller opened.
 Environment:
   FAKE_HELPER_DIR        where fake drive images live (default: $TMPDIR/tunaos-fake-helper-<uid>)
   FAKE_HELPER_DRIVES     JSON file with a `drives` list replacing the default one stick
-  FAKE_HELPER_FAIL       "<subcommand>:<error kind>", e.g. "build:network"
+  FAKE_HELPER_FAIL       "<subcommand>:<error kind>", e.g. "build:network" or "check-image:signature"
   FAKE_HELPER_DELAY      seconds between progress events (default 0.02)
   FAKE_HELPER_ISO_BYTES  size of the fake ISO (default 2 MiB)
+  FAKE_HELPER_BUILD_SIGNER  the repository that build --bootables reports as the signer
 """
 
 import argparse
@@ -73,6 +74,7 @@ def maybe_fail(subcommand, at):
         "verify-mismatch": "What was read back from the USB stick does not match the ISO.",
         "device-changed": "The USB stick changed since it was selected.",
         "image-mismatch": "The published installer does not fit this system yet.",
+        "signature": "someone/else did not sign this image on its main branch. The app does not build it.",
     }
     extra = {}
     if kind == "storage":
@@ -135,11 +137,41 @@ def cmd_drives(_args):
     emit("drives", drives=drives())
 
 
+# Bootables listings the fake catalog has; any other listing is unknown.
+FAKE_LISTINGS = {"fake/known-os": "Fake OS", "fake/other-os": "Other OS"}
+
+
+def bootables(listing, signer=""):
+    """The `bootables` and `signature` events of `--bootables`, or the
+    refusal of an unknown listing."""
+    if listing not in FAKE_LISTINGS:
+        emit("error", kind="usage", message=f"Bootables has no listing {listing}.", reason="unknown", listing=listing)
+        sys.exit(2)
+    image = f"ghcr.io/{listing}:latest"
+    digest = "sha256:" + hashlib.sha256(listing.encode()).hexdigest()
+    emit("bootables", listing=listing, name=FAKE_LISTINGS[listing], variant="", displayName=FAKE_LISTINGS[listing],
+         image=image, digest=digest)
+    maybe_fail("check-image", True)
+    signer = signer or listing
+    emit("signature", image=image, signedBy=signer, signedByUrl=f"https://github.com/{signer}", branch="main",
+         method="keyless", signedDigest=digest, platformDigest=digest)
+
+
+def cmd_check_image(args):
+    if not args.bootables:
+        fail("usage", "the fake check-image takes --bootables only", 2)
+    log(f"checking bootables listing {args.bootables}")
+    delay()
+    bootables(args.bootables)
+
+
 def cmd_build(args):
-    if not args.target and not args.request:
-        fail("usage", "build needs --target or --request", 2)
+    if sum(map(bool, (args.target, args.request, args.bootables))) != 1:
+        fail("usage", "build needs --target, --request or --bootables", 2)
+    if args.bootables:
+        bootables(args.bootables, os.environ.get("FAKE_HELPER_BUILD_SIGNER", ""))
     size = int(os.environ.get("FAKE_HELPER_ISO_BYTES", str(2 * 1024 * 1024)))
-    log(f"building {args.target or args.request} -> {args.out}")
+    log(f"building {args.target or args.request or args.bootables} -> {args.out}")
     # Forward compatibility: unknown events and stray lines must be ignored.
     emit("future-event", detail="ignored by protocol v1 GUIs")
     print("not json", flush=True)
@@ -229,9 +261,12 @@ def main():
     p = sub.add_parser("build", parents=[common])
     p.add_argument("--target")
     p.add_argument("--request")
+    p.add_argument("--bootables")
     p.add_argument("--out", required=True)
     p.add_argument("--workdir")
     p.add_argument("--flatpaks")
+    p = sub.add_parser("check-image", parents=[common])
+    p.add_argument("--bootables")
     p = sub.add_parser("medium", parents=[common])
     p.add_argument("--cell")
     p.add_argument("--out", required=True)
@@ -249,7 +284,7 @@ def main():
         sys.exit(2)
     _events_path = args.events
     {"version": cmd_version, "catalog": cmd_catalog, "drives": cmd_drives, "build": cmd_build,
-     "medium": cmd_medium, "write": cmd_write}[args.command](args)
+     "medium": cmd_medium, "write": cmd_write, "check-image": cmd_check_image}[args.command](args)
 
 
 if __name__ == "__main__":

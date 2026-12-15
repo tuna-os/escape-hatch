@@ -5,17 +5,18 @@ name: Selftest
 # verdicts on real payloads can be trusted.
 
 on:
-  # catalog/** is here because scripts/sync-catalog.py projects
-  # catalog/catalog.json into the app's catalog; a catalog change must
-  # re-validate that projection.
-  pull_request:
-    paths: ["macos/**", ".github/workflows/macos-*.yml", "catalog/**", "brand/brand.json"]
+  # Pull requests reach this workflow through pr.yml (its `macos-selftest`
+  # filter, the same paths as push below).
+  workflow_call:
   workflow_dispatch:
     inputs:
       install_target_image:
         description: "Image the real-install selftest deploys. Empty (default) builds a small fedora-bootc + systemd-boot stand-in; set to ghcr.io/tuna-os/bonito:gnome-asahi for the true target."
         default: ""
         type: string
+  # catalog/** is here because scripts/sync-catalog.py projects
+  # catalog/catalog.json into the app's catalog; a catalog change must
+  # re-validate that projection.
   push:
     branches: [main]
     paths: ["macos/**", ".github/workflows/macos-*.yml", "catalog/**", "brand/brand.json"]
@@ -28,7 +29,7 @@ defaults:
     working-directory: macos
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: macos-selftest-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -70,7 +71,7 @@ jobs:
       # second step, which is where it used to live — the first step would have
       # failed on a missing jq before ever reaching the install.
       - name: Install test dependencies
-        run: sudo apt-get update && sudo apt-get install -y jq rclone
+        run: sudo apt-get update && sudo apt-get install -y jq
       - name: Harness selftest (payload structure + installer_data layout contract)
         run: sudo ./scripts/selftest.sh
       # The D2<->D1 boundary. The macOS backend and the Linux agent live in
@@ -84,8 +85,6 @@ jobs:
         run: ./scripts/test-backend-contract.sh
       - name: bootsahi-agent selftest (install-config.json -> recipe.json contract)
         run: ./components/bootsahi-agent/test-agent.sh
-      - name: R2 publish selftest (immutable releases, pointer moves last, nothing deleted)
-        run: ./scripts/test-publish-payload.sh
       # The one that covers the question that destroys machines: on a disk
       # carrying BOTH the bootstrap the agent runs from and the target it may
       # format, does it choose correctly and refuse when it cannot prove

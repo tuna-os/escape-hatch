@@ -104,7 +104,28 @@ class Done:
     verified: bool = False
 
 
-Event = Union[Progress, Log, Error, Version, Drives, CatalogEvent, Done]
+@dataclass(frozen=True)
+class Bootables:
+    """A Bootables listing that the helper read from the signed catalog."""
+
+    listing: str
+    display_name: str
+    image: str
+    digest: str
+
+
+@dataclass(frozen=True)
+class Signature:
+    """Who signed a custom image (`check-image`, `build --image`)."""
+
+    image: str
+    signed_by: str
+    method: str = "keyless"
+    key_path: str = ""
+    platform_digest: str = ""
+
+
+Event = Union[Progress, Log, Error, Version, Drives, CatalogEvent, Done, Bootables, Signature]
 
 
 def _int(obj: dict[str, Any], key: str) -> int:
@@ -180,6 +201,12 @@ def parse_event(line: str | bytes) -> Event | None:
         return Drives(drives=tuple(d for d in drives if d is not None))
     if name == "catalog":
         return CatalogEvent(data=obj)
+    if name == "bootables":
+        return Bootables(listing=_str(obj, "listing"), display_name=_str(obj, "displayName"),
+                         image=_str(obj, "image"), digest=_str(obj, "digest"))
+    if name == "signature":
+        return Signature(image=_str(obj, "image"), signed_by=_str(obj, "signedBy"), method=_str(obj, "method", "keyless"),
+                         key_path=_str(obj, "keyPath"), platform_digest=_str(obj, "platformDigest"))
     if name == "done":
         return Done(
             bytes=_int(obj, "bytes"),

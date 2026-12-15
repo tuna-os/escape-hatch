@@ -196,13 +196,13 @@ final class ManagedPolicyTests: XCTestCase {
         app.chooseWrite()
         XCTAssertEqual(app.screen, .chooser)
 
-        app.open(link: link, writer: writer, installStep: .welcome)
+        app.open(link: link, writer: writer, install: InstallFlowViewModel(), installStep: .welcome)
         XCTAssertEqual(app.screen, .chooser)
         XCTAssertEqual(app.linkRefusal, ManagedPolicy.turnedOffText)
         XCTAssertNil(writer.state.pendingLink)
 
         app.linkRefusal = nil
-        app.open(targetArgument: "yellowfin:kde:linux/amd64", writer: writer, installStep: .welcome)
+        app.open(targetArgument: "yellowfin:kde:linux/amd64", writer: writer, install: InstallFlowViewModel(), installStep: .welcome)
         XCTAssertEqual(app.linkRefusal, ManagedPolicy.turnedOffText)
         XCTAssertNil(writer.state.pendingLink)
     }
@@ -214,7 +214,7 @@ final class ManagedPolicyTests: XCTestCase {
             let app = AppModeModel(screen: start, policy: policy)
             XCTAssertEqual(app.screen, .turnedOff, "\(start)")
             app.continueFromWelcome()
-            app.open(link: link, writer: writer, installStep: .welcome)
+            app.open(link: link, writer: writer, install: InstallFlowViewModel(), installStep: .welcome)
             XCTAssertEqual(app.screen, .turnedOff, "\(start)")
             XCTAssertEqual(app.linkRefusal, ManagedPolicy.turnedOffText)
         }

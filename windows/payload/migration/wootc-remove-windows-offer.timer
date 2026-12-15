@@ -1,0 +1,12 @@
+[Unit]
+Description=wootc: publish the "Remove Windows" offer again during the session
+Documentation=https://github.com/tuna-os/escape-hatch/issues/231
+
+[Timer]
+# The first run after the boot's own publication, then every 15 minutes.
+OnBootSec=15min
+OnUnitActiveSec=15min
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

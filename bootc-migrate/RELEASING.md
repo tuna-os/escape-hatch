@@ -91,11 +91,18 @@ a commit that is not the head of `main`.
 
 ### What gates a release
 
-Nothing in `bootc-migrate-release.yml`. The gate is `required-checks` in `bootc-migrate-ci.yml` — the
-single context branch protection watches — and every other gate feeds into
-it, the `e2e` job included. No pull request reaches `main` without CI *and*
-its round-robin slice of the gating E2E cells green on its head commit; the
-nightly run covers the full matrix. `docs/testing.md` records the incident
+Nothing in `bootc-migrate-release.yml`. The gate is `required-checks` in `bootc-migrate-ci.yml`, and
+every other gate feeds into it, the `e2e` job included. On a pull request it
+reports as `bootc-migrate-ci / required-checks`, after CI and the pull
+request's round-robin slice of the gating E2E cells. The nightly run covers
+the full matrix.
+
+`main` does not require that check today. The repository requires no status
+check, and the organization ruleset blocks only deletion and force pushes. A
+pull request with a red `required-checks` can merge, so look at it on the head
+commit before you merge a version bump. If the owner adds a required check,
+the context to require is `required-checks` in `.github/workflows/pr.yml`,
+which fails when `bootc-migrate-ci` fails. `docs/testing.md` records the incident
 that established the "everything feeds required-checks" rule and the
 round-robin schedule.
 
@@ -117,8 +124,9 @@ way to fail that has nothing to do with releasing.
 
 ## Before merging a version bump
 
-Items 1-3 are the ones `required-checks` already enforces, listed so you know
-what is standing between the bump and a publish. Items 4 and 5 are yours: no
+Items 1-3 are the ones `required-checks` reports on, listed so you know
+what is standing between the bump and a publish. Nothing blocks the merge when
+they are red (see "What gates a release"), so check them yourself. Items 4 and 5 are yours: no
 check can tell whether the changelog describes what is about to ship.
 
 1. `just check` — clippy, rustfmt, unit tests, shellcheck. *(CI: `validate`.)*

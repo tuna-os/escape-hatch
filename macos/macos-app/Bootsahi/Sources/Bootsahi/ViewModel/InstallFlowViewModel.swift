@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import MediaWriterCore
 
 /// Drives the wizard flow from DESIGN.md: welcome -> catalog -> disk-space
 /// slider -> options (user/Wi-Fi/LUKS) -> run backend with progress ->
@@ -34,7 +35,26 @@ final class InstallFlowViewModel: ObservableObject {
     /// success. See json-mode.md's terminal-result section.
     @Published private(set) var backendResult: BackendResult?
     @Published var catalog: Catalog?
-    @Published var selectedEntry: CatalogEntry?
+    @Published var selectedEntry: CatalogEntry? {
+        didSet {
+            // The user picked another system: the link no longer marks one.
+            if let linked = linkedEntry, selectedEntry != linked {
+                clearLink()
+            }
+        }
+    }
+    /// The entry a migrate link named, once the catalog is known. The
+    /// catalog view marks it "From a link".
+    @Published private(set) var linkedEntry: CatalogEntry?
+    /// The exact ref the install pulls for the linked entry ("" with no link).
+    private(set) var linkedImgref = ""
+    /// The link's switch mode, recorded; this flow shows no switch mode, so
+    /// it is accepted and kept, not applied.
+    private(set) var linkedSwitch = "keep"
+    /// A migrate link the catalog does not offer, shown on the catalog step.
+    @Published var linkNotice: String?
+    /// A migrate link that arrived before the catalog; resolved when it loads.
+    private var pendingMigrateLink: LaunchLink.MigrateLink?
     @Published var config = InstallConfig(
         targetImgref: "", rootPartition: nil, espPartition: nil,
         filesystem: "btrfs", hostname: "")
@@ -160,8 +180,57 @@ final class InstallFlowViewModel: ObservableObject {
     func loadCatalog(from url: URL) {
         guard let data = try? Data(contentsOf: url) else { return }
         catalog = try? JSONDecoder().decode(Catalog.self, from: data)
+        if pendingMigrateLink != nil, resolveLink() { return }
         if let selected = selectedEntry, offeredEntries.contains(selected) { return }
         selectedEntry = policy.preselection(in: offeredEntries)
+    }
+
+    /// A migrate link: remember the image, and resolve it to an offered
+    /// entry once the catalog is known. Returns whether the catalog already
+    /// names the image (false only when the catalog is loaded and offers no
+    /// such system); a link that arrives before the catalog resolves when
+    /// it loads. Never starts anything: the user still picks, checks and
+    /// confirms, and can pick another system instead.
+    @discardableResult
+    func open(migrate link: LaunchLink.MigrateLink) -> Bool {
+        pendingMigrateLink = link
+        linkedEntry = nil
+        linkedImgref = ""
+        linkedSwitch = "keep"
+        linkNotice = nil
+        guard catalog != nil else { return true }
+        return resolveLink()
+    }
+
+    private func resolveLink() -> Bool {
+        guard let link = pendingMigrateLink else { return true }
+        pendingMigrateLink = nil
+        let offers = offeredEntries.map { (id: $0.catalogId ?? "", imgref: $0.imgref) }
+        guard let resolved = link.resolve(in: offers),
+              let entry = offeredEntries.first(where: { $0.imgref == resolved.imgref }) else {
+            linkNotice = Strings.linkUnknownTarget
+            return false
+        }
+        linkedEntry = entry
+        linkedImgref = resolved.effectiveRef
+        linkedSwitch = link.switchMode
+        selectedEntry = entry
+        return true
+    }
+
+    /// The user picked another system: the link no longer marks one.
+    private func clearLink() {
+        pendingMigrateLink = nil
+        linkedEntry = nil
+        linkedImgref = ""
+        linkedSwitch = "keep"
+    }
+
+    /// The ref the install pulls for this entry: the link's digest pin when
+    /// the entry is the linked one, else the entry's own ref.
+    func effectiveImgref(for entry: CatalogEntry) -> String {
+        if let linked = linkedEntry, linked == entry { return linkedImgref }
+        return entry.imgref
     }
 
     /// The entries a user may pick: harness-verified, signed by a trusted
@@ -181,7 +250,7 @@ final class InstallFlowViewModel: ObservableObject {
         // policy (and so the bootstrap agent) does not trust (#193), or an
         // image the organization does not allow.
         guard step == .catalog, let entry = selectedEntry, entry.isOfferable, policy.allows(entry) else { return }
-        config.targetImgref = entry.imgref
+        config.targetImgref = effectiveImgref(for: entry)
         config.cosignIdentity = entry.cosignIdentity
         config.cosignIssuer = entry.cosignIssuer
         step = .options

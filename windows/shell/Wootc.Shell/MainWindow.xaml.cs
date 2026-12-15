@@ -52,6 +52,9 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     // engine reads and enforces the same policy on its own.
     private readonly OrganizationPolicy policy;
     private readonly ModeDecision modes;
+    // A migrate link's image, handed to each configuration read so the list
+    // of systems opens on it. Null without a link.
+    private readonly MigrateRequest? migrateLink;
     // The step the person went to with Next or Back; MigrateFlow.Page
     // decides which page shows.
     private MigratePage requestedPage = MigratePage.System;
@@ -102,12 +105,17 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         ProductName.Text = brand.ProductName;
         DistributionName.Text = brand.Name;
         ApplyBrand(brand, BrandTheme.From(brand));
-        writer = CreateWriter();
         policy = RegistryPolicySource.ReadMachinePolicy(OrganizationPolicy.PolicyKey(brandJson));
+        // Bootables links open systems from outside the catalog; a limited
+        // choice of systems, by policy or by brand, refuses them.
+        writer = CreateWriter(policy.AllowedImages.Count != 0 || brand.HideCustomImage ? PolicyText.BootablesRefused : "");
         // A tunaos-media-writer:// link (the setup registers the scheme and
-        // passes the link as the only argument) or --target opens the writer,
-        // unless policy turns that mode off.
+        // passes the link as the only argument) or --target/--migrate opens
+        // its mode, unless policy turns that mode off. A build link opens the
+        // writer; a migrate link opens "Move this PC" on its system once the
+        // list of systems has loaded.
         modes = ModeDecision.Decide(policy, LaunchLink.FromArguments(Environment.GetCommandLineArgs().Skip(1).ToArray()));
+        migrateLink = modes.Launch?.Migrate;
 #if NATIVE_GALLERY
         // Screen gallery build: recorded engine answers, no engine process.
         connector = Wootc.Shell.Gallery.GalleryConnector.FromEnvironment(AppContext.BaseDirectory);
@@ -121,7 +129,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         ShowPolicy();
         ModeChoice.SelectedIndex = modes.Initial == ShellMode.Write ? 1 : 0;
         ModeChoice.SelectionChanged += (_, _) => ShowMode();
-        if (modes.Launch is { } launch) writer.OpenLink(launch);
+        if (modes.Launch?.Request is not null) writer.OpenLink(modes.Launch);
         ShowMode();
         // The startup read starts once the window shows, so the Windows
         // permission prompt never comes before the window.
@@ -136,11 +144,11 @@ public sealed partial class MainWindow : Window, IE2EDriveView
 
     // The helper and its write-medium engine sit beside the shell; staged
     // images and the helper's event files go to the user's cache.
-    private static MediaWriterFlow CreateWriter()
+    private static MediaWriterFlow CreateWriter(string bootablesRefusal)
     {
         string cache = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Escape Hatch");
         var helper = new MediaHelperClient(Path.Combine(AppContext.BaseDirectory, MediaHelperClient.HelperFileName), new SystemHelperProcessLauncher(), Path.Combine(cache, "runs"));
-        return new MediaWriterFlow(helper, cache, MediaWriterFlow.HostPlatform());
+        return new MediaWriterFlow(helper, cache, MediaWriterFlow.HostPlatform(), bootablesRefusal);
     }
 
     private bool MigrateShown => modes.Initial != ShellMode.TurnedOff && ModeChoice.SelectedIndex != 1;
@@ -331,12 +339,19 @@ public sealed partial class MainWindow : Window, IE2EDriveView
             configurationSteps = snapshot.Steps.ToArray();
             observed.ApplyCatalogue(ConfigurationProjection.ToCatalogue(snapshot));
             observed.ApplyOrganizationPolicy(policy);
+            if (migrateLink is { } link) observed.SetMigrateLink(link);
             updatingConfiguration = true;
             configuration = observed;
             requestedPage = MigratePage.System;
             // The engine's snapshot offers only the images policy allows; a
-            // DefaultImage it offers starts selected.
+            // DefaultImage it offers starts selected. A migrate link it does
+            // not offer is refused here, visibly, and selects nothing.
             ShowImages(observed);
+            if (observed.LinkNotice.Length != 0)
+            {
+                PolicyLinkRefusal.Message = observed.LinkNotice;
+                PolicyLinkRefusal.IsOpen = true;
+            }
             StorageChoice.ItemsSource = snapshot.Storage;
             LinuxDiskSize.Value = observed.DiskSizeGb;
             // A size the organization fixed replaces the size control.
@@ -432,6 +447,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         ImageFacts.Text = configuration.SelectedImage is null ? "Choose an observed image" :
             $"{configuration.SelectedImage.ImageRef}; admission: {configuration.SelectedImage.Admitted}; content verified: {configuration.SelectedImage.ContentVerified}; MOK enrollment required: {configuration.SelectedImage.RequiresMokEnrollment}";
         StorageFacts.Text = configuration.SelectedStorage is null ? "Choose an assessed volume; no drive is selected automatically" :
+            configuration.SelectedStorage.NewVolume ? $"The install makes a new drive for Linux from free space on drive {configuration.SelectedStorage.DriveLetter}:. Drive {configuration.SelectedStorage.DriveLetter}: stays encrypted. The Linux disk can be up to {configuration.SelectedStorage.MaximumRootDiskSizeGb} GB." :
             $"{configuration.SelectedStorage.DriveLetter}: {configuration.SelectedStorage.FreeBytes} available bytes; partition: {configuration.SelectedStorage.PartitionGuid}; NTFS: {configuration.SelectedStorage.NtfsSerial}";
         InstallBlockedReason.Text = configuration.InstallationBlockedReason;
         LinuxLuksPassphrase.Visibility = configuration.Encryption == "luks-passphrase" ? Visibility.Visible : Visibility.Collapsed;
@@ -476,6 +492,9 @@ public sealed partial class MainWindow : Window, IE2EDriveView
             // The code name in small print (catalog/README.md "Display names").
             if (MigrateFlow.ImageCodeName(image) is { Length: > 0 } codeName)
                 text.Children.Add(new TextBlock { Text = codeName, Style = TextStyle("CaptionTextBlockStyle"), Opacity = highContrast ? 1 : 0.7 });
+            // The system a migrate link named.
+            if (model.LinkedImage is { } linked && linked.Id == image.Id)
+                text.Children.Add(new TextBlock { Text = "From a link", Style = TextStyle("CaptionTextBlockStyle"), Opacity = highContrast ? 1 : 0.7 });
             if (!image.Admitted) text.Children.Add(new TextBlock { Text = image.AdmissionBlockedReason, TextWrapping = TextWrapping.Wrap });
             var item = new ListViewItem { Content = text, Tag = image };
             AutomationProperties.SetAutomationId(item, $"ImageChoice{index++}");
@@ -643,13 +662,17 @@ public sealed partial class MainWindow : Window, IE2EDriveView
 
     private async void RebootNow_Click(object sender, RoutedEventArgs args) => await RebootNowAsync();
 
-    private async Task RebootNowAsync()
+    // Returns the failure of the restart call, or null when the engine
+    // accepted it. The button shows the failure; the E2E drive reports it.
+    private async Task<string?> RebootNowAsync()
     {
-        if (installGate is null) return;
+        if (installGate is null) return "There is no install session to restart from.";
         RebootNowButton.IsEnabled = false;
+        string? failure = null;
         try { await installGate.RebootAsync(); }
-        catch (Exception error) { InstallGateStatus.Text = error.Message; }
+        catch (Exception error) { failure = error.Message; InstallGateStatus.Text = error.Message; }
         UpdateInstallGate();
+        return failure;
     }
 
     private async void PrepareInstall_Click(object sender, RoutedEventArgs args)
@@ -920,6 +943,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
                 "RepairBoot" => MaintenanceActions.RepairBoot,
                 "TryAgain" => MaintenanceActions.TryAgain,
                 "RestartIntoLinux" => MaintenanceActions.BootLinux,
+                "MoveLinux" => MaintenanceActions.MoveLinux,
                 _ => throw new InvalidDataException("Unsupported maintenance action"),
             },
             // The Recovery screen's Remove keeps the Linux data, as the legacy one did.
@@ -1225,5 +1249,8 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         return gate.State is InstallGateState.Confirming or InstallGateState.Started or InstallGateState.Finished;
     }
 
-    Task IE2EDriveView.RebootAsync() => RebootNowAsync();
+    async Task IE2EDriveView.RebootAsync()
+    {
+        if (await RebootNowAsync() is string failure) throw new InvalidOperationException(failure);
+    }
 }

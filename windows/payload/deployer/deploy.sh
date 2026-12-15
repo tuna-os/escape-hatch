@@ -14,6 +14,7 @@
 #   wootc.luks-passphrase=...                        (optional)
 #   wootc.bootloader=grub2|systemd                   (optional)
 #   wootc.composefs=0|1                              (optional)
+#   wootc.require_bundle=1                           (optional, signed custom image: install only the app's checked bundle)
 #   wootc.debug                                      (optional, drops to shell)
 #   wootc.debug_ssh_key=<base64 pubkey>              (optional, enables root SSH)
 
@@ -377,6 +378,19 @@ fi
 # The staged file is read later (after the NTFS mount); recorded here as a flag.
 DEBUG_SSH_KEY_FILE="/mnt/ntfs/wootc/install/debug_authorized_keys"
 
+# staged_debug_ssh_key <file>: print the first public key of a staged key
+# file, in a debug run (wootc.debug) or an observed run only. The key gives
+# root on the installed system through SSH, and the file is on the Windows
+# volume. A normal install must not take a root login from a file there.
+staged_debug_ssh_key() {
+    [[ -f "$1" ]] || return 0
+    if [[ -z "$WOOTC_OBSERVED" && "${DEBUG:-}" != 1 ]]; then
+        log "debug SSH key file $1 ignored: it needs wootc.debug or an observed run" >&2
+        return 0
+    fi
+    grep -E '^(ssh-|ecdsa-|sk-)' "$1" 2>/dev/null | head -1 || true
+}
+
 case "$BOOTLOADER" in grub2|systemd|auto) ;; *) err "unsupported bootloader: $BOOTLOADER"; exit 1 ;; esac
 case "$COMPOSEFS" in 0|1|auto) ;; *) err "unsupported composefs value: $COMPOSEFS (want 0|1|auto)"; exit 1 ;; esac
 
@@ -556,8 +570,8 @@ fi
 
 # Now that NTFS is mounted, pick up a staged debug SSH key if the cmdline did
 # not carry one, and derive the sshd-enable kernel karg (empty when no key).
-if [[ -z "$DEBUG_SSH_KEY" && -f "$DEBUG_SSH_KEY_FILE" ]]; then
-    DEBUG_SSH_KEY="$(grep -E '^(ssh-|ecdsa-|sk-)' "$DEBUG_SSH_KEY_FILE" 2>/dev/null | head -1 || true)"
+if [[ -z "$DEBUG_SSH_KEY" ]]; then
+    DEBUG_SSH_KEY="$(staged_debug_ssh_key "$DEBUG_SSH_KEY_FILE")"
 fi
 SSHD_KARG=""
 if [[ -n "$DEBUG_SSH_KEY" ]]; then
@@ -919,6 +933,25 @@ if [[ -f "$BUNDLE_OCI/index.json" ]]; then
     elif [[ -n "$_bundle_ref" ]]; then
         log "Bundle holds ${_bundle_ref}, not ${IMAGE}; ignoring it and pulling instead"
     fi
+fi
+
+# ── Signed custom image: the checked bundle or nothing (#212) ───────────────
+# The app checked the custom image's signature on Windows and downloaded only
+# the digest that it checked. A pull from the network here would install
+# bytes that nobody checked, so refuse instead.
+REQUIRE_BUNDLE="$(read_cmdline wootc.require_bundle)"
+if [[ "$REQUIRE_BUNDLE" != 1 ]] && \
+    jq -e --arg image "$IMAGE" '.image == $image and ((.signedBy // "") != "")' \
+        /mnt/ntfs/wootc/bundle/bundle.json >/dev/null 2>&1; then
+    REQUIRE_BUNDLE=1
+fi
+if [[ "$REQUIRE_BUNDLE" == 1 && "$WOOTC_OFFLINE" != 1 ]]; then
+    err "  [FAIL] ${IMAGE} is a signed custom image, and its checked download is missing or failed its check"
+    err "  Refusing to download it again here, where its signature cannot be checked."
+    splash_set "The checked download of this system is missing. Restarting into Windows - run the installer again."
+    sleep 5 2>/dev/null || true
+    if [[ "$DEBUG" ]]; then exec /bin/bash; fi
+    exit 1
 fi
 
 # ── Wait for a network (only when one is actually needed) ───────────────────
@@ -2701,6 +2734,10 @@ QGAEOF
     # Every lib/*.py is in the initramfs (module-setup.sh stages the folder).
     install -D -m644 /usr/lib/wootc/migration/lib/wootc_games.py \
         "$DEPLOY_ROOT/var/usrlocal/lib/wootc/wootc_games.py"
+    # Stage 2: the readable report of that inventory (reads one file, writes none).
+    mig_opt 755 wootc-games-report "$DEPLOY_ROOT/var/usrlocal/bin/wootc-games-report"
+    install -D -m644 /usr/lib/wootc/migration/lib/wootc_games_report.py \
+        "$DEPLOY_ROOT/var/usrlocal/lib/wootc/wootc_games_report.py"
     # Wi-Fi migration (§4.6): the bridge needs python3 + nmcli, so it runs on
     # first boot (oneshot service), not in this minimal initramfs. Stage the
     # exported profiles into the deployment; the bridge imports then shreds them.
@@ -2823,6 +2860,21 @@ QGAEOF
         mkdir -p "$DEPLOY_ROOT/etc/systemd/system/multi-user.target.wants"
         ln -sf ../wootc-remove-windows.service \
             "$DEPLOY_ROOT/etc/systemd/system/multi-user.target.wants/wootc-remove-windows.service"
+        # The boot publishes the offer once; the timer publishes it again so
+        # AC power or the day of waiting that arrives in the same session
+        # reaches the login notice without a restart (#231).
+        install -D -m644 /usr/lib/wootc/migration/wootc-remove-windows-offer.service \
+            "$DEPLOY_ROOT/etc/systemd/system/wootc-remove-windows-offer.service"
+        install -D -m644 /usr/lib/wootc/migration/wootc-remove-windows-offer.timer \
+            "$DEPLOY_ROOT/etc/systemd/system/wootc-remove-windows-offer.timer"
+        mkdir -p "$DEPLOY_ROOT/etc/systemd/system/timers.target.wants"
+        ln -sf ../wootc-remove-windows-offer.timer \
+            "$DEPLOY_ROOT/etc/systemd/system/timers.target.wants/wootc-remove-windows-offer.timer"
+        # The login notice (#231): one notification per login once the
+        # service publishes the offer; a click opens the Remove Windows dialog.
+        mig_opt 755 wootc-remove-windows-notice "$DEPLOY_ROOT/var/usrlocal/bin/wootc-remove-windows-notice"
+        mig_opt 644 wootc-remove-windows-notice.desktop \
+            "$DEPLOY_ROOT/etc/xdg/autostart/wootc-remove-windows-notice.desktop"
     fi
     install -m755 /usr/lib/wootc/migration/wootc-firstboot-evidence \
         "$DEPLOY_ROOT/var/usrlocal/bin/wootc-firstboot-evidence"

@@ -233,6 +233,7 @@ func setupSignedChain(espPath string, cfg InstallConfig) error {
 	if os.Getenv("WOOTC_E2E_DRIVE") == "1" {
 		installMode += " console=ttyS0"
 	}
+	installMode += requireBundleCmdline(cfg)
 
 	// Deployer menu at the signed GRUB's embedded prefix.
 	menu := deployerGrubMenu(bootMenuLabel(effectiveBranding()), cfg.ImageRef, cfg.Hostname, luks+installMode)
@@ -338,7 +339,7 @@ func setupSystemdBoot(espPath string, cfg InstallConfig) error {
 	if cfg.ComposeFS {
 		compose = " wootc.composefs=1"
 	}
-	entry := deployerLoaderEntry(bootMenuLabel(effectiveBranding()), cfg.ImageRef, cfg.Hostname, luksCmdline(cfg)+compose)
+	entry := deployerLoaderEntry(bootMenuLabel(effectiveBranding()), cfg.ImageRef, cfg.Hostname, luksCmdline(cfg)+compose+requireBundleCmdline(cfg))
 	return os.WriteFile(filepath.Join(loaderEntries, "wootc-deployer.conf"), []byte(entry), 0o644)
 }
 

@@ -15,6 +15,7 @@ pub mod os_release;
 pub mod pull;
 pub mod rollback;
 pub mod seal;
+pub mod shim_chain;
 pub mod target_compat;
 pub mod var_layout;
 
@@ -37,7 +38,7 @@ pub(crate) use seal::{build_origin_content, patch_boot_digest_in_content};
 use crate::VerityDigest;
 use crate::preflight::PreflightReport;
 use crate::registry::extract_files_via_registry;
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result, anyhow, bail};
 use kernel_options::get_kernel_options;
 use os_release::{bls_entry_filename, bls_entry_title, read_os_release};
 use std::fs;
@@ -63,6 +64,26 @@ pub struct EtcPolicy<'a> {
     pub accept_cross_base: bool,
 }
 
+/// Why the OSTree -> composefs migration refuses a legacy BIOS host, or
+/// `None` when it may go on (#167 C3).
+///
+/// On BIOS the migration can only add a composefs entry to the source's own
+/// GRUB. A composefs target such as Dakota ships no GRUB and no bootupd, so
+/// nothing would ever update that GRUB again, and the user is left on a
+/// boot path that no image maintains. Refuse before anything changes;
+/// `--force` keeps the old GRUB2-only behaviour for those who want it. The
+/// OSTree -> OSTree re-base (`bootc-rebase`) is not affected: there the
+/// target keeps GRUB and bootupd.
+pub(crate) fn legacy_bios_refusal(is_uefi: bool, force: bool) -> Option<&'static str> {
+    (!is_uefi && !force).then_some(
+        "This computer starts with legacy BIOS, not UEFI. The migration to a \
+         composefs image needs UEFI: the target boots with systemd-boot, and it \
+         ships no GRUB to keep a BIOS boot working after updates. Nothing was \
+         changed. Switch the firmware to UEFI mode and install again, or pass \
+         --force to add a GRUB2-only entry that no image will update.",
+    )
+}
+
 /// Main migration entry point. Orchestrates all 5 phases.
 pub fn run_migration(
     report: &PreflightReport,
@@ -73,6 +94,9 @@ pub fn run_migration(
     force: bool,
     etc_policy: EtcPolicy<'_>,
 ) -> Result<()> {
+    if let Some(reason) = legacy_bios_refusal(report.is_uefi, force) {
+        bail!("{reason}");
+    }
     // Gate the target loader before Phase 0 can create composefs state or
     // change the ESP. The registry scan is cached, so callers that already
     // performed the capability pass do not download the image twice.
@@ -83,12 +107,43 @@ pub fn run_migration(
     if use_systemd_boot && report.secure_boot.enabled == Some(true) {
         println!("=== Secure Boot target-loader preflight ===");
         match crate::scan::scan_target_image(target_image) {
-            Ok(caps) => crate::preflight::secure_boot::enforce_target_bootloaders(
-                &report.secure_boot,
-                &caps.target_bootloaders,
-                crate::preflight::secure_boot::TargetBootloaderKind::SystemdBoot,
-                force,
-            )?,
+            Ok(caps) => {
+                use crate::preflight::secure_boot::TargetBootloaderKind;
+                // #167 C2: when the target ships its own shim, Phase 5
+                // starts through it, so that is what the firmware checks.
+                let shims: Vec<_> = caps
+                    .target_bootloaders
+                    .iter()
+                    .filter(|l| {
+                        l.kind == TargetBootloaderKind::Shim
+                            && shim_chain::layout_for_path(&l.path).is_some()
+                    })
+                    .cloned()
+                    .collect();
+                if shims.is_empty() {
+                    crate::preflight::secure_boot::enforce_target_bootloaders(
+                        &report.secure_boot,
+                        &caps.target_bootloaders,
+                        TargetBootloaderKind::SystemdBoot,
+                        force,
+                    )?;
+                } else {
+                    crate::preflight::secure_boot::enforce_target_bootloaders(
+                        &report.secure_boot,
+                        &shims,
+                        TargetBootloaderKind::Shim,
+                        force,
+                    )?;
+                    // Phase 5 queues the target's key with mokutil.
+                    if !force && Command::new("mokutil").arg("--version").output().is_err() {
+                        bail!(
+                            "Secure Boot is on, and the target starts through its own shim, \
+                             whose key must be queued with mokutil. mokutil is not installed. \
+                             Nothing has been changed."
+                        );
+                    }
+                }
+            }
             Err(error) => eprintln!(
                 "[secure-boot] WARNING: could not inspect target image {target_image} before \
                  installing its systemd-boot loader: {error:#}"
@@ -99,10 +154,19 @@ pub fn run_migration(
     // Hold the mutation guards for the whole run; a dry run holds none.
     let _lifecycle = MigrationLifecycle::acquire(dry_run)?;
 
+    // Phase 3 compares the kernel's fs-verity reports with this point.
+    if !dry_run {
+        crate::kmsg::record_baseline();
+    }
+
     // ---- Phase 0: preflight free-space check ----
     println!("=== Phase 0: Free-space check ===");
     if !dry_run {
-        host_storage::check_free_space(report.supports_reflink, target_image)?;
+        // The ext4 loopback store cannot share extents with the source
+        // filesystem, so objects are full copies there.
+        let reflink_into_store =
+            report.supports_reflink && !host_storage::needs_loopback(report.fs_type.as_deref());
+        host_storage::check_free_space(reflink_into_store, target_image, !skip_import)?;
     } else {
         println!("[DRY RUN] Would check free space on /sysroot/composefs.");
     }
@@ -139,7 +203,7 @@ pub fn run_migration(
         phase3_create_image(&store, target_image, &pulled_image.config_digest, dry_run)?;
 
     // ---- Phase 4: Stage deployment state ----
-    let _deploy_dir = phase4_stage_deploy(
+    let deploy_dir = phase4_stage_deploy(
         &verity,
         target_image,
         &pulled_image,
@@ -160,6 +224,22 @@ pub fn run_migration(
         force,
     )?;
 
+    // #167 B4: keep TPM2 auto-unlock across the switch to systemd-boot.
+    if !dry_run && crate::preflight::readiness::tpm2_slots_need_reenrolling(report) {
+        match crate::tpm_bridge::bridge_and_stage(
+            &deploy_dir.join("etc"),
+            &report.tpm2_unlocked_luks,
+        ) {
+            Ok(n) => println!(
+                "[tpm] {n} disk(s) keep unlocking with the TPM; the first boot moves them to a key slot for the new boot chain."
+            ),
+            Err(e) => eprintln!(
+                "Warning: could not prepare TPM2 unlock for the new system ({e:#}). \
+                 The first boot asks for the disk passphrase."
+            ),
+        }
+    }
+
     println!("\n=== MIGRATION COMPLETED ===");
     println!("Staged ComposeFS deployment: {}", verity.as_hex());
     let use_systemd_boot = bootloader != "grub2" && report.is_uefi && report.nvram_writable;
@@ -170,6 +250,10 @@ pub fn run_migration(
     }
     println!("Please reboot the system to finalize the transition.");
     println!("After successful boot, run 'bootc-migrate commit' to make composefs permanent.");
+    // #167 C2: the MokManager walk-through is the last thing on screen.
+    if let Ok(guide) = fs::read_to_string(shim_chain::GUIDE_FILE) {
+        println!("\n{guide}");
+    }
     if !dry_run {
         // Best-effort: a login reminder is a courtesy, not a migration
         // requirement — don't fail an otherwise-successful migration over it.
@@ -178,4 +262,25 @@ pub fn run_migration(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod legacy_bios_tests {
+    use super::legacy_bios_refusal;
+
+    #[test]
+    fn legacy_bios_is_refused_unless_forced() {
+        for (is_uefi, force, refused) in [
+            (true, false, false),
+            (true, true, false),
+            (false, false, true),
+            (false, true, false),
+        ] {
+            assert_eq!(
+                legacy_bios_refusal(is_uefi, force).is_some(),
+                refused,
+                "is_uefi={is_uefi} force={force}"
+            );
+        }
+    }
 }

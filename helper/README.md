@@ -112,6 +112,27 @@ darwin/amd64, windows/amd64, linux/amd64 and linux/arm64 as
   of another target, or `--clean` deletes the folder. The ISO is written as
   `<out>.partial` and renamed only after it is complete and hashed.
 
+- **Custom images.** `build --image REF --signed-by OWNER/REPO` builds an
+  image that is not in the catalog, for example a copy of
+  [bst-image-template](https://github.com/tuna-os/bst-image-template). The
+  image is on ghcr.io or quay.io. The helper builds it only with a cosign
+  signature from that GitHub repository. The signature is keyless from a
+  workflow on the main branch, or on the branch that `@BRANCH` names. Or
+  it is made with the cosign key in the repository, from
+  `--signed-by-key OWNER/REPO@BRANCH:PATH --key-sha256 HEX`. Then the
+  helper builds the digest that it checked (`internal/imagesig`,
+  `PROTOCOL.md` item 7, tuna-os/escape-hatch#212 and #236). TunaOS did not
+  build or qualify such an image; the signature says only who did.
+  `check-image` does the check alone. CI job `custom-image-ghcr` runs it
+  against real images on ghcr.io and quay.io.
+
+- **Bootables listings.** `check-image --bootables OWNER/ID` and
+  `build --bootables OWNER/ID` take the image and its signer from the
+  [Bootables](https://github.com/tuna-os/bootables) catalog. The helper
+  uses the catalog only when the `publish.yml` workflow of tuna-os/bootables
+  on main signed it. Then it checks the image signature as for `--image`
+  (`internal/bootables`, `PROTOCOL.md` item 8, tuna-os/escape-hatch#226).
+
 ## How the helper writes
 
 `write` re-enumerates right before writing and refuses with `device-changed`

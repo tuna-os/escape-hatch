@@ -237,6 +237,57 @@ def load_offers(path: str = CATALOG_PATH) -> list[Offer]:
     return offers
 
 
+# An OCI ref, split for matching: registry host, /org/name path, and the
+# tag or the digest pin. Same shape as the cell refs in launch.py.
+_OCI_REF = re.compile(
+    r"([a-z0-9.-]+(?::[0-9]{1,5})?)"
+    r"((?:/[a-z0-9]+(?:[._-][a-z0-9]+)*)+)"
+    r"(?::([A-Za-z0-9_][A-Za-z0-9_.-]{0,127})|@sha256:([0-9a-f]{64}))"
+)
+
+
+def _oci_parts(ref: str) -> tuple[str, str, str, str] | None:
+    """(host, path, tag, digest) of an OCI ref, or None when it has no
+    such shape. Exactly one of tag and digest is set."""
+    match = _OCI_REF.fullmatch(ref)
+    if match is None:
+        return None
+    host, path, tag, digest = match.groups()
+    return host, path, tag or "", digest or ""
+
+
+def resolve_linked_image(offers: list[Offer], image: str, digest: str = "") -> tuple[Offer, str] | None:
+    """The offer a migrate link names and the exact ref the move pulls, or
+    None when no offer matches. An entry id names the offer; an OCI ref
+    names the offer whose image it is. A digest pin (from `digest=` or
+    from a `@sha256:` ref) names the same image by its repository, and the
+    move then pulls the pinned digest instead of the tag. A ref that names
+    no offered image is refused: the catalog, not the link, decides what
+    this computer may move to."""
+    for offer in offers:
+        if offer.id == image:
+            pin = digest.removeprefix("sha256:")
+            if pin:
+                offer_parts = _oci_parts(offer.image_ref)
+                if offer_parts is not None:
+                    return offer, f"{offer_parts[0]}{offer_parts[1]}@sha256:{pin}"
+            return offer, offer.image_ref
+        parts = _oci_parts(image)
+        if parts is None:
+            continue
+        host, path, tag, ref_digest = parts
+        offer_parts = _oci_parts(offer.image_ref)
+        if offer_parts is None or (host, path) != (offer_parts[0], offer_parts[1]):
+            continue
+        pin = (digest or ref_digest).removeprefix("sha256:")
+        if tag and tag != offer_parts[2] and not pin:
+            continue
+        if pin:
+            return offer, f"{host}{path}@sha256:{pin}"
+        return offer, offer.image_ref
+    return None
+
+
 def booted_image(status_json: str) -> str | None:
     """The image a `bootc status --json` host booted ("" when it booted
     something other than a container image), or None when it is not a
@@ -363,6 +414,11 @@ class MigrateFlow:
         self.way_back_to: WayBack | None = None  # the old system this computer can go back to
         self.going_back = False  # `bootc-rebase undo` is running
         self.removing = False  # `bootc-rebase commit` is running
+        self.linked_image: str = ""  # the image value of a migrate link, until it resolves
+        self.linked_digest: str = ""  # the link's manifest digest pin ("" when absent)
+        self.linked_switch: str = "keep"  # the link's switch mode (no Linux control shows it yet)
+        self.linked_offer: Offer | None = None  # the offer the link resolved to
+        self.linked_ref: str = ""  # the exact ref the move pulls for the linked offer
         self._notice: str | None = None
         self._listeners: list[Callable[["MigrateFlow"], None]] = []
         self._line_listeners: list[Callable[[str], None]] = []
@@ -492,9 +548,55 @@ class MigrateFlow:
             self.way_back_to = way_back if booted is not None else None
             self.step = MigrateStep.CHOOSE
         self._changed()
+        self._resolve_link()
+
+    def set_link(self, image: str, digest: str = "", switch: str = "keep") -> None:
+        """A migrate link arrived: remember it; resolve once the offers
+        are known (now, when the choose step is already showing)."""
+        self.linked_image = image
+        self.linked_digest = digest
+        self.linked_switch = switch
+        self.linked_offer = None
+        self.linked_ref = ""
+        if self.step is MigrateStep.CHOOSE:
+            self._resolve_link()
+
+    def _resolve_link(self) -> None:
+        """Match the stored link against the offers on the choose step.
+        Unknown image: clear the link and say so; the user picks by hand."""
+        if not self.linked_image or self.step is not MigrateStep.CHOOSE:
+            return
+        resolved = resolve_linked_image(self.visible_offers, self.linked_image, self.linked_digest)
+        if resolved is None:
+            self.linked_image = ""
+            self.linked_digest = ""
+            self.linked_switch = "keep"
+            self.notify(strings.LINK_UNKNOWN_TARGET)
+            return
+        offer, ref = resolved
+        self.linked_offer = offer
+        self.linked_ref = ref
+        self._changed()
+
+    def clear_link(self) -> None:
+        """The user picked a different system: the link no longer marks one."""
+        self.linked_image = ""
+        self.linked_digest = ""
+        self.linked_switch = "keep"
+        self.linked_offer = None
+        self.linked_ref = ""
+
+    def effective_image_ref(self, offer: Offer) -> str:
+        """The ref the move pulls for this offer: the link's digest pin
+        when the offer is the linked one, else the offer's own ref."""
+        if self.linked_offer is not None and offer.id == self.linked_offer.id:
+            return self.linked_ref
+        return offer.image_ref
 
     def select(self, offer: Offer) -> None:
         self._require(MigrateStep.CHOOSE)
+        if self.linked_offer is None or offer.id != self.linked_offer.id:
+            self.clear_link()
         self.selected = offer
         self.scan = None
         self.plan = None
@@ -527,7 +629,8 @@ class MigrateFlow:
         if self.selected is None:
             return False
         typed = text.strip().casefold()
-        accepted = {CONFIRM_WORD, self.selected.name, self.selected.title, self.selected.image_ref}
+        accepted = {CONFIRM_WORD, self.selected.name, self.selected.title, self.selected.image_ref,
+                    self.effective_image_ref(self.selected)}
         return typed in {word.casefold() for word in accepted}
 
     def start(self, confirmation: str) -> None:

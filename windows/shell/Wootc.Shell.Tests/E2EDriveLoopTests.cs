@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Wootc.Shell.Core;
 using Wootc.Shell.Engine;
 using Xunit;
@@ -73,7 +74,12 @@ public sealed class E2EDriveLoopTests
         // Clicked, and the engine has not answered: both controls are disabled.
         private bool Checking => Clicks > 0 && PlanCheck is { Task.IsCompleted: false };
         public Task<bool> ClickInstallAsync() { Clicks++; return PlanCheck?.Task ?? Task.FromResult(ClickStarts); }
-        public Task RebootAsync() { Reboots++; return Task.CompletedTask; }
+        public string? RebootFailure;
+        public Task RebootAsync()
+        {
+            Reboots++;
+            return RebootFailure is null ? Task.CompletedTask : Task.FromException(new InvalidOperationException(RebootFailure));
+        }
     }
 
     private static ConfigurationStorage Volume(string id, string letter) => new(id, letter,
@@ -223,8 +229,30 @@ public sealed class E2EDriveLoopTests
         await loop.TickAsync();
         await loop.TickAsync();
         Assert.Equal(1, view.Reboots);
-        Assert.Equal(Golden("report-reboot-done.json"), channel.Reports[^1]);
+        Assert.Equal(Golden("report-reboot-called.json"), channel.Reports[^1]);
         Assert.Empty(channel.Ready);
+    }
+
+    [Fact]
+    public async Task AFailedRestartCallIsReported()
+    {
+        var channel = new FakeChannel { Directive = Golden("directive-install.json") };
+        var view = new FakeView { RebootFailure = "restart is available only after this session's installation finished" };
+        var loop = new E2EDriveLoop(channel, view);
+        await loop.TickAsync();
+        await loop.TickAsync();
+        await loop.TickAsync();
+        view.Screen = DriveScreen.Done;
+        view.ProgressStep = "armed";
+        await loop.TickAsync();
+        channel.Directive = Golden("directive-reboot.json");
+        await loop.TickAsync();
+        await loop.TickAsync();
+        Assert.Equal(1, view.Reboots);
+        using var report = JsonDocument.Parse(channel.Reports[^1]);
+        Assert.Equal("restart call: failed: restart is available only after this session's installation finished",
+            report.RootElement.GetProperty("hint").GetString());
+        Assert.StartsWith("The restart call failed: ", report.RootElement.GetProperty("error").GetString());
     }
 
     [Fact]

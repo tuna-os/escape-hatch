@@ -32,10 +32,22 @@ const INITRD_HEADROOM_BYTES: u64 = 5 * GIB;
 ///
 /// btrfs and ext4 support fs-verity, which `cfs pull` requires; XFS does not
 /// (as of kernel 6.12), so its composefs store lives in a loopback image.
+///
+/// btrfs supports fs-verity, but the source kernels do not read it reliably.
+/// On btrfs over dm-crypt (LUKS, the Bluefin ISO's "encrypt my data"), E2E
+/// runs on kernels 7.2.5, 7.3.4 and 7.3.8 logged "fs-verity … FILE
+/// CORRUPTED" on fresh composefs objects with no btrfs checksum error, and
+/// the integrity check refused (#167 B3/B4). An ext4 loopback on the same
+/// LUKS device verified every object. Without LUKS the kernel logged the
+/// same reports in every E2E run on plain btrfs that reached Phase 3 (12 of
+/// 12, 6 to 109 each, for example run 48769570598). There the retried reads
+/// succeeded, so the read-back check passed over them (#167). So every btrfs
+/// root gets the loopback, as XFS does.
+///
 /// An unknown filesystem is treated as verity-capable — the pull will fail
 /// loudly rather than this silently building a loopback nobody asked for.
 pub fn needs_loopback(fs_type: Option<&str>) -> bool {
-    fs_type.unwrap_or("unknown") == "xfs"
+    matches!(fs_type.unwrap_or("unknown"), "xfs" | "btrfs")
 }
 
 /// Nominal size, in GB, for the ext4 loopback composefs store.
@@ -76,7 +88,65 @@ pub fn required_free_bytes(
         .saturating_add(INITRD_HEADROOM_BYTES)
 }
 
-pub fn check_free_space(reflink_available: bool, target_image: &str) -> Result<()> {
+/// Free space the check may count, adding the target data that an earlier,
+/// interrupted run left and that this run reuses (#167 E3).
+///
+/// The composefs store is content-addressed, so the objects already in it are
+/// not written again, and Phase 2 refreshes the target image in podman storage
+/// in place. Without this credit, a run after a power cut in Phase 3 found
+/// those ~20 GB missing from the free space and refused ("need 31.15 GB, have
+/// 31.13 GB"), so the user could not retry without cleaning up by hand. The
+/// credit is capped at the target's share of the requirement: leftovers never
+/// pay for the source repository or the initrd headroom.
+pub fn usable_free_bytes(
+    free: u64,
+    reusable_target_bytes: u64,
+    target_compressed_bytes: u64,
+) -> u64 {
+    let target_share = target_compressed_bytes.saturating_mul(TARGET_STORAGE_MULTIPLIER);
+    free.saturating_add(reusable_target_bytes.min(target_share))
+}
+
+/// Bytes of target data that an earlier run left for this one: the composefs
+/// store and the target image in podman storage. Best effort: what cannot be
+/// measured counts as nothing.
+fn reusable_target_bytes(target_image: &str) -> u64 {
+    let store = Command::new("/usr/bin/du")
+        .args(["-sb", "/sysroot/composefs"])
+        .output()
+        .ok()
+        .and_then(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .split_whitespace()
+                .next()
+                .and_then(|s| s.parse::<u64>().ok())
+        })
+        .unwrap_or(0);
+    let podman_image = target_image
+        .strip_prefix("docker://")
+        .unwrap_or(target_image);
+    let image = Command::new("podman")
+        .args(["image", "inspect", "--format", "{{.Size}}", podman_image])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .trim()
+                .parse::<u64>()
+                .ok()
+        })
+        .unwrap_or(0);
+    store.saturating_add(image)
+}
+
+/// `import_source` is false when Phase 1 is skipped (`--skip-import`): then
+/// no source object is copied into the store, and only the target counts.
+pub fn check_free_space(
+    reflink_available: bool,
+    target_image: &str,
+    import_source: bool,
+) -> Result<()> {
     let ostree_repo = "/sysroot/ostree/repo";
     if !Path::new(ostree_repo).exists() {
         return Ok(());
@@ -97,16 +167,28 @@ pub fn check_free_space(reflink_available: bool, target_image: &str) -> Result<(
         .with_context(|| format!("failed to determine the size of target image {target_image}"))?;
     let free = crate::preflight::get_free_space("/sysroot/composefs")
         .or_else(|_| crate::preflight::get_free_space("/sysroot"))?;
-    let needed = required_free_bytes(ostree_size, target_size, reflink_available);
+    let imported = if import_source { ostree_size } else { 0 };
+    let needed = required_free_bytes(imported, target_size, reflink_available);
+    let reusable = reusable_target_bytes(target_image);
+    let free_raw = free;
+    let free = usable_free_bytes(free_raw, reusable, target_size);
 
     println!(
-        "Free space check: ostree repo = {:.2} GB, target image = {:.2} GB compressed, free = {:.2} GB, needed ≈ {:.2} GB (reflink: {})",
+        "Free space check: ostree repo = {:.2} GB{}, target image = {:.2} GB compressed, free = {:.2} GB, needed ≈ {:.2} GB (reflink: {})",
         ostree_size as f64 / 1e9,
+        if import_source { "" } else { " (not imported)" },
         target_size as f64 / 1e9,
-        free as f64 / 1e9,
+        free_raw as f64 / 1e9,
         needed as f64 / 1e9,
         reflink_available,
     );
+    if free > free_raw {
+        println!(
+            "Free space check: an earlier run left {:.2} GB of target data that this run reuses; counting {:.2} GB as free.",
+            reusable as f64 / 1e9,
+            free as f64 / 1e9,
+        );
+    }
 
     if free < needed {
         return Err(anyhow!(
@@ -130,15 +212,17 @@ pub(crate) fn prepare_composefs_storage(
     report: &PreflightReport,
     dry_run: bool,
 ) -> Result<Option<MountGuard>> {
+    let fs_type = report.fs_type.as_deref();
+    let on_btrfs = fs_type == Some("btrfs");
     if dry_run {
         // Report against the same predicate a real run uses, so the dry run
         // cannot disagree with it.
-        if needs_loopback(report.fs_type.as_deref()) {
+        if needs_loopback(fs_type) {
             println!("[DRY RUN] Would set up ext4 loopback at /sysroot/composefs for fs-verity.");
         }
         return Ok(None);
     }
-    if needs_loopback(report.fs_type.as_deref()) {
+    if needs_loopback(fs_type) {
         let target = "/sysroot/composefs";
         let img_path = "/sysroot/composefs-loopback.ext4";
 
@@ -172,8 +256,19 @@ pub(crate) fn prepare_composefs_storage(
         // preflight), not by an arbitrary fixed ceiling.
         let size_gb = loopback_size_gb(report.ostree_repo_size_bytes, report.composefs_free_bytes);
         println!(
-            "XFS detected — setting up {size_gb} GB ext4 loopback for composefs verity support.",
+            "{} — setting up {size_gb} GB ext4 loopback for composefs verity support.",
+            if on_btrfs {
+                "btrfs detected"
+            } else {
+                "XFS detected"
+            },
         );
+        if on_btrfs {
+            // Copy-on-write fragments a loop image that is written in place;
+            // the attribute must be set while the file is still empty.
+            fs::File::create(img_path).context("failed to create the composefs loopback image")?;
+            let _ = Command::new("chattr").args(["+C", img_path]).status();
+        }
 
         // Create sparse file (ext4 will allocate blocks on demand).
         let status = Command::new("truncate")
@@ -222,12 +317,31 @@ pub(crate) fn prepare_composefs_storage(
 
 #[cfg(test)]
 mod tests {
+    /// #167 E3: what an interrupted run left counts as free, up to the
+    /// target's share of the requirement.
+    #[test]
+    fn leftovers_of_an_interrupted_run_count_up_to_the_target_share() {
+        const GB: u64 = 1_000_000_000;
+        for (free, reusable, target, want) in [
+            (31 * GB, 0, 4 * GB, 31 * GB),
+            (31 * GB, 20 * GB, 4 * GB, 51 * GB),
+            (31 * GB, 50 * GB, 4 * GB, 51 * GB),
+            (0, 3 * GB, 4 * GB, 3 * GB),
+        ] {
+            assert_eq!(
+                usable_free_bytes(free, reusable, target),
+                want,
+                "free={free} reusable={reusable} target={target}"
+            );
+        }
+    }
+
     use super::*;
 
     #[test]
-    fn only_xfs_needs_the_loopback_store() {
+    fn loopback_store_for_xfs_and_every_btrfs() {
         assert!(needs_loopback(Some("xfs")));
-        assert!(!needs_loopback(Some("btrfs")));
+        assert!(needs_loopback(Some("btrfs")));
         assert!(!needs_loopback(Some("ext4")));
         // Unknown is treated as verity-capable on purpose: the pull fails
         // loudly rather than silently building a loopback nobody asked for.

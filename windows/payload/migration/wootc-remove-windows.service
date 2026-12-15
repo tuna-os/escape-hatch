@@ -5,7 +5,10 @@ Documentation=https://github.com/tuna-os/media-writer/issues/35
 # that reaches here from the native partitions counts toward the offer (3
 # boots and 24 hours). After the person confirmed, it continues the removal
 # and restarts when the next step needs it.
-After=local-fs.target wootc-esp-sync.service
+# After the bridge: on a BitLocker PC it opens C: with the recovery key and
+# records the Documents copies, and a removal that continues at boot (the
+# copy step) needs both (#232).
+After=local-fs.target wootc-esp-sync.service wootc-passthrough.service
 ConditionPathExists=/var/usrlocal/bin/wootc-graduate
 
 [Service]

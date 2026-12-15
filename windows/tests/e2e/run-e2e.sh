@@ -172,6 +172,20 @@ if [ "$REPLACE_WINDOWS" = true ]; then
     export WOOTC_E2E_MIGRATION_ADVISORY=1
     export WOOTC_E2E_DISK_SIZE="${WOOTC_E2E_DISK_SIZE:-160G}"
 fi
+# The BitLocker GUI cell: C: is encrypted, so the engine makes a new volume
+# for Linux from free space on C:. For the 30 GB directive disk the engine
+# needs about 76 GiB free on C: (the disk, its working space, headroom, and
+# 20 GiB kept for Windows). Windows 11 on the default 80G disk leaves only
+# 56 to 65 GiB free (runs 49425534811, 49257556657). The disk is sparse, so a
+# larger size costs nothing until it is used. A restored base image keeps
+# its small C:, so this cell needs a full Windows install.
+if [ "$GUI_INSTALL" = true ] && [ "${WOOTC_E2E_BITLOCKER:-off}" = on ]; then
+    if [ -n "${WOOTC_E2E_SNAPSHOT_IN:-}" ]; then
+        echo "[FAIL] --gui-install with WOOTC_E2E_BITLOCKER=on needs a full Windows install, not a restored base image" >&2
+        exit 2
+    fi
+    export WOOTC_E2E_DISK_SIZE="${WOOTC_E2E_DISK_SIZE:-160G}"
+fi
 if [ "${RUN_PHASE3:-false}" = true ]; then
     export WOOTC_E2E_DISK2_SIZE="${WOOTC_E2E_DISK2_SIZE:-64G}"
     # Only phase3 wants a second disk. See compose.yml: dockur keys off the
@@ -279,6 +293,7 @@ if [ "$GUI_INSTALL" = true ] && [ "$RECOVERY_CHECK" = false ] && [ "$RESULT_SCEN
         # Stage 4 ends in Linux: no give-back, but the removal's own proof.
         if [ "$REMOVE_WINDOWS" = true ]; then
             RESULT_REQUIRED="$RESULT_REQUIRED,windows-removed,windows-removed-boot,windows-removed-files,windows-removed-space"
+            RESULT_REQUIRED="$RESULT_REQUIRED,windows-removal-notice,windows-removal-notice-quiet"
         else
             RESULT_REQUIRED="$RESULT_REQUIRED,linux-room-returned"
         fi
@@ -973,9 +988,29 @@ qga_sync_oem() {
 # Windows installation.  Reset just the handoff-owned guest state so failures
 # cannot leak root.disk/root.vhdx, failure markers, or a still-running setup
 # process into the next attempt.  Do not remove C: or the Windows disk.
+# A fault-injected deploy failure is the expected outcome: run the recovery
+# checks and finish the run on their verdict.
+finish_expected_deploy_fault() {
+    info "Observed expected deploy failure and return to Windows ($FAULT_INJECT)"
+    recovery_check || true   # failures are in the ledger
+    if [ -s "$WOOTC_FAILURE_LEDGER" ]; then
+        _wootc_n=$(wc -l < "$WOOTC_FAILURE_LEDGER" | tr -d '[:space:]')
+        fail "$_wootc_n failure(s) recorded in recovery run"
+        exit 1
+    fi
+    wootc_result_finish "$WOOTC_RESULT_LEDGER" "$RUN_ID" "$WOOTC_FAILURE_LEDGER" "" "$IMAGE_REF" || exit 1
+    pass "All recovery checks PASSED for fault-injection ($FAULT_INJECT)"
+    exit 0
+}
+
 reset_oem_attempt() {
     step "Resetting prior OEM handoff state..."
-    qga_powershell '$ErrorActionPreference = "Stop"
+    # This is the first CIM-heavy call after Windows boots. It took 33-34 s
+    # of the default 60 s on Win11 and Win10 (runs 48644467603, 46713463949)
+    # and ran out at 60 s on a freshly restored Win10 base (run 48744462617,
+    # exit 124). The reset is idempotent, so give it room instead of a
+    # verdict-free abort.
+    WOOTC_QGA_CALL_TIMEOUT="${WOOTC_E2E_RESET_TIMEOUT:-300}" qga_powershell '$ErrorActionPreference = "Stop"
 cmd.exe /d /c "schtasks.exe /Delete /TN wootc-e2e-setup /F >NUL 2>&1"
 $holders = { $_.ProcessId -ne $PID -and ($_.CommandLine -like "*run-wootc-e2e.ps1*" -or $_.CommandLine -like "*setup-wootc.ps1*") }
 Get-CimInstance Win32_Process | Where-Object $holders | ForEach-Object { Invoke-CimMethod -InputObject $_ -MethodName Terminate | Out-Null }
@@ -2347,35 +2382,125 @@ freeze_frame() {
 # E2E VM — a demo that cannot run must never fail a run. WOOTC_E2E_DEMO=0
 # disables both; WOOTC_E2E_DEMO_DWELL tunes how long each scene holds.
 
+# demo_sendkeys <key>... — QEMU sendkey, one monitor connection.
+demo_sendkeys() {
+    $DOCKER exec "$CONTAINER_NAME" python3 -c '
+import socket, sys, time
+s = socket.socket(socket.AF_UNIX); s.connect("/run/shm/monitor.sock"); time.sleep(.2); s.recv(4096)
+for key in sys.argv[1:]:
+    s.sendall(("sendkey %s\n" % key).encode()); time.sleep(.15); s.recv(4096)
+s.close()' "$@" >/dev/null 2>&1
+}
+
+# demo_sessions — one line per login session: "Name=… Class=… Type=…".
+# Class matters: with lingering on, the user's service manager has a
+# session of class "manager", which is not a login.
+demo_sessions() {
+    # shellcheck disable=SC2016  # expanded in the guest
+    qga_call exec /bin/sh -c 'for s in $(loginctl list-sessions --no-legend 2>/dev/null | awk "{print \$1}"); do
+        loginctl show-session "$s" -p Name -p Class -p Type 2>/dev/null | tr "\n" " "; echo; done' 2>/dev/null | tr -d '\r'
+}
+
+# demo_wait_session <seconds> — wait for a graphical login of the wootc user.
+demo_wait_session() {
+    local demo_deadline
+    demo_deadline=$(deadline_in "$1")
+    while ! past_deadline "$demo_deadline"; do
+        if demo_sessions | grep 'Name=wootc ' | grep 'Class=user ' | grep -Eq 'Type=(wayland|x11) '; then
+            return 0
+        fi
+        sleep 5
+    done
+    return 1
+}
+
+# demo_gdm_typed_login — on a GDM greeter, pick the user and type the
+# password chosen on Windows. Returns 0 once the user's session is up.
+demo_gdm_typed_login() {
+    local password keys=() ch i
+    password=$(migration_password)
+    qga_call exec /bin/sh -c '[ -x /usr/sbin/gdm ] || [ -x /usr/bin/gdm ] || [ -d /etc/gdm ] && echo HAS_GDM' 2>/dev/null \
+        | grep -q HAS_GDM || return 1
+    # The greeter session must be up before a key can reach it.
+    local demo_deadline
+    demo_deadline=$(deadline_in 120)
+    until demo_sessions | grep -q 'Class=greeter '; do
+        past_deadline "$demo_deadline" && return 1
+        sleep 5
+    done
+    for ((i = 0; i < ${#password}; i++)); do
+        ch=${password:i:1}
+        case "$ch" in
+            [a-z0-9]) keys+=("$ch") ;;
+            [A-Z]) keys+=("shift-${ch,,}") ;;
+            -) keys+=(minus) ;;
+            *) warn "Timelapse demo: the password has a character the greeter driver cannot type"; return 1 ;;
+        esac
+    done
+    # Wake the screen, pick the (only) user, then type the password.
+    demo_sendkeys shift || return 1
+    sleep 3
+    demo_sendkeys ret
+    sleep 4
+    demo_sendkeys "${keys[@]}" ret
+    if demo_wait_session 90; then
+        pass "Timelapse demo: logged in through the GDM greeter with the password chosen on Windows"
+        return 0
+    fi
+    warn "Timelapse demo: the typed GDM login reached no session; using autologin"
+    return 1
+}
+
+# demo_check_login_keyring — after a typed GDM login, the session's Login
+# keyring is open: nothing asks for its password (#230).
+demo_check_login_keyring() {
+    local out
+    sleep 15
+    # shellcheck disable=SC2016  # expanded in the guest
+    # busctl reaches the user's bus by itself: Dakota has no runuser
+    # (run 49226101782).
+    out=$(qga_call exec /bin/sh -c '
+        busctl -M wootc@.host --user get-property org.freedesktop.secrets /org/freedesktop/secrets/collection/login \
+            org.freedesktop.Secret.Collection Locked 2>&1' 2>/dev/null | tr -d '\r' || true)
+    case "$out" in
+        *"b false"*) product_pass login-keyring-open "First login: the Login keyring is open after the GDM password login, so no keyring password prompt" ;;
+        *"b true"*) product_fail "First login: the Login keyring is locked after the GDM password login (a keyring password prompt follows)" ;;
+        *) info "First login: the Login keyring state could not be read: $(printf '%s' "$out" | tr '\n' ' ' | cut -c1-160)" ;;
+    esac
+}
+
 demo_linux_userdata() {
     [ "${WOOTC_E2E_DEMO:-1}" = 1 ] || return 0
     [ "${VIDEO_STARTED:-false}" = true ] || return 0
     step "Timelapse demo: putting the migrated files on camera..."
-    # Log the user in on camera: an autologin drop-in for whichever display
-    # manager the image ships (SDDM for KDE/Bazzite, GDM for GNOME), then a
-    # greeter restart. The first-login welcome opens the Bring Over From
-    # Windows dashboard on its own — the migration demonstrating itself.
-    # E2E-VM-only state: nothing here is staged by the product installer.
-    qga_call exec /bin/sh -c '
-        u=wootc
-        if [ -x /usr/bin/sddm ] || [ -x /usr/sbin/sddm ]; then
-            mkdir -p /etc/sddm.conf.d
-            printf "[Autologin]\nUser=%s\nSession=plasma\n" "$u" > /etc/sddm.conf.d/90-wootc-e2e-demo.conf
-        fi
-        if [ -x /usr/sbin/gdm ] || [ -x /usr/bin/gdm ] || [ -d /etc/gdm ]; then
-            mkdir -p /etc/gdm
-            printf "[daemon]\nAutomaticLoginEnable=True\nAutomaticLogin=%s\n" "$u" > /etc/gdm/custom.conf
-        fi
-        systemctl restart display-manager 2>/dev/null || true' >/dev/null 2>&1 || true
-    # Wait for the user session, then give the desktop time to paint.
-    local demo_deadline
-    demo_deadline=$(deadline_in 120)
-    while ! past_deadline "$demo_deadline"; do
-        if qga_call exec /bin/sh -c 'loginctl list-sessions --no-legend 2>/dev/null | grep -q wootc && echo WOOTC_SESSION_UP' 2>/dev/null | grep -q WOOTC_SESSION_UP; then
-            break
-        fi
-        sleep 5
-    done
+    # Log the user in on camera the way a person does: on GDM, type the
+    # password into the greeter. GDM autologin has no password to hand to
+    # the keyring, so the session's Login keyring stays locked and the
+    # first program that stores a secret asks for it (#230, run
+    # 49205587835). Autologin stays the fallback, and the only path for SDDM.
+    # The first-login welcome opens the Bring Over From Windows dashboard
+    # on its own: the migration demonstrating itself.
+    local typed=false
+    if demo_gdm_typed_login; then
+        typed=true
+    else
+        # E2E-VM-only state: nothing here is staged by the product installer.
+        qga_call exec /bin/sh -c '
+            u=wootc
+            if [ -x /usr/bin/sddm ] || [ -x /usr/sbin/sddm ]; then
+                mkdir -p /etc/sddm.conf.d
+                printf "[Autologin]\nUser=%s\nSession=plasma\n" "$u" > /etc/sddm.conf.d/90-wootc-e2e-demo.conf
+            fi
+            if [ -x /usr/sbin/gdm ] || [ -x /usr/bin/gdm ] || [ -d /etc/gdm ]; then
+                mkdir -p /etc/gdm
+                printf "[daemon]\nAutomaticLoginEnable=True\nAutomaticLogin=%s\n" "$u" > /etc/gdm/custom.conf
+            fi
+            systemctl restart display-manager 2>/dev/null || true' >/dev/null 2>&1 || true
+        demo_wait_session 120 || true
+    fi
+    if [ "$typed" = true ]; then
+        demo_check_login_keyring
+    fi
     mark_phase userdata
     sleep 20
     # Open the file manager on the bridged Documents folder. Best-effort: a
@@ -2449,12 +2574,40 @@ $parts = @(Get-Partition -DiskNumber $c.DiskNumber | ForEach-Object {
     [pscustomobject]@{ guid = [string]$_.Guid; type = [string]$_.GptType; size = [uint64]$_.Size; offset = [uint64]$_.Offset; letter = $letter }
 })
 $receiptPath = Join-Path $env:ProgramData "wootc-partition-receipts\linux-room.json"
+# The copy is on the drive that holds root.disk: not C: on a BitLocker PC.
 $copyPath = "C:\wootc\install\linux-room.json"
+foreach ($v in @(Get-Volume | Where-Object { [string]$_.DriveLetter -match "^[A-Za-z]$" })) {
+    $d = [string]$v.DriveLetter + ":\wootc"
+    if ((Test-Path -LiteralPath ($d + "\disks\root.disk")) -and (Test-Path -LiteralPath ($d + "\install\linux-room.json"))) { $copyPath = $d + "\install\linux-room.json" }
+}
 $receipt = ""
 if (Test-Path -LiteralPath $receiptPath) { $receipt = [IO.File]::ReadAllText($receiptPath) }
 $copy = ""
 if (Test-Path -LiteralPath $copyPath) { $copy = [IO.File]::ReadAllText($copyPath) }
-[pscustomobject]@{ cSize = [uint64]$c.Size; cGuid = [string]$c.Guid; cOffset = [uint64]$c.Offset; partitions = $parts; receipt = $receipt; copy = $copy } | ConvertTo-Json -Compress -Depth 4'
+# On a C:-only BitLocker PC the install first made the new volume for
+# root.disk from C: (#232); linux-room-check.py accounts for it.
+$newVolumePath = Join-Path $env:ProgramData "wootc-partition-receipts\creation.json"
+$newVolume = ""
+if (Test-Path -LiteralPath $newVolumePath) { $newVolume = [IO.File]::ReadAllText($newVolumePath) }
+[pscustomobject]@{ cSize = [uint64]$c.Size; cGuid = [string]$c.Guid; cOffset = [uint64]$c.Offset; partitions = $parts; receipt = $receipt; copy = $copy; newVolume = $newVolume } | ConvertTo-Json -Compress -Depth 4'
+
+# Why Windows did not restart after the reboot directive: the shell's
+# reboot report ("restart call: ok" or the failure, in hint and error) and
+# the engine's record of `shutdown /r` (exit code and output). Evidence only.
+gui_restart_evidence() {
+    local name raw
+    for name in e2e-drive-state.json e2e-restart.json; do
+        raw=$(qga_read "C:\\wootc\\$name" 2>/dev/null | tr -d '\r' || true)
+        if [ -n "$raw" ]; then
+            printf '%s\n' "$raw" > "$ARTIFACT_DIR/restart-$name"
+            printf '%s\n' "$raw" | head -c 3000 | sed "s/^/    restart: $name: /"
+            echo
+        else
+            info "restart: C:\\wootc\\$name could not be read"
+        fi
+    done
+    return 0
+}
 
 linux_room_observe() {
     local raw
@@ -2781,6 +2934,7 @@ if qga_call settime >/dev/null 2>&1; then
 else
     warn "Could not set the Windows clock over QGA; deployer timestamps can be off by the Windows zone"
 fi
+qga_wait_settled
 wootc_layer_qga || { capture_vm_diagnostics; exit 1; }
 
 # Preflight: inspect Windows C: filesystem dirty status via QGA
@@ -2975,6 +3129,9 @@ gui_install_arm() {
             || { capture_vm_diagnostics; exit 1; }
     fi
     gui_wait_interactive_session || { capture_vm_diagnostics; exit 1; }
+    # BitLocker axis: wait for C: to be fully encrypted. The installer then
+    # makes the volume for Linux from free space on C: (#232).
+    gui_bitlocker_prepare_storage || { capture_vm_diagnostics; exit 1; }
 
     # What launch-gui.cmd starts. The native shell must run from its protected
     # package (ProtectedPackage refuses any other location), so its path is
@@ -2999,6 +3156,7 @@ New-Item -ItemType Directory -Force -Path C:\wootc\install | Out-Null
 Copy-WootcStatusCLI -SourceDirectory "\\host.lan\Data" -Destination "C:\wootc\wootc.exe"
 foreach ($f in "deployer-vmlinuz","deployer-initramfs.img","shimx64.efi","grubx64.efi","mmx64.efi","wubildr.efi","mirror.txt","SHA256SUMS","SHA256SUMS.sig","shim-authorities.json") { if (Test-Path "\\host.lan\Data\$f") { Copy-Item "\\host.lan\Data\$f" "C:\wootc\install\$f" -Force } }
 Remove-Item C:\wootc\e2e-drive.json,C:\wootc\e2e-drive-state.json,C:\wootc\e2e-ready.json -Force -ErrorAction SilentlyContinue
+'"$(gui_storage_stage_ps)"'
 '"$gui_launch_ps"'
 Write-Output ("launch target: " + $launch)
 '"$(gui_launcher_ps)"'
@@ -3636,7 +3794,12 @@ PYREBOOT
     # transport observation. Positive Linux or channel loss hands observation
     # to the deployer monitor, which must still prove the actual boot and work.
     step "Waiting for Windows to reboot after GUI install..."
-    gui_wait_handover 180 || { capture_vm_diagnostics; exit 1; }
+    # 600 s, not 180 s: the passing new-volume run 49452507059 needed 171 s
+    # from this directive to the handover, and in 49501043926 Windows was
+    # still up 4.5 minutes after it. When Windows does not restart, the
+    # reason is printed: the reboot report of the shell (its restart call)
+    # and what `shutdown /r` answered in the engine.
+    gui_wait_handover 600 || { gui_restart_evidence; capture_vm_diagnostics; exit 1; }
     if [ "$WOOTC_GUI_HANDOVER_OBSERVATION" = linux ]; then
         info "Positive Linux identity observed after the GUI reboot directive"
     else
@@ -3887,6 +4050,13 @@ while ! past_deadline "$DEPLOY_DEADLINE"; do
             DEPLOY_COMPLETE=true
             pass "wootc: deployer rebooted and Windows QGA returned"
             break
+        elif [ -n "$FAULT_INJECT" ] && [ "$KERNEL_REBOOT_SEEN" = true ] \
+            && printf '%s\n' "$DEPLOYER_LOG" | grep -q 'Simulated fault injected'; then
+            # The deploy-failure fault exits the deployer on purpose, and the
+            # box resets just as it does after a real failure. Its own log
+            # says so. Before this branch the cell took the watchdog verdict
+            # below and never reached its recovery checks (run 48875893578).
+            finish_expected_deploy_fault
         elif [ "$KERNEL_REBOOT_SEEN" = true ]; then
             # The box rebooted but the deployer never said it meant to, and the
             # persisted log carries no VERIFICATION_SUMMARY. That is the
@@ -3908,16 +4078,7 @@ while ! past_deadline "$DEPLOY_DEADLINE"; do
             # gone and the persisted log is the whole story.
             if [ "$WINDOWS_BACK_STREAK" -ge 12 ]; then
                 if [ -n "$FAULT_INJECT" ]; then
-                    info "Observed expected deploy failure and return to Windows ($FAULT_INJECT)"
-                    recovery_check || true   # failures are in the ledger
-                    if [ -s "$WOOTC_FAILURE_LEDGER" ]; then
-                        _wootc_n=$(wc -l < "$WOOTC_FAILURE_LEDGER" | tr -d '[:space:]')
-                        fail "$_wootc_n failure(s) recorded in recovery run"
-                        exit 1
-                    fi
-                    wootc_result_finish "$WOOTC_RESULT_LEDGER" "$RUN_ID" "$WOOTC_FAILURE_LEDGER" "" "$IMAGE_REF" || exit 1
-            pass "All recovery checks PASSED for fault-injection ($FAULT_INJECT)"
-                    exit 0
+                    finish_expected_deploy_fault
                 fi
                 fail "Deployer is gone: Windows QGA is answering but the deploy never completed"
                 info "  No VERIFICATION_SUMMARY in C:\\wootc\\logs\\deployer.log, and no"
@@ -4191,7 +4352,16 @@ done
 # The deploy can complete over the network after a bundle rejection, so a
 # green deploy alone says nothing about offline. Read the deployer's own lines.
 if [ "$OFFLINE" = true ]; then
-    OFFLINE_FINDINGS=$(wootc_offline_check_serial "$PTY" "$IMAGE_REF") && OFFLINE_OK=true || OFFLINE_OK=false
+    # The serial feed can lose the deployer's lines across the reboot back to
+    # Windows (run 48860901034 deployed offline in 8 minutes, yet the serial
+    # held none of them). deploy.sh's log() also writes every line to
+    # deployer.log on the guest, so read that too.
+    OFFLINE_PERSISTED="$STORAGE_DIR/offline-deployer.log"
+    : > "$OFFLINE_PERSISTED"
+    if _offline_root=$(guest_wootc_root); then
+        qga_safe_log "${_offline_root}\wootc\logs\deployer.log" 2>/dev/null | tr -d '\r' > "$OFFLINE_PERSISTED" || true
+    fi
+    OFFLINE_FINDINGS=$(wootc_offline_check_serial "$PTY" "$IMAGE_REF" "$OFFLINE_PERSISTED") && OFFLINE_OK=true || OFFLINE_OK=false
     printf '%s\n' "$OFFLINE_FINDINGS" | sed 's/^/    offline: /'
     if [ "$OFFLINE_OK" = true ]; then
         product_pass offline-deploy "Offline: deployer installed $IMAGE_REF from the staged bundle with no network device"
@@ -4213,6 +4383,13 @@ fi
 OEM_LOG=$(qga_safe_log 'C:\OEM\wootc-e2e.log' 2>/dev/null | tr -d '\r' || true)
 BL_SEEN=$(printf '%s' "$OEM_LOG" | { grep -aoE 'C: BitLocker state: [a-z]+' || true; } | tail -1 | awk '{print $NF}')
 BL_ROOT=$(printf '%s' "$OEM_LOG" | { grep -aoE 'WOOTC_STORAGE_ROOT=[A-Za-z]:' || true; } | tail -1 | cut -d= -f2)
+# The GUI path has no OEM log: gui_bitlocker_prepare_storage observed C:,
+# and root.disk is wherever the engine put it.
+if [ "$GUI_INSTALL" = true ] && [ "${WOOTC_E2E_BITLOCKER:-off}" = on ]; then
+    BL_SEEN="$GUI_BL_SEEN"
+    WOOTC_GUEST_ROOT=""
+    BL_ROOT=$(guest_wootc_root 2>/dev/null || true)
+fi
 info "BitLocker axis=${WOOTC_E2E_BITLOCKER:-off} observed C: state=${BL_SEEN:-unknown} storage=${BL_ROOT:-unknown}"
 if [ "${WOOTC_E2E_BITLOCKER:-off}" = "on" ]; then
     case "$BL_SEEN" in
@@ -4221,6 +4398,9 @@ if [ "${WOOTC_E2E_BITLOCKER:-off}" = "on" ]; then
     esac
     if [ -n "$BL_ROOT" ] && [ "$BL_ROOT" != "C:" ]; then
         pass "BitLocker FDE: Linux placed on unencrypted volume $BL_ROOT (C: never decrypted)"
+        if [ "$GUI_INSTALL" = true ]; then
+            gui_bitlocker_new_volume_check "$BL_ROOT" || exit 1
+        fi
     else
         fail "BitLocker FDE: root.disk should NOT be on C: (got '${BL_ROOT:-unknown}')"
         exit 1
@@ -4252,8 +4432,13 @@ fi
 capture_lifecycle_status() {
     local phase="$1"
     _state_exit=0
+    # status is read-only. The first call lands on the Windows boot right
+    # after the deployer, and on Win10 that ran past the default 60 s with
+    # no output (run 48738489666: exit 124, empty stderr). A slow answer is
+    # not a wrong answer, so wait for it.
     # shellcheck disable=SC2016
-    qga_powershell '& cmd.exe /d /c "C:\wootc\wootc.exe status"; exit $LASTEXITCODE' \
+    WOOTC_QGA_CALL_TIMEOUT="${WOOTC_E2E_STATUS_TIMEOUT:-300}" \
+        qga_powershell '& cmd.exe /d /c "C:\wootc\wootc.exe status"; exit $LASTEXITCODE' \
         > "$ARTIFACT_DIR/status-$phase.stdout" \
         2> "$ARTIFACT_DIR/status-$phase.stderr" || _state_exit=$?
     printf '%s\n' "$_state_exit" > "$ARTIFACT_DIR/status-$phase.exit"

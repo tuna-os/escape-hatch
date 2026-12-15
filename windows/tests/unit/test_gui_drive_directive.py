@@ -115,6 +115,16 @@ class ReplaceWindowsDirectiveTests(unittest.TestCase):
                                env={**env, 'WOOTC_E2E_REPLACE_WINDOWS': '1'})
         self.assertNotIn('replaceWindows', json.loads(base64.b64decode(wails.stdout.strip())))
 
+    def test_storage_names_the_volume_the_harness_made(self):
+        # BitLocker axis (#232): C: is encrypted, so Linux goes on the
+        # unencrypted volume the harness made, by its drive letter.
+        env = {k: v for k, v in os.environ.items() if k != 'WOOTC_E2E_NATIVE_STORAGE'}
+        run = lambda extra: subprocess.run(['python3', str(BUILDER), 'native', RUN, DIRECTIVE, IMAGE],
+                                           text=True, capture_output=True, env={**env, **extra})
+        self.assertEqual(json.loads(base64.b64decode(run({}).stdout.strip()))['storageId'], 'C:')
+        self.assertEqual(json.loads(base64.b64decode(run({'WOOTC_E2E_NATIVE_STORAGE': 'e:'}).stdout.strip()))['storageId'], 'E:')
+        self.assertEqual(run({'WOOTC_E2E_NATIVE_STORAGE': 'E:\\wootc'}).returncode, 2)
+
     def test_disk_size_is_the_directive_size(self):
         result = build('--disk-gb')
         self.assertEqual(result.returncode, 0, result.stderr)

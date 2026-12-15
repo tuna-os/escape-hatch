@@ -79,6 +79,63 @@ public sealed class LaunchLinkTests
         Assert.Equal(refusal, parsed.Refusal);
     }
 
+    [Theory]
+    [InlineData("tunaos-media-writer://build?bootables=ublue-os%2Fbazzite", "ublue-os/bazzite")]
+    [InlineData("tunaos-media-writer://build?bootables=ublue-os/bazzite", "ublue-os/bazzite")]
+    [InlineData("tunaos-media-writer://build/?utm_source=site&bootables=Some-Owner%2Fos-2", "Some-Owner/os-2")]
+    public void BootablesLinksNameOnlyTheirListing(string link, string listing)
+    {
+        var parsed = LaunchLink.Parse(link);
+        Assert.Null(parsed.Refusal);
+        Assert.Equal(new LaunchRequest("", Bootables: listing), parsed.Request);
+        Assert.Equal(listing, LaunchLink.FromArguments([link])!.Request!.Bootables);
+    }
+
+    [Theory]
+    [InlineData("bootables=ublue-os%2Fbazzite&bootables=ublue-os%2Faurora")]
+    [InlineData("bootables=")]
+    [InlineData("bootables")]
+    [InlineData("bootables=ublue-os%2Fbazzite&target=yellowfin%3Agnome%3Alinux%2Famd64")]
+    [InlineData("target=yellowfin%3Agnome%3Alinux%2Famd64&bootables=ublue-os%2Fbazzite")]
+    [InlineData("bootables=ublue-os%2Fbazzite&cell=ghcr.io%2Fx")]
+    [InlineData("bootables=ublue-os%2Fbazzite&digest=" + Digest)]
+    public void ABootablesListingGoesAlone(string query)
+    {
+        var parsed = LaunchLink.Parse("tunaos-media-writer://build?" + query);
+        Assert.Null(parsed.Request);
+        Assert.Equal(LaunchLink.NotABuildLink, parsed.Refusal);
+    }
+
+    [Theory]
+    [InlineData("bazzite")]
+    [InlineData("ublue-os/")]
+    [InlineData("/bazzite")]
+    [InlineData("ublue-os/b")]
+    [InlineData("ublue-os/Bazzite")]
+    [InlineData("ublue-os/-bazzite")]
+    [InlineData("ublue-os/bazzite/extra")]
+    [InlineData("ublue--os/bazzite")]
+    [InlineData("-ublue/bazzite")]
+    [InlineData("ublue_os/bazzite")]
+    [InlineData("ublue-os/bazzite;calc.exe")]
+    [InlineData("ublue-os/bazzite ")]
+    [InlineData("a234567890123456789012345678901234567890/bazzite")]
+    public void ListingsNotShapedLikeOwnerSlashIdAreRefused(string listing)
+    {
+        var parsed = LaunchLink.Parse($"tunaos-media-writer://build?bootables={Uri.EscapeDataString(listing)}");
+        Assert.Null(parsed.Request);
+        Assert.Equal(LaunchLink.BadListing(listing), parsed.Refusal);
+    }
+
+    [Fact]
+    public void ListingLimitsMatchTheHelper()
+    {
+        Assert.True(LaunchLink.IsListing("a/bb"));
+        Assert.True(LaunchLink.IsListing("a23456789012345678901234567890123456789/b" + new string('c', 62)));
+        Assert.False(LaunchLink.IsListing("a/b" + new string('c', 63)));
+        Assert.True(LaunchLink.IsListing("ublue-os/bazzite-deck"));
+    }
+
     [Fact]
     public void ArgumentsCarryALinkOrATarget()
     {
@@ -90,5 +147,95 @@ public sealed class LaunchLinkTests
         Assert.NotNull(LaunchLink.FromArguments(["tunaos-media-writer://open"])!.Refusal);
         Assert.Null(LaunchLink.FromArguments([]));
         Assert.Null(LaunchLink.FromArguments(["--unrelated"]));
+    }
+
+    // Migrate links (tunaos-media-writer://migrate?image=…)
+
+    [Theory]
+    [InlineData("ohio")]
+    [InlineData("bazzite")]
+    [InlineData("yellowfin-gnome")]
+    [InlineData("ghcr.io/tuna-os/ohio:stable")]
+    [InlineData("ghcr.io/tuna-os/ohio@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")]
+    [InlineData("ghcr.io:443/tuna-os/ohio:stable")]
+    public void MigrateImagesAreEntryIdsOrImageReferences(string image)
+    {
+        Assert.True(LaunchLink.IsMigrateImage(image), image);
+        Assert.Equal(new MigrateRequest(image), LaunchLink.FromMigrate(image)!.Migrate);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("Ohio")]
+    [InlineData("ohio gnome")]
+    [InlineData("/home/u/ohio.iso")]
+    [InlineData("https://iso.tunaos.org/ohio.iso")]
+    [InlineData("ghcr.io/tuna-os/ohio")]
+    [InlineData("ghcr.io/tuna-os/../other:stable")]
+    [InlineData("user:pass@ghcr.io/tuna-os/ohio:stable")]
+    public void MigrateImagesThatAreNotAreRefused(string image)
+    {
+        Assert.False(LaunchLink.IsMigrateImage(image), image);
+        var parsed = LaunchLink.FromMigrate(image);
+        Assert.Null(parsed.Migrate);
+        Assert.Equal(LaunchLink.BadMigrate(image), parsed.Refusal);
+    }
+
+    [Fact]
+    public void MigrateLinksAreParsed()
+    {
+        Assert.Equal(new MigrateRequest("ohio"),
+            LaunchLink.Parse("tunaos-media-writer://migrate?image=ohio").Migrate);
+        Assert.Equal(new MigrateRequest("ghcr.io/tuna-os/ohio:stable"),
+            LaunchLink.Parse("tunaos-media-writer://migrate?image=ghcr.io%2Ftuna-os%2Fohio%3Astable").Migrate);
+        Assert.Equal(new MigrateRequest("bazzite", "", "replace"),
+            LaunchLink.Parse("tunaos-media-writer://migrate?image=bazzite&switch=replace").Migrate);
+        Assert.Equal(new MigrateRequest("ohio", "", "try"),
+            LaunchLink.Parse("tunaos-media-writer://migrate?image=ohio&switch=try").Migrate);
+        Assert.Equal(new MigrateRequest("ghcr.io/tuna-os/ohio:stable", Digest),
+            LaunchLink.Parse($"tunaos-media-writer://migrate?image=ghcr.io%2Ftuna-os%2Fohio%3Astable&digest={Digest}").Migrate);
+        Assert.Equal(new MigrateRequest("ohio"),
+            LaunchLink.Parse("tunaos-media-writer://migrate/?image=ohio").Migrate);
+        Assert.Equal(new MigrateRequest("ohio"),
+            LaunchLink.Parse("TUNAOS-MEDIA-WRITER://MIGRATE?image=ohio").Migrate);
+    }
+
+    [Theory]
+    [InlineData("tunaos-media-writer://migrate", LaunchLink.NotAMigrateLink)]
+    [InlineData("tunaos-media-writer://migrate?image=", LaunchLink.NotAMigrateLink)]
+    [InlineData("tunaos-media-writer://migrate?image=ohio&image=bazzite", LaunchLink.NotAMigrateLink)]
+    [InlineData("tunaos-media-writer://migrate/extra?image=ohio", LaunchLink.NotABuildLink)]
+    [InlineData("tunaos-media-writer://build?image=ohio", LaunchLink.NotABuildLink)]
+    public void MigrateLinksWithoutExactlyOneImageAreRefused(string link, string refusal)
+    {
+        var parsed = LaunchLink.Parse(link);
+        Assert.Null(parsed.Migrate);
+        Assert.Null(parsed.Request);
+        Assert.Equal(refusal, parsed.Refusal);
+    }
+
+    [Theory]
+    [InlineData("tunaos-media-writer://migrate?image=ohio&digest=" + Digest, LaunchLink.BadDigest)]
+    [InlineData("tunaos-media-writer://migrate?image=ohio&digest=sha256:xyz", LaunchLink.BadDigest)]
+    [InlineData("tunaos-media-writer://migrate?image=ohio&digest=" + Digest + "&digest=" + Digest, LaunchLink.BadDigest)]
+    [InlineData("tunaos-media-writer://migrate?image=ohio&switch=replace&switch=keep", LaunchLink.BadSwitch)]
+    [InlineData("tunaos-media-writer://migrate?image=ohio&switch=whole", LaunchLink.BadSwitch)]
+    public void MigrateLinksAddTheirRefusals(string link, string refusal)
+    {
+        var parsed = LaunchLink.Parse(link);
+        Assert.Null(parsed.Migrate);
+        Assert.Equal(refusal, parsed.Refusal);
+    }
+
+    [Fact]
+    public void ArgumentsCarryAMigrateLinkOrImage()
+    {
+        Assert.Equal("ohio", LaunchLink.FromArguments(["tunaos-media-writer://migrate?image=ohio"])!.Migrate!.Image);
+        Assert.Equal("ohio", LaunchLink.FromArguments(["--migrate", "ohio"])!.Migrate!.Image);
+        Assert.Equal("ohio", LaunchLink.FromArguments(["--migrate=ohio"])!.Migrate!.Image);
+        Assert.NotNull(LaunchLink.FromArguments(["--migrate"])!.Refusal);
+        // The first launch argument wins, whichever action it is.
+        Assert.Null(LaunchLink.FromArguments(["--migrate", "ohio", "--target", "bonito:gnome:linux/amd64"])!.Request);
+        Assert.Null(LaunchLink.FromArguments(["--target", "bonito:gnome:linux/amd64", "--migrate", "ohio"])!.Migrate);
     }
 }

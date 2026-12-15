@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -111,6 +112,13 @@ func linuxRunsFromRoom(room LinuxRoomReceipt) bool {
 // no partition: Linux makes the copy on the next boot, and refuses there too
 // if anything does not match.
 func armLinuxGraduation() error {
+	// The install state, the boot entry GUID and the lease live on the
+	// drive that holds Linux, which is not C: on a BitLocker PC (#232).
+	// Without an install to find, C: stays the place to look, and the
+	// checks below refuse.
+	if _, root, found, err := selectWindowsStatusState(context.Background(), false); err == nil && found {
+		setStorageDrive(filepath.VolumeName(root)[:1])
+	}
 	release, err := acquireNativeInstallLease(wootcDir())
 	if err != nil {
 		return err

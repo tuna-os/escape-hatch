@@ -61,29 +61,35 @@ wootc_offline_qemu_has_no_nic() {
     return 0
 }
 
-# wootc_offline_check_serial <serial-log> <image-ref>
-# Hold the deployer to the offline contract from its own serial lines. Prints
-# one line per finding; returns non-zero when any part of the contract is
-# missing. The lines come from payload/deployer/deploy.sh.
+# wootc_offline_check_serial <serial-log> <image-ref> [persisted-log]
+# Hold the deployer to the offline contract from its own lines. Prints one
+# line per finding; returns non-zero when any part of the contract is
+# missing. The lines come from payload/deployer/deploy.sh. The serial feed can
+# lose the deployer's lines across the initramfs-to-Windows reboot, while
+# deploy.sh's log() also appends every line to C:\wootc\logs\deployer.log, so
+# the optional persisted log counts as the same evidence.
 wootc_offline_check_serial() {
-    local log="$1" image="$2" rc=0
-    [ -r "$log" ] || { echo "MISSING serial log $log"; return 1; }
-    if grep -aqF "Offline bundle for ${image} found" "$log"; then
+    local log="$1" image="$2" persisted="${3:-}" rc=0
+    local -a logs=()
+    [ -r "$log" ] && logs+=("$log")
+    [ -n "$persisted" ] && [ -r "$persisted" ] && logs+=("$persisted")
+    [ "${#logs[@]}" -gt 0 ] || { echo "MISSING serial log $log"; return 1; }
+    if grep -aqF "Offline bundle for ${image} found" "${logs[@]}"; then
         echo "OK bundle found for $image"
     else
         echo "MISSING deployer did not find the bundle for $image"; rc=1
     fi
-    if grep -aqF "[PASS] bundle bytes and imported image verified for ${image}" "$log"; then
+    if grep -aqF "[PASS] bundle bytes and imported image verified for ${image}" "${logs[@]}"; then
         echo "OK bundle ingested and verified"
     else
         echo "MISSING bundle ingest did not verify"; rc=1
     fi
-    if grep -aqF "Registry pre-flight skipped" "$log"; then
+    if grep -aqF "Registry pre-flight skipped" "${logs[@]}"; then
         echo "OK registry pre-flight skipped"
     else
         echo "MISSING registry pre-flight was not skipped"; rc=1
     fi
-    if grep -aqE "bundle ingest failed|Bundle holds .* not " "$log"; then
+    if grep -aqE "bundle ingest failed|Bundle holds .* not " "${logs[@]}"; then
         echo "BAD deployer rejected the bundle"; rc=1
     fi
     return "$rc"

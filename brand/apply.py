@@ -73,6 +73,10 @@ SURFACE: list[tuple[tuple[str, ...], frozenset[str]]] = [
     # reserved Store identity the package carries.
     ((".github/workflows/windows-msix-spike.yml",), frozenset({"productName"})),
     (("README.md",), ALL),
+    # The E2E walkthrough gallery and the workflow that publishes it show the
+    # product name to people who watch a run (#210).
+    ((".github/workflows/windows-e2e-gui.yml", "windows/pages/e2e/latest/index.html"),
+     frozenset({"productName"})),
     # The Store package's release artifact carries the asset prefix, so
     # release.yml's TunaOS-Media-Writer-* download collects it.
     ((".github/workflows/windows-msix-spike.yml",), frozenset({"assetPrefix"})),

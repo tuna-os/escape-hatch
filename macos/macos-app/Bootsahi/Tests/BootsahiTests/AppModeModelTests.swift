@@ -59,7 +59,7 @@ final class AppModeModelTests: XCTestCase {
     func testALinkOpensTheWriterOnItsTargetWithoutStartingAJob() throws {
         let writer = try makeWriter()
         let app = AppModeModel()
-        app.open(link: link, writer: writer, installStep: .welcome)
+        app.open(link: link, writer: writer, install: InstallFlowViewModel(), installStep: .welcome)
         XCTAssertEqual(app.screen, .write)
         XCTAssertNil(app.linkRefusal)
         // The catalog is not loaded yet: the link waits for it, on step 1.
@@ -72,7 +72,7 @@ final class AppModeModelTests: XCTestCase {
         let writer = try makeWriter()
         let app = AppModeModel(screen: .chooser)
         app.open(link: URL(string: "tunaos-media-writer://build?target=not-a-target")!,
-                 writer: writer, installStep: .welcome)
+                 writer: writer, install: InstallFlowViewModel(), installStep: .welcome)
         XCTAssertEqual(app.screen, .chooser)
         XCTAssertEqual(app.linkRefusal, Strings.linkInvalid)
         XCTAssertNil(writer.state.pendingLink)
@@ -84,7 +84,7 @@ final class AppModeModelTests: XCTestCase {
         for step: InstallFlowViewModel.Step in [.diskSlider, .installing, .recoveryWalkthrough] {
             let writer = try makeWriter()
             let app = AppModeModel(screen: .install)
-            app.open(link: link, writer: writer, installStep: step)
+            app.open(link: link, writer: writer, install: InstallFlowViewModel(), installStep: step)
             XCTAssertEqual(app.screen, .install, "\(step)")
             XCTAssertEqual(app.linkRefusal, Strings.linkBusyInstall, "\(step)")
             XCTAssertNil(writer.state.pendingLink, "\(step)")
@@ -95,7 +95,7 @@ final class AppModeModelTests: XCTestCase {
         for step: InstallFlowViewModel.Step in [.catalog, .options, .done, .failed("x")] {
             let writer = try makeWriter()
             let app = AppModeModel(screen: .install)
-            app.open(link: link, writer: writer, installStep: step)
+            app.open(link: link, writer: writer, install: InstallFlowViewModel(), installStep: step)
             XCTAssertEqual(app.screen, .write, "\(step)")
             XCTAssertNil(app.linkRefusal, "\(step)")
         }
@@ -104,11 +104,11 @@ final class AppModeModelTests: XCTestCase {
     func testTargetArgumentIsCheckedLikeALink() throws {
         let writer = try makeWriter()
         let app = AppModeModel()
-        app.open(targetArgument: "", writer: writer, installStep: .welcome)
+        app.open(targetArgument: "", writer: writer, install: InstallFlowViewModel(), installStep: .welcome)
         XCTAssertEqual(app.screen, .welcome)
         XCTAssertEqual(app.linkRefusal, Strings.linkInvalid)
         app.linkRefusal = nil
-        app.open(targetArgument: "yellowfin:kde:linux/amd64", writer: writer, installStep: .welcome)
+        app.open(targetArgument: "yellowfin:kde:linux/amd64", writer: writer, install: InstallFlowViewModel(), installStep: .welcome)
         XCTAssertEqual(app.screen, .write)
         XCTAssertEqual(writer.state.pendingLink, LaunchLink.Link(target: "yellowfin:kde:linux/amd64"))
     }
@@ -120,5 +120,147 @@ final class AppModeModelTests: XCTestCase {
         XCTAssertNil(options.fakeHelper)
         XCTAssertEqual(LaunchOptions.parse(["Bootsahi", "--target"]).target, "",
                        "a --target without a value is refused, not ignored")
+    }
+
+    // MARK: Migrate links
+
+    private let migrateLink = URL(string: "tunaos-media-writer://migrate?image=bonito-gnome")!
+
+    private let identity = "https://github.com/tuna-os/tunaOS/.github/workflows/reusable-build-image.yml@refs/heads/main"
+    private let issuer = "https://token.actions.githubusercontent.com"
+
+    private func installEntry(id: String, imgref: String) -> CatalogEntry {
+        CatalogEntry(variant: "bonito", desktop: "gnome", stream: "stable",
+                     imgref: imgref, description: "fixture",
+                     cosignIdentity: identity, cosignIssuer: issuer, verified: true,
+                     catalogId: id)
+    }
+
+    /// An install flow whose catalog is loaded, so a migrate link resolves
+    /// at once instead of waiting for it.
+    private func makeInstall() throws -> InstallFlowViewModel {
+        let flow = InstallFlowViewModel()
+        let url = try Fixture.temporaryDirectory().appendingPathComponent("catalog.json")
+        try JSONEncoder().encode(Catalog(generatedAt: "t", entries: [
+            installEntry(id: "bonito-gnome", imgref: "ghcr.io/tuna-os/bonito:gnome-asahi"),
+            installEntry(id: "grouper-gnome", imgref: "ghcr.io/tuna-os/grouper:gnome-asahi"),
+        ])).write(to: url)
+        flow.loadCatalog(from: url)
+        return flow
+    }
+
+    func testAMigrateLinkOpensTheInstallOnItsSystem() throws {
+        let writer = try makeWriter()
+        let install = try makeInstall()
+        let app = AppModeModel()
+        app.open(link: migrateLink, writer: writer, install: install, installStep: .welcome)
+        XCTAssertEqual(app.screen, .install)
+        XCTAssertNil(app.linkRefusal)
+        XCTAssertEqual(install.selectedEntry?.catalogId, "bonito-gnome")
+        XCTAssertEqual(install.linkedEntry?.catalogId, "bonito-gnome")
+        XCTAssertNil(writer.state.pendingLink, "a migrate link never reaches the writer")
+    }
+
+    func testAMigrateLinkWaitsForTheCatalog() throws {
+        let writer = try makeWriter()
+        let install = InstallFlowViewModel()
+        let app = AppModeModel()
+        app.open(link: migrateLink, writer: writer, install: install, installStep: .welcome)
+        XCTAssertEqual(app.screen, .install)
+        XCTAssertNil(app.linkRefusal)
+        XCTAssertNil(install.selectedEntry, "nothing to match before the catalog loads")
+        let url = try Fixture.temporaryDirectory().appendingPathComponent("catalog.json")
+        try JSONEncoder().encode(Catalog(generatedAt: "t", entries: [
+            installEntry(id: "bonito-gnome", imgref: "ghcr.io/tuna-os/bonito:gnome-asahi"),
+        ])).write(to: url)
+        install.loadCatalog(from: url)
+        XCTAssertEqual(install.selectedEntry?.catalogId, "bonito-gnome")
+    }
+
+    func testAMigrateLinkToAnUnknownSystemShowsANotice() throws {
+        let writer = try makeWriter()
+        let install = try makeInstall()
+        let app = AppModeModel()
+        app.open(link: URL(string: "tunaos-media-writer://migrate?image=ohio")!,
+                 writer: writer, install: install, installStep: .welcome)
+        XCTAssertEqual(app.screen, .install)
+        XCTAssertEqual(install.linkNotice, Strings.linkUnknownTarget)
+    }
+
+    func testAMalformedMigrateLinkChangesNothing() throws {
+        let writer = try makeWriter()
+        let install = try makeInstall()
+        let app = AppModeModel(screen: .chooser)
+        app.open(link: URL(string: "tunaos-media-writer://migrate?image=Ohio")!,
+                 writer: writer, install: install, installStep: .welcome)
+        XCTAssertEqual(app.screen, .chooser)
+        XCTAssertEqual(app.linkRefusal, Strings.linkInvalid)
+        XCTAssertNil(install.selectedEntry)
+    }
+
+    /// A migrate link must never pull the window away from an install that
+    /// is repartitioning the disk or waiting for the recoveryOS step.
+    func testAMigrateLinkNeverInterruptsABusyInstall() throws {
+        for step: InstallFlowViewModel.Step in [.diskSlider, .installing, .recoveryWalkthrough] {
+            let writer = try makeWriter()
+            let install = try makeInstall()
+            let app = AppModeModel(screen: .install)
+            app.open(link: migrateLink, writer: writer, install: install, installStep: step)
+            XCTAssertEqual(app.screen, .install, "\(step)")
+            XCTAssertEqual(app.linkRefusal, Strings.linkBusyInstall, "\(step)")
+            XCTAssertNil(install.selectedEntry, "\(step)")
+        }
+    }
+
+    func testDisableMigrateRefusesMigrateLinksButNotBuildLinks() throws {
+        let writer = try makeWriter()
+        let install = try makeInstall()
+        let app = AppModeModel(screen: .chooser, policy: ManagedPolicy(disableMigrate: true))
+        app.open(link: migrateLink, writer: writer, install: install, installStep: .welcome)
+        XCTAssertEqual(app.screen, .chooser)
+        XCTAssertEqual(app.linkRefusal, ManagedPolicy.turnedOffText)
+        XCTAssertNil(install.selectedEntry)
+
+        app.linkRefusal = nil
+        app.open(link: link, writer: writer, install: install, installStep: .welcome)
+        XCTAssertEqual(app.screen, .write, "DisableMigrate leaves the writer alone")
+        XCTAssertNil(app.linkRefusal)
+    }
+
+    func testDisableWriteMediaRefusesBuildLinksButNotMigrateLinks() throws {
+        let writer = try makeWriter()
+        let install = try makeInstall()
+        let app = AppModeModel(screen: .chooser, policy: ManagedPolicy(disableWriteMedia: true))
+        app.open(link: link, writer: writer, install: install, installStep: .welcome)
+        XCTAssertEqual(app.screen, .chooser)
+        XCTAssertEqual(app.linkRefusal, ManagedPolicy.turnedOffText)
+
+        app.linkRefusal = nil
+        app.open(link: migrateLink, writer: writer, install: install, installStep: .welcome)
+        XCTAssertEqual(app.screen, .install, "DisableWriteMedia leaves the install alone")
+        XCTAssertNil(app.linkRefusal)
+        XCTAssertEqual(install.selectedEntry?.catalogId, "bonito-gnome")
+    }
+
+    func testMigrateArgumentIsCheckedLikeALink() throws {
+        let writer = try makeWriter()
+        let install = try makeInstall()
+        let app = AppModeModel()
+        app.open(migrateArgument: "", install: install, installStep: .welcome)
+        XCTAssertEqual(app.screen, .welcome)
+        XCTAssertEqual(app.linkRefusal, Strings.linkInvalid)
+        app.linkRefusal = nil
+        app.open(migrateArgument: "bonito-gnome", install: install, installStep: .welcome)
+        XCTAssertEqual(app.screen, .install)
+        XCTAssertEqual(install.selectedEntry?.catalogId, "bonito-gnome")
+        XCTAssertNil(writer.state.pendingLink)
+    }
+
+    func testLaunchOptionsParseMigrate() {
+        let options = LaunchOptions.parse(["Bootsahi", "--migrate", "ohio"])
+        XCTAssertEqual(options.migrate, "ohio")
+        XCTAssertNil(options.target)
+        XCTAssertEqual(LaunchOptions.parse(["Bootsahi", "--migrate"]).migrate, "",
+                       "a --migrate without a value is refused, not ignored")
     }
 }

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Remove Windows notice
+Comment=Tells you when you can remove Windows and give its space to Linux
+Exec=/var/usrlocal/bin/wootc-remove-windows-notice
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
+X-GNOME-Autostart-Delay=10

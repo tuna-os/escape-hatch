@@ -308,6 +308,14 @@ public sealed class E2EDriveSession
     public void MarkInstallDriven() => InstallDriven = true;
     public void MarkRebootDriven() => RebootDriven = true;
 
+    // What the restart call answered: null until the view made it, "ok", or
+    // the failure. The reboot report carries it, so a Windows that does not
+    // restart after the directive leaves a reason (nightly 49501043926 was
+    // still up 4.5 minutes later and recorded none).
+    public string? RebootResult { get; private set; }
+    public void MarkRebootResult(string? failure) =>
+        RebootResult = string.IsNullOrWhiteSpace(failure) ? "ok" : "failed: " + failure.Trim();
+
     // The exact twelve-field report the engine binds to the directive. VM
     // preparation reports are refused by the engine, so none is built.
     public string? Report(E2EDriveDirective directive, DriveObservation observed)
@@ -318,6 +326,12 @@ public sealed class E2EDriveSession
         bool mismatch = DriveError is null && wantImage.Length != 0 && observed.Screen == DriveScreen.Launchpad &&
             !InstallDriven && observed.SelectedRef != wantImage;
         string? error = DriveError ?? (string.IsNullOrEmpty(observed.Error) ? null : observed.Error);
+        string hint = observed.Hint ?? "";
+        if (directive.Action == "reboot" && RebootResult is not null)
+        {
+            hint = "restart call: " + RebootResult;
+            if (RebootResult != "ok") error ??= "The restart call " + RebootResult;
+        }
         using var buffer = new MemoryStream();
         using (var writer = new Utf8JsonWriter(buffer))
         {
@@ -330,7 +344,7 @@ public sealed class E2EDriveSession
             writer.WriteBoolean("installDriven", InstallDriven);
             if (observed.InstallButtonDisabled is bool disabled) writer.WriteBoolean("installBtnDisabled", disabled);
             else writer.WriteNull("installBtnDisabled");
-            writer.WriteString("hint", observed.Hint ?? "");
+            writer.WriteString("hint", hint);
             writer.WriteString("progressStep", observed.ProgressStep ?? "");
             if (error is null) writer.WriteNull("error");
             else writer.WriteString("error", error);

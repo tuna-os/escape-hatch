@@ -84,7 +84,12 @@ print(v if v is not None else '')
 
 WALLPAPER=""
 shopt -s nullglob
-for w in "$SLURP_DIR"/wallpaper.*; do WALLPAPER="$w"; break; done
+# The name comes from the Windows volume or the moving box, and apply_niri
+# writes it into a shell file. Take only wallpaper.<letters and digits>.
+for w in "$SLURP_DIR"/wallpaper.*; do
+    [[ "${w##*/}" =~ ^wallpaper\.[A-Za-z0-9]+$ ]] || continue
+    WALLPAPER="$w"; break
+done
 shopt -u nullglob
 DARK=$(json darkMode)          # "true" / "false" / ""
 ACCENT=$(json accentColor)     # "#RRGGBB" or ""

@@ -79,3 +79,12 @@ def test_storage_error_carries_the_space_it_needs():
     assert event == protocol.Error("storage", "m", 26_000_000_000, 14_000_000_000, "/home/u/.cache/x")
     plain = parse_event('{"event":"error","kind":"image-mismatch","message":"Not yet."}')
     assert (plain.kind, plain.required_bytes, plain.available_bytes, plain.path) == ("image-mismatch", 0, 0, "")
+
+
+def test_bootables_and_signature_events():
+    listed = protocol.parse_event('{"event":"bootables","listing":"ublue-os/bazzite","name":"Bazzite","variant":"",'
+                                  '"displayName":"Bazzite","image":"ghcr.io/ublue-os/bazzite:stable","digest":"sha256:ab"}')
+    assert listed == protocol.Bootables("ublue-os/bazzite", "Bazzite", "ghcr.io/ublue-os/bazzite:stable", "sha256:ab")
+    signed = protocol.parse_event('{"event":"signature","image":"ghcr.io/ublue-os/bazzite:stable","signedBy":"ublue-os/bazzite",'
+                                  '"method":"key","keyPath":"cosign.pub","platformDigest":"sha256:cd","future":1}')
+    assert signed == protocol.Signature("ghcr.io/ublue-os/bazzite:stable", "ublue-os/bazzite", "key", "cosign.pub", "sha256:cd")

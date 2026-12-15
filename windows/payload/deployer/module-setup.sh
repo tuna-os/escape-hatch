@@ -154,6 +154,10 @@ install() {
     inst /usr/lib/wootc/99wootc-boot/wootc-graduate.service
     inst /usr/lib/wootc/99wootc-boot/wootc-varmove.service
     inst /usr/lib/wootc/migration/wootc-remove-windows.service
+    inst /usr/lib/wootc/migration/wootc-remove-windows-offer.service
+    inst /usr/lib/wootc/migration/wootc-remove-windows-offer.timer
+    inst /usr/lib/wootc/migration/wootc-remove-windows-notice
+    inst /usr/lib/wootc/migration/wootc-remove-windows-notice.desktop
     inst /usr/lib/wootc/99wootc-boot/wootc-umount-host.sh
 
     # User Data Bridge (native passthrough) unit files, injected into the
@@ -191,6 +195,7 @@ install() {
     inst /usr/lib/wootc/migration/wootc-wsl-bridge
     inst /usr/lib/wootc/migration/wootc-developer-bridge
     inst /usr/lib/wootc/migration/wootc-games-bridge
+    inst /usr/lib/wootc/migration/wootc-games-report
     inst /usr/lib/wootc/migration/wootc-wifi-bridge
     inst /usr/lib/wootc/migration/wootc-wifi-import.service
     inst /usr/lib/wootc/migration/wootc-printer-import

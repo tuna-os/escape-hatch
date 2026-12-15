@@ -122,8 +122,11 @@ first supported system is ostree on xfs. The move refuses composefs (no `/boot`)
 
 - `wootc.exe graduate` arms the move. It checks the room, writes
   `wootc_graduate=<boot>,<root>` into `EFI\wootc\grubenv` and arms the one-time
-  boot of the wootc entry. No screen offers it. `replaceWindowsOffered` stays
-  false on every channel.
+  boot of the wootc entry. The Manage screen of the Windows app has the same
+  step: "Move <name>…" (maintenance action `move-linux`). It shows after the
+  first Linux start, while the room is empty. It asks once, then restarts.
+  The E2E still uses `wootc.exe graduate`. Drive mode cannot use the Manage
+  screen yet.
 - GRUB clears the variable before the kernel starts, so the move runs once.
 - In the Phase 2 initramfs, `wootc-graduate.service` runs after the attach of
   `root.disk` and before `sysroot.mount`. The static binary is
@@ -165,14 +168,46 @@ first supported system is ostree on xfs. The move refuses composefs (no `/boot`)
   refuses and that the partitions stay. The last uninstall uses
   `-remove-partition -remove-linux`.
 
-## "Replace Windows", stage 4 (Remove Windows): engine only, unproven, 2026-12-06
+## "Replace Windows", stage 4 (Remove Windows): proven on one cell, 2026-12-14
 
 Stage 4 deletes Windows and gives its space to Linux. The decisions are in
-#35 (comments 7443807905 and 7443812991). This first part is the engine,
-`wootc-graduate remove-windows`. No screen offers it, and no E2E has run it.
+#35 (comments 7443807905 and 7443812991). The engine is
+`wootc-graduate remove-windows`. The Linux app (`wootc-go-native-gui`) shows
+"Remove Windows…". It opens an `AdwAlertDialog`. Its destructive button stays
+off until the person ticks the box that says they understand that Windows
+goes for good.
 
 - The app offers it after 3 native boots and 24 hours. In E2E drive mode,
   there is no wait. `wootc-remove-windows.service` counts the boots.
+- The person gets a notification when the offer is available (#231). At each
+  boot, the service writes the offer to `/run/wootc/remove-windows-offer.json`.
+  `wootc-remove-windows-offer.timer` writes it again every 15 minutes. Thus
+  AC power or the end of the 24 hours can make the offer available in the
+  same session. The timer runs `remove-windows offer`. That command only
+  writes the offer. It does not count a boot or continue a removal.
+  At each login, `wootc-remove-windows-notice` reads the offer and shows one
+  notification to an administrator. A click opens the dialog. After two
+  "Not now" answers, or after the removal starts, it shows no more
+  notifications. If the offer is not available at login, the notice waits.
+  It reads the file again every minute. The app also reads this file when it runs without root.
+  The E2E cell checks that the notice is due before the removal and stops
+  after it. A unit test checks the notification on a test D-Bus service. No
+  run has seen it on a desktop yet.
+- The app does not offer it, and the engine does not start it, in three
+  cases. The computer runs on battery. The Linux root has less than 2 GiB
+  free. Linux cannot read the Windows drive on this start (a locked
+  BitLocker C:, or a failed host bind). In the last case, the copy step also
+  stops. Without the drive, it sees no bridged folder and copies nothing.
+  The next boot tries again.
+- Linux must have the Windows drive C: itself open. The host volume is not
+  enough. On a BitLocker PC, the host volume is the unencrypted volume with
+  `root.disk`, and C: can stay locked.
+- On a BitLocker C:, Linux makes a copy of Documents at the first boot and
+  does not update it. Before the removal, `wootc-copy-windows-documents
+  --final` compares each Windows document with the copies in Linux. It
+  copies each file that has no identical copy into a new folder of
+  Documents. It does not change Linux files. If the copy fails,
+  the removal stops, and Windows stays.
 - After the confirmation, it copies each bridged folder into Linux. It turns
   off the bridge, drops `wootc.host_uuid=` from the native entry, and puts the
   Linux firmware entry first. Then the computer restarts.
@@ -186,6 +221,92 @@ Stage 4 deletes Windows and gives its space to Linux. The decisions are in
   Windows Boot Manager entry, `EFI/Microsoft` and the Phase 2 files.
 - Each step writes its stage to `/var/lib/wootc/remove-windows.json` on the
   Linux root. Until the commit point, Windows still starts after a refusal.
+- Status: proven on one cell. The cell is yellowfin:gnome (ostree, ext4
+  `/boot`, xfs root, C: not encrypted). The proof is E2E nightly 49196929194
+  on main, with `gui_install`, `replace_windows` and `remove_windows`.
+  Every stage passed, from the room to the removal. The seeded Documents
+  file was in the Linux home folder. `/var` (135 GB) was the partition in
+  the space of C:. The Files app showed that size. Linux started again by
+  itself, with no `loop=` and no `wootc.host_uuid=`. No run has tried
+  BitLocker, other images, btrfs or composefs.
+- The app offers "Replace Windows" on every channel since that run. Before
+  it takes space, it refuses the cases that no E2E has run:
+  - BitLocker on C: (only the E2E cell can run it, see below);
+  - root.disk on a drive other than C:, if C: does not use BitLocker;
+  - an encrypted Linux root;
+  - composefs or systemd-boot.
+
+### BitLocker on C: (#232)
+
+Most Windows 11 laptops have device encryption on. The app still refuses
+"Replace Windows" on these PCs. The code for this case is in place, but no
+E2E run has carried it through yet. Only E2E drive mode allows it.
+
+- Linux cannot start from a file in an encrypted C:. Thus `root.disk` is on
+  an unencrypted volume, and C: stays encrypted. The app refuses "Replace
+  Windows" with BitLocker on C: and Linux stored on C:. It also refuses
+  while Windows encrypts or decrypts C:.
+- Before it shrinks C:, the app stores the BitLocker recovery key, as for
+  each BitLocker install. Linux needs the key to open C: and copy the files
+  of the person. Without the key, the app takes no space from Windows.
+- On a PC where C: is the only drive, the install first makes the new
+  volume `wootc-data` for `root.disk` (see below). Then stage 1 shrinks C:
+  again for the room. The order on the disk is C:, the room, `wootc-data`,
+  then WinRE. Before the first change, the app makes sure that C: can give
+  both and still keep 20 GB free.
+- Stage 1 shrinks the encrypted C:. The room goes after C:. The volume with
+  `root.disk` stays after the room. `wootc.exe graduate` finds the install
+  on that volume.
+- Stage 4 needs C: open in Linux, with the recovery key. It updates
+  the copy of Documents first (see above).
+- The alpha channel still refuses each BitLocker install (#34). The E2E
+  cell uses the beta channel.
+- After the removal, the volume that held `root.disk` stays on the disk.
+  Linux does not use its space yet. This volume also stops the growth of
+  root into the space of WinRE.
+- Status: not proven. The E2E cell is the nightly with `bitlocker=on`,
+  `gui_install`, `replace_windows` and `remove_windows`. It now uses the
+  new volume that the installer makes (see below).
+- Nightly 49257556657 (on the branch of #232) stopped before the install
+  form, with a `StorageObservationFailure`. The cause was in the harness:
+  it put `channel.txt` in `C:\wootc` and also in `F:\wootc`. Neither drive
+  had an install, so the engine had two roots for its configuration. It
+  refused them, and the shell showed this as a storage failure.
+
+### Install beside Windows on a BitLocker C:
+
+On a PC with only a BitLocker C:, the installer now offers a new drive for
+Linux. It uses the method of `setup-wootc.ps1`, which the BitLocker cell of
+the script path proves (`el10-gnome-win11pro-bitlocker`):
+
+- The engine makes the offer only when BitLocker has fully encrypted C: and
+  no other volume can hold Linux. The offer shows as drive C:, the drive that gives
+  the space. Linux is never stored on C:.
+- The engine keeps 20 GB free on C: for Windows. It refuses before any
+  change when C: has less room.
+- Before any change, the engine reads the recovery key of C: and stores it.
+  Without the key, nothing changes.
+- The engine shrinks C: and formats a new NTFS volume, `wootc-data`, from
+  the free space. A receipt records the volume, so "give the space back"
+  can remove it later. C: stays encrypted.
+- Device encryption also encrypts new volumes. The engine turns it off on
+  the new volume only. It continues after two readings in a row show no
+  encryption on that volume.
+- The install then runs on the new volume, as on any unencrypted volume.
+- E2E nightly 49452507059 proved the new volume through the GUI. The beta
+  and stable channels offer it. The alpha channel refuses each BitLocker
+  install (#34).
+- Status: proven. The E2E cell is the nightly with `bitlocker=on` and
+  `gui_install`.
+- Nightly 49416426220 restored the base image of Windows from the cache.
+  For 30 minutes, the fixture script did not show the state of C:. The
+  run stopped before the installer started. The harness now prints the raw
+  state of C: when the fixture script shows no state.
+- Nightly 49425534811 installed Windows on the default 80G disk. C: had
+  56 GiB free, and the 30 GB disk of the test needs about 76 GiB. The
+  engine correctly made no offer. This cell now uses a 160G disk. A
+  restored base image keeps its small C:, so the cell always installs
+  Windows in full.
 
 ## Historical native-cycle evidence (KVM E2E rig: Windows 11 + TPM 2.0 + Secure Boot)
 

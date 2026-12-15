@@ -1,0 +1,16 @@
+[Unit]
+Description=wootc: publish the "Remove Windows" offer for the login notice again
+Documentation=https://github.com/tuna-os/escape-hatch/issues/231
+# wootc-remove-windows.service publishes the offer once per boot. AC power or
+# the day of waiting can arrive later in the same session; this unit, started
+# by wootc-remove-windows-offer.timer, publishes it again so the login notice
+# (wootc-remove-windows-notice) can show it without a restart. It only writes
+# /run/wootc/remove-windows-offer.json: it counts no boot and never continues
+# a removal.
+After=wootc-remove-windows.service
+ConditionPathExists=/var/usrlocal/bin/wootc-graduate
+
+[Service]
+Type=oneshot
+Environment=PATH=/var/usrlocal/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ExecStart=/var/usrlocal/bin/wootc-graduate remove-windows offer

@@ -29,12 +29,14 @@ REQUIRED = {
 # linux-uninstall-kept: its stage 3 proof on the same run
 # (lib/linux-graduation.sh); windows-removed, windows-removed-boot,
 # windows-removed-files and windows-removed-space: the stage 4 proof
-# (lib/remove-windows.sh, run-e2e.sh --remove-windows).
+# (lib/remove-windows.sh, run-e2e.sh --remove-windows); windows-removal-notice
+# and windows-removal-notice-quiet: its login notice (#231).
 OPTIONAL = {'gui-install', 'native-shell', 'native-shell-unelevated', 'native-engine-elevated',
             'user-data-second-boot', 'linux-room-made', 'linux-room-returned',
             'linux-graduated', 'linux-graduated-windows-return', 'linux-native-boot', 'linux-room-kept',
             'linux-uninstall-kept',
-            'windows-removed', 'windows-removed-boot', 'windows-removed-files', 'windows-removed-space'}
+            'windows-removed', 'windows-removed-boot', 'windows-removed-files', 'windows-removed-space',
+            'windows-removal-notice', 'windows-removal-notice-quiet'}
 DOMAINS = {'runner', 'infrastructure', 'product'}
 
 

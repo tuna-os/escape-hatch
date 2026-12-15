@@ -134,7 +134,9 @@ public static class MigrateFlow
         if (model.SelectedImage is { } image) lines.Add($"The app installs {ImageTitle(image)} beside Windows.");
         lines.Add($"Your user name is {model.Username}.");
         if (model.Hostname.Length != 0) lines.Add($"The computer name is {model.Hostname}.");
-        if (model.SelectedStorage is { } storage) lines.Add($"Linux gets a {model.DiskSizeGb} GB disk on drive {storage.DriveLetter}:.");
+        if (model.SelectedStorage is { } storage) lines.Add(storage.NewVolume
+            ? $"Linux gets a {model.DiskSizeGb} GB disk on a new drive. The app makes it from free space on drive {storage.DriveLetter}:, which stays encrypted."
+            : $"Linux gets a {model.DiskSizeGb} GB disk on drive {storage.DriveLetter}:.");
         lines.Add(model.Encryption switch
         {
             "luks-passphrase" => "A passphrase protects the Linux disk.",
@@ -152,8 +154,8 @@ public static class MigrateFlow
 
     // "Replace Windows": the choice on the account page and its review line.
     // Plain words only: Windows stays until the person is sure.
-    public const string ReplaceWindowsChoice = "Get ready to replace Windows later";
-    public const string ReplaceWindowsDetail = "Windows stays until you are sure. The app also sets aside space on drive C: now, so that Linux can move there later. If you uninstall, you can give the space back to Windows.";
+    public const string ReplaceWindowsChoice = "Replace Windows when I am sure";
+    public const string ReplaceWindowsDetail = "The app sets aside space on drive C: now, and Linux moves there later. Windows stays until you are sure. Then Linux can remove Windows, keep your files and use all the space. Until then, you can go back to Windows and give the space back.";
     public static string ReplaceWindowsReview(int diskSizeGb) =>
         $"The app sets aside {diskSizeGb + 1} GB on drive C: for when you replace Windows. Windows stays until you are sure.";
 

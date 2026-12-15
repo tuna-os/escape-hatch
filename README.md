@@ -3,7 +3,7 @@
 One repository for every way onto TunaOS: an app per operating system, the
 browser ISO builder, and the migration engine.
 
-Until December 2026, the name of the project was Escape Hatch. That
+Until December 2026, the name of the project was TunaOS Media Writer. That
 name covered only one of the two modes below, so the project took a new one.
 The new name names no distribution. Other distributions can offer the app
 under the same name.
@@ -15,6 +15,31 @@ The apps have two modes:
 - **Write a USB installer** — fetch the installer image that CI qualified
   (tunaOS ADR 0018). Then write it to a USB stick and read it back.
 
+A link can open either mode on a system: `tunaos-media-writer://build?target=ID`
+opens the writer, `tunaos-media-writer://migrate?image=ID` opens "Move this
+computer" with that system pre-selected ([`helper/PROTOCOL.md`](helper/PROTOCOL.md)).
+
+## Download
+
+Get the latest release for your system. Every file below always points at
+the newest release.
+
+| System | Download |
+|---|---|
+| Windows (installer) | [TunaOS-Media-Writer-Windows-x64.msi](https://github.com/tuna-os/escape-hatch/releases/latest/download/TunaOS-Media-Writer-Windows-x64.msi) |
+| Windows (Store package) | [EscapeHatch.msix](https://github.com/tuna-os/escape-hatch/releases/latest/download/EscapeHatch.msix) |
+| macOS | [TunaOS-Media-Writer-macOS.dmg](https://github.com/tuna-os/escape-hatch/releases/latest/download/TunaOS-Media-Writer-macOS.dmg) |
+| Linux (x86_64) | [TunaOS-Media-Writer-Linux-x86_64.flatpak](https://github.com/tuna-os/escape-hatch/releases/latest/download/TunaOS-Media-Writer-Linux-x86_64.flatpak) |
+| Linux (aarch64) | [TunaOS-Media-Writer-Linux-aarch64.flatpak](https://github.com/tuna-os/escape-hatch/releases/latest/download/TunaOS-Media-Writer-Linux-aarch64.flatpak) |
+
+All releases, with checksums and signatures, are on the
+[releases page](https://github.com/tuna-os/escape-hatch/releases). To make install media with no app, use the browser builder at
+[iso.tunaos.org](https://iso.tunaos.org).
+
+Watch a Windows migration in action: the
+[time-lapse walkthrough](https://tuna-os.github.io/escape-hatch/e2e/latest/)
+shows Windows 11 → installer → native Linux, recorded by the E2E run.
+
 | Directory | What | License |
 |---|---|---|
 | [`windows/`](windows/) | wootc: WinUI app and Go engine; migrates into `root.disk` beside Windows | GPL-2.0 + MIT |
@@ -22,7 +47,7 @@ The apps have two modes:
 | [`linux/`](linux/) | GTK4/libadwaita app (Flatpak); migrates with `bootc-rebase` | Apache-2.0 |
 | [`bootc-migrate/`](bootc-migrate/) | `bootc-migrate` and `bootc-rebase`: in-place migration of bootc and package-based Linux hosts (Rust) | MIT OR Apache-2.0 |
 | [`iso-builder/`](iso-builder/) | iso.tunaos.org, the browser ISO builder; the Fyne multi-boot writer (`native/`); the drive filters (`safedrives/`) | Apache-2.0 |
-| [`helper/`](helper/) | `tunaos-media-helper`: catalog, drives, `medium`, `write` (JSON Lines, [`PROTOCOL.md`](helper/PROTOCOL.md)) | Apache-2.0 |
+| [`helper/`](helper/) | `tunaos-media-helper`: catalog, drives, `medium`, `write`, and a signature check for custom images (JSON Lines, [`PROTOCOL.md`](helper/PROTOCOL.md)) | Apache-2.0 |
 | [`catalog/`](catalog/) | Shared Migrate catalog and its offer gate | Apache-2.0 |
 | [`brand/`](brand/) | Product name, app ID, link scheme, icons and links in one file, and the script that applies them | Apache-2.0 |
 
@@ -36,14 +61,14 @@ tunaOS, import them by module path.
 
 CI takes these on `main`. The [`Screenshots`](.github/workflows/screenshots.yml)
 workflow copies the newest ones to the
-[`screenshots` branch](https://github.com/tuna-os/media-writer/tree/screenshots#readme),
+[`screenshots` branch](https://github.com/tuna-os/escape-hatch/tree/screenshots#readme),
 which shows every screen of every app.
 
 | Linux | macOS |
 |---|---|
-| <img src="https://raw.githubusercontent.com/tuna-os/media-writer/refs/heads/screenshots/linux/7-start.png" width="380" alt="Linux app: the start page"> | <img src="https://raw.githubusercontent.com/tuna-os/media-writer/refs/heads/screenshots/macos/01-welcome.png" width="380" alt="macOS app: the welcome page"> |
+| <img src="https://raw.githubusercontent.com/tuna-os/escape-hatch/refs/heads/screenshots/linux/7-start.png" width="380" alt="Linux app: the start page"> | <img src="https://raw.githubusercontent.com/tuna-os/escape-hatch/refs/heads/screenshots/macos/01-welcome.png" width="380" alt="macOS app: the welcome page"> |
 | **Windows** | **Website** |
-| <img src="https://raw.githubusercontent.com/tuna-os/media-writer/refs/heads/screenshots/windows/startup.png" width="380" alt="Windows app: the start page"> | <img src="https://raw.githubusercontent.com/tuna-os/media-writer/refs/heads/screenshots/website/01-home.png" width="380" alt="iso.tunaos.org: the download page"> |
+| <img src="https://raw.githubusercontent.com/tuna-os/escape-hatch/refs/heads/screenshots/windows/startup.png" width="380" alt="Windows app: the start page"> | <img src="https://raw.githubusercontent.com/tuna-os/escape-hatch/refs/heads/screenshots/website/01-home.png" width="380" alt="iso.tunaos.org: the download page"> |
 
 ## One process on every platform
 
@@ -57,12 +82,21 @@ Fork this repository, edit `brand/brand.json`, and run
 lists the parts to replace by hand: the icons, the image catalog and the
 secrets that sign the apps.
 
+## Your own image
+
+You can also keep this app as it is and install your own image with it. The
+image must be public on `ghcr.io`, and a workflow on the `main` branch of your
+GitHub repository must sign it. The helper builds an ISO from it
+([`helper/README.md`](helper/README.md)). The Windows engine moves a PC to it
+([`windows/docs/custom-images.md`](windows/docs/custom-images.md)).
+
 ## Status
 
 - All three apps have both modes. CI builds and tests the macOS app, the
-  Windows setups and the Windows MSI on their own runners.
-- `release.yml` ships the macOS app from `macos/` and the Windows MSI from
-  `windows/`.
+  Windows setups, the MSI and the Linux Flatpak on their own runners.
+- `release.yml` ships the macOS DMG from `macos/`, the Windows MSI and the
+  Microsoft Store MSIX from `windows/`, and the Linux Flatpak from `linux/`.
+  [`RELEASING.md`](RELEASING.md) gives the steps.
 - "Move this computer" from Windows and macOS still installs with
   `bootc install`. A change to the installer image as the payload must wait
   until tunaOS publishes one (`windows/docs/status.md`, `macos/ROADMAP.md`).
