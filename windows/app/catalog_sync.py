@@ -14,6 +14,7 @@ composefs + systemd-boot).
 
 Generated, never edited by hand:
   app/data/images.json             the catalog the app embeds and packaging/E2E read
+  app/data/gpu-variants.json       each image with its graphics-driver variants (GPU steering)
   app/branding/tunaos/images.json  the TunaOS brand catalog
 
 The TunaOS brand shows a TunaOS image only when its evidence is a passing
@@ -63,9 +64,14 @@ def require(condition, message):
         raise ValueError(message)
 
 
+# The registries the app pulls from, the same as the helper's custom-image
+# hosts (helper/internal/imagesig). TunaOS images are on ghcr.io only.
+REGISTRIES = ("ghcr.io", "quay.io")
+
+
 def valid_ref(ref):
     return (isinstance(ref, str) and len(ref) <= 200
-            and re.fullmatch(r"ghcr\.io/[A-Za-z0-9._/:-]+", ref) is not None)
+            and re.fullmatch(r"(?:%s)/[A-Za-z0-9._/:-]+" % "|".join(map(re.escape, REGISTRIES)), ref) is not None)
 
 
 def install_run(offer):
@@ -88,7 +94,7 @@ def resolve_entries(shared):
         image = {key: entry[key] for key in ENTRY_FIELDS if key in entry}
         image.update({key: offer[key] for key in OFFER_FIELDS if key in offer})
         image["composeFs"] = backend == "composefs"
-        require(valid_ref(image["imageRef"]), f"{identifier}: wootc offers only ghcr.io images")
+        require(valid_ref(image["imageRef"]), f"{identifier}: wootc offers only {' and '.join(REGISTRIES)} images")
         require(image["status"] != "green" or offer.get("evidence"), f"{identifier}: green without evidence")
         require((backend, image["bootloader"]) in SUPPORTED_STACKS,
                 f"{identifier}: reviewed wootc bootloader conflicts with source backend {backend}")
@@ -97,6 +103,34 @@ def resolve_entries(shared):
         refs.add(image["imageRef"])
         result.append(({key: image[key] for key in IMAGE_FIELDS if key in image}, backend, install_run(offer)))
     require(result, f"no {PLATFORM} offers in the shared catalog")
+    return result
+
+
+def gpu_variants(shared):
+    """Group each Windows offer with its graphics-driver variants.
+
+    A catalog entry with `variantOf` is the NVIDIA build of the plain entry it
+    names (`gpu`: nvidia or nvidia-open). GPU steering in the app reads these
+    groups to suggest the build that fits the PC's graphics card. Only images
+    the app offers on Windows are listed, so a suggestion is always one the
+    picker can show.
+    """
+    entries = shared.get("entries", [])
+    offered = {entry["id"]: entry for entry in entries if PLATFORM in entry["platforms"]}
+    groups = {}
+    for entry in offered.values():
+        plain = entry.get("variantOf")
+        if plain is None:
+            continue
+        require(entry.get("gpu") in ("nvidia", "nvidia-open"), f"{entry['id']}: variantOf needs gpu")
+        if plain not in offered:
+            continue
+        groups.setdefault(plain, [offered[plain]]).append(entry)
+    result = []
+    for plain in sorted(groups):
+        result.append({"group": plain, "images": [
+            {"imageRef": entry["platforms"][PLATFORM]["imageRef"], "name": entry["name"], "gpu": entry.get("gpu", "")}
+            for entry in groups[plain]]})
     return result
 
 
@@ -223,7 +257,9 @@ def main(argv=None):
     else:
         snapshot_raw = (data / SNAPSHOT_FILE).read_bytes()
     validate_provenance(provenance, snapshot_raw)
-    entries = resolve_entries(json.loads(shared_path.read_bytes()))
+    shared = json.loads(shared_path.read_bytes())
+    entries = resolve_entries(shared)
+    variants = render(gpu_variants(shared))
     candidates = snapshot_candidates(json.loads(snapshot_raw))
     generated = render([image for image, _, _ in entries])
     brand = render(tunaos_catalog(candidates, entries))
@@ -236,6 +272,8 @@ def main(argv=None):
     elif args.check:
         require((data / "images.json").read_bytes() == generated,
                 "generated images.json drift; run python3 app/catalog_sync.py and review the diff")
+        require((data / "gpu-variants.json").read_bytes() == variants,
+                "generated gpu-variants.json drift; run python3 app/catalog_sync.py and review the diff")
         require(brand_path.read_bytes() == brand,
                 f"generated {TUNAOS_BRAND_CATALOG} drift; run python3 app/catalog_sync.py and review the diff")
         print(f"Catalog synchronized with {shared_path.name}; "
@@ -247,6 +285,7 @@ def main(argv=None):
             (data / SNAPSHOT_FILE).write_bytes(snapshot_raw)
             (data / "catalog-provenance.json").write_bytes(render(provenance))
         (data / "images.json").write_bytes(generated)
+        (data / "gpu-variants.json").write_bytes(variants)
         brand_path.write_bytes(brand)
     return 0
 

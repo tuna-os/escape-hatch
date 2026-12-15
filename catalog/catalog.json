@@ -388,6 +388,8 @@
       "desktopName": "GNOME",
       "family": "fedora",
       "backend": "composefs",
+      "gpu": "nvidia-open",
+      "variantOf": "dakota",
       "platforms": {
         "windows-x86_64": {
           "imageRef": "ghcr.io/projectbluefin/dakota-nvidia:stable",
@@ -490,6 +492,8 @@
       "desktopName": "KDE Plasma",
       "family": "fedora",
       "backend": "ostree",
+      "gpu": "nvidia-open",
+      "variantOf": "bazzite",
       "platforms": {
         "windows-x86_64": {
           "imageRef": "ghcr.io/ublue-os/bazzite-nvidia-open:stable",
@@ -509,6 +513,8 @@
       "desktopName": "KDE Plasma",
       "family": "fedora",
       "backend": "ostree",
+      "gpu": "nvidia",
+      "variantOf": "bazzite",
       "platforms": {
         "windows-x86_64": {
           "imageRef": "ghcr.io/ublue-os/bazzite-nvidia:stable",
@@ -556,6 +562,1028 @@
         },
         "linux": {
           "imageRef": "ghcr.io/tuna-os/flounder:gnome"
+        }
+      }
+    },
+    {
+      "id": "bluefin-dx",
+      "name": "Bluefin DX",
+      "description": "Bluefin with developer tools built in: containers, VS Code, virtual machines and more. Experimental: not fully tested yet.",
+      "emoji": "🐟",
+      "base": "Universal Blue (Fedora)",
+      "desktop": "gnome",
+      "desktopName": "GNOME",
+      "family": "fedora",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/ublue-os/bluefin-dx:stable",
+          "status": "experimental",
+          "bootloader": "grub2",
+          "mokEnroll": "universalblue"
+        },
+        "linux": {
+          "imageRef": "ghcr.io/ublue-os/bluefin-dx:stable"
+        }
+      }
+    },
+    {
+      "id": "bluefin-nvidia-open",
+      "name": "Bluefin (NVIDIA)",
+      "description": "Bluefin for NVIDIA RTX 20-series, GTX 16-series and newer, with the open driver. Experimental: not fully tested yet.",
+      "emoji": "🐟",
+      "base": "Universal Blue (Fedora)",
+      "desktop": "gnome",
+      "desktopName": "GNOME",
+      "family": "fedora",
+      "backend": "ostree",
+      "gpu": "nvidia-open",
+      "variantOf": "bluefin",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/ublue-os/bluefin-nvidia-open:stable",
+          "status": "experimental",
+          "bootloader": "grub2",
+          "mokEnroll": "universalblue"
+        },
+        "linux": {
+          "imageRef": "ghcr.io/ublue-os/bluefin-nvidia-open:stable"
+        }
+      }
+    },
+    {
+      "id": "bluefin-dx-nvidia-open",
+      "name": "Bluefin DX (NVIDIA)",
+      "description": "Bluefin's developer edition for NVIDIA RTX 20-series, GTX 16-series and newer, with the open driver. Experimental: not fully tested yet.",
+      "emoji": "🐟",
+      "base": "Universal Blue (Fedora)",
+      "desktop": "gnome",
+      "desktopName": "GNOME",
+      "family": "fedora",
+      "backend": "ostree",
+      "gpu": "nvidia-open",
+      "variantOf": "bluefin-dx",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/ublue-os/bluefin-dx-nvidia-open:stable",
+          "status": "experimental",
+          "bootloader": "grub2",
+          "mokEnroll": "universalblue"
+        },
+        "linux": {
+          "imageRef": "ghcr.io/ublue-os/bluefin-dx-nvidia-open:stable"
+        }
+      }
+    },
+    {
+      "id": "bluefin-lts",
+      "name": "Bluefin LTS",
+      "description": "Bluefin on CentOS Stream 10, with long-term support and fewer changes. Experimental: not fully tested yet.",
+      "emoji": "🐟",
+      "base": "Universal Blue (CentOS Stream 10)",
+      "desktop": "gnome",
+      "desktopName": "GNOME",
+      "family": "el10",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/ublue-os/bluefin:lts",
+          "status": "experimental",
+          "bootloader": "grub2",
+          "mokEnroll": "universalblue"
+        },
+        "linux": {
+          "imageRef": "ghcr.io/ublue-os/bluefin:lts"
+        }
+      }
+    },
+    {
+      "id": "bluefin-gdx",
+      "name": "Bluefin GDX",
+      "description": "Bluefin LTS for AI and GPU computing, with the NVIDIA driver and CUDA tools ready to use. Experimental: not fully tested yet.",
+      "emoji": "🐟",
+      "base": "Universal Blue (CentOS Stream 10)",
+      "desktop": "gnome",
+      "desktopName": "GNOME",
+      "family": "el10",
+      "backend": "ostree",
+      "gpu": "nvidia-open",
+      "variantOf": "bluefin-lts",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/ublue-os/bluefin-gdx:lts",
+          "status": "experimental",
+          "bootloader": "grub2",
+          "mokEnroll": "universalblue"
+        },
+        "linux": {
+          "imageRef": "ghcr.io/ublue-os/bluefin-gdx:lts"
+        }
+      }
+    },
+    {
+      "id": "aurora-dx",
+      "name": "Aurora DX",
+      "description": "Aurora with developer tools built in: containers, VS Code, virtual machines and more. Experimental: not fully tested yet.",
+      "emoji": "🌌",
+      "base": "Universal Blue (Fedora)",
+      "desktop": "kde",
+      "desktopName": "KDE Plasma",
+      "family": "fedora",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/ublue-os/aurora-dx:stable",
+          "status": "experimental",
+          "bootloader": "grub2",
+          "mokEnroll": "universalblue"
+        },
+        "linux": {
+          "imageRef": "ghcr.io/ublue-os/aurora-dx:stable"
+        }
+      }
+    },
+    {
+      "id": "aurora-nvidia-open",
+      "name": "Aurora (NVIDIA)",
+      "description": "Aurora for NVIDIA RTX 20-series, GTX 16-series and newer, with the open driver. Experimental: not fully tested yet.",
+      "emoji": "🌌",
+      "base": "Universal Blue (Fedora)",
+      "desktop": "kde",
+      "desktopName": "KDE Plasma",
+      "family": "fedora",
+      "backend": "ostree",
+      "gpu": "nvidia-open",
+      "variantOf": "aurora",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/ublue-os/aurora-nvidia-open:stable",
+          "status": "experimental",
+          "bootloader": "grub2",
+          "mokEnroll": "universalblue"
+        },
+        "linux": {
+          "imageRef": "ghcr.io/ublue-os/aurora-nvidia-open:stable"
+        }
+      }
+    },
+    {
+      "id": "aurora-dx-nvidia-open",
+      "name": "Aurora DX (NVIDIA)",
+      "description": "Aurora's developer edition for NVIDIA RTX 20-series, GTX 16-series and newer, with the open driver. Experimental: not fully tested yet.",
+      "emoji": "🌌",
+      "base": "Universal Blue (Fedora)",
+      "desktop": "kde",
+      "desktopName": "KDE Plasma",
+      "family": "fedora",
+      "backend": "ostree",
+      "gpu": "nvidia-open",
+      "variantOf": "aurora-dx",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/ublue-os/aurora-dx-nvidia-open:stable",
+          "status": "experimental",
+          "bootloader": "grub2",
+          "mokEnroll": "universalblue"
+        },
+        "linux": {
+          "imageRef": "ghcr.io/ublue-os/aurora-dx-nvidia-open:stable"
+        }
+      }
+    },
+    {
+      "id": "bazzite-gnome",
+      "name": "Bazzite GNOME",
+      "description": "The Bazzite gaming desktop with GNOME instead of KDE Plasma. Experimental: not fully tested yet.",
+      "emoji": "🎮",
+      "base": "Universal Blue (Fedora)",
+      "desktop": "gnome",
+      "desktopName": "GNOME",
+      "family": "fedora",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/ublue-os/bazzite-gnome:stable",
+          "status": "experimental",
+          "bootloader": "grub2",
+          "mokEnroll": "universalblue"
+        },
+        "linux": {
+          "imageRef": "ghcr.io/ublue-os/bazzite-gnome:stable"
+        }
+      }
+    },
+    {
+      "id": "bazzite-gnome-nvidia-open",
+      "name": "Bazzite GNOME (NVIDIA Open)",
+      "description": "Bazzite GNOME for NVIDIA RTX 20-series, GTX 16-series and newer, with the open driver. Experimental: not fully tested yet.",
+      "emoji": "🎮",
+      "base": "Universal Blue (Fedora)",
+      "desktop": "gnome",
+      "desktopName": "GNOME",
+      "family": "fedora",
+      "backend": "ostree",
+      "gpu": "nvidia-open",
+      "variantOf": "bazzite-gnome",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/ublue-os/bazzite-gnome-nvidia-open:stable",
+          "status": "experimental",
+          "bootloader": "grub2",
+          "mokEnroll": "universalblue"
+        },
+        "linux": {
+          "imageRef": "ghcr.io/ublue-os/bazzite-gnome-nvidia-open:stable"
+        }
+      }
+    },
+    {
+      "id": "bazzite-gnome-nvidia",
+      "name": "Bazzite GNOME (NVIDIA Legacy)",
+      "description": "Bazzite GNOME for older NVIDIA cards, with the proprietary driver. Experimental: not fully tested yet.",
+      "emoji": "🎮",
+      "base": "Universal Blue (Fedora)",
+      "desktop": "gnome",
+      "desktopName": "GNOME",
+      "family": "fedora",
+      "backend": "ostree",
+      "gpu": "nvidia",
+      "variantOf": "bazzite-gnome",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/ublue-os/bazzite-gnome-nvidia:stable",
+          "status": "experimental",
+          "bootloader": "grub2",
+          "mokEnroll": "universalblue"
+        },
+        "linux": {
+          "imageRef": "ghcr.io/ublue-os/bazzite-gnome-nvidia:stable"
+        }
+      }
+    },
+    {
+      "id": "bazzite-dx",
+      "name": "Bazzite DX",
+      "description": "Bazzite with developer tools added: containers, VS Code and virtual machines. Experimental: not fully tested yet.",
+      "emoji": "🎮",
+      "base": "Universal Blue (Fedora)",
+      "desktop": "kde",
+      "desktopName": "KDE Plasma",
+      "family": "fedora",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/ublue-os/bazzite-dx:stable",
+          "status": "experimental",
+          "bootloader": "grub2",
+          "mokEnroll": "universalblue"
+        },
+        "linux": {
+          "imageRef": "ghcr.io/ublue-os/bazzite-dx:stable"
+        }
+      }
+    },
+    {
+      "id": "bazzite-dx-nvidia",
+      "name": "Bazzite DX (NVIDIA)",
+      "description": "Bazzite's developer edition for NVIDIA cards. Experimental: not fully tested yet.",
+      "emoji": "🎮",
+      "base": "Universal Blue (Fedora)",
+      "desktop": "kde",
+      "desktopName": "KDE Plasma",
+      "family": "fedora",
+      "backend": "ostree",
+      "gpu": "nvidia",
+      "variantOf": "bazzite-dx",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/ublue-os/bazzite-dx-nvidia:stable",
+          "status": "experimental",
+          "bootloader": "grub2",
+          "mokEnroll": "universalblue"
+        },
+        "linux": {
+          "imageRef": "ghcr.io/ublue-os/bazzite-dx-nvidia:stable"
+        }
+      }
+    },
+    {
+      "id": "bazzite-dx-gnome",
+      "name": "Bazzite DX GNOME",
+      "description": "Bazzite GNOME with developer tools added: containers, VS Code and virtual machines. Experimental: not fully tested yet.",
+      "emoji": "🎮",
+      "base": "Universal Blue (Fedora)",
+      "desktop": "gnome",
+      "desktopName": "GNOME",
+      "family": "fedora",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/ublue-os/bazzite-dx-gnome:stable",
+          "status": "experimental",
+          "bootloader": "grub2",
+          "mokEnroll": "universalblue"
+        },
+        "linux": {
+          "imageRef": "ghcr.io/ublue-os/bazzite-dx-gnome:stable"
+        }
+      }
+    },
+    {
+      "id": "bazzite-dx-nvidia-gnome",
+      "name": "Bazzite DX GNOME (NVIDIA)",
+      "description": "Bazzite GNOME's developer edition for NVIDIA cards. Experimental: not fully tested yet.",
+      "emoji": "🎮",
+      "base": "Universal Blue (Fedora)",
+      "desktop": "gnome",
+      "desktopName": "GNOME",
+      "family": "fedora",
+      "backend": "ostree",
+      "gpu": "nvidia",
+      "variantOf": "bazzite-dx-gnome",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/ublue-os/bazzite-dx-nvidia-gnome:stable",
+          "status": "experimental",
+          "bootloader": "grub2",
+          "mokEnroll": "universalblue"
+        },
+        "linux": {
+          "imageRef": "ghcr.io/ublue-os/bazzite-dx-nvidia-gnome:stable"
+        }
+      }
+    },
+    {
+      "id": "bazzite-deck-gnome",
+      "name": "Bazzite Deck GNOME",
+      "description": "Bazzite like a games console: it starts straight into Steam, with GNOME as its desktop mode. Experimental: not fully tested yet.",
+      "emoji": "🕹️",
+      "base": "Universal Blue (Fedora)",
+      "desktop": "gnome",
+      "desktopName": "Game Mode (GNOME)",
+      "family": "fedora",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/ublue-os/bazzite-deck-gnome:stable",
+          "status": "experimental",
+          "bootloader": "grub2",
+          "mokEnroll": "universalblue"
+        },
+        "linux": {
+          "imageRef": "ghcr.io/ublue-os/bazzite-deck-gnome:stable"
+        }
+      }
+    },
+    {
+      "id": "bazzite-deck-nvidia",
+      "name": "Bazzite Deck (NVIDIA)",
+      "description": "Bazzite Deck for NVIDIA cards: it starts straight into Steam. Experimental: not fully tested yet.",
+      "emoji": "🕹️",
+      "base": "Universal Blue (Fedora)",
+      "desktop": "kde",
+      "desktopName": "Game Mode (KDE)",
+      "family": "fedora",
+      "backend": "ostree",
+      "gpu": "nvidia",
+      "variantOf": "bazzite-deck",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/ublue-os/bazzite-deck-nvidia:stable",
+          "status": "experimental",
+          "bootloader": "grub2",
+          "mokEnroll": "universalblue"
+        },
+        "linux": {
+          "imageRef": "ghcr.io/ublue-os/bazzite-deck-nvidia:stable"
+        }
+      }
+    },
+    {
+      "id": "bazzite-deck-nvidia-gnome",
+      "name": "Bazzite Deck GNOME (NVIDIA)",
+      "description": "Bazzite Deck for NVIDIA cards, with GNOME as its desktop mode. Experimental: not fully tested yet.",
+      "emoji": "🕹️",
+      "base": "Universal Blue (Fedora)",
+      "desktop": "gnome",
+      "desktopName": "Game Mode (GNOME)",
+      "family": "fedora",
+      "backend": "ostree",
+      "gpu": "nvidia",
+      "variantOf": "bazzite-deck-gnome",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/ublue-os/bazzite-deck-nvidia-gnome:stable",
+          "status": "experimental",
+          "bootloader": "grub2",
+          "mokEnroll": "universalblue"
+        },
+        "linux": {
+          "imageRef": "ghcr.io/ublue-os/bazzite-deck-nvidia-gnome:stable"
+        }
+      }
+    },
+    {
+      "id": "silverblue-main",
+      "name": "Silverblue Main",
+      "description": "Fedora Silverblue with codecs and common hardware support added. Experimental: not fully tested yet.",
+      "emoji": "🔷",
+      "base": "Universal Blue (Fedora)",
+      "desktop": "gnome",
+      "desktopName": "GNOME",
+      "family": "fedora",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/ublue-os/silverblue-main:latest",
+          "status": "experimental",
+          "bootloader": "grub2",
+          "mokEnroll": "universalblue"
+        },
+        "linux": {
+          "imageRef": "ghcr.io/ublue-os/silverblue-main:latest"
+        }
+      }
+    },
+    {
+      "id": "kinoite-main",
+      "name": "Kinoite Main",
+      "description": "Fedora Kinoite with codecs and common hardware support added. Experimental: not fully tested yet.",
+      "emoji": "🔷",
+      "base": "Universal Blue (Fedora)",
+      "desktop": "kde",
+      "desktopName": "KDE Plasma",
+      "family": "fedora",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/ublue-os/kinoite-main:latest",
+          "status": "experimental",
+          "bootloader": "grub2",
+          "mokEnroll": "universalblue"
+        },
+        "linux": {
+          "imageRef": "ghcr.io/ublue-os/kinoite-main:latest"
+        }
+      }
+    },
+    {
+      "id": "almalinux-atomic-gnome",
+      "name": "AlmaLinux Atomic GNOME",
+      "description": "AlmaLinux 10 with a basic desktop. Experimental: not fully tested yet.",
+      "emoji": "🏔️",
+      "base": "AlmaLinux 10",
+      "desktop": "gnome",
+      "desktopName": "GNOME",
+      "family": "el10",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "quay.io/almalinuxorg/atomic-desktop-gnome:latest",
+          "status": "experimental",
+          "bootloader": "grub2"
+        },
+        "linux": {
+          "imageRef": "quay.io/almalinuxorg/atomic-desktop-gnome:latest"
+        }
+      }
+    },
+    {
+      "id": "almalinux-atomic-kde",
+      "name": "AlmaLinux Atomic KDE Plasma",
+      "description": "AlmaLinux 10 with a basic desktop. Experimental: not fully tested yet.",
+      "emoji": "🏔️",
+      "base": "AlmaLinux 10",
+      "desktop": "kde",
+      "desktopName": "KDE Plasma",
+      "family": "el10",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "quay.io/almalinuxorg/atomic-desktop-kde:latest",
+          "status": "experimental",
+          "bootloader": "grub2"
+        },
+        "linux": {
+          "imageRef": "quay.io/almalinuxorg/atomic-desktop-kde:latest"
+        }
+      }
+    },
+    {
+      "id": "almalinux-atomic-cosmic",
+      "name": "AlmaLinux Atomic COSMIC",
+      "description": "AlmaLinux 10 with a basic desktop. Experimental: not fully tested yet.",
+      "emoji": "🏔️",
+      "base": "AlmaLinux 10",
+      "desktop": "cosmic",
+      "desktopName": "COSMIC",
+      "family": "el10",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "quay.io/almalinuxorg/atomic-desktop-cosmic:latest",
+          "status": "experimental",
+          "bootloader": "grub2"
+        },
+        "linux": {
+          "imageRef": "quay.io/almalinuxorg/atomic-desktop-cosmic:latest"
+        }
+      }
+    },
+    {
+      "id": "secureblue-silverblue",
+      "name": "secureblue Silverblue",
+      "description": "A Fedora Atomic desktop hardened for security, with extra protections turned on by default. Experimental: not fully tested yet.",
+      "emoji": "🛡️",
+      "base": "Fedora",
+      "desktop": "gnome",
+      "desktopName": "GNOME",
+      "family": "fedora",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/secureblue/silverblue-main-hardened:latest",
+          "status": "experimental",
+          "bootloader": "grub2"
+        },
+        "linux": {
+          "imageRef": "ghcr.io/secureblue/silverblue-main-hardened:latest"
+        }
+      }
+    },
+    {
+      "id": "secureblue-kinoite",
+      "name": "secureblue Kinoite",
+      "description": "A Fedora Atomic desktop hardened for security, with extra protections turned on by default. Experimental: not fully tested yet.",
+      "emoji": "🛡️",
+      "base": "Fedora",
+      "desktop": "kde",
+      "desktopName": "KDE Plasma",
+      "family": "fedora",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/secureblue/kinoite-main-hardened:latest",
+          "status": "experimental",
+          "bootloader": "grub2"
+        },
+        "linux": {
+          "imageRef": "ghcr.io/secureblue/kinoite-main-hardened:latest"
+        }
+      }
+    },
+    {
+      "id": "secureblue-sericea",
+      "name": "secureblue Sericea",
+      "description": "A Fedora Atomic desktop hardened for security, with extra protections turned on by default. Experimental: not fully tested yet.",
+      "emoji": "🛡️",
+      "base": "Fedora",
+      "desktop": "sway",
+      "desktopName": "Sway",
+      "family": "fedora",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/secureblue/sericea-main-hardened:latest",
+          "status": "experimental",
+          "bootloader": "grub2"
+        },
+        "linux": {
+          "imageRef": "ghcr.io/secureblue/sericea-main-hardened:latest"
+        }
+      }
+    },
+    {
+      "id": "secureblue-cosmic",
+      "name": "secureblue COSMIC",
+      "description": "A Fedora Atomic desktop hardened for security, with extra protections turned on by default. Experimental: not fully tested yet.",
+      "emoji": "🛡️",
+      "base": "Fedora",
+      "desktop": "cosmic",
+      "desktopName": "COSMIC",
+      "family": "fedora",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/secureblue/cosmic-main-hardened:latest",
+          "status": "experimental",
+          "bootloader": "grub2"
+        },
+        "linux": {
+          "imageRef": "ghcr.io/secureblue/cosmic-main-hardened:latest"
+        }
+      }
+    },
+    {
+      "id": "wayblue-hyprland",
+      "name": "wayblue Hyprland",
+      "description": "Fedora Atomic with the Hyprland Wayland compositor, set up with few opinions. Experimental: not fully tested yet.",
+      "emoji": "🌊",
+      "base": "Fedora",
+      "desktop": "hyprland",
+      "desktopName": "Hyprland",
+      "family": "fedora",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/wayblueorg/hyprland:latest",
+          "status": "experimental",
+          "bootloader": "grub2"
+        },
+        "linux": {
+          "imageRef": "ghcr.io/wayblueorg/hyprland:latest"
+        }
+      }
+    },
+    {
+      "id": "wayblue-niri",
+      "name": "wayblue Niri",
+      "description": "Fedora Atomic with the Niri Wayland compositor, set up with few opinions. Experimental: not fully tested yet.",
+      "emoji": "🌊",
+      "base": "Fedora",
+      "desktop": "niri",
+      "desktopName": "Niri",
+      "family": "fedora",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/wayblueorg/niri:latest",
+          "status": "experimental",
+          "bootloader": "grub2"
+        },
+        "linux": {
+          "imageRef": "ghcr.io/wayblueorg/niri:latest"
+        }
+      }
+    },
+    {
+      "id": "wayblue-sway",
+      "name": "wayblue Sway",
+      "description": "Fedora Atomic with the Sway Wayland compositor, set up with few opinions. Experimental: not fully tested yet.",
+      "emoji": "🌊",
+      "base": "Fedora",
+      "desktop": "sway",
+      "desktopName": "Sway",
+      "family": "fedora",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/wayblueorg/sway:latest",
+          "status": "experimental",
+          "bootloader": "grub2"
+        },
+        "linux": {
+          "imageRef": "ghcr.io/wayblueorg/sway:latest"
+        }
+      }
+    },
+    {
+      "id": "wayblue-wayfire",
+      "name": "wayblue Wayfire",
+      "description": "Fedora Atomic with the Wayfire Wayland compositor, set up with few opinions. Experimental: not fully tested yet.",
+      "emoji": "🌊",
+      "base": "Fedora",
+      "desktop": "wayfire",
+      "desktopName": "Wayfire",
+      "family": "fedora",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/wayblueorg/wayfire:latest",
+          "status": "experimental",
+          "bootloader": "grub2"
+        },
+        "linux": {
+          "imageRef": "ghcr.io/wayblueorg/wayfire:latest"
+        }
+      }
+    },
+    {
+      "id": "wayblue-river",
+      "name": "wayblue river",
+      "description": "Fedora Atomic with the river Wayland compositor, set up with few opinions. Experimental: not fully tested yet.",
+      "emoji": "🌊",
+      "base": "Fedora",
+      "desktop": "river",
+      "desktopName": "river",
+      "family": "fedora",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/wayblueorg/river:latest",
+          "status": "experimental",
+          "bootloader": "grub2"
+        },
+        "linux": {
+          "imageRef": "ghcr.io/wayblueorg/river:latest"
+        }
+      }
+    },
+    {
+      "id": "wayblue-qtile",
+      "name": "wayblue Qtile",
+      "description": "Fedora Atomic with the Qtile Wayland compositor, set up with few opinions. Experimental: not fully tested yet.",
+      "emoji": "🌊",
+      "base": "Fedora",
+      "desktop": "qtile",
+      "desktopName": "Qtile",
+      "family": "fedora",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/wayblueorg/qtile:latest",
+          "status": "experimental",
+          "bootloader": "grub2"
+        },
+        "linux": {
+          "imageRef": "ghcr.io/wayblueorg/qtile:latest"
+        }
+      }
+    },
+    {
+      "id": "razorfin",
+      "name": "Razorfin",
+      "description": "Bazzite with the COSMIC desktop in place of KDE Plasma, for AMD and Intel graphics. Experimental: not fully tested yet.",
+      "emoji": "🦈",
+      "base": "Bazzite (Fedora)",
+      "desktop": "cosmic",
+      "desktopName": "COSMIC",
+      "family": "fedora",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/razorfinos-org/razorfin:stable",
+          "status": "experimental",
+          "bootloader": "grub2",
+          "mokEnroll": "universalblue"
+        },
+        "linux": {
+          "imageRef": "ghcr.io/razorfinos-org/razorfin:stable"
+        }
+      }
+    },
+    {
+      "id": "razorfin-nvidia-open",
+      "name": "Razorfin (NVIDIA Open)",
+      "description": "Razorfin for NVIDIA RTX 20-series, GTX 16-series and newer, with the open driver. Experimental: not fully tested yet.",
+      "emoji": "🦈",
+      "base": "Bazzite (Fedora)",
+      "desktop": "cosmic",
+      "desktopName": "COSMIC",
+      "family": "fedora",
+      "backend": "ostree",
+      "gpu": "nvidia-open",
+      "variantOf": "razorfin",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/razorfinos-org/razorfin-nvidia-open:stable",
+          "status": "experimental",
+          "bootloader": "grub2",
+          "mokEnroll": "universalblue"
+        },
+        "linux": {
+          "imageRef": "ghcr.io/razorfinos-org/razorfin-nvidia-open:stable"
+        }
+      }
+    },
+    {
+      "id": "razorfin-dx",
+      "name": "Razorfin DX",
+      "description": "Razorfin with developer tools added: virtual machines, Docker and more. Experimental: not fully tested yet.",
+      "emoji": "🦈",
+      "base": "Bazzite (Fedora)",
+      "desktop": "cosmic",
+      "desktopName": "COSMIC",
+      "family": "fedora",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/razorfinos-org/razorfin-dx:stable",
+          "status": "experimental",
+          "bootloader": "grub2",
+          "mokEnroll": "universalblue"
+        },
+        "linux": {
+          "imageRef": "ghcr.io/razorfinos-org/razorfin-dx:stable"
+        }
+      }
+    },
+    {
+      "id": "razorfin-dx-nvidia-open",
+      "name": "Razorfin DX (NVIDIA Open)",
+      "description": "Razorfin with developer tools and the open NVIDIA driver. Experimental: not fully tested yet.",
+      "emoji": "🦈",
+      "base": "Bazzite (Fedora)",
+      "desktop": "cosmic",
+      "desktopName": "COSMIC",
+      "family": "fedora",
+      "backend": "ostree",
+      "gpu": "nvidia-open",
+      "variantOf": "razorfin-dx",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/razorfinos-org/razorfin-dx-nvidia-open:stable",
+          "status": "experimental",
+          "bootloader": "grub2",
+          "mokEnroll": "universalblue"
+        },
+        "linux": {
+          "imageRef": "ghcr.io/razorfinos-org/razorfin-dx-nvidia-open:stable"
+        }
+      }
+    },
+    {
+      "id": "zirconium",
+      "name": "Zirconium",
+      "description": "Fedora with the Niri tiling desktop and Dank Material Shell, ready to use. Experimental: not fully tested yet.",
+      "emoji": "💎",
+      "base": "Fedora",
+      "desktop": "niri",
+      "desktopName": "Niri",
+      "family": "fedora",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/zirconium-dev/zirconium:latest",
+          "status": "experimental",
+          "bootloader": "grub2"
+        },
+        "linux": {
+          "imageRef": "ghcr.io/zirconium-dev/zirconium:latest"
+        }
+      }
+    },
+    {
+      "id": "zirconium-nvidia",
+      "name": "Zirconium (NVIDIA)",
+      "description": "Zirconium for NVIDIA GTX 16-series and RTX cards. Experimental: not fully tested yet.",
+      "emoji": "💎",
+      "base": "Fedora",
+      "desktop": "niri",
+      "desktopName": "Niri",
+      "family": "fedora",
+      "backend": "ostree",
+      "gpu": "nvidia-open",
+      "variantOf": "zirconium",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/zirconium-dev/zirconium-nvidia:latest",
+          "status": "experimental",
+          "bootloader": "grub2"
+        },
+        "linux": {
+          "imageRef": "ghcr.io/zirconium-dev/zirconium-nvidia:latest"
+        }
+      }
+    },
+    {
+      "id": "zirconium-hawaii",
+      "name": "Zirconium Hawaii",
+      "description": "Zirconium built on Freedesktop SDK, like GNOME OS. Experimental: not fully tested yet.",
+      "emoji": "💎",
+      "base": "Freedesktop SDK (composefs)",
+      "desktop": "niri",
+      "desktopName": "Niri",
+      "family": "custom",
+      "backend": "composefs",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/zirconium-dev/zirconium-hawaii:stable",
+          "status": "experimental",
+          "bootloader": "systemd-boot"
+        },
+        "linux": {
+          "imageRef": "ghcr.io/zirconium-dev/zirconium-hawaii:stable"
+        }
+      }
+    },
+    {
+      "id": "zena",
+      "name": "Zena",
+      "description": "A Niri desktop with Dank Material Shell, systemd-homed and opt-in gaming tools. Experimental: not fully tested yet.",
+      "emoji": "🌀",
+      "base": "Fedora",
+      "desktop": "niri",
+      "desktopName": "Niri",
+      "family": "fedora",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/zena-linux/zena:latest",
+          "status": "experimental",
+          "bootloader": "grub2"
+        },
+        "linux": {
+          "imageRef": "ghcr.io/zena-linux/zena:latest"
+        }
+      }
+    },
+    {
+      "id": "zena-nvidia",
+      "name": "Zena (NVIDIA)",
+      "description": "Zena for NVIDIA graphics cards. Experimental: not fully tested yet.",
+      "emoji": "🌀",
+      "base": "Fedora",
+      "desktop": "niri",
+      "desktopName": "Niri",
+      "family": "fedora",
+      "backend": "ostree",
+      "gpu": "nvidia",
+      "variantOf": "zena",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/zena-linux/zena-nvidia:latest",
+          "status": "experimental",
+          "bootloader": "grub2"
+        },
+        "linux": {
+          "imageRef": "ghcr.io/zena-linux/zena-nvidia:latest"
+        }
+      }
+    },
+    {
+      "id": "amyos",
+      "name": "Amy OS",
+      "description": "A minimal KDE Plasma desktop on Fedora. Experimental: not fully tested yet.",
+      "emoji": "🌸",
+      "base": "Fedora",
+      "desktop": "kde",
+      "desktopName": "KDE Plasma",
+      "family": "fedora",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/astrovm/amyos:fedora",
+          "status": "experimental",
+          "bootloader": "grub2"
+        },
+        "linux": {
+          "imageRef": "ghcr.io/astrovm/amyos:fedora"
+        }
+      }
+    },
+    {
+      "id": "blue95",
+      "name": "Blue95",
+      "description": "A light XFCE desktop that looks and feels like a 1990s computer, on Fedora Atomic. Experimental: not fully tested yet.",
+      "emoji": "🖥️",
+      "base": "Fedora",
+      "desktop": "xfce",
+      "desktopName": "XFCE",
+      "family": "fedora",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/winblues/blue95:latest",
+          "status": "experimental",
+          "bootloader": "grub2"
+        },
+        "linux": {
+          "imageRef": "ghcr.io/winblues/blue95:latest"
+        }
+      }
+    },
+    {
+      "id": "apollo",
+      "name": "Apollo",
+      "description": "A privacy-respecting GNOME desktop on Arch Linux. Pre-alpha, so expect missing pieces. Experimental: not fully tested yet.",
+      "emoji": "🚀",
+      "base": "Arch Linux (composefs)",
+      "desktop": "gnome",
+      "desktopName": "GNOME",
+      "family": "arch",
+      "backend": "composefs",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/apollo-linux/apollo:latest",
+          "status": "experimental",
+          "bootloader": "systemd-boot"
+        },
+        "linux": {
+          "imageRef": "ghcr.io/apollo-linux/apollo:latest"
+        }
+      }
+    },
+    {
+      "id": "apollo-nvidia",
+      "name": "Apollo (NVIDIA)",
+      "description": "Apollo for NVIDIA graphics cards. Pre-alpha, so expect missing pieces. Experimental: not fully tested yet.",
+      "emoji": "🚀",
+      "base": "Arch Linux (composefs)",
+      "desktop": "gnome",
+      "desktopName": "GNOME",
+      "family": "arch",
+      "backend": "composefs",
+      "gpu": "nvidia",
+      "variantOf": "apollo",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/apollo-linux/apollo-nvidia:latest",
+          "status": "experimental",
+          "bootloader": "systemd-boot"
+        },
+        "linux": {
+          "imageRef": "ghcr.io/apollo-linux/apollo-nvidia:latest"
         }
       }
     }

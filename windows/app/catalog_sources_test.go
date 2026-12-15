@@ -29,6 +29,23 @@ func TestEmbeddedCatalogStatusesAreReviewed(t *testing.T) {
 		"dakota-nvidia": "experimental",
 		"grouper-gnome": "green", "flounder-gnome-sid": "green",
 		"ohio": "experimental",
+		// Bootables listings offered for a move: experimental
+		// until an install run proves each one.
+		"bluefin-dx": "experimental", "bluefin-nvidia-open": "experimental", "bluefin-dx-nvidia-open": "experimental",
+		"bluefin-lts": "experimental", "bluefin-gdx": "experimental", "aurora-dx": "experimental", "aurora-nvidia-open": "experimental",
+		"aurora-dx-nvidia-open": "experimental", "bazzite-gnome": "experimental", "bazzite-gnome-nvidia-open": "experimental",
+		"bazzite-gnome-nvidia": "experimental", "bazzite-dx": "experimental", "bazzite-dx-nvidia": "experimental",
+		"bazzite-dx-gnome": "experimental", "bazzite-dx-nvidia-gnome": "experimental", "bazzite-deck-gnome": "experimental",
+		"bazzite-deck-nvidia": "experimental", "bazzite-deck-nvidia-gnome": "experimental", "silverblue-main": "experimental",
+		"kinoite-main": "experimental", "almalinux-atomic-gnome": "experimental", "almalinux-atomic-kde": "experimental",
+		"almalinux-atomic-cosmic": "experimental", "secureblue-silverblue": "experimental", "secureblue-kinoite": "experimental",
+		"secureblue-sericea": "experimental", "secureblue-cosmic": "experimental", "wayblue-hyprland": "experimental",
+		"wayblue-niri": "experimental", "wayblue-sway": "experimental", "wayblue-wayfire": "experimental",
+		"wayblue-river": "experimental", "wayblue-qtile": "experimental", "razorfin": "experimental",
+		"razorfin-nvidia-open": "experimental", "razorfin-dx": "experimental", "razorfin-dx-nvidia-open": "experimental",
+		"zirconium": "experimental", "zirconium-nvidia": "experimental", "zirconium-hawaii": "experimental",
+		"zena": "experimental", "zena-nvidia": "experimental", "amyos": "experimental", "blue95": "experimental",
+		"apollo": "experimental", "apollo-nvidia": "experimental",
 	}
 	if len(embeddedCatalog) != len(wantStatuses) {
 		t.Fatalf("catalog membership changed without wootc review: %d", len(embeddedCatalog))

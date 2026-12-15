@@ -34,7 +34,8 @@ An image is offered only when its platform block carries evidence:
 - **macOS:** `verified: true` requires `evidence.ref`, `passRate` and `date`, and `passRate`
   must be a clean `N/N` with N > 0. `cosign` must name a signer in `trustedSigners`, because
   the bootstrap agent refuses any other at first boot, after the disk is repartitioned.
-- Refs must carry an explicit tag or digest, never `:latest`.
+- Refs must carry an explicit tag or digest. The validator refuses a bare name.
+  Use `:latest` only when the project publishes its releases with that tag.
 
 Never set `green` or `verified` from tag enumeration or a green build. Link the run.
 
@@ -69,6 +70,36 @@ other products.
   The desktop and base labels come from the helper's `catalog` event.
 - Each projection keeps `name`, `desktopName`, `distinguisher` and `base`, so
   that each app can apply the rule.
+
+## Bootables images
+
+Bootables (https://bootables.org) shows "Install on this computer" for a
+listing only when this catalog has an entry with the same `image:tag`. So
+each desktop image that Bootables lists and that the helper can check has an
+entry here. The entry uses the tag of the listing, also when the tag is
+`:latest`. The moved computer then gets the same updates as the listing.
+
+- Each such entry is `experimental` until an install run passes. The alpha
+  channel does not show experimental entries.
+- An NVIDIA build has `gpu` (`nvidia-open` or `nvidia`) and `variantOf` (the
+  id of the image for AMD and Intel graphics). The Windows app reads these
+  fields in `app/data/gpu-variants.json`. Before the install, it compares
+  them with the graphics card of the PC. Then it tells the user which build
+  to use.
+- Only images that contain `/etc/pki/akmods/certs/akmods-ublue.der` have
+  `mokEnroll`. We examined the registry layers of each image for this file.
+
+These Bootables listings do not have an entry:
+
+| Listing | Reason |
+|---|---|
+| `ublue-os/ucore`, `ucore-hci`, `ucore-minimal` | Server images with no desktop. |
+| `ublue-os/base-main` | No desktop. It is a base for other images. |
+| `bootcrew/arch-bootc`, `debian-bootc`, `opensuse-bootc` | No desktop. They are bases for other images. |
+| `kansei-os/t2-atomic-bluefin`, `t2-atomic-silverblue` | For Intel Macs with the T2 chip only. The Windows app cannot find a T2 Mac. |
+
+The app has no special rule for images for the Steam Deck. Thus the Bazzite
+Deck images have entries. They start in Steam Game Mode on a PC also.
 
 ## Notes
 

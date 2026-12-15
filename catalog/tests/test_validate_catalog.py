@@ -80,9 +80,30 @@ def test_untrusted_cosign_signer_is_rejected(doc):
     assert any("trustedSigners" in e for e in errors(doc))
 
 
-def test_latest_tag_is_rejected(doc):
+def test_explicit_latest_tag_is_allowed(doc):
+    """`:latest` is the release stream of many projects; only a bare name is refused."""
     entry(doc, "bluefin")["platforms"]["windows-x86_64"]["imageRef"] = "ghcr.io/projectbluefin/bluefin:latest"
-    assert any(":latest" in e for e in errors(doc))
+    assert errors(doc) == []
+
+
+def test_variant_of_an_unknown_entry_is_rejected(doc):
+    entry(doc, "bluefin-nvidia-open")["variantOf"] = "no-such-entry"
+    assert any("names no entry" in e for e in errors(doc))
+
+
+def test_variant_of_a_variant_is_rejected(doc):
+    entry(doc, "bluefin-dx-nvidia-open")["variantOf"] = "bluefin-nvidia-open"
+    assert any("plain image" in e for e in errors(doc))
+
+
+def test_variant_without_gpu_is_rejected(doc):
+    del entry(doc, "bluefin-nvidia-open")["gpu"]
+    assert any("add gpu" in e for e in errors(doc))
+
+
+def test_unknown_gpu_is_rejected(doc):
+    entry(doc, "bluefin-nvidia-open")["gpu"] = "amd"
+    assert errors(doc) != []
 
 
 def test_untagged_ref_is_rejected(doc):
@@ -140,7 +161,7 @@ def test_cli_exit_codes(tmp_path, doc):
     good = tmp_path / "good.json"
     good.write_text(json.dumps(doc))
     assert vc.main(["x", str(good)]) == 0
-    entry(doc, "bluefin")["platforms"]["windows-x86_64"]["imageRef"] = "ghcr.io/a/b:latest"
+    entry(doc, "bluefin")["platforms"]["windows-x86_64"]["imageRef"] = "ghcr.io/a/b"
     bad = tmp_path / "bad.json"
     bad.write_text(json.dumps(doc))
     assert vc.main(["x", str(bad)]) == 1

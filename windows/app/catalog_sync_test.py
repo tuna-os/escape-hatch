@@ -76,7 +76,7 @@ class CatalogProjectionTests(unittest.TestCase):
 
     def test_identity_rules(self):
         for doc, message in (
-                (shared(entry("x", "quay.io/a/b:c")), "only ghcr.io"),
+                (shared(entry("x", "docker.io/a/b:c")), "only ghcr.io and quay.io"),
                 (shared(BLUEFIN, entry("bluefin", "ghcr.io/a/b:c")), "duplicate wootc catalog ID"),
                 (shared(BLUEFIN, entry("other", BLUEFIN["platforms"][catalog.PLATFORM]["imageRef"])),
                  "duplicate wootc image reference"),
@@ -85,6 +85,18 @@ class CatalogProjectionTests(unittest.TestCase):
                 (dict(shared(BLUEFIN), schemaVersion=2), "unsupported shared catalog")):
             with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
                 catalog.resolve(doc)
+
+    def test_gpu_variants_group_each_offered_image_with_its_nvidia_builds(self):
+        nvidia = dict(entry("bluefin-nvidia-open", "ghcr.io/projectbluefin/bluefin-nvidia-open:stable"),
+                      gpu="nvidia-open", variantOf="bluefin")
+        orphan = dict(entry("mac-nvidia", "ghcr.io/a/mac-nvidia:x"), gpu="nvidia", variantOf="grouper-asahi")
+        groups = catalog.gpu_variants(shared(BLUEFIN, MAC_ONLY, nvidia, orphan, PROVEN))
+        self.assertEqual(groups, [{"group": "bluefin", "images": [
+            {"imageRef": BLUEFIN["platforms"][catalog.PLATFORM]["imageRef"], "name": "Bluefin", "gpu": ""},
+            {"imageRef": "ghcr.io/projectbluefin/bluefin-nvidia-open:stable", "name": "Bluefin-Nvidia-Open",
+             "gpu": "nvidia-open"}]}])
+        with self.assertRaisesRegex(ValueError, "variantOf needs gpu"):
+            catalog.gpu_variants(shared(BLUEFIN, dict(entry("x", "ghcr.io/a/x:y"), variantOf="bluefin")))
 
     def test_only_installer_runs_count_as_install_proof(self):
         for ref, run in ((RUN + "7", 7), ("https://github.com/tuna-os/media-writer/actions/runs/8", 8),
@@ -185,6 +197,7 @@ class CatalogCommandTests(unittest.TestCase):
         for name, content in {
             "catalog-provenance.json": catalog.render({"tunaosSnapshot": catalog.snapshot_pin(snapshot_raw)}),
             "images.json": catalog.render(catalog.resolve(self.doc)),
+            "gpu-variants.json": catalog.render(catalog.gpu_variants(self.doc)),
             catalog.SNAPSHOT_FILE: snapshot_raw,
         }.items():
             (self.data / name).write_bytes(content)
@@ -209,6 +222,13 @@ class CatalogCommandTests(unittest.TestCase):
         (self.data / "images.json").write_bytes(b"[]\n")
         before = self.snapshot()
         with self.assertRaisesRegex(ValueError, "generated images.json drift"):
+            self.command("--check")
+        self.assertEqual(self.snapshot(), before)
+
+    def test_gpu_variants_drift_is_rejected_without_writing(self):
+        (self.data / "gpu-variants.json").write_bytes(b"[{}]\n")
+        before = self.snapshot()
+        with self.assertRaisesRegex(ValueError, "generated gpu-variants.json drift"):
             self.command("--check")
         self.assertEqual(self.snapshot(), before)
 

@@ -135,3 +135,15 @@ full	sb-db-2011-win11pro	ghcr.io/tuna-os/yellowfin:gnome	11	pro	W269N-WFGWX-YVC9
 full	sb-db-2023-win11pro	ghcr.io/tuna-os/yellowfin:gnome	11	pro	W269N-WFGWX-YVC9B-4J6C9-T83GX	firmware_db=2023
 full	sb-db-both-win11pro	ghcr.io/tuna-os/yellowfin:gnome	11	pro	W269N-WFGWX-YVC9B-4J6C9-T83GX	firmware_db=both
 full	sb-db-none-refusal-win11pro	ghcr.io/tuna-os/yellowfin:gnome	11	pro	W269N-WFGWX-YVC9B-4J6C9-T83GX	firmware_db=none
+# -- Bootables images offered for a move (catalog/README.md "Bootables images") --
+# One family each, outside TunaOS and the green Universal Blue images. A
+# passing Windows 11 cell is what lets an image leave experimental; the
+# Windows 10 cell keeps the plan the validator asks of a green image.
+full	bootables-win11pro-almalinux-gnome	quay.io/almalinuxorg/atomic-desktop-gnome:latest	11	pro	W269N-WFGWX-YVC9B-4J6C9-T83GX
+full	bootables-win10pro-almalinux-gnome	quay.io/almalinuxorg/atomic-desktop-gnome:latest	10	pro	W269N-WFGWX-YVC9B-4J6C9-T83GX
+full	bootables-win11pro-wayblue-sway	ghcr.io/wayblueorg/sway:latest	11	pro	W269N-WFGWX-YVC9B-4J6C9-T83GX
+full	bootables-win10pro-wayblue-sway	ghcr.io/wayblueorg/sway:latest	10	pro	W269N-WFGWX-YVC9B-4J6C9-T83GX
+full	bootables-win11pro-aurora-dx	ghcr.io/ublue-os/aurora-dx:stable	11	pro	W269N-WFGWX-YVC9B-4J6C9-T83GX
+full	bootables-win10pro-aurora-dx	ghcr.io/ublue-os/aurora-dx:stable	10	pro	W269N-WFGWX-YVC9B-4J6C9-T83GX
+full	bootables-win11pro-zirconium	ghcr.io/zirconium-dev/zirconium:latest	11	pro	W269N-WFGWX-YVC9B-4J6C9-T83GX
+full	bootables-win10pro-zirconium	ghcr.io/zirconium-dev/zirconium:latest	10	pro	W269N-WFGWX-YVC9B-4J6C9-T83GX

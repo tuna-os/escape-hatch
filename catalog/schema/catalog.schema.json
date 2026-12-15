@@ -32,7 +32,7 @@
       }
     },
     "imageRef": {
-      "description": "Registry reference with an explicit tag or digest. A bare name resolves to :latest, which is never an acceptable offer.",
+      "description": "Registry reference with an explicit tag or digest. A bare name is refused: the catalog names the tag the system follows for updates. An explicit `:latest` is allowed where it is the project's published release stream.",
       "type": "string",
       "pattern": "^[a-z0-9]+([.-][a-z0-9]+)*(:[0-9]+)?(/[a-z0-9]+([._-][a-z0-9]+)*)+(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}|@sha256:[a-f0-9]{64})$"
     },
@@ -120,6 +120,15 @@
           "minLength": 1
         },
         "family": { "enum": ["el10", "fedora", "arch", "debian", "custom"] },
+        "gpu": {
+          "description": "The NVIDIA driver the image carries: `nvidia-open` (the open kernel module, RTX 20, GTX 16 and newer) or `nvidia` (the proprietary module). Absent for an image for AMD and Intel graphics. The Windows app compares it with the PC's graphics card (GPU steering).",
+          "enum": ["nvidia", "nvidia-open"]
+        },
+        "variantOf": {
+          "description": "The id of the entry this image is a graphics-driver variant of: the same system for another GPU. GPU steering suggests the variant that fits the PC. scripts/validate-catalog.py requires that entry to exist and to have no `gpu` and no `variantOf`.",
+          "type": "string",
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+        },
         "backend": {
           "description": "bootc storage backend. composefs-native images need different install handling from classic ostree.",
           "enum": ["ostree", "composefs"]

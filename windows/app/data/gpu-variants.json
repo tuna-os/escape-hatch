@@ -1,0 +1,267 @@
+[
+  {
+    "group": "apollo",
+    "images": [
+      {
+        "imageRef": "ghcr.io/apollo-linux/apollo:latest",
+        "name": "Apollo",
+        "gpu": ""
+      },
+      {
+        "imageRef": "ghcr.io/apollo-linux/apollo-nvidia:latest",
+        "name": "Apollo (NVIDIA)",
+        "gpu": "nvidia"
+      }
+    ]
+  },
+  {
+    "group": "aurora",
+    "images": [
+      {
+        "imageRef": "ghcr.io/ublue-os/aurora:stable",
+        "name": "Aurora",
+        "gpu": ""
+      },
+      {
+        "imageRef": "ghcr.io/ublue-os/aurora-nvidia-open:stable",
+        "name": "Aurora (NVIDIA)",
+        "gpu": "nvidia-open"
+      }
+    ]
+  },
+  {
+    "group": "aurora-dx",
+    "images": [
+      {
+        "imageRef": "ghcr.io/ublue-os/aurora-dx:stable",
+        "name": "Aurora DX",
+        "gpu": ""
+      },
+      {
+        "imageRef": "ghcr.io/ublue-os/aurora-dx-nvidia-open:stable",
+        "name": "Aurora DX (NVIDIA)",
+        "gpu": "nvidia-open"
+      }
+    ]
+  },
+  {
+    "group": "bazzite",
+    "images": [
+      {
+        "imageRef": "ghcr.io/ublue-os/bazzite:stable",
+        "name": "Bazzite",
+        "gpu": ""
+      },
+      {
+        "imageRef": "ghcr.io/ublue-os/bazzite-nvidia-open:stable",
+        "name": "Bazzite (NVIDIA Open)",
+        "gpu": "nvidia-open"
+      },
+      {
+        "imageRef": "ghcr.io/ublue-os/bazzite-nvidia:stable",
+        "name": "Bazzite (NVIDIA Legacy)",
+        "gpu": "nvidia"
+      }
+    ]
+  },
+  {
+    "group": "bazzite-deck",
+    "images": [
+      {
+        "imageRef": "ghcr.io/ublue-os/bazzite-deck:stable",
+        "name": "Bazzite Deck",
+        "gpu": ""
+      },
+      {
+        "imageRef": "ghcr.io/ublue-os/bazzite-deck-nvidia:stable",
+        "name": "Bazzite Deck (NVIDIA)",
+        "gpu": "nvidia"
+      }
+    ]
+  },
+  {
+    "group": "bazzite-deck-gnome",
+    "images": [
+      {
+        "imageRef": "ghcr.io/ublue-os/bazzite-deck-gnome:stable",
+        "name": "Bazzite Deck GNOME",
+        "gpu": ""
+      },
+      {
+        "imageRef": "ghcr.io/ublue-os/bazzite-deck-nvidia-gnome:stable",
+        "name": "Bazzite Deck GNOME (NVIDIA)",
+        "gpu": "nvidia"
+      }
+    ]
+  },
+  {
+    "group": "bazzite-dx",
+    "images": [
+      {
+        "imageRef": "ghcr.io/ublue-os/bazzite-dx:stable",
+        "name": "Bazzite DX",
+        "gpu": ""
+      },
+      {
+        "imageRef": "ghcr.io/ublue-os/bazzite-dx-nvidia:stable",
+        "name": "Bazzite DX (NVIDIA)",
+        "gpu": "nvidia"
+      }
+    ]
+  },
+  {
+    "group": "bazzite-dx-gnome",
+    "images": [
+      {
+        "imageRef": "ghcr.io/ublue-os/bazzite-dx-gnome:stable",
+        "name": "Bazzite DX GNOME",
+        "gpu": ""
+      },
+      {
+        "imageRef": "ghcr.io/ublue-os/bazzite-dx-nvidia-gnome:stable",
+        "name": "Bazzite DX GNOME (NVIDIA)",
+        "gpu": "nvidia"
+      }
+    ]
+  },
+  {
+    "group": "bazzite-gnome",
+    "images": [
+      {
+        "imageRef": "ghcr.io/ublue-os/bazzite-gnome:stable",
+        "name": "Bazzite GNOME",
+        "gpu": ""
+      },
+      {
+        "imageRef": "ghcr.io/ublue-os/bazzite-gnome-nvidia-open:stable",
+        "name": "Bazzite GNOME (NVIDIA Open)",
+        "gpu": "nvidia-open"
+      },
+      {
+        "imageRef": "ghcr.io/ublue-os/bazzite-gnome-nvidia:stable",
+        "name": "Bazzite GNOME (NVIDIA Legacy)",
+        "gpu": "nvidia"
+      }
+    ]
+  },
+  {
+    "group": "bluefin",
+    "images": [
+      {
+        "imageRef": "ghcr.io/ublue-os/bluefin:stable",
+        "name": "Bluefin",
+        "gpu": ""
+      },
+      {
+        "imageRef": "ghcr.io/ublue-os/bluefin-nvidia-open:stable",
+        "name": "Bluefin (NVIDIA)",
+        "gpu": "nvidia-open"
+      }
+    ]
+  },
+  {
+    "group": "bluefin-dx",
+    "images": [
+      {
+        "imageRef": "ghcr.io/ublue-os/bluefin-dx:stable",
+        "name": "Bluefin DX",
+        "gpu": ""
+      },
+      {
+        "imageRef": "ghcr.io/ublue-os/bluefin-dx-nvidia-open:stable",
+        "name": "Bluefin DX (NVIDIA)",
+        "gpu": "nvidia-open"
+      }
+    ]
+  },
+  {
+    "group": "bluefin-lts",
+    "images": [
+      {
+        "imageRef": "ghcr.io/ublue-os/bluefin:lts",
+        "name": "Bluefin LTS",
+        "gpu": ""
+      },
+      {
+        "imageRef": "ghcr.io/ublue-os/bluefin-gdx:lts",
+        "name": "Bluefin GDX",
+        "gpu": "nvidia-open"
+      }
+    ]
+  },
+  {
+    "group": "dakota",
+    "images": [
+      {
+        "imageRef": "ghcr.io/projectbluefin/dakota:stable",
+        "name": "Dakota",
+        "gpu": ""
+      },
+      {
+        "imageRef": "ghcr.io/projectbluefin/dakota-nvidia:stable",
+        "name": "Dakota (NVIDIA)",
+        "gpu": "nvidia-open"
+      }
+    ]
+  },
+  {
+    "group": "razorfin",
+    "images": [
+      {
+        "imageRef": "ghcr.io/razorfinos-org/razorfin:stable",
+        "name": "Razorfin",
+        "gpu": ""
+      },
+      {
+        "imageRef": "ghcr.io/razorfinos-org/razorfin-nvidia-open:stable",
+        "name": "Razorfin (NVIDIA Open)",
+        "gpu": "nvidia-open"
+      }
+    ]
+  },
+  {
+    "group": "razorfin-dx",
+    "images": [
+      {
+        "imageRef": "ghcr.io/razorfinos-org/razorfin-dx:stable",
+        "name": "Razorfin DX",
+        "gpu": ""
+      },
+      {
+        "imageRef": "ghcr.io/razorfinos-org/razorfin-dx-nvidia-open:stable",
+        "name": "Razorfin DX (NVIDIA Open)",
+        "gpu": "nvidia-open"
+      }
+    ]
+  },
+  {
+    "group": "zena",
+    "images": [
+      {
+        "imageRef": "ghcr.io/zena-linux/zena:latest",
+        "name": "Zena",
+        "gpu": ""
+      },
+      {
+        "imageRef": "ghcr.io/zena-linux/zena-nvidia:latest",
+        "name": "Zena (NVIDIA)",
+        "gpu": "nvidia"
+      }
+    ]
+  },
+  {
+    "group": "zirconium",
+    "images": [
+      {
+        "imageRef": "ghcr.io/zirconium-dev/zirconium:latest",
+        "name": "Zirconium",
+        "gpu": ""
+      },
+      {
+        "imageRef": "ghcr.io/zirconium-dev/zirconium-nvidia:latest",
+        "name": "Zirconium (NVIDIA)",
+        "gpu": "nvidia-open"
+      }
+    ]
+  }
+]

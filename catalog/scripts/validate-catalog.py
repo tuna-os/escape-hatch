@@ -66,6 +66,28 @@ def name_errors(entries: list[dict]) -> list[str]:
     return errors
 
 
+def variant_errors(entries: list[dict]) -> list[str]:
+    """A graphics-driver variant names the plain entry it varies. GPU steering
+    groups an image with its variants by this field, so the target must exist
+    and be the plain image: no `gpu`, and not itself a variant."""
+    errors: list[str] = []
+    by_id = {entry["id"]: entry for entry in entries}
+    for entry in entries:
+        target_id = entry.get("variantOf")
+        if target_id is None:
+            continue
+        target = by_id.get(target_id)
+        if target is None:
+            errors.append(f"{entry['id']}: variantOf {target_id!r} names no entry")
+        elif target_id == entry["id"]:
+            errors.append(f"{entry['id']}: variantOf names the entry itself")
+        elif "gpu" in target or "variantOf" in target:
+            errors.append(f"{entry['id']}: variantOf {target_id!r} must name the plain image (no gpu, no variantOf)")
+        if "gpu" not in entry:
+            errors.append(f"{entry['id']}: variantOf is for graphics-driver variants; add gpu")
+    return errors
+
+
 def offer_rank(entry: dict) -> int:
     platforms = entry["platforms"]
     if platforms.get("windows-x86_64", {}).get("status") == "green":
@@ -105,8 +127,6 @@ def rule_errors(doc: dict) -> list[str]:
             if prior != eid:
                 errors.append(f"{where}: imageRef {ref} already offered by {prior}")
 
-            if ref.endswith(":latest"):
-                errors.append(f"{where}: imageRef must not use :latest")
 
             evidence = offer.get("evidence")
             rate = evidence.get("passRate") if evidence else None
@@ -125,6 +145,7 @@ def rule_errors(doc: dict) -> list[str]:
                     )
 
     errors.extend(name_errors(doc["entries"]))
+    errors.extend(variant_errors(doc["entries"]))
 
     ranks = [offer_rank(entry) for entry in doc["entries"]]
     for prev, cur, entry in zip(ranks, ranks[1:], doc["entries"][1:]):
