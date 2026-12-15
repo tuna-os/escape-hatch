@@ -48,11 +48,12 @@ this page.
    `.msi` file.
 3. **Windows protected your PC.** Click **More info**, then click
    **Run anyway**.
-4. **The administrator prompt.** Windows asks: "Do you want to allow this
-   app to make changes to your device?" Click **Yes**.
-5. **Open the app.** The install shows a short progress bar, then closes.
-   The app does not open by itself. Open the **Start** menu, type
-   `Escape Hatch`, then press **Enter**.
+4. **Install.** If the installer shows **Next** and **Install**, click
+   them. Windows asks: "Do you want to allow this app to make changes to
+   your device?" Click **Yes**.
+5. **Open the app.** At the end, keep **Launch Escape Hatch** ticked and
+   click **Finish**. The app opens. If no app opens, open the **Start**
+   menu, type `Escape Hatch`, then press **Enter**.
 
 If Windows says that **Smart App Control** blocked the file, stop. You
 cannot continue with this file on that PC. Do not turn off Smart App

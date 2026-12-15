@@ -58,7 +58,11 @@ signature, and it gives no **Run anyway** button. Do not turn off Smart App
 Control: you cannot turn it on again without a new install of Windows. Ask
 for help in the [issues](https://github.com/tuna-os/escape-hatch/issues).
 
-## 3. The administrator prompt
+## 3. The installer and the administrator prompt
+
+The installer shows a welcome screen. Click **Next**, then click
+**Install**. Older releases show no welcome screen: they go to the next
+step.
 
 Next, Windows shows the administrator prompt. It asks if the app can make
 changes to your device. The publisher line says **Unknown**, because the
@@ -71,8 +75,11 @@ change.
 
 ## 4. Open the app
 
-The install shows a short progress bar, then closes. The app does not open
-by itself. To open it:
+At the end, the installer shows **Launch Escape Hatch**, ticked. Keep it
+ticked and click **Finish**. The app opens.
+
+Older releases close at the end and do not open the app. If no app opens,
+do these steps:
 
 1. Open the **Start** menu.
 2. Type `Escape Hatch`.
