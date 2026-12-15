@@ -249,6 +249,11 @@ E2E run has carried it through yet. Only E2E drive mode allows it.
 - Before it shrinks C:, the app stores the BitLocker recovery key, as for
   each BitLocker install. Linux needs the key to open C: and copy the files
   of the person. Without the key, the app takes no space from Windows.
+- On a PC where C: is the only drive, the install first makes the new
+  volume `wootc-data` for `root.disk` (see below). Then stage 1 shrinks C:
+  again for the room. The order on the disk is C:, the room, `wootc-data`,
+  then WinRE. Before the first change, the app makes sure that C: can give
+  both and still keep 20 GB free.
 - Stage 1 shrinks the encrypted C:. The room goes after C:. The volume with
   `root.disk` stays after the room. `wootc.exe graduate` finds the install
   on that volume.
@@ -257,7 +262,8 @@ E2E run has carried it through yet. Only E2E drive mode allows it.
 - The alpha channel still refuses each BitLocker install (#34). The E2E
   cell uses the beta channel.
 - After the removal, the volume that held `root.disk` stays on the disk.
-  Linux does not use its space yet.
+  Linux does not use its space yet. This volume also stops the growth of
+  root into the space of WinRE.
 - Status: not proven. The E2E cell is the nightly with `bitlocker=on`,
   `gui_install`, `replace_windows` and `remove_windows`. It now uses the
   new volume that the installer makes (see below).

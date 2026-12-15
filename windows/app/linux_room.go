@@ -224,6 +224,33 @@ func checkLinuxRoomWith(diskSizeGB int, freeC, alsoOnC uint64) error {
 	return fmt.Errorf("%s", message)
 }
 
+// checkLinuxRoomWithNewVolume is the space decision for "Replace Windows" on
+// a C:-only BitLocker PC (#232). C: gives the new volume for root.disk
+// (newVolumeGiB) and then the room. After both, C: keeps
+// newVolumeKeepForWindowsGiB free, as for the new volume alone. The install
+// checks it again before the first shrink (makeNewLinuxVolume), so the room
+// does not fail for lack of space after the new volume is made.
+func checkLinuxRoomWithNewVolume(diskSizeGB, newVolumeGiB int, freeC uint64) error {
+	const gib = uint64(1) << 30
+	if diskSizeGB < 20 {
+		return fmt.Errorf("choose a Linux disk of at least 20 GB")
+	}
+	if newVolumeGiB <= 0 {
+		return fmt.Errorf("the new drive for Linux has an invalid size")
+	}
+	room := linuxRoomBytes(diskSizeGB)
+	volume := uint64(newVolumeGiB) * gib
+	keep := uint64(newVolumeKeepForWindowsGiB) * gib
+	if freeC >= room+volume+keep {
+		return nil
+	}
+	return fmt.Errorf("Drive C: does not have enough free space to replace Windows later. "+
+		"The app must make a new drive of %d GB for Linux and set aside %d GB more for Linux on drive C:. "+
+		"Windows also keeps %d GB free. Drive C: has %d GB free. "+
+		"Choose a smaller Linux disk or free up space on drive C:, then try again.",
+		newVolumeGiB, int((room+gib-1)/gib), newVolumeKeepForWindowsGiB, int(freeC/gib))
+}
+
 // linuxRoomAlreadySetAside is the refusal when an earlier install left a
 // receipt or an unfinished attempt. Uninstall gives the space back.
 func linuxRoomAlreadySetAside() error {
@@ -251,6 +278,12 @@ func checkLinuxRoom(ctx context.Context, cfg InstallConfig) error {
 	free, ok := storageFreeBytesFn("C")
 	if !ok {
 		return nil
+	}
+	if cfg.newVolume {
+		// The install first makes the new volume from C: (#232), and then
+		// the room. Both come out of the free space of C: now.
+		space := installSpaceAt(ctx, storageWootcDir("C"), cfg.ImageRef)
+		return checkLinuxRoomWithNewVolume(cfg.DiskSizeGB, newVolumeSizeGiB(cfg.DiskSizeGB, space.ReserveGiB), free)
 	}
 	const gib = uint64(1) << 30
 	var alsoOnC uint64

@@ -140,9 +140,17 @@ func TestNewVolumeRefusal(t *testing.T) {
 	if err := newVolumeRefusal(cfg, supportPolicyFor("beta", Branding{}, true)); err != nil {
 		t.Fatalf("drive mode refused: %v", err)
 	}
+	// Replace Windows with a new volume (#232) follows the BitLocker case
+	// of Replace Windows: E2E drive mode only, until a nightly passes it.
 	cfg.ReplaceWindows = true
-	if err := newVolumeRefusal(cfg, supportPolicyFor("beta", Branding{}, true)); err == nil {
-		t.Fatal("Replace Windows with a new volume is not proven")
+	if err := newVolumeRefusal(cfg, supportPolicyFor("beta", Branding{}, true)); err != nil {
+		t.Fatalf("drive mode refused Replace Windows with a new volume: %v", err)
+	}
+	for _, channel := range []string{"alpha", "beta", "stable"} {
+		pol := supportPolicyFor(channel, Branding{}, false)
+		if err := newVolumeRefusal(cfg, pol); (err == nil) != pol.replaceWindowsBitLocker {
+			t.Fatalf("%s: Replace Windows with a new volume: err=%v, allowed=%v", channel, err, pol.replaceWindowsBitLocker)
+		}
 	}
 	if err := newVolumeRefusal(InstallConfig{}, SupportPolicy{}); err != nil {
 		t.Fatalf("an ordinary plan refused: %v", err)

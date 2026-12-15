@@ -292,6 +292,80 @@ func TestCheckLinuxRoomRefusesARecordedRoomAndCountsRootDiskOnC(t *testing.T) {
 	}
 }
 
+// On a C:-only BitLocker PC, C: gives the new volume and then the room
+// (#232); after both it keeps newVolumeKeepForWindowsGiB.
+func TestCheckLinuxRoomCountsTheNewVolume(t *testing.T) {
+	const disk, volume = 30, 56
+	exact := linuxRoomBytes(disk) + uint64(volume+newVolumeKeepForWindowsGiB)*testGiB
+	if err := checkLinuxRoomWithNewVolume(disk, volume, exact); err != nil {
+		t.Fatalf("exact space refused: %v", err)
+	}
+	if err := checkLinuxRoomWithNewVolume(disk, volume, exact-1); err == nil {
+		t.Fatal("one byte short accepted")
+	}
+	if err := checkLinuxRoomWithNewVolume(19, volume, 1<<62); err == nil {
+		t.Fatal("a Linux disk under 20 GB accepted")
+	}
+	if err := checkLinuxRoomWithNewVolume(disk, 0, 1<<62); err == nil {
+		t.Fatal("a new volume without a size accepted")
+	}
+
+	t.Setenv("WOOTC_PRELOAD", "0")
+	oldFree, oldLookup, oldRecorded := storageFreeBytesFn, imageSizeLookup, linuxRoomRecordedFn
+	defer func() { storageFreeBytesFn, imageSizeLookup, linuxRoomRecordedFn = oldFree, oldLookup, oldRecorded }()
+	imageSizeLookup = func(context.Context, string) (int64, error) { return deckCompressedBytes, nil }
+	linuxRoomRecordedFn = func() (bool, error) { return false, nil }
+	cfg := InstallConfig{ImageRef: "ghcr.io/tuna-os/yellowfin:gnome", DiskSizeGB: disk, StorageDrive: "C", ReplaceWindows: true, newVolume: true}
+	reserve := installSpaceAt(context.Background(), storageWootcDir("C"), cfg.ImageRef).ReserveGiB
+	need := linuxRoomBytes(disk) + uint64(newVolumeSizeGiB(disk, reserve)+newVolumeKeepForWindowsGiB)*testGiB
+	free := need - 1
+	storageFreeBytesFn = func(string) (uint64, bool) { return free, true }
+	if err := checkLinuxRoom(context.Background(), cfg); err == nil {
+		t.Fatal("the room was accepted without space for the new volume")
+	}
+	free = need
+	if err := checkLinuxRoom(context.Background(), cfg); err != nil {
+		t.Fatalf("space for the new volume and the room refused: %v", err)
+	}
+}
+
+// The plan of a C:-only BitLocker PC: the new volume holds root.disk, so the
+// plan is not "Linux stored on the BitLocker C:" (#232). Only E2E drive mode
+// allows it until a nightly passes.
+func TestReplaceWindowsWithTheNewVolume(t *testing.T) {
+	var roomChecks int
+	policy := installPolicy{
+		systemInfo:    func() SystemInfo { return SystemInfo{BitLockerOn: true, BitLockerState: "on"} },
+		checkPlatform: func(InstallConfig) error { return nil },
+		checkSpace:    func(context.Context, InstallConfig) error { return nil },
+		checkRoom:     func(context.Context, InstallConfig) error { roomChecks++; return nil },
+		profiles:      func(string, []ProfileAccount) ([]ProfileAccount, error) { return nil, nil },
+	}
+	cfg := InstallConfig{Username: "alice", StorageDrive: "C", ReplaceWindows: true, newVolume: true}
+	policy.support = supportPolicyFor("beta", Branding{}, true)
+	validated, err := policy.validate(context.Background(), cfg)
+	if err != nil || roomChecks != 1 {
+		t.Fatalf("drive mode: err=%v room checks=%d", err, roomChecks)
+	}
+	if !validated.newVolume || !validated.ReplaceWindows {
+		t.Fatal("validation dropped a choice of the plan")
+	}
+	onC := cfg
+	onC.newVolume = false
+	if _, err := policy.validate(context.Background(), onC); err == nil {
+		t.Fatal("Linux stored on the BitLocker C: accepted")
+	}
+	for _, channel := range []string{"alpha", "beta", "stable"} {
+		policy.support = supportPolicyFor(channel, Branding{}, false)
+		if _, err := policy.validate(context.Background(), cfg); (err == nil) != policy.support.replaceWindowsBitLocker {
+			t.Fatalf("%s: err=%v", channel, err)
+		}
+	}
+	if roomChecks != 1 {
+		t.Fatalf("a refused plan reached the room check (%d)", roomChecks)
+	}
+}
+
 func TestInstallPolicyChecksTheRoomOnlyForReplaceWindows(t *testing.T) {
 	var roomChecks int
 	refused := errors.New("room refused")

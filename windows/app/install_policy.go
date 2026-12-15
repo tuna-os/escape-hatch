@@ -248,11 +248,15 @@ func (p installPolicy) gatePolicy(cfg InstallConfig) (InstallConfig, error) {
 // carried through every stage yet (#35). The proven case: an unencrypted
 // C: that holds root.disk, an unencrypted Linux root, an ostree image on
 // GRUB. With bitLockerAllowed (E2E drive mode only, until proven), also a
-// fully encrypted C: with root.disk on another, unencrypted drive (#232). Stage 3 itself refuses a composefs system; refusing here keeps a
-// person from giving up space for a move that cannot happen.
+// fully encrypted C: with root.disk on another, unencrypted drive (#232):
+// a drive that exists, or the new volume the install makes from C: first.
+// Stage 3 itself refuses a composefs system; refusing here keeps a person
+// from giving up space for a move that cannot happen.
 func replaceWindowsRefusal(cfg InstallConfig, si SystemInfo, bitLockerAllowed bool) error {
 	const later = "Replacing Windows is not available yet %s. You can still install Linux beside Windows."
-	onC := cfg.StorageDrive == "" || strings.EqualFold(strings.TrimSuffix(cfg.StorageDrive, ":"), "C")
+	// The new-volume offer carries the drive letter of C:, the drive that
+	// gives the space, but root.disk goes on the new volume.
+	onC := !cfg.newVolume && (cfg.StorageDrive == "" || strings.EqualFold(strings.TrimSuffix(cfg.StorageDrive, ":"), "C"))
 	switch {
 	case si.BitLockerOn && !bitLockerAllowed:
 		return fmt.Errorf(later, "on a PC with BitLocker drive encryption")
@@ -275,8 +279,9 @@ func replaceWindowsRefusal(cfg InstallConfig, si SystemInfo, bitLockerAllowed bo
 }
 
 // newVolumeRefusal keeps the new volume for Linux (native_storage_offer.go)
-// to the cases the policy allows. "Replace Windows" stores Linux on a volume
-// that already exists; a plan that would first make one is not proven.
+// to the cases the policy allows. With "Replace Windows" the new volume holds
+// root.disk and the room goes between C: and it (#232); that pair follows
+// the BitLocker case of "Replace Windows" (replaceWindowsBitLocker).
 func newVolumeRefusal(cfg InstallConfig, pol SupportPolicy) error {
 	if !cfg.newVolume {
 		return nil
@@ -284,7 +289,7 @@ func newVolumeRefusal(cfg InstallConfig, pol SupportPolicy) error {
 	if !pol.BitLockerSupported || !pol.bitLockerNewVolume {
 		return fmt.Errorf("making a new drive for Linux from space on drive C: is not available in the %s yet", pol.Channel)
 	}
-	if cfg.ReplaceWindows {
+	if cfg.ReplaceWindows && !pol.replaceWindowsBitLocker {
 		return fmt.Errorf("Replacing Windows is not available yet when the install first makes a new drive for Linux. You can still install Linux beside Windows.")
 	}
 	return nil

@@ -25,6 +25,10 @@ import (
 //     new volume only, until two readings in a row say it is clear.
 //  5. The install state moves to the new volume, with the files staged on
 //     C:\wootc\install that the install reads from the drive of Linux.
+//
+// With "Replace Windows" (#232) the room is made later, in its own step,
+// between the shrunk C: and this volume. Step 1 also refuses when C: cannot
+// give both.
 func makeNewLinuxVolume(ctx context.Context, cfg InstallConfig, emit func(ProgressEvent)) (string, error) {
 	emit(ProgressEvent{Step: StepInstallerCheckingYourPC, PhaseID: observedStepID(StepInstallerCheckingYourPC),
 		Message: "Making a new drive for Linux from free space on drive C:…", Percent: 1})
@@ -40,6 +44,13 @@ func makeNewLinuxVolume(ctx context.Context, cfg InstallConfig, emit func(Progre
 	free, ok := storageFreeBytesFn("C")
 	if err := newVolumeRoomRefusal(sizeGiB, free, ok); err != nil {
 		return "", err
+	}
+	// "Replace Windows" takes the room from C: after this volume (#232).
+	// Refuse now, before either shrink, if C: cannot give both.
+	if cfg.ReplaceWindows {
+		if err := checkLinuxRoomWithNewVolume(cfg.DiskSizeGB, sizeGiB, free); err != nil {
+			return "", err
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		return "", err

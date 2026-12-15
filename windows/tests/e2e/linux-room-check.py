@@ -13,6 +13,12 @@ Linux type, of the right size, with no drive letter, after C:.
 "made": C: shrank by the room (2 GiB /boot + disk-gb GiB root, plus at most
 the 16 MiB alignment slack), the receipt and its copy are identical, and the
 receipt records the size C: had before.
+On a C:-only BitLocker PC (#232) the install first makes the new volume for
+root.disk from C: (its creation receipt is the observation's "newVolume").
+Then the room is made. So "before" is the size of C: before the install, and
+C: first gave the new volume: the room receipt records the size of C: after
+that, which is before minus the new volume (within the alignment slack). The
+new volume is after the room.
 "returned": after uninstall with -remove-partition, neither GUID of the made
 observation exists, the receipt is gone, and C: has its size from before.
 Exit 0 passes; exit 3 prints each violated claim; exit 2 is a usage error.
@@ -52,7 +58,15 @@ def check_made(before, observation, disk_gb):
         problems.append('the copy for Linux (\\wootc\\install\\linux-room.json) is missing or unreadable')
     elif copy != receipt:
         problems.append('the copy for Linux differs from the ProgramData receipt')
-    if receipt.get('sourceCSizeBeforeBytes') != before:
+    new_volume = _receipt(observation.get('newVolume'))
+    if observation.get('newVolume') and new_volume is None:
+        problems.append('the receipt of the new volume (creation.json) is unreadable')
+    if new_volume is not None:
+        problems += _check_new_volume(before, observation, receipt, new_volume, disk_gb)
+        before = receipt.get('sourceCSizeBeforeBytes')
+        if not isinstance(before, int):
+            return problems + ['the receipt records no size of C:']
+    elif receipt.get('sourceCSizeBeforeBytes') != before:
         problems.append('the receipt does not record the size C: had before the install')
     if _guid(receipt.get('sourceCPartitionGuid')) != _guid(observation.get('cGuid')):
         problems.append('the receipt names another Windows partition')
@@ -80,6 +94,32 @@ def check_made(before, observation, disk_gb):
             problems.append(f'the {name} partition has a drive letter')
         if not isinstance(part.get('offset'), int) or part['offset'] <= c_offset:
             problems.append(f'the {name} partition is not after C:')
+    return problems
+
+
+def _check_new_volume(before, observation, receipt, new_volume, disk_gb):
+    """The new volume came from C: before the room, and stays after it."""
+    problems = []
+    guid = _guid(new_volume.get('partitionGuid'))
+    hits = [p for p in observation.get('partitions') or [] if _guid(p.get('guid')) == guid]
+    if not guid or len(hits) != 1:
+        return ['the new volume of its receipt is not exactly one partition on the disk']
+    volume = hits[0]
+    if _guid(new_volume.get('sourceCPartitionGuid')) != _guid(observation.get('cGuid')):
+        problems.append('the new volume was made from another Windows partition')
+    if volume.get('size') != new_volume.get('sizeBytes'):
+        problems.append('the new volume has another size than its receipt')
+    room_before = receipt.get('sourceCSizeBeforeBytes')
+    size = volume.get('size')
+    if not isinstance(room_before, int) or not isinstance(size, int) \
+            or abs(before - room_before - size) > SLACK_BYTES:
+        problems.append(f'C: did not give the new volume first: before {before}, '
+                        f'before the room {room_before}, new volume {size}')
+    root = _guid(receipt.get('rootPartitionGuid'))
+    roots = [p for p in observation.get('partitions') or [] if _guid(p.get('guid')) == root]
+    if len(roots) == 1 and isinstance(volume.get('offset'), int) and isinstance(roots[0].get('offset'), int):
+        if volume['offset'] < roots[0]['offset'] + disk_gb * GIB:
+            problems.append('the new volume is not after the room')
     return problems
 
 

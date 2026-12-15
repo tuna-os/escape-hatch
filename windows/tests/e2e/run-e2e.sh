@@ -2584,7 +2584,12 @@ $receipt = ""
 if (Test-Path -LiteralPath $receiptPath) { $receipt = [IO.File]::ReadAllText($receiptPath) }
 $copy = ""
 if (Test-Path -LiteralPath $copyPath) { $copy = [IO.File]::ReadAllText($copyPath) }
-[pscustomobject]@{ cSize = [uint64]$c.Size; cGuid = [string]$c.Guid; cOffset = [uint64]$c.Offset; partitions = $parts; receipt = $receipt; copy = $copy } | ConvertTo-Json -Compress -Depth 4'
+# On a C:-only BitLocker PC the install first made the new volume for
+# root.disk from C: (#232); linux-room-check.py accounts for it.
+$newVolumePath = Join-Path $env:ProgramData "wootc-partition-receipts\creation.json"
+$newVolume = ""
+if (Test-Path -LiteralPath $newVolumePath) { $newVolume = [IO.File]::ReadAllText($newVolumePath) }
+[pscustomobject]@{ cSize = [uint64]$c.Size; cGuid = [string]$c.Guid; cOffset = [uint64]$c.Offset; partitions = $parts; receipt = $receipt; copy = $copy; newVolume = $newVolume } | ConvertTo-Json -Compress -Depth 4'
 
 linux_room_observe() {
     local raw
