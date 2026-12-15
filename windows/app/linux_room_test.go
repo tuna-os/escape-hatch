@@ -423,6 +423,22 @@ func TestReplaceWindowsIsOfferedOnlyForTheProvenCase(t *testing.T) {
 			t.Errorf("%s: accepted", name)
 		}
 	}
+	// A composefs image (Bluefin Dakota, #232) is not proven yet: only the
+	// E2E cell may replace Windows with it.
+	drive := installPolicy{support: supportPolicyFor("stable", Branding{}, true), systemInfo: policy.systemInfo,
+		checkPlatform: policy.checkPlatform, checkSpace: policy.checkSpace, checkRoom: func(context.Context, InstallConfig) error { return nil },
+		profiles: policy.profiles}
+	for _, cfg := range []InstallConfig{
+		{Username: "alice", ReplaceWindows: true, ComposeFS: true, Bootloader: "systemd-boot"},
+		{Username: "alice", ReplaceWindows: true, Bootloader: "systemd-boot"},
+	} {
+		if _, err := drive.validate(context.Background(), cfg); err != nil {
+			t.Errorf("E2E drive mode refused composefs %+v: %v", cfg, err)
+		}
+	}
+	if _, err := drive.validate(context.Background(), InstallConfig{Username: "alice", ReplaceWindows: true, ComposeFS: true, Encryption: "luks-passphrase"}); err == nil {
+		t.Error("E2E drive mode accepted an encrypted composefs Linux")
+	}
 	// A BitLocker C: (#232) is not proven yet: refused for real users.
 	si = SystemInfo{BitLockerOn: true, BitLockerState: "on"}
 	if _, err := policy.validate(context.Background(), InstallConfig{Username: "alice", ReplaceWindows: true, StorageDrive: "D"}); err == nil {

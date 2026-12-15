@@ -292,6 +292,10 @@ type SupportPolicy struct {
 	// space on a BitLocker C: when no other volume can hold Linux. Only E2E
 	// drive mode sets it until an E2E run proves the case.
 	bitLockerNewVolume bool
+	// replaceWindowsComposefs allows "Replace Windows" for a composefs
+	// image (Bluefin Dakota, #232). Only E2E drive mode sets it until an
+	// E2E run proves the case.
+	replaceWindowsComposefs bool
 }
 
 // supportChannel resolves the active release channel. Default is the

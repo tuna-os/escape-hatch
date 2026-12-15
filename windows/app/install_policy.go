@@ -95,6 +95,10 @@ func supportPolicyFor(channel string, brand Branding, driveMode bool) SupportPol
 		// the E2E cell may run it until one does.
 		pol.replaceWindowsBitLocker = true
 		pol.bitLockerNewVolume = true
+		// The composefs case of "Replace Windows" (Bluefin Dakota, #232)
+		// is built, but no E2E run has carried it through yet. Only the
+		// E2E cell may run it until one does.
+		pol.replaceWindowsComposefs = true
 	}
 	return pol
 }
@@ -194,7 +198,7 @@ func (p installPolicy) validate(ctx context.Context, cfg InstallConfig) (Install
 		if !p.support.ReplaceWindowsOffered {
 			return InstallConfig{}, fmt.Errorf("replacing Windows is not offered in the %s yet", p.support.Channel)
 		}
-		if err := replaceWindowsRefusal(cfg, p.systemInfo(), p.support.replaceWindowsBitLocker); err != nil {
+		if err := replaceWindowsRefusal(cfg, p.systemInfo(), p.support.replaceWindowsBitLocker, p.support.replaceWindowsComposefs); err != nil {
 			return InstallConfig{}, err
 		}
 		if p.checkRoom == nil {
@@ -254,9 +258,10 @@ func (p installPolicy) gatePolicy(cfg InstallConfig) (InstallConfig, error) {
 // GRUB. With bitLockerAllowed (E2E drive mode only, until proven), also a
 // fully encrypted C: with root.disk on another, unencrypted drive (#232):
 // a drive that exists, or the new volume the install makes from C: first.
-// Stage 3 itself refuses a composefs system; refusing here keeps a person
-// from giving up space for a move that cannot happen.
-func replaceWindowsRefusal(cfg InstallConfig, si SystemInfo, bitLockerAllowed bool) error {
+// With composefsAllowed (E2E drive mode only, until proven), also a
+// composefs image. Stage 3 itself refuses what stays refused; refusing here
+// keeps a person from giving up space for a move that cannot happen.
+func replaceWindowsRefusal(cfg InstallConfig, si SystemInfo, bitLockerAllowed, composefsAllowed bool) error {
 	const later = "Replacing Windows is not available yet %s. You can still install Linux beside Windows."
 	// The new-volume offer carries the drive letter of C:, the drive that
 	// gives the space, but root.disk goes on the new volume.
@@ -276,7 +281,10 @@ func replaceWindowsRefusal(cfg InstallConfig, si SystemInfo, bitLockerAllowed bo
 		return fmt.Errorf(later, "when Linux is stored on a drive other than C:")
 	case cfg.Encryption != "" && cfg.Encryption != "none":
 		return fmt.Errorf(later, "with an encrypted Linux system")
-	case cfg.ComposeFS || cfg.Bootloader == "systemd-boot":
+	case (cfg.ComposeFS || cfg.Bootloader == "systemd-boot") && !composefsAllowed:
+		// A composefs image (systemd-boot in the catalog) boots through the
+		// signed GRUB on Windows. Its move is root only (payload/graduate);
+		// any other layout refuses in Linux before it writes.
 		return fmt.Errorf(later, "for this system image")
 	}
 	return nil
