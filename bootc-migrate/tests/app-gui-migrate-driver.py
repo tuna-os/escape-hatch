@@ -493,15 +493,18 @@ def run(args, session: Session) -> str:
 
     # 2. Probe, then the list of systems.
     log("probing this computer (bootc status, pkexec bootc status, bootc-rebase status)")
-    wait_for(
-        lambda: (
-            find(app, role="label", name=strings.MIGRATE_CHOOSE_TITLE)
-            or find(app, role="label", name=strings.MIGRATE_UNAVAILABLE_TITLE)
-        ),
-        300,
-        "the probe",
-        alive=person.app_alive,
-    )
+    try:
+        wait_for(
+            lambda: (
+                find(app, role="label", name=strings.MIGRATE_CHOOSE_TITLE)
+                or find(app, role="label", name=strings.MIGRATE_UNAVAILABLE_TITLE)
+            ),
+            300,
+            "the probe",
+            alive=person.app_alive,
+        )
+    except DriverError as exc:
+        raise DriverError(f"{exc}; on screen: {' / '.join(labels(app))}") from exc
     if find(app, role="label", name=strings.MIGRATE_UNAVAILABLE_TITLE):
         session.screenshot("unavailable")
         person.dump("unavailable")

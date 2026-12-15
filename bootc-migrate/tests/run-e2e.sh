@@ -596,6 +596,14 @@ gui_migrate_run() {
         for f in gnome-shell.log app.log; do
             echo "--- $f (last 30 lines) ---"; tail -30 "$WORKSPACE_DIR/app-gui-shots/$f" 2>/dev/null
         done
+        # What the person would have seen, and what the probe left running:
+        # the artifact holds the same, but the log is read first.
+        for f in "$WORKSPACE_DIR"/app-gui-shots/*.txt; do
+            [ -f "$f" ] || continue
+            echo "--- $(basename "$f") ---"; head -60 "$f"
+        done
+        echo "--- probe processes in the guest ---"
+        ssh $SSH_OPTS root@localhost "ps -eo pid,user,etime,stat,args | grep -E 'pkexec|bootc|flatpak-spawn|flatpak-session|polkit' | grep -v grep" 2>/dev/null || true
         ssh $SSH_OPTS root@localhost "tail -40 /var/log/bootc-rebase.log" 2>/dev/null | sed 's/^/  [bootc-rebase.log] /' || true
         exit 1
     fi
