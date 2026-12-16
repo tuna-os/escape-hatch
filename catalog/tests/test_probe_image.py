@@ -244,3 +244,26 @@ def test_result_refuses_an_image_without_the_bootc_label():
     found = {"kernel": ("usr/lib/modules/6.1.0/vmlinuz", pe(None))}
     out = pi.result("ghcr.io/x/y:stable", "", "amd64", {}, ("composefs", "test"), found)
     assert (out["offerable"], out["bootloader"], out["signers"]) == (False, "systemd-boot", [])
+
+
+def test_scan_tar_records_enabled_reboot_units():
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as tar:
+        for name in ("etc/systemd/system/multi-user.target.wants/bazzite-hardware-setup.service",
+                     "etc/systemd/system/multi-user.target.wants/brew-setup.service",
+                     "usr/lib/systemd/system/bazzite-hardware-setup.service.d/x.conf"):
+            info = tarfile.TarInfo(name)
+            info.type, info.linkname = tarfile.SYMTYPE, "/usr/lib/systemd/system/x.service"
+            tar.addfile(info)
+    buf.seek(0)
+    found = {}
+    pi.scan_tar(buf, found)
+    assert found["reboot-units"] == {"bazzite-hardware-setup.service"}
+
+
+def test_result_reports_size_and_reboot_units():
+    found = {"reboot-units": {"bazzite-hardware-setup.service"}}
+    out = pi.result("ghcr.io/x/y:stable", "", "amd64", {}, ("ostree", "test"), found, 123)
+    assert out["compressedSize"] == 123
+    assert out["firstBootReboot"] == ["bazzite-hardware-setup.service"]
+    assert pi.result("ghcr.io/x/y:stable", "", "amd64", {}, ("ostree", "test"), {})["firstBootReboot"] == []

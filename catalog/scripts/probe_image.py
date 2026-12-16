@@ -7,7 +7,7 @@ Prints one JSON object on stdout:
 
     {"imageRef", "digest", "arch", "bootc", "backend", "backendEvidence",
      "bootloader", "kernelPath", "signers", "certs", "mokEnroll", "offerable",
-     "reason"}
+     "reason", "compressedSize", "firstBootReboot"}
 
 - `backend` and `bootloader`: decided like the Windows deployer's own probe
   (deploy.sh, "backend probe"): a bootupd GRUB payload is ostree + grub2;
@@ -23,6 +23,10 @@ Prints one JSON object on stdout:
 - `offerable`: false when the deployer cannot boot the image under Secure Boot
   (unsigned kernel, unknown signer, or a key it cannot enroll). `reason` says
   why in one sentence.
+- `compressedSize`: the sum of the layer sizes in the manifest, in bytes.
+- `firstBootReboot`: enabled units, found in the layers that were read, that
+  reboot on first boot to apply kernel arguments. After a move from Windows
+  that reboot comes back in Windows (the Phase-2 one-shot boot is spent).
 
 Exit 0 when the probe finished (offerable or not); exit 2, with
 {"imageRef", "error"} on stdout, when the image could not be read. The probe
@@ -81,6 +85,14 @@ SHIM_TRUSTED_SIGNERS = (
     re.compile(r"SUSE Linux Enterprise Secure Boot|openSUSE Secure Boot"),
 )
 UBLUE_SIGNER = re.compile(r"O ?= ?Universal Blue\b")
+
+# Units that reboot the computer on the first boot to apply kernel arguments.
+# Bazzite and Razorfin enable bazzite-hardware-setup.service: after a move
+# from Windows the reboot comes back in Windows, because the Phase-2 one-shot
+# boot entry is spent. The unit's enable link is in a layer the probe reads
+# anyway (chunkah "unclaimed").
+REBOOT_UNITS = ("bazzite-hardware-setup.service",)
+ENABLED_UNIT = re.compile(r"(?:etc|usr/lib)/systemd/system/[^/]+\.wants/([^/]+)")
 
 # wootc's reviewed boot stacks (windows/app/catalog_sync.py SUPPORTED_STACKS).
 STACKS = {"ostree": "grub2", "composefs": "systemd-boot"}
@@ -364,6 +376,9 @@ def scan_tar(fileobj, found: dict) -> None:
             marker = boot_marker(name)
             if marker:
                 found.setdefault("boot", set()).add(marker)
+            unit = ENABLED_UNIT.fullmatch(name)
+            if unit and unit[1] in REBOOT_UNITS:
+                found.setdefault("reboot-units", set()).add(unit[1])
             if member.isfile():
                 f = tar.extractfile(member)
                 if f is None:
@@ -425,7 +440,8 @@ def detect_backend(found: dict, labels: dict, layers: list[dict]) -> tuple[str, 
     return "composefs", "no boot files found and no ostree labels"
 
 
-def result(ref: str, digest: str, arch: str, labels: dict, backend: tuple[str, str], found: dict) -> dict:
+def result(ref: str, digest: str, arch: str, labels: dict, backend: tuple[str, str], found: dict,
+           compressed_size: int | None = None) -> dict:
     """The output object from what the layers held (no network)."""
     kernel_path, signers, prefix = None, None, ""
     if "kernel" in found:
@@ -454,6 +470,8 @@ def result(ref: str, digest: str, arch: str, labels: dict, backend: tuple[str, s
         "mokEnroll": mok,
         "offerable": offerable,
         "reason": prefix + reason,
+        "compressedSize": compressed_size,
+        "firstBootReboot": sorted(found.get("reboot-units") or ()),
     }
 
 
@@ -472,7 +490,9 @@ def probe(ref: str, arch: str = "amd64", all_layers: bool = False) -> dict:
         if "kernel" in found:
             break
         read_layer(reg, layers[i], found)
-    return result(ref, digest, config.get("architecture", arch), labels, detect_backend(found, labels, layers), found)
+    size = sum(int(layer.get("size") or 0) for layer in layers)
+    return result(ref, digest, config.get("architecture", arch), labels, detect_backend(found, labels, layers), found,
+                  size)
 
 
 def main(argv: list[str] | None = None) -> int:
