@@ -128,7 +128,7 @@ def ineligible(entry: dict, item: dict) -> tuple[str, str] | None:
     ref = item["ref"]
     rules = (
         ("no-amd64", "no amd64 image", "amd64" not in (entry.get("architectures") or [])),
-        ("unavailable", "bootables.org marks it unavailable to Escape Hatch",
+        ("unavailable", "bootables.org marks it unavailable for a move (escapeHatch.available)",
          (entry.get("escapeHatch") or {}).get("available") is not True),
         ("hidden", "hidden or stale on bootables.org", bool(entry.get("hidden") or entry.get("stale"))),
         ("check-fails", "its bootables.org check fails", (entry.get("check") or {}).get("ok") is not True),

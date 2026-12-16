@@ -7,7 +7,7 @@
 # select:  downloads the bootables.org catalog and its Sigstore bundle, checks
 #          that publish.yml of tuna-os/bootables on main signed it (the rule of
 #          helper/internal/bootables), and picks up to `max_candidates`
-#          listings: amd64, available to Escape Hatch, an image:tag that no
+#          listings: amd64, available for a move (escapeHatch.available), an image:tag that no
 #          catalog imageRef has, not held by catalog/intake-skip.json and with
 #          no open intake issue or pull request.
 #          catalog/scripts/intake_entry.py `select` has the rules.
