@@ -59,6 +59,18 @@ func bazziteRefHasNvidia(ref string) bool {
 	return strings.Contains(ref, "-nvidia")
 }
 
+// bazziteDXNvidiaPrefix: Bazzite DX builds its NVIDIA images from
+// bazzite-deck-nvidia, which ships the open kernel module driver (the same
+// 620-series driver as bazzite-nvidia-open; bazzite-nvidia has the 580-series
+// legacy one), though the name has no "-open".
+const bazziteDXNvidiaPrefix = "ghcr.io/ublue-os/bazzite-dx-nvidia"
+
+// bazziteRefHasOpenDriver reports whether a Bazzite NVIDIA image ships the
+// open kernel module driver.
+func bazziteRefHasOpenDriver(ref string) bool {
+	return strings.Contains(ref, "-nvidia-open") || strings.HasPrefix(ref, bazziteDXNvidiaPrefix)
+}
+
 // gpuSteeringFindings warns when a Bazzite image does not match this PC's
 // NVIDIA GPU. It says nothing for other images and for PCs without NVIDIA.
 func gpuSteeringFindings(host HostHardware, imageRef string) []HardwareFinding {
@@ -81,7 +93,7 @@ func gpuSteeringFindings(host HostHardware, imageRef string) []HardwareFinding {
 	// A deck, GNOME or other variant of the right driver family is the
 	// user's own choice; only warn when the driver family is wrong.
 	if bazziteRefHasNvidia(imageRef) {
-		open := strings.Contains(imageRef, "-nvidia-open")
+		open := bazziteRefHasOpenDriver(imageRef)
 		if open == (want == bazziteNvidiaOpen) {
 			return nil
 		}

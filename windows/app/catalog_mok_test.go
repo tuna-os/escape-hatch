@@ -18,6 +18,26 @@ func TestCatalogMokEnrollment_FollowsTheImagesAkmodsKey(t *testing.T) {
 		"bazzite-deck":        true,
 		"bazzite-nvidia-open": true,
 		"bazzite-nvidia":      true,
+		// catalog/scripts/probe_image.py found akmods-ublue.der in each.
+		"bluefin-dx":                true,
+		"bluefin-nvidia-open":       true,
+		"bluefin-dx-nvidia-open":    true,
+		"bluefin-lts":               true,
+		"bluefin-gdx":               true,
+		"aurora-dx":                 true,
+		"aurora-nvidia-open":        true,
+		"aurora-dx-nvidia-open":     true,
+		"bazzite-gnome":             true,
+		"bazzite-gnome-nvidia-open": true,
+		"bazzite-gnome-nvidia":      true,
+		"bazzite-dx":                true,
+		"bazzite-dx-gnome":          true,
+		"bazzite-dx-nvidia":         true,
+		"bazzite-dx-nvidia-gnome":   true,
+		"razorfin":                  true,
+		"razorfin-nvidia-open":      true,
+		"razorfin-dx":               true,
+		"razorfin-dx-nvidia-open":   true,
 	}
 	// Every brand build resolves imageNeedsMok against its own catalog; none
 	// of them may disagree with the image about its key.

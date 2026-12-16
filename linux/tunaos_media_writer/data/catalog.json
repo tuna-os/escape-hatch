@@ -558,6 +558,385 @@
           "imageRef": "ghcr.io/tuna-os/flounder:gnome"
         }
       }
+    },
+    {
+      "id": "bluefin-dx",
+      "name": "Bluefin DX",
+      "description": "Bluefin with tools for developers: containers, virtual machines and code editors.",
+      "emoji": "🐟",
+      "base": "Universal Blue (Fedora)",
+      "desktop": "gnome",
+      "desktopName": "GNOME",
+      "family": "fedora",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/ublue-os/bluefin-dx:stable",
+          "status": "experimental",
+          "bootloader": "grub2",
+          "mokEnroll": "universalblue"
+        }
+      }
+    },
+    {
+      "id": "bluefin-nvidia-open",
+      "name": "Bluefin (NVIDIA Open)",
+      "description": "Bluefin for NVIDIA RTX 20-series, GTX 16-series and newer, with the open kernel module driver.",
+      "emoji": "🐟",
+      "base": "Universal Blue (Fedora)",
+      "desktop": "gnome",
+      "desktopName": "GNOME",
+      "family": "fedora",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/ublue-os/bluefin-nvidia-open:stable",
+          "status": "experimental",
+          "bootloader": "grub2",
+          "mokEnroll": "universalblue"
+        }
+      }
+    },
+    {
+      "id": "bluefin-dx-nvidia-open",
+      "name": "Bluefin DX (NVIDIA Open)",
+      "description": "Bluefin DX for NVIDIA RTX 20-series, GTX 16-series and newer, with the open kernel module driver.",
+      "emoji": "🐟",
+      "base": "Universal Blue (Fedora)",
+      "desktop": "gnome",
+      "desktopName": "GNOME",
+      "family": "fedora",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/ublue-os/bluefin-dx-nvidia-open:stable",
+          "status": "experimental",
+          "bootloader": "grub2",
+          "mokEnroll": "universalblue"
+        }
+      }
+    },
+    {
+      "id": "bluefin-lts",
+      "name": "Bluefin LTS",
+      "description": "Bluefin on CentOS Stream 10, with long-term support and few changes.",
+      "emoji": "🐟",
+      "base": "Universal Blue (CentOS Stream 10)",
+      "desktop": "gnome",
+      "desktopName": "GNOME",
+      "family": "el10",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/ublue-os/bluefin:lts",
+          "status": "experimental",
+          "bootloader": "grub2",
+          "mokEnroll": "universalblue"
+        }
+      }
+    },
+    {
+      "id": "bluefin-gdx",
+      "name": "Bluefin GDX",
+      "description": "Bluefin LTS for AI and GPU development, with the NVIDIA driver.",
+      "emoji": "🐟",
+      "base": "Universal Blue (CentOS Stream 10)",
+      "desktop": "gnome",
+      "desktopName": "GNOME",
+      "family": "el10",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/ublue-os/bluefin-gdx:lts",
+          "status": "experimental",
+          "bootloader": "grub2",
+          "mokEnroll": "universalblue"
+        }
+      }
+    },
+    {
+      "id": "aurora-dx",
+      "name": "Aurora DX",
+      "description": "Aurora with tools for developers: containers, virtual machines and code editors.",
+      "emoji": "🌌",
+      "base": "Universal Blue (Fedora)",
+      "desktop": "kde",
+      "desktopName": "KDE Plasma",
+      "family": "fedora",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/ublue-os/aurora-dx:stable",
+          "status": "experimental",
+          "bootloader": "grub2",
+          "mokEnroll": "universalblue"
+        }
+      }
+    },
+    {
+      "id": "aurora-nvidia-open",
+      "name": "Aurora (NVIDIA Open)",
+      "description": "Aurora for NVIDIA RTX 20-series, GTX 16-series and newer, with the open kernel module driver.",
+      "emoji": "🌌",
+      "base": "Universal Blue (Fedora)",
+      "desktop": "kde",
+      "desktopName": "KDE Plasma",
+      "family": "fedora",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/ublue-os/aurora-nvidia-open:stable",
+          "status": "experimental",
+          "bootloader": "grub2",
+          "mokEnroll": "universalblue"
+        }
+      }
+    },
+    {
+      "id": "aurora-dx-nvidia-open",
+      "name": "Aurora DX (NVIDIA Open)",
+      "description": "Aurora DX for NVIDIA RTX 20-series, GTX 16-series and newer, with the open kernel module driver.",
+      "emoji": "🌌",
+      "base": "Universal Blue (Fedora)",
+      "desktop": "kde",
+      "desktopName": "KDE Plasma",
+      "family": "fedora",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/ublue-os/aurora-dx-nvidia-open:stable",
+          "status": "experimental",
+          "bootloader": "grub2",
+          "mokEnroll": "universalblue"
+        }
+      }
+    },
+    {
+      "id": "bazzite-gnome",
+      "name": "Bazzite (GNOME)",
+      "description": "Bazzite with the GNOME desktop, for AMD and Intel graphics.",
+      "emoji": "🎮",
+      "base": "Universal Blue (Fedora)",
+      "desktop": "gnome",
+      "desktopName": "GNOME",
+      "family": "fedora",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/ublue-os/bazzite-gnome:stable",
+          "status": "experimental",
+          "bootloader": "grub2",
+          "mokEnroll": "universalblue"
+        }
+      }
+    },
+    {
+      "id": "bazzite-gnome-nvidia-open",
+      "name": "Bazzite (GNOME, NVIDIA Open)",
+      "description": "Bazzite with GNOME for NVIDIA RTX 20-series, GTX 16-series and newer, with the open kernel module driver.",
+      "emoji": "🎮",
+      "base": "Universal Blue (Fedora)",
+      "desktop": "gnome",
+      "desktopName": "GNOME",
+      "family": "fedora",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/ublue-os/bazzite-gnome-nvidia-open:stable",
+          "status": "experimental",
+          "bootloader": "grub2",
+          "mokEnroll": "universalblue"
+        }
+      }
+    },
+    {
+      "id": "bazzite-gnome-nvidia",
+      "name": "Bazzite (GNOME, NVIDIA Legacy)",
+      "description": "Bazzite with GNOME for older NVIDIA cards (Pascal, Maxwell and before), with the proprietary driver.",
+      "emoji": "🎮",
+      "base": "Universal Blue (Fedora)",
+      "desktop": "gnome",
+      "desktopName": "GNOME",
+      "family": "fedora",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/ublue-os/bazzite-gnome-nvidia:stable",
+          "status": "experimental",
+          "bootloader": "grub2",
+          "mokEnroll": "universalblue"
+        }
+      }
+    },
+    {
+      "id": "bazzite-dx",
+      "name": "Bazzite DX",
+      "description": "Bazzite Deck with tools for developers. It starts straight into Steam.",
+      "emoji": "🕹️",
+      "base": "Universal Blue (Fedora)",
+      "desktop": "kde",
+      "desktopName": "Game Mode (KDE)",
+      "family": "fedora",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/ublue-os/bazzite-dx:stable",
+          "status": "experimental",
+          "bootloader": "grub2",
+          "mokEnroll": "universalblue"
+        }
+      }
+    },
+    {
+      "id": "bazzite-dx-gnome",
+      "name": "Bazzite DX (GNOME)",
+      "description": "Bazzite Deck with GNOME and tools for developers. It starts straight into Steam.",
+      "emoji": "🕹️",
+      "base": "Universal Blue (Fedora)",
+      "desktop": "gnome",
+      "desktopName": "Game Mode (GNOME)",
+      "family": "fedora",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/ublue-os/bazzite-dx-gnome:stable",
+          "status": "experimental",
+          "bootloader": "grub2",
+          "mokEnroll": "universalblue"
+        }
+      }
+    },
+    {
+      "id": "bazzite-dx-nvidia",
+      "name": "Bazzite DX (NVIDIA Open)",
+      "description": "Bazzite DX for NVIDIA RTX 20-series, GTX 16-series and newer, with the open kernel module driver. It starts straight into Steam.",
+      "emoji": "🕹️",
+      "base": "Universal Blue (Fedora)",
+      "desktop": "kde",
+      "desktopName": "Game Mode (KDE)",
+      "family": "fedora",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/ublue-os/bazzite-dx-nvidia:stable",
+          "status": "experimental",
+          "bootloader": "grub2",
+          "mokEnroll": "universalblue"
+        }
+      }
+    },
+    {
+      "id": "bazzite-dx-nvidia-gnome",
+      "name": "Bazzite DX (GNOME, NVIDIA Open)",
+      "description": "Bazzite DX with GNOME for NVIDIA RTX 20-series, GTX 16-series and newer, with the open kernel module driver. It starts straight into Steam.",
+      "emoji": "🕹️",
+      "base": "Universal Blue (Fedora)",
+      "desktop": "gnome",
+      "desktopName": "Game Mode (GNOME)",
+      "family": "fedora",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/ublue-os/bazzite-dx-nvidia-gnome:stable",
+          "status": "experimental",
+          "bootloader": "grub2",
+          "mokEnroll": "universalblue"
+        }
+      }
+    },
+    {
+      "id": "razorfin",
+      "name": "Razorfin",
+      "description": "Bazzite with the COSMIC desktop.",
+      "emoji": "🦈",
+      "base": "Bazzite (Fedora)",
+      "desktop": "cosmic",
+      "desktopName": "COSMIC",
+      "family": "fedora",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/razorfinos-org/razorfin:stable",
+          "status": "experimental",
+          "bootloader": "grub2",
+          "mokEnroll": "universalblue"
+        }
+      }
+    },
+    {
+      "id": "razorfin-nvidia-open",
+      "name": "Razorfin (NVIDIA Open)",
+      "description": "Razorfin for NVIDIA RTX 20-series, GTX 16-series and newer, with the open kernel module driver.",
+      "emoji": "🦈",
+      "base": "Bazzite (Fedora)",
+      "desktop": "cosmic",
+      "desktopName": "COSMIC",
+      "family": "fedora",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/razorfinos-org/razorfin-nvidia-open:stable",
+          "status": "experimental",
+          "bootloader": "grub2",
+          "mokEnroll": "universalblue"
+        }
+      }
+    },
+    {
+      "id": "razorfin-dx",
+      "name": "Razorfin DX",
+      "description": "Razorfin with tools for developers: containers, virtual machines and code editors.",
+      "emoji": "🦈",
+      "base": "Bazzite (Fedora)",
+      "desktop": "cosmic",
+      "desktopName": "COSMIC",
+      "family": "fedora",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/razorfinos-org/razorfin-dx:stable",
+          "status": "experimental",
+          "bootloader": "grub2",
+          "mokEnroll": "universalblue"
+        }
+      }
+    },
+    {
+      "id": "razorfin-dx-nvidia-open",
+      "name": "Razorfin DX (NVIDIA Open)",
+      "description": "Razorfin DX for NVIDIA RTX 20-series, GTX 16-series and newer, with the open kernel module driver.",
+      "emoji": "🦈",
+      "base": "Bazzite (Fedora)",
+      "desktop": "cosmic",
+      "desktopName": "COSMIC",
+      "family": "fedora",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/razorfinos-org/razorfin-dx-nvidia-open:stable",
+          "status": "experimental",
+          "bootloader": "grub2",
+          "mokEnroll": "universalblue"
+        }
+      }
+    },
+    {
+      "id": "amyos",
+      "name": "Amy OS",
+      "description": "A minimal KDE Plasma desktop on Fedora.",
+      "emoji": "💜",
+      "base": "Fedora",
+      "desktop": "kde",
+      "desktopName": "KDE Plasma",
+      "family": "fedora",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/astrovm/amyos:fedora",
+          "status": "experimental",
+          "bootloader": "grub2"
+        }
+      }
     }
   ]
 }

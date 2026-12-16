@@ -164,7 +164,8 @@ E2E=tests/e2e/run-e2e.sh
     # v4l2loopback, signed by /etc/pki/akmods/certs/akmods-ublue.der.
     run python3 -I -c '
 import json, sys
-want = {"bluefin", "aurora", "bazzite", "bazzite-deck", "bazzite-nvidia", "bazzite-nvidia-open"}
+want = {"bluefin", "aurora", "bazzite", "bazzite-deck", "bazzite-nvidia", "bazzite-nvidia-open",
+        "bluefin-dx", "bluefin-nvidia-open", "bluefin-dx-nvidia-open", "bluefin-lts", "bluefin-gdx", "aurora-dx", "aurora-nvidia-open", "aurora-dx-nvidia-open", "bazzite-gnome", "bazzite-gnome-nvidia-open", "bazzite-gnome-nvidia", "bazzite-dx", "bazzite-dx-gnome", "bazzite-dx-nvidia", "bazzite-dx-nvidia-gnome", "razorfin", "razorfin-nvidia-open", "razorfin-dx", "razorfin-dx-nvidia-open"}
 got = {i["id"] for i in json.load(open("app/data/images.json")) if i.get("mokEnroll") == "universalblue"}
 sys.exit(0 if got == want else "mokEnroll set on %s, want %s" % (sorted(got), sorted(want)))
 '

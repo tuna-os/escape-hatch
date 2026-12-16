@@ -20,6 +20,13 @@ func TestGPUSteering(t *testing.T) {
 		{"turing on legacy image", "10DE", "1F82", "ghcr.io/ublue-os/bazzite-nvidia:stable", true},
 		{"amd on amd image", "1002", "73BF", "ghcr.io/ublue-os/bazzite:stable", false},
 		{"nvidia on other distro", "10DE", "2684", "ghcr.io/tuna-os/yellowfin:gnome", false},
+		{"rtx on gnome open image", "10DE", "2684", "ghcr.io/ublue-os/bazzite-gnome-nvidia-open:stable", false},
+		{"pascal on gnome legacy image", "10DE", "1B80", "ghcr.io/ublue-os/bazzite-gnome-nvidia:stable", false},
+		{"nvidia on gnome amd/intel image", "10DE", "2684", "ghcr.io/ublue-os/bazzite-gnome:stable", true},
+		// bazzite-dx-nvidia ships the open driver under a name without "-open".
+		{"rtx on dx nvidia image", "10DE", "2684", "ghcr.io/ublue-os/bazzite-dx-nvidia:stable", false},
+		{"rtx on dx nvidia gnome image", "10DE", "2684", "ghcr.io/ublue-os/bazzite-dx-nvidia-gnome:stable", false},
+		{"pascal on dx nvidia image", "10DE", "1B80", "ghcr.io/ublue-os/bazzite-dx-nvidia:stable", true},
 	}
 	for _, c := range cases {
 		got := gpuSteeringFindings(gpuHost(c.vendor, c.device), c.ref)
