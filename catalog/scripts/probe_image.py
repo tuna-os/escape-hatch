@@ -5,8 +5,14 @@
 
 Prints one JSON object on stdout:
 
-    {"imageRef", "digest", "arch", "bootc", "backend", "bootloader",
-     "kernelPath", "signers", "certs", "mokEnroll", "offerable", "reason"}
+    {"imageRef", "digest", "arch", "bootc", "backend", "backendEvidence",
+     "bootloader", "kernelPath", "signers", "certs", "mokEnroll", "offerable",
+     "reason"}
+
+- `backend` and `bootloader`: decided like the Windows deployer's own probe
+  (deploy.sh, "backend probe"): a bootupd GRUB payload is ostree + grub2;
+  composefs enabled in prepare-root.conf, or systemd-boot, is composefs +
+  systemd-boot. `backendEvidence` says which file decided it.
 
 - `signers`: subjects of the certificates in the kernel's Authenticode
   signature (empty when the kernel is unsigned).
@@ -232,6 +238,9 @@ KERNEL_TOKEN = re.compile(r"kernel(-core|-cachyos.*|-ogc.*)?")
 # Layers that can hold a MOK certificate: akmods packages, and the files no
 # package owns (rpm-ostree "unpackaged", chunkah "chunkah/unclaimed").
 CERT_TOKEN = re.compile(r"akmod|kmod-|ublue-os-signing|unpackaged|unclaimed|ublue-os-update|^ublue-os$")
+# Layers that can hold the boot files the backend decision reads.
+# Binary (rpm-ostree) and source (chunkah) package names both occur.
+BOOT_TOKEN = re.compile(r"^((rust-)?bootupd|grub2(-efi.*)?|shim.*|ostree(-libs)?|systemd-boot.*)$")
 
 
 def layer_tokens(layer: dict) -> list[str]:
@@ -250,7 +259,8 @@ def plan_layers(layers: list[dict], all_layers: bool = False) -> tuple[list[int]
         tokens = layer_tokens(layer)
         kernel = any(KERNEL_TOKEN.fullmatch(t) for t in tokens)
         cert = not tokens or any(CERT_TOKEN.search(t) for t in tokens)
-        (first if kernel or cert else rest).append(i)
+        boot = any(BOOT_TOKEN.match(t) for t in tokens)
+        (first if kernel or cert or boot else rest).append(i)
     return first, rest
 
 
@@ -293,18 +303,48 @@ def decompressed(stream, media_type: str):
     return stream, None
 
 
+# Files the Windows deployer's backend probe looks at (deploy.sh, "backend
+# probe"): a bootupd GRUB payload means ostree; otherwise composefs enabled in
+# prepare-root.conf, or systemd-boot, means composefs-native.
+BOOT_MARKERS = (
+    ("bootupd-grub", "usr/lib/bootupd/updates/EFI/*/grubx64.efi"),
+    ("bootupd-json", "usr/lib/bootupd/updates/EFI.json"),
+    ("efi-grub", "usr/lib/efi/grub2/*grubx64.efi"),
+    ("efi-shim", "usr/lib/efi/shim/*shimx64.efi"),
+    ("systemd-boot", "usr/lib/systemd/boot/efi/systemd-bootx64.efi"),
+)
+PREPARE_ROOT = "usr/lib/ostree/prepare-root.conf"
+COMPOSEFS_ENABLED = re.compile(r"^\s*enabled\s*=\s*(yes|true|1|signed)\s*$", re.I | re.M)
+
+
 def wanted(name: str) -> str | None:
     if fnmatch.fnmatch(name, KERNEL_GLOB):
         return "kernel"
     if any(fnmatch.fnmatch(name, g) for g in MOK_CERT_GLOBS):
         return "cert"
+    if name == PREPARE_ROOT:
+        return "prepare-root"
     return None
+
+
+def boot_marker(name: str) -> str | None:
+    for marker, pattern in BOOT_MARKERS:
+        if fnmatch.fnmatch(name, pattern):
+            return marker
+    return None
+
+
+def composefs_enabled(conf: str) -> bool:
+    """True when the [composefs] section of prepare-root.conf enables it."""
+    section = re.search(r"^\[composefs\][^\[]*", conf, re.M)
+    return bool(section and COMPOSEFS_ENABLED.search(section.group(0)))
 
 
 def looks_kept(head: bytes, size: int) -> bool:
     """Objects worth keeping in case a later hardlink names them: PE files and
-    small DER certificates (ostree layers link usr/ paths to object files)."""
-    return head[:2] == b"MZ" or (size < 16384 and head[:1] == b"\x30")
+    small DER certificates and small config files (ostree layers link usr/
+    paths to object files)."""
+    return head[:2] == b"MZ" or (size < 16384 and head[:1] in (b"\x30", b"[", b"#"))
 
 
 def _clean(name: str) -> str:
@@ -312,14 +352,18 @@ def _clean(name: str) -> str:
 
 
 def scan_tar(fileobj, found: dict) -> None:
-    """Fill found["kernel"] = (path, bytes) and found["certs"] = {path: bytes}
-    from one uncompressed tar stream. Hardlinks resolve against kept objects."""
+    """Fill found["kernel"] = (path, bytes), found["certs"] = {path: bytes},
+    found["prepare-root"] = bytes and found["boot"] = {marker} from one
+    uncompressed tar stream. Hardlinks resolve against kept objects."""
     kept: dict[str, bytes] = {}
     pending: dict[str, list[tuple[str, str]]] = {}
     with tarfile.open(fileobj=fileobj, mode="r|") as tar:
         for member in tar:
             name = _clean(member.name)
             kind = wanted(name)
+            marker = boot_marker(name)
+            if marker:
+                found.setdefault("boot", set()).add(marker)
             if member.isfile():
                 f = tar.extractfile(member)
                 if f is None:
@@ -345,6 +389,8 @@ def scan_tar(fileobj, found: dict) -> None:
 def _store(found: dict, kind: str, name: str, data: bytes) -> None:
     if kind == "kernel":
         found.setdefault("kernel", (name, data))
+    elif kind == "prepare-root":
+        found["prepare-root"] = data
     else:
         found.setdefault("certs", {})[name] = data
 
@@ -361,16 +407,25 @@ def read_layer(reg: Registry, layer: dict, found: dict) -> None:
 
 # --- probe -------------------------------------------------------------------
 
-def detect_backend(config: dict, layers: list[dict]) -> str:
-    labels = (config.get("config") or {}).get("Labels") or {}
+def detect_backend(found: dict, labels: dict, layers: list[dict]) -> tuple[str, str]:
+    """(backend, evidence), in the order of the deployer's own probe. Labels
+    decide only when the layers read showed no boot files."""
+    boot = found.get("boot") or set()
+    if "bootupd-grub" in boot or {"bootupd-json", "efi-grub", "efi-shim"} <= boot:
+        return "ostree", "a bootupd GRUB payload"
+    conf = found.get("prepare-root")
+    if conf is not None and composefs_enabled(conf.decode("utf-8", "replace")):
+        return "composefs", "composefs enabled in prepare-root.conf, and no bootupd payload"
+    if "systemd-boot" in boot:
+        return "composefs", "systemd-boot, and no bootupd payload"
     if labels.get("ostree.bootable") or labels.get("ostree.commit") or labels.get("ostree.linux"):
-        return "ostree"
+        return "ostree", "no boot files found; ostree image labels"
     if any("ostree.components" in (layer.get("annotations") or {}) for layer in layers):
-        return "ostree"
-    return "composefs"
+        return "ostree", "no boot files found; rpm-ostree layer annotations"
+    return "composefs", "no boot files found and no ostree labels"
 
 
-def result(ref: str, digest: str, arch: str, labels: dict, backend: str, found: dict) -> dict:
+def result(ref: str, digest: str, arch: str, labels: dict, backend: tuple[str, str], found: dict) -> dict:
     """The output object from what the layers held (no network)."""
     kernel_path, signers, prefix = None, None, ""
     if "kernel" in found:
@@ -390,8 +445,9 @@ def result(ref: str, digest: str, arch: str, labels: dict, backend: str, found: 
         "digest": digest,
         "arch": arch,
         "bootc": bootc,
-        "backend": backend,
-        "bootloader": STACKS[backend],
+        "backend": backend[0],
+        "backendEvidence": backend[1],
+        "bootloader": STACKS[backend[0]],
         "kernelPath": "/" + kernel_path if kernel_path else None,
         "signers": signers or [],
         "certs": certs,
@@ -416,7 +472,7 @@ def probe(ref: str, arch: str = "amd64", all_layers: bool = False) -> dict:
         if "kernel" in found:
             break
         read_layer(reg, layers[i], found)
-    return result(ref, digest, config.get("architecture", arch), labels, detect_backend(config, layers), found)
+    return result(ref, digest, config.get("architecture", arch), labels, detect_backend(found, labels, layers), found)
 
 
 def main(argv: list[str] | None = None) -> int:

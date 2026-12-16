@@ -59,6 +59,7 @@ them. It writes nothing to disk. It needs `openssl`, and Python 3.14 or the
 | `imageRef`, `digest`, `arch` | The image that was read |
 | `bootc` | `true` when the image has the label `containers.bootc=1` |
 | `backend`, `bootloader` | `ostree` and `grub2`, or `composefs` and `systemd-boot` |
+| `backendEvidence` | The file or label that decided `backend` |
 | `kernelPath` | The path of `vmlinuz`, or `null` |
 | `signers` | The subjects of the certificates in the kernel's Authenticode signature |
 | `certs` | The MOK certificates the Windows deployer can import, path to subject |
@@ -66,7 +67,16 @@ them. It writes nothing to disk. It needs `openssl`, and Python 3.14 or the
 | `offerable` | `false` when the image cannot start under Secure Boot after a move from Windows |
 | `reason` | One sentence that tells why |
 
-The rule:
+The backend comes from the files in the image, in the same order as the
+backend probe of the Windows deployer (`deploy.sh`):
+
+1. A bootupd GRUB payload gives `ostree`.
+2. Else, `[composefs] enabled` in `prepare-root.conf` gives `composefs`.
+3. Else, `systemd-bootx64.efi` gives `composefs`.
+
+The image labels decide only when the probe finds none of these files.
+
+The rule for `mokEnroll`:
 
 - If shim trusts the kernel signer (Fedora, Red Hat, CentOS, AlmaLinux and
   others), no key is necessary. The image can also have the akmods key of

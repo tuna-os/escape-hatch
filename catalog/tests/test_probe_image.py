@@ -105,6 +105,13 @@ def test_plan_reads_kernel_and_cert_layers_first():
     assert rest == [0, 6]
 
 
+def test_plan_reads_boot_file_layers_first():
+    layers = [layer("rpm/grub2-efi-x64", "org.chunkah.component"), layer("rpm/shim-x64", "org.chunkah.component"),
+              layer("rpm/bootupd", "org.chunkah.component"), layer("ostree,ostree-libs"), layer("rpm/gtk4", "org.chunkah.component"),
+              layer("rpm/grub2", "org.chunkah.component"), layer("rpm/python-pefile rpm/rust-bootupd", "org.chunkah.component")]
+    assert pi.plan_layers(layers) == ([0, 1, 2, 3, 5, 6], [4])
+
+
 def test_plan_reads_every_layer_of_an_unannotated_image():
     assert pi.plan_layers([layer(None)] * 3) == ([0, 1, 2], [])
 
@@ -154,6 +161,38 @@ def test_scan_tar_reads_plain_files_and_late_link_targets():
     assert set(found["certs"]) == {"usr/share/ublue-os/sb_pubkey.der"}
 
 
+COMPOSEFS_CONF = b"[composefs]\nenabled = yes\n[sysroot]\nreadonly = true\n"
+
+
+@pytest.mark.parametrize("found, labels, backend", [
+    # bluefin, bonito: bootupd ships GRUB, even with composefs enabled (sealed ostree).
+    ({"boot": {"bootupd-grub", "systemd-boot"}, "prepare-root": COMPOSEFS_CONF}, {}, "ostree"),
+    ({"boot": {"bootupd-json", "efi-grub", "efi-shim"}}, {}, "ostree"),
+    # marlin, bootcrew: no bootupd payload, composefs enabled, ostree labels anyway.
+    ({"prepare-root": COMPOSEFS_CONF}, {"ostree.bootable": "1"}, "composefs"),
+    # dakota: systemd-boot and no bootupd payload.
+    ({"boot": {"systemd-boot"}}, {"ostree.bootable": "1"}, "composefs"),
+    # composefs only named outside its section does not count.
+    ({"prepare-root": b"[sysroot]\nenabled = yes\n[composefs]\nenabled = no\n"}, {"ostree.bootable": "1"}, "ostree"),
+    ({}, {}, "composefs"),
+])
+def test_detect_backend_follows_the_deployer(found, labels, backend):
+    assert pi.detect_backend(found, labels, [])[0] == backend
+
+
+def test_scan_tar_records_boot_files_through_links():
+    conf = b"[composefs]\nenabled = yes\n"
+    stream = tar_bytes([
+        ("sysroot/ostree/repo/objects/aa/c.file", conf, None),
+        ("usr/lib/ostree/prepare-root.conf", b"", "sysroot/ostree/repo/objects/aa/c.file"),
+        ("usr/lib/bootupd/updates/EFI/fedora/grubx64.efi", b"", "sysroot/ostree/repo/objects/zz/missing.file"),
+    ])
+    found = {}
+    pi.scan_tar(stream, found)
+    assert found["prepare-root"] == conf
+    assert found["boot"] == {"bootupd-grub"}
+
+
 @pytest.mark.parametrize("ref, host, repo, reference", [
     ("ghcr.io/ublue-os/bluefin:stable", "ghcr.io", "ublue-os/bluefin", "stable"),
     ("quay.io/almalinuxorg/atomic-desktop-gnome:10", "quay.io", "almalinuxorg/atomic-desktop-gnome", "10"),
@@ -192,7 +231,7 @@ def test_result_reads_a_signed_kernel_and_its_cert(tmp_path):
     der = openssl("x509", "-in", str(crt), "-outform", "DER")
     found = {"kernel": ("usr/lib/modules/6.1.0/vmlinuz", pe(pkcs7)),
              "certs": {"etc/pki/akmods/certs/akmods-ublue.der": der}}
-    out = pi.result("ghcr.io/x/y:stable", "sha256:d", "amd64", {"containers.bootc": "1"}, "ostree", found)
+    out = pi.result("ghcr.io/x/y:stable", "sha256:d", "amd64", {"containers.bootc": "1"}, ("ostree", "test"), found)
     assert out["signers"] and "Universal Blue" in out["signers"][0]
     assert out["kernelPath"] == "/usr/lib/modules/6.1.0/vmlinuz"
     assert (out["mokEnroll"], out["offerable"], out["bootloader"]) == ("universalblue", True, "grub2")
@@ -203,5 +242,5 @@ def test_result_reads_a_signed_kernel_and_its_cert(tmp_path):
 @needs_openssl
 def test_result_refuses_an_image_without_the_bootc_label():
     found = {"kernel": ("usr/lib/modules/6.1.0/vmlinuz", pe(None))}
-    out = pi.result("ghcr.io/x/y:stable", "", "amd64", {}, "composefs", found)
+    out = pi.result("ghcr.io/x/y:stable", "", "amd64", {}, ("composefs", "test"), found)
     assert (out["offerable"], out["bootloader"], out["signers"]) == (False, "systemd-boot", [])
