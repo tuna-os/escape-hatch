@@ -28,12 +28,16 @@
 # while their proofs are pending, so a pull request must not exist before its
 # install run passes.
 #
-# Limits of GITHUB_TOKEN (the only credential here):
-# - A branch push or a pull request made with it starts no workflows. So the
-#   install run is called in this run, on the pushed commit, and the pull
-#   request body tells the reviewer to close and reopen it to start CI.
-# - The repository setting "Allow GitHub Actions to create and approve pull
-#   requests" must be on (iso-builder-catalog-refresh.yml needs it too).
+# Credentials:
+# - The org secret BST_BOT_TOKEN pushes the intake branch and opens the pull
+#   request, so that the pull request starts CI. Only those two steps read
+#   it, and neither runs a script from the repository or reads the listing
+#   except through files. No workflow runs on a push to an intake/* branch.
+# - Without that secret, both steps fall back to GITHUB_TOKEN. Its pull
+#   request starts no workflows, and the body then tells the reviewer to close
+#   and reopen it. With GITHUB_TOKEN the repository setting "Allow GitHub
+#   Actions to create and approve pull requests" must be on.
+# - GITHUB_TOKEN does everything else (issues, branch deletion, the E2E).
 #
 # The bootables.org catalog is input from other people. Its fields go to the
 # scripts through files and environment variables, never into a run: script.
@@ -108,13 +112,14 @@ jobs:
             "$RUNNER_TEMP/bootables.json"
 
       # Open issues and pull requests from this workflow carry the listing in a
-      # marker; select holds those listings out.
+      # marker; select holds those listings out. The pull requests come from
+      # the bot token's account, so this reads every open issue.
       - name: List open intake issues and pull requests
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh api --paginate "repos/$GITHUB_REPOSITORY/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100" \
+          gh api --paginate "repos/$GITHUB_REPOSITORY/issues?state=open&per_page=100" \
             --jq '.[] | {number, body}' | jq -s . > "$RUNNER_TEMP/open.json"
           jq length "$RUNNER_TEMP/open.json"
 
@@ -161,3 +166,5 @@ jobs:
     with:
       listing: ${{ toJSON(matrix.listing) }}
       max_compressed_gib: ${{ inputs.max_compressed_gib || '5' }}
+    secrets:
+      BST_BOT_TOKEN: ${{ secrets.BST_BOT_TOKEN }}

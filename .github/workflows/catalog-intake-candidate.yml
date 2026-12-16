@@ -13,6 +13,11 @@ on:
     inputs:
       listing: { type: string, required: true }
       max_compressed_gib: { type: string, default: '5' }
+    secrets:
+      # A bot token, so the intake branch push and the pull request start CI.
+      # Only the push step and the pull request step read it; without it they
+      # use GITHUB_TOKEN, and the pull request then starts no CI.
+      BST_BOT_TOKEN: { required: false }
 
 permissions: {}
 
@@ -41,10 +46,13 @@ jobs:
         with:
           path: tools
           persist-credentials: false
-      - uses: actions/checkout@v7.0.1  # zizmor: ignore[artipacked] the push step pushes the intake branch with these credentials
+      # No stored credentials: the steps below run repository code and read
+      # the listing. The push step authenticates that one push itself.
+      - uses: actions/checkout@v7.0.1
         with:
           ref: main
           path: target
+          persist-credentials: false
       - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: target/windows/app/go.mod
@@ -120,8 +128,11 @@ jobs:
           ENTRY_ID: ${{ steps.apply.outputs.id }}
           KEY: ${{ steps.listing.outputs.key }}
           IMAGE: ${{ steps.listing.outputs.ref }}
+          PUSH_TOKEN: ${{ secrets.BST_BOT_TOKEN || github.token }}
         run: |
           set -euo pipefail
+          [[ "$ENTRY_ID" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]] || { echo "::error::bad entry id"; exit 1; }
+          auth="http.https://github.com/.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$PUSH_TOKEN" | base64 -w0)"
           branch="intake/$ENTRY_ID"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -131,10 +142,10 @@ jobs:
             -m "Listing $KEY, image $IMAGE. Experimental. Written by catalog-intake.yml from catalog/scripts/probe_image.py."
           # A branch left by an earlier run has no pull request (select holds
           # out listings with one): delete it rather than force-push.
-          if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
-            git push --quiet origin --delete "$branch"
+          if git -c "$auth" ls-remote --exit-code --heads origin "$branch" >/dev/null; then
+            git -c "$auth" push --quiet origin --delete "$branch"
           fi
-          git push --quiet origin "HEAD:refs/heads/$branch"
+          git -c "$auth" push --quiet origin "HEAD:refs/heads/$branch"
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Summary
@@ -195,7 +206,6 @@ jobs:
       pull-requests: write
       issues: write
     env:
-      GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       KEY: ${{ needs.prepare.outputs.key }}
       NAME: ${{ needs.prepare.outputs.name }}
@@ -206,22 +216,27 @@ jobs:
       E2E_RESULT: ${{ needs.e2e.result }}
       FLAKE: ${{ needs.e2e.outputs.flake_verdict }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      PASSED: ${{ needs.prepare.outputs.verdict == 'ready' && needs.e2e.result == 'success' }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - name: Open the pull request, or record the failure
+      # Writes the title and body of the pull request or the issue to files.
+      # No token here.
+      - name: Write the pull request or the issue
+        id: text
+        env:
+          HAS_BOT_TOKEN: ${{ secrets.BST_BOT_TOKEN != '' }}
         run: |
           set -euo pipefail
           key=$KEY
           [[ "$key" =~ ^[A-Za-z0-9-]+/[a-z0-9-]+$ ]] || { echo "::error::bad listing key"; exit 1; }
+          [[ "$ENTRY_ID" =~ ^([a-z0-9]+(-[a-z0-9]+)*)?$ ]] || { echo "::error::bad entry id"; exit 1; }
           marker="<!-- catalog-intake: $key -->"
-          branch="intake/$ENTRY_ID"
-          reason=$REASON
+          echo "marker=$marker" >> "$GITHUB_OUTPUT"
           mkdir -p work
-          outcome=""
-          if [ "$VERDICT" = ready ] && [ "$E2E_RESULT" = success ]; then
-            body=work/pr.md
+          if [ "$PASSED" = true ]; then
+            printf 'feat(catalog): offer %s on Windows, from bootables.org' "$NAME" > work/title.txt
             {
               echo "$marker"
               echo "The catalog intake took bootables.org listing \`$key\` (\`$IMAGE\`) to an install run, and the run passed."
@@ -229,45 +244,72 @@ jobs:
               echo "- **Install run (evidence):** $RUN_URL"
               echo "- The entry is \`experimental\`. \`mokEnroll\`, the boot stack and the backend come from \`catalog/scripts/probe_image.py\` (probe in the run's \`intake-*\` artifact)."
               echo "- The run drove the Windows installer GUI on this branch's commit, with BitLocker off."
-              echo
-              echo "**CI did not start on this pull request.** GitHub does not run workflows for a pull request that GITHUB_TOKEN opens. Close and reopen this pull request to run CI before you merge."
-            } > "$body"
-            gh pr create --base main --head "$branch" \
-              --title "feat(catalog): offer $NAME on Windows, from bootables.org" --body-file "$body"
-            outcome="pull request opened"
-          else
-            if [ "$VERDICT" = ready ]; then
-              # Delete the branch: no pull request may come from a failed proof.
-              gh api -X DELETE "repos/$GH_REPO/git/refs/heads/$branch" || true
-              if [ "$E2E_RESULT" = cancelled ] || [ -n "$FLAKE" ]; then
-                echo "## \`$key\`: install run ${E2E_RESULT}${FLAKE:+ (flake: $FLAKE)}; no issue, the next run takes it again" >> "$GITHUB_STEP_SUMMARY"
-                exit 0
+              if [ "$HAS_BOT_TOKEN" != true ]; then
+                echo
+                echo "**CI did not start on this pull request.** GitHub does not run workflows for a pull request that GITHUB_TOKEN opens. Close and reopen this pull request to run CI before you merge."
               fi
-              VERDICT=e2e-failed
-              reason="The install run did not pass. Read the run's E2E evidence artifact for the failed assertions."
-            elif [ "$VERDICT" = probe-error ]; then
-              echo "## \`$key\`: the probe could not read the image; no issue, the next run takes it again" >> "$GITHUB_STEP_SUMMARY"
+            } > work/pr.md
+            exit 0
+          fi
+          verdict=$VERDICT
+          reason=$REASON
+          if [ "$VERDICT" = ready ]; then
+            if [ "$E2E_RESULT" = cancelled ] || [ -n "$FLAKE" ]; then
+              echo "## \`$key\`: install run ${E2E_RESULT}${FLAKE:+ (flake: $FLAKE)}; no issue, the next run takes it again" >> "$GITHUB_STEP_SUMMARY"
+              echo "issue=false" >> "$GITHUB_OUTPUT"
               exit 0
             fi
-            body=work/issue.md
-            {
-              echo "$marker"
-              echo "The catalog intake did not add bootables.org listing \`$key\` (\`$IMAGE\`) to the Windows catalog."
-              echo
-              echo "- **Verdict:** \`$VERDICT\`"
-              echo "- **Reason:** $reason"
-              echo "- **Run:** $RUN_URL"
-              echo
-              echo "This issue holds the listing out of the nightly intake. Close it to try again, or add the listing to \`catalog/intake-skip.json\` with a recheck date."
-            } > "$body"
-            number=$(gh api --paginate "repos/$GH_REPO/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100" \
-              --jq ".[] | select(.pull_request == null) | select(.body // \"\" | contains(\"$marker\")) | .number" | head -1)
-            if [ -n "$number" ]; then
-              gh issue comment "$number" --body-file "$body"
-              outcome="issue #$number updated"
-            else
-              gh issue create --title "Catalog intake: $key did not pass ($VERDICT)" --body-file "$body"
-              outcome="issue opened"
-            fi
+            verdict=e2e-failed
+            reason="The install run did not pass. Read the run's E2E evidence artifact for the failed assertions."
+          elif [ "$VERDICT" = probe-error ]; then
+            echo "## \`$key\`: the probe could not read the image; no issue, the next run takes it again" >> "$GITHUB_STEP_SUMMARY"
+            echo "issue=false" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
-          echo "## \`$key\`: $VERDICT, $outcome" >> "$GITHUB_STEP_SUMMARY"
+          echo "issue=true" >> "$GITHUB_OUTPUT"
+          printf 'Catalog intake: %s did not pass (%s)' "$key" "$verdict" > work/title.txt
+          {
+            echo "$marker"
+            echo "The catalog intake did not add bootables.org listing \`$key\` (\`$IMAGE\`) to the Windows catalog."
+            echo
+            echo "- **Verdict:** \`$verdict\`"
+            echo "- **Reason:** $reason"
+            echo "- **Run:** $RUN_URL"
+            echo
+            echo "This issue holds the listing out of the nightly intake. Close it to try again, or add the listing to \`catalog/intake-skip.json\` with a recheck date."
+          } > work/issue.md
+
+      # The bot token opens the pull request, so that it starts CI. This step
+      # runs only gh with the files above.
+      - name: Open the pull request
+        if: env.PASSED == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.BST_BOT_TOKEN || github.token }}
+        run: |
+          set -euo pipefail
+          gh pr create --base main --head "intake/$ENTRY_ID" --title "$(cat work/title.txt)" --body-file work/pr.md
+          echo "## \`$KEY\`: pull request opened" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Delete the intake branch
+        if: env.PASSED != 'true' && env.VERDICT == 'ready'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # No pull request may come from a failed proof.
+        run: gh api -X DELETE "repos/$GH_REPO/git/refs/heads/intake/$ENTRY_ID" || true
+
+      - name: Open or update the intake issue
+        if: env.PASSED != 'true' && steps.text.outputs.issue == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MARKER: ${{ steps.text.outputs.marker }}
+        run: |
+          set -euo pipefail
+          number=$(gh api --paginate "repos/$GH_REPO/issues?state=open&per_page=100" \
+            --jq '.[] | select(.pull_request == null) | select((.body // "") | contains(env.MARKER)) | .number' | head -1)
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --body-file work/issue.md
+            echo "## \`$KEY\`: issue #$number updated" >> "$GITHUB_STEP_SUMMARY"
+          else
+            gh issue create --title "$(cat work/title.txt)" --body-file work/issue.md
+            echo "## \`$KEY\`: issue opened" >> "$GITHUB_STEP_SUMMARY"
+          fi
