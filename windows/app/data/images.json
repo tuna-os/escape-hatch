@@ -340,5 +340,20 @@
     "composeFs": true,
     "family": "debian",
     "status": "experimental"
+  },
+  {
+    "id": "bluefin-lts",
+    "name": "Bluefin LTS",
+    "emoji": "🐟",
+    "base": "Universal Blue (CentOS Stream 10)",
+    "desktop": "gnome",
+    "desktopName": "GNOME",
+    "imageRef": "ghcr.io/ublue-os/bluefin:lts",
+    "description": "Bluefin on CentOS Stream 10, with long-term support and few changes.",
+    "bootloader": "grub2",
+    "composeFs": false,
+    "family": "el10",
+    "status": "experimental",
+    "mokEnroll": "universalblue"
   }
 ]

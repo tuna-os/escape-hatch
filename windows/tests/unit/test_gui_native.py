@@ -501,7 +501,12 @@ class WorkflowTests(unittest.TestCase):
     def test_brands_match_the_workflow_choice(self):
         for image, brand in (('ghcr.io/projectbluefin/bluefin:stable', 'bluefin'),
                              ('ghcr.io/projectbluefin/dakota:latest', 'bluefin'),
-                             ('ghcr.io/example/unclaimed:latest', 'wootc')):
+                             ('ghcr.io/example/unclaimed:latest', 'wootc'),
+                             # The Bluefin installer offers only bluefin and
+                             # dakota: an LTS run drives the generic installer,
+                             # which offers it (run 49731253095).
+                             ('ghcr.io/ublue-os/bluefin:lts', 'wootc'),
+                             ('ghcr.io/tuna-os/yellowfin:gnome', 'wootc')):
             result = subprocess.run(['bash', str(BRAND_SCRIPT), image], text=True, capture_output=True)
             self.assertEqual(result.stdout.strip(), brand, result.stderr)
 

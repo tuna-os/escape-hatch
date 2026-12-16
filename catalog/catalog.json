@@ -558,6 +558,25 @@
           "imageRef": "ghcr.io/tuna-os/flounder:gnome"
         }
       }
+    },
+    {
+      "id": "bluefin-lts",
+      "name": "Bluefin LTS",
+      "description": "Bluefin on CentOS Stream 10, with long-term support and few changes.",
+      "emoji": "🐟",
+      "base": "Universal Blue (CentOS Stream 10)",
+      "desktop": "gnome",
+      "desktopName": "GNOME",
+      "family": "el10",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/ublue-os/bluefin:lts",
+          "status": "experimental",
+          "bootloader": "grub2",
+          "mokEnroll": "universalblue"
+        }
+      }
     }
   ]
 }
