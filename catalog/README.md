@@ -67,6 +67,7 @@ them. It writes nothing to disk. It needs `openssl`, and Python 3.14 or the
 | `offerable` | `false` when the image cannot start under Secure Boot after a move from Windows |
 | `reason` | One sentence that tells why |
 | `compressedSize` | The sum of the layer sizes in the manifest, in bytes |
+| `migrationTools` | `flatpak` and `cups`: `true`, `false` or `null` (unknown). The E2E migration checks need both |
 | `firstBootReboot` | The enabled units in the layers that the probe read that restart the computer at the first boot to set kernel arguments |
 
 The backend comes from the files in the image, in the same order as the
@@ -117,6 +118,7 @@ because a bot can merge a green pull request before its proof runs.
    - the probe says that the Windows installer cannot offer the image
    - the image is larger than the disk budget of the E2E (5 GiB compressed)
    - the image enables a unit that restarts the computer at the first boot
+   - the image has no flatpak or no CUPS (the E2E migration checks use them)
    - the E2E installer does not offer the image
 4. It adds the entry as `experimental` on the branch `intake/<id>`, from
    `main`. It updates the generated copies and the tests that pin the Windows
@@ -126,9 +128,11 @@ because a bot can merge a green pull request before its proof runs.
    the run fails, it deletes the branch and opens or updates one issue for the
    listing.
 
-The pull request and the issue start no workflows, because GITHUB_TOKEN made
-them. Close and reopen the pull request to run CI. An open intake issue stops
-the selection of its listing. Close the issue to try the listing again.
+The organization secret `BST_BOT_TOKEN` pushes the branch and opens the pull
+request, so the pull request starts CI. Without that secret, GITHUB_TOKEN does
+these steps, and the pull request starts no CI. Then close and reopen the pull
+request to run CI. An open intake issue stops the selection of its listing.
+Close the issue to try the listing again.
 
 `intake-skip.json` holds listings out until a date. Give each entry a
 `reason`, the run that is the `evidence`, and a `recheck` date. After that

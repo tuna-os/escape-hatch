@@ -148,6 +148,8 @@ PROBE = {"imageRef": "ghcr.io/astrovm/amyos:fedora", "offerable": True, "reason"
     ({"offerable": False, "reason": "unsigned kernel"}, "not-offerable"),
     ({"compressedSize": int(5.25 * ie.GIB)}, "too-large"),
     ({"firstBootReboot": ["bazzite-hardware-setup.service"]}, "first-boot-reboot"),
+    ({"migrationTools": {"flatpak": False, "cups": True}}, "missing-migration-tools"),
+    ({"migrationTools": {"flatpak": None, "cups": None}}, "ready"),
 ])
 def test_gate(change, verdict):
     assert ie.gate({**PROBE, **change}, 5.0)[0] == verdict

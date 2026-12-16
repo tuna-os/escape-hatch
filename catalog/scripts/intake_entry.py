@@ -195,6 +195,10 @@ def gate(probe: dict, max_compressed_gib: float) -> tuple[str, str]:
     if units:
         return "first-boot-reboot", (f"it enables {', '.join(units)}, which reboots on first boot to apply kernel "
                                      "arguments; after a move from Windows that reboot comes back in Windows")
+    missing = [tool for tool, there in (probe.get("migrationTools") or {}).items() if there is False]
+    if missing:
+        return "missing-migration-tools", (f"the image has no {' and no '.join(missing)}; the E2E migration checks "
+                                           "need them (apps-flatpak-install, printers)")
     if probe.get("backend") not in ("ostree", "composefs"):
         return "not-offerable", "the probe found no supported backend"
     return "ready", "the probe found nothing that stops an install run"
