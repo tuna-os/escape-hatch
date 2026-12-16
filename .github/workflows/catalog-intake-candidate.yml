@@ -106,7 +106,9 @@ jobs:
           cmp catalog/catalog.json linux/tunaos_media_writer/data/catalog.json
           python3 macos/scripts/sync-catalog.py --check
           python3 brand/apply.py --check
-          test -z "$(gofmt -l windows/app)"
+          # Only the files apply edits: CI does not hold windows/app to gofmt.
+          unformatted=$(gofmt -l windows/app/catalog_sources_test.go windows/app/catalog_mok_test.go)
+          [ -z "$unformatted" ] || { echo "::error::gofmt needed: $unformatted"; exit 1; }
           (cd windows/app && go test -run 'TestEmbeddedCatalog|TestCatalogMok' .)
           (cd windows && bats tests/unit/mok-enrollment.bats)
 
