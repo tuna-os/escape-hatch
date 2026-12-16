@@ -58,6 +58,7 @@ WAYLAND_DISPLAY = "wayland-0"
 MONITOR = "1280x800"
 KEY_TAB = 0xFF09
 KEY_RETURN = 0xFF0D
+KEY_SPACE = 0x20
 MAX_TABS = 120
 # The callers that GNOME Shell's Screenshot API accepts (js/ui/screenshot.js).
 SCREENSHOT_ALLOWED = (
@@ -431,6 +432,38 @@ class Person:
         log(f"activate {what}")
         self.session.key(KEY_RETURN)
 
+    def open_row(self, role: str, name: str, what: str, tries: int = 4) -> None:
+        """Activate a list row and check that the page moved on. A Return that
+        the shell hands to the window before it takes keyboard focus is lost
+        without a trace (the row keeps its focus ring and the start page stays),
+        so ask again, and finally through the accessibility action."""
+
+        def gone() -> bool:
+            return find(self.app, role=role, name=name) is None
+
+        for attempt in range(1, tries + 1):
+            row = find(self.app, role=role, name=name)
+            if row is None:
+                return
+            if attempt < tries:
+                self.activate(row, what)
+            else:
+                log(f"activate {what} through the accessibility action")
+                try:
+                    action = row.get_action_iface()
+                    if action is None or not action.do_action(0):
+                        self.session.key(KEY_SPACE)
+                except GLib.Error:
+                    self.session.key(KEY_SPACE)
+            try:
+                wait_for(gone, 6, f"{what} to open", alive=self.app_alive)
+                return
+            except DriverError as exc:
+                if "stopped while" in str(exc):
+                    raise
+                log(f"{what}: the page did not change (attempt {attempt}/{tries})")
+        wait_for(gone, 6, f"{what} to open", alive=self.app_alive)
+
     def focus(self, node, what: str) -> None:
         self._tab_until(lambda: node if state(node, Atspi.StateType.FOCUSED) else None, what)
 
@@ -485,11 +518,11 @@ def run(args, session: Session) -> str:
     session.person = person
 
     # 1. The start page.
-    row = person.wait("the start page", 60, role="list item", name=strings.MODE_MIGRATE)
+    person.wait("the start page", 60, role="list item", name=strings.MODE_MIGRATE)
     session.leave_overview()
     session.screenshot("start")
     person.dump("start")
-    person.activate(row, strings.MODE_MIGRATE)
+    person.open_row("list item", strings.MODE_MIGRATE, strings.MODE_MIGRATE)
 
     # 2. Probe, then the list of systems.
     log("probing this computer (bootc status, pkexec bootc status, bootc-rebase status)")
