@@ -109,7 +109,7 @@ because a bot can merge a green pull request before its proof runs.
    must have an amd64 image and must be available to Escape Hatch. No
    `imageRef` in the catalog can have its `image:tag`. The workflow does not
    select these listings:
-   - `:latest` tags, and images that are not on ghcr.io
+   - images without an explicit tag, and images that are not on ghcr.io
    - images without a desktop, and images for Apple T2 or server hardware
    - listings in `intake-skip.json`, before their `recheck` date
    - listings with an open intake issue or pull request

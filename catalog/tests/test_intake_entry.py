@@ -73,7 +73,7 @@ def test_select_leaves_out_images_the_catalog_has():
     ({"stale": True}, "hidden"),
     ({"check": {"ok": False}}, "check-fails"),
     ({"ref": "quay.io/a/b:1"}, "not-ghcr"),
-    ({"ref": "ghcr.io/a/b:latest"}, "latest"),
+    ({"ref": "ghcr.io/a/b"}, "bad-ref"),
     ({"ref": "ghcr.io/A/b:1"}, "bad-ref"),
     ({"ref": "ghcr.io/a/b:1;reboot"}, "bad-ref"),
     ({"desktop": "none"}, "no-desktop"),
@@ -117,9 +117,14 @@ def test_an_open_intake_issue_holds_a_listing():
 
 def test_a_named_listing_skips_the_skip_list_but_not_the_rules():
     skip = {"skip": {"astrovm/amyos": {"reason": "failed", "recheck": "2027-01-01"}}}
-    entries = [bootables_entry(), bootables_entry("o", "aa", "ghcr.io/o/aa:latest")]
+    entries = [bootables_entry(), bootables_entry("o", "aa", "ghcr.io/o/aa")]
     assert keys(run_select(entries, skip, only="astrovm/amyos")) == ["astrovm/amyos"]
     assert keys(run_select(entries, skip, only="o/aa")) == []
+
+
+def test_an_explicit_latest_tag_is_a_candidate():
+    out = run_select([bootables_entry("o", "aa", "ghcr.io/o/aa:latest")])
+    assert (keys(out), out["ineligible"]) == (["o/aa"], [])
 
 
 def test_select_cleans_text_from_the_listing():

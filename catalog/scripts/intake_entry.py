@@ -133,7 +133,7 @@ def ineligible(entry: dict, item: dict) -> tuple[str, str] | None:
         ("hidden", "hidden or stale on bootables.org", bool(entry.get("hidden") or entry.get("stale"))),
         ("check-fails", "its bootables.org check fails", (entry.get("check") or {}).get("ok") is not True),
         ("not-ghcr", "the Windows catalog offers only ghcr.io images", not ref.startswith("ghcr.io/")),
-        ("latest", "the catalog refuses :latest refs; the listing needs a named tag", ref.endswith(":latest")),
+        # An explicit tag is required (":latest" is one); a bare name is not in the form.
         ("bad-ref", "the image reference is not in the catalog's form", not IMAGE_REF.fullmatch(ref)),
         ("no-desktop", "no desktop", item["desktop"] == "none"),
     )
