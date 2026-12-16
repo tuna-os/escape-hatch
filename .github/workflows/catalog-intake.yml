@@ -44,6 +44,11 @@
 name: Catalog intake
 
 on:
+  # TEMPORARY, for the third proof run (PR-opening path). The next commit
+  # removes this trigger and the push defaults below.
+  push:
+    branches: [feat/bootables-intake]
+    paths: [.github/workflows/catalog-intake.yml]
   schedule:
     # After the bootables.org publish (about 05:40 UTC) of the day before,
     # and clear of the E2E nightly (05:11).
@@ -126,8 +131,8 @@ jobs:
       - name: Select listings
         id: select
         env:
-          MAX_CANDIDATES: ${{ inputs.max_candidates || 2 }}
-          LISTING: ${{ inputs.listing }}
+          MAX_CANDIDATES: ${{ inputs.max_candidates || (github.event_name == 'push' && 1) || 2 }}
+          LISTING: ${{ inputs.listing || (github.event_name == 'push' && 'ublue-os/bluefin-nvidia-open' || '') }}
         run: |
           set -euo pipefail
           python3 catalog/scripts/intake_entry.py select \
