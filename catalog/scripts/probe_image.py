@@ -40,6 +40,7 @@ import subprocess
 import sys
 import tarfile
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -146,6 +147,20 @@ def decide(signers: list[str] | None, certs: dict[str, str]) -> tuple[str | None
 
 # --- registry ----------------------------------------------------------------
 
+# Registries rate-limit anonymous pulls (ghcr.io answers 429 to a burst of
+# blob requests); wait and try again instead of failing the probe.
+RETRY_CODES = (429, 500, 502, 503, 504)
+RETRIES = 6
+
+
+def retry_delay(retry_after: str | None, attempt: int) -> float:
+    """Seconds to wait before retry `attempt` (0-based): the server's
+    Retry-After when it gives seconds, else 5, 10, 20 ... capped at 120."""
+    if retry_after and retry_after.strip().isdigit():
+        return min(float(retry_after), 300.0)
+    return min(5.0 * 2 ** attempt, 120.0)
+
+
 REF = re.compile(r"([^/]+)/([a-z0-9._/-]+?)(?::([\w][\w.-]{0,127}))?(?:@(sha256:[0-9a-f]{64}))?")
 
 
@@ -160,7 +175,8 @@ class Registry:
 
     def _open(self, path: str, accept: str | None = None):
         url = f"https://{self.host}/v2/{self.repo}/{path}"
-        for attempt in range(2):
+        authed = False
+        for attempt in range(RETRIES + 1):
             headers = {"User-Agent": USER_AGENT}
             if accept:
                 headers["Accept"] = accept
@@ -169,9 +185,13 @@ class Registry:
             try:
                 return urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=120)
             except urllib.error.HTTPError as exc:
-                if exc.code != 401 or attempt:
+                if exc.code == 401 and not authed:
+                    authed = True
+                    self.token = self._anonymous_token(exc.headers.get("WWW-Authenticate", ""))
+                    continue
+                if exc.code not in RETRY_CODES or attempt == RETRIES:
                     raise
-                self.token = self._anonymous_token(exc.headers.get("WWW-Authenticate", ""))
+                time.sleep(retry_delay(exc.headers.get("Retry-After"), attempt))
         raise AssertionError("unreachable")
 
     def _anonymous_token(self, challenge: str) -> str:

@@ -164,6 +164,14 @@ def test_registry_parses_refs(ref, host, repo, reference):
     assert (reg.host, reg.repo, reg.reference) == (host, repo, reference)
 
 
+@pytest.mark.parametrize("retry_after, attempt, delay", [
+    ("30", 0, 30.0), ("9999", 0, 300.0), (None, 0, 5.0), (None, 2, 20.0), (None, 9, 120.0),
+    ("Wed, 21 Oct 2026 07:28:00 GMT", 1, 10.0),
+])
+def test_retry_delay(retry_after, attempt, delay):
+    assert pi.retry_delay(retry_after, attempt) == delay
+
+
 def test_registry_needs_a_host():
     with pytest.raises(ValueError):
         pi.Registry("ublue-os/bluefin:stable")
