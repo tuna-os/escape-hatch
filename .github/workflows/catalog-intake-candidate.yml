@@ -50,7 +50,8 @@ jobs:
       # the listing. The push step authenticates that one push itself.
       - uses: actions/checkout@v7.0.1
         with:
-          ref: main
+          # TEMPORARY: main + the login-keyring fix (#272), for the proof run.
+          ref: fix/oo7-keyring-check-dbus-broker
           path: target
           persist-credentials: false
       - uses: actions/setup-go@v7.1.0
