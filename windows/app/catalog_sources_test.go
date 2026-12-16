@@ -29,27 +29,6 @@ func TestEmbeddedCatalogStatusesAreReviewed(t *testing.T) {
 		"dakota-nvidia": "experimental",
 		"grouper-gnome": "green", "flounder-gnome-sid": "green",
 		"ohio": "experimental",
-		// Added from bootables.org with probe_image.py; no install run yet.
-		"bluefin-dx":                "experimental",
-		"bluefin-nvidia-open":       "experimental",
-		"bluefin-dx-nvidia-open":    "experimental",
-		"bluefin-lts":               "experimental",
-		"bluefin-gdx":               "experimental",
-		"aurora-dx":                 "experimental",
-		"aurora-nvidia-open":        "experimental",
-		"aurora-dx-nvidia-open":     "experimental",
-		"bazzite-gnome":             "experimental",
-		"bazzite-gnome-nvidia-open": "experimental",
-		"bazzite-gnome-nvidia":      "experimental",
-		"bazzite-dx":                "experimental",
-		"bazzite-dx-gnome":          "experimental",
-		"bazzite-dx-nvidia":         "experimental",
-		"bazzite-dx-nvidia-gnome":   "experimental",
-		"razorfin":                  "experimental",
-		"razorfin-nvidia-open":      "experimental",
-		"razorfin-dx":               "experimental",
-		"razorfin-dx-nvidia-open":   "experimental",
-		"amyos":                     "experimental",
 	}
 	if len(embeddedCatalog) != len(wantStatuses) {
 		t.Fatalf("catalog membership changed without wootc review: %d", len(embeddedCatalog))
