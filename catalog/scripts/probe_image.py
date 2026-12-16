@@ -1,0 +1,420 @@
+#!/usr/bin/env python3
+"""Probe a bootc image for what the Windows migrate path needs to know.
+
+    probe_image.py IMAGEREF [--arch amd64] [--all-layers]
+
+Prints one JSON object on stdout:
+
+    {"imageRef", "digest", "arch", "bootc", "backend", "bootloader",
+     "kernelPath", "signers", "certs", "mokEnroll", "offerable", "reason"}
+
+- `signers`: subjects of the certificates in the kernel's Authenticode
+  signature (empty when the kernel is unsigned).
+- `certs`: the MOK certificates the Windows deployer can harvest
+  (windows/payload/deployer/deploy.sh: /usr/share/ublue-os/sb_pubkey.der,
+  /etc/pki/akmods/certs/*.der, /usr/share/ublue-os/certs/*.der), path -> subject.
+- `mokEnroll`: the catalog value, "universalblue" or null.
+- `offerable`: false when the deployer cannot boot the image under Secure Boot
+  (unsigned kernel, unknown signer, or a key it cannot enroll). `reason` says
+  why in one sentence.
+
+Exit 0 when the probe finished (offerable or not); exit 2, with
+{"imageRef", "error"} on stdout, when the image could not be read. The probe
+downloads only the layers that can hold the kernel or a MOK certificate when
+the layers are annotated (chunkah `org.chunkah.component`, rpm-ostree
+`ostree.components`); otherwise it streams every layer. Nothing is written to
+disk. Needs `openssl`, and for zstd layers Python 3.14+ or the `zstd` command.
+
+The CLI and the output keys are a contract: a nightly workflow calls this
+script. Add keys; do not rename or remove them.
+"""
+from __future__ import annotations
+
+import argparse
+import fnmatch
+import json
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import tarfile
+import threading
+import urllib.error
+import urllib.parse
+import urllib.request
+
+USER_AGENT = "escape-hatch-catalog-probe"
+MANIFEST_TYPES = ", ".join((
+    "application/vnd.oci.image.index.v1+json",
+    "application/vnd.docker.distribution.manifest.list.v2+json",
+    "application/vnd.oci.image.manifest.v1+json",
+    "application/vnd.docker.distribution.manifest.v2+json",
+))
+
+# The only password the Windows deployer uses (deploy.sh, queue_mok_enrollment).
+UNIVERSALBLUE = "universalblue"
+# Certificates the deployer harvests and queues for enrollment.
+MOK_CERT_GLOBS = (
+    "usr/share/ublue-os/sb_pubkey.der",
+    "etc/pki/akmods/certs/*.der",
+    "usr/share/ublue-os/certs/*.der",
+)
+KERNEL_GLOB = "usr/lib/modules/*/vmlinuz"
+
+# Kernel signers that shim trusts through the Microsoft UEFI CA: no MOK needed.
+SHIM_TRUSTED_SIGNERS = (
+    re.compile(r"Fedora Secure Boot Signer"),
+    re.compile(r"Red Hat Secure Boot"),
+    re.compile(r"CentOS Secure Boot"),
+    re.compile(r"AlmaLinux"),
+    re.compile(r"Rocky Linux Secure Boot"),
+    re.compile(r"Debian Secure Boot"),
+    re.compile(r"Canonical Ltd\. Secure Boot"),
+    re.compile(r"SUSE Linux Enterprise Secure Boot|openSUSE Secure Boot"),
+)
+UBLUE_SIGNER = re.compile(r"O ?= ?Universal Blue\b")
+
+# wootc's reviewed boot stacks (windows/app/catalog_sync.py SUPPORTED_STACKS).
+STACKS = {"ostree": "grub2", "composefs": "systemd-boot"}
+
+
+# --- PE / Authenticode -------------------------------------------------------
+
+def pe_signature(data: bytes) -> bytes | None:
+    """The PKCS#7 blob of a PE file's Authenticode signature, or None when the
+    file is a PE without a signature. Raises ValueError when it is not a PE."""
+    if len(data) < 0x40 or data[:2] != b"MZ":
+        raise ValueError("the kernel is not a PE file (no MZ header)")
+    pe = struct.unpack_from("<I", data, 0x3C)[0]
+    if data[pe:pe + 4] != b"PE\0\0":
+        raise ValueError("the kernel is not a PE file (no PE header)")
+    opt = pe + 24
+    magic = struct.unpack_from("<H", data, opt)[0]
+    if magic not in (0x10B, 0x20B):
+        raise ValueError(f"unknown PE optional header magic {magic:#x}")
+    directories = opt + (96 if magic == 0x10B else 112)
+    count = struct.unpack_from("<I", data, directories - 4)[0]
+    if count <= 4:
+        return None
+    offset, size = struct.unpack_from("<II", data, directories + 4 * 8)
+    if not offset or not size:
+        return None
+    if offset + 8 > len(data):
+        raise ValueError("the PE security directory points past the end of the file")
+    length, _revision, cert_type = struct.unpack_from("<IHH", data, offset)
+    if cert_type != 0x0002:  # WIN_CERT_TYPE_PKCS_SIGNED_DATA
+        raise ValueError(f"unsupported WIN_CERTIFICATE type {cert_type:#x}")
+    return data[offset + 8:offset + length]
+
+
+def pkcs7_subjects(blob: bytes) -> list[str]:
+    """Subjects of the certificates a DER PKCS#7 blob carries (openssl)."""
+    out = subprocess.run(["openssl", "pkcs7", "-inform", "DER", "-print_certs", "-noout"],
+                         input=blob, capture_output=True, check=True).stdout.decode()
+    return [line.split("=", 1)[1].strip() for line in out.splitlines() if line.startswith("subject=")]
+
+
+def cert_subject(der: bytes) -> str:
+    out = subprocess.run(["openssl", "x509", "-inform", "DER", "-noout", "-subject"],
+                         input=der, capture_output=True, check=True).stdout.decode().strip()
+    return out.split("=", 1)[1].strip() if out.startswith("subject=") else out
+
+
+# --- the decision ------------------------------------------------------------
+
+def decide(signers: list[str] | None, certs: dict[str, str]) -> tuple[str | None, bool, str]:
+    """(mokEnroll, offerable, reason) from the kernel signers and the MOK certs
+    the image ships. `signers` is None when no kernel was found."""
+    ublue_cert = any(UBLUE_SIGNER.search(subject) for subject in certs.values())
+    if signers is None:
+        return None, False, "no kernel found at /usr/lib/modules/*/vmlinuz"
+    if not signers:
+        return None, False, "the kernel is not signed; Secure Boot refuses it"
+    if any(UBLUE_SIGNER.search(s) for s in signers):
+        if ublue_cert:
+            return UNIVERSALBLUE, True, "the Universal Blue key signs the kernel, and the image ships that key for enrollment"
+        return None, False, "the Universal Blue key signs the kernel, but the image ships no certificate the deployer can enroll"
+    if any(p.search(s) for s in signers for p in SHIM_TRUSTED_SIGNERS):
+        if ublue_cert:
+            return UNIVERSALBLUE, True, "shim trusts the kernel; the image ships the Universal Blue akmods key for its modules"
+        if certs:
+            return None, False, "shim trusts the kernel, but the image ships a MOK certificate the deployer cannot enroll"
+        return None, True, "shim trusts the kernel signer; no MOK needed"
+    return None, False, f"unknown kernel signer {signers[0]!r}; the deployer cannot enroll its key"
+
+
+# --- registry ----------------------------------------------------------------
+
+REF = re.compile(r"([^/]+)/([a-z0-9._/-]+?)(?::([\w][\w.-]{0,127}))?(?:@(sha256:[0-9a-f]{64}))?")
+
+
+class Registry:
+    def __init__(self, ref: str):
+        m = REF.fullmatch(ref)
+        if not m or ("." not in m[1] and ":" not in m[1] and m[1] != "localhost"):
+            raise ValueError(f"{ref}: name a registry host, for example ghcr.io/owner/image:tag")
+        self.host, self.repo = m[1], m[2]
+        self.reference = m[4] or m[3] or "latest"
+        self.token: str | None = None
+
+    def _open(self, path: str, accept: str | None = None):
+        url = f"https://{self.host}/v2/{self.repo}/{path}"
+        for attempt in range(2):
+            headers = {"User-Agent": USER_AGENT}
+            if accept:
+                headers["Accept"] = accept
+            if self.token:
+                headers["Authorization"] = f"Bearer {self.token}"
+            try:
+                return urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=120)
+            except urllib.error.HTTPError as exc:
+                if exc.code != 401 or attempt:
+                    raise
+                self.token = self._anonymous_token(exc.headers.get("WWW-Authenticate", ""))
+        raise AssertionError("unreachable")
+
+    def _anonymous_token(self, challenge: str) -> str:
+        params = dict(re.findall(r'(\w+)="([^"]*)"', challenge))
+        if "realm" not in params:
+            raise RuntimeError(f"{self.host}: no bearer realm in {challenge!r}")
+        query = {"scope": f"repository:{self.repo}:pull"}
+        if "service" in params:
+            query["service"] = params["service"]
+        url = params["realm"] + "?" + urllib.parse.urlencode(query)
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": USER_AGENT}), timeout=60) as r:
+            body = json.load(r)
+        return body.get("token") or body["access_token"]
+
+    def manifest(self, reference: str) -> tuple[dict, str]:
+        with self._open(f"manifests/{reference}", MANIFEST_TYPES) as r:
+            return json.load(r), r.headers.get("Docker-Content-Digest", "")
+
+    def blob(self, digest: str):
+        return self._open(f"blobs/{digest}")
+
+
+def platform_manifest(reg: Registry, arch: str) -> tuple[dict, str]:
+    doc, digest = reg.manifest(reg.reference)
+    if "manifests" in doc:
+        for m in doc["manifests"]:
+            p = m.get("platform") or {}
+            if p.get("os") == "linux" and p.get("architecture") == arch:
+                doc, _ = reg.manifest(m["digest"])
+                return doc, m["digest"]
+        raise LookupError(f"no linux/{arch} image in the index")
+    return doc, digest
+
+
+# --- layers ------------------------------------------------------------------
+
+KERNEL_TOKEN = re.compile(r"kernel(-core|-cachyos.*|-ogc.*)?")
+# Layers that can hold a MOK certificate: akmods packages, and the files no
+# package owns (rpm-ostree "unpackaged", chunkah "chunkah/unclaimed").
+CERT_TOKEN = re.compile(r"akmod|kmod-|ublue-os-signing|unpackaged|unclaimed|ublue-os-update|^ublue-os$")
+
+
+def layer_tokens(layer: dict) -> list[str]:
+    text = " ".join(str(v) for v in (layer.get("annotations") or {}).values())
+    return [re.sub(r"^(dedi:|meta:|rpm/|xattr/)+", "", t) for t in re.split(r"[ ,]+", text) if t]
+
+
+def plan_layers(layers: list[dict], all_layers: bool = False) -> tuple[list[int], list[int]]:
+    """(first, rest): layer indexes to read first, and the ones to read only
+    while no kernel is found. With no annotations every layer comes first."""
+    annotated = any(layer.get("annotations") for layer in layers)
+    if all_layers or not annotated:
+        return list(range(len(layers))), []
+    first, rest = [], []
+    for i, layer in enumerate(layers):
+        tokens = layer_tokens(layer)
+        kernel = any(KERNEL_TOKEN.fullmatch(t) for t in tokens)
+        cert = not tokens or any(CERT_TOKEN.search(t) for t in tokens)
+        (first if kernel or cert else rest).append(i)
+    return first, rest
+
+
+def _pump(src, dst) -> threading.Thread:
+    def run():
+        try:
+            shutil.copyfileobj(src, dst, 1 << 20)
+        except (BrokenPipeError, ValueError):
+            pass
+        finally:
+            try:
+                dst.close()
+            except BrokenPipeError:
+                pass
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    return t
+
+
+def decompressed(stream, media_type: str):
+    """(file object, cleanup or None) for a layer blob stream."""
+    if "zstd" in media_type:
+        try:
+            from compression import zstd  # Python 3.14+
+            return zstd.ZstdFile(stream), None
+        except ImportError:
+            if not shutil.which("zstd"):
+                raise RuntimeError("zstd layers need Python 3.14+ or the zstd command") from None
+            proc = subprocess.Popen(["zstd", "-dc"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+            _pump(stream, proc.stdin)
+
+            def cleanup():
+                proc.stdout.close()
+                proc.kill()
+                proc.wait()
+            return proc.stdout, cleanup
+    if "gzip" in media_type:
+        import gzip
+        return gzip.GzipFile(fileobj=stream), None
+    return stream, None
+
+
+def wanted(name: str) -> str | None:
+    if fnmatch.fnmatch(name, KERNEL_GLOB):
+        return "kernel"
+    if any(fnmatch.fnmatch(name, g) for g in MOK_CERT_GLOBS):
+        return "cert"
+    return None
+
+
+def looks_kept(head: bytes, size: int) -> bool:
+    """Objects worth keeping in case a later hardlink names them: PE files and
+    small DER certificates (ostree layers link usr/ paths to object files)."""
+    return head[:2] == b"MZ" or (size < 16384 and head[:1] == b"\x30")
+
+
+def _clean(name: str) -> str:
+    return name[2:] if name.startswith("./") else name.lstrip("/")
+
+
+def scan_tar(fileobj, found: dict) -> None:
+    """Fill found["kernel"] = (path, bytes) and found["certs"] = {path: bytes}
+    from one uncompressed tar stream. Hardlinks resolve against kept objects."""
+    kept: dict[str, bytes] = {}
+    pending: dict[str, list[tuple[str, str]]] = {}
+    with tarfile.open(fileobj=fileobj, mode="r|") as tar:
+        for member in tar:
+            name = _clean(member.name)
+            kind = wanted(name)
+            if member.isfile():
+                f = tar.extractfile(member)
+                if f is None:
+                    continue
+                head = f.read(2)
+                if not (kind or name in pending or looks_kept(head, member.size)):
+                    continue
+                data = head + f.read()
+                if kind:
+                    _store(found, kind, name, data)
+                for k, n in pending.pop(name, []):
+                    _store(found, k, n, data)
+                if looks_kept(head, member.size):
+                    kept[name] = data
+            elif member.islnk() and kind:
+                target = _clean(member.linkname)
+                if target in kept:
+                    _store(found, kind, name, kept[target])
+                else:
+                    pending.setdefault(target, []).append((kind, name))
+
+
+def _store(found: dict, kind: str, name: str, data: bytes) -> None:
+    if kind == "kernel":
+        found.setdefault("kernel", (name, data))
+    else:
+        found.setdefault("certs", {})[name] = data
+
+
+def read_layer(reg: Registry, layer: dict, found: dict) -> None:
+    with reg.blob(layer["digest"]) as raw:
+        stream, cleanup = decompressed(raw, layer.get("mediaType", ""))
+        try:
+            scan_tar(stream, found)
+        finally:
+            if cleanup:
+                cleanup()
+
+
+# --- probe -------------------------------------------------------------------
+
+def detect_backend(config: dict, layers: list[dict]) -> str:
+    labels = (config.get("config") or {}).get("Labels") or {}
+    if labels.get("ostree.bootable") or labels.get("ostree.commit") or labels.get("ostree.linux"):
+        return "ostree"
+    if any("ostree.components" in (layer.get("annotations") or {}) for layer in layers):
+        return "ostree"
+    return "composefs"
+
+
+def result(ref: str, digest: str, arch: str, labels: dict, backend: str, found: dict) -> dict:
+    """The output object from what the layers held (no network)."""
+    kernel_path, signers, prefix = None, None, ""
+    if "kernel" in found:
+        kernel_path, data = found["kernel"]
+        try:
+            blob = pe_signature(data)
+            signers = pkcs7_subjects(blob) if blob else []
+        except ValueError as exc:
+            signers, prefix = [], f"{exc}; "
+    certs = {"/" + path: cert_subject(der) for path, der in sorted((found.get("certs") or {}).items())}
+    mok, offerable, reason = decide(signers, certs)
+    bootc = labels.get("containers.bootc") == "1"
+    if offerable and not bootc:
+        offerable, reason = False, "the image has no containers.bootc=1 label"
+    return {
+        "imageRef": ref,
+        "digest": digest,
+        "arch": arch,
+        "bootc": bootc,
+        "backend": backend,
+        "bootloader": STACKS[backend],
+        "kernelPath": "/" + kernel_path if kernel_path else None,
+        "signers": signers or [],
+        "certs": certs,
+        "mokEnroll": mok,
+        "offerable": offerable,
+        "reason": prefix + reason,
+    }
+
+
+def probe(ref: str, arch: str = "amd64", all_layers: bool = False) -> dict:
+    reg = Registry(ref)
+    manifest, digest = platform_manifest(reg, arch)
+    with reg.blob(manifest["config"]["digest"]) as r:
+        config = json.load(r)
+    labels = (config.get("config") or {}).get("Labels") or {}
+    layers = manifest["layers"]
+    found: dict = {}
+    first, rest = plan_layers(layers, all_layers)
+    for i in first:
+        read_layer(reg, layers[i], found)
+    for i in rest:
+        if "kernel" in found:
+            break
+        read_layer(reg, layers[i], found)
+    return result(ref, digest, config.get("architecture", arch), labels, detect_backend(config, layers), found)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Probe a bootc image's kernel signer and MOK needs.")
+    parser.add_argument("image_ref", help="registry/owner/image:tag or registry/owner/image@sha256:digest")
+    parser.add_argument("--arch", default="amd64")
+    parser.add_argument("--all-layers", action="store_true",
+                        help="read every layer, not only the annotated candidates")
+    args = parser.parse_args(argv)
+    try:
+        out = probe(args.image_ref, args.arch, args.all_layers)
+    except (OSError, ValueError, LookupError, RuntimeError, KeyError, tarfile.TarError,
+            subprocess.CalledProcessError) as exc:
+        print(json.dumps({"imageRef": args.image_ref, "error": f"{type(exc).__name__}: {exc}"}))
+        return 2
+    print(json.dumps(out, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

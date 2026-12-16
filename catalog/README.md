@@ -20,6 +20,8 @@ live here: the helper's `catalog` subcommand reads them from iso.tunaos.org.
   Bootsahi's `catalog.json` + `docs/harness-results.json`, and the published
   images of bootc-migrate `catalog/sources.json` at `8c9b551` (the `linux` blocks).
 - `scripts/validate-catalog.py` — schema plus the rules a schema cannot express.
+- `scripts/probe_image.py` — reads an image from its registry and says what a
+  Windows offer of it needs. See "Probe an image".
 
 ```bash
 pip install -r requirements.txt
@@ -37,6 +39,49 @@ An image is offered only when its platform block carries evidence:
 - Refs must carry an explicit tag or digest, never `:latest`.
 
 Never set `green` or `verified` from tag enumeration or a green build. Link the run.
+
+## Probe an image
+
+Set `mokEnroll` and `bootloader` from the image, not from its name:
+
+```bash
+python3 scripts/probe_image.py ghcr.io/ublue-os/bluefin:stable
+```
+
+The output is one JSON object. It reads the manifest for `--arch`
+(default `amd64`) and the layers that can hold the kernel or a MOK
+certificate. When the layers have no package annotations, it reads all of
+them. It writes nothing to disk. It needs `openssl`, and Python 3.14 or the
+`zstd` command for zstd layers.
+
+| Key | Value |
+|---|---|
+| `imageRef`, `digest`, `arch` | The image that was read |
+| `bootc` | `true` when the image has the label `containers.bootc=1` |
+| `backend`, `bootloader` | `ostree` and `grub2`, or `composefs` and `systemd-boot` |
+| `kernelPath` | The path of `vmlinuz`, or `null` |
+| `signers` | The subjects of the certificates in the kernel's Authenticode signature |
+| `certs` | The MOK certificates the Windows deployer can import, path to subject |
+| `mokEnroll` | `"universalblue"` or `null`: the catalog value |
+| `offerable` | `false` when the image cannot start under Secure Boot after a move from Windows |
+| `reason` | One sentence that tells why |
+
+The rule:
+
+- If shim trusts the kernel signer (Fedora, Red Hat, CentOS, AlmaLinux and
+  others), no key is necessary. The image can also have the akmods key of
+  Universal Blue. Then `mokEnroll` is `universalblue`: without that key, the
+  kernel refuses its modules.
+- If the key of Universal Blue signs the kernel, the image must have that key
+  where the deployer reads it. Then `mokEnroll` is `universalblue`.
+- An unsigned kernel, an unknown signer or a key the deployer cannot import
+  makes `offerable` false. Do not add that image.
+
+Exit 0 means that the probe finished. Exit 2 means that the image could not be
+read, and the output is `{"imageRef", "error"}`. Automation calls this
+script, so keep its arguments and its keys. Add keys, but do not rename or
+remove them. A probe result does not prove an install: an image that it adds
+is `experimental` until an install run passes.
 
 ## Order
 

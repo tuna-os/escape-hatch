@@ -1,0 +1,199 @@
+"""probe_image.py without the network: PE parsing, the signer -> mokEnroll
+decision, layer choice and tar scanning, on fixtures built here."""
+import importlib.util
+import io
+import shutil
+import struct
+import subprocess
+import tarfile
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+spec = importlib.util.spec_from_file_location("probe_image", ROOT / "scripts" / "probe_image.py")
+pi = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(pi)
+
+# Signer subjects as openssl prints them for real kernels.
+FEDORA = ("C=US, ST=Massachusetts, L=Cambridge, O=Red Hat, Inc., OU=Fedora Secure Boot Signer, "
+          "OU=bkernel01 kernel, CN=kernel-signer")
+CENTOS = "CN=CentOS Secure Boot Signing 202, O=CentOS"
+UBLUE = "O=Universal Blue, OU=kernel signing, CN=ublue kernel, emailAddress=security@universal-blue.org"
+OTHER = "CN=secureblue kernel signing"
+AKMODS = {"/etc/pki/akmods/certs/akmods-ublue.der": UBLUE}
+
+needs_openssl = pytest.mark.skipif(shutil.which("openssl") is None, reason="openssl not installed")
+
+
+def pe(signature: bytes | None, cert_type: int = 2, pe32plus: bool = True) -> bytes:
+    """A minimal PE image whose security directory holds `signature`."""
+    pe_off = 0x80
+    opt = pe_off + 24
+    dirs = opt + (112 if pe32plus else 96)
+    body_end = dirs + 16 * 8
+    data = bytearray(body_end)
+    data[:2] = b"MZ"
+    struct.pack_into("<I", data, 0x3C, pe_off)
+    data[pe_off:pe_off + 4] = b"PE\0\0"
+    struct.pack_into("<H", data, opt, 0x20B if pe32plus else 0x10B)
+    struct.pack_into("<I", data, dirs - 4, 16)
+    if signature is not None:
+        cert = struct.pack("<IHH", 8 + len(signature), 0x0200, cert_type) + signature
+        struct.pack_into("<II", data, dirs + 4 * 8, len(data), len(cert))
+        data += cert
+    return bytes(data)
+
+
+# --- PE ----------------------------------------------------------------------
+
+@pytest.mark.parametrize("pe32plus", [True, False])
+def test_pe_signature_returns_the_pkcs7_blob(pe32plus):
+    assert pi.pe_signature(pe(b"\x30\x82blob", pe32plus=pe32plus)) == b"\x30\x82blob"
+
+
+def test_pe_signature_is_none_for_an_unsigned_pe():
+    assert pi.pe_signature(pe(None)) is None
+
+
+def test_pe_signature_rejects_a_file_that_is_not_pe():
+    with pytest.raises(ValueError):
+        pi.pe_signature(b"\x1f\x8b" + bytes(100))  # a gzip-compressed bzImage
+
+
+def test_pe_signature_rejects_other_certificate_types():
+    with pytest.raises(ValueError):
+        pi.pe_signature(pe(b"x509", cert_type=1))
+
+
+# --- the decision --------------------------------------------------------------
+
+@pytest.mark.parametrize("signers, certs, mok, offerable", [
+    # Bluefin, Aurora: Fedora kernel, ublue akmods modules.
+    ([FEDORA], AKMODS, "universalblue", True),
+    # Bazzite, Razorfin: the ublue key signs the kernel too.
+    ([UBLUE], AKMODS, "universalblue", True),
+    # A plain Fedora or CentOS derivative: nothing to enroll.
+    ([FEDORA], {}, None, True),
+    ([CENTOS], {}, None, True),
+    # The ublue kernel without its cert in the image cannot boot under Secure Boot.
+    ([UBLUE], {}, None, False),
+    # A shim-trusted kernel with a key the deployer cannot import.
+    ([FEDORA], {"/etc/pki/akmods/certs/other.der": OTHER}, None, False),
+    ([OTHER], {}, None, False),
+    ([], AKMODS, None, False),
+    (None, {}, None, False),
+])
+def test_decide_maps_signers_to_mok_enroll(signers, certs, mok, offerable):
+    got_mok, got_offerable, reason = pi.decide(signers, certs)
+    assert (got_mok, got_offerable) == (mok, offerable)
+    assert reason
+
+
+# --- layers ----------------------------------------------------------------------
+
+def layer(annotation=None, key="ostree.components"):
+    return {"digest": "sha256:" + "0" * 64, "mediaType": "x", "annotations": {key: annotation} if annotation else None}
+
+
+def test_plan_reads_kernel_and_cert_layers_first():
+    layers = [layer("rpm/tailscale", "org.chunkah.component"), layer("rpm/kernel-core", "org.chunkah.component"),
+              layer("dedi:meta:kernel"), layer("gpg-pubkey,kmod-v4l2loopback"), layer("unpackaged"),
+              layer(None), layer("meta:glib2,gtk4"), layer("chunkah/unclaimed", "org.chunkah.component")]
+    first, rest = pi.plan_layers(layers)
+    assert first == [1, 2, 3, 4, 5, 7]
+    assert rest == [0, 6]
+
+
+def test_plan_reads_every_layer_of_an_unannotated_image():
+    assert pi.plan_layers([layer(None)] * 3) == ([0, 1, 2], [])
+
+
+def tar_bytes(members):
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as tar:
+        for name, data, link in members:
+            info = tarfile.TarInfo(name)
+            if link:
+                info.type, info.linkname = tarfile.LNKTYPE, link
+                tar.addfile(info)
+            else:
+                info.size = len(data)
+                tar.addfile(info, io.BytesIO(data))
+    buf.seek(0)
+    return buf
+
+
+def test_scan_tar_follows_ostree_hardlinks():
+    kernel = pe(b"sig")
+    cert = b"\x30\x82" + bytes(40)
+    stream = tar_bytes([
+        ("sysroot/ostree/repo/objects/aa/k.file", kernel, None),
+        ("sysroot/ostree/repo/objects/bb/c.file", cert, None),
+        ("sysroot/ostree/repo/objects/cc/big.file", b"\x7fELF" + bytes(10), None),
+        ("usr/lib/modules/6.1.0/vmlinuz", b"", "sysroot/ostree/repo/objects/aa/k.file"),
+        ("etc/pki/akmods/certs/akmods-ublue.der", b"", "sysroot/ostree/repo/objects/bb/c.file"),
+    ])
+    found = {}
+    pi.scan_tar(stream, found)
+    assert found["kernel"] == ("usr/lib/modules/6.1.0/vmlinuz", kernel)
+    assert found["certs"] == {"etc/pki/akmods/certs/akmods-ublue.der": cert}
+
+
+def test_scan_tar_reads_plain_files_and_late_link_targets():
+    kernel = pe(None)
+    stream = tar_bytes([
+        ("./usr/share/ublue-os/sb_pubkey.der", b"\x30\x01", None),
+        ("usr/lib/modules/6.1.0/vmlinuz", b"", "objects/k"),
+        ("objects/k", kernel, None),
+        ("usr/lib/modules/6.1.0/kernel/foo.ko", b"MZ", None),
+    ])
+    found = {}
+    pi.scan_tar(stream, found)
+    assert found["kernel"] == ("usr/lib/modules/6.1.0/vmlinuz", kernel)
+    assert set(found["certs"]) == {"usr/share/ublue-os/sb_pubkey.der"}
+
+
+@pytest.mark.parametrize("ref, host, repo, reference", [
+    ("ghcr.io/ublue-os/bluefin:stable", "ghcr.io", "ublue-os/bluefin", "stable"),
+    ("quay.io/almalinuxorg/atomic-desktop-gnome:10", "quay.io", "almalinuxorg/atomic-desktop-gnome", "10"),
+    ("ghcr.io/a/b@sha256:" + "a" * 64, "ghcr.io", "a/b", "sha256:" + "a" * 64),
+])
+def test_registry_parses_refs(ref, host, repo, reference):
+    reg = pi.Registry(ref)
+    assert (reg.host, reg.repo, reg.reference) == (host, repo, reference)
+
+
+def test_registry_needs_a_host():
+    with pytest.raises(ValueError):
+        pi.Registry("ublue-os/bluefin:stable")
+
+
+# --- end to end on a signed fixture --------------------------------------------------
+
+def openssl(*args, data=None):
+    return subprocess.run(["openssl", *args], input=data, capture_output=True, check=True).stdout
+
+
+@needs_openssl
+def test_result_reads_a_signed_kernel_and_its_cert(tmp_path):
+    key, crt = tmp_path / "k.pem", tmp_path / "c.pem"
+    openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-keyout", str(key), "-out", str(crt),
+            "-subj", "/O=Universal Blue/OU=kernel signing/CN=ublue kernel")
+    pkcs7 = openssl("crl2pkcs7", "-nocrl", "-certfile", str(crt), "-outform", "DER")
+    der = openssl("x509", "-in", str(crt), "-outform", "DER")
+    found = {"kernel": ("usr/lib/modules/6.1.0/vmlinuz", pe(pkcs7)),
+             "certs": {"etc/pki/akmods/certs/akmods-ublue.der": der}}
+    out = pi.result("ghcr.io/x/y:stable", "sha256:d", "amd64", {"containers.bootc": "1"}, "ostree", found)
+    assert out["signers"] and "Universal Blue" in out["signers"][0]
+    assert out["kernelPath"] == "/usr/lib/modules/6.1.0/vmlinuz"
+    assert (out["mokEnroll"], out["offerable"], out["bootloader"]) == ("universalblue", True, "grub2")
+    assert set(out) >= {"imageRef", "digest", "arch", "bootc", "backend", "bootloader", "kernelPath",
+                        "signers", "certs", "mokEnroll", "offerable", "reason"}
+
+
+@needs_openssl
+def test_result_refuses_an_image_without_the_bootc_label():
+    found = {"kernel": ("usr/lib/modules/6.1.0/vmlinuz", pe(None))}
+    out = pi.result("ghcr.io/x/y:stable", "", "amd64", {}, "composefs", found)
+    assert (out["offerable"], out["bootloader"], out["signers"]) == (False, "systemd-boot", [])
