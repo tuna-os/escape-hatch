@@ -66,6 +66,8 @@ them. It writes nothing to disk. It needs `openssl`, and Python 3.14 or the
 | `mokEnroll` | `"universalblue"` or `null`: the catalog value |
 | `offerable` | `false` when the image cannot start under Secure Boot after a move from Windows |
 | `reason` | One sentence that tells why |
+| `compressedSize` | The sum of the layer sizes in the manifest, in bytes |
+| `firstBootReboot` | The enabled units in the layers that the probe read that restart the computer at the first boot to set kernel arguments |
 
 The backend comes from the files in the image, in the same order as the
 backend probe of the Windows deployer (`deploy.sh`):
@@ -92,6 +94,48 @@ read, and the output is `{"imageRef", "error"}`. Automation calls this
 script, so keep its arguments and its keys. Add keys, but do not rename or
 remove them. A probe result does not prove an install: an image that it adds
 is `experimental` until an install run passes.
+
+## Intake from bootables.org
+
+The `Catalog intake` workflow (`.github/workflows/catalog-intake.yml`) adds
+bootables.org listings to the Windows catalog. It runs each night, and you can
+start it by hand. It opens a pull request only after an install run passes,
+because a bot can merge a green pull request before its proof runs.
+
+1. It downloads the bootables.org catalog and its Sigstore bundle. It stops
+   if `publish.yml` of tuna-os/bootables on `main` did not sign the catalog.
+2. It selects at most `max_candidates` listings (2 by default). A listing
+   must have an amd64 image and must be available to Escape Hatch. No
+   `imageRef` in the catalog can have its `image:tag`. The workflow does not
+   select these listings:
+   - `:latest` tags, and images that are not on ghcr.io
+   - images without a desktop, and images for Apple T2 or server hardware
+   - listings in `intake-skip.json`, before their `recheck` date
+   - listings with an open intake issue or pull request
+3. For each listing, it runs `scripts/probe_image.py`. Then
+   `scripts/intake_entry.py apply` stops the listing in these conditions:
+   - the probe says that the Windows installer cannot offer the image
+   - the image is larger than the disk budget of the E2E (5 GiB compressed)
+   - the image enables a unit that restarts the computer at the first boot
+   - the E2E installer does not offer the image
+4. It adds the entry as `experimental` on the branch `intake/<id>`, from
+   `main`. It updates the generated copies and the tests that pin the Windows
+   catalog. It runs the catalog checks and pushes the branch.
+5. It runs the Windows install E2E through the installer GUI on that commit.
+6. If the run passes, it opens the pull request. The run is the evidence. If
+   the run fails, it deletes the branch and opens or updates one issue for the
+   listing.
+
+The pull request and the issue start no workflows, because GITHUB_TOKEN made
+them. Close and reopen the pull request to run CI. An open intake issue stops
+the selection of its listing. Close the issue to try the listing again.
+
+`intake-skip.json` holds listings out until a date. Give each entry a
+`reason`, the run that is the `evidence`, and a `recheck` date. After that
+date, the next run selects the listing again.
+
+To try one listing now, start the workflow with `listing` set to `OWNER/ID`.
+The skip list and open issues do not apply to that listing.
 
 ## Order
 

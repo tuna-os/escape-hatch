@@ -1,0 +1,20 @@
+{
+  "$comment": "bootables.org listings that catalog-intake.yml must not take to an install run before `recheck`. Key: OWNER/ID of the listing. After `recheck`, the next intake run takes the listing again. catalog/README.md, section Intake, tells how to use this file.",
+  "skip": {
+    "ublue-os/aurora-dx": {
+      "reason": "The E2E failed: the root disk ran out of space (min-free-space-perc '3%' would be exceeded) with 5.25 GiB of compressed layers.",
+      "evidence": "https://github.com/tuna-os/escape-hatch/actions/runs/49731242313",
+      "recheck": "2027-03-01"
+    },
+    "ublue-os/bazzite-gnome": {
+      "reason": "The E2E came back in Windows: bazzite-hardware-setup.service reboots on first boot to apply kernel arguments, and the Phase-2 one-shot boot is spent.",
+      "evidence": "https://github.com/tuna-os/escape-hatch/actions/runs/49731231282",
+      "recheck": "2027-03-01"
+    },
+    "razorfinos-org/razorfin": {
+      "reason": "The E2E came back in Windows: bazzite-hardware-setup.service reboots on first boot to apply kernel arguments, and the Phase-2 one-shot boot is spent.",
+      "evidence": "https://github.com/tuna-os/escape-hatch/actions/runs/49731264680",
+      "recheck": "2027-03-01"
+    }
+  }
+}

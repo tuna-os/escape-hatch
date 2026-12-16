@@ -85,6 +85,10 @@ on:
       # Secure Boot db holds — 2011, 2023, both, or none. Empty keeps
       # Dockur's stock vars. "none" needs gui_install: its pass is a refusal.
       firmware_db: { type: string, default: '' }
+      # The commit to build and test. Empty means the caller's commit. The
+      # catalog intake (catalog-intake-candidate.yml) tests the intake branch
+      # that it pushed in the same run, before any pull request exists.
+      ref: { type: string, default: '' }
     outputs:
       # Non-empty ONLY when run-e2e.sh classified its own failure as a known
       # infrastructure flake (qga-channel-lost, serial-feed-lost). Callers may
@@ -149,6 +153,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
+          ref: ${{ inputs.ref }}
           persist-credentials: false
       - id: brand
         shell: bash
@@ -292,7 +297,7 @@ jobs:
       flake_verdict: ${{ steps.flake.outputs.verdict }}
     steps:
       - uses: actions/checkout@v7.0.1
-        with: { submodules: recursive, persist-credentials: false }
+        with: { ref: '${{ inputs.ref }}', submodules: recursive, persist-credentials: false }
 
       - name: Validate native proof lane
         if: ${{ inputs.native_proof }}

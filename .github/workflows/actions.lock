@@ -46,6 +46,12 @@ workflows:
         - 'actions/checkout@v7.0.1'
     '.github/workflows/brand.yml':
         - 'actions/checkout@v7.0.1'
+    '.github/workflows/catalog-intake-candidate.yml':
+        - 'actions/checkout@v7.0.1'
+        - 'actions/setup-go@v7.1.0'
+        - 'actions/upload-artifact@v7.0.2'
+    '.github/workflows/catalog-intake.yml':
+        - 'actions/checkout@v7.0.1'
     '.github/workflows/catalog.yml':
         - 'actions/checkout@v7.0.1'
     '.github/workflows/drop-bot-review-requests.yml': []
