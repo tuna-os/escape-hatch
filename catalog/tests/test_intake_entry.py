@@ -245,7 +245,9 @@ def test_apply_writes_the_entry_and_its_copies(repo):
     subprocess.run(["python3", str(repo / "windows/app/catalog_sync.py"), "--check"], check=True)
     assert re.search(r'"amyos": +"experimental",', (repo / "windows/app/catalog_sources_test.go").read_text())
     assert '"amyos":' in (repo / "windows/app/catalog_mok_test.go").read_text()
-    assert '"bluefin-lts", "amyos"}' in (repo / "windows/tests/unit/mok-enrollment.bats").read_text()
+    # Appended last, after whatever entry ends the list today (every intake
+    # adds one, so the previous last name is not fixed).
+    assert re.search(r'"[a-z0-9-]+", "amyos"\}', (repo / "windows/tests/unit/mok-enrollment.bats").read_text())
     if shutil.which("gofmt"):
         unformatted = subprocess.run(["gofmt", "-l", str(repo / "windows/app")], capture_output=True, text=True)
         assert unformatted.stdout == ""
