@@ -179,6 +179,16 @@ def test_make_entry_is_a_valid_experimental_catalog_entry():
     assert vc.validate(doc, SCHEMA) == []
 
 
+def test_make_entry_carries_the_probes_min_disk():
+    doc = copy.deepcopy(CATALOG)
+    entry = ie.make_entry(item(), {**PROBE, "minDiskGiB": 55}, doc)
+    assert entry["platforms"]["windows-x86_64"]["minDiskGiB"] == 55
+    doc["entries"].append(entry)
+    assert vc.validate(doc, SCHEMA) == []
+    # Unknown (the probe did not read every layer): no field.
+    assert "minDiskGiB" not in ie.make_entry(item(), {**PROBE, "minDiskGiB": None}, copy.deepcopy(CATALOG))["platforms"]["windows-x86_64"]
+
+
 def test_make_entry_avoids_taken_ids_and_names():
     doc = copy.deepcopy(CATALOG)
     entry = ie.make_entry(item(owner="ublue-os", ident="bluefin", ref="ghcr.io/ublue-os/bluefin:gts", name="Bluefin"),

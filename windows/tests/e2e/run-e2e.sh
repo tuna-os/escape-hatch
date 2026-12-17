@@ -186,6 +186,29 @@ if [ "$GUI_INSTALL" = true ] && [ "${WOOTC_E2E_BITLOCKER:-off}" = on ]; then
     fi
     export WOOTC_E2E_DISK_SIZE="${WOOTC_E2E_DISK_SIZE:-160G}"
 fi
+# An image whose catalog entry sets minDiskGiB (catalog/README.md, "Disk
+# size") gets a Linux disk of at least that size, in both the GUI directive
+# (gui-drive-directive.py) and the script path (RootDiskGiB below). Windows
+# must then hold the larger disk beside the deployer's working space, so the
+# guest disk grows to image_disk.py's size. A restored base image keeps its
+# 80G disk and its small C: even when the disk grows, so such a run does a
+# full Windows install. aurora-dx:stable ran out of room in a 30 GB Linux
+# disk (run 49731242313).
+E2E_MIN_DISK_GIB=$(python3 "$SCRIPT_DIR/image_disk.py" min "$IMAGE_REF" 2>/dev/null || echo 0)
+if [ "${E2E_MIN_DISK_GIB:-0}" -gt 0 ]; then
+    e2e_linux_disk=$(python3 "$SCRIPT_DIR/image_disk.py" linux "$IMAGE_REF" 35)
+    e2e_guest_gib=$(python3 "$SCRIPT_DIR/image_disk.py" guest "$IMAGE_REF" "$e2e_linux_disk")
+    e2e_have_gib=$(printf '%s' "${WOOTC_E2E_DISK_SIZE:-80G}" | tr -dc '0-9')
+    if [ "${e2e_have_gib:-0}" -lt "$e2e_guest_gib" ]; then
+        export WOOTC_E2E_DISK_SIZE="${e2e_guest_gib}G"
+    fi
+    printf '[INFO] %s needs a Linux disk of at least %s GiB (catalog minDiskGiB): Windows VM disk %s\n' \
+        "$IMAGE_REF" "$E2E_MIN_DISK_GIB" "$WOOTC_E2E_DISK_SIZE" >&2
+    if [ -n "${WOOTC_E2E_SNAPSHOT_IN:-}" ]; then
+        printf '[INFO] Not restoring the Windows base image: its 80G disk cannot hold that Linux disk; doing a full install\n' >&2
+        unset WOOTC_E2E_SNAPSHOT_IN
+    fi
+fi
 if [ "${RUN_PHASE3:-false}" = true ]; then
     export WOOTC_E2E_DISK2_SIZE="${WOOTC_E2E_DISK2_SIZE:-64G}"
     # Only phase3 wants a second disk. See compose.yml: dockur keys off the
@@ -1692,11 +1715,15 @@ E2E_MOK_ENROLL="$(mok_catalog_enroll "$REPO_ROOT/app/data/images.json" "$IMAGE_R
     # unencrypted volume for Linux"). Use a smaller root.disk on that axis by
     # DEFAULT — this rule belongs in the harness, not only in the CI workflow,
     # or local runs fail while CI passes (himachal, 20260726T2244).
+    # An image's catalog minDiskGiB raises the size, set or default
+    # (image_disk.py): e2e-hosted.yml always sets WOOTC_E2E_ROOT_DISK_GIB.
     if [ "${WOOTC_E2E_BITLOCKER:-off}" = "on" ]; then
-        printf 'RootDiskGiB=%s\n' "${WOOTC_E2E_ROOT_DISK_GIB:-25}"
+        e2e_root_disk="${WOOTC_E2E_ROOT_DISK_GIB:-25}"
     else
-        printf 'RootDiskGiB=%s\n' "${WOOTC_E2E_ROOT_DISK_GIB:-35}"
+        e2e_root_disk="${WOOTC_E2E_ROOT_DISK_GIB:-35}"
     fi
+    e2e_root_disk=$("$PYTHON_BIN" "$SCRIPT_DIR/image_disk.py" linux "$IMAGE_REF" "$e2e_root_disk" 2>/dev/null || echo "$e2e_root_disk")
+    printf 'RootDiskGiB=%s\n' "$e2e_root_disk"
 } > "$OEM_DIR/wootc-config.txt"
 printf '[INFO] Deployer config: image=%s bootloader=%s composefs=%s filesystem=%s mok=%s\n' \
     "$IMAGE_REF" "$E2E_BOOTLOADER" "$E2E_COMPOSEFS" "$E2E_FILESYSTEM" "${E2E_MOK_ENROLL:-none}" >&2
@@ -2653,7 +2680,7 @@ linux_room_made_check() {
     step "Replace Windows: asserting the room after C: against linux-room.json..."
     local before disk_gb out
     before=$(cat "$ARTIFACT_DIR/linux-room-c-before.txt" 2>/dev/null || true)
-    disk_gb=$(python3 "$SCRIPT_DIR/gui-drive-directive.py" --disk-gb 2>/dev/null || true)
+    disk_gb=$(python3 "$SCRIPT_DIR/gui-drive-directive.py" --disk-gb "$IMAGE_REF" 2>/dev/null || true)
     if [ -z "$before" ] || [ -z "$disk_gb" ] || ! linux_room_observe "$ARTIFACT_DIR/linux-room-made.json"; then
         product_fail "Replace Windows: the room after C: could not be observed"
         return 0

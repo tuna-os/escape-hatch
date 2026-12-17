@@ -50,10 +50,12 @@ HARDWARE_FLAVOR_TOKENS = frozenset(("nvidia", "hwe", "cachyos", "asahi", "x13s",
 SNAPSHOT_BACKEND_FACT = "bootBackend"
 IMAGE_FIELDS = (
     "id", "name", "emoji", "base", "desktop", "desktopName", "distinguisher", "imageRef",
-    "description", "bootloader", "composeFs", "family", "status", "mokEnroll",
+    "description", "bootloader", "composeFs", "family", "status", "mokEnroll", "minDiskGiB",
 )
 ENTRY_FIELDS = ("id", "name", "emoji", "base", "desktop", "desktopName", "distinguisher", "description", "family")
-OFFER_FIELDS = ("imageRef", "bootloader", "status", "mokEnroll")
+# minDiskGiB: the smallest Linux disk the image installs into
+# (../catalog/README.md, "Disk size"); absent means the installer's floor.
+OFFER_FIELDS = ("imageRef", "bootloader", "status", "mokEnroll", "minDiskGiB")
 # wootc's explicitly reviewed supported stacks. This is not upstream boot evidence.
 SUPPORTED_STACKS = (("ostree", "grub2"), ("composefs", "systemd-boot"))
 

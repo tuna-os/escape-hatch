@@ -238,6 +238,56 @@ public sealed class ConsumerConfigurationTests
         Assert.Empty(model.FormProblem);
     }
 
+    // An image whose catalog minDiskGiB is above the form's size: the size
+    // grows to it, a smaller size is refused, and the fit never lowers it
+    // below the minimum (aurora-dx in a 30 GB disk, run 49731242313).
+    private static ConsumerConfiguration OnDriveWithMinimum(long freeGib, int maximumRootGb, int minimumGb)
+    {
+        var model = new ConsumerConfiguration("wootc");
+        var image = Catalogue().Images[0] with { MinDiskSizeGb = minimumGb };
+        model.ApplyCatalogue(Catalogue() with { Images = new[] { image },
+            Storage = new[] { Catalogue().Storage[0] with { FreeBytes = freeGib << 30, MaximumRootDiskSizeGb = maximumRootGb } } });
+        Assert.True(model.SelectImage("yellowfin"));
+        Assert.True(model.SelectStorage(StorageId));
+        model.Username = "linux_user";
+        model.Password = model.PasswordConfirmation = "public fixture password";
+        return model;
+    }
+
+    [Fact]
+    public void TheDiskGrowsToTheImageMinimumAndASmallerSizeIsRefused()
+    {
+        var model = OnDriveWithMinimum(200, 180, 45);
+        Assert.Equal(45, model.MinimumDiskSizeGb);
+        Assert.Equal(45, model.DiskSizeGb);
+        model.ApplyInstallSpace(new(Reference, "F", 25, "registry"));
+        Assert.Empty(model.FormProblem);
+        model.DiskSizeGb = 30;
+        Assert.Contains("45 GB", model.FormProblem);
+        Assert.Throws<InvalidOperationException>(() => model.CreateDraft());
+    }
+
+    [Fact]
+    public void ADirectiveBelowTheImageMinimumGetsTheMinimum()
+    {
+        var model = OnDriveWithMinimum(200, 180, 60);
+        var result = model.ApplyDriveMapping(Directive(), "hosted-current");
+        Assert.True(result.Mapped);
+        Assert.Equal(60, model.DiskSizeGb);
+    }
+
+    [Fact]
+    public void ADriveThatCannotHoldTheImageMinimumSaysHowMuchToFree()
+    {
+        // 58 GB free, 25 GB of working space: 33 GB fits, the image needs 45.
+        var model = OnDriveWithMinimum(58, 58, 45);
+        model.ApplyInstallSpace(new(Reference, "F", 25, "registry"));
+        Assert.Equal(45, model.DiskSizeGb);
+        Assert.Contains("58 GB free", model.FormProblem);
+        Assert.Contains("45 GB", model.FormProblem);
+        Assert.Contains("12 GB", model.FormProblem);
+    }
+
     [Fact]
     public void ASizeAboveTheFitIsRefusedWithTheLaunchpadsWords()
     {

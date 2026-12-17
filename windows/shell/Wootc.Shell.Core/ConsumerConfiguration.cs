@@ -8,7 +8,7 @@ namespace Wootc.Shell.Core;
 // an independent image catalogue or authorization to change this computer.
 public sealed record ConfigurationImage(string Id, string Name, string ImageRef, string Status,
     bool Admitted, string AdmissionBlockedReason, bool RequiresMokEnrollment, string MokEnrollment, bool ContentVerified,
-    string DesktopName = "", string Base = "", string Distinguisher = "");
+    string DesktopName = "", string Base = "", string Distinguisher = "", int MinDiskSizeGb = 0);
 public sealed record ConfigurationDefaults(int DiskSizeGb, string Encryption, string Bootloader, bool ComposeFs, bool WindowsLook);
 // NewVolume: the install makes a new, unencrypted drive for Linux from free
 // space on the BitLocker drive C: (the engine's new-volume offer).
@@ -230,6 +230,7 @@ public sealed class ConsumerConfiguration
     {
         selected = catalogue?.Images.SingleOrDefault(image => image.Id == id);
         ImageMismatch = false;
+        RaiseToImageMinimum();
         if (LinkedImage is not null && selected?.Id != LinkedImage.Id) ClearLink();
         return selected is not null;
     }
@@ -290,9 +291,23 @@ public sealed class ConsumerConfiguration
     public int? MaximumDiskSizeGb => KeptFreeGb is not int kept ? null
         : (int)Math.Min(storage!.MaximumRootDiskSizeGb, storage.FreeBytes / (1L << 30) - kept);
 
+    // The smallest Linux disk the selected image installs into: its catalog
+    // minDiskGiB (catalog/README.md, "Disk size"), never below 20 GB.
+    public int MinimumDiskSizeGb => Math.Max(20, selected?.MinDiskSizeGb ?? 0);
+
+    // A disk below the image's minimum grows to it, as the engine's own
+    // default does. A size the organization fixed is never changed: the
+    // form then says why it cannot install.
+    private void RaiseToImageMinimum()
+    {
+        if (FixedDiskSizeGb is null && DiskSizeGb < MinimumDiskSizeGb) DiskSizeGb = MinimumDiskSizeGb;
+    }
+
     private void FitDiskSize()
     {
-        if (FixedDiskSizeGb is null && MaximumDiskSizeGb is int largest && DiskSizeGb > largest && largest >= 20) DiskSizeGb = largest / 5 * 5;
+        int floor = MinimumDiskSizeGb;
+        if (FixedDiskSizeGb is null && MaximumDiskSizeGb is int largest && DiskSizeGb > largest && largest >= floor)
+            DiskSizeGb = Math.Max(floor, largest / 5 * 5);
     }
 
     public string FormProblem
@@ -316,16 +331,20 @@ public sealed class ConsumerConfiguration
             if (Password != PasswordConfirmation) return "Passwords do not match.";
             if (Hostname.Length != 0 && !Regex.IsMatch(Hostname, "^[a-zA-Z0-9][a-zA-Z0-9-]{0,62}$")) return "Choose a computer name with letters, digits, or hyphens.";
             if (DiskSizeGb < 20 || DiskSizeGb > 2048) return "Choose between 20 GB and 2048 GB for Linux.";
+            if (DiskSizeGb < MinimumDiskSizeGb)
+                return $"{selected.Name} needs a Linux disk of at least {MinimumDiskSizeGb} GB. Choose {MinimumDiskSizeGb} GB or more.";
             if (Encryption is not ("none" or "tpm2-luks" or "luks-passphrase")) return "Choose a supported encryption option.";
             if (Encryption == "luks-passphrase" && LuksPassphrase.Length == 0) return "Set a LUKS passphrase, or switch to TPM or no encryption.";
             if (storage is null) return "Choose an assessed storage location for Linux.";
             if (DiskSizeGb > storage.MaximumRootDiskSizeGb) return "The selected volume does not have enough available space.";
             if (MaximumDiskSizeGb is not int largest) return $"Checking how much working space {selected.Name} needs while it installs.";
             long freeGb = storage.FreeBytes / (1L << 30);
-            if (largest < 20 || (FixedDiskSizeGb is int fixedSize && fixedSize > largest))
+            if (largest < MinimumDiskSizeGb || (FixedDiskSizeGb is int fixedSize && fixedSize > largest))
                 return FixedDiskSizeGb is int fixedGb
                     ? PolicyText.FixedDiskSizeTooLarge(storage.DriveLetter, freeGb, KeptFreeReason(), fixedGb)
-                    : $"{storage.DriveLetter}: has {freeGb} GB free, and {KeptFreeReason()} has to stay free beside the Linux disk. Free up space first.";
+                    : MinimumDiskSizeGb > 20
+                        ? $"{storage.DriveLetter}: has {freeGb} GB free. {selected.Name} needs a Linux disk of at least {MinimumDiskSizeGb} GB, and {KeptFreeReason()} has to stay free beside it. Free up at least {MinimumDiskSizeGb - largest} GB on {storage.DriveLetter}:, then try again."
+                        : $"{storage.DriveLetter}: has {freeGb} GB free, and {KeptFreeReason()} has to stay free beside the Linux disk. Free up space first.";
             if (DiskSizeGb > largest)
                 return $"{storage.DriveLetter}: has {freeGb} GB free, and {KeptFreeReason()} has to stay free beside the Linux disk. Choose {largest} GB or less, or free up space first.";
             return "";
@@ -400,6 +419,7 @@ public sealed class ConsumerConfiguration
         PasswordConfirmation = directive.Password;
         Hostname = directive.Hostname;
         DiskSizeGb = directive.DiskSizeGb == 0 ? catalogue!.Defaults.DiskSizeGb : directive.DiskSizeGb;
+        RaiseToImageMinimum();
         // As a person's form: the size never exceeds what the drive can hold
         // beside the image's install space, once that is known.
         FitDiskSize();

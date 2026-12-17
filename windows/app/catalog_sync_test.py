@@ -63,6 +63,13 @@ class CatalogProjectionTests(unittest.TestCase):
         self.assertEqual((images[0]["mokEnroll"], images[0]["composeFs"]), ("universalblue", False))
         self.assertNotIn("evidence", images[1])
 
+    def test_min_disk_is_carried_only_when_the_offer_sets_it(self):
+        big = entry("aurora-dx", "ghcr.io/ublue-os/aurora-dx:stable", minDiskGiB=45)
+        images = catalog.resolve(shared(big, PROVEN))
+        self.assertEqual(images[0]["minDiskGiB"], 45)
+        self.assertEqual(list(images[0])[-1], "minDiskGiB")
+        self.assertNotIn("minDiskGiB", images[1])
+
     def test_composefs_backend_maps_to_composefs_flag(self):
         dakota = entry("dakota", "ghcr.io/projectbluefin/dakota:stable", backend="composefs",
                        bootloader="systemd-boot")

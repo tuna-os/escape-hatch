@@ -292,3 +292,35 @@ def test_scan_tar_records_migration_commands():
     found = {}
     pi.scan_tar(stream, found)
     assert found["tools"] == {"flatpak", "cups"}
+
+
+def test_scan_tar_adds_up_regular_file_sizes_once():
+    # A hardlink adds no bytes: ostree layers link usr/ paths to objects.
+    stream = tar_bytes([("sysroot/ostree/repo/objects/aa/x.file", b"a" * 1000, None),
+                        ("usr/bin/x", b"", "sysroot/ostree/repo/objects/aa/x.file"),
+                        ("usr/share/y", b"b" * 24, None)])
+    found = {}
+    pi.scan_tar(stream, found)
+    assert found["bytes"] == 1024
+
+
+def test_result_reports_uncompressed_size_only_when_given():
+    out = pi.result("ghcr.io/x/y:stable", "", "amd64", {}, ("ostree", "test"), {}, 123, None, 4096)
+    assert out["uncompressedSize"] == 4096
+    assert pi.result("ghcr.io/x/y:stable", "", "amd64", {}, ("ostree", "test"), {})["uncompressedSize"] is None
+
+
+@pytest.mark.parametrize("gib, want", [
+    (None, None), (0, None),
+    (1, 20),            # the floor
+    (6.47, 30),         # bluefin:stable, 2026-12-17
+    (14.38, 55),        # aurora-dx:stable: failed in a 30 GB disk (run 49731242313)
+])
+def test_min_disk_gib_rule(gib, want):
+    size = None if gib is None else int(gib * (1 << 30))
+    assert pi.min_disk_gib(size) == want
+
+
+def test_min_disk_gib_is_in_the_output():
+    out = pi.result("ghcr.io/x/y:stable", "", "amd64", {}, ("ostree", "test"), {}, 1, None, int(14.38 * (1 << 30)))
+    assert out["minDiskGiB"] == 55

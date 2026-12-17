@@ -755,6 +755,14 @@ public class Image
     /// </summary>
     [JsonPropertyName("mokEnroll")]
     public string? MokEnroll { get; set; }
+
+    /// <summary>
+    /// MinDiskGiB is the smallest Linux disk (root.disk), in GiB, the image
+    /// installs into: the catalog's measured minDiskGiB (catalog/README.md,
+    /// "Disk size"). Zero means the installer's floor, rootDiskFloorGiB.
+    /// </summary>
+    [JsonPropertyName("minDiskGiB")]
+    public int MinDiskGiB { get; set; }
 }
 
 /// <summary>

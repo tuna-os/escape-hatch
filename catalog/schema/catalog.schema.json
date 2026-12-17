@@ -63,6 +63,12 @@
           "type": "string",
           "minLength": 1
         },
+        "minDiskGiB": {
+          "description": "Smallest Linux disk (root.disk), in GiB, that this image installs into. Absent means the installer's own floor (20). catalog/README.md, section Disk size, gives the rule that derives it from the image's measured size.",
+          "type": "integer",
+          "minimum": 20,
+          "maximum": 2048
+        },
         "evidence": { "$ref": "#/$defs/evidence" }
       },
       "if": { "properties": { "status": { "const": "green" } } },

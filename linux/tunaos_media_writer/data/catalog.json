@@ -285,6 +285,7 @@
           "status": "green",
           "bootloader": "grub2",
           "mokEnroll": "universalblue",
+          "minDiskGiB": 40,
           "evidence": {
             "ref": "https://github.com/tuna-os/wootc/actions/runs/38792319332",
             "date": "2026-10-15"
@@ -392,7 +393,8 @@
         "windows-x86_64": {
           "imageRef": "ghcr.io/projectbluefin/dakota-nvidia:stable",
           "status": "experimental",
-          "bootloader": "systemd-boot"
+          "bootloader": "systemd-boot",
+          "minDiskGiB": 40
         },
         "linux": {
           "imageRef": "ghcr.io/projectbluefin/dakota-nvidia:stable"
@@ -495,7 +497,8 @@
           "imageRef": "ghcr.io/ublue-os/bazzite-nvidia-open:stable",
           "status": "experimental",
           "bootloader": "grub2",
-          "mokEnroll": "universalblue"
+          "mokEnroll": "universalblue",
+          "minDiskGiB": 45
         }
       }
     },
@@ -514,7 +517,8 @@
           "imageRef": "ghcr.io/ublue-os/bazzite-nvidia:stable",
           "status": "experimental",
           "bootloader": "grub2",
-          "mokEnroll": "universalblue"
+          "mokEnroll": "universalblue",
+          "minDiskGiB": 45
         }
       }
     },
@@ -533,7 +537,8 @@
           "imageRef": "ghcr.io/ublue-os/bazzite-deck:stable",
           "status": "experimental",
           "bootloader": "grub2",
-          "mokEnroll": "universalblue"
+          "mokEnroll": "universalblue",
+          "minDiskGiB": 40
         }
       }
     },

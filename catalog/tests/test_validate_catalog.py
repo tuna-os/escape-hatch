@@ -182,3 +182,19 @@ def test_shipped_titles_are_unique():
     titles = [(e.get("desktopName") or e["name"], e.get("distinguisher")) if vc.is_tunaos(e) else e["name"]
               for e in CATALOG["entries"]]
     assert len(titles) == len(set(titles))
+
+
+def test_windows_min_disk_is_accepted(doc):
+    entry(doc, "bazzite")["platforms"]["windows-x86_64"]["minDiskGiB"] = 45
+    assert errors(doc) == []
+
+
+@pytest.mark.parametrize("value", [19, 0, -5, 4096, 45.5, "45", None, True])
+def test_windows_min_disk_out_of_range_or_not_an_integer_is_rejected(doc, value):
+    entry(doc, "bazzite")["platforms"]["windows-x86_64"]["minDiskGiB"] = value
+    assert any("minDiskGiB" in e for e in errors(doc))
+
+
+def test_min_disk_belongs_to_the_windows_offer_only(doc):
+    entry(doc, "bazzite")["platforms"]["linux"]["minDiskGiB"] = 45
+    assert any("minDiskGiB" in e for e in errors(doc))

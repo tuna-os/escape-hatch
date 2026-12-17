@@ -234,6 +234,9 @@ def make_entry(item: dict, probe: dict, catalog: dict) -> dict:
     offer = {"imageRef": item["ref"], "status": "experimental", "bootloader": probe["bootloader"]}
     if probe.get("mokEnroll"):
         offer["mokEnroll"] = probe["mokEnroll"]
+    # README.md "Disk size": only when the probe read every layer.
+    if isinstance(probe.get("minDiskGiB"), int) and probe["minDiskGiB"] >= 20:
+        offer["minDiskGiB"] = probe["minDiskGiB"]
     entry = {
         "id": ident,
         "name": entry_name(item, {e["name"] for e in entries}),

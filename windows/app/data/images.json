@@ -162,7 +162,8 @@
     "composeFs": false,
     "family": "fedora",
     "status": "green",
-    "mokEnroll": "universalblue"
+    "mokEnroll": "universalblue",
+    "minDiskGiB": 40
   },
   {
     "id": "grouper-gnome",
@@ -220,7 +221,8 @@
     "bootloader": "systemd-boot",
     "composeFs": true,
     "family": "fedora",
-    "status": "experimental"
+    "status": "experimental",
+    "minDiskGiB": 40
   },
   {
     "id": "ohio",
@@ -294,7 +296,8 @@
     "composeFs": false,
     "family": "fedora",
     "status": "experimental",
-    "mokEnroll": "universalblue"
+    "mokEnroll": "universalblue",
+    "minDiskGiB": 45
   },
   {
     "id": "bazzite-nvidia",
@@ -309,7 +312,8 @@
     "composeFs": false,
     "family": "fedora",
     "status": "experimental",
-    "mokEnroll": "universalblue"
+    "mokEnroll": "universalblue",
+    "minDiskGiB": 45
   },
   {
     "id": "bazzite-deck",
@@ -324,7 +328,8 @@
     "composeFs": false,
     "family": "fedora",
     "status": "experimental",
-    "mokEnroll": "universalblue"
+    "mokEnroll": "universalblue",
+    "minDiskGiB": 40
   },
   {
     "id": "flounder-gnome",

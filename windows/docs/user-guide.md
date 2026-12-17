@@ -36,7 +36,10 @@ The app checks your PC at startup. Its current requirements include:
   The native preview installer needs Windows 10 version 1809 (build 17763) or
   later. On an older build, it stops before it makes a change.
 - **Enough free space on an admitted storage volume.** The native plan needs a
-  Linux disk of at least 20 GB. It also needs image-dependent scratch space,
+  Linux disk of at least 20 GB. A large image needs more: its catalog entry
+  gives the minimum (`minDiskGiB`). The app makes the disk at least that
+  large. When the drive is too small, the app tells you how much to free. It
+  does this before it makes a change. It also needs image-dependent scratch space,
   space for any offline image copy, and a safety reserve. The app reads the
   reserve for the selected image and lowers the offered disk size to fit.
   A blanket "35 GB is enough" is not valid for every current image or frontend.

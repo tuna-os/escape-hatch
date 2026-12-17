@@ -335,3 +335,40 @@ func TestCheckPasswordFileACL(t *testing.T) {
 		}
 	}
 }
+
+// An image whose catalog minDiskGiB is above the default gets that disk when
+// no policy fixes the size; a policy size is never changed.
+func TestManagedInstallRaisesTheDefaultDiskToTheImageMinimum(t *testing.T) {
+	big := append([]Image(nil), policyTestCatalog...)
+	found := false
+	for i := range big {
+		if big[i].ID == "dakota" {
+			big[i].MinDiskGiB = defaultHeadlessDiskSizeGB + 15
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("policyTestCatalog has no dakota entry")
+	}
+	m := managedTestPolicy()
+	m.DiskSizeGB = 0
+	probe := &managedProbe{}
+	d := eligibleDeps(m, probe)
+	d.catalog = func() ([]Image, error) { return big, nil }
+	d.stdin = strings.NewReader("s3cret\n")
+	if _, code := runManagedJSON(t, d, managedInstallFlags{passwordStdin: true}); code != exitManagedOK || len(probe.ran) != 1 {
+		t.Fatalf("exit %d probe %+v", code, probe)
+	}
+	if got := probe.ran[0].DiskSizeGB; got != defaultHeadlessDiskSizeGB+15 {
+		t.Errorf("disk = %d, want the image minimum %d", got, defaultHeadlessDiskSizeGB+15)
+	}
+	m.DiskSizeGB = 50
+	probe = &managedProbe{}
+	d = eligibleDeps(m, probe)
+	d.catalog = func() ([]Image, error) { return big, nil }
+	d.stdin = strings.NewReader("s3cret\n")
+	runManagedJSON(t, d, managedInstallFlags{passwordStdin: true})
+	if len(probe.ran) != 1 || probe.ran[0].DiskSizeGB != 50 {
+		t.Errorf("the policy size was changed: %+v", probe.ran)
+	}
+}

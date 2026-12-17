@@ -68,6 +68,8 @@ them. It writes nothing to disk. It needs `openssl`, and Python 3.14 or the
 | `offerable` | `false` when the image cannot start under Secure Boot after a move from Windows |
 | `reason` | One sentence that tells why |
 | `compressedSize` | The sum of the layer sizes in the manifest, in bytes |
+| `uncompressedSize` | With `--all-layers`: the sum of the file sizes in every layer, in bytes. Otherwise `null` |
+| `minDiskGiB` | The catalog value from `uncompressedSize` (see "Disk size"), or `null` |
 | `migrationTools` | `flatpak` and `cups`: `true`, `false` or `null` (unknown). The E2E migration checks need both |
 | `firstBootReboot` | The enabled units in the layers that the probe read that restart the computer at the first boot to set kernel arguments |
 
@@ -96,6 +98,65 @@ read, and the output is `{"imageRef", "error"}`. Automation calls this
 script, so keep its arguments and its keys. Add keys, but do not rename or
 remove them. A probe result does not prove an install: an image that it adds
 is `experimental` until an install run passes.
+
+## Disk size
+
+`minDiskGiB` in a Windows offer is the smallest Linux disk (`root.disk`), in
+GiB, that the image installs into. The installer refuses a smaller disk
+before it changes the computer, and it raises its own default disk to this
+size. Without the field, the floor is 20 GiB.
+
+Measure the image, then take the probe's `minDiskGiB`:
+
+```bash
+python3 scripts/probe_image.py --all-layers ghcr.io/ublue-os/bazzite:stable
+```
+
+The rule (`min_disk_gib` in `scripts/probe_image.py`), with U the
+`uncompressedSize` in GiB:
+
+```text
+minDiskGiB = 5 × ceil((4 + 3 × U / 0.92) / 5), and at least 20
+```
+
+- **3 × U:** on `root.disk`, ostree keeps the files of each layer and also a
+  merged copy with SELinux labels: 2 × U. The third U is room for the first
+  update, the Flatpaks and the files of the person.
+- **/ 0.92:** ext4 keeps 5% for root, and ostree stops when less than 3% is
+  free.
+- **+ 4:** fisherman puts a 2 GiB ESP and a 2 GiB `/boot` on `root.disk`.
+- Round up to 5 GiB, the step of the disk size in the app.
+
+The evidence: `aurora-dx:stable` (U = 14.4 GiB) failed in a 30 GB disk, with
+a 26 GiB root, in E2E run
+[49731242313](https://github.com/tuna-os/escape-hatch/actions/runs/49731242313).
+ostree stopped when it wrote the merged copy, at its 3% limit of free space.
+The rule gives the image 55.
+
+Set the field when the rule gives more than 35. For a smaller image, the
+default disk of the installer is enough: 40 GB in the app, 35 GB in the
+E2E script path. For an image with `minDiskGiB`, the E2E harness makes a
+Linux disk of that size. It also makes the disk of the Windows VM larger
+(`windows/tests/e2e/image_disk.py`).
+
+Measured on 2026-12-17:
+
+| Image | Compressed | U | Rule | In the catalog |
+|---|---|---|---|---|
+| `ublue-os/aurora-dx:stable` | 5.25 GiB | 14.38 GiB | 55 | Not offered |
+| `ublue-os/bazzite-nvidia-open:stable` | 4.57 GiB | 11.46 GiB | 45 | 45 |
+| `ublue-os/bazzite-nvidia:stable` | 4.55 GiB | 11.14 GiB | 45 | 45 |
+| `ublue-os/bazzite-deck:stable` | 4.84 GiB | 10.95 GiB | 40 | 40 |
+| `projectbluefin/dakota-nvidia:stable` | 3.98 GiB | 10.33 GiB | 40 | 40 |
+| `ublue-os/bazzite:stable` | 4.13 GiB | 9.97 GiB | 40 | 40 |
+| `projectbluefin/dakota:stable` | 3.38 GiB | 8.63 GiB | 35 | No field |
+| `ublue-os/aurora:stable` | 3.61 GiB | 8.31 GiB | 35 | No field |
+| `ublue-os/bluefin-nvidia-open:stable` | 3.76 GiB | 7.69 GiB | 30 | No field |
+| `ublue-os/bluefin:stable` | 3.20 GiB | 6.47 GiB | 30 | No field |
+| `ublue-os/bluefin:lts` | 3.49 GiB | 6.40 GiB | 25 | No field |
+
+We did not measure the TunaOS images. The catalog intake probes with
+`--all-layers`, so a new entry gets the field from the probe.
 
 ## Intake from bootables.org
 

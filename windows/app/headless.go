@@ -182,6 +182,12 @@ func headlessInstall(args []string) int {
 		return code
 	}
 	cfg = gated
+	// The default size grows to what the image needs (its catalog
+	// minDiskGiB); a size the person or the DiskSizeGB policy chose is
+	// checked below, never changed.
+	if !diskSizeSet && cfg.DiskSizeGB == defaultHeadlessDiskSizeGB {
+		cfg.DiskSizeGB = defaultDiskSizeFor(cfg.ImageRef, cfg.DiskSizeGB)
+	}
 	// A signed custom image (#212) only where custom images are offered.
 	// The signature itself is checked by the engine's first download step,
 	// before any change to this PC.
@@ -214,6 +220,14 @@ func headlessInstall(args []string) int {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
+
+	// The same space check the GUI plan gets, before anything is written:
+	// a disk smaller than the image needs, or a drive too full for the disk
+	// and the working space to unpack the image.
+	if err := checkInstallSpace(ctx, cfg); err != nil {
+		fmt.Fprintf(os.Stderr, "install: %v\n", err)
+		return 1
+	}
 
 	err = newInstallEngine().Run(ctx, cfg, func(e ProgressEvent) {
 		if e.Error != "" {

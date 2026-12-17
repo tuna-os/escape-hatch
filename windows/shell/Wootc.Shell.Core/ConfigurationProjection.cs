@@ -10,7 +10,7 @@ public static class ConfigurationProjection
         snapshot.Images.Select(item => new ConfigurationImage(item.Image.Id, item.Image.Name, item.Image.ImageRef,
             item.Image.Status, item.Admitted, item.AdmissionBlockedReason, item.RequiresMokEnrollment,
             item.Image.MokEnroll ?? "", item.ContentVerified, item.Image.DesktopName ?? "", item.Image.Base ?? "",
-            item.Image.Distinguisher ?? "")).ToArray(), snapshot.Policy.Channel, snapshot.Policy.ExperimentalImages,
+            item.Image.Distinguisher ?? "", item.Image.MinDiskGiB)).ToArray(), snapshot.Policy.Channel, snapshot.Policy.ExperimentalImages,
         new(snapshot.Defaults.DiskSizeGB, snapshot.Defaults.Encryption, snapshot.Defaults.Bootloader,
             snapshot.Defaults.ComposeFs, snapshot.Defaults.WindowsLook),
         snapshot.Storage.Select(volume => new ConfigurationStorage(volume.Id, volume.DriveLetter, volume.DiskGuid,

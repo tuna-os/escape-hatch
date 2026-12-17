@@ -7,7 +7,8 @@ Prints one JSON object on stdout:
 
     {"imageRef", "digest", "arch", "bootc", "backend", "backendEvidence",
      "bootloader", "kernelPath", "signers", "certs", "mokEnroll", "offerable",
-     "reason", "compressedSize", "firstBootReboot", "migrationTools"}
+     "reason", "compressedSize", "uncompressedSize", "minDiskGiB",
+     "firstBootReboot", "migrationTools"}
 
 - `backend` and `bootloader`: decided like the Windows deployer's own probe
   (deploy.sh, "backend probe"): a bootupd GRUB payload is ostree + grub2;
@@ -24,6 +25,12 @@ Prints one JSON object on stdout:
   (unsigned kernel, unknown signer, or a key it cannot enroll). `reason` says
   why in one sentence.
 - `compressedSize`: the sum of the layer sizes in the manifest, in bytes.
+- `uncompressedSize`: the sum of the sizes of the regular files in every
+  layer, in bytes, or null when the probe did not read every layer. Only
+  `--all-layers` reads every layer of an annotated image. A file that a later
+  layer replaces counts twice, so the number errs high.
+- `minDiskGiB`: the catalog value derived from `uncompressedSize` by
+  `min_disk_gib` (catalog/README.md, section "Disk size"), or null.
 - `firstBootReboot`: enabled units, found in the layers that were read, that
   reboot on first boot to apply kernel arguments. After a move from Windows
   that reboot comes back in Windows (the Phase-2 one-shot boot is spent).
@@ -49,6 +56,7 @@ from __future__ import annotations
 import argparse
 import fnmatch
 import json
+import math
 import re
 import shutil
 import struct
@@ -380,7 +388,8 @@ def _clean(name: str) -> str:
 def scan_tar(fileobj, found: dict) -> None:
     """Fill found["kernel"] = (path, bytes), found["certs"] = {path: bytes},
     found["prepare-root"] = bytes and found["boot"] = {marker} from one
-    uncompressed tar stream. Hardlinks resolve against kept objects."""
+    uncompressed tar stream. Hardlinks resolve against kept objects.
+    found["bytes"] adds up the sizes of the regular files."""
     kept: dict[str, bytes] = {}
     pending: dict[str, list[tuple[str, str]]] = {}
     with tarfile.open(fileobj=fileobj, mode="r|") as tar:
@@ -397,6 +406,7 @@ def scan_tar(fileobj, found: dict) -> None:
             if unit and unit[1] in REBOOT_UNITS:
                 found.setdefault("reboot-units", set()).add(unit[1])
             if member.isfile():
+                found["bytes"] = found.get("bytes", 0) + member.size
                 f = tar.extractfile(member)
                 if f is None:
                     continue
@@ -470,8 +480,32 @@ def migration_tools(found: dict, layers: list[dict], read_all: bool) -> dict:
     return out
 
 
+# catalog/README.md, section "Disk size". On root.disk, ostree keeps the files
+# of every layer and a second, SELinux-labelled copy of the merged tree (the
+# aurora-dx failure, E2E run 49731242313: "Writing merged filesystem to mtree:
+# ... min-free-space-percent '3%' would be exceeded"), and the first update
+# needs room for about one more copy.
+DISK_COPIES = 3
+# ext4 reserves 5% for root; ostree refuses to write past 3% free.
+DISK_USABLE = 0.92
+# fisherman puts a 2 GiB ESP and a 2 GiB /boot on root.disk before the root.
+DISK_PARTITIONS_GIB = 4
+DISK_FLOOR_GIB = 20
+DISK_STEP_GIB = 5
+GIB = 1 << 30
+
+
+def min_disk_gib(uncompressed: int | None) -> int | None:
+    """The smallest Linux disk, in GiB, for an image of `uncompressed` bytes."""
+    if not uncompressed or uncompressed <= 0:
+        return None
+    need = DISK_PARTITIONS_GIB + DISK_COPIES * uncompressed / GIB / DISK_USABLE
+    return max(DISK_FLOOR_GIB, DISK_STEP_GIB * math.ceil(need / DISK_STEP_GIB))
+
+
 def result(ref: str, digest: str, arch: str, labels: dict, backend: tuple[str, str], found: dict,
-           compressed_size: int | None = None, tools: dict | None = None) -> dict:
+           compressed_size: int | None = None, tools: dict | None = None,
+           uncompressed_size: int | None = None) -> dict:
     """The output object from what the layers held (no network)."""
     kernel_path, signers, prefix = None, None, ""
     if "kernel" in found:
@@ -501,6 +535,8 @@ def result(ref: str, digest: str, arch: str, labels: dict, backend: tuple[str, s
         "offerable": offerable,
         "reason": prefix + reason,
         "compressedSize": compressed_size,
+        "uncompressedSize": uncompressed_size,
+        "minDiskGiB": min_disk_gib(uncompressed_size),
         "firstBootReboot": sorted(found.get("reboot-units") or ()),
         "migrationTools": tools or {tool: None for tool in MIGRATION_TOOLS},
     }
@@ -524,8 +560,10 @@ def probe(ref: str, arch: str = "amd64", all_layers: bool = False) -> dict:
         read_layer(reg, layers[i], found)
         read += 1
     size = sum(int(layer.get("size") or 0) for layer in layers)
+    read_all = read == len(layers)
     return result(ref, digest, config.get("architecture", arch), labels, detect_backend(found, labels, layers), found,
-                  size, migration_tools(found, layers, read == len(layers)))
+                  size, migration_tools(found, layers, read_all),
+                  found.get("bytes", 0) if read_all else None)
 
 
 def main(argv: list[str] | None = None) -> int:

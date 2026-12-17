@@ -83,7 +83,9 @@ jobs:
         run: |
           set -euo pipefail
           status=0
-          python3 tools/catalog/scripts/probe_image.py "$IMAGE" > "$WORK/probe.json" || status=$?
+          # --all-layers: the probe then measures uncompressedSize, and the
+          # entry gets its minDiskGiB (catalog/README.md, "Disk size").
+          python3 tools/catalog/scripts/probe_image.py --all-layers "$IMAGE" > "$WORK/probe.json" || status=$?
           cat "$WORK/probe.json"
           [ "$status" -eq 0 ] || [ "$status" -eq 2 ]
 

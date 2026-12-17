@@ -32,6 +32,10 @@ type Image struct {
 	// Non-empty means: the deployer queues the enrollment, and the GUI warns
 	// the user about the one-time blue MokManager screen with this password.
 	MokEnroll string `json:"mokEnroll,omitempty"`
+	// MinDiskGiB is the smallest Linux disk (root.disk), in GiB, the image
+	// installs into: the catalog's measured minDiskGiB (catalog/README.md,
+	// "Disk size"). Zero means the installer's floor, rootDiskFloorGiB.
+	MinDiskGiB int `json:"minDiskGiB,omitempty"`
 }
 
 // ProfileAccount ties a raw Windows profile directory to its Linux account.

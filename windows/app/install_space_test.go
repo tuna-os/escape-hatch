@@ -69,7 +69,7 @@ func TestNewInstallSpaceReserve(t *testing.T) {
 func TestCheckInstallSpaceRefusesWhatTheDeployerWould(t *testing.T) {
 	free := uint64(65 * gibBytes)
 	deck := newInstallSpace("ghcr.io/ublue-os/bazzite-deck:stable", deckCompressedBytes, "registry", false)
-	err := checkInstallSpaceWith("C", 40, free, 0, deck, "Bazzite")
+	err := checkInstallSpaceWith("C", 40, 0, free, 0, deck, "Bazzite")
 	if err == nil {
 		t.Fatal("40 GB root.disk + bazzite-deck scratch on 65 GB free was accepted")
 	}
@@ -84,21 +84,22 @@ func TestCheckInstallSpaceRefusesWhatTheDeployerWould(t *testing.T) {
 			t.Errorf("refusal names a product %q: %s", banned, msg)
 		}
 	}
-	if err := checkInstallSpaceWith("C", 36, free, 0, deck, "Bazzite"); err != nil {
+	if err := checkInstallSpaceWith("C", 36, 0, free, 0, deck, "Bazzite"); err != nil {
 		t.Errorf("the size the refusal offered is refused too: %v", err)
 	}
 	// The same drive holds a 40 GB disk for an image at the scratch floor.
 	small := newInstallSpace("ghcr.io/tuna-os/yellowfin:gnome", 2*gibBytes, "registry", false)
-	if err := checkInstallSpaceWith("C", 40, free, 0, small, "Yellowfin"); err != nil {
+	if err := checkInstallSpaceWith("C", 40, 0, free, 0, small, "Yellowfin"); err != nil {
 		t.Errorf("a floor-sized image does not fit 40 GB on 65 GB free: %v", err)
 	}
 }
 
 func TestCheckInstallSpaceNoDiskFits(t *testing.T) {
 	deck := newInstallSpace("ref", deckCompressedBytes, "registry", false)
-	err := checkInstallSpaceWith("D", 20, uint64(40*gibBytes), 0, deck, "")
-	if err == nil || !strings.Contains(err.Error(), "Free up space") || strings.Contains(err.Error(), "or less") {
-		t.Fatalf("40 GB free cannot hold any disk plus 29 GB; got %v", err)
+	err := checkInstallSpaceWith("D", 20, 0, uint64(40*gibBytes), 0, deck, "")
+	short := fmt.Sprintf("%d GB", rootDiskFloorGiB+deck.ReserveGiB-40)
+	if err == nil || !strings.Contains(err.Error(), short) || strings.Contains(err.Error(), "or less") {
+		t.Fatalf("40 GB free cannot hold any disk plus %d GB, so it must say to free %s; got %v", deck.ReserveGiB, short, err)
 	}
 	if !strings.Contains(err.Error(), "installing Linux") || !strings.Contains(err.Error(), "drive D:") {
 		t.Errorf("unbranded refusal should say Linux and name the drive: %v", err)
@@ -110,11 +111,11 @@ func TestCheckInstallSpaceNoDiskFits(t *testing.T) {
 func TestCheckInstallSpaceCreditsExistingScratch(t *testing.T) {
 	deck := newInstallSpace("ref", deckCompressedBytes, "registry", false)
 	free := uint64(50 * gibBytes) // 70 before a 20 GiB scratch was left behind
-	if err := checkInstallSpaceWith("C", 40, free, 20*gibBytes, deck, "x"); err != nil {
+	if err := checkInstallSpaceWith("C", 40, 0, free, 20*gibBytes, deck, "x"); err != nil {
 		t.Errorf("existing 20 GiB scratch not credited: %v", err)
 	}
 	// The credit never exceeds what this image's scratch needs.
-	if err := checkInstallSpaceWith("C", 40, uint64(40*gibBytes), 100*gibBytes, deck, "x"); err == nil {
+	if err := checkInstallSpaceWith("C", 40, 0, uint64(40*gibBytes), 100*gibBytes, deck, "x"); err == nil {
 		t.Error("an oversized leftover scratch was credited beyond the image's need")
 	}
 }
@@ -297,5 +298,144 @@ func TestNativeFormSpaceConstantsMatchEngine(t *testing.T) {
 	}
 	if !bytes.Contains(decoder, []byte(fmt.Sprintf("space.ReserveGiB != space.ScratchGiB + space.BundleGiB + %d", scratchDriveSlackGiB+deployerArtifactsGiB))) {
 		t.Error("NativeProtocol.DecodeInstallSpace no longer checks the engine's reserve sum")
+	}
+}
+
+// aurora-dx:stable: 5377 MiB of compressed layers (E2E run 49731242313).
+const auroraDXCompressedBytes int64 = 5377 << 20
+
+// A Linux disk smaller than the image's catalog minimum is refused before
+// anything is written, and the refusal names both sizes and the way out.
+func TestCheckDiskSizeRefusesBelowTheImageMinimum(t *testing.T) {
+	err := checkDiskSizeWith(30, 45, "Aurora DX")
+	if err == nil {
+		t.Fatal("a 30 GB disk for an image that needs 45 GB was accepted")
+	}
+	for _, want := range []string{"Aurora DX", "45 GB", "30 GB"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("refusal %q does not say %q", err, want)
+		}
+	}
+	for _, ok := range [][2]int{{45, 45}, {60, 45}, {0, 45}, {20, 20}} {
+		if err := checkDiskSizeWith(ok[0], ok[1], "x"); err != nil {
+			t.Errorf("checkDiskSizeWith(%d, %d) refused: %v", ok[0], ok[1], err)
+		}
+	}
+}
+
+// The free-space advice never offers a disk smaller than the image takes:
+// when even its minimum does not fit, it says how much to free instead.
+func TestCheckInstallSpaceAdviceRespectsTheImageMinimum(t *testing.T) {
+	dx := newInstallSpace("ghcr.io/ublue-os/aurora-dx:stable", auroraDXCompressedBytes, "registry", false)
+	if dx.ScratchGiB != 23 {
+		t.Fatalf("aurora-dx scratch = %d GiB, want the 23 the deployer asked for in run 49731242313", dx.ScratchGiB)
+	}
+	free := uint64(58 * gibBytes) // C: of the E2E base image before the install
+	largest := 58 - dx.ReserveGiB
+	// Without a minimum the advice offers the largest disk that fits.
+	err := checkInstallSpaceWith("C", 45, 0, free, 0, dx, "Aurora")
+	if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("%d GB or less", largest)) {
+		t.Fatalf("no-minimum advice: %v", err)
+	}
+	// With a 45 GB minimum that disk is too small to offer.
+	err = checkInstallSpaceWith("C", 45, 45, free, 0, dx, "Aurora")
+	if err == nil {
+		t.Fatal("45 GB + working space on 58 GB free was accepted")
+	}
+	msg := err.Error()
+	short := 45 + dx.ReserveGiB - 58
+	for _, want := range []string{"drive C:", "45 GB", "58 GB free", fmt.Sprintf("%d GB", short)} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("refusal %q does not say %q", msg, want)
+		}
+	}
+	if strings.Contains(msg, fmt.Sprintf("%d GB or less", largest)) {
+		t.Errorf("refusal offers a %d GB disk, below the 45 GB minimum: %s", largest, msg)
+	}
+	// Freeing exactly that much makes it fit.
+	if err := checkInstallSpaceWith("C", 45, 45, free+uint64(short)*uint64(gibBytes), 0, dx, "Aurora"); err != nil {
+		t.Errorf("after freeing %d GB the install still does not fit: %v", short, err)
+	}
+}
+
+func TestFindCatalogueImageMatchesPinnedRefsAndEarlierSources(t *testing.T) {
+	override := []Image{{ID: "dx", ImageRef: "ghcr.io/ublue-os/aurora-dx:stable", MinDiskGiB: 60}}
+	embedded := []Image{{ID: "dx", ImageRef: "ghcr.io/ublue-os/aurora-dx:stable", MinDiskGiB: 45}}
+	img, ok := findCatalogueImage([][]Image{override, embedded}, "ghcr.io/ublue-os/aurora-dx:stable@sha256:"+strings.Repeat("a", 64))
+	if !ok || img.MinDiskGiB != 60 {
+		t.Fatalf("pinned ref found %+v %v, want the override's 60", img, ok)
+	}
+	if _, ok := findCatalogueImage([][]Image{embedded}, "ghcr.io/example/other:1"); ok {
+		t.Error("an unlisted ref matched")
+	}
+}
+
+func TestMinDiskGiBForAndDefaultDiskSize(t *testing.T) {
+	old := catalogueImageFor
+	defer func() { catalogueImageFor = old }()
+	catalogueImageFor = func(ref string) (Image, bool) {
+		switch ref {
+		case "big":
+			return Image{Name: "Aurora DX", MinDiskGiB: 45}, true
+		case "small":
+			return Image{Name: "Yellowfin"}, true
+		}
+		return Image{}, false
+	}
+	if n, name := minDiskGiBFor("big"); n != 45 || name != "Aurora DX" {
+		t.Errorf("big = %d %q", n, name)
+	}
+	for _, ref := range []string{"small", "unknown"} {
+		if n, _ := minDiskGiBFor(ref); n != rootDiskFloorGiB {
+			t.Errorf("%s = %d, want the floor %d", ref, n, rootDiskFloorGiB)
+		}
+	}
+	if got := defaultDiskSizeFor("big", defaultHeadlessDiskSizeGB); got != 45 {
+		t.Errorf("default for big = %d, want 45", got)
+	}
+	if got := defaultDiskSizeFor("small", defaultHeadlessDiskSizeGB); got != defaultHeadlessDiskSizeGB {
+		t.Errorf("default for small = %d, want it unchanged", got)
+	}
+}
+
+// End to end through the install gate: a plan below the image's minimum is
+// refused before the free space is even read.
+func TestValidateInstallConfigRefusesDiskBelowImageMinimum(t *testing.T) {
+	t.Setenv("WOOTC_PRELOAD", "0")
+	oldFree, oldLookup, oldCatalogue := storageFreeBytesFn, imageSizeLookup, catalogueImageFor
+	defer func() { storageFreeBytesFn, imageSizeLookup, catalogueImageFor = oldFree, oldLookup, oldCatalogue }()
+	imageSizeLookup = func(context.Context, string) (int64, error) { return auroraDXCompressedBytes, nil }
+	reads := 0
+	storageFreeBytesFn = func(string) (uint64, bool) { reads++; return uint64(200 * gibBytes), true }
+
+	a := &App{}
+	imgs, err := a.GetImages()
+	if err != nil || len(imgs) == 0 {
+		t.Fatalf("no catalogue: %v", err)
+	}
+	ref := imgs[0].ImageRef
+	catalogueImageFor = func(r string) (Image, bool) {
+		return Image{Name: "Big Image", ImageRef: ref, MinDiskGiB: 45}, r == ref
+	}
+	cfg := InstallConfig{ImageRef: ref, DiskSizeGB: 30, Encryption: "none", Bootloader: "auto",
+		Username: "u", Password: "p", StorageDrive: "C:"}
+	if _, err := a.validateInstallConfig(cfg); err == nil || !strings.Contains(err.Error(), "45 GB") {
+		t.Fatalf("a 30 GB disk for a 45 GB image was accepted or mis-explained: %v", err)
+	}
+	if reads != 0 {
+		t.Errorf("free space read %d times before the disk size was refused", reads)
+	}
+	cfg.DiskSizeGB = 45
+	if _, err := a.validateInstallConfig(cfg); err != nil {
+		t.Errorf("a 45 GB disk on 200 GB free refused: %v", err)
+	}
+}
+
+// The embedded catalogue carries minDiskGiB from catalog/catalog.json.
+func TestEmbeddedCatalogueMinDiskIsAtLeastTheFloor(t *testing.T) {
+	for _, img := range embeddedCatalog {
+		if img.MinDiskGiB != 0 && img.MinDiskGiB < rootDiskFloorGiB {
+			t.Errorf("%s: minDiskGiB %d is below the %d GB floor", img.ID, img.MinDiskGiB, rootDiskFloorGiB)
+		}
 	}
 }
