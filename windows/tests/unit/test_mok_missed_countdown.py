@@ -273,6 +273,93 @@ mok_miss_consuming
         self.assertIn("wootc_phase_boundary", loop[miss:loop.index("continue", miss)])
 
 
+PROMPT = "Press any key to perform MOK management"
+# Run 50137263226's mok-observation.json as the harness read it: written by the
+# startup task of the boot BEFORE the missed screen (sighted 20:35:15Z).
+STALE_OBSERVATION = (
+    '{"schemaVersion": 1, "observed": "2026-12-17T20:34:58Z", "kernelRefused": false,'
+    ' "requestPending": true, "action": "none"}'
+)
+MISS_SIGHTED = "2026-12-17T20:35:15Z"
+
+
+def marker_in_span(path, start, end):
+    script = f"""
+set -Eeuo pipefail  # as run-e2e.sh runs
+source '{MODULE}'
+mok_marker_in_span "$1" "$2" "$3" '{PROMPT}'
+"""
+    return subprocess.run(["bash", "-c", script, "_", str(path), str(start), str(end)],
+                          capture_output=True).returncode == 0
+
+
+def fresh(json_text, field, missed, sighted):
+    script = f"""
+source '{MODULE}'
+MOK_DELIBERATE_MISS={missed}
+MOK_SEQ_DONE_AT=$(date -u -d '{sighted}' +%s)
+mok_miss_fresh "$1" "$2"
+"""
+    return subprocess.run(["bash", "-c", script, "_", json_text, field],
+                          capture_output=True).returncode == 0
+
+
+class SecondScreenTests(unittest.TestCase):
+    """Run 50137263226: Continue brought the blue screen back; the harness missed it."""
+
+    def test_the_prompt_is_found_in_the_raw_bytes(self):
+        raw = SCREEN.read_bytes()
+        at = raw.index(PROMPT.encode())
+        self.assertTrue(marker_in_span(SCREEN, 0, len(raw)))
+        # A poll edge inside the prompt: the later poll still sees it.
+        self.assertTrue(marker_in_span(SCREEN, at + 10, len(raw)))
+        self.assertFalse(marker_in_span(SCREEN, 0, at + 10))
+        # A prompt that ended before the poll was already read: not twice.
+        self.assertFalse(marker_in_span(SCREEN, at + len(PROMPT), len(raw)))
+
+    def test_the_prompt_is_found_before_the_observer_reads_the_screen(self):
+        loop = RunnerWiringTests().loop()
+        scan = loop.index("mok_marker_in_span \"$PTY\" \"$LAST_BYTE\" \"$CURRENT_BYTE\"")
+        read = loop.index('wootc_phase_read_serial_chunk "$PTY" "$LAST_BYTE" "$CURRENT_BYTE"')
+        self.assertLess(scan, read)
+        self.assertIn('if [ "$MOK_MARKER_SEEN" = false ]; then', loop[scan:read])
+        self.assertIn('if [ "$MOK_MARKER_SEEN" = true ]; then', loop[read:])
+        self.assertNotIn("grep -aq 'Press any key to perform MOK management'", RUNNER)
+
+    def test_the_wait_resumes_from_before_continue_was_pressed(self):
+        start = RUNNER.index("mok_continue_phase2() {")
+        body = RUNNER[start:RUNNER.index("\n}\n", start)]
+        self.assertLess(body.index("MOK_CONTINUE_BYTE=$(stat -c%s"), body.index("native_continue_capture"))
+        self.assertLess(body.index("MOK_CONTINUE_BYTE=$(stat -c%s"), body.index("recover --continue"))
+        calls = re.findall(r"mok_continue_phase2\n( *)(.*)\n", RUNNER)
+        self.assertEqual(len(calls), 3)
+        for _, line in calls:
+            self.assertEqual(line, "LAST_BYTE=$MOK_CONTINUE_BYTE")
+
+
+class FreshObservationTests(unittest.TestCase):
+    """Run 50137263226 judged the miss on the startup file of the boot before it."""
+
+    def test_the_file_from_before_the_screen_is_stale(self):
+        self.assertFalse(fresh(STALE_OBSERVATION, "observed", "true", MISS_SIGHTED))
+        later = STALE_OBSERVATION.replace("20:34:58Z", "20:36:31Z")
+        self.assertTrue(fresh(later, "observed", "true", MISS_SIGHTED))
+
+    def test_a_file_without_a_time_is_not_fresh(self):
+        self.assertFalse(fresh('{"action": "recreate"}', "observed", "true", MISS_SIGHTED))
+        self.assertFalse(fresh("", "observed", "true", MISS_SIGHTED))
+
+    def test_without_the_option_nothing_changes(self):
+        self.assertTrue(fresh(STALE_OBSERVATION, "observed", "false", MISS_SIGHTED))
+
+    def test_the_verdict_and_the_observation_wait_for_fresh_files(self):
+        start = RUNNER.index("mok_continue_phase2() {")
+        body = RUNNER[start:RUNNER.index("\n}\n", start)]
+        self.assertIn('mok_miss_fresh "$_verdict" timestamp && break', body)
+        module = MODULE.read_text()
+        after = module[module.index("mok_miss_after_verdict() {"):]
+        self.assertIn('mok_miss_fresh "$obs" observed && break', after)
+
 DEPLOY = (Path(__file__).resolve().parents[2] / "payload" / "deployer" / "deploy.sh").read_text()
 
 

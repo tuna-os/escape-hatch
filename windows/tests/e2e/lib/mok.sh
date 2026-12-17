@@ -114,6 +114,36 @@ mok_miss_consuming() {
     [ "$MOK_DELIBERATE_MISS" = true ] && [ "${MOK_REARM_WANTED:-false}" = true ] && [ "$MOK_MISS_RESHOWN" = false ]
 }
 
+# mok_marker_in_span <file> <from> <to> <marker>: true when <marker> is in
+# the serial bytes from <from> to <to>, or starts in the last bytes before
+# <from> and ends after it: a prompt split by a poll edge still counts. A
+# marker that ends at or before <from> was already read, so it never counts
+# twice. The bytes go into a variable, not into `grep -q`: under pipefail,
+# grep -q stopping early fails the pipe with SIGPIPE on a match.
+mok_marker_in_span() {
+    local file="$1" from="$2" to="$3" marker="$4" start span LC_ALL=C
+    [[ "$from" =~ ^[0-9]+$ && "$to" =~ ^[0-9]+$ ]] || return 1
+    start=$((from - ${#marker} + 1))
+    [ "$start" -ge 0 ] || start=0
+    [ "$to" -gt "$start" ] || return 1
+    span=$(dd if="$file" bs=64K iflag=skip_bytes,count_bytes skip="$start" count="$((to - start))" status=none 2>/dev/null | tr -d '\000') || return 1
+    [[ "$span" == *"$marker"* ]]
+}
+
+# mok_miss_fresh <json> <field>: with --mok-miss-first, true only when the
+# file's <field> time is not older than the last MokManager screen
+# (MOK_SEQ_DONE_AT). Without the option, always true. QGA answers before the
+# startup task runs, and the file from the boot before the screen also says
+# "Continue": run 50137263226 judged the miss on a 17 s older observation.
+mok_miss_fresh() {
+    local at
+    [ "$MOK_DELIBERATE_MISS" = true ] || return 0
+    at=$(mok_json_field "$1" "$2")
+    [ -n "$at" ] || return 1
+    at=$(date -u -d "$at" +%s 2>/dev/null) || return 1
+    [ "$at" -ge "${MOK_SEQ_DONE_AT:-0}" ]
+}
+
 # mok_json_field <json> <field>: prints the value, or nothing.
 mok_json_field() {
     "${PYTHON_BIN:-python3}" -I -c '
@@ -135,7 +165,14 @@ print(str(v).lower() if isinstance(v, bool) else ("" if v is None else v))
 mok_miss_after_verdict() {
     local root="$1" n="$2" span="$3" obs retries
     [ "$MOK_DELIBERATE_MISS" = true ] || return 0
-    obs=$(qga_read "${root}\\wootc\\install\\mok-observation.json" 2>/dev/null | tr -d '\r' || true)
+    local deadline
+    deadline=$(deadline_in 120)
+    while :; do
+        obs=$(qga_read "${root}\\wootc\\install\\mok-observation.json" 2>/dev/null | tr -d '\r' || true)
+        mok_miss_fresh "$obs" observed && break
+        past_deadline "$deadline" && break
+        sleep 10
+    done
     printf '%s\n' "$obs" > "$ARTIFACT_DIR/mok-observation-$n.json"
     if [ "$n" = 1 ]; then
         if grep -aq 'bad shim' <<<"$span"; then
