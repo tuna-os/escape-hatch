@@ -102,6 +102,18 @@ mok_miss_sighting() {
     return 1
 }
 
+# mok_miss_consuming: true while the screens of the deliberately missed
+# countdown are on (MokManager, GRUB's refusal, the start of Windows), until
+# Windows answers and mok_continue_phase2 takes over. The wait loop then
+# consumes the serial instead of reading it, as it does after a driven
+# sequence: MokManager paints its screen as one long line of cursor moves
+# (4265 bytes with no newline in run 50117952707), which overflows the phase
+# observer's 4096-byte carry and failed that run ("Could not read serial
+# output"). The miss checks read the capture directly, from the miss byte.
+mok_miss_consuming() {
+    [ "$MOK_DELIBERATE_MISS" = true ] && [ "${MOK_REARM_WANTED:-false}" = true ] && [ "$MOK_MISS_RESHOWN" = false ]
+}
+
 # mok_json_field <json> <field>: prints the value, or nothing.
 mok_json_field() {
     "${PYTHON_BIN:-python3}" -I -c '

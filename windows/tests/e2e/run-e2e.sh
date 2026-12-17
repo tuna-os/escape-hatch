@@ -4858,6 +4858,12 @@ while ! past_deadline "$BOOT_DEADLINE"; do
         LAST_BYTE=$(stat -c%s "$PTY" 2>/dev/null || echo 0)
         continue
     fi
+    # The deliberately missed countdown's screens are consumed, not read
+    # (see mok_miss_consuming); Windows answering QGA above ends it.
+    if [ "$CURRENT_BYTE" -gt "$LAST_BYTE" ] && mok_miss_consuming; then
+        wootc_phase_boundary
+        LAST_BYTE=$CURRENT_BYTE
+    fi
     if [ "$CURRENT_BYTE" -gt "$LAST_BYTE" ]; then
         wootc_phase_read_serial_chunk "$PTY" "$LAST_BYTE" "$CURRENT_BYTE" || {
             fail "Could not read serial output and persist its observed phase vocabulary"; exit 1;
@@ -4876,6 +4882,7 @@ while ! past_deadline "$BOOT_DEADLINE"; do
                 MOK_SEQ_BYTE0=$CURRENT_BYTE
                 MOK_SEQ_DONE_AT=$(date +%s)
                 BOOT_DEADLINE=$(deadline_in "$TIMEOUT")
+                wootc_phase_boundary
                 LAST_BYTE=$CURRENT_BYTE
                 continue
             fi

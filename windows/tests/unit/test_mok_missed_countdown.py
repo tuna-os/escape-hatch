@@ -203,6 +203,76 @@ class DeliberateMissTests(unittest.TestCase):
         self.assertIn("exit 2", RUNNER[at:at + 300])
 
 
+LEDGER = E2E / "phase-ledger.sh"
+SCREEN = Path(__file__).resolve().parent / "fixtures" / "mok-manager-screen-50117952707.serial"
+
+
+def observe_in_chunks(data, chunk):
+    """Feeds data to wootc_phase_observe_output as the wait loop does."""
+    script = f"""
+export LC_ALL=C  # as wootc_phase_read_serial_chunk runs it: lengths are bytes
+source '{LEDGER}'
+WOOTC_DEPLOYER_PHASE_MARKERS='phase: [a-z-]+'
+WOOTC_FIRSTBOOT_PHASE_MARKERS='firstboot: [a-z-]+'
+wootc_phase_record() {{ :; }}
+data=$(cat "$1"; printf x); data=${{data%x}}
+for ((i = 0; i < ${{#data}}; i += $2)); do
+    wootc_phase_observe_output "${{data:i:$2}}" || exit 1
+done
+"""
+    with open(os.devnull, "w") as null:
+        return subprocess.run(["bash", "-c", script, "_", str(data), str(chunk)],
+                              stdout=null, stderr=null).returncode == 0
+
+
+class MissedScreenSerialTests(unittest.TestCase):
+    """Run 50117952707: the deliberate miss broke the serial reader."""
+
+    def test_the_mokmanager_screen_overflows_the_phase_observer(self):
+        # The root cause, on the real bytes: MokManager paints its screen as
+        # one line of cursor moves longer than the observer's carry.
+        raw = SCREEN.read_bytes()
+        self.assertIn(b"Press any key to perform MOK management", raw)
+        self.assertGreater(max(len(line) for line in raw.split(b"\n")), 4096)
+        # Whether it fails depends on where a poll ends inside that line:
+        # 1400-byte polls end one at byte 4200, past the 4096 limit, as a
+        # poll in that run did. Consuming the span avoids the timing.
+        self.assertFalse(observe_in_chunks(SCREEN, 1400))
+
+    def test_ordinary_serial_still_observes(self):
+        plain = Path(os.environ.get("TMPDIR", "/tmp")) / "plain-serial.txt"
+        plain.write_text("line\n" * 2000)
+        self.assertTrue(observe_in_chunks(plain, 2000))
+
+    def consuming(self, missed, rearm, reshown):
+        script = f"""
+info() {{ :; }}
+source '{MODULE}'
+MOK_DELIBERATE_MISS={missed} MOK_REARM_WANTED={rearm} MOK_MISS_RESHOWN={reshown}
+mok_miss_consuming
+"""
+        return subprocess.run(["bash", "-c", script], capture_output=True).returncode == 0
+
+    def test_only_the_missed_screens_are_consumed(self):
+        self.assertTrue(self.consuming("true", "true", "false"))
+        # Windows answered (mok_continue_phase2 clears the re-arm), no miss,
+        # or the screen already came back: read the serial again.
+        self.assertFalse(self.consuming("true", "false", "false"))
+        self.assertFalse(self.consuming("false", "true", "false"))
+        self.assertFalse(self.consuming("true", "true", "true"))
+
+    def test_the_loop_consumes_before_it_reads_and_after_the_windows_check(self):
+        loop = RunnerWiringTests().loop()
+        consume = loop.index('if [ "$CURRENT_BYTE" -gt "$LAST_BYTE" ] && mok_miss_consuming; then')
+        self.assertLess(loop.index("Windows answers QGA after the MokManager sequence"), consume)
+        self.assertLess(consume, loop.index('wootc_phase_read_serial_chunk "$PTY" "$LAST_BYTE" "$CURRENT_BYTE"'))
+        block = loop[consume:loop.index("fi\n", consume)]
+        self.assertIn("wootc_phase_boundary", block)
+        self.assertIn("LAST_BYTE=$CURRENT_BYTE", block)
+        miss = loop.index('if mok_miss_sighting "$(date +%s)" "$CURRENT_BYTE"; then')
+        self.assertIn("wootc_phase_boundary", loop[miss:loop.index("continue", miss)])
+
+
 DEPLOY = (Path(__file__).resolve().parents[2] / "payload" / "deployer" / "deploy.sh").read_text()
 
 
