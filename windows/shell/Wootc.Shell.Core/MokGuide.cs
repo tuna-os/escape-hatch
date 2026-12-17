@@ -16,7 +16,7 @@ public sealed record MokGuideView(string Title, string Intro, string When, strin
 // the app opens with Continue (#270/#276); Continue restarts into the blue
 // screen. The keys and screens come from the E2E MokManager driver
 // (tests/e2e/run-e2e.sh mok_sequence) and the frames of runs 49969880594
-// and 49926373647.
+// and 49926373647; the first screen is the screendump of run 50057659292.
 public static class MokGuide
 {
     // The same steps on the web (windows/pages/mok), published to GitHub
