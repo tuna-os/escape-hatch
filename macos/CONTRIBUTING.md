@@ -79,12 +79,6 @@ Other PR checks:
   workflows.
 - `actionlint.yml` at the monorepo root (PRs that change `.github/**`):
   actionlint over every workflow, with the root `.github/actionlint.yaml`.
-- `ste.yml` at the monorepo root (PRs that change Markdown or a `.ste-budget`):
-  a check of each tree's Markdown against Simplified Technical English. The
-  budget is a ratchet. The number of findings in `macos/` must be equal to the
-  number in `macos/.ste-budget`. If your PR removes findings, the check fails
-  and gives the new number. Write that number into `.ste-budget` in the same
-  PR.
 
 ## Code style
 

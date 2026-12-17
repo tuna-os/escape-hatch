@@ -37,6 +37,8 @@
     <Content Include="../../app/branding/$(NativeBrandId)/brand.json" Link="Branding/brand.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <!-- The same mark the Wails build of this brand embeds; no new asset. -->
     <Content Include="../../app/branding/$(NativeBrandId)/logo.svg" Link="Branding/logo.svg" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="Exists('../../app/branding/$(NativeBrandId)/logo.svg')" />
+    <!-- The MOK guide's pictures (MokGuide): crops of real MokManager frames and the QR code of its web page. -->
+    <Content Include="Assets/MokGuide/*.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
   <!-- The screen gallery build (-p:NativeGallery=true) swaps the engine
        connector for recorded fixtures. Published builds never set it, so the

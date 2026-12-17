@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The blue screen at the first start: what to press</title>
+<!-- The same steps as the app's done screen (windows/shell/Wootc.Shell.Core/MokGuide.cs).
+     The app's QR code opens this page; the PC screen is gone while these steps run.
+     Pictures: crops of real MokManager frames from E2E runs 49969880594 (bluefin)
+     and 49926373647 (bazzite); 01-press-any-key.png is the harness screendump
+     of run 50057659292 (bluefin). -->
+<style>
+  :root { color-scheme: light dark; --fg: #1b1b1b; --bg: #fff; --muted: #555; --card: #f3f3f3; --accent: #0b57d0; }
+  @media (prefers-color-scheme: dark) { :root { --fg: #eee; --bg: #121212; --muted: #bbb; --card: #1f1f1f; --accent: #8ab4f8; } }
+  body { margin: 0; font: 18px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--fg); background: var(--bg); }
+  main { max-width: 40rem; margin: 0 auto; padding: 1rem 1rem 3rem; }
+  h1 { font-size: 1.6rem; line-height: 1.25; }
+  h2 { font-size: 1.2rem; margin-top: 2rem; }
+  .password { background: var(--card); border-radius: .5rem; padding: .75rem 1rem; margin: 1rem 0; }
+  .password b { display: block; font: 700 2rem/1.2 ui-monospace, "Cascadia Mono", Consolas, monospace; letter-spacing: .05em; }
+  .note { border-left: 4px solid var(--accent); padding: .25rem .75rem; margin: 1rem 0; }
+  ol.steps { list-style: none; padding: 0; counter-reset: step; }
+  ol.steps li { counter-increment: step; background: var(--card); border-radius: .5rem; padding: .75rem; margin: 0 0 1rem; }
+  ol.steps li::before { content: "Step " counter(step); display: block; font-weight: 700; }
+  ol.steps img { display: block; width: 100%; height: auto; margin: .5rem 0; border-radius: .25rem; image-rendering: pixelated; }
+  .screen { color: var(--muted); }
+  kbd { font: 600 .95em ui-monospace, Consolas, monospace; border: 1px solid var(--muted); border-radius: .25rem; padding: 0 .3em; }
+  small { color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+<h1>The blue screen at the first start: what to press</h1>
+<p>Bluefin, Aurora and Bazzite ask you to approve their security key one time. You do this on a blue screen. The mouse does not work there. Use the arrow keys and <kbd>Enter</kbd>.</p>
+
+<div class="password">The password (the app shows it too):<b>universalblue</b></div>
+
+<h2>When does it show?</h2>
+<p>The install restart installs the system. Then Windows starts again and the app opens. Click <b>Continue</b>. Your PC restarts and shows the blue screen.</p>
+<p class="note">Stay at your PC. The first blue screen waits only about 10 seconds for a key.</p>
+
+<h2>The steps</h2>
+<ol class="steps">
+  <li><span class="screen">The screen says “Press any key to perform MOK management”.</span>
+    <img src="01-press-any-key.png" width="800" height="570" alt="Blue screen: Shim UEFI key management. Press any key to perform MOK management. Booting in 8 seconds.">
+    Press any key at once, for example the <kbd>Space</kbd> bar.</li>
+  <li><span class="screen">The screen says “Perform MOK management”.</span>
+    <img src="02-enroll-mok.png" width="800" height="570" alt="Blue screen: Perform MOK management. A list: Continue boot, Enroll MOK (selected), Enroll key from disk, Enroll hash from disk.">
+    Press <kbd>↓</kbd> (the Down arrow) one time to select <b>Enroll MOK</b>. Then press <kbd>Enter</kbd>.</li>
+  <li><span class="screen">The screen says “[Enroll MOK]”.</span>
+    <img src="03-continue.png" width="800" height="570" alt="Blue screen: Enroll MOK. A list: View key 0, Continue (selected).">
+    Press <kbd>↓</kbd> one time to select <b>Continue</b>. Then press <kbd>Enter</kbd>.</li>
+  <li><span class="screen">The screen says “Enroll the key(s)?”.</span>
+    <img src="04-yes.png" width="800" height="570" alt="Blue screen: Enroll the key(s)? A list: No, Yes (selected).">
+    Press <kbd>↓</kbd> one time to select <b>Yes</b>. Then press <kbd>Enter</kbd>.</li>
+  <li><span class="screen">The screen says “Password:”.</span>
+    <img src="05-password.png" width="800" height="570" alt="Blue screen: Enroll the key(s)? A box: Password.">
+    Type <b>universalblue</b> and press <kbd>Enter</kbd>. Nothing shows on the screen when you type. This is normal.</li>
+  <li><span class="screen">The screen says “Perform MOK management” again.</span>
+    <img src="06-reboot.png" width="800" height="570" alt="Blue screen: Perform MOK management. A list: Reboot (selected), Enroll key from disk, Enroll hash from disk.">
+    <b>Reboot</b> is selected. Press <kbd>Enter</kbd>.</li>
+</ol>
+
+<h2>After the blue screen</h2>
+<p>Windows starts again and the app opens. Click <b>Continue</b>. Your new system then starts.</p>
+
+<h2>If you miss it</h2>
+<p>Nothing is lost. Windows and your files stay as they are. If a black screen shows a list, select <b>Windows</b> with the arrow keys and press <kbd>Enter</kbd>. When the app opens, select <b>Reinstall</b> to get the blue screen again.</p>
+
+<p><small>The pictures are from recorded test runs.</small></p>
+</main>
+</body>
+</html>

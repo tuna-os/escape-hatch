@@ -339,10 +339,27 @@ Linux disk encryption is a separate choice:
 
 **One-time MOK enrollment.** Some distributions sign their kernel or drivers with their own key.
 Universal Blue images such as Bazzite, Bluefin and Aurora do, so Secure Boot rejects those drivers until you enroll the key.
-The installer's final screen tells you if the chosen image needs enrollment.
-On the blue **MOK management** screen, approve the key: **Enroll MOK** → **Continue** → **Yes**.
-Use the distribution's documented enrollment password, `universalblue`, for supported images from Universal Blue.
+In the list of systems, these images have a note about a blue screen at the first start.
+Choose an image without this note if you do not want this step.
+
+For these images, the final screen of the installer shows the steps before you restart.
+It shows a picture of each blue **MOK management** screen, the keys to press and the password.
+**Restart now** is available after you check **I'm ready**.
+The same steps are at [tuna-os.github.io/escape-hatch/mok](https://tuna-os.github.io/escape-hatch/mok/), for your phone.
+The final screen has a QR code for that page.
+
+1. The install restart installs the system. Then Windows starts again and the installer opens. Click **Continue**.
+2. The PC restarts and shows a blue screen. You have about 10 seconds to press a key.
+3. The mouse does not work there. Use the arrow keys and Enter: **Enroll MOK**, **Continue**, **Yes**.
+4. Type the password and press Enter. For the Universal Blue images in the catalog, the password is `universalblue`.
+5. Select **Reboot** and press Enter.
+
 Secure Boot stays on, but a later key change can need another enrollment.
+
+**If you miss the blue screen.** Your files and Windows are safe.
+The PC did not enroll the key, so the new system cannot start yet.
+If a black screen shows a list, select **Windows** and press Enter.
+Then select **Reinstall** in the installer to get the blue screen again.
 
 **If Windows starts after the enrollment.** After the enrollment, your PC can start Windows and not the new system.
 Your files and the new system are safe.

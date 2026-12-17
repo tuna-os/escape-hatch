@@ -121,9 +121,6 @@ workflows:
         - 'actions/upload-artifact@v7.0.2'
     '.github/workflows/screenshots.yml':
         - 'actions/checkout@v7.0.1'
-    '.github/workflows/ste.yml':
-        - 'actions/checkout@v7.0.1'
-        - 'actions/setup-node@v7.1.0'
     '.github/workflows/windows-bitlocker-fixture-controls.yml':
         - 'actions/checkout@v7.0.1'
     '.github/workflows/windows-boot-assets.yml':

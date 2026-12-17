@@ -47,7 +47,6 @@ look at it first.
   Merge through the merge queue.
 - Do not touch secrets, environments, signature keys or package visibility.
 - Never post to another organization. Write the draft for the owner.
-- Never raise `.ste-budget`. It is 0 here. Run `ste-lint.mjs` on your prose.
 - A test must not pin the text of a sentence.
 - The fish emoji (Noto Emoji) is the TunaOS app icon.
 

@@ -59,6 +59,10 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     // decides which page shows.
     private MigratePage requestedPage = MigratePage.System;
     private MigratePage? shownPage;
+    // The image on the done screen, and the one its MOK guide was built for.
+    private ConfigurationImage? doneImage;
+    private string? mokGuideImageId;
+    private readonly Dictionary<string, BitmapImage> mokPictures = new(StringComparer.Ordinal);
     // The automatic startup read: once, when "Move this PC" first shows.
     private Task? startupRead;
     private bool loaded;
@@ -495,10 +499,18 @@ public sealed partial class MainWindow : Window, IE2EDriveView
             // The system a migrate link named.
             if (model.LinkedImage is { } linked && linked.Id == image.Id)
                 text.Children.Add(new TextBlock { Text = "From a link", Style = TextStyle("CaptionTextBlockStyle"), Opacity = highContrast ? 1 : 0.7 });
+            // An image with the one-time MOK step says so, so a person can
+            // choose one without it.
+            if (MokGuide.PickerNote(image) is { } mokNote)
+            {
+                var note = new TextBlock { Text = mokNote, Style = TextStyle("CaptionTextBlockStyle"), TextWrapping = TextWrapping.Wrap, Opacity = highContrast ? 1 : 0.7 };
+                AutomationProperties.SetAutomationId(note, $"ImageChoiceMok{index}");
+                text.Children.Add(note);
+            }
             if (!image.Admitted) text.Children.Add(new TextBlock { Text = image.AdmissionBlockedReason, TextWrapping = TextWrapping.Wrap });
             var item = new ListViewItem { Content = text, Tag = image };
             AutomationProperties.SetAutomationId(item, $"ImageChoice{index++}");
-            AutomationProperties.SetName(item, MigrateFlow.ImageName(image));
+            AutomationProperties.SetName(item, MokGuide.AccessibleName(image));
             ImageChoice.Items.Add(item);
         }
         SelectImageItem(model.SelectedImage);
@@ -637,17 +649,95 @@ public sealed partial class MainWindow : Window, IE2EDriveView
                 DoneWarnings.Children.Add(warning);
             }
             DoneSafety.Text = InstallProgressText.DoneSafety;
-            string? mok = InstallProgressText.MokEnrollment(image);
-            DoneMok.Text = mok ?? "";
-            DoneMok.Visibility = mok is null ? Visibility.Collapsed : Visibility.Visible;
+            RenderMokGuide(image);
             DoneHardwareWarnings.Children.Clear();
             foreach (string warning in progress.HardwareWarnings)
                 DoneHardwareWarnings.Children.Add(new InfoBar { Message = warning, Severity = InfoBarSeverity.Warning, IsOpen = true, IsClosable = false });
             DoneWayBack.Text = MigrateFlow.WayBack(brand);
             DoneSaveWork.Text = InstallProgressText.SaveWork;
-            RebootNowButton.IsEnabled = state == InstallGateState.Finished;
+            RebootNowButton.IsEnabled = state == InstallGateState.Finished && MokGuide.RestartAllowed(image, MokReady.IsChecked == true);
         }
     }
+
+    // The MOK guide on the done screen (MokGuide), built once per image. A
+    // new image starts without "I'm ready".
+    private void RenderMokGuide(ConfigurationImage? image)
+    {
+        doneImage = image;
+        var guide = MokGuide.For(image, brand);
+        Show(MokGuidePanel, guide is not null);
+        Show(MokReady, guide is not null);
+        if (guide is null) { mokGuideImageId = null; MokReady.IsChecked = false; return; }
+        if (mokGuideImageId == image!.Id) return;
+        mokGuideImageId = image.Id;
+        MokReady.IsChecked = false;
+        MokGuideTitle.Text = guide.Title;
+        MokGuideIntro.Text = guide.Intro;
+        MokGuideWhen.Text = guide.When;
+        MokGuidePassword.Text = guide.Password;
+        AutomationProperties.SetName(MokGuidePassword, $"Password: {guide.Password}");
+        MokGuideNotes.Children.Clear();
+        for (int index = 0; index < guide.Notes.Count; index++)
+        {
+            var note = new TextBlock { Text = guide.Notes[index], TextWrapping = TextWrapping.Wrap, Style = TextStyle("BodyStrongTextBlockStyle") };
+            AutomationProperties.SetAutomationId(note, $"MokGuideNote{index}");
+            MokGuideNotes.Children.Add(note);
+        }
+        MokGuideSteps.Children.Clear();
+        for (int index = 0; index < guide.Steps.Count; index++)
+        {
+            var step = guide.Steps[index];
+            var row = new Grid { ColumnSpacing = 16 };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var picture = new Microsoft.UI.Xaml.Controls.Image { Width = 340, Height = 136, Stretch = Stretch.Uniform, VerticalAlignment = VerticalAlignment.Top };
+            AutomationProperties.SetName(picture, $"The screen: {step.Screen}");
+            picture.Source = MokPicture(step.Picture);
+            row.Children.Add(picture);
+            var words = new StackPanel { Spacing = 4 };
+            words.Children.Add(new TextBlock { Text = $"Step {index + 1}: “{step.Screen}”", Style = TextStyle("BodyStrongTextBlockStyle"), TextWrapping = TextWrapping.Wrap });
+            words.Children.Add(new TextBlock { Text = step.Keys, TextWrapping = TextWrapping.Wrap });
+            Grid.SetColumn(words, 1);
+            row.Children.Add(words);
+            AutomationProperties.SetAutomationId(row, step.Id);
+            MokGuideSteps.Children.Add(row);
+        }
+        MokGuideAfter.Text = guide.After;
+        MokGuideMissed.Text = guide.Missed;
+        MokGuideQr.Source = MokPicture(MokGuide.QrPicture);
+        AutomationProperties.SetName(MokGuideQr, $"QR code for {MokGuide.ShortUrl}");
+        MokGuidePhone.Text = guide.Phone;
+        MokGuideLink.Content = MokGuide.ShortUrl;
+        MokGuideLink.NavigateUri = new Uri(MokGuide.PageUrl);
+        MokReady.Content = guide.Ready;
+        AutomationProperties.SetName(MokReady, guide.Ready);
+    }
+
+    // A guide picture from Assets/MokGuide beside the executable; a missing
+    // file leaves its place empty and the words still say what to press.
+    private BitmapImage? MokPicture(string file)
+    {
+        if (mokPictures.TryGetValue(file, out var cached)) return cached;
+        string path = Path.Combine(AppContext.BaseDirectory, "Assets", MokGuide.AssetFolder, file);
+        if (!File.Exists(path)) return null;
+        var bitmap = new BitmapImage();
+        _ = LoadMokPictureAsync(bitmap, path);
+        mokPictures[file] = bitmap;
+        return bitmap;
+    }
+
+    private static async Task LoadMokPictureAsync(BitmapImage bitmap, string path)
+    {
+        try
+        {
+            using var stream = File.OpenRead(path);
+            await bitmap.SetSourceAsync(stream.AsRandomAccessStream());
+        }
+        catch { /* The step's words remain. */ }
+    }
+
+    private void MokReady_Changed(object sender, RoutedEventArgs args) =>
+        RebootNowButton.IsEnabled = installGate?.State == InstallGateState.Finished && MokGuide.RestartAllowed(doneImage, MokReady.IsChecked == true);
 
     private async void CancelInstall_Click(object sender, RoutedEventArgs args)
     {
@@ -667,6 +757,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     private async Task<string?> RebootNowAsync()
     {
         if (installGate is null) return "There is no install session to restart from.";
+        if (!MokGuide.RestartAllowed(doneImage, MokReady.IsChecked == true)) return "Check \"I'm ready\" in the blue screen steps first.";
         RebootNowButton.IsEnabled = false;
         string? failure = null;
         try { await installGate.RebootAsync(); }
@@ -1193,8 +1284,12 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         bool checking = state is InstallGateState.Preparing or InstallGateState.Confirming;
         string hint = checking ? InstallGateStatus.Text
             : disabled == true ? (string.IsNullOrEmpty(error) ? InstallBlockedReason.Text : error) : "";
+        // The done screen says whether its MOK guide shows and is acknowledged.
+        bool mokShown = screen == DriveScreen.Done && MokGuidePanel.Visibility == Visibility.Visible;
+        bool mokAcknowledged = mokShown && MokReady.IsChecked == true;
+        if (screen == DriveScreen.Done) hint = MokGuide.DriveHint(mokShown, mokAcknowledged);
         return new(screen, disabled, hint, progress?.Step ?? "", screen == DriveScreen.Done ? null : error,
-            configuration?.SelectedImage?.ImageRef ?? "", configuration?.ObservedStorage);
+            configuration?.SelectedImage?.ImageRef ?? "", configuration?.ObservedStorage, mokShown, mokAcknowledged);
     }
 
     // The window's text for a failed configuration read: the exception type
@@ -1261,6 +1356,14 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         await confirming;
         UpdateInstallGate();
         return gate.State is InstallGateState.Confirming or InstallGateState.Started or InstallGateState.Finished;
+    }
+
+    // A person reads the steps, then checks "I'm ready" above Restart now.
+    void IE2EDriveView.AcknowledgeMok()
+    {
+        if (MokReady.Visibility != Visibility.Visible) return;
+        MokReady.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
+        MokReady.IsChecked = true;
     }
 
     async Task IE2EDriveView.RebootAsync()

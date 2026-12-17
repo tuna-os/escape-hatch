@@ -226,12 +226,16 @@ public enum DriveScreen { Loading, Launchpad, Progress, Done, Control, Recovery 
 // the Install control is not on screen. Storage is the engine's storage
 // observation (ConsumerConfiguration.ObservedStorage), null until the
 // authenticated configuration has been read.
+// MokGuideShown: the done screen shows the MOK guide (MokGuide), whose
+// "I'm ready" box MokAcknowledged reports; Restart now waits for it.
 public sealed record DriveObservation(DriveScreen Screen, bool? InstallButtonDisabled, string Hint,
-    string ProgressStep, string? Error, string SelectedRef, IReadOnlyList<ConfigurationStorage>? Storage = null);
+    string ProgressStep, string? Error, string SelectedRef, IReadOnlyList<ConfigurationStorage>? Storage = null,
+    bool MokGuideShown = false, bool MokAcknowledged = false);
 
 // Refuse: do nothing to the form; the session's DriveError says why and the
-// report carries it.
-public enum DriveCommand { None, MapInstall, ClickInstall, Reboot, Refuse }
+// report carries it. AcknowledgeMok checks the MOK guide's "I'm ready" box,
+// as a person does before Restart now.
+public enum DriveCommand { None, MapInstall, ClickInstall, Reboot, Refuse, AcknowledgeMok }
 
 public sealed class E2EDriveSession
 {
@@ -279,8 +283,9 @@ public sealed class E2EDriveSession
                 if (directive.Image.Length != 0 && observed.SelectedRef != directive.Image) return DriveCommand.None;
                 return observed.InstallButtonDisabled == false ? DriveCommand.ClickInstall : DriveCommand.None;
             case "reboot":
-                return observed.Screen == DriveScreen.Done && InstallDriven && !RebootDriven &&
-                    installDirectiveId == directive.DirectiveId ? DriveCommand.Reboot : DriveCommand.None;
+                if (observed.Screen != DriveScreen.Done || !InstallDriven || RebootDriven || installDirectiveId != directive.DirectiveId)
+                    return DriveCommand.None;
+                return observed.MokGuideShown && !observed.MokAcknowledged ? DriveCommand.AcknowledgeMok : DriveCommand.Reboot;
             default:
                 // The native shell has no VM preparation surface yet.
                 return DriveCommand.None;

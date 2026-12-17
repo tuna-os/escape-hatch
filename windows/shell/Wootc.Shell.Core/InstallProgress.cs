@@ -120,12 +120,8 @@ public static class InstallProgressText
         "Linux has not finished installing yet. If startup fails, you may need to select Windows Boot Manager from your PC's boot menu or use Windows recovery. " +
         "If BitLocker is enabled, keep its recovery key available before rebooting.";
 
-    // Only for an image that queues MOK enrollment; the password is the
-    // image's own MokManager password from the engine's catalogue.
-    public static string? MokEnrollment(ConfigurationImage? image) => string.IsNullOrEmpty(image?.MokEnrollment) ? null :
-        $"Driver trust for {(image.Name.Length != 0 ? image.Name : "this system")}: after setup, your PC may show a blue \"MOK management\" screen asking " +
-        $"permission to trust {(image.Name.Length != 0 ? image.Name : "the")} drivers — choose Enroll MOK → Continue → Yes, and type the password " +
-        $"{image.MokEnrollment}. Review the request before confirming enrollment.";
+    // An image that queues MOK enrollment gets the illustrated guide
+    // (MokGuide) on the done screen, with its password; no sentence here.
 
     public const string SaveWork = "Save any open work first — the restart closes other apps without asking.";
     public const string RebootLater = "Restart later";

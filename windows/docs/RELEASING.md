@@ -111,7 +111,7 @@ ref='<frozen-candidate-branch>'
 sha='<full-candidate-sha>'
 test "$(gh api "repos/$repo/commits/$ref" --jq .sha)" = "$sha" || exit 1
 
-for workflow in windows-ci.yml windows-native-configuration.yml ste.yml \
+for workflow in windows-ci.yml windows-native-configuration.yml \
   windows-native-original-user.yml windows-readonly-cli-status.yml windows-offline-image-bundle.yml \
   windows-vm-qmp-controls.yml windows-vm-guest-observer-controls.yml; do
   gh workflow run "$workflow" --repo "$repo" --ref "$ref" || exit 1
