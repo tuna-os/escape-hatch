@@ -595,6 +595,32 @@ capture_vm_diagnostics() {
     $DOCKER exec "$CONTAINER_NAME" ps -ef > "$ARTIFACT_DIR/guest-processes.txt" 2>&1 || true
     $DOCKER exec "$CONTAINER_NAME" ps -ef 2>/dev/null | grep '[q]emu-system' || true
     $DOCKER cp "$CONTAINER_NAME:$SERIAL_SOURCE" "$ARTIFACT_DIR/qemu.pty" >/dev/null 2>&1 || true
+    # When QGA goes silent, tell a paused VM (werror=stop on a full host
+    # disk shows "paused (io-error)" and an "I/O status: nospace" drive)
+    # from a running guest whose agent stopped answering (#280: two
+    # aurora-dx runs, with no record of either). host-storage.txt is taken
+    # before Windows installs, so take the free space again here.
+    {
+        df -h "$STORAGE_DIR" 2>&1
+        timeout 20 $DOCKER exec "$CONTAINER_NAME" python3 -c '
+import socket, time
+s = socket.socket(socket.AF_UNIX); s.settimeout(2); s.connect("/run/shm/monitor.sock")
+def run(cmd):
+    s.sendall(cmd.encode() + b"\n"); time.sleep(1); out = b""
+    try:
+        while True:
+            chunk = s.recv(65536)
+            if not chunk: break
+            out += chunk
+    except socket.timeout:
+        pass
+    return out.decode(errors="replace")
+time.sleep(0.3); run("")
+for cmd in ("info status", "info block"): print(run(cmd))
+' 2>&1
+    } > "$ARTIFACT_DIR/qemu-status.txt" 2>&1 || true
+    grep -a -m1 'VM status' "$ARTIFACT_DIR/qemu-status.txt" | tr -d '\r' | sed 's/^/    qemu: /' || true
+    grep -a 'I/O status' "$ARTIFACT_DIR/qemu-status.txt" | tr -d '\r' | sed 's/^/    qemu: /' || true
     if qga_probe; then
         info "QGA guest-info:"
         qga_call_retry info | tee "$ARTIFACT_DIR/qga-info.json" || true

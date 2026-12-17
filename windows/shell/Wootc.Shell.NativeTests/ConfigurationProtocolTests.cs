@@ -61,6 +61,31 @@ public sealed class ConfigurationProtocolTests
         Assert.Throws<InvalidDataException>(()=>NativeConfigurationProtocol.Decode(malformed.RootElement,"wootc"));
     }
 
+    // The engine sends minDiskGiB only for an image whose catalog entry sets
+    // it (omitempty). A snapshot with one such image and one without must
+    // decode, and the minimum must reach the form (#280).
+    [Fact]
+    public void MinDiskIsOptionalTypedAndReachesTheForm()
+    {
+        var node=JsonNode.Parse(JsonSerializer.Serialize(Observed()))!.AsObject();
+        var images=node["images"]!.AsArray();
+        var big=JsonNode.Parse(images[0]!.ToJsonString())!.AsObject();
+        big["image"]!["id"]="big"; big["image"]!["imageRef"]="ghcr.io/ublue-os/bazzite:stable"; big["image"]!["minDiskGiB"]=40;
+        images[0]!["image"]!.AsObject().Remove("minDiskGiB");
+        images.Add(big);
+        using var mixed=JsonDocument.Parse(node.ToJsonString());
+        var result=NativeConfigurationProtocol.Decode(mixed.RootElement,"wootc");
+        var catalogue=Wootc.Shell.Core.ConfigurationProjection.ToCatalogue(result);
+        Assert.Equal(0,catalogue.Images[0].MinDiskSizeGb);
+        Assert.Equal(40,catalogue.Images[1].MinDiskSizeGb);
+        foreach (JsonNode? bad in new JsonNode?[] { null, "40", 40.5, 10, 4096 })
+        {
+            big["image"]!["minDiskGiB"]=bad?.DeepClone();
+            using var malformed=JsonDocument.Parse(node.ToJsonString());
+            Assert.Throws<InvalidDataException>(()=>NativeConfigurationProtocol.Decode(malformed.RootElement,"wootc"));
+        }
+    }
+
     [Fact]
     public void GeneratedRequiredValueObjectsAreInitializedButMissingWireFieldsStillRefuse()
     {
