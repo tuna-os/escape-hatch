@@ -114,12 +114,16 @@ E2E=tests/e2e/run-e2e.sh
 }
 
 @test "the GUI warns about the one-time MokManager screen for images that need it" {
-    # The image entry carries the password; the done screen explains the blue
-    # screen before the user ever sees it.
+    # The image entry carries the password; the done screen shows the
+    # illustrated MOK guide (MokGuide) before the user ever sees the blue
+    # screen, and Restart now waits for "I'm ready". MokGuideTests covers
+    # the guide's logic; this checks that the window uses it.
     grep -q '"mokEnroll": "universalblue"' app/data/images.json
     grep -q 'MokEnroll string' app/install_contract.go
-    grep -q 'MokEnrollment' shell/Wootc.Shell.Core/InstallProgress.cs
-    grep -q 'Enroll MOK' shell/Wootc.Shell.Core/InstallProgress.cs
+    grep -q 'image!.MokEnrollment' shell/Wootc.Shell.Core/MokGuide.cs
+    grep -q 'Enroll MOK' shell/Wootc.Shell.Core/MokGuide.cs
+    grep -q 'RenderMokGuide(image)' shell/Wootc.Shell/MainWindow.xaml.cs
+    grep -q 'MokGuide.RestartAllowed' shell/Wootc.Shell/MainWindow.xaml.cs
 }
 
 @test "the enrolled kernel actually gets a boot: re-arm after MokManager lands in Windows" {
