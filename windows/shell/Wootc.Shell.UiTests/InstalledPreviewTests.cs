@@ -196,6 +196,11 @@ public sealed class InstalledPreviewTests
                 for(int volume=0;volume<volumes&&!Find("PrepareInstall").IsEnabled;volume++)
                 {
                     storageChoice.Expand();storageChoice.Select(volume);storageChoice.Collapse();
+                    // Start each image and volume at the smallest disk: a size
+                    // raised to an earlier image's minimum stays raised, and is
+                    // then refused only as too large for this volume (wootc
+                    // brand, dispatch 50070988505: 40 GB on a C: with 24 GB free).
+                    SetDiskSize(20);
                     // The engine may read the image's size from its registry
                     // (GetNativeInstallSpace, up to 30 s) before the form can judge the plan.
                     using(var answered=new CancellationTokenSource(TimeSpan.FromSeconds(35)))
