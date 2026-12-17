@@ -336,7 +336,11 @@ public sealed class ConsumerConfiguration
             if (Encryption is not ("none" or "tpm2-luks" or "luks-passphrase")) return "Choose a supported encryption option.";
             if (Encryption == "luks-passphrase" && LuksPassphrase.Length == 0) return "Set a LUKS passphrase, or switch to TPM or no encryption.";
             if (storage is null) return "Choose an assessed storage location for Linux.";
-            if (DiskSizeGb > storage.MaximumRootDiskSizeGb) return "The selected volume does not have enough available space.";
+            // A disk at the image's own minimum that the volume cannot hold
+            // gets the refusal below, which says how much to free (scheduled
+            // run 50040009733: Bazzite's 40 GB on a C: with 23 GB free).
+            bool atImageMinimum = MinimumDiskSizeGb > 20 && DiskSizeGb == MinimumDiskSizeGb;
+            if (DiskSizeGb > storage.MaximumRootDiskSizeGb && !atImageMinimum) return "The selected volume does not have enough available space.";
             if (MaximumDiskSizeGb is not int largest) return $"Checking how much working space {selected.Name} needs while it installs.";
             long freeGb = storage.FreeBytes / (1L << 30);
             if (largest < MinimumDiskSizeGb || (FixedDiskSizeGb is int fixedSize && fixedSize > largest))

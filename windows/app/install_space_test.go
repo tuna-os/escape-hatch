@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Layer totals of the two images that bracket the deployer failure, as
@@ -168,8 +169,9 @@ func TestImageCompressedBytesPrefersStagedBundle(t *testing.T) {
 }
 
 func TestImageCompressedBytesRegistryThenDefault(t *testing.T) {
-	old := imageSizeLookup
-	defer func() { imageSizeLookup = old }()
+	old, oldPause := imageSizeLookup, imageSizeRetryPause
+	defer func() { imageSizeLookup, imageSizeRetryPause = old, oldPause }()
+	imageSizeRetryPause = time.Millisecond
 	calls := 0
 	imageSizeLookup = func(_ context.Context, ref string) (int64, error) {
 		calls++
@@ -192,6 +194,45 @@ func TestImageCompressedBytesRegistryThenDefault(t *testing.T) {
 	}
 	if n, src := imageCompressedBytes(context.Background(), root, ""); n != scratchDefaultCompressedBytes || src != "default" {
 		t.Errorf("empty ref = %d (%s), want default without a lookup", n, src)
+	}
+}
+
+// One stalled registry read made the default image's plan ask for the
+// large-image working space and refuse a drive with room (E2E run
+// 50057664183). A stalled try is made again; a read that keeps failing is
+// remembered for the next checks of the same plan.
+func TestImageCompressedBytesRetriesAStalledRead(t *testing.T) {
+	old, oldPause := imageSizeLookup, imageSizeRetryPause
+	defer func() { imageSizeLookup, imageSizeRetryPause = old, oldPause }()
+	imageSizeRetryPause = time.Millisecond
+	calls := map[string]int{}
+	imageSizeLookup = func(ctx context.Context, ref string) (int64, error) {
+		calls[ref]++
+		if ref == "ghcr.io/x/stall:1" && calls[ref] == 1 {
+			<-ctx.Done() // the first try hangs until its own deadline
+			return 0, ctx.Err()
+		}
+		if ref == "ghcr.io/x/gone:1" {
+			return 0, errors.New("HTTP 404")
+		}
+		return 2 * gibBytes, nil
+	}
+	root := t.TempDir()
+	start := time.Now()
+	n, src := imageCompressedBytes(context.Background(), root, "ghcr.io/x/stall:1")
+	if n != 2*gibBytes || src != "registry" {
+		t.Fatalf("after a stalled try = %d (%s), want the registry size", n, src)
+	}
+	if took := time.Since(start); took < imageSizeAttemptTimeout || took >= imageSizeLookupTimeout {
+		t.Errorf("the second try came after %v, want one attempt timeout (%v)", took, imageSizeAttemptTimeout)
+	}
+	for i := 0; i < 2; i++ {
+		if n, src := imageCompressedBytes(context.Background(), root, "ghcr.io/x/gone:1"); n != scratchDefaultCompressedBytes || src != "default" {
+			t.Errorf("unreadable size = %d (%s), want the documented default", n, src)
+		}
+	}
+	if calls["ghcr.io/x/gone:1"] != imageSizeAttempts {
+		t.Errorf("registry asked %d times for an unreadable size, want %d (then remembered)", calls["ghcr.io/x/gone:1"], imageSizeAttempts)
 	}
 }
 

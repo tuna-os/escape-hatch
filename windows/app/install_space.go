@@ -53,7 +53,20 @@ const (
 	// imageSizeLookupTimeout bounds the registry manifest read (a token and
 	// one or two small manifests, no blobs).
 	imageSizeLookupTimeout = 20 * time.Second
+	// imageSizeAttemptTimeout bounds one try of that read. A try that stalls
+	// (a dead connection, a slow token answer) is made again on a new
+	// connection while the 20 s last: one stalled read made the default
+	// image's plan ask for 31 GB of working space instead of 22, and refused
+	// a C: that had room (yellowfin:gnome, E2E run 50057664183).
+	imageSizeAttemptTimeout = 8 * time.Second
+	// imageSizeFailureTTL keeps a failed read for the checks that follow in
+	// the same plan, so each one does not wait the full 20 s again.
+	imageSizeFailureTTL = 2 * time.Minute
+	imageSizeAttempts   = 3
 )
+
+// imageSizeRetryPause is the wait between tries; tests shorten it.
+var imageSizeRetryPause = time.Second
 
 // scratchNeedGiB mirrors deploy.sh scratch_need_gib: the peak of one pull of
 // an image whose layers total `compressed` bytes is the staged compressed
@@ -110,12 +123,13 @@ func newInstallSpace(imageRef string, compressed int64, source string, bundlePen
 
 var imageSizeCache = struct {
 	sync.Mutex
-	bytes map[string]int64
-}{bytes: map[string]int64{}}
+	bytes  map[string]int64
+	failed map[string]time.Time
+}{bytes: map[string]int64{}, failed: map[string]time.Time{}}
 
 // imageSizeLookup is swapped by tests; production reads the registry.
 var imageSizeLookup = func(ctx context.Context, imageRef string) (int64, error) {
-	return registryCompressedBytes(ctx, &http.Client{Timeout: imageSizeLookupTimeout}, imageRef)
+	return registryCompressedBytes(ctx, &http.Client{}, imageRef)
 }
 
 // imageCompressedBytes returns the image's layer total and where it came
@@ -131,21 +145,47 @@ func imageCompressedBytes(ctx context.Context, wootcRoot, imageRef string) (int6
 	}
 	imageSizeCache.Lock()
 	n, ok := imageSizeCache.bytes[imageRef]
+	failedAt, failed := imageSizeCache.failed[imageRef]
 	imageSizeCache.Unlock()
 	if ok {
 		return n, "registry"
 	}
+	if failed && time.Since(failedAt) < imageSizeFailureTTL {
+		return scratchDefaultCompressedBytes, "default"
+	}
 	ctx, cancel := context.WithTimeout(ctx, imageSizeLookupTimeout)
 	defer cancel()
-	if n, err := imageSizeLookup(ctx, imageRef); err == nil && n > 0 {
-		imageSizeCache.Lock()
-		imageSizeCache.bytes[imageRef] = n
-		imageSizeCache.Unlock()
-		return n, "registry"
-	} else if err != nil {
-		fmt.Fprintf(os.Stderr, "[wootc] could not read the size of %s (%v); assuming %d GiB compressed\n",
-			imageRef, err, scratchDefaultCompressedBytes>>30)
+	var err error
+	for attempt := 1; attempt <= imageSizeAttempts && ctx.Err() == nil; attempt++ {
+		if attempt > 1 {
+			select {
+			case <-ctx.Done():
+			case <-time.After(imageSizeRetryPause):
+			}
+			if ctx.Err() != nil {
+				break
+			}
+		}
+		attemptCtx, attemptCancel := context.WithTimeout(ctx, imageSizeAttemptTimeout)
+		n, err = imageSizeLookup(attemptCtx, imageRef)
+		attemptCancel()
+		if err == nil && n > 0 {
+			imageSizeCache.Lock()
+			imageSizeCache.bytes[imageRef] = n
+			delete(imageSizeCache.failed, imageRef)
+			imageSizeCache.Unlock()
+			return n, "registry"
+		}
+		if err == nil {
+			err = fmt.Errorf("the manifest lists no layer bytes")
+		}
+		fmt.Fprintf(os.Stderr, "[wootc] reading the size of %s, try %d: %v\n", imageRef, attempt, err)
 	}
+	imageSizeCache.Lock()
+	imageSizeCache.failed[imageRef] = time.Now()
+	imageSizeCache.Unlock()
+	fmt.Fprintf(os.Stderr, "[wootc] could not read the size of %s (%v); assuming %d GiB compressed\n",
+		imageRef, err, scratchDefaultCompressedBytes>>30)
 	return scratchDefaultCompressedBytes, "default"
 }
 
@@ -365,6 +405,11 @@ func checkInstallSpaceWith(drive string, diskSizeGB, minDiskGB int, free uint64,
 		short := (uint64(minDiskGB)*gib + reserve - free + gib - 1) / gib
 		advice = fmt.Sprintf("Free up at least %d GB on drive %s (for example, empty the Recycle Bin, "+
 			"or move files to another drive), then try again.", short, drive+":")
+	}
+	if space.SizeSource == "default" && space.ImageRef != "" {
+		// Say so when the working space is the large-image guess: trying
+		// again later can then ask for less.
+		advice = "The installer could not read the size of this system, so it assumed a large one. " + advice
 	}
 	return fmt.Errorf("not enough free space on drive %s: installing %s needs %d GB for its disk plus about %d GB of "+
 		"working space to unpack it after the restart (given back when the install finishes), and the drive has %d GB free. %s",
