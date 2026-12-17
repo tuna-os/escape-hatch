@@ -206,6 +206,14 @@ if [ "${E2E_MIN_DISK_GIB:-0}" -gt 0 ]; then
         "$IMAGE_REF" "$E2E_MIN_DISK_GIB" "$WOOTC_E2E_DISK_SIZE" >&2
     if [ -n "${WOOTC_E2E_SNAPSHOT_IN:-}" ]; then
         printf '[INFO] Not restoring the Windows base image: its 80G disk cannot hold that Linux disk; doing a full install\n' >&2
+        # The hosted workflow pulled the base image only for this run. On
+        # one host volume it costs ~10 GiB that the larger VM disk needs:
+        # aurora-dx run 50008869552 filled the runner's disk during the
+        # deploy ("No space left on device").
+        if [ "${GITHUB_ACTIONS:-}" = true ] && [ -f "$WOOTC_E2E_SNAPSHOT_IN/data.qcow2" ]; then
+            rm -f "$WOOTC_E2E_SNAPSHOT_IN/data.qcow2"
+            printf '[INFO] Removed the unused base image from %s to keep host disk for the VM\n' "$WOOTC_E2E_SNAPSHOT_IN" >&2
+        fi
         unset WOOTC_E2E_SNAPSHOT_IN
     fi
 fi
@@ -3017,10 +3025,18 @@ if [ -n "$DIRTY_CHECK" ]; then
 fi
 assert_firmware_db || { capture_vm_diagnostics; exit 1; }
 
+# Only a later --skip-install run on this host reads the pristine copy. A
+# GitHub Actions runner never makes one, and the copy (a full copy on ext4,
+# often 20 GiB) takes host disk that the VM disk needs during the deploy.
 if [ "$SKIP_INSTALL" = false ] && [ -s "$STORAGE_DIR/data.qcow2" ]; then
-    info "Saving pristine base Windows image to $STORAGE_DIR/data.qcow2.pristine..."
-    cp --reflink=auto --sparse=auto "$STORAGE_DIR/data.qcow2" "$STORAGE_DIR/data.qcow2.pristine" 2>/dev/null || true
+    if [ "${GITHUB_ACTIONS:-}" = true ]; then
+        info "Not saving a pristine copy of the Windows disk: nothing on this runner restores it"
+    else
+        info "Saving pristine base Windows image to $STORAGE_DIR/data.qcow2.pristine..."
+        cp --reflink=auto --sparse=auto "$STORAGE_DIR/data.qcow2" "$STORAGE_DIR/data.qcow2.pristine" 2>/dev/null || true
+    fi
 fi
+info "Host disk: $(df -h --output=avail "$STORAGE_DIR" 2>/dev/null | tail -n 1 | tr -d ' ') free; the ${WOOTC_E2E_DISK_SIZE:-80G} Windows VM disk uses $(du -h "$STORAGE_DIR/data.qcow2" 2>/dev/null | cut -f1)"
 
 # ── prime a pristine Windows base image for GHCR/ORAS ────────────────────────
 # WOOTC_E2E_SNAPSHOT_OUT captures Windows RIGHT HERE — freshly installed and
