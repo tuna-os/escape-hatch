@@ -21,6 +21,7 @@ func TestCatalogMokEnrollment_FollowsTheImagesAkmodsKey(t *testing.T) {
 		// catalog/scripts/probe_image.py found akmods-ublue.der in it.
 		"bluefin-lts":         true,
 		"bluefin-nvidia-open": true,
+		"aurora-dx":           true,
 	}
 	// Every brand build resolves imageNeedsMok against its own catalog; none
 	// of them may disagree with the image about its key.

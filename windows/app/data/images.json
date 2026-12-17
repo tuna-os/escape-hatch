@@ -375,5 +375,21 @@
     "family": "fedora",
     "status": "experimental",
     "mokEnroll": "universalblue"
+  },
+  {
+    "id": "aurora-dx",
+    "name": "Aurora DX",
+    "emoji": "🌌",
+    "base": "Universal Blue (Fedora)",
+    "desktop": "kde",
+    "desktopName": "KDE Plasma",
+    "imageRef": "ghcr.io/ublue-os/aurora-dx:stable",
+    "description": "Aurora with developer tools: containers, virtual machines and IDE support on KDE Plasma.",
+    "bootloader": "grub2",
+    "composeFs": false,
+    "family": "fedora",
+    "status": "experimental",
+    "mokEnroll": "universalblue",
+    "minDiskGiB": 55
   }
 ]
