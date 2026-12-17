@@ -130,12 +130,15 @@ E2E=tests/e2e/run-e2e.sh
     # everything having worked. The harness must re-arm the same one-shot
     # once and reboot when Windows comes back after a driven sequence.
     local E2E=tests/e2e/run-e2e.sh
-    grep -q 'starting Boot.\* "Windows Boot Manager"' "$E2E"
+    # Either BdsDxe line counts, over the whole span since the sequence
+    # (run 49797532407 missed the marker and idled ten minutes).
+    grep -q '(loading|starting) Boot\[0-9A-Fa-f\]\* "Windows Boot Manager"' tests/e2e/lib/mok.sh
+    grep -q 'mok_windows_return_seen "$(tail -c +"$((MOK_SEQ_BYTE0 + 1))"' "$E2E"
     # Gated on a driven sequence and consumed by the re-arm itself — a
     # re-arm loop could bounce the machine forever. Bounded: at most two
     # driven sequences can ask for one.
     grep -q '^    MOK_REARM_WANTED=false$' "$E2E"
-    [ "$(grep -c 'if \[ "$MOK_REARM_WANTED" = true \] \\$' "$E2E")" -eq 2 ]
+    [ "$(grep -c 'if \[ "$MOK_REARM_WANTED" = true \]' "$E2E")" -eq 3 ]
     [ "$(grep -c '^ *MOK_REARM_WANTED=true$' "$E2E")" -eq 1 ]
     ! grep -q 'MOK_REARMED' "$E2E"
     # The soft QGA wait cannot write the failure ledger (qga_wait's timeout
@@ -151,8 +154,8 @@ E2E=tests/e2e/run-e2e.sh
     # shared function called from both the consumed-span scan and the
     # fresh-output branch, still gated once-only.
     local E2E=tests/e2e/run-e2e.sh
-    grep -q 'mok_rearm_phase2()' "$E2E"
-    [ "$(grep -c '^\( \)*mok_rearm_phase2$' "$E2E")" -ge 2 ]
+    grep -q 'mok_continue_phase2()' "$E2E"
+    [ "$(grep -c '^\( \)*mok_continue_phase2$' "$E2E")" -ge 2 ]
     grep -q '_mok_seq_tail=' "$E2E"
     grep -B2 'grep -aq .starting Boot..\* "Windows Boot Manager"' "$E2E" | grep -q '_mok_seq_tail\|NEW_OUTPUT' || true
     grep -q '^    MOK_REARM_WANTED=false$' "$E2E"

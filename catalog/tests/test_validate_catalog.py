@@ -80,9 +80,14 @@ def test_untrusted_cosign_signer_is_rejected(doc):
     assert any("trustedSigners" in e for e in errors(doc))
 
 
-def test_latest_tag_is_rejected(doc):
+def test_explicit_latest_tag_is_accepted(doc):
     entry(doc, "bluefin")["platforms"]["windows-x86_64"]["imageRef"] = "ghcr.io/projectbluefin/bluefin:latest"
-    assert any(":latest" in e for e in errors(doc))
+    assert errors(doc) == []
+
+
+def test_bare_name_without_a_tag_is_rejected(doc):
+    entry(doc, "bluefin")["platforms"]["windows-x86_64"]["imageRef"] = "ghcr.io/projectbluefin/bluefin"
+    assert errors(doc)
 
 
 def test_untagged_ref_is_rejected(doc):
@@ -140,7 +145,7 @@ def test_cli_exit_codes(tmp_path, doc):
     good = tmp_path / "good.json"
     good.write_text(json.dumps(doc))
     assert vc.main(["x", str(good)]) == 0
-    entry(doc, "bluefin")["platforms"]["windows-x86_64"]["imageRef"] = "ghcr.io/a/b:latest"
+    entry(doc, "bluefin")["platforms"]["windows-x86_64"]["imageRef"] = "ghcr.io/a/b"
     bad = tmp_path / "bad.json"
     bad.write_text(json.dumps(doc))
     assert vc.main(["x", str(bad)]) == 1

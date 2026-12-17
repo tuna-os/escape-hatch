@@ -1342,7 +1342,7 @@ snapshot_before_deployer() {
 # The retry is gated on the output actually naming a transport failure, so a real
 # Containerfile or dracut error still fails on the first attempt instead of being
 # repeated three times over five minutes.
-WOOTC_BUILD_TRANSIENT_RE='unexpected EOF|happened during read|TLS handshake timeout|i/o timeout|connection reset by peer|no such host|[Tt]emporary failure in name resolution|net/http: request canceled|dial tcp|unexpected HTTP status: 5[0-9][0-9]|Bad Gateway|Service Unavailable|Gateway Time|Internal Server Error|toomanyrequests|Too Many Requests'
+WOOTC_BUILD_TRANSIENT_RE='unexpected EOF|happened during read|TLS handshake timeout|i/o timeout|connection reset by peer|no such host|[Tt]emporary failure in name resolution|net/http: request canceled|dial tcp|unexpected HTTP status: 5[0-9][0-9]|Bad Gateway|Service Unavailable|Gateway Time|Internal Server Error|toomanyrequests|Too Many Requests|unable to retrieve auth token'
 
 # podman_build_retry <tag> <podman build args...>
 podman_build_retry() {
@@ -4666,6 +4666,8 @@ MOK_SIGHTINGS=0
 # Re-arm Phase 2 once per driven sequence (MokManager reboots to the
 # firmware default, Windows), consumed by the re-arm itself.
 MOK_REARM_WANTED=false
+MOK_SEQ_BYTE0=0
+MOK_SEQ_DONE_AT=0
 MOK_MISS_BYTE=""
 if [ "$MOK_PENDING" = true ]; then
     step "Deploy queued a MOK enrollment — the Phase-2 wait will drive MokManager when it appears"
@@ -4673,27 +4675,63 @@ fi
 
 # MokManager's post-enroll reboot lands in WINDOWS (the one-shot was consumed
 # booting INTO MokManager; MokManager's own reboot follows the firmware
-# default) — re-arm the same one-shot once so the enrolled kernel actually
-# gets a boot. Called from TWO places in the wait loop because the
+# default). Called from TWO places in the wait loop because the
 # Windows-return line can land in fresh output OR inside the span the
 # sequence hook consumes: in a VM the firmware prints 'starting Boot0003'
 # within the sequence's final sleep, and blanket consumption ate the marker
 # (run 32674246660 — sequence 1 driven, Windows booted 2s later, the re-arm
 # never fired, 9 idle minutes to timeout).
-mok_rearm_phase2() {
+#
+# #270: a real user is now in Windows with nothing armed. The harness no
+# longer re-arms with a raw bcdedit here: it does what that user does. The
+# engine's startup verdict must offer Continue (canContinue), then the GUI
+# lane opens the installed app and presses Continue through UIA, and the
+# script lane runs the documented `wootc.exe recover --continue`. The engine
+# arms the one-shot and restarts Windows; the boot loop below judges Phase 2.
+MOK_CONTINUES=0
+mok_continue_phase2() {
     MOK_REARM_WANTED=false
-    info "Windows returned after the MokManager sequence (one-shot consumed) — re-arming Phase 2"
+    MOK_CONTINUES=$((MOK_CONTINUES + 1))
+    info "Windows returned after the MokManager sequence (one-shot consumed) — continuing through the app (#270)"
     # Soft wait: qga_wait's timeout branch writes the failure ledger, and
-    # this re-arm must not be able to fail the run on its own — the boot
+    # this step must not be able to fail the run on its own — the boot
     # verdict owns the verdict.
-    local _mok_qga_deadline
+    local _mok_qga_deadline _verdict _continue_out _continue_rc=0
     _mok_qga_deadline=$(deadline_in 300)
     while ! past_deadline "$_mok_qga_deadline"; do
-        qga_probe && break
+        qga_windows_probe && break
         sleep 10
     done
-    qga_powershell "bcdedit --% /set {fwbootmgr} bootsequence $PHASE2_GUID /addfirst" >/dev/null 2>&1 || true
-    qga_powershell 'cmd.exe /c "shutdown.exe /a >NUL 2>&1 & shutdown.exe /r /t 1 /f >NUL 2>&1"' >/dev/null 2>&1 || true
+    # The startup task writes the verdict at boot; give it the same budget.
+    _mok_qga_deadline=$(deadline_in 180)
+    _verdict=""
+    while ! past_deadline "$_mok_qga_deadline"; do
+        _verdict=$(qga_read "${_phase2_root}\\wootc\\install\\recovery-verdict.json" 2>/dev/null | tr -d '\r' || true)
+        grep -q '"canContinue"[[:space:]]*:[[:space:]]*true' <<<"$_verdict" && break
+        sleep 10
+    done
+    printf '%s\n' "$_verdict" > "$ARTIFACT_DIR/mok-continue-verdict-$MOK_CONTINUES.json"
+    if grep -q '"canContinue"[[:space:]]*:[[:space:]]*true' <<<"$_verdict"; then
+        product_pass mok-continue-offered "Windows after MokManager: the startup verdict offers Continue (#270)"
+    else
+        product_fail "Windows after MokManager: the startup verdict does not offer Continue (got: '$(printf '%s' "$_verdict" | tr -d '\n' | head -c 400)')"
+    fi
+    if [ "$GUI_FRONTEND" = native ]; then
+        if gui_wait_interactive_session 300 && native_continue_capture "$MOK_CONTINUES"; then
+            product_pass mok-continue-gui "Continue pressed in the app (UIA); the engine restarted Windows"
+        else
+            product_fail "The app's Continue did not restart Windows into the installed system"
+        fi
+    else
+        # shellcheck disable=SC2016 # PowerShell variables are literal.
+        _continue_out=$(qga_powershell '& cmd.exe /d /c "C:\wootc\wootc.exe recover --continue 2>&1"; exit $LASTEXITCODE' 2>&1) || _continue_rc=$?
+        printf '%s\n' "$_continue_out" > "$ARTIFACT_DIR/mok-continue-cli-$MOK_CONTINUES.log"
+        if [ "$_continue_rc" -eq 0 ]; then
+            product_pass mok-continue-cli "wootc.exe recover --continue armed the one-shot and restarts Windows"
+        else
+            product_fail "wootc.exe recover --continue failed (exit $_continue_rc): $(printf '%s' "$_continue_out" | tr -d '\r' | tail -3)"
+        fi
+    fi
     BOOT_DEADLINE=$(deadline_in "$TIMEOUT")
 }
 
@@ -4730,6 +4768,17 @@ while ! past_deadline "$BOOT_DEADLINE"; do
         infra_fail "MokManager countdown expired before the harness answered it; shim consumed the enrollment request and GRUB refused the unenrolled kernel — this run has no verdict on Phase 2"
         break
     fi
+    # The serial marker is the fast path; Windows answering QGA is the
+    # observable. A re-arm still wanted a minute after the sequence, with
+    # Windows positively identified, re-arms anyway.
+    if [ "$MOK_REARM_WANTED" = true ] && [ $(( $(date +%s) - MOK_SEQ_DONE_AT )) -ge 60 ] \
+        && qga_windows_probe; then
+        info "Windows answers QGA after the MokManager sequence (no serial marker seen)"
+        mok_continue_phase2
+        snapshot_serial || true
+        LAST_BYTE=$(stat -c%s "$PTY" 2>/dev/null || echo 0)
+        continue
+    fi
     if [ "$CURRENT_BYTE" -gt "$LAST_BYTE" ]; then
         wootc_phase_read_serial_chunk "$PTY" "$LAST_BYTE" "$CURRENT_BYTE" || {
             fail "Could not read serial output and persist its observed phase vocabulary"; exit 1;
@@ -4744,6 +4793,8 @@ while ! past_deadline "$BOOT_DEADLINE"; do
             if mok_sequence; then
                 MOK_SIGHTINGS=$((MOK_SIGHTINGS + 1))
                 MOK_REARM_WANTED=true
+                MOK_SEQ_BYTE0=$CURRENT_BYTE
+                MOK_SEQ_DONE_AT=$(date +%s)
                 MOK_MISS_BYTE=""
                 info "MokManager driven (sequence $MOK_SIGHTINGS): Enroll MOK, password universalblue"
                 if [ "$MOK_SIGHTINGS" -ge 2 ]; then
@@ -4767,9 +4818,8 @@ while ! past_deadline "$BOOT_DEADLINE"; do
             snapshot_serial || true
             _mok_seq_tail=$(tail -c +"$((CURRENT_BYTE + 1))" "$PTY" 2>/dev/null || true)
             LAST_BYTE=$(stat -c%s "$PTY" 2>/dev/null || echo 0)
-            if [ "$MOK_REARM_WANTED" = true ] \
-                && printf '%s\n' "$_mok_seq_tail" | grep -aq 'starting Boot.* "Windows Boot Manager"'; then
-                mok_rearm_phase2
+            if [ "$MOK_REARM_WANTED" = true ] && mok_windows_return_seen "$_mok_seq_tail"; then
+                mok_continue_phase2
                 snapshot_serial || true
                 LAST_BYTE=$(stat -c%s "$PTY" 2>/dev/null || echo 0)
             fi
@@ -4778,8 +4828,8 @@ while ! past_deadline "$BOOT_DEADLINE"; do
         # The Windows-return line can also land in ordinary fresh output
         # (slower firmware, or a boot cycle later): same one-time re-arm.
         if [ "$MOK_REARM_WANTED" = true ] \
-            && printf '%s\n' "$NEW_OUTPUT" | grep -aq 'starting Boot.* "Windows Boot Manager"'; then
-            mok_rearm_phase2
+            && mok_windows_return_seen "$(tail -c +"$((MOK_SEQ_BYTE0 + 1))" "$PTY" 2>/dev/null || true)"; then
+            mok_continue_phase2
             snapshot_serial || true
             LAST_BYTE=$(stat -c%s "$PTY" 2>/dev/null || echo 0)
             continue
@@ -4858,6 +4908,47 @@ done
     tail -30 "$PTY"
     exit 1
 }
+
+# ── Step 8a: let the first boot settle (#265) ──────────────────────────────
+# Some images restart on their first boot by design (Bazzite adds kernel
+# arguments and reboots). wootc-boot-hold keeps such a restart in Linux and
+# hands the next boot back to Windows once the boot has settled. Every later
+# check assumes a settled Linux, and the final reboot assumes Windows is next
+# again — so wait for the release record, through a Linux→Linux restart, and
+# fail as a product fault if the PC came back in Windows instead.
+step "Waiting for Phase 2's first boot to settle (an image may restart once on its own)..."
+FIRSTBOOT_SETTLED=false
+FIRSTBOOT_DEADLINE=$(deadline_in "${WOOTC_E2E_FIRSTBOOT_SETTLE_SECS:-1200}")
+FIRSTBOOT_HOLD=""
+while ! past_deadline "$FIRSTBOOT_DEADLINE"; do
+    FIRSTBOOT_HOLD=$(WOOTC_QGA_CALL_TIMEOUT=20 qga_call exec /bin/sh -c \
+        'cat /var/lib/wootc/boot-hold.json 2>/dev/null; echo; systemctl is-system-running 2>/dev/null || true' \
+        2>/dev/null) || FIRSTBOOT_HOLD=""
+    if grep -q '"released": true' <<<"$FIRSTBOOT_HOLD"; then
+        FIRSTBOOT_SETTLED=true
+        break
+    fi
+    if [ -z "$FIRSTBOOT_HOLD" ] && qga_windows_probe; then
+        break
+    fi
+    sleep 10
+done
+snapshot_serial || true
+FIRSTBOOT_KERNELS=$(tail -c +"$((PHASE2_BYTE0 + 1))" "$PTY" 2>/dev/null \
+    | grep -ac 'Command line: BOOT_IMAGE=/EFI/wootc/phase2-vmlinuz' || true)
+printf '%s\n' "$FIRSTBOOT_HOLD" > "$ARTIFACT_DIR/phase2-boot-hold.txt" 2>/dev/null || true
+info "Phase-2 kernel boots on the serial since the one-shot: ${FIRSTBOOT_KERNELS:-0}"
+if [ "$FIRSTBOOT_SETTLED" = true ]; then
+    pass "Phase 2 first boot settled in Linux; the next boot is Windows again (boot-hold released)"
+    WOOTC_QGA_CALL_TIMEOUT=60 qga_call exec /bin/sh -c \
+        'journalctl -b -o short-monotonic --no-pager -u wootc-boot-hold -u wootc-boot-hold-release -u wootc-esp-sync -u bootloader-update 2>&1 | tail -200; journalctl --list-boots --no-pager 2>&1 | tail -5' \
+        > "$ARTIFACT_DIR/phase2-firstboot-units.log" 2>/dev/null || true
+elif qga_windows_probe; then
+    product_fail "Linux restarted during its first boot and the PC came back in Windows (#265)"
+    exit 1
+else
+    warn "Phase 2's first boot did not report settled within ${WOOTC_E2E_FIRSTBOOT_SETTLE_SECS:-1200}s; the checks below decide"
+fi
 
 # ── Step 8b (rung 3): graduate Phase 2 → a native disk ──────────────────────
 # Only with --phase3. Phase-2 enables qemu-guest-agent (MGMT_KARG), so we can
@@ -5316,6 +5407,16 @@ fi
 # must name it (checked from Windows after the return, #332).
 P2_BOOT_ID=$(qga_call exec /bin/sh -c 'cat /proc/sys/kernel/random/boot_id' 2>/dev/null | tr -d '[:space:]' || true)
 info "Phase-2 kernel boot ID: ${P2_BOOT_ID:-unobserved}"
+# The evidence names the installation's FIRST boot. An image that restarts
+# itself during it (#265) runs a later boot now, so the expected ID is the
+# oldest boot in the installed system's journal; without a restart they agree.
+P2_FIRST_BOOT_ID=$(qga_call exec /bin/sh -c 'journalctl --list-boots -o json --no-pager' 2>/dev/null \
+    | python3 -c 'import json,sys
+b=min(json.load(sys.stdin),key=lambda x:int(x.get("index",0)))["boot_id"].replace("-","").lower()
+print("-".join((b[:8],b[8:12],b[12:16],b[16:20],b[20:]))) if len(b)==32 else None' 2>/dev/null || true)
+if [ -n "$P2_FIRST_BOOT_ID" ] && [ "$P2_FIRST_BOOT_ID" != "$P2_BOOT_ID" ]; then
+    info "Linux restarted during its first boot; the evidence must name the first boot ($P2_FIRST_BOOT_ID)"
+fi
 
 # Capture the actual unit result and both lifecycle files while Linux is still
 # running. The Windows status check after the reboot remains the acceptance
@@ -5560,7 +5661,7 @@ else
             > "$ARTIFACT_DIR/installed-linux-boot.json" 2> "$ARTIFACT_DIR/installed-linux-boot.stderr"; then
         _ev_status=0
         python3 "$SCRIPT_DIR/firstboot-evidence-check.py" "$ARTIFACT_DIR/installed-linux-boot.json" \
-            "$IMAGE_REF" "${P2_BOOT_ID:-}" "${WOOTC_E2E_BITLOCKER:-off}" || _ev_status=$?
+            "$IMAGE_REF" "${P2_FIRST_BOOT_ID:-${P2_BOOT_ID:-}}" "${WOOTC_E2E_BITLOCKER:-off}" || _ev_status=$?
     fi
     case "$_ev_status" in
         0) product_pass firstboot-evidence "installed-linux-boot.json names this Phase-2 boot and the selected image" ;;

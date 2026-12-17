@@ -1,11 +1,15 @@
 [Unit]
 Description=Bring the Windows ESP boot menu up to date with bootc before shutdown
-# composefs installs only (the deployer enables this unit beside
-# PHASE2_BOOT=composefs-bls). bootc finalizes a staged upgrade when
-# bootc-finalize-staged.service stops, and writes a rollback at once; either
-# way the new default entry must reach the Windows ESP before the reboot that
-# should boot it, not one boot later. Units stop in reverse order: Before=
-# makes this one stop, and so sync, after bootc's finalize has run.
+# Every install with a Windows-ESP boot menu (composefs-bls and ostree/BLS).
+# bootc and ostree finalize a staged deployment when
+# bootc-finalize-staged.service / ostree-finalize-staged.service stop, and a
+# rollback is written at once; either way the new default entry must reach
+# the Windows ESP before the reboot that should boot it, not one boot later.
+# On ostree a karg-only change (`rpm-ostree kargs`, which Bazzite's
+# bazzite-hardware-setup.service runs on first boot, #265) also flips the
+# bootversion: the ESP's stale ostree=/ostree/boot.N/... then names a path
+# that no longer exists. Units stop in reverse order: Before= makes this one
+# stop, and so sync, after the finalize has run.
 ConditionPathExists=/etc/wootc/host-esp.conf
 DefaultDependencies=no
 After=local-fs.target
@@ -13,8 +17,8 @@ After=local-fs.target
 # Windows volume, which the initramfs mounted here: stop (and sync) before
 # that volume is unmounted. Without the volume this ordering does nothing.
 After=run-initramfs-wootc\x2dhost.mount
-Before=bootc-finalize-staged.service
-RequiresMountsFor=/sysroot /var/usrlocal/bin
+Before=bootc-finalize-staged.service ostree-finalize-staged.service
+RequiresMountsFor=/sysroot /boot /var/usrlocal/bin
 Conflicts=final.target
 Before=final.target
 

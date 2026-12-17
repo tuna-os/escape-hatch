@@ -303,11 +303,12 @@ func headlessRecover(args []string) int {
 	classify := fs.Bool("classify", false, "print the interrupted-install classification JSON (read-only)")
 	prepareResume := fs.Bool("prepare-resume", false, "discard an unfinished attempt's own root.disk, keeping the verified download")
 	tryAgain := fs.Bool("try-again", false, "re-arm from armed.json and reboot")
+	continueBoot := fs.Bool("continue", false, "start the installed system one time when Windows started before its first boot, and reboot")
 	repairBoot := fs.Bool("repair-boot", false, "re-stage ESP, re-arm BCD and reboot (refuses when ownership is uncertain)")
 	inspect := fs.Bool("inspect", false, "print the observed boot state and safe repair actions as JSON; changes nothing")
 	restoreWindows := fs.Bool("restore-windows", false, "take "+productName()+" out of the boot order so Windows starts; keeps files for a retry")
 	remove := fs.Bool("remove", false, "uninstall "+productName())
-	noReboot := fs.Bool("no-reboot", false, "do not reboot after try-again or repair-boot")
+	noReboot := fs.Bool("no-reboot", false, "do not reboot after try-again, continue or repair-boot")
 
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -399,6 +400,15 @@ func headlessRecover(args []string) int {
 			return 1
 		}
 		fmt.Println("try-again complete")
+		return 0
+	}
+
+	if *continueBoot {
+		if err := continueFirstBoot(*noReboot); err != nil {
+			fmt.Fprintf(os.Stderr, "recover continue: %v\n", err)
+			return 1
+		}
+		fmt.Println("continue complete")
 		return 0
 	}
 

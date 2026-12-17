@@ -2516,6 +2516,18 @@ if [[ -n "$VERIFY_ROOT" ]]; then
             err "  [WARN] Phase-2 initramfs has no losetup — root.disk cannot be attached"
             PHASE2_PROBLEMS+=("initramfs missing losetup")
         fi
+        # The clean NTFS hand-back at shutdown needs both dracut hooks IN the
+        # archive. dracut-ng does not stop when a module's install() fails, so
+        # the regen exits 0 either way (#265: Bazzite's regen dfatal'd, exited
+        # 0, and shipped). Read the archive, under any directory dracut reads
+        # hooks from (/var/lib for dracut-ng, /lib or /usr/lib before it).
+        GUARD_SHUTDOWN_HOOKS=$(chroot "$DEPLOY_ROOT" lsinitrd "$INITRD_CHROOT_PATH" 2>/dev/null \
+            | grep -cE 'dracut/hooks/(pre-pivot/99-wootc-stage-shutdown|shutdown/50-wootc-umount-host)\.sh$' || true)
+        log "  guard: Phase-2 shutdown hooks in initramfs=$GUARD_SHUTDOWN_HOOKS (need 2)"
+        if [[ "${GUARD_SHUTDOWN_HOOKS:-0}" -lt 2 ]]; then
+            err "  [WARN] Phase-2 initramfs lacks the NTFS hand-back hooks — Windows would get its volume back dirty"
+            PHASE2_PROBLEMS+=("initramfs missing the Phase-2 shutdown hooks")
+        fi
         if [[ "${GUARD_HITS:-0}" -ge 1 ]]; then
             log "  [PASS] Phase-2 initramfs has wootc-attach.service WIRED into initrd-root-device.target"
         else
@@ -2821,6 +2833,22 @@ QGAEOF
     mkdir -p "$DEPLOY_ROOT/etc/systemd/system/multi-user.target.wants"
     ln -sf ../wootc-esp-sync.service \
         "$DEPLOY_ROOT/etc/systemd/system/multi-user.target.wants/wootc-esp-sync.service"
+
+    # First-boot hold (#265): an image that restarts during its first boot
+    # (Bazzite adds kernel arguments and reboots) lands in Linux again, not in
+    # Windows; once the boot settles the next boot is Windows's again. Only
+    # BootNext is written, never BootOrder (see wootc-boot-hold).
+    install -m755 /usr/lib/wootc/migration/wootc-boot-hold \
+        "$DEPLOY_ROOT/var/usrlocal/bin/wootc-boot-hold"
+    install -m644 /usr/lib/wootc/migration/wootc-boot-hold.service \
+        "$DEPLOY_ROOT/etc/systemd/system/wootc-boot-hold.service"
+    install -m644 /usr/lib/wootc/migration/wootc-boot-hold-release.service \
+        "$DEPLOY_ROOT/etc/systemd/system/wootc-boot-hold-release.service"
+    mkdir -p "$DEPLOY_ROOT/etc/systemd/system/sysinit.target.wants"
+    ln -sf ../wootc-boot-hold.service \
+        "$DEPLOY_ROOT/etc/systemd/system/sysinit.target.wants/wootc-boot-hold.service"
+    ln -sf ../wootc-boot-hold-release.service \
+        "$DEPLOY_ROOT/etc/systemd/system/multi-user.target.wants/wootc-boot-hold-release.service"
 
     # Preserve Windows descriptors when Linux atomically replaces metadata.
     install -m755 /usr/bin/wootc-ntfs-state-write \
@@ -3519,6 +3547,14 @@ GRUBEOF
                         "$ESP_UUID" "$SOURCE_IMAGE" "$FILESYSTEM" \
                         > "$DEPLOY_ROOT/etc/wootc/host-esp.conf" 2>/dev/null || true
                     log "  [PASS] host-esp.conf written (UUID $ESP_UUID)"
+                    # Sync again at shutdown, after ostree finalizes a staged
+                    # deployment: a karg change flips the bootversion, and the
+                    # ESP's old ostree= path stops existing (#265).
+                    install -D -m644 /usr/lib/wootc/migration/wootc-esp-sync-shutdown.service \
+                        "$DEPLOY_ROOT/etc/systemd/system/wootc-esp-sync-shutdown.service"
+                    mkdir -p "$DEPLOY_ROOT/etc/systemd/system/multi-user.target.wants"
+                    ln -sf ../wootc-esp-sync-shutdown.service \
+                        "$DEPLOY_ROOT/etc/systemd/system/multi-user.target.wants/wootc-esp-sync-shutdown.service"
                 fi
             else
                 # Never leave the ESP kernel-less: the deployer pair was

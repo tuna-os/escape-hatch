@@ -222,6 +222,12 @@ public static class MaintenanceText
     public const string InstalledBody = "Restart to boot into it once. Windows stays your default — from Linux, the boot menu lists Windows too.";
     public static string RestartInto(Branding brand) => $"Restart into {brand.Name} →";
     public static string RestartFailed(Branding brand, string error) => $"Could not arm the {brand.Name} boot: " + error;
+    // Windows started before the installed system's first boot, for example
+    // after MokManager enrolled a key (#270). The engine writes the words in
+    // the deployed verdict and decides if Continue is still allowed.
+    public const string Continue = "Continue";
+    public static bool FirstBootPending(StartupSnapshot snapshot) =>
+        snapshot.LastRun?.State == "deployed" && snapshot.Recovery?.Verdict == "deployed";
     public const string DeleteData = "Also delete my Linux data";
     public const string DeleteDataDetail = "Your Linux files are permanently deleted, with the saved copy of your BitLocker recovery key. Leave this unchecked to keep them for later.";
     // The space to give back: a dedicated drive, the space set aside to
@@ -375,6 +381,18 @@ public static class MaintenanceScreen
         {
             lines.Add(new("ManageTitle", MaintenanceText.ManageTitle(brand)));
             lines.Add(new("ManageSubtitle", MaintenanceText.ManageSubtitle(brand)));
+            bool resume = MaintenanceText.FirstBootPending(snapshot);
+            if (resume)
+            {
+                var verdict = snapshot.Recovery!;
+                if (!string.IsNullOrEmpty(verdict.Title)) lines.Add(new("ResumeTitle", verdict.Title));
+                if (!string.IsNullOrEmpty(verdict.Message)) lines.Add(new("ResumeMessage", verdict.Message));
+                if (!string.IsNullOrEmpty(verdict.Details)) lines.Add(new("ResumeDetails", verdict.Details));
+                // One click: the button opens the install session itself
+                // when it is not open yet, then restarts into the system.
+                if (verdict.CanContinue)
+                    buttons.Add(new("ContinueSetup", MaintenanceText.Continue, readable || open));
+            }
             if (snapshot.LastRun?.State == "failed")
             {
                 string id = !string.IsNullOrEmpty(snapshot.LastRun.PhaseId) ? snapshot.LastRun.PhaseId : snapshot.LastRun.Phase ?? "";
@@ -405,7 +423,8 @@ public static class MaintenanceScreen
                         if (evidence.Bridge is { } bridge)
                             lines.Add(new("InstalledBootBridge", $"boundFolders={bridge.BoundFolders};matchedUsers={bridge.MatchedUsers};bitlockerUnlocked={bridge.BitlockerUnlocked.ToString().ToLowerInvariant()}", true));
                     }
-                    buttons.Add(new("RestartIntoLinux", MaintenanceText.RestartInto(brand), open));
+                    // While the first boot is pending, Continue is this action.
+                    if (!resume) buttons.Add(new("RestartIntoLinux", MaintenanceText.RestartInto(brand), open));
                 }
                 if (MaintenanceText.OffersMove(info))
                 {

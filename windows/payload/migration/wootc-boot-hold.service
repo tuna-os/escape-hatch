@@ -1,0 +1,21 @@
+[Unit]
+Description=Keep Linux the next boot until its first boot settles
+Documentation=https://github.com/tuna-os/escape-hatch/issues/265
+# Phase-2 boots only (root.disk on the Windows volume). An image may restart
+# on its first boot (Bazzite: bazzite-hardware-setup.service adds kernel
+# arguments and reboots); the one-shot that started Linux is spent by then.
+# This points BootNext back at this boot's entry, early, before any image unit
+# runs. BootOrder is never touched; see wootc-boot-hold for the safety rules.
+ConditionKernelCommandLine=loop
+DefaultDependencies=no
+After=local-fs.target sys-firmware-efi-efivars.mount
+Before=sysinit.target shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/var/usrlocal/bin/wootc-boot-hold arm
+
+[Install]
+WantedBy=sysinit.target

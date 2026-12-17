@@ -144,11 +144,25 @@ install() {
     # inst_hook dfatals on a missing source, but not on a hook that failed to
     # land — and a shutdown hook that is absent from the staged tree is the
     # difference between a clean hand-back and the corruption above, silently.
-    local h
-    for h in "/lib/dracut/hooks/pre-pivot/99-wootc-stage-shutdown.sh" \
-             "/lib/dracut/hooks/shutdown/50-wootc-umount-host.sh"; do
-        if [[ ! -f "$initdir$h" ]]; then
-            dfatal "wootc-boot: $h did not install into the initramfs — Phase 2 could not hand a clean NTFS volume back to Windows"
+    #
+    # WHERE inst_hook puts a hook depends on the dracut in the TARGET image:
+    # dracut (059 and earlier) uses /lib/dracut/hooks, dracut-ng moved it to
+    # /var/lib/dracut/hooks, and its list_hooks also reads /etc and /usr/lib.
+    # Checking only the old path dfatal'd on every dracut-ng image (Bazzite,
+    # fc45: runs 49731231282 and 49797532407, #265) — and dracut-ng does not
+    # stop on a module's failed install(), so the regen "succeeded" without
+    # the binaries named below. Accept any directory dracut reads hooks from.
+    local h d found
+    for h in "pre-pivot/99-wootc-stage-shutdown.sh" "shutdown/50-wootc-umount-host.sh"; do
+        found=""
+        for d in /var/lib/dracut/hooks /lib/dracut/hooks /usr/lib/dracut/hooks /etc/dracut/hooks; do
+            if [[ -f "$initdir$d/$h" ]]; then
+                found="$d/$h"
+                break
+            fi
+        done
+        if [[ -z "$found" ]]; then
+            dfatal "wootc-boot: hook $h did not install into the initramfs — Phase 2 could not hand a clean NTFS volume back to Windows"
             return 1
         fi
     done

@@ -356,14 +356,90 @@ true
 """
 
 
+# The probe runs on a new session bus that only it uses, never the user's own
+# bus: a second oo7-daemon there would take the name from the real one.
+# dbus-run-session (dbus-daemon) starts such a bus. Images that ship only
+# dbus-broker (Bluefin, Aurora) have no dbus-run-session; there
+# dbus-broker-launch serves the bus on a listening socket that it receives the
+# way systemd socket activation hands it over (fd 3, LISTEN_FDS, LISTEN_PID).
+# The launcher's own session.conf makes every service file activatable through
+# systemd. On this bus there is no systemd: a call to such a name (secret-tool
+# asks org.freedesktop.systemd1) waits for the activation until it times out.
+# This configuration has no service directories, so nothing is activatable
+# and such a call fails at once, as it does under dbus-run-session.
+BROKER_LAUNCH = 'LISTEN_PID=$$ LISTEN_FDS=1 exec dbus-broker-launch --scope user --config-file "$0"'
+BROKER_CONFIG = """<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig>
+  <type>session</type>
+  <policy context="default">
+    <allow send_destination="*" eavesdrop="true"/>
+    <allow eavesdrop="true"/>
+    <allow own="*"/>
+  </policy>
+</busconfig>
+"""
+
+
+def broker_command(fd):
+    """The shell command that hands the listening socket fd to
+    dbus-broker-launch as fd 3. The shell moves it: Popen closes the fds that
+    are not in pass_fds after preexec_fn runs, so a dup2 there is lost."""
+    move = "" if fd == 3 else f"exec 3<&{int(fd)} {int(fd)}<&-; "
+    return move + BROKER_LAUNCH
+
+
+def private_bus_tool():
+    """The command that can start a private session bus here, or None."""
+    for tool in ("dbus-run-session", "dbus-broker-launch"):
+        if shutil.which(tool):
+            return tool
+    return None
+
+
+@contextlib.contextmanager
+def private_session_bus(directory, env):
+    """Yield (argv prefix, env): a command run with them talks to a new
+    session bus that exists only for it. The bus socket goes in directory."""
+    if private_bus_tool() == "dbus-run-session":
+        yield ["dbus-run-session", "--"], env
+        return
+    sockets = tempfile.mkdtemp(prefix="bus-", dir=directory)
+    path = os.path.join(sockets, "bus")
+    config = os.path.join(sockets, "session.conf")
+    with open(config, "w", encoding="utf-8") as stream:
+        stream.write(BROKER_CONFIG)
+    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    listener.bind(path)
+    listener.listen(64)
+    fd = listener.fileno()
+    # The launcher connects to the bus it serves (under systemd that is
+    # $XDG_RUNTIME_DIR/bus); without an address it stops with ENOMEDIUM.
+    env = {**env, "DBUS_SESSION_BUS_ADDRESS": f"unix:path={path}"}
+    broker = subprocess.Popen(["sh", "-c", broker_command(fd), config], env=env, pass_fds=(fd,),
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    listener.close()
+    try:
+        yield [], env
+    finally:
+        broker.terminate()
+        try:
+            broker.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            broker.kill()
+            broker.wait()
+        shutil.rmtree(sockets, ignore_errors=True)
+
+
 def oo7_login(account, data_home, password, store=False):
     """Start oo7-daemon the way pam_oo7 does after a password login, on a
     private session bus, and report whether the Login keyring is locked."""
     env = {"PATH": "/usr/bin:/bin", "LANG": "C", "HOME": account.pw_dir, "XDG_DATA_HOME": data_home,
            "USER": account.pw_name, "LOGNAME": account.pw_name}
     log = os.path.join(data_home, "oo7-daemon.log")
-    out = run(["dbus-run-session", "--", "sh", "-c", OO7_PROBE, "sh", OO7_DAEMON, log, LOGIN_COLLECTION,
-               "store" if store else "lookup"], input=password + "\n", env=env, timeout=60)
+    with private_session_bus(data_home, env) as (prefix, bus_env):
+        out = run(prefix + ["sh", "-c", OO7_PROBE, "sh", OO7_DAEMON, log, LOGIN_COLLECTION,
+                            "store" if store else "lookup"], input=password + "\n", env=bus_env, timeout=60)
     locked = re.search(r"^LOCKED=b (true|false)$", out.stdout, re.M)
     stored = re.search(r"^STORED=(\d+)$", out.stdout, re.M)
     try:
@@ -424,8 +500,9 @@ def check_login_keyring(header, account):
         emit("PASS", category, f"gdm-password unlocks the login keyring with {module} "
              "(the daemon check runs on oo7 images only)")
         return
-    if not password or not shutil.which("dbus-run-session") or not shutil.which("busctl"):
-        emit("FAIL", category, "cannot run the oo7 check: no password, dbus-run-session or busctl")
+    if not password or not private_bus_tool() or not shutil.which("busctl"):
+        emit("FAIL", category, "cannot run the oo7 check: no password, no dbus-run-session or "
+             "dbus-broker-launch for a private session bus, or no busctl")
         return
     if user_runs(account.pw_uid, "oo7-daemon"):
         emit("SKIP", category, "an oo7-daemon of the user runs already; a second one would take its PAM socket")

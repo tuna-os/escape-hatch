@@ -44,3 +44,16 @@ for entry in entries if isinstance(entries, list) else []:
         break
 ' "$catalog" "$ref" 2>/dev/null || true
 }
+
+# True when <span> shows the firmware handing over to Windows Boot Manager.
+# MokManager's post-enroll reboot follows the firmware default (Windows), and
+# the harness re-arms Phase 2 when it sees that. Either BdsDxe line counts:
+# 'loading' precedes 'starting', so a snapshot that cuts one of the two lines
+# in half still leaves the other whole. Callers pass the WHOLE span since the
+# sequence began, not one poll's delta (run 49797532407: sequence driven,
+# Windows booted, the re-arm never fired, ten idle minutes to timeout). The
+# span goes to grep through a here-string, never `printf | grep -q`, which
+# under pipefail can report a match as a failure once grep exits early.
+mok_windows_return_seen() {
+    grep -aqE '(loading|starting) Boot[0-9A-Fa-f]* "Windows Boot Manager"' <<<"${1:-}"
+}

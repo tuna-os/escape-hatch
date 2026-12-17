@@ -50,6 +50,31 @@ class MissedCountdownPredicateTests(unittest.TestCase):
         self.assertFalse(refused(span + '\nBdsDxe: starting Boot0003 "Windows Boot Manager" from HD(1,GPT)\n'))
 
 
+def windows_seen(span):
+    return subprocess.run(
+        ["bash", "-c", f"set -o pipefail; source '{MODULE}'; mok_windows_return_seen \"$SPAN\""],
+        env=dict(os.environ, SPAN=span), capture_output=True).returncode == 0
+
+
+class WindowsReturnPredicateTests(unittest.TestCase):
+    LOAD = 'BdsDxe: loading Boot0003 "Windows Boot Manager" from HD(1,GPT)\n'
+    START = 'BdsDxe: starting Boot0003 "Windows Boot Manager" from HD(1,GPT)\n'
+
+    def test_either_bdsdxe_line_counts(self):
+        self.assertTrue(windows_seen(self.LOAD))
+        self.assertTrue(windows_seen(self.START))
+
+    def test_a_starting_line_cut_in_half_still_leaves_the_loading_line(self):
+        self.assertTrue(windows_seen("menu" + self.LOAD + self.START[:12]))
+
+    def test_a_large_span_with_an_early_match_is_not_a_false_negative(self):
+        self.assertTrue(windows_seen(self.LOAD + "x" * 100000))
+
+    def test_the_wootc_entry_is_not_windows(self):
+        self.assertFalse(windows_seen('BdsDxe: starting Boot0004 "wootc" from HD(1,GPT)\n'))
+        self.assertFalse(windows_seen(""))
+
+
 class RunnerWiringTests(unittest.TestCase):
     def loop(self):
         start = RUNNER.index('step "Waiting for Phase 2 Linux system to boot..."')
@@ -90,13 +115,36 @@ class RunnerWiringTests(unittest.TestCase):
 
     def test_every_windows_return_rearm_follows_a_wanted_event(self):
         loop = self.loop()
-        rearms = [m.start() for m in re.finditer(r"\n\s+mok_rearm_phase2\n", loop)]
-        self.assertEqual(len(rearms), 2)
+        rearms = [m.start() for m in re.finditer(r"\n\s+mok_continue_phase2\n", loop)]
+        # Serial marker in the consumed span, in later output, and Windows
+        # positively answering QGA.
+        self.assertEqual(len(rearms), 3)
         for at in rearms:
             self.assertIn('[ "$MOK_REARM_WANTED" = true ]', loop[loop.rindex("if ", 0, at):at])
         self.assertNotIn("MOK_REARMED", RUNNER)
         # Only a driven sequence hands the firmware back and wants a re-arm.
         self.assertEqual(RUNNER.count("MOK_REARM_WANTED=true"), 1)
+
+    def test_the_windows_return_is_read_from_the_whole_sequence_span(self):
+        loop = self.loop()
+        self.assertIn('mok_windows_return_seen "$(tail -c +"$((MOK_SEQ_BYTE0 + 1))"', loop)
+        self.assertNotIn("grep -aq 'starting Boot.* \"Windows Boot Manager\"'", loop)
+
+    def test_the_qga_fallback_needs_a_positive_windows_identity(self):
+        loop = self.loop()
+        at = loop.index("Windows answers QGA after the MokManager sequence")
+        self.assertIn("qga_windows_probe", loop[loop.rindex("if ", 0, at):at])
+
+    def test_the_windows_return_continues_through_the_product_not_bcdedit(self):
+        # #270: after MokManager a real user is in Windows with nothing armed.
+        # The harness does what that user does (the app's Continue, or the
+        # documented recover --continue); it never re-arms with bcdedit.
+        body = RUNNER[RUNNER.index("mok_continue_phase2() {"):]
+        body = body[:body.index("\n}\n")]
+        self.assertNotIn("bcdedit", body)
+        self.assertNotIn("shutdown.exe", body)
+        self.assertIn("native_continue_capture", body)
+        self.assertIn("recover --continue", body)
 
     def test_a_driven_sequence_still_wants_its_rearm(self):
         loop = self.loop()

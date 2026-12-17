@@ -1,5 +1,5 @@
 param(
-    [Parameter(Mandatory=$true)][ValidateSet('install','return')][string]$Mode,
+    [Parameter(Mandatory=$true)][ValidateSet('install','return','continue')][string]$Mode,
     [Parameter(Mandatory=$true)][string]$Directory
 )
 # Run in the logged-on fixture session, never in QGA's noninteractive desktop.
@@ -65,7 +65,7 @@ function Observe($Journey, $Required) {
         }
     }
     $actionId = $null
-    if ($Mode -eq 'return') {
+    if ($Mode -in 'return','continue') {
         # The engine status and its actions are in the Details area, closed
         # at start. Open it through its real UIA expand action, then observe
         # the full tree again. The shell starts the startup read by itself;
@@ -83,7 +83,7 @@ function Observe($Journey, $Required) {
         if ($connection[0].name -ne 'Ready') {
             if ($script:startupInvoked) { return $false }
             $actionId = 'ConnectEngine'
-        } elseif (-not $script:installationInvoked) {
+        } elseif ($Mode -eq 'return' -and -not $script:installationInvoked) {
             $actionId = 'ReadInstallation'
         }
         if ($actionId) { $Required = @($actionId) }
@@ -103,7 +103,7 @@ function Observe($Journey, $Required) {
                 while ($ancestor -and $ancestor.Current.ProcessId -eq $process.Id) {
                     $scroll = $null
                     if ($ancestor.TryGetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern, [ref]$scroll) -and $scroll.Current.VerticallyScrollable) {
-                        $percent = if ($Journey -eq 'windows-return') { 0.0 } else { 100.0 }
+                        $percent = if ($Journey -in 'windows-return','first-boot-continue') { 0.0 } else { 100.0 }
                         $scroll.SetScrollPercent([Windows.Automation.ScrollPattern]::NoScroll, $percent)
                         break
                     }
@@ -149,16 +149,46 @@ function Observe($Journey, $Required) {
         if ($install.Count -ne 1) { throw 'Unique enabled dialog Install action unavailable' }
         $install[0].GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
     }
+    if ($Journey -eq 'first-boot-continue') {
+        # #270: a person's one click. The observer, not drive mode, presses
+        # the real Continue button, only AFTER capture. The engine then arms
+        # the one-shot and restarts Windows; the harness watches for that.
+        $elements['ContinueSetup'][0].GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    }
     return $true
+}
+# After Continue, record what the screen says until Windows restarts, so a
+# refusal or a failed restart has its words in the evidence.
+function Watch-ContinueStatus {
+    $until = [DateTime]::UtcNow.AddMinutes(5)
+    $last = $null
+    while ([DateTime]::UtcNow -lt $until) {
+        $processes = @(Get-Process -Name Wootc.Shell -ErrorAction SilentlyContinue)
+        if ($processes.Count -eq 1) {
+            $condition = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::AutomationIdProperty, 'MaintenanceStatus')
+            $status = [Windows.Automation.AutomationElement]::RootElement.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
+            if ($status -and $status.Current.Name -ne $last) {
+                $last = $status.Current.Name
+                $line = "$([DateTime]::UtcNow.ToString('o')) $last`r`n"
+                [IO.File]::AppendAllText((Join-Path $Directory 'continue-status.txt'), $line, $utf8)
+            }
+        }
+        Start-Sleep -Seconds 2
+    }
 }
 try {
     $deadline = [DateTime]::UtcNow.AddMinutes(20)
-    $journeys = if ($Mode -eq 'install') { @('install-confirmation') } else { @('installed-boot-summary','windows-return') }
+    $journeys = switch ($Mode) {
+        'install' { @('install-confirmation') }
+        'continue' { @('first-boot-continue') }
+        default { @('installed-boot-summary','windows-return') }
+    }
     foreach ($journey in $journeys) {
         $required = switch ($journey) {
             'install-confirmation' { @('InstallConfirmation') }
             'installed-boot-summary' { @('InstalledBootSource','InstalledBootKernel','InstalledBootBridge','InstalledBootId') }
             'windows-return' { @('WindowsReturnStatus') }
+            'first-boot-continue' { @('ResumeMessage','ContinueSetup') }
         }
         $observed = $false
         while ([DateTime]::UtcNow -lt $deadline) {
@@ -168,6 +198,7 @@ try {
         if (-not $observed) { throw "Native UIA journey timed out: $journey" }
     }
     [IO.File]::WriteAllText((Join-Path $Directory "$Mode.done"), 'observed', $utf8)
+    if ($Mode -eq 'continue') { Watch-ContinueStatus }
 } catch {
     [IO.File]::WriteAllText((Join-Path $Directory "$Mode.error"), $_.Exception.ToString(), $utf8)
     exit 1

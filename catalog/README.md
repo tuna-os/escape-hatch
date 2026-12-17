@@ -36,7 +36,8 @@ An image is offered only when its platform block carries evidence:
 - **macOS:** `verified: true` requires `evidence.ref`, `passRate` and `date`, and `passRate`
   must be a clean `N/N` with N > 0. `cosign` must name a signer in `trustedSigners`, because
   the bootstrap agent refuses any other at first boot, after the disk is repartitioned.
-- Refs must carry an explicit tag or digest, never `:latest`.
+- Refs must carry an explicit tag or digest. An explicit `:latest` is fine, because many
+  bootables.org projects publish no other rolling tag; a bare name is not.
 
 Never set `green` or `verified` from tag enumeration or a green build. Link the run.
 

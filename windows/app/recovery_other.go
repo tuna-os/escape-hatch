@@ -33,6 +33,7 @@ func runRecoverStartup() error {
 	if verdict.Verdict == VerdictHealthy {
 		_ = os.Remove(armedPath())
 		_ = os.Remove(verdictPath())
+		clearFirstBootResumes()
 		return nil
 	}
 	return writeRecoveryVerdict(verdict)
@@ -69,6 +70,7 @@ func unregisterRecoveryTasks() error {
 
 func tryAgainFromArmed(noReboot bool) error {
 	writeState(StateArmed, "", "")
+	clearFirstBootResumes()
 	_ = os.Remove(deployerStartedPath())
 	_ = os.Remove(verdictPath())
 	return nil

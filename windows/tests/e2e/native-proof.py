@@ -146,7 +146,9 @@ def validate_summary(directory, record_path):
         'InstalledBootKernel': current['kernel'],
         'InstalledBootBridge': 'boundFolders={};matchedUsers={};bitlockerUnlocked={}'.format(
             bridge['boundFolders'], bridge['matchedUsers'], str(bridge['bitlockerUnlocked']).lower()),
-        'InstalledBootId': current['bootId'],
+        # The record and the summary name the installation's first boot; an
+        # image that restarts itself during it (#265) runs a later one now.
+        'InstalledBootId': record.get('firstBootId') or current['bootId'],
     }
     for journey in ('installed-boot-summary', 'windows-return'):
         observation = load(directory / (journey + '.observation.json'))

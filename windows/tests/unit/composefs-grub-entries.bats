@@ -233,16 +233,17 @@ menu_composefs() {  # the composefs= of each Linux menu entry, in order
     [ "$(cat "$HOST_ESP/EFI/fedora/grub.cfg")" = '# wootc previous menu' ]
 }
 
-@test "the shutdown sync runs after bootc finalizes a staged upgrade" {
+@test "the shutdown sync runs after bootc or ostree finalizes a staged deployment" {
     local unit="$REPO_ROOT/payload/migration/wootc-esp-sync-shutdown.service"
-    # Units stop in reverse order: Before= stops this one after bootc's.
-    grep -qx 'Before=bootc-finalize-staged.service' "$unit"
+    # Units stop in reverse order: Before= stops this one after the finalize.
+    # ostree's matters too (#265): a karg-only change flips the bootversion.
+    grep -qx 'Before=bootc-finalize-staged.service ostree-finalize-staged.service' "$unit"
     grep -qx 'ExecStop=/var/usrlocal/bin/wootc-esp-sync' "$unit"
     grep -qx 'RemainAfterExit=yes' "$unit"
     # bootc-finalize-staged.service is Before=basic.target; default
     # dependencies (After=basic.target) would make that an ordering cycle.
     grep -qx 'DefaultDependencies=no' "$unit"
-    grep -qx 'RequiresMountsFor=/sysroot /var/usrlocal/bin' "$unit"
+    grep -qx 'RequiresMountsFor=/sysroot /boot /var/usrlocal/bin' "$unit"
 }
 
 # loader_info <string>: LoaderInfo as efivarfs presents it, 4 attribute

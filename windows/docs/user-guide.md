@@ -125,7 +125,8 @@ A failed install can need recovery or cleanup. A one-time entry does not guarant
 
 The deployer installs the chosen image into the disk file.
 Windows normally returns after that one-time boot.
-Open the app again. When the Manage screen offers **Restart into &lt;distro&gt; →**, choose it to schedule a Linux boot.
+Open the app again. Before the first Linux boot, the Manage screen shows **Continue**. Click it to start Linux one time.
+After the first Linux boot, the Manage screen shows **Restart into &lt;distro&gt; →** for the same thing.
 
 Linux then boots directly from the disk file on the Windows drive.
 Its bootc image provides the installed system and update mechanism.
@@ -339,6 +340,15 @@ The installer's final screen tells you if the chosen image needs enrollment.
 On the blue **MOK management** screen, approve the key: **Enroll MOK** → **Continue** → **Yes**.
 Use the distribution's documented enrollment password, `universalblue`, for supported images from Universal Blue.
 Secure Boot stays on, but a later key change can need another enrollment.
+
+**If Windows starts after the enrollment.** After the enrollment, your PC can start Windows and not the new system.
+Your files and the new system are safe.
+Open the installer from the Start menu, and click **Continue**.
+The PC restarts into the new system one time, and Windows stays your default system.
+
+After three tries that do not start the new system, the installer does not show **Continue** again.
+Then use **Uninstall** or **Reinstall**.
+From a command prompt, `wootc.exe recover --continue` does the same steps.
 
 <a id="8-go-linux-only-phase-3"></a>
 

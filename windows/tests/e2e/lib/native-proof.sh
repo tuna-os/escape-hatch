@@ -11,13 +11,13 @@ native_proof_stage_file() {
 
 native_proof_schedule() {
     local mode="$1"
-    [[ "$mode" = install || "$mode" = return ]] || return 1
+    [[ "$mode" = install || "$mode" = return || "$mode" = continue ]] || return 1
     # IDs are numeric GitHub identities, never arbitrary PowerShell fragments.
     qga_powershell '$ErrorActionPreference = "Stop"
 $d = "'"$NATIVE_PROOF_GUEST"'"
 $c = Get-Content -LiteralPath (Join-Path $d "context.json") -Raw | ConvertFrom-Json
 $lines = @("@echo off", "start `"`" /b powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$d\observer.ps1`" -Mode '"$mode"' -Directory `"$d`"")
-if ("'"$mode"'" -eq "return") {
+if ("'"$mode"'" -in "return","continue") {
     $lines += "set WOOTC_E2E_DRIVE=0"
     $lines += "set WOOTC_PRELOAD=0"
     $lines += ("start `"`" `"" + $c.packagePath + "`"")
@@ -103,6 +103,51 @@ native_proof_observe_return() {
         done
     done
     qga_call read "$NATIVE_PROOF_GUEST\\windows-current-observation.json" > "$NATIVE_PROOF_DIR/windows-current-observation.json" || return 1
+}
+
+# #270: Windows started after MokManager, before the first Linux boot. Open
+# the app in the logged-on session as a person would, observe the Continue
+# screen (UIA + framebuffer), and press Continue. The engine arms the one-shot
+# and restarts Windows itself; nothing here touches BCD. $1 tells repeated
+# attempts apart, so each has its own guest directory.
+native_continue_capture() {
+    local attempt="$1" state
+    [[ "$RUN_ID" =~ ^[A-Za-z0-9_-]+$ && "$attempt" =~ ^[0-9]+$ ]] || { fail "Unsafe harness run identity"; return 1; }
+    # Local: a soak run's NATIVE_PROOF_* still belong to its own proof.
+    local NATIVE_PROOF_DIR="$ARTIFACT_DIR/native-continue-$attempt"
+    local NATIVE_PROOF_GUEST="C:\\ProgramData\\wootc-native-continue-$RUN_ID-$attempt"
+    local NATIVE_PROOF_TASK="wootc-native-continue-$RUN_ID-$attempt"
+    python3 "$SCRIPT_DIR/native-proof.py" summary-init "$NATIVE_PROOF_DIR" "$NATIVE_PACKAGE_DIR" "$RUN_ID" "$NATIVE_BUILD" || return 1
+    native_proof_stage_observer || return 1
+    native_proof_schedule continue || return 1
+    local deadline
+    deadline=$(deadline_in 300)
+    state=""
+    while ! past_deadline "$deadline"; do
+        state=$(qga_powershell '$d="'"$NATIVE_PROOF_GUEST"'"; if (Test-Path "$d\continue.error") { Get-Content "$d\continue.error" -Raw; exit 1 }; if (Test-Path "$d\continue.done") { "observed" }' 2>/dev/null) || {
+            fail "Native Continue observer failed: $state"; return 1;
+        }
+        [ "${state//$'\r'/}" = observed ] && break
+        sleep 2
+    done
+    [ "${state//$'\r'/}" = observed ] || { fail "Native Continue screen was not observed"; return 1; }
+    # The observer saves the screen before it presses Continue, but the
+    # restart can still win this copy; the boot verdict owns the run.
+    local suffix
+    for suffix in uia.json observation.json png; do
+        qga_call read "$NATIVE_PROOF_GUEST\\first-boot-continue.$suffix" > "$NATIVE_PROOF_DIR/first-boot-continue.$suffix" \
+            || warn "Could not copy first-boot-continue.$suffix before the restart"
+    done
+    # The engine restarts Windows a few seconds after Continue. Keep what the
+    # screen said until then; a refusal is read here, not guessed later.
+    deadline=$(deadline_in 240)
+    while ! past_deadline "$deadline"; do
+        qga_probe || return 0
+        qga_call read "$NATIVE_PROOF_GUEST\\continue-status.txt" > "$NATIVE_PROOF_DIR/continue-status.txt" 2>/dev/null || true
+        sleep 5
+    done
+    fail "Windows did not restart after Continue; the screen said: $(tr -d '\r' < "$NATIVE_PROOF_DIR/continue-status.txt" 2>/dev/null | tail -3)"
+    return 1
 }
 
 native_proof_cleanup() {

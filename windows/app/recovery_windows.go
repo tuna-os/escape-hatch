@@ -87,6 +87,7 @@ func runRecoverStartup() error {
 		}
 		_ = os.Remove(armedPath())
 		_ = os.Remove(verdictPath())
+		clearFirstBootResumes()
 		return nil
 
 	case VerdictDeployed:
@@ -485,6 +486,7 @@ func tryAgainFromArmed(noReboot bool) error {
 
 	// Reset lifecycle state and markers
 	writeState(StateArmed, "", "")
+	clearFirstBootResumes()
 	_ = os.Remove(deployerStartedPath())
 	_ = os.Remove(verdictPath())
 
@@ -545,6 +547,7 @@ func repairBootFromArmed(noReboot bool) error {
 
 	// Reset lifecycle markers
 	writeState(StateArmed, "", "")
+	clearFirstBootResumes()
 	_ = os.Remove(deployerStartedPath())
 	_ = os.Remove(verdictPath())
 

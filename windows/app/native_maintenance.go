@@ -188,10 +188,17 @@ func admitNativeMaintenance(plan NativeMaintenancePlan, observed nativeMaintenan
 		}
 		return fmt.Sprintf("try-again|%s|%s", observed.Verdict.Verdict, observed.Verdict.Timestamp), nil
 	case nativeMaintenanceBootLinux:
-		if !info.Deployed {
+		// A first boot that Windows started before (BootPending, #270) is
+		// started the same way as a verified one, a bounded number of times.
+		if !info.Deployed && !info.BootPending {
 			return "", fmt.Errorf("the installation has not finished on this PC, so there is nothing to start")
 		}
-		return fmt.Sprintf("boot-linux|%t|%s", info.Deployed, info.DiskPath), nil
+		if !info.Deployed {
+			if err := firstBootResumeAllowed(info.FirstBootResumes); err != nil {
+				return "", err
+			}
+		}
+		return fmt.Sprintf("boot-linux|%t|%t|%d|%s", info.Deployed, info.BootPending, info.FirstBootResumes, info.DiskPath), nil
 	case nativeMaintenanceMoveLinux:
 		switch {
 		case !info.Deployed:

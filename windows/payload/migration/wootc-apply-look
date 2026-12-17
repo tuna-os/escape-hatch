@@ -340,7 +340,16 @@ apply_desktop_shortcuts() {
         if [[ "${WOOTC_DRYRUN:-0}" = "1" ]]; then
             printf 'DRYRUN: install desktop launcher %s\n' "$id"
         else
-            cp "$src" "$ddir/$id" && chmod +x "$ddir/$id"
+            # ~/Desktop is usually the Windows Desktop, bind-mounted from
+            # NTFS (wootc-mount-user-dirs), where chmod fails with EPERM.
+            # Under `set -e` a failed `cp && chmod` ended the script before
+            # the marker, so the look applied again on every login.
+            if ! cp "$src" "$ddir/$id" 2>/dev/null; then
+                log "non-fatal: could not place desktop shortcut $id"
+                src=""
+                continue
+            fi
+            chmod +x "$ddir/$id" 2>/dev/null || true
             gio set "$ddir/$id" metadata::trusted true 2>/dev/null || true
         fi
         placed=$((placed + 1))

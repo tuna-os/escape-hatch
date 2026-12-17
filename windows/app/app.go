@@ -675,9 +675,12 @@ type UninstallInfo struct {
 	Orphaned bool `json:"orphaned"`
 	// Deployed is true only when the installed boot record matches this
 	// installation, the staged loader and the current ESP and host volume.
-	Deployed     bool                 `json:"deployed"`
-	BootPending  bool                 `json:"bootPending"`
-	BootEvidence *FirstBootAssessment `json:"bootEvidence,omitempty"`
+	Deployed    bool `json:"deployed"`
+	BootPending bool `json:"bootPending"`
+	// FirstBootResumes counts the restarts the app armed while BootPending
+	// (first_boot_resume.go); boot-linux refuses at maxFirstBootResumes.
+	FirstBootResumes int                  `json:"firstBootResumes,omitempty"`
+	BootEvidence     *FirstBootAssessment `json:"bootEvidence,omitempty"`
 }
 
 // BootIntoLinux arms ONE more one-shot boot of the existing wootc entry and
@@ -686,13 +689,30 @@ type UninstallInfo struct {
 // post-deploy loop (North Star audit): even when the deployer could not
 // re-arm itself, the user has a button that actually starts their Linux.
 func (a *App) BootIntoLinux() error {
+	return bootIntoLinux(true)
+}
+
+func bootIntoLinux(reboot bool) error {
 	release, err := acquireNativeInstallLease(wootcDir())
 	if err != nil {
 		return err
 	}
 	defer release()
+	// Windows started before the installed system's first boot (#270):
+	// count this resume before arming, and refuse past the limit.
+	if s, ok := readVerifiedState(); ok && firstBootPending(s) {
+		if err := firstBootResumeAllowed(readFirstBootResumes()); err != nil {
+			return err
+		}
+		if err := recordFirstBootResume(); err != nil {
+			return fmt.Errorf("recording the restart into %s: %w", installedSystemName(), err)
+		}
+	}
 	if err := armOneShotFromPersistedGUID(); err != nil {
 		return err
+	}
+	if !reboot {
+		return nil
 	}
 	return rebootWindows()
 }

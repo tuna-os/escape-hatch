@@ -235,6 +235,9 @@ func getInstallationUninstallInfo() UninstallInfo {
 				info.BootEvidence, _ = installedLinuxEvidence(d)
 				info.Deployed = info.BootEvidence != nil
 				info.BootPending = info.BootPending && !info.Deployed
+				if info.BootPending {
+					info.FirstBootResumes = readFirstBootResumesIn(d + `:\wootc`)
+				}
 			}
 			if d != "C" {
 				fillDedicatedPartitionInfo(&info, d)

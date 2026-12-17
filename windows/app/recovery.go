@@ -63,7 +63,10 @@ type RecoveryVerdict struct {
 	CanTryAgain bool     `json:"canTryAgain"`
 	CanRemove   bool     `json:"canRemove"`
 	CanRepair   bool     `json:"canRepairBoot"`
-	Timestamp   string   `json:"timestamp"`
+	// CanContinue: Windows started before the installed system recorded
+	// its first boot, and one more one-shot into it is allowed (#270).
+	CanContinue bool   `json:"canContinue,omitempty"`
+	Timestamp   string `json:"timestamp"`
 }
 
 func armedPath() string {
@@ -260,21 +263,12 @@ func EvaluateRecovery(armed ArmedState, startedExists bool, ls LifecycleState, l
 		}
 	}
 
-	// Decision 4: deployer-started present, state=deployed -> Phase-2 pending or booted
+	// Decision 4: deployer-started present, state=deployed -> Windows started
+	// before the installed system recorded its first boot (#270). The
+	// one-shot was used (MokManager's reset, or a firmware that dropped
+	// BootNext); the app offers Continue, at most maxFirstBootResumes times.
 	if ls.State == StateDeployed {
-		return RecoveryVerdict{
-			Verdict:     VerdictDeployed,
-			Phase:       StateDeployed,
-			PhaseID:     phaseID,
-			Title:       "Linux setup completed",
-			Message:     "Phase-2 Linux system is staged and ready to boot.",
-			Details:     "The installer finished successfully. Phase-2 boot is pending.",
-			Untouched:   true,
-			CanTryAgain: true,
-			CanRemove:   true,
-			CanRepair:   false,
-			Timestamp:   now,
-		}
+		return firstBootPendingVerdict(imageNeedsMok(armed.ImageRef), readFirstBootResumesIn(logDir), phaseID, now)
 	}
 
 	// Decision 5: state=healthy -> Phase-2 userspace reached and verified

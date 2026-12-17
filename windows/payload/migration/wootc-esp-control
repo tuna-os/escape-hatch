@@ -12,10 +12,25 @@ sys.path.insert(0, os.environ.get('WOOTC_CHAIN_LIBRARY', '/var/usrlocal/lib/woot
 from wootc_boot_identity import observe_installed_boot
 from wootc_chain_source import freeze_sources, freeze_classic_sources
 from wootc_chain_verify import (FILES, verify_transition, Verifier, checked_database,
-                                efi_variable, DB_GUID, SHIM_GUID)
+                                efi_variable, mok_trust, DB_GUID, SHIM_GUID)
 from wootc_pe import PE, X509
 from wootc_esp_transaction import (Transaction, atomic_json, read_json, relative_path,
                                   find_owned_path, ownership, digest)
+
+
+def adopt_legacy_receipt(receipt_path, legacy):
+    """Move an /etc receipt from an older install to the shared location once.
+
+    The ESP is one disk for every deployment, so its receipt must be too. In
+    /etc each ostree or bootc deployment had its own copy: a sync at shutdown,
+    after the staged deployment took its /etc, updated only the old copy, and
+    the next boot refused the ESP as changed outside a transaction (#265, run
+    49866253316). /var is shared, like the transaction journal beside it.
+    """
+    if legacy is None or receipt_path.exists() or not legacy.is_file():
+        return
+    receipt_path.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
+    atomic_json(receipt_path,read_json(legacy))
 
 
 def prepare(args, observation):
@@ -23,6 +38,7 @@ def prepare(args, observation):
     esp=Path(args.esp);receipt_path=Path(args.receipt);mirror=Path(args.manifest)
     with Transaction(esp,state,receipt_path,args.uuid,local_manifest=mirror) as tx:
         tx.recover()
+        adopt_legacy_receipt(receipt_path,Path(args.legacy_receipt) if getattr(args,'legacy_receipt',None) else None)
         receipt=read_json(receipt_path) if receipt_path.exists() else None
         if receipt and receipt['loaderVendor'].lower()!=observation['loaderVendor'].lower():
             raise ValueError('current EFI loader differs from installed receipt')
@@ -84,9 +100,14 @@ def prepare(args, observation):
             verifier=Verifier(args.verifier)
             firmware_denied=checked_database(efi_variable(Path(args.efivars),'dbx',DB_GUID))
             firmware_denied+=checked_database(efi_variable(Path(args.efivars),'MokListXRT',SHIM_GUID,optional=True))
+            # A kernel boots on the shim's vendor certificate OR on a key the
+            # user enrolled in MokManager; refusing the second kind failed
+            # wootc-esp-sync on every Bazzite boot (#265). Revocations (dbx,
+            # MokListX, the shim's own deny list) still apply below.
+            enrolled=mok_trust(Path(args.efivars))
             for bundle in (current,candidate):
                 allowed,denied=PE((bundle/'shimx64.efi').read_bytes()).vendor_trust()
-                anchors=[value for kind,value in allowed if kind==X509]
+                anchors=[value for kind,value in allowed if kind==X509]+enrolled
                 for kernel in kernels:
                     image=PE(kernel.read_bytes())
                     verifier.authenticate(kernel,anchors)
@@ -110,7 +131,9 @@ def prepare(args, observation):
 def write(args,observation):
     esp=Path(args.esp);receipt_path=Path(args.receipt)
     with Transaction(esp,args.state,receipt_path,args.uuid,local_manifest=args.manifest) as tx:
-        tx.recover();receipt=read_json(receipt_path)
+        tx.recover()
+        adopt_legacy_receipt(receipt_path,Path(args.legacy_receipt) if getattr(args,'legacy_receipt',None) else None)
+        receipt=read_json(receipt_path)
         if receipt['loaderVendor'].lower()!=observation['loaderVendor'].lower():
             raise ValueError('current loader differs from content receipt')
         ownership(esp,Path(args.manifest),receipt,args.uuid)
@@ -136,7 +159,10 @@ def main():
     parser.add_argument('--esp',required=True);parser.add_argument('--uuid',required=True)
     parser.add_argument('--host',default='/run/initramfs/wootc-host')
     parser.add_argument('--state',default='/var/lib/wootc/esp-transactions')
-    parser.add_argument('--receipt',default='/etc/wootc/esp-chain.json')
+    # One receipt for the one ESP, shared by every deployment (see
+    # adopt_legacy_receipt). Installs before #265 kept it in /etc.
+    parser.add_argument('--receipt',default='/var/lib/wootc/esp-chain.json')
+    parser.add_argument('--legacy-receipt',default='/etc/wootc/esp-chain.json')
     parser.add_argument('--manifest',default='/etc/wootc/esp-manifest')
     parser.add_argument('--efivars',default='/sys/firmware/efi/efivars')
     parser.add_argument('--verifier',default='/var/usrlocal/lib/wootc/sbverify')

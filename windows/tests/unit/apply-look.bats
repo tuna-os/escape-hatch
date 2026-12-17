@@ -207,3 +207,20 @@ niri_with_swaybg() {
     (cd "$BATS_TEST_TMPDIR" && PATH="$BATS_TEST_TMPDIR/bin:$PATH" sh "$HOME/.config/wootc/wallpaper.sh")
     [ ! -e "$BATS_TEST_TMPDIR/ran" ]
 }
+
+@test "a Desktop that refuses chmod (Windows NTFS bind) still writes the marker" {
+    # Run 49823357377: ~/Desktop is the Windows Desktop on NTFS, chmod there
+    # fails with EPERM, and `cp && chmod` under set -e ended the script
+    # before the marker. Run for real (not dry-run) with a refusing chmod.
+    unset WOOTC_DRYRUN
+    printf '{"desktopApps":[{"exe":"firefox.exe","name":"Firefox"}]}\n' >"$SLURP/slurp.json"
+    install_apps org.mozilla.firefox Firefox
+    mkdir -p "$HOME/Desktop" "$BATS_TEST_TMPDIR/bin"
+    printf '#!/bin/sh\necho "chmod: Operation not permitted" >&2\nexit 1\n' >"$BATS_TEST_TMPDIR/bin/chmod"
+    for tool in gsettings gio dconf; do printf '#!/bin/sh\nexit 0\n' >"$BATS_TEST_TMPDIR/bin/$tool"; done
+    chmod +x "$BATS_TEST_TMPDIR/bin/"*
+    PATH="$BATS_TEST_TMPDIR/bin:$PATH" XDG_CURRENT_DESKTOP=SomeWM run bash "$AL"
+    [ "$status" -eq 0 ]
+    [ -f "$HOME/Desktop/org.mozilla.firefox.desktop" ]
+    [ -f "$MARKER" ]
+}

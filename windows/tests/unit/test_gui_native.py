@@ -338,7 +338,8 @@ class WaitArtifactTests(unittest.TestCase):
             fake.chmod(0o755)
             env = dict(os.environ, PATH=f'{tmp}:{os.environ["PATH"]}', ANSWERS=answers,
                        GITHUB_REPOSITORY='o/r', GITHUB_RUN_ID='1', GITHUB_RUN_ATTEMPT='7',
-                       RUNNER_NAME=runner, WAIT_RUN_ARTIFACT_INTERVAL='0')
+                       RUNNER_NAME=runner, WAIT_RUN_ARTIFACT_INTERVAL='0',
+                       WAIT_RUN_ARTIFACT_SETTLE='0')
             env.pop('WAIT_RUN_ARTIFACT_PEER', None)
             if jobs is not None:
                 env['WAIT_RUN_ARTIFACT_PEER'] = 'native-shell'

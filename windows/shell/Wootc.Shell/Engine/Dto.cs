@@ -962,6 +962,13 @@ public class RecoveryVerdict
     [JsonPropertyName("canRepairBoot")]
     public bool CanRepairBoot { get; set; }
 
+    /// <summary>
+    /// CanContinue: Windows started before the installed system recorded
+    /// its first boot, and one more one-shot into it is allowed (#270).
+    /// </summary>
+    [JsonPropertyName("canContinue")]
+    public bool CanContinue { get; set; }
+
     [JsonPropertyName("timestamp")]
     public string Timestamp { get; set; } = string.Empty;
 }
@@ -1417,6 +1424,13 @@ public class UninstallInfo
 
     [JsonPropertyName("bootPending")]
     public bool BootPending { get; set; }
+
+    /// <summary>
+    /// FirstBootResumes counts the restarts the app armed while BootPending
+    /// (first_boot_resume.go); boot-linux refuses at maxFirstBootResumes.
+    /// </summary>
+    [JsonPropertyName("firstBootResumes")]
+    public int FirstBootResumes { get; set; }
 
     [JsonPropertyName("bootEvidence")]
     public FirstBootAssessment? BootEvidence { get; set; }

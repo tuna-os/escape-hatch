@@ -101,7 +101,7 @@ if __name__ == '__main__':
     parser.add_argument('--esp', required=True)
     parser.add_argument('--uuid', required=True)
     parser.add_argument('--host', default='/run/initramfs/wootc-host')
-    parser.add_argument('--receipt', default='/etc/wootc/esp-chain.json')
+    parser.add_argument('--receipt', default='/var/lib/wootc/esp-chain.json')
     parser.add_argument('--manifest', default='/etc/wootc/esp-manifest')
     parser.add_argument('--state', default='/var/lib/wootc/esp-transactions')
     parser.add_argument('--verifier', default='/var/usrlocal/lib/wootc/sbverify')

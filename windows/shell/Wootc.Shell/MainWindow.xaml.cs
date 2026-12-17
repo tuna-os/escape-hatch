@@ -891,7 +891,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
                 continue;
             }
             var block = new TextBlock { Text = line.Text, TextWrapping = TextWrapping.Wrap };
-            if (line.Id is "ManageTitle" or "RecoveryTitle") { block.Style = TextStyle("SubtitleTextBlockStyle"); AutomationProperties.SetHeadingLevel(block, AutomationHeadingLevel.Level2); }
+            if (line.Id is "ManageTitle" or "RecoveryTitle" or "ResumeTitle") { block.Style = TextStyle("SubtitleTextBlockStyle"); AutomationProperties.SetHeadingLevel(block, AutomationHeadingLevel.Level2); }
             else if (line.Id is "ManageCardTitle" or "ManageInstalledTitle" or "RecoverySafe" or "RecoveryBootState") block.Style = TextStyle("BodyStrongTextBlockStyle");
             AutomationProperties.SetAutomationId(block, line.Id);
             MaintenanceLines.Children.Add(block);
@@ -908,6 +908,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         foreach (var action in view.Buttons)
         {
             var button = new Button { Content = action.Label, IsEnabled = action.Enabled };
+            if (action.Id == "ContinueSetup") button.Style = (Style)Application.Current.Resources["AccentButtonStyle"];
             AutomationProperties.SetAutomationId(button, action.Id);
             string id = action.Id, label = action.Label;
             button.Click += (_, _) => Maintenance_Click(id, label);
@@ -923,14 +924,13 @@ public sealed partial class MainWindow : Window, IE2EDriveView
             case "CloseWindow": Close(); return;
             case "Reinstall": requestedPage = MigratePage.System; Configuration_Click(ConfigurationButton, new RoutedEventArgs()); return;
             case "ReadInstallation":
-                string? brandId = connector.AuthenticatedBrandId;
-                if (brandId is null) return;
-                maintenanceGate ??= new MaintenanceGate(connector, brandId);
-                var opening = maintenanceGate.OpenAsync();
-                RenderMaintenance();
-                await opening;
-                RenderMaintenance();
+                await OpenMaintenanceAsync();
                 return;
+            case "ContinueSetup":
+                // Windows started before the first boot (#270): one click
+                // reads the installation and restarts into it.
+                if (maintenanceGate?.State != MaintenanceGateState.Observed && !await OpenMaintenanceAsync()) return;
+                break;
         }
         var gate = maintenanceGate;
         if (gate is null || gate.State != MaintenanceGateState.Observed) return;
@@ -942,7 +942,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
                 "KeepWindowsOnly" => MaintenanceActions.RestoreWindowsBoot,
                 "RepairBoot" => MaintenanceActions.RepairBoot,
                 "TryAgain" => MaintenanceActions.TryAgain,
-                "RestartIntoLinux" => MaintenanceActions.BootLinux,
+                "RestartIntoLinux" or "ContinueSetup" => MaintenanceActions.BootLinux,
                 "MoveLinux" => MaintenanceActions.MoveLinux,
                 _ => throw new InvalidDataException("Unsupported maintenance action"),
             },
@@ -976,6 +976,20 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         RenderMaintenance();
         await confirming;
         RenderMaintenance();
+    }
+
+    // Opens the install session and reads the installation; true when the
+    // session is open for an action.
+    private async Task<bool> OpenMaintenanceAsync()
+    {
+        string? brandId = connector.AuthenticatedBrandId;
+        if (brandId is null) return false;
+        maintenanceGate ??= new MaintenanceGate(connector, brandId);
+        var opening = maintenanceGate.OpenAsync();
+        RenderMaintenance();
+        await opening;
+        RenderMaintenance();
+        return maintenanceGate.State == MaintenanceGateState.Observed;
     }
 
     private void UpdateConnection()

@@ -31,6 +31,27 @@ def efi_variable(directory, name, guid, optional=False):
     return raw[4:]
 
 
+def mok_trust(directory):
+    """Certificates enrolled in shim's MOK list, as shim itself sees them.
+
+    shim verifies what GRUB hands it against db, MokList and its vendor
+    certificate. A kernel signed with an enrolled MOK key (Bazzite and other
+    Universal Blue images: the "ublue kernel" key) boots on that trust alone,
+    so a preflight that knows only the vendor certificate refuses a kernel the
+    firmware is about to boot (#265). MokListRT is shim's runtime mirror; shim
+    splits a long list across MokListRT1, MokListRT2, ... at list boundaries.
+    """
+    raw = efi_variable(directory, 'MokListRT', SHIM_GUID, optional=True)
+    index = 1
+    while raw:
+        more = efi_variable(directory, 'MokListRT%d' % index, SHIM_GUID, optional=True)
+        if not more:
+            break
+        raw += more
+        index += 1
+    return [value for kind, value in checked_database(raw) if kind == X509]
+
+
 def checked_database(raw):
     records = signature_lists(raw)
     if any(kind not in (X509, SHA256, X509_SHA256) for kind, _ in records):

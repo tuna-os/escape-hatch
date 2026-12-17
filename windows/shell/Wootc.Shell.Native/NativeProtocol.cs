@@ -333,7 +333,10 @@ internal static class NativeProtocol
     internal static UninstallInfo DecodeUninstallInfo(JsonElement result)
     {
         Exactly(result, "Installation details", ["found", "storageDrive", "diskPath", "diskSizeGB", "onDedicatedVol", "reclaimGB", "orphaned", "deployed", "bootPending"],
-            ["partitionRemovalReason", "volumeLabel", "bootEvidence", "linuxRoom", "linuxRoomGB", "linuxRoomReason"]);
+            ["partitionRemovalReason", "volumeLabel", "bootEvidence", "linuxRoom", "linuxRoomGB", "linuxRoomReason", "firstBootResumes"]);
+        // #270: restarts the app armed before the first boot; omitted at zero.
+        if (result.TryGetProperty("firstBootResumes", out var resumes) && (resumes.ValueKind != JsonValueKind.Number || !resumes.TryGetInt32(out int count) || count < 0))
+            throw new InvalidDataException("Installation details carry an invalid restart count");
         foreach (string field in new[] { "found", "onDedicatedVol", "orphaned", "deployed", "bootPending" }) Require(result, field, JsonValueKind.True);
         if (result.TryGetProperty("linuxRoom", out _)) Require(result, "linuxRoom", JsonValueKind.True);
         BoundedText(result, "linuxRoomReason", 1024, optional: true);
@@ -468,6 +471,7 @@ internal static class NativeProtocol
                 foreach (string field in new[] { "untouched", "canTryAgain", "canRemove", "canRepairBoot" }) Require(result, field, JsonValueKind.True);
                 if (result.TryGetProperty("state", out _)) throw new InvalidDataException("Recovery payload contains a lifecycle state");
                 OptionalString(result, "phase"); OptionalString(result, "phaseId"); OptionalString(result, "details");
+                if (result.TryGetProperty("canContinue", out _)) Require(result, "canContinue", JsonValueKind.True);
                 if (result.TryGetProperty("logTail", out var tail) && (tail.ValueKind != JsonValueKind.Array || tail.EnumerateArray().Any(item => item.ValueKind != JsonValueKind.String)))
                     throw new InvalidDataException("Recovery log tail is not a string array");
                 break;

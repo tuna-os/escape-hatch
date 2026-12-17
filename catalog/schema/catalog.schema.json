@@ -32,7 +32,7 @@
       }
     },
     "imageRef": {
-      "description": "Registry reference with an explicit tag or digest. A bare name resolves to :latest, which is never an acceptable offer.",
+      "description": "Registry reference with an explicit tag or digest. An explicit :latest is allowed; a bare name (implicit :latest) is not.",
       "type": "string",
       "pattern": "^[a-z0-9]+([.-][a-z0-9]+)*(:[0-9]+)?(/[a-z0-9]+([._-][a-z0-9]+)*)+(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}|@sha256:[a-f0-9]{64})$"
     },

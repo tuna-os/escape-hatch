@@ -105,8 +105,10 @@ def rule_errors(doc: dict) -> list[str]:
             if prior != eid:
                 errors.append(f"{where}: imageRef {ref} already offered by {prior}")
 
-            if ref.endswith(":latest"):
-                errors.append(f"{where}: imageRef must not use :latest")
+            # An explicit :latest is allowed: many bootables.org projects
+            # publish no other rolling tag, and bootables matches the exact
+            # tag. A bare name (implicit :latest) is still refused by the
+            # schema's imageRef pattern, so every ref names its tag.
 
             evidence = offer.get("evidence")
             rate = evidence.get("passRate") if evidence else None

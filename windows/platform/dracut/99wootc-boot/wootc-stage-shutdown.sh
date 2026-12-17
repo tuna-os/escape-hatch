@@ -224,7 +224,10 @@ _wootc_stage_shutdown() {
         return 0
     fi
     local hookdst="" cand
-    for e in "$dst/lib/dracut/hooks/shutdown" "$dst/usr/lib/dracut/hooks/shutdown"; do
+    # dracut-ng keeps hooks in /var/lib/dracut/hooks and also reads /etc and
+    # /usr/lib; older dracut uses /lib (often a symlink to usr/lib).
+    for e in "$dst/var/lib/dracut/hooks/shutdown" "$dst/lib/dracut/hooks/shutdown" \
+             "$dst/usr/lib/dracut/hooks/shutdown" "$dst/etc/dracut/hooks/shutdown"; do
         [ -d "$e" ] || continue
         # A hook directory with no wootc hook in it means the pivot would
         # happen and STILL leave the NTFS mounted — worse than not pivoting.

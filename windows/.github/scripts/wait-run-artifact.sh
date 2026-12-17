@@ -22,6 +22,11 @@
 # in the attempt, that is the peer; with several (a matrix calling the
 # reusable workflow more than once), the peer is the one in the same call as
 # the job running this script, found by RUNNER_NAME. Needs GITHUB_RUN_ATTEMPT.
+#
+# WAIT_RUN_ARTIFACT_SETTLE (seconds, default 20) is a pause after an artifact
+# first appears in the listing. The REST listing can show an artifact before
+# actions/download-artifact can fetch it ("Artifact not found" 0.5 s after it
+# was listed: runs 49885746813 and 49892022182 lost their whole E2E to it).
 set -euo pipefail
 
 budget="${1:-}"
@@ -31,6 +36,7 @@ shift
 peer="${WAIT_RUN_ARTIFACT_PEER:-}"
 [ -z "$peer" ] || : "${GITHUB_RUN_ATTEMPT:?}"
 interval="${WAIT_RUN_ARTIFACT_INTERVAL:-15}"
+settle="${WAIT_RUN_ARTIFACT_SETTLE:-20}"
 deadline=$(( $(date +%s) + budget ))
 errors=0
 
@@ -74,10 +80,10 @@ peer_finished() {
 }
 
 while :; do
-    present "$@" && exit 0
+    present "$@" && { sleep "$settle"; exit 0; }
     if peer_finished; then
         # It may have published between the two checks.
-        present "$@" && exit 0
+        present "$@" && { sleep "$settle"; exit 0; }
         echo "::error::wait-run-artifact: job '$peer' already finished in attempt $GITHUB_RUN_ATTEMPT without publishing any of [$*]." \
              "A job carried over from an earlier attempt (re-run of failed jobs only) cannot pair with this one: its artifacts hold that attempt's manifest-signing key. Re-run all jobs." >&2
         exit 1

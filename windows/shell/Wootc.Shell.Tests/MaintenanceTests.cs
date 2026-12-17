@@ -252,6 +252,47 @@ public sealed class MaintenanceScreenTests
         Assert.Equal("", MaintenanceText.Outcome(MaintenanceActions.MoveLinux, false, Brand, null));
     }
 
+    // #270: Windows started before the installed system's first boot (the
+    // MokManager return). Manage shows the engine's words and one Continue
+    // button that works before the install session is open.
+    [Fact]
+    public async Task ManageOffersContinueWhileTheFirstBootIsPending()
+    {
+        var pending = new RecoveryVerdict { Verdict = "deployed", Title = "Engine title", Message = "Engine message", CanContinue = true };
+        var before = MaintenanceScreen.For(StartupRoute.Manage, Snapshot("deployed", pending), null, Brand, id => id)!;
+        Assert.Equal("Engine title", Line(before, "ResumeTitle"));
+        Assert.Equal("Engine message", Line(before, "ResumeMessage"));
+        Assert.True(Enabled(before, "ContinueSetup"));
+        Assert.Equal("ContinueSetup", before.Buttons[0].Id);
+
+        await using var gate = await Opened(session => { session.Info.Deployed = false; session.Info.BootPending = true; });
+        var open = MaintenanceScreen.For(StartupRoute.Manage, Snapshot("deployed", pending), gate, Brand, id => id)!;
+        Assert.True(Enabled(open, "ContinueSetup"));
+        Assert.DoesNotContain(open.Buttons, button => button.Id == "RestartIntoLinux");
+
+        // Past the engine's limit the words stay and Continue goes away.
+        var spent = new RecoveryVerdict { Verdict = "deployed", Title = "Engine title", Message = "Engine message" };
+        var limit = MaintenanceScreen.For(StartupRoute.Manage, Snapshot("deployed", spent), null, Brand, id => id)!;
+        Assert.Equal("Engine message", Line(limit, "ResumeMessage"));
+        Assert.DoesNotContain(limit.Buttons, button => button.Id == "ContinueSetup");
+
+        // A verified install, or a stale verdict after the first boot, has no Continue.
+        var healthy = MaintenanceScreen.For(StartupRoute.Manage, Snapshot("healthy", pending), null, Brand, id => id)!;
+        Assert.DoesNotContain(healthy.Lines, line => line.Id == "ResumeTitle");
+        Assert.DoesNotContain(healthy.Buttons, button => button.Id == "ContinueSetup");
+    }
+
+    [Fact]
+    public async Task ContinueRunsTheBootLinuxPlan()
+    {
+        await using var gate = await Opened(session => { session.Info.Deployed = false; session.Info.BootPending = true; });
+        await gate.PrepareAsync(new NativeMaintenancePlan { Action = MaintenanceActions.BootLinux });
+        Assert.True(gate.CanConfirm);
+        Assert.Null(MaintenanceText.Confirmation(gate.Grant!, false, Brand));
+        await gate.ConfirmAsync();
+        Assert.Equal(MaintenanceActions.BootLinux, gate.CompletedAction);
+    }
+
     [Fact]
     public async Task ManageNamesLeftoverBootFilesAndKeepsAUnremovableVolume()
     {

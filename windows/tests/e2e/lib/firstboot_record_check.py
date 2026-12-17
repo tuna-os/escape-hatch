@@ -12,11 +12,19 @@ bind mount and leaves ~/.config/wootc/converted-<folder>. The migration
 suite converts ~/Music before this check (probe 44889931801), so the bridge
 is compared with the converted folders taken out of the first-boot record,
 never ignored.
+
+The record names the first boot of the installation, and it is written once.
+An image may restart itself during that boot (#265: Bazzite's hardware setup
+adds kernel arguments and reboots; wootc-boot-hold brings it back to Linux).
+The running boot is then the second one, so bootId is compared with the
+oldest boot in this installed system's journal. Without a restart that is the
+running boot.
 """
 import importlib.util
 import json
 import pathlib
 import pwd
+import subprocess
 import sys
 
 HOST = pathlib.Path("/run/initramfs/wootc-host")
@@ -39,9 +47,36 @@ def bridge_after_conversions(bridge, converted=converted_marker):
     return expected
 
 
-def compare(persisted, current, converted=converted_marker):
+def dashed(boot_id):
+    """journalctl prints boot IDs without dashes; the record has them."""
+    raw = boot_id.replace("-", "").lower()
+    if len(raw) != 32 or any(c not in "0123456789abcdef" for c in raw):
+        raise ValueError("not a boot ID: %r" % boot_id)
+    return "-".join((raw[:8], raw[8:12], raw[12:16], raw[16:20], raw[20:]))
+
+
+def first_boot_id(listing):
+    """The oldest boot in `journalctl --list-boots -o json` output."""
+    boots = json.loads(listing)
+    if not isinstance(boots, list) or not boots:
+        raise ValueError("journal lists no boots")
+    oldest = min(boots, key=lambda boot: int(boot.get("index", 0)))
+    return dashed(str(oldest["boot_id"]))
+
+
+def read_first_boot_id():
+    listing = subprocess.run(["journalctl", "--list-boots", "-o", "json", "--no-pager"],
+                             capture_output=True, text=True, check=True, timeout=60).stdout
+    return first_boot_id(listing)
+
+
+def compare(persisted, current, converted=converted_marker, first_boot=None):
     for key in current:
         if key in ("writtenAt", "failedUnits"):
+            continue
+        if key == "bootId" and first_boot:
+            if persisted.get(key) != first_boot:
+                raise ValueError("persisted firstboot record does not name this installation's first boot")
             continue
         wanted = persisted.get(key)
         if key == "bridge" and isinstance(wanted, dict):
@@ -66,13 +101,14 @@ def main():
     if len(raw) > 65536:
         raise ValueError("oversized firstboot record")
     persisted = json.loads(raw)
-    compare(persisted, current)
+    first_boot = read_first_boot_id()
+    compare(persisted, current, first_boot=first_boot)
     state = json.loads((HOST / "wootc/state.json").read_text(encoding="utf-8-sig"))
     if state.get("state") != "healthy":
         raise ValueError("firstboot state is not healthy")
     if not (HOST / "wootc/install/installed-linux-boot.complete").is_file():
         raise ValueError("firstboot publication did not complete")
-    print(json.dumps({"persisted": persisted, "current": current}, indent=2))
+    print(json.dumps({"persisted": persisted, "current": current, "firstBootId": first_boot}, indent=2))
 
 
 if __name__ == "__main__":
