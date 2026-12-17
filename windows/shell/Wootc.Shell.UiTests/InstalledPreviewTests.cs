@@ -167,12 +167,18 @@ public sealed class InstalledPreviewTests
             // The engine's default size can exceed what a hosted volume holds.
             // Every observed volume holds at least 20 GB, the form's minimum.
             var diskSize=Find("LinuxDiskSize");
-            if(diskSize.Patterns.RangeValue.IsSupported)diskSize.Patterns.RangeValue.Pattern.SetValue(20);
-            else
+            void SetDiskSize(int gb)
             {
+                if(diskSize.Patterns.RangeValue.IsSupported){diskSize.Patterns.RangeValue.Pattern.SetValue(gb);return;}
                 var sizeText=diskSize.FindFirstDescendant(cf=>cf.ByControlType(FlaUI.Core.Definitions.ControlType.Edit))?.AsTextBox()??throw new InvalidOperationException("Disk size input is absent");
-                sizeText.Text="20";sizeText.Focus();FlaUI.Core.Input.Keyboard.Type(FlaUI.Core.WindowsAPI.VirtualKeyShort.TAB);
+                sizeText.Text=gb.ToString(System.Globalization.CultureInfo.InvariantCulture);sizeText.Focus();FlaUI.Core.Input.Keyboard.Type(FlaUI.Core.WindowsAPI.VirtualKeyShort.TAB);
             }
+            SetDiskSize(20);
+            // An image with a minimum Linux disk (catalog minDiskGiB, e.g. 40 GB
+            // for Bazzite) refuses 20 GB with "needs a Linux disk of at least N GB".
+            // Raise the size to that minimum; if the drive cannot hold it, the
+            // form's space refusal below is the honest outcome.
+            var minimumDisk=new System.Text.RegularExpressions.Regex("needs a Linux disk of at least (\\d+) GB");
             var storageChoice=Find("StorageChoice").AsComboBox();
             storageChoice.Expand();int volumes=storageChoice.Items.Length;
             // The engine's eligible volumes (GPT basic data, NTFS, fixed, unencrypted),
@@ -194,6 +200,13 @@ public sealed class InstalledPreviewTests
                     // (GetNativeInstallSpace, up to 30 s) before the form can judge the plan.
                     using(var answered=new CancellationTokenSource(TimeSpan.FromSeconds(35)))
                         while(Text("InstallBlockedReason").StartsWith("Checking how much working space",StringComparison.Ordinal)&&!answered.IsCancellationRequested)await Task.Delay(100);
+                    var minimum=minimumDisk.Match(Text("InstallBlockedReason"));
+                    if(minimum.Success)
+                    {
+                        SetDiskSize(int.Parse(minimum.Groups[1].Value,System.Globalization.CultureInfo.InvariantCulture));
+                        using var recheck=new CancellationTokenSource(TimeSpan.FromSeconds(35));
+                        while(Text("InstallBlockedReason").StartsWith("Checking how much working space",StringComparison.Ordinal)&&!recheck.IsCancellationRequested)await Task.Delay(100);
+                    }
                     using var offered=new CancellationTokenSource(TimeSpan.FromSeconds(2));
                     while(!Find("PrepareInstall").IsEnabled&&!offered.IsCancellationRequested)await Task.Delay(50);
                 }
