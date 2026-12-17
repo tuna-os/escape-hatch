@@ -3518,9 +3518,22 @@ if [ -n "\${wootc_graduate}" ]; then
     set default=0
 fi
 
+# A kernel that Secure Boot refuses (the MOK key is not enrolled, #286) must
+# not leave the PC at this menu: record it for the Windows app and start
+# Windows. The app then shows the blue MokManager screen again on Continue.
 menuentry "${DISTRO_NAME}" {
-    linux /EFI/wootc/phase2-vmlinuz ${ROOT_OPTIONS} loop=/wootc/disks/root.disk wootc.host_uuid=${HOST_UUID} ${PHASE2_CONSOLE_FULL} ${PHASE2_KARGS} \${wootc_graduate_args}
-    initrd /EFI/wootc/phase2-initramfs.img
+    if linux /EFI/wootc/phase2-vmlinuz ${ROOT_OPTIONS} loop=/wootc/disks/root.disk wootc.host_uuid=${HOST_UUID} ${PHASE2_CONSOLE_FULL} ${PHASE2_KARGS} \${wootc_graduate_args}; then
+        initrd /EFI/wootc/phase2-initramfs.img
+    else
+        set wootc_kernel_refused=1
+        save_env -f /EFI/wootc/grubenv wootc_kernel_refused
+        echo "${DISTRO_NAME} cannot start yet. Windows starts now. Open the app in Windows to continue."
+        sleep 5
+        insmod part_gpt
+        insmod chain
+        search --no-floppy --set=root --file /EFI/Microsoft/Boot/bootmgfw.efi
+        chainloader /EFI/Microsoft/Boot/bootmgfw.efi
+    fi
 }
 
 menuentry "Windows" {
@@ -3536,6 +3549,13 @@ GRUBEOF
                     mkdir -p "/mnt/esp/EFI/$gd"
                     printf '%s\n' "$PHASE2_GRUB_CFG" > "/mnt/esp/EFI/$gd/grub.cfg"
                 done
+                # save_env writes only into an existing 1024-byte block, so
+                # the refused-kernel record above needs one (an empty block:
+                # the header, then '#'). Windows' graduation rewrites it whole.
+                if [[ ! -f /mnt/esp/EFI/wootc/grubenv ]]; then
+                    esp_claim_before_write /mnt/esp EFI/wootc/grubenv || exit 1
+                    { printf '# GRUB Environment Block\n'; head -c 999 /dev/zero | tr '\0' '#'; } > /mnt/esp/EFI/wootc/grubenv
+                fi
                 log "  [PASS] Phase-2 grub.cfg written to EFI/{$TARGET_VENDOR,fedora,wootc}/grub.cfg"
 
                 # Record the Windows ESP identity so wootc-esp-sync can
@@ -3791,7 +3811,33 @@ queue_mok_enrollment() {
         fi
     done < <(find "${MOK_CERT_STASH:-/run/wootc-mok-certs}" -type f -name '*.der' 2>/dev/null | sort)
     [[ "$found" == 0 ]] && err "  MOK: no distribution certs harvested (searched deployment + container image: /etc/pki/akmods/certs, /usr/share/ublue-os); nothing to enroll"
+    [[ "$MOK_QUEUED" == 1 ]] && save_mok_request
     return 0
+}
+
+# Keep a copy of the request exactly as mokutil wrote it (#286). MokManager
+# deletes MokNew and MokAuth when it starts, so a missed 10-second countdown
+# loses the request, and GRUB then refuses a kernel signed with that key
+# (runs 38755153727, 38776066218). From this copy the Windows app writes the
+# same two variables again on Continue (windows/app/mok_request.go). The
+# efivarfs files are copied whole: 4 bytes of attributes, then the data.
+# MokAuth holds a salted password hash, not the password.
+save_mok_request() {
+    local dir=/mnt/ntfs/wootc/install/mok-request var
+    local guid=605dab50-e046-4300-abb6-3dd810dd8b23
+    rm -rf "$dir" 2>/dev/null || true
+    mkdir -p "$dir" || { err "  [WARN] MOK: could not keep a copy of the request (no ${dir})"; return 0; }
+    for var in MokNew MokAuth; do
+        if ! cat "/sys/firmware/efi/efivars/${var}-${guid}" > "$dir/${var}.efivar.tmp" 2>/dev/null \
+            || [[ ! -s "$dir/${var}.efivar.tmp" ]] \
+            || ! mv -f "$dir/${var}.efivar.tmp" "$dir/${var}.efivar"; then
+            rm -rf "$dir" 2>/dev/null || true
+            err "  [WARN] MOK: could not keep a copy of ${var}; a missed blue screen cannot be shown again from Windows"
+            return 0
+        fi
+    done
+    sync -f "$dir" 2>/dev/null || sync || true
+    err "  MOK: request copy kept for Continue: MokNew $(($(stat -c %s "$dir/MokNew.efivar") - 4)) bytes, MokAuth $(($(stat -c %s "$dir/MokAuth.efivar") - 4)) bytes"
 }
 queue_mok_enrollment || true
 

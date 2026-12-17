@@ -273,7 +273,11 @@ func EvaluateRecovery(armed ArmedState, startedExists bool, ls LifecycleState, l
 	// one-shot was used (MokManager's reset, or a firmware that dropped
 	// BootNext); the app offers Continue, at most maxFirstBootResumes times.
 	if ls.State == StateDeployed {
-		return firstBootPendingVerdict(imageNeedsMok(armed.ImageRef), readFirstBootResumesIn(logDir), phaseID, now)
+		v := firstBootPendingVerdict(imageNeedsMok(armed.ImageRef), readFirstBootResumesIn(logDir), phaseID, now)
+		if o, ok := readMokObservationIn(logDir); ok && imageNeedsMok(armed.ImageRef) {
+			v = mokTimedOutVerdict(v, o)
+		}
+		return v
 	}
 
 	// Decision 5: state=healthy -> Phase-2 userspace reached and verified

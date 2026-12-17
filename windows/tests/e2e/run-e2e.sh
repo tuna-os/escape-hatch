@@ -113,6 +113,9 @@ REPLACE_WINDOWS=false
 [ "${WOOTC_E2E_REPLACE_WINDOWS:-0}" = 1 ] && REPLACE_WINDOWS=true
 # "Remove Windows" stage 4 (media-writer#35): see lib/remove-windows.sh.
 REMOVE_WINDOWS=false
+# Let the first MokManager countdown run out (#286): see lib/mok.sh.
+MOK_MISS_FIRST=false
+[ "${WOOTC_E2E_MOK_MISS_FIRST:-0}" = 1 ] && MOK_MISS_FIRST=true
 for arg in "$@"; do
     case "$arg" in
         --skip-build)   SKIP_BUILD=true ;;
@@ -123,6 +126,7 @@ for arg in "$@"; do
         --uninstall-check) WOOTC_E2E_UNINSTALL=1 ;;  # after Windows returns: prove leaving works
         --replace-windows) REPLACE_WINDOWS=true ;;  # #35 stage 1: make room after C:, then give it back
         --remove-windows) REMOVE_WINDOWS=true ;;  # #35 stage 4: after stage 3, delete Windows; the run ends in Linux
+        --mok-miss-first) MOK_MISS_FIRST=true ;;  # #286: let the first MokManager countdown run out, then recover
         --fault-inject=*) FAULT_INJECT="${arg#--fault-inject=}" ; RECOVERY_CHECK=true ;;
         --recovery-check) RECOVERY_CHECK=true ;;
         --offline)      OFFLINE=true ;;  # guest has no NIC; deploy from a pre-staged bundle (#217)
@@ -1727,6 +1731,10 @@ E2E_FILESYSTEM="${WOOTC_E2E_FILESYSTEM:-auto}"
 # catalog, never on an image or brand name — the MokManager driver below is
 # already gated only on the deployer's "MOK enrollment queued" serial marker.
 E2E_MOK_ENROLL="$(mok_catalog_enroll "$REPO_ROOT/app/data/images.json" "$IMAGE_REF")"
+if [ "$MOK_MISS_FIRST" = true ] && [ -z "$E2E_MOK_ENROLL" ]; then
+    echo "[FAIL] --mok-miss-first needs an image with a catalog mokEnroll key; $IMAGE_REF has none" >&2
+    exit 2
+fi
 {
     printf 'ImageRef=%s\n'   "$IMAGE_REF"
     [ -n "$E2E_MOK_ENROLL" ] && printf 'MokEnroll=1\n'
@@ -4785,6 +4793,7 @@ mok_continue_phase2() {
     else
         product_fail "Windows after MokManager: the startup verdict does not offer Continue (got: '$(printf '%s' "$_verdict" | tr -d '\n' | head -c 400)')"
     fi
+    mok_miss_after_verdict "$_phase2_root" "$MOK_CONTINUES" "$(tail -c +"$((MOK_DELIBERATE_MISS_BYTE + 1))" "$PTY" 2>/dev/null || true)"
     if [ "$GUI_FRONTEND" = native ]; then
         # #276: the logon task opens the app; the harness only watches for it.
         if gui_wait_interactive_session 300 && native_continue_capture "$MOK_CONTINUES" "$_phase2_root"; then
@@ -4860,6 +4869,16 @@ while ! past_deadline "$BOOT_DEADLINE"; do
         # already expired) is skipped — the bad-shim cycle brings the screen
         # back around for the next poll.
         if [ "$MOK_PENDING" = true ] && printf '%s\n' "$NEW_OUTPUT" | grep -aq 'Press any key to perform MOK management'; then
+            # --mok-miss-first: leave the first countdown alone (#286). The
+            # refused kernel then starts Windows, and the app takes over.
+            if mok_miss_sighting "$(date +%s)" "$CURRENT_BYTE"; then
+                MOK_REARM_WANTED=true
+                MOK_SEQ_BYTE0=$CURRENT_BYTE
+                MOK_SEQ_DONE_AT=$(date +%s)
+                BOOT_DEADLINE=$(deadline_in "$TIMEOUT")
+                LAST_BYTE=$CURRENT_BYTE
+                continue
+            fi
             if mok_sequence; then
                 MOK_SIGHTINGS=$((MOK_SIGHTINGS + 1))
                 MOK_REARM_WANTED=true
@@ -4962,6 +4981,7 @@ while ! past_deadline "$BOOT_DEADLINE"; do
     # MokManager's countdown is 10 s; poll every second until it is driven.
     if [ "$MOK_PENDING" = true ] && [ "$MOK_SIGHTINGS" -eq 0 ]; then sleep 1; else sleep 5; fi
 done
+mok_miss_summary
 
 [ "$BOOT_SUCCESS" = true ] || {
     # Same defect the deploy loop had (b851c44), second location: this loop

@@ -76,6 +76,14 @@ func runRecoverStartup() error {
 		}
 	}
 
+	// What the firmware and GRUB say about the key request (#286), for the
+	// verdict below and for the E2E harness. Read-only.
+	if ls.State == StateDeployed {
+		writeMokObservationAtStartup(wootcDir(), imageNeedsMok(armed.ImageRef))
+	} else {
+		clearMokObservationIn(wootcDir())
+	}
+
 	verdict := EvaluateRecovery(armed, startedExists, ls, wootcDir())
 
 	switch verdict.Verdict {

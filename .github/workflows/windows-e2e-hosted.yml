@@ -78,6 +78,10 @@ on:
       # its 80G C:, which cannot hold the room beside root.disk.
       replace_windows: { type: boolean, default: false }
       remove_windows: { type: boolean, default: false }
+      # Let the first MokManager countdown run out (#286): GRUB refuses the
+      # kernel and starts Windows, Continue writes the key request again,
+      # the blue screen returns and is enrolled. See tests/e2e/lib/mok.sh.
+      mok_miss_first: { type: boolean, default: false }
       # Fault-injection axis (#288): injects simulated failure or cancellation
       # at an install boundary: "root-disk", "image-pull", "efi-staging", "bcd-arming", "pre-reboot", "deploy-failure".
       fault_inject: { type: string, default: '' }
@@ -646,6 +650,7 @@ jobs:
           [ "${{ inputs.uninstall_check }}" = "true" ] && FLAGS+=(--uninstall-check)
           [ "${{ inputs.replace_windows }}" = "true" ] && FLAGS+=(--replace-windows)
           [ "${{ inputs.remove_windows }}" = "true" ] && FLAGS+=(--remove-windows)
+          [ "${{ inputs.mok_miss_first }}" = "true" ] && FLAGS+=(--mok-miss-first)
           [ -n "$WOOTC_FAULT_INJECT" ] && FLAGS+=("--fault-inject=$WOOTC_FAULT_INJECT")
           # tee the run's own log. GitHub withholds workflow logs until the
           # ENTIRE matrix finishes, so without this a failing cell cannot be

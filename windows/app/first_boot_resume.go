@@ -84,6 +84,7 @@ func recordFirstBootResumeIn(root string) error {
 // from the start (Try again, Repair boot) or has finished.
 func clearFirstBootResumes() {
 	_ = os.Remove(firstBootResumePath())
+	clearMokRetriesIn(wootcDir())
 }
 
 // firstBootResumeAllowed is the one rule for every resume path.
@@ -144,4 +145,27 @@ func continueFirstBoot(noReboot bool) error {
 		setStorageDrive(info.StorageDrive)
 	}
 	return bootIntoLinux(!noReboot)
+}
+
+// mokTimedOutVerdict adjusts the deployed verdict when the startup task saw
+// a missed MokManager countdown (#286). A first-boot limit already reached
+// stays as it is.
+func mokTimedOutVerdict(v RecoveryVerdict, o MokObservation) RecoveryVerdict {
+	if !v.CanContinue {
+		return v
+	}
+	name := installedSystemName()
+	switch o.Action {
+	case mokActionRecreate:
+		v.Message = "The blue screen timed out, which is fine. Press Continue to try again."
+	case mokActionLimit:
+		v.Title = name + " did not start"
+		v.Message = fmt.Sprintf("The blue screen timed out %d times. Windows starts normally. Uninstall %s, or reinstall it.", o.Retries, name)
+		v.CanContinue = false
+	case mokActionCannot:
+		v.Title = name + " did not start"
+		v.Message = fmt.Sprintf("The blue screen timed out, and the app cannot show it again. Windows starts normally. Uninstall %s, or reinstall it.", name)
+		v.CanContinue = false
+	}
+	return v
 }

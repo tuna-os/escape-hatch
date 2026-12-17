@@ -701,11 +701,21 @@ func bootIntoLinux(reboot bool) error {
 	// Windows started before the installed system's first boot (#270):
 	// count this resume before arming, and refuse past the limit.
 	if s, ok := readVerifiedState(); ok && firstBootPending(s) {
-		if err := firstBootResumeAllowed(readFirstBootResumes()); err != nil {
+		// A missed MokManager countdown (#286): ask for the key again
+		// first, so the blue screen appears on this restart. That restart
+		// counts toward maxMokRetries, not toward maxFirstBootResumes.
+		armed, _ := readArmedJSON()
+		retried, err := prepareMokRetry(wootcDir(), armed.ImageRef)
+		if err != nil {
 			return err
 		}
-		if err := recordFirstBootResume(); err != nil {
-			return fmt.Errorf("recording the restart into %s: %w", installedSystemName(), err)
+		if !retried {
+			if err := firstBootResumeAllowed(readFirstBootResumes()); err != nil {
+				return err
+			}
+			if err := recordFirstBootResume(); err != nil {
+				return fmt.Errorf("recording the restart into %s: %w", installedSystemName(), err)
+			}
 		}
 	}
 	if err := armOneShotFromPersistedGUID(); err != nil {

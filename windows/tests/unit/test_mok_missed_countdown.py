@@ -122,8 +122,9 @@ class RunnerWiringTests(unittest.TestCase):
         for at in rearms:
             self.assertIn('[ "$MOK_REARM_WANTED" = true ]', loop[loop.rindex("if ", 0, at):at])
         self.assertNotIn("MOK_REARMED", RUNNER)
-        # Only a driven sequence hands the firmware back and wants a re-arm.
-        self.assertEqual(RUNNER.count("MOK_REARM_WANTED=true"), 1)
+        # Only a driven sequence, or the countdown --mok-miss-first lets run
+        # out (#286), hands the firmware back and wants a re-arm.
+        self.assertEqual(RUNNER.count("MOK_REARM_WANTED=true"), 2)
 
     def test_the_windows_return_is_read_from_the_whole_sequence_span(self):
         loop = self.loop()
@@ -150,6 +151,101 @@ class RunnerWiringTests(unittest.TestCase):
         loop = self.loop()
         driven = loop.index("if mok_sequence; then")
         self.assertIn("MOK_REARM_WANTED=true", loop[driven:loop.index("else", driven)])
+
+
+def miss_sightings(times, flag="true"):
+    """Runs mok_miss_sighting at each time; returns its answers and passes."""
+    script = f"""
+info() {{ :; }}
+product_pass() {{ echo "PASS $1"; }}
+source '{MODULE}'
+MOK_MISS_FIRST={flag}
+for t in {' '.join(str(t) for t in times)}; do
+    if mok_miss_sighting "$t" 100; then echo skip; else echo drive; fi
+done
+"""
+    out = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=True).stdout
+    return out.split()
+
+
+class DeliberateMissTests(unittest.TestCase):
+    """#286: --mok-miss-first lets the first countdown run out on purpose."""
+
+    def test_without_the_option_every_sighting_is_driven(self):
+        self.assertEqual(miss_sightings([0, 5], flag="false"), ["drive", "drive"])
+
+    def test_the_first_countdown_and_its_redraws_are_left_alone(self):
+        self.assertEqual(miss_sightings([0, 4, 9]), ["skip", "skip", "skip"])
+
+    def test_the_screen_shown_again_after_continue_is_driven_and_counted(self):
+        self.assertEqual(miss_sightings([0, 300, 600]),
+                         ["skip", "PASS", "mok-miss-reshown", "drive", "drive"])
+
+    def test_the_miss_is_skipped_before_the_driver_and_wants_the_app(self):
+        loop = RunnerWiringTests().loop()
+        miss = loop.index('if mok_miss_sighting "$(date +%s)" "$CURRENT_BYTE"; then')
+        self.assertLess(miss, loop.index("if mok_sequence; then"))
+        block = loop[miss:loop.index("fi\n", miss)]
+        self.assertIn("MOK_REARM_WANTED=true", block)
+        self.assertIn("continue", block)
+        # Neither the accidental-miss gate nor a reset handles it.
+        self.assertNotIn("MOK_MISS_BYTE", block)
+
+    def test_the_continue_step_checks_the_miss_and_the_run_ends_with_a_verdict(self):
+        body = RUNNER[RUNNER.index("mok_continue_phase2() {"):]
+        body = body[:body.index("\n}\n")]
+        self.assertIn('mok_miss_after_verdict "$_phase2_root" "$MOK_CONTINUES"', body)
+        after = RUNNER[RUNNER.index('[ "$BOOT_SUCCESS" = true ] ||') - 200:RUNNER.index('[ "$BOOT_SUCCESS" = true ] ||')]
+        self.assertIn("mok_miss_summary", after)
+
+    def test_the_option_refuses_an_image_without_the_key(self):
+        at = RUNNER.index('if [ "$MOK_MISS_FIRST" = true ] && [ -z "$E2E_MOK_ENROLL" ]; then')
+        self.assertIn("exit 2", RUNNER[at:at + 300])
+
+
+DEPLOY = (Path(__file__).resolve().parents[2] / "payload" / "deployer" / "deploy.sh").read_text()
+
+
+class DeployerRecoveryTests(unittest.TestCase):
+    """#286: the deployer keeps the request and GRUB falls back to Windows."""
+
+    def classic_menu(self):
+        start = DEPLOY.index("PHASE2_GRUB_CFG=$(cat <<GRUBEOF")
+        return DEPLOY[start:DEPLOY.index("\nGRUBEOF\n", start)]
+
+    def test_a_refused_kernel_is_recorded_and_windows_starts(self):
+        menu = self.classic_menu()
+        entry = menu[menu.index('menuentry "${DISTRO_NAME}"'):menu.index('menuentry "Windows"')]
+        self.assertIn("if linux /EFI/wootc/phase2-vmlinuz", entry)
+        refused = entry[entry.index("else"):entry.index("\n    fi\n")]
+        self.assertIn("set wootc_kernel_refused=1", refused)
+        self.assertIn("save_env -f /EFI/wootc/grubenv wootc_kernel_refused", refused)
+        self.assertLess(refused.index("save_env"), refused.index("chainloader /EFI/Microsoft/Boot/bootmgfw.efi"))
+        # The success branch still loads the initrd, and the graduation hook stays.
+        self.assertIn("initrd /EFI/wootc/phase2-initramfs.img", entry[:entry.index("else")])
+        self.assertIn("\\${wootc_graduate_args}", entry)
+
+    def test_the_engine_reads_the_name_grub_writes(self):
+        go = (Path(__file__).resolve().parents[2] / "app" / "mok_request.go").read_text()
+        self.assertIn('grubKernelRefusedVar = "wootc_kernel_refused"', go)
+
+    def test_save_env_has_a_block_to_write_into(self):
+        at = DEPLOY.index("/mnt/esp/EFI/wootc/grubenv ]]; then")
+        block = DEPLOY[at:DEPLOY.index("fi\n", at)]
+        self.assertIn("esp_claim_before_write /mnt/esp EFI/wootc/grubenv", block)
+        header = len("# GRUB Environment Block\n")
+        self.assertIn(f"head -c {1024 - header} /dev/zero", block)
+
+    def test_the_request_is_kept_only_after_it_was_queued(self):
+        fn = DEPLOY[DEPLOY.index("queue_mok_enrollment() {"):DEPLOY.index("\nqueue_mok_enrollment || true")]
+        self.assertIn('[[ "$MOK_QUEUED" == 1 ]] && save_mok_request', fn)
+        save = fn[fn.index("save_mok_request() {"):]
+        for var in ("MokNew", "MokAuth"):
+            self.assertIn(var, save)
+        self.assertIn("605dab50-e046-4300-abb6-3dd810dd8b23", save)
+        self.assertIn("/mnt/ntfs/wootc/install/mok-request", save)
+        # A half copy is removed, never left for the engine to replay.
+        self.assertIn('rm -rf "$dir"', save[save.index("for var in"):])
 
 
 PROOF = E2E / "lib" / "native-proof.sh"

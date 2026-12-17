@@ -463,6 +463,16 @@ In hosted run [39886118219](https://github.com/tuna-os/wootc/actions/runs/398861
 The green cells above predate that change; no run with the enrollment has been made for either image yet.
 `dakota` ships no akmods cert, and this change does not touch it.
 
+A missed MokManager countdown (#286) is recoverable from Windows. Status: unproven.
+MokManager deletes the key request when it starts. If the 10-second countdown runs out, GRUB refuses a kernel signed with the Universal Blue key (runs 38755153727 and 38776066218, `bazzite:stable`).
+The Phase-2 GRUB menu now records the refused kernel in `EFI\wootc\grubenv` and starts Windows.
+
+The deployer keeps a copy of the request (`wootc\install\mok-request\`). On Continue, the app writes the same `MokAuth` and `MokNew` bytes again, and the blue screen appears again.
+
+`bluefin:stable` and `aurora:stable` boot a Fedora-signed kernel, so after a missed countdown Linux starts without the key and only the akmods modules fail.
+For them the app cannot show the blue screen again.
+The E2E option `--mok-miss-first` (`mok_miss_first` in `windows-e2e-nightly.yml`) lets the first countdown run out and checks the recovery.
+
 `bazzite:stable` has a green GUI run on 2026-10-15, [38792319332](https://github.com/tuna-os/wootc/actions/runs/38792319332).
 It ran on `b102db9`, the head of PR #609, which also contains the launch fix of PR #516.
 The harness built the Bazzite-branded installer, and the GUI clicked Install.

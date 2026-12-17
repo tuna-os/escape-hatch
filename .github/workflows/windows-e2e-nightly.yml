@@ -27,6 +27,7 @@ on:
       bootloader: { description: 'Force Phase-2 bootloader: grub2 (ostree) | systemd (composefs) | blank=auto', type: string, default: '' }
       replace_windows: { description: '"Replace Windows" stages 1 and 3 (#35): needs gui_install; room made, Linux moved into it and booted natively, uninstall refuses, then the space is given back', type: boolean, default: false }
       remove_windows: { description: '"Remove Windows" stage 4 (#35): needs replace_windows; after stage 3, Windows is deleted and its space goes to Linux; the run ends in Linux', type: boolean, default: false }
+      mok_miss_first: { description: 'Let the first MokManager countdown run out, then recover through the app (#286); needs an image whose kernel needs the key (bazzite)', type: boolean, default: false }
 
 permissions:
   contents: read
@@ -65,3 +66,4 @@ jobs:
       bootloader: ${{ github.event.inputs.bootloader || '' }}
       replace_windows: ${{ github.event.inputs.replace_windows == 'true' }}
       remove_windows: ${{ github.event.inputs.remove_windows == 'true' }}
+      mok_miss_first: ${{ github.event.inputs.mok_miss_first == 'true' }}
