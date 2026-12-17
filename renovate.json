@@ -1,0 +1,57 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "local>tuna-os/.github"
+  ],
+  "packageRules": [
+    {
+      "description": "Fedora base image major bumps are not proposed: the fedora:46/rawhide image's dnf repos serve fc45-built packages with a keyring mismatch, breaking container builds (tacklebox #209/#211). Carried over from windows/renovate.json; remove once the upstream image is consistent.",
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchPackageNames": [
+        "registry.fedoraproject.org/fedora",
+        "quay.io/fedora/fedora",
+        "quay.io/fedora/fedora-bootc"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Windows experiment evidence records measured inputs; keep its historical dependencies unchanged (windows PR #424). Carried over from windows/renovate.json.",
+      "matchFileNames": [
+        "windows/docs/experiments/evidence/**"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "These workflows pin the ubuntu-24.04 runner on purpose: windows/tests/e2e/package-runtime/host-data.py resolves the noble suites and pins noble qemu/ovmf packages, so a newer runner breaks the authenticated package closure (windows PR #491). Bump together with host-data.py, not alone. Carried over from windows/renovate.json with the monorepo workflow names.",
+      "matchDatasources": [
+        "github-runners"
+      ],
+      "matchPackageNames": [
+        "ubuntu"
+      ],
+      "matchFileNames": [
+        ".github/workflows/windows-linux-package-execute.yml",
+        ".github/workflows/windows-linux-package-runtime.yml",
+        ".github/workflows/windows-offline-image-bundle.yml",
+        ".github/workflows/windows-offline-release-plan.yml"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "composefs and composefs-oci are released in lockstep; a bump of one does not compile without the other. Carried over from bootc-migrate/renovate.json.",
+      "matchManagers": [
+        "cargo"
+      ],
+      "matchPackageNames": [
+        "composefs",
+        "composefs-oci"
+      ],
+      "groupName": "composefs crates"
+    }
+  ]
+}
