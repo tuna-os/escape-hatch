@@ -258,5 +258,18 @@
     "eligible": false,
     "reason": "Native semantic proof missing",
     "autoReleaseTag": null
+  },
+  {
+    "runId": 50069349988,
+    "runAttempt": 1,
+    "date": "2026-12-17",
+    "startedAt": "2026-12-17T13:56:09Z",
+    "sourceSha": "98a9723127fcdab53911e58bfe47cdb8a207a6cb",
+    "event": "schedule",
+    "verdict": "failure",
+    "runUrl": "https://github.com/tuna-os/escape-hatch/actions/runs/50069349988",
+    "eligible": false,
+    "reason": "Native semantic proof missing",
+    "autoReleaseTag": null
   }
 ]
