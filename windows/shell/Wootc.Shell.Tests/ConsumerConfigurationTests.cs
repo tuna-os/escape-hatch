@@ -289,6 +289,21 @@ public sealed class ConsumerConfigurationTests
     }
 
     [Fact]
+    public void AVolumeTooSmallForTheImageMinimumSaysHowMuchToFree()
+    {
+        // Scheduled run 50040009733: 23 GB free, and the volume's own limit
+        // is below the image's 40 GB minimum. The form must still say how
+        // much to free, not only that the volume is too small.
+        var model = OnDriveWithMinimum(23, 21, 40);
+        Assert.Equal(40, model.DiskSizeGb);
+        Assert.Null(model.MaximumDiskSizeGb);
+        model.ApplyInstallSpace(new(Reference, "F", 22, "registry"));
+        Assert.Contains("23 GB free", model.FormProblem);
+        Assert.Contains("40 GB", model.FormProblem);
+        Assert.Contains("39 GB", model.FormProblem);
+    }
+
+    [Fact]
     public void ASizeAboveTheFitIsRefusedWithTheLaunchpadsWords()
     {
         var model = OnDrive(58, 58);
