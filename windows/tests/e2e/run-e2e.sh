@@ -2455,6 +2455,44 @@ freeze_frame() {
     WOOTC_CONTAINER_RUNTIME="$DOCKER" "$SCRIPT_DIR/record-video.sh" freeze "$VIDEO_DIR" 2>/dev/null || true
 }
 
+# vm_screendump <name>: the VM framebuffer now, as <name>.png in the
+# artifacts (<name>.ppm when this host has no ffmpeg). Evidence only: it
+# never fails the run. The MOK guide (windows/shell MokGuide) takes its
+# pictures from these captures.
+vm_screendump() {
+    local name="$1" ppm="$ARTIFACT_DIR/$1.ppm"
+    [[ "$name" =~ ^[a-z0-9-]+$ ]] || return 0
+    $DOCKER exec "$CONTAINER_NAME" python3 -c \
+        'import socket,time,sys; s=socket.socket(socket.AF_UNIX); s.connect("/run/shm/monitor.sock"); time.sleep(.2); s.recv(4096); s.sendall(("screendump /run/shm/%s.ppm\n" % sys.argv[1]).encode()); time.sleep(.4); s.recv(4096); s.close()' \
+        "$name" >/dev/null 2>&1 || return 0
+    $DOCKER cp "$CONTAINER_NAME:/run/shm/$name.ppm" "$ppm" >/dev/null 2>&1 || return 0
+    if command -v ffmpeg >/dev/null 2>&1 && ffmpeg -y -loglevel error -i "$ppm" "$ARTIFACT_DIR/$name.png" </dev/null >/dev/null 2>&1; then
+        rm -f "$ppm"
+    fi
+    return 0
+}
+
+# The done screen's MOK guide (MokGuide in the shell) shows exactly for an
+# image whose catalog entry has mokEnroll, and then Restart now waits for
+# "I'm ready". The shell's drive report says which in its hint; $1 is that
+# report. The capture shows the screen the person sees.
+gui_mok_guide_check() {
+    local hint
+    hint=$(printf '%s' "$1" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("hint") or "")' 2>/dev/null || true)
+    vm_screendump done-screen
+    if [ -n "${E2E_MOK_ENROLL:-}" ]; then
+        case "$hint" in
+            "mok-guide: shown"*) product_pass mok-guide-shown "The done screen shows the MOK guide for this image (catalog mokEnroll); Restart now waits for I'm ready" ;;
+            *) product_fail "The done screen does not show the MOK guide for an image with mokEnroll (hint: '$hint')" ;;
+        esac
+    else
+        case "$hint" in
+            *mok-guide*) product_fail "The done screen shows the MOK guide for an image without mokEnroll (hint: '$hint')" ;;
+            *) product_pass mok-guide-hidden "The done screen hides the MOK guide for an image without mokEnroll" ;;
+        esac
+    fi
+}
+
 # ── Timelapse demo stages (video-only, never load-bearing) ───────────────────
 # Two showcase segments for the published walkthrough: the migrated files on
 # the live Linux desktop, and Windows coming back untouched. The FACTS are
@@ -3784,6 +3822,7 @@ Write-Output 'gui-install-directive-written'" 2>/dev/null); then
             fi
             # Let the done screen actually appear in a capture, then hold it.
             sleep 4; freeze_frame
+            gui_mok_guide_check "$drive_state"
             break
         fi
         if printf '%s' "$drive_state" | python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin)["error"] is not None else 1)'; then
@@ -3878,6 +3917,9 @@ PYREBOOT
     ) || { infra_fail "Could not encode this run's reboot directive"; return 1; }
     gui_write_reboot_directive "$reboot_payload" || { capture_vm_diagnostics; exit 1; }
     info "Reboot directive written through the guest command"
+    # With the MOK guide the drive checks "I'm ready" first (one tick), then
+    # restarts: capture that moment. Evidence only.
+    if [ -n "${E2E_MOK_ENROLL:-}" ]; then sleep 3; vm_screendump done-screen-ready; fi
 
     # A failed Windows probe is unknown identity, and ping loss is only a
     # transport observation. Positive Linux or channel loss hands observation
@@ -4710,6 +4752,10 @@ mok_sequence() {  # returns 0 only when the MokManager MENU was confirmed and dr
     # boots the selected entry into the same bad-shim cycle — recoverable.
     local pre
     pre=$(wc -c < "$PTY" 2>/dev/null || echo 0)
+    # The first screen, once per run, for the app's MOK guide pictures: the
+    # video frames never caught it, because the key below follows at once.
+    # About a second of the 10 s countdown.
+    if [ "$MOK_PRESS_SHOT" = false ]; then MOK_PRESS_SHOT=true; vm_screendump mok-press-any-key; fi
     mok_sendkey ret;  sleep 3                             # leave press-any-key
     snapshot_serial
     if ! tail -c +"$((pre + 1))" "$PTY" 2>/dev/null | grep -aq 'Enroll MOK'; then
@@ -4732,6 +4778,7 @@ mok_sequence() {  # returns 0 only when the MokManager MENU was confirmed and dr
 # already concluded it was never coming. Here we only record whether an
 # enrollment is pending (and widen the boot budget for the extra reboots).
 MOK_SIGHTINGS=0
+MOK_PRESS_SHOT=false
 # Re-arm Phase 2 once per driven sequence (MokManager reboots to the
 # firmware default, Windows), consumed by the re-arm itself.
 MOK_REARM_WANTED=false

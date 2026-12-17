@@ -172,6 +172,16 @@ public sealed class GalleryTests
                 await Capture(fresh, "progress", "CancelInstall", Array.Empty<string>());
                 await fresh.WaitFor("DoneTitle", element => element.Name.Length != 0, 45);
                 Assert.NotEmpty(fresh.Find("DoneWayBack").Name);
+                // An image with mokEnroll shows the MOK guide: Restart now
+                // waits for "I'm ready", which the keyboard checks.
+                if (fresh.Maybe("MokReady") is not null)
+                {
+                    Assert.False(fresh.Find("RebootNow").IsEnabled, "Restart now is enabled before I'm ready");
+                    Assert.NotEmpty(fresh.Find("MokGuidePassword").Name);
+                    await Capture(fresh, "done-mok-guide", "MokGuideLink", await fresh.Reach("MokGuideLink"));
+                    await fresh.Press("MokReady");
+                    await fresh.WaitFor("RebootNow", element => element.IsEnabled, 10);
+                }
                 await Capture(fresh, "done", "RebootNow", await fresh.Reach("RebootLater", "RebootNow"));
             }
             using (var interrupted = new Session("interrupted"))

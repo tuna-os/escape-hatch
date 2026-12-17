@@ -147,12 +147,40 @@
     <StackPanel x:Name="DonePanel" Visibility="Collapsed" Spacing="12">
       <TextBlock x:Name="DoneTitle" Style="{StaticResource SubtitleTextBlockStyle}" AutomationProperties.HeadingLevel="Level2" AutomationProperties.AutomationId="DoneTitle" />
       <TextBlock x:Name="DoneBody" TextWrapping="Wrap" AutomationProperties.AutomationId="DoneBody" />
+      <!-- The MOK guide (MokGuide): only for an image whose catalog entry has
+           mokEnroll. One picture per MokManager screen, the keys, the
+           image's own password, a QR code to the same steps for the phone,
+           and "I'm ready" (MokReady, above the buttons), which Restart now
+           waits for. -->
+      <StackPanel x:Name="MokGuidePanel" Visibility="Collapsed" Spacing="12" AutomationProperties.AutomationId="MokGuide">
+        <TextBlock x:Name="MokGuideTitle" Style="{StaticResource SubtitleTextBlockStyle}" TextWrapping="Wrap" AutomationProperties.HeadingLevel="Level3" AutomationProperties.AutomationId="MokGuideTitle" />
+        <TextBlock x:Name="MokGuideIntro" TextWrapping="Wrap" AutomationProperties.AutomationId="MokGuideIntro" />
+        <TextBlock x:Name="MokGuideWhen" TextWrapping="Wrap" AutomationProperties.AutomationId="MokGuideWhen" />
+        <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="{StaticResource ControlCornerRadius}" Padding="16,12">
+          <StackPanel Spacing="4">
+            <TextBlock Text="Password" Style="{StaticResource BodyStrongTextBlockStyle}" />
+            <TextBlock x:Name="MokGuidePassword" FontFamily="Consolas" FontSize="32" IsTextSelectionEnabled="True" AutomationProperties.AutomationId="MokGuidePassword" />
+          </StackPanel>
+        </Border>
+        <StackPanel x:Name="MokGuideNotes" Spacing="8" AutomationProperties.AutomationId="MokGuideNotes" />
+        <StackPanel x:Name="MokGuideSteps" Spacing="12" AutomationProperties.AutomationId="MokGuideSteps" />
+        <TextBlock x:Name="MokGuideAfter" TextWrapping="Wrap" AutomationProperties.AutomationId="MokGuideAfter" />
+        <TextBlock x:Name="MokGuideMissed" TextWrapping="Wrap" AutomationProperties.AutomationId="MokGuideMissed" />
+        <Grid ColumnSpacing="16">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+          <Image x:Name="MokGuideQr" Width="140" Height="140" AutomationProperties.AutomationId="MokGuideQr" />
+          <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
+            <TextBlock x:Name="MokGuidePhone" TextWrapping="Wrap" AutomationProperties.AutomationId="MokGuidePhone" />
+            <HyperlinkButton x:Name="MokGuideLink" Padding="0" AutomationProperties.AutomationId="MokGuideLink" />
+          </StackPanel>
+        </Grid>
+      </StackPanel>
       <StackPanel x:Name="DoneWarnings" Spacing="8" AutomationProperties.AutomationId="DoneWarnings" />
       <TextBlock x:Name="DoneSafety" TextWrapping="Wrap" AutomationProperties.AutomationId="DoneSafety" />
-      <TextBlock x:Name="DoneMok" TextWrapping="Wrap" Visibility="Collapsed" AutomationProperties.AutomationId="DoneMok" />
       <StackPanel x:Name="DoneHardwareWarnings" Spacing="8" AutomationProperties.AutomationId="DoneHardwareWarnings" />
       <TextBlock x:Name="DoneWayBack" TextWrapping="Wrap" AutomationProperties.AutomationId="DoneWayBack" />
       <TextBlock x:Name="DoneSaveWork" TextWrapping="Wrap" AutomationProperties.AutomationId="DoneSaveWork" />
+      <CheckBox x:Name="MokReady" Visibility="Collapsed" Checked="MokReady_Changed" Unchecked="MokReady_Changed" AutomationProperties.AutomationId="MokReady" />
       <StackPanel Orientation="Horizontal" Spacing="8">
         <Button x:Name="RebootLaterButton" Click="RebootLater_Click" AutomationProperties.AutomationId="RebootLater" />
         <Button x:Name="RebootNowButton" Style="{StaticResource AccentButtonStyle}" Click="RebootNow_Click" AutomationProperties.AutomationId="RebootNow" />
