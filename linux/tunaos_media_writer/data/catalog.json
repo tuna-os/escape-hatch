@@ -601,6 +601,26 @@
           "mokEnroll": "universalblue"
         }
       }
+    },
+    {
+      "id": "aurora-dx",
+      "name": "Aurora DX",
+      "description": "Aurora with developer tools: containers, virtual machines and IDE support on KDE Plasma.",
+      "emoji": "🌌",
+      "base": "Universal Blue (Fedora)",
+      "desktop": "kde",
+      "desktopName": "KDE Plasma",
+      "family": "fedora",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/ublue-os/aurora-dx:stable",
+          "status": "experimental",
+          "bootloader": "grub2",
+          "mokEnroll": "universalblue",
+          "minDiskGiB": 55
+        }
+      }
     }
   ]
 }
