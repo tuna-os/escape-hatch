@@ -577,6 +577,25 @@
           "mokEnroll": "universalblue"
         }
       }
+    },
+    {
+      "id": "bluefin-nvidia-open",
+      "name": "Bluefin (NVIDIA)",
+      "description": "Bluefin for NVIDIA RTX 20-series, GTX 16-series and newer, with the open driver.",
+      "emoji": "🐧",
+      "base": "Fedora",
+      "desktop": "gnome",
+      "desktopName": "GNOME",
+      "family": "fedora",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/ublue-os/bluefin-nvidia-open:stable",
+          "status": "experimental",
+          "bootloader": "grub2",
+          "mokEnroll": "universalblue"
+        }
+      }
     }
   ]
 }

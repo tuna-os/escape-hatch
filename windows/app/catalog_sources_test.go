@@ -30,7 +30,8 @@ func TestEmbeddedCatalogStatusesAreReviewed(t *testing.T) {
 		"grouper-gnome": "green", "flounder-gnome-sid": "green",
 		"ohio": "experimental",
 		// Added from bootables.org with probe_image.py.
-		"bluefin-lts": "experimental",
+		"bluefin-lts":         "experimental",
+		"bluefin-nvidia-open": "experimental",
 	}
 	if len(embeddedCatalog) != len(wantStatuses) {
 		t.Fatalf("catalog membership changed without wootc review: %d", len(embeddedCatalog))

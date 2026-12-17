@@ -168,7 +168,7 @@ E2E=tests/e2e/run-e2e.sh
     run python3 -I -c '
 import json, sys
 want = {"bluefin", "aurora", "bazzite", "bazzite-deck", "bazzite-nvidia", "bazzite-nvidia-open",
-        "bluefin-lts"}
+        "bluefin-lts", "bluefin-nvidia-open"}
 got = {i["id"] for i in json.load(open("app/data/images.json")) if i.get("mokEnroll") == "universalblue"}
 sys.exit(0 if got == want else "mokEnroll set on %s, want %s" % (sorted(got), sorted(want)))
 '
