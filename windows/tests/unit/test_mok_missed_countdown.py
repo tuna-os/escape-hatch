@@ -213,17 +213,38 @@ class DeployerRecoveryTests(unittest.TestCase):
         start = DEPLOY.index("PHASE2_GRUB_CFG=$(cat <<GRUBEOF")
         return DEPLOY[start:DEPLOY.index("\nGRUBEOF\n", start)]
 
+    def rendered_menu(self):
+        """The classic Phase-2 grub.cfg as deploy.sh's heredoc writes it."""
+        start = DEPLOY.index("PHASE2_GRUB_CFG=$(cat <<GRUBEOF")
+        heredoc = DEPLOY[start:DEPLOY.index("\nGRUBEOF\n", start) + len("\nGRUBEOF\n")]
+        script = ("DISTRO_NAME=Bazzite ROOT_OPTIONS=ostree=/x HOST_UUID=U PHASE2_CONSOLE_FULL= PHASE2_KARGS=\n"
+                  + heredoc + ')\nprintf "%s\\n" "$PHASE2_GRUB_CFG"\n')
+        return subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=True).stdout
+
     def test_a_refused_kernel_is_recorded_and_windows_starts(self):
-        menu = self.classic_menu()
-        entry = menu[menu.index('menuentry "${DISTRO_NAME}"'):menu.index('menuentry "Windows"')]
-        self.assertIn("if linux /EFI/wootc/phase2-vmlinuz", entry)
-        refused = entry[entry.index("else"):entry.index("\n    fi\n")]
+        menu = self.rendered_menu()
+        entry = menu[menu.index('menuentry "Bazzite"'):menu.index('menuentry "Windows"')]
+        lines = [line.strip() for line in entry.splitlines()]
+        linux = next(i for i, line in enumerate(lines) if line.startswith("linux "))
+        # GRUB's $? of the linux command, read before anything else runs.
+        self.assertEqual(lines[linux + 1], 'set wootc_linux_status="$?"')
+        self.assertTrue(lines[linux + 2].startswith("initrd /EFI/wootc/phase2-initramfs.img"))
+        refused = entry[entry.index('if [ "${wootc_linux_status}" != "0" ]; then'):entry.index("\n    fi\n")]
         self.assertIn("set wootc_kernel_refused=1", refused)
         self.assertIn("save_env -f /EFI/wootc/grubenv wootc_kernel_refused", refused)
         self.assertLess(refused.index("save_env"), refused.index("chainloader /EFI/Microsoft/Boot/bootmgfw.efi"))
-        # The success branch still loads the initrd, and the graduation hook stays.
-        self.assertIn("initrd /EFI/wootc/phase2-initramfs.img", entry[:entry.index("else")])
-        self.assertIn("\\${wootc_graduate_args}", entry)
+        self.assertIn("${wootc_graduate_args}", lines[linux])
+
+    def test_the_esp_controller_still_finds_the_kernel(self):
+        # Proof run 50099162419: an "if linux ..." line hid the kernel path
+        # from wootc-esp-control, and wootc-esp-sync failed in Phase 2. This is
+        # the controller's own rule, applied to the rendered menu.
+        control = (Path(__file__).resolve().parents[2] / "payload" / "migration" / "wootc-esp-control").read_text()
+        rule = "if line.strip().startswith(('linux ','linuxefi '))"
+        self.assertIn(rule, control)
+        menu = self.rendered_menu()
+        linux = [line.split()[1] for line in menu.splitlines() if line.strip().startswith(("linux ", "linuxefi "))]
+        self.assertEqual(linux[0], "/EFI/wootc/phase2-vmlinuz")
 
     def test_the_engine_reads_the_name_grub_writes(self):
         go = (Path(__file__).resolve().parents[2] / "app" / "mok_request.go").read_text()

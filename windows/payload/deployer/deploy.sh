@@ -3521,10 +3521,15 @@ fi
 # A kernel that Secure Boot refuses (the MOK key is not enrolled, #286) must
 # not leave the PC at this menu: record it for the Windows app and start
 # Windows. The app then shows the blue MokManager screen again on Continue.
+# The linux and initrd lines stay plain lines: wootc-esp-control and other
+# readers take the kernel path from the first line that starts with "linux "
+# (proof run 50099162419 failed wootc-esp-sync on an "if linux" line). GRUB
+# sets \$? after every command, so the check follows them.
 menuentry "${DISTRO_NAME}" {
-    if linux /EFI/wootc/phase2-vmlinuz ${ROOT_OPTIONS} loop=/wootc/disks/root.disk wootc.host_uuid=${HOST_UUID} ${PHASE2_CONSOLE_FULL} ${PHASE2_KARGS} \${wootc_graduate_args}; then
-        initrd /EFI/wootc/phase2-initramfs.img
-    else
+    linux /EFI/wootc/phase2-vmlinuz ${ROOT_OPTIONS} loop=/wootc/disks/root.disk wootc.host_uuid=${HOST_UUID} ${PHASE2_CONSOLE_FULL} ${PHASE2_KARGS} \${wootc_graduate_args}
+    set wootc_linux_status="\$?"
+    initrd /EFI/wootc/phase2-initramfs.img
+    if [ "\${wootc_linux_status}" != "0" ]; then
         set wootc_kernel_refused=1
         save_env -f /EFI/wootc/grubenv wootc_kernel_refused
         echo "${DISTRO_NAME} cannot start yet. Windows starts now. Open the app in Windows to continue."
