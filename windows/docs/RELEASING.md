@@ -558,7 +558,7 @@ sets the decision order and verification steps for a bad release.
    **Restart and install**. The install creates the Linux disk file and changes
    the boot setup before you choose **Restart now**. Save your work before you restart.
 4. The one-time deployer boot prepares Linux. Windows normally returns after
-   that boot. Open the app and choose **Continue** to start Linux.
+   that boot. The app opens at sign-in. Choose **Continue** to start Linux.
 
 Uninstall tries to remove the installed files and boot setup. An incomplete
 cleanup can leave files or boot state behind. In Manage, **Also delete my Linux

@@ -152,5 +152,54 @@ class RunnerWiringTests(unittest.TestCase):
         self.assertIn("MOK_REARM_WANTED=true", loop[driven:loop.index("else", driven)])
 
 
+PROOF = E2E / "lib" / "native-proof.sh"
+OBSERVER = (E2E / "native-proof-observer.ps1").read_text()
+
+
+def opened_by_logon(seen, engine):
+    with open(os.devnull, "w") as null:
+        return subprocess.run(
+            ["bash", "-c", f"source '{PROOF}'; native_continue_opened_by_logon \"$1\" \"$2\"", "_", seen, engine],
+            stdout=null, stderr=null).returncode == 0
+
+
+class AppOpensItselfTests(unittest.TestCase):
+    """#276: after MokManager the logon task opens the app; the harness only watches."""
+
+    SHELL = "C:\\Program Files\\wootc\\bundle\\Wootc.Shell.exe"
+
+    def test_the_harness_starts_only_the_observer_for_continue(self):
+        schedule = PROOF.read_text()
+        schedule = schedule[schedule.index("native_proof_schedule() {"):]
+        schedule = schedule[:schedule.index("\n}\n")]
+        launch = schedule.index("$c.packagePath")
+        guard = schedule.rindex("if (", 0, launch)
+        self.assertIn('-eq "return"', schedule[guard:launch])
+        self.assertNotIn("continue", schedule[guard:launch])
+
+    def test_the_observer_records_the_app_before_it_touches_it(self):
+        main = OBSERVER[OBSERVER.rindex("\ntry {"):]
+        self.assertLess(main.index("Wait-OpenedApp"), main.index("Observe $journey"))
+        wait = OBSERVER[OBSERVER.index("function Wait-OpenedApp"):OBSERVER.rindex("\ntry {")]
+        self.assertNotIn("Start-Process", wait)
+        self.assertNotIn("Invoke()", wait)
+        self.assertIn("continue.go", wait)
+
+    def test_the_app_counts_only_when_both_records_name_one_process(self):
+        seen = '{"processId": 4242, "processPath": "%s"}' % self.SHELL.replace("\\", "\\\\")
+        engine = '{"path": "%s", "processId": 4242}' % self.SHELL.lower().replace("\\", "\\\\")
+        self.assertTrue(opened_by_logon(seen, engine))
+        self.assertFalse(opened_by_logon(seen, engine.replace("4242", "4243")))
+        self.assertFalse(opened_by_logon(seen, ""))
+        self.assertFalse(opened_by_logon("", engine))
+        self.assertFalse(opened_by_logon(seen.replace("Wootc.Shell", "Other"), engine))
+        self.assertFalse(opened_by_logon('{"processId": 0, "processPath": ""}', '{"processId": 0, "path": ""}'))
+
+    def test_the_gui_lane_passes_the_storage_root(self):
+        body = RUNNER[RUNNER.index("mok_continue_phase2() {"):]
+        body = body[:body.index("\n}\n")]
+        self.assertIn('native_continue_capture "$MOK_CONTINUES" "$_phase2_root"', body)
+
+
 if __name__ == "__main__":
     unittest.main()

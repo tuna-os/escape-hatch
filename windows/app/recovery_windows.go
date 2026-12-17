@@ -87,6 +87,7 @@ func runRecoverStartup() error {
 		}
 		_ = os.Remove(armedPath())
 		_ = os.Remove(verdictPath())
+		_ = os.Remove(logonOpenRecordPath())
 		clearFirstBootResumes()
 		return nil
 
@@ -431,20 +432,16 @@ func runRecoverPrompt() error {
 	// The logon entry point reconciles the tasks as well: it can repair a
 	// drifted startup task even when that task can no longer start the
 	// engine itself.
-	if err := ensureRecoveryTasks(); err != nil {
-		return fmt.Errorf("reconciling recovery tasks at logon: %w", err)
+	reconcileErr := ensureRecoveryTasks()
+	// #276: open the app when this start offers Continue. Every other
+	// verdict, and every refusal, leaves the desktop as it is.
+	_, openErr := openAppAtLogon()
+	if reconcileErr != nil {
+		return fmt.Errorf("reconciling recovery tasks at logon: %w", reconcileErr)
 	}
-	v, err := readRecoveryVerdict()
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil // no verdict
-		}
-		return err
+	if openErr != nil {
+		return fmt.Errorf("opening the app at logon: %w", openErr)
 	}
-	if v.Verdict == VerdictHealthy || v.Verdict == VerdictDeployed {
-		return nil
-	}
-	// Return nil so headless dispatcher or GUI launch handles the surface.
 	return nil
 }
 

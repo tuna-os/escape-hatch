@@ -33,6 +33,7 @@ func runRecoverStartup() error {
 	if verdict.Verdict == VerdictHealthy {
 		_ = os.Remove(armedPath())
 		_ = os.Remove(verdictPath())
+		_ = os.Remove(logonOpenRecordPath())
 		clearFirstBootResumes()
 		return nil
 	}
@@ -40,18 +41,15 @@ func runRecoverStartup() error {
 }
 
 func runRecoverPrompt() error {
-	if err := ensureRecoveryTasks(); err != nil {
-		return fmt.Errorf("reconciling recovery tasks at logon: %w", err)
+	reconcileErr := ensureRecoveryTasks()
+	// #276: open the app when this start offers Continue. Every other
+	// verdict, and every refusal, leaves the desktop as it is.
+	_, openErr := openAppAtLogon()
+	if reconcileErr != nil {
+		return fmt.Errorf("reconciling recovery tasks at logon: %w", reconcileErr)
 	}
-	v, err := readRecoveryVerdict()
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil
-		}
-		return err
-	}
-	if v.Verdict == VerdictHealthy || v.Verdict == VerdictDeployed {
-		return nil
+	if openErr != nil {
+		return fmt.Errorf("opening the app at logon: %w", openErr)
 	}
 	return nil
 }

@@ -13,6 +13,7 @@ public static class NativeProofDesktop {
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int command);
+    [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
 }
 '@
 $config = Get-Content -LiteralPath (Join-Path $Directory 'context.json') -Raw | ConvertFrom-Json
@@ -35,6 +36,13 @@ function Observe($Journey, $Required) {
     [uint32]$foregroundProcess = 0
     [NativeProofDesktop]::GetWindowThreadProcessId([NativeProofDesktop]::GetForegroundWindow(), [ref]$foregroundProcess) | Out-Null
     if ($foregroundProcess -ne $process.Id) {
+        if ($Mode -eq 'continue') {
+            # #276: the logon task, not this session's input, opened the app,
+            # so Windows can refuse to bring it forward. One Alt press gives
+            # this process the right to do so; it types nothing into the app.
+            [NativeProofDesktop]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero)
+            [NativeProofDesktop]::keybd_event(0x12, 0, 2, [UIntPtr]::Zero)
+        }
         [NativeProofDesktop]::SetForegroundWindow($process.MainWindowHandle) | Out-Null
         return $false
     }
@@ -176,7 +184,35 @@ function Watch-ContinueStatus {
         Start-Sleep -Seconds 2
     }
 }
+# #276: in continue mode nothing here starts the app. Wait for the app that
+# the logon task opened, record it before anything touches its window, and
+# wait for the harness to compare it with the engine's record.
+function Wait-OpenedApp {
+    $until = [DateTime]::UtcNow.AddMinutes(10)
+    while ([DateTime]::UtcNow -lt $until) {
+        $processes = @(Get-Process -Name Wootc.Shell -ErrorAction SilentlyContinue)
+        if ($processes.Count -gt 1) { throw 'More than one app is open' }
+        if ($processes.Count -eq 1 -and $processes[0].MainWindowHandle -ne [IntPtr]::Zero) {
+            $process = $processes[0]
+            $path = $process.MainModule.FileName
+            if ($path -ne $config.packagePath) { throw 'The open app is outside the installed package' }
+            $parent = (Get-CimInstance Win32_Process -Filter "ProcessId = $($process.Id)").ParentProcessId
+            Write-Json 'opened.json' @{processId=$process.Id;processPath=$path;startedAt=$process.StartTime.ToUniversalTime().ToString('o');
+                parentProcessId=$parent;seenAt=[DateTime]::UtcNow.ToString('o')}
+            $go = Join-Path $Directory 'continue.go'
+            $until = [DateTime]::UtcNow.AddMinutes(5)
+            while (-not (Test-Path -LiteralPath $go)) {
+                if ([DateTime]::UtcNow -ge $until) { throw 'The harness did not compare the open app' }
+                Start-Sleep -Milliseconds 500
+            }
+            return
+        }
+        Start-Sleep -Milliseconds 500
+    }
+    throw 'The app did not open by itself after logon'
+}
 try {
+    if ($Mode -eq 'continue') { Wait-OpenedApp }
     $deadline = [DateTime]::UtcNow.AddMinutes(20)
     $journeys = switch ($Mode) {
         'install' { @('install-confirmation') }

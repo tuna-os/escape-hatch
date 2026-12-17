@@ -549,6 +549,7 @@ func configureBCD(cfg InstallConfig) error {
 		Timestamp:        time.Now().UTC().Format(time.RFC3339),
 		ExeHash:          exeHash,
 	}
+	armed.ShellPath, armed.ShellHash = nativeShellRecord(curExe)
 
 	// 3. Register the recovery tasks BEFORE the first BCD write, so a power
 	// cut from here on is rolled back by `recover --startup` on the next

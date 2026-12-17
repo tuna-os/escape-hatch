@@ -4717,8 +4717,9 @@ mok_continue_phase2() {
         product_fail "Windows after MokManager: the startup verdict does not offer Continue (got: '$(printf '%s' "$_verdict" | tr -d '\n' | head -c 400)')"
     fi
     if [ "$GUI_FRONTEND" = native ]; then
-        if gui_wait_interactive_session 300 && native_continue_capture "$MOK_CONTINUES"; then
-            product_pass mok-continue-gui "Continue pressed in the app (UIA); the engine restarted Windows"
+        # #276: the logon task opens the app; the harness only watches for it.
+        if gui_wait_interactive_session 300 && native_continue_capture "$MOK_CONTINUES" "$_phase2_root"; then
+            product_pass mok-continue-gui "Continue pressed in the app that opened by itself (UIA); the engine restarted Windows"
         else
             product_fail "The app's Continue did not restart Windows into the installed system"
         fi

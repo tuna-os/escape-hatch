@@ -17,7 +17,9 @@ native_proof_schedule() {
 $d = "'"$NATIVE_PROOF_GUEST"'"
 $c = Get-Content -LiteralPath (Join-Path $d "context.json") -Raw | ConvertFrom-Json
 $lines = @("@echo off", "start `"`" /b powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$d\observer.ps1`" -Mode '"$mode"' -Directory `"$d`"")
-if ("'"$mode"'" -in "return","continue") {
+# #276: continue mode starts only the observer. The app must already be
+# open, opened by the logon task.
+if ("'"$mode"'" -eq "return") {
     $lines += "set WOOTC_E2E_DRIVE=0"
     $lines += "set WOOTC_PRELOAD=0"
     $lines += ("start `"`" `"" + $c.packagePath + "`"")
@@ -105,14 +107,16 @@ native_proof_observe_return() {
     qga_call read "$NATIVE_PROOF_GUEST\\windows-current-observation.json" > "$NATIVE_PROOF_DIR/windows-current-observation.json" || return 1
 }
 
-# #270: Windows started after MokManager, before the first Linux boot. Open
-# the app in the logged-on session as a person would, observe the Continue
-# screen (UIA + framebuffer), and press Continue. The engine arms the one-shot
-# and restarts Windows itself; nothing here touches BCD. $1 tells repeated
+# #270/#276: Windows started after MokManager, before the first Linux boot.
+# The logon task opens the app by itself; nothing here starts it. Wait for
+# the app, check that it is the process the engine opened ($2 is the
+# storage root that holds logon-open.json), then observe the Continue screen
+# (UIA + framebuffer) and press Continue. The engine arms the one-shot and
+# restarts Windows itself; nothing here touches BCD. $1 tells repeated
 # attempts apart, so each has its own guest directory.
 native_continue_capture() {
-    local attempt="$1" state
-    [[ "$RUN_ID" =~ ^[A-Za-z0-9_-]+$ && "$attempt" =~ ^[0-9]+$ ]] || { fail "Unsafe harness run identity"; return 1; }
+    local attempt="$1" root="$2" state opened engine
+    [[ "$RUN_ID" =~ ^[A-Za-z0-9_-]+$ && "$attempt" =~ ^[0-9]+$ && "$root" =~ ^[A-Za-z]:$ ]] || { fail "Unsafe harness run identity"; return 1; }
     # Local: a soak run's NATIVE_PROOF_* still belong to its own proof.
     local NATIVE_PROOF_DIR="$ARTIFACT_DIR/native-continue-$attempt"
     local NATIVE_PROOF_GUEST="C:\\ProgramData\\wootc-native-continue-$RUN_ID-$attempt"
@@ -121,6 +125,26 @@ native_continue_capture() {
     native_proof_stage_observer || return 1
     native_proof_schedule continue || return 1
     local deadline
+    deadline=$(deadline_in 660)
+    opened=""
+    while ! past_deadline "$deadline"; do
+        state=$(qga_powershell '$d="'"$NATIVE_PROOF_GUEST"'"; if (Test-Path "$d\continue.error") { Get-Content "$d\continue.error" -Raw; exit 1 }' 2>/dev/null) || {
+            fail "Native Continue observer failed: $state"; return 1;
+        }
+        opened=$(qga_read "$NATIVE_PROOF_GUEST\\opened.json" 2>/dev/null | tr -d '\r' || true)
+        [ -n "$opened" ] && break
+        sleep 5
+    done
+    printf '%s\n' "$opened" > "$NATIVE_PROOF_DIR/opened.json"
+    engine=$(qga_read "$root\\wootc\\install\\logon-open.json" 2>/dev/null | tr -d '\r' || true)
+    printf '%s\n' "$engine" > "$NATIVE_PROOF_DIR/logon-open.json"
+    if native_continue_opened_by_logon "$opened" "$engine"; then
+        product_pass mok-app-opened-itself "After MokManager the logon task opened the app by itself; the harness started nothing (#276)"
+    else
+        product_fail "After MokManager the app did not open by itself (observer: '$(head -c 300 <<<"$opened")'; engine: '$(head -c 300 <<<"$engine")')"
+        return 1
+    fi
+    qga_powershell 'New-Item -ItemType File -Path "'"$NATIVE_PROOF_GUEST"'\continue.go" -Force | Out-Null' >/dev/null || return 1
     deadline=$(deadline_in 300)
     state=""
     while ! past_deadline "$deadline"; do
@@ -148,6 +172,20 @@ native_continue_capture() {
     done
     fail "Windows did not restart after Continue; the screen said: $(tr -d '\r' < "$NATIVE_PROOF_DIR/continue-status.txt" 2>/dev/null | tail -3)"
     return 1
+}
+
+# True when the app the observer saw is the process the logon task opened:
+# both records name one process ID, and the observer saw the app. $1 is the
+# observer's opened.json, $2 the engine's logon-open.json.
+native_continue_opened_by_logon() {
+    python3 -c 'import json,sys
+try:
+    seen, engine = json.loads(sys.argv[1]), json.loads(sys.argv[2])
+except ValueError:
+    sys.exit(1)
+pid = seen.get("processId")
+sys.exit(0 if isinstance(pid, int) and pid > 0 and engine.get("processId") == pid
+         and str(engine.get("path", "")).lower() == str(seen.get("processPath", "")).lower() else 1)' "$1" "$2"
 }
 
 native_proof_cleanup() {

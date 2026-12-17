@@ -48,6 +48,11 @@ type ArmedState struct {
 	Bootloader       string            `json:"bootloader,omitempty"`
 	Timestamp        string            `json:"timestamp"`
 	ExeHash          string            `json:"exeHash"`
+	// ShellPath and ShellHash name the installed app that did the install
+	// (#276). The logon task opens it when Continue is offered. A headless
+	// install leaves them empty.
+	ShellPath string `json:"shellPath,omitempty"`
+	ShellHash string `json:"shellHash,omitempty"`
 }
 
 // RecoveryVerdict is persisted at C:\wootc\install\recovery-verdict.json.

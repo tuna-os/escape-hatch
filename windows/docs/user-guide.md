@@ -125,7 +125,7 @@ A failed install can need recovery or cleanup. A one-time entry does not guarant
 
 The deployer installs the chosen image into the disk file.
 Windows normally returns after that one-time boot.
-Open the app again. Before the first Linux boot, the Manage screen shows **Continue**. Click it to start Linux one time.
+Before the first Linux boot, the app opens when you sign in to Windows. The Manage screen shows **Continue**. Click it to start Linux one time.
 After the first Linux boot, the Manage screen shows **Restart into &lt;distro&gt; →** for the same thing.
 
 Linux then boots directly from the disk file on the Windows drive.
@@ -343,7 +343,8 @@ Secure Boot stays on, but a later key change can need another enrollment.
 
 **If Windows starts after the enrollment.** After the enrollment, your PC can start Windows and not the new system.
 Your files and the new system are safe.
-Open the installer from the Start menu, and click **Continue**.
+When you sign in to Windows, the installer opens and shows **Continue**. Click **Continue**.
+If the installer does not open, open it from the Start menu.
 The PC restarts into the new system one time, and Windows stays your default system.
 
 After three tries that do not start the new system, the installer does not show **Continue** again.
