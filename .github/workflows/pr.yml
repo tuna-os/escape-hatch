@@ -378,6 +378,11 @@ jobs:
       !cancelled() &&
       (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
       (needs.changes.outputs.detected != 'true' || contains(needs.changes.outputs.changes, '"linux"'))
+    permissions:
+      # The ceiling for the called workflow: `gui-migrate` declares
+      # actions: read to download the Flatpak bundle from this run.
+      contents: read
+      actions: read
     uses: $/.github/workflows/linux.yml
 
   macos-bootsahi-app-build:
