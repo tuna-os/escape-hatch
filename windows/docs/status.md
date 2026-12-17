@@ -463,7 +463,12 @@ In hosted run [39886118219](https://github.com/tuna-os/wootc/actions/runs/398861
 The green cells above predate that change; no run with the enrollment has been made for either image yet.
 `dakota` ships no akmods cert, and this change does not touch it.
 
-A missed MokManager countdown (#286) is recoverable from Windows. Status: unproven.
+A missed MokManager countdown (#286) is recoverable from Windows.
+Status: proven for `bazzite:stable` with the GUI in run [50156899479](https://github.com/tuna-os/escape-hatch/actions/runs/50156899479), on `f3fd963c`.
+In that run, the first countdown ran out, GRUB refused the kernel, and Windows started.
+The app showed "The blue screen timed out", and Continue showed the blue screen again.
+The harness enrolled the key, and Phase 2 Linux booted.
+
 MokManager deletes the key request when it starts. If the 10-second countdown runs out, GRUB refuses a kernel signed with the Universal Blue key (runs 38755153727 and 38776066218, `bazzite:stable`).
 The Phase-2 GRUB menu now records the refused kernel in `EFI\wootc\grubenv` and starts Windows.
 
