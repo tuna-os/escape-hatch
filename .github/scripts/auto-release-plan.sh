@@ -13,8 +13,7 @@
 # - A first-parent commit (one merged PR, or one direct commit) counts when it
 #   changes a user-facing path and carries no skip marker.
 # - User-facing paths: linux/ windows/ macos/ helper/ catalog/ bootc-migrate/
-#   iso-builder/ brand/, minus Markdown/MDX, docs/ trees, .github/ trees and
-#   .ste-budget files.
+#   iso-builder/ brand/, minus Markdown/MDX, docs/ trees and .github/ trees.
 # - Skip markers: the PR has the label release:skip, or a commit message in it
 #   has the trailer "Release: skip" (case and the space are free).
 # - Version: next minor when a counted commit is a feat (PR title or a commit
@@ -26,7 +25,7 @@ out() { printf '%s=%s\n' "$1" "$2"; [ -n "${GITHUB_OUTPUT:-}" ] && printf '%s=%s
 log() { printf '%s\n' "$*" >&2; [ -n "${GITHUB_STEP_SUMMARY:-}" ] && printf '%s\n' "$*" >> "$GITHUB_STEP_SUMMARY"; return 0; }
 
 USER_FACING_RE='^(linux|windows|macos|helper|catalog|bootc-migrate|iso-builder|brand)/'
-NOT_USER_FACING_RE='(\.mdx?$|(^|/)docs/|(^|/)\.github/|(^|/)\.ste-budget$)'
+NOT_USER_FACING_RE='(\.mdx?$|(^|/)docs/|(^|/)\.github/)'
 FEAT_RE='^feat(\([^)]*\))?!?:'
 SKIP_TRAILER_RE='^release: ?skip[[:space:]]*$'
 

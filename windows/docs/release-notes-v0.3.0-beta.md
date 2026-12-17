@@ -2,8 +2,6 @@
 
 # wootc v0.3.0-beta Release Notes — "The whole matrix, honestly"
 
-<!-- ste-disable-file: drafted release notes for v0.3.0-beta, kept as written until that release is cut; no v0.3.0-beta tag or release exists -->
-
 > **Draft. Not released.** No `v0.3.0-beta` tag or GitHub release exists.
 > The milestone issue #211 closed on 2026-09-02. These notes record the
 > milestone work. `release.yml` refuses to publish while the draft marker on

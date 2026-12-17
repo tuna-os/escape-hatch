@@ -32,8 +32,8 @@ conditions below are true. No person must start it.
 2. The commit has a change for the users since the last `media-writer-v*`
    tag. A change for the users is a change in one of these directories:
    `linux/`, `windows/`, `macos/`, `helper/`, `catalog/`, `bootc-migrate/`,
-   `iso-builder/` and `brand/`. Markdown files, `docs/` directories,
-   `.github/` directories and `.ste-budget` files do not count.
+   `iso-builder/` and `brand/`. Markdown files, `docs/` directories and
+   `.github/` directories do not count.
 3. The change has no skip marker. A pull request with the label
    `release:skip` does not count. A commit with the trailer `Release: skip`
    does not count. A later change without a marker starts the release, and

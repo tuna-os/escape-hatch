@@ -142,10 +142,6 @@ Other workflows can also fail a pull request:
   `.github/workflows/actions.lock` (`gh actions-lock`) and scans the workflows
   with zizmor. If you change a `uses:` line in a workflow, update
   `actions.lock` in the same pull request.
-- `ste.yml` (Prose) at the monorepo root runs when a PR changes Markdown. It
-  checks each tree against Simplified Technical English. It fails when the
-  count in `windows/` is not the number in `windows/.ste-budget`. That budget
-  only goes down: do not raise it to make a PR pass.
 - Some control workflows run only when a PR changes the files that they
   check. For example, `windows-native-rpc-capabilities.yml` runs for a change to
   `app/serve.go`, and `windows-offline-image-bundle.yml` runs for a change to
