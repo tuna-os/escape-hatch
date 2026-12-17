@@ -21,7 +21,9 @@ internal static class NativeConfigurationProtocol
             snapshot.PolicySource is not ("environment" or "default" or "trusted-root") ||
             snapshot.StorageStatus is not ("not-observed" or "observed") ||
             snapshot.Bundle.State is not ("absent" or "metadata-only") || snapshot.Bundle.ContentVerified ||
-            snapshot.Images.Any(image => image.ContentVerified)) throw Refused();
+            snapshot.Images.Any(image => image.ContentVerified) ||
+            // minDiskGiB: absent (0) or the catalog's 20..2048 GiB.
+            snapshot.Images.Any(image => image.Image.MinDiskGiB is not 0 and (< 20 or > 2048))) throw Refused();
         if (snapshot.StorageStatus == "not-observed" && snapshot.Storage.Count != 0) throw Refused();
         var consumer = new ConsumerConfiguration(snapshot.BrandId);
         consumer.ApplyCatalogue(ConfigurationProjection.ToCatalogue(snapshot));
@@ -53,7 +55,9 @@ internal static class NativeConfigurationProtocol
         foreach (var field in properties.Keys)
             if (!seen.Contains(field) && !(type == typeof(Image) && OptionalImageFields.Contains(field))) throw Refused();
     }
-    // Go marks these `omitempty`: absent means "", null is still refused.
-    private static readonly HashSet<string> OptionalImageFields = new(StringComparer.Ordinal) { "mokEnroll", "distinguisher" };
+    // Go marks these `omitempty`: absent means "" (or 0 for minDiskGiB), null
+    // is still refused. app/native_configuration_wire_test.go holds this set
+    // to the engine's omitempty fields.
+    private static readonly HashSet<string> OptionalImageFields = new(StringComparer.Ordinal) { "mokEnroll", "distinguisher", "minDiskGiB" };
     private static InvalidDataException Refused() => new("Native configuration observation is incomplete or unsupported");
 }
