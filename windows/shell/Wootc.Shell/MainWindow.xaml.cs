@@ -690,7 +690,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
             var row = new Grid { ColumnSpacing = 16 };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            var picture = new Image { Width = 340, Height = 136, Stretch = Stretch.Uniform, VerticalAlignment = VerticalAlignment.Top };
+            var picture = new Microsoft.UI.Xaml.Controls.Image { Width = 340, Height = 136, Stretch = Stretch.Uniform, VerticalAlignment = VerticalAlignment.Top };
             AutomationProperties.SetName(picture, $"The screen: {step.Screen}");
             picture.Source = MokPicture(step.Picture);
             row.Children.Add(picture);
