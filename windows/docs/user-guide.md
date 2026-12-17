@@ -358,8 +358,8 @@ Secure Boot stays on, but a later key change can need another enrollment.
 
 **If you miss the blue screen.** Your files and Windows are safe.
 The PC did not enroll the key, so the new system cannot start yet.
-If a black screen shows a list, select **Windows** and press Enter.
-Then select **Reinstall** in the installer to get the blue screen again.
+A black screen says so, and after a few seconds Windows starts.
+When the installer opens, click **Continue**, and the blue screen comes back.
 
 **If Windows starts after the enrollment.** After the enrollment, your PC can start Windows and not the new system.
 Your files and the new system are safe.

@@ -72,7 +72,7 @@ public static class MokGuide
                 new("MokStep6", Pictures[5], "Perform MOK management", "Reboot is selected. Press Enter."),
             ],
             $"Windows starts again and this app opens. Click Continue. {name} then starts.",
-            $"If you miss the blue screen, nothing is lost. Windows and your files stay as they are. If a black screen shows a list, select Windows with the arrow keys and press Enter. When this app opens, select Reinstall to get the blue screen again.",
+            $"If you miss the blue screen, nothing is lost. Windows and your files stay as they are. A black screen says {name} cannot start yet, and after a few seconds Windows starts. When this app opens, click Continue and the blue screen comes back.",
             $"Your PC screen is not available during these steps. Scan the code with your phone to keep the steps with you, or go to {ShortUrl}.",
             "I'm ready: I know the keys and the password");
     }
