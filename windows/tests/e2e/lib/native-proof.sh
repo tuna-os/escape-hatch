@@ -50,7 +50,16 @@ $d = "'"$NATIVE_PROOF_GUEST"'"
 if (Test-Path -LiteralPath $d) { throw "Native observer directory already exists; refusing stale proof" }
 New-Item -ItemType Directory -Path $d | Out-Null
 $acl = New-Object Security.AccessControl.DirectorySecurity
-$acl.SetSecurityDescriptorSddlForm("O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)")
+# On a standard-account run the observer runs as that account, not as an
+# administrator: it must write its journey files, state and verdict here
+# (run 50309841197 wrote nothing and timed out). Modify for that one SID.
+$sddl = "O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)"
+$observerSid = "'"$([ "${STANDARD_USER:-false}" = true ] && printf '%s' "${STANDARD_USER_SID:-}")"'"
+if ($observerSid) {
+    if ($observerSid -notmatch "^S-1-5-21-[0-9-]+$") { throw "Native observer account SID is not a local account SID" }
+    $sddl += "(A;OICI;0x1301bf;;;" + $observerSid + ")"
+}
+$acl.SetSecurityDescriptorSddlForm($sddl)
 Set-Acl -LiteralPath $d -AclObject $acl
 Join-Path $bundle "Wootc.Shell.exe"' > "$NATIVE_PROOF_DIR/package-path.txt" || return 1
     python3 -c 'import json,pathlib,sys; p=pathlib.Path(sys.argv[1]); c=json.loads(p.read_text()); c["packagePath"]=pathlib.Path(sys.argv[2]).read_text().strip(); p.write_text(json.dumps(c))' \

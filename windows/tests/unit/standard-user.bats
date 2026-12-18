@@ -138,6 +138,11 @@ standard_user_keyboard_launch wootc-e2e-return
     [[ "$body" == *'standard_user_keyboard_launch wootc-e2e-return'* ]]
     [[ "$body" == *'if [ "${STANDARD_USER:-false}" = true ]; then standard_user_answer_uac || true; fi'* ]]
     grep -Fq 'wootc-e2e-return.cmd' "$proof"
+    # Run 50309841197: the observer runs as the standard account and could
+    # write nothing to its Users-read-only directory. Modify for that SID.
+    stage=$(awk '/^native_proof_stage_observer\(\) \{/{on=1} on{print} on && /^}$/{exit}' "$proof")
+    [[ "$stage" == *'(A;OICI;0x1301bf;;;'* ]]
+    [[ "$stage" == *'STANDARD_USER_SID'* ]]
 }
 
 @test "the launch block skips schtasks /Run only through the standard-account flag" {
