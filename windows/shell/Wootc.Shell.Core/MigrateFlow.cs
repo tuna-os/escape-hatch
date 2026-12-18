@@ -29,6 +29,12 @@ public static class MigrateFlow
     public const string CheckAgain = "Check again";
     public const string Stable = "Stable";
     public const string Experimental = "Experimental";
+    // "Show experimental" (#313): the switch above the list, and what it says
+    // once it is on, and under each untested system.
+    public const string ShowExperimental = "Show experimental";
+    public const string ExperimentalWarningTitle = "These systems have not passed an install test";
+    public const string ExperimentalWarning = "An experimental system may not install or start. Back up your files before you choose one.";
+    public const string ExperimentalNote = "Not tested yet: this system has not passed an install test.";
 
     public static MigratePage Page(MigrateView view)
     {
@@ -128,12 +134,12 @@ public static class MigrateFlow
 
     // The accessible name of one entry in the list of systems.
     public static string ImageName(ConfigurationImage image) =>
-        $"{ImageTitle(image)}, {ImageDetail(image)}" + (image.Admitted ? "" : $". {image.AdmissionBlockedReason}");
+        $"{ImageTitle(image)}, {ImageDetail(image)}" + (image.Experimental ? $". {ExperimentalNote}" : image.Admitted ? "" : $". {image.AdmissionBlockedReason}");
 
     // Why Next is not available on the system page, or "".
     public static string SystemProblem(ConsumerConfiguration model) =>
         model.SelectedImage is not { } image ? "Choose a system."
-        : !image.Admitted ? image.AdmissionBlockedReason : "";
+        : !model.CanChoose(image) ? image.AdmissionBlockedReason : "";
 
     // The review page: the plan in plain words.
     // A standard account's install runs as the administrator who typed
@@ -142,7 +148,11 @@ public static class MigrateFlow
     public static IReadOnlyList<string> Review(ConsumerConfiguration model, WindowsAccount account = WindowsAccount.Administrator)
     {
         var lines = new List<string>();
-        if (model.SelectedImage is { } image) lines.Add($"The app installs {ImageTitle(image)} beside Windows.");
+        if (model.SelectedImage is { } image)
+        {
+            lines.Add($"The app installs {ImageTitle(image)} beside Windows.");
+            if (image.Experimental) lines.Add($"{ImageTitle(image)} has not passed an install test yet. It may not install or start.");
+        }
         lines.Add($"Your user name is {model.Username}.");
         if (model.Hostname.Length != 0) lines.Add($"The computer name is {model.Hostname}.");
         if (model.SelectedStorage is { } storage) lines.Add(storage.NewVolume

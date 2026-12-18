@@ -203,6 +203,15 @@ The window shows one page at a time, in the order of the Linux and macOS apps.
 1. Mode: "Install Linux beside Windows" or "Write a USB installer".
 2. System: the list of systems from the engine, with stable systems first.
    The window does not choose a system. Only the `DefaultImage` policy can.
+   On a channel that offers only tested systems, the engine also lists the
+   brand's untested ones, marked `experimental` and not admitted (#313).
+   The **Show experimental** switch above the list appears only then and
+   starts off. Turned on, it shows them with a warning that they have not
+   passed an install test, and a plan for one sets `allowExperimental`. The
+   engine binds such a plan only to an image it marked `experimental`, and
+   `gateScenario` takes only the brand's own untested entries. A trusted
+   `images.json`, an organization's image list or a bundled image offers no
+   switch.
 3. Account and disk: user name, password, computer name, drive, disk size
    and encryption. Next asks the engine to check the plan.
 4. Review: the plan in plain words, the result of the check, and

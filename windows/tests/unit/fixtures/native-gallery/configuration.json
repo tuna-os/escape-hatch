@@ -4,14 +4,14 @@
   "rootBinding": "",
   "rootScope": "none",
   "catalogueSource": "embedded",
-  "catalogueMetadataSha256": "cb0722dc07b2c640dd72e92f997275de3bbdefc094b693ac7d2ce38528cb2a22",
+  "catalogueMetadataSha256": "78d8dd380b3b87b5263d7f1060b63cc1096d3995941629e38d8cc058eca3cc74",
   "policySource": "default",
   "policy": {
     "channel": "alpha",
     "experimentalImages": false,
     "bitlockerSupported": false,
     "customImageAllowed": false,
-    "replaceWindowsOffered": false,
+    "replaceWindowsOffered": true,
     "reason": "Alpha — only fully-tested images and unencrypted disks are offered. More unlock as testing goes green."
   },
   "branding": {
@@ -48,10 +48,12 @@
         "id": "bluefin",
         "name": "Bluefin",
         "emoji": "🐟",
+        "logo": "https://raw.githubusercontent.com/projectbluefin/documentation/27a15aa6ba2b650f6e620661288ac4a14c9b092b/static/img/logo.svg",
+        "color": "#3550ec",
         "base": "Universal Blue (Fedora)",
         "desktop": "gnome",
         "desktopName": "GNOME",
-        "imageRef": "ghcr.io/projectbluefin/bluefin:stable",
+        "imageRef": "ghcr.io/ublue-os/bluefin:stable",
         "description": "The next generation Linux workstation — Bluefin's current release.",
         "bootloader": "grub2",
         "composeFs": false,
@@ -62,13 +64,16 @@
       "admitted": true,
       "admissionBlockedReason": "",
       "requiresMokEnrollment": true,
-      "contentVerified": false
+      "contentVerified": false,
+      "experimental": false
     },
     {
       "image": {
         "id": "yellowfin-gnome",
         "name": "Yellowfin",
         "emoji": "🐠",
+        "logo": "https://raw.githubusercontent.com/tuna-os/tunaOS/d12a9bc6b393793ade6caffdf4616086c916cf78/installer-medium/frontends/gnome/app-icon/fish.svg",
+        "color": "#2f9e8f",
         "base": "AlmaLinux Kitten 10",
         "desktop": "gnome",
         "desktopName": "GNOME",
@@ -83,13 +88,16 @@
       "admitted": true,
       "admissionBlockedReason": "",
       "requiresMokEnrollment": false,
-      "contentVerified": false
+      "contentVerified": false,
+      "experimental": false
     },
     {
       "image": {
         "id": "yellowfin-kde",
         "name": "Yellowfin",
         "emoji": "🐠",
+        "logo": "https://raw.githubusercontent.com/tuna-os/tunaOS/d12a9bc6b393793ade6caffdf4616086c916cf78/installer-medium/frontends/gnome/app-icon/fish.svg",
+        "color": "#2f9e8f",
         "base": "AlmaLinux Kitten 10",
         "desktop": "kde",
         "desktopName": "KDE Plasma",
@@ -104,13 +112,16 @@
       "admitted": true,
       "admissionBlockedReason": "",
       "requiresMokEnrollment": false,
-      "contentVerified": false
+      "contentVerified": false,
+      "experimental": false
     },
     {
       "image": {
         "id": "bonito-gnome",
         "name": "Bonito",
         "emoji": "🎣",
+        "logo": "https://raw.githubusercontent.com/tuna-os/tunaOS/d12a9bc6b393793ade6caffdf4616086c916cf78/installer-medium/frontends/gnome/app-icon/fish.svg",
+        "color": "#2f9e8f",
         "base": "Fedora 44",
         "desktop": "gnome",
         "desktopName": "GNOME",
@@ -125,13 +136,16 @@
       "admitted": true,
       "admissionBlockedReason": "",
       "requiresMokEnrollment": false,
-      "contentVerified": false
+      "contentVerified": false,
+      "experimental": false
     },
     {
       "image": {
         "id": "bonito-kde",
         "name": "Bonito",
         "emoji": "🎣",
+        "logo": "https://raw.githubusercontent.com/tuna-os/tunaOS/d12a9bc6b393793ade6caffdf4616086c916cf78/installer-medium/frontends/gnome/app-icon/fish.svg",
+        "color": "#2f9e8f",
         "base": "Fedora 44",
         "desktop": "kde",
         "desktopName": "KDE Plasma",
@@ -146,13 +160,16 @@
       "admitted": true,
       "admissionBlockedReason": "",
       "requiresMokEnrollment": false,
-      "contentVerified": false
+      "contentVerified": false,
+      "experimental": false
     },
     {
       "image": {
         "id": "yellowfin-xfce",
         "name": "Yellowfin",
         "emoji": "🐠",
+        "logo": "https://raw.githubusercontent.com/tuna-os/tunaOS/d12a9bc6b393793ade6caffdf4616086c916cf78/installer-medium/frontends/gnome/app-icon/fish.svg",
+        "color": "#2f9e8f",
         "base": "AlmaLinux Kitten 10",
         "desktop": "xfce",
         "desktopName": "XFCE",
@@ -167,13 +184,16 @@
       "admitted": true,
       "admissionBlockedReason": "",
       "requiresMokEnrollment": false,
-      "contentVerified": false
+      "contentVerified": false,
+      "experimental": false
     },
     {
       "image": {
         "id": "bonito-niri",
         "name": "Bonito",
         "emoji": "🎣",
+        "logo": "https://raw.githubusercontent.com/tuna-os/tunaOS/d12a9bc6b393793ade6caffdf4616086c916cf78/installer-medium/frontends/gnome/app-icon/fish.svg",
+        "color": "#2f9e8f",
         "base": "Fedora 44",
         "desktop": "niri",
         "desktopName": "Niri",
@@ -188,13 +208,16 @@
       "admitted": true,
       "admissionBlockedReason": "",
       "requiresMokEnrollment": false,
-      "contentVerified": false
+      "contentVerified": false,
+      "experimental": false
     },
     {
       "image": {
         "id": "skipjack-gnome",
         "name": "Skipjack",
         "emoji": "🍣",
+        "logo": "https://raw.githubusercontent.com/tuna-os/tunaOS/d12a9bc6b393793ade6caffdf4616086c916cf78/installer-medium/frontends/gnome/app-icon/fish.svg",
+        "color": "#2f9e8f",
         "base": "CentOS Stream 10",
         "desktop": "gnome",
         "desktopName": "GNOME",
@@ -209,13 +232,16 @@
       "admitted": true,
       "admissionBlockedReason": "",
       "requiresMokEnrollment": false,
-      "contentVerified": false
+      "contentVerified": false,
+      "experimental": false
     },
     {
       "image": {
         "id": "albacore-gnome",
         "name": "Albacore",
         "emoji": "🐟",
+        "logo": "https://raw.githubusercontent.com/tuna-os/tunaOS/d12a9bc6b393793ade6caffdf4616086c916cf78/installer-medium/frontends/gnome/app-icon/fish.svg",
+        "color": "#2f9e8f",
         "base": "AlmaLinux 10",
         "desktop": "gnome",
         "desktopName": "GNOME",
@@ -230,13 +256,16 @@
       "admitted": true,
       "admissionBlockedReason": "",
       "requiresMokEnrollment": false,
-      "contentVerified": false
+      "contentVerified": false,
+      "experimental": false
     },
     {
       "image": {
         "id": "aurora",
         "name": "Aurora",
         "emoji": "🌌",
+        "logo": "https://raw.githubusercontent.com/ublue-os/aurora-docs/deea4b76ed2bed2afecce872a242959dc5890cc1/static/img/aurora-logo.svg",
+        "color": "#2eb9df",
         "base": "Universal Blue (Fedora)",
         "desktop": "kde",
         "desktopName": "KDE Plasma",
@@ -251,13 +280,16 @@
       "admitted": true,
       "admissionBlockedReason": "",
       "requiresMokEnrollment": true,
-      "contentVerified": false
+      "contentVerified": false,
+      "experimental": false
     },
     {
       "image": {
         "id": "bazzite",
         "name": "Bazzite",
         "emoji": "🎮",
+        "logo": "https://raw.githubusercontent.com/ublue-os/bazzite/90e2611e76215e414593646712c655e1b0fe5392/system_files/desktop/shared/usr/share/ublue-os/bazzite/logo.svg",
+        "color": "#8a2be2",
         "base": "Universal Blue (Fedora)",
         "desktop": "kde",
         "desktopName": "KDE Plasma",
@@ -267,18 +299,22 @@
         "composeFs": false,
         "family": "fedora",
         "status": "green",
-        "mokEnroll": "universalblue"
+        "mokEnroll": "universalblue",
+        "minDiskGiB": 40
       },
       "admitted": true,
       "admissionBlockedReason": "",
       "requiresMokEnrollment": true,
-      "contentVerified": false
+      "contentVerified": false,
+      "experimental": false
     },
     {
       "image": {
         "id": "grouper-gnome",
         "name": "Grouper",
         "emoji": "🐠",
+        "logo": "https://raw.githubusercontent.com/tuna-os/tunaOS/d12a9bc6b393793ade6caffdf4616086c916cf78/installer-medium/frontends/gnome/app-icon/fish.svg",
+        "color": "#2f9e8f",
         "base": "Ubuntu 26.04 LTS",
         "desktop": "gnome",
         "desktopName": "GNOME",
@@ -293,13 +329,16 @@
       "admitted": true,
       "admissionBlockedReason": "",
       "requiresMokEnrollment": false,
-      "contentVerified": false
+      "contentVerified": false,
+      "experimental": false
     },
     {
       "image": {
         "id": "flounder-gnome-sid",
         "name": "Flounder (sid)",
         "emoji": "🐡",
+        "logo": "https://raw.githubusercontent.com/tuna-os/tunaOS/d12a9bc6b393793ade6caffdf4616086c916cf78/installer-medium/frontends/gnome/app-icon/fish.svg",
+        "color": "#2f9e8f",
         "base": "Debian sid",
         "desktop": "gnome",
         "desktopName": "GNOME",
@@ -314,7 +353,370 @@
       "admitted": true,
       "admissionBlockedReason": "",
       "requiresMokEnrollment": false,
-      "contentVerified": false
+      "contentVerified": false,
+      "experimental": false
+    },
+    {
+      "image": {
+        "id": "dakota",
+        "name": "Dakota",
+        "emoji": "🐬",
+        "logo": "https://raw.githubusercontent.com/projectbluefin/documentation/27a15aa6ba2b650f6e620661288ac4a14c9b092b/static/img/logo.svg",
+        "color": "#3550ec",
+        "base": "Universal Blue (Fedora, composefs)",
+        "desktop": "gnome",
+        "desktopName": "GNOME",
+        "imageRef": "ghcr.io/projectbluefin/dakota:stable",
+        "description": "The next version of Bluefin.",
+        "bootloader": "systemd-boot",
+        "composeFs": true,
+        "family": "fedora",
+        "status": "green"
+      },
+      "admitted": true,
+      "admissionBlockedReason": "",
+      "requiresMokEnrollment": false,
+      "contentVerified": false,
+      "experimental": false
+    },
+    {
+      "image": {
+        "id": "dakota-nvidia",
+        "name": "Dakota (NVIDIA)",
+        "emoji": "🐬",
+        "logo": "https://raw.githubusercontent.com/projectbluefin/documentation/27a15aa6ba2b650f6e620661288ac4a14c9b092b/static/img/logo.svg",
+        "color": "#3550ec",
+        "base": "Universal Blue (Fedora, composefs)",
+        "desktop": "gnome",
+        "desktopName": "GNOME",
+        "imageRef": "ghcr.io/projectbluefin/dakota-nvidia:stable",
+        "description": "Dakota for NVIDIA graphics cards, with the NVIDIA driver. Experimental: not fully tested yet.",
+        "bootloader": "systemd-boot",
+        "composeFs": true,
+        "family": "fedora",
+        "status": "experimental",
+        "minDiskGiB": 40
+      },
+      "admitted": false,
+      "admissionBlockedReason": "This system has not passed an install test yet. Turn on Show experimental to choose it anyway.",
+      "requiresMokEnrollment": false,
+      "contentVerified": false,
+      "experimental": true
+    },
+    {
+      "image": {
+        "id": "ohio",
+        "name": "Ohio",
+        "emoji": "🐟",
+        "logo": "https://raw.githubusercontent.com/tuna-os/tunaOS/d12a9bc6b393793ade6caffdf4616086c916cf78/installer-medium/frontends/gnome/app-icon/fish.svg",
+        "color": "#2f9e8f",
+        "base": "GNOME OS (composefs)",
+        "desktop": "tuna",
+        "desktopName": "Tuna Desktop",
+        "imageRef": "ghcr.io/tuna-os/ohio:stable",
+        "description": "Dakota with Tuna Desktop instead of GNOME Shell.",
+        "bootloader": "systemd-boot",
+        "composeFs": true,
+        "family": "custom",
+        "status": "experimental"
+      },
+      "admitted": false,
+      "admissionBlockedReason": "This system has not passed an install test yet. Turn on Show experimental to choose it anyway.",
+      "requiresMokEnrollment": false,
+      "contentVerified": false,
+      "experimental": true
+    },
+    {
+      "image": {
+        "id": "bonito-xfce",
+        "name": "Bonito",
+        "emoji": "🎣",
+        "logo": "https://raw.githubusercontent.com/tuna-os/tunaOS/d12a9bc6b393793ade6caffdf4616086c916cf78/installer-medium/frontends/gnome/app-icon/fish.svg",
+        "color": "#2f9e8f",
+        "base": "Fedora 44",
+        "desktop": "xfce",
+        "desktopName": "XFCE",
+        "distinguisher": "Fedora",
+        "imageRef": "ghcr.io/tuna-os/bonito:xfce",
+        "description": "Light XFCE desktop on Fedora. Fast, and familiar if you come from Windows.",
+        "bootloader": "grub2",
+        "composeFs": false,
+        "family": "fedora",
+        "status": "experimental"
+      },
+      "admitted": false,
+      "admissionBlockedReason": "This system has not passed an install test yet. Turn on Show experimental to choose it anyway.",
+      "requiresMokEnrollment": false,
+      "contentVerified": false,
+      "experimental": true
+    },
+    {
+      "image": {
+        "id": "marlin-niri",
+        "name": "Marlin",
+        "emoji": "🚀",
+        "logo": "https://raw.githubusercontent.com/tuna-os/tunaOS/d12a9bc6b393793ade6caffdf4616086c916cf78/installer-medium/frontends/gnome/app-icon/fish.svg",
+        "color": "#2f9e8f",
+        "base": "Arch Linux",
+        "desktop": "niri",
+        "desktopName": "Niri",
+        "distinguisher": "Arch Linux",
+        "imageRef": "ghcr.io/tuna-os/marlin:niri",
+        "description": "Niri on Arch Linux, with a kernel tuned for speed. For keyboard users.",
+        "bootloader": "systemd-boot",
+        "composeFs": true,
+        "family": "arch",
+        "status": "experimental"
+      },
+      "admitted": false,
+      "admissionBlockedReason": "This system has not passed an install test yet. Turn on Show experimental to choose it anyway.",
+      "requiresMokEnrollment": false,
+      "contentVerified": false,
+      "experimental": true
+    },
+    {
+      "image": {
+        "id": "marlin-gnome",
+        "name": "Marlin",
+        "emoji": "🚀",
+        "logo": "https://raw.githubusercontent.com/tuna-os/tunaOS/d12a9bc6b393793ade6caffdf4616086c916cf78/installer-medium/frontends/gnome/app-icon/fish.svg",
+        "color": "#2f9e8f",
+        "base": "Arch Linux",
+        "desktop": "gnome",
+        "desktopName": "GNOME",
+        "distinguisher": "Arch Linux",
+        "imageRef": "ghcr.io/tuna-os/marlin:gnome",
+        "description": "GNOME on Arch Linux, with a kernel tuned for speed. For experienced users.",
+        "bootloader": "systemd-boot",
+        "composeFs": true,
+        "family": "arch",
+        "status": "experimental"
+      },
+      "admitted": false,
+      "admissionBlockedReason": "This system has not passed an install test yet. Turn on Show experimental to choose it anyway.",
+      "requiresMokEnrollment": false,
+      "contentVerified": false,
+      "experimental": true
+    },
+    {
+      "image": {
+        "id": "bazzite-nvidia-open",
+        "name": "Bazzite (NVIDIA Open)",
+        "emoji": "🎮",
+        "logo": "https://raw.githubusercontent.com/ublue-os/bazzite/90e2611e76215e414593646712c655e1b0fe5392/system_files/desktop/shared/usr/share/ublue-os/bazzite/logo.svg",
+        "color": "#8a2be2",
+        "base": "Universal Blue (Fedora)",
+        "desktop": "kde",
+        "desktopName": "KDE Plasma",
+        "imageRef": "ghcr.io/ublue-os/bazzite-nvidia-open:stable",
+        "description": "Bazzite for NVIDIA RTX 20-series, GTX 16-series and newer, with the open kernel module driver.",
+        "bootloader": "grub2",
+        "composeFs": false,
+        "family": "fedora",
+        "status": "experimental",
+        "mokEnroll": "universalblue",
+        "minDiskGiB": 45
+      },
+      "admitted": false,
+      "admissionBlockedReason": "This system has not passed an install test yet. Turn on Show experimental to choose it anyway.",
+      "requiresMokEnrollment": true,
+      "contentVerified": false,
+      "experimental": true
+    },
+    {
+      "image": {
+        "id": "bazzite-nvidia",
+        "name": "Bazzite (NVIDIA Legacy)",
+        "emoji": "🎮",
+        "logo": "https://raw.githubusercontent.com/ublue-os/bazzite/90e2611e76215e414593646712c655e1b0fe5392/system_files/desktop/shared/usr/share/ublue-os/bazzite/logo.svg",
+        "color": "#8a2be2",
+        "base": "Universal Blue (Fedora)",
+        "desktop": "kde",
+        "desktopName": "KDE Plasma",
+        "imageRef": "ghcr.io/ublue-os/bazzite-nvidia:stable",
+        "description": "Bazzite for older NVIDIA cards (Pascal, Maxwell and before), with the proprietary driver.",
+        "bootloader": "grub2",
+        "composeFs": false,
+        "family": "fedora",
+        "status": "experimental",
+        "mokEnroll": "universalblue",
+        "minDiskGiB": 45
+      },
+      "admitted": false,
+      "admissionBlockedReason": "This system has not passed an install test yet. Turn on Show experimental to choose it anyway.",
+      "requiresMokEnrollment": true,
+      "contentVerified": false,
+      "experimental": true
+    },
+    {
+      "image": {
+        "id": "bazzite-deck",
+        "name": "Bazzite Deck",
+        "emoji": "🕹️",
+        "logo": "https://raw.githubusercontent.com/ublue-os/bazzite/90e2611e76215e414593646712c655e1b0fe5392/system_files/desktop/shared/usr/share/ublue-os/bazzite/logo.svg",
+        "color": "#8a2be2",
+        "base": "Universal Blue (Fedora)",
+        "desktop": "kde",
+        "desktopName": "Game Mode (KDE)",
+        "imageRef": "ghcr.io/ublue-os/bazzite-deck:stable",
+        "description": "Bazzite like a games console: it starts straight into Steam.",
+        "bootloader": "grub2",
+        "composeFs": false,
+        "family": "fedora",
+        "status": "experimental",
+        "mokEnroll": "universalblue",
+        "minDiskGiB": 40
+      },
+      "admitted": false,
+      "admissionBlockedReason": "This system has not passed an install test yet. Turn on Show experimental to choose it anyway.",
+      "requiresMokEnrollment": true,
+      "contentVerified": false,
+      "experimental": true
+    },
+    {
+      "image": {
+        "id": "flounder-gnome",
+        "name": "Flounder",
+        "emoji": "🐡",
+        "base": "Debian 13 Trixie",
+        "desktop": "gnome",
+        "desktopName": "GNOME",
+        "distinguisher": "Debian",
+        "imageRef": "ghcr.io/tuna-os/flounder:gnome",
+        "description": "Rock-solid GNOME on Debian Stable.",
+        "bootloader": "systemd-boot",
+        "composeFs": true,
+        "family": "debian",
+        "status": "experimental"
+      },
+      "admitted": false,
+      "admissionBlockedReason": "This system has not passed an install test yet. Turn on Show experimental to choose it anyway.",
+      "requiresMokEnrollment": false,
+      "contentVerified": false,
+      "experimental": true
+    },
+    {
+      "image": {
+        "id": "bluefin-lts",
+        "name": "Bluefin LTS",
+        "emoji": "🐟",
+        "logo": "https://raw.githubusercontent.com/projectbluefin/documentation/27a15aa6ba2b650f6e620661288ac4a14c9b092b/static/img/logo.svg",
+        "color": "#3550ec",
+        "base": "Universal Blue (CentOS Stream 10)",
+        "desktop": "gnome",
+        "desktopName": "GNOME",
+        "imageRef": "ghcr.io/ublue-os/bluefin:lts",
+        "description": "Bluefin on CentOS Stream 10, with long-term support and few changes.",
+        "bootloader": "grub2",
+        "composeFs": false,
+        "family": "el10",
+        "status": "experimental",
+        "mokEnroll": "universalblue"
+      },
+      "admitted": false,
+      "admissionBlockedReason": "This system has not passed an install test yet. Turn on Show experimental to choose it anyway.",
+      "requiresMokEnrollment": true,
+      "contentVerified": false,
+      "experimental": true
+    },
+    {
+      "image": {
+        "id": "bluefin-nvidia-open",
+        "name": "Bluefin (NVIDIA)",
+        "emoji": "🐧",
+        "logo": "https://raw.githubusercontent.com/projectbluefin/documentation/27a15aa6ba2b650f6e620661288ac4a14c9b092b/static/img/logo.svg",
+        "color": "#3550ec",
+        "base": "Fedora",
+        "desktop": "gnome",
+        "desktopName": "GNOME",
+        "imageRef": "ghcr.io/ublue-os/bluefin-nvidia-open:stable",
+        "description": "Bluefin for NVIDIA RTX 20-series, GTX 16-series and newer, with the open driver.",
+        "bootloader": "grub2",
+        "composeFs": false,
+        "family": "fedora",
+        "status": "experimental",
+        "mokEnroll": "universalblue"
+      },
+      "admitted": false,
+      "admissionBlockedReason": "This system has not passed an install test yet. Turn on Show experimental to choose it anyway.",
+      "requiresMokEnrollment": true,
+      "contentVerified": false,
+      "experimental": true
+    },
+    {
+      "image": {
+        "id": "aurora-dx",
+        "name": "Aurora DX",
+        "emoji": "🌌",
+        "logo": "https://raw.githubusercontent.com/ublue-os/aurora-docs/deea4b76ed2bed2afecce872a242959dc5890cc1/static/img/aurora-logo.svg",
+        "color": "#2eb9df",
+        "base": "Universal Blue (Fedora)",
+        "desktop": "kde",
+        "desktopName": "KDE Plasma",
+        "imageRef": "ghcr.io/ublue-os/aurora-dx:stable",
+        "description": "Aurora with developer tools: containers, virtual machines and IDE support on KDE Plasma.",
+        "bootloader": "grub2",
+        "composeFs": false,
+        "family": "fedora",
+        "status": "experimental",
+        "mokEnroll": "universalblue",
+        "minDiskGiB": 55
+      },
+      "admitted": false,
+      "admissionBlockedReason": "This system has not passed an install test yet. Turn on Show experimental to choose it anyway.",
+      "requiresMokEnrollment": true,
+      "contentVerified": false,
+      "experimental": true
+    },
+    {
+      "image": {
+        "id": "razorfin",
+        "name": "Razorfin",
+        "emoji": "🐧",
+        "logo": "https://raw.githubusercontent.com/RazorfinOS-org/Razorfin/e66c7a1d79aa24c4106b52746b921cdd33326240/assets/logo.png",
+        "color": "#4a89a8",
+        "base": "Fedora (Bazzite)",
+        "desktop": "cosmic",
+        "desktopName": "COSMIC",
+        "imageRef": "ghcr.io/razorfinos-org/razorfin:stable",
+        "description": "Bazzite with the COSMIC desktop in place of KDE Plasma, for AMD and Intel graphics.",
+        "bootloader": "grub2",
+        "composeFs": false,
+        "family": "fedora",
+        "status": "experimental",
+        "mokEnroll": "universalblue",
+        "minDiskGiB": 45
+      },
+      "admitted": false,
+      "admissionBlockedReason": "This system has not passed an install test yet. Turn on Show experimental to choose it anyway.",
+      "requiresMokEnrollment": true,
+      "contentVerified": false,
+      "experimental": true
+    },
+    {
+      "image": {
+        "id": "razorfin-dx",
+        "name": "Razorfin (Developer)",
+        "emoji": "🐧",
+        "logo": "https://raw.githubusercontent.com/RazorfinOS-org/Razorfin/e66c7a1d79aa24c4106b52746b921cdd33326240/assets/logo.png",
+        "color": "#4a89a8",
+        "base": "Fedora (Bazzite)",
+        "desktop": "cosmic",
+        "desktopName": "COSMIC",
+        "imageRef": "ghcr.io/razorfinos-org/razorfin-dx:stable",
+        "description": "Razorfin with developer tools added: virtual machines, Docker and more.",
+        "bootloader": "grub2",
+        "composeFs": false,
+        "family": "fedora",
+        "status": "experimental",
+        "mokEnroll": "universalblue",
+        "minDiskGiB": 45
+      },
+      "admitted": false,
+      "admissionBlockedReason": "This system has not passed an install test yet. Turn on Show experimental to choose it anyway.",
+      "requiresMokEnrollment": true,
+      "contentVerified": false,
+      "experimental": true
     }
   ],
   "defaults": {

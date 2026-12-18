@@ -92,6 +92,11 @@
       <!-- No system is chosen for the person: focus does not select. The
            list scrolls inside its own box, so however many systems the
            catalog lists, the options and Next stay on screen. -->
+      <!-- "Show experimental" (#313): shown only when the engine lists
+           systems that have not passed an install test. Off by default;
+           once on, a warning stays above the list. -->
+      <ToggleSwitch x:Name="ShowExperimentalSwitch" Visibility="Collapsed" Toggled="ShowExperimental_Toggled" AutomationProperties.AutomationId="ShowExperimental" />
+      <InfoBar x:Name="ExperimentalWarning" Severity="Warning" IsClosable="False" IsOpen="False" AutomationProperties.AutomationId="ExperimentalWarning" />
       <ListView x:Name="ImageChoice" SelectionMode="Single" SingleSelectionFollowsFocus="False" MinHeight="64" MaxHeight="360" Padding="0,4,0,4" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="{StaticResource ControlCornerRadius}" AutomationProperties.Name="System" SelectionChanged="ConfigurationChanged" AutomationProperties.AutomationId="ImageChoice" />
       <CheckBox x:Name="LinuxWindowsLook" Content="Use a familiar Windows appearance" Checked="ConfigurationChanged" Unchecked="ConfigurationChanged" AutomationProperties.AutomationId="LinuxWindowsLook" />
       <StackPanel x:Name="AppsPanel" Visibility="Collapsed" Spacing="8" AutomationProperties.AutomationId="AppsPanel">

@@ -87,6 +87,10 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         AppsDisclosure.Text = ConsumerConfiguration.AppsDisclosure;
         PreviewStatus.Text = MigrateFlow.Intro;
         SystemIntro.Text = MigrateFlow.SystemIntro;
+        ShowExperimentalSwitch.Header = MigrateFlow.ShowExperimental;
+        AutomationProperties.SetName(ShowExperimentalSwitch, MigrateFlow.ShowExperimental);
+        ExperimentalWarning.Title = MigrateFlow.ExperimentalWarningTitle;
+        ExperimentalWarning.Message = MigrateFlow.ExperimentalWarning;
         AccountIntro.Text = MigrateFlow.AccountIntro;
         LinuxReplaceWindows.Content = MigrateFlow.ReplaceWindowsChoice;
         AutomationProperties.SetName(LinuxReplaceWindows, MigrateFlow.ReplaceWindowsChoice);
@@ -729,7 +733,10 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         ImageChoice.Items.Clear();
         listLogos.Clear();
         int index = 0;
-        foreach (var image in MigrateFlow.Ordered(model.Images))
+        ShowExperimentalSwitch.Visibility = model.HasExperimental ? Visibility.Visible : Visibility.Collapsed;
+        ShowExperimentalSwitch.IsOn = model.ShowExperimental;
+        ExperimentalWarning.IsOpen = model.HasExperimental && model.ShowExperimental;
+        foreach (var image in MigrateFlow.Ordered(model.OfferedImages))
         {
             var text = new StackPanel { Spacing = 4 };
             text.Children.Add(new TextBlock { Text = MigrateFlow.ImageTitle(image), Style = TextStyle("BodyStrongTextBlockStyle") });
@@ -750,7 +757,8 @@ public sealed partial class MainWindow : Window, IE2EDriveView
                 AutomationProperties.SetAutomationId(note, $"ImageChoiceMok{index}");
                 text.Children.Add(note);
             }
-            if (!image.Admitted) text.Children.Add(new TextBlock { Text = image.AdmissionBlockedReason, TextWrapping = TextWrapping.Wrap });
+            if (image.Experimental) text.Children.Add(new TextBlock { Text = MigrateFlow.ExperimentalNote, TextWrapping = TextWrapping.Wrap });
+            else if (!image.Admitted) text.Children.Add(new TextBlock { Text = image.AdmissionBlockedReason, TextWrapping = TextWrapping.Wrap });
             // Each row: the system's mark in a tile, then its words.
             var row = new Grid { ColumnSpacing = 12, Padding = new Thickness(0, 10, 0, 10) };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -776,6 +784,19 @@ public sealed partial class MainWindow : Window, IE2EDriveView
             ImageChoice.Items.Add(item);
         }
         SelectImageItem(model.SelectedImage);
+    }
+
+    // The person turned "Show experimental" on or off: list the systems
+    // again, keeping the chosen one where it is still offered.
+    private void ShowExperimental_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (configuration is null || ShowExperimentalSwitch.IsOn == configuration.ShowExperimental) return;
+        configuration.ShowExperimental = ShowExperimentalSwitch.IsOn;
+        bool wasUpdating = updatingConfiguration;
+        updatingConfiguration = true;
+        try { ShowImages(configuration); }
+        finally { updatingConfiguration = wasUpdating; }
+        RefreshConfiguration();
     }
 
     private ConfigurationImage? ChosenImage => (ImageChoice.SelectedItem as ListViewItem)?.Tag as ConfigurationImage;

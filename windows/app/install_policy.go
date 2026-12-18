@@ -10,8 +10,11 @@ import (
 // validation, not discovery, UI state, or privileged execution. The shell adapter
 // supplies the same observations to initial and consent-time validation.
 type installPolicy struct {
-	support       SupportPolicy
-	images        func() ([]Image, error)
+	support SupportPolicy
+	images  func() ([]Image, error)
+	// optInImages are the brand's untested images that a plan may name
+	// once the person turns on "Show experimental" (#313). Nil offers none.
+	optInImages   func() ([]Image, error)
 	systemInfo    func() SystemInfo
 	checkPlatform func(InstallConfig) error
 	checkSpace    func(context.Context, InstallConfig) error
@@ -127,6 +130,16 @@ func (p installPolicy) gateScenario(cfg InstallConfig) error {
 		imgs, err := p.images()
 		if err != nil {
 			return fmt.Errorf("read tested image catalogue: %w", err)
+		}
+		// "Show experimental" (#313): the person chose to see untested
+		// images, so the brand's own untested entries count too. A custom
+		// ref is still gated below.
+		if cfg.AllowExperimental && p.optInImages != nil {
+			extra, err := p.optInImages()
+			if err != nil {
+				return fmt.Errorf("read experimental image catalogue: %w", err)
+			}
+			imgs = append(append([]Image{}, imgs...), extra...)
 		}
 		ok := false
 		for _, img := range imgs {

@@ -10,7 +10,10 @@ public sealed record ConfigurationImage(string Id, string Name, string ImageRef,
     bool Admitted, string AdmissionBlockedReason, bool RequiresMokEnrollment, string MokEnrollment, bool ContentVerified,
     string DesktopName = "", string Base = "", string Distinguisher = "", int MinDiskSizeGb = 0,
     // The official logo links and brand colour from its Bootables listing (ImageLook).
-    string Logo = "", string LogoDark = "", string Color = "");
+    string Logo = "", string LogoDark = "", string Color = "",
+    // Not tested yet: offered only after the person turns on "Show
+    // experimental" (#313). Never Admitted; the plan then opts in.
+    bool Experimental = false);
 public sealed record ConfigurationDefaults(int DiskSizeGb, string Encryption, string Bootloader, bool ComposeFs, bool WindowsLook);
 // NewVolume: the install makes a new, unencrypted drive for Linux from free
 // space on the BitLocker drive C: (the engine's new-volume offer).
@@ -108,6 +111,28 @@ public sealed class ConsumerConfiguration
     public string LinkNotice { get; private set; } = "";
     private MigrateRequest? pendingMigrate;
     public IReadOnlyList<ConfigurationImage> Images => catalogue?.Images ?? Array.Empty<ConfigurationImage>();
+    // "Show experimental" (#313): the engine lists systems that have not
+    // passed an install test, and the person chooses whether to see and
+    // pick them. Off until the person turns it on.
+    public bool HasExperimental => Images.Any(image => image.Experimental);
+    private bool showExperimental;
+    public bool ShowExperimental
+    {
+        get => showExperimental;
+        set
+        {
+            showExperimental = value;
+            // Hiding them again also lets go of one that was chosen.
+            if (!value && selected is { Experimental: true } && LinkedImage?.Id != selected.Id) selected = null;
+        }
+    }
+    // The systems the list shows: the tested ones, the untested ones once
+    // the person asked to see them, and the one a link named.
+    public IReadOnlyList<ConfigurationImage> OfferedImages =>
+        Images.Where(image => !image.Experimental || showExperimental || image.Id == LinkedImage?.Id).ToArray();
+    // Whether the plan may name this system: admitted, or untested and
+    // the person turned on Show experimental.
+    public bool CanChoose(ConfigurationImage image) => image.Admitted || (image.Experimental && showExperimental);
     // Null until the authenticated configuration has been read.
     public IReadOnlyList<ConfigurationStorage>? ObservedStorage => catalogue?.Storage;
     // The engine's detected apps, in its order. Every one starts checked.
@@ -138,6 +163,7 @@ public sealed class ConsumerConfiguration
             string.IsNullOrWhiteSpace(image.ImageRef) || image.Status is not ("green" or "experimental") ||
             (image.Admitted && image.AdmissionBlockedReason.Length != 0) ||
             (!image.Admitted && string.IsNullOrWhiteSpace(image.AdmissionBlockedReason)) ||
+            (image.Experimental && (image.Admitted || image.Status == "green")) ||
             (image.RequiresMokEnrollment != (image.MokEnrollment.Length != 0)) || image.MokEnrollment.Length > 32) ||
             images.Select(image => image.Id).Distinct(StringComparer.Ordinal).Count() != images.Length ||
             images.Select(image => image.ImageRef).Distinct(StringComparer.Ordinal).Count() != images.Length)
@@ -319,7 +345,7 @@ public sealed class ConsumerConfiguration
             if (catalogue is null) return "Read the authenticated image catalogue before choosing Linux.";
             if (ImageMismatch) return "The requested image does not match an available variant.";
             if (selected is null) return "Choose a variant above.";
-            if (!selected.Admitted) return selected.AdmissionBlockedReason;
+            if (!CanChoose(selected)) return selected.AdmissionBlockedReason;
             if (profileAccounts is not null)
             {
                 var names = new HashSet<string>(StringComparer.Ordinal) { Username };
@@ -373,7 +399,7 @@ public sealed class ConsumerConfiguration
             WindowsLook = WindowsLook, ReplaceWindows = ReplaceWindows, Bootloader = catalogue!.Defaults.Bootloader,
             ComposeFs = catalogue.Defaults.ComposeFs, StorageDrive = storage!.DriveLetter,
             ProfileAccounts = profileAccounts?.Select(account => new ProfileAccount { WindowsDir = account.WindowsDir, LinuxUser = account.LinuxUser }).ToList(),
-            Flatpaks = SelectedFlatpaks.ToList() };
+            Flatpaks = SelectedFlatpaks.ToList(), AllowExperimental = selected!.Experimental && showExperimental };
     }
 
     public void ApplyProfileAccounts(NativeInstallGrant grant)

@@ -65,6 +65,11 @@ type NativeConfigurationImage struct {
 	AdmissionBlockedReason string `json:"admissionBlockedReason"`
 	RequiresMokEnrollment  bool   `json:"requiresMokEnrollment"`
 	ContentVerified        bool   `json:"contentVerified"`
+	// Experimental: the image has not passed an install test, and this
+	// channel offers it only to a person who turns on "Show experimental"
+	// (#313). Such an image is not Admitted; a plan that sets
+	// AllowExperimental may still name it.
+	Experimental bool `json:"experimental"`
 }
 
 type NativeConfigurationDefaults struct {
@@ -190,7 +195,19 @@ func readNativeConfigurationTimed(ctx context.Context, roots []string, selectedR
 	if managed.restrictsImages() {
 		brand.HideCustomImage = true
 	}
-	catalogue, err := resolveImageCatalogue(brandFS, brandID, brand, policy, nil)
+	// "Show experimental" (#313): on a channel that offers only tested
+	// images, the brand's untested entries are listed too, not admitted,
+	// for a person to opt into. A trusted images.json or an organization's
+	// image list offers none.
+	_, trustedCatalogue := files["images.json"]
+	optIn := policy
+	optIn.ExperimentalImages = true
+	offerOptIn := !policy.ExperimentalImages && !trustedCatalogue && !managed.restrictsImages()
+	listed := policy
+	if offerOptIn {
+		listed = optIn
+	}
+	catalogue, err := resolveImageCatalogue(brandFS, brandID, brand, listed, nil)
 	if err != nil {
 		return snapshot, err
 	}
@@ -224,7 +241,13 @@ func readNativeConfigurationTimed(ctx context.Context, roots []string, selectedR
 			continue
 		}
 		admitted, reason := nativeImageAdmission(image, brand, policy)
-		images = append(images, NativeConfigurationImage{Image: image, Admitted: admitted, AdmissionBlockedReason: reason, RequiresMokEnrollment: image.MokEnroll != ""})
+		experimental := false
+		if !admitted && offerOptIn && image.Status != "green" {
+			if ok, _ := nativeImageAdmission(image, brand, optIn); ok {
+				experimental, reason = true, experimentalImageReason
+			}
+		}
+		images = append(images, NativeConfigurationImage{Image: image, Admitted: admitted, AdmissionBlockedReason: reason, RequiresMokEnrollment: image.MokEnroll != "", Experimental: experimental})
 	}
 	defaults := NativeConfigurationDefaults{DiskSizeGB: defaultHeadlessDiskSizeGB, Encryption: "none", Bootloader: "auto"}
 	if managed.DiskSizeGB != 0 {
@@ -384,6 +407,10 @@ func decodeNativeMetadataObject(data []byte, target any, required []string) erro
 	}
 	return json.Unmarshal(bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf}), target)
 }
+
+// experimentalImageReason is what an experimental image says until the
+// person turns on "Show experimental" and picks it.
+const experimentalImageReason = "This system has not passed an install test yet. Turn on Show experimental to choose it anyway."
 
 func nativeImageAdmission(image Image, brand Branding, policy SupportPolicy) (bool, string) {
 	if _, _, _, err := registryRef(image.ImageRef); err != nil || strings.ContainsAny(image.ImageRef, " \t\r\n") {

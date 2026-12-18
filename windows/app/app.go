@@ -433,7 +433,7 @@ var planSystemInfo = readPlanSystemInfo
 // validation access to App state, Wails events, or installation cancellation.
 func (a *App) installPolicy(systemInfo func() SystemInfo) installPolicy {
 	return installPolicy{
-		support: a.GetSupportPolicy(), images: a.GetImages, systemInfo: systemInfo,
+		support: a.GetSupportPolicy(), images: a.GetImages, optInImages: a.experimentalImages, systemInfo: systemInfo,
 		checkPlatform: validatePlatformConfig, checkSpace: checkInstallSpace, checkRoom: checkLinuxRoom,
 		profiles: resolveProfileAccounts, detectedApps: detectInstalledApps,
 		managed:       managedPolicyReader,

@@ -41,7 +41,9 @@ func bindNativeInstallPlan(snapshot NativeConfigurationSnapshot, plan InstallCon
 	if matches != 1 {
 		return nativeInstallPlanBinding{}, fmt.Errorf("the chosen image is not in the catalogue the engine observed")
 	}
-	if !image.Admitted {
+	// An experimental image is bound only for a plan that opted in
+	// ("Show experimental", #313).
+	if !image.Admitted && !(image.Experimental && plan.AllowExperimental) {
 		return nativeInstallPlanBinding{}, fmt.Errorf("%s", image.AdmissionBlockedReason)
 	}
 	binding.imageRef = image.Image.ImageRef
