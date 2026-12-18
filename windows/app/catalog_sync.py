@@ -16,10 +16,14 @@ Generated, never edited by hand:
   app/data/images.json             the catalog the app embeds and packaging/E2E read
   app/branding/tunaos/images.json  the TunaOS brand catalog
 
-The TunaOS brand shows a TunaOS image only when its evidence is a passing
-install run of this installer (a tuna-os/wootc or tuna-os/media-writer
-Actions run) and the image is a generic amd64 target of the pinned
-iso.tunaos.org catalog snapshot; the snapshot never grants support.
+The TunaOS brand lists TunaOS images first. It shows a TunaOS image only when
+its evidence is a passing install run of this installer (a tuna-os/wootc or
+tuna-os/media-writer Actions run) and the image is a generic amd64 target of
+the pinned iso.tunaos.org catalog snapshot; the snapshot never grants support.
+After them it lists every other green Windows offer of the shared catalog,
+in catalog order, so the systems that the Bootables intake brings in and an
+install run proves (Bluefin, Aurora, Bazzite and the rest) show in the TunaOS
+installer too.
 """
 import argparse
 import hashlib
@@ -160,15 +164,26 @@ def snapshot_candidates(snapshot):
 
 
 def tunaos_catalog(candidates, entries):
-    """Proven-only: a TunaOS candidate is shown only with a passing install run.
+    """TunaOS images first, then every other green offer of the shared catalog.
 
-    The backend is the reviewed one from the shared catalog. A snapshot backend
-    fact, when present, must agree with it.
+    A TunaOS image (ghcr.io/tuna-os/) is proven-only: it is shown only with a
+    passing install run. Its backend is the reviewed one from the shared
+    catalog, and a snapshot backend fact, when present, must agree with it.
+
+    Every other green image follows, in catalog order. The shared catalog is
+    where the Bootables intake lands (catalog/README.md, "Intake from
+    bootables.org"), and green needs evidence there, so the TunaOS installer
+    offers the Bootables systems that an install run has proven.
     """
     by_ref = {candidate["imageRef"]: candidate for candidate in candidates}
-    shown = []
+    shown, others = [], []
     for image, backend, run in entries:
-        if run is None or image["status"] != "green" or not image["imageRef"].startswith(TUNAOS_REPOSITORY_PREFIX):
+        if image["status"] != "green":
+            continue
+        if not image["imageRef"].startswith(TUNAOS_REPOSITORY_PREFIX):
+            others.append(image)
+            continue
+        if run is None:
             continue
         candidate = by_ref.get(image["imageRef"])
         require(candidate is not None,
@@ -177,7 +192,7 @@ def tunaos_catalog(candidates, entries):
                 f"{image['id']}: snapshot backend {candidate['backend']} conflicts with reviewed backend {backend}")
         shown.append(image)
     require(shown, "no TunaOS snapshot candidate has a passing install run")
-    return shown
+    return shown + others
 
 
 def render(value):

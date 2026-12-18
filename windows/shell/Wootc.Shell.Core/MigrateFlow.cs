@@ -2,7 +2,7 @@ using Wootc.Shell.Engine;
 
 namespace Wootc.Shell.Core;
 
-// The pages of "Move this PC to <distribution>". Each page is one step, in
+// The pages of "Install Linux beside Windows". Each page is one step, in
 // the order of the Linux and macOS apps: choose a system, account and disk,
 // review, progress, done. Status covers the automatic startup read. Manage
 // covers an installation that the engine found at startup.

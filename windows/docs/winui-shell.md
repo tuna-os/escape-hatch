@@ -200,7 +200,7 @@ The window shows one page at a time, in the order of the Linux and macOS apps.
 `Wootc.Shell.Core/MigrateFlow.cs` selects the page and holds its words.
 `MigrateFlowTests` tests them.
 
-1. Mode: "Move this PC to <distribution>" or "Write a USB installer".
+1. Mode: "Install Linux beside Windows" or "Write a USB installer".
 2. System: the list of systems from the engine, with stable systems first.
    The window does not choose a system. Only the `DefaultImage` policy can.
 3. Account and disk: user name, password, computer name, drive, disk size
@@ -229,7 +229,7 @@ Each control keeps its AutomationId.
 
 ## Write a USB installer
 
-The first screen offers two modes: "Move this PC to <distribution>" (the
+The first screen offers two modes: "Install Linux beside Windows" (the
 migration flow above, selected at start) and "Write a USB installer". Every
 brand has both; the TunaOS build is named "Escape Hatch".
 

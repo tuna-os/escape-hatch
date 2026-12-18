@@ -179,7 +179,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     // With both off, the window says the organization turned off the app.
     private void ShowPolicy()
     {
-        ShowModeChoice(MigrateModeChoice, MediaWriterText.MigrateMode(brand.Name), modes.MigrateAvailable);
+        ShowModeChoice(MigrateModeChoice, MediaWriterText.MigrateMode, modes.MigrateAvailable);
         ShowModeChoice(WriteModeChoice, MediaWriterText.WriteMode, modes.WriteAvailable);
         PolicyNotice.Message = PolicyText.Managed;
         PolicyNotice.IsOpen = policy.IsManaged;

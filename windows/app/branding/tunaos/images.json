@@ -148,5 +148,51 @@
     "composeFs": true,
     "family": "debian",
     "status": "green"
+  },
+  {
+    "id": "bluefin",
+    "name": "Bluefin",
+    "emoji": "🐟",
+    "base": "Universal Blue (Fedora)",
+    "desktop": "gnome",
+    "desktopName": "GNOME",
+    "imageRef": "ghcr.io/ublue-os/bluefin:stable",
+    "description": "The next generation Linux workstation — Bluefin's current release.",
+    "bootloader": "grub2",
+    "composeFs": false,
+    "family": "fedora",
+    "status": "green",
+    "mokEnroll": "universalblue"
+  },
+  {
+    "id": "aurora",
+    "name": "Aurora",
+    "emoji": "🌌",
+    "base": "Universal Blue (Fedora)",
+    "desktop": "kde",
+    "desktopName": "KDE Plasma",
+    "imageRef": "ghcr.io/ublue-os/aurora:stable",
+    "description": "Simply delightful — a clean, reliable KDE Plasma desktop for everyone.",
+    "bootloader": "grub2",
+    "composeFs": false,
+    "family": "fedora",
+    "status": "green",
+    "mokEnroll": "universalblue"
+  },
+  {
+    "id": "bazzite",
+    "name": "Bazzite",
+    "emoji": "🎮",
+    "base": "Universal Blue (Fedora)",
+    "desktop": "kde",
+    "desktopName": "KDE Plasma",
+    "imageRef": "ghcr.io/ublue-os/bazzite:stable",
+    "description": "The next generation of Linux gaming — Steam and game-ready drivers out of the box.",
+    "bootloader": "grub2",
+    "composeFs": false,
+    "family": "fedora",
+    "status": "green",
+    "mokEnroll": "universalblue",
+    "minDiskGiB": 40
   }
 ]

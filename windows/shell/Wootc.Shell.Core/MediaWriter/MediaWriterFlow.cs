@@ -403,7 +403,10 @@ public static class MediaWriterText
     public const string Writing = "Writing to the USB stick";
     public const string Verifying = "Checking the USB stick";
 
-    public static string MigrateMode(string distributionName) => $"Move this PC to {distributionName}";
+    // The mode installs beside Windows into root.disk, a file on the Windows
+    // drive, and changes no partition. "Move this PC to <distribution>" read
+    // as replacing Windows, and named only one distribution.
+    public const string MigrateMode = "Install Linux beside Windows";
 
     public static string Phase(string phase, string current) => phase switch
     {

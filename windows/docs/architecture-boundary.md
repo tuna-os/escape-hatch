@@ -149,7 +149,7 @@ backend change must pass wootc's explicit check for consistent boot policy.
 It must not silently change the installed boot chain. Private brand
 and enterprise overrides keep the public `Image` contract.
 
-### TunaOS: every snapshot image is a candidate, only proven images show
+### TunaOS brand: proven TunaOS images first, then every proven system
 
 `app/data/tunaos-catalog-snapshot.json` is the iso.tunaos.org
 `catalog-snapshot.json`, the image matrix of the ISO site.
@@ -167,6 +167,14 @@ shared catalog has the green status. Its evidence must also name an install run
 of this installer (`https://github.com/tuna-os/media-writer/actions/runs/<ID>`,
 or a `tuna-os/wootc` run from before the monorepo).
 `catalog_sync.py` writes these entries to `app/branding/tunaos/images.json`.
+
+After the TunaOS images, the same file lists every other green
+`windows-x86_64` offer of the shared catalog, in catalog order: Bluefin,
+Aurora, Bazzite and the systems that the Bootables intake
+(`catalog/README.md`, "Intake from bootables.org") proves with an install
+run. The TunaOS installer is the one that the release ships, so it offers
+every proven system, not TunaOS alone. Experimental offers stay out, as
+TunaOS ones do.
 `--candidates` lists each candidate as proven or unproven. Use the list to
 pick the next E2E runs.
 
