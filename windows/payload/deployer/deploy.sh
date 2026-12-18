@@ -1271,6 +1271,49 @@ harvest_mok_certs_from_image() {  # <stash>
     rm -f "$tarball"
 }
 
+# The MokManager password for every catalog entry with mokEnroll: upstream's
+# own (`ujust enroll-secure-boot-key`), so every Universal Blue guide the
+# person might find says the same thing we do.
+MOK_PASSWORD=universalblue
+
+# Install the Linux-side helper that finishes a missed key enrolment
+# (payload/migration/wootc-mok-rearm). Bluefin and Aurora boot a
+# Fedora-signed kernel, so a missed MokManager countdown starts Linux without
+# the key: GRUB records no refused start, the Windows recovery (#286) never
+# runs, and the modules signed with the key (v4l2loopback, xone, NVIDIA) are
+# refused. The helper asks for the key again from Linux and tells the person
+# what to do; it removes itself once the key is enrolled. Everything goes to
+# /etc, which bootc updates keep (they replace /usr). Best effort: a missing
+# helper must never stop a deploy.
+install_mok_rearm() {  # <cert stash> <deployment root>
+    local stash="$1" root="$2" src="${WOOTC_MIGRATION_SRC:-/usr/lib/wootc/migration}" dir cert n=0 f
+    for f in wootc-mok-rearm wootc-mok-rearm.service wootc-mok-rearm-notice.desktop; do
+        if [[ ! -f "$src/$f" ]]; then
+            err "  [WARN] MOK: $f is not in this initramfs; a missed blue screen is not finished from Linux"
+            return 0
+        fi
+    done
+    dir="$root/etc/wootc/mok"
+    rm -rf "$dir"
+    mkdir -p "$dir/certs" || { err "  [WARN] MOK: could not create ${dir#"$root"}"; return 0; }
+    while IFS= read -r cert; do
+        install -m644 "$cert" "$dir/certs/$(basename "$cert")" && n=$((n + 1))
+    done < <(find "$stash" -type f -name '*.der' 2>/dev/null | sort)
+    if [[ "$n" -eq 0 ]]; then
+        rm -rf "$dir"
+        err "  MOK: no certs harvested; no Linux-side helper installed"
+        return 0
+    fi
+    install -m755 "$src/wootc-mok-rearm" "$dir/wootc-mok-rearm"
+    printf 'MOK_PASSWORD=%s\n' "$MOK_PASSWORD" > "$dir/mok.conf"
+    chmod 0644 "$dir/mok.conf"
+    install -D -m644 "$src/wootc-mok-rearm.service" "$root/etc/systemd/system/wootc-mok-rearm.service"
+    mkdir -p "$root/etc/systemd/system/multi-user.target.wants"
+    ln -sf ../wootc-mok-rearm.service "$root/etc/systemd/system/multi-user.target.wants/wootc-mok-rearm.service"
+    install -D -m644 "$src/wootc-mok-rearm-notice.desktop" "$root/etc/xdg/autostart/wootc-mok-rearm-notice.desktop"
+    err "  MOK: Linux-side helper installed (/etc/wootc/mok, ${n} cert(s)); it finishes a missed blue screen"
+}
+
 # Import <module>... with the installed system's Python, from the helpers the
 # deployer staged in /var/usrlocal/lib/wootc. An ostree or classic deployment
 # is a complete root, so it is chrooted into. A composefs deployment directory
@@ -3614,6 +3657,41 @@ GRUBEOF
         /mnt/ntfs/wootc/install/flatpak-install.json
     vstage "flatpaks-done"
 
+    # ── MOK cert harvest (#248) — must happen HERE, while trees exist ──────
+    # queue_mok_enrollment runs after /mnt/verify is unmounted and the verify
+    # loop detached, so a $DEPLOY_ROOT glob there dereferences an empty mount
+    # point — found=0 forever, on EVERY image (run 32624885089 reported "no
+    # distribution certs" on bazzite:stable for exactly this reason). And even
+    # while mounted, a composefs deployment's on-disk /usr is a stub and its
+    # /etc only the writable upper layer, so the cert bazzite actually ships —
+    # /etc/pki/akmods/certs/akmods-ublue.der, the exact file its own
+    # `ujust enroll-secure-boot-key` imports — appears in NEITHER tree. The
+    # container image is the one place image /etc content is always readable
+    # (podman materializes the full rootfs; the scratch teardown comes later).
+    # Harvest to tmpfs now; enrollment imports from the stash.
+    MOK_CERT_STASH=/run/wootc-mok-certs
+    if [[ "$(read_cmdline wootc.mok "")" == "enroll" ]]; then
+        mkdir -p "$MOK_CERT_STASH"
+        shopt -s nullglob
+        for _c in "$DEPLOY_ROOT"/usr/share/ublue-os/sb_pubkey.der \
+                  "$DEPLOY_ROOT"/etc/pki/akmods/certs/*.der \
+                  "$DEPLOY_ROOT"/usr/share/ublue-os/certs/*.der; do
+            cp -f "$_c" "$MOK_CERT_STASH/" 2>/dev/null \
+                && err "  MOK: cert harvested from deployment: $(basename "$_c")"
+        done
+        shopt -u nullglob
+        if ! compgen -G "$MOK_CERT_STASH/*.der" >/dev/null; then
+            err "  MOK: deployment tree carries no certs (composefs keeps image /etc out of it) — asking the container image"
+            harvest_mok_certs_from_image "$MOK_CERT_STASH" || true
+            while IFS= read -r _c; do
+                err "  MOK: cert harvested from container image: ${_c#"$MOK_CERT_STASH"/}"
+            done < <(find "$MOK_CERT_STASH" -type f -name '*.der' 2>/dev/null)
+        fi
+        # Before the relabel below, which labels /etc/wootc, /etc/systemd/system
+        # and /etc/xdg/autostart with the helper in them.
+        install_mok_rearm "$MOK_CERT_STASH" "$DEPLOY_ROOT" || true
+    fi
+
     # Files written by this initramfs do not automatically inherit the target
     # deployment's SELinux labels. Mode 0755 is not enough: on enforcing
     # Bluefin an unlabeled /var/usrlocal/bin/wootc-go-native exists and resolves
@@ -3667,38 +3745,6 @@ GRUBEOF
             exit 1
         fi
         log "  [PASS] Phase-3 executable present; SELinux is permissive/disabled — labels not required (setfiles absent)"
-    fi
-
-    # ── MOK cert harvest (#248) — must happen HERE, while trees exist ──────
-    # queue_mok_enrollment runs after /mnt/verify is unmounted and the verify
-    # loop detached, so a $DEPLOY_ROOT glob there dereferences an empty mount
-    # point — found=0 forever, on EVERY image (run 32624885089 reported "no
-    # distribution certs" on bazzite:stable for exactly this reason). And even
-    # while mounted, a composefs deployment's on-disk /usr is a stub and its
-    # /etc only the writable upper layer, so the cert bazzite actually ships —
-    # /etc/pki/akmods/certs/akmods-ublue.der, the exact file its own
-    # `ujust enroll-secure-boot-key` imports — appears in NEITHER tree. The
-    # container image is the one place image /etc content is always readable
-    # (podman materializes the full rootfs; the scratch teardown comes later).
-    # Harvest to tmpfs now; enrollment imports from the stash.
-    MOK_CERT_STASH=/run/wootc-mok-certs
-    if [[ "$(read_cmdline wootc.mok "")" == "enroll" ]]; then
-        mkdir -p "$MOK_CERT_STASH"
-        shopt -s nullglob
-        for _c in "$DEPLOY_ROOT"/usr/share/ublue-os/sb_pubkey.der \
-                  "$DEPLOY_ROOT"/etc/pki/akmods/certs/*.der \
-                  "$DEPLOY_ROOT"/usr/share/ublue-os/certs/*.der; do
-            cp -f "$_c" "$MOK_CERT_STASH/" 2>/dev/null \
-                && err "  MOK: cert harvested from deployment: $(basename "$_c")"
-        done
-        shopt -u nullglob
-        if ! compgen -G "$MOK_CERT_STASH/*.der" >/dev/null; then
-            err "  MOK: deployment tree carries no certs (composefs keeps image /etc out of it) — asking the container image"
-            harvest_mok_certs_from_image "$MOK_CERT_STASH" || true
-            while IFS= read -r _c; do
-                err "  MOK: cert harvested from container image: ${_c#"$MOK_CERT_STASH"/}"
-            done < <(find "$MOK_CERT_STASH" -type f -name '*.der' 2>/dev/null)
-        fi
     fi
 
     vstage "verify-complete (all stages passed; Phase-2 ESP is staged)"
@@ -3807,8 +3853,8 @@ queue_mok_enrollment() {
         fi
         # The password matches upstream's documented one so every existing
         # Bazzite guide the user might find says the same thing we do.
-        if printf 'universalblue\nuniversalblue\n' | mokutil --import "$cert" >/dev/null 2>&1; then
-            err "  MOK enrollment queued: $(basename "$cert") (password: universalblue)"
+        if printf '%s\n%s\n' "$MOK_PASSWORD" "$MOK_PASSWORD" | mokutil --import "$cert" >/dev/null 2>&1; then
+            err "  MOK enrollment queued: $(basename "$cert") (password: ${MOK_PASSWORD})"
             err "  MOK: pending requests now: $(mokutil --list-new 2>/dev/null | grep -c 'Subject:' || echo '?')"
             MOK_QUEUED=1
         else
@@ -3863,7 +3909,7 @@ rearm_bootnext
 if [[ "$MOK_QUEUED" == 1 ]]; then
     # The next boot shows firmware's blue "MOK management" screen — scary if
     # unannounced, routine if explained. Hold this screen long enough to read.
-    splash_set "One more one-time step: a blue 'MOK management' screen appears next. Choose Enroll MOK, then Continue, then Yes, and type the password: universalblue"
+    splash_set "One more one-time step: a blue 'MOK management' screen appears next. Choose Enroll MOK, then Continue, then Yes, and type the password: ${MOK_PASSWORD}"
     sleep 18 2>/dev/null || true
 elif [[ -n "$WOOTC_OBSERVED" || -n "$WOOTC_REARMED" ]]; then
     splash_set "All set! Starting your new Linux system..."

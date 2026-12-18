@@ -361,6 +361,12 @@ The PC did not enroll the key, so the new system cannot start yet.
 A black screen says so, and after a few seconds Windows starts.
 When the installer opens, click **Continue**, and the blue screen comes back.
 
+**If you miss the blue screen on Bluefin or Aurora.** These systems start anyway, but some drivers wait for the key, for example a virtual camera, an Xbox controller or an NVIDIA graphics card.
+After you sign in, a message says that one more restart finishes setting up drivers.
+Click **Restart now** in the message, or restart the PC. The blue screen comes back; do the steps above.
+After **Reboot**, Windows starts. Open the installer and click **Restart into** your system.
+The message comes back at each start until the key is enrolled, and then it goes away for good.
+
 **If Windows starts after the enrollment.** After the enrollment, your PC can start Windows and not the new system.
 Your files and the new system are safe.
 When you sign in to Windows, the installer opens and shows **Continue**. Click **Continue**.

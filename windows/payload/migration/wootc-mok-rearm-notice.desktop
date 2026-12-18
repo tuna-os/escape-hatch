@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Finish setting up drivers
+Comment=Tells you how to finish the one-time Secure Boot key setup for your drivers
+Exec=/usr/bin/bash /etc/wootc/mok/wootc-mok-rearm notice
+Icon=system-reboot
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
+X-GNOME-Autostart-Delay=5

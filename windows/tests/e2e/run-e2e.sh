@@ -126,7 +126,7 @@ for arg in "$@"; do
         --uninstall-check) WOOTC_E2E_UNINSTALL=1 ;;  # after Windows returns: prove leaving works
         --replace-windows) REPLACE_WINDOWS=true ;;  # #35 stage 1: make room after C:, then give it back
         --remove-windows) REMOVE_WINDOWS=true ;;  # #35 stage 4: after stage 3, delete Windows; the run ends in Linux
-        --mok-miss-first) MOK_MISS_FIRST=true ;;  # #286: let the first MokManager countdown run out, then recover
+        --mok-miss-first) MOK_MISS_FIRST=true ;;  # #286: let the first MokManager countdown run out, then recover (from Windows, or from Linux on a Fedora-signed kernel)
         --fault-inject=*) FAULT_INJECT="${arg#--fault-inject=}" ; RECOVERY_CHECK=true ;;
         --recovery-check) RECOVERY_CHECK=true ;;
         --offline)      OFFLINE=true ;;  # guest has no NIC; deploy from a pre-staged bundle (#217)
@@ -4703,9 +4703,11 @@ pass "Phase 2 Linux boot scheduled through BCD one-shot entry (bootsequence veri
 # feed reports failure itself and warns after 12 consecutive misses.
 MOK_PENDING=false
 MOK_EXTRA=0
+MOK_QUEUED_AT_DEPLOY=false
 snapshot_serial || true
 if grep -aq 'MOK enrollment queued' "$PTY" 2>/dev/null; then
     MOK_PENDING=true
+    MOK_QUEUED_AT_DEPLOY=true
     MOK_EXTRA=300
 fi
 qga_powershell 'cmd.exe /c "shutdown.exe /a >NUL 2>&1 & shutdown.exe /r /t 1 /f >NUL 2>&1"' >/dev/null 2>&1 || true
@@ -4916,6 +4918,16 @@ while ! past_deadline "$BOOT_DEADLINE"; do
         wootc_phase_boundary
         continue
     fi
+    # Bluefin and Aurora boot a Fedora-signed kernel: after the missed
+    # countdown GRUB starts Linux without the key, and Windows never comes.
+    # The Linux helper takes over (mok_linux_rearm_check, after the first
+    # boot settles); read this boot from its kernel start.
+    if mok_miss_consuming && _mok_linux_at=$(mok_miss_linux_offset "$PTY" "$MOK_DELIBERATE_MISS_BYTE"); then
+        mok_miss_linux_started
+        LAST_BYTE=$((MOK_DELIBERATE_MISS_BYTE + _mok_linux_at))
+        wootc_phase_boundary
+        continue
+    fi
     # The deliberately missed countdown's screens are consumed, not read
     # (see mok_miss_consuming); Windows answering QGA above ends it.
     if [ "$CURRENT_BYTE" -gt "$LAST_BYTE" ] && mok_miss_consuming; then
@@ -5117,6 +5129,17 @@ elif qga_windows_probe; then
     exit 1
 else
     warn "Phase 2's first boot did not report settled within ${WOOTC_E2E_FIRSTBOOT_SETTLE_SECS:-1200}s; the checks below decide"
+fi
+
+# ── Step 8a': the Secure Boot key, from Linux ──────────────────────────────
+# A missed countdown on a Fedora-signed kernel (bluefin, aurora) is finished
+# from Linux: the helper asks for the key again, a restart shows the blue
+# screen, and the run goes on in Linux on the enrolled boot. An answered blue
+# screen leaves the key enrolled and the helper removed.
+if [ "$MOK_MISS_LINUX" = true ]; then
+    mok_linux_rearm_check "$PHASE2_GUID" phase2_monitor_reset || { capture_vm_diagnostics; exit 1; }
+elif [ "$MOK_QUEUED_AT_DEPLOY" = true ]; then
+    mok_linux_enrolled_check
 fi
 
 # ── Step 8b (rung 3): graduate Phase 2 → a native disk ──────────────────────

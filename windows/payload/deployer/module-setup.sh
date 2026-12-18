@@ -159,6 +159,11 @@ install() {
     inst /usr/lib/wootc/migration/wootc-remove-windows-offer.timer
     inst /usr/lib/wootc/migration/wootc-remove-windows-notice
     inst /usr/lib/wootc/migration/wootc-remove-windows-notice.desktop
+    # The Linux-side finish of a missed MokManager countdown: deploy.sh
+    # installs these into the target's /etc for images with mokEnroll.
+    inst /usr/lib/wootc/migration/wootc-mok-rearm || return 1
+    inst /usr/lib/wootc/migration/wootc-mok-rearm.service || return 1
+    inst /usr/lib/wootc/migration/wootc-mok-rearm-notice.desktop || return 1
     inst /usr/lib/wootc/99wootc-boot/wootc-umount-host.sh
 
     # User Data Bridge (native passthrough) unit files, injected into the

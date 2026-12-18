@@ -97,7 +97,10 @@ select_off() {  # select_off <category>
     local f exec bad=""
     for f in "$MIG"/*.desktop; do
         exec=$(sed -n 's/^Exec=//p' "$f" | head -1)
-        [[ "$exec" == /var/usrlocal/bin/* ]] || bad+=" ${f##*/}:$exec"
+        # The MOK helper lives in /etc (wootc-mok-rearm: it must outlive bootc
+        # updates and removes itself), started through an absolute bash.
+        [[ "$exec" == /var/usrlocal/bin/* || "$exec" == "/usr/bin/bash /etc/wootc/"* ]] \
+            || bad+=" ${f##*/}:$exec"
     done
     [ -z "$bad" ] || { echo "bare Exec=:$bad"; false; }
 }

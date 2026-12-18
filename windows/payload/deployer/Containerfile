@@ -154,6 +154,8 @@ RUN for bin in wootc-json-check wootc-ntfs-state-write conmon crun podman skopeo
         { echo "FATAL: Windows-app Flatpak map missing from initramfs (no selected app could be installed)"; exit 1; } && \
     lsinitrd /out/deployer-initramfs.img | grep -q "usr/lib/wootc/migration/wootc-cfs-boot" || \
         { echo "FATAL: composefs boot-entry helper missing from initramfs"; exit 1; } && \
+    lsinitrd /out/deployer-initramfs.img | grep -q "usr/lib/wootc/migration/wootc-mok-rearm.service" || \
+        { echo "FATAL: Linux-side MOK helper missing from initramfs (a missed blue screen would leave drivers off)"; exit 1; } && \
     lsinitrd /out/deployer-initramfs.img | grep -q "usr/lib/systemd/systemd-cryptsetup" || \
         { echo "FATAL: systemd-cryptsetup missing from initramfs"; exit 1; }
 
