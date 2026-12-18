@@ -25,6 +25,9 @@
 # vm_screendump, demo_sendkeys, info/pass/warn/fail/infra_fail/product_pass.
 
 STANDARD_USER_NAME="wootcperson"
+# gui_prepare_account (lib/gui-session.sh) accepts this autologon account.
+# shellcheck disable=SC2034 # read by lib/gui-session.sh
+GUI_STANDARD_ACCOUNT="$STANDARD_USER_NAME"
 STANDARD_USER_SID=""
 STANDARD_USER_PROMPTS=0
 STANDARD_USER_LAST_CONSENT=""
@@ -63,8 +66,11 @@ $name = "'"$STANDARD_USER_NAME"'"
 $pw = ConvertTo-SecureString "'"$pw"'" -AsPlainText -Force
 if (Get-LocalUser -Name $name -ErrorAction SilentlyContinue) { Remove-LocalUser -Name $name }
 $u = New-LocalUser -Name $name -Password $pw -FullName "Wootc Person" -PasswordNeverExpires -AccountNeverExpires
-Add-LocalGroupMember -SID "S-1-5-32-545" -Member $u
-if (@(Get-LocalGroupMember -SID "S-1-5-32-544" | Where-Object { $_.SID.Value -eq $u.SID.Value }).Count -ne 0) { throw "the standard account is an administrator" }
+# New-LocalUser may already have added it to Users; adding twice throws.
+try { Add-LocalGroupMember -SID "S-1-5-32-545" -Member $u -ErrorAction Stop } catch { if ($_.FullyQualifiedErrorId -notlike "MemberExists*") { throw } }
+# Get-LocalGroupMember throws on an unresolvable member; net.exe does not.
+$adminText = (net.exe localgroup Administrators) -join "`n"
+if ($adminText -match ("(?m)^(.*\\)?" + [regex]::Escape($name) + "\s*$")) { throw "the standard account is an administrator" }
 $sys = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System"
 # 3 is the Windows default: a standard account is asked for credentials.
 Set-ItemProperty -LiteralPath $sys -Name ConsentPromptBehaviorUser -Value 3 -Type DWord
@@ -74,7 +80,7 @@ Set-ItemProperty -LiteralPath $wl -Name DefaultUserName -Value $name
 Set-ItemProperty -LiteralPath $wl -Name DefaultPassword -Value "'"$pw"'"
 Set-ItemProperty -LiteralPath $wl -Name DefaultDomainName -Value "."
 $p = Get-ItemProperty -LiteralPath $sys
-$admins = @(Get-LocalGroupMember -SID "S-1-5-32-544" | ForEach-Object { $_.Name }) -join ","
+$admins = ((net.exe localgroup Administrators) | Where-Object { $_ -and $_ -notmatch "^(Alias|Comment|Members|---|The command)" }) -join ","
 Write-Output ("uac: ConsentPromptBehaviorUser=" + $p.ConsentPromptBehaviorUser + " PromptOnSecureDesktop=" + $p.PromptOnSecureDesktop + " EnableLUA=" + $p.EnableLUA)
 Write-Output ("administrators: " + $admins)
 Write-Output ("standard-user-ready sid=" + $u.SID.Value)' 2>&1 | tr -d '\r') || {

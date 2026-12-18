@@ -23,7 +23,11 @@ $log = "C:\OEM\wootc-e2e.log"
 try {
     $wl = Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"
     $name = [string]$wl.DefaultUserName
-    if ($wl.AutoAdminLogon -ne "1" -or $name -notin @("wootc", "Docker")) {
+    $fixture = @("wootc", "Docker")
+    # A standard-account run (lib/standard-user.sh) signed in to its own account.
+    $standard = "'"${GUI_STANDARD_ACCOUNT:-}"'"
+    if ($standard) { $fixture += $standard }
+    if ($wl.AutoAdminLogon -ne "1" -or $name -notin $fixture) {
         throw "autologon fixture account is missing or unexpected"
     }
     if ($wl.DefaultDomainName -and $wl.DefaultDomainName -notin @(".", $env:COMPUTERNAME)) {
