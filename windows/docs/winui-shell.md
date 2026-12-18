@@ -347,6 +347,12 @@ The window uses the WinUI `TitleBar` control with `ExtendsContentIntoTitleBar`.
 Its title is the whole window title, because Windows names the window by what the title bar shows.
 The card is centred with a maximum width of 760 epx, and the main action of each step sits at the right.
 
+- The window opens wide enough for the card at the display's scale, centred in the work area (`WindowPlacement`).
+- `app.manifest` declares per-monitor DPI awareness (PerMonitorV2), so text stays sharp at 125% and other fractional scales.
+- The executable, the window, the taskbar and the title bar show the app icon: the brand's `icon.ico`, else the app icon (`app/build/windows/icon.ico`).
+- The list of systems scrolls inside its own box, at most 360 epx high, so the options and **Next** stay on screen.
+- A wheel turn that no scrolling control takes scrolls the page, so the wheel keeps working wherever the pointer is.
+
 ### Fluent design rules
 
 The shell follows the [design guidance for Windows apps](https://learn.microsoft.com/windows/apps/design/).

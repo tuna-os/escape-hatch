@@ -89,8 +89,10 @@
       <TextBlock x:Name="SystemStep" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" AutomationProperties.AutomationId="SystemStep" />
       <TextBlock x:Name="SystemTitle" Style="{StaticResource SubtitleTextBlockStyle}" AutomationProperties.HeadingLevel="Level2" AutomationProperties.AutomationId="SystemTitle" />
       <TextBlock x:Name="SystemIntro" TextWrapping="Wrap" />
-      <!-- No system is chosen for the person: focus does not select. -->
-      <ListView x:Name="ImageChoice" SelectionMode="Single" SingleSelectionFollowsFocus="False" MinHeight="64" AutomationProperties.Name="System" SelectionChanged="ConfigurationChanged" AutomationProperties.AutomationId="ImageChoice" />
+      <!-- No system is chosen for the person: focus does not select. The
+           list scrolls inside its own box, so however many systems the
+           catalog lists, the options and Next stay on screen. -->
+      <ListView x:Name="ImageChoice" SelectionMode="Single" SingleSelectionFollowsFocus="False" MinHeight="64" MaxHeight="360" Padding="0,4,0,4" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="{StaticResource ControlCornerRadius}" AutomationProperties.Name="System" SelectionChanged="ConfigurationChanged" AutomationProperties.AutomationId="ImageChoice" />
       <CheckBox x:Name="LinuxWindowsLook" Content="Use a familiar Windows appearance" Checked="ConfigurationChanged" Unchecked="ConfigurationChanged" AutomationProperties.AutomationId="LinuxWindowsLook" />
       <StackPanel x:Name="AppsPanel" Visibility="Collapsed" Spacing="8" AutomationProperties.AutomationId="AppsPanel">
         <TextBlock Text="Apps" Style="{StaticResource BodyLargeStrongTextBlockStyle}" AutomationProperties.HeadingLevel="Level3" />

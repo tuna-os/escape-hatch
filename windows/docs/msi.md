@@ -30,6 +30,15 @@ folder choice.
 A silent install (`/qn`) or a basic one (`/qb`) shows no finish page. It
 never opens the app.
 
+The screens show the brand's artwork in place of the WiX defaults: a panel in
+the brand's accent colour with its logo on the welcome and finish screens,
+and the logo at the right of the banner on the others. The brand's logo is
+`app/branding/<brand>/logo.svg`, else its `icon.ico`, else the app icon.
+`shell/packaging/msi/make-artwork.py` draws the bitmaps into
+`shell/packaging/msi/artwork/<brand>/`. Run it after a brand's logo or accent
+changes, and commit the result. The Start menu shortcut and the "Installed
+apps" entry use the app's own icon.
+
 ## Silent install and removal
 
 Open an administrator command prompt. To install with no user interface and

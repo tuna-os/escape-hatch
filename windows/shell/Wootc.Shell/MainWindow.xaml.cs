@@ -79,6 +79,11 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         // The content draws under a Windows 11 title bar of its own.
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
+        PlaceWindow();
+        ShowAppIcon();
+        // A wheel turn that no scrolling control took scrolls the page, so
+        // the wheel keeps working wherever the pointer is (#311).
+        WindowRoot.AddHandler(UIElement.PointerWheelChangedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler(PageWheel), false);
         AppsDisclosure.Text = ConsumerConfiguration.AppsDisclosure;
         PreviewStatus.Text = MigrateFlow.Intro;
         SystemIntro.Text = MigrateFlow.SystemIntro;
@@ -211,6 +216,47 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         content.Children.Add(new TextBlock { Text = PolicyText.TurnedOff, TextWrapping = TextWrapping.Wrap });
         choice.Content = content;
         AutomationProperties.SetName(choice, $"{label}. {PolicyText.TurnedOff}");
+    }
+
+    // The first size fits the card at the display's scale (WindowPlacement),
+    // centred in the work area, so the window opens without wide empty space.
+    private void PlaceWindow()
+    {
+        try
+        {
+            var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+            uint dpi = GetDpiForWindow(hwnd);
+            var area = Microsoft.UI.Windowing.DisplayArea.GetFromWindowId(AppWindow.Id, Microsoft.UI.Windowing.DisplayAreaFallback.Nearest).WorkArea;
+            var place = WindowPlacement.Initial(dpi == 0 ? 1 : dpi / 96.0, area.X, area.Y, area.Width, area.Height);
+            AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(place.X, place.Y, place.Width, place.Height));
+        }
+        catch (Exception) { /* Windows keeps its own size. */ }
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(IntPtr hwnd);
+
+    // The app's icon on the taskbar, in Alt+Tab and in the title bar.
+    private void ShowAppIcon()
+    {
+        string icon = Path.Combine(AppContext.BaseDirectory, "Branding", "AppIcon.ico");
+        if (!File.Exists(icon)) return;
+        try
+        {
+            AppWindow.SetIcon(icon);
+            AppTitleBar.IconSource = new ImageIconSource { ImageSource = new BitmapImage(new Uri(icon)) };
+        }
+        catch (Exception) { /* The window keeps the default icon. */ }
+    }
+
+    private void PageWheel(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs args)
+    {
+        var point = args.GetCurrentPoint(RootScroll);
+        if (point.Properties.IsHorizontalMouseWheel || RootScroll.ScrollableHeight <= 0) return;
+        double offset = Math.Clamp(RootScroll.VerticalOffset - point.Properties.MouseWheelDelta, 0, RootScroll.ScrollableHeight);
+        if (offset == RootScroll.VerticalOffset) return;
+        RootScroll.ChangeView(null, offset, null, true);
+        args.Handled = true;
     }
 
     // Local, validated brand assets render before any elevation request and
@@ -734,8 +780,12 @@ public sealed partial class MainWindow : Window, IE2EDriveView
 
     private ConfigurationImage? ChosenImage => (ImageChoice.SelectedItem as ListViewItem)?.Tag as ConfigurationImage;
 
-    private void SelectImageItem(ConfigurationImage? image) =>
+    private void SelectImageItem(ConfigurationImage? image)
+    {
         ImageChoice.SelectedItem = ImageChoice.Items.OfType<ListViewItem>().FirstOrDefault(item => image is not null && (item.Tag as ConfigurationImage)?.Id == image.Id);
+        // The list scrolls in its own box: keep the chosen system in view.
+        if (ImageChoice.SelectedItem is { } selected) ImageChoice.ScrollIntoView(selected);
+    }
 
     // What the selected image needs on the selected drive beside its Linux
     // disk, from the engine (GetNativeInstallSpace). Until it answers the form

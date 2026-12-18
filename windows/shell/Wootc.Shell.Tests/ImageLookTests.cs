@@ -116,3 +116,45 @@ public sealed class ImageLookTests
         Assert.True(withLogo > 0, "No catalog image has a logo");
     }
 }
+
+public sealed class WindowPlacementTests
+{
+    [Theory]
+    [InlineData(1.0)]
+    [InlineData(1.25)]
+    [InlineData(1.5)]
+    [InlineData(2.0)]
+    public void TheWindowFitsTheCardAtEveryScale(double scale)
+    {
+        var placement = WindowPlacement.Initial(scale, 0, 0, 3840, 2160);
+        Assert.True(placement.Width >= WindowPlacement.CardWidth * scale);
+        Assert.Equal((int)Math.Round(WindowPlacement.Width * scale), placement.Width);
+        Assert.Equal((3840 - placement.Width) / 2, placement.X);
+    }
+
+    [Fact]
+    public void TheWindowNeverRunsPastTheWorkArea()
+    {
+        var placement = WindowPlacement.Initial(1.5, 100, 40, 1280, 680);
+        Assert.Equal(680, placement.Height);
+        Assert.True(placement.Width <= 1280);
+        Assert.Equal(40, placement.Y);
+        Assert.True(placement.X >= 100 && placement.X + placement.Width <= 1380);
+    }
+
+    [Fact]
+    public void AnUnreadableScaleCountsAsOne() =>
+        Assert.Equal(WindowPlacement.Width, WindowPlacement.Initial(double.NaN, 0, 0, 4000, 4000).Width);
+
+    // Per-monitor DPI awareness keeps text sharp at fractional scales.
+    [Fact]
+    public void TheShellDeclaresPerMonitorV2DpiAwareness()
+    {
+        string root = AppContext.BaseDirectory;
+        for (var dir = new DirectoryInfo(root); dir is not null; dir = dir.Parent)
+            if (File.Exists(Path.Combine(dir.FullName, "shell", "global.json"))) { root = dir.FullName; break; }
+        var manifest = System.Xml.Linq.XDocument.Load(Path.Combine(root, "shell", "Wootc.Shell", "app.manifest"));
+        var awareness = manifest.Descendants(System.Xml.Linq.XName.Get("dpiAwareness", "http://schemas.microsoft.com/SMI/2016/WindowsSettings")).Single();
+        Assert.StartsWith("PerMonitorV2", awareness.Value.Trim());
+    }
+}
