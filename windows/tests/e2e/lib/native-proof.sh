@@ -24,7 +24,7 @@ if ("'"$mode"'" -eq "return") {
     # A standard account opens the app itself from the Run box
     # (standard_user_keyboard_launch): a scheduled task cannot bring the
     # elevation prompt of a standard account to the front.
-    if ("'"$(standard_user_launch_flag)"'" -eq "true") {
+    if ("'"${STANDARD_USER:-false}"'" -eq "true") {
         $open | Set-Content -LiteralPath (Join-Path $env:WINDIR "wootc-e2e-return.cmd") -Encoding ascii
     } else {
         $lines += $open[1..3]
@@ -94,7 +94,8 @@ native_proof_capture_return() {
 
 native_proof_observe_return() {
     native_proof_schedule return || return 1
-    if [ "$(standard_user_launch_flag)" = true ]; then
+    # lib/standard-user.sh is loaded only on standard-account runs.
+    if [ "${STANDARD_USER:-false}" = true ]; then
         standard_user_keyboard_launch wootc-e2e-return || { fail "Standard account: could not reopen the app from the Run box"; return 1; }
     fi
     local deadline state journey suffix
@@ -102,7 +103,7 @@ native_proof_observe_return() {
     state=""
     while ! past_deadline "$deadline"; do
         # A standard account's reopened app asks for the administrator again.
-        standard_user_answer_uac || true
+        if [ "${STANDARD_USER:-false}" = true ]; then standard_user_answer_uac || true; fi
         state=$(qga_powershell '$d="'"$NATIVE_PROOF_GUEST"'"; if (Test-Path "$d\return.error") { Get-Content "$d\return.error" -Raw; exit 1 }; if (Test-Path "$d\return.done") { "observed" }' 2>/dev/null) || {
             fail "Native return observer failed: $state"; return 1;
         }

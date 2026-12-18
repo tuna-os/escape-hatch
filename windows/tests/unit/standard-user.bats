@@ -134,13 +134,17 @@ standard_user_keyboard_launch wootc-e2e-return
     proof="$BATS_TEST_DIRNAME/../e2e/lib/native-proof.sh"
     body=$(awk '/^native_proof_observe_return\(\) \{/{on=1} on{print} on && /^}$/{exit}' "$proof")
     [[ "$body" == *'standard_user_keyboard_launch wootc-e2e-return'* ]]
-    [[ "$body" == *'standard_user_answer_uac || true'* ]]
+    [[ "$body" == *'if [ "${STANDARD_USER:-false}" = true ]; then standard_user_answer_uac || true; fi'* ]]
     grep -Fq 'wootc-e2e-return.cmd' "$proof"
 }
 
 @test "the launch block skips schtasks /Run only through the standard-account flag" {
     runner="$BATS_TEST_DIRNAME/../e2e/run-e2e.sh"
-    grep -Fq 'keyboardLaunch = \$$(standard_user_launch_flag)' "$runner"
+    grep -Fq 'keyboardLaunch = \$$([ "${STANDARD_USER:-false}" = true ] && echo true || echo false)' "$runner"
+    # lib/standard-user.sh is loaded only on standard-account runs: the
+    # runner and native-proof.sh must not call its functions unguarded
+    # (admin run 50264527454 rendered "$keyboardLaunch = $").
+    ! grep -n 'standard_user_launch_flag' "$runner" "$BATS_TEST_DIRNAME/../e2e/lib/native-proof.sh"
     grep -Fq 'standard_user_keyboard_launch ||' "$runner"
     grep -Fq 'wootc-e2e-launch.cmd' "$runner"
     # The block is single-quoted bash around PowerShell: a stray single quote

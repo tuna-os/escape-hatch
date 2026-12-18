@@ -36,10 +36,12 @@ function Observe($Journey, $Required) {
     [uint32]$foregroundProcess = 0
     [NativeProofDesktop]::GetWindowThreadProcessId([NativeProofDesktop]::GetForegroundWindow(), [ref]$foregroundProcess) | Out-Null
     if ($foregroundProcess -ne $process.Id) {
-        if ($Mode -eq 'continue') {
+        if ($Mode -in 'return','continue') {
             # #276: the logon task, not this session's input, opened the app,
             # so Windows can refuse to bring it forward. One Alt press gives
             # this process the right to do so; it types nothing into the app.
+            # A standard account's reopened app is behind after its UAC
+            # prompts close (run 50264514414 timed out on return here).
             [NativeProofDesktop]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero)
             [NativeProofDesktop]::keybd_event(0x12, 0, 2, [UIntPtr]::Zero)
         }

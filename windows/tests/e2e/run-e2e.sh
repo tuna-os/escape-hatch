@@ -3355,7 +3355,7 @@ if ($mkRc -ne 0) { throw ("schtasks /Create failed rc=" + $mkRc) }
 # themselves; the run does the same from the Run box
 # (standard_user_keyboard_launch), through a short command on PATH whose
 # name the VM keyboard types the same on any layout.
-'"\$keyboardLaunch = \$$(standard_user_launch_flag)"'
+'"\$keyboardLaunch = \$$([ "${STANDARD_USER:-false}" = true ] && echo true || echo false)"'
 if ($keyboardLaunch) {
     Set-Content -LiteralPath (Join-Path $env:WINDIR "wootc-e2e-launch.cmd") -Value ("@call `"" + $launcher + "`"") -Encoding Ascii
     Write-Output "schtasks /Run skipped: the standard account starts the app from the Run box"
@@ -3367,7 +3367,8 @@ Write-Output "task-scheduled"' 2>&1 | sed 's/^/    stage: /' || {
         fail "GUI staging failed before a trustworthy app launch"
         return 1
     }
-    if [ "$(standard_user_launch_flag)" = true ]; then
+    # lib/standard-user.sh is loaded only on standard-account runs.
+    if [ "${STANDARD_USER:-false}" = true ]; then
         standard_user_keyboard_launch || { fail "Standard account: could not start the app from the Run box"; return 1; }
     fi
     # The QGA powershell completing only proves the task was scheduled, not
@@ -3584,7 +3585,7 @@ else {
     c_free_gib=$(qga_powershell '[math]::Floor((Get-PSDrive C).Free / 1GB)' 2>/dev/null | tr -d '\r' | tail -1 || true)
     info "  C: has ${c_free_gib:-?} GiB free before the install"
     linux_room_record_before || { capture_vm_diagnostics; return 1; }
-    if [ "$(standard_user_launch_flag)" = true ]; then standard_user_focus_shell; fi
+    if [ "${STANDARD_USER:-false}" = true ]; then standard_user_focus_shell; fi
 
     step "Driving the REAL install through the live form (drive directive)..."
     local drive_directive_id drive_payload drive_ack
