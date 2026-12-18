@@ -89,8 +89,10 @@ STANDARD_USER=false; standard_user_launch_flag
     body=$(awk '/^standard_user_prepare\(\) \{/{on=1} on{print} on && /^}/{exit}' "$LIB")
     [[ "$body" == *'Set-LocalUser -Name $adminName -Password $adminPw -PasswordNeverExpires $true'* ]]
     [[ "$body" == *'the administrator password still expires'* ]]
-    run bash -c 'source "$1"; echo "$STANDARD_USER_ADMIN_NAME"' _ "$LIB"
-    [ "$output" = "wootc" ]
+    # The administrator is the autologon account before the switch, not a
+    # fixed name (run 50235201709 had no local user wootc).
+    [[ "$body" == *'$adminName = [string](Get-ItemProperty'*'DefaultUserName'* ]]
+    [[ "$body" != *'STANDARD_USER_ADMIN_NAME'* ]]
 }
 
 @test "the launch block skips schtasks /Run only through the standard-account flag" {

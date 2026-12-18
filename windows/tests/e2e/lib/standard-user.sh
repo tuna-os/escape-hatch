@@ -34,8 +34,6 @@ STANDARD_USER_LAST_CONSENT=""
 STANDARD_USER_LAST_TYPED=0
 # The fixture administrator's password: Dockur's PASSWORD (compose.yml).
 STANDARD_USER_ADMIN_PASSWORD="${WOOTC_E2E_ADMIN_PASSWORD:-wootc-test-123!}"
-# The fixture administrator the UAC prompt names (WOOTC-TEST\wootc).
-STANDARD_USER_ADMIN_NAME="${WOOTC_E2E_ADMIN_USER:-wootc}"
 
 # QEMU sendkey names for one password. Prints nothing and returns 1 for a
 # character it cannot type.
@@ -96,7 +94,13 @@ try { Add-LocalGroupMember -SID "S-1-5-32-545" -Member $u -ErrorAction Stop } ca
 # expired or marked change-at-next-logon, and UAC then refuses the right
 # password with "The password for this account has expired" (run
 # 50229881887). Set the same password again and stop it expiring.
-$adminName = "'"$STANDARD_USER_ADMIN_NAME"'"
+# The fixture administrator is the autologon account before this step (wootc
+# or Docker, by runner; run 50235201709 had no wootc). On a re-run the
+# autologon account may already be the standard one: then take the one
+# enabled local administrator that is neither it nor the built-in -500.
+$adminName = [string](Get-ItemProperty -LiteralPath "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon").DefaultUserName
+if (-not $adminName -or $adminName -eq $name) { $adminName = (Get-LocalUser | Where-Object { $_.Enabled -and $_.Name -ne $name -and $_.SID.Value -notlike "*-500" -and ((net.exe localgroup Administrators) -contains $_.Name) } | Select-Object -First 1).Name }
+if (-not $adminName) { throw "no fixture administrator found" }
 $adminPw = ConvertTo-SecureString "'"$STANDARD_USER_ADMIN_PASSWORD"'" -AsPlainText -Force
 Set-LocalUser -Name $adminName -Password $adminPw -PasswordNeverExpires $true
 $admin = Get-LocalUser -Name $adminName
