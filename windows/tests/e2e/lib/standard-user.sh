@@ -74,6 +74,13 @@ if ($adminText -match ("(?m)^(.*\\)?" + [regex]::Escape($name) + "\s*$")) { thro
 $sys = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System"
 # 3 is the Windows default: a standard account is asked for credentials.
 Set-ItemProperty -LiteralPath $sys -Name ConsentPromptBehaviorUser -Value 3 -Type DWord
+# The first sign-in of a new account opens the Edge welcome page in front. The
+# UAC prompt of a window that is not in front waits as a flashing taskbar
+# button, and the typed password goes to Edge (run 50205712303).
+$edge = "HKLM:\SOFTWARE\Policies\Microsoft\Edge"
+New-Item -Path $edge -Force | Out-Null
+Set-ItemProperty -LiteralPath $edge -Name HideFirstRunExperience -Value 1 -Type DWord
+Set-ItemProperty -LiteralPath $edge -Name StartupBoostEnabled -Value 0 -Type DWord
 $wl = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"
 Set-ItemProperty -LiteralPath $wl -Name AutoAdminLogon -Value "1"
 Set-ItemProperty -LiteralPath $wl -Name DefaultUserName -Value $name
@@ -169,6 +176,9 @@ gui_native_engine_elevated_for_standard_user() {
 # standard account; the seed then goes to that account, not the fixture's.
 standard_user_arm() {
     standard_user_prepare || { capture_vm_diagnostics; exit 1; }
+    # Nothing else may hold the foreground when the shell asks for elevation:
+    # close an Edge window the first sign-in opened before the policy applied.
+    qga_powershell 'Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue' >/dev/null 2>&1 || true
     # shellcheck disable=SC2034 # read by run-e2e.sh seeding
     WOOTC_GUEST_USER=""
 }
