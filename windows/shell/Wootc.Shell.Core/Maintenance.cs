@@ -366,7 +366,7 @@ public static class MaintenanceScreen
     public const string RequestingPermission = "Requesting administrator permission";
     public const string Working = "The engine is carrying out this action. Keep this window open.";
 
-    public static MaintenanceView? For(StartupRoute route, StartupSnapshot? snapshot, MaintenanceGate? gate, Branding brand, Func<string, string> stepLabel)
+    public static MaintenanceView? For(StartupRoute route, StartupSnapshot? snapshot, MaintenanceGate? gate, Branding brand, Func<string, string> stepLabel, WindowsAccount account = WindowsAccount.Administrator)
     {
         if (route is not (StartupRoute.Manage or StartupRoute.Recovery) || snapshot is null) return null;
         var state = gate?.State ?? MaintenanceGateState.Idle;
@@ -391,7 +391,14 @@ public static class MaintenanceScreen
                 // One click: the button opens the install session itself
                 // when it is not open yet, then restarts into the system.
                 if (verdict.CanContinue)
+                {
+                    // Continue opens an install session: for a standard
+                    // account Windows asks for an administrator's
+                    // password, so the screen says so before the click.
+                    if (account == WindowsAccount.Standard && !open)
+                        lines.Add(new("ResumeAdministrator", WindowsAccountText.ContinueNeedsAdministrator));
                     buttons.Add(new("ContinueSetup", MaintenanceText.Continue, readable || open));
+                }
             }
             if (snapshot.LastRun?.State == "failed")
             {

@@ -282,6 +282,26 @@ public sealed class MaintenanceScreenTests
         Assert.DoesNotContain(healthy.Buttons, button => button.Id == "ContinueSetup");
     }
 
+    // in a standard account Continue opens an install session, and
+    // Windows then asks for an administrator's password. The screen says so
+    // before the click, and only while the session is not open yet.
+    [Fact]
+    public async Task AStandardAccountIsToldThatContinueNeedsAnAdministrator()
+    {
+        var pending = new RecoveryVerdict { Verdict = "deployed", Title = "Engine title", Message = "Engine message", CanContinue = true };
+        var standard = MaintenanceScreen.For(StartupRoute.Manage, Snapshot("deployed", pending), null, Brand, id => id, WindowsAccount.Standard)!;
+        Assert.Equal(WindowsAccountText.ContinueNeedsAdministrator, Line(standard, "ResumeAdministrator"));
+        Assert.True(Enabled(standard, "ContinueSetup"));
+        var administrator = MaintenanceScreen.For(StartupRoute.Manage, Snapshot("deployed", pending), null, Brand, id => id)!;
+        Assert.DoesNotContain(administrator.Lines, line => line.Id == "ResumeAdministrator");
+        await using var gate = await Opened(session => { session.Info.Deployed = false; session.Info.BootPending = true; });
+        var open = MaintenanceScreen.For(StartupRoute.Manage, Snapshot("deployed", pending), gate, Brand, id => id, WindowsAccount.Standard)!;
+        Assert.DoesNotContain(open.Lines, line => line.Id == "ResumeAdministrator");
+        var spent = new RecoveryVerdict { Verdict = "deployed", Title = "Engine title", Message = "Engine message" };
+        var limit = MaintenanceScreen.For(StartupRoute.Manage, Snapshot("deployed", spent), null, Brand, id => id, WindowsAccount.Standard)!;
+        Assert.DoesNotContain(limit.Lines, line => line.Id == "ResumeAdministrator");
+    }
+
     [Fact]
     public async Task ContinueRunsTheBootLinuxPlan()
     {

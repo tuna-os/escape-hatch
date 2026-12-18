@@ -550,6 +550,14 @@ func configureBCD(cfg InstallConfig) error {
 		ExeHash:          exeHash,
 	}
 	armed.ShellPath, armed.ShellHash = nativeShellRecord(curExe)
+	// the standard account the install is for, so the startup task
+	// can tell that account (and only that account) whether to Continue.
+	if engineActsForAnotherPerson() {
+		armed.PersonSID = migratingPersonSID()
+		if !validPersonSID(armed.PersonSID) {
+			return fmt.Errorf("the account this install is for is no longer available")
+		}
+	}
 
 	// 3. Register the recovery tasks BEFORE the first BCD write, so a power
 	// cut from here on is rolled back by `recover --startup` on the next

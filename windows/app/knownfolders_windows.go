@@ -110,7 +110,17 @@ Write-Output $n`, dir))
 // it: <wootcDir>\known-folders.json, which the deployed system sees under the
 // mounted Windows volume.
 func writeKnownFolders() error {
-	kf, err := resolveKnownFolders()
+	var kf *KnownFolders
+	var err error
+	if engineActsForAnotherPerson() {
+		// $env:USERPROFILE is the administrator's. Resolve through
+		// the person's own token; there is no fallback to the engine's.
+		err = withMigratingPerson(func(person *nativeOriginalUser) error {
+			return person.collectKnownFolders(func(found *KnownFolders) error { kf = found; return nil })
+		})
+	} else {
+		kf, err = resolveKnownFolders()
+	}
 	if err != nil {
 		return err
 	}

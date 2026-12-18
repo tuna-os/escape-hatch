@@ -41,6 +41,8 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     // frontend's startE2EDrive. The engine answers the drive channel only when
     // its own environment enables it too.
     private readonly bool driveMode = Environment.GetEnvironmentVariable("WOOTC_E2E_DRIVE") == "1";
+    // The kind of account the window runs in, from its own token.
+    private readonly WindowsAccount account = WindowsAccountProbe.Current();
     private E2EDriveLoop? drive;
     private DispatcherQueueTimer? driveTimer;
     private bool driveTicking, driveConnectRequested;
@@ -165,7 +167,9 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         WriterView.Visibility = write ? Visibility.Visible : Visibility.Collapsed;
         if (write) WriterView.Start(writer);
         // The status reads by itself; the person does not start it.
-        if (loaded && MigrateShown && modes.MigrateAvailable) _ = EnsureStartupReadAsync();
+        // A standard account first reads that an administrator's password is
+        // needed, then starts the read with Check this PC.
+        if (loaded && MigrateShown && modes.MigrateAvailable && WindowsAccountText.ReadsWhenOpened(account, driveMode)) _ = EnsureStartupReadAsync();
         RenderPage();
     }
 
@@ -291,7 +295,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
 
     private async void StatusRetry_Click(object sender, RoutedEventArgs args)
     {
-        var retry = MigrateFlow.Status(controller.Connection, controller.Problem, configurationError is not null).Retry;
+        var retry = MigrateFlow.Status(controller.Connection, controller.Problem, configurationError is not null, account).Retry;
         if (retry == MigrateRetry.Connect) await ConnectAsync();
         else if (retry == MigrateRetry.ReadConfiguration) await ReadConfigurationAsync();
     }
@@ -961,7 +965,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     // installation, grants one action, and runs it on one confirmation.
     private void RenderMaintenance()
     {
-        var view = controller.Connection == ConnectionState.Ready ? MaintenanceScreen.For(controller.Route, controller.Snapshot, maintenanceGate, brand, StepLabel) : null;
+        var view = controller.Connection == ConnectionState.Ready ? MaintenanceScreen.For(controller.Route, controller.Snapshot, maintenanceGate, brand, StepLabel, account) : null;
         MaintenancePanel.Visibility = view is null ? Visibility.Collapsed : Visibility.Visible;
         if (view is null) return;
         MaintenanceLines.Children.Clear();
@@ -1159,7 +1163,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         if (page == MigratePage.Review && configuration is not null)
         {
             ReviewSummary.Children.Clear();
-            var lines = MigrateFlow.Review(configuration);
+            var lines = MigrateFlow.Review(configuration, account);
             for (int index = 0; index < lines.Count; index++)
             {
                 var line = new TextBlock { Text = lines[index], TextWrapping = TextWrapping.Wrap };
@@ -1212,7 +1216,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
 
     private void RenderStatus()
     {
-        var status = MigrateFlow.Status(controller.Connection, controller.Problem, configurationError is not null);
+        var status = MigrateFlow.Status(controller.Connection, controller.Problem, configurationError is not null, account);
         StatusTitle.Text = status.Title;
         StatusBody.Text = status.Body;
         Show(StatusBusy, status.Busy);

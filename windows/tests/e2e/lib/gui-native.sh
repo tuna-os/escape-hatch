@@ -476,7 +476,13 @@ gui_native_observe_integrity() {
         GUI_NATIVE_SHELL_UNELEVATED_PROVEN=true
         product_pass native-shell-unelevated "Wootc.Shell.exe runs unelevated at medium integrity (0x2000) from the installed package"
     fi
-    if [ "$GUI_NATIVE_ENGINE_ELEVATED_PROVEN" = false ] && gui_native_engine_elevated_proven "$out"; then
+    if [ "${STANDARD_USER:-false}" = true ]; then
+        # the engine runs as the administrator who typed the password.
+        if [ "$GUI_NATIVE_ENGINE_ELEVATED_PROVEN" = false ] && gui_native_engine_elevated_for_standard_user "$out"; then
+            GUI_NATIVE_ENGINE_ELEVATED_PROVEN=true
+            product_pass native-engine-elevated "The install-session wootc-engine.exe runs elevated at high integrity (0x3000) as the administrator, for the standard account's shell, through the UAC credential prompt"
+        fi
+    elif [ "$GUI_NATIVE_ENGINE_ELEVATED_PROVEN" = false ] && gui_native_engine_elevated_proven "$out"; then
         GUI_NATIVE_ENGINE_ELEVATED_PROVEN=true
         product_pass native-engine-elevated "The install-session wootc-engine.exe runs elevated at high integrity (0x3000) for the shell's own user, through runas with ConsentPromptBehaviorAdmin=0"
     fi

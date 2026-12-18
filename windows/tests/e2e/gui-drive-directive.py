@@ -51,7 +51,10 @@ import image_disk  # noqa: E402
 FRONTENDS = ('wails', 'native')
 NATIVE_TARGET = 'C:'
 NATIVE_DISK_GB = 30
-NATIVE_WINDOWS_LOOK = True
+# A standard account's install runs as the administrator, who cannot
+# read that account's look: the shell does not offer it, and neither does the
+# directive.
+NATIVE_WINDOWS_LOOK = os.environ.get('WOOTC_E2E_NATIVE_STANDARD_USER') != '1'
 NATIVE_FLATPAKS = ('org.audacityteam.Audacity', 'org.inkscape.Inkscape')
 # Detected on Windows (seed-profile.ps1 registers GIMP) and left unchecked.
 NATIVE_DESELECTED = ('org.gimp.GIMP',)

@@ -116,6 +116,14 @@ func openAppForFirstBoot(env logonEnv) (string, error) {
 		}
 		env.sleep(5 * time.Second)
 	}
+	// Read the record again: the app named by this start's record is the
+	// one to open. (A standard account reads it from the logon status,
+	// which the startup task rewrites at each start.)
+	if current, err := env.readArmed(); err == nil {
+		armed = current
+	} else {
+		return "", fmt.Errorf("reading the install record again: %w", err)
+	}
 	path, err := installedShell(armed, env.hash)
 	if err != nil || path == "" {
 		return "", err

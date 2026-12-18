@@ -62,14 +62,22 @@ public static class MigrateFlow
     };
 
     // The status page, from the connection and the read of the list of systems.
-    public static MigrateStatus Status(ConnectionState connection, string? problem, bool configurationFailed) => connection switch
+    // A standard account is told that an administrator's password is
+    // needed before Windows asks for it.
+    public static MigrateStatus Status(ConnectionState connection, string? problem, bool configurationFailed, WindowsAccount account = WindowsAccount.Administrator) => connection switch
     {
         ConnectionState.Offline => new("Checking this PC",
-            "The app must read this PC before it can offer a system. Windows asks for administrator permission first.", false, MigrateRetry.Connect, "Check this PC"),
+            account == WindowsAccount.Standard
+                ? "The app must read this PC before it can offer a system. " + WindowsAccountText.AdministratorPassword
+                : "The app must read this PC before it can offer a system. Windows asks for administrator permission first.", false, MigrateRetry.Connect, "Check this PC"),
         ConnectionState.RequestingPermission => new("Checking this PC",
-            "Windows asks for administrator permission. Then the app reads this PC.", true, MigrateRetry.None, ""),
+            account == WindowsAccount.Standard
+                ? WindowsAccountText.AdministratorPassword + " Then the app reads this PC."
+                : "Windows asks for administrator permission. Then the app reads this PC.", true, MigrateRetry.None, ""),
         ConnectionState.PermissionDeclined => new("Administrator permission is necessary",
-            string.IsNullOrEmpty(problem) ? "Windows did not give administrator permission. Choose Try again, then choose Yes when Windows asks." : problem,
+            !string.IsNullOrEmpty(problem) ? problem
+                : account == WindowsAccount.Standard ? WindowsAccountText.PasswordNotGiven
+                : "Windows did not give administrator permission. Choose Try again, then choose Yes when Windows asks.",
             false, MigrateRetry.Connect, "Try again"),
         ConnectionState.Unavailable => new("The app could not read this PC",
             string.IsNullOrEmpty(problem) ? "Choose Try again." : problem, false, MigrateRetry.Connect, "Try again"),
@@ -128,7 +136,10 @@ public static class MigrateFlow
         : !image.Admitted ? image.AdmissionBlockedReason : "";
 
     // The review page: the plan in plain words.
-    public static IReadOnlyList<string> Review(ConsumerConfiguration model)
+    // A standard account's install runs as the administrator who typed
+    // the password; the engine then copies no setting it can read only for
+    // its own account, and the page says so instead of promising the look.
+    public static IReadOnlyList<string> Review(ConsumerConfiguration model, WindowsAccount account = WindowsAccount.Administrator)
     {
         var lines = new List<string>();
         if (model.SelectedImage is { } image) lines.Add($"The app installs {ImageTitle(image)} beside Windows.");
@@ -143,7 +154,8 @@ public static class MigrateFlow
             "tpm2-luks" => "The TPM chip of this PC protects the Linux disk.",
             _ => "The Linux disk is not encrypted.",
         });
-        if (model.WindowsLook) lines.Add("Linux uses a familiar Windows appearance.");
+        if (account == WindowsAccount.Standard) lines.Add(WindowsAccountText.WhatMovesForAStandardAccount);
+        else if (model.WindowsLook) lines.Add("Linux uses a familiar Windows appearance.");
         if (model.ReplaceWindows) lines.Add(ReplaceWindowsReview(model.DiskSizeGb));
         var apps = model.DetectedApps.Where(app => model.IsAppSelected(app.Flatpak)).Select(app => app.Name).ToArray();
         if (apps.Length == 1) lines.Add($"The app installs 1 app from Flathub: {apps[0]}.");

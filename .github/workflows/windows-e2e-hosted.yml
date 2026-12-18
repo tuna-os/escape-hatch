@@ -82,6 +82,11 @@ on:
       # kernel and starts Windows, Continue writes the key request again,
       # the blue screen returns and is enrolled. See tests/e2e/lib/mok.sh.
       mok_miss_first: { type: boolean, default: false }
+      # Install from a standard account: the harness creates one,
+      # signs in to it, and types the fixture administrator's password at
+      # each UAC credential prompt. Needs gui_install. See
+      # tests/e2e/lib/standard-user.sh.
+      standard_user: { type: boolean, default: false }
       # Fault-injection axis (#288): injects simulated failure or cancellation
       # at an install boundary: "root-disk", "image-pull", "efi-staging", "bcd-arming", "pre-reboot", "deploy-failure".
       fault_inject: { type: string, default: '' }
@@ -651,6 +656,7 @@ jobs:
           [ "${{ inputs.replace_windows }}" = "true" ] && FLAGS+=(--replace-windows)
           [ "${{ inputs.remove_windows }}" = "true" ] && FLAGS+=(--remove-windows)
           [ "${{ inputs.mok_miss_first }}" = "true" ] && FLAGS+=(--mok-miss-first)
+          [ "${{ inputs.standard_user }}" = "true" ] && FLAGS+=(--standard-user)
           [ -n "$WOOTC_FAULT_INJECT" ] && FLAGS+=("--fault-inject=$WOOTC_FAULT_INJECT")
           # tee the run's own log. GitHub withholds workflow logs until the
           # ENTIRE matrix finishes, so without this a failing cell cannot be

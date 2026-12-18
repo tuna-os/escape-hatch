@@ -1,0 +1,142 @@
+# shellcheck shell=bash
+# Standard-account install: WOOTC_E2E_NATIVE_STANDARD_USER=1 or
+# --standard-user. Needs the native GUI install with an unelevated shell.
+#
+# Many family PCs have a standard account for the person who uses the PC and
+# an administrator account for whoever set it up. This cell installs from
+# such a standard account:
+#   1. A local standard account (Users only, never Administrators) is created
+#      and Windows restarts into it by autologon.
+#   2. The native shell starts in that account. Each engine request becomes
+#      the Windows UAC credential prompt on the secure desktop.
+#   3. The harness cannot click on the secure desktop from inside the guest
+#      (the prompt runs as SYSTEM on its own desktop). It types the fixture
+#      administrator's password through the hypervisor's keyboard (QEMU
+#      sendkey), as a person at the keyboard does. PromptOnSecureDesktop stays
+#      at its default (1): the prompt is observed exactly as shipped.
+#   4. Each prompt is captured before and after the password, so the
+#      artifact shows what Windows asked.
+#
+# What this does not prove: the logon reopen after MokManager (#276) for a
+# standard account, which needs an image that enrolls a key, and a person
+# choosing No. See the PR that added this cell.
+#
+# Needs qga_powershell, qga_restart_windows, gui_wait_interactive_session,
+# vm_screendump, demo_sendkeys, info/pass/warn/fail/infra_fail/product_pass.
+
+STANDARD_USER_NAME="wootcperson"
+STANDARD_USER_SID=""
+STANDARD_USER_PROMPTS=0
+STANDARD_USER_LAST_CONSENT=""
+STANDARD_USER_LAST_TYPED=0
+# The fixture administrator's password: Dockur's PASSWORD (compose.yml).
+STANDARD_USER_ADMIN_PASSWORD="${WOOTC_E2E_ADMIN_PASSWORD:-wootc-test-123!}"
+
+# QEMU sendkey names for one password. Prints nothing and returns 1 for a
+# character it cannot type.
+standard_user_keys() {
+    local text="$1" i c keys=()
+    for ((i = 0; i < ${#text}; i++)); do
+        c="${text:i:1}"
+        case "$c" in
+            [a-z0-9]) keys+=("$c") ;;
+            [A-Z]) keys+=("shift-${c,,}") ;;
+            -) keys+=(minus) ;;
+            !) keys+=(shift-1) ;;
+            .) keys+=(dot) ;;
+            _) keys+=(shift-minus) ;;
+            *) return 1 ;;
+        esac
+    done
+    printf '%s\n' "${keys[@]}"
+}
+
+# Creates the standard account, makes it the autologon account and restarts
+# Windows into it.
+standard_user_prepare() {
+    local pw out
+    pw="$(head -c 32 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 16)Aa1"
+    step "Standard account: create ${STANDARD_USER_NAME} (Users only) and sign in to it"
+    # shellcheck disable=SC2016 # PowerShell variables are literal.
+    out=$(qga_powershell '$ErrorActionPreference = "Stop"
+$name = "'"$STANDARD_USER_NAME"'"
+$pw = ConvertTo-SecureString "'"$pw"'" -AsPlainText -Force
+if (Get-LocalUser -Name $name -ErrorAction SilentlyContinue) { Remove-LocalUser -Name $name }
+$u = New-LocalUser -Name $name -Password $pw -FullName "Wootc Person" -PasswordNeverExpires -AccountNeverExpires
+Add-LocalGroupMember -SID "S-1-5-32-545" -Member $u
+if (@(Get-LocalGroupMember -SID "S-1-5-32-544" | Where-Object { $_.SID.Value -eq $u.SID.Value }).Count -ne 0) { throw "the standard account is an administrator" }
+$sys = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System"
+# 3 is the Windows default: a standard account is asked for credentials.
+Set-ItemProperty -LiteralPath $sys -Name ConsentPromptBehaviorUser -Value 3 -Type DWord
+$wl = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"
+Set-ItemProperty -LiteralPath $wl -Name AutoAdminLogon -Value "1"
+Set-ItemProperty -LiteralPath $wl -Name DefaultUserName -Value $name
+Set-ItemProperty -LiteralPath $wl -Name DefaultPassword -Value "'"$pw"'"
+Set-ItemProperty -LiteralPath $wl -Name DefaultDomainName -Value "."
+$p = Get-ItemProperty -LiteralPath $sys
+$admins = @(Get-LocalGroupMember -SID "S-1-5-32-544" | ForEach-Object { $_.Name }) -join ","
+Write-Output ("uac: ConsentPromptBehaviorUser=" + $p.ConsentPromptBehaviorUser + " PromptOnSecureDesktop=" + $p.PromptOnSecureDesktop + " EnableLUA=" + $p.EnableLUA)
+Write-Output ("administrators: " + $admins)
+Write-Output ("standard-user-ready sid=" + $u.SID.Value)' 2>&1 | tr -d '\r') || {
+        printf '%s\n' "$out" | sed 's/^/    /'
+        infra_fail "standard-account: could not create the standard account"
+        return 1
+    }
+    printf '%s\n' "$out" | grep -v '^standard-user-ready' | sed 's/^/    /'
+    STANDARD_USER_SID=$(printf '%s\n' "$out" | sed -n 's/^standard-user-ready sid=\(S-1-5-21-[0-9-]*\)$/\1/p')
+    [ -n "$STANDARD_USER_SID" ] || { infra_fail "standard-account: the guest did not report the account"; return 1; }
+    qga_restart_windows "Windows into the standard account" 600 || return 1
+    gui_wait_interactive_session 300 || return 1
+    out=$(qga_powershell '(Get-CimInstance Win32_ComputerSystem).UserName' 2>/dev/null | tr -d '\r')
+    case "$out" in
+        *"\\$STANDARD_USER_NAME") pass "Windows signed in to the standard account $out ($STANDARD_USER_SID)" ;;
+        *) infra_fail "standard-account: the interactive account is '$out', not $STANDARD_USER_NAME"; return 1 ;;
+    esac
+}
+
+# Answers a UAC credential prompt that is on screen: captures it, types the
+# fixture administrator's password with the hypervisor's keyboard, captures
+# again. Call it from every wait loop while the shell runs. Returns 0 always;
+# a prompt it cannot answer leaves the run to its own deadlines.
+standard_user_answer_uac() {
+    [ "${STANDARD_USER:-false}" = true ] || return 0
+    local pid now keys
+    # shellcheck disable=SC2016
+    pid=$(qga_powershell '$p = Get-Process consent -ErrorAction SilentlyContinue | Select-Object -First 1; if ($p) { Write-Output ("consent=" + $p.Id) }' 2>/dev/null \
+        | tr -d '\r' | sed -n 's/^consent=\([0-9]*\)$/\1/p')
+    [ -n "$pid" ] || return 0
+    now=$(date +%s)
+    # One answer per prompt; the same prompt is typed again only when it is
+    # still there 30 s later (the first keys landed before it had focus).
+    if [ "$pid" = "$STANDARD_USER_LAST_CONSENT" ] && [ $((now - STANDARD_USER_LAST_TYPED)) -lt 30 ]; then
+        return 0
+    fi
+    if [ "$pid" != "$STANDARD_USER_LAST_CONSENT" ]; then
+        STANDARD_USER_PROMPTS=$((STANDARD_USER_PROMPTS + 1))
+        STANDARD_USER_LAST_CONSENT="$pid"
+    fi
+    keys=$(standard_user_keys "$STANDARD_USER_ADMIN_PASSWORD") || { warn "  standard-account: the administrator password has a character sendkey cannot type"; return 0; }
+    # The prompt draws after consent.exe starts.
+    sleep 3
+    info "  standard-account: UAC prompt $STANDARD_USER_PROMPTS (consent.exe $pid) on screen; typing the administrator's password through the VM keyboard"
+    vm_screendump "standard-user-uac-$STANDARD_USER_PROMPTS"
+    # shellcheck disable=SC2046 # one sendkey name per word
+    demo_sendkeys $keys ret || warn "  standard-account: sendkey failed"
+    STANDARD_USER_LAST_TYPED=$(date +%s)
+    sleep 4
+    vm_screendump "standard-user-uac-$STANDARD_USER_PROMPTS-after"
+    return 0
+}
+
+# Positive evidence only: an install-purpose engine from the installed
+# package, at high integrity (0x3000), elevated, as another account than the
+# standard account's shell (the administrator who typed the password).
+gui_native_engine_elevated_for_standard_user() {
+    local out="${1//$'\r'/}" sid
+    printf '%s\n' "$out" | grep -qx 'native-integrity-done' || return 1
+    sid=$(gui_native_integrity_shell_sid "$out") || return 1
+    [ -n "$STANDARD_USER_SID" ] && [ "$sid" = "$STANDARD_USER_SID" ] || return 1
+    printf '%s\n' "$out" | grep '^native-integrity: role=engine-install ' \
+        | grep -iE "^native-integrity: role=engine-install pid=[0-9]+ rid=0x3000 elevated=1 sid=S-1-5-21-[0-9-]+ path=$(gui_native_integrity_path_re 'wootc-engine\.exe')$" \
+        | grep -vq "sid=${sid} "
+}

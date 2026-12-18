@@ -257,3 +257,27 @@ public sealed class TransportTests
         }
     }
 }
+
+// the shell of a standard account checks the administrator's engine by
+// what its retained handle shows: session and protected engine path.
+public sealed class StandardAccountEngineTests
+{
+    [Fact]
+    public void TheAdministratorsEngineMustBeThePackagedEngineInThisSession()
+    {
+        string engine = Path.Combine(Path.GetTempPath(), "PublicNativeFixture", "wootc-engine.exe");
+        Assert.True(WindowsPeer.AdministratorEngineMatches(1, engine, 1, engine));
+        Assert.True(WindowsPeer.AdministratorEngineMatches(1, engine.ToUpperInvariant(), 1, engine));
+        Assert.False(WindowsPeer.AdministratorEngineMatches(2, engine, 1, engine));
+        Assert.False(WindowsPeer.AdministratorEngineMatches(0, engine, 0, engine));
+        Assert.False(WindowsPeer.AdministratorEngineMatches(1, Path.Combine(Path.GetTempPath(), "Other", "wootc-engine.exe"), 1, engine));
+    }
+
+    [Fact]
+    public void AnAdministratorsProcessIsNeverAStandardAccount()
+    {
+        using var identity = WindowsIdentity.GetCurrent();
+        if (!new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator)) return; // hosted runners run elevated
+        Assert.Equal(WindowsAccount.Administrator, WindowsAccountProbe.Current());
+    }
+}

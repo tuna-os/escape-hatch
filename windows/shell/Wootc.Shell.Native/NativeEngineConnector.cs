@@ -48,6 +48,9 @@ public sealed class NativeEngineConnector : IBrandedEngineConnector
         var package = await Task.Run(() => ProtectedPackage.Read(directory), cancellationToken);
         using var sourceProcess = Process.GetCurrentProcess();
         var source = WindowsPeer.Observe(sourceProcess);
+        // A standard account's runas becomes Windows' credential prompt, and
+        // the engine then runs as the administrator who typed it.
+        var account = WindowsAccountProbe.Current();
         if (!string.Equals(Path.GetFullPath(source.ImagePath), Path.Combine(package.Directory, "Wootc.Shell.exe"), StringComparison.OrdinalIgnoreCase))
             return new(ConnectionOutcome.Incompatible, Reason: "The shell is outside this protected preview package");
         var start = RunasLaunch.Create(package.EnginePath, request.SessionId, sourceProcess.Id, request.Install);
@@ -56,7 +59,7 @@ public sealed class NativeEngineConnector : IBrandedEngineConnector
         Observe("launch");
         var launched = await RunasLaunch.StartAsync(start, Process.Start);
         if (launched.PolicyBlocked) return new(ConnectionOutcome.PermissionDeclined, Reason: "Windows policy on this computer does not let this account request administrator permission. Ask an administrator, then retry.");
-        if (launched.Declined) return new(ConnectionOutcome.PermissionDeclined, Reason: "Administrator permission was declined. You can retry.");
+        if (launched.Declined) return new(ConnectionOutcome.PermissionDeclined, Reason: WindowsAccountText.Declined(account));
         Process? engine = launched.Process;
         if (engine is null) return new(ConnectionOutcome.Unavailable, Reason: "Windows did not return the launched engine process");
         _ = engine.Handle;
@@ -85,14 +88,14 @@ public sealed class NativeEngineConnector : IBrandedEngineConnector
             }
             stage = "peer";
             Observe(stage, engine: engine);
-            WindowsPeer.VerifyPipeServer(pipe.SafePipeHandle, engine, source, package.EnginePath);
+            WindowsPeer.VerifyPipeServer(pipe.SafePipeHandle, engine, source, package.EnginePath, account);
             stage = "hello-ready";
             Observe(stage, engine: engine);
             var hello = new NativeProtocol.Handshake { Kind = "hello", ProtocolVersion = 1, Session = request.SessionId, BuildId = package.Manifest.BuildId, BrandId = package.Manifest.BrandId };
             byte[] encoded = JsonSerializer.SerializeToUtf8Bytes(hello);
             await pipe.WriteAsync(encoded, deadline.Token); await pipe.WriteAsync(new byte[] { (byte)'\n' }, deadline.Token); await pipe.FlushAsync(deadline.Token);
             await NativeProtocol.ReadStartupAsync(pipe, hello, phase => { stage = phase; Observe(stage, engine: engine); }, deadline.Token);
-            WindowsPeer.VerifyPipeServer(pipe.SafePipeHandle, engine, source, package.EnginePath);
+            WindowsPeer.VerifyPipeServer(pipe.SafePipeHandle, engine, source, package.EnginePath, account);
             Observe("authenticated", engine: engine);
             AuthenticatedBrandId = package.Manifest.BrandId;
             return new(ConnectionOutcome.Connected, new NativeEngineSession(pipe, engine, (phase, error) => Observe(phase, error, engine), package.Manifest.BrandId, request.Install ? request.SessionId : null));

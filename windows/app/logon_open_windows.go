@@ -40,6 +40,12 @@ func nativeShellRecord(enginePath string) (string, string) {
 
 // openAppAtLogon is the Windows logon task's part of #276.
 func openAppAtLogon() (string, error) {
+	// The task runs at the highest level of the account that signs in. An
+	// administrator's is elevated and reads armed.json. A standard account's
+	// is not: it reads the logon status the startup task wrote for it.
+	if !windows.GetCurrentProcessToken().IsElevated() {
+		return openAppForFirstBoot(personLogonEnv())
+	}
 	return openAppForFirstBoot(logonEnv{
 		readArmed: func() (ArmedState, error) {
 			armed, err := readArmedJSON()
@@ -217,4 +223,53 @@ func startWithToken(token windows.Token, path string) (uint32, error) {
 	windows.CloseHandle(info.Thread)
 	windows.CloseHandle(info.Process)
 	return info.ProcessId, nil
+}
+
+// personLogonEnv is the logon decision for a standard account. The
+// status file stands in for armed.json and the verdict; the decision
+// (openAppForFirstBoot) is the same one an administrator's task takes. A
+// status the account may not read is the same as none.
+func personLogonEnv() logonEnv {
+	bootTime := windowsStartTime()
+	read := func() (ArmedState, RecoveryVerdict, time.Time, error) {
+		status, err := readLogonStatusAsPerson()
+		if err != nil {
+			return ArmedState{}, RecoveryVerdict{}, time.Time{}, err
+		}
+		return logonInputsFromStatus(status)
+	}
+	return logonEnv{
+		readArmed: func() (ArmedState, error) {
+			// The startup task may not have written this start's status
+			// yet: wait for it as for the verdict.
+			deadline := time.Now().Add(logonVerdictWait)
+			for {
+				armed, _, _, err := read()
+				if err == nil || !os.IsNotExist(err) || !time.Now().Before(deadline) {
+					return armed, err
+				}
+				time.Sleep(5 * time.Second)
+			}
+		},
+		readVerdict: func() (RecoveryVerdict, time.Time, error) {
+			_, verdict, written, err := read()
+			return verdict, written, err
+		},
+		bootTime: bootTime,
+		now:      time.Now,
+		sleep:    time.Sleep,
+		hash:     hashFile,
+		running:  shellRunningInThisSession,
+		open:     startUnelevated,
+		record: func(r LogonOpenRecord) error {
+			path, err := personLogonOpenRecordPath()
+			if err != nil {
+				return err
+			}
+			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+				return err
+			}
+			return marshalJSONToFile(path, r)
+		},
+	}
 }

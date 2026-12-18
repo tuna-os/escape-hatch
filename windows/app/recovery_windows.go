@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"golang.org/x/sys/windows"
 )
 
 // runRecoverStartup executes the startup recovery task logic as SYSTEM.
@@ -96,23 +98,37 @@ func runRecoverStartup() error {
 		_ = os.Remove(armedPath())
 		_ = os.Remove(verdictPath())
 		_ = os.Remove(logonOpenRecordPath())
+		_ = removeLogonStatus()
 		clearFirstBootResumes()
 		return nil
 
 	case VerdictDeployed:
 		// Phase-2 pending or booted: keep armed and write verdict.
-		return writeRecoveryVerdict(verdict)
+		return writeVerdictAndLogonStatus(armed, verdict)
 
 	case VerdictNeverBooted, VerdictInterrupted, VerdictFailed:
 		// Disarm the one-shot bootsequence so subsequent boots stay in Windows.
 		// D1/D1b rule: keep ESP files intact.
 		_, _ = runCmd("bcdedit", "/deletevalue", "{fwbootmgr}", "bootsequence")
 		_, _ = runCmd("bcdedit", "/enum", "{fwbootmgr}")
-		return writeRecoveryVerdict(verdict)
+		return writeVerdictAndLogonStatus(armed, verdict)
 
 	default:
-		return writeRecoveryVerdict(verdict)
+		return writeVerdictAndLogonStatus(armed, verdict)
 	}
+}
+
+// writeVerdictAndLogonStatus writes the verdict, then the status a standard
+// account reads at logon. The verdict is the record; the status only
+// repeats what the person's account may know of it.
+func writeVerdictAndLogonStatus(armed ArmedState, verdict RecoveryVerdict) error {
+	if err := writeRecoveryVerdict(verdict); err != nil {
+		return err
+	}
+	if err := writeLogonStatus(armed, verdict); err != nil {
+		return fmt.Errorf("writing the logon status: %w", err)
+	}
+	return nil
 }
 
 // recoverBootTxnAtStartup applies bootTxnStartupAction to the boot-chain
@@ -142,6 +158,7 @@ func recoverBootTxnAtStartup(startedExists bool, ls LifecycleState) (bool, error
 		_ = os.Remove(filepath.Join(wootcDir(), "install", "bcd-guid.txt"))
 		_ = os.Remove(armedPath())
 		_ = os.Remove(verdictPath())
+		_ = removeLogonStatus()
 		writeState(StateFailed, StepInstallerMakingLinuxBootableOnYourMachine,
 			"setup stopped before the boot setup was finished; "+productName()+" removed its boot entry and Windows starts normally")
 		return true, nil
@@ -440,7 +457,13 @@ func runRecoverPrompt() error {
 	// The logon entry point reconciles the tasks as well: it can repair a
 	// drifted startup task even when that task can no longer start the
 	// engine itself.
-	reconcileErr := ensureRecoveryTasks()
+	//
+	// A standard account's logon task runs unelevated: it cannot read
+	// armed.json or change a task, so only the startup task reconciles.
+	var reconcileErr error
+	if windows.GetCurrentProcessToken().IsElevated() {
+		reconcileErr = ensureRecoveryTasks()
+	}
 	// #276: open the app when this start offers Continue. Every other
 	// verdict, and every refusal, leaves the desktop as it is.
 	_, openErr := openAppAtLogon()

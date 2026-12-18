@@ -51,16 +51,16 @@ func serveNativeSession(ctx context.Context, sourcePID uint32, session, purpose 
 		return err
 	}
 	defer engine.close()
-	if !engine.elevated || engine.sessionID != source.sessionID {
-		return fmt.Errorf("native engine requires elevation in the source Windows session")
-	}
-	// Do not run existing USERPROFILE/HKCU collectors under a different user's
-	// token. captureNativeOriginalUserFromPipe is the original-user bridge for
-	// alternative-admin UAC, but no operation session consumes it yet and the
-	// shell cannot observe another administrator's elevated token, so this
-	// context stays refused until that journey has interactive UAC proof.
-	if engine.userSID != source.userSID {
-		return fmt.Errorf("native engine cannot use an alternative administrator without original-user collection")
+	// The engine serves its own account's shell, or the shell of a standard
+	// account whose administrator typed their password at the UAC prompt.
+	// An administrator's shell never gets another administrator's engine.
+	account, err := nativeEngineAccountFor(nativeAccountFacts{
+		SourceSID: source.userSID, EngineSID: engine.userSID,
+		SourceSession: source.sessionID, EngineSess: engine.sessionID,
+		SourceStandard: source.standard, EngineElevated: engine.elevated,
+	})
+	if err != nil {
+		return err
 	}
 	enginePath, err := os.Executable()
 	if err != nil {
@@ -113,11 +113,24 @@ func serveNativeSession(ctx context.Context, sourcePID uint32, session, purpose 
 		return err
 	}
 	// An install-purpose session binds its one-shot consent to the original
-	// user (#606). Same-user capture only: the alternative-administrator case
-	// is refused earlier and stays refused. Capture follows the package,
-	// handshake and pipe-client checks, so it binds only this shell.
+	// user (#606). Capture follows the package, handshake and pipe-client
+	// checks, so it binds only this shell. For a standard account the
+	// engine runs as the administrator, so the person is captured from the
+	// shell's own token through the pipe (captureNativeOriginalUserFromPipe),
+	// for the assessment too: the plan's account and profiles are theirs.
 	var installUser *nativeOriginalUser
-	if purpose == nativePurposeInstall {
+	switch {
+	case account == nativeEngineForStandardAccount:
+		installUser, err = captureNativeOriginalUserFromPipe(pipe, source, engine)
+		if err != nil {
+			return err
+		}
+		defer installUser.close()
+		setMigratingPerson(installUser)
+		// Deferred after close is registered, so it runs first: no
+		// collector holds the token when it closes.
+		defer releaseMigratingPerson()
+	case purpose == nativePurposeInstall:
 		installUser, err = captureNativeOriginalUser(source, engine)
 		if err != nil {
 			return err

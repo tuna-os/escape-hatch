@@ -53,6 +53,10 @@ type ArmedState struct {
 	// install leaves them empty.
 	ShellPath string `json:"shellPath,omitempty"`
 	ShellHash string `json:"shellHash,omitempty"`
+	// PersonSID is the standard account the install was for, when an
+	// administrator elevated the engine for it. Empty when the
+	// installing account was itself the administrator.
+	PersonSID string `json:"personSid,omitempty"`
 }
 
 // RecoveryVerdict is persisted at C:\wootc\install\recovery-verdict.json.
