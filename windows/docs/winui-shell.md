@@ -328,6 +328,9 @@ A brand with no `catalog` of its own is vendor-neutral. The shipped `tunaos` bui
   The line under the name says what the app does until a person picks a system.
 - After a pick, that line, the mark's letter and the title bar's subtitle name the picked system.
 - The install and done pages name the picked system, not the brand's distribution.
+- The manage page, the virtual machine page and the done page's way back say "Linux".
+  They may not know which system is installed, and the way back names the manage page's button.
+  `BrandIdentity.ForScreens` gives these screens their text. The engine and the boot menu keep the brand as it is.
 - The window keeps the person's Windows accent colour. A neutral brand's palette is not applied.
 - Each system in the list has a tile with the first letter of its name.
   The app ships no other project's logo. Bootables allows an `icon` per listing, but no listing has one yet.

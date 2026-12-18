@@ -702,7 +702,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
             DoneHardwareWarnings.Children.Clear();
             foreach (string warning in progress.HardwareWarnings)
                 DoneHardwareWarnings.Children.Add(new InfoBar { Message = warning, Severity = InfoBarSeverity.Warning, IsOpen = true, IsClosable = false });
-            DoneWayBack.Text = MigrateFlow.WayBack(brand);
+            DoneWayBack.Text = MigrateFlow.WayBack(BrandIdentity.ForScreens(brand, null));
             DoneSaveWork.Text = InstallProgressText.SaveWork;
             RebootNowButton.IsEnabled = state == InstallGateState.Finished && MokGuide.RestartAllowed(image, MokReady.IsChecked == true);
         }
@@ -891,7 +891,8 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         var gate = installGate;
         var grant = gate?.Grant;
         if (gate is null || !gate.CanInstall || grant is null) return;
-        var disclosure = InstallDisclosure.For(brand, grant);
+        var picked = configuration?.Images.FirstOrDefault(candidate => candidate.ImageRef == grant.ImageRef);
+        var disclosure = InstallDisclosure.For(BrandIdentity.ForScreens(brand, picked), grant);
         var lines = new StackPanel { Spacing = 8 };
         for (int index = 0; index < disclosure.Lines.Count; index++)
         {
@@ -924,7 +925,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         if (VMPanel.Visibility != Visibility.Visible) return;
         var image = ChosenImage;
         string blocked = VMText.PrepareBlockedReason(image?.ImageRef, LinuxUsername.Text, LinuxPassword.Password, LinuxPasswordConfirmation.Password);
-        var view = VMScreen.For(vmGate, brand, image?.Name, blocked);
+        var view = VMScreen.For(vmGate, BrandIdentity.ForScreens(brand, null), image?.Name, blocked);
         VMLines.Children.Clear();
         foreach (var line in view.Lines)
         {
@@ -1010,7 +1011,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     // installation, grants one action, and runs it on one confirmation.
     private void RenderMaintenance()
     {
-        var view = controller.Connection == ConnectionState.Ready ? MaintenanceScreen.For(controller.Route, controller.Snapshot, maintenanceGate, brand, StepLabel, account) : null;
+        var view = controller.Connection == ConnectionState.Ready ? MaintenanceScreen.For(controller.Route, controller.Snapshot, maintenanceGate, BrandIdentity.ForScreens(brand, null), StepLabel, account) : null;
         MaintenancePanel.Visibility = view is null ? Visibility.Collapsed : Visibility.Visible;
         if (view is null) return;
         MaintenanceLines.Children.Clear();
@@ -1095,7 +1096,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         await preparing;
         RenderMaintenance();
         if (!gate.CanConfirm || gate.Grant is not { } grant) return;
-        string? question = MaintenanceText.Confirmation(grant, recovery, brand);
+        string? question = MaintenanceText.Confirmation(grant, recovery, BrandIdentity.ForScreens(brand, null));
         if (question is not null)
         {
             // The primary button names the action, as the button that opened it does.

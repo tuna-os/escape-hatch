@@ -125,6 +125,26 @@ public sealed class BrandAndPlatformTests
             Assert.Equal(brand.Name, BrandIdentity.SystemName(brand, bluefin));
         }
         Assert.Equal(brand.Name, BrandIdentity.SystemName(brand, null));
+        // Screen text: a neutral build never calls the installed system by
+        // the brand's own distribution, and the brand itself is untouched.
+        string name = brand.Name;
+        var manage = BrandIdentity.ForScreens(brand, null);
+        var install = BrandIdentity.ForScreens(brand, bluefin);
+        Assert.Equal(name, brand.Name);
+        if (neutral)
+        {
+            Assert.Equal(BrandIdentity.NeutralSystemName, manage.Name);
+            Assert.Equal(MigrateFlow.ImageTitle(bluefin), install.Name);
+            Assert.DoesNotContain(name, MaintenanceText.ManageTitle(manage));
+            Assert.DoesNotContain(name, MigrateFlow.WayBack(manage));
+            Assert.Equal(brand.ProductName, manage.ProductName);
+            Assert.True(BrandIdentity.IsVendorNeutral(manage));
+        }
+        else
+        {
+            Assert.Same(brand, manage);
+            Assert.Same(brand, install);
+        }
         Assert.Equal("", BrandIdentity.TitleBarSubtitle(brand, null));
     }
 
