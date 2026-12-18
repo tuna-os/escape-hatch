@@ -112,7 +112,9 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         WindowsReturnStatus.Visibility = OperatingSystem.IsWindows() ? Visibility.Visible : Visibility.Collapsed;
         Title = $"{brand.ProductName} — Preview";
         ProductName.Text = brand.ProductName;
-        AppTitleBar.Title = brand.ProductName;
+        // Windows names the window by what its title bar shows, so the title
+        // bar carries the whole window title.
+        AppTitleBar.Title = Title;
         ApplyBrand(brand, BrandTheme.From(brand));
         ShowIdentity(null);
         policy = RegistryPolicySource.ReadMachinePolicy(OrganizationPolicy.PolicyKey(brandJson));
@@ -130,6 +132,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         // Screen gallery build: recorded engine answers, no engine process.
         connector = Wootc.Shell.Gallery.GalleryConnector.FromEnvironment(AppContext.BaseDirectory);
         Title += " — Screen gallery (recorded fixtures)";
+        AppTitleBar.Title = Title;
 #else
         connector = new NativeEngineConnector(AppContext.BaseDirectory, diagnostic =>
             DispatcherQueue.TryEnqueue(() => { if (!closing && diagnostic.IsCurrent()) Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(ConnectionStatus, diagnostic.Projection); }));

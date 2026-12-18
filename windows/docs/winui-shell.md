@@ -336,6 +336,7 @@ A brand that names its own catalog, such as `bluefin`, is one vendor's installer
 It keeps its name, logo and palette on every screen, as before.
 
 The window uses the WinUI `TitleBar` control with `ExtendsContentIntoTitleBar`.
+Its title is the whole window title, because Windows names the window by what the title bar shows.
 The card is centred with a maximum width of 760 epx, and the main action of each step sits at the right.
 
 ### Fluent design rules
