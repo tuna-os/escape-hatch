@@ -23,6 +23,7 @@ func TestCatalogMokEnrollment_FollowsTheImagesAkmodsKey(t *testing.T) {
 		"bluefin-nvidia-open": true,
 		"aurora-dx":           true,
 		"razorfin":            true,
+		"razorfin-dx":         true,
 	}
 	// Every brand build resolves imageNeedsMok against its own catalog; none
 	// of them may disagree with the image about its key.
