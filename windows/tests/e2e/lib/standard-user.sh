@@ -65,9 +65,9 @@ standard_user_launch_flag() {
 # only letters and a dash, which the VM keyboard types the same on any layout.
 STANDARD_USER_LAUNCH_NAME="wootc-e2e-launch"
 standard_user_keyboard_launch() {
-    local keys
-    keys=$(standard_user_keys "$STANDARD_USER_LAUNCH_NAME") || return 1
-    info "  standard-account: starting the app from the Run box (Win+R, ${STANDARD_USER_LAUNCH_NAME}, Enter)"
+    local name="${1:-$STANDARD_USER_LAUNCH_NAME}" keys
+    keys=$(standard_user_keys "$name") || return 1
+    info "  standard-account: starting the app from the Run box (Win+R, ${name}, Enter)"
     demo_sendkeys meta_l-r || return 1
     sleep 3
     # shellcheck disable=SC2046 # one sendkey name per word

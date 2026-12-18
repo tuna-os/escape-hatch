@@ -20,9 +20,15 @@ $lines = @("@echo off", "start `"`" /b powershell.exe -NoProfile -STA -Execution
 # #276: continue mode starts only the observer. The app must already be
 # open, opened by the logon task.
 if ("'"$mode"'" -eq "return") {
-    $lines += "set WOOTC_E2E_DRIVE=0"
-    $lines += "set WOOTC_PRELOAD=0"
-    $lines += ("start `"`" `"" + $c.packagePath + "`"")
+    $open = @("@echo off", "set WOOTC_E2E_DRIVE=0", "set WOOTC_PRELOAD=0", ("start `"`" `"" + $c.packagePath + "`""))
+    # A standard account opens the app itself from the Run box
+    # (standard_user_keyboard_launch): a scheduled task cannot bring the
+    # elevation prompt of a standard account to the front.
+    if ("'"$(standard_user_launch_flag)"'" -eq "true") {
+        $open | Set-Content -LiteralPath (Join-Path $env:WINDIR "wootc-e2e-return.cmd") -Encoding ascii
+    } else {
+        $lines += $open[1..3]
+    }
 }
 $launcher = Join-Path $d "'"$mode"'.cmd"
 $lines | Set-Content -LiteralPath $launcher -Encoding ascii
@@ -88,10 +94,15 @@ native_proof_capture_return() {
 
 native_proof_observe_return() {
     native_proof_schedule return || return 1
+    if [ "$(standard_user_launch_flag)" = true ]; then
+        standard_user_keyboard_launch wootc-e2e-return || { fail "Standard account: could not reopen the app from the Run box"; return 1; }
+    fi
     local deadline state journey suffix
     deadline=$(deadline_in 240)
     state=""
     while ! past_deadline "$deadline"; do
+        # A standard account's reopened app asks for the administrator again.
+        standard_user_answer_uac || true
         state=$(qga_powershell '$d="'"$NATIVE_PROOF_GUEST"'"; if (Test-Path "$d\return.error") { Get-Content "$d\return.error" -Raw; exit 1 }; if (Test-Path "$d\return.done") { "observed" }' 2>/dev/null) || {
             fail "Native return observer failed: $state"; return 1;
         }

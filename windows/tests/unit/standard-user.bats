@@ -117,6 +117,27 @@ standard_user_focus_shell 2>&1
     [ -n "$focus" ] && [ "$focus" -lt "$drive" ]
 }
 
+# Run 50255226121 installed from a standard account, but the return check
+# opened the app from a scheduled task: its elevation prompt waited on the
+# taskbar and nothing answered it. The reopen goes through the Run box too.
+@test "the return check reopens a standard account's app from the Run box and answers UAC" {
+    run bash -c '
+set -Eeuo pipefail
+source "$1"
+info() { :; }; vm_screendump() { :; }; sleep() { :; }
+demo_sendkeys() { echo "KEYS $*"; }
+standard_user_keyboard_launch wootc-e2e-return
+' _ "$LIB"
+    [ "$status" -eq 0 ]
+    [ "${lines[0]}" = "KEYS meta_l-r" ]
+    [ "${lines[1]}" = "KEYS w o o t c minus e 2 e minus r e t u r n ret" ]
+    proof="$BATS_TEST_DIRNAME/../e2e/lib/native-proof.sh"
+    body=$(awk '/^native_proof_observe_return\(\) \{/{on=1} on{print} on && /^}$/{exit}' "$proof")
+    [[ "$body" == *'standard_user_keyboard_launch wootc-e2e-return'* ]]
+    [[ "$body" == *'standard_user_answer_uac || true'* ]]
+    grep -Fq 'wootc-e2e-return.cmd' "$proof"
+}
+
 @test "the launch block skips schtasks /Run only through the standard-account flag" {
     runner="$BATS_TEST_DIRNAME/../e2e/run-e2e.sh"
     grep -Fq 'keyboardLaunch = \$$(standard_user_launch_flag)' "$runner"
