@@ -60,3 +60,31 @@ echo "PROMPTS $STANDARD_USER_PROMPTS"
     QGA_OUT='warning: slow\r\nconsent=7\r\n' QGA_EXIT=0 run answer
     [[ "$output" == *"TYPED 4"* ]]
 }
+
+# Run 50216849226: the scheduled task's shell had no right to the foreground,
+# the UAC prompt waited on the taskbar and the password went to Windows
+# Search. A standard-account run starts the app from the Run box instead.
+@test "a standard-account run starts the app from the Run box with keys any layout types" {
+    run bash -c '
+set -Eeuo pipefail
+source "$1"
+info() { :; }; vm_screendump() { :; }; sleep() { :; }
+demo_sendkeys() { echo "KEYS $*"; }
+ARTIFACT_DIR=/nonexistent
+STANDARD_USER=true; standard_user_launch_flag
+standard_user_keyboard_launch
+STANDARD_USER=false; standard_user_launch_flag
+' _ "$LIB"
+    [ "$status" -eq 0 ]
+    [ "${lines[0]}" = "true" ]
+    [ "${lines[1]}" = "KEYS meta_l-r" ]
+    [ "${lines[2]}" = "KEYS w o o t c minus e 2 e minus l a u n c h ret" ]
+    [ "${lines[3]}" = "false" ]
+}
+
+@test "the launch block skips schtasks /Run only through the standard-account flag" {
+    runner="$BATS_TEST_DIRNAME/../e2e/run-e2e.sh"
+    grep -Fq 'keyboardLaunch = \$$(standard_user_launch_flag)' "$runner"
+    grep -Fq 'standard_user_keyboard_launch ||' "$runner"
+    grep -Fq 'wootc-e2e-launch.cmd' "$runner"
+}

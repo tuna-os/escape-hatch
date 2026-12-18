@@ -54,6 +54,28 @@ standard_user_keys() {
     printf '%s\n' "${keys[@]}"
 }
 
+# "true" when this run starts the app from the Run box (a standard account).
+standard_user_launch_flag() {
+    if [ "${STANDARD_USER:-false}" = true ]; then echo true; else echo false; fi
+}
+
+# Starts the app as a person does: Win+R, the launcher's name, Enter. Explorer
+# owns the foreground, so the shell it starts may show the UAC prompt in
+# front; a scheduled task's process may not (run 50216849226). The name has
+# only letters and a dash, which the VM keyboard types the same on any layout.
+STANDARD_USER_LAUNCH_NAME="wootc-e2e-launch"
+standard_user_keyboard_launch() {
+    local keys
+    keys=$(standard_user_keys "$STANDARD_USER_LAUNCH_NAME") || return 1
+    info "  standard-account: starting the app from the Run box (Win+R, ${STANDARD_USER_LAUNCH_NAME}, Enter)"
+    demo_sendkeys meta_l-r || return 1
+    sleep 3
+    # shellcheck disable=SC2046 # one sendkey name per word
+    demo_sendkeys $keys ret || return 1
+    vm_screendump "$ARTIFACT_DIR/standard-user-run-box.ppm" >/dev/null 2>&1 || true
+    return 0
+}
+
 # Creates the standard account, makes it the autologon account and restarts
 # Windows into it.
 standard_user_prepare() {

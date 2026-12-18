@@ -3348,12 +3348,28 @@ $mk = cmd.exe /d /c "schtasks /Create /TN wootc-gui-e2e /SC ONCE /ST $start /TR 
 $mkRc = $LASTEXITCODE
 Write-Output ("schtasks /Create rc=" + $mkRc + " :: " + ($mk -join " "))
 if ($mkRc -ne 0) { throw ("schtasks /Create failed rc=" + $mkRc) }
-$rn = cmd.exe /d /c "schtasks /Run /TN wootc-gui-e2e 2>&1"
-Write-Output ("schtasks /Run rc=" + $LASTEXITCODE + " :: " + ($rn -join " "))
+# On a standard account the shell asks for elevation at start. A process the task
+# scheduler starts has no right to the foreground, so Windows parks the UAC
+# prompt as a flashing taskbar button and typed keys go to Windows Search
+# (run 50216849226 searched Bing for the password). A person starts the app
+# themselves; the run does the same from the Run box
+# (standard_user_keyboard_launch), through a short command on PATH whose
+# name the VM keyboard types the same on any layout.
+'"\$keyboardLaunch = \$$(standard_user_launch_flag)"'
+if ($keyboardLaunch) {
+    Set-Content -LiteralPath (Join-Path $env:WINDIR "wootc-e2e-launch.cmd") -Value ('@call "' + $launcher + '"') -Encoding Ascii
+    Write-Output "schtasks /Run skipped: the standard account starts the app from the Run box"
+} else {
+    $rn = cmd.exe /d /c "schtasks /Run /TN wootc-gui-e2e 2>&1"
+    Write-Output ("schtasks /Run rc=" + $LASTEXITCODE + " :: " + ($rn -join " "))
+}
 Write-Output "task-scheduled"' 2>&1 | sed 's/^/    stage: /' || {
         fail "GUI staging failed before a trustworthy app launch"
         return 1
     }
+    if [ "$(standard_user_launch_flag)" = true ]; then
+        standard_user_keyboard_launch || { fail "Standard account: could not start the app from the Run box"; return 1; }
+    fi
     # The QGA powershell completing only proves the task was scheduled, not
     # that wootc.exe actually started.  Poll for the real readiness signal:
     # e2e-ready.json (written by the drive loop every 2 s once the app
