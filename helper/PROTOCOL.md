@@ -436,10 +436,29 @@ tunaos-media-writer://build?target=yellowfin%3Agnome%3Alinux%2Famd64
   `tunaos-media-writer://build` with exactly one `target`; an id not shaped
   `base:desktop:os/arch[/variant]` (lower-case `a-z 0-9 . _ -`); an id the
   catalog does not offer; any link while a build or write is running.
-- Cell links add three refusals: more than one `cell` or `digest`; a
-  `digest` without `cell`; a `digest` that is not `sha256:` plus 64 hex digits.
+- Cell links add these refusals: more than one `cell` or `digest`; a
+  `digest` without `cell`; a `digest` that is not `sha256:` plus 64 hex digits;
+  a `cell` that is not a registry reference (`host/path:tag` or
+  `host/path@sha256:...`, at most 1024 characters, so a folder, an option of
+  the engine or a path with `..` is refused); and a `cell` outside the
+  registry and organization of the catalog image of the target (`ghcr.io/tuna-os/`
+  for `ghcr.io/tuna-os/yellowfin:gnome`). The app refuses the last one as soon
+  as the target is known, before step 2: a link is not a source of trust.
+  The helper still checks the signer, and it is the trust boundary.
+- The target id has one pattern in all three apps:
+  `[a-z0-9][a-z0-9._-]*:[a-z0-9][a-z0-9._-]*:[a-z0-9]+(/[a-z0-9._-]+)+`.
+- The contract is the case table `helper/testdata/launch-links.json`: each
+  link with its outcome (`accept` with its fields, or `refuse`), and the
+  platforms a case applies to when the apps differ on purpose. The Linux
+  (`linux/tests/test_launch.py`), macOS (`LaunchLinkTests.swift`) and Windows
+  (`LaunchLinkTests.cs`) suites each run every case against their own parser.
+  The table records the outcome, never the text of a message. Change the
+  grammar by changing the table first.
 
 ### A Bootables listing
+
+The Linux and Windows apps open Bootables listings. The macOS app does not
+yet: it refuses a `bootables` link with a message that says so.
 
 The Bootables site opens Escape Hatch on one of its listings with this link:
 

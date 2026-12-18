@@ -63,9 +63,11 @@ public final class FlowController: ObservableObject {
 
     /// A tunaos-media-writer:// URL (SwiftUI `onOpenURL`).
     public func open(link url: URL) {
-        if let link = try? LaunchLink.parse(url) {
-            open(link)
-        } else {
+        do {
+            open(try LaunchLink.parse(url))
+        } catch LaunchLink.Failure.bootablesUnsupported {
+            send(.linkBootablesUnsupported)
+        } catch {
             send(.linkRejected)
         }
     }

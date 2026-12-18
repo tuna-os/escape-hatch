@@ -45,6 +45,9 @@ public enum LaunchLink {
         /// decides which build is installed.
         case migrateDigest
         case invalidSwitch
+        /// A `bootables` link: this app does not open Bootables listings
+        /// yet (helper/PROTOCOL.md, "A Bootables listing").
+        case bootablesUnsupported
     }
 
     /// A parsed build link. `cell` and `digest` are "" when absent.
@@ -62,6 +65,10 @@ public enum LaunchLink {
 
     /// The whole link: target, and the optional cell and digest.
     public static func parse(_ url: URL) throws -> Link {
+        if action(from: url) == action,
+           URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.contains(where: { $0.name == "bootables" }) == true {
+            throw Failure.bootablesUnsupported
+        }
         let target = try targetID(from: url)
         let (cell, digest) = try cellAndDigest(from: url)
         return Link(target: target, cell: cell, digest: digest)
@@ -265,6 +272,28 @@ public enum LaunchLink {
         return try targetID(values[0])
     }
 
+    /// Is the value a registry reference, `host/path:tag` or `host/path@sha256:…`,
+    /// of at most 1024 characters? A folder, an option of the engine and a
+    /// path with ".." are not. Mirrors the Linux app's `_CELL_REF`.
+    static func isCellReference(_ value: String) -> Bool {
+        guard value.count <= 1024, let parts = ociParts(value),
+              parts.tag.isEmpty != parts.digest.isEmpty,
+              !parts.digest.contains(where: \.isUppercase)
+        else { return false }
+        return true
+    }
+
+    /// Is the cell in the registry and organization of the catalog image?
+    /// A link is not a source of trust: the catalog is. So a link can name a
+    /// prepared image only where the catalog's own image of that target comes
+    /// from. Mirrors the Linux app's `launch.cell_in_namespace`.
+    public static func cell(_ cell: String, isIn image: String?) -> Bool {
+        guard let image else { return false }
+        let parts = image.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count >= 3, !parts[0].isEmpty, !parts[1].isEmpty else { return false }
+        return cell.hasPrefix("\(parts[0])/\(parts[1])/")
+    }
+
     /// The optional `cell` and `digest` of a build link ("" when absent).
     ///
     /// A cell names the prepared installer image to fetch instead of
@@ -278,9 +307,7 @@ public enum LaunchLink {
         let digests = (parts.queryItems ?? []).filter { $0.name == "digest" }.compactMap(\.value)
         guard cells.count <= 1, digests.count <= 1 else { throw Failure.invalidCell }
         let cell = cells.first ?? "", digest = digests.first ?? ""
-        if cell.contains(where: \.isWhitespace) || cell.contains("?") || cell.contains("#") || cell.count > 1024 {
-            throw Failure.invalidCell
-        }
+        if !cell.isEmpty, !isCellReference(cell) { throw Failure.invalidCell }
         if !digest.isEmpty {
             guard digest.hasPrefix("sha256:"),
                   digest.count == 7 + 64,

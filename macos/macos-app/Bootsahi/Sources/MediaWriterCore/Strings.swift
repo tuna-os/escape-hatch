@@ -40,6 +40,7 @@ public enum Strings {
     // Links from iso.tunaos.org (--target / tunaos-media-writer://build?target=)
     public static let linkErrorTitle = String(localized: "Couldn't open that link")
     public static let linkInvalid = String(localized: "That link could not be read.")
+    public static let linkBootablesUnsupported = String(localized: "This app does not open Bootables listings yet. Open the link in the Linux or Windows app.")
     public static let linkUnknownTarget = String(localized: "The system in that link is not available.")
     public static let linkBusy = String(localized: "Finish or cancel the current job, then open the link again.")
     public static let linkBusyInstall = String(localized: "Finish installing TunaOS on this Mac first, then open the link again.")

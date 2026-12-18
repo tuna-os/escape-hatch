@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Wootc.Shell.Core.MediaWriter;
 using Xunit;
 
@@ -65,13 +66,16 @@ public sealed class LaunchLinkTests
     }
 
     [Theory]
-    [InlineData("&cell=a&cell=b", LaunchLink.BadCell)]
-    [InlineData("&cell=a&digest=" + Digest + "&digest=" + Digest, LaunchLink.BadCell)]
+    [InlineData("&cell=ghcr.io/tuna-os/x:y&cell=ghcr.io/tuna-os/x:z", LaunchLink.BadCell)]
+    [InlineData("&cell=ghcr.io/tuna-os/x:y&digest=" + Digest + "&digest=" + Digest, LaunchLink.BadCell)]
     [InlineData("&cell=", LaunchLink.BadCell)]
+    [InlineData("&cell=%2Ftmp%2Flayout", LaunchLink.BadCell)]
+    [InlineData("&cell=--resume", LaunchLink.BadCell)]
+    [InlineData("&cell=a", LaunchLink.BadCell)]
     [InlineData("&digest=" + Digest, LaunchLink.BadDigest)]
-    [InlineData("&cell=a&digest=sha256:0123", LaunchLink.BadDigest)]
-    [InlineData("&cell=a&digest=sha512:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", LaunchLink.BadDigest)]
-    [InlineData("&cell=a&digest=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", LaunchLink.BadDigest)]
+    [InlineData("&cell=ghcr.io/tuna-os/x:y&digest=sha256:0123", LaunchLink.BadDigest)]
+    [InlineData("&cell=ghcr.io/tuna-os/x:y&digest=sha512:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", LaunchLink.BadDigest)]
+    [InlineData("&cell=ghcr.io/tuna-os/x:y&digest=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", LaunchLink.BadDigest)]
     public void CellLinksAddTheirRefusals(string query, string refusal)
     {
         var parsed = LaunchLink.Parse("tunaos-media-writer://build?target=bonito%3Agnome%3Alinux%2Famd64" + query);
@@ -237,5 +241,69 @@ public sealed class LaunchLinkTests
         // The first launch argument wins, whichever action it is.
         Assert.Null(LaunchLink.FromArguments(["--migrate", "ohio", "--target", "bonito:gnome:linux/amd64"])!.Request);
         Assert.Null(LaunchLink.FromArguments(["--target", "bonito:gnome:linux/amd64", "--migrate", "ohio"])!.Migrate);
+    }
+
+    // helper/testdata/launch-links.json is the contract for the link grammar.
+    // The Linux and macOS suites run the same cases. A case with `platforms`
+    // that omits "windows" is not this app's.
+    private static JsonElement Table()
+    {
+        string path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "launch-links", "launch-links.json");
+        return JsonDocument.Parse(File.ReadAllText(path)).RootElement.Clone();
+    }
+
+    private static List<JsonElement> Mine(JsonElement table, string key) =>
+        table.GetProperty(key).EnumerateArray()
+            .Where(entry => !entry.TryGetProperty("platforms", out var platforms) || platforms.EnumerateArray().Any(item => item.GetString() == "windows"))
+            .ToList();
+
+    [Fact]
+    public void EveryBuildCaseOfTheSharedTableHasItsOutcome()
+    {
+        var cases = Mine(Table(), "build");
+        Assert.NotEmpty(cases);
+        foreach (var entry in cases)
+        {
+            string link = entry.GetProperty("link").GetString()!;
+            var parsed = LaunchLink.Parse(link);
+            if (entry.GetProperty("outcome").GetString() == "refuse")
+            {
+                Assert.True(parsed.Request is null && parsed.Refusal is not null, link);
+                continue;
+            }
+            var expected = new LaunchRequest(
+                entry.GetProperty("target").GetString()!, entry.GetProperty("cell").GetString()!,
+                entry.GetProperty("digest").GetString()!, entry.GetProperty("bootables").GetString()!);
+            Assert.True(parsed.Refusal is null, link);
+            Assert.Equal(expected, parsed.Request);
+        }
+    }
+
+    [Fact]
+    public void EveryMigrateCaseOfTheSharedTableHasItsOutcome()
+    {
+        var cases = Mine(Table(), "migrate");
+        Assert.NotEmpty(cases);
+        foreach (var entry in cases)
+        {
+            string link = entry.GetProperty("link").GetString()!;
+            var parsed = LaunchLink.Parse(link);
+            if (entry.GetProperty("outcome").GetString() == "refuse")
+            {
+                Assert.True(parsed.Migrate is null, link);
+                continue;
+            }
+            Assert.Equal(new MigrateRequest(entry.GetProperty("image").GetString()!, entry.GetProperty("switch").GetString()!), parsed.Migrate);
+        }
+    }
+
+    [Fact]
+    public void EveryNamespaceCaseOfTheSharedTableHasItsOutcome()
+    {
+        var cases = Table().GetProperty("namespace").EnumerateArray().ToList();
+        Assert.NotEmpty(cases);
+        foreach (var entry in cases)
+            Assert.Equal(entry.GetProperty("inside").GetBoolean(),
+                LaunchLink.CellInNamespace(entry.GetProperty("cell").GetString()!, entry.GetProperty("image").GetString()!));
     }
 }

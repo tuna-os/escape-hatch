@@ -133,7 +133,13 @@ final class AppModeModel: ObservableObject {
             routeMigrate(link, install: install, installStep: installStep)
             return
         }
-        guard let link = try? LaunchLink.parse(url) else {
+        let link: LaunchLink.Link
+        do {
+            link = try LaunchLink.parse(url)
+        } catch LaunchLink.Failure.bootablesUnsupported {
+            linkRefusal = Strings.linkBootablesUnsupported
+            return
+        } catch {
             linkRefusal = Strings.linkInvalid
             return
         }

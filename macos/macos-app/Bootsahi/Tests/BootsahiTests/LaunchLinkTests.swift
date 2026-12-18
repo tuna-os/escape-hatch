@@ -90,16 +90,22 @@ final class LaunchLinkTests: XCTestCase {
     /// not a single reference. A refused link selects nothing.
     func testRefusedCellLinks() {
         let base = "tunaos-media-writer://build?target=bonito%3Agnome%3Alinux%2Famd64"
+        let ref = "ghcr.io%2Ftuna-os%2Fx%3Ay"
         let cases: [(String, LaunchLink.Failure)] = [
-            (base + "&cell=a&cell=b", .invalidCell),
-            (base + "&cell=a&digest=\(digest)&digest=\(digest)", .invalidCell),
+            (base + "&cell=\(ref)&cell=\(ref)", .invalidCell),
+            (base + "&cell=\(ref)&digest=\(digest)&digest=\(digest)", .invalidCell),
             (base + "&digest=\(digest)", .digestWithoutCell),
-            (base + "&cell=a&digest=sha256:abc", .invalidDigest),
-            (base + "&cell=a&digest=md5:" + String(repeating: "0", count: 64), .invalidDigest),
-            (base + "&cell=a&digest=sha256:" + String(repeating: "g", count: 64), .invalidDigest),
+            (base + "&cell=\(ref)&digest=sha256:abc", .invalidDigest),
+            (base + "&cell=\(ref)&digest=md5:" + String(repeating: "0", count: 64), .invalidDigest),
+            (base + "&cell=\(ref)&digest=sha256:" + String(repeating: "g", count: 64), .invalidDigest),
             (base + "&cell=a%20b", .invalidCell),
             (base + "&cell=a%3Fb", .invalidCell),
+            (base + "&cell=%2Ftmp%2Flayout", .invalidCell),
+            (base + "&cell=--resume", .invalidCell),
+            (base + "&cell=a", .invalidCell),
             ("tunaos-media-writer://build?cell=a", .missingTarget),
+            // macOS does not open Bootables listings yet.
+            ("tunaos-media-writer://build?bootables=ublue-os%2Fbazzite", .bootablesUnsupported),
         ]
         for (link, expected) in cases {
             XCTAssertThrowsError(try LaunchLink.parse(url(link)), link) {
@@ -217,6 +223,67 @@ final class LaunchLinkTests: XCTestCase {
         for image in ["ohio", "ghcr.io/tuna-os/ohio:stable", "ghcr.io/evil/dakota:stable",
                       "ghcr.io/projectbluefin/other:stable", "ghcr.io/projectbluefin/dakota:other"] {
             XCTAssertNil(LaunchLink.MigrateLink(image: image).resolve(in: offers), image)
+        }
+    }
+
+    // MARK: The shared case table (helper/testdata/launch-links.json)
+
+    /// The contract for the link grammar; the Linux and Windows suites run
+    /// the same cases. A case with `platforms` that omits "macos" is not
+    /// this app's.
+    private func table() throws -> [String: Any] {
+        var file = URL(fileURLWithPath: #filePath)
+        for _ in 0..<6 { file.deleteLastPathComponent() } // up to the repository root
+        let data = try Data(contentsOf: file.appendingPathComponent("helper/testdata/launch-links.json"))
+        return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    }
+
+    private func mine(_ table: [String: Any], _ key: String) throws -> [[String: Any]] {
+        let cases = try XCTUnwrap(table[key] as? [[String: Any]])
+        return cases.filter { ($0["platforms"] as? [String])?.contains("macos") ?? true }
+    }
+
+    func testSharedBuildLinkCases() throws {
+        let cases = try mine(try table(), "build")
+        XCTAssertFalse(cases.isEmpty)
+        for entry in cases {
+            let link = try XCTUnwrap(entry["link"] as? String)
+            let parsed = URL(string: link).flatMap { try? LaunchLink.parse($0) }
+            if entry["outcome"] as? String == "refuse" {
+                XCTAssertNil(parsed, link)
+                continue
+            }
+            XCTAssertEqual(parsed, LaunchLink.Link(
+                target: entry["target"] as? String ?? "",
+                cell: entry["cell"] as? String ?? "",
+                digest: entry["digest"] as? String ?? ""), link)
+        }
+    }
+
+    func testSharedMigrateLinkCases() throws {
+        let cases = try mine(try table(), "migrate")
+        XCTAssertFalse(cases.isEmpty)
+        for entry in cases {
+            let link = try XCTUnwrap(entry["link"] as? String)
+            let url = URL(string: link)
+            let parsed = url.flatMap { LaunchLink.action(from: $0) == LaunchLink.migrateAction ? try? LaunchLink.migrate(from: $0) : nil }
+            if entry["outcome"] as? String == "refuse" {
+                XCTAssertNil(parsed, link)
+                continue
+            }
+            XCTAssertEqual(parsed, LaunchLink.MigrateLink(
+                image: entry["image"] as? String ?? "",
+                switchMode: entry["switch"] as? String ?? ""), link)
+        }
+    }
+
+    func testSharedNamespaceCases() throws {
+        let cases = try XCTUnwrap(try table()["namespace"] as? [[String: Any]])
+        XCTAssertFalse(cases.isEmpty)
+        for entry in cases {
+            let cell = try XCTUnwrap(entry["cell"] as? String)
+            let image = try XCTUnwrap(entry["image"] as? String)
+            XCTAssertEqual(LaunchLink.cell(cell, isIn: image), entry["inside"] as? Bool, cell)
         }
     }
 }

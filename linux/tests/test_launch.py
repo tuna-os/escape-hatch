@@ -1,3 +1,5 @@
+import json
+from pathlib import Path
 from urllib.parse import quote
 
 import pytest
@@ -275,3 +277,47 @@ def test_link_from_uri_keeps_target_links():
 def test_bootables_listing_limits(value):
     with pytest.raises(LinkError):
         bootables_listing(value)
+
+
+# helper/testdata/launch-links.json is the contract for the link grammar. The
+# macOS and Windows suites run the same cases (a case with `platforms` that
+# omits "linux" is not this app's).
+_TABLE = json.loads(
+    (Path(__file__).resolve().parents[2] / "helper" / "testdata" / "launch-links.json").read_text("utf-8")
+)
+
+
+def _mine(cases):
+    return [c for c in cases if "linux" in c.get("platforms", ["linux"])]
+
+
+def _id(case):
+    return case["link"][:100]
+
+
+@pytest.mark.parametrize("case", _mine(_TABLE["build"]), ids=_id)
+def test_table_build_links(case):
+    if case["outcome"] == "refuse":
+        with pytest.raises(LinkError):
+            link_from_uri(case["link"])
+        return
+    assert link_from_uri(case["link"]) == Link(
+        target=case["target"], cell=case["cell"], digest=case["digest"], bootables=case["bootables"]
+    )
+
+
+@pytest.mark.parametrize("case", _mine(_TABLE["migrate"]), ids=_id)
+def test_table_migrate_links(case):
+    if case["outcome"] == "refuse":
+        with pytest.raises(LinkError):
+            if action_from_uri(case["link"]) != "migrate":
+                raise LinkError("not a migrate link")
+            migrate_from_uri(case["link"])
+        return
+    assert action_from_uri(case["link"]) == "migrate"
+    assert migrate_from_uri(case["link"]) == MigrateLink(case["image"], case["switch"])
+
+
+@pytest.mark.parametrize("case", _TABLE["namespace"], ids=lambda c: c["cell"][:80])
+def test_table_cell_namespace(case):
+    assert cell_in_namespace(case["cell"], case["image"]) is case["inside"]

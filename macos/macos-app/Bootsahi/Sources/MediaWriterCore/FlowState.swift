@@ -112,6 +112,8 @@ public enum FlowAction: Equatable, Sendable {
     case openTarget(LaunchLink.Link)
     /// A link or `--target` value LaunchLink refused.
     case linkRejected
+    /// A `bootables` link: this app does not open Bootables listings.
+    case linkBootablesUnsupported
     case dismissLinkError
     case continueToDestination
     case back
@@ -382,6 +384,10 @@ public struct FlowState: Equatable, Sendable {
                 linkError = Strings.linkUnknownTarget
                 return nil
             }
+            guard link.cell.isEmpty || LaunchLink.cell(link.cell, isIn: target.image) else {
+                linkError = Strings.linkInvalid
+                return nil
+            }
             platform = target.platform
             desktopID = target.desktop
             baseID = target.base
@@ -396,6 +402,9 @@ public struct FlowState: Equatable, Sendable {
 
         case .linkRejected:
             linkError = Strings.linkInvalid
+
+        case .linkBootablesUnsupported:
+            linkError = Strings.linkBootablesUnsupported
 
         case .dismissLinkError:
             linkError = nil

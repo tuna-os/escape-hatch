@@ -336,6 +336,24 @@ final class WriteFlowStateTests: XCTestCase {
         XCTAssertEqual(state.selectedTarget?.id, "yellowfin:gnome:linux/amd64")
     }
 
+    /// A cell outside the registry and organization of the catalog image is
+    /// refused at once, before the user picks a drive.
+    func testForeignCellIsRefusedBeforeTheDrivePick() throws {
+        var state = try loaded()
+        state.reduce(link("yellowfin:kde:linux/amd64", cell: "evil.example/x/y:1"))
+        XCTAssertEqual(state.step, .choose)
+        XCTAssertNil(state.request)
+        XCTAssertEqual(state.linkError, Strings.linkInvalid)
+    }
+
+    func testBootablesLinkIsRefusedAsUnsupported() throws {
+        var state = try loaded()
+        state.reduce(.linkBootablesUnsupported)
+        XCTAssertEqual(state.linkError, Strings.linkBootablesUnsupported)
+        XCTAssertNotEqual(Strings.linkBootablesUnsupported, Strings.linkInvalid)
+        XCTAssertEqual(state.step, .choose)
+    }
+
     func testLinkNeverInterruptsAJob() throws {
         var state = try atDestination()
         state.reduce(.saveISO(URL(fileURLWithPath: "/tmp/x.iso")))
