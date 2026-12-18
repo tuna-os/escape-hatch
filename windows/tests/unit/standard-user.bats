@@ -103,13 +103,14 @@ STANDARD_USER=false; standard_user_launch_flag
 set -Eeuo pipefail
 source "$1"
 info() { :; }; warn() { :; }; sleep() { :; }
-vm_screendump() { echo "SHOT $1"; }
+vm_screendump() { echo "SHOT $1" >&2; }
 demo_sendkeys() { echo "KEYS $*"; }
-standard_user_focus_shell
+standard_user_focus_shell 2>&1
 ' _ "$LIB"
     [ "$status" -eq 0 ]
     [ "${lines[0]}" = "KEYS alt-tab" ]
-    [ "${lines[1]}" = "SHOT standard-user-focus" ]
+    # The picture goes to the artifacts; its own output is discarded.
+    grep -Fq 'vm_screendump "standard-user-focus"' "$LIB"
     runner="$BATS_TEST_DIRNAME/../e2e/run-e2e.sh"
     focus=$(grep -n 'standard_user_focus_shell' "$runner" | head -1 | cut -d: -f1)
     drive=$(grep -n 'Driving the REAL install through the live form' "$runner" | head -1 | cut -d: -f1)
