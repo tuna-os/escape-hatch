@@ -76,6 +76,10 @@ MOK_DELIBERATE_MISS_AT=0
 MOK_DELIBERATE_MISS_BYTE=0
 MOK_MISS_RESHOWN=false      # MokManager appeared again after Continue
 MOK_MISS_LINUX=false        # Linux started after the missed countdown
+MOK_ENROLLED_BOOT_PROOF=""  # proof-of-life lines from the enrolled boot's journal
+# Positive evidence that Phase 2 really booted (run-e2e.sh Step 9 HARD GATE).
+# shellcheck disable=SC2034 # run-e2e.sh reads it
+PHASE2_PROOF_RE="wootc: attached dynamic VHDX|host NTFS mounted via|wootc-host-bind|Reached target (multi-user|graphical)"
 
 # mok_miss_sighting <now> <byte>: called on every MokManager sighting.
 # Returns 0 when the harness must NOT answer this sighting (it lets the
@@ -451,6 +455,14 @@ mok_linux_rearm_check() {
     mok_linux_probe after-enrolment
     out="$MOK_PROBE_OUT"
     mok_linux_enrolled_asserts "$out"
+    # The serial capture of this boot can stop at the GRUB menu (proof run
+    # 50210703671: every check passed over QGA in the booted system, yet the
+    # capture after the restart held only GRUB). Ask the booted system for the
+    # same proof-of-life lines from its own journal; Step 9 accepts either.
+    # shellcheck disable=SC2034 # run-e2e.sh reads it in Step 9
+    MOK_ENROLLED_BOOT_PROOF=$(WOOTC_QGA_CALL_TIMEOUT=60 qga_call exec /bin/sh -c \
+        "journalctl -b -o cat --no-pager 2>/dev/null | grep -aiE '$PHASE2_PROOF_RE' | head -3" \
+        2>/dev/null || true)
     # Step 9 reads the boot's own serial for its proof of life (loop attach,
     # host bind, "Reached target"), from LAST_BYTE on. Point it at the start
     # of this boot, as on a run without the restart; the end of the capture

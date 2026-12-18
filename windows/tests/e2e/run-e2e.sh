@@ -5583,8 +5583,16 @@ fi
 # matches nothing fails the pipeline and set -e aborts the run — so this HARD
 # GATE could never reach its own else branch. The one case it exists to catch,
 # "Phase 2 produced NO proof of life", was the one case it could not report.
-PHASE2_PROOF=$(printf '%s' "$PASSTHROUGH_MARKERS" | grep -aiE \
-    "wootc: attached dynamic VHDX|host NTFS mounted via|wootc-host-bind|Reached target (multi-user|graphical)" | head -3 || true)
+PHASE2_PROOF=$(printf '%s' "$PASSTHROUGH_MARKERS" | grep -aiE "$PHASE2_PROOF_RE" | head -3 || true)
+# After a Linux-side MOK restart (mok_linux_rearm_check) the serial capture
+# can stop at GRUB; that function read the same lines from the booted
+# system's own journal over QGA (proof run 50210703671).
+if [ -z "$PHASE2_PROOF" ] && [ -n "$MOK_ENROLLED_BOOT_PROOF" ]; then
+    PHASE2_PROOF=$(printf '%s' "$MOK_ENROLLED_BOOT_PROOF" | grep -aiE "$PHASE2_PROOF_RE" | head -3 || true)
+    if [ -n "$PHASE2_PROOF" ]; then
+        info "Phase 2 proof of life read from the enrolled boot's journal (its serial capture stopped at GRUB)"
+    fi
+fi
 if [ -n "$PHASE2_PROOF" ]; then
     product_pass linux-proof "Phase 2 proof of life: $(printf '%s' "$PHASE2_PROOF" | head -1 | cut -c1-70)"
 else

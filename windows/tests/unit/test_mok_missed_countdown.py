@@ -548,6 +548,30 @@ class LinuxRearmWiringTests(unittest.TestCase):
         reboot = body.index("shutdown.exe /r /t 1 /f")
         self.assertLess(body.rindex("boot_byte=$(stat", 0, reboot), reboot)
 
+    def test_step9_accepts_the_enrolled_boots_journal_as_proof_of_life(self):
+        # Proof run 50210703671: after the restart from Linux the serial
+        # capture held only GRUB, so Step 9 found no proof of life although
+        # every check had passed over QGA in the booted system.
+        body = MODULE.read_text()
+        body = body[body.index("mok_linux_rearm_check() {"):]
+        body = body[:body.index("\n}\n")]
+        self.assertIn("MOK_ENROLLED_BOOT_PROOF=$(", body)
+        self.assertIn("journalctl -b", body)
+        gate = RUNNER[RUNNER.index("# ── HARD GATE: prove Phase 2 actually ran"):]
+        gate = gate[:gate.index('product_fail "Phase 2 produced NO proof of life')]
+        self.assertIn('"$PHASE2_PROOF_RE"', gate)
+        self.assertIn("$MOK_ENROLLED_BOOT_PROOF", gate)
+        # The journal lines still have to match the same positive markers.
+        script = f"""
+source '{MODULE}'
+printf '%s\\n' 'Reached target graphical.target - Graphical Interface.' 'GRUB version 2.12' \\
+    | grep -aiE "$PHASE2_PROOF_RE"
+printf '%s\\n' 'GRUB version 2.12' | grep -aiE "$PHASE2_PROOF_RE" || echo none
+"""
+        out = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=True).stdout.split("\n")
+        self.assertEqual(out[0], "Reached target graphical.target - Graphical Interface.")
+        self.assertEqual(out[1], "none")
+
     def test_started_stops_the_windows_rearm_and_the_driver(self):
         script = f"""
 product_pass() {{ echo "PASS $1"; }}
