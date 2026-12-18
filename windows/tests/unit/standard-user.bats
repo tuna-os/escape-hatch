@@ -87,4 +87,8 @@ STANDARD_USER=false; standard_user_launch_flag
     grep -Fq 'keyboardLaunch = \$$(standard_user_launch_flag)' "$runner"
     grep -Fq 'standard_user_keyboard_launch ||' "$runner"
     grep -Fq 'wootc-e2e-launch.cmd' "$runner"
+    # The block is single-quoted bash around PowerShell: a stray single quote
+    # hands $launcher to bash (run 50222912753: "launcher: unbound variable").
+    block=$(awk '/keyboardLaunch = /{on=1} on{print} /Write-Output "task-scheduled"/{exit}' "$runner")
+    [ "$(printf '%s\n' "$block" | grep -c "'")" -eq 2 ]
 }

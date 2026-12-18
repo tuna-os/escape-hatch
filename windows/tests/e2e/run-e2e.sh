@@ -3357,7 +3357,7 @@ if ($mkRc -ne 0) { throw ("schtasks /Create failed rc=" + $mkRc) }
 # name the VM keyboard types the same on any layout.
 '"\$keyboardLaunch = \$$(standard_user_launch_flag)"'
 if ($keyboardLaunch) {
-    Set-Content -LiteralPath (Join-Path $env:WINDIR "wootc-e2e-launch.cmd") -Value ('@call "' + $launcher + '"') -Encoding Ascii
+    Set-Content -LiteralPath (Join-Path $env:WINDIR "wootc-e2e-launch.cmd") -Value ("@call `"" + $launcher + "`"") -Encoding Ascii
     Write-Output "schtasks /Run skipped: the standard account starts the app from the Run box"
 } else {
     $rn = cmd.exe /d /c "schtasks /Run /TN wootc-gui-e2e 2>&1"
