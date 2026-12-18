@@ -75,6 +75,9 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         // Mica where Windows supports it (Windows 11). Older Windows keeps
         // the plain theme background; Mica is never a prerequisite.
         if (MicaController.IsSupported()) SystemBackdrop = new MicaBackdrop();
+        // The content draws under a Windows 11 title bar of its own.
+        ExtendsContentIntoTitleBar = true;
+        SetTitleBar(AppTitleBar);
         AppsDisclosure.Text = ConsumerConfiguration.AppsDisclosure;
         PreviewStatus.Text = MigrateFlow.Intro;
         SystemIntro.Text = MigrateFlow.SystemIntro;
@@ -109,8 +112,9 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         WindowsReturnStatus.Visibility = OperatingSystem.IsWindows() ? Visibility.Visible : Visibility.Collapsed;
         Title = $"{brand.ProductName} — Preview";
         ProductName.Text = brand.ProductName;
-        DistributionName.Text = brand.Name;
+        AppTitleBar.Title = brand.ProductName;
         ApplyBrand(brand, BrandTheme.From(brand));
+        ShowIdentity(null);
         policy = RegistryPolicySource.ReadMachinePolicy(OrganizationPolicy.PolicyKey(brandJson));
         // Bootables links open systems from outside the catalog; a limited
         // choice of systems, by policy or by brand, refuses them.
@@ -208,12 +212,19 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     {
         string palette = "system";
         if (new Windows.UI.ViewManagement.AccessibilitySettings().HighContrast) palette = "high-contrast";
-        else if (theme.HasPalette)
+        // A vendor-neutral brand keeps the person's own Windows accent colour.
+        else if (theme.HasPalette && !BrandIdentity.IsVendorNeutral(brand))
         {
             ApplyPalette(theme);
             palette = "brand";
         }
         AutomationProperties.SetHelpText(ProductName, $"Palette: {palette}");
+        // A vendor-neutral brand wears no distribution's mark (BrandIdentity).
+        if (BrandIdentity.IsVendorNeutral(brand))
+        {
+            SystemMark.Visibility = Visibility.Visible;
+            return;
+        }
         string logo = Path.Combine(AppContext.BaseDirectory, "Branding", "logo.svg");
         if (File.Exists(logo))
         {
@@ -247,6 +258,25 @@ public sealed partial class MainWindow : Window, IE2EDriveView
             BrandLogo.Visibility = Visibility.Collapsed;
             AutomationProperties.SetHelpText(BrandLogo, $"Brand logo failed: {error.GetType().Name}");
         }
+    }
+
+    // The header and the title bar follow the picked system for a
+    // vendor-neutral brand; a vendor's own build keeps its name.
+    private ConfigurationImage? identityShown;
+    private bool identityRendered;
+    private void ShowIdentity(ConfigurationImage? picked)
+    {
+        if (identityRendered && Equals(identityShown, picked)) return;
+        identityRendered = true;
+        identityShown = picked;
+        DistributionName.Text = BrandIdentity.Subtitle(brand, picked);
+        AppTitleBar.Subtitle = BrandIdentity.TitleBarSubtitle(brand, picked);
+        if (!BrandIdentity.IsVendorNeutral(brand)) return;
+        string letter = picked is null ? "" : BrandIdentity.Monogram(picked);
+        SystemMarkLetter.Text = letter;
+        SystemMarkLetter.Visibility = letter.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        // The mark is decoration: DistributionName already says the name.
+        SystemMarkGlyph.Visibility = letter.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void ApplyPalette(BrandTheme theme)
@@ -408,6 +438,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     private void ClearConfiguration()
     {
         configuration = null;
+        ShowIdentity(null);
         ConfigurationObservation.Visibility = Visibility.Collapsed;
         ProfileAccountsPanel.Visibility = Visibility.Collapsed;
         ProfileAccountWarnings.Children.Clear();
@@ -439,6 +470,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     {
         if (updatingConfiguration || configuration is null) return;
         configuration.SelectImage(ChosenImage?.Id ?? "");
+        ShowIdentity(configuration.SelectedImage);
         configuration.SelectStorage((StorageChoice.SelectedItem as NativeConfigurationStorage)?.Id ?? "");
         configuration.Username = LinuxUsername.Text;
         configuration.Password = LinuxPassword.Password;
@@ -492,7 +524,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         int index = 0;
         foreach (var image in MigrateFlow.Ordered(model.Images))
         {
-            var text = new StackPanel { Spacing = 4, Padding = new Thickness(0, 8, 0, 8) };
+            var text = new StackPanel { Spacing = 4 };
             text.Children.Add(new TextBlock { Text = MigrateFlow.ImageTitle(image), Style = TextStyle("BodyStrongTextBlockStyle") });
             // No Foreground inside a list item: it would break the selected
             // state in high contrast, where the line keeps full contrast.
@@ -512,7 +544,17 @@ public sealed partial class MainWindow : Window, IE2EDriveView
                 text.Children.Add(note);
             }
             if (!image.Admitted) text.Children.Add(new TextBlock { Text = image.AdmissionBlockedReason, TextWrapping = TextWrapping.Wrap });
-            var item = new ListViewItem { Content = text, Tag = image };
+            // Each row: the system's mark in a tile, then its words.
+            var row = new Grid { ColumnSpacing = 12, Padding = new Thickness(0, 10, 0, 10) };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var tile = new Border { Style = (Style)RootScroll.Resources["SystemTileStyle"] };
+            AutomationProperties.SetAccessibilityView(tile, AccessibilityView.Raw);
+            tile.Child = new TextBlock { Text = BrandIdentity.Monogram(image), Style = TextStyle("SubtitleTextBlockStyle"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            row.Children.Add(tile);
+            Grid.SetColumn(text, 1);
+            row.Children.Add(text);
+            var item = new ListViewItem { Content = row, Tag = image };
             AutomationProperties.SetAutomationId(item, $"ImageChoice{index++}");
             AutomationProperties.SetName(item, MokGuide.AccessibleName(image));
             ImageChoice.Items.Add(item);
@@ -609,7 +651,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         var image = configuration?.Images.FirstOrDefault(candidate => candidate.ImageRef == grant?.ImageRef);
         if (installing)
         {
-            ProgressTitle.Text = InstallProgressText.Title(brand);
+            ProgressTitle.Text = InstallProgressText.Title(brand, image);
             ProgressSubtitle.Text = InstallProgressText.Subtitle(image);
             ProgressStep.Text = progress.StepLabel;
             ProgressMessage.Text = progress.Message;
@@ -638,7 +680,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         }
         if (finished)
         {
-            DoneTitle.Text = InstallProgressText.DoneTitle(brand);
+            DoneTitle.Text = InstallProgressText.DoneTitle(brand, image);
             DoneBody.Text = InstallProgressText.DoneBody(image, brand);
             DoneWarnings.Children.Clear();
             for (int index = 0; index < progress.Warnings.Count; index++)

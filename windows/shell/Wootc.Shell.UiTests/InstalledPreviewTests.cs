@@ -20,6 +20,9 @@ public sealed class InstalledPreviewTests
         using var brand = JsonDocument.Parse(File.ReadAllBytes(brandSource));
         string product = brand.RootElement.GetProperty("productName").GetString()!;
         string distribution = brand.RootElement.GetProperty("name").GetString()!;
+        // A brand without a catalog of its own is vendor-neutral: its header
+        // names the picked system and wears no distribution's mark or colours.
+        bool neutral = !brand.RootElement.TryGetProperty("catalog", out var catalog) || catalog.GetArrayLength() == 0;
         Assert.True(File.Exists(Path.Combine(Path.GetDirectoryName(executable)!, "native-package.json")));
         Assert.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles) + Path.DirectorySeparatorChar, executable, StringComparison.OrdinalIgnoreCase);
         using var automation = new UIA3Automation();
@@ -36,16 +39,22 @@ public sealed class InstalledPreviewTests
             AutomationElement Find(string id) => window.FindFirstDescendant(cf => cf.ByAutomationId(id)) ?? throw new InvalidOperationException($"Installed preview element {id} absent");
             Assert.Equal(product + " — Preview", window.Title);
             Assert.Equal(product, Find("ProductName").Name);
-            Assert.Equal(distribution, Find("DistributionName").Name);
+            if (neutral) Assert.False(string.IsNullOrWhiteSpace(Find("DistributionName").Name));
+            else Assert.Equal(distribution, Find("DistributionName").Name);
             Assert.Contains("changes nothing until you confirm", Find("PreviewStatus").Name);
             // Native brand assets come from the same source brand directory.
             var root = brand.RootElement;
             bool palette = root.TryGetProperty("accent", out _) || root.TryGetProperty("background", out _);
-            Assert.Equal(palette ? "Palette: brand" : "Palette: system", Find("ProductName").Properties.HelpText.ValueOrDefault);
+            Assert.Equal(palette && !neutral ? "Palette: brand" : "Palette: system", Find("ProductName").Properties.HelpText.ValueOrDefault);
             string sourceLogo = Path.Combine(Path.GetDirectoryName(brandSource)!, "logo.svg");
             string installedLogo = Path.Combine(Path.GetDirectoryName(executable)!, "Branding", "logo.svg");
             Assert.Equal(File.Exists(sourceLogo), File.Exists(installedLogo));
-            if (File.Exists(sourceLogo))
+            if (neutral)
+            {
+                Assert.Null(window.FindFirstDescendant(cf => cf.ByAutomationId("BrandLogo")));
+                Assert.Null(window.FindFirstDescendant(cf => cf.ByAutomationId("BrandEmoji")));
+            }
+            else if (File.Exists(sourceLogo))
             {
                 Assert.Equal(Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(sourceLogo))), Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(installedLogo))));
                 var logo = Find("BrandLogo");

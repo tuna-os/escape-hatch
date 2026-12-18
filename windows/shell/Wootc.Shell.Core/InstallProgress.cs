@@ -79,7 +79,7 @@ public sealed class InstallProgress
 // InstallProgressTextTests compares every line with those files.
 public static class InstallProgressText
 {
-    public static string Title(Branding brand) => $"Installing {brand.Name}";
+    public static string Title(Branding brand, ConfigurationImage? image = null) => $"Installing {BrandIdentity.SystemName(brand, image)}";
     public static string Subtitle(ConfigurationImage? image) => image is null ? ""
         : string.Join(" — ", new[] { MigrateFlow.ImageTitle(image), MigrateFlow.ImageSubtitle(image) }.Where(part => part.Length != 0));
     public const string Cancel = "Cancel";
@@ -111,7 +111,7 @@ public static class InstallProgressText
         return lines;
     }
 
-    public static string DoneTitle(Branding brand) => $"{brand.Name} setup is ready";
+    public static string DoneTitle(Branding brand, ConfigurationImage? image = null) => $"{BrandIdentity.SystemName(brand, image)} setup is ready";
 
     public static string DoneBody(ConfigurationImage? image, Branding brand) =>
         $"Preparation for {(image is null || MigrateFlow.ImageTitle(image).Length == 0 ? brand.Name : MigrateFlow.ImageTitle(image))} is complete. " +

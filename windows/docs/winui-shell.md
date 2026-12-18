@@ -316,6 +316,28 @@ Use the distro config from the adoption work, with versioned extensions.
 Use standard Windows controls, light/dark themes, and a high-contrast fallback.
 Mica and animation are optional. They cannot be prerequisites on older GPUs.
 
+### Vendor-neutral identity
+
+Decision, 2026-12-18: Escape Hatch is vendor-neutral, so it can be the way anyone tries Linux.
+The systems it offers come from the Bootables catalog. No system is the app's own.
+
+A brand with no `catalog` of its own is vendor-neutral. The shipped `tunaos` build and `wootc` are.
+`BrandIdentity` in the core library decides this, and the shell follows it.
+
+- The header shows the app's name and a neutral mark in the Windows accent colour.
+  The line under the name says what the app does until a person picks a system.
+- After a pick, that line, the mark's letter and the title bar's subtitle name the picked system.
+- The install and done pages name the picked system, not the brand's distribution.
+- The window keeps the person's Windows accent colour. A neutral brand's palette is not applied.
+- Each system in the list has a tile with the first letter of its name.
+  The app ships no other project's logo. Bootables allows an `icon` per listing, but no listing has one yet.
+
+A brand that names its own catalog, such as `bluefin`, is one vendor's installer.
+It keeps its name, logo and palette on every screen, as before.
+
+The window uses the WinUI `TitleBar` control with `ExtendsContentIntoTitleBar`.
+The card is centred with a maximum width of 760 epx, and the main action of each step sits at the right.
+
 ### Fluent design rules
 
 The shell follows the [design guidance for Windows apps](https://learn.microsoft.com/windows/apps/design/).
