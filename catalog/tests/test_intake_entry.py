@@ -151,8 +151,10 @@ PROBE = {"imageRef": "ghcr.io/astrovm/amyos:fedora", "offerable": True, "reason"
     ({}, "ready"),
     ({"error": "HTTPError: 404"}, "probe-error"),
     ({"offerable": False, "reason": "unsigned kernel"}, "not-offerable"),
-    ({"compressedSize": int(5.25 * ie.GIB)}, "too-large"),
-    ({"firstBootReboot": ["bazzite-hardware-setup.service"]}, "first-boot-reboot"),
+    ({"compressedSize": int(5.25 * ie.GIB), "minDiskGiB": None}, "too-large"),
+    ({"compressedSize": int(5.25 * ie.GIB), "minDiskGiB": 55}, "ready"),
+    ({"compressedSize": int(2 * ie.GIB), "minDiskGiB": 65}, "too-large"),
+    ({"firstBootReboot": ["bazzite-hardware-setup.service"]}, "ready"),
     ({"migrationTools": {"flatpak": False, "cups": True}}, "missing-migration-tools"),
     ({"migrationTools": {"flatpak": None, "cups": None}}, "ready"),
 ])
@@ -271,8 +273,8 @@ def test_apply_without_mok_leaves_the_mok_tests(repo):
 
 def test_apply_writes_nothing_for_a_gated_image(repo):
     before = (repo / "catalog/catalog.json").read_bytes()
-    out = ie.apply(repo, item(), {**PROBE, "firstBootReboot": ["bazzite-hardware-setup.service"]}, 5.0)
-    assert out["verdict"] == "first-boot-reboot"
+    out = ie.apply(repo, item(), {**PROBE, "minDiskGiB": 65}, 5.0)
+    assert out["verdict"] == "too-large"
     assert (repo / "catalog/catalog.json").read_bytes() == before
 
 
