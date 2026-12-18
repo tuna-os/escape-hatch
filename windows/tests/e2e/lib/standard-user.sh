@@ -100,6 +100,26 @@ Write-Output ("standard-user-ready sid=" + $u.SID.Value)' 2>&1 | tr -d '\r') || 
     esac
 }
 
+# Prints the PID of consent.exe, the UAC prompt, or nothing. Never fails:
+# no prompt yet, or a QGA call that fails, is "nothing", and the wait loops
+# that call standard_user_answer_uac ask again on their next pass. Under
+# set -e and pipefail, a failed probe inside the pipeline aborted the whole
+# run (run 50201392457).
+standard_user_consent_pid() {
+    local out
+    # shellcheck disable=SC2016
+    out=$(qga_powershell '$p = Get-Process consent -ErrorAction SilentlyContinue | Select-Object -First 1; if ($p) { Write-Output ("consent=" + $p.Id) }' 2>/dev/null) || out=""
+    local line
+    while IFS= read -r line; do
+        line=${line%$'\r'}
+        if [[ "$line" =~ ^consent=([0-9]+)$ ]]; then
+            printf '%s\n' "${BASH_REMATCH[1]}"
+            break
+        fi
+    done <<< "$out"
+    return 0
+}
+
 # Answers a UAC credential prompt that is on screen: captures it, types the
 # fixture administrator's password with the hypervisor's keyboard, captures
 # again. Call it from every wait loop while the shell runs. Returns 0 always;
@@ -107,9 +127,7 @@ Write-Output ("standard-user-ready sid=" + $u.SID.Value)' 2>&1 | tr -d '\r') || 
 standard_user_answer_uac() {
     [ "${STANDARD_USER:-false}" = true ] || return 0
     local pid now keys
-    # shellcheck disable=SC2016
-    pid=$(qga_powershell '$p = Get-Process consent -ErrorAction SilentlyContinue | Select-Object -First 1; if ($p) { Write-Output ("consent=" + $p.Id) }' 2>/dev/null \
-        | tr -d '\r' | sed -n 's/^consent=\([0-9]*\)$/\1/p')
+    pid=$(standard_user_consent_pid)
     [ -n "$pid" ] || return 0
     now=$(date +%s)
     # One answer per prompt; the same prompt is typed again only when it is
@@ -125,12 +143,12 @@ standard_user_answer_uac() {
     # The prompt draws after consent.exe starts.
     sleep 3
     info "  standard-account: UAC prompt $STANDARD_USER_PROMPTS (consent.exe $pid) on screen; typing the administrator's password through the VM keyboard"
-    vm_screendump "standard-user-uac-$STANDARD_USER_PROMPTS"
+    vm_screendump "standard-user-uac-$STANDARD_USER_PROMPTS" || warn "  standard-account: screendump failed"
     # shellcheck disable=SC2046 # one sendkey name per word
     demo_sendkeys $keys ret || warn "  standard-account: sendkey failed"
     STANDARD_USER_LAST_TYPED=$(date +%s)
     sleep 4
-    vm_screendump "standard-user-uac-$STANDARD_USER_PROMPTS-after"
+    vm_screendump "standard-user-uac-$STANDARD_USER_PROMPTS-after" || warn "  standard-account: screendump failed"
     return 0
 }
 
