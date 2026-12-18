@@ -203,11 +203,11 @@
     "desktop": "gnome",
     "desktopName": "GNOME",
     "imageRef": "ghcr.io/projectbluefin/dakota:stable",
-    "description": "The next version of Bluefin. Experimental: not fully tested yet.",
+    "description": "The next version of Bluefin.",
     "bootloader": "systemd-boot",
     "composeFs": true,
     "family": "fedora",
-    "status": "experimental"
+    "status": "green"
   },
   {
     "id": "dakota-nvidia",

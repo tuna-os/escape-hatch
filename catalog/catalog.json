@@ -361,7 +361,7 @@
     {
       "id": "dakota",
       "name": "Dakota",
-      "description": "The next version of Bluefin. Experimental: not fully tested yet.",
+      "description": "The next version of Bluefin.",
       "emoji": "🐬",
       "base": "Universal Blue (Fedora, composefs)",
       "desktop": "gnome",
@@ -371,8 +371,12 @@
       "platforms": {
         "windows-x86_64": {
           "imageRef": "ghcr.io/projectbluefin/dakota:stable",
-          "status": "experimental",
-          "bootloader": "systemd-boot"
+          "status": "green",
+          "bootloader": "systemd-boot",
+          "evidence": {
+            "ref": "https://github.com/tuna-os/escape-hatch/actions/runs/50373083346",
+            "date": "2026-12-18"
+          }
         },
         "linux": {
           "imageRef": "ghcr.io/projectbluefin/dakota:stable"
