@@ -53,10 +53,10 @@ HARDWARE_FLAVOR_TOKENS = frozenset(("nvidia", "hwe", "cachyos", "asahi", "x13s",
 # (payload/deployer/deploy.sh, "Resolve deployment backend"); see snapshot_backend.
 SNAPSHOT_BACKEND_FACT = "bootBackend"
 IMAGE_FIELDS = (
-    "id", "name", "emoji", "base", "desktop", "desktopName", "distinguisher", "imageRef",
+    "id", "name", "emoji", "logo", "logoDark", "color", "base", "desktop", "desktopName", "distinguisher", "imageRef",
     "description", "bootloader", "composeFs", "family", "status", "mokEnroll", "minDiskGiB",
 )
-ENTRY_FIELDS = ("id", "name", "emoji", "base", "desktop", "desktopName", "distinguisher", "description", "family")
+ENTRY_FIELDS = ("id", "name", "emoji", "logo", "logoDark", "color", "base", "desktop", "desktopName", "distinguisher", "description", "family")
 # minDiskGiB: the smallest Linux disk the image installs into
 # (../catalog/README.md, "Disk size"); absent means the installer's floor.
 OFFER_FIELDS = ("imageRef", "bootloader", "status", "mokEnroll", "minDiskGiB")

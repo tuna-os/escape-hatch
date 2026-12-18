@@ -12,6 +12,7 @@ using Wootc.Shell.Engine;
 using Wootc.Shell.Core;
 using Wootc.Shell.Core.MediaWriter;
 using Wootc.Shell.Native;
+using XamlImage = Microsoft.UI.Xaml.Controls.Image;
 
 namespace Wootc.Shell;
 
@@ -117,6 +118,9 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         AppTitleBar.Title = Title;
         ApplyBrand(brand, BrandTheme.From(brand));
         ShowIdentity(null);
+        // A switch between light and dark picks the other logo and shade.
+        lookTheme = BrandRoot.ActualTheme;
+        BrandRoot.ActualThemeChanged += (_, _) => { if (!refreshingTheme && BrandRoot.ActualTheme != lookTheme) RefreshImageLook(); };
         policy = RegistryPolicySource.ReadMachinePolicy(OrganizationPolicy.PolicyKey(brandJson));
         // Bootables links open systems from outside the catalog; a limited
         // choice of systems, by policy or by brand, refuses them.
@@ -280,6 +284,159 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         SystemMarkLetter.Visibility = letter.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         // The mark is decoration: DistributionName already says the name.
         SystemMarkGlyph.Visibility = letter.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        ApplyImageAccent(picked);
+        ShowMarkLogo(picked);
+    }
+
+    // The picked system's official logo in the header mark, on a plain card
+    // surface so its own colours show. Until it loads, or if it fails, the
+    // mark keeps the monogram on the accent.
+    private void ShowMarkLogo(ConfigurationImage? picked)
+    {
+        SystemMarkLogo.Source = null;
+        SystemMarkLogo.Visibility = Visibility.Collapsed;
+        SystemMarkSurface.Visibility = Visibility.Collapsed;
+        if (picked is null || highContrast) return;
+        _ = ShowLogoAsync(SystemMarkLogo, picked, 112, () =>
+        {
+            if (!ReferenceEquals(identityShown, picked)) return false;
+            SystemMarkSurface.Visibility = Visibility.Visible;
+            SystemMarkLetter.Visibility = Visibility.Collapsed;
+            return true;
+        });
+    }
+
+    // Official logos come straight from the links in the Bootables listings.
+    // Nothing is bundled or kept on disk; one download per link per run.
+    private static readonly HttpClient LogoClient = new(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(15) };
+    private readonly Dictionary<Uri, Task<byte[]?>> logoBodies = new();
+
+    private Task<byte[]?> LogoBodyAsync(Uri logo)
+    {
+        if (!logoBodies.TryGetValue(logo, out var body)) logoBodies[logo] = body = DownloadLogoAsync(logo);
+        return body;
+    }
+
+    private static async Task<byte[]?> DownloadLogoAsync(Uri logo)
+    {
+        try
+        {
+            using var response = await LogoClient.GetAsync(logo, HttpCompletionOption.ResponseHeadersRead);
+            if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength > ImageLook.MaximumLogoBytes) return null;
+            await using var stream = await response.Content.ReadAsStreamAsync();
+            using var copy = new MemoryStream();
+            var buffer = new byte[16384];
+            for (int read; (read = await stream.ReadAsync(buffer)) > 0;)
+            {
+                if (copy.Length + read > ImageLook.MaximumLogoBytes) return null;
+                copy.Write(buffer, 0, read);
+            }
+            var body = copy.ToArray();
+            return ImageLook.LooksLikeLogo(logo, body) ? body : null;
+        }
+        catch (Exception) { return null; }
+    }
+
+    // Loads the system's logo for the current theme into target. shown runs
+    // once the logo is ready and says whether target still wants it; on any
+    // failure nothing changes, so the letter tile stays.
+    private async Task ShowLogoAsync(XamlImage target, ConfigurationImage image, int pixelHeight, Func<bool> shown)
+    {
+        if (ImageLook.LogoFor(image, BrandRoot.ActualTheme == ElementTheme.Dark) is not { } logo) return;
+        target.Tag = logo;
+        var body = await LogoBodyAsync(logo);
+        if (body is null || !Equals(target.Tag, logo)) return;
+        try
+        {
+            ImageSource source;
+            using var stream = new MemoryStream(body).AsRandomAccessStream();
+            if (ImageLook.IsSvg(logo))
+            {
+                var svg = new SvgImageSource { RasterizePixelHeight = pixelHeight };
+                if (await svg.SetSourceAsync(stream) != SvgImageSourceLoadStatus.Success) return;
+                source = svg;
+            }
+            else
+            {
+                var bitmap = new BitmapImage { DecodePixelHeight = pixelHeight };
+                await bitmap.SetSourceAsync(stream);
+                source = bitmap;
+            }
+            if (!Equals(target.Tag, logo) || !shown()) return;
+            target.Source = source;
+            target.Visibility = Visibility.Visible;
+        }
+        catch (Exception) { /* The letter tile stays. */ }
+    }
+
+    // A vendor-neutral window takes its accent from the picked system's brand
+    // colour, shaded for the theme so labels stay readable (ImageLook), and
+    // keeps the person's Windows accent when the system has none. High
+    // contrast keeps the system palette.
+    private static readonly string[] AccentFillKeys = { "AccentButtonBackground", "AccentButtonBorderBrush", "AccentFillColorDefaultBrush" };
+    private static readonly string[] AccentPointerOverKeys = { "AccentButtonBackgroundPointerOver", "AccentButtonBorderBrushPointerOver", "AccentFillColorSecondaryBrush" };
+    private static readonly string[] AccentPressedKeys = { "AccentButtonBackgroundPressed", "AccentButtonBorderBrushPressed", "AccentFillColorTertiaryBrush" };
+    private static readonly string[] AccentLabelKeys = { "AccentButtonForeground", "AccentButtonForegroundPointerOver", "AccentButtonForegroundPressed", "TextOnAccentFillColorPrimaryBrush" };
+    private bool refreshingTheme;
+    // The theme the accent and logos were last chosen for. The switch in
+    // RefreshThemeResources ends on the same theme, so it never refreshes again.
+    private ElementTheme lookTheme;
+
+    private void ApplyImageAccent(ConfigurationImage? picked)
+    {
+        if (!BrandIdentity.IsVendorNeutral(brand) || highContrast) return;
+        var color = ImageLook.ColorOf(picked);
+        var keys = AccentFillKeys.Concat(AccentPointerOverKeys).Concat(AccentPressedKeys).Concat(AccentLabelKeys);
+        if (color is null)
+        {
+            bool had = false;
+            foreach (string key in keys) had |= BrandRoot.Resources.Remove(key);
+            AutomationProperties.SetHelpText(ProductName, "Palette: system");
+            if (had) RefreshThemeResources();
+            return;
+        }
+        static SolidColorBrush Brush(BrandColor c) => new(ColorHelper.FromArgb(255, c.R, c.G, c.B));
+        var accent = ImageLook.AccentFor(color.Value, BrandRoot.ActualTheme == ElementTheme.Dark);
+        foreach (string key in AccentFillKeys) BrandRoot.Resources[key] = Brush(accent.Fill);
+        foreach (string key in AccentPointerOverKeys) BrandRoot.Resources[key] = Brush(accent.PointerOver);
+        foreach (string key in AccentPressedKeys) BrandRoot.Resources[key] = Brush(accent.Pressed);
+        foreach (string key in AccentLabelKeys) BrandRoot.Resources[key] = Brush(accent.Label);
+        AutomationProperties.SetHelpText(ProductName, "Palette: image");
+        RefreshThemeResources();
+    }
+
+    // Controls read theme resources when they are drawn. Asking BrandRoot for
+    // the other theme and back makes them read the new accent now.
+    private void RefreshThemeResources()
+    {
+        refreshingTheme = true;
+        try
+        {
+            var requested = BrandRoot.RequestedTheme;
+            BrandRoot.RequestedTheme = BrandRoot.ActualTheme == ElementTheme.Dark ? ElementTheme.Light : ElementTheme.Dark;
+            BrandRoot.RequestedTheme = requested;
+        }
+        finally { refreshingTheme = false; }
+    }
+
+    private readonly List<(XamlImage Logo, TextBlock Letter, ConfigurationImage Image)> listLogos = new();
+
+    private void RefreshImageLook()
+    {
+        lookTheme = BrandRoot.ActualTheme;
+        if (!BrandIdentity.IsVendorNeutral(brand)) return;
+        ApplyImageAccent(identityShown);
+        ShowMarkLogo(identityShown);
+        foreach (var (logo, letter, image) in listLogos) ShowListLogo(logo, letter, image);
+    }
+
+    private void ShowListLogo(XamlImage logo, TextBlock letter, ConfigurationImage image)
+    {
+        logo.Source = null;
+        logo.Visibility = Visibility.Collapsed;
+        letter.Visibility = Visibility.Visible;
+        if (highContrast) return;
+        _ = ShowLogoAsync(logo, image, 64, () => { letter.Visibility = Visibility.Collapsed; return true; });
     }
 
     private void ApplyPalette(BrandTheme theme)
@@ -524,6 +681,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     private void ShowImages(ConsumerConfiguration model)
     {
         ImageChoice.Items.Clear();
+        listLogos.Clear();
         int index = 0;
         foreach (var image in MigrateFlow.Ordered(model.Images))
         {
@@ -553,7 +711,16 @@ public sealed partial class MainWindow : Window, IE2EDriveView
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             var tile = new Border { Style = (Style)RootScroll.Resources["SystemTileStyle"] };
             AutomationProperties.SetAccessibilityView(tile, AccessibilityView.Raw);
-            tile.Child = new TextBlock { Text = BrandIdentity.Monogram(image), Style = TextStyle("SubtitleTextBlockStyle"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            // The official logo from its listing replaces the letter once it loads.
+            var letter = new TextBlock { Text = BrandIdentity.Monogram(image), Style = TextStyle("SubtitleTextBlockStyle"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            var logo = new XamlImage { Margin = new Thickness(6), Stretch = Stretch.Uniform, Visibility = Visibility.Collapsed };
+            AutomationProperties.SetAccessibilityView(logo, AccessibilityView.Raw);
+            var mark = new Grid();
+            mark.Children.Add(letter);
+            mark.Children.Add(logo);
+            tile.Child = mark;
+            listLogos.Add((logo, letter, image));
+            ShowListLogo(logo, letter, image);
             row.Children.Add(tile);
             Grid.SetColumn(text, 1);
             row.Children.Add(text);

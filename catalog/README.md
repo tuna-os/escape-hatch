@@ -235,6 +235,31 @@ other products.
 - Each projection keeps `name`, `desktopName`, `distinguisher` and `base`, so
   that each app can apply the rule.
 
+## Logos and colours
+
+Each entry can carry the official logo and brand colour that its Bootables
+listing records (tuna-os/bootables, `docs/logos.md`):
+
+- `logo` links the project's own logo file, pinned to one commit on
+  raw.githubusercontent.com. It ends in `.svg` or `.png`.
+- `logoDark` links the version for dark backgrounds, when the project has one.
+- `color` is the project's brand colour as `#rrggbb`.
+
+Escape Hatch ships no logo. The Windows app loads each logo from its link and
+shows the letter tile when the link fails to load. The window's accent follows
+the picked system's colour, shaded so that labels stay readable in light and
+dark mode. A system with no colour keeps the person's Windows accent.
+
+New entries take these fields from the listing at intake. To bring every
+entry in line with bootables.org, run:
+
+```
+python3 catalog/scripts/intake_entry.py branding --repo . --bootables <catalog.json>
+```
+
+`<catalog.json>` is a downloaded copy of `https://bootables.org/v1/catalog.json`.
+The command updates `catalog.json` and its generated copies.
+
 ## Notes
 
 - Linux blocks need no gate field: `bootc-rebase scan` checks the host

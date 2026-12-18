@@ -699,6 +699,21 @@ public class Image
     [JsonPropertyName("emoji")]
     public string Emoji { get; set; } = string.Empty;
 
+    /// <summary>
+    /// Logo and LogoDark link the project's official logo (LogoDark for dark
+    /// backgrounds), and Color is its brand colour as #rrggbb, all from its
+    /// bootables.org listing (catalog/README.md, "Logos and colours"). The
+    /// Windows shell loads the logo from the link; nothing here is bundled.
+    /// </summary>
+    [JsonPropertyName("logo")]
+    public string? Logo { get; set; }
+
+    [JsonPropertyName("logoDark")]
+    public string? LogoDark { get; set; }
+
+    [JsonPropertyName("color")]
+    public string? Color { get; set; }
+
     [JsonPropertyName("base")]
     public string Base { get; set; } = string.Empty;
 

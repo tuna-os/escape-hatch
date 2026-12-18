@@ -79,7 +79,7 @@ func TestEmbeddedCatalogImagesSerialiseToTheShellImageShape(t *testing.T) {
 		name, _, _ := strings.Cut(reflect.TypeOf(Image{}).Field(i).Tag.Get("json"), ",")
 		want[name] = true
 	}
-	optional := map[string]bool{"mokEnroll": true, "distinguisher": true, "minDiskGiB": true}
+	optional := map[string]bool{"mokEnroll": true, "distinguisher": true, "minDiskGiB": true, "logo": true, "logoDark": true, "color": true}
 	withMin := 0
 	for _, img := range embeddedCatalog {
 		raw, err := json.Marshal(img)

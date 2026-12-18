@@ -6,9 +6,16 @@ package main
 
 // Image is one bootable variant from the catalog.
 type Image struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Emoji       string `json:"emoji"`
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Emoji string `json:"emoji"`
+	// Logo and LogoDark link the project's official logo (LogoDark for dark
+	// backgrounds), and Color is its brand colour as #rrggbb, all from its
+	// bootables.org listing (catalog/README.md, "Logos and colours"). The
+	// Windows shell loads the logo from the link; nothing here is bundled.
+	Logo        string `json:"logo,omitempty"`
+	LogoDark    string `json:"logoDark,omitempty"`
+	Color       string `json:"color,omitempty"`
 	Base        string `json:"base"`
 	Desktop     string `json:"desktop"`
 	DesktopName string `json:"desktopName"`

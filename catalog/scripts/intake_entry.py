@@ -64,6 +64,11 @@ FAMILIES = (
     (re.compile(r"\barch\b|cachyos", re.I), "arch"),
     (re.compile(r"debian|ubuntu", re.I), "debian"),
 )
+# A logo link the apps load: an SVG or PNG on raw.githubusercontent.com, pinned
+# to a commit (the catalog schema's entry.logo). Anything else is left out.
+LOGO = re.compile(r"https://raw\.githubusercontent\.com/[A-Za-z0-9-]+/[A-Za-z0-9._-]+/[0-9a-f]{40}/[A-Za-z0-9._/-]+\.(svg|png)")
+COLOR = re.compile(r"#[0-9a-fA-F]{6}")
+BRANDING_FIELDS = ("logo", "logoDark", "color")
 ISSUE_MARKER = re.compile(r"<!-- catalog-intake: ([A-Za-z0-9-]+/[a-z0-9-]+) -->")
 
 
@@ -103,7 +108,23 @@ def listing(entry: dict) -> dict:
         "desktop": desktop,
         "desktopName": clean(entry.get("desktopName"), 32),
         "hardware": hardware,
+        **listing_branding(entry),
     }
+
+
+def listing_branding(entry: dict) -> dict:
+    """The logo links and colour of a bootables.org entry that pass the
+    catalog's patterns; the rest is left out, never guessed."""
+    out = {}
+    for field in ("logo", "logoDark"):
+        value = entry.get(field)
+        if isinstance(value, str) and len(value) <= 300 and LOGO.fullmatch(value) and ".." not in value:
+            out[field] = value
+    if "logo" not in out:
+        out.pop("logoDark", None)
+    if isinstance(entry.get("color"), str) and COLOR.fullmatch(entry["color"]):
+        out["color"] = entry["color"].lower()
+    return out
 
 
 def skip_reason(skip: dict, key: str, today: dt.date) -> tuple[str, str] | None:
@@ -255,6 +276,7 @@ def make_entry(item: dict, probe: dict, catalog: dict) -> dict:
         "backend": probe["backend"],
         "platforms": {PLATFORM: offer},
     }
+    entry.update(listing_branding(item))
     return entry
 
 
@@ -357,6 +379,43 @@ def apply(repo: Path, item: dict, probe: dict, max_compressed_gib: float) -> dic
     return out
 
 
+# --- branding -----------------------------------------------------------------
+
+def refresh_branding(bootables: dict, catalog: dict) -> list[str]:
+    """Copy each listing's logo links and colour onto the catalog entries that
+    offer its image (matched by imageRef), so bootables.org stays the source of
+    truth. An entry whose listing has none loses its own. Returns the ids of
+    the entries that changed."""
+    by_ref = {}
+    for listed in bootables.get("entries") or []:
+        if isinstance(listed, dict) and isinstance(listed.get("ref"), str):
+            by_ref.setdefault(listed["ref"], listing_branding(listed))
+    changed = []
+    for entry in catalog["entries"]:
+        refs = [offer.get("imageRef") for platform, offer in entry["platforms"].items() if platform in (PLATFORM, "linux")]
+        found = next((by_ref[ref] for ref in refs if ref in by_ref), None)
+        if found is None:
+            continue
+        before = {k: entry.get(k) for k in BRANDING_FIELDS}
+        for k in BRANDING_FIELDS:
+            entry.pop(k, None)
+        # Keep the catalog's field order: branding after the emoji.
+        items = list(entry.items())
+        at = next((i + 1 for i, (k, _) in enumerate(items) if k == "emoji"), len(items))
+        entry.clear()
+        entry.update(items[:at] + [(k, found[k]) for k in BRANDING_FIELDS if k in found] + items[at:])
+        if {k: entry.get(k) for k in BRANDING_FIELDS} != before:
+            changed.append(entry["id"])
+    return changed
+
+
+def write_catalog(repo: Path, catalog: dict) -> None:
+    text = render(catalog)
+    (repo / "catalog/catalog.json").write_text(text, encoding="utf-8")
+    (repo / "linux/tunaos_media_writer/data/catalog.json").write_text(text, encoding="utf-8")
+    subprocess.run([sys.executable, str(repo / "windows/app/catalog_sync.py")], check=True)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="bootables.org intake for the Windows catalog")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -375,7 +434,19 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--listing", type=Path, required=True)
     a.add_argument("--probe", type=Path, required=True)
     a.add_argument("--max-compressed-gib", type=float, default=DEFAULT_MAX_COMPRESSED_GIB)
+    b = sub.add_parser("branding", help="copy logo links and colours from bootables.org onto the catalog")
+    b.add_argument("--repo", type=Path, required=True)
+    b.add_argument("--bootables", type=Path, required=True)
     args = parser.parse_args(argv)
+
+    if args.command == "branding":
+        repo = args.repo.resolve()
+        catalog = json.loads((repo / "catalog/catalog.json").read_text(encoding="utf-8"))
+        changed = refresh_branding(json.loads(args.bootables.read_text(encoding="utf-8")), catalog)
+        if changed:
+            write_catalog(repo, catalog)
+        print(json.dumps({"changed": changed}, indent=2))
+        return 0
 
     if args.command == "select":
         if args.listing and not re.fullmatch(r"[A-Za-z0-9-]+/[a-z0-9-]+", args.listing):

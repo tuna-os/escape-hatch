@@ -331,9 +331,14 @@ A brand with no `catalog` of its own is vendor-neutral. The shipped `tunaos` bui
 - The manage page, the virtual machine page and the done page's way back say "Linux".
   They may not know which system is installed, and the way back names the manage page's button.
   `BrandIdentity.ForScreens` gives these screens their text. The engine and the boot menu keep the brand as it is.
-- The window keeps the person's Windows accent colour. A neutral brand's palette is not applied.
-- Each system in the list has a tile with the first letter of its name.
-  The app ships no other project's logo. Bootables allows an `icon` per listing, but no listing has one yet.
+- A neutral brand's own palette is not applied. Until a person picks a system, the window keeps their Windows accent colour.
+- After a pick, the accent follows the picked system's brand colour from its Bootables listing (`ImageLook`).
+  The shade moves darker under white text in light mode and lighter under black text in dark mode, until the text reaches 4.5:1.
+  A system with no colour keeps the Windows accent. High contrast keeps the system palette.
+- Each system in the list has a tile with its official logo, loaded from the link in its Bootables listing.
+  The header mark shows the picked system's logo the same way. The app ships no logo.
+  A link must be https on raw.githubusercontent.com and end in `.svg` or `.png`. A file over 1 MB, an SVG with a script or an outside link, or a failed download leaves the tile with the first letter of the name.
+  A listing's `logoDark` is used in dark mode. `catalog/README.md`, "Logos and colours", says where the fields come from.
 
 A brand that names its own catalog, such as `bluefin`, is one vendor's installer.
 It keeps its name, logo and palette on every screen, as before.

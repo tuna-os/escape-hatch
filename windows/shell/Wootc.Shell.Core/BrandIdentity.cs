@@ -13,8 +13,10 @@ namespace Wootc.Shell.Core;
 // Escape Hatch and wootc builds). It wears no distribution's name or mark: the
 // header names the app and says what it does, and once a person picks a
 // system, the header and the title bar take on that system's name. The marks
-// shown for systems are monograms drawn from their names; the app ships no
-// other project's logo (docs/winui-shell.md, "Vendor-neutral identity").
+// shown for systems are their official logos, loaded from the links in their
+// Bootables listings (ImageLook), with a monogram drawn from the name until a
+// logo loads or when it cannot; the app ships no other project's logo
+// (docs/winui-shell.md, "Vendor-neutral identity").
 public static class BrandIdentity
 {
     // What a vendor-neutral header says before a system is picked.

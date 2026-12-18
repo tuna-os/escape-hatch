@@ -58,6 +58,6 @@ internal static class NativeConfigurationProtocol
     // Go marks these `omitempty`: absent means "" (or 0 for minDiskGiB), null
     // is still refused. app/native_configuration_wire_test.go holds this set
     // to the engine's omitempty fields.
-    private static readonly HashSet<string> OptionalImageFields = new(StringComparer.Ordinal) { "mokEnroll", "distinguisher", "minDiskGiB" };
+    private static readonly HashSet<string> OptionalImageFields = new(StringComparer.Ordinal) { "mokEnroll", "distinguisher", "minDiskGiB", "logo", "logoDark", "color" };
     private static InvalidDataException Refused() => new("Native configuration observation is incomplete or unsupported");
 }

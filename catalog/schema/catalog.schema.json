@@ -117,6 +117,20 @@
         "name": { "type": "string", "minLength": 1 },
         "description": { "type": "string", "minLength": 1 },
         "emoji": { "type": "string" },
+        "logo": {
+          "description": "Link to the project's official logo, an SVG or PNG on raw.githubusercontent.com, taken from its bootables.org listing. The apps load it from this link and show the monogram tile when it can't be loaded; it is never bundled.",
+          "type": "string", "maxLength": 300,
+          "pattern": "^https://raw\\.githubusercontent\\.com/[A-Za-z0-9-]+/[A-Za-z0-9._-]+/[0-9a-f]{40}/[A-Za-z0-9._/-]+\\.(svg|png)$"
+        },
+        "logoDark": {
+          "description": "The logo for dark backgrounds, for a dark logo. Same rules as logo.",
+          "type": "string", "maxLength": 300,
+          "pattern": "^https://raw\\.githubusercontent\\.com/[A-Za-z0-9-]+/[A-Za-z0-9._-]+/[0-9a-f]{40}/[A-Za-z0-9._/-]+\\.(svg|png)$"
+        },
+        "color": {
+          "description": "The project's brand colour from its bootables.org listing, as #rrggbb. The Windows app uses it as its accent while this image is picked.",
+          "type": "string", "pattern": "^#[0-9a-f]{6}$"
+        },
         "base": { "type": "string" },
         "desktop": { "type": "string", "minLength": 1 },
         "desktopName": { "type": "string" },

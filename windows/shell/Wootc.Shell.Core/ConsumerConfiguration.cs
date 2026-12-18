@@ -8,7 +8,9 @@ namespace Wootc.Shell.Core;
 // an independent image catalogue or authorization to change this computer.
 public sealed record ConfigurationImage(string Id, string Name, string ImageRef, string Status,
     bool Admitted, string AdmissionBlockedReason, bool RequiresMokEnrollment, string MokEnrollment, bool ContentVerified,
-    string DesktopName = "", string Base = "", string Distinguisher = "", int MinDiskSizeGb = 0);
+    string DesktopName = "", string Base = "", string Distinguisher = "", int MinDiskSizeGb = 0,
+    // The official logo links and brand colour from its Bootables listing (ImageLook).
+    string Logo = "", string LogoDark = "", string Color = "");
 public sealed record ConfigurationDefaults(int DiskSizeGb, string Encryption, string Bootloader, bool ComposeFs, bool WindowsLook);
 // NewVolume: the install makes a new, unencrypted drive for Linux from free
 // space on the BitLocker drive C: (the engine's new-volume offer).

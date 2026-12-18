@@ -294,3 +294,52 @@ def test_a_second_image_from_a_branded_repository_goes_to_the_generic_installer(
 
 def test_apply_refuses_a_probe_of_another_image(repo):
     assert ie.apply(repo, item(), {**PROBE, "imageRef": "ghcr.io/o/x:1"}, 5.0)["verdict"] == "probe-error"
+
+
+# --- branding ----------------------------------------------------------------
+
+LOGO = "https://raw.githubusercontent.com/astrovm/amyos/669953a4c7fec9ddeb623c816c26261241e8b31c/repo_files/amy-logo-black.png"
+LOGO_DARK = "https://raw.githubusercontent.com/astrovm/amyos/669953a4c7fec9ddeb623c816c26261241e8b31c/repo_files/amy-logo-white.png"
+
+
+def test_a_listing_carries_its_logo_links_and_colour():
+    got = ie.listing(bootables_entry(logo=LOGO, logoDark=LOGO_DARK, color="#8F05E0"))
+    assert (got["logo"], got["logoDark"], got["color"]) == (LOGO, LOGO_DARK, "#8f05e0")
+
+
+@pytest.mark.parametrize("bad", [
+    "http://raw.githubusercontent.com/a/b/669953a4c7fec9ddeb623c816c26261241e8b31c/l.svg",
+    "https://example.com/logo.svg",
+    "https://raw.githubusercontent.com/a/b/main/logo.svg",
+    "https://raw.githubusercontent.com/a/b/669953a4c7fec9ddeb623c816c26261241e8b31c/logo.gif",
+    "https://raw.githubusercontent.com/a/b/669953a4c7fec9ddeb623c816c26261241e8b31c/../x.svg",
+    "https://raw.githubusercontent.com/a/b/669953a4c7fec9ddeb623c816c26261241e8b31c/l.svg?x=1",
+    7,
+])
+def test_a_logo_link_outside_the_pattern_is_left_out(bad):
+    got = ie.listing(bootables_entry(logo=bad, logoDark=LOGO_DARK, color="blue"))
+    assert not {"logo", "logoDark", "color"} & got.keys(), "no dark logo without a logo, no colour that isn't #rrggbb"
+
+
+def test_make_entry_carries_the_branding():
+    doc = copy.deepcopy(CATALOG)
+    entry = ie.make_entry(ie.listing(bootables_entry(logo=LOGO, color="#8f05e0")), PROBE, doc)
+    assert (entry["logo"], entry["color"]) == (LOGO, "#8f05e0")
+    doc["entries"].append(entry)
+    assert vc.validate(doc, SCHEMA) == []
+
+
+def test_refresh_follows_bootables_org():
+    doc = copy.deepcopy(CATALOG)
+    first = doc["entries"][0]
+    ref = first["platforms"]["windows-x86_64"]["imageRef"]
+    first["color"] = "#000000"
+    changed = ie.refresh_branding({"entries": [bootables_entry(ref=ref, logo=LOGO, color="#112233")]}, doc)
+    assert changed == [first["id"]]
+    assert (first["logo"], first["color"]) == (LOGO, "#112233")
+    keys_in_order = list(first)
+    assert keys_in_order.index("logo") == keys_in_order.index("emoji") + 1
+    assert ie.refresh_branding({"entries": [bootables_entry(ref=ref, logo=LOGO, color="#112233")]}, doc) == []
+    # A listing with no logo takes the entry's away: bootables.org decides.
+    assert ie.refresh_branding({"entries": [bootables_entry(ref=ref)]}, doc) == [first["id"]]
+    assert "logo" not in first and "color" not in first

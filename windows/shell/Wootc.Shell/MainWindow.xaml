@@ -39,9 +39,13 @@
         <Image x:Name="BrandLogo" AutomationProperties.AutomationId="BrandLogo" Height="56" MaxWidth="96" Visibility="Collapsed" />
         <TextBlock x:Name="BrandEmoji" AutomationProperties.AutomationId="BrandEmoji" FontSize="40" VerticalAlignment="Center" Visibility="Collapsed" />
         <!-- A vendor-neutral brand's mark: a "this PC" glyph until a system
-             is picked, then the picked system's monogram. -->
+             is picked, then the picked system's official logo from its
+             Bootables listing, or its monogram when it has none. -->
         <Border x:Name="SystemMark" Width="56" Height="56" CornerRadius="{StaticResource OverlayCornerRadius}" Background="{ThemeResource AccentFillColorDefaultBrush}" Visibility="Collapsed" AutomationProperties.AccessibilityView="Raw">
           <Grid>
+            <!-- A plain surface under a loaded logo, so its own colours show. -->
+            <Border x:Name="SystemMarkSurface" Background="{ThemeResource SolidBackgroundFillColorBaseBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="{StaticResource OverlayCornerRadius}" Visibility="Collapsed" />
+            <Image x:Name="SystemMarkLogo" Margin="8" Stretch="Uniform" Visibility="Collapsed" AutomationProperties.AccessibilityView="Raw" />
             <FontIcon x:Name="SystemMarkGlyph" Glyph="&#xE770;" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
             <TextBlock x:Name="SystemMarkLetter" Style="{StaticResource TitleTextBlockStyle}" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed" AutomationProperties.AccessibilityView="Raw" />
           </Grid>
