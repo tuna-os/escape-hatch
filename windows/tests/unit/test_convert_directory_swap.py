@@ -84,6 +84,20 @@ class ConversionSwap(unittest.TestCase):
         self.assertTrue((self.staging / 'work.txt').exists())
         self.assertFalse((self.dst / self.staging.name).exists())
 
+    def test_bridged_profile_wins_over_a_same_named_empty_profile(self):
+        # Standard-account E2E run 50255226121: the Linux user "wootc" had a
+        # same-named Windows administrator profile with an empty Music, while
+        # the bridge mounted the standard account's own profile. The built
+        # path existed, so the converter refused "exists but is empty".
+        host = self.base / 'host'
+        decoy = host / 'Users' / 'audit-convert' / 'Documents'
+        decoy.mkdir(parents=True)
+        result = self.run_script(extra_env={'WOOTC_HOST': str(host)})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue(self.marker.is_file())
+        self.assertEqual((self.dst / 'work.txt').read_bytes(), b'Windows original\n')
+        self.assertIn('using bind-mount source', result.stdout + result.stderr)
+
     def test_success_publishes_actual_folder_then_preserves_edits_on_retry(self):
         result = self.run_script()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

@@ -116,16 +116,18 @@ if ! mountpoint -q "$dst" 2>/dev/null && [[ -e "$dst" || -L "$dst" ]]; then
     }
 fi
 
-# Resolve the real Windows source path. The default below assumes the
-# Linux username matches the Windows profile name, but the single-user
-# fallback in wootc-mount-user-dirs may have bridged a profile with a
-# different name. When $dst is already a bind mount, trust the kernel's
-# mount table over the constructed path (#73).
-src="/run/wootc/host/Users/$name/$folder"
-if [[ ! -d "$src" ]] && mountpoint -q "$dst" 2>/dev/null; then
+# Resolve the real Windows source path. When $dst is a bind mount, the
+# kernel's mount table names the profile that was bridged: trust it over a
+# path built from the Linux username (#73). The built path can exist and be
+# the wrong person's: a standard account's Linux user "wootc" and an
+# administrator whose Windows profile is also "wootc" (empty Music), while
+# the bridge mounted the standard account's own profile (standard-account
+# E2E run 50255226121 refused to convert the administrator's empty folder).
+src="${WOOTC_HOST:-/run/wootc/host}/Users/$name/$folder"
+if mountpoint -q "$dst" 2>/dev/null; then
     resolved=$(bridged_source_dir "$dst")
-    if [[ -n "$resolved" ]]; then
-        log "$src not found; using bind-mount source $resolved (#73 fallback)"
+    if [[ -n "$resolved" && "$resolved" != "$src" ]]; then
+        log "using bind-mount source $resolved, not $src (#73)"
         src="$resolved"
     fi
 fi
