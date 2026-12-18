@@ -257,14 +257,14 @@ cmd_notice() {
     fi
     notice_due "$state" || return 0
     title="Finish setting up drivers"
-    if answer=$("$NOTIFY_SEND" --app-name="Escape Hatch" --icon=system-reboot --urgency=critical \
+    if answer=$("$NOTIFY_SEND" --icon=system-reboot --urgency=critical \
             --action=restart="Restart now" --action=guide="Show me how" \
             "$title" "$(notice_text) $GUIDE_URL" 2>/dev/null); then
         case "$answer" in
             restart) "$SYSTEMCTL" reboot ;;
             guide) "$XDG_OPEN" "$GUIDE_URL" >/dev/null 2>&1 || gio open "$GUIDE_URL" >/dev/null 2>&1 ;;
         esac
-    elif ! "$NOTIFY_SEND" --app-name="Escape Hatch" --urgency=critical "$title" "$(notice_text) $GUIDE_URL" 2>/dev/null; then
+    elif ! "$NOTIFY_SEND" --urgency=critical "$title" "$(notice_text) $GUIDE_URL" 2>/dev/null; then
         command -v kdialog >/dev/null 2>&1 && kdialog --title "$title" --passivepopup "$(notice_text) $GUIDE_URL" 60
     fi
     return 0

@@ -1,7 +1,7 @@
 [Unit]
 Description=Finish the Secure Boot key setup for this system's drivers
 Documentation=https://tuna-os.github.io/escape-hatch/mok/
-# Installed by the Escape Hatch deployer into /etc for images whose catalog
+# Installed by the deployer into /etc for images whose catalog
 # entry asks for the Universal Blue key (mokEnroll). See wootc-mok-rearm.
 # Before logins open, so the notice reads this boot's decision.
 ConditionPathExists=/etc/wootc/mok/wootc-mok-rearm
