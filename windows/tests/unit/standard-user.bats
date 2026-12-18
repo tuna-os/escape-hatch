@@ -77,9 +77,10 @@ STANDARD_USER=false; standard_user_launch_flag
 ' _ "$LIB"
     [ "$status" -eq 0 ]
     [ "${lines[0]}" = "true" ]
-    [ "${lines[1]}" = "KEYS meta_l-r" ]
-    [ "${lines[2]}" = "KEYS w o o t c minus e 2 e minus l a u n c h ret" ]
-    [ "${lines[3]}" = "false" ]
+    [ "${lines[1]}" = "KEYS shift" ]
+    [ "${lines[2]}" = "KEYS meta_l-r" ]
+    [ "${lines[3]}" = "KEYS w o o t c minus e 2 e minus l a u n c h ret" ]
+    [ "${lines[4]}" = "false" ]
 }
 
 # Run 50229881887: UAC refused the right password with "The password for this
@@ -129,8 +130,9 @@ demo_sendkeys() { echo "KEYS $*"; }
 standard_user_keyboard_launch wootc-e2e-return
 ' _ "$LIB"
     [ "$status" -eq 0 ]
-    [ "${lines[0]}" = "KEYS meta_l-r" ]
-    [ "${lines[1]}" = "KEYS w o o t c minus e 2 e minus r e t u r n ret" ]
+    [ "${lines[0]}" = "KEYS shift" ]
+    [ "${lines[1]}" = "KEYS meta_l-r" ]
+    [ "${lines[2]}" = "KEYS w o o t c minus e 2 e minus r e t u r n ret" ]
     proof="$BATS_TEST_DIRNAME/../e2e/lib/native-proof.sh"
     body=$(awk '/^native_proof_observe_return\(\) \{/{on=1} on{print} on && /^}$/{exit}' "$proof")
     [[ "$body" == *'standard_user_keyboard_launch wootc-e2e-return'* ]]

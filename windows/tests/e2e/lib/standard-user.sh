@@ -68,6 +68,11 @@ standard_user_keyboard_launch() {
     local name="${1:-$STANDARD_USER_LAUNCH_NAME}" keys
     keys=$(standard_user_keys "$name") || return 1
     info "  standard-account: starting the app from the Run box (Win+R, ${name}, Enter)"
+    # A display that went dark spends the first key on waking up (run
+    # 50279784579 reopened the app 29 min after sign-in: black screen, no
+    # Run box, no prompt). Shift types nothing.
+    demo_sendkeys shift || true
+    sleep 2
     demo_sendkeys meta_l-r || return 1
     sleep 3
     # shellcheck disable=SC2046 # one sendkey name per word
@@ -126,6 +131,10 @@ if ($adminText -match ("(?m)^(.*\\)?" + [regex]::Escape($name) + "\s*$")) { thro
 $sys = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System"
 # 3 is the Windows default: a standard account is asked for credentials.
 Set-ItemProperty -LiteralPath $sys -Name ConsentPromptBehaviorUser -Value 3 -Type DWord
+# The run drives the keyboard up to an hour after sign-in; a dark or sleeping
+# display swallows the first keys (run 50279784579).
+powercfg.exe /change monitor-timeout-ac 0 | Out-Null
+powercfg.exe /change standby-timeout-ac 0 | Out-Null
 # The first sign-in of a new account opens the Edge welcome page in front. The
 # UAC prompt of a window that is not in front waits as a flashing taskbar
 # button, and the typed password goes to Edge (run 50205712303).
