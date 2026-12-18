@@ -3584,6 +3584,7 @@ else {
     c_free_gib=$(qga_powershell '[math]::Floor((Get-PSDrive C).Free / 1GB)' 2>/dev/null | tr -d '\r' | tail -1 || true)
     info "  C: has ${c_free_gib:-?} GiB free before the install"
     linux_room_record_before || { capture_vm_diagnostics; return 1; }
+    if [ "$(standard_user_launch_flag)" = true ]; then standard_user_focus_shell; fi
 
     step "Driving the REAL install through the live form (drive directive)..."
     local drive_directive_id drive_payload drive_ack

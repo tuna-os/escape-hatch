@@ -95,6 +95,27 @@ STANDARD_USER=false; standard_user_launch_flag
     [[ "$body" != *'STANDARD_USER_ADMIN_NAME'* ]]
 }
 
+# Run 50240595630: the first prompt was answered, but after it nothing was in
+# front, so the plan check's prompt waited on the taskbar. The shell is
+# brought forward (Alt+Tab) before the directive drives it.
+@test "the shell is brought to the front before the directive on standard-account runs" {
+    run bash -c '
+set -Eeuo pipefail
+source "$1"
+info() { :; }; warn() { :; }; sleep() { :; }
+vm_screendump() { echo "SHOT $1"; }
+demo_sendkeys() { echo "KEYS $*"; }
+standard_user_focus_shell
+' _ "$LIB"
+    [ "$status" -eq 0 ]
+    [ "${lines[0]}" = "KEYS alt-tab" ]
+    [ "${lines[1]}" = "SHOT standard-user-focus" ]
+    runner="$BATS_TEST_DIRNAME/../e2e/run-e2e.sh"
+    focus=$(grep -n 'standard_user_focus_shell' "$runner" | head -1 | cut -d: -f1)
+    drive=$(grep -n 'Driving the REAL install through the live form' "$runner" | head -1 | cut -d: -f1)
+    [ -n "$focus" ] && [ "$focus" -lt "$drive" ]
+}
+
 @test "the launch block skips schtasks /Run only through the standard-account flag" {
     runner="$BATS_TEST_DIRNAME/../e2e/run-e2e.sh"
     grep -Fq 'keyboardLaunch = \$$(standard_user_launch_flag)' "$runner"

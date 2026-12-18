@@ -72,7 +72,21 @@ standard_user_keyboard_launch() {
     sleep 3
     # shellcheck disable=SC2046 # one sendkey name per word
     demo_sendkeys $keys ret || return 1
-    vm_screendump "$ARTIFACT_DIR/standard-user-run-box.ppm" >/dev/null 2>&1 || true
+    vm_screendump "standard-user-run-box" >/dev/null 2>&1 || true
+    return 0
+}
+
+# Brings the shell to the front before the directive drives it. A person
+# clicks Check this PC, so the shell owns the foreground when it asks for
+# elevation again. The directive gives it no input: after the first prompt
+# closed nothing was in front, the second prompt waited on the taskbar and
+# the password went to Windows Search (run 50240595630). The shell is the
+# only window, so Alt+Tab brings it forward.
+standard_user_focus_shell() {
+    info "  standard-account: bringing the app to the front (Alt+Tab), as a click on it would"
+    demo_sendkeys alt-tab || warn "  standard-account: sendkey failed"
+    sleep 2
+    vm_screendump "standard-user-focus" >/dev/null 2>&1 || true
     return 0
 }
 
