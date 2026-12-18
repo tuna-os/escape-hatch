@@ -391,5 +391,21 @@
     "status": "experimental",
     "mokEnroll": "universalblue",
     "minDiskGiB": 55
+  },
+  {
+    "id": "razorfin",
+    "name": "Razorfin",
+    "emoji": "🐧",
+    "base": "Fedora (Bazzite)",
+    "desktop": "cosmic",
+    "desktopName": "COSMIC",
+    "imageRef": "ghcr.io/razorfinos-org/razorfin:stable",
+    "description": "Bazzite with the COSMIC desktop in place of KDE Plasma, for AMD and Intel graphics.",
+    "bootloader": "grub2",
+    "composeFs": false,
+    "family": "fedora",
+    "status": "experimental",
+    "mokEnroll": "universalblue",
+    "minDiskGiB": 45
   }
 ]
