@@ -176,14 +176,15 @@ def test_offers_list_proven_systems_first_and_experimental_ones_last():
     assert [o.experimental for o in flow.visible_offers] == [False, False, False, True]
 
 
-def test_shipped_catalog_offers_dakota_as_experimental_after_the_rest():
+def test_shipped_catalog_offers_experimental_systems_after_the_rest():
     flow = MigrateFlow()
     flow.probed(BLUEFIN, load_offers())
     ids = [o.id for o in flow.visible_offers]
     statuses = [o.status for o in flow.visible_offers]
     assert statuses == sorted(statuses)
-    assert next(o for o in flow.visible_offers if o.id == "dakota").experimental
-    assert ids.index("dakota") > ids.index("yellowfin-gnome")
+    assert not next(o for o in flow.visible_offers if o.id == "dakota").experimental
+    assert next(o for o in flow.visible_offers if o.id == "dakota-nvidia").experimental
+    assert ids.index("dakota-nvidia") > ids.index("yellowfin-gnome")
 
 
 def test_classify_failure():

@@ -220,5 +220,21 @@
     "status": "green",
     "mokEnroll": "universalblue",
     "minDiskGiB": 40
+  },
+  {
+    "id": "dakota",
+    "name": "Dakota",
+    "emoji": "🐬",
+    "logo": "https://raw.githubusercontent.com/projectbluefin/documentation/27a15aa6ba2b650f6e620661288ac4a14c9b092b/static/img/logo.svg",
+    "color": "#3550ec",
+    "base": "Universal Blue (Fedora, composefs)",
+    "desktop": "gnome",
+    "desktopName": "GNOME",
+    "imageRef": "ghcr.io/projectbluefin/dakota:stable",
+    "description": "The next version of Bluefin.",
+    "bootloader": "systemd-boot",
+    "composeFs": true,
+    "family": "fedora",
+    "status": "green"
   }
 ]

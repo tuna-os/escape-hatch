@@ -124,9 +124,9 @@ def test_shipped_catalog_lists_proven_entries_first():
 
 
 def test_experimental_entry_before_a_green_one_is_rejected(doc):
-    dakota = entry(doc, "dakota")
-    doc["entries"].remove(dakota)
-    doc["entries"].insert(0, dakota)
+    ohio = entry(doc, "ohio")
+    doc["entries"].remove(ohio)
+    doc["entries"].insert(0, ohio)
     assert "bluefin: listed after a less proven entry (green after experimental)" in "\n".join(errors(doc))
 
 
