@@ -102,7 +102,12 @@ func productionInstallSteps(ctx context.Context, cfg InstallConfig, emit func(Pr
 			// "Replace Windows" (#35 stage 1): shrink C: and leave the empty
 			// Linux partitions first, so a refusal changes nothing else.
 			if cfg.ReplaceWindows {
-				if err := keepRoomRecoveryKey(cDriveBitLockerState(), captureBitLockerRecoveryKey, writeBitLockerKey); err != nil {
+				state := cDriveBitLockerState()
+				// The plan refused this already; the engine checks again here.
+				if err := replaceWindowsKeyRefusal(true, state != "off" && state != "", !engineActsForAnotherPerson()); err != nil {
+					return err
+				}
+				if err := keepRoomRecoveryKey(state, captureBitLockerRecoveryKey, writeBitLockerKey); err != nil {
 					return err
 				}
 				if err := makeLinuxRoom(cfg.DiskSizeGB); err != nil {
@@ -147,13 +152,11 @@ func productionInstallSteps(ctx context.Context, cfg InstallConfig, emit func(Pr
 			// This is a best-effort step: if the key cannot be extracted
 			// the install still proceeds, but the bridge will report that
 			// profiles are on an encrypted volume and could not be reached.
-			key := captureBitLockerRecoveryKey("C:")
-			if key != "" {
-				if err := writeBitLockerKey(key); err != nil {
-					fmt.Fprintf(os.Stderr, "[wootc] warning: could not store BitLocker recovery key: %v\n", err)
-				}
-			}
-			return nil
+			// A standard-account install stages no key: Linux then cannot
+			// open drive C: (standard_account_bitlocker.go).
+			return stageBitLockerKey(windowsDriveKeyFor(!engineActsForAnotherPerson()), bitLockerKeyStore{
+				capture: captureBitLockerRecoveryKey, write: writeBitLockerKey, discard: discardBitLockerKey,
+			})
 		}},
 		{StepInstallerLookingAtYourInstalledApps, 82, func() error {
 			// Registry-based program inventory (§4.3): enumerate HKLM/HKCU

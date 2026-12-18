@@ -98,12 +98,14 @@ public static class InstallProgressText
         : "Your files and Windows stay untouched. Everything here goes into one folder — until Linux is proven working, nothing permanent changes, and you can undo this at any time.";
 
     // What the progress view shows for the current event stream.
-    public static IReadOnlyList<string> Notes(InstallProgress progress, string storageDrive, Branding brand)
+    // keyStaged is false when the engine's grant says the install stages no
+    // recovery key (a standard-account install, NativeInstallGrant.WindowsDriveClosed).
+    public static IReadOnlyList<string> Notes(InstallProgress progress, string storageDrive, Branding brand, bool keyStaged = true)
     {
         var lines = new List<string>();
         if (progress.Error is { } error) { lines.Add(ErrorLine(error)); lines.Add(ErrorCalm(progress.PastArm)); }
         foreach (string warning in progress.Warnings) lines.Add("Hardware compatibility warning: " + warning);
-        if (progress.Step == InstallProgress.BitLockerStep) lines.Add(BitLockerKeyCopy(storageDrive, brand));
+        if (progress.Step == InstallProgress.BitLockerStep && keyStaged) lines.Add(BitLockerKeyCopy(storageDrive, brand));
         lines.AddRange(progress.HardwareWarnings);
         lines.Add(Calm(progress.PastArm, brand));
         return lines;

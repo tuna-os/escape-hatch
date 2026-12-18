@@ -58,9 +58,10 @@ func makeNewLinuxVolume(ctx context.Context, cfg InstallConfig, emit func(Progre
 
 	// The key first. Linux needs it to reach the files on C:, and it is the
 	// way back into Windows if the firmware asks for it.
-	key := captureBitLockerRecoveryKey("C:")
-	if key == "" {
-		return "", fmt.Errorf("the BitLocker recovery key of drive C: could not be read. Make sure drive C: has a recovery key, then try again; nothing was changed")
+	// A standard-account install stages none (standard_account_bitlocker.go).
+	key, err := newVolumeRecoveryKey(windowsDriveKeyFor(!engineActsForAnotherPerson()), captureBitLockerRecoveryKey)
+	if err != nil {
+		return "", err
 	}
 	if err := prepareInstallState("C"); err != nil {
 		return "", err
@@ -68,7 +69,11 @@ func makeNewLinuxVolume(ctx context.Context, cfg InstallConfig, emit func(Progre
 	if err := os.MkdirAll(filepath.Join(wootcDir(), "install"), 0o755); err != nil {
 		return "", err
 	}
-	if err := writeBitLockerKey(key); err != nil {
+	if key == "" {
+		if err := discardBitLockerKey(); err != nil {
+			return "", fmt.Errorf("a BitLocker recovery key staged earlier could not be removed, so nothing was changed: %w", err)
+		}
+	} else if err := writeBitLockerKey(key); err != nil {
 		return "", fmt.Errorf("the BitLocker recovery key of drive C: could not be saved, so nothing was changed: %w", err)
 	}
 
@@ -95,7 +100,11 @@ func makeNewLinuxVolume(ctx context.Context, cfg InstallConfig, emit func(Progre
 	if err := copyStagedInstallFiles(cRoot, wootcDir(), hasInstallAttempt(wootcDir())); err != nil {
 		return "", err
 	}
-	if err := writeBitLockerKey(key); err != nil {
+	if key == "" {
+		if err := discardBitLockerKey(); err != nil {
+			return "", fmt.Errorf("a BitLocker recovery key staged earlier could not be removed from the new drive: %w", err)
+		}
+	} else if err := writeBitLockerKey(key); err != nil {
 		return "", fmt.Errorf("the BitLocker recovery key of drive C: could not be saved on the new drive: %w", err)
 	}
 	moved := cfg

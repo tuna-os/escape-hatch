@@ -37,4 +37,15 @@ public sealed class InstallDisclosureTests
         Assert.Contains("Review the generated account for 田中.", profiles.Lines);
         Assert.Contains("Windows profile 田中 → Linux account tanaka.", profiles.Lines);
     }
+
+    [Fact]
+    public void AStandardAccountInstallSaysLinuxCannotOpenTheWindowsDrive()
+    {
+        const string closed = "The engine's sentence about drive C:.";
+        var standard = InstallDisclosure.For(Brand, new NativeInstallGrant { BitLockerOn = true, BitLockerRecoveryKeyWarning = true, WindowsDriveClosed = closed });
+        Assert.Contains(closed, standard.Lines);
+        var administrator = InstallDisclosure.For(Brand, new NativeInstallGrant { BitLockerOn = true, BitLockerRecoveryKeyWarning = true });
+        Assert.Equal(standard.Lines.Count - 1, administrator.Lines.Count);
+        Assert.DoesNotContain(closed, administrator.Lines);
+    }
 }

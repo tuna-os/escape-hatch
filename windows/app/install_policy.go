@@ -198,7 +198,12 @@ func (p installPolicy) validate(ctx context.Context, cfg InstallConfig) (Install
 		if !p.support.ReplaceWindowsOffered {
 			return InstallConfig{}, fmt.Errorf("replacing Windows is not offered in the %s yet", p.support.Channel)
 		}
-		if err := replaceWindowsRefusal(cfg, p.systemInfo(), p.support.replaceWindowsBitLocker, p.support.replaceWindowsComposefs); err != nil {
+		si := p.systemInfo()
+		if err := replaceWindowsRefusal(cfg, si, p.support.replaceWindowsBitLocker, p.support.replaceWindowsComposefs); err != nil {
+			return InstallConfig{}, err
+		}
+		// A standard-account install gives Linux no key to drive C:.
+		if err := replaceWindowsKeyRefusal(true, si.BitLockerOn, !engineActsForAnotherPerson()); err != nil {
 			return InstallConfig{}, err
 		}
 		if p.checkRoom == nil {

@@ -1116,6 +1116,15 @@ public class NativeInstallGrant
     /// </summary>
     [JsonPropertyName("replaceWindows")]
     public bool ReplaceWindows { get; set; }
+
+    /// <summary>
+    /// WindowsDriveClosed is the engine's sentence for an install from a
+    /// standard account on a BitLocker C:. The install stages no recovery
+    /// key, so Linux cannot open drive C: (standard_account_bitlocker.go).
+    /// Empty means Linux gets the key as before.
+    /// </summary>
+    [JsonPropertyName("windowsDriveClosed")]
+    public string? WindowsDriveClosed { get; set; }
 }
 
 /// <summary>

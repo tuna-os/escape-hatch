@@ -615,7 +615,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
             ProgressMessage.Text = progress.Message;
             InstallProgressBar.Value = progress.Percent;
             ProgressNotes.Children.Clear();
-            var notes = InstallProgressText.Notes(progress, grant?.StorageDrive ?? "", brand);
+            var notes = InstallProgressText.Notes(progress, grant?.StorageDrive ?? "", brand, string.IsNullOrEmpty(grant?.WindowsDriveClosed));
             for (int index = 0; index < notes.Count; index++)
             {
                 var note = new TextBlock { Text = notes[index], TextWrapping = TextWrapping.Wrap };

@@ -158,6 +158,13 @@ its own elevation. After the install, the startup task (SYSTEM) writes
 SYSTEM and Administrators may change it. It holds the verdict word, Continue,
 the time and the app to open. The unelevated logon task reads it and takes the
 same decision as an administrator's task. Continue needs a new elevation.
+A standard-account install stages no BitLocker recovery key. With the key,
+the Linux root the person gets could open all of drive C:, other accounts
+included. Without it, Linux cannot open the Windows drive. The engine takes
+this from `engineActsForAnotherPerson` and never from the plan. It removes any
+key an earlier install left. It refuses Replace Windows on a BitLocker C:,
+and it sends the sentence the confirmation shows in
+`NativeInstallGrant.windowsDriveClosed` (`app/standard_account_bitlocker.go`).
 
 ## Disconnect, cancel, and recovery
 

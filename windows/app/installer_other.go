@@ -88,6 +88,9 @@ func captureBitLockerRecoveryKey(vol string) string { return "" }
 // writeBitLockerKey is Windows-only; the dev stub is a no-op.
 func writeBitLockerKey(key string) error { return nil }
 
+// discardBitLockerKey is Windows-only; the dev stub is a no-op.
+func discardBitLockerKey() error { return nil }
+
 func collectLook() error     { return nil }
 func collectWifi() error     { return nil }
 func collectPrinters() error { return nil }

@@ -72,6 +72,13 @@ func writeBitLockerKey(key string) error {
 	return nil
 }
 
+// discardBitLockerKey scrubs a staged recovery key, so a standard-account
+// install leaves none for Linux (standard_account_bitlocker.go). A missing
+// file is not an error.
+func discardBitLockerKey() error {
+	return scrubFile(filepath.Join(wootcDir(), "install", "bitlocker-key.txt"))
+}
+
 // bitlockerState classifies a volume's encryption using
 // Get-BitLockerVolume: "off" | "on" | "encrypting" | "decrypting".
 // classifyBitLockerVolume holds the rule. Falls back to manage-bde parsing
