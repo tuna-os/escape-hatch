@@ -110,7 +110,11 @@ native_proof_observe_return() {
         [ "${state//$'\r'/}" = observed ] && break
         sleep 2
     done
-    [ "${state//$'\r'/}" = observed ] || { fail "Native return UIA/framebuffer observation timed out"; return 1; }
+    if [ "${state//$'\r'/}" != observed ]; then
+        # The observer writes why it is still waiting (return.state).
+        info "  native return observer was waiting on: $(qga_powershell '$f="'"$NATIVE_PROOF_GUEST"'\return.state"; if (Test-Path $f) { Get-Content $f -Raw } else { "no state written" }' 2>/dev/null | tr -d '\r' | head -3)"
+        fail "Native return UIA/framebuffer observation timed out"; return 1
+    fi
     for journey in "$@"; do
         for suffix in uia.json observation.json png; do
             qga_call read "$NATIVE_PROOF_GUEST\\$journey.$suffix" > "$NATIVE_PROOF_DIR/$journey.$suffix" || return 1

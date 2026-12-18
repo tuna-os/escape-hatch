@@ -23,7 +23,7 @@ function Write-Json($Name, $Value) {
 }
 function Observe($Journey, $Required) {
     $processes = @(Get-Process -Name Wootc.Shell -ErrorAction SilentlyContinue)
-    if ($processes.Count -ne 1) { return $false }
+    if ($processes.Count -ne 1) { $script:why = "shell processes: $($processes.Count)"; return $false }
     $process = $processes[0]
     $path = $process.MainModule.FileName
     if ($path -ne $config.packagePath) { throw 'Observed shell is outside the installed package' }
@@ -31,7 +31,7 @@ function Observe($Journey, $Required) {
     if ($hash -ne $config.identity.artifactSha256) { throw 'Observed shell differs from this run package' }
     $condition = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ProcessIdProperty, $process.Id)
     $windows = [Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Children, $condition)
-    if ($process.MainWindowHandle -eq [IntPtr]::Zero) { return $false }
+    if ($process.MainWindowHandle -eq [IntPtr]::Zero) { $script:why = 'shell has no main window'; return $false }
     [NativeProofDesktop]::ShowWindow($process.MainWindowHandle, 3) | Out-Null
     [uint32]$foregroundProcess = 0
     [NativeProofDesktop]::GetWindowThreadProcessId([NativeProofDesktop]::GetForegroundWindow(), [ref]$foregroundProcess) | Out-Null
@@ -46,7 +46,7 @@ function Observe($Journey, $Required) {
             [NativeProofDesktop]::keybd_event(0x12, 0, 2, [UIntPtr]::Zero)
         }
         [NativeProofDesktop]::SetForegroundWindow($process.MainWindowHandle) | Out-Null
-        return $false
+        $script:why = "not in front (foreground pid $foregroundProcess, shell $($process.Id))"; return $false
     }
     $controls = New-Object Collections.Generic.List[object]
     $elements = @{}
@@ -85,13 +85,13 @@ function Observe($Journey, $Required) {
             if ($elements['Details'][0].TryGetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$expand) -and
                 $expand.Current.ExpandCollapseState -ne [Windows.Automation.ExpandCollapseState]::Expanded) {
                 $expand.Expand()
-                return $false
+                $script:why = 'expanding Details'; return $false
             }
         }
         $connection = @($controls | Where-Object { $_.automationId -eq 'ConnectionStatus' })
-        if ($connection.Count -ne 1) { return $false }
+        if ($connection.Count -ne 1) { $script:why = "ConnectionStatus controls: $($connection.Count)"; return $false }
         if ($connection[0].name -ne 'Ready') {
-            if ($script:startupInvoked) { return $false }
+            if ($script:startupInvoked) { $script:why = "ConnectionStatus '$($connection[0].name)' after ConnectEngine"; return $false }
             $actionId = 'ConnectEngine'
         } elseif ($Mode -eq 'return' -and -not $script:installationInvoked) {
             $actionId = 'ReadInstallation'
@@ -100,7 +100,7 @@ function Observe($Journey, $Required) {
     }
     foreach ($id in $Required) {
         $matches = @($controls | Where-Object { $_.automationId -eq $id })
-        if ($matches.Count -ne 1 -or -not $matches[0].enabled) { return $false }
+        if ($matches.Count -ne 1 -or -not $matches[0].enabled) { $script:why = "$id controls: $($matches.Count), enabled: $($matches | ForEach-Object { $_.enabled })"; return $false }
         if (-not $matches[0].visible) {
             # Real UIA scrolling, never marking an offscreen control visible.
             # Re-observe the full tree and framebuffer on the next iteration.
@@ -120,7 +120,7 @@ function Observe($Journey, $Required) {
                     $ancestor = [Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($ancestor)
                 }
             }
-            return $false
+            $script:why = "scrolling $id into view"; return $false
         }
     }
     if ($actionId) {
@@ -129,7 +129,7 @@ function Observe($Journey, $Required) {
         $elements[$actionId][0].GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
         if ($actionId -eq 'ConnectEngine') { $script:startupInvoked = $true }
         if ($actionId -eq 'ReadInstallation') { $script:installationInvoked = $true }
-        return $false
+        $script:why = "invoked $actionId"; return $false
     }
     if ($Journey -eq 'install-confirmation' -and $elements.InstallConfirmation[0].Current.Name -ne 'Ready to install') { throw 'Unexpected install dialog' }
     if ($Journey -eq 'windows-return') {
@@ -229,8 +229,11 @@ try {
             'first-boot-continue' { @('ResumeMessage','ContinueSetup') }
         }
         $observed = $false
+        $script:why = ''
         while ([DateTime]::UtcNow -lt $deadline) {
             if (Observe $journey $required) { $observed=$true; break }
+            # Why it is still waiting, for the harness to print on a timeout.
+            [IO.File]::WriteAllText((Join-Path $Directory "$Mode.state"), ("$journey" + ': ' + $script:why), $utf8)
             Start-Sleep -Milliseconds 250
         }
         if (-not $observed) { throw "Native UIA journey timed out: $journey" }
