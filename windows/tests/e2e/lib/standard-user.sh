@@ -146,3 +146,11 @@ gui_native_engine_elevated_for_standard_user() {
         | grep -iE "^native-integrity: role=engine-install pid=[0-9]+ rid=0x3000 elevated=1 sid=S-1-5-21-[0-9-]+ path=$(gui_native_integrity_path_re 'wootc-engine\.exe')$" \
         | grep -vq "sid=${sid} "
 }
+
+# gui_install_arm's first step on a standard-account run: sign in to the
+# standard account; the seed then goes to that account, not the fixture's.
+standard_user_arm() {
+    standard_user_prepare || { capture_vm_diagnostics; exit 1; }
+    # shellcheck disable=SC2034 # read by run-e2e.sh seeding
+    WOOTC_GUEST_USER=""
+}

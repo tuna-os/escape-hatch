@@ -3229,12 +3229,8 @@ Write-Output ("root-disk=" + ($disks -join ","))' 2>/dev/null | tr -d '\r' || tr
 }
 
 gui_install_arm() {
-    # A standard-account run signs in to that account first, so the
-    # seed and the install are that person's.
-    if [ "$STANDARD_USER" = true ]; then
-        standard_user_prepare || { capture_vm_diagnostics; exit 1; }
-        WOOTC_GUEST_USER=""
-    fi
+    # A standard-account run first signs in to that account (seed and install are its).
+    if [ "$STANDARD_USER" = true ]; then standard_user_arm; fi
     # Seed while Windows is alive — the OEM path seeds inside
     # snapshot_before_deployer, which the GUI path never reaches, and the
     # driver's final act reboots the machine.
