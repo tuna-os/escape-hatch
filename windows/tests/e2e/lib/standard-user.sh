@@ -34,6 +34,8 @@ STANDARD_USER_LAST_CONSENT=""
 STANDARD_USER_LAST_TYPED=0
 # The fixture administrator's password: Dockur's PASSWORD (compose.yml).
 STANDARD_USER_ADMIN_PASSWORD="${WOOTC_E2E_ADMIN_PASSWORD:-wootc-test-123!}"
+# The fixture administrator the UAC prompt names (WOOTC-TEST\wootc).
+STANDARD_USER_ADMIN_NAME="${WOOTC_E2E_ADMIN_USER:-wootc}"
 
 # QEMU sendkey names for one password. Prints nothing and returns 1 for a
 # character it cannot type.
@@ -90,6 +92,16 @@ if (Get-LocalUser -Name $name -ErrorAction SilentlyContinue) { Remove-LocalUser 
 $u = New-LocalUser -Name $name -Password $pw -FullName "Wootc Person" -PasswordNeverExpires -AccountNeverExpires
 # New-LocalUser may already have added it to Users; adding twice throws.
 try { Add-LocalGroupMember -SID "S-1-5-32-545" -Member $u -ErrorAction Stop } catch { if ($_.FullyQualifiedErrorId -notlike "MemberExists*") { throw } }
+# The administrator who answers the UAC prompt. Its fixture password can be
+# expired or marked change-at-next-logon, and UAC then refuses the right
+# password with "The password for this account has expired" (run
+# 50229881887). Set the same password again and stop it expiring.
+$adminName = "'"$STANDARD_USER_ADMIN_NAME"'"
+$adminPw = ConvertTo-SecureString "'"$STANDARD_USER_ADMIN_PASSWORD"'" -AsPlainText -Force
+Set-LocalUser -Name $adminName -Password $adminPw -PasswordNeverExpires $true
+$admin = Get-LocalUser -Name $adminName
+if ($null -ne $admin.PasswordExpires) { throw "the administrator password still expires" }
+Write-Output ("admin: " + $adminName + " password reset, never expires; last set " + $admin.PasswordLastSet)
 # Get-LocalGroupMember throws on an unresolvable member; net.exe does not.
 $adminText = (net.exe localgroup Administrators) -join "`n"
 if ($adminText -match ("(?m)^(.*\\)?" + [regex]::Escape($name) + "\s*$")) { throw "the standard account is an administrator" }

@@ -82,6 +82,17 @@ STANDARD_USER=false; standard_user_launch_flag
     [ "${lines[3]}" = "false" ]
 }
 
+# Run 50229881887: UAC refused the right password with "The password for this
+# account has expired". The prepare step resets the administrator's password
+# and stops it expiring before the standard account signs in.
+@test "the prepare step un-expires the administrator who answers UAC" {
+    body=$(awk '/^standard_user_prepare\(\) \{/{on=1} on{print} on && /^}/{exit}' "$LIB")
+    [[ "$body" == *'Set-LocalUser -Name $adminName -Password $adminPw -PasswordNeverExpires $true'* ]]
+    [[ "$body" == *'the administrator password still expires'* ]]
+    run bash -c 'source "$1"; echo "$STANDARD_USER_ADMIN_NAME"' _ "$LIB"
+    [ "$output" = "wootc" ]
+}
+
 @test "the launch block skips schtasks /Run only through the standard-account flag" {
     runner="$BATS_TEST_DIRNAME/../e2e/run-e2e.sh"
     grep -Fq 'keyboardLaunch = \$$(standard_user_launch_flag)' "$runner"
