@@ -8,6 +8,7 @@ Only completed UTC days count. Every scheduled attempt is retained. Wails, missi
 
 | UTC date | Source / attempt | Verdict | Native artifact | Auto release | Diagnosis / exclusion |
 |---|---|---|---|---|---|
+| 2026-12-18 | [bae7098dc78f / 50305909201:1](https://github.com/tuna-os/escape-hatch/actions/runs/50305909201) | failure | unproven / — | — | Native semantic proof missing |
 | 2026-12-17 | [98a9723127fc / 50069349988:1](https://github.com/tuna-os/escape-hatch/actions/runs/50069349988) | failure | unproven / — | — | Native semantic proof missing |
 | 2026-12-16 | [11e103893a02 / 49862780527:1](https://github.com/tuna-os/escape-hatch/actions/runs/49862780527) | failure | unproven / — | — | Native semantic proof missing |
 | 2026-12-16 | [eeba200cf403 / 49704191415:1](https://github.com/tuna-os/escape-hatch/actions/runs/49704191415) | failure | unproven / — | — | Native semantic proof missing |
