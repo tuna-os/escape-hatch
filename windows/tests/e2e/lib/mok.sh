@@ -362,7 +362,7 @@ mok_wait_os() {
 # Linux, on the boot after the key was enrolled. Returns non-zero when the
 # run cannot go on.
 mok_linux_rearm_check() {
-    local guid="$1" reset="$2" out pre cur deadline seen root disk size
+    local guid="$1" reset="$2" out pre cur deadline seen root disk size boot_byte
     step "Missed blue screen on a Fedora-signed kernel: the Linux helper must ask for the key again"
     mok_linux_probe requeued
     out="$MOK_PROBE_OUT"
@@ -411,6 +411,8 @@ mok_linux_rearm_check() {
     fi
     MOK_SIGHTINGS=$((MOK_SIGHTINGS + 1))
     info "MokManager driven after the restart from Linux: Enroll MOK, password universalblue"
+    snapshot_serial || true
+    boot_byte=$(stat -c%s "$PTY" 2>/dev/null || echo 0)
 
     # MokManager's reboot follows the firmware default (Windows). Start Linux
     # again the way the run started it.
@@ -432,6 +434,9 @@ mok_linux_rearm_check() {
             infra_fail "After the enrolment: BCD bootsequence was not set to $guid"
             return 1
         fi
+        # Windows writes nothing to the serial: the Linux boot starts here.
+        snapshot_serial || true
+        boot_byte=$(stat -c%s "$PTY" 2>/dev/null || echo 0)
         qga_powershell 'cmd.exe /c "shutdown.exe /a >NUL 2>&1 & shutdown.exe /r /t 1 /f >NUL 2>&1"' >/dev/null 2>&1 || true
         qga_wait_down "Linux boot after the enrolment" 300 || return 1
         mok_wait_os 600
@@ -446,9 +451,13 @@ mok_linux_rearm_check() {
     mok_linux_probe after-enrolment
     out="$MOK_PROBE_OUT"
     mok_linux_enrolled_asserts "$out"
-    snapshot_serial || true
+    # Step 9 reads the boot's own serial for its proof of life (loop attach,
+    # host bind, "Reached target"), from LAST_BYTE on. Point it at the start
+    # of this boot, as on a run without the restart; the end of the capture
+    # is past every marker (proof run 50194598595 failed "no proof of life"
+    # on a booted, enrolled system).
     # shellcheck disable=SC2034 # run-e2e.sh reads on from here
-    LAST_BYTE=$(stat -c%s "$PTY" 2>/dev/null || echo 0)
+    LAST_BYTE=$boot_byte
     wootc_phase_boundary
     return 0
 }

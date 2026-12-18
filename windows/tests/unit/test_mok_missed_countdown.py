@@ -537,6 +537,17 @@ class LinuxRearmWiringTests(unittest.TestCase):
         body = body[:body.index("\n}\n")]
         self.assertLess(body.index('"$MOK_MISS_LINUX" = true'), body.index('"$MOK_MISS_RESHOWN" != true'))
 
+    def test_the_linux_step_hands_step_9_the_start_of_the_enrolled_boot(self):
+        # Proof run 50194598595: the step left LAST_BYTE at the end of the
+        # capture, past the boot's markers, and Step 9 found no proof of life.
+        body = MODULE.read_text()
+        body = body[body.index("mok_linux_rearm_check() {"):]
+        body = body[:body.index("\n}\n")]
+        self.assertIn("LAST_BYTE=$boot_byte", body)
+        self.assertNotIn('LAST_BYTE=$(stat', body)
+        reboot = body.index("shutdown.exe /r /t 1 /f")
+        self.assertLess(body.rindex("boot_byte=$(stat", 0, reboot), reboot)
+
     def test_started_stops_the_windows_rearm_and_the_driver(self):
         script = f"""
 product_pass() {{ echo "PASS $1"; }}
