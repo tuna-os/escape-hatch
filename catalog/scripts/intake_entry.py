@@ -38,10 +38,12 @@ from pathlib import Path
 
 PLATFORM = "windows-x86_64"
 GIB = 1 << 30
-# The E2E disk budget, as compressed image size. aurora-dx (5.25 GiB) failed
-# the hosted E2E with "min-free-space-perc '3%' would be exceeded" on its root
-# disk (run 49731242313); bazzite (4.09 GiB) passes. Images between the two
-# are not proven either way.
+# The E2E disk budget. Since #280/#283 the E2E sizes the Linux and VM disks
+# from the image's minDiskGiB, so the limit is what a hosted runner can hold:
+# aurora-dx (minDiskGiB 55, 5.25 GiB compressed) passed in run 50024260244.
+# The compressed-size cap applies only when the probe could not work out
+# minDiskGiB (aurora-dx at 5.25 GiB had failed on a fixed 30 GB disk).
+MAX_MIN_DISK_GIB = 60
 DEFAULT_MAX_COMPRESSED_GIB = 5.0
 # A listing key, like the helper's (helper/internal/bootables).
 OWNER = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}")
@@ -188,13 +190,17 @@ def gate(probe: dict, max_compressed_gib: float) -> tuple[str, str]:
     if not probe.get("offerable"):
         return "not-offerable", clean(probe.get("reason"), 300) or "the probe says it cannot be offered"
     size = probe.get("compressedSize")
-    if isinstance(size, int) and size > max_compressed_gib * GIB:
-        return "too-large", (f"{size / GIB:.2f} GiB compressed, over the {max_compressed_gib:g} GiB E2E disk budget "
-                             "(aurora-dx, 5.25 GiB, failed: min-free-space-perc '3%' would be exceeded)")
-    units = probe.get("firstBootReboot") or []
-    if units:
-        return "first-boot-reboot", (f"it enables {', '.join(units)}, which reboots on first boot to apply kernel "
-                                     "arguments; after a move from Windows that reboot comes back in Windows")
+    min_disk = probe.get("minDiskGiB")
+    if isinstance(min_disk, int) and min_disk > 0:
+        if min_disk > MAX_MIN_DISK_GIB:
+            return "too-large", (f"it needs a {min_disk} GB Linux disk, over the {MAX_MIN_DISK_GIB} GB a hosted "
+                                 "E2E runner can hold beside Windows")
+    elif isinstance(size, int) and size > max_compressed_gib * GIB:
+        return "too-large", (f"{size / GIB:.2f} GiB compressed, over the {max_compressed_gib:g} GiB E2E disk budget, "
+                             "and the probe could not work out its minimum disk")
+    # A first-boot reboot unit (bazzite-hardware-setup.service) no longer
+    # gates: since #267 the first Linux boot holds it (phase2-boot-hold), and
+    # bazzite:stable passes the E2E with it (run 49926373647). The E2E decides.
     missing = [tool for tool, there in (probe.get("migrationTools") or {}).items() if there is False]
     if missing:
         return "missing-migration-tools", (f"the image has no {' and no '.join(missing)}; the E2E migration checks "

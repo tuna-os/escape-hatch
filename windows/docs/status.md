@@ -475,8 +475,14 @@ The Phase-2 GRUB menu now records the refused kernel in `EFI\wootc\grubenv` and 
 The deployer keeps a copy of the request (`wootc\install\mok-request\`). On Continue, the app writes the same `MokAuth` and `MokNew` bytes again, and the blue screen appears again.
 
 `bluefin:stable` and `aurora:stable` boot a Fedora-signed kernel, so after a missed countdown Linux starts without the key and only the akmods modules fail.
-For them the app cannot show the blue screen again.
-The E2E option `--mok-miss-first` (`mok_miss_first` in `windows-e2e-nightly.yml`) lets the first countdown run out and checks the recovery.
+GRUB records no refused kernel there, so the Windows recovery never runs.
+For them the deployer installs a helper into `/etc` (`payload/migration/wootc-mok-rearm`, kept by bootc updates).
+On each boot while Secure Boot is on and the key is not enrolled, it queues `mokutil --import` again with the catalog password, unless a request is already pending.
+A login notice tells the person to restart, with a **Restart now** button.
+At shutdown, while a request is pending, it sets BootNext to the boot entry of this system, so the restart shows the blue screen.
+When the key is enrolled, the helper removes itself.
+Status: unproven (no E2E run yet).
+The E2E option `--mok-miss-first` (`mok_miss_first` in `windows-e2e-nightly.yml`) lets the first countdown run out and checks the recovery: from Windows on Bazzite, and from Linux on Bluefin and Aurora (`mok_linux_rearm_check` in `tests/e2e/lib/mok.sh`).
 
 `bazzite:stable` has a green GUI run on 2026-10-15, [38792319332](https://github.com/tuna-os/wootc/actions/runs/38792319332).
 It ran on `b102db9`, the head of PR #609, which also contains the launch fix of PR #516.

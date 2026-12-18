@@ -1,0 +1,23 @@
+[Unit]
+Description=Finish the Secure Boot key setup for this system's drivers
+Documentation=https://tuna-os.github.io/escape-hatch/mok/
+# Installed by the deployer into /etc for images whose catalog
+# entry asks for the Universal Blue key (mokEnroll). See wootc-mok-rearm.
+# Before logins open, so the notice reads this boot's decision.
+ConditionPathExists=/etc/wootc/mok/wootc-mok-rearm
+After=local-fs.target sys-firmware-efi-efivars.mount
+Before=systemd-user-sessions.service
+
+[Service]
+Type=oneshot
+# Stays active so ExecStop runs at every shutdown or restart: while a key
+# request is pending, it points the next boot at this system's entry, so the
+# restart shows the blue screen instead of starting Windows.
+RemainAfterExit=yes
+TimeoutStartSec=60
+ExecStart=/usr/bin/bash /etc/wootc/mok/wootc-mok-rearm boot
+# "-": the helper removes itself once the key is enrolled.
+ExecStop=-/usr/bin/bash /etc/wootc/mok/wootc-mok-rearm shutdown
+
+[Install]
+WantedBy=multi-user.target

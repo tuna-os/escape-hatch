@@ -621,6 +621,46 @@
           "minDiskGiB": 55
         }
       }
+    },
+    {
+      "id": "razorfin",
+      "name": "Razorfin",
+      "description": "Bazzite with the COSMIC desktop in place of KDE Plasma, for AMD and Intel graphics.",
+      "emoji": "🐧",
+      "base": "Fedora (Bazzite)",
+      "desktop": "cosmic",
+      "desktopName": "COSMIC",
+      "family": "fedora",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/razorfinos-org/razorfin:stable",
+          "status": "experimental",
+          "bootloader": "grub2",
+          "mokEnroll": "universalblue",
+          "minDiskGiB": 45
+        }
+      }
+    },
+    {
+      "id": "razorfin-dx",
+      "name": "Razorfin (Developer)",
+      "description": "Razorfin with developer tools added: virtual machines, Docker and more.",
+      "emoji": "🐧",
+      "base": "Fedora (Bazzite)",
+      "desktop": "cosmic",
+      "desktopName": "COSMIC",
+      "family": "fedora",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/razorfinos-org/razorfin-dx:stable",
+          "status": "experimental",
+          "bootloader": "grub2",
+          "mokEnroll": "universalblue",
+          "minDiskGiB": 45
+        }
+      }
     }
   ]
 }

@@ -475,5 +475,115 @@ class AppOpensItselfTests(unittest.TestCase):
         self.assertIn('native_continue_capture "$MOK_CONTINUES" "$_phase2_root"', body)
 
 
+def linux_offset(data, start=0):
+    """mok_miss_linux_offset over a serial file holding <data>."""
+    import tempfile
+    with tempfile.NamedTemporaryFile(delete=False) as f:
+        f.write(data)
+    try:
+        r = subprocess.run(
+            ["bash", "-c", f"set -o pipefail; source '{MODULE}'; mok_miss_linux_offset \"$1\" \"$2\"", "_", f.name, str(start)],
+            capture_output=True, text=True)
+        return r.stdout.strip() if r.returncode == 0 else None
+    finally:
+        os.unlink(f.name)
+
+
+class MissedCountdownOnLinuxTests(unittest.TestCase):
+    """Bluefin and Aurora: a missed countdown starts Linux without the key."""
+    KERNEL = b"[    0.000000] Linux version 7.3.4-300.fc45.x86_64 (mockbuild@koji)\n"
+
+    def screen(self):
+        return SCREEN.read_bytes()
+
+    def test_the_kernel_start_after_the_real_screen_is_found_at_its_byte(self):
+        head = self.screen() + b"\x00\x00GRUB 2.12\n"
+        data = b"before the miss " + head + self.KERNEL
+        at = linux_offset(data, len(b"before the miss "))
+        self.assertEqual(int(at), len(head) + len(b"[    0.000000] "))
+
+    def test_a_refused_kernel_before_it_is_the_bazzite_shape(self):
+        span = FIXTURE.read_bytes()
+        self.assertIsNone(linux_offset(span + self.KERNEL))
+
+    def test_no_kernel_yet_is_no_verdict(self):
+        self.assertIsNone(linux_offset(self.screen()))
+        self.assertIsNone(linux_offset(b""))
+
+    def test_a_kernel_before_the_miss_byte_does_not_count(self):
+        data = self.KERNEL + self.screen()
+        self.assertIsNone(linux_offset(data, len(self.KERNEL)))
+
+
+class LinuxRearmWiringTests(unittest.TestCase):
+    def test_the_wait_loop_reads_on_from_the_kernel_before_consuming(self):
+        loop = RunnerWiringTests().loop()
+        hook = loop.index('_mok_linux_at=$(mok_miss_linux_offset "$PTY" "$MOK_DELIBERATE_MISS_BYTE")')
+        self.assertLess(hook, loop.index("if [ \"$CURRENT_BYTE\" -gt \"$LAST_BYTE\" ] && mok_miss_consuming; then"))
+        block = loop[hook:loop.index("fi\n", hook)]
+        self.assertIn("mok_miss_linux_started", block)
+        self.assertIn('LAST_BYTE=$((MOK_DELIBERATE_MISS_BYTE + _mok_linux_at))', block)
+
+    def test_the_linux_step_follows_the_settled_first_boot(self):
+        settle = RUNNER.index('step "Waiting for Phase 2\'s first boot to settle')
+        call = RUNNER.index('mok_linux_rearm_check "$PHASE2_GUID" phase2_monitor_reset')
+        self.assertLess(settle, call)
+        self.assertLess(call, RUNNER.index("# ── Step 8b (rung 3)"))
+        self.assertIn("mok_linux_enrolled_check", RUNNER[call:call + 300])
+
+    def test_the_summary_leaves_a_linux_miss_to_the_linux_step(self):
+        body = MODULE.read_text()
+        body = body[body.index("mok_miss_summary() {"):]
+        body = body[:body.index("\n}\n")]
+        self.assertLess(body.index('"$MOK_MISS_LINUX" = true'), body.index('"$MOK_MISS_RESHOWN" != true'))
+
+    def test_the_linux_step_hands_step_9_the_start_of_the_enrolled_boot(self):
+        # Proof run 50194598595: the step left LAST_BYTE at the end of the
+        # capture, past the boot's markers, and Step 9 found no proof of life.
+        body = MODULE.read_text()
+        body = body[body.index("mok_linux_rearm_check() {"):]
+        body = body[:body.index("\n}\n")]
+        self.assertIn("LAST_BYTE=$boot_byte", body)
+        self.assertNotIn('LAST_BYTE=$(stat', body)
+        reboot = body.index("shutdown.exe /r /t 1 /f")
+        self.assertLess(body.rindex("boot_byte=$(stat", 0, reboot), reboot)
+
+    def test_step9_accepts_the_enrolled_boots_journal_as_proof_of_life(self):
+        # Proof run 50210703671: after the restart from Linux the serial
+        # capture held only GRUB, so Step 9 found no proof of life although
+        # every check had passed over QGA in the booted system.
+        body = MODULE.read_text()
+        body = body[body.index("mok_linux_rearm_check() {"):]
+        body = body[:body.index("\n}\n")]
+        self.assertIn("MOK_ENROLLED_BOOT_PROOF=$(", body)
+        self.assertIn("journalctl -b", body)
+        gate = RUNNER[RUNNER.index("# ── HARD GATE: prove Phase 2 actually ran"):]
+        gate = gate[:gate.index('product_fail "Phase 2 produced NO proof of life')]
+        self.assertIn('"$PHASE2_PROOF_RE"', gate)
+        self.assertIn("$MOK_ENROLLED_BOOT_PROOF", gate)
+        # The journal lines still have to match the same positive markers.
+        script = f"""
+source '{MODULE}'
+printf '%s\\n' 'Reached target graphical.target - Graphical Interface.' 'GRUB version 2.12' \\
+    | grep -aiE "$PHASE2_PROOF_RE"
+printf '%s\\n' 'GRUB version 2.12' | grep -aiE "$PHASE2_PROOF_RE" || echo none
+"""
+        out = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=True).stdout.split("\n")
+        self.assertEqual(out[0], "Reached target graphical.target - Graphical Interface.")
+        self.assertEqual(out[1], "none")
+
+    def test_started_stops_the_windows_rearm_and_the_driver(self):
+        script = f"""
+product_pass() {{ echo "PASS $1"; }}
+source '{MODULE}'
+MOK_PENDING=true; MOK_REARM_WANTED=true
+mok_miss_linux_started
+echo "$MOK_MISS_LINUX $MOK_REARM_WANTED $MOK_PENDING"
+"""
+        out = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=True).stdout.split("\n")
+        self.assertEqual(out[0], "PASS mok-miss-linux")
+        self.assertEqual(out[1], "true false false")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -45,7 +45,8 @@ E2E=tests/e2e/run-e2e.sh
     # plus the classic akmods layouts for other lineages.
     grep -q '/usr/share/ublue-os/sb_pubkey.der' "$DEPLOY"
     grep -q '/etc/pki/akmods/certs/\*.der' "$DEPLOY"
-    grep -q "printf 'universalblue\\\\nuniversalblue\\\\n' | mokutil --import" "$DEPLOY"
+    grep -q '^MOK_PASSWORD=universalblue$' "$DEPLOY"
+    grep -q 'printf .%s\\n%s\\n. "$MOK_PASSWORD" "$MOK_PASSWORD" | mokutil --import' "$DEPLOY"
     grep -q 'MOK enrollment queued' "$DEPLOY"
     # Best-effort by design: the call site must not be able to kill a deploy.
     grep -q 'queue_mok_enrollment || true' "$DEPLOY"
@@ -173,7 +174,7 @@ E2E=tests/e2e/run-e2e.sh
     run python3 -I -c '
 import json, sys
 want = {"bluefin", "aurora", "bazzite", "bazzite-deck", "bazzite-nvidia", "bazzite-nvidia-open",
-        "bluefin-lts", "bluefin-nvidia-open", "aurora-dx"}
+        "bluefin-lts", "bluefin-nvidia-open", "aurora-dx", "razorfin", "razorfin-dx"}
 got = {i["id"] for i in json.load(open("app/data/images.json")) if i.get("mokEnroll") == "universalblue"}
 sys.exit(0 if got == want else "mokEnroll set on %s, want %s" % (sorted(got), sorted(want)))
 '
