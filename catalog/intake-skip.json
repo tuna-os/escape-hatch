@@ -5,6 +5,11 @@
       "reason": "The image ships neither flatpak nor CUPS, so the E2E migration checks apps-flatpak-install and printers cannot pass.",
       "evidence": "https://github.com/tuna-os/escape-hatch/actions/runs/49812798328",
       "recheck": "2027-03-19"
+    },
+    "secureblue/kinoite-main-hardened": {
+      "reason": "The kernel is signed with secureblue's own secure boot key (unknown kernel signer), so the deployer cannot enroll its key.",
+      "evidence": "https://github.com/tuna-os/escape-hatch/actions/runs/50256401446",
+      "recheck": "2027-03-19"
     }
   }
 }
