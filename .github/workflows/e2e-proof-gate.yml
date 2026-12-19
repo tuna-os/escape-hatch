@@ -1,0 +1,54 @@
+name: e2e-proof-gate
+
+# A PR that newly offers a flow must not merge until its named E2E run has
+# passed (issue #238). The PR needs proof when it has the `e2e-proof-required`
+# or `needs-e2e` label, says "not proven" in its body, or changes
+# windows/app/install_policy.go or native_install_plan.go. Proof is a line
+# `E2E proof: <run url>` in the PR body naming a successful run. Make the
+# `e2e-proof-gate` check required in the branch ruleset so auto-merge waits.
+# Label and body edits re-run it. It never checks out the PR's code.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled, edited]
+
+permissions:
+  contents: read
+  pull-requests: read
+  actions: read
+
+concurrency:
+  group: e2e-proof-gate-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  e2e-proof-gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      # The trusted script comes from the base branch, not the PR head.
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Test the gate script
+        run: |
+          if [ -f .github/scripts/test_e2e_proof_gate.py ]; then
+            python3 .github/scripts/test_e2e_proof_gate.py
+          fi
+      - name: Check for E2E proof
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          if [ ! -f .github/scripts/e2e_proof_gate.py ]; then
+            echo "The gate script is not on the base branch yet; nothing to check."
+            exit 0
+          fi
+          PR_FILES="$(gh api --paginate "repos/${GH_REPO}/pulls/${PR_NUMBER}/files" --jq '.[].filename')"
+          export PR_FILES
+          python3 .github/scripts/e2e_proof_gate.py
