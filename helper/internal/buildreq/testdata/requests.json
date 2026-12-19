@@ -35,7 +35,7 @@
         "extraRun": [],
         "outputFilename": "tunaos-skipjack-gnome-amd64.iso"
       },
-      "catalogVersion": "sha256:aa8049356310161f0de2a6260395f37e9e99a442c17ec7b5943505d3506d53fa",
+      "catalogVersion": "sha256:9997dc9f3efabf44960844ec2bcb060c03af280583e0ac9d3163c8d88448e341",
       "qualificationId": "sha256:5017c5b42e6a3749919c5fdc384992876e9ed274fbdf13240454df7f9a2dab72"
     }
   },
@@ -74,7 +74,7 @@
         "extraRun": [],
         "outputFilename": "tunaos-flounder-xfce-amd64.iso"
       },
-      "catalogVersion": "sha256:aa8049356310161f0de2a6260395f37e9e99a442c17ec7b5943505d3506d53fa",
+      "catalogVersion": "sha256:9997dc9f3efabf44960844ec2bcb060c03af280583e0ac9d3163c8d88448e341",
       "qualificationId": "sha256:87f6f220fd66e96c9282ab460bec7c252fb0d3a372c1f495d1986f2c19e88ad3"
     }
   },
@@ -95,9 +95,9 @@
         "hardwareScope": "generic"
       },
       "resolvedInputs": {
-        "platformManifestDigest": "sha256:26af0eb534cba0e1e49e837fac3a77fc54b0292d0d1afb499905dbb0022bcbe3",
-        "indexDigest": "sha256:338fb2f2eba6fbf2eb1c2c6bd82e5be972a2cdf1364e8615707f06ed18347013",
-        "configDigest": "sha256:47aa0af8bbfbb1ef2bbdf442ab88222575af9af6d0b2856bb31442fde0433c8d",
+        "platformManifestDigest": "sha256:83584b8132ad129e80311d88db484cba84add0eb4763dbd8548c24b10a09d607",
+        "indexDigest": "sha256:d1a8115941a68c6c2440bd10eea0db29e4bb2a4a87006d2fecc5bc7ecb617ba2",
+        "configDigest": "sha256:fb7f8cea8e8b14aff69d3c11e4bc82ed64db6f6351dc9c46534d8f1cc23b5057",
         "liveOverlayDigest": "",
         "liveOverlayBaseDigest": "",
         "installerRevision": "",
@@ -114,7 +114,7 @@
         "extraRun": [],
         "outputFilename": "tunaos-albacore-gnome-hwe-amd64-v2.iso"
       },
-      "catalogVersion": "sha256:aa8049356310161f0de2a6260395f37e9e99a442c17ec7b5943505d3506d53fa"
+      "catalogVersion": "sha256:9997dc9f3efabf44960844ec2bcb060c03af280583e0ac9d3163c8d88448e341"
     }
   },
   {
@@ -134,9 +134,9 @@
         "hardwareScope": "generic"
       },
       "resolvedInputs": {
-        "platformManifestDigest": "sha256:800ec056560790e012b623d78ff5b053bbcf32b5c7a2ef78c8825305a63c2005",
-        "indexDigest": "sha256:580684edd1af43f9bd658c34541e3bbf6c5bd3b90b184e5a351657ebc64121df",
-        "configDigest": "sha256:aab6425d14f972163a2487ea626bc033548a53706d4c802e117b56306cf5a006",
+        "platformManifestDigest": "sha256:7a2885e96fde5b5282a8e030a82179fc4868627fe5909c5fa681f7f026485b14",
+        "indexDigest": "sha256:d795dbf2f236260dfbf8815f4b70281696a442e842bdd14fb979a9ffa54e4a49",
+        "configDigest": "sha256:3cd2717f3471fcda5b8696ce6c639cbc4e98fc3dd7b09b1f398a08ccbc2ceb13",
         "liveOverlayDigest": "",
         "liveOverlayBaseDigest": "",
         "installerRevision": "",
@@ -152,7 +152,7 @@
         "extraRun": [],
         "outputFilename": "tunaos-albacore-kde-arm64.iso"
       },
-      "catalogVersion": "sha256:aa8049356310161f0de2a6260395f37e9e99a442c17ec7b5943505d3506d53fa"
+      "catalogVersion": "sha256:9997dc9f3efabf44960844ec2bcb060c03af280583e0ac9d3163c8d88448e341"
     }
   }
 ]
