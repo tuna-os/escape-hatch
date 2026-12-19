@@ -277,7 +277,8 @@ final class WriteFlowControllerTests: XCTestCase {
             listing: "ublue-os/bazzite", displayName: "Fake ublue-os/bazzite", signedBy: "ublue-os/bazzite"))
         XCTAssertNil(controller.state.linkError)
         XCTAssertNil(controller.state.job)
-        let calls = invocations()
+        // Step 2 polls `drives`; only the check may precede a build or write.
+        let calls = invocations().filter { !$0.hasPrefix("drives") }
         XCTAssertEqual(calls.count, 1)
         XCTAssertTrue(calls[0].hasPrefix("check-image --bootables ublue-os/bazzite"), calls[0])
         XCTAssertFalse(calls.contains { $0.hasPrefix("build") || $0.hasPrefix("write") })
