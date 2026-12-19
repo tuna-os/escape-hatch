@@ -46,7 +46,9 @@ def reasons(labels, body, files):
 
 
 def proof_runs(body, repo):
-    return [m.group(2) for m in PROOF_RE.finditer(body or "") if m.group(1).lower() == repo.lower()]
+    return list(dict.fromkeys(
+        m.group(2) for m in PROOF_RE.finditer(body or "") if m.group(1).lower() == repo.lower()
+    ))
 
 
 def run_info(repo, run_id):

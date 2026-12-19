@@ -78,6 +78,15 @@ def test_lookup_once_per_run():
     assert calls == ["123"]
 
 
+def test_duplicate_proof_url_deduped():
+    calls = []
+    def look(repo, r):
+        calls.append(r)
+        return run()(repo, r)
+    ok, msg = g.check(["needs-e2e"], f"E2E proof: {URL}\nE2E proof: {URL}", [], REPO, look)
+    assert ok and calls == ["123"] and msg.count("123") == 1
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:

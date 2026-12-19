@@ -15,6 +15,7 @@ on:
 permissions:
   contents: read
   pull-requests: read
+  actions: read
 
 concurrency:
   group: e2e-proof-gate-${{ github.event.pull_request.number }}
@@ -44,10 +45,10 @@ jobs:
           PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
           PR_BODY: ${{ github.event.pull_request.body }}
         run: |
-          PR_FILES="$(gh pr diff "$PR_NUMBER" --name-only)"
-          export PR_FILES
           if [ ! -f .github/scripts/e2e_proof_gate.py ]; then
             echo "The gate script is not on the base branch yet; nothing to check."
             exit 0
           fi
+          PR_FILES="$(gh api --paginate "repos/${GH_REPO}/pulls/${PR_NUMBER}/files" --jq '.[].filename')"
+          export PR_FILES
           python3 .github/scripts/e2e_proof_gate.py
