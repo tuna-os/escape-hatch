@@ -4,14 +4,14 @@ go 1.26.12
 
 require (
 	github.com/godbus/dbus/v5 v5.2.4
-	github.com/klauspost/compress v1.20.5
+	github.com/klauspost/compress v1.21.0
 	github.com/syndtr/goleveldb v1.0.0
 	github.com/tredoe/osutil v1.5.0
 	github.com/tuna-os/wootc/slurp v0.0.0
-	golang.org/x/crypto v0.59.0
-	golang.org/x/mod v0.43.0
-	golang.org/x/sys v0.50.0
-	modernc.org/sqlite v1.63.0
+	golang.org/x/crypto v0.62.0
+	golang.org/x/mod v0.44.0
+	golang.org/x/sys v0.51.0
+	modernc.org/sqlite v1.64.0
 )
 
 require (

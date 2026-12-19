@@ -143,7 +143,7 @@ jobs:
 
       - uses: actions/setup-go@v7.1.0
         with: { go-version: '1.27', cache: false }
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@v7.2.0
         with: { node-version: '26', package-manager-cache: false }
       - uses: ./windows/.github/actions/podman-runtime # zizmor: ignore[self-repository] job runs the checked-out workflow_run head_sha's action, not the workflow commit's
 
@@ -424,7 +424,7 @@ jobs:
       # attaches about an hour later, and releases/latest/download/... would
       # 404 for that hour (v0.1.0-alpha.2). winui-preview.yml marks the
       # release latest after the upload and then dispatches winget.
-      - uses: softprops/action-gh-release@v3.0.4 # zizmor: ignore[superfluous-actions] replacing the release action would change how releases publish
+      - uses: softprops/action-gh-release@v3.0.5 # zizmor: ignore[superfluous-actions] replacing the release action would change how releases publish
         with:
           tag_name: ${{ steps.chan.outputs.tag }}
           target_commitish: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || (github.ref_type != 'tag' && github.sha || '') }}
