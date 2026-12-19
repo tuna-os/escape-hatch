@@ -462,6 +462,19 @@ export function estimateDifficulty(pr) {
 }
 
 /**
+ * Neutralise fork-controlled text before it goes into a markdown issue:
+ * drops characters that open code spans, mentions, links, HTML, or new lines.
+ * @param {unknown} text
+ * @returns {string}
+ */
+export function sanitizeForkText(text) {
+  return String(text ?? "")
+    .replace(/[`@<>\[\]\r\n\u2028\u2029]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
  * Build title, body, and label for a fork-sync watch issue mirroring Bluefin governor format.
  * @param {any} pr
  * @param {string} [sourceRepo]
@@ -473,20 +486,22 @@ export function formatWatchIssue(pr, sourceRepo = DEFAULT_SOURCE) {
   const scope = classifyScope(pr);
   const paths = normalizeFiles(pr.files);
   const author =
-    typeof pr.author === "string" ? pr.author : pr.author?.login || "unknown";
+    sanitizeForkText(
+      typeof pr.author === "string" ? pr.author : pr.author?.login || "unknown",
+    ) || "unknown";
   const mergeSha = pr.mergeCommit?.oid ? pr.mergeCommit.oid.slice(0, 8) : "<sha>";
   const fileList = paths
     .slice(0, 25)
-    .map((p) => `- \`${p}\``)
+    .map((p) => `- \`${sanitizeForkText(p)}\``)
     .join("\n");
   const extraFiles =
     paths.length > 25 ? `\n- _...and ${paths.length - 25} more files_` : "";
   const scopeNote =
     scope.localFiles.length > 0
-      ? `\n> **Note:** Leave Bluefin-local files out of the port: ${scope.localFiles.map((f) => `\`${f}\``).join(", ")}.\n`
+      ? `\n> **Note:** Leave Bluefin-local files out of the port: ${scope.localFiles.map((f) => `\`${sanitizeForkText(f)}\``).join(", ")}.\n`
       : "";
 
-  const title = `[fork-sync] bluefin: ${String(pr.title || "").trim().replace(/@/g, "")}`;
+  const title = `[fork-sync] bluefin: ${sanitizeForkText(pr.title)}`;
   const body = `The fork watch found a \`${sourceRepo}\` pull request that may need porting to this repository.
 
 **Fork:** ${sourceRepo}#${pr.number} (${pr.url || `https://github.com/${sourceRepo}/pull/${pr.number}`})
@@ -907,7 +922,7 @@ function cmdWatch(opts) {
       });
       continue;
     }
-    const url = runCommand("gh", [
+    const createArgs = [
       "issue",
       "create",
       "--repo",
@@ -916,9 +931,20 @@ function cmdWatch(opts) {
       item.title,
       "--body",
       item.body,
-      "--label",
-      item.label,
-    ]).trim();
+    ];
+    let url;
+    try {
+      url = runCommand("gh", [...createArgs, "--label", item.label]).trim();
+    } catch (err) {
+      // Most likely the label does not exist; file without it rather than abort the run.
+      console.error(`label "${item.label}" failed, retrying without it: ${err.message}`);
+      try {
+        url = runCommand("gh", createArgs).trim();
+      } catch (err2) {
+        console.error(`failed to file ${item.pr.number}: ${err2.message}`);
+        continue;
+      }
+    }
     created.push({
       sourcePr: item.pr.number,
       title: item.title,

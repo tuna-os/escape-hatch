@@ -255,6 +255,22 @@ describe("watch planning and formatting", () => {
     assert.ok(!issue.body.includes("evil.example"));
     assert.match(issue.body, /git cherry-pick -x 39045478/);
   });
+
+  it("sanitises fork-controlled titles, paths and authors", () => {
+    const issue = formatWatchIssue({
+      number: 9,
+      title: "fix: [x](https://evil) @team <b>\nmore",
+      author: "a`@b",
+      mergeCommit: { oid: "390454780000" },
+      files: [{ path: "x`@team [link](https://evil)`y.md" }],
+      additions: 1,
+      deletions: 0,
+    });
+    const fromFork = issue.title.replace("[fork-sync]", "") + issue.body.split("### Affected files")[1].split("Port the change")[0] + issue.body.split("**Author:**")[1].split("\n")[0];
+    assert.ok(!/[@<>\[\]]/.test(fromFork));
+    assert.ok(!issue.title.includes("\n"));
+    assert.match(issue.body, /- `x team link \(https:\/\/evil\) y\.md`/);
+  });
 });
 
 describe("CLI end-to-end", () => {
