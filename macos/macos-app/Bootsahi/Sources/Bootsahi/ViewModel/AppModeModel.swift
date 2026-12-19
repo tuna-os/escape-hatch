@@ -137,6 +137,12 @@ final class AppModeModel: ObservableObject {
             linkRefusal = Strings.linkInvalid
             return
         }
+        // A Bootables listing is an image the catalog does not name, so an
+        // allow-list of images cannot admit it.
+        if !link.bootables.isEmpty, !policy.allowedImages.isEmpty {
+            linkRefusal = ManagedPolicy.bootablesRefused
+            return
+        }
         route(link, writer: writer, installStep: installStep)
     }
 

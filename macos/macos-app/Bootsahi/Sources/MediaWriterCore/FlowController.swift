@@ -26,6 +26,11 @@ public final class FlowController: ObservableObject {
     private var currentRun: HelperRun?
     /// Set by Cancel; also covers the gaps between helper invocations.
     private var cancelRequested = false
+    /// The `check-image --bootables` run of the newest Bootables link.
+    private var bootablesCheck: HelperRun?
+    private var bootablesGeneration = 0
+    /// The last `signature` event of the helper run that just ended.
+    private var lastSignature: SignatureEvent?
     private var drivePoll: Task<Void, Never>?
     /// A successfully built ISO kept for "Try Again" after a failed write.
     private var staged: (source: BuildSource, url: URL)?
@@ -73,7 +78,49 @@ public final class FlowController: ObservableObject {
     /// An already parsed link: selects its target (and cell) and waits on
     /// the USB-stick step. Never starts a job.
     public func open(_ link: LaunchLink.Link) {
-        send(.openTarget(link))
+        if link.bootables.isEmpty {
+            send(.openTarget(link))
+        } else {
+            open(bootables: link.bootables)
+        }
+    }
+
+    /// A Bootables link: the helper reads the listing from the signed
+    /// Bootables catalog and checks the image signature
+    /// (`check-image --bootables`). Only a passing check opens step 2, with
+    /// the listing's name and signer. Nothing is built or written here, and
+    /// a refusal selects nothing. A newer link replaces a check that still
+    /// runs. Mirrors the Linux app's `Controller.open_bootables`.
+    public func open(bootables listing: String) {
+        guard state.step != .progress else {
+            send(.linkBusy)
+            return
+        }
+        bootablesCheck?.cancel()
+        bootablesGeneration += 1
+        let generation = bootablesGeneration
+        let seenListing = LockedValue<BootablesEvent?>(nil)
+        let seenSignature = LockedValue<SignatureEvent?>(nil)
+        let run = client.start(["check-image", "--bootables", listing], mode: .direct, cancellable: true) { event in
+            switch event {
+            case .bootables(let value): seenListing.set(value)
+            case .signature(let value): seenSignature.set(value)
+            default: break
+            }
+        }
+        bootablesCheck = run
+        Task { @MainActor [weak self] in
+            let result = await run.result()
+            guard let self, self.bootablesGeneration == generation else { return } // replaced
+            self.bootablesCheck = nil
+            if result.succeeded, let listed = seenListing.get(), let signed = seenSignature.get(),
+               listed.listing == listing, signed.image == listed.image, !signed.signedBy.isEmpty {
+                self.send(.openBootables(listing: listing, displayName: listed.displayName, signedBy: signed.signedBy))
+            } else {
+                let message = result.error?.message ?? ""
+                self.send(.bootablesRefused(message.isEmpty ? Strings.linkBootablesFailed : message))
+            }
+        }
     }
 
     /// The `--target ID` launch argument.
@@ -148,9 +195,13 @@ public final class FlowController: ObservableObject {
         let sink = continuation!
         let run = client.start(args, mode: mode, cancellable: true) { sink.yield($0) }
         currentRun = run
+        lastSignature = nil
         if cancelRequested { run.cancel() }
         let consumer = Task { @MainActor [weak self] in
-            for await event in events { self?.send(.helperEvent(event)) }
+            for await event in events {
+                if case .signature(let signature) = event { self?.lastSignature = signature }
+                self?.send(.helperEvent(event))
+            }
         }
         let result = await run.result()
         sink.finish()
@@ -183,7 +234,12 @@ public final class FlowController: ObservableObject {
         case .isoFile(let url):
             let result = await runHelper(job.buildArguments(output: url.path), mode: .direct)
             if !result.completed { try? FileManager.default.removeItem(at: url) }
-            if finish(result) != nil { send(.finished(.savedISO(url))) }
+            guard finish(result) != nil else { return }
+            if signerChanged(job.source) {
+                try? FileManager.default.removeItem(at: url)
+                return
+            }
+            send(.finished(.savedISO(url)))
 
         case .drive(let drive):
             let iso: URL
@@ -200,6 +256,10 @@ public final class FlowController: ObservableObject {
                 iso = stagingDirectory.appendingPathComponent(state.defaultISOFilename)
                 let result = await runHelper(job.buildArguments(output: iso.path), mode: .direct)
                 guard let done = finish(result) else {
+                    try? FileManager.default.removeItem(at: iso)
+                    return
+                }
+                if signerChanged(job.source) {
                     try? FileManager.default.removeItem(at: iso)
                     return
                 }
@@ -225,6 +285,15 @@ public final class FlowController: ObservableObject {
                 send(.finished(.wroteDrive(drive)))
             }
         }
+    }
+
+    /// A Bootables build whose signer is not the one shown to the user: the
+    /// catalog changed after the link was checked. Reports it and returns
+    /// true; the caller writes nothing.
+    private func signerChanged(_ source: BuildSource) -> Bool {
+        guard case .bootables(_, _, let shown) = source, lastSignature?.signedBy != shown else { return false }
+        send(.finished(.failed(message: Strings.bootablesSignerChanged(signer: shown))))
+        return true
     }
 
     private func discardStagedISO() {

@@ -225,9 +225,17 @@ private struct WriteDestinationView: View {
             let desktop = state.catalog?.desktops.first { $0.id == target.desktop }?.label ?? target.desktop
             let base = state.catalog?.bases.first { $0.id == target.base }?.label ?? target.base
             return "TunaOS \(desktop) · based on \(base) · \(Strings.platformLabel(target.platform))"
+        case .bootables(_, let displayName, _)?:
+            return displayName
         case nil:
             return ""
         }
+    }
+
+    /// A Bootables image does not come from TunaOS: say who built it.
+    private var bootablesNotice: String? {
+        guard case .bootables(_, _, let signedBy)? = state.source else { return nil }
+        return Strings.bootablesImage(signer: signedBy)
     }
 
     /// The prepared image a cell link names: its pinned manifest when the
@@ -253,6 +261,11 @@ private struct WriteDestinationView: View {
                         .textSelection(.enabled)
                         .lineLimit(2)
                         .truncationMode(.middle)
+                }
+                if let bootablesNotice {
+                    Label(bootablesNotice, systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 if let notice = state.notice {
                     Label(notice, systemImage: "info.circle")

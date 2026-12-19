@@ -441,7 +441,8 @@ tunaos-media-writer://build?target=yellowfin%3Agnome%3Alinux%2Famd64
 
 ### A Bootables listing
 
-The Bootables site opens Escape Hatch on one of its listings with this link:
+The Bootables site opens Escape Hatch on one of its listings with this
+link. The Linux, macOS and Windows apps accept it:
 
 ```
 tunaos-media-writer://build?bootables=ublue-os%2Fbazzite
@@ -468,7 +469,10 @@ tunaos-media-writer://build?bootables=ublue-os%2Fbazzite
   - a listing whose image signature does not pass;
   - any link during a build or a write;
   - on Windows, any `bootables` link when the organization sets
-    `AllowedImages` or the brand hides the custom image field.
+    `AllowedImages` or the brand hides the custom image field;
+  - on macOS, any `bootables` link when the organization sets
+    `DisableWriteMedia`, as for a `target` link, or sets `AllowedImages`, as
+    on Windows.
 
 Any web page can open a link, thus the link is not a source of trust. The
 app takes only the name of a listing from it. The Bootables catalog names

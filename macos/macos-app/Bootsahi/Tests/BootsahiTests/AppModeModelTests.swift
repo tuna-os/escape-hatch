@@ -101,6 +101,52 @@ final class AppModeModelTests: XCTestCase {
         }
     }
 
+    func testBootablesLinkRoutesToTheWriterAndIsRefusedDuringAJob() throws {
+        let bootables = URL(string: "tunaos-media-writer://build?bootables=ublue-os%2Fbazzite")!
+        var running = FlowState()
+        running.step = .progress
+        let writer = FlowController(
+            client: Fixture.client(), writeMode: .eventsFile,
+            stagingDirectory: try Fixture.temporaryDirectory(), state: running)
+        let app = AppModeModel(screen: .chooser)
+        app.open(link: bootables, writer: writer, install: InstallFlowViewModel(), installStep: .welcome)
+        XCTAssertEqual(app.screen, .write)
+        XCTAssertEqual(writer.state.linkError, Strings.linkBusy)
+        XCTAssertEqual(writer.state.step, .progress)
+    }
+
+    func testDisableWriteMediaRefusesBootablesLinksAndMalformedOnesAreInvalid() throws {
+        let writer = try makeWriter()
+        let off = AppModeModel(screen: .chooser, policy: ManagedPolicy(disableWriteMedia: true))
+        off.open(link: URL(string: "tunaos-media-writer://build?bootables=ublue-os%2Fbazzite")!,
+                 writer: writer, install: InstallFlowViewModel(), installStep: .welcome)
+        XCTAssertEqual(off.screen, .chooser)
+        XCTAssertEqual(off.linkRefusal, ManagedPolicy.turnedOffText)
+
+        let app = AppModeModel(screen: .chooser)
+        app.open(link: URL(string: "tunaos-media-writer://build?bootables=a%2Fb&target=x%3Ay%3Alinux%2Famd64")!,
+                 writer: writer, install: InstallFlowViewModel(), installStep: .welcome)
+        XCTAssertEqual(app.screen, .chooser)
+        XCTAssertEqual(app.linkRefusal, Strings.linkInvalid)
+    }
+
+    func testAllowedImagesRefusesBootablesLinksButAnEmptyListRoutes() throws {
+        let bootables = URL(string: "tunaos-media-writer://build?bootables=ublue-os%2Fbazzite")!
+        let writer = try makeWriter()
+        let app = AppModeModel(screen: .chooser, policy: ManagedPolicy(allowedImages: ["yellowfin:kde:linux/amd64"]))
+        app.open(link: bootables, writer: writer, install: InstallFlowViewModel(), installStep: .welcome)
+        XCTAssertEqual(app.screen, .chooser)
+        XCTAssertEqual(app.linkRefusal, ManagedPolicy.bootablesRefused)
+        XCTAssertEqual(app.linkRefusal,
+                       "This link cannot be opened. This app offers only the systems that your organization or the app's publisher chose.")
+        XCTAssertEqual(writer.state.step, .choose)
+
+        let open = AppModeModel(screen: .chooser, policy: ManagedPolicy(allowedImages: []))
+        open.open(link: bootables, writer: try makeWriter(), install: InstallFlowViewModel(), installStep: .welcome)
+        XCTAssertEqual(open.screen, .write)
+        XCTAssertNil(open.linkRefusal)
+    }
+
     func testTargetArgumentIsCheckedLikeALink() throws {
         let writer = try makeWriter()
         let app = AppModeModel()

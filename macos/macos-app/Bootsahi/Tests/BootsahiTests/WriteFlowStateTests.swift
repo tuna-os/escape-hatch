@@ -267,6 +267,36 @@ final class WriteFlowStateTests: XCTestCase {
         XCTAssertEqual(Job.writeArguments(iso: "/c/out.iso", drive: usb), ["write", "--iso", "/c/out.iso", "--device", "usb-1"])
     }
 
+    func testBootablesJobArgumentsAreOnlyTheListing() {
+        let job = Job(source: .bootables(listing: "ublue-os/bazzite", displayName: "Bazzite", signedBy: "ublue-os/bazzite"),
+                      destination: .drive(usb))
+        XCTAssertEqual(job.buildArguments(output: "/c/out.iso"),
+                       ["build", "--bootables", "ublue-os/bazzite", "--out", "/c/out.iso"])
+    }
+
+    func testBootablesLinkOpensStepTwoAndWaitsThenRefusesDuringAJob() {
+        var state = FlowState()
+        XCTAssertNil(state.reduce(.openBootables(listing: "ublue-os/bazzite", displayName: "Bazzite", signedBy: "ublue-os/bazzite")))
+        XCTAssertEqual(state.step, .destination)
+        XCTAssertNil(state.job)
+        XCTAssertEqual(state.source, .bootables(listing: "ublue-os/bazzite", displayName: "Bazzite", signedBy: "ublue-os/bazzite"))
+
+        state.step = .progress
+        state.request = nil
+        state.reduce(.openBootables(listing: "a/b", displayName: "B", signedBy: "a/b"))
+        XCTAssertEqual(state.step, .progress)
+        XCTAssertNil(state.request)
+        XCTAssertEqual(state.linkError, Strings.linkBusy)
+    }
+
+    func testRefusedBootablesLinkSelectsNothing() {
+        var state = FlowState()
+        state.reduce(.bootablesRefused("nope"))
+        XCTAssertEqual(state.linkError, "nope")
+        XCTAssertEqual(state.step, .choose)
+        XCTAssertNil(state.request)
+    }
+
     func testBuildRequestFile() throws {
         let dir = try Fixture.temporaryDirectory()
         let good = dir.appendingPathComponent("build-request.json")

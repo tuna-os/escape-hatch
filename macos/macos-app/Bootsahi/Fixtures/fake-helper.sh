@@ -20,6 +20,10 @@
 #   FAKE_HELPER_MANIFEST=sha256:…   manifest `medium` reports
 #   FAKE_HELPER_DRIVES=none     report no drives
 #   FAKE_HELPER_PROTOCOL=1      protocol number reported by `version`
+#   FAKE_HELPER_SIGNED_BY=OWNER/REPO   signer `check-image`/`build --bootables` report
+#                               (default ublue-os/bazzite; `build` uses
+#                               FAKE_HELPER_BUILD_SIGNED_BY when set)
+#   FAKE_HELPER_FAIL=check-image  refuse the listing with a `usage` error
 #   FAKE_HELPER_ARGS_LOG=PATH   append "<subcommand> <args…>" per invocation
 set -u
 
@@ -27,7 +31,7 @@ cmd="${1:-}"
 [ $# -gt 0 ] && shift
 [ -n "${FAKE_HELPER_ARGS_LOG:-}" ] && echo "$cmd $*" >>"$FAKE_HELPER_ARGS_LOG"
 
-events="" cancel="" out="" iso="" device="" target="" request="" cell=""
+events="" cancel="" out="" iso="" device="" target="" request="" cell="" bootables=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --events) events="$2"; shift 2 ;;
@@ -38,6 +42,7 @@ while [ $# -gt 0 ]; do
     --target) target="$2"; shift 2 ;;
     --request) request="$2"; shift 2 ;;
     --cell) cell="$2"; shift 2 ;;
+    --bootables) bootables="$2"; shift 2 ;;
     --exclude | --base-url | --workdir | --flatpaks | --fd | --layout-name) shift 2 ;;
     --no-verify | --resume) shift ;;
     *)
@@ -110,8 +115,20 @@ case "$cmd" in
       emit '{"event":"drives","drives":[{"id":"fake-usb-0001","path":"/dev/disk9","name":"SanDisk Ultra","sizeBytes":32010928128,"bus":"usb","removable":true,"mounted":["/Volumes/SANDISK"],"systemDisk":false},{"id":"fake-sd-0002","path":"/dev/disk8","name":"Kingston DataTraveler","sizeBytes":15938355200,"bus":"usb","removable":true,"mounted":[],"systemDisk":false}]}'
     fi
     ;;
+  check-image)
+    if [ -z "$bootables" ]; then
+      emit '{"event":"error","kind":"usage","message":"check-image needs --bootables."}'
+      exit 2
+    fi
+    if [ "$fail" = check-image ]; then
+      emit '{"event":"error","kind":"usage","reason":"not-listed","listing":"'"$bootables"'","message":"Bootables does not list that system."}'
+      exit 2
+    fi
+    emit "{\"event\":\"bootables\",\"listing\":\"$bootables\",\"name\":\"Fake\",\"displayName\":\"Fake $bootables\",\"image\":\"ghcr.io/ublue-os/bazzite:stable\",\"digest\":\"sha256:fake\"}"
+    emit "{\"event\":\"signature\",\"image\":\"ghcr.io/ublue-os/bazzite:stable\",\"signedBy\":\"${FAKE_HELPER_SIGNED_BY:-ublue-os/bazzite}\",\"method\":\"keyless\"}"
+    ;;
   build)
-    if [ -z "$out" ] || { [ -z "$target" ] && [ -z "$request" ]; }; then
+    if [ -z "$out" ] || { [ -z "$target" ] && [ -z "$request" ] && [ -z "$bootables" ]; }; then
       echo "fake-helper: build needs --out and --target or --request" >&2
       emit '{"event":"error","kind":"usage","message":"Missing arguments."}'
       exit 2
@@ -124,7 +141,10 @@ case "$cmd" in
       exit 1
     fi
     for p in unpack overlay erofs esp iso; do phase "$p" 2 steps 2; done
-    printf 'FAKE-ISO %s\n' "${target:-$request}" >"$out"
+    if [ -n "$bootables" ]; then
+      emit "{\"event\":\"signature\",\"image\":\"ghcr.io/ublue-os/bazzite:stable\",\"signedBy\":\"${FAKE_HELPER_BUILD_SIGNED_BY:-${FAKE_HELPER_SIGNED_BY:-ublue-os/bazzite}}\",\"method\":\"keyless\"}"
+    fi
+    printf 'FAKE-ISO %s\n' "${target:-${request:-$bootables}}" >"$out"
     done_event "{\"event\":\"done\",\"path\":\"$out\",\"bytes\":24,\"sha256\":\"0000\"}"
     ;;
   medium)
@@ -162,7 +182,7 @@ case "$cmd" in
     done_event "{\"event\":\"done\",\"device\":\"$device\",\"bytes\":3221225472,\"verified\":true}"
     ;;
   *)
-    echo "usage: fake-helper version|catalog|drives|build|medium|write" >&2
+    echo "usage: fake-helper version|catalog|drives|check-image|build|medium|write" >&2
     emit '{"event":"error","kind":"usage","message":"Unknown command."}'
     exit 2
     ;;

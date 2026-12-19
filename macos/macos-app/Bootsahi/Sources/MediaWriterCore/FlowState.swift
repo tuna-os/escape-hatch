@@ -25,6 +25,11 @@ public enum BuildSource: Equatable, Sendable {
     /// staged manifest.
     case cell(target: Catalog.Target, ref: String, digest: String)
 
+    /// A Bootables listing (`…build?bootables=OWNER%2FID`) whose image the
+    /// helper checked: `signedBy` is the repository that signed it, shown to
+    /// the user and compared with the signer of the build.
+    case bootables(listing: String, displayName: String, signedBy: String)
+
     public var isCell: Bool {
         if case .cell = self { return true }
         return false
@@ -61,6 +66,8 @@ public struct Job: Equatable, Sendable {
             return ["build", "--request", url.path, "--out", output]
         case .cell(_, let ref, _):
             return ["medium", "--cell", ref, "--out", output]
+        case .bootables(let listing, _, _):
+            return ["build", "--bootables", listing, "--out", output]
         }
     }
 
@@ -113,6 +120,13 @@ public enum FlowAction: Equatable, Sendable {
     /// A link or `--target` value LaunchLink refused.
     case linkRejected
     case dismissLinkError
+    /// A Bootables link whose listing and image signature the helper checked
+    /// (`FlowController.open(bootables:)`): opens step 2 like a target link.
+    case openBootables(listing: String, displayName: String, signedBy: String)
+    /// A Bootables link the helper refused: nothing is selected.
+    case bootablesRefused(String)
+    /// A link arrived during a build or write.
+    case linkBusy
     case continueToDestination
     case back
     case drivesUpdated([Drive])
@@ -276,6 +290,8 @@ public struct FlowState: Equatable, Sendable {
         case .target(let t):
             let arch = t.platform.split(separator: "/").dropFirst().first.map(String.init) ?? "amd64"
             return "tunaos-\(t.base)-\(t.desktop)-\(arch).iso"
+        case .bootables(let listing, _, _):
+            return "bootables-\(listing.replacingOccurrences(of: "/", with: "-")).iso"
         case .cell:
             // The staged raw image (helper/PROTOCOL.md `medium`), never saved
             // as an ISO.
@@ -396,6 +412,25 @@ public struct FlowState: Equatable, Sendable {
 
         case .linkRejected:
             linkError = Strings.linkInvalid
+
+        case .linkBusy:
+            linkError = Strings.linkBusy
+
+        case .bootablesRefused(let message):
+            linkError = message
+
+        case .openBootables(let listing, let displayName, let signedBy):
+            // Like a target link: select, open step 2, never start a job.
+            guard step != .progress else {
+                linkError = Strings.linkBusy
+                return nil
+            }
+            request = .bootables(listing: listing, displayName: displayName, signedBy: signedBy)
+            pendingErase = nil
+            outcome = nil
+            job = nil
+            notice = nil
+            step = .destination
 
         case .dismissLinkError:
             linkError = nil

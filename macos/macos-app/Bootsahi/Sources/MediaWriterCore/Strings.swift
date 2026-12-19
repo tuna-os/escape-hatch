@@ -50,6 +50,15 @@ public enum Strings {
     }
     public static let cellDigestChanged = String(localized: "The installer image changed since the link was made. Ask for a fresh link and try again.")
 
+    // Bootables links (…build?bootables=OWNER%2FID)
+    public static let linkBootablesFailed = String(localized: "The app could not check the system in that link.")
+    public static func bootablesImage(signer: String) -> String {
+        String(localized: "This system does not come from TunaOS. \(signer) built and signed it. The signature shows who built it, not that it is safe or that it starts on your computer.")
+    }
+    public static func bootablesSignerChanged(signer: String) -> String {
+        String(localized: "The system changed after the app checked it. \(signer) no longer signs it. Nothing was written. Open the link again.")
+    }
+
     public static func platformLabel(_ platform: String) -> String {
         switch platform {
         case "linux/amd64", "linux/amd64/v2": return String(localized: "Intel or AMD PC")
