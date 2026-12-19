@@ -225,7 +225,7 @@ final class LaunchLinkTests: XCTestCase {
     func testBootablesLinkIsParsed() throws {
         XCTAssertEqual(
             try LaunchLink.parse(url("tunaos-media-writer://build?bootables=ublue-os%2Fbazzite")),
-            LaunchLink(bootables: "ublue-os/bazzite"))
+            LaunchLink.Link(bootables: "ublue-os/bazzite"))
         XCTAssertEqual(
             try LaunchLink.parse(url("tunaos-media-writer://build?bootables=a1%2Fb.c_d-e")).target, "")
     }
