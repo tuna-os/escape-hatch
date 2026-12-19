@@ -387,13 +387,6 @@ jobs:
           Push-Location app
           try { go build -ldflags "-H windowsgui $ldflags" -o ../out/branded-preview/wootc-engine.exe . } finally { Pop-Location }
           if ($LASTEXITCODE -ne 0) { throw 'Branded engine build refused' }
-      # Save from main only: tag, release and PR refs each stored their own
-      # copy of this same key. Those refs still restore main's cache.
-      - uses: actions/cache/save@v6.1.0
-        if: github.ref == 'refs/heads/main' && steps.nuget.outputs.cache-hit != 'true'
-        with:
-          path: ~/.nuget/packages
-          key: ${{ steps.nuget.outputs.cache-primary-key }}
       # The "Write a USB installer" mode runs tunaos-media-helper.exe beside
       # the shell, and the helper runs tunaos-media-engine.exe beside itself.
       # setup.iss refuses a package without both, and write-manifest.ps1
