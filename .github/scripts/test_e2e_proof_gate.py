@@ -4,8 +4,16 @@ import e2e_proof_gate as g
 
 REPO = "tuna-os/escape-hatch"
 URL = f"https://github.com/{REPO}/actions/runs/123"
-ok_run = lambda repo, r: "success"
-bad_run = lambda repo, r: "failure"
+NIGHTLY = ".github/workflows/windows-e2e-nightly.yml"
+
+
+def run(path=NIGHTLY, event="schedule", status="completed", conclusion="success"):
+    info = {"path": path, "event": event, "status": status, "conclusion": conclusion}
+    return lambda repo, r: info
+
+
+ok_run = run()
+bad_run = run(conclusion="failure")
 
 
 def test_plain_pr_passes():
@@ -37,3 +45,41 @@ def test_failed_run_blocks():
 def test_other_repo_run_ignored():
     body = "E2E proof: https://github.com/other/repo/actions/runs/1"
     assert not g.check(["needs-e2e"], body, [], REPO, ok_run)[0]
+
+
+def test_green_non_e2e_run_rejected():
+    pr_ci = run(path=".github/workflows/pr.yml", event="pull_request")
+    ok, msg = g.check(["needs-e2e"], f"E2E proof: {URL}", [], REPO, pr_ci)
+    assert not ok and "not an E2E workflow" in msg
+
+
+def test_ref_suffix_in_path_is_ignored():
+    assert g.check(["needs-e2e"], f"E2E proof: {URL}", [], REPO, run(path=NIGHTLY + "@refs/heads/main"))[0]
+
+
+def test_wrong_event_rejected():
+    assert not g.check(["needs-e2e"], f"E2E proof: {URL}", [], REPO, run(event="pull_request"))[0]
+
+
+def test_unfinished_run_rejected():
+    assert not g.check(["needs-e2e"], f"E2E proof: {URL}", [], REPO, run(status="in_progress", conclusion=None))[0]
+
+
+def test_unreadable_run_rejected():
+    assert not g.check(["needs-e2e"], f"E2E proof: {URL}", [], REPO, lambda repo, r: {})[0]
+
+
+def test_lookup_once_per_run():
+    calls = []
+    def look(repo, r):
+        calls.append(r)
+        return run()(repo, r)
+    g.check(["needs-e2e"], f"E2E proof: {URL}", [], REPO, look)
+    assert calls == ["123"]
+
+
+if __name__ == "__main__":
+    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
+    for t in tests:
+        t()
+    print(f"{len(tests)} passed")

@@ -31,6 +31,11 @@ jobs:
           ref: ${{ github.event.pull_request.base.sha }}
           persist-credentials: false
           sparse-checkout: .github/scripts
+      - name: Test the gate script
+        run: |
+          if [ -f .github/scripts/test_e2e_proof_gate.py ]; then
+            python3 .github/scripts/test_e2e_proof_gate.py
+          fi
       - name: Check for E2E proof
         env:
           GH_TOKEN: ${{ github.token }}
