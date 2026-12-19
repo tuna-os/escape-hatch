@@ -13,7 +13,9 @@ name: E2E nightly
 on:
   schedule:
     # Offset from the GUI nightly (07:00) and the CI nightlies.
-    - cron: '11 5 * * *'
+    # The scheduled GUI Documents canary runs weekly (Mondays) to save CI
+    # minutes while the failures (tracked in #299 / tuna-os/ci#18) are fixed.
+    - cron: '11 5 * * 1'
   workflow_dispatch:
     inputs:
       image:       { description: bootc image, default: 'ghcr.io/tuna-os/yellowfin:gnome' }

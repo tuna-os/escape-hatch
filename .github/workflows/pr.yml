@@ -134,6 +134,9 @@ jobs:
           # scripts/sync-catalog.py projects catalog/catalog.json into the app's catalog.
           - 'catalog/**'
           - 'brand/brand.json'
+        scripts:
+          - 'scripts/**'
+          - '.github/workflows/scripts.yml'
         windows-bitlocker-fixture-controls:
           - 'windows/tests/e2e/fixture-bitlocker-*.ps1'
           - 'windows/tests/lint-ps1.ps1'
@@ -416,6 +419,14 @@ jobs:
       (needs.changes.outputs.detected != 'true' || contains(needs.changes.outputs.changes, '"macos-selftest"'))
     uses: $/.github/workflows/macos-selftest.yml
 
+  scripts:
+    needs: changes
+    if: >-
+      !cancelled() &&
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+      (needs.changes.outputs.detected != 'true' || contains(needs.changes.outputs.changes, '"scripts"'))
+    uses: $/.github/workflows/scripts.yml
+
   windows-bitlocker-fixture-controls:
     needs: changes
     if: >-
@@ -567,6 +578,7 @@ jobs:
       - macos-bootstrap-x86_64
       - macos-move
       - macos-selftest
+      - scripts
       - windows-bitlocker-fixture-controls
       - windows-ci
       - windows-linux-package-execute
