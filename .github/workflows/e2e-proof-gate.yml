@@ -7,10 +7,16 @@ name: e2e-proof-gate
 # `E2E proof: <run url>` in the PR body naming a successful run. Make the
 # `e2e-proof-gate` check required in the branch ruleset so auto-merge waits.
 # Label and body edits re-run it. It never checks out the PR's code.
+#
+# The check must report on every PR so it can be a required check. It has no
+# path filter, and the job always runs: it passes at once when the PR needs no
+# proof. In the merge queue (merge_group) the PR already passed the gate, so
+# the job reports a pass without looking at the PR again.
 
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled, edited]
+  merge_group:
 
 permissions:
   contents: read
@@ -18,7 +24,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: e2e-proof-gate-${{ github.event.pull_request.number }}
+  group: e2e-proof-gate-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -26,18 +32,24 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
+      - name: Merge queue
+        if: github.event_name == 'merge_group'
+        run: echo "The pull request passed this gate before it was queued."
       # The trusted script comes from the base branch, not the PR head.
-      - uses: actions/checkout@v7.0.1
+      - if: github.event_name == 'pull_request'
+        uses: actions/checkout@v7.0.1
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           persist-credentials: false
           sparse-checkout: .github/scripts
       - name: Test the gate script
+        if: github.event_name == 'pull_request'
         run: |
           if [ -f .github/scripts/test_e2e_proof_gate.py ]; then
             python3 .github/scripts/test_e2e_proof_gate.py
           fi
       - name: Check for E2E proof
+        if: github.event_name == 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
