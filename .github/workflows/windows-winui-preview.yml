@@ -235,13 +235,6 @@ jobs:
       - name: Restore and publish the native preview
         working-directory: windows/shell
         run: dotnet publish Wootc.Shell/Wootc.Shell.csproj --configuration Release --runtime win-x64 -p:Platform=x64 -p:NativeBuildId=${{ github.sha }} --output ../out/winui-preview
-      # Save from main only: tag, release and PR refs each stored their own
-      # copy of this same key. Those refs still restore main's cache.
-      - uses: actions/cache/save@v6.1.0
-        if: github.ref == 'refs/heads/main' && steps.nuget.outputs.cache-hit != 'true'
-        with:
-          path: ~/.nuget/packages
-          key: ${{ steps.nuget.outputs.cache-primary-key }}
       - uses: actions/setup-go@v7.1.0 # zizmor: ignore[cache-poisoning] keeps the Go module cache; disabling it would change the job
         with:
           go-version-file: windows/app/go.mod
@@ -284,6 +277,13 @@ jobs:
           $env:WOOTC_NATIVE_GALLERY_EXE = Join-Path $env:GITHUB_WORKSPACE 'windows/out/winui-gallery/Wootc.Shell.exe'
           $env:WOOTC_NATIVE_GALLERY_OUT = Join-Path $env:GITHUB_WORKSPACE 'windows/out/native-gallery'
           dotnet test Wootc.Shell.UiTests --configuration Release --filter FullyQualifiedName~GalleryTests --logger "trx;LogFileName=native-gallery.trx"
+      # Save from main only: tag, release and PR refs each stored their own
+      # copy of this same key. Those refs still restore main's cache.
+      - uses: actions/cache/save@v6.1.0
+        if: github.ref == 'refs/heads/main' && steps.nuget.outputs.cache-hit != 'true'
+        with:
+          path: ~/.nuget/packages
+          key: ${{ steps.nuget.outputs.cache-primary-key }}
       - name: Retain own preview startup event diagnostics
         if: failure()
         shell: pwsh
