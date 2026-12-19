@@ -141,6 +141,14 @@ def test_the_checked_in_skip_list_is_valid():
         assert item["reason"] and dt.date.fromisoformat(item["recheck"])
 
 
+def test_amyos_is_held_out_until_it_ships_flatpak_and_cups():
+    skip = json.loads((ROOT / "intake-skip.json").read_text())
+    assert skip["skip"]["astrovm/amyos"]["recheck"]
+    out = run_select([bootables_entry()], skip)
+    assert codes(out)["astrovm/amyos"] == "skip-list"
+    assert keys(out) == []
+
+
 # --- gate --------------------------------------------------------------------
 
 PROBE = {"imageRef": "ghcr.io/astrovm/amyos:fedora", "offerable": True, "reason": "ok", "backend": "ostree",
