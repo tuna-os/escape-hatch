@@ -1,4 +1,10 @@
 {
   "$comment": "bootables.org listings that catalog-intake.yml must not take to an install run before `recheck`. Key: OWNER/ID of the listing. After `recheck`, the next intake run takes the listing again. catalog/README.md, section Intake, tells how to use this file.",
-  "skip": {}
+  "skip": {
+    "astrovm/amyos": {
+      "reason": "The image ships neither flatpak nor CUPS, so the E2E migration checks apps-flatpak-install and printers cannot pass.",
+      "evidence": "https://github.com/tuna-os/escape-hatch/actions/runs/49812798328",
+      "recheck": "2027-03-19"
+    }
+  }
 }
