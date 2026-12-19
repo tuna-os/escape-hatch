@@ -149,6 +149,16 @@ def test_amyos_is_held_out_until_it_ships_flatpak_and_cups():
     assert keys(out) == []
 
 
+def test_secureblue_cosmic_is_held_out_until_the_deployer_can_enroll_its_key():
+    skip = json.loads((ROOT / "intake-skip.json").read_text())
+    key = "secureblue/cosmic-main-hardened"
+    assert skip["skip"][key]["recheck"]
+    entry = bootables_entry("secureblue", "cosmic-main-hardened", "ghcr.io/secureblue/cosmic-main-hardened:latest")
+    out = run_select([entry], skip)
+    assert codes(out)[key] == "skip-list"
+    assert keys(out) == []
+
+
 # --- gate --------------------------------------------------------------------
 
 PROBE = {"imageRef": "ghcr.io/astrovm/amyos:fedora", "offerable": True, "reason": "ok", "backend": "ostree",
