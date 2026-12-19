@@ -67,5 +67,47 @@ class FirstbootRecord(unittest.TestCase):
         self.assertEqual(persisted, before)
 
 
+class FirstBootAcrossARestart(unittest.TestCase):
+    """#265: an image restarts itself during the first boot (Bazzite's hardware
+    setup, run 49823320382). The record names boot 1; the check runs in boot 2."""
+    FIRST = "2e751fc8-eb91-43c9-b0a6-f759b0e626ae"
+    LISTING = ('[{"index":-1,"boot_id":"2e751fc8eb9143c9b0a6f759b0e626ae"},'
+               '{"index":0,"boot_id":"b02b9ac2ee1f48608a96940823a343ee"}]')
+
+    def test_oldest_journal_boot_is_the_first_boot(self):
+        self.assertEqual(check.first_boot_id(self.LISTING), self.FIRST)
+
+    def test_record_of_the_first_boot_passes_in_a_later_boot(self):
+        persisted, now = record(), record()
+        persisted["bootId"], now["bootId"] = self.FIRST, "b02b9ac2-ee1f-4860-8a96-940823a343ee"
+        check.compare(persisted, now, converted(), first_boot=self.FIRST)
+
+    def test_record_of_a_later_boot_fails(self):
+        # The record is written once; a record that names any boot other than
+        # the installation's first is not this installation's evidence.
+        persisted, now = record(), record()
+        persisted["bootId"] = now["bootId"] = "b02b9ac2-ee1f-4860-8a96-940823a343ee"
+        with self.assertRaises(ValueError):
+            check.compare(persisted, now, converted(), first_boot=self.FIRST)
+
+    def test_other_fields_still_compare_with_the_running_boot(self):
+        persisted, now = record(), record()
+        persisted["bootId"] = self.FIRST
+        now["kernel"] = "7.3.8"
+        with self.assertRaises(ValueError):
+            check.compare(persisted, now, converted(), first_boot=self.FIRST)
+
+    def test_empty_or_malformed_listing_raises(self):
+        for listing in ("[]", '[{"index":0,"boot_id":"xyz"}]'):
+            with self.assertRaises(ValueError):
+                check.first_boot_id(listing)
+
+    def test_native_summary_expects_the_first_boot(self):
+        text = (ROOT / "tests/e2e/native-proof.py").read_text()
+        self.assertIn("record.get('firstBootId') or current['bootId']", text)
+        runner = (ROOT / "tests/e2e/run-e2e.sh").read_text()
+        self.assertIn('"${P2_FIRST_BOOT_ID:-${P2_BOOT_ID:-}}"', runner)
+
+
 if __name__ == "__main__":
     unittest.main()

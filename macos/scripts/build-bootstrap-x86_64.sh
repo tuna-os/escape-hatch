@@ -30,6 +30,27 @@ for f in bootsahi-agent-recipe.sh bootsahi-agent-policy.sh bootsahi-agent-device
 	install -m 0644 "$HERE/components/bootsahi-agent/$f" "$CTX/$f"
 done
 
+# The wootc migration helpers that the installed system runs on the moving
+# box (decision D16 on #141: built from windows/payload/migration), with their
+# libraries, plugins, the app map and the app catalog (D13). The initramfs
+# carries them in /usr/lib/wootc/migration; after the install, bootsahi-intel
+# copies them to /var/usrlocal/bin and /var/usrlocal/lib/wootc.
+REPO=$(cd "$HERE/.." && pwd)
+MIGRATION_HELPERS="wootc-mount-user-dirs wootc-umount-user-dirs wootc-convert-dir wootc-folder-flags
+	wootc-copy-windows-documents wootc-import-browser wootc-wifi-bridge wootc-apply-look wootc-identity
+	wootc-detect-apps wootc-office-bridge wootc-selection wootc-steam-bridge wootc-games-bridge
+	wootc-developer-bridge"
+rm -rf "$CTX/migration"
+mkdir -p "$CTX/migration/bin" "$CTX/migration/lib"
+for f in $MIGRATION_HELPERS; do
+	install -m 0755 "$REPO/windows/payload/migration/$f" "$CTX/migration/bin/$f"
+done
+install -m 0644 "$REPO"/windows/payload/migration/lib/*.py "$CTX/migration/lib/"
+cp -a "$REPO/windows/payload/migration/plugins.d" "$REPO/windows/payload/migration/schemas" "$CTX/migration/lib/"
+install -m 0644 "$REPO/windows/app/data/app-flatpaks.json" "$CTX/migration/lib/app-flatpaks.json"
+install -m 0644 "$REPO/bootc-migrate/catalog/apps.json" "$CTX/migration/lib/app-catalog.json"
+printf '%s\n' $MIGRATION_HELPERS >"$CTX/migration/helpers.txt"
+
 if [ "${SKIP_FISHERMAN_BUILD:-0}" = "1" ] && [ -f "$CTX/fisherman" ]; then
 	echo "==> Reusing the staged fisherman"
 else

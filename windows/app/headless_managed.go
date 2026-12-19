@@ -217,6 +217,7 @@ func assess(ctx context.Context, d managedDeps, imageFlag string) (AssessReport,
 	if m.DiskSizeGB != 0 {
 		cfg.DiskSizeGB = m.DiskSizeGB
 	}
+	diskFixed := m.DiskSizeGB != 0
 	var policyReasons []AssessReason
 	if m.DisableMigrate {
 		policyReasons = append(policyReasons, AssessReason{Code: reasonPolicyMigrateDisabled, Message: migrateDisabledRefusal().Error()})
@@ -234,6 +235,9 @@ func assess(ctx context.Context, d managedDeps, imageFlag string) (AssessReport,
 			return report, exitManagedFailed
 		}
 		cfg.ImageRef = img.ImageRef
+		if !diskFixed && cfg.DiskSizeGB < img.MinDiskGiB {
+			cfg.DiskSizeGB = img.MinDiskGiB
+		}
 		if !m.allowsRef(img.ImageRef, catalog) {
 			policyReasons = append(policyReasons, AssessReason{Code: reasonPolicyImageNotAllowed,
 				Message: "Your organization does not allow this image."})
@@ -356,6 +360,10 @@ func managedInstall(ctx context.Context, d managedDeps, flags managedInstallFlag
 		DiskSizeGB: defaultHeadlessDiskSizeGB, Bootloader: "auto", Encryption: "none", Flatpaks: []string{}}
 	if m.DiskSizeGB != 0 {
 		cfg.DiskSizeGB = m.DiskSizeGB
+	} else if cfg.DiskSizeGB < img.MinDiskGiB {
+		// The image needs more than the default; a policy size is checked
+		// by checkSpace, never changed.
+		cfg.DiskSizeGB = img.MinDiskGiB
 	}
 	switch {
 	case flags.passwordStdin:

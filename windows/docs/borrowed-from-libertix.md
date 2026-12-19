@@ -143,6 +143,10 @@ time. Then it registers `wootc-recovery` (`-AtStartup`, SYSTEM, highest) and
 `wootc-recovery-prompt` (`-AtLogOn`, the installing user). Both run
 `wootc.exe recover --startup|--prompt` from a copy of the exe under
 `install\`, hash-checked against `armed.json` before it runs anything.
+`armed.json` also records the installed app and its hash (#276). When the
+verdict of this Windows start offers Continue, `recover --prompt` opens that
+app, without elevation, in the session of the user who signs in. For all
+other verdicts it opens nothing.
 
 **Boot-chain transaction (#286).** `configureBCD` creates the entry but does
 not arm it. The install arms the one-shot in its last step, after all other

@@ -67,8 +67,8 @@ setup() {
     # inst_hook dfatals on a missing SOURCE but says nothing about a hook that
     # failed to land, and an absent shutdown hook is invisible until Windows
     # will not boot. The module must verify the installed paths.
-    grep -q 'lib/dracut/hooks/pre-pivot/99-wootc-stage-shutdown.sh' "$MODSETUP"
-    grep -q 'lib/dracut/hooks/shutdown/50-wootc-umount-host.sh' "$MODSETUP"
+    grep -q 'pre-pivot/99-wootc-stage-shutdown.sh' "$MODSETUP"
+    grep -q 'shutdown/50-wootc-umount-host.sh' "$MODSETUP"
     grep -q 'dfatal .*did not install into the initramfs' "$MODSETUP"
     # `reboot -f -d -n` does not sync; the hooks call it themselves.
     grep -qE 'inst_multiple .*\bsync\b' "$MODSETUP"
@@ -245,6 +245,59 @@ run_stage() { # <root> <dst>
     [ ! -e "$dst/shutdown" ]
     [ -f "$dst/wootc-host/sentinel" ]
     echo "$output" | grep -q 'reverting'
+}
+
+@test "behavioral: a dracut-ng initramfs (hooks in /var/lib/dracut/hooks) is staged" {
+    # dracut-ng moved inst_hook's destination to /var/lib/dracut/hooks (#265,
+    # Bazzite fc45). A search limited to /lib and /usr/lib reverted every
+    # staging there, so Windows got the volume back dirty.
+    root="$BATS_TEST_TMPDIR/r4ng"; dst="$BATS_TEST_TMPDIR/d4ng"
+    make_fake_initramfs "$root"
+    mkdir -p "$root/var/lib/dracut/hooks/shutdown"
+    mv "$root/usr/lib/dracut/hooks/shutdown/50-wootc-umount-host.sh" \
+       "$root/var/lib/dracut/hooks/shutdown/50-wootc-umount-host.sh"
+    mkdir -p "$dst/wootc-host"
+    make_fixtures "$dst" yes 2000000
+
+    run run_stage "$root" "$dst"
+    [ "$status" -eq 0 ]
+    [ -x "$dst/shutdown" ]
+    [ -f "$dst/var/lib/dracut/hooks/shutdown/50-wootc-umount-host.sh" ]
+    echo "$output" | grep -q 'hook: /var/lib/dracut/hooks/shutdown'
+}
+
+# Run the module's real install() against a stub dracut whose inst_hook puts
+# hooks where the named dracut generation does. <hookdir|none>
+run_module_install() {
+    local hookdir="$1" initdir="$BATS_TEST_TMPDIR/initdir-${1//\//_}"
+    rm -rf "$initdir"; mkdir -p "$initdir"
+    bash -c '
+        initdir="$1"; hookdir="$2"; moddir="$3"
+        dfatal() { echo "FATAL: $*"; }
+        dwarn() { :; }
+        instmods() { :; }
+        inst_multiple() { :; }
+        inst_simple() { mkdir -p "$initdir$(dirname "$2")"; cp "$1" "$initdir$2"; }
+        inst_hook() {
+            [ "$hookdir" = none ] && return 0
+            mkdir -p "$initdir$hookdir/$1"
+            cp "$3" "$initdir$hookdir/$1/$2-${3##*/}"
+        }
+        . "$moddir/module-setup.sh"
+        install
+    ' _ "$initdir" "$hookdir" "$MODDIR"
+}
+
+@test "module install accepts every hook directory dracut reads, and only those" {
+    run run_module_install /var/lib/dracut/hooks   # dracut-ng
+    [ "$status" -eq 0 ]
+    ! echo "$output" | grep -q FATAL
+    run run_module_install /lib/dracut/hooks       # dracut 059 and earlier
+    [ "$status" -eq 0 ]
+    ! echo "$output" | grep -q FATAL
+    run run_module_install none                    # a hook that never landed
+    [ "$status" -ne 0 ]
+    echo "$output" | grep -q 'did not install into the initramfs'
 }
 
 @test "behavioral: staging is skipped rather than risking OOM on a low-memory box" {

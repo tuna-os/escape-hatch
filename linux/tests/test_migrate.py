@@ -32,6 +32,7 @@ from tunaos_media_writer.migrate import (
     parse_scan,
     parse_way_back,
     plan_implemented,
+    resolve_linked_image,
     run_stage,
 )
 from tunaos_media_writer.migrate_controller import MigrateController
@@ -175,14 +176,15 @@ def test_offers_list_proven_systems_first_and_experimental_ones_last():
     assert [o.experimental for o in flow.visible_offers] == [False, False, False, True]
 
 
-def test_shipped_catalog_offers_dakota_as_experimental_after_the_rest():
+def test_shipped_catalog_offers_experimental_systems_after_the_rest():
     flow = MigrateFlow()
     flow.probed(BLUEFIN, load_offers())
     ids = [o.id for o in flow.visible_offers]
     statuses = [o.status for o in flow.visible_offers]
     assert statuses == sorted(statuses)
-    assert next(o for o in flow.visible_offers if o.id == "dakota").experimental
-    assert ids.index("dakota") > ids.index("yellowfin-gnome")
+    assert not next(o for o in flow.visible_offers if o.id == "dakota").experimental
+    assert next(o for o in flow.visible_offers if o.id == "dakota-nvidia").experimental
+    assert ids.index("dakota-nvidia") > ids.index("yellowfin-gnome")
 
 
 def test_classify_failure():
@@ -220,6 +222,77 @@ def test_flow_confirmation_must_match():
     with pytest.raises(InvalidTransition):
         flow.start("yes")
     assert flow.step is MigrateStep.CONFIRM
+
+
+# -- the migrate link ------------------------------------------------------
+DIGEST = "sha256:" + "a" * 64
+
+
+def test_linked_image_resolves_by_entry_id():
+    assert resolve_linked_image(OFFERS, "dakota") == (OFFERS[1], DAKOTA)
+
+
+def test_linked_image_resolves_by_image_ref():
+    assert resolve_linked_image(OFFERS, DAKOTA) == (OFFERS[1], DAKOTA)
+
+
+def test_linked_image_never_takes_a_digest():
+    # The move installs the catalog's tag, so the new system keeps its updates.
+    assert resolve_linked_image(OFFERS, "ghcr.io/projectbluefin/dakota@" + DIGEST) is None
+
+
+def test_linked_image_refuses_what_no_offer_names():
+    assert resolve_linked_image(OFFERS, "ohio") is None
+    assert resolve_linked_image(OFFERS, "ghcr.io/tuna-os/ohio:stable") is None
+    assert resolve_linked_image(OFFERS, "ghcr.io/evil/dakota:stable") is None
+    assert resolve_linked_image(OFFERS, "ghcr.io/projectbluefin/other:stable") is None
+    assert resolve_linked_image(OFFERS, "ghcr.io/projectbluefin/dakota:other") is None
+
+
+def test_flow_marks_the_linked_offer_once_probed():
+    flow = MigrateFlow()
+    flow.set_link("dakota")
+    assert flow.linked_offer is None  # nothing to match before the probe
+    flow.probed(BLUEFIN, OFFERS)
+    assert flow.step is MigrateStep.CHOOSE
+    assert flow.linked_offer is OFFERS[1]
+    assert flow.effective_image_ref(OFFERS[1]) == DAKOTA
+    assert flow.effective_image_ref(OFFERS[0]) == BLUEFIN
+
+
+def test_flow_resolves_a_link_set_on_the_choose_step():
+    flow = MigrateFlow()
+    flow.probed(BLUEFIN, OFFERS)
+    flow.set_link(DAKOTA)
+    assert flow.linked_offer is OFFERS[1]
+    assert flow.effective_image_ref(OFFERS[1]) == DAKOTA
+
+
+def test_flow_refuses_an_unknown_linked_image_and_says_so():
+    flow = MigrateFlow()
+    flow.probed(BLUEFIN, OFFERS)
+    flow.set_link("ohio")
+    assert flow.linked_offer is None
+    assert flow.take_notice() == strings.LINK_UNKNOWN_TARGET
+    assert flow.step is MigrateStep.CHOOSE
+
+
+def test_flow_link_does_not_offer_the_booted_image():
+    flow = MigrateFlow()
+    flow.probed(BLUEFIN, OFFERS)
+    flow.set_link("bluefin")
+    assert flow.linked_offer is None
+    assert flow.take_notice() == strings.LINK_UNKNOWN_TARGET
+
+
+def test_flow_picking_another_system_clears_the_link():
+    flow = MigrateFlow()
+    flow.probed(BLUEFIN, OFFERS)
+    flow.set_link("dakota")
+    assert flow.linked_offer is OFFERS[1]
+    flow.select(OFFERS[0])
+    assert flow.linked_offer is None
+    assert flow.effective_image_ref(OFFERS[0]) == BLUEFIN
 
 
 # -- the controller against a fake host ----------------------------------

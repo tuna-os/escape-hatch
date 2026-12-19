@@ -287,7 +287,10 @@ public sealed class StartupWindowTests
             Assert.NotNull(window);
             Assert.Equal("wootc — Preview", window.Title);
             Assert.Equal("wootc", (window.FindFirstDescendant(cf => cf.ByAutomationId("ProductName")) ?? throw new InvalidOperationException("Product identity is absent")).Name);
-            Assert.Equal("TunaOS", (window.FindFirstDescendant(cf => cf.ByAutomationId("DistributionName")) ?? throw new InvalidOperationException("Distribution identity is absent")).Name);
+            // wootc has no catalog of its own, so it is vendor-neutral: the
+            // header names the picked system, never the brand's distribution.
+            Assert.False(string.IsNullOrWhiteSpace((window.FindFirstDescendant(cf => cf.ByAutomationId("DistributionName")) ?? throw new InvalidOperationException("Distribution identity is absent")).Name));
+            Assert.Null(window.FindFirstDescendant(cf => cf.ByAutomationId("BrandEmoji")));
             Assert.Contains("changes nothing until you confirm", (window.FindFirstDescendant(cf => cf.ByAutomationId("PreviewStatus")) ?? throw new InvalidOperationException("Preview status is absent")).Name);
         }
         catch (Exception error)

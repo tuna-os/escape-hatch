@@ -84,6 +84,20 @@ class ConversionSwap(unittest.TestCase):
         self.assertTrue((self.staging / 'work.txt').exists())
         self.assertFalse((self.dst / self.staging.name).exists())
 
+    def test_bridged_profile_wins_over_a_same_named_empty_profile(self):
+        # Standard-account E2E run 50255226121: the Linux user "wootc" had a
+        # same-named Windows administrator profile with an empty Music, while
+        # the bridge mounted the standard account's own profile. The built
+        # path existed, so the converter refused "exists but is empty".
+        host = self.base / 'host'
+        decoy = host / 'Users' / 'audit-convert' / 'Documents'
+        decoy.mkdir(parents=True)
+        result = self.run_script(extra_env={'WOOTC_HOST': str(host)})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue(self.marker.is_file())
+        self.assertEqual((self.dst / 'work.txt').read_bytes(), b'Windows original\n')
+        self.assertIn('using bind-mount source', result.stdout + result.stderr)
+
     def test_success_publishes_actual_folder_then_preserves_edits_on_retry(self):
         result = self.run_script()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -217,6 +231,74 @@ class ConversionSwap(unittest.TestCase):
         self.assertTrue(self.marker.exists())
         self.assertFalse((self.dst / 'work.txt').exists())
         self.assertTrue((self.dst / self.staging.name / 'work.txt').exists())
+
+    # The script is root and the home belongs to the account, which can put
+    # a symlink at any path in it. So each write into the home runs with the
+    # uid and gid of the account, and root never uses chown there.
+
+    def other_account(self, ids='4242:4343'):
+        """The account is not the user that runs the script, as when root
+        converts a folder of a person. Record what setpriv and chown get."""
+        self.calls = self.base / 'calls'
+        self.command('getent', f"printf '%s\\n' {shlex.quote(f'audit-convert:x:{ids}::{self.home}:/bin/sh')}")
+        log = shlex.quote(str(self.calls))
+        self.command('setpriv', 'opts=""\n'
+                     'while [ "${1#--}" != "$1" ] && [ "$1" != "--" ]; do opts="$opts $1"; shift; done\n'
+                     'shift\n'
+                     f'printf \'setpriv%s %s\\n\' "$opts" "$1" >> {log}\n'
+                     'exec "$@"')
+        self.command('chown', f"printf 'chown %s\\n' \"$*\" >> {log}")
+        self.command('umount', f"printf 'umount %s\\n' \"$*\" >> {log}")
+
+    def recorded(self):
+        return self.calls.read_text().splitlines() if self.calls.exists() else []
+
+    def test_each_write_into_the_home_runs_as_the_account(self):
+        self.other_account()
+        self.command('stat', f"case \"$*\" in '-c %u -- '*) echo 4242 ;; *) exec {shutil.which('stat')} \"$@\" ;; esac")
+        result = self.run_script()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((self.dst / 'work.txt').read_bytes(), b'Windows original\n')
+        self.assertTrue(self.marker.exists())
+        calls = self.recorded()
+        dropped = [c for c in calls if c.startswith('setpriv')]
+        self.assertTrue(dropped)
+        for call in dropped:
+            self.assertTrue(call.startswith('setpriv --reuid=4242 --regid=4343 --clear-groups '), call)
+        tools = {c.split()[-1] for c in dropped}
+        self.assertTrue({'mkdir', 'mv', 'touch'} <= tools, tools)
+        self.assertTrue(tools & {'rsync', 'cp'}, tools)
+        self.assertFalse([c for c in calls if c.startswith('chown')], calls)
+
+    def test_symlink_destination_is_refused_before_the_unmount(self):
+        self.other_account()
+        elsewhere = self.base / 'another mount'
+        elsewhere.mkdir()
+        self.dst.rmdir()
+        self.dst.symlink_to(elsewhere)
+        self.assert_refused(self.run_script())
+        self.assertFalse([c for c in self.recorded() if c.startswith(('umount', 'setpriv'))])
+        self.assertEqual(list(elsewhere.iterdir()), [])
+
+    def test_staging_of_another_owner_is_refused(self):
+        self.other_account()
+        self.staging.mkdir()
+        self.assert_refused(self.run_script())
+        self.assertEqual(self.recorded(), [])
+        self.assertEqual(list(self.staging.iterdir()), [])
+
+    def test_symlink_staging_is_refused(self):
+        elsewhere = self.base / 'chosen by the account'
+        elsewhere.mkdir()
+        self.staging.symlink_to(elsewhere)
+        self.assert_refused(self.run_script())
+        self.assertEqual(list(elsewhere.iterdir()), [])
+
+    def test_account_with_uid_zero_is_refused(self):
+        self.other_account('0:0')
+        self.assert_refused(self.run_script())
+        self.assertEqual(self.recorded(), [])
+        self.assertFalse(self.staging.exists())
 
 
 if __name__ == '__main__':

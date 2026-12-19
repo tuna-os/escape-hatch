@@ -1,0 +1,285 @@
+#!/usr/bin/bash
+# /etc/wootc/mok/wootc-mok-rearm — finish the Secure Boot key setup from the
+# Linux desktop when the blue MokManager screen was missed.
+#
+# Bluefin and Aurora boot a Fedora-signed kernel, so a missed MokManager
+# countdown does not stop Linux: shim deletes the request, GRUB starts the
+# kernel, and only the modules signed with the Universal Blue key are refused
+# ("Loading of module with unavailable key is rejected": v4l2loopback, xone,
+# NVIDIA). The kernel never fails, so GRUB records no refused start and the
+# Windows-side recovery (#286) never runs. Without this helper the person is
+# left on Linux with missing drivers and no idea why.
+#
+# The deployer installs this helper into /etc (it survives bootc updates;
+# /usr does not take local files) for catalog entries with mokEnroll, with a
+# copy of the certs it queued and the same password:
+#
+#   /etc/wootc/mok/wootc-mok-rearm          this script (run through bash, so
+#                                           its SELinux label does not matter)
+#   /etc/wootc/mok/certs/*.der              the key(s) to enrol
+#   /etc/wootc/mok/mok.conf                 MOK_PASSWORD=<the catalog password>
+#   /etc/systemd/system/wootc-mok-rearm.service
+#   /etc/xdg/autostart/wootc-mok-rearm-notice.desktop
+#
+#   boot      (root, every boot) While Secure Boot is on and a key is not
+#             enrolled, ask for it again with `mokutil --import`, unless a
+#             request is already pending. Once every key is enrolled, remove
+#             every file above for good. Writes /run/wootc/mok-rearm.json for
+#             the notice.
+#   shutdown  (root, at every shutdown or restart) While a request is
+#             pending, point BootNext at the entry this boot came from:
+#             Windows is the firmware default, and only a boot through shim
+#             shows the blue screen. An explicit BootNext set by someone else
+#             (a "restart to Windows" action) is left alone.
+#   notice    (each user, at login) Say what to do, with a Restart button.
+#   notice --check   print the notice decision; exit 0 when it would show.
+#
+# `mokutil --test-key` is read by its text, never its exit code: mokutil
+# 0.7.2 (Fedora 45) exits 0 for "is not enrolled" and 1 otherwise, and later
+# releases swap the two. The texts are stable: "is not enrolled", "is already
+# enrolled" (MokListRT), "is already in the enrollment request" (MokNew) and
+# "is already in db".
+#
+# Test hooks: WOOTC_MOK_DIR, WOOTC_MOK_STATE, WOOTC_MOK_ROOT, WOOTC_MOK_EFIVARS,
+# WOOTC_MOK_WAIT, MOKUTIL, EFIBOOTMGR, NOTIFY_SEND, SYSTEMCTL, XDG_OPEN.
+set -u
+
+MOK_DIR="${WOOTC_MOK_DIR:-/etc/wootc/mok}"
+MOK_STATE="${WOOTC_MOK_STATE:-/run/wootc/mok-rearm.json}"
+MOK_ROOT="${WOOTC_MOK_ROOT:-}"
+EFIVARS="${WOOTC_MOK_EFIVARS:-/sys/firmware/efi/efivars}"
+MOKUTIL="${MOKUTIL:-mokutil}"
+EFIBOOTMGR="${EFIBOOTMGR:-efibootmgr}"
+NOTIFY_SEND="${NOTIFY_SEND:-notify-send}"
+SYSTEMCTL="${SYSTEMCTL:-systemctl}"
+XDG_OPEN="${XDG_OPEN:-xdg-open}"
+GUIDE_URL="https://tuna-os.github.io/escape-hatch/mok/"
+EFI_GLOBAL_GUID=8be4df61-93ca-11d2-aa0d-00e098032b8c
+# Every file the deployer installed, relative to the root.
+OWN_FILES=(
+    /etc/systemd/system/multi-user.target.wants/wootc-mok-rearm.service
+    /etc/systemd/system/wootc-mok-rearm.service
+    /etc/xdg/autostart/wootc-mok-rearm-notice.desktop
+)
+
+say() { printf 'wootc-mok-rearm: %s\n' "$*"; }
+
+# The password the deployer used (the catalog's mokEnroll value). Read, not
+# sourced: the file is data.
+mok_password() {
+    local pw=""
+    if [[ -r "$MOK_DIR/mok.conf" ]]; then
+        pw=$(sed -n 's/^MOK_PASSWORD=//p' "$MOK_DIR/mok.conf" | head -1)
+    fi
+    printf '%s' "${pw:-universalblue}"
+}
+
+# sb_on <mokutil --sb-state output>
+sb_on() {
+    [[ "$1" == *"SecureBoot enabled"* ]]
+}
+
+# key_status <mokutil --test-key output>: enrolled | pending | missing | unknown
+key_status() {
+    case "$1" in
+        *"is already in the enrollment request"*) echo pending ;;
+        *"is already enrolled"*|*"is already in db"*) echo enrolled ;;
+        *"is not enrolled"*) echo missing ;;
+        *) echo unknown ;;
+    esac
+}
+
+# decide <sb-state output> <key status>...: the one rule for a boot.
+#   sb-off    Secure Boot is off: every module loads; nothing to do.
+#   no-keys   nothing to enrol: the helper is not needed.
+#   enrolled  every key is enrolled: remove the helper for good.
+#   unknown   mokutil said something else (a blocked key, no efivarfs): wait.
+#   requeue   a key is missing and none is pending: ask for it again.
+#   pending   a request is waiting for the blue screen: one restart.
+decide() {
+    local sb="$1" status any_missing=0 any_pending=0 any_unknown=0
+    shift
+    sb_on "$sb" || { echo sb-off; return; }
+    [[ $# -gt 0 ]] || { echo no-keys; return; }
+    for status in "$@"; do
+        case "$status" in
+            missing) any_missing=1 ;;
+            pending) any_pending=1 ;;
+            enrolled) ;;
+            *) any_unknown=1 ;;
+        esac
+    done
+    if (( any_unknown )); then echo unknown
+    elif (( any_pending )); then echo pending
+    elif (( any_missing )); then echo requeue
+    else echo enrolled
+    fi
+}
+
+certs() {
+    local cert
+    for cert in "$MOK_DIR"/certs/*.der; do
+        [[ -f "$cert" ]] && printf '%s\n' "$cert"
+    done
+}
+
+write_state() {  # <state>
+    local dir tmp
+    dir=$(dirname "$MOK_STATE")
+    mkdir -p "$dir" 2>/dev/null && chmod 0755 "$dir" 2>/dev/null
+    tmp="$MOK_STATE.tmp"
+    printf '{"state": "%s", "password": "%s", "guide": "%s", "at": %s}\n' \
+        "$1" "$(mok_password)" "$GUIDE_URL" "$(date +%s)" > "$tmp" 2>/dev/null \
+        && chmod 0644 "$tmp" && mv -f "$tmp" "$MOK_STATE"
+}
+
+read_state() {
+    sed -n 's/.*"state": *"\([a-z-]*\)".*/\1/p' "$MOK_STATE" 2>/dev/null | head -1
+}
+
+remove_self() {
+    local f
+    for f in "${OWN_FILES[@]}"; do
+        rm -f "$MOK_ROOT$f"
+    done
+    rm -rf "$MOK_DIR"
+    say "every key is enrolled; the helper removed itself"
+}
+
+statuses() {
+    local cert out
+    while IFS= read -r cert; do
+        out=$("$MOKUTIL" --test-key "$cert" 2>&1)
+        say "$(basename "$cert"): $out" >&2
+        key_status "$out"
+    done < <(certs)
+}
+
+cmd_boot() {
+    command -v "$MOKUTIL" >/dev/null 2>&1 || { say "mokutil is not installed; nothing to do"; write_state no-mokutil; return 0; }
+    local sb verdict cert out pw
+    sb=$("$MOKUTIL" --sb-state 2>&1)
+    # shellcheck disable=SC2046 # one word per key
+    verdict=$(decide "$sb" $(statuses))
+    say "Secure Boot: ${sb%%$'\n'*}; decision: $verdict"
+    case "$verdict" in
+        enrolled|no-keys)
+            write_state enrolled
+            remove_self
+            ;;
+        requeue)
+            pw=$(mok_password)
+            while IFS= read -r cert; do
+                out=$("$MOKUTIL" --test-key "$cert" 2>&1)
+                [[ "$(key_status "$out")" == missing ]] || continue
+                if printf '%s\n%s\n' "$pw" "$pw" | "$MOKUTIL" --import "$cert" >/dev/null 2>&1; then
+                    say "asked for $(basename "$cert") again; the blue screen appears at the next restart"
+                else
+                    say "could not ask for $(basename "$cert") again"
+                fi
+            done < <(certs)
+            # shellcheck disable=SC2046
+            verdict=$(decide "$sb" $(statuses))
+            if [[ "$verdict" == pending ]]; then
+                write_state requeued
+            else
+                write_state requeue-failed
+            fi
+            ;;
+        *)
+            write_state "$verdict"
+            ;;
+    esac
+    return 0
+}
+
+# The 4-hex-digit Boot#### number in an EFI variable holding a UINT16.
+efi_boot_number() {  # <name>
+    local f="$EFIVARS/$1-$EFI_GLOBAL_GUID"
+    [[ -r "$f" ]] || return 1
+    od -An -tx1 -j4 -N2 "$f" 2>/dev/null | awk 'NF == 2 { printf "%s%s\n", toupper($2), toupper($1) }'
+}
+
+cmd_shutdown() {
+    command -v "$MOKUTIL" >/dev/null 2>&1 || return 0
+    [[ -d "$MOK_DIR" ]] || return 0
+    local sb verdict current next
+    sb=$("$MOKUTIL" --sb-state 2>&1)
+    # shellcheck disable=SC2046
+    verdict=$(decide "$sb" $(statuses 2>/dev/null))
+    [[ "$verdict" == pending ]] || return 0
+    next=$(efi_boot_number BootNext) || next=""
+    if [[ -n "$next" ]]; then
+        say "BootNext is already Boot$next; left alone"
+        return 0
+    fi
+    current=$(efi_boot_number BootCurrent) || current=""
+    if [[ -z "$current" ]]; then
+        say "no BootCurrent; the blue screen needs a boot through this system's entry"
+        return 0
+    fi
+    if command -v "$EFIBOOTMGR" >/dev/null 2>&1 && "$EFIBOOTMGR" -q -n "$current" >/dev/null 2>&1; then
+        say "a key request is pending; the next boot is Boot$current, so the blue screen appears"
+    else
+        say "could not set BootNext to Boot$current"
+    fi
+    return 0
+}
+
+# notice_due <state>: the notice shows while a request waits for a restart.
+notice_due() {
+    case "$1" in
+        requeued|pending) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+notice_text() {
+    printf 'One more restart finishes setting up drivers. When a blue screen appears, press a key, choose Enroll MOK, Continue, Yes, type %s, then Reboot.' "$(mok_password)"
+}
+
+cmd_notice() {
+    local state waited=0 limit="${WOOTC_MOK_WAIT:-120}" answer title
+    # The system unit writes the state before logins open; wait a little in
+    # case this session started first.
+    while [[ ! -s "$MOK_STATE" && "$waited" -lt "$limit" ]]; do
+        sleep 2
+        waited=$((waited + 2))
+    done
+    state=$(read_state)
+    if [[ "${1:-}" == --check ]]; then
+        if notice_due "$state"; then
+            echo "notify: ${state}: $(notice_text)"
+            return 0
+        fi
+        echo "quiet: ${state:-no state}"
+        return 1
+    fi
+    notice_due "$state" || return 0
+    title="Finish setting up drivers"
+    if answer=$("$NOTIFY_SEND" --icon=system-reboot --urgency=critical \
+            --action=restart="Restart now" --action=guide="Show me how" \
+            "$title" "$(notice_text) $GUIDE_URL" 2>/dev/null); then
+        case "$answer" in
+            restart) "$SYSTEMCTL" reboot ;;
+            guide) "$XDG_OPEN" "$GUIDE_URL" >/dev/null 2>&1 || gio open "$GUIDE_URL" >/dev/null 2>&1 ;;
+        esac
+    elif ! "$NOTIFY_SEND" --urgency=critical "$title" "$(notice_text) $GUIDE_URL" 2>/dev/null; then
+        command -v kdialog >/dev/null 2>&1 && kdialog --title "$title" --passivepopup "$(notice_text) $GUIDE_URL" 60
+    fi
+    return 0
+}
+
+main() {
+    case "${1:-}" in
+        boot) cmd_boot ;;
+        shutdown) cmd_shutdown ;;
+        notice) shift; cmd_notice "$@" ;;
+        *) echo "usage: wootc-mok-rearm boot|shutdown|notice [--check]" >&2; return 2 ;;
+    esac
+}
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    main "$@"
+    exit $?
+fi

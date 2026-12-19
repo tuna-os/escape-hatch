@@ -6,9 +6,16 @@ package main
 
 // Image is one bootable variant from the catalog.
 type Image struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Emoji       string `json:"emoji"`
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Emoji string `json:"emoji"`
+	// Logo and LogoDark link the project's official logo (LogoDark for dark
+	// backgrounds), and Color is its brand colour as #rrggbb, all from its
+	// bootables.org listing (catalog/README.md, "Logos and colours"). The
+	// Windows shell loads the logo from the link; nothing here is bundled.
+	Logo        string `json:"logo,omitempty"`
+	LogoDark    string `json:"logoDark,omitempty"`
+	Color       string `json:"color,omitempty"`
 	Base        string `json:"base"`
 	Desktop     string `json:"desktop"`
 	DesktopName string `json:"desktopName"`
@@ -32,6 +39,10 @@ type Image struct {
 	// Non-empty means: the deployer queues the enrollment, and the GUI warns
 	// the user about the one-time blue MokManager screen with this password.
 	MokEnroll string `json:"mokEnroll,omitempty"`
+	// MinDiskGiB is the smallest Linux disk (root.disk), in GiB, the image
+	// installs into: the catalog's measured minDiskGiB (catalog/README.md,
+	// "Disk size"). Zero means the installer's floor, rootDiskFloorGiB.
+	MinDiskGiB int `json:"minDiskGiB,omitempty"`
 }
 
 // ProfileAccount ties a raw Windows profile directory to its Linux account.
@@ -74,6 +85,12 @@ type InstallConfig struct {
 	// it, a 2 GiB /boot and a DiskSizeGB root, for a later move off root.disk
 	// (linux_room.go). Windows and root.disk stay as before.
 	ReplaceWindows bool `json:"replaceWindows"`
+	// AllowExperimental is the person's "Show experimental" choice (#313).
+	// On a channel that offers only tested images, it lets the plan name one
+	// of the brand's own catalog entries that has not passed an install test
+	// yet. It never admits a custom ref, an image an organization does not
+	// allow, or one outside the brand's catalog. Default false.
+	AllowExperimental bool `json:"allowExperimental,omitempty"`
 	// Flatpaks are the Flathub IDs of detected Windows apps the person kept
 	// checked (SPEC §4.3). Each must be one the engine detected on this
 	// computer; the deployer pre-installs them. Empty installs none.
@@ -87,6 +104,22 @@ type InstallConfig struct {
 	// FaultInject injects a simulated failure or cancellation at a specific
 	// install boundary (root-disk|image-pull|efi-staging|bcd-arming|pre-reboot).
 	FaultInject string `json:"faultInject,omitempty"`
+	// SignedBy names the GitHub repository (owner/name) whose main branch
+	// must have signed ImageRef, for a custom image (#212). Empty installs
+	// as before. When set, the engine checks the signature with the bundled
+	// helper before any change to the PC, downloads only the digest that it
+	// checked, and the deployer installs only that download.
+	SignedBy string `json:"signedBy,omitempty"`
+	// newVolume is set only by the engine, from the observed storage the
+	// plan is bound to (nativeInstallPlanBinding.apply), never from a
+	// request: the install first makes a new, unencrypted volume from free
+	// space on the BitLocker C: and stores Linux there.
+	newVolume bool
+	// storageUnbound is set only by the engine, for the first validation of
+	// a native plan, before the storage is observed (validateNativePlan).
+	// The checks that depend on the bound storage wait for the second
+	// validation, which runs with the observed choice.
+	storageUnbound bool
 }
 
 // ProgressEvent is emitted during install for the frontend progress bar.

@@ -32,7 +32,7 @@
       }
     },
     "imageRef": {
-      "description": "Registry reference with an explicit tag or digest. A bare name resolves to :latest, which is never an acceptable offer.",
+      "description": "Registry reference with an explicit tag or digest. An explicit :latest is allowed; a bare name (implicit :latest) is not.",
       "type": "string",
       "pattern": "^[a-z0-9]+([.-][a-z0-9]+)*(:[0-9]+)?(/[a-z0-9]+([._-][a-z0-9]+)*)+(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}|@sha256:[a-f0-9]{64})$"
     },
@@ -62,6 +62,12 @@
           "description": "MokManager password for images whose kernel or modules are signed by a key that must be enrolled under Secure Boot.",
           "type": "string",
           "minLength": 1
+        },
+        "minDiskGiB": {
+          "description": "Smallest Linux disk (root.disk), in GiB, that this image installs into. Absent means the installer's own floor (20). catalog/README.md, section Disk size, gives the rule that derives it from the image's measured size.",
+          "type": "integer",
+          "minimum": 20,
+          "maximum": 2048
         },
         "evidence": { "$ref": "#/$defs/evidence" }
       },
@@ -111,6 +117,20 @@
         "name": { "type": "string", "minLength": 1 },
         "description": { "type": "string", "minLength": 1 },
         "emoji": { "type": "string" },
+        "logo": {
+          "description": "Link to the project's official logo, an SVG or PNG on raw.githubusercontent.com, taken from its bootables.org listing. The apps load it from this link and show the monogram tile when it can't be loaded; it is never bundled.",
+          "type": "string", "maxLength": 300,
+          "pattern": "^https://raw\\.githubusercontent\\.com/[A-Za-z0-9-]+/[A-Za-z0-9._-]+/[0-9a-f]{40}/[A-Za-z0-9._/-]+\\.(svg|png)$"
+        },
+        "logoDark": {
+          "description": "The logo for dark backgrounds, for a dark logo. Same rules as logo.",
+          "type": "string", "maxLength": 300,
+          "pattern": "^https://raw\\.githubusercontent\\.com/[A-Za-z0-9-]+/[A-Za-z0-9._-]+/[0-9a-f]{40}/[A-Za-z0-9._/-]+\\.(svg|png)$"
+        },
+        "color": {
+          "description": "The project's brand colour from its bootables.org listing, as #rrggbb. The Windows app uses it as its accent while this image is picked.",
+          "type": "string", "pattern": "^#[0-9a-f]{6}$"
+        },
         "base": { "type": "string" },
         "desktop": { "type": "string", "minLength": 1 },
         "desktopName": { "type": "string" },

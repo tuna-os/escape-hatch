@@ -20,6 +20,7 @@ public sealed class OrganizationPolicyTests
         OrganizationPolicy.Read(new FakeSource(values.ToDictionary(item => item.Key, item => item.Value)));
 
     private static readonly LaunchParse Link = LaunchLink.Parse("tunaos-media-writer://build?target=yellowfin%3Agnome%3Alinux%2Famd64");
+    private static readonly LaunchParse MigrateLink = LaunchLink.Parse("tunaos-media-writer://migrate?image=ohio");
 
     [Fact]
     public void AMissingKeyIsNoPolicy()
@@ -176,6 +177,43 @@ public sealed class OrganizationPolicyTests
             Assert.Equal("This link cannot be opened. Turned off by your organization.", decision.LinkRefusal);
             Assert.EndsWith(PolicyText.TurnedOff, decision.LinkRefusal);
         }
+    }
+
+    [Fact]
+    public void WithoutPolicyAMigrateLinkOpensMigrate()
+    {
+        var decision = ModeDecision.Decide(OrganizationPolicy.None, MigrateLink);
+        Assert.Equal(ShellMode.Migrate, decision.Initial);
+        Assert.Same(MigrateLink, decision.Launch);
+        Assert.Equal("", decision.LinkRefusal);
+    }
+
+    [Fact]
+    public void DisableMigrateRefusesMigrateLinksButNotBuildLinks()
+    {
+        var refused = ModeDecision.Decide(OrganizationPolicy.None with { DisableMigrate = true }, MigrateLink);
+        Assert.Null(refused.Launch);
+        Assert.Equal(ShellMode.Write, refused.Initial);
+        Assert.Equal(PolicyText.LinkRefused, refused.LinkRefusal);
+
+        var kept = ModeDecision.Decide(OrganizationPolicy.None with { DisableMigrate = true }, Link);
+        Assert.Same(Link, kept.Launch);
+        Assert.Equal(ShellMode.Write, kept.Initial);
+        Assert.Equal("", kept.LinkRefusal);
+    }
+
+    [Fact]
+    public void DisableWriteMediaRefusesBuildLinksButNotMigrateLinks()
+    {
+        var refused = ModeDecision.Decide(OrganizationPolicy.None with { DisableWriteMedia = true }, Link);
+        Assert.Null(refused.Launch);
+        Assert.Equal(ShellMode.Migrate, refused.Initial);
+        Assert.Equal(PolicyText.LinkRefused, refused.LinkRefusal);
+
+        var kept = ModeDecision.Decide(OrganizationPolicy.None with { DisableWriteMedia = true }, MigrateLink);
+        Assert.Same(MigrateLink, kept.Launch);
+        Assert.Equal(ShellMode.Migrate, kept.Initial);
+        Assert.Equal("", kept.LinkRefusal);
     }
 
     [Fact]

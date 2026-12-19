@@ -1,0 +1,170 @@
+# Bring new bootables.org listings into the Windows "Install on this computer"
+# catalog, with an install run as proof before any pull request exists.
+#
+#   select ──► candidate (one per listing, catalog-intake-candidate.yml)
+#              prepare ─► e2e (windows-e2e-hosted.yml) ─► conclude
+#
+# select:  downloads the bootables.org catalog and its Sigstore bundle, checks
+#          that publish.yml of tuna-os/bootables on main signed it (the rule of
+#          helper/internal/bootables), and picks up to `max_candidates`
+#          listings: amd64, available for a move (escapeHatch.available), an image:tag that no
+#          catalog imageRef has, not held by catalog/intake-skip.json and with
+#          no open intake issue or pull request.
+#          catalog/scripts/intake_entry.py `select` has the rules.
+# prepare: probes the image (catalog/scripts/probe_image.py), stops on a
+#          known failure class (not offerable, over the E2E disk budget, a
+#          first-boot reboot unit, an E2E installer that does not offer it),
+#          else writes the experimental catalog entry, its generated copies
+#          and the tests that pin the list on branch intake/<id> from main,
+#          runs the catalog checks and pushes the branch.
+# e2e:     the hosted Windows install E2E through the installer GUI, on the
+#          intake branch's commit.
+# conclude: only after a passing install run, opens the pull request, with the
+#          run as evidence. Else it deletes the branch and opens or updates one
+#          issue for the listing. The issue holds the listing out of later
+#          runs until someone closes it.
+#
+# Why no pull request before the proof: a bot merges green pull requests even
+# while their proofs are pending, so a pull request must not exist before its
+# install run passes.
+#
+# Credentials:
+# - The org secret BST_BOT_TOKEN pushes the intake branch and opens the pull
+#   request, so that the pull request starts CI. Only those two steps read
+#   it, and neither runs a script from the repository or reads the listing
+#   except through files. No workflow runs on a push to an intake/* branch.
+# - Without that secret, both steps fall back to GITHUB_TOKEN. Its pull
+#   request starts no workflows, and the body then tells the reviewer to close
+#   and reopen it. With GITHUB_TOKEN the repository setting "Allow GitHub
+#   Actions to create and approve pull requests" must be on.
+# - GITHUB_TOKEN does everything else (issues, branch deletion, the E2E).
+#
+# The bootables.org catalog is input from other people. Its fields go to the
+# scripts through files and environment variables, never into a run: script.
+name: Catalog intake
+
+on:
+  schedule:
+    # After the bootables.org publish (about 05:40 UTC) of the day before,
+    # and clear of the E2E canary (weekly, Mondays at 05:11).
+    - cron: '23 2 * * *'
+  workflow_dispatch:
+    inputs:
+      max_candidates:
+        description: Most listings to take to an install run
+        type: number
+        default: 2
+      listing:
+        description: 'Take only this listing (OWNER/ID). It ignores the skip list and open intake issues.'
+        type: string
+        default: ''
+      max_compressed_gib:
+        description: E2E disk budget, as compressed image size in GiB
+        type: string
+        default: '5'
+
+permissions: {}
+
+concurrency:
+  group: catalog-intake
+  cancel-in-progress: false
+
+jobs:
+  select:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    outputs:
+      candidates: ${{ steps.select.outputs.candidates }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install cosign
+        env:
+          COSIGN_VERSION: v3.1.2
+          COSIGN_SHA256: f7622ed3cf22e55e1ae6377c080979ff77a22da9981c11df222a2e444991e7cf
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL -o "$RUNNER_TEMP/cosign" \
+            "https://github.com/sigstore/cosign/releases/download/${COSIGN_VERSION}/cosign-linux-amd64"
+          echo "${COSIGN_SHA256}  $RUNNER_TEMP/cosign" | sha256sum -c -
+          install -m 0755 "$RUNNER_TEMP/cosign" "$RUNNER_TEMP/bin/cosign"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      # bootables.org serves the same files, behind a proxy that refuses some
+      # clients that are not browsers; the helper reads GitHub Pages too.
+      - name: Download and verify the bootables.org catalog
+        run: |
+          set -euo pipefail
+          base=https://tuna-os.github.io/bootables/v1/catalog.json
+          curl -fsSL --max-filesize 16777216 -o "$RUNNER_TEMP/bootables.json" "$base"
+          curl -fsSL --max-filesize 1048576 -o "$RUNNER_TEMP/bootables.sigstore.json" "$base.sigstore.json"
+          cosign verify-blob \
+            --bundle "$RUNNER_TEMP/bootables.sigstore.json" \
+            --certificate-identity https://github.com/tuna-os/bootables/.github/workflows/publish.yml@refs/heads/main \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            "$RUNNER_TEMP/bootables.json"
+
+      # Open issues and pull requests from this workflow carry the listing in a
+      # marker; select holds those listings out. The pull requests come from
+      # the bot token's account, so this reads every open issue.
+      - name: List open intake issues and pull requests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/$GITHUB_REPOSITORY/issues?state=open&per_page=100" \
+            --jq '.[] | {number, body}' | jq -s . > "$RUNNER_TEMP/open.json"
+          jq length "$RUNNER_TEMP/open.json"
+
+      - name: Select listings
+        id: select
+        env:
+          MAX_CANDIDATES: ${{ inputs.max_candidates || 2 }}
+          LISTING: ${{ inputs.listing }}
+        run: |
+          set -euo pipefail
+          python3 catalog/scripts/intake_entry.py select \
+            --bootables "$RUNNER_TEMP/bootables.json" --catalog catalog/catalog.json \
+            --skip catalog/intake-skip.json --open-issues "$RUNNER_TEMP/open.json" \
+            --max "$MAX_CANDIDATES" --listing "$LISTING" > "$RUNNER_TEMP/selection.json"
+          echo "candidates=$(jq -c .candidates "$RUNNER_TEMP/selection.json")" >> "$GITHUB_OUTPUT"
+          jq -r '
+            "## Catalog intake: selection",
+            "",
+            "\(.candidates | length) taken, \(.waiting) waiting for a later run, \(.inCatalog) already in the catalog.",
+            "",
+            "| Listing | Image |", "|---|---|",
+            (.candidates[] | "| `\(.key)` | `\(.ref)` |"),
+            "",
+            "<details><summary>Not taken (\(.ineligible | length))</summary>", "",
+            "| Listing | Reason |", "|---|---|",
+            (.ineligible[] | "| `\(.key)` | \(.reason | gsub("[|`<>]"; " ")) |"),
+            "", "</details>"' "$RUNNER_TEMP/selection.json" >> "$GITHUB_STEP_SUMMARY"
+
+  candidate:
+    name: ${{ matrix.listing.key }}
+    needs: select
+    if: needs.select.outputs.candidates != '' && needs.select.outputs.candidates != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        listing: ${{ fromJSON(needs.select.outputs.candidates) }}
+    permissions:
+      contents: write        # push and delete the intake branch
+      pull-requests: write   # open the pull request after a passing install run
+      issues: write          # open or update the intake issue after a failure
+      packages: read         # the E2E pulls the Windows base image
+      actions: read          # the E2E jobs hand artifacts to each other
+    uses: $/.github/workflows/catalog-intake-candidate.yml
+    with:
+      listing: ${{ toJSON(matrix.listing) }}
+      max_compressed_gib: ${{ inputs.max_compressed_gib || '5' }}
+    secrets:
+      BST_BOT_TOKEN: ${{ secrets.BST_BOT_TOKEN }}

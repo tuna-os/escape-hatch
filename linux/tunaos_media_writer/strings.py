@@ -33,6 +33,11 @@ NO_TARGETS_FOR_HOST = _("No systems are available for this computer")
 LINK_INVALID = _("That link could not be read.")
 LINK_UNKNOWN_TARGET = _("The system in that link is not available.")
 LINK_BUSY = _("Finish or cancel the current job, then open the link again.")
+# Links from the Bootables site (tunaos-media-writer://build?bootables=OWNER/ID)
+LINK_BOOTABLES_CHECKING = _("Checking the system from Bootables…")
+LINK_BOOTABLES_FAILED = _("The app could not check the system in that link.")
+# Step 2 for a Bootables listing: "ublue-os/bazzite" is the repository.
+BOOTABLES_IMAGE = _("This system does not come from TunaOS. {signer} built and signed it.")
 
 # Step 2: destination
 DESTINATION_TITLE = _("Choose a USB Stick")
@@ -49,6 +54,7 @@ ERASE_HEADING = _("Erase {name} ({size})?")
 ERASE_BODY = _("Everything on it will be deleted.")
 ERASE_BODY_CONTENTS = _("{summary}. Everything on it will be deleted.")
 ERASE_CELL = _("The installer image is {digest}.")
+ERASE_BOOTABLES = _("The system does not come from TunaOS. {signer} built and signed it.")
 ERASE = _("Erase")
 CANCEL = _("Cancel")
 DRIVE_FALLBACK_NAME = _("USB drive")
@@ -136,6 +142,7 @@ ERROR_UNMOUNT = _("The USB stick is in use. Close any files open on it and try a
 ERROR_DRIVE_GONE = _("The USB stick was removed. Plug it back in and try again.")
 ERROR_OPEN_DEVICE = _("Could not open the USB stick for writing.")
 CELL_DIGEST_CHANGED = _("The installer image changed since the link was made. Ask for a fresh link and try again.")
+BOOTABLES_SIGNER_CHANGED = _("The system changed after the app checked it. {signer} no longer signs it. Nothing was written. Open the link again.")
 CELL_FETCHED = _("Fetched installer image {manifest}.")
 TRY_AGAIN = _("Try Again")
 CHOOSE_ANOTHER = _("Choose a Different System")
@@ -169,6 +176,7 @@ MIGRATE_NOT_BOOTC = _("This computer runs a system that cannot switch to TunaOS 
 MIGRATE_PROBE_PERMISSION = _("Checking this computer needs your permission. Try again and confirm when asked.")
 MIGRATE_CHOOSE_TITLE = _("Choose a system")
 MIGRATE_CHOOSE_DESCRIPTION = _("This computer switches to the system you pick the next time it restarts.")
+MIGRATE_LINKED = _("From a link")
 # One system in the list (catalog/README.md "Display names"). A TunaOS
 # image: "TunaOS GNOME (Fedora base)" over "Based on Fedora 44", with the
 # code name in small print. Any other product: "Bluefin" over "GNOME,

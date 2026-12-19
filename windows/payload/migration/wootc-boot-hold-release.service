@@ -1,0 +1,15 @@
+[Unit]
+Description=Hand the next boot back to Windows once Linux's first boot settles
+Documentation=https://github.com/tuna-os/escape-hatch/issues/265
+ConditionKernelCommandLine=loop
+After=wootc-boot-hold.service wootc-firstboot-evidence.service
+
+[Service]
+# Not oneshot: it waits for the boot to FINISH (systemctl is-system-running),
+# which a start job inside that boot could never see. Stopped at shutdown
+# before it releases, which keeps the hold for the restart.
+Type=exec
+ExecStart=/var/usrlocal/bin/wootc-boot-hold release
+
+[Install]
+WantedBy=multi-user.target

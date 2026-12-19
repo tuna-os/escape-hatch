@@ -111,6 +111,10 @@ func headlessGraduate(args []string) int {
 // firmware the build host does not have.
 var headlessSystemInfo = getSystemInfo
 
+// headlessSupportPolicy is the active channel's policy, swappable so tests
+// can stand in a channel.
+var headlessSupportPolicy = func() SupportPolicy { return supportPolicyAt(wootcDir()) }
+
 // headlessDetectedApps is detectInstalledApps, swappable so tests can stand
 // in Windows programs the build host does not have.
 var headlessDetectedApps = detectInstalledApps
@@ -141,6 +145,7 @@ func headlessInstall(args []string) int {
 	fs.StringVar(&cfg.Password, "password", "", "initial user password (required; hashed before persisting)")
 	fs.StringVar(&cfg.Hostname, "hostname", "tunaos", "target hostname")
 	fs.StringVar(&cfg.Bootloader, "bootloader", "auto", "bootloader chain (auto|grub2|systemd-boot; auto lets the deployer detect the image's backend)")
+	fs.StringVar(&cfg.SignedBy, "signed-by", "", "custom image only: the GitHub repository (owner/name) whose main branch must have signed -image")
 	fs.StringVar(&cfg.FaultInject, "fault-inject", "", "inject simulated fault at boundary (root-disk|image-pull|efi-staging|bcd-arming|pre-reboot)")
 	noReboot := fs.Bool("no-reboot", true, "do not reboot after arming (default true; pass -no-reboot=false to reboot)")
 	flatpaks := fs.String("flatpaks", "", "comma-separated Flathub IDs of detected Windows apps to pre-install (default none)")
@@ -177,6 +182,19 @@ func headlessInstall(args []string) int {
 		return code
 	}
 	cfg = gated
+	// The default size grows to what the image needs (its catalog
+	// minDiskGiB); a size the person or the DiskSizeGB policy chose is
+	// checked below, never changed.
+	if !diskSizeSet && cfg.DiskSizeGB == defaultHeadlessDiskSizeGB {
+		cfg.DiskSizeGB = defaultDiskSizeFor(cfg.ImageRef, cfg.DiskSizeGB)
+	}
+	// A signed custom image (#212) only where custom images are offered.
+	// The signature itself is checked by the engine's first download step,
+	// before any change to this PC.
+	if err := customImageGate(cfg, headlessSupportPolicy()); err != nil {
+		fmt.Fprintf(os.Stderr, "install: %v\n", err)
+		return 2
+	}
 	// headless bypasses StartInstall, so validate the chain here too rather
 	// than letting a typo'd -bootloader fall through to the auto path.
 	bootloader, err := normalizeBootloader(cfg.Bootloader)
@@ -202,6 +220,14 @@ func headlessInstall(args []string) int {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
+
+	// The same space check the GUI plan gets, before anything is written:
+	// a disk smaller than the image needs, or a drive too full for the disk
+	// and the working space to unpack the image.
+	if err := checkInstallSpace(ctx, cfg); err != nil {
+		fmt.Fprintf(os.Stderr, "install: %v\n", err)
+		return 1
+	}
 
 	err = newInstallEngine().Run(ctx, cfg, func(e ProgressEvent) {
 		if e.Error != "" {
@@ -291,11 +317,12 @@ func headlessRecover(args []string) int {
 	classify := fs.Bool("classify", false, "print the interrupted-install classification JSON (read-only)")
 	prepareResume := fs.Bool("prepare-resume", false, "discard an unfinished attempt's own root.disk, keeping the verified download")
 	tryAgain := fs.Bool("try-again", false, "re-arm from armed.json and reboot")
+	continueBoot := fs.Bool("continue", false, "start the installed system one time when Windows started before its first boot, and reboot")
 	repairBoot := fs.Bool("repair-boot", false, "re-stage ESP, re-arm BCD and reboot (refuses when ownership is uncertain)")
 	inspect := fs.Bool("inspect", false, "print the observed boot state and safe repair actions as JSON; changes nothing")
 	restoreWindows := fs.Bool("restore-windows", false, "take "+productName()+" out of the boot order so Windows starts; keeps files for a retry")
 	remove := fs.Bool("remove", false, "uninstall "+productName())
-	noReboot := fs.Bool("no-reboot", false, "do not reboot after try-again or repair-boot")
+	noReboot := fs.Bool("no-reboot", false, "do not reboot after try-again, continue or repair-boot")
 
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -387,6 +414,15 @@ func headlessRecover(args []string) int {
 			return 1
 		}
 		fmt.Println("try-again complete")
+		return 0
+	}
+
+	if *continueBoot {
+		if err := continueFirstBoot(*noReboot); err != nil {
+			fmt.Fprintf(os.Stderr, "recover continue: %v\n", err)
+			return 1
+		}
+		fmt.Println("continue complete")
 		return 0
 	}
 

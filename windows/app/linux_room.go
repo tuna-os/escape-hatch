@@ -224,6 +224,33 @@ func checkLinuxRoomWith(diskSizeGB int, freeC, alsoOnC uint64) error {
 	return fmt.Errorf("%s", message)
 }
 
+// checkLinuxRoomWithNewVolume is the space decision for "Replace Windows" on
+// a C:-only BitLocker PC (#232). C: gives the new volume for root.disk
+// (newVolumeGiB) and then the room. After both, C: keeps
+// newVolumeKeepForWindowsGiB free, as for the new volume alone. The install
+// checks it again before the first shrink (makeNewLinuxVolume), so the room
+// does not fail for lack of space after the new volume is made.
+func checkLinuxRoomWithNewVolume(diskSizeGB, newVolumeGiB int, freeC uint64) error {
+	const gib = uint64(1) << 30
+	if diskSizeGB < 20 {
+		return fmt.Errorf("choose a Linux disk of at least 20 GB")
+	}
+	if newVolumeGiB <= 0 {
+		return fmt.Errorf("the new drive for Linux has an invalid size")
+	}
+	room := linuxRoomBytes(diskSizeGB)
+	volume := uint64(newVolumeGiB) * gib
+	keep := uint64(newVolumeKeepForWindowsGiB) * gib
+	if freeC >= room+volume+keep {
+		return nil
+	}
+	return fmt.Errorf("Drive C: does not have enough free space to replace Windows later. "+
+		"The app must make a new drive of %d GB for Linux and set aside %d GB more for Linux on drive C:. "+
+		"Windows also keeps %d GB free. Drive C: has %d GB free. "+
+		"Choose a smaller Linux disk or free up space on drive C:, then try again.",
+		newVolumeGiB, int((room+gib-1)/gib), newVolumeKeepForWindowsGiB, int(freeC/gib))
+}
+
 // linuxRoomAlreadySetAside is the refusal when an earlier install left a
 // receipt or an unfinished attempt. Uninstall gives the space back.
 func linuxRoomAlreadySetAside() error {
@@ -252,6 +279,12 @@ func checkLinuxRoom(ctx context.Context, cfg InstallConfig) error {
 	if !ok {
 		return nil
 	}
+	if cfg.newVolume {
+		// The install first makes the new volume from C: (#232), and then
+		// the room. Both come out of the free space of C: now.
+		space := installSpaceAt(ctx, storageWootcDir("C"), cfg.ImageRef)
+		return checkLinuxRoomWithNewVolume(cfg.DiskSizeGB, newVolumeSizeGiB(cfg.DiskSizeGB, space.ReserveGiB), free)
+	}
 	const gib = uint64(1) << 30
 	var alsoOnC uint64
 	drive := strings.ToUpper(strings.TrimSuffix(strings.TrimSpace(cfg.StorageDrive), ":"))
@@ -260,4 +293,29 @@ func checkLinuxRoom(ctx context.Context, cfg InstallConfig) error {
 		alsoOnC = uint64(cfg.DiskSizeGB)*gib + uint64(space.ReserveGiB)*gib
 	}
 	return checkLinuxRoomWith(cfg.DiskSizeGB, free, alsoOnC)
+}
+
+// keepRoomRecoveryKey stores the recovery key of a BitLocker C: before
+// "Replace Windows" takes any space from it (#232). Linux unlocks C: with it
+// to copy the person's files before Windows is removed; without it, the
+// removal could never start, and the space would be given up for nothing.
+// The key goes where every BitLocker install keeps it (writeBitLockerKey).
+// A C: that Windows is still encrypting or decrypting is refused: Linux
+// cannot open a partly encrypted drive.
+func keepRoomRecoveryKey(state string, capture func(string) string, write func(string) error) error {
+	switch state {
+	case "off", "":
+		return nil
+	case "on":
+	default:
+		return fmt.Errorf("Windows is still changing the encryption of drive C:. Wait for it to finish, then try again")
+	}
+	key := capture("C:")
+	if key == "" {
+		return fmt.Errorf("the BitLocker recovery key of drive C: could not be read. Linux needs it to copy your files before Windows is removed, so no space was taken from Windows")
+	}
+	if err := write(key); err != nil {
+		return fmt.Errorf("the BitLocker recovery key could not be stored safely, so no space was taken from Windows: %w", err)
+	}
+	return nil
 }

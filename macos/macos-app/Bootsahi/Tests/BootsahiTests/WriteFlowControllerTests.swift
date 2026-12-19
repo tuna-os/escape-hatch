@@ -257,4 +257,83 @@ final class WriteFlowControllerTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(
             atPath: directory.appendingPathComponent("staging/staged.img").path))
     }
+
+    // MARK: Bootables links: check-image, then build --bootables, then write
+
+    private let bazzite = "tunaos-media-writer://build?bootables=ublue-os%2Fbazzite"
+
+    private func chooseDriveAndErase(_ controller: FlowController) async {
+        await waitUntil("drives") { !controller.state.drives.isEmpty }
+        controller.send(.selectDrive("fake-usb-0001"))
+        controller.send(.requestErase)
+        controller.send(.confirmErase)
+    }
+
+    func testBootablesLinkChecksThenOpensStepTwoWithoutBuilding() async throws {
+        let controller = makeController()
+        controller.open(link: URL(string: bazzite)!)
+        await waitUntil("step 2") { controller.state.step == .destination }
+        XCTAssertEqual(controller.state.source, .bootables(
+            listing: "ublue-os/bazzite", displayName: "Fake ublue-os/bazzite", signedBy: "ublue-os/bazzite"))
+        XCTAssertNil(controller.state.linkError)
+        XCTAssertNil(controller.state.job)
+        // Step 2 polls `drives`; only the check may precede a build or write.
+        let calls = invocations().filter { !$0.hasPrefix("drives") }
+        XCTAssertEqual(calls.count, 1)
+        XCTAssertTrue(calls[0].hasPrefix("check-image --bootables ublue-os/bazzite"), calls[0])
+        XCTAssertFalse(calls.contains { $0.hasPrefix("build") || $0.hasPrefix("write") })
+    }
+
+    func testRefusedBootablesListingSelectsNothingAndShowsTheHelpersReason() async {
+        let controller = makeController(["FAKE_HELPER_FAIL": "check-image"])
+        controller.open(link: URL(string: bazzite)!)
+        await waitUntil("refusal") { controller.state.linkError != nil }
+        XCTAssertEqual(controller.state.linkError, "Bootables does not list that system.")
+        XCTAssertEqual(controller.state.step, .choose)
+        XCTAssertNil(controller.state.request)
+    }
+
+    func testBootablesBuildUsesOnlyTheListingAndThenWrites() async throws {
+        let controller = makeController()
+        controller.open(link: URL(string: bazzite)!)
+        await waitUntil("step 2") { controller.state.step == .destination }
+        await chooseDriveAndErase(controller)
+        await waitUntil("done") { controller.state.step == .done }
+        guard case .wroteDrive? = controller.state.outcome else { return XCTFail("\(String(describing: controller.state.outcome))") }
+        let staged = directory.appendingPathComponent("staging/bootables-ublue-os-bazzite.iso").path
+        let calls = invocations()
+        let build = try XCTUnwrap(calls.first { $0.hasPrefix("build") })
+        XCTAssertTrue(build.hasPrefix("build --bootables ublue-os/bazzite --out \(staged)"), build)
+        XCTAssertFalse(build.contains("--image") || build.contains("--target"), build)
+        XCTAssertTrue(calls.contains { $0.hasPrefix("write --iso \(staged)") })
+    }
+
+    /// The catalog changed between the check and the build: the signer of
+    /// the build is not the one the user was shown. Nothing is written.
+    func testBootablesSignerChangedAtBuildTimeStopsBeforeTheWrite() async {
+        let controller = makeController(["FAKE_HELPER_BUILD_SIGNED_BY": "someone/else"])
+        controller.open(link: URL(string: bazzite)!)
+        await waitUntil("step 2") { controller.state.step == .destination }
+        await chooseDriveAndErase(controller)
+        await waitUntil("done") { controller.state.step == .done }
+        XCTAssertEqual(controller.state.outcome,
+                       .failed(message: Strings.bootablesSignerChanged(signer: "ublue-os/bazzite")))
+        XCTAssertFalse(invocations().contains { $0.hasPrefix("write") })
+        XCTAssertFalse(FileManager.default.fileExists(
+            atPath: directory.appendingPathComponent("staging/bootables-ublue-os-bazzite.iso").path))
+    }
+
+    func testBootablesLinkIsRefusedWhileAJobRunsAndSpawnsNothing() {
+        var state = FlowState()
+        state.step = .progress
+        let controller = FlowController(
+            client: Fixture.client(["FAKE_HELPER_ARGS_LOG": argsLog.path]),
+            writeMode: .eventsFile,
+            stagingDirectory: directory.appendingPathComponent("staging"),
+            state: state)
+        controller.open(link: URL(string: bazzite)!)
+        XCTAssertEqual(controller.state.linkError, Strings.linkBusy)
+        XCTAssertEqual(controller.state.step, .progress)
+        XCTAssertTrue(invocations().isEmpty, "no helper is started for a refused link")
+    }
 }

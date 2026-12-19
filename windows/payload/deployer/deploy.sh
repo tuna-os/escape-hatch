@@ -14,6 +14,7 @@
 #   wootc.luks-passphrase=...                        (optional)
 #   wootc.bootloader=grub2|systemd                   (optional)
 #   wootc.composefs=0|1                              (optional)
+#   wootc.require_bundle=1                           (optional, signed custom image: install only the app's checked bundle)
 #   wootc.debug                                      (optional, drops to shell)
 #   wootc.debug_ssh_key=<base64 pubkey>              (optional, enables root SSH)
 
@@ -377,6 +378,19 @@ fi
 # The staged file is read later (after the NTFS mount); recorded here as a flag.
 DEBUG_SSH_KEY_FILE="/mnt/ntfs/wootc/install/debug_authorized_keys"
 
+# staged_debug_ssh_key <file>: print the first public key of a staged key
+# file, in a debug run (wootc.debug) or an observed run only. The key gives
+# root on the installed system through SSH, and the file is on the Windows
+# volume. A normal install must not take a root login from a file there.
+staged_debug_ssh_key() {
+    [[ -f "$1" ]] || return 0
+    if [[ -z "$WOOTC_OBSERVED" && "${DEBUG:-}" != 1 ]]; then
+        log "debug SSH key file $1 ignored: it needs wootc.debug or an observed run" >&2
+        return 0
+    fi
+    grep -E '^(ssh-|ecdsa-|sk-)' "$1" 2>/dev/null | head -1 || true
+}
+
 case "$BOOTLOADER" in grub2|systemd|auto) ;; *) err "unsupported bootloader: $BOOTLOADER"; exit 1 ;; esac
 case "$COMPOSEFS" in 0|1|auto) ;; *) err "unsupported composefs value: $COMPOSEFS (want 0|1|auto)"; exit 1 ;; esac
 
@@ -556,8 +570,8 @@ fi
 
 # Now that NTFS is mounted, pick up a staged debug SSH key if the cmdline did
 # not carry one, and derive the sshd-enable kernel karg (empty when no key).
-if [[ -z "$DEBUG_SSH_KEY" && -f "$DEBUG_SSH_KEY_FILE" ]]; then
-    DEBUG_SSH_KEY="$(grep -E '^(ssh-|ecdsa-|sk-)' "$DEBUG_SSH_KEY_FILE" 2>/dev/null | head -1 || true)"
+if [[ -z "$DEBUG_SSH_KEY" ]]; then
+    DEBUG_SSH_KEY="$(staged_debug_ssh_key "$DEBUG_SSH_KEY_FILE")"
 fi
 SSHD_KARG=""
 if [[ -n "$DEBUG_SSH_KEY" ]]; then
@@ -921,6 +935,25 @@ if [[ -f "$BUNDLE_OCI/index.json" ]]; then
     fi
 fi
 
+# ── Signed custom image: the checked bundle or nothing (#212) ───────────────
+# The app checked the custom image's signature on Windows and downloaded only
+# the digest that it checked. A pull from the network here would install
+# bytes that nobody checked, so refuse instead.
+REQUIRE_BUNDLE="$(read_cmdline wootc.require_bundle)"
+if [[ "$REQUIRE_BUNDLE" != 1 ]] && \
+    jq -e --arg image "$IMAGE" '.image == $image and ((.signedBy // "") != "")' \
+        /mnt/ntfs/wootc/bundle/bundle.json >/dev/null 2>&1; then
+    REQUIRE_BUNDLE=1
+fi
+if [[ "$REQUIRE_BUNDLE" == 1 && "$WOOTC_OFFLINE" != 1 ]]; then
+    err "  [FAIL] ${IMAGE} is a signed custom image, and its checked download is missing or failed its check"
+    err "  Refusing to download it again here, where its signature cannot be checked."
+    splash_set "The checked download of this system is missing. Restarting into Windows - run the installer again."
+    sleep 5 2>/dev/null || true
+    if [[ "$DEBUG" ]]; then exec /bin/bash; fi
+    exit 1
+fi
+
 # ── Wait for a network (only when one is actually needed) ───────────────────
 # The deploy hook fires from initqueue/settled as well as initqueue/online,
 # so an offline machine still starts deploying. With a matching bundle there
@@ -1236,6 +1269,49 @@ harvest_mok_certs_from_image() {  # <stash>
     fi
     tar -xf "$tarball" -C "$stash" 2>/dev/null || true
     rm -f "$tarball"
+}
+
+# The MokManager password for every catalog entry with mokEnroll: upstream's
+# own (`ujust enroll-secure-boot-key`), so every Universal Blue guide the
+# person might find says the same thing we do.
+MOK_PASSWORD=universalblue
+
+# Install the Linux-side helper that finishes a missed key enrolment
+# (payload/migration/wootc-mok-rearm). Bluefin and Aurora boot a
+# Fedora-signed kernel, so a missed MokManager countdown starts Linux without
+# the key: GRUB records no refused start, the Windows recovery (#286) never
+# runs, and the modules signed with the key (v4l2loopback, xone, NVIDIA) are
+# refused. The helper asks for the key again from Linux and tells the person
+# what to do; it removes itself once the key is enrolled. Everything goes to
+# /etc, which bootc updates keep (they replace /usr). Best effort: a missing
+# helper must never stop a deploy.
+install_mok_rearm() {  # <cert stash> <deployment root>
+    local stash="$1" root="$2" src="${WOOTC_MIGRATION_SRC:-/usr/lib/wootc/migration}" dir cert n=0 f
+    for f in wootc-mok-rearm wootc-mok-rearm.service wootc-mok-rearm-notice.desktop; do
+        if [[ ! -f "$src/$f" ]]; then
+            err "  [WARN] MOK: $f is not in this initramfs; a missed blue screen is not finished from Linux"
+            return 0
+        fi
+    done
+    dir="$root/etc/wootc/mok"
+    rm -rf "$dir"
+    mkdir -p "$dir/certs" || { err "  [WARN] MOK: could not create ${dir#"$root"}"; return 0; }
+    while IFS= read -r cert; do
+        install -m644 "$cert" "$dir/certs/$(basename "$cert")" && n=$((n + 1))
+    done < <(find "$stash" -type f -name '*.der' 2>/dev/null | sort)
+    if [[ "$n" -eq 0 ]]; then
+        rm -rf "$dir"
+        err "  MOK: no certs harvested; no Linux-side helper installed"
+        return 0
+    fi
+    install -m755 "$src/wootc-mok-rearm" "$dir/wootc-mok-rearm"
+    printf 'MOK_PASSWORD=%s\n' "$MOK_PASSWORD" > "$dir/mok.conf"
+    chmod 0644 "$dir/mok.conf"
+    install -D -m644 "$src/wootc-mok-rearm.service" "$root/etc/systemd/system/wootc-mok-rearm.service"
+    mkdir -p "$root/etc/systemd/system/multi-user.target.wants"
+    ln -sf ../wootc-mok-rearm.service "$root/etc/systemd/system/multi-user.target.wants/wootc-mok-rearm.service"
+    install -D -m644 "$src/wootc-mok-rearm-notice.desktop" "$root/etc/xdg/autostart/wootc-mok-rearm-notice.desktop"
+    err "  MOK: Linux-side helper installed (/etc/wootc/mok, ${n} cert(s)); it finishes a missed blue screen"
 }
 
 # Import <module>... with the installed system's Python, from the helpers the
@@ -2483,6 +2559,18 @@ if [[ -n "$VERIFY_ROOT" ]]; then
             err "  [WARN] Phase-2 initramfs has no losetup — root.disk cannot be attached"
             PHASE2_PROBLEMS+=("initramfs missing losetup")
         fi
+        # The clean NTFS hand-back at shutdown needs both dracut hooks IN the
+        # archive. dracut-ng does not stop when a module's install() fails, so
+        # the regen exits 0 either way (#265: Bazzite's regen dfatal'd, exited
+        # 0, and shipped). Read the archive, under any directory dracut reads
+        # hooks from (/var/lib for dracut-ng, /lib or /usr/lib before it).
+        GUARD_SHUTDOWN_HOOKS=$(chroot "$DEPLOY_ROOT" lsinitrd "$INITRD_CHROOT_PATH" 2>/dev/null \
+            | grep -cE 'dracut/hooks/(pre-pivot/99-wootc-stage-shutdown|shutdown/50-wootc-umount-host)\.sh$' || true)
+        log "  guard: Phase-2 shutdown hooks in initramfs=$GUARD_SHUTDOWN_HOOKS (need 2)"
+        if [[ "${GUARD_SHUTDOWN_HOOKS:-0}" -lt 2 ]]; then
+            err "  [WARN] Phase-2 initramfs lacks the NTFS hand-back hooks — Windows would get its volume back dirty"
+            PHASE2_PROBLEMS+=("initramfs missing the Phase-2 shutdown hooks")
+        fi
         if [[ "${GUARD_HITS:-0}" -ge 1 ]]; then
             log "  [PASS] Phase-2 initramfs has wootc-attach.service WIRED into initrd-root-device.target"
         else
@@ -2789,6 +2877,22 @@ QGAEOF
     ln -sf ../wootc-esp-sync.service \
         "$DEPLOY_ROOT/etc/systemd/system/multi-user.target.wants/wootc-esp-sync.service"
 
+    # First-boot hold (#265): an image that restarts during its first boot
+    # (Bazzite adds kernel arguments and reboots) lands in Linux again, not in
+    # Windows; once the boot settles the next boot is Windows's again. Only
+    # BootNext is written, never BootOrder (see wootc-boot-hold).
+    install -m755 /usr/lib/wootc/migration/wootc-boot-hold \
+        "$DEPLOY_ROOT/var/usrlocal/bin/wootc-boot-hold"
+    install -m644 /usr/lib/wootc/migration/wootc-boot-hold.service \
+        "$DEPLOY_ROOT/etc/systemd/system/wootc-boot-hold.service"
+    install -m644 /usr/lib/wootc/migration/wootc-boot-hold-release.service \
+        "$DEPLOY_ROOT/etc/systemd/system/wootc-boot-hold-release.service"
+    mkdir -p "$DEPLOY_ROOT/etc/systemd/system/sysinit.target.wants"
+    ln -sf ../wootc-boot-hold.service \
+        "$DEPLOY_ROOT/etc/systemd/system/sysinit.target.wants/wootc-boot-hold.service"
+    ln -sf ../wootc-boot-hold-release.service \
+        "$DEPLOY_ROOT/etc/systemd/system/multi-user.target.wants/wootc-boot-hold-release.service"
+
     # Preserve Windows descriptors when Linux atomically replaces metadata.
     install -m755 /usr/bin/wootc-ntfs-state-write \
         "$DEPLOY_ROOT/var/usrlocal/bin/wootc-ntfs-state-write"
@@ -2827,6 +2931,21 @@ QGAEOF
         mkdir -p "$DEPLOY_ROOT/etc/systemd/system/multi-user.target.wants"
         ln -sf ../wootc-remove-windows.service \
             "$DEPLOY_ROOT/etc/systemd/system/multi-user.target.wants/wootc-remove-windows.service"
+        # The boot publishes the offer once; the timer publishes it again so
+        # AC power or the day of waiting that arrives in the same session
+        # reaches the login notice without a restart (#231).
+        install -D -m644 /usr/lib/wootc/migration/wootc-remove-windows-offer.service \
+            "$DEPLOY_ROOT/etc/systemd/system/wootc-remove-windows-offer.service"
+        install -D -m644 /usr/lib/wootc/migration/wootc-remove-windows-offer.timer \
+            "$DEPLOY_ROOT/etc/systemd/system/wootc-remove-windows-offer.timer"
+        mkdir -p "$DEPLOY_ROOT/etc/systemd/system/timers.target.wants"
+        ln -sf ../wootc-remove-windows-offer.timer \
+            "$DEPLOY_ROOT/etc/systemd/system/timers.target.wants/wootc-remove-windows-offer.timer"
+        # The login notice (#231): one notification per login once the
+        # service publishes the offer; a click opens the Remove Windows dialog.
+        mig_opt 755 wootc-remove-windows-notice "$DEPLOY_ROOT/var/usrlocal/bin/wootc-remove-windows-notice"
+        mig_opt 644 wootc-remove-windows-notice.desktop \
+            "$DEPLOY_ROOT/etc/xdg/autostart/wootc-remove-windows-notice.desktop"
     fi
     install -m755 /usr/lib/wootc/migration/wootc-firstboot-evidence \
         "$DEPLOY_ROOT/var/usrlocal/bin/wootc-firstboot-evidence"
@@ -3442,9 +3561,27 @@ if [ -n "\${wootc_graduate}" ]; then
     set default=0
 fi
 
+# A kernel that Secure Boot refuses (the MOK key is not enrolled, #286) must
+# not leave the PC at this menu: record it for the Windows app and start
+# Windows. The app then shows the blue MokManager screen again on Continue.
+# The linux and initrd lines stay plain lines: wootc-esp-control and other
+# readers take the kernel path from the first line that starts with "linux "
+# (proof run 50099162419 failed wootc-esp-sync on an "if linux" line). GRUB
+# sets \$? after every command, so the check follows them.
 menuentry "${DISTRO_NAME}" {
     linux /EFI/wootc/phase2-vmlinuz ${ROOT_OPTIONS} loop=/wootc/disks/root.disk wootc.host_uuid=${HOST_UUID} ${PHASE2_CONSOLE_FULL} ${PHASE2_KARGS} \${wootc_graduate_args}
+    set wootc_linux_status="\$?"
     initrd /EFI/wootc/phase2-initramfs.img
+    if [ "\${wootc_linux_status}" != "0" ]; then
+        set wootc_kernel_refused=1
+        save_env -f /EFI/wootc/grubenv wootc_kernel_refused
+        echo "${DISTRO_NAME} cannot start yet. Windows starts now. Open the app in Windows to continue."
+        sleep 5
+        insmod part_gpt
+        insmod chain
+        search --no-floppy --set=root --file /EFI/Microsoft/Boot/bootmgfw.efi
+        chainloader /EFI/Microsoft/Boot/bootmgfw.efi
+    fi
 }
 
 menuentry "Windows" {
@@ -3460,6 +3597,13 @@ GRUBEOF
                     mkdir -p "/mnt/esp/EFI/$gd"
                     printf '%s\n' "$PHASE2_GRUB_CFG" > "/mnt/esp/EFI/$gd/grub.cfg"
                 done
+                # save_env writes only into an existing 1024-byte block, so
+                # the refused-kernel record above needs one (an empty block:
+                # the header, then '#'). Windows' graduation rewrites it whole.
+                if [[ ! -f /mnt/esp/EFI/wootc/grubenv ]]; then
+                    esp_claim_before_write /mnt/esp EFI/wootc/grubenv || exit 1
+                    { printf '# GRUB Environment Block\n'; head -c 999 /dev/zero | tr '\0' '#'; } > /mnt/esp/EFI/wootc/grubenv
+                fi
                 log "  [PASS] Phase-2 grub.cfg written to EFI/{$TARGET_VENDOR,fedora,wootc}/grub.cfg"
 
                 # Record the Windows ESP identity so wootc-esp-sync can
@@ -3471,6 +3615,14 @@ GRUBEOF
                         "$ESP_UUID" "$SOURCE_IMAGE" "$FILESYSTEM" \
                         > "$DEPLOY_ROOT/etc/wootc/host-esp.conf" 2>/dev/null || true
                     log "  [PASS] host-esp.conf written (UUID $ESP_UUID)"
+                    # Sync again at shutdown, after ostree finalizes a staged
+                    # deployment: a karg change flips the bootversion, and the
+                    # ESP's old ostree= path stops existing (#265).
+                    install -D -m644 /usr/lib/wootc/migration/wootc-esp-sync-shutdown.service \
+                        "$DEPLOY_ROOT/etc/systemd/system/wootc-esp-sync-shutdown.service"
+                    mkdir -p "$DEPLOY_ROOT/etc/systemd/system/multi-user.target.wants"
+                    ln -sf ../wootc-esp-sync-shutdown.service \
+                        "$DEPLOY_ROOT/etc/systemd/system/multi-user.target.wants/wootc-esp-sync-shutdown.service"
                 fi
             else
                 # Never leave the ESP kernel-less: the deployer pair was
@@ -3504,6 +3656,41 @@ GRUBEOF
         "$(flatpak_target_var /mnt/verify "$DEPLOY_ROOT")" "$DEPLOY_ROOT/etc" \
         /mnt/ntfs/wootc/install/flatpak-install.json
     vstage "flatpaks-done"
+
+    # ── MOK cert harvest (#248) — must happen HERE, while trees exist ──────
+    # queue_mok_enrollment runs after /mnt/verify is unmounted and the verify
+    # loop detached, so a $DEPLOY_ROOT glob there dereferences an empty mount
+    # point — found=0 forever, on EVERY image (run 32624885089 reported "no
+    # distribution certs" on bazzite:stable for exactly this reason). And even
+    # while mounted, a composefs deployment's on-disk /usr is a stub and its
+    # /etc only the writable upper layer, so the cert bazzite actually ships —
+    # /etc/pki/akmods/certs/akmods-ublue.der, the exact file its own
+    # `ujust enroll-secure-boot-key` imports — appears in NEITHER tree. The
+    # container image is the one place image /etc content is always readable
+    # (podman materializes the full rootfs; the scratch teardown comes later).
+    # Harvest to tmpfs now; enrollment imports from the stash.
+    MOK_CERT_STASH=/run/wootc-mok-certs
+    if [[ "$(read_cmdline wootc.mok "")" == "enroll" ]]; then
+        mkdir -p "$MOK_CERT_STASH"
+        shopt -s nullglob
+        for _c in "$DEPLOY_ROOT"/usr/share/ublue-os/sb_pubkey.der \
+                  "$DEPLOY_ROOT"/etc/pki/akmods/certs/*.der \
+                  "$DEPLOY_ROOT"/usr/share/ublue-os/certs/*.der; do
+            cp -f "$_c" "$MOK_CERT_STASH/" 2>/dev/null \
+                && err "  MOK: cert harvested from deployment: $(basename "$_c")"
+        done
+        shopt -u nullglob
+        if ! compgen -G "$MOK_CERT_STASH/*.der" >/dev/null; then
+            err "  MOK: deployment tree carries no certs (composefs keeps image /etc out of it) — asking the container image"
+            harvest_mok_certs_from_image "$MOK_CERT_STASH" || true
+            while IFS= read -r _c; do
+                err "  MOK: cert harvested from container image: ${_c#"$MOK_CERT_STASH"/}"
+            done < <(find "$MOK_CERT_STASH" -type f -name '*.der' 2>/dev/null)
+        fi
+        # Before the relabel below, which labels /etc/wootc, /etc/systemd/system
+        # and /etc/xdg/autostart with the helper in them.
+        install_mok_rearm "$MOK_CERT_STASH" "$DEPLOY_ROOT" || true
+    fi
 
     # Files written by this initramfs do not automatically inherit the target
     # deployment's SELinux labels. Mode 0755 is not enough: on enforcing
@@ -3558,38 +3745,6 @@ GRUBEOF
             exit 1
         fi
         log "  [PASS] Phase-3 executable present; SELinux is permissive/disabled — labels not required (setfiles absent)"
-    fi
-
-    # ── MOK cert harvest (#248) — must happen HERE, while trees exist ──────
-    # queue_mok_enrollment runs after /mnt/verify is unmounted and the verify
-    # loop detached, so a $DEPLOY_ROOT glob there dereferences an empty mount
-    # point — found=0 forever, on EVERY image (run 32624885089 reported "no
-    # distribution certs" on bazzite:stable for exactly this reason). And even
-    # while mounted, a composefs deployment's on-disk /usr is a stub and its
-    # /etc only the writable upper layer, so the cert bazzite actually ships —
-    # /etc/pki/akmods/certs/akmods-ublue.der, the exact file its own
-    # `ujust enroll-secure-boot-key` imports — appears in NEITHER tree. The
-    # container image is the one place image /etc content is always readable
-    # (podman materializes the full rootfs; the scratch teardown comes later).
-    # Harvest to tmpfs now; enrollment imports from the stash.
-    MOK_CERT_STASH=/run/wootc-mok-certs
-    if [[ "$(read_cmdline wootc.mok "")" == "enroll" ]]; then
-        mkdir -p "$MOK_CERT_STASH"
-        shopt -s nullglob
-        for _c in "$DEPLOY_ROOT"/usr/share/ublue-os/sb_pubkey.der \
-                  "$DEPLOY_ROOT"/etc/pki/akmods/certs/*.der \
-                  "$DEPLOY_ROOT"/usr/share/ublue-os/certs/*.der; do
-            cp -f "$_c" "$MOK_CERT_STASH/" 2>/dev/null \
-                && err "  MOK: cert harvested from deployment: $(basename "$_c")"
-        done
-        shopt -u nullglob
-        if ! compgen -G "$MOK_CERT_STASH/*.der" >/dev/null; then
-            err "  MOK: deployment tree carries no certs (composefs keeps image /etc out of it) — asking the container image"
-            harvest_mok_certs_from_image "$MOK_CERT_STASH" || true
-            while IFS= read -r _c; do
-                err "  MOK: cert harvested from container image: ${_c#"$MOK_CERT_STASH"/}"
-            done < <(find "$MOK_CERT_STASH" -type f -name '*.der' 2>/dev/null)
-        fi
     fi
 
     vstage "verify-complete (all stages passed; Phase-2 ESP is staged)"
@@ -3698,8 +3853,8 @@ queue_mok_enrollment() {
         fi
         # The password matches upstream's documented one so every existing
         # Bazzite guide the user might find says the same thing we do.
-        if printf 'universalblue\nuniversalblue\n' | mokutil --import "$cert" >/dev/null 2>&1; then
-            err "  MOK enrollment queued: $(basename "$cert") (password: universalblue)"
+        if printf '%s\n%s\n' "$MOK_PASSWORD" "$MOK_PASSWORD" | mokutil --import "$cert" >/dev/null 2>&1; then
+            err "  MOK enrollment queued: $(basename "$cert") (password: ${MOK_PASSWORD})"
             err "  MOK: pending requests now: $(mokutil --list-new 2>/dev/null | grep -c 'Subject:' || echo '?')"
             MOK_QUEUED=1
         else
@@ -3707,7 +3862,33 @@ queue_mok_enrollment() {
         fi
     done < <(find "${MOK_CERT_STASH:-/run/wootc-mok-certs}" -type f -name '*.der' 2>/dev/null | sort)
     [[ "$found" == 0 ]] && err "  MOK: no distribution certs harvested (searched deployment + container image: /etc/pki/akmods/certs, /usr/share/ublue-os); nothing to enroll"
+    [[ "$MOK_QUEUED" == 1 ]] && save_mok_request
     return 0
+}
+
+# Keep a copy of the request exactly as mokutil wrote it (#286). MokManager
+# deletes MokNew and MokAuth when it starts, so a missed 10-second countdown
+# loses the request, and GRUB then refuses a kernel signed with that key
+# (runs 38755153727, 38776066218). From this copy the Windows app writes the
+# same two variables again on Continue (windows/app/mok_request.go). The
+# efivarfs files are copied whole: 4 bytes of attributes, then the data.
+# MokAuth holds a salted password hash, not the password.
+save_mok_request() {
+    local dir=/mnt/ntfs/wootc/install/mok-request var
+    local guid=605dab50-e046-4300-abb6-3dd810dd8b23
+    rm -rf "$dir" 2>/dev/null || true
+    mkdir -p "$dir" || { err "  [WARN] MOK: could not keep a copy of the request (no ${dir})"; return 0; }
+    for var in MokNew MokAuth; do
+        if ! cat "/sys/firmware/efi/efivars/${var}-${guid}" > "$dir/${var}.efivar.tmp" 2>/dev/null \
+            || [[ ! -s "$dir/${var}.efivar.tmp" ]] \
+            || ! mv -f "$dir/${var}.efivar.tmp" "$dir/${var}.efivar"; then
+            rm -rf "$dir" 2>/dev/null || true
+            err "  [WARN] MOK: could not keep a copy of ${var}; a missed blue screen cannot be shown again from Windows"
+            return 0
+        fi
+    done
+    sync -f "$dir" 2>/dev/null || sync || true
+    err "  MOK: request copy kept for Continue: MokNew $(($(stat -c %s "$dir/MokNew.efivar") - 4)) bytes, MokAuth $(($(stat -c %s "$dir/MokAuth.efivar") - 4)) bytes"
 }
 queue_mok_enrollment || true
 
@@ -3728,7 +3909,7 @@ rearm_bootnext
 if [[ "$MOK_QUEUED" == 1 ]]; then
     # The next boot shows firmware's blue "MOK management" screen — scary if
     # unannounced, routine if explained. Hold this screen long enough to read.
-    splash_set "One more one-time step: a blue 'MOK management' screen appears next. Choose Enroll MOK, then Continue, then Yes, and type the password: universalblue"
+    splash_set "One more one-time step: a blue 'MOK management' screen appears next. Choose Enroll MOK, then Continue, then Yes, and type the password: ${MOK_PASSWORD}"
     sleep 18 2>/dev/null || true
 elif [[ -n "$WOOTC_OBSERVED" || -n "$WOOTC_REARMED" ]]; then
     splash_set "All set! Starting your new Linux system..."

@@ -48,6 +48,15 @@ type ArmedState struct {
 	Bootloader       string            `json:"bootloader,omitempty"`
 	Timestamp        string            `json:"timestamp"`
 	ExeHash          string            `json:"exeHash"`
+	// ShellPath and ShellHash name the installed app that did the install
+	// (#276). The logon task opens it when Continue is offered. A headless
+	// install leaves them empty.
+	ShellPath string `json:"shellPath,omitempty"`
+	ShellHash string `json:"shellHash,omitempty"`
+	// PersonSID is the standard account the install was for, when an
+	// administrator elevated the engine for it. Empty when the
+	// installing account was itself the administrator.
+	PersonSID string `json:"personSid,omitempty"`
 }
 
 // RecoveryVerdict is persisted at C:\wootc\install\recovery-verdict.json.
@@ -63,7 +72,10 @@ type RecoveryVerdict struct {
 	CanTryAgain bool     `json:"canTryAgain"`
 	CanRemove   bool     `json:"canRemove"`
 	CanRepair   bool     `json:"canRepairBoot"`
-	Timestamp   string   `json:"timestamp"`
+	// CanContinue: Windows started before the installed system recorded
+	// its first boot, and one more one-shot into it is allowed (#270).
+	CanContinue bool   `json:"canContinue,omitempty"`
+	Timestamp   string `json:"timestamp"`
 }
 
 func armedPath() string {
@@ -260,21 +272,16 @@ func EvaluateRecovery(armed ArmedState, startedExists bool, ls LifecycleState, l
 		}
 	}
 
-	// Decision 4: deployer-started present, state=deployed -> Phase-2 pending or booted
+	// Decision 4: deployer-started present, state=deployed -> Windows started
+	// before the installed system recorded its first boot (#270). The
+	// one-shot was used (MokManager's reset, or a firmware that dropped
+	// BootNext); the app offers Continue, at most maxFirstBootResumes times.
 	if ls.State == StateDeployed {
-		return RecoveryVerdict{
-			Verdict:     VerdictDeployed,
-			Phase:       StateDeployed,
-			PhaseID:     phaseID,
-			Title:       "Linux setup completed",
-			Message:     "Phase-2 Linux system is staged and ready to boot.",
-			Details:     "The installer finished successfully. Phase-2 boot is pending.",
-			Untouched:   true,
-			CanTryAgain: true,
-			CanRemove:   true,
-			CanRepair:   false,
-			Timestamp:   now,
+		v := firstBootPendingVerdict(imageNeedsMok(armed.ImageRef), readFirstBootResumesIn(logDir), phaseID, now)
+		if o, ok := readMokObservationIn(logDir); ok && imageNeedsMok(armed.ImageRef) {
+			v = mokTimedOutVerdict(v, o)
 		}
+		return v
 	}
 
 	// Decision 5: state=healthy -> Phase-2 userspace reached and verified

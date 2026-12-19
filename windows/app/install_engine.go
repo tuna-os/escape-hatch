@@ -18,6 +18,10 @@ type installRunner interface {
 // Keeping these effects behind one adapter lets the engine test ordering,
 // cancellation, and rollback without constructing a Wails App.
 type installPlatform interface {
+	// makeNewVolume makes the new, unencrypted volume of a plan bound to
+	// a new-volume offer (native_storage_offer.go) and returns its drive
+	// letter. It runs before prepare, which takes that drive.
+	makeNewVolume(context.Context, InstallConfig, func(ProgressEvent)) (string, error)
 	prepare(string) (func(), error)
 	steps(context.Context, InstallConfig, func(ProgressEvent)) []installPipelineStep
 	newJournal(InstallConfig) *installJournalRecorder
@@ -66,6 +70,10 @@ func (windowsInstallPlatform) writeState(state, phase, errMsg string) {
 	writeState(state, phase, errMsg)
 }
 
+func (windowsInstallPlatform) makeNewVolume(ctx context.Context, cfg InstallConfig, emit func(ProgressEvent)) (string, error) {
+	return makeNewLinuxVolume(ctx, cfg, emit)
+}
+
 func (windowsInstallPlatform) disarmOneShot() {
 	disarmOneShot()
 }
@@ -82,7 +90,7 @@ func productionInstallSteps(ctx context.Context, cfg InstallConfig, emit func(Pr
 		{StepInstallerCheckingYourPC, 2, func() error { return checkSystem() }},
 		// The image must be inspected before any power-state, disk or boot
 		// changes. This also owns offline preloading, once, on Windows.
-		{StepInstallerDownloadingYourLinuxSystem, 3, func() error { return preloadAndCheckImageHardware(ctx, cfg.ImageRef, emit) }},
+		{StepInstallerDownloadingYourLinuxSystem, 3, func() error { return preloadAndCheckImageHardware(ctx, cfg.ImageRef, cfg.SignedBy, emit) }},
 		{StepInstallerPreparingWindows, 5, func() error { return disableFastStartup() }},
 		{StepInstallerSettingThingsUp, 8, func() error { return createDirectories() }},
 		// Resolve where the user's files ACTUALLY live while Windows is still
@@ -94,6 +102,14 @@ func productionInstallSteps(ctx context.Context, cfg InstallConfig, emit func(Pr
 			// "Replace Windows" (#35 stage 1): shrink C: and leave the empty
 			// Linux partitions first, so a refusal changes nothing else.
 			if cfg.ReplaceWindows {
+				state := cDriveBitLockerState()
+				// The plan refused this already; the engine checks again here.
+				if err := replaceWindowsKeyRefusal(true, state != "off" && state != "", !engineActsForAnotherPerson()); err != nil {
+					return err
+				}
+				if err := keepRoomRecoveryKey(state, captureBitLockerRecoveryKey, writeBitLockerKey); err != nil {
+					return err
+				}
 				if err := makeLinuxRoom(cfg.DiskSizeGB); err != nil {
 					return err
 				}
@@ -136,13 +152,11 @@ func productionInstallSteps(ctx context.Context, cfg InstallConfig, emit func(Pr
 			// This is a best-effort step: if the key cannot be extracted
 			// the install still proceeds, but the bridge will report that
 			// profiles are on an encrypted volume and could not be reached.
-			key := captureBitLockerRecoveryKey("C:")
-			if key != "" {
-				if err := writeBitLockerKey(key); err != nil {
-					fmt.Fprintf(os.Stderr, "[wootc] warning: could not store BitLocker recovery key: %v\n", err)
-				}
-			}
-			return nil
+			// A standard-account install stages no key: Linux then cannot
+			// open drive C: (standard_account_bitlocker.go).
+			return stageBitLockerKey(windowsDriveKeyFor(!engineActsForAnotherPerson()), bitLockerKeyStore{
+				capture: captureBitLockerRecoveryKey, write: writeBitLockerKey, discard: discardBitLockerKey,
+			})
 		}},
 		{StepInstallerLookingAtYourInstalledApps, 82, func() error {
 			// Registry-based program inventory (§4.3): enumerate HKLM/HKCU
@@ -155,6 +169,10 @@ func productionInstallSteps(ctx context.Context, cfg InstallConfig, emit func(Pr
 			return nil
 		}},
 		{StepInstallerCheckingYourSignedInApps, 90, func() error {
+			if !perUserCollectionFor(!engineActsForAnotherPerson()).Sessions {
+				fmt.Fprintln(os.Stderr, "[wootc] session collection skipped: the engine runs as another account (standard-account install)")
+				return nil
+			}
 			candidates, err := collectSessions()
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "[wootc] session collection skipped: %v\n", err)
@@ -186,6 +204,10 @@ func productionInstallSteps(ctx context.Context, cfg InstallConfig, emit func(Pr
 			// physical disk, it does not exist. The manifest tells the
 			// Phase-2 bridge which rclone remotes to provision.
 			// Best-effort: never fail install.
+			if !perUserCollectionFor(!engineActsForAnotherPerson()).CloudDrives {
+				fmt.Fprintln(os.Stderr, "[wootc] cloud drive detection skipped: the engine runs as another account (standard-account install)")
+				return nil
+			}
 			recordCloudDrives()
 			return nil
 		}},
@@ -212,7 +234,9 @@ func productionInstallSteps(ctx context.Context, cfg InstallConfig, emit func(Pr
 			// the GUI. When declined we collect nothing and the deployed
 			// system keeps the image maker's desktop defaults — no slurp data
 			// means apply-look no-ops on first login.
-			if cfg.WindowsLook {
+			if cfg.WindowsLook && !perUserCollectionFor(!engineActsForAnotherPerson()).Look {
+				fmt.Fprintln(os.Stderr, "[wootc] look collection skipped: the engine runs as another account (standard-account install)")
+			} else if cfg.WindowsLook {
 				if err := collectLook(); err != nil {
 					fmt.Fprintf(os.Stderr, "[wootc] look collection skipped: %v\n", err)
 				}
@@ -243,6 +267,21 @@ func productionInstallSteps(ctx context.Context, cfg InstallConfig, emit func(Pr
 func (e *installEngine) Run(ctx context.Context, cfg InstallConfig, emit func(ProgressEvent)) (result error) {
 	diagnostics := newMigrationDiagnostics(os.Stderr, time.Now)
 	defer func() { diagnostics.finish(result) }()
+	if cfg.newVolume {
+		// The plan chose a new volume made from space on the BitLocker C:.
+		// It is made first, so the install state and root.disk live there
+		// from the start; C: itself never holds Linux.
+		diagnostics.begin("new-volume")
+		drive, err := e.platform.makeNewVolume(ctx, cfg, emit)
+		if err != nil {
+			return err
+		}
+		if len(drive) != 1 || drive[0] < 'A' || drive[0] > 'Z' || drive == "C" {
+			return fmt.Errorf("the new drive for Linux has no valid drive letter")
+		}
+		cfg.StorageDrive, cfg.newVolume = drive, false
+		diagnostics.complete()
+	}
 	diagnostics.begin("prepare")
 	release, err := e.platform.prepare(cfg.StorageDrive)
 	if err != nil {

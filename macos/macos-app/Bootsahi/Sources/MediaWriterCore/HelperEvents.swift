@@ -99,10 +99,26 @@ public struct Catalog: Codable, Equatable, Sendable {
         public var image: String?
         public var compressedSize: Int64?
         public var browserQualified: Bool?
+        /// A pinned prepared installer image for this target, when the
+        /// catalog carries one. The app fetches it with `medium` instead
+        /// of building an ISO for the target. Absent when there is no pin.
+        public var installer: InstallerPin?
 
         public var isStandardGeneric: Bool {
             (edition ?? "standard") == "standard" && (hardware ?? "generic") == "generic"
         }
+    }
+
+    /// A pinned prepared installer image: the exact image CI qualified, by
+    /// digest (the helper's catalog event carries the same six fields). The
+    /// helper validates the pin; the app never guesses one.
+    public struct InstallerPin: Codable, Equatable, Hashable, Sendable {
+        public var ref: String
+        public var manifestDigest: String
+        public var sha256: String
+        public var sizeBytes: Int64
+        public var receiptDigest: String
+        public var cosignIdentity: String
     }
 }
 
@@ -142,6 +158,33 @@ public struct DoneEvent: Codable, Equatable, Sendable {
     public var manifest: String?
 }
 
+/// A Bootables listing the helper read from its signed catalog
+/// (`check-image --bootables`, `build --bootables`; helper/PROTOCOL.md item 8).
+public struct BootablesEvent: Codable, Equatable, Sendable {
+    public var listing: String
+    public var displayName: String
+    public var image: String
+    public var digest: String?
+
+    public init(listing: String, displayName: String, image: String, digest: String? = nil) {
+        self.listing = listing
+        self.displayName = displayName
+        self.image = image
+        self.digest = digest
+    }
+}
+
+/// Who signed a custom image (`check-image`, `build --image|--bootables`).
+public struct SignatureEvent: Codable, Equatable, Sendable {
+    public var image: String
+    public var signedBy: String
+
+    public init(image: String, signedBy: String) {
+        self.image = image
+        self.signedBy = signedBy
+    }
+}
+
 // MARK: - Event envelope
 
 public enum HelperEvent: Equatable, Sendable {
@@ -152,6 +195,8 @@ public enum HelperEvent: Equatable, Sendable {
     case catalog(Catalog)
     case drives([Drive])
     case done(DoneEvent)
+    case bootables(BootablesEvent)
+    case signature(SignatureEvent)
     /// An event name this app does not know. Ignored, so newer helpers can add
     /// events without breaking older apps.
     case unknown(String)
@@ -189,6 +234,8 @@ extension HelperEvent {
             case "catalog": return .catalog(try decoder.decode(Catalog.self, from: data))
             case "drives": return .drives(try decoder.decode(DrivesPayload.self, from: data).drives)
             case "done": return .done(try decoder.decode(DoneEvent.self, from: data))
+            case "bootables": return .bootables(try decoder.decode(BootablesEvent.self, from: data))
+            case "signature": return .signature(try decoder.decode(SignatureEvent.self, from: data))
             default: return .unknown(envelope.event)
             }
         } catch {

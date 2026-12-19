@@ -12,6 +12,7 @@ using Wootc.Shell.Engine;
 using Wootc.Shell.Core;
 using Wootc.Shell.Core.MediaWriter;
 using Wootc.Shell.Native;
+using XamlImage = Microsoft.UI.Xaml.Controls.Image;
 
 namespace Wootc.Shell;
 
@@ -41,6 +42,8 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     // frontend's startE2EDrive. The engine answers the drive channel only when
     // its own environment enables it too.
     private readonly bool driveMode = Environment.GetEnvironmentVariable("WOOTC_E2E_DRIVE") == "1";
+    // The kind of account the window runs in, from its own token.
+    private readonly WindowsAccount account = WindowsAccountProbe.Current();
     private E2EDriveLoop? drive;
     private DispatcherQueueTimer? driveTimer;
     private bool driveTicking, driveConnectRequested;
@@ -52,10 +55,17 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     // engine reads and enforces the same policy on its own.
     private readonly OrganizationPolicy policy;
     private readonly ModeDecision modes;
+    // A migrate link's image, handed to each configuration read so the list
+    // of systems opens on it. Null without a link.
+    private readonly MigrateRequest? migrateLink;
     // The step the person went to with Next or Back; MigrateFlow.Page
     // decides which page shows.
     private MigratePage requestedPage = MigratePage.System;
     private MigratePage? shownPage;
+    // The image on the done screen, and the one its MOK guide was built for.
+    private ConfigurationImage? doneImage;
+    private string? mokGuideImageId;
+    private readonly Dictionary<string, BitmapImage> mokPictures = new(StringComparer.Ordinal);
     // The automatic startup read: once, when "Move this PC" first shows.
     private Task? startupRead;
     private bool loaded;
@@ -66,9 +76,21 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         // Mica where Windows supports it (Windows 11). Older Windows keeps
         // the plain theme background; Mica is never a prerequisite.
         if (MicaController.IsSupported()) SystemBackdrop = new MicaBackdrop();
+        // The content draws under a Windows 11 title bar of its own.
+        ExtendsContentIntoTitleBar = true;
+        SetTitleBar(AppTitleBar);
+        PlaceWindow();
+        ShowAppIcon();
+        // A wheel turn that no scrolling control took scrolls the page, so
+        // the wheel keeps working wherever the pointer is (#311).
+        WindowRoot.AddHandler(UIElement.PointerWheelChangedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler(PageWheel), false);
         AppsDisclosure.Text = ConsumerConfiguration.AppsDisclosure;
         PreviewStatus.Text = MigrateFlow.Intro;
         SystemIntro.Text = MigrateFlow.SystemIntro;
+        ShowExperimentalSwitch.Header = MigrateFlow.ShowExperimental;
+        AutomationProperties.SetName(ShowExperimentalSwitch, MigrateFlow.ShowExperimental);
+        ExperimentalWarning.Title = MigrateFlow.ExperimentalWarningTitle;
+        ExperimentalWarning.Message = MigrateFlow.ExperimentalWarning;
         AccountIntro.Text = MigrateFlow.AccountIntro;
         LinuxReplaceWindows.Content = MigrateFlow.ReplaceWindowsChoice;
         AutomationProperties.SetName(LinuxReplaceWindows, MigrateFlow.ReplaceWindowsChoice);
@@ -100,18 +122,30 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         WindowsReturnStatus.Visibility = OperatingSystem.IsWindows() ? Visibility.Visible : Visibility.Collapsed;
         Title = $"{brand.ProductName} — Preview";
         ProductName.Text = brand.ProductName;
-        DistributionName.Text = brand.Name;
+        // Windows names the window by what its title bar shows, so the title
+        // bar carries the whole window title.
+        AppTitleBar.Title = Title;
         ApplyBrand(brand, BrandTheme.From(brand));
-        writer = CreateWriter();
+        ShowIdentity(null);
+        // A switch between light and dark picks the other logo and shade.
+        lookTheme = BrandRoot.ActualTheme;
+        BrandRoot.ActualThemeChanged += (_, _) => { if (!refreshingTheme && BrandRoot.ActualTheme != lookTheme) RefreshImageLook(); };
         policy = RegistryPolicySource.ReadMachinePolicy(OrganizationPolicy.PolicyKey(brandJson));
+        // Bootables links open systems from outside the catalog; a limited
+        // choice of systems, by policy or by brand, refuses them.
+        writer = CreateWriter(policy.AllowedImages.Count != 0 || brand.HideCustomImage ? PolicyText.BootablesRefused : "");
         // A tunaos-media-writer:// link (the setup registers the scheme and
-        // passes the link as the only argument) or --target opens the writer,
-        // unless policy turns that mode off.
+        // passes the link as the only argument) or --target/--migrate opens
+        // its mode, unless policy turns that mode off. A build link opens the
+        // writer; a migrate link opens "Move this PC" on its system once the
+        // list of systems has loaded.
         modes = ModeDecision.Decide(policy, LaunchLink.FromArguments(Environment.GetCommandLineArgs().Skip(1).ToArray()));
+        migrateLink = modes.Launch?.Migrate;
 #if NATIVE_GALLERY
         // Screen gallery build: recorded engine answers, no engine process.
         connector = Wootc.Shell.Gallery.GalleryConnector.FromEnvironment(AppContext.BaseDirectory);
         Title += " — Screen gallery (recorded fixtures)";
+        AppTitleBar.Title = Title;
 #else
         connector = new NativeEngineConnector(AppContext.BaseDirectory, diagnostic =>
             DispatcherQueue.TryEnqueue(() => { if (!closing && diagnostic.IsCurrent()) Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(ConnectionStatus, diagnostic.Projection); }));
@@ -121,7 +155,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         ShowPolicy();
         ModeChoice.SelectedIndex = modes.Initial == ShellMode.Write ? 1 : 0;
         ModeChoice.SelectionChanged += (_, _) => ShowMode();
-        if (modes.Launch is { } launch) writer.OpenLink(launch);
+        if (modes.Launch?.Request is not null) writer.OpenLink(modes.Launch);
         ShowMode();
         // The startup read starts once the window shows, so the Windows
         // permission prompt never comes before the window.
@@ -136,11 +170,11 @@ public sealed partial class MainWindow : Window, IE2EDriveView
 
     // The helper and its write-medium engine sit beside the shell; staged
     // images and the helper's event files go to the user's cache.
-    private static MediaWriterFlow CreateWriter()
+    private static MediaWriterFlow CreateWriter(string bootablesRefusal)
     {
         string cache = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Escape Hatch");
         var helper = new MediaHelperClient(Path.Combine(AppContext.BaseDirectory, MediaHelperClient.HelperFileName), new SystemHelperProcessLauncher(), Path.Combine(cache, "runs"));
-        return new MediaWriterFlow(helper, cache, MediaWriterFlow.HostPlatform());
+        return new MediaWriterFlow(helper, cache, MediaWriterFlow.HostPlatform(), bootablesRefusal);
     }
 
     private bool MigrateShown => modes.Initial != ShellMode.TurnedOff && ModeChoice.SelectedIndex != 1;
@@ -153,7 +187,9 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         WriterView.Visibility = write ? Visibility.Visible : Visibility.Collapsed;
         if (write) WriterView.Start(writer);
         // The status reads by itself; the person does not start it.
-        if (loaded && MigrateShown && modes.MigrateAvailable) _ = EnsureStartupReadAsync();
+        // A standard account first reads that an administrator's password is
+        // needed, then starts the read with Check this PC.
+        if (loaded && MigrateShown && modes.MigrateAvailable && WindowsAccountText.ReadsWhenOpened(account, driveMode)) _ = EnsureStartupReadAsync();
         RenderPage();
     }
 
@@ -163,7 +199,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     // With both off, the window says the organization turned off the app.
     private void ShowPolicy()
     {
-        ShowModeChoice(MigrateModeChoice, MediaWriterText.MigrateMode(brand.Name), modes.MigrateAvailable);
+        ShowModeChoice(MigrateModeChoice, MediaWriterText.MigrateMode, modes.MigrateAvailable);
         ShowModeChoice(WriteModeChoice, MediaWriterText.WriteMode, modes.WriteAvailable);
         PolicyNotice.Message = PolicyText.Managed;
         PolicyNotice.IsOpen = policy.IsManaged;
@@ -186,18 +222,66 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         AutomationProperties.SetName(choice, $"{label}. {PolicyText.TurnedOff}");
     }
 
+    // The first size fits the card at the display's scale (WindowPlacement),
+    // centred in the work area, so the window opens without wide empty space.
+    private void PlaceWindow()
+    {
+        try
+        {
+            var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+            uint dpi = GetDpiForWindow(hwnd);
+            var area = Microsoft.UI.Windowing.DisplayArea.GetFromWindowId(AppWindow.Id, Microsoft.UI.Windowing.DisplayAreaFallback.Nearest).WorkArea;
+            var place = WindowPlacement.Initial(dpi == 0 ? 1 : dpi / 96.0, area.X, area.Y, area.Width, area.Height);
+            AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(place.X, place.Y, place.Width, place.Height));
+        }
+        catch (Exception) { /* Windows keeps its own size. */ }
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(IntPtr hwnd);
+
+    // The app's icon on the taskbar, in Alt+Tab and in the title bar.
+    private void ShowAppIcon()
+    {
+        string icon = Path.Combine(AppContext.BaseDirectory, "Branding", "AppIcon.ico");
+        if (!File.Exists(icon)) return;
+        try
+        {
+            AppWindow.SetIcon(icon);
+            AppTitleBar.IconSource = new ImageIconSource { ImageSource = new BitmapImage(new Uri(icon)) };
+        }
+        catch (Exception) { /* The window keeps the default icon. */ }
+    }
+
+    private void PageWheel(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs args)
+    {
+        var point = args.GetCurrentPoint(RootScroll);
+        if (point.Properties.IsHorizontalMouseWheel || RootScroll.ScrollableHeight <= 0) return;
+        double offset = Math.Clamp(RootScroll.VerticalOffset - point.Properties.MouseWheelDelta, 0, RootScroll.ScrollableHeight);
+        if (offset == RootScroll.VerticalOffset) return;
+        RootScroll.ChangeView(null, offset, null, true);
+        args.Handled = true;
+    }
+
     // Local, validated brand assets render before any elevation request and
     // stay visible after a refusal. High contrast keeps the system palette.
     private void ApplyBrand(Branding brand, BrandTheme theme)
     {
         string palette = "system";
         if (new Windows.UI.ViewManagement.AccessibilitySettings().HighContrast) palette = "high-contrast";
-        else if (theme.HasPalette)
+        // A vendor-neutral brand keeps the person's own Windows accent colour.
+        else if (theme.HasPalette && !BrandIdentity.IsVendorNeutral(brand))
         {
             ApplyPalette(theme);
             palette = "brand";
         }
         AutomationProperties.SetHelpText(ProductName, $"Palette: {palette}");
+        // A vendor-neutral brand wears no distribution's mark (BrandIdentity).
+        if (BrandIdentity.IsVendorNeutral(brand))
+        {
+            SystemMark.Visibility = Visibility.Visible;
+            return;
+        }
         string logo = Path.Combine(AppContext.BaseDirectory, "Branding", "logo.svg");
         if (File.Exists(logo))
         {
@@ -231,6 +315,178 @@ public sealed partial class MainWindow : Window, IE2EDriveView
             BrandLogo.Visibility = Visibility.Collapsed;
             AutomationProperties.SetHelpText(BrandLogo, $"Brand logo failed: {error.GetType().Name}");
         }
+    }
+
+    // The header and the title bar follow the picked system for a
+    // vendor-neutral brand; a vendor's own build keeps its name.
+    private ConfigurationImage? identityShown;
+    private bool identityRendered;
+    private void ShowIdentity(ConfigurationImage? picked)
+    {
+        if (identityRendered && Equals(identityShown, picked)) return;
+        identityRendered = true;
+        identityShown = picked;
+        DistributionName.Text = BrandIdentity.Subtitle(brand, picked);
+        AppTitleBar.Subtitle = BrandIdentity.TitleBarSubtitle(brand, picked);
+        if (!BrandIdentity.IsVendorNeutral(brand)) return;
+        string letter = picked is null ? "" : BrandIdentity.Monogram(picked);
+        SystemMarkLetter.Text = letter;
+        SystemMarkLetter.Visibility = letter.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        // The mark is decoration: DistributionName already says the name.
+        SystemMarkGlyph.Visibility = letter.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        ApplyImageAccent(picked);
+        ShowMarkLogo(picked);
+    }
+
+    // The picked system's official logo in the header mark, on a plain card
+    // surface so its own colours show. Until it loads, or if it fails, the
+    // mark keeps the monogram on the accent.
+    private void ShowMarkLogo(ConfigurationImage? picked)
+    {
+        SystemMarkLogo.Source = null;
+        SystemMarkLogo.Visibility = Visibility.Collapsed;
+        SystemMarkSurface.Visibility = Visibility.Collapsed;
+        if (picked is null || highContrast) return;
+        _ = ShowLogoAsync(SystemMarkLogo, picked, 112, () =>
+        {
+            if (!ReferenceEquals(identityShown, picked)) return false;
+            SystemMarkSurface.Visibility = Visibility.Visible;
+            SystemMarkLetter.Visibility = Visibility.Collapsed;
+            return true;
+        });
+    }
+
+    // Official logos come straight from the links in the Bootables listings.
+    // Nothing is bundled or kept on disk; one download per link per run.
+    private static readonly HttpClient LogoClient = new(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(15) };
+    private readonly Dictionary<Uri, Task<byte[]?>> logoBodies = new();
+
+    private Task<byte[]?> LogoBodyAsync(Uri logo)
+    {
+        if (!logoBodies.TryGetValue(logo, out var body)) logoBodies[logo] = body = DownloadLogoAsync(logo);
+        return body;
+    }
+
+    private static async Task<byte[]?> DownloadLogoAsync(Uri logo)
+    {
+        try
+        {
+            using var response = await LogoClient.GetAsync(logo, HttpCompletionOption.ResponseHeadersRead);
+            if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength > ImageLook.MaximumLogoBytes) return null;
+            await using var stream = await response.Content.ReadAsStreamAsync();
+            using var copy = new MemoryStream();
+            var buffer = new byte[16384];
+            for (int read; (read = await stream.ReadAsync(buffer)) > 0;)
+            {
+                if (copy.Length + read > ImageLook.MaximumLogoBytes) return null;
+                copy.Write(buffer, 0, read);
+            }
+            var body = copy.ToArray();
+            return ImageLook.LooksLikeLogo(logo, body) ? body : null;
+        }
+        catch (Exception) { return null; }
+    }
+
+    // Loads the system's logo for the current theme into target. shown runs
+    // once the logo is ready and says whether target still wants it; on any
+    // failure nothing changes, so the letter tile stays.
+    private async Task ShowLogoAsync(XamlImage target, ConfigurationImage image, int pixelHeight, Func<bool> shown)
+    {
+        if (ImageLook.LogoFor(image, BrandRoot.ActualTheme == ElementTheme.Dark) is not { } logo) return;
+        target.Tag = logo;
+        var body = await LogoBodyAsync(logo);
+        if (body is null || !Equals(target.Tag, logo)) return;
+        try
+        {
+            ImageSource source;
+            using var stream = new MemoryStream(body).AsRandomAccessStream();
+            if (ImageLook.IsSvg(logo))
+            {
+                var svg = new SvgImageSource { RasterizePixelHeight = pixelHeight };
+                if (await svg.SetSourceAsync(stream) != SvgImageSourceLoadStatus.Success) return;
+                source = svg;
+            }
+            else
+            {
+                var bitmap = new BitmapImage { DecodePixelHeight = pixelHeight };
+                await bitmap.SetSourceAsync(stream);
+                source = bitmap;
+            }
+            if (!Equals(target.Tag, logo) || !shown()) return;
+            target.Source = source;
+            target.Visibility = Visibility.Visible;
+        }
+        catch (Exception) { /* The letter tile stays. */ }
+    }
+
+    // A vendor-neutral window takes its accent from the picked system's brand
+    // colour, shaded for the theme so labels stay readable (ImageLook), and
+    // keeps the person's Windows accent when the system has none. High
+    // contrast keeps the system palette.
+    private static readonly string[] AccentFillKeys = { "AccentButtonBackground", "AccentButtonBorderBrush", "AccentFillColorDefaultBrush" };
+    private static readonly string[] AccentPointerOverKeys = { "AccentButtonBackgroundPointerOver", "AccentButtonBorderBrushPointerOver", "AccentFillColorSecondaryBrush" };
+    private static readonly string[] AccentPressedKeys = { "AccentButtonBackgroundPressed", "AccentButtonBorderBrushPressed", "AccentFillColorTertiaryBrush" };
+    private static readonly string[] AccentLabelKeys = { "AccentButtonForeground", "AccentButtonForegroundPointerOver", "AccentButtonForegroundPressed", "TextOnAccentFillColorPrimaryBrush" };
+    private bool refreshingTheme;
+    // The theme the accent and logos were last chosen for. The switch in
+    // RefreshThemeResources ends on the same theme, so it never refreshes again.
+    private ElementTheme lookTheme;
+
+    private void ApplyImageAccent(ConfigurationImage? picked)
+    {
+        if (!BrandIdentity.IsVendorNeutral(brand) || highContrast) return;
+        var color = ImageLook.ColorOf(picked);
+        var keys = AccentFillKeys.Concat(AccentPointerOverKeys).Concat(AccentPressedKeys).Concat(AccentLabelKeys);
+        if (color is null)
+        {
+            bool had = false;
+            foreach (string key in keys) had |= BrandRoot.Resources.Remove(key);
+            AutomationProperties.SetHelpText(ProductName, "Palette: system");
+            if (had) RefreshThemeResources();
+            return;
+        }
+        static SolidColorBrush Brush(BrandColor c) => new(ColorHelper.FromArgb(255, c.R, c.G, c.B));
+        var accent = ImageLook.AccentFor(color.Value, BrandRoot.ActualTheme == ElementTheme.Dark);
+        foreach (string key in AccentFillKeys) BrandRoot.Resources[key] = Brush(accent.Fill);
+        foreach (string key in AccentPointerOverKeys) BrandRoot.Resources[key] = Brush(accent.PointerOver);
+        foreach (string key in AccentPressedKeys) BrandRoot.Resources[key] = Brush(accent.Pressed);
+        foreach (string key in AccentLabelKeys) BrandRoot.Resources[key] = Brush(accent.Label);
+        AutomationProperties.SetHelpText(ProductName, "Palette: image");
+        RefreshThemeResources();
+    }
+
+    // Controls read theme resources when they are drawn. Asking BrandRoot for
+    // the other theme and back makes them read the new accent now.
+    private void RefreshThemeResources()
+    {
+        refreshingTheme = true;
+        try
+        {
+            var requested = BrandRoot.RequestedTheme;
+            BrandRoot.RequestedTheme = BrandRoot.ActualTheme == ElementTheme.Dark ? ElementTheme.Light : ElementTheme.Dark;
+            BrandRoot.RequestedTheme = requested;
+        }
+        finally { refreshingTheme = false; }
+    }
+
+    private readonly List<(XamlImage Logo, TextBlock Letter, ConfigurationImage Image)> listLogos = new();
+
+    private void RefreshImageLook()
+    {
+        lookTheme = BrandRoot.ActualTheme;
+        if (!BrandIdentity.IsVendorNeutral(brand)) return;
+        ApplyImageAccent(identityShown);
+        ShowMarkLogo(identityShown);
+        foreach (var (logo, letter, image) in listLogos) ShowListLogo(logo, letter, image);
+    }
+
+    private void ShowListLogo(XamlImage logo, TextBlock letter, ConfigurationImage image)
+    {
+        logo.Source = null;
+        logo.Visibility = Visibility.Collapsed;
+        letter.Visibility = Visibility.Visible;
+        if (highContrast) return;
+        _ = ShowLogoAsync(logo, image, 64, () => { letter.Visibility = Visibility.Collapsed; return true; });
     }
 
     private void ApplyPalette(BrandTheme theme)
@@ -279,7 +535,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
 
     private async void StatusRetry_Click(object sender, RoutedEventArgs args)
     {
-        var retry = MigrateFlow.Status(controller.Connection, controller.Problem, configurationError is not null).Retry;
+        var retry = MigrateFlow.Status(controller.Connection, controller.Problem, configurationError is not null, account).Retry;
         if (retry == MigrateRetry.Connect) await ConnectAsync();
         else if (retry == MigrateRetry.ReadConfiguration) await ReadConfigurationAsync();
     }
@@ -331,12 +587,19 @@ public sealed partial class MainWindow : Window, IE2EDriveView
             configurationSteps = snapshot.Steps.ToArray();
             observed.ApplyCatalogue(ConfigurationProjection.ToCatalogue(snapshot));
             observed.ApplyOrganizationPolicy(policy);
+            if (migrateLink is { } link) observed.SetMigrateLink(link);
             updatingConfiguration = true;
             configuration = observed;
             requestedPage = MigratePage.System;
             // The engine's snapshot offers only the images policy allows; a
-            // DefaultImage it offers starts selected.
+            // DefaultImage it offers starts selected. A migrate link it does
+            // not offer is refused here, visibly, and selects nothing.
             ShowImages(observed);
+            if (observed.LinkNotice.Length != 0)
+            {
+                PolicyLinkRefusal.Message = observed.LinkNotice;
+                PolicyLinkRefusal.IsOpen = true;
+            }
             StorageChoice.ItemsSource = snapshot.Storage;
             LinuxDiskSize.Value = observed.DiskSizeGb;
             // A size the organization fixed replaces the size control.
@@ -385,6 +648,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     private void ClearConfiguration()
     {
         configuration = null;
+        ShowIdentity(null);
         ConfigurationObservation.Visibility = Visibility.Collapsed;
         ProfileAccountsPanel.Visibility = Visibility.Collapsed;
         ProfileAccountWarnings.Children.Clear();
@@ -416,6 +680,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     {
         if (updatingConfiguration || configuration is null) return;
         configuration.SelectImage(ChosenImage?.Id ?? "");
+        ShowIdentity(configuration.SelectedImage);
         configuration.SelectStorage((StorageChoice.SelectedItem as NativeConfigurationStorage)?.Id ?? "");
         configuration.Username = LinuxUsername.Text;
         configuration.Password = LinuxPassword.Password;
@@ -432,6 +697,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         ImageFacts.Text = configuration.SelectedImage is null ? "Choose an observed image" :
             $"{configuration.SelectedImage.ImageRef}; admission: {configuration.SelectedImage.Admitted}; content verified: {configuration.SelectedImage.ContentVerified}; MOK enrollment required: {configuration.SelectedImage.RequiresMokEnrollment}";
         StorageFacts.Text = configuration.SelectedStorage is null ? "Choose an assessed volume; no drive is selected automatically" :
+            configuration.SelectedStorage.NewVolume ? $"The install makes a new drive for Linux from free space on drive {configuration.SelectedStorage.DriveLetter}:. Drive {configuration.SelectedStorage.DriveLetter}: stays encrypted. The Linux disk can be up to {configuration.SelectedStorage.MaximumRootDiskSizeGb} GB." :
             $"{configuration.SelectedStorage.DriveLetter}: {configuration.SelectedStorage.FreeBytes} available bytes; partition: {configuration.SelectedStorage.PartitionGuid}; NTFS: {configuration.SelectedStorage.NtfsSerial}";
         InstallBlockedReason.Text = configuration.InstallationBlockedReason;
         LinuxLuksPassphrase.Visibility = configuration.Encryption == "luks-passphrase" ? Visibility.Visible : Visibility.Collapsed;
@@ -465,10 +731,14 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     private void ShowImages(ConsumerConfiguration model)
     {
         ImageChoice.Items.Clear();
+        listLogos.Clear();
         int index = 0;
-        foreach (var image in MigrateFlow.Ordered(model.Images))
+        ShowExperimentalSwitch.Visibility = model.HasExperimental ? Visibility.Visible : Visibility.Collapsed;
+        ShowExperimentalSwitch.IsOn = model.ShowExperimental;
+        ExperimentalWarning.IsOpen = model.HasExperimental && model.ShowExperimental;
+        foreach (var image in MigrateFlow.Ordered(model.OfferedImages))
         {
-            var text = new StackPanel { Spacing = 4, Padding = new Thickness(0, 8, 0, 8) };
+            var text = new StackPanel { Spacing = 4 };
             text.Children.Add(new TextBlock { Text = MigrateFlow.ImageTitle(image), Style = TextStyle("BodyStrongTextBlockStyle") });
             // No Foreground inside a list item: it would break the selected
             // state in high contrast, where the line keeps full contrast.
@@ -476,19 +746,67 @@ public sealed partial class MainWindow : Window, IE2EDriveView
             // The code name in small print (catalog/README.md "Display names").
             if (MigrateFlow.ImageCodeName(image) is { Length: > 0 } codeName)
                 text.Children.Add(new TextBlock { Text = codeName, Style = TextStyle("CaptionTextBlockStyle"), Opacity = highContrast ? 1 : 0.7 });
-            if (!image.Admitted) text.Children.Add(new TextBlock { Text = image.AdmissionBlockedReason, TextWrapping = TextWrapping.Wrap });
-            var item = new ListViewItem { Content = text, Tag = image };
+            // The system a migrate link named.
+            if (model.LinkedImage is { } linked && linked.Id == image.Id)
+                text.Children.Add(new TextBlock { Text = "From a link", Style = TextStyle("CaptionTextBlockStyle"), Opacity = highContrast ? 1 : 0.7 });
+            // An image with the one-time MOK step says so, so a person can
+            // choose one without it.
+            if (MokGuide.PickerNote(image) is { } mokNote)
+            {
+                var note = new TextBlock { Text = mokNote, Style = TextStyle("CaptionTextBlockStyle"), TextWrapping = TextWrapping.Wrap, Opacity = highContrast ? 1 : 0.7 };
+                AutomationProperties.SetAutomationId(note, $"ImageChoiceMok{index}");
+                text.Children.Add(note);
+            }
+            if (image.Experimental) text.Children.Add(new TextBlock { Text = MigrateFlow.ExperimentalNote, TextWrapping = TextWrapping.Wrap });
+            else if (!image.Admitted) text.Children.Add(new TextBlock { Text = image.AdmissionBlockedReason, TextWrapping = TextWrapping.Wrap });
+            // Each row: the system's mark in a tile, then its words.
+            var row = new Grid { ColumnSpacing = 12, Padding = new Thickness(0, 10, 0, 10) };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var tile = new Border { Style = (Style)RootScroll.Resources["SystemTileStyle"] };
+            AutomationProperties.SetAccessibilityView(tile, AccessibilityView.Raw);
+            // The official logo from its listing replaces the letter once it loads.
+            var letter = new TextBlock { Text = BrandIdentity.Monogram(image), Style = TextStyle("SubtitleTextBlockStyle"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            var logo = new XamlImage { Margin = new Thickness(6), Stretch = Stretch.Uniform, Visibility = Visibility.Collapsed };
+            AutomationProperties.SetAccessibilityView(logo, AccessibilityView.Raw);
+            var mark = new Grid();
+            mark.Children.Add(letter);
+            mark.Children.Add(logo);
+            tile.Child = mark;
+            listLogos.Add((logo, letter, image));
+            ShowListLogo(logo, letter, image);
+            row.Children.Add(tile);
+            Grid.SetColumn(text, 1);
+            row.Children.Add(text);
+            var item = new ListViewItem { Content = row, Tag = image };
             AutomationProperties.SetAutomationId(item, $"ImageChoice{index++}");
-            AutomationProperties.SetName(item, MigrateFlow.ImageName(image));
+            AutomationProperties.SetName(item, MokGuide.AccessibleName(image));
             ImageChoice.Items.Add(item);
         }
         SelectImageItem(model.SelectedImage);
     }
 
+    // The person turned "Show experimental" on or off: list the systems
+    // again, keeping the chosen one where it is still offered.
+    private void ShowExperimental_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (configuration is null || ShowExperimentalSwitch.IsOn == configuration.ShowExperimental) return;
+        configuration.ShowExperimental = ShowExperimentalSwitch.IsOn;
+        bool wasUpdating = updatingConfiguration;
+        updatingConfiguration = true;
+        try { ShowImages(configuration); }
+        finally { updatingConfiguration = wasUpdating; }
+        RefreshConfiguration();
+    }
+
     private ConfigurationImage? ChosenImage => (ImageChoice.SelectedItem as ListViewItem)?.Tag as ConfigurationImage;
 
-    private void SelectImageItem(ConfigurationImage? image) =>
+    private void SelectImageItem(ConfigurationImage? image)
+    {
         ImageChoice.SelectedItem = ImageChoice.Items.OfType<ListViewItem>().FirstOrDefault(item => image is not null && (item.Tag as ConfigurationImage)?.Id == image.Id);
+        // The list scrolls in its own box: keep the chosen system in view.
+        if (ImageChoice.SelectedItem is { } selected) ImageChoice.ScrollIntoView(selected);
+    }
 
     // What the selected image needs on the selected drive beside its Linux
     // disk, from the engine (GetNativeInstallSpace). Until it answers the form
@@ -574,13 +892,13 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         var image = configuration?.Images.FirstOrDefault(candidate => candidate.ImageRef == grant?.ImageRef);
         if (installing)
         {
-            ProgressTitle.Text = InstallProgressText.Title(brand);
+            ProgressTitle.Text = InstallProgressText.Title(brand, image);
             ProgressSubtitle.Text = InstallProgressText.Subtitle(image);
             ProgressStep.Text = progress.StepLabel;
             ProgressMessage.Text = progress.Message;
             InstallProgressBar.Value = progress.Percent;
             ProgressNotes.Children.Clear();
-            var notes = InstallProgressText.Notes(progress, grant?.StorageDrive ?? "", brand);
+            var notes = InstallProgressText.Notes(progress, grant?.StorageDrive ?? "", brand, string.IsNullOrEmpty(grant?.WindowsDriveClosed));
             for (int index = 0; index < notes.Count; index++)
             {
                 var note = new TextBlock { Text = notes[index], TextWrapping = TextWrapping.Wrap };
@@ -603,7 +921,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         }
         if (finished)
         {
-            DoneTitle.Text = InstallProgressText.DoneTitle(brand);
+            DoneTitle.Text = InstallProgressText.DoneTitle(brand, image);
             DoneBody.Text = InstallProgressText.DoneBody(image, brand);
             DoneWarnings.Children.Clear();
             for (int index = 0; index < progress.Warnings.Count; index++)
@@ -618,17 +936,95 @@ public sealed partial class MainWindow : Window, IE2EDriveView
                 DoneWarnings.Children.Add(warning);
             }
             DoneSafety.Text = InstallProgressText.DoneSafety;
-            string? mok = InstallProgressText.MokEnrollment(image);
-            DoneMok.Text = mok ?? "";
-            DoneMok.Visibility = mok is null ? Visibility.Collapsed : Visibility.Visible;
+            RenderMokGuide(image);
             DoneHardwareWarnings.Children.Clear();
             foreach (string warning in progress.HardwareWarnings)
                 DoneHardwareWarnings.Children.Add(new InfoBar { Message = warning, Severity = InfoBarSeverity.Warning, IsOpen = true, IsClosable = false });
-            DoneWayBack.Text = MigrateFlow.WayBack(brand);
+            DoneWayBack.Text = MigrateFlow.WayBack(BrandIdentity.ForScreens(brand, null));
             DoneSaveWork.Text = InstallProgressText.SaveWork;
-            RebootNowButton.IsEnabled = state == InstallGateState.Finished;
+            RebootNowButton.IsEnabled = state == InstallGateState.Finished && MokGuide.RestartAllowed(image, MokReady.IsChecked == true);
         }
     }
+
+    // The MOK guide on the done screen (MokGuide), built once per image. A
+    // new image starts without "I'm ready".
+    private void RenderMokGuide(ConfigurationImage? image)
+    {
+        doneImage = image;
+        var guide = MokGuide.For(image, brand);
+        Show(MokGuidePanel, guide is not null);
+        Show(MokReady, guide is not null);
+        if (guide is null) { mokGuideImageId = null; MokReady.IsChecked = false; return; }
+        if (mokGuideImageId == image!.Id) return;
+        mokGuideImageId = image.Id;
+        MokReady.IsChecked = false;
+        MokGuideTitle.Text = guide.Title;
+        MokGuideIntro.Text = guide.Intro;
+        MokGuideWhen.Text = guide.When;
+        MokGuidePassword.Text = guide.Password;
+        AutomationProperties.SetName(MokGuidePassword, $"Password: {guide.Password}");
+        MokGuideNotes.Children.Clear();
+        for (int index = 0; index < guide.Notes.Count; index++)
+        {
+            var note = new TextBlock { Text = guide.Notes[index], TextWrapping = TextWrapping.Wrap, Style = TextStyle("BodyStrongTextBlockStyle") };
+            AutomationProperties.SetAutomationId(note, $"MokGuideNote{index}");
+            MokGuideNotes.Children.Add(note);
+        }
+        MokGuideSteps.Children.Clear();
+        for (int index = 0; index < guide.Steps.Count; index++)
+        {
+            var step = guide.Steps[index];
+            var row = new Grid { ColumnSpacing = 16 };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var picture = new Microsoft.UI.Xaml.Controls.Image { Width = 340, Height = 136, Stretch = Stretch.Uniform, VerticalAlignment = VerticalAlignment.Top };
+            AutomationProperties.SetName(picture, $"The screen: {step.Screen}");
+            picture.Source = MokPicture(step.Picture);
+            row.Children.Add(picture);
+            var words = new StackPanel { Spacing = 4 };
+            words.Children.Add(new TextBlock { Text = $"Step {index + 1}: “{step.Screen}”", Style = TextStyle("BodyStrongTextBlockStyle"), TextWrapping = TextWrapping.Wrap });
+            words.Children.Add(new TextBlock { Text = step.Keys, TextWrapping = TextWrapping.Wrap });
+            Grid.SetColumn(words, 1);
+            row.Children.Add(words);
+            AutomationProperties.SetAutomationId(row, step.Id);
+            MokGuideSteps.Children.Add(row);
+        }
+        MokGuideAfter.Text = guide.After;
+        MokGuideMissed.Text = guide.Missed;
+        MokGuideQr.Source = MokPicture(MokGuide.QrPicture);
+        AutomationProperties.SetName(MokGuideQr, $"QR code for {MokGuide.ShortUrl}");
+        MokGuidePhone.Text = guide.Phone;
+        MokGuideLink.Content = MokGuide.ShortUrl;
+        MokGuideLink.NavigateUri = new Uri(MokGuide.PageUrl);
+        MokReady.Content = guide.Ready;
+        AutomationProperties.SetName(MokReady, guide.Ready);
+    }
+
+    // A guide picture from Assets/MokGuide beside the executable; a missing
+    // file leaves its place empty and the words still say what to press.
+    private BitmapImage? MokPicture(string file)
+    {
+        if (mokPictures.TryGetValue(file, out var cached)) return cached;
+        string path = Path.Combine(AppContext.BaseDirectory, "Assets", MokGuide.AssetFolder, file);
+        if (!File.Exists(path)) return null;
+        var bitmap = new BitmapImage();
+        _ = LoadMokPictureAsync(bitmap, path);
+        mokPictures[file] = bitmap;
+        return bitmap;
+    }
+
+    private static async Task LoadMokPictureAsync(BitmapImage bitmap, string path)
+    {
+        try
+        {
+            using var stream = File.OpenRead(path);
+            await bitmap.SetSourceAsync(stream.AsRandomAccessStream());
+        }
+        catch { /* The step's words remain. */ }
+    }
+
+    private void MokReady_Changed(object sender, RoutedEventArgs args) =>
+        RebootNowButton.IsEnabled = installGate?.State == InstallGateState.Finished && MokGuide.RestartAllowed(doneImage, MokReady.IsChecked == true);
 
     private async void CancelInstall_Click(object sender, RoutedEventArgs args)
     {
@@ -643,13 +1039,18 @@ public sealed partial class MainWindow : Window, IE2EDriveView
 
     private async void RebootNow_Click(object sender, RoutedEventArgs args) => await RebootNowAsync();
 
-    private async Task RebootNowAsync()
+    // Returns the failure of the restart call, or null when the engine
+    // accepted it. The button shows the failure; the E2E drive reports it.
+    private async Task<string?> RebootNowAsync()
     {
-        if (installGate is null) return;
+        if (installGate is null) return "There is no install session to restart from.";
+        if (!MokGuide.RestartAllowed(doneImage, MokReady.IsChecked == true)) return "Check \"I'm ready\" in the blue screen steps first.";
         RebootNowButton.IsEnabled = false;
+        string? failure = null;
         try { await installGate.RebootAsync(); }
-        catch (Exception error) { InstallGateStatus.Text = error.Message; }
+        catch (Exception error) { failure = error.Message; InstallGateStatus.Text = error.Message; }
         UpdateInstallGate();
+        return failure;
     }
 
     private async void PrepareInstall_Click(object sender, RoutedEventArgs args)
@@ -728,7 +1129,8 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         var gate = installGate;
         var grant = gate?.Grant;
         if (gate is null || !gate.CanInstall || grant is null) return;
-        var disclosure = InstallDisclosure.For(brand, grant);
+        var picked = configuration?.Images.FirstOrDefault(candidate => candidate.ImageRef == grant.ImageRef);
+        var disclosure = InstallDisclosure.For(BrandIdentity.ForScreens(brand, picked), grant);
         var lines = new StackPanel { Spacing = 8 };
         for (int index = 0; index < disclosure.Lines.Count; index++)
         {
@@ -761,7 +1163,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         if (VMPanel.Visibility != Visibility.Visible) return;
         var image = ChosenImage;
         string blocked = VMText.PrepareBlockedReason(image?.ImageRef, LinuxUsername.Text, LinuxPassword.Password, LinuxPasswordConfirmation.Password);
-        var view = VMScreen.For(vmGate, brand, image?.Name, blocked);
+        var view = VMScreen.For(vmGate, BrandIdentity.ForScreens(brand, null), image?.Name, blocked);
         VMLines.Children.Clear();
         foreach (var line in view.Lines)
         {
@@ -847,7 +1249,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     // installation, grants one action, and runs it on one confirmation.
     private void RenderMaintenance()
     {
-        var view = controller.Connection == ConnectionState.Ready ? MaintenanceScreen.For(controller.Route, controller.Snapshot, maintenanceGate, brand, StepLabel) : null;
+        var view = controller.Connection == ConnectionState.Ready ? MaintenanceScreen.For(controller.Route, controller.Snapshot, maintenanceGate, BrandIdentity.ForScreens(brand, null), StepLabel, account) : null;
         MaintenancePanel.Visibility = view is null ? Visibility.Collapsed : Visibility.Visible;
         if (view is null) return;
         MaintenanceLines.Children.Clear();
@@ -868,7 +1270,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
                 continue;
             }
             var block = new TextBlock { Text = line.Text, TextWrapping = TextWrapping.Wrap };
-            if (line.Id is "ManageTitle" or "RecoveryTitle") { block.Style = TextStyle("SubtitleTextBlockStyle"); AutomationProperties.SetHeadingLevel(block, AutomationHeadingLevel.Level2); }
+            if (line.Id is "ManageTitle" or "RecoveryTitle" or "ResumeTitle") { block.Style = TextStyle("SubtitleTextBlockStyle"); AutomationProperties.SetHeadingLevel(block, AutomationHeadingLevel.Level2); }
             else if (line.Id is "ManageCardTitle" or "ManageInstalledTitle" or "RecoverySafe" or "RecoveryBootState") block.Style = TextStyle("BodyStrongTextBlockStyle");
             AutomationProperties.SetAutomationId(block, line.Id);
             MaintenanceLines.Children.Add(block);
@@ -885,6 +1287,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         foreach (var action in view.Buttons)
         {
             var button = new Button { Content = action.Label, IsEnabled = action.Enabled };
+            if (action.Id == "ContinueSetup") button.Style = (Style)Application.Current.Resources["AccentButtonStyle"];
             AutomationProperties.SetAutomationId(button, action.Id);
             string id = action.Id, label = action.Label;
             button.Click += (_, _) => Maintenance_Click(id, label);
@@ -900,14 +1303,13 @@ public sealed partial class MainWindow : Window, IE2EDriveView
             case "CloseWindow": Close(); return;
             case "Reinstall": requestedPage = MigratePage.System; Configuration_Click(ConfigurationButton, new RoutedEventArgs()); return;
             case "ReadInstallation":
-                string? brandId = connector.AuthenticatedBrandId;
-                if (brandId is null) return;
-                maintenanceGate ??= new MaintenanceGate(connector, brandId);
-                var opening = maintenanceGate.OpenAsync();
-                RenderMaintenance();
-                await opening;
-                RenderMaintenance();
+                await OpenMaintenanceAsync();
                 return;
+            case "ContinueSetup":
+                // Windows started before the first boot (#270): one click
+                // reads the installation and restarts into it.
+                if (maintenanceGate?.State != MaintenanceGateState.Observed && !await OpenMaintenanceAsync()) return;
+                break;
         }
         var gate = maintenanceGate;
         if (gate is null || gate.State != MaintenanceGateState.Observed) return;
@@ -919,7 +1321,8 @@ public sealed partial class MainWindow : Window, IE2EDriveView
                 "KeepWindowsOnly" => MaintenanceActions.RestoreWindowsBoot,
                 "RepairBoot" => MaintenanceActions.RepairBoot,
                 "TryAgain" => MaintenanceActions.TryAgain,
-                "RestartIntoLinux" => MaintenanceActions.BootLinux,
+                "RestartIntoLinux" or "ContinueSetup" => MaintenanceActions.BootLinux,
+                "MoveLinux" => MaintenanceActions.MoveLinux,
                 _ => throw new InvalidDataException("Unsupported maintenance action"),
             },
             // The Recovery screen's Remove keeps the Linux data, as the legacy one did.
@@ -931,7 +1334,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         await preparing;
         RenderMaintenance();
         if (!gate.CanConfirm || gate.Grant is not { } grant) return;
-        string? question = MaintenanceText.Confirmation(grant, recovery, brand);
+        string? question = MaintenanceText.Confirmation(grant, recovery, BrandIdentity.ForScreens(brand, null));
         if (question is not null)
         {
             // The primary button names the action, as the button that opened it does.
@@ -952,6 +1355,20 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         RenderMaintenance();
         await confirming;
         RenderMaintenance();
+    }
+
+    // Opens the install session and reads the installation; true when the
+    // session is open for an action.
+    private async Task<bool> OpenMaintenanceAsync()
+    {
+        string? brandId = connector.AuthenticatedBrandId;
+        if (brandId is null) return false;
+        maintenanceGate ??= new MaintenanceGate(connector, brandId);
+        var opening = maintenanceGate.OpenAsync();
+        RenderMaintenance();
+        await opening;
+        RenderMaintenance();
+        return maintenanceGate.State == MaintenanceGateState.Observed;
     }
 
     private void UpdateConnection()
@@ -1030,7 +1447,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         if (page == MigratePage.Review && configuration is not null)
         {
             ReviewSummary.Children.Clear();
-            var lines = MigrateFlow.Review(configuration);
+            var lines = MigrateFlow.Review(configuration, account);
             for (int index = 0; index < lines.Count; index++)
             {
                 var line = new TextBlock { Text = lines[index], TextWrapping = TextWrapping.Wrap };
@@ -1083,7 +1500,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
 
     private void RenderStatus()
     {
-        var status = MigrateFlow.Status(controller.Connection, controller.Problem, configurationError is not null);
+        var status = MigrateFlow.Status(controller.Connection, controller.Problem, configurationError is not null, account);
         StatusTitle.Text = status.Title;
         StatusBody.Text = status.Body;
         Show(StatusBusy, status.Busy);
@@ -1155,8 +1572,12 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         bool checking = state is InstallGateState.Preparing or InstallGateState.Confirming;
         string hint = checking ? InstallGateStatus.Text
             : disabled == true ? (string.IsNullOrEmpty(error) ? InstallBlockedReason.Text : error) : "";
+        // The done screen says whether its MOK guide shows and is acknowledged.
+        bool mokShown = screen == DriveScreen.Done && MokGuidePanel.Visibility == Visibility.Visible;
+        bool mokAcknowledged = mokShown && MokReady.IsChecked == true;
+        if (screen == DriveScreen.Done) hint = MokGuide.DriveHint(mokShown, mokAcknowledged);
         return new(screen, disabled, hint, progress?.Step ?? "", screen == DriveScreen.Done ? null : error,
-            configuration?.SelectedImage?.ImageRef ?? "", configuration?.ObservedStorage);
+            configuration?.SelectedImage?.ImageRef ?? "", configuration?.ObservedStorage, mokShown, mokAcknowledged);
     }
 
     // The window's text for a failed configuration read: the exception type
@@ -1225,5 +1646,16 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         return gate.State is InstallGateState.Confirming or InstallGateState.Started or InstallGateState.Finished;
     }
 
-    Task IE2EDriveView.RebootAsync() => RebootNowAsync();
+    // A person reads the steps, then checks "I'm ready" above Restart now.
+    void IE2EDriveView.AcknowledgeMok()
+    {
+        if (MokReady.Visibility != Visibility.Visible) return;
+        MokReady.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
+        MokReady.IsChecked = true;
+    }
+
+    async Task IE2EDriveView.RebootAsync()
+    {
+        if (await RebootNowAsync() is string failure) throw new InvalidOperationException(failure);
+    }
 }

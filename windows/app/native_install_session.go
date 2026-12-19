@@ -34,6 +34,11 @@ type NativeInstallGrant struct {
 	// ReplaceWindows discloses the "Replace Windows" choice: the install also
 	// sets aside space on C: for Linux. Absent means install beside Windows.
 	ReplaceWindows bool `json:"replaceWindows,omitempty"`
+	// WindowsDriveClosed is the engine's sentence for an install from a
+	// standard account on a BitLocker C:. The install stages no recovery
+	// key, so Linux cannot open drive C: (standard_account_bitlocker.go).
+	// Empty means Linux gets the key as before.
+	WindowsDriveClosed string `json:"windowsDriveClosed,omitempty"`
 }
 
 // nativeInstallAuthority is the one-shot consent boundary from #606

@@ -100,6 +100,15 @@ public class NativeConfigurationImage
 
     [JsonPropertyName("contentVerified")]
     public bool ContentVerified { get; set; }
+
+    /// <summary>
+    /// Experimental: the image has not passed an install test, and this
+    /// channel offers it only to a person who turns on "Show experimental"
+    /// (#313). Such an image is not Admitted; a plan that sets
+    /// AllowExperimental may still name it.
+    /// </summary>
+    [JsonPropertyName("experimental")]
+    public bool Experimental { get; set; }
 }
 
 public class NativeConfigurationDefaults
@@ -157,6 +166,15 @@ public class NativeConfigurationStorage
 
     [JsonPropertyName("maximumRootDiskSizeGB")]
     public int MaximumRootDiskSizeGB { get; set; }
+
+    /// <summary>
+    /// NewVolume marks the offer of a new, unencrypted volume that the
+    /// install makes from free space on a BitLocker C: (newVolumeOffer).
+    /// DriveLetter is then "C", the drive that gives the space; Linux is
+    /// never stored on C: itself.
+    /// </summary>
+    [JsonPropertyName("newVolume")]
+    public bool NewVolume { get; set; }
 }
 
 /// <summary>
@@ -690,6 +708,21 @@ public class Image
     [JsonPropertyName("emoji")]
     public string Emoji { get; set; } = string.Empty;
 
+    /// <summary>
+    /// Logo and LogoDark link the project's official logo (LogoDark for dark
+    /// backgrounds), and Color is its brand colour as #rrggbb, all from its
+    /// bootables.org listing (catalog/README.md, "Logos and colours"). The
+    /// Windows shell loads the logo from the link; nothing here is bundled.
+    /// </summary>
+    [JsonPropertyName("logo")]
+    public string? Logo { get; set; }
+
+    [JsonPropertyName("logoDark")]
+    public string? LogoDark { get; set; }
+
+    [JsonPropertyName("color")]
+    public string? Color { get; set; }
+
     [JsonPropertyName("base")]
     public string Base { get; set; } = string.Empty;
 
@@ -746,6 +779,14 @@ public class Image
     /// </summary>
     [JsonPropertyName("mokEnroll")]
     public string? MokEnroll { get; set; }
+
+    /// <summary>
+    /// MinDiskGiB is the smallest Linux disk (root.disk), in GiB, the image
+    /// installs into: the catalog's measured minDiskGiB (catalog/README.md,
+    /// "Disk size"). Zero means the installer's floor, rootDiskFloorGiB.
+    /// </summary>
+    [JsonPropertyName("minDiskGiB")]
+    public int MinDiskGiB { get; set; }
 }
 
 /// <summary>
@@ -819,6 +860,16 @@ public class InstallConfig
     public bool ReplaceWindows { get; set; }
 
     /// <summary>
+    /// AllowExperimental is the person's "Show experimental" choice (#313).
+    /// On a channel that offers only tested images, it lets the plan name one
+    /// of the brand's own catalog entries that has not passed an install test
+    /// yet. It never admits a custom ref, an image an organization does not
+    /// allow, or one outside the brand's catalog. Default false.
+    /// </summary>
+    [JsonPropertyName("allowExperimental")]
+    public bool AllowExperimental { get; set; }
+
+    /// <summary>
     /// Flatpaks are the Flathub IDs of detected Windows apps the person kept
     /// checked (SPEC §4.3). Each must be one the engine detected on this
     /// computer; the deployer pre-installs them. Empty installs none.
@@ -846,6 +897,16 @@ public class InstallConfig
     /// </summary>
     [JsonPropertyName("faultInject")]
     public string? FaultInject { get; set; }
+
+    /// <summary>
+    /// SignedBy names the GitHub repository (owner/name) whose main branch
+    /// must have signed ImageRef, for a custom image (#212). Empty installs
+    /// as before. When set, the engine checks the signature with the bundled
+    /// helper before any change to the PC, downloads only the digest that it
+    /// checked, and the deployer installs only that download.
+    /// </summary>
+    [JsonPropertyName("signedBy")]
+    public string? SignedBy { get; set; }
 }
 
 /// <summary>
@@ -942,6 +1003,13 @@ public class RecoveryVerdict
 
     [JsonPropertyName("canRepairBoot")]
     public bool CanRepairBoot { get; set; }
+
+    /// <summary>
+    /// CanContinue: Windows started before the installed system recorded
+    /// its first boot, and one more one-shot into it is allowed (#270).
+    /// </summary>
+    [JsonPropertyName("canContinue")]
+    public bool CanContinue { get; set; }
 
     [JsonPropertyName("timestamp")]
     public string Timestamp { get; set; } = string.Empty;
@@ -1082,6 +1150,15 @@ public class NativeInstallGrant
     /// </summary>
     [JsonPropertyName("replaceWindows")]
     public bool ReplaceWindows { get; set; }
+
+    /// <summary>
+    /// WindowsDriveClosed is the engine's sentence for an install from a
+    /// standard account on a BitLocker C:. The install stages no recovery
+    /// key, so Linux cannot open drive C: (standard_account_bitlocker.go).
+    /// Empty means Linux gets the key as before.
+    /// </summary>
+    [JsonPropertyName("windowsDriveClosed")]
+    public string? WindowsDriveClosed { get; set; }
 }
 
 /// <summary>
@@ -1398,6 +1475,13 @@ public class UninstallInfo
 
     [JsonPropertyName("bootPending")]
     public bool BootPending { get; set; }
+
+    /// <summary>
+    /// FirstBootResumes counts the restarts the app armed while BootPending
+    /// (first_boot_resume.go); boot-linux refuses at maxFirstBootResumes.
+    /// </summary>
+    [JsonPropertyName("firstBootResumes")]
+    public int FirstBootResumes { get; set; }
 
     [JsonPropertyName("bootEvidence")]
     public FirstBootAssessment? BootEvidence { get; set; }
@@ -1727,4 +1811,12 @@ public class BundleInfo
     /// </summary>
     [JsonPropertyName("source")]
     public string? Source { get; set; }
+
+    /// <summary>
+    /// SignedBy is the GitHub repository whose signature on Digest the app
+    /// checked, for a custom image (#212). The deployer installs such an
+    /// image only from this bundle, never from the network.
+    /// </summary>
+    [JsonPropertyName("signedBy")]
+    public string? SignedBy { get; set; }
 }

@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"golang.org/x/sys/windows"
 )
 
 // runRecoverStartup executes the startup recovery task logic as SYSTEM.
@@ -76,6 +78,14 @@ func runRecoverStartup() error {
 		}
 	}
 
+	// What the firmware and GRUB say about the key request (#286), for the
+	// verdict below and for the E2E harness. Read-only.
+	if ls.State == StateDeployed {
+		writeMokObservationAtStartup(wootcDir(), imageNeedsMok(armed.ImageRef))
+	} else {
+		clearMokObservationIn(wootcDir())
+	}
+
 	verdict := EvaluateRecovery(armed, startedExists, ls, wootcDir())
 
 	switch verdict.Verdict {
@@ -87,22 +97,38 @@ func runRecoverStartup() error {
 		}
 		_ = os.Remove(armedPath())
 		_ = os.Remove(verdictPath())
+		_ = os.Remove(logonOpenRecordPath())
+		_ = removeLogonStatus()
+		clearFirstBootResumes()
 		return nil
 
 	case VerdictDeployed:
 		// Phase-2 pending or booted: keep armed and write verdict.
-		return writeRecoveryVerdict(verdict)
+		return writeVerdictAndLogonStatus(armed, verdict)
 
 	case VerdictNeverBooted, VerdictInterrupted, VerdictFailed:
 		// Disarm the one-shot bootsequence so subsequent boots stay in Windows.
 		// D1/D1b rule: keep ESP files intact.
 		_, _ = runCmd("bcdedit", "/deletevalue", "{fwbootmgr}", "bootsequence")
 		_, _ = runCmd("bcdedit", "/enum", "{fwbootmgr}")
-		return writeRecoveryVerdict(verdict)
+		return writeVerdictAndLogonStatus(armed, verdict)
 
 	default:
-		return writeRecoveryVerdict(verdict)
+		return writeVerdictAndLogonStatus(armed, verdict)
 	}
+}
+
+// writeVerdictAndLogonStatus writes the verdict, then the status a standard
+// account reads at logon. The verdict is the record; the status only
+// repeats what the person's account may know of it.
+func writeVerdictAndLogonStatus(armed ArmedState, verdict RecoveryVerdict) error {
+	if err := writeRecoveryVerdict(verdict); err != nil {
+		return err
+	}
+	if err := writeLogonStatus(armed, verdict); err != nil {
+		return fmt.Errorf("writing the logon status: %w", err)
+	}
+	return nil
 }
 
 // recoverBootTxnAtStartup applies bootTxnStartupAction to the boot-chain
@@ -132,6 +158,7 @@ func recoverBootTxnAtStartup(startedExists bool, ls LifecycleState) (bool, error
 		_ = os.Remove(filepath.Join(wootcDir(), "install", "bcd-guid.txt"))
 		_ = os.Remove(armedPath())
 		_ = os.Remove(verdictPath())
+		_ = removeLogonStatus()
 		writeState(StateFailed, StepInstallerMakingLinuxBootableOnYourMachine,
 			"setup stopped before the boot setup was finished; "+productName()+" removed its boot entry and Windows starts normally")
 		return true, nil
@@ -430,20 +457,22 @@ func runRecoverPrompt() error {
 	// The logon entry point reconciles the tasks as well: it can repair a
 	// drifted startup task even when that task can no longer start the
 	// engine itself.
-	if err := ensureRecoveryTasks(); err != nil {
-		return fmt.Errorf("reconciling recovery tasks at logon: %w", err)
+	//
+	// A standard account's logon task runs unelevated: it cannot read
+	// armed.json or change a task, so only the startup task reconciles.
+	var reconcileErr error
+	if windows.GetCurrentProcessToken().IsElevated() {
+		reconcileErr = ensureRecoveryTasks()
 	}
-	v, err := readRecoveryVerdict()
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil // no verdict
-		}
-		return err
+	// #276: open the app when this start offers Continue. Every other
+	// verdict, and every refusal, leaves the desktop as it is.
+	_, openErr := openAppAtLogon()
+	if reconcileErr != nil {
+		return fmt.Errorf("reconciling recovery tasks at logon: %w", reconcileErr)
 	}
-	if v.Verdict == VerdictHealthy || v.Verdict == VerdictDeployed {
-		return nil
+	if openErr != nil {
+		return fmt.Errorf("opening the app at logon: %w", openErr)
 	}
-	// Return nil so headless dispatcher or GUI launch handles the surface.
 	return nil
 }
 
@@ -485,6 +514,7 @@ func tryAgainFromArmed(noReboot bool) error {
 
 	// Reset lifecycle state and markers
 	writeState(StateArmed, "", "")
+	clearFirstBootResumes()
 	_ = os.Remove(deployerStartedPath())
 	_ = os.Remove(verdictPath())
 
@@ -545,6 +575,7 @@ func repairBootFromArmed(noReboot bool) error {
 
 	// Reset lifecycle markers
 	writeState(StateArmed, "", "")
+	clearFirstBootResumes()
 	_ = os.Remove(deployerStartedPath())
 	_ = os.Remove(verdictPath())
 

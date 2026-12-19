@@ -88,6 +88,9 @@ func captureBitLockerRecoveryKey(vol string) string { return "" }
 // writeBitLockerKey is Windows-only; the dev stub is a no-op.
 func writeBitLockerKey(key string) error { return nil }
 
+// discardBitLockerKey is Windows-only; the dev stub is a no-op.
+func discardBitLockerKey() error { return nil }
+
 func collectLook() error     { return nil }
 func collectWifi() error     { return nil }
 func collectPrinters() error { return nil }
@@ -135,6 +138,12 @@ func linuxRoomRecorded() (bool, error) { return false, nil }
 func armLinuxGraduation() error {
 	return fmt.Errorf("moving Linux into the space set aside for it is only available on Windows")
 }
+func cDriveBitLockerState() string { return "off" }
 func makeLinuxRoom(int) error {
 	return fmt.Errorf("setting aside space for Linux is only available on Windows")
+}
+
+// makeNewLinuxVolume is Windows-only: no new-volume offer exists elsewhere.
+func makeNewLinuxVolume(context.Context, InstallConfig, func(ProgressEvent)) (string, error) {
+	return "", fmt.Errorf("making a new drive for Linux is only available on Windows")
 }

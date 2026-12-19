@@ -373,3 +373,81 @@ def test_cell_pinned_digest_accepts_matching_manifest(fake_env, run_until):
     ctl.start(FileDestination(str(out)))
     run_until(lambda: flow.step is not Step.PROGRESS)
     assert flow.step is Step.DONE, (flow.error, ctl.details)
+
+
+def loaded(fake_env, run_until):
+    flow, ctl = controller(fake_env)
+    ctl.load_catalog()
+    run_until(lambda: flow.step is not Step.LOADING)
+    return flow, ctl
+
+
+def notices(flow):
+    seen = []
+    flow.connect(lambda f: seen.append(f.take_notice()))
+    return seen
+
+
+def test_bootables_link_checks_then_waits_on_step_two(fake_env, run_until):
+    flow, ctl = loaded(fake_env, run_until)
+    seen = notices(flow)
+    ctl.open_bootables("fake/known-os")
+    assert Notice.LINK_CHECKING in seen and flow.step is Step.CHOOSE
+    run_until(lambda: flow.step is Step.DESTINATION)
+    assert flow.source.bootables == "fake/known-os" and flow.source.signed_by == "fake/known-os"
+    assert flow.source.label == "Fake OS" and flow.destination is None
+    assert any("check-image --bootables fake/known-os" in line for line in ctl.details)
+    # The build names the listing only; the helper checks it again.
+    out = fake_env / "Downloads" / "known.iso"
+    out.parent.mkdir()
+    ctl.start(FileDestination(str(out)))
+    run_until(lambda: flow.step is not Step.PROGRESS)
+    assert flow.step is Step.DONE, (flow.error, ctl.details)
+    assert any("build --bootables fake/known-os --out" in line for line in ctl.details)
+
+
+def test_bootables_image_signed_by_another_repository_at_build_is_not_kept(fake_env, run_until, monkeypatch):
+    monkeypatch.setenv("FAKE_HELPER_BUILD_SIGNER", "someone/else")
+    flow, ctl = loaded(fake_env, run_until)
+    ctl.open_bootables("fake/known-os")
+    run_until(lambda: flow.step is Step.DESTINATION)
+    out = fake_env / "Downloads" / "known.iso"
+    out.parent.mkdir()
+    ctl.start(FileDestination(str(out)))
+    run_until(lambda: flow.step is not Step.PROGRESS)
+    assert flow.step is Step.ERROR and flow.error.kind == "image-mismatch"
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("listing,fail", [("fake/unknown-os", ""), ("fake/known-os", "check-image:signature")])
+def test_bootables_link_refused_selects_nothing(fake_env, run_until, monkeypatch, listing, fail):
+    if fail:
+        monkeypatch.setenv("FAKE_HELPER_FAIL", fail)
+    flow, ctl = loaded(fake_env, run_until)
+    seen = notices(flow)
+    ctl.open_bootables(listing)
+    run_until(lambda: Notice.LINK_REFUSED in seen)
+    assert flow.step is Step.CHOOSE and flow.source is None
+    assert flow.link_message  # the helper's sentence
+
+
+def test_bootables_link_during_a_job_is_refused(fake_env, run_until):
+    flow, ctl = loaded(fake_env, run_until)
+    flow.choose(SOURCE)
+    out = fake_env / "x.iso"
+    flow.start(FileDestination(str(out)))
+    seen = notices(flow)
+    ctl.open_bootables("fake/known-os")
+    assert seen == [Notice.LINK_BUSY] and flow.source is SOURCE
+    assert not any("check-image" in line for line in ctl.details)
+
+
+def test_newer_bootables_link_replaces_a_running_check(fake_env, run_until, monkeypatch):
+    monkeypatch.setenv("FAKE_HELPER_DELAY", "0.5")
+    flow, ctl = loaded(fake_env, run_until)
+    ctl.open_bootables("fake/known-os")
+    ctl.open_bootables("fake/other-os")
+    run_until(lambda: flow.step is Step.DESTINATION)
+    assert flow.source.bootables == "fake/other-os"
+    run_until(lambda: ctl._bootables_check is None)
+    assert flow.source.bootables == "fake/other-os"

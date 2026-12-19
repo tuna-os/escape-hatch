@@ -40,6 +40,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 import traceback
 import xml.etree.ElementTree as ET
@@ -188,17 +189,28 @@ def crypt_verify(password, stored):
 SU_ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C", "LC_ALL": "C"}
 
 
-def su_login(user, password, nonce, su=None, drop_privileges=True):
+def su_login(user, password, nonce, su=None, drop_privileges=True, caller=None):
     """A real PAM password login: an unprivileged process runs su, which
-    must authenticate the password through PAM before running anything."""
+    must authenticate the password through PAM before running anything.
+
+    caller is the account su runs from (default nobody). Dakota's su
+    requires pam_wheel use_uid: su from nobody is refused with "Permission
+    denied" before the password matters (run 48860901034), so check_account
+    runs su as the account itself, an administrator, which still has to give
+    its password."""
     su = su or shutil.which("su") or "/usr/bin/su"
     pid, fd = pty.fork()
     if pid == 0:
         try:
             if drop_privileges:
-                os.setgroups([])
-                os.setgid(65534)
-                os.setuid(65534)
+                if caller is None:
+                    os.setgroups([])
+                    os.setgid(65534)
+                    os.setuid(65534)
+                else:
+                    os.setgroups([g.gr_gid for g in grp.getgrall() if caller.pw_name in g.gr_mem])
+                    os.setgid(caller.pw_gid)
+                    os.setuid(caller.pw_uid)
             os.execve(su, [su, "-", user, "-c", f"echo {nonce}"], SU_ENV)
         finally:
             os._exit(127)
@@ -257,10 +269,10 @@ def check_account(header, account):
         problems.append("the Windows-chosen password does not match the account's hash")
     else:
         nonce = "WOOTC_LOGIN_" + os.urandom(6).hex()
-        ok, transcript = su_login(account.pw_name, password, nonce)
+        ok, transcript = su_login(account.pw_name, password, nonce, caller=account)
         if not ok:
             problems.append("PAM login with the chosen password failed: " + transcript)
-        bad_ok, _ = su_login(account.pw_name, password + "-wrong", nonce)
+        bad_ok, _ = su_login(account.pw_name, password + "-wrong", nonce, caller=account)
         if bad_ok:
             problems.append("PAM accepted a WRONG password: the login check proves nothing")
     if problems:
@@ -277,6 +289,237 @@ def check_account(header, account):
         emit("PASS" if actual == wanted else "FAIL", "hostname",
              f"static hostname {actual!r}" + ("" if actual == wanted else f", chosen on Windows {wanted!r}"))
     check_fullname(header, account)
+
+
+# The login keyring (#230). GDM's password login must hand the password to
+# the keyring daemon, or the first program that stores a secret asks "An
+# application wants access to the keyring Login, but it is locked". Dakota
+# ships oo7 (pam_oo7.so, /usr/libexec/oo7-daemon); other GNOME images ship
+# gnome-keyring. A daemon started with no password (GDM autologin) keeps the
+# Login keyring locked by design.
+PAM_DIRS = ("/etc/pam.d", "/usr/lib/pam.d")
+KEYRING_MODULES = ("pam_oo7.so", "pam_gnome_keyring.so")
+OO7_DAEMON = "/usr/libexec/oo7-daemon"
+LOGIN_COLLECTION = "/org/freedesktop/secrets/collection/login"
+
+
+def pam_lines(service, dirs=PAM_DIRS, depth=0):
+    """(type, tokens) for each rule of a PAM service, with include and
+    substack followed. The first directory that has the service wins."""
+    for directory in dirs:
+        path = os.path.join(directory, service)
+        if os.path.exists(path):
+            break
+    else:
+        return []
+    out = []
+    with open(path, encoding="utf-8", errors="replace") as stream:
+        for line in stream:
+            tokens = line.split("#", 1)[0].split()
+            if len(tokens) < 2:
+                continue
+            kind = tokens[0].lstrip("-")
+            if tokens[1] in ("include", "substack") and len(tokens) > 2 and depth < 4:
+                out += [(t, x) for t, x in pam_lines(tokens[2], dirs, depth + 1) if t == kind]
+            else:
+                out.append((kind, tokens))
+    return out
+
+
+def pam_keyring_module(service="gdm-password", dirs=PAM_DIRS):
+    """The keyring module the service runs in both auth (to read the
+    password) and session (to start or unlock the daemon), or None."""
+    rules = pam_lines(service, dirs)
+    for module in KEYRING_MODULES:
+        kinds = {kind for kind, tokens in rules if module in tokens}
+        if {"auth", "session"} <= kinds:
+            return module
+    return None
+
+
+OO7_PROBE = r"""
+IFS= read -r pw || true
+printf '%s' "$pw" | "$1" --login >"$2" 2>&1 &
+daemon=$!
+i=0
+until busctl --user status org.freedesktop.secrets >/dev/null 2>&1 || [ "$i" -ge 50 ]; do
+    sleep 0.2; i=$((i + 1))
+done
+echo "LOCKED=$(busctl --user get-property org.freedesktop.secrets "$3" org.freedesktop.Secret.Collection Locked 2>&1)"
+if [ "$4" = store ]; then
+    echo wootc-e2e | secret-tool store --label=wootc-e2e-probe wootc-e2e probe >/dev/null 2>&1
+    echo "STORED=$?"
+fi
+kill "$daemon" 2>/dev/null
+wait "$daemon" 2>/dev/null
+true
+"""
+
+
+# The probe runs on a new session bus that only it uses, never the user's own
+# bus: a second oo7-daemon there would take the name from the real one.
+# dbus-run-session (dbus-daemon) starts such a bus. Images that ship only
+# dbus-broker (Bluefin, Aurora) have no dbus-run-session; there
+# dbus-broker-launch serves the bus on a listening socket that it receives the
+# way systemd socket activation hands it over (fd 3, LISTEN_FDS, LISTEN_PID).
+# The launcher's own session.conf makes every service file activatable through
+# systemd. On this bus there is no systemd: a call to such a name (secret-tool
+# asks org.freedesktop.systemd1) waits for the activation until it times out.
+# This configuration has no service directories, so nothing is activatable
+# and such a call fails at once, as it does under dbus-run-session.
+BROKER_LAUNCH = 'LISTEN_PID=$$ LISTEN_FDS=1 exec dbus-broker-launch --scope user --config-file "$0"'
+BROKER_CONFIG = """<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig>
+  <type>session</type>
+  <policy context="default">
+    <allow send_destination="*" eavesdrop="true"/>
+    <allow eavesdrop="true"/>
+    <allow own="*"/>
+  </policy>
+</busconfig>
+"""
+
+
+def broker_command(fd):
+    """The shell command that hands the listening socket fd to
+    dbus-broker-launch as fd 3. The shell moves it: Popen closes the fds that
+    are not in pass_fds after preexec_fn runs, so a dup2 there is lost."""
+    move = "" if fd == 3 else f"exec 3<&{int(fd)} {int(fd)}<&-; "
+    return move + BROKER_LAUNCH
+
+
+def private_bus_tool():
+    """The command that can start a private session bus here, or None."""
+    for tool in ("dbus-run-session", "dbus-broker-launch"):
+        if shutil.which(tool):
+            return tool
+    return None
+
+
+@contextlib.contextmanager
+def private_session_bus(directory, env):
+    """Yield (argv prefix, env): a command run with them talks to a new
+    session bus that exists only for it. The bus socket goes in directory."""
+    if private_bus_tool() == "dbus-run-session":
+        yield ["dbus-run-session", "--"], env
+        return
+    sockets = tempfile.mkdtemp(prefix="bus-", dir=directory)
+    path = os.path.join(sockets, "bus")
+    config = os.path.join(sockets, "session.conf")
+    with open(config, "w", encoding="utf-8") as stream:
+        stream.write(BROKER_CONFIG)
+    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    listener.bind(path)
+    listener.listen(64)
+    fd = listener.fileno()
+    # The launcher connects to the bus it serves (under systemd that is
+    # $XDG_RUNTIME_DIR/bus); without an address it stops with ENOMEDIUM.
+    env = {**env, "DBUS_SESSION_BUS_ADDRESS": f"unix:path={path}"}
+    broker = subprocess.Popen(["sh", "-c", broker_command(fd), config], env=env, pass_fds=(fd,),
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    listener.close()
+    try:
+        yield [], env
+    finally:
+        broker.terminate()
+        try:
+            broker.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            broker.kill()
+            broker.wait()
+        shutil.rmtree(sockets, ignore_errors=True)
+
+
+def oo7_login(account, data_home, password, store=False):
+    """Start oo7-daemon the way pam_oo7 does after a password login, on a
+    private session bus, and report whether the Login keyring is locked."""
+    env = {"PATH": "/usr/bin:/bin", "LANG": "C", "HOME": account.pw_dir, "XDG_DATA_HOME": data_home,
+           "USER": account.pw_name, "LOGNAME": account.pw_name}
+    log = os.path.join(data_home, "oo7-daemon.log")
+    with private_session_bus(data_home, env) as (prefix, bus_env):
+        out = run(prefix + ["sh", "-c", OO7_PROBE, "sh", OO7_DAEMON, log, LOGIN_COLLECTION,
+                            "store" if store else "lookup"], input=password + "\n", env=bus_env, timeout=60)
+    locked = re.search(r"^LOCKED=b (true|false)$", out.stdout, re.M)
+    stored = re.search(r"^STORED=(\d+)$", out.stdout, re.M)
+    try:
+        with open(log, encoding="utf-8", errors="replace") as stream:
+            text = re.sub(r"\x1b\[[0-9;]*m", "", stream.read())
+        tail = " | ".join(line.split(" ", 1)[-1] for line in text.splitlines()
+                          if (" WARN " in line or " ERROR " in line) and "keyring" in line)[-240:]
+    except OSError:
+        tail = ""
+    return {"locked": locked.group(1) if locked else None, "stored": stored.group(1) if stored else None,
+            "out": " ".join(re.findall(r"^(?:LOCKED|STORED)=.*$", out.stdout, re.M)) or out.stderr[-160:],
+            "log": tail}
+
+
+def oo7_probe(account, password):
+    """In the user's context, on a copy of the user's keyrings: the chosen
+    password opens the Login keyring (a new one, or the one already there),
+    and a wrong password does not."""
+    data_home = tempfile.mkdtemp(prefix="wootc-e2e-keyring-")
+    try:
+        existing = os.path.join(account.pw_dir, ".local/share/keyrings")
+        found = sorted(os.listdir(os.path.join(existing, "v1"))) if os.path.isdir(os.path.join(existing, "v1")) else []
+        if os.path.isdir(existing):
+            shutil.copytree(existing, os.path.join(data_home, "keyrings"))
+        right = oo7_login(account, data_home, password, store=True)
+        written = os.path.exists(os.path.join(data_home, "keyrings/v1/login.keyring"))
+        wrong = oo7_login(account, data_home, password + "-wrong")
+        return {"existing": found, "right": right, "written": written, "wrong": wrong}
+    finally:
+        shutil.rmtree(data_home, ignore_errors=True)
+
+
+def user_runs(uid, name):
+    """A process of this uid whose command name is name (from /proc)."""
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit():
+            continue
+        try:
+            if os.stat(f"/proc/{pid}").st_uid == uid and open(f"/proc/{pid}/comm").read().strip() == name[:15]:
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def check_login_keyring(header, account):
+    category = "login-keyring"
+    if not any(os.path.exists(os.path.join(d, "gdm-password")) for d in PAM_DIRS):
+        emit("SKIP", category, "no GDM password login on this image (not GNOME)")
+        return
+    module = pam_keyring_module()
+    if not module:
+        emit("FAIL", category, "gdm-password runs no keyring module in auth and session: "
+             "the first login would ask for the Login keyring password")
+        return
+    password = header.get("password", "")
+    if module != "pam_oo7.so" or not os.access(OO7_DAEMON, os.X_OK):
+        emit("PASS", category, f"gdm-password unlocks the login keyring with {module} "
+             "(the daemon check runs on oo7 images only)")
+        return
+    if not password or not private_bus_tool() or not shutil.which("busctl"):
+        emit("FAIL", category, "cannot run the oo7 check: no password, no dbus-run-session or "
+             "dbus-broker-launch for a private session bus, or no busctl")
+        return
+    if user_runs(account.pw_uid, "oo7-daemon"):
+        emit("SKIP", category, "an oo7-daemon of the user runs already; a second one would take its PAM socket")
+        return
+    seen = as_user(account, oo7_probe, account, password)
+    right, wrong = seen["right"], seen["wrong"]
+    problems = []
+    if right["locked"] != "false":
+        problems.append(f"the password chosen on Windows leaves the Login keyring locked ({right['out']} {right['log']})")
+    elif right["stored"] != "0" or not seen["written"]:
+        problems.append(f"no secret could be stored in the unlocked Login keyring ({right['out']})")
+    if wrong["locked"] != "true":
+        problems.append(f"a wrong password did not leave the Login keyring locked ({wrong['out']}): the check proves nothing")
+    what = ("the keyring already in the home (" + ", ".join(seen["existing"]) + ")") if seen["existing"] else "a new Login keyring"
+    emit("FAIL" if problems else "PASS", category, "; ".join(problems) if problems else
+         f"gdm-password hands the password to {module}; oo7-daemon opens {what} with the password "
+         "chosen on Windows, and keeps it locked for a wrong one")
 
 
 def check_fullname(header, account):
@@ -989,6 +1232,7 @@ def main():
     header, raw_header, rows = read_manifest(MANIFEST)
     account = pwd.getpwnam(header.get("linuxUser", "wootc"))
     for name, check in (("account", lambda: check_account(header, account)),
+                        ("login-keyring", lambda: check_login_keyring(header, account)),
                         ("folders", lambda: check_folders(header, rows, account)),
                         ("office", lambda: check_office(header, rows, account)),
                         ("apps", lambda: check_apps(header, rows, account)),

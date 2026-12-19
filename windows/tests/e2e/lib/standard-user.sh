@@ -1,0 +1,245 @@
+# shellcheck shell=bash
+# Standard-account install: WOOTC_E2E_NATIVE_STANDARD_USER=1 or
+# --standard-user. Needs the native GUI install with an unelevated shell.
+#
+# Many family PCs have a standard account for the person who uses the PC and
+# an administrator account for whoever set it up. This cell installs from
+# such a standard account:
+#   1. A local standard account (Users only, never Administrators) is created
+#      and Windows restarts into it by autologon.
+#   2. The native shell starts in that account. Each engine request becomes
+#      the Windows UAC credential prompt on the secure desktop.
+#   3. The harness cannot click on the secure desktop from inside the guest
+#      (the prompt runs as SYSTEM on its own desktop). It types the fixture
+#      administrator's password through the hypervisor's keyboard (QEMU
+#      sendkey), as a person at the keyboard does. PromptOnSecureDesktop stays
+#      at its default (1): the prompt is observed exactly as shipped.
+#   4. Each prompt is captured before and after the password, so the
+#      artifact shows what Windows asked.
+#
+# What this does not prove: the logon reopen after MokManager (#276) for a
+# standard account, which needs an image that enrolls a key, and a person
+# choosing No. See the PR that added this cell.
+#
+# Needs qga_powershell, qga_restart_windows, gui_wait_interactive_session,
+# vm_screendump, demo_sendkeys, info/pass/warn/fail/infra_fail/product_pass.
+
+STANDARD_USER_NAME="wootcperson"
+# gui_prepare_account (lib/gui-session.sh) accepts this autologon account.
+# shellcheck disable=SC2034 # read by lib/gui-session.sh
+GUI_STANDARD_ACCOUNT="$STANDARD_USER_NAME"
+STANDARD_USER_SID=""
+STANDARD_USER_PROMPTS=0
+STANDARD_USER_LAST_CONSENT=""
+STANDARD_USER_LAST_TYPED=0
+# The fixture administrator's password: Dockur's PASSWORD (compose.yml).
+STANDARD_USER_ADMIN_PASSWORD="${WOOTC_E2E_ADMIN_PASSWORD:-wootc-test-123!}"
+
+# QEMU sendkey names for one password. Prints nothing and returns 1 for a
+# character it cannot type.
+standard_user_keys() {
+    local text="$1" i c keys=()
+    for ((i = 0; i < ${#text}; i++)); do
+        c="${text:i:1}"
+        case "$c" in
+            [a-z0-9]) keys+=("$c") ;;
+            [A-Z]) keys+=("shift-${c,,}") ;;
+            -) keys+=(minus) ;;
+            !) keys+=(shift-1) ;;
+            .) keys+=(dot) ;;
+            _) keys+=(shift-minus) ;;
+            *) return 1 ;;
+        esac
+    done
+    printf '%s\n' "${keys[@]}"
+}
+
+# "true" when this run starts the app from the Run box (a standard account).
+standard_user_launch_flag() {
+    if [ "${STANDARD_USER:-false}" = true ]; then echo true; else echo false; fi
+}
+
+# Starts the app as a person does: Win+R, the launcher's name, Enter. Explorer
+# owns the foreground, so the shell it starts may show the UAC prompt in
+# front; a scheduled task's process may not (run 50216849226). The name has
+# only letters and a dash, which the VM keyboard types the same on any layout.
+STANDARD_USER_LAUNCH_NAME="wootc-e2e-launch"
+standard_user_keyboard_launch() {
+    local name="${1:-$STANDARD_USER_LAUNCH_NAME}" keys
+    keys=$(standard_user_keys "$name") || return 1
+    info "  standard-account: starting the app from the Run box (Win+R, ${name}, Enter)"
+    # A display that went dark spends the first key on waking up (run
+    # 50279784579 reopened the app 29 min after sign-in: black screen, no
+    # Run box, no prompt). Shift types nothing.
+    demo_sendkeys shift || true
+    sleep 2
+    demo_sendkeys meta_l-r || return 1
+    sleep 3
+    # shellcheck disable=SC2046 # one sendkey name per word
+    demo_sendkeys $keys ret || return 1
+    vm_screendump "standard-user-run-box" >/dev/null 2>&1 || true
+    return 0
+}
+
+# Brings the shell to the front before the directive drives it. A person
+# clicks Check this PC, so the shell owns the foreground when it asks for
+# elevation again. The directive gives it no input: after the first prompt
+# closed nothing was in front, the second prompt waited on the taskbar and
+# the password went to Windows Search (run 50240595630). The shell is the
+# only window, so Alt+Tab brings it forward.
+standard_user_focus_shell() {
+    info "  standard-account: bringing the app to the front (Alt+Tab), as a click on it would"
+    demo_sendkeys alt-tab || warn "  standard-account: sendkey failed"
+    sleep 2
+    vm_screendump "standard-user-focus" >/dev/null 2>&1 || true
+    return 0
+}
+
+# Creates the standard account, makes it the autologon account and restarts
+# Windows into it.
+standard_user_prepare() {
+    local pw out
+    pw="$(head -c 32 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 16)Aa1"
+    step "Standard account: create ${STANDARD_USER_NAME} (Users only) and sign in to it"
+    # shellcheck disable=SC2016 # PowerShell variables are literal.
+    out=$(qga_powershell '$ErrorActionPreference = "Stop"
+$name = "'"$STANDARD_USER_NAME"'"
+$pw = ConvertTo-SecureString "'"$pw"'" -AsPlainText -Force
+if (Get-LocalUser -Name $name -ErrorAction SilentlyContinue) { Remove-LocalUser -Name $name }
+$u = New-LocalUser -Name $name -Password $pw -FullName "Wootc Person" -PasswordNeverExpires -AccountNeverExpires
+# New-LocalUser may already have added it to Users; adding twice throws.
+try { Add-LocalGroupMember -SID "S-1-5-32-545" -Member $u -ErrorAction Stop } catch { if ($_.FullyQualifiedErrorId -notlike "MemberExists*") { throw } }
+# The administrator who answers the UAC prompt. Its fixture password can be
+# expired or marked change-at-next-logon, and UAC then refuses the right
+# password with "The password for this account has expired" (run
+# 50229881887). Set the same password again and stop it expiring.
+# The fixture administrator is the autologon account before this step (wootc
+# or Docker, by runner; run 50235201709 had no wootc). On a re-run the
+# autologon account may already be the standard one: then take the one
+# enabled local administrator that is neither it nor the built-in -500.
+$adminName = [string](Get-ItemProperty -LiteralPath "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon").DefaultUserName
+if (-not $adminName -or $adminName -eq $name) { $adminName = (Get-LocalUser | Where-Object { $_.Enabled -and $_.Name -ne $name -and $_.SID.Value -notlike "*-500" -and ((net.exe localgroup Administrators) -contains $_.Name) } | Select-Object -First 1).Name }
+if (-not $adminName) { throw "no fixture administrator found" }
+$adminPw = ConvertTo-SecureString "'"$STANDARD_USER_ADMIN_PASSWORD"'" -AsPlainText -Force
+Set-LocalUser -Name $adminName -Password $adminPw -PasswordNeverExpires $true
+$admin = Get-LocalUser -Name $adminName
+if ($null -ne $admin.PasswordExpires) { throw "the administrator password still expires" }
+Write-Output ("admin: " + $adminName + " password reset, never expires; last set " + $admin.PasswordLastSet)
+# Get-LocalGroupMember throws on an unresolvable member; net.exe does not.
+$adminText = (net.exe localgroup Administrators) -join "`n"
+if ($adminText -match ("(?m)^(.*\\)?" + [regex]::Escape($name) + "\s*$")) { throw "the standard account is an administrator" }
+$sys = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System"
+# 3 is the Windows default: a standard account is asked for credentials.
+Set-ItemProperty -LiteralPath $sys -Name ConsentPromptBehaviorUser -Value 3 -Type DWord
+# The run drives the keyboard up to an hour after sign-in; a dark or sleeping
+# display swallows the first keys (run 50279784579).
+powercfg.exe /change monitor-timeout-ac 0 | Out-Null
+powercfg.exe /change standby-timeout-ac 0 | Out-Null
+# The first sign-in of a new account opens the Edge welcome page in front. The
+# UAC prompt of a window that is not in front waits as a flashing taskbar
+# button, and the typed password goes to Edge (run 50205712303).
+$edge = "HKLM:\SOFTWARE\Policies\Microsoft\Edge"
+New-Item -Path $edge -Force | Out-Null
+Set-ItemProperty -LiteralPath $edge -Name HideFirstRunExperience -Value 1 -Type DWord
+Set-ItemProperty -LiteralPath $edge -Name StartupBoostEnabled -Value 0 -Type DWord
+$wl = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"
+Set-ItemProperty -LiteralPath $wl -Name AutoAdminLogon -Value "1"
+Set-ItemProperty -LiteralPath $wl -Name DefaultUserName -Value $name
+Set-ItemProperty -LiteralPath $wl -Name DefaultPassword -Value "'"$pw"'"
+Set-ItemProperty -LiteralPath $wl -Name DefaultDomainName -Value "."
+$p = Get-ItemProperty -LiteralPath $sys
+$admins = ((net.exe localgroup Administrators) | Where-Object { $_ -and $_ -notmatch "^(Alias|Comment|Members|---|The command)" }) -join ","
+Write-Output ("uac: ConsentPromptBehaviorUser=" + $p.ConsentPromptBehaviorUser + " PromptOnSecureDesktop=" + $p.PromptOnSecureDesktop + " EnableLUA=" + $p.EnableLUA)
+Write-Output ("administrators: " + $admins)
+Write-Output ("standard-user-ready sid=" + $u.SID.Value)' 2>&1 | tr -d '\r') || {
+        printf '%s\n' "$out" | sed 's/^/    /'
+        infra_fail "standard-account: could not create the standard account"
+        return 1
+    }
+    printf '%s\n' "$out" | grep -v '^standard-user-ready' | sed 's/^/    /'
+    STANDARD_USER_SID=$(printf '%s\n' "$out" | sed -n 's/^standard-user-ready sid=\(S-1-5-21-[0-9-]*\)$/\1/p')
+    [ -n "$STANDARD_USER_SID" ] || { infra_fail "standard-account: the guest did not report the account"; return 1; }
+    qga_restart_windows "Windows into the standard account" 600 || return 1
+    gui_wait_interactive_session 300 || return 1
+    out=$(qga_powershell '(Get-CimInstance Win32_ComputerSystem).UserName' 2>/dev/null | tr -d '\r')
+    case "$out" in
+        *"\\$STANDARD_USER_NAME") pass "Windows signed in to the standard account $out ($STANDARD_USER_SID)" ;;
+        *) infra_fail "standard-account: the interactive account is '$out', not $STANDARD_USER_NAME"; return 1 ;;
+    esac
+}
+
+# Prints the PID of consent.exe, the UAC prompt, or nothing. Never fails:
+# no prompt yet, or a QGA call that fails, is "nothing", and the wait loops
+# that call standard_user_answer_uac ask again on their next pass. Under
+# set -e and pipefail, a failed probe inside the pipeline aborted the whole
+# run (run 50201392457).
+standard_user_consent_pid() {
+    local out
+    # shellcheck disable=SC2016
+    out=$(qga_powershell '$p = Get-Process consent -ErrorAction SilentlyContinue | Select-Object -First 1; if ($p) { Write-Output ("consent=" + $p.Id) }' 2>/dev/null) || out=""
+    local line
+    while IFS= read -r line; do
+        line=${line%$'\r'}
+        if [[ "$line" =~ ^consent=([0-9]+)$ ]]; then
+            printf '%s\n' "${BASH_REMATCH[1]}"
+            break
+        fi
+    done <<< "$out"
+    return 0
+}
+
+# Answers a UAC credential prompt that is on screen: captures it, types the
+# fixture administrator's password with the hypervisor's keyboard, captures
+# again. Call it from every wait loop while the shell runs. Returns 0 always;
+# a prompt it cannot answer leaves the run to its own deadlines.
+standard_user_answer_uac() {
+    [ "${STANDARD_USER:-false}" = true ] || return 0
+    local pid now keys
+    pid=$(standard_user_consent_pid)
+    [ -n "$pid" ] || return 0
+    now=$(date +%s)
+    # One answer per prompt; the same prompt is typed again only when it is
+    # still there 30 s later (the first keys landed before it had focus).
+    if [ "$pid" = "$STANDARD_USER_LAST_CONSENT" ] && [ $((now - STANDARD_USER_LAST_TYPED)) -lt 30 ]; then
+        return 0
+    fi
+    if [ "$pid" != "$STANDARD_USER_LAST_CONSENT" ]; then
+        STANDARD_USER_PROMPTS=$((STANDARD_USER_PROMPTS + 1))
+        STANDARD_USER_LAST_CONSENT="$pid"
+    fi
+    keys=$(standard_user_keys "$STANDARD_USER_ADMIN_PASSWORD") || { warn "  standard-account: the administrator password has a character sendkey cannot type"; return 0; }
+    # The prompt draws after consent.exe starts.
+    sleep 3
+    info "  standard-account: UAC prompt $STANDARD_USER_PROMPTS (consent.exe $pid) on screen; typing the administrator's password through the VM keyboard"
+    vm_screendump "standard-user-uac-$STANDARD_USER_PROMPTS" || warn "  standard-account: screendump failed"
+    # shellcheck disable=SC2046 # one sendkey name per word
+    demo_sendkeys $keys ret || warn "  standard-account: sendkey failed"
+    STANDARD_USER_LAST_TYPED=$(date +%s)
+    sleep 4
+    vm_screendump "standard-user-uac-$STANDARD_USER_PROMPTS-after" || warn "  standard-account: screendump failed"
+    return 0
+}
+
+# Positive evidence only: an install-purpose engine from the installed
+# package, at high integrity (0x3000), elevated, as another account than the
+# standard account's shell (the administrator who typed the password).
+gui_native_engine_elevated_for_standard_user() {
+    local out="${1//$'\r'/}" sid
+    printf '%s\n' "$out" | grep -qx 'native-integrity-done' || return 1
+    sid=$(gui_native_integrity_shell_sid "$out") || return 1
+    [ -n "$STANDARD_USER_SID" ] && [ "$sid" = "$STANDARD_USER_SID" ] || return 1
+    printf '%s\n' "$out" | grep '^native-integrity: role=engine-install ' \
+        | grep -iE "^native-integrity: role=engine-install pid=[0-9]+ rid=0x3000 elevated=1 sid=S-1-5-21-[0-9-]+ path=$(gui_native_integrity_path_re 'wootc-engine\.exe')$" \
+        | grep -vq "sid=${sid} "
+}
+
+# gui_install_arm's first step on a standard-account run: sign in to the
+# standard account; the seed then goes to that account, not the fixture's.
+standard_user_arm() {
+    standard_user_prepare || { capture_vm_diagnostics; exit 1; }
+    # Nothing else may hold the foreground when the shell asks for elevation:
+    # close an Edge window the first sign-in opened before the policy applied.
+    qga_powershell 'Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue' >/dev/null 2>&1 || true
+    # shellcheck disable=SC2034 # read by run-e2e.sh seeding
+    WOOTC_GUEST_USER=""
+}

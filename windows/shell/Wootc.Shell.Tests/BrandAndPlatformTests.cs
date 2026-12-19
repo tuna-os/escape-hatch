@@ -94,4 +94,67 @@ public sealed class BrandAndPlatformTests
         string setup = File.ReadAllText(Path.Combine(Repository, "shell", "packaging", "preview.iss"));
         Assert.Equal($"10.0.{MinimumOs.Build}", Regex.Match(setup, @"^MinVersion=(\S+)\s*$", RegexOptions.Multiline).Groups[1].Value);
     }
+
+    private static ConfigurationImage Image(string name, string imageRef, string desktop = "", string distinguisher = "") =>
+        new(name.ToLowerInvariant(), name, imageRef, "green", true, "", false, "", true, desktop, "", distinguisher);
+
+    [Theory]
+    [MemberData(nameof(ShippedBrands))]
+    public void OnlyBrandsWithoutTheirOwnCatalogAreVendorNeutral(string id)
+    {
+        var brand = JsonSerializer.Deserialize<Branding>(File.ReadAllText(Path.Combine(Repository, "app", "branding", id, "brand.json")))!;
+        bool neutral = BrandIdentity.IsVendorNeutral(brand);
+        Assert.Equal(brand.Catalog.Count == 0, neutral);
+        var bluefin = Image("Bluefin", "ghcr.io/ublue-os/bluefin:stable");
+        if (neutral)
+        {
+            // Nothing in a neutral header names the brand's distribution
+            // until the person picks a system, and then it names that system.
+            Assert.NotEqual(brand.Name, BrandIdentity.Subtitle(brand, null));
+            Assert.Equal(MigrateFlow.ImageTitle(bluefin), BrandIdentity.Subtitle(brand, bluefin));
+            Assert.Equal(MigrateFlow.ImageTitle(bluefin), BrandIdentity.TitleBarSubtitle(brand, bluefin));
+            // The install and done pages name the system being installed.
+            Assert.Equal(MigrateFlow.ImageTitle(bluefin), BrandIdentity.SystemName(brand, bluefin));
+        }
+        else
+        {
+            // A vendor's own build keeps its name whatever is picked.
+            Assert.Equal(brand.Name, BrandIdentity.Subtitle(brand, null));
+            Assert.Equal(brand.Name, BrandIdentity.Subtitle(brand, bluefin));
+            Assert.Equal("", BrandIdentity.TitleBarSubtitle(brand, bluefin));
+            Assert.Equal(brand.Name, BrandIdentity.SystemName(brand, bluefin));
+        }
+        Assert.Equal(brand.Name, BrandIdentity.SystemName(brand, null));
+        // Screen text: a neutral build never calls the installed system by
+        // the brand's own distribution, and the brand itself is untouched.
+        string name = brand.Name;
+        var manage = BrandIdentity.ForScreens(brand, null);
+        var install = BrandIdentity.ForScreens(brand, bluefin);
+        Assert.Equal(name, brand.Name);
+        if (neutral)
+        {
+            Assert.Equal(BrandIdentity.NeutralSystemName, manage.Name);
+            Assert.Equal(MigrateFlow.ImageTitle(bluefin), install.Name);
+            Assert.DoesNotContain(name, MaintenanceText.ManageTitle(manage));
+            Assert.DoesNotContain(name, MigrateFlow.WayBack(manage));
+            Assert.Equal(brand.ProductName, manage.ProductName);
+            Assert.True(BrandIdentity.IsVendorNeutral(manage));
+        }
+        else
+        {
+            Assert.Same(brand, manage);
+            Assert.Same(brand, install);
+        }
+        Assert.Equal("", BrandIdentity.TitleBarSubtitle(brand, null));
+    }
+
+    [Fact]
+    public void ASystemsMarkIsTheFirstLetterOfItsDisplayedName()
+    {
+        Assert.Equal("B", BrandIdentity.Monogram(Image("Bluefin", "ghcr.io/ublue-os/bluefin:stable")));
+        Assert.Equal("T", BrandIdentity.Monogram(Image("Yellowfin", MigrateFlow.TunaOSRegistry + "yellowfin:gnome", "GNOME", "AlmaLinux Kitten")));
+        Assert.Equal("Z", BrandIdentity.Monogram("  zirconium"));
+        Assert.Equal("É", BrandIdentity.Monogram("élan"));
+        Assert.Equal("", BrandIdentity.Monogram("— ·"));
+    }
 }

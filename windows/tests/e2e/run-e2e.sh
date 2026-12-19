@@ -113,6 +113,13 @@ REPLACE_WINDOWS=false
 [ "${WOOTC_E2E_REPLACE_WINDOWS:-0}" = 1 ] && REPLACE_WINDOWS=true
 # "Remove Windows" stage 4 (media-writer#35): see lib/remove-windows.sh.
 REMOVE_WINDOWS=false
+# Let the first MokManager countdown run out (#286): see lib/mok.sh.
+MOK_MISS_FIRST=false
+[ "${WOOTC_E2E_MOK_MISS_FIRST:-0}" = 1 ] && MOK_MISS_FIRST=true
+# Install from a standard account with an administrator's password:
+# see lib/standard-user.sh.
+STANDARD_USER=false
+[ "${WOOTC_E2E_NATIVE_STANDARD_USER:-0}" = 1 ] && STANDARD_USER=true
 for arg in "$@"; do
     case "$arg" in
         --skip-build)   SKIP_BUILD=true ;;
@@ -123,6 +130,8 @@ for arg in "$@"; do
         --uninstall-check) WOOTC_E2E_UNINSTALL=1 ;;  # after Windows returns: prove leaving works
         --replace-windows) REPLACE_WINDOWS=true ;;  # #35 stage 1: make room after C:, then give it back
         --remove-windows) REMOVE_WINDOWS=true ;;  # #35 stage 4: after stage 3, delete Windows; the run ends in Linux
+        --mok-miss-first) MOK_MISS_FIRST=true ;;  # #286: let the first MokManager countdown run out, then recover (from Windows, or from Linux on a Fedora-signed kernel)
+        --standard-user) STANDARD_USER=true ;;  # install from a standard account; type the admin password at UAC
         --fault-inject=*) FAULT_INJECT="${arg#--fault-inject=}" ; RECOVERY_CHECK=true ;;
         --recovery-check) RECOVERY_CHECK=true ;;
         --offline)      OFFLINE=true ;;  # guest has no NIC; deploy from a pre-staged bundle (#217)
@@ -171,6 +180,51 @@ if [ "$REPLACE_WINDOWS" = true ]; then
     # The migration suite stays advisory here: see migration_record.
     export WOOTC_E2E_MIGRATION_ADVISORY=1
     export WOOTC_E2E_DISK_SIZE="${WOOTC_E2E_DISK_SIZE:-160G}"
+fi
+# The BitLocker GUI cell: C: is encrypted, so the engine makes a new volume
+# for Linux from free space on C:. For the 30 GB directive disk the engine
+# needs about 76 GiB free on C: (the disk, its working space, headroom, and
+# 20 GiB kept for Windows). Windows 11 on the default 80G disk leaves only
+# 56 to 65 GiB free (runs 49425534811, 49257556657). The disk is sparse, so a
+# larger size costs nothing until it is used. A restored base image keeps
+# its small C:, so this cell needs a full Windows install.
+if [ "$GUI_INSTALL" = true ] && [ "${WOOTC_E2E_BITLOCKER:-off}" = on ]; then
+    if [ -n "${WOOTC_E2E_SNAPSHOT_IN:-}" ]; then
+        echo "[FAIL] --gui-install with WOOTC_E2E_BITLOCKER=on needs a full Windows install, not a restored base image" >&2
+        exit 2
+    fi
+    export WOOTC_E2E_DISK_SIZE="${WOOTC_E2E_DISK_SIZE:-160G}"
+fi
+# An image whose catalog entry sets minDiskGiB (catalog/README.md, "Disk
+# size") gets a Linux disk of at least that size, in both the GUI directive
+# (gui-drive-directive.py) and the script path (RootDiskGiB below). Windows
+# must then hold the larger disk beside the deployer's working space, so the
+# guest disk grows to image_disk.py's size. A restored base image keeps its
+# 80G disk and its small C: even when the disk grows, so such a run does a
+# full Windows install. aurora-dx:stable ran out of room in a 30 GB Linux
+# disk (run 49731242313).
+E2E_MIN_DISK_GIB=$(python3 "$SCRIPT_DIR/image_disk.py" min "$IMAGE_REF" 2>/dev/null || echo 0)
+if [ "${E2E_MIN_DISK_GIB:-0}" -gt 0 ]; then
+    e2e_linux_disk=$(python3 "$SCRIPT_DIR/image_disk.py" linux "$IMAGE_REF" 35)
+    e2e_guest_gib=$(python3 "$SCRIPT_DIR/image_disk.py" guest "$IMAGE_REF" "$e2e_linux_disk")
+    e2e_have_gib=$(printf '%s' "${WOOTC_E2E_DISK_SIZE:-80G}" | tr -dc '0-9')
+    if [ "${e2e_have_gib:-0}" -lt "$e2e_guest_gib" ]; then
+        export WOOTC_E2E_DISK_SIZE="${e2e_guest_gib}G"
+    fi
+    printf '[INFO] %s needs a Linux disk of at least %s GiB (catalog minDiskGiB): Windows VM disk %s\n' \
+        "$IMAGE_REF" "$E2E_MIN_DISK_GIB" "$WOOTC_E2E_DISK_SIZE" >&2
+    if [ -n "${WOOTC_E2E_SNAPSHOT_IN:-}" ]; then
+        printf '[INFO] Not restoring the Windows base image: its 80G disk cannot hold that Linux disk; doing a full install\n' >&2
+        # The hosted workflow pulled the base image only for this run. On
+        # one host volume it costs ~10 GiB that the larger VM disk needs:
+        # aurora-dx run 50008869552 filled the runner's disk during the
+        # deploy ("No space left on device").
+        if [ "${GITHUB_ACTIONS:-}" = true ] && [ -f "$WOOTC_E2E_SNAPSHOT_IN/data.qcow2" ]; then
+            rm -f "$WOOTC_E2E_SNAPSHOT_IN/data.qcow2"
+            printf '[INFO] Removed the unused base image from %s to keep host disk for the VM\n' "$WOOTC_E2E_SNAPSHOT_IN" >&2
+        fi
+        unset WOOTC_E2E_SNAPSHOT_IN
+    fi
 fi
 if [ "${RUN_PHASE3:-false}" = true ]; then
     export WOOTC_E2E_DISK2_SIZE="${WOOTC_E2E_DISK2_SIZE:-64G}"
@@ -230,6 +284,16 @@ case "$GUI_FRONTEND" in
             echo "[FAIL] WOOTC_E2E_NATIVE_INSTALLER must be inno|robocopy and WOOTC_E2E_NATIVE_UNELEVATED 0|1 (got '$NATIVE_INSTALLER', '$NATIVE_UNELEVATED')" >&2
             exit 1
         fi
+        if [ "$STANDARD_USER" = true ]; then
+            if [ "$NATIVE_UNELEVATED" != 1 ] || [ "$GUI_INSTALL" != true ]; then
+                echo "[FAIL] --standard-user needs --gui-install and WOOTC_E2E_NATIVE_UNELEVATED=1: a standard account's shell is never elevated" >&2
+                exit 1
+            fi
+            # The directive and the migration check read it.
+            export WOOTC_E2E_NATIVE_STANDARD_USER=1
+            # shellcheck source=tests/e2e/lib/standard-user.sh
+            source "$SCRIPT_DIR/lib/standard-user.sh"
+        fi
         if [ "$NATIVE_INSTALLER" = inno ]; then
             if ! NATIVE_INSTALLER_FILE=$(gui_native_installer_file "$SCRIPT_DIR/wootc-files/native-installer" "$NATIVE_BRAND" "$NATIVE_BUILD"); then
                 echo "[FAIL] WOOTC_E2E_NATIVE_INSTALLER=inno: wootc-files/native-installer must hold exactly $NATIVE_BRAND-native-preview-$NATIVE_BUILD.exe (build it with shell/packaging/compile-preview.ps1, or set WOOTC_E2E_NATIVE_INSTALLER=robocopy to copy the package instead)" >&2
@@ -269,6 +333,9 @@ if [ "$GUI_INSTALL" = true ] && [ "$RECOVERY_CHECK" = false ] && [ "$RESULT_SCEN
     if [ "$GUI_FRONTEND" = native ] && [ "$NATIVE_UNELEVATED" = 1 ]; then
         RESULT_REQUIRED="$RESULT_REQUIRED,native-shell-unelevated,native-engine-elevated"
     fi
+    # A standard-account run must prove the account and the prompts, or its
+    # green would read exactly like an administrator's run.
+    if [ "$STANDARD_USER" = true ]; then RESULT_REQUIRED="$RESULT_REQUIRED,standard-account-install"; fi
     # The "Replace Windows" proof must observe both halves, or a run that
     # skipped them would read as green.
     # Stage 3 rides on the same run: the move into the partitions, the way
@@ -279,6 +346,7 @@ if [ "$GUI_INSTALL" = true ] && [ "$RECOVERY_CHECK" = false ] && [ "$RESULT_SCEN
         # Stage 4 ends in Linux: no give-back, but the removal's own proof.
         if [ "$REMOVE_WINDOWS" = true ]; then
             RESULT_REQUIRED="$RESULT_REQUIRED,windows-removed,windows-removed-boot,windows-removed-files,windows-removed-space"
+            RESULT_REQUIRED="$RESULT_REQUIRED,windows-removal-notice,windows-removal-notice-quiet"
         else
             RESULT_REQUIRED="$RESULT_REQUIRED,linux-room-returned"
         fi
@@ -557,6 +625,32 @@ capture_vm_diagnostics() {
     $DOCKER exec "$CONTAINER_NAME" ps -ef > "$ARTIFACT_DIR/guest-processes.txt" 2>&1 || true
     $DOCKER exec "$CONTAINER_NAME" ps -ef 2>/dev/null | grep '[q]emu-system' || true
     $DOCKER cp "$CONTAINER_NAME:$SERIAL_SOURCE" "$ARTIFACT_DIR/qemu.pty" >/dev/null 2>&1 || true
+    # When QGA goes silent, tell a paused VM (werror=stop on a full host
+    # disk shows "paused (io-error)" and an "I/O status: nospace" drive)
+    # from a running guest whose agent stopped answering (#280: two
+    # aurora-dx runs, with no record of either). host-storage.txt is taken
+    # before Windows installs, so take the free space again here.
+    {
+        df -h "$STORAGE_DIR" 2>&1
+        timeout 20 $DOCKER exec "$CONTAINER_NAME" python3 -c '
+import socket, time
+s = socket.socket(socket.AF_UNIX); s.settimeout(2); s.connect("/run/shm/monitor.sock")
+def run(cmd):
+    s.sendall(cmd.encode() + b"\n"); time.sleep(1); out = b""
+    try:
+        while True:
+            chunk = s.recv(65536)
+            if not chunk: break
+            out += chunk
+    except socket.timeout:
+        pass
+    return out.decode(errors="replace")
+time.sleep(0.3); run("")
+for cmd in ("info status", "info block"): print(run(cmd))
+' 2>&1
+    } > "$ARTIFACT_DIR/qemu-status.txt" 2>&1 || true
+    grep -a -m1 'VM status' "$ARTIFACT_DIR/qemu-status.txt" | tr -d '\r' | sed 's/^/    qemu: /' || true
+    grep -a 'I/O status' "$ARTIFACT_DIR/qemu-status.txt" | tr -d '\r' | sed 's/^/    qemu: /' || true
     if qga_probe; then
         info "QGA guest-info:"
         qga_call_retry info | tee "$ARTIFACT_DIR/qga-info.json" || true
@@ -650,6 +744,15 @@ source "$SCRIPT_DIR/lib/qga-transport.sh"
 wootc_qga_configure "$DOCKER" "$CONTAINER_NAME" /tmp/qga.py
 wootc_qga_boot_configure "$SCRIPT_DIR/windows-boot-receipt.py" || exit 1
 
+qga_wait_screen() {
+    local elapsed="$1"
+    mkdir -p "$ARTIFACT_DIR" 2>/dev/null || return 0
+    $DOCKER cp "$SCRIPT_DIR/screenshot.py" "$CONTAINER_NAME:/tmp/screenshot.py" 2>/dev/null || return 0
+    timeout 30 $DOCKER exec "$CONTAINER_NAME" python3 /tmp/screenshot.py 2>/dev/null || return 0
+    $DOCKER cp "$CONTAINER_NAME:/tmp/wootc-screen.png" \
+        "$ARTIFACT_DIR/identity-wait-$(printf '%05d' "$elapsed")s.png" 2>/dev/null || true
+}
+
 qga_wait_windows() {
     local budget="$1" started deadline remaining pause now cpu idle_hits=0 next_idle_check
     wootc_qga_valid_timeout "$budget" || { infra_fail "Invalid Windows identity deadline"; return 2; }
@@ -669,6 +772,10 @@ qga_wait_windows() {
         now=$(date +%s)
         if [ "$now" -ge "$next_idle_check" ]; then
             next_idle_check=$((now + 300))
+            # Keep a screen of the guest every 5 minutes. Nightlies 49525877375
+            # and 49543778450 hung in a fresh install with only a black end
+            # screenshot, so nothing showed where Windows stopped (#232).
+            qga_wait_screen "$((now - started))"
             [ "$remaining" -le 5 ] || remaining=5
             # Failed process queries cannot contribute plausible CPU stdout.
             if cpu=$(timeout "$remaining" "$DOCKER" exec "$CONTAINER_NAME" sh -c \
@@ -1314,7 +1421,7 @@ snapshot_before_deployer() {
 # The retry is gated on the output actually naming a transport failure, so a real
 # Containerfile or dracut error still fails on the first attempt instead of being
 # repeated three times over five minutes.
-WOOTC_BUILD_TRANSIENT_RE='unexpected EOF|happened during read|TLS handshake timeout|i/o timeout|connection reset by peer|no such host|[Tt]emporary failure in name resolution|net/http: request canceled|dial tcp|unexpected HTTP status: 5[0-9][0-9]|Bad Gateway|Service Unavailable|Gateway Time|Internal Server Error|toomanyrequests|Too Many Requests'
+WOOTC_BUILD_TRANSIENT_RE='unexpected EOF|happened during read|TLS handshake timeout|i/o timeout|connection reset by peer|no such host|[Tt]emporary failure in name resolution|net/http: request canceled|dial tcp|unexpected HTTP status: 5[0-9][0-9]|Bad Gateway|Service Unavailable|Gateway Time|Internal Server Error|toomanyrequests|Too Many Requests|unable to retrieve auth token'
 
 # podman_build_retry <tag> <podman build args...>
 podman_build_retry() {
@@ -1422,7 +1529,14 @@ if [ "$SKIP_BUILD" = false ]; then
                 cp /usr/lib/efi/shim/*/EFI/fedora/\$f /tmp/ 2>/dev/null || \
                 cp /boot/efi/EFI/fedora/\$f /tmp/; done && \
               cp /boot/efi/EFI/fedora/grubx64.efi /tmp/ && echo DONE")
-        podman start -a "$CID" >/dev/null 2>&1 || true
+        # The dnf install fetches from koji and the Fedora mirrors. One
+        # transient fetch failure ended nightly 49479596684 before the
+        # install, so retry the whole container a few times.
+        for _attempt in 1 2 3; do
+            podman start -a "$CID" 2>&1 | grep -q DONE && break
+            warn "Fetch of signed shim + GRUB failed (attempt $_attempt of 3); retrying in 20s"
+            sleep 20
+        done
         podman cp "$CID:/tmp/shimx64.efi" "${SCRIPT_DIR}/wootc-files/shimx64.efi" 2>/dev/null || true
         podman cp "$CID:/tmp/grubx64.efi" "${SCRIPT_DIR}/wootc-files/grubx64.efi" 2>/dev/null || true
         # MokManager: shim launches it for the MOK enrollment custom-kernel
@@ -1635,6 +1749,10 @@ E2E_FILESYSTEM="${WOOTC_E2E_FILESYSTEM:-auto}"
 # catalog, never on an image or brand name — the MokManager driver below is
 # already gated only on the deployer's "MOK enrollment queued" serial marker.
 E2E_MOK_ENROLL="$(mok_catalog_enroll "$REPO_ROOT/app/data/images.json" "$IMAGE_REF")"
+if [ "$MOK_MISS_FIRST" = true ] && [ -z "$E2E_MOK_ENROLL" ]; then
+    echo "[FAIL] --mok-miss-first needs an image with a catalog mokEnroll key; $IMAGE_REF has none" >&2
+    exit 2
+fi
 {
     printf 'ImageRef=%s\n'   "$IMAGE_REF"
     [ -n "$E2E_MOK_ENROLL" ] && printf 'MokEnroll=1\n'
@@ -1657,11 +1775,15 @@ E2E_MOK_ENROLL="$(mok_catalog_enroll "$REPO_ROOT/app/data/images.json" "$IMAGE_R
     # unencrypted volume for Linux"). Use a smaller root.disk on that axis by
     # DEFAULT — this rule belongs in the harness, not only in the CI workflow,
     # or local runs fail while CI passes (himachal, 20260726T2244).
+    # An image's catalog minDiskGiB raises the size, set or default
+    # (image_disk.py): e2e-hosted.yml always sets WOOTC_E2E_ROOT_DISK_GIB.
     if [ "${WOOTC_E2E_BITLOCKER:-off}" = "on" ]; then
-        printf 'RootDiskGiB=%s\n' "${WOOTC_E2E_ROOT_DISK_GIB:-25}"
+        e2e_root_disk="${WOOTC_E2E_ROOT_DISK_GIB:-25}"
     else
-        printf 'RootDiskGiB=%s\n' "${WOOTC_E2E_ROOT_DISK_GIB:-35}"
+        e2e_root_disk="${WOOTC_E2E_ROOT_DISK_GIB:-35}"
     fi
+    e2e_root_disk=$("$PYTHON_BIN" "$SCRIPT_DIR/image_disk.py" linux "$IMAGE_REF" "$e2e_root_disk" 2>/dev/null || echo "$e2e_root_disk")
+    printf 'RootDiskGiB=%s\n' "$e2e_root_disk"
 } > "$OEM_DIR/wootc-config.txt"
 printf '[INFO] Deployer config: image=%s bootloader=%s composefs=%s filesystem=%s mok=%s\n' \
     "$IMAGE_REF" "$E2E_BOOTLOADER" "$E2E_COMPOSEFS" "$E2E_FILESYSTEM" "${E2E_MOK_ENROLL:-none}" >&2
@@ -2359,6 +2481,44 @@ freeze_frame() {
     WOOTC_CONTAINER_RUNTIME="$DOCKER" "$SCRIPT_DIR/record-video.sh" freeze "$VIDEO_DIR" 2>/dev/null || true
 }
 
+# vm_screendump <name>: the VM framebuffer now, as <name>.png in the
+# artifacts (<name>.ppm when this host has no ffmpeg). Evidence only: it
+# never fails the run. The MOK guide (windows/shell MokGuide) takes its
+# pictures from these captures.
+vm_screendump() {
+    local name="$1" ppm="$ARTIFACT_DIR/$1.ppm"
+    [[ "$name" =~ ^[a-z0-9-]+$ ]] || return 0
+    $DOCKER exec "$CONTAINER_NAME" python3 -c \
+        'import socket,time,sys; s=socket.socket(socket.AF_UNIX); s.connect("/run/shm/monitor.sock"); time.sleep(.2); s.recv(4096); s.sendall(("screendump /run/shm/%s.ppm\n" % sys.argv[1]).encode()); time.sleep(.4); s.recv(4096); s.close()' \
+        "$name" >/dev/null 2>&1 || return 0
+    $DOCKER cp "$CONTAINER_NAME:/run/shm/$name.ppm" "$ppm" >/dev/null 2>&1 || return 0
+    if command -v ffmpeg >/dev/null 2>&1 && ffmpeg -y -loglevel error -i "$ppm" "$ARTIFACT_DIR/$name.png" </dev/null >/dev/null 2>&1; then
+        rm -f "$ppm"
+    fi
+    return 0
+}
+
+# The done screen's MOK guide (MokGuide in the shell) shows exactly for an
+# image whose catalog entry has mokEnroll, and then Restart now waits for
+# "I'm ready". The shell's drive report says which in its hint; $1 is that
+# report. The capture shows the screen the person sees.
+gui_mok_guide_check() {
+    local hint
+    hint=$(printf '%s' "$1" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("hint") or "")' 2>/dev/null || true)
+    vm_screendump done-screen
+    if [ -n "${E2E_MOK_ENROLL:-}" ]; then
+        case "$hint" in
+            "mok-guide: shown"*) product_pass mok-guide-shown "The done screen shows the MOK guide for this image (catalog mokEnroll); Restart now waits for I'm ready" ;;
+            *) product_fail "The done screen does not show the MOK guide for an image with mokEnroll (hint: '$hint')" ;;
+        esac
+    else
+        case "$hint" in
+            *mok-guide*) product_fail "The done screen shows the MOK guide for an image without mokEnroll (hint: '$hint')" ;;
+            *) product_pass mok-guide-hidden "The done screen hides the MOK guide for an image without mokEnroll" ;;
+        esac
+    fi
+}
+
 # ── Timelapse demo stages (video-only, never load-bearing) ───────────────────
 # Two showcase segments for the published walkthrough: the migrated files on
 # the live Linux desktop, and Windows coming back untouched. The FACTS are
@@ -2367,35 +2527,125 @@ freeze_frame() {
 # E2E VM — a demo that cannot run must never fail a run. WOOTC_E2E_DEMO=0
 # disables both; WOOTC_E2E_DEMO_DWELL tunes how long each scene holds.
 
+# demo_sendkeys <key>... — QEMU sendkey, one monitor connection.
+demo_sendkeys() {
+    $DOCKER exec "$CONTAINER_NAME" python3 -c '
+import socket, sys, time
+s = socket.socket(socket.AF_UNIX); s.connect("/run/shm/monitor.sock"); time.sleep(.2); s.recv(4096)
+for key in sys.argv[1:]:
+    s.sendall(("sendkey %s\n" % key).encode()); time.sleep(.15); s.recv(4096)
+s.close()' "$@" >/dev/null 2>&1
+}
+
+# demo_sessions — one line per login session: "Name=… Class=… Type=…".
+# Class matters: with lingering on, the user's service manager has a
+# session of class "manager", which is not a login.
+demo_sessions() {
+    # shellcheck disable=SC2016  # expanded in the guest
+    qga_call exec /bin/sh -c 'for s in $(loginctl list-sessions --no-legend 2>/dev/null | awk "{print \$1}"); do
+        loginctl show-session "$s" -p Name -p Class -p Type 2>/dev/null | tr "\n" " "; echo; done' 2>/dev/null | tr -d '\r'
+}
+
+# demo_wait_session <seconds> — wait for a graphical login of the wootc user.
+demo_wait_session() {
+    local demo_deadline
+    demo_deadline=$(deadline_in "$1")
+    while ! past_deadline "$demo_deadline"; do
+        if demo_sessions | grep 'Name=wootc ' | grep 'Class=user ' | grep -Eq 'Type=(wayland|x11) '; then
+            return 0
+        fi
+        sleep 5
+    done
+    return 1
+}
+
+# demo_gdm_typed_login — on a GDM greeter, pick the user and type the
+# password chosen on Windows. Returns 0 once the user's session is up.
+demo_gdm_typed_login() {
+    local password keys=() ch i
+    password=$(migration_password)
+    qga_call exec /bin/sh -c '[ -x /usr/sbin/gdm ] || [ -x /usr/bin/gdm ] || [ -d /etc/gdm ] && echo HAS_GDM' 2>/dev/null \
+        | grep -q HAS_GDM || return 1
+    # The greeter session must be up before a key can reach it.
+    local demo_deadline
+    demo_deadline=$(deadline_in 120)
+    until demo_sessions | grep -q 'Class=greeter '; do
+        past_deadline "$demo_deadline" && return 1
+        sleep 5
+    done
+    for ((i = 0; i < ${#password}; i++)); do
+        ch=${password:i:1}
+        case "$ch" in
+            [a-z0-9]) keys+=("$ch") ;;
+            [A-Z]) keys+=("shift-${ch,,}") ;;
+            -) keys+=(minus) ;;
+            *) warn "Timelapse demo: the password has a character the greeter driver cannot type"; return 1 ;;
+        esac
+    done
+    # Wake the screen, pick the (only) user, then type the password.
+    demo_sendkeys shift || return 1
+    sleep 3
+    demo_sendkeys ret
+    sleep 4
+    demo_sendkeys "${keys[@]}" ret
+    if demo_wait_session 90; then
+        pass "Timelapse demo: logged in through the GDM greeter with the password chosen on Windows"
+        return 0
+    fi
+    warn "Timelapse demo: the typed GDM login reached no session; using autologin"
+    return 1
+}
+
+# demo_check_login_keyring — after a typed GDM login, the session's Login
+# keyring is open: nothing asks for its password (#230).
+demo_check_login_keyring() {
+    local out
+    sleep 15
+    # shellcheck disable=SC2016  # expanded in the guest
+    # busctl reaches the user's bus by itself: Dakota has no runuser
+    # (run 49226101782).
+    out=$(qga_call exec /bin/sh -c '
+        busctl -M wootc@.host --user get-property org.freedesktop.secrets /org/freedesktop/secrets/collection/login \
+            org.freedesktop.Secret.Collection Locked 2>&1' 2>/dev/null | tr -d '\r' || true)
+    case "$out" in
+        *"b false"*) product_pass login-keyring-open "First login: the Login keyring is open after the GDM password login, so no keyring password prompt" ;;
+        *"b true"*) product_fail "First login: the Login keyring is locked after the GDM password login (a keyring password prompt follows)" ;;
+        *) info "First login: the Login keyring state could not be read: $(printf '%s' "$out" | tr '\n' ' ' | cut -c1-160)" ;;
+    esac
+}
+
 demo_linux_userdata() {
     [ "${WOOTC_E2E_DEMO:-1}" = 1 ] || return 0
     [ "${VIDEO_STARTED:-false}" = true ] || return 0
     step "Timelapse demo: putting the migrated files on camera..."
-    # Log the user in on camera: an autologin drop-in for whichever display
-    # manager the image ships (SDDM for KDE/Bazzite, GDM for GNOME), then a
-    # greeter restart. The first-login welcome opens the Bring Over From
-    # Windows dashboard on its own — the migration demonstrating itself.
-    # E2E-VM-only state: nothing here is staged by the product installer.
-    qga_call exec /bin/sh -c '
-        u=wootc
-        if [ -x /usr/bin/sddm ] || [ -x /usr/sbin/sddm ]; then
-            mkdir -p /etc/sddm.conf.d
-            printf "[Autologin]\nUser=%s\nSession=plasma\n" "$u" > /etc/sddm.conf.d/90-wootc-e2e-demo.conf
-        fi
-        if [ -x /usr/sbin/gdm ] || [ -x /usr/bin/gdm ] || [ -d /etc/gdm ]; then
-            mkdir -p /etc/gdm
-            printf "[daemon]\nAutomaticLoginEnable=True\nAutomaticLogin=%s\n" "$u" > /etc/gdm/custom.conf
-        fi
-        systemctl restart display-manager 2>/dev/null || true' >/dev/null 2>&1 || true
-    # Wait for the user session, then give the desktop time to paint.
-    local demo_deadline
-    demo_deadline=$(deadline_in 120)
-    while ! past_deadline "$demo_deadline"; do
-        if qga_call exec /bin/sh -c 'loginctl list-sessions --no-legend 2>/dev/null | grep -q wootc && echo WOOTC_SESSION_UP' 2>/dev/null | grep -q WOOTC_SESSION_UP; then
-            break
-        fi
-        sleep 5
-    done
+    # Log the user in on camera the way a person does: on GDM, type the
+    # password into the greeter. GDM autologin has no password to hand to
+    # the keyring, so the session's Login keyring stays locked and the
+    # first program that stores a secret asks for it (#230, run
+    # 49205587835). Autologin stays the fallback, and the only path for SDDM.
+    # The first-login welcome opens the Bring Over From Windows dashboard
+    # on its own: the migration demonstrating itself.
+    local typed=false
+    if demo_gdm_typed_login; then
+        typed=true
+    else
+        # E2E-VM-only state: nothing here is staged by the product installer.
+        qga_call exec /bin/sh -c '
+            u=wootc
+            if [ -x /usr/bin/sddm ] || [ -x /usr/sbin/sddm ]; then
+                mkdir -p /etc/sddm.conf.d
+                printf "[Autologin]\nUser=%s\nSession=plasma\n" "$u" > /etc/sddm.conf.d/90-wootc-e2e-demo.conf
+            fi
+            if [ -x /usr/sbin/gdm ] || [ -x /usr/bin/gdm ] || [ -d /etc/gdm ]; then
+                mkdir -p /etc/gdm
+                printf "[daemon]\nAutomaticLoginEnable=True\nAutomaticLogin=%s\n" "$u" > /etc/gdm/custom.conf
+            fi
+            systemctl restart display-manager 2>/dev/null || true' >/dev/null 2>&1 || true
+        demo_wait_session 120 || true
+    fi
+    if [ "$typed" = true ]; then
+        demo_check_login_keyring
+    fi
     mark_phase userdata
     sleep 20
     # Open the file manager on the bridged Documents folder. Best-effort: a
@@ -2469,12 +2719,40 @@ $parts = @(Get-Partition -DiskNumber $c.DiskNumber | ForEach-Object {
     [pscustomobject]@{ guid = [string]$_.Guid; type = [string]$_.GptType; size = [uint64]$_.Size; offset = [uint64]$_.Offset; letter = $letter }
 })
 $receiptPath = Join-Path $env:ProgramData "wootc-partition-receipts\linux-room.json"
+# The copy is on the drive that holds root.disk: not C: on a BitLocker PC.
 $copyPath = "C:\wootc\install\linux-room.json"
+foreach ($v in @(Get-Volume | Where-Object { [string]$_.DriveLetter -match "^[A-Za-z]$" })) {
+    $d = [string]$v.DriveLetter + ":\wootc"
+    if ((Test-Path -LiteralPath ($d + "\disks\root.disk")) -and (Test-Path -LiteralPath ($d + "\install\linux-room.json"))) { $copyPath = $d + "\install\linux-room.json" }
+}
 $receipt = ""
 if (Test-Path -LiteralPath $receiptPath) { $receipt = [IO.File]::ReadAllText($receiptPath) }
 $copy = ""
 if (Test-Path -LiteralPath $copyPath) { $copy = [IO.File]::ReadAllText($copyPath) }
-[pscustomobject]@{ cSize = [uint64]$c.Size; cGuid = [string]$c.Guid; cOffset = [uint64]$c.Offset; partitions = $parts; receipt = $receipt; copy = $copy } | ConvertTo-Json -Compress -Depth 4'
+# On a C:-only BitLocker PC the install first made the new volume for
+# root.disk from C: (#232); linux-room-check.py accounts for it.
+$newVolumePath = Join-Path $env:ProgramData "wootc-partition-receipts\creation.json"
+$newVolume = ""
+if (Test-Path -LiteralPath $newVolumePath) { $newVolume = [IO.File]::ReadAllText($newVolumePath) }
+[pscustomobject]@{ cSize = [uint64]$c.Size; cGuid = [string]$c.Guid; cOffset = [uint64]$c.Offset; partitions = $parts; receipt = $receipt; copy = $copy; newVolume = $newVolume } | ConvertTo-Json -Compress -Depth 4'
+
+# Why Windows did not restart after the reboot directive: the shell's
+# reboot report ("restart call: ok" or the failure, in hint and error) and
+# the engine's record of `shutdown /r` (exit code and output). Evidence only.
+gui_restart_evidence() {
+    local name raw
+    for name in e2e-drive-state.json e2e-restart.json; do
+        raw=$(qga_read "C:\\wootc\\$name" 2>/dev/null | tr -d '\r' || true)
+        if [ -n "$raw" ]; then
+            printf '%s\n' "$raw" > "$ARTIFACT_DIR/restart-$name"
+            printf '%s\n' "$raw" | head -c 3000 | sed "s/^/    restart: $name: /"
+            echo
+        else
+            info "restart: C:\\wootc\\$name could not be read"
+        fi
+    done
+    return 0
+}
 
 linux_room_observe() {
     local raw
@@ -2500,7 +2778,7 @@ linux_room_made_check() {
     step "Replace Windows: asserting the room after C: against linux-room.json..."
     local before disk_gb out
     before=$(cat "$ARTIFACT_DIR/linux-room-c-before.txt" 2>/dev/null || true)
-    disk_gb=$(python3 "$SCRIPT_DIR/gui-drive-directive.py" --disk-gb 2>/dev/null || true)
+    disk_gb=$(python3 "$SCRIPT_DIR/gui-drive-directive.py" --disk-gb "$IMAGE_REF" 2>/dev/null || true)
     if [ -z "$before" ] || [ -z "$disk_gb" ] || ! linux_room_observe "$ARTIFACT_DIR/linux-room-made.json"; then
         product_fail "Replace Windows: the room after C: could not be observed"
         return 0
@@ -2811,10 +3089,18 @@ if [ -n "$DIRTY_CHECK" ]; then
 fi
 assert_firmware_db || { capture_vm_diagnostics; exit 1; }
 
+# Only a later --skip-install run on this host reads the pristine copy. A
+# GitHub Actions runner never makes one, and the copy (a full copy on ext4,
+# often 20 GiB) takes host disk that the VM disk needs during the deploy.
 if [ "$SKIP_INSTALL" = false ] && [ -s "$STORAGE_DIR/data.qcow2" ]; then
-    info "Saving pristine base Windows image to $STORAGE_DIR/data.qcow2.pristine..."
-    cp --reflink=auto --sparse=auto "$STORAGE_DIR/data.qcow2" "$STORAGE_DIR/data.qcow2.pristine" 2>/dev/null || true
+    if [ "${GITHUB_ACTIONS:-}" = true ]; then
+        info "Not saving a pristine copy of the Windows disk: nothing on this runner restores it"
+    else
+        info "Saving pristine base Windows image to $STORAGE_DIR/data.qcow2.pristine..."
+        cp --reflink=auto --sparse=auto "$STORAGE_DIR/data.qcow2" "$STORAGE_DIR/data.qcow2.pristine" 2>/dev/null || true
+    fi
 fi
+info "Host disk: $(df -h --output=avail "$STORAGE_DIR" 2>/dev/null | tail -n 1 | tr -d ' ') free; the ${WOOTC_E2E_DISK_SIZE:-80G} Windows VM disk uses $(du -h "$STORAGE_DIR/data.qcow2" 2>/dev/null | cut -f1)"
 
 # ── prime a pristine Windows base image for GHCR/ORAS ────────────────────────
 # WOOTC_E2E_SNAPSHOT_OUT captures Windows RIGHT HERE — freshly installed and
@@ -2943,6 +3229,8 @@ Write-Output ("root-disk=" + ($disks -join ","))' 2>/dev/null | tr -d '\r' || tr
 }
 
 gui_install_arm() {
+    # A standard-account run first signs in to that account (seed and install are its).
+    if [ "$STANDARD_USER" = true ]; then standard_user_arm; fi
     # Seed while Windows is alive — the OEM path seeds inside
     # snapshot_before_deployer, which the GUI path never reaches, and the
     # driver's final act reboots the machine.
@@ -2996,6 +3284,9 @@ gui_install_arm() {
             || { capture_vm_diagnostics; exit 1; }
     fi
     gui_wait_interactive_session || { capture_vm_diagnostics; exit 1; }
+    # BitLocker axis: wait for C: to be fully encrypted. The installer then
+    # makes the volume for Linux from free space on C: (#232).
+    gui_bitlocker_prepare_storage || { capture_vm_diagnostics; exit 1; }
 
     # What launch-gui.cmd starts. The native shell must run from its protected
     # package (ProtectedPackage refuses any other location), so its path is
@@ -3020,6 +3311,7 @@ New-Item -ItemType Directory -Force -Path C:\wootc\install | Out-Null
 Copy-WootcStatusCLI -SourceDirectory "\\host.lan\Data" -Destination "C:\wootc\wootc.exe"
 foreach ($f in "deployer-vmlinuz","deployer-initramfs.img","shimx64.efi","grubx64.efi","mmx64.efi","wubildr.efi","mirror.txt","SHA256SUMS","SHA256SUMS.sig","shim-authorities.json") { if (Test-Path "\\host.lan\Data\$f") { Copy-Item "\\host.lan\Data\$f" "C:\wootc\install\$f" -Force } }
 Remove-Item C:\wootc\e2e-drive.json,C:\wootc\e2e-drive-state.json,C:\wootc\e2e-ready.json -Force -ErrorAction SilentlyContinue
+'"$(gui_storage_stage_ps)"'
 '"$gui_launch_ps"'
 Write-Output ("launch target: " + $launch)
 '"$(gui_launcher_ps)"'
@@ -3056,12 +3348,29 @@ $mk = cmd.exe /d /c "schtasks /Create /TN wootc-gui-e2e /SC ONCE /ST $start /TR 
 $mkRc = $LASTEXITCODE
 Write-Output ("schtasks /Create rc=" + $mkRc + " :: " + ($mk -join " "))
 if ($mkRc -ne 0) { throw ("schtasks /Create failed rc=" + $mkRc) }
-$rn = cmd.exe /d /c "schtasks /Run /TN wootc-gui-e2e 2>&1"
-Write-Output ("schtasks /Run rc=" + $LASTEXITCODE + " :: " + ($rn -join " "))
+# On a standard account the shell asks for elevation at start. A process the task
+# scheduler starts has no right to the foreground, so Windows parks the UAC
+# prompt as a flashing taskbar button and typed keys go to Windows Search
+# (run 50216849226 searched Bing for the password). A person starts the app
+# themselves; the run does the same from the Run box
+# (standard_user_keyboard_launch), through a short command on PATH whose
+# name the VM keyboard types the same on any layout.
+'"\$keyboardLaunch = \$$([ "${STANDARD_USER:-false}" = true ] && echo true || echo false)"'
+if ($keyboardLaunch) {
+    Set-Content -LiteralPath (Join-Path $env:WINDIR "wootc-e2e-launch.cmd") -Value ("@call `"" + $launcher + "`"") -Encoding Ascii
+    Write-Output "schtasks /Run skipped: the standard account starts the app from the Run box"
+} else {
+    $rn = cmd.exe /d /c "schtasks /Run /TN wootc-gui-e2e 2>&1"
+    Write-Output ("schtasks /Run rc=" + $LASTEXITCODE + " :: " + ($rn -join " "))
+}
 Write-Output "task-scheduled"' 2>&1 | sed 's/^/    stage: /' || {
         fail "GUI staging failed before a trustworthy app launch"
         return 1
     }
+    # lib/standard-user.sh is loaded only on standard-account runs.
+    if [ "${STANDARD_USER:-false}" = true ]; then
+        standard_user_keyboard_launch || { fail "Standard account: could not start the app from the Run box"; return 1; }
+    fi
     # The QGA powershell completing only proves the task was scheduled, not
     # that wootc.exe actually started.  Poll for the real readiness signal:
     # e2e-ready.json (written by the drive loop every 2 s once the app
@@ -3093,6 +3402,7 @@ Write-Output "task-scheduled"' 2>&1 | sed 's/^/    stage: /' || {
             if qga_read 'C:\wootc\e2e-ready.json' >/dev/null 2>&1; then
                 break
             fi
+            if [ "$STANDARD_USER" = true ]; then standard_user_answer_uac; fi
             sleep 5
         done
     fi
@@ -3275,6 +3585,7 @@ else {
     c_free_gib=$(qga_powershell '[math]::Floor((Get-PSDrive C).Free / 1GB)' 2>/dev/null | tr -d '\r' | tail -1 || true)
     info "  C: has ${c_free_gib:-?} GiB free before the install"
     linux_room_record_before || { capture_vm_diagnostics; return 1; }
+    if [ "${STANDARD_USER:-false}" = true ]; then standard_user_focus_shell; fi
 
     step "Driving the REAL install through the live form (drive directive)..."
     local drive_directive_id drive_payload drive_ack
@@ -3488,6 +3799,9 @@ Write-Output 'gui-install-directive-written'" 2>/dev/null); then
             fi
             last_hint="$hint_now"
         fi
+        # A standard account's install session asks for the administrator's
+        # password again.
+        if [ "$STANDARD_USER" = true ]; then standard_user_answer_uac; fi
         # Until both are proven: the shell at medium integrity and the
         # install-session engine elevated (no-op once both are recorded).
         if [ "$GUI_FRONTEND" = native ] && [ "$NATIVE_UNELEVATED" = 1 ]; then
@@ -3550,6 +3864,13 @@ Write-Output 'gui-install-directive-written'" 2>/dev/null); then
         fi
         if [ "$screen" = "done" ]; then
             product_pass gui-install "GUI-driven install completed — real pipeline reached the done screen"
+            if [ "$STANDARD_USER" = true ]; then
+                if [ "$STANDARD_USER_PROMPTS" -ge 1 ] && [ "$GUI_NATIVE_SHELL_UNELEVATED_PROVEN" = true ] && [ "$GUI_NATIVE_ENGINE_ELEVATED_PROVEN" = true ]; then
+                    product_pass standard-account-install "The standard account $STANDARD_USER_NAME ($STANDARD_USER_SID) installed through the native shell; $STANDARD_USER_PROMPTS UAC credential prompt(s) on the secure desktop were answered with the administrator's password (captures standard-user-uac-*.png)"
+                else
+                    product_fail "standard-account install reached done without proof: prompts=$STANDARD_USER_PROMPTS shell-medium=$GUI_NATIVE_SHELL_UNELEVATED_PROVEN engine-elevated-as-admin=$GUI_NATIVE_ENGINE_ELEVATED_PROVEN"
+                fi
+            fi
             if [ "$GUI_FRONTEND" = native ]; then
                 product_pass native-shell "The native shell drove the install to done: $(printf '%s\n' "$single_out" | tr -d '\r' | sed -n 's/^native-shell-path: //p'), no Wails app running; installed by $NATIVE_INSTALLER, launched with run level $(gui_task_runlevel)"
                 if [ "$NATIVE_UNELEVATED" = 1 ] && { [ "$GUI_NATIVE_SHELL_UNELEVATED_PROVEN" = false ] || [ "$GUI_NATIVE_ENGINE_ELEVATED_PROVEN" = false ]; }; then
@@ -3558,6 +3879,7 @@ Write-Output 'gui-install-directive-written'" 2>/dev/null); then
             fi
             # Let the done screen actually appear in a capture, then hold it.
             sleep 4; freeze_frame
+            gui_mok_guide_check "$drive_state"
             break
         fi
         if printf '%s' "$drive_state" | python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin)["error"] is not None else 1)'; then
@@ -3652,12 +3974,20 @@ PYREBOOT
     ) || { infra_fail "Could not encode this run's reboot directive"; return 1; }
     gui_write_reboot_directive "$reboot_payload" || { capture_vm_diagnostics; exit 1; }
     info "Reboot directive written through the guest command"
+    # With the MOK guide the drive checks "I'm ready" first (one tick), then
+    # restarts: capture that moment. Evidence only.
+    if [ -n "${E2E_MOK_ENROLL:-}" ]; then sleep 3; vm_screendump done-screen-ready; fi
 
     # A failed Windows probe is unknown identity, and ping loss is only a
     # transport observation. Positive Linux or channel loss hands observation
     # to the deployer monitor, which must still prove the actual boot and work.
     step "Waiting for Windows to reboot after GUI install..."
-    gui_wait_handover 180 || { capture_vm_diagnostics; exit 1; }
+    # 600 s, not 180 s: the passing new-volume run 49452507059 needed 171 s
+    # from this directive to the handover, and in 49501043926 Windows was
+    # still up 4.5 minutes after it. When Windows does not restart, the
+    # reason is printed: the reboot report of the shell (its restart call)
+    # and what `shutdown /r` answered in the engine.
+    gui_wait_handover 600 || { gui_restart_evidence; capture_vm_diagnostics; exit 1; }
     if [ "$WOOTC_GUI_HANDOVER_OBSERVATION" = linux ]; then
         info "Positive Linux identity observed after the GUI reboot directive"
     else
@@ -4210,7 +4540,16 @@ done
 # The deploy can complete over the network after a bundle rejection, so a
 # green deploy alone says nothing about offline. Read the deployer's own lines.
 if [ "$OFFLINE" = true ]; then
-    OFFLINE_FINDINGS=$(wootc_offline_check_serial "$PTY" "$IMAGE_REF") && OFFLINE_OK=true || OFFLINE_OK=false
+    # The serial feed can lose the deployer's lines across the reboot back to
+    # Windows (run 48860901034 deployed offline in 8 minutes, yet the serial
+    # held none of them). deploy.sh's log() also writes every line to
+    # deployer.log on the guest, so read that too.
+    OFFLINE_PERSISTED="$STORAGE_DIR/offline-deployer.log"
+    : > "$OFFLINE_PERSISTED"
+    if _offline_root=$(guest_wootc_root); then
+        qga_safe_log "${_offline_root}\wootc\logs\deployer.log" 2>/dev/null | tr -d '\r' > "$OFFLINE_PERSISTED" || true
+    fi
+    OFFLINE_FINDINGS=$(wootc_offline_check_serial "$PTY" "$IMAGE_REF" "$OFFLINE_PERSISTED") && OFFLINE_OK=true || OFFLINE_OK=false
     printf '%s\n' "$OFFLINE_FINDINGS" | sed 's/^/    offline: /'
     if [ "$OFFLINE_OK" = true ]; then
         product_pass offline-deploy "Offline: deployer installed $IMAGE_REF from the staged bundle with no network device"
@@ -4232,6 +4571,13 @@ fi
 OEM_LOG=$(qga_safe_log 'C:\OEM\wootc-e2e.log' 2>/dev/null | tr -d '\r' || true)
 BL_SEEN=$(printf '%s' "$OEM_LOG" | { grep -aoE 'C: BitLocker state: [a-z]+' || true; } | tail -1 | awk '{print $NF}')
 BL_ROOT=$(printf '%s' "$OEM_LOG" | { grep -aoE 'WOOTC_STORAGE_ROOT=[A-Za-z]:' || true; } | tail -1 | cut -d= -f2)
+# The GUI path has no OEM log: gui_bitlocker_prepare_storage observed C:,
+# and root.disk is wherever the engine put it.
+if [ "$GUI_INSTALL" = true ] && [ "${WOOTC_E2E_BITLOCKER:-off}" = on ]; then
+    BL_SEEN="$GUI_BL_SEEN"
+    WOOTC_GUEST_ROOT=""
+    BL_ROOT=$(guest_wootc_root 2>/dev/null || true)
+fi
 info "BitLocker axis=${WOOTC_E2E_BITLOCKER:-off} observed C: state=${BL_SEEN:-unknown} storage=${BL_ROOT:-unknown}"
 if [ "${WOOTC_E2E_BITLOCKER:-off}" = "on" ]; then
     case "$BL_SEEN" in
@@ -4240,6 +4586,9 @@ if [ "${WOOTC_E2E_BITLOCKER:-off}" = "on" ]; then
     esac
     if [ -n "$BL_ROOT" ] && [ "$BL_ROOT" != "C:" ]; then
         pass "BitLocker FDE: Linux placed on unencrypted volume $BL_ROOT (C: never decrypted)"
+        if [ "$GUI_INSTALL" = true ]; then
+            gui_bitlocker_new_volume_check "$BL_ROOT" || exit 1
+        fi
     else
         fail "BitLocker FDE: root.disk should NOT be on C: (got '${BL_ROOT:-unknown}')"
         exit 1
@@ -4403,9 +4752,11 @@ pass "Phase 2 Linux boot scheduled through BCD one-shot entry (bootsequence veri
 # feed reports failure itself and warns after 12 consecutive misses.
 MOK_PENDING=false
 MOK_EXTRA=0
+MOK_QUEUED_AT_DEPLOY=false
 snapshot_serial || true
 if grep -aq 'MOK enrollment queued' "$PTY" 2>/dev/null; then
     MOK_PENDING=true
+    MOK_QUEUED_AT_DEPLOY=true
     MOK_EXTRA=300
 fi
 qga_powershell 'cmd.exe /c "shutdown.exe /a >NUL 2>&1 & shutdown.exe /r /t 1 /f >NUL 2>&1"' >/dev/null 2>&1 || true
@@ -4460,6 +4811,10 @@ mok_sequence() {  # returns 0 only when the MokManager MENU was confirmed and dr
     # boots the selected entry into the same bad-shim cycle — recoverable.
     local pre
     pre=$(wc -c < "$PTY" 2>/dev/null || echo 0)
+    # The first screen, once per run, for the app's MOK guide pictures: the
+    # video frames never caught it, because the key below follows at once.
+    # About a second of the 10 s countdown.
+    if [ "$MOK_PRESS_SHOT" = false ]; then MOK_PRESS_SHOT=true; vm_screendump mok-press-any-key; fi
     mok_sendkey ret;  sleep 3                             # leave press-any-key
     snapshot_serial
     if ! tail -c +"$((pre + 1))" "$PTY" 2>/dev/null | grep -aq 'Enroll MOK'; then
@@ -4482,9 +4837,13 @@ mok_sequence() {  # returns 0 only when the MokManager MENU was confirmed and dr
 # already concluded it was never coming. Here we only record whether an
 # enrollment is pending (and widen the boot budget for the extra reboots).
 MOK_SIGHTINGS=0
+MOK_PRESS_SHOT=false
 # Re-arm Phase 2 once per driven sequence (MokManager reboots to the
 # firmware default, Windows), consumed by the re-arm itself.
 MOK_REARM_WANTED=false
+MOK_CONTINUE_BYTE=0
+MOK_SEQ_BYTE0=0
+MOK_SEQ_DONE_AT=0
 MOK_MISS_BYTE=""
 if [ "$MOK_PENDING" = true ]; then
     step "Deploy queued a MOK enrollment — the Phase-2 wait will drive MokManager when it appears"
@@ -4492,27 +4851,75 @@ fi
 
 # MokManager's post-enroll reboot lands in WINDOWS (the one-shot was consumed
 # booting INTO MokManager; MokManager's own reboot follows the firmware
-# default) — re-arm the same one-shot once so the enrolled kernel actually
-# gets a boot. Called from TWO places in the wait loop because the
+# default). Called from TWO places in the wait loop because the
 # Windows-return line can land in fresh output OR inside the span the
 # sequence hook consumes: in a VM the firmware prints 'starting Boot0003'
 # within the sequence's final sleep, and blanket consumption ate the marker
 # (run 32674246660 — sequence 1 driven, Windows booted 2s later, the re-arm
 # never fired, 9 idle minutes to timeout).
-mok_rearm_phase2() {
+#
+# #270: a real user is now in Windows with nothing armed. The harness no
+# longer re-arms with a raw bcdedit here: it does what that user does. The
+# engine's startup verdict must offer Continue (canContinue), then the GUI
+# lane opens the installed app and presses Continue through UIA, and the
+# script lane runs the documented `wootc.exe recover --continue`. The engine
+# arms the one-shot and restarts Windows; the boot loop below judges Phase 2.
+MOK_CONTINUES=0
+mok_continue_phase2() {
     MOK_REARM_WANTED=false
-    info "Windows returned after the MokManager sequence (one-shot consumed) — re-arming Phase 2"
+    MOK_CONTINUES=$((MOK_CONTINUES + 1))
+    info "Windows returned after the MokManager sequence (one-shot consumed) — continuing through the app (#270)"
     # Soft wait: qga_wait's timeout branch writes the failure ledger, and
-    # this re-arm must not be able to fail the run on its own — the boot
+    # this step must not be able to fail the run on its own — the boot
     # verdict owns the verdict.
-    local _mok_qga_deadline
+    local _mok_qga_deadline _verdict _continue_out _continue_rc=0
     _mok_qga_deadline=$(deadline_in 300)
     while ! past_deadline "$_mok_qga_deadline"; do
-        qga_probe && break
+        qga_windows_probe && break
         sleep 10
     done
-    qga_powershell "bcdedit --% /set {fwbootmgr} bootsequence $PHASE2_GUID /addfirst" >/dev/null 2>&1 || true
-    qga_powershell 'cmd.exe /c "shutdown.exe /a >NUL 2>&1 & shutdown.exe /r /t 1 /f >NUL 2>&1"' >/dev/null 2>&1 || true
+    # The startup task writes the verdict at boot; give it the same budget.
+    _mok_qga_deadline=$(deadline_in 180)
+    _verdict=""
+    while ! past_deadline "$_mok_qga_deadline"; do
+        _verdict=$(qga_read "${_phase2_root}\\wootc\\install\\recovery-verdict.json" 2>/dev/null | tr -d '\r' || true)
+        # QGA answers before the startup task has run: a verdict from the
+        # boot before MokManager also offers Continue (run 50137263226 read
+        # one 17 s older than the screen). The miss checks need this boot's.
+        grep -q '"canContinue"[[:space:]]*:[[:space:]]*true' <<<"$_verdict" \
+            && mok_miss_fresh "$_verdict" timestamp && break
+        sleep 10
+    done
+    printf '%s\n' "$_verdict" > "$ARTIFACT_DIR/mok-continue-verdict-$MOK_CONTINUES.json"
+    if grep -q '"canContinue"[[:space:]]*:[[:space:]]*true' <<<"$_verdict"; then
+        product_pass mok-continue-offered "Windows after MokManager: the startup verdict offers Continue (#270)"
+    else
+        product_fail "Windows after MokManager: the startup verdict does not offer Continue (got: '$(printf '%s' "$_verdict" | tr -d '\n' | head -c 400)')"
+    fi
+    mok_miss_after_verdict "$_phase2_root" "$MOK_CONTINUES" "$(tail -c +"$((MOK_DELIBERATE_MISS_BYTE + 1))" "$PTY" 2>/dev/null || true)"
+    # Windows is up and writes nothing to the serial, so everything after
+    # this byte is the boot that Continue starts. The callers read on from
+    # here: the end of the capture after Continue returns can already be past
+    # MokManager's prompt (run 50137263226 skipped the second blue screen).
+    snapshot_serial || true
+    MOK_CONTINUE_BYTE=$(stat -c%s "$PTY" 2>/dev/null || echo 0)
+    if [ "$GUI_FRONTEND" = native ]; then
+        # #276: the logon task opens the app; the harness only watches for it.
+        if gui_wait_interactive_session 300 && native_continue_capture "$MOK_CONTINUES" "$_phase2_root"; then
+            product_pass mok-continue-gui "Continue pressed in the app that opened by itself (UIA); the engine restarted Windows"
+        else
+            product_fail "The app's Continue did not restart Windows into the installed system"
+        fi
+    else
+        # shellcheck disable=SC2016 # PowerShell variables are literal.
+        _continue_out=$(qga_powershell '& cmd.exe /d /c "C:\wootc\wootc.exe recover --continue 2>&1"; exit $LASTEXITCODE' 2>&1) || _continue_rc=$?
+        printf '%s\n' "$_continue_out" > "$ARTIFACT_DIR/mok-continue-cli-$MOK_CONTINUES.log"
+        if [ "$_continue_rc" -eq 0 ]; then
+            product_pass mok-continue-cli "wootc.exe recover --continue armed the one-shot and restarts Windows"
+        else
+            product_fail "wootc.exe recover --continue failed (exit $_continue_rc): $(printf '%s' "$_continue_out" | tr -d '\r' | tail -3)"
+        fi
+    fi
     BOOT_DEADLINE=$(deadline_in "$TIMEOUT")
 }
 
@@ -4549,20 +4956,74 @@ while ! past_deadline "$BOOT_DEADLINE"; do
         infra_fail "MokManager countdown expired before the harness answered it; shim consumed the enrollment request and GRUB refused the unenrolled kernel — this run has no verdict on Phase 2"
         break
     fi
+    # The serial marker is the fast path; Windows answering QGA is the
+    # observable. A re-arm still wanted a minute after the sequence, with
+    # Windows positively identified, re-arms anyway.
+    if [ "$MOK_REARM_WANTED" = true ] && [ $(( $(date +%s) - MOK_SEQ_DONE_AT )) -ge 60 ] \
+        && qga_windows_probe; then
+        info "Windows answers QGA after the MokManager sequence (no serial marker seen)"
+        mok_continue_phase2
+        LAST_BYTE=$MOK_CONTINUE_BYTE
+        wootc_phase_boundary
+        continue
+    fi
+    # Bluefin and Aurora boot a Fedora-signed kernel: after the missed
+    # countdown GRUB starts Linux without the key, and Windows never comes.
+    # The Linux helper takes over (mok_linux_rearm_check, after the first
+    # boot settles); read this boot from its kernel start.
+    if mok_miss_consuming && _mok_linux_at=$(mok_miss_linux_offset "$PTY" "$MOK_DELIBERATE_MISS_BYTE"); then
+        mok_miss_linux_started
+        LAST_BYTE=$((MOK_DELIBERATE_MISS_BYTE + _mok_linux_at))
+        wootc_phase_boundary
+        continue
+    fi
+    # The deliberately missed countdown's screens are consumed, not read
+    # (see mok_miss_consuming); Windows answering QGA above ends it.
+    if [ "$CURRENT_BYTE" -gt "$LAST_BYTE" ] && mok_miss_consuming; then
+        wootc_phase_boundary
+        LAST_BYTE=$CURRENT_BYTE
+    fi
+    # MokManager's prompt is looked for in the raw bytes BEFORE the phase
+    # observer reads them: its screen is one 4266-byte line with no newline,
+    # and a poll that ends late in it overflows the observer's 4096-byte carry.
+    # A sighting consumes the span, so the observer never reads the screen.
+    # The scan also reaches across one poll edge (see mok_marker_in_span).
+    MOK_MARKER_SEEN=false
+    if [ "$CURRENT_BYTE" -gt "$LAST_BYTE" ] \
+        && [ "$MOK_PENDING" = true ] && mok_marker_in_span "$PTY" "$LAST_BYTE" "$CURRENT_BYTE" 'Press any key to perform MOK management'; then
+        MOK_MARKER_SEEN=true
+        NEW_OUTPUT=""
+        wootc_phase_boundary
+    fi
     if [ "$CURRENT_BYTE" -gt "$LAST_BYTE" ]; then
-        wootc_phase_read_serial_chunk "$PTY" "$LAST_BYTE" "$CURRENT_BYTE" || {
-            fail "Could not read serial output and persist its observed phase vocabulary"; exit 1;
-        }
+        if [ "$MOK_MARKER_SEEN" = false ]; then
+            wootc_phase_read_serial_chunk "$PTY" "$LAST_BYTE" "$CURRENT_BYTE" || {
+                fail "Could not read serial output and persist its observed phase vocabulary"; exit 1;
+            }
+        fi
         # MokManager surfaces MID-WAIT (see the mok_sequence block above):
         # drive it the moment its marker shows in fresh serial. Each driven
         # sequence ends in a reboot, so the enrolled boot gets a fresh full
         # budget; a sighting whose menu cannot be confirmed (countdown
         # already expired) is skipped — the bad-shim cycle brings the screen
         # back around for the next poll.
-        if [ "$MOK_PENDING" = true ] && printf '%s\n' "$NEW_OUTPUT" | grep -aq 'Press any key to perform MOK management'; then
+        if [ "$MOK_MARKER_SEEN" = true ]; then
+            # --mok-miss-first: leave the first countdown alone (#286). The
+            # refused kernel then starts Windows, and the app takes over.
+            if mok_miss_sighting "$(date +%s)" "$CURRENT_BYTE"; then
+                MOK_REARM_WANTED=true
+                MOK_SEQ_BYTE0=$CURRENT_BYTE
+                MOK_SEQ_DONE_AT=$(date +%s)
+                BOOT_DEADLINE=$(deadline_in "$TIMEOUT")
+                wootc_phase_boundary
+                LAST_BYTE=$CURRENT_BYTE
+                continue
+            fi
             if mok_sequence; then
                 MOK_SIGHTINGS=$((MOK_SIGHTINGS + 1))
                 MOK_REARM_WANTED=true
+                MOK_SEQ_BYTE0=$CURRENT_BYTE
+                MOK_SEQ_DONE_AT=$(date +%s)
                 MOK_MISS_BYTE=""
                 info "MokManager driven (sequence $MOK_SIGHTINGS): Enroll MOK, password universalblue"
                 if [ "$MOK_SIGHTINGS" -ge 2 ]; then
@@ -4586,21 +5047,20 @@ while ! past_deadline "$BOOT_DEADLINE"; do
             snapshot_serial || true
             _mok_seq_tail=$(tail -c +"$((CURRENT_BYTE + 1))" "$PTY" 2>/dev/null || true)
             LAST_BYTE=$(stat -c%s "$PTY" 2>/dev/null || echo 0)
-            if [ "$MOK_REARM_WANTED" = true ] \
-                && printf '%s\n' "$_mok_seq_tail" | grep -aq 'starting Boot.* "Windows Boot Manager"'; then
-                mok_rearm_phase2
-                snapshot_serial || true
-                LAST_BYTE=$(stat -c%s "$PTY" 2>/dev/null || echo 0)
+            if [ "$MOK_REARM_WANTED" = true ] && mok_windows_return_seen "$_mok_seq_tail"; then
+                mok_continue_phase2
+                LAST_BYTE=$MOK_CONTINUE_BYTE
+                wootc_phase_boundary
             fi
             continue
         fi
         # The Windows-return line can also land in ordinary fresh output
         # (slower firmware, or a boot cycle later): same one-time re-arm.
         if [ "$MOK_REARM_WANTED" = true ] \
-            && printf '%s\n' "$NEW_OUTPUT" | grep -aq 'starting Boot.* "Windows Boot Manager"'; then
-            mok_rearm_phase2
-            snapshot_serial || true
-            LAST_BYTE=$(stat -c%s "$PTY" 2>/dev/null || echo 0)
+            && mok_windows_return_seen "$(tail -c +"$((MOK_SEQ_BYTE0 + 1))" "$PTY" 2>/dev/null || true)"; then
+            mok_continue_phase2
+            LAST_BYTE=$MOK_CONTINUE_BYTE
+            wootc_phase_boundary
             continue
         fi
         # A real Phase-2 boot means the system reached its ACTUAL root, not just
@@ -4661,6 +5121,7 @@ while ! past_deadline "$BOOT_DEADLINE"; do
     # MokManager's countdown is 10 s; poll every second until it is driven.
     if [ "$MOK_PENDING" = true ] && [ "$MOK_SIGHTINGS" -eq 0 ]; then sleep 1; else sleep 5; fi
 done
+mok_miss_summary
 
 [ "$BOOT_SUCCESS" = true ] || {
     # Same defect the deploy loop had (b851c44), second location: this loop
@@ -4677,6 +5138,58 @@ done
     tail -30 "$PTY"
     exit 1
 }
+
+# ── Step 8a: let the first boot settle (#265) ──────────────────────────────
+# Some images restart on their first boot by design (Bazzite adds kernel
+# arguments and reboots). wootc-boot-hold keeps such a restart in Linux and
+# hands the next boot back to Windows once the boot has settled. Every later
+# check assumes a settled Linux, and the final reboot assumes Windows is next
+# again — so wait for the release record, through a Linux→Linux restart, and
+# fail as a product fault if the PC came back in Windows instead.
+step "Waiting for Phase 2's first boot to settle (an image may restart once on its own)..."
+FIRSTBOOT_SETTLED=false
+FIRSTBOOT_DEADLINE=$(deadline_in "${WOOTC_E2E_FIRSTBOOT_SETTLE_SECS:-1200}")
+FIRSTBOOT_HOLD=""
+while ! past_deadline "$FIRSTBOOT_DEADLINE"; do
+    FIRSTBOOT_HOLD=$(WOOTC_QGA_CALL_TIMEOUT=20 qga_call exec /bin/sh -c \
+        'cat /var/lib/wootc/boot-hold.json 2>/dev/null; echo; systemctl is-system-running 2>/dev/null || true' \
+        2>/dev/null) || FIRSTBOOT_HOLD=""
+    if grep -q '"released": true' <<<"$FIRSTBOOT_HOLD"; then
+        FIRSTBOOT_SETTLED=true
+        break
+    fi
+    if [ -z "$FIRSTBOOT_HOLD" ] && qga_windows_probe; then
+        break
+    fi
+    sleep 10
+done
+snapshot_serial || true
+FIRSTBOOT_KERNELS=$(tail -c +"$((PHASE2_BYTE0 + 1))" "$PTY" 2>/dev/null \
+    | grep -ac 'Command line: BOOT_IMAGE=/EFI/wootc/phase2-vmlinuz' || true)
+printf '%s\n' "$FIRSTBOOT_HOLD" > "$ARTIFACT_DIR/phase2-boot-hold.txt" 2>/dev/null || true
+info "Phase-2 kernel boots on the serial since the one-shot: ${FIRSTBOOT_KERNELS:-0}"
+if [ "$FIRSTBOOT_SETTLED" = true ]; then
+    pass "Phase 2 first boot settled in Linux; the next boot is Windows again (boot-hold released)"
+    WOOTC_QGA_CALL_TIMEOUT=60 qga_call exec /bin/sh -c \
+        'journalctl -b -o short-monotonic --no-pager -u wootc-boot-hold -u wootc-boot-hold-release -u wootc-esp-sync -u bootloader-update 2>&1 | tail -200; journalctl --list-boots --no-pager 2>&1 | tail -5' \
+        > "$ARTIFACT_DIR/phase2-firstboot-units.log" 2>/dev/null || true
+elif qga_windows_probe; then
+    product_fail "Linux restarted during its first boot and the PC came back in Windows (#265)"
+    exit 1
+else
+    warn "Phase 2's first boot did not report settled within ${WOOTC_E2E_FIRSTBOOT_SETTLE_SECS:-1200}s; the checks below decide"
+fi
+
+# ── Step 8a': the Secure Boot key, from Linux ──────────────────────────────
+# A missed countdown on a Fedora-signed kernel (bluefin, aurora) is finished
+# from Linux: the helper asks for the key again, a restart shows the blue
+# screen, and the run goes on in Linux on the enrolled boot. An answered blue
+# screen leaves the key enrolled and the helper removed.
+if [ "$MOK_MISS_LINUX" = true ]; then
+    mok_linux_rearm_check "$PHASE2_GUID" phase2_monitor_reset || { capture_vm_diagnostics; exit 1; }
+elif [ "$MOK_QUEUED_AT_DEPLOY" = true ]; then
+    mok_linux_enrolled_check
+fi
 
 # ── Step 8b (rung 3): graduate Phase 2 → a native disk ──────────────────────
 # Only with --phase3. Phase-2 enables qemu-guest-agent (MGMT_KARG), so we can
@@ -5119,8 +5632,16 @@ fi
 # matches nothing fails the pipeline and set -e aborts the run — so this HARD
 # GATE could never reach its own else branch. The one case it exists to catch,
 # "Phase 2 produced NO proof of life", was the one case it could not report.
-PHASE2_PROOF=$(printf '%s' "$PASSTHROUGH_MARKERS" | grep -aiE \
-    "wootc: attached dynamic VHDX|host NTFS mounted via|wootc-host-bind|Reached target (multi-user|graphical)" | head -3 || true)
+PHASE2_PROOF=$(printf '%s' "$PASSTHROUGH_MARKERS" | grep -aiE "$PHASE2_PROOF_RE" | head -3 || true)
+# After a Linux-side MOK restart (mok_linux_rearm_check) the serial capture
+# can stop at GRUB; that function read the same lines from the booted
+# system's own journal over QGA (proof run 50210703671).
+if [ -z "$PHASE2_PROOF" ] && [ -n "$MOK_ENROLLED_BOOT_PROOF" ]; then
+    PHASE2_PROOF=$(printf '%s' "$MOK_ENROLLED_BOOT_PROOF" | grep -aiE "$PHASE2_PROOF_RE" | head -3 || true)
+    if [ -n "$PHASE2_PROOF" ]; then
+        info "Phase 2 proof of life read from the enrolled boot's journal (its serial capture stopped at GRUB)"
+    fi
+fi
 if [ -n "$PHASE2_PROOF" ]; then
     product_pass linux-proof "Phase 2 proof of life: $(printf '%s' "$PHASE2_PROOF" | head -1 | cut -c1-70)"
 else
@@ -5135,6 +5656,16 @@ fi
 # must name it (checked from Windows after the return, #332).
 P2_BOOT_ID=$(qga_call exec /bin/sh -c 'cat /proc/sys/kernel/random/boot_id' 2>/dev/null | tr -d '[:space:]' || true)
 info "Phase-2 kernel boot ID: ${P2_BOOT_ID:-unobserved}"
+# The evidence names the installation's FIRST boot. An image that restarts
+# itself during it (#265) runs a later boot now, so the expected ID is the
+# oldest boot in the installed system's journal; without a restart they agree.
+P2_FIRST_BOOT_ID=$(qga_call exec /bin/sh -c 'journalctl --list-boots -o json --no-pager' 2>/dev/null \
+    | python3 -c 'import json,sys
+b=min(json.load(sys.stdin),key=lambda x:int(x.get("index",0)))["boot_id"].replace("-","").lower()
+print("-".join((b[:8],b[8:12],b[12:16],b[16:20],b[20:]))) if len(b)==32 else None' 2>/dev/null || true)
+if [ -n "$P2_FIRST_BOOT_ID" ] && [ "$P2_FIRST_BOOT_ID" != "$P2_BOOT_ID" ]; then
+    info "Linux restarted during its first boot; the evidence must name the first boot ($P2_FIRST_BOOT_ID)"
+fi
 
 # Capture the actual unit result and both lifecycle files while Linux is still
 # running. The Windows status check after the reboot remains the acceptance
@@ -5379,7 +5910,7 @@ else
             > "$ARTIFACT_DIR/installed-linux-boot.json" 2> "$ARTIFACT_DIR/installed-linux-boot.stderr"; then
         _ev_status=0
         python3 "$SCRIPT_DIR/firstboot-evidence-check.py" "$ARTIFACT_DIR/installed-linux-boot.json" \
-            "$IMAGE_REF" "${P2_BOOT_ID:-}" "${WOOTC_E2E_BITLOCKER:-off}" || _ev_status=$?
+            "$IMAGE_REF" "${P2_FIRST_BOOT_ID:-${P2_BOOT_ID:-}}" "${WOOTC_E2E_BITLOCKER:-off}" || _ev_status=$?
     fi
     case "$_ev_status" in
         0) product_pass firstboot-evidence "installed-linux-boot.json names this Phase-2 boot and the selected image" ;;

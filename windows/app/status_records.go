@@ -129,7 +129,7 @@ func readNativeStartupRecovery(root string) (RecoveryVerdict, error) {
 		return RecoveryVerdict{}, err
 	}
 	var verdict RecoveryVerdict
-	fields := map[string]string{"phaseId": "string", "verdict": "string", "phase": "string", "title": "string", "message": "string", "details": "string", "logTail": "strings", "untouched": "bool", "canTryAgain": "bool", "canRemove": "bool", "canRepairBoot": "bool", "timestamp": "string"}
+	fields := map[string]string{"phaseId": "string", "verdict": "string", "phase": "string", "title": "string", "message": "string", "details": "string", "logTail": "strings", "untouched": "bool", "canTryAgain": "bool", "canRemove": "bool", "canRepairBoot": "bool", "canContinue": "bool", "timestamp": "string"}
 	if err := decodeStrictStatusRecord(data, &verdict, fields, []string{"verdict", "title", "message", "untouched", "canTryAgain", "canRemove", "canRepairBoot", "timestamp"}); err != nil {
 		return RecoveryVerdict{}, err
 	}

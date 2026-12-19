@@ -20,6 +20,11 @@ struct CatalogView: View {
             subtitle: "Every option passed a full install test on Apple Silicon Macs. You can switch to a different one later without reinstalling."
         ) {
             VStack(alignment: .leading, spacing: Metrics.sectionSpacing) {
+                if let notice = flow.linkNotice {
+                    Text(notice)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
                 if !verified.isEmpty {
                     list(verified)
                     if let entry = flow.selectedEntry {
@@ -57,6 +62,14 @@ struct CatalogView: View {
                         Text(entry.title)
                             .font(.headline)
                         StreamBadge(stream: entry.stream)
+                        if flow.linkedEntry == entry {
+                            Text("From a link")
+                                .font(.caption2.weight(.medium))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.secondary.opacity(0.15), in: Capsule())
+                                .foregroundStyle(.secondary)
+                        }
                     }
                     Text(entry.subtitle)
                         .font(.subheadline)
@@ -92,7 +105,7 @@ struct CatalogView: View {
     private func details(for entry: CatalogEntry) -> some View {
         DisclosureGroup("Details", isExpanded: $showDetails) {
             LabeledContent("Image") {
-                Text(entry.imgref)
+                Text(flow.effectiveImgref(for: entry))
                     .font(.caption.monospaced())
                     .textSelection(.enabled)
             }

@@ -10,7 +10,9 @@ package:
 The package is a spike. On 2026-12-05, no person had installed it on a
 test machine, and the Store had not accepted it. On the same day, a
 hosted runner installed, started and removed it in run
-[47474207180](https://github.com/tuna-os/media-writer/actions/runs/47474207180). The [test checklist](#test-checklist) gives the status of each
+[47474207180](https://github.com/tuna-os/media-writer/actions/runs/47474207180). On 2026-12-15, run
+[49575804255](https://github.com/tuna-os/escape-hatch/actions/runs/49575804255) did the same steps again on the bundle of
+the pull request. The [test checklist](#test-checklist) gives the status of each
 step. The MSI and the setup program stay the packages that persons
 install today.
 
@@ -143,6 +145,26 @@ Each release of the apps contains `EscapeHatch.msix`. `release.yml` calls
 the workflow with `store_package`. The script then makes the package with
 `-Unsigned`. It makes no certificate. The Store signs the package after it
 accepts it.
+
+A person cannot install the package in a release. On 2026-12-15, the
+`EscapeHatch.msix` of `media-writer-v0.11.0` had no `AppxSignature.p7x`
+file, and `osslsigncode verify` found no signature. Windows does not
+install a package with no signature. App Installer says "Ask the
+developer for a new app package". For this reason, the Download table in
+`README.md` does not link to the package. The table links only to the MSI.
+
+The `release-first-run` job of the workflow downloads the files that
+`README.md` links to from the latest release. It records the Authenticode
+state of the MSI and the MSIX. It also tries to install the MSIX with no
+certificate trusted first, as a person would. The job fails when an MSIX
+with no trusted signature installs, or when `signing.json` gives a state
+that the MSI does not have. The signature state alone never fails the
+job, because it changes when the owner signs the packages.
+
+On 2026-12-15, run [49575804255](https://github.com/tuna-os/escape-hatch/actions/runs/49575804255) checked
+`media-writer-v0.11.0`. `Get-AuthenticodeSignature` gave `NotSigned` for
+the MSI and for the MSIX. `Add-AppxPackage` refused the MSIX with
+`0x800B0100`, "No signature was present in the subject".
 
 The workflow stops when the package is in the release. The submission to
 the Store is a manual step. It needs the Partner Center account of the

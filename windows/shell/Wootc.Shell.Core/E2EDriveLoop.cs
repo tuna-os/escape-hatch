@@ -32,6 +32,8 @@ public interface IE2EDriveView
     // take minutes (a second elevation, then PrepareNativeInstall); the loop
     // never awaits it inside a tick, so the window keeps reporting meanwhile.
     Task<bool> ClickInstallAsync();
+    // Check the MOK guide's "I'm ready" box on the done screen.
+    void AcknowledgeMok();
     Task RebootAsync();
 }
 
@@ -119,10 +121,23 @@ public sealed class E2EDriveLoop
                 try { pendingClick = view.ClickInstallAsync(); }
                 catch (Exception error) when (error is not OperationCanceledException) { pendingClick = Task.FromException<bool>(error); }
                 break;
+            case DriveCommand.AcknowledgeMok:
+                // The next tick observes the box and then restarts.
+                try { view.AcknowledgeMok(); }
+                catch (Exception error) when (error is not OperationCanceledException) { /* The next tick asks again. */ }
+                break;
             case DriveCommand.Reboot:
                 Session.MarkRebootDriven();
-                try { await view.RebootAsync(); }
-                catch (Exception error) when (error is not OperationCanceledException) { /* The report shows the done screen still up. */ }
+                try
+                {
+                    await view.RebootAsync();
+                    Session.MarkRebootResult(null);
+                }
+                catch (Exception error) when (error is not OperationCanceledException)
+                {
+                    // The report carries the failure; the done screen stays up.
+                    Session.MarkRebootResult(string.IsNullOrWhiteSpace(error.Message) ? error.GetType().Name : error.Message);
+                }
                 break;
         }
         // The click's outcome, once the engine answered. Until then the

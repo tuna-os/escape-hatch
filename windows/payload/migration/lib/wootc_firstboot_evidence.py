@@ -35,9 +35,9 @@ import uuid
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from wootc_boot_identity import (EFI_GUID, backed_by_root_disk, boot_argument,  # noqa: E402
-                                 booted_image, bootc_status, command,
+                                 command, measure_booted_image,
                                  decode_boot_option, decode_efibootmgr,
-                                 loop_backing_name, loop_backs_file, mount_rows,
+                                 loop_backing_name, loop_backs_file, mount_block_device, mount_rows,
                                  read, require)
 
 SCHEMA = 1
@@ -167,7 +167,7 @@ def root_disk(tokens, host, rows, sysfs, run=command, plan=None):
     # root.disk, by the rule the ESP controller uses.
     sysroots = [row for row in rows if row['target'] == '/sysroot']
     require(len(sysroots) == 1, 'missing installed sysroot mount')
-    require(backed_by_root_disk(sysfs / 'dev/block' / sysroots[0]['device'], disk, path),
+    require(backed_by_root_disk(mount_block_device(sysroots[0], sysfs), disk, path),
             'installed sysroot is not this root.disk')
     return {'path': path, 'hostUuid': observed}
 
@@ -233,12 +233,12 @@ def failed_units(run=command):
     return [name for name in names if UNIT_NAME.fullmatch(name)][:MAX_FAILED_UNITS]
 
 
-def image(etc, run=command, plan=None):
+def image(etc, run=command, plan=None, proc=Path('/proc'), sysroot=Path('/sysroot')):
     # The same reading of bootc as the ESP controller (wootc_boot_identity),
     # except that here no bootc is a refusal too: this record is for bootc
     # installs only.
     try:
-        ref, digest = booted_image(bootc_status(run))
+        ref, digest = measure_booted_image(run, proc, sysroot)
     except (OSError, ValueError) as error:
         raise ValueError('cannot measure the booted bootc image: %s' % error) from error
     text_field(ref, 'booted image reference')
@@ -301,7 +301,7 @@ def collect(host, proc=Path('/proc'), sysfs=Path('/sys'), etc=Path('/etc'), run=
         'sequence': 1,
         'bootId': boot_id,
         'kernel': kernel,
-        'image': image(etc, run, plan),
+        'image': image(etc, run, plan, proc),
         'bootCurrent': check_boot_current(boot_current(efivars, run), plan),
         'rootDisk': root_disk(tokens, host, rows, sysfs, run, plan),
         'bridge': bridge(host, rows, run),

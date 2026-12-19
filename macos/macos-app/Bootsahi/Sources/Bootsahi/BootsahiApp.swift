@@ -45,10 +45,13 @@ struct BootsahiApp: App {
                 .frame(minWidth: 720, minHeight: 560)
                 // CFBundleURLTypes (Packaging/Info.plist) registers the
                 // scheme; a link opened while the app runs arrives here too.
-                .onOpenURL { app.open(link: $0, writer: writer, installStep: flow.step) }
+                .onOpenURL { app.open(link: $0, writer: writer, install: flow, installStep: flow.step) }
                 .task {
                     if let target = options.target {
-                        app.open(targetArgument: target, writer: writer, installStep: flow.step)
+                        app.open(targetArgument: target, writer: writer, install: flow, installStep: flow.step)
+                    }
+                    if let migrate = options.migrate {
+                        app.open(migrateArgument: migrate, install: flow, installStep: flow.step)
                     }
                 }
         }
@@ -115,6 +118,9 @@ struct LaunchOptions: Equatable {
     /// `--target ID`: open the writer on that catalog target, as a
     /// tunaos-media-writer://build?target=ID link does (helper/PROTOCOL.md).
     var target: String?
+    /// `--migrate IMAGE`: open the Mac install on that system, as a
+    /// tunaos-media-writer://migrate?image=IMAGE link does (helper/PROTOCOL.md).
+    var migrate: String?
 
     static func parse(_ arguments: [String]) -> LaunchOptions {
         var options = LaunchOptions()
@@ -127,6 +133,8 @@ struct LaunchOptions: Equatable {
                 options.catalogBaseURL = iterator.next()
             case "--target":
                 options.target = iterator.next() ?? "" // missing value: refused, visibly
+            case "--migrate":
+                options.migrate = iterator.next() ?? "" // missing value: refused, visibly
             default:
                 break // AppKit's own -NSDocumentRevisionsDebugMode etc.
             }

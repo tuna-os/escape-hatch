@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Wootc.Shell.Core;
 using Wootc.Shell.Engine;
 using Xunit;
@@ -52,7 +53,13 @@ public sealed class E2EDriveLoopTests
             ? new(Screen, Model.FormProblem.Length != 0 || Checking,
                 Checking ? InstallGateText.Status(InstallGateState.Preparing, "", TimeSpan.FromSeconds(45)) : Model.FormProblem,
                 "", Error, Model.SelectedImage?.ImageRef ?? "", Model.ObservedStorage)
-            : new(Screen, null, "", ProgressStep, Error, Model.SelectedImage?.ImageRef ?? "", Model.ObservedStorage);
+            : new(Screen, null, Screen == DriveScreen.Done ? MokGuide.DriveHint(MokShown, MokAcknowledged) : "", ProgressStep, Error,
+                Model.SelectedImage?.ImageRef ?? "", Model.ObservedStorage, Screen == DriveScreen.Done && MokShown, MokAcknowledged);
+
+        // The done screen's MOK guide and its "I'm ready" box.
+        public bool MokShown, MokAcknowledged;
+        public int Acknowledgements;
+        public void AcknowledgeMok() { Acknowledgements++; MokAcknowledged = true; }
 
         public DriveMappingObservation MapInstall(E2EDriveDirective directive)
         {
@@ -73,7 +80,12 @@ public sealed class E2EDriveLoopTests
         // Clicked, and the engine has not answered: both controls are disabled.
         private bool Checking => Clicks > 0 && PlanCheck is { Task.IsCompleted: false };
         public Task<bool> ClickInstallAsync() { Clicks++; return PlanCheck?.Task ?? Task.FromResult(ClickStarts); }
-        public Task RebootAsync() { Reboots++; return Task.CompletedTask; }
+        public string? RebootFailure;
+        public Task RebootAsync()
+        {
+            Reboots++;
+            return RebootFailure is null ? Task.CompletedTask : Task.FromException(new InvalidOperationException(RebootFailure));
+        }
     }
 
     private static ConfigurationStorage Volume(string id, string letter) => new(id, letter,
@@ -223,8 +235,70 @@ public sealed class E2EDriveLoopTests
         await loop.TickAsync();
         await loop.TickAsync();
         Assert.Equal(1, view.Reboots);
-        Assert.Equal(Golden("report-reboot-done.json"), channel.Reports[^1]);
+        Assert.Equal(Golden("report-reboot-called.json"), channel.Reports[^1]);
         Assert.Empty(channel.Ready);
+    }
+
+    // An image with the MOK step: the drive checks "I'm ready" first, as a
+    // person does, and restarts only on a later tick, once the box is seen.
+    [Fact]
+    public async Task TheRestartWaitsForTheMokAcknowledgement()
+    {
+        var channel = new FakeChannel { Directive = Golden("directive-install.json") };
+        var view = new FakeView { MokShown = true };
+        var loop = new E2EDriveLoop(channel, view);
+        await loop.TickAsync();
+        await loop.TickAsync();
+        await loop.TickAsync();
+        view.Screen = DriveScreen.Done;
+        view.ProgressStep = "armed";
+        await loop.TickAsync();
+        using (var done = JsonDocument.Parse(channel.Reports[^1]))
+            Assert.Equal(MokGuide.DriveHint(true, false), done.RootElement.GetProperty("hint").GetString());
+        channel.Directive = Golden("directive-reboot.json");
+        await loop.TickAsync();
+        Assert.Equal(1, view.Acknowledgements);
+        Assert.Equal(0, view.Reboots);
+        await loop.TickAsync();
+        Assert.Equal(1, view.Reboots);
+        Assert.Equal(1, view.Acknowledgements);
+    }
+
+    [Fact]
+    public void WithoutTheGuideTheRestartNeedsNoAcknowledgement()
+    {
+        var session = new E2EDriveSession();
+        var install = E2EDriveDirective.Parse(Golden("directive-install.json"));
+        var reboot = E2EDriveDirective.Parse(Golden("directive-reboot.json"));
+        var done = new DriveObservation(DriveScreen.Done, null, "", "armed", null, Reference);
+        // The install directive binds the session; the install is then driven.
+        session.Next(install, done);
+        session.MarkInstallDriven();
+        Assert.Equal(DriveCommand.Reboot, session.Next(reboot, done));
+        Assert.Equal(DriveCommand.AcknowledgeMok, session.Next(reboot, done with { MokGuideShown = true }));
+        Assert.Equal(DriveCommand.Reboot, session.Next(reboot, done with { MokGuideShown = true, MokAcknowledged = true }));
+    }
+
+    [Fact]
+    public async Task AFailedRestartCallIsReported()
+    {
+        var channel = new FakeChannel { Directive = Golden("directive-install.json") };
+        var view = new FakeView { RebootFailure = "restart is available only after this session's installation finished" };
+        var loop = new E2EDriveLoop(channel, view);
+        await loop.TickAsync();
+        await loop.TickAsync();
+        await loop.TickAsync();
+        view.Screen = DriveScreen.Done;
+        view.ProgressStep = "armed";
+        await loop.TickAsync();
+        channel.Directive = Golden("directive-reboot.json");
+        await loop.TickAsync();
+        await loop.TickAsync();
+        Assert.Equal(1, view.Reboots);
+        using var report = JsonDocument.Parse(channel.Reports[^1]);
+        Assert.Equal("restart call: failed: restart is available only after this session's installation finished",
+            report.RootElement.GetProperty("hint").GetString());
+        Assert.StartsWith("The restart call failed: ", report.RootElement.GetProperty("error").GetString());
     }
 
     [Fact]
@@ -299,6 +373,7 @@ public sealed class E2EDriveLoopTests
         public DriveObservation Observe() => inner.Observe();
         public DriveMappingObservation MapInstall(E2EDriveDirective directive) => throw new InvalidOperationException("view went away");
         public Task<bool> ClickInstallAsync() { Clicks++; return Task.FromResult(true); }
+        public void AcknowledgeMok() { }
         public Task RebootAsync() => Task.CompletedTask;
     }
 

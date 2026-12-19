@@ -267,6 +267,36 @@ final class WriteFlowStateTests: XCTestCase {
         XCTAssertEqual(Job.writeArguments(iso: "/c/out.iso", drive: usb), ["write", "--iso", "/c/out.iso", "--device", "usb-1"])
     }
 
+    func testBootablesJobArgumentsAreOnlyTheListing() {
+        let job = Job(source: .bootables(listing: "ublue-os/bazzite", displayName: "Bazzite", signedBy: "ublue-os/bazzite"),
+                      destination: .drive(usb))
+        XCTAssertEqual(job.buildArguments(output: "/c/out.iso"),
+                       ["build", "--bootables", "ublue-os/bazzite", "--out", "/c/out.iso"])
+    }
+
+    func testBootablesLinkOpensStepTwoAndWaitsThenRefusesDuringAJob() {
+        var state = FlowState()
+        XCTAssertNil(state.reduce(.openBootables(listing: "ublue-os/bazzite", displayName: "Bazzite", signedBy: "ublue-os/bazzite")))
+        XCTAssertEqual(state.step, .destination)
+        XCTAssertNil(state.job)
+        XCTAssertEqual(state.source, .bootables(listing: "ublue-os/bazzite", displayName: "Bazzite", signedBy: "ublue-os/bazzite"))
+
+        state.step = .progress
+        state.request = nil
+        state.reduce(.openBootables(listing: "a/b", displayName: "B", signedBy: "a/b"))
+        XCTAssertEqual(state.step, .progress)
+        XCTAssertNil(state.request)
+        XCTAssertEqual(state.linkError, Strings.linkBusy)
+    }
+
+    func testRefusedBootablesLinkSelectsNothing() {
+        var state = FlowState()
+        state.reduce(.bootablesRefused("nope"))
+        XCTAssertEqual(state.linkError, "nope")
+        XCTAssertEqual(state.step, .choose)
+        XCTAssertNil(state.request)
+    }
+
     func testBuildRequestFile() throws {
         let dir = try Fixture.temporaryDirectory()
         let good = dir.appendingPathComponent("build-request.json")
@@ -397,5 +427,43 @@ final class WriteFlowStateTests: XCTestCase {
         guard case .cell(_, let ref, let digest)? = state.source else { return XCTFail("cell lost") }
         XCTAssertEqual(ref, cellRef)
         XCTAssertEqual(digest, cellDigest)
+    }
+
+    // A target with a pinned installer image stages the prepared image
+    // instead of building one, exactly like a deep link's cell: the picker
+    // never asks the user to choose. The pin values are Ohio's published
+    // installer image (image-installer run 49049779386).
+    func testPinnedTargetStagesItsCellWithoutALink() {
+        let pin = Catalog.InstallerPin(
+            ref: "ghcr.io/tuna-os/ohio-installer:ohio-tuna-20261213",
+            manifestDigest: "sha256:a886d4719f2a6384989471762e52c4cebaa63d3c1d4ab47085bbebd99ec8a7ed",
+            sha256: "sha256:327cabd40d2e7fac48affaad686b49639bcfbfb0547bbae4c1a573e070dc9921",
+            sizeBytes: 22_579_003_904,
+            receiptDigest: "sha256:111da880268b37131ffcff2c08de15b66c895ce835e00670c0b59b428ad964f6",
+            cosignIdentity: "https://github.com/tuna-os/tunaOS/.github/workflows/image-installer.yml@c8eb42170503ea21e9f3d93e373df78ec612906f")
+        let ohio = Catalog.Target(
+            id: "ohio:tuna:linux/amd64", base: "ohio", desktop: "tuna", platform: "linux/amd64",
+            image: "ghcr.io/tuna-os/ohio:stable", installer: pin)
+        let plain = Catalog.Target(
+            id: "bonito:gnome:linux/amd64", base: "bonito", desktop: "gnome", platform: "linux/amd64",
+            image: "ghcr.io/tuna-os/bonito:gnome")
+        var state = FlowState()
+        state.reduce(.catalogLoaded(Catalog(
+            snapshotDigest: nil, defaultTarget: "ohio:tuna:linux/amd64",
+            desktops: [.init(id: "tuna", label: "Tuna Desktop", description: nil),
+                       .init(id: "gnome", label: "GNOME", description: nil)],
+            bases: [.init(id: "ohio", label: "GNOME OS"), .init(id: "bonito", label: "Fedora 44")],
+            targets: [ohio, plain])))
+        XCTAssertEqual(state.selectedTarget?.id, "ohio:tuna:linux/amd64")
+        XCTAssertEqual(state.source, .cell(target: ohio, ref: pin.ref, digest: pin.manifestDigest))
+        XCTAssertEqual(state.defaultISOFilename, "staged.img")
+        guard let source = state.source else { return XCTFail("no source") }
+        XCTAssertEqual(
+            Job(source: source, destination: .drive(usb)).buildArguments(output: "/c/staged.img"),
+            ["medium", "--cell", pin.ref, "--out", "/c/staged.img"],
+            "a pinned target is staged with medium, not built")
+        state.reduce(.selectDesktop("gnome"))
+        state.reduce(.selectBase("bonito"))
+        XCTAssertEqual(state.source, .target(plain))
     }
 }

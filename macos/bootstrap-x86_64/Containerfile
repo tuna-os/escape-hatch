@@ -62,6 +62,9 @@ COPY install-config.schema.json /usr/share/bootsahi/install-config.schema.json
 COPY trusted-signers.json /usr/share/bootsahi/trusted-signers.json
 COPY dracut/95bootsahi /usr/lib/dracut/modules.d/95bootsahi
 COPY grub.cfg /usr/share/bootsahi/grub.cfg
+# The wootc migration helpers for the installed system (staged by the build
+# script from windows/payload/migration, with the app catalog).
+COPY migration /usr/lib/wootc/migration
 
 RUN chmod 0755 /usr/libexec/bootsahi-agent /usr/bin/fisherman \
         /usr/lib/dracut/modules.d/95bootsahi/*.sh && \
@@ -102,9 +105,15 @@ RUN for bin in bootsahi-agent fisherman podman skopeo conmon crun cosign jq sgdi
              usr/libexec/bootsahi-agent-device.sh usr/libexec/bootsahi-agent-recipe.sh \
              usr/libexec/bootsahi-intel etc/pki/tls/certs/ca-bundle.crt \
              etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem etc/containers/policy.json \
-             usr/lib/dracut/hooks/initqueue/settled/99-bootsahi.sh etc/mke2fs.conf usr/libexec/podman/netavark; do \
+             usr/lib/dracut/hooks/initqueue/settled/99-bootsahi.sh etc/mke2fs.conf usr/libexec/podman/netavark \
+             usr/lib/wootc/migration/helpers.txt usr/lib/wootc/migration/lib/wootc_import_safety.py \
+             usr/lib/wootc/migration/lib/app-flatpaks.json usr/lib/wootc/migration/lib/app-catalog.json; do \
         lsinitrd /out/bootsahi/initramfs.img | grep -qE " ${f}( -> .*)?$" || \
             { echo "FATAL: ${f} missing from initramfs"; exit 1; }; \
+    done && \
+    for bin in $(cat /usr/lib/wootc/migration/helpers.txt); do \
+        lsinitrd /out/bootsahi/initramfs.img | grep -qE " usr/lib/wootc/migration/bin/${bin}$" || \
+            { echo "FATAL: migration helper ${bin} missing from initramfs"; exit 1; }; \
     done
 
 # ── GRUB ────────────────────────────────────────────────────────────────────

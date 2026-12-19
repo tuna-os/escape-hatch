@@ -35,7 +35,7 @@ func collectWifi() error {
 // driver is ever copied. Best-effort — a stopped print spooler or a PC with no
 // printers never fails the install.
 func collectPrinters() error {
-	out, err := runPowerShellOutput(printerInventoryScript)
+	out, err := runPowerShellOutput(printerInventoryScriptFor(personHKCU()))
 	if err != nil {
 		return fmt.Errorf("printer inventory: %w: %s", err, strings.TrimSpace(out))
 	}

@@ -70,6 +70,54 @@ func TestParsePriorPower_OnlyExactOneMeansRestore(t *testing.T) {
 	}
 }
 
+// #221 regression: the scripted install recorded "hibernate=\nhiberboot=1"
+// on guests with only HibernateEnabledDefault (run 48860901034). Uninstall
+// refused the whole record as incomplete and aborted before restoring
+// Fast Startup or cleaning the ESP and install directory. A key that was
+// never recorded is skipped; the recorded key is still restored. A corrupt
+// value (not "", "0" or "1") still refuses everything.
+func TestPowerRestorePlan(t *testing.T) {
+	for _, tc := range []struct {
+		name                         string
+		hibernate, hiberboot         string
+		wantHibernate, wantHiberboot bool
+		wantErr                      bool
+	}{
+		{"both on", "1", "1", true, true, false},
+		{"both off", "0", "0", false, false, false},
+		{"hibernate never recorded, hiberboot on", "", "1", false, true, false},
+		{"hiberboot never recorded, hibernate on", "1", "", true, false, false},
+		{"neither recorded", "", "", false, false, false},
+		{"hibernate off, hiberboot on", "0", "1", false, true, false},
+		{"corrupt hibernate", "10", "1", false, false, true},
+		{"corrupt hiberboot", "1", "yes", false, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gotHibernate, gotHiberboot, err := powerRestorePlan(tc.hibernate, tc.hiberboot)
+			if tc.wantErr {
+				if err == nil {
+					t.Errorf("powerRestorePlan(%q, %q) = (%t, %t, nil), want an error", tc.hibernate, tc.hiberboot, gotHibernate, gotHiberboot)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("powerRestorePlan(%q, %q) error: %v", tc.hibernate, tc.hiberboot, err)
+			}
+			if gotHibernate != tc.wantHibernate || gotHiberboot != tc.wantHiberboot {
+				t.Errorf("powerRestorePlan(%q, %q) = (%t, %t), want (%t, %t)",
+					tc.hibernate, tc.hiberboot, gotHibernate, gotHiberboot, tc.wantHibernate, tc.wantHiberboot)
+			}
+		})
+	}
+
+	// The exact record from run 48860901034, end to end through the parser.
+	hibernate, hiberboot := parsePriorPower("hibernate=\nhiberboot=1\n")
+	restoreHibernate, restoreHiberboot, err := powerRestorePlan(hibernate, hiberboot)
+	if err != nil || restoreHibernate || !restoreHiberboot {
+		t.Errorf("partial record from #221: plan = (%t, %t, %v), want (false, true, nil)", restoreHibernate, restoreHiberboot, err)
+	}
+}
+
 // recordPriorPowerState reads HibernateEnabled, and HibernateEnabledDefault
 // when HibernateEnabled is absent, which is what Windows itself applies.
 func TestEffectiveHibernate(t *testing.T) {

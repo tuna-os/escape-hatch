@@ -15,7 +15,9 @@
 #      and fisherman installs it into TUNAROOT (serial marker INSTALL-OK);
 #   3. the installed system starts from TUNAESP and is Linux on TUNAROOT
 #      (QGA probe, never liveness alone);
-#   4. the Apple ESP, the APFS stand-in and TUNABOX are byte-for-byte the same.
+#   4. the Apple ESP, the APFS stand-in and TUNABOX are byte-for-byte the same;
+#   5. the wootc migration helpers and the app catalog are in the installed
+#      system's /var/usrlocal.
 #
 # Needs root (losetup, mkfs), KVM, qemu-system-x86_64, OVMF, grub-efi-amd64-bin,
 # dosfstools, exfatprogs, gdisk, python3.
@@ -296,6 +298,25 @@ check "install-config.json is gone from TUNAESP after the install" "no" \
 check "the installed loader is on TUNAESP" "yes" \
 	"$(find "$WORK/esp-view/EFI" -iname 'shimx64.efi' -o -iname 'grubx64.efi' 2>/dev/null | grep -q . && echo yes || echo no)"
 umount "$WORK/esp-view" 2>/dev/null
+# The wootc migration helpers and the app catalog in the installed system's
+# /var (D16 and D13 on #141). Read from the disk: the confined guest agent may
+# not read /var/usrlocal. QEMU was killed, so an XFS root needs norecovery.
+mkdir -p "$WORK/root-view"
+mount -o ro "${LOOP}p5" "$WORK/root-view" 2>/dev/null ||
+	mount -o ro,norecovery "${LOOP}p5" "$WORK/root-view" 2>/dev/null || true
+helpers=no catalog=no
+for v in "$WORK"/root-view/ostree/deploy/*/var; do
+	[ -x "$v/usrlocal/bin/wootc-detect-apps" ] && [ -x "$v/usrlocal/bin/wootc-mount-user-dirs" ] &&
+		[ -f "$v/usrlocal/lib/wootc/wootc_import_safety.py" ] && helpers=yes
+	python3 -I -c 'import json, sys; a = json.load(open(sys.argv[1]))["applications"]; sys.exit(0 if any(x.get("match", {}).get("macosBundleId") for x in a) else 1)' \
+		"$v/usrlocal/lib/wootc/app-catalog.json" 2>/dev/null && catalog=yes
+	ls -la "$v/usrlocal/bin" 2>/dev/null | head -30
+done
+check "the wootc migration helpers are in /var/usrlocal/bin" "yes" "$helpers"
+check "the app catalog with macOS bundle IDs is in /var/usrlocal/lib/wootc" "yes" "$catalog"
+check "the bootstrap reported the helpers (serial)" "yes" \
+	"$(grep -q 'bootsahi-intel: staged [1-9][0-9]* wootc migration helpers' "$SERIAL" && echo yes || echo no)"
+umount "$WORK/root-view" 2>/dev/null || true
 losetup -d "$LOOP"
 LOOP=""
 

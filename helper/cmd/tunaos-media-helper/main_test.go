@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -255,6 +257,64 @@ func TestBuildRequestWithCellStagesInsteadOfBuilding(t *testing.T) {
 	}
 	if _, err := os.Stat(seen); !os.IsNotExist(err) {
 		t.Fatal("cell request reached the ISO builder")
+	}
+}
+
+// A catalog target with a pinned installer image is staged with medium
+// instead of built, exactly like a cell in a build request. The pin values
+// are Ohio's published installer image (image-installer run 49049779386).
+func TestBuildTargetWithPinnedCellStagesInsteadOfBuilding(t *testing.T) {
+	fakeWriteMediumExe(t)
+	seen := fakeEngine(t)
+	digest := "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	snapshot := `{"schemaVersion":1,"kind":"catalog-snapshot","snapshotDigest":"` + digest + `","targets":[{` +
+		`"targetKey":"ohio:tuna:linux/amd64","availability":{"available":true},` +
+		`"facts":{"compressedSize":1625549436},"publication":{"ref":"ghcr.io/tuna-os/ohio:stable"},` +
+		`"target":{"variant":"ohio","flavor":"tuna","platform":"linux/amd64"},` +
+		`"resolvedInputs":{},"qualification":{},"installer":` +
+		`{"ref":"ghcr.io/tuna-os/ohio-installer:ohio-tuna-20261213","manifestDigest":"sha256:a886d4719f2a6384989471762e52c4cebaa63d3c1d4ab47085bbebd99ec8a7ed","sha256":"sha256:327cabd40d2e7fac48affaad686b49639bcfbfb0547bbae4c1a573e070dc9921","sizeBytes":22579003904,"receiptDigest":"sha256:111da880268b37131ffcff2c08de15b66c895ce835e00670c0b59b428ad964f6","cosignIdentity":"https://github.com/tuna-os/tunaOS/.github/workflows/image-installer.yml@c8eb42170503ea21e9f3d93e373df78ec612906f"}` +
+		`}]}`
+	config := `{"schema_version":2,` +
+		`"desktops":[{"id":"tuna","default_flatpaks":[]}],` +
+		`"output":{"filename_prefix":"tunaos","volume_label":"TUNAOS"},` +
+		`"default_selection":{"kind":"leaf","leaf_id":"ohio:tuna:linux/amd64"},` +
+		`"selection":{"facets":[` +
+		`{"id":"desktop","label":"Desktop","values":[{"id":"tuna","label":"Tuna Desktop","description":""}]},` +
+		`{"id":"base","label":"Base","values":[{"id":"ohio","label":"GNOME OS"}]},` +
+		`{"id":"edition","label":"Edition","values":[{"id":"standard","label":"Standard"}]},` +
+		`{"id":"hardware","label":"Hardware","values":[{"id":"generic","label":"Generic"}]},` +
+		`{"id":"platform","label":"Platform","values":[{"id":"linux/amd64","label":"64-bit PC"}]}]}}`
+	guided := `{"schemaVersion":1,"kind":"guided-image-catalog","snapshotDigest":"` + digest + `","leaves":[{` +
+		`"id":"ohio:tuna:linux/amd64","source":{"kind":"target","targetKey":"ohio:tuna:linux/amd64"},` +
+		`"facets":{"desktop":["tuna"],"base":["ohio"],"edition":["standard"],"hardware":["generic"],"platform":["linux/amd64"]}}]}`
+	docs := map[string]string{
+		"catalog-snapshot.json": snapshot,
+		"builder-config.json":   config,
+		"guided-catalog.json":   guided,
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if doc, ok := docs[strings.TrimPrefix(r.URL.Path, "/")]; ok {
+			_, _ = w.Write([]byte(doc))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	out := filepath.Join(dir, "cell.img")
+	code, evs := call(t, "build", "--target", "ohio:tuna:linux/amd64", "--out", out,
+		"--workdir", dir, "--flatpaks", "none", "--base-url", srv.URL+"/")
+	done := last(evs)
+	sum := sha256.Sum256([]byte("CELL"))
+	if code != 0 || done["event"] != "done" || done["path"] != out || done["bytes"] != float64(4) ||
+		done["sha256"] != hex.EncodeToString(sum[:]) ||
+		done["manifest"] != "sha256:5d1e1de95521dd31273571f66b92a8671755cb411d209c13bed4cab65db6f735" ||
+		done["verified"] != true {
+		t.Fatalf("%d %v", code, evs)
+	}
+	if _, err := os.Stat(seen); !os.IsNotExist(err) {
+		t.Fatal("pinned target reached the ISO builder")
 	}
 }
 

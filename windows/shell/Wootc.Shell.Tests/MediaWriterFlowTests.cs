@@ -39,8 +39,34 @@ public sealed class MediaWriterFlowTests : IDisposable
         return Task.FromResult(0);
     });
 
-    private MediaWriterFlow Flow(FakeHelperLauncher launcher) =>
-        new(new MediaHelperClient("tunaos-media-helper.exe", launcher, Path.Combine(cache, "runs"), pollInterval: TimeSpan.FromMilliseconds(10)), cache, "linux/amd64");
+    private MediaWriterFlow Flow(FakeHelperLauncher launcher, string bootablesRefusal = "") =>
+        new(new MediaHelperClient("tunaos-media-helper.exe", launcher, Path.Combine(cache, "runs"), pollInterval: TimeSpan.FromMilliseconds(10)), cache, "linux/amd64", bootablesRefusal);
+
+    private const string Listing = "ublue-os/bazzite";
+    private const string BazziteLink = "tunaos-media-writer://build?bootables=ublue-os%2Fbazzite";
+    private const string Listed = $$"""{"event":"bootables","listing":"ublue-os/bazzite","name":"Bazzite","variant":"GNOME","displayName":"Bazzite GNOME","image":"ghcr.io/ublue-os/bazzite:stable","digest":"{{Digest}}"}""";
+    private static string Signed(string signedBy = "ublue-os/bazzite", string image = "ghcr.io/ublue-os/bazzite:stable") =>
+        $$"""{"event":"signature","image":"{{image}}","signedBy":"{{signedBy}}","signedByUrl":"https://github.com/{{signedBy}}","branch":"main","method":"keyless","signedDigest":"{{Digest}}","platformDigest":"{{Digest}}"}""";
+
+    // The helper's answer to check-image --bootables and build --bootables:
+    // the listing, then who signed its image.
+    private static FakeHelperLauncher BootablesHelper(string checkSigner = "ublue-os/bazzite", string buildSigner = "ublue-os/bazzite") => Helper(run =>
+    {
+        if (run.Subcommand is ["check-image", "--bootables", Listing])
+        {
+            run.Emit(Listed);
+            run.Emit(Signed(checkSigner));
+            return 0;
+        }
+        if (run.Subcommand is ["build", "--bootables", Listing, ..])
+        {
+            run.Emit(Listed);
+            run.Emit(Signed(buildSigner));
+            run.Emit("""{"event":"done","path":"staged.iso","bytes":2000000000,"sha256":"ab"}""");
+            return 0;
+        }
+        return null;
+    });
 
     private static async Task ChooseStickAndWrite(MediaWriterFlow flow)
     {
@@ -271,6 +297,155 @@ public sealed class MediaWriterFlowTests : IDisposable
 
         Assert.Equal(WriterScreen.Cancelled, flow.Screen);
         Assert.DoesNotContain(launcher.Runs, run => run.Subcommand[0] == "write");
+    }
+
+    [Fact]
+    public async Task ABootablesLinkIsCheckedThenSelectedButNeverWrittenByItself()
+    {
+        var launcher = BootablesHelper();
+        var flow = Flow(launcher);
+        flow.OpenLink(LaunchLink.Parse(BazziteLink));
+        Assert.False(flow.LinkRefused);
+        await flow.LoadAsync();
+        await flow.LinkCheck.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.False(flow.LinkRefused, flow.LinkMessage);
+        Assert.False(flow.CheckingLink);
+        Assert.Equal(WriterScreen.Choose, flow.Screen);
+        var listed = flow.SelectedImage!.Bootables!;
+        Assert.Equal(new WriterBootables(Listing, "ghcr.io/ublue-os/bazzite:stable", Digest, "ublue-os/bazzite"), listed);
+        Assert.Equal("Bazzite GNOME", flow.SelectedImage.Label);
+        Assert.Contains("ublue-os/bazzite", flow.LinkMessage);
+        var check = launcher.Runs.Single(run => run.Subcommand[0] == "check-image");
+        Assert.Equal(["check-image", "--bootables", Listing], check.Subcommand);
+        Assert.False(check.Launch.Elevated);
+        // Opening the link chose no stick and started nothing.
+        Assert.Null(flow.SelectedDrive);
+        Assert.DoesNotContain(launcher.Runs, run => run.Subcommand[0] is "build" or "medium" or "write");
+
+        flow.SelectDrive("usb-SanDisk_Ultra_4C53");
+        flow.Continue();
+        Assert.Contains("ublue-os/bazzite", MediaWriterText.EraseWarning(flow.SelectedImage, flow.SelectedDrive!));
+        await flow.WriteAsync();
+
+        Assert.True(flow.Screen == WriterScreen.Done, flow.Outcome?.Message);
+        var staged = Path.Combine(cache, "staged.iso");
+        // The helper reads the signed catalog again and checks the image again.
+        Assert.Equal(["build", "--bootables", Listing, "--out", staged], launcher.Runs.Single(run => run.Subcommand[0] == "build").Subcommand);
+        Assert.True(launcher.Runs.Single(run => run.Subcommand[0] == "write").Launch.Elevated);
+    }
+
+    [Fact]
+    public async Task ABootablesListingTheHelperRefusesSelectsNothing()
+    {
+        var launcher = Helper(run =>
+        {
+            if (run.Subcommand[0] != "check-image") return null;
+            run.Emit("""{"event":"error","kind":"usage","reason":"hidden","listing":"ublue-os/bazzite","message":"Bootables hides ublue-os/bazzite."}""");
+            return 2;
+        });
+        var flow = Flow(launcher);
+        await flow.LoadAsync();
+        flow.OpenLink(LaunchLink.Parse(BazziteLink));
+        await flow.LinkCheck.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.True(flow.LinkRefused);
+        Assert.Equal("Bootables hides ublue-os/bazzite.", flow.LinkMessage);
+        Assert.Equal("yellowfin:gnome:linux/amd64", flow.SelectedImage!.TargetId);
+        Assert.DoesNotContain(flow.Images, image => image.Bootables is not null);
+    }
+
+    [Theory]
+    [InlineData("other/signer", "ghcr.io/ublue-os/bazzite:stable", "", true)]
+    [InlineData("ublue-os/bazzite", "ghcr.io/ublue-os/aurora:stable", "", false)]
+    [InlineData("", "ghcr.io/ublue-os/bazzite:stable", "", false)]
+    [InlineData("ublue-os/bazzite", "ghcr.io/ublue-os/bazzite:stable", "ublue-os/aurora", false)]
+    public async Task ACheckIsTakenOnlyWhenItsEventsAgree(string signedBy, string image, string listing, bool accepted)
+    {
+        var launcher = Helper(run =>
+        {
+            if (run.Subcommand[0] != "check-image") return null;
+            run.Emit(listing.Length == 0 ? Listed : Listed.Replace(Listing, listing, StringComparison.Ordinal));
+            run.Emit(Signed(signedBy, image));
+            return 0;
+        });
+        var flow = Flow(launcher);
+        await flow.LoadAsync();
+        flow.OpenLink(LaunchLink.Parse(BazziteLink));
+        await flow.LinkCheck.WaitAsync(TimeSpan.FromSeconds(10));
+
+        // A signer other than the catalog's would have failed in the helper;
+        // the app shows whichever signer the helper checked.
+        Assert.Equal(!accepted, flow.LinkRefused);
+        if (accepted) Assert.Equal(signedBy, flow.SelectedImage!.Bootables!.SignedBy);
+        else Assert.Null(flow.SelectedImage!.Bootables);
+    }
+
+    [Fact]
+    public async Task AnImageSignedByAnotherRepositoryAtBuildTimeIsNeverWritten()
+    {
+        var launcher = BootablesHelper(buildSigner: "someone/else");
+        var flow = Flow(launcher);
+        await flow.LoadAsync();
+        flow.OpenLink(LaunchLink.Parse(BazziteLink));
+        await flow.LinkCheck.WaitAsync(TimeSpan.FromSeconds(10));
+        await ChooseStickAndWrite(flow);
+
+        Assert.Equal(WriterScreen.Failed, flow.Screen);
+        Assert.Equal("verify-mismatch", flow.Outcome!.ErrorKind);
+        Assert.DoesNotContain(launcher.Runs, run => run.Subcommand[0] == "write");
+    }
+
+    [Fact]
+    public async Task ALimitedChoiceOfSystemsRefusesBootablesLinks()
+    {
+        var launcher = BootablesHelper();
+        var flow = Flow(launcher, "refused by policy");
+        await flow.LoadAsync();
+        flow.OpenLink(LaunchLink.Parse(BazziteLink));
+        await flow.LinkCheck;
+
+        Assert.True(flow.LinkRefused);
+        Assert.Equal("refused by policy", flow.LinkMessage);
+        Assert.DoesNotContain(launcher.Runs, run => run.Subcommand[0] == "check-image");
+        // Catalog targets still open.
+        flow.OpenLink(LaunchLink.Parse("tunaos-media-writer://build?target=bonito%3Agnome%3Alinux%2Famd64"));
+        Assert.False(flow.LinkRefused);
+        Assert.Equal("bonito:gnome:linux/amd64", flow.SelectedImage!.TargetId);
+    }
+
+    [Fact]
+    public async Task ANewerLinkReplacesABootablesCheckThatIsStillRunning()
+    {
+        var started = new TaskCompletionSource<FakeHelperRun>();
+        var launcher = new FakeHelperLauncher(async run =>
+        {
+            switch (run.Subcommand[0])
+            {
+                case "catalog": run.Emit(Catalog); return 0;
+                case "drives": run.Emit(Stick); return 0;
+                case "check-image":
+                    started.TrySetResult(run);
+                    Assert.True(await run.WaitForCancelFileAsync(TimeSpan.FromSeconds(10)));
+                    run.Emit(Listed);
+                    run.Emit(Signed());
+                    return 130;
+            }
+            return 2;
+        });
+        var flow = Flow(launcher);
+        await flow.LoadAsync();
+        flow.OpenLink(LaunchLink.Parse(BazziteLink));
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.True(flow.CheckingLink);
+        var check = flow.LinkCheck;
+        flow.OpenLink(LaunchLink.Parse("tunaos-media-writer://build?target=bonito%3Agnome%3Alinux%2Famd64"));
+        await check.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.False(flow.CheckingLink);
+        Assert.False(flow.LinkRefused);
+        Assert.Equal("bonito:gnome:linux/amd64", flow.SelectedImage!.TargetId);
+        Assert.DoesNotContain(flow.Images, image => image.Bootables is not null);
     }
 
     [Fact]

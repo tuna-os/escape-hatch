@@ -11,16 +11,24 @@ native_proof_stage_file() {
 
 native_proof_schedule() {
     local mode="$1"
-    [[ "$mode" = install || "$mode" = return ]] || return 1
+    [[ "$mode" = install || "$mode" = return || "$mode" = continue ]] || return 1
     # IDs are numeric GitHub identities, never arbitrary PowerShell fragments.
     qga_powershell '$ErrorActionPreference = "Stop"
 $d = "'"$NATIVE_PROOF_GUEST"'"
 $c = Get-Content -LiteralPath (Join-Path $d "context.json") -Raw | ConvertFrom-Json
 $lines = @("@echo off", "start `"`" /b powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$d\observer.ps1`" -Mode '"$mode"' -Directory `"$d`"")
+# #276: continue mode starts only the observer. The app must already be
+# open, opened by the logon task.
 if ("'"$mode"'" -eq "return") {
-    $lines += "set WOOTC_E2E_DRIVE=0"
-    $lines += "set WOOTC_PRELOAD=0"
-    $lines += ("start `"`" `"" + $c.packagePath + "`"")
+    $open = @("@echo off", "set WOOTC_E2E_DRIVE=0", "set WOOTC_PRELOAD=0", ("start `"`" `"" + $c.packagePath + "`""))
+    # A standard account opens the app itself from the Run box
+    # (standard_user_keyboard_launch): a scheduled task cannot bring the
+    # elevation prompt of a standard account to the front.
+    if ("'"${STANDARD_USER:-false}"'" -eq "true") {
+        $open | Set-Content -LiteralPath (Join-Path $env:WINDIR "wootc-e2e-return.cmd") -Encoding ascii
+    } else {
+        $lines += $open[1..3]
+    }
 }
 $launcher = Join-Path $d "'"$mode"'.cmd"
 $lines | Set-Content -LiteralPath $launcher -Encoding ascii
@@ -42,7 +50,16 @@ $d = "'"$NATIVE_PROOF_GUEST"'"
 if (Test-Path -LiteralPath $d) { throw "Native observer directory already exists; refusing stale proof" }
 New-Item -ItemType Directory -Path $d | Out-Null
 $acl = New-Object Security.AccessControl.DirectorySecurity
-$acl.SetSecurityDescriptorSddlForm("O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)")
+# On a standard-account run the observer runs as that account, not as an
+# administrator: it must write its journey files, state and verdict here
+# (run 50309841197 wrote nothing and timed out). Modify for that one SID.
+$sddl = "O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)"
+$observerSid = "'"$([ "${STANDARD_USER:-false}" = true ] && printf '%s' "${STANDARD_USER_SID:-}")"'"
+if ($observerSid) {
+    if ($observerSid -notmatch "^S-1-5-21-[0-9-]+$") { throw "Native observer account SID is not a local account SID" }
+    $sddl += "(A;OICI;0x1301bf;;;" + $observerSid + ")"
+}
+$acl.SetSecurityDescriptorSddlForm($sddl)
 Set-Acl -LiteralPath $d -AclObject $acl
 Join-Path $bundle "Wootc.Shell.exe"' > "$NATIVE_PROOF_DIR/package-path.txt" || return 1
     python3 -c 'import json,pathlib,sys; p=pathlib.Path(sys.argv[1]); c=json.loads(p.read_text()); c["packagePath"]=pathlib.Path(sys.argv[2]).read_text().strip(); p.write_text(json.dumps(c))' \
@@ -86,23 +103,114 @@ native_proof_capture_return() {
 
 native_proof_observe_return() {
     native_proof_schedule return || return 1
+    # lib/standard-user.sh is loaded only on standard-account runs.
+    if [ "${STANDARD_USER:-false}" = true ]; then
+        standard_user_keyboard_launch wootc-e2e-return || { fail "Standard account: could not reopen the app from the Run box"; return 1; }
+    fi
     local deadline state journey suffix
     deadline=$(deadline_in 240)
     state=""
     while ! past_deadline "$deadline"; do
+        # A standard account's reopened app asks for the administrator again.
+        if [ "${STANDARD_USER:-false}" = true ]; then standard_user_answer_uac || true; fi
         state=$(qga_powershell '$d="'"$NATIVE_PROOF_GUEST"'"; if (Test-Path "$d\return.error") { Get-Content "$d\return.error" -Raw; exit 1 }; if (Test-Path "$d\return.done") { "observed" }' 2>/dev/null) || {
             fail "Native return observer failed: $state"; return 1;
         }
         [ "${state//$'\r'/}" = observed ] && break
         sleep 2
     done
-    [ "${state//$'\r'/}" = observed ] || { fail "Native return UIA/framebuffer observation timed out"; return 1; }
+    if [ "${state//$'\r'/}" != observed ]; then
+        # The observer writes why it is still waiting (return.state).
+        info "  native return observer was waiting on: $(qga_powershell '$f="'"$NATIVE_PROOF_GUEST"'\return.state"; if (Test-Path $f) { Get-Content $f -Raw } else { "no state written" }' 2>/dev/null | tr -d '\r' | head -3)"
+        fail "Native return UIA/framebuffer observation timed out"; return 1
+    fi
     for journey in "$@"; do
         for suffix in uia.json observation.json png; do
             qga_call read "$NATIVE_PROOF_GUEST\\$journey.$suffix" > "$NATIVE_PROOF_DIR/$journey.$suffix" || return 1
         done
     done
     qga_call read "$NATIVE_PROOF_GUEST\\windows-current-observation.json" > "$NATIVE_PROOF_DIR/windows-current-observation.json" || return 1
+}
+
+# #270/#276: Windows started after MokManager, before the first Linux boot.
+# The logon task opens the app by itself; nothing here starts it. Wait for
+# the app, check that it is the process the engine opened ($2 is the
+# storage root that holds logon-open.json), then observe the Continue screen
+# (UIA + framebuffer) and press Continue. The engine arms the one-shot and
+# restarts Windows itself; nothing here touches BCD. $1 tells repeated
+# attempts apart, so each has its own guest directory.
+native_continue_capture() {
+    local attempt="$1" root="$2" state opened engine
+    [[ "$RUN_ID" =~ ^[A-Za-z0-9_-]+$ && "$attempt" =~ ^[0-9]+$ && "$root" =~ ^[A-Za-z]:$ ]] || { fail "Unsafe harness run identity"; return 1; }
+    # Local: a soak run's NATIVE_PROOF_* still belong to its own proof.
+    local NATIVE_PROOF_DIR="$ARTIFACT_DIR/native-continue-$attempt"
+    local NATIVE_PROOF_GUEST="C:\\ProgramData\\wootc-native-continue-$RUN_ID-$attempt"
+    local NATIVE_PROOF_TASK="wootc-native-continue-$RUN_ID-$attempt"
+    python3 "$SCRIPT_DIR/native-proof.py" summary-init "$NATIVE_PROOF_DIR" "$NATIVE_PACKAGE_DIR" "$RUN_ID" "$NATIVE_BUILD" || return 1
+    native_proof_stage_observer || return 1
+    native_proof_schedule continue || return 1
+    local deadline
+    deadline=$(deadline_in 660)
+    opened=""
+    while ! past_deadline "$deadline"; do
+        state=$(qga_powershell '$d="'"$NATIVE_PROOF_GUEST"'"; if (Test-Path "$d\continue.error") { Get-Content "$d\continue.error" -Raw; exit 1 }' 2>/dev/null) || {
+            fail "Native Continue observer failed: $state"; return 1;
+        }
+        opened=$(qga_read "$NATIVE_PROOF_GUEST\\opened.json" 2>/dev/null | tr -d '\r' || true)
+        [ -n "$opened" ] && break
+        sleep 5
+    done
+    printf '%s\n' "$opened" > "$NATIVE_PROOF_DIR/opened.json"
+    engine=$(qga_read "$root\\wootc\\install\\logon-open.json" 2>/dev/null | tr -d '\r' || true)
+    printf '%s\n' "$engine" > "$NATIVE_PROOF_DIR/logon-open.json"
+    if native_continue_opened_by_logon "$opened" "$engine"; then
+        product_pass mok-app-opened-itself "After MokManager the logon task opened the app by itself; the harness started nothing (#276)"
+    else
+        product_fail "After MokManager the app did not open by itself (observer: '$(head -c 300 <<<"$opened")'; engine: '$(head -c 300 <<<"$engine")')"
+        return 1
+    fi
+    qga_powershell 'New-Item -ItemType File -Path "'"$NATIVE_PROOF_GUEST"'\continue.go" -Force | Out-Null' >/dev/null || return 1
+    deadline=$(deadline_in 300)
+    state=""
+    while ! past_deadline "$deadline"; do
+        state=$(qga_powershell '$d="'"$NATIVE_PROOF_GUEST"'"; if (Test-Path "$d\continue.error") { Get-Content "$d\continue.error" -Raw; exit 1 }; if (Test-Path "$d\continue.done") { "observed" }' 2>/dev/null) || {
+            fail "Native Continue observer failed: $state"; return 1;
+        }
+        [ "${state//$'\r'/}" = observed ] && break
+        sleep 2
+    done
+    [ "${state//$'\r'/}" = observed ] || { fail "Native Continue screen was not observed"; return 1; }
+    # The observer saves the screen before it presses Continue, but the
+    # restart can still win this copy; the boot verdict owns the run.
+    local suffix
+    for suffix in uia.json observation.json png; do
+        qga_call read "$NATIVE_PROOF_GUEST\\first-boot-continue.$suffix" > "$NATIVE_PROOF_DIR/first-boot-continue.$suffix" \
+            || warn "Could not copy first-boot-continue.$suffix before the restart"
+    done
+    # The engine restarts Windows a few seconds after Continue. Keep what the
+    # screen said until then; a refusal is read here, not guessed later.
+    deadline=$(deadline_in 240)
+    while ! past_deadline "$deadline"; do
+        qga_probe || return 0
+        qga_call read "$NATIVE_PROOF_GUEST\\continue-status.txt" > "$NATIVE_PROOF_DIR/continue-status.txt" 2>/dev/null || true
+        sleep 5
+    done
+    fail "Windows did not restart after Continue; the screen said: $(tr -d '\r' < "$NATIVE_PROOF_DIR/continue-status.txt" 2>/dev/null | tail -3)"
+    return 1
+}
+
+# True when the app the observer saw is the process the logon task opened:
+# both records name one process ID, and the observer saw the app. $1 is the
+# observer's opened.json, $2 the engine's logon-open.json.
+native_continue_opened_by_logon() {
+    python3 -c 'import json,sys
+try:
+    seen, engine = json.loads(sys.argv[1]), json.loads(sys.argv[2])
+except ValueError:
+    sys.exit(1)
+pid = seen.get("processId")
+sys.exit(0 if isinstance(pid, int) and pid > 0 and engine.get("processId") == pid
+         and str(engine.get("path", "")).lower() == str(seen.get("processPath", "")).lower() else 1)' "$1" "$2"
 }
 
 native_proof_cleanup() {

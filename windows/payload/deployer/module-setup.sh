@@ -153,7 +153,17 @@ install() {
     inst /usr/lib/wootc/99wootc-boot/wootc-graduate
     inst /usr/lib/wootc/99wootc-boot/wootc-graduate.service
     inst /usr/lib/wootc/99wootc-boot/wootc-varmove.service
+    inst /usr/lib/wootc/99wootc-boot/wootc-cfs-var.service
     inst /usr/lib/wootc/migration/wootc-remove-windows.service
+    inst /usr/lib/wootc/migration/wootc-remove-windows-offer.service
+    inst /usr/lib/wootc/migration/wootc-remove-windows-offer.timer
+    inst /usr/lib/wootc/migration/wootc-remove-windows-notice
+    inst /usr/lib/wootc/migration/wootc-remove-windows-notice.desktop
+    # The Linux-side finish of a missed MokManager countdown: deploy.sh
+    # installs these into the target's /etc for images with mokEnroll.
+    inst /usr/lib/wootc/migration/wootc-mok-rearm || return 1
+    inst /usr/lib/wootc/migration/wootc-mok-rearm.service || return 1
+    inst /usr/lib/wootc/migration/wootc-mok-rearm-notice.desktop || return 1
     inst /usr/lib/wootc/99wootc-boot/wootc-umount-host.sh
 
     # User Data Bridge (native passthrough) unit files, injected into the
@@ -174,6 +184,13 @@ install() {
     inst /usr/lib/wootc/migration/wootc-esp-sync.service
     inst /usr/lib/wootc/migration/wootc-esp-sync.path
     inst /usr/lib/wootc/migration/wootc-esp-sync-shutdown.service || return 1
+    # Python, like wootc-esp-control: staged as data. `inst` would resolve
+    # its interpreter inside the deployer, which has no python3, and fail the
+    # whole dracut dependency pass. deploy.sh installs it 0755 into the target.
+    inst_simple /usr/lib/wootc/migration/wootc-boot-hold || return 1
+    chmod 0644 "$initdir/usr/lib/wootc/migration/wootc-boot-hold" || return 1
+    inst /usr/lib/wootc/migration/wootc-boot-hold.service || return 1
+    inst /usr/lib/wootc/migration/wootc-boot-hold-release.service || return 1
     inst /usr/lib/wootc/migration/wootc-cfs-boot || return 1
     inst_simple /usr/lib/wootc/migration/wootc-shim-trust || return 1
     chmod 0644 "$initdir/usr/lib/wootc/migration/wootc-shim-trust" || return 1

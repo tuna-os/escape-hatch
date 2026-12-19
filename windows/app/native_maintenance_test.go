@@ -79,7 +79,7 @@ func maintenanceConfirmation(grant NativeMaintenanceGrant) string {
 func TestNativeMaintenancePlanAcceptsOnlyItsExactShape(t *testing.T) {
 	for _, plan := range []string{
 		`{"action":"uninstall"}`, `{"action":"uninstall","deleteRootDisk":true,"removePartition":true}`,
-		`{"action":"repair-boot"}`, `{"action":"restore-windows-boot","deleteRootDisk":false}`, `{"action":"try-again"}`, `{"action":"boot-linux"}`,
+		`{"action":"repair-boot"}`, `{"action":"restore-windows-boot","deleteRootDisk":false}`, `{"action":"try-again"}`, `{"action":"boot-linux"}`, `{"action":"move-linux"}`,
 	} {
 		if _, err := decodeNativeMaintenancePlan(json.RawMessage(plan)); err != nil {
 			t.Errorf("%s refused: %v", plan, err)
@@ -89,7 +89,7 @@ func TestNativeMaintenancePlanAcceptsOnlyItsExactShape(t *testing.T) {
 		``, `null`, `[]`, `{}`, `{"action":"format-disk"}`, `{"action":"Uninstall"}`, `{"action":null}`,
 		`{"action":"uninstall","deleteRootDisk":null}`, `{"action":"uninstall","action":"repair-boot"}`,
 		`{"action":"uninstall","storageDrive":"C"}`, `{"action":"uninstall"} {}`, `{"action":"uninstall","deleteRootDisk":"yes"}`,
-		`{"action":"repair-boot","deleteRootDisk":true}`, `{"action":"boot-linux","removePartition":true}`,
+		`{"action":"repair-boot","deleteRootDisk":true}`, `{"action":"boot-linux","removePartition":true}`, `{"action":"move-linux","deleteRootDisk":true}`,
 		`{"action":"uninstall","pad":"` + strings.Repeat("x", 1100) + `"}`,
 	} {
 		if _, err := decodeNativeMaintenancePlan(json.RawMessage(plan)); err == nil {
@@ -122,6 +122,15 @@ func TestNativeMaintenanceAdmissionFollowsTheEngineObservations(t *testing.T) {
 		{"no attempt", func(m *fakeMaintenanceMachine) { m.verdict = RecoveryVerdict{} }, NativeMaintenancePlan{Action: "try-again"}, "no recorded installation attempt"},
 		{"boot linux", nil, NativeMaintenancePlan{Action: "boot-linux"}, ""},
 		{"not deployed", func(m *fakeMaintenanceMachine) { m.info.Deployed = false }, NativeMaintenancePlan{Action: "boot-linux"}, "has not finished"},
+		{"move linux", func(m *fakeMaintenanceMachine) { m.info.LinuxRoom, m.info.LinuxRoomGB = true, 41 }, NativeMaintenancePlan{Action: "move-linux"}, ""},
+		{"move without a room", nil, NativeMaintenancePlan{Action: "move-linux"}, "no space is set aside"},
+		{"move with the room's reason", func(m *fakeMaintenanceMachine) { m.info.LinuxRoomReason = "synthetic room reason" }, NativeMaintenancePlan{Action: "move-linux"}, "synthetic room reason"},
+		{"move before a first boot", func(m *fakeMaintenanceMachine) {
+			m.info.LinuxRoom, m.info.LinuxRoomGB, m.info.Deployed = true, 41, false
+		}, NativeMaintenancePlan{Action: "move-linux"}, "has not started"},
+		{"moved already", func(m *fakeMaintenanceMachine) {
+			m.info.LinuxRoom, m.info.LinuxRoomGB, m.info.LinuxInRoom = true, 41, true
+		}, NativeMaintenancePlan{Action: "move-linux"}, "already runs"},
 	}
 	for _, c := range cases {
 		machine := installedMachine()

@@ -79,7 +79,7 @@ public sealed class InstallProgress
 // InstallProgressTextTests compares every line with those files.
 public static class InstallProgressText
 {
-    public static string Title(Branding brand) => $"Installing {brand.Name}";
+    public static string Title(Branding brand, ConfigurationImage? image = null) => $"Installing {BrandIdentity.SystemName(brand, image)}";
     public static string Subtitle(ConfigurationImage? image) => image is null ? ""
         : string.Join(" — ", new[] { MigrateFlow.ImageTitle(image), MigrateFlow.ImageSubtitle(image) }.Where(part => part.Length != 0));
     public const string Cancel = "Cancel";
@@ -98,18 +98,20 @@ public static class InstallProgressText
         : "Your files and Windows stay untouched. Everything here goes into one folder — until Linux is proven working, nothing permanent changes, and you can undo this at any time.";
 
     // What the progress view shows for the current event stream.
-    public static IReadOnlyList<string> Notes(InstallProgress progress, string storageDrive, Branding brand)
+    // keyStaged is false when the engine's grant says the install stages no
+    // recovery key (a standard-account install, NativeInstallGrant.WindowsDriveClosed).
+    public static IReadOnlyList<string> Notes(InstallProgress progress, string storageDrive, Branding brand, bool keyStaged = true)
     {
         var lines = new List<string>();
         if (progress.Error is { } error) { lines.Add(ErrorLine(error)); lines.Add(ErrorCalm(progress.PastArm)); }
         foreach (string warning in progress.Warnings) lines.Add("Hardware compatibility warning: " + warning);
-        if (progress.Step == InstallProgress.BitLockerStep) lines.Add(BitLockerKeyCopy(storageDrive, brand));
+        if (progress.Step == InstallProgress.BitLockerStep && keyStaged) lines.Add(BitLockerKeyCopy(storageDrive, brand));
         lines.AddRange(progress.HardwareWarnings);
         lines.Add(Calm(progress.PastArm, brand));
         return lines;
     }
 
-    public static string DoneTitle(Branding brand) => $"{brand.Name} setup is ready";
+    public static string DoneTitle(Branding brand, ConfigurationImage? image = null) => $"{BrandIdentity.SystemName(brand, image)} setup is ready";
 
     public static string DoneBody(ConfigurationImage? image, Branding brand) =>
         $"Preparation for {(image is null || MigrateFlow.ImageTitle(image).Length == 0 ? brand.Name : MigrateFlow.ImageTitle(image))} is complete. " +
@@ -120,12 +122,8 @@ public static class InstallProgressText
         "Linux has not finished installing yet. If startup fails, you may need to select Windows Boot Manager from your PC's boot menu or use Windows recovery. " +
         "If BitLocker is enabled, keep its recovery key available before rebooting.";
 
-    // Only for an image that queues MOK enrollment; the password is the
-    // image's own MokManager password from the engine's catalogue.
-    public static string? MokEnrollment(ConfigurationImage? image) => string.IsNullOrEmpty(image?.MokEnrollment) ? null :
-        $"Driver trust for {(image.Name.Length != 0 ? image.Name : "this system")}: after setup, your PC may show a blue \"MOK management\" screen asking " +
-        $"permission to trust {(image.Name.Length != 0 ? image.Name : "the")} drivers — choose Enroll MOK → Continue → Yes, and type the password " +
-        $"{image.MokEnrollment}. Review the request before confirming enrollment.";
+    // An image that queues MOK enrollment gets the illustrated guide
+    // (MokGuide) on the done screen, with its password; no sentence here.
 
     public const string SaveWork = "Save any open work first — the restart closes other apps without asking.";
     public const string RebootLater = "Restart later";

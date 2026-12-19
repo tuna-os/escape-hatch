@@ -292,6 +292,80 @@ func TestCheckLinuxRoomRefusesARecordedRoomAndCountsRootDiskOnC(t *testing.T) {
 	}
 }
 
+// On a C:-only BitLocker PC, C: gives the new volume and then the room
+// (#232); after both it keeps newVolumeKeepForWindowsGiB.
+func TestCheckLinuxRoomCountsTheNewVolume(t *testing.T) {
+	const disk, volume = 30, 56
+	exact := linuxRoomBytes(disk) + uint64(volume+newVolumeKeepForWindowsGiB)*testGiB
+	if err := checkLinuxRoomWithNewVolume(disk, volume, exact); err != nil {
+		t.Fatalf("exact space refused: %v", err)
+	}
+	if err := checkLinuxRoomWithNewVolume(disk, volume, exact-1); err == nil {
+		t.Fatal("one byte short accepted")
+	}
+	if err := checkLinuxRoomWithNewVolume(19, volume, 1<<62); err == nil {
+		t.Fatal("a Linux disk under 20 GB accepted")
+	}
+	if err := checkLinuxRoomWithNewVolume(disk, 0, 1<<62); err == nil {
+		t.Fatal("a new volume without a size accepted")
+	}
+
+	t.Setenv("WOOTC_PRELOAD", "0")
+	oldFree, oldLookup, oldRecorded := storageFreeBytesFn, imageSizeLookup, linuxRoomRecordedFn
+	defer func() { storageFreeBytesFn, imageSizeLookup, linuxRoomRecordedFn = oldFree, oldLookup, oldRecorded }()
+	imageSizeLookup = func(context.Context, string) (int64, error) { return deckCompressedBytes, nil }
+	linuxRoomRecordedFn = func() (bool, error) { return false, nil }
+	cfg := InstallConfig{ImageRef: "ghcr.io/tuna-os/yellowfin:gnome", DiskSizeGB: disk, StorageDrive: "C", ReplaceWindows: true, newVolume: true}
+	reserve := installSpaceAt(context.Background(), storageWootcDir("C"), cfg.ImageRef).ReserveGiB
+	need := linuxRoomBytes(disk) + uint64(newVolumeSizeGiB(disk, reserve)+newVolumeKeepForWindowsGiB)*testGiB
+	free := need - 1
+	storageFreeBytesFn = func(string) (uint64, bool) { return free, true }
+	if err := checkLinuxRoom(context.Background(), cfg); err == nil {
+		t.Fatal("the room was accepted without space for the new volume")
+	}
+	free = need
+	if err := checkLinuxRoom(context.Background(), cfg); err != nil {
+		t.Fatalf("space for the new volume and the room refused: %v", err)
+	}
+}
+
+// The plan of a C:-only BitLocker PC: the new volume holds root.disk, so the
+// plan is not "Linux stored on the BitLocker C:" (#232). Only E2E drive mode
+// allows it until a nightly passes.
+func TestReplaceWindowsWithTheNewVolume(t *testing.T) {
+	var roomChecks int
+	policy := installPolicy{
+		systemInfo:    func() SystemInfo { return SystemInfo{BitLockerOn: true, BitLockerState: "on"} },
+		checkPlatform: func(InstallConfig) error { return nil },
+		checkSpace:    func(context.Context, InstallConfig) error { return nil },
+		checkRoom:     func(context.Context, InstallConfig) error { roomChecks++; return nil },
+		profiles:      func(string, []ProfileAccount) ([]ProfileAccount, error) { return nil, nil },
+	}
+	cfg := InstallConfig{Username: "alice", StorageDrive: "C", ReplaceWindows: true, newVolume: true}
+	policy.support = supportPolicyFor("beta", Branding{}, true)
+	validated, err := policy.validate(context.Background(), cfg)
+	if err != nil || roomChecks != 1 {
+		t.Fatalf("drive mode: err=%v room checks=%d", err, roomChecks)
+	}
+	if !validated.newVolume || !validated.ReplaceWindows {
+		t.Fatal("validation dropped a choice of the plan")
+	}
+	onC := cfg
+	onC.newVolume = false
+	if _, err := policy.validate(context.Background(), onC); err == nil {
+		t.Fatal("Linux stored on the BitLocker C: accepted")
+	}
+	for _, channel := range []string{"alpha", "beta", "stable"} {
+		policy.support = supportPolicyFor(channel, Branding{}, false)
+		if _, err := policy.validate(context.Background(), cfg); (err == nil) != policy.support.replaceWindowsBitLocker {
+			t.Fatalf("%s: err=%v", channel, err)
+		}
+	}
+	if roomChecks != 1 {
+		t.Fatalf("a refused plan reached the room check (%d)", roomChecks)
+	}
+}
+
 func TestInstallPolicyChecksTheRoomOnlyForReplaceWindows(t *testing.T) {
 	var roomChecks int
 	refused := errors.New("room refused")
@@ -315,28 +389,118 @@ func TestInstallPolicyChecksTheRoomOnlyForReplaceWindows(t *testing.T) {
 	}
 }
 
-// "Replace Windows" is offered on no channel until the stages that use the
-// room exist (#35); only the E2E drive mode offers it, to keep it tested.
-func TestReplaceWindowsIsOfferedOnlyInDriveMode(t *testing.T) {
+// "Replace Windows" is offered on every channel now that the full cell
+// passed (#35), but not for the cases no E2E has carried through.
+func TestReplaceWindowsIsOfferedOnlyForTheProvenCase(t *testing.T) {
 	for _, channel := range []string{"alpha", "beta", "stable"} {
-		if supportPolicyFor(channel, Branding{}, false).ReplaceWindowsOffered {
-			t.Fatalf("%s offers Replace Windows to people", channel)
-		}
-		if !supportPolicyFor(channel, Branding{}, true).ReplaceWindowsOffered {
-			t.Fatalf("%s drive mode does not offer Replace Windows to the E2E", channel)
+		for _, drive := range []bool{false, true} {
+			if !supportPolicyFor(channel, Branding{}, drive).ReplaceWindowsOffered {
+				t.Fatalf("%s (drive mode %v) does not offer Replace Windows", channel, drive)
+			}
 		}
 	}
 	var roomChecks int
+	si := SystemInfo{}
 	policy := installPolicy{
 		support:       supportPolicyFor("stable", Branding{}, false),
-		systemInfo:    func() SystemInfo { return SystemInfo{} },
+		systemInfo:    func() SystemInfo { return si },
 		checkPlatform: func(InstallConfig) error { return nil },
 		checkSpace:    func(context.Context, InstallConfig) error { return nil },
 		checkRoom:     func(context.Context, InstallConfig) error { roomChecks++; return nil },
 		profiles:      func(string, []ProfileAccount) ([]ProfileAccount, error) { return nil, nil },
 	}
-	if _, err := policy.validate(context.Background(), InstallConfig{Username: "alice", ReplaceWindows: true}); err == nil || roomChecks != 0 {
-		t.Fatalf("a plan the policy does not offer was accepted: err=%v room checks=%d", err, roomChecks)
+	ok := InstallConfig{Username: "alice", ReplaceWindows: true}
+	if _, err := policy.validate(context.Background(), ok); err != nil || roomChecks != 1 {
+		t.Fatalf("the proven case was refused: err=%v room checks=%d", err, roomChecks)
+	}
+	for name, cfg := range map[string]InstallConfig{
+		"Linux encrypted": {Username: "alice", ReplaceWindows: true, Encryption: "luks-passphrase"},
+		"composefs":       {Username: "alice", ReplaceWindows: true, ComposeFS: true},
+		"systemd-boot":    {Username: "alice", ReplaceWindows: true, Bootloader: "systemd-boot"},
+		"other drive":     {Username: "alice", ReplaceWindows: true, StorageDrive: "D"},
+	} {
+		if _, err := policy.validate(context.Background(), cfg); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	// A composefs image (Bluefin Dakota, #232) is not proven yet: only the
+	// E2E cell may replace Windows with it.
+	drive := installPolicy{support: supportPolicyFor("stable", Branding{}, true), systemInfo: policy.systemInfo,
+		checkPlatform: policy.checkPlatform, checkSpace: policy.checkSpace, checkRoom: func(context.Context, InstallConfig) error { return nil },
+		profiles: policy.profiles}
+	for _, cfg := range []InstallConfig{
+		{Username: "alice", ReplaceWindows: true, ComposeFS: true, Bootloader: "systemd-boot"},
+		{Username: "alice", ReplaceWindows: true, Bootloader: "systemd-boot"},
+	} {
+		if _, err := drive.validate(context.Background(), cfg); err != nil {
+			t.Errorf("E2E drive mode refused composefs %+v: %v", cfg, err)
+		}
+	}
+	if _, err := drive.validate(context.Background(), InstallConfig{Username: "alice", ReplaceWindows: true, ComposeFS: true, Encryption: "luks-passphrase"}); err == nil {
+		t.Error("E2E drive mode accepted an encrypted composefs Linux")
+	}
+	// A BitLocker C: (#232) is not proven yet: refused for real users.
+	si = SystemInfo{BitLockerOn: true, BitLockerState: "on"}
+	if _, err := policy.validate(context.Background(), InstallConfig{Username: "alice", ReplaceWindows: true, StorageDrive: "D"}); err == nil {
+		t.Error("BitLocker C: accepted outside E2E drive mode")
+	}
+	// In E2E drive mode: only with Linux stored on another drive, and only
+	// once Windows has finished encrypting C:.
+	policy.support = supportPolicyFor("stable", Branding{}, true)
+	if _, err := policy.validate(context.Background(), ok); err == nil {
+		t.Error("BitLocker C: accepted with Linux stored on C:")
+	}
+	if _, err := policy.validate(context.Background(), InstallConfig{Username: "alice", ReplaceWindows: true, StorageDrive: "C:"}); err == nil {
+		t.Error("BitLocker C: accepted with Linux stored on C:")
+	}
+	if roomChecks != 1 {
+		t.Fatalf("a refused plan reached the room check (%d)", roomChecks)
+	}
+	other := InstallConfig{Username: "alice", ReplaceWindows: true, StorageDrive: "D"}
+	if _, err := policy.validate(context.Background(), other); err != nil || roomChecks != 2 {
+		t.Fatalf("BitLocker C: with Linux on D: refused: err=%v room checks=%d", err, roomChecks)
+	}
+	si.BitLockerState = "encrypting"
+	if _, err := policy.validate(context.Background(), other); err == nil {
+		t.Error("accepted while C: is still being encrypted")
+	}
+	// The alpha channel still installs nothing on a BitLocker PC (#34).
+	policy.support = supportPolicyFor("alpha", Branding{}, true)
+	si.BitLockerState = "on"
+	if _, err := policy.validate(context.Background(), other); err == nil {
+		t.Error("alpha accepted a BitLocker PC")
+	}
+	if roomChecks != 2 {
+		t.Fatalf("a refused plan reached the room check (%d)", roomChecks)
+	}
+}
+
+// On a BitLocker C:, Linux reads C: with its recovery key to copy the
+// person's files before Windows is removed (#232). Without the key no space
+// is taken from Windows.
+func TestReplaceWindowsKeepsTheRecoveryKeyBeforeTheRoom(t *testing.T) {
+	const key = "111111-222222-333333-444444-555555-666666-777777-888888"
+	var written []string
+	capture := func(k string) func(string) string { return func(string) string { return k } }
+	write := func(err error) func(string) error {
+		return func(k string) error { written = append(written, k); return err }
+	}
+	if err := keepRoomRecoveryKey("off", capture(""), write(nil)); err != nil || len(written) != 0 {
+		t.Fatalf("an unencrypted C: needs no key: %v %v", err, written)
+	}
+	if err := keepRoomRecoveryKey("on", capture(key), write(nil)); err != nil || strings.Join(written, ",") != key {
+		t.Fatalf("the key was not stored: %v %v", err, written)
+	}
+	if err := keepRoomRecoveryKey("on", capture(""), write(nil)); err == nil {
+		t.Fatal("a BitLocker C: without a readable key was accepted")
+	}
+	if err := keepRoomRecoveryKey("on", capture(key), write(errors.New("acl"))); err == nil {
+		t.Fatal("a key that could not be stored was accepted")
+	}
+	for _, state := range []string{"encrypting", "decrypting", "unknown"} {
+		if err := keepRoomRecoveryKey(state, capture(key), write(nil)); err == nil {
+			t.Fatalf("%s accepted", state)
+		}
 	}
 }
 

@@ -311,3 +311,29 @@ func TestEveryUninstallRefusesWhileLinuxRunsFromTheRoom(t *testing.T) {
 		t.Fatalf("an unsafe room record: %v", err)
 	}
 }
+
+// A composefs system (Bluefin Dakota, #232) boots Phase 2 through the
+// deployer kernel and phase2-overlay.cpio; wootc-cfs-boot writes its menu.
+func TestComposefsPhase2MenuCanGraduate(t *testing.T) {
+	cfs := wootcGrubOwnership + " Phase 2 (composefs): bootc's entries\nset default=0\n" +
+		"if [ -f /EFI/wootc/grubenv ]; then\n    " + grubGraduationHook + " wootc_varmove\nfi\n" +
+		"menuentry 'Bluefin' {\n    linux /EFI/wootc/deployer-vmlinuz root=UUID=x rw loop=/wootc/disks/root.disk ${wootc_graduate_args}\n" +
+		"    initrd /EFI/wootc/phase2-overlay.cpio /EFI/wootc/bootc_composefs-a-initrd\n}\n"
+	if err := espMenusCanGraduate(map[string]string{`E:\EFI\fedora\grub.cfg`: cfs}); err != nil {
+		t.Fatalf("the composefs menu was refused: %v", err)
+	}
+	old := strings.Replace(cfs, " ${wootc_graduate_args}", "", 1)
+	if err := espMenusCanGraduate(map[string]string{`E:\EFI\fedora\grub.cfg`: old}); err == nil {
+		t.Fatal("a composefs menu without the hook was accepted")
+	}
+}
+
+// The composefs move copies root only: the record's /boot pair is empty.
+func TestComposefsGraduationRecordDecodes(t *testing.T) {
+	r := testLinuxRoomReceipt()
+	data := []byte(`{"schemaVersion":1,"state":"graduated","bootPartitionGuid":"` + r.BootPartitionGUID + `","rootPartitionGuid":"` +
+		r.RootPartitionGUID + `","filesystem":"ext4","sourceBootUuid":"","sourceRootUuid":"b","nativeBootUuid":"","nativeRootUuid":"d"}`)
+	if !recordShowsGraduated(r, data) {
+		t.Fatal("a graduated composefs record does not read as graduated")
+	}
+}

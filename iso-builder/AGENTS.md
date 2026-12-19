@@ -47,21 +47,25 @@ Windows- or macOS-only file merged with fully green CI. Hence `native-linux`,
 `native-windows`, `native-macos` and `e2e` are **skipped on
 `workflow_dispatch`** on purpose: a nine-cell full-matrix sweep used to drag
 ~36 jobs that prove nothing about the engine while competing for the runner
-pool the cells need. Required checks are evaluated from `pull_request` runs
-regardless, so that skip cannot weaken a merge gate.
+pool the cells need. Pull request runs (through `.github/workflows/pr.yml`)
+still run them, so that skip does not remove them from a pull request.
 
 ## Required checks on `main`
 
-The repository ruleset "tier-b: required checks" requires three checks on
-`main`: `qualification-contract` (`python -m pytest -q tests`, the same as
-`just test`), `native-linux` and `wasm`. An organization ruleset also blocks
-deletion and force pushes.
+`main` requires no status check today. The organization ruleset blocks only
+deletion and force pushes. A red check does not block a merge, so read the
+results before you merge.
 
-`native-windows`, `native-macos` and `e2e` are not required checks. A red
-result from one of them does not block a merge, so read their results before
-you merge. Each job also runs only when its paths change (the `changes` job),
-and GitHub counts a skipped required check as passed. A pull request that
-changes only Markdown, `docs/`, `examples/` or `desktop/` runs none of them.
+Make `qualification-contract` (`python -m pytest -q tests`, the same as
+`just test`), `native-linux` and `wasm` pass. `native-windows`, `native-macos`
+and `e2e` also run: make them pass too. On a pull request, each job reports as
+`iso-builder-ci / <job>`. Each job also runs only when its paths change (the
+`changes` job). A pull request that changes only Markdown, `docs/`,
+`examples/` or `desktop/` runs none of them.
+
+If the owner adds a required check, the context to require is
+`required-checks` in `.github/workflows/pr.yml`. It reports one result for the
+whole pull request, and GitHub counts a skipped required check as passed.
 
 ## What the e2e tiers prove
 

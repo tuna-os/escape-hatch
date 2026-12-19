@@ -205,13 +205,62 @@ block_device() {
     [ "$(readlink "$T/ovl/usr/lib/systemd/system/initrd-root-device.target.wants/wootc-varmove.service")" = ../wootc-varmove.service ]
 }
 
+@test "a composefs system mounts the /var partition before bootc binds the stateroot /var" {
+    U="$D/wootc-cfs-var.service"
+    unit_value "$U" After | grep -qw sysroot.mount
+    unit_value "$U" After | grep -qw wootc-varmove.service
+    unit_value "$U" Before | grep -qw bootc-root-setup.service
+    unit_value "$U" Before | grep -qw initrd-root-fs.target
+    [ "$(unit_value "$U" ExecStart)" = "/usr/lib/wootc/wootc-graduate cfs-var" ]
+    [ "$(unit_value "$U" ConditionPathIsDirectory)" = /sysroot/state/os/default/var ]
+    # The home folders are in /var: a failed mount must stop the boot.
+    [ "$(unit_value "$U" RequiredBy)" = initrd-root-fs.target ]
+    grep -q 'inst /usr/lib/wootc/99wootc-boot/wootc-cfs-var.service$' "$REPO_ROOT/payload/deployer/module-setup.sh"
+    src="$T/src"
+    mkdir -p "$src" "$T/ovl"
+    for f in wootc-attach.service wootc-attach-loop.sh wootc-stage-shutdown.sh wootc-umount-host.sh wootc-graduate.service wootc-varmove.service wootc-cfs-var.service; do
+        cp "$D/$f" "$src/"
+    done
+    printf '#!/bin/sh\n' > "$src/wootc-graduate"; chmod +x "$src/wootc-graduate"
+    sed "s|/usr/lib/wootc/99wootc-boot|$src|g" "$REPO_ROOT/payload/deployer/phase2-overlay.sh" > "$T/overlay.sh"
+    run bash -c "log() { :; }; err() { :; }; dso_closure() { return 1; }; source '$T/overlay.sh'; stage_wootc_overlay '$T/ovl'"
+    [ "$status" -eq 0 ]
+    cmp "$U" "$T/ovl/usr/lib/systemd/system/wootc-cfs-var.service"
+    [ "$(readlink "$T/ovl/usr/lib/systemd/system/initrd-root-fs.target.requires/wootc-cfs-var.service")" = ../wootc-cfs-var.service ]
+}
+
 @test "the installed system gets the stage 4 engine and its unit" {
     grep -q 'install -D -m755 /usr/lib/wootc/99wootc-boot/wootc-graduate' "$REPO_ROOT/payload/deployer/deploy.sh"
     grep -q 'multi-user.target.wants/wootc-remove-windows.service' "$REPO_ROOT/payload/deployer/deploy.sh"
     grep -q 'inst /usr/lib/wootc/migration/wootc-remove-windows.service$' "$REPO_ROOT/payload/deployer/module-setup.sh"
     U="$REPO_ROOT/payload/migration/wootc-remove-windows.service"
     [ "$(unit_value "$U" ExecStart)" = "/var/usrlocal/bin/wootc-graduate remove-windows boot" ]
+    # A BitLocker C: is open only after the bridge, and the copy step at
+    # boot needs it (#232). Ordering only: without Windows it still runs.
+    unit_value "$U" After | grep -qw wootc-passthrough.service
+    run grep -E '^Requires=' "$U"
+    [ "$status" -ne 0 ]
     # Without Windows the kernel refresh still runs.
     run grep -E '^Requires=.*wootc-host-bind' "$REPO_ROOT/payload/migration/wootc-esp-sync.service"
     [ "$status" -ne 0 ]
+}
+
+# #231: the boot publishes the "Remove Windows" offer once. The timer
+# publishes it again in the same session, with the command that only
+# publishes (never `boot`, which would continue a removal and restart).
+@test "a timer publishes the Remove Windows offer again during the session" {
+    D="$REPO_ROOT/payload/migration"
+    S="$D/wootc-remove-windows-offer.service"
+    T="$D/wootc-remove-windows-offer.timer"
+    [ "$(unit_value "$S" ExecStart)" = "/var/usrlocal/bin/wootc-graduate remove-windows offer" ]
+    [ "$(unit_value "$S" Type)" = oneshot ]
+    [ "$(unit_value "$T" OnUnitActiveSec)" = 15min ]
+    [ -n "$(unit_value "$T" OnBootSec)" ]
+    [ "$(unit_value "$T" WantedBy)" = timers.target ]
+    grep -q 'timers.target.wants/wootc-remove-windows-offer.timer' "$REPO_ROOT/payload/deployer/deploy.sh"
+    grep -q 'install -D -m644 /usr/lib/wootc/migration/wootc-remove-windows-offer.service' "$REPO_ROOT/payload/deployer/deploy.sh"
+    grep -q 'inst /usr/lib/wootc/migration/wootc-remove-windows-offer.service$' "$REPO_ROOT/payload/deployer/module-setup.sh"
+    grep -q 'inst /usr/lib/wootc/migration/wootc-remove-windows-offer.timer$' "$REPO_ROOT/payload/deployer/module-setup.sh"
+    # The engine knows the command, and it only publishes.
+    grep -q 'case "offer":' "$REPO_ROOT/payload/graduate/removewin_main.go"
 }

@@ -20,6 +20,13 @@ func TestGPUSteering(t *testing.T) {
 		{"turing on legacy image", "10DE", "1F82", "ghcr.io/ublue-os/bazzite-nvidia:stable", true},
 		{"amd on amd image", "1002", "73BF", "ghcr.io/ublue-os/bazzite:stable", false},
 		{"nvidia on other distro", "10DE", "2684", "ghcr.io/tuna-os/yellowfin:gnome", false},
+		{"rtx on gnome open image", "10DE", "2684", "ghcr.io/ublue-os/bazzite-gnome-nvidia-open:stable", false},
+		{"pascal on gnome legacy image", "10DE", "1B80", "ghcr.io/ublue-os/bazzite-gnome-nvidia:stable", false},
+		{"nvidia on gnome amd/intel image", "10DE", "2684", "ghcr.io/ublue-os/bazzite-gnome:stable", true},
+		// bazzite-dx-nvidia ships the open driver under a name without "-open".
+		{"rtx on dx nvidia image", "10DE", "2684", "ghcr.io/ublue-os/bazzite-dx-nvidia:stable", false},
+		{"rtx on dx nvidia gnome image", "10DE", "2684", "ghcr.io/ublue-os/bazzite-dx-nvidia-gnome:stable", false},
+		{"pascal on dx nvidia image", "10DE", "1B80", "ghcr.io/ublue-os/bazzite-dx-nvidia:stable", true},
 	}
 	for _, c := range cases {
 		got := gpuSteeringFindings(gpuHost(c.vendor, c.device), c.ref)
@@ -40,5 +47,27 @@ func TestBazziteNvidiaImage(t *testing.T) {
 	}
 	if bazziteNvidiaImage([]uint16{0x2684, 0x1B80}) != bazziteNvidia {
 		t.Error("a Pascal card in the mix needs the legacy image")
+	}
+}
+
+// The steering warning tells the user which image to choose, so each image it
+// can name must be one the embedded catalog offers. Without this, a catalog
+// edit that renames a Bazzite NVIDIA image passes every test above while the
+// warning names an image the picker no longer lists.
+func TestGPUSteeringNamesCatalogImages(t *testing.T) {
+	if embeddedCatalogErr != nil {
+		t.Fatal(embeddedCatalogErr)
+	}
+	offered := map[string]bool{}
+	for _, image := range embeddedCatalog {
+		offered[image.ImageRef] = true
+	}
+	for _, ref := range []string{bazziteNvidiaOpen, bazziteNvidia} {
+		if !offered[ref] {
+			t.Errorf("GPU steering names %s, which the embedded catalog does not offer", ref)
+		}
+		if !isBazziteRef(ref) {
+			t.Errorf("GPU steering names %s, outside the Bazzite repositories it checks (%s)", ref, bazziteRepoPrefix)
+		}
 	}
 }

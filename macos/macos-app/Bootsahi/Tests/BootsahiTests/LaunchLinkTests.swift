@@ -107,4 +107,148 @@ final class LaunchLinkTests: XCTestCase {
             }
         }
     }
+
+    // MARK: Migrate links (tunaos-media-writer://migrate?image=…)
+
+    func testValidMigrateImages() throws {
+        for image in ["ohio", "bazzite", "yellowfin-gnome", "ghcr.io/tuna-os/ohio:stable",
+                      "ghcr.io:443/tuna-os/ohio:stable"] {
+            XCTAssertEqual(try LaunchLink.migrateImage(image), image, image)
+        }
+    }
+
+    func testMigrateImagesNeverPinADigest() {
+        let pinned = "ghcr.io/tuna-os/ohio@sha256:" + String(repeating: "0", count: 64)
+        XCTAssertThrowsError(try LaunchLink.migrateImage(pinned)) {
+            XCTAssertEqual($0 as? LaunchLink.Failure, .migrateDigest)
+        }
+    }
+
+    func testInvalidMigrateImages() {
+        for image in ["", "Ohio", "ohio gnome", "/home/u/ohio.iso", "https://iso.tunaos.org/ohio.iso",
+                      "ghcr.io/tuna-os/ohio", "ghcr.io/tuna-os/../other:stable",
+                      "user:pass@ghcr.io/tuna-os/ohio:stable", String(repeating: "x", count: 1025)] {
+            XCTAssertThrowsError(try LaunchLink.migrateImage(image), image) {
+                XCTAssertEqual($0 as? LaunchLink.Failure, .invalidImage, image)
+            }
+        }
+    }
+
+    func testMigrateLinksAreParsed() throws {
+        let cases: [(String, LaunchLink.MigrateLink)] = [
+            ("tunaos-media-writer://migrate?image=ohio",
+             LaunchLink.MigrateLink(image: "ohio")),
+            ("tunaos-media-writer://migrate?image=ghcr.io%2Ftuna-os%2Fohio%3Astable",
+             LaunchLink.MigrateLink(image: "ghcr.io/tuna-os/ohio:stable")),
+            ("tunaos-media-writer://migrate?image=bazzite&switch=replace",
+             LaunchLink.MigrateLink(image: "bazzite", switchMode: "replace")),
+            ("tunaos-media-writer://migrate?image=ohio&switch=try",
+             LaunchLink.MigrateLink(image: "ohio", switchMode: "try")),
+            ("tunaos-media-writer://migrate/?image=ohio",
+             LaunchLink.MigrateLink(image: "ohio")),
+            ("TUNAOS-MEDIA-WRITER://MIGRATE?image=ohio",
+             LaunchLink.MigrateLink(image: "ohio")),
+        ]
+        for (link, expected) in cases {
+            XCTAssertEqual(try LaunchLink.migrate(from: url(link)), expected, link)
+        }
+    }
+
+    func testRefusedMigrateLinks() {
+        let cases: [(String, LaunchLink.Failure)] = [
+            ("https://iso.tunaos.org/?image=ohio", .notALink),
+            ("file:///home/u/ohio.iso", .notALink),
+            ("tunaos-media-writer://build?image=ohio", .unknownAction),
+            ("tunaos-media-writer://write?image=ohio", .unknownAction),
+            ("tunaos-media-writer://migrate/extra?image=ohio", .unknownAction),
+            ("tunaos-media-writer://migrate", .missingImage),
+            ("tunaos-media-writer://migrate?image=", .missingImage),
+            ("tunaos-media-writer://migrate?image=ohio&image=bazzite", .missingImage),
+            ("tunaos-media-writer://migrate?image=Ohio", .invalidImage),
+            ("tunaos-media-writer://migrate?image=ohio&digest=\(digest)", .migrateDigest),
+            ("tunaos-media-writer://migrate?image=ghcr.io%2Ftuna-os%2Fohio%3Astable&digest=\(digest)", .migrateDigest),
+            ("tunaos-media-writer://migrate?image=ghcr.io%2Ftuna-os%2Fohio%3Aanything&digest=\(digest)", .migrateDigest),
+            ("tunaos-media-writer://migrate?image=ghcr.io%2Ftuna-os%2Fohio%40\(digest)", .migrateDigest),
+            ("tunaos-media-writer://migrate?image=ohio&digest=sha256:xyz", .migrateDigest),
+            ("tunaos-media-writer://migrate?image=ohio&digest=\(digest)&digest=\(digest)", .migrateDigest),
+            ("tunaos-media-writer://migrate?image=ohio&switch=replace&switch=keep", .invalidSwitch),
+            ("tunaos-media-writer://migrate?image=ohio&switch=whole", .invalidSwitch),
+            ("tunaos-media-writer://migrate?image=/home/u/ohio.iso", .invalidImage),
+            ("tunaos-media-writer://migrate?image=https%3A%2F%2Fiso.tunaos.org%2Fohio.iso", .invalidImage),
+        ]
+        for (link, expected) in cases {
+            XCTAssertThrowsError(try LaunchLink.migrate(from: url(link)), link) {
+                XCTAssertEqual($0 as? LaunchLink.Failure, expected, link)
+            }
+        }
+    }
+
+    func testActionFromURL() {
+        XCTAssertEqual(LaunchLink.action(from: url("tunaos-media-writer://build?target=yellowfin%3Agnome%3Alinux%2Famd64")), "build")
+        XCTAssertEqual(LaunchLink.action(from: url("tunaos-media-writer://migrate?image=ohio")), "migrate")
+        XCTAssertEqual(LaunchLink.action(from: url("TUNAOS-MEDIA-WRITER://MIGRATE?image=ohio")), "migrate")
+        XCTAssertNil(LaunchLink.action(from: url("https://iso.tunaos.org/?image=ohio")))
+        XCTAssertNil(LaunchLink.action(from: url("tunaos-media-writer://write?image=ohio")))
+        XCTAssertNil(LaunchLink.action(from: url("tunaos-media-writer://migrate/extra?image=ohio")))
+    }
+
+    // MARK: Migrate resolution (which offered entry a link names)
+
+    private var offers: [(id: String, imgref: String)] {
+        [("bluefin", "ghcr.io/ublue-os/bluefin:stable"),
+         ("dakota", "ghcr.io/projectbluefin/dakota:stable")]
+    }
+
+    func testMigrateLinkResolvesByEntryIDAndByImageRef() {
+        let byID = LaunchLink.MigrateLink(image: "dakota").resolve(in: offers)
+        XCTAssertEqual(byID?.imgref, "ghcr.io/projectbluefin/dakota:stable")
+        XCTAssertEqual(byID?.effectiveRef, "ghcr.io/projectbluefin/dakota:stable")
+        let byRef = LaunchLink.MigrateLink(image: "ghcr.io/projectbluefin/dakota:stable").resolve(in: offers)
+        XCTAssertEqual(byRef?.imgref, "ghcr.io/projectbluefin/dakota:stable")
+        XCTAssertEqual(byRef?.effectiveRef, "ghcr.io/projectbluefin/dakota:stable")
+    }
+
+    func testMigrateLinkNeverTakesADigest() {
+        // The install follows the catalog's tag, so the Mac keeps its updates.
+        XCTAssertNil(LaunchLink.MigrateLink(image: "ghcr.io/projectbluefin/dakota@\(digest)").resolve(in: offers))
+    }
+
+    func testMigrateLinkRefusesWhatNoOfferNames() {
+        for image in ["ohio", "ghcr.io/tuna-os/ohio:stable", "ghcr.io/evil/dakota:stable",
+                      "ghcr.io/projectbluefin/other:stable", "ghcr.io/projectbluefin/dakota:other"] {
+            XCTAssertNil(LaunchLink.MigrateLink(image: image).resolve(in: offers), image)
+        }
+    }
+
+    // MARK: Bootables links (…build?bootables=OWNER%2FID)
+
+    func testBootablesLinkIsParsed() throws {
+        XCTAssertEqual(
+            try LaunchLink.parse(url("tunaos-media-writer://build?bootables=ublue-os%2Fbazzite")),
+            LaunchLink.Link(bootables: "ublue-os/bazzite"))
+        XCTAssertEqual(
+            try LaunchLink.parse(url("tunaos-media-writer://build?bootables=a1%2Fb.c_d-e")).target, "")
+    }
+
+    func testRefusedBootablesLinks() {
+        let cases: [(String, LaunchLink.Failure)] = [
+            ("tunaos-media-writer://build?bootables=", .invalidBootables),
+            ("tunaos-media-writer://build?bootables=bazzite", .invalidBootables),
+            ("tunaos-media-writer://build?bootables=ublue-os%2Fbazzite%2Fx", .invalidBootables),
+            ("tunaos-media-writer://build?bootables=Ublue-os%2Fbazzite", .invalidBootables),
+            ("tunaos-media-writer://build?bootables=ublue-os%2F.bazzite", .invalidBootables),
+            ("tunaos-media-writer://build?bootables=ublue-os%2Fbazzite%0A", .invalidBootables),
+            ("tunaos-media-writer://build?bootables=%2Fbazzite", .invalidBootables),
+            ("tunaos-media-writer://build?bootables=a%2Fb&bootables=c%2Fd", .invalidBootables),
+            ("tunaos-media-writer://build?bootables=a%2Fb&target=x%3Ay%3Alinux%2Famd64", .bootablesWithOther),
+            ("tunaos-media-writer://build?bootables=a%2Fb&cell=ghcr.io%2Fx%3Ay", .bootablesWithOther),
+            ("tunaos-media-writer://build?bootables=a%2Fb&digest=sha256:" + String(repeating: "0", count: 64),
+             .bootablesWithOther),
+        ]
+        for (link, expected) in cases {
+            XCTAssertThrowsError(try LaunchLink.parse(url(link)), link) {
+                XCTAssertEqual($0 as? LaunchLink.Failure, expected, link)
+            }
+        }
+    }
 }

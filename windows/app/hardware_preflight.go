@@ -14,12 +14,27 @@ import (
 // can still show one. It then compares this PC's hardware with the staged
 // image. WOOTC_PRELOAD=0 (and an unbranded build) skips the pull; a shipped
 // offline bundle for the same image is still checked.
-func preloadAndCheckImageHardware(ctx context.Context, imageRef string, emit func(ProgressEvent)) error {
-	if !shouldPreloadImage(effectiveBranding()) {
+func preloadAndCheckImageHardware(ctx context.Context, imageRef, signedBy string, emit func(ProgressEvent)) error {
+	// A signed custom image (#212): check the signature first, then download
+	// only the digest that was checked. The deployer installs only that
+	// download, so the download is not optional here.
+	pin := ""
+	if signedBy != "" {
+		emit(ProgressEvent{
+			Step: StepInstallerDownloadingYourLinuxSystem, PhaseID: StepInstallerDownloadingYourLinuxSystem,
+			Message: fmt.Sprintf("Checking that %s signed this image…", signedBy), Percent: 2,
+		})
+		checked, err := runCustomImageCheck(ctx, imageRef, signedBy)
+		if err != nil {
+			return fmt.Errorf("checking the signature of %s: %w", imageRef, err)
+		}
+		pin = checked.PlatformDigest
+	}
+	if pin == "" && !shouldPreloadImage(effectiveBranding()) {
 		if bundle := readBundleInfo(); bundle == nil || bundle.Image != imageRef {
 			return nil
 		}
-	} else if err := stageImageBundle(ctx, imageRef, func(done, total int64) {
+	} else if err := stageImageBundle(ctx, imageRef, pin, signedBy, func(done, total int64) {
 		pct := 2.0
 		msg := displayStepLabel(StepInstallerDownloadingYourLinuxSystem) + "…"
 		if total > 0 {

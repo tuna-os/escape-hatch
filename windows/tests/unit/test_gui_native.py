@@ -338,7 +338,8 @@ class WaitArtifactTests(unittest.TestCase):
             fake.chmod(0o755)
             env = dict(os.environ, PATH=f'{tmp}:{os.environ["PATH"]}', ANSWERS=answers,
                        GITHUB_REPOSITORY='o/r', GITHUB_RUN_ID='1', GITHUB_RUN_ATTEMPT='7',
-                       RUNNER_NAME=runner, WAIT_RUN_ARTIFACT_INTERVAL='0')
+                       RUNNER_NAME=runner, WAIT_RUN_ARTIFACT_INTERVAL='0',
+                       WAIT_RUN_ARTIFACT_SETTLE='0')
             env.pop('WAIT_RUN_ARTIFACT_PEER', None)
             if jobs is not None:
                 env['WAIT_RUN_ARTIFACT_PEER'] = 'native-shell'
@@ -501,7 +502,12 @@ class WorkflowTests(unittest.TestCase):
     def test_brands_match_the_workflow_choice(self):
         for image, brand in (('ghcr.io/projectbluefin/bluefin:stable', 'bluefin'),
                              ('ghcr.io/projectbluefin/dakota:latest', 'bluefin'),
-                             ('ghcr.io/example/unclaimed:latest', 'wootc')):
+                             ('ghcr.io/example/unclaimed:latest', 'wootc'),
+                             # The Bluefin installer offers only bluefin and
+                             # dakota: an LTS run drives the generic installer,
+                             # which offers it (run 49731253095).
+                             ('ghcr.io/ublue-os/bluefin:lts', 'wootc'),
+                             ('ghcr.io/tuna-os/yellowfin:gnome', 'wootc')):
             result = subprocess.run(['bash', str(BRAND_SCRIPT), image], text=True, capture_output=True)
             self.assertEqual(result.stdout.strip(), brand, result.stderr)
 

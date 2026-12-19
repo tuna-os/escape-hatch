@@ -11,7 +11,7 @@ in one file, and a script applies it.
 | `osName` | `TunaOS` | The name of the system in the app text ("Move this computer to TunaOS") |
 | `productName` | `Escape Hatch` | The window titles, the installer names and the release names |
 | `appId` | `org.tunaos.MediaWriter` | The Flatpak ID, the macOS bundle ID and the cache folder names |
-| `urlScheme` | `tunaos-media-writer` | The link scheme (`<scheme>://build?target=…`) and the Linux command |
+| `urlScheme` | `tunaos-media-writer` | The link scheme (`<scheme>://build?target=…` and `<scheme>://migrate?image=…`) and the Linux command |
 | `assetPrefix` | `TunaOS-Media-Writer` | The release file names (`<prefix>-macOS.dmg`) |
 | `homepage` | `https://tunaos.org` | The About and help links (`<homepage>/docs`) |
 | `catalogSite` | `iso.tunaos.org` | The site that serves the USB-installer catalog (`catalog-snapshot.json`) |

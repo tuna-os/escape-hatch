@@ -5,3 +5,4 @@
 /bootsahi-agent-*.sh
 /install-config.schema.json
 /trusted-signers.json
+/migration/

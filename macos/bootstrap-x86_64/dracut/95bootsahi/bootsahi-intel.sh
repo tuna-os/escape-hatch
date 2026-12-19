@@ -185,6 +185,31 @@ unhide_other_esps() {
     rm -f "$HIDDEN_STATE"
 }
 
+# stage_migration_helpers copies the wootc migration helpers into the
+# installed system: the scripts to /var/usrlocal/bin (= /usr/local/bin), and
+# their libraries, plugins, the app map and the app catalog to
+# /var/usrlocal/lib/wootc, where the helpers look for them. These are the
+# importers that read the moving box on Linux (D16 on #141). As in the wootc
+# deployer (deploy.sh), nothing goes under /usr: a sealed image hides it.
+MIGRATION_SRC=/usr/lib/wootc/migration
+stage_migration_helpers() { # deploy-dir var-dir
+    local var="$2" name n=0
+    [ -f "$MIGRATION_SRC/helpers.txt" ] || { mark "[WARN] no migration helpers in the bootstrap"; return 1; }
+    install -d -m0755 "$var/usrlocal/bin" "$var/usrlocal/lib/wootc" || return 1
+    while IFS= read -r name; do
+        [ -n "$name" ] || continue
+        if install -m0755 "$MIGRATION_SRC/bin/$name" "$var/usrlocal/bin/$name"; then
+            n=$((n + 1))
+        else
+            mark "[WARN] could not install $name"
+        fi
+    done <"$MIGRATION_SRC/helpers.txt"
+    cp -a "$MIGRATION_SRC/lib/." "$var/usrlocal/lib/wootc/" || mark "[WARN] could not copy the helper libraries"
+    chmod -R u+rwX,go+rX,go-w "$var/usrlocal/lib/wootc"
+    mark "staged $n wootc migration helpers in /var/usrlocal/bin and the app catalog in /var/usrlocal/lib/wootc"
+    return 0
+}
+
 # serial_console_for_e2e adds a serial console to the installed system's boot
 # entries, VM E2E only. The installed kernel prints to the screen alone, and
 # the VM has no screen, so a system that fails to start was silent in CI
@@ -276,6 +301,8 @@ post_install() {
             stage_e2e_guest_agent $dirs || true
             enable_e2e_guest_exec "${dirs%% *}"
         fi
+        # shellcheck disable=SC2086
+        stage_migration_helpers $dirs || true
         # shellcheck disable=SC2086
         relabel_installed_files $dirs
     else

@@ -27,8 +27,8 @@ shell first shipped in `v0.1.0-alpha.2`. Before that publish, the build
 installed from its GUI in a Windows 11 VM. Hardware, offline and soak acceptance remain open.
 [Verification status](docs/status.md) distinguishes these builds and their limits.
 
-The first screen has two modes. **Move this PC** installs Linux beside
-Windows; this page covers that mode. **Write a USB installer** writes the
+The first screen has two modes. **Install Linux beside Windows** puts Linux in
+`root.disk`, a file on the Windows drive, with no partition change; this page covers that mode. **Write a USB installer** writes the
 qualified installer image to a USB stick through the shared helper; see
 [Write a USB installer](docs/winui-shell.md#write-a-usb-installer).
 

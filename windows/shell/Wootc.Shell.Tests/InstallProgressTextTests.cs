@@ -13,14 +13,6 @@ public sealed class InstallProgressTextTests
     private static readonly ConfigurationImage Image = new("id", "@NAME@", "ref", "green", true, "", true, "@MOK@", false, "@DESKTOP@", "@BASE@");
 
     [Fact]
-    public void MokTextNeedsTheImagesOwnPasswordAndFallsBack()
-    {
-        Assert.Null(InstallProgressText.MokEnrollment(Image with { MokEnrollment = "" }));
-        Assert.Null(InstallProgressText.MokEnrollment(null));
-        string unnamed = InstallProgressText.MokEnrollment(Image with { Name = "" })!;
-        Assert.StartsWith("Driver trust for this system:", unnamed);
-        Assert.Contains("permission to trust the drivers", unnamed);
-        Assert.Contains("type the password @MOK@.", unnamed);
+    public void DoneBodyFallsBackToTheBrandName() =>
         Assert.StartsWith("Preparation for @DISTRO@ ", InstallProgressText.DoneBody(Image with { Name = "" }, Brand));
-    }
 }

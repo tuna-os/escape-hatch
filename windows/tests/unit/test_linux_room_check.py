@@ -80,6 +80,64 @@ class MadeTests(unittest.TestCase):
         self.assertNotEqual(module.check_made(BEFORE, made_observation(), DISK_GB + 1), [])
 
 
+VOLUME_GUID = '66666666-6666-6666-6666-666666666666'
+VOLUME_BYTES = 56 * GIB
+
+
+def new_volume_observation():
+    """A C:-only BitLocker PC (#232): C: gave the new volume, then the room.
+    The room receipt records the size of C: after the new volume."""
+    observation = made_observation()
+    receipt = json.loads(observation['receipt'])
+    receipt['sourceCSizeBeforeBytes'] = BEFORE - VOLUME_BYTES
+    observation['receipt'] = observation['copy'] = json.dumps(receipt)
+    room = 2 * GIB + DISK_GB * GIB + 16 * MIB
+    after = (BEFORE - VOLUME_BYTES - room) // MIB * MIB
+    c_offset = observation['cOffset']
+    observation['cSize'] = after
+    parts = observation['partitions']
+    parts[0]['size'] = after
+    parts[1]['offset'] = c_offset + after
+    parts[2]['offset'] = c_offset + after + 2 * GIB
+    volume_offset = c_offset + BEFORE - VOLUME_BYTES
+    parts.append({'guid': '{' + VOLUME_GUID + '}', 'type': '{ebd0a0a2-b9e5-4433-87c0-68b6b72699c7}',
+                  'size': VOLUME_BYTES, 'offset': volume_offset, 'letter': 'F'})
+    observation['newVolume'] = json.dumps({
+        'schemaVersion': 1, 'partitionGuid': VOLUME_GUID, 'diskGuid': '22222222-2222-2222-2222-222222222222',
+        'sourceCPartitionGuid': C_GUID.strip('{}'), 'sourceCDiskGuid': '22222222-2222-2222-2222-222222222222',
+        'sizeBytes': VOLUME_BYTES, 'createdAt': '2026-12-04T00:00:00Z'})
+    return observation
+
+
+class NewVolumeTests(unittest.TestCase):
+    def test_the_new_volume_then_the_room_passes(self):
+        self.assertEqual(module.check_made(BEFORE, new_volume_observation(), DISK_GB), [])
+
+    def test_each_broken_claim_fails(self):
+        def volume(o):
+            return o['partitions'][3]
+        mutations = {
+            'unreadable receipt': lambda o: o.update(newVolume='{'),
+            'volume missing': lambda o: o['partitions'].pop(3),
+            'volume size': lambda o: volume(o).update(size=VOLUME_BYTES - GIB),
+            'volume before the room': lambda o: volume(o).update(offset=o['cOffset'] + o['cSize']),
+            'from another C:': lambda o: o.update(newVolume=o['newVolume'].replace(C_GUID.strip('{}'), 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa')),
+            'room not after the volume shrink': lambda o: o.update(receipt=o['receipt'].replace(str(BEFORE - VOLUME_BYTES), str(BEFORE)),
+                                                                   copy=o['copy'].replace(str(BEFORE - VOLUME_BYTES), str(BEFORE))),
+        }
+        for name, mutate in mutations.items():
+            with self.subTest(name):
+                observation = new_volume_observation()
+                mutate(observation)
+                self.assertNotEqual(module.check_made(BEFORE, observation, DISK_GB), [])
+        self.assertNotEqual(module.check_made(BEFORE + GIB, new_volume_observation(), DISK_GB), [])
+
+    def test_without_a_new_volume_the_room_alone_must_explain_the_shrink(self):
+        observation = new_volume_observation()
+        observation['newVolume'] = ''
+        self.assertNotEqual(module.check_made(BEFORE, observation, DISK_GB), [])
+
+
 class ReturnedTests(unittest.TestCase):
     def test_space_given_back_passes(self):
         self.assertEqual(module.check_returned(BEFORE, made_observation(), returned_observation()), [])

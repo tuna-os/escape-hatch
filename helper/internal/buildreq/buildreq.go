@@ -38,8 +38,9 @@ type Request struct {
 	QualificationID string          `json:"qualificationId,omitempty"`
 	// Cell names the prepared installer OCI image to fetch, verify and
 	// write instead of building (tuna-os/iso-builder#665). It is empty for
-	// old requests, which keep the old builder. Never set by the catalog
-	// path: FromTarget leaves it empty.
+	// old requests, which keep the old builder. The catalog path sets it
+	// when the target carries a pinned installer image (FromTarget); a
+	// request file sets it when it carries a cell field.
 	Cell string `json:"cell,omitempty"`
 }
 
@@ -330,7 +331,10 @@ func FlatpakChoice(c *catalog.Catalog, desktop, choice string) ([]string, error)
 
 // FromTarget builds the request the guided picker produces for a catalog
 // target: image = the leaf's publication ref, platform = the target's,
-// label = builder-config volume_label, flatpaks as given.
+// label = builder-config volume_label, flatpaks as given. When the target
+// carries a pinned installer image, the request names its cell instead of
+// a build: the caller stages the prepared image (medium) rather than
+// building an ISO.
 func FromTarget(c *catalog.Catalog, targetID string, flatpaks []string) (*Request, catalog.Target, error) {
 	t, ok := c.Lookup(targetID)
 	if !ok {
@@ -339,6 +343,9 @@ func FromTarget(c *catalog.Catalog, targetID string, flatpaks []string) (*Reques
 	req := FromForm(c, Form{Image: t.Image, Platform: t.Platform, Flatpaks: flatpaks})
 	if req.CustomImage || req.Target == nil {
 		return nil, t, fmt.Errorf("catalog target %q did not resolve to its snapshot entry", targetID)
+	}
+	if t.Installer != nil {
+		req.Cell = t.Installer.Ref
 	}
 	return req, t, nil
 }

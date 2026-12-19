@@ -142,6 +142,30 @@ Decision, 2026-10-16: the first native release refuses an alternative administra
 A standard user who types another administrator's credentials gets the refusal, not an install.
 Support comes after that release, and only with the identity tests above.
 
+Decision, 2026-12-18: the native app installs from a standard account.
+The rule is narrow. The engine serves another account's shell only when that
+shell's token is a standard account: unsplit, with no Administrators group in
+any form. An administrator's shell still refuses another administrator.
+The person is captured from the shell's token through pipe impersonation
+(`captureNativeOriginalUserFromPipe`) for both sessions. Profile, account name,
+known folders and the HKCU program list come from that token or from
+`HKEY_USERS\<sid>`. The look, signed-in apps and cloud drive collectors read
+only the engine's own account, so they are skipped. The shell cannot open the
+administrator's token. It checks the pipe server PID against its retained
+runas handle, the session and the protected engine path; the engine checks
+its own elevation. After the install, the startup task (SYSTEM) writes
+`install\logon-status.json`. Only that account may read it, and nothing but
+SYSTEM and Administrators may change it. It holds the verdict word, Continue,
+the time and the app to open. The unelevated logon task reads it and takes the
+same decision as an administrator's task. Continue needs a new elevation.
+A standard-account install stages no BitLocker recovery key. With the key,
+the Linux root the person gets could open all of drive C:, other accounts
+included. Without it, Linux cannot open the Windows drive. The engine takes
+this from `engineActsForAnotherPerson` and never from the plan. It removes any
+key an earlier install left. It refuses Replace Windows on a BitLocker C:,
+and it sends the sentence the confirmation shows in
+`NativeInstallGrant.windowsDriveClosed` (`app/standard_account_bitlocker.go`).
+
 ## Disconnect, cancel, and recovery
 
 EOF or a crash of the shell must request cancellation. It cannot mean immediate process exit.
@@ -176,9 +200,18 @@ The window shows one page at a time, in the order of the Linux and macOS apps.
 `Wootc.Shell.Core/MigrateFlow.cs` selects the page and holds its words.
 `MigrateFlowTests` tests them.
 
-1. Mode: "Move this PC to <distribution>" or "Write a USB installer".
+1. Mode: "Install Linux beside Windows" or "Write a USB installer".
 2. System: the list of systems from the engine, with stable systems first.
    The window does not choose a system. Only the `DefaultImage` policy can.
+   On a channel that offers only tested systems, the engine also lists the
+   brand's untested ones, marked `experimental` and not admitted (#313).
+   The **Show experimental** switch above the list appears only then and
+   starts off. Turned on, it shows them with a warning that they have not
+   passed an install test, and a plan for one sets `allowExperimental`. The
+   engine binds such a plan only to an image it marked `experimental`, and
+   `gateScenario` takes only the brand's own untested entries. A trusted
+   `images.json`, an organization's image list or a bundled image offers no
+   switch.
 3. Account and disk: user name, password, computer name, drive, disk size
    and encryption. Next asks the engine to check the plan.
 4. Review: the plan in plain words, the result of the check, and
@@ -205,7 +238,7 @@ Each control keeps its AutomationId.
 
 ## Write a USB installer
 
-The first screen offers two modes: "Move this PC to <distribution>" (the
+The first screen offers two modes: "Install Linux beside Windows" (the
 migration flow above, selected at start) and "Write a USB installer". Every
 brand has both; the TunaOS build is named "Escape Hatch".
 
@@ -236,6 +269,11 @@ from beside itself, `tunaos-media-engine.exe` (ISO builds). The cell fetcher
 tuna-os/tacklebox#512 merges. The package ships it only when it is present.
 Without it, a cell link fails with the helper's own error.
 
+`tunaos-media-writer://build?bootables=OWNER/ID` runs
+`check-image --bootables OWNER/ID` first. When the check passes, the window
+selects the listing and names the repository that signed it. The build is
+`build --bootables OWNER/ID`.
+
 Testable logic lives in `Wootc.Shell.Core/MediaWriter`, with tests in
 `Wootc.Shell.Tests` (`MediaHelperClientTests`, `MediaWriterFlowTests`,
 `LaunchLinkTests`); the screens are `Wootc.Shell/MediaWriter/MediaWriterView`.
@@ -254,6 +292,8 @@ changes what the window offers.
   turned off the app.
 - With `DisableWriteMedia` set, the window refuses a `tunaos-media-writer://`
   link or `--target` with the same text and selects nothing.
+- With `AllowedImages` set, or with `hideCustomImage` in the brand, the
+  window refuses a `bootables` link and selects nothing.
 - The engine's configuration snapshot holds only the images that match
   `AllowedImages`. The shell shows that list and selects `DefaultImage` when
   the list holds it.
@@ -284,6 +324,43 @@ Use the distro config from the adoption work, with versioned extensions.
 
 Use standard Windows controls, light/dark themes, and a high-contrast fallback.
 Mica and animation are optional. They cannot be prerequisites on older GPUs.
+
+### Vendor-neutral identity
+
+Decision, 2026-12-18: Escape Hatch is vendor-neutral, so it can be the way anyone tries Linux.
+The systems it offers come from the Bootables catalog. No system is the app's own.
+
+A brand with no `catalog` of its own is vendor-neutral. The shipped `tunaos` build and `wootc` are.
+`BrandIdentity` in the core library decides this, and the shell follows it.
+
+- The header shows the app's name and a neutral mark in the Windows accent colour.
+  The line under the name says what the app does until a person picks a system.
+- After a pick, that line, the mark's letter and the title bar's subtitle name the picked system.
+- The install and done pages name the picked system, not the brand's distribution.
+- The manage page, the virtual machine page and the done page's way back say "Linux".
+  They may not know which system is installed, and the way back names the manage page's button.
+  `BrandIdentity.ForScreens` gives these screens their text. The engine and the boot menu keep the brand as it is.
+- A neutral brand's own palette is not applied. Until a person picks a system, the window keeps their Windows accent colour.
+- After a pick, the accent follows the picked system's brand colour from its Bootables listing (`ImageLook`).
+  The shade moves darker under white text in light mode and lighter under black text in dark mode, until the text reaches 4.5:1.
+  A system with no colour keeps the Windows accent. High contrast keeps the system palette.
+- Each system in the list has a tile with its official logo, loaded from the link in its Bootables listing.
+  The header mark shows the picked system's logo the same way. The app ships no logo.
+  A link must be https on raw.githubusercontent.com and end in `.svg` or `.png`. A file over 1 MB, an SVG with a script or an outside link, or a failed download leaves the tile with the first letter of the name.
+  A listing's `logoDark` is used in dark mode. `catalog/README.md`, "Logos and colours", says where the fields come from.
+
+A brand that names its own catalog, such as `bluefin`, is one vendor's installer.
+It keeps its name, logo and palette on every screen, as before.
+
+The window uses the WinUI `TitleBar` control with `ExtendsContentIntoTitleBar`.
+Its title is the whole window title, because Windows names the window by what the title bar shows.
+The card is centred with a maximum width of 760 epx, and the main action of each step sits at the right.
+
+- The window opens wide enough for the card at the display's scale, centred in the work area (`WindowPlacement`).
+- `app.manifest` declares per-monitor DPI awareness (PerMonitorV2), so text stays sharp at 125% and other fractional scales.
+- The executable, the window, the taskbar and the title bar show the app icon: the brand's `icon.ico`, else the app icon (`app/build/windows/icon.ico`).
+- The list of systems scrolls inside its own box, at most 360 epx high, so the options and **Next** stay on screen.
+- A wheel turn that no scrolling control takes scrolls the page, so the wheel keeps working wherever the pointer is.
 
 ### Fluent design rules
 

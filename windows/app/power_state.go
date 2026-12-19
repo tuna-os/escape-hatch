@@ -62,6 +62,39 @@ func effectiveHibernate(observed string) (string, error) {
 	return value, nil
 }
 
+// powerRestorePlan decides, per recorded key, whether uninstall must
+// re-enable it. "" means the value was never recorded (unknown, not "was
+// off"): that key is skipped, but it must not block restoring the other
+// key. A partial record — hiberboot known, hibernate not — is what the
+// scripted install path wrote on guests with only HibernateEnabledDefault
+// (run 48860901034, #221): uninstall refused the whole record as
+// incomplete, restored neither setting, and aborted before the ESP and
+// install-directory cleanup that follow it in uninstallWith. A recorded
+// value that is neither "", "0" nor "1" is corrupt, not partial: that
+// stays an error, and nothing is restored from it.
+func powerRestorePlan(hibernate, hiberboot string) (restoreHibernate, restoreHiberboot bool, err error) {
+	for _, recorded := range []struct {
+		name  string
+		value string
+		set   *bool
+	}{
+		{"hibernate", hibernate, &restoreHibernate},
+		{"hiberboot", hiberboot, &restoreHiberboot},
+	} {
+		switch recorded.value {
+		case "":
+			// Never recorded: nothing to restore for this key.
+		case "1":
+			*recorded.set = true
+		case "0":
+			// Was off before the install: stays off.
+		default:
+			return false, false, fmt.Errorf("saved %s power setting %q is not 0 or 1; keeping the restore records", recorded.name, recorded.value)
+		}
+	}
+	return restoreHibernate, restoreHiberboot, nil
+}
+
 // priorHibernateToRecord is the hibernation state the install records as the
 // one uninstall must restore. effective is what the registry says Windows
 // applies (effectiveHibernate). Some machines report hibernation as on while

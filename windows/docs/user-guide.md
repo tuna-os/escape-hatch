@@ -36,7 +36,10 @@ The app checks your PC at startup. Its current requirements include:
   The native preview installer needs Windows 10 version 1809 (build 17763) or
   later. On an older build, it stops before it makes a change.
 - **Enough free space on an admitted storage volume.** The native plan needs a
-  Linux disk of at least 20 GB. It also needs image-dependent scratch space,
+  Linux disk of at least 20 GB. A large image needs more: its catalog entry
+  gives the minimum (`minDiskGiB`). The app makes the disk at least that
+  large. When the drive is too small, the app tells you how much to free. It
+  does this before it makes a change. It also needs image-dependent scratch space,
   space for any offline image copy, and a safety reserve. The app reads the
   reserve for the selected image and lowers the offered disk size to fit.
   A blanket "35 GB is enough" is not valid for every current image or frontend.
@@ -125,7 +128,8 @@ A failed install can need recovery or cleanup. A one-time entry does not guarant
 
 The deployer installs the chosen image into the disk file.
 Windows normally returns after that one-time boot.
-Open the app again. When the Manage screen offers **Restart into &lt;distro&gt; →**, choose it to schedule a Linux boot.
+Before the first Linux boot, the app opens when you sign in to Windows. The Manage screen shows **Continue**. Click it to start Linux one time.
+After the first Linux boot, the Manage screen shows **Restart into &lt;distro&gt; →** for the same thing.
 
 Linux then boots directly from the disk file on the Windows drive.
 Its bootc image provides the installed system and update mechanism.
@@ -335,10 +339,43 @@ Linux disk encryption is a separate choice:
 
 **One-time MOK enrollment.** Some distributions sign their kernel or drivers with their own key.
 Universal Blue images such as Bazzite, Bluefin and Aurora do, so Secure Boot rejects those drivers until you enroll the key.
-The installer's final screen tells you if the chosen image needs enrollment.
-On the blue **MOK management** screen, approve the key: **Enroll MOK** → **Continue** → **Yes**.
-Use the distribution's documented enrollment password, `universalblue`, for supported images from Universal Blue.
+In the list of systems, these images have a note about a blue screen at the first start.
+Choose an image without this note if you do not want this step.
+
+For these images, the final screen of the installer shows the steps before you restart.
+It shows a picture of each blue **MOK management** screen, the keys to press and the password.
+**Restart now** is available after you check **I'm ready**.
+The same steps are at [tuna-os.github.io/escape-hatch/mok](https://tuna-os.github.io/escape-hatch/mok/), for your phone.
+The final screen has a QR code for that page.
+
+1. The install restart installs the system. Then Windows starts again and the installer opens. Click **Continue**.
+2. The PC restarts and shows a blue screen. You have about 10 seconds to press a key.
+3. The mouse does not work there. Use the arrow keys and Enter: **Enroll MOK**, **Continue**, **Yes**.
+4. Type the password and press Enter. For the Universal Blue images in the catalog, the password is `universalblue`.
+5. Select **Reboot** and press Enter.
+
 Secure Boot stays on, but a later key change can need another enrollment.
+
+**If you miss the blue screen.** Your files and Windows are safe.
+The PC did not enroll the key, so the new system cannot start yet.
+A black screen says so, and after a few seconds Windows starts.
+When the installer opens, click **Continue**, and the blue screen comes back.
+
+**If you miss the blue screen on Bluefin or Aurora.** These systems start anyway, but some drivers wait for the key, for example a virtual camera, an Xbox controller or an NVIDIA graphics card.
+After you sign in, a message says that one more restart finishes setting up drivers.
+Click **Restart now** in the message, or restart the PC. The blue screen comes back; do the steps above.
+After **Reboot**, Windows starts. Open the installer and click **Restart into** your system.
+The message comes back at each start until the key is enrolled, and then it goes away for good.
+
+**If Windows starts after the enrollment.** After the enrollment, your PC can start Windows and not the new system.
+Your files and the new system are safe.
+When you sign in to Windows, the installer opens and shows **Continue**. Click **Continue**.
+If the installer does not open, open it from the Start menu.
+The PC restarts into the new system one time, and Windows stays your default system.
+
+After three tries that do not start the new system, the installer does not show **Continue** again.
+Then use **Uninstall** or **Reinstall**.
+From a command prompt, `wootc.exe recover --continue` does the same steps.
 
 <a id="8-go-linux-only-phase-3"></a>
 
@@ -460,6 +497,21 @@ The reviewed set of Windows profiles must still match what the engine discovers.
 The legacy installer refuses if it cannot establish the original interactive user.
 It also refuses if alternate-admin elevation changes that identity.
 Environment hints are not authority to collect another user's secrets.
+
+### Install from a standard account
+
+On many family PCs, the person who uses the PC has a standard account.
+Whoever set the PC up has an administrator account.
+Start the app in your own standard account.
+When the app must read or change this PC, Windows will ask for the password of an administrator on this PC (the person who set it up).
+That person types the password, and the app moves your files, not theirs.
+Your Windows look, signed-in apps and cloud drive settings are not copied from a standard account.
+If drive C: uses BitLocker, Linux won't be able to open the Windows drive, because this was set up from a standard account.
+The app does not save the BitLocker recovery key for Linux. Linux gets only what the app copies for you during setup.
+The key would let Linux open all of drive C:, including other people's files, and the administrator's password was not given for that.
+For the same reason, Replace Windows on a BitLocker PC needs the administrator's own account.
+After the restart into Linux, Continue in Windows asks for the administrator's password once more.
+This needs the native app; the legacy installer still refuses.
 
 If a copy of Documents from encrypted Windows fails, the bridge preserves an
 existing Documents directory on Linux. It does not hide native files behind a

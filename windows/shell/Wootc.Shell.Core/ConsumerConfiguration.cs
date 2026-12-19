@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Wootc.Shell.Core.MediaWriter;
 using Wootc.Shell.Engine;
 
 namespace Wootc.Shell.Core;
@@ -7,10 +8,17 @@ namespace Wootc.Shell.Core;
 // an independent image catalogue or authorization to change this computer.
 public sealed record ConfigurationImage(string Id, string Name, string ImageRef, string Status,
     bool Admitted, string AdmissionBlockedReason, bool RequiresMokEnrollment, string MokEnrollment, bool ContentVerified,
-    string DesktopName = "", string Base = "", string Distinguisher = "");
+    string DesktopName = "", string Base = "", string Distinguisher = "", int MinDiskSizeGb = 0,
+    // The official logo links and brand colour from its Bootables listing (ImageLook).
+    string Logo = "", string LogoDark = "", string Color = "",
+    // Not tested yet: offered only after the person turns on "Show
+    // experimental" (#313). Never Admitted; the plan then opts in.
+    bool Experimental = false);
 public sealed record ConfigurationDefaults(int DiskSizeGb, string Encryption, string Bootloader, bool ComposeFs, bool WindowsLook);
+// NewVolume: the install makes a new, unencrypted drive for Linux from free
+// space on the BitLocker drive C: (the engine's new-volume offer).
 public sealed record ConfigurationStorage(string Id, string DriveLetter, string DiskGuid, string PartitionGuid,
-    string NtfsSerial, long FreeBytes, int MaximumRootDiskSizeGb);
+    string NtfsSerial, long FreeBytes, int MaximumRootDiskSizeGb, bool NewVolume = false);
 // One Windows program the engine detected with a Flathub counterpart: Name is
 // the Linux app installed, DisplayName the Windows program it was found as.
 public sealed record ConfigurationApp(string Flatpak, string Name, string DisplayName);
@@ -90,7 +98,41 @@ public sealed class ConsumerConfiguration
     public bool ImageMismatch { get; private set; }
     public ConfigurationImage? SelectedImage => selected;
     public ConfigurationStorage? SelectedStorage => storage;
+    // The image a migrate link named, once the catalogue is known. The
+    // system page marks it "From a link".
+    public ConfigurationImage? LinkedImage { get; private set; }
+    // The exact ref the install pulls for the linked image ("" with no link).
+    public string LinkedImageRef { get; private set; } = "";
+    // The link's switch mode, recorded; this flow shows no switch mode, so
+    // it is accepted and kept, not applied. (ReplaceWindows is not the
+    // wholesale move; it is never set from a link.)
+    public string LinkedSwitch { get; private set; } = "keep";
+    // A migrate link the catalogue does not offer.
+    public string LinkNotice { get; private set; } = "";
+    private MigrateRequest? pendingMigrate;
     public IReadOnlyList<ConfigurationImage> Images => catalogue?.Images ?? Array.Empty<ConfigurationImage>();
+    // "Show experimental" (#313): the engine lists systems that have not
+    // passed an install test, and the person chooses whether to see and
+    // pick them. Off until the person turns it on.
+    public bool HasExperimental => Images.Any(image => image.Experimental);
+    private bool showExperimental;
+    public bool ShowExperimental
+    {
+        get => showExperimental;
+        set
+        {
+            showExperimental = value;
+            // Hiding them again also lets go of one that was chosen.
+            if (!value && selected is { Experimental: true } && LinkedImage?.Id != selected.Id) selected = null;
+        }
+    }
+    // The systems the list shows: the tested ones, the untested ones once
+    // the person asked to see them, and the one a link named.
+    public IReadOnlyList<ConfigurationImage> OfferedImages =>
+        Images.Where(image => !image.Experimental || showExperimental || image.Id == LinkedImage?.Id).ToArray();
+    // Whether the plan may name this system: admitted, or untested and
+    // the person turned on Show experimental.
+    public bool CanChoose(ConfigurationImage image) => image.Admitted || (image.Experimental && showExperimental);
     // Null until the authenticated configuration has been read.
     public IReadOnlyList<ConfigurationStorage>? ObservedStorage => catalogue?.Storage;
     // The engine's detected apps, in its order. Every one starts checked.
@@ -121,6 +163,7 @@ public sealed class ConsumerConfiguration
             string.IsNullOrWhiteSpace(image.ImageRef) || image.Status is not ("green" or "experimental") ||
             (image.Admitted && image.AdmissionBlockedReason.Length != 0) ||
             (!image.Admitted && string.IsNullOrWhiteSpace(image.AdmissionBlockedReason)) ||
+            (image.Experimental && (image.Admitted || image.Status == "green")) ||
             (image.RequiresMokEnrollment != (image.MokEnrollment.Length != 0)) || image.MokEnrollment.Length > 32) ||
             images.Select(image => image.Id).Distinct(StringComparer.Ordinal).Count() != images.Length ||
             images.Select(image => image.ImageRef).Distinct(StringComparer.Ordinal).Count() != images.Length)
@@ -155,6 +198,50 @@ public sealed class ConsumerConfiguration
         installSpaces.Clear();
         profileAccounts = null;
         ProfileWarnings = Array.Empty<string>();
+        ResolveLink();
+    }
+
+    // A migrate link: remember the image, and resolve it to an offered image
+    // once the catalogue is known. Never starts anything: the user still
+    // picks, checks and confirms, and can pick another system instead.
+    public void SetMigrateLink(MigrateRequest link)
+    {
+        pendingMigrate = link;
+        LinkedImage = null;
+        LinkedImageRef = "";
+        LinkedSwitch = "keep";
+        LinkNotice = "";
+        ResolveLink();
+    }
+
+    private void ResolveLink()
+    {
+        if (pendingMigrate is not { } link || catalogue is null) return;
+        var resolved = MigrateLinkResolution.Resolve(link, Images);
+        if (resolved is null)
+        {
+            LinkNotice = $"This link cannot be opened. The catalogue does not offer {link.Image}.";
+            return;
+        }
+        LinkNotice = "";
+        LinkedImage = resolved.Value.Image;
+        LinkedImageRef = resolved.Value.EffectiveRef;
+        LinkedSwitch = link.Switch;
+        SelectImage(resolved.Value.Image.Id);
+    }
+
+    // The ref the install pulls for this image: the catalogue's own ref. A
+    // link only marks an image (MigrateLinkResolution never changes the ref).
+    public string EffectiveImageRef(ConfigurationImage image) =>
+        LinkedImage is not null && image.Id == LinkedImage.Id ? LinkedImageRef : image.ImageRef;
+
+    // The user picked another system: the link no longer marks one.
+    private void ClearLink()
+    {
+        pendingMigrate = null;
+        LinkedImage = null;
+        LinkedImageRef = "";
+        LinkedSwitch = "keep";
     }
 
     // Machine policy on the observed catalogue. The engine already drops
@@ -171,6 +258,8 @@ public sealed class ConsumerConfiguration
     {
         selected = catalogue?.Images.SingleOrDefault(image => image.Id == id);
         ImageMismatch = false;
+        RaiseToImageMinimum();
+        if (LinkedImage is not null && selected?.Id != LinkedImage.Id) ClearLink();
         return selected is not null;
     }
 
@@ -196,10 +285,10 @@ public sealed class ConsumerConfiguration
 
     // The image and drive whose install space the form still needs, or null.
     public (string ImageRef, string StorageDrive)? PendingInstallSpace =>
-        selected is null || storage is null || InstallSpaceFor(selected, storage) is not null ? null : (selected.ImageRef, storage.DriveLetter);
+        selected is null || storage is null || InstallSpaceFor(selected, storage) is not null ? null : (EffectiveImageRef(selected), storage.DriveLetter);
 
     private ConfigurationInstallSpace? InstallSpaceFor(ConfigurationImage image, ConfigurationStorage volume) =>
-        installSpaces.TryGetValue((image.ImageRef, volume.DriveLetter), out var space) ? space : null;
+        installSpaces.TryGetValue((EffectiveImageRef(image), volume.DriveLetter), out var space) ? space : null;
 
     // The engine's answer for one image and drive, kept per pair so a late
     // answer for an earlier choice never stands in for the current one. The
@@ -207,7 +296,7 @@ public sealed class ConsumerConfiguration
     public void ApplyInstallSpace(ConfigurationInstallSpace space)
     {
         if (space is null || catalogue is null || space.ReserveGb is < MinimumInstallReserveGb or > 4096 ||
-            !catalogue.Images.Any(image => image.ImageRef == space.ImageRef) ||
+            !catalogue.Images.Any(image => EffectiveImageRef(image) == space.ImageRef) ||
             !catalogue.Storage.Any(volume => volume.DriveLetter == space.StorageDrive) ||
             space.SizeSource is not ("bundle" or "registry" or "default" or "unavailable"))
             throw new InvalidDataException("Install space observation is unsupported");
@@ -230,9 +319,23 @@ public sealed class ConsumerConfiguration
     public int? MaximumDiskSizeGb => KeptFreeGb is not int kept ? null
         : (int)Math.Min(storage!.MaximumRootDiskSizeGb, storage.FreeBytes / (1L << 30) - kept);
 
+    // The smallest Linux disk the selected image installs into: its catalog
+    // minDiskGiB (catalog/README.md, "Disk size"), never below 20 GB.
+    public int MinimumDiskSizeGb => Math.Max(20, selected?.MinDiskSizeGb ?? 0);
+
+    // A disk below the image's minimum grows to it, as the engine's own
+    // default does. A size the organization fixed is never changed: the
+    // form then says why it cannot install.
+    private void RaiseToImageMinimum()
+    {
+        if (FixedDiskSizeGb is null && DiskSizeGb < MinimumDiskSizeGb) DiskSizeGb = MinimumDiskSizeGb;
+    }
+
     private void FitDiskSize()
     {
-        if (FixedDiskSizeGb is null && MaximumDiskSizeGb is int largest && DiskSizeGb > largest && largest >= 20) DiskSizeGb = largest / 5 * 5;
+        int floor = MinimumDiskSizeGb;
+        if (FixedDiskSizeGb is null && MaximumDiskSizeGb is int largest && DiskSizeGb > largest && largest >= floor)
+            DiskSizeGb = Math.Max(floor, largest / 5 * 5);
     }
 
     public string FormProblem
@@ -242,7 +345,7 @@ public sealed class ConsumerConfiguration
             if (catalogue is null) return "Read the authenticated image catalogue before choosing Linux.";
             if (ImageMismatch) return "The requested image does not match an available variant.";
             if (selected is null) return "Choose a variant above.";
-            if (!selected.Admitted) return selected.AdmissionBlockedReason;
+            if (!CanChoose(selected)) return selected.AdmissionBlockedReason;
             if (profileAccounts is not null)
             {
                 var names = new HashSet<string>(StringComparer.Ordinal) { Username };
@@ -256,16 +359,24 @@ public sealed class ConsumerConfiguration
             if (Password != PasswordConfirmation) return "Passwords do not match.";
             if (Hostname.Length != 0 && !Regex.IsMatch(Hostname, "^[a-zA-Z0-9][a-zA-Z0-9-]{0,62}$")) return "Choose a computer name with letters, digits, or hyphens.";
             if (DiskSizeGb < 20 || DiskSizeGb > 2048) return "Choose between 20 GB and 2048 GB for Linux.";
+            if (DiskSizeGb < MinimumDiskSizeGb)
+                return $"{selected.Name} needs a Linux disk of at least {MinimumDiskSizeGb} GB. Choose {MinimumDiskSizeGb} GB or more.";
             if (Encryption is not ("none" or "tpm2-luks" or "luks-passphrase")) return "Choose a supported encryption option.";
             if (Encryption == "luks-passphrase" && LuksPassphrase.Length == 0) return "Set a LUKS passphrase, or switch to TPM or no encryption.";
             if (storage is null) return "Choose an assessed storage location for Linux.";
-            if (DiskSizeGb > storage.MaximumRootDiskSizeGb) return "The selected volume does not have enough available space.";
+            // A disk at the image's own minimum that the volume cannot hold
+            // gets the refusal below, which says how much to free (scheduled
+            // run 50040009733: Bazzite's 40 GB on a C: with 23 GB free).
+            bool atImageMinimum = MinimumDiskSizeGb > 20 && DiskSizeGb == MinimumDiskSizeGb;
+            if (DiskSizeGb > storage.MaximumRootDiskSizeGb && !atImageMinimum) return "The selected volume does not have enough available space.";
             if (MaximumDiskSizeGb is not int largest) return $"Checking how much working space {selected.Name} needs while it installs.";
             long freeGb = storage.FreeBytes / (1L << 30);
-            if (largest < 20 || (FixedDiskSizeGb is int fixedSize && fixedSize > largest))
+            if (largest < MinimumDiskSizeGb || (FixedDiskSizeGb is int fixedSize && fixedSize > largest))
                 return FixedDiskSizeGb is int fixedGb
                     ? PolicyText.FixedDiskSizeTooLarge(storage.DriveLetter, freeGb, KeptFreeReason(), fixedGb)
-                    : $"{storage.DriveLetter}: has {freeGb} GB free, and {KeptFreeReason()} has to stay free beside the Linux disk. Free up space first.";
+                    : MinimumDiskSizeGb > 20
+                        ? $"{storage.DriveLetter}: has {freeGb} GB free. {selected.Name} needs a Linux disk of at least {MinimumDiskSizeGb} GB, and {KeptFreeReason()} has to stay free beside it. Free up at least {MinimumDiskSizeGb - largest} GB on {storage.DriveLetter}:, then try again."
+                        : $"{storage.DriveLetter}: has {freeGb} GB free, and {KeptFreeReason()} has to stay free beside the Linux disk. Free up space first.";
             if (DiskSizeGb > largest)
                 return $"{storage.DriveLetter}: has {freeGb} GB free, and {KeptFreeReason()} has to stay free beside the Linux disk. Choose {largest} GB or less, or free up space first.";
             return "";
@@ -283,12 +394,12 @@ public sealed class ConsumerConfiguration
     public InstallConfig CreateDraft()
     {
         if (FormProblem.Length != 0) throw new InvalidOperationException("Linux configuration is incomplete");
-        return new InstallConfig { ImageRef = selected!.ImageRef, Username = Username, Password = Password,
+        return new InstallConfig { ImageRef = EffectiveImageRef(selected!), Username = Username, Password = Password,
             Hostname = Hostname, DiskSizeGB = DiskSizeGb, Encryption = Encryption, LuksPassphrase = LuksPassphrase,
             WindowsLook = WindowsLook, ReplaceWindows = ReplaceWindows, Bootloader = catalogue!.Defaults.Bootloader,
             ComposeFs = catalogue.Defaults.ComposeFs, StorageDrive = storage!.DriveLetter,
             ProfileAccounts = profileAccounts?.Select(account => new ProfileAccount { WindowsDir = account.WindowsDir, LinuxUser = account.LinuxUser }).ToList(),
-            Flatpaks = SelectedFlatpaks.ToList() };
+            Flatpaks = SelectedFlatpaks.ToList(), AllowExperimental = selected!.Experimental && showExperimental };
     }
 
     public void ApplyProfileAccounts(NativeInstallGrant grant)
@@ -340,6 +451,7 @@ public sealed class ConsumerConfiguration
         PasswordConfirmation = directive.Password;
         Hostname = directive.Hostname;
         DiskSizeGb = directive.DiskSizeGb == 0 ? catalogue!.Defaults.DiskSizeGb : directive.DiskSizeGb;
+        RaiseToImageMinimum();
         // As a person's form: the size never exceeds what the drive can hold
         // beside the image's install space, once that is known.
         FitDiskSize();

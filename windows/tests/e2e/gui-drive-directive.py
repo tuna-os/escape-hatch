@@ -3,7 +3,7 @@
 
 usage: gui-drive-directive.py <wails|native> <run-id> <directive-id> <image>
        gui-drive-directive.py --manifest <wails|native>
-       gui-drive-directive.py --disk-gb
+       gui-drive-directive.py --disk-gb [<image>]
 Prints the directive as base64 so the guest write can verify it byte for byte;
 --manifest prints the migration-manifest header lines (tests/e2e/lib/
 migration.sh) that record what this frontend's directive chose.
@@ -14,7 +14,9 @@ shell refuses an install directive that names no target volume
 volume of every harness guest. It also names the Linux disk size: the shell's
 35 GB default plus the ~23 GB an image needs to unpack fills the 80 GB guest's
 ~58 GB free exactly, and the engine's check at install time refused it by 1 GB
-(run 44720556894).
+(run 44720556894). An image whose catalog minDiskGiB is larger gets that
+size instead (image_disk.py): aurora-dx:stable ran out of room in 30 GB
+(run 49731242313).
 
 The native directive also sets the rest of the form the way a person
 migrating would: Windows-Style Mode on (the shell's default is off, and only
@@ -27,22 +29,50 @@ directive-install.json is these bytes.
 With WOOTC_E2E_REPLACE_WINDOWS=1 (run-e2e.sh --replace-windows) the native
 directive also sets replaceWindows: the "Replace Windows" proof of
 media-writer#35. The engine then makes the room through the same plan check
-as a person's choice. --disk-gb prints the Linux disk size, which is also
-the size of the root partition that the proof asserts.
+as a person's choice. --disk-gb prints the Linux disk size for <image> (the
+default image when none is named), which is also the size of the root
+partition that the proof asserts.
+
+On the BitLocker axis C: is encrypted and is the only drive, so the shell
+offers a new volume made from free space on C:, under the drive letter C:.
+WOOTC_E2E_NATIVE_STORAGE can still name another drive letter for the
+native directive.
 """
 import base64
 import json
 import os
+from pathlib import Path
 import re
 import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import image_disk  # noqa: E402
 
 FRONTENDS = ('wails', 'native')
 NATIVE_TARGET = 'C:'
 NATIVE_DISK_GB = 30
-NATIVE_WINDOWS_LOOK = True
+# A standard account's install runs as the administrator, who cannot
+# read that account's look: the shell does not offer it, and neither does the
+# directive.
+NATIVE_WINDOWS_LOOK = os.environ.get('WOOTC_E2E_NATIVE_STANDARD_USER') != '1'
 NATIVE_FLATPAKS = ('org.audacityteam.Audacity', 'org.inkscape.Inkscape')
 # Detected on Windows (seed-profile.ps1 registers GIMP) and left unchecked.
 NATIVE_DESELECTED = ('org.gimp.GIMP',)
+
+
+def native_target():
+    """The volume of the native directive: C:, or the drive letter in
+    WOOTC_E2E_NATIVE_STORAGE."""
+    target = os.environ.get('WOOTC_E2E_NATIVE_STORAGE') or NATIVE_TARGET
+    if not re.fullmatch(r'[A-Za-z]:', target):
+        raise ValueError('WOOTC_E2E_NATIVE_STORAGE must be a drive letter such as E:')
+    return target.upper()
+
+
+def native_disk_gb(image):
+    """The native directive's Linux disk: 30 GB, or the image's catalog
+    minimum when that is larger."""
+    return image_disk.linux_disk_gib(image, NATIVE_DISK_GB)
 
 
 def install_directive(frontend, run_id, directive_id, image):
@@ -57,8 +87,8 @@ def install_directive(frontend, run_id, directive_id, image):
                  action='install', image=image, username='wootc',
                  password='wootc-e2e-pass', hostname='wootc-test')
     if frontend == 'native':
-        value['storageId'] = NATIVE_TARGET
-        value['diskSizeGb'] = NATIVE_DISK_GB
+        value['storageId'] = native_target()
+        value['diskSizeGb'] = native_disk_gb(image)
         value['windowsLook'] = NATIVE_WINDOWS_LOOK
         value['flatpaks'] = list(NATIVE_FLATPAKS)
         if os.environ.get('WOOTC_E2E_REPLACE_WINDOWS') == '1':
@@ -80,8 +110,8 @@ def manifest_headers(frontend):
 
 if __name__ == '__main__':
     try:
-        if len(sys.argv) == 2 and sys.argv[1] == '--disk-gb':
-            print(NATIVE_DISK_GB)
+        if len(sys.argv) in (2, 3) and sys.argv[1] == '--disk-gb':
+            print(native_disk_gb(sys.argv[2]) if len(sys.argv) == 3 else NATIVE_DISK_GB)
             sys.exit(0)
         if len(sys.argv) == 3 and sys.argv[1] == '--manifest':
             headers = manifest_headers(sys.argv[2])

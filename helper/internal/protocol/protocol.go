@@ -39,6 +39,9 @@ const (
 	// KindImageMismatch: the published live overlay does not fit any image
 	// the registry has; found before anything is downloaded.
 	KindImageMismatch Kind = "image-mismatch"
+	// KindSignature: a custom image has no signature that the repository
+	// the user named made on its main branch. Nothing was downloaded.
+	KindSignature Kind = "signature"
 )
 
 // Phases of a progress event.

@@ -79,6 +79,17 @@ public sealed class MaintenanceProtocolTests
         Assert.False(info.BootPending);
     }
 
+    // #270: from the second restart before the first boot the engine adds
+    // firstBootResumes; the install session must still read the installation.
+    [Fact]
+    public void TheFirstBootRestartCountIsAcceptedOnlyAsACount()
+    {
+        var info = Recorded()[0].Result;
+        Assert.Equal(2, Decode<UninstallInfo>("GetUninstallInfo", Mutated(info, node => node["firstBootResumes"] = 2)).FirstBootResumes);
+        foreach (var refused in new[] { Mutated(info, node => node["firstBootResumes"] = -1), Mutated(info, node => node["firstBootResumes"] = "2"), Mutated(info, node => node["firstBootResumes"] = 1.5) })
+            Assert.Throws<InvalidDataException>(() => Decode<UninstallInfo>("GetUninstallInfo", refused));
+    }
+
     [Fact]
     public void ForeignShapesAreRefused()
     {

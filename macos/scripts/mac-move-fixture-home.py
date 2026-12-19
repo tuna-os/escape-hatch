@@ -55,6 +55,11 @@ bookmarks = {
 }
 write(f"{support}/Google/Chrome/Default/Bookmarks", json.dumps(bookmarks, indent=2))
 write(f"{support}/Google/Chrome/Default/History", os.urandom(32768))
+edge_bookmarks = json.loads(json.dumps(bookmarks))
+edge_bookmarks["roots"]["bookmark_bar"]["children"][0].update(name="Edge fixture", url="https://tunaos.org/edge-fixture/")
+write(f"{support}/Microsoft Edge/Default/Bookmarks", json.dumps(edge_bookmarks, indent=2))
+write(f"{support}/Microsoft Edge/Default/History", os.urandom(24576))
+write(f"{support}/Microsoft Edge/Default/Login Data", os.urandom(1024))
 write("Library/Fonts/FixtureSans.ttf", os.urandom(4096))
 write("Applications/Firefox.app/Contents/Info.plist",
       '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>'
@@ -65,7 +70,7 @@ write("Applications/Firefox.app/Contents/Info.plist",
 request = {
     "home": home,
     "userName": "mover",
-    "categories": ["files", "firefox", "chrome", "fonts", "look", "wifi", "identity", "apps"],
+    "categories": ["files", "firefox", "chrome", "edge", "fonts", "look", "wifi", "identity", "apps"],
     "look": {"wallpaper": os.path.join(home, "Pictures/wallpaper.jpg"), "darkMode": True, "accentColor": 3},
     "identity": {"fullName": "Mo Ver", "locale": "de_DE", "timezone": "Europe/Berlin", "keyboardLayout": "de"},
     # D8: on a real Mac this comes from the keychain after one prompt.

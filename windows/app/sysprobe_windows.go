@@ -283,33 +283,39 @@ func readPriorPowerMirror() (hibernate, hiberboot string, err error) {
 
 // restorePriorPowerState restores recorded enabled settings and observes the
 // result. The caller must retain the marker and registry mirror on failure.
+// Each recorded key is restored independently (powerRestorePlan): a key
+// that was never recorded is skipped, and a hibernation failure does not
+// stop the Fast Startup restore that follows it — both are observed and
+// reported together, still as one error for the caller to retry on.
 func restorePriorPowerState() error {
 	hibernate, hiberboot, err := priorPowerValues()
 	if err != nil {
 		return err
 	}
-	if hibernate == "" && hiberboot == "" {
-		return nil // No recorded change, as on a fresh uninstall.
+	restoreHibernate, restoreHiberboot, err := powerRestorePlan(hibernate, hiberboot)
+	if err != nil {
+		return err
 	}
-	if (hibernate != "0" && hibernate != "1") || (hiberboot != "0" && hiberboot != "1") {
-		return fmt.Errorf("saved Windows power settings are incomplete; keeping both restore records")
-	}
-	if hibernate == "1" {
+	var failures []string
+	if restoreHibernate {
 		// powercfg prints its reason to the captured output, which goes into
 		// the error: a bare exit status hid why the hosted E2E could not
 		// restore hibernation (run 47257277447).
 		if out, err := runPowerShellOutput(`$ErrorActionPreference='Stop'; powercfg.exe /h on; ` +
 			`if ($LASTEXITCODE -ne 0) { throw 'Could not restore hibernation' }; ` +
 			`if ((Get-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\Power" -Name HibernateEnabled).HibernateEnabled -ne 1) { throw 'Hibernation restoration was not observed' }`); err != nil {
-			return fmt.Errorf("restore hibernation: %w (output: %s)", err, strings.TrimSpace(out))
+			failures = append(failures, fmt.Sprintf("restore hibernation: %v (output: %s)", err, strings.TrimSpace(out)))
 		}
 	}
-	if hiberboot == "1" {
+	if restoreHiberboot {
 		if err := runPowerShell(`$ErrorActionPreference='Stop'; Set-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power" ` +
 			`-Name "HiberbootEnabled" -Value 1 -Type DWord -Force; ` +
 			`if ((Get-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power" -Name HiberbootEnabled).HiberbootEnabled -ne 1) { throw 'Fast Startup restoration was not observed' }`); err != nil {
-			return fmt.Errorf("restore Fast Startup: %w", err)
+			failures = append(failures, fmt.Sprintf("restore Fast Startup: %v", err))
 		}
+	}
+	if len(failures) > 0 {
+		return fmt.Errorf("%s", strings.Join(failures, "; "))
 	}
 	return nil
 }

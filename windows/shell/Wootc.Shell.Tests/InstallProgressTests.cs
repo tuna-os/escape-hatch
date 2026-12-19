@@ -77,6 +77,8 @@ public sealed class InstallProgressTests
             "A copy of your recovery key is stored at D:\\wootc\\install, readable only by administrators, until Linux first starts. Linux then moves it into its own disk and seals it to this PC, so it can reach your files on every boot. Deleting your Linux data when you uninstall Fixture Installer erases it.",
             InstallProgressText.Calm(true, Brand),
         }, notes);
+        // A standard-account install stages no key, so it claims no copy.
+        Assert.Equal(new[] { InstallProgressText.Calm(true, Brand) }, InstallProgressText.Notes(atBitLocker, "D", Brand, keyStaged: false));
         var finished = Run("success.ndjson");
         Assert.True(finished.Done);
         Assert.Null(finished.Error);

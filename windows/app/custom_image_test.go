@@ -1,0 +1,327 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+)
+
+const (
+	testImage  = "ghcr.io/owner/name:latest"
+	testSigner = "owner/name"
+	testDigest = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+)
+
+func signatureLine(image, signer, digest string) string {
+	b, _ := json.Marshal(map[string]string{
+		"event": "signature", "image": image, "signedBy": signer,
+		"signedByUrl": "https://github.com/" + signer, "signedDigest": digest, "platformDigest": digest,
+	})
+	return string(b) + "\n"
+}
+
+func TestParseCheckImageOutput(t *testing.T) {
+	ok := signatureLine(testImage, testSigner, testDigest)
+	got, err := parseCheckImageOutput([]byte(`{"event":"log","level":"info","message":"x"}`+"\n"+ok), nil, testImage, testSigner)
+	if err != nil || got.PlatformDigest != testDigest {
+		t.Fatalf("got %+v, %v; want the checked digest", got, err)
+	}
+	// The signer's case does not matter on GitHub.
+	if _, err := parseCheckImageOutput([]byte(ok), nil, testImage, "Owner/Name"); err != nil {
+		t.Fatalf("signer case: %v", err)
+	}
+
+	refused := `{"event":"error","kind":"signature","message":"owner/name did not sign this image on its main branch.","reason":"other-signer","signedBy":"owner/name"}` + "\n"
+	_, err = parseCheckImageOutput([]byte(refused), errors.New("exit status 1"), testImage, testSigner)
+	var ce *customImageError
+	if !errors.As(err, &ce) || ce.Kind != "signature" || ce.Reason != "other-signer" {
+		t.Fatalf("refusal = %v, want the helper's signature error", err)
+	}
+
+	bad := map[string]struct {
+		out    string
+		runErr error
+	}{
+		"no answer":          {"", nil},
+		"helper failed":      {"", errors.New("exit status 2")},
+		"failed after match": {ok, errors.New("exit status 1")},
+		"another image":      {signatureLine("ghcr.io/owner/other:latest", testSigner, testDigest), nil},
+		"another signer":     {signatureLine(testImage, "someone/else", testDigest), nil},
+		"no digest":          {signatureLine(testImage, testSigner, "sha256:abc"), nil},
+		"error after match":  {ok + refused, nil},
+	}
+	for name, c := range bad {
+		if _, err := parseCheckImageOutput([]byte(c.out), c.runErr, testImage, testSigner); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func TestHelperCheckImageMissingHelperRefuses(t *testing.T) {
+	saved := mediaHelperPath
+	defer func() { mediaHelperPath = saved }()
+	mediaHelperPath = func() (string, error) { return filepath.Join(t.TempDir(), "tunaos-media-helper"), nil }
+	if _, err := helperCheckImage(context.Background(), testImage, testSigner); err == nil {
+		t.Fatal("a missing helper passed the check")
+	}
+}
+
+func TestCustomImageGate(t *testing.T) {
+	beta := supportPolicyFor("beta", Branding{}, false)
+	cases := []struct {
+		name string
+		cfg  InstallConfig
+		pol  SupportPolicy
+		ok   bool
+	}{
+		{"no signer changes nothing", InstallConfig{ImageRef: testImage}, supportPolicyFor("alpha", Branding{}, false), true},
+		{"beta", InstallConfig{ImageRef: testImage, SignedBy: testSigner}, beta, true},
+		{"stable", InstallConfig{ImageRef: testImage, SignedBy: testSigner}, supportPolicyFor("stable", Branding{}, false), true},
+		{"alpha", InstallConfig{ImageRef: testImage, SignedBy: testSigner}, supportPolicyFor("alpha", Branding{}, false), false},
+		{"branded", InstallConfig{ImageRef: testImage, SignedBy: testSigner}, supportPolicyFor("stable", Branding{HideCustomImage: true}, false), false},
+		{"bad signer", InstallConfig{ImageRef: testImage, SignedBy: "owner"}, beta, false},
+		{"signer path", InstallConfig{ImageRef: testImage, SignedBy: "owner/name/x"}, beta, false},
+		{"digest ref", InstallConfig{ImageRef: "ghcr.io/owner/name@" + testDigest, SignedBy: testSigner}, beta, false},
+	}
+	for _, c := range cases {
+		if err := customImageGate(c.cfg, c.pol); (err == nil) != c.ok {
+			t.Errorf("%s: err = %v, want ok=%v", c.name, err, c.ok)
+		}
+	}
+}
+
+func TestRequireBundleCmdline(t *testing.T) {
+	if got := requireBundleCmdline(InstallConfig{ImageRef: testImage}); got != "" {
+		t.Errorf("unsigned image: %q", got)
+	}
+	if got := requireBundleCmdline(InstallConfig{ImageRef: testImage, SignedBy: testSigner}); got != " wootc.require_bundle=1" {
+		t.Errorf("signed image: %q", got)
+	}
+}
+
+func TestPinnedRef(t *testing.T) {
+	got, err := pinnedRef(testImage, testDigest)
+	if err != nil || got != "ghcr.io/owner/name@"+testDigest {
+		t.Fatalf("got %q, %v", got, err)
+	}
+	if _, err := pinnedRef(testImage, "latest"); err == nil {
+		t.Fatal("a tag was taken as a digest")
+	}
+}
+
+func TestPreloadStopsWhenTheSignatureIsRefused(t *testing.T) {
+	saved := runCustomImageCheck
+	defer func() { runCustomImageCheck = saved }()
+	staged := false
+	runCustomImageCheck = func(context.Context, string, string) (checkedImage, error) {
+		return checkedImage{}, &customImageError{Kind: "signature", Message: "no signature", Reason: "unsigned"}
+	}
+	savedClient := ociHTTPClient
+	defer func() { ociHTTPClient = savedClient }()
+	ociHTTPClient = func() *http.Client { staged = true; return &http.Client{} }
+	err := preloadAndCheckImageHardware(context.Background(), testImage, testSigner, func(ProgressEvent) {})
+	if err == nil || !strings.Contains(err.Error(), "no signature") {
+		t.Fatalf("err = %v, want the refusal", err)
+	}
+	if staged {
+		t.Fatal("the image was downloaded after a refused signature")
+	}
+}
+
+// pinRegistry serves one repository whose tag points at one manifest while
+// another manifest is reachable only by digest.
+type pinRegistry struct {
+	srv      *httptest.Server
+	mu       sync.Mutex
+	requests []string
+	tagged   string // digest the tag answers with
+	byDigest map[string][]byte
+	blobs    map[string][]byte
+}
+
+func digestOf(b []byte) string {
+	s := sha256.Sum256(b)
+	return "sha256:" + hex.EncodeToString(s[:])
+}
+
+func newPinRegistry(t *testing.T) (*pinRegistry, string, string) {
+	r := &pinRegistry{byDigest: map[string][]byte{}, blobs: map[string][]byte{}}
+	manifest := func(layer string) string {
+		cfg := []byte(`{"architecture":"amd64","os":"linux"}`)
+		r.blobs[digestOf(cfg)] = cfg
+		l := []byte(layer)
+		r.blobs[digestOf(l)] = l
+		m, _ := json.Marshal(map[string]any{
+			"schemaVersion": 2, "mediaType": mtOCIManifest,
+			"config": map[string]any{"mediaType": "application/vnd.oci.image.config.v1+json", "digest": digestOf(cfg), "size": len(cfg)},
+			"layers": []map[string]any{{"mediaType": "application/vnd.oci.image.layer.v1.tar", "digest": digestOf(l), "size": len(l)}},
+		})
+		r.byDigest[digestOf(m)] = m
+		return digestOf(m)
+	}
+	checked := manifest("checked layer")
+	moved := manifest("the tag moved here")
+	r.tagged = moved
+	r.srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		r.mu.Lock()
+		r.requests = append(r.requests, req.URL.Path)
+		r.mu.Unlock()
+		path := strings.TrimPrefix(req.URL.Path, "/v2/owner/name/")
+		switch {
+		case req.URL.Path == "/v2/":
+			w.WriteHeader(http.StatusOK)
+		case path == "manifests/latest":
+			w.Header().Set("Content-Type", mtOCIManifest)
+			w.Write(r.byDigest[r.tagged])
+		case strings.HasPrefix(path, "manifests/"):
+			b, ok := r.byDigest[strings.TrimPrefix(path, "manifests/")]
+			if !ok {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			w.Header().Set("Content-Type", mtOCIManifest)
+			w.Write(b)
+		case strings.HasPrefix(path, "blobs/"):
+			b, ok := r.blobs[strings.TrimPrefix(path, "blobs/")]
+			if !ok {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			w.Write(b)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(r.srv.Close)
+	saved := ociHTTPClient
+	ociHTTPClient = func() *http.Client { return r.srv.Client() }
+	t.Cleanup(func() { ociHTTPClient = saved })
+	return r, checked, moved
+}
+
+func (r *pinRegistry) fetched(path string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, p := range r.requests {
+		if p == path {
+			return true
+		}
+	}
+	return false
+}
+
+func TestStageImageBundlePinsTheCheckedDigest(t *testing.T) {
+	reg, checked, moved := newPinRegistry(t)
+	image := strings.TrimPrefix(reg.srv.URL, "https://") + "/owner/name:latest"
+	dir := t.TempDir()
+
+	if err := stageImageBundleAt(context.Background(), dir, image, checked, testSigner, nil); err != nil {
+		t.Fatalf("stage: %v", err)
+	}
+	if reg.fetched("/v2/owner/name/manifests/latest") {
+		t.Fatal("the pinned download asked the registry for the tag")
+	}
+	b := readBundleInfoAt(dir)
+	if b == nil || b.Image != image || b.Digest != checked || b.SignedBy != testSigner {
+		t.Fatalf("bundle.json = %+v; want the tag, the checked digest and the signer", b)
+	}
+	var index struct {
+		Manifests []struct {
+			Digest      string            `json:"digest"`
+			Annotations map[string]string `json:"annotations"`
+		} `json:"manifests"`
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "oci", "index.json"))
+	if err != nil || json.Unmarshal(raw, &index) != nil || len(index.Manifests) != 1 {
+		t.Fatalf("index.json: %s, %v", raw, err)
+	}
+	if m := index.Manifests[0]; m.Digest != checked || m.Annotations["org.opencontainers.image.ref.name"] != image {
+		t.Fatalf("index.json names %+v; want the tag at the checked digest", m)
+	}
+
+	// A bundle of the same tag that holds other bytes is not reused.
+	other := t.TempDir()
+	if err := stageImageBundleAt(context.Background(), other, image, "", "", nil); err != nil {
+		t.Fatalf("stage the tag: %v", err)
+	}
+	if b := readBundleInfoAt(other); b.Digest != moved || b.SignedBy != "" {
+		t.Fatalf("unpinned bundle = %+v", b)
+	}
+	if err := stageImageBundleAt(context.Background(), other, image, checked, testSigner, nil); err != nil {
+		t.Fatalf("stage pinned over it: %v", err)
+	}
+	if b := readBundleInfoAt(other); b.Digest != checked || b.SignedBy != testSigner {
+		t.Fatalf("a bundle of other bytes was reused: %+v", b)
+	}
+
+	// A registry that answers the pinned digest with other bytes is refused.
+	reg.byDigest[checked] = reg.byDigest[moved]
+	if err := stageImageBundleAt(context.Background(), t.TempDir(), image, checked, testSigner, nil); err == nil {
+		t.Fatal("bytes that do not hash to the checked digest were staged")
+	}
+}
+
+func TestHeadlessSignedByOnlyWhereCustomImagesAreOffered(t *testing.T) {
+	saved, savedCheck := headlessSupportPolicy, runCustomImageCheck
+	t.Cleanup(func() { headlessSupportPolicy, runCustomImageCheck = saved, savedCheck })
+	runCustomImageCheck = func(context.Context, string, string) (checkedImage, error) {
+		t.Fatal("the signature check ran for a refused request")
+		return checkedImage{}, nil
+	}
+	cases := map[string]struct {
+		pol    SupportPolicy
+		signer string
+	}{
+		"alpha channel":  {supportPolicyFor("alpha", Branding{}, false), testSigner},
+		"branded":        {supportPolicyFor("stable", Branding{HideCustomImage: true}, false), testSigner},
+		"not owner/name": {supportPolicyFor("beta", Branding{}, false), "https://github.com/owner/name"},
+	}
+	for name, c := range cases {
+		headlessSupportPolicy = func() SupportPolicy { return c.pol }
+		var code int
+		stdout := captureStdout(t, func() {
+			code = headlessInstall([]string{"-image", testImage, "-signed-by", c.signer,
+				"-username", "user", "-password", "pw"})
+		})
+		if code != 2 {
+			t.Errorf("%s: headlessInstall = %d, want 2", name, code)
+		}
+		if strings.Contains(stdout, "[wootc") {
+			t.Errorf("%s: the pipeline started:\n%s", name, stdout)
+		}
+	}
+}
+
+func TestHelperCheckImageRunsTheBundledHelper(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in helper is a shell script")
+	}
+	dir := t.TempDir()
+	helper := filepath.Join(dir, "tunaos-media-helper")
+	script := "#!/bin/sh\n" +
+		"[ \"$1 $2 $3 $4 $5\" = \"check-image --image " + testImage + " --signed-by " + testSigner + "\" ] || exit 9\n" +
+		"printf '%s' '" + strings.TrimSpace(signatureLine(testImage, testSigner, testDigest)) + "'\n"
+	if err := os.WriteFile(helper, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	saved := mediaHelperPath
+	t.Cleanup(func() { mediaHelperPath = saved })
+	mediaHelperPath = func() (string, error) { return helper, nil }
+	got, err := helperCheckImage(context.Background(), testImage, testSigner)
+	if err != nil || got.PlatformDigest != testDigest {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+	if _, err := helperCheckImage(context.Background(), testImage, "owner/other"); err == nil {
+		t.Fatal("a failed helper run passed")
+	}
+}

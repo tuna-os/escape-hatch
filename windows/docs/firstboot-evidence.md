@@ -51,6 +51,35 @@ When the record of this installation exists without the marker, the service does
 The service measures again over the record of another installation.
 The NTFS writer preserves the Windows ACL on each record.
 
+## Restarts during the first boot
+
+Some images restart during their first boot.
+Bazzite adds kernel arguments and then restarts ([#265](https://github.com/tuna-os/escape-hatch/issues/265)).
+The one-time boot entry from Windows is already used at that time.
+Thus `wootc-boot-hold.service` sets `BootNext` to the current boot entry, early in each Phase-2 boot.
+A restart of the image then starts Linux again.
+
+When systemd reports a complete boot, `wootc-boot-hold-release.service` deletes that `BootNext`.
+It also deletes it after ten minutes of a boot that does not stop.
+Then Windows is the next boot again.
+The service does not delete a `BootNext` that another program set.
+
+These rules keep the way back to Windows:
+
+- The services write only `BootNext`. They never change `BootOrder`, so Windows stays the default.
+- A boot that fails before the hold starts has used its `BootNext`. The next boot is Windows.
+- After three boots that do not complete, the hold stops. The next boot is Windows.
+- The GRUB menu on the Windows ESP keeps its Windows entry.
+
+At shutdown, `wootc-esp-sync-shutdown.service` copies the new boot entry to the Windows ESP.
+It runs after ostree or bootc writes a staged deployment.
+A kernel argument change moves the ostree boot path, so the old entry on the ESP cannot boot.
+The record of the ESP contents is in `/var/lib/wootc/esp-chain.json`, because all deployments share `/var`.
+Each deployment has its own `/etc`, so a record there does not show a change made at shutdown.
+
+The first-boot record names the first boot, also when the image restarts after it.
+The E2E check compares `bootId` with the oldest boot in the journal of the installed system.
+
 ## Windows and the UI
 
 Windows reads the record as untrusted strict JSON.

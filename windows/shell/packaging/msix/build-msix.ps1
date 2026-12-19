@@ -85,7 +85,11 @@ try {
     $identity.Version="$Version.0"
     $manifest.Save((Join-Path $layout 'AppxManifest.xml'))
 
-    Copy-Item -LiteralPath $assetsSource -Destination (Join-Path $layout 'Assets') -Recurse -Force
+    # The published bundle can already hold Assets\ (the MOK guide's
+    # pictures): copy the tile assets into it, never as Assets\Assets.
+    $assetsLayout=Join-Path $layout 'Assets'
+    [IO.Directory]::CreateDirectory($assetsLayout) | Out-Null
+    Copy-Item -Path (Join-Path $assetsSource '*') -Destination $assetsLayout -Recurse -Force
 
     [IO.Directory]::CreateDirectory($output) | Out-Null
     $msix=Join-Path $output $FileName

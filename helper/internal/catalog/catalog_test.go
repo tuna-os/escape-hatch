@@ -152,9 +152,87 @@ func TestValidFlatpakID(t *testing.T) {
 	}
 }
 
+// A pinned installer image is offered on its target, and a malformed pin
+// reads as no pin (iso-builder write-medium.js installerForEntry). The pin
+// values are Ohio's published installer image (image-installer run
+// 49049779386); the snapshot documents are a minimal fixture, not the live
+// catalog.
+const ohioPinJSON = `{"ref":"ghcr.io/tuna-os/ohio-installer:ohio-tuna-20261213","manifestDigest":"sha256:a886d4719f2a6384989471762e52c4cebaa63d3c1d4ab47085bbebd99ec8a7ed","sha256":"sha256:327cabd40d2e7fac48affaad686b49639bcfbfb0547bbae4c1a573e070dc9921","sizeBytes":22579003904,"receiptDigest":"sha256:111da880268b37131ffcff2c08de15b66c895ce835e00670c0b59b428ad964f6","cosignIdentity":"https://github.com/tuna-os/tunaOS/.github/workflows/image-installer.yml@c8eb42170503ea21e9f3d93e373df78ec612906f"}`
+
+func ohioFixture(t *testing.T) *Catalog {
+	t.Helper()
+	digest := "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	snapshot := `{"schemaVersion":1,"kind":"catalog-snapshot","snapshotDigest":"` + digest + `","targets":[{` +
+		`"targetKey":"ohio:tuna:linux/amd64","availability":{"available":true},` +
+		`"facts":{"compressedSize":1625549436},"publication":{"ref":"ghcr.io/tuna-os/ohio:stable"},` +
+		`"target":{"variant":"ohio","flavor":"tuna","platform":"linux/amd64"},` +
+		`"resolvedInputs":{},"qualification":{},"installer":` + ohioPinJSON + `}]}`
+	config := `{"schema_version":2,` +
+		`"desktops":[{"id":"tuna","default_flatpaks":[]}],` +
+		`"output":{"filename_prefix":"tunaos","volume_label":"TUNAOS"},` +
+		`"default_selection":{"kind":"leaf","leaf_id":"ohio:tuna:linux/amd64"},` +
+		`"selection":{"facets":[` +
+		`{"id":"desktop","label":"Desktop","values":[{"id":"tuna","label":"Tuna Desktop","description":""}]},` +
+		`{"id":"base","label":"Base","values":[{"id":"ohio","label":"GNOME OS"}]},` +
+		`{"id":"edition","label":"Edition","values":[{"id":"standard","label":"Standard"}]},` +
+		`{"id":"hardware","label":"Hardware","values":[{"id":"generic","label":"Generic"}]},` +
+		`{"id":"platform","label":"Platform","values":[{"id":"linux/amd64","label":"64-bit PC"}]}]}}`
+	guided := `{"schemaVersion":1,"kind":"guided-image-catalog","snapshotDigest":"` + digest + `","leaves":[{` +
+		`"id":"ohio:tuna:linux/amd64","source":{"kind":"target","targetKey":"ohio:tuna:linux/amd64"},` +
+		`"facets":{"desktop":["tuna"],"base":["ohio"],"edition":["standard"],"hardware":["generic"],"platform":["linux/amd64"]}}]}`
+	c, err := Parse([]byte(snapshot), []byte(config), []byte(guided))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func TestInstallerPinOffered(t *testing.T) {
+	c := ohioFixture(t)
+	tg, ok := c.Lookup("ohio:tuna:linux/amd64")
+	if !ok || tg.Installer == nil {
+		t.Fatalf("pinned Ohio target not offered: %+v %v", tg, ok)
+	}
+	pin := tg.Installer
+	if pin.Ref != "ghcr.io/tuna-os/ohio-installer:ohio-tuna-20261213" ||
+		pin.ManifestDigest != "sha256:a886d4719f2a6384989471762e52c4cebaa63d3c1d4ab47085bbebd99ec8a7ed" ||
+		pin.SHA256 != "sha256:327cabd40d2e7fac48affaad686b49639bcfbfb0547bbae4c1a573e070dc9921" ||
+		pin.SizeBytes != 22579003904 ||
+		pin.ReceiptDigest != "sha256:111da880268b37131ffcff2c08de15b66c895ce835e00670c0b59b428ad964f6" ||
+		pin.CosignIdentity != "https://github.com/tuna-os/tunaOS/.github/workflows/image-installer.yml@c8eb42170503ea21e9f3d93e373df78ec612906f" {
+		t.Fatalf("pin mismatch: %+v", pin)
+	}
+	if ev := c.Model(); ev.DefaultTarget != "ohio:tuna:linux/amd64" {
+		t.Fatalf("default target %q", ev.DefaultTarget)
+	}
+}
+
+func TestInstallerPinMalformed(t *testing.T) {
+	variants := map[string]string{
+		"bad ref":         `{"ref":"not a ref","manifestDigest":"sha256:a886d4719f2a6384989471762e52c4cebaa63d3c1d4ab47085bbebd99ec8a7ed","sha256":"sha256:327cabd40d2e7fac48affaad686b49639bcfbfb0547bbae4c1a573e070dc9921","sizeBytes":22579003904,"receiptDigest":"sha256:111da880268b37131ffcff2c08de15b66c895ce835e00670c0b59b428ad964f6","cosignIdentity":"x"}`,
+		"bad manifest":    `{"ref":"ghcr.io/tuna-os/ohio-installer:ohio-tuna-20261213","manifestDigest":"nope","sha256":"sha256:327cabd40d2e7fac48affaad686b49639bcfbfb0547bbae4c1a573e070dc9921","sizeBytes":22579003904,"receiptDigest":"sha256:111da880268b37131ffcff2c08de15b66c895ce835e00670c0b59b428ad964f6","cosignIdentity":"x"}`,
+		"zero size":       `{"ref":"ghcr.io/tuna-os/ohio-installer:ohio-tuna-20261213","manifestDigest":"sha256:a886d4719f2a6384989471762e52c4cebaa63d3c1d4ab47085bbebd99ec8a7ed","sha256":"sha256:327cabd40d2e7fac48affaad686b49639bcfbfb0547bbae4c1a573e070dc9921","sizeBytes":0,"receiptDigest":"sha256:111da880268b37131ffcff2c08de15b66c895ce835e00670c0b59b428ad964f6","cosignIdentity":"x"}`,
+		"missing receipt": `{"ref":"ghcr.io/tuna-os/ohio-installer:ohio-tuna-20261213","manifestDigest":"sha256:a886d4719f2a6384989471762e52c4cebaa63d3c1d4ab47085bbebd99ec8a7ed","sha256":"sha256:327cabd40d2e7fac48affaad686b49639bcfbfb0547bbae4c1a573e070dc9921","sizeBytes":22579003904,"cosignIdentity":"x"}`,
+		"blank signer":    `{"ref":"ghcr.io/tuna-os/ohio-installer:ohio-tuna-20261213","manifestDigest":"sha256:a886d4719f2a6384989471762e52c4cebaa63d3c1d4ab47085bbebd99ec8a7ed","sha256":"sha256:327cabd40d2e7fac48affaad686b49639bcfbfb0547bbae4c1a573e070dc9921","sizeBytes":22579003904,"receiptDigest":"sha256:111da880268b37131ffcff2c08de15b66c895ce835e00670c0b59b428ad964f6","cosignIdentity":"  "}`,
+		"not an object":   `"ghcr.io/tuna-os/ohio-installer:ohio-tuna-20261213"`,
+		"not JSON":        `{`,
+	}
+	for name, raw := range variants {
+		if got := InstallerForEntry(&Entry{Installer: json.RawMessage(raw)}); got != nil {
+			t.Errorf("%s: malformed pin accepted: %+v", name, got)
+		}
+	}
+	if got := InstallerForEntry(&Entry{}); got != nil {
+		t.Errorf("missing pin accepted: %+v", got)
+	}
+	if got := InstallerForEntry(nil); got != nil {
+		t.Errorf("nil entry accepted: %+v", got)
+	}
+}
+
 // One name per system (catalog/README.md "Display names"): the apps show a
-// base label as the distribution ("Fedora 44"). The code name (the base id,
-// "bonito") is never that label.
+// base label as the distribution (\"Fedora 44\"). The code name (the base id,
+// \"bonito\") is never that label.
 func TestBaseLabelsNameTheDistribution(t *testing.T) {
 	ev := embeddedOrFail(t).Model()
 	if len(ev.Bases) == 0 {

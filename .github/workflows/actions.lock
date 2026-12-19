@@ -46,6 +46,12 @@ workflows:
         - 'actions/checkout@v7.0.1'
     '.github/workflows/brand.yml':
         - 'actions/checkout@v7.0.1'
+    '.github/workflows/catalog-intake-candidate.yml':
+        - 'actions/checkout@v7.0.1'
+        - 'actions/setup-go@v7.1.0'
+        - 'actions/upload-artifact@v7.0.2'
+    '.github/workflows/catalog-intake.yml':
+        - 'actions/checkout@v7.0.1'
     '.github/workflows/catalog.yml':
         - 'actions/checkout@v7.0.1'
     '.github/workflows/drop-bot-review-requests.yml': []
@@ -121,9 +127,6 @@ workflows:
     '.github/workflows/scripts.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/setup-node@v7.1.0'
-    '.github/workflows/ste.yml':
-        - 'actions/checkout@v7.0.1'
-        - 'actions/setup-node@v7.1.0'
     '.github/workflows/windows-bitlocker-fixture-controls.yml':
         - 'actions/checkout@v7.0.1'
     '.github/workflows/windows-boot-assets.yml':
@@ -134,6 +137,9 @@ workflows:
         - 'actions/checkout@v7.0.1'
         - 'actions/setup-go@v7.1.0'
         - 'actions/upload-artifact@v7.0.2'
+    '.github/workflows/windows-custom-image.yml':
+        - 'actions/checkout@v7.0.1'
+        - 'actions/setup-go@v7.1.0'
     '.github/workflows/windows-e2e-gui.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/download-artifact@v8.0.2'

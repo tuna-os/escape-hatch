@@ -226,6 +226,93 @@ public sealed class MaintenanceScreenTests
         Assert.Equal("01234567-89ab-cdef-0123-456789abcdef", Line(view, "InstalledBootId"));
     }
 
+    // "Replace Windows" stage 3 (media-writer#35): offered only while a
+    // verified space waits for a Linux that has started but not moved.
+    [Fact]
+    public async Task ManageOffersTheMoveOnlyIntoAWaitingRoom()
+    {
+        await using var waiting = await Opened(session => { session.Info.LinuxRoom = true; session.Info.LinuxRoomGB = 41; });
+        var view = MaintenanceScreen.For(StartupRoute.Manage, Snapshot(), waiting, Brand, id => id)!;
+        Assert.Equal("Fixture OS can move into the space set aside for it", Line(view, "ManageMoveTitle"));
+        Assert.True(Enabled(view, "MoveLinux"));
+        Assert.Equal("Move Fixture OS…", Assert.Single(view.Buttons, button => button.Id == "MoveLinux").Label);
+
+        await using var moved = await Opened(session => { session.Info.LinuxRoom = true; session.Info.LinuxRoomGB = 41; session.Info.LinuxInRoom = true; });
+        Assert.DoesNotContain(MaintenanceScreen.For(StartupRoute.Manage, Snapshot(), moved, Brand, id => id)!.Buttons, button => button.Id == "MoveLinux");
+        await using var none = await Opened();
+        Assert.DoesNotContain(MaintenanceScreen.For(StartupRoute.Manage, Snapshot(), none, Brand, id => id)!.Buttons, button => button.Id == "MoveLinux");
+        await using var notStarted = await Opened(session => { session.Info.LinuxRoom = true; session.Info.LinuxRoomGB = 41; session.Info.Deployed = false; });
+        Assert.DoesNotContain(MaintenanceScreen.For(StartupRoute.Manage, Snapshot(), notStarted, Brand, id => id)!.Buttons, button => button.Id == "MoveLinux");
+
+        var grant = new NativeMaintenanceGrant { Action = MaintenanceActions.MoveLinux, LinuxRoomGB = 41 };
+        string question = MaintenanceText.Confirmation(grant, false, Brand)!;
+        Assert.Contains("41 GB", question);
+        Assert.Contains("Windows and your files stay", question);
+        Assert.DoesNotContain("partition", question, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("", MaintenanceText.Outcome(MaintenanceActions.MoveLinux, false, Brand, null));
+    }
+
+    // #270: Windows started before the installed system's first boot (the
+    // MokManager return). Manage shows the engine's words and one Continue
+    // button that works before the install session is open.
+    [Fact]
+    public async Task ManageOffersContinueWhileTheFirstBootIsPending()
+    {
+        var pending = new RecoveryVerdict { Verdict = "deployed", Title = "Engine title", Message = "Engine message", CanContinue = true };
+        var before = MaintenanceScreen.For(StartupRoute.Manage, Snapshot("deployed", pending), null, Brand, id => id)!;
+        Assert.Equal("Engine title", Line(before, "ResumeTitle"));
+        Assert.Equal("Engine message", Line(before, "ResumeMessage"));
+        Assert.True(Enabled(before, "ContinueSetup"));
+        Assert.Equal("ContinueSetup", before.Buttons[0].Id);
+
+        await using var gate = await Opened(session => { session.Info.Deployed = false; session.Info.BootPending = true; });
+        var open = MaintenanceScreen.For(StartupRoute.Manage, Snapshot("deployed", pending), gate, Brand, id => id)!;
+        Assert.True(Enabled(open, "ContinueSetup"));
+        Assert.DoesNotContain(open.Buttons, button => button.Id == "RestartIntoLinux");
+
+        // Past the engine's limit the words stay and Continue goes away.
+        var spent = new RecoveryVerdict { Verdict = "deployed", Title = "Engine title", Message = "Engine message" };
+        var limit = MaintenanceScreen.For(StartupRoute.Manage, Snapshot("deployed", spent), null, Brand, id => id)!;
+        Assert.Equal("Engine message", Line(limit, "ResumeMessage"));
+        Assert.DoesNotContain(limit.Buttons, button => button.Id == "ContinueSetup");
+
+        // A verified install, or a stale verdict after the first boot, has no Continue.
+        var healthy = MaintenanceScreen.For(StartupRoute.Manage, Snapshot("healthy", pending), null, Brand, id => id)!;
+        Assert.DoesNotContain(healthy.Lines, line => line.Id == "ResumeTitle");
+        Assert.DoesNotContain(healthy.Buttons, button => button.Id == "ContinueSetup");
+    }
+
+    // in a standard account Continue opens an install session, and
+    // Windows then asks for an administrator's password. The screen says so
+    // before the click, and only while the session is not open yet.
+    [Fact]
+    public async Task AStandardAccountIsToldThatContinueNeedsAnAdministrator()
+    {
+        var pending = new RecoveryVerdict { Verdict = "deployed", Title = "Engine title", Message = "Engine message", CanContinue = true };
+        var standard = MaintenanceScreen.For(StartupRoute.Manage, Snapshot("deployed", pending), null, Brand, id => id, WindowsAccount.Standard)!;
+        Assert.Equal(WindowsAccountText.ContinueNeedsAdministrator, Line(standard, "ResumeAdministrator"));
+        Assert.True(Enabled(standard, "ContinueSetup"));
+        var administrator = MaintenanceScreen.For(StartupRoute.Manage, Snapshot("deployed", pending), null, Brand, id => id)!;
+        Assert.DoesNotContain(administrator.Lines, line => line.Id == "ResumeAdministrator");
+        await using var gate = await Opened(session => { session.Info.Deployed = false; session.Info.BootPending = true; });
+        var open = MaintenanceScreen.For(StartupRoute.Manage, Snapshot("deployed", pending), gate, Brand, id => id, WindowsAccount.Standard)!;
+        Assert.DoesNotContain(open.Lines, line => line.Id == "ResumeAdministrator");
+        var spent = new RecoveryVerdict { Verdict = "deployed", Title = "Engine title", Message = "Engine message" };
+        var limit = MaintenanceScreen.For(StartupRoute.Manage, Snapshot("deployed", spent), null, Brand, id => id, WindowsAccount.Standard)!;
+        Assert.DoesNotContain(limit.Lines, line => line.Id == "ResumeAdministrator");
+    }
+
+    [Fact]
+    public async Task ContinueRunsTheBootLinuxPlan()
+    {
+        await using var gate = await Opened(session => { session.Info.Deployed = false; session.Info.BootPending = true; });
+        await gate.PrepareAsync(new NativeMaintenancePlan { Action = MaintenanceActions.BootLinux });
+        Assert.True(gate.CanConfirm);
+        Assert.Null(MaintenanceText.Confirmation(gate.Grant!, false, Brand));
+        await gate.ConfirmAsync();
+        Assert.Equal(MaintenanceActions.BootLinux, gate.CompletedAction);
+    }
+
     [Fact]
     public async Task ManageNamesLeftoverBootFilesAndKeepsAUnremovableVolume()
     {

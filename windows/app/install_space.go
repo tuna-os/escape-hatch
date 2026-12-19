@@ -53,7 +53,20 @@ const (
 	// imageSizeLookupTimeout bounds the registry manifest read (a token and
 	// one or two small manifests, no blobs).
 	imageSizeLookupTimeout = 20 * time.Second
+	// imageSizeAttemptTimeout bounds one try of that read. A try that stalls
+	// (a dead connection, a slow token answer) is made again on a new
+	// connection while the 20 s last: one stalled read made the default
+	// image's plan ask for 31 GB of working space instead of 22, and refused
+	// a C: that had room (yellowfin:gnome, E2E run 50057664183).
+	imageSizeAttemptTimeout = 8 * time.Second
+	// imageSizeFailureTTL keeps a failed read for the checks that follow in
+	// the same plan, so each one does not wait the full 20 s again.
+	imageSizeFailureTTL = 2 * time.Minute
+	imageSizeAttempts   = 3
 )
+
+// imageSizeRetryPause is the wait between tries; tests shorten it.
+var imageSizeRetryPause = time.Second
 
 // scratchNeedGiB mirrors deploy.sh scratch_need_gib: the peak of one pull of
 // an image whose layers total `compressed` bytes is the staged compressed
@@ -110,12 +123,13 @@ func newInstallSpace(imageRef string, compressed int64, source string, bundlePen
 
 var imageSizeCache = struct {
 	sync.Mutex
-	bytes map[string]int64
-}{bytes: map[string]int64{}}
+	bytes  map[string]int64
+	failed map[string]time.Time
+}{bytes: map[string]int64{}, failed: map[string]time.Time{}}
 
 // imageSizeLookup is swapped by tests; production reads the registry.
 var imageSizeLookup = func(ctx context.Context, imageRef string) (int64, error) {
-	return registryCompressedBytes(ctx, &http.Client{Timeout: imageSizeLookupTimeout}, imageRef)
+	return registryCompressedBytes(ctx, &http.Client{}, imageRef)
 }
 
 // imageCompressedBytes returns the image's layer total and where it came
@@ -131,21 +145,47 @@ func imageCompressedBytes(ctx context.Context, wootcRoot, imageRef string) (int6
 	}
 	imageSizeCache.Lock()
 	n, ok := imageSizeCache.bytes[imageRef]
+	failedAt, failed := imageSizeCache.failed[imageRef]
 	imageSizeCache.Unlock()
 	if ok {
 		return n, "registry"
 	}
+	if failed && time.Since(failedAt) < imageSizeFailureTTL {
+		return scratchDefaultCompressedBytes, "default"
+	}
 	ctx, cancel := context.WithTimeout(ctx, imageSizeLookupTimeout)
 	defer cancel()
-	if n, err := imageSizeLookup(ctx, imageRef); err == nil && n > 0 {
-		imageSizeCache.Lock()
-		imageSizeCache.bytes[imageRef] = n
-		imageSizeCache.Unlock()
-		return n, "registry"
-	} else if err != nil {
-		fmt.Fprintf(os.Stderr, "[wootc] could not read the size of %s (%v); assuming %d GiB compressed\n",
-			imageRef, err, scratchDefaultCompressedBytes>>30)
+	var err error
+	for attempt := 1; attempt <= imageSizeAttempts && ctx.Err() == nil; attempt++ {
+		if attempt > 1 {
+			select {
+			case <-ctx.Done():
+			case <-time.After(imageSizeRetryPause):
+			}
+			if ctx.Err() != nil {
+				break
+			}
+		}
+		attemptCtx, attemptCancel := context.WithTimeout(ctx, imageSizeAttemptTimeout)
+		n, err = imageSizeLookup(attemptCtx, imageRef)
+		attemptCancel()
+		if err == nil && n > 0 {
+			imageSizeCache.Lock()
+			imageSizeCache.bytes[imageRef] = n
+			delete(imageSizeCache.failed, imageRef)
+			imageSizeCache.Unlock()
+			return n, "registry"
+		}
+		if err == nil {
+			err = fmt.Errorf("the manifest lists no layer bytes")
+		}
+		fmt.Fprintf(os.Stderr, "[wootc] reading the size of %s, try %d: %v\n", imageRef, attempt, err)
 	}
+	imageSizeCache.Lock()
+	imageSizeCache.failed[imageRef] = time.Now()
+	imageSizeCache.Unlock()
+	fmt.Fprintf(os.Stderr, "[wootc] could not read the size of %s (%v); assuming %d GiB compressed\n",
+		imageRef, err, scratchDefaultCompressedBytes>>30)
 	return scratchDefaultCompressedBytes, "default"
 }
 
@@ -246,6 +286,81 @@ func (a *App) GetInstallSpace(imageRef string) InstallSpace {
 	return installSpaceAt(ctx, storageWootcDir(""), imageRef)
 }
 
+// ── The smallest Linux disk an image installs into ───────────────────────────
+//
+// root.disk holds the deployed system. A disk too small for the image fails
+// only after the reboot, inside bootc ("min-free-space-perc '3%' would be
+// exceeded": aurora-dx:stable in a 30 GB disk, E2E run 49731242313). The
+// catalog records each large image's measured need as minDiskGiB, and the
+// install refuses a smaller disk while Windows is still running.
+
+// rootDiskFloorGiB is the smallest Linux disk of any image: the native plan
+// binding (bindNativeInstallPlan) and the shell's form refuse less.
+const rootDiskFloorGiB = 20
+
+// catalogueImageFor returns the catalogue entry that installs imageRef, from
+// the enterprise images.json override, the brand catalog or the embedded
+// catalog, whatever the channel shows. A digest-pinned ref matches its tag's
+// entry. Tests swap it.
+var catalogueImageFor = func(imageRef string) (Image, bool) {
+	var sources [][]Image
+	if override, ok := overrideImagesAt(wootcDir()); ok {
+		sources = append(sources, override)
+	}
+	if brand, err := catalogForBrand(brandFS, brandID); err == nil {
+		sources = append(sources, brand)
+	}
+	sources = append(sources, embeddedCatalog)
+	return findCatalogueImage(sources, imageRef)
+}
+
+func findCatalogueImage(sources [][]Image, imageRef string) (Image, bool) {
+	ref := imageRef
+	if at := strings.Index(ref, "@"); at > 0 {
+		ref = ref[:at]
+	}
+	for _, images := range sources {
+		for _, img := range images {
+			if img.ImageRef == imageRef || img.ImageRef == ref {
+				return img, true
+			}
+		}
+	}
+	return Image{}, false
+}
+
+// minDiskGiBFor is the smallest Linux disk imageRef installs into, and the
+// image's name for a person ("" when the catalogue does not list it).
+func minDiskGiBFor(imageRef string) (int, string) {
+	img, ok := catalogueImageFor(imageRef)
+	if !ok || img.MinDiskGiB < rootDiskFloorGiB {
+		return rootDiskFloorGiB, img.Name
+	}
+	return img.MinDiskGiB, img.Name
+}
+
+// defaultDiskSizeFor raises a default Linux disk size to what imageRef
+// needs. Only a size nobody chose is raised: a size a person or a policy
+// chose is checked, never changed (checkDiskSizeWith).
+func defaultDiskSizeFor(imageRef string, diskSizeGB int) int {
+	if need, _ := minDiskGiBFor(imageRef); diskSizeGB < need {
+		return need
+	}
+	return diskSizeGB
+}
+
+// checkDiskSizeWith refuses a Linux disk smaller than the image needs.
+func checkDiskSizeWith(diskSizeGB, minDiskGB int, name string) error {
+	if diskSizeGB <= 0 || diskSizeGB >= minDiskGB {
+		return nil
+	}
+	if name == "" {
+		name = "This system"
+	}
+	return fmt.Errorf("%s needs a Linux disk of at least %d GB, and this plan gives it %d GB. "+
+		"Choose a Linux disk of %d GB or more, then try again.", name, minDiskGB, diskSizeGB, minDiskGB)
+}
+
 // ── The preflight ────────────────────────────────────────────────────────────
 
 // storageFreeBytesFn reads a drive's free space; tests swap it.
@@ -254,10 +369,15 @@ var storageFreeBytesFn = storageFreeBytes
 // checkInstallSpaceWith is the pure decision. free is the drive's free space
 // now; existingScratch is a deployer scratch file a previous attempt left on
 // the drive (already counted against free, and reused by the deployer).
-func checkInstallSpaceWith(drive string, diskSizeGB int, free uint64, existingScratch int64, space InstallSpace, distro string) error {
+// minDiskGB is the smallest Linux disk the image installs into: the advice
+// never offers less.
+func checkInstallSpaceWith(drive string, diskSizeGB, minDiskGB int, free uint64, existingScratch int64, space InstallSpace, distro string) error {
 	const gib = uint64(1) << 30
 	if diskSizeGB <= 0 {
 		return nil // the size itself is refused elsewhere
+	}
+	if minDiskGB < rootDiskFloorGiB {
+		minDiskGB = rootDiskFloorGiB
 	}
 	reserve := uint64(space.ReserveGiB) * gib
 	if existingScratch > 0 {
@@ -276,19 +396,35 @@ func checkInstallSpaceWith(drive string, diskSizeGB int, free uint64, existingSc
 	}
 	freeGB := int(free / gib)
 	largest := int((free - min(free, reserve)) / gib)
-	advice := "Free up space on the drive, then try again."
-	if largest >= 20 {
+	var advice string
+	if largest >= minDiskGB {
 		advice = fmt.Sprintf("Choose a Linux disk of %d GB or less, or free up space on the drive, then try again.", largest)
+	} else {
+		// Even the smallest disk this image takes does not fit: say how much
+		// to free, rounded up to whole GB.
+		short := (uint64(minDiskGB)*gib + reserve - free + gib - 1) / gib
+		advice = fmt.Sprintf("Free up at least %d GB on drive %s (for example, empty the Recycle Bin, "+
+			"or move files to another drive), then try again.", short, drive+":")
+	}
+	if space.SizeSource == "default" && space.ImageRef != "" {
+		// Say so when the working space is the large-image guess: trying
+		// again later can then ask for less.
+		advice = "The installer could not read the size of this system, so it assumed a large one. " + advice
 	}
 	return fmt.Errorf("not enough free space on drive %s: installing %s needs %d GB for its disk plus about %d GB of "+
 		"working space to unpack it after the restart (given back when the install finishes), and the drive has %d GB free. %s",
 		drive+":", distro, diskSizeGB, space.ReserveGiB, freeGB, advice)
 }
 
-// checkInstallSpace refuses, before anything is written, an install whose
-// root.disk and deployer scratch cannot both fit on the storage drive. On a
-// platform that cannot read free space (the dev build) it checks nothing.
+// checkInstallSpace refuses, before anything is written, a Linux disk smaller
+// than the image needs, and an install whose root.disk and deployer scratch
+// cannot both fit on the storage drive. On a platform that cannot read free
+// space (the dev build) it checks only the disk size.
 func checkInstallSpace(ctx context.Context, cfg InstallConfig) error {
+	minDisk, name := minDiskGiBFor(cfg.ImageRef)
+	if err := checkDiskSizeWith(cfg.DiskSizeGB, minDisk, name); err != nil {
+		return err
+	}
 	drive := strings.ToUpper(strings.TrimSuffix(strings.TrimSpace(cfg.StorageDrive), ":"))
 	if drive == "" {
 		drive = "C"
@@ -303,5 +439,5 @@ func checkInstallSpace(ctx context.Context, cfg InstallConfig) error {
 		existing = st.Size()
 	}
 	space := installSpaceAt(ctx, root, cfg.ImageRef)
-	return checkInstallSpaceWith(drive, cfg.DiskSizeGB, free, existing, space, effectiveBranding().Name)
+	return checkInstallSpaceWith(drive, cfg.DiskSizeGB, minDisk, free, existing, space, effectiveBranding().Name)
 }

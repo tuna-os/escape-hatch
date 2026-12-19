@@ -24,7 +24,19 @@ func listWindowsProfiles(primary string) ([]ProfileAccount, error) {
 
 // The profile comes from the Windows token, never inherited USERPROFILE:
 // the latter can name the elevating administrator or be supplied by a caller.
+// For a standard account the token is the person's, captured from the
+// shell; the engine's own token is the administrator's.
 func primaryProfileDir() string {
+	if engineActsForAnotherPerson() {
+		dir := ""
+		_ = withMigratingPerson(func(user *nativeOriginalUser) error {
+			if filepath.IsAbs(user.profile) {
+				dir = filepath.Base(user.profile)
+			}
+			return nil
+		})
+		return dir
+	}
 	profile, err := windows.GetCurrentProcessToken().GetUserProfileDirectory()
 	if err != nil || !filepath.IsAbs(profile) {
 		return ""
@@ -54,9 +66,27 @@ func verifiedPrimaryUsername() (string, error) {
 // migrated: the process token's user, accepted only when it is also the
 // signed-in desktop user.
 func verifiedPrimaryAccount() (name, domain string, err error) {
-	user, err := windows.GetCurrentProcessToken().GetTokenUser()
-	if err != nil {
-		return "", "", fmt.Errorf("cannot verify the installer account: %w", err)
+	processSID := ""
+	var account *windows.SID
+	if engineActsForAnotherPerson() {
+		// The standard account the shell runs in, captured from its token.
+		err = withMigratingPerson(func(person *nativeOriginalUser) error {
+			sid, err := windows.StringToSid(person.sid)
+			if err != nil {
+				return err
+			}
+			account, processSID = sid, person.sid
+			return nil
+		})
+		if err != nil {
+			return "", "", fmt.Errorf("cannot verify the account this install is for: %w", err)
+		}
+	} else {
+		user, err := windows.GetCurrentProcessToken().GetTokenUser()
+		if err != nil {
+			return "", "", fmt.Errorf("cannot verify the installer account: %w", err)
+		}
+		account, processSID = user.User.Sid, user.User.Sid.String()
 	}
 	interactive := queryInteractiveUser()
 	var interactiveSID string
@@ -66,10 +96,10 @@ func verifiedPrimaryAccount() (name, domain string, err error) {
 			interactiveSID = sid.String()
 		}
 	}
-	if err := requireMatchingProfileIdentity(user.User.Sid.String(), interactiveSID); err != nil {
+	if err := requireMatchingProfileIdentity(processSID, interactiveSID); err != nil {
 		return "", "", err
 	}
-	name, domain, _, err = user.User.Sid.LookupAccount("")
+	name, domain, _, err = account.LookupAccount("")
 	if err != nil {
 		return "", "", fmt.Errorf("cannot resolve the verified Windows account: %w", err)
 	}
@@ -94,7 +124,11 @@ func primaryFullName() string {
 	}
 	// Domain and Entra accounts, and local ones with no SAM full name: the
 	// display name Windows itself shows for the process user, which
-	// verifiedPrimaryAccount just proved is the signed-in person.
+	// verifiedPrimaryAccount just proved is the signed-in person. For a
+	// standard account the process user is the administrator: no name.
+	if engineActsForAnotherPerson() {
+		return ""
+	}
 	return sanitizeFullName(processUserDisplayName())
 }
 

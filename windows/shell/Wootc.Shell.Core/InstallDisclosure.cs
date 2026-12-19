@@ -35,6 +35,9 @@ public sealed record InstallDisclosure(string Heading, IReadOnlyList<string> Lin
         var lines = new List<string> { DataSafety(brand) };
         if (grant.SecureBootChainWarning.Length != 0) lines.Add(SecureBootChainPrefix + grant.SecureBootChainWarning);
         if (grant.BitLockerOn && grant.BitLockerRecoveryKeyWarning) lines.Add(BitLockerRecoveryKey);
+        // A standard-account install on a BitLocker C: gives Linux no key;
+        // the sentence is the engine's, from its own record of the account.
+        if (!string.IsNullOrEmpty(grant.WindowsDriveClosed)) lines.Add(grant.WindowsDriveClosed);
         if (grant.FastStartupOn) lines.Add(FastStartup(brand));
         lines.AddRange(grant.ProfileWarnings);
         foreach (var account in grant.ProfileAccounts)

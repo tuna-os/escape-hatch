@@ -45,7 +45,8 @@ E2E=tests/e2e/run-e2e.sh
     # plus the classic akmods layouts for other lineages.
     grep -q '/usr/share/ublue-os/sb_pubkey.der' "$DEPLOY"
     grep -q '/etc/pki/akmods/certs/\*.der' "$DEPLOY"
-    grep -q "printf 'universalblue\\\\nuniversalblue\\\\n' | mokutil --import" "$DEPLOY"
+    grep -q '^MOK_PASSWORD=universalblue$' "$DEPLOY"
+    grep -q 'printf .%s\\n%s\\n. "$MOK_PASSWORD" "$MOK_PASSWORD" | mokutil --import' "$DEPLOY"
     grep -q 'MOK enrollment queued' "$DEPLOY"
     # Best-effort by design: the call site must not be able to kill a deploy.
     grep -q 'queue_mok_enrollment || true' "$DEPLOY"
@@ -114,12 +115,16 @@ E2E=tests/e2e/run-e2e.sh
 }
 
 @test "the GUI warns about the one-time MokManager screen for images that need it" {
-    # The image entry carries the password; the done screen explains the blue
-    # screen before the user ever sees it.
+    # The image entry carries the password; the done screen shows the
+    # illustrated MOK guide (MokGuide) before the user ever sees the blue
+    # screen, and Restart now waits for "I'm ready". MokGuideTests covers
+    # the guide's logic; this checks that the window uses it.
     grep -q '"mokEnroll": "universalblue"' app/data/images.json
     grep -q 'MokEnroll string' app/install_contract.go
-    grep -q 'MokEnrollment' shell/Wootc.Shell.Core/InstallProgress.cs
-    grep -q 'Enroll MOK' shell/Wootc.Shell.Core/InstallProgress.cs
+    grep -q 'image!.MokEnrollment' shell/Wootc.Shell.Core/MokGuide.cs
+    grep -q 'Enroll MOK' shell/Wootc.Shell.Core/MokGuide.cs
+    grep -q 'RenderMokGuide(image)' shell/Wootc.Shell/MainWindow.xaml.cs
+    grep -q 'MokGuide.RestartAllowed' shell/Wootc.Shell/MainWindow.xaml.cs
 }
 
 @test "the enrolled kernel actually gets a boot: re-arm after MokManager lands in Windows" {
@@ -130,13 +135,17 @@ E2E=tests/e2e/run-e2e.sh
     # everything having worked. The harness must re-arm the same one-shot
     # once and reboot when Windows comes back after a driven sequence.
     local E2E=tests/e2e/run-e2e.sh
-    grep -q 'starting Boot.\* "Windows Boot Manager"' "$E2E"
+    # Either BdsDxe line counts, over the whole span since the sequence
+    # (run 49797532407 missed the marker and idled ten minutes).
+    grep -q '(loading|starting) Boot\[0-9A-Fa-f\]\* "Windows Boot Manager"' tests/e2e/lib/mok.sh
+    grep -q 'mok_windows_return_seen "$(tail -c +"$((MOK_SEQ_BYTE0 + 1))"' "$E2E"
     # Gated on a driven sequence and consumed by the re-arm itself — a
     # re-arm loop could bounce the machine forever. Bounded: at most two
     # driven sequences can ask for one.
     grep -q '^    MOK_REARM_WANTED=false$' "$E2E"
-    [ "$(grep -c 'if \[ "$MOK_REARM_WANTED" = true \] \\$' "$E2E")" -eq 2 ]
-    [ "$(grep -c '^ *MOK_REARM_WANTED=true$' "$E2E")" -eq 1 ]
+    [ "$(grep -c 'if \[ "$MOK_REARM_WANTED" = true \]' "$E2E")" -eq 3 ]
+    # One driven sequence and the one deliberately missed screen (#286).
+    [ "$(grep -c '^ *MOK_REARM_WANTED=true$' "$E2E")" -eq 2 ]
     ! grep -q 'MOK_REARMED' "$E2E"
     # The soft QGA wait cannot write the failure ledger (qga_wait's timeout
     # branch calls fail(); this must not be able to fail the run on its own).
@@ -151,8 +160,8 @@ E2E=tests/e2e/run-e2e.sh
     # shared function called from both the consumed-span scan and the
     # fresh-output branch, still gated once-only.
     local E2E=tests/e2e/run-e2e.sh
-    grep -q 'mok_rearm_phase2()' "$E2E"
-    [ "$(grep -c '^\( \)*mok_rearm_phase2$' "$E2E")" -ge 2 ]
+    grep -q 'mok_continue_phase2()' "$E2E"
+    [ "$(grep -c '^\( \)*mok_continue_phase2$' "$E2E")" -ge 2 ]
     grep -q '_mok_seq_tail=' "$E2E"
     grep -B2 'grep -aq .starting Boot..\* "Windows Boot Manager"' "$E2E" | grep -q '_mok_seq_tail\|NEW_OUTPUT' || true
     grep -q '^    MOK_REARM_WANTED=false$' "$E2E"
@@ -164,7 +173,8 @@ E2E=tests/e2e/run-e2e.sh
     # v4l2loopback, signed by /etc/pki/akmods/certs/akmods-ublue.der.
     run python3 -I -c '
 import json, sys
-want = {"bluefin", "aurora", "bazzite", "bazzite-deck", "bazzite-nvidia", "bazzite-nvidia-open"}
+want = {"bluefin", "aurora", "bazzite", "bazzite-deck", "bazzite-nvidia", "bazzite-nvidia-open",
+        "bluefin-lts", "bluefin-nvidia-open", "aurora-dx", "razorfin", "razorfin-dx"}
 got = {i["id"] for i in json.load(open("app/data/images.json")) if i.get("mokEnroll") == "universalblue"}
 sys.exit(0 if got == want else "mokEnroll set on %s, want %s" % (sorted(got), sorted(want)))
 '

@@ -60,6 +60,30 @@ $ports = @(Get-PrinterPort | Select-Object Name, PrinterHostAddress, PortNumber,
 $default = (Get-CimInstance Win32_Printer -Filter 'Default=TRUE' | Select-Object -First 1).Name
 [pscustomobject]@{ printers = $printers; ports = $ports; default = $default } | ConvertTo-Json -Depth 4 -Compress`
 
+// printerDefaultQuery is printerInventoryScript's default-printer line.
+const printerDefaultQuery = `$default = (Get-CimInstance Win32_Printer -Filter 'Default=TRUE' | Select-Object -First 1).Name`
+
+// printerInventoryScriptFor is printerInventoryScript for the migrating
+// person, whose registry hive personHKCU names. The default printer is a
+// per-user setting, and Win32_Printer answers for the account that runs the
+// query: when an administrator elevated the engine for a standard account,
+// that is the administrator (standard-account E2E run 50255226121 migrated
+// no default printer). Windows keeps the person's default in their hive at
+// Software\Microsoft\Windows NT\CurrentVersion\Windows, value Device
+// ("<name>,winspool,<port>"). An unknown hive ("") migrates no default.
+func printerInventoryScriptFor(hive string) string {
+	switch {
+	case hive == `HKCU:`:
+		return printerInventoryScript
+	case hive == "" || strings.ContainsAny(hive, "'\r\n`$\""):
+		return strings.Replace(printerInventoryScript, printerDefaultQuery, `$default = $null`, 1)
+	}
+	query := `$device = [string](Get-ItemProperty -LiteralPath '` + hive +
+		`\Software\Microsoft\Windows NT\CurrentVersion\Windows' -Name Device).Device
+$default = if ($device) { ($device -split ',', 2)[0] } else { $null }`
+	return strings.Replace(printerInventoryScript, printerDefaultQuery, query, 1)
+}
+
 type psPrinter struct {
 	Name       string `json:"Name"`
 	PortName   string `json:"PortName"`

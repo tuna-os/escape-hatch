@@ -451,6 +451,41 @@ class ImportSafety(unittest.TestCase):
             self.assertEqual((home / relative).read_bytes(), content)
             self.assertEqual((home / relative).stat().st_uid, account.pw_uid)
 
+    def test_steam_people_skip_service_accounts_whatever_their_nologin_path(self):
+        """Dakota names its no-login shell /usr/bin/nologin and gives
+        service accounts a UID of 1000 or more (run 48860901034)."""
+        def account(name, uid, shell, home):
+            return SimpleNamespace(pw_name=name, pw_uid=uid, pw_gid=uid, pw_shell=shell, pw_dir=str(home))
+        accounts = [account('root', 0, '/bin/bash', self.base),
+                    account('gdm-greeter', 60578, '/usr/bin/nologin', self.base),
+                    account('svc', 1001, '/sbin/nologin', self.base),
+                    account('locked', 1002, '/usr/bin/false', self.base),
+                    account('nobody', 65534, '/bin/sh', self.base),
+                    account('nohome', 1003, '/bin/bash', self.base / 'missing'),
+                    account('wootc', 1000, '/bin/bash', self.home_path)]
+        with patch.object(safety.pwd, 'getpwall', lambda: accounts):
+            self.assertEqual([a.pw_name for a in safety.people()], ['wootc'])
+
+    def test_steam_for_every_person_records_each_even_after_an_unusable_home(self):
+        """No target: an account whose home the run cannot use is reported,
+        and the next account still gets its bridge-steam.json."""
+        (self.host / 'Program Files (x86)/Steam/steamapps').mkdir(parents=True)
+        other = SimpleNamespace(pw_name='other', pw_uid=self.account.pw_uid + 1,
+                                pw_gid=self.account.pw_gid, pw_dir=str(self.base))
+        out = io.StringIO()
+        with patch.dict(os.environ, {'WOOTC_HOST': str(self.host)}), \
+                patch.object(safety, 'people', lambda: [other, self.account]), \
+                patch.object(safety, 'source_mounted', lambda host: True), \
+                patch.object(sys, 'argv', ['wootc_import_safety.py', 'steam']), \
+                contextlib.redirect_stdout(out):
+            safety.main()
+        result = json.loads(out.getvalue())
+        self.assertEqual(len(result['users']), 2, result)
+        self.assertEqual(result['users'][0]['failed'][0]['user'], 'other')
+        record = json.loads((self.home_path / '.config/wootc/bridge-steam.json').read_text())
+        self.assertEqual(record['libraries'],
+                         [{'path': str(self.host / 'Program Files (x86)/Steam/steamapps')}])
+
     @unittest.skipIf(os.geteuid() == 0, 'root ignores the mode that models the root-only parent')
     def test_bridges_observe_host_below_root_only_directory_with_source_authority(self):
         private, host = self.private_host()

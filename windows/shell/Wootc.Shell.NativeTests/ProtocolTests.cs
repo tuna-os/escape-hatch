@@ -50,6 +50,17 @@ public sealed class ProtocolTests
         Assert.Throws<InvalidDataException>(() => NativeProtocol.DecodeStartup<RecoveryVerdict>("GetRecoveryVerdict", lifecycle.RootElement));
     }
 
+    // Run 49908358794: the Continue verdict (#270) must pass the startup read.
+    [Fact]
+    public void TheContinueVerdictIsReadAndAMistypedFlagIsRefused()
+    {
+        const string verdict = "{\"verdict\":\"deployed\",\"title\":\"t\",\"message\":\"m\",\"untouched\":true,\"canTryAgain\":true,\"canRemove\":true,\"canRepairBoot\":false,\"canContinue\":true,\"timestamp\":\"2026-12-16T22:30:15Z\"}";
+        using var accepted = JsonDocument.Parse(verdict);
+        Assert.True(NativeProtocol.DecodeStartup<RecoveryVerdict>("GetRecoveryVerdict", accepted.RootElement).CanContinue);
+        using var mistyped = JsonDocument.Parse(verdict.Replace("\"canContinue\":true", "\"canContinue\":\"yes\""));
+        Assert.Throws<InvalidDataException>(() => NativeProtocol.DecodeStartup<RecoveryVerdict>("GetRecoveryVerdict", mistyped.RootElement));
+    }
+
     [Fact]
     public void RpcFrameRejectsDuplicateOutcomeAndNestedStatus()
     {

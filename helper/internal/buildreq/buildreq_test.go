@@ -190,6 +190,66 @@ func TestCellRoundTrip(t *testing.T) {
 	}
 }
 
+// A catalog target with a pinned installer image names its cell: the
+// caller stages the prepared image instead of building an ISO. A target
+// without a pin keeps the old builder (no cell). The pin values are
+// Ohio's published installer image (image-installer run 49049779386).
+func pinnedCatalog(t *testing.T) *catalog.Catalog {
+	t.Helper()
+	digest := "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	snapshot := `{"schemaVersion":1,"kind":"catalog-snapshot","snapshotDigest":"` + digest + `","targets":[{` +
+		`"targetKey":"ohio:tuna:linux/amd64","availability":{"available":true},` +
+		`"facts":{"compressedSize":1625549436},"publication":{"ref":"ghcr.io/tuna-os/ohio:stable"},` +
+		`"target":{"variant":"ohio","flavor":"tuna","platform":"linux/amd64"},` +
+		`"resolvedInputs":{},"qualification":{},"installer":` +
+		`{"ref":"ghcr.io/tuna-os/ohio-installer:ohio-tuna-20261213","manifestDigest":"sha256:a886d4719f2a6384989471762e52c4cebaa63d3c1d4ab47085bbebd99ec8a7ed","sha256":"sha256:327cabd40d2e7fac48affaad686b49639bcfbfb0547bbae4c1a573e070dc9921","sizeBytes":22579003904,"receiptDigest":"sha256:111da880268b37131ffcff2c08de15b66c895ce835e00670c0b59b428ad964f6","cosignIdentity":"https://github.com/tuna-os/tunaOS/.github/workflows/image-installer.yml@c8eb42170503ea21e9f3d93e373df78ec612906f"}` +
+		`},{"targetKey":"bonito:gnome:linux/amd64","availability":{"available":true},` +
+		`"facts":{"compressedSize":1625549436},"publication":{"ref":"ghcr.io/tuna-os/bonito:gnome"},` +
+		`"target":{"variant":"bonito","flavor":"gnome","platform":"linux/amd64"},` +
+		`"resolvedInputs":{},"qualification":{}}]}`
+	config := `{"schema_version":2,` +
+		`"desktops":[{"id":"tuna","default_flatpaks":[]},{"id":"gnome","default_flatpaks":[]}],` +
+		`"output":{"filename_prefix":"tunaos","volume_label":"TUNAOS"},` +
+		`"default_selection":{"kind":"leaf","leaf_id":"ohio:tuna:linux/amd64"},` +
+		`"selection":{"facets":[` +
+		`{"id":"desktop","label":"Desktop","values":[{"id":"tuna","label":"Tuna Desktop","description":""},{"id":"gnome","label":"GNOME","description":""}]},` +
+		`{"id":"base","label":"Base","values":[{"id":"ohio","label":"GNOME OS"},{"id":"bonito","label":"Fedora 44"}]},` +
+		`{"id":"edition","label":"Edition","values":[{"id":"standard","label":"Standard"}]},` +
+		`{"id":"hardware","label":"Hardware","values":[{"id":"generic","label":"Generic"}]},` +
+		`{"id":"platform","label":"Platform","values":[{"id":"linux/amd64","label":"64-bit PC"}]}]}}`
+	guided := `{"schemaVersion":1,"kind":"guided-image-catalog","snapshotDigest":"` + digest + `","leaves":[{` +
+		`"id":"ohio:tuna:linux/amd64","source":{"kind":"target","targetKey":"ohio:tuna:linux/amd64"},` +
+		`"facets":{"desktop":["tuna"],"base":["ohio"],"edition":["standard"],"hardware":["generic"],"platform":["linux/amd64"]}},` +
+		`{"id":"bonito:gnome:linux/amd64","source":{"kind":"target","targetKey":"bonito:gnome:linux/amd64"},` +
+		`"facets":{"desktop":["gnome"],"base":["bonito"],"edition":["standard"],"hardware":["generic"],"platform":["linux/amd64"]}}]}`
+	c, err := catalog.Parse([]byte(snapshot), []byte(config), []byte(guided))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func TestFromTargetSetsCellForPinnedTarget(t *testing.T) {
+	c := pinnedCatalog(t)
+	req, tg, err := FromTarget(c, "ohio:tuna:linux/amd64", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if req.Cell != "ghcr.io/tuna-os/ohio-installer:ohio-tuna-20261213" {
+		t.Fatalf("pinned target built no cell: %+v", req)
+	}
+	if tg.Installer == nil || tg.Installer.Ref != req.Cell {
+		t.Fatalf("target pin does not name the cell: %+v", tg)
+	}
+	req, _, err = FromTarget(c, "bonito:gnome:linux/amd64", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if req.Cell != "" {
+		t.Fatalf("unpinned target gained a cell: %+v", req)
+	}
+}
+
 // The tacklebox pin must equal ../iso-builder/native/go.mod's: the engine
 // shipped with the Media Writer is the one the website and the Fyne app use.
 func TestTackleboxPinMatchesNative(t *testing.T) {

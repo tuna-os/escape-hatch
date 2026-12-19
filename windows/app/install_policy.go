@@ -3,14 +3,18 @@ package main
 import (
 	"context"
 	"fmt"
+	"strings"
 )
 
 // installPolicy consumes observed facts and explicit platform gates. It owns
 // validation, not discovery, UI state, or privileged execution. The shell adapter
 // supplies the same observations to initial and consent-time validation.
 type installPolicy struct {
-	support       SupportPolicy
-	images        func() ([]Image, error)
+	support SupportPolicy
+	images  func() ([]Image, error)
+	// optInImages are the brand's untested images that a plan may name
+	// once the person turns on "Show experimental" (#313). Nil offers none.
+	optInImages   func() ([]Image, error)
 	systemInfo    func() SystemInfo
 	checkPlatform func(InstallConfig) error
 	checkSpace    func(context.Context, InstallConfig) error
@@ -75,15 +79,29 @@ func supportPolicyFor(channel string, brand Branding, driveMode bool) SupportPol
 	// default instead (run 32581422435: "bazzite" installed bluefin-lts —
 	// the drive loop now also refuses on mismatch, this is the enabling
 	// half). Real users never run with this environment variable set.
-	// "Replace Windows" (#35) is offered on no channel yet. Stage 1 only
-	// takes room from C:; the stages that move Linux into that room and
-	// remove Windows are not built. A person who ticks it today gives up
-	// space and gets nothing for it. The E2E harness keeps the round trip
-	// (make room, give it back on uninstall) under test until they land.
-	pol.ReplaceWindowsOffered = false
+	// "Replace Windows" (#35): every stage, from making room to removing
+	// Windows, passed end to end in E2E nightly 49196929194, so it is
+	// offered (the owner's stage 4 decision 5). replaceWindowsRefusal keeps
+	// the cases no E2E has proven out.
+	pol.ReplaceWindowsOffered = true
+	// A PC whose only drive is a BitLocker C: gets a new, unencrypted volume
+	// for Linux from free space on C:, as setup-wootc.ps1 makes one. E2E
+	// nightly 49452507059 installed through it from the GUI: C: stayed
+	// fully encrypted, and Linux read the Documents of the person from it.
+	// It follows BitLockerSupported, so the alpha channel still refuses (#34).
+	pol.bitLockerNewVolume = pol.BitLockerSupported
 	if driveMode {
 		pol.ExperimentalImages = true
-		pol.ReplaceWindowsOffered = true
+		// The BitLocker case of "Replace Windows" (#232) is built, but no
+		// E2E run has carried it through yet (nightly 49257556657 stopped
+		// at the shell's storage observation, before the install). Only
+		// the E2E cell may run it until one does.
+		pol.replaceWindowsBitLocker = true
+		pol.bitLockerNewVolume = true
+		// The composefs case of "Replace Windows" (Bluefin Dakota, #232)
+		// is built, but no E2E run has carried it through yet. Only the
+		// E2E cell may run it until one does.
+		pol.replaceWindowsComposefs = true
 	}
 	return pol
 }
@@ -113,6 +131,16 @@ func (p installPolicy) gateScenario(cfg InstallConfig) error {
 		if err != nil {
 			return fmt.Errorf("read tested image catalogue: %w", err)
 		}
+		// "Show experimental" (#313): the person chose to see untested
+		// images, so the brand's own untested entries count too. A custom
+		// ref is still gated below.
+		if cfg.AllowExperimental && p.optInImages != nil {
+			extra, err := p.optInImages()
+			if err != nil {
+				return fmt.Errorf("read experimental image catalogue: %w", err)
+			}
+			imgs = append(append([]Image{}, imgs...), extra...)
+		}
 		ok := false
 		for _, img := range imgs {
 			if img.ImageRef == cfg.ImageRef {
@@ -139,6 +167,9 @@ func (p installPolicy) validate(ctx context.Context, cfg InstallConfig) (Install
 	// not proven, so an alpha user can never be walked into a known-red path.
 	// The frontend gates the UI too; this is the authoritative backstop.
 	if err := p.gateScenario(cfg); err != nil {
+		return InstallConfig{}, err
+	}
+	if err := newVolumeRefusal(cfg, p.support); err != nil {
 		return InstallConfig{}, err
 	}
 	bootloader, err := normalizeBootloader(cfg.Bootloader)
@@ -180,11 +211,23 @@ func (p installPolicy) validate(ctx context.Context, cfg InstallConfig) (Install
 		if !p.support.ReplaceWindowsOffered {
 			return InstallConfig{}, fmt.Errorf("replacing Windows is not offered in the %s yet", p.support.Channel)
 		}
+		si := p.systemInfo()
+		if err := replaceWindowsRefusal(cfg, si, p.support.replaceWindowsBitLocker, p.support.replaceWindowsComposefs); err != nil {
+			return InstallConfig{}, err
+		}
+		// A standard-account install gives Linux no key to drive C:.
+		if err := replaceWindowsKeyRefusal(true, si.BitLockerOn, !engineActsForAnotherPerson()); err != nil {
+			return InstallConfig{}, err
+		}
 		if p.checkRoom == nil {
 			return InstallConfig{}, fmt.Errorf("replacing Windows is not available in this installer")
 		}
-		if err := p.checkRoom(ctx, cfg); err != nil {
-			return InstallConfig{}, err
+		// The room depends on where root.disk goes: the second validation,
+		// with the observed storage, checks it.
+		if !cfg.storageUnbound {
+			if err := p.checkRoom(ctx, cfg); err != nil {
+				return InstallConfig{}, err
+			}
 		}
 	}
 	accounts, err := p.profiles(cfg.Username, cfg.ProfileAccounts)
@@ -225,4 +268,59 @@ func (p installPolicy) gatePolicy(cfg InstallConfig) (InstallConfig, error) {
 		}
 	}
 	return m.gateInstall(cfg, catalog)
+}
+
+// replaceWindowsRefusal refuses "Replace Windows" for the cases no E2E has
+// carried through every stage yet (#35). The proven case: an unencrypted
+// C: that holds root.disk, an unencrypted Linux root, an ostree image on
+// GRUB. With bitLockerAllowed (E2E drive mode only, until proven), also a
+// fully encrypted C: with root.disk on another, unencrypted drive (#232):
+// a drive that exists, or the new volume the install makes from C: first.
+// With composefsAllowed (E2E drive mode only, until proven), also a
+// composefs image. Stage 3 itself refuses what stays refused; refusing here
+// keeps a person from giving up space for a move that cannot happen.
+func replaceWindowsRefusal(cfg InstallConfig, si SystemInfo, bitLockerAllowed, composefsAllowed bool) error {
+	const later = "Replacing Windows is not available yet %s. You can still install Linux beside Windows."
+	// The new-volume offer carries the drive letter of C:, the drive that
+	// gives the space, but root.disk goes on the new volume.
+	onC := !cfg.newVolume && (cfg.StorageDrive == "" || strings.EqualFold(strings.TrimSuffix(cfg.StorageDrive, ":"), "C"))
+	switch {
+	case si.BitLockerOn && !bitLockerAllowed:
+		return fmt.Errorf(later, "on a PC with BitLocker drive encryption")
+	case si.BitLockerOn && si.BitLockerState != "on":
+		return fmt.Errorf(later, "while Windows is still changing the encryption of drive C:")
+	case si.BitLockerOn && onC && !cfg.storageUnbound:
+		// A BitLocker C: keeps Linux on an unencrypted drive (#61); Linux
+		// cannot start from a file inside the encrypted C:.
+		return fmt.Errorf(later, "when Linux is stored on the BitLocker drive C:")
+	case !si.BitLockerOn && !onC:
+		// Proven only for BitLocker (#232), where Linux must be stored
+		// elsewhere.
+		return fmt.Errorf(later, "when Linux is stored on a drive other than C:")
+	case cfg.Encryption != "" && cfg.Encryption != "none":
+		return fmt.Errorf(later, "with an encrypted Linux system")
+	case (cfg.ComposeFS || cfg.Bootloader == "systemd-boot") && !composefsAllowed:
+		// A composefs image (systemd-boot in the catalog) boots through the
+		// signed GRUB on Windows. Its move is root only (payload/graduate);
+		// any other layout refuses in Linux before it writes.
+		return fmt.Errorf(later, "for this system image")
+	}
+	return nil
+}
+
+// newVolumeRefusal keeps the new volume for Linux (native_storage_offer.go)
+// to the cases the policy allows. With "Replace Windows" the new volume holds
+// root.disk and the room goes between C: and it (#232); that pair follows
+// the BitLocker case of "Replace Windows" (replaceWindowsBitLocker).
+func newVolumeRefusal(cfg InstallConfig, pol SupportPolicy) error {
+	if !cfg.newVolume {
+		return nil
+	}
+	if !pol.BitLockerSupported || !pol.bitLockerNewVolume {
+		return fmt.Errorf("making a new drive for Linux from space on drive C: is not available in the %s yet", pol.Channel)
+	}
+	if cfg.ReplaceWindows && !pol.replaceWindowsBitLocker {
+		return fmt.Errorf("Replacing Windows is not available yet when the install first makes a new drive for Linux. You can still install Linux beside Windows.")
+	}
+	return nil
 }

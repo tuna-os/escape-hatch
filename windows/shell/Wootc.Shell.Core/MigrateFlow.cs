@@ -2,7 +2,7 @@ using Wootc.Shell.Engine;
 
 namespace Wootc.Shell.Core;
 
-// The pages of "Move this PC to <distribution>". Each page is one step, in
+// The pages of "Install Linux beside Windows". Each page is one step, in
 // the order of the Linux and macOS apps: choose a system, account and disk,
 // review, progress, done. Status covers the automatic startup read. Manage
 // covers an installation that the engine found at startup.
@@ -29,6 +29,12 @@ public static class MigrateFlow
     public const string CheckAgain = "Check again";
     public const string Stable = "Stable";
     public const string Experimental = "Experimental";
+    // "Show experimental" (#313): the switch above the list, and what it says
+    // once it is on, and under each untested system.
+    public const string ShowExperimental = "Show experimental";
+    public const string ExperimentalWarningTitle = "These systems have not passed an install test";
+    public const string ExperimentalWarning = "An experimental system may not install or start. Back up your files before you choose one.";
+    public const string ExperimentalNote = "Not tested yet: this system has not passed an install test.";
 
     public static MigratePage Page(MigrateView view)
     {
@@ -62,14 +68,22 @@ public static class MigrateFlow
     };
 
     // The status page, from the connection and the read of the list of systems.
-    public static MigrateStatus Status(ConnectionState connection, string? problem, bool configurationFailed) => connection switch
+    // A standard account is told that an administrator's password is
+    // needed before Windows asks for it.
+    public static MigrateStatus Status(ConnectionState connection, string? problem, bool configurationFailed, WindowsAccount account = WindowsAccount.Administrator) => connection switch
     {
         ConnectionState.Offline => new("Checking this PC",
-            "The app must read this PC before it can offer a system. Windows asks for administrator permission first.", false, MigrateRetry.Connect, "Check this PC"),
+            account == WindowsAccount.Standard
+                ? "The app must read this PC before it can offer a system. " + WindowsAccountText.AdministratorPassword
+                : "The app must read this PC before it can offer a system. Windows asks for administrator permission first.", false, MigrateRetry.Connect, "Check this PC"),
         ConnectionState.RequestingPermission => new("Checking this PC",
-            "Windows asks for administrator permission. Then the app reads this PC.", true, MigrateRetry.None, ""),
+            account == WindowsAccount.Standard
+                ? WindowsAccountText.AdministratorPassword + " Then the app reads this PC."
+                : "Windows asks for administrator permission. Then the app reads this PC.", true, MigrateRetry.None, ""),
         ConnectionState.PermissionDeclined => new("Administrator permission is necessary",
-            string.IsNullOrEmpty(problem) ? "Windows did not give administrator permission. Choose Try again, then choose Yes when Windows asks." : problem,
+            !string.IsNullOrEmpty(problem) ? problem
+                : account == WindowsAccount.Standard ? WindowsAccountText.PasswordNotGiven
+                : "Windows did not give administrator permission. Choose Try again, then choose Yes when Windows asks.",
             false, MigrateRetry.Connect, "Try again"),
         ConnectionState.Unavailable => new("The app could not read this PC",
             string.IsNullOrEmpty(problem) ? "Choose Try again." : problem, false, MigrateRetry.Connect, "Try again"),
@@ -120,28 +134,38 @@ public static class MigrateFlow
 
     // The accessible name of one entry in the list of systems.
     public static string ImageName(ConfigurationImage image) =>
-        $"{ImageTitle(image)}, {ImageDetail(image)}" + (image.Admitted ? "" : $". {image.AdmissionBlockedReason}");
+        $"{ImageTitle(image)}, {ImageDetail(image)}" + (image.Experimental ? $". {ExperimentalNote}" : image.Admitted ? "" : $". {image.AdmissionBlockedReason}");
 
     // Why Next is not available on the system page, or "".
     public static string SystemProblem(ConsumerConfiguration model) =>
         model.SelectedImage is not { } image ? "Choose a system."
-        : !image.Admitted ? image.AdmissionBlockedReason : "";
+        : !model.CanChoose(image) ? image.AdmissionBlockedReason : "";
 
     // The review page: the plan in plain words.
-    public static IReadOnlyList<string> Review(ConsumerConfiguration model)
+    // A standard account's install runs as the administrator who typed
+    // the password; the engine then copies no setting it can read only for
+    // its own account, and the page says so instead of promising the look.
+    public static IReadOnlyList<string> Review(ConsumerConfiguration model, WindowsAccount account = WindowsAccount.Administrator)
     {
         var lines = new List<string>();
-        if (model.SelectedImage is { } image) lines.Add($"The app installs {ImageTitle(image)} beside Windows.");
+        if (model.SelectedImage is { } image)
+        {
+            lines.Add($"The app installs {ImageTitle(image)} beside Windows.");
+            if (image.Experimental) lines.Add($"{ImageTitle(image)} has not passed an install test yet. It may not install or start.");
+        }
         lines.Add($"Your user name is {model.Username}.");
         if (model.Hostname.Length != 0) lines.Add($"The computer name is {model.Hostname}.");
-        if (model.SelectedStorage is { } storage) lines.Add($"Linux gets a {model.DiskSizeGb} GB disk on drive {storage.DriveLetter}:.");
+        if (model.SelectedStorage is { } storage) lines.Add(storage.NewVolume
+            ? $"Linux gets a {model.DiskSizeGb} GB disk on a new drive. The app makes it from free space on drive {storage.DriveLetter}:, which stays encrypted."
+            : $"Linux gets a {model.DiskSizeGb} GB disk on drive {storage.DriveLetter}:.");
         lines.Add(model.Encryption switch
         {
             "luks-passphrase" => "A passphrase protects the Linux disk.",
             "tpm2-luks" => "The TPM chip of this PC protects the Linux disk.",
             _ => "The Linux disk is not encrypted.",
         });
-        if (model.WindowsLook) lines.Add("Linux uses a familiar Windows appearance.");
+        if (account == WindowsAccount.Standard) lines.Add(WindowsAccountText.WhatMovesForAStandardAccount);
+        else if (model.WindowsLook) lines.Add("Linux uses a familiar Windows appearance.");
         if (model.ReplaceWindows) lines.Add(ReplaceWindowsReview(model.DiskSizeGb));
         var apps = model.DetectedApps.Where(app => model.IsAppSelected(app.Flatpak)).Select(app => app.Name).ToArray();
         if (apps.Length == 1) lines.Add($"The app installs 1 app from Flathub: {apps[0]}.");
@@ -152,8 +176,8 @@ public static class MigrateFlow
 
     // "Replace Windows": the choice on the account page and its review line.
     // Plain words only: Windows stays until the person is sure.
-    public const string ReplaceWindowsChoice = "Get ready to replace Windows later";
-    public const string ReplaceWindowsDetail = "Windows stays until you are sure. The app also sets aside space on drive C: now, so that Linux can move there later. If you uninstall, you can give the space back to Windows.";
+    public const string ReplaceWindowsChoice = "Replace Windows when I am sure";
+    public const string ReplaceWindowsDetail = "The app sets aside space on drive C: now, and Linux moves there later. Windows stays until you are sure. Then Linux can remove Windows, keep your files and use all the space. Until then, you can go back to Windows and give the space back.";
     public static string ReplaceWindowsReview(int diskSizeGb) =>
         $"The app sets aside {diskSizeGb + 1} GB on drive C: for when you replace Windows. Windows stays until you are sure.";
 

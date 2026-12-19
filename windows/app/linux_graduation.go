@@ -160,8 +160,10 @@ func grubConfigCanGraduate(cfg string) bool {
 }
 
 // espMenusCanGraduate checks the wootc menus of the ESP, keyed by path. Only
-// a Phase 2 menu (one that boots /EFI/wootc/phase2-vmlinuz) can carry the
-// move, and each one must have the hook: an older Phase 2 menu would boot
+// a Phase 2 menu can carry the move: one that boots /EFI/wootc/phase2-vmlinuz
+// (ostree), or the deployer kernel with /EFI/wootc/phase2-overlay.cpio (a
+// composefs system, payload/migration/wootc-cfs-boot). Each one must have
+// the hook: an older Phase 2 menu would boot
 // Phase 2 without the move, and the arming would look done. A wootc menu
 // without a Phase 2 entry is an old deployer menu that the installed system
 // does not boot through: Phase 1 also writes one to EFI/redhat, and after the
@@ -176,7 +178,8 @@ func espMenusCanGraduate(menus map[string]string) error {
 	phase2 := 0
 	for _, p := range paths {
 		cfg := menus[p]
-		if !strings.Contains(cfg, wootcGrubOwnership) || !strings.Contains(cfg, "/EFI/wootc/phase2-vmlinuz") {
+		if !strings.Contains(cfg, wootcGrubOwnership) ||
+			(!strings.Contains(cfg, "/EFI/wootc/phase2-vmlinuz") && !strings.Contains(cfg, "/EFI/wootc/phase2-overlay.cpio")) {
 			continue
 		}
 		phase2++

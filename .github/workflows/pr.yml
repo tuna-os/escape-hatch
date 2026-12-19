@@ -82,6 +82,12 @@ jobs:
           - 'iso-builder/native/go.mod'
           - 'iso-builder/app/public/**'
           - '.github/workflows/helper.yml'
+          # The Bootables link check (helper.yml) uses the Linux link parser
+          # and the migrate catalog.
+          - 'linux/tests/bootables_links_e2e.py'
+          - 'linux/tunaos_media_writer/launch.py'
+          - 'linux/tunaos_media_writer/migrate.py'
+          - 'catalog/catalog.json'
         iso-builder-ci:
           - 'iso-builder/**'
           - '.github/workflows/iso-builder-*.yml'
@@ -112,6 +118,10 @@ jobs:
           - 'macos/scripts/test-bootstrap-x86_64-boot.sh'
           - 'macos/scripts/fisherman-rev.sh'
           - '.github/workflows/macos-bootstrap-x86_64.yml'
+          # The bootstrap also ships the wootc migration helpers and the app
+          # catalog. A change to those runs this KVM job on push to main
+          # (macos-bootstrap-x86_64.yml), not on every Windows migration PR,
+          # to keep the PR queue light.
         macos-move:
           - 'macos/macos-app/MacMove/**'
           - 'macos/scripts/mac-move-*'
@@ -127,11 +137,6 @@ jobs:
         scripts:
           - 'scripts/**'
           - '.github/workflows/scripts.yml'
-        ste:
-          - '**/*.md'
-          - '**/*.mdx'
-          - '**/.ste-budget'
-          - '.github/workflows/ste.yml'
         windows-bitlocker-fixture-controls:
           - 'windows/tests/e2e/fixture-bitlocker-*.ps1'
           - 'windows/tests/lint-ps1.ps1'
@@ -205,6 +210,13 @@ jobs:
           - 'windows/tests/offline-image-native.py'
           - 'windows/tests/unit/test_offline_image_bundle.py'
           - '.github/workflows/windows-offline-image-bundle.yml'
+        windows-custom-image:
+          - 'windows/app/custom_image*.go'
+          - 'windows/app/ocipull.go'
+          - 'windows/app/hardware_preflight.go'
+          - 'helper/cmd/tunaos-media-helper/**'
+          - 'helper/internal/imagesig/**'
+          - '.github/workflows/windows-custom-image.yml'
         windows-readonly-cli-status:
           - 'windows/app/main.go'
           - 'windows/app/headless*.go'
@@ -415,14 +427,6 @@ jobs:
       (needs.changes.outputs.detected != 'true' || contains(needs.changes.outputs.changes, '"scripts"'))
     uses: $/.github/workflows/scripts.yml
 
-  ste:
-    needs: changes
-    if: >-
-      !cancelled() &&
-      (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
-      (needs.changes.outputs.detected != 'true' || contains(needs.changes.outputs.changes, '"ste"'))
-    uses: $/.github/workflows/ste.yml
-
   windows-bitlocker-fixture-controls:
     needs: changes
     if: >-
@@ -494,6 +498,14 @@ jobs:
       (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
       (needs.changes.outputs.detected != 'true' || contains(needs.changes.outputs.changes, '"windows-offline-image-bundle"'))
     uses: $/.github/workflows/windows-offline-image-bundle.yml
+
+  windows-custom-image:
+    needs: changes
+    if: >-
+      !cancelled() &&
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+      (needs.changes.outputs.detected != 'true' || contains(needs.changes.outputs.changes, '"windows-custom-image"'))
+    uses: $/.github/workflows/windows-custom-image.yml
 
   windows-readonly-cli-status:
     needs: changes
@@ -567,7 +579,6 @@ jobs:
       - macos-move
       - macos-selftest
       - scripts
-      - ste
       - windows-bitlocker-fixture-controls
       - windows-ci
       - windows-linux-package-execute
@@ -577,6 +588,7 @@ jobs:
       - windows-native-original-user
       - windows-native-rpc-capabilities
       - windows-offline-image-bundle
+      - windows-custom-image
       - windows-readonly-cli-status
       - windows-vm-first-hosted
       - windows-vm-guest-observer-controls

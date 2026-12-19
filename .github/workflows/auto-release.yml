@@ -30,6 +30,10 @@ on:
       - check
       - Selftest
       - bootsahi-app-build
+      # The gate waits for every push run on the head, this one included. It
+      # can finish last: then no listed workflow completes after it, and the
+      # release waits for the daily schedule (#292's merge, 2026-12-18).
+      - Intel bootstrap (build and boot)
     types: [completed]
     branches: [main]
   schedule:
@@ -52,7 +56,7 @@ concurrency:
 jobs:
   release:
     if: >-
-      github.repository == 'tuna-os/media-writer' &&
+      github.repository == 'tuna-os/escape-hatch' &&
       (github.event_name != 'workflow_run' ||
        (github.event.workflow_run.event == 'push' &&
         github.event.workflow_run.head_branch == 'main' &&

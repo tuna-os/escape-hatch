@@ -70,12 +70,17 @@ public sealed class UacRefusalTests
                     await Task.Delay(100);
                 }
             }
-            // The first request starts by itself when the window shows; the
-            // second is the page's own Try again.
+            // A standard account first reads that Windows will ask for an
+            // administrator's password, and nothing is requested until it
+            // chooses Check this PC. The second request is Try again.
             await DetailsArea.OpenAsync(window);
+            await Expect("ConnectionStatus", "Offline");
+            Assert.Contains("administrator", Find("StatusBody").Name);
+            Assert.True(Find("StatusRetry").IsEnabled);
+            Assert.Empty(Process.GetProcessesByName("wootc-engine"));
             for (int attempt = 1; attempt <= 2; attempt++)
             {
-                if (attempt == 2) Find("StatusRetry").AsButton().Invoke();
+                Find("StatusRetry").AsButton().Invoke();
                 await Expect("ConnectionStatus", Declined);
                 Assert.Equal(Declined["PermissionDeclined: ".Length..], Find("StatusBody").Name);
                 Assert.Equal("Try again", Find("StatusRetry").Name);

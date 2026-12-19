@@ -111,7 +111,7 @@ ref='<frozen-candidate-branch>'
 sha='<full-candidate-sha>'
 test "$(gh api "repos/$repo/commits/$ref" --jq .sha)" = "$sha" || exit 1
 
-for workflow in windows-ci.yml windows-native-configuration.yml ste.yml \
+for workflow in windows-ci.yml windows-native-configuration.yml \
   windows-native-original-user.yml windows-readonly-cli-status.yml windows-offline-image-bundle.yml \
   windows-vm-qmp-controls.yml windows-vm-guest-observer-controls.yml; do
   gh workflow run "$workflow" --repo "$repo" --ref "$ref" || exit 1
@@ -558,7 +558,7 @@ sets the decision order and verification steps for a bad release.
    **Restart and install**. The install creates the Linux disk file and changes
    the boot setup before you choose **Restart now**. Save your work before you restart.
 4. The one-time deployer boot prepares Linux. Windows normally returns after
-   that boot. Open Manage and choose **Restart into Bluefin** to start Linux.
+   that boot. The app opens at sign-in. Choose **Continue** to start Linux.
 
 Uninstall tries to remove the installed files and boot setup. An incomplete
 cleanup can leave files or boot state behind. In Manage, **Also delete my Linux

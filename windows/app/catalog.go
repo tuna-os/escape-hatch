@@ -30,6 +30,48 @@ func (a *App) GetImages() ([]Image, error) {
 	return imagesAt(wootcDir())
 }
 
+// experimentalImages is what "Show experimental" (#313) adds on a channel
+// that offers only tested images.
+func (a *App) experimentalImages() ([]Image, error) {
+	return experimentalImagesAt(wootcDir())
+}
+
+// experimentalImagesAt lists the brand's own catalog entries that have not
+// passed an install test yet. A trusted images.json override, an
+// organization's image list or an image bundled with the installer offers
+// none, and neither does a channel that already offers them.
+func experimentalImagesAt(root string) ([]Image, error) {
+	if _, ok := overrideImagesAt(root); ok {
+		return nil, nil
+	}
+	m, err := managedPolicyReader()
+	if err != nil {
+		return nil, err
+	}
+	if m.restrictsImages() {
+		return nil, nil
+	}
+	if b := readBundleInfoAt(filepath.Join(root, "bundle")); b != nil && b.Source != "predownload" {
+		return nil, nil
+	}
+	policy := supportPolicyAt(root)
+	if policy.ExperimentalImages {
+		return nil, nil
+	}
+	policy.ExperimentalImages = true
+	all, err := resolveImageCatalogue(brandFS, brandID, effectiveBrandingAt(root), policy, nil)
+	if err != nil {
+		return nil, err
+	}
+	var untested []Image
+	for _, img := range all {
+		if img.Status != "green" {
+			untested = append(untested, img)
+		}
+	}
+	return untested, nil
+}
+
 func imagesAt(root string) ([]Image, error) {
 	images, err := channelImagesAt(root)
 	if err != nil {

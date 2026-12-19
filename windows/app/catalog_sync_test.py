@@ -63,6 +63,13 @@ class CatalogProjectionTests(unittest.TestCase):
         self.assertEqual((images[0]["mokEnroll"], images[0]["composeFs"]), ("universalblue", False))
         self.assertNotIn("evidence", images[1])
 
+    def test_min_disk_is_carried_only_when_the_offer_sets_it(self):
+        big = entry("aurora-dx", "ghcr.io/ublue-os/aurora-dx:stable", minDiskGiB=45)
+        images = catalog.resolve(shared(big, PROVEN))
+        self.assertEqual(images[0]["minDiskGiB"], 45)
+        self.assertEqual(list(images[0])[-1], "minDiskGiB")
+        self.assertNotIn("minDiskGiB", images[1])
+
     def test_composefs_backend_maps_to_composefs_flag(self):
         dakota = entry("dakota", "ghcr.io/projectbluefin/dakota:stable", backend="composefs",
                        bootloader="systemd-boot")
@@ -143,7 +150,7 @@ class ProvenOnlyBrandTests(unittest.TestCase):
         return catalog.tunaos_catalog(catalog.snapshot_candidates(snapshot),
                                       catalog.resolve_entries(shared(*entries)))
 
-    def test_only_images_with_a_passing_install_run_are_shown(self):
+    def test_only_tunaos_images_with_a_passing_install_run_are_shown(self):
         tunaos_run = entry("yellowfin-gnome", "ghcr.io/tuna-os/yellowfin:gnome", status="green",
                            evidence="https://github.com/tuna-os/tunaOS/actions/runs/5")
         shown = self.brand(BLUEFIN, tunaos_run, PROVEN)
@@ -151,6 +158,15 @@ class ProvenOnlyBrandTests(unittest.TestCase):
         self.assertNotIn("evidence", shown[0])
         with self.assertRaisesRegex(ValueError, "no TunaOS snapshot candidate"):
             self.brand(BLUEFIN, tunaos_run)
+
+    def test_other_shared_offers_follow_the_tunaos_images_in_catalog_order(self):
+        # The shared catalog is where the Bootables intake lands; the TunaOS
+        # installer offers those systems after its own, with their own status.
+        # Only green ones: an experimental offer stays out, as a TunaOS one does.
+        intake = entry("amyos", "ghcr.io/astrovm/amyos:fedora", status="green", evidence=RUN + "7")
+        aurora = entry("aurora", "ghcr.io/ublue-os/aurora:stable", status="green", evidence=RUN + "8")
+        shown = self.brand(intake, PROVEN, BLUEFIN, aurora)
+        self.assertEqual([image["id"] for image in shown], ["yellowfin-xfce", "amyos", "aurora"])
 
     def test_proven_image_missing_from_the_snapshot_fails_closed(self):
         snapshot = dict(SNAPSHOT, targets=[target("yellowfin", "xfce", available=False), target("yellowfin", "gnome")])
@@ -188,7 +204,8 @@ class CatalogCommandTests(unittest.TestCase):
             catalog.SNAPSHOT_FILE: snapshot_raw,
         }.items():
             (self.data / name).write_bytes(content)
-        self.brand.write_bytes(catalog.render([catalog.resolve(shared(PROVEN))[0]]))
+        self.brand.write_bytes(catalog.render(catalog.tunaos_catalog(
+            catalog.snapshot_candidates(SNAPSHOT), catalog.resolve_entries(self.doc))))
 
     def snapshot(self):
         files = {path.name: path.read_bytes() for path in self.data.iterdir()}

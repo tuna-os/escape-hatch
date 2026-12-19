@@ -1,4 +1,5 @@
 using Wootc.Shell.Core;
+using Wootc.Shell.Core.MediaWriter;
 using Wootc.Shell.Engine;
 using Xunit;
 
@@ -235,6 +236,71 @@ public sealed class ConsumerConfigurationTests
         Assert.True(result.Mapped);
         Assert.Equal(35, model.DiskSizeGb);
         Assert.Empty(model.FormProblem);
+    }
+
+    // An image whose catalog minDiskGiB is above the form's size: the size
+    // grows to it, a smaller size is refused, and the fit never lowers it
+    // below the minimum (aurora-dx in a 30 GB disk, run 49731242313).
+    private static ConsumerConfiguration OnDriveWithMinimum(long freeGib, int maximumRootGb, int minimumGb)
+    {
+        var model = new ConsumerConfiguration("wootc");
+        var image = Catalogue().Images[0] with { MinDiskSizeGb = minimumGb };
+        model.ApplyCatalogue(Catalogue() with { Images = new[] { image },
+            Storage = new[] { Catalogue().Storage[0] with { FreeBytes = freeGib << 30, MaximumRootDiskSizeGb = maximumRootGb } } });
+        Assert.True(model.SelectImage("yellowfin"));
+        Assert.True(model.SelectStorage(StorageId));
+        model.Username = "linux_user";
+        model.Password = model.PasswordConfirmation = "public fixture password";
+        return model;
+    }
+
+    [Fact]
+    public void TheDiskGrowsToTheImageMinimumAndASmallerSizeIsRefused()
+    {
+        var model = OnDriveWithMinimum(200, 180, 45);
+        Assert.Equal(45, model.MinimumDiskSizeGb);
+        Assert.Equal(45, model.DiskSizeGb);
+        model.ApplyInstallSpace(new(Reference, "F", 25, "registry"));
+        Assert.Empty(model.FormProblem);
+        model.DiskSizeGb = 30;
+        Assert.Contains("45 GB", model.FormProblem);
+        Assert.Throws<InvalidOperationException>(() => model.CreateDraft());
+    }
+
+    [Fact]
+    public void ADirectiveBelowTheImageMinimumGetsTheMinimum()
+    {
+        var model = OnDriveWithMinimum(200, 180, 60);
+        var result = model.ApplyDriveMapping(Directive(), "hosted-current");
+        Assert.True(result.Mapped);
+        Assert.Equal(60, model.DiskSizeGb);
+    }
+
+    [Fact]
+    public void ADriveThatCannotHoldTheImageMinimumSaysHowMuchToFree()
+    {
+        // 58 GB free, 25 GB of working space: 33 GB fits, the image needs 45.
+        var model = OnDriveWithMinimum(58, 58, 45);
+        model.ApplyInstallSpace(new(Reference, "F", 25, "registry"));
+        Assert.Equal(45, model.DiskSizeGb);
+        Assert.Contains("58 GB free", model.FormProblem);
+        Assert.Contains("45 GB", model.FormProblem);
+        Assert.Contains("12 GB", model.FormProblem);
+    }
+
+    [Fact]
+    public void AVolumeTooSmallForTheImageMinimumSaysHowMuchToFree()
+    {
+        // Scheduled run 50040009733: 23 GB free, and the volume's own limit
+        // is below the image's 40 GB minimum. The form must still say how
+        // much to free, not only that the volume is too small.
+        var model = OnDriveWithMinimum(23, 21, 40);
+        Assert.Equal(40, model.DiskSizeGb);
+        Assert.Null(model.MaximumDiskSizeGb);
+        model.ApplyInstallSpace(new(Reference, "F", 22, "registry"));
+        Assert.Contains("23 GB free", model.FormProblem);
+        Assert.Contains("40 GB", model.FormProblem);
+        Assert.Contains("39 GB", model.FormProblem);
     }
 
     [Fact]
@@ -475,5 +541,98 @@ public sealed class ConsumerConfigurationTests
         }, "hosted-current").Mapped);
         Assert.True(named.ReplaceWindows);
         Assert.True(named.CreateDraft().ReplaceWindows);
+    }
+
+    // Migrate links (tunaos-media-writer://migrate?image=…)
+
+    private const string DakotaReference = "ghcr.io/projectbluefin/dakota:stable";
+
+    private static ConfigurationCatalogue TwoImageCatalogue() => new(1, "wootc", "embedded", new string('a', 64),
+        new[]
+        {
+            new ConfigurationImage("yellowfin", "Yellowfin GNOME", Reference, "green", true, "", false, "", false),
+            new ConfigurationImage("dakota", "Dakota", DakotaReference, "experimental", true, "", false, "", false),
+        }, "alpha", false,
+        new ConfigurationDefaults(40, "tpm2-luks", "auto", false, false), new[] { new ConfigurationStorage(StorageId, "F",
+            "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222", "0123456789abcdef", 128L * 1024 * 1024 * 1024, 100) });
+
+    private static ConsumerConfiguration Linked(string image, string mode = "keep")
+    {
+        var model = new ConsumerConfiguration("wootc");
+        model.ApplyCatalogue(TwoImageCatalogue());
+        model.SetMigrateLink(new MigrateRequest(image, mode));
+        return model;
+    }
+
+    [Fact]
+    public void AMigrateLinkPreselectsItsSystemByEntryId()
+    {
+        var model = Linked("dakota");
+        Assert.Equal("dakota", model.SelectedImage?.Id);
+        Assert.Equal("dakota", model.LinkedImage?.Id);
+        Assert.Equal(DakotaReference, model.LinkedImageRef);
+        Assert.Equal("keep", model.LinkedSwitch);
+        Assert.Equal("", model.LinkNotice);
+    }
+
+    [Fact]
+    public void AMigrateLinkPreselectsItsSystemByImageReference()
+    {
+        var model = Linked(DakotaReference);
+        Assert.Equal("dakota", model.SelectedImage?.Id);
+        Assert.Equal(DakotaReference, model.EffectiveImageRef(model.SelectedImage!));
+    }
+
+    [Fact]
+    public void AMigrateLinkInstallsTheCatalogueReferenceInTheDraft()
+    {
+        var model = Linked(DakotaReference);
+        Assert.Equal(DakotaReference, model.LinkedImageRef);
+        Assert.True(model.SelectStorage(StorageId));
+        model.Username = "linux_user";
+        model.Password = model.PasswordConfirmation = "public fixture password";
+        model.Hostname = "linux-pc";
+        model.ApplyInstallSpace(new(DakotaReference, "F", ConsumerConfiguration.MinimumInstallReserveGb, "registry"));
+        Assert.Equal(DakotaReference, model.CreateDraft().ImageRef);
+        Assert.False(model.ReplaceWindows, "a link's switch=replace is recorded, never applied to ReplaceWindows");
+    }
+
+    [Fact]
+    public void AMigrateLinkSwitchModeIsRecordedNotApplied()
+    {
+        var model = Linked("dakota", "replace");
+        Assert.Equal("replace", model.LinkedSwitch);
+        Assert.False(model.ReplaceWindows);
+    }
+
+    [Fact]
+    public void AMigrateLinkWaitsForTheCatalogue()
+    {
+        var model = new ConsumerConfiguration("wootc");
+        model.SetMigrateLink(new MigrateRequest("dakota"));
+        Assert.Null(model.SelectedImage); // nothing to match before the catalogue loads
+        model.ApplyCatalogue(TwoImageCatalogue());
+        Assert.Equal("dakota", model.SelectedImage?.Id);
+        Assert.Equal("dakota", model.LinkedImage?.Id);
+    }
+
+    [Fact]
+    public void AMigrateLinkForAnUnknownSystemIsRefused()
+    {
+        var model = Linked("ohio");
+        Assert.Null(model.SelectedImage);
+        Assert.Null(model.LinkedImage);
+        Assert.Equal("This link cannot be opened. The catalogue does not offer ohio.", model.LinkNotice);
+    }
+
+    [Fact]
+    public void PickingAnotherSystemClearsTheLink()
+    {
+        var model = Linked("dakota");
+        Assert.True(model.SelectImage("yellowfin"));
+        Assert.Null(model.LinkedImage);
+        Assert.Equal("", model.LinkedImageRef);
+        Assert.Equal("keep", model.LinkedSwitch);
+        Assert.Equal(Reference, model.EffectiveImageRef(model.SelectedImage!));
     }
 }

@@ -233,6 +233,7 @@ func setupSignedChain(espPath string, cfg InstallConfig) error {
 	if os.Getenv("WOOTC_E2E_DRIVE") == "1" {
 		installMode += " console=ttyS0"
 	}
+	installMode += requireBundleCmdline(cfg)
 
 	// Deployer menu at the signed GRUB's embedded prefix.
 	menu := deployerGrubMenu(bootMenuLabel(effectiveBranding()), cfg.ImageRef, cfg.Hostname, luks+installMode)
@@ -338,7 +339,7 @@ func setupSystemdBoot(espPath string, cfg InstallConfig) error {
 	if cfg.ComposeFS {
 		compose = " wootc.composefs=1"
 	}
-	entry := deployerLoaderEntry(bootMenuLabel(effectiveBranding()), cfg.ImageRef, cfg.Hostname, luksCmdline(cfg)+compose)
+	entry := deployerLoaderEntry(bootMenuLabel(effectiveBranding()), cfg.ImageRef, cfg.Hostname, luksCmdline(cfg)+compose+requireBundleCmdline(cfg))
 	return os.WriteFile(filepath.Join(loaderEntries, "wootc-deployer.conf"), []byte(entry), 0o644)
 }
 
@@ -547,6 +548,15 @@ func configureBCD(cfg InstallConfig) error {
 		Bootloader:       cfg.Bootloader,
 		Timestamp:        time.Now().UTC().Format(time.RFC3339),
 		ExeHash:          exeHash,
+	}
+	armed.ShellPath, armed.ShellHash = nativeShellRecord(curExe)
+	// the standard account the install is for, so the startup task
+	// can tell that account (and only that account) whether to Continue.
+	if engineActsForAnotherPerson() {
+		armed.PersonSID = migratingPersonSID()
+		if !validPersonSID(armed.PersonSID) {
+			return fmt.Errorf("the account this install is for is no longer available")
+		}
 	}
 
 	// 3. Register the recovery tasks BEFORE the first BCD write, so a power

@@ -172,6 +172,15 @@ public sealed class GalleryTests
                 await Capture(fresh, "progress", "CancelInstall", Array.Empty<string>());
                 await fresh.WaitFor("DoneTitle", element => element.Name.Length != 0, 45);
                 Assert.NotEmpty(fresh.Find("DoneWayBack").Name);
+                // The gallery installs its first system, bluefin, whose
+                // catalog entry has mokEnroll: the done screen shows the MOK
+                // guide, and Restart now waits for "I'm ready", which the
+                // keyboard checks.
+                Assert.False(fresh.Find("RebootNow").IsEnabled, "Restart now is enabled before I'm ready");
+                Assert.NotEmpty(fresh.Find("MokGuidePassword").Name);
+                await Capture(fresh, "done-mok-guide", "MokGuideLink", await fresh.Reach("MokGuideLink"));
+                await fresh.Press("MokReady");
+                await fresh.WaitFor("RebootNow", element => element.IsEnabled, 10);
                 await Capture(fresh, "done", "RebootNow", await fresh.Reach("RebootLater", "RebootNow"));
             }
             using (var interrupted = new Session("interrupted"))
@@ -217,7 +226,7 @@ public sealed class GalleryTests
             Directory.CreateDirectory(Output);
             File.WriteAllText(Path.Combine(Output, "gallery.json"), JsonSerializer.Serialize(new { source = "recorded fixtures (shell/Wootc.Shell.Gallery)", shots }, new JsonSerializerOptions { WriteIndented = true }));
         }
-        string[] screens = ["startup", "system", "account", "review", "linux-window", "install-confirm", "progress", "done", "interrupted", "manage", "manage-uninstall-confirm", "recovery", "startup-high-contrast"];
+        string[] screens = ["startup", "system", "account", "review", "linux-window", "install-confirm", "progress", "done-mok-guide", "done", "interrupted", "manage", "manage-uninstall-confirm", "recovery", "startup-high-contrast"];
         Assert.Equal(screens, shots.Select(shot => shot.Screen));
         foreach (var shot in shots) Assert.True(new FileInfo(Path.Combine(Output, shot.File)).Length > 0);
     }

@@ -14,7 +14,9 @@ import json
 import os
 from pathlib import Path
 import pwd
+import shutil
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest import mock
 
@@ -355,6 +357,130 @@ class SuLogin(unittest.TestCase):
     def test_wrong_password_is_still_refused(self):
         ok, transcript = check.su_login("wootc", "wrong", "NONCE_2", su=self.su, drop_privileges=False)
         self.assertFalse(ok, transcript)
+
+    @unittest.skipUnless(os.geteuid() == 0, "changing to another uid needs root")
+    def test_su_runs_as_the_caller_account_for_pam_wheel(self):
+        """Dakota's su requires the caller in wheel: su runs as the account."""
+        os.chmod(self.dir, 0o755)
+        Path(self.su).write_text("#!/bin/sh\nprintf 'Password: '\nread -r pw\necho \"uid=$(id -u)\"\n")
+        caller = SimpleNamespace(pw_name="wootc-e2e-none", pw_uid=4242, pw_gid=4242)
+        ok, transcript = check.su_login("wootc", "x", "uid=4242", su=self.su, caller=caller)
+        self.assertTrue(ok, transcript)
+
+
+class LoginKeyring(unittest.TestCase):
+    """#230: the GDM password login must hand the password to the keyring."""
+
+    def pam(self, files):
+        directory = tempfile.mkdtemp()
+        for name, text in files.items():
+            Path(directory, name).write_text(text)
+        return [directory]
+
+    # Dakota (oo7): auth through a substack, the module in auth and session.
+    DAKOTA = {"gdm-password": "auth substack password-auth\nauth optional pam_oo7.so\n"
+                              "account include password-auth\n-password optional pam_oo7.so use_authtok\n"
+                              "session include password-auth\nsession optional pam_oo7.so auto_start\n",
+              "password-auth": "auth sufficient pam_unix.so try_first_pass\nsession required pam_unix.so\n"}
+
+    def test_dakota_oo7_stack(self):
+        self.assertEqual(check.pam_keyring_module(dirs=self.pam(self.DAKOTA)), "pam_oo7.so")
+
+    def test_gnome_keyring_through_an_include(self):
+        dirs = self.pam({"gdm-password": "auth include common\nsession include common\n",
+                         "common": "-auth optional pam_gnome_keyring.so\n"
+                                   "session optional pam_gnome_keyring.so auto_start\n"})
+        self.assertEqual(check.pam_keyring_module(dirs=dirs), "pam_gnome_keyring.so")
+
+    def test_a_module_in_session_only_does_not_unlock(self):
+        dirs = self.pam({"gdm-password": "auth include password-auth\n"
+                                         "session optional pam_oo7.so auto_start\n"
+                                         "# auth optional pam_oo7.so\n",
+                         "password-auth": "auth sufficient pam_unix.so\n"})
+        self.assertIsNone(check.pam_keyring_module(dirs=dirs))
+        self.assertIsNone(check.pam_keyring_module(dirs=self.pam({})))
+
+    def test_a_locked_keyring_fails(self):
+        account = SimpleNamespace(pw_uid=1000, pw_name="wootc", pw_dir="/var/home/wootc")
+        seen = {"existing": [], "written": False,
+                "right": {"locked": "true", "stored": "1", "out": "", "log": ""},
+                "wrong": {"locked": "true", "stored": None, "out": "", "log": ""}}
+        with mock.patch.object(check, "PAM_DIRS", self.pam(self.DAKOTA)), \
+                mock.patch.object(check, "pam_keyring_module", return_value="pam_oo7.so"), \
+                mock.patch.object(check.os, "access", return_value=True), \
+                mock.patch.object(check.shutil, "which", return_value="/usr/bin/x"), \
+                mock.patch.object(check, "user_runs", return_value=False), \
+                mock.patch.object(check, "as_user", return_value=seen):
+            self.assertEqual(results(check.check_login_keyring, {"password": "pw"}, account)[0][0], "FAIL")
+            seen["right"] = {"locked": "false", "stored": "0", "out": "", "log": ""}
+            seen["written"] = True
+            self.assertEqual(results(check.check_login_keyring, {"password": "pw"}, account)[0][0], "PASS")
+            # A probe that cannot tell a wrong password apart proves nothing.
+            seen["wrong"] = {"locked": "false", "stored": None, "out": "", "log": ""}
+            self.assertEqual(results(check.check_login_keyring, {"password": "pw"}, account)[0][0], "FAIL")
+
+    def test_dbus_broker_images_get_the_daemon_check(self):
+        # Bluefin ships dbus-broker and no dbus-run-session (run 49833243015).
+        account = SimpleNamespace(pw_uid=1000, pw_name="wootc", pw_dir="/var/home/wootc")
+        seen = {"existing": [], "written": True,
+                "right": {"locked": "false", "stored": "0", "out": "", "log": ""},
+                "wrong": {"locked": "true", "stored": None, "out": "", "log": ""}}
+        tools = {"busctl": "/usr/bin/busctl", "dbus-broker-launch": "/usr/bin/dbus-broker-launch"}
+        with mock.patch.object(check, "PAM_DIRS", self.pam(self.DAKOTA)), \
+                mock.patch.object(check, "pam_keyring_module", return_value="pam_oo7.so"), \
+                mock.patch.object(check.os, "access", return_value=True), \
+                mock.patch.object(check.shutil, "which", side_effect=tools.get), \
+                mock.patch.object(check, "user_runs", return_value=False), \
+                mock.patch.object(check, "as_user", return_value=seen) as probe:
+            self.assertEqual(results(check.check_login_keyring, {"password": "pw"}, account)[0][0], "PASS")
+            probe.assert_called_once()
+        with mock.patch.object(check, "PAM_DIRS", self.pam(self.DAKOTA)), \
+                mock.patch.object(check, "pam_keyring_module", return_value="pam_oo7.so"), \
+                mock.patch.object(check.os, "access", return_value=True), \
+                mock.patch.object(check.shutil, "which", side_effect={"busctl": "/usr/bin/busctl"}.get):
+            self.assertEqual(results(check.check_login_keyring, {"password": "pw"}, account)[0][0], "FAIL")
+
+
+class PrivateSessionBus(unittest.TestCase):
+    def test_dbus_run_session_first_then_dbus_broker(self):
+        with mock.patch.object(check.shutil, "which", side_effect=lambda t: "/usr/bin/" + t):
+            self.assertEqual(check.private_bus_tool(), "dbus-run-session")
+        with mock.patch.object(check.shutil, "which", side_effect={"dbus-broker-launch": "/x"}.get):
+            self.assertEqual(check.private_bus_tool(), "dbus-broker-launch")
+        with mock.patch.object(check.shutil, "which", return_value=None):
+            self.assertIsNone(check.private_bus_tool())
+
+    def test_the_socket_moves_to_fd_3(self):
+        self.assertTrue(check.broker_command(7).startswith("exec 3<&7 7<&-; "))
+        self.assertEqual(check.broker_command(3), check.BROKER_LAUNCH)
+
+    def test_nothing_is_activatable_on_the_private_bus(self):
+        # With service directories, a call to org.freedesktop.systemd1 waits
+        # for a systemd that is not there, and secret-tool times out.
+        self.assertNotIn("servicedir", check.BROKER_CONFIG)
+        self.assertIn("--config-file", check.BROKER_LAUNCH)
+
+    @unittest.skipUnless(shutil.which("dbus-broker-launch") and shutil.which("busctl"), "needs dbus-broker")
+    def test_dbus_broker_serves_a_bus_only_for_the_command(self):
+        with tempfile.TemporaryDirectory() as directory, \
+                mock.patch.object(check, "private_bus_tool", return_value="dbus-broker-launch"):
+            env = {"PATH": "/usr/bin:/bin", "HOME": directory}
+            with check.private_session_bus(directory, env) as (prefix, bus_env):
+                self.assertEqual(prefix, [])
+                address = bus_env["DBUS_SESSION_BUS_ADDRESS"]
+                self.assertTrue(address.startswith("unix:path=" + directory))
+                names = check.run(["busctl", "--user", "--json=short", "list"], env=bus_env, timeout=30)
+                self.assertEqual(names.returncode, 0, names.stderr)
+                # At most the launcher and busctl are on it: not the user's session bus.
+                self.assertLessEqual(sum(1 for n in json.loads(names.stdout) if n["name"].startswith(":")), 2)
+                # A name that only a service file could start fails at once.
+                activate = check.run(["busctl", "--user", "--timeout=5", "call", "org.freedesktop.systemd1",
+                                      "/org/freedesktop/systemd1", "org.freedesktop.DBus.Peer", "Ping"],
+                                     env=bus_env, timeout=30)
+                self.assertNotEqual(activate.returncode, 0)
+                self.assertNotIn("imeout", activate.stderr)
+            gone = check.run(["busctl", "--user", "list"], env=bus_env, timeout=30)
+            self.assertNotEqual(gone.returncode, 0)
 
 
 if __name__ == "__main__":

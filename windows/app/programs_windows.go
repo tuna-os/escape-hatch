@@ -87,6 +87,15 @@ var uninstallHives = []struct {
 func enumerateUninstallKeys() []RegistryProgram {
 	var apps []RegistryProgram
 	for _, hive := range uninstallHives {
+		if hive.root == registry.CURRENT_USER && engineActsForAnotherPerson() {
+			// HKCU is the administrator's hive here. The person's
+			// own hive is loaded under HKEY_USERS while they are signed in.
+			sid := migratingPersonSID()
+			if !validPersonSID(sid) {
+				continue
+			}
+			hive.root, hive.path = registry.USERS, sid+`\`+hive.path
+		}
 		parent, err := registry.OpenKey(hive.root, hive.path, registry.ENUMERATE_SUB_KEYS)
 		if err != nil {
 			continue
@@ -157,10 +166,28 @@ func uninstallDisplayNames() []string {
 	return names
 }
 
+// personHKCU is the PowerShell path of the migrating person's registry
+// hive: HKCU when the engine is that person, their HKEY_USERS hive when an
+// administrator elevated the engine for a standard account, and ""
+// when that account is no longer known.
+func personHKCU() string {
+	if !engineActsForAnotherPerson() {
+		return `HKCU:`
+	}
+	if sid := migratingPersonSID(); validPersonSID(sid) {
+		return `Registry::HKEY_USERS\` + sid
+	}
+	return ""
+}
+
 // defaultAssociations reads the user's default browser and mail client
 // from HKCU\Software\Microsoft\Windows\Shell\Associations\UrlAssociations.
 func defaultAssociations() (browser, mail string) {
-	baseKey := `HKCU:\Software\Microsoft\Windows\Shell\Associations\UrlAssociations`
+	hkcu := personHKCU()
+	if hkcu == "" {
+		return "", ""
+	}
+	baseKey := hkcu + `\Software\Microsoft\Windows\Shell\Associations\UrlAssociations`
 
 	// Browser: http(s) ProgId
 	for _, scheme := range []string{"http", "https"} {
@@ -182,7 +209,9 @@ func startupPrograms() []string {
 
 	keys := []string{
 		`HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run`,
-		`HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run`,
+	}
+	if hkcu := personHKCU(); hkcu != "" {
+		keys = append(keys, hkcu+`\SOFTWARE\Microsoft\Windows\CurrentVersion\Run`)
 	}
 
 	for _, key := range keys {

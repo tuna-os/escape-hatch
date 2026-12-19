@@ -56,10 +56,15 @@ FIELD=tests/field/verify-uninstall.ps1
     # A machine that had hibernation off must still have it off afterwards.
     run bash -c "sed -n '/^func restorePriorPowerState/,/^}/p' $PROBE"
     [ "$status" -eq 0 ]
-    [[ "$output" == *'hibernate == "1"'* ]]
-    [[ "$output" == *'hiberboot == "1"'* ]]
+    # The decision lives in powerRestorePlan (#221): each key restores only
+    # when its recorded value is exactly "1".
+    [[ "$output" == *'powerRestorePlan(hibernate, hiberboot)'* ]]
     # The old reader could not tell 1 from 10, nor "was off" from "never read".
     [[ "$output" != *'strings.Contains'* ]]
+    run bash -c "sed -n '/^func powerRestorePlan/,/^}/p' app/power_state.go"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *'case "1":'* ]]
+    [[ "$output" == *'case "0":'* ]]
     grep -q 'func parsePriorPower' app/power_state.go
 }
 

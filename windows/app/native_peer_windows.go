@@ -19,6 +19,8 @@ type nativeProcessPeer struct {
 	sessionID uint32
 	imagePath string
 	elevated  bool
+	// standard: the token of a standard account (standardAccountToken).
+	standard bool
 }
 
 func observeNativeProcessPeer(pid uint32) (*nativeProcessPeer, error) {
@@ -67,6 +69,23 @@ func observeNativeProcessPeer(pid uint32) (*nativeProcessPeer, error) {
 		return nil, fmt.Errorf("native token elevation has invalid size")
 	}
 	peer.elevated = elevated != 0
+	var elevationType uint32
+	if err = windows.GetTokenInformation(token, windows.TokenElevationType, (*byte)(unsafe.Pointer(&elevationType)), 4, &returned); err != nil || returned != 4 {
+		return nil, fmt.Errorf("native token elevation type unavailable")
+	}
+	groups, err := token.GetTokenGroups()
+	if err != nil {
+		return nil, fmt.Errorf("native peer groups: %w", err)
+	}
+	var facts []tokenGroupFact
+	for _, group := range groups.AllGroups() {
+		facts = append(facts, tokenGroupFact{
+			Administrators: group.Sid.IsWellKnown(windows.WinBuiltinAdministratorsSid),
+			Enabled:        group.Attributes&windows.SE_GROUP_ENABLED != 0,
+			DenyOnly:       group.Attributes&windows.SE_GROUP_USE_FOR_DENY_ONLY != 0,
+		})
+	}
+	peer.standard = standardAccountToken(elevationType, facts)
 	path := make([]uint16, 32768)
 	size := uint32(len(path))
 	if err = windows.QueryFullProcessImageName(handle, 0, &path[0], &size); err != nil {

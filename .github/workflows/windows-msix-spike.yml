@@ -177,3 +177,26 @@ jobs:
             Select-Object -First 8 TimeCreated, ProviderName, Id, Message | Format-List
           Get-WinEvent -LogName 'Microsoft-Windows-AppXDeploymentServer/Operational' -MaxEvents 30 -ErrorAction SilentlyContinue |
             Where-Object { $_.LevelDisplayName -in @('Error','Warning') } | Select-Object TimeCreated, Id, Message | Format-List
+
+  # Downloads the Windows files that README.md links to, from the latest
+  # release, and records what a person meets on the first run: the
+  # Authenticode state of the MSI and the MSIX, and whether Windows
+  # installs the published (unsigned, Store-bound) MSIX with no
+  # certificate trusted first. It fails only on a contradiction, never
+  # on the signature state itself (windows/docs/getting-started.md).
+  release-first-run:
+    name: First run of the published Windows files (hosted runner)
+    if: ${{ !inputs.store_package }}
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: windows/shell/packaging/msix
+      - name: Download the README files and record their first run
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+        run: ./shell/packaging/msix/test-release-first-run.ps1 -Repository $env:REPOSITORY

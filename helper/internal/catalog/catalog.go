@@ -66,6 +66,49 @@ type Entry struct {
 	} `json:"target"`
 	ResolvedInputs map[string]any `json:"resolvedInputs"`
 	Qualification  map[string]any `json:"qualification"`
+	// Installer is the entry's pinned prepared installer image, when the
+	// catalog carries one. It is raw JSON: InstallerForEntry validates it,
+	// so a malformed pin reads as no pin instead of failing the catalog.
+	Installer json.RawMessage `json:"installer,omitempty"`
+}
+
+// Installer is a pinned prepared installer image for the entry's cell: the
+// exact image CI qualified, by digest (iso-builder write-medium.js
+// installerForEntry). The apps fetch it with `medium` instead of building
+// an ISO for the target.
+type Installer struct {
+	Ref            string `json:"ref"`
+	ManifestDigest string `json:"manifestDigest"`
+	SHA256         string `json:"sha256"`
+	SizeBytes      int64  `json:"sizeBytes"`
+	ReceiptDigest  string `json:"receiptDigest"`
+	CosignIdentity string `json:"cosignIdentity"`
+}
+
+var ociRefRE = regexp.MustCompile(`^[a-z0-9.-]+(?::[0-9]{1,5})?\/[a-z0-9]+(?:[._-][a-z0-9]+)*(?:\/[a-z0-9]+(?:[._-][a-z0-9]+)*)*(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}|@sha256:[0-9a-f]{64})$`)
+
+// InstallerForEntry validates the entry's installer pin the way iso-builder
+// write-medium.js installerForEntry does. A missing or malformed pin
+// returns nil: no installer medium for this cell, never a guessed
+// reference.
+func InstallerForEntry(e *Entry) *Installer {
+	if e == nil || len(e.Installer) == 0 {
+		return nil
+	}
+	var in Installer
+	if err := json.Unmarshal(e.Installer, &in); err != nil {
+		return nil
+	}
+	if !ociRefRE.MatchString(in.Ref) ||
+		!digestRE.MatchString(in.ManifestDigest) ||
+		!digestRE.MatchString(in.SHA256) ||
+		in.SizeBytes <= 0 ||
+		!digestRE.MatchString(in.ReceiptDigest) ||
+		strings.TrimSpace(in.CosignIdentity) == "" {
+		return nil
+	}
+	in.CosignIdentity = strings.TrimSpace(in.CosignIdentity)
+	return &in
 }
 
 // BuilderConfig is builder configuration v2 (only the fields the helper reads).
@@ -133,6 +176,10 @@ type Target struct {
 	Image            string `json:"image"`
 	CompressedSize   int64  `json:"compressedSize"`
 	BrowserQualified bool   `json:"browserQualified"`
+	// Installer is the target's pinned prepared installer image, when the
+	// catalog carries one. The apps fetch it with `medium` instead of
+	// building an ISO for the target. Absent when there is no pin.
+	Installer *Installer `json:"installer,omitempty"`
 }
 
 // Event is the protocol `catalog` event.
@@ -358,6 +405,7 @@ func (c *Catalog) Model() Event {
 			Image:            e.Publication.Ref,
 			CompressedSize:   e.Facts.CompressedSize,
 			BrowserQualified: Qualification(e).Status == "qualified",
+			Installer:        InstallerForEntry(e),
 		})
 	}
 	sort.SliceStable(ev.Targets, func(i, j int) bool {

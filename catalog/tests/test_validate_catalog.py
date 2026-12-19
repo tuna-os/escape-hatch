@@ -80,9 +80,14 @@ def test_untrusted_cosign_signer_is_rejected(doc):
     assert any("trustedSigners" in e for e in errors(doc))
 
 
-def test_latest_tag_is_rejected(doc):
+def test_explicit_latest_tag_is_accepted(doc):
     entry(doc, "bluefin")["platforms"]["windows-x86_64"]["imageRef"] = "ghcr.io/projectbluefin/bluefin:latest"
-    assert any(":latest" in e for e in errors(doc))
+    assert errors(doc) == []
+
+
+def test_bare_name_without_a_tag_is_rejected(doc):
+    entry(doc, "bluefin")["platforms"]["windows-x86_64"]["imageRef"] = "ghcr.io/projectbluefin/bluefin"
+    assert errors(doc)
 
 
 def test_untagged_ref_is_rejected(doc):
@@ -119,9 +124,9 @@ def test_shipped_catalog_lists_proven_entries_first():
 
 
 def test_experimental_entry_before_a_green_one_is_rejected(doc):
-    dakota = entry(doc, "dakota")
-    doc["entries"].remove(dakota)
-    doc["entries"].insert(0, dakota)
+    ohio = entry(doc, "ohio")
+    doc["entries"].remove(ohio)
+    doc["entries"].insert(0, ohio)
     assert "bluefin: listed after a less proven entry (green after experimental)" in "\n".join(errors(doc))
 
 
@@ -140,7 +145,7 @@ def test_cli_exit_codes(tmp_path, doc):
     good = tmp_path / "good.json"
     good.write_text(json.dumps(doc))
     assert vc.main(["x", str(good)]) == 0
-    entry(doc, "bluefin")["platforms"]["windows-x86_64"]["imageRef"] = "ghcr.io/a/b:latest"
+    entry(doc, "bluefin")["platforms"]["windows-x86_64"]["imageRef"] = "ghcr.io/a/b"
     bad = tmp_path / "bad.json"
     bad.write_text(json.dumps(doc))
     assert vc.main(["x", str(bad)]) == 1
@@ -177,3 +182,19 @@ def test_shipped_titles_are_unique():
     titles = [(e.get("desktopName") or e["name"], e.get("distinguisher")) if vc.is_tunaos(e) else e["name"]
               for e in CATALOG["entries"]]
     assert len(titles) == len(set(titles))
+
+
+def test_windows_min_disk_is_accepted(doc):
+    entry(doc, "bazzite")["platforms"]["windows-x86_64"]["minDiskGiB"] = 45
+    assert errors(doc) == []
+
+
+@pytest.mark.parametrize("value", [19, 0, -5, 4096, 45.5, "45", None, True])
+def test_windows_min_disk_out_of_range_or_not_an_integer_is_rejected(doc, value):
+    entry(doc, "bazzite")["platforms"]["windows-x86_64"]["minDiskGiB"] = value
+    assert any("minDiskGiB" in e for e in errors(doc))
+
+
+def test_min_disk_belongs_to_the_windows_offer_only(doc):
+    entry(doc, "bazzite")["platforms"]["linux"]["minDiskGiB"] = 45
+    assert any("minDiskGiB" in e for e in errors(doc))

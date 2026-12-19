@@ -20,6 +20,8 @@ func mountFS(dev, fsType, dir string) error { return os.ErrInvalid }
 
 func unmountFS(dir string) error { return os.ErrInvalid }
 
+func isMountpoint(string) bool { return false }
+
 type sysXattrs struct{}
 
 func (sysXattrs) Get(string, string) ([]byte, error) { return nil, os.ErrInvalid }
@@ -32,3 +34,5 @@ func (linkXattrs) Get(string, string) ([]byte, error) { return nil, os.ErrInvali
 func (linkXattrs) Set(string, string, []byte) error   { return os.ErrInvalid }
 
 func varMoveMain() {}
+
+func treeNeed(string) (uint64, error) { return 0, os.ErrInvalid }

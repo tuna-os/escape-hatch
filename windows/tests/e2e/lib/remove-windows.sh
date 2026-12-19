@@ -56,6 +56,14 @@ remove_windows_check() {
         return 0
     fi
 
+    # On a BitLocker C:, Documents is a copy made at the first Linux boot
+    # and never refreshed. A file the person saves in Windows after it must
+    # reach Linux before Windows goes (#232): save one now, while Windows
+    # runs, and rw_observe looks for it.
+    if [ "${WOOTC_E2E_BITLOCKER:-off}" = on ]; then
+        rw_seed_late_document || return 0
+    fi
+
     # 1. Native boot, then the engine command of the dialog.
     if ! graduation_restart_into_linux "$guid" "$root"; then
         infra_fail "Remove Windows: BCD bootsequence was not set to $guid"
@@ -63,6 +71,7 @@ remove_windows_check() {
     fi
     qga_wait_down "Remove Windows boot" 300 || return 1
     rw_wait_linux "Remove Windows boot" 900 || { rc=$?; [ "$rc" -eq 2 ] && return 0; return 1; }
+    rw_notice_check due
     out=$(rw_linux_sh "WOOTC_E2E_DRIVE=1 $RW_ENGINE remove-windows status --e2e; WOOTC_E2E_DRIVE=1 $RW_ENGINE remove-windows run --confirm --e2e 2>&1; echo EXIT=\$?" 1800)
     printf '%s\n' "$out" | tail -15 | sed 's/^/    remove-windows: /'
     if ! printf '%s' "$out" | grep -qx 'EXIT=10'; then
@@ -108,7 +117,7 @@ remove_windows_check() {
             "$ARTIFACT_DIR/remove-windows-state.json" "$ARTIFACT_DIR/linux-graduation-room.json" "$RUN_ID" 2>&1); then
         product_pass windows-removed "Remove Windows: C:, the MSR and WinRE are gone, and so are the Windows boot entry and EFI\\Microsoft"
         product_pass windows-removed-files "Remove Windows: the Windows Documents file is in the Linux home folder"
-        product_pass windows-removed-space "Remove Windows: /var (and /var/home) is the partition that took the space of C:"
+        product_pass windows-removed-space "Remove Windows: /var (and /var/home) is the partition that took the space of C:, and the Files app shows it"
     else
         printf '%s\n' "$out" | sed 's/^/    remove-windows: /'
         product_fail "Remove Windows: the result does not match its claims"
@@ -124,8 +133,27 @@ remove_windows_check() {
         else
             product_fail "Remove Windows: the restart after stage 4 did not start the native Linux"
         fi
+        rw_notice_check quiet
     fi
     return 0
+}
+
+RW_LATE_FILE=wootc-e2e-late.txt
+RW_LATE_LINUX="/home/wootc/Documents/From Windows (before Windows was removed)/$RW_LATE_FILE"
+
+# rw_seed_late_document — save a file in the Windows Documents on C: after
+# the first Linux boot copied that folder.
+rw_seed_late_document() {
+    local guser out
+    guser=$(guest_windows_user) || { infra_fail "Remove Windows: no Windows user for the late document"; return 1; }
+    out=$(qga_powershell "\$p = 'C:\\Users\\${guser}\\Documents\\${RW_LATE_FILE}'
+Set-Content -LiteralPath \$p -Value 'wootc-e2e-late ${RUN_ID}' -Encoding ascii
+if ((Get-Content -LiteralPath \$p) -eq 'wootc-e2e-late ${RUN_ID}') { 'late-document=saved' }" 2>/dev/null | tr -d '\r') || out=""
+    if ! printf '%s\n' "$out" | grep -qx 'late-document=saved'; then
+        infra_fail "Remove Windows: could not save the late document in Windows"
+        return 1
+    fi
+    info "Remove Windows: saved $RW_LATE_FILE in the Windows Documents of $guser after the first copy"
 }
 
 # rw_observe <file> — what the Linux guest says about itself after stage 4.
@@ -144,6 +172,11 @@ echo "var_partuuid=$(blkid -s PARTUUID -o value "$v" 2>/dev/null)"
 echo "var_fsuuid=$(blkid -s UUID -o value "$v" 2>/dev/null)"
 echo "home_source=$(findmnt -n -o SOURCE -T /var/home 2>/dev/null)"
 echo "home_size=$(df -B1 --output=size /var/home 2>/dev/null | tail -1 | tr -d " ")"
+echo "var_size=$(df -B1 --output=size /var 2>/dev/null | tail -1 | tr -d " ")"
+h=$(getent passwd 1000 | cut -d: -f6)
+echo "user_home=$h"
+# What the Files app shows: GIO filesystem::size/free of the home folder.
+gio info -f -a filesystem::size,filesystem::free "${h:-/var/home}" 2>/dev/null | sed -n "s/^ *filesystem::\(size\|free\): */files_\1=/p"
 echo "loop_devices=$(losetup -n -l 2>/dev/null | wc -l)"
 echo "host_mount=$(findmnt -n -o SOURCE /run/initramfs/wootc-host 2>/dev/null)"
 efibootmgr -v 2>/dev/null | sed "s/^/efi=/"
@@ -154,5 +187,48 @@ umount /run/wootc-e2e-esp 2>/dev/null
 '
     userdata=$(printf '%q' "$USERDATA_PATH")
     script+="echo \"userdata=\$(cat $userdata 2>/dev/null | head -1)\""
+    if [ "${WOOTC_E2E_BITLOCKER:-off}" = on ]; then
+        script+=$'\n'"echo late_expected=1; echo \"late_userdata=\$(cat $(printf '%q' "$RW_LATE_LINUX") 2>/dev/null | head -1)\""
+    fi
     rw_linux_sh "$script" 300 > "$1" || true
+}
+
+# rw_notice_check <due|quiet> — the login notice (#231), as the person.
+# due: with the gates met (drive mode drops the wait for 3 boots and 24
+# hours), the boot service publishes the offer and the notice is due, with
+# its autostart entry in place. quiet: after the removal, it is not. The
+# notification itself needs a desktop session, which this cell has not;
+# tests/unit/test_remove_windows_notice.py covers the D-Bus side.
+rw_notice_check() {
+    local want="$1" publish="" out
+    # The service runs `boot` at each start; in drive mode the harness runs
+    # it again so the offer has no wait in it.
+    # The timer's own command (#231): it publishes the offer, nothing else.
+    [ "$want" = due ] && publish="WOOTC_E2E_DRIVE=1 $RW_ENGINE remove-windows offer --e2e >/dev/null 2>&1"
+    # shellcheck disable=SC2016  # expanded in the guest
+    out=$(rw_linux_sh "$publish"'
+for i in $(seq 1 30); do [ -s /run/wootc/remove-windows-offer.json ] && break; sleep 2; done
+echo "offer=$(cat /run/wootc/remove-windows-offer.json 2>/dev/null)"
+u=$(getent passwd 1000 | cut -d: -f1)
+notice=/var/usrlocal/bin/wootc-remove-windows-notice
+if command -v runuser >/dev/null; then n=$(runuser -u "$u" -- "$notice" --check 2>&1)
+else n=$(setpriv --reuid "$u" --regid "$u" --init-groups env HOME="$(getent passwd "$u" | cut -d: -f6)" "$notice" --check 2>&1); fi
+echo "notice_exit=$?"
+echo "notice=$n"
+test -f /etc/xdg/autostart/wootc-remove-windows-notice.desktop && echo autostart=yes
+echo "offer_timer=$(systemctl is-enabled wootc-remove-windows-offer.timer 2>/dev/null)/$(systemctl is-active wootc-remove-windows-offer.timer 2>/dev/null)"' 120 || true)
+    printf '%s\n' "$out" | sed 's/^/    notice: /'
+    if [ "$want" = due ]; then
+        if printf '%s\n' "$out" | grep -qx 'notice_exit=0' && printf '%s\n' "$out" | grep -qx 'autostart=yes' \
+            && printf '%s\n' "$out" | grep -q '^offer=.*"offered":true' \
+            && printf '%s\n' "$out" | grep -qx 'offer_timer=enabled/active'; then
+            product_pass windows-removal-notice "Remove Windows: once it is offered, the login notice is due for the person and starts with each login"
+        else
+            product_fail "Remove Windows: the offer stands, but the login notice is not due or not installed"
+        fi
+    elif printf '%s\n' "$out" | grep -qx 'notice_exit=1' && printf '%s\n' "$out" | grep -q '^offer=.*"stage":"done"'; then
+        product_pass windows-removal-notice-quiet "Remove Windows: after the removal, the login notice is quiet"
+    else
+        product_fail "Remove Windows: after the removal, the login notice is still due or the offer is not published"
+    fi
 }

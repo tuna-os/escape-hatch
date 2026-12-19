@@ -78,6 +78,15 @@ on:
       # its 80G C:, which cannot hold the room beside root.disk.
       replace_windows: { type: boolean, default: false }
       remove_windows: { type: boolean, default: false }
+      # Let the first MokManager countdown run out (#286): GRUB refuses the
+      # kernel and starts Windows, Continue writes the key request again,
+      # the blue screen returns and is enrolled. See tests/e2e/lib/mok.sh.
+      mok_miss_first: { type: boolean, default: false }
+      # Install from a standard account: the harness creates one,
+      # signs in to it, and types the fixture administrator's password at
+      # each UAC credential prompt. Needs gui_install. See
+      # tests/e2e/lib/standard-user.sh.
+      standard_user: { type: boolean, default: false }
       # Fault-injection axis (#288): injects simulated failure or cancellation
       # at an install boundary: "root-disk", "image-pull", "efi-staging", "bcd-arming", "pre-reboot", "deploy-failure".
       fault_inject: { type: string, default: '' }
@@ -85,6 +94,10 @@ on:
       # Secure Boot db holds — 2011, 2023, both, or none. Empty keeps
       # Dockur's stock vars. "none" needs gui_install: its pass is a refusal.
       firmware_db: { type: string, default: '' }
+      # The commit to build and test. Empty means the caller's commit. The
+      # catalog intake (catalog-intake-candidate.yml) tests the intake branch
+      # that it pushed in the same run, before any pull request exists.
+      ref: { type: string, default: '' }
     outputs:
       # Non-empty ONLY when run-e2e.sh classified its own failure as a known
       # infrastructure flake (qga-channel-lost, serial-feed-lost). Callers may
@@ -149,6 +162,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
+          ref: ${{ inputs.ref }}
           persist-credentials: false
       - id: brand
         shell: bash
@@ -292,7 +306,7 @@ jobs:
       flake_verdict: ${{ steps.flake.outputs.verdict }}
     steps:
       - uses: actions/checkout@v7.0.1
-        with: { submodules: recursive, persist-credentials: false }
+        with: { ref: '${{ inputs.ref }}', submodules: recursive, persist-credentials: false }
 
       - name: Validate native proof lane
         if: ${{ inputs.native_proof }}
@@ -490,8 +504,11 @@ jobs:
       # e2e-snapshot.yml) so run-e2e.sh restores it instead of reinstalling
       # Windows. A miss (no such tag / stale key) is fine — run-e2e.sh falls
       # back to a full install, so this never gates a run.
+      # Not for the BitLocker GUI cell: the base image has an 80G disk, and its
+      # C: stays small when the disk grows. The new volume for Linux needs
+      # more free space on C: (run-e2e.sh, WOOTC_E2E_DISK_SIZE).
       - name: Pull pre-installed Windows base image (if present)
-        if: ${{ inputs.use_base_image && !inputs.replace_windows }}
+        if: ${{ inputs.use_base_image && !inputs.replace_windows && !(inputs.gui_install && inputs.bitlocker == 'on') }}
         continue-on-error: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -638,6 +655,8 @@ jobs:
           [ "${{ inputs.uninstall_check }}" = "true" ] && FLAGS+=(--uninstall-check)
           [ "${{ inputs.replace_windows }}" = "true" ] && FLAGS+=(--replace-windows)
           [ "${{ inputs.remove_windows }}" = "true" ] && FLAGS+=(--remove-windows)
+          [ "${{ inputs.mok_miss_first }}" = "true" ] && FLAGS+=(--mok-miss-first)
+          [ "${{ inputs.standard_user }}" = "true" ] && FLAGS+=(--standard-user)
           [ -n "$WOOTC_FAULT_INJECT" ] && FLAGS+=("--fault-inject=$WOOTC_FAULT_INJECT")
           # tee the run's own log. GitHub withholds workflow logs until the
           # ENTIRE matrix finishes, so without this a failing cell cannot be

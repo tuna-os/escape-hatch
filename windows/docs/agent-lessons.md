@@ -952,3 +952,71 @@ while bootable media is present. A restored base image boots without it. The
 harness now ejects the ISO through QMP before setup
 (`bitlocker_eject_installer_media`). The deployer's reboot is the restart that
 Windows asks for.
+
+## 39. A service account is not a person, on every image
+
+Dakota (run 48860901034) wrote every session record except
+`bridge-steam.json`, and its account check failed with
+`su: Permission denied`. Both came from a difference in the image, not in
+the import code path that the other cells proved.
+
+- The Steam bridge picked "people" with a shell that was not exactly
+  `/usr/sbin/nologin` or `/bin/false`. Dakota's `nobody` has the shell
+  `/usr/bin/nologin` and the home `/`. The bridge took it, refused the home
+  that root owns, and stopped before it got to the person. Use
+  `people()` in `wootc_import_safety.py`: UID 1000 to 65533, any shell that
+  ends in `/nologin` or `/false` is not a person. That is the rule that
+  `wootc-mount-user-dirs` and `wootc-wifi-bridge` already used.
+- One account that the run cannot use now gives a failed entry for that
+  account. The run does not stop for the other accounts.
+- Dakota's `/etc/pam.d/su` has `auth required pam_wheel.so use_uid`. PAM
+  refuses su from `nobody` before the password matters. The checker now runs
+  su from the account itself, an administrator, which must still give the
+  password. PAM must still refuse a wrong password.
+- On Dakota, `bootc status` exits 1 on a root.disk install. It does not
+  find the ESP that GRUB started from (`ESP with uuid … not found`). GRUB names the Windows
+  disk's ESP in `LoaderDevicePartUUID`, and bootc looks only beside its own
+  root. The first-boot collector and the ESP controller now read the booted
+  deployment's `.origin` file when the root is composefs
+  (`measure_booted_image`). bootc status reads the same file.
+
+## 40. Autologin has no password for the `Login` collection
+
+The Dakota video (run 49205587835) showed the prompt
+`An application wants access to the keyring "Login", but it is locked`
+after the first login (#230). The product did not cause it. The harness did.
+
+- The video demo logged in with GDM autologin. Dakota uses oo7, not
+  `gnome-keyring`. `gdm-password` gives the typed password to `pam_oo7.so`.
+  `gdm-autologin` has no password to give. With no password,
+  `oo7-daemon` makes a `Login` collection and keeps it locked. The first
+  program that stores a secret then shows the prompt.
+- Proof, on `ghcr.io/projectbluefin/dakota:stable`: start
+  `oo7-daemon --login` with the password. The daemon opens `Login`, and a
+  test stores a secret in it. Start the daemon again with the same password:
+  it opens `Login`. With a wrong password, or with no password, `Login`
+  stays locked.
+- The demo now types the password into the GDM greeter, as a person does.
+  Then it reads the state of `Login` in the session (`login-keyring-open`).
+  Autologin is only a fallback. After autologin, expect a locked `Login`.
+- `migration-check.py` checks the PAM stack. On oo7, it starts the daemon
+  with the chosen password (`login-keyring`). It gives FAIL when the home
+  holds a `login.keyring` that another password made.
+
+## 41. A storage failure that is not about storage
+
+Nightly 49257556657 (BitLocker GUI cell) stopped before the install form
+with `StorageObservationFailure: Native configuration observation refused`.
+The storage query was not the cause.
+
+- `observeWindowsNativeConfiguration` puts each of its errors into a
+  storage failure, also the errors of the configuration files. The name of
+  the error tells you only the call that failed.
+- The harness made an `F:` volume and put `channel.txt` in `F:\wootc` and in
+  `C:\wootc`. Neither root had an install, so `readNativeConfiguration`
+  found two roots for its configuration and refused (`ambiguous
+  configuration roots`). `TestNativeConfigurationAmbiguousPayloadMetadataRefuses` shows
+  the same refusal.
+- Put configuration files in one root only. Before you look at the storage
+  query, read the `CallPhase` of the diagnostic: `metadata-read` means the
+  configuration files, not the volumes.

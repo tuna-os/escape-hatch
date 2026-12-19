@@ -50,6 +50,34 @@ class RemoveWindowsTests(unittest.TestCase):
         self.assertIsNone(eng.remove_windows_status(str(fake.dir / 'absent')))
         self.assertIsNone(eng.remove_windows_status(fake.script('not json')))
 
+    def test_without_root_the_published_offer_is_the_status(self):
+        # The engine needs root to read the disk; the boot service publishes
+        # the offer for the session (#231).
+        fake = FakeEngine(self)
+        eng = gui.GoNativeEngine(pkexec=False)
+        failing = fake.dir / 'graduate-no-root'
+        failing.write_text('#!/bin/sh\necho "permission denied" >&2\nexit 1\n')
+        failing.chmod(0o755)
+        offer = fake.dir / 'offer.json'
+        offer.write_text(json.dumps({'offered': True, 'stage': '', 'bridged': ['/var/home/alice/Music']}))
+        status = eng.remove_windows_status(str(failing), offer=str(offer))
+        self.assertTrue(status['offered'])
+        self.assertEqual(status['bridged'], ['/var/home/alice/Music'])
+        self.assertTrue(gui.wants_remove_windows_dialog(status))
+        offer.write_text(json.dumps({'offered': False, 'stage': 'done'}))
+        status = eng.remove_windows_status(str(failing), offer=str(offer))
+        self.assertFalse(status['offered'])
+        self.assertFalse(gui.wants_remove_windows_dialog(status))
+        self.assertIsNone(eng.remove_windows_status(str(failing), offer=str(fake.dir / 'absent.json')))
+
+    def test_the_login_notice_opens_the_dialog(self):
+        self.assertFalse(gui.wants_remove_windows_dialog(None))
+        self.assertFalse(gui.wants_remove_windows_dialog({'offered': True, 'stage': 'confirmed'}))
+        src = GUI.read_text()
+        body = src[src.index('def do_activate'):]
+        self.assertIn('win.confirm_remove_windows(rw)', body)
+        self.assertIn('"--remove-windows" in sys.argv', src)
+
     def test_run_confirms_and_asks_for_restarts(self):
         fake = FakeEngine(self)
         eng = gui.GoNativeEngine(pkexec=False)

@@ -285,6 +285,17 @@ type SupportPolicy struct {
 	CustomImageAllowed    bool   `json:"customImageAllowed"`    // arbitrary OCI ref?
 	ReplaceWindowsOffered bool   `json:"replaceWindowsOffered"` // offer "Replace Windows" (#35)?
 	Reason                string `json:"reason"`                // one-liner for the UI
+	// replaceWindowsBitLocker allows "Replace Windows" on a BitLocker C:
+	// (#232). Only E2E drive mode sets it until an E2E run proves the case.
+	replaceWindowsBitLocker bool
+	// bitLockerNewVolume offers a new, unencrypted volume made from free
+	// space on a BitLocker C: when no other volume can hold Linux. Only E2E
+	// drive mode sets it until an E2E run proves the case.
+	bitLockerNewVolume bool
+	// replaceWindowsComposefs allows "Replace Windows" for a composefs
+	// image (Bluefin Dakota, #232). Only E2E drive mode sets it until an
+	// E2E run proves the case.
+	replaceWindowsComposefs bool
 }
 
 // supportChannel resolves the active release channel. Default is the
@@ -422,7 +433,7 @@ var planSystemInfo = readPlanSystemInfo
 // validation access to App state, Wails events, or installation cancellation.
 func (a *App) installPolicy(systemInfo func() SystemInfo) installPolicy {
 	return installPolicy{
-		support: a.GetSupportPolicy(), images: a.GetImages, systemInfo: systemInfo,
+		support: a.GetSupportPolicy(), images: a.GetImages, optInImages: a.experimentalImages, systemInfo: systemInfo,
 		checkPlatform: validatePlatformConfig, checkSpace: checkInstallSpace, checkRoom: checkLinuxRoom,
 		profiles: resolveProfileAccounts, detectedApps: detectInstalledApps,
 		managed:       managedPolicyReader,
@@ -664,9 +675,12 @@ type UninstallInfo struct {
 	Orphaned bool `json:"orphaned"`
 	// Deployed is true only when the installed boot record matches this
 	// installation, the staged loader and the current ESP and host volume.
-	Deployed     bool                 `json:"deployed"`
-	BootPending  bool                 `json:"bootPending"`
-	BootEvidence *FirstBootAssessment `json:"bootEvidence,omitempty"`
+	Deployed    bool `json:"deployed"`
+	BootPending bool `json:"bootPending"`
+	// FirstBootResumes counts the restarts the app armed while BootPending
+	// (first_boot_resume.go); boot-linux refuses at maxFirstBootResumes.
+	FirstBootResumes int                  `json:"firstBootResumes,omitempty"`
+	BootEvidence     *FirstBootAssessment `json:"bootEvidence,omitempty"`
 }
 
 // BootIntoLinux arms ONE more one-shot boot of the existing wootc entry and
@@ -675,12 +689,50 @@ type UninstallInfo struct {
 // post-deploy loop (North Star audit): even when the deployer could not
 // re-arm itself, the user has a button that actually starts their Linux.
 func (a *App) BootIntoLinux() error {
+	return bootIntoLinux(true)
+}
+
+func bootIntoLinux(reboot bool) error {
 	release, err := acquireNativeInstallLease(wootcDir())
 	if err != nil {
 		return err
 	}
 	defer release()
+	// Windows started before the installed system's first boot (#270):
+	// count this resume before arming, and refuse past the limit.
+	if s, ok := readVerifiedState(); ok && firstBootPending(s) {
+		// A missed MokManager countdown (#286): ask for the key again
+		// first, so the blue screen appears on this restart. That restart
+		// counts toward maxMokRetries, not toward maxFirstBootResumes.
+		armed, _ := readArmedJSON()
+		retried, err := prepareMokRetry(wootcDir(), armed.ImageRef)
+		if err != nil {
+			return err
+		}
+		if !retried {
+			if err := firstBootResumeAllowed(readFirstBootResumes()); err != nil {
+				return err
+			}
+			if err := recordFirstBootResume(); err != nil {
+				return fmt.Errorf("recording the restart into %s: %w", installedSystemName(), err)
+			}
+		}
+	}
 	if err := armOneShotFromPersistedGUID(); err != nil {
+		return err
+	}
+	if !reboot {
+		return nil
+	}
+	return rebootWindows()
+}
+
+// MoveLinuxIntoRoom is "Replace Windows" stage 3 (#35) from the Manage
+// screen: it arms the one-time move of Linux into the space set aside for
+// it (the same arming as `wootc.exe graduate`) and restarts to run it.
+// Windows and root.disk stay; the boot menu keeps the way back.
+func (a *App) MoveLinuxIntoRoom() error {
+	if err := armLinuxGraduationFn(); err != nil {
 		return err
 	}
 	return rebootWindows()

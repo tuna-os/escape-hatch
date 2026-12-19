@@ -1,0 +1,223 @@
+#!/usr/bin/python3
+"""Keep Linux the next boot until its first boot has settled (#265).
+
+Windows starts Linux with a one-shot (firmware BootNext): the firmware clears
+it when it launches the entry, and Windows stays the default. That is the
+safety contract: whatever Linux does, the boot after it is Windows.
+
+Some images restart on their first boot by design. Bazzite's
+bazzite-hardware-setup.service adds kernel arguments with `rpm-ostree kargs`
+and reboots before the desktop ever appears; the one-shot is already spent,
+so the PC came back up in Windows 80 seconds after reaching Linux. That
+restart is the image finishing its own install, not the user leaving.
+
+  arm      (early in every Phase-2 boot) While the first boot has not
+           settled, point BootNext at the entry this boot came from, so an
+           image-initiated restart lands in Linux again. Each arm is counted;
+           after MAX_HOLDS boots without settling, it stops arming and the
+           firmware default (Windows) decides, so a restart loop always ends
+           in Windows.
+  release  (after the boot settles) Wait until systemd reports the boot
+           finished (running or degraded, never while stopping) or the boot
+           has stayed up for ten minutes, then clear
+           BootNext if it is still ours and record that the first boot
+           settled. Nothing is armed on any later boot.
+
+Only BootNext is ever written, never BootOrder. A boot that fails before
+`arm` runs has already consumed the one-shot, so the next boot is Windows.
+The ESP's GRUB menu keeps its "Windows" entry, so a user who wants Windows
+during a held restart picks it there. An explicit BootNext chosen by someone
+else after `arm` (a "restart to Windows" action) is left alone by `release`.
+
+Test hooks: --efivars, --state, and WOOTC_BOOT_HOLD_SYSTEMCTL.
+"""
+import argparse
+import json
+import os
+import struct
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+EFI_GUID = '8be4df61-93ca-11d2-aa0d-00e098032b8c'
+# NON_VOLATILE | BOOTSERVICE_ACCESS | RUNTIME_ACCESS, as the firmware writes it.
+ATTRIBUTES = 0x7
+MAX_HOLDS = 3
+FS_IOC_GETFLAGS = 0x80086601
+FS_IOC_SETFLAGS = 0x40086602
+FS_IMMUTABLE_FL = 0x10
+
+
+def log(message):
+    print('[wootc-boot-hold] ' + message, flush=True)
+
+
+def variable_path(efivars, name):
+    return Path(efivars) / (name + '-' + EFI_GUID)
+
+
+def read_boot_number(efivars, name):
+    """The UINT16 a Boot* number variable holds, or None when it is absent."""
+    try:
+        raw = variable_path(efivars, name).read_bytes()
+    except FileNotFoundError:
+        return None
+    if len(raw) != 6:
+        raise ValueError('invalid %s length %d' % (name, len(raw)))
+    return struct.unpack_from('<H', raw, 4)[0]
+
+
+def make_mutable(path):
+    """efivarfs marks variables immutable; lift that before a rewrite."""
+    try:
+        import array
+        import fcntl
+        fd = os.open(path, os.O_RDONLY)
+        try:
+            flags = array.array('i', [0])
+            fcntl.ioctl(fd, FS_IOC_GETFLAGS, flags, True)
+            if flags[0] & FS_IMMUTABLE_FL:
+                flags[0] &= ~FS_IMMUTABLE_FL
+                fcntl.ioctl(fd, FS_IOC_SETFLAGS, flags, True)
+        finally:
+            os.close(fd)
+    except (OSError, ImportError):
+        pass  # a plain directory (tests) or a file that is already writable
+
+
+def write_boot_next(efivars, number):
+    path = variable_path(efivars, 'BootNext')
+    if path.exists():
+        make_mutable(path)
+    # efivarfs takes the whole variable in ONE write: attributes, then data.
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT, 0o644)
+    try:
+        os.write(fd, struct.pack('<IH', ATTRIBUTES, number))
+    finally:
+        os.close(fd)
+
+
+def clear_boot_next(efivars):
+    path = variable_path(efivars, 'BootNext')
+    if path.exists():
+        make_mutable(path)
+        path.unlink()
+
+
+def load_state(path):
+    try:
+        with open(path, 'rb') as stream:
+            state = json.loads(stream.read(4097)[:4096])
+        if isinstance(state, dict):
+            return state
+    except (FileNotFoundError, ValueError):
+        pass
+    return {'schema': 1, 'holds': 0, 'released': False}
+
+
+def save_state(path, state):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + '.new')
+    with open(temporary, 'w') as stream:
+        json.dump(state, stream, sort_keys=True)
+        stream.write('\n')
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.replace(temporary, path)
+
+
+def arm(args):
+    state = load_state(args.state)
+    if state.get('released'):
+        log('first boot already settled; Windows stays the next boot')
+        return 0
+    holds = int(state.get('holds', 0))
+    if holds >= args.max_holds:
+        log('%d boots without settling; not holding again — the firmware default '
+            '(Windows) decides the next boot' % holds)
+        return 0
+    current = read_boot_number(args.efivars, 'BootCurrent')
+    if current is None:
+        log('no BootCurrent; nothing to hold')
+        return 0
+    write_boot_next(args.efivars, current)
+    if read_boot_number(args.efivars, 'BootNext') != current:
+        raise ValueError('BootNext did not read back as Boot%04X' % current)
+    state.update({'schema': 1, 'holds': holds + 1, 'released': False,
+                  'bootNumber': '%04X' % current, 'armedAt': int(time.time())})
+    save_state(args.state, state)
+    log('first boot has not settled; a restart returns to Boot%04X (hold %d of %d)'
+        % (current, holds + 1, args.max_holds))
+    return 0
+
+
+def system_state(systemctl):
+    proc = subprocess.run([systemctl, 'is-system-running'], capture_output=True, text=True)
+    return proc.stdout.strip()
+
+
+def release(args):
+    state = load_state(args.state)
+    if state.get('released'):
+        return 0
+    systemctl = os.environ.get('WOOTC_BOOT_HOLD_SYSTEMCTL', 'systemctl')
+    deadline = time.monotonic() + args.timeout
+    while True:
+        current = system_state(systemctl)
+        if current in ('running', 'degraded'):
+            break
+        if current not in ('initializing', 'starting'):
+            # stopping/offline/maintenance: this boot is ending before it
+            # settled. Keep the hold: the restart belongs to Linux.
+            log('system is %r before the boot settled; keeping the hold' % (current or 'unknown'))
+            return 0
+        if time.monotonic() >= deadline:
+            # A job that never finishes must not keep Windows away for good:
+            # a boot that has stayed up this long is not restarting itself.
+            log('boot still %r after %ds; treating it as settled' % (current, args.timeout))
+            break
+        time.sleep(args.poll)
+    # A short grace: a unit that restarts the machine right as the boot
+    # finishes (a timer, a path unit) still counts as the first boot.
+    time.sleep(args.grace)
+    current = system_state(systemctl)
+    if current not in ('running', 'degraded', 'starting', 'initializing'):
+        log('system is %r after the grace period; keeping the hold' % (current or 'unknown'))
+        return 0
+    ours = state.get('bootNumber')
+    pending = read_boot_number(args.efivars, 'BootNext')
+    if ours is not None and pending is not None and '%04X' % pending == ours:
+        clear_boot_next(args.efivars)
+        log('first boot settled; BootNext cleared — Windows is the next boot again')
+    elif pending is not None:
+        log('first boot settled; BootNext is Boot%04X, set by someone else — left alone' % pending)
+    else:
+        log('first boot settled; no BootNext pending')
+    state.update({'released': True, 'releasedAt': int(time.time())})
+    save_state(args.state, state)
+    return 0
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument('action', choices=('arm', 'release'))
+    parser.add_argument('--efivars', default='/sys/firmware/efi/efivars')
+    parser.add_argument('--state', default='/var/lib/wootc/boot-hold.json')
+    parser.add_argument('--max-holds', type=int, default=MAX_HOLDS)
+    parser.add_argument('--timeout', type=int, default=600)
+    parser.add_argument('--poll', type=float, default=5)
+    parser.add_argument('--grace', type=float, default=30)
+    args = parser.parse_args(argv)
+    try:
+        return arm(args) if args.action == 'arm' else release(args)
+    except (OSError, ValueError) as error:
+        # Never fail the boot over this: without a hold the one-shot contract
+        # (Windows next) is exactly what applies.
+        log('could not %s the first-boot hold: %s' % (args.action, error))
+        return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

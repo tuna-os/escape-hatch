@@ -89,4 +89,40 @@ class ControlTests(unittest.TestCase):
              patch('builtins.print'):
             control.main();self.assertIs(prepare.call_args.args[1],observed)
 
+
+class SharedReceiptTests(unittest.TestCase):
+    """#265, run 49866253316: the ESP receipt lived in the per-deployment /etc.
+    A shutdown sync after ostree finalized a staged deployment updated only the
+    old deployment's copy; the next boot refused the ESP."""
+
+    def test_receipt_defaults_to_var_shared_by_every_deployment(self):
+        captured={}
+        def fake_prepare(args,observation):
+            captured.update(vars(args));return {}
+        args=['esp-control','prepare','--esp','/fixture','--uuid','fixture']
+        with patch.object(sys,'argv',args),patch.object(control,'observe_installed_boot',return_value={}),\
+             patch.object(control,'prepare',side_effect=fake_prepare),patch('builtins.print'):
+            control.main()
+        self.assertTrue(captured['receipt'].startswith('/var/lib/wootc/'))
+        self.assertEqual(captured['legacy_receipt'],'/etc/wootc/esp-chain.json')
+
+    def test_legacy_etc_receipt_is_adopted_once(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);legacy=root/'etc-receipt';shared=root/'var'/'receipt'
+            control.atomic_json(legacy,{'schemaVersion':1,'files':{'a':'1'}})
+            control.adopt_legacy_receipt(shared,legacy)
+            self.assertEqual(control.read_json(shared),{'schemaVersion':1,'files':{'a':'1'}})
+            # Later writes go to the shared receipt; a stale /etc copy (another
+            # deployment's) never replaces it.
+            control.atomic_json(shared,{'schemaVersion':1,'files':{'a':'2'}})
+            control.adopt_legacy_receipt(shared,legacy)
+            self.assertEqual(control.read_json(shared)['files'],{'a':'2'})
+
+    def test_no_legacy_receipt_leaves_a_fresh_install_alone(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);shared=root/'receipt'
+            control.adopt_legacy_receipt(shared,root/'absent')
+            control.adopt_legacy_receipt(shared,None)
+            self.assertFalse(shared.exists())
+
 if __name__=='__main__':unittest.main()

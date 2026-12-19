@@ -70,6 +70,23 @@ serial() {
     [[ "$output" == *"MISSING deployer did not find the bundle"* ]]
 }
 
+@test "serial check reads the persisted deployer log when the serial lost the lines" {
+    printf '%s\n' "[wootc] heartbeat phase=unset" > "$BATS_TEST_TMPDIR/empty-serial.log"
+    persisted="$(serial offline)"
+    run wootc_offline_check_serial "$BATS_TEST_TMPDIR/empty-serial.log" "$IMAGE"
+    [ "$status" -ne 0 ]
+    run wootc_offline_check_serial "$BATS_TEST_TMPDIR/empty-serial.log" "$IMAGE" "$persisted"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"OK bundle ingested and verified"* ]]
+}
+
+@test "serial check still fails a fallback recorded only in the persisted log" {
+    printf '%s\n' "[wootc] heartbeat phase=unset" > "$BATS_TEST_TMPDIR/empty-serial.log"
+    run wootc_offline_check_serial "$BATS_TEST_TMPDIR/empty-serial.log" "$IMAGE" "$(serial fallback)"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"BAD deployer rejected the bundle"* ]]
+}
+
 @test "serial check fails for a bundle of a different image" {
     run wootc_offline_check_serial "$(serial offline)" ghcr.io/tuna-os/bonito:gnome
     [ "$status" -ne 0 ]

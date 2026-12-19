@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"syscall"
+	"time"
 
 	"golang.org/x/sys/windows"
 )
@@ -234,6 +235,9 @@ func getInstallationUninstallInfo() UninstallInfo {
 				info.BootEvidence, _ = installedLinuxEvidence(d)
 				info.Deployed = info.BootEvidence != nil
 				info.BootPending = info.BootPending && !info.Deployed
+				if info.BootPending {
+					info.FirstBootResumes = readFirstBootResumesIn(d + `:\wootc`)
+				}
 			}
 			if d != "C" {
 				fillDedicatedPartitionInfo(&info, d)
@@ -543,7 +547,7 @@ func uninstallWith(ctx context.Context, opts UninstallOptions) error {
 				errs = append(errs, err.Error())
 			}
 		}
-		for _, loose := range []string{"state.json", "channel.txt", "brand.css", "brand.json", "e2e-drive.json", "e2e-drive-state.json"} {
+		for _, loose := range []string{"state.json", "channel.txt", "brand.css", "brand.json", "e2e-drive.json", "e2e-drive-state.json", e2eRestartRecordName} {
 			if err := os.Remove(filepath.Join(wDir, loose)); err != nil && !os.IsNotExist(err) {
 				errs = append(errs, err.Error())
 			}
@@ -738,8 +742,14 @@ func unregisterUninstallEntry() error {
 // ── Reboot ────────────────────────────────────────────────────────────────────
 
 func rebootWindows() error {
-	_, err := runCmd("shutdown", "/r", "/t", "5", "/f",
+	out, err := runCmd("shutdown", "/r", "/t", "5", "/f",
 		"/c", rebootMessage(effectiveBranding()))
+	writeE2ERestartRecord(e2eDrivePath(e2eRestartRecordName), newE2ERestartRecord(out, err, time.Now()))
+	if err != nil {
+		if text := strings.TrimSpace(out); text != "" {
+			return fmt.Errorf("%w: %s", err, text)
+		}
+	}
 	return err
 }
 

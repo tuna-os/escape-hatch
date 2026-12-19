@@ -207,11 +207,11 @@ class MigrateController:
                 self.flow.planned(PlanResult(text, True))
 
         self._checks = []
-        check = (("rebase", "--target-image", offer.image_ref, "--dry-run", *self._package_flags())
-                 if package else ("scan", offer.image_ref))
+        check = (("rebase", "--target-image", self.flow.effective_image_ref(offer), "--dry-run", *self._package_flags())
+                 if package else ("scan", self.flow.effective_image_ref(offer)))
         for args, done in (
             (check, scanned),
-            (("rebase", "--target-image", offer.image_ref, "--plan"), planned),
+            (("rebase", "--target-image", self.flow.effective_image_ref(offer), "--plan"), planned),
         ):
             proc = self._run(self.host.argv(self._rebase(*args)), done)
             if proc is None:
@@ -262,8 +262,8 @@ class MigrateController:
             else:
                 self.flow.finished(False, last_line(stderr))
 
-        argv = self.host.argv(self._rebase("rebase", "--target-image", offer.image_ref, *self._package_flags()),
-                              privileged=True)
+        argv = self.host.argv(self._rebase("rebase", "--target-image", self.flow.effective_image_ref(offer),
+                                           *self._package_flags()), privileged=True)
         proc = LineProcess(argv, on_exit, on_line, null_stdin=True)
         try:
             proc.start()

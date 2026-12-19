@@ -18,6 +18,11 @@ import (
 //go:embed sigstore-trusted-root.json
 var sigstoreTrustedRoot []byte
 
+// SigstoreTrustedRoot is the embedded Sigstore trusted root. The custom
+// image check (internal/imagesig) verifies against the same file as
+// write-medium.
+func SigstoreTrustedRoot() []byte { return sigstoreTrustedRoot }
+
 // Signer is the CI run that must have signed an installer image: the
 // certificate identity (the workflow file that holds the signing job), and
 // the repository and ref the run belonged to. write-medium checks all three
@@ -37,14 +42,18 @@ var tunaOSSigner = Signer{
 }
 
 // siblingSigner signs the installer image of a BuildStream sibling. The
-// sibling's main branch calls tunaOS's image-installer.yml at a full commit
-// SHA, so the identity names that file at a SHA and the run belongs to the
-// sibling, not to tunaOS.
-func siblingSigner(repo string) Signer {
+// sibling's branch calls tunaOS's image-installer.yml at a full commit SHA,
+// so the identity names that file at a SHA and the run belongs to the
+// sibling, not to tunaOS. ref is the branch the sibling's installer runs
+// on: most siblings use main, but Ohio builds on testing (its default
+// branch), and its published image's certificate carries
+// refs/heads/testing (image-installer run 49049779386) — a policy naming
+// main would refuse the cell at fetch time.
+func siblingSigner(repo, ref string) Signer {
 	return Signer{
 		IdentityRegexp:   `^https://github\.com/tuna-os/tunaOS/\.github/workflows/image-installer\.yml@[0-9a-f]{40}$`,
 		SourceRepository: "https://github.com/tuna-os/" + repo,
-		SourceRef:        "refs/heads/main",
+		SourceRef:        ref,
 	}
 }
 
@@ -53,9 +62,9 @@ func siblingSigner(repo string) Signer {
 // image is only as trustworthy as the run that is allowed to sign it.
 var installerSigners = map[string]Signer{
 	"ghcr.io/tuna-os/installer":          tunaOSSigner,
-	"ghcr.io/tuna-os/brussels-installer": siblingSigner("brussels"),
-	"ghcr.io/tuna-os/tromso-installer":   siblingSigner("tromso"),
-	"ghcr.io/tuna-os/ohio-installer":     siblingSigner("ohio"),
+	"ghcr.io/tuna-os/brussels-installer": siblingSigner("brussels", "refs/heads/main"),
+	"ghcr.io/tuna-os/tromso-installer":   siblingSigner("tromso", "refs/heads/main"),
+	"ghcr.io/tuna-os/ohio-installer":     siblingSigner("ohio", "refs/heads/testing"),
 }
 
 // signerFor returns the signer a cell must carry. A local OCI layout

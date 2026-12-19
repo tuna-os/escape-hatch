@@ -11,6 +11,7 @@
 #   wootc-convert-dir       copy-in of each folder (D2: the default)
 #   wootc-wifi-bridge       the WLAN profile XML to a NetworkManager file
 #   wootc-apply-look        WOOTC_DRYRUN=1: no desktop in a container
+#   wootc-detect-apps       macos/apps.json against the app catalog (D13)
 # Then mac-move-import-check.py compares the home folder with the box
 # manifest (tunaos-move.json): sizes and SHA-256 of every file.
 #
@@ -57,6 +58,7 @@ podman run --rm --privileged \
     -v "$mnt:/run/wootc/host" \
     -v "$MIGRATION:/scripts:ro" \
     -v "$REPO/windows/app/data/app-flatpaks.json:/usr/lib/wootc/migration/lib/app-flatpaks.json:ro" \
+    -v "$REPO/bootc-migrate/catalog/apps.json:/usr/lib/wootc/migration/lib/app-catalog.json:ro" \
     -v "$HERE/mac-move-import-check.py:/check.py:ro" \
     "$IMAGE" bash -c '
 set -Eeuo pipefail
@@ -71,7 +73,8 @@ mountpoint -q /run/wootc/host || mount --bind /run/wootc/host /run/wootc/host
 useradd -m -u 1000 -c "Mo Ver" mover
 H=/home/mover
 # Empty browser targets, as a fresh desktop image has them.
-install -d -o mover -g mover "$H/.mozilla" "$H/.mozilla/firefox" "$H/.config" "$H/.config/google-chrome" "$H/.config/google-chrome/Default"
+install -d -o mover -g mover "$H/.mozilla" "$H/.mozilla/firefox" "$H/.config" "$H/.config/google-chrome" "$H/.config/google-chrome/Default" \
+    "$H/.config/microsoft-edge" "$H/.config/microsoft-edge/Default"
 
 echo "== wootc-mount-user-dirs"
 bash /usr/local/bin/wootc-mount-user-dirs 2>&1 | tee /tmp/mount-user-dirs.log || true
@@ -94,6 +97,9 @@ cat /tmp/look.txt
 
 echo "== identity scan"
 WOOTC_HOST=/run/wootc/host python3 /usr/local/bin/wootc-identity scan mover | tee /tmp/identity.json || true
+
+echo "== wootc-detect-apps (D13: macos/apps.json against the app catalog)"
+bash /usr/local/bin/wootc-detect-apps mover mover 2>&1 | tee /tmp/detect-apps.log || true
 
 echo "== check against the box manifest"
 python3 /check.py /run/wootc/host mover

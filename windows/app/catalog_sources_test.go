@@ -19,7 +19,7 @@ func TestEmbeddedCatalogStatusesAreReviewed(t *testing.T) {
 		t.Fatal(embeddedCatalogErr)
 	}
 	wantStatuses := map[string]string{
-		"bluefin": "green", "dakota": "experimental", "yellowfin-gnome": "green",
+		"bluefin": "green", "dakota": "green", "yellowfin-gnome": "green",
 		"yellowfin-kde": "green", "bonito-gnome": "green", "bonito-kde": "green",
 		"yellowfin-xfce": "green", "bonito-xfce": "experimental", "bonito-niri": "green",
 		"skipjack-gnome": "green", "albacore-gnome": "green",
@@ -28,6 +28,13 @@ func TestEmbeddedCatalogStatusesAreReviewed(t *testing.T) {
 		"bazzite-nvidia-open": "experimental", "bazzite-nvidia": "experimental", "flounder-gnome": "experimental",
 		"dakota-nvidia": "experimental",
 		"grouper-gnome": "green", "flounder-gnome-sid": "green",
+		"ohio": "experimental",
+		// Added from bootables.org with probe_image.py.
+		"bluefin-lts":         "experimental",
+		"bluefin-nvidia-open": "experimental",
+		"aurora-dx":           "experimental",
+		"razorfin":            "experimental",
+		"razorfin-dx":         "experimental",
 	}
 	if len(embeddedCatalog) != len(wantStatuses) {
 		t.Fatalf("catalog membership changed without wootc review: %d", len(embeddedCatalog))

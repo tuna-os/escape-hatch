@@ -20,6 +20,9 @@ public sealed class InstalledPreviewTests
         using var brand = JsonDocument.Parse(File.ReadAllBytes(brandSource));
         string product = brand.RootElement.GetProperty("productName").GetString()!;
         string distribution = brand.RootElement.GetProperty("name").GetString()!;
+        // A brand without a catalog of its own is vendor-neutral: its header
+        // names the picked system and wears no distribution's mark or colours.
+        bool neutral = !brand.RootElement.TryGetProperty("catalog", out var catalog) || catalog.GetArrayLength() == 0;
         Assert.True(File.Exists(Path.Combine(Path.GetDirectoryName(executable)!, "native-package.json")));
         Assert.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles) + Path.DirectorySeparatorChar, executable, StringComparison.OrdinalIgnoreCase);
         using var automation = new UIA3Automation();
@@ -36,16 +39,22 @@ public sealed class InstalledPreviewTests
             AutomationElement Find(string id) => window.FindFirstDescendant(cf => cf.ByAutomationId(id)) ?? throw new InvalidOperationException($"Installed preview element {id} absent");
             Assert.Equal(product + " — Preview", window.Title);
             Assert.Equal(product, Find("ProductName").Name);
-            Assert.Equal(distribution, Find("DistributionName").Name);
+            if (neutral) Assert.False(string.IsNullOrWhiteSpace(Find("DistributionName").Name));
+            else Assert.Equal(distribution, Find("DistributionName").Name);
             Assert.Contains("changes nothing until you confirm", Find("PreviewStatus").Name);
             // Native brand assets come from the same source brand directory.
             var root = brand.RootElement;
             bool palette = root.TryGetProperty("accent", out _) || root.TryGetProperty("background", out _);
-            Assert.Equal(palette ? "Palette: brand" : "Palette: system", Find("ProductName").Properties.HelpText.ValueOrDefault);
+            Assert.Equal(palette && !neutral ? "Palette: brand" : "Palette: system", Find("ProductName").Properties.HelpText.ValueOrDefault);
             string sourceLogo = Path.Combine(Path.GetDirectoryName(brandSource)!, "logo.svg");
             string installedLogo = Path.Combine(Path.GetDirectoryName(executable)!, "Branding", "logo.svg");
             Assert.Equal(File.Exists(sourceLogo), File.Exists(installedLogo));
-            if (File.Exists(sourceLogo))
+            if (neutral)
+            {
+                Assert.Null(window.FindFirstDescendant(cf => cf.ByAutomationId("BrandLogo")));
+                Assert.Null(window.FindFirstDescendant(cf => cf.ByAutomationId("BrandEmoji")));
+            }
+            else if (File.Exists(sourceLogo))
             {
                 Assert.Equal(Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(sourceLogo))), Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(installedLogo))));
                 var logo = Find("BrandLogo");
@@ -167,12 +176,18 @@ public sealed class InstalledPreviewTests
             // The engine's default size can exceed what a hosted volume holds.
             // Every observed volume holds at least 20 GB, the form's minimum.
             var diskSize=Find("LinuxDiskSize");
-            if(diskSize.Patterns.RangeValue.IsSupported)diskSize.Patterns.RangeValue.Pattern.SetValue(20);
-            else
+            void SetDiskSize(int gb)
             {
+                if(diskSize.Patterns.RangeValue.IsSupported){diskSize.Patterns.RangeValue.Pattern.SetValue(gb);return;}
                 var sizeText=diskSize.FindFirstDescendant(cf=>cf.ByControlType(FlaUI.Core.Definitions.ControlType.Edit))?.AsTextBox()??throw new InvalidOperationException("Disk size input is absent");
-                sizeText.Text="20";sizeText.Focus();FlaUI.Core.Input.Keyboard.Type(FlaUI.Core.WindowsAPI.VirtualKeyShort.TAB);
+                sizeText.Text=gb.ToString(System.Globalization.CultureInfo.InvariantCulture);sizeText.Focus();FlaUI.Core.Input.Keyboard.Type(FlaUI.Core.WindowsAPI.VirtualKeyShort.TAB);
             }
+            SetDiskSize(20);
+            // An image with a minimum Linux disk (catalog minDiskGiB, e.g. 40 GB
+            // for Bazzite) refuses 20 GB with "needs a Linux disk of at least N GB".
+            // Raise the size to that minimum; if the drive cannot hold it, the
+            // form's space refusal below is the honest outcome.
+            var minimumDisk=new System.Text.RegularExpressions.Regex("needs a Linux disk of at least (\\d+) GB");
             var storageChoice=Find("StorageChoice").AsComboBox();
             storageChoice.Expand();int volumes=storageChoice.Items.Length;
             // The engine's eligible volumes (GPT basic data, NTFS, fixed, unencrypted),
@@ -190,10 +205,22 @@ public sealed class InstalledPreviewTests
                 for(int volume=0;volume<volumes&&!Find("PrepareInstall").IsEnabled;volume++)
                 {
                     storageChoice.Expand();storageChoice.Select(volume);storageChoice.Collapse();
+                    // Start each image and volume at the smallest disk: a size
+                    // raised to an earlier image's minimum stays raised, and is
+                    // then refused only as too large for this volume (wootc
+                    // brand, dispatch 50070988505: 40 GB on a C: with 24 GB free).
+                    SetDiskSize(20);
                     // The engine may read the image's size from its registry
                     // (GetNativeInstallSpace, up to 30 s) before the form can judge the plan.
                     using(var answered=new CancellationTokenSource(TimeSpan.FromSeconds(35)))
                         while(Text("InstallBlockedReason").StartsWith("Checking how much working space",StringComparison.Ordinal)&&!answered.IsCancellationRequested)await Task.Delay(100);
+                    var minimum=minimumDisk.Match(Text("InstallBlockedReason"));
+                    if(minimum.Success)
+                    {
+                        SetDiskSize(int.Parse(minimum.Groups[1].Value,System.Globalization.CultureInfo.InvariantCulture));
+                        using var recheck=new CancellationTokenSource(TimeSpan.FromSeconds(35));
+                        while(Text("InstallBlockedReason").StartsWith("Checking how much working space",StringComparison.Ordinal)&&!recheck.IsCancellationRequested)await Task.Delay(100);
+                    }
                     using var offered=new CancellationTokenSource(TimeSpan.FromSeconds(2));
                     while(!Find("PrepareInstall").IsEnabled&&!offered.IsCancellationRequested)await Task.Delay(50);
                 }
@@ -219,14 +246,27 @@ public sealed class InstalledPreviewTests
             if(!planReachable)
             {
                 string blocked=Text("InstallBlockedReason");
+                // Two refusals are honest here: no 20 GB disk fits, or the
+                // image's minimum Linux disk (catalog minDiskGiB, 40 GB for
+                // Bazzite) does not fit beside the working space (scheduled
+                // run 50040009733: C: had 23 GB free).
+                const string kept="(?:about (\\d+) GB of working space to unpack .+ during the install \\(given back when it finishes\\)|the 15 GB Windows needs to keep working)";
                 var space=System.Text.RegularExpressions.Regex.Match(blocked,
-                    "^([A-Z]): has (\\d+) GB free, and (?:about (\\d+) GB of working space to unpack .+ during the install \\(given back when it finishes\\)|the 15 GB Windows needs to keep working) has to stay free beside the Linux disk\\. Free up space first\\.$");
-                if(!space.Success)throw new InvalidOperationException($"No observed image and volume made a complete plan; {blocked}; size={(diskSize.Patterns.RangeValue.IsSupported?diskSize.Patterns.RangeValue.Pattern.Value.Value:double.NaN)}");
-                long statedFree=long.Parse(space.Groups[2].Value,System.Globalization.CultureInfo.InvariantCulture);
-                long kept=space.Groups[3].Success?Math.Max(15,long.Parse(space.Groups[3].Value,System.Globalization.CultureInfo.InvariantCulture)):15;
-                long actualFree=new DriveInfo(space.Groups[1].Value).AvailableFreeSpace>>30;
+                    "^([A-Z]): has (\\d+) GB free, and "+kept+" has to stay free beside the Linux disk\\. Free up space first\\.$");
+                var minimumSpace=System.Text.RegularExpressions.Regex.Match(blocked,
+                    "^([A-Z]): has (\\d+) GB free\\. .+ needs a Linux disk of at least (\\d+) GB, and "+kept+" has to stay free beside it\\. Free up at least (\\d+) GB on \\1:, then try again\\.$");
+                if(!space.Success&&!minimumSpace.Success)throw new InvalidOperationException($"No observed image and volume made a complete plan; {blocked}; size={(diskSize.Patterns.RangeValue.IsSupported?diskSize.Patterns.RangeValue.Pattern.Value.Value:double.NaN)}");
+                var refusal=space.Success?space:minimumSpace;
+                long Number(int group)=>long.Parse(refusal.Groups[group].Value,System.Globalization.CultureInfo.InvariantCulture);
+                long statedFree=Number(2);
+                int keptGroup=space.Success?3:4;
+                long keptGb=refusal.Groups[keptGroup].Success?Math.Max(15,Number(keptGroup)):15;
+                long smallestDisk=space.Success?20:Number(3);
+                long actualFree=new DriveInfo(refusal.Groups[1].Value).AvailableFreeSpace>>30;
                 Assert.True(Math.Abs(actualFree-statedFree)<=2,$"The form's free space ({statedFree} GB) is not the drive's ({actualFree} GB)");
-                Assert.True(statedFree-kept<20,$"The form refused a drive that holds a 20 GB disk beside {kept} GB: {blocked}");
+                Assert.True(statedFree-keptGb<smallestDisk,$"The form refused a drive that holds a {smallestDisk} GB disk beside {keptGb} GB: {blocked}");
+                if(minimumSpace.Success)
+                    Assert.True(Number(5)>=smallestDisk-(statedFree-keptGb),$"The form asks to free too little for a {smallestDisk} GB disk: {blocked}");
                 Console.WriteLine($"Install plan check unreachable on this runner: {blocked} (observed volumes: {observedVolumes})");
             }
             if(planReachable)

@@ -2,13 +2,27 @@
 # Copy a read-only Windows Documents tree into persistent Linux storage.
 # The final directory appears atomically, is owned by the Linux user, and is
 # never refreshed on later boots. Windows remains the untouched source.
+#
+# --final is for "Remove Windows" (stage 4 of #35), just before C: goes. It
+# makes the one-time copy if it never finished. When it did, it copies each
+# Windows file that has no identical copy in a "From Windows" folder of this
+# profile into a new folder, "From Windows (before Windows was removed)".
+# Files that the person changed in Windows after the first copy are then in
+# Linux too, and Linux edits stay as they are. Exit 0 means every Windows
+# document has an identical copy in Linux.
 
 set -Eeuo pipefail
 
 say() { printf '[wootc-files-copy] %s\n' "$*"; }
 refuse() { say "WARNING: $*" >&2; exit 1; }
 
-[[ $# -eq 3 || $# -eq 4 ]] || refuse "usage: wootc-copy-windows-documents <source> <home> <linux-user> [windows-profile]"
+all_args=("$@")
+final=0
+if [[ "${1:-}" == --final ]]; then
+    final=1
+    shift
+fi
+[[ $# -eq 3 || $# -eq 4 ]] || refuse "usage: wootc-copy-windows-documents [--final] <source> <home> <linux-user> [windows-profile]"
 source_dir=$1
 home=$2
 user=$3
@@ -24,7 +38,7 @@ home_uid=$(stat -c '%u' -- "$home") || refuse "cannot read home ownership: $home
 # not root: path components can change after a symlink check, and a malicious
 # or concurrent login must never redirect a privileged copy/chown elsewhere.
 if [[ "$(id -u)" == 0 && "$uid" != 0 ]]; then
-    exec runuser -u "$user" -- /bin/bash "$0" "$@"
+    exec runuser -u "$user" -- /bin/bash "$0" "${all_args[@]}"
 fi
 [[ "$(id -u)" == "$uid" && "$uid" != 0 ]] \
     || refuse "the Documents import must run as its non-root Linux owner"
@@ -48,8 +62,11 @@ if [[ -e "$state_file" || -L "$state_file" ]]; then
     [[ -f "$state_file" && ! -L "$state_file" ]] || refuse "persistent import state is not a regular file"
     grep -qx 'state=complete' "$state_file" \
         || refuse "persistent import state is incomplete; refusing an automatic retry"
-    say "a completed one-time import is recorded; preserving the Linux workspace"
-    exit 0
+    if (( ! final )); then
+        say "a completed one-time import is recorded; preserving the Linux workspace"
+        exit 0
+    fi
+    catch_up=1
 fi
 
 write_complete_state() {
@@ -100,6 +117,85 @@ source_dir=$(realpath -e -- "$source_dir") || refuse "cannot resolve the Windows
 [[ ! -e "$source_dir/ABOUT-WINDOWS-COPY.txt" && ! -e "$source_dir/.wootc-import-complete" ]] \
     || refuse "the Windows source contains a reserved wootc metadata name; no files were changed"
 
+# final_catch_up copies every Windows file that has no identical copy in a
+# "From Windows" folder of this profile (a folder whose import marker names
+# profile_key) into a new folder. Nothing in Linux is changed or replaced.
+final_catch_up() {
+    command -v cmp >/dev/null 2>&1 || refuse "cmp is missing, so the Windows documents cannot be compared with Linux"
+    local -a copies=()
+    local d
+    for d in "$documents"/"From Windows"*; do
+        [[ -d "$d" && ! -L "$d" && -f "$d/.wootc-import-complete" && ! -L "$d/.wootc-import-complete" ]] || continue
+        grep -qx "profile_key=$profile_key" "$d/.wootc-import-complete" || continue
+        copies+=("$d")
+    done
+    # Not local: the EXIT trap reads them after this function returns.
+    all=$(mktemp -- "$state_dir/.wootc-final-all.XXXXXXXX") || refuse "cannot list the Windows documents"
+    wanted=$(mktemp -- "$state_dir/.wootc-final-new.XXXXXXXX") || { rm -f -- "$all"; refuse "cannot list the Windows documents"; }
+    trap 'rm -f -- "${all:-}" "${wanted:-}"; [[ -z "${stage:-}" || ! -e "$stage" ]] || rm -rf -- "$stage"' EXIT
+    # A file that cannot be listed must not count as copied.
+    find "$source_dir" -type f -print0 > "$all" || refuse "could not list every Windows document; nothing was copied"
+    local item relative found c need=0 count=0 size
+    while IFS= read -r -d '' item; do
+        relative=${item#"$source_dir"/}
+        found=0
+        for c in "${copies[@]}"; do
+            if [[ -f "$c/$relative" && ! -L "$c/$relative" ]] && cmp -s -- "$item" "$c/$relative"; then
+                found=1
+                break
+            fi
+        done
+        (( found )) && continue
+        size=$(stat -c %s -- "$item") || refuse "cannot read the size of a Windows document"
+        need=$((need + size))
+        count=$((count + 1))
+        printf '%s\0' "$relative" >> "$wanted"
+    done < "$all"
+    if (( count == 0 )); then
+        say "every Windows document already has an identical copy in Linux"
+        return 0
+    fi
+    available_bytes=$(df -B1 --output=avail -- "$documents" | tail -n 1 | tr -d '[:space:]')
+    [[ "$available_bytes" =~ ^[0-9]+$ ]] || refuse "cannot measure Linux free space"
+    if (( available_bytes < need + 1073741824 )); then
+        refuse "not enough free Linux space to copy $count changed Windows document(s) (${need} bytes plus 1 GiB reserve)"
+    fi
+    stage=$(mktemp -d -- "$documents/.wootc-import-XXXXXXXX") \
+        || refuse "cannot create a staging directory in Linux Documents"
+    while IFS= read -r -d '' relative; do
+        if ! { mkdir -p -- "$(dirname -- "$stage/$relative")" \
+            && cp --preserve=timestamps -- "$source_dir/$relative" "$stage/$relative"; }; then
+            refuse "could not copy every changed document; the partial copy was removed"
+        fi
+    done < "$wanted"
+    cat > "$stage/ABOUT-WINDOWS-COPY.txt" <<'NOTICE'
+This folder holds the files of your Windows Documents folder that were new or
+changed in Windows after the first copy. They were copied just before Windows
+was removed. Your other files are in the "From Windows" folder.
+NOTICE
+    printf 'version=2\nkind=final\nprofile_key=%s\nsource=%s\ncompleted_at=%s\n' \
+        "$profile_key" "$source_dir" "$(date -u +%FT%TZ)" > "$stage/.wootc-import-complete"
+    find "$stage" -type d -exec chmod 0700 {} +
+    find "$stage" -type f -exec chmod 0600 {} +
+    sync -f "$stage" 2>/dev/null || sync
+    local destination="$documents/From Windows (before Windows was removed)" suffix=2
+    while [[ -e "$destination" || -L "$destination" ]]; do
+        destination="$documents/From Windows (before Windows was removed) ($suffix)"
+        suffix=$((suffix + 1))
+    done
+    mv -T -- "$stage" "$destination" \
+        || refuse "the Linux destination changed during the copy; the source is untouched"
+    stage=""
+    sync -f "$documents" 2>/dev/null || sync
+    say "copied $count Windows document(s) that changed after the first copy into $destination"
+}
+
+catch_up=${catch_up:-0}
+if (( catch_up )); then
+    final_catch_up
+    exit 0
+fi
+
 # Recover the tiny crash window after the atomic directory publish but before
 # the separate no-refresh marker landed. This check must precede the free-space
 # test: a complete published copy is already the user's data, even on a nearly
@@ -113,6 +209,10 @@ while [[ -e "$destination" || -L "$destination" ]]; do
         && grep -qx "profile_key=$profile_key" "$destination/.wootc-import-complete"; then
         write_complete_state "$destination" \
             || say "WARNING: the copy exists, but its separate no-refresh marker could not be written"
+        if (( final )); then
+            final_catch_up
+            exit 0
+        fi
         say "an earlier complete copy is already present; preserving Linux edits"
         exit 0
     fi

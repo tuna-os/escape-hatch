@@ -1,0 +1,45 @@
+name: Windows custom image check
+
+# Issue #212: the engine installs a custom image only when the named GitHub
+# repository signed it. This lane runs the real check (the bundled
+# tunaos-media-helper) and the pinned download against ghcr.io on Windows.
+on:
+  # Pull requests reach this workflow through pr.yml.
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-custom-image-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  ghcr:
+    name: Signed custom image on Windows (GHCR)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7.1.0
+        with: {go-version: '1.27', cache: false}
+      - name: Build the helper, then check, refuse and stage on ghcr.io
+        shell: pwsh
+        env:
+          CGO_ENABLED: '0'
+          GOTOOLCHAIN: auto
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:WOOTC_MEDIA_HELPER = Join-Path $env:RUNNER_TEMP 'tunaos-media-helper.exe'
+          & go build -C helper -trimpath -o $env:WOOTC_MEDIA_HELPER ./cmd/tunaos-media-helper
+          if ($LASTEXITCODE -ne 0) { throw 'helper build failed' }
+          $logFile = Join-Path $env:RUNNER_TEMP 'custom-image.log'
+          & go test -C windows/app -count=1 -v -timeout 25m -run '^TestCustomImageLive$' . 2>&1 | Tee-Object -FilePath $logFile
+          if ($LASTEXITCODE -ne 0) { throw 'custom image check failed' }
+          $log = Get-Content $logFile
+          if (-not ($log | Select-String -SimpleMatch '--- PASS: TestCustomImageLive')) { throw 'the live test did not run' }
+          '### Custom image on Windows' | Out-File $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          $log | Select-String -Pattern '(REFUSED|CHECKED|STAGED) ' | ForEach-Object { "- $($_.Line.Trim())" } | Out-File $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
