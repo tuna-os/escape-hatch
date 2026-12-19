@@ -33,6 +33,24 @@ def test_not_proven_body_fails():
     assert not g.check([], "Status: not proven yet", [], REPO)[0]
 
 
+def test_quoted_mention_passes():
+    assert g.check([], 'The gate matches "not proven" in a body.', [], REPO)[0]
+
+
+def test_backticked_mention_passes():
+    assert g.check([], "The gate matches `not proven` in a body.", [], REPO)[0]
+
+
+def test_fenced_block_mention_passes():
+    body = "Notes\n```\nStatus: not proven yet\n```\ndone"
+    assert g.check([], body, [], REPO)[0]
+
+
+def test_plain_prose_forms_still_fail():
+    assert not g.check([], "This flow is not proven.", [], REPO)[0]
+    assert not g.check([], 'Quoted "x" then Status: not proven yet', [], REPO)[0]
+
+
 def test_passed_run_unblocks():
     body = f"E2E proof: {URL}"
     assert g.check(["needs-e2e"], body, [], REPO, ok_run)[0]

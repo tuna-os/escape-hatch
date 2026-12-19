@@ -2,7 +2,8 @@ name: e2e-proof-gate
 
 # A PR that newly offers a flow must not merge until its named E2E run has
 # passed (issue #238). The PR needs proof when it has the `e2e-proof-required`
-# or `needs-e2e` label, says "not proven" in its body, or changes
+# or `needs-e2e` label, states in plain prose in its body that the flow is
+# not proven (quoted, backticked and fenced mentions are ignored), or changes
 # windows/app/install_policy.go or native_install_plan.go. Proof is a line
 # `E2E proof: <run url>` in the PR body naming a successful run. Make the
 # `e2e-proof-gate` check required in the branch ruleset so auto-merge waits.

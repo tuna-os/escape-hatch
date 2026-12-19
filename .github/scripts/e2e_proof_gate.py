@@ -2,7 +2,9 @@
 """Block merge of a PR that offers a flow before its named E2E run passed.
 
 A PR needs proof when it carries the `e2e-proof-required` or `needs-e2e`
-label, when its body says "not proven", or when it changes a file in
+label, when its body states in plain prose that the flow is not proven (text
+inside `code spans`, fenced code blocks and "double quotes" is ignored, so a
+PR may quote the phrase), or when it changes a file in
 PROOF_FILES. Proof is a line `E2E proof: <run url>` in the PR body, naming a
 completed, successful run of this repository's E2E workflow (see
 E2E_WORKFLOWS), started by a schedule or manual dispatch.
@@ -37,9 +39,12 @@ PROOF_RE = re.compile(
 )
 
 
+QUOTED_RE = re.compile(r"```.*?```|`[^`\n]*`|\"[^\"\n]*\"", re.DOTALL)
+
+
 def reasons(labels, body, files):
     out = [f"label `{l}`" for l in sorted(LABELS & set(labels))]
-    if re.search(r"not\s+proven", body or "", re.IGNORECASE):
+    if re.search(r"not\s+proven", QUOTED_RE.sub(" ", body or ""), re.IGNORECASE):
         out.append('the body says "not proven"')
     out += [f"it changes `{f}`" for f in sorted(PROOF_FILES & set(files))]
     return out
