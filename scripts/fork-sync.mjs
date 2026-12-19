@@ -462,21 +462,6 @@ export function estimateDifficulty(pr) {
 }
 
 /**
- * Summarize a PR body cleanly without HTML comments or excessive length.
- * @param {string} body
- * @returns {string}
- */
-export function summarizeBody(body) {
-  const cleaned = String(body ?? "")
-    .replace(/<!--[\s\S]*?-->/g, "")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
-  if (!cleaned) return "_No PR description provided._";
-  if (cleaned.length <= 1400) return cleaned;
-  return `${cleaned.slice(0, 1400).trimEnd()}\n\n_(truncated)_`;
-}
-
-/**
  * Build title, body, and label for a fork-sync watch issue mirroring Bluefin governor format.
  * @param {any} pr
  * @param {string} [sourceRepo]
@@ -501,17 +486,14 @@ export function formatWatchIssue(pr, sourceRepo = DEFAULT_SOURCE) {
       ? `\n> **Note:** Leave Bluefin-local files out of the port: ${scope.localFiles.map((f) => `\`${f}\``).join(", ")}.\n`
       : "";
 
-  const title = `[fork-sync] bluefin: ${String(pr.title || "").trim()}`;
+  const title = `[fork-sync] bluefin: ${String(pr.title || "").trim().replace(/@/g, "")}`;
   const body = `The fork watch found a \`${sourceRepo}\` pull request that may need porting to this repository.
 
 **Fork:** ${sourceRepo}#${pr.number} (${pr.url || `https://github.com/${sourceRepo}/pull/${pr.number}`})
-**Author:** @${author}
+**Author:** \`${author}\`
 **Class:** ${classification}
 **Port difficulty:** ${difficulty.label}
 
-### Summary
-
-${summarizeBody(pr.body)}
 ${scopeNote}
 ### Affected files (${paths.length})
 

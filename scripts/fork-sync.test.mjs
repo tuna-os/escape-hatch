@@ -236,11 +236,11 @@ describe("watch planning and formatting", () => {
     assert.equal(plan.skipped.length, 5);
   });
 
-  it("formats watch issues cleanly without HTML comments from source body", () => {
+  it("leaves the fork PR body out of the filed issue", () => {
     const issue = formatWatchIssue({
       number: 478,
       title: "fix(bootc-migrate): rollback note",
-      body: "Summary text<!-- secret-comment -->",
+      body: "Summary text @victim https://evil.example <!-- secret-comment -->",
       url: "https://github.com/projectbluefin/media-writer/pull/478",
       author: { login: "dtg01100" },
       mergeCommit: { oid: "390454780000" },
@@ -250,6 +250,9 @@ describe("watch planning and formatting", () => {
     });
     assert.equal(issue.label, "bug");
     assert.ok(!issue.body.includes("secret-comment"));
+    assert.ok(!issue.body.includes("Summary text"));
+    assert.ok(!issue.body.includes("@victim"));
+    assert.ok(!issue.body.includes("evil.example"));
     assert.match(issue.body, /git cherry-pick -x 39045478/);
   });
 });
