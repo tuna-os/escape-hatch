@@ -7,7 +7,7 @@ workflows:
         - 'actions/checkout@v7.0.1'
     '.github/workflows/actions-security.yml':
         - 'actions/checkout@v7.0.1'
-        - 'zizmorcore/zizmor-action@v0.8.1'
+        - 'zizmorcore/zizmor-action@v0.9.2'
     '.github/workflows/auto-release.yml':
         - 'actions/checkout@v7.0.1'
     '.github/workflows/bootc-migrate-catalog.yml':
@@ -17,10 +17,10 @@ workflows:
     '.github/workflows/bootc-migrate-ci.yml':
         - 'actions/checkout@v7.0.1'
         - 'dtolnay/rust-toolchain@stable'
-        - 'embarkstudios/cargo-deny-action@v2.1.2'
+        - 'embarkstudios/cargo-deny-action@v2.1.5'
         - 'extractions/setup-just@v4.0.0'
         - 'swatinem/rust-cache@v2.9.3'
-        - 'taiki-e/install-action@v2.90.13'
+        - 'taiki-e/install-action@v2.91.0'
     '.github/workflows/bootc-migrate-e2e-single.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/upload-artifact@v7.0.2'
@@ -65,7 +65,7 @@ workflows:
     '.github/workflows/iso-builder-catalog-refresh.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/setup-go@v7.1.0'
-        - 'actions/setup-node@v7.1.0'
+        - 'actions/setup-node@v7.2.0'
         - 'actions/setup-python@v7.1.0'
     '.github/workflows/iso-builder-ci-reaper.yml':
         - 'actions/checkout@v7.0.1'
@@ -75,7 +75,7 @@ workflows:
         - 'actions/checkout@v7.0.1'
         - 'actions/download-artifact@v8.0.2'
         - 'actions/setup-go@v7.1.0'
-        - 'actions/setup-node@v7.1.0'
+        - 'actions/setup-node@v7.2.0'
         - 'actions/setup-python@v7.1.0'
         - 'actions/upload-artifact@v7.0.2'
         - 'cloudflare/wrangler-action@v4.1.3'
@@ -97,14 +97,14 @@ workflows:
         - 'actions/upload-artifact@v7.0.2'
     '.github/workflows/macos-bootstrap-boot.yml':
         - 'actions/checkout@v7.0.1'
-        - 'actions/setup-go@v7.0.0'
+        - 'actions/setup-go@v7.1.0'
     '.github/workflows/macos-bootstrap-x86_64.yml':
         - 'actions/checkout@v7.0.1'
-        - 'actions/setup-go@v7.0.0'
+        - 'actions/setup-go@v7.1.0'
         - 'actions/upload-artifact@v7.0.2'
     '.github/workflows/macos-build-bootstrap-image.yml':
         - 'actions/checkout@v7.0.1'
-        - 'actions/setup-go@v7.0.0'
+        - 'actions/setup-go@v7.1.0'
     '.github/workflows/macos-build-payload.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/upload-artifact@v7.0.2'
@@ -114,7 +114,7 @@ workflows:
         - 'actions/upload-artifact@v7.0.2'
     '.github/workflows/macos-selftest.yml':
         - 'actions/checkout@v7.0.1'
-        - 'actions/setup-go@v7.0.0'
+        - 'actions/setup-go@v7.1.0'
     '.github/workflows/pr.yml': []
     '.github/workflows/release.yml':
         - 'actions/download-artifact@v8.0.2'
@@ -197,9 +197,9 @@ workflows:
     '.github/workflows/windows-release.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/setup-go@v7.1.0'
-        - 'actions/setup-node@v7.1.0'
+        - 'actions/setup-node@v7.2.0'
         - 'azure/login@v3.1.0'
-        - 'softprops/action-gh-release@v3.0.4'
+        - 'softprops/action-gh-release@v3.0.5'
     '.github/workflows/windows-soak-ledger.yml':
         - 'actions/checkout@v7.0.1'
     '.github/workflows/windows-vm-first-hosted.yml':
@@ -272,19 +272,14 @@ dependencies:
         commit: 'sha1-0f4a354dd5547a28c70b7853dbd95d5b67886e73'
         owner_id: 44036562
         repo_id: 192625306
-    'actions/setup-go@v7.0.0':
-        ref: 'v7.0.0'
-        commit: 'sha1-b7ad1dad31e06c5925ef5d2fc7ad053ef454303e'
-        owner_id: 44036562
-        repo_id: 192624594
     'actions/setup-go@v7.1.0':
         ref: 'v7.1.0'
         commit: 'sha1-d8cbb8045d7f43706b9177cceb36c1f91a6644d5'
         owner_id: 44036562
         repo_id: 192624594
-    'actions/setup-node@v7.1.0':
-        ref: 'v7.1.0'
-        commit: 'sha1-949feb2413d6458794dcd2491c4babbbce0c15c1'
+    'actions/setup-node@v7.2.0':
+        ref: 'v7.2.0'
+        commit: 'sha1-8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce'
         owner_id: 44036562
         repo_id: 189476904
     'actions/setup-python@v7.1.0':
@@ -351,9 +346,9 @@ dependencies:
         commit: 'sha1-e3de266d830a87de7ef0d2a8fd0427848d6e58f1'
         owner_id: 1940490
         repo_id: 260749683
-    'embarkstudios/cargo-deny-action@v2.1.2':
-        ref: 'v2.1.2'
-        commit: 'sha1-70f81531115945ba6eb6b941ec9d39d063438eb9'
+    'embarkstudios/cargo-deny-action@v2.1.5':
+        ref: 'v2.1.5'
+        commit: 'sha1-bb119f768ea239e765aeaef5769558d4f21213aa'
         owner_id: 44887257
         repo_id: 228054692
     'extractions/setup-crate@0551596312d4008a6dfbc4d3c38fa20eaef46d2d':
@@ -373,14 +368,14 @@ dependencies:
         commit: 'sha1-79327416609af08178ad73b352877e51450790b3'
         owner_id: 19473042
         repo_id: 211923252
-    'github/codeql-action@9b3254085494b55a0f7c4c2b3d2d52cc712ce370':
-        ref: 'v4.39.1'
-        commit: 'sha1-9b3254085494b55a0f7c4c2b3d2d52cc712ce370'
+    'github/codeql-action@33d7b85da1a04171e211befe2c739303b9a4c066':
+        ref: 'v4.39.3'
+        commit: 'sha1-33d7b85da1a04171e211befe2c739303b9a4c066'
         owner_id: 9919
         repo_id: 259445878
-    'softprops/action-gh-release@v3.0.4':
-        ref: 'v3.0.4'
-        commit: 'sha1-8a0cd651e5b2365bd640854a3fa5dfc70e4875f3'
+    'softprops/action-gh-release@v3.0.5':
+        ref: 'v3.0.5'
+        commit: 'sha1-88b783939ccdbabad21b9a37510aed7fad5f2e60'
         owner_id: 2242
         repo_id: 204253808
     'swatinem/rust-cache@v2.9.3':
@@ -388,9 +383,9 @@ dependencies:
         commit: 'sha1-d1527c8f67ef9af357290475d4af4b0fab8f12e0'
         owner_id: 580492
         repo_id: 298565987
-    'taiki-e/install-action@v2.90.13':
-        ref: 'v2.90.13'
-        commit: 'sha1-b581dad4aab2de49d9f6c9a8dfadeeef765c8960'
+    'taiki-e/install-action@v2.91.0':
+        ref: 'v2.91.0'
+        commit: 'sha1-6b1983e84476c97f6b18dcdbcd440e2c7b9cb579'
         owner_id: 43724913
         repo_id: 442947557
     'ublue-os/remove-unwanted-software@v9':
@@ -398,10 +393,10 @@ dependencies:
         commit: 'sha1-cc0becac701cf642c8f0a6613bbdaf5dc36b259e'
         owner_id: 120078124
         repo_id: 698502747
-    'zizmorcore/zizmor-action@v0.8.1':
-        ref: 'v0.8.1'
-        commit: 'sha1-45d7276c9ca790aabd705e31ca99c6185c3e76dd'
+    'zizmorcore/zizmor-action@v0.9.2':
+        ref: 'v0.9.2'
+        commit: 'sha1-1b4550e929643b8b26a62303c6bd64814271a4f1'
         owner_id: 210636713
         repo_id: 985558803
         uses:
-            - 'github/codeql-action@9b3254085494b55a0f7c4c2b3d2d52cc712ce370'
+            - 'github/codeql-action@33d7b85da1a04171e211befe2c739303b9a4c066'
