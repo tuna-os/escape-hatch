@@ -10,6 +10,11 @@
       "reason": "The kernel is signed with secureblue's own Secure Boot key (O=secureblue, CN=secureblue secureboot key). The Windows deployer can enroll only the shim/Universal Blue keys, so the probe rejects it as not-offerable.",
       "evidence": "https://github.com/tuna-os/escape-hatch/actions/runs/50256401446",
       "recheck": "2027-03-19"
+    },
+    "secureblue/kinoite-main-hardened": {
+      "reason": "The kernel is signed with secureblue's own secure boot key (unknown kernel signer), so the deployer cannot enroll its key.",
+      "evidence": "https://github.com/tuna-os/escape-hatch/actions/runs/50256401446",
+      "recheck": "2027-03-19"
     }
   }
 }
