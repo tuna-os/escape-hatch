@@ -68,7 +68,8 @@ jobs:
           global-json-file: windows/shell/global.json
       # NuGet packages only: restore still resolves every version from the
       # project files, so a cache hit changes download time, not inputs.
-      - uses: actions/cache@v6.1.0 # zizmor: ignore[cache-poisoning] NuGet download cache only; restore resolves every version from the project files
+      - uses: actions/cache/restore@v6.1.0 # zizmor: ignore[cache-poisoning] NuGet download cache only; restore resolves every version from the project files
+        id: nuget
         with:
           path: ~/.nuget/packages
           key: nuget-${{ runner.os }}-${{ hashFiles('windows/shell/global.json', 'windows/shell/Directory.Build.props', 'windows/shell/**/*.csproj') }}
@@ -83,6 +84,13 @@ jobs:
       - name: Publish the tunaos shell
         working-directory: windows/shell
         run: dotnet publish Wootc.Shell/Wootc.Shell.csproj --configuration Release --runtime win-x64 -p:Platform=x64 -p:NativeBuildId=${{ github.sha }} -p:NativeBrandId=tunaos --output ../out/msix-bundle
+      # Save from main only: tag, release and PR refs each stored their own
+      # copy of this same key. Those refs still restore main's cache.
+      - uses: actions/cache/save@v6.1.0
+        if: github.ref == 'refs/heads/main' && steps.nuget.outputs.cache-hit != 'true'
+        with:
+          path: ~/.nuget/packages
+          key: ${{ steps.nuget.outputs.cache-primary-key }}
       - name: Build the engine into the bundle
         working-directory: windows/app
         shell: pwsh
