@@ -315,6 +315,20 @@ jobs:
           & ./app/partition-policy.tests.ps1
           & ./app/partition-policy-linux-room.tests.ps1
 
+  release-first-run-unit:
+    name: Windows release first-run script (mocked)
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run the mocked release first-run test
+        shell: powershell
+        run: |
+          & ./tests/unit/test-release-first-run.ps1
+          if (-not $?) { throw 'test-release-first-run failed' }
+
   lint:
     name: lint (shellcheck + yamllint)
     runs-on: ubuntu-latest

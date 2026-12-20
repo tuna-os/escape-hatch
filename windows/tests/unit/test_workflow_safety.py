@@ -169,6 +169,13 @@ class WorkflowSafety(unittest.TestCase):
         self.assertLess(source.index('- name: keep the unsigned MSIX out of the release'),
                         source.index('- name: check assets and write SHA256SUMS'))
 
+    def test_windows_ci_runs_the_release_first_run_unit_test(self):
+        source = (WORKFLOWS / 'windows-ci.yml').read_text()
+        job = block(source, 'release-first-run-unit:')
+        self.assertIn('tests/unit/test-release-first-run.ps1', job)
+        self.assertIn('shell: powershell', job)
+        self.assertNotIn('if:', job)
+
     def test_preview_executables_are_signed_before_they_are_recorded(self):
         source = (WORKFLOWS / 'windows-winui-preview.yml').read_text()
         order = [source.index(f'- name: {n}') for n in (
