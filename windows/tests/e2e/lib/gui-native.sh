@@ -15,6 +15,12 @@
 #   robocopy  a copy into the same directory. Only when the runner could not
 #             obtain the pinned Inno compiler, and never silently: the run says
 #             so and the native-shell assertion names the method.
+#   msix      --msix-package (lib/msix.sh): the dev-signed EscapeHatch.msix that
+#             e2e-hosted.yml's native-shell job packs from the same bundle,
+#             installed for the autologged user. Windows owns the folder
+#             (C:\Program Files\WindowsApps\EscapeHatch.EscapeHatch_*), so the
+#             path assertions below follow it. Checklist item 3 of
+#             windows/docs/msix.md.
 #
 # Elevation (NATIVE_UNELEVATED):
 #   1  the default. launch-gui.cmd runs from a /RL LIMITED task as the
@@ -73,7 +79,7 @@ gui_launcher_ps() {
 # Validates the two native options. Prints nothing; returns 1 on a bad value.
 gui_native_options_valid() {
     case "${NATIVE_UNELEVATED:-}" in 0|1) ;; *) return 1 ;; esac
-    case "${NATIVE_INSTALLER:-}" in inno|robocopy) ;; *) return 1 ;; esac
+    case "${NATIVE_INSTALLER:-}" in inno|robocopy|msix) ;; *) return 1 ;; esac
 }
 
 # The launch task's run level: LIMITED for an unelevated native shell,
@@ -105,6 +111,13 @@ gui_native_installer_file() {
 # setup (setup.iss), which the OEM cell installs (lib/oem-native-summary.sh).
 gui_native_bundle_ps() {
     [[ "${NATIVE_BRAND:-}" =~ ^[a-z]+$ ]] || return 1
+    if [ "${NATIVE_INSTALLER:-}" = msix ]; then
+        # Windows, not the installer, picks the folder: ask it.
+        # shellcheck disable=SC2016
+        printf '%s\n' '$bundle = (Get-AppxPackage -AllUsers -Name EscapeHatch.EscapeHatch | Select-Object -First 1).InstallLocation' \
+            'if (-not $bundle) { throw "the MSIX is not registered" }'
+        return 0
+    fi
     local parent="${NATIVE_BUNDLE_PARENT:-wootc Native Preview}"
     case "$parent" in
         'wootc Native Preview'|'wootc Native') ;;
@@ -170,6 +183,11 @@ gui_native_installed_proven() {
         robocopy)
             printf '%s\n' "$out" | grep -qx 'install-method: robocopy' || return 1
             ;;
+        msix)
+            # The identity the Store reserved, as Get-AppxPackage reports it.
+            printf '%s\n' "$out" | grep -qx 'install-method: msix' || return 1
+            printf '%s\n' "$out" | grep -qE '^msix-identity: EscapeHatch\.EscapeHatch EscapeHatch\.EscapeHatch_fjygz19jrdjsa CN=00398F6B-4DAD-4526-90A6-2903E9F842C0 [0-9]+(\.[0-9]+){3}$' || return 1
+            ;;
         *) return 1 ;;
     esac
 }
@@ -178,7 +196,7 @@ gui_native_installed_proven() {
 gui_native_shell_path_proven() {
     local out="${1:-}"
     out="${out//$'\r'/}"
-    printf '%s\n' "$out" | grep -qiE "^native-shell-path: [A-Z]:\\\\Program Files\\\\wootc Native Preview\\\\${NATIVE_BRAND:-?}\\\\bundle\\\\Wootc\\.Shell\\.exe$"
+    printf '%s\n' "$out" | grep -qiE "^native-shell-path: $(gui_native_integrity_path_re 'Wootc\.Shell\.exe')$"
 }
 
 # Polls a guest rc file written by a detached cmd.exe until VERDICT_FN says
@@ -286,21 +304,27 @@ gui_native_stage_package() {
     bundle_ps=$(gui_native_bundle_ps) || { fail "native package brand is invalid: '${NATIVE_BRAND:-}'"; return 1; }
     gui_native_options_valid || { fail "native options are invalid: installer '${NATIVE_INSTALLER:-}', unelevated '${NATIVE_UNELEVATED:-}'"; return 1; }
     step "Installing the native shell package (brand $NATIVE_BRAND, by $NATIVE_INSTALLER) in the guest..."
-    # A fresh destination: preview.iss refuses an existing one, and a copy
-    # must not merge into stale files.
-    # shellcheck disable=SC2016
-    out=$(qga_powershell '$ErrorActionPreference = "Stop"
+    # The MSIX has no destination to clear: Windows owns its folder, and
+    # msix_install replaces any earlier registration.
+    if [ "$NATIVE_INSTALLER" != msix ]; then
+        # A fresh destination: preview.iss refuses an existing one, and a copy
+        # must not merge into stale files.
+        # shellcheck disable=SC2016
+        out=$(qga_powershell '$ErrorActionPreference = "Stop"
 '"$bundle_ps"'
 $owner = Split-Path -Parent $bundle
 if (Test-Path -LiteralPath $owner) { Remove-Item -LiteralPath $owner -Recurse -Force }
 if (Test-Path -LiteralPath $owner) { throw "stale native destination remains" }
 Write-Output "native-destination-clear"' 2>&1) || true
-    printf '%s' "$out" | grep -q 'native-destination-clear' || {
-        printf '%s\n' "$out" | sed 's/^/    native: /'
-        infra_fail "could not clear the native package destination in the guest"
-        return 1
-    }
-    if [ "$NATIVE_INSTALLER" = inno ]; then
+        printf '%s' "$out" | grep -q 'native-destination-clear' || {
+            printf '%s\n' "$out" | sed 's/^/    native: /'
+            infra_fail "could not clear the native package destination in the guest"
+            return 1
+        }
+    fi
+    if [ "$NATIVE_INSTALLER" = msix ]; then
+        msix_install || return 1
+    elif [ "$NATIVE_INSTALLER" = inno ]; then
         gui_native_inno_install || return 1
     else
         warn "  NOT the preview installer: the package is copied with robocopy because the runner could not obtain the pinned Inno compiler"
@@ -318,6 +342,7 @@ $owner = Split-Path -Parent $bundle
 $m = Get-Content -LiteralPath (Join-Path $bundle "native-package.json") -Raw | ConvertFrom-Json
 $recorded = @($m.files.PSObject.Properties).Count
 $present = @(Get-ChildItem -LiteralPath $bundle -Recurse -File -Force | Where-Object { $_.Name -ne "native-package.json" }).Count
+'"$(msix_verify_ps)"'
 Write-Output ("package-files: recorded=" + $recorded + " present=" + $present)
 foreach ($f in "Wootc.Shell.exe","wootc-engine.exe") {
     $h = (Get-FileHash -LiteralPath (Join-Path $bundle $f) -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -332,7 +357,7 @@ $hive = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive
 $entry = $hive.OpenSubKey("SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\" + $appId)
 if ($entry) { Write-Output ("inno-uninstall-entry: " + $appId + " " + $entry.GetValue("InstallLocation")); $entry.Close() }
 $hive.Close()
-Write-Output ("inno-uninstallers: " + @(Get-ChildItem -LiteralPath $owner -Filter "unins*.exe" -File -Force).Count)
+if ($msix) { Write-Output "inno-uninstallers: 0" } else { Write-Output ("inno-uninstallers: " + @(Get-ChildItem -LiteralPath $owner -Filter "unins*.exe" -File -Force).Count) }
 $envKey = "HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment"
 Set-ItemProperty -LiteralPath $envKey -Name WOOTC_E2E_DRIVE -Value "1" -Type String
 Set-ItemProperty -LiteralPath $envKey -Name WOOTC_PRELOAD -Value "0" -Type String
@@ -349,7 +374,9 @@ Write-Output "native-package-installed"' 2>&1) || true
         infra_fail "the native shell package is not provably installed (by $NATIVE_INSTALLER) and provisioned in the guest"
         return 1
     fi
-    if [ "$NATIVE_INSTALLER" = inno ]; then
+    if [ "$NATIVE_INSTALLER" = msix ]; then
+        pass "Native shell installed as the dev-signed MSIX under the package folder Windows owns (brand $NATIVE_BRAND); engine switches machine-wide; UAC non-interactive"
+    elif [ "$NATIVE_INSTALLER" = inno ]; then
         pass "Native shell installed by the preview installer under Program Files (brand $NATIVE_BRAND; uninstall entry registered); engine switches machine-wide; UAC non-interactive"
     else
         warn "Native shell copied with robocopy (NOT the preview installer) under Program Files (brand $NATIVE_BRAND); engine switches machine-wide; UAC non-interactive"
@@ -428,6 +455,10 @@ PS
 
 # The package path a probe line must name, as an ERE (case-insensitive).
 gui_native_integrity_path_re() {
+    if [ "${NATIVE_INSTALLER:-}" = msix ]; then
+        printf '%s' "[A-Z]:\\\\Program Files\\\\WindowsApps\\\\EscapeHatch\\.EscapeHatch_[^\\\\]+\\\\$1"
+        return
+    fi
     printf '%s' "[A-Z]:\\\\Program Files\\\\wootc Native Preview\\\\${NATIVE_BRAND:-?}\\\\bundle\\\\$1"
 }
 
@@ -485,5 +516,12 @@ gui_native_observe_integrity() {
     elif [ "$GUI_NATIVE_ENGINE_ELEVATED_PROVEN" = false ] && gui_native_engine_elevated_proven "$out"; then
         GUI_NATIVE_ENGINE_ELEVATED_PROVEN=true
         product_pass native-engine-elevated "The install-session wootc-engine.exe runs elevated at high integrity (0x3000) for the shell's own user, through runas with ConsentPromptBehaviorAdmin=0"
+    fi
+    # Checklist item 4: the path regex above already demands the package
+    # folder under WindowsApps, so the same proof is the item's proof.
+    if [ "${NATIVE_INSTALLER:-}" = msix ] && [ "$GUI_NATIVE_ENGINE_ELEVATED_PROVEN" = true ] && [ "${MSIX_ITEM4_DONE:-false}" = false ]; then
+        MSIX_ITEM4_DONE=true
+        msix_item PASS 4 "wootc-engine.exe ran elevated (high integrity) from the package folder under C:\\Program Files\\WindowsApps\\EscapeHatch.EscapeHatch_*; the shell started unelevated"
+        product_pass msix-item-4 "MSIX checklist item 4: the elevated engine runs from the package folder (runas, ConsentPromptBehaviorAdmin=0; no secure-desktop prompt)"
     fi
 }

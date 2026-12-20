@@ -18,6 +18,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 PACKAGE = ROOT / 'tests/e2e/native-package.py'
 MODULE = ROOT / 'tests/e2e/lib/gui-native.sh'
+MSIX_MODULE = ROOT / 'tests/e2e/lib/msix.sh'
 BRAND_SCRIPT = ROOT / 'tests/e2e/e2e-brand.sh'
 WORKFLOW = (ROOT.parent / '.github/workflows/windows-e2e-hosted.yml').read_text()
 BUILD = '0123456789abcdef0123456789abcdef01234567'
@@ -448,7 +449,7 @@ class WorkflowTests(unittest.TestCase):
         # signs with a new key: run 44920191678 attempt 2 installed attempt 1's
         # engine and refused its own manifest ("signature is invalid").
         names = re.findall(r'^\s+(NATIVE_\w+_ARTIFACT): (.*)$', WORKFLOW, re.M)
-        self.assertEqual(len(names), 6, names)
+        self.assertEqual(len(names), 8, names)
         for variable, value in names:
             self.assertTrue(value.endswith('-${{ github.run_id }}-${{ github.run_attempt }}'), (variable, value))
         for job, peer in (('native-shell', "${{ inputs.native_proof && 'native-shell GUI acceptance' || 'e2e' }}"),
@@ -510,6 +511,145 @@ class WorkflowTests(unittest.TestCase):
                              ('ghcr.io/tuna-os/yellowfin:gnome', 'wootc')):
             result = subprocess.run(['bash', str(BRAND_SCRIPT), image], text=True, capture_output=True)
             self.assertEqual(result.stdout.strip(), brand, result.stderr)
+
+
+PACKAGE_ROOT = 'C:\\Program Files\\WindowsApps\\EscapeHatch.EscapeHatch_0.0.1.0_x64__fjygz19jrdjsa\\'
+FAMILY = 'EscapeHatch.EscapeHatch_fjygz19jrdjsa'
+PUBLISHER = 'CN=00398F6B-4DAD-4526-90A6-2903E9F842C0'
+
+
+class MsixInstallTests(unittest.TestCase):
+    """--msix-package: the guest installs the dev-signed MSIX instead of the
+    preview installer (checklist item 3 of issue #92, windows/docs/msix.md)."""
+    INSTALLED = '\r\n'.join([
+        'package-files: recorded=212 present=212',
+        'package-digests: Wootc.Shell.exe wootc-engine.exe',
+        'package-brand: bluefin',
+        'package-build: ' + BUILD,
+        'install-method: msix',
+        f'msix-identity: EscapeHatch.EscapeHatch {FAMILY} {PUBLISHER} 0.0.1.0',
+        'machine-env: WOOTC_E2E_DRIVE=1 WOOTC_PRELOAD=0',
+        'uac: ConsentPromptBehaviorAdmin=0',
+        'native-package-installed', ''])
+
+    def installed(self, out):
+        return shell('gui_native_installed_proven "$OUT"', OUT=out, NATIVE_BRAND='bluefin',
+                     NATIVE_INSTALLER='msix').returncode
+
+    def test_msix_is_a_valid_installer_option(self):
+        self.assertEqual(shell('gui_native_options_valid', NATIVE_INSTALLER='msix', NATIVE_UNELEVATED='1').returncode, 0)
+
+    def test_the_bundle_is_where_windows_put_the_package(self):
+        result = shell('gui_native_bundle_ps', NATIVE_BRAND='bluefin', NATIVE_INSTALLER='msix')
+        self.assertEqual(result.returncode, 0)
+        self.assertIn('Get-AppxPackage -AllUsers -Name EscapeHatch.EscapeHatch', result.stdout)
+        self.assertNotIn('ProgramW6432', result.stdout)
+
+    def test_a_package_registered_under_the_reserved_identity_passes(self):
+        self.assertEqual(self.installed(self.INSTALLED), 0)
+
+    def test_a_wrong_identity_or_a_missing_identity_is_refused(self):
+        self.assertNotEqual(self.installed(self.INSTALLED.replace(FAMILY, 'Other.App_abcdefghijklm')), 0)
+        self.assertNotEqual(self.installed(self.INSTALLED.replace(PUBLISHER, 'CN=someone')), 0)
+        self.assertNotEqual(self.installed(self.INSTALLED.replace(f'msix-identity: EscapeHatch.EscapeHatch {FAMILY} {PUBLISHER} 0.0.1.0\r\n', '')), 0)
+        # An Inno install is not an MSIX install.
+        self.assertNotEqual(self.installed(self.INSTALLED.replace('install-method: msix', 'install-method: inno')), 0)
+
+    def test_the_shell_must_run_from_the_package_folder(self):
+        call = 'gui_native_shell_path_proven "$OUT"'
+        good = 'native-shell-path: ' + PACKAGE_ROOT + 'Wootc.Shell.exe\r\n'
+        self.assertEqual(shell(call, OUT=good, NATIVE_BRAND='bluefin', NATIVE_INSTALLER='msix').returncode, 0)
+        for bad in (good.replace('WindowsApps', 'Temp'), good.replace('EscapeHatch.EscapeHatch_', 'Other.App_'),
+                    'native-shell-path: C:\\Program Files\\wootc Native Preview\\bluefin\\bundle\\Wootc.Shell.exe\r\n'):
+            self.assertNotEqual(shell(call, OUT=bad, NATIVE_BRAND='bluefin', NATIVE_INSTALLER='msix').returncode, 0, bad)
+        # The preview installer's folder is no longer the right one.
+        self.assertNotEqual(shell(call, OUT=good, NATIVE_BRAND='bluefin', NATIVE_INSTALLER='inno').returncode, 0)
+
+    def test_the_elevated_engine_must_run_from_the_package_folder(self):
+        sid = 'S-1-5-21-1-2-3-1001'
+        shell_line = f'native-integrity: role=shell pid=4 rid=0x2000 elevated=0 sid={sid} path={PACKAGE_ROOT}Wootc.Shell.exe'
+        engine = f'native-integrity: role=engine-install pid=9 rid=0x3000 elevated=1 sid={sid} path={PACKAGE_ROOT}wootc-engine.exe'
+        call = 'gui_native_engine_elevated_proven "$OUT"'
+        out = '\r\n'.join([shell_line, engine, 'native-integrity-done', ''])
+        self.assertEqual(shell(call, OUT=out, NATIVE_BRAND='bluefin', NATIVE_INSTALLER='msix').returncode, 0)
+        moved = out.replace(PACKAGE_ROOT + 'wootc-engine.exe', 'C:\\wootc\\install\\wootc-engine.exe')
+        self.assertNotEqual(shell(call, OUT=moved, NATIVE_BRAND='bluefin', NATIVE_INSTALLER='msix').returncode, 0)
+
+
+class MsixChecklistTests(unittest.TestCase):
+    """Each checklist line is PASS, FAIL or NOT RUN with its item number."""
+
+    def item(self, call, **env):
+        return subprocess.run(['bash', '-c', f"source '{MODULE}'; source '{MSIX_MODULE}'; {call}"],
+                              env=dict(os.environ, **env), text=True, capture_output=True)
+
+    def test_manual_items_print_not_run_with_their_number_and_reason(self):
+        out = self.item('msix_not_run_items').stdout
+        self.assertIn('NOT RUN: manual checklist item 6:', out)
+        self.assertIn('NOT RUN: manual checklist item 8:', out)
+        self.assertIn('USB', out)
+        self.assertIn('recovery task', out)
+
+    def test_item_lines_name_the_item(self):
+        pass_out = self.item('msix_item NOT_RUN 7 "needs uninstall_check"').stdout
+        self.assertEqual(pass_out.strip(), 'NOT RUN: checklist item 7: needs uninstall_check')
+
+    def test_the_package_removal_proof_needs_every_claim(self):
+        good = '\r\n'.join(['msix-removed: registered=0', 'msix-folder: gone', 'msix-scheme: unresolved',
+                            'wootc-state: install=absent state=absent', 'msix-removal-done', ''])
+        run = lambda out: self.item('msix_removal_proven "$OUT"', OUT=out).returncode
+        self.assertEqual(run(good), 0)
+        for line in ('msix-removed: registered=0', 'msix-folder: gone', 'msix-scheme: unresolved', 'msix-removal-done'):
+            self.assertNotEqual(run(good.replace(line + '\r\n', '')), 0, line)
+        self.assertNotEqual(run(good.replace('registered=0', 'registered=1')), 0)
+        self.assertNotEqual(run(good.replace('install=absent', 'install=present')), 0)
+        self.assertNotEqual(run(''), 0)
+
+
+class MsixWiringTests(unittest.TestCase):
+    RUNNER = (ROOT / 'tests/e2e/run-e2e.sh').read_text()
+    CALLER = ROOT.parent / '.github/workflows/windows-e2e-msix.yml'
+
+    def test_the_reusable_workflow_takes_msix_package_and_defaults_it_off(self):
+        self.assertIn('msix_package: { type: boolean, default: false }', WORKFLOW)
+        self.assertIn('[ "${{ inputs.msix_package }}" = "true" ] && FLAGS+=(--msix-package)', WORKFLOW)
+        self.assertIn("WOOTC_E2E_NATIVE_INSTALLER: ${{ inputs.msix_package && 'msix' || env.WOOTC_E2E_NATIVE_INSTALLER }}", WORKFLOW)
+
+    def test_the_msix_is_packed_in_the_native_shell_job_from_the_same_bundle(self):
+        start = WORKFLOW.index('\n  native-shell:\n')
+        native = WORKFLOW[start:WORKFLOW.index('\n  e2e:\n')]
+        self.assertIn('./shell/packaging/msix/build-msix.ps1', native)
+        self.assertIn('-PackageDirectory out/native-shell', native)
+        # Dev-signed as the spike does: no certificate, no unsigned package.
+        self.assertNotIn('-Unsigned', native)
+        self.assertNotIn('-CertificatePfx', native)
+        # The artifact exists before the installer artifact the e2e job waits for.
+        self.assertLess(native.index('name: ${{ env.NATIVE_MSIX_ARTIFACT }}'), native.index('name: ${{ env.NATIVE_INSTALLER_ARTIFACT }}'))
+
+    def test_the_runner_requires_the_msix_items(self):
+        self.assertIn('--msix-package)', self.RUNNER)
+        self.assertIn('RESULT_REQUIRED="$RESULT_REQUIRED,msix-item-4,msix-item-5"', self.RUNNER)
+        self.assertIn('msix-item-7', self.RUNNER)
+        results = (ROOT / 'tests/e2e/lib/results.py').read_text()
+        for name in ('msix-item-4', 'msix-item-5', 'msix-item-7'):
+            self.assertIn(f"'{name}'", results)
+
+    def test_the_dispatch_entry_point_calls_the_reusable_workflow(self):
+        text = self.CALLER.read_text()
+        self.assertIn('workflow_dispatch:', text)
+        self.assertNotIn('schedule:', text)
+        self.assertNotIn('pull_request', text)
+        self.assertRegex(text, r'uses: \S*/\.github/workflows/windows-e2e-hosted\.yml')
+        self.assertIn('msix_package: true', text)
+        self.assertIn('gui_install: true', text)
+        top = text[text.index('\npermissions:'):text.index('\njobs:')]
+        self.assertIn('contents: read', top)
+        self.assertNotIn('write', top)
+        self.assertNotIn('secrets', text)
+
+    def test_the_nightly_and_release_gate_are_unchanged(self):
+        for name in ('windows-e2e-nightly.yml', 'windows-release.yml'):
+            self.assertNotIn('msix_package', (ROOT.parent / '.github/workflows' / name).read_text(), name)
 
 
 if __name__ == '__main__':

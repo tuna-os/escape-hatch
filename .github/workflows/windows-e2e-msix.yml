@@ -1,0 +1,48 @@
+name: E2E MSIX (manual)
+
+# Checklist item 3 of windows/docs/msix.md (issue #92): the hosted KVM Windows
+# VM E2E with the app installed as the dev-signed MSIX instead of the preview
+# installer. A person dispatches it; nothing schedules it, and the nightly and
+# the release gate do not call it.
+#
+# It runs the checklist items a disposable VM can do:
+#   1 trust the dev certificate and install   2 start through the package id
+#   4 the elevated engine runs from WindowsApps
+#   5 C:\wootc state, ESP entries, the one-time BCD entry, one deployer boot
+#   7 the uninstall flow, then Remove-AppxPackage (when uninstall_check is set)
+# Items 6 (real USB write) and 8 (update over a step-5 install) print
+# "NOT RUN: manual checklist item N". The dev certificate is made in the run
+# and never ships; no secret is used.
+
+on:
+  workflow_dispatch:
+    inputs:
+      image:       { description: bootc image, default: 'ghcr.io/tuna-os/yellowfin:gnome' }
+      win_version: { description: 'Dockur version (11, 10, 11e, 11l)', default: '11' }
+      use_base_image: { description: 'Restore cached Windows base image (false = full install)', type: boolean, default: true }
+      uninstall_check: { description: 'Run the app uninstall flow, then Remove-AppxPackage (checklist item 7)', type: boolean, default: true }
+
+permissions:
+  contents: read
+  packages: read                 # granted through to the reusable e2e-hosted (base-image pull)
+  actions: read                  # e2e-hosted's native jobs list this run's artifacts
+
+concurrency:
+  group: e2e-msix-${{ github.event.inputs.image || 'default' }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    working-directory: windows
+
+jobs:
+  e2e:
+    uses: $/.github/workflows/windows-e2e-hosted.yml
+    with:
+      image:       ${{ inputs.image || 'ghcr.io/tuna-os/yellowfin:gnome' }}
+      win_version: ${{ inputs.win_version || '11' }}
+      case_name: msix
+      use_base_image: ${{ inputs.use_base_image }}
+      gui_install: true
+      msix_package: true
+      uninstall_check: ${{ inputs.uninstall_check }}

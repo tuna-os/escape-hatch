@@ -13,7 +13,10 @@ hosted runner installed, started and removed it in run
 [47474207180](https://github.com/tuna-os/media-writer/actions/runs/47474207180). On 2026-12-15, run
 [49575804255](https://github.com/tuna-os/escape-hatch/actions/runs/49575804255) did the same steps again on the bundle of
 the pull request. The [test checklist](#test-checklist) gives the status of each
-step. The MSI and the setup program stay the packages that persons
+step. On 2026-12-20, no full pass of the eight steps on a VM had been
+recorded. The workflow `windows-e2e-msix.yml` runs items 4, 5 and 7 on a
+disposable VM. It has no run id yet, so those items are unproven. Items 6
+and 8 stay manual. The MSI and the setup program stay the packages that persons
 install today.
 
 ## What the package holds
@@ -84,6 +87,15 @@ checklist item N`.
 Each status below is "proven", "unproven" or "not run". A status is
 "proven" only when a run id shows it.
 
+Items 4, 5 and 7 also have a VM run. The workflow `windows-e2e-msix.yml`
+("E2E MSIX (manual)", `workflow_dispatch` only) calls the hosted KVM E2E
+with `msix_package` and `gui_install`. The guest installs the dev-signed
+MSIX from the same bundle instead of the preview installer, starts the
+shell through its package application id, and the engine elevates by
+itself. The run prints one `PASS`, `FAIL` or `NOT RUN` line for each item,
+with its number. The code is `tests/e2e/lib/msix.sh`. The nightly and the
+release gate do not call it.
+
 1. **Trust and install.** Import `EscapeHatch-dev.cer` into Local
    Machine, Trusted People. Install the package with
    `Add-AppxPackage .\EscapeHatch.msix`. The package must show in
@@ -114,12 +126,20 @@ Each status below is "proven", "unproven" or "not run". A status is
    `allowElevation`.
    - Not run. A hosted runner has no person to accept UAC, and the
      engine changes disks.
+   - The engine as administrator from the package folder, in the VM E2E:
+     unproven. The VM E2E is wired in this change and has no run id yet.
+     The test accepts the `runas` elevation of the engine
+     (`ConsentPromptBehaviorAdmin=0`). It does not show the UAC prompt on
+     the secure desktop, so the prompt itself stays a manual check.
 5. **ESP and BCD.** Let the move write the boot files. The engine must
    write its state to `C:\wootc`. It must write the ESP entries and add
    the one-time BCD entry. The build without a package does the same.
    Restart. The
    computer must start the deployer one time, and then Windows again.
-   - Not run. This step needs a disposable disk and restarts.
+   - Not run by hand. This step needs a disposable disk and restarts.
+   - The ESP and BCD write from the package, in the VM E2E: unproven. The
+     VM E2E is wired in this change and has no run id yet. It reuses the
+     Phase-1 and Phase-2 checks of the E2E.
 6. **USB write.** In the USB installer mode, select a disposable USB
    device. The helper must ask for administrator rights, download the
    image and write the device. The device must start a test computer.
@@ -131,7 +151,12 @@ Each status below is "proven", "unproven" or "not run". A status is
    - Removal, the package folder and the link scheme on a hosted
      runner: proven, run [47474207180](https://github.com/tuna-os/media-writer/actions/runs/47474207180). The runner
      removes the package with `Remove-AppxPackage`, not in Settings.
-   - The uninstall flow of the app: not run.
+   - The uninstall flow of the app: not run by hand.
+   - The uninstall flow, then `Remove-AppxPackage`, in the VM E2E
+     (`uninstall_check`): unproven. The VM E2E is wired in this change and
+     has no run id yet. `C:\wootc\install` and `state.json` must be gone.
+     `root.disk` stays under `C:\wootc\disks`, because the uninstall keeps
+     the data of the user by default.
 8. **Update.** Build the package with a higher version. Install it over
    the package from step 1. Look at the recovery tasks that the engine
    registered in step 5, and record their path. This step must fail

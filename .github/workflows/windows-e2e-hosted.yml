@@ -68,6 +68,12 @@ on:
       # uninstaller and hold it to its claims (boot entries gone, ESP clean,
       # root.disk preserved, Windows reboots cleanly). Adds a Windows reboot.
       uninstall_check: { type: boolean, default: false }
+      # Item 3 of the MSIX checklist (windows/docs/msix.md): install the app in
+      # the guest as the dev-signed MSIX (built from the same shell and engine
+      # bundle) instead of the preview installer. Needs gui_install and the
+      # native frontend; it adds checklist items 4, 5 and 7 to the run's
+      # evidence and prints NOT RUN for the manual items 6 and 8.
+      msix_package: { type: boolean, default: false }
       # "Replace Windows" stage 1 proof (media-writer#35). Needs gui_install:
       # the drive directive sets replaceWindows, so the engine makes the room
       # through the same plan check as a person. run-e2e.sh then asserts the
@@ -159,6 +165,7 @@ jobs:
       NATIVE_SHELL_ARTIFACT: e2e-native-shell-${{ inputs.case_name || 'run' }}-${{ github.run_id }}-${{ github.run_attempt }}
       NATIVE_ENGINE_ARTIFACT: e2e-native-engine-${{ inputs.case_name || 'run' }}-${{ github.run_id }}-${{ github.run_attempt }}
       NATIVE_INSTALLER_ARTIFACT: e2e-native-installer-${{ inputs.case_name || 'run' }}-${{ github.run_id }}-${{ github.run_attempt }}
+      NATIVE_MSIX_ARTIFACT: e2e-native-msix-${{ inputs.case_name || 'run' }}-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -255,6 +262,33 @@ jobs:
           identity=$(python tests/e2e/native-package.py check out/native-shell)
           echo "$identity"
           [ "${identity%% files=*}" = "buildId=${{ github.sha }} brandId=$BRAND" ] || { echo "::error::the package identity is not this run's build and brand"; exit 1; }
+      # The MSIX is packed from the very bundle the installers are compiled
+      # around, and dev-signed with a one-run certificate as the spike
+      # workflow does it. It reaches the e2e job as this run's own artifact,
+      # before the installer artifact the e2e job waits for. Nothing here
+      # touches a secret or a Store.
+      - name: Pack and development-sign the MSIX from the same bundle
+        if: ${{ inputs.msix_package }}
+        shell: pwsh
+        env:
+          BRAND: ${{ steps.brand.outputs.brand }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          ./shell/packaging/msix/build-msix.ps1 -BrandId $env:BRAND -PackageDirectory out/native-shell -OutputDirectory out/native-msix -Version 0.0.1 -FileName EscapeHatch.msix
+          Get-ChildItem out/native-msix | Format-Table Name, Length
+          foreach ($f in 'EscapeHatch.msix','EscapeHatch-dev.cer') {
+            if (-not (Test-Path -LiteralPath "out/native-msix/$f" -PathType Leaf)) { throw "build-msix.ps1 wrote no $f" }
+          }
+      - name: Hand the MSIX and its certificate to the e2e job
+        if: ${{ inputs.msix_package }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: ${{ env.NATIVE_MSIX_ARTIFACT }}
+          path: |
+            windows/out/native-msix/EscapeHatch.msix
+            windows/out/native-msix/EscapeHatch-dev.cer
+          if-no-files-found: error
+          retention-days: 3
       - name: Compile the preview and production setup installers for the brand (pinned Inno Setup)
         shell: pwsh
         env:
@@ -326,6 +360,7 @@ jobs:
       NATIVE_SHELL_ARTIFACT: e2e-native-shell-${{ inputs.case_name || 'run' }}-${{ github.run_id }}-${{ github.run_attempt }}
       NATIVE_ENGINE_ARTIFACT: e2e-native-engine-${{ inputs.case_name || 'run' }}-${{ github.run_id }}-${{ github.run_attempt }}
       NATIVE_INSTALLER_ARTIFACT: e2e-native-installer-${{ inputs.case_name || 'run' }}-${{ github.run_id }}-${{ github.run_attempt }}
+      NATIVE_MSIX_ARTIFACT: e2e-native-msix-${{ inputs.case_name || 'run' }}-${{ github.run_id }}-${{ github.run_attempt }}
     outputs:
       flake_verdict: ${{ steps.flake.outputs.verdict }}
     steps:
@@ -616,6 +651,15 @@ jobs:
               echo "::error::the native-shell job did not produce the preview installer or production setup (status: $status)"; exit 1 ;;
           esac
 
+      # The installer artifact is uploaded after the MSIX, so once the step
+      # above found it, the MSIX is already there.
+      - name: Download the MSIX and its development certificate
+        if: ${{ env.NATIVE == 'true' && inputs.msix_package }}
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: ${{ env.NATIVE_MSIX_ARTIFACT }}
+          path: windows/tests/e2e/wootc-files/native-msix
+
       - name: Run the E2E (restores base image if pulled, else full install)
         env:
           # 16 GB runner: leave headroom for podman + the deployer build.
@@ -660,6 +704,8 @@ jobs:
           WOOTC_E2E_GUI_FRONTEND: ${{ inputs.gui_install && inputs.gui_frontend || '' }}
           # Native: 1 starts the shell unelevated (see gui-native.sh).
           WOOTC_E2E_NATIVE_UNELEVATED: ${{ inputs.native_unelevated && '1' || '0' }}
+          # msix: the guest installs the dev-signed MSIX, not the preview installer.
+          WOOTC_E2E_NATIVE_INSTALLER: ${{ inputs.msix_package && 'msix' || env.WOOTC_E2E_NATIVE_INSTALLER }}
           # Passed as a $-var, not interpolated into the run: block, so a
           # value containing "/`/$() in this attacker-influenceable
           # workflow_dispatch input cannot execute shell on the runner. See #154.
@@ -684,6 +730,7 @@ jobs:
           [ "${{ inputs.offline }}" = "true" ] && FLAGS+=(--offline)
           [ "${{ inputs.gui_install }}" = "true" ] && FLAGS+=(--gui-install)
           [ "${{ inputs.uninstall_check }}" = "true" ] && FLAGS+=(--uninstall-check)
+          [ "${{ inputs.msix_package }}" = "true" ] && FLAGS+=(--msix-package)
           [ "${{ inputs.replace_windows }}" = "true" ] && FLAGS+=(--replace-windows)
           [ "${{ inputs.remove_windows }}" = "true" ] && FLAGS+=(--remove-windows)
           [ "${{ inputs.mok_miss_first }}" = "true" ] && FLAGS+=(--mok-miss-first)

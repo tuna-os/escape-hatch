@@ -120,6 +120,9 @@ MOK_MISS_FIRST=false
 # see lib/standard-user.sh.
 STANDARD_USER=false
 [ "${WOOTC_E2E_NATIVE_STANDARD_USER:-0}" = 1 ] && STANDARD_USER=true
+# Install the app in the guest as the dev-signed MSIX instead of the preview
+# installer (item 3 of the MSIX checklist, windows/docs/msix.md): see lib/msix.sh.
+MSIX_PACKAGE=false
 for arg in "$@"; do
     case "$arg" in
         --skip-build)   SKIP_BUILD=true ;;
@@ -131,6 +134,7 @@ for arg in "$@"; do
         --replace-windows) REPLACE_WINDOWS=true ;;  # #35 stage 1: make room after C:, then give it back
         --remove-windows) REMOVE_WINDOWS=true ;;  # #35 stage 4: after stage 3, delete Windows; the run ends in Linux
         --mok-miss-first) MOK_MISS_FIRST=true ;;  # #286: let the first MokManager countdown run out, then recover (from Windows, or from Linux on a Fedora-signed kernel)
+        --msix-package) MSIX_PACKAGE=true ;;  # install the dev-signed MSIX, not the preview installer; run checklist items 4, 5 and 7
         --standard-user) STANDARD_USER=true ;;  # install from a standard account; type the admin password at UAC
         --fault-inject=*) FAULT_INJECT="${arg#--fault-inject=}" ; RECOVERY_CHECK=true ;;
         --recovery-check) RECOVERY_CHECK=true ;;
@@ -281,7 +285,7 @@ case "$GUI_FRONTEND" in
         NATIVE_INSTALLER="${WOOTC_E2E_NATIVE_INSTALLER:-inno}"
         NATIVE_UNELEVATED="${WOOTC_E2E_NATIVE_UNELEVATED:-1}"
         if ! gui_native_options_valid; then
-            echo "[FAIL] WOOTC_E2E_NATIVE_INSTALLER must be inno|robocopy and WOOTC_E2E_NATIVE_UNELEVATED 0|1 (got '$NATIVE_INSTALLER', '$NATIVE_UNELEVATED')" >&2
+            echo "[FAIL] WOOTC_E2E_NATIVE_INSTALLER must be inno|robocopy|msix and WOOTC_E2E_NATIVE_UNELEVATED 0|1 (got '$NATIVE_INSTALLER', '$NATIVE_UNELEVATED')" >&2
             exit 1
         fi
         if [ "$STANDARD_USER" = true ]; then
@@ -294,7 +298,27 @@ case "$GUI_FRONTEND" in
             # shellcheck source=tests/e2e/lib/standard-user.sh
             source "$SCRIPT_DIR/lib/standard-user.sh"
         fi
-        if [ "$NATIVE_INSTALLER" = inno ]; then
+        if [ "$MSIX_PACKAGE" = true ] && [ "$NATIVE_INSTALLER" != msix ]; then
+            echo "[FAIL] --msix-package needs WOOTC_E2E_NATIVE_INSTALLER=msix (got '$NATIVE_INSTALLER')" >&2
+            exit 1
+        fi
+        if [ "$NATIVE_INSTALLER" = msix ]; then
+            # The package is installed for the autologged user and the shell
+            # is started through its package application id; each of these
+            # would change what the run proves.
+            if [ "$MSIX_PACKAGE" != true ] || [ "$NATIVE_UNELEVATED" != 1 ] || [ "${RUN_PHASE3:-false}" = true ] \
+                || [ "$REPLACE_WINDOWS" = true ] || [ "$REMOVE_WINDOWS" = true ] || [ "$STANDARD_USER" = true ]; then
+                echo "[FAIL] the MSIX run needs --msix-package, an unelevated shell, and none of --phase3, --replace-windows, --remove-windows, --standard-user" >&2
+                exit 1
+            fi
+            MSIX_DIR="$SCRIPT_DIR/wootc-files/native-msix"
+            if [ ! -s "$MSIX_DIR/EscapeHatch.msix" ] || [ ! -s "$MSIX_DIR/EscapeHatch-dev.cer" ]; then
+                echo "[FAIL] --msix-package: wootc-files/native-msix must hold EscapeHatch.msix and EscapeHatch-dev.cer (build them with shell/packaging/msix/build-msix.ps1 as e2e-hosted.yml does)" >&2
+                exit 1
+            fi
+            # shellcheck source=tests/e2e/lib/msix.sh
+            source "$SCRIPT_DIR/lib/msix.sh"
+        elif [ "$NATIVE_INSTALLER" = inno ]; then
             if ! NATIVE_INSTALLER_FILE=$(gui_native_installer_file "$SCRIPT_DIR/wootc-files/native-installer" "$NATIVE_BRAND" "$NATIVE_BUILD"); then
                 echo "[FAIL] WOOTC_E2E_NATIVE_INSTALLER=inno: wootc-files/native-installer must hold exactly $NATIVE_BRAND-native-preview-$NATIVE_BUILD.exe (build it with shell/packaging/compile-preview.ps1, or set WOOTC_E2E_NATIVE_INSTALLER=robocopy to copy the package instead)" >&2
                 exit 1
@@ -332,6 +356,13 @@ if [ "$GUI_INSTALL" = true ] && [ "$RECOVERY_CHECK" = false ] && [ "$RESULT_SCEN
     # would read exactly like an elevated-shell one.
     if [ "$GUI_FRONTEND" = native ] && [ "$NATIVE_UNELEVATED" = 1 ]; then
         RESULT_REQUIRED="$RESULT_REQUIRED,native-shell-unelevated,native-engine-elevated"
+    fi
+    # An MSIX run must prove the checklist items it exists for, or its green
+    # would read exactly like a preview-installer run. Item 7 needs the
+    # uninstall flow to run first (--uninstall-check).
+    if [ "$MSIX_PACKAGE" = true ]; then
+        RESULT_REQUIRED="$RESULT_REQUIRED,msix-item-4,msix-item-5"
+        if [ "${WOOTC_E2E_UNINSTALL:-0}" = 1 ]; then RESULT_REQUIRED="$RESULT_REQUIRED,msix-item-7"; fi
     fi
     # A standard-account run must prove the account and the prompts, or its
     # green would read exactly like an administrator's run.
@@ -3301,6 +3332,9 @@ gui_install_arm() {
         # shellcheck disable=SC2016
         gui_launch_ps="$(gui_native_bundle_ps)"'
 $launch = [char]34 + (Join-Path $bundle "Wootc.Shell.exe") + [char]34'
+        # The MSIX starts through its package application id: the package
+        # folder is not one a command line can start from.
+        if [ "$NATIVE_INSTALLER" = msix ]; then gui_launch_ps="$(msix_launch_ps)"; fi
     fi
 
     qga_powershell '$ErrorActionPreference = "Stop"
@@ -3465,6 +3499,9 @@ Write-Output ("OS: " + (Get-CimInstance Win32_OperatingSystem).Caption)
         exit 1
     fi
     pass "$GUI_PROCESS.exe GUI launched in drive mode in the wootc session"
+    if [ "$NATIVE_INSTALLER" = msix ]; then
+        msix_item PASS 2 "the shell started through the package application id and wrote its readiness marker (its path under WindowsApps is checked below)"
+    fi
 
     # The task that launched the app must not launch it a SECOND time. The
     # trigger is now set in the past, so it should never fire; the delete and
@@ -5975,7 +6012,12 @@ else
     fi
     # Reversibility is half the promise: prove leaving works too (opt-in,
     # after the demo — the timelapse keeps its untouched-Windows ending).
+    if [ "$MSIX_PACKAGE" = true ]; then msix_item5_check; fi
     uninstall_check
+    if [ "$MSIX_PACKAGE" = true ]; then
+        msix_removal_check
+        msix_not_run_items
+    fi
 fi
 
 # ── Done ─────────────────────────────────────────────────────────────────────
