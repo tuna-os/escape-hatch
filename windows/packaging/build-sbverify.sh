@@ -4,6 +4,20 @@
 set -euo pipefail
 SOURCE_REV=db731f0c4dd75e112e2abdfbe9443065742e58c3
 CCAN_REV=b1f28e17227f2320d07fe052a8a48942fe17caa5
+# A dropped connection must not fail the build: retry each fetch.
+fetch_retry() {
+    local attempt
+    for attempt in 1 2 3 4 5; do
+        if git "$@"; then
+            return 0
+        fi
+        echo "git fetch failed (attempt $attempt of 5)" >&2
+        if ((attempt < 5)); then
+            sleep "$((attempt * ${SBVERIFY_FETCH_DELAY:-5}))"
+        fi
+    done
+    return 1
+}
 packaging_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 out=${1:?usage: build-sbverify.sh OUTPUT_DIRECTORY}
 out=$(realpath -m -- "$out")
@@ -12,13 +26,13 @@ trap 'rm -rf "$work"' EXIT
 mkdir -p "$out"
 git -C "$work" init -q
 git -C "$work" remote add origin https://git.kernel.org/pub/scm/linux/kernel/git/jejb/sbsigntools.git
-git -C "$work" fetch --depth=1 origin "$SOURCE_REV"
+fetch_retry -C "$work" fetch --depth=1 origin "$SOURCE_REV"
 git -C "$work" checkout --detach FETCH_HEAD
 [[ $(git -C "$work" rev-parse HEAD) == "$SOURCE_REV" ]]
 [[ $(git -C "$work" ls-tree HEAD lib/ccan.git | awk '{print $3}') == "$CCAN_REV" ]]
 git -C "$work/lib/ccan.git" init -q
 git -C "$work/lib/ccan.git" remote add origin https://github.com/rustyrussell/ccan.git
-git -C "$work/lib/ccan.git" fetch --depth=1 origin "$CCAN_REV"
+fetch_retry -C "$work/lib/ccan.git" fetch --depth=1 origin "$CCAN_REV"
 git -C "$work/lib/ccan.git" checkout --detach FETCH_HEAD
 [[ $(git -C "$work/lib/ccan.git" rev-parse HEAD) == "$CCAN_REV" ]]
 cd "$work"
