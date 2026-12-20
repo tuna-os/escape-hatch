@@ -161,7 +161,9 @@ RSYNC_SAFE=(-a --safe-links
     --exclude '*:Zone.Identifier')
 as_account mkdir -p "$staging"
 total_kb=$(du -sk --exclude='System Volume Information' "$src" 2>/dev/null | cut -f1)
+copy_resumes=0  # 1 only when rsync ran: a retry then copies just what changed
 if command -v rsync >/dev/null; then
+    copy_resumes=1
     as_account rsync "${RSYNC_SAFE[@]}" --info=progress2 "$src/" "$staging/" | \
         stdbuf -oL grep -oP '\d+(?=%)' | \
         while read -r pct; do echo "PROGRESS $pct"; done || true
@@ -196,8 +198,9 @@ echo "PROGRESS 100"
 # indexer lets go on its own. If an app still holds it, stop with
 # EXIT_BUSY and name the apps. Nothing is killed and nothing is lazily
 # unmounted, because the folder must not disappear under an app that is
-# writing to it. The bind mount stays and so does the staging copy, so the
-# next try only copies what changed.
+# writing to it. The bind mount stays and so does the staging copy. With rsync
+# installed the next try only copies what changed; the cp fallback copies the
+# whole folder again.
 EXIT_BUSY=75
 umount_tries="${WOOTC_UMOUNT_TRIES:-5}"
 umount_wait="${WOOTC_UMOUNT_WAIT:-2}"
@@ -246,7 +249,11 @@ if mountpoint -q "$dst"; then
             else
                 why="$folder is in use by an app. Close any app that is playing or showing files from $folder, such as a music player, Files or a terminal, and try again."
             fi
-            log "BUSY: $why Nothing was lost: your files are still in Windows, and the copy made so far is kept, so the next try continues from there."
+            if (( copy_resumes )); then
+                log "BUSY: $why Nothing was lost: your files are still in Windows, and the copy made so far is kept, so the next try continues from there."
+            else
+                log "BUSY: $why Nothing was lost: your files are still in Windows, and the next try copies the folder again."
+            fi
             exit "$EXIT_BUSY"
         fi
         try=$((try + 1))

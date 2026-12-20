@@ -190,6 +190,20 @@ class ConversionSwap(unittest.TestCase):
         self.assertEqual(len(busy), 1, result.stdout)
         self.assertIn('nautilus, rhythmbox', busy[0])
         self.assertNotIn('systemd', busy[0])
+        self.assertIn('continues from there', busy[0])
+        self.assertFalse(self.marker.exists())
+        self.assertEqual((self.staging / 'work.txt').read_bytes(), b'Windows original\n')
+
+    def test_busy_folder_without_rsync_does_not_promise_a_resumed_copy(self):
+        calls = self.busy_umount(fails=99)
+        result = self.run_script(extra_env=self.busy_env(self.fake_proc({})),
+                                 path=self.path_without_rsync())
+        self.assertEqual(result.returncode, 75, result.stdout + result.stderr)
+        self.assertEqual(len(calls.read_text().split()), 3, 'umount was not retried')
+        busy = [l for l in result.stdout.splitlines() if 'BUSY: ' in l]
+        self.assertEqual(len(busy), 1, result.stdout)
+        self.assertNotIn('continues from there', busy[0])
+        self.assertIn('copies the folder again', busy[0])
         self.assertFalse(self.marker.exists())
         self.assertEqual((self.staging / 'work.txt').read_bytes(), b'Windows original\n')
 

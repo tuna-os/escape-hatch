@@ -405,7 +405,8 @@
       "commit": "9114eb32",
       "note": "Give README former name and all four release files"
     },
-    "377": { "target": "tuna-os/escape-hatch#342", "note": "Reimplemented on helper/internal/imagesig: catalog signer check before build --target/--request (Upstream-PR: projectbluefin/media-writer#377)" }
+    "377": { "target": "tuna-os/escape-hatch#342", "note": "Reimplemented on helper/internal/imagesig: catalog signer check before build --target/--request (Upstream-PR: projectbluefin/media-writer#377)" },
+    "357": { "target": "tuna-os/escape-hatch#350", "note": "Independent reimplementation: busy-folder message no longer promises a resumed copy when rsync is missing (Upstream-PR: projectbluefin/media-writer#357)" }
   },
   "declined": {
     "4": { "reason": "Bluefin-local Renovate root config" },
