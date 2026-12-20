@@ -170,6 +170,13 @@ jobs:
 
       # Save only from main so PR and tag refs do not each store a copy. Download
       # all three modules first so the saved cache is complete, not just this job's.
+      # windows/app pins an older Go than helper and iso-builder/native, and
+      # GOTOOLCHAIN=local refuses their go.mod, so use the newest pin here.
+      - uses: actions/setup-go@v7.1.0
+        if: github.ref == 'refs/heads/main' && steps.go-mod.outputs.cache-hit != 'true'
+        with:
+          go-version-file: helper/go.mod
+          cache: false
       - name: Download every Go module for the shared cache
         if: github.ref == 'refs/heads/main' && steps.go-mod.outputs.cache-hit != 'true'
         working-directory: .
