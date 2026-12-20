@@ -178,9 +178,9 @@ public static class MigrateFlow
     // Plain words only: Windows stays until the person is sure.
     public const string ReplaceWindowsChoice = "Replace Windows when I am sure";
     public const string ReplaceWindowsDetail = "The app sets aside space on drive C: now, and Linux moves there later. Windows stays until you are sure. Then Linux can remove Windows, keep your files and use all the space. Until then, you can go back to Windows and give the space back.";
-    // Engine sets aside diskSizeGB + 2 GiB boot + 16 MiB slack (linux_room.go); rounded up to whole GB.
+    // Engine sets aside diskSizeGB GiB root + 2 GiB boot + 16 MiB slack (linux_room.go linuxRoomBytes); rounded up to whole GB, so diskSizeGb + 3.
     public static string ReplaceWindowsReview(int diskSizeGb) =>
-        $"The app sets aside {diskSizeGb + 2} GB on drive C: for when you replace Windows. Windows stays until you are sure.";
+        $"The app sets aside {diskSizeGb + 3} GB on drive C: for when you replace Windows. Windows stays until you are sure.";
 
     // The manage page's line for a startup route without its own screen.
     public static string ManageNote(StartupRoute route) => route == StartupRoute.Progress

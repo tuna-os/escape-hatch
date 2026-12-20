@@ -203,7 +203,7 @@ public sealed class MigrateFlowTests
         var replace = MigrateFlow.Review(model);
         Assert.Equal(beside.Count + 1, replace.Count);
         var added = Assert.Single(replace.Except(beside));
-        Assert.Contains("66", added);
+        Assert.Contains("67", added);
         Assert.NotEqual("", MigrateFlow.ReplaceWindowsChoice);
         Assert.NotEqual("", MigrateFlow.ReplaceWindowsDetail);
         Assert.DoesNotContain("partition", MigrateFlow.ReplaceWindowsDetail, StringComparison.OrdinalIgnoreCase);
