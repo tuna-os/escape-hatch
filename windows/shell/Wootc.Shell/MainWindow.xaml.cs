@@ -1295,7 +1295,9 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         }
     }
 
-    private async void Maintenance_Click(string id, string label)
+    private async void Maintenance_Click(string id, string label) => await Maintenance_ClickAsync(id, label);
+
+    private async Task Maintenance_ClickAsync(string id, string label)
     {
         bool recovery = controller.Route == StartupRoute.Recovery;
         switch (id)
@@ -1576,8 +1578,11 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         bool mokShown = screen == DriveScreen.Done && MokGuidePanel.Visibility == Visibility.Visible;
         bool mokAcknowledged = mokShown && MokReady.IsChecked == true;
         if (screen == DriveScreen.Done) hint = MokGuide.DriveHint(mokShown, mokAcknowledged);
+        bool moveOffered = screen == DriveScreen.Control && controller.Connection == ConnectionState.Ready &&
+            MaintenanceScreen.For(controller.Route, controller.Snapshot, maintenanceGate, BrandIdentity.ForScreens(brand, null), StepLabel, account)
+                .Buttons.Any(button => button.Id == "MoveLinux" && button.Enabled);
         return new(screen, disabled, hint, progress?.Step ?? "", screen == DriveScreen.Done ? null : error,
-            configuration?.SelectedImage?.ImageRef ?? "", configuration?.ObservedStorage, mokShown, mokAcknowledged);
+            configuration?.SelectedImage?.ImageRef ?? "", configuration?.ObservedStorage, mokShown, mokAcknowledged, moveOffered);
     }
 
     // The window's text for a failed configuration read: the exception type
@@ -1652,6 +1657,15 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         if (MokReady.Visibility != Visibility.Visible) return;
         MokReady.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
         MokReady.IsChecked = true;
+    }
+
+    // The same handler a click on the Manage screen's Move button runs.
+    Task IE2EDriveView.ClickManageMoveAsync()
+    {
+        var button = MaintenanceButtons.Children.OfType<Button>()
+            .FirstOrDefault(b => AutomationProperties.GetAutomationId(b) == "MoveLinux" && b.IsEnabled)
+            ?? throw new InvalidOperationException("The Manage screen does not offer Move");
+        return Maintenance_ClickAsync("MoveLinux", button.Content as string ?? "");
     }
 
     async Task IE2EDriveView.RebootAsync()
