@@ -17,6 +17,13 @@ public sealed class NativeEngineConnector : IBrandedEngineConnector
     public NativeEngineConnector(string directory, Action<NativeDiagnosticObservation>? observe = null) { this.directory = directory; this.observe = observe; }
     // The brand of the protected package the last session authenticated.
     public string? AuthenticatedBrandId { get; private set; }
+    // The brand of the protected package beside the app, before any session.
+    // Null when the package does not verify; the engine session authenticates it again.
+    public Task<string?> ReadPackageBrandIdAsync() => Task.Run<string?>(() =>
+    {
+        try { return ProtectedPackage.Read(directory).Manifest.BrandId; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException) { return null; }
+    });
     internal static string DescribeFailure(Exception? error)
     {
         string kind = error switch { null => "none", OperationCanceledException => "deadline", Win32Exception => "win32", UnauthorizedAccessException => "access", InvalidDataException => "protocol", IOException => "io", _ => "unexpected" };

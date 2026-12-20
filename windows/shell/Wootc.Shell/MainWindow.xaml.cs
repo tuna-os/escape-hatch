@@ -69,6 +69,11 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     // The automatic startup read: once, when "Move this PC" first shows.
     private Task? startupRead;
     private bool loaded;
+    // The Continue screen read from install\logon-status.json without
+    // elevation (ADR 0006). It only shows things; the engine's own read
+    // replaces it once connected.
+    private StartupSnapshot? logonRoute;
+    private bool logonRouteRead;
 
     public MainWindow()
     {
@@ -189,8 +194,29 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         // The status reads by itself; the person does not start it.
         // A standard account first reads that an administrator's password is
         // needed, then starts the read with Check this PC.
-        if (loaded && MigrateShown && modes.MigrateAvailable && WindowsAccountText.ReadsWhenOpened(account, driveMode)) _ = EnsureStartupReadAsync();
+        ReadLogonRoute();
+        if (loaded && MigrateShown && modes.MigrateAvailable && logonRoute is null && WindowsAccountText.ReadsWhenOpened(account, driveMode)) _ = EnsureStartupReadAsync();
         RenderPage();
+    }
+
+    // A standard account's logon reopen: read the protected status file
+    // without elevation. A missing, unreadable or malformed file leaves
+    // logonRoute null, which is today's flow.
+    private void ReadLogonRoute()
+    {
+        if (!loaded || logonRouteRead || account != WindowsAccount.Standard || driveMode) return;
+        logonRouteRead = true;
+        try
+        {
+            var roots = DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.Fixed).Select(d => d.RootDirectory.FullName);
+            logonRoute = LogonStatusRoute.Read(LogonStatusRoute.CandidatePaths(roots), path =>
+            {
+                var file = new FileInfo(path);
+                if (!file.Exists || file.Length > LogonStatusRoute.MaxBytes) return null;
+                return File.ReadAllText(path);
+            });
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { logonRoute = null; }
     }
 
     private Task EnsureStartupReadAsync() => startupRead ??= ConnectAsync();
@@ -1249,7 +1275,9 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     // installation, grants one action, and runs it on one confirmation.
     private void RenderMaintenance()
     {
-        var view = controller.Connection == ConnectionState.Ready ? MaintenanceScreen.For(controller.Route, controller.Snapshot, maintenanceGate, BrandIdentity.ForScreens(brand, null), StepLabel, account) : null;
+        var view = controller.Connection == ConnectionState.Ready ? MaintenanceScreen.For(controller.Route, controller.Snapshot, maintenanceGate, BrandIdentity.ForScreens(brand, null), StepLabel, account)
+            : logonRoute is not null && controller.Connection == ConnectionState.Offline ? MaintenanceScreen.For(StartupRoute.Manage, logonRoute, maintenanceGate, BrandIdentity.ForScreens(brand, null), StepLabel, account)
+            : null;
         MaintenancePanel.Visibility = view is null ? Visibility.Collapsed : Visibility.Visible;
         if (view is null) return;
         MaintenanceLines.Children.Clear();
@@ -1374,7 +1402,10 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     // session is open for an action.
     private async Task<bool> OpenMaintenanceAsync()
     {
+        // Before any connection (the logon route) the brand comes from the
+        // protected package, which the engine session then authenticates.
         string? brandId = connector.AuthenticatedBrandId;
+        if (brandId is null && connector is NativeEngineConnector native) brandId = await native.ReadPackageBrandIdAsync();
         if (brandId is null) return false;
         maintenanceGate ??= new MaintenanceGate(connector, brandId);
         var opening = maintenanceGate.OpenAsync();
@@ -1440,7 +1471,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     private void RenderPage()
     {
         var page = MigrateFlow.Page(new(controller.Connection, controller.Route, configuration is not null,
-            installGate?.State ?? InstallGateState.Idle, installGate?.Progress is not null, requestedPage));
+            installGate?.State ?? InstallGateState.Idle, installGate?.Progress is not null, requestedPage, logonRoute is not null));
         Show(StatusPage, page == MigratePage.Status);
         Show(SystemPage, page == MigratePage.System);
         Show(AccountPage, page == MigratePage.Account);

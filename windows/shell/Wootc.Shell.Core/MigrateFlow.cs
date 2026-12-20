@@ -17,7 +17,7 @@ public sealed record MigrateStatus(string Title, string Body, bool Busy, Migrate
 // The facts that select the page. Requested is the step that the person
 // went to with Next or Back.
 public sealed record MigrateView(ConnectionState Connection, StartupRoute Route, bool Configured,
-    InstallGateState Gate, bool HasProgress, MigratePage Requested);
+    InstallGateState Gate, bool HasProgress, MigratePage Requested, bool LogonContinue = false);
 
 public static class MigrateFlow
 {
@@ -43,7 +43,9 @@ public static class MigrateFlow
         if (view.HasProgress && view.Gate is InstallGateState.Finished or InstallGateState.Restarting) return MigratePage.Done;
         if (view.HasProgress && view.Gate is InstallGateState.Confirming or InstallGateState.Started or InstallGateState.Cancelling or InstallGateState.Failed)
             return MigratePage.Progress;
-        if (view.Connection != ConnectionState.Ready) return MigratePage.Status;
+        // The logon route (ADR 0006): before any engine connects, the Continue
+        // screen shows from the protected status file.
+        if (view.Connection != ConnectionState.Ready) return view.LogonContinue && view.Connection == ConnectionState.Offline ? MigratePage.Manage : MigratePage.Status;
         // An installation that exists: Manage, until Reinstall reads the list of systems.
         if (view.Route != StartupRoute.Assessment && (!view.Configured || view.Requested == MigratePage.Manage)) return MigratePage.Manage;
         if (!view.Configured) return MigratePage.Status;

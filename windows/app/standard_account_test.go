@@ -208,3 +208,34 @@ func TestPerAccountCollectorsSkipWhenTheEngineIsAnotherAccount(t *testing.T) {
 		t.Fatalf("an administrator's engine collects its own account for the person: %+v", got)
 	}
 }
+
+// The logon route (ADR 0006) shows Continue from the status file before any
+// engine runs. The file is a picture of an earlier moment: pressing Continue
+// starts an engine that observes the machine again and refuses when the
+// state is no longer the one the file described.
+func TestContinueRefusesWhenTheStateChangedSinceTheStatusFileWasWritten(t *testing.T) {
+	plan := NativeMaintenancePlan{Action: nativeMaintenanceBootLinux}
+	status, ok := logonStatusFor(ArmedState{PersonSID: testPersonSID}, RecoveryVerdict{Verdict: VerdictDeployed, CanContinue: true}, time.Now())
+	if !ok || !status.CanContinue {
+		t.Fatal("the fixture must offer Continue")
+	}
+
+	machine := installedMachine()
+	machine.info.Deployed, machine.info.BootPending = false, true
+	if _, err := admitNativeMaintenance(plan, machine.host().observe()); err != nil {
+		t.Fatalf("Continue refused while the state still matches the file: %v", err)
+	}
+
+	// The first boot completed or the install was removed after the file was written.
+	for name, change := range map[string]func(*fakeMaintenanceMachine){
+		"nothing left to start": func(m *fakeMaintenanceMachine) { m.info.Deployed, m.info.BootPending = false, false },
+		"resume limit reached":  func(m *fakeMaintenanceMachine) { m.info.FirstBootResumes = maxFirstBootResumes },
+	} {
+		changed := installedMachine()
+		changed.info.Deployed, changed.info.BootPending = false, true
+		change(changed)
+		if _, err := admitNativeMaintenance(plan, changed.host().observe()); err == nil {
+			t.Fatalf("Continue admitted from a stale status file: %s", name)
+		}
+	}
+}
