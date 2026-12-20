@@ -14,6 +14,12 @@ public sealed class NativeEngineConnector : IBrandedEngineConnector
     private readonly string directory;
     private readonly Action<NativeDiagnosticObservation>? observe;
     private long observationGeneration;
+    // The elevated engine of the last assessment connection. It waits for one
+    // install connection, so that connection needs no second permission prompt.
+    private sealed record RetainedEngine(Process Engine, string EnginePath, string AssessmentSession, NativeEngineSession Session);
+    private readonly object retainedLock = new();
+    private RetainedEngine? retained;
+    private static bool Alive(Process process) { try { return !process.HasExited; } catch (InvalidOperationException) { return false; } }
     public NativeEngineConnector(string directory, Action<NativeDiagnosticObservation>? observe = null) { this.directory = directory; this.observe = observe; }
     // The brand of the protected package the last session authenticated.
     public string? AuthenticatedBrandId { get; private set; }
@@ -60,15 +66,35 @@ public sealed class NativeEngineConnector : IBrandedEngineConnector
         var account = WindowsAccountProbe.Current();
         if (!string.Equals(Path.GetFullPath(source.ImagePath), Path.Combine(package.Directory, "Wootc.Shell.exe"), StringComparison.OrdinalIgnoreCase))
             return new(ConnectionOutcome.Incompatible, Reason: "The shell is outside this protected preview package");
-        var start = RunasLaunch.Create(package.EnginePath, request.SessionId, sourceProcess.Id, request.Install);
-        // Do not abandon a pending interactive consent request. Any returned
-        // process remains our responsibility through disconnect completion.
-        Observe("launch");
-        var launched = await RunasLaunch.StartAsync(start, Process.Start);
-        if (launched.PolicyBlocked) return new(ConnectionOutcome.PermissionDeclined, Reason: "Windows policy on this computer does not let this account request administrator permission. Ask an administrator, then retry.");
-        if (launched.Declined) return new(ConnectionOutcome.PermissionDeclined, Reason: WindowsAccountText.Declined(account));
-        Process? engine = launched.Process;
-        if (engine is null) return new(ConnectionOutcome.Unavailable, Reason: "Windows did not return the launched engine process");
+        // An install connection reuses the retained engine when it is still
+        // the same protected engine and alive; otherwise it launches its own
+        // (a second permission prompt). A retained engine serves one install.
+        RetainedEngine? reuse = null;
+        if (request.Install) lock (retainedLock) { reuse = retained; retained = null; }
+        if (reuse is not null && !(Alive(reuse.Engine) && string.Equals(reuse.EnginePath, package.EnginePath, StringComparison.OrdinalIgnoreCase))) reuse = null;
+        Process? engine;
+        string pipeSession = request.SessionId;
+        if (reuse is not null)
+        {
+            // The engine listens for the install connection only after the
+            // assessment connection closed. The engine stays alive.
+            await reuse.Session.ReleaseForInstallAsync();
+            engine = reuse.Engine;
+            pipeSession = RunasLaunch.InstallPipeSession(reuse.AssessmentSession);
+            Observe("launch", engine: engine);
+        }
+        else
+        {
+            var start = RunasLaunch.Create(package.EnginePath, request.SessionId, sourceProcess.Id, request.Install, thenInstall: !request.Install);
+            // Do not abandon a pending interactive consent request. Any returned
+            // process remains our responsibility through disconnect completion.
+            Observe("launch");
+            var launched = await RunasLaunch.StartAsync(start, Process.Start);
+            if (launched.PolicyBlocked) return new(ConnectionOutcome.PermissionDeclined, Reason: "Windows policy on this computer does not let this account request administrator permission. Ask an administrator, then retry.");
+            if (launched.Declined) return new(ConnectionOutcome.PermissionDeclined, Reason: WindowsAccountText.Declined(account));
+            engine = launched.Process;
+            if (engine is null) return new(ConnectionOutcome.Unavailable, Reason: "Windows did not return the launched engine process");
+        }
         _ = engine.Handle;
         NamedPipeClientStream? pipe = null;
         string stage = "pipe-open";
@@ -77,7 +103,7 @@ public sealed class NativeEngineConnector : IBrandedEngineConnector
         {
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             deadline.CancelAfter(TimeSpan.FromSeconds(15));
-            string name = @"\\.\pipe\wootc-preview-" + request.SessionId;
+            string name = @"\\.\pipe\wootc-preview-" + pipeSession;
             while (pipe is null)
             {
                 deadline.Token.ThrowIfCancellationRequested();
@@ -105,7 +131,9 @@ public sealed class NativeEngineConnector : IBrandedEngineConnector
             WindowsPeer.VerifyPipeServer(pipe.SafePipeHandle, engine, source, package.EnginePath, account);
             Observe("authenticated", engine: engine);
             AuthenticatedBrandId = package.Manifest.BrandId;
-            return new(ConnectionOutcome.Connected, new NativeEngineSession(pipe, engine, (phase, error) => Observe(phase, error, engine), package.Manifest.BrandId, request.Install ? request.SessionId : null));
+            var opened = new NativeEngineSession(pipe, engine, (phase, error) => Observe(phase, error, engine), package.Manifest.BrandId, request.Install ? request.SessionId : null, retainEngine: !request.Install);
+            if (!request.Install) lock (retainedLock) { retained = new RetainedEngine(engine, package.EnginePath, request.SessionId, opened); }
+            return new(ConnectionOutcome.Connected, opened);
         }
         catch (Exception error)
         {

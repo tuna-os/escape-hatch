@@ -1,0 +1,88 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+)
+
+const handoffFirst = "0123456789abcdef0123456789abcdef"
+
+func TestNativeSessionsServeOneInstallSessionThenReturn(t *testing.T) {
+	var order []string
+	installs := 0
+	err := runNativeSessions(context.Background(),
+		func(context.Context) error { order = append(order, "assessment"); return nil },
+		func(_, _ context.Context) error { installs++; order = append(order, "install"); return nil },
+		time.Minute)
+	if err != nil || installs != 1 || strings.Join(order, ",") != "assessment,install" {
+		t.Fatalf("order %v installs %d err %v", order, installs, err)
+	}
+}
+
+func TestNativeSessionsServeNoInstallAfterAFailedAssessment(t *testing.T) {
+	boom := errors.New("assessment refused")
+	err := runNativeSessions(context.Background(),
+		func(context.Context) error { return boom },
+		func(_, _ context.Context) error {
+			t.Fatal("install session served after a failed assessment")
+			return nil
+		},
+		time.Minute)
+	if !errors.Is(err, boom) {
+		t.Fatalf("err %v", err)
+	}
+}
+
+func TestNativeSessionsEndAnIdleEngine(t *testing.T) {
+	start := time.Now()
+	err := runNativeSessions(context.Background(),
+		func(context.Context) error { return nil },
+		func(_, connect context.Context) error { <-connect.Done(); return connect.Err() },
+		30*time.Millisecond)
+	if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > 5*time.Second {
+		t.Fatalf("idle engine did not end: %v", err)
+	}
+}
+
+func TestNativeInstallPipeSessionIsNewAndDerived(t *testing.T) {
+	id := nativeInstallPipeSession(handoffFirst)
+	if !lowerHexLength(id, 32) || id == handoffFirst || id != nativeInstallPipeSession(handoffFirst) {
+		t.Fatalf("pipe session %q", id)
+	}
+	if nativeInstallPipeSession(strings.Repeat("a", 32)) == id {
+		t.Fatal("different assessments share an install pipe")
+	}
+}
+
+func TestNativeInstallSessionIDRefusesTheAssessmentSession(t *testing.T) {
+	fresh := strings.Repeat("b", 32)
+	if got, err := nativeInstallSessionID(nativeHandshake{Session: fresh}, handoffFirst); err != nil || got != fresh {
+		t.Fatalf("fresh id: %q %v", got, err)
+	}
+	for _, bad := range []string{handoffFirst, "", "ABC", strings.Repeat("B", 32)} {
+		if _, err := nativeInstallSessionID(nativeHandshake{Session: bad}, handoffFirst); err == nil {
+			t.Fatalf("session %q accepted for the install connection", bad)
+		}
+	}
+}
+
+// The assessment server never prepares an install, and the install server of
+// the second connection starts with no grant carried from the first.
+func TestNativeHandoffAssessmentCannotPrepareAndInstallStartsWithoutGrant(t *testing.T) {
+	assessment := NewAssessmentServer(NewApp(), &synchronizedWriter{out: &strings.Builder{}})
+	if _, rpc := assessment.dispatch(context.Background(), jsonrpcRequest{Method: "PrepareNativeInstall", Params: []byte(nativeInstallPlanFixture)}); rpc == nil || rpc.Code != errCodeMethodNotFound {
+		t.Fatalf("assessment prepared an install: %v", rpc)
+	}
+	prepared := 0
+	server := nativeInstallTestServer(t, func(InstallConfig) (nativeInstallAuthority, NativeInstallGrant, error) {
+		prepared++
+		return nil, NativeInstallGrant{}, errors.New("unused")
+	}, func(InstallConfig) error { t.Fatal("start reached"); return nil })
+	confirm := `{"kind":"confirm-install","protocolVersion":1,"session":"` + handoffFirst + `","brandId":"b","intentId":"` + strings.Repeat("c", 32) + `"}`
+	if _, rpc := server.dispatch(context.Background(), jsonrpcRequest{Method: "ConfirmNativeInstall", Params: []byte(confirm)}); rpc == nil || prepared != 0 {
+		t.Fatalf("a fresh install session confirmed without a grant: %v", rpc)
+	}
+}

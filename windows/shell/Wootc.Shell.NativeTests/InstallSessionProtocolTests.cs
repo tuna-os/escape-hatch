@@ -98,6 +98,24 @@ public sealed class InstallSessionProtocolTests
         Assert.Equal(new[] { "--native-serve", "--session", Session, "--source-pid", "42", "--purpose", "install" }, install);
     }
 
+    [Fact]
+    public void OnlyAnAssessmentLaunchChainsOneInstallConnection()
+    {
+        string engine = Path.Combine(Path.GetTempPath(), "wootc-engine.exe");
+        Assert.Equal(new[] { "--native-serve", "--session", Session, "--source-pid", "42", "--then-install" }, RunasLaunch.Create(engine, Session, 42, thenInstall: true).ArgumentList.ToArray());
+        Assert.DoesNotContain("--then-install", RunasLaunch.Create(engine, Session, 42, install: true, thenInstall: true).ArgumentList);
+    }
+
+    [Fact]
+    public void TheInstallPipeIsANewNameDerivedFromTheAssessmentSession()
+    {
+        string pipe = RunasLaunch.InstallPipeSession(Session);
+        Assert.Matches("^[0-9a-f]{32}$", pipe);
+        Assert.NotEqual(Session, pipe);
+        Assert.Equal(pipe, RunasLaunch.InstallPipeSession(Session));
+        Assert.Throws<InvalidDataException>(() => RunasLaunch.InstallPipeSession("self-asserted"));
+    }
+
     // A duplex stream over two anonymous pipes stands in for the named pipe.
     private sealed class Duplex(Stream input, Stream output) : Stream
     {

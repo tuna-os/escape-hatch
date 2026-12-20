@@ -158,9 +158,17 @@ its own elevation. After the install, the startup task (SYSTEM) writes
 SYSTEM and Administrators may change it. It holds the verdict word, Continue,
 the time and the app to open. The unelevated logon task reads it and takes the
 same decision as an administrator's task. Continue needs a new elevation.
+The assessment launch also passes `--then-install`. After the assessment
+connection closes, that same elevated engine process waits for one more
+connection on a new pipe, and the shell reuses its retained runas handle for
+the install connection. The new connection has a new session id, is
+authenticated again and gets a new install-purpose session with no grant from
+the first. The engine serves at most one such session, then exits, and it
+exits after 15 minutes without that connection. If the engine has exited, the
+shell launches a separate install engine, which costs a second prompt.
 The prompt counts, the logon route that shows Continue from that file
-without elevation, the rejected standing scheduled task and the design for one
-engine process that serves the check and the install are in
+without elevation, the rejected standing scheduled task and the one engine
+process that serves the check and then one install session (implemented) are in
 [ADR 0006](adr/0006-standard-account-prompt-count.md).
 A standard-account install stages no BitLocker recovery key. With the key,
 the Linux root the person gets could open all of drive C:, other accounts

@@ -11,6 +11,7 @@ func TestNativeServeRefusesInvalidLaunchBeforeState(t *testing.T) {
 		{"engine", "--native-serve", "--session", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "--source-pid", "0"},
 		{"engine", "--native-serve", "--session", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "--source-pid", "4294967296"},
 		{"engine", "--native-serve", "--session", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "--source-pid", "1", "unexpected"},
+		{"engine", "--native-serve", "--session", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "--source-pid", "1", "--purpose", "install", "--then-install"},
 	} {
 		if code := runNativeServe(args); code != 1 {
 			t.Fatal("invalid native launch was accepted")

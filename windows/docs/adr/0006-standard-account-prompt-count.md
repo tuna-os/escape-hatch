@@ -1,7 +1,7 @@
 # ADR 0006 — Administrator prompts for a standard-account install
 
 - **Date:** 2026-12-20
-- **Status:** Decided for issue #294 by the maintainer's ruling (relayed by hive-lite). Decision 1 is implemented. Decision 2 is designed here and not implemented yet.
+- **Status:** Decided for issue #294 by the maintainer's ruling (relayed by hive-lite). Decisions 1 and 2 are implemented. The one-prompt install is not yet measured by the standard-account E2E.
 - **Scope:** How many Windows credential prompts a standard account sees during the install and the logon reopen. It does not change who may be served (see the 2026-12-18 decision in [winui-shell.md](../winui-shell.md)).
 
 ## Context
@@ -37,7 +37,7 @@ Its code is `LogonStatusRoute` in `Wootc.Shell.Core`, with no engine type in its
 
 The engine side keeps the check that Continue refuses on a changed state: `admitNativeMaintenance` observes again for `boot-linux` and refuses when nothing is left to start or the resume limit is reached (`TestContinueRefusesWhenTheStateChangedSinceTheStatusFileWasWritten`).
 
-## Decision 2: one elevated engine process for the check and the install (design, not yet implemented)
+## Decision 2: one elevated engine process for the check and the install (implemented)
 
 Approved only in this form: **one elevated engine process, one UAC prompt**, serves the assessment session and then, over a fresh authenticated pipe connection, a **new install-purpose session**.
 
@@ -49,12 +49,19 @@ Unchanged:
 
 Changed: only the process lifetime. Today each session has its own `runas` launch.
 
-Design outline for the later slice:
+How it works:
 
-1. After the assessment session closes, the engine process stays alive and listens for one more connection. It does not accept an install request on the old pipe.
-2. The shell opens a new pipe with a new session id. The engine authenticates the peer again (same source token, same pid check) and creates an install-purpose session with its own state. Nothing from the assessment session carries over except what the engine itself re-reads.
-3. The process accepts at most one install-purpose session and then exits when it closes. A timeout ends an idle engine.
-4. The shell checks the retained runas handle, the process session and the protected engine path on every connection, as today.
-5. Proof needed: a test that an assessment session cannot prepare an install, a test that the second connection starts with no grant, and the standard-account E2E showing exactly 1 credential prompt (`standard-user-uac-*.png` opened).
+1. The shell launches the assessment engine with `--then-install`. After the assessment session closes, the engine process stays alive and listens for one more connection. It does not accept an install request on the old pipe. `runNativeSessions` sequences this.
+2. The install connection uses a new pipe whose name both sides derive from the assessment session id. The hello names a new session id, and the engine refuses the assessment's id. The engine authenticates the peer again (same source token, same pid check, same package and shell path check) and creates an install-purpose session with its own state. Nothing from the assessment session carries over.
+3. The process accepts at most one install-purpose session and exits when it closes. It also exits when the shell ends, or after 15 minutes without the connection.
+4. The shell reuses the retained runas handle for that connection (`NativeEngineConnector`). It closes the assessment connection first, and checks the handle, the process session and the protected engine path on every connection, as before. If the engine has exited, was already used, or is not the same protected engine, the shell launches a separate install engine (a second prompt).
+5. Proof: Go tests (`native_handoff_test.go`) show that an assessment session cannot prepare an install, that the install connection starts with no grant, that the engine serves one install session and returns, and that an idle engine ends. The standard-account E2E showing exactly 1 credential prompt (`standard-user-uac-*.png` opened) is not run yet.
 
-Until that slice lands, the install costs 2 prompts, and the sequence is: check (1), install (2), reopen (0), Continue (1).
+The same retained engine also serves a maintenance or VM purpose session, which uses an install-purpose session too. The prompt counts:
+
+| Moment | Prompts |
+|---|---|
+| Check this PC and the first plan check | 1 |
+| A second plan check after the form changed | 1 more (a new separate engine) |
+| Reopen at logon | 0 |
+| Continue | 1 |
