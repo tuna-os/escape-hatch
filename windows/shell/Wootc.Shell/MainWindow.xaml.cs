@@ -1338,7 +1338,12 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         RenderMaintenance();
         await preparing;
         RenderMaintenance();
-        if (!gate.CanConfirm || gate.Grant is not { } grant) return false;
+        if (!gate.CanConfirm || gate.Grant is not { } grant)
+        {
+            if (driven && gate.State is MaintenanceGateState.Refused or MaintenanceGateState.Failed)
+                throw new InvalidOperationException(gate.Reason);
+            return false;
+        }
         string? question = MaintenanceText.Confirmation(grant, recovery, BrandIdentity.ForScreens(brand, null));
         if (question is not null && !driven)
         {
@@ -1360,7 +1365,9 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         RenderMaintenance();
         await confirming;
         RenderMaintenance();
-        return true;
+        if (driven && gate.State == MaintenanceGateState.Failed)
+            throw new InvalidOperationException(gate.Reason);
+        return gate.State == MaintenanceGateState.Completed;
     }
 
     // Opens the install session and reads the installation; true when the
