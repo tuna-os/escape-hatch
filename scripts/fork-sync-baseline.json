@@ -404,7 +404,8 @@
       "target": "tuna-os/media-writer#164",
       "commit": "9114eb32",
       "note": "Give README former name and all four release files"
-    }
+    },
+    "377": { "target": "tuna-os/escape-hatch#342", "note": "Reimplemented on helper/internal/imagesig: catalog signer check before build --target/--request (Upstream-PR: projectbluefin/media-writer#377)" }
   },
   "declined": {
     "4": { "reason": "Bluefin-local Renovate root config" },

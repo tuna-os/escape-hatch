@@ -85,6 +85,13 @@ darwin/amd64, windows/amd64, linux/amd64 and linux/arm64 as
   says so. Refresh the embedded copy and the parity fixtures with
   `go generate ./...` in `helper/` (needs Node); CI warns when they lag
   `../iso-builder/app/public`.
+- **System image signature.** `build --target` and `build --request`
+  (without a `cell`) check the system image against the catalog signer
+  (`imagesig.CatalogSigner`, equal to `trustedSigners` in
+  `catalog/catalog.json`) before any download; an unsigned or wrongly signed
+  image is a `signature` error and never reaches the engine. A request file
+  with `customImage: true` is refused: use `build --image REF` with
+  `--signed-by` or `--signed-by-key`.
 - **Live overlay.** Checked before anything is downloaded
   (`internal/buildreq/overlay.go`). A request that pins its base but not its
   live overlay gets the published overlay pinned; when that overlay was built

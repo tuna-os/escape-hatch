@@ -121,6 +121,21 @@ Error kinds with extra fields:
 
    Before it downloads anything, `build` does these checks:
 
+   - **System image signature** (`build --target`, and `build --request`
+     without a `cell`). The helper checks that the pinned platform manifest
+     (`platformManifestDigest`, or the manifest the tag names when the
+     request pins none) carries a cosign signature of the catalog signer:
+     the `tuna-os/tunaOS` workflow `.github/workflows/reusable-build-image.yml`
+     on `main`, issued by GitHub Actions (`trustedSigners` in
+     `catalog/catalog.json`). A signature on the index that lists the
+     digest also counts. Nothing is built from an image that fails. The
+     failure is a `signature` error with the same `reason` values as
+     `--image` (`unsigned`, `other-signer`); a registry fault is `network`.
+     When the live overlay check below moves the base, the base that is
+     built is checked too. A `--request` file with `"customImage": true` and
+     no `cell` is refused with a `usage` error: a request file cannot name
+     its signer, so use `build --image REF SIGNER`. Paths with a `cell` are
+     unchanged (`medium` checks the installer image).
    - **Live overlay.** When the request pins `platformManifestDigest` but
      not `liveOverlayDigest`, the helper reads the published overlay
      (`ghcr.io/tuna-os/live-overlay:<variant>-<flavor>`) for the target

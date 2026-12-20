@@ -294,6 +294,9 @@ func build(ctx context.Context, em *protocol.Emitter, stderr io.Writer, target, 
 		if err != nil {
 			return protocol.Wrap(protocol.KindUsage, err, "The build request file could not be read.")
 		}
+		if r.CustomImage && r.Cell == "" {
+			return protocol.Errorf(protocol.KindUsage, "A build request file cannot name who signed a custom image. Use build --image REF with --signed-by or --signed-by-key instead.")
+		}
 		doc = raw
 		if flatpaks != "default" {
 			ids, err := buildreq.FlatpakChoice(nil, "", flatpaks)
@@ -321,6 +324,18 @@ func build(ctx context.Context, em *protocol.Emitter, stderr io.Writer, target, 
 	if err != nil {
 		return err
 	}
+	// The system image must be signed by the catalog signer before anything
+	// is downloaded or built (tuna-os/escape-hatch#342).
+	image, platform, index := requestDigests(native)
+	checked, err := verifyCatalogImage(ctx, stderr, image, platform, index)
+	if err != nil {
+		return err
+	}
+	if platform == "" {
+		if native, err = pinPlatform(native, checked); err != nil {
+			return err
+		}
+	}
 	// Check the live overlay against the base before anything is downloaded.
 	var reg struct {
 		Registry string `json:"registry"`
@@ -337,6 +352,12 @@ func build(ctx context.Context, em *protocol.Emitter, stderr io.Writer, target, 
 	if native, err = buildreq.Native(pinned); err != nil {
 		return err
 	}
+	// The overlay check may have moved the base: check the one that is built.
+	if _, final, fidx := requestDigests(native); final != "" && final != checked {
+		if _, err := verifyCatalogImage(ctx, stderr, image, final, fidx); err != nil {
+			return err
+		}
+	}
 	fmt.Fprintf(stderr, "engine %s (tacklebox %s)\nrequest:\n%s\n", enginePath, engineVersion(), native)
 	res, err := engine.Build(ctx, engine.Options{
 		Engine: enginePath, Request: native, Out: out, WorkParent: workdir, Clean: clean,
@@ -350,6 +371,20 @@ func build(ctx context.Context, em *protocol.Emitter, stderr io.Writer, target, 
 		engine.Result
 	}{"done", res})
 	return nil
+}
+
+// pinPlatform pins the checked platform digest of a request that had none,
+// when it has a resolvedInputs object to hold it.
+func pinPlatform(doc []byte, digest string) ([]byte, error) {
+	var m map[string]any
+	if err := json.Unmarshal(doc, &m); err != nil {
+		return nil, err
+	}
+	if ri, ok := m["resolvedInputs"].(map[string]any); ok {
+		ri["platformManifestDigest"] = digest
+		return json.MarshalIndent(m, "", "  ")
+	}
+	return doc, nil
 }
 
 // pinOverlay is the live-overlay preflight; tests replace it so they never
@@ -459,37 +494,116 @@ func checkImage(ctx context.Context, stderr io.Writer, image, pin string, signer
 	} else {
 		res, err = checker.Resolve(ctx, registry.New(customRegistry(host)), image, signer)
 	}
-	var ke *imagesig.KeyError
-	switch {
-	case err == nil:
+	if err == nil {
 		fmt.Fprintf(stderr, "%s: signed by %s (%s), building %s\n", res.Image, signer.Spec(), res.SignedDigest, res.PlatformDigest)
 		return res, nil
+	}
+	return nil, signatureFailure(ctx, err, signer)
+}
+
+// signatureFailure maps a failed signature check to the error the helper
+// reports, the same for --image and for catalog images.
+func signatureFailure(ctx context.Context, err error, signer imagesig.Signer) error {
+	var ke *imagesig.KeyError
+	switch {
 	case ctx.Err() != nil:
-		return nil, ctx.Err()
+		return ctx.Err()
 	case errors.As(err, &ke):
-		return nil, keyError(err, ke.Reason, signer)
+		return keyError(err, ke.Reason, signer)
 	case registry.IsNotFound(err) || isForbidden(err):
 		// ghcr.io refuses a pull token (403) for a repository that does not
 		// exist or is private.
-		return nil, protocol.Wrap(protocol.KindUsage, err, "This image was not found. Check the name, and that the image is public.")
+		return protocol.Wrap(protocol.KindUsage, err, "This image was not found. Check the name, and that the image is public.")
 	case errors.Is(err, registry.PlatformNotFound):
-		return nil, protocol.Wrap(protocol.KindUsage, err, "This image has no version for 64-bit PCs (amd64).")
+		return protocol.Wrap(protocol.KindUsage, err, "This image has no version for 64-bit PCs (amd64).")
 	case errors.Is(err, imagesig.ErrNoSignature):
-		return nil, signatureError(err, "unsigned", signer, fmt.Sprintf("This image has no signature. The app builds an image only when %s signed it.", signer))
+		return signatureError(err, "unsigned", signer, fmt.Sprintf("This image has no signature. The app builds an image only when %s signed it.", signer))
 	}
 	var fe *imagesig.FetchError
 	if errors.As(err, &fe) {
-		return nil, protocol.Wrap(protocol.KindNetwork, err, "Could not check the image on the server. Check your internet connection and try again.")
+		return protocol.Wrap(protocol.KindNetwork, err, "Could not check the image on the server. Check your internet connection and try again.")
 	}
 	var se *imagesig.SetupError
 	if errors.As(err, &se) {
-		return nil, setupError(err)
+		return setupError(err)
 	}
 	msg := fmt.Sprintf("%s did not sign this image on its %s branch. The app does not build it.", signer, signer.Branch)
 	if signer.Key != nil {
 		msg = fmt.Sprintf("The key %s in %s (branch %s) did not sign this image. The app does not build it.", signer.Key.Path, signer, signer.Branch)
 	}
-	return nil, signatureError(err, "other-signer", signer, msg)
+	return signatureError(err, "other-signer", signer, msg)
+}
+
+// catalogVerify checks that signer signed the manifest digest of image (or
+// the index that lists it, indexDigest, when that is the signed one). Tests
+// replace it so they never reach a registry. digest "" means the manifest
+// the tag names now; the digest it checked is returned.
+var catalogVerify = func(ctx context.Context, image, digest, indexDigest string, signer imagesig.Signer) (string, error) {
+	host, repo, _, err := imagesig.ParseRef(image)
+	if err != nil {
+		return "", protocol.Wrap(protocol.KindUsage, err, "This build request names an image the app cannot check.")
+	}
+	checker, err := customChecker()
+	if err != nil {
+		return "", &imagesig.SetupError{Err: err}
+	}
+	cl := registry.New(customRegistry(host))
+	if digest == "" {
+		r, err := checker.Resolve(ctx, cl, image, signer)
+		if err != nil {
+			return "", err
+		}
+		return r.PlatformDigest, nil
+	}
+	err = checker.Verify(ctx, cl, host, repo, digest, signer)
+	var fe *imagesig.FetchError
+	var se *imagesig.SetupError
+	if err == nil || indexDigest == "" || errors.As(err, &fe) || errors.As(err, &se) {
+		return digest, err
+	}
+	// Only the index may be signed. It counts only when it lists digest.
+	idx, top, merr := cl.Manifest(ctx, repo, indexDigest)
+	if merr != nil || top != indexDigest {
+		return digest, err
+	}
+	for _, d := range idx.Manifests {
+		if d.Digest == digest {
+			if ierr := checker.Verify(ctx, cl, host, repo, indexDigest, signer); ierr == nil {
+				return digest, nil
+			}
+		}
+	}
+	return digest, err
+}
+
+// verifyCatalogImage refuses an unsigned or wrongly signed catalog image
+// before anything is downloaded. It returns the platform digest checked.
+func verifyCatalogImage(ctx context.Context, stderr io.Writer, image, digest, indexDigest string) (string, error) {
+	if !strings.Contains(strings.SplitN(image, "/", 2)[0], ".") {
+		image = "ghcr.io/" + image
+	}
+	got, err := catalogVerify(ctx, image, digest, indexDigest, imagesig.CatalogSigner)
+	if err != nil {
+		var pe *protocol.Error
+		if errors.As(err, &pe) {
+			return "", err
+		}
+		return "", signatureFailure(ctx, err, imagesig.CatalogSigner)
+	}
+	fmt.Fprintf(stderr, "%s: signed by %s (%s)\n", image, imagesig.CatalogSigner.Spec(), got)
+	return got, nil
+}
+
+// requestDigests reads the pinned platform and index digests of a request.
+func requestDigests(doc []byte) (image, platform, index string) {
+	var r buildreq.Request
+	if json.Unmarshal(doc, &r) != nil {
+		return "", "", ""
+	}
+	if r.ResolvedInputs != nil {
+		platform, index = r.ResolvedInputs.PlatformManifestDigest, r.ResolvedInputs.IndexDigest
+	}
+	return r.Image, platform, index
 }
 
 // keyError is the `signature` error for a key that the helper could not

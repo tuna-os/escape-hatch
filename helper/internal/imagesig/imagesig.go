@@ -84,9 +84,18 @@ type Signer struct {
 	// Branch is the branch the signing run was on (keyless), or the branch
 	// the key file is read from (key). It is never "".
 	Branch string
+	// Workflow, when set, is the one workflow file (".github/workflows/x.yml")
+	// the keyless certificate must name; "" accepts any workflow file of the
+	// repository. It does not apply to a key signer.
+	Workflow string
 	// Key is nil for a keyless signer.
 	Key *Key
 }
+
+// CatalogSigner is the signer of the catalog images: the reusable build
+// workflow of tuna-os/tunaOS on main. It mirrors trustedSigners in
+// catalog/catalog.json (a test keeps the two equal).
+var CatalogSigner = Signer{Owner: "tuna-os", Repo: "tunaOS", Branch: MainBranch, Workflow: ".github/workflows/reusable-build-image.yml"}
 
 // ParseSigner reads a keyless signer, "OWNER/REPO" or "OWNER/REPO@BRANCH"
 // (a github.com/ prefix or URL is accepted). Without a branch it is main.
@@ -148,9 +157,12 @@ func (s Signer) Ref() string { return "refs/heads/" + s.branch() }
 func (s Signer) URL() string { return "https://github.com/" + s.String() }
 
 // IdentityRegexp matches a workflow file of the repository at the signer's
-// branch. GitHub names are not case sensitive, so the owner and repository
+// branch, or only Workflow when it is set. GitHub names are not case sensitive, so the owner and repository
 // part is matched without case.
 func (s Signer) IdentityRegexp() string {
+	if s.Workflow != "" {
+		return `^https://github\.com/(?i:` + regexp.QuoteMeta(s.String()) + `)/` + regexp.QuoteMeta(s.Workflow) + `@` + regexp.QuoteMeta(s.Ref()) + `$`
+	}
 	return `^https://github\.com/(?i:` + regexp.QuoteMeta(s.String()) + `)/\.github/workflows/[A-Za-z0-9._-]+\.ya?ml@` + regexp.QuoteMeta(s.Ref()) + `$`
 }
 

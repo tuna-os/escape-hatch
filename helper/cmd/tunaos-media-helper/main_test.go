@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"net/http"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/tuna-os/media-writer/helper/internal/buildreq"
 	"github.com/tuna-os/media-writer/helper/internal/engine"
+	"github.com/tuna-os/media-writer/helper/internal/imagesig"
 	"github.com/tuna-os/media-writer/helper/internal/protocol"
 )
 
@@ -161,7 +163,11 @@ func fakeEngine(t *testing.T) string {
 	pinOverlay = func(_ context.Context, _ string, doc []byte) ([]byte, buildreq.OverlayPin, error) {
 		return doc, buildreq.OverlayPin{}, nil
 	}
-	t.Cleanup(func() { engine.SpaceCheck, pinOverlay = saved, savedPin })
+	savedVerify := catalogVerify
+	catalogVerify = func(_ context.Context, _, digest, _ string, _ imagesig.Signer) (string, error) {
+		return digest, nil
+	}
+	t.Cleanup(func() { engine.SpaceCheck, pinOverlay, catalogVerify = saved, savedPin, savedVerify })
 	copyPath := filepath.Join(t.TempDir(), "request-seen-by-engine.json")
 	t.Setenv("FAKE_ENGINE", copyPath)
 	return copyPath
@@ -198,7 +204,7 @@ func TestBuildRequestFile(t *testing.T) {
 	seen := fakeEngine(t)
 	dir := t.TempDir()
 	reqPath := filepath.Join(dir, "build-request.json")
-	browser := `{"schemaVersion":1,"kind":"build-request","customImage":true,"image":"ghcr.io/tuna-os/flounder:xfce","registry":"https://relay.tunaos.org","options":{"label":"TUNAOS","packages":[],"flatpaks":["org.mozilla.firefox"],"extraRun":[],"outputFilename":"x.iso"},"catalogVersion":""}`
+	browser := `{"schemaVersion":1,"kind":"build-request","customImage":false,"image":"ghcr.io/tuna-os/flounder:xfce","registry":"https://relay.tunaos.org","options":{"label":"TUNAOS","packages":[],"flatpaks":["org.mozilla.firefox"],"extraRun":[],"outputFilename":"x.iso"},"catalogVersion":""}`
 	if err := os.WriteFile(reqPath, []byte(browser), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -387,5 +393,88 @@ func TestEventsFileAndPreCancelled(t *testing.T) {
 	_ = json.Unmarshal([]byte(lines[len(lines)-1]), &e)
 	if code != protocol.ExitCancelled || e["kind"] != "cancelled" {
 		t.Fatalf("exit %d, events:\n%s", code, b)
+	}
+}
+
+func TestBuildTargetChecksTheCatalogSigner(t *testing.T) {
+	seen := fakeEngine(t)
+	var gotSigner imagesig.Signer
+	var gotDigest string
+	catalogVerify = func(_ context.Context, _, digest, _ string, s imagesig.Signer) (string, error) {
+		gotSigner, gotDigest = s, digest
+		return digest, nil
+	}
+	dir := t.TempDir()
+	code, evs := call(t, "build", "--target", "flounder:xfce:linux/amd64", "--out", filepath.Join(dir, "x.iso"),
+		"--workdir", filepath.Join(dir, "work"), "--base-url", offline)
+	if code != 0 || gotSigner.IdentityRegexp() != imagesig.CatalogSigner.IdentityRegexp() || !strings.HasPrefix(gotDigest, "sha256:") {
+		t.Fatalf("%d %v signer %v digest %q", code, evs, gotSigner, gotDigest)
+	}
+	if _, err := os.Stat(seen); err != nil {
+		t.Fatal("a signed image did not reach the engine")
+	}
+}
+
+func TestBuildRefusesUnsignedAndWrongSignerBeforeTheEngine(t *testing.T) {
+	for name, tc := range map[string]struct {
+		err    error
+		reason string
+	}{
+		"unsigned":     {imagesig.ErrNoSignature, "unsigned"},
+		"other-signer": {errors.New("no signature of sha256:x by tuna-os/tunaOS"), "other-signer"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			seen := fakeEngine(t)
+			catalogVerify = func(context.Context, string, string, string, imagesig.Signer) (string, error) {
+				return "", tc.err
+			}
+			code, evs := call(t, "build", "--target", "flounder:xfce:linux/amd64", "--out", filepath.Join(t.TempDir(), "x.iso"), "--base-url", offline)
+			e := last(evs)
+			if code == 0 || e["kind"] != "signature" || e["reason"] != tc.reason {
+				t.Fatalf("%d %v", code, evs)
+			}
+			if _, err := os.Stat(seen); !os.IsNotExist(err) {
+				t.Fatal("the engine ran for an image that is not signed by the catalog signer")
+			}
+		})
+	}
+}
+
+func TestBuildChecksTheRepinnedBase(t *testing.T) {
+	fakeEngine(t)
+	newBase := "sha256:" + strings.Repeat("d", 64)
+	pinOverlay = func(_ context.Context, _ string, doc []byte) ([]byte, buildreq.OverlayPin, error) {
+		var m map[string]any
+		_ = json.Unmarshal(doc, &m)
+		m["resolvedInputs"].(map[string]any)["platformManifestDigest"] = newBase
+		b, _ := json.Marshal(m)
+		return b, buildreq.OverlayPin{From: "x", Base: newBase, Overlay: "sha256:o"}, nil
+	}
+	var checked []string
+	catalogVerify = func(_ context.Context, _, digest, _ string, _ imagesig.Signer) (string, error) {
+		checked = append(checked, digest)
+		if digest == newBase {
+			return "", imagesig.ErrNoSignature
+		}
+		return digest, nil
+	}
+	code, evs := call(t, "build", "--target", "flounder:xfce:linux/amd64", "--out", filepath.Join(t.TempDir(), "x.iso"), "--base-url", offline)
+	if code == 0 || last(evs)["kind"] != "signature" || len(checked) != 2 || checked[1] != newBase {
+		t.Fatalf("%d %v checked %v", code, evs, checked)
+	}
+}
+
+func TestBuildRequestCustomImageIsRefused(t *testing.T) {
+	seen := fakeEngine(t)
+	reqPath := filepath.Join(t.TempDir(), "build-request.json")
+	if err := os.WriteFile(reqPath, []byte(`{"schemaVersion":1,"kind":"build-request","customImage":true,"image":"ghcr.io/someone/else:latest","registry":"https://ghcr.io","options":{}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, evs := call(t, "build", "--request", reqPath, "--out", filepath.Join(t.TempDir(), "x.iso"), "--base-url", offline)
+	if code != protocol.ExitUsage || last(evs)["kind"] != "usage" {
+		t.Fatalf("%d %v", code, evs)
+	}
+	if _, err := os.Stat(seen); !os.IsNotExist(err) {
+		t.Fatal("a custom image request reached the engine")
 	}
 }
