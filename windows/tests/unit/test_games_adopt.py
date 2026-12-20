@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+"""Heroic sideload entries (issue #79, stage 4, first slice).
+
+Run with: python3 tests/unit/test_games_adopt.py
+A fake host tree stands in for /run/wootc/host and is made read-only. The mount
+command is a recorder: no overlay is really mounted.
+"""
+import hashlib
+import importlib.util
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+spec = importlib.util.spec_from_file_location(
+    'wootc_games_adopt', ROOT / 'payload/migration/lib/wootc_games_adopt.py')
+adopt = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(adopt)
+
+
+def tree_digest(root):
+    digest = hashlib.sha256()
+    for path in sorted(Path(root).rglob('*')):
+        digest.update(str(path.relative_to(root)).encode())
+        if path.is_file():
+            digest.update(path.read_bytes())
+    return digest.hexdigest()
+
+
+def entry(launcher, title, path, target='heroic-sideload', state='found', anti=(), executable=None):
+    return {'launcher': launcher, 'title': title, 'launcherId': None, 'path': str(path),
+            'windowsPath': None, 'executable': executable, 'linuxTarget': target,
+            'state': state, 'antiCheat': list(anti)}
+
+
+class Adopt(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        base = Path(self.tmp.name)
+        self.host, self.home = base / 'host', base / 'home'
+        self.home.mkdir()
+        games = {}
+        for name, exe in (('Hades', 'Hades.exe'), ('Itch', 'bin/Game.exe'), ('Epic', 'E.exe'),
+                          ('Riot', 'R.exe'), ('Xbox', 'X.exe'), ('Eac', 'Eac.exe'),
+                          ('Bad', 'a.exe'), ('Blk', 'B.exe')):
+            folder = self.host / 'Games' / name
+            (folder / exe).parent.mkdir(parents=True)
+            (folder / exe).write_bytes(b'MZ')
+            games[name] = folder
+        (self.host / 'outside.exe').write_bytes(b'MZ')
+        eac = {'name': 'EasyAntiCheat', 'linux': 'check'}
+        self.record = {'games': [
+            entry('standalone', 'Hades', games['Hades'], executable='hades.EXE'),
+            entry('itch', 'Itch', games['Itch'], executable='bin\\Game.exe'),
+            entry('epic', 'Epic', games['Epic'], target='heroic-epic', executable='E.exe'),
+            entry('riot', 'VALORANT', games['Riot'], target=None, state='blocked'),
+            entry('xbox', 'Xbox', games['Xbox'], target=None, state='not-movable'),
+            entry('standalone', 'Eac', games['Eac'], anti=[eac], executable='Eac.exe'),
+            entry('standalone', 'Escape', games['Bad'], executable='..\\..\\outside.exe'),
+            entry('standalone', 'Blk', games['Blk'], state='blocked',
+                  anti=[{'name': 'Vanguard', 'linux': 'blocked'}], executable='B.exe'),
+        ], 'saveFolders': []}
+        config = self.home / '.config/wootc'
+        config.mkdir(parents=True)
+        (config / 'bridge-games.json').write_text(json.dumps(self.record))
+        self.mounts = []
+        self.before = tree_digest(self.host)
+        for path in [self.host, *self.host.rglob('*')]:
+            path.chmod(path.stat().st_mode & ~0o222)
+        self.addCleanup(self.writable)
+
+    def writable(self):
+        for path in [self.host, *self.host.rglob('*')]:
+            path.chmod(path.stat().st_mode | 0o700)
+
+    def run_adopt(self):
+        return adopt.adopt(self.home, self.host, 'ann',
+                           mounter=lambda options, target: self.mounts.append((options, target)))
+
+    def test_only_sideload_games_that_can_move_are_emitted(self):
+        result = self.run_adopt()
+        titles = {e['title'] for e in result['entries']}
+        self.assertEqual(titles, {'Hades', 'Itch', 'Eac', 'Escape'})
+        self.assertNotIn('Blk', titles)
+        self.assertNotIn('Epic', titles)
+        reasons = {s['title'] for s in result['skipped']}
+        self.assertEqual(reasons, {'Blk'})
+
+    def test_executable_is_in_merged_view_never_in_lower_layer(self):
+        result = self.run_adopt()
+        by_title = {e['title']: e for e in result['entries']}
+        for found in result['entries']:
+            self.assertEqual(Path(found['gameFolder']), Path(found['winePrefix']).parent / 'merged')
+            self.assertNotIn(str(self.host), found['gameFolder'] + str(found['executable']))
+        hades = by_title['Hades']
+        self.assertEqual(hades['executable'], str(Path(hades['gameFolder']) / 'Hades.exe'))
+        self.assertEqual(by_title['Itch']['executable'], str(Path(by_title['Itch']['gameFolder']) / 'bin/Game.exe'))
+        self.assertTrue(Path(hades['winePrefix']).is_dir())
+        self.assertTrue(self.mounts)
+
+    def test_executable_that_climbs_out_is_not_used(self):
+        escape = {e['title']: e for e in self.run_adopt()['entries']}['Escape']
+        self.assertIsNone(escape['executable'])
+        self.assertTrue(escape['needsExecutable'])
+
+    def test_check_flag_is_carried_through(self):
+        by_title = {e['title']: e for e in self.run_adopt()['entries']}
+        self.assertEqual(by_title['Eac']['check'], ['EasyAntiCheat'])
+        self.assertEqual(by_title['Hades']['check'], [])
+
+    def test_manifest_is_written_and_windows_is_untouched(self):
+        result = self.run_adopt()
+        written = json.loads((self.home / '.config/wootc/heroic-sideload.json').read_text())
+        self.assertEqual(written, result)
+        self.assertEqual(written['version'], 1)
+        self.assertEqual(tree_digest(self.host), self.before)
+        self.assertFalse((self.home / '.config/heroic').exists())
+
+    def test_stale_game_is_skipped_until_fresh(self):
+        self.run_adopt()
+        self.writable()
+        (self.host / 'Games/Hades/patch.pak').write_bytes(b'new')
+        result = self.run_adopt()
+        self.assertNotIn('Hades', {e['title'] for e in result['entries']})
+        self.assertIn('Hades', {s['title'] for s in result['skipped']})
+
+
+if __name__ == '__main__':
+    unittest.main()

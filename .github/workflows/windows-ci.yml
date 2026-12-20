@@ -370,6 +370,7 @@ jobs:
             payload/migration/wootc-games-bridge \
             payload/migration/wootc-games-report \
             payload/migration/wootc-games-overlay \
+            payload/migration/wootc-games-adopt \
             payload/migration/wootc-apply-look
 
       - name: yamllint

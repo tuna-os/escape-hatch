@@ -1,0 +1,15 @@
+#!/bin/bash
+# Heroic sideload entries (issue #79, stage 4, first slice).
+#   wootc-games-adopt <linux-user>
+# Writes ~/.config/wootc/heroic-sideload.json; never Heroic's own files.
+set -Eeuo pipefail
+base="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+for library in "$base/lib/wootc_games_adopt.py" \
+    "$base/../lib/wootc/wootc_games_adopt.py" \
+    /usr/lib/wootc/migration/lib/wootc_games_adopt.py; do
+    if [[ -f "$library" ]]; then
+        exec python3 "$library" "$@"
+    fi
+done
+printf '%s\n' '[wootc-games-adopt] ERROR: game adoption library is not installed' >&2
+exit 1
