@@ -224,6 +224,65 @@ class Overlay(unittest.TestCase):
         overlay.mount(self.home, self.host, mounter=self.record_mount)
         self.assertIn('lowerdir=' + str(self.game), self.mounts[0][0])
 
+    def adopted_root(self):
+        entry = self.run_prepare()['games'][0]
+        return entry, self.home / '.local/share/wootc/games' / entry['id']
+
+    def test_native_copy_has_lower_files_and_upper_wins(self):
+        entry, root = self.adopted_root()
+        (root / 'upper/data.pak').write_bytes(b'changed')
+        (root / 'upper/settings.ini').write_text('k=v')
+        result = overlay.native(self.home, self.host)
+        self.assertEqual([g['id'] for g in result['copied']], [entry['id']])
+        copy = root / 'native'
+        self.assertEqual((copy / 'Hades.exe').read_bytes(), b'MZ')
+        self.assertEqual((copy / 'data.pak').read_bytes(), b'changed')
+        self.assertEqual((copy / 'settings.ini').read_text(), 'k=v')
+        state = json.loads((root / 'state.json').read_text())
+        self.assertTrue(state['nativeAt'])
+        self.assertEqual(state['nativePath'], str(copy))
+        self.assertEqual(tree_digest(self.host), self.before)
+
+    def test_native_honours_whiteouts(self):
+        entry, root = self.adopted_root()
+        try:
+            os.mknod(root / 'upper/data.pak', 0o600 | stat.S_IFCHR, os.makedev(0, 0))
+        except PermissionError:
+            self.skipTest('cannot create a whiteout device without privileges')
+        overlay.native(self.home, self.host)
+        self.assertFalse((root / 'native/data.pak').exists())
+        self.assertTrue((root / 'native/Hades.exe').exists())
+
+    def test_native_reports_a_game_that_does_not_fit_and_copies_nothing(self):
+        entry, root = self.adopted_root()
+        result = overlay.native(self.home, self.host, free=100)
+        self.assertEqual(result['copied'], [])
+        self.assertEqual(result['no-space'][0]['id'], entry['id'])
+        self.assertEqual(result['no-space'][0]['bytesNeeded'], 102)
+        self.assertFalse((root / 'native').exists())
+        self.assertNotIn('nativeAt', json.loads((root / 'state.json').read_text()))
+        # The margin counts: exactly the size is not enough.
+        self.assertEqual(len(overlay.native(self.home, self.host, free=102)['no-space']), 1)
+        self.assertEqual(len(overlay.native(self.home, self.host, free=113)['copied']), 1)
+
+    def test_native_second_run_skips_games_already_copied(self):
+        entry, root = self.adopted_root()
+        overlay.native(self.home, self.host)
+        (root / 'native/Hades.exe').write_bytes(b'played')
+        again = overlay.native(self.home, self.host)
+        self.assertEqual(again['copied'], [])
+        self.assertEqual(again['skipped'][0]['id'], entry['id'])
+        self.assertEqual((root / 'native/Hades.exe').read_bytes(), b'played')
+
+    def test_native_skips_stale_games(self):
+        entry, root = self.adopted_root()
+        self.writable()
+        (self.game / 'data.pak').write_bytes(b'y' * 200)
+        result = overlay.native(self.home, self.host)
+        self.assertEqual(result['copied'], [])
+        self.assertEqual(len(result['failed']), 1)
+        self.assertFalse((root / 'native').exists())
+
     def test_service_orders_after_host_bind_and_stops_before_it(self):
         text = (ROOT / 'payload/migration/wootc-games-overlay@.service').read_text()
         self.assertIn('wootc-host-bind.service', text.split('[Service]')[0])

@@ -64,6 +64,35 @@ converted_folders() {
     done
 }
 
+# adopted_games_not_native — one "<user>: <title> (<id>)" line per adopted game
+# (a ready ~/.local/share/wootc/games/<id>/state.json) that has no nativeAt yet.
+# Such a game still reads its files from Windows, so removing Windows loses it.
+# Homes: WOOTC_GN_HOME when set, else every /home and /var/home account.
+adopted_games_not_native() {
+    local homes=() h
+    if [[ -n "${WOOTC_GN_HOME:-}" ]]; then
+        homes=("$WOOTC_GN_HOME")
+    else
+        homes=(/home/* /var/home/*)
+    fi
+    for h in "${homes[@]}"; do
+        [[ -d "$h/.local/share/wootc/games" ]] || continue
+        python3 -I - "$h" <<'PY' || true
+import json, os, sys
+home = sys.argv[1]
+games = os.path.join(home, '.local/share/wootc/games')
+for name in sorted(os.listdir(games)):
+    try:
+        with open(os.path.join(games, name, 'state.json')) as handle:
+            state = json.load(handle)
+    except (OSError, ValueError):
+        continue
+    if isinstance(state, dict) and state.get('status') == 'ready' and not state.get('nativeAt'):
+        print('%s: %s (%s)' % (os.path.basename(home.rstrip('/')), state.get('title') or name, name))
+PY
+    done
+}
+
 # ── plan ────────────────────────────────────────────────────────────────────
 cmd_plan() {
     local src loop hostuuid bootloader
@@ -132,6 +161,17 @@ cmd_check() {
     fi
     local conv; conv=$(converted_folders | wc -l)
     echo "[info] $conv user folder(s) already native"
+    # Adopted games read their files from the Windows drive (the overlay's
+    # lower layer). Removing Windows would take them away.
+    local pending line
+    pending=$(adopted_games_not_native)
+    if [[ -n "$pending" ]]; then
+        while IFS= read -r line; do
+            echo "[block] adopted game still on the Windows drive — $line"
+        done <<<"$pending"
+        echo "[block] copy them first: wootc-games-overlay native <linux-user>"
+        ok=1
+    fi
     # Non-destructive NTFS shrink verification (Phase 3-A gate).
     if discover_layout; then
         local shrink_result

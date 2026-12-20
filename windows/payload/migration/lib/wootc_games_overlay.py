@@ -3,6 +3,11 @@
 
     wootc_games_overlay.py prepare|mount|umount <linux-user>
     wootc_games_overlay.py fresh <linux-user> <game-id>
+    wootc_games_overlay.py native <linux-user>
+
+`native` (stage 5, first slice) copies the merged view of each ready game (lower
+folder plus upper layer, upper wins) to games/<id>/native/, so that the game
+survives the removal of Windows. It reads the lower layer and never writes it.
 
 Reads ~/.config/wootc/bridge-games.json. For each adoptable game it makes
 ~/.local/share/wootc/games/<id>/ with upper/ and work/ for an overlayfs, and a
@@ -21,6 +26,8 @@ import os
 from pathlib import Path, PureWindowsPath
 import pwd
 import re
+import shutil
+import stat
 import sys
 import time
 import types
@@ -37,6 +44,8 @@ IDENTIFIER = re.compile(r'[a-z0-9][a-z0-9-]*')
 MS_NOSUID, MS_NODEV = 2, 4
 # Characters that would split or escape the mount option string.
 BAD_OPTION = re.compile(r'[,:\\\n\x00]')
+# Free space kept back when a game is copied to Linux: the game needs 110%.
+NATIVE_MARGIN = 0.10
 
 
 def fingerprint(lower):
@@ -301,10 +310,126 @@ def fresh(home_path, host, identifier, account=None):
         home.close()
 
 
+def is_whiteout(info):
+    return stat.S_ISCHR(info.st_mode) and info.st_rdev == 0
+
+
+def is_opaque(path):
+    for name in ('trusted.overlay.opaque', 'user.overlay.opaque'):
+        try:
+            if os.getxattr(path, name, follow_symlinks=False) == b'y':
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def merged_entries(lower, upper):
+    """Yield (relative, kind, source, executable) of the overlay's merged view:
+    the upper layer wins, whiteouts hide lower files, opaque folders hide the
+    lower folder. Symlinks and special files are reported as kind 'skip'."""
+    def walk(relative, lowers, uppers):
+        names = {}
+        for layer, folder in ((0, lowers), (1, uppers)):
+            if folder is None:
+                continue
+            with os.scandir(folder) as scan:
+                for entry in scan:
+                    names.setdefault(entry.name, [None, None])[layer] = Path(entry.path)
+        for name in sorted(names):
+            low, up = names[name]
+            path = relative / name
+            up_info = os.lstat(up) if up else None
+            if up_info is not None and is_whiteout(up_info):
+                continue
+            top = up if up is not None else low
+            info = up_info if up is not None else os.lstat(low)
+            if stat.S_ISDIR(info.st_mode):
+                yield path, 'dir', top, False
+                up_dir = up if up is not None else None
+                lower_dir = None
+                if low is not None and not (up is not None and is_opaque(up)) \
+                        and stat.S_ISDIR(os.lstat(low).st_mode):
+                    lower_dir = low
+                yield from walk(path, lower_dir, up_dir)
+            elif stat.S_ISREG(info.st_mode):
+                yield path, 'file', top, bool(info.st_mode & 0o111)
+            else:
+                yield path, 'skip', top, False
+    yield from walk(Path('.'), Path(lower), Path(upper))
+
+
+def native(home_path, host, account=None, free=None):
+    """Copy the merged view of every ready game to games/<id>/native/.
+
+    A game that already has nativeAt is skipped. A game that does not fit with
+    NATIVE_MARGIN to spare is reported as no-space and not copied."""
+    host = Path(host)
+    home = safety.Home(account_for(home_path, account))
+    result = {'copied': [], 'skipped': [], 'no-space': [], 'failed': []}
+    try:
+        record = read_json(home, RECORD) or {}
+        for game in record.get('games') or []:
+            title = game.get('title')
+            lower, reason = game_lower(host, game)
+            if lower is None:
+                continue
+            identifier = game_id(game)
+            root = f'{GAMES}/{identifier}'
+            state = read_json(home, f'{root}/state.json') or {}
+            if state.get('status') != 'ready':
+                continue
+            if state.get('nativeAt'):
+                result['skipped'].append({'id': identifier, 'title': title, 'reason': 'already native',
+                                          'nativePath': state.get('nativePath')})
+                continue
+            try:
+                if fingerprint(lower) != state.get('version'):
+                    result['failed'].append({'id': identifier, 'title': title,
+                                             'error': 'Windows changed the game; run fresh and prepare first'})
+                    continue
+                with home.directory(f'{root}/upper', create=False):
+                    pass
+                entries = list(merged_entries(lower, home.path / root / 'upper'))
+                need = sum(os.lstat(src).st_size for _, kind, src, _ in entries if kind == 'file')
+                available = shutil.disk_usage(home.path).free if free is None else free
+                if need * (1 + NATIVE_MARGIN) > available:
+                    result['no-space'].append({'id': identifier, 'title': title, 'bytesNeeded': need,
+                                               'bytesFree': available})
+                    continue
+                destination = f'{root}/native'
+                with home.directory(destination):
+                    pass
+                bad = None
+                for relative, kind, source, executable in entries:
+                    target = str(Path(destination) / relative)
+                    if kind == 'dir':
+                        with home.directory(target):
+                            pass
+                    elif kind == 'file':
+                        if home.publish(target, source=source, mode=0o755 if executable else 0o644) == 'preserved':
+                            bad = str(relative)
+                            break
+                if bad:
+                    result['failed'].append({'id': identifier, 'title': title,
+                                             'error': 'native copy already holds a different file: ' + bad})
+                    continue
+                state['nativeAt'] = int(time.time())
+                state['nativePath'] = str(home.path / destination)
+                home.record(f'{root}/state.json', state)
+                result['copied'].append({'id': identifier, 'title': title, 'bytes': need,
+                                         'nativePath': state['nativePath']})
+            except (OSError, Refusal) as error:
+                result['failed'].append({'id': identifier, 'title': title, 'error': str(error)})
+        return result
+    finally:
+        home.close()
+
+
 def main(argv):
-    if len(argv) < 2 or argv[0] not in ('prepare', 'mount', 'umount', 'fresh') or \
+    if len(argv) < 2 or argv[0] not in ('prepare', 'mount', 'umount', 'fresh', 'native') or \
             (argv[0] == 'fresh') != (len(argv) == 3) or len(argv) > 3:
-        print('usage: wootc-games-overlay prepare|mount|umount <linux-user> | fresh <linux-user> <game-id>',
+        print('usage: wootc-games-overlay prepare|mount|umount|native <linux-user> | fresh <linux-user> <game-id>',
               file=sys.stderr)
         return 2
     account = pwd.getpwnam(argv[1])
@@ -314,6 +439,8 @@ def main(argv):
         out = prepare(home, host, argv[1], account)
     elif argv[0] == 'mount':
         out = {'mounted': mount(home, host, account)}
+    elif argv[0] == 'native':
+        out = native(home, host, account)
     elif argv[0] == 'umount':
         out = {'unmounted': umount(home, account)}
     else:

@@ -1004,3 +1004,26 @@ stat -c '%a' '$out/recipe.json' '$out/later'"
     [ "${lines[1]}" = 644 ]
     [ -s "$out/recipe.json" ]
 }
+
+@test "check blocks while an adopted game has not been copied to Linux" {
+    local games="$WOOTC_GN_HOME/.local/share/wootc/games"
+    mkdir -p "$games/hades-1" "$games/done-2" "$games/stale-3"
+    echo '{"status":"ready","title":"Hades"}' >"$games/hades-1/state.json"
+    echo '{"status":"ready","title":"Done","nativeAt":5}' >"$games/done-2/state.json"
+    echo '{"status":"stale","title":"Old"}' >"$games/stale-3/state.json"
+    WOOTC_GN_FORCE_LOOP=1 run bash "$GN" check
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"Hades (hades-1)"* ]]
+    [[ "$output" == *"wootc-games-overlay native"* ]]
+    [[ "$output" != *"Done (done-2)"* ]]
+    [[ "$output" != *"Old (stale-3)"* ]]
+    refute_disk_touched
+}
+
+@test "check passes the game gate once every adopted game has nativeAt" {
+    local games="$WOOTC_GN_HOME/.local/share/wootc/games"
+    mkdir -p "$games/done-2"
+    echo '{"status":"ready","title":"Done","nativeAt":5}' >"$games/done-2/state.json"
+    WOOTC_GN_FORCE_LOOP=1 run bash "$GN" check
+    [[ "$output" != *"adopted game"* ]]
+}
