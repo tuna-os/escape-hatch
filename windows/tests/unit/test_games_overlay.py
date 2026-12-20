@@ -108,6 +108,7 @@ class Overlay(unittest.TestCase):
         self.assertIn('lowerdir=' + str(self.game), options)
         self.assertIn('upperdir=' + str(root / 'upper'), options)
         self.assertIn('workdir=' + str(root / 'work'), options)
+        self.assertIn('redirect_dir=off,metacopy=off', options)
         self.assertEqual(target, str(root / 'merged'))
         self.assertEqual(tree_digest(self.host), self.before)
 
@@ -332,6 +333,30 @@ class Overlay(unittest.TestCase):
         self.assertEqual(result['copied'], [])
         self.assertEqual(len(result['failed']), 1)
         self.assertFalse((root / 'native').exists())
+
+    def test_prepare_after_native_keeps_the_native_copy(self):
+        entry, root = self.adopted_root()
+        overlay.native(self.home, self.host)
+        self.run_prepare()
+        state = json.loads((root / 'state.json').read_text())
+        self.assertTrue(state['nativeAt'])
+        self.assertEqual(state['nativePath'], str(root / 'native'))
+        (root / 'native/marker.txt').write_text('played')
+        again = overlay.native(self.home, self.host)
+        self.assertEqual(again['copied'], [])
+        self.assertEqual(again['skipped'][0]['id'], entry['id'])
+        self.assertEqual((root / 'native/marker.txt').read_text(), 'played')
+        self.assertEqual(list(root.glob('native.old-*')), [])
+
+    def test_prepare_keeps_native_copy_when_the_game_goes_stale(self):
+        entry, root = self.adopted_root()
+        overlay.native(self.home, self.host)
+        self.writable()
+        (self.game / 'data.pak').write_bytes(b'y' * 200)
+        self.assertEqual(self.run_prepare()['games'][0]['status'], 'stale')
+        state = json.loads((root / 'state.json').read_text())
+        self.assertTrue(state['nativeAt'])
+        self.assertEqual(state['nativePath'], str(root / 'native'))
 
     def test_service_orders_after_host_bind_and_stops_before_it(self):
         text = (ROOT / 'payload/migration/wootc-games-overlay@.service').read_text()

@@ -251,7 +251,7 @@ def mount(home_path, host, account=None, mounter=system_mount, mounted=is_mounte
                     if mounted(base, fds['merged']):
                         continue
                     options = (f'lowerdir={fd_path(lower_fd)},upperdir={fd_path(fds["upper"])},'
-                               f'workdir={fd_path(fds["work"])}')
+                               f'workdir={fd_path(fds["work"])},redirect_dir=off,metacopy=off')
                     mounter(options, fd_path(fds['merged']))
                     mounts.append(identifier)
             except (OSError, Refusal):
