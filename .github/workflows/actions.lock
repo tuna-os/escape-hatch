@@ -164,6 +164,7 @@ workflows:
         - 'actions/upload-pages-artifact@v5.0.0'
     '.github/workflows/windows-e2e-matrix.yml':
         - 'actions/checkout@v7.0.1'
+    '.github/workflows/windows-e2e-msix.yml': []
     '.github/workflows/windows-e2e-nightly.yml': []
     '.github/workflows/windows-e2e-snapshot.yml':
         - 'actions/checkout@v7.0.1'
