@@ -300,7 +300,7 @@ jobs:
       # Save only from main so PR and tag refs do not each store a copy. Download
       # all three modules first so the saved cache is complete, not just this job's.
       - name: Download every Go module for the shared cache
-        if: github.ref == 'refs/heads/main' && steps.go-mod.outputs.cache-hit != 'true'
+        if: github.ref == 'refs/heads/main' && (inputs.ref == '' || inputs.ref == 'main' || inputs.ref == 'refs/heads/main') && steps.go-mod.outputs.cache-hit != 'true'
         working-directory: .
         shell: bash
         run: |
@@ -308,7 +308,7 @@ jobs:
           (cd windows/app && go mod download)
           (cd iso-builder/native && go mod download)
       - uses: actions/cache/save@v6.1.0
-        if: github.ref == 'refs/heads/main' && steps.go-mod.outputs.cache-hit != 'true'
+        if: github.ref == 'refs/heads/main' && (inputs.ref == '' || inputs.ref == 'main' || inputs.ref == 'refs/heads/main') && steps.go-mod.outputs.cache-hit != 'true'
         with:
           path: ~/go/pkg/mod
           key: ${{ steps.go-mod.outputs.cache-primary-key }}
@@ -440,7 +440,6 @@ jobs:
 
       # Every cell needs the real CLI for lifecycle and recovery assertions.
       # Ubuntu runners ship Go; the binary cross-compiles GOOS=windows.
-      - name: Set up Go for lifecycle CLI
       # One Go module download cache per OS and arch, shared by every workflow
       # that builds helper, windows/app or iso-builder/native. Only main saves it.
       - uses: actions/cache/restore@v6.1.0 # zizmor: ignore[cache-poisoning] Go module download cache only; Go verifies every module against go.sum
@@ -449,6 +448,7 @@ jobs:
           path: ~/go/pkg/mod
           key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('helper/go.sum', 'windows/app/go.sum', 'iso-builder/native/go.sum') }}
           restore-keys: go-mod-${{ runner.os }}-${{ runner.arch }}-
+      - name: Set up Go for lifecycle CLI
         uses: actions/setup-go@v7.1.0
         with:
           # The app module declares Go 1.25; disk reclaim removes the hosted
