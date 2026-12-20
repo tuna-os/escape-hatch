@@ -212,18 +212,20 @@ public sealed partial class MainWindow : Window, IE2EDriveView
             logonRoute = LogonStatusRoute.Read(LogonStatusRoute.CandidatePaths(roots), path =>
             {
                 using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-                // The descriptor of the open handle, so the checked file is the read one.
+                // The raw descriptor of the open handle, so the checked file is the read one.
+                // An entry that is not a plain allow or deny entry is Known = false.
                 var security = stream.GetAccessControl();
-                var owner = security.GetOwner(typeof(System.Security.Principal.SecurityIdentifier)) as System.Security.Principal.SecurityIdentifier;
-                var dacl = new List<StatusAce>();
-                foreach (System.Security.AccessControl.AuthorizationRule rule in security.GetAccessRules(true, true, typeof(System.Security.Principal.SecurityIdentifier)))
+                var raw = new System.Security.AccessControl.RawSecurityDescriptor(security.GetSecurityDescriptorBinaryForm(), 0);
+                string? owner = raw.Owner?.Value;
+                List<StatusAce>? dacl = raw.DiscretionaryAcl is null ? null : new List<StatusAce>();
+                foreach (System.Security.AccessControl.GenericAce entry in raw.DiscretionaryAcl ?? new System.Security.AccessControl.RawAcl(2, 0))
                 {
-                    if (rule is not System.Security.AccessControl.FileSystemAccessRule ace) return null;
-                    dacl.Add(new StatusAce(ace.IdentityReference.Value, ace.AccessControlType == System.Security.AccessControl.AccessControlType.Allow, true,
-                        ace.FileSystemRights.HasFlag(System.Security.AccessControl.FileSystemRights.FullControl) ? unchecked((int)0x10000000) : (int)ace.FileSystemRights,
-                        ace.PropagationFlags.HasFlag(System.Security.AccessControl.PropagationFlags.InheritOnly)));
+                    if (entry is System.Security.AccessControl.CommonAce ace && ace.AceType is System.Security.AccessControl.AceType.AccessAllowed or System.Security.AccessControl.AceType.AccessDenied)
+                        dacl!.Add(new StatusAce(ace.SecurityIdentifier.Value, ace.AceType == System.Security.AccessControl.AceType.AccessAllowed, true, ace.AccessMask,
+                            ace.AceFlags.HasFlag(System.Security.AccessControl.AceFlags.InheritOnly)));
+                    else dacl!.Add(new StatusAce("", false, false, 0, false));
                 }
-                if (!LogonStatusProtection.IsProtected(owner?.Value, dacl)) return null;
+                if (!LogonStatusProtection.IsProtected(owner, dacl)) return null;
                 if (stream.Length > LogonStatusRoute.MaxBytes) return null;
                 using var reader = new StreamReader(stream);
                 return reader.ReadToEnd();
@@ -1347,7 +1349,17 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         switch (id)
         {
             case "CloseWindow": Close(); return false;
-            case "Reinstall": requestedPage = MigratePage.System; Configuration_Click(ConfigurationButton, new RoutedEventArgs()); return false;
+            case "Reinstall":
+                if (logonRoute is not null)
+                {
+                    // No engine is connected on the logon route: take today's flow.
+                    await LeaveLogonRouteAsync();
+                    requestedPage = MigratePage.System;
+                    await ConnectAsync();
+                    if (controller.Connection == ConnectionState.Ready && configuration is null && configurationRead is null) await ReadConfigurationAsync();
+                    return false;
+                }
+                requestedPage = MigratePage.System; Configuration_Click(ConfigurationButton, new RoutedEventArgs()); return false;
             case "ReadInstallation":
                 await OpenMaintenanceAsync();
                 return false;
@@ -1379,6 +1391,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         RenderMaintenance();
         await preparing;
         RenderMaintenance();
+        if (logonRoute is not null && !LogonStatusRoute.StaysAfter(gate.State)) await LeaveLogonRouteAsync();
         if (!gate.CanConfirm || gate.Grant is not { } grant)
         {
             if (driven && gate.State is MaintenanceGateState.Refused or MaintenanceGateState.Failed)
@@ -1419,13 +1432,25 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         // protected package, which the engine session then authenticates.
         string? brandId = connector.AuthenticatedBrandId;
         if (brandId is null && connector is NativeEngineConnector native) brandId = await native.ReadPackageBrandIdAsync();
-        if (brandId is null) return false;
+        if (brandId is null) { await LeaveLogonRouteAsync(); return false; }
         maintenanceGate ??= new MaintenanceGate(connector, brandId);
         var opening = maintenanceGate.OpenAsync();
         RenderMaintenance();
         await opening;
         RenderMaintenance();
-        return maintenanceGate.State == MaintenanceGateState.Observed;
+        if (logonRoute is not null && !LogonStatusRoute.StaysAfter(maintenanceGate.State)) await LeaveLogonRouteAsync();
+        return maintenanceGate?.State == MaintenanceGateState.Observed;
+    }
+
+    // The engine refused, failed, or the person chose Reinstall: the stale
+    // Continue screen from the status file goes, and the normal flow
+    // (Check this PC) takes over.
+    private async Task LeaveLogonRouteAsync()
+    {
+        logonRoute = null;
+        if (maintenanceGate is { } gate) { maintenanceGate = null; await gate.DisposeAsync(); }
+        MaintenancePanel.Visibility = Visibility.Collapsed;
+        RenderPage();
     }
 
     private void UpdateConnection()

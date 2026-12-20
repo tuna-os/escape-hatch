@@ -15,6 +15,10 @@ public static class LogonStatusRoute
     public const int MaxBytes = 64 << 10;
     public const string FileName = "logon-status.json";
 
+    // The Continue screen from the file stays only while the engine has not
+    // refused or failed. After that the person takes today's flow (Check this PC).
+    public static bool StaysAfter(MaintenanceGateState state) => state is not (MaintenanceGateState.Refused or MaintenanceGateState.Failed);
+
     // The file the engine writes on each fixed drive: <drive>:\wootc\install\.
     public static IEnumerable<string> CandidatePaths(IEnumerable<string> fixedDriveRoots) =>
         fixedDriveRoots.Select(root => Path.Combine(root, "wootc", "install", FileName));

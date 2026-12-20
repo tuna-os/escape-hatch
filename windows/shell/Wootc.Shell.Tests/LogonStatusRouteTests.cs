@@ -121,4 +121,17 @@ public sealed class LogonStatusRouteTests
         Assert.True(padded.Length < LogonStatusRoute.MaxBytes);
         Assert.Null(LogonStatusRoute.Parse(padded));
     }
+
+    [Theory]
+    [InlineData(MaintenanceGateState.Refused, false)]
+    [InlineData(MaintenanceGateState.Failed, false)]
+    [InlineData(MaintenanceGateState.Observed, true)]
+    [InlineData(MaintenanceGateState.Granted, true)]
+    public void ARefusedOrFailedContinueLeavesTheLogonRoute(MaintenanceGateState state, bool stays)
+    {
+        Assert.Equal(stays, LogonStatusRoute.StaysAfter(state));
+        // With the route dropped, the Offline page is Status (Check this PC).
+        var view = new MigrateView(ConnectionState.Offline, StartupRoute.Assessment, false, InstallGateState.Idle, false, MigratePage.Status, stays);
+        Assert.Equal(stays ? MigratePage.Manage : MigratePage.Status, MigrateFlow.Page(view));
+    }
 }
