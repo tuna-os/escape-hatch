@@ -180,7 +180,7 @@ func serveNativeConnection(ctx context.Context, source, engine *nativeProcessPee
 		setMigratingPerson(installUser)
 		// Deferred after close is registered, so it runs first: no
 		// collector holds the token when it closes.
-		defer releaseMigratingPerson()
+		defer releaseMigratingPerson(installUser)
 	case purpose == nativePurposeInstall:
 		installUser, err = captureNativeOriginalUser(source, engine)
 		if err != nil {
