@@ -110,7 +110,10 @@ enum MoveLaunch {
     /// Read once per launch: the live probes run commands.
     static let launched = current()
 
-    static func current(environment: [String: String] = ProcessInfo.processInfo.environment)
+    /// `report` gets one line when the profile file is unusable, so a missing
+    /// or broken file is not mistaken for "not in drive mode".
+    static func current(environment: [String: String] = ProcessInfo.processInfo.environment,
+                        report: (String) -> Void = { FileHandle.standardError.write(Data(($0 + "\n").utf8)) })
         -> (MacProfile, MoveEligibility)? {
         guard environment["BOOTSAHI_E2E_DRIVE"] == "1", let source = environment["BOOTSAHI_MOVE_PROFILE"] else {
             return nil
@@ -119,10 +122,16 @@ enum MoveLaunch {
         if source == "live" {
             profile = MacProfileCollector.live().collect()
         } else {
-            guard let data = FileManager.default.contents(atPath: source) else { return nil }
+            guard let data = FileManager.default.contents(atPath: source) else {
+                report("BOOTSAHI_MOVE_PROFILE: cannot read the profile at \(source)")
+                return nil
+            }
             struct Wrapped: Decodable { var profile: MacProfile }
             guard let decoded = (try? JSONDecoder().decode(Wrapped.self, from: data))?.profile
-                    ?? (try? MacProfile.decode(data)) else { return nil }
+                    ?? (try? MacProfile.decode(data)) else {
+                report("BOOTSAHI_MOVE_PROFILE: cannot decode the profile at \(source)")
+                return nil
+            }
             profile = decoded
         }
         return (profile, MoveEligibility.evaluate(profile, driveMode: true))
