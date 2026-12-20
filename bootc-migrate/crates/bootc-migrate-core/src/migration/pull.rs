@@ -26,7 +26,26 @@ pub fn phase2_pull_image(
     target_image: &str,
     dry_run: bool,
 ) -> Result<PulledImage> {
-    phase2_pull_image_with_resolver(store, target_image, dry_run, refresh_target_image)
+    phase2_pull_image_with_resolver(
+        store,
+        target_image,
+        dry_run,
+        refresh_target_image,
+        verify_target_signature,
+    )
+}
+
+/// Refuse an image that no trusted signer signed, unless the operator opted
+/// out for a third-party image.
+fn verify_target_signature(target_image: &str, manifest_digest: &str) -> Result<()> {
+    if crate::image_signature::unsigned_allowed() {
+        eprintln!(
+            "WARNING: {} is set; not checking the signature of {target_image}.",
+            crate::image_signature::UNSIGNED_OPT_OUT_ENV
+        );
+        return Ok(());
+    }
+    crate::image_signature::verify_image(target_image, manifest_digest)
 }
 
 fn phase2_pull_image_with_resolver(
@@ -34,6 +53,7 @@ fn phase2_pull_image_with_resolver(
     target_image: &str,
     dry_run: bool,
     resolve_target: impl FnOnce(&str) -> Result<ResolvedTargetImage>,
+    verify_signature: impl FnOnce(&str, &str) -> Result<()>,
 ) -> Result<PulledImage> {
     println!("=== Phase 2: Pulling OCI image ===");
 
@@ -52,6 +72,8 @@ fn phase2_pull_image_with_resolver(
     // generations.
     let resolved = resolve_target(target_image)
         .context("failed to refresh and resolve the target image before ComposeFS import")?;
+    // Check the signature of the exact manifest before anything is imported.
+    verify_signature(target_image, &resolved.manifest_digest)?;
     println!("Pulling target image: {}...", resolved.image_reference);
     let pull_output = store
         .pull_image(target_image, &resolved.image_reference)
@@ -254,14 +276,19 @@ mod tests {
         use crate::composefs::MockComposefsStore;
         let store = MockComposefsStore::default();
         let manifest = "sha256:0000000000000000000000000000000000000000000000000000000000000000";
-        let result =
-            phase2_pull_image_with_resolver(&store, "example.invalid/mock:latest", false, |_| {
+        let result = phase2_pull_image_with_resolver(
+            &store,
+            "example.invalid/mock:latest",
+            false,
+            |_| {
                 Ok(ResolvedTargetImage {
                     image_reference: format!("example.invalid/mock@{manifest}"),
                     manifest_digest: manifest.into(),
                 })
-            })
-            .unwrap();
+            },
+            |_, _| Ok(()),
+        )
+        .unwrap();
         assert_eq!(result.manifest_digest, manifest);
         assert!(result.config_digest.starts_with("sha256:1111"));
         let calls = store.calls.lock().unwrap();
@@ -275,11 +302,14 @@ mod tests {
     fn phase2_dry_run_does_not_resolve_or_pull() {
         use crate::composefs::MockComposefsStore;
         let store = MockComposefsStore::default();
-        let result =
-            phase2_pull_image_with_resolver(&store, "example.invalid/mock:latest", true, |_| {
-                panic!("dry run must not resolve the target image")
-            })
-            .unwrap();
+        let result = phase2_pull_image_with_resolver(
+            &store,
+            "example.invalid/mock:latest",
+            true,
+            |_| panic!("dry run must not resolve the target image"),
+            |_, _| panic!("dry run must not check signatures"),
+        )
+        .unwrap();
         assert_eq!(result.image_reference, "example.invalid/mock:latest");
         assert!(store.calls.lock().unwrap().is_empty());
     }
@@ -298,6 +328,7 @@ mod tests {
                     manifest_digest: "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff".into(),
                 })
             },
+            |_, _| Ok(()),
         );
         assert!(result.is_err());
     }
@@ -306,10 +337,37 @@ mod tests {
     fn phase2_does_not_pull_when_resolution_fails() {
         use crate::composefs::MockComposefsStore;
         let store = MockComposefsStore::default();
-        let result =
-            phase2_pull_image_with_resolver(&store, "example.invalid/mock:latest", false, |_| {
-                Err(anyhow!("test resolver failure"))
-            });
+        let result = phase2_pull_image_with_resolver(
+            &store,
+            "example.invalid/mock:latest",
+            false,
+            |_| Err(anyhow!("test resolver failure")),
+            |_, _| Ok(()),
+        );
+        assert!(result.is_err());
+        assert!(store.calls.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn phase2_refuses_an_unsigned_image_before_pulling() {
+        use crate::composefs::MockComposefsStore;
+        let store = MockComposefsStore::default();
+        let manifest = "sha256:0000000000000000000000000000000000000000000000000000000000000000";
+        let result = phase2_pull_image_with_resolver(
+            &store,
+            "example.invalid/mock:latest",
+            false,
+            |_| {
+                Ok(ResolvedTargetImage {
+                    image_reference: format!("example.invalid/mock@{manifest}"),
+                    manifest_digest: manifest.into(),
+                })
+            },
+            |_, digest| {
+                assert_eq!(digest, manifest);
+                Err(anyhow!("not signed"))
+            },
+        );
         assert!(result.is_err());
         assert!(store.calls.lock().unwrap().is_empty());
     }

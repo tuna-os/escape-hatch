@@ -475,6 +475,22 @@ The new boot entry keeps `quiet`, `rhgb` and `splash` from your current
 command line. When your command line asks for a splash (`rhgb` or `splash`)
 and the target image ships Plymouth, the tool adds `splash`.
 
+### Image signature check
+
+Phase 2 checks that the target image was signed before it imports anything. The
+signature is the keyless cosign signature stored beside the image (the tag
+`sha256-<hex>.sig`). It must chain to the vendored Sigstore trusted root
+(`crates/bootc-migrate-core/src/sigstore-trusted-root.json`), be recorded in
+the Rekor log, and name one of the accepted signers by exact match: the
+`reusable-build-image.yml@refs/heads/main` workflow of `tuna-os/tunaOS`,
+issued by GitHub Actions (the `trustedSigners` of `catalog/catalog.json`). The
+signed payload must name the image and its manifest digest. A missing or
+invalid signature, or any other signer, stops the migration before the system
+changes.
+
+To migrate to a third-party image that these signers did not sign, set
+`BOOTC_MIGRATE_ALLOW_UNSIGNED=1`. The migration then warns and skips the check.
+
 ### Hardware and firmware check
 
 The target image replaces your kernel, its modules and your firmware. Before

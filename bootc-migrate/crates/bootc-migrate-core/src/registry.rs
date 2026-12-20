@@ -886,6 +886,67 @@ pub fn extract_kernel_modules_via_registry(
     Ok((scratch, mods))
 }
 
+/// One classic cosign signature of an image, as the registry stores it: a
+/// layer of the `sha256-<hex>.sig` manifest. Nothing here is verified yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RawCosignSignature {
+    /// The simple-signing payload (the layer blob).
+    pub payload: Vec<u8>,
+    /// The `dev.cosignproject.cosign/signature` annotation (base64).
+    pub signature: String,
+    /// The `dev.sigstore.cosign/certificate` annotation (PEM), keyless only.
+    pub certificate: Option<String>,
+    /// The `dev.sigstore.cosign/bundle` annotation (JSON), keyless only.
+    pub rekor_bundle: Option<String>,
+}
+
+/// Fetch the classic cosign signatures stored beside `image_ref` for
+/// `manifest_digest`, under the tag `sha256-<hex>.sig`. An image without
+/// signatures is an error: the caller refuses what it cannot verify.
+pub fn fetch_cosign_signatures(
+    image_ref: &str,
+    manifest_digest: &str,
+) -> Result<Vec<RawCosignSignature>> {
+    let hex = sha256_digest_hex(manifest_digest)?;
+    let (host, repo, _) = parse_image_ref(image_ref)?;
+    let endpoint = RegistryEndpoint::resolve(&format!("{host}/{repo}:sha256-{hex}.sig"))?;
+    let manifest = endpoint
+        .fetch_manifest(&endpoint.reference)
+        .with_context(|| format!("no cosign signature found for {repo}@{manifest_digest}"))?;
+    let layers = manifest
+        .get("layers")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| anyhow!("signature manifest has no layers"))?;
+    let scratch = tempfile::tempdir_in(LAYER_SCRATCH_DIR)
+        .or_else(|_| tempfile::tempdir())
+        .context("failed to create a scratch directory for signatures")?;
+    let mut out = Vec::new();
+    for (i, layer) in layers.iter().enumerate() {
+        let annotations = layer.get("annotations");
+        let annotation = |key: &str| {
+            annotations
+                .and_then(|a| a.get(key))
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+        };
+        let (Some(digest), Some(signature)) = (
+            layer.get("digest").and_then(|v| v.as_str()),
+            annotation("dev.cosignproject.cosign/signature"),
+        ) else {
+            continue;
+        };
+        let blob = scratch.path().join(format!("payload-{i}"));
+        endpoint.download_blob(digest, &blob)?;
+        out.push(RawCosignSignature {
+            payload: fs::read(&blob).context("failed to read signature payload")?,
+            signature,
+            certificate: annotation("dev.sigstore.cosign/certificate"),
+            rekor_bundle: annotation("dev.sigstore.cosign/bundle"),
+        });
+    }
+    Ok(out)
+}
+
 /// Resolved registry endpoint: base URL (scheme + host), repository, reference, and
 /// optional Bearer token. Built once per image and reused for the manifest + every
 /// blob fetch.

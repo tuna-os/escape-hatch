@@ -203,6 +203,7 @@ name = "bootc-migrate-core"
 version = "0.6.0"
 dependencies = [
  "anyhow",
+ "base64",
  "composefs",
  "composefs-oci",
  "openssl",

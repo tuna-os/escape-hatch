@@ -24,6 +24,14 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
 
 ## [Unreleased]
 
+### Security
+
+- The target image's keyless cosign signature is checked in Phase 2, before
+  anything is imported. The migration refuses an unsigned image, or one signed
+  by anyone but the tuna-os build workflow. Set `BOOTC_MIGRATE_ALLOW_UNSIGNED=1`
+  to migrate to a third-party image. Port of the check in
+  projectbluefin/media-writer#421 (Upstream-PR: projectbluefin/media-writer#421).
+
 ### Fixed (composefs store on btrfs, #167)
 - On btrfs without LUKS the kernel also reported fs-verity failures
   ("FILE CORRUPTED") while the migration built and read the composefs store,

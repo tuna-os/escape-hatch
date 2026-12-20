@@ -24,6 +24,7 @@
 //! - [`xattr`] — xattr-preserving copy helpers
 //! - [`ostree`] — OSTree object scanning and hashing
 //! - [`composefs`] — composefs image operations (via `bootc internals cfs`)
+//! - [`image_signature`] — keyless cosign signature check of the target image before a migration
 //! - [`registry`] — disk-bounded, layer-at-a-time file extraction from OCI images
 //! - [`preflight`] — system introspection and migration readiness checks
 //! - [`migration`] — the phase 0–5 migration pipeline, bootloader/BLS handling,
@@ -53,6 +54,7 @@ pub mod firstboot_verify;
 pub mod flatpak_preinstall;
 pub mod hardware;
 pub mod host_overview;
+pub mod image_signature;
 pub mod kmsg;
 pub mod mergetc;
 pub mod migration;
