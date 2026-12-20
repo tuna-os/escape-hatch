@@ -129,11 +129,18 @@ jobs:
         with:
           persist-credentials: false
 
+      # One Go module download cache per OS and arch, shared by every workflow
+      # that builds helper, windows/app or iso-builder/native. Only main saves it.
+      - uses: actions/cache/restore@v6.1.0 # zizmor: ignore[cache-poisoning] Go module download cache only; Go verifies every module against go.sum
+        id: go-mod
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('helper/go.sum', 'windows/app/go.sum', 'iso-builder/native/go.sum') }}
+          restore-keys: go-mod-${{ runner.os }}-${{ runner.arch }}-
       - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: windows/app/go.mod
-          # go.sum is in windows/app/; the default (a root go.sum) caches nothing.
-          cache-dependency-path: windows/app/go.sum
+          cache: false
 
       - name: Build wootc.exe (windows/amd64)
         run: |
@@ -161,6 +168,21 @@ jobs:
           path: windows/app/wootc.exe
           retention-days: 7
 
+      # Save only from main so PR and tag refs do not each store a copy. Download
+      # all three modules first so the saved cache is complete, not just this job's.
+      - name: Download every Go module for the shared cache
+        if: github.ref == 'refs/heads/main' && steps.go-mod.outputs.cache-hit != 'true'
+        working-directory: .
+        shell: bash
+        run: |
+          (cd helper && go mod download)
+          (cd windows/app && go mod download)
+          (cd iso-builder/native && go mod download)
+      - uses: actions/cache/save@v6.1.0
+        if: github.ref == 'refs/heads/main' && steps.go-mod.outputs.cache-hit != 'true'
+        with:
+          path: ~/go/pkg/mod
+          key: ${{ steps.go-mod.outputs.cache-primary-key }}
   validate-recipe:
     needs: changes
     if: needs.changes.outputs.recipe == 'true'
@@ -203,9 +225,16 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with: { submodules: recursive, persist-credentials: false }
+      # One Go module download cache per OS and arch, shared by every workflow
+      # that builds helper, windows/app or iso-builder/native. Only main saves it.
+      - uses: actions/cache/restore@v6.1.0 # zizmor: ignore[cache-poisoning] Go module download cache only; Go verifies every module against go.sum
+        id: go-mod
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('helper/go.sum', 'windows/app/go.sum', 'iso-builder/native/go.sum') }}
+          restore-keys: go-mod-${{ runner.os }}-${{ runner.arch }}-
       - uses: actions/setup-go@v7.1.0
-        # go.sum is in windows/app/; the default (a root go.sum) caches nothing.
-        with: {go-version: '1.27', cache-dependency-path: windows/app/go.sum}
+        with: {go-version: '1.27', cache: false}
       - name: Install native fast-tier fixture dependencies
         run: sudo apt-get update -qq && sudo apt-get install -y -qq bats rsync qemu-system-common qemu-system-gui binutils
       - name: Fetch coverage comparison base
@@ -291,6 +320,7 @@ jobs:
       - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: windows/app/go.mod
+          cache: false
 
       - name: Check generated step vocabulary
         run: python3 packaging/generate-steps.py --check

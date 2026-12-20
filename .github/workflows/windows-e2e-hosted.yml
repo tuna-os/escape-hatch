@@ -187,10 +187,18 @@ jobs:
       # helper runs tunaos-media-engine.exe beside itself. Both go into the
       # shell artifact, so the e2e job's manifest records them and setup.iss
       # (which refuses a package without them) compiles.
+      # One Go module download cache per OS and arch, shared by every workflow
+      # that builds helper, windows/app or iso-builder/native. Only main saves it.
+      - uses: actions/cache/restore@v6.1.0 # zizmor: ignore[cache-poisoning] Go module download cache only; Go verifies every module against go.sum
+        id: go-mod
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('helper/go.sum', 'windows/app/go.sum', 'iso-builder/native/go.sum') }}
+          restore-keys: go-mod-${{ runner.os }}-${{ runner.arch }}-
       - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: helper/go.mod
-          cache-dependency-path: helper/go.sum
+          cache: false
       - name: Build the media helper and image engine into the shell package
         shell: pwsh
         run: |
@@ -289,6 +297,21 @@ jobs:
           name: ${{ env.NATIVE_INSTALLER_ARTIFACT }}
           path: windows/out/native-failed/
           retention-days: 3
+      # Save only from main so PR and tag refs do not each store a copy. Download
+      # all three modules first so the saved cache is complete, not just this job's.
+      - name: Download every Go module for the shared cache
+        if: github.ref == 'refs/heads/main' && steps.go-mod.outputs.cache-hit != 'true'
+        working-directory: .
+        shell: bash
+        run: |
+          (cd helper && go mod download)
+          (cd windows/app && go mod download)
+          (cd iso-builder/native && go mod download)
+      - uses: actions/cache/save@v6.1.0
+        if: github.ref == 'refs/heads/main' && steps.go-mod.outputs.cache-hit != 'true'
+        with:
+          path: ~/go/pkg/mod
+          key: ${{ steps.go-mod.outputs.cache-primary-key }}
 
   e2e:
     name: ${{ inputs.native_proof && 'native-shell GUI acceptance' || 'e2e' }}
@@ -418,13 +441,20 @@ jobs:
       # Every cell needs the real CLI for lifecycle and recovery assertions.
       # Ubuntu runners ship Go; the binary cross-compiles GOOS=windows.
       - name: Set up Go for lifecycle CLI
+      # One Go module download cache per OS and arch, shared by every workflow
+      # that builds helper, windows/app or iso-builder/native. Only main saves it.
+      - uses: actions/cache/restore@v6.1.0 # zizmor: ignore[cache-poisoning] Go module download cache only; Go verifies every module against go.sum
+        id: go-mod
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('helper/go.sum', 'windows/app/go.sum', 'iso-builder/native/go.sum') }}
+          restore-keys: go-mod-${{ runner.os }}-${{ runner.arch }}-
         uses: actions/setup-go@v7.1.0
         with:
           # The app module declares Go 1.25; disk reclaim removes the hosted
           # toolcache, so a GUI run must provision it explicitly.
           go-version: '1.27.x'
-          # go.sum is in windows/app/; the default (a root go.sum) caches nothing.
-          cache-dependency-path: windows/app/go.sum
+          cache: false
 
       - name: Build wootc.exe for lifecycle and GUI checks
         env:

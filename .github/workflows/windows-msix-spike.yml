@@ -74,10 +74,18 @@ jobs:
           path: ~/.nuget/packages
           key: nuget-${{ runner.os }}-${{ hashFiles('windows/shell/global.json', 'windows/shell/Directory.Build.props', 'windows/shell/**/*.csproj') }}
           restore-keys: nuget-${{ runner.os }}-
-      - uses: actions/setup-go@v7.1.0 # zizmor: ignore[cache-poisoning] keeps the Go module cache; disabling it would change the job
+      # One Go module download cache per OS and arch, shared by every workflow
+      # that builds helper, windows/app or iso-builder/native. Only main saves it.
+      - uses: actions/cache/restore@v6.1.0 # zizmor: ignore[cache-poisoning] Go module download cache only; Go verifies every module against go.sum
+        id: go-mod
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('helper/go.sum', 'windows/app/go.sum', 'iso-builder/native/go.sum') }}
+          restore-keys: go-mod-${{ runner.os }}-${{ runner.arch }}-
+      - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: windows/app/go.mod
-          cache-dependency-path: windows/app/go.sum
+          cache: false
       # The same publish the branded preview packages: shell first, then
       # the engine beside it, then the media helper and its image engine.
       # build-msix.ps1 consumes the result exactly as build-msi.ps1 does.
@@ -90,10 +98,10 @@ jobs:
         run: |
           go build -ldflags "-H windowsgui -X main.nativeBuildID=${{ github.sha }} -X main.brandID=tunaos" -o ../out/msix-bundle/wootc-engine.exe .
           if ($LASTEXITCODE -ne 0) { throw 'Engine build refused' }
-      - uses: actions/setup-go@v7.1.0 # zizmor: ignore[cache-poisoning] keeps the Go module cache; disabling it would change the job
+      - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: helper/go.mod
-          cache-dependency-path: helper/go.sum
+          cache: false
       - name: Build the media helper and image engine into the bundle
         shell: pwsh
         run: |

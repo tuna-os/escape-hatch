@@ -232,10 +232,24 @@ jobs:
         with:
           persist-credentials: false
 
+      # One Go module download cache per OS and arch, shared by every workflow
+      # that builds helper, windows/app or iso-builder/native. Only main saves it.
+      - uses: actions/cache/restore@v6.1.0 # zizmor: ignore[cache-poisoning] Go module download cache only; Go verifies every module against go.sum
+        id: go-mod
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('helper/go.sum', 'windows/app/go.sum', 'iso-builder/native/go.sum') }}
+          restore-keys: go-mod-${{ runner.os }}-${{ runner.arch }}-
+      - uses: actions/cache/restore@v6.1.0 # zizmor: ignore[cache-poisoning] Go build cache only; the compiler keys every entry by its inputs
+        id: go-build
+        with:
+          path: ~/.cache/go-build
+          key: go-build-iso-native-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('iso-builder/native/go.sum') }}
+          restore-keys: go-build-iso-native-${{ runner.os }}-${{ runner.arch }}-
       - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: iso-builder/native/go.mod
-          cache-dependency-path: iso-builder/native/go.sum
+          cache: false
 
       - name: install GUI toolkit deps
         run: |
@@ -267,6 +281,26 @@ jobs:
       - name: go build
         working-directory: iso-builder/native
         run: go build -o tacklebox-app .
+      # Save only from main so PR and tag refs do not each store a copy. Download
+      # all three modules first so the saved cache is complete, not just this job's.
+      - name: Download every Go module for the shared cache
+        if: github.ref == 'refs/heads/main' && steps.go-mod.outputs.cache-hit != 'true'
+        working-directory: .
+        shell: bash
+        run: |
+          (cd helper && go mod download)
+          (cd windows/app && go mod download)
+          (cd iso-builder/native && go mod download)
+      - uses: actions/cache/save@v6.1.0
+        if: github.ref == 'refs/heads/main' && steps.go-mod.outputs.cache-hit != 'true'
+        with:
+          path: ~/go/pkg/mod
+          key: ${{ steps.go-mod.outputs.cache-primary-key }}
+      - uses: actions/cache/save@v6.1.0
+        if: github.ref == 'refs/heads/main' && steps.go-build.outputs.cache-hit != 'true'
+        with:
+          path: ~/.cache/go-build
+          key: ${{ steps.go-build.outputs.cache-primary-key }}
 
   native-windows:
     # Dispatch is the full-matrix entry point, and a matrix sweep has no
@@ -292,10 +326,24 @@ jobs:
         with:
           persist-credentials: false
 
+      # One Go module download cache per OS and arch, shared by every workflow
+      # that builds helper, windows/app or iso-builder/native. Only main saves it.
+      - uses: actions/cache/restore@v6.1.0 # zizmor: ignore[cache-poisoning] Go module download cache only; Go verifies every module against go.sum
+        id: go-mod
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('helper/go.sum', 'windows/app/go.sum', 'iso-builder/native/go.sum') }}
+          restore-keys: go-mod-${{ runner.os }}-${{ runner.arch }}-
+      - uses: actions/cache/restore@v6.1.0 # zizmor: ignore[cache-poisoning] Go build cache only; the compiler keys every entry by its inputs
+        id: go-build
+        with:
+          path: ~/AppData/Local/go-build
+          key: go-build-iso-native-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('iso-builder/native/go.sum') }}
+          restore-keys: go-build-iso-native-${{ runner.os }}-${{ runner.arch }}-
       - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: iso-builder/native/go.mod
-          cache-dependency-path: iso-builder/native/go.sum
+          cache: false
 
       # windows-latest images generally ship a usable mingw already, but
       # pinning it explicitly here means this job doesn't quietly start
@@ -327,6 +375,26 @@ jobs:
       - name: go build
         working-directory: iso-builder/native
         run: go build -o tacklebox-app.exe .
+      # Save only from main so PR and tag refs do not each store a copy. Download
+      # all three modules first so the saved cache is complete, not just this job's.
+      - name: Download every Go module for the shared cache
+        if: github.ref == 'refs/heads/main' && steps.go-mod.outputs.cache-hit != 'true'
+        working-directory: .
+        shell: bash
+        run: |
+          (cd helper && go mod download)
+          (cd windows/app && go mod download)
+          (cd iso-builder/native && go mod download)
+      - uses: actions/cache/save@v6.1.0
+        if: github.ref == 'refs/heads/main' && steps.go-mod.outputs.cache-hit != 'true'
+        with:
+          path: ~/go/pkg/mod
+          key: ${{ steps.go-mod.outputs.cache-primary-key }}
+      - uses: actions/cache/save@v6.1.0
+        if: github.ref == 'refs/heads/main' && steps.go-build.outputs.cache-hit != 'true'
+        with:
+          path: ~/AppData/Local/go-build
+          key: ${{ steps.go-build.outputs.cache-primary-key }}
 
   native-macos:
     # See native-windows.
@@ -339,10 +407,24 @@ jobs:
         with:
           persist-credentials: false
 
+      # One Go module download cache per OS and arch, shared by every workflow
+      # that builds helper, windows/app or iso-builder/native. Only main saves it.
+      - uses: actions/cache/restore@v6.1.0 # zizmor: ignore[cache-poisoning] Go module download cache only; Go verifies every module against go.sum
+        id: go-mod
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('helper/go.sum', 'windows/app/go.sum', 'iso-builder/native/go.sum') }}
+          restore-keys: go-mod-${{ runner.os }}-${{ runner.arch }}-
+      - uses: actions/cache/restore@v6.1.0 # zizmor: ignore[cache-poisoning] Go build cache only; the compiler keys every entry by its inputs
+        id: go-build
+        with:
+          path: ~/Library/Caches/go-build
+          key: go-build-iso-native-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('iso-builder/native/go.sum') }}
+          restore-keys: go-build-iso-native-${{ runner.os }}-${{ runner.arch }}-
       - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: iso-builder/native/go.mod
-          cache-dependency-path: iso-builder/native/go.sum
+          cache: false
 
       - name: go vet
         working-directory: iso-builder/native
@@ -362,6 +444,26 @@ jobs:
       - name: go build
         working-directory: iso-builder/native
         run: go build -o tacklebox-app .
+      # Save only from main so PR and tag refs do not each store a copy. Download
+      # all three modules first so the saved cache is complete, not just this job's.
+      - name: Download every Go module for the shared cache
+        if: github.ref == 'refs/heads/main' && steps.go-mod.outputs.cache-hit != 'true'
+        working-directory: .
+        shell: bash
+        run: |
+          (cd helper && go mod download)
+          (cd windows/app && go mod download)
+          (cd iso-builder/native && go mod download)
+      - uses: actions/cache/save@v6.1.0
+        if: github.ref == 'refs/heads/main' && steps.go-mod.outputs.cache-hit != 'true'
+        with:
+          path: ~/go/pkg/mod
+          key: ${{ steps.go-mod.outputs.cache-primary-key }}
+      - uses: actions/cache/save@v6.1.0
+        if: github.ref == 'refs/heads/main' && steps.go-build.outputs.cache-hit != 'true'
+        with:
+          path: ~/Library/Caches/go-build
+          key: ${{ steps.go-build.outputs.cache-primary-key }}
 
   # Build the engine from the pinned tacklebox. app/public/tbox.wasm is not in
   # git (#75, #152): the hand-refreshed blob it replaced ("chore(wasm): rebuild
@@ -383,10 +485,18 @@ jobs:
         with:
           persist-credentials: false
 
+      # One Go module download cache per OS and arch, shared by every workflow
+      # that builds helper, windows/app or iso-builder/native. Only main saves it.
+      - uses: actions/cache/restore@v6.1.0 # zizmor: ignore[cache-poisoning] Go module download cache only; Go verifies every module against go.sum
+        id: go-mod
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('helper/go.sum', 'windows/app/go.sum', 'iso-builder/native/go.sum') }}
+          restore-keys: go-mod-${{ runner.os }}-${{ runner.arch }}-
       - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: iso-builder/native/go.mod
-          cache-dependency-path: iso-builder/native/go.sum
+          cache: false
 
       - name: install just without apt
         uses: extractions/setup-just@v4.0.0 # zizmor: ignore[unpinned-tools] takes the latest just as before; pinning a version is a behaviour change
