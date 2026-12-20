@@ -35,8 +35,10 @@ public interface IE2EDriveView
     // Check the MOK guide's "I'm ready" box on the done screen.
     void AcknowledgeMok();
     // The Manage screen's "Move…" button, through the same confirm and grant
-    // path as a real click. It waits at the real dialog, so the loop never awaits it.
-    Task ClickManageMoveAsync();
+    // path as a real click: it reads the installation, then answers the
+    // confirmation itself. True when the engine accepted the move; false when
+    // Move is not offered. The loop never awaits it inside a tick.
+    Task<bool> ClickManageMoveAsync();
     Task RebootAsync();
 }
 
@@ -48,7 +50,9 @@ public sealed class E2EDriveLoop
     // The Install click whose plan check or confirmation is still running.
     private Task<bool>? pendingClick;
     // The Manage Move click, still at its confirmation or running.
-    private Task? pendingMove;
+    private Task<bool>? pendingMove;
+    private int moveAttempts;
+    public const int MaxMoveAttempts = 3;
     public bool MovePending => pendingMove is { IsCompleted: false };
     public E2EDriveSession Session { get; } = new();
     // True while the engine is still checking or confirming the clicked plan.
@@ -128,9 +132,10 @@ public sealed class E2EDriveLoop
                 catch (Exception error) when (error is not OperationCanceledException) { pendingClick = Task.FromException<bool>(error); }
                 break;
             case DriveCommand.ClickManageMove:
-                Session.MarkManageMoveRequested();
+                if (pendingMove is not null) break;
+                moveAttempts++;
                 try { pendingMove = view.ClickManageMoveAsync(); }
-                catch (Exception error) when (error is not OperationCanceledException) { pendingMove = Task.FromException(error); }
+                catch (Exception error) when (error is not OperationCanceledException) { pendingMove = Task.FromException<bool>(error); }
                 break;
             case DriveCommand.AcknowledgeMok:
                 // The next tick observes the box and then restarts.
@@ -160,6 +165,18 @@ public sealed class E2EDriveLoop
         {
             pendingClick = null;
             Settle(finished);
+        }
+        if (pendingMove is { IsCompleted: true } moved)
+        {
+            pendingMove = null;
+            if (moved.IsCompletedSuccessfully && moved.Result) Session.MarkManageMoveRequested();
+            else
+            {
+                Session.MarkManageMoveFailure(moved.IsFaulted ? moved.Exception!.GetBaseException().Message : "Move is not offered");
+                // Not offered yet: read again next tick, a few times. A fault
+                // may have part-run the click, so it is never replayed.
+                if (moveAttempts >= MaxMoveAttempts || moved.IsFaulted) Session.MarkManageMoveRequested();
+            }
         }
         var observed = view.Observe();
         if (pendingClick is not null) observed = observed with { InstallButtonDisabled = null };

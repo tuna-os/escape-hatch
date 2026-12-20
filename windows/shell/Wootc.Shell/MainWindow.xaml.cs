@@ -1297,24 +1297,27 @@ public sealed partial class MainWindow : Window, IE2EDriveView
 
     private async void Maintenance_Click(string id, string label) => await Maintenance_ClickAsync(id, label);
 
-    private async Task Maintenance_ClickAsync(string id, string label)
+    // driven: E2E drive mode answers the confirmation itself, as the install
+    // path does, since nothing outside the app presses the dialog. True when
+    // the engine accepted the action.
+    private async Task<bool> Maintenance_ClickAsync(string id, string label, bool driven = false)
     {
         bool recovery = controller.Route == StartupRoute.Recovery;
         switch (id)
         {
-            case "CloseWindow": Close(); return;
-            case "Reinstall": requestedPage = MigratePage.System; Configuration_Click(ConfigurationButton, new RoutedEventArgs()); return;
+            case "CloseWindow": Close(); return false;
+            case "Reinstall": requestedPage = MigratePage.System; Configuration_Click(ConfigurationButton, new RoutedEventArgs()); return false;
             case "ReadInstallation":
                 await OpenMaintenanceAsync();
-                return;
+                return false;
             case "ContinueSetup":
                 // Windows started before the first boot (#270): one click
                 // reads the installation and restarts into it.
-                if (maintenanceGate?.State != MaintenanceGateState.Observed && !await OpenMaintenanceAsync()) return;
+                if (maintenanceGate?.State != MaintenanceGateState.Observed && !await OpenMaintenanceAsync()) return false;
                 break;
         }
         var gate = maintenanceGate;
-        if (gate is null || gate.State != MaintenanceGateState.Observed) return;
+        if (gate is null || gate.State != MaintenanceGateState.Observed) return false;
         var plan = new NativeMaintenancePlan
         {
             Action = id switch
@@ -1335,9 +1338,9 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         RenderMaintenance();
         await preparing;
         RenderMaintenance();
-        if (!gate.CanConfirm || gate.Grant is not { } grant) return;
+        if (!gate.CanConfirm || gate.Grant is not { } grant) return false;
         string? question = MaintenanceText.Confirmation(grant, recovery, BrandIdentity.ForScreens(brand, null));
-        if (question is not null)
+        if (question is not null && !driven)
         {
             // The primary button names the action, as the button that opened it does.
             var dialog = new ContentDialog
@@ -1350,13 +1353,14 @@ public sealed partial class MainWindow : Window, IE2EDriveView
             {
                 await gate.DeclineAsync();
                 RenderMaintenance();
-                return;
+                return false;
             }
         }
         var confirming = gate.ConfirmAsync();
         RenderMaintenance();
         await confirming;
         RenderMaintenance();
+        return true;
     }
 
     // Opens the install session and reads the installation; true when the
@@ -1578,11 +1582,8 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         bool mokShown = screen == DriveScreen.Done && MokGuidePanel.Visibility == Visibility.Visible;
         bool mokAcknowledged = mokShown && MokReady.IsChecked == true;
         if (screen == DriveScreen.Done) hint = MokGuide.DriveHint(mokShown, mokAcknowledged);
-        bool moveOffered = screen == DriveScreen.Control && controller.Connection == ConnectionState.Ready &&
-            MaintenanceScreen.For(controller.Route, controller.Snapshot, maintenanceGate, BrandIdentity.ForScreens(brand, null), StepLabel, account)
-                .Buttons.Any(button => button.Id == "MoveLinux" && button.Enabled);
         return new(screen, disabled, hint, progress?.Step ?? "", screen == DriveScreen.Done ? null : error,
-            configuration?.SelectedImage?.ImageRef ?? "", configuration?.ObservedStorage, mokShown, mokAcknowledged, moveOffered);
+            configuration?.SelectedImage?.ImageRef ?? "", configuration?.ObservedStorage, mokShown, mokAcknowledged);
     }
 
     // The window's text for a failed configuration read: the exception type
@@ -1659,13 +1660,17 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         MokReady.IsChecked = true;
     }
 
-    // The same handler a click on the Manage screen's Move button runs.
-    Task IE2EDriveView.ClickManageMoveAsync()
+    // The same handler a click on the Manage screen's Move button runs. A
+    // person's Read installation click comes first, so drive mode opens the
+    // gate too; it then answers the confirmation itself. False when the
+    // screen does not offer Move (yet).
+    async Task<bool> IE2EDriveView.ClickManageMoveAsync()
     {
+        if (maintenanceGate?.State != MaintenanceGateState.Observed && !await OpenMaintenanceAsync()) return false;
         var button = MaintenanceButtons.Children.OfType<Button>()
-            .FirstOrDefault(b => AutomationProperties.GetAutomationId(b) == "MoveLinux" && b.IsEnabled)
-            ?? throw new InvalidOperationException("The Manage screen does not offer Move");
-        return Maintenance_ClickAsync("MoveLinux", button.Content as string ?? "");
+            .FirstOrDefault(b => AutomationProperties.GetAutomationId(b) == "MoveLinux" && b.IsEnabled);
+        if (button is null) return false;
+        return await Maintenance_ClickAsync("MoveLinux", button.Content as string ?? "", driven: true);
     }
 
     async Task IE2EDriveView.RebootAsync()

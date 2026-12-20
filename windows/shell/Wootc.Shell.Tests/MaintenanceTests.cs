@@ -226,6 +226,18 @@ public sealed class MaintenanceScreenTests
         Assert.Equal("01234567-89ab-cdef-0123-456789abcdef", Line(view, "InstalledBootId"));
     }
 
+    // Drive mode starts on a Manage screen whose gate is not open: Move is not
+    // there until the installation is read, which the view does first.
+    [Fact]
+    public async Task MoveIsOfferedOnlyAfterTheGateReadTheInstallation()
+    {
+        var unopened = MaintenanceScreen.For(StartupRoute.Manage, Snapshot(), null, Brand, id => id)!;
+        Assert.DoesNotContain(unopened.Buttons, button => button.Id == "MoveLinux");
+        Assert.Contains(unopened.Buttons, button => button.Id == "ReadInstallation");
+        await using var waiting = await Opened(session => { session.Info.LinuxRoom = true; session.Info.LinuxRoomGB = 41; });
+        Assert.True(Enabled(MaintenanceScreen.For(StartupRoute.Manage, Snapshot(), waiting, Brand, id => id)!, "MoveLinux"));
+    }
+
     // "Replace Windows" stage 3 (media-writer#35): offered only while a
     // verified space waits for a Linux that has started but not moved.
     [Fact]

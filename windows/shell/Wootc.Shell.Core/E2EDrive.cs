@@ -228,10 +228,9 @@ public enum DriveScreen { Loading, Launchpad, Progress, Done, Control, Recovery 
 // authenticated configuration has been read.
 // MokGuideShown: the done screen shows the MOK guide (MokGuide), whose
 // "I'm ready" box MokAcknowledged reports; Restart now waits for it.
-// MoveOffered: the Manage screen shows an enabled "Move…" button (MoveLinux).
 public sealed record DriveObservation(DriveScreen Screen, bool? InstallButtonDisabled, string Hint,
     string ProgressStep, string? Error, string SelectedRef, IReadOnlyList<ConfigurationStorage>? Storage = null,
-    bool MokGuideShown = false, bool MokAcknowledged = false, bool MoveOffered = false);
+    bool MokGuideShown = false, bool MokAcknowledged = false);
 
 // Refuse: do nothing to the form; the session's DriveError says why and the
 // report carries it. AcknowledgeMok checks the MOK guide's "I'm ready" box,
@@ -289,8 +288,9 @@ public sealed class E2EDriveSession
                     return DriveCommand.None;
                 return observed.MokGuideShown && !observed.MokAcknowledged ? DriveCommand.AcknowledgeMok : DriveCommand.Reboot;
             case "manage-move":
-                // The Manage screen's Move button, pressed once and only when offered.
-                if (ManageMoveRequested || observed.Screen != DriveScreen.Control || !observed.MoveOffered) return DriveCommand.None;
+                // The Manage screen's Move button, pressed once; the view reads the
+                // installation first and says whether Move was offered.
+                if (ManageMoveRequested || observed.Screen != DriveScreen.Control) return DriveCommand.None;
                 return DriveCommand.ClickManageMove;
             default:
                 // The native shell has no VM preparation surface yet.
@@ -319,6 +319,9 @@ public sealed class E2EDriveSession
     public void MarkInstallDriven() => InstallDriven = true;
     // Call before the click: a click whose handler partly ran is never replayed.
     public void MarkManageMoveRequested() => ManageMoveRequested = true;
+    // Why the Move press did not start; the engine takes no report for it.
+    public string? ManageMoveFailure { get; private set; }
+    public void MarkManageMoveFailure(string reason) => ManageMoveFailure = reason;
     public void MarkRebootDriven() => RebootDriven = true;
 
     // What the restart call answered: null until the view made it, "ok", or
