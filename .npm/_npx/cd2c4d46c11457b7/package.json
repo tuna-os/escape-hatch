@@ -1,0 +1,10 @@
+{
+  "dependencies": {
+    "bats": "^1.13.0"
+  },
+  "_npx": {
+    "packages": [
+      "bats"
+    ]
+  }
+}

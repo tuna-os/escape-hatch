@@ -187,6 +187,9 @@ def prepare(home_path, host, user, account=None):
                     pass
                 entry['saves'] = copy_saves(game, record.get('saveFolders') or [], home, prefix_user, host)
             entry['adoptedAt'] = state.get('adoptedAt') or int(time.time())
+            for key in ('nativeAt', 'nativePath'):
+                if state.get(key):
+                    entry[key] = state[key]
             home.record(f'{root}/state.json', entry)
             result['games'].append(entry)
         return result
@@ -237,6 +240,8 @@ def mount(home_path, host, account=None, mounter=system_mount, mounted=is_mounte
                 state = read_json(home, f'{root}/state.json') or {}
                 if state.get('status') != 'ready' or fingerprint(lower) != state.get('version'):
                     continue
+                if state.get('nativeAt'):
+                    continue  # the native copy is used; never mount the overlay again
                 with contextlib.ExitStack() as stack:
                     base = stack.enter_context(home.directory(root, create=False))
                     fds = {n: stack.enter_context(home.directory(f'{root}/{n}', create=False))
@@ -372,12 +377,13 @@ def native(home_path, host, account=None, free=None):
         for game in record.get('games') or []:
             title = game.get('title')
             lower, reason = game_lower(host, game)
-            if lower is None:
-                continue
             identifier = game_id(game)
             root = f'{GAMES}/{identifier}'
             state = read_json(home, f'{root}/state.json') or {}
             if state.get('status') != 'ready':
+                continue
+            if lower is None and not state.get('nativeAt'):
+                result['failed'].append({'id': identifier, 'title': title, 'error': reason})
                 continue
             if state.get('nativeAt'):
                 result['skipped'].append({'id': identifier, 'title': title, 'reason': 'already native',
@@ -401,6 +407,7 @@ def native(home_path, host, account=None, free=None):
                 with home.directory(destination):
                     pass
                 bad = None
+                dropped = [str(r) for r, kind, _, _ in entries if kind == 'skip']
                 for relative, kind, source, executable in entries:
                     target = str(Path(destination) / relative)
                     if kind == 'dir':
@@ -418,7 +425,7 @@ def native(home_path, host, account=None, free=None):
                 state['nativePath'] = str(home.path / destination)
                 home.record(f'{root}/state.json', state)
                 result['copied'].append({'id': identifier, 'title': title, 'bytes': need,
-                                         'nativePath': state['nativePath']})
+                                         'nativePath': state['nativePath'], 'notCopied': dropped})
             except (OSError, Refusal) as error:
                 result['failed'].append({'id': identifier, 'title': title, 'error': str(error)})
         return result

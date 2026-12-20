@@ -243,6 +243,24 @@ class Overlay(unittest.TestCase):
         self.assertEqual(state['nativePath'], str(copy))
         self.assertEqual(tree_digest(self.host), self.before)
 
+    def test_mount_skips_a_game_with_a_native_copy(self):
+        entry, root = self.adopted_root()
+        overlay.native(self.home, self.host)
+        calls = []
+        done = overlay.mount(self.home, self.host, mounter=lambda o, t: calls.append(t),
+                             mounted=lambda a, b: False)
+        self.assertEqual(done, [])
+        self.assertEqual(calls, [])
+
+    def test_native_reports_a_game_whose_windows_folder_is_gone(self):
+        entry, root = self.adopted_root()
+        import shutil
+        for path in [self.host, *self.host.rglob('*')]:
+            path.chmod(path.stat().st_mode | 0o700)
+        shutil.rmtree(self.host / 'Games')
+        result = overlay.native(self.home, self.host)
+        self.assertEqual([g['id'] for g in result['failed']], [entry['id']])
+
     def test_native_honours_whiteouts(self):
         entry, root = self.adopted_root()
         try:

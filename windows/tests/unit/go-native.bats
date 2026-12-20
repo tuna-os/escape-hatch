@@ -1016,8 +1016,19 @@ stat -c '%a' '$out/recipe.json' '$out/later'"
     [[ "$output" == *"Hades (hades-1)"* ]]
     [[ "$output" == *"wootc-games-overlay native"* ]]
     [[ "$output" != *"Done (done-2)"* ]]
-    [[ "$output" != *"Old (stale-3)"* ]]
+    [[ "$output" == *"Old (stale-3)"* ]]
+    [[ "$output" != *"Done (done-2)"* ]]
     refute_disk_touched
+}
+
+@test "check blocks when an adopted game's state.json cannot be read" {
+    local games="$WOOTC_GN_HOME/.local/share/wootc/games"
+    mkdir -p "$games/bad-4"
+    printf '{"status":"rea' >"$games/bad-4/state.json"
+    WOOTC_GN_FORCE_LOOP=1 run bash "$GN" check
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"bad-4"* ]]
+    [[ "$output" == *"unreadable"* ]]
 }
 
 @test "check passes the game gate once every adopted game has nativeAt" {

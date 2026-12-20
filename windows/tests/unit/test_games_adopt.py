@@ -93,6 +93,18 @@ class Adopt(unittest.TestCase):
         self.assertEqual(result['entries'], [])
         self.assertEqual({s['title'] for s in result['skipped']}, {'Hades', 'Itch', 'Eac', 'Escape', 'Blk'})
 
+    def test_game_with_a_native_copy_points_at_native_without_mounting(self):
+        self.run_adopt()
+        games = self.home / '.local/share/wootc/games'
+        for state in games.glob('*/state.json'):
+            data = json.loads(state.read_text())
+            data['nativeAt'] = 5
+            state.write_text(json.dumps(data))
+        result = self.run_adopt(mounter=lambda o, t: self.fail('mounted'))
+        hades = [e for e in result['entries'] if e['title'] == 'Hades'][0]
+        self.assertTrue(hades['gameFolder'].endswith('/native'))
+        self.assertIn('/native/', hades['executable'])
+
     def test_only_sideload_games_that_can_move_are_emitted(self):
         result = self.run_adopt()
         titles = {e['title'] for e in result['entries']}

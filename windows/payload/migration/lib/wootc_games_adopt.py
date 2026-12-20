@@ -87,17 +87,28 @@ def adopt(home_path, host, user, account=None, mounter=overlay.system_mount, mou
             title = game.get('title')
             if game.get('linuxTarget') != TARGET:
                 continue
+            identifier = overlay.game_id(game)
+            state = by_id.get(identifier)
+            root = Path(home.path) / overlay.GAMES / identifier
             lower, reason = overlay.game_lower(host, game)
+            if state is not None and state.get('nativeAt'):
+                # Native copy made: the launcher uses it and the overlay is no longer mounted.
+                native = root / 'native'
+                parts = relative_executable(game, lower) if lower is not None else None
+                result['entries'].append({
+                    'id': identifier, 'title': title,
+                    'executable': str(native.joinpath(*parts)) if parts else None,
+                    'gameFolder': str(native), 'winePrefix': str(root / 'prefix'),
+                    'check': [a.get('name') for a in game.get('antiCheat') or [] if a.get('linux') == 'check'],
+                    'needsExecutable': parts is None})
+                continue
             if lower is None:
                 result['skipped'].append({'title': title, 'reason': reason})
                 continue
-            identifier = overlay.game_id(game)
-            state = by_id.get(identifier)
             if state is None or state['status'] != 'ready':
                 result['skipped'].append({'title': title, 'reason': 'the game changed on Windows: '
                                           'set the old Linux layer aside with `wootc-games-overlay fresh`'})
                 continue
-            root = Path(home.path) / overlay.GAMES / identifier
             merged = root / 'merged'
             try:
                 with home.directory(f'{overlay.GAMES}/{identifier}', create=False) as base, \
