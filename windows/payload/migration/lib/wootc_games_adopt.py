@@ -4,7 +4,8 @@
     wootc_games_adopt.py <linux-user>
 
 Reads ~/.config/wootc/bridge-games.json. For each game whose target is
-`heroic-sideload` (itch.io, standalone and GOG-offline games) and that can move,
+`heroic-sideload` (itch.io and standalone games; GOG games have target
+`heroic-gog` and are a later slice) and that can move,
 it makes sure the stage 3 overlay and prefix exist and are mounted, and writes
 ~/.config/wootc/heroic-sideload.json. Heroic's own config files are never
 touched: the manifest is a plain file for the guided "Add to Heroic" step.
@@ -98,6 +99,16 @@ def adopt(home_path, host, user, account=None, mounter=overlay.system_mount, mou
                 continue
             root = Path(home.path) / overlay.GAMES / identifier
             merged = root / 'merged'
+            try:
+                with home.directory(f'{overlay.GAMES}/{identifier}', create=False) as base, \
+                        home.directory(f'{overlay.GAMES}/{identifier}/merged', create=False) as view:
+                    up = mounted(base, view)
+            except (OSError, overlay.Refusal):
+                up = False
+            if not up:
+                result['skipped'].append({'title': title, 'reason': 'the Linux layer for this game '
+                                          'could not be mounted (needs root and overlayfs on /run/wootc/host)'})
+                continue
             parts = relative_executable(game, lower)
             result['entries'].append({
                 'id': identifier, 'title': title,

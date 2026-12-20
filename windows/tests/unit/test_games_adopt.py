@@ -8,6 +8,7 @@ command is a recorder: no overlay is really mounted.
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -75,9 +76,22 @@ class Adopt(unittest.TestCase):
         for path in [self.host, *self.host.rglob('*')]:
             path.chmod(path.stat().st_mode | 0o700)
 
-    def run_adopt(self):
-        return adopt.adopt(self.home, self.host, 'ann',
-                           mounter=lambda options, target: self.mounts.append((options, target)))
+    def run_adopt(self, mounter=None):
+        def record(options, target):
+            self.mounts.append((options, target))
+            self.up.add(os.path.realpath(target))
+
+        def mounted(parent, child):
+            return os.path.realpath(f'/proc/self/fd/{child}') in self.up
+        self.up = set()
+        return adopt.adopt(self.home, self.host, 'ann', mounter=mounter or record, mounted=mounted)
+
+    def test_game_whose_overlay_did_not_mount_is_skipped(self):
+        def refuse(options, target):
+            raise OSError(1, 'Operation not permitted')
+        result = self.run_adopt(refuse)
+        self.assertEqual(result['entries'], [])
+        self.assertEqual({s['title'] for s in result['skipped']}, {'Hades', 'Itch', 'Eac', 'Escape', 'Blk'})
 
     def test_only_sideload_games_that_can_move_are_emitted(self):
         result = self.run_adopt()
