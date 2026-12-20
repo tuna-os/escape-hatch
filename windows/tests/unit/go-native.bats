@@ -1017,7 +1017,6 @@ stat -c '%a' '$out/recipe.json' '$out/later'"
     [[ "$output" == *"wootc-games-overlay native"* ]]
     [[ "$output" != *"Done (done-2)"* ]]
     [[ "$output" == *"Old (stale-3)"* ]]
-    [[ "$output" != *"Done (done-2)"* ]]
     refute_disk_touched
 }
 
