@@ -152,6 +152,35 @@ class WorkflowSafety(unittest.TestCase):
         self.assertLess(submit.index('- name: Prepare verified wingetcreate'),
                         submit.index('- name: Submit to winget-pkgs'))
 
+    def test_unsigned_msix_is_removed_before_release_assets_are_checked(self):
+        source = (WORKFLOWS / 'release.yml').read_text()
+        keep = block(source, '- name: keep the unsigned MSIX out of the release')
+        run = keep.split('run:', 1)[1].strip()
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = Path(tmp) / 'dist'
+            dist.mkdir()
+            (dist / 'EscapeHatch.msix').write_text('x')
+            (dist / 'other.msi').write_text('x')
+            subprocess.run(['bash', '-euo', 'pipefail', '-c', run], cwd=tmp, check=True)
+            self.assertFalse((dist / 'EscapeHatch.msix').exists())
+            self.assertTrue((dist / 'other.msi').exists())
+        check = block(source, '- name: check assets and write SHA256SUMS')
+        self.assertNotIn('EscapeHatch.msix', check)
+        self.assertLess(source.index('- name: keep the unsigned MSIX out of the release'),
+                        source.index('- name: check assets and write SHA256SUMS'))
+
+    def test_preview_executables_are_signed_before_they_are_recorded(self):
+        source = (WORKFLOWS / 'windows-winui-preview.yml').read_text()
+        order = [source.index(f'- name: {n}') for n in (
+            'Authenticode-sign the bundled executables',
+            'Compile, install, observe and remove the preview package',
+            'Write the native package manifest')]
+        self.assertEqual(order, sorted(order))
+        self.assertLess(source.index('- name: Authenticode-sign the production setup executable'),
+                        source.index('- name: Install and remove the production setup smoke package'))
+        self.assertIn("env.HAS_SIGNING == 'true'",
+                      block(source, '- name: Authenticode-sign the bundled executables'))
+
 
 if __name__ == '__main__':
     unittest.main()

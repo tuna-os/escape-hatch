@@ -9,8 +9,9 @@ name: MSIX spike (Store package)
 #   .cer for a person to install on a test machine. That certificate must
 #   never ship.
 # - store_package (release.yml calls it so): the package is unsigned, as
-#   Partner Center takes it, with no certificate; release.yml attaches it
-#   to the GitHub Release. The Store signs what it distributes.
+#   Partner Center takes it, with no certificate; release.yml keeps it as a
+#   workflow artifact, not a GitHub Release asset (#308). The Store signs
+#   what it distributes.
 #
 # It never talks to the Store: the submission needs the owner's Partner
 # Center account, and a person does it (RELEASING.md).
@@ -31,8 +32,8 @@ on:
         description: 'Build the unsigned package for Store submission (no development certificate)'
         type: boolean
         default: false
-  # release.yml calls this with store_package: true and attaches the
-  # unsigned EscapeHatch.msix to the GitHub Release. A person uploads it to
+  # release.yml calls this with store_package: true and keeps the
+  # unsigned EscapeHatch.msix as a workflow artifact only. A person uploads it to
   # Partner Center; this workflow never talks to the Store (RELEASING.md).
   workflow_call:
     inputs:

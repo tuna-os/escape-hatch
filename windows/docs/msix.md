@@ -168,7 +168,8 @@ On 2026-12-15, run [49575804255](https://github.com/tuna-os/escape-hatch/actions
 the MSI and for the MSIX. `Add-AppxPackage` refused the MSIX with
 `0x800B0100`, "No signature was present in the subject".
 
-The workflow stops when the package is in the release. The submission to
+The workflow stops when the package is in the workflow artifact
+`TunaOS-Media-Writer-Windows-x64-msix`, not the GitHub Release. The submission to
 the Store is a manual step. It needs the Partner Center account of the
 owner. `RELEASING.md` gives the steps.
 
