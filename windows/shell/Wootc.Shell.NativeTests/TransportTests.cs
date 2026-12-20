@@ -92,6 +92,29 @@ public sealed class TransportTests
         }
     }
 
+    // The engine of an assessment connection also listens for the install
+    // connection. Ending the assessment connection leaves that engine alive and
+    // does not wait for it, so the connector can reuse it for the install.
+    [Fact]
+    public async Task DisposingARetainedAssessmentSessionLeavesItsEngineRunning()
+    {
+        using var owned = Process.Start(new ProcessStartInfo("cmd.exe", "/c pause") { UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true, CreateNoWindow = true })!;
+        _ = owned.Handle;
+        try
+        {
+            var session = new NativeEngineSession(Stream.Null, owned, TimeSpan.FromMilliseconds(100), retainEngine: true);
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            await session.DisposeAsync().AsTask().WaitAsync(deadline.Token);
+            Assert.False(owned.HasExited);
+        }
+        finally
+        {
+            // This is only our test-owned cmd.exe handle, never an installer PID scan.
+            try { if (!owned.HasExited) { owned.StandardInput.Close(); if (!owned.WaitForExit(2000)) { owned.Kill(); owned.WaitForExit(2000); } } }
+            catch (InvalidOperationException) { }
+        }
+    }
+
     private sealed class CleanupConnector(IEngineSession first) : IEngineConnector
     {
         public int Calls { get; private set; }

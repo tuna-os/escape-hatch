@@ -97,7 +97,7 @@ func serveNativeSession(ctx context.Context, sourcePID uint32, session, purpose 
 					}
 				}
 			}()
-			return serveNativeConnection(ctx, source, engine, account, enginePath, `\\.\pipe\wootc-preview-`+nativeInstallPipeSession(session), "", session, nativePurposeInstall, nativeInstallIdle, waitCtx)
+			return serveNativeConnection(ctx, source, engine, account, enginePath, `\\.\pipe\wootc-preview-`+nativeInstallPipeSession(session), "", session, nativePurposeInstall, 0, waitCtx)
 		}, nativeInstallIdle)
 }
 
@@ -125,7 +125,13 @@ func serveNativeConnection(ctx context.Context, source, engine *nativeProcessPee
 			windows.CloseHandle(pipe)
 		}
 	}()
-	connectCtx, cancel := context.WithTimeout(connectParent, connectTimeout)
+	// No timeout: the install pipe is listened on while the assessment is open,
+	// and runNativeSessions ends the wait once the assessment has closed.
+	connectCtx, cancel := context.WithCancel(connectParent)
+	if connectTimeout > 0 {
+		cancel()
+		connectCtx, cancel = context.WithTimeout(connectParent, connectTimeout)
+	}
 	err = connectNativePipe(connectCtx, pipe)
 	cancel()
 	if err != nil {

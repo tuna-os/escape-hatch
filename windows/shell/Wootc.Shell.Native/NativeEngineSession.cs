@@ -25,9 +25,10 @@ internal sealed class NativeEngineSession : IConfigurationEngineSession, IInstal
     private volatile bool disconnected;
     private Exception? receiveFailure;
     private readonly Action<string, Exception?>? observe;
-    // An assessment session whose elevated engine waits for one install
-    // connection afterwards. Closing this session ends only the connection;
-    // the connector owns the engine process from then on.
+    // An assessment session whose elevated engine also listens for one install
+    // connection. This session stays open (reads, E2E drive channel) while the
+    // install connection is made. Closing it ends only the connection; the
+    // connector owns the engine process.
     private readonly bool retainEngine;
 
     public NativeEngineSession(Stream pipe, Process engine, Action<string, Exception?>? observe = null, string? expectedBrand = null, string? installSession = null, bool retainEngine = false) : this(pipe, engine, TimeSpan.FromSeconds(30), observe, expectedBrand, installSession, retainEngine) { }
@@ -350,21 +351,6 @@ internal sealed class NativeEngineSession : IConfigurationEngineSession, IInstal
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(TimeSpan.FromSeconds(10));
         await CallAsync<object?>("E2EDriveReady", new[] { state ?? "" }, deadline.Token);
-    }
-
-    // Ends this connection and leaves the engine process alive: it now waits
-    // for the install connection. Later calls on this session fail as on any
-    // disconnected session.
-    internal async Task ReleaseForInstallAsync()
-    {
-        if (!retainEngine) throw new InvalidOperationException("This session does not retain its engine");
-        if (!disconnected)
-        {
-            disconnected = true;
-            readerStop.Cancel();
-            await pipe.DisposeAsync();
-        }
-        await reader;
     }
 
     public async ValueTask DisposeAsync()

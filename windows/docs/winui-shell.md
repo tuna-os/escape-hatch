@@ -158,9 +158,9 @@ its own elevation. After the install, the startup task (SYSTEM) writes
 SYSTEM and Administrators may change it. It holds the verdict word, Continue,
 the time and the app to open. The unelevated logon task reads it and takes the
 same decision as an administrator's task. Continue needs a new elevation.
-The assessment launch also passes `--then-install`. After the assessment
-connection closes, that same elevated engine process waits for one more
-connection on a new pipe, and the shell reuses its retained runas handle for
+The assessment launch also passes `--then-install`. That same elevated engine process also listens for one more
+connection on a new pipe while the assessment connection stays open (reads and
+the E2E drive channel keep using it), and the shell reuses its retained runas handle for
 the install connection. The new connection has a new session id, is
 authenticated again and gets a new install-purpose session with no grant from
 the first. The engine serves at most one such session, then exits, and it

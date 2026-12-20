@@ -14,9 +14,9 @@ public sealed class NativeEngineConnector : IBrandedEngineConnector
     private readonly string directory;
     private readonly Action<NativeDiagnosticObservation>? observe;
     private long observationGeneration;
-    // The elevated engine of the last assessment connection. It waits for one
+    // The elevated engine of the last assessment connection. It listens for one
     // install connection, so that connection needs no second permission prompt.
-    private sealed record RetainedEngine(Process Engine, string EnginePath, string AssessmentSession, NativeEngineSession Session);
+    private sealed record RetainedEngine(Process Engine, string EnginePath, string AssessmentSession);
     private readonly object retainedLock = new();
     private RetainedEngine? retained;
     private static bool Alive(Process process) { try { return !process.HasExited; } catch (InvalidOperationException) { return false; } }
@@ -76,9 +76,8 @@ public sealed class NativeEngineConnector : IBrandedEngineConnector
         string pipeSession = request.SessionId;
         if (reuse is not null)
         {
-            // The engine listens for the install connection only after the
-            // assessment connection closed. The engine stays alive.
-            await reuse.Session.ReleaseForInstallAsync();
+            // The engine listens on the install pipe while the assessment
+            // connection stays open: reads and the drive channel keep working.
             engine = reuse.Engine;
             pipeSession = RunasLaunch.InstallPipeSession(reuse.AssessmentSession);
             Observe("launch", engine: engine);
@@ -132,7 +131,7 @@ public sealed class NativeEngineConnector : IBrandedEngineConnector
             Observe("authenticated", engine: engine);
             AuthenticatedBrandId = package.Manifest.BrandId;
             var opened = new NativeEngineSession(pipe, engine, (phase, error) => Observe(phase, error, engine), package.Manifest.BrandId, request.Install ? request.SessionId : null, retainEngine: !request.Install);
-            if (!request.Install) lock (retainedLock) { retained = new RetainedEngine(engine, package.EnginePath, request.SessionId, opened); }
+            if (!request.Install) lock (retainedLock) { retained = new RetainedEngine(engine, package.EnginePath, request.SessionId); }
             return new(ConnectionOutcome.Connected, opened);
         }
         catch (Exception error)

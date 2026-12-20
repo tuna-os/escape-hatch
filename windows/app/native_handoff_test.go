@@ -26,10 +26,7 @@ func TestNativeSessionsServeNoInstallAfterAFailedAssessment(t *testing.T) {
 	boom := errors.New("assessment refused")
 	err := runNativeSessions(context.Background(),
 		func(context.Context) error { return boom },
-		func(_, _ context.Context) error {
-			t.Fatal("install session served after a failed assessment")
-			return nil
-		},
+		func(ctx, _ context.Context) error { <-ctx.Done(); return ctx.Err() }, // ended, never served
 		time.Minute)
 	if !errors.Is(err, boom) {
 		t.Fatalf("err %v", err)
@@ -42,7 +39,7 @@ func TestNativeSessionsEndAnIdleEngine(t *testing.T) {
 		func(context.Context) error { return nil },
 		func(_, connect context.Context) error { <-connect.Done(); return connect.Err() },
 		30*time.Millisecond)
-	if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > 5*time.Second {
+	if !errors.Is(err, context.Canceled) || time.Since(start) > 5*time.Second {
 		t.Fatalf("idle engine did not end: %v", err)
 	}
 }
@@ -84,5 +81,55 @@ func TestNativeHandoffAssessmentCannotPrepareAndInstallStartsWithoutGrant(t *tes
 	confirm := `{"kind":"confirm-install","protocolVersion":1,"session":"` + handoffFirst + `","brandId":"b","intentId":"` + strings.Repeat("c", 32) + `"}`
 	if _, rpc := server.dispatch(context.Background(), jsonrpcRequest{Method: "ConfirmNativeInstall", Params: []byte(confirm)}); rpc == nil || prepared != 0 {
 		t.Fatalf("a fresh install session confirmed without a grant: %v", rpc)
+	}
+}
+
+// The install connection is listened for while the assessment connection is
+// still open, so the shell keeps the assessment connection for reads and the
+// drive channel. The install session ending ends the open assessment.
+func TestNativeSessionsListenForInstallWhileAssessmentIsOpen(t *testing.T) {
+	listening := make(chan struct{})
+	assessmentEnded := make(chan error, 1)
+	err := runNativeSessions(context.Background(),
+		func(ctx context.Context) error {
+			<-listening // install listening before the assessment closes
+			<-ctx.Done()
+			assessmentEnded <- ctx.Err()
+			return ctx.Err()
+		},
+		func(_, connect context.Context) error {
+			close(listening)
+			if connect.Err() != nil {
+				t.Error("connect wait ended while the assessment was open")
+			}
+			return nil // the install session served and closed
+		},
+		30*time.Millisecond)
+	if err != nil {
+		t.Fatalf("err %v", err)
+	}
+	select {
+	case <-assessmentEnded:
+	case <-time.After(5 * time.Second):
+		t.Fatal("assessment stayed open after the install session ended")
+	}
+}
+
+// An assessment open longer than the idle time does not end the wait for
+// the install connection; the idle time starts when the assessment closes.
+func TestNativeSessionsIdleStartsAfterTheAssessmentCloses(t *testing.T) {
+	err := runNativeSessions(context.Background(),
+		func(context.Context) error { time.Sleep(100 * time.Millisecond); return nil },
+		func(_, connect context.Context) error {
+			select {
+			case <-connect.Done():
+				return connect.Err()
+			case <-time.After(5 * time.Second):
+				return errors.New("never ended")
+			}
+		},
+		40*time.Millisecond)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err %v", err)
 	}
 }
