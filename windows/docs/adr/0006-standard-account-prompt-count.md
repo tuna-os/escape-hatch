@@ -22,13 +22,15 @@ It would give a standard account a standing way to start an elevated action. Its
 
 | Question | Answer |
 |---|---|
-| Who can write the file? | Only SYSTEM and Administrators. The person has read access only (`logonStatusSDDL`). |
+| Who can write the file? | Only SYSTEM and Administrators. The person has read access only (`logonStatusSDDL`). The shell does not assume this: the shell scans every fixed drive, where a standard account may create `<X>:\wootc\install\` on a second NTFS volume. So it opens the file and checks the open handle's owner and DACL (`LogonStatusProtection`, the twin of the engine's `validateStateDescriptor`). Owner not SYSTEM, Administrators or TrustedInstaller, a DACL that lets anyone else write, or any entry it cannot read means no route. |
 | Who can read it? | The installing account. It holds a verdict word, `canContinue`, a time and the app path and hash. No secret, no grant, no session or intent id. |
 | What does the shell do with it? | It shows the Continue or Maintenance view. It never acts on it. |
 | What if the file is forged, stale or replaced? | The worst case is a Continue button that does nothing. Continue launches the engine; the engine re-reads its own state and refuses if anything changed. |
 | What if it is missing, unreadable, too large, malformed, has another schema, another verdict or `canContinue` false? | The shell takes today's flow (Check this PC). Two drives that both hold a status also fall back. |
 | Can the route install, move or remove anything? | No. It has no engine connection, no session and no grant. Every action goes through a maintenance-purpose session: the engine grants one intent, and the confirmation binds session and intent (#606). |
 | Does the shell trust the file's app path? | No. The shell reads only the verdict. The logon task (engine side) checks the app path and hash before it opens the app. |
+
+The Continue screen before a connection is deliberately reduced: it shows Continue without the engine's `Title`, `Message` and `Details` (for example the MOK guidance). The file carries a verdict and `canContinue` only, and the shell does not take display text from a file it read without an engine. The full guidance appears once Continue has started the engine and the engine has read its own state.
 
 The route is a second, pre-connection route for the Maintenance screen. The rule is: **an unauthenticated read may only show things, never act.**
 Its code is `LogonStatusRoute` in `Wootc.Shell.Core`, with no engine type in its signature.

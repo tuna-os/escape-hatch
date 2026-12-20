@@ -73,4 +73,52 @@ public sealed class LogonStatusRouteTests
         Assert.Equal(MigratePage.Status, MigrateFlow.Page(View(ConnectionState.Offline, false)));
         Assert.Equal(MigratePage.Status, MigrateFlow.Page(View(ConnectionState.RequestingPermission, true)));
     }
+
+    private const string Sys = "S-1-5-18";
+    private const string Admins = "S-1-5-32-544";
+    private const string Users = "S-1-5-11";
+    private const int Read = 0x120089;
+
+    [Fact]
+    public void AFileOnlyTrustedAccountsWriteIsProtected() =>
+        Assert.True(LogonStatusProtection.IsProtected(Sys, new[]
+        {
+            new StatusAce(Sys, true, true, 0x1F01FF, false),
+            new StatusAce(Admins, true, true, 0x1F01FF, false),
+            new StatusAce(Users, true, true, Read, false),
+        }));
+
+    [Theory]
+    [InlineData(Users, 0x2)]        // write data
+    [InlineData(Users, 0x10000)]    // delete
+    [InlineData(Users, 0x40000)]    // write DAC
+    [InlineData(Users, 0x10000000)] // generic all
+    public void AnUntrustedWriterMakesTheFileUnprotected(string sid, int mask) =>
+        Assert.False(LogonStatusProtection.IsProtected(Sys, new[] { new StatusAce(sid, true, true, mask, false) }));
+
+    [Fact]
+    public void AnUntrustedOwnerAMissingDaclOrAnUnknownEntryFailsClosed()
+    {
+        var ok = new[] { new StatusAce(Sys, true, true, 0x1F01FF, false) };
+        Assert.False(LogonStatusProtection.IsProtected(Users, ok));
+        Assert.False(LogonStatusProtection.IsProtected(null, ok));
+        Assert.False(LogonStatusProtection.IsProtected(Sys, null));
+        Assert.False(LogonStatusProtection.IsProtected(Sys, new[] { new StatusAce(Sys, true, false, 0, false) }));
+    }
+
+    [Fact]
+    public void ADenyEntryAndAnInheritOnlyCreatorOwnerDoNotCount() =>
+        Assert.True(LogonStatusProtection.IsProtected(Admins, new[]
+        {
+            new StatusAce(Users, false, true, 0x2, false),
+            new StatusAce("S-1-3-0", true, true, 0x1F01FF, true),
+        }));
+
+    [Fact]
+    public void TheSizeLimitCountsBytesNotCharacters()
+    {
+        string padded = Valid[..^1] + ",\"x\":\"" + new string('\u00e9', LogonStatusRoute.MaxBytes / 2 + 1) + "\"}";
+        Assert.True(padded.Length < LogonStatusRoute.MaxBytes);
+        Assert.Null(LogonStatusRoute.Parse(padded));
+    }
 }

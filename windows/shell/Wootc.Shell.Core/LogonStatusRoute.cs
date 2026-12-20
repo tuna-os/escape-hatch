@@ -6,8 +6,9 @@ namespace Wootc.Shell.Core;
 // The pre-connection route (ADR 0006). When the app opens at logon after a
 // standard-account install, the shell reads install\logon-status.json
 // without elevation and shows the Continue screen before any engine
-// connects. The read is unauthenticated, so this route only shows things:
-// it never acts. Continue launches the elevated maintenance-purpose engine,
+// connects. The caller reads only a file whose owner and DACL prove that
+// SYSTEM or Administrators wrote it (LogonStatusProtection). The route only
+// shows things: it never acts. Continue launches the elevated maintenance-purpose engine,
 // which re-reads its own state and refuses if anything changed.
 public static class LogonStatusRoute
 {
@@ -23,7 +24,7 @@ public static class LogonStatusRoute
     // install". Null means: take today's flow (Check this PC).
     public static StartupSnapshot? Parse(string? json)
     {
-        if (string.IsNullOrWhiteSpace(json) || json.Length > MaxBytes) return null;
+        if (string.IsNullOrWhiteSpace(json) || System.Text.Encoding.UTF8.GetByteCount(json) > MaxBytes) return null;
         try
         {
             using var document = JsonDocument.Parse(json);

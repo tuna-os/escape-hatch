@@ -211,9 +211,22 @@ public sealed partial class MainWindow : Window, IE2EDriveView
             var roots = DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.Fixed).Select(d => d.RootDirectory.FullName);
             logonRoute = LogonStatusRoute.Read(LogonStatusRoute.CandidatePaths(roots), path =>
             {
-                var file = new FileInfo(path);
-                if (!file.Exists || file.Length > LogonStatusRoute.MaxBytes) return null;
-                return File.ReadAllText(path);
+                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+                // The descriptor of the open handle, so the checked file is the read one.
+                var security = stream.GetAccessControl();
+                var owner = security.GetOwner(typeof(System.Security.Principal.SecurityIdentifier)) as System.Security.Principal.SecurityIdentifier;
+                var dacl = new List<StatusAce>();
+                foreach (System.Security.AccessControl.AuthorizationRule rule in security.GetAccessRules(true, true, typeof(System.Security.Principal.SecurityIdentifier)))
+                {
+                    if (rule is not System.Security.AccessControl.FileSystemAccessRule ace) return null;
+                    dacl.Add(new StatusAce(ace.IdentityReference.Value, ace.AccessControlType == System.Security.AccessControl.AccessControlType.Allow, true,
+                        ace.FileSystemRights.HasFlag(System.Security.AccessControl.FileSystemRights.FullControl) ? unchecked((int)0x10000000) : (int)ace.FileSystemRights,
+                        ace.PropagationFlags.HasFlag(System.Security.AccessControl.PropagationFlags.InheritOnly)));
+                }
+                if (!LogonStatusProtection.IsProtected(owner?.Value, dacl)) return null;
+                if (stream.Length > LogonStatusRoute.MaxBytes) return null;
+                using var reader = new StreamReader(stream);
+                return reader.ReadToEnd();
             });
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { logonRoute = null; }
