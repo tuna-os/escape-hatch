@@ -108,8 +108,8 @@ jobs:
           name: TunaOS-Media-Writer-Linux-${{ matrix.arch }}.flatpak
       - name: Install the bundle (pulls the GNOME runtime from Flathub)
         run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q flatpak xvfb dbus-x11 python3-pip
+          sudo apt-get -o Acquire::Retries=3 update -q
+          sudo apt-get -o Acquire::Retries=3 install -y -q flatpak xvfb dbus-x11 python3-pip
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           flatpak install --user -y --noninteractive "$BUNDLE"
           flatpak info --user "$APP"
@@ -126,7 +126,7 @@ jobs:
       - name: Unit tests on the shipped runtime and code
         run: |
           # pytest is pure Python; vendor it so it imports inside the sandbox.
-          python3 -m pip install -q --break-system-packages --target "$RUNNER_TEMP/pytest" pytest
+          python3 -m pip install -q --retries 5 --timeout 30 --break-system-packages --target "$RUNNER_TEMP/pytest" pytest
           dbus-run-session -- flatpak run --filesystem="$GITHUB_WORKSPACE" --filesystem="$RUNNER_TEMP" \
             --env=PYTHONPATH="/app/share/tunaos-media-writer:$RUNNER_TEMP/pytest" \
             --command=python3 "$APP" -m pytest -v -p no:cacheprovider linux/tests
