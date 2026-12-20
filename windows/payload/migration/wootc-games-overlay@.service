@@ -1,0 +1,13 @@
+[Unit]
+Description=Mount the per-game overlays of %i over the Windows drive
+# The lower layers live under /run/wootc/host. Mount after the host view is
+# bound, and unmount before it is released (BindsTo= stops this unit first).
+After=wootc-host-bind.service
+BindsTo=wootc-host-bind.service
+RequiresMountsFor=/run/wootc/host
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/wootc-games-overlay mount %i
+ExecStop=/usr/bin/wootc-games-overlay umount %i

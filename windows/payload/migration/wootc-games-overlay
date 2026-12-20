@@ -1,0 +1,16 @@
+#!/bin/bash
+# Per-game overlay and prefix (issue #79, stage 3).
+#   wootc-games-overlay prepare|mount|umount <linux-user>
+#   wootc-games-overlay fresh <linux-user> <game-id>
+# The Windows game folder is only ever a read-only lower layer.
+set -Eeuo pipefail
+base="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+for library in "$base/lib/wootc_games_overlay.py" \
+    "$base/../lib/wootc/wootc_games_overlay.py" \
+    /usr/lib/wootc/migration/lib/wootc_games_overlay.py; do
+    if [[ -f "$library" ]]; then
+        exec python3 "$library" "$@"
+    fi
+done
+printf '%s\n' '[wootc-games-overlay] ERROR: game overlay library is not installed' >&2
+exit 1
