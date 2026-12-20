@@ -36,9 +36,10 @@ on:
         options: [native]
         default: native
   schedule:
-    # Nightly, offset from the headless canary so they do not contend for
-    # the hosted runner pool.
-    - cron: '0 7 * * *'
+    # The scheduled GUI timelapse runs weekly (Thursdays) to save CI
+    # minutes while the suite is red (#302). Restore the daily cron
+    # ('0 7 * * *') once the suite is green again.
+    - cron: '0 7 * * 4'
 
 permissions:
   contents: read
