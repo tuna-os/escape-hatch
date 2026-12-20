@@ -105,7 +105,9 @@ website uses these file names.
 
 ## The MSIX and the Microsoft Store
 
-Each release contains `EscapeHatch.msix`, next to the MSI. It is the
+`release.yml` builds `EscapeHatch.msix` and keeps it as the workflow
+artifact `TunaOS-Media-Writer-Windows-x64-msix`. It is not attached to the
+GitHub Release (#308), because Windows cannot install it from a download. It is the
 package for the Microsoft Store. `release.yml` builds it through
 `windows-msix-spike.yml` with `store_package`. The package has no
 signature and no certificate.
@@ -113,11 +115,11 @@ signature and no certificate.
 The Store signs the package after it accepts it. Persons cannot install the
 package directly. They get it from the Store.
 
-The automatic release stops when the MSIX is built and attached. The
+The automatic release stops when the MSIX is built and uploaded as the artifact. The
 submission to the Store is a manual step for the owner. No workflow does
 it, because it needs the Partner Center account of the owner:
 
-1. Download `EscapeHatch.msix` from the GitHub Release.
+1. Download the artifact `TunaOS-Media-Writer-Windows-x64-msix` from the `release.yml` run.
 2. In Partner Center, open the app "Escape Hatch" and make a new
    submission.
 3. Upload the package in the Packages section. The version of the package

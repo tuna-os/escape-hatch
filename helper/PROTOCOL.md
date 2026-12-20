@@ -556,9 +556,10 @@ tunaos-media-writer://migrate?image=ohio
 `TunaOS-Media-Writer-macOS.dmg`, `TunaOS-Media-Writer-Windows-x64.msi`,
 `TunaOS-Media-Writer-Linux-x86_64.flatpak`,
 `TunaOS-Media-Writer-Linux-aarch64.flatpak` (when built), `SHA256SUMS` (over
-the app assets) and `signing.json`. The release also holds `EscapeHatch.msix`,
-the unsigned package for the Microsoft Store submission. It is not a website
-download, and `signing.json` does not list it:
+the app assets) and `signing.json`. The unsigned Microsoft Store package `EscapeHatch.msix` is not a release
+asset: `release.yml` keeps it as the workflow artifact
+`TunaOS-Media-Writer-Windows-x64-msix`. It is not a website download, and
+`signing.json` does not list it:
 
 ```
 {"schemaVersion":1,"macos":"developer-id-notarized|adhoc","windows-x64":"authenticode|unsigned",

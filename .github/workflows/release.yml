@@ -112,9 +112,11 @@ jobs:
     needs: version
     uses: $/.github/workflows/linux.yml
 
-  # The unsigned MSIX for the Microsoft Store (#82). It is a release asset
-  # only: a person uploads it to Partner Center with the owner's account,
-  # and the Store signs it. Nothing here submits to the Store.
+  # The unsigned MSIX for the Microsoft Store (#82). It stays a workflow
+  # artifact (TunaOS-Media-Writer-Windows-x64-msix) and is not attached to
+  # the GitHub Release (#308): Windows cannot install it from a download.
+  # A person uploads it to Partner Center with the owner's account, and
+  # the Store signs it. Nothing here submits to the Store.
   msix:
     needs: version
     uses: $/.github/workflows/windows-msix-spike.yml
@@ -137,6 +139,11 @@ jobs:
           pattern: TunaOS-Media-Writer-*
           path: dist
           merge-multiple: true
+
+      # The unsigned Store package is not a release asset (#308); it stays in
+      # the workflow artifact TunaOS-Media-Writer-Windows-x64-msix.
+      - name: keep the unsigned MSIX out of the release
+        run: rm -f dist/EscapeHatch.msix
 
       # Each platform workflow uploads what its own signing step actually
       # did (helper/PROTOCOL.md "Release assets"); never inferred here.
@@ -176,7 +183,7 @@ jobs:
       - name: check assets and write SHA256SUMS
         working-directory: dist
         run: |
-          required=(TunaOS-Media-Writer-macOS.dmg TunaOS-Media-Writer-Windows-x64.msi TunaOS-Media-Writer-Linux-x86_64.flatpak EscapeHatch.msix)
+          required=(TunaOS-Media-Writer-macOS.dmg TunaOS-Media-Writer-Windows-x64.msi TunaOS-Media-Writer-Linux-x86_64.flatpak)
           optional=(TunaOS-Media-Writer-Linux-aarch64.flatpak)
           assets=()
           for a in "${required[@]}"; do
@@ -251,7 +258,6 @@ jobs:
           | macOS 13+ (Apple silicon and Intel) | TunaOS-Media-Writer-macOS.dmg |
           | Windows 10/11 x64 | TunaOS-Media-Writer-Windows-x64.msi |
           | Linux x86_64 (Flatpak) | TunaOS-Media-Writer-Linux-x86_64.flatpak |
-          | Microsoft Store package (unsigned, for the Store submission; not for direct install) | EscapeHatch.msix |
 
           Verify downloads with SHA256SUMS. The other files are the boot files that the Windows app downloads. boot-SHA256SUMS lists them, signed with artifact-public-key.hex.
 

@@ -31,9 +31,10 @@ the newest release.
 | Linux (x86_64) | [TunaOS-Media-Writer-Linux-x86_64.flatpak](https://github.com/tuna-os/escape-hatch/releases/latest/download/TunaOS-Media-Writer-Linux-x86_64.flatpak) |
 | Linux (aarch64) | [TunaOS-Media-Writer-Linux-aarch64.flatpak](https://github.com/tuna-os/escape-hatch/releases/latest/download/TunaOS-Media-Writer-Linux-aarch64.flatpak) |
 
-On Windows, use the `.msi` file. The release also has `EscapeHatch.msix`.
-That file is for the Microsoft Store only. Windows does not install it
-from a download: the file has no signature.
+On Windows, use the `.msi` file. The release does not
+attach `EscapeHatch.msix`: it is the unsigned Microsoft Store package, and
+Windows does not install it from a download. `release.yml` keeps it as the
+workflow artifact `TunaOS-Media-Writer-Windows-x64-msix` for Partner Center.
 
 ### Windows: the first start
 

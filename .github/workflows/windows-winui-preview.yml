@@ -423,6 +423,28 @@ jobs:
             go run ./cmd/build-engine -goos windows -goarch amd64 -o "$out/tunaos-media-engine.exe"
             if ($LASTEXITCODE -ne 0) { throw 'Media image engine build refused' }
           } finally { Pop-Location }
+      # Authenticode only when both secrets exist (#308); never a fake signature.
+      - name: Authenticode-sign the bundled executables
+        if: env.HAS_SIGNING == 'true'
+        shell: pwsh
+        env:
+          WINDOWS_CERT_PFX: ${{ secrets.WINDOWS_CERT_PFX }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+          BRAND: ${{ matrix.brand }}
+        run: |
+          $product = (Get-Content -LiteralPath "app/branding/$env:BRAND/brand.json" -Raw | ConvertFrom-Json).productName
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $signtool) { throw 'signtool.exe is not on this runner' }
+          $pfx = Join-Path $env:RUNNER_TEMP 'exe-signing.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERT_PFX))
+          try {
+            foreach ($exe in Get-ChildItem -LiteralPath out/branded-preview -Filter '*.exe' -File) {
+              & $signtool.FullName sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /d $product /f $pfx /p $env:WINDOWS_CERT_PASSWORD $exe.FullName
+              if ($LASTEXITCODE -ne 0) { throw "signtool sign refused $($exe.Name)" }
+              & $signtool.FullName verify /pa $exe.FullName
+              if ($LASTEXITCODE -ne 0) { throw "signtool verify refused $($exe.Name)" }
+            }
+          } finally { Remove-Item -LiteralPath $pfx -Force }
       - name: Compile, install, observe and remove the preview package
         if: ${{ !inputs.brand }}
         shell: pwsh
@@ -448,6 +470,28 @@ jobs:
           $scratch = Join-Path $env:RUNNER_TEMP 'wootc-release-inno'
           $compiled = ./shell/packaging/compile-preview.ps1 -BrandId $env:BRAND -BuildId '${{ github.sha }}' -PackageDirectory out/branded-preview -OutputDirectory out/release-installer -ScratchDirectory $scratch -Mode release -ReleaseTag $env:RELEASE_TAG
           Get-Item -LiteralPath $compiled.Installer | Format-List FullName, Length
+      # Authenticode only when both secrets exist (#308); never a fake signature.
+      - name: Authenticode-sign the production setup executable
+        if: ${{ needs.release-context.outputs.production == 'true' && env.HAS_SIGNING == 'true' }}
+        shell: pwsh
+        env:
+          WINDOWS_CERT_PFX: ${{ secrets.WINDOWS_CERT_PFX }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+          BRAND: ${{ matrix.brand }}
+        run: |
+          $product = (Get-Content -LiteralPath "app/branding/$env:BRAND/brand.json" -Raw | ConvertFrom-Json).productName
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $signtool) { throw 'signtool.exe is not on this runner' }
+          $pfx = Join-Path $env:RUNNER_TEMP 'setup-signing.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERT_PFX))
+          try {
+            foreach ($exe in Get-ChildItem -LiteralPath out/release-installer -Filter '*.exe' -File) {
+              & $signtool.FullName sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /d $product /f $pfx /p $env:WINDOWS_CERT_PASSWORD $exe.FullName
+              if ($LASTEXITCODE -ne 0) { throw "signtool sign refused $($exe.Name)" }
+              & $signtool.FullName verify /pa $exe.FullName
+              if ($LASTEXITCODE -ne 0) { throw "signtool verify refused $($exe.Name)" }
+            }
+          } finally { Remove-Item -LiteralPath $pfx -Force }
       - name: Install and remove the production setup smoke package
         if: ${{ needs.release-context.outputs.production == 'true' }}
         shell: pwsh

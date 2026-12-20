@@ -16,9 +16,9 @@ from the latest release of Escape Hatch. Until December 2026, the name of
 the app was TunaOS Media Writer. This one file is enough: the app gets the
 other files that it needs during the move.
 
-Use the `.msi` file. Do not use `EscapeHatch.msix`. That file is for the
-Microsoft Store. Windows does not install it from a download, because it
-has no signature. If you open it, Windows says "Ask the developer for a
+Use the `.msi` file. The release has no `EscapeHatch.msix`: that package is
+for the Microsoft Store, and Windows does not install it from a download,
+because it has no signature. If you get one and open it, Windows says "Ask the developer for a
 new app package" and the **Install** button does not work.
 
 Edge can say that the file "isn't commonly downloaded" and keep it back.

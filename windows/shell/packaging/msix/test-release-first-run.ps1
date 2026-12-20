@@ -41,7 +41,12 @@ Write-Host "Latest release: $($release.tag_name), published $($release.published
 # The same links as the README Download table. A browser adds the mark
 # of the web (zone 3, Internet) to a download; this adds the same mark.
 $files=@{}
-foreach ($name in @($msiName,$msixName,'signing.json')) {
+# The MSIX is a Store-submission artifact and is not attached to releases
+# (#308). It is checked only when a release still carries it.
+$hasMsix=@($release.assets | Where-Object { $_.name -eq $msixName }).Count -ge 1
+$names=@($msiName,'signing.json')
+if ($hasMsix) { $names+=$msixName } else { Write-Host "RECORD: $msixName is not a release asset (it is the workflow artifact TunaOS-Media-Writer-Windows-x64-msix)" }
+foreach ($name in $names) {
     $path=Join-Path $OutputDirectory $name
     Invoke-WebRequest -UseBasicParsing -Uri "$base/$name" -OutFile $path
     Set-Content -LiteralPath $path -Stream 'Zone.Identifier' -Value "[ZoneTransfer]`r`nZoneId=3`r`nHostUrl=$base/$name"
@@ -59,6 +64,7 @@ function Get-SignatureText {
 
 $msiSig=Get-SignatureText $files[$msiName]
 Write-Host "RECORD: Authenticode of ${msiName}: $($msiSig.Text)"
+if ($hasMsix) {
 $msixSig=Get-SignatureText $files[$msixName]
 Write-Host "RECORD: Authenticode of ${msixName}: $($msixSig.Text)"
 
@@ -66,6 +72,7 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 $zip=[IO.Compression.ZipFile]::OpenRead($files[$msixName])
 try { $p7x=@($zip.Entries | Where-Object { $_.FullName -eq 'AppxSignature.p7x' }).Count -eq 1 } finally { $zip.Dispose() }
 Write-Host "RECORD: $msixName holds AppxSignature.p7x: $p7x"
+}
 
 # release.yml writes signing.json from the state the build job read
 # from the MSI. A wrong claim misleads every person who reads it.
@@ -73,25 +80,27 @@ $claim=(Get-Content -LiteralPath $files['signing.json'] -Raw | ConvertFrom-Json)
 $actual=if ($msiSig.Status -eq 'Valid') { 'authenticode' } else { 'unsigned' }
 Write-Check ($claim -eq $actual) 'signing.json gives the real signature state of the MSI' "signing.json says '$claim', the MSI is '$actual'"
 
-# A person opens the MSIX with App Installer. Add-AppxPackage applies the
-# same signature rule. Nothing is trusted first: a person has no
-# certificate to trust.
-$installed=$false
-$refusal=$null
-try {
-    Add-AppxPackage -Path $files[$msixName]
-    $installed=@(Get-AppxPackage -Name $expectedName).Count -ge 1
-} catch {
-    $refusal="HRESULT 0x{0:X8}: {1}" -f $_.Exception.HResult, $_.Exception.Message.Trim()
+if ($hasMsix) {
+    # A person opens the MSIX with App Installer. Add-AppxPackage applies the
+    # same signature rule. Nothing is trusted first: a person has no
+    # certificate to trust.
+    $installed=$false
+    $refusal=$null
+    try {
+        Add-AppxPackage -Path $files[$msixName]
+        $installed=@(Get-AppxPackage -Name $expectedName).Count -ge 1
+    } catch {
+        $refusal="HRESULT 0x{0:X8}: {1}" -f $_.Exception.HResult, $_.Exception.Message.Trim()
+    }
+    if ($refusal) { Write-Host "RECORD: Windows refused to install ${msixName}: $refusal" }
+    if ($installed) { Write-Host "RECORD: Windows installed $msixName" }
+    if ($msixSig.Status -eq 'Valid') {
+        Write-Check $installed 'Windows installs the signed MSIX' $(if ($installed) { 'installed' } else { $refusal })
+    } else {
+        Write-Check (-not $installed) 'Windows refuses an MSIX with no trusted signature' $(if ($installed) { 'it installed' } else { 'refused' })
+    }
+    foreach ($pkg in @(Get-AppxPackage -Name $expectedName)) { Remove-AppxPackage -Package $pkg.PackageFullName }
 }
-if ($refusal) { Write-Host "RECORD: Windows refused to install ${msixName}: $refusal" }
-if ($installed) { Write-Host "RECORD: Windows installed $msixName" }
-if ($msixSig.Status -eq 'Valid') {
-    Write-Check $installed 'Windows installs the signed MSIX' $(if ($installed) { 'installed' } else { $refusal })
-} else {
-    Write-Check (-not $installed) 'Windows refuses an MSIX with no trusted signature' $(if ($installed) { 'it installed' } else { 'refused' })
-}
-foreach ($pkg in @(Get-AppxPackage -Name $expectedName)) { Remove-AppxPackage -Package $pkg.PackageFullName }
 
 Write-Host "NOT RUN: the SmartScreen screen 'Windows protected your PC' for the MSI (it shows on the desktop of a person, not on a runner)"
 Write-Host 'NOT RUN: Smart App Control on a new Windows 11 PC (a hosted runner has it off)'
