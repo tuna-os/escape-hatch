@@ -301,14 +301,15 @@ def fresh(home_path, host, identifier, account=None):
             with home.directory(f'{root}/merged', create=False) as merged:
                 if is_mounted(base, merged):
                     raise ValueError('unmount the game first')
-            for name in ('upper', 'work'):
+            for name in ('upper', 'work', 'native'):
                 try:
                     os.stat(name, dir_fd=base, follow_symlinks=False)
                     os.rename(name, f'{name}.old-{stamp}', src_dir_fd=base, dst_dir_fd=base)
                 except FileNotFoundError:
                     pass
-                with home.directory(f'{root}/{name}'):
-                    pass
+                if name != 'native':
+                    with home.directory(f'{root}/{name}'):
+                        pass
             os.unlink('state.json', dir_fd=base)
         return entry
     finally:
@@ -396,6 +397,12 @@ def native(home_path, host, account=None, free=None):
                     continue
                 with home.directory(f'{root}/upper', create=False):
                     pass
+                with home.directory(root, create=False) as base, \
+                        home.directory(f'{root}/merged', create=False) as merged:
+                    if is_mounted(base, merged):
+                        result['failed'].append({'id': identifier, 'title': title,
+                                                 'error': 'unmount the game first'})
+                        continue
                 entries = list(merged_entries(lower, home.path / root / 'upper'))
                 need = sum(os.lstat(src).st_size for _, kind, src, _ in entries if kind == 'file')
                 available = shutil.disk_usage(home.path).free if free is None else free
@@ -403,7 +410,15 @@ def native(home_path, host, account=None, free=None):
                     result['no-space'].append({'id': identifier, 'title': title, 'bytesNeeded': need,
                                                'bytesFree': available})
                     continue
-                destination = f'{root}/native'
+                stamp = time.strftime('%Y%m%dT%H%M%S')
+                with home.directory(root, create=False) as base:
+                    for name in ('native.partial', 'native'):  # leftovers are set aside, never merged
+                        try:
+                            os.stat(name, dir_fd=base, follow_symlinks=False)
+                            os.rename(name, f'{name}.old-{stamp}', src_dir_fd=base, dst_dir_fd=base)
+                        except FileNotFoundError:
+                            pass
+                destination = f'{root}/native.partial'
                 with home.directory(destination):
                     pass
                 bad = None
@@ -421,8 +436,10 @@ def native(home_path, host, account=None, free=None):
                     result['failed'].append({'id': identifier, 'title': title,
                                              'error': 'native copy already holds a different file: ' + bad})
                     continue
+                with home.directory(root, create=False) as base:
+                    os.rename('native.partial', 'native', src_dir_fd=base, dst_dir_fd=base)
                 state['nativeAt'] = int(time.time())
-                state['nativePath'] = str(home.path / destination)
+                state['nativePath'] = str(home.path / root / 'native')
                 home.record(f'{root}/state.json', state)
                 result['copied'].append({'id': identifier, 'title': title, 'bytes': need,
                                          'nativePath': state['nativePath'], 'notCopied': dropped})

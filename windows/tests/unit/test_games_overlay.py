@@ -243,6 +243,38 @@ class Overlay(unittest.TestCase):
         self.assertEqual(state['nativePath'], str(copy))
         self.assertEqual(tree_digest(self.host), self.before)
 
+    def test_native_refuses_while_the_overlay_is_mounted(self):
+        entry, root = self.adopted_root()
+        original = overlay.is_mounted
+        overlay.is_mounted = lambda a, b: True
+        try:
+            result = overlay.native(self.home, self.host)
+        finally:
+            overlay.is_mounted = original
+        self.assertEqual(result['copied'], [])
+        self.assertIn('unmount', result['failed'][0]['error'])
+        self.assertNotIn('nativeAt', json.loads((root / 'state.json').read_text()))
+
+    def test_native_can_be_retried_after_fresh(self):
+        entry, root = self.adopted_root()
+        (root / 'upper/settings.ini').write_text('one')
+        overlay.native(self.home, self.host)
+        overlay.fresh(self.home, self.host, entry['id'])
+        self.assertFalse((root / 'native').exists())
+        self.run_prepare()
+        (root / 'upper/settings.ini').write_text('two')
+        result = overlay.native(self.home, self.host)
+        self.assertEqual(len(result['copied']), 1, result)
+        self.assertEqual((root / 'native/settings.ini').read_text(), 'two')
+
+    def test_native_sets_a_partial_copy_aside(self):
+        entry, root = self.adopted_root()
+        (root / 'native.partial').mkdir()
+        (root / 'native.partial/Hades.exe').write_bytes(b'half')
+        result = overlay.native(self.home, self.host)
+        self.assertEqual(len(result['copied']), 1, result)
+        self.assertEqual((root / 'native/Hades.exe').read_bytes(), b'MZ')
+
     def test_mount_skips_a_game_with_a_native_copy(self):
         entry, root = self.adopted_root()
         overlay.native(self.home, self.host)
