@@ -1,4 +1,7 @@
 # shellcheck shell=bash
+# msix_verify_ps is rendered into the stage script on every install method.
+# shellcheck source=tests/e2e/lib/msix.sh
+source "$(dirname "${BASH_SOURCE[0]}")/msix.sh"
 # Native shell staging for the GUI E2E (WOOTC_E2E_GUI_FRONTEND=native, #344).
 #
 # The native shell runs only from a protected package: the shell and the

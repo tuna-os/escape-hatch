@@ -200,6 +200,15 @@ owner. `RELEASING.md` gives the steps.
 
 ## Open problems
 
+- **First VM dispatch may stall on drive mode.** The VM E2E launches the
+  shell with `start "" explorer.exe shell:AppsFolder\<family>!App`, which
+  hands off to the explorer already running. The `set WOOTC_E2E_DRIVE`
+  lines in `launch-gui.cmd` therefore do not reach the packaged shell;
+  drive mode depends on the machine registry environment reaching an app
+  activated through the shell. If the first dispatch times out on
+  `e2e-ready.json`, look here first. After Phase 2 the native summary
+  expects the packaged `Wootc.Shell.exe` under WindowsApps, which needs the
+  engine's logon task to start it.
 - **Updates and the recovery tasks.** An update replaces the package
   folder. The recovery tasks do not point into that folder. When the
   engine arms a move, it copies itself to `C:\wootc\install` first. It

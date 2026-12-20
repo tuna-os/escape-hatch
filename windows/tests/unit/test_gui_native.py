@@ -536,6 +536,13 @@ class MsixInstallTests(unittest.TestCase):
         return shell('gui_native_installed_proven "$OUT"', OUT=out, NATIVE_BRAND='bluefin',
                      NATIVE_INSTALLER='msix').returncode
 
+    def test_non_msix_stage_script_defines_msix_false_with_only_gui_native_sourced(self):
+        for method in ('inno', 'robocopy'):
+            result = shell('msix_verify_ps', NATIVE_INSTALLER=method)
+            self.assertEqual(result.returncode, 0)
+            self.assertEqual(result.stdout.strip(), '$msix = $false')
+            self.assertNotIn('command not found', result.stderr)
+
     def test_msix_is_a_valid_installer_option(self):
         self.assertEqual(shell('gui_native_options_valid', NATIVE_INSTALLER='msix', NATIVE_UNELEVATED='1').returncode, 0)
 
