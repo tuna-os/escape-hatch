@@ -6,19 +6,20 @@ $ErrorActionPreference = 'Stop'
 $target = (Resolve-Path (Join-Path $PSScriptRoot '../../shell/packaging/msix/test-release-first-run.ps1')).Path
 $temp = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
 New-Item -ItemType Directory -Path $temp | Out-Null
-$script:assets = @()
-$script:requested = @()
-$script:installAttempts = 0
+$prefix = (Get-Content -Raw (Join-Path $PSScriptRoot '../../../brand/brand.json') | ConvertFrom-Json).assetPrefix
+$msi = "$prefix-Windows-x64.msi"
+# The target runs in its own script scope, so the stubs share state globally.
+$global:EhTest = @{ assets = @(); requested = @(); installAttempts = 0 }
 
 function Invoke-RestMethod {
     param($Uri, $Headers)
-    [pscustomobject]@{ tag_name = 'v0.0.0'; published_at = '2026-01-01'; assets = @($script:assets | ForEach-Object { [pscustomobject]@{ name = $_ } }) }
+    [pscustomobject]@{ tag_name = 'v0.0.0'; published_at = '2026-01-01'; assets = @($global:EhTest.assets | ForEach-Object { [pscustomobject]@{ name = $_ } }) }
 }
 function Invoke-WebRequest {
     param($Uri, $OutFile, [switch]$UseBasicParsing)
     $name = $Uri.Substring($Uri.LastIndexOf('/') + 1)
-    $script:requested += $name
-    if ($name -eq 'EscapeHatch.msix' -and $script:assets -notcontains $name) { throw '404 Not Found' }
+    $global:EhTest.requested += $name
+    if ($name -eq 'EscapeHatch.msix' -and $global:EhTest.assets -notcontains $name) { throw '404 Not Found' }
     if ($name -eq 'signing.json') { [IO.File]::WriteAllText($OutFile, '{"windows-x64":"unsigned"}') }
     elseif ($name -eq 'EscapeHatch.msix') {
         Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -31,32 +32,33 @@ function Get-AuthenticodeSignature {
     param($LiteralPath)
     [pscustomobject]@{ Status = 'NotSigned'; SignerCertificate = $null; StatusMessage = 'not signed' }
 }
-function Add-AppxPackage { param($Path) $script:installAttempts++; throw 'untrusted publisher' }
+function Add-AppxPackage { param($Path) $global:EhTest.installAttempts++; throw 'untrusted publisher' }
 function Get-AppxPackage { param($Name) @() }
 function Remove-AppxPackage { param($Package) }
 
 function Invoke-Target {
     param([string[]]$Assets)
-    $script:assets = $Assets
-    $script:requested = @()
-    $script:installAttempts = 0
+    $global:EhTest.assets = $Assets
+    $global:EhTest.requested = @()
+    $global:EhTest.installAttempts = 0
     $out = Join-Path $temp ([guid]::NewGuid().ToString())
     $null = & $target -OutputDirectory $out
     if ($LASTEXITCODE -ne 0) { throw "target exited $LASTEXITCODE for assets: $Assets" }
 }
 
 try {
-    Invoke-Target -Assets @('TunaOS-Media-Writer-Windows-x64.msi', 'signing.json')
-    if ($script:requested -contains 'EscapeHatch.msix') { throw 'Requested an MSIX the release does not carry' }
-    if ($script:installAttempts -ne 0) { throw 'Tried to install an absent MSIX' }
-    foreach ($n in 'TunaOS-Media-Writer-Windows-x64.msi', 'signing.json') {
-        if ($script:requested -notcontains $n) { throw "Did not check $n" }
+    Invoke-Target -Assets @($msi, 'signing.json')
+    if ($global:EhTest.requested -contains 'EscapeHatch.msix') { throw 'Requested an MSIX the release does not carry' }
+    if ($global:EhTest.installAttempts -ne 0) { throw 'Tried to install an absent MSIX' }
+    foreach ($n in $msi, 'signing.json') {
+        if ($global:EhTest.requested -notcontains $n) { throw "Did not check $n" }
     }
 
-    Invoke-Target -Assets @('TunaOS-Media-Writer-Windows-x64.msi', 'signing.json', 'EscapeHatch.msix')
-    if ($script:requested -notcontains 'EscapeHatch.msix') { throw 'Skipped a present MSIX' }
-    if ($script:installAttempts -ne 1) { throw 'Did not try to install a present MSIX' }
+    Invoke-Target -Assets @($msi, 'signing.json', 'EscapeHatch.msix')
+    if ($global:EhTest.requested -notcontains 'EscapeHatch.msix') { throw 'Skipped a present MSIX' }
+    if ($global:EhTest.installAttempts -ne 1) { throw 'Did not try to install a present MSIX' }
     Write-Host 'ok test-release-first-run'
 } finally {
+    Remove-Variable -Name EhTest -Scope Global -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue
 }
