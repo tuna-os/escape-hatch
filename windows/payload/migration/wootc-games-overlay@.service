@@ -9,5 +9,5 @@ RequiresMountsFor=/run/wootc/host
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/usr/bin/wootc-games-overlay mount %i
-ExecStop=/usr/bin/wootc-games-overlay umount %i
+ExecStart=/var/usrlocal/bin/wootc-games-overlay mount %i
+ExecStop=/var/usrlocal/bin/wootc-games-overlay umount %i

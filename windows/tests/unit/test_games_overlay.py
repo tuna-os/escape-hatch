@@ -10,6 +10,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import stat
 import tempfile
 import unittest
@@ -73,6 +74,13 @@ class Overlay(unittest.TestCase):
         for path in [self.host, *self.host.rglob('*')]:
             path.chmod(path.stat().st_mode | 0o700)
 
+    def record_mount(self, options, target):
+        # The command carries /proc/self/fd/N paths; resolve them while the fds are open.
+        def resolve(match):
+            return os.readlink(match.group(0))
+        pattern = re.compile(r'/proc/self/fd/\d+')
+        self.mounts.append((pattern.sub(resolve, options), pattern.sub(resolve, target)))
+
     def run_prepare(self):
         return overlay.prepare(self.home, self.host, 'ann')
 
@@ -94,15 +102,13 @@ class Overlay(unittest.TestCase):
     def test_mount_uses_host_as_lower_and_home_for_upper_and_work(self):
         entry = self.run_prepare()['games'][0]
         root = self.home / '.local/share/wootc/games' / entry['id']
-        overlay.mount(self.home, self.host, runner=self.mounts.append)
+        overlay.mount(self.home, self.host, mounter=self.record_mount)
         self.assertEqual(len(self.mounts), 1)
-        command = self.mounts[0]
-        self.assertEqual(command[:4], ['mount', '-t', 'overlay', 'overlay'])
-        options = command[command.index('-o') + 1]
+        options, target = self.mounts[0]
         self.assertIn('lowerdir=' + str(self.game), options)
         self.assertIn('upperdir=' + str(root / 'upper'), options)
         self.assertIn('workdir=' + str(root / 'work'), options)
-        self.assertEqual(command[-1], str(root / 'merged'))
+        self.assertEqual(target, str(root / 'merged'))
         self.assertEqual(tree_digest(self.host), self.before)
 
     def test_rerun_keeps_linux_saves_and_upper(self):
@@ -124,12 +130,12 @@ class Overlay(unittest.TestCase):
         (self.game / 'data.pak').write_bytes(b'y' * 200)  # Windows updated the game
         stale = self.run_prepare()['games'][0]
         self.assertEqual(stale['status'], 'stale')
-        overlay.mount(self.home, self.host, runner=self.mounts.append)
+        overlay.mount(self.home, self.host, mounter=self.record_mount)
         self.assertEqual(self.mounts, [])
         overlay.fresh(self.home, self.host, entry['id'])
         self.assertFalse((root / 'upper/settings.ini').exists())
         self.assertEqual(self.run_prepare()['games'][0]['status'], 'ready')
-        overlay.mount(self.home, self.host, runner=self.mounts.append)
+        overlay.mount(self.home, self.host, mounter=self.record_mount)
         self.assertEqual(len(self.mounts), 1)
 
     def test_game_outside_host_is_refused(self):
@@ -149,10 +155,74 @@ class Overlay(unittest.TestCase):
         entry = self.run_prepare()['games'][0]
         root = self.home / '.local/share/wootc/games' / entry['id']
         calls = []
-        overlay.umount(self.home, runner=calls.append, mounted=lambda p: False)
+
+        def unmount(target):
+            calls.append(os.readlink(target))
+        overlay.umount(self.home, unmounter=unmount)
         self.assertEqual(calls, [])
-        overlay.umount(self.home, runner=calls.append, mounted=lambda p: True)
-        self.assertEqual(calls, [['umount', str(root / 'merged')]])
+        overlay.umount(self.home, unmounter=unmount, mounted=lambda parent, child: True)
+        self.assertEqual(calls, [str(root / 'merged')])
+
+    def test_created_inodes_belong_to_the_user_and_fingerprint_sees_every_file(self):
+        entry = self.run_prepare()['games'][0]
+        root = self.home / '.local/share/wootc/games' / entry['id']
+        for path in root.rglob('*'):
+            self.assertEqual(path.lstat().st_uid, os.getuid())
+        before = overlay.fingerprint(self.game)
+        self.writable()
+        deep = self.game / 'a' / 'b'
+        deep.mkdir(parents=True)
+        (deep / 'late.bin').write_bytes(b'1')
+        self.assertNotEqual(overlay.fingerprint(self.game), before)
+
+    def plant(self, name, target):
+        root = self.home / '.local/share/wootc/games' / self.entry['id']
+        path = root / name
+        if path.is_dir() and not path.is_symlink():
+            path.rmdir()
+        else:
+            path.unlink(missing_ok=True)
+        path.symlink_to(target)
+        return root
+
+    def test_symlink_planted_at_merged_upper_or_work_is_not_mounted(self):
+        self.entry = self.run_prepare()['games'][0]
+        victim = Path(self.tmp.name) / 'victim'
+        victim.mkdir()
+        for name in ('merged', 'upper', 'work'):
+            root = self.plant(name, victim)
+            overlay.mount(self.home, self.host, mounter=self.record_mount)
+            self.assertEqual(self.mounts, [], name)
+            root.joinpath(name).unlink()
+            root.joinpath(name).mkdir()
+
+    def test_symlink_planted_at_state_tmp_is_not_followed_by_prepare(self):
+        self.entry = self.run_prepare()['games'][0]
+        victim = Path(self.tmp.name) / 'victim.txt'
+        victim.write_text('keep')
+        root = self.home / '.local/share/wootc/games' / self.entry['id']
+        (root / 'state.json.tmp').symlink_to(victim)
+        self.run_prepare()
+        self.assertEqual(victim.read_text(), 'keep')
+
+    def test_symlinked_games_directory_is_refused(self):
+        victim = Path(self.tmp.name) / 'victim'
+        victim.mkdir()
+        base = self.home / '.local/share/wootc'
+        base.mkdir(parents=True)
+        (base / 'games').symlink_to(victim)
+        with self.assertRaises((OSError, ValueError)):
+            self.run_prepare()
+        self.assertEqual(list(victim.iterdir()), [])
+
+    def test_lower_comes_from_inventory_not_state_json(self):
+        self.entry = self.run_prepare()['games'][0]
+        root = self.home / '.local/share/wootc/games' / self.entry['id']
+        state = json.loads((root / 'state.json').read_text())
+        state['lower'] = '/etc'
+        (root / 'state.json').write_text(json.dumps(state))
+        overlay.mount(self.home, self.host, mounter=self.record_mount)
+        self.assertIn('lowerdir=' + str(self.game), self.mounts[0][0])
 
     def test_service_orders_after_host_bind_and_stops_before_it(self):
         text = (ROOT / 'payload/migration/wootc-games-overlay@.service').read_text()

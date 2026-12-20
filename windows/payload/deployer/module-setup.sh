@@ -209,6 +209,7 @@ install() {
     inst /usr/lib/wootc/migration/wootc-developer-bridge
     inst /usr/lib/wootc/migration/wootc-games-bridge
     inst /usr/lib/wootc/migration/wootc-games-report
+    inst /usr/lib/wootc/migration/wootc-games-overlay
     inst /usr/lib/wootc/migration/wootc-wifi-bridge
     inst /usr/lib/wootc/migration/wootc-wifi-import.service
     inst /usr/lib/wootc/migration/wootc-printer-import

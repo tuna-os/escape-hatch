@@ -2793,6 +2793,10 @@ QGAEOF
     mig_opt 755 wootc-games-report "$DEPLOY_ROOT/var/usrlocal/bin/wootc-games-report"
     install -D -m644 /usr/lib/wootc/migration/lib/wootc_games_report.py \
         "$DEPLOY_ROOT/var/usrlocal/lib/wootc/wootc_games_report.py"
+    # Stage 3: per-game overlay and prefix. The unit that mounts it is not enabled yet.
+    mig_opt 755 wootc-games-overlay "$DEPLOY_ROOT/var/usrlocal/bin/wootc-games-overlay"
+    install -D -m644 /usr/lib/wootc/migration/lib/wootc_games_overlay.py \
+        "$DEPLOY_ROOT/var/usrlocal/lib/wootc/wootc_games_overlay.py"
     # Wi-Fi migration (§4.6): the bridge needs python3 + nmcli, so it runs on
     # first boot (oneshot service), not in this minimal initramfs. Stage the
     # exported profiles into the deployment; the bridge imports then shreds them.
