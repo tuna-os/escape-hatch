@@ -108,10 +108,19 @@ jobs:
           name: TunaOS-Media-Writer-Linux-${{ matrix.arch }}.flatpak
       - name: Install the bundle (pulls the GNOME runtime from Flathub)
         run: |
-          sudo apt-get -o Acquire::Retries=3 update -q
-          sudo apt-get -o Acquire::Retries=3 install -y -q flatpak xvfb dbus-x11 python3-pip
-          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-          flatpak install --user -y --noninteractive "$BUNDLE"
+          # Retry each download: a dropped connection should not fail the job.
+          retry() {
+            for attempt in 1 2 3; do
+              "$@" && return 0
+              echo "attempt $attempt failed: $*" >&2
+              sleep $((attempt * 10))
+            done
+            return 1
+          }
+          retry sudo apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update -q
+          retry sudo apt-get -o Acquire::Retries=3 install -y -q flatpak xvfb dbus-x11 python3-pip
+          retry flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          retry flatpak install --user -y --noninteractive "$BUNDLE"
           flatpak info --user "$APP"
       - name: Helper inside the sandbox
         run: |

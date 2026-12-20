@@ -18,3 +18,15 @@ def test_apt_retries():
 def test_pip_retries():
     for line in _lines("pip install"):
         assert "--retries" in line, line
+
+
+def test_apt_update_fails_on_index_errors():
+    for line in _lines("apt-get"):
+        if " update" in line:
+            assert "APT::Update::Error-Mode=any" in line, line
+
+
+def test_downloads_use_retry_wrapper():
+    for needle in ("apt-get", "flatpak remote-add", "flatpak install"):
+        for line in _lines(needle):
+            assert line.strip().startswith("retry "), line
