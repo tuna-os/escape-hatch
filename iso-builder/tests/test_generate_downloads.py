@@ -18,7 +18,7 @@ def test_no_prebuilt_iso_is_ever_linked(tmp_path, monkeypatch):
     assert doc["schemaVersion"] == 1 and doc["prebuilt"] == {}
 
 
-def release(tag, assets, draft=False, prerelease=False, repo="media-writer"):
+def release(tag, assets, draft=False, prerelease=False, repo="escape-hatch"):
     return {"tag_name": tag, "draft": draft, "prerelease": prerelease, "assets": [
         {"name": name, "size": 1, "state": "uploaded",
          "browser_download_url": f"https://github.com/tuna-os/{repo}/releases/download/{tag}/{name}"}
@@ -42,6 +42,19 @@ def test_legacy_iso_builder_release_is_used_until_the_monorepo_publishes(tmp_pat
     new = [release("media-writer-v0.3.0", ["TunaOS-Media-Writer-macOS.dmg"])]
     doc = run_main(tmp_path, monkeypatch, {new_url: new, old_url: old})
     assert doc["mediaWriter"]["version"] == "0.3.0" and doc["sources"]["mediaWriter"] == new_url
+
+
+def test_escape_hatch_release_with_renamed_download_urls_is_used(tmp_path, monkeypatch):
+    new_url = "https://api.github.com/repos/tuna-os/escape-hatch/releases?per_page=30"
+    old_url = "https://api.github.com/repos/tuna-os/iso-builder/releases?per_page=30"
+    newest = [release("media-writer-v0.26.1", ["TunaOS-Media-Writer-macOS.dmg"], repo="escape-hatch")]
+    doc = run_main(tmp_path, monkeypatch, {new_url: newest, old_url: []})
+
+    assert doc["mediaWriter"]["version"] == "0.26.1"
+    assert doc["sources"]["mediaWriter"] == new_url
+    assert doc["mediaWriter"]["assets"]["macos"]["url"].startswith(
+        "https://github.com/tuna-os/escape-hatch/releases/download/"
+    )
 
 
 def test_an_asset_must_be_hosted_by_the_release_list_it_came_from():
@@ -68,10 +81,10 @@ def test_no_media_writer_release_means_no_app_route():
     assert gen.media_writer_from_releases([release("v1", ["x.zip"])]) is None
 
 
-def test_assets_hosted_outside_the_media_writer_repository_are_not_linked():
+def test_assets_hosted_outside_the_escape_hatch_repository_are_not_linked():
     rel = release("media-writer-v1.0.0", ["TunaOS-Media-Writer-macOS.dmg"])
     rel["assets"][0]["browser_download_url"] = rel["assets"][0]["browser_download_url"].replace(
-        "tuna-os/media-writer", "tuna-os/iso-builder")
+        "tuna-os/escape-hatch", "tuna-os/iso-builder")
     assert gen.media_writer_from_releases([rel]) is None
 
 

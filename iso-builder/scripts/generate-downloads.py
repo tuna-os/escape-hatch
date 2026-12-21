@@ -5,7 +5,7 @@ Read at deploy time so the page never carries a hand-copied list. `prebuilt`
 stays in the schema and is always empty: R2 holds no ISOs, and the page builds
 each one from its GHCR image or hands it to Media Writer.
   - Escape Hatch: the newest non-draft, non-prerelease GitHub release
-    tagged media-writer-v*, keyed by platform. tuna-os/media-writer is asked
+    tagged media-writer-v*, keyed by platform. tuna-os/escape-hatch is asked
     first; until it has published one, the releases tuna-os/iso-builder made
     before the move are used, so the page never loses its app route.
 
@@ -21,8 +21,8 @@ import os
 import sys
 import urllib.request
 
-RELEASES_URL = "https://api.github.com/repos/tuna-os/media-writer/releases?per_page=30"
-RELEASE_HOST = "https://github.com/tuna-os/media-writer/releases/download/"
+RELEASES_URL = "https://api.github.com/repos/tuna-os/escape-hatch/releases?per_page=30"
+RELEASE_HOST = "https://github.com/tuna-os/escape-hatch/releases/download/"
 # Searched in order; the first source with a usable release wins.
 RELEASE_SOURCES = (
     (RELEASES_URL, RELEASE_HOST),
@@ -35,7 +35,7 @@ MEDIA_WRITER_ASSETS = {
     "TunaOS-Media-Writer-Linux-x86_64.flatpak": "linux-x86_64",
     "TunaOS-Media-Writer-Linux-aarch64.flatpak": "linux-aarch64",
 }
-# signing.json, attached by tuna-os/media-writer release.yml, records what each
+# signing.json, attached by the Media Writer release workflow, records what each
 # platform job actually did. Only these values mean the OS will open the app
 # without a warning; anything else (absent, adhoc, unsigned) shows the
 # first-launch hint on the page.
