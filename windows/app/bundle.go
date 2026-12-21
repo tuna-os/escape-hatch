@@ -39,10 +39,12 @@ type BundleInfo struct {
 	// pins the catalog to its one image (#177); a pre-download must NOT —
 	// it records a choice, it doesn't remove the others.
 	Source string `json:"source,omitempty"`
-	// SignedBy is the GitHub repository whose signature on Digest the app
-	// checked, for a custom image (#212). The deployer installs such an
-	// image only from this bundle, never from the network.
-	SignedBy string `json:"signedBy,omitempty"`
+	// These fields retain the full custom-image signer checked for Digest
+	// (#212, #236). The deployer installs such an image only from this
+	// bundle, never from the network.
+	SignedBy    string `json:"signedBy,omitempty"`
+	SignedByKey string `json:"signedByKey,omitempty"`
+	KeySHA256   string `json:"keySha256,omitempty"`
 }
 
 // bundleDir is where the deployer looks: C:\wootc\bundle.
