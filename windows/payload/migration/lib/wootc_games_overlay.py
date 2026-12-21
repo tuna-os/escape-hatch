@@ -568,7 +568,8 @@ def main(argv):
         fresh(home, host, argv[2], account)
         out = {'fresh': argv[2], 'note': 'Run prepare to adopt the current version.'}
     print(json.dumps(out))
-    return 0
+    # A caller must not read "some games have no copy" as success.
+    return 1 if out.get('failed') or out.get('no-space') else 0
 
 
 if __name__ == '__main__':

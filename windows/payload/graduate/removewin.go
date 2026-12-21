@@ -515,6 +515,9 @@ func (r *removeWindows) offerReasons(s *rwState, ms []mountEntry, st *rwStatus) 
 	if n, err := r.free(r.p("/")); err == nil && n < rwFreeNeeded {
 		reasons = append(reasons, fmt.Sprintf("Linux has %s free; it needs %s", sizeText(n), sizeText(rwFreeNeeded)))
 	}
+	if why := r.gamesReason(); why != "" {
+		reasons = append(reasons, why)
+	}
 	return reasons
 }
 
@@ -681,7 +684,8 @@ func partNumbers(ps []rwPart) []int {
 }
 
 // convert copies every bridged user folder into Linux with
-// wootc-convert-dir, and refuses while any other mount from Windows remains.
+// wootc-convert-dir, and refuses while any other mount from Windows remains
+// or an adopted game has no copy in Linux.
 func (r *removeWindows) convert(s *rwState) (string, error) {
 	ms, err := r.mounts()
 	if err != nil {
@@ -696,6 +700,9 @@ func (r *removeWindows) convert(s *rwState) (string, error) {
 		// nothing copied. Refuse; the next boot retries. On a BitLocker PC
 		// the host volume is mounted even while C: stays locked.
 		return "", refuse("the Windows drive is not open on this start, so the files on it cannot be copied")
+	}
+	if err := r.refuseForGames(); err != nil {
+		return "", err
 	}
 	devs := hostDevices(ms)
 	for k := range cdevs {
@@ -881,6 +888,11 @@ func contains(xs []string, x string) bool {
 // without wootc.host_uuid= (it reads the stage), and puts the Linux entry
 // first in the firmware boot order. Windows stays bootable.
 func (r *removeWindows) detachArm(s *rwState) (string, error) {
+	// Again: the copies of convert take time, and this step can be retried
+	// on a later boot. After it, a game can no longer be copied.
+	if err := r.refuseForGames(); err != nil {
+		return "", err
+	}
 	for _, unit := range []string{"wootc-passthrough.service", "wootc-host-bind.service"} {
 		if err := r.retireUnit(unit); err != nil {
 			return "", fmt.Errorf("turn off %s: %w", unit, err)
@@ -1036,6 +1048,10 @@ func (r *removeWindows) deleteWindows(s *rwState) (string, error) {
 	}
 	if !samePlan(win, s.Windows) {
 		return "", refuse("the Windows partitions changed since the confirmation")
+	}
+	// The last look before the commit point.
+	if err := r.refuseForGames(); err != nil {
+		return "", err
 	}
 	if err := r.varFits(ri.Table, win); err != nil {
 		return "", err

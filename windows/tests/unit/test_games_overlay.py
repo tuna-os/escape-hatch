@@ -5,9 +5,11 @@ Run with: python3 tests/unit/test_games_overlay.py
 A fake host tree stands in for /run/wootc/host. The mount command is a recorder:
 no overlay is really mounted. The host tree is made read-only, so any write fails.
 """
+import contextlib
 import errno
 import hashlib
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -262,6 +264,18 @@ class Overlay(unittest.TestCase):
         self.assertEqual(result['copied'], [])
         self.assertIn('unmount', result['failed'][0]['error'])
         self.assertNotIn('nativeAt', json.loads((root / 'state.json').read_text()))
+
+    def test_native_command_exits_nonzero_when_a_game_has_no_copy(self):
+        account = mock.Mock(pw_dir=str(self.home))
+        for result, code in (({}, 0), ({'copied': [{}], 'skipped': [{}]}, 0),
+                             ({'copied': [{}], 'failed': [{}]}, 1), ({'no-space': [{}]}, 1)):
+            out = {'copied': [], 'skipped': [], 'no-space': [], 'failed': [], **result}
+            with self.subTest(result=result), \
+                    mock.patch.object(overlay.pwd, 'getpwnam', return_value=account), \
+                    mock.patch.object(overlay, 'native', return_value=out), \
+                    contextlib.redirect_stdout(io.StringIO()) as printed:
+                self.assertEqual(overlay.main(['native', 'ann']), code)
+            self.assertEqual(json.loads(printed.getvalue()), out)
 
     def test_native_can_be_retried_after_fresh(self):
         entry, root = self.adopted_root()

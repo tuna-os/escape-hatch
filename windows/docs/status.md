@@ -200,6 +200,11 @@ goes for good.
   BitLocker C:, or a failed host bind). In the last case, the copy step also
   stops. Without the drive, it sees no bridged folder and copies nothing.
   The next boot tries again.
+- It also refuses while an adopted game (#79) has no copy in Linux, or when
+  it cannot search a home folder for games. The base files of such a game are
+  only on the Windows drive. The message names the games.
+  `sudo wootc-games-overlay native <user>` copies them. The engine looks again
+  at each step before it deletes the partitions. No E2E run has tried this.
 - Linux must have the Windows drive C: itself open. The host volume is not
   enough. On a BitLocker PC, the host volume is the unencrypted volume with
   `root.disk`, and C: can stay locked.

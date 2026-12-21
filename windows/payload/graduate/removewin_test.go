@@ -894,3 +894,152 @@ func TestOfferCommandRepublishesWithinTheSession(t *testing.T) {
 		t.Fatalf("the offer command continued the removal: %+v", s)
 	}
 }
+
+// adoptedGame writes the state of one game that wootc-games-overlay adopted
+// for user, and its native/ folder when native is set.
+func (fx *rwFixture) adoptedGame(user, id, state string, native bool) {
+	dir := "var/home/" + user + "/.local/share/wootc/games/" + id
+	writeFile(fx.t, fx.path(dir+"/state.json"), []byte(state))
+	if native {
+		if err := os.MkdirAll(fx.path(dir+"/native"), 0o755); err != nil {
+			fx.t.Fatal(err)
+		}
+	}
+}
+
+// An adopted game reads its files from the Windows drive until
+// `wootc-games-overlay native` copied it (#79). Without that copy, Windows
+// must stay.
+func TestRemoveWindowsIsNotOfferedWhileAGameNeedsWindows(t *testing.T) {
+	cases := map[string]struct {
+		change func(fx *rwFixture)
+		want   string // named in the reason; "" when the removal is offered
+	}{
+		"no adopted game": {func(fx *rwFixture) {
+			os.MkdirAll(fx.path("var/home/alice/.local/share/wootc/games/left"), 0o755)
+			writeFile(t, fx.path("var/home/a-file"), nil)
+		}, ""},
+		"copied": {func(fx *rwFixture) {
+			fx.adoptedGame("alice", "hades-1", `{"status":"ready","title":"Hades","nativeAt":5}`, true)
+		}, ""},
+		"not copied": {func(fx *rwFixture) {
+			fx.adoptedGame("alice", "hades-1", `{"status":"ready","title":"Hades"}`, false)
+		}, "Hades"},
+		"a second person's game": {func(fx *rwFixture) {
+			fx.adoptedGame("alice", "hades-1", `{"title":"Hades","nativeAt":5}`, true)
+			fx.adoptedGame("bob", "itch-2", `{"title":"Celeste"}`, false)
+		}, "Celeste"},
+		"a copy that did not finish": {func(fx *rwFixture) {
+			fx.adoptedGame("alice", "hades-1", `{"title":"Hades"}`, true)
+		}, "Hades"},
+		"the copy was deleted": {func(fx *rwFixture) {
+			fx.adoptedGame("alice", "hades-1", `{"title":"Hades","nativeAt":5}`, false)
+		}, "Hades"},
+		"the copy is a link": {func(fx *rwFixture) {
+			fx.adoptedGame("alice", "hades-1", `{"title":"Hades","nativeAt":5}`, false)
+			os.Symlink(fx.root, fx.path("var/home/alice/.local/share/wootc/games/hades-1/native"))
+		}, "Hades"},
+		"the state is damaged": {func(fx *rwFixture) {
+			fx.adoptedGame("alice", "hades-1", `{"title":`, true)
+		}, "hades-1"},
+		"the state is not a file": {func(fx *rwFixture) {
+			os.MkdirAll(fx.path("var/home/alice/.local/share/wootc/games/hades-1/state.json"), 0o755)
+		}, "hades-1"},
+		// A link to itself fails for root too, unlike a mode of 0.
+		"the home cannot be searched": {func(fx *rwFixture) {
+			os.MkdirAll(fx.path("var/home/bob/.local/share/wootc"), 0o755)
+			os.Symlink("games", fx.path("var/home/bob/.local/share/wootc/games"))
+		}, "bob"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			fx := newRWFixture(t)
+			fx.r.Drive = true
+			c.change(fx)
+			st, err := fx.r.status()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.want == "" {
+				if !st.Offered {
+					t.Fatalf("not offered: %v", st.Reasons)
+				}
+				return
+			}
+			if st.Offered || len(st.Reasons) != 1 || !strings.Contains(st.Reasons[0], c.want) {
+				t.Fatalf("offered=%v reasons=%q, want one that names %s", st.Offered, st.Reasons, c.want)
+			}
+			var ref refusal
+			if err := fx.r.run(true); !errors.As(err, &ref) || !strings.Contains(ref.msg, c.want) {
+				t.Fatalf("not refused by name: %v", err)
+			}
+			if s := fx.state(); s != nil || len(fx.sys.calls) != 0 {
+				t.Fatalf("the removal started: %+v %v", s, fx.sys.calls)
+			}
+		})
+	}
+}
+
+func TestAGameListedThroughTwoHomePathsIsNamedOnce(t *testing.T) {
+	fx := newRWFixture(t)
+	fx.adoptedGame("alice", "hades-1", `{"title":"Hades"}`, false)
+	os.Symlink("var/home", fx.path("home"))
+	if got := fx.r.gamesOnWindows(); len(got) != 1 {
+		t.Fatalf("%q", got)
+	}
+}
+
+// A game can be adopted after the confirmation. Each step up to the commit
+// point looks again, and continues once the game has its copy.
+func TestAGameAdoptedAfterTheConfirmationStopsTheRemoval(t *testing.T) {
+	const pending, copied = `{"title":"Hades"}`, `{"title":"Hades","nativeAt":5}`
+	for stage, setup := range map[string]func(t *testing.T, fx *rwFixture){
+		"confirmed": func(t *testing.T, fx *rwFixture) {
+			if _, err := fx.r.start(); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"converted": func(t *testing.T, fx *rwFixture) {
+			s, err := fx.r.start()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if s.Stage, err = fx.r.convert(s); err != nil {
+				t.Fatal(err)
+			}
+			if err := fx.r.saveState(s); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"detached": func(t *testing.T, fx *rwFixture) {
+			if err := fx.r.run(true); !errors.Is(err, errRebootRequired) {
+				t.Fatal(err)
+			}
+			writeFile(t, fx.path("proc/cmdline"), []byte("root=UUID=x rw\n"))
+			fx.mountinfo(mRoot)
+		},
+	} {
+		t.Run(stage, func(t *testing.T) {
+			fx := newRWFixture(t)
+			fx.r.Drive = true
+			setup(t, fx)
+			fx.sys.calls = nil
+			fx.adoptedGame("alice", "hades-1", pending, false)
+			err := fx.r.run(false)
+			var ref refusal
+			if !errors.As(err, &ref) || !strings.Contains(ref.msg, "Hades") {
+				t.Fatalf("not refused by name: %v", err)
+			}
+			if s := fx.state(); s.Stage != stage || !strings.Contains(s.Reason, "Hades") {
+				t.Fatalf("state %+v", s)
+			}
+			if len(fx.sys.calls) != 0 {
+				t.Fatalf("something changed: %v", fx.sys.calls)
+			}
+			fx.adoptedGame("alice", "hades-1", copied, true)
+			if err := fx.r.run(false); !errors.Is(err, errRebootRequired) {
+				t.Fatalf("did not continue after the copy: %v", err)
+			}
+		})
+	}
+}
