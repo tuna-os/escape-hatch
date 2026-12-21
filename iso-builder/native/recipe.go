@@ -21,7 +21,7 @@ func writeTempRecipe(img curatedImage, persistent bool) (string, error) {
 		return "", err
 	}
 
-	envID := filepath.Base(img.Image)
+	envID := recipeEnvID(img.Image)
 	sharedStore, modes := "", `["live"]`
 	if persistent {
 		sharedStore = "\n  \"shared_store\": {\"format\": \"ext4\"},"
@@ -40,6 +40,22 @@ func writeTempRecipe(img curatedImage, persistent bool) (string, error) {
 		return "", err
 	}
 	return recipePath, nil
+}
+
+// recipeEnvID derives the env id from the image's last path element. The id
+// names directories and files on the drive's FAT ESP (EFI/<id>,
+// images/pxeboot/<id>, loader/entries/<id>.conf), and FAT rejects ':', so
+// the tag or digest separator and any other character outside
+// [A-Za-z0-9._-] becomes '-': ghcr.io/tuna-os/bonito:gnome -> bonito-gnome.
+func recipeEnvID(image string) string {
+	name := image[strings.LastIndex(image, "/")+1:]
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '.', r == '_', r == '-':
+			return r
+		}
+		return '-'
+	}, name)
 }
 
 func cleanupTempRecipe(recipePath string) {

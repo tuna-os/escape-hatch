@@ -54,3 +54,39 @@ func TestShellQuote(t *testing.T) {
 		t.Fatalf("shellQuote = %q, want %q", got, want)
 	}
 }
+
+// The env id names directories and files on the drive's FAT ESP
+// (EFI/<id>, images/pxeboot/<id>, loader/entries/<id>.conf). FAT rejects
+// ':' with EINVAL, so a tag or digest in the id fails every write.
+func TestWriteTempRecipeEnvIDIsFATSafe(t *testing.T) {
+	for _, image := range []string{
+		"ghcr.io/tuna-os/bonito:gnome",
+		"ghcr.io/example/test@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+	} {
+		path, err := writeTempRecipe(curatedImage{Name: "Test OS", Image: image, Base: "fedora", Desktop: "gnome"}, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { cleanupTempRecipe(path) })
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var parsed struct {
+			Envs []struct {
+				ID    string `json:"id"`
+				Image string `json:"image"`
+			} `json:"bootable_environments"`
+		}
+		if err := json.Unmarshal(raw, &parsed); err != nil || len(parsed.Envs) != 1 {
+			t.Fatalf("recipe = %s, err = %v", raw, err)
+		}
+		env := parsed.Envs[0]
+		if env.Image != image {
+			t.Fatalf("image = %q, want %q", env.Image, image)
+		}
+		if env.ID == "" || strings.ContainsAny(env.ID, `:@/\*?"<>|`) {
+			t.Fatalf("env id %q for %s is not a valid FAT name", env.ID, image)
+		}
+	}
+}
