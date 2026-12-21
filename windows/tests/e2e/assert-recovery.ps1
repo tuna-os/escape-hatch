@@ -182,6 +182,9 @@ function Test-EspAgainstBaseline {
     }
     foreach ($p in $Current.Keys) {
         if ($Baseline.ContainsKey($p)) { continue }
+        # Windows Search may create this volume metadata after the ESP is
+        # mounted. It is not a file staged or owned by wootc.
+        if ($p -eq 'system volume information/indexervolumeguid') { continue }
         if ($Mode -eq 'uninstalled') { $problems += "ESP file left behind: $p"; continue }
         if ($StagedEspFiles -notcontains $p) { $problems += "unexpected ESP file after retry (duplicate or stray): $p" }
     }

@@ -117,6 +117,7 @@ full	fedora-gnome-win11pro-bitlocker	ghcr.io/tuna-os/bonito:gnome	11	pro	W269N-W
 # disabled(home-media): el10-gnome-win11home-bitlocker	ghcr.io/tuna-os/yellowfin:gnome	11	home	YTMG3-N6DKC-DKB77-7M9GH-8HVX7	bitlocker=on
 # disabled(home-media): el10-gnome-win10home-bitlocker	ghcr.io/tuna-os/yellowfin:gnome	10	home	TX9XD-98N7V-6WMQ6-BX7FG-H8Q99	bitlocker=on
 # -- Fault-injection & Recovery axis (#288) --
+# Recovery scenarios use the same TunaOS EL10 GNOME baseline as the PR smoke install.
 smoke	recovery-image-pull-win11pro	ghcr.io/tuna-os/yellowfin:gnome	11	pro	W269N-WFGWX-YVC9B-4J6C9-T83GX	fault=image-pull
 smoke	recovery-bcd-arming-win11pro	ghcr.io/tuna-os/yellowfin:gnome	11	pro	W269N-WFGWX-YVC9B-4J6C9-T83GX	fault=bcd-arming
 smoke	recovery-deploy-failure-win11pro	ghcr.io/tuna-os/yellowfin:gnome	11	pro	W269N-WFGWX-YVC9B-4J6C9-T83GX	fault=deploy-failure
