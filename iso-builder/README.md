@@ -179,12 +179,14 @@ and `bundle.jsonl` as `qualification-receipt-<slug>-run<id>-a<attempt>`.
 To authenticate a downloaded receipt:
 
 ```sh
-gh attestation verify receipt.json --repo tuna-os/media-writer \
-  --signer-workflow tuna-os/media-writer/.github/workflows/iso-builder-ci.yml \
+gh attestation verify receipt.json --repo tuna-os/escape-hatch \
+  --signer-workflow tuna-os/escape-hatch/.github/workflows/iso-builder-ci.yml \
   --source-ref refs/heads/main --bundle bundle.jsonl
 ```
 
-Receipts produced before the move into `tuna-os/media-writer` verify with
+Receipts produced before the move into `tuna-os/escape-hatch` verify with
+`--repo tuna-os/media-writer --signer-workflow tuna-os/media-writer/.github/workflows/iso-builder-ci.yml`.
+Receipts produced before the earlier move into `tuna-os/media-writer` verify with
 `--repo tuna-os/iso-builder --signer-workflow tuna-os/iso-builder/.github/workflows/ci.yml`.
 
 ### Brand assets and primary configuration
