@@ -1386,7 +1386,11 @@ fn parse_image_ref(image_ref: &str) -> Result<(String, String, String)> {
 
     // Split reference. `@` (digest) takes priority over `:` (tag) since digest contains `:`.
     let (repo, reference) = if let Some((r, d)) = rest.split_once('@') {
-        (r.to_string(), d.to_string())
+        let tag_separator = r
+            .rfind(':')
+            .filter(|colon| r.rfind('/').is_none_or(|slash| *colon > slash));
+        let repo = tag_separator.map_or(r, |colon| &r[..colon]);
+        (repo.to_string(), d.to_string())
     } else if let Some((r, t)) = rest.rsplit_once(':') {
         (r.to_string(), t.to_string())
     } else {
@@ -1904,6 +1908,22 @@ lrwxrwxrwx root/root         0 2026-09-01 00:00 etc/os-release -> ../usr/lib/os-
         let (_, repo, r) = parse_image_ref("ghcr.io/org/img@sha256:abcdef0123456789").unwrap();
         assert_eq!(repo, "org/img");
         assert_eq!(r, "sha256:abcdef0123456789");
+    }
+
+    #[test]
+    fn image_ref_digest_drops_tag_from_repository() {
+        for (image_ref, expected_host) in [
+            ("ghcr.io/org/img:stable@sha256:abcdef0123456789", "ghcr.io"),
+            (
+                "127.0.0.1:5000/org/img:stable@sha256:abcdef0123456789",
+                "127.0.0.1:5000",
+            ),
+        ] {
+            let (host, repo, reference) = parse_image_ref(image_ref).unwrap();
+            assert_eq!(host, expected_host);
+            assert_eq!(repo, "org/img");
+            assert_eq!(reference, "sha256:abcdef0123456789");
+        }
     }
 
     #[test]
