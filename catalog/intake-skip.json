@@ -15,6 +15,11 @@
       "reason": "The kernel is signed with secureblue's own secure boot key (unknown kernel signer), so the deployer cannot enroll its key.",
       "evidence": "https://github.com/tuna-os/escape-hatch/actions/runs/50256401446",
       "recheck": "2027-03-19"
+    },
+    "tuna-os/wolffish-gnome": {
+      "reason": "The kernel is unsigned, so Secure Boot refuses it.",
+      "evidence": "https://github.com/tuna-os/escape-hatch/actions/runs/50765553510",
+      "recheck": "2027-03-21"
     }
   }
 }
