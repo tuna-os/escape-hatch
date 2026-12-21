@@ -107,7 +107,6 @@ fn bootc_bls_entry_targets_verity(entry_path: &Path, verity: &str) -> Result<boo
 
 // ---- Phase 5 ----
 
-#[allow(clippy::too_many_lines)]
 pub fn phase5_setup_bootloader(
     report: &PreflightReport,
     verity: &VerityDigest,
@@ -116,6 +115,29 @@ pub fn phase5_setup_bootloader(
     dry_run: bool,
     bootloader: &str,
     force: bool,
+) -> Result<()> {
+    phase5_setup_bootloader_with_esp_mount(
+        report,
+        verity,
+        target_image,
+        sealed_config,
+        dry_run,
+        bootloader,
+        force,
+        ensure_esp_mounted,
+    )
+}
+
+#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
+fn phase5_setup_bootloader_with_esp_mount(
+    report: &PreflightReport,
+    verity: &VerityDigest,
+    target_image: &str,
+    sealed_config: &str,
+    dry_run: bool,
+    bootloader: &str,
+    force: bool,
+    ensure_esp_mounted: impl FnOnce(&PreflightReport) -> Result<String>,
 ) -> Result<()> {
     println!("=== Phase 5: Setting Up Bootloader ===");
 
@@ -127,6 +149,12 @@ pub fn phase5_setup_bootloader(
         && report.is_uefi
         && report.nvram_writable
         && report.esp_ready_for_systemd_boot;
+
+    // A dry run must not mount either the ESP or the target image.
+    if dry_run {
+        println!("[DRY RUN] Would mount EROFS, extract boot artifacts, and write BLS entries.");
+        return Ok(());
+    }
 
     // Optional: Phase 5 idempotency — retain an entry only when it targets this
     // exact rootfs. Rebuilding a migration creates a new verity digest; keeping
@@ -159,22 +187,6 @@ pub fn phase5_setup_bootloader(
             verity.as_hex(),
             entries_check.display()
         );
-        return Ok(());
-    }
-
-    // Every dry run stops here. This guard once sat inside the check for an
-    // existing entries directory, so a dry run on a host with no systemd-boot
-    // entries yet (every first migration) installed systemd-boot over the
-    // removable-media loader, wrote a BLS entry and changed NVRAM BootOrder.
-    if dry_run {
-        if !existing_entries.is_empty() {
-            println!(
-                "[DRY RUN] Would replace {} existing ComposeFS BLS entry/entries in {}.",
-                existing_entries.len(),
-                entries_check.display()
-            );
-        }
-        println!("[DRY RUN] Would mount EROFS, extract boot artifacts, and write BLS entries.");
         return Ok(());
     }
 
@@ -1584,22 +1596,15 @@ fn migrate_to_grub2(_sys: &SystemInfo, deps: &[BootDeployment], dry_run: bool) -
 mod tests {
     use super::*;
 
-    /// A first migration has no systemd-boot entries on the ESP yet. Its dry
-    /// run must still stop before Phase 5 installs anything; it once replaced
-    /// `EFI/BOOT/BOOTX64.EFI`, wrote a BLS entry and reordered NVRAM.
-    #[test]
-    fn phase5_dry_run_leaves_a_fresh_esp_untouched() {
-        let esp = tempdir().unwrap();
-        fs::create_dir_all(esp.path().join("EFI/BOOT")).unwrap();
-        fs::write(esp.path().join("EFI/BOOT/BOOTX64.EFI"), "shim").unwrap();
-        let report = PreflightReport {
+    fn preflight_report(esp_path: Option<String>) -> PreflightReport {
+        PreflightReport {
             booted_backend: Some(crate::rebase_plan::Backend::Ostree),
             booted_image: Some("ghcr.io/projectbluefin/utah:testing".into()),
             pending_transaction: crate::preflight::PendingTransactionStatus::Clean,
             is_uefi: true,
             secure_boot: crate::preflight::SecureBootFacts::default(),
             nvram_writable: true,
-            esp_path: Some(esp.path().to_string_lossy().into_owned()),
+            esp_path,
             esp_free_space_bytes: 2 * 1024 * 1024 * 1024,
             esp_fs_type: Some("vfat".into()),
             esp_detected: true,
@@ -1617,7 +1622,36 @@ mod tests {
             sysroot_was_ro: false,
             local_package_changes: Default::default(),
             tpm2_unlocked_luks: Vec::new(),
-        };
+        }
+    }
+
+    #[test]
+    fn phase5_dry_run_does_not_mount_the_esp() {
+        let report = preflight_report(None);
+        let verity = VerityDigest::from_hex(&"ab".repeat(64));
+
+        phase5_setup_bootloader_with_esp_mount(
+            &report,
+            &verity,
+            "ghcr.io/projectbluefin/utah:testing",
+            "dry-run-config",
+            true,
+            "systemd-boot",
+            false,
+            |_| panic!("dry run attempted to mount the ESP"),
+        )
+        .unwrap();
+    }
+
+    /// A first migration has no systemd-boot entries on the ESP yet. Its dry
+    /// run must still stop before Phase 5 installs anything; it once replaced
+    /// `EFI/BOOT/BOOTX64.EFI`, wrote a BLS entry and reordered NVRAM.
+    #[test]
+    fn phase5_dry_run_leaves_a_fresh_esp_untouched() {
+        let esp = tempdir().unwrap();
+        fs::create_dir_all(esp.path().join("EFI/BOOT")).unwrap();
+        fs::write(esp.path().join("EFI/BOOT/BOOTX64.EFI"), "shim").unwrap();
+        let report = preflight_report(Some(esp.path().to_string_lossy().into_owned()));
         let verity = VerityDigest::from_hex(&"ab".repeat(64));
 
         phase5_setup_bootloader(
