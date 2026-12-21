@@ -205,6 +205,7 @@ class TuiDriver:
         self.snapshot_dir = snapshot_dir
         self.snapshot_count = 0
         self.exit_code = None
+        self.child_reaped = False
         if snapshot_dir:
             os.makedirs(snapshot_dir, exist_ok=True)
         # Monotonic time of the last pty output chunk (see synced_check).
@@ -280,6 +281,7 @@ class TuiDriver:
         pid, status = os.waitpid(self.pid, os.WNOHANG)
         if pid != self.pid:
             return None
+        self.child_reaped = True
         if os.WIFEXITED(status):
             self.exit_code = os.WEXITSTATUS(status)
         else:
@@ -509,10 +511,11 @@ class TuiDriver:
             if trimmed:
                 print(trimmed, flush=True)
         print("----------------------", flush=True)
-        try:
-            os.kill(self.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+        if not self.child_reaped:
+            try:
+                os.kill(self.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
         sys.exit(1)
 
 

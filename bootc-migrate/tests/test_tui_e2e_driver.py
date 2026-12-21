@@ -20,6 +20,7 @@ class TuiWaitTests(unittest.TestCase):
         driver.snapshot_count = 0
         driver.pid = 123
         driver.exit_code = None
+        driver.child_reaped = False
         driver._drain = lambda _timeout: self.fail("waited after a screen was already visible")
         driver._poll_exit = lambda: None
 
@@ -84,6 +85,24 @@ class TuiWaitTests(unittest.TestCase):
                 driver.expect("Migration Complete", 30, "migration completion")
 
         self.assertEqual(waitpid.call_count, 3)
+
+    def test_fail_does_not_signal_child_after_it_was_reaped(self):
+        driver = self.make_driver("")
+        driver._poll_exit = driver_module.TuiDriver._poll_exit.__get__(driver)
+        driver.fail = driver_module.TuiDriver.fail.__get__(driver)
+        driver.save_transcript = lambda: None
+
+        with (
+            mock.patch.object(
+                driver_module.os, "waitpid", return_value=(driver.pid, 7 << 8)
+            ),
+            mock.patch.object(driver_module.os, "kill") as kill,
+        ):
+            driver._poll_exit()
+            with self.assertRaises(SystemExit):
+                driver.fail("child already exited")
+
+        kill.assert_not_called()
 
 
 if __name__ == "__main__":
