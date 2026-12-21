@@ -57,7 +57,7 @@ def fragment(mode):
 def binding():
     return {
         "schema": "BrowserIsoSameByteGuestTest/v1", "qualification": "not-assessed", "installMode": "both",
-        "producer": {"repository": "tuna-os/media-writer", "runId": RUN_ID, "runAttempt": ATTEMPT, "sha": SHA,
+        "producer": {"repository": "tuna-os/escape-hatch", "runId": RUN_ID, "runAttempt": ATTEMPT, "sha": SHA,
                      "artifactName": f"iso-{SLUG}-run{RUN_ID}-a{ATTEMPT}", "artifactId": 777},
         "target": {"image": "tuna-os/bonito:kde", "slug": SLUG, "platform": "linux/amd64", "cpuBaseline": "x86-64"},
         "iso": {"sha256": digest("iso"), "sizeBytes": 5_000_000_000},
@@ -68,8 +68,8 @@ def binding():
 
 
 def environ(**over):
-    env = {"GITHUB_REF": "refs/heads/main", "GITHUB_REPOSITORY": "tuna-os/media-writer",
-           "GITHUB_WORKFLOW_REF": "tuna-os/media-writer/.github/workflows/iso-builder-ci.yml@refs/heads/main",
+    env = {"GITHUB_REF": "refs/heads/main", "GITHUB_REPOSITORY": "tuna-os/escape-hatch",
+           "GITHUB_WORKFLOW_REF": "tuna-os/escape-hatch/.github/workflows/iso-builder-ci.yml@refs/heads/main",
            "GITHUB_SHA": SHA, "GITHUB_RUN_ID": RUN_ID, "GITHUB_RUN_ATTEMPT": ATTEMPT}
     env.update(over)
     return env
@@ -107,7 +107,7 @@ def test_builds_the_contract_receipt_from_both_legs(tmp_path):
         "target": {"variant": "bonito", "flavor": "kde", "platform": "linux/amd64", "image": IMAGE,
                    "imageDigest": SOURCE},
         "iso": {"sha256": digest("iso"), "sizeBytes": 5_000_000_000},
-        "producer": {"repository": "tuna-os/media-writer", "workflow": ".github/workflows/iso-builder-ci.yml",
+        "producer": {"repository": "tuna-os/escape-hatch", "workflow": ".github/workflows/iso-builder-ci.yml",
                      "ref": "refs/heads/main", "sha": SHA, "runId": 4242, "runAttempt": 2,
                      "isoArtifactName": f"iso-{SLUG}-run4242-a2", "isoArtifactId": 777},
         "harness": {"repository": "tuna-os/tunaOS", "revision": pinned()},
@@ -224,7 +224,7 @@ def test_refuses_any_ref_but_main(tmp_path, ref):
 @pytest.mark.parametrize("key,value", [
     ("GITHUB_REPOSITORY", "someone/media-writer"),
     ("GITHUB_REPOSITORY", "tuna-os/iso-builder"),
-    ("GITHUB_WORKFLOW_REF", "tuna-os/media-writer/.github/workflows/other.yml@refs/heads/main"),
+    ("GITHUB_WORKFLOW_REF", "tuna-os/escape-hatch/.github/workflows/other.yml@refs/heads/main"),
     ("GITHUB_WORKFLOW_REF", "tuna-os/iso-builder/.github/workflows/ci.yml@refs/heads/main"),
     ("GITHUB_SHA", "C" * 40), ("GITHUB_RUN_ID", "0"), ("GITHUB_RUN_ATTEMPT", "x"),
 ])
@@ -471,7 +471,7 @@ def test_verify_recipe_checks_the_consumer_flags_and_certificate_run(tmp_path):
     bindir = tmp_path / "bin"
     bindir.mkdir()
     calls = tmp_path / "gh-calls"
-    cert = {"runInvocationURI": "https://github.com/tuna-os/media-writer/actions/runs/4242/attempts/2",
+    cert = {"runInvocationURI": "https://github.com/tuna-os/escape-hatch/actions/runs/4242/attempts/2",
             "sourceRepositoryDigest": SHA}
     (tmp_path / "verify.json").write_text(json.dumps([{"verificationResult": {"signature": {"certificate": cert}}}]))
     gh = bindir / "gh"
@@ -479,7 +479,7 @@ def test_verify_recipe_checks_the_consumer_flags_and_certificate_run(tmp_path):
     gh.chmod(0o755)
     env = {**os.environ, "PATH": f"{bindir}{os.pathsep}{os.environ['PATH']}", "RUNNER_TEMP": str(temp),
            "BUNDLE_PATH": str(bundle), "GITHUB_SERVER_URL": "https://github.com",
-           "GITHUB_REPOSITORY": "tuna-os/media-writer", "GITHUB_RUN_ID": "4242", "GITHUB_RUN_ATTEMPT": "2",
+           "GITHUB_REPOSITORY": "tuna-os/escape-hatch", "GITHUB_RUN_ID": "4242", "GITHUB_RUN_ATTEMPT": "2",
            "GITHUB_SHA": SHA}
     run = lambda: subprocess.run(["just", "--justfile", str(ROOT / "justfile"), "--working-directory", str(tmp_path),
                                   "full-qualification-receipt-verify"], env=env, text=True, capture_output=True)
@@ -487,8 +487,8 @@ def test_verify_recipe_checks_the_consumer_flags_and_certificate_run(tmp_path):
     assert r.returncode == 0, r.stdout + r.stderr
     assert (temp / "qualification-receipt/bundle.jsonl").read_text() == '{"bundle":1}\n'
     args = calls.read_text().split()
-    for flag, value in (("--repo", "tuna-os/media-writer"),
-                        ("--signer-workflow", "tuna-os/media-writer/.github/workflows/iso-builder-ci.yml"),
+    for flag, value in (("--repo", "tuna-os/escape-hatch"),
+                        ("--signer-workflow", "tuna-os/escape-hatch/.github/workflows/iso-builder-ci.yml"),
                         ("--source-ref", "refs/heads/main")):
         assert args[args.index(flag) + 1] == value
     assert args[args.index("--bundle") + 1].endswith("qualification-receipt/bundle.jsonl")

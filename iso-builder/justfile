@@ -505,8 +505,8 @@ full-qualification-receipt-verify:
       exit 1
     fi
     cp "$BUNDLE_PATH" "$dir/bundle.jsonl"
-    gh attestation verify "$dir/receipt.json" --repo tuna-os/media-writer \
-      --signer-workflow tuna-os/media-writer/.github/workflows/iso-builder-ci.yml \
+    gh attestation verify "$dir/receipt.json" --repo tuna-os/escape-hatch \
+      --signer-workflow tuna-os/escape-hatch/.github/workflows/iso-builder-ci.yml \
       --source-ref refs/heads/main --bundle "$dir/bundle.jsonl" \
       --format json > "$dir/verify.json"
     python3 - "$dir/verify.json" <<'PY'

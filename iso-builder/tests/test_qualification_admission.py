@@ -140,7 +140,7 @@ def receipt_entry(platform='linux/amd64'):
     entry['qualification'] = {
         'browser': None, 'browserBuildReceiptDigest': None, 'buildOrigin': 'browser',
         'isoDigest': 'sha256:' + '2' * 64,
-        'producer': {'repository': 'tuna-os/media-writer', 'workflow': '.github/workflows/iso-builder-ci.yml',
+        'producer': {'repository': 'tuna-os/escape-hatch', 'workflow': '.github/workflows/iso-builder-ci.yml',
                      'ref': 'refs/heads/main', 'sha': '3' * 40, 'runId': 19000000001, 'runAttempt': 1},
         'qualifiedAt': '2026-11-04T09:30:00Z', 'reason': None, 'receiptDigest': 'sha256:' + '6' * 64,
         'receiptImageDigest': basis, 'receiptPlatform': 'linux/amd64',
@@ -156,7 +156,21 @@ def test_receipt_backed_entry_passes_without_browser_profile(platform):
     assert browser_status(e) == 'qualified'
 
 
-def test_receipt_from_before_the_monorepo_move_still_passes():
+def test_historical_media_writer_receipt_still_passes():
+    e = receipt_entry()
+    e['qualification']['producer'].update(repository='tuna-os/media-writer')
+    assert vc.qualification_provenance_complete(e)
+    assert browser_status(e) == 'qualified'
+
+
+def test_unknown_receipt_producer_is_rejected_by_catalog_and_page():
+    e = receipt_entry()
+    e['qualification']['producer'].update(repository='someone/else')
+    assert not vc.qualification_provenance_complete(e)
+    assert browser_status(e) == 'unqualified'
+
+
+def test_receipt_from_before_the_iso_builder_move_still_passes():
     e = receipt_entry()
     e['qualification']['producer'].update(repository='tuna-os/iso-builder', workflow='.github/workflows/ci.yml')
     assert vc.qualification_provenance_complete(e)

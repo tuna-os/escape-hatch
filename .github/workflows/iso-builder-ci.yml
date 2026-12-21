@@ -873,7 +873,7 @@ jobs:
     # the normal case. A failed hosted build must not start the guest job.
     if: ${{ !cancelled() && needs.full-plan.result == 'success' && needs.wasm.result == 'success' && (needs.full-gpu-build.result == 'success' || needs.full-gpu-build.result == 'skipped') }}
     # karnataka-gpu routes the cell to the self-hosted ARC scale set
-    # tuna-iso-gpu (runner group must allow tuna-os/media-writer). Smithay
+    # tuna-iso-gpu (runner group must allow tuna-os/escape-hatch). Smithay
     # compositors and Pantheon paint nothing under software rendering on a
     # hosted runner; tunaOS iso-e2e.sh switches to virtio-vga-gl +
     # egl-headless on its own once a render node exists. Pull requests and
@@ -1249,8 +1249,8 @@ jobs:
       # re-checks all of that and refuses otherwise. A branch dispatch still
       # runs both legs but emits no receipt. The receipt is attested with
       # build provenance (subject receipt.json); the consumer authenticates it
-      # with `gh attestation verify receipt.json --repo tuna-os/media-writer
-      # --signer-workflow tuna-os/media-writer/.github/workflows/iso-builder-ci.yml
+      # with `gh attestation verify receipt.json --repo tuna-os/escape-hatch
+      # --signer-workflow tuna-os/escape-hatch/.github/workflows/iso-builder-ci.yml
       # --source-ref refs/heads/main --bundle bundle.jsonl`.
       - name: build qualification receipt (both-mode, main only)
         id: qualification-receipt

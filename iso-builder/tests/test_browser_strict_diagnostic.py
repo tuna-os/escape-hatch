@@ -20,7 +20,7 @@ def inputs(tmp_path):
     digest = 'sha256:' + hashlib.sha256(iso.read_bytes()).hexdigest()
     binding = {
         'schema': 'BrowserIsoSameByteGuestTest/v1', 'qualification': 'diagnostic-unqualified',
-        'producer': {'repository': 'tuna-os/media-writer', 'runId': '17', 'runAttempt': '1',
+        'producer': {'repository': 'tuna-os/escape-hatch', 'runId': '17', 'runAttempt': '1',
                      'sha': 'a' * 40, 'artifactId': 99},
         'target': {'image': 'tuna-os/skipjack:gnome', 'platform': 'linux/amd64'},
         'iso': {'sha256': digest, 'sizeBytes': iso.stat().st_size},
@@ -29,7 +29,7 @@ def inputs(tmp_path):
     env = {'PATH': '/usr/bin', 'HOME': str(tmp_path), 'LANG': 'C.UTF-8',
            'STRICT_INSTALL_MODE': 'luks', 'DIAGNOSTIC_UNQUALIFIED': 'true',
            'TUNAOS_QUAL_EXECUTION_KIND': 'browser', 'STRICT_PUBLISHED_MEDIA': '0',
-           'GITHUB_REPOSITORY': 'tuna-os/media-writer', 'GITHUB_RUN_ID': '17',
+           'GITHUB_REPOSITORY': 'tuna-os/escape-hatch', 'GITHUB_RUN_ID': '17',
            'GITHUB_RUN_ATTEMPT': '1', 'GITHUB_SHA': 'a' * 40,
            'TUNAOS_QUAL_MEDIA_DIGEST': digest,
            **{'TUNAOS_QUAL_' + key.upper() + '_DIGEST': value for key, value in binding['identities'].items()},
