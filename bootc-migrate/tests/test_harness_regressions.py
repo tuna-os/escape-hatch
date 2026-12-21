@@ -330,7 +330,7 @@ class KnownFlakeSignature(unittest.TestCase):
             retry.index(f"rm -f {checkpoint}"), retry.index("./tests/run-e2e.sh")
         )
 
-    def test_signature_opt_out_is_limited_to_the_e2e_harness(self):
+    def test_signature_opt_out_reaches_only_third_party_guest_migrations(self):
         workflow = (
             ROOT.parent / ".github/workflows/bootc-migrate-e2e-tests.yml"
         ).read_text()
@@ -341,6 +341,56 @@ class KnownFlakeSignature(unittest.TestCase):
             r"(?m)^        env:\n          BOOTC_MIGRATE_ALLOW_UNSIGNED: ['\"]?1['\"]?$",
         )
         self.assertEqual(workflow.count("BOOTC_MIGRATE_ALLOW_UNSIGNED"), 1)
+
+        migration_step = HARNESS.index('step "=== Running migration inside VM ==="')
+        start = HARNESS.index('if [ "$IS_PACKAGE_INSTALL" = true ]; then', migration_step)
+        end = HARNESS.index("\n# #256:", start)
+        command_builder = HARNESS[start:end]
+        self.assertIn('ssh $SSH_OPTS root@localhost "$MIGRATE_CMD"', HARNESS)
+
+        def build_command(target, mode="composefs-migrate"):
+            result = subprocess.run(
+                [
+                    "bash",
+                    "-euc",
+                    "\n".join(
+                        [
+                            'IS_PACKAGE_INSTALL=false',
+                            'E2E_MODE="$2"',
+                            'VM_TARGET_IMAGE="$1"',
+                            'E2E_PACKAGE_CROSS_FAMILY=0',
+                            command_builder,
+                            'printf "%s\\n" "$MIGRATE_CMD"',
+                        ]
+                    ),
+                    "bash",
+                    target,
+                    mode,
+                ],
+                env={**os.environ, "BOOTC_MIGRATE_ALLOW_UNSIGNED": "1"},
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            return result.stdout.strip()
+
+        self.assertTrue(
+            build_command("ghcr.io/projectbluefin/dakota:stable").startswith(
+                "BOOTC_MIGRATE_ALLOW_UNSIGNED=1 /var/tmp/bootc-migrate "
+            )
+        )
+        self.assertTrue(
+            build_command(
+                "ghcr.io/projectbluefin/dakota:stable", "tui-migrate"
+            ).startswith(
+                "BOOTC_MIGRATE_ALLOW_UNSIGNED=1 BOOTC_MIGRATE_DEBUG_BOOT=1 python3 "
+            )
+        )
+        self.assertFalse(
+            build_command("ghcr.io/tuna-os/marlin:gnome").startswith(
+                "BOOTC_MIGRATE_ALLOW_UNSIGNED=1 "
+            )
+        )
 
 
 if __name__ == "__main__":

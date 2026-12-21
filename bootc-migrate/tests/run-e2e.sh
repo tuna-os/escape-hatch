@@ -4290,6 +4290,15 @@ else
     MIGRATE_CMD="/var/tmp/bootc-migrate --debug-boot --target-image $VM_TARGET_IMAGE --force --skip-import"
 fi
 
+# SSH does not forward the runner's environment. Keep the workflow-only
+# unsigned-image opt-out on the guest command, and only for non-TunaOS targets.
+if [ "${BOOTC_MIGRATE_ALLOW_UNSIGNED:-}" = "1" ]; then
+    case "$VM_TARGET_IMAGE" in
+        ghcr.io/tuna-os/*) ;;
+        *) MIGRATE_CMD="BOOTC_MIGRATE_ALLOW_UNSIGNED=1 $MIGRATE_CMD" ;;
+    esac
+fi
+
 # #256: the gate must REFUSE a cross-family target without an explicit
 # opt-in — and --force is deliberately not one (it waives warnings; this
 # selects a policy). The early gate refuses when the registry scan can see
