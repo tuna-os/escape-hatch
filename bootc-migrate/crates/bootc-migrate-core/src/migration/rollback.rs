@@ -234,6 +234,25 @@ fn print_mok_rollback_notes() {
     }
 }
 
+fn set_boot_order_and_report(
+    target_id: &str,
+    new_order: &str,
+    dry_run: bool,
+    set_boot_order: impl FnOnce(&str) -> Result<()>,
+    report_mok_notes: impl FnOnce(),
+) -> Result<()> {
+    println!("Reordering UEFI BootOrder to prioritize entry {target_id} (Fedora/OSTree)...");
+    if dry_run {
+        println!("[DRY RUN] Would execute: efibootmgr --bootorder {new_order}");
+    } else {
+        set_boot_order(new_order)?;
+        println!("Successfully set UEFI BootOrder to: {new_order}");
+    }
+
+    report_mok_notes();
+    Ok(())
+}
+
 /// Execute rollback: re-orders UEFI BootOrder to prioritize OSTree deployment.
 pub fn run_rollback(reboot: bool, dry_run: bool) -> Result<()> {
     if !dry_run {
@@ -293,21 +312,22 @@ pub fn run_rollback(reboot: bool, dry_run: bool) -> Result<()> {
     let current_order = parse_boot_order(&txt).unwrap_or_default();
     let new_order = build_new_boot_order(&current_order, &target_id);
 
-    println!("Reordering UEFI BootOrder to prioritize entry {target_id} (Fedora/OSTree)...");
-    if dry_run {
-        println!("[DRY RUN] Would execute: efibootmgr --bootorder {new_order}");
-    } else {
-        let status = Command::new("efibootmgr")
-            .args(["--bootorder", &new_order])
-            .status()
-            .context("failed to execute efibootmgr --bootorder")?;
-        if !status.success() {
-            bail!("Failed to set UEFI BootOrder via efibootmgr.");
-        }
-        println!("Successfully set UEFI BootOrder to: {new_order}");
-    }
-
-    print_mok_rollback_notes();
+    set_boot_order_and_report(
+        &target_id,
+        &new_order,
+        dry_run,
+        |new_order| {
+            let status = Command::new("efibootmgr")
+                .args(["--bootorder", new_order])
+                .status()
+                .context("failed to execute efibootmgr --bootorder")?;
+            if !status.success() {
+                bail!("Failed to set UEFI BootOrder via efibootmgr.");
+            }
+            Ok(())
+        },
+        print_mok_rollback_notes,
+    )?;
 
     if reboot {
         println!("Triggering reboot into OSTree deployment...");
@@ -399,6 +419,45 @@ Boot0003* Fedora\tHD(1,GPT,123)/File(\\EFI\\fedora\\shimx64.efi)\n\
             None
         );
         assert_eq!(mok_rollback_note(layout, true, None), None);
+    }
+
+    #[test]
+    fn rollback_reports_an_enrolled_key_after_reordering_succeeds() {
+        use std::cell::RefCell;
+
+        let events = RefCell::new(Vec::new());
+        let layout = &shim_chain::SHIM_LAYOUTS[0];
+        set_boot_order_and_report(
+            "0000",
+            "0000,0001",
+            false,
+            |order| {
+                events.borrow_mut().push(format!("boot-order:{order}"));
+                Ok(())
+            },
+            || {
+                let note = mok_rollback_note(layout, true, Some("already enrolled"))
+                    .expect("enrolled key gets a rollback note");
+                events.borrow_mut().push(format!("notice:{note}"));
+            },
+        )
+        .unwrap();
+
+        let events = events.into_inner();
+        assert!(events[0].starts_with("boot-order:"));
+        assert!(events[1].starts_with("notice:Secure Boot:"));
+        assert!(events[1].contains("mokutil --delete"));
+
+        let notice_printed = RefCell::new(false);
+        let result = set_boot_order_and_report(
+            "0000",
+            "0000,0001",
+            false,
+            |_| anyhow::bail!("efibootmgr failed"),
+            || *notice_printed.borrow_mut() = true,
+        );
+        assert!(result.is_err());
+        assert!(!notice_printed.into_inner());
     }
 
     #[test]
