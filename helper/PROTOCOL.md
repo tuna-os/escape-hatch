@@ -459,6 +459,7 @@ tunaos-media-writer://build?target=yellowfin%3Agnome%3Alinux%2Famd64
   registry and organization of the catalog image of the target (`ghcr.io/tuna-os/`
   for `ghcr.io/tuna-os/yellowfin:gnome`). The app refuses the last one as soon
   as the target is known, before step 2: a link is not a source of trust.
+  Windows refuses a blank `cell=`, while Linux and macOS treat it as no cell.
   The helper still checks the signer, and it is the trust boundary.
 - The target id has one pattern in all three apps:
   `[a-z0-9][a-z0-9._-]*:[a-z0-9][a-z0-9._-]*:[a-z0-9]+(/[a-z0-9._-]+)+`.
