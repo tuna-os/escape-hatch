@@ -2,6 +2,7 @@
 
 import configparser
 import os
+import re
 import subprocess
 import tempfile
 import unittest
@@ -10,9 +11,34 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 BASE = (ROOT / "tests/package-base.sh").read_text()
 HARNESS = (ROOT / "tests/run-e2e.sh").read_text()
+E2E_WORKFLOW = (
+    ROOT.parent / ".github/workflows/bootc-migrate-e2e-tests.yml"
+).read_text()
+
+
+def assert_e2e_matrix_max_parallel_at_most_six(workflow):
+    e2e_job = re.search(
+        r"(?ms)^  e2e:\n(.*?)(?=^  [A-Za-z0-9_-]+:|\Z)", workflow
+    )
+    assert e2e_job, "missing e2e job"
+    strategy = re.search(
+        r"(?ms)^    strategy:\n(.*?)(?=^    [A-Za-z0-9_-]+:|\Z)",
+        e2e_job.group(1),
+    )
+    assert strategy, "missing e2e strategy"
+    cap = re.search(
+        r"(?m)^      max-parallel:[ \t]*(\d+)[ \t]*(?:#.*)?$", strategy.group(1)
+    )
+    assert cap, "missing numeric e2e max-parallel"
+    return int(cap.group(1))
 
 
 class HarnessRegressions(unittest.TestCase):
+    def test_e2e_matrix_max_parallel_at_most_six(self):
+        cap = assert_e2e_matrix_max_parallel_at_most_six(E2E_WORKFLOW)
+        self.assertGreaterEqual(cap, 1)
+        self.assertLessEqual(cap, 6)
+
     def test_cloud_init_package_names_match_the_base(self):
         # Execute the real distro selection and real cloud-config heredoc,
         # without downloading or modifying a disk.
