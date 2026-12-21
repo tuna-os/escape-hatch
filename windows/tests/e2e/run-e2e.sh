@@ -1776,6 +1776,10 @@ E2E_COMPOSEFS="${WOOTC_E2E_COMPOSEFS:-auto}"
 # ext4 sealed); WOOTC_E2E_FILESYSTEM=btrfs forces wootc.filesystem=btrfs so the
 # matrix can prove the btrfs Phase-2 path.
 E2E_FILESYSTEM="${WOOTC_E2E_FILESYSTEM:-auto}"
+case "$E2E_FILESYSTEM" in
+    auto|xfs|ext4|btrfs) ;;
+    *) fail "Unsupported E2E filesystem: $E2E_FILESYSTEM"; exit 2 ;;
+esac
 # MOK enrollment axis (#248): the GUI path gets wootc.mok=enroll from the app's
 # catalog (imageNeedsMok); the script path asks the SAME catalog field here so
 # setup-wootc.ps1 queues the enrollment for the same images. Keyed on the

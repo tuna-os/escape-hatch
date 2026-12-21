@@ -153,6 +153,23 @@ setup() {
     grep -q '\[ -d "$root/app/branding/$name" \]' "$REPO_ROOT/tests/e2e/e2e-brand.sh"
 }
 
+@test "Replace Windows image and btrfs scenarios run in the non-blocking nightly matrix" {
+    local workflow="$REPO_ROOT/../.github/workflows/windows-e2e-matrix.yml"
+    local hosted="$REPO_ROOT/../.github/workflows/windows-e2e-hosted.yml"
+    grep -q "schedule:" "$workflow"
+    grep -q "REPLACE_WINDOWS_NIGHTLY: \${{ github.event_name == 'schedule' }}" "$workflow"
+    grep -q "'replace_windows=on' not in opts" "$workflow"
+    grep -q "gui_install: \${{.*matrix.gui_install" "$workflow"
+    grep -q "replace_windows: \${{ matrix.replace_windows }}" "$workflow"
+    grep -q "use_base_image: \${{ !matrix.replace_windows }}" "$workflow"
+    grep -q "non_blocking: \${{ matrix.replace_windows }}" "$workflow"
+    grep -q "non_blocking: { type: boolean, default: false }" "$hosted"
+    grep -q 'continue-on-error: \${{ inputs.non_blocking }}' "$hosted"
+    grep -q 'Set-ItemProperty -LiteralPath \$envKey -Name WOOTC_E2E_FILESYSTEM' "$REPO_ROOT/tests/e2e/lib/gui-native.sh"
+    grep -q 'filesystem.*e2eFilesystemCmdline' "$REPO_ROOT/app/installer_esp.go" || \
+        grep -q 'e2eFilesystemCmdline' "$REPO_ROOT/app/installer_esp.go"
+}
+
 @test "full-tier plan covers every green catalog image on Windows 10 and 11 Pro" {
     run python3 "$REPO_ROOT/tests/e2e/validate-matrix.py"
     [ "$status" -eq 0 ]

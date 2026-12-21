@@ -169,6 +169,39 @@ class GuestVerdictTests(unittest.TestCase):
         self.assertNotEqual(self.installed(self.INSTALLED + 'PACKAGE-DIGEST-MISMATCH: wootc-engine.exe\r\n'), 0)
         self.assertNotEqual(self.installed(self.INSTALLED.replace('ConsentPromptBehaviorAdmin=0', 'ConsentPromptBehaviorAdmin=5')), 0)
 
+    def test_btrfs_override_is_written_to_the_guest_machine_environment(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            captured = Path(tmp) / 'powershell.txt'
+            call = r'''
+qga_powershell() {
+    printf '%s' "$1" > "$CAPTURE"
+    printf '%s\n' \
+        'package-files: recorded=1 present=1' \
+        'package-digests: Wootc.Shell.exe wootc-engine.exe' \
+        'package-brand: bluefin' \
+        'install-method: msix' \
+        'msix-identity: EscapeHatch.EscapeHatch EscapeHatch.EscapeHatch_fjygz19jrdjsa CN=00398F6B-4DAD-4526-90A6-2903E9F842C0 0.0.1.0' \
+        'machine-env: WOOTC_E2E_DRIVE=1 WOOTC_PRELOAD=0' \
+        'machine-filesystem: btrfs' \
+        'uac: ConsentPromptBehaviorAdmin=0' \
+        'native-package-installed'
+}
+msix_install() { :; }
+step() { :; }
+pass() { :; }
+gui_native_stage_package
+'''
+            result = shell(call, CAPTURE=str(captured), WOOTC_E2E_FILESYSTEM='btrfs',
+                           NATIVE_BRAND='bluefin', NATIVE_INSTALLER='msix',
+                           NATIVE_UNELEVATED='1')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            script = captured.read_text()
+            self.assertIn(
+                "Set-ItemProperty -LiteralPath $envKey -Name WOOTC_E2E_FILESYSTEM -Value 'btrfs' -Type String",
+                script,
+            )
+            self.assertIn('machine-filesystem: " + $e.WOOTC_E2E_FILESYSTEM', script)
+
     def test_robocopy_exit_codes(self):
         for raw, want in (('rc=0', 'ok'), ('rc=1\r\n', 'ok'), ('rc=7', 'ok'), ('rc=8', 'failed'),
                           ('rc=16', 'failed'), ('pending', 'pending'), ('', 'pending'), ('rc=', 'pending')):

@@ -16,6 +16,10 @@ on:
       bitlocker:   { type: string, default: 'off' }
       # Names this cell's evidence artifact so parallel cells do not collide.
       case_name:   { type: string, default: '' }
+      # Exploratory matrix cells whose current failure mode includes a known
+      # intermittent Windows OOBE hang. The evidence still uploads; it does
+      # not gate unrelated nightly coverage.
+      non_blocking: { type: boolean, default: false }
       # #71 triage only: stop in seconds unless the runner drew this podman
       # major. Empty (the default) means take whatever arm we land on, so the
       # nightly is never gated by it.
@@ -156,6 +160,7 @@ jobs:
   native-shell:
     if: ${{ inputs.gui_frontend == 'native' && (inputs.gui_install || (!inputs.phase3 && inputs.fault_inject == '')) }}
     runs-on: windows-latest
+    continue-on-error: ${{ inputs.non_blocking }}
     # Mostly waiting: the e2e job may sit in the runner queue long after this
     # job starts, and its engine comes only after its own setup. A failed e2e
     # job uploads a failure marker and a cancelled run cancels both jobs, so
@@ -352,6 +357,7 @@ jobs:
     # No needs: native-shell. A native cell runs both jobs side by side and
     # hands the package over through artifacts (see native-shell above).
     runs-on: ubuntu-latest
+    continue-on-error: ${{ inputs.non_blocking }}
     timeout-minutes: 330          # under the 6 h hard cap, with headroom
     env:
       # Must match the native-shell job's condition: this job waits for it.
