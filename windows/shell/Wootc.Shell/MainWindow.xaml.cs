@@ -861,7 +861,11 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         installSpaceRequested = (imageRef, drive);
         ConfigurationInstallSpace? space = null;
         try { space = await controller.ReadInstallSpaceAsync(imageRef, drive); }
-        catch { /* Unavailable: the fallback below. */ }
+        catch (Exception error) when (error is IOException or InvalidDataException or OperationCanceledException)
+        {
+            if (controller.Connection != ConnectionState.Ready) UpdateConnection();
+            else throw;
+        }
         if (installSpaceRequested == (imageRef, drive)) installSpaceRequested = null;
         if (!ReferenceEquals(configuration, model))
         {

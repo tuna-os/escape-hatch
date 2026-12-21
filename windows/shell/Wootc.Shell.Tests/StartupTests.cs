@@ -70,6 +70,29 @@ public sealed class StartupTests
     }
 
     [Fact]
+    public async Task LostAssessmentConnectionAfterInstallSessionEndsAllowsReconnect()
+    {
+        var assessment = new DisconnectedAssessmentSession();
+        var connector = new FakeConnector { Result = new(ConnectionOutcome.Connected, assessment) };
+        await using var controller = new StartupController(Brand, connector);
+
+        await controller.RequestPermissionAsync();
+        Assert.Equal(ConnectionState.Ready, controller.Connection);
+
+        assessment.Disconnect();
+        await Assert.ThrowsAsync<EndOfStreamException>(() =>
+            controller.ReadInstallSpaceAsync("ghcr.io/example/linux:lts", "C"));
+        Assert.Equal(ConnectionState.Unavailable, controller.Connection);
+        Assert.True(controller.CanRequestPermission);
+        Assert.True(assessment.Disposed);
+
+        connector.Result = new(ConnectionOutcome.Connected, new FakeSession(new(new(), null)));
+        await controller.RequestPermissionAsync();
+        Assert.Equal(ConnectionState.Ready, controller.Connection);
+        Assert.Equal(2, connector.Requests.Count);
+    }
+
+    [Fact]
     public async Task ConcurrentClicksLaunchOnePermissionRequest()
     {
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -145,6 +168,24 @@ public sealed class StartupTests
     {
         public bool Disposed { get; private set; }
         public Task<StartupSnapshot> ReadStartupAsync(CancellationToken cancellationToken) => Task.FromResult(snapshot);
+        public ValueTask DisposeAsync() { Disposed = true; return ValueTask.CompletedTask; }
+    }
+
+    private sealed class DisconnectedAssessmentSession : IConfigurationEngineSession
+    {
+        private bool disconnected;
+        public bool Disposed { get; private set; }
+        public void Disconnect() => disconnected = true;
+        public Task<StartupSnapshot> ReadStartupAsync(CancellationToken cancellationToken) =>
+            Task.FromResult(new StartupSnapshot(new InstallStatus(), null));
+        public Task<NativeConfigurationSnapshot> ReadConfigurationAsync(CancellationToken cancellationToken, Action<long>? requestFlushed = null) =>
+            disconnected
+                ? Task.FromException<NativeConfigurationSnapshot>(new EndOfStreamException())
+                : throw new InvalidOperationException("The fixture only models install-space reads");
+        public Task<ConfigurationInstallSpace> ReadInstallSpaceAsync(string imageRef, string storageDrive, CancellationToken cancellationToken) =>
+            disconnected
+                ? Task.FromException<ConfigurationInstallSpace>(new EndOfStreamException())
+                : throw new InvalidOperationException("The install connection has not ended");
         public ValueTask DisposeAsync() { Disposed = true; return ValueTask.CompletedTask; }
     }
 }

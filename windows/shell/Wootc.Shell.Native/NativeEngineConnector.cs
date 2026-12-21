@@ -16,9 +16,7 @@ public sealed class NativeEngineConnector : IBrandedEngineConnector
     private long observationGeneration;
     // The elevated engine of the last assessment connection. It listens for one
     // install connection, so that connection needs no second permission prompt.
-    private sealed record RetainedEngine(Process Engine, string EnginePath, string AssessmentSession);
-    private readonly object retainedLock = new();
-    private RetainedEngine? retained;
+    private readonly NativeRetainedEngineSlot retained = new();
     private static bool Alive(Process process) { try { return !process.HasExited; } catch (InvalidOperationException) { return false; } }
     public NativeEngineConnector(string directory, Action<NativeDiagnosticObservation>? observe = null) { this.directory = directory; this.observe = observe; }
     // The brand of the protected package the last session authenticated.
@@ -69,9 +67,13 @@ public sealed class NativeEngineConnector : IBrandedEngineConnector
         // An install connection reuses the retained engine when it is still
         // the same protected engine and alive; otherwise it launches its own
         // (a second permission prompt). A retained engine serves one install.
-        RetainedEngine? reuse = null;
-        if (request.Install) lock (retainedLock) { reuse = retained; retained = null; }
-        if (reuse is not null && !(Alive(reuse.Engine) && string.Equals(reuse.EnginePath, package.EnginePath, StringComparison.OrdinalIgnoreCase))) reuse = null;
+        NativeRetainedEngine? reuse = null;
+        NativeRetainedEngine? retired = null;
+        if (request.Install)
+            reuse = TakeReusableForInstall(retained, package.EnginePath, out retired);
+        else
+            retired = retained.Take();
+        if (retired is not null) await RetireAsync(retired);
         Process? engine;
         string pipeSession = request.SessionId;
         if (reuse is not null)
@@ -131,7 +133,11 @@ public sealed class NativeEngineConnector : IBrandedEngineConnector
             Observe("authenticated", engine: engine);
             AuthenticatedBrandId = package.Manifest.BrandId;
             var opened = new NativeEngineSession(pipe, engine, (phase, error) => Observe(phase, error, engine), package.Manifest.BrandId, request.Install ? request.SessionId : null, retainEngine: !request.Install);
-            if (!request.Install) lock (retainedLock) { retained = new RetainedEngine(engine, package.EnginePath, request.SessionId); }
+            if (!request.Install)
+            {
+                var previous = retained.Replace(new NativeRetainedEngine(engine, package.EnginePath, request.SessionId));
+                if (previous is not null && !ReferenceEquals(previous.Engine, engine)) await RetireAsync(previous);
+            }
             return new(ConnectionOutcome.Connected, opened);
         }
         catch (Exception error)
@@ -140,6 +146,13 @@ public sealed class NativeEngineConnector : IBrandedEngineConnector
             // There has been no StartInstall RPC. Close the private transport
             // and await this exact retained engine; never kill by name/PID scan.
             if (pipe is not null) await pipe.DisposeAsync();
+            if (reuse is not null)
+            {
+                bool exitedBeforeConnectionCompleted = !Alive(reuse.Engine);
+                await RetireAsync(reuse);
+                if (exitedBeforeConnectionCompleted) return await ConnectAsync(request, cancellationToken);
+                throw;
+            }
             using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             try { await engine.WaitForExitAsync(cleanup.Token); }
             catch (OperationCanceledException) { Observe("cleanup-pending", error, engine); return new(ConnectionOutcome.Unavailable, new NativeEngineSession(Stream.Null, engine), "Engine disconnect is still pending"); }
@@ -149,8 +162,67 @@ public sealed class NativeEngineConnector : IBrandedEngineConnector
         }
     }
 
+    internal static NativeRetainedEngine? TakeReusableForInstall(NativeRetainedEngineSlot slot, string enginePath, out NativeRetainedEngine? retired)
+    {
+        var candidate = slot.Take();
+        if (candidate is not null && Alive(candidate.Engine) &&
+            string.Equals(candidate.EnginePath, enginePath, StringComparison.OrdinalIgnoreCase))
+        {
+            retired = null;
+            return candidate;
+        }
+        retired = candidate;
+        return null;
+    }
+
+    internal static async Task RetireAsync(NativeRetainedEngine retained)
+    {
+        try
+        {
+            if (Alive(retained.Engine))
+            {
+                try { retained.Engine.Kill(); }
+                catch (InvalidOperationException) when (!Alive(retained.Engine)) { }
+                if (Alive(retained.Engine))
+                {
+                    using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                    await retained.Engine.WaitForExitAsync(deadline.Token);
+                }
+            }
+        }
+        finally { retained.Engine.Dispose(); }
+    }
+
     [DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern SafePipeHandle CreateFile(string name, uint access, uint share, nint security, uint creation, uint flags, nint template);
+}
+
+internal sealed record NativeRetainedEngine(Process Engine, string EnginePath, string AssessmentSession);
+
+internal sealed class NativeRetainedEngineSlot
+{
+    private readonly object gate = new();
+    private NativeRetainedEngine? engine;
+
+    public NativeRetainedEngine? Take()
+    {
+        lock (gate)
+        {
+            var value = engine;
+            engine = null;
+            return value;
+        }
+    }
+
+    public NativeRetainedEngine? Replace(NativeRetainedEngine value)
+    {
+        lock (gate)
+        {
+            var previous = engine;
+            engine = value;
+            return previous;
+        }
+    }
 }
 
 // A queued UI delivery must recheck its connection scope when it executes.

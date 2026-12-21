@@ -163,9 +163,13 @@ connection on a new pipe while the assessment connection stays open (reads and
 the E2E drive channel keep using it), and the shell reuses its retained runas handle for
 the install connection. The new connection has a new session id, is
 authenticated again and gets a new install-purpose session with no grant from
-the first. The engine serves at most one such session, then exits, and it
-exits after 15 minutes without that connection. If the engine has exited, the
-shell launches a separate install engine, which costs a second prompt.
+the first. The engine serves at most one such session, then exits and closes
+any assessment connection still open; the shell leaves `Ready` when its next
+assessment RPC fails and permits a fresh request. It also exits after 15
+minutes without the install connection once the assessment session has closed.
+If the engine has exited, the shell launches a separate install engine, which
+costs a second prompt. A replaced retained process is retired rather than left
+listening until timeout.
 The prompt counts, the logon route that shows Continue from that file
 without elevation, the rejected standing scheduled task and the one engine
 process that serves the check and then one install session (implemented) are in

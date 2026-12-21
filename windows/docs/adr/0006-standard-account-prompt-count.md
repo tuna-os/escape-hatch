@@ -51,10 +51,10 @@ Changed: only the process lifetime. Today each session has its own `runas` launc
 
 How it works:
 
-1. The shell launches the assessment engine with `--then-install`. The engine process also listens on a second pipe for one more connection, while the assessment connection stays open. It does not accept an install request on the old pipe, and the assessment connection keeps its reads and the E2E drive channel. After the assessment session closes, the process stays alive and keeps listening. `runNativeSessions` sequences this.
+1. The shell launches the assessment engine with `--then-install`. The engine process also listens on a second pipe for one more connection while the assessment connection stays open. It does not accept an install request on the old pipe, and the assessment connection keeps its reads and the E2E drive channel until the process exits. After the assessment session closes, the process stays alive and keeps listening. `runNativeSessions` sequences this.
 2. The install connection uses a new pipe whose name both sides derive from the assessment session id. The hello names a new session id, and the engine refuses the assessment's id. The engine authenticates the peer again (same source token, same pid check, same package and shell path check) and creates an install-purpose session with its own state. Nothing from the assessment session carries over.
-3. The process accepts at most one install-purpose session and exits when it closes. It also exits when the shell ends, or after 15 minutes without the connection once the assessment session has closed. When the install session closes, an assessment connection still open is closed too.
-4. The shell reuses the retained runas handle for that connection (`NativeEngineConnector`). It leaves the assessment connection open, and checks the handle, the process session and the protected engine path on every connection, as before. If the engine has exited, was already used, or is not the same protected engine, the shell launches a separate install engine (a second prompt).
+3. The process accepts at most one install-purpose session and exits when it closes. It also exits when the shell ends, or after 15 minutes without the connection once the assessment session has closed. When the install session closes, an assessment connection still open is closed too; its next failed RPC moves the shell out of `Ready` and allows a new assessment request.
+4. The shell reuses the retained runas handle for that connection (`NativeEngineConnector`). It leaves the assessment connection open while the install session is active, and checks the handle, the process session and the protected engine path on every connection, as before. If the engine has exited, was already used, or is not the same protected engine, the shell launches a separate install engine (a second prompt).
 5. Proof: Go tests (`native_handoff_test.go`) show that an assessment session cannot prepare an install, that the install connection starts with no grant, that the engine serves one install session and returns, and that an idle engine ends. The standard-account E2E showing exactly 1 credential prompt (`standard-user-uac-*.png` opened) is not run yet.
 
 The same retained engine also serves a maintenance or VM purpose session, which uses an install-purpose session too. The prompt counts:
@@ -62,6 +62,6 @@ The same retained engine also serves a maintenance or VM purpose session, which 
 | Moment | Prompts |
 |---|---|
 | Check this PC and the first plan check | 1 |
-| A second plan check after the form changed | 1 more (a new separate engine) |
+| A second plan check after the form changed | 1 more (the first one-shot install session has ended; reconnect and launch a new engine) |
 | Reopen at logon | 0 |
 | Continue | 1 |
