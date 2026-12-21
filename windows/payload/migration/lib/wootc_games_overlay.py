@@ -406,7 +406,8 @@ def is_opaque(path):
 def merged_entries(lower, upper):
     """Yield (relative, kind, source, executable) of the overlay's merged view:
     the upper layer wins, whiteouts hide lower files, opaque folders hide the
-    lower folder. Symlinks and special files are reported as kind 'skip'."""
+    lower folder. Symlinks and special files are reported as kind 'skip';
+    native() refuses a game that has one."""
     def walk(relative, lowers, uppers):
         names = {}
         for layer, folder in ((0, lowers), (1, uppers)):
@@ -443,7 +444,9 @@ def native(home_path, host, account=None, free=None):
 
     A game whose native copy is there is skipped; a deleted copy is made again.
     A game that does not fit with NATIVE_MARGIN to spare is reported as no-space
-    and not copied. An adopted game that cannot be copied is reported as failed."""
+    and not copied. An adopted game that cannot be copied is reported as failed.
+    So is a game with a link or special file in either layer: no link is followed
+    or made again, and an incomplete copy must never let Windows be removed."""
     host = Path(host)
     home = safety.Home(account_for(home_path, account))
     result = {'copied': [], 'skipped': [], 'no-space': [], 'failed': []}
@@ -501,6 +504,13 @@ def native(home_path, host, account=None, free=None):
                                                  'which game folders were replaced on Linux'})
                         continue
                 entries = list(merged_entries(lower, home.path / root / 'upper'))
+                not_copied = [str(relative) for relative, kind, _, _ in entries if kind == 'skip']
+                if not_copied:
+                    names = ', '.join(not_copied[:3]) + (', ...' if len(not_copied) > 3 else '')
+                    result['failed'].append({'id': identifier, 'title': title, 'notCopied': not_copied,
+                                             'error': 'the game folder has links or special files that cannot '
+                                             f'be copied ({len(not_copied)}): {names}'})
+                    continue
                 need = sum(os.lstat(src).st_size for _, kind, src, _ in entries if kind == 'file')
                 available = shutil.disk_usage(home.path).free if free is None else free
                 if need * (1 + NATIVE_MARGIN) > available:
@@ -515,7 +525,6 @@ def native(home_path, host, account=None, free=None):
                     except FileNotFoundError:
                         pass
                 destination = f'{root}/native.partial'
-                dropped = [str(r) for r, kind, _, _ in entries if kind == 'skip']
                 try:
                     with home.directory(destination):
                         pass
@@ -527,7 +536,10 @@ def native(home_path, host, account=None, free=None):
                         elif kind == 'file':
                             if home.publish(target, source=source, mode=0o755 if executable else 0o644) == 'preserved':
                                 raise Refusal('native copy already holds a different file: ' + str(relative))
-                    with home.directory(root, create=False) as base:
+                    with home.directory(root, create=False) as base, \
+                            home.directory(f'{root}/merged', create=False) as merged:
+                        if is_mounted(base, merged):  # the copy takes long; the game may have run since
+                            raise Refusal('the game was mounted during the copy; unmount it and try again')
                         os.rename('native.partial', 'native', src_dir_fd=base, dst_dir_fd=base)
                 except BaseException:
                     with contextlib.suppress(OSError, Refusal):  # the next run tries again and reports it
@@ -537,7 +549,7 @@ def native(home_path, host, account=None, free=None):
                 state['nativePath'] = str(home.path / root / 'native')
                 home.record(f'{root}/state.json', state)
                 result['copied'].append({'id': identifier, 'title': title, 'bytes': need,
-                                         'nativePath': state['nativePath'], 'notCopied': dropped})
+                                         'nativePath': state['nativePath']})
             except (OSError, Refusal) as error:
                 result['failed'].append({'id': identifier, 'title': title, 'error': str(error)})
         result['failed'].extend(left_inventory(home, seen))

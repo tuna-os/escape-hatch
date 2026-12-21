@@ -265,6 +265,51 @@ class Overlay(unittest.TestCase):
         self.assertIn('unmount', result['failed'][0]['error'])
         self.assertNotIn('nativeAt', json.loads((root / 'state.json').read_text()))
 
+    def assert_refused_for_link(self, entry, root, path):
+        for attempt in ('first run', 'second run'):
+            with self.subTest(attempt=attempt):
+                result = overlay.native(self.home, self.host)
+                self.assertEqual(result['copied'], [])
+                self.assertEqual(result['skipped'], [])
+                self.assertEqual([g['id'] for g in result['failed']], [entry['id']])
+                self.assertEqual(result['failed'][0]['notCopied'], [path])
+                self.assertIn(path, result['failed'][0]['error'])
+                self.assertNotIn('nativeAt', json.loads((root / 'state.json').read_text()))
+                self.assertFalse(os.path.lexists(root / 'native'))
+                self.assertFalse(os.path.lexists(root / 'native.partial'))
+
+    def test_native_refuses_a_game_with_a_link_in_the_windows_folder(self):
+        self.writable()
+        (self.host / 'Shared').mkdir()
+        (self.host / 'Shared/level.pak').write_bytes(b'level')
+        (self.game / 'assets').symlink_to(self.host / 'Shared')
+        entry, root = self.adopted_root()
+        self.assert_refused_for_link(entry, root, 'assets')
+        account = mock.Mock(pw_dir=str(self.home), pw_uid=os.getuid(), pw_gid=os.getgid())
+        with mock.patch.object(overlay.pwd, 'getpwnam', return_value=account), \
+                mock.patch.dict(os.environ, {'WOOTC_HOST': str(self.host)}), \
+                contextlib.redirect_stdout(io.StringIO()) as printed:
+            self.assertNotEqual(overlay.main(['native', 'ann']), 0)
+        self.assertEqual(json.loads(printed.getvalue())['failed'][0]['notCopied'], ['assets'])
+
+    def test_native_refuses_a_game_with_a_link_in_the_upper_layer(self):
+        entry, root = self.adopted_root()
+        (root / 'upper/saves').mkdir()
+        (root / 'upper/saves/slot').symlink_to('../data.pak')  # links inside the game count too
+        self.assert_refused_for_link(entry, root, 'saves/slot')
+
+    def test_native_fails_when_the_game_is_mounted_during_the_copy(self):
+        entry, root = self.adopted_root()
+        with mock.patch.object(overlay, 'is_mounted', side_effect=[False, True]) as mounted:
+            result = overlay.native(self.home, self.host)
+        self.assertEqual(mounted.call_count, 2)
+        self.assertEqual(result['copied'], [])
+        self.assertEqual([g['id'] for g in result['failed']], [entry['id']])
+        self.assertIn('unmount', result['failed'][0]['error'])
+        self.assertNotIn('nativeAt', json.loads((root / 'state.json').read_text()))
+        self.assertFalse((root / 'native').exists())
+        self.assertEqual(self.leftovers(root), [])
+
     def test_native_command_exits_nonzero_when_a_game_has_no_copy(self):
         account = mock.Mock(pw_dir=str(self.home))
         for result, code in (({}, 0), ({'copied': [{}], 'skipped': [{}]}, 0),
