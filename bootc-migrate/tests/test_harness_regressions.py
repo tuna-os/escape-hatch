@@ -330,6 +330,18 @@ class KnownFlakeSignature(unittest.TestCase):
             retry.index(f"rm -f {checkpoint}"), retry.index("./tests/run-e2e.sh")
         )
 
+    def test_signature_opt_out_is_limited_to_the_e2e_harness(self):
+        workflow = (
+            ROOT.parent / ".github/workflows/bootc-migrate-e2e-tests.yml"
+        ).read_text()
+        step = workflow[workflow.index("- name: Run E2E test suite") :]
+        step = step[: step.index("\n      - name:", 1)]
+        self.assertRegex(
+            step,
+            r"(?m)^        env:\n          BOOTC_MIGRATE_ALLOW_UNSIGNED: ['\"]?1['\"]?$",
+        )
+        self.assertEqual(workflow.count("BOOTC_MIGRATE_ALLOW_UNSIGNED"), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

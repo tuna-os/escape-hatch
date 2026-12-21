@@ -245,6 +245,11 @@ jobs:
       # failure of any kind, fails the cell. The gate stays strict.
       - name: Run E2E test suite
         id: e2e
+        # E2E includes third-party targets such as Bluefin -> Dakota, which
+        # are not signed by the trusted TunaOS image workflow. Keep the opt-out
+        # scoped to the test harness; production remains fail-closed.
+        env:
+          BOOTC_MIGRATE_ALLOW_UNSIGNED: "1"
         run: |
           # Run as root: loop mounts, podman --privileged, and OVMF VARS pflash
           # all need it. -E so BASE_IMAGE/TARGET_IMAGE flow through.
