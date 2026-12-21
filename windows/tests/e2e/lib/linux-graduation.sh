@@ -277,7 +277,8 @@ ls /sysroot/boot/loader/entries 2>/dev/null | sed "s/^/entry=/"' 2>/dev/null | t
 }
 
 # phase2_bootc_observe <image-ref> — records the Dakota composefs root.disk
-# boot. The check-only operations never stage a deployment.
+# boot. Whether check-only operations are read-only on this backend is
+# unverified; this probe is non-gating.
 phase2_bootc_observe() {
     local image_ref="$1" out rc=0 record="$ARTIFACT_DIR/phase2-bootc.txt"
     case "$image_ref" in
@@ -349,6 +350,12 @@ exit 0' phase2-bootc-observe "$image_ref" 2>/dev/null) || rc=$?
         printf '%s\n' 'phase2_bootc_verdict=not_observed' >> "$record"
     elif printf '%s\n' "$out" | grep -q 'esp_uuid_error=yes'; then
         printf '%s\n' 'phase2_bootc_verdict=esp_error_seen' >> "$record"
+    elif printf '%s\n' "$out" | grep -Eq '^(status|upgrade|switch_check)_exit=[1-9][0-9]* esp_uuid_error=no$' \
+        || ! printf '%s\n' "$out" | grep -qx 'status_exit=0 esp_uuid_error=no' \
+        || ! printf '%s\n' "$out" | grep -qx 'upgrade_exit=0 esp_uuid_error=no' \
+        || { ! printf '%s\n' "$out" | grep -qx 'switch_check=unsupported esp_uuid_error=no' \
+            && ! printf '%s\n' "$out" | grep -qx 'switch_check_exit=0 esp_uuid_error=no'; }; then
+        printf '%s\n' 'phase2_bootc_verdict=inconclusive' >> "$record"
     else
         printf '%s\n' 'phase2_bootc_verdict=no_esp_error' >> "$record"
     fi

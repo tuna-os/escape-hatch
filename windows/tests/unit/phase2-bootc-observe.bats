@@ -13,7 +13,7 @@ case "$*" in
     "status --format=json")
         if [ "${STATUS_WITHOUT_ESP:-0}" = 1 ]; then
             printf '%s\n' '{"status":{"booted":{"image":{"image":{"image":"ghcr.io/example/image:tag"}}}}}'
-            exit 0
+            exit "${STATUS_EXIT:-0}"
         fi
         printf 'first diagnostic\nESP with uuid\n' >&2
         printf 'third diagnostic\nfourth diagnostic\nfifth diagnostic\nsixth diagnostic\n' >&2
@@ -24,7 +24,7 @@ case "$*" in
             printf '%s\n' 'ESP with uuid'
         fi
         printf 'upgrade line %s\n' 1 2 3 4 5 6 7 8 9 10
-        exit 5
+        exit "${UPGRADE_EXIT:-5}"
         ;;
     "switch --help")
         if [ "${SWITCH_CHECK_SUPPORTED:-1}" = 1 ]; then
@@ -38,10 +38,12 @@ case "$*" in
         if [ "${SWITCH_ESP_EARLY:-0}" = 1 ]; then
             printf '%s\n' 'ESP with uuid'
             printf 'switch line %s\n' 1 2 3 4 5 6 7 8 9 10
+        elif [ "${SWITCH_NO_ESP:-0}" = 1 ]; then
+            printf '%s\n' 'switch line'
         else
             printf '%s\n' 'switch ESP with uuid'
         fi
-        exit 6
+        exit "${SWITCH_EXIT:-6}"
         ;;
 esac
 exit 2
@@ -112,14 +114,38 @@ SH
     grep -qx 'switch --check ghcr.io/projectbluefin/dakota:stable' "$CALLS"
 }
 
-@test "Phase 2 observation reports no ESP error when checks complete without markers" {
+@test "Phase 2 verdict is inconclusive when checks fail without ESP markers" {
     ARTIFACT_DIR="$T/artifacts"
     mkdir -p "$ARTIFACT_DIR"
 
-    STATUS_WITHOUT_ESP=1 SWITCH_CHECK_SUPPORTED=0 phase2_bootc_observe ghcr.io/projectbluefin/dakota:stable
+    STATUS_WITHOUT_ESP=1 SWITCH_NO_ESP=1 phase2_bootc_observe ghcr.io/projectbluefin/dakota:stable
 
     grep -qx 'upgrade_exit=5 esp_uuid_error=no' "$ARTIFACT_DIR/phase2-bootc.txt"
-    grep -qx 'switch_check=unsupported esp_uuid_error=no' "$ARTIFACT_DIR/phase2-bootc.txt"
+    grep -qx 'switch_check_exit=6 esp_uuid_error=no' "$ARTIFACT_DIR/phase2-bootc.txt"
+    grep -qx 'phase2_bootc_verdict=inconclusive' "$ARTIFACT_DIR/phase2-bootc.txt"
+}
+
+@test "Phase 2 verdict is inconclusive when status fails without an ESP marker" {
+    ARTIFACT_DIR="$T/artifacts"
+    mkdir -p "$ARTIFACT_DIR"
+
+    STATUS_WITHOUT_ESP=1 STATUS_EXIT=9 UPGRADE_EXIT=0 SWITCH_EXIT=0 SWITCH_NO_ESP=1 \
+        phase2_bootc_observe ghcr.io/projectbluefin/dakota:stable
+
+    grep -qx 'status_exit=9 esp_uuid_error=no' "$ARTIFACT_DIR/phase2-bootc.txt"
+    grep -qx 'phase2_bootc_verdict=inconclusive' "$ARTIFACT_DIR/phase2-bootc.txt"
+}
+
+@test "Phase 2 verdict reports no ESP error when all checks succeed without markers" {
+    ARTIFACT_DIR="$T/artifacts"
+    mkdir -p "$ARTIFACT_DIR"
+
+    STATUS_WITHOUT_ESP=1 UPGRADE_EXIT=0 SWITCH_EXIT=0 SWITCH_NO_ESP=1 \
+        phase2_bootc_observe ghcr.io/projectbluefin/dakota:stable
+
+    grep -qx 'status_exit=0 esp_uuid_error=no' "$ARTIFACT_DIR/phase2-bootc.txt"
+    grep -qx 'upgrade_exit=0 esp_uuid_error=no' "$ARTIFACT_DIR/phase2-bootc.txt"
+    grep -qx 'switch_check_exit=0 esp_uuid_error=no' "$ARTIFACT_DIR/phase2-bootc.txt"
     grep -qx 'phase2_bootc_verdict=no_esp_error' "$ARTIFACT_DIR/phase2-bootc.txt"
 }
 

@@ -268,9 +268,10 @@ refuses it for real users. The design is in
 - The Dakota E2E records bootc status and always runs `upgrade --check` plus
   `switch --check` when supported on the Phase-2 root.disk boot
   (`phase2-bootc.txt`), even when status succeeds. Each operation has a
-  600-second timeout; neither stages a deployment. The record includes exit
-  codes, ESP-error markers and a final verdict, and is not a gate. #417 remains
-  unproven until a Dakota matrix run exposes that verdict.
+  600-second timeout. Whether these check-only operations are read-only on
+  Dakota's composefs backend is unverified. Non-zero check exits without an
+  ESP-error marker produce an inconclusive verdict; the probe is not a gate.
+  #417 remains unproven until a Dakota matrix run exposes a conclusive verdict.
 - Refs #417; this does not close it. A live Dakota run must still determine
   whether real `bootc upgrade`/`bootc switch` hit the ESP error; an
   owner-approved upstream report/fix is still required if it appears.
