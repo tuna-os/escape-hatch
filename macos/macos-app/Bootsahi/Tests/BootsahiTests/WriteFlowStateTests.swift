@@ -283,7 +283,7 @@ final class WriteFlowStateTests: XCTestCase {
 
         state.step = .progress
         state.request = nil
-        state.reduce(.openBootables(listing: "a/b", displayName: "B", signedBy: "a/b"))
+        state.reduce(.openBootables(listing: "a/bb", displayName: "B", signedBy: "a/bb"))
         XCTAssertEqual(state.step, .progress)
         XCTAssertNil(state.request)
         XCTAssertEqual(state.linkError, Strings.linkBusy)

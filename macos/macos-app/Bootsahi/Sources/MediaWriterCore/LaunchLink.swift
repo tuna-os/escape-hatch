@@ -259,13 +259,38 @@ public enum LaunchLink {
         return try bootablesListing(value)
     }
 
-    /// A Bootables listing `OWNER/ID`, each part `[a-z0-9][a-z0-9._-]*`.
+    /// A Bootables listing `OWNER/ID`, matching the Linux and Windows grammar.
     public static func bootablesListing(_ value: String) throws -> String {
         let parts = value.split(separator: "/", omittingEmptySubsequences: false)
-        guard value.count <= 200, parts.count == 2, isName(parts[0]), isName(parts[1]) else {
+        guard value.count <= 200, parts.count == 2,
+              isBootablesOwner(parts[0]), isBootablesID(parts[1]) else {
             throw Failure.invalidBootables
         }
         return value
+    }
+
+    private static func isBootablesOwner(_ value: Substring) -> Bool {
+        let scalars = value.unicodeScalars
+        guard let first = scalars.first, isASCIIAlnum(first), scalars.count <= 39 else { return false }
+        var previousWasHyphen = false
+        for scalar in scalars.dropFirst() {
+            if isASCIIAlnum(scalar) {
+                previousWasHyphen = false
+            } else if scalar.value == 0x2D, !previousWasHyphen {
+                previousWasHyphen = true
+            } else {
+                return false
+            }
+        }
+        return true
+    }
+
+    private static func isBootablesID(_ value: Substring) -> Bool {
+        let scalars = value.unicodeScalars
+        guard let first = scalars.first, isLowerAlnum(first), (2...63).contains(scalars.count) else {
+            return false
+        }
+        return scalars.dropFirst().allSatisfy { isLowerAlnum($0) || $0.value == 0x2D }
     }
 
     /// The `--target` value, checked for the shape of a catalog target id:
@@ -296,6 +321,10 @@ public enum LaunchLink {
 
     private static func isLowerAlnum(_ scalar: Unicode.Scalar) -> Bool {
         (0x61...0x7A).contains(scalar.value) || (0x30...0x39).contains(scalar.value) // a-z 0-9
+    }
+
+    private static func isASCIIAlnum(_ scalar: Unicode.Scalar) -> Bool {
+        isLowerAlnum(scalar) || (0x41...0x5A).contains(scalar.value) // A-Z
     }
 
     private static func isNameScalar(_ scalar: Unicode.Scalar) -> Bool {

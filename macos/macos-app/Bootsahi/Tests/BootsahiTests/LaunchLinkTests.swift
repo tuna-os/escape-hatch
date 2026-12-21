@@ -295,7 +295,10 @@ final class LaunchLinkTests: XCTestCase {
             try LaunchLink.parse(url("tunaos-media-writer://build?bootables=ublue-os%2Fbazzite")),
             LaunchLink.Link(bootables: "ublue-os/bazzite"))
         XCTAssertEqual(
-            try LaunchLink.parse(url("tunaos-media-writer://build?bootables=a1%2Fb.c_d-e")).target, "")
+            try LaunchLink.parse(url("tunaos-media-writer://build?bootables=Some-Owner%2Fos-2")),
+            LaunchLink.Link(bootables: "Some-Owner/os-2"))
+        XCTAssertEqual(
+            try LaunchLink.parse(url("tunaos-media-writer://build?bootables=a1%2Fb-c")).target, "")
     }
 
     func testRefusedBootablesLinks() {
@@ -303,7 +306,8 @@ final class LaunchLinkTests: XCTestCase {
             ("tunaos-media-writer://build?bootables=", .invalidBootables),
             ("tunaos-media-writer://build?bootables=bazzite", .invalidBootables),
             ("tunaos-media-writer://build?bootables=ublue-os%2Fbazzite%2Fx", .invalidBootables),
-            ("tunaos-media-writer://build?bootables=Ublue-os%2Fbazzite", .invalidBootables),
+            ("tunaos-media-writer://build?bootables=ub--lue%2Fbazzite", .invalidBootables),
+            ("tunaos-media-writer://build?bootables=ublue-os%2FBazzite", .invalidBootables),
             ("tunaos-media-writer://build?bootables=ublue-os%2F.bazzite", .invalidBootables),
             ("tunaos-media-writer://build?bootables=ublue-os%2Fbazzite%0A", .invalidBootables),
             ("tunaos-media-writer://build?bootables=%2Fbazzite", .invalidBootables),
