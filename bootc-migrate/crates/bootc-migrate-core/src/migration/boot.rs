@@ -116,7 +116,7 @@ pub fn phase5_setup_bootloader(
     bootloader: &str,
     force: bool,
 ) -> Result<()> {
-    phase5_setup_bootloader_with_esp_mount(
+    phase5_setup_bootloader_with_mounts(
         report,
         verity,
         target_image,
@@ -125,11 +125,12 @@ pub fn phase5_setup_bootloader(
         bootloader,
         force,
         ensure_esp_mounted,
+        super::image_access::open_target,
     )
 }
 
 #[allow(clippy::too_many_lines, clippy::too_many_arguments)]
-fn phase5_setup_bootloader_with_esp_mount(
+fn phase5_setup_bootloader_with_mounts(
     report: &PreflightReport,
     verity: &VerityDigest,
     target_image: &str,
@@ -138,6 +139,7 @@ fn phase5_setup_bootloader_with_esp_mount(
     bootloader: &str,
     force: bool,
     ensure_esp_mounted: impl FnOnce(&PreflightReport) -> Result<String>,
+    open_target: impl FnOnce(&str, &str, &Path, &str, &str) -> Result<super::image_access::TargetMount>,
 ) -> Result<()> {
     println!("=== Phase 5: Setting Up Bootloader ===");
 
@@ -217,7 +219,7 @@ fn phase5_setup_bootloader_with_esp_mount(
     // own private mount namespace (MS_REC|MS_PRIVATE), which is torn down the
     // instant the subprocess exits — leaving us an empty directory. A zero exit is
     // therefore not enough; we verify the mount actually exposes content here.
-    let target = super::image_access::open_target(
+    let target = open_target(
         target_image,
         sealed_config,
         &mount_path,
@@ -1630,7 +1632,7 @@ mod tests {
         let report = preflight_report(None);
         let verity = VerityDigest::from_hex(&"ab".repeat(64));
 
-        phase5_setup_bootloader_with_esp_mount(
+        phase5_setup_bootloader_with_mounts(
             &report,
             &verity,
             "ghcr.io/projectbluefin/utah:testing",
@@ -1639,6 +1641,27 @@ mod tests {
             "systemd-boot",
             false,
             |_| panic!("dry run attempted to mount the ESP"),
+            |_, _, _, _, _| Err(anyhow!("unexpected target-image access during dry run")),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn phase5_dry_run_does_not_access_target_image_without_existing_entries() {
+        let esp = tempdir().unwrap();
+        let report = preflight_report(Some(esp.path().to_string_lossy().into_owned()));
+        let verity = VerityDigest::from_hex(&"ab".repeat(64));
+
+        phase5_setup_bootloader_with_mounts(
+            &report,
+            &verity,
+            "ghcr.io/projectbluefin/dakota:stable",
+            "dry-run-config",
+            true,
+            "systemd-boot",
+            false,
+            |_| Ok(esp.path().to_string_lossy().into_owned()),
+            |_, _, _, _, _| Err(anyhow!("unexpected target-image access during dry run")),
         )
         .unwrap();
     }
