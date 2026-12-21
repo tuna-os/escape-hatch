@@ -156,18 +156,14 @@ runas handle, the session and the protected engine path; the engine checks
 its own elevation. After the install, the startup task (SYSTEM) writes
 `install\logon-status.json`. Only that account may read it, and nothing but
 SYSTEM and Administrators may change it. It holds the verdict word, Continue,
-the time and the app to open. The current shell does not use this file to route
-before connecting; after logon, Check this PC still requires an assessment
-elevation, and Continue needs a separate elevation.
-The engine has an opt-in `--then-install` mode: one elevated process listens
-for an assessment connection and one fresh, authenticated install-purpose
-connection, then exits. The flag defaults to false. The WinUI shell does not
-pass it or reuse the process yet, so the check and install still cost two
-prompts (one for assessment and one for the separate install engine). The
-standard-account prompt-count E2E measurement is not run. The logon reopen
-route is also not implemented in the shell; see
-[ADR 0006](adr/0006-standard-account-prompt-count.md) for the current counts
-and deferred design.
+the time and the app to open. The unelevated logon task reads it and takes the
+same decision as an administrator's task. Continue needs a new elevation.
+The prompt counts, the logon route that shows Continue from that file
+without elevation, the rejected standing scheduled task and the design for one
+engine process that serves the check and the install are in
+[ADR 0006](adr/0006-standard-account-prompt-count.md).
+The engine has an opt-in `--then-install` mode, off by default and not used by
+the shell yet, so the install still costs 2 prompts.
 A standard-account install stages no BitLocker recovery key. With the key,
 the Linux root the person gets could open all of drive C:, other accounts
 included. Without it, Linux cannot open the Windows drive. The engine takes

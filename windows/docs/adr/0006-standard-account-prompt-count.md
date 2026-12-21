@@ -1,7 +1,7 @@
 # ADR 0006 — Administrator prompts for a standard-account install
 
 - **Date:** 2026-12-20
-- **Status:** The engine side of Decision 2 is implemented behind the opt-in `--then-install` flag. The WinUI shell does not use it yet, so the check and install still cost two prompts. The standard-account E2E measurement is not run.
+- **Status:** Decision 1 is implemented. The engine side of Decision 2 is implemented behind the opt-in `--then-install` flag; the shell does not use it yet. The standard-account E2E measurement is not run.
 - **Scope:** How many Windows credential prompts a standard account sees during the install and the logon reopen. It does not change who may be served (see the 2026-12-18 decision in [winui-shell.md](../winui-shell.md)).
 
 ## Context
@@ -10,14 +10,32 @@ A standard account cannot say Yes to a UAC prompt. Each elevation asks for an ad
 #292 asks for that password four times: the check and list of systems, the install, the reopen at logon (the person presses Check this PC) and Continue.
 The goal is one prompt for the check and install together, none for the logon reopen, and one for Continue.
 
-## Decision 1: the logon reopen route (deferred)
+## Decision 1: the logon reopen reads the status file without elevation
 
-The no-prompt logon route is not implemented in the shell. After logon, the
-current flow still checks this PC through the assessment engine; Continue also
-requires its own elevation. This slice does not add an unauthenticated
-pre-connection route or a scheduled task that acts at logon. Before shell
-implementation, the route needs a threat review; an unauthenticated read may
-only show things, never act, and Continue must have the engine re-check state.
+The app opens at logon after the install. It reads `install\logon-status.json` in the person's own account and shows the Continue screen before any engine connects.
+Only pressing Continue starts the elevated maintenance-purpose engine. Result: the reopen costs 0 prompts, Continue costs 1.
+
+**Rejected: a scheduled task created at install time that acts at logon.**
+It would give a standard account a standing way to start an elevated action. Its scope would need tight limits and would still be a standing trigger.
+
+### Threat review of the pre-connection route
+
+| Question | Answer |
+|---|---|
+| Who can write the file? | Only SYSTEM and Administrators. The person has read access only (`logonStatusSDDL`). The shell does not assume this: the shell scans every fixed drive, where a standard account may create `<X>:\wootc\install\` on a second NTFS volume. So it opens the file and checks the open handle's owner and DACL (`LogonStatusProtection`, the twin of the engine's `validateStateDescriptor`). Owner not SYSTEM, Administrators or TrustedInstaller, a DACL that lets anyone else write, or any entry it cannot read means no route. |
+| Who can read it? | The installing account. It holds a verdict word, `canContinue`, a time and the app path and hash. No secret, no grant, no session or intent id. |
+| What does the shell do with it? | It shows the Continue or Maintenance view. It never acts on it. |
+| What if the file is forged, stale or replaced? | The worst case is a Continue button that does nothing. Continue launches the engine; the engine re-reads its own state and refuses if anything changed. |
+| What if it is missing, unreadable, too large, malformed, has another schema, another verdict or `canContinue` false? | The shell takes today's flow (Check this PC). Two drives that both hold a status also fall back. |
+| Can the route install, move or remove anything? | No. It has no engine connection, no session and no grant. Every action goes through a maintenance-purpose session: the engine grants one intent, and the confirmation binds session and intent (#606). |
+| Does the shell trust the file's app path? | No. The shell reads only the verdict. The logon task (engine side) checks the app path and hash before it opens the app. |
+
+The Continue screen before a connection is deliberately reduced: it shows Continue without the engine's `Title`, `Message` and `Details` (for example the MOK guidance). The file carries a verdict and `canContinue` only, and the shell does not take display text from a file it read without an engine. The full guidance appears once Continue has started the engine and the engine has read its own state.
+
+The route is a second, pre-connection route for the Maintenance screen. The rule is: **an unauthenticated read may only show things, never act.**
+Its code is `LogonStatusRoute` in `Wootc.Shell.Core`, with no engine type in its signature.
+
+The engine side keeps the check that Continue refuses on a changed state: `admitNativeMaintenance` observes again for `boot-linux` and refuses when nothing is left to start or the resume limit is reached (`TestContinueRefusesWhenTheStateChangedSinceTheStatusFileWasWritten`).
 
 ## Decision 2: engine handoff for one install session (engine implemented; shell integration pending)
 
@@ -49,6 +67,6 @@ The prompt counts in the current shell are:
 |---|---|
 | Check this PC (assessment) | 1 |
 | Install (separate install-purpose engine) | 1 |
-| Check this PC after logon | 1 |
+| Check this PC after logon | 0 |
 | Continue | 1 |
 | Another install-purpose session after the one-shot session ends | 1 more |
