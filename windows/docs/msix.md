@@ -15,8 +15,11 @@ hosted runner installed, started and removed it in run
 the pull request. On 2026-12-20, the first VM dispatch of
 [`windows-e2e-msix.yml` on `main`](https://github.com/tuna-os/escape-hatch/actions/runs/50689000984)
 had `e2e/native-shell` succeed and `e2e/e2e` fail; it did not complete a
-full pass of the eight steps. Items 4, 5 and 7 remain unproven. Items 6
-and 8 remain manual and not run. The [test checklist](#test-checklist)
+full pass of the eight steps. On 2026-12-21, the second VM dispatch
+([50775621352](https://github.com/tuna-os/escape-hatch/actions/runs/50775621352),
+`main` at `ccbff901`) also passed `e2e/native-shell` and failed `e2e/e2e`;
+the cause is unknown. Items 4, 5 and 7 remain unproven. Items 6 and 8
+remain manual and not run. The [test checklist](#test-checklist)
 gives the status of each step. The MSI and the setup program stay the packages
 that persons install today.
 
@@ -130,7 +133,8 @@ release gate do not call it.
    - The engine as administrator from the package folder, in the VM E2E:
      unproven. Run
      [50689000984](https://github.com/tuna-os/escape-hatch/actions/runs/50689000984)
-     failed in `e2e/e2e`.
+     and [50775621352](https://github.com/tuna-os/escape-hatch/actions/runs/50775621352)
+     both failed in `e2e/e2e`; the second run's cause is unknown.
      The test accepts the `runas` elevation of the engine
      (`ConsentPromptBehaviorAdmin=0`). It does not show the UAC prompt on
      the secure desktop, so the prompt itself stays a manual check.
@@ -142,7 +146,8 @@ release gate do not call it.
    - Not run by hand. This step needs a disposable disk and restarts.
    - The ESP and BCD write from the package, in the VM E2E: unproven. Run
      [50689000984](https://github.com/tuna-os/escape-hatch/actions/runs/50689000984)
-     failed in `e2e/e2e`. It reuses the
+     and [50775621352](https://github.com/tuna-os/escape-hatch/actions/runs/50775621352)
+     both failed in `e2e/e2e`; the second run's cause is unknown. It reuses the
      Phase-1 and Phase-2 checks of the E2E.
 6. **USB write.** In the USB installer mode, select a disposable USB
    device. The helper must ask for administrator rights, download the
@@ -159,7 +164,9 @@ release gate do not call it.
    - The uninstall flow, then `Remove-AppxPackage`, in the VM E2E
      (`uninstall_check`): unproven. Run
      [50689000984](https://github.com/tuna-os/escape-hatch/actions/runs/50689000984)
-     failed in `e2e/e2e`. `C:\wootc\install` and `state.json` must be gone.
+     and [50775621352](https://github.com/tuna-os/escape-hatch/actions/runs/50775621352)
+     both failed in `e2e/e2e`; the second run's cause is unknown.
+     `C:\wootc\install` and `state.json` must be gone.
      `root.disk` stays under `C:\wootc\disks`, because the uninstall keeps
      the data of the user by default.
 8. **Update.** Build the package with a higher version. Install it over
@@ -216,6 +223,11 @@ owner. `RELEASING.md` gives the steps.
   did not reach the shell. After Phase 2 the native summary expects the
   packaged `Wootc.Shell.exe` under WindowsApps, which needs the engine's
   logon task to start it.
+- **Second VM dispatch failed without an identified cause.** Run
+  [50775621352](https://github.com/tuna-os/escape-hatch/actions/runs/50775621352)
+  on 2026-12-21, `main` at `ccbff901`, passed `e2e/native-shell` and failed
+  `e2e/e2e`. No cause is established; items 4, 5 and 7 remain unproven.
+  Items 6 and 8 remain not run.
 - **Updates and the recovery tasks.** An update replaces the package
   folder. The recovery tasks do not point into that folder. When the
   engine arms a move, it copies itself to `C:\wootc\install` first. It
