@@ -5226,6 +5226,9 @@ if [ "$FIRSTBOOT_SETTLED" = true ]; then
     WOOTC_QGA_CALL_TIMEOUT=60 qga_call exec /bin/sh -c \
         'journalctl -b -o short-monotonic --no-pager -u wootc-boot-hold -u wootc-boot-hold-release -u wootc-esp-sync -u bootloader-update 2>&1 | tail -200; journalctl --list-boots --no-pager 2>&1 | tail -5' \
         > "$ARTIFACT_DIR/phase2-firstboot-units.log" 2>/dev/null || true
+    case "$IMAGE_REF" in
+        ghcr.io/projectbluefin/dakota:*) phase2_bootc_observe "$IMAGE_REF" ;;
+    esac
 elif qga_windows_probe; then
     product_fail "Linux restarted during its first boot and the PC came back in Windows (#265)"
     exit 1
