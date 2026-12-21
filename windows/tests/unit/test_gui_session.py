@@ -222,6 +222,8 @@ gui_prepare_account
         with tempfile.TemporaryDirectory() as tmp:
             runtime = Path(tmp) / 'runtime'
             calls = Path(tmp) / 'calls'
+            ticks = Path(tmp) / 'ticks'
+            ticks.write_text('0')
             runtime.write_text('#!/bin/bash\nprintf call >> "$CALLS"\nsleep 20\necho interactive-user=DESKTOP\\\\wootc\n')
             runtime.chmod(0o755)
             script = f"""set -Eeuo pipefail
@@ -232,14 +234,16 @@ qga_windows_probe() {{ return 0; }}
 qga_wait_reboot() {{ return 0; }}
 infra_fail() {{ echo "$*" >&2; }}
 pass() {{ echo "$*"; }}
-deadline_in() {{ echo "$(( $(date +%s) + $1 ))"; }}
-past_deadline() {{ [ "$(date +%s)" -ge "$1" ]; }}
+date() {{ cat "$TICKS"; }}
+deadline_in() {{ echo "$(( $(cat "$TICKS") + $1 ))"; }}
+past_deadline() {{ [ "$(cat "$TICKS")" -ge "$1" ]; }}
+sleep() {{ echo "$(( $(cat "$TICKS") + 1 ))" > "$TICKS"; }}
 wootc_gui_configure '{RUNNER.parent}' qga_powershell qga_windows_probe qga_restart_windows
 gui_wait_interactive_session 1
 echo SCHEDULED
 """
             result = subprocess.run(['bash', '-c', script], capture_output=True, text=True,
-                                    env={**os.environ, 'CALLS':str(calls)}, timeout=3)
+                                    env={**os.environ, 'CALLS':str(calls), 'TICKS':str(ticks)}, timeout=3)
             self.assertNotEqual(result.returncode, 0)
             self.assertNotIn('SCHEDULED', result.stdout)
             self.assertEqual(calls.read_text(), 'call')
@@ -249,6 +253,8 @@ echo SCHEDULED
         with tempfile.TemporaryDirectory() as tmp:
             runtime = Path(tmp) / 'runtime'
             calls = Path(tmp) / 'calls'
+            ticks = Path(tmp) / 'ticks'
+            ticks.write_text('0')
             runtime.write_text('#!/bin/bash\nprintf call >> "$CALLS"\nsleep 20\necho Windows_NT\n')
             runtime.chmod(0o755)
             script = f"""set -Eeuo pipefail
@@ -258,14 +264,16 @@ wootc_qga_configure '{runtime}' owned-vm /private/qga.py
 qga_wait_reboot() {{ return 0; }}
 infra_fail() {{ echo "$*" >&2; }}
 pass() {{ echo "$*"; }}
-deadline_in() {{ echo "$(( $(date +%s) + $1 ))"; }}
-past_deadline() {{ [ "$(date +%s)" -ge "$1" ]; }}
+date() {{ cat "$TICKS"; }}
+deadline_in() {{ echo "$(( $(cat "$TICKS") + $1 ))"; }}
+past_deadline() {{ [ "$(cat "$TICKS")" -ge "$1" ]; }}
+sleep() {{ echo "$(( $(cat "$TICKS") + 1 ))" > "$TICKS"; }}
 wootc_gui_configure '{RUNNER.parent}' qga_powershell qga_windows_probe qga_restart_windows
 gui_wait_interactive_session 1
 echo SCHEDULED
 """
             result = subprocess.run(['bash', '-c', script], capture_output=True, text=True,
-                                    env={**os.environ, 'CALLS':str(calls)}, timeout=3)
+                                    env={**os.environ, 'CALLS':str(calls), 'TICKS':str(ticks)}, timeout=3)
             self.assertNotEqual(result.returncode, 0)
             self.assertNotIn('SCHEDULED', result.stdout)
             self.assertEqual(calls.read_text(), 'call')
