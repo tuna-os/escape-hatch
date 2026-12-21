@@ -201,6 +201,20 @@ def test_tromso_is_held_out_while_its_kernel_is_unsigned():
     assert keys(out) == []
 
 
+def test_wolffish_cosmic_is_held_out_while_its_kernel_is_unsigned():
+    skip = json.loads((ROOT / "intake-skip.json").read_text())
+    key = "tuna-os/wolffish-cosmic"
+    item = skip["skip"][key]
+    assert "unsigned" in item["reason"].lower()
+    assert "secure boot" in item["reason"].lower()
+    assert item["evidence"] == "https://github.com/tuna-os/escape-hatch/actions/runs/50600836765"
+    assert item["recheck"] == "2027-03-21"
+    entry = bootables_entry("tuna-os", "wolffish-cosmic", "ghcr.io/tuna-os/wolffish:cosmic")
+    out = run_select([entry], skip)
+    assert codes(out)[key] == "skip-list"
+    assert keys(out) == []
+
+
 # --- gate --------------------------------------------------------------------
 
 PROBE = {"imageRef": "ghcr.io/astrovm/amyos:fedora", "offerable": True, "reason": "ok", "backend": "ostree",
