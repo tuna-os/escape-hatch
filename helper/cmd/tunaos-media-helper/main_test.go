@@ -418,10 +418,12 @@ func TestBuildTargetChecksTheCatalogSigner(t *testing.T) {
 func TestBuildRefusesUnsignedAndWrongSignerBeforeTheEngine(t *testing.T) {
 	for name, tc := range map[string]struct {
 		err    error
+		kind   protocol.Kind
 		reason string
 	}{
-		"unsigned":     {imagesig.ErrNoSignature, "unsigned"},
-		"other-signer": {errors.New("no signature of sha256:x by tuna-os/tunaOS"), "other-signer"},
+		"unsigned":     {imagesig.ErrNoSignature, protocol.KindSignature, "unsigned"},
+		"other-signer": {errors.New("no signature of sha256:x by tuna-os/tunaOS"), protocol.KindSignature, "other-signer"},
+		"network":      {&imagesig.FetchError{Err: errors.New("registry unavailable")}, protocol.KindNetwork, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			seen := fakeEngine(t)
@@ -430,7 +432,7 @@ func TestBuildRefusesUnsignedAndWrongSignerBeforeTheEngine(t *testing.T) {
 			}
 			code, evs := call(t, "build", "--target", "flounder:xfce:linux/amd64", "--out", filepath.Join(t.TempDir(), "x.iso"), "--base-url", offline)
 			e := last(evs)
-			if code == 0 || e["kind"] != "signature" || e["reason"] != tc.reason {
+			if code != protocol.ExitFailure || e["kind"] != string(tc.kind) || (tc.reason != "" && e["reason"] != tc.reason) {
 				t.Fatalf("%d %v", code, evs)
 			}
 			if _, err := os.Stat(seen); !os.IsNotExist(err) {
