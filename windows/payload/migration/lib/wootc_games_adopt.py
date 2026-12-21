@@ -90,6 +90,21 @@ def adopt(home_path, host, user, account=None, mounter=overlay.system_mount, mou
             identifier = overlay.game_id(game)
             state = by_id.get(identifier)
             root = Path(home.path) / overlay.GAMES / identifier
+            if not (state is not None and state.get('nativeAt')):
+                try:
+                    direct = overlay.read_json(home, f'{overlay.GAMES}/{identifier}/state.json')
+                except (OSError, overlay.Refusal):
+                    direct = None
+                native_dir = root / 'native'
+                if isinstance(direct, dict) and direct.get('nativeAt') and native_dir.is_dir():
+                    parts = relative_executable(game, native_dir)
+                    result['entries'].append({
+                        'id': identifier, 'title': title,
+                        'executable': str(native_dir.joinpath(*parts)) if parts else None,
+                        'gameFolder': str(native_dir), 'winePrefix': str(root / 'prefix'),
+                        'check': [a.get('name') for a in game.get('antiCheat') or [] if a.get('linux') == 'check'],
+                        'needsExecutable': parts is None})
+                    continue
             lower, reason = overlay.game_lower(host, game)
             if state is not None and state.get('nativeAt'):
                 # Native copy made: the launcher uses it and the overlay is no longer mounted.

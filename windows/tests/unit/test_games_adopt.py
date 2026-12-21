@@ -10,6 +10,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import shutil
 import tempfile
 import unittest
 
@@ -104,6 +105,24 @@ class Adopt(unittest.TestCase):
         hades = [e for e in result['entries'] if e['title'] == 'Hades'][0]
         self.assertTrue(hades['gameFolder'].endswith('/native'))
         self.assertIn('/native/', hades['executable'])
+
+    def test_copied_game_stays_listed_after_windows_is_gone(self):
+        self.run_adopt()
+        adopt.overlay.native(self.home, self.host)
+        self.writable()
+        shutil.rmtree(self.host / 'Games')
+
+        def refuse(options, target):
+            raise OSError(1, 'Operation not permitted')
+        result = self.run_adopt(mounter=refuse)
+        by_title = {e['title']: e for e in result['entries']}
+        for title in ('Hades', 'Itch', 'Eac'):
+            self.assertIn(title, by_title)
+            found = by_title[title]
+            self.assertTrue(found['gameFolder'].endswith('/native'), title)
+            self.assertIsNotNone(found['executable'], title)
+            self.assertIn('/native/', found['executable'], title)
+            self.assertFalse(found['needsExecutable'], title)
 
     def test_only_sideload_games_that_can_move_are_emitted(self):
         result = self.run_adopt()
