@@ -41,7 +41,7 @@ MANIFEST = '.config/wootc/heroic-sideload.json'
 TARGET = 'heroic-sideload'
 
 
-def relative_executable(game, lower):
+def relative_executable(game, game_folder):
     """Path parts of the game's .exe inside the game folder, or None."""
     raw = game.get('executable')
     if not raw or not isinstance(raw, str):
@@ -58,8 +58,8 @@ def relative_executable(game, lower):
     parts = [p for p in windows.parts if p not in ('', '.')]
     if not parts or '..' in parts or not parts[-1].casefold().endswith('.exe'):
         return None
-    # The file must exist in the (read-only) lower layer; compare case-insensitively.
-    folder = Path(lower)
+    # The file must exist in the given game folder; compare case-insensitively.
+    folder = Path(game_folder)
     resolved = []
     for index, part in enumerate(parts):
         try:
@@ -90,26 +90,15 @@ def adopt(home_path, host, user, account=None, mounter=overlay.system_mount, mou
             identifier = overlay.game_id(game)
             state = by_id.get(identifier)
             root = Path(home.path) / overlay.GAMES / identifier
-            if not (state is not None and state.get('nativeAt')):
-                try:
-                    direct = overlay.read_json(home, f'{overlay.GAMES}/{identifier}/state.json')
-                except (OSError, overlay.Refusal):
-                    direct = None
-                native_dir = root / 'native'
-                if isinstance(direct, dict) and direct.get('nativeAt') and native_dir.is_dir():
-                    parts = relative_executable(game, native_dir)
-                    result['entries'].append({
-                        'id': identifier, 'title': title,
-                        'executable': str(native_dir.joinpath(*parts)) if parts else None,
-                        'gameFolder': str(native_dir), 'winePrefix': str(root / 'prefix'),
-                        'check': [a.get('name') for a in game.get('antiCheat') or [] if a.get('linux') == 'check'],
-                        'needsExecutable': parts is None})
-                    continue
-            lower, reason = overlay.game_lower(host, game)
-            if state is not None and state.get('nativeAt'):
+            # Read the saved state: prepare() leaves out a game whose Windows folder is gone.
+            try:
+                saved = overlay.read_json(home, f'{overlay.GAMES}/{identifier}/state.json')
+            except (OSError, overlay.Refusal):
+                saved = None
+            if overlay.native_ready(home, f'{overlay.GAMES}/{identifier}', saved):
                 # Native copy made: the launcher uses it and the overlay is no longer mounted.
                 native = root / 'native'
-                parts = relative_executable(game, lower) if lower is not None else None
+                parts = relative_executable(game, native)
                 result['entries'].append({
                     'id': identifier, 'title': title,
                     'executable': str(native.joinpath(*parts)) if parts else None,
@@ -117,6 +106,7 @@ def adopt(home_path, host, user, account=None, mounter=overlay.system_mount, mou
                     'check': [a.get('name') for a in game.get('antiCheat') or [] if a.get('linux') == 'check'],
                     'needsExecutable': parts is None})
                 continue
+            lower, reason = overlay.game_lower(host, game)
             if lower is None:
                 result['skipped'].append({'title': title, 'reason': reason})
                 continue

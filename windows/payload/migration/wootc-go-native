@@ -66,7 +66,7 @@ converted_folders() {
 
 # adopted_games_not_native — one "<user>: <title> (<id>)" line per adopted game
 # (any ~/.local/share/wootc/games/<id>/state.json) that has no nativeAt yet,
-# or whose state cannot be read.
+# whose native/ folder is missing or a link, or whose state cannot be read.
 # Such a game still reads its files from Windows, so removing Windows loses it.
 # Homes: WOOTC_GN_HOME when set, else every /home and /var/home account.
 adopted_games_not_native() {
@@ -105,6 +105,8 @@ for name in names:
     elif not state.get('nativeAt'):
         note = '' if state.get('status') == 'ready' else ' — %s: run wootc-games-overlay fresh first' % state.get('status')
         print('%s: %s (%s)%s' % (user, state.get('title') or name, name, note))
+    elif os.path.islink(os.path.join(folder, 'native')) or not os.path.isdir(os.path.join(folder, 'native')):
+        print('%s: %s (%s) — the native copy is missing' % (user, state.get('title') or name, name))
 PY
     done
 }

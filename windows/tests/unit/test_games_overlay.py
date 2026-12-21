@@ -5,12 +5,14 @@ Run with: python3 tests/unit/test_games_overlay.py
 A fake host tree stands in for /run/wootc/host. The mount command is a recorder:
 no overlay is really mounted. The host tree is made read-only, so any write fails.
 """
+import errno
 import hashlib
 import importlib.util
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import stat
 import tempfile
 import unittest
@@ -287,7 +289,6 @@ class Overlay(unittest.TestCase):
 
     def test_native_reports_a_game_whose_windows_folder_is_gone(self):
         entry, root = self.adopted_root()
-        import shutil
         for path in [self.host, *self.host.rglob('*')]:
             path.chmod(path.stat().st_mode | 0o700)
         shutil.rmtree(self.host / 'Games')
@@ -303,6 +304,76 @@ class Overlay(unittest.TestCase):
         overlay.native(self.home, self.host)
         self.assertFalse((root / 'native/data.pak').exists())
         self.assertTrue((root / 'native/Hades.exe').exists())
+
+    def test_native_honours_opaque_folders(self):
+        self.writable()
+        (self.game / 'mods').mkdir()
+        (self.game / 'mods/old.pak').write_bytes(b'old')
+        _, root = self.adopted_root()
+        (root / 'upper/mods').mkdir()
+        (root / 'upper/mods/new.pak').write_bytes(b'new')
+        try:
+            os.setxattr(root / 'upper/mods', 'user.overlay.opaque', b'y')
+        except OSError as error:
+            if error.errno != errno.ENOTSUP:
+                raise
+            self.skipTest('no user xattrs on this filesystem')
+        overlay.native(self.home, self.host)
+        self.assertEqual([p.name for p in (root / 'native/mods').iterdir()], ['new.pak'])
+        self.assertTrue((root / 'native/Hades.exe').exists())
+
+    def test_native_copies_again_when_the_native_folder_was_deleted(self):
+        entry, root = self.adopted_root()
+        overlay.native(self.home, self.host)
+        shutil.rmtree(root / 'native')
+        result = overlay.native(self.home, self.host)
+        self.assertEqual(result['skipped'], [])
+        self.assertEqual([g['id'] for g in result['copied']], [entry['id']])
+        self.assertEqual((root / 'native/Hades.exe').read_bytes(), b'MZ')
+
+    def test_native_does_not_trust_a_link_in_place_of_the_native_folder(self):
+        entry, root = self.adopted_root()
+        overlay.native(self.home, self.host)
+        shutil.rmtree(root / 'native')
+        (root / 'native').symlink_to(self.game)
+        result = overlay.native(self.home, self.host)
+        self.assertEqual([g['id'] for g in result['copied']], [entry['id']])
+        self.assertFalse((root / 'native').is_symlink())
+
+    def test_deleted_native_copy_without_windows_is_reported_as_failed(self):
+        entry, root = self.adopted_root()
+        overlay.native(self.home, self.host)
+        shutil.rmtree(root / 'native')
+        self.writable()
+        shutil.rmtree(self.host / 'Games')
+        result = overlay.native(self.home, self.host)
+        self.assertEqual(result['skipped'], [])
+        self.assertEqual([g['id'] for g in result['failed']], [entry['id']])
+
+    def test_deleted_native_copy_is_forgotten_by_prepare_and_mounts_again(self):
+        entry, root = self.adopted_root()
+        overlay.native(self.home, self.host)
+        shutil.rmtree(root / 'native')
+        self.assertEqual(overlay.mount(self.home, self.host, mounter=self.record_mount), [entry['id']])
+        self.run_prepare()
+        state = json.loads((root / 'state.json').read_text())
+        self.assertNotIn('nativeAt', state)
+        self.assertNotIn('nativePath', state)
+
+    def test_native_reports_a_game_that_prepare_marked_stale(self):
+        entry, root = self.adopted_root()
+        self.writable()
+        (self.game / 'data.pak').write_bytes(b'y' * 200)
+        self.assertEqual(self.run_prepare()['games'][0]['status'], 'stale')
+        result = overlay.native(self.home, self.host)
+        self.assertEqual([g['id'] for g in result['failed']], [entry['id']])
+        self.assertIn('fresh', result['failed'][0]['error'])
+        self.assertFalse((root / 'native').exists())
+
+    def test_native_reports_a_game_that_was_never_prepared(self):
+        result = overlay.native(self.home, self.host)
+        self.assertEqual([g['title'] for g in result['failed']], ['Hades'])
+        self.assertIn('prepare', result['failed'][0]['error'])
 
     def test_native_reports_a_game_that_does_not_fit_and_copies_nothing(self):
         entry, root = self.adopted_root()

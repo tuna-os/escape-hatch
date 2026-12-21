@@ -1005,9 +1005,19 @@ stat -c '%a' '$out/recipe.json' '$out/later'"
     [ -s "$out/recipe.json" ]
 }
 
+# game_gate_fixture: a valid host conf, so that `check` passes on its own and only
+# the game gate can make it fail.
+game_gate_fixture() {
+    export WOOTC_GN_HOSTCONF="$TMP/host-esp.conf"
+    echo 'BOOTLOADER=grub' >"$WOOTC_GN_HOSTCONF"
+    WOOTC_GN_FORCE_LOOP=1 run bash "$GN" check
+    [ "$status" -eq 0 ]
+}
+
 @test "check blocks while an adopted game has not been copied to Linux" {
+    game_gate_fixture
     local games="$WOOTC_GN_HOME/.local/share/wootc/games"
-    mkdir -p "$games/hades-1" "$games/done-2" "$games/stale-3"
+    mkdir -p "$games/hades-1" "$games/done-2/native" "$games/stale-3"
     echo '{"status":"ready","title":"Hades"}' >"$games/hades-1/state.json"
     echo '{"status":"ready","title":"Done","nativeAt":5}' >"$games/done-2/state.json"
     echo '{"status":"stale","title":"Old"}' >"$games/stale-3/state.json"
@@ -1021,6 +1031,7 @@ stat -c '%a' '$out/recipe.json' '$out/later'"
 }
 
 @test "check blocks when an adopted game's state.json cannot be read" {
+    game_gate_fixture
     local games="$WOOTC_GN_HOME/.local/share/wootc/games"
     mkdir -p "$games/bad-4"
     printf '{"status":"rea' >"$games/bad-4/state.json"
@@ -1031,9 +1042,25 @@ stat -c '%a' '$out/recipe.json' '$out/later'"
 }
 
 @test "check passes the game gate once every adopted game has nativeAt" {
+    game_gate_fixture
     local games="$WOOTC_GN_HOME/.local/share/wootc/games"
-    mkdir -p "$games/done-2"
+    mkdir -p "$games/done-2/native"
     echo '{"status":"ready","title":"Done","nativeAt":5}' >"$games/done-2/state.json"
     WOOTC_GN_FORCE_LOOP=1 run bash "$GN" check
+    [ "$status" -eq 0 ]
     [[ "$output" != *"adopted game"* ]]
+}
+
+@test "check blocks when the native copy of a game is gone or is a link" {
+    game_gate_fixture
+    local games="$WOOTC_GN_HOME/.local/share/wootc/games"
+    mkdir -p "$games/gone-5" "$TMP/windows-game"
+    echo '{"status":"ready","title":"Gone","nativeAt":5}' >"$games/gone-5/state.json"
+    WOOTC_GN_FORCE_LOOP=1 run bash "$GN" check
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"Gone (gone-5)"* ]]
+    ln -s "$TMP/windows-game" "$games/gone-5/native"
+    WOOTC_GN_FORCE_LOOP=1 run bash "$GN" check
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"Gone (gone-5)"* ]]
 }

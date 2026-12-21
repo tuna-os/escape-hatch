@@ -96,15 +96,30 @@ class Adopt(unittest.TestCase):
 
     def test_game_with_a_native_copy_points_at_native_without_mounting(self):
         self.run_adopt()
-        games = self.home / '.local/share/wootc/games'
-        for state in games.glob('*/state.json'):
-            data = json.loads(state.read_text())
-            data['nativeAt'] = 5
-            state.write_text(json.dumps(data))
+        adopt.overlay.native(self.home, self.host)
         result = self.run_adopt(mounter=lambda o, t: self.fail('mounted'))
         hades = [e for e in result['entries'] if e['title'] == 'Hades'][0]
         self.assertTrue(hades['gameFolder'].endswith('/native'))
         self.assertIn('/native/', hades['executable'])
+
+    def test_executable_missing_from_the_native_copy_is_not_reported(self):
+        # A game that deleted its .exe on Linux still has it in the Windows folder.
+        first = {e['title']: e for e in self.run_adopt()['entries']}
+        adopt.overlay.native(self.home, self.host)
+        native = Path(first['Hades']['winePrefix']).parent / 'native'
+        (native / 'Hades.exe').unlink()
+        hades = {e['title']: e for e in self.run_adopt()['entries']}['Hades']
+        self.assertEqual(hades['gameFolder'], str(native))
+        self.assertIsNone(hades['executable'])
+        self.assertTrue(hades['needsExecutable'])
+
+    def test_deleted_native_copy_falls_back_to_the_overlay(self):
+        first = {e['title']: e for e in self.run_adopt()['entries']}
+        adopt.overlay.native(self.home, self.host)
+        shutil.rmtree(Path(first['Hades']['winePrefix']).parent / 'native')
+        hades = {e['title']: e for e in self.run_adopt()['entries']}['Hades']
+        self.assertTrue(hades['gameFolder'].endswith('/merged'))
+        self.assertIn('/merged/', hades['executable'])
 
     def test_copied_game_stays_listed_after_windows_is_gone(self):
         self.run_adopt()

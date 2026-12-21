@@ -103,6 +103,20 @@ def read_json(home, relative):
         return None
 
 
+def native_ready(home, root, state):
+    """True when state records a native copy and native/ is really there.
+
+    The user can delete native/ to free space, so nativeAt alone proves nothing.
+    A link in its place is refused: it could point at the Windows drive."""
+    if not isinstance(state, dict) or not state.get('nativeAt'):
+        return False
+    try:
+        with home.directory(f'{root}/native', create=False):
+            return True
+    except (OSError, Refusal):
+        return False
+
+
 def game_lower(host, game):
     """The validated lower layer of an inventory game, or (None, reason)."""
     if not adoptable(game):
@@ -187,9 +201,10 @@ def prepare(home_path, host, user, account=None):
                     pass
                 entry['saves'] = copy_saves(game, record.get('saveFolders') or [], home, prefix_user, host)
             entry['adoptedAt'] = state.get('adoptedAt') or int(time.time())
-            for key in ('nativeAt', 'nativePath'):
-                if state.get(key):
-                    entry[key] = state[key]
+            if native_ready(home, root, state):
+                for key in ('nativeAt', 'nativePath'):
+                    if state.get(key):
+                        entry[key] = state[key]
             home.record(f'{root}/state.json', entry)
             result['games'].append(entry)
         return result
@@ -240,8 +255,8 @@ def mount(home_path, host, account=None, mounter=system_mount, mounted=is_mounte
                 state = read_json(home, f'{root}/state.json') or {}
                 if state.get('status') != 'ready' or fingerprint(lower) != state.get('version'):
                     continue
-                if state.get('nativeAt'):
-                    continue  # the native copy is used; never mount the overlay again
+                if native_ready(home, root, state):
+                    continue  # the native copy is used; do not mount the overlay
                 with contextlib.ExitStack() as stack:
                     base = stack.enter_context(home.directory(root, create=False))
                     fds = {n: stack.enter_context(home.directory(f'{root}/{n}', create=False))
@@ -368,8 +383,9 @@ def merged_entries(lower, upper):
 def native(home_path, host, account=None, free=None):
     """Copy the merged view of every ready game to games/<id>/native/.
 
-    A game that already has nativeAt is skipped. A game that does not fit with
-    NATIVE_MARGIN to spare is reported as no-space and not copied."""
+    A game whose native copy is there is skipped; a deleted copy is made again.
+    A game that does not fit with NATIVE_MARGIN to spare is reported as no-space
+    and not copied. An adoptable game that is not ready is reported as failed."""
     host = Path(host)
     home = safety.Home(account_for(home_path, account))
     result = {'copied': [], 'skipped': [], 'no-space': [], 'failed': []}
@@ -381,14 +397,18 @@ def native(home_path, host, account=None, free=None):
             identifier = game_id(game)
             root = f'{GAMES}/{identifier}'
             state = read_json(home, f'{root}/state.json') or {}
-            if state.get('status') != 'ready':
-                continue
-            if lower is None and not state.get('nativeAt'):
-                result['failed'].append({'id': identifier, 'title': title, 'error': reason})
-                continue
-            if state.get('nativeAt'):
+            if native_ready(home, root, state):
                 result['skipped'].append({'id': identifier, 'title': title, 'reason': 'already native',
                                           'nativePath': state.get('nativePath')})
+                continue
+            if lower is None:
+                if state:  # without a state the game was never adopted
+                    result['failed'].append({'id': identifier, 'title': title, 'error': reason})
+                continue
+            if state.get('status') != 'ready':
+                result['failed'].append({'id': identifier, 'title': title,
+                                         'error': 'Windows changed the game; run fresh and prepare first'
+                                         if state else 'the game is not prepared; run prepare first'})
                 continue
             try:
                 if fingerprint(lower) != state.get('version'):
