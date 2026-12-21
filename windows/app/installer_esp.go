@@ -72,6 +72,10 @@ func setupSignedChain(espPath string, cfg InstallConfig) error {
 	fedoraEFI := filepath.Join(espPath, "EFI", "fedora")
 	wootcEFI := filepath.Join(espPath, "EFI", "wootc")
 	grubCfg := filepath.Join(fedoraEFI, "grub.cfg")
+	filesystem, err := e2eFilesystemCmdline()
+	if err != nil {
+		return err
+	}
 
 	// D1 guard: a machine dual-booting a real Fedora-family install owns
 	// EFI\fedora — overwriting its grub.cfg would break that Linux. Refuse
@@ -214,6 +218,7 @@ func setupSignedChain(espPath string, cfg InstallConfig) error {
 	if cfg.ComposeFS {
 		installMode += " wootc.composefs=1"
 	}
+	installMode += filesystem
 	// MOK enrollment is OPT-IN per image (#248): catalog entries whose image
 	// carries the distribution's signing key (mokEnroll) need the one-time
 	// MokManager step — for a kernel the Fedora shim cannot verify
@@ -254,6 +259,10 @@ func setupSignedChain(espPath string, cfg InstallConfig) error {
 
 func setupSystemdBoot(espPath string, cfg InstallConfig) error {
 	asset, err := systemdBootAsset()
+	if err != nil {
+		return err
+	}
+	filesystem, err := e2eFilesystemCmdline()
 	if err != nil {
 		return err
 	}
@@ -339,7 +348,7 @@ func setupSystemdBoot(espPath string, cfg InstallConfig) error {
 	if cfg.ComposeFS {
 		compose = " wootc.composefs=1"
 	}
-	entry := deployerLoaderEntry(bootMenuLabel(effectiveBranding()), cfg.ImageRef, cfg.Hostname, luksCmdline(cfg)+compose+requireBundleCmdline(cfg))
+	entry := deployerLoaderEntry(bootMenuLabel(effectiveBranding()), cfg.ImageRef, cfg.Hostname, luksCmdline(cfg)+compose+filesystem+requireBundleCmdline(cfg))
 	return os.WriteFile(filepath.Join(loaderEntries, "wootc-deployer.conf"), []byte(entry), 0o644)
 }
 

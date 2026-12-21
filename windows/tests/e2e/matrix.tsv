@@ -70,6 +70,11 @@ full	ubuntu-gnome-win10pro	ghcr.io/tuna-os/grouper:gnome	10	pro	W269N-WFGWX-YVC9
 full	debian-sid-gnome-win10pro	ghcr.io/tuna-os/flounder:gnome-sid	10	pro	W269N-WFGWX-YVC9B-4J6C9-T83GX
 
 full	bluefin-stable-win10pro	ghcr.io/ublue-os/bluefin:stable	10	pro	W269N-WFGWX-YVC9B-4J6C9-T83GX
+# "Replace Windows" follow-up (#416): full GUI install required for stage 1.
+# The btrfs case carries its filesystem override through the E2E-only native
+# installer environment; real installer choices remain unchanged.
+full	replace-windows-fedora-gnome-win11pro	ghcr.io/tuna-os/bonito:gnome	11	pro	W269N-WFGWX-YVC9B-4J6C9-T83GX	gui_install=on,replace_windows=on
+full	replace-windows-fedora-gnome-win11pro-btrfs	ghcr.io/tuna-os/bonito:gnome	11	pro	W269N-WFGWX-YVC9B-4J6C9-T83GX	gui_install=on,replace_windows=on,filesystem=btrfs
 # ── image axis (Win 11 Pro) — every family/bootloader/desktop ──
 full	el10-kde-win11pro	ghcr.io/tuna-os/yellowfin:kde	11	pro	W269N-WFGWX-YVC9B-4J6C9-T83GX
 full	el10-xfce-win11pro	ghcr.io/tuna-os/yellowfin:xfce	11	pro	W269N-WFGWX-YVC9B-4J6C9-T83GX
