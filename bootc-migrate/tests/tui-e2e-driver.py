@@ -204,6 +204,7 @@ class TuiDriver:
             self.record_file.write(json.dumps(header) + "\n")
         self.snapshot_dir = snapshot_dir
         self.snapshot_count = 0
+        self.exit_code = None
         if snapshot_dir:
             os.makedirs(snapshot_dir, exist_ok=True)
         # Monotonic time of the last pty output chunk (see synced_check).
@@ -264,11 +265,26 @@ class TuiDriver:
         return True
 
     def _find(self, patterns):
+        if isinstance(patterns, str):
+            patterns = [patterns]
         rows = self.screen.rows_text()
         for i, pat in enumerate(patterns):
             if any(pat in row for row in rows):
                 return i
         return None
+
+    def _poll_exit(self):
+        """Return and cache the child's exit code when it has exited."""
+        if self.exit_code is not None:
+            return self.exit_code
+        pid, status = os.waitpid(self.pid, os.WNOHANG)
+        if pid != self.pid:
+            return None
+        if os.WIFEXITED(status):
+            self.exit_code = os.WEXITSTATUS(status)
+        else:
+            self.exit_code = 128 + os.WTERMSIG(status)
+        return self.exit_code
 
     def _wait(self, check, timeout: float, label: str):
         """Run the passive-then-repaint wait loop until `check()` returns
@@ -276,27 +292,45 @@ class TuiDriver:
         passively first: a fresh screen's own draw usually carries what
         we're looking for, and nudging a repaint while the key that
         triggered the transition is still in flight can make the TUI
-        drop it (see last_winch). EOF is not fatal — the final screen
-        state is still scanned."""
+        drop it (see last_winch). If the child exits before the expected
+        screen appears, report its status rather than waiting for timeout.
+        EOF can precede waitpid's report, so keep polling briefly."""
         start = time.monotonic()
         deadline = start + timeout
         last_heartbeat = start
         next_repaint = start + 1.0
         eof = False
+        eof_deadline = None
         while True:
             result = check()
             if result is not None:
                 return result
             now = time.monotonic()
-            if now >= deadline or eof:
+            if now >= deadline:
                 return None
+            if eof and now >= eof_deadline:
+                self.fail(
+                    f"PTY reached EOF while waiting for {label}; "
+                    "child exit status unavailable"
+                )
             if now - last_heartbeat >= 30:
                 log(f"still waiting for {label} ({int(deadline - now)}s left)")
                 last_heartbeat = now
-            if now >= next_repaint:
+            if not eof and now >= next_repaint:
                 self.force_repaint()
                 next_repaint = now + 5
-            eof = not self._drain(min(0.5, deadline - now))
+            if eof:
+                time.sleep(0.05)
+            else:
+                eof = not self._drain(min(0.5, deadline - now))
+                if eof:
+                    eof_deadline = time.monotonic() + 1.0
+            exit_code = self._poll_exit()
+            if exit_code is not None:
+                result = check()
+                if result is not None:
+                    return result
+                self.fail(f"TUI exited with status {exit_code} while waiting for {label}")
 
     def try_find(self, patterns, timeout: float):
         """Wait for any of `patterns` on the screen; None on timeout.
@@ -446,12 +480,10 @@ class TuiDriver:
     def wait_exit(self, timeout: float) -> int:
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
-            pid, status = os.waitpid(self.pid, os.WNOHANG)
-            if pid == self.pid:
+            exit_code = self._poll_exit()
+            if exit_code is not None:
                 self._drain(0.1)
-                if os.WIFEXITED(status):
-                    return os.WEXITSTATUS(status)
-                return 128 + os.WTERMSIG(status)
+                return exit_code
             self._drain(0.3)
         self.fail(f"TUI did not exit within {timeout:.0f}s")
         return 1  # unreachable

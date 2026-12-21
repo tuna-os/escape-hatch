@@ -73,9 +73,10 @@ The Bluefin sources are `ghcr.io/ublue-os/bluefin:stable` (Fedora 45) and `:lts`
 | Fedora Workstation → Bluefin (`package-install`) | Fedora Workstation package layout with separate `/boot`, GNOME/GDM, desktop state and Flatpak fixtures | exploratory (#380) |
 | Ubuntu Cloud → `fedora-bootc:43` (`package-install`) | official Ubuntu ext4/dpkg cloud image, `--accept-cross-base`, and cross-family `/etc` policy | exploratory (#380) |
 
-The TUI driver aborts a screen wait as soon as `Migration Failed` appears,
-instead of waiting for that wait's timeout. The `wizard-expect-failure`
-self-test explicitly expects the failure screen and still passes.
+The TUI driver aborts a screen wait when `Migration Failed` appears or the
+child exits, reporting its exit status instead of waiting for the timeout.
+The `wizard-expect-failure` self-test explicitly expects the failure screen
+and still passes.
 
 ### Package-based base images (`E2E_MODE=package-install`)
 
@@ -365,7 +366,7 @@ docs updated), update `canary-baseline.tsv` in the same PR that absorbs it.
 - Cancelled runs show as failed checks.
 - Disk sizing affects guest behavior. A lack of disk space creates false errors.
 - Mount errors on new-gen hosts are expected in phases 4 and 5 until PR #76 lands.
-- The LVM-on-LUKS cell uses tight disk space (60 GB). Check for disk space
+- The LVM-on-LUKS cell uses tight disk space (80 GB). Check for disk space
   exhaustion before you diagnose regressions.
 
 - **Retry taxonomy:** Retry a cell after a GHCR connection reset or ENOSPC
@@ -379,7 +380,7 @@ docs updated), update `canary-baseline.tsv` in the same PR that absorbs it.
   The cells explain their disk sizes in bootc-migrate-e2e-tests.yml.
 - **Mount errors on new-gen hosts:** Phases 4/5 use podman fallbacks until
   PR #76 lands. Do not treat those expected mount errors as the failure signal.
-- **The LVM-on-LUKS cell has the least free space.** Its disk is 60G. It
+- **The LVM-on-LUKS cell has the least free space.** Its disk is 80G. It
   contains a BIOS-boot partition, an ESP, separate `/boot`, and a fixed 4G
   `/var` LV before root. Check for ENOSPC first. Then investigate other regressions.
 

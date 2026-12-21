@@ -126,10 +126,10 @@
   # dakota:stable's own NFS failures; see the top of this file.
   allowed_failed_units: nfs-idmapd.service rpc-statd.service nfs-mountd.service
   filesystem: xfs+lvm+crypt
-  # Was 40G — still ENOSPC'd during Phase-2 image pull twice (#42).
+  # 60G still ENOSPC'd during Phase-2 image pulls; use 80G for headroom (#42).
   # The BIOS-boot + ESP + separate /boot partitions and the fixed
   # 4G /var LV all come out of this before root sees any of it.
-  disk_size: 60G
+  disk_size: 80G
 # #167 B2-B4: the disk layout the Bluefin ISO's Anaconda installs, which is
 # what nearly every Bluefin user has: ESP + ext4 /boot + btrfs with the
 # subvolumes root, home and var, mounted by fstab (run-e2e.sh

@@ -68,7 +68,7 @@ The Bluefin sources are the `ghcr.io/ublue-os/bluefin*` images that users run (#
 | ext4 + composefs | bluefin:lts | dakota:stable | ext4 | 60G |
 | Other Bluefin images (5 cells, non-gating, #167 A2-A7) | bluefin:gts, :latest, bluefin-dx:stable, bluefin-nvidia-open:stable, bluefin-dx-nvidia-open:stable | dakota:stable (NVIDIA images: dakota-nvidia:stable) | btrfs | 60G |
 | LUKS + xfs | bluefin:lts | dakota:stable | xfs+crypt | 60G |
-| LVM-on-LUKS + /var | bluefin:lts | dakota:stable | xfs+lvm+crypt | 60G |
+| LVM-on-LUKS + /var | bluefin:lts | dakota:stable | xfs+lvm+crypt | 80G |
 | Anaconda layout (`anaconda-btrfs`, non-gating) | ublue-os/bluefin:stable | dakota:stable | ESP + ext4 /boot + btrfs root/home/var subvolumes | 60G |
 | Anaconda layout + LUKS2 (`anaconda-btrfs+crypt`, non-gating; one cell with `tpm_unlock`) | ublue-os/bluefin:stable | dakota:stable | as above, btrfs in LUKS2 | 60G |
 | ostree re-base (`E2E_MODE=ostree-rebase`) | bluefin:stable | dakota:stable | btrfs | 40G |
