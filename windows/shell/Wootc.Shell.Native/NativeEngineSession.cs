@@ -25,17 +25,11 @@ internal sealed class NativeEngineSession : IConfigurationEngineSession, IInstal
     private volatile bool disconnected;
     private Exception? receiveFailure;
     private readonly Action<string, Exception?>? observe;
-    // An assessment session whose elevated engine also listens for one install
-    // connection. This session stays open (reads, E2E drive channel) while the
-    // install connection is made. Closing it ends only the connection; the
-    // connector owns the engine process.
-    private readonly bool retainEngine;
 
-    public NativeEngineSession(Stream pipe, Process engine, Action<string, Exception?>? observe = null, string? expectedBrand = null, string? installSession = null, bool retainEngine = false) : this(pipe, engine, TimeSpan.FromSeconds(30), observe, expectedBrand, installSession, retainEngine) { }
+    public NativeEngineSession(Stream pipe, Process engine, Action<string, Exception?>? observe = null, string? expectedBrand = null, string? installSession = null) : this(pipe, engine, TimeSpan.FromSeconds(30), observe, expectedBrand, installSession) { }
 
-    internal NativeEngineSession(Stream pipe, Process engine, TimeSpan disconnectTimeout, Action<string, Exception?>? observe = null, string? expectedBrand = null, string? installSession = null, bool retainEngine = false)
+    internal NativeEngineSession(Stream pipe, Process engine, TimeSpan disconnectTimeout, Action<string, Exception?>? observe = null, string? expectedBrand = null, string? installSession = null)
     {
-        this.retainEngine = retainEngine;
         this.installSession = installSession;
         this.pipe = pipe;
         this.expectedBrand = expectedBrand;
@@ -362,10 +356,6 @@ internal sealed class NativeEngineSession : IConfigurationEngineSession, IInstal
             await pipe.DisposeAsync(); // Engine disconnect cancels the production pipeline.
         }
         await reader;
-        // The engine of a retained assessment session outlives it (it waits
-        // for one install connection, then ends on its own, or when this
-        // shell ends or after its idle time); the connector owns the process.
-        if (retainEngine) return;
         // Preserve the retained process and session authority if cleanup is
         // pending. The controller blocks retries; a later Dispose retries wait.
         using var deadline = new CancellationTokenSource(disconnectTimeout);

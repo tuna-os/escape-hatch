@@ -6,9 +6,9 @@ namespace Wootc.Shell.Core;
 public enum InstallGateState { Idle, Preparing, Granted, Refused, Confirming, Started, Failed, Cancelling, Cancelled, Finished, Restarting }
 
 // Install is enabled only by an engine grant for the exact plan on screen.
-// Each plan gets its own install-purpose session; the first can share the
-// assessment elevation, while a changed form needs a new engine. Confirming
-// uses the grant's intent once: success or failure, a retry needs a new plan.
+// Each plan gets its own install-purpose session (a new elevation); a changed
+// form discards the grant and that session. Confirming uses the grant's
+// intent once: success or failure, a retry needs a new plan.
 public sealed class InstallGate : IAsyncDisposable
 {
     private static readonly Regex LowerHex32 = new("^[0-9a-f]{32}$", RegexOptions.CultureInvariant);

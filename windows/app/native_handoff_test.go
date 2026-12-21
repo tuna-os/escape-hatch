@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -11,14 +12,38 @@ import (
 const handoffFirst = "0123456789abcdef0123456789abcdef"
 
 func TestNativeSessionsServeOneInstallSessionThenReturn(t *testing.T) {
-	var order []string
-	installs := 0
-	err := runNativeSessions(context.Background(),
-		func(context.Context) error { order = append(order, "assessment"); return nil },
-		func(_, _ context.Context) error { installs++; order = append(order, "install"); return nil },
-		time.Minute)
-	if err != nil || installs != 1 || strings.Join(order, ",") != "assessment,install" {
-		t.Fatalf("order %v installs %d err %v", order, installs, err)
+	var assessments, installs atomic.Int32
+	installStarted := make(chan struct{})
+	releaseInstall := make(chan struct{})
+	installReturned := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- runNativeSessions(context.Background(),
+			func(context.Context) error { assessments.Add(1); return nil },
+			func(_, _ context.Context) error {
+				installs.Add(1)
+				close(installStarted)
+				<-releaseInstall
+				close(installReturned)
+				return nil
+			},
+			time.Minute)
+	}()
+	<-installStarted
+	select {
+	case err := <-done:
+		t.Fatalf("run returned before the install callback: %v", err)
+	case <-time.After(20 * time.Millisecond):
+	}
+	close(releaseInstall)
+	err := <-done
+	select {
+	case <-installReturned:
+	default:
+		t.Fatal("run returned before the install callback finished")
+	}
+	if err != nil || assessments.Load() == 0 || installs.Load() != 1 {
+		t.Fatalf("assessments %d installs %d err %v", assessments.Load(), installs.Load(), err)
 	}
 }
 

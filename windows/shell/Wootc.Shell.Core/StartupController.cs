@@ -7,8 +7,7 @@ public enum ConnectionState { Offline, RequestingPermission, Ready, PermissionDe
 public enum ConnectionOutcome { Connected, PermissionDeclined, Incompatible, Unavailable }
 public sealed record StartupSnapshot(InstallStatus Status, RecoveryVerdict? Recovery, LifecycleState? LastRun = null, InstallRecoverySummary? InstallRecovery = null);
 // Install selects a separate install-purpose engine session. The assessment
-// connection never becomes one; it may share an elevated process with one
-// fresh install session.
+// connection never becomes one; a new elevation and session are required.
 public sealed record ConnectRequest(string SessionId, bool Install = false);
 public sealed record ConnectionAttempt(ConnectionOutcome Outcome, IEngineSession? Session = null, string? Reason = null);
 
@@ -158,7 +157,7 @@ public sealed class StartupController : IAsyncDisposable, IE2EDriveChannel
         {
             if (Connection != ConnectionState.Ready || session is not IConfigurationEngineSession reader)
                 throw new InvalidOperationException("Authenticated configuration session is unavailable");
-            return await CallSessionAsync(() => reader.ReadConfigurationAsync(cancellationToken, requestFlushed), cancellationToken);
+            return await reader.ReadConfigurationAsync(cancellationToken, requestFlushed);
         }
         finally { connectionGate.Release(); }
     }
@@ -170,60 +169,33 @@ public sealed class StartupController : IAsyncDisposable, IE2EDriveChannel
         {
             if (Connection != ConnectionState.Ready || session is not IConfigurationEngineSession reader)
                 throw new InvalidOperationException("Authenticated configuration session is unavailable");
-            return await CallSessionAsync(() => reader.ReadInstallSpaceAsync(imageRef, storageDrive, cancellationToken), cancellationToken);
+            return await reader.ReadInstallSpaceAsync(imageRef, storageDrive, cancellationToken);
         }
         finally { connectionGate.Release(); }
     }
 
     // The drive loop never waits behind a connection or configuration read:
     // a busy controller fails this tick, and the loop tries again.
-    private async Task<T> DriveAsync<T>(Func<IDriveEngineSession, Task<T>> call, CancellationToken cancellationToken)
+    private async Task<T> DriveAsync<T>(Func<IDriveEngineSession, Task<T>> call)
     {
         if (!await connectionGate.WaitAsync(0)) throw new InvalidOperationException("The engine connection is busy");
         try
         {
             if (Connection != ConnectionState.Ready || session is not IDriveEngineSession drive)
                 throw new InvalidOperationException("Authenticated drive channel is unavailable");
-            return await CallSessionAsync(() => call(drive), cancellationToken);
+            return await call(drive);
         }
         finally { connectionGate.Release(); }
     }
 
     public Task<string> ReadDirectiveAsync(CancellationToken cancellationToken) =>
-        DriveAsync(drive => drive.ReadDriveDirectiveAsync(cancellationToken), cancellationToken);
+        DriveAsync(drive => drive.ReadDriveDirectiveAsync(cancellationToken));
 
     public Task ReportAsync(string state, CancellationToken cancellationToken) =>
-        DriveAsync(async drive => { await drive.ReportDriveAsync(state, cancellationToken); return true; }, cancellationToken);
+        DriveAsync(async drive => { await drive.ReportDriveAsync(state, cancellationToken); return true; });
 
     public Task ReadyAsync(string state, CancellationToken cancellationToken) =>
-        DriveAsync(async drive => { await drive.ReportDriveReadyAsync(state, cancellationToken); return true; }, cancellationToken);
-
-    private async Task<T> CallSessionAsync<T>(Func<Task<T>> call, CancellationToken cancellationToken)
-    {
-        try { return await call(); }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
-        catch (Exception error)
-        {
-            Connection = ConnectionState.DisconnectPending;
-            try
-            {
-                if (session is not null)
-                {
-                    await session.DisposeAsync();
-                    session = null;
-                }
-                Connection = ConnectionState.Unavailable;
-                Problem = error.Message;
-                Route = StartupRoute.Assessment;
-                Snapshot = null;
-            }
-            catch (Exception cleanupError)
-            {
-                Problem = $"The engine has not completed disconnect: {cleanupError.Message}";
-            }
-            throw;
-        }
-    }
+        DriveAsync(async drive => { await drive.ReportDriveReadyAsync(state, cancellationToken); return true; });
 
     private async Task DisconnectAsync()
     {

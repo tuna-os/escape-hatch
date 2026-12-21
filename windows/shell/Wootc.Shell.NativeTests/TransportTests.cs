@@ -92,29 +92,6 @@ public sealed class TransportTests
         }
     }
 
-    // The engine of an assessment connection also listens for the install
-    // connection. Ending the assessment connection leaves that engine alive and
-    // does not wait for it, so the connector can reuse it for the install.
-    [Fact]
-    public async Task DisposingARetainedAssessmentSessionLeavesItsEngineRunning()
-    {
-        using var owned = Process.Start(new ProcessStartInfo("cmd.exe", "/c pause") { UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true, CreateNoWindow = true })!;
-        _ = owned.Handle;
-        try
-        {
-            var session = new NativeEngineSession(Stream.Null, owned, TimeSpan.FromMilliseconds(100), retainEngine: true);
-            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-            await session.DisposeAsync().AsTask().WaitAsync(deadline.Token);
-            Assert.False(owned.HasExited);
-        }
-        finally
-        {
-            // This is only our test-owned cmd.exe handle, never an installer PID scan.
-            try { if (!owned.HasExited) { owned.StandardInput.Close(); if (!owned.WaitForExit(2000)) { owned.Kill(); owned.WaitForExit(2000); } } }
-            catch (InvalidOperationException) { }
-        }
-    }
-
     private sealed class CleanupConnector(IEngineSession first) : IEngineConnector
     {
         public int Calls { get; private set; }
@@ -285,82 +262,6 @@ public sealed class TransportTests
 // what its retained handle shows: session and protected engine path.
 public sealed class StandardAccountEngineTests
 {
-    [Fact]
-    public void InstallConsumesALiveRetainedEngineOnceWithoutFallingBackToRunas()
-    {
-        const string enginePath = @"C:\Program Files\Wootc\wootc.exe";
-        using var process = Process.GetCurrentProcess();
-        var slot = new NativeRetainedEngineSlot();
-        var retained = new NativeRetainedEngine(process, enginePath, new string('a', 32));
-        slot.Replace(retained);
-
-        var selected = NativeEngineConnector.TakeReusableForInstall(slot, enginePath, out var retired);
-
-        Assert.Same(retained, selected);
-        Assert.Null(retired);
-        // ConnectAsync launches with runas only when this selection is null.
-        Assert.Null(NativeEngineConnector.TakeReusableForInstall(slot, enginePath, out _));
-    }
-
-    [Fact]
-    public void InstallDoesNotReuseAnExitedOrDifferentProtectedEngine()
-    {
-        const string enginePath = @"C:\Program Files\Wootc\wootc.exe";
-        using var process = Process.GetCurrentProcess();
-        var changedPathSlot = new NativeRetainedEngineSlot();
-        var differentPath = new NativeRetainedEngine(process, @"C:\Other\wootc.exe", new string('b', 32));
-        changedPathSlot.Replace(differentPath);
-        Assert.Null(NativeEngineConnector.TakeReusableForInstall(changedPathSlot, enginePath, out var wrongPath));
-        Assert.Same(differentPath, wrongPath);
-
-        using var exited = Process.Start(new ProcessStartInfo("cmd.exe", "/c exit")
-        {
-            UseShellExecute = false,
-            CreateNoWindow = true,
-        })!;
-        exited.WaitForExit();
-        var exitedSlot = new NativeRetainedEngineSlot();
-        var dead = new NativeRetainedEngine(exited, enginePath, new string('c', 32));
-        exitedSlot.Replace(dead);
-        Assert.Null(NativeEngineConnector.TakeReusableForInstall(exitedSlot, enginePath, out var stale));
-        Assert.Same(dead, stale);
-    }
-
-    [Fact]
-    public async Task RetiringAReplacedEngineStopsItsExactProcess()
-    {
-        using var process = Process.Start(new ProcessStartInfo("cmd.exe", "/c pause")
-        {
-            UseShellExecute = false,
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            CreateNoWindow = true,
-        })!;
-        _ = process.Handle;
-        int processId = process.Id;
-        try
-        {
-            await NativeEngineConnector.RetireAsync(new NativeRetainedEngine(process, @"C:\Program Files\Wootc\wootc.exe", new string('d', 32)));
-        }
-        finally
-        {
-            try
-            {
-                using var remaining = Process.GetProcessById(processId);
-                if (!remaining.HasExited)
-                {
-                    remaining.Kill();
-                    await remaining.WaitForExitAsync();
-                }
-            }
-            catch (ArgumentException) { }
-        }
-        bool exited;
-        try { using var observed = Process.GetProcessById(processId); exited = observed.HasExited; }
-        catch (ArgumentException) { exited = true; }
-        Assert.True(exited);
-    }
-
     [Fact]
     public void TheAdministratorsEngineMustBeThePackagedEngineInThisSession()
     {
