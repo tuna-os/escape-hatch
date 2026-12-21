@@ -5,9 +5,10 @@ Read at deploy time so the page never carries a hand-copied list. `prebuilt`
 stays in the schema and is always empty: R2 holds no ISOs, and the page builds
 each one from its GHCR image or hands it to Media Writer.
   - Escape Hatch: the newest non-draft, non-prerelease GitHub release
-    tagged media-writer-v*, keyed by platform. tuna-os/media-writer is asked
-    first; until it has published one, the releases tuna-os/iso-builder made
-    before the move are used, so the page never loses its app route.
+    tagged media-writer-v*, keyed by platform. tuna-os/escape-hatch (formerly
+    tuna-os/media-writer) is asked first; until it has published one, the
+    releases tuna-os/iso-builder made before the move are used, so the page
+    never loses its app route.
 
 A release list that cannot be read leaves the app out and prints a GitHub
 Actions warning: the page then offers fewer routes, never a dead link.
@@ -21,8 +22,9 @@ import os
 import sys
 import urllib.request
 
-RELEASES_URL = "https://api.github.com/repos/tuna-os/media-writer/releases?per_page=30"
-RELEASE_HOST = "https://github.com/tuna-os/media-writer/releases/download/"
+# GitHub answers for a renamed repository with download URLs on the new name.
+RELEASES_URL = "https://api.github.com/repos/tuna-os/escape-hatch/releases?per_page=30"
+RELEASE_HOST = "https://github.com/tuna-os/escape-hatch/releases/download/"
 # Searched in order; the first source with a usable release wins.
 RELEASE_SOURCES = (
     (RELEASES_URL, RELEASE_HOST),

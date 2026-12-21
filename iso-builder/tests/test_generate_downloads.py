@@ -18,7 +18,7 @@ def test_no_prebuilt_iso_is_ever_linked(tmp_path, monkeypatch):
     assert doc["schemaVersion"] == 1 and doc["prebuilt"] == {}
 
 
-def release(tag, assets, draft=False, prerelease=False, repo="media-writer"):
+def release(tag, assets, draft=False, prerelease=False, repo="escape-hatch"):
     return {"tag_name": tag, "draft": draft, "prerelease": prerelease, "assets": [
         {"name": name, "size": 1, "state": "uploaded",
          "browser_download_url": f"https://github.com/tuna-os/{repo}/releases/download/{tag}/{name}"}
@@ -71,7 +71,7 @@ def test_no_media_writer_release_means_no_app_route():
 def test_assets_hosted_outside_the_media_writer_repository_are_not_linked():
     rel = release("media-writer-v1.0.0", ["TunaOS-Media-Writer-macOS.dmg"])
     rel["assets"][0]["browser_download_url"] = rel["assets"][0]["browser_download_url"].replace(
-        "tuna-os/media-writer", "tuna-os/iso-builder")
+        "tuna-os/escape-hatch", "tuna-os/iso-builder")
     assert gen.media_writer_from_releases([rel]) is None
 
 
@@ -90,3 +90,14 @@ def test_only_trusted_signing_hides_the_first_launch_hint():
 
     unsigned_release = release("media-writer-v1.0.0", ["TunaOS-Media-Writer-macOS.dmg"])
     assert gen.media_writer_from_releases([unsigned_release], fetch=broken)["assets"]["macos"]["signed"] is False
+
+
+def test_releases_of_the_renamed_repository_are_used():
+    # tuna-os/media-writer is now tuna-os/escape-hatch: the API (also through the
+    # old URL) returns download URLs on the new name. They must be linked rather
+    # than falling back to the pre-move tuna-os/iso-builder release.
+    (_, new_host), _ = gen.RELEASE_SOURCES
+    rel = release("media-writer-v0.26.1", ["TunaOS-Media-Writer-macOS.dmg"], repo="escape-hatch")
+    writer = gen.media_writer_from_releases([rel], fetch=lambda url: {}, host=new_host)
+    assert writer["version"] == "0.26.1"
+    assert writer["assets"]["macos"]["url"].startswith("https://github.com/tuna-os/escape-hatch/releases/download/")
