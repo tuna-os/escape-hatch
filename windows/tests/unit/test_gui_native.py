@@ -619,6 +619,38 @@ class MsixChecklistTests(unittest.TestCase):
         present = self.item('msix_drive_mode_failure "$OUT"', OUT='machine-env: WOOTC_E2E_DRIVE=1 WOOTC_PRELOAD=0')
         self.assertNotEqual(present.returncode, 0)
 
+    def test_unrecognized_machine_environment_output_is_not_a_checklist_failure(self):
+        result = self.item('msix_drive_mode_failure "$OUT"', OUT='QGA returned no machine environment')
+        self.assertEqual(result.returncode, 2)
+        self.assertNotIn('FAIL: checklist item 4:', result.stdout)
+
+    def test_failed_qga_machine_environment_query_is_infrastructure_failure(self):
+        result = self.item(
+            'qga_powershell() { printf "guest agent unavailable\\n"; return 37; }; '
+            'infra_fail() { printf "INFRA: %s\\n" "$*"; }; '
+            'product_fail() { printf "PRODUCT: %s\\n" "$*"; }; '
+            'msix_drive_mode_check'
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('INFRA:', result.stdout)
+        self.assertIn('QGA', result.stdout)
+        self.assertIn('37', result.stdout)
+        self.assertIn('guest agent unavailable', result.stdout)
+        self.assertNotIn('FAIL: checklist item 4:', result.stdout)
+        self.assertNotIn('PRODUCT:', result.stdout)
+
+    def test_successful_qga_query_with_missing_settings_is_checklist_failure(self):
+        result = self.item(
+            'qga_powershell() { printf "machine-env: WOOTC_E2E_DRIVE=0 WOOTC_PRELOAD=0\\n"; }; '
+            'infra_fail() { printf "INFRA: %s\\n" "$*"; }; '
+            'product_fail() { printf "PRODUCT: %s\\n" "$*"; }; '
+            'msix_drive_mode_check'
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('FAIL: checklist item 4:', result.stdout)
+        self.assertIn('PRODUCT:', result.stdout)
+        self.assertNotIn('INFRA:', result.stdout)
+
     def test_the_package_removal_proof_needs_every_claim(self):
         good = '\r\n'.join(['msix-removed: registered=0', 'msix-folder: gone', 'msix-scheme: unresolved',
                             'wootc-state: install=absent state=absent', 'msix-removal-done', ''])

@@ -45,8 +45,37 @@ msix_item() {
 # checklist item, not an unexplained GUI timeout.
 msix_drive_mode_failure() {
     local out="${1//$'\r'/}"
-    printf '%s\n' "$out" | grep -qx 'machine-env: WOOTC_E2E_DRIVE=1 WOOTC_PRELOAD=0' && return 1
+    [[ "$out" =~ ^machine-env:\ WOOTC_E2E_DRIVE=([01]?)\ WOOTC_PRELOAD=([01]?)$ ]] || return 2
+    [[ "${BASH_REMATCH[1]}" == 1 && "${BASH_REMATCH[2]}" == 0 ]] && return 1
     msix_item FAIL 4 "the machine drive-mode environment is missing; the readiness marker was not written"
+}
+
+# Query the guest before classifying a missing readiness marker. A failed
+# QGA call is an infrastructure error, not evidence about the package.
+msix_drive_mode_check() {
+    local machine_env query_rc check_rc
+    if machine_env=$(qga_powershell '$ErrorActionPreference = "Stop"
+$e = Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment"
+Write-Output ("machine-env: WOOTC_E2E_DRIVE=" + $e.WOOTC_E2E_DRIVE + " WOOTC_PRELOAD=" + $e.WOOTC_PRELOAD)' 2>&1); then
+        if msix_drive_mode_failure "$machine_env"; then
+            product_fail msix-item-4 "MSIX checklist item 4: machine drive mode was missing when the packaged shell was launched"
+            return 1
+        else
+            check_rc=$?
+            if [ "$check_rc" -ne 1 ]; then
+                infra_fail "MSIX checklist item 4: QGA returned an unrecognized machine drive-mode response"
+                printf '%s\n' "$machine_env" | sed 's/^/  QGA response: /'
+                return 1
+            fi
+        fi
+    else
+        query_rc=$?
+        infra_fail "MSIX checklist item 4: QGA failed querying the machine drive-mode environment (exit $query_rc)"
+        if [ -n "$machine_env" ]; then
+            printf '%s\n' "$machine_env" | sed 's/^/  QGA response: /'
+        fi
+        return 1
+    fi
 }
 
 # The items no VM run does. Never a silent skip.
