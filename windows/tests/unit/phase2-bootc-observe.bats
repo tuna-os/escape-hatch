@@ -1,0 +1,85 @@
+#!/usr/bin/env bats
+
+setup() {
+    REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"
+    T="$BATS_TEST_TMPDIR"
+    mkdir -p "$T/bin"
+    export CALLS="$T/calls"
+    : > "$CALLS"
+    cat > "$T/bin/bootc" <<'SH'
+#!/bin/sh
+printf '%s\n' "$*" >> "$CALLS"
+case "$*" in
+    "status --format=json")
+        printf '%s\n' '{"status":{"booted":{"image":{"image":{"image":"ghcr.io/example/image:tag"}}}}}'
+        printf 'first diagnostic\nESP with uuid\n' >&2
+        printf 'third diagnostic\nfourth diagnostic\nfifth diagnostic\nsixth diagnostic\n' >&2
+        exit 7
+        ;;
+    "upgrade --check")
+        printf 'upgrade line %s\n' 1 2 3 4 5 6 7 8 9 10
+        exit 5
+        ;;
+    "switch --help")
+        if [ "${SWITCH_CHECK_SUPPORTED:-1}" = 1 ]; then
+            printf '%s\n' 'Usage: bootc switch [OPTIONS]' '--check'
+        else
+            printf '%s\n' 'Usage: bootc switch [OPTIONS]'
+        fi
+        exit 0
+        ;;
+    "switch --check ghcr.io/example/image:tag")
+        printf '%s\n' 'switch ESP with uuid'
+        exit 6
+        ;;
+esac
+exit 2
+SH
+    chmod +x "$T/bin/bootc"
+    # shellcheck source=tests/e2e/lib/linux-graduation.sh
+    source "$REPO_ROOT/tests/e2e/lib/linux-graduation.sh"
+    qga_call() {
+        [ "$1" = exec ] && [ "$2" = /bin/sh ] && [ "$3" = -c ] || return 99
+        local remote="${4//\/run\/wootc-e2e-/$T/}"
+        env PATH="$T/bin:$PATH" /bin/sh -c "$remote"
+    }
+    step() { :; }
+    info() { printf 'INFO: %s\n' "$*"; }
+}
+
+@test "Phase 2 observation records check-only results and ESP markers without gating" {
+    ARTIFACT_DIR="$T/artifacts"
+    mkdir -p "$ARTIFACT_DIR"
+
+    phase2_bootc_observe
+
+    [ -f "$ARTIFACT_DIR/phase2-bootc.txt" ]
+    grep -qx 'status_exit=7 esp_uuid_error=no' "$ARTIFACT_DIR/phase2-bootc.txt"
+    grep -qx 'status_err=ESP with uuid esp_uuid_error=yes' "$ARTIFACT_DIR/phase2-bootc.txt"
+    grep -qx 'status_err=fifth diagnostic esp_uuid_error=no' "$ARTIFACT_DIR/phase2-bootc.txt"
+    run grep -q 'sixth diagnostic' "$ARTIFACT_DIR/phase2-bootc.txt"
+    [ "$status" -ne 0 ]
+    grep -qx 'booted_image_ref=ghcr.io/example/image:tag esp_uuid_error=no' "$ARTIFACT_DIR/phase2-bootc.txt"
+    grep -qx 'upgrade_exit=5 esp_uuid_error=no' "$ARTIFACT_DIR/phase2-bootc.txt"
+    grep -qx 'upgrade_log=upgrade line 3 esp_uuid_error=no' "$ARTIFACT_DIR/phase2-bootc.txt"
+    grep -qx 'upgrade_log=upgrade line 10 esp_uuid_error=no' "$ARTIFACT_DIR/phase2-bootc.txt"
+    run grep -q 'upgrade line 2' "$ARTIFACT_DIR/phase2-bootc.txt"
+    [ "$status" -ne 0 ]
+    grep -qx 'switch_check_exit=6 esp_uuid_error=no' "$ARTIFACT_DIR/phase2-bootc.txt"
+    grep -qx 'switch_check_log=switch ESP with uuid esp_uuid_error=yes' "$ARTIFACT_DIR/phase2-bootc.txt"
+    run grep -q 'staged' "$CALLS"
+    [ "$status" -ne 0 ]
+    grep -qx 'upgrade --check' "$CALLS"
+    grep -qx 'switch --check ghcr.io/example/image:tag' "$CALLS"
+}
+
+@test "Phase 2 observation records unsupported switch check without staging" {
+    ARTIFACT_DIR="$T/artifacts"
+    mkdir -p "$ARTIFACT_DIR"
+
+    SWITCH_CHECK_SUPPORTED=0 phase2_bootc_observe
+
+    grep -qx 'switch_check=unsupported esp_uuid_error=no' "$ARTIFACT_DIR/phase2-bootc.txt"
+    run grep -q 'switch --check' "$CALLS"
+    [ "$status" -ne 0 ]
+}

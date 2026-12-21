@@ -265,6 +265,9 @@ refuses it for real users. The design is in
   `bootc-root-setup.service`. If this mount fails, the boot stops.
 - The E2E cell records `bootc status` and `bootc upgrade` on the native boot
   (`linux-native-bootc.txt`). This record is not a gate.
+- The E2E records bootc status and bootc upgrade/switch `--check` on the
+  Phase-2 root.disk boot (`phase2-bootc.txt`). This is a record, not a gate,
+  and remains unproven until a Dakota matrix run shows it.
 - Not done: the native system keeps the deployer kernel. A kernel update of
   the image does not get to the native boot. Phase 2 has the same limit.
 
