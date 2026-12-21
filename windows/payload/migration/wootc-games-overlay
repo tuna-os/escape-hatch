@@ -1,7 +1,7 @@
 #!/bin/bash
 # Per-game overlay and prefix (issue #79, stage 3).
 #   wootc-games-overlay prepare|mount|umount <linux-user>
-#   wootc-games-overlay native <linux-user>   (copy adopted games off Windows)
+#   wootc-games-overlay native <linux-user>   (copy adopted games off Windows; needs root)
 #   wootc-games-overlay fresh <linux-user> <game-id>
 # The Windows game folder is only ever a read-only lower layer.
 set -Eeuo pipefail

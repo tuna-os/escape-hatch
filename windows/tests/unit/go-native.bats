@@ -1048,7 +1048,7 @@ game_gate_fixture() {
     echo '{"status":"ready","title":"Done","nativeAt":5}' >"$games/done-2/state.json"
     WOOTC_GN_FORCE_LOOP=1 run bash "$GN" check
     [ "$status" -eq 0 ]
-    [[ "$output" != *"adopted game"* ]]
+    [[ "$output" != *"adopted games"* ]]
 }
 
 @test "check blocks when the native copy of a game is gone or is a link" {
@@ -1063,4 +1063,67 @@ game_gate_fixture() {
     WOOTC_GN_FORCE_LOOP=1 run bash "$GN" check
     [ "$status" -ne 0 ]
     [[ "$output" == *"Gone (gone-5)"* ]]
+}
+
+# adopted_game STATE_JSON: one adopted game, on a system where only the game gate
+# can refuse the removal of Windows (native boot, one converted folder).
+adopted_game() {
+    touch "$WOOTC_GN_HOME/.config/wootc/converted-Documents"
+    local game="$WOOTC_GN_HOME/.local/share/wootc/games/hades-1"
+    mkdir -p "$game/native"
+    echo "$1" >"$game/state.json"
+}
+
+reclaim_dry_run() {
+    WOOTC_GN_FORCE_LOOP=0 WOOTC_GN_ROOT_SRC=/dev/sda3 \
+        WOOTC_GN_DISK=/dev/sda WOOTC_GN_NTFS=/dev/sda2 \
+        run bash "$GN" migrate --reclaim
+}
+
+can_reclaim() {
+    WOOTC_GN_FORCE_LOOP=0 WOOTC_GN_ROOT_SRC=/dev/sda3 run bash "$GN" status
+    [ "$status" -eq 0 ]
+    echo "$output" | python3 -c 'import sys,json; print(json.load(sys.stdin)["canReclaim"])'
+}
+
+@test "migrate --reclaim REFUSES while an adopted game is still on Windows" {
+    adopted_game '{"status":"ready","title":"Hades"}'
+    reclaim_dry_run
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"Hades (hades-1)"* ]]
+    [[ "$output" != *"IRREVERSIBLE"* ]]
+    refute_disk_touched
+    # The same system passes once the game is native.
+    adopted_game '{"status":"ready","title":"Hades","nativeAt":5}'
+    reclaim_dry_run
+    [ "$status" -eq 0 ]
+}
+
+@test "status --json: canReclaim false while an adopted game is still on Windows" {
+    adopted_game '{"status":"ready","title":"Hades"}'
+    [ "$(can_reclaim)" = False ]
+    adopted_game '{"status":"ready","title":"Hades","nativeAt":5}'
+    [ "$(can_reclaim)" = True ]
+}
+
+@test "check blocks when it cannot search a home, at any level" {
+    [[ $EUID -ne 0 ]] || skip "root can search every folder"
+    game_gate_fixture
+    adopted_game '{"status":"ready","title":"Hades","nativeAt":5}'
+    local folder
+    for folder in "" /.local /.local/share/wootc /.local/share/wootc/games \
+        /.local/share/wootc/games/hades-1; do
+        chmod 000 "$WOOTC_GN_HOME$folder"
+        WOOTC_GN_FORCE_LOOP=1 run bash "$GN" check
+        chmod 755 "$WOOTC_GN_HOME$folder"
+        [ "$status" -ne 0 ]
+        [[ "$output" == *"[block]"*"root"* ]]
+    done
+    # Readable but not searchable: the names are visible, the games are not.
+    chmod 644 "$WOOTC_GN_HOME/.local/share/wootc/games"
+    WOOTC_GN_FORCE_LOOP=1 run bash "$GN" check
+    chmod 755 "$WOOTC_GN_HOME/.local/share/wootc/games"
+    [ "$status" -ne 0 ]
+    WOOTC_GN_FORCE_LOOP=1 run bash "$GN" check
+    [ "$status" -eq 0 ]
 }

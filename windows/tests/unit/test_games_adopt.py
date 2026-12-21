@@ -13,6 +13,7 @@ from pathlib import Path
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location(
@@ -43,6 +44,10 @@ class Adopt(unittest.TestCase):
         base = Path(self.tmp.name)
         self.host, self.home = base / 'host', base / 'home'
         self.home.mkdir()
+        # The tests run without root; test_games_overlay.py covers the check.
+        privileged = mock.patch.object(adopt.overlay, 'can_read_trusted', lambda fd: True, create=True)
+        privileged.start()
+        self.addCleanup(privileged.stop)
         games = {}
         for name, exe in (('Hades', 'Hades.exe'), ('Itch', 'bin/Game.exe'), ('Epic', 'E.exe'),
                           ('Riot', 'R.exe'), ('Xbox', 'X.exe'), ('Eac', 'Eac.exe'),

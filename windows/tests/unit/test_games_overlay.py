@@ -16,6 +16,7 @@ import shutil
 import stat
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location(
@@ -66,6 +67,10 @@ class Overlay(unittest.TestCase):
         ]}
         (config / 'bridge-games.json').write_text(json.dumps(self.record))
         (base / 'elsewhere').mkdir()
+        # The tests run without root; the check itself has its own tests below.
+        privileged = mock.patch.object(overlay, 'can_read_trusted', lambda fd: True, create=True)
+        privileged.start()
+        self.addCleanup(privileged.stop)
         self.mounts = []
         self.before = tree_digest(self.host)
         for path in [self.host, *self.host.rglob('*')]:
@@ -270,13 +275,102 @@ class Overlay(unittest.TestCase):
         self.assertEqual(len(result['copied']), 1, result)
         self.assertEqual((root / 'native/settings.ini').read_text(), 'two')
 
-    def test_native_sets_a_partial_copy_aside(self):
+    def leftovers(self, root):
+        return sorted(p.name for p in root.iterdir() if p.name.startswith('native.partial'))
+
+    def test_native_removes_the_partial_copy_of_an_interrupted_run(self):
         entry, root = self.adopted_root()
-        (root / 'native.partial').mkdir()
+        (root / 'native.partial/sub').mkdir(parents=True)
         (root / 'native.partial/Hades.exe').write_bytes(b'half')
         result = overlay.native(self.home, self.host)
         self.assertEqual(len(result['copied']), 1, result)
         self.assertEqual((root / 'native/Hades.exe').read_bytes(), b'MZ')
+        self.assertFalse((root / 'native/sub').exists())
+        self.assertEqual(self.leftovers(root), [])
+
+    def test_native_removes_the_partial_copy_before_it_checks_the_free_space(self):
+        entry, root = self.adopted_root()
+        (root / 'native.partial').mkdir()
+        (root / 'native.partial/Hades.exe').write_bytes(b'half')
+        seen = []
+
+        def usage(path):
+            seen.append(self.leftovers(root))
+            return mock.Mock(free=0)
+        with mock.patch.object(overlay.shutil, 'disk_usage', usage):
+            result = overlay.native(self.home, self.host)
+        self.assertEqual(len(result['no-space']), 1, result)
+        self.assertEqual(seen, [[]])
+
+    def test_native_removes_a_partial_link_without_following_it(self):
+        entry, root = self.adopted_root()
+        outside = self.home / 'keep'
+        outside.mkdir()
+        (outside / 'file').write_text('mine')
+        (root / 'native.partial').symlink_to(outside)
+        result = overlay.native(self.home, self.host)
+        self.assertEqual(len(result['copied']), 1, result)
+        self.assertEqual((outside / 'file').read_text(), 'mine')
+        self.assertEqual(self.leftovers(root), [])
+
+    def test_failed_copy_leaves_no_partial_copy(self):
+        entry, root = self.adopted_root()
+        publish = overlay.safety.Home.publish
+        calls = []
+
+        def full(home, relative, **options):
+            calls.append(relative)
+            if len(calls) == 2:
+                raise OSError(errno.ENOSPC, 'No space left on device')
+            return publish(home, relative, **options)
+        with mock.patch.object(overlay.safety.Home, 'publish', full):
+            result = overlay.native(self.home, self.host)
+        self.assertEqual([g['id'] for g in result['failed']], [entry['id']])
+        self.assertEqual(self.leftovers(root), [])
+        self.assertFalse((root / 'native').exists())
+        self.assertEqual(len(overlay.native(self.home, self.host)['copied']), 1)
+        self.assertEqual(self.leftovers(root), [])
+
+    def test_second_native_run_does_not_touch_the_copy_of_the_first(self):
+        entry, root = self.adopted_root()
+        (root / 'native.partial').mkdir()
+        account = overlay.account_for(self.home, None)
+        first = overlay.safety.Home(account)
+        self.addCleanup(first.close)
+        with first.lock(overlay.NATIVE_LOCK):
+            with self.assertRaises(overlay.Refusal):
+                overlay.native(self.home, self.host)
+        self.assertEqual(self.leftovers(root), ['native.partial'])
+
+    def test_native_fails_when_it_cannot_read_trusted_attributes(self):
+        entry, root = self.adopted_root()
+        mock.patch.stopall()
+        with mock.patch.object(overlay.os, 'setxattr', side_effect=PermissionError(errno.EPERM, 'no')):
+            result = overlay.native(self.home, self.host)
+        self.assertEqual([g['id'] for g in result['failed']], [entry['id']])
+        self.assertIn('root', result['failed'][0]['error'])
+        self.assertFalse((root / 'native').exists())
+        self.assertNotIn('nativeAt', json.loads((root / 'state.json').read_text()))
+
+    @unittest.skipIf(os.geteuid() == 0, 'root can read trusted attributes')
+    def test_native_fails_for_a_normal_user(self):
+        entry, root = self.adopted_root()
+        mock.patch.stopall()
+        result = overlay.native(self.home, self.host)
+        self.assertEqual([g['id'] for g in result['failed']], [entry['id']])
+        self.assertEqual(result['copied'], [])
+
+    def test_native_reports_a_prepared_game_that_left_the_inventory(self):
+        entry, root = self.adopted_root()
+        (self.home / '.config/wootc/bridge-games.json').write_text('{"games": []}')
+        result = overlay.native(self.home, self.host)
+        self.assertEqual([(g['id'], g['title']) for g in result['failed']], [(entry['id'], 'Hades')])
+
+    def test_native_does_not_report_a_native_game_that_left_the_inventory(self):
+        self.adopted_root()
+        overlay.native(self.home, self.host)
+        (self.home / '.config/wootc/bridge-games.json').write_text('{"games": []}')
+        self.assertEqual(overlay.native(self.home, self.host)['failed'], [])
 
     def test_mount_skips_a_game_with_a_native_copy(self):
         entry, root = self.adopted_root()

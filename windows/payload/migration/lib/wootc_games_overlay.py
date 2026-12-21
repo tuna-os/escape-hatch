@@ -7,7 +7,8 @@
 
 `native` (stage 5, first slice) copies the merged view of each ready game (lower
 folder plus upper layer, upper wins) to games/<id>/native/, so that the game
-survives the removal of Windows. It reads the lower layer and never writes it.
+survives the removal of Windows. It reads the lower layer and never writes it. It
+needs root: only root can see which folders the overlay marked as replaced.
 
 Reads ~/.config/wootc/bridge-games.json. For each adoptable game it makes
 ~/.local/share/wootc/games/<id>/ with upper/ and work/ for an overlayfs, and a
@@ -46,6 +47,7 @@ MS_NOSUID, MS_NODEV = 2, 4
 BAD_OPTION = re.compile(r'[,:\\\n\x00]')
 # Free space kept back when a game is copied to Linux: the game needs 110%.
 NATIVE_MARGIN = 0.10
+NATIVE_LOCK = '.games-native.lock'
 
 
 def fingerprint(lower):
@@ -335,6 +337,62 @@ def is_whiteout(info):
     return stat.S_ISCHR(info.st_mode) and info.st_rdev == 0
 
 
+def can_read_trusted(fd):
+    """True when this process can see trusted.* attributes.
+
+    The overlay marks a replaced folder with trusted.overlay.opaque. Without
+    CAP_SYS_ADMIN a read fails with ENODATA, the same as "not set", so only a
+    write shows the difference."""
+    probe = 'trusted.wootc.probe'
+    try:
+        os.setxattr(fd, probe, b'y')
+        os.removexattr(fd, probe)
+        return True
+    except OSError:
+        return False
+
+
+def discard_partial(home, root):
+    """Delete native.partial: it only ever holds an unfinished copy by native()."""
+    try:
+        with home.directory(root, create=False) as base:
+            info = os.stat('native.partial', dir_fd=base, follow_symlinks=False)
+            if stat.S_ISDIR(info.st_mode):
+                shutil.rmtree(f'{fd_path(base)}/native.partial')
+            else:
+                os.unlink('native.partial', dir_fd=base)
+    except FileNotFoundError:
+        pass
+
+
+def left_inventory(home, seen):
+    """Adopted games without a native copy that bridge-games.json no longer lists."""
+    try:
+        with home.directory(GAMES, create=False) as games:
+            names = sorted(os.listdir(games))
+    except FileNotFoundError:
+        return
+    for name in names:
+        root = f'{GAMES}/{name}'
+        if name in seen or not IDENTIFIER.fullmatch(name):
+            continue
+        title = name
+        try:
+            if home.read(f'{root}/state.json') is None:
+                continue
+            state = read_json(home, f'{root}/state.json')
+            if native_ready(home, root, state):
+                continue
+            if isinstance(state, dict):
+                title = state.get('title') or name
+            discard_partial(home, root)
+            error = ('the game is no longer in the list of Windows games; install it again in Windows, '
+                     f'or delete {home.path / root} to give it up')
+        except (OSError, Refusal) as problem:
+            error = str(problem)
+        yield {'id': name, 'title': title, 'error': error}
+
+
 def is_opaque(path):
     for name in ('trusted.overlay.opaque', 'user.overlay.opaque'):
         try:
@@ -385,17 +443,31 @@ def native(home_path, host, account=None, free=None):
 
     A game whose native copy is there is skipped; a deleted copy is made again.
     A game that does not fit with NATIVE_MARGIN to spare is reported as no-space
-    and not copied. An adoptable game that is not ready is reported as failed."""
+    and not copied. An adopted game that cannot be copied is reported as failed."""
     host = Path(host)
     home = safety.Home(account_for(home_path, account))
     result = {'copied': [], 'skipped': [], 'no-space': [], 'failed': []}
+    seen = set()
+    stack = contextlib.ExitStack()
+    stack.callback(home.close)
     try:
+        try:
+            stack.enter_context(home.lock(NATIVE_LOCK))
+        except BlockingIOError:
+            raise Refusal('another copy of the games is running') from None
         record = read_json(home, RECORD) or {}
         for game in record.get('games') or []:
             title = game.get('title')
             lower, reason = game_lower(host, game)
             identifier = game_id(game)
+            seen.add(identifier)
             root = f'{GAMES}/{identifier}'
+            try:  # first, so that an interrupted copy never takes the space of a retry
+                discard_partial(home, root)
+            except (OSError, Refusal) as error:
+                result['failed'].append({'id': identifier, 'title': title,
+                                         'error': f'cannot delete {home.path / root}/native.partial: {error}'})
+                continue
             state = read_json(home, f'{root}/state.json') or {}
             if native_ready(home, root, state):
                 result['skipped'].append({'id': identifier, 'title': title, 'reason': 'already native',
@@ -423,6 +495,11 @@ def native(home_path, host, account=None, free=None):
                         result['failed'].append({'id': identifier, 'title': title,
                                                  'error': 'unmount the game first'})
                         continue
+                    if not can_read_trusted(base):
+                        result['failed'].append({'id': identifier, 'title': title,
+                                                 'error': 'run this command as root (sudo): only root can see '
+                                                 'which game folders were replaced on Linux'})
+                        continue
                 entries = list(merged_entries(lower, home.path / root / 'upper'))
                 need = sum(os.lstat(src).st_size for _, kind, src, _ in entries if kind == 'file')
                 available = shutil.disk_usage(home.path).free if free is None else free
@@ -432,32 +509,30 @@ def native(home_path, host, account=None, free=None):
                     continue
                 stamp = time.strftime('%Y%m%dT%H%M%S')
                 with home.directory(root, create=False) as base:
-                    for name in ('native.partial', 'native'):  # leftovers are set aside, never merged
-                        try:
-                            os.stat(name, dir_fd=base, follow_symlinks=False)
-                            os.rename(name, f'{name}.old-{stamp}', src_dir_fd=base, dst_dir_fd=base)
-                        except FileNotFoundError:
-                            pass
+                    try:  # an old native/ is set aside, never merged
+                        os.stat('native', dir_fd=base, follow_symlinks=False)
+                        os.rename('native', f'native.old-{stamp}', src_dir_fd=base, dst_dir_fd=base)
+                    except FileNotFoundError:
+                        pass
                 destination = f'{root}/native.partial'
-                with home.directory(destination):
-                    pass
-                bad = None
                 dropped = [str(r) for r, kind, _, _ in entries if kind == 'skip']
-                for relative, kind, source, executable in entries:
-                    target = str(Path(destination) / relative)
-                    if kind == 'dir':
-                        with home.directory(target):
-                            pass
-                    elif kind == 'file':
-                        if home.publish(target, source=source, mode=0o755 if executable else 0o644) == 'preserved':
-                            bad = str(relative)
-                            break
-                if bad:
-                    result['failed'].append({'id': identifier, 'title': title,
-                                             'error': 'native copy already holds a different file: ' + bad})
-                    continue
-                with home.directory(root, create=False) as base:
-                    os.rename('native.partial', 'native', src_dir_fd=base, dst_dir_fd=base)
+                try:
+                    with home.directory(destination):
+                        pass
+                    for relative, kind, source, executable in entries:
+                        target = str(Path(destination) / relative)
+                        if kind == 'dir':
+                            with home.directory(target):
+                                pass
+                        elif kind == 'file':
+                            if home.publish(target, source=source, mode=0o755 if executable else 0o644) == 'preserved':
+                                raise Refusal('native copy already holds a different file: ' + str(relative))
+                    with home.directory(root, create=False) as base:
+                        os.rename('native.partial', 'native', src_dir_fd=base, dst_dir_fd=base)
+                except BaseException:
+                    with contextlib.suppress(OSError, Refusal):  # the next run tries again and reports it
+                        discard_partial(home, root)
+                    raise
                 state['nativeAt'] = int(time.time())
                 state['nativePath'] = str(home.path / root / 'native')
                 home.record(f'{root}/state.json', state)
@@ -465,15 +540,17 @@ def native(home_path, host, account=None, free=None):
                                          'nativePath': state['nativePath'], 'notCopied': dropped})
             except (OSError, Refusal) as error:
                 result['failed'].append({'id': identifier, 'title': title, 'error': str(error)})
+        result['failed'].extend(left_inventory(home, seen))
         return result
     finally:
-        home.close()
+        stack.close()
 
 
 def main(argv):
     if len(argv) < 2 or argv[0] not in ('prepare', 'mount', 'umount', 'fresh', 'native') or \
             (argv[0] == 'fresh') != (len(argv) == 3) or len(argv) > 3:
-        print('usage: wootc-games-overlay prepare|mount|umount|native <linux-user> | fresh <linux-user> <game-id>',
+        print('usage: wootc-games-overlay prepare|mount|umount|native <linux-user> | fresh <linux-user> <game-id>\n'
+              '       mount, umount and native need root',
               file=sys.stderr)
         return 2
     account = pwd.getpwnam(argv[1])
