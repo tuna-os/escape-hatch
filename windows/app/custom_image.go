@@ -27,6 +27,10 @@ import (
 type checkedImage struct {
 	Image          string `json:"image"`
 	SignedBy       string `json:"signedBy"`
+	Method         string `json:"method"`
+	Branch         string `json:"branch"`
+	KeyPath        string `json:"keyPath"`
+	KeySHA256      string `json:"keySha256"`
 	SignedDigest   string `json:"signedDigest"`
 	PlatformDigest string `json:"platformDigest"`
 }
@@ -163,6 +167,15 @@ func parseCheckImageOutput(out []byte, runErr error, imageRef string, signer cus
 	if !valid {
 		return checkedImage{}, errors.New("the image check needs exactly one valid signer")
 	}
+	expectedMethod, expectedBranch, expectedKeyPath, expectedKeySHA256 := "keyless", "main", "", ""
+	if signer.SignedByKey != "" {
+		expectedMethod = "key"
+		_, rest, _ := strings.Cut(signer.SignedByKey, "@")
+		expectedBranch, expectedKeyPath, _ = strings.Cut(rest, ":")
+		expectedKeySHA256 = strings.ToLower(signer.KeySHA256)
+	} else if _, branch, hasBranch := strings.Cut(signer.SignedBy, "@"); hasBranch {
+		expectedBranch = branch
+	}
 	sc := bufio.NewScanner(bytes.NewReader(out))
 	sc.Buffer(make([]byte, 64<<10), 1<<20)
 	for sc.Scan() {
@@ -203,10 +216,16 @@ func parseCheckImageOutput(out []byte, runErr error, imageRef string, signer cus
 	if found == nil {
 		return checkedImage{}, errors.New("the image check gave no answer")
 	}
+	keySHA256Matches := found.KeySHA256 == expectedKeySHA256
+	if expectedKeySHA256 != "" {
+		keySHA256Matches = keyHashPattern.MatchString(found.KeySHA256) &&
+			strings.EqualFold(found.KeySHA256, expectedKeySHA256)
+	}
 	if found.Image != imageRef || !strings.EqualFold(found.SignedBy, repository) ||
+		found.Method != expectedMethod || found.Branch != expectedBranch ||
+		found.KeyPath != expectedKeyPath || !keySHA256Matches ||
 		!digestPattern.MatchString(found.PlatformDigest) {
-		return checkedImage{}, fmt.Errorf("the image check answered for %s signed by %s, not %s signed by %s",
-			found.Image, found.SignedBy, imageRef, repository)
+		return checkedImage{}, errors.New("the image check did not match the requested image and signer")
 	}
 	return *found, nil
 }

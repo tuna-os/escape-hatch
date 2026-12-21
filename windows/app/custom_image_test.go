@@ -27,7 +27,18 @@ const (
 func signatureLine(image, signer, digest string) string {
 	b, _ := json.Marshal(map[string]string{
 		"event": "signature", "image": image, "signedBy": signer,
-		"signedByUrl": "https://github.com/" + signer, "signedDigest": digest, "platformDigest": digest,
+		"signedByUrl": "https://github.com/" + signer, "method": "keyless", "branch": "main",
+		"signedDigest": digest, "platformDigest": digest,
+	})
+	return string(b) + "\n"
+}
+
+func signatureLineWithDetails(image, signer, digest, method, branch, keyPath, keySHA256 string) string {
+	b, _ := json.Marshal(map[string]string{
+		"event": "signature", "image": image, "signedBy": signer,
+		"signedByUrl": "https://github.com/" + signer, "method": method, "branch": branch,
+		"keyPath": keyPath, "keySha256": keySHA256,
+		"signedDigest": digest, "platformDigest": digest,
 	})
 	return string(b) + "\n"
 }
@@ -44,12 +55,33 @@ func TestParseCheckImageOutput(t *testing.T) {
 		t.Fatalf("signer case: %v", err)
 	}
 	keySigner := customImageSigner{SignedByKey: testKeySigner, KeySHA256: testKeySHA256}
-	keyEvent := signatureLine(testImage, "Ublue-os/Bluefin", testDigest)
+	keyEvent := signatureLineWithDetails(testImage, "Ublue-os/Bluefin", testDigest, "key", "main", "cosign.pub", testKeySHA256)
 	if _, err := parseCheckImageOutput([]byte(keyEvent), nil, testImage, keySigner); err != nil {
 		t.Fatalf("key signer repository case: %v", err)
 	}
 	if _, err := parseCheckImageOutput([]byte(signatureLine(testImage, "someone/else", testDigest)), nil, testImage, keySigner); err == nil {
 		t.Fatal("a different key repository passed")
+	}
+	mismatchedKeyEvents := map[string]string{
+		"key signer method": signatureLineWithDetails(testImage, "ublue-os/bluefin", testDigest, "keyless", "main", "cosign.pub", testKeySHA256),
+		"key signer branch": signatureLineWithDetails(testImage, "ublue-os/bluefin", testDigest, "key", "testing", "cosign.pub", testKeySHA256),
+		"key signer path":   signatureLineWithDetails(testImage, "ublue-os/bluefin", testDigest, "key", "main", "other.pub", testKeySHA256),
+		"key signer hash":   signatureLineWithDetails(testImage, "ublue-os/bluefin", testDigest, "key", "main", "cosign.pub", strings.Repeat("a", 64)),
+	}
+	for name, out := range mismatchedKeyEvents {
+		if _, err := parseCheckImageOutput([]byte(out), nil, testImage, keySigner); err == nil {
+			t.Errorf("%s: accepted a signature from a different signer variant", name)
+		}
+	}
+	if _, err := parseCheckImageOutput([]byte(signatureLineWithDetails(testImage, testSigner, testDigest, "key", "main", "cosign.pub", testKeySHA256)), nil, testImage, signer); err == nil {
+		t.Error("key-signed event passed for a keyless signer")
+	}
+	branchedSigner := customImageSigner{SignedBy: testSigner + "@testing"}
+	if _, err := parseCheckImageOutput([]byte(signatureLine(testImage, testSigner, testDigest)), nil, testImage, branchedSigner); err == nil {
+		t.Error("keyless event from the wrong branch passed")
+	}
+	if _, err := parseCheckImageOutput([]byte(signatureLineWithDetails(testImage, testSigner, testDigest, "keyless", "testing", "", "")), nil, testImage, branchedSigner); err != nil {
+		t.Errorf("keyless event from the requested branch: %v", err)
 	}
 
 	refused := `{"event":"error","kind":"signature","message":"owner/name did not sign this image on its main branch.","reason":"other-signer","signedBy":"owner/name"}` + "\n"
@@ -383,7 +415,7 @@ func TestHelperCheckImageRunsTheBundledHelper(t *testing.T) {
 	helper := filepath.Join(dir, "tunaos-media-helper")
 	script := "#!/bin/sh\n" +
 		"[ \"$*\" = \"check-image --image " + testImage + " --signed-by-key " + testKeySigner + " --key-sha256 " + testKeySHA256 + "\" ] || exit 9\n" +
-		"printf '%s' '" + strings.TrimSpace(signatureLine(testImage, "ublue-os/bluefin", testDigest)) + "'\n"
+		"printf '%s' '" + strings.TrimSpace(signatureLineWithDetails(testImage, "ublue-os/bluefin", testDigest, "key", "main", "cosign.pub", testKeySHA256)) + "'\n"
 	if err := os.WriteFile(helper, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
