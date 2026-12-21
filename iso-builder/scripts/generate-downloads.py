@@ -56,13 +56,15 @@ def media_writer_from_releases(releases: list, fetch=fetch_json, host: str = REL
         tag = str(release.get("tag_name", ""))
         if release.get("draft") or release.get("prerelease") or not tag.startswith("media-writer-v"):
             continue
-        assets, signing_url = {}, None
+        assets, signing_url, checksums_url = {}, None, None
         for asset in release.get("assets", []):
             url = asset.get("browser_download_url")
             if not (isinstance(url, str) and url.startswith(host) and asset.get("state", "uploaded") == "uploaded"):
                 continue
             if asset.get("name") == SIGNING_ASSET:
                 signing_url = url
+            elif asset.get("name") == "SHA256SUMS":
+                checksums_url = url
             elif key := MEDIA_WRITER_ASSETS.get(asset.get("name")):
                 assets[key] = {"url": url, "size": asset.get("size")}
         if not assets:
@@ -75,7 +77,11 @@ def media_writer_from_releases(releases: list, fetch=fetch_json, host: str = REL
                 print(f"::warning::{SIGNING_ASSET} of {tag} unreadable ({error}); treating every app as unsigned")
         for key, asset in assets.items():
             asset["signed"] = signing.get(key) in TRUSTED_SIGNING
-        return {"version": tag.removeprefix("media-writer-v"), "assets": assets}
+        return {
+            "version": tag.removeprefix("media-writer-v"),
+            "checksumsUrl": checksums_url,
+            "assets": assets,
+        }
     return None
 
 

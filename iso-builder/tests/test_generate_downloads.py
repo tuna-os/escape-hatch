@@ -77,6 +77,17 @@ def test_media_writer_uses_newest_published_release_with_known_assets():
     assert sorted(writer["assets"]) == ["linux-x86_64", "windows-x64"]
 
 
+def test_checksums_asset_url_is_written_separately_from_download_assets(tmp_path, monkeypatch):
+    rel = release("media-writer-v1.0.0", ["TunaOS-Media-Writer-Windows-x64.msi", "SHA256SUMS"])
+    new_url, _ = gen.RELEASE_SOURCES[0]
+
+    doc = run_main(tmp_path, monkeypatch, {new_url: [rel]})
+    writer = doc["mediaWriter"]
+
+    assert writer["checksumsUrl"] == rel["assets"][1]["browser_download_url"]
+    assert "SHA256SUMS" not in writer["assets"]
+
+
 def test_no_media_writer_release_means_no_app_route():
     assert gen.media_writer_from_releases([release("v1", ["x.zip"])]) is None
 
