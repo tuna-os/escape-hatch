@@ -31,14 +31,24 @@ MSIX_ITEM4_DONE=false
 
 # msix_item PASS|FAIL|NOT_RUN N MESSAGE: one checklist line.
 msix_item() {
-    local status="$1" item="$2"
+    local status="$1" item="$2" message status_line annotation_type annotation
     shift 2
+    message="$*"
     case "$status" in
-        PASS) printf 'PASS: checklist item %s: %s\n' "$item" "$*" ;;
-        FAIL) printf 'FAIL: checklist item %s: %s\n' "$item" "$*" ;;
-        NOT_RUN) printf 'NOT RUN: checklist item %s: %s\n' "$item" "$*" ;;
+        PASS) status_line="PASS: checklist item $item: $message"; annotation_type=notice ;;
+        FAIL) status_line="FAIL: checklist item $item: $message"; annotation_type=error ;;
+        NOT_RUN) status_line="NOT RUN: checklist item $item: $message"; annotation_type=notice ;;
         *) return 1 ;;
     esac
+    annotation="$message"
+    annotation="${annotation//'%'/'%25'}"
+    annotation="${annotation//$'\r'/'%0D'}"
+    annotation="${annotation//$'\n'/'%0A'}"
+    annotation="::$annotation_type title=MSIX checklist item $item::$annotation"
+    printf '%s\n%s\n' "$status_line" "$annotation"
+    if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+        printf '%s\n%s\n' "$status_line" "$annotation" >> "$GITHUB_STEP_SUMMARY"
+    fi
 }
 
 # Classify the environment captured by the activated shell, not the registry

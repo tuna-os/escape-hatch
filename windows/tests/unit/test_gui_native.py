@@ -33,6 +33,11 @@ def shell(call, **env):
                           env=dict(os.environ, **env), text=True, capture_output=True)
 
 
+def msix_shell(call, **env):
+    return subprocess.run(['bash', '-c', f"source '{MSIX_MODULE}'; {call}"],
+                          env=dict(os.environ, **env), text=True, capture_output=True)
+
+
 class NativePackageTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -188,6 +193,64 @@ class GuestVerdictTests(unittest.TestCase):
         self.assertIn('DefaultDirName={autopf}\\wootc Native Preview\\{#BrandId}', iss)
         self.assertIn('DestDir: "{app}\\bundle"', iss)
         self.assertNotEqual(shell('gui_native_bundle_ps', NATIVE_BRAND='blue fin').returncode, 0)
+
+
+class MsixReportingTests(unittest.TestCase):
+    def test_checklist_items_keep_their_lines_and_report_workflow_annotations(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            summary = Path(tmp) / 'summary.md'
+            result = msix_shell(
+                'msix_item FAIL 4 "diagnostic"; '
+                'msix_item PASS 5 "diagnostic"; '
+                'msix_item NOT_RUN 6 "diagnostic"',
+                GITHUB_STEP_SUMMARY=str(summary))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            for status, item in (('FAIL', 4), ('PASS', 5), ('NOT RUN', 6)):
+                self.assertRegex(result.stdout, re.compile(
+                    rf'^{status}: checklist item {item}:', re.MULTILINE))
+            for command, item in (('error', 4), ('notice', 5), ('notice', 6)):
+                self.assertRegex(result.stdout, re.compile(
+                    rf'^::{command} title=MSIX checklist item {item}::', re.MULTILINE))
+            summary_text = summary.read_text()
+            self.assertIn('FAIL: checklist item 4:', summary_text)
+            self.assertIn('::error title=MSIX checklist item 4::', summary_text)
+            self.assertIn('PASS: checklist item 5:', summary_text)
+            self.assertIn('::notice title=MSIX checklist item 5::', summary_text)
+            self.assertIn('NOT RUN: checklist item 6:', summary_text)
+            self.assertIn('::notice title=MSIX checklist item 6::', summary_text)
+
+
+class FailureReportingTests(unittest.TestCase):
+    def test_nonzero_run_annotation_names_the_step_and_first_ledger_entry(self):
+        reporter = ROOT / 'tests/e2e/lib/result-runner.sh'
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = Path(tmp) / 'failures'
+            ledger.write_text('first measured failure\nlater failure\n')
+            result = subprocess.run(
+                ['bash', '-c',
+                 'source "$1"; WOOTC_FAILURE_LEDGER="$2"; '
+                 'WOOTC_LAST_STEP="MSIX install"; wootc_report_failure 1',
+                 '_', str(reporter), str(ledger)],
+                text=True, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            lines = result.stdout.splitlines()
+            self.assertEqual(len(lines), 1)
+            self.assertRegex(lines[0], r'^::error::')
+            self.assertIn('MSIX install', lines[0])
+            self.assertIn('first measured failure', lines[0])
+            self.assertNotIn('later failure', lines[0])
+
+            success = subprocess.run(
+                ['bash', '-c',
+                 'source "$1"; WOOTC_FAILURE_LEDGER="$2"; '
+                 'WOOTC_LAST_STEP="MSIX install"; wootc_report_failure 0',
+                 '_', str(reporter), str(ledger)],
+                text=True, capture_output=True)
+            self.assertEqual(success.returncode, 0, success.stderr)
+            self.assertEqual(success.stdout, '')
+
+        runner = (ROOT / 'tests/e2e/run-e2e.sh').read_text()
+        self.assertIn('wootc_report_failure "$result"', runner)
 
 
 class OptionTests(unittest.TestCase):
@@ -599,7 +662,8 @@ class MsixChecklistTests(unittest.TestCase):
 
     def test_item_lines_name_the_item(self):
         pass_out = self.item('msix_item NOT_RUN 7 "needs uninstall_check"').stdout
-        self.assertEqual(pass_out.strip(), 'NOT RUN: checklist item 7: needs uninstall_check')
+        self.assertTrue(pass_out.startswith('NOT RUN: checklist item 7:'))
+        self.assertIn('::notice title=MSIX checklist item 7::', pass_out)
 
     def test_msix_launcher_uses_machine_environment_not_explorer_handoff(self):
         msix = shell('gui_native_launcher_environment', NATIVE_INSTALLER='msix')

@@ -15,6 +15,17 @@ SYNTHETIC = '-'.join(['000000'] * 8)
 
 
 class SafeDiagnosticsTests(unittest.TestCase):
+    def test_workflow_annotations_pass_through_the_log_filter(self):
+        annotations = (
+            '::error title=MSIX checklist item 4::diagnostic\n'
+            '::notice title=MSIX checklist item 7::diagnostic\n'
+        )
+        result = subprocess.run(
+            ['python3', str(ROOT / 'tests/e2e/safe-log.py')],
+            input=annotations.encode(), capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.decode(), annotations)
+
     def test_actual_mixed_transcript_and_stream_refuse_password(self):
         raw = b'UTF8 OEM header\n' + ('native recovery ' + SYNTHETIC + '\r\nnext line\r\n').encode('utf-16le')
         result = subprocess.run(['python3', str(ROOT / 'tests/e2e/safe-log.py')], input=raw, capture_output=True)
