@@ -210,11 +210,12 @@ owner. `RELEASING.md` gives the steps.
   on 2026-12-20 passed `e2e/native-shell` and failed `e2e/e2e`; no full VM
   pass is proven. MSIX activation hands off to the already-running Explorer,
   so `launch-gui.cmd` does not set drive-mode variables for this package.
-  The launch relies on the machine registry environment set during
-  `gui_native_stage_package`; if those values are absent when readiness is
-  missing, the runner reports `FAIL: checklist item 4`. After Phase 2 the
-  native summary expects the packaged `Wootc.Shell.exe` under WindowsApps,
-  which needs the engine's logon task to start it.
+  When readiness is missing, the activated shell's startup probe records its
+  effective process environment; the runner uses that probe, not the staged
+  machine registry values, to report `FAIL: checklist item 4` when drive mode
+  did not reach the shell. After Phase 2 the native summary expects the
+  packaged `Wootc.Shell.exe` under WindowsApps, which needs the engine's
+  logon task to start it.
 - **Updates and the recovery tasks.** An update replaces the package
   folder. The recovery tasks do not point into that folder. When the
   engine arms a move, it copies itself to `C:\wootc\install` first. It

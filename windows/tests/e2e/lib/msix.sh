@@ -41,38 +41,43 @@ msix_item() {
     esac
 }
 
-# A missing readiness marker with no machine drive-mode flags is a failed
-# checklist item, not an unexplained GUI timeout.
+# Classify the environment captured by the activated shell, not the registry
+# values that were staged before Explorer handed the package off.
 msix_drive_mode_failure() {
     local out="${1//$'\r'/}"
-    [[ "$out" =~ ^machine-env:\ WOOTC_E2E_DRIVE=([01]?)\ WOOTC_PRELOAD=([01]?)$ ]] || return 2
+    [[ "$out" =~ ^shell-env:\ WOOTC_E2E_DRIVE=([^[:space:]]+)\ WOOTC_PRELOAD=([^[:space:]]+)$ ]] || return 2
     [[ "${BASH_REMATCH[1]}" == 1 && "${BASH_REMATCH[2]}" == 0 ]] && return 1
-    msix_item FAIL 4 "the machine drive-mode environment is missing; the readiness marker was not written"
+    msix_item FAIL 4 "the activated shell process did not receive the drive-mode environment; the readiness marker was not written"
 }
 
-# Query the guest before classifying a missing readiness marker. A failed
-# QGA call is an infrastructure error, not evidence about the package.
+# Read the startup probe written by Wootc.Shell itself. HKLM is verified during
+# staging, but Explorer activation can start the shell with Explorer's older
+# environment block.
 msix_drive_mode_check() {
-    local machine_env query_rc check_rc
-    if machine_env=$(qga_powershell '$ErrorActionPreference = "Stop"
+    local final="${1:-false}" probe query_rc check_rc shell_env
+    if probe=$(qga_powershell '$ErrorActionPreference = "Stop"
 $e = Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment"
-Write-Output ("machine-env: WOOTC_E2E_DRIVE=" + $e.WOOTC_E2E_DRIVE + " WOOTC_PRELOAD=" + $e.WOOTC_PRELOAD)' 2>&1); then
-        if msix_drive_mode_failure "$machine_env"; then
-            product_fail msix-item-4 "MSIX checklist item 4: machine drive mode was missing when the packaged shell was launched"
+Write-Output ("machine-env: WOOTC_E2E_DRIVE=" + $e.WOOTC_E2E_DRIVE + " WOOTC_PRELOAD=" + $e.WOOTC_PRELOAD)
+$probe = "C:\ProgramData\wootc-e2e-msix\shell-environment.txt"
+if (Test-Path -LiteralPath $probe) { Get-Content -LiteralPath $probe -Raw } else { Write-Output "shell-env: unavailable" }' 2>&1); then
+        shell_env=$(printf '%s\n' "${probe//$'\r'/}" | grep '^shell-env:' | tail -n 1)
+        if msix_drive_mode_failure "$shell_env"; then
+            product_fail msix-item-4 "MSIX checklist item 4: the activated shell process did not receive drive mode"
             return 1
         else
             check_rc=$?
             if [ "$check_rc" -ne 1 ]; then
-                infra_fail "MSIX checklist item 4: QGA returned an unrecognized machine drive-mode response"
-                printf '%s\n' "$machine_env" | sed 's/^/  QGA response: /'
-                return 1
+                if [ "$final" = true ]; then
+                    info "MSIX checklist item 4: the activated shell did not leave an environment probe; readiness timeout remains unclassified"
+                    printf '%s\n' "$probe" | sed 's/^/  environment probe: /'
+                fi
             fi
         fi
     else
         query_rc=$?
-        infra_fail "MSIX checklist item 4: QGA failed querying the machine drive-mode environment (exit $query_rc)"
-        if [ -n "$machine_env" ]; then
-            printf '%s\n' "$machine_env" | sed 's/^/  QGA response: /'
+        infra_fail "MSIX checklist item 4: QGA failed reading the activated shell environment probe (exit $query_rc)"
+        if [ -n "$probe" ]; then
+            printf '%s\n' "$probe" | sed 's/^/  QGA response: /'
         fi
         return 1
     fi

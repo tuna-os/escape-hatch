@@ -612,19 +612,19 @@ class MsixChecklistTests(unittest.TestCase):
             'set WOOTC_PRELOAD=0',
         ])
 
-    def test_missing_machine_drive_mode_fails_checklist_item_four(self):
-        missing = self.item('msix_drive_mode_failure "$OUT"', OUT='machine-env: WOOTC_E2E_DRIVE=0 WOOTC_PRELOAD=0')
+    def test_missing_activated_shell_drive_mode_fails_checklist_item_four(self):
+        missing = self.item('msix_drive_mode_failure "$OUT"', OUT='shell-env: WOOTC_E2E_DRIVE=0 WOOTC_PRELOAD=0')
         self.assertEqual(missing.returncode, 0)
         self.assertRegex(missing.stdout, r'^FAIL: checklist item 4: .+')
-        present = self.item('msix_drive_mode_failure "$OUT"', OUT='machine-env: WOOTC_E2E_DRIVE=1 WOOTC_PRELOAD=0')
+        present = self.item('msix_drive_mode_failure "$OUT"', OUT='shell-env: WOOTC_E2E_DRIVE=1 WOOTC_PRELOAD=0')
         self.assertNotEqual(present.returncode, 0)
 
-    def test_unrecognized_machine_environment_output_is_not_a_checklist_failure(self):
-        result = self.item('msix_drive_mode_failure "$OUT"', OUT='QGA returned no machine environment')
+    def test_missing_shell_environment_probe_is_not_a_checklist_failure(self):
+        result = self.item('msix_drive_mode_failure "$OUT"', OUT='shell-env: unavailable')
         self.assertEqual(result.returncode, 2)
         self.assertNotIn('FAIL: checklist item 4:', result.stdout)
 
-    def test_failed_qga_machine_environment_query_is_infrastructure_failure(self):
+    def test_failed_qga_shell_environment_query_is_infrastructure_failure(self):
         result = self.item(
             'qga_powershell() { printf "guest agent unavailable\\n"; return 37; }; '
             'infra_fail() { printf "INFRA: %s\\n" "$*"; }; '
@@ -639,9 +639,9 @@ class MsixChecklistTests(unittest.TestCase):
         self.assertNotIn('FAIL: checklist item 4:', result.stdout)
         self.assertNotIn('PRODUCT:', result.stdout)
 
-    def test_successful_qga_query_with_missing_settings_is_checklist_failure(self):
+    def test_successful_qga_query_with_missing_shell_drive_mode_is_checklist_failure(self):
         result = self.item(
-            'qga_powershell() { printf "machine-env: WOOTC_E2E_DRIVE=0 WOOTC_PRELOAD=0\\n"; }; '
+            'qga_powershell() { printf "shell-env: WOOTC_E2E_DRIVE=0 WOOTC_PRELOAD=0\\n"; }; '
             'infra_fail() { printf "INFRA: %s\\n" "$*"; }; '
             'product_fail() { printf "PRODUCT: %s\\n" "$*"; }; '
             'msix_drive_mode_check'
@@ -650,6 +650,44 @@ class MsixChecklistTests(unittest.TestCase):
         self.assertIn('FAIL: checklist item 4:', result.stdout)
         self.assertIn('PRODUCT:', result.stdout)
         self.assertNotIn('INFRA:', result.stdout)
+
+    def test_registry_correct_but_activated_shell_environment_missing_is_checklist_failure(self):
+        result = self.item(
+            'qga_powershell() { printf "machine-env: WOOTC_E2E_DRIVE=1 WOOTC_PRELOAD=0\\n"; '
+            'printf "shell-env: WOOTC_E2E_DRIVE=0 WOOTC_PRELOAD=0\\n"; }; '
+            'infra_fail() { printf "INFRA: %s\\n" "$*"; }; '
+            'product_fail() { printf "PRODUCT: %s\\n" "$*"; }; '
+            'msix_drive_mode_check'
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('FAIL: checklist item 4:', result.stdout)
+        self.assertIn('PRODUCT:', result.stdout)
+        self.assertNotIn('INFRA:', result.stdout)
+
+    def test_activated_shell_environment_is_authoritative_over_machine_registry(self):
+        result = self.item(
+            'qga_powershell() { printf "machine-env: WOOTC_E2E_DRIVE=0 WOOTC_PRELOAD=0\\n"; '
+            'printf "shell-env: WOOTC_E2E_DRIVE=1 WOOTC_PRELOAD=0\\n"; }; '
+            'infra_fail() { printf "INFRA: %s\\n" "$*"; }; '
+            'product_fail() { printf "PRODUCT: %s\\n" "$*"; }; '
+            'msix_drive_mode_check'
+        )
+        self.assertEqual(result.returncode, 0)
+        self.assertNotIn('FAIL: checklist item 4:', result.stdout)
+        self.assertNotIn('INFRA:', result.stdout)
+
+    def test_absent_shell_probe_is_not_classified_before_startup(self):
+        result = self.item(
+            'qga_powershell() { printf "machine-env: WOOTC_E2E_DRIVE=1 WOOTC_PRELOAD=0\\n"; '
+            'printf "shell-env: unavailable\\n"; }; '
+            'infra_fail() { printf "INFRA: %s\\n" "$*"; }; '
+            'product_fail() { printf "PRODUCT: %s\\n" "$*"; }; '
+            'info() { printf "INFO: %s\\n" "$*"; }; '
+            'msix_drive_mode_check'
+        )
+        self.assertEqual(result.returncode, 0)
+        self.assertNotIn('PRODUCT:', result.stdout)
+        self.assertNotIn('INFO:', result.stdout)
 
     def test_the_package_removal_proof_needs_every_claim(self):
         good = '\r\n'.join(['msix-removed: registered=0', 'msix-folder: gone', 'msix-scheme: unresolved',
@@ -665,7 +703,16 @@ class MsixChecklistTests(unittest.TestCase):
 
 class MsixWiringTests(unittest.TestCase):
     RUNNER = (ROOT / 'tests/e2e/run-e2e.sh').read_text()
+    SHELL_SOURCE = (ROOT / 'shell/Wootc.Shell/MainWindow.xaml.cs').read_text()
     CALLER = ROOT.parent / '.github/workflows/windows-e2e-msix.yml'
+
+    def test_msix_launch_probe_captures_environment_from_the_activated_shell(self):
+        self.assertIn('shell-environment.request', self.SHELL_SOURCE)
+        self.assertIn('Environment.GetEnvironmentVariable("WOOTC_E2E_DRIVE")', self.SHELL_SOURCE)
+        self.assertIn('Environment.GetEnvironmentVariable("WOOTC_PRELOAD")', self.SHELL_SOURCE)
+        self.assertIn('shell-environment.txt', self.SHELL_SOURCE)
+        self.assertIn('shell-environment.request', self.RUNNER)
+        self.assertRegex(self.SHELL_SOURCE, r'public MainWindow\(\)\s*\{\s*WriteE2EEnvironmentProbe\(\);')
 
     def test_the_reusable_workflow_takes_msix_package_and_defaults_it_off(self):
         self.assertIn('msix_package: { type: boolean, default: false }', WORKFLOW)
