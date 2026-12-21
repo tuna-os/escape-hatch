@@ -337,6 +337,34 @@ describe("CLI end-to-end", () => {
     }
   });
 
+  it("checks PR 398 against the production baseline", () => {
+    const dir = mkdtempSync(join(tmpdir(), "fork-sync-baseline-"));
+    try {
+      execFileSync("git", ["init", "-q"], { cwd: dir });
+      execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: dir });
+      execFileSync("git", ["config", "user.name", "Test"], { cwd: dir });
+      writeFileSync(join(dir, "README.md"), "hello\n");
+      execFileSync("git", ["add", "README.md"], { cwd: dir });
+      execFileSync("git", ["commit", "-q", "-m", "unrelated"], { cwd: dir });
+
+      const out = execFileSync(
+        "node",
+        [
+          join(process.cwd(), "scripts/fork-sync.mjs"),
+          "check",
+          "projectbluefin/media-writer#398",
+        ],
+        { cwd: dir, encoding: "utf8" },
+      );
+      assert.match(
+        out,
+        /^projectbluefin\/media-writer#398: landed as tuna-os\/escape-hatch#344 \(/,
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("runs check against a temporary git repository", () => {
     const dir = mkdtempSync(join(tmpdir(), "fork-sync-git-"));
     try {

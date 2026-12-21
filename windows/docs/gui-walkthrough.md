@@ -129,10 +129,13 @@ native work. Managed-VM boot-input export is also not native arming; see
 ![Reclaim Windows](screenshots/15-reclaim-windows.png)
 
 The UI can show a reclaim **plan** once native-data prerequisites are met.
-Normal-use code does not remove Windows from the same disk because
-someone marks a folder native or prints a plan.
-Confirmation of this screen does not prove implementation or qualification
-of destructive execution, rollback or full data migration.
+`Replace Windows` stage 4 (`wootc-graduate remove-windows` and the Linux
+dialog) is merged and proven on one cell: `yellowfin:gnome`, with C: not
+encrypted. BitLocker and other images remain unproven; see the
+[stage 4 status](status.md#replace-windows-stage-4-remove-windows-proven-on-one-cell-2026-12-14)
+for scope and limits.
+This mock screenshot is not evidence of a qualifying run or support beyond
+that cell.
 Keep Windows and a separate backup.
 
 ## 11. Bring your Windows over (another disk / BitLocker)
