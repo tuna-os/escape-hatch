@@ -62,6 +62,14 @@ gui_launcher_path() {
     fi
 }
 
+# Explorer forwards MSIX activation to its existing process, so environment
+# assignments in launch-gui.cmd do not reliably reach the packaged shell.
+# MSIX activation uses the machine environment provisioned during staging.
+gui_native_launcher_environment() {
+    [ "${NATIVE_INSTALLER:-}" = msix ] && return 0
+    printf '%s\n' 'set WOOTC_E2E_DRIVE=1' 'set WOOTC_PRELOAD=0'
+}
+
 # PowerShell that sets $launcher and, for the unelevated launch, creates its
 # directory with that ACL before anything is written into it.
 gui_launcher_ps() {

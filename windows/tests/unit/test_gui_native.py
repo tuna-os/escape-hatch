@@ -601,6 +601,24 @@ class MsixChecklistTests(unittest.TestCase):
         pass_out = self.item('msix_item NOT_RUN 7 "needs uninstall_check"').stdout
         self.assertEqual(pass_out.strip(), 'NOT RUN: checklist item 7: needs uninstall_check')
 
+    def test_msix_launcher_uses_machine_environment_not_explorer_handoff(self):
+        msix = shell('gui_native_launcher_environment', NATIVE_INSTALLER='msix')
+        self.assertEqual(msix.returncode, 0)
+        self.assertEqual(msix.stdout, '')
+        preview = shell('gui_native_launcher_environment', NATIVE_INSTALLER='inno')
+        self.assertEqual(preview.returncode, 0)
+        self.assertEqual(preview.stdout.splitlines(), [
+            'set WOOTC_E2E_DRIVE=1',
+            'set WOOTC_PRELOAD=0',
+        ])
+
+    def test_missing_machine_drive_mode_fails_checklist_item_four(self):
+        missing = self.item('msix_drive_mode_failure "$OUT"', OUT='machine-env: WOOTC_E2E_DRIVE=0 WOOTC_PRELOAD=0')
+        self.assertEqual(missing.returncode, 0)
+        self.assertRegex(missing.stdout, r'^FAIL: checklist item 4: .+')
+        present = self.item('msix_drive_mode_failure "$OUT"', OUT='machine-env: WOOTC_E2E_DRIVE=1 WOOTC_PRELOAD=0')
+        self.assertNotEqual(present.returncode, 0)
+
     def test_the_package_removal_proof_needs_every_claim(self):
         good = '\r\n'.join(['msix-removed: registered=0', 'msix-folder: gone', 'msix-scheme: unresolved',
                             'wootc-state: install=absent state=absent', 'msix-removal-done', ''])

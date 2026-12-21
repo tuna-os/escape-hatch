@@ -3351,9 +3351,8 @@ Write-Output ("launch target: " + $launch)
 '"$(gui_launcher_ps)"'
 Write-Output ("launcher: " + $launcher)
 @"
-set WOOTC_E2E_DRIVE=1
+'"$(gui_native_launcher_environment)"'
 set WOOTC_E2E_NATIVE_PROOF='"$native_proof_mode"'
-set WOOTC_PRELOAD=0
 start `"`" $launch
 "@ | Set-Content -Path $launcher -Encoding ascii
 Stop-Process -Name wootc,Wootc.Shell -Force -ErrorAction SilentlyContinue
@@ -3404,6 +3403,18 @@ Write-Output "task-scheduled"' 2>&1 | sed 's/^/    stage: /' || {
     # lib/standard-user.sh is loaded only on standard-account runs.
     if [ "${STANDARD_USER:-false}" = true ]; then
         standard_user_keyboard_launch || { fail "Standard account: could not start the app from the Run box"; return 1; }
+    fi
+    if [ "$NATIVE_INSTALLER" = msix ]; then
+        # A missing machine drive-mode value guarantees no E2E readiness
+        # marker; report the checklist failure instead of waiting for timeout.
+        # shellcheck disable=SC2016
+        local machine_env
+        machine_env=$(qga_powershell '$e = Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment"; Write-Output ("machine-env: WOOTC_E2E_DRIVE=" + $e.WOOTC_E2E_DRIVE + " WOOTC_PRELOAD=" + $e.WOOTC_PRELOAD)' 2>/dev/null || true)
+        if msix_drive_mode_failure "$machine_env"; then
+            product_fail msix-item-4 "MSIX checklist item 4: machine drive mode was missing when the packaged shell was launched"
+            capture_vm_diagnostics
+            exit 1
+        fi
     fi
     # The QGA powershell completing only proves the task was scheduled, not
     # that wootc.exe actually started.  Poll for the real readiness signal:

@@ -41,6 +41,14 @@ msix_item() {
     esac
 }
 
+# A missing readiness marker with no machine drive-mode flags is a failed
+# checklist item, not an unexplained GUI timeout.
+msix_drive_mode_failure() {
+    local out="${1//$'\r'/}"
+    printf '%s\n' "$out" | grep -qx 'machine-env: WOOTC_E2E_DRIVE=1 WOOTC_PRELOAD=0' && return 1
+    msix_item FAIL 4 "the machine drive-mode environment is missing; the readiness marker was not written"
+}
+
 # The items no VM run does. Never a silent skip.
 msix_not_run_items() {
     msix_item NOT_RUN 3 "the tunaos-media-writer link is proven by the windows-msix-spike install job on a hosted runner, not repeated in the VM"
