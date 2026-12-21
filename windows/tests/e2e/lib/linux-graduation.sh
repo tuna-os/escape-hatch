@@ -276,12 +276,18 @@ ls /sysroot/boot/loader/entries 2>/dev/null | sed "s/^/entry=/"' 2>/dev/null | t
     fi
 }
 
-# phase2_bootc_observe — records bootc's read-only checks on the root.disk
-# boot. The result is evidence, not a gate; do not stage a deployment here.
+# phase2_bootc_observe <image-ref> — records the Dakota composefs root.disk
+# boot. Its check flags can reach deployment code, so only run them after the
+# ESP status error makes both operations exit before staging anything.
 phase2_bootc_observe() {
-    local out rc=0 record="$ARTIFACT_DIR/phase2-bootc.txt"
+    local image_ref="$1" out rc=0 record="$ARTIFACT_DIR/phase2-bootc.txt"
+    case "$image_ref" in
+        ghcr.io/projectbluefin/dakota:*) ;;
+        *) return 0 ;;
+    esac
     # shellcheck disable=SC2016  # expanded in the guest
-    out=$(WOOTC_QGA_CALL_TIMEOUT=1300 qga_call exec /bin/sh -c 'record_lines() {
+    out=$(WOOTC_QGA_CALL_TIMEOUT=1300 qga_call exec /bin/sh -c 'image_ref="$1"
+record_lines() {
     label="$1"
     while IFS= read -r line || [ -n "$line" ]; do
         case "$line" in
@@ -296,34 +302,40 @@ bootc status --format=json > /run/wootc-e2e-phase2-bootc-status.json 2> /run/woo
 status_rc=$?
 printf "status_exit=%s esp_uuid_error=no\n" "$status_rc"
 sed -n "1,5p" /run/wootc-e2e-phase2-bootc-status.err | record_lines status_err
-image_ref=$(python3 -c '\''import json,sys; d=json.load(open(sys.argv[1])); s=d.get("status",{}); b=s.get("booted") or {}; print((((b.get("image") or {}).get("image") or {}).get("image") or ""))'\'' /run/wootc-e2e-phase2-bootc-status.json 2>/dev/null)
-if [ -n "$image_ref" ]; then
-    case "$image_ref" in *"ESP with uuid"*) esp=yes ;; *) esp=no ;; esac
-    printf "booted_image_ref=%s esp_uuid_error=%s\n" "$image_ref" "$esp"
+booted_image_ref=$(python3 -c '\''import json,sys; d=json.load(open(sys.argv[1])); s=d.get("status",{}); b=s.get("booted") or {}; print((((b.get("image") or {}).get("image") or {}).get("image") or ""))'\'' /run/wootc-e2e-phase2-bootc-status.json 2>/dev/null)
+if [ -n "$booted_image_ref" ]; then
+    case "$booted_image_ref" in *"ESP with uuid"*) esp=yes ;; *) esp=no ;; esac
+    printf "booted_image_ref=%s esp_uuid_error=%s\n" "$booted_image_ref" "$esp"
 else
     printf "booted_image_ref=unavailable esp_uuid_error=no\n"
 fi
+case "$image_ref" in *"ESP with uuid"*) esp=yes ;; *) esp=no ;; esac
+printf "switch_target_ref=%s esp_uuid_error=%s\n" "$image_ref" "$esp"
 
-timeout 600 bootc upgrade --check > /run/wootc-e2e-phase2-bootc-upgrade.log 2>&1
-upgrade_rc=$?
-printf "upgrade_exit=%s esp_uuid_error=no\n" "$upgrade_rc"
-tail -n 8 /run/wootc-e2e-phase2-bootc-upgrade.log | record_lines upgrade_log
+if grep -qF "ESP with uuid" /run/wootc-e2e-phase2-bootc-status.err; then
+    timeout 600 bootc upgrade --check > /run/wootc-e2e-phase2-bootc-upgrade.log 2>&1
+    upgrade_rc=$?
+    printf "upgrade_exit=%s esp_uuid_error=no\n" "$upgrade_rc"
+    tail -n 8 /run/wootc-e2e-phase2-bootc-upgrade.log | record_lines upgrade_log
+else
+    printf "upgrade_check=not-run-check-may-stage esp_uuid_error=no\n"
+fi
 
-bootc switch --help > /run/wootc-e2e-phase2-bootc-switch-help.txt 2>&1
+bootc switch --help >/run/wootc-e2e-phase2-bootc-switch-help.txt 2>&1
 help_rc=$?
 if [ "$help_rc" -eq 0 ] && grep -q -- "--check" /run/wootc-e2e-phase2-bootc-switch-help.txt; then
-    if [ -n "$image_ref" ]; then
+    if grep -qF "ESP with uuid" /run/wootc-e2e-phase2-bootc-status.err; then
         timeout 600 bootc switch --check "$image_ref" > /run/wootc-e2e-phase2-bootc-switch.log 2>&1
         switch_rc=$?
         printf "switch_check_exit=%s esp_uuid_error=no\n" "$switch_rc"
         tail -n 8 /run/wootc-e2e-phase2-bootc-switch.log | record_lines switch_check_log
     else
-        printf "switch_check=not-run-image-ref-unavailable esp_uuid_error=no\n"
+        printf "switch_check=not-run-check-may-stage esp_uuid_error=no\n"
     fi
 else
     printf "switch_check=unsupported esp_uuid_error=no\n"
 fi
-exit 0' 2>/dev/null) || rc=$?
+exit 0' phase2-bootc-observe "$image_ref" 2>/dev/null) || rc=$?
 
     if ! : > "$record"; then
         info "Phase 2 bootc observation could not write $record"

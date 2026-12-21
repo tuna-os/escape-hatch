@@ -11,7 +11,10 @@ setup() {
 printf '%s\n' "$*" >> "$CALLS"
 case "$*" in
     "status --format=json")
-        printf '%s\n' '{"status":{"booted":{"image":{"image":{"image":"ghcr.io/example/image:tag"}}}}}'
+        if [ "${STATUS_WITHOUT_ESP:-0}" = 1 ]; then
+            printf '%s\n' '{"status":{"booted":{"image":{"image":{"image":"ghcr.io/example/image:tag"}}}}}'
+            exit 0
+        fi
         printf 'first diagnostic\nESP with uuid\n' >&2
         printf 'third diagnostic\nfourth diagnostic\nfifth diagnostic\nsixth diagnostic\n' >&2
         exit 7
@@ -28,7 +31,7 @@ case "$*" in
         fi
         exit 0
         ;;
-    "switch --check ghcr.io/example/image:tag")
+    "switch --check ghcr.io/projectbluefin/dakota:stable")
         printf '%s\n' 'switch ESP with uuid'
         exit 6
         ;;
@@ -39,9 +42,10 @@ SH
     # shellcheck source=tests/e2e/lib/linux-graduation.sh
     source "$REPO_ROOT/tests/e2e/lib/linux-graduation.sh"
     qga_call() {
-        [ "$1" = exec ] && [ "$2" = /bin/sh ] && [ "$3" = -c ] || return 99
+        [ "$1" = exec ] && [ "$2" = /bin/sh ] && [ "$3" = -c ] \
+            && [ "$5" = phase2-bootc-observe ] || return 99
         local remote="${4//\/run\/wootc-e2e-/$T/}"
-        env PATH="$T/bin:$PATH" /bin/sh -c "$remote"
+        env PATH="$T/bin:$PATH" /bin/sh -c "$remote" "$5" "$6"
     }
     step() { :; }
     info() { printf 'INFO: %s\n' "$*"; }
@@ -51,7 +55,7 @@ SH
     ARTIFACT_DIR="$T/artifacts"
     mkdir -p "$ARTIFACT_DIR"
 
-    phase2_bootc_observe
+    phase2_bootc_observe ghcr.io/projectbluefin/dakota:stable
 
     [ -f "$ARTIFACT_DIR/phase2-bootc.txt" ]
     grep -qx 'status_exit=7 esp_uuid_error=no' "$ARTIFACT_DIR/phase2-bootc.txt"
@@ -59,7 +63,8 @@ SH
     grep -qx 'status_err=fifth diagnostic esp_uuid_error=no' "$ARTIFACT_DIR/phase2-bootc.txt"
     run grep -q 'sixth diagnostic' "$ARTIFACT_DIR/phase2-bootc.txt"
     [ "$status" -ne 0 ]
-    grep -qx 'booted_image_ref=ghcr.io/example/image:tag esp_uuid_error=no' "$ARTIFACT_DIR/phase2-bootc.txt"
+    grep -qx 'booted_image_ref=unavailable esp_uuid_error=no' "$ARTIFACT_DIR/phase2-bootc.txt"
+    grep -qx 'switch_target_ref=ghcr.io/projectbluefin/dakota:stable esp_uuid_error=no' "$ARTIFACT_DIR/phase2-bootc.txt"
     grep -qx 'upgrade_exit=5 esp_uuid_error=no' "$ARTIFACT_DIR/phase2-bootc.txt"
     grep -qx 'upgrade_log=upgrade line 3 esp_uuid_error=no' "$ARTIFACT_DIR/phase2-bootc.txt"
     grep -qx 'upgrade_log=upgrade line 10 esp_uuid_error=no' "$ARTIFACT_DIR/phase2-bootc.txt"
@@ -67,19 +72,41 @@ SH
     [ "$status" -ne 0 ]
     grep -qx 'switch_check_exit=6 esp_uuid_error=no' "$ARTIFACT_DIR/phase2-bootc.txt"
     grep -qx 'switch_check_log=switch ESP with uuid esp_uuid_error=yes' "$ARTIFACT_DIR/phase2-bootc.txt"
-    run grep -q 'staged' "$CALLS"
+    run grep -Ex '(upgrade|switch)' "$CALLS"
     [ "$status" -ne 0 ]
     grep -qx 'upgrade --check' "$CALLS"
-    grep -qx 'switch --check ghcr.io/example/image:tag' "$CALLS"
+    grep -qx 'switch --check ghcr.io/projectbluefin/dakota:stable' "$CALLS"
 }
 
 @test "Phase 2 observation records unsupported switch check without staging" {
     ARTIFACT_DIR="$T/artifacts"
     mkdir -p "$ARTIFACT_DIR"
 
-    SWITCH_CHECK_SUPPORTED=0 phase2_bootc_observe
+    SWITCH_CHECK_SUPPORTED=0 phase2_bootc_observe ghcr.io/projectbluefin/dakota:stable
 
     grep -qx 'switch_check=unsupported esp_uuid_error=no' "$ARTIFACT_DIR/phase2-bootc.txt"
     run grep -q 'switch --check' "$CALLS"
     [ "$status" -ne 0 ]
+}
+
+@test "Phase 2 observation avoids potentially staging checks when status has no ESP error" {
+    ARTIFACT_DIR="$T/artifacts"
+    mkdir -p "$ARTIFACT_DIR"
+
+    STATUS_WITHOUT_ESP=1 phase2_bootc_observe ghcr.io/projectbluefin/dakota:stable
+
+    grep -qx 'upgrade_check=not-run-check-may-stage esp_uuid_error=no' "$ARTIFACT_DIR/phase2-bootc.txt"
+    grep -qx 'switch_check=not-run-check-may-stage esp_uuid_error=no' "$ARTIFACT_DIR/phase2-bootc.txt"
+    run grep -Eq '^(upgrade|switch) --check' "$CALLS"
+    [ "$status" -ne 0 ]
+}
+
+@test "Phase 2 observer skips non-Dakota images" {
+    ARTIFACT_DIR="$T/artifacts"
+    mkdir -p "$ARTIFACT_DIR"
+
+    phase2_bootc_observe ghcr.io/tuna-os/yellowfin:gnome
+
+    [ ! -s "$CALLS" ]
+    [ ! -e "$ARTIFACT_DIR/phase2-bootc.txt" ]
 }
