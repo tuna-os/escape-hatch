@@ -21,7 +21,7 @@ func writeTempRecipe(img curatedImage, persistent bool) (string, error) {
 		return "", err
 	}
 
-	envID := filepath.Base(img.Image)
+	envID := fatSafeEnvironmentID(img.Image)
 	sharedStore, modes := "", `["live"]`
 	if persistent {
 		sharedStore = "\n  \"shared_store\": {\"format\": \"ext4\"},"
@@ -40,6 +40,16 @@ func writeTempRecipe(img curatedImage, persistent bool) (string, error) {
 		return "", err
 	}
 	return recipePath, nil
+}
+
+func fatSafeEnvironmentID(image string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' ||
+			r >= '0' && r <= '9' || r == '_' || r == '-' {
+			return r
+		}
+		return '-'
+	}, filepath.Base(image))
 }
 
 func cleanupTempRecipe(recipePath string) {
