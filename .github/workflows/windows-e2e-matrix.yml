@@ -8,7 +8,7 @@ name: E2E matrix (hosted)
 # The tier and the mode go into the run title. The release evidence grader
 # (tools/release/matrix-evidence.py, #240) reads them from the run, because
 # the runs API does not return workflow_dispatch inputs. PR runs are a fixed,
-# four-cell Dakota smoke set; manual dispatch keeps its selectable matrix.
+# four-cell TunaOS smoke set; manual dispatch keeps its selectable matrix.
 run-name: "E2E matrix (${{ inputs.tier || 'smoke' }}, ${{ inputs.gui_install && 'gui' || 'script' }}${{ inputs.grep && format(', grep={0}', inputs.grep) || '' }})"
 
 on:
@@ -65,7 +65,7 @@ jobs:
           tier, want = sys.argv[1], sys.argv[2]
           pr_smoke = os.environ.get('PR_SMOKE') == 'true'
           pr_cases = {
-              'bluefin-dakota-win11pro',
+              'el10-gnome-win11pro',
               'recovery-image-pull-win11pro',
               'recovery-bcd-arming-win11pro',
               'recovery-deploy-failure-win11pro',

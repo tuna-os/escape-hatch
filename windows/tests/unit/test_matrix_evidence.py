@@ -249,7 +249,7 @@ class WorkflowContract(unittest.TestCase):
                  .replace("${{ inputs.grep && format(', grep={0}', inputs.grep) || '' }}", ''))
         self.assertEqual(ev.run_mode({'display_title': title}), ('smoke', 'script', ''))
 
-    def test_pr_smoke_plan_contains_only_dakota_install_and_recovery_cells(self):
+    def test_pr_smoke_plan_contains_tunaos_install_and_recovery_cells(self):
         body = re.search(r"<<'EOF' >> \"\$GITHUB_OUTPUT\"\n(.*?)\n\s*EOF\n", self.wf, re.S).group(1)
         lines = body.splitlines()
         indent = min(len(line) - len(line.lstrip()) for line in lines if line.strip())
@@ -259,20 +259,20 @@ class WorkflowContract(unittest.TestCase):
                            capture_output=True, text=True, check=True)
         planned = json.loads(r.stdout.split('matrix=', 1)[1])['include']
         expected = {
-            'bluefin-dakota-win11pro',
+            'el10-gnome-win11pro',
             'recovery-image-pull-win11pro',
             'recovery-bcd-arming-win11pro',
             'recovery-deploy-failure-win11pro',
         }
         self.assertEqual({case['name'] for case in planned}, expected)
         self.assertEqual({case['image'] for case in planned},
-                         {'ghcr.io/projectbluefin/dakota:stable'})
+                         {'ghcr.io/tuna-os/yellowfin:gnome'})
 
-    def test_recovery_smoke_rows_target_dakota(self):
+    def test_recovery_rows_target_tunaos(self):
         rows = (ROOT / 'tests/e2e/matrix.tsv').read_text().splitlines()
         recovery = [line.split('\t') for line in rows if line.startswith(('smoke\trecovery-', 'full\trecovery-'))]
         self.assertTrue(recovery)
-        self.assertEqual({row[2] for row in recovery}, {'ghcr.io/projectbluefin/dakota:stable'})
+        self.assertEqual({row[2] for row in recovery}, {'ghcr.io/tuna-os/yellowfin:gnome'})
 
     def test_pull_requests_run_a_cancellable_smoke_matrix(self):
         self.assertRegex(self.wf, r'(?m)^  pull_request:')
