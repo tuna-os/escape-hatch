@@ -7,10 +7,17 @@ name: E2E matrix (hosted)
 
 # The tier and the mode go into the run title. The release evidence grader
 # (tools/release/matrix-evidence.py, #240) reads them from the run, because
-# the runs API does not return workflow_dispatch inputs.
-run-name: "E2E matrix (${{ inputs.tier }}, ${{ inputs.gui_install && 'gui' || 'script' }}${{ inputs.grep && format(', grep={0}', inputs.grep) || '' }})"
+# the runs API does not return workflow_dispatch inputs. PR runs are a fixed,
+# four-cell Dakota smoke set; manual dispatch keeps its selectable matrix.
+run-name: "E2E matrix (${{ inputs.tier || 'smoke' }}, ${{ inputs.gui_install && 'gui' || 'script' }}${{ inputs.grep && format(', grep={0}', inputs.grep) || '' }})"
 
 on:
+  pull_request:
+    paths:
+      - '.github/workflows/windows-e2e-matrix.yml'
+      - '.github/workflows/windows-e2e-hosted.yml'
+      - 'windows/payload/**'
+      - 'windows/tests/e2e/**'
   workflow_dispatch:
     inputs:
       tier:
@@ -26,6 +33,10 @@ on:
         description: 'drive Phase 1 through the real Windows GUI; native shell is the default, Wails is an explicit compatibility option'
         type: boolean
         default: false
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -52,6 +63,13 @@ jobs:
           python3 - "$TIER" "$GREP" <<'EOF' >> "$GITHUB_OUTPUT"
           import json, sys, os
           tier, want = sys.argv[1], sys.argv[2]
+          pr_smoke = os.environ.get('PR_SMOKE') == 'true'
+          pr_cases = {
+              'bluefin-dakota-win11pro',
+              'recovery-image-pull-win11pro',
+              'recovery-bcd-arming-win11pro',
+              'recovery-deploy-failure-win11pro',
+          }
           cases = []
           for line in open('tests/e2e/matrix.tsv'):
               line = line.rstrip('\n')
@@ -62,10 +80,14 @@ jobs:
                   continue
               t, name, image, ver, ed, key = f[:6]
               opts = f[6] if len(f) > 6 else ''
-              if tier != 'full' and t != 'smoke':
-                  continue
-              if want and want not in name:
-                  continue
+              if pr_smoke:
+                  if name not in pr_cases:
+                      continue
+              else:
+                  if tier != 'full' and t != 'smoke':
+                      continue
+                  if want and want not in name:
+                      continue
               # phase3 adds a 64 GiB spare disk on top of a full ~90 GiB
               # install. Non-phase3 full installs fit a hosted runner's
               # ~57-74 GiB /mnt (bonito, fedora went green), but the extra
@@ -98,13 +120,17 @@ jobs:
                   'fault_inject': fault,
                   'firmware_db': firmware_db,
               })
+          if pr_smoke:
+              found = {case['name'] for case in cases}
+              assert found == pr_cases, f'PR smoke cases missing from matrix: {sorted(pr_cases - found)}'
           assert cases, 'no cases matched'
           print('matrix=' + json.dumps({'include': cases}))
           print(f'{len(cases)} case(s)', file=sys.stderr)
           EOF
         env:
-          TIER: ${{ inputs.tier }}
-          GREP: ${{ inputs.grep }}
+          TIER: ${{ inputs.tier || 'smoke' }}
+          GREP: ${{ inputs.grep || '' }}
+          PR_SMOKE: ${{ github.event_name == 'pull_request' }}
 
   case:
     needs: plan
