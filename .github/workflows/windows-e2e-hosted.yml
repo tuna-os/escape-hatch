@@ -803,10 +803,24 @@ jobs:
 
       - name: Collect evidence
         if: always()
+        env:
+          E2E_IMAGE: ${{ inputs.image }}
         run: |
           mkdir -p /tmp/evidence
           cp -r tests/e2e/storage/artifacts/. /tmp/evidence/ 2>/dev/null || true
           cp tests/e2e/storage/run-e2e.current /tmp/evidence/ 2>/dev/null || true
+          if [[ "$E2E_IMAGE" == ghcr.io/projectbluefin/dakota:* ]]; then
+            run_id=$(sed -n 's/^run_id=//p' /tmp/evidence/run-e2e.current 2>/dev/null | head -1)
+            if [ -n "$run_id" ]; then
+              phase2_record="/tmp/evidence/$run_id/phase2-bootc.txt"
+              mkdir -p "/tmp/evidence/$run_id"
+            else
+              phase2_record=/tmp/evidence/phase2-bootc.txt
+            fi
+            if [ ! -f "$phase2_record" ]; then
+              printf '%s\n' 'phase2_bootc_verdict=not_observed' > "$phase2_record"
+            fi
+          fi
           cp /tmp/run-e2e-console.log /tmp/evidence/ 2>/dev/null || true
           # The failure ledger names exactly which assertions failed. Without it
           # a run that "exited 1" after a Phase-2 boot that LOOKED healthy gives
@@ -888,6 +902,20 @@ jobs:
           # three phases, uploaded 1410 files, and still could not publish its
           # timelapse: the one file proving it was green had been stripped.
           include-hidden-files: true
+
+      - name: Show Phase-2 bootc verdict
+        if: always()
+        run: |
+          run_id=$(sed -n 's/^run_id=//p' /tmp/evidence/run-e2e.current 2>/dev/null | head -1)
+          if [ -n "$run_id" ]; then
+            phase2_record="/tmp/evidence/$run_id/phase2-bootc.txt"
+          else
+            phase2_record=/tmp/evidence/phase2-bootc.txt
+          fi
+          if [ -f "$phase2_record" ]; then
+            cat "$phase2_record"
+            cat "$phase2_record" >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Tear down
         if: always()

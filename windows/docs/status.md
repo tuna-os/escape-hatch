@@ -265,15 +265,15 @@ refuses it for real users. The design is in
   `bootc-root-setup.service`. If this mount fails, the boot stops.
 - The E2E cell records `bootc status` and `bootc upgrade` on the native boot
   (`linux-native-bootc.txt`). This record is not a gate.
-- The Dakota E2E records bootc status on the Phase-2 root.disk boot
-  (`phase2-bootc.txt`). It runs `upgrade --check` and `switch --check` only
-  after status reports the ESP error: composefs bootc loads status before
-  either operation, so both checks stop before staging. Otherwise the checks
-  are skipped because these flags can reach deployment code. This is a record,
-  not a gate, and remains unproven until a Dakota matrix run shows it.
-- Refs #417; this does not close it. The Dakota artifact, a verdict for real
-  `bootc upgrade`/`bootc switch`, and an owner-approved upstream report/fix if
-  the ESP error appears are still outstanding.
+- The Dakota E2E records bootc status and always runs `upgrade --check` plus
+  `switch --check` when supported on the Phase-2 root.disk boot
+  (`phase2-bootc.txt`), even when status succeeds. Each operation has a
+  600-second timeout; neither stages a deployment. The record includes exit
+  codes, ESP-error markers and a final verdict, and is not a gate. #417 remains
+  unproven until a Dakota matrix run exposes that verdict.
+- Refs #417; this does not close it. A live Dakota run must still determine
+  whether real `bootc upgrade`/`bootc switch` hit the ESP error; an
+  owner-approved upstream report/fix is still required if it appears.
 - Not done: the native system keeps the deployer kernel. A kernel update of
   the image does not get to the native boot. Phase 2 has the same limit.
 

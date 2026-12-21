@@ -44,6 +44,7 @@ SH
     qga_call() {
         [ "$1" = exec ] && [ "$2" = /bin/sh ] && [ "$3" = -c ] \
             && [ "$5" = phase2-bootc-observe ] || return 99
+        [ "${QGA_FAIL:-0}" = 1 ] && return 42
         local remote="${4//\/run\/wootc-e2e-/$T/}"
         env PATH="$T/bin:$PATH" /bin/sh -c "$remote" "$5" "$6"
     }
@@ -72,6 +73,7 @@ SH
     [ "$status" -ne 0 ]
     grep -qx 'switch_check_exit=6 esp_uuid_error=no' "$ARTIFACT_DIR/phase2-bootc.txt"
     grep -qx 'switch_check_log=switch ESP with uuid esp_uuid_error=yes' "$ARTIFACT_DIR/phase2-bootc.txt"
+    grep -qx 'phase2_bootc_verdict=esp_error_seen' "$ARTIFACT_DIR/phase2-bootc.txt"
     run grep -Ex '(upgrade|switch)' "$CALLS"
     [ "$status" -ne 0 ]
     grep -qx 'upgrade --check' "$CALLS"
@@ -89,16 +91,38 @@ SH
     [ "$status" -ne 0 ]
 }
 
-@test "Phase 2 observation avoids potentially staging checks when status has no ESP error" {
+@test "Phase 2 observation always runs check-only operations when status has no ESP error" {
     ARTIFACT_DIR="$T/artifacts"
     mkdir -p "$ARTIFACT_DIR"
 
     STATUS_WITHOUT_ESP=1 phase2_bootc_observe ghcr.io/projectbluefin/dakota:stable
 
-    grep -qx 'upgrade_check=not-run-check-may-stage esp_uuid_error=no' "$ARTIFACT_DIR/phase2-bootc.txt"
-    grep -qx 'switch_check=not-run-check-may-stage esp_uuid_error=no' "$ARTIFACT_DIR/phase2-bootc.txt"
-    run grep -Eq '^(upgrade|switch) --check' "$CALLS"
-    [ "$status" -ne 0 ]
+    grep -qx 'upgrade_exit=5 esp_uuid_error=no' "$ARTIFACT_DIR/phase2-bootc.txt"
+    grep -qx 'switch_check_exit=6 esp_uuid_error=no' "$ARTIFACT_DIR/phase2-bootc.txt"
+    grep -qx 'phase2_bootc_verdict=esp_error_seen' "$ARTIFACT_DIR/phase2-bootc.txt"
+    grep -qx 'upgrade --check' "$CALLS"
+    grep -qx 'switch --check ghcr.io/projectbluefin/dakota:stable' "$CALLS"
+}
+
+@test "Phase 2 observation reports no ESP error when checks complete without markers" {
+    ARTIFACT_DIR="$T/artifacts"
+    mkdir -p "$ARTIFACT_DIR"
+
+    STATUS_WITHOUT_ESP=1 SWITCH_CHECK_SUPPORTED=0 phase2_bootc_observe ghcr.io/projectbluefin/dakota:stable
+
+    grep -qx 'upgrade_exit=5 esp_uuid_error=no' "$ARTIFACT_DIR/phase2-bootc.txt"
+    grep -qx 'switch_check=unsupported esp_uuid_error=no' "$ARTIFACT_DIR/phase2-bootc.txt"
+    grep -qx 'phase2_bootc_verdict=no_esp_error' "$ARTIFACT_DIR/phase2-bootc.txt"
+}
+
+@test "Phase 2 observation reports not observed when QGA fails" {
+    ARTIFACT_DIR="$T/artifacts"
+    mkdir -p "$ARTIFACT_DIR"
+
+    QGA_FAIL=1 phase2_bootc_observe ghcr.io/projectbluefin/dakota:stable
+
+    grep -qx 'qga_exit=42 esp_uuid_error=no' "$ARTIFACT_DIR/phase2-bootc.txt"
+    grep -qx 'phase2_bootc_verdict=not_observed' "$ARTIFACT_DIR/phase2-bootc.txt"
 }
 
 @test "Phase 2 observer skips non-Dakota images" {
