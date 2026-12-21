@@ -17,9 +17,11 @@ import (
 )
 
 const (
-	testImage  = "ghcr.io/owner/name:latest"
-	testSigner = "owner/name"
-	testDigest = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+	testImage     = "ghcr.io/owner/name:latest"
+	testSigner    = "owner/name"
+	testKeySigner = "ublue-os/bluefin@main:cosign.pub"
+	testKeySHA256 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	testDigest    = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
 )
 
 func signatureLine(image, signer, digest string) string {
@@ -32,17 +34,26 @@ func signatureLine(image, signer, digest string) string {
 
 func TestParseCheckImageOutput(t *testing.T) {
 	ok := signatureLine(testImage, testSigner, testDigest)
-	got, err := parseCheckImageOutput([]byte(`{"event":"log","level":"info","message":"x"}`+"\n"+ok), nil, testImage, testSigner)
+	signer := customImageSigner{SignedBy: testSigner}
+	got, err := parseCheckImageOutput([]byte(`{"event":"log","level":"info","message":"x"}`+"\n"+ok), nil, testImage, signer)
 	if err != nil || got.PlatformDigest != testDigest {
 		t.Fatalf("got %+v, %v; want the checked digest", got, err)
 	}
 	// The signer's case does not matter on GitHub.
-	if _, err := parseCheckImageOutput([]byte(ok), nil, testImage, "Owner/Name"); err != nil {
+	if _, err := parseCheckImageOutput([]byte(ok), nil, testImage, customImageSigner{SignedBy: "Owner/Name"}); err != nil {
 		t.Fatalf("signer case: %v", err)
+	}
+	keySigner := customImageSigner{SignedByKey: testKeySigner, KeySHA256: testKeySHA256}
+	keyEvent := signatureLine(testImage, "Ublue-os/Bluefin", testDigest)
+	if _, err := parseCheckImageOutput([]byte(keyEvent), nil, testImage, keySigner); err != nil {
+		t.Fatalf("key signer repository case: %v", err)
+	}
+	if _, err := parseCheckImageOutput([]byte(signatureLine(testImage, "someone/else", testDigest)), nil, testImage, keySigner); err == nil {
+		t.Fatal("a different key repository passed")
 	}
 
 	refused := `{"event":"error","kind":"signature","message":"owner/name did not sign this image on its main branch.","reason":"other-signer","signedBy":"owner/name"}` + "\n"
-	_, err = parseCheckImageOutput([]byte(refused), errors.New("exit status 1"), testImage, testSigner)
+	_, err = parseCheckImageOutput([]byte(refused), errors.New("exit status 1"), testImage, signer)
 	var ce *customImageError
 	if !errors.As(err, &ce) || ce.Kind != "signature" || ce.Reason != "other-signer" {
 		t.Fatalf("refusal = %v, want the helper's signature error", err)
@@ -52,16 +63,17 @@ func TestParseCheckImageOutput(t *testing.T) {
 		out    string
 		runErr error
 	}{
-		"no answer":          {"", nil},
-		"helper failed":      {"", errors.New("exit status 2")},
-		"failed after match": {ok, errors.New("exit status 1")},
-		"another image":      {signatureLine("ghcr.io/owner/other:latest", testSigner, testDigest), nil},
-		"another signer":     {signatureLine(testImage, "someone/else", testDigest), nil},
-		"no digest":          {signatureLine(testImage, testSigner, "sha256:abc"), nil},
-		"error after match":  {ok + refused, nil},
+		"no answer":           {"", nil},
+		"helper failed":       {"", errors.New("exit status 2")},
+		"failed after match":  {ok, errors.New("exit status 1")},
+		"another image":       {signatureLine("ghcr.io/owner/other:latest", testSigner, testDigest), nil},
+		"another signer":      {signatureLine(testImage, "someone/else", testDigest), nil},
+		"no digest":           {signatureLine(testImage, testSigner, "sha256:abc"), nil},
+		"multiple signatures": {ok + ok, nil},
+		"error after match":   {ok + refused, nil},
 	}
 	for name, c := range bad {
-		if _, err := parseCheckImageOutput([]byte(c.out), c.runErr, testImage, testSigner); err == nil {
+		if _, err := parseCheckImageOutput([]byte(c.out), c.runErr, testImage, signer); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}
@@ -71,7 +83,7 @@ func TestHelperCheckImageMissingHelperRefuses(t *testing.T) {
 	saved := mediaHelperPath
 	defer func() { mediaHelperPath = saved }()
 	mediaHelperPath = func() (string, error) { return filepath.Join(t.TempDir(), "tunaos-media-helper"), nil }
-	if _, err := helperCheckImage(context.Background(), testImage, testSigner); err == nil {
+	if _, err := helperCheckImage(context.Background(), testImage, customImageSigner{SignedBy: testSigner}); err == nil {
 		t.Fatal("a missing helper passed the check")
 	}
 }
@@ -87,11 +99,19 @@ func TestCustomImageGate(t *testing.T) {
 		{"no signer changes nothing", InstallConfig{ImageRef: testImage}, supportPolicyFor("alpha", Branding{}, false), true},
 		{"beta", InstallConfig{ImageRef: testImage, SignedBy: testSigner}, beta, true},
 		{"stable", InstallConfig{ImageRef: testImage, SignedBy: testSigner}, supportPolicyFor("stable", Branding{}, false), true},
+		{"key signer", InstallConfig{ImageRef: testImage, SignedByKey: testKeySigner, KeySHA256: testKeySHA256}, beta, true},
+		{"keyless branch", InstallConfig{ImageRef: testImage, SignedBy: "owner/name@testing"}, beta, true},
 		{"alpha", InstallConfig{ImageRef: testImage, SignedBy: testSigner}, supportPolicyFor("alpha", Branding{}, false), false},
 		{"branded", InstallConfig{ImageRef: testImage, SignedBy: testSigner}, supportPolicyFor("stable", Branding{HideCustomImage: true}, false), false},
+		{"key signer alpha", InstallConfig{ImageRef: testImage, SignedByKey: testKeySigner, KeySHA256: testKeySHA256}, supportPolicyFor("alpha", Branding{}, false), false},
+		{"key signer branded", InstallConfig{ImageRef: testImage, SignedByKey: testKeySigner, KeySHA256: testKeySHA256}, supportPolicyFor("stable", Branding{HideCustomImage: true}, false), false},
 		{"bad signer", InstallConfig{ImageRef: testImage, SignedBy: "owner"}, beta, false},
 		{"signer path", InstallConfig{ImageRef: testImage, SignedBy: "owner/name/x"}, beta, false},
 		{"digest ref", InstallConfig{ImageRef: "ghcr.io/owner/name@" + testDigest, SignedBy: testSigner}, beta, false},
+		{"key signer without hash", InstallConfig{ImageRef: testImage, SignedByKey: testKeySigner}, beta, false},
+		{"bad key hash", InstallConfig{ImageRef: testImage, SignedByKey: testKeySigner, KeySHA256: "abc"}, beta, false},
+		{"both signers", InstallConfig{ImageRef: testImage, SignedBy: testSigner, SignedByKey: testKeySigner, KeySHA256: testKeySHA256}, beta, false},
+		{"bad key path", InstallConfig{ImageRef: testImage, SignedByKey: "owner/name@main:../cosign.pub", KeySHA256: testKeySHA256}, beta, false},
 	}
 	for _, c := range cases {
 		if err := customImageGate(c.cfg, c.pol); (err == nil) != c.ok {
@@ -106,6 +126,9 @@ func TestRequireBundleCmdline(t *testing.T) {
 	}
 	if got := requireBundleCmdline(InstallConfig{ImageRef: testImage, SignedBy: testSigner}); got != " wootc.require_bundle=1" {
 		t.Errorf("signed image: %q", got)
+	}
+	if got := requireBundleCmdline(InstallConfig{ImageRef: testImage, SignedByKey: testKeySigner, KeySHA256: testKeySHA256}); got != " wootc.require_bundle=1" {
+		t.Errorf("key-signed image: %q", got)
 	}
 }
 
@@ -123,15 +146,16 @@ func TestPreloadStopsWhenTheSignatureIsRefused(t *testing.T) {
 	saved := runCustomImageCheck
 	defer func() { runCustomImageCheck = saved }()
 	staged := false
-	runCustomImageCheck = func(context.Context, string, string) (checkedImage, error) {
+	runCustomImageCheck = func(context.Context, string, customImageSigner) (checkedImage, error) {
 		return checkedImage{}, &customImageError{Kind: "signature", Message: "no signature", Reason: "unsigned"}
 	}
 	savedClient := ociHTTPClient
 	defer func() { ociHTTPClient = savedClient }()
 	ociHTTPClient = func() *http.Client { staged = true; return &http.Client{} }
-	err := preloadAndCheckImageHardware(context.Background(), testImage, testSigner, func(ProgressEvent) {})
-	if err == nil || !strings.Contains(err.Error(), "no signature") {
-		t.Fatalf("err = %v, want the refusal", err)
+	err := preloadAndCheckImageHardware(context.Background(), testImage, customImageSigner{SignedBy: testSigner}, func(ProgressEvent) {})
+	var refusal *customImageError
+	if !errors.As(err, &refusal) || refusal.Kind != "signature" || refusal.Reason != "unsigned" {
+		t.Fatalf("refusal = %+v, err = %v", refusal, err)
 	}
 	if staged {
 		t.Fatal("the image was downloaded after a refused signature")
@@ -225,7 +249,8 @@ func TestStageImageBundlePinsTheCheckedDigest(t *testing.T) {
 	image := strings.TrimPrefix(reg.srv.URL, "https://") + "/owner/name:latest"
 	dir := t.TempDir()
 
-	if err := stageImageBundleAt(context.Background(), dir, image, checked, testSigner, nil); err != nil {
+	keyless := customImageSigner{SignedBy: testSigner}
+	if err := stageImageBundleAt(context.Background(), dir, image, checked, keyless, nil); err != nil {
 		t.Fatalf("stage: %v", err)
 	}
 	if reg.fetched("/v2/owner/name/manifests/latest") {
@@ -251,13 +276,13 @@ func TestStageImageBundlePinsTheCheckedDigest(t *testing.T) {
 
 	// A bundle of the same tag that holds other bytes is not reused.
 	other := t.TempDir()
-	if err := stageImageBundleAt(context.Background(), other, image, "", "", nil); err != nil {
+	if err := stageImageBundleAt(context.Background(), other, image, "", customImageSigner{}, nil); err != nil {
 		t.Fatalf("stage the tag: %v", err)
 	}
 	if b := readBundleInfoAt(other); b.Digest != moved || b.SignedBy != "" {
 		t.Fatalf("unpinned bundle = %+v", b)
 	}
-	if err := stageImageBundleAt(context.Background(), other, image, checked, testSigner, nil); err != nil {
+	if err := stageImageBundleAt(context.Background(), other, image, checked, keyless, nil); err != nil {
 		t.Fatalf("stage pinned over it: %v", err)
 	}
 	if b := readBundleInfoAt(other); b.Digest != checked || b.SignedBy != testSigner {
@@ -266,32 +291,61 @@ func TestStageImageBundlePinsTheCheckedDigest(t *testing.T) {
 
 	// A registry that answers the pinned digest with other bytes is refused.
 	reg.byDigest[checked] = reg.byDigest[moved]
-	if err := stageImageBundleAt(context.Background(), t.TempDir(), image, checked, testSigner, nil); err == nil {
+	if err := stageImageBundleAt(context.Background(), t.TempDir(), image, checked, keyless, nil); err == nil {
 		t.Fatal("bytes that do not hash to the checked digest were staged")
+	}
+}
+
+func TestStageImageBundleMatchesEverySignerField(t *testing.T) {
+	reg, checked, _ := newPinRegistry(t)
+	image := strings.TrimPrefix(reg.srv.URL, "https://") + "/owner/name:latest"
+	dir := t.TempDir()
+	signer := customImageSigner{SignedByKey: testKeySigner, KeySHA256: testKeySHA256}
+	if err := stageImageBundleAt(context.Background(), dir, image, checked, signer, nil); err != nil {
+		t.Fatalf("stage key-signed image: %v", err)
+	}
+	if b := readBundleInfoAt(dir); b == nil || b.SignedByKey != testKeySigner || b.KeySHA256 != testKeySHA256 {
+		t.Fatalf("bundle signer = %+v", b)
+	}
+
+	changed := customImageSigner{
+		SignedByKey: "ublue-os/bluefin@testing:cosign.pub",
+		KeySHA256:   strings.Repeat("a", 64),
+	}
+	if err := stageImageBundleAt(context.Background(), dir, image, checked, changed, nil); err != nil {
+		t.Fatalf("reuse digest for a different verified signer: %v", err)
+	}
+	if b := readBundleInfoAt(dir); b == nil || b.SignedByKey != changed.SignedByKey || b.KeySHA256 != changed.KeySHA256 {
+		t.Fatalf("bundle reused stale signer metadata: %+v", b)
 	}
 }
 
 func TestHeadlessSignedByOnlyWhereCustomImagesAreOffered(t *testing.T) {
 	saved, savedCheck := headlessSupportPolicy, runCustomImageCheck
 	t.Cleanup(func() { headlessSupportPolicy, runCustomImageCheck = saved, savedCheck })
-	runCustomImageCheck = func(context.Context, string, string) (checkedImage, error) {
+	runCustomImageCheck = func(context.Context, string, customImageSigner) (checkedImage, error) {
 		t.Fatal("the signature check ran for a refused request")
 		return checkedImage{}, nil
 	}
 	cases := map[string]struct {
-		pol    SupportPolicy
-		signer string
+		pol   SupportPolicy
+		flags []string
 	}{
-		"alpha channel":  {supportPolicyFor("alpha", Branding{}, false), testSigner},
-		"branded":        {supportPolicyFor("stable", Branding{HideCustomImage: true}, false), testSigner},
-		"not owner/name": {supportPolicyFor("beta", Branding{}, false), "https://github.com/owner/name"},
+		"alpha channel":  {supportPolicyFor("alpha", Branding{}, false), []string{"-signed-by", testSigner}},
+		"branded":        {supportPolicyFor("stable", Branding{HideCustomImage: true}, false), []string{"-signed-by", testSigner}},
+		"not owner/name": {supportPolicyFor("beta", Branding{}, false), []string{"-signed-by", "https://github.com/owner/name"}},
+		"alpha key signer": {supportPolicyFor("alpha", Branding{}, false), []string{
+			"-signed-by-key", testKeySigner, "-key-sha256", testKeySHA256,
+		}},
 	}
 	for name, c := range cases {
 		headlessSupportPolicy = func() SupportPolicy { return c.pol }
 		var code int
 		stdout := captureStdout(t, func() {
-			code = headlessInstall([]string{"-image", testImage, "-signed-by", c.signer,
-				"-username", "user", "-password", "pw"})
+			args := []string{"-image", testImage}
+			args = append(args, c.flags...)
+			args = append(args, "-username", "user", "-password", "pw")
+			code = headlessInstall(args)
 		})
 		if code != 2 {
 			t.Errorf("%s: headlessInstall = %d, want 2", name, code)
@@ -302,6 +356,25 @@ func TestHeadlessSignedByOnlyWhereCustomImagesAreOffered(t *testing.T) {
 	}
 }
 
+func TestHeadlessKeySignerRespectsAllowedImagesAndManagedGates(t *testing.T) {
+	savedPolicy, savedSupport := managedPolicyReader, headlessSupportPolicy
+	t.Cleanup(func() { managedPolicyReader, headlessSupportPolicy = savedPolicy, savedSupport })
+	headlessSupportPolicy = func() SupportPolicy { return supportPolicyFor("beta", Branding{}, false) }
+	managedPolicyReader = func() (ManagedPolicy, error) {
+		return ManagedPolicy{AllowedImages: []string{"ghcr.io/other/image:latest"}}, nil
+	}
+	if code := headlessInstall([]string{
+		"-image", testImage, "-signed-by-key", testKeySigner, "-key-sha256", testKeySHA256,
+		"-username", "user", "-password", "pw",
+	}); code != exitManagedPolicy {
+		t.Errorf("key signer outside AllowedImages exited %d, want %d", code, exitManagedPolicy)
+	}
+
+	if code := headlessInstall([]string{"-managed", "-signed-by-key", testKeySigner, "-key-sha256", testKeySHA256}); code != exitManagedPolicy {
+		t.Errorf("key signer with --managed exited %d, want %d", code, exitManagedPolicy)
+	}
+}
+
 func TestHelperCheckImageRunsTheBundledHelper(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the stand-in helper is a shell script")
@@ -309,19 +382,20 @@ func TestHelperCheckImageRunsTheBundledHelper(t *testing.T) {
 	dir := t.TempDir()
 	helper := filepath.Join(dir, "tunaos-media-helper")
 	script := "#!/bin/sh\n" +
-		"[ \"$1 $2 $3 $4 $5\" = \"check-image --image " + testImage + " --signed-by " + testSigner + "\" ] || exit 9\n" +
-		"printf '%s' '" + strings.TrimSpace(signatureLine(testImage, testSigner, testDigest)) + "'\n"
+		"[ \"$*\" = \"check-image --image " + testImage + " --signed-by-key " + testKeySigner + " --key-sha256 " + testKeySHA256 + "\" ] || exit 9\n" +
+		"printf '%s' '" + strings.TrimSpace(signatureLine(testImage, "ublue-os/bluefin", testDigest)) + "'\n"
 	if err := os.WriteFile(helper, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	saved := mediaHelperPath
 	t.Cleanup(func() { mediaHelperPath = saved })
 	mediaHelperPath = func() (string, error) { return helper, nil }
-	got, err := helperCheckImage(context.Background(), testImage, testSigner)
+	signer := customImageSigner{SignedByKey: testKeySigner, KeySHA256: testKeySHA256}
+	got, err := helperCheckImage(context.Background(), testImage, signer)
 	if err != nil || got.PlatformDigest != testDigest {
 		t.Fatalf("got %+v, %v", got, err)
 	}
-	if _, err := helperCheckImage(context.Background(), testImage, "owner/other"); err == nil {
+	if _, err := helperCheckImage(context.Background(), testImage, customImageSigner{SignedByKey: "owner/other@main:cosign.pub", KeySHA256: testKeySHA256}); err == nil {
 		t.Fatal("a failed helper run passed")
 	}
 }

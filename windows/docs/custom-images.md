@@ -4,14 +4,31 @@ You can move a Windows PC to your own bootc image, such as an image that you
 build from [bst-image-template](https://github.com/tuna-os/bst-image-template).
 The engine installs the image only when your GitHub repository signed it.
 This is the same check that the Linux helper does before it builds an ISO
-(issue #212).
+(issue #212). Images can use either keyless cosign signatures or a cosign key
+whose public key is published in its source repository.
 
 ## What the image needs
 
-- The image is public on `ghcr.io`.
-- A workflow on the `main` branch of your GitHub repository signs the image
-  with keyless cosign. The template's build workflow does this.
+- The image is public on `ghcr.io` or `quay.io`.
 - The image has a version for 64-bit PCs (`linux/amd64`).
+
+For a keyless signature, a workflow on the source repository's `main` branch
+must sign the image. You may name a different branch with
+`--signed-by owner/name@branch`.
+
+For a key signature, the source repository must publish the cosign public key
+at a branch and path, and you must supply its pinned SHA-256. For example, the
+Bluefin key hash checked by `helper.yml` is:
+
+```powershell
+wootc-engine.exe install --image ghcr.io/ublue-os/bluefin:stable `
+  --signed-by-key ublue-os/bluefin@main:cosign.pub `
+  --key-sha256 af78ecfda6eb21c35195af3739341715e9cfc3f2f5911dd9c10b0670547bf6e8 `
+  --username me --password ...
+```
+
+The key URL is built from the repository, branch and path; it is never
+accepted as an arbitrary URL. A changed key file fails its pinned-hash check.
 
 ## Install from the command line
 
@@ -22,14 +39,16 @@ wootc-engine.exe install --image ghcr.io/owner/name:latest --signed-by owner/nam
 ```
 
 `--signed-by` is the repository that must have signed the image, written as
-`owner/name`. Give the image as a tag, not as a digest.
+`owner/name` or `owner/name@branch`. For a key signer, give both
+`--signed-by-key owner/name@branch:path` and `--key-sha256 HEX`. Give the
+image as a tag, not as a digest. Use only one signer form.
 
 The engine does these steps in this order:
 
 1. Before it changes this PC, the engine runs the bundled
    `tunaos-media-helper.exe check-image`. The helper finds the signature of
-   the image. Then it checks that a workflow on the `main` branch of the
-   repository made the signature.
+   the image. It checks either the requested keyless repository and branch,
+   or the key from the named repository against the pinned hash.
 2. The engine downloads the image by the digest that the helper checked, not
    by the tag. A tag that moves during the install has no effect.
 3. The installer on the next start installs only that download.
@@ -41,20 +60,21 @@ The engine refuses the install and changes nothing when:
 
 - the image has no signature
 - another repository signed the image
-- a workflow on a branch other than `main` signed the image
+- the key file is missing, has a different hash, or cannot verify the signature
+- the keyless signature does not match the repository and branch you named
 - the helper is missing or gives no clear answer
 
 ## Where you can use it
 
-| Installer | `--signed-by` |
+| Installer | Custom signer flags |
 |---|---|
 | Alpha channel | Refused |
-| Beta and stable channels | Allowed |
+| Beta and stable channels | `--signed-by` or `--signed-by-key` allowed |
 | Branded installer (`hideCustomImage`) | Refused |
 | `AllowedImages` policy | Only for an image that the policy allows |
 | `--managed` | Refused, as for all install flags |
 
-Without `--signed-by`, the install works as before.
+Without custom signer flags, the install works as before.
 
 ## Limits
 

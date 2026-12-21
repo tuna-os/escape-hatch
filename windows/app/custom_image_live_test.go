@@ -30,7 +30,7 @@ func TestCustomImageLive(t *testing.T) {
 		{"ghcr.io/hanthor/bst-template-test/live-iso:latest", "hanthor/bst-template-test", "unsigned"},
 	}
 	for _, r := range refusals {
-		_, err := helperCheckImage(ctx, r.image, r.signer)
+		_, err := helperCheckImage(ctx, r.image, customImageSigner{SignedBy: r.signer})
 		var ce *customImageError
 		if !errors.As(err, &ce) || ce.Kind != "signature" || ce.Reason != r.reason {
 			t.Fatalf("%s signed by %s: err = %v, want a %s refusal", r.image, r.signer, err, r.reason)
@@ -38,14 +38,15 @@ func TestCustomImageLive(t *testing.T) {
 		t.Logf("REFUSED %s signed by %s: %s (%s)", r.image, r.signer, ce.Reason, ce.Message)
 	}
 
-	checked, err := helperCheckImage(ctx, image, "hanthor/bst-template-test")
+	signer := customImageSigner{SignedBy: "hanthor/bst-template-test"}
+	checked, err := helperCheckImage(ctx, image, signer)
 	if err != nil {
 		t.Fatalf("check: %v", err)
 	}
 	t.Logf("CHECKED %s signed by %s: signature %s, platform %s", image, checked.SignedBy, checked.SignedDigest, checked.PlatformDigest)
 
 	dir := t.TempDir()
-	if err := stageImageBundleAt(ctx, dir, image, checked.PlatformDigest, checked.SignedBy, nil); err != nil {
+	if err := stageImageBundleAt(ctx, dir, image, checked.PlatformDigest, signer, nil); err != nil {
 		t.Fatalf("stage: %v", err)
 	}
 	b := readBundleInfoAt(dir)
