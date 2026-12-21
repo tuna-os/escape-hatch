@@ -62,21 +62,25 @@ func bootMenuSafe(name string) string {
 // deployerGrubMenu is the one-shot installer menu staged on the ESP for the
 // signed GRUB (EFI\fedora, EFI\redhat, EFI\wootc grub.cfg). args is the
 // shared tail of the kernel command line (LUKS, boot stack, E2E console).
-func deployerGrubMenu(label, imageRef, hostname, args string) string {
+func deployerGrubMenu(label, imageRef, hostname, args string) (string, error) {
+	filesystem, err := e2eFilesystemCmdline()
+	if err != nil {
+		return "", err
+	}
 	return fmt.Sprintf(`%s - one-shot Linux installation
 set default=0
 set timeout=5
 
 menuentry "Install %s (automatic)" {
-    linux /EFI/wootc/deployer-vmlinuz wootc.image=%s wootc.hostname=%s wootc.vault=/wootc/install/vault.json%s quiet
+    linux /EFI/wootc/deployer-vmlinuz wootc.image=%s wootc.hostname=%s wootc.vault=/wootc/install/vault.json%s%s quiet
     initrd /EFI/wootc/deployer-initramfs.img
 }
 
 menuentry "Install %s (debug)" {
-    linux /EFI/wootc/deployer-vmlinuz wootc.image=%s wootc.hostname=%s wootc.vault=/wootc/install/vault.json%s wootc.debug
+    linux /EFI/wootc/deployer-vmlinuz wootc.image=%s wootc.hostname=%s wootc.vault=/wootc/install/vault.json%s%s wootc.debug
     initrd /EFI/wootc/deployer-initramfs.img
 }
-`, wootcGrubMarker, label, imageRef, hostname, args, label, imageRef, hostname, args)
+`, wootcGrubMarker, label, imageRef, hostname, args, filesystem, label, imageRef, hostname, args, filesystem), nil
 }
 
 // deployerInstallMenu is install\grub.install.cfg, the first-boot menu kept
@@ -101,9 +105,13 @@ menuentry "Install %s (debug)" {
 // deployerLoaderEntry is loader\entries\wootc-deployer.conf for
 // systemd-boot images. The file name is the contract (loader.conf names it
 // as default, esp_cleanup.go removes it by path); only the title is branded.
-func deployerLoaderEntry(label, imageRef, hostname, args string) string {
+func deployerLoaderEntry(label, imageRef, hostname, args string) (string, error) {
+	filesystem, err := e2eFilesystemCmdline()
+	if err != nil {
+		return "", err
+	}
 	return fmt.Sprintf("title %s installer\nlinux /EFI/wootc/deployer-vmlinuz\ninitrd /EFI/wootc/deployer-initramfs.img\noptions wootc.image=%s wootc.hostname=%s wootc.vault=/wootc/install/vault.json wootc.bootloader=systemd%s quiet\n",
-		label, imageRef, hostname, args)
+		label, imageRef, hostname, args+filesystem), nil
 }
 
 // embeddedProductName is the product name compiled into this exe, ignoring

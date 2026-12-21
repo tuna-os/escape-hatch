@@ -60,9 +60,11 @@ USB stick for a PC. A Mac with Apple Silicon cannot start from that stick.
 
 The links to app releases come from `downloads.json`. The deploy job makes
 this file with `scripts/generate-downloads.py`. The script reads the GitHub
-releases. Its `prebuilt` section stays in the file and is always empty. If
-the script cannot read the releases, the page does not show the app route.
-Thus the page never links to a missing file.
+releases, including the release's `SHA256SUMS` URL. The Windows first-launch
+warning links its published SHA-256 checksum text to that file. Its `prebuilt`
+section stays in the file and is always empty. If the script cannot read the
+releases, the page does not show the app route. Thus the page never links to a
+missing file.
 
 tunaos.org reads the same file from its download page, so
 `app/public/_headers` serves it (and `catalog-snapshot.json`) with

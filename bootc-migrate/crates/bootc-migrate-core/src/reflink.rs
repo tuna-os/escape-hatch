@@ -17,10 +17,16 @@ pub fn reflink<P: AsRef<Path>, Q: AsRef<Path>>(src: P, dest: Q) -> Result<()> {
         )
     })?;
 
+    reflink_files(&src_file, &dest_file)
+}
+
+/// [`reflink`] on two files that are open already: `dest` must be open for
+/// writing.
+pub fn reflink_files(src: &File, dest: &File) -> Result<()> {
     // FICLONE shares the source file's extents with the destination (copy-on-write
     // clone). Only supported on reflink-capable filesystems (btrfs, xfs); callers
     // fall back to a plain copy when this fails.
-    rustix::fs::ioctl_ficlone(&dest_file, &src_file).context("FICLONE ioctl failed")?;
+    rustix::fs::ioctl_ficlone(dest, src).context("FICLONE ioctl failed")?;
 
     Ok(())
 }

@@ -108,9 +108,11 @@ and `browserBuildReceiptDigest: null`. The gate accepts this second form only
 when it has all of these fields:
 
 - `receiptSchema` is `BrowserIsoQualificationReceipt/v1`.
-- `producer` is `.github/workflows/iso-builder-ci.yml` of `tuna-os/media-writer`
-  (or, for receipts from before the monorepo move, `.github/workflows/ci.yml` of
-  `tuna-os/iso-builder`) on `refs/heads/main`, with
+- `producer` is `.github/workflows/iso-builder-ci.yml` of
+  `tuna-os/escape-hatch` on `refs/heads/main`. Historical receipts from before
+  the repository moves remain accepted: `.github/workflows/iso-builder-ci.yml`
+  of `tuna-os/media-writer` and, before the earlier monorepo move,
+  `.github/workflows/ci.yml` of `tuna-os/iso-builder`. Each producer must name
   a 40-hex `sha`, a positive `runId` and a positive `runAttempt`.
 - `receiptDigest`, `isoDigest` and `receiptImageDigest` are digests, and
   `receiptPlatform` is `linux/amd64`.

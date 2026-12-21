@@ -5,7 +5,7 @@ Read at deploy time so the page never carries a hand-copied list. `prebuilt`
 stays in the schema and is always empty: R2 holds no ISOs, and the page builds
 each one from its GHCR image or hands it to Media Writer.
   - Escape Hatch: the newest non-draft, non-prerelease GitHub release
-    tagged media-writer-v*, keyed by platform. tuna-os/media-writer is asked
+    tagged media-writer-v*, keyed by platform. tuna-os/escape-hatch is asked
     first; until it has published one, the releases tuna-os/iso-builder made
     before the move are used, so the page never loses its app route.
 
@@ -21,8 +21,8 @@ import os
 import sys
 import urllib.request
 
-RELEASES_URL = "https://api.github.com/repos/tuna-os/media-writer/releases?per_page=30"
-RELEASE_HOST = "https://github.com/tuna-os/media-writer/releases/download/"
+RELEASES_URL = "https://api.github.com/repos/tuna-os/escape-hatch/releases?per_page=30"
+RELEASE_HOST = "https://github.com/tuna-os/escape-hatch/releases/download/"
 # Searched in order; the first source with a usable release wins.
 RELEASE_SOURCES = (
     (RELEASES_URL, RELEASE_HOST),
@@ -35,7 +35,7 @@ MEDIA_WRITER_ASSETS = {
     "TunaOS-Media-Writer-Linux-x86_64.flatpak": "linux-x86_64",
     "TunaOS-Media-Writer-Linux-aarch64.flatpak": "linux-aarch64",
 }
-# signing.json, attached by tuna-os/media-writer release.yml, records what each
+# signing.json, attached by the Media Writer release workflow, records what each
 # platform job actually did. Only these values mean the OS will open the app
 # without a warning; anything else (absent, adhoc, unsigned) shows the
 # first-launch hint on the page.
@@ -56,13 +56,15 @@ def media_writer_from_releases(releases: list, fetch=fetch_json, host: str = REL
         tag = str(release.get("tag_name", ""))
         if release.get("draft") or release.get("prerelease") or not tag.startswith("media-writer-v"):
             continue
-        assets, signing_url = {}, None
+        assets, signing_url, checksums_url = {}, None, None
         for asset in release.get("assets", []):
             url = asset.get("browser_download_url")
             if not (isinstance(url, str) and url.startswith(host) and asset.get("state", "uploaded") == "uploaded"):
                 continue
             if asset.get("name") == SIGNING_ASSET:
                 signing_url = url
+            elif asset.get("name") == "SHA256SUMS":
+                checksums_url = url
             elif key := MEDIA_WRITER_ASSETS.get(asset.get("name")):
                 assets[key] = {"url": url, "size": asset.get("size")}
         if not assets:
@@ -75,7 +77,11 @@ def media_writer_from_releases(releases: list, fetch=fetch_json, host: str = REL
                 print(f"::warning::{SIGNING_ASSET} of {tag} unreadable ({error}); treating every app as unsigned")
         for key, asset in assets.items():
             asset["signed"] = signing.get(key) in TRUSTED_SIGNING
-        return {"version": tag.removeprefix("media-writer-v"), "assets": assets}
+        return {
+            "version": tag.removeprefix("media-writer-v"),
+            "checksumsUrl": checksums_url,
+            "assets": assets,
+        }
     return None
 
 

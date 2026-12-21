@@ -63,6 +63,14 @@ gui_launcher_path() {
     fi
 }
 
+# Explorer forwards MSIX activation to its existing process, so environment
+# assignments in launch-gui.cmd do not reliably reach the packaged shell.
+# MSIX activation uses the machine environment provisioned during staging.
+gui_native_launcher_environment() {
+    [ "${NATIVE_INSTALLER:-}" = msix ] && return 0
+    printf '%s\n' 'set WOOTC_E2E_DRIVE=1' 'set WOOTC_PRELOAD=0'
+}
+
 # PowerShell that sets $launcher and, for the unelevated launch, creates its
 # directory with that ACL before anything is written into it.
 gui_launcher_ps() {
@@ -304,9 +312,14 @@ Write-Output "native-installer-started"' 2>&1) || true
 }
 
 gui_native_stage_package() {
-    local bundle_ps out
+    local bundle_ps out filesystem_ps filesystem="${WOOTC_E2E_FILESYSTEM:-}"
     bundle_ps=$(gui_native_bundle_ps) || { fail "native package brand is invalid: '${NATIVE_BRAND:-}'"; return 1; }
     gui_native_options_valid || { fail "native options are invalid: installer '${NATIVE_INSTALLER:-}', unelevated '${NATIVE_UNELEVATED:-}'"; return 1; }
+    case "$filesystem" in
+        ""|auto) filesystem_ps='Remove-ItemProperty -LiteralPath $envKey -Name WOOTC_E2E_FILESYSTEM -ErrorAction SilentlyContinue' ;;
+        xfs|ext4|btrfs) filesystem_ps="Set-ItemProperty -LiteralPath \$envKey -Name WOOTC_E2E_FILESYSTEM -Value '$filesystem' -Type String" ;;
+        *) fail "unsupported E2E filesystem: $filesystem"; return 1 ;;
+    esac
     step "Installing the native shell package (brand $NATIVE_BRAND, by $NATIVE_INSTALLER) in the guest..."
     # The MSIX has no destination to clear: Windows owns its folder, and
     # msix_install replaces any earlier registration.
@@ -365,8 +378,10 @@ if ($msix) { Write-Output "inno-uninstallers: 0" } else { Write-Output ("inno-un
 $envKey = "HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment"
 Set-ItemProperty -LiteralPath $envKey -Name WOOTC_E2E_DRIVE -Value "1" -Type String
 Set-ItemProperty -LiteralPath $envKey -Name WOOTC_PRELOAD -Value "0" -Type String
+'"$filesystem_ps"'
 $e = Get-ItemProperty -LiteralPath $envKey
 Write-Output ("machine-env: WOOTC_E2E_DRIVE=" + $e.WOOTC_E2E_DRIVE + " WOOTC_PRELOAD=" + $e.WOOTC_PRELOAD)
+if ($e.WOOTC_E2E_FILESYSTEM) { Write-Output ("machine-filesystem: " + $e.WOOTC_E2E_FILESYSTEM) }
 $uacKey = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System"
 Set-ItemProperty -LiteralPath $uacKey -Name ConsentPromptBehaviorAdmin -Value 0 -Type DWord
 $u = Get-ItemProperty -LiteralPath $uacKey
@@ -376,6 +391,11 @@ Write-Output "native-package-installed"' 2>&1) || true
     printf '%s\n' "$out" | sed 's/^/    native: /'
     if ! gui_native_installed_proven "$out"; then
         infra_fail "the native shell package is not provably installed (by $NATIVE_INSTALLER) and provisioned in the guest"
+        return 1
+    fi
+    if [ "$filesystem" != "" ] && [ "$filesystem" != auto ] &&
+        ! printf '%s\n' "$out" | grep -qx "machine-filesystem: $filesystem"; then
+        infra_fail "the GUI installer process was not provisioned with the requested E2E filesystem"
         return 1
     fi
     if [ "$NATIVE_INSTALLER" = msix ]; then

@@ -56,6 +56,7 @@ source "$SCRIPT_DIR/lib/snapshot-prime.sh"
 # shellcheck source=tests/e2e/lib/offline-bundle.sh
 source "$SCRIPT_DIR/lib/offline-bundle.sh"
 trap 'wootc_report_abort "$?" "$BASH_COMMAND"' ERR
+trap 'rc=$?; wootc_report_failure "$rc"; exit "$rc"' EXIT
 # IMAGE_REF is the first NON-FLAG positional (set in the parse loop below), not
 # blindly $1 — otherwise `run-e2e.sh --skip-install <image>` treats the flag as
 # the image (this silently produced wootc.image=--skip-install once the deployer
@@ -395,7 +396,7 @@ if [ "$RESULT_SCENARIO" = full-cycle ] && [ "${WOOTC_E2E_BITLOCKER:-off}" = on ]
 fi
 wootc_result_init "$WOOTC_RESULT_LEDGER" "$RUN_ID" "$RESULT_SCENARIO" "$RESULT_REQUIRED" || exit 2
 export WOOTC_RESULT_LEDGER
-trap 'rc=$?; wootc_result_abort "$WOOTC_RESULT_LEDGER" "$RUN_ID" "$rc" || rc=1; exit "$rc"' EXIT
+trap 'rc=$?; wootc_result_abort "$WOOTC_RESULT_LEDGER" "$RUN_ID" "$rc" || rc=1; wootc_report_failure "$rc"; exit "$rc"' EXIT
 WOOTC_FAILURE_LEDGER="${TMPDIR:-/tmp}/wootc-e2e-failures.$$"
 : > "$WOOTC_FAILURE_LEDGER" || exit 2
 export WOOTC_FAILURE_LEDGER
@@ -573,7 +574,7 @@ run_state "started"
 # preflight abort leaves stage=started forever, indistinguishable from a live
 # run — the remote launch guard then refuses to start the next run. Replaced
 # by `trap cleanup EXIT` further down.
-trap 'rc=$?; wootc_result_abort "$WOOTC_RESULT_LEDGER" "$RUN_ID" "$rc" || rc=1; run_state "exited (status $rc) during: ${WOOTC_LAST_STEP:-startup}"; exit "$rc"' EXIT
+trap 'rc=$?; wootc_result_abort "$WOOTC_RESULT_LEDGER" "$RUN_ID" "$rc" || rc=1; wootc_report_failure "$rc"; run_state "exited (status $rc) during: ${WOOTC_LAST_STEP:-startup}"; exit "$rc"' EXIT
 info "Run ID: $RUN_ID (status: $RUN_STATE_FILE)"
 printf '%s\n' "$RUN_ID" > "$ARTIFACT_DIR/run-id.txt"
 uname -a > "$ARTIFACT_DIR/host-uname.txt" 2>&1 || true
@@ -617,6 +618,7 @@ PYTHON_BIN="${PYTHON_BIN:-python3}"
 cleanup() {
     local result=$?
     wootc_result_abort "$WOOTC_RESULT_LEDGER" "$RUN_ID" "$result" || result=1
+    wootc_report_failure "$result"
     run_state "exited (status $result) during: ${WOOTC_LAST_STEP:-startup}"
     # Whatever happened, keep the installer media: the next run on this host can
     # then read its image names before Setup starts (#58) and skips a multi-GB
@@ -1774,6 +1776,10 @@ E2E_COMPOSEFS="${WOOTC_E2E_COMPOSEFS:-auto}"
 # ext4 sealed); WOOTC_E2E_FILESYSTEM=btrfs forces wootc.filesystem=btrfs so the
 # matrix can prove the btrfs Phase-2 path.
 E2E_FILESYSTEM="${WOOTC_E2E_FILESYSTEM:-auto}"
+case "$E2E_FILESYSTEM" in
+    auto|xfs|ext4|btrfs) ;;
+    *) fail "Unsupported E2E filesystem: $E2E_FILESYSTEM"; exit 2 ;;
+esac
 # MOK enrollment axis (#248): the GUI path gets wootc.mok=enroll from the app's
 # catalog (imageNeedsMok); the script path asks the SAME catalog field here so
 # setup-wootc.ps1 queues the enrollment for the same images. Keyed on the
@@ -3337,6 +3343,15 @@ $launch = [char]34 + (Join-Path $bundle "Wootc.Shell.exe") + [char]34'
         if [ "$NATIVE_INSTALLER" = msix ]; then gui_launch_ps="$(msix_launch_ps)"; fi
     fi
 
+    if [ "$NATIVE_INSTALLER" = msix ]; then
+        qga_powershell '$ErrorActionPreference = "Stop"
+$probeDir = "C:\ProgramData\wootc-e2e-msix"
+if (-not (Test-Path -LiteralPath $probeDir -PathType Container)) { throw "the MSIX E2E probe directory is missing" }
+Remove-Item -LiteralPath "$probeDir\shell-environment.request","$probeDir\shell-environment.txt" -Force -ErrorAction SilentlyContinue
+Set-Content -LiteralPath "$probeDir\shell-environment.request" -Value "capture" -Encoding ascii' \
+            || { infra_fail "could not arm the activated-shell environment probe"; capture_vm_diagnostics; exit 1; }
+    fi
+
     qga_powershell '$ErrorActionPreference = "Stop"
 . "\\host.lan\Data\state-trust.ps1"
 Initialize-WootcStateDirectory -Path C:\wootc
@@ -3351,9 +3366,8 @@ Write-Output ("launch target: " + $launch)
 '"$(gui_launcher_ps)"'
 Write-Output ("launcher: " + $launcher)
 @"
-set WOOTC_E2E_DRIVE=1
+'"$(gui_native_launcher_environment)"'
 set WOOTC_E2E_NATIVE_PROOF='"$native_proof_mode"'
-set WOOTC_PRELOAD=0
 start `"`" $launch
 "@ | Set-Content -Path $launcher -Encoding ascii
 Stop-Process -Name wootc,Wootc.Shell -Force -ErrorAction SilentlyContinue
@@ -3436,11 +3450,19 @@ Write-Output "task-scheduled"' 2>&1 | sed 's/^/    stage: /' || {
             if qga_read 'C:\wootc\e2e-ready.json' >/dev/null 2>&1; then
                 break
             fi
+            if [ "$NATIVE_INSTALLER" = msix ] && ! msix_drive_mode_check; then
+                capture_vm_diagnostics
+                exit 1
+            fi
             if [ "$STANDARD_USER" = true ]; then standard_user_answer_uac; fi
             sleep 5
         done
     fi
     if ! qga_read 'C:\wootc\e2e-ready.json' >/dev/null 2>&1; then
+        if [ "$NATIVE_INSTALLER" = msix ] && ! msix_drive_mode_check true; then
+            capture_vm_diagnostics
+            exit 1
+        fi
         fail "$GUI_PROCESS.exe did not render within $ready_budget s — e2e-ready.json never appeared"
         if [ "$GUI_FRONTEND" = native ]; then
             # The native shell writes readiness through its engine, so "no
@@ -5211,6 +5233,9 @@ if [ "$FIRSTBOOT_SETTLED" = true ]; then
     WOOTC_QGA_CALL_TIMEOUT=60 qga_call exec /bin/sh -c \
         'journalctl -b -o short-monotonic --no-pager -u wootc-boot-hold -u wootc-boot-hold-release -u wootc-esp-sync -u bootloader-update 2>&1 | tail -200; journalctl --list-boots --no-pager 2>&1 | tail -5' \
         > "$ARTIFACT_DIR/phase2-firstboot-units.log" 2>/dev/null || true
+    case "$IMAGE_REF" in
+        ghcr.io/projectbluefin/dakota:*) phase2_bootc_observe "$IMAGE_REF" ;;
+    esac
 elif qga_windows_probe; then
     product_fail "Linux restarted during its first boot and the PC came back in Windows (#265)"
     exit 1

@@ -66,7 +66,7 @@ $ just registry-cache   # pull Bluefin + Dakota; push to local registry
 | `just e2e` | Bluefin stable → Dakota (btrfs, x86_64) | 20 GB | Default; fastest |
 | `just e2e-lts` | Bluefin LTS → Dakota (XFS + ext4 loopback) | 20 GB | LTS base |
 | `just e2e-luks` | Bluefin LTS → Dakota (XFS + LUKS + swtpm) | 40 GB | Encrypted root |
-| `just e2e-lvm` | Bluefin LTS → Dakota (LVM-on-LUKS, separate `/var`) | 40 GB | Most complex |
+| `just e2e-lvm` | Bluefin LTS → Dakota (LVM-on-LUKS, separate `/var`) | 80 GB | Most complex |
 | `just e2e-tui` | Bluefin stable → Dakota, driven through the TUI wizard | 40 GB | `E2E_MODE=tui-migrate` |
 
 The local recipes differ from the CI matrix.

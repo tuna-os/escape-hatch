@@ -394,7 +394,7 @@ jobs:
         run: |
           set -euo pipefail
           tgz="$RUNNER_TEMP/actionlint.tar.gz"
-          curl -fsSL -o "$tgz" \
+          curl -fsSL --retry 5 --retry-all-errors -o "$tgz" \
             "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
           echo "$ACTIONLINT_SHA256  $tgz" | sha256sum -c -
           tar -xzf "$tgz" -C "$RUNNER_TEMP" actionlint

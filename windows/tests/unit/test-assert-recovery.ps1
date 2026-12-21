@@ -145,6 +145,14 @@ foreach ($f in @('efi/fedora/shimx64.efi', 'efi/fedora/grubx64.efi', 'efi/fedora
 }
 Expect-Clean (Test-EspAgainstBaseline -Baseline $espBase -Current $espRetried -Mode retried) 'staged files plus a rewritten BCD hive pass on retry'
 
+$espWindowsMetadata = $espBase.Clone()
+$espWindowsMetadata['system volume information/indexervolumeguid'] = 'V'
+Expect-Clean (Test-EspAgainstBaseline -Baseline $espBase -Current $espWindowsMetadata -Mode retried) 'Windows index metadata may appear after retry'
+Expect-Clean (Test-EspAgainstBaseline -Baseline $espBase -Current $espWindowsMetadata -Mode uninstalled) 'Windows index metadata may appear after uninstall'
+$espWindowsMetadataLookalike = $espWindowsMetadata.Clone()
+$espWindowsMetadataLookalike['system volume information/indexervolumeguid.bak'] = 'V'
+Expect-Flagged (Test-EspAgainstBaseline -Baseline $espBase -Current $espWindowsMetadataLookalike -Mode retried) 'unexpected ESP file after retry' 'a lookalike Windows metadata file remains unexpected'
+
 $espDup = $espRetried.Clone()
 $espDup['efi/wootc/deployer-vmlinuz.old'] = 'S'
 Expect-Flagged (Test-EspAgainstBaseline -Baseline $espBase -Current $espDup -Mode retried) 'duplicate or stray' 'a second copy of a staged file is caught'

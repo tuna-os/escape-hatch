@@ -10,6 +10,23 @@ wootc_report_abort() {
     fi
 }
 
+wootc_report_failure() {
+    local rc="${1:-1}" step="${WOOTC_LAST_STEP:-startup}"
+    local first_failure="no failure ledger entry recorded"
+    [ "$rc" -ne 0 ] || return 0
+    if [ -n "${WOOTC_FAILURE_LEDGER:-}" ] && [ -r "$WOOTC_FAILURE_LEDGER" ]; then
+        IFS= read -r first_failure < "$WOOTC_FAILURE_LEDGER" || true
+        [ -n "$first_failure" ] || first_failure="no failure ledger entry recorded"
+    fi
+    step="${step//'%'/'%25'}"
+    step="${step//$'\r'/'%0D'}"
+    step="${step//$'\n'/'%0A'}"
+    first_failure="${first_failure//'%'/'%25'}"
+    first_failure="${first_failure//$'\r'/'%0D'}"
+    first_failure="${first_failure//$'\n'/'%0A'}"
+    printf '::error::run-e2e.sh failed during %s; first failure: %s\n' "$step" "$first_failure"
+}
+
 pass() { printf '%b[PASS]%b %s\n' "$GREEN" "$NC" "$*"; }
 warn() { printf '%b[WARN]%b %s\n' "$YELLOW" "$NC" "$*"; }
 # Every fail() is RECORDED, and the final banner is gated on the ledger being

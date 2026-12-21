@@ -15,10 +15,16 @@
 //! best-effort mapping as data for a hook to use.
 
 use anyhow::{Context, Result};
+use rustix::fd::{AsFd, OwnedFd};
+use rustix::fs::{AtFlags, Dir, FileType, Gid, Mode, OFlags, ResolveFlags, Uid};
+use rustix::io::Errno;
 use serde::Serialize;
+use std::ffi::OsStr;
 use std::fmt;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
+use std::io;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -215,31 +221,29 @@ pub fn parse_user_homes(passwd_content: &str) -> Vec<UserHome> {
 /// (never a delete) — content is relocated, not destroyed. Returns the
 /// relative paths actually moved. No-op (but still returns what *would*
 /// move) when `dry_run` is set.
+///
+/// A path that leaves the home through a link is left where it is, with a
+/// warning: see [`Place`].
 pub fn stash(
     de: DesktopEnvironment,
     home: &Path,
     stash_root: &Path,
     dry_run: bool,
 ) -> Result<Vec<String>> {
-    let de_root = stash_root.join(de_dir_name(de));
-    let mut moved = Vec::new();
-    for entry in compute_stash_plan(de, home) {
-        if !entry.source_exists {
-            continue;
-        }
-        let src = home.join(&entry.relative_path);
-        let dst = de_root.join(&entry.relative_path);
-        if !dry_run {
-            if let Some(parent) = dst.parent() {
-                fs::create_dir_all(parent)
-                    .with_context(|| format!("creating stash parent dir {}", parent.display()))?;
-            }
-            rename_or_copy(&src, &dst)
-                .with_context(|| format!("stashing {} to {}", src.display(), dst.display()))?;
-        }
-        moved.push(entry.relative_path);
+    // No home: nothing to stash.
+    let Some(home_dir) = open_dir(home)? else {
+        return Ok(Vec::new());
+    };
+    let from = Place::home(home, &home_dir)?;
+    let present = present_entries(&from, de)
+        .with_context(|| format!("reading the {de} config of {}", home.display()))?;
+    if dry_run || present.is_empty() {
+        return Ok(present);
     }
-    Ok(moved)
+    let to = Place::stash(home, &home_dir, stash_root, de, true)?
+        .with_context(|| format!("stash dir {} is gone", stash_root.display()))?;
+    move_entries(&from, &to, &present)
+        .with_context(|| format!("stashing the {de} config of {}", home.display()))
 }
 
 /// Inverse of [`stash`]: move `stash_root/<de>/...` back under `home`.
@@ -249,65 +253,370 @@ pub fn restore(
     stash_root: &Path,
     dry_run: bool,
 ) -> Result<Vec<String>> {
-    let de_root = stash_root.join(de_dir_name(de));
+    let home_dir = open_dir(home)?;
+    let from = match &home_dir {
+        Some(home_dir) => Place::stash(home, home_dir, stash_root, de, false)?,
+        None => Place::outside(stash_root, de)?,
+    };
+    // No stash: nothing to restore.
+    let Some(from) = from else {
+        return Ok(Vec::new());
+    };
+    let present = present_entries(&from, de)
+        .with_context(|| format!("reading the {de} stash in {}", stash_root.display()))?;
+    if dry_run || present.is_empty() {
+        return Ok(present);
+    }
+    let home_dir = match home_dir {
+        Some(home_dir) => home_dir,
+        // As before: a home that is absent is made when there is a stash
+        // from another place to restore into it.
+        None => {
+            fs::create_dir_all(home).with_context(|| format!("creating {}", home.display()))?;
+            open_dir(home)?.with_context(|| format!("{} is gone", home.display()))?
+        }
+    };
+    let to = Place::home(home, &home_dir)?;
+    move_entries(&from, &to, &present)
+        .with_context(|| format!("restoring the {de} config of {}", home.display()))
+}
+
+/// The planned paths of `de` that are in `from`.
+fn present_entries(from: &Place, de: DesktopEnvironment) -> Result<Vec<String>> {
+    let mut present = Vec::new();
+    for rel in stash_paths(de) {
+        if entry_parent(from, Path::new(rel))?.is_some() {
+            present.push((*rel).to_string());
+        }
+    }
+    Ok(present)
+}
+
+/// Move each of `entries` from `from` to `to`; the ones that moved.
+fn move_entries(from: &Place, to: &Place, entries: &[String]) -> Result<Vec<String>> {
     let mut moved = Vec::new();
-    for entry in compute_restore_plan(de, stash_root) {
-        if !entry.source_exists {
-            continue;
+    for rel in entries {
+        if move_entry(from, to, Path::new(rel)).with_context(|| format!("moving {rel}"))? {
+            moved.push(rel.clone());
         }
-        let src = de_root.join(&entry.relative_path);
-        let dst = home.join(&entry.relative_path);
-        if !dry_run {
-            if let Some(parent) = dst.parent() {
-                fs::create_dir_all(parent)
-                    .with_context(|| format!("creating restore parent dir {}", parent.display()))?;
-            }
-            rename_or_copy(&src, &dst)
-                .with_context(|| format!("restoring {} to {}", src.display(), dst.display()))?;
-        }
-        moved.push(entry.relative_path);
     }
     Ok(moved)
 }
 
-/// Rename, falling back to a recursive copy + remove when `src` and `dst`
-/// are on different filesystems (`EXDEV`) — stash roots under
-/// `~/.local/share` are normally same-fs as `$HOME`, but don't assume it.
-fn rename_or_copy(src: &Path, dst: &Path) -> Result<()> {
-    match fs::rename(src, dst) {
-        Ok(()) => Ok(()),
-        Err(e) if e.raw_os_error() == Some(libc_exdev()) => {
-            copy_recursive(src, dst)?;
-            if src.is_dir() {
-                fs::remove_dir_all(src)?;
-            } else {
-                fs::remove_file(src)?;
-            }
-            Ok(())
+/// One side of a move: an open directory, and the path below it where the
+/// planned paths start.
+///
+/// A home is the account's to write, so any name in it can be a link that
+/// the account put there, and a re-base runs as root. Root must not follow
+/// such a link out of the home: it would move a file of the account into a
+/// directory of the system, or a file of another account into this stash.
+///
+/// So no path is resolved from `/` here. The kernel resolves each parent
+/// directory from `dir` with `RESOLVE_BENEATH`: a link that stays below
+/// `dir` is followed, as before, and a path that leaves `dir` is an error.
+/// The entry is then moved by its name from one open directory to the other
+/// and is never followed, so a directory that changes after the lookup
+/// cannot change where the entry goes.
+#[derive(Debug)]
+struct Place {
+    dir: OwnedFd,
+    below: PathBuf,
+    /// `dir` as a path, for messages only.
+    shown: PathBuf,
+}
+
+impl Place {
+    fn home(home: &Path, home_dir: &OwnedFd) -> Result<Self> {
+        Ok(Self {
+            dir: home_dir
+                .try_clone()
+                .context("duplicating the home handle")?,
+            below: PathBuf::new(),
+            shown: home.to_path_buf(),
+        })
+    }
+
+    /// The stash of `de` under `stash_root`. A stash in the home is reached
+    /// from the home, so that it cannot leave the home. Any other stash
+    /// directory is the caller's own choice and is opened as given. `None`:
+    /// the stash directory is absent and `create` is not set.
+    fn stash(
+        home: &Path,
+        home_dir: &OwnedFd,
+        stash_root: &Path,
+        de: DesktopEnvironment,
+        create: bool,
+    ) -> Result<Option<Self>> {
+        if let Some(below_home) = path_below(home_dir, stash_root) {
+            return Ok(Some(Self {
+                dir: home_dir
+                    .try_clone()
+                    .context("duplicating the home handle")?,
+                below: below_home.join(de_dir_name(de)),
+                shown: home.to_path_buf(),
+            }));
         }
+        if create {
+            fs::create_dir_all(stash_root)
+                .with_context(|| format!("creating stash dir {}", stash_root.display()))?;
+        }
+        Self::outside(stash_root, de)
+    }
+
+    /// A stash directory that is not in the home, opened as given.
+    fn outside(stash_root: &Path, de: DesktopEnvironment) -> Result<Option<Self>> {
+        Ok(open_dir(stash_root)?.map(|dir| Self {
+            dir,
+            below: PathBuf::from(de_dir_name(de)),
+            shown: stash_root.to_path_buf(),
+        }))
+    }
+}
+
+const DIR_FLAGS: OFlags = OFlags::RDONLY
+    .union(OFlags::DIRECTORY)
+    .union(OFlags::CLOEXEC);
+
+/// Open a directory by its path. `None`: no directory is there (some
+/// accounts have a home such as `/dev/null`).
+fn open_dir(path: &Path) -> Result<Option<OwnedFd>> {
+    match rustix::fs::open(path, DIR_FLAGS, Mode::empty()) {
+        Ok(dir) => Ok(Some(dir)),
+        Err(Errno::NOENT | Errno::NOTDIR) => Ok(None),
+        Err(e) => Err(e).with_context(|| format!("opening {}", path.display())),
+    }
+}
+
+/// `path` relative to the open home, when the home is one of its ancestors.
+///
+/// The ancestors are compared with the home by device and inode, shortest
+/// first, so `/home/u` and `/var/home/u` are the same home. The search stops
+/// at the home: nothing below it is looked at by path.
+fn path_below(home_dir: &OwnedFd, path: &Path) -> Option<PathBuf> {
+    let home = rustix::fs::fstat(home_dir).ok()?;
+    let mut ancestors: Vec<&Path> = path.ancestors().collect();
+    ancestors.reverse();
+    for ancestor in ancestors {
+        let Ok(meta) = fs::metadata(ancestor) else {
+            continue;
+        };
+        if meta.dev() == home.st_dev && meta.ino() == home.st_ino {
+            return path.strip_prefix(ancestor).ok().map(Path::to_path_buf);
+        }
+    }
+    None
+}
+
+/// Open the directory `rel` below `root`, without leaving `root`. With
+/// `create`, make the directories that are missing. `None`: it is not there.
+fn open_beneath(root: &OwnedFd, rel: &Path, create: bool) -> rustix::io::Result<Option<OwnedFd>> {
+    let rel = if rel.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        rel
+    };
+    // The kernel answers EAGAIN when a rename ran during the lookup.
+    let mut tries = 0;
+    let opened = loop {
+        match rustix::fs::openat2(root, rel, DIR_FLAGS, Mode::empty(), ResolveFlags::BENEATH) {
+            Err(Errno::AGAIN) if tries < 32 => tries += 1,
+            other => break other,
+        }
+    };
+    match opened {
+        Ok(dir) => Ok(Some(dir)),
+        Err(Errno::NOENT) if create => {
+            let (Some(parent), Some(name)) = (rel.parent(), rel.file_name()) else {
+                return Err(Errno::NOENT);
+            };
+            let parent = open_beneath(root, parent, true)?.ok_or(Errno::NOENT)?;
+            match rustix::fs::mkdirat(&parent, name, Mode::RWXU | Mode::RWXG | Mode::RWXO) {
+                Ok(()) | Err(Errno::EXIST) => {}
+                Err(e) => return Err(e),
+            }
+            // A name that is there and is not a directory is a link that
+            // points nowhere. It is not followed.
+            rustix::fs::openat(&parent, name, DIR_FLAGS | OFlags::NOFOLLOW, Mode::empty()).map(Some)
+        }
+        Err(Errno::NOENT) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// The open parent directory of the entry `rel` in `place`, when the entry
+/// is there. The entry itself is not followed: a link counts as an entry.
+fn entry_parent(place: &Place, rel: &Path) -> Result<Option<OwnedFd>> {
+    let (Some(parent), Some(name)) = (rel.parent(), rel.file_name()) else {
+        return Ok(None);
+    };
+    let Some(dir) = open_parent(place, parent, false)? else {
+        return Ok(None);
+    };
+    match rustix::fs::statat(&dir, name, AtFlags::SYMLINK_NOFOLLOW) {
+        Ok(_) => Ok(Some(dir)),
+        Err(Errno::NOENT) => Ok(None),
+        Err(e) => Err(e).with_context(|| format!("reading {}", rel.display())),
+    }
+}
+
+/// Move the entry `rel` from `from` to the same path in `to`. `false`: the
+/// entry is not there, or its path leaves one of the two places.
+fn move_entry(from: &Place, to: &Place, rel: &Path) -> Result<bool> {
+    let (Some(parent), Some(name)) = (rel.parent(), rel.file_name()) else {
+        return Ok(false);
+    };
+    let Some(src) = entry_parent(from, rel)? else {
+        return Ok(false);
+    };
+    let Some(dst) = open_parent(to, parent, true)? else {
+        return Ok(false);
+    };
+    match rustix::fs::renameat(&src, name, &dst, name) {
+        Ok(()) => Ok(true),
+        // The two places are on different filesystems. Stash roots under
+        // `~/.local/share` are normally same-fs as `$HOME`, but don't assume it.
+        Err(Errno::XDEV) => {
+            copy_entry(&src, &dst, name)
+                .and_then(|()| remove_entry(&src, name))
+                .with_context(|| format!("copying {} to another filesystem", rel.display()))?;
+            Ok(true)
+        }
+        Err(e) => Err(e).with_context(|| format!("moving {}", rel.display())),
+    }
+}
+
+/// The open parent directory of a planned path in `place`. `None`: it is
+/// absent, or it is behind a link that leaves the place.
+fn open_parent(place: &Place, parent: &Path, create: bool) -> Result<Option<OwnedFd>> {
+    let rel = place.below.join(parent);
+    match open_beneath(&place.dir, &rel, create) {
+        Ok(dir) => Ok(dir),
+        // What RESOLVE_BENEATH answers for a path that leaves the directory.
+        // A link with an absolute target counts as one, also when the target
+        // is in the directory.
+        Err(Errno::XDEV) => {
+            eprintln!(
+                "Warning: {} leaves {} through a link; desktop config there is left where it is.",
+                rel.display(),
+                place.shown.display()
+            );
+            Ok(None)
+        }
+        Err(e) => Err(e).with_context(|| format!("opening {}", rel.display())),
+    }
+}
+
+/// Copy the entry `name` of `src` into `dst`, which is on another
+/// filesystem. A link is copied as a link and never followed; owner and mode
+/// are kept. A file that is there already is replaced, as a rename does.
+fn copy_entry(src: &OwnedFd, dst: &OwnedFd, name: &OsStr) -> io::Result<()> {
+    let stat = rustix::fs::statat(src, name, AtFlags::SYMLINK_NOFOLLOW)?;
+    match FileType::from_raw_mode(stat.st_mode) {
+        FileType::Directory => {
+            match rustix::fs::mkdirat(dst, name, Mode::RWXU) {
+                Ok(()) | Err(Errno::EXIST) => {}
+                Err(e) => return Err(e.into()),
+            }
+            let from = rustix::fs::openat(src, name, DIR_FLAGS | OFlags::NOFOLLOW, Mode::empty())?;
+            let to = rustix::fs::openat(dst, name, DIR_FLAGS | OFlags::NOFOLLOW, Mode::empty())?;
+            for child in children(&from)? {
+                copy_entry(&from, &to, OsStr::from_bytes(&child))?;
+            }
+            keep_owner_and_mode(&from, &to)?;
+        }
+        FileType::RegularFile => {
+            // Not blocking: the name can be a FIFO by now.
+            let from = rustix::fs::openat(
+                src,
+                name,
+                OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+                Mode::empty(),
+            )?;
+            if FileType::from_raw_mode(rustix::fs::fstat(&from)?.st_mode) != FileType::RegularFile {
+                return Err(io::Error::other(format!(
+                    "{} changed during the copy",
+                    name.display()
+                )));
+            }
+            remove_name(dst, name)?;
+            let to = rustix::fs::openat(
+                dst,
+                name,
+                OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                Mode::RUSR | Mode::WUSR,
+            )?;
+            let (mut from, mut to) = (fs::File::from(from), fs::File::from(to));
+            io::copy(&mut from, &mut to)?;
+            keep_owner_and_mode(&from, &to)?;
+        }
+        FileType::Symlink => {
+            let target = rustix::fs::readlinkat(src, name, Vec::new())?;
+            remove_name(dst, name)?;
+            rustix::fs::symlinkat(target, dst, name)?;
+            rustix::fs::chownat(
+                dst,
+                name,
+                Some(Uid::from_raw(stat.st_uid)),
+                Some(Gid::from_raw(stat.st_gid)),
+                AtFlags::SYMLINK_NOFOLLOW,
+            )?;
+        }
+        _ => {
+            return Err(io::Error::other(format!(
+                "{} is not a file, a directory or a link",
+                name.display()
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Give the open copy `to` the owner and mode of the open file or directory
+/// `from`. Both come from the file that gave the bytes, not from its name:
+/// the name can be another file by now.
+fn keep_owner_and_mode(from: impl AsFd, to: impl AsFd) -> io::Result<()> {
+    let stat = rustix::fs::fstat(from)?;
+    rustix::fs::fchown(
+        &to,
+        Some(Uid::from_raw(stat.st_uid)),
+        Some(Gid::from_raw(stat.st_gid)),
+    )?;
+    Ok(rustix::fs::fchmod(&to, Mode::from_raw_mode(stat.st_mode))?)
+}
+
+/// The names in an open directory, without `.` and `..`.
+fn children(dir: &OwnedFd) -> io::Result<Vec<Vec<u8>>> {
+    let mut names = Vec::new();
+    for entry in Dir::read_from(dir)? {
+        let entry = entry?;
+        let name = entry.file_name().to_bytes();
+        if name != b"." && name != b".." {
+            names.push(name.to_vec());
+        }
+    }
+    Ok(names)
+}
+
+/// Remove a name that is not a directory. An absent name is not an error.
+fn remove_name(dir: &OwnedFd, name: &OsStr) -> io::Result<()> {
+    match rustix::fs::unlinkat(dir, name, AtFlags::empty()) {
+        Ok(()) | Err(Errno::NOENT) => Ok(()),
         Err(e) => Err(e.into()),
     }
 }
 
-/// `EXDEV` is 18 on Linux; avoid pulling in the `libc` crate for one constant.
-fn libc_exdev() -> i32 {
-    18
-}
-
-fn copy_recursive(src: &Path, dst: &Path) -> Result<()> {
-    if src.is_dir() {
-        fs::create_dir_all(dst)?;
-        for entry in fs::read_dir(src)? {
-            let entry = entry?;
-            copy_recursive(&entry.path(), &dst.join(entry.file_name()))?;
-        }
-    } else if let Some(parent) = dst.parent() {
-        fs::create_dir_all(parent)?;
-        fs::copy(src, dst)?;
-    } else {
-        fs::copy(src, dst)?;
+/// Remove the entry `name` of `dir` and all below it. No link is followed.
+fn remove_entry(dir: &OwnedFd, name: &OsStr) -> io::Result<()> {
+    match rustix::fs::unlinkat(dir, name, AtFlags::empty()) {
+        // Linux answers EISDIR for a directory.
+        Err(Errno::ISDIR) => {}
+        other => return Ok(other?),
     }
-    Ok(())
+    let sub = rustix::fs::openat(dir, name, DIR_FLAGS | OFlags::NOFOLLOW, Mode::empty())?;
+    for child in children(&sub)? {
+        remove_entry(&sub, OsStr::from_bytes(&child))?;
+    }
+    Ok(rustix::fs::unlinkat(dir, name, AtFlags::REMOVEDIR)?)
 }
 
 /// A small, explicitly best-effort subset of DE preferences considered
@@ -694,6 +1003,266 @@ malformed-line-without-fields
                 "{de}: restore must put the content back"
             );
         }
+    }
+
+    /// The stash of the `rebase` flow: in the home.
+    fn stash_in(home: &Path) -> PathBuf {
+        home.join(".local/share/de-migrate")
+    }
+
+    fn is_empty(dir: &Path) -> bool {
+        fs::read_dir(dir).unwrap().next().is_none()
+    }
+
+    #[test]
+    fn a_stash_in_the_home_round_trips() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        write_file(&home.join(".config/kdeglobals"), "kde data");
+
+        let moved = stash(DesktopEnvironment::Kde, &home, &stash_in(&home), false).unwrap();
+
+        assert_eq!(moved, vec![".config/kdeglobals".to_string()]);
+        assert!(!home.join(".config/kdeglobals").exists());
+        assert_eq!(
+            fs::read_to_string(stash_in(&home).join("kde/.config/kdeglobals")).unwrap(),
+            "kde data"
+        );
+
+        let restored = restore(DesktopEnvironment::Kde, &home, &stash_in(&home), false).unwrap();
+
+        assert_eq!(restored, vec![".config/kdeglobals".to_string()]);
+        assert_eq!(
+            fs::read_to_string(home.join(".config/kdeglobals")).unwrap(),
+            "kde data"
+        );
+    }
+
+    #[test]
+    fn a_home_that_is_not_a_directory_has_nothing_to_stash() {
+        let tmp = tempfile::tempdir().unwrap();
+        let stash_root = tmp.path().join("stash");
+        for dry_run in [true, false] {
+            let moved = stash(
+                DesktopEnvironment::Gnome,
+                Path::new("/dev/null"),
+                &stash_root,
+                dry_run,
+            )
+            .unwrap();
+            assert!(moved.is_empty());
+        }
+        assert!(!stash_root.exists());
+    }
+
+    #[test]
+    fn stash_does_not_follow_a_link_out_of_the_home() {
+        // The account puts a link on the way to its stash. Root must not
+        // move the account's file through it into another directory.
+        for link in [
+            ".local",
+            ".local/share",
+            ".local/share/de-migrate",
+            ".local/share/de-migrate/kde",
+            ".local/share/de-migrate/kde/.config",
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            let home = tmp.path().join("home");
+            let outside = tmp.path().join("outside");
+            fs::create_dir_all(&outside).unwrap();
+            write_file(&home.join(".config/kwinrc"), "of the account");
+            fs::create_dir_all(home.join(link).parent().unwrap()).unwrap();
+            std::os::unix::fs::symlink(&outside, home.join(link)).unwrap();
+
+            let moved = stash(DesktopEnvironment::Kde, &home, &stash_in(&home), false).unwrap();
+
+            assert!(moved.is_empty(), "link at {link}: {moved:?}");
+            assert!(
+                is_empty(&outside),
+                "link at {link}: something was put outside the home"
+            );
+            assert_eq!(
+                fs::read_to_string(home.join(".config/kwinrc")).unwrap(),
+                "of the account",
+                "link at {link}: the config stays where it is"
+            );
+        }
+    }
+
+    #[test]
+    fn stash_does_not_take_config_from_outside_the_home() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let other = tmp.path().join("other");
+        write_file(&other.join(".config/kdeglobals"), "of another account");
+        fs::create_dir_all(&home).unwrap();
+        std::os::unix::fs::symlink(other.join(".config"), home.join(".config")).unwrap();
+
+        // A dry run and a real run say the same.
+        for dry_run in [true, false] {
+            let moved = stash(DesktopEnvironment::Kde, &home, &stash_in(&home), dry_run).unwrap();
+            assert!(moved.is_empty(), "dry_run {dry_run}: {moved:?}");
+        }
+
+        assert_eq!(
+            fs::read_to_string(other.join(".config/kdeglobals")).unwrap(),
+            "of another account"
+        );
+        assert!(!stash_in(&home).exists(), "nothing was stashed");
+    }
+
+    #[test]
+    fn restore_does_not_follow_a_link_out_of_the_home() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let outside = tmp.path().join("outside");
+        fs::create_dir_all(&outside).unwrap();
+        let stashed = stash_in(&home).join("kde/.config/kdeglobals");
+        write_file(&stashed, "stashed");
+        std::os::unix::fs::symlink(&outside, home.join(".config")).unwrap();
+
+        let restored = restore(DesktopEnvironment::Kde, &home, &stash_in(&home), false).unwrap();
+
+        assert!(restored.is_empty(), "{restored:?}");
+        assert!(is_empty(&outside), "something was put outside the home");
+        assert_eq!(fs::read_to_string(&stashed).unwrap(), "stashed");
+    }
+
+    #[test]
+    fn restore_does_not_take_a_stash_from_outside_the_home() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let other = tmp.path().join("other-share");
+        let theirs = other.join("de-migrate/kde/.config/kdeglobals");
+        write_file(&theirs, "of another account");
+        fs::create_dir_all(home.join(".local")).unwrap();
+        std::os::unix::fs::symlink(&other, home.join(".local/share")).unwrap();
+
+        let restored = restore(DesktopEnvironment::Kde, &home, &stash_in(&home), false).unwrap();
+
+        assert!(restored.is_empty(), "{restored:?}");
+        assert_eq!(fs::read_to_string(&theirs).unwrap(), "of another account");
+        assert!(!home.join(".config").exists());
+    }
+
+    #[test]
+    fn the_home_by_another_path_is_still_the_home() {
+        // `/home` is a link to `/var/home` on these systems, so the home and
+        // the stash directory can be spelled in two ways.
+        let tmp = tempfile::tempdir().unwrap();
+        let real = tmp.path().join("var/home/u");
+        let outside = tmp.path().join("outside");
+        fs::create_dir_all(&outside).unwrap();
+        write_file(&real.join(".config/kwinrc"), "of the account");
+        std::os::unix::fs::symlink(tmp.path().join("var/home"), tmp.path().join("home")).unwrap();
+        std::os::unix::fs::symlink(&outside, real.join(".local")).unwrap();
+        let home = tmp.path().join("home/u");
+
+        let moved = stash(DesktopEnvironment::Kde, &home, &stash_in(&real), false).unwrap();
+
+        assert!(moved.is_empty(), "{moved:?}");
+        assert!(is_empty(&outside), "something was put outside the home");
+    }
+
+    #[test]
+    fn a_link_that_stays_in_the_home_is_followed() {
+        // A home that keeps its config in another directory of the home.
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        write_file(&home.join("dotfiles/config/kdeglobals"), "kde data");
+        std::os::unix::fs::symlink("dotfiles/config", home.join(".config")).unwrap();
+
+        let moved = stash(DesktopEnvironment::Kde, &home, &stash_in(&home), false).unwrap();
+
+        assert_eq!(moved, vec![".config/kdeglobals".to_string()]);
+        assert!(!home.join("dotfiles/config/kdeglobals").exists());
+
+        let restored = restore(DesktopEnvironment::Kde, &home, &stash_in(&home), false).unwrap();
+
+        assert_eq!(restored, vec![".config/kdeglobals".to_string()]);
+        assert_eq!(
+            fs::read_to_string(home.join("dotfiles/config/kdeglobals")).unwrap(),
+            "kde data"
+        );
+    }
+
+    #[test]
+    fn an_entry_that_is_a_link_moves_as_a_link() {
+        // The planned path itself can be a link (a dotfiles manager makes
+        // them). The link moves; what it points to is not touched.
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let target = tmp.path().join("dotfiles/niri");
+        write_file(&target.join("config.kdl"), "niri data");
+        fs::create_dir_all(home.join(".config")).unwrap();
+        std::os::unix::fs::symlink(&target, home.join(".config/niri")).unwrap();
+
+        let moved = stash(DesktopEnvironment::Niri, &home, &stash_in(&home), false).unwrap();
+
+        assert_eq!(moved, vec![".config/niri".to_string()]);
+        assert!(fs::symlink_metadata(home.join(".config/niri")).is_err());
+        assert_eq!(
+            fs::read_link(stash_in(&home).join("niri/.config/niri")).unwrap(),
+            target
+        );
+        assert_eq!(
+            fs::read_to_string(target.join("config.kdl")).unwrap(),
+            "niri data"
+        );
+    }
+
+    #[test]
+    fn a_stash_on_another_filesystem_is_copied_without_following_links() {
+        // /dev/shm is a tmpfs of its own; the temp dir is normally not on it.
+        let (Ok(shm), tmp) = (
+            tempfile::tempdir_in("/dev/shm"),
+            tempfile::tempdir().unwrap(),
+        ) else {
+            eprintln!("not run: no /dev/shm");
+            return;
+        };
+        if fs::metadata(shm.path()).unwrap().dev() == fs::metadata(tmp.path()).unwrap().dev() {
+            eprintln!("not run: the temp dir is on /dev/shm");
+            return;
+        }
+        let home = shm.path().join("home");
+        let stash_root = tmp.path().join("stash");
+        let secret = tmp.path().join("secret");
+        fs::write(&secret, "not for the stash").unwrap();
+        let plasma = home.join(".local/share/plasma");
+        write_file(&plasma.join("look/theme"), "theme");
+        fs::set_permissions(plasma.join("look/theme"), fs::Permissions::from_mode(0o640)).unwrap();
+        fs::set_permissions(plasma.join("look"), fs::Permissions::from_mode(0o750)).unwrap();
+        std::os::unix::fs::symlink(&secret, plasma.join("link")).unwrap();
+
+        let moved = stash(DesktopEnvironment::Kde, &home, &stash_root, false).unwrap();
+
+        assert_eq!(moved, vec![".local/share/plasma".to_string()]);
+        assert!(!plasma.exists(), "the source is gone after the copy");
+        let copy = stash_root.join("kde/.local/share/plasma");
+        assert_eq!(
+            fs::read_to_string(copy.join("look/theme")).unwrap(),
+            "theme"
+        );
+        let mode = |p: &Path| fs::symlink_metadata(p).unwrap().permissions().mode() & 0o7777;
+        assert_eq!(mode(&copy.join("look/theme")), 0o640);
+        assert_eq!(mode(&copy.join("look")), 0o750);
+        assert_eq!(
+            fs::read_link(copy.join("link")).unwrap(),
+            secret,
+            "a link is copied as a link, not as the file behind it"
+        );
+        assert_eq!(fs::read_to_string(&secret).unwrap(), "not for the stash");
+
+        let restored = restore(DesktopEnvironment::Kde, &home, &stash_root, false).unwrap();
+
+        assert_eq!(restored, vec![".local/share/plasma".to_string()]);
+        assert_eq!(
+            fs::read_to_string(plasma.join("look/theme")).unwrap(),
+            "theme"
+        );
+        assert_eq!(fs::read_link(plasma.join("link")).unwrap(), secret);
+        assert!(!copy.exists(), "the stash is gone after the copy back");
     }
 
     #[test]

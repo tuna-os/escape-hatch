@@ -53,7 +53,7 @@ def browser_environment(binding, iso, environment, module):
     for key, env_key in (('repository', 'GITHUB_REPOSITORY'), ('runId', 'GITHUB_RUN_ID'),
                          ('runAttempt', 'GITHUB_RUN_ATTEMPT'), ('sha', 'GITHUB_SHA')):
         require(producer.get(key) == environment.get(env_key), 'same_run_binding')
-    require(producer.get('repository') == 'tuna-os/media-writer' and
+    require(producer.get('repository') == 'tuna-os/escape-hatch' and
             isinstance(producer.get('artifactId'), int) and producer['artifactId'] > 0,
             'browser_artifact')
     require(binding.get('target', {}).get('image') == 'tuna-os/skipjack:gnome' and

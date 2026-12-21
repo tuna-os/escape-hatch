@@ -17,8 +17,10 @@ PRIMARY_EXCLUDED = (
     "fault=",
     "filesystem=",
     "firmware_db=",
+    "gui_install=",
     "offline=",
     "phase3=",
+    "replace_windows=",
 )
 
 

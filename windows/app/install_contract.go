@@ -104,12 +104,14 @@ type InstallConfig struct {
 	// FaultInject injects a simulated failure or cancellation at a specific
 	// install boundary (root-disk|image-pull|efi-staging|bcd-arming|pre-reboot).
 	FaultInject string `json:"faultInject,omitempty"`
-	// SignedBy names the GitHub repository (owner/name) whose main branch
-	// must have signed ImageRef, for a custom image (#212). Empty installs
-	// as before. When set, the engine checks the signature with the bundled
-	// helper before any change to the PC, downloads only the digest that it
-	// checked, and the deployer installs only that download.
-	SignedBy string `json:"signedBy,omitempty"`
+	// SignedBy names the GitHub repository (owner/name[@branch]) whose
+	// keyless signature must cover ImageRef. SignedByKey and KeySHA256 name
+	// a repository key file and its pinned hash instead. At most one signer
+	// form may be set; the engine verifies it before changing the PC, then
+	// downloads only the verified digest.
+	SignedBy    string `json:"signedBy,omitempty"`
+	SignedByKey string `json:"signedByKey,omitempty"`
+	KeySHA256   string `json:"keySha256,omitempty"`
 	// newVolume is set only by the engine, from the observed storage the
 	// plan is bound to (nativeInstallPlanBinding.apply), never from a
 	// request: the install first makes a new, unencrypted volume from free
