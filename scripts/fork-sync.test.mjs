@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -368,6 +368,89 @@ describe("CLI end-to-end", () => {
         { cwd: dir, encoding: "utf8" },
       );
       assert.match(out, /cited by/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+  it("finds already-filed issues without the search index", () => {
+    // GitHub search does not follow a repository rename, and a search index can
+    // lag behind new issues. The watch must still see its own earlier issues.
+    const dir = mkdtempSync(join(tmpdir(), "fork-sync-gh-"));
+    try {
+      const callsPath = join(dir, "calls.log");
+      const ghPath = join(dir, "gh");
+      writeFileSync(
+        join(dir, "prs.json"),
+        JSON.stringify([
+          {
+            number: 398,
+            title: "docs: windows walkthrough says stage 4 is merged",
+            body: "",
+            url: "https://github.com/projectbluefin/media-writer/pull/398",
+            mergedAt: "2026-12-11T19:53:43Z",
+            mergeCommit: { oid: "e8e8ee2600000000" },
+            author: { login: "someone" },
+            files: [{ path: "windows/docs/gui-walkthrough.md" }],
+            additions: 1,
+            deletions: 1,
+          },
+        ]),
+      );
+      writeFileSync(
+        join(dir, "issues.json"),
+        JSON.stringify([
+          {
+            number: 344,
+            title: "[fork-sync] bluefin: docs: windows walkthrough says stage 4 is merged",
+            state: "OPEN",
+            body: "<!-- fork-sync-ref: projectbluefin/media-writer#398 -->",
+            url: "https://github.com/tuna-os/escape-hatch/issues/344",
+          },
+        ]),
+      );
+      writeFileSync(
+        ghPath,
+        `#!/bin/sh
+printf '%s\n' "$*" >> "${callsPath}"
+case "$1 $2" in
+  "pr list") cat "${join(dir, "prs.json")}" ;;
+  "issue list")
+    for arg in "$@"; do
+      if [ "$arg" = "--search" ]; then echo '[]'; exit 0; fi
+    done
+    cat "${join(dir, "issues.json")}" ;;
+  *) echo "unexpected gh call: $*" >&2; exit 1 ;;
+esac
+`,
+      );
+      chmodSync(ghPath, 0o755);
+      writeFileSync(
+        join(dir, "baseline.json"),
+        JSON.stringify({ since: "2026-12-04T00:00:00Z", landed: {}, declined: {} }),
+      );
+
+      const out = execFileSync(
+        "node",
+        [
+          join(process.cwd(), "scripts/fork-sync.mjs"),
+          "watch",
+          "--dry-run",
+          "--format",
+          "json",
+          "--baseline",
+          join(dir, "baseline.json"),
+        ],
+        {
+          cwd: dir,
+          encoding: "utf8",
+          env: { ...process.env, PATH: `${dir}:${process.env.PATH}` },
+        },
+      );
+      const summary = JSON.parse(out);
+      assert.equal(summary.repo, "tuna-os/escape-hatch");
+      assert.equal(summary.candidatesFound, 0);
+      assert.match(summary.skipped[0].reason, /already-filed \(#344/);
+      assert.match(readFileSync(callsPath, "utf8"), /issue list --repo tuna-os\/escape-hatch/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

@@ -23,7 +23,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 export const DEFAULT_SOURCE = "projectbluefin/media-writer";
-export const DEFAULT_REPO = "tuna-os/media-writer";
+export const DEFAULT_REPO = "tuna-os/escape-hatch";
 export const DEFAULT_BASELINE_PATH = join(SCRIPT_DIR, "fork-sync-baseline.json");
 export const EXIT_ERROR = 2;
 const EXIT_UNKNOWN_SCOPE = 3;
@@ -886,10 +886,10 @@ function cmdWatch(opts) {
           opts.repo,
           "--state",
           "all",
-          "--search",
-          "fork-sync-ref in:body",
+          // List rather than search: search does not follow a repository
+          // rename and can lag behind issues filed by the previous run.
           "--limit",
-          "500",
+          "2000",
           "--json",
           "number,title,state,body,url",
         ]),

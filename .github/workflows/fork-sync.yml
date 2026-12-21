@@ -59,7 +59,7 @@ jobs:
             echo "::error::max_issues must be a non-negative integer" >&2
             exit 1
           fi
-          args=(--limit 150 --max-issues "$max_issues" --source-ref FETCH_HEAD)
+          args=(--repo "$GITHUB_REPOSITORY" --limit 150 --max-issues "$max_issues" --source-ref FETCH_HEAD)
           if [ "${DRY_RUN:-false}" = "true" ]; then
             args+=(--dry-run)
           fi
