@@ -3337,6 +3337,15 @@ $launch = [char]34 + (Join-Path $bundle "Wootc.Shell.exe") + [char]34'
         if [ "$NATIVE_INSTALLER" = msix ]; then gui_launch_ps="$(msix_launch_ps)"; fi
     fi
 
+    if [ "$NATIVE_INSTALLER" = msix ]; then
+        qga_powershell '$ErrorActionPreference = "Stop"
+$probeDir = "C:\ProgramData\wootc-e2e-msix"
+if (-not (Test-Path -LiteralPath $probeDir -PathType Container)) { throw "the MSIX E2E probe directory is missing" }
+Remove-Item -LiteralPath "$probeDir\shell-environment.request","$probeDir\shell-environment.txt" -Force -ErrorAction SilentlyContinue
+Set-Content -LiteralPath "$probeDir\shell-environment.request" -Value "capture" -Encoding ascii' \
+            || { infra_fail "could not arm the activated-shell environment probe"; capture_vm_diagnostics; exit 1; }
+    fi
+
     qga_powershell '$ErrorActionPreference = "Stop"
 . "\\host.lan\Data\state-trust.ps1"
 Initialize-WootcStateDirectory -Path C:\wootc
@@ -3351,9 +3360,8 @@ Write-Output ("launch target: " + $launch)
 '"$(gui_launcher_ps)"'
 Write-Output ("launcher: " + $launcher)
 @"
-set WOOTC_E2E_DRIVE=1
+'"$(gui_native_launcher_environment)"'
 set WOOTC_E2E_NATIVE_PROOF='"$native_proof_mode"'
-set WOOTC_PRELOAD=0
 start `"`" $launch
 "@ | Set-Content -Path $launcher -Encoding ascii
 Stop-Process -Name wootc,Wootc.Shell -Force -ErrorAction SilentlyContinue
@@ -3436,11 +3444,19 @@ Write-Output "task-scheduled"' 2>&1 | sed 's/^/    stage: /' || {
             if qga_read 'C:\wootc\e2e-ready.json' >/dev/null 2>&1; then
                 break
             fi
+            if [ "$NATIVE_INSTALLER" = msix ] && ! msix_drive_mode_check; then
+                capture_vm_diagnostics
+                exit 1
+            fi
             if [ "$STANDARD_USER" = true ]; then standard_user_answer_uac; fi
             sleep 5
         done
     fi
     if ! qga_read 'C:\wootc\e2e-ready.json' >/dev/null 2>&1; then
+        if [ "$NATIVE_INSTALLER" = msix ] && ! msix_drive_mode_check true; then
+            capture_vm_diagnostics
+            exit 1
+        fi
         fail "$GUI_PROCESS.exe did not render within $ready_budget s — e2e-ready.json never appeared"
         if [ "$GUI_FRONTEND" = native ]; then
             # The native shell writes readiness through its engine, so "no
