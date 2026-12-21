@@ -20,6 +20,9 @@ case "$*" in
         exit 7
         ;;
     "upgrade --check")
+        if [ "${UPGRADE_ESP_EARLY:-0}" = 1 ]; then
+            printf '%s\n' 'ESP with uuid'
+        fi
         printf 'upgrade line %s\n' 1 2 3 4 5 6 7 8 9 10
         exit 5
         ;;
@@ -32,7 +35,12 @@ case "$*" in
         exit 0
         ;;
     "switch --check ghcr.io/projectbluefin/dakota:stable")
-        printf '%s\n' 'switch ESP with uuid'
+        if [ "${SWITCH_ESP_EARLY:-0}" = 1 ]; then
+            printf '%s\n' 'ESP with uuid'
+            printf 'switch line %s\n' 1 2 3 4 5 6 7 8 9 10
+        else
+            printf '%s\n' 'switch ESP with uuid'
+        fi
         exit 6
         ;;
 esac
@@ -113,6 +121,32 @@ SH
     grep -qx 'upgrade_exit=5 esp_uuid_error=no' "$ARTIFACT_DIR/phase2-bootc.txt"
     grep -qx 'switch_check=unsupported esp_uuid_error=no' "$ARTIFACT_DIR/phase2-bootc.txt"
     grep -qx 'phase2_bootc_verdict=no_esp_error' "$ARTIFACT_DIR/phase2-bootc.txt"
+}
+
+@test "Phase 2 verdict detects an ESP error before the upgrade log tail" {
+    ARTIFACT_DIR="$T/artifacts"
+    mkdir -p "$ARTIFACT_DIR"
+
+    STATUS_WITHOUT_ESP=1 UPGRADE_ESP_EARLY=1 SWITCH_CHECK_SUPPORTED=0 \
+        phase2_bootc_observe ghcr.io/projectbluefin/dakota:stable
+
+    grep -qx 'upgrade_full_log_esp_uuid_error=yes' "$ARTIFACT_DIR/phase2-bootc.txt"
+    run grep -q '^upgrade_log=.*esp_uuid_error=yes$' "$ARTIFACT_DIR/phase2-bootc.txt"
+    [ "$status" -ne 0 ]
+    grep -qx 'phase2_bootc_verdict=esp_error_seen' "$ARTIFACT_DIR/phase2-bootc.txt"
+}
+
+@test "Phase 2 verdict detects an ESP error before the switch log tail" {
+    ARTIFACT_DIR="$T/artifacts"
+    mkdir -p "$ARTIFACT_DIR"
+
+    STATUS_WITHOUT_ESP=1 SWITCH_ESP_EARLY=1 \
+        phase2_bootc_observe ghcr.io/projectbluefin/dakota:stable
+
+    grep -qx 'switch_check_full_log_esp_uuid_error=yes' "$ARTIFACT_DIR/phase2-bootc.txt"
+    run grep -q '^switch_check_log=.*esp_uuid_error=yes$' "$ARTIFACT_DIR/phase2-bootc.txt"
+    [ "$status" -ne 0 ]
+    grep -qx 'phase2_bootc_verdict=esp_error_seen' "$ARTIFACT_DIR/phase2-bootc.txt"
 }
 
 @test "Phase 2 observation reports not observed when QGA fails" {

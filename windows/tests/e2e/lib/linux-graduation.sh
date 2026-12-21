@@ -315,6 +315,8 @@ timeout 600 bootc upgrade --check > /run/wootc-e2e-phase2-bootc-upgrade.log 2>&1
 upgrade_rc=$?
 printf "upgrade_exit=%s esp_uuid_error=no\n" "$upgrade_rc"
 tail -n 8 /run/wootc-e2e-phase2-bootc-upgrade.log | record_lines upgrade_log
+if grep -q "ESP with uuid" /run/wootc-e2e-phase2-bootc-upgrade.log; then upgrade_esp=yes; else upgrade_esp=no; fi
+printf "upgrade_full_log_esp_uuid_error=%s\n" "$upgrade_esp"
 
 bootc switch --help >/run/wootc-e2e-phase2-bootc-switch-help.txt 2>&1
 help_rc=$?
@@ -323,6 +325,8 @@ if [ "$help_rc" -eq 0 ] && grep -q -- "--check" /run/wootc-e2e-phase2-bootc-swit
     switch_rc=$?
     printf "switch_check_exit=%s esp_uuid_error=no\n" "$switch_rc"
     tail -n 8 /run/wootc-e2e-phase2-bootc-switch.log | record_lines switch_check_log
+    if grep -q "ESP with uuid" /run/wootc-e2e-phase2-bootc-switch.log; then switch_esp=yes; else switch_esp=no; fi
+    printf "switch_check_full_log_esp_uuid_error=%s\n" "$switch_esp"
 else
     printf "switch_check=unsupported esp_uuid_error=no\n"
 fi
