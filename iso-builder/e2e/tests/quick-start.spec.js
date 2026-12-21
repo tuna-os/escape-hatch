@@ -36,7 +36,7 @@ const PREBUILT = {
   [`${DEFAULT_BASE}-gnome`]: { url: `https://download.tunaos.org/live-isos/${DEFAULT_BASE}-gnome-latest.iso`, size: 6_000_000_000 },
   [`${QUALIFIED_BASE}-gnome`]: { url: `https://download.tunaos.org/live-isos/${QUALIFIED_BASE}-gnome-latest.iso`, size: 7_000_000_000 },
 };
-const WRITER = { version: "1.0.0", assets: {
+const WRITER = { version: "1.0.0", checksumsUrl: "https://github.com/tuna-os/media-writer/releases/download/media-writer-v1.0.0/SHA256SUMS", assets: {
   macos: { url: "https://github.com/tuna-os/media-writer/releases/download/media-writer-v1.0.0/TunaOS-Media-Writer-macOS.dmg" },
   "windows-x64": { url: "https://github.com/tuna-os/media-writer/releases/download/media-writer-v1.0.0/TunaOS-Media-Writer-Windows-x64.msi" },
   "linux-x86_64": { url: "https://github.com/tuna-os/media-writer/releases/download/media-writer-v1.0.0/TunaOS-Media-Writer-Linux-x86_64.flatpak" },
@@ -203,7 +203,9 @@ test("the first-launch hint follows the release's recorded signing, per OS", asy
   await expect(page.locator("#quick-app-hint")).toBeHidden();
   await open(page, { prebuilt: {}, mediaWriter: signed, platform: "Windows" });
   await settled(page);
-  await expect(page.locator("#quick-app-hint")).toHaveText("If Windows SmartScreen warns you, choose More info, then Run anyway. First check the download against the published SHA-256 checksum.");
+  await expect(page.locator("#quick-app-hint")).toBeVisible();
+  await expect(page.locator("#quick-app-hint a")).toHaveAttribute("href", WRITER.checksumsUrl);
+  await expect(page.locator("#quick-app-hint a")).toHaveText("published SHA-256 checksum");
 });
 
 test("macOS: the unsigned app opens from Privacy & Security, and Apple Silicon is told the stick is for a PC", async ({ page }) => {
