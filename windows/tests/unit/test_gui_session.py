@@ -218,6 +218,7 @@ gui_prepare_account
             self.assertEqual(failures[0]['domain'], 'infrastructure')
             self.assertIn('Windows identity', failures[0]['message'])
 
+    # Upstream-PR: projectbluefin/media-writer#457
     def test_actual_blocking_qga_is_bounded_by_short_session_deadline(self):
         with tempfile.TemporaryDirectory() as tmp:
             runtime = Path(tmp) / 'runtime'
