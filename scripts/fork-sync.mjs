@@ -626,6 +626,22 @@ function runCommand(cmd, args) {
   return execFileSync(cmd, args, { encoding: "utf8", maxBuffer: 20 * 1024 * 1024 });
 }
 
+function resolveRepository(repository) {
+  const resolved = runCommand("gh", [
+    "repo",
+    "view",
+    repository,
+    "--json",
+    "nameWithOwner",
+    "--jq",
+    ".nameWithOwner",
+  ]).trim();
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(resolved)) {
+    throw new Error(`could not resolve repository name for ${repository}`);
+  }
+  return resolved;
+}
+
 function readGitCommits(range = "HEAD") {
   try {
     const raw = runCommand("git", [
@@ -876,6 +892,7 @@ function cmdWatch(opts) {
         ]),
       );
 
+  const repo = opts.issuesInput ? opts.repo : resolveRepository(opts.repo);
   const existingIssues = opts.issuesInput
     ? JSON.parse(readFileSync(opts.issuesInput, "utf8"))
     : JSON.parse(
@@ -883,7 +900,7 @@ function cmdWatch(opts) {
           "issue",
           "list",
           "--repo",
-          opts.repo,
+          repo,
           "--state",
           "all",
           "--search",
@@ -926,7 +943,7 @@ function cmdWatch(opts) {
       "issue",
       "create",
       "--repo",
-      opts.repo,
+      repo,
       "--title",
       item.title,
       "--body",
@@ -956,7 +973,7 @@ function cmdWatch(opts) {
 
   const summary = {
     source: opts.source,
-    repo: opts.repo,
+    repo,
     dryRun: opts.dryRun,
     totalScanned: prs.length,
     candidatesFound: candidates.length,

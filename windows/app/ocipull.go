@@ -416,14 +416,14 @@ func reusePinnedBundleAt(dir, imageRef, digest string) (bool, error) {
 // gigabytes.
 //
 // pin, when set, is the digest a signature check approved (#212): the
-// download is that digest and nothing else, and bundle.json records signedBy
-// so the deployer refuses any other source for this image.
-func stageImageBundle(ctx context.Context, imageRef, pin, signedBy string, progress func(done, total int64)) error {
-	return stageImageBundleAt(ctx, bundleDir(), imageRef, pin, signedBy, progress)
+// download is that digest and nothing else, and bundle.json records the full
+// signer so the deployer refuses any other source for this image.
+func stageImageBundle(ctx context.Context, imageRef, pin string, signer customImageSigner, progress func(done, total int64)) error {
+	return stageImageBundleAt(ctx, bundleDir(), imageRef, pin, signer, progress)
 }
 
 // stageImageBundleAt is stageImageBundle at dir, for tests.
-func stageImageBundleAt(ctx context.Context, dir, imageRef, pin, signedBy string, progress func(done, total int64)) error {
+func stageImageBundleAt(ctx context.Context, dir, imageRef, pin string, signer customImageSigner, progress func(done, total int64)) error {
 	ociDir := filepath.Join(dir, "oci")
 	pullRef := imageRef
 	if pin != "" {
@@ -437,7 +437,7 @@ func stageImageBundleAt(ctx context.Context, dir, imageRef, pin, signedBy string
 		return fmt.Errorf("cleaning incomplete image download: %w", err)
 	}
 	if reused {
-		if b := readBundleInfoAt(dir); pin == "" || b.SignedBy == signedBy {
+		if b := readBundleInfoAt(dir); pin == "" || bundleHasSigner(b, signer) {
 			return nil
 		}
 		// Same bytes, checked for another signer: record this signer.
@@ -453,13 +453,20 @@ func stageImageBundleAt(ctx context.Context, dir, imageRef, pin, signedBy string
 			Image: imageRef, Digest: digest, StoreBytes: size,
 			CreatedAt: time.Now().UTC().Format(time.RFC3339),
 			Source:    "predownload",
-			SignedBy:  signedBy,
+			SignedBy:  signer.SignedBy, SignedByKey: signer.SignedByKey, KeySHA256: strings.ToLower(signer.KeySHA256),
 		}
 		return writeBundleInfoAt(dir, info)
 	}
 	b := readBundleInfoAt(dir)
-	b.SignedBy = signedBy
+	b.SignedBy = signer.SignedBy
+	b.SignedByKey = signer.SignedByKey
+	b.KeySHA256 = strings.ToLower(signer.KeySHA256)
 	return writeBundleInfoAt(dir, *b)
+}
+
+func bundleHasSigner(info *BundleInfo, signer customImageSigner) bool {
+	return info != nil && info.SignedBy == signer.SignedBy && info.SignedByKey == signer.SignedByKey &&
+		info.KeySHA256 == strings.ToLower(signer.KeySHA256)
 }
 
 func writeBundleInfoAt(dir string, info BundleInfo) error {

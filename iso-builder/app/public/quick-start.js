@@ -407,8 +407,19 @@
     appLinks(asset);
     // Only the release's signing.json can say the OS trusts the app.
     const hint = asset.signed === true ? '' : FIRST_LAUNCH_HINTS[OS.id] || '';
-    $q('quick-app-hint').textContent = hint;
-    $q('quick-app-hint').hidden = !hint;
+    const hintElement = $q('quick-app-hint');
+    const checksumText = 'published SHA-256 checksum';
+    const hintParts = hint.split(checksumText);
+    if (OS.id === 'windows' && downloads.mediaWriter?.checksumsUrl && hintParts.length === 2) {
+      const checksumLink = Object.assign(document.createElement('a'), {
+        href: downloads.mediaWriter.checksumsUrl,
+        textContent: checksumText,
+      });
+      hintElement.replaceChildren(hintParts[0], checksumLink, hintParts[1]);
+    } else {
+      hintElement.textContent = hint;
+    }
+    hintElement.hidden = !hint;
     $q('quick-app-linux').hidden = OS.id !== 'linux';
     // balenaEtcher writes an ISO file, so it is the fallback only where this
     // page hands out one.

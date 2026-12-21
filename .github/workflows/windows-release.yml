@@ -317,7 +317,7 @@ jobs:
           if [ -n "$WOOTC_SIGN_STORETYPE" ]; then
             sudo apt-get install -y -qq osslsigncode
             jar="$RUNNER_TEMP/jsign.jar"
-            curl -fsSL -o "$jar" \
+            curl -fsSL --retry 5 --retry-all-errors -o "$jar" \
               "https://github.com/ebourg/jsign/releases/download/$JSIGN_VERSION/jsign-$JSIGN_VERSION.jar"
             echo "$JSIGN_SHA256  $jar" | sha256sum -c -
             printf '#!/bin/sh\nexec java -jar %s "$@"\n' "$jar" > "$RUNNER_TEMP/jsign"

@@ -14,17 +14,25 @@ import (
 // can still show one. It then compares this PC's hardware with the staged
 // image. WOOTC_PRELOAD=0 (and an unbranded build) skips the pull; a shipped
 // offline bundle for the same image is still checked.
-func preloadAndCheckImageHardware(ctx context.Context, imageRef, signedBy string, emit func(ProgressEvent)) error {
+func preloadAndCheckImageHardware(ctx context.Context, imageRef string, signer customImageSigner, emit func(ProgressEvent)) error {
 	// A signed custom image (#212): check the signature first, then download
 	// only the digest that was checked. The deployer installs only that
 	// download, so the download is not optional here.
 	pin := ""
-	if signedBy != "" {
+	if signer.SignedBy != "" || signer.SignedByKey != "" || signer.KeySHA256 != "" {
+		repository, ok := signer.repository()
+		if !ok {
+			return fmt.Errorf("checking the signature of %s: invalid custom image signer", imageRef)
+		}
+		message := fmt.Sprintf("Checking that %s signed this image…", repository)
+		if signer.SignedByKey != "" {
+			message = fmt.Sprintf("Checking that %s's pinned cosign key signed this image…", repository)
+		}
 		emit(ProgressEvent{
 			Step: StepInstallerDownloadingYourLinuxSystem, PhaseID: StepInstallerDownloadingYourLinuxSystem,
-			Message: fmt.Sprintf("Checking that %s signed this image…", signedBy), Percent: 2,
+			Message: message, Percent: 2,
 		})
-		checked, err := runCustomImageCheck(ctx, imageRef, signedBy)
+		checked, err := runCustomImageCheck(ctx, imageRef, signer)
 		if err != nil {
 			return fmt.Errorf("checking the signature of %s: %w", imageRef, err)
 		}
@@ -34,7 +42,7 @@ func preloadAndCheckImageHardware(ctx context.Context, imageRef, signedBy string
 		if bundle := readBundleInfo(); bundle == nil || bundle.Image != imageRef {
 			return nil
 		}
-	} else if err := stageImageBundle(ctx, imageRef, pin, signedBy, func(done, total int64) {
+	} else if err := stageImageBundle(ctx, imageRef, pin, signer, func(done, total int64) {
 		pct := 2.0
 		msg := displayStepLabel(StepInstallerDownloadingYourLinuxSystem) + "…"
 		if total > 0 {

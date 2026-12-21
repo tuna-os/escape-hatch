@@ -81,7 +81,7 @@ def fixture(tmp_path, diagnostic=True):
         "iso": measurements["iso"],
         "measurements": {key: measurements[key] for key in
                          ("iso", "loadedWasm", "browser", "phasesMs", "diagnosticUnqualified")},
-        "producer": {"repository": "tuna-os/media-writer", "runId": "12345",
+        "producer": {"repository": "tuna-os/escape-hatch", "runId": "12345",
                      "runAttempt": "2", "sha": "a" * 40},
     }
     source_receipt = {
@@ -98,7 +98,7 @@ def fixture(tmp_path, diagnostic=True):
         "artifact_manifest": manifest,
         "source_receipt": source_receipt,
         "installer_digest": installer,
-        "repository": "tuna-os/media-writer",
+        "repository": "tuna-os/escape-hatch",
         "run_id": "12345",
         "run_attempt": "2",
         "source_sha": "a" * 40,
@@ -481,7 +481,7 @@ def test_main_retains_bounded_payload_format_and_receipt_errors(tmp_path, monkey
         "--browser-evidence", str(tmp_path / "not-read-browser.json"),
         "--manifest", str(tmp_path / "not-read-manifest.json"),
         "--payload-extractor", str(extractor),
-        "--repository", "tuna-os/media-writer", "--run-id", "1", "--run-attempt", "1",
+        "--repository", "tuna-os/escape-hatch", "--run-id", "1", "--run-attempt", "1",
         "--source-sha", "a" * 40, "--artifact-id", "2",
         "--artifact-name", "iso-skipjack-gnome-run1-a1",
         "--variant", "skipjack", "--flavor", "gnome", "--slug", "skipjack-gnome",

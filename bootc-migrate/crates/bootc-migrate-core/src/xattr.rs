@@ -1,12 +1,11 @@
-use anyhow::{Context, Result};
-use rustix::fs::XattrFlags;
+use anyhow::{Context, Result, bail};
+use rustix::fd::{AsFd, BorrowedFd};
+use rustix::fs::{AtFlags, Gid, Mode, OFlags, Uid, XattrFlags};
 use rustix::io::Errno;
-use std::ffi::CString;
-use std::ffi::OsStr;
+use std::ffi::{CStr, CString, OsStr, OsString};
 use std::fs;
-use std::io::{Read, Write};
-use std::os::unix::fs as unix_fs;
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::ffi::OsStringExt;
+use std::os::unix::fs::{FileExt, MetadataExt};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -16,52 +15,118 @@ use rayon::iter::{IntoParallelIterator, ParallelIterator};
 /// Initial buffer size for xattr name lists and values; grown on `ERANGE`.
 const XATTR_BUF_INIT: usize = 256;
 
+/// The clone step of a file copy: share the extents of the open source with
+/// the new, empty destination.
+type CloneFn = fn(&fs::File, &fs::File) -> Result<()>;
+
 /// Copy a file preserving all extended attributes (SELinux, capabilities, user.*).
 /// Tries a FICLONE reflink first — on btrfs/xfs a multi-GB tree copy becomes
 /// metadata-only — and falls back to a plain copy when the clone fails
 /// (cross-device, tmpfs, filesystem without reflink). Same bytes either way;
 /// xattrs and permissions are applied after, on both paths.
+///
+/// `src` is opened once, and a link at its name is refused. The bytes,
+/// owner, mode, xattrs and times all come from that open file, so they
+/// belong to one file even when the name changes hands during the copy.
+/// `dst` is a new file: a name that is there already is removed, never
+/// written through.
 pub fn copy_file_with_xattrs(src: &Path, dst: &Path) -> Result<()> {
-    copy_file_with_xattrs_using(src, dst, try_reflink_paths)
+    copy_file_with_xattrs_using(src, dst, crate::reflink::reflink_files)
 }
 
-/// Non-generic shim over the generic [`crate::reflink::reflink`] so it fits
-/// the `fn(&Path, &Path)` slot in [`copy_file_with_xattrs_using`].
-fn try_reflink_paths(src: &Path, dst: &Path) -> Result<()> {
-    crate::reflink::reflink(src, dst)
-}
-
-/// The plain read/write fallback when FICLONE is unavailable.
-fn plain_file_copy(src: &Path, dst: &Path) -> Result<()> {
-    let mut src_file = fs::File::open(src)
-        .with_context(|| format!("failed to open src for xattr copy: {}", src.display()))?;
-    let mut dst_file = fs::File::create(dst)
-        .with_context(|| format!("failed to create dst for xattr copy: {}", dst.display()))?;
-
+/// The plain read/write fallback when FICLONE is unavailable. It keeps its
+/// own offset, so the file positions do not matter.
+fn plain_file_copy(src: &fs::File, dst: &fs::File) -> Result<()> {
     let mut buffer = [0u8; 65536];
+    let mut offset = 0u64;
     loop {
-        let n = src_file.read(&mut buffer)?;
+        let n = src.read_at(&mut buffer, offset)?;
         if n == 0 {
             break;
         }
-        dst_file.write_all(&buffer[..n])?;
+        dst.write_all_at(&buffer[..n], offset)?;
+        offset += n as u64;
     }
     Ok(())
 }
 
 /// [`copy_file_with_xattrs`] with the clone step injectable, so tests pin
 /// the try-reflink-then-fallback order deterministically on any filesystem.
-fn copy_file_with_xattrs_using(
-    src: &Path,
-    dst: &Path,
-    try_reflink: fn(&Path, &Path) -> Result<()>,
+fn copy_file_with_xattrs_using(src: &Path, dst: &Path, try_reflink: CloneFn) -> Result<()> {
+    let (src_file, meta) = open_regular(rustix::fs::CWD, src)
+        .with_context(|| format!("failed to open src for xattr copy: {}", src.display()))?;
+    let dst_file = create_new(rustix::fs::CWD, dst)
+        .with_context(|| format!("failed to create dst for xattr copy: {}", dst.display()))?;
+    copy_open_file(&src_file, &meta, &dst_file, src, try_reflink)
+}
+
+/// How long an open waits for the holder of a lease on the file, and how
+/// often it looks again. The kernel takes a lease away after
+/// `/proc/sys/fs/lease-break-time`, 45 seconds unless it was changed.
+const LEASE_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+const LEASE_POLL: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// Open the regular file `name` in `dir` for reading. A link at the name is
+/// refused (`ELOOP`), a FIFO does not hold the open, and anything else that
+/// is not a regular file is an error: the caller saw a regular file there.
+fn open_regular<P: rustix::path::Arg + Copy>(
+    dir: BorrowedFd<'_>,
+    name: P,
+) -> Result<(fs::File, fs::Metadata)> {
+    // Non-blocking, for the FIFO. The cost: where a program holds a write
+    // lease on the file (Samba, an NFS server), the open fails with
+    // `EAGAIN` until the holder gives the lease up, which an open that
+    // blocks would wait for. So wait here.
+    let flags =
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC;
+    let started = std::time::Instant::now();
+    let fd = loop {
+        match rustix::fs::openat(dir, name, flags, Mode::empty()) {
+            Err(Errno::AGAIN) if started.elapsed() < LEASE_WAIT => std::thread::sleep(LEASE_POLL),
+            other => break other?,
+        }
+    };
+    let file = fs::File::from(fd);
+    let meta = file.metadata()?;
+    if !meta.is_file() {
+        bail!("it is not a regular file");
+    }
+    Ok((file, meta))
+}
+
+/// Make the new file `name` in `dir`, for its owner only until the mode is
+/// copied. `O_EXCL` does not follow a link and does not open a file that is
+/// there already; such a name is removed first.
+fn create_new<P: rustix::path::Arg + Copy>(
+    dir: BorrowedFd<'_>,
+    name: P,
+) -> rustix::io::Result<fs::File> {
+    let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let mode = Mode::RUSR | Mode::WUSR;
+    let fd = match rustix::fs::openat(dir, name, flags, mode) {
+        Err(Errno::EXIST) => {
+            rustix::fs::unlinkat(dir, name, AtFlags::empty())?;
+            rustix::fs::openat(dir, name, flags, mode)?
+        }
+        other => other?,
+    };
+    Ok(fs::File::from(fd))
+}
+
+/// Fill the new, empty `dst` from the open `src`, whose metadata is `meta`,
+/// then give it the owner, xattrs, mode and times of `src`. `src_path` is
+/// for messages.
+fn copy_open_file(
+    src: &fs::File,
+    meta: &fs::Metadata,
+    dst: &fs::File,
+    src_path: &Path,
+    try_reflink: CloneFn,
 ) -> Result<()> {
-    if is_nocow(src) {
+    if has_nocow(src) {
         // btrfs takes NOCOW only on an empty file, and a clone of a NOCOW
-        // file into a COW one is refused, so create, flag, then write.
-        fs::File::create(dst)
-            .with_context(|| format!("failed to create dst for xattr copy: {}", dst.display()))?;
-        set_nocow(dst);
+        // file into a COW one is refused, so flag, then write.
+        set_nocow_on(dst);
         plain_file_copy(src, dst)?;
     } else if try_reflink(src, dst).is_err() {
         plain_file_copy(src, dst)?;
@@ -69,81 +134,75 @@ fn copy_file_with_xattrs_using(
 
     // Ownership first: chown clears setuid/setgid bits and file
     // capabilities, so it must precede the xattr and mode copies below.
-    preserve_owner(src, dst)?;
+    copy_owner(meta, dst).with_context(|| {
+        format!(
+            "failed to set ownership on the copy of {}",
+            src_path.display()
+        )
+    })?;
 
     // Copy extended attributes from src to dst
-    copy_xattrs(src, dst)?;
+    copy_xattrs_between(src.as_fd(), dst.as_fd(), src_path)?;
 
     // Copy permissions
-    let metadata = src.metadata()?;
-    let mode = unix_fs::PermissionsExt::mode(&metadata.permissions());
-    let mut perms = fs::metadata(dst)?.permissions();
-    unix_fs::PermissionsExt::set_mode(&mut perms, mode);
-    fs::set_permissions(dst, perms)?;
+    dst.set_permissions(meta.permissions())?;
 
     // Times last: nothing after this point mutates mtime.
-    preserve_times(src, dst)?;
+    rustix::fs::futimens(dst, &times_of(meta)?)
+        .with_context(|| format!("failed to set times on the copy of {}", src_path.display()))?;
 
     Ok(())
 }
 
-/// Whether `path` has btrfs's NOCOW inode flag (`chattr +C`). Swapfiles
-/// need it (btrfs refuses `swapon` on a copy-on-write file), and VM image or
-/// database directories carry it so new files inherit it. An unsupported
-/// filesystem or ioctl reads as "not set".
-fn is_nocow(path: &Path) -> bool {
-    fs::File::open(path)
-        .ok()
-        .and_then(|f| rustix::fs::ioctl_getflags(&f).ok())
-        .is_some_and(|flags| flags.contains(rustix::fs::IFlags::NOCOW))
+/// Whether the open file or directory has btrfs's NOCOW inode flag
+/// (`chattr +C`). Swapfiles need it (btrfs refuses `swapon` on a
+/// copy-on-write file), and VM image or database directories carry it so
+/// new files inherit it. An unsupported filesystem or ioctl reads as "not
+/// set".
+fn has_nocow(file: impl AsFd) -> bool {
+    rustix::fs::ioctl_getflags(file).is_ok_and(|flags| flags.contains(rustix::fs::IFlags::NOCOW))
 }
 
-/// Set NOCOW on `path`, an empty file or a directory not yet populated.
+/// Set NOCOW on an open empty file, or a directory not yet populated.
 /// Best effort: a destination that cannot take the flag (not btrfs) keeps
 /// the copy, as with the other metadata the copier cannot carry.
-fn set_nocow(path: &Path) {
-    let Ok(f) = fs::File::open(path) else { return };
-    if let Ok(flags) = rustix::fs::ioctl_getflags(&f) {
-        let _ = rustix::fs::ioctl_setflags(&f, flags | rustix::fs::IFlags::NOCOW);
+fn set_nocow_on(file: impl AsFd) {
+    if let Ok(flags) = rustix::fs::ioctl_getflags(&file) {
+        let _ = rustix::fs::ioctl_setflags(&file, flags | rustix::fs::IFlags::NOCOW);
     }
 }
 
-/// Copy ownership from `src` to `dst` without following symlinks (either
-/// side gets its own identity, never its target's). A no-op the kernel
-/// accepts when the ids already match, so unprivileged copies of one's own
-/// files keep working; production runs as root.
-fn preserve_owner(src: &Path, dst: &Path) -> Result<()> {
-    use std::os::unix::fs::MetadataExt;
-    let meta =
-        fs::symlink_metadata(src).with_context(|| format!("failed to stat {}", src.display()))?;
-    rustix::fs::chownat(
-        rustix::fs::CWD,
-        dst,
-        Some(rustix::fs::Uid::from_raw(meta.uid())),
-        Some(rustix::fs::Gid::from_raw(meta.gid())),
-        rustix::fs::AtFlags::SYMLINK_NOFOLLOW,
-    )
-    .with_context(|| format!("failed to set ownership on {}", dst.display()))?;
-    Ok(())
+/// [`has_nocow`] by path.
+#[cfg(test)]
+fn is_nocow(path: &Path) -> bool {
+    fs::File::open(path).is_ok_and(has_nocow)
 }
 
-/// Copy atime+mtime from `src` to `dst` without following symlinks.
-/// Directories must call this AFTER populating: adding entries bumps mtime.
-fn preserve_times(src: &Path, dst: &Path) -> Result<()> {
-    let meta =
-        fs::symlink_metadata(src).with_context(|| format!("failed to stat {}", src.display()))?;
-    let times = rustix::fs::Timestamps {
+/// [`set_nocow_on`] by path.
+#[cfg(test)]
+fn set_nocow(path: &Path) {
+    if let Ok(f) = fs::File::open(path) {
+        set_nocow_on(&f);
+    }
+}
+
+/// Give the open `dst` the owner in `meta`. A no-op the kernel accepts when
+/// the ids already match, so unprivileged copies of one's own files keep
+/// working; production runs as root.
+fn copy_owner(meta: &fs::Metadata, dst: impl AsFd) -> rustix::io::Result<()> {
+    rustix::fs::fchown(
+        dst,
+        Some(Uid::from_raw(meta.uid())),
+        Some(Gid::from_raw(meta.gid())),
+    )
+}
+
+/// The atime and mtime in `meta`.
+fn times_of(meta: &fs::Metadata) -> Result<rustix::fs::Timestamps> {
+    Ok(rustix::fs::Timestamps {
         last_access: timespec(meta.accessed()?),
         last_modification: timespec(meta.modified()?),
-    };
-    rustix::fs::utimensat(
-        rustix::fs::CWD,
-        dst,
-        &times,
-        rustix::fs::AtFlags::SYMLINK_NOFOLLOW,
-    )
-    .with_context(|| format!("failed to set times on {}", dst.display()))?;
-    Ok(())
+    })
 }
 
 fn timespec(t: std::time::SystemTime) -> rustix::fs::Timespec {
@@ -156,33 +215,64 @@ fn timespec(t: std::time::SystemTime) -> rustix::fs::Timespec {
 
 /// Copy all extended attributes from `src` to `dst` (follows symlinks).
 ///
-/// Shared by [`copy_file_with_xattrs`] and the `/etc` merge in
-/// [`crate::mergetc`]. Best-effort: a destination filesystem without xattr
-/// support (`ENOTSUP`, e.g. a FAT32 ESP) is silently tolerated; other set
-/// failures are logged but do not abort the copy.
+/// Used by the `/etc` merge in [`crate::mergetc`]; the file and tree copies
+/// here use `copy_xattrs_between` on the files they hold open.
+/// Best-effort: a destination filesystem without xattr support (`ENOTSUP`,
+/// e.g. a FAT32 ESP) is silently tolerated; other set failures are logged
+/// but do not abort the copy.
 pub fn copy_xattrs(src: &Path, dst: &Path) -> Result<()> {
     let Some(names) = list_xattr_names(src)? else {
         return Ok(());
     };
+    copy_named_xattrs(
+        &names,
+        |name| get_xattr_value(src, name),
+        |name, value| rustix::fs::setxattr(dst, name, value, XattrFlags::empty()),
+        &dst.display(),
+    )
+}
 
-    // The kernel returns names as a NUL-separated list.
+/// [`copy_xattrs`] between two open files or directories, with the same
+/// tolerance. `src_path` is for messages.
+fn copy_xattrs_between(src: BorrowedFd<'_>, dst: BorrowedFd<'_>, src_path: &Path) -> Result<()> {
+    let names = read_xattr(|buf| rustix::fs::flistxattr(src, buf)).context("listxattr failed")?;
+    let Some(names) = names.filter(|names| !names.is_empty()) else {
+        return Ok(());
+    };
+    copy_named_xattrs(
+        &names,
+        |name| read_xattr(|buf| rustix::fs::fgetxattr(src, name, buf)).context("getxattr failed"),
+        |name, value| rustix::fs::fsetxattr(dst, name, value, XattrFlags::empty()),
+        &format_args!("the copy of {}", src_path.display()),
+    )
+}
+
+/// Copy each xattr in `names`, the kernel's NUL-separated list, reading
+/// with `get` and writing with `set`. `dst` names the destination in a
+/// warning.
+fn copy_named_xattrs(
+    names: &[u8],
+    get: impl Fn(&CStr) -> Result<Option<Vec<u8>>>,
+    set: impl Fn(&CStr, &[u8]) -> rustix::io::Result<()>,
+    dst: &dyn std::fmt::Display,
+) -> Result<()> {
     for name_bytes in names.split(|b| *b == 0) {
         if name_bytes.is_empty() {
             continue;
         }
         let name = CString::new(name_bytes)?;
-        let Some(value) = get_xattr_value(src, &name)? else {
+        let Some(value) = get(&name)? else {
             continue;
         };
 
-        match rustix::fs::setxattr(dst, name.as_c_str(), &value, XattrFlags::empty()) {
+        match set(&name, &value) {
             Ok(()) => {}
             // ENOTSUP is expected on filesystems without xattr support (FAT32 ESP).
             Err(Errno::NOTSUP) => {}
             Err(e) => eprintln!(
                 "Warning: failed to set xattr '{}' on {}: {}",
                 String::from_utf8_lossy(name_bytes),
-                dst.display(),
+                dst,
                 e
             ),
         }
@@ -194,33 +284,30 @@ pub fn copy_xattrs(src: &Path, dst: &Path) -> Result<()> {
 /// Return the NUL-separated list of xattr names on `path`, or `None` when the
 /// file has no xattrs or the filesystem doesn't support them.
 fn list_xattr_names(path: &Path) -> Result<Option<Vec<u8>>> {
+    let names = read_xattr(|buf| rustix::fs::listxattr(path, buf)).context("listxattr failed")?;
+    Ok(names.filter(|names| !names.is_empty()))
+}
+
+/// Read the value of a single xattr, or `None` if it vanished or is unreadable.
+fn get_xattr_value(path: &Path, name: &CStr) -> Result<Option<Vec<u8>>> {
+    read_xattr(|buf| rustix::fs::getxattr(path, name, buf)).context("getxattr failed")
+}
+
+/// Run an xattr read that fills a buffer, with a larger buffer on `ERANGE`.
+/// `None` when there is nothing to read or no xattr support.
+fn read_xattr(
+    mut read: impl FnMut(&mut [u8]) -> rustix::io::Result<usize>,
+) -> rustix::io::Result<Option<Vec<u8>>> {
     let mut buf = vec![0u8; XATTR_BUF_INIT];
     loop {
-        match rustix::fs::listxattr(path, &mut buf[..]) {
-            Ok(0) => return Ok(None),
+        match read(&mut buf[..]) {
             Ok(n) => {
                 buf.truncate(n);
                 return Ok(Some(buf));
             }
             Err(Errno::RANGE) => buf.resize(buf.len() * 2, 0),
             Err(Errno::NOTSUP) | Err(Errno::NODATA) => return Ok(None),
-            Err(e) => return Err(e).context("listxattr failed"),
-        }
-    }
-}
-
-/// Read the value of a single xattr, or `None` if it vanished or is unreadable.
-fn get_xattr_value(path: &Path, name: &CString) -> Result<Option<Vec<u8>>> {
-    let mut buf = vec![0u8; XATTR_BUF_INIT];
-    loop {
-        match rustix::fs::getxattr(path, name.as_c_str(), &mut buf[..]) {
-            Ok(n) => {
-                buf.truncate(n);
-                return Ok(Some(buf));
-            }
-            Err(Errno::RANGE) => buf.resize(buf.len() * 2, 0),
-            Err(Errno::NODATA) | Err(Errno::NOTSUP) => return Ok(None),
-            Err(e) => return Err(e).context("getxattr failed"),
+            Err(e) => return Err(e),
         }
     }
 }
@@ -259,13 +346,13 @@ fn workers_from(env: Option<&str>, available: usize) -> usize {
 /// Watches one subtree while a copy walks it, so a caller that needs the
 /// identity of every entry there does not walk the tree a second time.
 ///
-/// Every entry under `<src>/<subdir>` (that directory included) is
-/// `lstat`ed and handed to `sink` as `(path relative to src, metadata)`, one
-/// batch per directory. The tap stays on the filesystem of
+/// Every entry under `<src>/<subdir>` (that directory included) is handed
+/// to `sink` as `(path relative to src, metadata)`, one batch per
+/// directory. The metadata is that of the entry the copy took, not of a
+/// second look at its name. The tap stays on the filesystem of
 /// `<src>/<subdir>`: a directory on another device is reported but not
-/// entered. An entry that cannot be `lstat`ed is left out. Nothing is
-/// reported when `<src>/<subdir>` is not a directory. An error from `sink`
-/// fails the copy.
+/// entered. Nothing is reported when `<src>/<subdir>` is not a directory.
+/// An error from `sink` fails the copy.
 pub struct CopyTap<'a> {
     pub subdir: &'a OsStr,
     pub sink: &'a (dyn Fn(Vec<(PathBuf, fs::Metadata)>) -> Result<()> + Sync),
@@ -290,9 +377,11 @@ enum TapState {
     In(u64),
 }
 
-/// The tap record for `entry` (if any) and the state its own children get.
+/// The tap record for the entry `name` with metadata `meta` (if any) and
+/// the state its own children get.
 fn tap_entry(
-    entry: &fs::DirEntry,
+    name: &OsStr,
+    meta: fs::Metadata,
     rel: &Path,
     tap: Option<&CopyTap>,
     state: TapState,
@@ -302,12 +391,9 @@ fn tap_entry(
     };
     let watched_dev = match state {
         TapState::Off => return (None, TapState::Off),
-        TapState::Root if entry.file_name() != tap.subdir => return (None, TapState::Off),
+        TapState::Root if name != tap.subdir => return (None, TapState::Off),
         TapState::Root => None,
         TapState::In(dev) => Some(dev),
-    };
-    let Ok(meta) = entry.metadata() else {
-        return (None, TapState::Off);
     };
     if watched_dev.is_none() && !meta.is_dir() {
         return (None, TapState::Off);
@@ -318,7 +404,7 @@ fn tap_entry(
     } else {
         TapState::Off
     };
-    (Some((rel.join(entry.file_name()), meta)), child)
+    (Some((rel.join(name), meta)), child)
 }
 
 /// Copy a directory tree recursively, preserving extended attributes on all files.
@@ -421,12 +507,14 @@ pub fn copy_dir_all_with_xattrs_jobs(
         tap,
         rel: Path::new(""),
     };
+    let root =
+        OpenDir::roots(src, dst).with_context(|| format!("copying directory {}", src.display()))?;
     if jobs <= 1 {
         let mut ctx = CopyCtx {
             progress,
             counts: CopyCounts::default(),
         };
-        copy_dir_all_inner(src, dst, walk, root_state, &mut ctx)?;
+        copy_dir_all_inner(&root, walk, root_state, &mut ctx)?;
         return Ok(ctx.counts);
     }
 
@@ -440,7 +528,7 @@ pub fn copy_dir_all_with_xattrs_jobs(
         .context("failed to start the tree-copy worker pool")?;
     let ctx = ParCtx::default();
     let run = |ctx: &ParCtx| {
-        if let Err(e) = par_copy_dir(src, dst, walk, root_state, ctx) {
+        if let Err(e) = par_copy_dir(&root, walk, root_state, ctx) {
             ctx.fail(e);
         }
     };
@@ -531,23 +619,190 @@ impl ParCtx {
     }
 }
 
-/// Parallel twin of [`copy_dir_all_inner`]. The directory gets its owner,
-/// mode, NOCOW flag and xattrs before any child is created, its children
-/// are copied in parallel, and its times are set after the last child.
-fn par_copy_dir(src: &Path, dst: &Path, walk: Walk, state: TapState, ctx: &ParCtx) -> Result<()> {
-    copy_dir_prelude(src, dst).with_context(|| format!("copying directory {}", src.display()))?;
-    let _ = copy_xattrs(src, dst);
-    let entries = fs::read_dir(src)
-        .and_then(|rd| rd.collect::<std::io::Result<Vec<_>>>())
-        .with_context(|| format!("reading directory {}", src.display()))?;
+/// A source directory and its copy, both held open.
+///
+/// The walk reaches every entry by its name from these two handles, never
+/// by a path from the root. A path is looked up again at each use, so an
+/// account that owns a directory on the way can move it, or put a link in
+/// its place, between two uses: root then reads another tree, or writes
+/// outside the copy. A handle stays on the directory it was opened on.
+/// `path` is the source path, for messages.
+#[derive(Debug)]
+struct OpenDir {
+    src: fs::File,
+    dst: fs::File,
+    path: PathBuf,
+}
 
-    let records: Vec<(PathBuf, fs::Metadata)> = entries
+/// Open flags for a directory of the walk.
+const DIR_FLAGS: OFlags = OFlags::RDONLY
+    .union(OFlags::DIRECTORY)
+    .union(OFlags::CLOEXEC);
+
+impl OpenDir {
+    /// The two roots of a copy, by their paths. `dst` is made when it is
+    /// missing, and gets the owner, mode and NOCOW flag of `src`.
+    fn roots(src: &Path, dst: &Path) -> Result<Self> {
+        fs::create_dir_all(dst)?;
+        let dir = OpenDir {
+            src: rustix::fs::open(src, DIR_FLAGS, Mode::empty())?.into(),
+            dst: rustix::fs::open(dst, DIR_FLAGS, Mode::empty())?.into(),
+            path: src.to_path_buf(),
+        };
+        dir.prelude()?;
+        Ok(dir)
+    }
+
+    /// The directory `name` of this one and its copy, made when it is
+    /// missing, with the metadata of the source directory. A link at the
+    /// name is refused on both sides: in the copy it would lead out of it.
+    fn child(&self, name: &OsStr) -> Result<(Self, fs::Metadata)> {
+        let flags = DIR_FLAGS | OFlags::NOFOLLOW;
+        let src = rustix::fs::openat(&self.src, name, flags, Mode::empty())?;
+        match rustix::fs::mkdirat(&self.dst, name, Mode::RWXU) {
+            Ok(()) | Err(Errno::EXIST) => {}
+            Err(e) => return Err(e.into()),
+        }
+        let dst = rustix::fs::openat(&self.dst, name, flags, Mode::empty())
+            .context("its place in the copy is not a directory")?;
+        let dir = OpenDir {
+            src: src.into(),
+            dst: dst.into(),
+            path: self.path.join(name),
+        };
+        let meta = dir.prelude()?;
+        Ok((dir, meta))
+    }
+
+    /// Give the copy the NOCOW flag, owner and mode of the source
+    /// directory; returns the metadata of the source directory.
+    fn prelude(&self) -> Result<fs::Metadata> {
+        // Before any entry is created: files made in a NOCOW directory inherit
+        // the flag, and a /var/swap directory needs its swapfile to.
+        if has_nocow(&self.src) {
+            set_nocow_on(&self.dst);
+        }
+        let meta = self.src.metadata()?;
+        // Ownership before mode: chown clears setuid/setgid bits.
+        copy_owner(&meta, &self.dst).with_context(|| {
+            format!(
+                "failed to set ownership on the copy of {}",
+                self.path.display()
+            )
+        })?;
+        // Preserve directory mode (umask would otherwise mask it to 755, which
+        // breaks sshd StrictModes on dirs like /root/.ssh that must be 700).
+        self.dst.set_permissions(meta.permissions())?;
+        Ok(meta)
+    }
+
+    /// Copy the xattrs of the source directory. A failure does not stop
+    /// the copy.
+    fn copy_xattrs(&self) {
+        let _ = copy_xattrs_between(self.src.as_fd(), self.dst.as_fd(), &self.path);
+    }
+
+    /// The names in the source directory.
+    fn names(&self) -> Result<Vec<OsString>> {
+        let mut names = Vec::new();
+        for entry in rustix::fs::Dir::read_from(&self.src)? {
+            let entry = entry?;
+            let name = entry.file_name().to_bytes();
+            if name != b"." && name != b".." {
+                names.push(OsString::from_vec(name.to_vec()));
+            }
+        }
+        Ok(names)
+    }
+
+    /// Give the copy the times of the source directory. Directories must
+    /// call this AFTER populating: adding entries bumps mtime.
+    fn copy_times(&self) -> Result<()> {
+        rustix::fs::futimens(&self.dst, &times_of(&self.src.metadata()?)?)?;
+        Ok(())
+    }
+}
+
+/// One record of the tap: a path relative to the copy root, and the
+/// metadata of the entry there.
+type TapRecord = (PathBuf, fs::Metadata);
+
+/// What the walk did with one name of a directory.
+#[derive(Debug)]
+enum Entry {
+    /// A directory and its copy, open for the walk to enter.
+    Dir(OpenDir),
+    /// A regular file or a symlink, copied; the bytes of file content.
+    Copied(u64),
+    /// A socket, device or FIFO, which is not copied.
+    Special,
+}
+
+/// Copy the entry `name` of `dir`, or open it when it is a directory. With
+/// it come the tap record of the entry (if any) and the tap state for its
+/// children.
+fn copy_entry(
+    dir: &OpenDir,
+    name: &OsStr,
+    walk: Walk,
+    state: TapState,
+) -> Result<(Entry, Option<TapRecord>, TapState)> {
+    let path = dir.path.join(name);
+    // A handle on the entry itself, not on what a link names. It says what
+    // the entry is without opening a device or waiting on a FIFO.
+    let pin = || -> Result<(fs::File, fs::Metadata)> {
+        let flags = OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        let pinned = fs::File::from(rustix::fs::openat(&dir.src, name, flags, Mode::empty())?);
+        let meta = pinned.metadata()?;
+        Ok((pinned, meta))
+    };
+    let (pinned, mut meta) =
+        pin().with_context(|| format!("reading the type of {}", path.display()))?;
+    let ty = meta.file_type();
+
+    // A directory and a regular file are opened by name again, with no
+    // link followed, and their metadata is read from that open file: when
+    // the name changed hands since the look above, the record is of what
+    // was copied.
+    let entry = if ty.is_dir() {
+        let (child, opened) = dir
+            .child(name)
+            .with_context(|| format!("copying directory {}", path.display()))?;
+        meta = opened;
+        Entry::Dir(child)
+    } else if ty.is_symlink() {
+        copy_symlink(dir, name, &pinned, &meta)
+            .with_context(|| format!("copying symlink {}", path.display()))?;
+        Entry::Copied(0)
+    } else if ty.is_file() {
+        let (bytes, opened) = copy_regular(dir, name, &path)
+            .with_context(|| format!("copying file {}", path.display()))?;
+        meta = opened;
+        Entry::Copied(bytes)
+    } else {
+        Entry::Special
+    };
+    let (record, child_state) = tap_entry(name, meta, walk.rel, walk.tap, state);
+    Ok((entry, record, child_state))
+}
+
+/// Parallel twin of [`copy_dir_all_inner`]. The directory has its owner,
+/// mode and NOCOW flag already ([`OpenDir::prelude`]); it gets its xattrs
+/// before any child is created, its children are copied in parallel, and
+/// its times are set after the last child.
+fn par_copy_dir(dir: &OpenDir, walk: Walk, state: TapState, ctx: &ParCtx) -> Result<()> {
+    dir.copy_xattrs();
+    let names = dir
+        .names()
+        .with_context(|| format!("reading directory {}", dir.path.display()))?;
+
+    let records: Vec<(PathBuf, fs::Metadata)> = names
         .into_par_iter()
-        .filter_map(|entry| {
+        .filter_map(|name| {
             if ctx.failed() {
                 return None;
             }
-            par_copy_entry(&entry, dst, walk, state, ctx).unwrap_or_else(|e| {
+            par_copy_entry(dir, &name, walk, state, ctx).unwrap_or_else(|e| {
                 ctx.fail(e);
                 None
             })
@@ -559,73 +814,77 @@ fn par_copy_dir(src: &Path, dst: &Path, walk: Walk, state: TapState, ctx: &ParCt
 
     // A failed copy is abandoned: its times do not matter, the error does.
     if !ctx.failed() {
-        preserve_times(src, dst).with_context(|| format!("copying directory {}", src.display()))?;
+        dir.copy_times()
+            .with_context(|| format!("copying directory {}", dir.path.display()))?;
     }
     Ok(())
 }
 
 fn par_copy_entry(
-    entry: &fs::DirEntry,
-    dst: &Path,
+    dir: &OpenDir,
+    name: &OsStr,
     walk: Walk,
     state: TapState,
     ctx: &ParCtx,
 ) -> Result<Option<(PathBuf, fs::Metadata)>> {
-    let path = entry.path();
-    let dest_path = dst.join(entry.file_name());
-    let ty = entry
-        .file_type()
-        .with_context(|| format!("reading the type of {}", path.display()))?;
-    let (record, child_state) = tap_entry(entry, walk.rel, walk.tap, state);
-
-    if ty.is_dir() {
-        let rel = walk.rel.join(entry.file_name());
-        let walk = Walk {
-            tap: walk.tap,
-            rel: &rel,
-        };
-        par_copy_dir(&path, &dest_path, walk, child_state, ctx)?;
-    } else if ty.is_symlink() {
-        copy_symlink(&path, &dest_path)?;
-        ctx.files.fetch_add(1, Ordering::Relaxed);
-    } else if ty.is_file() {
-        let bytes = copy_regular(&path, &dest_path)?;
-        ctx.files.fetch_add(1, Ordering::Relaxed);
-        ctx.bytes.fetch_add(bytes, Ordering::Relaxed);
-    } else {
-        let n = ctx.specials.fetch_add(1, Ordering::Relaxed) + 1;
-        warn_special(n, &path);
+    let (entry, record, child_state) = copy_entry(dir, name, walk, state)?;
+    match entry {
+        Entry::Dir(child) => {
+            let rel = walk.rel.join(name);
+            let walk = Walk {
+                tap: walk.tap,
+                rel: &rel,
+            };
+            par_copy_dir(&child, walk, child_state, ctx)?;
+        }
+        Entry::Copied(bytes) => {
+            ctx.files.fetch_add(1, Ordering::Relaxed);
+            ctx.bytes.fetch_add(bytes, Ordering::Relaxed);
+        }
+        Entry::Special => {
+            let n = ctx.specials.fetch_add(1, Ordering::Relaxed) + 1;
+            warn_special(n, &dir.path.join(name));
+        }
     }
     Ok(record)
 }
 
-/// Replace `dest_path` with a copy of the symlink `path`, owner and times
-/// included.
-fn copy_symlink(path: &Path, dest_path: &Path) -> Result<()> {
-    if dest_path.exists() || dest_path.is_symlink() {
-        let _ = fs::remove_file(dest_path);
+/// Copy the symlink that `pinned` is a handle on to `name` in the copy of
+/// `dir`, owner and times included. A name that is there already is
+/// removed first.
+fn copy_symlink(dir: &OpenDir, name: &OsStr, pinned: &fs::File, meta: &fs::Metadata) -> Result<()> {
+    // An empty path reads the link that the handle is on.
+    let target = rustix::fs::readlinkat(pinned, c"", Vec::new())?;
+    match rustix::fs::symlinkat(&target, &dir.dst, name) {
+        Err(Errno::EXIST) => {
+            rustix::fs::unlinkat(&dir.dst, name, AtFlags::empty())?;
+            rustix::fs::symlinkat(&target, &dir.dst, name)?;
+        }
+        other => other?,
     }
-    (|| -> Result<()> {
-        let link_target = fs::read_link(path)?;
-        std::os::unix::fs::symlink(link_target, dest_path)?;
-        // Unlike the /etc merge (which matches bootc-switch behavior),
-        // a general tree copy preserves symlink ownership too: user
-        // trees round-trip through backup/diff tooling that notices.
-        preserve_owner(path, dest_path)?;
-        preserve_times(path, dest_path)
-    })()
-    .with_context(|| format!("copying symlink {}", path.display()))
+    // Unlike the /etc merge (which matches bootc-switch behavior),
+    // a general tree copy preserves symlink ownership too: user
+    // trees round-trip through backup/diff tooling that notices.
+    rustix::fs::chownat(
+        &dir.dst,
+        name,
+        Some(Uid::from_raw(meta.uid())),
+        Some(Gid::from_raw(meta.gid())),
+        AtFlags::SYMLINK_NOFOLLOW,
+    )?;
+    rustix::fs::utimensat(&dir.dst, name, &times_of(meta)?, AtFlags::SYMLINK_NOFOLLOW)?;
+    Ok(())
 }
 
-/// Replace `dest_path` with a copy of the regular file `path`; returns the
-/// bytes copied. Hard links are not kept: each name becomes its own file.
-fn copy_regular(path: &Path, dest_path: &Path) -> Result<u64> {
-    if dest_path.exists() || dest_path.is_symlink() {
-        let _ = fs::remove_file(dest_path);
-    }
-    copy_file_with_xattrs(path, dest_path)
-        .with_context(|| format!("copying file {}", path.display()))?;
-    Ok(fs::symlink_metadata(dest_path).map_or(0, |m| m.len()))
+/// Copy the regular file `name` of `dir` into the copy of `dir`; returns
+/// the bytes copied and the metadata of the file that gave them. Hard
+/// links are not kept: each name becomes its own file. `path` is for
+/// messages.
+fn copy_regular(dir: &OpenDir, name: &OsStr, path: &Path) -> Result<(u64, fs::Metadata)> {
+    let (src, meta) = open_regular(dir.src.as_fd(), name)?;
+    let dst = create_new(dir.dst.as_fd(), name)?;
+    copy_open_file(&src, &meta, &dst, path, crate::reflink::reflink_files)?;
+    Ok((dst.metadata().map_or(0, |m| m.len()), meta))
 }
 
 /// Shared recursion state of the serial walker: the optional progress
@@ -646,46 +905,31 @@ impl CopyCtx<'_> {
 }
 
 /// The serial walker, used when one worker is asked for.
-fn copy_dir_all_inner(
-    src: &Path,
-    dst: &Path,
-    walk: Walk,
-    state: TapState,
-    ctx: &mut CopyCtx,
-) -> Result<()> {
+fn copy_dir_all_inner(dir: &OpenDir, walk: Walk, state: TapState, ctx: &mut CopyCtx) -> Result<()> {
+    dir.copy_xattrs();
+    let mut records = Vec::new();
     // Errors name the path: a bare "Operation not permitted" from a
     // multi-gigabyte tree says nothing about where it stopped.
-    copy_dir_prelude(src, dst).with_context(|| format!("copying directory {}", src.display()))?;
-    let _ = copy_xattrs(src, dst);
-    let mut records = Vec::new();
-    for entry in
-        fs::read_dir(src).with_context(|| format!("reading directory {}", src.display()))?
+    for name in dir
+        .names()
+        .with_context(|| format!("reading directory {}", dir.path.display()))?
     {
-        let entry = entry.with_context(|| format!("reading directory {}", src.display()))?;
-        let path = entry.path();
-        let dest_path = dst.join(entry.file_name());
-        let ty = entry
-            .file_type()
-            .with_context(|| format!("reading the type of {}", path.display()))?;
-        let (record, child_state) = tap_entry(&entry, walk.rel, walk.tap, state);
+        let (entry, record, child_state) = copy_entry(dir, &name, walk, state)?;
         records.extend(record);
-
-        if ty.is_dir() {
-            let rel = walk.rel.join(entry.file_name());
-            let walk = Walk {
-                tap: walk.tap,
-                rel: &rel,
-            };
-            copy_dir_all_inner(&path, &dest_path, walk, child_state, ctx)?;
-        } else if ty.is_symlink() {
-            copy_symlink(&path, &dest_path)?;
-            ctx.copied_file(0);
-        } else if ty.is_file() {
-            let bytes = copy_regular(&path, &dest_path)?;
-            ctx.copied_file(bytes);
-        } else {
-            ctx.counts.specials_skipped += 1;
-            warn_special(ctx.counts.specials_skipped, &path);
+        match entry {
+            Entry::Dir(child) => {
+                let rel = walk.rel.join(&name);
+                let walk = Walk {
+                    tap: walk.tap,
+                    rel: &rel,
+                };
+                copy_dir_all_inner(&child, walk, child_state, ctx)?;
+            }
+            Entry::Copied(bytes) => ctx.copied_file(bytes),
+            Entry::Special => {
+                ctx.counts.specials_skipped += 1;
+                warn_special(ctx.counts.specials_skipped, &dir.path.join(&name));
+            }
         }
     }
     if let Some(tap) = walk.tap.filter(|_| !records.is_empty()) {
@@ -693,27 +937,8 @@ fn copy_dir_all_inner(
     }
     // Directory times go last: populating entries bumps mtime, so setting
     // them any earlier would not survive the loop above.
-    preserve_times(src, dst).with_context(|| format!("copying directory {}", src.display()))?;
-    Ok(())
-}
-
-/// Create `dst` with the owner, mode and xattrs of `src`.
-fn copy_dir_prelude(src: &Path, dst: &Path) -> Result<()> {
-    fs::create_dir_all(dst)?;
-    // Before any entry is created: files made in a NOCOW directory inherit
-    // the flag, and a /var/swap directory needs its swapfile to.
-    if is_nocow(src) {
-        set_nocow(dst);
-    }
-    // Ownership before mode: chown clears setuid/setgid bits.
-    preserve_owner(src, dst)?;
-    // Preserve directory mode (umask would otherwise mask it to 755, which
-    // breaks sshd StrictModes on dirs like /root/.ssh that must be 700).
-    let src_meta = fs::metadata(src)?;
-    let src_mode = unix_fs::PermissionsExt::mode(&src_meta.permissions());
-    let mut dst_perms = fs::metadata(dst)?.permissions();
-    unix_fs::PermissionsExt::set_mode(&mut dst_perms, src_mode);
-    fs::set_permissions(dst, dst_perms)?;
+    dir.copy_times()
+        .with_context(|| format!("copying directory {}", dir.path.display()))?;
     Ok(())
 }
 
@@ -830,7 +1055,7 @@ mod tests {
     fn copy_file_tries_reflink_first() {
         use std::sync::atomic::{AtomicBool, Ordering};
         static CLONE_ATTEMPTED: AtomicBool = AtomicBool::new(false);
-        fn stub_ok(src: &Path, dst: &Path) -> Result<()> {
+        fn stub_ok(src: &fs::File, dst: &fs::File) -> Result<()> {
             CLONE_ATTEMPTED.store(true, Ordering::SeqCst);
             plain_file_copy(src, dst)
         }
@@ -849,7 +1074,7 @@ mod tests {
 
     #[test]
     fn copy_file_falls_back_when_reflink_fails() {
-        fn stub_err(_src: &Path, _dst: &Path) -> Result<()> {
+        fn stub_err(_src: &fs::File, _dst: &fs::File) -> Result<()> {
             anyhow::bail!("FICLONE unavailable here")
         }
 
@@ -1288,6 +1513,176 @@ mod tests {
             format!("{err:#}").contains("s00003"),
             "error does not name the path: {err:#}"
         );
+    }
+
+    // The tests below copy a tree that another account can change while
+    // the copy runs: /var/home under a migration that runs as root.
+
+    #[test]
+    fn a_link_where_a_destination_directory_belongs_is_refused() {
+        use std::os::unix::fs::PermissionsExt;
+        for jobs in [1, 4] {
+            let dir = tempdir().unwrap();
+            let src = dir.path().join("src");
+            let dst = dir.path().join("dst");
+            let outside = dir.path().join("outside");
+            fs::create_dir_all(src.join("home/d")).unwrap();
+            fs::write(src.join("home/d/payload"), b"from the tree").unwrap();
+            fs::set_permissions(src.join("home/d"), fs::Permissions::from_mode(0o777)).unwrap();
+            fs::create_dir(&outside).unwrap();
+            fs::set_permissions(&outside, fs::Permissions::from_mode(0o700)).unwrap();
+            // The copy of `home` is there already, and a link waits where
+            // the copy of `d` will be made.
+            fs::create_dir_all(dst.join("home")).unwrap();
+            std::os::unix::fs::symlink(&outside, dst.join("home/d")).unwrap();
+
+            let result = copy_dir_all_with_xattrs_jobs(&src, &dst, jobs, None, None);
+
+            assert!(
+                !outside.join("payload").exists(),
+                "jobs={jobs}: a file was written through the link"
+            );
+            assert_eq!(
+                fs::metadata(&outside).unwrap().permissions().mode() & 0o7777,
+                0o700,
+                "jobs={jobs}: the directory behind the link changed its mode"
+            );
+            let err = result.expect_err("the copy went on through a link");
+            assert!(
+                format!("{err:#}").contains("home/d"),
+                "jobs={jobs}: the error does not name the path: {err:#}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_link_at_the_destination_of_a_file_is_replaced_not_written_through() {
+        let dir = tempdir().unwrap();
+        let src = dir.path().join("src.txt");
+        let dst = dir.path().join("dst.txt");
+        let outside = dir.path().join("outside.txt");
+        fs::write(&src, b"new bytes").unwrap();
+        fs::write(&outside, b"keep me").unwrap();
+        std::os::unix::fs::symlink(&outside, &dst).unwrap();
+
+        copy_file_with_xattrs(&src, &dst).unwrap();
+
+        assert_eq!(fs::read(&outside).unwrap(), b"keep me");
+        assert!(fs::symlink_metadata(&dst).unwrap().is_file());
+        assert_eq!(fs::read(&dst).unwrap(), b"new bytes");
+    }
+
+    #[test]
+    fn a_directory_changed_for_a_link_during_the_walk_does_not_change_the_source() {
+        let dir = tempdir().unwrap();
+        // Whatever the order of the listings, a file and a directory are
+        // still to be opened after the first file is copied.
+        let files = ["d/one", "d/two", "d/three", "d/sub/four", "e/five"];
+        for top in ["tree", "decoy"] {
+            let src = dir.path().join(top).join("src");
+            fs::create_dir_all(src.join("d/sub")).unwrap();
+            fs::create_dir_all(src.join("e")).unwrap();
+            for file in files {
+                fs::write(src.join(file), format!("{top} {file}")).unwrap();
+            }
+        }
+        let tree = dir.path().join("tree");
+        let decoy = dir.path().join("decoy");
+        let dst = dir.path().join("dst");
+        // After the first file, a directory on the way to the others is
+        // moved and a link to another tree takes its name. The directory is
+        // above the copy root here only to keep the listings of the walk
+        // unchanged; a directory inside the tree is the same path lookup.
+        let mut changed = false;
+        let mut change = |_: CopyCounts| {
+            if !changed {
+                changed = true;
+                fs::rename(&tree, dir.path().join("tree.moved")).unwrap();
+                std::os::unix::fs::symlink(&decoy, &tree).unwrap();
+            }
+        };
+
+        copy_dir_all_with_xattrs_jobs(&tree.join("src"), &dst, 1, Some(&mut change), None).unwrap();
+
+        assert!(changed);
+        for file in files {
+            assert_eq!(
+                fs::read_to_string(dst.join(file)).unwrap(),
+                format!("tree {file}"),
+                "{file} was read through the link"
+            );
+        }
+    }
+
+    #[test]
+    fn a_deep_tree_is_copied_by_handles_within_the_open_file_limit() {
+        // Two handles stay open for each directory level of the walk.
+        const DEPTH: usize = 150;
+        for jobs in [1, 4] {
+            let dir = tempdir().unwrap();
+            let src = dir.path().join("src");
+            let mut deep = src.clone();
+            for level in 0..DEPTH {
+                deep.push(format!("l{level}"));
+            }
+            fs::create_dir_all(&deep).unwrap();
+            fs::write(deep.join("leaf"), b"deep").unwrap();
+            let dst = dir.path().join("dst");
+
+            copy_dir_all_with_xattrs_jobs(&src, &dst, jobs, None, None).unwrap();
+
+            let leaf = dst.join(deep.strip_prefix(&src).unwrap()).join("leaf");
+            assert_eq!(fs::read(leaf).unwrap(), b"deep", "jobs={jobs}");
+        }
+    }
+
+    #[test]
+    fn owner_and_mode_come_from_the_file_that_gave_the_bytes() {
+        use std::os::unix::fs::PermissionsExt;
+        static CHANGE: Mutex<Option<(PathBuf, PathBuf)>> = Mutex::new(None);
+        // The clone step copies the bytes. Then the directory of the source
+        // is moved, and a link to another directory takes its name.
+        fn clone_then_change(src: &fs::File, dst: &fs::File) -> Result<()> {
+            plain_file_copy(src, dst)?;
+            if let Some((home, decoy)) = CHANGE.lock().unwrap().take() {
+                fs::rename(&home, home.with_extension("moved"))?;
+                std::os::unix::fs::symlink(decoy, &home)?;
+            }
+            Ok(())
+        }
+
+        let dir = tempdir().unwrap();
+        let home = dir.path().join("home");
+        let decoy = dir.path().join("decoy");
+        fs::create_dir(&home).unwrap();
+        fs::create_dir(&decoy).unwrap();
+        fs::write(home.join("tool"), b"bytes of the account").unwrap();
+        fs::set_permissions(home.join("tool"), fs::Permissions::from_mode(0o644)).unwrap();
+        // The same name in the other directory, with the setuid bit, and
+        // with another group where this account can give one.
+        fs::write(decoy.join("tool"), b"bytes of the system").unwrap();
+        let own = fs::metadata(home.join("tool")).unwrap().gid();
+        for gid in rustix::process::getgroups().unwrap() {
+            if gid.as_raw() != own
+                && std::os::unix::fs::chown(decoy.join("tool"), None, Some(gid.as_raw())).is_ok()
+            {
+                break;
+            }
+        }
+        fs::set_permissions(decoy.join("tool"), fs::Permissions::from_mode(0o4755)).unwrap();
+        let dst = dir.path().join("copy");
+        *CHANGE.lock().unwrap() = Some((home.clone(), decoy));
+
+        copy_file_with_xattrs_using(&home.join("tool"), &dst, clone_then_change).unwrap();
+
+        let meta = fs::metadata(&dst).unwrap();
+        assert_eq!(fs::read(&dst).unwrap(), b"bytes of the account");
+        assert_eq!(
+            meta.permissions().mode() & 0o7777,
+            0o644,
+            "the mode of another file"
+        );
+        assert_eq!(meta.gid(), own, "the group of another file");
     }
 
     /// Benchmark: Phase 4's `/var` pass before and after, on a generated

@@ -72,6 +72,9 @@ func setupSignedChain(espPath string, cfg InstallConfig) error {
 	fedoraEFI := filepath.Join(espPath, "EFI", "fedora")
 	wootcEFI := filepath.Join(espPath, "EFI", "wootc")
 	grubCfg := filepath.Join(fedoraEFI, "grub.cfg")
+	if _, err := e2eFilesystemCmdline(); err != nil {
+		return err
+	}
 
 	// D1 guard: a machine dual-booting a real Fedora-family install owns
 	// EFI\fedora — overwriting its grub.cfg would break that Linux. Refuse
@@ -197,10 +200,7 @@ func setupSignedChain(espPath string, cfg InstallConfig) error {
 	// LUKS type on the cmdline (never the passphrase — that travels in the
 	// ACL-restricted vault.json). tpm2-luks auto-unlocks; passphrase mode
 	// prompts at boot (SPEC §2.6).
-	luks := ""
-	if cfg.Encryption != "" && cfg.Encryption != "none" {
-		luks = " wootc.luks=" + cfg.Encryption
-	}
+	luks := luksCmdline(cfg)
 	// Default to auto: the deployer probes the image and picks the backend
 	// definitively (this is the configuration that took dakota/composefs
 	// green — run 30710282014). Explicit values are an advanced override.
@@ -236,8 +236,10 @@ func setupSignedChain(espPath string, cfg InstallConfig) error {
 	installMode += requireBundleCmdline(cfg)
 
 	// Deployer menu at the signed GRUB's embedded prefix.
-	menu := deployerGrubMenu(bootMenuLabel(effectiveBranding()), cfg.ImageRef, cfg.Hostname, luks+installMode)
-
+	menu, err := deployerGrubMenu(bootMenuLabel(effectiveBranding()), cfg.ImageRef, cfg.Hostname, luks+installMode)
+	if err != nil {
+		return err
+	}
 	// Same vendor-dir spread as setup-wootc.ps1 (EFI/{fedora,redhat,wootc}):
 	// different signed GRUB builds embed different prefixes; covering all
 	// three keeps the menu findable regardless of which pair was bundled.
@@ -254,6 +256,17 @@ func setupSignedChain(espPath string, cfg InstallConfig) error {
 
 func setupSystemdBoot(espPath string, cfg InstallConfig) error {
 	asset, err := systemdBootAsset()
+	if err != nil {
+		return err
+	}
+	if _, err := e2eFilesystemCmdline(); err != nil {
+		return err
+	}
+	compose := ""
+	if cfg.ComposeFS {
+		compose = " wootc.composefs=1"
+	}
+	entry, err := deployerLoaderEntry(bootMenuLabel(effectiveBranding()), cfg.ImageRef, cfg.Hostname, luksCmdline(cfg)+compose+requireBundleCmdline(cfg))
 	if err != nil {
 		return err
 	}
@@ -335,11 +348,6 @@ func setupSystemdBoot(espPath string, cfg InstallConfig) error {
 	if err := os.WriteFile(filepath.Join(espPath, "loader", "loader.conf"), []byte("# wootc\ndefault wootc-deployer.conf\ntimeout 5\nconsole-mode keep\n"), 0o644); err != nil {
 		return err
 	}
-	compose := ""
-	if cfg.ComposeFS {
-		compose = " wootc.composefs=1"
-	}
-	entry := deployerLoaderEntry(bootMenuLabel(effectiveBranding()), cfg.ImageRef, cfg.Hostname, luksCmdline(cfg)+compose+requireBundleCmdline(cfg))
 	return os.WriteFile(filepath.Join(loaderEntries, "wootc-deployer.conf"), []byte(entry), 0o644)
 }
 

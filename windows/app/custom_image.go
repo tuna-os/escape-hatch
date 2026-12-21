@@ -16,20 +16,21 @@ import (
 )
 
 // ── Signed custom images (escape-hatch #212) ────────────────────────────────
-// A custom image is a ref the person typed, not one from the catalog. With
-// InstallConfig.SignedBy set, the engine installs it only when the main
-// branch of that GitHub repository signed it (keyless cosign, as the Linux
-// helper checks for a custom ISO). The bundled tunaos-media-helper does the
-// check: it is the same code the Linux app uses, and it already ships beside
-// wootc-engine.exe for USB writing. The engine then pins the download to the
-// digest that the helper checked, and the deployer refuses to fall back to
-// the network for it (wootc.require_bundle=1), so no other bytes are
-// installed than the ones that were checked.
+// A custom image is a ref the person typed, not one from the catalog. The
+// engine installs it only after the bundled tunaos-media-helper verifies its
+// signature with the requested keyless or pinned-key signer. The engine then
+// pins the download to the digest that the helper checked, and the deployer
+// refuses to fall back to the network for it (wootc.require_bundle=1), so no
+// other bytes are installed than the ones that were checked.
 
 // checkedImage is the helper's `signature` event.
 type checkedImage struct {
 	Image          string `json:"image"`
 	SignedBy       string `json:"signedBy"`
+	Method         string `json:"method"`
+	Branch         string `json:"branch"`
+	KeyPath        string `json:"keyPath"`
+	KeySHA256      string `json:"keySha256"`
 	SignedDigest   string `json:"signedDigest"`
 	PlatformDigest string `json:"platformDigest"`
 }
@@ -44,13 +45,72 @@ type customImageError struct {
 func (e *customImageError) Error() string { return e.Message }
 
 var signerPattern = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}$`)
+var branchedSignerPattern = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}@[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$`)
+var keySignerPattern = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}@[A-Za-z0-9_][A-Za-z0-9._-]{0,99}:[A-Za-z0-9._/-]+$`)
+var keyHashPattern = regexp.MustCompile(`^[A-Fa-f0-9]{64}$`)
 
 var digestPattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
-// validSigner is the cheap shape check before anything runs; the helper
-// checks the signature itself.
+type customImageSigner struct {
+	SignedBy    string
+	SignedByKey string
+	KeySHA256   string
+}
+
+func (cfg InstallConfig) customImageSigner() customImageSigner {
+	return customImageSigner{
+		SignedBy:    cfg.SignedBy,
+		SignedByKey: cfg.SignedByKey,
+		KeySHA256:   strings.ToLower(cfg.KeySHA256),
+	}
+}
+
+func (s customImageSigner) repository() (string, bool) {
+	switch {
+	case s.SignedBy != "" && s.SignedByKey == "" && s.KeySHA256 == "" && validSigner(s.SignedBy):
+		repo, _, _ := strings.Cut(s.SignedBy, "@")
+		return repo, true
+	case s.SignedBy == "" && validKeySigner(s.SignedByKey) && keyHashPattern.MatchString(s.KeySHA256):
+		repo, _, _ := strings.Cut(s.SignedByKey, "@")
+		return repo, true
+	default:
+		return "", false
+	}
+}
+
+// validSigner checks the cheap signer syntax; the helper checks the
+// signature itself.
 func validSigner(s string) bool {
-	return signerPattern.MatchString(s) && !strings.Contains(s, "..")
+	if !signerPattern.MatchString(s) && !branchedSignerPattern.MatchString(s) {
+		return false
+	}
+	repo, branch, hasBranch := strings.Cut(s, "@")
+	owner, name, _ := strings.Cut(repo, "/")
+	if strings.Contains(owner, "--") || name == "." || name == ".." || strings.Contains(name, "..") {
+		return false
+	}
+	return !hasBranch || (branch != "" && !strings.Contains(branch, "..") && !strings.HasSuffix(branch, ".") &&
+		!strings.HasSuffix(branch, ".lock"))
+}
+
+func validKeySigner(s string) bool {
+	if !keySignerPattern.MatchString(s) {
+		return false
+	}
+	repo, rest, _ := strings.Cut(s, "@")
+	owner, name, _ := strings.Cut(repo, "/")
+	branch, keyPath, _ := strings.Cut(rest, ":")
+	if strings.Contains(owner, "--") || name == "." || name == ".." || strings.Contains(name, "..") ||
+		strings.Contains(branch, "..") || strings.HasSuffix(branch, ".") || strings.HasSuffix(branch, ".lock") ||
+		len(keyPath) > 256 {
+		return false
+	}
+	for _, part := range strings.Split(keyPath, "/") {
+		if part == "" || part == "." || part == ".." {
+			return false
+		}
+	}
+	return true
 }
 
 // runCustomImageCheck is helperCheckImage, swappable so tests stand in the
@@ -73,7 +133,7 @@ var mediaHelperPath = func() (string, error) {
 // helperCheckImage runs `tunaos-media-helper check-image` and reads its JSON
 // Lines answer. Anything but one well-formed `signature` event for this
 // image and signer is a refusal: the check fails closed.
-func helperCheckImage(ctx context.Context, imageRef, signedBy string) (checkedImage, error) {
+func helperCheckImage(ctx context.Context, imageRef string, signer customImageSigner) (checkedImage, error) {
 	helper, err := mediaHelperPath()
 	if err != nil {
 		return checkedImage{}, fmt.Errorf("finding the image check: %w", err)
@@ -82,18 +142,40 @@ func helperCheckImage(ctx context.Context, imageRef, signedBy string) (checkedIm
 		return checkedImage{}, fmt.Errorf("the image check (%s) is missing; install the app again", filepath.Base(helper))
 	}
 	var stdout bytes.Buffer
-	cmd := exec.CommandContext(ctx, helper, "check-image", "--image", imageRef, "--signed-by", signedBy)
+	args := []string{"check-image", "--image", imageRef}
+	switch {
+	case signer.SignedBy != "" && signer.SignedByKey == "" && signer.KeySHA256 == "" && validSigner(signer.SignedBy):
+		args = append(args, "--signed-by", signer.SignedBy)
+	case signer.SignedBy == "" && validKeySigner(signer.SignedByKey) && keyHashPattern.MatchString(signer.KeySHA256):
+		args = append(args, "--signed-by-key", signer.SignedByKey, "--key-sha256", strings.ToLower(signer.KeySHA256))
+	default:
+		return checkedImage{}, errors.New("the image check needs exactly one valid signer")
+	}
+	cmd := exec.CommandContext(ctx, helper, args...)
 	cmd.Stdout = &stdout
 	runErr := cmd.Run()
 	if err := ctx.Err(); err != nil {
 		return checkedImage{}, err
 	}
-	return parseCheckImageOutput(stdout.Bytes(), runErr, imageRef, signedBy)
+	return parseCheckImageOutput(stdout.Bytes(), runErr, imageRef, signer)
 }
 
 // parseCheckImageOutput is the testable core of helperCheckImage.
-func parseCheckImageOutput(out []byte, runErr error, imageRef, signedBy string) (checkedImage, error) {
+func parseCheckImageOutput(out []byte, runErr error, imageRef string, signer customImageSigner) (checkedImage, error) {
 	var found *checkedImage
+	repository, valid := signer.repository()
+	if !valid {
+		return checkedImage{}, errors.New("the image check needs exactly one valid signer")
+	}
+	expectedMethod, expectedBranch, expectedKeyPath, expectedKeySHA256 := "keyless", "main", "", ""
+	if signer.SignedByKey != "" {
+		expectedMethod = "key"
+		_, rest, _ := strings.Cut(signer.SignedByKey, "@")
+		expectedBranch, expectedKeyPath, _ = strings.Cut(rest, ":")
+		expectedKeySHA256 = strings.ToLower(signer.KeySHA256)
+	} else if _, branch, hasBranch := strings.Cut(signer.SignedBy, "@"); hasBranch {
+		expectedBranch = branch
+	}
 	sc := bufio.NewScanner(bytes.NewReader(out))
 	sc.Buffer(make([]byte, 64<<10), 1<<20)
 	for sc.Scan() {
@@ -115,6 +197,9 @@ func parseCheckImageOutput(out []byte, runErr error, imageRef, signedBy string) 
 			}
 			return checkedImage{}, &e
 		case "signature":
+			if found != nil {
+				return checkedImage{}, errors.New("the image check returned more than one signature")
+			}
 			var c checkedImage
 			if err := json.Unmarshal(line, &c); err != nil {
 				return checkedImage{}, fmt.Errorf("reading the image check: %w", err)
@@ -122,16 +207,25 @@ func parseCheckImageOutput(out []byte, runErr error, imageRef, signedBy string) 
 			found = &c
 		}
 	}
+	if err := sc.Err(); err != nil {
+		return checkedImage{}, fmt.Errorf("reading the image check: %w", err)
+	}
 	if runErr != nil {
 		return checkedImage{}, fmt.Errorf("the image check failed: %w", runErr)
 	}
 	if found == nil {
 		return checkedImage{}, errors.New("the image check gave no answer")
 	}
-	if found.Image != imageRef || !strings.EqualFold(found.SignedBy, signedBy) ||
+	keySHA256Matches := found.KeySHA256 == expectedKeySHA256
+	if expectedKeySHA256 != "" {
+		keySHA256Matches = keyHashPattern.MatchString(found.KeySHA256) &&
+			strings.EqualFold(found.KeySHA256, expectedKeySHA256)
+	}
+	if found.Image != imageRef || !strings.EqualFold(found.SignedBy, repository) ||
+		found.Method != expectedMethod || found.Branch != expectedBranch ||
+		found.KeyPath != expectedKeyPath || !keySHA256Matches ||
 		!digestPattern.MatchString(found.PlatformDigest) {
-		return checkedImage{}, fmt.Errorf("the image check answered for %s signed by %s, not %s signed by %s",
-			found.Image, found.SignedBy, imageRef, signedBy)
+		return checkedImage{}, errors.New("the image check did not match the requested image and signer")
 	}
 	return *found, nil
 }
@@ -149,14 +243,16 @@ func pinnedRef(imageRef, digest string) (string, error) {
 	return host + "/" + repo + "@" + digest, nil
 }
 
-// customImageGate refuses -signed-by where custom images are not offered:
+// customImageGate refuses custom signers where custom images are not offered:
 // the alpha channel, and branded installers (hideCustomImage).
 func customImageGate(cfg InstallConfig, pol SupportPolicy) error {
-	if cfg.SignedBy == "" {
+	signer := cfg.customImageSigner()
+	hasSigner := cfg.SignedBy != "" || cfg.SignedByKey != "" || cfg.KeySHA256 != ""
+	if !hasSigner {
 		return nil
 	}
-	if !validSigner(cfg.SignedBy) {
-		return fmt.Errorf("-signed-by %q is not a GitHub repository written as owner/name", cfg.SignedBy)
+	if _, ok := signer.repository(); !ok {
+		return errors.New("give either -signed-by owner/name[@branch] or -signed-by-key owner/name@branch:path with -key-sha256 as 64 hex digits")
 	}
 	if !pol.CustomImageAllowed {
 		return fmt.Errorf("this installer does not install custom images (%s channel)", pol.Channel)
@@ -164,16 +260,16 @@ func customImageGate(cfg InstallConfig, pol SupportPolicy) error {
 	if _, _, ref, err := registryRef(cfg.ImageRef); err != nil {
 		return err
 	} else if strings.HasPrefix(ref, "sha256:") {
-		return errors.New("-signed-by needs an image tag, such as ghcr.io/owner/name:latest, so later updates can follow it")
+		return errors.New("a signed custom image needs a tag, such as ghcr.io/owner/name:latest, so later updates can follow it")
 	}
 	return nil
 }
 
 // requireBundleCmdline tells the deployer to install a signed custom image
 // only from the bundle that the engine checked and downloaded, never from
-// the network. bundle.json's signedBy says the same for menus without it.
+// the network. bundle.json records the signer for menus without it.
 func requireBundleCmdline(cfg InstallConfig) string {
-	if cfg.SignedBy == "" {
+	if cfg.SignedBy == "" && cfg.SignedByKey == "" && cfg.KeySHA256 == "" {
 		return ""
 	}
 	return " wootc.require_bundle=1"

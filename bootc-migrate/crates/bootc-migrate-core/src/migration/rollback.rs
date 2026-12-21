@@ -3,6 +3,7 @@
 //! Re-orders UEFI `BootOrder` so the OSTree shim/GRUB boot entry takes priority over systemd-boot.
 //! Does not delete the composefs deployment — just changes the default boot entry.
 
+use super::shim_chain;
 use anyhow::{Context, Result, bail};
 use std::path::Path;
 use std::process::Command;
@@ -171,6 +172,87 @@ pub fn build_new_boot_order(current_order: &str, target_id: &str) -> String {
     ids.join(",")
 }
 
+/// The note for a target whose signing key is still in the MOK list after a
+/// rollback. Removing the key needs a MokManager confirmation on the next
+/// start, and the user may come back to the target later, so rollback tells
+/// them how instead of removing it.
+///
+/// `test_key_output` is what `mokutil --ignore-keyring --test-key` said;
+/// `None` means the key file is absent or mokutil is missing, and then there
+/// is nothing to say and nothing to fail the rollback over. Its exit codes
+/// differ between versions, so its message decides, not its status.
+pub fn mok_rollback_note(
+    layout: &shim_chain::ShimLayout,
+    key_present: bool,
+    test_key_output: Option<&str>,
+) -> Option<String> {
+    if !key_present {
+        return None;
+    }
+    if !test_key_output.is_some_and(shim_chain::test_key_says_enrolled) {
+        return None;
+    }
+    let cert = layout.image_file(layout.cert);
+    Some(format!(
+        "Secure Boot: {}'s signing key is still in the MOK list, so shim on this \
+         computer still trusts software signed by {}. To remove it, run `sudo mokutil \
+         --delete {}` before you reboot. The next start then shows the blue MokManager \
+         screen once: choose \"Delete MOK\" and confirm.",
+        layout.label,
+        layout.label,
+        cert.display()
+    ))
+}
+
+/// Print [`mok_rollback_note`] for each layout whose key is still enrolled.
+/// A missing mokutil or an absent key prints nothing.
+fn print_mok_rollback_notes() {
+    for layout in shim_chain::SHIM_LAYOUTS {
+        let cert = layout.image_file(layout.cert);
+        let key_present = cert.exists();
+        let test_key_output = if key_present {
+            Command::new("mokutil")
+                .args(["--ignore-keyring", "--test-key"])
+                .arg(&cert)
+                .output()
+                .ok()
+                // mokutil's exit codes differ between versions, so read the
+                // message even when it exits non-zero.
+                .map(|out| {
+                    format!(
+                        "{}{}",
+                        String::from_utf8_lossy(&out.stdout),
+                        String::from_utf8_lossy(&out.stderr)
+                    )
+                })
+        } else {
+            None
+        };
+        if let Some(note) = mok_rollback_note(layout, key_present, test_key_output.as_deref()) {
+            println!("{note}");
+        }
+    }
+}
+
+fn set_boot_order_and_report(
+    target_id: &str,
+    new_order: &str,
+    dry_run: bool,
+    set_boot_order: impl FnOnce(&str) -> Result<()>,
+    report_mok_notes: impl FnOnce(),
+) -> Result<()> {
+    println!("Reordering UEFI BootOrder to prioritize entry {target_id} (Fedora/OSTree)...");
+    if dry_run {
+        println!("[DRY RUN] Would execute: efibootmgr --bootorder {new_order}");
+    } else {
+        set_boot_order(new_order)?;
+        println!("Successfully set UEFI BootOrder to: {new_order}");
+    }
+
+    report_mok_notes();
+    Ok(())
+}
+
 /// Execute rollback: re-orders UEFI BootOrder to prioritize OSTree deployment.
 pub fn run_rollback(reboot: bool, dry_run: bool) -> Result<()> {
     if !dry_run {
@@ -230,19 +312,22 @@ pub fn run_rollback(reboot: bool, dry_run: bool) -> Result<()> {
     let current_order = parse_boot_order(&txt).unwrap_or_default();
     let new_order = build_new_boot_order(&current_order, &target_id);
 
-    println!("Reordering UEFI BootOrder to prioritize entry {target_id} (Fedora/OSTree)...");
-    if dry_run {
-        println!("[DRY RUN] Would execute: efibootmgr --bootorder {new_order}");
-    } else {
-        let status = Command::new("efibootmgr")
-            .args(["--bootorder", &new_order])
-            .status()
-            .context("failed to execute efibootmgr --bootorder")?;
-        if !status.success() {
-            bail!("Failed to set UEFI BootOrder via efibootmgr.");
-        }
-        println!("Successfully set UEFI BootOrder to: {new_order}");
-    }
+    set_boot_order_and_report(
+        &target_id,
+        &new_order,
+        dry_run,
+        |new_order| {
+            let status = Command::new("efibootmgr")
+                .args(["--bootorder", new_order])
+                .status()
+                .context("failed to execute efibootmgr --bootorder")?;
+            if !status.success() {
+                bail!("Failed to set UEFI BootOrder via efibootmgr.");
+            }
+            Ok(())
+        },
+        print_mok_rollback_notes,
+    )?;
 
     if reboot {
         println!("Triggering reboot into OSTree deployment...");
@@ -316,6 +401,63 @@ Boot0000* Dakota\tHD(1,GPT,123)/File(\\EFI\\dakota\\shimx64.efi)\n\
 Boot0003* Fedora\tHD(1,GPT,123)/File(\\EFI\\fedora\\shimx64.efi)\n\
 ";
         assert_eq!(parse_ostree_boot_entry_id(sample), Some("0003".to_string()));
+    }
+
+    #[test]
+    fn mok_rollback_note_needs_the_key_and_an_enrolled_test() {
+        let layout = &shim_chain::SHIM_LAYOUTS[0];
+        let cert = layout.image_file(layout.cert);
+        let note = mok_rollback_note(layout, true, Some("... is already enrolled"))
+            .expect("an enrolled key gets a note");
+        assert!(note.contains("mokutil --delete"));
+        assert!(note.contains(&cert.display().to_string()));
+        assert!(note.contains(layout.label));
+
+        assert_eq!(mok_rollback_note(layout, true, Some("not enrolled")), None);
+        assert_eq!(
+            mok_rollback_note(layout, false, Some("already enrolled")),
+            None
+        );
+        assert_eq!(mok_rollback_note(layout, true, None), None);
+    }
+
+    #[test]
+    fn rollback_reports_an_enrolled_key_after_reordering_succeeds() {
+        use std::cell::RefCell;
+
+        let events = RefCell::new(Vec::new());
+        let layout = &shim_chain::SHIM_LAYOUTS[0];
+        set_boot_order_and_report(
+            "0000",
+            "0000,0001",
+            false,
+            |order| {
+                events.borrow_mut().push(format!("boot-order:{order}"));
+                Ok(())
+            },
+            || {
+                let note = mok_rollback_note(layout, true, Some("already enrolled"))
+                    .expect("enrolled key gets a rollback note");
+                events.borrow_mut().push(format!("notice:{note}"));
+            },
+        )
+        .unwrap();
+
+        let events = events.into_inner();
+        assert!(events[0].starts_with("boot-order:"));
+        assert!(events[1].starts_with("notice:Secure Boot:"));
+        assert!(events[1].contains("mokutil --delete"));
+
+        let notice_printed = RefCell::new(false);
+        let result = set_boot_order_and_report(
+            "0000",
+            "0000,0001",
+            false,
+            |_| anyhow::bail!("efibootmgr failed"),
+            || *notice_printed.borrow_mut() = true,
+        );
+        assert!(result.is_err());
+        assert!(!notice_printed.into_inner());
     }
 
     #[test]

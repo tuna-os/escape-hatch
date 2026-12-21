@@ -31,14 +31,66 @@ MSIX_ITEM4_DONE=false
 
 # msix_item PASS|FAIL|NOT_RUN N MESSAGE: one checklist line.
 msix_item() {
-    local status="$1" item="$2"
+    local status="$1" item="$2" message status_line annotation_type annotation
     shift 2
+    message="$*"
     case "$status" in
-        PASS) printf 'PASS: checklist item %s: %s\n' "$item" "$*" ;;
-        FAIL) printf 'FAIL: checklist item %s: %s\n' "$item" "$*" ;;
-        NOT_RUN) printf 'NOT RUN: checklist item %s: %s\n' "$item" "$*" ;;
+        PASS) status_line="PASS: checklist item $item: $message"; annotation_type=notice ;;
+        FAIL) status_line="FAIL: checklist item $item: $message"; annotation_type=error ;;
+        NOT_RUN) status_line="NOT RUN: checklist item $item: $message"; annotation_type=notice ;;
         *) return 1 ;;
     esac
+    annotation="$message"
+    annotation="${annotation//'%'/'%25'}"
+    annotation="${annotation//$'\r'/'%0D'}"
+    annotation="${annotation//$'\n'/'%0A'}"
+    annotation="::$annotation_type title=MSIX checklist item $item::$annotation"
+    printf '%s\n%s\n' "$status_line" "$annotation"
+    if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+        printf '%s\n%s\n' "$status_line" "$annotation" >> "$GITHUB_STEP_SUMMARY"
+    fi
+}
+
+# Classify the environment captured by the activated shell, not the registry
+# values that were staged before Explorer handed the package off.
+msix_drive_mode_failure() {
+    local out="${1//$'\r'/}"
+    [[ "$out" =~ ^shell-env:\ WOOTC_E2E_DRIVE=([^[:space:]]+)\ WOOTC_PRELOAD=([^[:space:]]+)$ ]] || return 2
+    [[ "${BASH_REMATCH[1]}" == 1 && "${BASH_REMATCH[2]}" == 0 ]] && return 1
+    msix_item FAIL 4 "the activated shell process did not receive the drive-mode environment; the readiness marker was not written"
+}
+
+# Read the startup probe written by Wootc.Shell itself. HKLM is verified during
+# staging, but Explorer activation can start the shell with Explorer's older
+# environment block.
+msix_drive_mode_check() {
+    local final="${1:-false}" probe query_rc check_rc shell_env
+    if probe=$(qga_powershell '$ErrorActionPreference = "Stop"
+$e = Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment"
+Write-Output ("machine-env: WOOTC_E2E_DRIVE=" + $e.WOOTC_E2E_DRIVE + " WOOTC_PRELOAD=" + $e.WOOTC_PRELOAD)
+$probe = "C:\ProgramData\wootc-e2e-msix\shell-environment.txt"
+if (Test-Path -LiteralPath $probe) { Get-Content -LiteralPath $probe -Raw } else { Write-Output "shell-env: unavailable" }' 2>&1); then
+        shell_env=$(printf '%s\n' "${probe//$'\r'/}" | grep '^shell-env:' | tail -n 1)
+        if msix_drive_mode_failure "$shell_env"; then
+            product_fail msix-item-4 "MSIX checklist item 4: the activated shell process did not receive drive mode"
+            return 1
+        else
+            check_rc=$?
+            if [ "$check_rc" -ne 1 ]; then
+                if [ "$final" = true ]; then
+                    info "MSIX checklist item 4: the activated shell did not leave an environment probe; readiness timeout remains unclassified"
+                    printf '%s\n' "$probe" | sed 's/^/  environment probe: /'
+                fi
+            fi
+        fi
+    else
+        query_rc=$?
+        infra_fail "MSIX checklist item 4: QGA failed reading the activated shell environment probe (exit $query_rc)"
+        if [ -n "$probe" ]; then
+            printf '%s\n' "$probe" | sed 's/^/  QGA response: /'
+        fi
+        return 1
+    fi
 }
 
 # The items no VM run does. Never a silent skip.

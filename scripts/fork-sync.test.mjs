@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -274,6 +274,90 @@ describe("watch planning and formatting", () => {
 });
 
 describe("CLI end-to-end", () => {
+  it("finds existing watch issues after the target repository is renamed", () => {
+    const dir = mkdtempSync(join(tmpdir(), "fork-sync-rename-"));
+    try {
+      const prsPath = join(dir, "prs.json");
+      const baselinePath = join(dir, "baseline.json");
+      const issues = [
+        {
+          number: 900,
+          state: "OPEN",
+          body: "<!-- fork-sync-ref: projectbluefin/media-writer#347 -->",
+        },
+        {
+          number: 901,
+          state: "OPEN",
+          body: "<!-- fork-sync-ref: projectbluefin/media-writer#398 -->",
+        },
+      ];
+      const ghPath = join(dir, "gh");
+
+      writeFileSync(
+        prsPath,
+        JSON.stringify(
+          [347, 398].map((number) => ({
+            number,
+            title: `fix: candidate ${number}`,
+            mergedAt: "2026-12-10T00:00:00Z",
+            author: { login: "alice" },
+            files: [{ path: "windows/app/main.go" }],
+          })),
+        ),
+      );
+      writeFileSync(
+        baselinePath,
+        JSON.stringify({ since: "2020-01-01T00:00:00Z", landed: {}, declined: {} }),
+      );
+      writeFileSync(
+        ghPath,
+        `#!/usr/bin/env node
+const args = process.argv.slice(2);
+if (args[0] === "repo" && args[1] === "view") {
+  process.stdout.write("tuna-os/escape-hatch\\n");
+} else if (args[0] === "issue" && args[1] === "list") {
+  const repo = args[args.indexOf("--repo") + 1];
+  process.stdout.write(JSON.stringify(repo === "tuna-os/escape-hatch" ? ${JSON.stringify(issues)} : []));
+} else {
+  process.exit(2);
+}
+`,
+      );
+      chmodSync(ghPath, 0o755);
+
+      const out = execFileSync(
+        process.execPath,
+        [
+          join(process.cwd(), "scripts/fork-sync.mjs"),
+          "watch",
+          "--dry-run",
+          "--repo",
+          "tuna-os/media-writer",
+          "--pr-input",
+          prsPath,
+          "--baseline",
+          baselinePath,
+          "--format",
+          "json",
+        ],
+        {
+          encoding: "utf8",
+          env: { ...process.env, PATH: `${dir}:${process.env.PATH}` },
+        },
+      );
+      const summary = JSON.parse(out);
+      assert.deepEqual(
+        summary.skipped.map(({ number, reason }) => [number, reason]),
+        [
+          [347, "already-filed (#900 OPEN)"],
+          [398, "already-filed (#901 OPEN)"],
+        ],
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("runs watch --dry-run and scope --input from files", () => {
     const dir = mkdtempSync(join(tmpdir(), "fork-sync-test-"));
     try {
@@ -331,6 +415,34 @@ describe("CLI end-to-end", () => {
       assert.equal(
         main(["scope", "projectbluefin/media-writer#465", "--input", singlePrPath]),
         1,
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("checks PR 398 against the production baseline", () => {
+    const dir = mkdtempSync(join(tmpdir(), "fork-sync-baseline-"));
+    try {
+      execFileSync("git", ["init", "-q"], { cwd: dir });
+      execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: dir });
+      execFileSync("git", ["config", "user.name", "Test"], { cwd: dir });
+      writeFileSync(join(dir, "README.md"), "hello\n");
+      execFileSync("git", ["add", "README.md"], { cwd: dir });
+      execFileSync("git", ["commit", "-q", "-m", "unrelated"], { cwd: dir });
+
+      const out = execFileSync(
+        "node",
+        [
+          join(process.cwd(), "scripts/fork-sync.mjs"),
+          "check",
+          "projectbluefin/media-writer#398",
+        ],
+        { cwd: dir, encoding: "utf8" },
+      );
+      assert.match(
+        out,
+        /^projectbluefin\/media-writer#398: landed as tuna-os\/escape-hatch#344 \(/,
       );
     } finally {
       rmSync(dir, { recursive: true, force: true });

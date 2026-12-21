@@ -597,7 +597,7 @@ test.describe("consumed request observation fixtures", () => {
 
   test("records environment run and attempt as observations, never authentication", () => {
     const measured = producerEnvironment({
-      GITHUB_REPOSITORY: "tuna-os/media-writer", GITHUB_RUN_ID: "41388681015", GITHUB_RUN_ATTEMPT: "1",
+      GITHUB_REPOSITORY: "tuna-os/escape-hatch", GITHUB_RUN_ID: "41388681015", GITHUB_RUN_ATTEMPT: "1",
       GITHUB_SHA: "a".repeat(40), GITHUB_WORKFLOW_SHA: "b".repeat(40),
       ACTIONS_ID_TOKEN_REQUEST_TOKEN: "must never leak",
     });
@@ -659,7 +659,7 @@ test.describe("measured executing checkout fixtures", () => {
   });
 
   let root, env, revision;
-  // A checkout root holding this tree under iso-builder/, like tuna-os/media-writer.
+  // A checkout root holding this tree under iso-builder/, like tuna-os/escape-hatch.
   const sourcePaths = ["iso-builder/e2e/tests/build-measurements.js", "iso-builder/e2e/tests/builder.spec.js",
     "iso-builder/e2e/tests/fixtures.js", "iso-builder/e2e/playwright.config.js", ".github/workflows/iso-builder-ci.yml"];
   const helper = "iso-builder/e2e/tests/helper.js";
@@ -692,8 +692,8 @@ test.describe("measured executing checkout fixtures", () => {
         filename.endsWith(".js") ? "module.exports = () => 42;\n" : "# measured fixture workflow\n");
     }
     revision = commit();
-    env = { GITHUB_REPOSITORY: "tuna-os/media-writer",
-      GITHUB_WORKFLOW_REF: "tuna-os/media-writer/.github/workflows/iso-builder-ci.yml@refs/heads/main",
+    env = { GITHUB_REPOSITORY: "tuna-os/escape-hatch",
+      GITHUB_WORKFLOW_REF: "tuna-os/escape-hatch/.github/workflows/iso-builder-ci.yml@refs/heads/main",
       GITHUB_RUN_ID: "123", GITHUB_RUN_ATTEMPT: "2",
       GITHUB_SHA: revision, GITHUB_WORKFLOW_SHA: revision };
     for (const filename of sourcePaths.filter(filename => filename.endsWith(".js"))) await loadSource(filename);
@@ -722,7 +722,7 @@ test.describe("measured executing checkout fixtures", () => {
       expect(file.sizeBytes).toBe(bytes.length);
       expect(file.gitBlob).toBe(git("rev-parse", `${revision}:${file.path}`));
     }
-    expect(measured.producerRun).toEqual({ repository: "tuna-os/media-writer",
+    expect(measured.producerRun).toEqual({ repository: "tuna-os/escape-hatch",
       workflowPath: ".github/workflows/iso-builder-ci.yml", workflowRevision: revision,
       sourceRevision: revision, harnessRevision: revision, runId: 123, runAttempt: 2 });
     expect(JSON.stringify(measured)).not.toContain(root);
