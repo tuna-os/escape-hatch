@@ -69,9 +69,11 @@ DESKTOP_IDS = {"gnome", "kde", "cosmic", "niri", "xfce"}
 
 
 RECEIPT_SCHEMA = "BrowserIsoQualificationReceipt/v1"
-# Receipts produced before the move to the tuna-os/media-writer monorepo stay
-# valid: they were attested by tuna-os/iso-builder's ci.yml.
+# Keep both historical producers valid alongside the current escape-hatch
+# producer so receipts issued before each repository move remain accepted.
 RECEIPT_PRODUCERS = (
+    {"repository": "tuna-os/escape-hatch", "workflow": ".github/workflows/iso-builder-ci.yml",
+     "ref": "refs/heads/main"},
     {"repository": "tuna-os/media-writer", "workflow": ".github/workflows/iso-builder-ci.yml",
      "ref": "refs/heads/main"},
     {"repository": "tuna-os/iso-builder", "workflow": ".github/workflows/ci.yml",

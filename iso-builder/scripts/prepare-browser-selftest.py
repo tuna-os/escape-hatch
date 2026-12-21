@@ -505,7 +505,7 @@ def validate_inputs(*, iso: str | Path, measurements: dict, browser_evidence: di
                     artifact_id: str, artifact_name: str, variant: str, flavor: str,
                     slug: str, platform: str, install_mode: str = "plain",
                     diagnostic_unqualified: bool = False) -> tuple[dict, dict]:
-    require(repository == "tuna-os/media-writer", "producer repository is not tuna-os/media-writer")
+    require(repository == "tuna-os/escape-hatch", "producer repository is not tuna-os/escape-hatch")
     require(run_id.isdigit() and int(run_id) > 0, "producer run id is invalid")
     require(run_attempt.isdigit() and int(run_attempt) > 0, "producer run attempt is invalid")
     require(SHA40.fullmatch(source_sha) is not None, "producer source SHA is invalid")
