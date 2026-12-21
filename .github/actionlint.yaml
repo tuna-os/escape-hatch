@@ -6,11 +6,13 @@
 # these entries once a release containing that commit ships. `kvm` is the
 # self-hosted KVM E2E host: the Windows rig (windows-e2e-kvm.yml) and the
 # opt-in bootc-migrate host (vars.E2E_SELF_HOSTED in bootc-migrate-e2e-*.yml).
+# `tuna-ci-bihar` is the overflow scale set (scripts/ci-overflow.test.mjs).
 self-hosted-runner:
   labels:
     - ubuntu-26.04
     - ubuntu-26.04-arm
     - kvm
+    - tuna-ci-bihar
 paths:
   .github/workflows/**/*.{yml,yaml}:
     ignore:

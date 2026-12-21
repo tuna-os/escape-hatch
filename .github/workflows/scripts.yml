@@ -19,7 +19,10 @@ concurrency:
 
 jobs:
   test:
-    runs-on: ubuntu-24.04
+    # GitHub-hosted, or bihar while the CI_OVERFLOW variable says so. Fork pull
+    # requests and every other event stay hosted. The expression is fixed by
+    # scripts/ci-overflow.test.mjs; see docs/overflow-routing.md in tuna-os/ci.
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && vars.CI_OVERFLOW && startsWith(github.event.pull_request.updated_at, vars.CI_OVERFLOW) && 'tuna-ci-bihar' || 'ubuntu-24.04' }}
     timeout-minutes: 10
     permissions:
       contents: read

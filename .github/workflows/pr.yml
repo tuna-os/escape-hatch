@@ -136,7 +136,8 @@ jobs:
           - 'brand/brand.json'
         scripts:
           - 'scripts/**'
-          - '.github/workflows/scripts.yml'
+          # scripts/ci-overflow.test.mjs checks the runs-on of every workflow.
+          - '.github/workflows/**'
         windows-bitlocker-fixture-controls:
           - 'windows/tests/e2e/fixture-bitlocker-*.ps1'
           - 'windows/tests/lint-ps1.ps1'
