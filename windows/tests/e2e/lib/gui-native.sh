@@ -31,7 +31,8 @@ source "$(dirname "${BASH_SOURCE[0]}")/msix.sh"
 #      real user's does. The shell asks for the engine with ShellExecute
 #      "runas" once per session (startup, then one install-purpose session per
 #      plan check); ConsentPromptBehaviorAdmin=0 elevates each of those without
-#      a prompt. gui_native_observe_integrity records both levels.
+#      a prompt. A standard account's check engine also serves its first
+#      install session (engine-handoff below). gui_native_observe_integrity records both levels.
 #   0  the earlier mode: a /RL HIGHEST task, so the shell itself is elevated.
 # Neither mode proves interactive consent on the secure desktop.
 #
@@ -387,8 +388,10 @@ Write-Output "native-package-installed"' 2>&1) || true
 }
 
 # PowerShell that prints one line per Wootc.Shell.exe and wootc-engine.exe:
-#   native-integrity: role=<shell|engine-install|engine-config> pid=N rid=0x2000 elevated=0 sid=S-... path=...
+#   native-integrity: role=<shell|engine-install|engine-handoff|engine-config> pid=N rid=0x2000 elevated=0 sid=S-... path=...
 # rid is the token's mandatory integrity level (0x2000 medium, 0x3000 high);
+# engine-handoff is a standard account's check engine, which also serves one
+# install session (--then-install, ADR 0006).
 # elevated is TokenElevation. An unreadable token prints error=... instead.
 gui_native_integrity_ps() {
     cat <<'PS'
@@ -449,6 +452,7 @@ foreach ($p in @(Get-CimInstance Win32_Process | Where-Object { $_.Name -eq "Woo
     if ($p.Name -eq "wootc-engine.exe") {
         $role = "engine-config"
         if ($p.CommandLine -match "--purpose\s+install(\s|$)") { $role = "engine-install" }
+        elseif ($p.CommandLine -match "--then-install(\s|$)") { $role = "engine-handoff" }
     }
     Write-Output ("native-integrity: role=" + $role + " pid=" + $p.ProcessId + " " + [WootcIntegrity]::Probe([int]$p.ProcessId) + " path=" + $p.ExecutablePath)
 }

@@ -6,8 +6,9 @@ namespace Wootc.Shell.Core;
 public enum InstallGateState { Idle, Preparing, Granted, Refused, Confirming, Started, Failed, Cancelling, Cancelled, Finished, Restarting }
 
 // Install is enabled only by an engine grant for the exact plan on screen.
-// Each plan gets its own install-purpose session (a new elevation); a changed
-// form discards the grant and that session. Confirming uses the grant's
+// Each plan gets its own install-purpose session. Windows asks for permission
+// for it, except for the first plan of a standard account, whose assessment
+// engine serves it (ADR 0006). A changed form discards the grant and that session. Confirming uses the grant's
 // intent once: success or failure, a retry needs a new plan.
 public sealed class InstallGate : IAsyncDisposable
 {
@@ -30,7 +31,7 @@ public sealed class InstallGate : IAsyncDisposable
     public bool CanInstall => State == InstallGateState.Granted && Grant is not null;
     private DateTimeOffset checkStarted;
     // How long the engine has been checking the current plan, or null when no
-    // check runs. The check needs a second elevation and the engine's own
+    // check runs. The check can need a second elevation and needs the engine's own
     // observation of the system and storage, so it can take minutes; the
     // window shows this time so the person sees the check is still running.
     public TimeSpan? CheckElapsed => State == InstallGateState.Preparing ? time.GetUtcNow() - checkStarted : null;
@@ -56,7 +57,7 @@ public sealed class InstallGate : IAsyncDisposable
             State = InstallGateState.Preparing;
             Reason = "";
             sessionId = Guid.NewGuid().ToString("N");
-            var attempt = await connector.ConnectAsync(new ConnectRequest(sessionId, Install: true), cancellationToken);
+            var attempt = await connector.ConnectAsync(new ConnectRequest(sessionId, Install: true, FromAssessment: true), cancellationToken);
             if (attempt.Outcome != ConnectionOutcome.Connected || attempt.Session is not IInstallEngineSession opened)
             {
                 if (attempt.Session is not null) await attempt.Session.DisposeAsync();
@@ -248,7 +249,7 @@ public sealed class InstallGate : IAsyncDisposable
 public static class InstallGateText
 {
     public const string Checking = "Checking this plan with the engine";
-    public const string CheckingWait = "Windows asks for permission, then the engine reads this computer and its storage. This can take a few minutes. Nothing changes until you confirm.";
+    public const string CheckingWait = "Windows can ask for permission. The engine reads this computer and its storage. This can take a few minutes. Nothing changes until you confirm.";
 
     public static string Status(InstallGateState state, string reason, TimeSpan? checkElapsed = null) => state switch
     {

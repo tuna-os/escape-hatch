@@ -74,6 +74,10 @@ func TestNativeInstallPipeSessionIsNewAndDerived(t *testing.T) {
 	if !lowerHexLength(id, 32) || id == handoffFirst || id != nativeInstallPipeSession(handoffFirst) {
 		t.Fatalf("pipe session %q", id)
 	}
+	// The shell derives the same name (EngineHandoffTests.cs pins this pair too).
+	if id != "8ce2172e5d1509c8259044cbc839795b" {
+		t.Fatalf("pipe session %q is not the one the shell opens", id)
+	}
 	if nativeInstallPipeSession(strings.Repeat("a", 32)) == id {
 		t.Fatal("different assessments share an install pipe")
 	}

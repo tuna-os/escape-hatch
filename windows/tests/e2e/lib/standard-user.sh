@@ -220,7 +220,26 @@ standard_user_answer_uac() {
     return 0
 }
 
-# Positive evidence only: an install-purpose engine from the installed
+# #294: one password for the check and the install together. One engine
+# process serves both sessions (ADR 0006, decision 2).
+standard_user_install_prompts_ok() {
+    [ "${STANDARD_USER_PROMPTS:-0}" -eq 1 ]
+}
+
+# #294: no prompt for the logon reopen, at most one for Continue. $1 is the
+# prompt count when Windows came back, $2 the count when the app had opened
+# by itself and Continue was not pressed yet.
+standard_user_continue_verdict() {
+    local reopen=$(($2 - $1)) continue_prompts=$((STANDARD_USER_PROMPTS - $2))
+    if [ "$reopen" -eq 0 ] && [ "$continue_prompts" -le 1 ]; then
+        product_pass standard-account-continue "The logon reopen asked for no password and Continue asked $continue_prompts time(s) (captures standard-user-uac-*.png)"
+        return 0
+    fi
+    product_fail "standard-account Continue asked too often: logon reopen $reopen (want 0), Continue $continue_prompts (want at most 1)"
+    return 1
+}
+
+# Positive evidence only: an engine that serves the install session, from the installed
 # package, at high integrity (0x3000), elevated, as another account than the
 # standard account's shell (the administrator who typed the password).
 gui_native_engine_elevated_for_standard_user() {
@@ -228,8 +247,8 @@ gui_native_engine_elevated_for_standard_user() {
     printf '%s\n' "$out" | grep -qx 'native-integrity-done' || return 1
     sid=$(gui_native_integrity_shell_sid "$out") || return 1
     [ -n "$STANDARD_USER_SID" ] && [ "$sid" = "$STANDARD_USER_SID" ] || return 1
-    printf '%s\n' "$out" | grep '^native-integrity: role=engine-install ' \
-        | grep -iE "^native-integrity: role=engine-install pid=[0-9]+ rid=0x3000 elevated=1 sid=S-1-5-21-[0-9-]+ path=$(gui_native_integrity_path_re 'wootc-engine\.exe')$" \
+    printf '%s\n' "$out" | grep -E '^native-integrity: role=engine-(install|handoff) ' \
+        | grep -iE "^native-integrity: role=engine-(install|handoff) pid=[0-9]+ rid=0x3000 elevated=1 sid=S-1-5-21-[0-9-]+ path=$(gui_native_integrity_path_re 'wootc-engine\.exe')$" \
         | grep -vq "sid=${sid} "
 }
 

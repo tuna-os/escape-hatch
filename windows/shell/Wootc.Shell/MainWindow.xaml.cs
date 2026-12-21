@@ -18,7 +18,6 @@ namespace Wootc.Shell;
 
 public sealed partial class MainWindow : Window, IE2EDriveView
 {
-    private const string E2EEnvironmentProbeDirectory = @"C:\ProgramData\wootc-e2e-msix";
     private readonly StartupController controller;
     private readonly IBrandedEngineConnector connector;
     private readonly Branding brand;
@@ -78,7 +77,6 @@ public sealed partial class MainWindow : Window, IE2EDriveView
 
     public MainWindow()
     {
-        WriteE2EEnvironmentProbe();
         InitializeComponent();
         // Mica where Windows supports it (Windows 11). Older Windows keeps
         // the plain theme background; Mica is never a prerequisite.
@@ -173,25 +171,6 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         // Closing the window disconnects both sessions; the engine treats that
         // as a cancellation request for any running install.
         Closed += async (_, _) => { closing=true; writer.Cancel(); driveTimer?.Stop(); checkTimer?.Stop(); InvalidateConfigurationRead(); if (installGate is not null) await installGate.DisposeAsync(); if (maintenanceGate is not null) await maintenanceGate.DisposeAsync(); if (vmGate is not null) await vmGate.DisposeAsync(); await controller.DisposeAsync(); };
-    }
-
-    private static void WriteE2EEnvironmentProbe()
-    {
-        string request = Path.Combine(E2EEnvironmentProbeDirectory, "shell-environment.request");
-        if (!File.Exists(request)) return;
-
-        string drive = Environment.GetEnvironmentVariable("WOOTC_E2E_DRIVE") ?? "<unset>";
-        string preload = Environment.GetEnvironmentVariable("WOOTC_PRELOAD") ?? "<unset>";
-        try
-        {
-            File.WriteAllText(Path.Combine(E2EEnvironmentProbeDirectory, "shell-environment.txt"),
-                $"shell-env: WOOTC_E2E_DRIVE={drive} WOOTC_PRELOAD={preload}");
-            File.Delete(request);
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            System.Diagnostics.Trace.WriteLine($"MSIX E2E environment probe could not be written: {exception}");
-        }
     }
 
     // The helper and its write-medium engine sit beside the shell; staged
