@@ -299,7 +299,11 @@ class TuiDriver:
             eof = not self._drain(min(0.5, deadline - now))
 
     def try_find(self, patterns, timeout: float):
-        """Wait for any of `patterns` on the screen; None on timeout."""
+        """Wait for any of `patterns` on the screen; None on timeout.
+
+        A migration failure is terminal unless the caller is explicitly
+        waiting for that screen (the expected-failure self-test).
+        """
         if isinstance(patterns, str):
             patterns = [patterns]
 
@@ -307,6 +311,8 @@ class TuiDriver:
             which = self._find(patterns)
             if which is not None:
                 log(f"matched {patterns[which]!r}")
+            elif "Migration Failed" not in patterns and self._find("Migration Failed") is not None:
+                self.fail(f"migration failed while waiting for {patterns!r}")
             return which
 
         return self._wait(check, timeout, repr(patterns))

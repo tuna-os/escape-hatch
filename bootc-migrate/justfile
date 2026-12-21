@@ -73,7 +73,9 @@ e2e-bootloader-trial: build-release
       E2E_MODE="bootloader-trial" \
       ./tests/run-e2e.sh 2>&1 | tee e2e-bootloader-trial.log
 
-# Bluefin → Dakota, driven through the TUI wizard + drift checklist
+# Bluefin → Dakota, driven through the TUI wizard + drift checklist.
+# The driver reports a Migration Failed screen immediately while waiting
+# for another screen; its expected-failure self-test still accepts that screen.
 # (E2E_MODE=tui-migrate; see tests/tui-e2e-driver.py).
 e2e-tui: build test
     sudo -E env PATH="{{env_var_or_default('PATH', '/usr/bin:/usr/sbin:/usr/local/bin')}}" \

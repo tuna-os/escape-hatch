@@ -73,6 +73,10 @@ The Bluefin sources are `ghcr.io/ublue-os/bluefin:stable` (Fedora 45) and `:lts`
 | Fedora Workstation → Bluefin (`package-install`) | Fedora Workstation package layout with separate `/boot`, GNOME/GDM, desktop state and Flatpak fixtures | exploratory (#380) |
 | Ubuntu Cloud → `fedora-bootc:43` (`package-install`) | official Ubuntu ext4/dpkg cloud image, `--accept-cross-base`, and cross-family `/etc` policy | exploratory (#380) |
 
+The TUI driver aborts a screen wait as soon as `Migration Failed` appears,
+instead of waiting for that wait's timeout. The `wizard-expect-failure`
+self-test explicitly expects the failure screen and still passes.
+
 ### Package-based base images (`E2E_MODE=package-install`)
 
 The package cells do not run `bootc install to-disk`. `tests/package-base.sh`
