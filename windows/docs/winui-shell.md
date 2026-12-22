@@ -482,8 +482,9 @@ The test reaches each screen and starts each action with the keyboard only.
 Each control that gets focus must have an accessible name.
 One screen is also shown with the Windows high-contrast setting on.
 The screens are `startup` (the mode page), `system`, `apps`, `account`, `review`,
-`linux-window`, `install-confirm`, `progress`, `done`, `interrupted` (with
-Details open), `manage`, `manage-uninstall-confirm`, `recovery` and
+`install-confirm`, `progress`, `done`, `interrupted` (with Details open),
+`manage`, `manage-uninstall-confirm`, `linux-window` (the manage page with
+`WOOTC_EXPERIMENTAL_VM=1`), `recovery` and
 `startup-high-contrast` (the system step).
 The screenshots and `gallery.json` are in the `winui-native-gallery` artifact, not in git.
 
@@ -765,6 +766,8 @@ Notifications use `install:progress` and `vm:progress`.
 The native shell uses the versioned VM contract (`NativeVMStatus`, `NativeVMPlan` and `NativeVMGrant`) in an install session.
 Each VM action that changes state needs its own engine grant, and each grant is used once.
 The legacy VM methods stay for the legacy app.
+The shell hides its Linux window panel, because [Phase 1 is unproven](status.md#phase-1-linux-inside-windows).
+To show the panel on the review and manage pages, start the shell with `WOOTC_EXPERIMENTAL_VM=1` in its environment.
 
 ### Parameter schemas
 

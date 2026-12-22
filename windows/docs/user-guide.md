@@ -271,6 +271,8 @@ states. Current source can prepare a persistent VM disk with a selected Linux
 account, then stop/start that disk through the managed QEMU/WHPX runtime.
 It does not yet establish the complete desktop journey for consumers:
 `desktopReady` remains false without independent guest evidence.
+The app hides this path. To test it, start the app with the environment
+variable `WOOTC_EXPERIMENTAL_VM=1`.
 
 Use only a matching signed runtime and an explicitly admitted image.
 See [managed VM requirements and lifecycle](managed-vm.md) before you try it.

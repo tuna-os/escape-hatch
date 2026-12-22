@@ -254,6 +254,39 @@ public sealed class VMScreenTests
         Assert.Equal(VMText.Working, Line(view, "VMMessage"));
     }
 
+    // The fields are on other steps, or on no page at all, when the hint shows.
+    [Theory]
+    [InlineData(VMText.ChooseVersion)]
+    [InlineData(VMText.EnterUsername)]
+    [InlineData(VMText.SetPassword)]
+    public void APrepareHintDoesNotPointAtAPlaceOnThePage(string hint) =>
+        Assert.DoesNotMatch("(?i)\\b(above|below)\\b", hint);
+
+    [Fact]
+    public void TheLinuxWindowIsHiddenOnEveryPageByDefault()
+    {
+        foreach (var page in Enum.GetValues<MigratePage>())
+            Assert.False(VMScreen.Shown(VMScreen.OptedIn(null), ConnectionState.Ready, page));
+    }
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("", false)]
+    [InlineData("0", false)]
+    [InlineData("true", false)]
+    [InlineData("1", true)]
+    public void OnlyTheExactValueOptsIn(string? value, bool expected) => Assert.Equal(expected, VMScreen.OptedIn(value));
+
+    [Fact]
+    public void AnOptInShowsTheLinuxWindowOnlyOnReviewAndManageOnceConnected()
+    {
+        foreach (var page in Enum.GetValues<MigratePage>())
+        {
+            Assert.Equal(page is MigratePage.Review or MigratePage.Manage, VMScreen.Shown(true, ConnectionState.Ready, page));
+            Assert.False(VMScreen.Shown(true, ConnectionState.Offline, page));
+        }
+    }
+
     [Fact]
     public void ThePrepareHintFollowsTheLegacyOrder()
     {

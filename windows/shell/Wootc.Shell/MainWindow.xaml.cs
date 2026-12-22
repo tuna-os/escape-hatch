@@ -1552,8 +1552,8 @@ public sealed partial class MainWindow : Window, IE2EDriveView
 
     private static void Show(UIElement element, bool shown) => element.Visibility = shown ? Visibility.Visible : Visibility.Collapsed;
 
-    // Linux in a window belongs to a chosen plan or to an installation.
-    private bool VMShown => controller.Connection == ConnectionState.Ready && shownPage is MigratePage.Review or MigratePage.Manage;
+    private readonly bool vmOptedIn = VMScreen.OptedIn(Environment.GetEnvironmentVariable(VMScreen.OptInVariable));
+    private bool VMShown => VMScreen.Shown(vmOptedIn, controller.Connection, shownPage);
 
     // One page at a time (MigrateFlow.Page).
     private void RenderPage()

@@ -36,11 +36,13 @@ public sealed class GalleryTests
         public readonly Window Window;
         public readonly string Scene;
 
-        public Session(string scene)
+        public Session(string scene, bool linuxWindow = false)
         {
             Scene = scene;
             var start = new ProcessStartInfo(Executable) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(Executable)! };
             start.Environment["WOOTC_NATIVE_GALLERY_SCENE"] = scene;
+            if (linuxWindow) start.Environment["WOOTC_EXPERIMENTAL_VM"] = "1";
+            else start.Environment.Remove("WOOTC_EXPERIMENTAL_VM");
             process = Process.Start(start) ?? throw new InvalidOperationException("The gallery did not start");
             _ = process.Handle;
             application = Application.Attach(process.Id);
@@ -166,9 +168,7 @@ public sealed class GalleryTests
                 await fresh.WaitFor("InstallLinux", element => element.IsEnabled);
                 Assert.StartsWith("The app installs ", fresh.Find("ReviewLine0").Name, StringComparison.Ordinal);
                 await Capture(fresh, "review", "InstallLinux", await fresh.Reach("ReviewBack", "InstallLinux"));
-                await fresh.Press("ReadVMStatus");
-                await fresh.WaitFor("VMTitle", element => element.Name.StartsWith("Linux is shut down", StringComparison.Ordinal));
-                await Capture(fresh, "linux-window", "StartLinuxAgain", await fresh.Reach("StartLinuxAgain"));
+                Assert.Null(fresh.Maybe("ReadVMStatus")); // the unproven Linux window needs an opt-in
                 await fresh.Press("InstallLinux");
                 await fresh.WaitFor("InstallConfirmation");
                 await Capture(fresh, "install-confirm", "PrimaryButton", await fresh.Reach("PrimaryButton"));
@@ -204,12 +204,20 @@ public sealed class GalleryTests
                 await manage.Press("ReadInstallation");
                 await manage.WaitFor("ManageCardTitle");
                 var reached = await manage.Reach("DeleteLinuxData", "GiveSpaceBack", "RestartIntoLinux", "Reinstall", "UninstallLinux", "CloseWindow");
+                Assert.Null(manage.Maybe("ReadVMStatus"));
                 await Capture(manage, "manage", "UninstallLinux", reached);
                 await manage.Press("UninstallLinux");
                 await manage.WaitFor("MaintenanceConfirmation");
                 await Capture(manage, "manage-uninstall-confirm", "CloseButton", await manage.Reach("CloseButton"));
                 Keyboard.Type(VirtualKeyShort.ESCAPE);
                 await manage.WaitFor("ReadInstallation", element => element.IsEnabled);
+            }
+            using (var optedIn = new Session("manage", linuxWindow: true))
+            {
+                await optedIn.WaitFor("ReadVMStatus", element => element.IsEnabled);
+                await optedIn.Press("ReadVMStatus");
+                await optedIn.WaitFor("VMTitle", element => element.Name.StartsWith("Linux is shut down", StringComparison.Ordinal));
+                await Capture(optedIn, "linux-window", "StartLinuxAgain", await optedIn.Reach("StartLinuxAgain"));
             }
             using (var recovery = new Session("recovery"))
             {
@@ -235,7 +243,7 @@ public sealed class GalleryTests
             Directory.CreateDirectory(Output);
             File.WriteAllText(Path.Combine(Output, "gallery.json"), JsonSerializer.Serialize(new { source = "recorded fixtures (shell/Wootc.Shell.Gallery)", shots }, new JsonSerializerOptions { WriteIndented = true }));
         }
-        string[] screens = ["startup", "system", "apps", "account", "review", "linux-window", "install-confirm", "progress", "done-mok-guide", "done", "interrupted", "manage", "manage-uninstall-confirm", "recovery", "startup-high-contrast"];
+        string[] screens = ["startup", "system", "apps", "account", "review", "install-confirm", "progress", "done-mok-guide", "done", "interrupted", "manage", "manage-uninstall-confirm", "linux-window", "recovery", "startup-high-contrast"];
         Assert.Equal(screens, shots.Select(shot => shot.Screen));
         foreach (var shot in shots) Assert.True(new FileInfo(Path.Combine(Output, shot.File)).Length > 0);
     }
