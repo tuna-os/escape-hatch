@@ -24,17 +24,19 @@
 #endif
 
 ; The "Write a USB installer" mode runs the media helper beside
-; Wootc.Shell.exe, and the helper runs its image engine (ISO builds) from
-; beside itself. The package job copies both into SourceDir before the
+; Wootc.Shell.exe, and the helper runs its two engines from beside
+; itself: tunaos-media-engine.exe (ISO builds) and
+; tunaos-media-write-medium.exe (prepared installer images). The package job
+; copies all three into SourceDir before the
 ; manifest is written, so it records them like every other file.
-; tunaos-media-write-medium.exe (cell links) has no pinned build source until
-; tuna-os/tacklebox#512 merges: the [Files] wildcard ships it when the package
-; holds it, and without it a cell link fails with the helper's own message.
 #if !FileExists(AddBackslash(SourceDir) + "tunaos-media-helper.exe")
   #error SourceDir lacks tunaos-media-helper.exe
 #endif
 #if !FileExists(AddBackslash(SourceDir) + "tunaos-media-engine.exe")
   #error SourceDir lacks tunaos-media-engine.exe
+#endif
+#if !FileExists(AddBackslash(SourceDir) + "tunaos-media-write-medium.exe")
+  #error SourceDir lacks tunaos-media-write-medium.exe
 #endif
 
 [Setup]

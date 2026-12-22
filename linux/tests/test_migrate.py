@@ -11,29 +11,36 @@ from gi.repository import GLib
 
 from conftest import HERE
 from tunaos_media_writer import migrate, strings
-from tunaos_media_writer.host import Host
+from tunaos_media_writer.host import FLATPAK_INFO, PCI_DEVICES, Host
 from tunaos_media_writer.migrate import (
     RUN_STAGE_COUNT,
+    DesktopChange,
     Failure,
     HostKind,
     InvalidTransition,
     MigrateFlow,
     MigrateStep,
     Offer,
+    PlanResult,
+    ScanResult,
     Status,
     Unavailable,
     WayBack,
     booted_image,
     classify_failure,
     entry_status,
+    failure_reason,
     load_offers,
+    nvidia_gpus,
     package_source,
     parse_package_readiness,
     parse_scan,
     parse_way_back,
     plan_implemented,
+    plan_route,
     resolve_linked_image,
     run_stage,
+    scan_progress,
 )
 from tunaos_media_writer.migrate_controller import MigrateController
 
@@ -86,7 +93,8 @@ def test_an_entry_without_a_linux_block_is_not_offered(tmp_path):
 def test_offers_are_the_entries_with_a_linux_block():
     with open(ROOT_CATALOG, encoding="utf-8") as fh:
         entries = json.load(fh)["entries"]
-    expected = [(e["id"], e["platforms"]["linux"]["imageRef"]) for e in entries if "linux" in e["platforms"]]
+    expected = [(e["id"], e["platforms"]["linux"]["imageRef"]) for e in entries
+                if "linux" in e["platforms"] and "held" not in e]
     offers = load_offers()
     assert [(o.id, o.image_ref) for o in offers] == expected
     assert expected
@@ -106,13 +114,13 @@ def test_offers_name_the_desktop_first_for_tunaos_and_the_product_otherwise():
     for offer in by_id.values():
         if offer.tunaos:
             assert offer.name not in offer.title + offer.subtitle, offer.id
-    tuna = Offer("x", "Marlin", "", "", "ghcr.io/tuna-os/marlin:niri", desktop_name="Niri", base="Arch Linux")
+    tuna = Offer("x", "Marlin", "", "ghcr.io/tuna-os/marlin:niri", desktop_name="Niri", base="Arch Linux")
     assert (tuna.title, tuna.subtitle) == ("TunaOS Niri", "Based on Arch Linux")
-    bare = Offer("x", "Marlin", "", "", "ghcr.io/tuna-os/marlin:niri")
+    bare = Offer("x", "Marlin", "", "ghcr.io/tuna-os/marlin:niri")
     assert (bare.title, bare.subtitle, bare.code_name) == ("TunaOS Marlin", "", "")
-    other = Offer("x", "Dakota", "", "", DAKOTA, desktop_name="GNOME")
+    other = Offer("x", "Dakota", "", DAKOTA, desktop_name="GNOME")
     assert (other.title, other.subtitle) == ("Dakota", "GNOME")
-    assert Offer("x", "Dakota", "", "", DAKOTA, base="Fedora").subtitle == "Based on Fedora"
+    assert Offer("x", "Dakota", "", DAKOTA, base="Fedora").subtitle == "Based on Fedora"
 
 
 def test_offer_titles_are_unique():
@@ -133,22 +141,36 @@ def test_booted_image():
 
 
 def test_parse_scan_reads_the_verdict_and_its_reasons():
-    out = "\n".join([
-        "=== Target image capabilities ===",
-        "Kernel:                6.12",
-        "Compatible:            NO",
-        "  - no usr/lib/ostree/prepare-root.conf found — not an ostree/bootc image",
-        "  - second reason",
-        "",
-        "=== Hardware ===",
-        "  - not a reason",
-    ])
-    result = parse_scan(out)
+    result = parse_scan(json.dumps({"compatible": False, "issues": ["one", "two"], "hardware": None}))
     assert result.compatible is False
-    assert result.reasons == ("no usr/lib/ostree/prepare-root.conf found — not an ostree/bootc image",
-                              "second reason")
-    assert parse_scan("Compatible:            YES\n").compatible is True
-    assert parse_scan("Scanning target image x...\n").compatible is None
+    assert result.reasons == ("one", "two")
+    assert parse_scan('{"compatible": true}') == ScanResult(True)
+    for bad in ("", "Scanning target image x...", "[]", "{}", '{"compatible": "yes"}'):
+        assert parse_scan(bad).compatible is None
+
+
+def test_parse_scan_reads_what_the_move_changes():
+    def scan(**extra):
+        return parse_scan(json.dumps({"compatible": True, "issues": [], **extra}))
+
+    assert [scan(base_change=c).base_change for c in ("none", "base", "family", "unknown")] == [
+        False, True, True, False]
+    assert scan(desktop_change={"from": "gnome", "to": "kde"}).desktop_change == DesktopChange("GNOME", "KDE Plasma")
+    assert scan(desktop_change=None).desktop_change is None
+    assert scan(hardware={"findings": [
+        {"severity": "warning", "subject": "a", "detail": "b"},
+        {"severity": "blocking", "subject": "GPU", "detail": "no driver"},
+    ]}).hardware == ("GPU: no driver",)
+
+
+def test_plan_route():
+    assert plan_route("Source: x\nRoute: ostree -> composefs via CoreMigration (implemented)") == ("ostree", "composefs")
+    assert plan_route("nothing") is None
+
+
+def test_scan_progress():
+    assert [scan_progress(line) for line in ("[scan] 0%", "[scan] 42%", "[scan] 100%", "[scan] x", "42%")] == [
+        0, 42, 100, None, None]
 
 
 def test_plan_implemented():
@@ -158,7 +180,7 @@ def test_plan_implemented():
 
 
 # -- the flow ------------------------------------------------------------
-OFFERS = [Offer("bluefin", "Bluefin", "", "", BLUEFIN), Offer("dakota", "Dakota", "", "", DAKOTA)]
+OFFERS = [Offer("bluefin", "Bluefin", "", BLUEFIN), Offer("dakota", "Dakota", "", DAKOTA)]
 
 
 def test_flow_hides_the_booted_image():
@@ -177,10 +199,10 @@ def test_entry_status_ranks_by_the_best_proof_on_any_platform():
 
 
 def test_offers_list_proven_systems_first_and_experimental_ones_last():
-    offers = [Offer("dakota", "Dakota", "", "", DAKOTA, status=Status.EXPERIMENTAL),
-              Offer("bluefin", "Bluefin", "", "", BLUEFIN, status=Status.GREEN),
-              Offer("grouper", "Grouper", "", "", "g", status=Status.VERIFIED),
-              Offer("bonito", "Bonito", "", "", "b", status=Status.GREEN)]
+    offers = [Offer("dakota", "Dakota", "", DAKOTA, status=Status.EXPERIMENTAL),
+              Offer("bluefin", "Bluefin", "", BLUEFIN, status=Status.GREEN),
+              Offer("grouper", "Grouper", "", "g", status=Status.VERIFIED),
+              Offer("bonito", "Bonito", "", "b", status=Status.GREEN)]
     flow = MigrateFlow()
     flow.probed("", offers)
     assert [o.id for o in flow.visible_offers] == ["bluefin", "bonito", "grouper", "dakota"]
@@ -198,11 +220,113 @@ def test_shipped_catalog_offers_experimental_systems_after_the_rest():
     assert ids.index("dakota-nvidia") > ids.index("yellowfin-gnome")
 
 
+def test_a_held_entry_is_not_offered(tmp_path):
+    with open(ROOT_CATALOG, encoding="utf-8") as fh:
+        data = json.load(fh)
+    dakota = next(e for e in data["entries"] if e["id"] == "dakota")
+    path = tmp_path / "catalog.json"
+    path.write_text(json.dumps(data))
+    assert "dakota" in [o.id for o in load_offers(str(path))]
+    dakota["held"] = "no tag yet"
+    path.write_text(json.dumps(data))
+    assert "dakota" not in [o.id for o in load_offers(str(path))]
+
+
+# -- NVIDIA steering (#336) ----------------------------------------------
+OHIO = "ghcr.io/tuna-os/ohio:stable"
+OHIO_NVIDIA = "ghcr.io/tuna-os/ohio-nvidia:stable"
+RTX_4090, GTX_1650, GTX_1080 = 0x2684, 0x1F82, 0x1B80
+
+
+def pci_device(root, name, vendor, device, pci_class):
+    path = root / name
+    path.mkdir(parents=True)
+    for key, value in (("vendor", vendor), ("device", device), ("class", pci_class)):
+        (path / key).write_text(f"0x{value:0{6 if key == 'class' else 4}x}\n")
+
+
+def ohio_offers(tmp_path, released):
+    """The shipped offers, with ohio-nvidia held or released."""
+    with open(ROOT_CATALOG, encoding="utf-8") as fh:
+        data = json.load(fh)
+    entry = next(e for e in data["entries"] if e["id"] == "ohio-nvidia")
+    entry.pop("held", None)
+    if not released:
+        entry["held"] = "no tag yet"
+    path = tmp_path / "catalog.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return str(path)
+
+
+def test_nvidia_gpus_reads_the_display_controllers(tmp_path):
+    pci_device(tmp_path, "0000:00:02.0", 0x8086, 0xA7A0, 0x030000)  # Intel graphics
+    pci_device(tmp_path, "0000:01:00.0", 0x10DE, RTX_4090, 0x030000)  # VGA
+    pci_device(tmp_path, "0000:01:00.1", 0x10DE, 0x22BA, 0x040300)  # the card's own audio
+    pci_device(tmp_path, "0000:02:00.0", 0x10DE, GTX_1080, 0x030200)  # 3D controller (a laptop)
+    (tmp_path / "0000:03:00.0").mkdir()  # nothing readable
+    pci_device(tmp_path, "0000:04:00.0", 0x10DE, GTX_1650, 0x030000)
+    (tmp_path / "0000:04:00.0" / "device").write_text("garbage")
+    assert nvidia_gpus(str(tmp_path)) == (RTX_4090, GTX_1080)
+    assert nvidia_gpus(str(tmp_path / "missing")) == ()
+
+
+@pytest.mark.skipif(not os.path.exists(FLATPAK_INFO), reason="only the Flatpak sandbox can hide /sys")
+def test_the_sandbox_shows_the_pci_devices():
+    os.listdir(PCI_DEVICES)
+
+
+@pytest.mark.parametrize("gpus, released, warned, nvidia_first, nvidia_warned", [
+    ((), True, False, False, False),
+    ((RTX_4090,), True, True, True, False),
+    ((GTX_1650,), True, True, True, False),
+    ((GTX_1080,), True, True, False, True),
+    ((RTX_4090, GTX_1080), True, True, False, True),
+    ((RTX_4090,), False, True, None, None),
+], ids=["no-nvidia", "rtx", "gtx-16", "older", "mixed", "held"])
+def test_nvidia_computer_is_steered_from_ohio(tmp_path, gpus, released, warned, nvidia_first, nvidia_warned):
+    flow = MigrateFlow()
+    flow.probed(BLUEFIN, load_offers(ohio_offers(tmp_path, released)), nvidia_gpus=gpus)
+    offers = {o.image_ref: o for o in flow.visible_offers}
+    refs = list(offers)
+    warning = flow.gpu_warning(offers[OHIO])
+    assert bool(warning) is warned
+    # Only an Ohio system gets a warning.
+    assert not [ref for ref in refs if ref not in (OHIO, OHIO_NVIDIA) and flow.gpu_warning(offers[ref])]
+    if not released:
+        assert OHIO_NVIDIA not in offers
+        assert "(NVIDIA)" not in warning  # never point at a system that is not in the list
+        return
+    nvidia = offers[OHIO_NVIDIA]
+    assert (refs.index(OHIO_NVIDIA) < refs.index(OHIO)) is nvidia_first
+    assert bool(flow.gpu_warning(nvidia)) is nvidia_warned
+    assert (nvidia.title in warning) is nvidia_first
+    statuses = [o.status for o in flow.visible_offers]
+    assert statuses == sorted(statuses)
+
+
+def test_ohio_warning_does_not_name_the_system_that_runs(tmp_path):
+    """Ohio (NVIDIA) is booted, so it is not in the list."""
+    flow = MigrateFlow()
+    flow.probed(OHIO_NVIDIA, load_offers(ohio_offers(tmp_path, True)), nvidia_gpus=(RTX_4090,))
+    warning = flow.gpu_warning(next(o for o in flow.visible_offers if o.image_ref == OHIO))
+    assert warning and "(NVIDIA)" not in warning
+
+
 def test_classify_failure():
     assert classify_failure("No space left on device (os error 28)") is Failure.NO_SPACE
     assert classify_failure("Error: failed to fetch manifest: dns error") is Failure.NETWORK
     assert classify_failure("Error: deploy failed") is Failure.OTHER
     assert classify_failure("") is Failure.OTHER
+
+
+def test_failure_reason_is_the_whole_report():
+    stderr = ["Warning: the first try timed out", "Error: image x is not signed by a trusted signer", "",
+              "Caused by:", "    no signature"]
+    reason = failure_reason(stderr)
+    assert reason.splitlines() == ["Error: image x is not signed by a trusted signer", "Caused by:", "no signature"]
+    assert classify_failure(reason) is Failure.SIGNATURE  # not the network warning above it
+    assert failure_reason(["one", "two", ""]) == "two"
+    assert failure_reason([]) == ""
 
 
 def test_run_stage_follows_both_routes_markers():
@@ -293,7 +417,27 @@ def test_flow_link_does_not_offer_the_booted_image():
     flow.probed(BLUEFIN, OFFERS)
     flow.set_link("bluefin")
     assert flow.linked_offer is None
-    assert flow.take_notice() == strings.LINK_UNKNOWN_TARGET
+    assert flow.take_notice() == strings.MIGRATE_LINK_RUNNING.format(name="Bluefin")
+
+
+def test_flow_link_to_a_system_this_host_cannot_reach_says_so():
+    offers = [Offer("bluefin", "Bluefin", "", BLUEFIN, backend="ostree"),
+              Offer("dakota", "Dakota", "", DAKOTA, backend="composefs")]
+    flow = MigrateFlow()
+    flow.set_link("dakota")
+    flow.probed(None, offers, package_host=True)
+    assert flow.linked_offer is None
+    assert flow.take_notice() == strings.MIGRATE_LINK_USB_ONLY.format(name="Dakota")
+
+
+@pytest.mark.parametrize("switch, notice", [
+    ("keep", None), ("try", strings.MIGRATE_LINK_KEEPS_OLD), ("replace", strings.MIGRATE_LINK_KEEPS_OLD)])
+def test_flow_link_with_a_switch_mode_the_app_lacks_says_so(switch, notice):
+    flow = MigrateFlow()
+    flow.probed(BLUEFIN, OFFERS)
+    flow.set_link("dakota", switch)
+    assert flow.linked_offer is OFFERS[1]
+    assert (flow.take_notice() or None) == notice
 
 
 def test_flow_picking_another_system_clears_the_link():
@@ -312,9 +456,12 @@ def host(tmp_path, monkeypatch):
     info = fake_host.install(str(tmp_path / "host"))
     monkeypatch.setenv("PATH", f"{tmp_path / 'host' / 'bin'}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("FAKE_HOST_LOG", str(tmp_path / "host.log"))
-    for name in ("BOOTC", "BOOTED", "PKEXEC", "SCAN", "REBASE", "REBOOT", "DELAY", "ROOT", "WAY_BACK", "UNDO", "COMMIT"):
+    for name in ("BOOTC", "BOOTED", "PKEXEC", "SCAN", "REBASE", "REBOOT", "DELAY", "ROOT", "WAY_BACK", "UNDO", "COMMIT",
+                 "CHANGES", "SOURCE", "READY"):
         monkeypatch.delenv(f"FAKE_HOST_{name}", raising=False)
-    host = Host(flatpak_info=info)
+    pci = tmp_path / "pci"
+    pci.mkdir()
+    host = Host(flatpak_info=info, pci_devices=str(pci))
     host.calls = lambda: [json.loads(line)["argv"] for line in (tmp_path / "host.log").read_text().splitlines()]
     return host
 
@@ -376,6 +523,13 @@ def test_bootc_host_probes_with_root_and_hides_the_booted_image(host, run_until)
     assert len(images) == len(load_offers()) - 1
 
 
+def test_probe_reads_the_graphics_card(host, run_until, tmp_path):
+    pci_device(tmp_path / "pci", "0000:01:00.0", 0x10DE, RTX_4090, 0x030000)
+    flow, _ctl = probed(host, run_until)
+    assert flow.nvidia_gpus == (RTX_4090,)
+    assert flow.gpu_warning(next(o for o in flow.visible_offers if o.image_ref == OHIO))
+
+
 def test_dismissed_password_prompt_can_be_retried(host, run_until, monkeypatch):
     monkeypatch.setenv("FAKE_HOST_PKEXEC", "dismiss")
     flow, ctl = probed(host, run_until)
@@ -412,8 +566,117 @@ def test_review_shows_scan_and_plan(host, run_until, tmp_path):
     assert flow.plan.text.splitlines()[0] == "Route: ostree -> composefs via CoreMigration (implemented)"
     binary = str(tmp_path / "host" / "app" / "libexec" / "bootc-rebase")
     calls = host.calls()
-    assert ["flatpak-spawn", "--host", binary, "scan", DAKOTA] in calls
-    assert ["flatpak-spawn", "--host", binary, "rebase", "--target-image", DAKOTA, "--plan"] in calls
+    assert ["flatpak-spawn", "--host", binary, "scan", "--json", DAKOTA] in calls
+    assert ["flatpak-spawn", "--host", binary, "rebase", "--target-image", DAKOTA, "--target-backend", "composefs",
+            "--plan"] in calls
+    assert flow.scan_percent == 100
+
+
+@pytest.mark.parametrize("offer_id, route", [("aurora", ("ostree", "ostree")), ("dakota", ("ostree", "composefs"))])
+def test_the_picked_system_decides_the_backend(host, run_until, offer_id, route):
+    image = next(o.image_ref for o in load_offers() if o.id == offer_id)
+    flow, ctl = reviewed(host, run_until, image=image)
+    assert flow.plan.route == route
+    flow.proceed()
+    ctl.start("migrate")
+    run_until(lambda: flow.step is not MigrateStep.RUNNING)
+    assert flow.step is MigrateStep.DONE, ctl.details
+    assert any(line.startswith(f"Route: {route[0]} -> {route[1]} ") for line in flow.log)
+
+
+def test_every_offer_names_its_backend():
+    assert {offer.backend for offer in load_offers()} == {"ostree", "composefs"}
+
+
+def rebase_call(host):
+    return next(call for call in host.calls() if call[:1] == ["pkexec"] and "rebase" in call)
+
+
+def test_another_base_is_accepted_after_the_review(host, run_until, monkeypatch):
+    monkeypatch.setenv("FAKE_HOST_CHANGES", "base")
+    flow, _ctl, _lines = start_migration(host, run_until)
+    assert flow.step is MigrateStep.DONE, flow.error
+    assert "--accept-cross-base" in rebase_call(host)
+
+
+def test_lost_hardware_stops_the_move_until_the_user_accepts(host, run_until, monkeypatch):
+    monkeypatch.setenv("FAKE_HOST_CHANGES", "hardware")
+    flow, ctl = reviewed(host, run_until)
+    assert flow.scan.hardware and not flow.can_continue
+    flow.set_accept_hardware(True)
+    assert flow.can_continue
+    flow.proceed()
+    ctl.start("migrate")
+    run_until(lambda: flow.step is not MigrateStep.RUNNING)
+    assert flow.step is MigrateStep.DONE, flow.error
+    assert "--accept-hardware-gaps" in rebase_call(host)
+    # The next system asks again.
+    flow.step = MigrateStep.CHOOSE
+    ctl.select(flow.visible_offers[0])
+    assert not flow.accept_hardware
+    ctl.shutdown()
+
+
+@pytest.mark.parametrize("reset", [False, True])
+def test_the_user_decides_about_the_old_desktops_settings(host, run_until, monkeypatch, reset):
+    monkeypatch.setenv("FAKE_HOST_CHANGES", "desktop")
+    flow, ctl = reviewed(host, run_until)
+    assert flow.can_reset_desktop and not flow.reset_desktop
+    flow.set_reset_desktop(reset)
+    flow.proceed()
+    ctl.start("migrate")
+    run_until(lambda: flow.step is not MigrateStep.RUNNING)
+    assert flow.step is MigrateStep.DONE, flow.error
+    assert ("--de-migrate" in rebase_call(host)) is reset
+
+
+def test_a_route_that_keeps_the_settings_offers_no_reset():
+    flow = MigrateFlow()
+    flow.probed(DAKOTA, OFFERS)
+    flow.select(OFFERS[0])
+    flow.scanned(ScanResult(True, desktop_change=DesktopChange("GNOME", "KDE Plasma")))
+    flow.planned(PlanResult("", True, route=("composefs", "ostree")))
+    assert not flow.can_reset_desktop and flow.move_flags == ()
+
+
+def test_a_link_leaves_the_pages_of_another_system(host, run_until):
+    flow, ctl = reviewed(host, run_until)
+    flow.proceed()
+    ctl.open_link("aurora", "keep")
+    assert flow.step is MigrateStep.CHOOSE and flow.linked_offer.id == "aurora"
+
+
+def test_a_link_after_the_move_asks_for_the_restart(host, run_until):
+    flow, ctl, _lines = start_migration(host, run_until)
+    ctl.open_link("aurora", "keep")
+    assert flow.step is MigrateStep.DONE and flow.linked_offer is None
+    assert flow.take_notice() == strings.MIGRATE_LINK_AFTER_MOVE
+
+
+def test_an_unsigned_system_says_so(host, run_until, monkeypatch):
+    monkeypatch.setenv("FAKE_HOST_REBASE", "unsigned")
+    flow, _ctl, _lines = start_migration(host, run_until)
+    assert flow.failure is Failure.SIGNATURE
+    assert flow.failure_text[1] == strings.MIGRATE_SIGNATURE.format(name=flow.selected.title)
+
+
+def test_changed_backend_offers_the_way_back(host, run_until, monkeypatch):
+    monkeypatch.setenv("FAKE_HOST_WAY_BACK", "composefs")
+    flow, ctl = probed(host, run_until)
+    assert flow.way_back_to is not None and not flow.way_back_to.removable
+    ctl.go_back()
+    run_until(lambda: any(call[:1] == ["pkexec"] and call[2:] == ["rollback", "--reboot"] for call in host.calls()))
+    monkeypatch.setenv("FAKE_HOST_UNDO", "fail")
+    flow, ctl = probed(host, run_until)
+    ctl.go_back()
+    run_until(lambda: not flow.going_back)
+    assert flow.take_notice() == strings.MIGRATE_ROLLBACK_FAILED
+
+
+def test_no_way_back_before_the_new_system_started(host, run_until, monkeypatch):
+    monkeypatch.setenv("FAKE_HOST_WAY_BACK", "composefs-staged")
+    flow, _ctl = probed(host, run_until)
+    assert flow.way_back_to is None
 
 
 def test_going_back_while_checking_drops_the_results(host, run_until, monkeypatch):
@@ -445,7 +708,8 @@ def test_successful_migration_offers_reboot(host, run_until, tmp_path):
     flow, ctl, lines = start_migration(host, run_until)
     assert flow.step is MigrateStep.DONE, ctl.details
     binary = str(tmp_path / "host" / "app" / "libexec" / "bootc-rebase")
-    assert ["flatpak-spawn", "--host", "pkexec", binary, "rebase", "--target-image", DAKOTA] in host.calls()
+    assert ["flatpak-spawn", "--host", "pkexec", binary, "rebase", "--target-image", DAKOTA,
+            "--target-backend", "composefs"] in host.calls()
     # stdout and stderr both stream into the log view (two pipes: no
     # order between them).
     assert {"phase 1/4: import", "Migration staged. Reboot to finish."} <= set(lines)
@@ -469,7 +733,7 @@ def test_failed_migration_says_what_to_do_and_can_retry(host, run_until, monkeyp
     monkeypatch.setenv("FAKE_HOST_REBASE", "fail")
     flow, ctl, lines = start_migration(host, run_until)
     assert flow.step is MigrateStep.FAILED
-    assert flow.error == "No space left on device (os error 28)"
+    assert flow.error.splitlines()[-1] == "No space left on device (os error 28)"
     name = flow.selected.title
     assert flow.failure_text == (strings.MIGRATE_NO_SPACE_TITLE, strings.MIGRATE_NO_SPACE.format(name=name))
     assert flow.failure is Failure.NO_SPACE and flow.can_retry
@@ -562,9 +826,20 @@ def test_package_host_switches_directly_and_keeps_the_previous_system(package_ho
     assert flow.step is MigrateStep.DONE, ctl.details
     binary = str(tmp_path / "host" / "app" / "libexec" / "bootc-rebase")
     assert ["flatpak-spawn", "--host", "pkexec", binary, "rebase", "--target-image", BLUEFIN,
-            "--accept-cross-base"] in package_host.calls()
+            "--target-backend", "ostree", "--accept-cross-base"] in package_host.calls()
     assert flow.run_stage == RUN_STAGE_COUNT - 1
     assert flow.way_back == strings.MIGRATE_WAY_BACK_PACKAGE
+
+
+def test_package_host_accepts_lost_hardware_too(package_host, run_until, monkeypatch):
+    monkeypatch.setenv("FAKE_HOST_CHANGES", "hardware")
+    flow, ctl = reviewed(package_host, run_until, image=BLUEFIN)
+    assert flow.scan.hardware and not flow.can_continue
+    flow.set_accept_hardware(True)
+    flow.proceed()
+    ctl.start("migrate")
+    run_until(lambda: flow.step is not MigrateStep.RUNNING)
+    assert flow.step is MigrateStep.DONE, flow.error
 
 
 # -- the way back after a package host switched --------------------------

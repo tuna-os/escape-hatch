@@ -15,11 +15,14 @@ The app runs the real command lines (flatpak-spawn --host pkexec
                        unknown (default) | package (a Fedora/Ubuntu/Arch host)
     FAKE_HOST_READY    the package host readiness: ready (default) | refused
     FAKE_HOST_SCAN     yes (default) | no | fail
-    FAKE_HOST_REBASE   ok (default) | fail
+    FAKE_HOST_CHANGES  what the move changes: any of base,desktop,hardware
+    FAKE_HOST_REBASE   ok (default) | fail | unsigned
     FAKE_HOST_REBOOT   exit status of systemctl reboot (default 0)
     FAKE_HOST_WAY_BACK what `bootc-rebase status` reports: none (default),
                        named (a package host switched: Ubuntu 24.04 LTS),
-                       unnamed (a rollback entry, no source name)
+                       unnamed (a rollback entry, no source name),
+                       composefs (changed from ostree to composefs),
+                       composefs-staged (the same, before the restart)
     FAKE_HOST_UNDO     ok (default) | fail
     FAKE_HOST_COMMIT   ok (default) | fail
     FAKE_HOST_DELAY    seconds between output lines (default 0)
@@ -33,6 +36,7 @@ import time
 
 NAMES = ("flatpak-spawn", "pkexec", "bootc", "systemctl")
 REBASE = "bootc-rebase"
+HARDWARE = "PCI 0000:01:00.0 (display, driver nvidia)"
 DEFAULT_BOOTED = "ghcr.io/ublue-os/bluefin:stable"
 
 
@@ -128,22 +132,17 @@ def bootc_rebase(args):
             return 1
         _say(sys.stdout, "Commit complete: 4 old-system path(s) deleted, 3.1 GiB reclaimed.")
         return 0
-    if args[:1] == ["scan"] and len(args) == 2:
-        mode = os.environ.get("FAKE_HOST_SCAN", "yes")
-        if mode == "fail":
-            _say(sys.stderr, "Error: failed to fetch manifest: 404 Not Found")
+    if args == ["rollback", "--reboot"]:
+        if not _root():
+            _say(sys.stderr, "Error: This command must be run as root (e.g., using sudo).")
             return 1
-        _say(sys.stdout, f"Scanning target image {args[1]}...")
-        _say(sys.stdout, "=== Target image capabilities ===")
-        _say(sys.stdout, f"Image:                 {args[1]}")
-        if mode == "no":
-            _say(sys.stdout, "Compatible:            NO")
-            _say(sys.stdout, "  - no usr/lib/ostree/prepare-root.conf found — not an ostree/bootc image")
-        else:
-            _say(sys.stdout, "Compatible:            YES")
-        _say(sys.stdout, "")
-        _say(sys.stdout, "=== Hardware ===")
+        if os.environ.get("FAKE_HOST_UNDO") == "fail":
+            _say(sys.stderr, "Error: efibootmgr failed")
+            return 1
+        _say(sys.stdout, "Successfully set UEFI BootOrder to: 0001,0000")
         return 0
+    if args[:2] == ["scan", "--json"] and len(args) == 3:
+        return _scan(args[2])
     package = os.environ.get("FAKE_HOST_SOURCE", "unknown") == "package"
     if args[:2] == ["rebase", "--target-image"] and len(args) >= 3 and args[3:] == ["--plan-json"]:
         if not package:
@@ -156,31 +155,85 @@ def bootc_rebase(args):
     if package and args[:2] == ["rebase", "--target-image"] and len(args) >= 3:
         return _package_rebase(args[2], args[3:])
     if args[:2] == ["rebase", "--target-image"] and len(args) >= 3:
-        if args[3:] == ["--plan"]:
-            _say(sys.stdout, "Route: ostree -> composefs via CoreMigration (implemented)")
-            _say(sys.stdout, "Phases: preflight -> import -> deploy -> bootloader")
-            _say(sys.stdout, "Bootloader policy: SystemdBoot")
-            return 0
-        if args[3:]:
-            return 2
-        if not _root():
-            _say(sys.stderr, "Error: This command must be run as root (e.g., using sudo).")
-            return 1
-        _say(sys.stdout, "Route: ostree -> composefs via CoreMigration (implemented)")
-        _say(sys.stdout, f"Pulling {args[2]}")
-        _say(sys.stderr, "phase 1/4: import")
-        if os.environ.get("FAKE_HOST_REBASE") == "fail":
-            _say(sys.stdout, "phase 2/4: deploy")
-            _say(sys.stderr, "Error: deploy failed")
-            _say(sys.stderr, "")
-            _say(sys.stderr, "Caused by:")
-            _say(sys.stderr, "    No space left on device (os error 28)")
-            return 1
-        _say(sys.stdout, "[deploy] bootc install to-existing-root")
-        _say(sys.stdout, "[phase5] Rebuilding composefs initrd with systemd-boot support...")
-        _say(sys.stdout, "Migration staged. Reboot to finish.")
-        return 0
+        return _bootc_rebase(args[2], args[3:])
     return 2
+
+
+def _changes():
+    return set(filter(None, os.environ.get("FAKE_HOST_CHANGES", "").split(",")))
+
+
+def _progress():
+    for percent in (0, 50, 100):
+        _say(sys.stderr, f"[scan] {percent}%")
+
+
+def _scan(image):
+    """`scan --json`: the document on stdout, everything else on stderr."""
+    mode = os.environ.get("FAKE_HOST_SCAN", "yes")
+    _say(sys.stderr, f"Scanning target image {image}...")
+    if mode == "fail":
+        _say(sys.stderr, "Error: failed to fetch manifest: 404 Not Found")
+        return 1
+    _progress()
+    changes = _changes()
+    findings = [{"severity": "note", "subject": "CPU microcode", "detail": "fine"}]
+    if "hardware" in changes:
+        findings.append({"severity": "blocking", "subject": HARDWARE, "detail": "no driver in the target kernel"})
+    _say(sys.stdout, json.dumps({
+        "compatible": mode != "no",
+        "issues": ["no usr/lib/ostree/prepare-root.conf found — not an ostree/bootc image"] if mode == "no" else [],
+        "base_change": "base" if "base" in changes else "none",
+        "desktop_change": {"from": "gnome", "to": "kde"} if "desktop" in changes else None,
+        "hardware": {"target_kernel": "6.12", "devices_checked": 9, "findings": findings},
+    }, indent=2))
+    return 0
+
+
+def _bootc_rebase(image, rest):
+    """A re-base from an ostree host. Like the real tool, it goes to composefs
+    unless it is told the backend, and it refuses what nobody accepted."""
+    backend = "composefs"
+    if rest[:1] == ["--target-backend"]:
+        backend, rest = rest[1], rest[2:]
+    known = {"--plan", "--accept-cross-base", "--accept-hardware-gaps", "--de-migrate"}
+    if not set(rest) <= known or backend not in ("ostree", "composefs"):
+        return 2
+    strategy = "CoreMigration" if backend == "composefs" else "OstreeDeploy"
+    _say(sys.stdout, f"Route: ostree -> {backend} via {strategy} (implemented)")
+    if "--plan" in rest:
+        _say(sys.stdout, "Phases: preflight -> import -> deploy -> bootloader")
+        _say(sys.stdout, "Bootloader policy: SystemdBoot")
+        return 0
+    if not _root():
+        _say(sys.stderr, "Error: This command must be run as root (e.g., using sudo).")
+        return 1
+    _progress()
+    if "hardware" in _changes() and "--accept-hardware-gaps" not in rest:
+        _say(sys.stderr, "Error: refusing to migrate: hardware that works on this machine today is expected to stop")
+        return 1
+    if "base" in _changes() and "--accept-cross-base" not in rest:
+        _say(sys.stderr, "Error: Cross-base re-base detected. Re-run with --accept-cross-base to proceed")
+        return 1
+    if os.environ.get("FAKE_HOST_REBASE") == "unsigned":
+        _say(sys.stderr, f"Error: image {image} is not signed by a trusted signer")
+        _say(sys.stderr, "")
+        _say(sys.stderr, "Caused by:")
+        _say(sys.stderr, "    no signature")
+        return 1
+    _say(sys.stdout, f"Pulling {image}")
+    _say(sys.stderr, "phase 1/4: import")
+    if os.environ.get("FAKE_HOST_REBASE") == "fail":
+        _say(sys.stdout, "phase 2/4: deploy")
+        _say(sys.stderr, "Error: deploy failed")
+        _say(sys.stderr, "")
+        _say(sys.stderr, "Caused by:")
+        _say(sys.stderr, "    No space left on device (os error 28)")
+        return 1
+    _say(sys.stdout, "[deploy] bootc install to-existing-root")
+    _say(sys.stdout, "[phase5] Rebuilding composefs initrd with systemd-boot support...")
+    _say(sys.stdout, "Migration staged. Reboot to finish.")
+    return 0
 
 
 def _status():
@@ -188,6 +241,15 @@ def _status():
     _say(sys.stdout, "Migration status")
     if mode == "none":
         _say(sys.stdout, "  Route: no migration has been staged here")
+        return 0
+    if mode in ("composefs", "composefs-staged"):
+        _say(sys.stdout, "  Route: ostree -> composefs via CoreMigration")
+        _say(sys.stdout, "  Target image: ghcr.io/projectbluefin/dakota:stable")
+        if mode == "composefs-staged":
+            _say(sys.stdout, "  State: staged, not booted yet. Reboot to start the new system.")
+            _say(sys.stdout, "  Commit: not applicable (booted the OSTree side)")
+        else:
+            _say(sys.stdout, "  Commit: available — run `bootc-migrate commit`")
         return 0
     _say(sys.stdout, "  Route: package -> ostree via PackageInstall")
     if mode == "named":
@@ -200,6 +262,10 @@ def _status():
 def _package_rebase(image, rest):
     """The package -> ostree route: --plan, the --dry-run readiness report,
     and the real run with its `=== Step N/8 · … ===` banners."""
+    if rest[:2] != ["--target-backend", "ostree"]:
+        _say(sys.stderr, "Error: no direct route from package to composefs")
+        return 1
+    rest = rest[2:]
     if rest == ["--plan"]:
         _say(sys.stdout, "Source: package-managed host (rpm database), not a bootc deployment")
         _say(sys.stdout, "Route: package -> ostree via PackageInstall (implemented)")
@@ -213,9 +279,11 @@ def _package_rebase(image, rest):
             _say(sys.stdout, "Dry run: nothing was changed.")
             return 0
         _say(sys.stdout, "  [WARNING] SELinux: disabled")
+        if "hardware" in _changes():
+            _say(sys.stdout, f"[BLOCKING] {HARDWARE}: no driver in the target kernel")
         _say(sys.stdout, "Package host decision: ready, with warnings")
         return 0
-    if rest != ["--accept-cross-base"]:
+    if rest != ["--accept-cross-base"] + (["--accept-hardware-gaps"] if "hardware" in _changes() else []):
         return 2
     if not _root():
         _say(sys.stderr, "Error: This command must be run as root (e.g., using sudo).")

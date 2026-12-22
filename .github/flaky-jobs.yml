@@ -1,0 +1,16 @@
+# Quarantined flaky jobs of the Windows GUI E2E workflow (tuna-os/ci#33).
+#
+# A failure of a listed job counts as a known flake: it can get the one
+# automatic rerun, and it does not block a new dispatch of the same commit.
+# An entry never makes a job optional. A red stays red, and required gates stay
+# required. To drop a gate needs a recorded maintainer decision.
+#
+# An entry has four fields, all strings:
+#   job      the full job name as GitHub shows it, for example "run / e2e"
+#   repo     owner/name
+#   issue    the tracking issue, owner/repo#number
+#   expires  the last day it counts, YYYY-MM-DD. Then remove or re-justify it.
+#
+# The harness verdicts (qga-channel-lost, serial-feed-lost) need no entry.
+# Keep the JSON syntax below: .github/scripts/e2e_rerun.py reads it.
+{"quarantine": []}

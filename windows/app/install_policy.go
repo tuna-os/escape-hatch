@@ -101,7 +101,7 @@ func supportPolicyFor(channel string, brand Branding, driveMode bool) SupportPol
 		// The composefs case of "Replace Windows" (Bluefin Dakota, #232)
 		// is built, but no E2E run has carried it through yet. Only the
 		// E2E cell may run it until one does.
-		pol.replaceWindowsComposefs = true
+		pol.ReplaceWindowsComposefs = true
 	}
 	return pol
 }
@@ -212,7 +212,7 @@ func (p installPolicy) validate(ctx context.Context, cfg InstallConfig) (Install
 			return InstallConfig{}, fmt.Errorf("replacing Windows is not offered in the %s yet", p.support.Channel)
 		}
 		si := p.systemInfo()
-		if err := replaceWindowsRefusal(cfg, si, p.support.replaceWindowsBitLocker, p.support.replaceWindowsComposefs); err != nil {
+		if err := replaceWindowsRefusal(cfg, si, p.support.replaceWindowsBitLocker, p.support.ReplaceWindowsComposefs); err != nil {
 			return InstallConfig{}, err
 		}
 		// A standard-account install gives Linux no key to drive C:.

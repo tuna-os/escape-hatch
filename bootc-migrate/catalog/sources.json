@@ -50,6 +50,12 @@
       "published": true
     },
     {
+      "name": "Ohio NVIDIA",
+      "image": "ghcr.io/tuna-os/ohio-nvidia:stable",
+      "backend": "composefs",
+      "published": false
+    },
+    {
       "name": "Skipjack GNOME",
       "image": "ghcr.io/tuna-os/skipjack:gnome",
       "backend": "ostree",

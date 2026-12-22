@@ -269,7 +269,7 @@ def reconnect(path=SOCKET, attempts=3, settle=3.0, timeout=10.0, log=None):
     32556250889 waited out its full 30-minute drive deadline and then reported
     the product as broken on evidence it did not have (#220).  Either a small
     number of clean reopens gets the channel back, or the caller must classify
-    the run `qga-channel-lost` and let the retry gate re-dispatch it.
+    the run `qga-channel-lost` and let the retry gate rerun it.
     """
     def emit(message):
         (log or (lambda m: print("QGA reconnect: %s" % m, file=sys.stderr)))(message)

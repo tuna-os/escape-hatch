@@ -21,6 +21,11 @@
 # geoclue.service: tests/e2e-health.sh does not count it when it timed out on
 # a Dakota image (the lock-order bug tuna-os/bootc-migrate#368); it prints a
 # WARNING line instead. Any other geoclue failure still fails the cell.
+#
+# podman-clean-transient.service: tests/e2e-health.sh does not count an
+# exit-code failure whose journal shows podman's busy metacopy-check unlinkat
+# (projectbluefin/media-writer#529); it prints a WARNING line instead. Any
+# other failure of the unit still fails the cell.
 - name: bluefin -> dakota (systemd-boot + composefs)
   base: ghcr.io/ublue-os/bluefin:stable
   target: ghcr.io/projectbluefin/dakota:stable
@@ -285,8 +290,8 @@
   # useful signal, but not a reason to block the OstreeDeploy
   # strategy itself.
   target: ghcr.io/ublue-os/aurora:stable
-  # Display manager tests/e2e-health.sh requires after the reboot.
-  expect_dm: sddm
+  # Aurora moved from sddm to Plasma's own login manager.
+  expect_dm: plasmalogin
   mode: ostree-rebase
   disk_size: 40G
   # #188: this is the only genuinely cross-DE pair in the matrix, so
@@ -530,7 +535,13 @@
   # to settle while it is itself still starting, and timed out
   # here with every migration check passing. It judges the image,
   # not the migration.
-  allowed_failed_units: tunaos-base-contract.service
+  # mcelog.service: mcelog exits on the AMD family 25 CPU of the
+  # runner ("mcelog does not support this processor", run
+  # 50784732196). It judges the runner, not the migration.
+  # Not allowed, because the cause is not known (#531):
+  # libstoragemgmt.service and the label of
+  # /etc/foomatic/hashes.d/hashes.new.
+  allowed_failed_units: tunaos-base-contract.service mcelog.service
   # albacore:gnome's own policy is inconsistent: its
   # file_contexts.subs_dist maps /var/home to /home, but its
   # file_contexts.homedirs is written for /var/home, so it labels

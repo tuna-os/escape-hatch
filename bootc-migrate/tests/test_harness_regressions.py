@@ -13,6 +13,26 @@ HARNESS = (ROOT / "tests/run-e2e.sh").read_text()
 
 
 class HarnessRegressions(unittest.TestCase):
+    def test_a_tool_that_reads_stdin_cannot_end_the_health_check(self):
+        # The real assert_system_healthy, with ssh replaced by a local shell
+        # and a health script whose first command drains stdin, as ausearch does.
+        start = HARNESS.index("assert_system_healthy() {")
+        function = HARNESS[start : HARNESS.index("\n}\n", start) + 3]
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, "e2e-health.sh").write_text("cat >/dev/null\necho reached\nexit 1\n")
+            script = Path(directory, "run.sh")
+            script.write_text(
+                "set -euo pipefail\n"
+                "SSH_OPTS= E2E_EXPECT_DM= E2E_ALLOWED_FAILED_UNITS= E2E_ALLOWED_MISLABELED=\n"
+                'step() { :; }\nssh() { bash -c "${@: -1}"; }\n'
+                + function
+                + "assert_system_healthy test\necho PASSED\n"
+            )
+            result = subprocess.run(["bash", str(script)], capture_output=True, text=True, check=False)
+        self.assertIn("[health] reached", result.stdout)
+        self.assertNotIn("PASSED", result.stdout)
+        self.assertEqual(result.returncode, 1)
+
     def test_cloud_init_package_names_match_the_base(self):
         # Execute the real distro selection and real cloud-config heredoc,
         # without downloading or modifying a disk.
@@ -188,6 +208,37 @@ uname() { echo fixture-kernel; }
                     self.assertIn("fixture-kernel", result.stdout)
                     self.assertIn("title test fixture", result.stdout)
 
+    def test_disk_dump_shows_the_login_state_without_a_password_hash(self):
+        # A swapped VM started and refused every login (run 50989016549), and
+        # the log could not say why. Run the real dump on a disk tree.
+        start = HARNESS.index("<<'DISKDUMP'")
+        script = HARNESS[HARNESS.index("\n", start) + 1 : HARNESS.index("\nDISKDUMP\n", start)]
+        with tempfile.TemporaryDirectory() as directory:
+            disk = Path(directory)
+            ssh = disk / "state/os/default/var/roothome/.ssh"
+            ssh.mkdir(parents=True)
+            (ssh / "authorized_keys").write_text("ssh-ed25519 TEST\n")
+            etc = disk / "state/deploy/abc/etc"
+            (etc / "ssh/sshd_config.d").mkdir(parents=True)
+            (etc / "shadow").write_text(
+                "root:!unprovisioned:15289::::::\nrealuser:$6$SECRETHASH:20000::::::\n"
+            )
+            (etc / "passwd").write_text("root:x:0:0::/root:/bin/bash\n")
+            (etc / "ssh/sshd_config").write_text("# note\nUsePAM yes\n")
+            (etc / "ssh/sshd_config.d/90-e2e.conf").write_text("PermitRootLogin yes\n")
+            out = subprocess.run(
+                ["bash", "-s", directory], input=script, capture_output=True, text=True, check=True
+            ).stdout
+        for expected in (
+            "roothome/.ssh/authorized_keys",
+            "root: password locked",
+            "realuser: password set",
+            "UsePAM yes",
+            "PermitRootLogin yes",
+        ):
+            self.assertIn(expected, out)
+        self.assertNotIn("SECRETHASH", out)
+
     def test_remote_setup_propagates_failed_executable_staging(self):
         setup = HARNESS.split("<<'TRIAL_BIN_SETUP'\n", 1)[1].split("\nTRIAL_BIN_SETUP", 1)[0]
         with tempfile.TemporaryDirectory() as directory:
@@ -228,6 +279,51 @@ GEOCLUE_TIMEOUT_LOG = """\
 [health]   ok: system D-Bus is active
 FAIL: the migrated system is not healthy (see the [health] lines above)
 """
+
+
+class LivedInFingerprints(unittest.TestCase):
+    """#167 D11: the lived-in fixture enrols a fingerprint and checks it."""
+
+    def run_fixture(self, damage):
+        # The real functions of lived-in.sh on a scratch directory: seed, then
+        # `damage` in place of the migration, then assert.
+        script = (ROOT / "tests/lived-in.sh").read_text()
+        functions = script[script.index("fail() {") : script.index('case "$MODE" in')]
+        with tempfile.TemporaryDirectory() as directory:
+            return subprocess.run(
+                ["bash", "-c", "set -euo pipefail\n" + functions
+                 + "seed_fingerprint\n" + damage + "\nassert_fingerprint\n"],
+                env={**os.environ, "ADMIN": "e2eadmin",
+                     "FPRINT_DIR": f"{directory}/fprint",
+                     "EXPECT": f"{directory}/expect",
+                     "EXPECT_FILE": f"{directory}/expect"},
+                capture_output=True, text=True, check=False,
+            )
+
+    def test_a_kept_enrolment_passes(self):
+        result = self.run_fixture(":")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("OK:", result.stdout)
+
+    def test_a_lost_or_changed_enrolment_fails(self):
+        for damage in (
+            'rm -r "$FPRINT_DIR"',
+            'find "$FPRINT_DIR" -type f -delete',
+            'find "$FPRINT_DIR" -type f -exec sh -c \'echo x >> "$1"\' _ {} +',
+            'find "$FPRINT_DIR" -type f -exec chmod 644 {} +',
+            'chmod 755 "$FPRINT_DIR/$ADMIN"',
+        ):
+            with self.subTest(damage=damage):
+                result = self.run_fixture(damage)
+                self.assertIn("FAIL:", result.stdout, result.stderr)
+                self.assertNotEqual(result.returncode, 0)
+
+    def test_the_fixture_runs_both_halves(self):
+        script = (ROOT / "tests/lived-in.sh").read_text()
+        seed = script[script.index("\nseed() {") : script.index("\nassert_lived_in() {")]
+        check = script[script.index("\nassert_lived_in() {") : script.index('case "$MODE" in')]
+        self.assertRegex(seed, r"(?m)^    seed_fingerprint$")
+        self.assertRegex(check, r"(?m)^    assert_fingerprint$")
 
 
 class KnownFlakeSignature(unittest.TestCase):
@@ -331,12 +427,8 @@ class KnownFlakeSignature(unittest.TestCase):
         )
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
-class DakotaGeoclueAllowance(unittest.TestCase):
-    """#167: geoclue's timeout on Dakota is reported, not counted, and only that."""
+class FailedUnitAllowances(unittest.TestCase):
+    """The health check reports a known failure without counting it."""
 
     HEALTH = (ROOT / "tests/e2e-health.sh").read_text()
 
@@ -349,4 +441,275 @@ class DakotaGeoclueAllowance(unittest.TestCase):
         self.assertIn("*dakota*)", block)
         self.assertIn("WARNING:", block)
         self.assertIn("#368", block)
-        self.assertNotIn("DEFAULT_ALLOWED_FAILED_UNITS=\"geoclue", self.HEALTH)
+        self.assertNotIn('DEFAULT_ALLOWED_FAILED_UNITS="geoclue', self.HEALTH)
+
+    def run_failed_units_check(
+        self, os_release_text, unit_results, unit_journals=None, allowed_units=""
+    ):
+        """Run the real failed-units check block from e2e-health.sh with stubs."""
+        start = self.HEALTH.index('allowed="$DEFAULT_ALLOWED_FAILED_UNITS')
+        end = self.HEALTH.index('[ "$unexpected" = 0 ] && ok "no unexpected failed units"')
+        end = self.HEALTH.index("\n", end) + 1
+        loop = self.HEALTH[start:end]
+        with tempfile.TemporaryDirectory() as directory:
+            os_release = Path(directory) / "os-release"
+            if os_release_text is not None:
+                os_release.write_text(os_release_text)
+            script = loop.replace("/etc/os-release", str(os_release))
+            journal_dir = Path(directory) / "journals"
+            journal_dir.mkdir()
+            for unit, text in (unit_journals or {}).items():
+                (journal_dir / unit).write_text(text)
+            list_lines = "\n".join(
+                f"{unit} loaded failed failed" for unit in unit_results
+            )
+            result_cases = "\n".join(
+                f'            {unit}) echo "{res}" ;;'
+                for unit, res in unit_results.items()
+            )
+            preamble = f"""set -u
+fail=0
+bad() {{ echo "FAIL: $*"; fail=1; }}
+ok() {{ echo "OK: $*"; }}
+describe_failed_unit() {{ :; }}
+DEFAULT_ALLOWED_FAILED_UNITS=""
+E2E_ALLOWED_FAILED_UNITS="{allowed_units}"
+systemctl() {{
+    case "$1" in
+        list-units)
+            cat <<'UNITS'
+{list_lines}
+UNITS
+            ;;
+        show)
+            case "$5" in
+{result_cases}
+            esac
+            ;;
+        status) : ;;
+    esac
+}}
+journalctl() {{
+    unit=
+    while [ $# -gt 0 ]; do
+        if [ "$1" = -u ]; then shift; unit=$1; fi
+        shift
+    done
+    [ -n "$unit" ] && cat "{journal_dir}/$unit" 2>/dev/null
+    return 0
+}}
+"""
+            proc = subprocess.run(
+                ["bash", "-c", preamble + script + 'exit "$fail"\n'],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            return proc.returncode, proc.stdout
+
+    def test_albacore_xfce_to_gnome_allows_mcelog_but_not_libstoragemgmt(self):
+        # #531: mcelog fails because of the runner's CPU. The cause of the
+        # libstoragemgmt failure is not known, so it must still fail the cell.
+        scenarios = (ROOT / ".github/e2e-scenarios.yml").read_text()
+        name = '- name: "tunaOS albacore xfce -> gnome (OstreeDeploy, --de-migrate)"\n'
+        cell = scenarios.split(name, 1)[1].split("\n- name:", 1)[0]
+        (allowed,) = [
+            line.split(":", 1)[1].strip()
+            for line in cell.splitlines()
+            if line.startswith("  allowed_failed_units:")
+        ]
+        for unit, expected_rc in [("mcelog.service", 0), ("libstoragemgmt.service", 1)]:
+            with self.subTest(unit):
+                rc, out = self.run_failed_units_check(
+                    "ID=albacore\n", {unit: "exit-code"}, allowed_units=allowed
+                )
+                self.assertEqual(rc, expected_rc, out)
+
+    def test_failed_units_behavior_across_images_units_and_results(self):
+        metacopy_busy = (
+            'Dec 13 04:10:10 bluefin podman[698]: level=warning msg="Failed to '
+            "unmount check directory /var/lib/containers/storage/overlay/"
+            'metacopy-check1119490977/merged: device or resource busy"\n'
+            "Dec 13 04:10:21 bluefin podman[698]: Error: unlinkat "
+            "/var/lib/containers/storage/overlay/"
+            "metacopy-check1119490977/merged: device or resource busy\n"
+        )
+        cases = [
+            # label, os-release, {unit: Result}, {unit: journal}, expected_rc,
+            # expect_warning, expected_fail_units
+            (
+                "dakota geoclue timeout is warned and not counted",
+                'ID="bluefin-dakota"\n',
+                {"geoclue.service": "timeout"},
+                {},
+                0,
+                True,
+                [],
+            ),
+            (
+                "dakota geoclue core-dump still fails",
+                'ID="bluefin-dakota"\n',
+                {"geoclue.service": "core-dump"},
+                {},
+                1,
+                False,
+                ["geoclue.service"],
+            ),
+            (
+                "dakota geoclue exit-code still fails",
+                'ID="bluefin-dakota"\n',
+                {"geoclue.service": "exit-code"},
+                {},
+                1,
+                False,
+                ["geoclue.service"],
+            ),
+            (
+                "non-dakota bluefin geoclue timeout still fails",
+                'ID=bluefin\n',
+                {"geoclue.service": "timeout"},
+                {},
+                1,
+                False,
+                ["geoclue.service"],
+            ),
+            (
+                "fedora geoclue timeout still fails",
+                'ID=fedora\n',
+                {"geoclue.service": "timeout"},
+                {},
+                1,
+                False,
+                ["geoclue.service"],
+            ),
+            (
+                "missing os-release geoclue timeout still fails",
+                None,
+                {"geoclue.service": "timeout"},
+                {},
+                1,
+                False,
+                ["geoclue.service"],
+            ),
+            (
+                "dakota other unit timeout still fails",
+                'ID="bluefin-dakota"\n',
+                {"power-profiles-daemon.service": "timeout"},
+                {},
+                1,
+                False,
+                ["power-profiles-daemon.service"],
+            ),
+            (
+                "dakota geoclue timeout alongside another failed unit warns and still fails",
+                'ID="bluefin-dakota"\n',
+                {"geoclue.service": "timeout", "gdm.service": "exit-code"},
+                {},
+                1,
+                True,
+                ["gdm.service"],
+            ),
+            (
+                "podman busy metacopy probe is warned and not counted",
+                'ID="bluefin-dakota"\n',
+                {"podman-clean-transient.service": "exit-code"},
+                {"podman-clean-transient.service": metacopy_busy},
+                0,
+                True,
+                [],
+            ),
+            (
+                "podman busy metacopy probe is warned on any image",
+                'ID=bluefin\n',
+                {"podman-clean-transient.service": "exit-code"},
+                {"podman-clean-transient.service": metacopy_busy},
+                0,
+                True,
+                [],
+            ),
+            (
+                "another podman-clean-transient failure still fails",
+                'ID="bluefin-dakota"\n',
+                {"podman-clean-transient.service": "exit-code"},
+                {"podman-clean-transient.service": "Error: reading storage failed\n"},
+                1,
+                False,
+                ["podman-clean-transient.service"],
+            ),
+            (
+                "the probe warning without the fatal unlinkat still fails",
+                'ID="bluefin-dakota"\n',
+                {"podman-clean-transient.service": "exit-code"},
+                {"podman-clean-transient.service": metacopy_busy.splitlines()[0]},
+                1,
+                False,
+                ["podman-clean-transient.service"],
+            ),
+            (
+                "a busy unlinkat outside the probe directory still fails",
+                'ID="bluefin-dakota"\n',
+                {"podman-clean-transient.service": "exit-code"},
+                {
+                    "podman-clean-transient.service": metacopy_busy.replace(
+                        "metacopy-check", "layer"
+                    )
+                },
+                1,
+                False,
+                ["podman-clean-transient.service"],
+            ),
+            (
+                "a probe unlinkat with another error still fails",
+                'ID="bluefin-dakota"\n',
+                {"podman-clean-transient.service": "exit-code"},
+                {
+                    "podman-clean-transient.service": metacopy_busy.replace(
+                        "device or resource busy", "permission denied"
+                    )
+                },
+                1,
+                False,
+                ["podman-clean-transient.service"],
+            ),
+            (
+                "the probe text with a timeout result still fails",
+                'ID="bluefin-dakota"\n',
+                {"podman-clean-transient.service": "timeout"},
+                {"podman-clean-transient.service": metacopy_busy},
+                1,
+                False,
+                ["podman-clean-transient.service"],
+            ),
+            (
+                "another unit with the probe text still fails",
+                'ID="bluefin-dakota"\n',
+                {"systemd-journald.service": "exit-code"},
+                {"systemd-journald.service": metacopy_busy},
+                1,
+                False,
+                ["systemd-journald.service"],
+            ),
+        ]
+        for (
+            label,
+            os_release,
+            unit_results,
+            unit_journals,
+            expected_rc,
+            expect_warning,
+            fail_units,
+        ) in cases:
+            with self.subTest(label):
+                rc, out = self.run_failed_units_check(
+                    os_release, unit_results, unit_journals
+                )
+                self.assertEqual(rc, expected_rc, out)
+                self.assertEqual("WARNING:" in out, expect_warning, out)
+                for unit in fail_units:
+                    self.assertIn(f"FAIL: unit failed: {unit}", out)
+                if not fail_units:
+                    self.assertNotIn("FAIL:", out)
+
+
+if __name__ == "__main__":
+    unittest.main()

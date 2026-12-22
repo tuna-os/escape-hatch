@@ -32,6 +32,13 @@ func TestModel(t *testing.T) {
 			order[f.ID+"/"+v.ID] = i
 		}
 	}
+	// Desktops offered only through an installer pin follow the configured
+	// ones.
+	for _, d := range pinnedDesktops {
+		if _, ok := order["desktop/"+d.ID]; !ok {
+			order["desktop/"+d.ID] = len(order)
+		}
+	}
 	for i := 1; i < len(ev.Desktops); i++ {
 		if order["desktop/"+ev.Desktops[i-1].ID] >= order["desktop/"+ev.Desktops[i].ID] {
 			t.Fatalf("desktops out of facet order: %+v", ev.Desktops)
@@ -242,5 +249,99 @@ func TestBaseLabelsNameTheDistribution(t *testing.T) {
 		if b.Label == "" || strings.Contains(strings.ToLower(b.Label), strings.ToLower(b.ID)) {
 			t.Errorf("base %q: label %q must name the distribution, not the code name", b.ID, b.Label)
 		}
+	}
+}
+
+// recommendedTarget is what https://tunaos.org/download tells people who are
+// not sure to pick: Bonito with the Tuna desktop.
+const recommendedTarget = "bonito:tuna:linux/amd64"
+
+// pin puts a well-formed installer pin on a target of the embedded catalog.
+// The values are Ohio's: only their shape matters here.
+func pin(t *testing.T, c *Catalog, id string) {
+	t.Helper()
+	e, ok := c.Entry(id)
+	if !ok {
+		t.Fatalf("%s is not in the snapshot", id)
+	}
+	e.Availability.Available = true
+	e.Installer = json.RawMessage(ohioPinJSON)
+}
+
+// The download page's recommendation is in the catalog output once it has a
+// pinned installer image, although builder-config configures no Tuna desktop
+// (tuna-os/escape-hatch#528). The pin here is a test pin. This proves the rule,
+// not that the published catalog carries a pin for the target: until it does,
+// the app does not offer the target.
+func TestRecommendedTargetOffered(t *testing.T) {
+	c := embeddedOrFail(t)
+	pin(t, c, recommendedTarget)
+	ev := c.Model()
+	tg, ok := c.Lookup(recommendedTarget)
+	if !ok || tg.Installer == nil || tg.Base != "bonito" || tg.Desktop != "tuna" || tg.Edition != "standard" || tg.Hardware != "generic" {
+		t.Fatalf("recommended target not offered: %+v %v", tg, ok)
+	}
+	if last := ev.Desktops[len(ev.Desktops)-1]; last.ID != "tuna" || last.Label == "" || last.Label == last.ID || last.Description == "" {
+		t.Fatalf("Tuna is not a labelled desktop after the configured ones: %+v", ev.Desktops)
+	}
+	if ev.DefaultTarget != c.Config.DefaultSelection.LeafID {
+		t.Fatalf("default target changed to %q", ev.DefaultTarget)
+	}
+}
+
+func TestPinnedDesktops(t *testing.T) {
+	const unlisted = "bonito-rawhide:tuna:linux/amd64"
+	c := embeddedOrFail(t)
+	for _, id := range []string{recommendedTarget, unlisted} {
+		e, ok := c.Entry(id)
+		if !ok {
+			t.Fatalf("%s is not in the snapshot", id)
+		}
+		e.Installer = nil
+	}
+	// The old builder has no configuration for the desktop: no pin, or a
+	// malformed one, means nothing can make this installer.
+	if _, ok := c.Lookup(recommendedTarget); ok {
+		t.Error("unconfigured desktop offered without an installer pin")
+	}
+	e, _ := c.Entry(recommendedTarget)
+	e.Installer = json.RawMessage(`{"ref":"not a ref"}`)
+	if _, ok := c.Lookup(recommendedTarget); ok {
+		t.Error("unconfigured desktop offered with a malformed installer pin")
+	}
+	// A base the picker does not list would leave the desktop with no base
+	// to select.
+	pin(t, c, unlisted)
+	if _, ok := c.Lookup(unlisted); ok {
+		t.Error("unconfigured desktop offered on a base the picker does not list")
+	}
+	pin(t, c, "yellowfin:base:linux/amd64")
+	if _, ok := c.Lookup("yellowfin:base:linux/amd64"); ok {
+		t.Error("desktop-less base image offered")
+	}
+
+	// Pantheon is offered the same way, after Tuna. Leaves are matched by
+	// facet, so this holds for whichever bases ship it.
+	pinned := 0
+	for _, leaf := range c.Guided.Leaves {
+		if d := leaf.Facets["desktop"]; leaf.Source.Kind == "target" && len(d) == 1 && (d[0] == "tuna" || d[0] == "pantheon") {
+			pin(t, c, leaf.Source.TargetKey)
+			pinned++
+		}
+	}
+	ds := c.Model().Desktops
+	if pinned == 0 || len(ds) < 2 || ds[len(ds)-2].ID != "tuna" || ds[len(ds)-1].ID != "pantheon" {
+		t.Fatalf("desktops %+v, want tuna and pantheon last", ds)
+	}
+	if p := ds[len(ds)-1]; p.Label == "" || p.Label == p.ID || p.Description == "" {
+		t.Fatalf("Pantheon has no label or description: %+v", p)
+	}
+
+	// builder-config's own words win once it configures the desktop.
+	if tg, ok := ohioFixture(t).Lookup("ohio:tuna:linux/amd64"); !ok || tg.Desktop != "tuna" {
+		t.Fatalf("configured Tuna desktop not offered: %+v", tg)
+	}
+	if ds := ohioFixture(t).Model().Desktops; len(ds) != 1 || ds[0].Description != "" {
+		t.Fatalf("builder-config's Tuna entry replaced or repeated: %+v", ds)
 	}
 }

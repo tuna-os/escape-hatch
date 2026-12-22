@@ -128,7 +128,7 @@
           "pattern": "^https://raw\\.githubusercontent\\.com/[A-Za-z0-9-]+/[A-Za-z0-9._-]+/[0-9a-f]{40}/[A-Za-z0-9._/-]+\\.(svg|png)$"
         },
         "color": {
-          "description": "The project's brand colour from its bootables.org listing, as #rrggbb. The Windows app uses it as its accent while this image is picked.",
+          "description": "The project's brand colour from its bootables.org listing, as #rrggbb. The Windows and Linux apps use it as their accent while this image is picked.",
           "type": "string", "pattern": "^#[0-9a-f]{6}$"
         },
         "base": { "type": "string" },
@@ -143,6 +143,11 @@
         "backend": {
           "description": "bootc storage backend. composefs-native images need different install handling from classic ostree.",
           "enum": ["ostree", "composefs"]
+        },
+        "held": {
+          "description": "Why no app offers this entry yet, for example an image whose tag is not published. Every generator and app skips an entry that has it, on every platform. Delete the field to offer the entry.",
+          "type": "string",
+          "minLength": 1
         },
         "platforms": {
           "type": "object",

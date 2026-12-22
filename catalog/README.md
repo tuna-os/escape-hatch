@@ -41,6 +41,22 @@ An image is offered only when its platform block carries evidence:
 
 Never set `green` or `verified` from tag enumeration or a green build. Link the run.
 
+## Hold an entry
+
+An entry with a `held` field is in the catalog, but no app offers it. Use it
+when the image is reviewed but its tag is not published yet. The value is the
+reason. The generators and the Linux app skip a held entry on every platform.
+The validator refuses a held entry that is `green` or `verified`.
+
+To offer the entry:
+
+1. Delete `held`.
+2. Copy `catalog.json` to `linux/tunaos_media_writer/data/catalog.json`.
+3. Run `python3 app/catalog_sync.py` in `windows/`.
+4. Add the entry to `wantStatuses` in `windows/app/catalog_sources_test.go`.
+5. If `bootc-migrate/catalog/` lists the image, set `published` to `true` in
+   `sources.json` and `images.json`.
+
 ## Probe an image
 
 Set `mokEnroll` and `bootloader` from the image, not from its name:
@@ -155,7 +171,8 @@ Measured on 2026-12-17:
 | `ublue-os/bluefin:stable` | 3.20 GiB | 6.47 GiB | 30 | No field |
 | `ublue-os/bluefin:lts` | 3.49 GiB | 6.40 GiB | 25 | No field |
 
-We did not measure the TunaOS images. The catalog intake probes with
+`tuna-os/ohio-nvidia:testing` had 4.26 GiB compressed and U = 10.84 GiB on
+2026-12-22, so its value is 40. We did not measure the other TunaOS images. The catalog intake probes with
 `--all-layers`, so a new entry gets the field from the probe.
 
 ## Intake from bootables.org
@@ -245,10 +262,11 @@ listing records (tuna-os/bootables, `docs/logos.md`):
 - `logoDark` links the version for dark backgrounds, when the project has one.
 - `color` is the project's brand colour as `#rrggbb`.
 
-Escape Hatch ships no logo. The Windows app loads each logo from its link and
-shows the letter tile when the link fails to load. The window's accent follows
-the picked system's colour, shaded so that labels stay readable in light and
-dark mode. A system with no colour keeps the person's Windows accent.
+Escape Hatch ships no logo. The Windows and Linux apps load each logo from its
+link and show the letter tile when the link fails to load. The window's accent
+follows the picked system's colour, shaded so that labels stay readable in light
+and dark mode. A system with no colour, and high contrast, keep the person's own
+accent. The Linux app stores each loaded logo in its cache folder.
 
 New entries take these fields from the listing at intake. To bring every
 entry in line with bootables.org, run:

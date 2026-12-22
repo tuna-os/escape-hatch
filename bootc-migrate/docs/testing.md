@@ -42,7 +42,7 @@ The Bluefin sources are `ghcr.io/ublue-os/bluefin:stable` (Fedora 45) and `:lts`
 | bluefin LTS → dakota (xfs+LVM+LUKS, split /var) | worst-case storage stack | active |
 | bluefin LTS → dakota (xfs+LUKS, `bootloader-trial`) | GRUB2 source → systemd-boot one-boot trial, OVMF `BootOrder` swap, kernel-install ESP resync, guarded promotion and undo | added for #382; pending first green run |
 | ublue-os bluefin stable → dakota (`anaconda-btrfs`) | the layout the Bluefin ISO installs (#167 B2): ESP + ext4 `/boot` 2 GiB + btrfs with the subvolumes `root`, `home` and `var`, and an Anaconda fstab. Homes stay on the `home` subvolume and `/var` on the `var` subvolume after the migration | added, non-gating |
-| `lived_in: true` on the two Anaconda cells (`tests/lived-in.sh`) | a lived-in Bluefin (#167 D3-D12): an rpm-ostree layered package that the preflight snapshot must name as not carried over, an administrator with UID 1000 and a second one with UID 1500, rootless podman and distrobox containers, Wi-Fi and WireGuard profiles, hostname, time zone, locale and keymap, a `chrony.conf` edit, dconf settings and a user extension, a CUPS printer, the SSH host keys and Homebrew. The seed writes its expectations to the host, and the check after the migration reads them from there | added, non-gating |
+| `lived_in: true` on the two Anaconda cells (`tests/lived-in.sh`) | a lived-in Bluefin (#167 D3-D12): an rpm-ostree layered package that the preflight snapshot must name as not carried over, an administrator with UID 1000 and a second one with UID 1500, rootless podman and distrobox containers, Wi-Fi and WireGuard profiles, hostname, time zone, locale and keymap, a `chrony.conf` edit, dconf settings and a user extension, a CUPS printer, a fingerprint enrolment (the stored file only: the VM has no reader), the SSH host keys and Homebrew. The seed writes its expectations to the host, and the check after the migration reads them from there | added, non-gating |
 | ublue-os bluefin stable → dakota (`anaconda-btrfs-home`) | Anaconda custom partitioning with `/home` on its own ext4 partition (#167 B6): homes stay on that partition and `/var` on the var subvolume after the migration | added, non-gating |
 | ublue-os bluefin stable → dakota (`anaconda-btrfs+crypt`) | the same layout in LUKS2 with `rd.luks.uuid` and a crypttab line, as the ISO's "encrypt my data" makes it (#167 B3) | added, non-gating |
 | ublue-os bluefin stable → dakota (`anaconda-btrfs+crypt`, `E2E_TPM_UNLOCK=1`) | B3, plus a TPM2 key slot bound to PCR 7 as `ujust setup-luks-tpm-unlock` enrolls it. The source and the migrated system must unlock with no passphrase prompt (#167 B4) | added, non-gating |
@@ -188,11 +188,17 @@ After every reboot into a migrated system, `tests/e2e-health.sh` runs inside the
 - The boot must complete with a valid state (`running` or `degraded`).
 - No unit must fail, except patterns in `E2E_ALLOWED_FAILED_UNITS`. A cell
   sets them in `allowed_failed_units`. The reason for each unit is in
-  `.github/e2e-scenarios.yml`.
+  `.github/e2e-scenarios.yml`. For two known failures, the check
+  prints a WARNING and does not count them. One is a geoclue
+  timeout on Dakota (tuna-os/bootc-migrate#368). The other is the busy
+  metacopy probe in `podman-clean-transient.service`
+  (projectbluefin/media-writer#529). Any other failure of those units still
+  fails the cell.
 - The system bus and logind must answer.
 - For graphical targets, `graphical.target` must be active and the display
   manager must run.
 - Every user and group in the target's `sysusers.d` must resolve.
+- systemd must not report an ordering loop through a `bootc-migrate` unit.
 - On SELinux targets, no denial against `unlabeled_t` files must occur.
   `restorecon -n` must find no new paths to relabel under `/etc` or `/var/home`.
   The harness records existing mislabeled paths before migration.
@@ -263,6 +269,21 @@ cargo build
 python3 tests/tui-e2e-driver.py --mode wizard-expect-failure \
   --binary target/debug/bootc-migrate --target-image quay.io/x/y:z
 ```
+
+### TUI driver unit tests
+
+Run `just test-tui-driver` after a change to `tests/tui-e2e-driver.py`.
+`just check` also runs these tests. They need only Python: no build, terminal
+or VM. `tests/test_tui_e2e_driver.py` gives the driver a prepared screen and a
+simulated child process, and checks that:
+
+- a wait stops when `Migration Failed` appears, unless the caller expects
+  that screen;
+- a wait reports the exit status of a child that ended, also when the pty
+  closes before the status is available;
+- the driver does not send a signal to a child that already ended.
+
+They do not start the TUI. The self-test above and the `tui-migrate` cell do.
 
 ## KVM runner options
 

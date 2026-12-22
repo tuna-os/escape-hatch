@@ -16,6 +16,14 @@
 // purebuild declares punchReader only for Linux: punch_other.go.txt (a plain
 // reader, //go:build !linux) is added to the copy so macOS and Windows build.
 // No tacklebox source file is changed.
+//
+// The installer-image fetcher (tunaos-media-write-medium) is tacklebox's
+// cmd/tacklebox:
+//
+//	go run ./cmd/build-engine -pkg ./cmd/tacklebox -o DIR/tunaos-media-write-medium
+//
+// It is built from a git checkout at the same pin, which this command makes
+// unless -mod names one.
 package main
 
 import (
@@ -26,6 +34,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"runtime"
 	"strings"
 )
 
@@ -37,16 +47,25 @@ var punchOther []byte
 const enginePkg = "./cmd/purebuild"
 
 // writeMediumPkg is tacklebox's full CLI, which carries the write-medium
-// subcommand. It is built with -pkg from a checkout at the pin (-mod): the
+// subcommand. It is built with -pkg from a checkout at the pin: the
 // pinned module zip lacks a nested module its go.mod replaces.
 const writeMediumPkg = "./cmd/tacklebox"
+
+// writeMediumFiles are the files of writeMediumPkg that write-medium needs.
+// The other commands of the package use Linux system calls and do not compile
+// for Windows, so the Windows fetcher is built from these files only.
+var writeMediumFiles = []string{"./cmd/tacklebox/main.go", "./cmd/tacklebox/write_medium.go"}
+
+const tackleboxRepo = "https://github.com/tuna-os/tacklebox.git"
+
+var pseudoVersionRE = regexp.MustCompile(`[.-][0-9]{14}-([0-9a-f]{12})$`)
 
 func main() {
 	out := flag.String("o", "", "output path for the engine binary (required)")
 	goos := flag.String("goos", "", "target GOOS (default: host)")
 	goarch := flag.String("goarch", "", "target GOARCH (default: host)")
 	pkg := flag.String("pkg", enginePkg, "package to build inside the tacklebox source")
-	mod := flag.String("mod", "", "tacklebox source directory (default: the pinned module from the module cache)")
+	mod := flag.String("mod", "", "tacklebox source directory (default: the pinned module from the module cache, or a git checkout at the pin for "+writeMediumPkg+")")
 	shim := flag.Bool("shim", true, "add the !linux punch-reader shim to cmd/purebuild before building")
 	flag.Parse()
 	if *out == "" || flag.NArg() != 0 {
@@ -65,7 +84,21 @@ func run(out, pkg, modDir string, shim bool, goos, goarch string) error {
 		return err
 	}
 	src := modDir
-	if src == "" {
+	if src == "" && pkg == writeMediumPkg {
+		version, err := exec.Command("go", "list", "-m", "-f", "{{.Version}}", "github.com/tuna-os/tacklebox").Output()
+		if err != nil {
+			return fmt.Errorf("read the tacklebox pin: %w", err)
+		}
+		tmp, err := os.MkdirTemp("", "build-engine-")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(tmp)
+		src = filepath.Join(tmp, "tacklebox")
+		if err := checkout(tackleboxRepo, pinnedRevision(strings.TrimSpace(string(version))), src); err != nil {
+			return err
+		}
+	} else if src == "" {
 		if b, err := exec.Command("go", "mod", "download", "github.com/tuna-os/tacklebox").CombinedOutput(); err != nil {
 			return fmt.Errorf("download pinned tacklebox module: %v: %s", err, b)
 		}
@@ -92,7 +125,17 @@ func run(out, pkg, modDir string, shim bool, goos, goarch string) error {
 			return err
 		}
 	}
-	cmd := exec.Command("go", "build", "-trimpath", "-o", out, pkg)
+	targetOS := goos
+	if targetOS == "" {
+		targetOS = runtime.GOOS
+	}
+	args := []string{"build", "-trimpath", "-o", out}
+	if pkg == writeMediumPkg && targetOS == "windows" {
+		args = append(args, writeMediumFiles...)
+	} else {
+		args = append(args, pkg)
+	}
+	cmd := exec.Command("go", args...)
 	cmd.Dir = src
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOWORK=off", "GOFLAGS=-mod=readonly")
@@ -103,6 +146,29 @@ func run(out, pkg, modDir string, shim bool, goos, goarch string) error {
 		cmd.Env = append(cmd.Env, "GOARCH="+goarch)
 	}
 	return cmd.Run()
+}
+
+// pinnedRevision is the git revision a module version names: the commit of a
+// pseudo-version, otherwise the tag.
+func pinnedRevision(version string) string {
+	if m := pseudoVersionRE.FindStringSubmatch(version); m != nil {
+		return m[1]
+	}
+	return version
+}
+
+// checkout clones repo into dst at rev.
+func checkout(repo, rev, dst string) error {
+	for _, args := range [][]string{
+		{"clone", "--quiet", "--filter=blob:none", "--no-checkout", repo, dst},
+		// Embedded files must keep the bytes of the commit on Windows too.
+		{"-C", dst, "-c", "core.autocrlf=false", "checkout", "--quiet", "--detach", rev},
+	} {
+		if b, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			return fmt.Errorf("check out tacklebox %s: %v: %s", rev, err, b)
+		}
+	}
+	return nil
 }
 
 // copyTree copies a module-cache directory (read-only files) into dst with

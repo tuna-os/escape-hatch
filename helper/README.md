@@ -50,9 +50,11 @@ shim.
 
 - `tunaos-media-write-medium[.exe]` — tacklebox's full CLI, which carries the
   `write-medium` subcommand the helper's `medium` step drives. It is built
-  from a checkout at the same pin: `go run ./cmd/build-engine -pkg
-  ./cmd/tacklebox -mod <tacklebox checkout> -shim=false -o
-  DIR/tunaos-media-write-medium`. The pinned module in the module cache
+  from a git checkout at the same pin: `go run ./cmd/build-engine -pkg
+  ./cmd/tacklebox -o DIR/tunaos-media-write-medium`. `build-engine` makes the
+  checkout; `-mod DIR` names an existing one. For Windows it builds only the
+  files that `write-medium` needs, because the other commands use Linux
+  system calls. The pinned module in the module cache
   cannot build it (macos/scripts/build-media-helper.sh says why). The pin
   must carry the signer checks of tuna-os/tacklebox#556, which `medium`
   passes.

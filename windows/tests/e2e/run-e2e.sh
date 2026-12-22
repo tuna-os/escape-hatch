@@ -422,7 +422,7 @@ prepare_status_cli || exit 1
 # 32631919777: last serial byte at 85s of deployer uptime, guest CPU still
 # pulling blobs). Re-running those by hand costs a human round-trip per
 # flake. note_flake records a MACHINE-READABLE verdict beside the artifacts;
-# the workflow reads it and re-dispatches the SAME run ONCE — a retry is a
+# the workflow reads it and the SAME run is rerun ONCE — a retry is a
 # fresh full run that must go green on its own merits. Real failures write
 # no verdict and are never retried: the day this classifier was written,
 # two genuine bugs (a MOK cert ordering bug and a firmware boot-order
@@ -495,7 +495,7 @@ fi
 mkdir -p "$STORAGE_DIR"
 # A previous run's flake verdict must never speak for this run: the retry
 # gate reads this file after the run ends, and a stale one would let a REAL
-# failure inherit a flake classification and get silently re-dispatched.
+# failure inherit a flake classification and get silently rerun.
 rm -f "$STORAGE_DIR/flake-verdict.txt"
 exec 9>"$STORAGE_DIR/.run-e2e.lock"
 if ! flock -n 9; then

@@ -13,7 +13,7 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 
-from . import APP_ID, strings
+from . import APP_ID, logos, strings
 from .catalog import host_platform
 from .controller import Controller, DriveChoice
 from .flow import DriveDestination, FileDestination, Flow, Notice, Part, Source, Stage, Step, error_text
@@ -27,6 +27,7 @@ flowboxchild { padding: 0; border-radius: 12px; }
 flowboxchild:selected { background: none; }
 flowboxchild:selected .desktop-card { box-shadow: inset 0 0 0 2px @accent_bg_color; }
 .done-page image.icon { color: @success_color; }
+.logo { border-radius: 9px; }
 .stage-mark { min-width: 16px; }
 .tag { padding: 2px 8px; border-radius: 99px; background: alpha(@warning_bg_color, 0.2); color: @warning_color; }
 """
@@ -336,7 +337,7 @@ class MainWindow(Adw.ApplicationWindow):
         start_over.connect("clicked", lambda *_: self.flow.start_over())
         for widget in (self.docs_link, self.show_file_button, start_over):
             buttons.append(widget)
-        self.done_status = Adw.StatusPage(icon_name="emblem-ok-symbolic", child=buttons)
+        self.done_status = Adw.StatusPage(icon_name="object-select-symbolic", child=buttons)
         self.done_status.add_css_class("done-page")
         page, _header = _page("done", strings.APP_NAME, self.done_status, can_pop=False)
         return page
@@ -732,6 +733,48 @@ _MIGRATE_PAGES = {
 }
 
 
+# No system is picked yet: the window keeps the person's own accent colour.
+_UNBRANDED = (MigrateStep.PROBING, MigrateStep.UNAVAILABLE, MigrateStep.CHOOSE)
+
+
+class LogoTile(Gtk.Stack):
+    """A system's official logo, unchanged, or the letters of its name
+    while there is none to show."""
+
+    def __init__(self, loader: logos.LogoLoader, size: int, offer: Offer | None = None) -> None:
+        super().__init__(valign=Gtk.Align.CENTER, halign=Gtk.Align.CENTER, overflow=Gtk.Overflow.HIDDEN,
+                         accessible_role=Gtk.AccessibleRole.PRESENTATION)
+        self.add_css_class("logo")
+        self._loader = loader
+        self._link = ""
+        self.offer: Offer | None = None
+        self._letter = Adw.Avatar(size=size, show_initials=True)
+        self._image = Gtk.Image(pixel_size=size)
+        self.add_named(self._letter, "letter")
+        self.add_named(self._image, "logo")
+        if offer is not None:
+            self.show_offer(offer)
+
+    def show_offer(self, offer: Offer) -> None:
+        dark = Adw.StyleManager.get_default().get_dark()
+        link = offer.logo_dark if dark and offer.logo_dark else offer.logo
+        if offer == self.offer and link == self._link:
+            return
+        self.offer = offer
+        self._link = link
+        self._letter.set_text(offer.name.split(" (")[0])
+        self.set_visible_child_name("letter")
+        self._loader.load(link, lambda body: self._loaded(link, body))
+
+    def _loaded(self, link: str, body: bytes) -> None:
+        if link != self._link:
+            return  # another system since
+        texture = logos.texture(link, body)
+        if texture is not None:
+            self._image.set_from_paintable(texture)
+            self.set_visible_child_name("logo")
+
+
 class MigratePages:
     """The "Move this computer to TunaOS" pages, rendered from MigrateFlow.
     Tool output stays under "Technical details" and "Show details"."""
@@ -742,9 +785,19 @@ class MigratePages:
         self.controller = controller
         self._rendered_step: MigrateStep | None = None
         self._rendered_offers: list[Offer] | None = None
+        self._rendered_gpus: tuple[int, ...] = ()  # the graphics cards the rows warn about
         self._rendered_link: Offer | None = None  # the linked offer the rows were marked for
         self.offer_rows: list[Adw.ActionRow] = []  # in flow.visible_offers order
         self._offer_groups: list[Adw.PreferencesGroup] = []  # the group of each offer row
+        self.logos = logos.LogoLoader(lambda done: GLib.idle_add(lambda: done() or GLib.SOURCE_REMOVE))
+        self._offer_logos: list[LogoTile] = []  # one for each offer row
+        # The picked system's logo, on the pages about it.
+        self.picked_logos = [LogoTile(self.logos, 64) for _page_name in ("review", "confirm", "running")]
+        self._brand_style = Gtk.CssProvider()
+        Gtk.StyleContext.add_provider_for_display(
+            Gdk.Display.get_default(), self._brand_style, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        self._brand: str | None = None
+        self.window.add_css_class("branded")
         self.nav = Adw.NavigationView()
         self.pages = {
             "m-start": self._build_start(),
@@ -761,6 +814,10 @@ class MigratePages:
         flow.connect(self._render)
         flow.connect_log(self._append_log)
         self._render(flow)
+        style = Adw.StyleManager.get_default()
+        style.connect("notify::dark", lambda *_: self._restyle())
+        style.connect("notify::high-contrast", lambda *_: self._restyle())
+        window.modes.connect(lambda *_: self._apply_brand())
 
     # -- page construction -------------------------------------------
     def _build_start(self) -> Adw.NavigationPage:
@@ -795,6 +852,9 @@ class MigratePages:
         box.append(self.go_back_group)
         box.append(_label(strings.MIGRATE_CHOOSE_TITLE, "title-1"))
         box.append(_label(strings.MIGRATE_CHOOSE_DESCRIPTION, "dim-label"))
+        # The system that a link named, above the others.
+        self.linked_group = Adw.PreferencesGroup(title=strings.MIGRATE_LINKED_GROUP, visible=False)
+        box.append(self.linked_group)
         self.offers_group = Adw.PreferencesGroup()
         self.no_offers_row = Adw.ActionRow(title=strings.MIGRATE_NO_OFFERS)
         self.offers_group.add(self.no_offers_row)
@@ -812,16 +872,33 @@ class MigratePages:
     def _build_review(self) -> Adw.NavigationPage:
         self.review_stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE)
         self.checking_status = _loading()
+        self.checking_status.set_description(strings.MIGRATE_CHECKING_HINT)
+        self.checking_bar = Gtk.ProgressBar(show_text=True, visible=False)
+        self.checking_status.set_child(Adw.Clamp(maximum_size=360, child=self.checking_bar))
         self.review_stack.add_named(self.checking_status, "checking")
 
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=24, margin_top=24, margin_bottom=24,
                       margin_start=12, margin_end=12)
+        box.append(self.picked_logos[0])
         verdict_group = Adw.PreferencesGroup()
         self.verdict_row = Adw.ActionRow()
         self.verdict_icon = Gtk.Image()
         self.verdict_row.add_prefix(self.verdict_icon)
         verdict_group.add(self.verdict_row)
+        self.gpu_row = Adw.ActionRow(title=strings.MIGRATE_GPU_TITLE)
+        self.gpu_row.add_prefix(Gtk.Image(icon_name="dialog-warning-symbolic"))
+        verdict_group.add(self.gpu_row)
         box.append(verdict_group)
+
+        self.hardware_group = Adw.PreferencesGroup()
+        self.hardware_row = Adw.ActionRow()
+        self.hardware_row.add_prefix(Gtk.Image(icon_name="dialog-warning-symbolic"))
+        self.hardware_group.add(self.hardware_row)
+        self.hardware_accept = Adw.SwitchRow(title=strings.MIGRATE_HARDWARE_ACCEPT,
+                                             subtitle=strings.MIGRATE_HARDWARE_ACCEPT_BODY)
+        self.hardware_accept.connect("notify::active", self._on_accept_hardware)
+        self.hardware_group.add(self.hardware_accept)
+        box.append(self.hardware_group)
 
         self.summary_group = Adw.PreferencesGroup(title=strings.MIGRATE_PLAN_TITLE)
         self.summary_rows: list[Adw.ActionRow] = []
@@ -831,6 +908,17 @@ class MigratePages:
             self.summary_group.add(row)
             self.summary_rows.append(row)
         box.append(self.summary_group)
+        # What is different on this computer, and what the user decides.
+        self.differences_group = Adw.PreferencesGroup(title=strings.MIGRATE_DIFFERENCES_TITLE)
+        self.desktop_row = Adw.ActionRow(subtitle=strings.MIGRATE_DESKTOP_CHANGE_BODY)
+        self.desktop_row.add_prefix(Gtk.Image(icon_name="video-display-symbolic"))
+        self.reset_row = Adw.SwitchRow(subtitle=strings.MIGRATE_RESET_DESKTOP_BODY)
+        self.reset_row.connect("notify::active", self._on_reset_desktop)
+        self.base_row = Adw.ActionRow(title=strings.MIGRATE_BASE_CHANGE, subtitle=strings.MIGRATE_BASE_CHANGE_BODY)
+        self.base_row.add_prefix(Gtk.Image(icon_name="emblem-system-symbolic"))
+        for row in (self.desktop_row, self.reset_row, self.base_row):
+            self.differences_group.add(row)
+        box.append(self.differences_group)
         self.plan_error = _label("", "error", xalign=0)
         box.append(self.plan_error)
 
@@ -856,6 +944,7 @@ class MigratePages:
     def _build_confirm(self) -> Adw.NavigationPage:
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=24, margin_top=24, margin_bottom=24,
                       margin_start=12, margin_end=12)
+        box.append(self.picked_logos[1])
         self.confirm_body = _label("")
         box.append(self.confirm_body)
         group = Adw.PreferencesGroup()
@@ -873,6 +962,7 @@ class MigratePages:
     def _build_running(self) -> Adw.NavigationPage:
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_start=24, margin_end=24,
                       margin_top=24, margin_bottom=12)
+        box.append(self.picked_logos[2])
         self.running_label = _label("", "title-1")
         box.append(self.running_label)
         self.running_bar = Gtk.ProgressBar(margin_top=18)
@@ -905,7 +995,7 @@ class MigratePages:
         self.restart_later_button.connect("clicked", lambda *_: self.window.close())
         buttons.append(reboot)
         buttons.append(self.restart_later_button)
-        self.done_status = Adw.StatusPage(icon_name="emblem-ok-symbolic", title=strings.MIGRATE_DONE_TITLE,
+        self.done_status = Adw.StatusPage(icon_name="object-select-symbolic", title=strings.MIGRATE_DONE_TITLE,
                                           child=buttons)
         self.done_status.add_css_class("done-page")
         page, _header = _page("m-done", strings.MIGRATE_PAGE_TITLE, self.done_status, can_pop=False)
@@ -931,9 +1021,33 @@ class MigratePages:
         page, _header = _page("m-failed", strings.MIGRATE_PAGE_TITLE, self.failed_status, can_pop=False)
         return page
 
+    # -- the picked system's look ------------------------------------
+    def _restyle(self) -> None:
+        """Dark or light mode, or high contrast, changed."""
+        for tile in [*self._offer_logos, *self.picked_logos]:
+            if tile.offer is not None:
+                tile.show_offer(tile.offer)
+        self._apply_brand()
+
+    def _apply_brand(self) -> None:
+        """The picked system's colour is the window's accent from the review
+        on. High contrast keeps the person's own colours."""
+        style = Adw.StyleManager.get_default()
+        offer = self.flow.selected if self.flow.step not in _UNBRANDED else None
+        brand = ""
+        if offer is not None and self.window.modes.mode is Mode.MIGRATE and not style.get_high_contrast():
+            brand = logos.accent_css(offer.color, style.get_dark())
+        if brand != self._brand:
+            self._brand = brand
+            self._brand_style.load_from_data(brand.encode(), -1)
+
     # -- rendering ---------------------------------------------------
     def _render(self, flow: MigrateFlow) -> None:
         step = flow.step
+        if flow.selected is not None:
+            for tile in self.picked_logos:
+                tile.show_offer(flow.selected)
+        self._apply_brand()
         entering = step is not self._rendered_step
         self._rendered_step = step
         name = flow.selected.title if flow.selected else ""
@@ -947,6 +1061,7 @@ class MigratePages:
             self.go_back_group.set_visible(flow.way_back_to is not None)
             self.go_back_row.set_title(GLib.markup_escape_text(flow.go_back_title))
             self.go_back_row.set_sensitive(not flow.busy)
+            self.remove_row.set_visible(flow.way_back_to is not None and flow.way_back_to.removable)
             self.remove_row.set_title(GLib.markup_escape_text(flow.remove_title))
             self.remove_row.set_sensitive(not flow.busy)
             self._fill_offers(flow.visible_offers)
@@ -956,9 +1071,16 @@ class MigratePages:
             self.review_title.set_subtitle(flow.selected.subtitle)
             self.review_page.set_title(name)
             self.checking_status.set_title(strings.MIGRATE_CHECKING.format(name=name))
+            percent = flow.scan_percent
+            self.checking_bar.set_visible(percent is not None)
+            if percent is not None:
+                self.checking_bar.set_fraction(percent / 100)
+                self.checking_bar.set_text(strings.MIGRATE_CHECKING_PERCENT.format(percent=percent))
             self.review_stack.set_visible_child_name("checking")
             self.review_continue.set_sensitive(False)
         elif step is MigrateStep.REVIEW:
+            if entering:
+                self.technical.set_expanded(False)
             self._render_review()
         elif step is MigrateStep.CONFIRM and entering:
             self.confirm_body.set_label(strings.MIGRATE_CONFIRM_BODY.format(name=name, word=name))
@@ -973,7 +1095,9 @@ class MigratePages:
             stage = strings.MIGRATE_STAGES[flow.run_stage].format(name=name)
             self.running_stage.set_label(
                 strings.PROGRESS_STEP.format(current=flow.run_stage + 1, total=RUN_STAGE_COUNT, name=stage))
-            self.running_bar.set_fraction(flow.run_stage / RUN_STAGE_COUNT)
+            # The first stage reads the image, and the tool says how much.
+            part = (flow.scan_percent or 0) / 100 if flow.run_stage == 0 else 0
+            self.running_bar.set_fraction((flow.run_stage + part) / RUN_STAGE_COUNT)
         elif step is MigrateStep.DONE:
             body = f"{strings.MIGRATE_DONE_BODY.format(name=name)}\n\n{flow.way_back}"
             self.done_status.set_description(GLib.markup_escape_text(body))
@@ -991,30 +1115,40 @@ class MigratePages:
             self.window.toasts.add_toast(Adw.Toast(title=notice))
 
     def _fill_offers(self, offers: list[Offer]) -> None:
-        """Proven systems first; the experimental ones last, in their own
-        group and tagged. The system a link named gets a tag of its own."""
+        """The system a link named on top, tagged. Then the proven systems;
+        the experimental ones last, in their own group and tagged."""
         linked = self.flow.linked_offer
-        if offers == self._rendered_offers and linked is self._rendered_link:
+        gpus = self.flow.nvidia_gpus
+        if offers == self._rendered_offers and linked is self._rendered_link and gpus == self._rendered_gpus:
             return
+        self._rendered_gpus = gpus
         self._rendered_offers = offers
         self._rendered_link = linked
         for row, group in zip(self.offer_rows, self._offer_groups):
             group.remove(row)
         self.offer_rows = []
         self._offer_groups = []
+        self._offer_logos = []
         self.no_offers_row.set_visible(not offers)
-        self.experimental_group.set_visible(any(offer.experimental for offer in offers))
+        link = linked if linked in offers else None
+        self.linked_group.set_visible(link is not None)
+        self.offers_group.set_title(strings.MIGRATE_OTHERS_GROUP if link else "")
+        self.experimental_group.set_visible(any(offer.experimental and offer != link for offer in offers))
         for offer in offers:
             row = Adw.ActionRow(title=GLib.markup_escape_text(offer.title), activatable=True)
             # The rule's line first, then what the catalog says about it,
-            # then the code name in small print.
-            subtitle = GLib.markup_escape_text("\n".join(line for line in (offer.subtitle, offer.description) if line))
+            # then a graphics card that does not match, then the code name in
+            # small print.
+            warning = self.flow.gpu_warning(offer)
+            subtitle = GLib.markup_escape_text(
+                "\n".join(line for line in (offer.subtitle, offer.description, warning) if line))
             if offer.code_name:
                 small = f"<small>{GLib.markup_escape_text(offer.code_name)}</small>"
                 subtitle = f"{subtitle}\n{small}" if subtitle else small
             row.set_subtitle(subtitle)
-            if offer.emoji:
-                row.add_prefix(_label(offer.emoji, "title-3", wrap=False))
+            logo = LogoTile(self.logos, 40, offer)
+            row.add_prefix(logo)
+            self._offer_logos.append(logo)
             if linked is not None and offer.id == linked.id:
                 tag = _label(strings.MIGRATE_LINKED, "caption", "tag", wrap=False)
                 tag.set_valign(Gtk.Align.CENTER)
@@ -1023,9 +1157,13 @@ class MigratePages:
                 tag = _label(strings.MIGRATE_EXPERIMENTAL, "caption", "tag", wrap=False)
                 tag.set_valign(Gtk.Align.CENTER)
                 row.add_suffix(tag)
+            if warning:
+                row.add_suffix(Gtk.Image(icon_name="dialog-warning-symbolic"))
             row.add_suffix(Gtk.Image(icon_name="go-next-symbolic"))
             row.connect("activated", lambda _row, o=offer: self.controller.select(o))
             group = self.experimental_group if offer.experimental else self.offers_group
+            if offer == link:
+                group = self.linked_group
             group.add(row)
             self.offer_rows.append(row)
             self._offer_groups.append(group)
@@ -1041,28 +1179,61 @@ class MigratePages:
             self.verdict_row.set_subtitle(GLib.markup_escape_text(plain))
             self.verdict_icon.set_from_icon_name("dialog-warning-symbolic")
             technical.append(scan.error)
+        elif scan.hardware and plan.ok:
+            self.verdict_row.set_title(strings.MIGRATE_HARDWARE)
+            self.verdict_row.set_subtitle(strings.MIGRATE_HARDWARE_BODY)
+            self.verdict_icon.set_from_icon_name("dialog-warning-symbolic")
         elif scan.compatible:
             self.verdict_row.set_title(strings.MIGRATE_COMPATIBLE)
             self.verdict_row.set_subtitle("")
-            self.verdict_icon.set_from_icon_name("emblem-ok-symbolic")
+            self.verdict_icon.set_from_icon_name("object-select-symbolic")
         else:
             self.verdict_row.set_title(strings.MIGRATE_INCOMPATIBLE)
             self.verdict_row.set_subtitle(GLib.markup_escape_text(strings.MIGRATE_INCOMPATIBLE_BODY.format(name=name)))
             self.verdict_icon.set_from_icon_name("dialog-warning-symbolic")
+        warning = flow.gpu_warning(flow.selected) if flow.selected else ""
+        self.gpu_row.set_subtitle(GLib.markup_escape_text(warning))
+        self.gpu_row.set_visible(bool(warning))
         technical.extend(f"- {reason}" for reason in scan.reasons)
         # What happens to this computer, in plain words; only worth reading
         # when the move can go ahead.
         for row, text in zip(self.summary_rows, flow.summary):
             row.set_title(GLib.markup_escape_text(text.format(name=name)))
         self.summary_group.set_visible(scan.compatible is True and plan.ok)
+        self._render_differences(scan.compatible is True and plan.ok)
         self.plan_error.set_label(plan.error if scan.compatible is True else "")
         self.plan_error.set_visible(bool(self.plan_error.get_label()))
         technical.extend(line for line in (plan.text, plan.detail) if line)
         self.technical_label.set_label("\n".join(line for line in technical if line))
         self.technical.set_visible(bool(self.technical_label.get_label()))
-        self.technical.set_expanded(False)
         self.review_continue.set_sensitive(flow.can_continue)
         self.review_stack.set_visible_child_name("review")
+
+    def _render_differences(self, visible: bool) -> None:
+        flow = self.flow
+        change = flow.scan.desktop_change
+        self.desktop_row.set_visible(change is not None)
+        if change is not None:
+            self.desktop_row.set_title(GLib.markup_escape_text(
+                strings.MIGRATE_DESKTOP_CHANGE.format(old=change.old, new=change.new)))
+            self.reset_row.set_title(GLib.markup_escape_text(strings.MIGRATE_RESET_DESKTOP.format(old=change.old)))
+            self.reset_row.set_subtitle(GLib.markup_escape_text(
+                strings.MIGRATE_RESET_DESKTOP_BODY.format(old=change.old)))
+        self.reset_row.set_visible(flow.can_reset_desktop)
+        self.reset_row.set_active(flow.reset_desktop)
+        self.base_row.set_visible(flow.scan.base_change)
+        self.differences_group.set_visible(visible and (change is not None or flow.scan.base_change))
+        self.hardware_row.set_title(GLib.markup_escape_text("\n".join(flow.scan.hardware)))
+        self.hardware_accept.set_active(flow.accept_hardware)
+        self.hardware_group.set_visible(visible and bool(flow.scan.hardware))
+
+    def _on_reset_desktop(self, row: Adw.SwitchRow, _param) -> None:
+        if self.flow.step is MigrateStep.REVIEW and row.get_active() != self.flow.reset_desktop:
+            self.flow.set_reset_desktop(row.get_active())
+
+    def _on_accept_hardware(self, row: Adw.SwitchRow, _param) -> None:
+        if self.flow.step is MigrateStep.REVIEW and row.get_active() != self.flow.accept_hardware:
+            self.flow.set_accept_hardware(row.get_active())
 
     def _update_confirm(self) -> None:
         self.start_button.set_sensitive(self.flow.confirmation_matches(self.confirm_entry.get_text()))

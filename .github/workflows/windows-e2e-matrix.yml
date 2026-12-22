@@ -21,7 +21,7 @@ on:
   schedule:
     # Keep the new Replace Windows cells in hosted nightly coverage without
     # multiplying the existing smoke matrix's runner cost.
-    - cron: '20 6 * * 2'
+    - cron: '21 11 * * 2'
   workflow_dispatch:
     inputs:
       tier:
@@ -39,7 +39,9 @@ on:
         default: false
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  # Scheduled runs share one group (#358). Dispatches keep one each, because
+  # their inputs differ and a pending run is dropped when a newer one queues.
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || (github.event_name == 'schedule' && github.ref) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
