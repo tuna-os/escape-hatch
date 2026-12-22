@@ -433,6 +433,18 @@ else
     echo "  no ownership fixture was seeded; identity checks skipped"
 fi
 
+# ---- 7b. No unit of ours makes an ordering loop --------------------------------
+# systemd breaks a loop by dropping a job, a different one each time, so the
+# system can look healthy in one start and lack a mount in the next (runs
+# 50999753556 and 51016665696).
+loops=$(journalctl -b --no-pager -o cat _PID=1 2>/dev/null | grep 'ordering cycle' | sort -u)
+if printf '%s\n' "$loops" | grep -q 'bootc-migrate'; then
+    bad "a bootc-migrate unit makes an ordering loop, and systemd dropped a job"
+    printf '%s\n' "$loops" | head -6 | sed 's/^/    /'
+else
+    ok "no bootc-migrate unit makes an ordering loop"
+fi
+
 # ---- 8. First-boot verify probe (L1) ------------------------------------------
 # Every migrated deployment stages a probe that checks itself on first boot:
 # home ownership, the target's declared users, a kept machine-id. Its

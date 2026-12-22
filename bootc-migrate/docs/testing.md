@@ -198,6 +198,7 @@ After every reboot into a migrated system, `tests/e2e-health.sh` runs inside the
 - For graphical targets, `graphical.target` must be active and the display
   manager must run.
 - Every user and group in the target's `sysusers.d` must resolve.
+- systemd must not report an ordering loop through a `bootc-migrate` unit.
 - On SELinux targets, no denial against `unlabeled_t` files must occur.
   `restorecon -n` must find no new paths to relabel under `/etc` or `/var/home`.
   The harness records existing mislabeled paths before migration.
