@@ -215,10 +215,26 @@ results.
 
 ## Debug mode
 
-Add `wootc.debug` to the deployer's GRUB entry (press `e` in the boot menu)
-to keep verbose consoles and get a shell instead of the auto-return on
-failure. This is the observed/E2E behavior; normal runs stay calm on
-purpose.
+Choose the debug entry in the boot menu, or add `wootc.debug` to the
+deployer's GRUB entry (press `e` in the boot menu). You then get verbose
+consoles, and a shell instead of the auto-return on failure. Normal runs stay
+calm on purpose.
+
+The shell opens after the deployer has saved its logs to `C:\wootc\logs`,
+recorded the failure and unmounted the Windows volume. If something still
+holds the volume, the console says that `/mnt/ntfs` is still busy and names the
+holder. Then stop the holder and run `umount /mnt/ntfs` before you turn the
+machine off.
+
+A successful install from a debug run also writes the verbose console
+arguments (such as `console=ttyS0,115200`) into the boot entries of the
+installed system. It keeps booting with them, where a normal install boots
+with `quiet`.
+
+`wootc.debug=1` does the same. It also takes the first key from
+`C:\wootc\install\debug_authorized_keys` for root SSH on the installed system.
+The bare flag and the debug entry ignore that file. Use `wootc.debug=1` only
+on a test machine.
 
 ---
 

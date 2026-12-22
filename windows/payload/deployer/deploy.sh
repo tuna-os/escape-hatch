@@ -8,14 +8,14 @@
 # Kernel cmdline args:
 #   wootc.image=ghcr.io/tuna-os/yellowfin:gnome   (required)
 #   wootc.hostname=myhost                          (optional, default: tunaos)
-#   wootc.debug                                     (optional, drops to shell)
 #   wootc.filesystem=xfs|btrfs|ext4                (optional, default: xfs for EL10, btrfs for Fedora)
 #   wootc.luks=none|luks-passphrase|tpm2-luks       (optional)
 #   wootc.luks-passphrase=...                        (optional)
 #   wootc.bootloader=grub2|systemd                   (optional)
 #   wootc.composefs=0|1                              (optional)
 #   wootc.require_bundle=1                           (optional, signed custom image: install only the app's checked bundle)
-#   wootc.debug                                      (optional, drops to shell)
+#   wootc.debug                                      (optional, verbose consoles and a shell on failure)
+#   wootc.debug=1                                    (optional, the same, and accepts the staged debug SSH key)
 #   wootc.debug_ssh_key=<base64 pubkey>              (optional, enables root SSH)
 
 set -Eeuo pipefail
@@ -164,6 +164,59 @@ SCRATCH_LOOP=""
 SCRATCH_IMG=""
 JOURNAL_STREAM_PID=""
 HEARTBEAT_PID=""
+
+# unmount_source <device> [partition prefix]: unmount every mount of the device
+# (or of its partitions), with its children, deepest first.
+unmount_source() {
+    local target
+    awk -v d="$1" -v p="${2:-}" '$1 == d || (p != "" && index($1, p) == 1) {print $2}' /proc/mounts 2>/dev/null \
+        | sort -r | while read -r target; do
+            umount -R "$target" 2>/dev/null || umount -Rl "$target" 2>/dev/null || true
+        done
+}
+
+# unmount_ntfs: release everything that holds a file on /mnt/ntfs open, then
+# unmount it. An attached loop (scratch, root.disk) keeps the volume busy, and
+# a loop that is still mounted or still under a LUKS mapping does not detach.
+# The retries are for a writer that was just stopped (the journal stream).
+# Returns 1 when the volume is still busy; the caller decides what then.
+unmount_ntfs() {
+    local loop holder name target
+    sync || true
+    for loop in $(losetup -ln -O NAME,BACK-FILE 2>/dev/null | awk '$2 ~ /\/mnt\/ntfs\// {print $1}'); do
+        unmount_source "$loop" "${loop}p"
+        for holder in "/sys/class/block/${loop##*/}"/holders/dm-* "/sys/class/block/${loop##*/}"p*/holders/dm-*; do
+            name=$(cat "$holder/dm/name" 2>/dev/null) || continue
+            unmount_source "/dev/mapper/$name"
+            cryptsetup close "$name" 2>/dev/null || true
+        done
+        losetup -d "$loop" 2>/dev/null || true
+    done
+    awk '$2 ~ /^\/mnt\/ntfs\// {print $2}' /proc/mounts 2>/dev/null | sort -r | while read -r target; do
+        umount "$target" 2>/dev/null || umount -l "$target" 2>/dev/null || true
+    done
+    for _ in 1 2 3 4 5; do
+        if umount /mnt/ntfs 2>/dev/null; then return 0; fi
+        sync || true
+        sleep 2
+    done
+    return 1
+}
+
+# Name the holder ON THE SERIAL. The disk post-mortem that could have
+# said what pinned the volume lived in a 14-day artifact and expired
+# before #218 was read; the job log keeps the serial for 90 days.
+report_ntfs_holders() {
+    local line
+    losetup -ln -O NAME,BACK-FILE 2>/dev/null | while read -r line; do
+        err "    holder: loop $line"
+    done
+    awk '$1 ~ /^\/dev\/loop/ || $2 ~ /^\/mnt\/(ntfs|fisherman-target|verify)/ {print $1" on "$2" ("$3")"}' \
+        /proc/mounts 2>/dev/null | while read -r line; do
+        err "    holder: mount $line"
+    done
+}
+
 cleanup() {
     local _rc=$? mount
     wootc_diagnostic_finish "$_rc"
@@ -206,13 +259,18 @@ cleanup() {
     for mount in $(awk '$2 ~ "^/mnt/verify" {print $2}' /proc/mounts 2>/dev/null | sort -r); do
         umount "$mount" 2>/dev/null || true
     done
-    for mount in /mnt/verify /mnt/esp /var/tmp /var/lib/containers /var/fisherman-tmp /mnt/ntfs; do
+    for mount in /mnt/verify /mnt/esp /var/tmp /var/lib/containers /var/fisherman-tmp; do
         mountpoint -q "$mount" 2>/dev/null && umount "$mount" 2>/dev/null || true
     done
     [[ -n "$VERIFY_CRYPT" ]] && cryptsetup close "$VERIFY_CRYPT" 2>/dev/null || true
     [[ -n "$VERIFY_LOOP" ]] && losetup -d "$VERIFY_LOOP" 2>/dev/null || true
     [[ -n "$SCRATCH_LOOP" ]] && losetup -d "$SCRATCH_LOOP" 2>/dev/null || true
     [[ -n "$LOOP_DEV" ]] && losetup -d "$LOOP_DEV" 2>/dev/null || true
+    # Last: the scratch and root.disk loops hold files on this volume open.
+    if mountpoint -q /mnt/ntfs 2>/dev/null && ! unmount_ntfs; then
+        err "  [WARN] /mnt/ntfs is still busy and mounted read-write"
+        report_ntfs_holders
+    fi
     splash_stop
     # On any failure the user must not be left on a frozen "installing"
     # screen. Show the recovery path; technical detail remains in the log.
@@ -227,6 +285,9 @@ cleanup() {
         sleep 6 2>/dev/null || true
     fi
 }
+# Fail with `exit`, never `exec` a shell: exec skips this trap, which records
+# the failure and unmounts the Windows volume. In a debug run deploy-hook.sh
+# opens the shell after this script ends.
 trap cleanup EXIT
 
 # Name the command that aborts the deploy. `set -e` here is silent, and the
@@ -259,6 +320,17 @@ read_cmdline() {
     echo "$default"
 }
 
+# debug_flag [cmdline file]: the value of wootc.debug=<value>, or 1 for the
+# bare word wootc.debug that the debug menu entry passes. An observed run
+# ignores the bare word: the E2E debug entry carries it too, and that run
+# must not change.
+debug_flag() {
+    local source="${1:-/proc/cmdline}" bare=""
+    if [[ -z "$WOOTC_OBSERVED" ]] && grep -qE '(^|[[:space:]])wootc\.debug([[:space:]]|$)' "$source"; then
+        bare=1
+    fi
+    read_cmdline wootc.debug "$bare" "$source"
+}
 
 check_fault_injection() {
     local stage="$1"
@@ -287,7 +359,6 @@ HOSTNAME="$(read_cmdline wootc.hostname tunaos)"
 LUKS_TYPE="$(read_cmdline wootc.luks none)"
 LUKS_PASSPHRASE="$(read_cmdline wootc.luks-passphrase)"
 VAULT_PATH="$(read_cmdline wootc.vault)"
-DEBUG="$(read_cmdline wootc.debug)"
 FAULT="$(read_cmdline wootc.fault)"
 
 # ── Observed vs product mode ────────────────────────────────────────────────
@@ -299,6 +370,10 @@ FAULT="$(read_cmdline wootc.fault)"
 # calmer product behavior below applies only to real users.
 WOOTC_OBSERVED=""
 grep -q 'console=ttyS0' /proc/cmdline 2>/dev/null && WOOTC_OBSERVED=1
+
+DEBUG="$(debug_flag)"
+# Only the explicit wootc.debug=1 accepts the staged root SSH key.
+DEBUG_SSH_OPT_IN="$(read_cmdline wootc.debug)"
 
 # Product: the VGA console is the splash's screen. Tool output (podman,
 # fisherman, dracut) inherits this script's stdout, and on a serial-less
@@ -379,13 +454,14 @@ fi
 DEBUG_SSH_KEY_FILE="/mnt/ntfs/wootc/install/debug_authorized_keys"
 
 # staged_debug_ssh_key <file>: print the first public key of a staged key
-# file, in a debug run (wootc.debug) or an observed run only. The key gives
-# root on the installed system through SSH, and the file is on the Windows
-# volume. A normal install must not take a root login from a file there.
+# file, only with wootc.debug=1 or in an observed run. The key gives root on
+# the installed system through SSH, and the file is on the Windows volume. A
+# normal install must not take a root login from a file there, and neither
+# must the debug menu entry, which passes the bare wootc.debug.
 staged_debug_ssh_key() {
     [[ -f "$1" ]] || return 0
-    if [[ -z "$WOOTC_OBSERVED" && "${DEBUG:-}" != 1 ]]; then
-        log "debug SSH key file $1 ignored: it needs wootc.debug or an observed run" >&2
+    if [[ -z "$WOOTC_OBSERVED" && "$DEBUG_SSH_OPT_IN" != 1 ]]; then
+        log "debug SSH key file $1 ignored: it needs wootc.debug=1 or an observed run" >&2
         return 0
     fi
     grep -E '^(ssh-|ecdsa-|sk-)' "$1" 2>/dev/null | head -1 || true
@@ -406,7 +482,7 @@ fi
 if [[ -z "$IMAGE" ]]; then
     err "wootc.image= not set on kernel command line"
     err "Add wootc.image=ghcr.io/tuna-os/yellowfin:gnome to the GRUB menu entry"
-    if [[ "$DEBUG" ]]; then exec /bin/bash; else exit 1; fi
+    exit 1
 fi
 
 ROOT_DISK_PATH="/wootc/disks/root.disk"
@@ -523,7 +599,7 @@ if [[ -z "$NTFS_PART" ]]; then
     err "scan verdict per device: ${SCAN_REPORT:-<none scanned>}"
     err "final /proc/partitions:"
     cat /proc/partitions >&2 || true
-    if [[ "$DEBUG" ]]; then exec /bin/bash; else exit 1; fi
+    exit 1
 fi
 
 # ── Mount NTFS read-write ───────────────────────────────────────────────────
@@ -532,7 +608,7 @@ if ! mount -t ntfs3 -o rw,force "$NTFS_PART" /mnt/ntfs 2>/dev/null && ! mount -t
     err "cannot mount ${NTFS_PART} read-write — the NTFS volume is likely dirty"
     err "(Windows hibernated, Fast Startup, or an unclean shutdown)."
     err "Boot Windows once, perform a full shutdown, and retry."
-    if [[ "$DEBUG" ]]; then exec /bin/bash; else exit 1; fi
+    exit 1
 fi
 DISK="/mnt/ntfs/wootc/disks/root.disk"
 
@@ -777,7 +853,6 @@ scratch_too_small() {  # <need GiB> <free bytes on the Windows drive>
     err "         Free up space on the Windows drive and run the installer again."
     splash_set "Not enough free space on the Windows drive to unpack the system. Restarting into Windows - free up ${need} GB and try again."
     sleep 5 2>/dev/null || true
-    if [[ "${DEBUG:-}" ]]; then exec /bin/bash; fi
     exit 1
 }
 
@@ -833,7 +908,6 @@ acquire_image() {  # <who is asking>
             err "         fisherman would pull it into the same store and fail the same way."
             splash_set "Not enough free space to unpack the system. Restarting into Windows - free up disk space and try again."
             sleep 5 2>/dev/null || true
-            if [[ "${DEBUG:-}" ]]; then exec /bin/bash; fi
             exit 1
         fi
         [[ "$attempt" -lt 3 ]] && sleep $(( attempt * 10 ))
@@ -950,7 +1024,6 @@ if [[ "$REQUIRE_BUNDLE" == 1 && "$WOOTC_OFFLINE" != 1 ]]; then
     err "  Refusing to download it again here, where its signature cannot be checked."
     splash_set "The checked download of this system is missing. Restarting into Windows - run the installer again."
     sleep 5 2>/dev/null || true
-    if [[ "$DEBUG" ]]; then exec /bin/bash; fi
     exit 1
 fi
 
@@ -973,7 +1046,7 @@ if [[ "$WOOTC_OFFLINE" != 1 ]]; then
             err "Connect a network cable and try again — or reinstall using an installer that downloads the system on Windows first."
             splash_set "No internet connection. Restarting into Windows - connect a network cable and try again."
             sleep 5 2>/dev/null || true
-            if [[ "$DEBUG" ]]; then exec /bin/bash; else exit 1; fi
+            exit 1
         fi
     done
 fi
@@ -1001,7 +1074,7 @@ if ! skopeo inspect --retry-times 3 "docker://${IMAGE}" >/dev/null; then
     log "resolv.conf fallback: $(cat /etc/resolv.conf)"
     if ! skopeo inspect --retry-times 3 "docker://${IMAGE}" >/dev/null; then
         err "cannot reach registry for ${IMAGE} (see skopeo error above)"
-        if [[ "$DEBUG" ]]; then exec /bin/bash; else exit 1; fi
+        exit 1
     fi
 fi
 # Before the first pull: grow the scratch to fit this image, or refuse with
@@ -3917,7 +3990,10 @@ rearm_bootnext
 if [[ "$MOK_QUEUED" == 1 ]]; then
     # The next boot shows firmware's blue "MOK management" screen — scary if
     # unannounced, routine if explained. Hold this screen long enough to read.
-    splash_set "One more one-time step: a blue 'MOK management' screen appears next. Choose Enroll MOK, then Continue, then Yes, and type the password: ${MOK_PASSWORD}"
+    MOK_STEPS="One more one-time step: a blue 'MOK management' screen appears next. Choose Enroll MOK, then Continue, then Yes, and type the password: ${MOK_PASSWORD}"
+    splash_set "$MOK_STEPS"
+    # A debug run has no splash, and nothing else shows these steps.
+    [[ "${DEBUG:-}" != 1 ]] || log "$MOK_STEPS"
     sleep 18 2>/dev/null || true
 elif [[ -n "$WOOTC_OBSERVED" || -n "$WOOTC_REARMED" ]]; then
     splash_set "All set! Starting your new Linux system..."
@@ -3962,31 +4038,12 @@ rm -f "$SCRATCH_IMG"
 # /mnt/fisherman-target is not under /mnt/ntfs, so nothing below ever
 # unmounted it. Unmount every mount sourced from an NTFS-backed loop (the
 # whole device or a partition of it), with its children, BEFORE detaching.
-sync || true
-for _lp in $(losetup -ln -O NAME,BACK-FILE 2>/dev/null | awk '$2 ~ /\/mnt\/ntfs\// {print $1}'); do
-    awk -v lp="$_lp" '$1 == lp || index($1, lp "p") == 1 {print $2}' /proc/mounts 2>/dev/null \
-        | sort -r | while read -r _m; do
-            umount -R "$_m" 2>/dev/null || umount -Rl "$_m" 2>/dev/null || true
-        done
-    losetup -d "$_lp" 2>/dev/null || true
-done
-awk '$2 ~ /^\/mnt\/ntfs\// {print $2}' /proc/mounts 2>/dev/null | sort -r | while read -r _m; do
-    umount "$_m" 2>/dev/null || umount -l "$_m" 2>/dev/null || true
-done
+# unmount_ntfs does all of this; cleanup() uses it on every failure too.
 _ntfs_umounted=false
-for _ in 1 2 3 4 5; do umount /mnt/ntfs 2>/dev/null && { _ntfs_umounted=true; break; }; sync; sleep 2; done
+unmount_ntfs && _ntfs_umounted=true
 if [ "$_ntfs_umounted" != true ]; then
     err "  [WARN] /mnt/ntfs still busy after retries; lazy-detaching so the deploy can reboot into Phase 2"
-    # Name the holder ON THE SERIAL. The disk post-mortem that could have
-    # said what pinned the volume lived in a 14-day artifact and expired
-    # before #218 was read; the job log keeps the serial for 90 days.
-    losetup -ln -O NAME,BACK-FILE 2>/dev/null | while read -r _l; do
-        err "    holder: loop $_l"
-    done
-    awk '$1 ~ /^\/dev\/loop/ || $2 ~ /^\/mnt\/(ntfs|fisherman-target|verify)/ {print $1" on "$2" ("$3")"}' \
-        /proc/mounts 2>/dev/null | while read -r _l; do
-        err "    holder: mount $_l"
-    done
+    report_ntfs_holders
     umount -l /mnt/ntfs 2>/dev/null || true
 fi
 
