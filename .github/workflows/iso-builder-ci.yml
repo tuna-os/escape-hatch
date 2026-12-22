@@ -37,6 +37,9 @@
 # active (#126). Treat a failure as a new finding to diagnose, and still
 # don't "fix" it by raising budgets, which measurement refuted the first time.
 name: CI
+# scripts/start-strict-runs.py reads the target of a dispatched run from this
+# title. Other runs keep GitHub's own title.
+run-name: ${{ github.event_name == 'workflow_dispatch' && (inputs.strict_roundtrip_test && format('strict {0} {1}', inputs.strict_install_mode, inputs.only) || format('dispatch {0}', inputs.only)) || '' }}
 
 # Least-privilege default (iso-builder#117): no job here needs to write
 # anything through GITHUB_TOKEN — artifact upload/download uses its own
