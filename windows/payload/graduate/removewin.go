@@ -515,7 +515,7 @@ func (r *removeWindows) offerReasons(s *rwState, ms []mountEntry, st *rwStatus) 
 	if n, err := r.free(r.p("/")); err == nil && n < rwFreeNeeded {
 		reasons = append(reasons, fmt.Sprintf("Linux has %s free; it needs %s", sizeText(n), sizeText(rwFreeNeeded)))
 	}
-	if why := r.gamesReason(); why != "" {
+	if why := r.gamesReason(true); why != "" {
 		reasons = append(reasons, why)
 	}
 	return reasons
@@ -701,7 +701,7 @@ func (r *removeWindows) convert(s *rwState) (string, error) {
 		// the host volume is mounted even while C: stays locked.
 		return "", refuse("the Windows drive is not open on this start, so the files on it cannot be copied")
 	}
-	if err := r.refuseForGames(); err != nil {
+	if err := r.refuseForGames(true); err != nil {
 		return "", err
 	}
 	devs := hostDevices(ms)
@@ -889,8 +889,17 @@ func contains(xs []string, x string) bool {
 // first in the firmware boot order. Windows stays bootable.
 func (r *removeWindows) detachArm(s *rwState) (string, error) {
 	// Again: the copies of convert take time, and this step can be retried
-	// on a later boot. After it, a game can no longer be copied.
-	if err := r.refuseForGames(); err != nil {
+	// on a later boot, where the bridge can be off already. After it, a game
+	// can no longer be copied.
+	ms, err := r.mounts()
+	if err != nil {
+		return "", err
+	}
+	open, err := r.windowsOpen(ms, s.Room)
+	if err != nil {
+		return "", err
+	}
+	if err := r.refuseForGames(len(open) > 0); err != nil {
 		return "", err
 	}
 	for _, unit := range []string{"wootc-passthrough.service", "wootc-host-bind.service"} {
@@ -1049,8 +1058,9 @@ func (r *removeWindows) deleteWindows(s *rwState) (string, error) {
 	if !samePlan(win, s.Windows) {
 		return "", refuse("the Windows partitions changed since the confirmation")
 	}
-	// The last look before the commit point.
-	if err := r.refuseForGames(); err != nil {
+	// The last look before the commit point. The bridge is off for good here
+	// (verifyDetached), so a game can no longer be copied.
+	if err := r.refuseForGames(false); err != nil {
 		return "", err
 	}
 	if err := r.varFits(ri.Table, win); err != nil {

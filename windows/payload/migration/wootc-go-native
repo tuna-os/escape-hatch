@@ -69,6 +69,9 @@ converted_folders() {
 # native/ folder is missing or a link, or whose state cannot be read. Such a
 # game still reads its files from Windows, so removing Windows loses it. A home
 # that cannot be searched also gives a line: "could not look" is not "no games".
+# Only a missing state.json means "not adopted". The file belongs to a user, so
+# a FIFO or link there must neither hold up the check nor pass it.
+# graduate/removewin_games.go has the same rules: change both.
 # Homes: WOOTC_GN_HOME when set, else every /home and /var/home account.
 adopted_games_not_native() {
     local homes=() h
@@ -79,15 +82,31 @@ adopted_games_not_native() {
     fi
     for h in "${homes[@]}"; do
         python3 -I - "$h" <<'PY' || echo "$(basename "$h"): the game check failed to run"
-import json, os, sys
+import json, os, stat, sys
 home = sys.argv[1]
 user = os.path.basename(home.rstrip('/'))
 games = os.path.join(home, '.local/share/wootc/games')
 def unreadable(error):
     print('%s: cannot look for adopted games, run this as root (%s)' % (user, error))
+def dead_link(path):
+    # True when path is missing because a link on the way to it leads nowhere.
+    part = home
+    for name in os.path.relpath(path, home).split(os.sep):
+        part = os.path.join(part, name)
+        if os.path.islink(part) and not os.path.exists(part):
+            return True
+    return False
+def load(path):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd) as handle:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError('not a regular file')
+        return json.load(handle)
 try:
     names = sorted(os.listdir(games))
 except (FileNotFoundError, NotADirectoryError):
+    if dead_link(games):
+        print('%s: the games folder is behind a link that leads nowhere' % user)
     sys.exit(0)
 except OSError as error:
     unreadable(error)
@@ -95,20 +114,24 @@ except OSError as error:
 for name in names:
     folder = os.path.join(games, name)
     try:
-        with open(os.path.join(folder, 'state.json')) as handle:
-            state = json.load(handle)
+        state = load(os.path.join(folder, 'state.json'))
     except (FileNotFoundError, NotADirectoryError):
+        if dead_link(folder):
+            print('%s: %s — its folder is a link that leads nowhere' % (user, name))
         continue
     except PermissionError as error:
         unreadable(error)
         continue
-    except (OSError, ValueError):
-        print('%s: %s (%s) — state.json unreadable' % (user, name, name))
-        continue
+    except (OSError, ValueError, RecursionError):
+        state = None
     if not isinstance(state, dict):
-        print('%s: %s (%s) — state.json unreadable' % (user, name, name))
-    elif not state.get('nativeAt'):
-        note = '' if state.get('status') == 'ready' else ' — %s: run wootc-games-overlay fresh, then prepare, then native' % state.get('status')
+        print('%s: %s (%s) — state.json unreadable: run wootc-games-overlay fresh, then prepare, then native' % (user, name, name))
+        continue
+    copied = state.get('nativeAt')
+    if type(copied) is not int or copied <= 0:
+        status = state.get('status')
+        note = '' if status == 'ready' else ' — %s: run wootc-games-overlay %sprepare, then native' % (
+            status, '' if status == 'fresh' else 'fresh, then ')
         print('%s: %s (%s)%s' % (user, state.get('title') or name, name, note))
     elif os.path.islink(os.path.join(folder, 'native')) or not os.path.isdir(os.path.join(folder, 'native')):
         print('%s: %s (%s) — the native copy is missing' % (user, state.get('title') or name, name))
@@ -193,6 +216,7 @@ cmd_check() {
             echo "[block] adopted games not verified native — $line"
         done <<<"$pending"
         echo "[block] copy them first: sudo wootc-games-overlay native <linux-user>"
+        echo "[block] or delete a game's folder in ~/.local/share/wootc/games to give it up"
         ok=1
     fi
     # Non-destructive NTFS shrink verification (Phase 3-A gate).

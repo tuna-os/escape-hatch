@@ -204,7 +204,9 @@ goes for good.
   it cannot search a home folder for games. The base files of such a game are
   only on the Windows drive. The message names the games.
   `sudo wootc-games-overlay native <user>` copies them. The engine looks again
-  at each step before it deletes the partitions. No E2E run has tried this.
+  at each step before it deletes the partitions. After the bridge is off, a
+  game can no longer be copied. The message then says so. The person can only
+  delete the folder of the game to give it up. No E2E run has tried this.
 - Linux must have the Windows drive C: itself open. The host volume is not
   enough. On a BitLocker PC, the host volume is the unencrypted volume with
   `root.disk`, and C: can stay locked.

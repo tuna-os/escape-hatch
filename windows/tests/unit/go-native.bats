@@ -1127,3 +1127,62 @@ can_reclaim() {
     WOOTC_GN_FORCE_LOOP=1 run bash "$GN" check
     [ "$status" -eq 0 ]
 }
+
+# blocks_on GAME_ID: `check` ends by itself, fails, and names the game.
+blocks_on() {
+    WOOTC_GN_FORCE_LOOP=1 run timeout 20 bash "$GN" check
+    [ "$status" -eq 1 ] # 124 is a check that hangs
+    [[ "$output" == *"[block]"*"$1"* ]]
+}
+
+@test "check blocks, and does not hang, when state.json is not a regular file" {
+    game_gate_fixture
+    local game="$WOOTC_GN_HOME/.local/share/wootc/games/odd-6"
+    mkdir -p "$game/native"
+    mkfifo "$game/state.json"
+    blocks_on odd-6
+    rm "$game/state.json"
+    ln -s nowhere "$game/state.json"
+    blocks_on odd-6
+    # A link to a good state is refused too, as wootc-graduate does.
+    echo '{"status":"ready","title":"Odd","nativeAt":5}' >"$TMP/state.json"
+    ln -sfn "$TMP/state.json" "$game/state.json"
+    blocks_on odd-6
+    rm "$game/state.json"
+    mkdir "$game/state.json"
+    blocks_on odd-6
+    # Without a state the game is not adopted.
+    rmdir "$game/state.json"
+    WOOTC_GN_FORCE_LOOP=1 run bash "$GN" check
+    [ "$status" -eq 0 ]
+}
+
+@test "check blocks when the games are behind a link that leads nowhere" {
+    game_gate_fixture
+    local share="$WOOTC_GN_HOME/.local/share"
+    mkdir -p "$share/wootc/games"
+    ln -s /nonexistent/disk "$share/wootc/games/moved-7"
+    blocks_on moved-7
+    rm -r "$share/wootc/games"
+    ln -s /nonexistent/disk "$share/wootc/games"
+    blocks_on "$(basename "$WOOTC_GN_HOME")"
+    rm -r "$share/wootc"
+    ln -s /nonexistent/disk "$share/wootc"
+    blocks_on "$(basename "$WOOTC_GN_HOME")"
+}
+
+@test "check blocks on a nativeAt that is not a time" {
+    game_gate_fixture
+    local value
+    for value in '"yes"' true -1 '[1]'; do
+        adopted_game "{\"status\":\"ready\",\"title\":\"Hades\",\"nativeAt\":$value}"
+        blocks_on hades-1
+    done
+}
+
+@test "check blocks on a game that was set aside with fresh" {
+    game_gate_fixture
+    adopted_game '{"status":"fresh","title":"Hades"}'
+    blocks_on hades-1
+    [[ "$output" != *"games-overlay fresh"* ]] # done already; that step would loop
+}

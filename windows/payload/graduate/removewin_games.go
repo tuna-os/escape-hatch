@@ -21,6 +21,28 @@ func noSuchPath(err error) bool {
 	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
 }
 
+// deadLink reports that path is missing below home because a link on the way
+// to it leads nowhere, for example to a disk that is not mounted. Then the
+// games were moved, not given up.
+func deadLink(home, path string) bool {
+	rel, err := filepath.Rel(home, path)
+	if err != nil {
+		return false
+	}
+	part := home
+	for _, name := range strings.Split(rel, string(filepath.Separator)) {
+		part = filepath.Join(part, name)
+		if fi, err := os.Lstat(part); err != nil {
+			return false
+		} else if fi.Mode()&fs.ModeSymlink != 0 {
+			if _, err := os.Stat(part); err != nil {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // gamesOnWindows names each adopted game without a native copy, and each
 // home that could not be searched. The base files of such a game are only on
 // the Windows drive. Its overlay has a device number of its own, so
@@ -58,7 +80,7 @@ func (r *removeWindows) gamesOnWindows() []string {
 func homeGamesOnWindows(home, user string) []string {
 	games, err := os.ReadDir(filepath.Join(home, rwGames))
 	if err != nil {
-		if noSuchPath(err) {
+		if noSuchPath(err) && !deadLink(home, filepath.Join(home, rwGames)) {
 			return nil
 		}
 		return []string{fmt.Sprintf("the games of %s cannot be checked (%v)", user, err)}
@@ -68,7 +90,7 @@ func homeGamesOnWindows(home, user string) []string {
 		dir := filepath.Join(home, rwGames, g.Name())
 		title, native, err := gameState(filepath.Join(dir, "state.json"))
 		if err != nil {
-			if !noSuchPath(err) { // without a state the game is not adopted
+			if !noSuchPath(err) || deadLink(home, dir) { // without a state the game is not adopted
 				out = append(out, fmt.Sprintf("the game %q of %s cannot be checked (%v)", g.Name(), user, err))
 			}
 			continue
@@ -109,19 +131,25 @@ func gameState(path string) (title string, native bool, err error) {
 }
 
 // gamesReason is why the adopted games keep Windows, or "" when none does.
-func (r *removeWindows) gamesReason() string {
+// The copy reads the Windows drive: it is advised only while that is open.
+func (r *removeWindows) gamesReason(driveOpen bool) string {
 	left := r.gamesOnWindows()
 	if len(left) == 0 {
 		return ""
 	}
-	return "games still need the Windows drive: " + strings.Join(left, ", ") +
-		"; copy them with `sudo wootc-games-overlay native <user>`, or delete their folders in ~/" + rwGames + " to give them up"
+	why := "games still need the Windows drive: " + strings.Join(left, ", ")
+	giveUp := "delete their folders in ~/" + rwGames + " to give them up"
+	if !driveOpen {
+		return why + "; the Windows drive is not open in Linux on this start, so they cannot be copied now. " +
+			"Windows stays on the disk. To continue, " + giveUp
+	}
+	return why + "; copy them with `sudo wootc-games-overlay native <user>`, or " + giveUp
 }
 
 // refuseForGames stops a removal that already started: a game can be adopted,
 // or its copy deleted, after the confirmation.
-func (r *removeWindows) refuseForGames() error {
-	if why := r.gamesReason(); why != "" {
+func (r *removeWindows) refuseForGames(driveOpen bool) error {
+	if why := r.gamesReason(driveOpen); why != "" {
 		return refuse("%s", why)
 	}
 	return nil

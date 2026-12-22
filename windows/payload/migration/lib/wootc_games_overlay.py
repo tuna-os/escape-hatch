@@ -16,7 +16,9 @@ Wine/Proton prefix that holds a copy of the game's save folders. The lower layer
 is the read-only game folder under /run/wootc/host. Nothing is written there:
 Linux writes go to upper/. The game version (a fingerprint of the lower layer) is
 recorded at adoption. When Windows changes it later, the old upper layer is not
-mounted until `fresh` sets it aside. No network, no registry, no launcher files.
+mounted until `fresh` sets it aside. `fresh` keeps a state.json with status "fresh":
+wootc-go-native and wootc-graduate take a missing state.json to mean "not adopted"
+and would let Windows go. No network, no registry, no launcher files.
 """
 import contextlib
 import ctypes
@@ -95,22 +97,41 @@ def account_for(home, account):
 
 
 def read_json(home, relative):
-    """Read a user-side JSON file through the no-symlink, owner-checked path."""
+    """Read a user-side JSON object through the no-symlink, owner-checked path.
+
+    None when the file is missing, or holds anything but a JSON object."""
+    raw = home.read(relative)
     try:
-        raw = home.read(relative)
-        return json.loads(raw) if raw is not None else None
-    except ValueError as error:
-        if isinstance(error, Refusal):
-            raise
+        value = json.loads(raw) if raw is not None else None
+    except (ValueError, RecursionError):
         return None
+    return value if isinstance(value, dict) else None
+
+
+def read_state(home, identifier):
+    """The state.json of a game, or None when it has none: the game is not adopted.
+
+    A state.json that cannot be used raises Refusal. It must never read as "not
+    adopted": the game may have an old upper layer and still need Windows."""
+    relative = f'{GAMES}/{identifier}/state.json'
+    try:
+        state = read_json(home, relative)
+        if state is not None or home.read(relative) is None:
+            return state
+        problem = 'not a JSON object'
+    except (OSError, Refusal) as error:
+        problem = str(error)
+    raise Refusal(f'state.json cannot be used ({problem}); run fresh for {identifier}, then prepare')
 
 
 def native_ready(home, root, state):
     """True when state records a native copy and native/ is really there.
 
     The user can delete native/ to free space, so nativeAt alone proves nothing.
-    A link in its place is refused: it could point at the Windows drive."""
-    if not isinstance(state, dict) or not state.get('nativeAt'):
+    A link in its place is refused: it could point at the Windows drive.
+    wootc-go-native and removewin_games.go accept the same nativeAt: a time."""
+    copied = state.get('nativeAt') if isinstance(state, dict) else None
+    if type(copied) is not int or copied <= 0:
         return False
     try:
         with home.directory(f'{root}/native', create=False):
@@ -178,37 +199,42 @@ def prepare(home_path, host, user, account=None):
     home = safety.Home(account_for(home_path, account))
     try:
         record = read_json(home, RECORD) or {}
-        result = {'games': [], 'skipped': []}
+        result = {'games': [], 'skipped': [], 'failed': []}
+        with home.directory(GAMES):  # unusable for one game is unusable for all: stop here
+            pass
         for game in record.get('games') or []:
             title = game.get('title')
-            lower, reason = game_lower(host, game)
-            if lower is None:
-                result['skipped'].append({'title': title, 'reason': reason})
-                continue
             identifier = game_id(game)
             root = f'{GAMES}/{identifier}'
-            for name in ('upper', 'work', 'merged'):
-                with home.directory(f'{root}/{name}'):
-                    pass
-            version = fingerprint(lower)
-            state = read_json(home, f'{root}/state.json') or {}
-            status = 'ready'
-            if state.get('version') and state['version'] != version:
-                status = 'stale'
-            entry = {'id': identifier, 'title': title, 'lower': str(lower),
-                     'version': state.get('version') or version, 'currentVersion': version, 'status': status}
-            if status == 'ready':
-                prefix_user = f'{root}/prefix/drive_c/users/{user}'
-                with home.directory(prefix_user):
-                    pass
-                entry['saves'] = copy_saves(game, record.get('saveFolders') or [], home, prefix_user, host)
-            entry['adoptedAt'] = state.get('adoptedAt') or int(time.time())
-            if native_ready(home, root, state):
-                for key in ('nativeAt', 'nativePath'):
-                    if state.get(key):
-                        entry[key] = state[key]
-            home.record(f'{root}/state.json', entry)
-            result['games'].append(entry)
+            try:
+                lower, reason = game_lower(host, game)
+                if lower is None:
+                    result['skipped'].append({'title': title, 'reason': reason})
+                    continue
+                state = read_state(home, identifier) or {}
+                for name in ('upper', 'work', 'merged'):
+                    with home.directory(f'{root}/{name}'):
+                        pass
+                version = fingerprint(lower)
+                status = 'ready'
+                if state.get('version') and state['version'] != version:
+                    status = 'stale'
+                entry = {'id': identifier, 'title': title, 'lower': str(lower),
+                         'version': state.get('version') or version, 'currentVersion': version, 'status': status}
+                if status == 'ready':
+                    prefix_user = f'{root}/prefix/drive_c/users/{user}'
+                    with home.directory(prefix_user):
+                        pass
+                    entry['saves'] = copy_saves(game, record.get('saveFolders') or [], home, prefix_user, host)
+                entry['adoptedAt'] = state.get('adoptedAt') or int(time.time())
+                if native_ready(home, root, state):
+                    for key in ('nativeAt', 'nativePath'):
+                        if state.get(key):
+                            entry[key] = state[key]
+                home.record(f'{root}/state.json', entry)
+                result['games'].append(entry)
+            except (OSError, Refusal) as error:
+                result['failed'].append({'id': identifier, 'title': title, 'error': str(error)})
         return result
     finally:
         home.close()
@@ -304,14 +330,21 @@ def umount(home_path, account=None, unmounter=system_umount, mounted=is_mounted)
 
 
 def fresh(home_path, host, identifier, account=None):
-    """Set the old upper layer aside and adopt the current version of the game."""
+    """Set the old layers aside, so that prepare adopts the current version of the game.
+
+    The game keeps a state.json (status "fresh", no version): its base files are
+    still only on Windows. An unusable state.json is set aside like the layers."""
     if not IDENTIFIER.fullmatch(identifier):
         raise ValueError('unknown game: ' + identifier)
     home = safety.Home(account_for(home_path, account))
     root = f'{GAMES}/{identifier}'
     try:
-        entry = read_json(home, f'{root}/state.json')
-        if not entry:
+        try:
+            entry = read_state(home, identifier)
+            usable = True
+        except Refusal:
+            entry, usable = {}, False
+        if entry is None:
             raise ValueError('unknown game: ' + identifier)
         stamp = time.strftime('%Y%m%dT%H%M%S')
         with home.directory(root, create=False) as base:
@@ -327,7 +360,14 @@ def fresh(home_path, host, identifier, account=None):
                 if name != 'native':
                     with home.directory(f'{root}/{name}'):
                         pass
-            os.unlink('state.json', dir_fd=base)
+            # Last, and in one step: a run that stops earlier keeps the old state,
+            # and at no moment is there no state.json.
+            state = {'id': identifier, 'title': entry.get('title') or identifier, 'status': 'fresh'}
+            if usable:
+                home.record(f'{root}/state.json', state)
+            else:
+                home.record(f'{root}/state.json.old-{stamp}', state)
+                safety.exchange(base, f'state.json.old-{stamp}', 'state.json')
         return entry
     finally:
         home.close()
@@ -378,13 +418,10 @@ def left_inventory(home, seen):
             continue
         title = name
         try:
-            if home.read(f'{root}/state.json') is None:
+            state = read_state(home, name)
+            if state is None or native_ready(home, root, state):
                 continue
-            state = read_json(home, f'{root}/state.json')
-            if native_ready(home, root, state):
-                continue
-            if isinstance(state, dict):
-                title = state.get('title') or name
+            title = state.get('title') or name
             discard_partial(home, root)
             error = ('the game is no longer in the list of Windows games; install it again in Windows, '
                      f'or delete {home.path / root} to give it up')
@@ -461,7 +498,6 @@ def native(home_path, host, account=None, free=None):
         record = read_json(home, RECORD) or {}
         for game in record.get('games') or []:
             title = game.get('title')
-            lower, reason = game_lower(host, game)
             identifier = game_id(game)
             seen.add(identifier)
             root = f'{GAMES}/{identifier}'
@@ -471,21 +507,23 @@ def native(home_path, host, account=None, free=None):
                 result['failed'].append({'id': identifier, 'title': title,
                                          'error': f'cannot delete {home.path / root}/native.partial: {error}'})
                 continue
-            state = read_json(home, f'{root}/state.json') or {}
-            if native_ready(home, root, state):
-                result['skipped'].append({'id': identifier, 'title': title, 'reason': 'already native',
-                                          'nativePath': state.get('nativePath')})
-                continue
-            if lower is None:
-                if state:  # without a state the game was never adopted
-                    result['failed'].append({'id': identifier, 'title': title, 'error': reason})
-                continue
-            if state.get('status') != 'ready':
-                result['failed'].append({'id': identifier, 'title': title,
-                                         'error': 'Windows changed the game; run fresh and prepare first'
-                                         if state else 'the game is not prepared; run prepare first'})
-                continue
             try:
+                state = read_state(home, identifier)
+                if native_ready(home, root, state):
+                    result['skipped'].append({'id': identifier, 'title': title, 'reason': 'already native',
+                                              'nativePath': state.get('nativePath')})
+                    continue
+                lower, reason = game_lower(host, game)
+                if lower is None:
+                    if state is not None:  # without a state the game was never adopted
+                        result['failed'].append({'id': identifier, 'title': title, 'error': reason})
+                    continue
+                if state is None or state.get('status') != 'ready':
+                    result['failed'].append({'id': identifier, 'title': title,
+                                             'error': 'the game is not prepared; run prepare first'
+                                             if state is None or state.get('status') == 'fresh'
+                                             else 'Windows changed the game; run fresh and prepare first'})
+                    continue
                 if fingerprint(lower) != state.get('version'):
                     result['failed'].append({'id': identifier, 'title': title,
                                              'error': 'Windows changed the game; run fresh and prepare first'})

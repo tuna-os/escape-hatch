@@ -16,6 +16,7 @@ from pathlib import Path
 import re
 import shutil
 import stat
+import subprocess
 import tempfile
 import unittest
 from unittest import mock
@@ -581,6 +582,156 @@ class Overlay(unittest.TestCase):
         state = json.loads((root / 'state.json').read_text())
         self.assertTrue(state['nativeAt'])
         self.assertEqual(state['nativePath'], str(root / 'native'))
+
+    def second_game(self):
+        """A second adoptable game, so that a test can see that one bad game does not stop it."""
+        self.writable()
+        other = self.host / 'Games' / 'Celeste'
+        other.mkdir()
+        (other / 'Celeste.exe').write_bytes(b'MZ')
+        self.record['games'].append({'launcher': 'itch', 'title': 'Celeste', 'launcherId': None,
+                                     'path': str(other), 'state': 'found', 'antiCheat': []})
+        (self.home / '.config/wootc/bridge-games.json').write_text(json.dumps(self.record))
+        return overlay.game_id(self.record['games'][-1])
+
+    @staticmethod
+    def unusable_states():
+        """Every kind of state.json that no command can use: name -> how to make it."""
+        def hard_link(path):
+            path.write_text('{"status": "ready"}')
+            os.link(path, path.parent / 'other-name')
+        return {
+            'folder': lambda path: path.mkdir(),
+            'hard link': hard_link,
+            'dangling link': lambda path: path.symlink_to('nowhere'),
+            'fifo': lambda path: os.mkfifo(path),
+            'list': lambda path: path.write_text('[1]'),
+            'null': lambda path: path.write_text('null'),
+            'cut off': lambda path: path.write_text('{"status": "rea'),
+            'not text': lambda path: path.write_bytes(b'\xff\xfe'),
+            'nested too deep': lambda path: path.write_text('[' * 200000),
+        }
+
+    @staticmethod
+    def remove(path):
+        if path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path)
+        else:
+            path.unlink(missing_ok=True)
+        (path.parent / 'other-name').unlink(missing_ok=True)
+
+    def test_one_unusable_state_does_not_stop_the_other_games(self):
+        good = self.second_game()
+        bad, root = self.adopted_root()
+        other = root.parent / good
+        for name, make in self.unusable_states().items():
+            with self.subTest(state=name):
+                self.remove(root / 'state.json')
+                make(root / 'state.json')
+                self.remove(other / 'native')
+                prepared = self.run_prepare()
+                self.assertEqual([g['id'] for g in prepared['games']], [good])
+                self.assertEqual([(g['id'], g['title']) for g in prepared['failed']], [(bad['id'], 'Hades')])
+                self.mounts.clear()
+                self.assertEqual(overlay.mount(self.home, self.host, mounter=self.record_mount), [good])
+                result = overlay.native(self.home, self.host)
+                self.assertEqual([g['id'] for g in result['copied']], [good])
+                self.assertEqual([(g['id'], g['title']) for g in result['failed']], [(bad['id'], 'Hades')])
+                self.assertIn('state.json', result['failed'][0]['error'])
+                self.assertFalse((root / 'native').exists())
+
+    def test_unusable_state_is_reported_when_the_windows_folder_is_gone(self):
+        entry, root = self.adopted_root()
+        self.writable()
+        shutil.rmtree(self.host / 'Games')
+        (root / 'state.json').write_text('[1]')
+        self.assertEqual([g['id'] for g in overlay.native(self.home, self.host)['failed']], [entry['id']])
+        (self.home / '.config/wootc/bridge-games.json').write_text('{"games": []}')
+        self.assertEqual([g['id'] for g in overlay.native(self.home, self.host)['failed']], [entry['id']])
+
+    def test_fresh_repairs_an_unusable_state_and_keeps_the_old_layer(self):
+        entry, root = self.adopted_root()
+        for name, make in self.unusable_states().items():
+            with self.subTest(state=name):
+                for old in root.glob('*.old-*'):
+                    self.remove(old)
+                self.remove(root / 'state.json')
+                make(root / 'state.json')
+                (root / 'upper/settings.ini').write_text('k=v')
+                overlay.fresh(self.home, self.host, entry['id'])
+                self.assertEqual(json.loads((root / 'state.json').read_text())['status'], 'fresh')
+                self.assertEqual(len(list(root.glob('upper.old-*/settings.ini'))), 1)
+                self.assertEqual(self.run_prepare()['games'][0]['status'], 'ready')
+                self.assertEqual(len(overlay.native(self.home, self.host)['copied']), 1)
+
+    def test_a_game_that_cannot_be_read_does_not_stop_prepare(self):
+        good = self.second_game()
+        fingerprint = overlay.fingerprint
+
+        def broken(lower):
+            if Path(lower) == self.game:
+                raise OSError(errno.EIO, 'Input/output error')
+            return fingerprint(lower)
+        with mock.patch.object(overlay, 'fingerprint', broken):
+            result = self.run_prepare()
+        self.assertEqual([g['id'] for g in result['games']], [good])
+        self.assertEqual([g['title'] for g in result['failed']], ['Hades'])
+
+    def test_a_native_mark_that_is_not_a_time_is_not_a_copy(self):
+        # The gates that keep Windows want a number; `native` must then copy.
+        entry, root = self.adopted_root()
+        for mark in ('yes', True, -1, [1]):
+            with self.subTest(mark=mark):
+                self.remove(root / 'native')
+                (root / 'native').mkdir()
+                state = json.loads((root / 'state.json').read_text())
+                (root / 'state.json').write_text(json.dumps({**state, 'nativeAt': mark}))
+                self.assertEqual(len(overlay.native(self.home, self.host)['copied']), 1)
+
+    def gate(self):
+        """`wootc-go-native check` for this home, on a system where only a game can block."""
+        conf = Path(self.tmp.name) / 'host-esp.conf'
+        conf.write_text('BOOTLOADER=grub\n')
+        env = {**os.environ, 'WOOTC_GN_HOSTCONF': str(conf), 'WOOTC_GN_HOME': str(self.home),
+               'WOOTC_GN_FORCE_LOOP': '1'}
+        return subprocess.run(['bash', str(ROOT / 'payload/migration/wootc-go-native'), 'check'],
+                              env=env, capture_output=True, text=True, timeout=60)
+
+    def test_fresh_does_not_open_the_gate_that_keeps_windows(self):
+        self.assertEqual(self.gate().returncode, 0)
+        entry, root = self.adopted_root()
+        (root / 'upper/save.dat').write_text('mine')
+        self.writable()
+        (self.game / 'data.pak').write_bytes(b'y' * 200)
+        self.assertEqual(self.run_prepare()['games'][0]['status'], 'stale')
+        self.assertNotEqual(self.gate().returncode, 0)
+
+        overlay.fresh(self.home, self.host, entry['id'])
+        after_fresh = self.gate()
+        self.assertNotEqual(after_fresh.returncode, 0)
+        self.assertIn(entry['id'], after_fresh.stdout)
+        state = json.loads((root / 'state.json').read_text())
+        self.assertEqual((state['status'], state['title']), ('fresh', 'Hades'))
+        self.assertEqual(overlay.mount(self.home, self.host, mounter=self.record_mount), [])
+        waiting = overlay.native(self.home, self.host)
+        self.assertEqual([g['id'] for g in waiting['failed']], [entry['id']])
+        self.assertIn('prepare', waiting['failed'][0]['error'])
+
+        ready = self.run_prepare()['games'][0]
+        self.assertEqual((ready['status'], ready['version']), ('ready', overlay.fingerprint(self.game)))
+        self.assertNotEqual(self.gate().returncode, 0)
+        self.assertEqual(len(overlay.native(self.home, self.host)['copied']), 1)
+        self.assertEqual(self.gate().returncode, 0)
+
+    def test_fresh_game_that_prepare_skips_still_blocks(self):
+        entry, root = self.adopted_root()
+        overlay.native(self.home, self.host)
+        overlay.fresh(self.home, self.host, entry['id'])
+        self.writable()
+        shutil.rmtree(self.host / 'Games')
+        self.assertEqual(self.run_prepare()['games'], [])
+        self.assertNotEqual(self.gate().returncode, 0)
+        self.assertEqual([g['id'] for g in overlay.native(self.home, self.host)['failed']], [entry['id']])
 
     def test_service_orders_after_host_bind_and_stops_before_it(self):
         text = (ROOT / 'payload/migration/wootc-games-overlay@.service').read_text()

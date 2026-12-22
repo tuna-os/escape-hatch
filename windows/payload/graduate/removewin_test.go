@@ -945,6 +945,24 @@ func TestRemoveWindowsIsNotOfferedWhileAGameNeedsWindows(t *testing.T) {
 		"the state is not a file": {func(fx *rwFixture) {
 			os.MkdirAll(fx.path("var/home/alice/.local/share/wootc/games/hades-1/state.json"), 0o755)
 		}, "hades-1"},
+		"set aside with fresh": {func(fx *rwFixture) {
+			fx.adoptedGame("alice", "hades-1", `{"status":"fresh","title":"Hades"}`, false)
+			writeFile(t, fx.path("var/home/alice/.local/share/wootc/games/hades-1/upper.old-1/save.dat"), nil)
+		}, "Hades"},
+		"the state is a link to nowhere": {func(fx *rwFixture) {
+			fx.adoptedGame("alice", "hades-1", `{}`, true)
+			state := fx.path("var/home/alice/.local/share/wootc/games/hades-1/state.json")
+			os.Remove(state)
+			os.Symlink("nowhere", state)
+		}, "hades-1"},
+		"the game folder is a link to nowhere": {func(fx *rwFixture) {
+			os.MkdirAll(fx.path("var/home/alice/.local/share/wootc/games"), 0o755)
+			os.Symlink("/nonexistent/disk", fx.path("var/home/alice/.local/share/wootc/games/hades-1"))
+		}, "hades-1"},
+		"the games are behind a link to nowhere": {func(fx *rwFixture) {
+			os.MkdirAll(fx.path("var/home/bob/.local/share"), 0o755)
+			os.Symlink("/nonexistent/disk", fx.path("var/home/bob/.local/share/wootc"))
+		}, "bob"},
 		// A link to itself fails for root too, unlike a mode of 0.
 		"the home cannot be searched": {func(fx *rwFixture) {
 			os.MkdirAll(fx.path("var/home/bob/.local/share/wootc"), 0o755)
@@ -1030,6 +1048,10 @@ func TestAGameAdoptedAfterTheConfirmationStopsTheRemoval(t *testing.T) {
 			if !errors.As(err, &ref) || !strings.Contains(ref.msg, "Hades") {
 				t.Fatalf("not refused by name: %v", err)
 			}
+			// Once the bridge is off, no command can copy the game.
+			if advised := strings.Contains(ref.msg, "wootc-games-overlay native"); advised != (stage != "detached") {
+				t.Fatalf("at %s, copy advised = %v: %s", stage, advised, ref.msg)
+			}
 			if s := fx.state(); s.Stage != stage || !strings.Contains(s.Reason, "Hades") {
 				t.Fatalf("state %+v", s)
 			}
@@ -1041,5 +1063,26 @@ func TestAGameAdoptedAfterTheConfirmationStopsTheRemoval(t *testing.T) {
 				t.Fatalf("did not continue after the copy: %v", err)
 			}
 		})
+	}
+}
+
+// A detach that failed halfway is retried on a later boot, where the bridge is
+// already off: the copy cannot work there either.
+func TestTheCopyIsNotAdvisedWhenARetriedDetachHasNoWindowsDrive(t *testing.T) {
+	fx := newRWFixture(t)
+	fx.r.Drive = true
+	s, err := fx.r.start()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Stage, err = fx.r.convert(s); err != nil {
+		t.Fatal(err)
+	}
+	fx.mountinfo(mRoot)
+	fx.adoptedGame("alice", "hades-1", `{"title":"Hades"}`, false)
+	var ref refusal
+	if _, err := fx.r.detachArm(s); !errors.As(err, &ref) || !strings.Contains(ref.msg, "Hades") ||
+		strings.Contains(ref.msg, "wootc-games-overlay native") {
+		t.Fatalf("%v", err)
 	}
 }
