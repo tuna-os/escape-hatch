@@ -115,6 +115,23 @@ def test_action_from_uri_invalid(uri):
         action_from_uri(uri)
 
 
+# urlsplit itself refuses these with a plain ValueError. The app catches only
+# LinkError, its subclass, so the exact type matters.
+@pytest.mark.parametrize("parse", [action_from_uri, link_from_uri, migrate_from_uri, target_from_uri, cell_and_digest])
+@pytest.mark.parametrize(
+    "uri",
+    [
+        "tunaos-media-writer://[build]?target=a%3Ab%3Alinux%2Famd64",
+        "tunaos-media-writer://[migrate]?image=ohio",
+        "tunaos-media-writer://[build?target=a%3Ab%3Alinux%2Famd64",
+    ],
+)
+def test_malformed_action_is_a_link_error(parse, uri):
+    with pytest.raises(ValueError) as caught:
+        parse(uri)
+    assert caught.type is LinkError
+
+
 @pytest.mark.parametrize(
     "value",
     ["yellowfin:gnome:linux/amd64", "albacore:gnome-hwe:linux/amd64/v2", "flounder-sid:xfce:linux/arm64"],
