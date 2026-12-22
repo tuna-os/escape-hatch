@@ -98,7 +98,7 @@ func newWindowsNativeMaintenanceHost(app *App, user *nativeOriginalUser, session
 			}
 			return user.revalidateToken()
 		},
-		run: func(plan NativeMaintenancePlan) error { return runNativeMaintenance(app, plan) },
+		run: func(plan NativeMaintenancePlan) (string, error) { return runNativeMaintenance(app, plan) },
 	}
 }
 

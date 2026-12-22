@@ -188,7 +188,13 @@ internal static class NativeProtocol
             case "E2EDriveReport" or "E2EDriveReady":
                 if (result.ValueKind != JsonValueKind.Null) throw new InvalidDataException("Drive report returned an unexpected result");
                 return default!;
-            case "ConfirmNativeInstall" or "CancelInstall" or "Reboot" or "ConfirmNativeMaintenance" or "ConfirmNativeVMAction":
+            case "ConfirmNativeMaintenance":
+                // null, or the engine's notice about the finished action.
+                if (result.ValueKind == JsonValueKind.Null) return default!;
+                if (result.ValueKind != JsonValueKind.String || result.GetString() is not { Length: > 0 and <= 1024 } notice)
+                    throw new InvalidDataException("Maintenance action returned an unexpected result");
+                return (T)(object)notice;
+            case "ConfirmNativeInstall" or "CancelInstall" or "Reboot" or "ConfirmNativeVMAction":
                 if (result.ValueKind != JsonValueKind.Null) throw new InvalidDataException("Install action returned an unexpected result");
                 return default!;
             default:

@@ -71,7 +71,8 @@ func headlessUninstall(args []string) int {
 		RemovePartition: *removePartition,
 		RemoveLinux:     *removeLinux,
 	}
-	if err := uninstallWith(context.Background(), opts); err != nil {
+	notice, err := uninstallWith(context.Background(), opts)
+	if err != nil {
 		fmt.Fprintf(os.Stderr, "uninstall: %v\n", err)
 		if errors.Is(err, ErrLinuxInRoom) {
 			return exitLinuxInRoom
@@ -79,6 +80,9 @@ func headlessUninstall(args []string) int {
 		return 1
 	}
 	fmt.Println("uninstalled")
+	if notice != "" {
+		fmt.Println(notice)
+	}
 	return 0
 }
 
@@ -450,11 +454,15 @@ func headlessRecover(args []string) int {
 	}
 
 	if *remove {
-		if err := uninstall(context.Background()); err != nil {
+		notice, err := uninstall(context.Background())
+		if err != nil {
 			fmt.Fprintf(os.Stderr, "recover remove: %v\n", err)
 			return 1
 		}
 		fmt.Println("removed")
+		if notice != "" {
+			fmt.Println(notice)
+		}
 		return 0
 	}
 

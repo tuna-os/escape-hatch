@@ -645,7 +645,7 @@ func (a *App) ExistingInstallFound() bool {
 
 // Uninstall removes the BCD entry and C:\wootc\ (except root.vhdx which the
 // user must delete separately to avoid accidental data loss).
-func (a *App) Uninstall() error {
+func (a *App) Uninstall() (string, error) {
 	return uninstall(a.ctx)
 }
 
@@ -753,8 +753,9 @@ type UninstallOptions struct {
 	RemoveLinux bool `json:"removeLinux,omitempty"`
 }
 
-// UninstallWith performs a configurable uninstall.
-func (a *App) UninstallWith(opts UninstallOptions) error {
+// UninstallWith performs a configurable uninstall. The string is a notice for
+// the person after a successful removal, or "".
+func (a *App) UninstallWith(opts UninstallOptions) (string, error) {
 	return uninstallWith(a.ctx, opts)
 }
 

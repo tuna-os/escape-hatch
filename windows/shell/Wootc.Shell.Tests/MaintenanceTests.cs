@@ -30,10 +30,11 @@ public sealed class MaintenanceGateTests
             Plans.Add(plan);
             return Refusal is null ? Task.FromResult(Grant(plan, SessionId)) : Task.FromException<NativeMaintenanceGrant>(Refusal);
         }
-        public Task ConfirmMaintenanceAsync(NativeMaintenanceGrant grant, CancellationToken token)
+        public string? Notice;
+        public Task<string?> ConfirmMaintenanceAsync(NativeMaintenanceGrant grant, CancellationToken token)
         {
             Confirmed.Add(grant);
-            return ConfirmFailure is null ? Task.CompletedTask : Task.FromException(ConfirmFailure);
+            return ConfirmFailure is null ? Task.FromResult(Notice) : Task.FromException<string?>(ConfirmFailure);
         }
         public Task<StartupSnapshot> ReadStartupAsync(CancellationToken token) => throw new InvalidOperationException("A maintenance session has no startup read");
         public ValueTask DisposeAsync() { Disposed++; return ValueTask.CompletedTask; }
@@ -358,6 +359,53 @@ public sealed class MaintenanceScreenTests
         Assert.True(Enabled(view, "RemoveLinux"));
         Assert.False(Enabled(view, "TryAgain"));
         Assert.True(Enabled(MaintenanceScreen.For(StartupRoute.Recovery, Snapshot(verdict: new RecoveryVerdict { Verdict = "failed", CanTryAgain = true }), gate, Brand, id => id)!, "TryAgain"));
+    }
+
+    // #602: removal keeps an Apps entry that is not ours, and says so.
+    [Fact]
+    public async Task ACompletedRemovalShowsTheEnginesNotice()
+    {
+        await using var gate = await Opened(session => session.Notice = "synthetic notice");
+        await gate.PrepareAsync(new NativeMaintenancePlan { Action = MaintenanceActions.Uninstall });
+        await gate.ConfirmAsync();
+        string status = MaintenanceScreen.For(StartupRoute.Recovery, Snapshot(), gate, Brand, id => id)!.Status;
+        Assert.Contains(MaintenanceText.Removed(Brand), status);
+        Assert.Contains("synthetic notice", status);
+        // The next session starts without it.
+        await gate.OpenAsync();
+        Assert.Null(gate.Notice);
+    }
+
+    // #602: a failed attempt that no restart followed. Only a recovery verdict
+    // (written after Windows started again) may speak of a restart.
+    [Fact]
+    public void AFailedAttemptWithoutAVerdictShowsItsRecordAndClaimsNoRestart()
+    {
+        static StartupSnapshot Failed(string? phaseId, string? phase, string? error, RecoveryVerdict? verdict = null) =>
+            new(new InstallStatus { Existing = true }, verdict, new LifecycleState { State = "failed", PhaseId = phaseId, Phase = phase, Error = error });
+        static MaintenanceView View(StartupSnapshot snapshot) =>
+            MaintenanceScreen.For(StartupRoute.Recovery, snapshot, null, Brand, id => id == "installer.synthetic" ? "Synthetic step" : id)!;
+
+        // The engine sends an empty verdict when it recorded none.
+        foreach (var none in new RecoveryVerdict?[] { null, new RecoveryVerdict() })
+        {
+            var view = View(Failed("installer.synthetic", "Legacy step", "synthetic error", none));
+            Assert.DoesNotContain(view.Lines, line => line.Text.Contains("restart", StringComparison.OrdinalIgnoreCase));
+            Assert.NotEqual("", Line(view, "RecoveryMessage"));
+            Assert.Contains("Synthetic step", Line(view, "RecoveryStage"));
+            Assert.Contains("synthetic error", Line(view, "RecoveryError"));
+            Assert.DoesNotContain(view.Lines, line => line.Id == "RecoveryNoDetails");
+        }
+        Assert.Contains("Legacy step", Line(View(Failed(null, "Legacy step", null)), "RecoveryStage"));
+        var bare = View(Failed(null, null, null));
+        Assert.DoesNotContain(bare.Lines, line => line.Id is "RecoveryStage" or "RecoveryError");
+        Assert.Contains(bare.Lines, line => line.Id == "RecoveryNoDetails");
+
+        // A recorded verdict keeps its own words and stage.
+        var recorded = View(Failed("installer.synthetic", null, "synthetic error", new RecoveryVerdict { Verdict = "failed", Title = "Engine title", Message = "Engine message", Phase = "engine-phase" }));
+        Assert.Equal("Engine message", Line(recorded, "RecoveryMessage"));
+        Assert.Contains("engine-phase", Line(recorded, "RecoveryStage"));
+        Assert.DoesNotContain(recorded.Lines, line => line.Id == "RecoveryError");
     }
 
     [Fact]
