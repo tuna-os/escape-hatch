@@ -292,6 +292,9 @@
   target: ghcr.io/ublue-os/aurora:stable
   # Aurora moved from sddm to Plasma's own login manager.
   expect_dm: plasmalogin
+  # mcelog exits on the AMD family 25 CPU of the runner: run 51003512012
+  # failed on this unit alone, and run 51062258528 passed with it allowed.
+  allowed_failed_units: mcelog.service
   mode: ostree-rebase
   disk_size: 40G
   # #188: this is the only genuinely cross-DE pair in the matrix, so
