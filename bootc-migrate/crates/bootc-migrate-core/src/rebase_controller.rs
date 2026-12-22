@@ -384,7 +384,7 @@ pub fn stage_via_bootc_switch(target_image: &str) -> Result<()> {
 }
 
 /// Where a composefs host keeps each deployment's `/etc` and `.origin`.
-const COMPOSEFS_DEPLOY_ROOT: &str = "/sysroot/state/deploy";
+pub(crate) const COMPOSEFS_DEPLOY_ROOT: &str = "/sysroot/state/deploy";
 
 /// The verity digest of the composefs image the kernel command line names,
 /// in either argument form ([`crate::composefs_karg`]).

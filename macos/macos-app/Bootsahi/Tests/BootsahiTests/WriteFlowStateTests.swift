@@ -283,7 +283,7 @@ final class WriteFlowStateTests: XCTestCase {
 
         state.step = .progress
         state.request = nil
-        state.reduce(.openBootables(listing: "a/b", displayName: "B", signedBy: "a/b"))
+        state.reduce(.openBootables(listing: "a/bb", displayName: "B", signedBy: "a/bb"))
         XCTAssertEqual(state.step, .progress)
         XCTAssertNil(state.request)
         XCTAssertEqual(state.linkError, Strings.linkBusy)
@@ -364,6 +364,16 @@ final class WriteFlowStateTests: XCTestCase {
         XCTAssertEqual(state.linkError, Strings.linkInvalid)
         XCTAssertEqual(state.step, .choose)
         XCTAssertEqual(state.selectedTarget?.id, "yellowfin:gnome:linux/amd64")
+    }
+
+    /// A cell outside the registry and organization of the catalog image is
+    /// refused at once, before the user picks a drive.
+    func testForeignCellIsRefusedBeforeTheDrivePick() throws {
+        var state = try loaded()
+        state.reduce(link("yellowfin:kde:linux/amd64", cell: "evil.example/x/y:1"))
+        XCTAssertEqual(state.step, .choose)
+        XCTAssertNil(state.request)
+        XCTAssertEqual(state.linkError, Strings.linkInvalid)
     }
 
     func testLinkNeverInterruptsAJob() throws {

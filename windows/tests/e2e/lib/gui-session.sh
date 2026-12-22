@@ -62,6 +62,7 @@ try {
 # Session-0 QGA liveness cannot satisfy schtasks /IT. A failed/empty probe must
 # never be promoted to a desktop, and the deadline must stop launch entirely.
 gui_wait_interactive_session() {
+    local observed="nothing (the session was never probed)" sessions="" rc
     local deadline user remaining pause budget="${1-120}" pattern='^interactive-user=[^[:space:]\\]+\\[^[:space:]\\]+$'
     case "$budget" in ''|*[!0-9]*) return 2;; esac
     [ "$budget" -gt 0 ] || return 2
@@ -102,7 +103,15 @@ gui_wait_interactive_session() {
                     pass "GUI interactive session ready: ${user#interactive-user=} (query user: $sessions)"
                     return 0
                 fi
+                observed="UserName was ${user#interactive-user=} but query user failed or listed no session: ${sessions:-(no output)}"
+            elif [ -z "$user" ]; then
+                observed="UserName was empty"
+            else
+                observed="UserName was malformed: $user"
             fi
+        else
+            rc=$?
+            observed="the UserName probe call failed (exit $rc)"
         fi
         remaining=$((deadline - $(date +%s)))
         [ "$remaining" -gt 0 ] || break
@@ -112,7 +121,10 @@ gui_wait_interactive_session() {
     done
     # Deliberately not a retryable flake: another copy of the same expired or
     # misconfigured snapshot cannot fix itself on a second hosted runner.
-    infra_fail "autologon-no-session: Win32_ComputerSystem.UserName never paired with a query-user session within $budget s; GUI was not scheduled"
+    # The CI annotation shows one line, so the observation must stay on it.
+    observed="${observed//$'\r'/}"
+    observed="${observed//$'\n'/ }"
+    infra_fail "autologon-no-session: Win32_ComputerSystem.UserName never paired with a query-user session within $budget s; GUI was not scheduled; last observed: ${observed:0:200}"
     # The deadline has expired. Do not issue a new guest diagnostic/write
     # beyond it; the infrastructure ledger above retains the refusal.
     return 1
