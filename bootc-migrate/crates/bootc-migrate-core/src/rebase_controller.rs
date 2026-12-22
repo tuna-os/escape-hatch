@@ -380,6 +380,13 @@ pub fn stage_via_bootc_switch(target_image: &str) -> Result<()> {
         }
         None => bail!("no staged deployment found after bootc switch"),
     }
+    // Both systems share the live /var. The old one loses nothing if the
+    // user goes back: flatpak records its own list again. The new system is
+    // staged by now, so a failure here does not stop the move.
+    if let Err(e) = crate::flatpak_preinstall::keep_preinstalled_apps(std::path::Path::new("/var"))
+    {
+        eprintln!("Warning: the new system may remove apps that this one preinstalled: {e:#}");
+    }
     Ok(())
 }
 
