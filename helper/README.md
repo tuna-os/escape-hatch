@@ -143,6 +143,13 @@ darwin/amd64, windows/amd64, linux/amd64 and linux/arm64 as
   on main signed it. Then it checks the image signature as for `--image`
   (`internal/bootables`, `PROTOCOL.md` item 8, tuna-os/escape-hatch#226).
 
+- **Other image-based systems.** `systems` and `system --id ID` read the
+  systems of the Bootables catalog that are not bootc images, from the same
+  signed catalog. `system --out PATH` downloads the project's own USB
+  installer and compares it with the project's checksum
+  (`internal/installer`, `PROTOCOL.md` item 9). A checksum is weaker than an
+  image signature; item 9 says how.
+
 ## How the helper writes
 
 `write` re-enumerates right before writing and refuses with `device-changed`

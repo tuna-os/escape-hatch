@@ -80,8 +80,9 @@ class InvalidTransition(RuntimeError):
 @dataclass(frozen=True)
 class Source:
     """What to fetch or build: a catalog target, a build-request.json file,
-    (with cell set) a prepared installer image, or (with bootables set) a
-    Bootables listing that does not come from TunaOS."""
+    (with cell set) a prepared installer image, (with bootables set) a
+    Bootables listing that does not come from TunaOS, or (with system set)
+    a system that is not a bootc image, with its project's own installer."""
 
     label: str
     save_name: str
@@ -91,15 +92,27 @@ class Source:
     digest: str = ""
     bootables: str = ""
     signed_by: str = ""  # the repository that signed a Bootables image
+    system: protocol.System | None = None
 
     @property
     def key(self) -> str:
         if self.bootables:
             return f"bootables:{self.bootables}"
+        if self.system is not None:
+            return f"system:{self.system.id}"
         base = self.target_id or f"request:{self.request_path}"
         if self.cell:
             base += f"|cell:{self.cell}"
         return base
+
+    @property
+    def ready_made(self) -> bool:
+        """The installer is downloaded as it is; nothing is built."""
+        return bool(self.cell) or self.system is not None
+
+    @property
+    def from_tunaos(self) -> bool:
+        return not self.bootables and self.system is None
 
     @property
     def cell_text(self) -> str:
@@ -148,6 +161,11 @@ class Source:
                    bootables=listing.listing, signed_by=signature.signed_by)
 
     @classmethod
+    def from_system(cls, system: protocol.System) -> "Source":
+        """A system the helper read from the signed Bootables catalog."""
+        return cls(label=system.name, save_name=os.path.basename(system.file) or f"{system.id}.iso", system=system)
+
+    @classmethod
     def from_request(cls, path: str, data: object) -> "Source":
         """A build-request.json exported from iso.tunaos.org (BuildRequest v1).
         Raises ValueError when data does not look like one."""
@@ -193,12 +211,17 @@ def stage_for_phase(phase: str) -> Stage:
     return Stage.BUILDING
 
 
-def error_text(error: protocol.Error | None) -> tuple[str, str]:
+def error_text(error: protocol.Error | None, source: Source | None = None,
+               downloading: bool = False) -> tuple[str, str]:
     """(title, body) of the error page: plain words, the amounts of a
     storage error, and the next step of an image mismatch."""
     if error is None:
         return strings.ERROR_TITLE_FALLBACK, ""
     title = strings.ERROR_TITLE.get(error.kind, strings.ERROR_TITLE_FALLBACK)
+    if error.kind == "network" and source is not None and not source.from_tunaos:
+        title = strings.ERROR_DOWNLOAD_NAMED.format(name=source.label)
+    if error.kind == "verify-mismatch" and downloading:
+        title = strings.ERROR_DOWNLOAD_DIFFERS
     if error.kind == "storage" and error.required_bytes > 0:
         amounts = strings.ERROR_STORAGE_AMOUNTS.format(
             required=math.ceil(error.required_bytes / 1e9), available=int(error.available_bytes // 1e9))
@@ -252,10 +275,10 @@ class Flow:
 
     @property
     def parts(self) -> list[Part]:
-        """The stages this job goes through: a prepared image (cell) is not
+        """The stages this job goes through: a ready-made installer is not
         built, and saving a file neither writes nor checks a stick."""
         parts = [Part.DOWNLOAD]
-        if self.source is None or not self.source.cell:
+        if self.source is None or not self.source.ready_made:
             parts.append(Part.BUILD)
         if self.writes_drive:
             parts += [Part.WRITE, Part.CHECK]
@@ -289,7 +312,7 @@ class Flow:
     def _set_stage(self, stage: Stage) -> None:
         self.stage = stage
         part = _STAGE_PARTS.get(stage)
-        if part is Part.BUILD and self.source is not None and self.source.cell:
+        if part is Part.BUILD and self.source is not None and self.source.ready_made:
             part = Part.DOWNLOAD  # fetching a prepared image has no build
         if part is not None:
             self.part = part

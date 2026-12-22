@@ -46,7 +46,7 @@ for _name in ("BOOTC", "BOOTED", "PKEXEC", "SCAN", "REBASE", "REBOOT", "DELAY", 
 import tunaos_media_writer  # noqa: E402
 from tunaos_media_writer import logos, strings  # noqa: E402
 from tunaos_media_writer.app import Application  # noqa: E402
-from tunaos_media_writer.flow import Stage, Step  # noqa: E402
+from tunaos_media_writer.flow import Part, Stage, Step  # noqa: E402
 from tunaos_media_writer.host import Host  # noqa: E402
 from tunaos_media_writer.migrate import MigrateStep, WayBack  # noqa: E402
 from tunaos_media_writer.modes import Mode  # noqa: E402
@@ -240,6 +240,39 @@ def scenario(app: Application, out: str):
     assert flow.source.bootables == "fake/known-os"
     for toast in shown:
         toast.dismiss()
+
+    # A system that is not a bootc image: picked from the list on step 1.
+    flow.back()
+    yield lambda: flow.step is Step.CHOOSE
+    win.show_systems()
+    yield lambda: win.system_rows
+    assert [row.get_title() for row in win.system_rows] == ["Fake Core Desktop", "Large OS"]
+    yield None
+    shot("6-systems")
+    win.system_rows[1].emit("activated")
+    yield lambda: flow.step is Step.DESTINATION and win._drive_rows
+    # Its installer does not fit the stick: say so before the download.
+    assert flow.source.system.id == "large-os" and not win._drive_rows[0].get_sensitive()
+    yield None
+    shot("6-system-stick-too-small")
+    # The same from a link.
+    second = launch_again("tunaos-media-writer://build?system=fake-core")
+    yield lambda: second.poll() is not None and flow.source.system.id == "fake-core"
+    assert win._drive_rows[0].get_sensitive() and flow.destination is None
+    for toast in shown:
+        toast.dismiss()
+    shot("6-system-link")
+    win.confirm_erase(win.controller.drives[0])
+    dialog = win.confirm_dialog
+    dialog.emit("response", "erase")
+    dialog.force_close()
+    yield lambda: flow.stage is Stage.DOWNLOADING and (flow.fraction or 0) > 0.3
+    assert not win.part_items[Part.BUILD].get_visible()
+    shot("6-system-downloading")
+    yield lambda: flow.step is Step.DONE
+    assert flow.result.verified and not win.docs_link.get_visible()
+    shot("6-system-done")
+    flow.start_over()
 
     # Move this computer to TunaOS, on the fake host. Not a bootc system:
     # the way out is the USB installer.

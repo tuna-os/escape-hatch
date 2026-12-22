@@ -162,6 +162,43 @@ def bootables(listing, signer=""):
          method="keyless", signedDigest=digest, platformDigest=digest)
 
 
+FAKE_SYSTEMS = [
+    {"id": "fake-core", "name": "Fake Core Desktop", "summary": "A sealed desktop for tests.", "desktop": "gnome",
+     "base": "Debian", "experimental": True, "note": "Its installer is plain text.",
+     "from": "github.com/fake/core", "file": "fake-core.iso", "bytes": 2_200_000_000},
+    {"id": "large-os", "name": "Large OS", "summary": "Too much for most sticks.", "desktop": "kde", "base": "Arch Linux",
+     "experimental": False, "note": "", "from": "get.large.example", "file": "large.iso", "bytes": 64_000_000_000},
+]
+
+
+def cmd_systems(_args):
+    delay()
+    maybe_fail("systems", True)
+    emit("systems", systems=FAKE_SYSTEMS)
+
+
+def cmd_system(args):
+    system = next((s for s in FAKE_SYSTEMS if s["id"] == args.id), None)
+    if system is None:
+        emit("error", kind="usage", message=f"Bootables has no listing {args.id}.", reason="unknown", listing=args.id)
+        sys.exit(2)
+    emit("system", **system)
+    if not args.out:
+        return
+    log(f"downloading {args.id} -> {args.out}")
+    size = int(os.environ.get("FAKE_HELPER_ISO_BYTES", str(2 * 1024 * 1024)))
+    total = 40 * CHUNK
+    for current in range(0, total + 1, 4 * CHUNK):
+        emit("progress", phase="download", current=current, total=total, unit="bytes", message="Downloading the installer")
+        maybe_fail("system", current >= total // 2)
+        delay()
+    data = bytearray(size)
+    data[510:512] = b"\x55\xaa"
+    with open(args.out, "wb") as fh:
+        fh.write(data)
+    emit("done", path=os.path.abspath(args.out), bytes=size, sha256=hashlib.sha256(data).hexdigest(), verified=True)
+
+
 def cmd_check_image(args):
     if not args.bootables:
         fail("usage", "the fake check-image takes --bootables only", 2)
@@ -272,6 +309,10 @@ def main():
     p.add_argument("--flatpaks")
     p = sub.add_parser("check-image", parents=[common])
     p.add_argument("--bootables")
+    sub.add_parser("systems", parents=[common])
+    p = sub.add_parser("system", parents=[common])
+    p.add_argument("--id")
+    p.add_argument("--out")
     p = sub.add_parser("medium", parents=[common])
     p.add_argument("--cell")
     p.add_argument("--out", required=True)
@@ -289,7 +330,8 @@ def main():
         sys.exit(2)
     _events_path = args.events
     {"version": cmd_version, "catalog": cmd_catalog, "drives": cmd_drives, "build": cmd_build,
-     "medium": cmd_medium, "write": cmd_write, "check-image": cmd_check_image}[args.command](args)
+     "medium": cmd_medium, "write": cmd_write, "check-image": cmd_check_image,
+     "systems": cmd_systems, "system": cmd_system}[args.command](args)
 
 
 if __name__ == "__main__":

@@ -197,6 +197,26 @@ class Controller:
         image signature (`check-image --bootables`). Only then does the flow
         show step 2. Nothing is built or written here; a refusal selects
         nothing. A newer link replaces a check that still runs."""
+        def checked(state) -> Source | None:
+            listed, signed = state.get(protocol.Bootables), state.get(protocol.Signature)
+            if (listed is not None and signed is not None
+                    and listed.listing == listing and signed.image == listed.image and signed.signed_by):
+                return Source.from_bootables(listed, signed)
+            return None
+
+        self._check_link(["check-image", "--bootables", listing], checked)
+
+    def open_system(self, system_id: str) -> None:
+        """A tunaos-media-writer://build?system=ID link: the helper reads the
+        system from the signed Bootables catalog. Then it goes on like a
+        Bootables link."""
+        def checked(state) -> Source | None:
+            system = state.get(protocol.System)
+            return Source.from_system(system) if system is not None and system.id == system_id else None
+
+        self._check_link(["system", "--id", system_id], checked)
+
+    def _check_link(self, args: list[str], checked: Callable[[dict], Source | None]) -> None:
         if self.flow.step is Step.PROGRESS:
             self.flow.link_busy()
             return
@@ -205,27 +225,48 @@ class Controller:
         state: dict = {}
 
         def on_event(event):
-            if isinstance(event, (protocol.Bootables, protocol.Signature, protocol.Error)):
-                state[type(event)] = event
+            state[type(event)] = event
 
         def on_exit(code):
             if self._bootables_check is not proc:
                 return  # a newer link replaced this check
             self._bootables_check = None
             self.details.extend(proc.log)
-            listed, signed = state.get(protocol.Bootables), state.get(protocol.Signature)
-            if (code == protocol.EXIT_OK and listed is not None and signed is not None
-                    and listed.listing == listing and signed.image == listed.image and signed.signed_by):
-                self.flow.open_bootables(Source.from_bootables(listed, signed))
+            source = checked(state) if code == protocol.EXIT_OK else None
+            if source is not None:
+                self.flow.open_bootables(source)
                 return
             error = state.get(protocol.Error)
             self.flow.bootables_refused(error.message if error is not None and error.message
                                         else strings.LINK_BOOTABLES_FAILED)
 
-        proc = self._spawn(["check-image", "--bootables", listing], on_event, on_exit)
+        proc = self._spawn(args, on_event, on_exit)
         self._bootables_check = proc
         if proc is not None:
             self.flow.bootables_checking()
+
+    def load_systems(self, on_done: Callable[[tuple[protocol.System, ...] | None, str], None]) -> None:
+        """The systems that are not bootc images, for the list on step 1:
+        on_done gets them, or None and why there are none."""
+        state: dict = {}
+
+        def on_event(event):
+            state[type(event)] = event
+
+        def on_exit(code):
+            self.details.extend(proc.log)
+            found, error = state.get(protocol.Systems), state.get(protocol.Error)
+            if code == protocol.EXIT_OK and found is not None:
+                on_done(found.systems, "")
+            else:
+                on_done(None, error.message if error is not None and error.message else strings.ERROR_HELPER_CRASHED)
+
+        proc = HelperProcess(self._helper_argv + ["systems"], on_event, on_exit)
+        try:
+            proc.start()
+        except GLib.Error as exc:
+            self.details.append(exc.message)
+            on_done(None, strings.ERROR_HELPER_MISSING)
 
     # -- step 2: drives ----------------------------------------------
     def connect_drives(self, listener: Callable[[list[DriveChoice]], None]) -> None:
@@ -354,6 +395,10 @@ class Controller:
                 self._remove_uncached(out)
                 self.flow.fail("image-mismatch", strings.BOOTABLES_SIGNER_CHANGED.format(signer=source.signed_by))
                 return
+            if source.system is not None and not done.verified:
+                self._remove_uncached(out)
+                self.flow.fail("verify-mismatch", strings.SYSTEM_NOT_CHECKED.format(name=source.label))
+                return
             if source.cell:
                 self.details.append(strings.CELL_FETCHED.format(manifest=done.manifest or done.sha256))
             iso = done.path or out
@@ -368,6 +413,8 @@ class Controller:
             args = ["medium", "--cell", source.cell, "--out", out]
             if os.path.dirname(os.path.abspath(out)) == self._cells_dir():
                 args.append("--resume")
+        elif source.system is not None:
+            args = ["system", "--id", source.system.id, "--out", out]
         else:
             args = ["build", *source.build_args(), "--out", out]
         proc = self._spawn(args, on_event, on_exit)

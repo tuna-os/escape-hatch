@@ -52,6 +52,7 @@ class Application(Adw.Application):
             GLib.OPTION_REMAINING, 0, GLib.OptionFlags.NONE, GLib.OptionArg.STRING_ARRAY,
             "", f"[{launch.SCHEME}://{launch.ACTION}?target=ID | "
                 f"{launch.SCHEME}://{launch.ACTION}?bootables=OWNER/ID | "
+                f"{launch.SCHEME}://{launch.ACTION}?system=ID | "
                 f"{launch.SCHEME}://{launch.MIGRATE_ACTION}?image=ID]",
         )
         self.fake_helper: str | None = None
@@ -88,7 +89,7 @@ class Application(Adw.Application):
 
     def open_uri(self, uri: str) -> None:
         """A tunaos-media-writer:// link: build goes to the writer (a
-        target or a Bootables listing), migrate to "Move this computer".
+        target, a Bootables listing or another system), migrate to "Move this computer".
         Anything else is refused, visibly."""
         try:
             action = launch.action_from_uri(uri)
@@ -133,6 +134,8 @@ class Application(Adw.Application):
         self.modes.set(Mode.WRITE)
         if link.bootables:
             self.controller.open_bootables(link.bootables)
+        elif link.system:
+            self.controller.open_system(link.system)
         else:
             self.flow.open_target(link.target, link.cell, link.digest)
 
