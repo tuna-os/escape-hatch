@@ -145,7 +145,8 @@ Error kinds with extra fields:
      failure is a `signature` error with the same `reason` values as
      `--image` (`unsigned`, `other-signer`); a registry fault is `network`,
      and so is a signature that the helper cannot read. This applies to
-     the index and its signatures too.
+     the index and its signatures too, also when the registry does not have
+     the index that the request pins.
      When the live overlay check below moves the base, the base that is
      built is checked too. A `--request` file with `"customImage": true` and
      no `cell` is refused with a `usage` error: a request file cannot name

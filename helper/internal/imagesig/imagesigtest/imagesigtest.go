@@ -239,8 +239,8 @@ type Registry struct {
 	Manifests map[string][]byte // by digest or tag
 	Blobs     map[string][]byte
 	// Broken names paths ("manifests/<ref>", "blobs/<digest>") that answer
-	// with a server error.
-	Broken    map[string]bool
+	// with this HTTP status.
+	Broken    map[string]int
 	Challenge string
 }
 
@@ -249,7 +249,7 @@ const challengeToken = "quay-token"
 
 // NewRegistry is an empty registry.
 func NewRegistry() *Registry {
-	return &Registry{Manifests: map[string][]byte{}, Blobs: map[string][]byte{}, Broken: map[string]bool{}}
+	return &Registry{Manifests: map[string][]byte{}, Blobs: map[string][]byte{}, Broken: map[string]int{}}
 }
 
 func (r *Registry) ServeHTTP(w http.ResponseWriter, req *http.Request) {
@@ -274,8 +274,8 @@ func (r *Registry) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	}
 	p := strings.TrimPrefix(req.URL.Path, "/v2/"+Repo+"/")
 	switch {
-	case r.Broken[p]:
-		http.Error(w, "broken", http.StatusInternalServerError)
+	case r.Broken[p] != 0:
+		http.Error(w, "broken", r.Broken[p])
 		return
 	case strings.HasPrefix(p, "manifests/"):
 		if b, ok := r.Manifests[strings.TrimPrefix(p, "manifests/")]; ok {

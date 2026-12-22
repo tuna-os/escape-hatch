@@ -162,7 +162,7 @@ func (c *Checker) resolve(ctx context.Context, cl *registry.Client, ref, pin str
 	r.IndexDigest, r.PlatformDigest = top, pick.Digest
 	pm, _, err := cl.Manifest(ctx, repo, pick.Digest)
 	if err != nil {
-		return nil, &FetchError{err}
+		return nil, RegistryFault("platform manifest", pick.Digest, err)
 	}
 	if len(pm.Manifests) > 0 {
 		return nil, fmt.Errorf("%s@%s is an index, not a platform manifest: %w", repo, pick.Digest, registry.PlatformNotFound)

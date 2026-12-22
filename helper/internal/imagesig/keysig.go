@@ -221,7 +221,7 @@ func FetchClassic(ctx context.Context, cl *registry.Client, repo, digest string)
 		return nil, nil, nil
 	}
 	if err != nil {
-		return nil, nil, &FetchError{fmt.Errorf("signatures of %s: %w", digest, err)}
+		return nil, nil, RegistryFault("signatures of", digest, err)
 	}
 	var m registry.Manifest
 	if err := json.Unmarshal(raw, &m); err != nil {
@@ -248,7 +248,7 @@ func FetchClassic(ctx context.Context, cl *registry.Client, repo, digest string)
 			continue
 		}
 		if err != nil {
-			return nil, nil, listedError("signature payload", l.Digest, err)
+			return nil, nil, RegistryFault("signature payload", l.Digest, err)
 		}
 		sigs = append(sigs, ClassicSignature{
 			Payload: payload, Signature: sig,

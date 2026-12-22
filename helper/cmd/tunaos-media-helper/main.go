@@ -585,10 +585,12 @@ var catalogVerify = func(ctx context.Context, image, digest, indexDigest string,
 	if err == nil || indexDigest == "" || isFault(err) {
 		return digest, err
 	}
-	// Only the index may be signed. It counts only when it lists digest.
+	// Only the index may be signed. It counts only when it lists digest. An
+	// index that cannot be read, also a missing one, comes before err: it may
+	// be the one that signer signed.
 	idx, top, merr := cl.Manifest(ctx, repo, indexDigest)
 	if merr != nil {
-		return digest, &imagesig.FetchError{Err: merr}
+		return digest, imagesig.RegistryFault("index", indexDigest, merr)
 	}
 	if top != indexDigest || !slices.ContainsFunc(idx.Manifests, func(d registry.Descriptor) bool { return d.Digest == digest }) {
 		return digest, err

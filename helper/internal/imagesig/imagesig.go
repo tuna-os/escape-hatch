@@ -450,7 +450,7 @@ func FetchBundles(ctx context.Context, cl *registry.Client, repo, digest string)
 		return nil, nil, nil
 	}
 	if err != nil {
-		return nil, nil, &FetchError{fmt.Errorf("referrers of %s: %w", digest, err)}
+		return nil, nil, RegistryFault("referrers of", digest, err)
 	}
 	var idx struct {
 		Manifests []registry.Descriptor `json:"manifests"`
@@ -474,7 +474,7 @@ func FetchBundles(ctx context.Context, cl *registry.Client, repo, digest string)
 			continue
 		}
 		if err != nil {
-			return nil, nil, listedError("referrer", d.Digest, err)
+			return nil, nil, RegistryFault("referrer", d.Digest, err)
 		}
 		var m registry.Manifest
 		if err := json.Unmarshal(raw, &m); err != nil {
@@ -491,7 +491,7 @@ func FetchBundles(ctx context.Context, cl *registry.Client, repo, digest string)
 				continue
 			}
 			if err != nil {
-				return nil, nil, listedError("signature bundle", l.Digest, err)
+				return nil, nil, RegistryFault("signature bundle", l.Digest, err)
 			}
 			if !isSignatureBundle(b) {
 				continue
@@ -515,10 +515,11 @@ func firstMalformed(first *MalformedError, what, digest string, err error) *Malf
 	return &MalformedError{fmt.Errorf("%s %s: %w", what, digest, err)}
 }
 
-// listedError is a failure to read signature data that the registry itself
-// lists. It hides the HTTP status: a 404 or 403 here is a fault of the
-// registry and does not say that the image was not found.
-func listedError(what, digest string, err error) *FetchError {
+// RegistryFault is a failure to read what a digest names: a manifest that the
+// request or an index pins, or the signatures of one. It hides the HTTP
+// status: a 404 or 403 here is a fault of the registry and does not say that
+// the image was not found. Only the manifest that the user named can say that.
+func RegistryFault(what, digest string, err error) *FetchError {
 	return &FetchError{fmt.Errorf("%s %s: %v", what, digest, err)}
 }
 
