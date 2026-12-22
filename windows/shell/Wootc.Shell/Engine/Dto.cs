@@ -63,6 +63,13 @@ public class NativeConfigurationSnapshot
     public List<NativeConfigurationStorage> Storage { get; set; } = new();
 
     /// <summary>
+    /// StorageBlockedReason says in plain words why an observed Storage is
+    /// empty (emptyStorageBlock); "" when a drive can be chosen.
+    /// </summary>
+    [JsonPropertyName("storageBlockedReason")]
+    public string StorageBlockedReason { get; set; } = string.Empty;
+
+    /// <summary>
     /// DetectedApps are the Windows programs with a Flathub counterpart
     /// (app-flatpaks.json), one per Flatpak. The engine fills it on Windows
     /// after the storage observation; it is never null on the wire.

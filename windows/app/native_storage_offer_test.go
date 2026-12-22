@@ -293,3 +293,45 @@ func TestValidateNativePlanReturnsTheObservationError(t *testing.T) {
 		t.Fatalf("the cause was lost: %v", err)
 	}
 }
+
+// An empty drive list carries the reason of the filter that emptied it; a
+// list with a choice carries none.
+func TestEmptyStorageNamesItsCause(t *testing.T) {
+	alpha, beta := supportPolicyFor("alpha", Branding{}, false), supportPolicyFor("beta", Branding{}, false)
+	encrypted, converting := bitLockerC("FullyEncrypted", "On", 100), bitLockerC("EncryptionInProgress", "On", 40)
+	offer := []NativeConfigurationStorage{{DriveLetter: "C", NewVolume: true}}
+	cases := []struct {
+		name    string
+		storage []NativeConfigurationStorage
+		drops   nativeStorageDrops
+		policy  SupportPolicy
+		want    storageBlock
+	}{
+		{"alpha drops the offer on C:", offer, nativeStorageDrops{encryptedC: &encrypted}, alpha, storageBlockBitLocker},
+		{"alpha, and a small second drive", offer, nativeStorageDrops{encryptedC: &encrypted, lowSpace: []string{"D"}}, alpha, storageBlockBitLocker},
+		{"alpha, C: too full for an offer", nil, nativeStorageDrops{encryptedC: &encrypted}, alpha, storageBlockBitLocker},
+		{"alpha, encrypting", nil, nativeStorageDrops{encryptedC: &converting}, alpha, storageBlockBitLocker},
+		{"beta shows the offer", offer, nativeStorageDrops{encryptedC: &encrypted}, beta, storageBlockNone},
+		{"beta, C: too full for an offer", nil, nativeStorageDrops{encryptedC: &encrypted}, beta, storageBlockBitLockerSpace},
+		{"beta, encrypting", nil, nativeStorageDrops{encryptedC: &converting}, beta, storageBlockBitLockerBusy},
+		{"C: too full", nil, nativeStorageDrops{lowSpace: []string{"C"}}, alpha, storageBlockSpace},
+		{"no usable drive", nil, nativeStorageDrops{}, alpha, storageBlockNoDrive},
+		{"another drive", []NativeConfigurationStorage{{DriveLetter: "F"}}, nativeStorageDrops{encryptedC: &encrypted}, alpha, storageBlockNone},
+	}
+	for _, c := range cases {
+		got := emptyStorageBlock(c.storage, c.drops, c.policy)
+		if got != c.want {
+			t.Errorf("%s: block = %q, want %q", c.name, got, c.want)
+		}
+		reason := got.reason(c.drops)
+		if (reason == "") != (got == storageBlockNone) {
+			t.Errorf("%s: reason = %q", c.name, reason)
+		}
+		if strings.Contains(string(got), "bitlocker") && !strings.Contains(reason, "BitLocker") {
+			t.Errorf("%s: the reason does not name BitLocker: %q", c.name, reason)
+		}
+	}
+	if reason := storageBlockSpace.reason(nativeStorageDrops{lowSpace: []string{"C", "D"}}); !strings.Contains(reason, "C:") || !strings.Contains(reason, "D:") {
+		t.Errorf("the reason does not name the full drives: %q", reason)
+	}
+}

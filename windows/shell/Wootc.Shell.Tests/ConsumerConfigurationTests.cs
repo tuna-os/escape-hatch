@@ -479,8 +479,47 @@ public sealed class ConsumerConfigurationTests
         model.ApplyCatalogue(Catalogue() with { Storage = Array.Empty<ConfigurationStorage>() });
         model.SelectImage("yellowfin");
         Assert.False(model.SelectStorage(StorageId));
-        Assert.Contains("assessed storage", model.FormProblem);
+        Assert.Equal(model.StorageProblem, model.FormProblem);
         Assert.Throws<InvalidOperationException>(() => model.CreateDraft());
+    }
+
+    [Fact]
+    public void EmptyStorageShowsTheEngineReason()
+    {
+        const string reason = "public fixture reason";
+        var model = Complete();
+        model.ApplyCatalogue(Catalogue() with { Storage = Array.Empty<ConfigurationStorage>(), StorageBlockedReason = reason });
+        model.SelectImage("yellowfin");
+        Assert.Equal(reason, model.StorageProblem);
+        Assert.Equal(reason, model.FormProblem);
+        // An engine that names no cause still leaves no silent empty list.
+        model.ApplyCatalogue(Catalogue() with { Storage = Array.Empty<ConfigurationStorage>() });
+        Assert.NotEqual("", model.StorageProblem);
+        // A list with a choice has nothing to explain.
+        model.ApplyCatalogue(Catalogue());
+        Assert.Equal("", model.StorageProblem);
+    }
+
+    [Fact]
+    public void OnlyASingleEligibleDriveIsPreselected()
+    {
+        var model = new ConsumerConfiguration("wootc");
+        var only = Catalogue().Storage[0];
+        model.ApplyCatalogue(Catalogue());
+        Assert.Equal(StorageId, model.PreselectedStorage?.Id);
+        model.ApplyCatalogue(Catalogue() with { Storage = new[] { only, only with { Id = "another-volume", DriveLetter = "G" } } });
+        Assert.Null(model.PreselectedStorage);
+        model.ApplyCatalogue(Catalogue() with { Storage = Array.Empty<ConfigurationStorage>() });
+        Assert.Null(model.PreselectedStorage);
+    }
+
+    [Fact]
+    public void DriveOptionShowsLetterFreeSpaceAndNewDrive()
+    {
+        // Whole GB, rounded down: never more than the drive has.
+        var volume = Catalogue().Storage[0] with { DriveLetter = "C", FreeBytes = (185L << 30) - 1 };
+        Assert.Equal("C: \u2014 184 GB free", ConsumerConfiguration.StorageLabel(volume));
+        Assert.Equal("C: \u2014 create new Linux drive (184 GB free)", ConsumerConfiguration.StorageLabel(volume with { NewVolume = true }));
     }
 
     [Fact]

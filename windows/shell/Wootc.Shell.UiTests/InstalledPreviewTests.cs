@@ -197,7 +197,7 @@ public sealed class InstalledPreviewTests
             storageChoice.Expand();int volumes=storageChoice.Items.Length;
             // The engine's eligible volumes (GPT basic data, NTFS, fixed, unencrypted),
             // with each drive's real free space, for the log of this run.
-            string observedVolumes=string.Join(", ",storageChoice.Items.Select(item=>{string letter=item.Text.TrimEnd(':');try{return $"{letter}: {new DriveInfo(letter).AvailableFreeSpace>>30} GB free";}catch(ArgumentException){return letter;}}));
+            string observedVolumes=string.Join(", ",storageChoice.Items.Select(item=>{string letter=item.Text[..1];try{return $"{letter}: {new DriveInfo(letter).AvailableFreeSpace>>30} GB free";}catch(ArgumentException){return letter;}}));
             storageChoice.Collapse();
             Console.WriteLine($"Observed storage volumes: {observedVolumes}");
             Assert.True(volumes>0,"No observed storage volume");

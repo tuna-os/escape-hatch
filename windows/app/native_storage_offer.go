@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"strings"
 )
 
 // nativeStorageRow is one fixed NTFS volume as native_storage_query.ps1
@@ -81,9 +82,14 @@ func offerNewVolume(eligible []NativeConfigurationStorage) bool {
 	return len(eligible) == 0
 }
 
+// newVolumeAllowed is the policy side of the offer.
+func newVolumeAllowed(policy SupportPolicy) bool {
+	return policy.BitLockerSupported && policy.bitLockerNewVolume
+}
+
 // filterNewVolumeOffers leaves the offer out unless the policy allows it.
 func filterNewVolumeOffers(storage []NativeConfigurationStorage, policy SupportPolicy) []NativeConfigurationStorage {
-	allowed := policy.BitLockerSupported && policy.bitLockerNewVolume
+	allowed := newVolumeAllowed(policy)
 	kept := make([]NativeConfigurationStorage, 0, len(storage))
 	for _, volume := range storage {
 		if volume.NewVolume && !allowed {
@@ -92,6 +98,65 @@ func filterNewVolumeOffers(storage []NativeConfigurationStorage, policy SupportP
 		kept = append(kept, volume)
 	}
 	return kept
+}
+
+// nativeStorageDrops is what the storage observation left out of its list.
+type nativeStorageDrops struct {
+	// encryptedC is a C: that BitLocker encrypts, or is converting.
+	encryptedC *nativeStorageRow
+	// lowSpace are the unencrypted drives with less than rootDiskFloorGiB free.
+	lowSpace []string
+}
+
+// storageBlock names why no drive can hold Linux.
+type storageBlock string
+
+const (
+	storageBlockNone           storageBlock = ""
+	storageBlockBitLocker      storageBlock = "bitlocker"
+	storageBlockBitLockerBusy  storageBlock = "bitlocker-busy"
+	storageBlockBitLockerSpace storageBlock = "bitlocker-low-space"
+	storageBlockSpace          storageBlock = "low-space"
+	storageBlockNoDrive        storageBlock = "no-drive"
+)
+
+// emptyStorageBlock names the filter that left the person no drive to choose.
+// storage is the observation before filterNewVolumeOffers.
+func emptyStorageBlock(storage []NativeConfigurationStorage, drops nativeStorageDrops, policy SupportPolicy) storageBlock {
+	switch {
+	case len(filterNewVolumeOffers(storage, policy)) != 0:
+		return storageBlockNone
+	case drops.encryptedC != nil && !newVolumeAllowed(policy):
+		return storageBlockBitLocker
+	case drops.encryptedC != nil && !bitLockerFullyEncrypted(*drops.encryptedC):
+		return storageBlockBitLockerBusy
+	case drops.encryptedC != nil:
+		return storageBlockBitLockerSpace
+	case len(drops.lowSpace) != 0:
+		return storageBlockSpace
+	default:
+		return storageBlockNoDrive
+	}
+}
+
+// reason is the plain-language text the shell shows above the drive list.
+func (block storageBlock) reason(drops nativeStorageDrops) string {
+	// The smallest Linux disk and the working space the install needs beside it.
+	const driveGiB = rootDiskFloorGiB + minimumInstallReserveGiB
+	switch block {
+	case storageBlockNone:
+		return ""
+	case storageBlockBitLocker:
+		return fmt.Sprintf("Drive C: uses BitLocker encryption. This version cannot install Linux from an encrypted drive C: alone. It needs a second drive that is not encrypted and has at least %d GB free.", driveGiB)
+	case storageBlockBitLockerBusy:
+		return "BitLocker is still encrypting or decrypting drive C:. Wait until Windows finishes, then open this app again."
+	case storageBlockBitLockerSpace:
+		return fmt.Sprintf("Drive C: uses BitLocker encryption, so Linux needs a new drive made from its free space. Drive C: has too little free space for that. Free up space until at least %d GB is free, then open this app again.", driveGiB+newVolumeHeadroomGiB+newVolumeKeepForWindowsGiB)
+	case storageBlockSpace:
+		return fmt.Sprintf("There is not enough free space for Linux on %s:. Free up space until a drive has at least %d GB free, then open this app again.", strings.Join(drops.lowSpace, ":, "), driveGiB)
+	default:
+		return fmt.Sprintf("This PC has no drive that can hold Linux. Linux needs an internal NTFS drive on a GPT disk that is not encrypted and has at least %d GB free.", driveGiB)
+	}
 }
 
 // newVolumeConfigurationFiles are the configuration files of the installer

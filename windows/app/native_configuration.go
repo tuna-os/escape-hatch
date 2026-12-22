@@ -48,6 +48,9 @@ type NativeConfigurationSnapshot struct {
 	Bundle                  NativeConfigurationBundle    `json:"bundle"`
 	StorageStatus           string                       `json:"storageStatus"`
 	Storage                 []NativeConfigurationStorage `json:"storage"`
+	// StorageBlockedReason says in plain words why an observed Storage is
+	// empty (emptyStorageBlock); "" when a drive can be chosen.
+	StorageBlockedReason string `json:"storageBlockedReason"`
 	// DetectedApps are the Windows programs with a Flathub counterpart
 	// (app-flatpaks.json), one per Flatpak. The engine fills it on Windows
 	// after the storage observation; it is never null on the wire.

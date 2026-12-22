@@ -344,7 +344,10 @@ the script path proves (`el10-gnome-win11pro-bitlocker`):
 
 - The engine makes the offer only when BitLocker has fully encrypted C: and
   no other volume can hold Linux. The offer shows as drive C:, the drive that gives
-  the space. Linux is never stored on C:.
+  the space, with the words "create new Linux drive". Linux is never stored on C:.
+- When no drive can hold Linux, the account page gives the reason above the
+  drive list. The reason is BitLocker on C:, too little free space, or no
+  suitable drive. This text is not proven in a real install run.
 - The engine keeps 20 GB free on C: for Windows. It refuses before any
   change when C: has less room.
 - Before any change, the engine reads the recovery key of C: and stores it.

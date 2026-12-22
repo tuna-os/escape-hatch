@@ -835,6 +835,7 @@
       "newVolume": false
     }
   ],
+  "storageBlockedReason": "",
   "detectedApps": [
     {
       "flatpak": "org.gimp.GIMP",

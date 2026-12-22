@@ -18,5 +18,6 @@ public static class ConfigurationProjection
         snapshot.Storage.Select(volume => new ConfigurationStorage(volume.Id, volume.DriveLetter, volume.DiskGuid,
             volume.PartitionGuid, volume.NtfsSerial, volume.FreeBytes, volume.MaximumRootDiskSizeGB, volume.NewVolume)).ToArray(),
         snapshot.DetectedApps.Select(app => new ConfigurationApp(app.Flatpak, app.Name, app.DisplayName)).ToArray(),
-        snapshot.Policy.ReplaceWindowsOffered, snapshot.Policy.ReplaceWindowsComposefs);
+        snapshot.Policy.ReplaceWindowsOffered, snapshot.Policy.ReplaceWindowsComposefs,
+        snapshot.StorageBlockedReason);
 }

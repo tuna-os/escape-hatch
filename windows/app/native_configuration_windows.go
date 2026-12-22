@@ -52,6 +52,7 @@ func observeWindowsNativeConfiguration(ctx context.Context, selectedRoot string,
 		return empty, err
 	}
 	var snapshot NativeConfigurationSnapshot
+	var drops nativeStorageDrops
 	storage, err := observeNativeStorageTimed(ctx, func() error {
 		var readErr error
 		snapshot, readErr = readNativeConfigurationTimed(ctx, roots, selectedRoot, selectedFound, func(root string) error {
@@ -71,7 +72,7 @@ func observeWindowsNativeConfiguration(ctx context.Context, selectedRoot string,
 			return err
 		}, timing.mark)
 		return readErr
-	}, timing.mark)
+	}, timing.mark, &drops)
 	if err != nil {
 		return empty, err
 	}
@@ -80,6 +81,7 @@ func observeWindowsNativeConfiguration(ctx context.Context, selectedRoot string,
 		return empty, err
 	}
 	snapshot.StorageStatus, snapshot.Storage = "observed", filterNewVolumeOffers(storage, snapshot.Policy)
+	snapshot.StorageBlockedReason = emptyStorageBlock(storage, drops, snapshot.Policy).reason(drops)
 	// Registry reads only, through the API: milliseconds, inside the
 	// final-selection phase. The install plan revalidates the selection
 	// against a fresh detection (installPolicy.detectedApps).

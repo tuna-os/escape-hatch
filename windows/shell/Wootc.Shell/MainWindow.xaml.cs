@@ -675,7 +675,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
                 PolicyLinkRefusal.Message = observed.LinkNotice;
                 PolicyLinkRefusal.IsOpen = true;
             }
-            StorageChoice.ItemsSource = snapshot.Storage;
+            ShowStorage(observed);
             LinuxDiskSize.Value = observed.DiskSizeGb;
             // A size the organization fixed replaces the size control.
             LinuxDiskSize.Visibility = observed.FixedDiskSizeGb is null ? Visibility.Visible : Visibility.Collapsed;
@@ -726,7 +726,8 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         AppChoices.Children.Clear();
         AppsPanel.Visibility = Visibility.Collapsed;
         ImageChoice.SelectedItem = null; StorageChoice.SelectedItem = null;
-        ImageChoice.Items.Clear(); StorageChoice.ItemsSource = null;
+        ImageChoice.Items.Clear(); StorageChoice.Items.Clear();
+        StorageProblem.Text = ""; StorageProblem.Visibility = Visibility.Collapsed;
         LinuxUsername.Text = ""; LinuxHostname.Text = "";
         LinuxPassword.Password = ""; LinuxPasswordConfirmation.Password = ""; LinuxLuksPassphrase.Password = "";
 
@@ -751,7 +752,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         if (updatingConfiguration || configuration is null) return;
         configuration.SelectImage(ChosenImage?.Id ?? "");
         ShowIdentity(configuration.SelectedImage);
-        configuration.SelectStorage((StorageChoice.SelectedItem as NativeConfigurationStorage)?.Id ?? "");
+        configuration.SelectStorage((StorageChoice.SelectedItem as ComboBoxItem)?.Tag as string ?? "");
         configuration.Username = LinuxUsername.Text;
         configuration.Password = LinuxPassword.Password;
 
@@ -767,7 +768,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
             configuration.SelectApp((string)box.Tag, box.IsChecked == true);
         ImageFacts.Text = configuration.SelectedImage is null ? "Choose an observed image" :
             $"{configuration.SelectedImage.ImageRef}; admission: {configuration.SelectedImage.Admitted}; content verified: {configuration.SelectedImage.ContentVerified}; MOK enrollment required: {configuration.SelectedImage.RequiresMokEnrollment}";
-        StorageFacts.Text = configuration.SelectedStorage is null ? "Choose an assessed volume; no drive is selected automatically" :
+        StorageFacts.Text = configuration.SelectedStorage is null ? "No drive is selected" :
             configuration.SelectedStorage.NewVolume ? $"The install makes a new drive for Linux from free space on drive {configuration.SelectedStorage.DriveLetter}:. Drive {configuration.SelectedStorage.DriveLetter}: stays encrypted. The Linux disk can be up to {configuration.SelectedStorage.MaximumRootDiskSizeGb} GB." :
             $"{configuration.SelectedStorage.DriveLetter}: {configuration.SelectedStorage.FreeBytes} available bytes; partition: {configuration.SelectedStorage.PartitionGuid}; NTFS: {configuration.SelectedStorage.NtfsSerial}";
         InstallBlockedReason.Text = configuration.InstallationBlockedReason;
@@ -779,6 +780,20 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         // install session; the new plan needs its own engine check.
         _ = DiscardInstallGrantAsync();
     }
+
+    // The drives the engine offers, or why it offers none.
+    private void ShowStorage(ConsumerConfiguration model)
+    {
+        StorageChoice.Items.Clear();
+        foreach (var volume in model.ObservedStorage ?? Array.Empty<ConfigurationStorage>())
+            StorageChoice.Items.Add(new ComboBoxItem { Content = ConsumerConfiguration.StorageLabel(volume), Tag = volume.Id });
+        SelectStorageItem(model.PreselectedStorage);
+        StorageProblem.Text = model.StorageProblem;
+        StorageProblem.Visibility = model.StorageProblem.Length != 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void SelectStorageItem(ConfigurationStorage? volume) => StorageChoice.SelectedItem = volume is null ? null
+        : StorageChoice.Items.OfType<ComboBoxItem>().Single(item => (string)item.Tag == volume.Id);
 
     // "Replace Windows" shows only where the engine accepts it for the chosen
     // system; where it is hidden, it is also off.
@@ -1741,8 +1756,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         try
         {
             SelectImageItem(model.SelectedImage);
-            var volumes = StorageChoice.ItemsSource as IEnumerable<NativeConfigurationStorage> ?? throw new InvalidOperationException("No observed storage is on the form");
-            StorageChoice.SelectedItem = volumes.Single(volume => volume.Id == model.SelectedStorage!.Id);
+            SelectStorageItem(model.SelectedStorage);
             LinuxUsername.Text = model.Username;
             LinuxHostname.Text = model.Hostname;
             LinuxPassword.Password = mapping.Password;
