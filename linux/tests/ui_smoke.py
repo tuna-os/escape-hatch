@@ -241,8 +241,58 @@ def scenario(app: Application, out: str):
     for toast in shown:
         toast.dismiss()
 
-    # A system that is not a bootc image: picked from the list on step 1.
+    # An image that the user types, with the repository that signed it.
+    assert not win.lookup_action("own-image").get_enabled()  # step 1 only
     flow.back()
+    yield lambda: flow.step is Step.CHOOSE
+    win.lookup_action("own-image").activate(None)
+    yield lambda: win.image_dialog is not None
+    win.image_row.set_text("quay.io/fake/own-os")
+    assert win.signer_row.get_text() == ""  # quay.io does not say who built it
+    win.image_row.set_text("ghcr.io/fake/own-os")
+    assert win.signer_row.get_text() == "fake/own-os"
+    yield None
+    shot("6-own-image")
+    # Another repository: the helper refuses, and the dialog says why.
+    win.signer_row.set_text("someone/else")
+    win.image_row.set_text("ghcr.io/fake/own-os:latest")
+    assert win.signer_row.get_text() == "someone/else"  # what the user typed stays
+    win.image_check_button.emit("clicked")
+    assert not win.image_check_button.get_sensitive()
+    assert win.image_message.get_label() == strings.IMAGE_CHECKING
+    yield lambda: win.image_check_button.get_sensitive()
+    assert "someone/else" in win.image_message.get_label() and flow.step is Step.CHOOSE
+    yield None
+    shot("6-own-image-refused")
+    # Closing the dialog stops its check.
+    win.image_check_button.emit("clicked")
+    win.image_dialog.close()
+    yield lambda: win.image_dialog is None
+    assert flow.step is Step.CHOOSE and win.controller._bootables_check is None
+    win.show_own_image()
+    win.image_row.set_text("ghcr.io/fake/own-os")
+    win.image_check_button.emit("clicked")
+    yield lambda: flow.step is Step.DESTINATION and win._drive_rows
+    assert win.image_dialog is None and flow.source.image == "ghcr.io/fake/own-os:latest", flow.source
+    assert win.drives_group.get_description() == strings.BOOTABLES_IMAGE.format(signer="fake/own-os")
+    yield None
+    shot("6-own-image-destination")
+    win.confirm_erase(win.controller.drives[0])
+    assert strings.ERASE_BOOTABLES.format(signer="fake/own-os") in win.confirm_dialog.get_body()
+    yield None
+    shot("6-own-image-erase")
+    win.confirm_dialog.force_close()
+    # The tag moved after the check: nothing is kept, and step 1 is the way on.
+    os.environ["FAKE_HELPER_DIGEST"] = "sha256:" + "0" * 64
+    win.save_to(iso + ".own")
+    yield lambda: flow.step is Step.ERROR
+    del os.environ["FAKE_HELPER_DIGEST"]
+    assert flow.error.kind == "image-changed" and not os.path.exists(iso + ".own"), flow.error
+    assert win.choose_another_button.get_visible() and not win.retry_button.get_visible()
+    shot("6-own-image-changed")
+    win.choose_another_button.emit("clicked")
+
+    # A system that is not a bootc image: picked from the list on step 1.
     yield lambda: flow.step is Step.CHOOSE
     win.show_systems()
     yield lambda: win.system_rows
@@ -499,6 +549,8 @@ def main() -> int:
                 "3-progress-building", "3-quit-confirm", "3-progress-writing",
                 "4-done-usb", "5-error-storage", "5-error-image-mismatch", "5-error", "5-error-details",
                 "4-done-file", "6-link-forwarded", "6-link-rejected",
+                "6-own-image", "6-own-image-refused", "6-own-image-destination", "6-own-image-erase",
+                "6-own-image-changed",
                 "7-start", "7-migrate-unavailable", "7-migrate-choose", "7-migrate-nvidia",
                 "7-migrate-incompatible",
                 "7-migrate-review", "7-migrate-review-details", "7-migrate-confirm", "7-migrate-failed",

@@ -14,6 +14,7 @@ from gi.repository import Gio, GLib
 
 from . import protocol, strings
 from .catalog import Catalog
+from .custom_image import full_reference, signer_repository, valid_image, valid_signer
 from .flow import DriveDestination, FileDestination, Flow, Source, Stage, Step
 from .helper import DEVICE_FD, HelperProcess
 from .udisks import BlockInfo, UDisks
@@ -216,12 +217,53 @@ class Controller:
 
         self._check_link(["system", "--id", system_id], checked)
 
+    # -- an image that the user typed ----------------------------------
+    def open_image(self, image: str, signer: str) -> None:
+        """An image and the GitHub repository (OWNER/NAME[@BRANCH]) that must
+        have signed it, both typed by the user. The helper checks the
+        signature (`check-image --image --signed-by`). Then it goes on like
+        a Bootables link. A field with the wrong form never reaches the
+        helper."""
+        if self.flow.step is Step.PROGRESS:
+            self.flow.image_busy()
+            return
+        if not valid_image(image):
+            self.flow.image_refused(strings.IMAGE_FORM)
+            return
+        if not valid_signer(signer):
+            self.flow.image_refused(strings.IMAGE_SIGNER_FORM)
+            return
+        repository = signer_repository(signer)
+
+        def checked(state) -> Source | None:
+            signed = state.get(protocol.Signature)
+            if (signed is not None and signed.method == "keyless" and signed.image == full_reference(image)
+                    and signed.signed_by.casefold() == repository.casefold() and signed.platform_digest):
+                return Source.from_image(signed, signer)
+            return None
+
+        self._check(["check-image", "--image", image, "--signed-by", signer], checked, self.flow.image_checking,
+                    self.flow.image_refused, strings.IMAGE_CHECK_FAILED.format(signer=repository))
+
+    def cancel_check(self) -> None:
+        """Stop the running check of a link or a typed image, if there is
+        one. Its answer then changes nothing."""
+        if self._bootables_check is not None:
+            self._bootables_check.signal(signal.SIGTERM)
+            self._bootables_check = None
+
     def _check_link(self, args: list[str], checked: Callable[[dict], Source | None]) -> None:
         if self.flow.step is Step.PROGRESS:
             self.flow.link_busy()
             return
-        if self._bootables_check is not None:
-            self._bootables_check.signal(signal.SIGTERM)
+        self._check(args, checked, self.flow.bootables_checking, self.flow.bootables_refused,
+                    strings.LINK_BOOTABLES_FAILED)
+
+    def _check(self, args: list[str], checked: Callable[[dict], Source | None], checking: Callable[[], None],
+               refused: Callable[[str], None], fallback: str) -> None:
+        """Run a check that selects a source when it passes. A newer check
+        replaces one that still runs."""
+        self.cancel_check()
         state: dict = {}
 
         def on_event(event):
@@ -229,7 +271,7 @@ class Controller:
 
         def on_exit(code):
             if self._bootables_check is not proc:
-                return  # a newer link replaced this check
+                return  # cancelled, or a newer check replaced this one
             self._bootables_check = None
             self.details.extend(proc.log)
             source = checked(state) if code == protocol.EXIT_OK else None
@@ -237,13 +279,12 @@ class Controller:
                 self.flow.open_bootables(source)
                 return
             error = state.get(protocol.Error)
-            self.flow.bootables_refused(error.message if error is not None and error.message
-                                        else strings.LINK_BOOTABLES_FAILED)
+            refused(error.message if error is not None and error.message else fallback)
 
         proc = self._spawn(args, on_event, on_exit)
         self._bootables_check = proc
         if proc is not None:
-            self.flow.bootables_checking()
+            checking()
 
     def load_systems(self, on_done: Callable[[tuple[protocol.System, ...] | None, str], None]) -> None:
         """The systems that are not bootc images, for the list on step 1:
@@ -394,6 +435,13 @@ class Controller:
                 # nothing signed by another repository than the one shown.
                 self._remove_uncached(out)
                 self.flow.fail("image-mismatch", strings.BOOTABLES_SIGNER_CHANGED.format(signer=source.signed_by))
+                return
+            if source.image and (signed is None or signed.signed_by != source.signed_by
+                                 or signed.platform_digest != source.platform_digest):
+                # The tag moved after the check: this is not the image that
+                # the user agreed to.
+                self._remove_uncached(out)
+                self.flow.fail("image-changed", strings.IMAGE_CHANGED)
                 return
             if source.system is not None and not done.verified:
                 self._remove_uncached(out)
