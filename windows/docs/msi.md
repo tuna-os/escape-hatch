@@ -9,7 +9,7 @@ The MSI installs the same files as the setup program, at the same place:
 
 | Path | What |
 |---|---|
-| `C:\Program Files\wootc Native\<brand>\bundle\` | The app (`Wootc.Shell.exe`), the engine (`wootc-engine.exe`), the media helper and its image engine |
+| `C:\Program Files\wootc Native\<brand>\bundle\` | The app (`Wootc.Shell.exe`), the engine (`wootc-engine.exe`), the media helper and its two engines |
 | `C:\Program Files\wootc Native\<brand>\PolicyDefinitions\` | Group Policy templates (`.admx` and `en-US\*.adml`) |
 | Start menu, folder `<product name>` | A shortcut to the app |
 | `HKLM\Software\Classes\tunaos-media-writer` | The link scheme that opens the app from the website |

@@ -270,11 +270,10 @@ select the writer mode and its image under the protocol's refusal rules.
 The production setup (`shell/packaging/setup.iss`) registers the scheme under
 `HKLM\Software\Classes\tunaos-media-writer` and removes it on uninstall while
 it still names that package's shell. The setup refuses to compile unless the
-package directory holds `tunaos-media-helper.exe` and the image engine it runs
-from beside itself, `tunaos-media-engine.exe` (ISO builds). The cell fetcher
-`tunaos-media-write-medium.exe` has no pinned build source until
-tuna-os/tacklebox#512 merges. The package ships it only when it is present.
-Without it, a cell link fails with the helper's own error.
+package directory holds `tunaos-media-helper.exe` and the two engines it runs
+from beside itself: `tunaos-media-engine.exe` (ISO builds) and
+`tunaos-media-write-medium.exe` (prepared installer images). `build-msi.ps1`
+and `build-msix.ps1` refuse the same package.
 
 `tunaos-media-writer://build?bootables=OWNER/ID` runs
 `check-image --bootables OWNER/ID` first. When the check passes, the window
