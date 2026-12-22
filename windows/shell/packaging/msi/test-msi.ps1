@@ -6,7 +6,10 @@ param(
     [Parameter(Mandatory=$true)][ValidateSet('wootc','tunaos','aurora','bazzite','bluefin')][string]$BrandId,
     [Parameter(Mandatory=$true)][string]$Msi,
     [Parameter(Mandatory=$true)][ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version,
-    [Parameter(Mandatory=$true)][string]$LogDirectory
+    [Parameter(Mandatory=$true)][string]$LogDirectory,
+    # A published installer image (registry ref with its digest) that the
+    # installed helper must fetch and verify. Empty = skip the download.
+    [ValidatePattern('^$|^[a-z0-9./-]+@sha256:[0-9a-f]{64}$')][string]$Cell=''
 )
 $ErrorActionPreference='Stop'
 $msiPath=[IO.Path]::GetFullPath($Msi)
@@ -90,7 +93,7 @@ $sentinel=Join-Path $state "msi-test-$([guid]::NewGuid().ToString('N')).txt"
 [IO.File]::WriteAllText($sentinel,'Linux state stand-in')
 try {
     Invoke-Msiexec -Action '/i' -Log 'msi-install.log'
-    foreach ($file in @('bundle\Wootc.Shell.exe','bundle\wootc-engine.exe','bundle\native-package.json','bundle\tunaos-media-helper.exe','bundle\tunaos-media-engine.exe')) {
+    foreach ($file in @('bundle\Wootc.Shell.exe','bundle\wootc-engine.exe','bundle\native-package.json','bundle\tunaos-media-helper.exe','bundle\tunaos-media-engine.exe','bundle\tunaos-media-write-medium.exe')) {
         if (-not (Test-Path -LiteralPath (Join-Path $installRoot $file) -PathType Leaf)) { throw "The MSI did not install $file" }
     }
     if (@(Get-ChildItem -LiteralPath (Join-Path $installRoot 'PolicyDefinitions') -Filter '*.admx' -File).Count -ne 1) { throw 'The MSI did not install one ADMX file' }
@@ -113,6 +116,26 @@ try {
     if ($arp[0].Publisher -cne $identity.publisher) { throw "The Apps entry names publisher '$($arp[0].Publisher)', not '$($identity.publisher)'" }
     if ($arp[0].DisplayVersion -cne $Version) { throw "The Apps entry names version '$($arp[0].DisplayVersion)', not '$Version'" }
     $productCode=$arp[0].PSChildName
+    if ($Cell) {
+        # Only the installed files: the helper must find its own fetcher.
+        if ($env:TUNAOS_MEDIA_WRITE_MEDIUM) { throw 'TUNAOS_MEDIA_WRITE_MEDIUM is set; it would hide a missing fetcher' }
+        $stage=Join-Path ([IO.Path]::GetTempPath()) "msi-medium-$([guid]::NewGuid().ToString('N'))"
+        [IO.Directory]::CreateDirectory($stage) | Out-Null
+        try {
+            # --resume keeps the verified chunks when the registry drops a try.
+            foreach ($try in 1..3) {
+                $events=@(& (Join-Path $bundle 'tunaos-media-helper.exe') medium --cell $Cell --out (Join-Path $stage 'cell.img') --resume 2>(Join-Path $logs 'msi-medium.log'))
+                $mediumExit=$LASTEXITCODE
+                $last=$events | Select-Object -Last 1
+                if ($mediumExit -eq 0) { break }
+                Write-Host "medium try $try exited with ${mediumExit}: $last"
+            }
+            if ($mediumExit -ne 0) { throw "The installed helper could not fetch ${Cell}: $last" }
+            $done=$last | ConvertFrom-Json
+            if ($done.event -cne 'done' -or $done.verified -ne $true -or $done.manifest -cne $Cell.Split('@')[1]) { throw "The installed helper did not verify ${Cell}: $last" }
+            Write-Host "The installed helper fetched and verified ${Cell}: $last"
+        } finally { [IO.Directory]::Delete($stage,$true) }
+    }
 
     Invoke-Msiexec -Action '/x' -Log 'msi-uninstall.log'
     if (Test-Path -LiteralPath $bundle) { throw 'Removal left the bundle behind' }

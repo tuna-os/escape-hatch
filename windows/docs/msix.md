@@ -26,7 +26,7 @@ that persons install today.
 ## What the package holds
 
 The package holds the same files as the MSI bundle: the app, the engine,
-the media helper and the image engine. The layout is the same. One file
+the media helper and its two engines. The layout is the same. One file
 is new: `Package.appxmanifest`. It names the package, and it asks
 Windows for two rights:
 

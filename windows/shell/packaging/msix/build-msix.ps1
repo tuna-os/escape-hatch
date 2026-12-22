@@ -8,6 +8,7 @@
 #
 #   <package root>\   Wootc.Shell.exe, wootc-engine.exe,
 #                     tunaos-media-helper.exe, tunaos-media-engine.exe,
+#                     tunaos-media-write-medium.exe,
 #                     native-package.json, Branding\, Assets\,
 #                     AppxManifest.xml (the stamped Package.appxmanifest)
 #
@@ -49,7 +50,7 @@ $expectedPublisher='CN=00398F6B-4DAD-4526-90A6-2903E9F842C0'
 
 $package=[IO.Path]::GetFullPath($PackageDirectory)
 $output=[IO.Path]::GetFullPath($OutputDirectory)
-foreach ($required in @('native-package.json','Wootc.Shell.exe','wootc-engine.exe','tunaos-media-helper.exe','tunaos-media-engine.exe')) {
+foreach ($required in @('native-package.json','Wootc.Shell.exe','wootc-engine.exe','tunaos-media-helper.exe','tunaos-media-engine.exe','tunaos-media-write-medium.exe')) {
     if (-not (Test-Path -LiteralPath (Join-Path $package $required) -PathType Leaf)) { throw "The package lacks $required" }
 }
 $shellProject=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../Wootc.Shell'))

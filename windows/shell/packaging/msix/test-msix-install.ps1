@@ -134,7 +134,7 @@ Invoke-Check 1 'the package is registered under the reserved identity' {
     "$($package.PackageFullName) at $($package.InstallLocation)"
 }
 Invoke-Check 2 'the package folder holds the shell, the engine, the helper and the bundle files' {
-    foreach ($file in @('Wootc.Shell.exe','wootc-engine.exe','tunaos-media-helper.exe','tunaos-media-engine.exe','native-package.json','Branding\brand.json')) {
+    foreach ($file in @('Wootc.Shell.exe','wootc-engine.exe','tunaos-media-helper.exe','tunaos-media-engine.exe','tunaos-media-write-medium.exe','native-package.json','Branding\brand.json')) {
         if (-not (Test-Path -LiteralPath (Join-Path $root $file) -PathType Leaf)) { throw "no $file in $root" }
     }
 }

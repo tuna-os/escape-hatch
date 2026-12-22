@@ -22,7 +22,7 @@ import (
 
 // WriteMediumBinaryName is the cell-fetch engine's name beside the helper.
 // It is tacklebox's full CLI at the helper's tacklebox pin, built with
-// `go run ./cmd/build-engine -pkg ./cmd/tacklebox -mod <checkout>`.
+// `go run ./cmd/build-engine -pkg ./cmd/tacklebox`.
 const WriteMediumBinaryName = "tunaos-media-write-medium"
 
 // EnvWriteMedium overrides the write-medium engine location (tests,

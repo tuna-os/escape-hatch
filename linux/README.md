@@ -6,7 +6,8 @@ Its start page offers two modes:
 
 - **Write a USB Installer**: a front end for `tunaos-media-helper`
   ([`../helper/PROTOCOL.md`](../helper/PROTOCOL.md)), which the Flatpak bundles
-  together with its sibling engine `tunaos-media-engine`.
+  together with its sibling engines `tunaos-media-engine` and
+  `tunaos-media-write-medium`.
 - **Move This Computer to TunaOS**: re-bases a running bootc system onto a
   TunaOS image with `bootc-rebase` from
   [`../bootc-migrate/`](../bootc-migrate/), run on the host.

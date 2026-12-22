@@ -359,7 +359,7 @@ jobs:
     name: Branded native package (${{ matrix.brand }})
     needs: [plan, release-context]
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     env:
       HAS_SIGNING: ${{ secrets.WINDOWS_CERT_PFX != '' && secrets.WINDOWS_CERT_PASSWORD != '' }}
     strategy:
@@ -411,8 +411,9 @@ jobs:
           try { go build -ldflags "-H windowsgui $ldflags" -o ../out/branded-preview/wootc-engine.exe . } finally { Pop-Location }
           if ($LASTEXITCODE -ne 0) { throw 'Branded engine build refused' }
       # The "Write a USB installer" mode runs tunaos-media-helper.exe beside
-      # the shell, and the helper runs tunaos-media-engine.exe beside itself.
-      # setup.iss refuses a package without both, and write-manifest.ps1
+      # the shell, and the helper runs tunaos-media-engine.exe and
+      # tunaos-media-write-medium.exe beside itself.
+      # setup.iss refuses a package without all three, and write-manifest.ps1
       # (in the next step) records them like every other bundle file.
       - uses: actions/setup-go@v7.1.0
         with:
@@ -431,6 +432,8 @@ jobs:
             Remove-Item env:GOOS, env:GOARCH
             go run ./cmd/build-engine -goos windows -goarch amd64 -o "$out/tunaos-media-engine.exe"
             if ($LASTEXITCODE -ne 0) { throw 'Media image engine build refused' }
+            go run ./cmd/build-engine -goos windows -goarch amd64 -pkg ./cmd/tacklebox -o "$out/tunaos-media-write-medium.exe"
+            if ($LASTEXITCODE -ne 0) { throw 'Installer-image fetcher build refused' }
           } finally { Pop-Location }
       # Authenticode only when both secrets exist (#308); never a fake signature.
       - name: Authenticode-sign the bundled executables
@@ -515,7 +518,7 @@ jobs:
           if ($p.ExitCode -ne 0) { throw "Production setup exited with $($p.ExitCode)" }
           $programFiles = if ($env:ProgramW6432) { $env:ProgramW6432 } else { $env:ProgramFiles }
           $installRoot = Join-Path $programFiles "wootc Native\$env:BRAND"
-          foreach ($file in @('bundle\Wootc.Shell.exe', 'bundle\wootc-engine.exe', 'bundle\native-package.json', 'bundle\tunaos-media-helper.exe', 'bundle\tunaos-media-engine.exe')) {
+          foreach ($file in @('bundle\Wootc.Shell.exe', 'bundle\wootc-engine.exe', 'bundle\native-package.json', 'bundle\tunaos-media-helper.exe', 'bundle\tunaos-media-engine.exe', 'bundle\tunaos-media-write-medium.exe')) {
             if (-not (Test-Path -LiteralPath (Join-Path $installRoot $file) -PathType Leaf)) { throw "Production setup omitted $file" }
           }
           # tunaos-media-writer:// links open this package's shell with the link as its argument.
@@ -593,7 +596,11 @@ jobs:
           BRAND: ${{ matrix.brand }}
           MSI_VERSION: ${{ steps.msi.outputs.version }}
           MSI_NAME: ${{ steps.msi.outputs.name }}
-        run: ./shell/packaging/msi/test-msi.ps1 -BrandId $env:BRAND -Msi "out/msi/$env:MSI_NAME" -Version $env:MSI_VERSION -LogDirectory out/msi/logs
+          # albacore:gnome, about 4 GB. The installed helper fetches and
+          # verifies it with the fetcher of the MSI (#527). The digest must
+          # name a published image, as in helper.yml.
+          CELL: ghcr.io/tuna-os/installer@sha256:59ee42caf0efee9aa867babb4c8cbe0154ff306522839d6fc1ebd98e637a4f0a
+        run: ./shell/packaging/msi/test-msi.ps1 -BrandId $env:BRAND -Msi "out/msi/$env:MSI_NAME" -Version $env:MSI_VERSION -LogDirectory out/msi/logs -Cell $env:CELL
       # A person opens the MSI and clicks through it. The finish page must
       # offer "Launch <product>", ticked, and open the app on Finish.
       - name: Install the MSI through its screens and launch from the finish page

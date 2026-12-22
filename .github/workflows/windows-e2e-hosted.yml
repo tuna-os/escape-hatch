@@ -191,7 +191,8 @@ jobs:
           BRAND: ${{ steps.brand.outputs.brand }}
         run: dotnet publish Wootc.Shell/Wootc.Shell.csproj --configuration Release --runtime win-x64 -p:Platform=x64 -p:NativeBuildId=${{ github.sha }} "-p:NativeBrandId=$env:BRAND" --output ../out/native-shell
       # The writer mode runs tunaos-media-helper.exe beside the shell, and the
-      # helper runs tunaos-media-engine.exe beside itself. Both go into the
+      # helper runs tunaos-media-engine.exe and tunaos-media-write-medium.exe
+      # beside itself. All three go into the
       # shell artifact, so the e2e job's manifest records them and setup.iss
       # (which refuses a package without them) compiles.
       # One Go module download cache per OS and arch, shared by every workflow
@@ -219,6 +220,8 @@ jobs:
             Remove-Item env:GOOS, env:GOARCH
             go run ./cmd/build-engine -goos windows -goarch amd64 -o "$out/tunaos-media-engine.exe"
             if ($LASTEXITCODE -ne 0) { throw 'Media image engine build refused' }
+            go run ./cmd/build-engine -goos windows -goarch amd64 -pkg ./cmd/tacklebox -o "$out/tunaos-media-write-medium.exe"
+            if ($LASTEXITCODE -ne 0) { throw 'Installer-image fetcher build refused' }
           } finally { Pop-Location }
       - name: Refuse a gallery build
         shell: bash
@@ -227,7 +230,7 @@ jobs:
           if [ -e out/native-shell/Fixtures ] || compgen -G 'out/native-shell/Wootc.Shell.Gallery.*' >/dev/null; then
             echo "::error::the published shell is the screen gallery build; E2E never drives it"; exit 1
           fi
-          ls -l out/native-shell/Wootc.Shell.exe out/native-shell/Branding/brand.json out/native-shell/tunaos-media-helper.exe out/native-shell/tunaos-media-engine.exe
+          ls -l out/native-shell/Wootc.Shell.exe out/native-shell/Branding/brand.json out/native-shell/tunaos-media-helper.exe out/native-shell/tunaos-media-engine.exe out/native-shell/tunaos-media-write-medium.exe
       - id: upload
         uses: actions/upload-artifact@v7.0.2
         with:

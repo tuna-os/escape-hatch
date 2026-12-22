@@ -316,6 +316,21 @@ class WorkflowSafety(unittest.TestCase):
         self.assertIn("env.HAS_SIGNING == 'true'",
                       block(source, '- name: Authenticode-sign the bundled executables'))
 
+    def test_every_windows_package_holds_the_installer_image_fetcher(self):
+        # Without it every target with a pinned installer image fails (#527).
+        for name in ('windows-winui-preview.yml', 'windows-msix-spike.yml', 'windows-e2e-hosted.yml'):
+            with self.subTest(workflow=name):
+                self.assertRegex((WORKFLOWS / name).read_text(),
+                                 r'(?m)^ *go run \./cmd/build-engine .*-pkg \./cmd/tacklebox .*'
+                                 r'-o "\$out/tunaos-media-write-medium\.exe"$')
+        packaging = WORKFLOWS.parents[1] / 'windows/shell/packaging'
+        for name in ('msi/build-msi.ps1', 'msix/build-msix.ps1'):
+            with self.subTest(script=name):
+                required = re.search(r'foreach \(\$required in @\((.*)\)\)', (packaging / name).read_text())
+                self.assertIn("'tunaos-media-write-medium.exe'", required.group(1))
+        self.assertRegex((packaging / 'setup.iss').read_text(),
+                         r'#if !FileExists\(AddBackslash\(SourceDir\) \+ "tunaos-media-write-medium\.exe"\)\s+#error')
+
     def pick_brands(self, workspace, **env):
         """Run the shipped `pick` script where the runner would start it."""
         source = (WORKFLOWS / 'windows-winui-preview.yml').read_text()

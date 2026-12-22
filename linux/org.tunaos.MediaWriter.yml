@@ -33,8 +33,9 @@ finish-args:
 cleanup:
   - /share/tunaos-media-writer/**/__pycache__/*.opt-*.pyc
 modules:
-  # The helper and its sibling engine (tacklebox cmd/purebuild at the pin in
-  # helper/go.mod). Module downloads need the network at build time.
+  # The helper and its two sibling engines, both tacklebox at the pin in
+  # helper/go.mod: the ISO builder (cmd/purebuild) and the installer-image
+  # fetcher (cmd/tacklebox, from a git checkout that build-engine makes). Module downloads need the network at build time.
   - name: tunaos-media-helper
     buildsystem: simple
     build-options:
@@ -51,6 +52,7 @@ modules:
     build-commands:
       - cd helper && go build -ldflags=-s -o /app/bin/tunaos-media-helper ./cmd/tunaos-media-helper
       - cd helper && go run ./cmd/build-engine -goos linux -goarch "$(go env GOARCH)" -o /app/bin/tunaos-media-engine
+      - cd helper && go run ./cmd/build-engine -goos linux -goarch "$(go env GOARCH)" -pkg ./cmd/tacklebox -o /app/bin/tunaos-media-write-medium
       # build-engine sets its own GOFLAGS, so the module cache is read-only;
       # let go remove it or flatpak-builder cannot delete the build dir.
       - cd helper && go clean -modcache
