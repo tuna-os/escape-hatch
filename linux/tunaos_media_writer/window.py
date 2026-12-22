@@ -13,7 +13,7 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 
-from . import APP_ID, strings
+from . import APP_ID, logos, strings
 from .catalog import host_platform
 from .controller import Controller, DriveChoice
 from .flow import DriveDestination, FileDestination, Flow, Notice, Part, Source, Stage, Step, error_text
@@ -27,6 +27,7 @@ flowboxchild { padding: 0; border-radius: 12px; }
 flowboxchild:selected { background: none; }
 flowboxchild:selected .desktop-card { box-shadow: inset 0 0 0 2px @accent_bg_color; }
 .done-page image.icon { color: @success_color; }
+.logo { border-radius: 9px; }
 .stage-mark { min-width: 16px; }
 .tag { padding: 2px 8px; border-radius: 99px; background: alpha(@warning_bg_color, 0.2); color: @warning_color; }
 """
@@ -732,6 +733,48 @@ _MIGRATE_PAGES = {
 }
 
 
+# No system is picked yet: the window keeps the person's own accent colour.
+_UNBRANDED = (MigrateStep.PROBING, MigrateStep.UNAVAILABLE, MigrateStep.CHOOSE)
+
+
+class LogoTile(Gtk.Stack):
+    """A system's official logo, unchanged, or the letters of its name
+    while there is none to show."""
+
+    def __init__(self, loader: logos.LogoLoader, size: int, offer: Offer | None = None) -> None:
+        super().__init__(valign=Gtk.Align.CENTER, halign=Gtk.Align.CENTER, overflow=Gtk.Overflow.HIDDEN,
+                         accessible_role=Gtk.AccessibleRole.PRESENTATION)
+        self.add_css_class("logo")
+        self._loader = loader
+        self._link = ""
+        self.offer: Offer | None = None
+        self._letter = Adw.Avatar(size=size, show_initials=True)
+        self._image = Gtk.Image(pixel_size=size)
+        self.add_named(self._letter, "letter")
+        self.add_named(self._image, "logo")
+        if offer is not None:
+            self.show_offer(offer)
+
+    def show_offer(self, offer: Offer) -> None:
+        dark = Adw.StyleManager.get_default().get_dark()
+        link = offer.logo_dark if dark and offer.logo_dark else offer.logo
+        if offer == self.offer and link == self._link:
+            return
+        self.offer = offer
+        self._link = link
+        self._letter.set_text(offer.name.split(" (")[0])
+        self.set_visible_child_name("letter")
+        self._loader.load(link, lambda body: self._loaded(link, body))
+
+    def _loaded(self, link: str, body: bytes) -> None:
+        if link != self._link:
+            return  # another system since
+        texture = logos.texture(link, body)
+        if texture is not None:
+            self._image.set_from_paintable(texture)
+            self.set_visible_child_name("logo")
+
+
 class MigratePages:
     """The "Move this computer to TunaOS" pages, rendered from MigrateFlow.
     Tool output stays under "Technical details" and "Show details"."""
@@ -746,6 +789,15 @@ class MigratePages:
         self._rendered_link: Offer | None = None  # the linked offer the rows were marked for
         self.offer_rows: list[Adw.ActionRow] = []  # in flow.visible_offers order
         self._offer_groups: list[Adw.PreferencesGroup] = []  # the group of each offer row
+        self.logos = logos.LogoLoader(lambda done: GLib.idle_add(lambda: done() or GLib.SOURCE_REMOVE))
+        self._offer_logos: list[LogoTile] = []  # one for each offer row
+        # The picked system's logo, on the pages about it.
+        self.picked_logos = [LogoTile(self.logos, 64) for _page_name in ("review", "confirm", "running")]
+        self._brand_style = Gtk.CssProvider()
+        Gtk.StyleContext.add_provider_for_display(
+            Gdk.Display.get_default(), self._brand_style, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        self._brand: str | None = None
+        self.window.add_css_class("branded")
         self.nav = Adw.NavigationView()
         self.pages = {
             "m-start": self._build_start(),
@@ -762,6 +814,10 @@ class MigratePages:
         flow.connect(self._render)
         flow.connect_log(self._append_log)
         self._render(flow)
+        style = Adw.StyleManager.get_default()
+        style.connect("notify::dark", lambda *_: self._restyle())
+        style.connect("notify::high-contrast", lambda *_: self._restyle())
+        window.modes.connect(lambda *_: self._apply_brand())
 
     # -- page construction -------------------------------------------
     def _build_start(self) -> Adw.NavigationPage:
@@ -823,6 +879,7 @@ class MigratePages:
 
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=24, margin_top=24, margin_bottom=24,
                       margin_start=12, margin_end=12)
+        box.append(self.picked_logos[0])
         verdict_group = Adw.PreferencesGroup()
         self.verdict_row = Adw.ActionRow()
         self.verdict_icon = Gtk.Image()
@@ -887,6 +944,7 @@ class MigratePages:
     def _build_confirm(self) -> Adw.NavigationPage:
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=24, margin_top=24, margin_bottom=24,
                       margin_start=12, margin_end=12)
+        box.append(self.picked_logos[1])
         self.confirm_body = _label("")
         box.append(self.confirm_body)
         group = Adw.PreferencesGroup()
@@ -904,6 +962,7 @@ class MigratePages:
     def _build_running(self) -> Adw.NavigationPage:
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_start=24, margin_end=24,
                       margin_top=24, margin_bottom=12)
+        box.append(self.picked_logos[2])
         self.running_label = _label("", "title-1")
         box.append(self.running_label)
         self.running_bar = Gtk.ProgressBar(margin_top=18)
@@ -962,9 +1021,33 @@ class MigratePages:
         page, _header = _page("m-failed", strings.MIGRATE_PAGE_TITLE, self.failed_status, can_pop=False)
         return page
 
+    # -- the picked system's look ------------------------------------
+    def _restyle(self) -> None:
+        """Dark or light mode, or high contrast, changed."""
+        for tile in [*self._offer_logos, *self.picked_logos]:
+            if tile.offer is not None:
+                tile.show_offer(tile.offer)
+        self._apply_brand()
+
+    def _apply_brand(self) -> None:
+        """The picked system's colour is the window's accent from the review
+        on. High contrast keeps the person's own colours."""
+        style = Adw.StyleManager.get_default()
+        offer = self.flow.selected if self.flow.step not in _UNBRANDED else None
+        brand = ""
+        if offer is not None and self.window.modes.mode is Mode.MIGRATE and not style.get_high_contrast():
+            brand = logos.accent_css(offer.color, style.get_dark())
+        if brand != self._brand:
+            self._brand = brand
+            self._brand_style.load_from_data(brand.encode(), -1)
+
     # -- rendering ---------------------------------------------------
     def _render(self, flow: MigrateFlow) -> None:
         step = flow.step
+        if flow.selected is not None:
+            for tile in self.picked_logos:
+                tile.show_offer(flow.selected)
+        self._apply_brand()
         entering = step is not self._rendered_step
         self._rendered_step = step
         name = flow.selected.title if flow.selected else ""
@@ -1045,6 +1128,7 @@ class MigratePages:
             group.remove(row)
         self.offer_rows = []
         self._offer_groups = []
+        self._offer_logos = []
         self.no_offers_row.set_visible(not offers)
         link = linked if linked in offers else None
         self.linked_group.set_visible(link is not None)
@@ -1062,8 +1146,9 @@ class MigratePages:
                 small = f"<small>{GLib.markup_escape_text(offer.code_name)}</small>"
                 subtitle = f"{subtitle}\n{small}" if subtitle else small
             row.set_subtitle(subtitle)
-            if offer.emoji:
-                row.add_prefix(_label(offer.emoji, "title-3", wrap=False))
+            logo = LogoTile(self.logos, 40, offer)
+            row.add_prefix(logo)
+            self._offer_logos.append(logo)
             if linked is not None and offer.id == linked.id:
                 tag = _label(strings.MIGRATE_LINKED, "caption", "tag", wrap=False)
                 tag.set_valign(Gtk.Align.CENTER)

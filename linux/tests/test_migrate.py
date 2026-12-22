@@ -114,13 +114,13 @@ def test_offers_name_the_desktop_first_for_tunaos_and_the_product_otherwise():
     for offer in by_id.values():
         if offer.tunaos:
             assert offer.name not in offer.title + offer.subtitle, offer.id
-    tuna = Offer("x", "Marlin", "", "", "ghcr.io/tuna-os/marlin:niri", desktop_name="Niri", base="Arch Linux")
+    tuna = Offer("x", "Marlin", "", "ghcr.io/tuna-os/marlin:niri", desktop_name="Niri", base="Arch Linux")
     assert (tuna.title, tuna.subtitle) == ("TunaOS Niri", "Based on Arch Linux")
-    bare = Offer("x", "Marlin", "", "", "ghcr.io/tuna-os/marlin:niri")
+    bare = Offer("x", "Marlin", "", "ghcr.io/tuna-os/marlin:niri")
     assert (bare.title, bare.subtitle, bare.code_name) == ("TunaOS Marlin", "", "")
-    other = Offer("x", "Dakota", "", "", DAKOTA, desktop_name="GNOME")
+    other = Offer("x", "Dakota", "", DAKOTA, desktop_name="GNOME")
     assert (other.title, other.subtitle) == ("Dakota", "GNOME")
-    assert Offer("x", "Dakota", "", "", DAKOTA, base="Fedora").subtitle == "Based on Fedora"
+    assert Offer("x", "Dakota", "", DAKOTA, base="Fedora").subtitle == "Based on Fedora"
 
 
 def test_offer_titles_are_unique():
@@ -180,7 +180,7 @@ def test_plan_implemented():
 
 
 # -- the flow ------------------------------------------------------------
-OFFERS = [Offer("bluefin", "Bluefin", "", "", BLUEFIN), Offer("dakota", "Dakota", "", "", DAKOTA)]
+OFFERS = [Offer("bluefin", "Bluefin", "", BLUEFIN), Offer("dakota", "Dakota", "", DAKOTA)]
 
 
 def test_flow_hides_the_booted_image():
@@ -199,10 +199,10 @@ def test_entry_status_ranks_by_the_best_proof_on_any_platform():
 
 
 def test_offers_list_proven_systems_first_and_experimental_ones_last():
-    offers = [Offer("dakota", "Dakota", "", "", DAKOTA, status=Status.EXPERIMENTAL),
-              Offer("bluefin", "Bluefin", "", "", BLUEFIN, status=Status.GREEN),
-              Offer("grouper", "Grouper", "", "", "g", status=Status.VERIFIED),
-              Offer("bonito", "Bonito", "", "", "b", status=Status.GREEN)]
+    offers = [Offer("dakota", "Dakota", "", DAKOTA, status=Status.EXPERIMENTAL),
+              Offer("bluefin", "Bluefin", "", BLUEFIN, status=Status.GREEN),
+              Offer("grouper", "Grouper", "", "g", status=Status.VERIFIED),
+              Offer("bonito", "Bonito", "", "b", status=Status.GREEN)]
     flow = MigrateFlow()
     flow.probed("", offers)
     assert [o.id for o in flow.visible_offers] == ["bluefin", "bonito", "grouper", "dakota"]
@@ -421,8 +421,8 @@ def test_flow_link_does_not_offer_the_booted_image():
 
 
 def test_flow_link_to_a_system_this_host_cannot_reach_says_so():
-    offers = [Offer("bluefin", "Bluefin", "", "", BLUEFIN, backend="ostree"),
-              Offer("dakota", "Dakota", "", "", DAKOTA, backend="composefs")]
+    offers = [Offer("bluefin", "Bluefin", "", BLUEFIN, backend="ostree"),
+              Offer("dakota", "Dakota", "", DAKOTA, backend="composefs")]
     flow = MigrateFlow()
     flow.set_link("dakota")
     flow.probed(None, offers, package_host=True)

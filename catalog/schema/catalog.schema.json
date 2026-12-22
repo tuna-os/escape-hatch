@@ -128,7 +128,7 @@
           "pattern": "^https://raw\\.githubusercontent\\.com/[A-Za-z0-9-]+/[A-Za-z0-9._-]+/[0-9a-f]{40}/[A-Za-z0-9._/-]+\\.(svg|png)$"
         },
         "color": {
-          "description": "The project's brand colour from its bootables.org listing, as #rrggbb. The Windows app uses it as its accent while this image is picked.",
+          "description": "The project's brand colour from its bootables.org listing, as #rrggbb. The Windows and Linux apps use it as their accent while this image is picked.",
           "type": "string", "pattern": "^#[0-9a-f]{6}$"
         },
         "base": { "type": "string" },
