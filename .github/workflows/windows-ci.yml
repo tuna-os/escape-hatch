@@ -57,7 +57,7 @@ jobs:
       - id: scope
         env:
           EVENT: ${{ github.event_name }}
-          BEFORE: ${{ github.event.before }}
+          BEFORE: ${{ github.event.before || github.event.merge_group.base_sha }}
         # Paths under windows/ are passed relative to it (the sed); this
         # workflow's own root file keeps its repository path.
         run: |
@@ -66,8 +66,8 @@ jobs:
           case "$EVENT" in
             pull_request)
               scope_paths HEAD^1 HEAD | tee /dev/stderr | .github/scripts/ci-scope.sh >> "$GITHUB_OUTPUT" ;;
-            push)
-              # The pushed range only. Every main commit still gets its own
+            push | merge_group)
+              # The pushed range only (in the merge queue: the queued group's). Every main commit still gets its own
               # run (#363), and a commit that touches a job's inputs runs
               # that job on the combined tree. A range that cannot be read
               # (new branch, force push) runs everything.
