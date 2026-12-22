@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"runtime/debug"
+	"slices"
 	"strings"
 
 	"github.com/tuna-os/media-writer/helper/internal/bootables"
@@ -531,8 +532,8 @@ func signatureFailure(ctx context.Context, err error, signer imagesig.Signer) er
 	case errors.Is(err, registry.PlatformNotFound):
 		return protocol.Wrap(protocol.KindUsage, err, "This image has no version for 64-bit PCs (amd64).")
 	case errors.As(err, &me):
-		// Before "unsigned": of an index and its platform manifest, one can
-		// have no signature and the other one that cannot be read.
+		// Before "other-signer": the signature that cannot be read can be
+		// the one that signer made.
 		return protocol.Wrap(protocol.KindNetwork, err, "The server sent a signature of this image that the app cannot read. Try again later.")
 	case errors.Is(err, imagesig.ErrNoSignature):
 		return signatureError(err, "unsigned", signer, fmt.Sprintf("This image has no signature. The app builds an image only when %s signed it.", signer))
@@ -574,29 +575,29 @@ var catalogVerify = func(ctx context.Context, image, digest, indexDigest string,
 		return r.PlatformDigest, nil
 	}
 	err = checker.Verify(ctx, cl, host, repo, digest, signer)
-	var fe *imagesig.FetchError
-	var se *imagesig.SetupError
-	if err == nil || indexDigest == "" || errors.As(err, &fe) || errors.As(err, &se) {
+	// A fault of the registry or of the check itself is the cause to report,
+	// from either manifest, as in Checker.Resolve.
+	isFault := func(err error) bool {
+		var fe *imagesig.FetchError
+		var se *imagesig.SetupError
+		return errors.As(err, &fe) || errors.As(err, &se)
+	}
+	if err == nil || indexDigest == "" || isFault(err) {
 		return digest, err
 	}
 	// Only the index may be signed. It counts only when it lists digest.
 	idx, top, merr := cl.Manifest(ctx, repo, indexDigest)
-	if merr != nil || top != indexDigest {
+	if merr != nil {
+		return digest, &imagesig.FetchError{Err: merr}
+	}
+	if top != indexDigest || !slices.ContainsFunc(idx.Manifests, func(d registry.Descriptor) bool { return d.Digest == digest }) {
 		return digest, err
 	}
-	for _, d := range idx.Manifests {
-		if d.Digest == digest {
-			ierr := checker.Verify(ctx, cl, host, repo, indexDigest, signer)
-			if ierr == nil {
-				return digest, nil
-			}
-			var me *imagesig.MalformedError
-			if errors.As(ierr, &me) {
-				return digest, errors.Join(err, ierr)
-			}
-		}
+	ierr := checker.Verify(ctx, cl, host, repo, indexDigest, signer)
+	if ierr == nil || isFault(ierr) {
+		return digest, ierr
 	}
-	return digest, err
+	return digest, imagesig.JoinFailures(ierr, err)
 }
 
 // verifyCatalogImage refuses an unsigned or wrongly signed catalog image

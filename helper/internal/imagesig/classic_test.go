@@ -212,11 +212,13 @@ func TestVerifyClassicDakota(t *testing.T) {
 	refuse("no certificate", noCert, d.Digest, d.Image, testingSigner)
 
 	// Evidence or a certificate that cannot be read is not a wrong signer.
-	badLog, badPEM, badDER := d.sig(t), d.sig(t), d.sig(t)
+	badLog, badPEM, badDER, badPayload, noType := d.sig(t), d.sig(t), d.sig(t), d.sig(t), d.sig(t)
+	badPayload.Payload = []byte("not json")
+	noType.Payload = []byte("{}")
 	badLog.RekorBundle = []byte("not json")
 	badPEM.Certificate = []byte("not PEM")
 	badDER.Certificate = []byte("-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n")
-	for name, sig := range map[string]imagesig.ClassicSignature{"log evidence": badLog, "PEM": badPEM, "DER": badDER} {
+	for name, sig := range map[string]imagesig.ClassicSignature{"log evidence": badLog, "PEM": badPEM, "DER": badDER, "payload": badPayload, "payload without a type": noType} {
 		var me *imagesig.MalformedError
 		if err := c.VerifyClassic(sig, d.Digest, d.Image, testingSigner); !errors.As(err, &me) {
 			t.Errorf("malformed %s: %v, want a MalformedError", name, err)

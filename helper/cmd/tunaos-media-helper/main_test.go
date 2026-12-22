@@ -447,38 +447,62 @@ func TestBuildRefusesUnsignedAndWrongSignerBeforeTheEngine(t *testing.T) {
 // its cause, and none reaches the engine.
 func TestBuildTargetReportsSignatureFaultsByCause(t *testing.T) {
 	realVerify := catalogVerify
-	other := func(t *testing.T, ca *imagesigtest.CA, d string) []byte {
-		return ca.Signature(t, imagesigtest.CertFor("someone/else"), d)
+	type fixture struct {
+		ca              *imagesigtest.CA
+		reg             *imagesigtest.Registry
+		index, platform string
 	}
-	malformed := func(*testing.T, *imagesigtest.CA, string) []byte { return []byte("{}") }
+	other := func(t *testing.T, f *fixture, subject string) {
+		f.reg.Attach(subject, f.ca.Signature(t, imagesigtest.CertFor("someone/else"), subject))
+	}
+	sigTag := func(digest string) string { return "manifests/" + strings.Replace(digest, ":", "-", 1) }
 	for name, tc := range map[string]struct {
-		bundle  func(*testing.T, *imagesigtest.CA, string) []byte
-		onIndex bool
-		checker func() (*imagesig.Checker, error)
-		kind    protocol.Kind
-		reason  any
+		setup  func(*testing.T, *fixture)
+		kind   protocol.Kind
+		reason any
 	}{
-		"malformed bundle":              {bundle: malformed, kind: protocol.KindNetwork},
-		"malformed bundle on the index": {bundle: malformed, onIndex: true, kind: protocol.KindNetwork},
-		"wrong signer":                  {bundle: other, kind: protocol.KindSignature, reason: "other-signer"},
-		"broken trust root": {bundle: other, kind: protocol.KindEngine,
-			checker: func() (*imagesig.Checker, error) { return imagesig.NewChecker([]byte("{")) }},
+		"unsigned":                      {func(*testing.T, *fixture) {}, protocol.KindSignature, "unsigned"},
+		"malformed bundle":              {func(_ *testing.T, f *fixture) { f.reg.Attach(f.platform, []byte("{}")) }, protocol.KindNetwork, nil},
+		"malformed bundle on the index": {func(_ *testing.T, f *fixture) { f.reg.Attach(f.index, []byte("{}")) }, protocol.KindNetwork, nil},
+		"malformed payload": {func(_ *testing.T, f *fixture) {
+			f.reg.Attach(f.platform, []byte(`{"dsseEnvelope":{"payload":"bm90IGpzb24="}}`))
+		}, protocol.KindNetwork, nil},
+		"malformed classic signature": {func(_ *testing.T, f *fixture) {
+			f.reg.AttachClassic(f.platform, imagesigtest.Payload("ghcr.io/"+imagesigtest.Repo, f.platform), nil)
+		}, protocol.KindNetwork, nil},
+		"wrong signer":              {func(t *testing.T, f *fixture) { other(t, f, f.platform) }, protocol.KindSignature, "other-signer"},
+		"wrong signer on the index": {func(t *testing.T, f *fixture) { other(t, f, f.index) }, protocol.KindSignature, "other-signer"},
+		"missing bundle blob": {func(t *testing.T, f *fixture) {
+			f.reg.Attach(f.platform, []byte("{}"))
+			delete(f.reg.Blobs, imagesigtest.Digest([]byte("{}")))
+		}, protocol.KindNetwork, nil},
+		"missing classic payload": {func(t *testing.T, f *fixture) {
+			f.reg.AttachClassic(f.platform, []byte("payload"), []byte("signature"))
+			delete(f.reg.Blobs, imagesigtest.Digest([]byte("payload")))
+		}, protocol.KindNetwork, nil},
+		"signatures not served":              {func(_ *testing.T, f *fixture) { f.reg.Broken[sigTag(f.platform)] = true }, protocol.KindNetwork, nil},
+		"signatures of the index not served": {func(_ *testing.T, f *fixture) { f.reg.Broken[sigTag(f.index)] = true }, protocol.KindNetwork, nil},
+		"index not served":                   {func(_ *testing.T, f *fixture) { f.reg.Broken["manifests/"+f.index] = true }, protocol.KindNetwork, nil},
+		"index that differs from its digest": {func(_ *testing.T, f *fixture) { f.reg.Manifests[f.index] = []byte("{}") }, protocol.KindNetwork, nil},
+		"broken trust root": {func(t *testing.T, f *fixture) {
+			other(t, f, f.platform)
+			customChecker = func() (*imagesig.Checker, error) { return imagesig.NewChecker([]byte("{")) }
+		}, protocol.KindEngine, nil},
+		// Only the index has a signature, so only its check needs the root.
+		"no trust root for the index": {func(t *testing.T, f *fixture) {
+			other(t, f, f.index)
+			customChecker = func() (*imagesig.Checker, error) { return &imagesig.Checker{}, nil }
+		}, protocol.KindEngine, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			seen := fakeEngine(t)
-			ca, reg, _ := fakeCustomRegistry(t)
-			if tc.checker != nil {
-				customChecker = tc.checker
-			}
-			index, platform := reg.PushIndex("catalog")
-			subject := platform
-			if tc.onIndex {
-				subject = index
-			}
-			reg.Attach(subject, tc.bundle(t, ca, subject))
+			f := &fixture{}
+			f.ca, f.reg, _ = fakeCustomRegistry(t)
+			f.index, f.platform = f.reg.PushIndex("catalog")
+			tc.setup(t, f)
 			// The catalog pins digests of its own; check the fake image.
 			catalogVerify = func(ctx context.Context, _, _, _ string, s imagesig.Signer) (string, error) {
-				return realVerify(ctx, customRef, platform, index, s)
+				return realVerify(ctx, customRef, f.platform, f.index, s)
 			}
 			code, evs := call(t, "build", "--target", "flounder:xfce:linux/amd64", "--out", filepath.Join(t.TempDir(), "x.iso"), "--base-url", offline)
 			if e := last(evs); code != protocol.ExitFailure || e["kind"] != string(tc.kind) || e["reason"] != tc.reason {

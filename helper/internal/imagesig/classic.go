@@ -48,6 +48,10 @@ func (c *Checker) VerifyClassic(sig ClassicSignature, digest, image string, sign
 	if _, err := digestBytes(digest); err != nil {
 		return &FetchError{err}
 	}
+	p, err := parsePayload(sig.Payload)
+	if err != nil {
+		return err
+	}
 	b, err := sig.keylessBundle()
 	if err != nil {
 		return err
@@ -59,7 +63,7 @@ func (c *Checker) VerifyClassic(sig ClassicSignature, digest, image string, sign
 	if err := c.verifyKeyless(b, verify.WithArtifact(bytes.NewReader(sig.Payload)), signer, opts); err != nil {
 		return err
 	}
-	return checkPayload(sig.Payload, digest, image)
+	return p.check(digest, image)
 }
 
 // keylessBundle is the Sigstore bundle a keyless classic signature stands

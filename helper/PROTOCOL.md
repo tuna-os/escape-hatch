@@ -144,7 +144,8 @@ Error kinds with extra fields:
      digest also counts. Nothing is built from an image that fails. The
      failure is a `signature` error with the same `reason` values as
      `--image` (`unsigned`, `other-signer`); a registry fault is `network`,
-     and so is a signature that the helper cannot read.
+     and so is a signature that the helper cannot read. This applies to
+     the index and its signatures too.
      When the live overlay check below moves the base, the base that is
      built is checked too. A `--request` file with `"customImage": true` and
      no `cell` is refused with a `usage` error: a request file cannot name
@@ -334,7 +335,8 @@ Error kinds with extra fields:
    `usage` error. When the helper cannot read the registry or the key file,
    it reports a `network` error, never a `signature` error. The same applies
    when no signature passes and the registry sent signature data that is
-   malformed: such data does not tell who signed the image. A fault in the
+   malformed (it cannot be read, or differs from its digest): such data
+   does not tell who signed the image. A fault in the
    helper's own check, such as a trust root that does not load, is an
    `engine` error.
 

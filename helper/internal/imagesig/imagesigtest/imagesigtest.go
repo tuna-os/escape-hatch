@@ -238,6 +238,9 @@ func Digest(b []byte) string {
 type Registry struct {
 	Manifests map[string][]byte // by digest or tag
 	Blobs     map[string][]byte
+	// Broken names paths ("manifests/<ref>", "blobs/<digest>") that answer
+	// with a server error.
+	Broken    map[string]bool
 	Challenge string
 }
 
@@ -246,7 +249,7 @@ const challengeToken = "quay-token"
 
 // NewRegistry is an empty registry.
 func NewRegistry() *Registry {
-	return &Registry{Manifests: map[string][]byte{}, Blobs: map[string][]byte{}}
+	return &Registry{Manifests: map[string][]byte{}, Blobs: map[string][]byte{}, Broken: map[string]bool{}}
 }
 
 func (r *Registry) ServeHTTP(w http.ResponseWriter, req *http.Request) {
@@ -271,6 +274,9 @@ func (r *Registry) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	}
 	p := strings.TrimPrefix(req.URL.Path, "/v2/"+Repo+"/")
 	switch {
+	case r.Broken[p]:
+		http.Error(w, "broken", http.StatusInternalServerError)
+		return
 	case strings.HasPrefix(p, "manifests/"):
 		if b, ok := r.Manifests[strings.TrimPrefix(p, "manifests/")]; ok {
 			_, _ = w.Write(b)
@@ -333,6 +339,12 @@ func (r *Registry) Attach(subject string, bundle []byte) {
 		"layers":        []map[string]any{{"mediaType": "application/vnd.dev.sigstore.bundle.v0.3+json", "digest": bd, "size": len(bundle)}},
 		"subject":       map[string]any{"mediaType": "application/vnd.oci.image.manifest.v1+json", "digest": subject},
 	})
+	r.AttachReferrer(subject, m)
+}
+
+// AttachReferrer lists m, which need not be a readable manifest, as a
+// signature referrer of subject.
+func (r *Registry) AttachReferrer(subject string, m []byte) {
 	md := Digest(m)
 	r.Manifests[md] = m
 	tag := strings.Replace(subject, ":", "-", 1)

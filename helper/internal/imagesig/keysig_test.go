@@ -253,6 +253,13 @@ func TestResolveKeySignedRefuses(t *testing.T) {
 		}
 	}
 
+	// A payload that cannot be read is malformed data, not another signer.
+	f.signClassic(t, other, d, []byte("not json"))
+	var me *imagesig.MalformedError
+	if _, err := f.resolve(t, "latest", f.signer(t)); !errors.As(err, &me) {
+		t.Fatalf("payload not JSON: %v, want a MalformedError", err)
+	}
+
 	// Now the right signature: accepted next to all the bad ones.
 	f.signClassic(t, f.key, d, imagesigtest.Payload(f.image(), d))
 	if _, err := f.resolve(t, "latest", f.signer(t)); err != nil {
