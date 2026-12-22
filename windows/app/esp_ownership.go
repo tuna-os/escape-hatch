@@ -167,8 +167,10 @@ func guardESPDestinations(espPath string, relPaths []string) error {
 		if owned[normalizeESPPath(rel)] {
 			continue // ours from a previous install: a reinstall may replace it
 		}
-		if fedoraIsOurs {
-			continue // an older wootc staged this tree (marker in grub.cfg)
+		if fedoraIsOurs && strings.HasPrefix(normalizeESPPath(rel), "efi/fedora/") {
+			// An older wootc staged this tree (marker in grub.cfg). The marker
+			// says nothing about any other vendor directory (#621).
+			continue
 		}
 		// Last chance before refusing: re-read the manifest. Our snapshot was
 		// taken before this os.Stat, so it can predate a claim written by
