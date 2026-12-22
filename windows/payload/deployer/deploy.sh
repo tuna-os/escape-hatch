@@ -2793,6 +2793,9 @@ QGAEOF
     mig_opt 755 wootc-games-report "$DEPLOY_ROOT/var/usrlocal/bin/wootc-games-report"
     install -D -m644 /usr/lib/wootc/migration/lib/wootc_games_report.py \
         "$DEPLOY_ROOT/var/usrlocal/lib/wootc/wootc_games_report.py"
+    # The "Your Games" window that shows the report. Read-only, no autostart.
+    mig_opt 755 wootc-games-gui "$DEPLOY_ROOT/var/usrlocal/bin/wootc-games-gui"
+    mig_opt 644 wootc-games.desktop "$DEPLOY_ROOT/var/usrlocal/share/applications/wootc-games.desktop"
     # Stage 3: per-game overlay and prefix. The unit that mounts it is not enabled yet.
     mig_opt 755 wootc-games-overlay "$DEPLOY_ROOT/var/usrlocal/bin/wootc-games-overlay"
     install -D -m644 /usr/lib/wootc/migration/lib/wootc_games_overlay.py \

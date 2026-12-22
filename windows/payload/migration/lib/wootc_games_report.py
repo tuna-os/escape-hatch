@@ -40,6 +40,10 @@ STATE_REASONS = {
     'other-drive': 'The game is on another drive. Only the Windows drive is read.',
     'missing': 'The launcher lists this game, but its folder is not on the drive.',
 }
+# Wording that the text output and the screens share.
+EMPTY_NOTE = 'No games were found outside Steam.'
+SAVES_NOTE = ('Windows and Linux keep separate saves. A game played on both has two save sets.'
+              ' Cloud saves of a store keep them in sync where the store has them.')
 
 
 def anti_cheat_text(game):
@@ -87,6 +91,15 @@ def human_size(n):
         value /= 1000
 
 
+def copy_size_text(size, known):
+    return human_size(size) + ('' if known else ' or more (some sizes are unknown)')
+
+
+def unreadable_note(count):
+    return '%d place%s on the drive could not be read, so the list may be incomplete.' % (
+        count, '' if count == 1 else 's')
+
+
 def build_report(record, free_bytes=None):
     """Group the games of one inventory record. Pure: the same input gives the same output."""
     games = [g for g in (record.get('games') or []) if isinstance(g, dict)]
@@ -98,6 +111,7 @@ def build_report(record, free_bytes=None):
             'launcher': item.get('launcher'),
             'launcherName': LAUNCHER_NAMES.get(item.get('launcher'), str(item.get('launcher'))),
             'sizeBytes': item.get('sizeBytes'),
+            'sizeText': human_size(item.get('sizeBytes')),
             'windowsPath': item.get('windowsPath'),
             'reason': reason,
         })
@@ -105,22 +119,36 @@ def build_report(record, free_bytes=None):
         items.sort(key=lambda g: (g['launcherName'], g['title'].casefold()))
     movable = [g for name in ('ready', 'sign-in', 'guided', 'check', 'confirm') for g in groups[name]]
     known = [g['sizeBytes'] for g in movable if isinstance(g['sizeBytes'], int)]
+    copy_size, copy_known = sum(known), len(known) == len(movable)
+    unreadable = len(record.get('unreadable') or [])
+    # Ready-made wording for a screen. None means that there is nothing to say.
+    free_text = copy_text = None
+    if free_bytes is not None:
+        free_text = human_size(free_bytes) if free_bytes > 0 else '0 B'
+    if movable:
+        copy_text = copy_size_text(copy_size, copy_known) if copy_size else human_size(None)
     return {
         'status': record.get('status'),
         'total': len(games),
         'groups': {name: items for name, items in groups.items() if items},
-        'copySizeBytes': sum(known),
-        'copySizeKnown': len(known) == len(movable),
+        'copySizeBytes': copy_size,
+        'copySizeKnown': copy_known,
         'freeBytes': free_bytes,
         'saveFolders': len(record.get('saveFolders') or []),
-        'unreadable': len(record.get('unreadable') or []),
+        'unreadable': unreadable,
+        'groupTitles': {name: GROUP_TITLES[name] for name, items in groups.items() if items},
+        'freeText': free_text,
+        'copySizeText': copy_text,
+        'emptyNote': EMPTY_NOTE,
+        'savesNote': SAVES_NOTE,
+        'unreadableNote': unreadable_note(unreadable) if unreadable else None,
     }
 
 
 def render(report):
     lines = []
     if report['total'] == 0:
-        return 'No games were found outside Steam.\n'
+        return EMPTY_NOTE + '\n'
     lines.append('%d game%s found outside Steam.' % (report['total'], '' if report['total'] == 1 else 's'))
     for name in GROUPS:
         items = report['groups'].get(name)
@@ -133,16 +161,11 @@ def render(report):
     lines += ['', 'Space']
     if report['freeBytes'] is not None:
         lines.append('  Free on Linux: ' + human_size(report['freeBytes']))
-    lines.append('  A full copy of the games that can move needs %s%s. The default keeps only '
-                 'the files that a game changes.' % (
-                     human_size(report['copySizeBytes']),
-                     '' if report['copySizeKnown'] else ' or more (some sizes are unknown)'))
-    lines += ['', 'Saves',
-              '  Windows and Linux keep separate saves. A game played on both has two save sets.'
-              ' Cloud saves of a store keep them in sync where the store has them.']
+    lines.append('  A full copy of the games that can move needs %s. The default keeps only '
+                 'the files that a game changes.' % copy_size_text(report['copySizeBytes'], report['copySizeKnown']))
+    lines += ['', 'Saves', '  ' + SAVES_NOTE]
     if report['unreadable']:
-        lines += ['', '%d place%s on the drive could not be read, so the list may be incomplete.' % (
-            report['unreadable'], '' if report['unreadable'] == 1 else 's')]
+        lines += ['', unreadable_note(report['unreadable'])]
     return '\n'.join(lines) + '\n'
 
 

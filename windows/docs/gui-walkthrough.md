@@ -113,6 +113,22 @@ could read it from `/proc`), and reaches `chpasswd` on stdin only. The
 `~/.config/wootc/account.json` file it saves records the identity fields
 and a `passwordSet` boolean — never the secret itself.
 
+## 8c. Your Games
+
+`wootc-games-gui`. It shows the games outside Steam that were found on the
+Windows drive, in the groups of `wootc-games-report`: what can move, what needs
+a check or a sign-in first, and what cannot move. Each game has its launcher,
+its size and a reason. Below the list are the free space on Linux, the size of a
+full copy, and a note that Windows and Linux keep separate saves.
+
+The window is read-only. It has no buttons to add a game or to sign in to a
+store. It shows a different message when no games were found, when there is no
+finished list yet, and when the list cannot be read. If a part of the Windows
+drive could not be read, it says that the list may be incomplete.
+
+There is no screenshot yet. The window has not been proven on a real installed
+system.
+
 ## 9. Move fully to Linux (Phase 3)
 
 ![Move to Linux](screenshots/14-move-to-linux.png)
