@@ -287,3 +287,20 @@ echo SIGNED-IN
     # The runner's own diagnostics still follow.
     [ "$(tail -1 "$CALLS")" = CAPTURE ]
 }
+
+# Run 51002955863 ended at the 30-minute limit without saying how many
+# prompts it had answered.
+@test "the drive-timeout warning carries the prompt count and hides the administrator's password" {
+    run env WOOTC_E2E_ADMIN_PASSWORD='S3cret*pw' bash -c '
+set -Eeuo pipefail
+source "$1/result-runner.sh"
+source "$1/standard-user.sh"
+STANDARD_USER=true STANDARD_USER_PROMPTS=1 GUI_NATIVE_SHELL_UNELEVATED_PROVEN=true
+wootc_report_drive_timeout launchpad false "{\"hint\":\"S3cret*pw\"}" "a S3cret*pw b" 0 0 ""
+' _ "$(dirname "$LIB")"
+    [ "$status" -eq 0 ]
+    [ "$(grep -c '^::warning::' <<< "$output")" -eq 1 ]
+    [[ "$output" == *'UAC prompts=1;'*'shell-medium=true;'*'engine-elevated=false'* ]]
+    [[ "$output" == *'hint before the click=a (removed) b;'* ]]
+    [[ "$output" != *'S3cret'* ]]
+}

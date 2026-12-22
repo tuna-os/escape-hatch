@@ -123,7 +123,9 @@ secrets that sign the apps.
 
 You can also keep this app as it is and install your own image with it. The
 image must be public on `ghcr.io`, and a workflow on the `main` branch of your
-GitHub repository must sign it. The helper builds an ISO from it
+GitHub repository must sign it. The image comes from its builder, not from
+TunaOS. The signature shows only who built it, not that it is safe or that it
+starts. The helper builds an ISO from it
 ([`helper/README.md`](helper/README.md)). The Windows engine moves a PC to it
 ([`windows/docs/custom-images.md`](windows/docs/custom-images.md)).
 

@@ -1363,6 +1363,9 @@ func (r *removeWindows) verifyVar(s *rwState) (string, error) {
 		s.VarArms = 0
 	}
 	s.VarArms++
+	// The reason belongs to the try that just failed. Clear it, so a later
+	// try that fails before it can record one does not show this one's.
+	s.VarMoveError = ""
 	if err := r.saveState(s); err != nil {
 		return "", err
 	}

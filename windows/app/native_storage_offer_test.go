@@ -193,12 +193,13 @@ func TestInstallEngineMakesNewVolumeBeforePrepare(t *testing.T) {
 
 func TestInstallPolicyKeepsTheNewVolumeChoice(t *testing.T) {
 	policy := installPolicy{
+		policyCatalog: listedTestImages,
 		systemInfo:    func() SystemInfo { return SystemInfo{BitLockerOn: true, BitLockerState: "on"} },
 		checkPlatform: func(InstallConfig) error { return nil },
 		checkSpace:    func(context.Context, InstallConfig) error { return nil },
 		profiles:      func(string, []ProfileAccount) ([]ProfileAccount, error) { return nil, nil },
 	}
-	cfg := InstallConfig{Username: "alice", StorageDrive: "C", newVolume: true}
+	cfg := InstallConfig{ImageRef: testImage, Username: "alice", StorageDrive: "C", newVolume: true}
 	policy.support = supportPolicyFor("alpha", Branding{}, false)
 	if _, err := policy.validate(context.Background(), cfg); err == nil {
 		t.Fatal("alpha must refuse a plan with a new volume")
@@ -225,6 +226,7 @@ func TestValidateNativePlanTakesTheNewVolumeOnlyFromTheObservation(t *testing.T)
 		Images: []NativeConfigurationImage{{Image: Image{ImageRef: image}, Admitted: true}}}
 	var rooms int
 	policy := installPolicy{
+		policyCatalog: listedTestImages,
 		support:       supportPolicyFor("beta", Branding{}, true),
 		systemInfo:    func() SystemInfo { return SystemInfo{BitLockerOn: true, BitLockerState: "on"} },
 		checkPlatform: func(InstallConfig) error { return nil },

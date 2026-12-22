@@ -10,7 +10,7 @@ on:
   workflow_call:
   workflow_dispatch: {}
   schedule:
-    - cron: '17 3 * * *'
+    - cron: '19 8 * * *'
 
 permissions:
   contents: read

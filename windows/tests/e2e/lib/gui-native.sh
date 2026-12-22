@@ -552,3 +552,82 @@ gui_native_observe_integrity() {
         product_pass msix-item-4 "MSIX checklist item 4: the elevated engine runs from the package folder (runas, ConsentPromptBehaviorAdmin=0; no secure-desktop prompt)"
     fi
 }
+
+# PowerShell that says what the guest runs when the drive loop times out.
+# Read-only. Engine roles are those of gui_native_integrity_ps; the command
+# line itself is never printed. A query that fails says so: it must not read
+# as "not running" or "no events".
+gui_native_drive_timeout_ps() {
+    cat <<'PS'
+$ErrorActionPreference = "Stop"
+$now = (Get-Date).ToUniversalTime().ToString("s")
+Write-Output "guest time ${now}Z"
+try {
+    $all = @(Get-CimInstance Win32_Process)
+    foreach ($name in "Wootc.Shell.exe", "wootc-engine.exe", "consent.exe") {
+        $found = @($all | Where-Object { $_.Name -eq $name })
+        if ($found.Count -eq 0) { Write-Output "$name not running" }
+        foreach ($p in $found) {
+            $role = ""
+            if ($name -eq "wootc-engine.exe") {
+                $role = " role=engine-config"
+                if ($p.CommandLine -match "--purpose\s+install(\s|$)") { $role = " role=engine-install" }
+                elseif ($p.CommandLine -match "--then-install(\s|$)") { $role = " role=engine-handoff" }
+            }
+            $started = "unknown"
+            if ($p.CreationDate) { $started = $p.CreationDate.ToUniversalTime().ToString("s") + "Z" }
+            $id = $p.ProcessId
+            Write-Output "$name pid=$id started=$started$role"
+        }
+    }
+} catch { Write-Output "processes unreadable: $_" }
+try {
+    $path = "C:\wootc\e2e-drive-state.json"
+    if (Test-Path -LiteralPath $path) {
+        $file = Get-Item -LiteralPath $path -Force
+        $size = $file.Length
+        $written = $file.LastWriteTimeUtc.ToString("s")
+        Write-Output "drive report $size bytes, written ${written}Z"
+    } else { Write-Output "drive report absent" }
+} catch { Write-Output "drive report unreadable: $_" }
+try {
+    $since = (Get-Date).AddHours(-1)
+    $log = @(Get-WinEvent -FilterHashtable @{ LogName = "Application"; Level = 2; StartTime = $since } -MaxEvents 200)
+    $shown = 0
+    foreach ($e in $log) {
+        if ($e.ProviderName -ne "Application Error" -and $e.ProviderName -ne ".NET Runtime") { continue }
+        $text = $e.Message
+        if (-not $text) { $text = ($e.Properties | ForEach-Object { $_.Value }) -join " " }
+        if ($text -notmatch "Wootc\.Shell|wootc-engine") { continue }
+        $text = $text -replace "\s+", " "
+        $at = $e.TimeCreated.ToUniversalTime().ToString("s")
+        $provider = $e.ProviderName
+        Write-Output "event ${at}Z ${provider}: $text"
+        $shown++
+        if ($shown -ge 3) { break }
+    }
+    if ($shown -eq 0) { Write-Output "no crash events" }
+} catch {
+    if ($_.FullyQualifiedErrorId -like "NoMatchingEventsFound*") { Write-Output "no crash events" }
+    else { Write-Output "events unreadable: $_" }
+}
+PS
+}
+
+# Logs that answer and repeats it in one ::warning:: line. One bounded call,
+# best effort: it always returns 0, so the caller's own failure stands.
+gui_native_drive_timeout_guest() {
+    local out line text="" lines=0
+    out=$(WOOTC_QGA_CALL_TIMEOUT=30 qga_powershell "$(gui_native_drive_timeout_ps)" 2>&1) \
+        || out="${out:+$out$'\n'}the guest call failed"
+    out=$(wootc_redact_fixture_password "${out//$'\r'/}")
+    while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        printf '    guest: %s\n' "$line"
+        # Nine lines are normal; an error text could have many more.
+        lines=$((lines + 1))
+        [ "$lines" -gt 12 ] || text+="${text:+; }$(wootc_annotation_field "$line")"
+    done <<< "$out"
+    printf '::warning::GUI drive timeout, guest: %s\n' "${text:-no answer}"
+    return 0
+}

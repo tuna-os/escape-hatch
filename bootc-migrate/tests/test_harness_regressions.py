@@ -33,6 +33,104 @@ class HarnessRegressions(unittest.TestCase):
         self.assertNotIn("PASSED", result.stdout)
         self.assertEqual(result.returncode, 1)
 
+    def run_health_check(self, health, *calls):
+        # The real health functions, with ssh replaced by a local shell and
+        # e2e-health.sh by the given script. Returns the exit status, the
+        # [baseline] lines and the whole output.
+        functions = ""
+        for name in ("assert_system_healthy", "print_health_baseline"):
+            start = HARNESS.index(f"{name}() {{")
+            functions += HARNESS[start : HARNESS.index("\n}\n", start) + 3]
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, "e2e-health.sh").write_text(health)
+            script = Path(directory, "run.sh")
+            script.write_text(
+                "set -euo pipefail\n"
+                "SSH_OPTS= E2E_EXPECT_DM= E2E_ALLOWED_FAILED_UNITS= E2E_ALLOWED_MISLABELED=\n"
+                "BASE_IMAGE=example/base:gnome\n"
+                'step() { :; }\nssh() { bash -c "${@: -1}"; }\n'
+                + functions
+                + "\n".join(calls)
+                + "\necho PASSED\n"
+            )
+            env = {**os.environ, "TMPDIR": directory}
+            result = subprocess.run(
+                ["bash", str(script)], env=env, capture_output=True, text=True, check=False
+            )
+        output = result.stdout + result.stderr
+        baseline = [line for line in output.splitlines() if line.startswith("[baseline]")]
+        return result.returncode, baseline, output
+
+    def run_baseline(self, health):
+        rc, baseline, output = self.run_health_check(
+            health, "assert_system_healthy test report", "print_health_baseline"
+        )
+        self.assertEqual(rc, 0, output)
+        self.assertTrue(output.endswith("PASSED\n"), output)
+        self.assertIn("example/base:gnome", baseline[0])
+        return baseline, output
+
+    def test_baseline_summary_repeats_the_findings(self):
+        relabel = (
+            "Would relabel /etc/foomatic/hashes.d/hashes.new"
+            " from system_u:object_r:etc_runtime_t:s0 to system_u:object_r:etc_t:s0"
+        )
+        baseline, output = self.run_baseline(
+            "echo 'OK: fine'\n"
+            "echo 'FAIL: unit failed: libstoragemgmt.service'\n"
+            "echo '    journal: FAIL: not a finding of the check'\n"
+            "echo 'FAIL: 2 path(s) are mislabeled'\n"
+            f"echo '    {relabel}'\n"
+            "echo '    Would relabel /var/home/user/x from a to b'\n"
+            "exit 1\n"
+        )
+        text = "\n".join(baseline)
+        self.assertIn("FAIL: unit failed: libstoragemgmt.service", text)
+        self.assertIn(relabel, text)
+        self.assertNotIn("/var/home/user/x", text)
+        self.assertNotIn("not a finding", text)
+        self.assertNotIn("no findings", text)
+        self.assertNotIn("incomplete", text)
+        # The full output is still printed live.
+        self.assertIn("[health] OK: fine", output)
+
+    def test_baseline_summary_of_a_clean_image(self):
+        baseline, _ = self.run_baseline("echo 'OK: fine'\nexit 0\n")
+        self.assertEqual(baseline[1:], ["[baseline] no findings"])
+
+    def test_baseline_summary_of_a_broken_check_is_incomplete(self):
+        for label, health in [
+            ("no finding", "echo 'OK: fine'\nexit 1\n"),
+            ("no output", "exit 255\n"),
+            ("ssh broke after a finding", "echo 'FAIL: unit failed: a.service'\nexit 255\n"),
+        ]:
+            with self.subTest(label):
+                text = "\n".join(self.run_baseline(health)[0])
+                self.assertIn("incomplete", text)
+                self.assertNotIn("no findings", text)
+                self.assertEqual("a.service" in text, "a.service" in health)
+
+    def test_baseline_summary_is_limited_and_says_so(self):
+        baseline, _ = self.run_baseline(
+            'for i in $(seq 40); do echo "FAIL: unit failed: u$i.service"; done\nexit 1\n'
+        )
+        self.assertLessEqual(len(baseline), 25)
+        shown = sum("FAIL:" in line for line in baseline)
+        self.assertIn(f"{40 - shown} more", baseline[-1])
+
+    def test_a_finding_still_fails_without_report_mode(self):
+        rc, _, output = self.run_health_check(
+            "echo 'FAIL: unit failed: a.service'\nexit 1\n", "assert_system_healthy test"
+        )
+        self.assertEqual(rc, 1, output)
+        self.assertIn("[health] FAIL: unit failed: a.service", output)
+        self.assertNotIn("PASSED", output)
+
+    def test_plan_mode_prints_the_baseline_just_before_it_passes(self):
+        lines = [line.strip() for line in HARNESS.splitlines()]
+        passed = lines.index('step "=== ostree-rebase-plan PASSED ==="')
+        self.assertEqual(lines[passed - 1], "print_health_baseline")
+
     def test_cloud_init_package_names_match_the_base(self):
         # Execute the real distro selection and real cloud-config heredoc,
         # without downloading or modifying a disk.
@@ -279,6 +377,51 @@ GEOCLUE_TIMEOUT_LOG = """\
 [health]   ok: system D-Bus is active
 FAIL: the migrated system is not healthy (see the [health] lines above)
 """
+
+
+class LivedInFingerprints(unittest.TestCase):
+    """#167 D11: the lived-in fixture enrols a fingerprint and checks it."""
+
+    def run_fixture(self, damage):
+        # The real functions of lived-in.sh on a scratch directory: seed, then
+        # `damage` in place of the migration, then assert.
+        script = (ROOT / "tests/lived-in.sh").read_text()
+        functions = script[script.index("fail() {") : script.index('case "$MODE" in')]
+        with tempfile.TemporaryDirectory() as directory:
+            return subprocess.run(
+                ["bash", "-c", "set -euo pipefail\n" + functions
+                 + "seed_fingerprint\n" + damage + "\nassert_fingerprint\n"],
+                env={**os.environ, "ADMIN": "e2eadmin",
+                     "FPRINT_DIR": f"{directory}/fprint",
+                     "EXPECT": f"{directory}/expect",
+                     "EXPECT_FILE": f"{directory}/expect"},
+                capture_output=True, text=True, check=False,
+            )
+
+    def test_a_kept_enrolment_passes(self):
+        result = self.run_fixture(":")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("OK:", result.stdout)
+
+    def test_a_lost_or_changed_enrolment_fails(self):
+        for damage in (
+            'rm -r "$FPRINT_DIR"',
+            'find "$FPRINT_DIR" -type f -delete',
+            'find "$FPRINT_DIR" -type f -exec sh -c \'echo x >> "$1"\' _ {} +',
+            'find "$FPRINT_DIR" -type f -exec chmod 644 {} +',
+            'chmod 755 "$FPRINT_DIR/$ADMIN"',
+        ):
+            with self.subTest(damage=damage):
+                result = self.run_fixture(damage)
+                self.assertIn("FAIL:", result.stdout, result.stderr)
+                self.assertNotEqual(result.returncode, 0)
+
+    def test_the_fixture_runs_both_halves(self):
+        script = (ROOT / "tests/lived-in.sh").read_text()
+        seed = script[script.index("\nseed() {") : script.index("\nassert_lived_in() {")]
+        check = script[script.index("\nassert_lived_in() {") : script.index('case "$MODE" in')]
+        self.assertRegex(seed, r"(?m)^    seed_fingerprint$")
+        self.assertRegex(check, r"(?m)^    assert_fingerprint$")
 
 
 class KnownFlakeSignature(unittest.TestCase):

@@ -11,8 +11,9 @@ func TestInstallPolicyValidatesWithoutAppOrWindows(t *testing.T) {
 	var calls []string
 	accounts := []ProfileAccount{{WindowsDir: "Alice", LinuxUser: "alice"}}
 	policy := installPolicy{
-		support:    SupportPolicy{ExperimentalImages: true, BitLockerSupported: true},
-		systemInfo: func() SystemInfo { calls = append(calls, "system"); return SystemInfo{} },
+		policyCatalog: listedTestImages,
+		support:       SupportPolicy{ExperimentalImages: true, BitLockerSupported: true},
+		systemInfo:    func() SystemInfo { calls = append(calls, "system"); return SystemInfo{} },
 		checkPlatform: func(cfg InstallConfig) error {
 			calls = append(calls, "platform")
 			if cfg.Bootloader != "auto" || cfg.Encryption != "none" {
@@ -29,7 +30,7 @@ func TestInstallPolicyValidatesWithoutAppOrWindows(t *testing.T) {
 			return accounts, nil
 		},
 	}
-	config, err := policy.validate(context.Background(), InstallConfig{Username: "alice"})
+	config, err := policy.validate(context.Background(), InstallConfig{ImageRef: testImage, Username: "alice"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,6 +42,7 @@ func TestInstallPolicyValidatesWithoutAppOrWindows(t *testing.T) {
 func TestInstallPolicyStopsAtRefusedPlatformBeforeSpaceOrProfiles(t *testing.T) {
 	refused := errors.New("host safety gate")
 	policy := installPolicy{
+		policyCatalog: listedTestImages,
 		support:       SupportPolicy{ExperimentalImages: true, BitLockerSupported: true},
 		systemInfo:    func() SystemInfo { return SystemInfo{} },
 		checkPlatform: func(InstallConfig) error { return refused },
@@ -50,7 +52,7 @@ func TestInstallPolicyStopsAtRefusedPlatformBeforeSpaceOrProfiles(t *testing.T) 
 			return nil, nil
 		},
 	}
-	_, err := policy.validate(context.Background(), InstallConfig{})
+	_, err := policy.validate(context.Background(), InstallConfig{ImageRef: testImage})
 	if !errors.Is(err, refused) {
 		t.Fatalf("validation error = %v", err)
 	}

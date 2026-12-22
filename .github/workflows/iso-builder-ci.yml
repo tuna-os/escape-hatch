@@ -105,7 +105,7 @@ on:
         default: false
   schedule:
     # Weekly: the app talks to live infra (relay, GHCR) that can drift.
-    - cron: "40 5 * * 1"
+    - cron: "33 10 * * 1"
 
 # Without this, every push to a ref (including repeated Renovate rebases of
 # the same open PR) queues a brand-new run instead of superseding the last

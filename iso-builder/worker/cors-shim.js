@@ -17,8 +17,9 @@ const UPSTREAM = "https://ghcr.io";
 // the product; projectbluefin and ublue-os host the known-good reference
 // images (dakota:stable, aurora:stable) that CI builds alongside the TunaOS
 // editions, so a red cell distinguishes "our pipeline broke" from "our
-// still-stabilising images broke" (ci.yml full-matrix).
-const ORGS = ["tuna-os", "projectbluefin", "ublue-os"];
+// still-stabilising images broke" (ci.yml full-matrix). razorfinos-org hosts
+// cosmic-build-meta, the COSMIC image tunaos.org recommends (tuna-os/docs#1022).
+const ORGS = ["tuna-os", "projectbluefin", "ublue-os", "razorfinos-org"];
 
 const PATH_ALLOW = new RegExp(
   `^/(token$|v2/?$|v2/(?:${ORGS.join("|")})/[a-z0-9._-]+/(manifests|blobs)/[A-Za-z0-9._:@-]+$)`

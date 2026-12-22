@@ -134,6 +134,7 @@ It also obeys `DisableMigrate`, `AllowedImages` and `DiskSizeGB`.
 To install a custom image signed by your GitHub repository, use
 `--signed-by owner/name[@branch]` for a keyless signature or
 `--signed-by-key owner/name@branch:path --key-sha256 HEX` for a pinned cosign key.
+Without these flags, an image that is not in the catalog and that `AllowedImages` does not allow must have the signature of the GitHub repository with its own name.
 See [Custom images on Windows](custom-images.md).
 
 ## Exit codes

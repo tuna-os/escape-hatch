@@ -243,6 +243,83 @@ func pinnedRef(imageRef, digest string) (string, error) {
 	return host + "/" + repo + "@" + digest, nil
 }
 
+// imageSources says which images this installer trusts without a signature
+// check. A nil reader is a source that holds no image.
+type imageSources struct {
+	// catalog is the images.json override or the compiled brand catalog,
+	// with its experimental entries (policyCatalogAt).
+	catalog func() ([]Image, error)
+	bundle  func() *BundleInfo
+	managed func() (ManagedPolicy, error)
+}
+
+// trust reports whether ref needs no signature: the catalog lists it, the
+// installer shipped with it, or the organization's AllowedImages allows it.
+// A source that exists but cannot be read is an error, never trust.
+func (s imageSources) trust(ref string) (bool, error) {
+	var catalog []Image
+	var err error
+	if s.catalog != nil {
+		if catalog, err = s.catalog(); err != nil {
+			return false, fmt.Errorf("read image catalogue: %w", err)
+		}
+	}
+	for _, img := range catalog {
+		if img.ImageRef == ref {
+			return true, nil
+		}
+	}
+	if s.bundle != nil {
+		// A "predownload" bundle records an earlier choice of the person.
+		if b := s.bundle(); b != nil && b.Source != "predownload" && b.Image == ref {
+			return true, nil
+		}
+	}
+	if s.managed == nil {
+		return false, nil
+	}
+	m, err := s.managed()
+	if err != nil {
+		return false, err
+	}
+	return m.restrictsImages() && m.allowsRef(ref, catalog), nil
+}
+
+// withDefaultSigner names the signer of an image that no source trusts and
+// for which the caller gave none: the GitHub repository with the image's own
+// name. The helper has the same rule (imagesig.DefaultSigner). Only
+// ghcr.io/owner/name:tag has a default. A quay.io owner is not a GitHub
+// owner, and a longer path does not say which repository built the image.
+// customImageGate and the signature check then apply as for a given signer.
+func withDefaultSigner(cfg InstallConfig, sources imageSources) (InstallConfig, error) {
+	if cfg.SignedBy != "" || cfg.SignedByKey != "" || cfg.KeySHA256 != "" {
+		return cfg, nil
+	}
+	if cfg.ImageRef == "" {
+		return cfg, errors.New("no image was given")
+	}
+	trusted, err := sources.trust(cfg.ImageRef)
+	if err != nil || trusted {
+		return cfg, err
+	}
+	host, repo, ref, err := registryRef(cfg.ImageRef)
+	if err != nil {
+		return cfg, err
+	}
+	if strings.Contains(cfg.ImageRef, "@") {
+		return cfg, fmt.Errorf("%s names a digest; give the image with a tag, such as ghcr.io/owner/name:latest", cfg.ImageRef)
+	}
+	if host != "ghcr.io" || !validSigner(repo) {
+		return cfg, fmt.Errorf("%s does not say which GitHub repository signed it; name the repository with --signed-by or --signed-by-key", cfg.ImageRef)
+	}
+	// registryRef reads a missing tag as latest.
+	if cfg.ImageRef != host+"/"+repo+":"+ref {
+		return cfg, fmt.Errorf("%s has no tag; give one, such as %s/%s:latest", cfg.ImageRef, host, repo)
+	}
+	cfg.SignedBy = repo
+	return cfg, nil
+}
+
 // customImageGate refuses custom signers where custom images are not offered:
 // the alpha channel, and branded installers (hideCustomImage).
 func customImageGate(cfg InstallConfig, pol SupportPolicy) error {
