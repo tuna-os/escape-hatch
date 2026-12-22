@@ -243,7 +243,8 @@ goes for good.
   - root.disk on a drive other than C:, if C: does not use BitLocker;
   - an encrypted Linux root;
   - composefs or systemd-boot (see the next section). The app hides the
-    choice when the person selects such a system.
+    choice when the person selects such a system. The engine also refuses
+    it from the catalogue entry of the image.
 
 ### A composefs system: Bluefin Dakota (#232)
 
