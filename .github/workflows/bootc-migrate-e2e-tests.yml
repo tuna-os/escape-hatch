@@ -355,6 +355,22 @@ jobs:
               echo 'e2e-run.log was never created — failure predates the harness.'
             fi
           } >> "$GITHUB_STEP_SUMMARY"
+          # The same assertions as annotations, so the check run shows the cause
+          # without the log. GitHub keeps 10 error annotations per step.
+          if [ -f e2e-run.log ]; then
+            clean() { sed 's/\x1b\[[0-9;]*[a-zA-Z]//g' e2e-run.log | tr -d '\r'; }
+            # Last occurrence of each distinct line, newest 8, in log order.
+            lines=$(clean | grep -aE 'FAIL:|ERROR:|Migration Failed|panicked' \
+              | tac | awk '!seen[$0]++ && ++n <= 8' | tac) || true
+            if [ -z "$lines" ]; then
+              lines=$(clean | grep -aE '^=== |\[e2e [0-9:]+\] ===' | tail -1) || true
+            fi
+            while IFS= read -r line; do
+              [ -n "$line" ] || continue
+              line=${line:0:300}
+              printf '::error title=E2E assertion::%s\n' "${line//%/%25}"
+            done <<<"$lines"
+          fi
 
       - name: Upload logs on failure
         if: failure()
