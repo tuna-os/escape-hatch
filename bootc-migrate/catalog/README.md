@@ -5,7 +5,8 @@ desktop and hardware tag patterns, and target backends. Edit it when an upstream
 image family or tag rule changes. CI probes candidate tags in GHCR and adds
 the ones currently published. A primary choice stays visible but becomes
 unselectable if its tag disappears. Utah is listed as "Utah (pre-alpha)" with its
-`:testing` tag, the only tag it publishes.
+`:testing` tag, the only tag it publishes. Set `published` to `false` for an image
+whose tag does not exist yet: the probe never turns it on.
 
 `python3 catalog/generate.py --probe` composes `images.json` using `skopeo`
 manifest checks. The `Published catalogs` workflow

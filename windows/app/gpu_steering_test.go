@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func gpuHost(vendor, device string) HostHardware {
 	class := uint32(0x030000)
@@ -69,5 +72,43 @@ func TestGPUSteeringNamesCatalogImages(t *testing.T) {
 		if !isBazziteRef(ref) {
 			t.Errorf("GPU steering names %s, outside the Bazzite repositories it checks (%s)", ref, bazziteRepoPrefix)
 		}
+	}
+}
+
+func TestOhioGPUSteering(t *testing.T) {
+	const ohio, ohioNvidia = "ghcr.io/tuna-os/ohio:stable", "ghcr.io/tuna-os/ohio-nvidia:stable"
+	cases := []struct {
+		name, vendor, device, ref string
+		offered                   bool
+		warn, names               bool
+	}{
+		{"rtx on base image", "10DE", "2684", ohio, true, true, true},
+		{"turing on base image", "10DE", "1F82", ohio, true, true, true},
+		{"rtx on another base tag", "10DE", "2684", "ghcr.io/tuna-os/ohio:testing", true, true, true},
+		// While the catalog holds the NVIDIA image, the warning stays but
+		// must not send anyone to an image the picker does not list.
+		{"rtx on base image, nvidia image held", "10DE", "2684", ohio, false, true, false},
+		{"pascal on base image", "10DE", "1B80", ohio, true, true, false},
+		{"amd on base image", "1002", "73BF", ohio, true, false, false},
+		{"rtx on nvidia image", "10DE", "2684", ohioNvidia, true, false, false},
+		{"pascal on nvidia image", "10DE", "1B80", ohioNvidia, true, true, false},
+		{"nvidia on another tuna image", "10DE", "2684", "ghcr.io/tuna-os/ohio-installer:stable", true, false, false},
+	}
+	for _, c := range cases {
+		got := ohioSteeringFindings(nvidiaGPUs(gpuHost(c.vendor, c.device)), c.ref, c.offered)
+		if (len(got) > 0) != c.warn {
+			t.Errorf("%s: findings = %v, want warn=%v", c.name, got, c.warn)
+		}
+		for _, f := range got {
+			if f.Severity != HardwareWarning {
+				t.Errorf("%s: severity %v, want warning", c.name, f.Severity)
+			}
+			if strings.Contains(f.Detail, ohioNvidia) != c.names {
+				t.Errorf("%s: names the NVIDIA image = %v, want %v: %s", c.name, !c.names, c.names, f.Detail)
+			}
+		}
+	}
+	if len(gpuSteeringFindings(gpuHost("10DE", "2684"), ohio)) == 0 {
+		t.Error("the preflight check does not reach the Ohio steering")
 	}
 }

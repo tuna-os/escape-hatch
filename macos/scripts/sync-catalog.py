@@ -65,7 +65,7 @@ def project(core: dict) -> tuple[dict, dict]:
 
     for src in core["entries"]:
         mac = src["platforms"].get(PLATFORM)
-        if mac is None:
+        if mac is None or "held" in src:
             continue
         imgref = mac["imageRef"]
         variant, desktop, stream = variant_of(imgref), src["desktop"], mac["stream"]

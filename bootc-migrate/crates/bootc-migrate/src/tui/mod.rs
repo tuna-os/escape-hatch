@@ -23,6 +23,7 @@ use ratatui::{
 use std::{
     fmt,
     io::{BufRead, BufReader},
+    path::Path,
     process::Stdio,
     sync::mpsc,
     time::{Duration, Instant},
@@ -48,6 +49,7 @@ use self::running::render_running;
 use self::select_image::render_select_image;
 use self::welcome::render_welcome;
 
+use bootc_migrate_core::hardware::{nvidia_gpus_from, nvidia_open_driver_supports};
 use bootc_migrate_core::rebase_plan::Backend;
 use bootc_migrate_core::scan::Capabilities;
 
@@ -95,6 +97,8 @@ const SPINNER: &[char] = &['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧
 #[cfg(test)]
 const DAKOTA_STABLE: &str = "ghcr.io/projectbluefin/dakota:stable";
 const DAKOTA_NVIDIA_STABLE: &str = "ghcr.io/projectbluefin/dakota-nvidia:stable";
+const OHIO_STABLE: &str = "ghcr.io/tuna-os/ohio:stable";
+const OHIO_NVIDIA_STABLE: &str = "ghcr.io/tuna-os/ohio-nvidia:stable";
 
 /// One row on the target-image screen.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -114,12 +118,15 @@ pub(crate) struct ImageChoice {
 /// Build the picker from the current JSON catalog and detected booted image.
 /// Dakota remains first on OSTree systems; a ComposeFS host leads with its
 /// current image so an image swap starts from a useful reference.
+///
+/// This form is for tests: it is the list of a host without an NVIDIA card.
+#[cfg(test)]
 pub(crate) fn image_choices(
     backend: Option<Backend>,
     booted_image: Option<&str>,
     detected_os: &str,
 ) -> Vec<ImageChoice> {
-    image_choices_from_catalog(backend, booted_image, detected_os, catalog::load().0)
+    image_choices_from_catalog(backend, booted_image, detected_os, catalog::load().0, &[])
 }
 
 fn image_choices_from_catalog(
@@ -127,6 +134,7 @@ fn image_choices_from_catalog(
     booted_image: Option<&str>,
     _detected_os: &str,
     mut choices: Vec<ImageChoice>,
+    nvidia_gpus: &[u16],
 ) -> Vec<ImageChoice> {
     // A package-managed source can only take the package → OSTree route.
     // Keep ComposeFS targets out of the picker rather than offering a route
@@ -159,12 +167,16 @@ fn image_choices_from_catalog(
             choices.insert(0, row);
         }
     }
+    let nvidia_host = booted_image.is_some_and(|b| b.to_ascii_lowercase().contains("nvidia"));
+    if nvidia_host || !nvidia_gpus.is_empty() {
+        steer_to_ohio_nvidia(&mut choices, booted_image, nvidia_gpus);
+    }
     // #167 A6: a host booted from an NVIDIA image (bluefin-nvidia-open,
     // bluefin-dx-nvidia-open) leads with the NVIDIA build of Dakota, so the
     // driver it uses today is in the image it moves to.
     if backend == Some(Backend::Ostree)
         && !current_converts
-        && booted_image.is_some_and(|b| b.to_ascii_lowercase().contains("nvidia"))
+        && nvidia_host
         && let Some(at) = choices.iter().position(|c| c.image == DAKOTA_NVIDIA_STABLE)
     {
         let row = choices.remove(at);
@@ -222,6 +234,39 @@ fn image_choices_from_catalog(
         published: true,
     });
     choices
+}
+
+/// #336: Ohio has no NVIDIA driver. On a host with an NVIDIA card, or one that
+/// booted an NVIDIA image, say so on the Ohio row and list Ohio NVIDIA before
+/// it. When a card is too old for the driver in Ohio NVIDIA, that row says so
+/// instead and stays where it is. The Ohio row names Ohio NVIDIA only when that
+/// image can be picked and fits. Notes that the rows already have stay.
+fn steer_to_ohio_nvidia(
+    choices: &mut Vec<ImageChoice>,
+    booted_image: Option<&str>,
+    nvidia_gpus: &[u16],
+) {
+    let fits = nvidia_open_driver_supports(nvidia_gpus);
+    let nvidia = choices.iter().position(|c| c.image == OHIO_NVIDIA_STABLE);
+    if let Some(at) = nvidia.filter(|_| !fits) {
+        choices[at].note += "; needs RTX 20, GTX 16 or newer";
+    }
+    let Some(ohio) = choices.iter().position(|c| c.image == OHIO_STABLE) else {
+        return;
+    };
+    let can_pick = fits && nvidia.is_some_and(|at| choices[at].published);
+    choices[ohio].note += if can_pick {
+        "; no NVIDIA driver; choose Ohio NVIDIA"
+    } else {
+        "; no NVIDIA driver"
+    };
+    // The row of the booted image leads the list; do not put another before it.
+    if let Some(at) = nvidia.filter(|at| fits && *at > ohio)
+        && booted_image != Some(OHIO_STABLE)
+    {
+        let row = choices.remove(at);
+        choices.insert(ohio, row);
+    }
 }
 
 // ─── Source OS detection ──────────────────────────────────────────────────────
@@ -479,7 +524,7 @@ impl App {
         let detected_os = detect_source_os();
         // Preflight has not run yet; this is replaced the moment it does.
         let (rows, catalog_source) = catalog::load();
-        let image_choices = image_choices_from_catalog(None, None, &detected_os, rows);
+        let image_choices = image_choices_from_catalog(None, None, &detected_os, rows, &[]);
         let exe = std::env::current_exe().ok();
         let path = std::env::var_os("PATH");
         let bootc_rebase = route::find_bootc_rebase(exe.as_deref(), path.as_deref());
@@ -634,10 +679,12 @@ impl App {
     fn refresh_image_choices(&mut self, report: &bootc_migrate_core::preflight::PreflightReport) {
         self.booted_backend = report.booted_backend;
         self.booted_image = report.booted_image.clone();
-        self.image_choices = image_choices(
+        self.image_choices = image_choices_from_catalog(
             report.booted_backend,
             report.booted_image.as_deref(),
             &self.detected_os,
+            catalog::load().0,
+            &nvidia_gpus_from(Path::new("/")),
         );
         if self.is_package_source() {
             // PackageInstall is still preview-only (#373). The wizard offers
@@ -2423,6 +2470,94 @@ mod tests {
                 1,
                 "for {booted}"
             );
+        }
+    }
+
+    /// #336: an NVIDIA host sees Ohio NVIDIA before Ohio, and a warning on
+    /// Ohio that names Ohio NVIDIA only when it can be picked and its driver
+    /// supports the card. The card counts, whatever image the host booted.
+    #[test]
+    fn nvidia_host_is_steered_from_ohio_to_ohio_nvidia() {
+        const BLUEFIN: &str = "ghcr.io/ublue-os/bluefin:stable";
+        const BLUEFIN_NVIDIA: &str = "ghcr.io/ublue-os/bluefin-nvidia-open:stable";
+        const RTX_4090: u16 = 0x2684;
+        const GTX_1080: u16 = 0x1b80;
+        let row = |image: &str, published| ImageChoice {
+            label: image.into(),
+            image: image.into(),
+            note: "catalog note".into(),
+            custom: false,
+            backend: "composefs".into(),
+            published,
+        };
+        for (backend, booted, gpus, warned, fits) in [
+            (Backend::Ostree, BLUEFIN, &[][..], false, true),
+            (Backend::Ostree, BLUEFIN, &[RTX_4090][..], true, true),
+            (Backend::Ostree, BLUEFIN, &[GTX_1080][..], true, false),
+            (Backend::Ostree, BLUEFIN_NVIDIA, &[][..], true, true),
+            (
+                Backend::Composefs,
+                DAKOTA_NVIDIA_STABLE,
+                &[RTX_4090][..],
+                true,
+                true,
+            ),
+        ] {
+            for published in [true, false] {
+                let case = format!("{booted} {gpus:x?} published={published}");
+                let choices = image_choices_from_catalog(
+                    Some(backend),
+                    Some(booted),
+                    "Bluefin",
+                    vec![
+                        row(DAKOTA_STABLE, true),
+                        row(OHIO_STABLE, true),
+                        row(OHIO_NVIDIA_STABLE, published),
+                    ],
+                    gpus,
+                );
+                let at = |image: &str| choices.iter().position(|c| c.image == image).unwrap();
+                let (ohio, nvidia) = (at(OHIO_STABLE), at(OHIO_NVIDIA_STABLE));
+                assert_eq!(nvidia < ohio, warned && fits, "{case}");
+                let note = &choices[ohio].note;
+                // The warning adds to the note; it does not replace it.
+                assert!(note.starts_with("catalog note"), "{case}: {note}");
+                assert_eq!(note != "catalog note", warned, "{case}: {note}");
+                assert_eq!(
+                    note.contains("Ohio NVIDIA"),
+                    warned && fits && published,
+                    "{case}: {note}"
+                );
+                let note = &choices[nvidia].note;
+                assert!(note.starts_with("catalog note"), "{case}: {note}");
+                assert_eq!(note != "catalog note", !fits, "{case}: {note}");
+            }
+        }
+    }
+
+    /// A host that runs Ohio keeps its own row first, with its note.
+    #[test]
+    fn nvidia_steering_keeps_a_booted_ohio_first() {
+        for backend in [Backend::Ostree, Backend::Composefs] {
+            let choices = image_choices_from_catalog(
+                Some(backend),
+                Some(OHIO_STABLE),
+                "Ohio",
+                catalog::load().0,
+                &[0x2684],
+            );
+            assert_eq!(choices[0].image, OHIO_STABLE, "{backend:?}");
+            assert!(choices[0].note.contains("currently booted"), "{backend:?}");
+        }
+    }
+
+    /// The steering above matches on these references, so the bundled
+    /// catalog must list both.
+    #[test]
+    fn bundled_catalog_lists_both_ohio_images() {
+        let choices = image_choices(Some(Backend::Ostree), None, "Bluefin");
+        for image in [OHIO_STABLE, OHIO_NVIDIA_STABLE] {
+            assert!(choices.iter().any(|c| c.image == image), "{image}");
         }
     }
 
