@@ -110,9 +110,10 @@ on:
       ref: { type: string, default: '' }
     outputs:
       # Non-empty ONLY when run-e2e.sh classified its own failure as a known
-      # infrastructure flake (qga-channel-lost, serial-feed-lost). Callers may
-      # use it to re-dispatch the same run once; an unclassified failure must
-      # never be retried automatically — the day this was added, two real bugs
+      # infrastructure flake (qga-channel-lost, serial-feed-lost). It
+      # permits one automatic rerun (.github/scripts/e2e_rerun.py, which reads
+      # the verdict steps of the job); an unclassified failure must never be
+      # retried automatically — the day this was added, two real bugs
       # wore flake-shaped symptoms until a human read the serial.
       flake_verdict:
         value: ${{ jobs.e2e.outputs.flake_verdict }}
@@ -843,7 +844,7 @@ jobs:
 
       # Surface the harness's own flake classification (written ONLY when the
       # failure matched a known infra signature — see note_flake in
-      # run-e2e.sh). Callers gate a single automated re-dispatch on this;
+      # run-e2e.sh). A single automatic rerun is gated on this;
       # empty means real failure, never retried.
       - name: Read flake verdict
         id: flake
@@ -852,6 +853,15 @@ jobs:
           v=$(cat tests/e2e/storage/flake-verdict.txt 2>/dev/null | head -1 | tr -cd 'a-z-')
           echo "verdict=$v" >> "$GITHUB_OUTPUT"
           [ -n "$v" ] && echo "::notice::run-e2e.sh classified this failure as a flake: $v" || true
+
+      # The jobs API shows steps but not outputs. .github/scripts/e2e_rerun.py
+      # reads the verdict from the one of these steps that ran.
+      - name: Infrastructure failure - qga-channel-lost
+        if: ${{ always() && steps.flake.outputs.verdict == 'qga-channel-lost' }}
+        run: 'true'
+      - name: Infrastructure failure - serial-feed-lost
+        if: ${{ always() && steps.flake.outputs.verdict == 'serial-feed-lost' }}
+        run: 'true'
 
       - name: Collect evidence
         if: always()

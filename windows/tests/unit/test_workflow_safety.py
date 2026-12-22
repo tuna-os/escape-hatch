@@ -52,7 +52,8 @@ class WorkflowSafety(unittest.TestCase):
 
     def test_write_permissions_are_scoped_to_publishing_and_retry(self):
         allowed = {'windows-release.yml': {'publish:'},
-                   'windows-e2e-gui.yml': {'publish:', 'flake-retry:'}}
+                   'windows-e2e-gui.yml': {'publish:'},
+                   'windows-soak-ledger.yml': {'record:', 'rerun-infra-failures:'}}
         for name in ('windows-ci.yml', *allowed):
             source = (WORKFLOWS / name).read_text()
             with self.subTest(workflow=name):
