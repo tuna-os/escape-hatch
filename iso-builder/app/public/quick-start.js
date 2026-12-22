@@ -21,6 +21,8 @@
  *                stick, has a release for this operating system.
  *   5. local:    none of the above; the full builder's build-on-your-computer
  *                instructions.
+ * An image on hold (heldText in app.js) has no route. The page says so and
+ * offers no app: Escape Hatch would build it with the same installer.
  * On a phone there is no route: it says a PC and a USB stick are needed and
  * offers to send the link to that computer.
  * For an installer cell there is no "Customize settings": CI bakes
@@ -163,7 +165,7 @@
   // need a choice the full builder explains.
   function quickLeaves() {
     if (!guidedModel) return [];
-    return guidedModel.leaves.filter((leaf) => leaf.selectable && leaf.source.kind === 'target' &&
+    return guidedModel.leaves.filter((leaf) => (leaf.selectable || leaf.held) && leaf.source.kind === 'target' &&
       leaf.facets.platform?.includes(QUICK_PLATFORM) && leaf.facets.edition?.includes('standard') &&
       leaf.facets.hardware?.includes('generic') && leaf.facets.desktop?.length === 1 &&
       leaf.facets.base?.length === 1 && leaf.facets.desktop[0] !== 'none');
@@ -189,6 +191,7 @@
   function route(leaf) {
     if (OS.id === 'mobile') return { kind: 'mobile' };
     if (!leaf) return { kind: 'local' };
+    if (leaf.held) return { kind: 'held' };
     const installer = installerForLeaf(leaf);
     if (installer && capable.ok && !mediumStorageBlocked(installer)) return { kind: 'installer', installer };
     if (qualified(leaf) && !legacyBlockReason()) return { kind: 'browser' };
@@ -272,7 +275,12 @@
     }
     if (!desktops.some((d) => d.id === desktop)) {
       const preferred = defaultLeaf()?.facets.desktop?.[0];
-      desktop = desktops.some((d) => d.id === preferred) ? preferred : desktops[0].id;
+      // Open on a desktop that has a download: not on one whose default is on hold.
+      const usable = desktops.filter((d) => {
+        const own = basesFor(leaves, d.id);
+        return !own.find((l) => l.facets.base[0] === defaultBase(own))?.held;
+      });
+      desktop = (usable.find((d) => d.id === preferred) || usable[0] || desktops[0]).id;
       base = null;
     }
     const candidates = basesFor(leaves, desktop);
@@ -313,8 +321,9 @@
     $q('quick-under').hidden = busy;
     $q('quick-phone').hidden = r.kind !== 'mobile';
     // The phone's own message already names the USB stick.
-    $q('quick-usb').hidden = r.kind === 'mobile';
-    $q('quick-customize').hidden = !showCustomize;
+    $q('quick-usb').hidden = r.kind === 'mobile' || r.kind === 'held';
+    $q('quick-erase').hidden = r.kind === 'held';
+    $q('quick-customize-item').hidden = !showCustomize || r.kind === 'held';
     renderApp(leaf, r);
     renderPin(leaf, installer, r);
     const meta = $q('quick-meta');
@@ -333,6 +342,8 @@
       meta.textContent = `${gb(r.iso.size)} file. For 64-bit Intel and AMD PCs.`;
     } else if (r.kind === 'app') {
       meta.textContent = `The app builds ${BUILDER_CONFIG.brand.name} ${facetLabel('desktop', desktop)}, based on ${facetLabel('base', base)}, and puts it on your USB stick. Free.`;
+    } else if (r.kind === 'held') {
+      meta.textContent = leaf.unavailableReason;
     } else if (r.kind === 'mobile') {
       meta.textContent = '';
     } else {
@@ -343,7 +354,7 @@
     }
     renderSpace(leaf, r);
     // Keep the full builder on the same image, so Customize starts from it.
-    if (leaf && !busy && guidedPicker && guidedPicker.getSelection()?.id !== leaf.id) guidedPicker.select(leaf.id);
+    if (leaf?.selectable && !busy && guidedPicker && guidedPicker.getSelection()?.id !== leaf.id) guidedPicker.select(leaf.id);
   }
 
   // Next to Download ISO and the app: the free disk space a build needs.
@@ -383,7 +394,7 @@
   // action under the primary one.
   function renderApp(leaf, r) {
     const app = $q('quick-app');
-    const asset = OS.id === 'mobile' ? null : appAsset();
+    const asset = OS.id === 'mobile' || r.kind === 'held' ? null : appAsset();
     app.hidden = !asset;
     if (!asset) return;
     const primary = r.kind === 'app';

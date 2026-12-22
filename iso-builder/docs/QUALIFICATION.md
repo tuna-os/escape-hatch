@@ -140,6 +140,25 @@ does not verify the attestation. tunaOS
 `scripts/collect-qualification-receipt.py` does that before it commits the
 receipt.
 
+## Targets on hold
+
+`scripts/held-targets.json` lists targets that must have no browser download
+although they have a valid receipt, with the reason and the issue.
+`scripts/hold-targets.py` marks them unqualified in a snapshot, and the refresh
+workflow runs it before the import. So a refresh cannot offer them again. The
+page shows such a target as "No download yet" and offers no other way to build
+it.
+
+To bring one target back:
+
+1. Its live overlay is rebuilt with an installer that has the fix.
+2. The strict browser build qualifies it again, and tunaOS commits the receipt.
+3. Delete its line from `held-targets.json`. The next refresh takes the new
+   receipt.
+
+A diagnostic or strict run still reaches a target on hold. The hold is for the
+website only: Escape Hatch offers each available image, qualified or not.
+
 ## Cold/warm pair protocol
 
 The existing `ci.yml` route accepts `run_full=true`, `pair=true` and one

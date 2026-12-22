@@ -3,7 +3,7 @@
   "kind": "guided-image-catalog",
   "catalogId": "stock",
   "generatedAt": "2026-12-16T01:32:44Z",
-  "snapshotDigest": "sha256:f88769b599fb07b72f17198a82e73e0ba938af59e1a76c659ddff6c8a9fa6503",
+  "snapshotDigest": "sha256:54cf79ccd2440eb3f572a9f93dd4cd9fdb7ea344caf7686ba4bdf40e1f65a795",
   "leaves": [
     {
       "id": "albacore:base-hwe:linux/amd64",
