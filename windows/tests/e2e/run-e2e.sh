@@ -3858,8 +3858,9 @@ Write-Output 'gui-install-directive-written'" 2>/dev/null); then
             fi
             last_hint="$hint_now"
         fi
-        # A standard account's install session asks for the administrator's
-        # password again.
+        # A standard account's plan check uses the engine that the first
+        # password started (#294). Answer a second prompt all the same: the
+        # count then fails the run instead of a timeout.
         if [ "$STANDARD_USER" = true ]; then standard_user_answer_uac; fi
         # Until both are proven: the shell at medium integrity and the
         # install-session engine elevated (no-op once both are recorded).
@@ -3924,10 +3925,10 @@ Write-Output 'gui-install-directive-written'" 2>/dev/null); then
         if [ "$screen" = "done" ]; then
             product_pass gui-install "GUI-driven install completed — real pipeline reached the done screen"
             if [ "$STANDARD_USER" = true ]; then
-                if [ "$STANDARD_USER_PROMPTS" -ge 1 ] && [ "$GUI_NATIVE_SHELL_UNELEVATED_PROVEN" = true ] && [ "$GUI_NATIVE_ENGINE_ELEVATED_PROVEN" = true ]; then
+                if standard_user_install_prompts_ok && [ "$GUI_NATIVE_SHELL_UNELEVATED_PROVEN" = true ] && [ "$GUI_NATIVE_ENGINE_ELEVATED_PROVEN" = true ]; then
                     product_pass standard-account-install "The standard account $STANDARD_USER_NAME ($STANDARD_USER_SID) installed through the native shell; $STANDARD_USER_PROMPTS UAC credential prompt(s) on the secure desktop were answered with the administrator's password (captures standard-user-uac-*.png)"
                 else
-                    product_fail "standard-account install reached done without proof: prompts=$STANDARD_USER_PROMPTS shell-medium=$GUI_NATIVE_SHELL_UNELEVATED_PROVEN engine-elevated-as-admin=$GUI_NATIVE_ENGINE_ELEVATED_PROVEN"
+                    product_fail "standard-account install reached done without proof: prompts=$STANDARD_USER_PROMPTS (want exactly 1, #294) shell-medium=$GUI_NATIVE_SHELL_UNELEVATED_PROVEN engine-elevated-as-admin=$GUI_NATIVE_ENGINE_ELEVATED_PROVEN"
                 fi
             fi
             if [ "$GUI_FRONTEND" = native ]; then

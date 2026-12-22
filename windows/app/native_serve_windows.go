@@ -22,25 +22,30 @@ func runNativeServe(args []string) int {
 	flags.SetOutput(io.Discard)
 	var session, purpose string
 	var sourcePID uint
+	var thenInstall bool
 	flags.StringVar(&session, "session", "", "native session")
 	flags.UintVar(&sourcePID, "source-pid", 0, "retained source process")
 	flags.StringVar(&purpose, "purpose", "", "native session purpose")
+	flags.BoolVar(&thenInstall, "then-install", false, "serve one install session after the assessment")
 	if len(args) < 2 || flags.Parse(args[2:]) != nil || len(flags.Args()) != 0 ||
 		!lowerHexLength(session, 32) || sourcePID == 0 || uint64(sourcePID) > 0xffffffff ||
-		(purpose != "" && purpose != nativePurposeInstall) {
+		(purpose != "" && purpose != nativePurposeInstall) || (thenInstall && purpose != "") {
 		fmt.Fprintln(os.Stderr, "native-serve: invalid launch arguments")
 		return 1
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	if err := serveNativeSession(ctx, uint32(sourcePID), session, purpose); err != nil {
+	if err := serveNativeSession(ctx, uint32(sourcePID), session, purpose, thenInstall); err != nil {
 		fmt.Fprintf(os.Stderr, "native-serve: %v\n", err)
 		return 1
 	}
 	return 0
 }
 
-func serveNativeSession(ctx context.Context, sourcePID uint32, session, purpose string) error {
+// serveNativeSession serves the shell's connection. With thenInstall, the same
+// elevated process then waits for one more connection, a new install-purpose
+// session (ADR 0006, decision 2), so the person is asked for permission once.
+func serveNativeSession(ctx context.Context, sourcePID uint32, session, purpose string, thenInstall bool) error {
 	source, err := observeNativeProcessPeer(sourcePID)
 	if err != nil {
 		return err
@@ -66,6 +71,42 @@ func serveNativeSession(ctx context.Context, sourcePID uint32, session, purpose 
 	if err != nil {
 		return err
 	}
+	if !thenInstall {
+		return serveNativeConnection(ctx, source, engine, account, enginePath, `\\.\pipe\wootc-preview-`+session, session, "", purpose, 15*time.Second, ctx)
+	}
+	return runNativeSessions(ctx,
+		func(ctx context.Context) error {
+			return serveNativeConnection(ctx, source, engine, account, enginePath, `\\.\pipe\wootc-preview-`+session, session, "", "", 15*time.Second, ctx)
+		},
+		func(ctx, connect context.Context) error {
+			// A shell that exits ends the wait at once.
+			waitCtx, cancelWait := context.WithCancel(connect)
+			defer cancelWait()
+			go func() {
+				ticker := time.NewTicker(250 * time.Millisecond)
+				defer ticker.Stop()
+				for {
+					select {
+					case <-waitCtx.Done():
+						return
+					case <-ticker.C:
+						if source.checkAlive() != nil {
+							cancelWait()
+							return
+						}
+					}
+				}
+			}()
+			return serveNativeConnection(ctx, source, engine, account, enginePath, `\\.\pipe\wootc-preview-`+nativeInstallPipeSession(session), "", session, nativePurposeInstall, 0, waitCtx)
+		}, nativeInstallIdle)
+}
+
+// serveNativeConnection serves one authenticated pipe connection with its own
+// state. A non-empty session is the id the hello must carry. An empty one is
+// the install connection: the hello names a new id, never assessmentSession.
+func serveNativeConnection(ctx context.Context, source, engine *nativeProcessPeer, account nativeEngineAccount, enginePath, name, session, assessmentSession, purpose string, connectTimeout time.Duration, connectParent context.Context) error {
+	// Every connection checks the protected package and the source process's
+	// image path again, as the first one did.
 	manifest, err := readNativePackage(enginePath)
 	if err != nil {
 		return err
@@ -74,7 +115,6 @@ func serveNativeSession(ctx context.Context, sourcePID uint32, session, purpose 
 	if !strings.EqualFold(filepath.Clean(source.imagePath), filepath.Clean(expectedShell)) {
 		return fmt.Errorf("native source process is outside this protected package")
 	}
-	name := `\\.\pipe\wootc-preview-` + session
 	pipe, err := createNativePipe(name, source)
 	if err != nil {
 		return err
@@ -85,7 +125,13 @@ func serveNativeSession(ctx context.Context, sourcePID uint32, session, purpose 
 			windows.CloseHandle(pipe)
 		}
 	}()
-	connectCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	// No timeout: the install pipe is listened on while the assessment is open,
+	// and runNativeSessions ends the wait once the assessment has closed.
+	connectCtx, cancel := context.WithCancel(connectParent)
+	if connectTimeout > 0 {
+		cancel()
+		connectCtx, cancel = context.WithTimeout(connectParent, connectTimeout)
+	}
 	err = connectNativePipe(connectCtx, pipe)
 	cancel()
 	if err != nil {
@@ -105,6 +151,11 @@ func serveNativeSession(ctx context.Context, sourcePID uint32, session, purpose 
 	hello, err := readNativeHandshake(reader)
 	if err != nil {
 		return err
+	}
+	if session == "" {
+		if session, err = nativeInstallSessionID(hello, assessmentSession); err != nil {
+			return err
+		}
 	}
 	if err := validateNativeHandshake(hello, session, manifest.BuildID, manifest.BrandID); err != nil {
 		return err
@@ -129,7 +180,7 @@ func serveNativeSession(ctx context.Context, sourcePID uint32, session, purpose 
 		setMigratingPerson(installUser)
 		// Deferred after close is registered, so it runs first: no
 		// collector holds the token when it closes.
-		defer releaseMigratingPerson()
+		defer releaseMigratingPerson(installUser)
 	case purpose == nativePurposeInstall:
 		installUser, err = captureNativeOriginalUser(source, engine)
 		if err != nil {

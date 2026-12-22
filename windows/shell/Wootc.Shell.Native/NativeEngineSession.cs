@@ -12,6 +12,8 @@ internal sealed class NativeEngineSession : IConfigurationEngineSession, IInstal
     // Set only for an install-purpose session; an assessment session refuses
     // install calls locally as well as in the engine.
     private readonly string? installSession;
+    // Set when this session shares its engine process with another one.
+    private readonly EngineHandoff? handoff;
     private readonly Stream pipe;
     private readonly string? expectedBrand;
     private readonly Process engine;
@@ -26,11 +28,12 @@ internal sealed class NativeEngineSession : IConfigurationEngineSession, IInstal
     private Exception? receiveFailure;
     private readonly Action<string, Exception?>? observe;
 
-    public NativeEngineSession(Stream pipe, Process engine, Action<string, Exception?>? observe = null, string? expectedBrand = null, string? installSession = null) : this(pipe, engine, TimeSpan.FromSeconds(30), observe, expectedBrand, installSession) { }
+    public NativeEngineSession(Stream pipe, Process engine, Action<string, Exception?>? observe = null, string? expectedBrand = null, string? installSession = null, EngineHandoff? handoff = null) : this(pipe, engine, TimeSpan.FromSeconds(30), observe, expectedBrand, installSession, handoff) { }
 
-    internal NativeEngineSession(Stream pipe, Process engine, TimeSpan disconnectTimeout, Action<string, Exception?>? observe = null, string? expectedBrand = null, string? installSession = null)
+    internal NativeEngineSession(Stream pipe, Process engine, TimeSpan disconnectTimeout, Action<string, Exception?>? observe = null, string? expectedBrand = null, string? installSession = null, EngineHandoff? handoff = null)
     {
         this.installSession = installSession;
+        this.handoff = handoff;
         this.pipe = pipe;
         this.expectedBrand = expectedBrand;
         this.engine = engine;
@@ -356,6 +359,12 @@ internal sealed class NativeEngineSession : IConfigurationEngineSession, IInstal
             await pipe.DisposeAsync(); // Engine disconnect cancels the production pipeline.
         }
         await reader;
+        if (handoff is not null && installSession is null)
+        {
+            await handoff.EndUnusedAsync();
+            // The open install session owns the process and observes its exit.
+            if (handoff.InstallOpen) { handoff.Release(install: false); return; }
+        }
         // Preserve the retained process and session authority if cleanup is
         // pending. The controller blocks retries; a later Dispose retries wait.
         using var deadline = new CancellationTokenSource(disconnectTimeout);
@@ -363,6 +372,6 @@ internal sealed class NativeEngineSession : IConfigurationEngineSession, IInstal
         try { await engine.WaitForExitAsync(deadline.Token); }
         catch (OperationCanceledException error) { observe?.Invoke("session-cleanup-pending", error); throw new IOException("Engine cleanup is still pending; do not reboot"); }
         observe?.Invoke("session-cleanup-exited", null);
-        engine.Dispose();
+        if (handoff is null) engine.Dispose(); else handoff.Release(installSession is not null);
     }
 }

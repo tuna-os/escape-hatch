@@ -165,7 +165,7 @@ setup() {
     grep -q "non_blocking: \${{ matrix.replace_windows }}" "$workflow"
     grep -q "non_blocking: { type: boolean, default: false }" "$hosted"
     grep -q 'continue-on-error: \${{ inputs.non_blocking }}' "$hosted"
-    grep -q 'Set-ItemProperty -LiteralPath \$envKey -Name WOOTC_E2E_FILESYSTEM' "$REPO_ROOT/tests/e2e/lib/gui-native.sh"
+    grep -Fq 'Set-ItemProperty -LiteralPath \$envKey -Name WOOTC_E2E_FILESYSTEM' "$REPO_ROOT/tests/e2e/lib/gui-native.sh"
     grep -q 'filesystem.*e2eFilesystemCmdline' "$REPO_ROOT/app/installer_esp.go" || \
         grep -q 'e2eFilesystemCmdline' "$REPO_ROOT/app/installer_esp.go"
 }
