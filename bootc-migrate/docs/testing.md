@@ -309,6 +309,10 @@ PRs compare the merge base with the head. Pushes compare `before` with `after`.
 A failed diff stops the plan. Tests run with `just test-ci-selection`.
 The nightly schedule runs alternate cells, so each cell runs every other night.
 `workflow_dispatch` runs every cell.
+The matrix runs at most 6 cells at once (`max-parallel`). The pull-request slice
+is normally smaller than that, so the cap mainly affects nightly and dispatched
+runs. Those runs take longer in wall-clock time, while total job-minutes stay
+about the same.
 
 ### Timeouts, and why they are what they are
 
