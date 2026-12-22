@@ -30,9 +30,24 @@ public enum BuildSource: Equatable, Sendable {
     /// the user and compared with the signer of the build.
     case bootables(listing: String, displayName: String, signedBy: String)
 
+    /// A system that is not a bootc image: the project's own installer is
+    /// downloaded, compared with the project's checksum and written.
+    case system(OtherSystem)
+
     public var isCell: Bool {
         if case .cell = self { return true }
         return false
+    }
+
+    /// Downloaded as it is; nothing is built.
+    public var isReadyMade: Bool {
+        if case .system = self { return true }
+        return isCell
+    }
+
+    public var otherSystem: OtherSystem? {
+        if case .system(let system) = self { return system }
+        return nil
     }
 }
 
@@ -68,6 +83,8 @@ public struct Job: Equatable, Sendable {
             return ["medium", "--cell", ref, "--out", output]
         case .bootables(let listing, _, _):
             return ["build", "--bootables", listing, "--out", output]
+        case .system(let system):
+            return ["system", "--id", system.id, "--out", output]
         }
     }
 
@@ -123,6 +140,10 @@ public enum FlowAction: Equatable, Sendable {
     /// A Bootables link whose listing and image signature the helper checked
     /// (`FlowController.open(bootables:)`): opens step 2 like a target link.
     case openBootables(listing: String, displayName: String, signedBy: String)
+    /// A system from the list on step 1 or from a link, as the helper read
+    /// it from the signed Bootables catalog: opens step 2 like a target link.
+    case openSystem(OtherSystem)
+    case systemsLoaded([OtherSystem])
     /// A Bootables link the helper refused: nothing is selected.
     case bootablesRefused(String)
     /// A link arrived during a build or write.
@@ -155,8 +176,8 @@ public enum FlowEffect: Equatable, Sendable {
 public enum OverallProgress {
     static let buildPhases: [HelperPhase] = [.unpack, .overlay, .erofs, .esp, .iso]
 
-    /// `fetchesCell`: a cell is staged by `medium`, which reports only
-    /// `download`, so the download owns the whole band before the write.
+    /// `fetchesCell`: a cell is staged by `medium`, and another system's
+    /// installer by `system`. Both report only `download`, so the download owns the whole band before the write.
     public static func band(for phase: HelperPhase, writesDrive: Bool, fetchesCell: Bool = false) -> ClosedRange<Double> {
         let download: ClosedRange<Double> = fetchesCell ? 0...0.65 : writesDrive ? 0...0.40 : 0...0.60
         let build: ClosedRange<Double> = writesDrive ? 0.40...0.65 : 0.60...1.0
@@ -196,6 +217,9 @@ public struct FlowState: Equatable, Sendable {
     public var platform: String
     public var desktopID: String?
     public var baseID: String?
+    /// Systems that are not bootc images, by name. Empty until they are
+    /// loaded, and when they could not be.
+    public var systems: [OtherSystem] = []
     /// Overrides the desktop/base/platform choice: a build-request.json, or
     /// the exact catalog target a link opened (editions included).
     public var request: BuildSource?
@@ -283,6 +307,23 @@ public struct FlowState: Equatable, Sendable {
         drives.first { $0.id == selectedDriveID }
     }
 
+    /// The chosen system's installer does not fit on this stick.
+    public func isTooSmall(_ drive: Drive) -> Bool {
+        drive.sizeBytes < source?.otherSystem?.bytes ?? 0
+    }
+
+    /// "Save as ISO File" fits: a cell, and some other systems' installers,
+    /// are raw images for a stick.
+    public var canSaveISO: Bool {
+        guard let source, !source.isCell else { return false }
+        return source.otherSystem.map { $0.file.lowercased().hasSuffix(".iso") } ?? true
+    }
+
+    /// A stick is selected and it is large enough.
+    public var canWrite: Bool {
+        selectedDrive.map { !isTooSmall($0) } ?? false
+    }
+
     public var defaultISOFilename: String {
         switch source {
         case .request(_, _, let name?):
@@ -292,6 +333,8 @@ public struct FlowState: Equatable, Sendable {
             return "tunaos-\(t.base)-\(t.desktop)-\(arch).iso"
         case .bootables(let listing, _, _):
             return "bootables-\(listing.replacingOccurrences(of: "/", with: "-")).iso"
+        case .system(let system):
+            return "\(system.id).iso"
         case .cell:
             // The staged raw image (helper/PROTOCOL.md `medium`), never saved
             // as an ISO.
@@ -423,6 +466,21 @@ public struct FlowState: Equatable, Sendable {
         case .bootablesRefused(let message):
             linkError = message
 
+        case .systemsLoaded(let list):
+            systems = list.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+
+        case .openSystem(let system):
+            guard step != .progress else {
+                linkError = Strings.linkBusy
+                return nil
+            }
+            request = .system(system)
+            pendingErase = nil
+            outcome = nil
+            job = nil
+            notice = nil
+            step = .destination
+
         case .openBootables(let listing, let displayName, let signedBy):
             // Like a target link: select, open step 2, never start a job.
             guard step != .progress else {
@@ -475,7 +533,7 @@ public struct FlowState: Equatable, Sendable {
             selectedDriveID = id.flatMap { id in drives.contains { $0.id == id } ? id : nil }
 
         case .requestErase:
-            guard step == .destination, let drive = selectedDrive, source != nil else { return nil }
+            guard step == .destination, let drive = selectedDrive, source != nil, !isTooSmall(drive) else { return nil }
             pendingErase = drive
 
         case .dismissErase:
@@ -488,7 +546,7 @@ public struct FlowState: Equatable, Sendable {
 
         case .saveISO(let url):
             // A cell is a raw installer image for a stick, not an ISO file.
-            guard step == .destination, let source, !source.isCell else { return nil }
+            guard step == .destination, let source, canSaveISO else { return nil }
             return start(Job(source: source, destination: .isoFile(url)))
 
         case .helperEvent(let event):
@@ -498,7 +556,7 @@ public struct FlowState: Equatable, Sendable {
                 guard let phase = progress.knownPhase else { return nil }
                 stage = ProgressStage(phase)
                 if let value = OverallProgress.fraction(
-                    progress, writesDrive: job.writesDrive, fetchesCell: job.source.isCell) {
+                    progress, writesDrive: job.writesDrive, fetchesCell: job.source.isReadyMade) {
                     fraction = max(fraction ?? 0, value)
                 }
                 if progress.unit == "bytes" {

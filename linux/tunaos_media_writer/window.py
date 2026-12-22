@@ -167,6 +167,8 @@ class MainWindow(Adw.ApplicationWindow):
         self.confirm_dialog: Adw.AlertDialog | None = None
         self.details_dialog: Adw.Dialog | None = None
         self.quit_dialog: Adw.AlertDialog | None = None
+        self.systems_dialog: Adw.Dialog | None = None
+        self.system_rows: list[Adw.ActionRow] = []
 
         self.toasts = Adw.ToastOverlay()
         self.nav = Adw.NavigationView()
@@ -247,6 +249,14 @@ class MainWindow(Adw.ApplicationWindow):
         self.base_row = Adw.ComboRow(title=strings.BASE_ROW, model=Gtk.StringList())
         group.add(self.base_row)
         box.append(group)
+
+        others = Adw.PreferencesGroup()
+        self.systems_row = Adw.ActionRow(title=strings.SYSTEMS_ROW, subtitle=strings.SYSTEMS_ROW_SUBTITLE,
+                                         activatable=True)
+        self.systems_row.add_suffix(Gtk.Image(icon_name="go-next-symbolic"))
+        self.systems_row.connect("activated", lambda *_: self.show_systems())
+        others.add(self.systems_row)
+        box.append(others)
 
         buttons = Gtk.Box(spacing=12, halign=Gtk.Align.CENTER, margin_top=12, margin_bottom=12)
         self.continue_button = _pill(strings.CONTINUE, "suggested-action")
@@ -386,11 +396,19 @@ class MainWindow(Adw.ApplicationWindow):
             elif flow.source is not None and flow.source.bootables:
                 self.drives_group.set_description(
                     strings.BOOTABLES_IMAGE.format(signer=flow.source.signed_by))
+            elif flow.source is not None and flow.source.system is not None:
+                system = flow.source.system
+                about = strings.SYSTEM_IMAGE.format(name=system.name, place=system.place)
+                self.drives_group.set_description(GLib.markup_escape_text(" ".join(filter(None, (about, system.note)))))
             else:
                 self.drives_group.set_description(strings.DRIVES_GROUP_DESCRIPTION)
             if flow.source != self._rendered_source:
                 self._rendered_source = flow.source
+                if self.systems_dialog is not None:
+                    self.systems_dialog.force_close()  # a link picked another system
+                    self.systems_dialog = None
                 self._show_on_choose(flow.source)
+                self._render_drives(self.controller.drives)  # which ones are large enough
                 if self.confirm_dialog is not None:
                     # A link changed the system under an open "Erase?": that
                     # answer was for the previous one.
@@ -469,11 +487,19 @@ class MainWindow(Adw.ApplicationWindow):
         for row in self._drive_rows:
             self.drives_group.remove(row)
         self._drive_rows = []
+        source = self.flow.source
+        needs = source.system.bytes if source is not None and source.system is not None else 0
         self.no_drives_row.set_visible(not drives)
+        self.no_drives_row.set_subtitle(
+            strings.NO_DRIVES_SUBTITLE_SIZE.format(size=format_size(needs)) if needs else strings.NO_DRIVES_SUBTITLE)
         for choice in drives:
             row = Adw.ActionRow(title=GLib.markup_escape_text(choice.label), activatable=True)
             kind = f"{format_size(choice.size_bytes)} · {strings.DRIVE_BUS.get(choice.drive.bus, strings.DRIVE_BUS['other'])}"
             row.set_subtitle(GLib.markup_escape_text(f"{choice.summary}\n{kind}" if choice.summary else kind))
+            if choice.size_bytes < needs:
+                small = strings.DRIVE_TOO_SMALL.format(name=source.label, size=format_size(needs))
+                row.set_subtitle(GLib.markup_escape_text(f"{kind}\n{small}"))
+                row.set_sensitive(False)
             row.add_prefix(Gtk.Image(icon_name="media-removable-symbolic"))
             row.add_suffix(Gtk.Image(icon_name="go-next-symbolic"))
             row.connect("activated", lambda _row, c=choice: self.confirm_erase(c))
@@ -482,7 +508,10 @@ class MainWindow(Adw.ApplicationWindow):
 
     def _render_progress(self) -> None:
         flow = self.flow
-        self.stage_label.set_label(_STAGE_LABELS[flow.stage])
+        stage = _STAGE_LABELS[flow.stage]
+        if flow.stage is Stage.DOWNLOADING and flow.source is not None and not flow.source.from_tunaos:
+            stage = strings.STAGE_DOWNLOADING_NAMED.format(name=flow.source.label)
+        self.stage_label.set_label(stage)
         self.source_label.set_label(flow.source.label if flow.source else "")
         fraction = flow.fraction
         if fraction is not None:
@@ -557,13 +586,17 @@ class MainWindow(Adw.ApplicationWindow):
             self.show_file_button.set_visible(True)
         else:
             self.done_status.set_title(strings.DONE_DRIVE_TITLE)
-            self.done_status.set_description(strings.DONE_DRIVE_BODY)
-            self.docs_link.set_visible(True)
+            source = self.flow.source
+            ours = source is None or source.from_tunaos
+            body = strings.DONE_DRIVE_BODY if ours else strings.DONE_DRIVE_BODY_NAMED.format(name=source.label)
+            note = source.system.note if source is not None and source.system is not None else ""
+            self.done_status.set_description(GLib.markup_escape_text("\n\n".join(filter(None, (body, note)))))
+            self.docs_link.set_visible(ours)
             self.show_file_button.set_visible(False)
 
     def _render_error(self) -> None:
         error = self.flow.error
-        title, body = error_text(error)
+        title, body = error_text(error, self.flow.source, self.flow.part is Part.DOWNLOAD)
         self.error_status.set_title(title)
         self.error_status.set_description(GLib.markup_escape_text(body))
         # A stale image does not get better on a retry right away.
@@ -615,6 +648,52 @@ class MainWindow(Adw.ApplicationWindow):
         if target is not None:
             self.flow.choose(Source.from_target(catalog, target))
 
+    def show_systems(self) -> None:
+        """The systems that are not bootc images, in a dialog on step 1.
+        Picking one goes on to step 2, like Continue."""
+        dialog = Adw.Dialog(title=strings.SYSTEMS_ROW, content_width=480, content_height=560)
+        stack = Gtk.Stack()
+        stack.add_named(_loading(), "loading")
+        view = Adw.ToolbarView(content=stack)
+        view.add_top_bar(Adw.HeaderBar())
+        dialog.set_child(view)
+        self.systems_dialog, self.system_rows = dialog, []
+
+        def pick(system) -> None:
+            if self.flow.step is Step.CHOOSE:
+                self.flow.choose(Source.from_system(system))
+
+        def loaded(systems, problem: str) -> None:
+            if systems:
+                group = Adw.PreferencesGroup(description=strings.SYSTEMS_INTRO)
+                for system in sorted(systems, key=lambda s: s.name.casefold()):
+                    row = Adw.ActionRow(title=GLib.markup_escape_text(system.name), activatable=True)
+                    size = strings.SYSTEM_SIZE.format(size=format_size(system.bytes)) if system.bytes else ""
+                    row.set_subtitle(GLib.markup_escape_text(
+                        "\n".join(filter(None, (system.summary, " · ".join(filter(None, (system.base, size))))))))
+                    if system.experimental:
+                        tag = _label(strings.MIGRATE_EXPERIMENTAL, "caption", "tag", wrap=False)
+                        tag.set_valign(Gtk.Align.CENTER)
+                        row.add_suffix(tag)
+                    row.add_suffix(Gtk.Image(icon_name="go-next-symbolic"))
+                    row.connect("activated", lambda _row, s=system: pick(s))
+                    group.add(row)
+                    self.system_rows.append(row)
+                box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, margin_top=12, margin_bottom=24,
+                              margin_start=12, margin_end=12)
+                box.append(group)
+                stack.add_named(_scrolled(box), "list")
+                stack.set_visible_child_name("list")
+            else:
+                stack.add_named(Adw.StatusPage(
+                    icon_name="dialog-warning-symbolic" if systems is None else "",
+                    title=strings.SYSTEMS_FAILED if systems is None else strings.SYSTEMS_EMPTY,
+                    description=GLib.markup_escape_text(problem)), "none")
+                stack.set_visible_child_name("none")
+
+        dialog.present(self)
+        self.controller.load_systems(loaded)
+
     def _open_request(self) -> None:
         dialog = Gtk.FileDialog(title=strings.OPEN_REQUEST_TITLE, modal=True)
         json_filter = Gtk.FileFilter(name=strings.REQUEST_FILTER)
@@ -652,6 +731,9 @@ class MainWindow(Adw.ApplicationWindow):
             body = f"{body} {strings.ERASE_CELL.format(digest=source.cell_text)}"
         if source is not None and source.bootables:
             body = f"{body} {strings.ERASE_BOOTABLES.format(signer=source.signed_by)}"
+        if source is not None and source.system is not None:
+            origin = strings.ERASE_SYSTEM.format(name=source.label, place=source.system.place)
+            body = f"{body} {origin}"
         dialog = Adw.AlertDialog(
             heading=strings.ERASE_HEADING.format(name=choice.label, size=format_size(choice.size_bytes)),
             body=body,

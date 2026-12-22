@@ -94,7 +94,7 @@ class CatalogEvent:
 
 @dataclass(frozen=True)
 class Done:
-    """`build` sets path/sha256; `medium` sets path/sha256/manifest; `write` sets device/verified."""
+    """`build` sets path/sha256; `medium` sets path/sha256/manifest; `system` sets path/sha256/verified; `write` sets device/verified."""
 
     bytes: int = 0
     path: str = ""
@@ -115,6 +115,28 @@ class Bootables:
 
 
 @dataclass(frozen=True)
+class System:
+    """A system of the signed Bootables catalog that is not a bootc image:
+    the project's own installer goes on the stick. `place` is where that
+    comes from; `bytes` is about its size (0 = unknown)."""
+
+    id: str
+    name: str
+    summary: str = ""
+    base: str = ""
+    experimental: bool = False
+    note: str = ""
+    place: str = ""
+    file: str = ""
+    bytes: int = 0
+
+
+@dataclass(frozen=True)
+class Systems:
+    systems: tuple[System, ...]
+
+
+@dataclass(frozen=True)
 class Signature:
     """Who signed a custom image (`check-image`, `build --image`)."""
 
@@ -125,7 +147,7 @@ class Signature:
     platform_digest: str = ""
 
 
-Event = Union[Progress, Log, Error, Version, Drives, CatalogEvent, Done, Bootables, Signature]
+Event = Union[Progress, Log, Error, Version, Drives, CatalogEvent, Done, Bootables, System, Systems, Signature]
 
 
 def _int(obj: dict[str, Any], key: str) -> int:
@@ -158,6 +180,14 @@ def _drive(obj: Any) -> Drive | None:
         # Anything but an explicit false (including a missing field) is a system disk.
         system_disk=obj.get("systemDisk") is not False,
     )
+
+
+def _system(obj: Any) -> System | None:
+    if not isinstance(obj, dict) or not _str(obj, "id"):
+        return None
+    return System(id=_str(obj, "id"), name=_str(obj, "name") or _str(obj, "id"), summary=_str(obj, "summary"),
+                  base=_str(obj, "base"), experimental=obj.get("experimental") is True, note=_str(obj, "note"),
+                  place=_str(obj, "from"), file=_str(obj, "file"), bytes=_int(obj, "bytes"))
 
 
 def parse_event(line: str | bytes) -> Event | None:
@@ -204,6 +234,12 @@ def parse_event(line: str | bytes) -> Event | None:
     if name == "bootables":
         return Bootables(listing=_str(obj, "listing"), display_name=_str(obj, "displayName"),
                          image=_str(obj, "image"), digest=_str(obj, "digest"))
+    if name == "system":
+        return _system(obj)
+    if name == "systems":
+        raw = obj.get("systems")
+        systems = [_system(s) for s in raw] if isinstance(raw, list) else []
+        return Systems(systems=tuple(s for s in systems if s is not None))
     if name == "signature":
         return Signature(image=_str(obj, "image"), signed_by=_str(obj, "signedBy"), method=_str(obj, "method", "keyless"),
                          key_path=_str(obj, "keyPath"), platform_digest=_str(obj, "platformDigest"))

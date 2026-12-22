@@ -23,6 +23,9 @@
 #   FAKE_HELPER_SIGNED_BY=OWNER/REPO   signer `check-image`/`build --bootables` report
 #                               (default ublue-os/bazzite; `build` uses
 #                               FAKE_HELPER_BUILD_SIGNED_BY when set)
+#   FAKE_HELPER_SYSTEM_BYTES=N  size of the installer `system`/`systems` report
+#   FAKE_HELPER_SYSTEM_VERIFIED=false   `system --out` ends unchecked
+#   FAKE_HELPER_FAIL=system     refuse the system with a `usage` error
 #   FAKE_HELPER_FAIL=check-image  refuse the listing with a `usage` error
 #   FAKE_HELPER_ARGS_LOG=PATH   append "<subcommand> <args…>" per invocation
 set -u
@@ -31,7 +34,7 @@ cmd="${1:-}"
 [ $# -gt 0 ] && shift
 [ -n "${FAKE_HELPER_ARGS_LOG:-}" ] && echo "$cmd $*" >>"$FAKE_HELPER_ARGS_LOG"
 
-events="" cancel="" out="" iso="" device="" target="" request="" cell="" bootables=""
+events="" cancel="" out="" iso="" device="" target="" request="" cell="" bootables="" id=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --events) events="$2"; shift 2 ;;
@@ -43,6 +46,7 @@ while [ $# -gt 0 ]; do
     --request) request="$2"; shift 2 ;;
     --cell) cell="$2"; shift 2 ;;
     --bootables) bootables="$2"; shift 2 ;;
+    --id) id="$2"; shift 2 ;;
     --exclude | --base-url | --workdir | --flatpaks | --fd | --layout-name) shift 2 ;;
     --no-verify | --resume) shift ;;
     *)
@@ -147,6 +151,21 @@ case "$cmd" in
     printf 'FAKE-ISO %s\n' "${target:-${request:-$bootables}}" >"$out"
     done_event "{\"event\":\"done\",\"path\":\"$out\",\"bytes\":24,\"sha256\":\"0000\"}"
     ;;
+  systems)
+    emit "{\"event\":\"systems\",\"systems\":[{\"id\":\"vanilla-os\",\"name\":\"Vanilla OS\",\"summary\":\"\",\"desktop\":\"gnome\",\"base\":\"Debian\",\"experimental\":false,\"note\":\"\",\"from\":\"github.com/Vanilla-OS/live-iso\",\"file\":\"Vanilla-OS.iso\",\"bytes\":${FAKE_HELPER_SYSTEM_BYTES:-1756446720}},{\"id\":\"shanios\",\"name\":\"Shanios\",\"summary\":\"\",\"desktop\":\"gnome\",\"base\":\"Arch Linux\",\"experimental\":false,\"note\":\"Turn off Secure Boot first.\",\"from\":\"shani.dev\",\"file\":\"shanios.iso\",\"bytes\":8303345664}]}"
+    ;;
+  system)
+    if [ "$fail" = system ] || [ -z "$id" ]; then
+      emit '{"event":"error","kind":"usage","reason":"unknown","listing":"'"$id"'","message":"The catalog has no such system."}'
+      exit 2
+    fi
+    emit "{\"event\":\"system\",\"id\":\"$id\",\"name\":\"Fake $id\",\"note\":\"\",\"from\":\"example.org/$id\",\"file\":\"$id.iso\",\"bytes\":${FAKE_HELPER_SYSTEM_BYTES:-1756446720}}"
+    if [ -n "$out" ]; then
+      phase download 8 bytes 1756446720
+      printf 'FAKE-INSTALLER %s\n' "$id" >"$out"
+      done_event "{\"event\":\"done\",\"path\":\"$out\",\"bytes\":24,\"sha256\":\"0000\",\"verified\":${FAKE_HELPER_SYSTEM_VERIFIED:-true}}"
+    fi
+    ;;
   medium)
     if [ -z "$cell" ] || [ -z "$out" ]; then
       echo "fake-helper: medium needs --cell and --out" >&2
@@ -182,7 +201,7 @@ case "$cmd" in
     done_event "{\"event\":\"done\",\"device\":\"$device\",\"bytes\":3221225472,\"verified\":true}"
     ;;
   *)
-    echo "usage: fake-helper version|catalog|drives|check-image|build|medium|write" >&2
+    echo "usage: fake-helper version|catalog|drives|check-image|build|system|systems|medium|write" >&2
     emit '{"event":"error","kind":"usage","message":"Unknown command."}'
     exit 2
     ;;

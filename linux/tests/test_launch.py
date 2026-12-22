@@ -328,7 +328,8 @@ def test_table_build_links(case):
             link_from_uri(case["link"])
         return
     assert link_from_uri(case["link"]) == Link(
-        target=case["target"], cell=case["cell"], digest=case["digest"], bootables=case["bootables"]
+        target=case["target"], cell=case["cell"], digest=case["digest"], bootables=case["bootables"],
+        system=case.get("system", ""),
     )
 
 

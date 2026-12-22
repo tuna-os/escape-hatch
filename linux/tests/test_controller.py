@@ -11,7 +11,7 @@ from conftest import FAKE_HELPER
 from tunaos_media_writer import protocol, strings
 from tunaos_media_writer.catalog import Catalog
 from tunaos_media_writer.controller import Controller, drive_summary, merge_drives, top_level_items
-from tunaos_media_writer.flow import DriveDestination, FileDestination, Flow, Notice, Source, Stage, Step, error_text
+from tunaos_media_writer.flow import DriveDestination, FileDestination, Flow, Notice, Part, Source, Stage, Step, error_text
 from tunaos_media_writer.udisks import BlockInfo, OpenFailure
 
 HELPER = [sys.executable, FAKE_HELPER]
@@ -451,3 +451,62 @@ def test_newer_bootables_link_replaces_a_running_check(fake_env, run_until, monk
     assert flow.source.bootables == "fake/other-os"
     run_until(lambda: ctl._bootables_check is None)
     assert flow.source.bootables == "fake/other-os"
+
+
+def test_system_link_then_the_projects_own_installer(fake_env, run_until):
+    flow, ctl = loaded(fake_env, run_until)
+    ctl.open_system("fake-core")
+    run_until(lambda: flow.step is Step.DESTINATION)
+    assert flow.source.system.place == "github.com/fake/core" and flow.destination is None
+    choice = first_drive(ctl, run_until)
+    stages = set()
+    flow.connect(lambda f: stages.add(f.stage))
+    ctl.start(DriveDestination(choice.drive, choice.label))
+    run_until(lambda: flow.step is not Step.PROGRESS)
+    assert flow.step is Step.DONE and flow.result.verified, (flow.error, ctl.details)
+    assert Stage.BUILDING not in stages and Part.BUILD not in flow.parts
+    assert any("system --id fake-core --out" in line for line in ctl.details)
+
+
+def test_system_link_refused_selects_nothing(fake_env, run_until):
+    flow, ctl = loaded(fake_env, run_until)
+    seen = notices(flow)
+    ctl.open_system("no-such-os")
+    run_until(lambda: Notice.LINK_REFUSED in seen)
+    assert flow.step is Step.CHOOSE and flow.source is None and flow.link_message
+
+
+def test_newer_link_of_another_kind_replaces_a_running_check(fake_env, run_until, monkeypatch):
+    monkeypatch.setenv("FAKE_HELPER_DELAY", "0.5")
+    flow, ctl = loaded(fake_env, run_until)
+    ctl.open_bootables("fake/known-os")
+    ctl.open_system("fake-core")
+    run_until(lambda: flow.step is Step.DESTINATION)
+    assert flow.source.system is not None and not flow.source.bootables
+
+
+def test_installer_that_is_not_the_projects_is_not_written(fake_env, run_until, monkeypatch):
+    monkeypatch.setenv("FAKE_HELPER_FAIL", "system:verify-mismatch")
+    flow, ctl = loaded(fake_env, run_until)
+    ctl.open_system("fake-core")
+    run_until(lambda: flow.step is Step.DESTINATION)
+    choice = first_drive(ctl, run_until)
+    ctl.start(DriveDestination(choice.drive, choice.label))
+    run_until(lambda: flow.step is not Step.PROGRESS)
+    assert flow.step is Step.ERROR and flow.error.kind == "verify-mismatch"
+    assert not any(" write --iso" in line for line in ctl.details)
+    # Nothing is wrong with the stick, and the page does not say so.
+    title, _body = error_text(flow.error, flow.source, flow.part is Part.DOWNLOAD)
+    assert title != strings.ERROR_TITLE["verify-mismatch"]
+
+
+def test_list_of_systems(fake_env, run_until, monkeypatch):
+    _flow, ctl = loaded(fake_env, run_until)
+    got = []
+    ctl.load_systems(lambda systems, problem: got.append((systems, problem)))
+    run_until(lambda: got)
+    assert [s.id for s in got[0][0]] == ["fake-core", "large-os"] and got[0][0][0].experimental
+    monkeypatch.setenv("FAKE_HELPER_FAIL", "systems:network")
+    ctl.load_systems(lambda systems, problem: got.append((systems, problem)))
+    run_until(lambda: len(got) == 2)
+    assert got[1][0] is None and got[1][1]

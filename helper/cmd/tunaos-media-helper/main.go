@@ -39,6 +39,8 @@ commands:
   check-image (--image REF [SIGNER] | --bootables OWNER/ID)
   build (--target ID | --request FILE | --image REF [SIGNER] | --bootables OWNER/ID) --out PATH [--workdir DIR] [--flatpaks default|none|id,id] [--base-url URL] [--clean]
   medium --cell REF --out PATH [--resume] [--layout-name NAME]
+  systems
+  system --id ID [--out PATH]
   drives [--exclude PATH]
   write --iso PATH --device ID [--fd N] [--no-verify]
 
@@ -189,6 +191,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 			}
 			return medium(ctx, em, stderr, *cell, *out, *resume, *layoutName)
 		}
+	case "systems":
+		cmd = listSystems
+	case "system":
+		id := fs.String("id", "", "a system of the Bootables catalog that is not a bootc image, e.g. vanilla-os")
+		out := fs.String("out", "", "where to save its installer (default: only say what the catalog offers)")
+		cmd = func(ctx context.Context, em *protocol.Emitter) error { return fetchSystem(ctx, em, stderr, *id, *out) }
 	case "drives":
 		exclude := fs.String("exclude", "", "never list the disk holding this path (the ISO)")
 		cmd = func(_ context.Context, em *protocol.Emitter) error {
@@ -739,6 +747,28 @@ func resolveBootables(ctx context.Context, em *protocol.Emitter, spec string) (*
 	if err != nil {
 		return nil, protocol.Wrap(protocol.KindUsage, err, "Write the Bootables listing as owner/name, as in its address on the Bootables site.")
 	}
+	raw, err := bootablesCatalog(ctx, spec)
+	if err != nil {
+		return nil, err
+	}
+	entry, err := bootables.Find(raw, listing)
+	var re *bootables.RefusedError
+	switch {
+	case errors.As(err, &re):
+		return nil, refusedListing(err, re)
+	case err != nil:
+		return nil, unreadableCatalog(err, spec)
+	}
+	em.Emit(map[string]any{
+		"event": "bootables", "listing": entry.Listing.String(), "name": entry.Name, "variant": entry.Variant,
+		"displayName": entry.DisplayName(), "image": entry.Image, "digest": entry.Digest,
+	})
+	return entry, nil
+}
+
+// bootablesCatalog downloads the Bootables catalog and checks its signature.
+// listing is what the caller wants from it, for the error; "" for all of it.
+func bootablesCatalog(ctx context.Context, listing string) ([]byte, error) {
 	raw, bundleJSON, err := bootablesFetcher().Fetch(ctx)
 	var ce *bootables.CatalogError
 	switch {
@@ -760,29 +790,21 @@ func resolveBootables(ctx context.Context, em *protocol.Emitter, spec string) (*
 		}
 		return nil, catalogError(err, listing)
 	}
-	entry, err := bootables.Find(raw, listing)
-	var re *bootables.RefusedError
-	switch {
-	case errors.As(err, &re):
-		return nil, refusedListing(err, re)
-	case err != nil:
-		return nil, &protocol.Error{Kind: protocol.KindUsage, Err: err,
-			Message: "This app cannot read the Bootables catalog. Update the app and try again.",
-			Extra:   map[string]any{"reason": "catalog-version", "listing": listing.String()}}
-	}
-	em.Emit(map[string]any{
-		"event": "bootables", "listing": entry.Listing.String(), "name": entry.Name, "variant": entry.Variant,
-		"displayName": entry.DisplayName(), "image": entry.Image, "digest": entry.Digest,
-	})
-	return entry, nil
+	return raw, nil
 }
 
 // catalogError is the `signature` error for a Bootables catalog that does
 // not verify. Nothing from that catalog is used.
-func catalogError(err error, listing bootables.Listing) error {
+func catalogError(err error, listing string) error {
 	return &protocol.Error{Kind: protocol.KindSignature, Err: err,
-		Message: "The Bootables catalog does not have a valid signature from Bootables. The app does not open this listing.",
-		Extra:   map[string]any{"reason": "catalog", "listing": listing.String()}}
+		Message: "The Bootables catalog does not have a valid signature from Bootables. The app opens nothing from it.",
+		Extra:   map[string]any{"reason": "catalog", "listing": listing}}
+}
+
+func unreadableCatalog(err error, listing string) error {
+	return &protocol.Error{Kind: protocol.KindUsage, Err: err,
+		Message: "This app cannot read the Bootables catalog. Update the app and try again.",
+		Extra:   map[string]any{"reason": "catalog-version", "listing": listing}}
 }
 
 // refusedListing is the `usage` error for a listing that the catalog does

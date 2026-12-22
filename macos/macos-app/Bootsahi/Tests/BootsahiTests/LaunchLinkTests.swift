@@ -251,6 +251,10 @@ final class LaunchLinkTests: XCTestCase {
                 XCTAssertNil(parsed, link)
                 continue
             }
+            if let system = entry["system"] as? String {
+                XCTAssertEqual(parsed, LaunchLink.Link(system: system), link)
+                continue
+            }
             let listing = entry["bootables"] as? String ?? ""
             XCTAssertEqual(parsed, listing.isEmpty
                 ? LaunchLink.Link(

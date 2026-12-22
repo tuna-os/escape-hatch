@@ -17,6 +17,7 @@ import Foundation
 ///     Bootsahi --target yellowfin:gnome:linux/amd64
 ///     tunaos-media-writer://build?target=yellowfin%3Agnome%3Alinux%2Famd64
 ///     tunaos-media-writer://build?target=…&cell=REF&digest=sha256:…
+///     tunaos-media-writer://build?system=vanilla-os
 ///     Bootsahi --migrate ohio
 ///     tunaos-media-writer://migrate?image=ohio
 ///     tunaos-media-writer://migrate?image=…&switch=replace
@@ -47,18 +48,24 @@ public enum LaunchLink {
         case invalidSwitch
         /// `bootables` with a `target`, `cell` or `digest`.
         case bootablesWithOther
+        /// `system` with a `target`, `cell`, `digest` or `bootables`.
+        case systemWithOther
+        /// Not exactly one `system`, or one that is not an id.
+        case invalidSystem
         /// Not exactly one `bootables`, or one that is not OWNER/ID.
         case invalidBootables
     }
 
     /// A parsed build link: a catalog target (with the optional `cell` and
     /// `digest`, "" when absent) or a Bootables listing (`bootables`
-    /// OWNER/ID, with `target` ""). Never both.
+    /// OWNER/ID, with `target` ""), or a system that is not a bootc image
+    /// (`system`, its id). Never two of them.
     public struct Link: Equatable, Sendable {
         public var target: String
         public var cell: String
         public var digest: String
         public var bootables: String
+        public var system = ""
 
         public init(target: String, cell: String = "", digest: String = "") {
             self.target = target
@@ -74,11 +81,20 @@ public enum LaunchLink {
             self.digest = ""
             self.bootables = bootables
         }
+
+        /// A link that names a system by its id, never an installer.
+        public init(system: String) {
+            self.init(target: "")
+            self.system = system
+        }
     }
 
-    /// The whole link: a Bootables listing, or the target with the optional
-    /// cell and digest.
+    /// The whole link: a system, a Bootables listing, or the target with
+    /// the optional cell and digest.
     public static func parse(_ url: URL) throws -> Link {
+        if let id = try system(from: url) {
+            return Link(system: id)
+        }
         if let listing = try bootables(from: url) {
             return Link(bootables: listing)
         }
@@ -267,6 +283,28 @@ public enum LaunchLink {
         }
         guard listings.count == 1, let value = listings[0].value else { throw Failure.invalidBootables }
         return try bootablesListing(value)
+    }
+
+    /// The id of a `tunaos-media-writer://build?system=ID` link, or nil when
+    /// the link has no `system`. Exactly one is allowed, and nothing else
+    /// that names what to write.
+    public static func system(from url: URL) throws -> String? {
+        guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              parts.scheme?.lowercased() == scheme
+        else { throw Failure.notALink }
+        let items = parts.queryItems ?? []
+        let systems = items.filter { $0.name == "system" }
+        guard !systems.isEmpty else { return nil }
+        guard spelledAction(of: url) == action, parts.path.isEmpty || parts.path == "/" else {
+            throw Failure.unknownAction
+        }
+        guard !items.contains(where: { ["target", "cell", "digest", "bootables"].contains($0.name) }) else {
+            throw Failure.systemWithOther
+        }
+        guard systems.count == 1, let value = systems[0].value, isBootablesID(value[...]) else {
+            throw Failure.invalidSystem
+        }
+        return value
     }
 
     /// A Bootables listing `OWNER/ID`, matching the Linux and Windows grammar.

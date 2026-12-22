@@ -27,7 +27,7 @@ has the newest set from `main`.
 | `tunaos_media_writer/protocol.py` | JSONL event parser (protocol v1) |
 | `tunaos_media_writer/catalog.py` | `catalog` event model, host-arch standard/generic defaults |
 | `tunaos_media_writer/flow.py` | the four-step write flow as a pure state machine |
-| `tunaos_media_writer/launch.py` | `--target ID` / `tunaos-media-writer://build?target=ID` / `?bootables=OWNER/ID` parsing |
+| `tunaos_media_writer/launch.py` | `--target ID` / `tunaos-media-writer://build?target=ID` / `?bootables=OWNER/ID` / `?system=ID` parsing |
 | `tunaos_media_writer/helper.py` | `Gio.Subprocess` line reader; `HelperProcess`: events from stdout, stderr kept for "Show Details" |
 | `tunaos_media_writer/udisks.py` | udisks2 over GDBus: hotplug, unmount/lock, `Block.OpenDevice` |
 | `tunaos_media_writer/controller.py` | runs helper subcommands and udisks2 calls, feeds the flow |
@@ -249,6 +249,14 @@ python3 -m tunaos_media_writer 'tunaos-media-writer://build?target=yellowfin%3Ag
 `check-image --bootables OWNER/ID`. The helper verifies the signed catalog
 and the image signature. Then the app shows the USB-stick step, and says who
 signed the image. A refusal shows the helper's message and selects nothing.
+
+`tunaos-media-writer://build?system=ID` opens a system that is not a bootc
+image, such as Vanilla OS or Ubuntu Core Desktop. "Other Image-Based Systems"
+on the first USB step lists all of them. The app writes the project's own
+installer to the stick: the helper downloads it and compares it with the
+project's checksum. The app says that the system does not come from TunaOS and
+where its installer comes from. "Move this computer" does not offer these
+systems, because bootc cannot install them.
 
 ## Tests
 

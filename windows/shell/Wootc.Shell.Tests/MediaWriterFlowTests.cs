@@ -215,6 +215,7 @@ public sealed class MediaWriterFlowTests : IDisposable
                 case "catalog": run.Emit(Catalog); return 0;
                 case "drives": run.Emit(Stick); return 0;
                 case "build": run.Emit("""{"event":"done","path":"staged.iso","bytes":1,"sha256":"ab"}"""); return 0;
+                case "systems": return 2;
             }
             writing.TrySetResult();
             await release.Task;
@@ -459,6 +460,128 @@ public sealed class MediaWriterFlowTests : IDisposable
         Assert.False(flow.LinkRefused);
         Assert.Equal("bonito:gnome:linux/amd64", flow.SelectedImage!.TargetId);
         Assert.DoesNotContain(flow.Images, image => image.Bootables is not null);
+    }
+
+    private const string Vanilla = """{"id":"vanilla-os","name":"Vanilla OS","note":"Turn off Secure Boot first.","from":"github.com/Vanilla-OS/live-iso","file":"Vanilla-OS.iso","bytes":BYTES}""";
+    private const string VanillaLink = "tunaos-media-writer://build?system=vanilla-os";
+
+    // The helper's answers to systems, system --id and system --id --out.
+    private static FakeHelperLauncher SystemHelper(long bytes = 1_756_446_720, string done = "\"verified\":true") => Helper(run =>
+    {
+        string system = Vanilla.Replace("BYTES", bytes.ToString(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        switch (run.Subcommand)
+        {
+            case ["systems"]:
+                run.Emit($$"""{"event":"systems","systems":[{{system}},{"name":"no id"}]}""");
+                return 0;
+            case ["system", "--id", "vanilla-os", ..]:
+                run.Emit("""{"event":"system",""" + system[1..]);
+                if (run.Subcommand.Contains("--out")) run.Emit($$"""{"event":"done","path":"staged.iso","bytes":1756446720,"sha256":"ab",{{done}} }""");
+                return 0;
+            default: return null;
+        }
+    });
+
+    [Fact]
+    public async Task ASystemLinkIsSelectedThenItsOwnInstallerIsWritten()
+    {
+        var launcher = SystemHelper();
+        var flow = Flow(launcher);
+        flow.OpenLink(LaunchLink.Parse(VanillaLink));
+        await flow.LoadAsync();
+        await flow.LinkCheck.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.False(flow.LinkRefused, flow.LinkMessage);
+        var system = flow.SelectedImage!.System!;
+        Assert.Equal("vanilla-os", system.Id);
+        // The link and the list name the same system once.
+        Assert.Single(flow.Images, image => image.System is not null);
+        Assert.DoesNotContain(launcher.Runs, run => run.Subcommand[0] is "build" or "medium" or "write" || run.Subcommand.Contains("--out"));
+        Assert.Contains(system.From, MediaWriterText.SystemAbout(system));
+        Assert.Contains(system.Note, MediaWriterText.SystemAbout(system));
+
+        flow.SelectDrive("usb-SanDisk_Ultra_4C53");
+        flow.Continue();
+        Assert.Contains(system.From, MediaWriterText.EraseWarning(flow.SelectedImage, flow.SelectedDrive!));
+        await flow.WriteAsync();
+
+        Assert.True(flow.Screen == WriterScreen.Done, flow.Outcome?.Message);
+        var staged = Path.Combine(cache, "staged.iso");
+        var fetch = launcher.Runs.Single(run => run.Subcommand.Contains("--out"));
+        Assert.Equal(["system", "--id", "vanilla-os", "--out", staged], fetch.Subcommand);
+        Assert.False(fetch.Launch.Elevated);
+        Assert.DoesNotContain(launcher.Runs, run => run.Subcommand[0] == "build");
+        Assert.True(launcher.Runs.Single(run => run.Subcommand[0] == "write").Launch.Elevated);
+    }
+
+    [Fact]
+    public async Task OtherSystemsFollowTheTunaOsImagesAndTheDefaultStays()
+    {
+        var flow = Flow(SystemHelper());
+        await flow.LoadAsync();
+        Assert.Equal("yellowfin:gnome:linux/amd64", flow.SelectedImage!.TargetId);
+        Assert.Equal("system:vanilla-os", flow.Images[^1].TargetId);
+        flow.SelectImage("system:vanilla-os");
+        await ChooseStickAndWrite(flow);
+        Assert.Equal(WriterScreen.Done, flow.Screen);
+    }
+
+    [Theory]
+    [InlineData("\"verified\":false")]
+    [InlineData("\"x\":1")]
+    public async Task ASystemInstallerThatWasNotCheckedIsNeverWritten(string done)
+    {
+        var launcher = SystemHelper(done: done);
+        var flow = Flow(launcher);
+        await flow.LoadAsync();
+        flow.SelectImage("system:vanilla-os");
+        await ChooseStickAndWrite(flow);
+        Assert.Equal("verify-mismatch", flow.Outcome!.ErrorKind);
+        Assert.DoesNotContain(launcher.Runs, run => run.Subcommand[0] == "write");
+    }
+
+    [Fact]
+    public async Task AStickTooSmallForTheSystemCannotBeWritten()
+    {
+        var flow = Flow(SystemHelper(bytes: 32_000_000_001));
+        await flow.LoadAsync();
+        flow.SelectDrive("usb-SanDisk_Ultra_4C53");
+        Assert.True(flow.CanContinue);
+        flow.SelectImage("system:vanilla-os");
+        Assert.True(flow.DriveTooSmall);
+        Assert.False(flow.CanContinue);
+        flow.SelectImage("yellowfin:gnome:linux/amd64");
+        Assert.True(flow.CanContinue);
+    }
+
+    [Fact]
+    public async Task ASystemTheHelperRefusesSelectsNothing()
+    {
+        var flow = Flow(Helper(run =>
+        {
+            if (run.Subcommand[0] != "system") return null;
+            run.Emit("""{"event":"error","kind":"usage","reason":"unknown","listing":"vanilla-os","message":"No such system."}""");
+            return 2;
+        }));
+        await flow.LoadAsync();
+        flow.OpenLink(LaunchLink.Parse(VanillaLink));
+        await flow.LinkCheck.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.True(flow.LinkRefused);
+        Assert.Equal("No such system.", flow.LinkMessage);
+        Assert.Equal("yellowfin:gnome:linux/amd64", flow.SelectedImage!.TargetId);
+    }
+
+    [Fact]
+    public async Task ALimitedChoiceOfSystemsOffersNoOtherSystem()
+    {
+        var launcher = SystemHelper();
+        var flow = Flow(launcher, "refused by policy");
+        await flow.LoadAsync();
+        flow.OpenLink(LaunchLink.Parse(VanillaLink));
+        await flow.LinkCheck;
+        Assert.True(flow.LinkRefused);
+        Assert.DoesNotContain(flow.Images, image => image.System is not null);
+        Assert.DoesNotContain(launcher.Runs, run => run.Subcommand[0] is "system" or "systems");
     }
 
     [Fact]

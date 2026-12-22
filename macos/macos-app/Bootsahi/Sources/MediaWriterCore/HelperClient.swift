@@ -192,6 +192,11 @@ public struct HelperClient: Sendable {
         return try await query(args) { if case .drives(let d) = $0 { return d } else { return nil } }
     }
 
+    /// The systems that are not bootc images.
+    public func systems() async throws -> [OtherSystem] {
+        try await query(["systems"]) { if case .systems(let s) = $0 { return s } else { return nil } }
+    }
+
     private func query<T: Sendable>(_ args: [String], extract: @escaping @Sendable (HelperEvent) -> T?) async throws -> T {
         let found = LockedValue<T?>(nil)
         let result = await run(args) { event in

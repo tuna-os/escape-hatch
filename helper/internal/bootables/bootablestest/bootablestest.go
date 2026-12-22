@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/tuna-os/media-writer/helper/internal/bootables"
@@ -53,6 +54,30 @@ func Entry(owner, id, image, tag, digest string, signer map[string]any) map[stri
 func Catalog(t testing.TB, entries ...map[string]any) []byte {
 	t.Helper()
 	b, err := json.Marshal(map[string]any{"schemaVersion": bootables.SchemaVersion, "generatedAt": "2026-12-14", "families": []any{}, "entries": entries})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// System is one system of catalog.json that is not a bootc image, with its
+// installer in these parts and a checksum file beside them.
+func System(id string, parts ...string) map[string]any {
+	dir := parts[0][:strings.LastIndex(parts[0], "/")+1]
+	return map[string]any{
+		"id": id, "name": "Test System", "summary": "A system for tests.", "desktop": "gnome", "base": "Debian",
+		"architectures": []string{"amd64"}, "screenshots": []any{},
+		"installer": map[string]any{
+			"name": strings.TrimSuffix(parts[0][len(dir):], ".part01"), "urls": parts,
+			"sha256Url": dir + "sums", "sha256": nil, "bytes": 5_000_000_000, "note": nil,
+		},
+	}
+}
+
+// SystemCatalog is catalog.json with these systems and no images.
+func SystemCatalog(t testing.TB, systems ...map[string]any) []byte {
+	t.Helper()
+	b, err := json.Marshal(map[string]any{"schemaVersion": bootables.SchemaVersion, "entries": []any{}, "systems": systems})
 	if err != nil {
 		t.Fatal(err)
 	}
