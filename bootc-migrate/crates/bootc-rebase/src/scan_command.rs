@@ -36,8 +36,21 @@ pub fn run(args: &ScanArgs) -> Result<()> {
         .kernel
         .as_ref()
         .map(|k| hw::assess(&hw::read_host_hardware(), k));
+    let desktop_change = bootc_migrate_core::de_detect::desktop_change_from_host(&caps);
+    let base_change = bootc_migrate_core::scan::base_change(
+        bootc_migrate_core::scan::read_host_base_info().as_ref(),
+        caps.base.as_ref(),
+    );
     if args.json {
         let mut value = serde_json::to_value(&caps)?;
+        let issues = bootc_migrate_core::scan::compatibility_issues(&caps);
+        value["compatible"] = issues.is_empty().into();
+        value["issues"] = issues.into();
+        value["base_change"] = serde_json::to_value(base_change)?;
+        value["desktop_change"] = match desktop_change {
+            Some((from, to)) => serde_json::json!({ "from": from, "to": to }),
+            None => serde_json::Value::Null,
+        };
         value["hardware"] = serde_json::to_value(&hardware)?;
         value["software_report"] = serde_json::to_value(&software)?;
         value["host"] = serde_json::to_value(&host)?;
@@ -48,6 +61,9 @@ pub fn run(args: &ScanArgs) -> Result<()> {
             println!();
         }
         print_capabilities_table(&args.image, &caps);
+        if let Some((from, to)) = desktop_change {
+            println!("Desktop change:        {from} -> {to}");
+        }
         println!();
         match &hardware {
             Some(report) => print!("{}", hw::render(report, &args.image)),

@@ -126,7 +126,8 @@ darwin/amd64, windows/amd64, linux/amd64 and linux/arm64 as
   signature from that GitHub repository. The signature is keyless from a
   workflow on the main branch, or on the branch that `@BRANCH` names. Or
   it is made with the cosign key in the repository, from
-  `--signed-by-key OWNER/REPO@BRANCH:PATH --key-sha256 HEX`. Then the
+  `--signed-by-key OWNER/REPO@BRANCH:PATH --key-sha256 HEX`. Without these
+  flags, `ghcr.io/OWNER/REPO` must be signed by `OWNER/REPO`. Then the
   helper builds the digest that it checked (`internal/imagesig`,
   `PROTOCOL.md` item 7, tuna-os/escape-hatch#212 and #236). TunaOS did not
   build or qualify such an image; the signature says only who did.

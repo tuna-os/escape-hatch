@@ -33,6 +33,8 @@ jobs:
         run: python3 .github/scripts/test_job_timeouts.py
       - name: Test the gate of the automatic release
         run: python3 .github/scripts/test_auto_release_gate.py
+      - name: Test the rerun policy of the E2E workflow
+        run: python3 .github/scripts/test_e2e_rerun.py
       - name: Validate GitHub Actions workflows
         uses: docker://rhysd/actionlint@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 # 1.7.12
         with:

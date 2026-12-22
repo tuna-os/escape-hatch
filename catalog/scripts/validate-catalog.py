@@ -95,6 +95,9 @@ def rule_errors(doc: dict) -> list[str]:
             errors.append(f"{eid}: duplicate id")
         seen_ids.add(eid)
 
+        if "held" in entry and offer_rank(entry) != OFFER_RANKS.index("experimental"):
+            errors.append(f"{eid}: held, but a platform claims proof; a held entry must be experimental")
+
         for platform, offer in entry["platforms"].items():
             where = f"{eid}/{platform}"
             ref = offer["imageRef"]

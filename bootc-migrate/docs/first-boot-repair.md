@@ -63,10 +63,18 @@ start again.
 | `machine-id` | `/etc/machine-id` is the same as the source machine-id | Make `/etc/machine-id` empty. The next boot makes a new ID. No route arms this class at present: the `CoreMigration` and `OstreeInstall` `/etc` merges keep the machine-id on purpose. |
 | `flatpak` | The owner of a Flatpak installation, or of its `repo`, `app` or `runtime` directory, is not the correct user. For the system installation, the correct owner is root. | Run `flatpak repair --system`, or `flatpak repair --user` as the user. |
 | `selinux-label` | The verify report has a `selinux-label` finding for a path | Run `restorecon -F` on that path only. The command is not recursive. |
+| `container-labels` | SELinux is disabled on the new system, and the records of a podman container still have SELinux labels | Remove the labels from podman's `db.sql`, and from `containers.json`, `layers.json` and `volatile-layers.json` in the container storage. A BoltDB database (`bolt_state.db`) is reported, not changed. |
 
 The ownership repair reads the manifest. It does not copy files again. It
 does not follow symbolic links. If the parent directory of an entry resolves
 to a location outside `/var/home`, the repair does not change that entry.
+
+The `container-labels` repair changes the system storage as root. It changes
+the storage of a user with the file access of that user, because the user can
+put a symbolic link at any name in it. Thus the repair cannot read or write a
+file that the user cannot, and the new files belong to the user. If the
+storage directory does not belong to the user, the repair does not change it
+and the class fails.
 
 ## Findings that the repair only reports
 

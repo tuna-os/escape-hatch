@@ -176,7 +176,7 @@ def main() -> int:
     offers = migrate.load_offers(MIGRATE_CATALOG)
     with open(MIGRATE_CATALOG, encoding="utf-8") as fh:
         windows = {x["id"]: ((x.get("platforms") or {}).get("windows-x86_64") or {}).get("imageRef")
-                   for x in json.load(fh)["entries"]}
+                   for x in json.load(fh)["entries"] if "held" not in x}
     rc, evs = events(args.helper, "catalog")
     cat = next((ev for ev in evs if ev.get("event") == "catalog"), {})
     targets = {t.get("id") for t in cat.get("targets", [])}

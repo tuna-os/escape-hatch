@@ -188,7 +188,12 @@ After every reboot into a migrated system, `tests/e2e-health.sh` runs inside the
 - The boot must complete with a valid state (`running` or `degraded`).
 - No unit must fail, except patterns in `E2E_ALLOWED_FAILED_UNITS`. A cell
   sets them in `allowed_failed_units`. The reason for each unit is in
-  `.github/e2e-scenarios.yml`.
+  `.github/e2e-scenarios.yml`. For two known failures, the check
+  prints a WARNING and does not count them. One is a geoclue
+  timeout on Dakota (tuna-os/bootc-migrate#368). The other is the busy
+  metacopy probe in `podman-clean-transient.service`
+  (projectbluefin/media-writer#529). Any other failure of those units still
+  fails the cell.
 - The system bus and logind must answer.
 - For graphical targets, `graphical.target` must be active and the display
   manager must run.
@@ -263,6 +268,21 @@ cargo build
 python3 tests/tui-e2e-driver.py --mode wizard-expect-failure \
   --binary target/debug/bootc-migrate --target-image quay.io/x/y:z
 ```
+
+### TUI driver unit tests
+
+Run `just test-tui-driver` after a change to `tests/tui-e2e-driver.py`.
+`just check` also runs these tests. They need only Python: no build, terminal
+or VM. `tests/test_tui_e2e_driver.py` gives the driver a prepared screen and a
+simulated child process, and checks that:
+
+- a wait stops when `Migration Failed` appears, unless the caller expects
+  that screen;
+- a wait reports the exit status of a child that ended, also when the pty
+  closes before the status is available;
+- the driver does not send a signal to a child that already ended.
+
+They do not start the TUI. The self-test above and the `tui-migrate` cell do.
 
 ## KVM runner options
 

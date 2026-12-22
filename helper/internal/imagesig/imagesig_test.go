@@ -137,6 +137,20 @@ func TestParseRef(t *testing.T) {
 	}
 }
 
+func TestDefaultSigner(t *testing.T) {
+	for _, in := range []string{"ghcr.io/hanthor/bst-template-test", "docker://ghcr.io/hanthor/bst-template-test:v1"} {
+		got, err := imagesig.DefaultSigner(in)
+		if err != nil || got.Spec() != testRepo || got.Branch != "main" || got.Key != nil {
+			t.Errorf("DefaultSigner(%q) = %+v, %v", in, got, err)
+		}
+	}
+	for _, in := range []string{"", "docker.io/a/b:t", "quay.io/a/b:t", "ghcr.io/a/b/c:t", "ghcr.io/a_b/c:t", "ghcr.io/a/..:t"} {
+		if got, err := imagesig.DefaultSigner(in); err == nil {
+			t.Errorf("DefaultSigner(%q) = %+v, want none", in, got)
+		}
+	}
+}
+
 func serve(t *testing.T, reg *imagesigtest.Registry) *registry.Client {
 	t.Helper()
 	srv := httptest.NewServer(reg)
