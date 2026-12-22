@@ -159,6 +159,19 @@ def test_secureblue_cosmic_is_held_out_until_the_deployer_can_enroll_its_key():
     assert keys(out) == []
 
 
+def test_secureblue_sericea_is_held_out_until_the_deployer_can_enroll_its_key():
+    skip = json.loads((ROOT / "intake-skip.json").read_text())
+    key = "secureblue/sericea-main-hardened"
+    item = skip["skip"][key]
+    assert item["reason"]
+    assert item["evidence"] == "https://github.com/tuna-os/escape-hatch/actions/runs/50462646982"
+    assert item["recheck"] == "2027-03-19"
+    entry = bootables_entry("secureblue", "sericea-main-hardened", "ghcr.io/secureblue/sericea-main-hardened:latest")
+    out = run_select([entry], skip)
+    assert codes(out)[key] == "skip-list"
+    assert keys(out) == []
+
+
 def test_wolffish_gnome_is_held_out_while_its_kernel_is_unsigned():
     skip = json.loads((ROOT / "intake-skip.json").read_text())
     key = "tuna-os/wolffish-gnome"
