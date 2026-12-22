@@ -341,11 +341,14 @@ func FromTarget(c *catalog.Catalog, targetID string, flatpaks []string) (*Reques
 		return nil, catalog.Target{}, fmt.Errorf("%q is not an available image in the catalog", targetID)
 	}
 	req := FromForm(c, Form{Image: t.Image, Platform: t.Platform, Flatpaks: flatpaks})
+	if t.Installer != nil {
+		// A sibling's target has no snapshot entry, and needs none: its image
+		// is fetched, not built.
+		req.Cell = t.Installer.Ref
+		return req, t, nil
+	}
 	if req.CustomImage || req.Target == nil {
 		return nil, t, fmt.Errorf("catalog target %q did not resolve to its snapshot entry", targetID)
-	}
-	if t.Installer != nil {
-		req.Cell = t.Installer.Ref
 	}
 	return req, t, nil
 }

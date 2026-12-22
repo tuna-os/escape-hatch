@@ -103,6 +103,13 @@ Error kinds with extra fields:
    helper supplies the label and the description, and lists these desktops
    after the configured ones. An entry in `builder-config.json` wins.
 
+   An image built in its own repository (Ohio, base `ohio`) is not in the
+   website's documents. The helper adds it from its own list
+   (`helper/internal/catalog/siblings.go`) to the live and to the embedded
+   documents, on a base after the configured ones. `snapshotDigest` does not
+   cover that list. Its `ref` names the manifest digest, not a tag. Its base
+   label says "(alpha)". When the website lists the target, its entry wins.
+
    The pin is the exact image CI qualified, by digest. A missing or
    malformed pin reads as no pin: no installer medium for that cell, never
    a guessed reference. The apps fetch a pinned image with `medium`
