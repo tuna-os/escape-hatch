@@ -295,6 +295,15 @@ def _id(case):
     return case["link"][:100]
 
 
+@pytest.mark.parametrize("section", ["build", "migrate"])
+def test_table_gives_every_app_one_outcome(section):
+    """Without this, a wrong `platforms` skips an app and no suite fails."""
+    apps = {}
+    for case in _TABLE[section]:
+        apps.setdefault(case["link"], []).extend(case.get("platforms", ["linux", "macos", "windows"]))
+    assert {link: names for link, names in apps.items() if sorted(names) != ["linux", "macos", "windows"]} == {}
+
+
 @pytest.mark.parametrize("case", _mine(_TABLE["build"]), ids=_id)
 def test_table_build_links(case):
     if case["outcome"] == "refuse":

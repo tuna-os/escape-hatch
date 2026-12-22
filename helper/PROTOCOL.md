@@ -422,7 +422,7 @@ Error kinds with extra fields:
 
 The website opens Escape Hatch on the image the visitor picked. That is a
 GUI contract, not a helper subcommand; all three apps implement it the same
-way.
+way, except where this section names a difference.
 
 ```
 tunaos-media-writer://build?target=yellowfin%3Agnome%3Alinux%2Famd64
@@ -459,13 +459,32 @@ tunaos-media-writer://build?target=yellowfin%3Agnome%3Alinux%2Famd64
   registry and organization of the catalog image of the target (`ghcr.io/tuna-os/`
   for `ghcr.io/tuna-os/yellowfin:gnome`). The app refuses the last one as soon
   as the target is known, before step 2: a link is not a source of trust.
-  Windows refuses a blank `cell=`, while Linux and macOS treat it as no cell.
   The helper still checks the signer, and it is the trust boundary.
 - The target id has one pattern in all three apps:
   `[a-z0-9][a-z0-9._-]*:[a-z0-9][a-z0-9._-]*:[a-z0-9]+(/[a-z0-9._-]+)+`.
+- The apps differ on a blank parameter (`cell=`) and on a bare one (`cell`,
+  with no `=`). This applies to `target`, `cell`, `digest`, `image` and
+  `switch`:
+
+  | App | Blank (`name=`) | Bare (`name`) |
+  |---|---|---|
+  | Linux | ignored | ignored |
+  | macOS | counted as a value | ignored |
+  | Windows | counted as a value | counted as a blank value |
+
+  A counted value makes a second `target`, `cell`, `digest`, `image` or
+  `switch` a repeat, which is refused. When it is the only one, a blank
+  `target`, `image` or `switch` is refused. A blank `cell` or `digest` then
+  means none on macOS, and Windows refuses it. An ignored parameter is as if
+  absent, so a link without another `target` or `image` is still refused.
+  Two rules are the same in all three apps: `bootables` refuses a `target`,
+  `cell` or `digest` next to it, and a migrate link refuses a `digest`, also
+  when that parameter is blank or bare.
+- macOS ignores a user name or a port around the action (`//user@build`,
+  `//build:80`). Linux and Windows refuse such a link.
 - The contract is the case table `helper/testdata/launch-links.json`: each
   link with its outcome (`accept` with its fields, or `refuse`), and the
-  platforms a case applies to when the apps differ on purpose. The Linux
+  platforms a case applies to when the apps differ. The Linux
   (`linux/tests/test_launch.py`), macOS (`LaunchLinkTests.swift`) and Windows
   (`LaunchLinkTests.cs`) suites each run every case against their own parser.
   The table records the outcome, never the text of a message. Change the
@@ -496,7 +515,9 @@ tunaos-media-writer://build?bootables=ublue-os%2Fbazzite
   nothing:
   - a link with `bootables` and `target`, or with `cell` or `digest`;
   - a link with more than one `bootables`;
-  - a listing that is not `OWNER/ID`;
+  - a listing that is not `OWNER/ID`: `OWNER` is 1 to 39 of `A-Z a-z 0-9 -`,
+    does not start with `-` and has no `--`; `ID` is 2 to 63 of `a-z 0-9 -`
+    and does not start with `-`;
   - a listing that the helper refuses (item 8);
   - a listing whose image signature does not pass;
   - any link during a build or a write;
@@ -529,7 +550,8 @@ registers anything more for it.
 
 The website opens Escape Hatch on the system the visitor wants to move
 to. That is a GUI contract, not a helper subcommand; all three apps
-implement it the same way.
+implement it the same way, except for the blank and bare parameters and the
+user name or port that "Opening the app on a target" describes.
 
 ```
 tunaos-media-writer://migrate?image=ohio
@@ -564,8 +586,9 @@ tunaos-media-writer://migrate?image=ohio
     one `image`;
   - an entry id the migrate catalog does not offer, or an OCI ref that
     names no offered system;
-  - any `digest`, and any OCI ref with `@sha256:`;
-  - an unknown `switch` value;
+  - any `digest`, also a blank one, and any OCI ref with `@sha256:`;
+  - more than one `switch`, or an unknown `switch` value (for a blank or
+    bare parameter, see "Opening the app on a target");
   - any link while a build, write or migration runs;
   - a migrate link on a managed device with migration disabled.
 
