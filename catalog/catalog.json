@@ -180,6 +180,9 @@
           "evidence": {
             "ref": "https://github.com/tuna-os/wootc/actions/runs/44673316081"
           }
+        },
+        "linux": {
+          "imageRef": "ghcr.io/tuna-os/yellowfin:xfce"
         }
       }
     },
@@ -204,6 +207,9 @@
           "evidence": {
             "ref": "https://github.com/tuna-os/wootc/actions/runs/44673333510"
           }
+        },
+        "linux": {
+          "imageRef": "ghcr.io/tuna-os/bonito:niri"
         }
       }
     },
@@ -381,6 +387,9 @@
           "evidence": {
             "ref": "https://github.com/tuna-os/wootc/actions/runs/44798653922"
           }
+        },
+        "linux": {
+          "imageRef": "ghcr.io/tuna-os/flounder:gnome-sid"
         }
       }
     },
@@ -476,6 +485,9 @@
           "imageRef": "ghcr.io/tuna-os/bonito:xfce",
           "status": "experimental",
           "bootloader": "grub2"
+        },
+        "linux": {
+          "imageRef": "ghcr.io/tuna-os/bonito:xfce"
         }
       }
     },
@@ -497,6 +509,9 @@
           "imageRef": "ghcr.io/tuna-os/marlin:niri",
           "status": "experimental",
           "bootloader": "systemd-boot"
+        },
+        "linux": {
+          "imageRef": "ghcr.io/tuna-os/marlin:niri"
         }
       }
     },
@@ -543,6 +558,9 @@
           "bootloader": "grub2",
           "mokEnroll": "universalblue",
           "minDiskGiB": 45
+        },
+        "linux": {
+          "imageRef": "ghcr.io/ublue-os/bazzite-nvidia-open:stable"
         }
       }
     },
@@ -565,6 +583,9 @@
           "bootloader": "grub2",
           "mokEnroll": "universalblue",
           "minDiskGiB": 45
+        },
+        "linux": {
+          "imageRef": "ghcr.io/ublue-os/bazzite-nvidia:stable"
         }
       }
     },
@@ -587,6 +608,9 @@
           "bootloader": "grub2",
           "mokEnroll": "universalblue",
           "minDiskGiB": 40
+        },
+        "linux": {
+          "imageRef": "ghcr.io/ublue-os/bazzite-deck:stable"
         }
       }
     },
@@ -630,6 +654,9 @@
           "status": "experimental",
           "bootloader": "grub2",
           "mokEnroll": "universalblue"
+        },
+        "linux": {
+          "imageRef": "ghcr.io/ublue-os/bluefin:lts"
         }
       }
     },
@@ -651,6 +678,9 @@
           "status": "experimental",
           "bootloader": "grub2",
           "mokEnroll": "universalblue"
+        },
+        "linux": {
+          "imageRef": "ghcr.io/ublue-os/bluefin-nvidia-open:stable"
         }
       }
     },
@@ -673,6 +703,9 @@
           "bootloader": "grub2",
           "mokEnroll": "universalblue",
           "minDiskGiB": 55
+        },
+        "linux": {
+          "imageRef": "ghcr.io/ublue-os/aurora-dx:stable"
         }
       }
     },
@@ -695,6 +728,9 @@
           "bootloader": "grub2",
           "mokEnroll": "universalblue",
           "minDiskGiB": 45
+        },
+        "linux": {
+          "imageRef": "ghcr.io/razorfinos-org/razorfin:stable"
         }
       }
     },
@@ -717,6 +753,9 @@
           "bootloader": "grub2",
           "mokEnroll": "universalblue",
           "minDiskGiB": 45
+        },
+        "linux": {
+          "imageRef": "ghcr.io/razorfinos-org/razorfin-dx:stable"
         }
       }
     }

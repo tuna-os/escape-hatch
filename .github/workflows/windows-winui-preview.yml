@@ -79,12 +79,17 @@ jobs:
     outputs:
       brands: ${{ steps.pick.outputs.brands }}
     steps:
+      # Only the pull request slice reads the repository (git diff below). A
+      # hung fetch here cancelled a whole release (#367).
       - uses: actions/checkout@v7.0.1
+        if: inputs.brand == '' && github.event_name == 'pull_request'
         with:
           # The PR merge commit and its base parent.
           fetch-depth: 2
           persist-credentials: false
       - id: pick
+        # Without a checkout the default directory, windows, does not exist.
+        working-directory: .
         env:
           EVENT: ${{ github.event_name }}
           RUN_NUMBER: ${{ github.run_number }}
@@ -105,7 +110,7 @@ jobs:
             if [ "$PER_PR" -gt "$n" ]; then PER_PR=$n; fi
             start=$(( RUN_NUMBER * PER_PR % n ))
             for ((i = 0; i < PER_PR; i++)); do want[${all[(start + i) % n]}]=1; done
-            changed=$(git diff --name-only --relative HEAD^1 HEAD)
+            changed=$(git diff --name-only --relative=windows HEAD^1 HEAD)
             while IFS= read -r f; do
               case "$f" in
                 app/branding/*/*)

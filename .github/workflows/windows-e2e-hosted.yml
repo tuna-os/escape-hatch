@@ -120,9 +120,6 @@ on:
 permissions:
   contents: read
   packages: read                 # pull the pre-installed Windows base image
-  # List this run's artifacts: the native-shell and e2e jobs hand the native
-  # package to each other while both run (.github/scripts/wait-run-artifact.sh).
-  actions: read
 
 defaults:
   run:
@@ -132,47 +129,42 @@ jobs:
   # The native shell for gui_frontend=native: the shipped preview build
   # (never the -p:NativeGallery=true screen gallery, which replays recorded
   # fixtures and starts no engine). Its build and brand identity are compiled
-  # in here; the engine the e2e job builds must carry the same two.
+  # in here; the engine that native-engine builds must carry the same two.
   #
-  # This job and e2e run side by side and hand files to each other through
-  # this run's artifacts, because the handoff goes both ways: the shell goes
-  # to e2e, which builds the engine with the run's manifest-signing key (its
-  # seed never leaves that job) and writes native-package.json; the engine and
-  # manifest come back here, where the real Inno production setup and
-  # preview installers are compiled for the brand, as winui-preview.yml
-  # compiles them; both go back to e2e for the OEM and GUI paths. Each side
-  # status-only artifact under the name the other waits for if it fails
-  # first, so neither waits out its budget for a job that has stopped.
+  # The package goes one way through four jobs, each joined by `needs:`, so no
+  # job holds a runner while it waits for another (#361):
   #
-  # The names carry the run ATTEMPT. A rerun keeps the earlier attempts'
-  # artifacts in the run, and every attempt of e2e makes a new signing key:
-  # release run 44920191678's "re-run failed jobs" e2e took attempt 1's
-  # installer (an engine with attempt 1's key) and refused its own staged
-  # manifest as "signature is invalid". Each wait names its peer job, so a
-  # peer carried over un-run from an earlier attempt stops the wait at once
-  # with "re-run all jobs" (.github/scripts/wait-run-artifact.sh).
+  #   native-shell  (Windows)  the shell ───────────────┐
+  #   native-engine (Linux)    the run's signing key,   ├─► native-installer ─► e2e
+  #                            engine, wootc.exe, boot ─┘   (Windows: manifest,
+  #                            artifacts                     Inno setups, MSIX)
+  #
+  # native-engine signs the boot artifacts and deletes the seed, so the seed
+  # never leaves that job. e2e holds only the public half and verifies them.
+  #
+  # Each producer outputs the artifact names it published, and a consumer
+  # downloads by that output. "Re-run failed jobs" carries a green producer
+  # over with its outputs, so a re-run e2e gets the earlier attempt's shell,
+  # engine, installers and signed boot artifacts, which belong together.
+  # Release run 44920191678 paired two attempts with two keys and refused its
+  # own manifest as "signature is invalid".
   #
   # A scripted (OEM) Phase-2 cell needs the package too: wootc.exe is the
   # headless engine since #817, so the first-boot summary is observed in the
   # shell that the production setup installs (tests/e2e/lib/oem-native-summary.sh).
   # A Phase-3 or fault-injection OEM cell never reaches that summary and
-  # skips this job.
+  # skips the native jobs.
   native-shell:
     if: ${{ inputs.gui_frontend == 'native' && (inputs.gui_install || (!inputs.phase3 && inputs.fault_inject == '')) }}
     runs-on: windows-latest
     continue-on-error: ${{ inputs.non_blocking }}
-    # Mostly waiting: the e2e job may sit in the runner queue long after this
-    # job starts, and its engine comes only after its own setup. A failed e2e
-    # job uploads a failure marker and a cancelled run cancels both jobs, so
-    # a long wait is only ever spent on a queue.
-    # p95 36.5 min, that wait included (175 nightly, GUI and matrix jobs,
-    # 2026-11-22..2026-12-22).
-    timeout-minutes: 55
+    timeout-minutes: 45
+    outputs:
+      # Empty unless published. A non_blocking cell's failed job can count as
+      # a success for `needs:`, so consumers go by this and not by the result.
+      artifact: ${{ steps.upload.outcome == 'success' && env.NATIVE_SHELL_ARTIFACT || '' }}
     env:
       NATIVE_SHELL_ARTIFACT: e2e-native-shell-${{ inputs.case_name || 'run' }}-${{ github.run_id }}-${{ github.run_attempt }}
-      NATIVE_ENGINE_ARTIFACT: e2e-native-engine-${{ inputs.case_name || 'run' }}-${{ github.run_id }}-${{ github.run_attempt }}
-      NATIVE_INSTALLER_ARTIFACT: e2e-native-installer-${{ inputs.case_name || 'run' }}-${{ github.run_id }}-${{ github.run_attempt }}
-      NATIVE_MSIX_ARTIFACT: e2e-native-msix-${{ inputs.case_name || 'run' }}-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -235,45 +227,150 @@ jobs:
             echo "::error::the published shell is the screen gallery build; E2E never drives it"; exit 1
           fi
           ls -l out/native-shell/Wootc.Shell.exe out/native-shell/Branding/brand.json out/native-shell/tunaos-media-helper.exe out/native-shell/tunaos-media-engine.exe
-      - uses: actions/upload-artifact@v7.0.2
+      - id: upload
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: ${{ env.NATIVE_SHELL_ARTIFACT }}
           path: windows/out/native-shell/
           if-no-files-found: error
           retention-days: 3
-          # The manifest is written over the downloaded copy and checked here
-          # against this directory: both must hold the same set of files.
+          # The manifest names every file, and e2e checks its own copy of this
+          # directory against it: both must hold the same set of files.
           include-hidden-files: true
-      - name: Wait for the e2e job's engine and manifest
+      # Save only from main so PR and tag refs do not each store a copy. Download
+      # all three modules first so the saved cache is complete, not just this job's.
+      - name: Download every Go module for the shared cache
+        if: github.ref == 'refs/heads/main' && (inputs.ref == '' || inputs.ref == 'main' || inputs.ref == 'refs/heads/main') && steps.go-mod.outputs.cache-hit != 'true'
+        working-directory: .
         shell: bash
+        run: |
+          (cd helper && go mod download)
+          (cd windows/app && go mod download)
+          (cd iso-builder/native && go mod download)
+      - uses: actions/cache/save@v6.1.0
+        if: github.ref == 'refs/heads/main' && (inputs.ref == '' || inputs.ref == 'main' || inputs.ref == 'refs/heads/main') && steps.go-mod.outputs.cache-hit != 'true'
+        with:
+          path: ~/go/pkg/mod
+          key: ${{ steps.go-mod.outputs.cache-primary-key }}
+
+  native-engine:
+    if: ${{ inputs.gui_frontend == 'native' && (inputs.gui_install || (!inputs.phase3 && inputs.fault_inject == '')) }}
+    runs-on: ubuntu-latest
+    continue-on-error: ${{ inputs.non_blocking }}
+    timeout-minutes: 60
+    outputs:
+      artifact: ${{ steps.engine.outcome == 'success' && env.NATIVE_ENGINE_ARTIFACT || '' }}
+      boot: ${{ steps.boot.outcome == 'success' && env.NATIVE_BOOT_ARTIFACT || '' }}
+    env:
+      NATIVE_ENGINE_ARTIFACT: e2e-native-engine-${{ inputs.case_name || 'run' }}-${{ github.run_id }}-${{ github.run_attempt }}
+      NATIVE_BOOT_ARTIFACT: e2e-native-boot-${{ inputs.case_name || 'run' }}-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with: { ref: '${{ inputs.ref }}', submodules: recursive, persist-credentials: false }
+      # Never the toolcache: setup-go uses it.
+      - name: Reclaim disk (the deployer image build needs the room)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+                      /usr/local/share/boost /usr/share/swift || true
+          df -h /
+          sudo apt-get update -qq
+      - uses: $/windows/.github/actions/podman-runtime
+      # One Go module download cache per OS and arch, shared by every workflow
+      # that builds helper, windows/app or iso-builder/native. Only main saves it.
+      - uses: actions/cache/restore@v6.1.0 # zizmor: ignore[cache-poisoning] Go module download cache only; Go verifies every module against go.sum
+        id: go-mod
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('helper/go.sum', 'windows/app/go.sum', 'iso-builder/native/go.sum') }}
+          restore-keys: go-mod-${{ runner.os }}-${{ runner.arch }}-
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version: '1.27.x'
+          cache: false
+      - name: Build wootc.exe with a new signing key for this run
         env:
-          GH_TOKEN: ${{ github.token }}
-          WAIT_RUN_ARTIFACT_PEER: ${{ inputs.native_proof && 'native-shell GUI acceptance' || 'e2e' }}
-        run: bash .github/scripts/wait-run-artifact.sh 2400 "$NATIVE_ENGINE_ARTIFACT"
-      - uses: actions/download-artifact@v8.0.2
+          WOOTC_TARGET_IMAGE: ${{ inputs.image }}
+        run: bash tests/e2e/build-cli.sh "$WOOTC_TARGET_IMAGE"
+      # The engine is the same Go program as wootc.exe, built the way
+      # winui-preview.yml builds the preview engine, plus this run's
+      # manifest-signing public key. Its build and brand identity must equal
+      # the shell's or both peers refuse the session.
+      - name: Build the native engine
+        run: |
+          set -euo pipefail
+          public=$(tr -d ' \n' < "$WOOTC_E2E_MANIFEST_PUBLIC")
+          mkdir -p out/native-engine
+          ( cd app && GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build \
+              -ldflags "-H windowsgui -X main.nativeBuildID=${{ github.sha }} -X main.brandID=$WOOTC_E2E_BRAND -X main.artifactPublicKey=$public" \
+              -o ../out/native-engine/wootc-engine.exe . )
+      - name: Build and sign the boot artifacts, then delete the signing seed
+        run: |
+          bash tests/e2e/build-boot-artifacts.sh
+          cp "$WOOTC_E2E_MANIFEST_PUBLIC" tests/e2e/wootc-files/manifest-public.hex
+      - id: engine
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: ${{ env.NATIVE_ENGINE_ARTIFACT }}
-          path: windows/out/native-engine
-      # The manifest was written on Linux over the shell this job published;
-      # checking it here proves both jobs hold the same bytes before the
-      # installer is compiled around them.
-      - name: Complete the package with the e2e job's engine and manifest
+          path: windows/out/native-engine/
+          if-no-files-found: error
+          retention-days: 3
+      - id: boot
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: ${{ env.NATIVE_BOOT_ARTIFACT }}
+          path: windows/tests/e2e/wootc-files/
+          if-no-files-found: error
+          retention-days: 3
+          # The kernel and the initramfs are compressed already.
+          compression-level: 0
+
+  # The real Inno production setup and preview installers for the brand, as
+  # winui-preview.yml compiles them, for the OEM and GUI paths of e2e.
+  native-installer:
+    needs: [native-shell, native-engine]
+    # Skipped with the native jobs, and when either of them published nothing.
+    if: ${{ needs.native-shell.outputs.artifact != '' && needs.native-engine.outputs.artifact != '' }}
+    runs-on: windows-latest
+    continue-on-error: ${{ inputs.non_blocking }}
+    timeout-minutes: 45
+    outputs:
+      artifact: ${{ steps.upload.outcome == 'success' && env.NATIVE_INSTALLER_ARTIFACT || '' }}
+      msix: ${{ steps.msix.outcome == 'success' && env.NATIVE_MSIX_ARTIFACT || '' }}
+    env:
+      NATIVE_INSTALLER_ARTIFACT: e2e-native-installer-${{ inputs.case_name || 'run' }}-${{ github.run_id }}-${{ github.run_attempt }}
+      NATIVE_MSIX_ARTIFACT: e2e-native-msix-${{ inputs.case_name || 'run' }}-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - id: brand
+        shell: bash
+        env:
+          WOOTC_TARGET_IMAGE: ${{ inputs.image }}
+        run: echo "brand=$(bash tests/e2e/e2e-brand.sh "$WOOTC_TARGET_IMAGE")" | tee -a "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: ${{ needs.native-shell.outputs.artifact }}
+          path: windows/out/native-shell
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: ${{ needs.native-engine.outputs.artifact }}
+          path: windows/out/native-shell
+      # write compares the shell's Branding/brand.json with this brand's
+      # source, so a shell published for another brand is refused here.
+      - name: Complete the package with its manifest
         shell: bash
         env:
           BRAND: ${{ steps.brand.outputs.brand }}
         run: |
           set -euo pipefail
-          status=$(tr -d '\r\n' < out/native-engine/status.txt)
-          [ "$status" = ok ] || { echo "::error::the e2e job did not build the native engine (status: $status)"; exit 1; }
-          cp out/native-engine/wootc-engine.exe out/native-engine/native-package.json out/native-shell/
-          identity=$(python tests/e2e/native-package.py check out/native-shell)
-          echo "$identity"
-          [ "${identity%% files=*}" = "buildId=${{ github.sha }} brandId=$BRAND" ] || { echo "::error::the package identity is not this run's build and brand"; exit 1; }
+          python tests/e2e/native-package.py write out/native-shell "${{ github.sha }}" "$BRAND" "app/branding/$BRAND/brand.json"
+          python tests/e2e/native-package.py check out/native-shell
       # The MSIX is packed from the very bundle the installers are compiled
       # around, and dev-signed with a one-run certificate as the spike
-      # workflow does it. It reaches the e2e job as this run's own artifact,
-      # before the installer artifact the e2e job waits for. Nothing here
-      # touches a secret or a Store.
+      # workflow does it. It reaches the e2e job as this run's own artifact.
+      # Nothing here touches a secret or a Store.
       - name: Pack and development-sign the MSIX from the same bundle
         if: ${{ inputs.msix_package }}
         shell: pwsh
@@ -287,6 +384,7 @@ jobs:
             if (-not (Test-Path -LiteralPath "out/native-msix/$f" -PathType Leaf)) { throw "build-msix.ps1 wrote no $f" }
           }
       - name: Hand the MSIX and its certificate to the e2e job
+        id: msix
         if: ${{ inputs.msix_package }}
         uses: actions/upload-artifact@v7.0.2
         with:
@@ -303,6 +401,8 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force out/native-installer | Out-Null
+          # The e2e job checks its copy of the package against this manifest.
+          Copy-Item -LiteralPath out/native-shell/native-package.json -Destination out/native-installer/
           $scratch = Join-Path $env:RUNNER_TEMP 'wootc-native-inno'
           $previewScratch = Join-Path $scratch 'preview'
           $releaseScratch = Join-Path $scratch 'release'
@@ -321,60 +421,48 @@ jobs:
             Get-ChildItem out/native-installer -Filter *.exe | Remove-Item -Force
             Set-Content -LiteralPath out/native-installer/status.txt -Value 'inno-unavailable' -Encoding ascii
           }
-      - id: installer
+      - id: upload
         uses: actions/upload-artifact@v7.0.2
         with:
           name: ${{ env.NATIVE_INSTALLER_ARTIFACT }}
           path: windows/out/native-installer/
           if-no-files-found: error
           retention-days: 3
-      - name: Tell the e2e job this job failed
-        if: ${{ failure() && steps.installer.outcome != 'success' }}
-        shell: bash
-        run: mkdir -p out/native-failed && echo failed > out/native-failed/status.txt
-      - if: ${{ failure() && steps.installer.outcome != 'success' }}
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: ${{ env.NATIVE_INSTALLER_ARTIFACT }}
-          path: windows/out/native-failed/
-          retention-days: 3
-      # Save only from main so PR and tag refs do not each store a copy. Download
-      # all three modules first so the saved cache is complete, not just this job's.
-      - name: Download every Go module for the shared cache
-        if: github.ref == 'refs/heads/main' && (inputs.ref == '' || inputs.ref == 'main' || inputs.ref == 'refs/heads/main') && steps.go-mod.outputs.cache-hit != 'true'
-        working-directory: .
-        shell: bash
-        run: |
-          (cd helper && go mod download)
-          (cd windows/app && go mod download)
-          (cd iso-builder/native && go mod download)
-      - uses: actions/cache/save@v6.1.0
-        if: github.ref == 'refs/heads/main' && (inputs.ref == '' || inputs.ref == 'main' || inputs.ref == 'refs/heads/main') && steps.go-mod.outputs.cache-hit != 'true'
-        with:
-          path: ~/go/pkg/mod
-          key: ${{ steps.go-mod.outputs.cache-primary-key }}
 
   e2e:
     name: ${{ inputs.native_proof && 'native-shell GUI acceptance' || 'e2e' }}
-    # No needs: native-shell. A native cell runs both jobs side by side and
-    # hands the package over through artifacts (see native-shell above).
+    needs: [native-shell, native-engine, native-installer]
+    # Not the default success(): a cell that skips the native jobs still runs,
+    # and a cell whose native job failed still reports a red e2e, in seconds.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     continue-on-error: ${{ inputs.non_blocking }}
     # p95 92 min (223 nightly, GUI and matrix jobs, 2026-11-22..2026-12-22).
     timeout-minutes: 140
     env:
-      # Must match the native-shell job's condition: this job waits for it.
+      # Must match the native-shell and native-engine conditions.
       NATIVE: ${{ inputs.gui_frontend == 'native' && (inputs.gui_install || (!inputs.phase3 && inputs.fault_inject == '')) }}
       WOOTC_E2E_NATIVE_PROOF: ${{ inputs.native_proof && '1' || '0' }}
-      NATIVE_SHELL_ARTIFACT: e2e-native-shell-${{ inputs.case_name || 'run' }}-${{ github.run_id }}-${{ github.run_attempt }}
-      NATIVE_ENGINE_ARTIFACT: e2e-native-engine-${{ inputs.case_name || 'run' }}-${{ github.run_id }}-${{ github.run_attempt }}
-      NATIVE_INSTALLER_ARTIFACT: e2e-native-installer-${{ inputs.case_name || 'run' }}-${{ github.run_id }}-${{ github.run_attempt }}
-      NATIVE_MSIX_ARTIFACT: e2e-native-msix-${{ inputs.case_name || 'run' }}-${{ github.run_id }}-${{ github.run_attempt }}
     outputs:
       flake_verdict: ${{ steps.flake.outputs.verdict }}
     steps:
       - uses: actions/checkout@v7.0.1
         with: { ref: '${{ inputs.ref }}', submodules: recursive, persist-credentials: false }
+
+      # An empty name means that job did not publish: it failed or was skipped.
+      # download-artifact would take an empty name as "every artifact".
+      - name: Refuse a native run without its package
+        if: ${{ env.NATIVE == 'true' }}
+        env:
+          SHELL_ARTIFACT: ${{ needs.native-shell.outputs.artifact }}
+          ENGINE_ARTIFACT: ${{ needs.native-engine.outputs.artifact }}
+          BOOT_ARTIFACT: ${{ needs.native-engine.outputs.boot }}
+          INSTALLER_ARTIFACT: ${{ needs.native-installer.outputs.artifact }}
+        run: |
+          for name in SHELL ENGINE BOOT INSTALLER; do
+            artifact="${name}_ARTIFACT"
+            [ -n "${!artifact}" ] || { echo "::error::no $name artifact: see the native-shell, native-engine and native-installer jobs of this run"; exit 1; }
+          done
 
       - name: Validate native proof lane
         if: ${{ inputs.native_proof }}
@@ -500,80 +588,59 @@ jobs:
           go-version: '1.27.x'
           cache: false
 
-      - name: Build wootc.exe for lifecycle and GUI checks
+      # Cells without the native package (Phase 3 and fault injection from the
+      # OEM path) build the CLI here, and run-e2e.sh builds the boot artifacts.
+      - name: Build wootc.exe for lifecycle checks
+        if: ${{ env.NATIVE != 'true' }}
         env:
           WOOTC_TARGET_IMAGE: ${{ inputs.image }}
-        run: |
-          set -euo pipefail
-          sudo apt-get install -y -qq librsvg2-bin
-          # Wear the brand that matches the image under test (see the
-          # script). Preload is separately forced off in the guest via
-          # WOOTC_PRELOAD=0 until the offline axis (#217) is green.
-          BRAND_ID=$(bash tests/e2e/e2e-brand.sh "$WOOTC_TARGET_IMAGE")
-          echo "WOOTC_E2E_BRAND=$BRAND_ID" >> "$GITHUB_ENV"
-          # Use the release build path so the walkthrough proves the same
-          # icon, Windows metadata, elevation manifest, and runtime brand.
-          # Omit --version: E2E uses the locally staged boot artifacts.
-          key_dir=$(mktemp -d "$RUNNER_TEMP/wootc-e2e-signing.XXXXXX")
-          (cd app && go run ./tools/signmanifest generate "$key_dir/seed" "$key_dir/public.hex")
-          echo "WOOTC_E2E_MANIFEST_KEY=$key_dir/seed" >> "$GITHUB_ENV"
-          python3 packaging/build-windows.py --brand "$BRAND_ID" \
-              --manifest-public-key "$key_dir/public.hex" \
-              --output tests/e2e/wootc-files/wootc.exe
-          ls -lh tests/e2e/wootc-files/wootc.exe
-          echo "WOOTC_E2E_MANIFEST_PUBLIC=$key_dir/public.hex" >> "$GITHUB_ENV"
+        run: bash tests/e2e/build-cli.sh "$WOOTC_TARGET_IMAGE"
 
-      - name: Wait for the native shell
+      - name: Download wootc.exe and the signed boot artifacts
         if: ${{ env.NATIVE == 'true' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          WAIT_RUN_ARTIFACT_PEER: native-shell
-        run: |
-          set -euo pipefail
-          # The installer artifact appears first only as the native-shell
-          # job's failure marker: it failed before publishing the shell.
-          got=$(bash .github/scripts/wait-run-artifact.sh 2400 "$NATIVE_SHELL_ARTIFACT" "$NATIVE_INSTALLER_ARTIFACT")
-          [ "$got" = "$NATIVE_SHELL_ARTIFACT" ] || { echo "::error::the native-shell job failed before it published the shell"; exit 1; }
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: ${{ needs.native-engine.outputs.boot }}
+          path: windows/tests/e2e/wootc-files
 
       - name: Download the native shell
         if: ${{ env.NATIVE == 'true' }}
         uses: actions/download-artifact@v8.0.2
         with:
-          name: ${{ env.NATIVE_SHELL_ARTIFACT }}
+          name: ${{ needs.native-shell.outputs.artifact }}
           path: windows/tests/e2e/wootc-files/native-shell
 
-      # The engine is the same Go program as wootc.exe, built the way
-      # winui-preview.yml builds the preview engine, plus this run's
-      # manifest-signing public key (the staged SHA256SUMS.sig is signed with
-      # its seed, which never leaves this job). Its build and brand identity
-      # must equal the shell's or both peers refuse the session.
-      - name: Assemble the native package (shell + engine + manifest)
+      - name: Download the native engine
         if: ${{ env.NATIVE == 'true' }}
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: ${{ needs.native-engine.outputs.artifact }}
+          path: windows/tests/e2e/wootc-files/native-shell
+
+      - name: Download the native installers and the package manifest
+        if: ${{ env.NATIVE == 'true' }}
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: ${{ needs.native-installer.outputs.artifact }}
+          path: ${{ runner.temp }}/native-installer
+
+      # The manifest was written on Windows, over the bytes the installers were
+      # compiled around. Checking it here proves this job holds the same bytes.
+      - name: Check the native package (shell + engine + manifest)
+        if: ${{ env.NATIVE == 'true' }}
+        env:
+          WOOTC_TARGET_IMAGE: ${{ inputs.image }}
         run: |
           set -euo pipefail
+          brand=$(bash tests/e2e/e2e-brand.sh "$WOOTC_TARGET_IMAGE")
           pkg=tests/e2e/wootc-files/native-shell
-          public=$(tr -d ' \n' < "$WOOTC_E2E_MANIFEST_PUBLIC")
-          ( cd app && GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build \
-              -ldflags "-H windowsgui -X main.nativeBuildID=${{ github.sha }} -X main.brandID=$WOOTC_E2E_BRAND -X main.artifactPublicKey=$public" \
-              -o "../$pkg/wootc-engine.exe" . )
-          # write compares the shell's Branding/brand.json with this brand's
-          # source, so a shell published for another brand is refused here.
-          python3 tests/e2e/native-package.py write "$pkg" "${{ github.sha }}" "$WOOTC_E2E_BRAND" "app/branding/$WOOTC_E2E_BRAND/brand.json"
-          python3 tests/e2e/native-package.py check "$pkg"
+          cp "$RUNNER_TEMP/native-installer/native-package.json" "$pkg/"
+          identity=$(python3 tests/e2e/native-package.py check "$pkg")
+          echo "$identity"
+          [ "${identity%% files=*}" = "buildId=${{ github.sha }} brandId=$brand" ] || { echo "::error::the package identity is not this run's build and brand"; exit 1; }
+          echo "WOOTC_E2E_BRAND=$brand" >> "$GITHUB_ENV"
+          echo "WOOTC_E2E_PRESIGNED_PUBLIC=$PWD/tests/e2e/wootc-files/manifest-public.hex" >> "$GITHUB_ENV"
           du -sh "$pkg"
-          # The native-shell job compiles the installer around these two.
-          mkdir -p "$RUNNER_TEMP/native-engine"
-          cp "$pkg/wootc-engine.exe" "$pkg/native-package.json" "$RUNNER_TEMP/native-engine/"
-          echo ok > "$RUNNER_TEMP/native-engine/status.txt"
-
-      - id: native_engine
-        if: ${{ env.NATIVE == 'true' }}
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: ${{ env.NATIVE_ENGINE_ARTIFACT }}
-          path: ${{ runner.temp }}/native-engine/
-          if-no-files-found: error
-          retention-days: 3
 
       # Best-effort: pull a pre-installed Windows base image (primed by
       # e2e-snapshot.yml) so run-e2e.sh restores it instead of reinstalling
@@ -617,20 +684,6 @@ jobs:
             echo "No base image ${PKG}:${TAG}; run-e2e.sh will do a full install"
           fi
 
-      - name: Wait for the native installers
-        if: ${{ env.NATIVE == 'true' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          WAIT_RUN_ARTIFACT_PEER: native-shell
-        run: bash .github/scripts/wait-run-artifact.sh 3600 "$NATIVE_INSTALLER_ARTIFACT"
-
-      - name: Download the native installers
-        if: ${{ env.NATIVE == 'true' }}
-        uses: actions/download-artifact@v8.0.2
-        with:
-          name: ${{ env.NATIVE_INSTALLER_ARTIFACT }}
-          path: ${{ runner.temp }}/native-installer
-
       # inno: the guest runs the production setup silently from the OEM payload
       # and the preview installer from the native GUI path. inno-unavailable:
       # the runner gets a robocopy of the package, loudly. Anything else stops
@@ -644,7 +697,7 @@ jobs:
           case "$status" in
             inno)
               setup_name="$(jq -er 'if .exeName == "wootc" then "wootc-Installer-Setup.exe" else (.exeName + "-Setup.exe") end' "app/branding/$WOOTC_E2E_BRAND/brand.json")"
-              [ -s "$got/$setup_name" ] || { echo "::error::native-shell job did not produce $setup_name"; exit 1; }
+              [ -s "$got/$setup_name" ] || { echo "::error::the native-installer job did not produce $setup_name"; exit 1; }
               mkdir -p tests/e2e/wootc-files/native-installer
               cp "$got/$setup_name" tests/e2e/wootc-files/
               cp "$got/$WOOTC_E2E_BRAND-native-preview-${{ github.sha }}.exe" tests/e2e/wootc-files/native-installer/
@@ -657,16 +710,14 @@ jobs:
               echo "::warning::the pinned Inno compiler was unavailable; this run copies the package with robocopy and does NOT prove the setup or preview installers"
               echo "WOOTC_E2E_NATIVE_INSTALLER=robocopy" >> "$GITHUB_ENV" ;;
             *)
-              echo "::error::the native-shell job did not produce the preview installer or production setup (status: $status)"; exit 1 ;;
+              echo "::error::the native-installer job did not produce the preview installer or production setup (status: $status)"; exit 1 ;;
           esac
 
-      # The installer artifact is uploaded after the MSIX, so once the step
-      # above found it, the MSIX is already there.
       - name: Download the MSIX and its development certificate
         if: ${{ env.NATIVE == 'true' && inputs.msix_package }}
         uses: actions/download-artifact@v8.0.2
         with:
-          name: ${{ env.NATIVE_MSIX_ARTIFACT }}
+          name: ${{ needs.native-installer.outputs.msix }}
           path: windows/tests/e2e/wootc-files/native-msix
 
       - name: Run the E2E (restores base image if pulled, else full install)
@@ -735,6 +786,8 @@ jobs:
         run: |
           cd tests/e2e
           FLAGS=()
+          # native-engine built and signed the boot artifacts.
+          [ "$NATIVE" = true ] && FLAGS+=(--skip-build)
           [ "${{ inputs.phase3 }}" = "true" ] && FLAGS+=(--phase3)
           [ "${{ inputs.offline }}" = "true" ] && FLAGS+=(--offline)
           [ "${{ inputs.gui_install }}" = "true" ] && FLAGS+=(--gui-install)
@@ -799,16 +852,6 @@ jobs:
           v=$(cat tests/e2e/storage/flake-verdict.txt 2>/dev/null | head -1 | tr -cd 'a-z-')
           echo "verdict=$v" >> "$GITHUB_OUTPUT"
           [ -n "$v" ] && echo "::notice::run-e2e.sh classified this failure as a flake: $v" || true
-
-      - name: Tell the native-shell job this job failed
-        if: ${{ failure() && env.NATIVE == 'true' && steps.native_engine.outcome != 'success' }}
-        run: mkdir -p "$RUNNER_TEMP/native-failed" && echo failed > "$RUNNER_TEMP/native-failed/status.txt"
-      - if: ${{ failure() && env.NATIVE == 'true' && steps.native_engine.outcome != 'success' }}
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: ${{ env.NATIVE_ENGINE_ARTIFACT }}
-          path: ${{ runner.temp }}/native-failed/
-          retention-days: 3
 
       - name: Collect evidence
         if: always()

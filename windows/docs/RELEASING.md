@@ -212,9 +212,10 @@ A green from an earlier commit does not count. [#240] records this set.
    `E2E matrix (full, gui)`.
 2. If a cell fails, read its flake notice. The harness writes this notice only
    for a known infra signature. Re-dispatch that cell with `grep=<cell>`, or
-   re-run it. For a native GUI cell, use **Re-run all jobs**.
-   Each e2e run signs with a new key. Thus it cannot use a native-shell job
-   from an earlier run of the cell. Its wait stops with that message.
+   re-run it. **Re-run failed jobs** is sufficient for a native GUI cell too.
+   The e2e job then uses the package and the signed boot artifacts of the
+   earlier attempt. If these artifacts are more than 3 days old, use
+   **Re-run all jobs**.
    Do not re-run a red cell that has no flake notice.
    Diagnose it, because it is a real failure.
 3. Grade the run set and paste the output into [#240] and the release notes:
