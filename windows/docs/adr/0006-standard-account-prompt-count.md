@@ -1,7 +1,7 @@
 # ADR 0006 — Administrator prompts for a standard-account install
 
 - **Date:** 2026-12-20
-- **Status:** Decision 1 is implemented. Decision 2 is implemented in the engine (`--then-install`) and in the shell, for a standard account only. The prompt counts are still not measured: the standard-account E2E run 50938588740 was attempted on 2026-12-22 and ended at the account sign-in, before the app started.
+- **Status:** Decision 1 is implemented. Decision 2 is implemented in the engine (`--then-install`) and in the shell, for a standard account only. The prompt counts are still not measured: the standard-account E2E run 50938588740 was attempted on 2026-12-22 and ended at the account sign-in, before the app started. Run 51002955863 (2026-12-22) passed the sign-in and the app launch, but did not reach the done screen within 30 minutes. The cause is not yet known.
 - **Scope:** How many Windows credential prompts a standard account sees during the install and the logon reopen. It does not change who may be served (see the 2026-12-18 decision in [winui-shell.md](../winui-shell.md)).
 
 ## Context
@@ -63,7 +63,7 @@ How it works:
 4. The process accepts at most one install-purpose session and exits when it closes. It also exits when the shell ends, or after 15 minutes without the connection once the assessment session has closed.
 5. When the shell closes an assessment whose install session nobody used, it opens the install pipe and closes it without a hello. That uses up the one session, so the elevated process exits at once and not after 15 minutes.
 6. When the install session closes, for example because the person changed the plan, the process ends and the assessment connection with it. The form stays, and the next plan check asks for the password again. Until a new check, the size of another image is not read and the form uses the smallest image's reserve; the engine still refuses a plan that does not fit. A configuration read that finds no engine moves the shell out of `Ready` and offers a new check.
-7. Proof: Go tests (`native_handoff_test.go`) cover the engine side. Shell tests (`EngineHandoffTests.cs`, `InstallGateTests.cs`, `StartupTests.cs`) cover the single use, the process handle's lifetime and the lost engine. The standard-account E2E run fails unless the install reaches done with exactly one prompt, and unless the logon reopen costs none and Continue at most one. No such run has got that far: run 50938588740 (2026-12-22) ended at the sign-in to the standard account, before the app started. The prompt counts, with opened `standard-user-uac-*.png` captures, are **unproven**.
+7. Proof: Go tests (`native_handoff_test.go`) cover the engine side. Shell tests (`EngineHandoffTests.cs`, `InstallGateTests.cs`, `StartupTests.cs`) cover the single use, the process handle's lifetime and the lost engine. The standard-account E2E run fails unless the install reaches done with exactly one prompt, and unless the logon reopen costs none and Continue at most one. No such run has got that far. Run 50938588740 (2026-12-22) ended at the sign-in to the standard account, before the app started. Run 51002955863 (2026-12-22) passed the sign-in and the app launch, but did not reach the done screen within 30 minutes; the cause is not yet known. The prompt counts, with opened `standard-user-uac-*.png` captures, are **unproven**.
 
 The prompt counts for a standard account are, by design and not yet measured:
 

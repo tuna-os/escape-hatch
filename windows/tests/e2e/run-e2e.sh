@@ -3540,7 +3540,7 @@ Write-Output 'gui-install-directive-written'" 2>/dev/null); then
     # So: keep the last state we actually saw, log every screen transition, and
     # when reads come back empty, probe QGA liveness and say which one broke.
     local drive_deadline drive_state="" driven=false
-    local last_good="" last_screen="" last_hint="" empty_reads=0 total_empty=0 blocked_reads=0
+    local last_good="" last_screen="" last_hint="" last_step="" empty_reads=0 total_empty=0 blocked_reads=0
     local dead_app_checks=0
     # One reconnect cycle per run, not per stall: the second time the channel
     # goes deaf we already know reopening is on the table, and the answer is a
@@ -3687,6 +3687,14 @@ Write-Output 'gui-install-directive-written'" 2>/dev/null); then
             info "  GUI screen: ${last_screen:-<start>} -> $screen"
             last_screen="$screen"
         fi
+        # The install's own step: a slow install keeps changing it, a stopped
+        # one does not.
+        local step_now
+        step_now=$(printf '%s' "$drive_state" | python3 -c 'import json,sys; print(json.load(sys.stdin)["progressStep"])')
+        if [ -n "$step_now" ] && [ "$step_now" != "$last_step" ]; then
+            info "  GUI step: ${last_step:-<start>} -> $step_now"
+            last_step="$step_now"
+        fi
         # What the form says before the install starts. The native shell's
         # plan check can take minutes (runs 38923119161, 38931058878); its
         # reports carry the check's elapsed time here, with installBtnDisabled
@@ -3827,13 +3835,19 @@ if (Test-Path $cfg) { Write-Output "grub.cfg first line:"; Write-Output ("  " + 
             exit 1
         fi
         infra_fail "GUI-driven completion was not observed within 30m"
+        # The failure annotation carries only that sentence. These lines say
+        # where the run stopped; they are evidence and change no verdict.
+        wootc_report_drive_timeout "$last_screen" "$driven" "$last_good" "$last_hint" \
+            "$total_empty" "${drive_raw_len:-0}" "${drive_reject:-}" || true
+        if [ "$GUI_FRONTEND" = native ]; then gui_native_drive_timeout_guest || true; fi
         info "  last screen reached: ${last_screen:-<none>} (install clicked: $driven)"
-        info "  last readable state: ${last_good:-<never read one>}"
+        info "  last readable state: $(wootc_redact_fixture_password "${last_good:-<never read one>}")"
         info "  unreadable reads: $total_empty of ~180"
         if [ "$drive_raw_len" -gt 0 ]; then
             info "  rejected content: ${drive_raw_len} bytes, last reason: ${drive_reject:-unknown reason}"
         fi
         info "  QGA ping answers; this does not establish GUI identity or progress"
+        if [ "$STANDARD_USER" = true ]; then vm_screendump "standard-user-drive-timeout" || true; fi
         capture_vm_diagnostics
         exit 1
     }
