@@ -438,9 +438,9 @@ dependencies = [
 
 [[package]]
 name = "composefs"
-version = "0.10.0"
+version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4d7e1513737dcf10ea93c116fe1de51f5160d782cdb78cd4399895069338f47b"
+checksum = "3139d5ef5d26fd0c4b4d188c24b6c810464bcd26c2f99e3672838f0a4be0fd3c"
 dependencies = [
  "anyhow",
  "composefs-ioctls",
@@ -465,9 +465,9 @@ dependencies = [
 
 [[package]]
 name = "composefs-ioctls"
-version = "0.10.0"
+version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1d1e1dbf64a4a2dda8db3cbdb3109d29274b0cbeedc1ee68fdc8ccfdefc17cb9"
+checksum = "3c332ffff39978ac2b1bcd0e8ad3e8129ab5f2456a94f209ca89c66c7b9f4db7"
 dependencies = [
  "rustix",
  "thiserror",
@@ -475,9 +475,9 @@ dependencies = [
 
 [[package]]
 name = "composefs-oci"
-version = "0.10.0"
+version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6402e698c01b839294a2787128a2357c47886054d6d249136a54c80693fdad22"
+checksum = "38436a0686d5fc73cda0bcdbe1b51bcdd9b3eb7a53b54e7a04aeae0c4bc6445b"
 dependencies = [
  "anyhow",
  "async-compression",
@@ -510,9 +510,9 @@ dependencies = [
 
 [[package]]
 name = "composefs-splitdirfdstream"
-version = "0.10.0"
+version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0d9847c8dd85e017d2615c41c46b9af9e7ce3e4f4021b841c6603cc62e184083"
+checksum = "6cbf4039890d198625527662a2e22bb7e4197f7f27b4dce0e0a1c998475e89c1"
 dependencies = [
  "openssl",
  "rand 0.10.2",
@@ -524,9 +524,9 @@ dependencies = [
 
 [[package]]
 name = "composefs-storage"
-version = "0.10.0"
+version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "390fac98c3953f41ec4e65aefc303b1a3e5a2c0e739898471b9ea0cc478f5152"
+checksum = "87f2f8a348e952bc2ba7b29afc246d9249eb44aa78fab4a7549127cf62d81ecc"
 dependencies = [
  "anyhow",
  "base64",
@@ -1579,9 +1579,9 @@ dependencies = [
 
 [[package]]
 name = "ocidir"
-version = "0.8.0"
+version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a778b15397a580c0b7343969fd4b2a26abc5de08cdfd713d36f65b94803c9226"
+checksum = "8e7b1acd1514932a2f1a75d9238d4035af720057f2c2f999ca175ffd0cc84a9f"
 dependencies = [
  "camino",
  "canon-json",
