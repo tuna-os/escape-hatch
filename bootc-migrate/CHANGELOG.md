@@ -192,6 +192,11 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
   and exits with success. Before, a second run after the migration ended
   with "no staged deployment found after bootc switch".
 
+### Fixed (preinstalled apps)
+- The Flatpak apps that the old system preinstalled stay after every move.
+  Only a move to another distribution family kept them. After Dakota to
+  Bluefin, the first start removed Firefox and 27 other apps.
+
 ### Fixed (legacy BIOS, #167 C3)
 - The OSTree to composefs migration refuses a computer that starts with
   legacy BIOS, before it changes anything. Before, it added a composefs

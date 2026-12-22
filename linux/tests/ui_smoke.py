@@ -37,12 +37,14 @@ import fake_host  # noqa: E402
 
 _host_dir = tempfile.mkdtemp(prefix="mw-smoke-host-")
 FAKE_HOST_INFO = fake_host.install(_host_dir)
+FAKE_LOGO = (b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40">'
+             b'<circle cx="20" cy="20" r="18" fill="#3550ec"/></svg>')
 os.environ["PATH"] = os.path.join(_host_dir, "bin") + os.pathsep + os.environ["PATH"]
 for _name in ("BOOTC", "BOOTED", "PKEXEC", "SCAN", "REBASE", "REBOOT", "DELAY", "ROOT", "LOG"):
     os.environ.pop(f"FAKE_HOST_{_name}", None)
 
 import tunaos_media_writer  # noqa: E402
-from tunaos_media_writer import strings  # noqa: E402
+from tunaos_media_writer import logos, strings  # noqa: E402
 from tunaos_media_writer.app import Application  # noqa: E402
 from tunaos_media_writer.flow import Stage, Step  # noqa: E402
 from tunaos_media_writer.host import Host  # noqa: E402
@@ -244,6 +246,18 @@ def scenario(app: Application, out: str):
     migrate = win.migrate
     # No PCI devices: the pictures must not depend on this computer's card.
     migrate.controller.host = Host(flatpak_info=FAKE_HOST_INFO, pci_devices=os.path.join(_host_dir, "no-pci"))
+    # A logo of our own: the test needs no network. The first list has none.
+    offline = True
+
+    fake_png = logos.texture("logo.svg", FAKE_LOGO).save_to_png_bytes().get_data()
+
+    def fetch(link: str) -> bytes:
+        if offline:
+            raise OSError("offline")
+        return fake_png if link.endswith(".png") else FAKE_LOGO
+
+    migrate.logos.fetch = fetch
+    migrate.logos._folder = os.path.join(_host_dir, "logos")
     os.environ["FAKE_HOST_BOOTC"] = "missing"
     win.modes.set(Mode.START)
     yield None
@@ -266,6 +280,15 @@ def scenario(app: Application, out: str):
     titles = [row.get_title() for row in migrate.offer_rows]
     assert titles == [GLib.markup_escape_text(o.title) for o in migrate.flow.visible_offers], titles
     assert any(title.startswith("TunaOS GNOME") for title in titles) and "Dakota" in titles, titles
+    # Letters while no logo loads, then the logos.
+    assert len(migrate._offer_logos) == len(titles)
+    yield lambda: not migrate.logos._waiting
+    assert {tile.get_visible_child_name() for tile in migrate._offer_logos} == {"letter"}
+    offline = False
+    migrate._rendered_offers = None  # fill the list again
+    migrate.flow._changed()
+    yield lambda: {tile.get_visible_child_name() for tile in migrate._offer_logos} == {"logo"}
+    assert migrate._brand == ""  # nothing is picked
     shot("7-migrate-choose")
     # After a package host switched: go back, or remove the old system.
     assert not migrate.go_back_group.get_visible()
@@ -300,10 +323,14 @@ def scenario(app: Application, out: str):
     migrate.offer_rows[dakota].emit("activated")
     yield lambda: migrate.flow.step is MigrateStep.REVIEW
     assert not migrate.review_continue.get_sensitive()
+    # The picked system's logo and colour, until the user goes back.
+    assert migrate.picked_logos[0].get_visible_child_name() == "logo"
+    assert migrate._brand
     shot("7-migrate-incompatible")
     migrate.nav.pop()
     yield lambda: migrate.flow.step is MigrateStep.CHOOSE
     del os.environ["FAKE_HOST_SCAN"]
+    assert migrate._brand == ""
 
     # Another desktop on another base, and a device without a driver: the
     # review explains it, and waits until the user accepts the lost hardware.

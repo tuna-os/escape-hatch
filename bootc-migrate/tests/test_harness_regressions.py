@@ -398,7 +398,9 @@ class FailedUnitAllowances(unittest.TestCase):
         self.assertIn("#368", block)
         self.assertNotIn('DEFAULT_ALLOWED_FAILED_UNITS="geoclue', self.HEALTH)
 
-    def run_failed_units_check(self, os_release_text, unit_results, unit_journals=None):
+    def run_failed_units_check(
+        self, os_release_text, unit_results, unit_journals=None, allowed_units=""
+    ):
         """Run the real failed-units check block from e2e-health.sh with stubs."""
         start = self.HEALTH.index('allowed="$DEFAULT_ALLOWED_FAILED_UNITS')
         end = self.HEALTH.index('[ "$unexpected" = 0 ] && ok "no unexpected failed units"')
@@ -426,7 +428,7 @@ bad() {{ echo "FAIL: $*"; fail=1; }}
 ok() {{ echo "OK: $*"; }}
 describe_failed_unit() {{ :; }}
 DEFAULT_ALLOWED_FAILED_UNITS=""
-E2E_ALLOWED_FAILED_UNITS=""
+E2E_ALLOWED_FAILED_UNITS="{allowed_units}"
 systemctl() {{
     case "$1" in
         list-units)
@@ -459,6 +461,24 @@ journalctl() {{
                 check=False,
             )
             return proc.returncode, proc.stdout
+
+    def test_albacore_xfce_to_gnome_allows_mcelog_but_not_libstoragemgmt(self):
+        # #531: mcelog fails because of the runner's CPU. The cause of the
+        # libstoragemgmt failure is not known, so it must still fail the cell.
+        scenarios = (ROOT / ".github/e2e-scenarios.yml").read_text()
+        name = '- name: "tunaOS albacore xfce -> gnome (OstreeDeploy, --de-migrate)"\n'
+        cell = scenarios.split(name, 1)[1].split("\n- name:", 1)[0]
+        (allowed,) = [
+            line.split(":", 1)[1].strip()
+            for line in cell.splitlines()
+            if line.startswith("  allowed_failed_units:")
+        ]
+        for unit, expected_rc in [("mcelog.service", 0), ("libstoragemgmt.service", 1)]:
+            with self.subTest(unit):
+                rc, out = self.run_failed_units_check(
+                    "ID=albacore\n", {unit: "exit-code"}, allowed_units=allowed
+                )
+                self.assertEqual(rc, expected_rc, out)
 
     def test_failed_units_behavior_across_images_units_and_results(self):
         metacopy_busy = (

@@ -1946,6 +1946,13 @@ impl InstallConfig<'_> {
             })?;
         }
 
+        // With or without another base: the new OS lists its own flatpaks.
+        crate::flatpak_preinstall::keep_preinstalled_apps(if var_copied {
+            Path::new(self.source.stateroot_var())
+        } else {
+            Path::new("/var")
+        })?;
+
         // ---- First-boot verify probe (L1) ----
         // Installed before the relabel step so the target policy labels the
         // probe's own files along with the merged /etc.
