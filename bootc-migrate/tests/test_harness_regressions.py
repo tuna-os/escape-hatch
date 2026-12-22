@@ -331,12 +331,8 @@ class KnownFlakeSignature(unittest.TestCase):
         )
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
-class DakotaGeoclueAllowance(unittest.TestCase):
-    """#167: geoclue's timeout on Dakota is reported, not counted, and only that."""
+class FailedUnitAllowances(unittest.TestCase):
+    """The health check reports a known failure without counting it."""
 
     HEALTH = (ROOT / "tests/e2e-health.sh").read_text()
 
@@ -349,4 +345,255 @@ class DakotaGeoclueAllowance(unittest.TestCase):
         self.assertIn("*dakota*)", block)
         self.assertIn("WARNING:", block)
         self.assertIn("#368", block)
-        self.assertNotIn("DEFAULT_ALLOWED_FAILED_UNITS=\"geoclue", self.HEALTH)
+        self.assertNotIn('DEFAULT_ALLOWED_FAILED_UNITS="geoclue', self.HEALTH)
+
+    def run_failed_units_check(self, os_release_text, unit_results, unit_journals=None):
+        """Run the real failed-units check block from e2e-health.sh with stubs."""
+        start = self.HEALTH.index('allowed="$DEFAULT_ALLOWED_FAILED_UNITS')
+        end = self.HEALTH.index('[ "$unexpected" = 0 ] && ok "no unexpected failed units"')
+        end = self.HEALTH.index("\n", end) + 1
+        loop = self.HEALTH[start:end]
+        with tempfile.TemporaryDirectory() as directory:
+            os_release = Path(directory) / "os-release"
+            if os_release_text is not None:
+                os_release.write_text(os_release_text)
+            script = loop.replace("/etc/os-release", str(os_release))
+            journal_dir = Path(directory) / "journals"
+            journal_dir.mkdir()
+            for unit, text in (unit_journals or {}).items():
+                (journal_dir / unit).write_text(text)
+            list_lines = "\n".join(
+                f"{unit} loaded failed failed" for unit in unit_results
+            )
+            result_cases = "\n".join(
+                f'            {unit}) echo "{res}" ;;'
+                for unit, res in unit_results.items()
+            )
+            preamble = f"""set -u
+fail=0
+bad() {{ echo "FAIL: $*"; fail=1; }}
+ok() {{ echo "OK: $*"; }}
+describe_failed_unit() {{ :; }}
+DEFAULT_ALLOWED_FAILED_UNITS=""
+E2E_ALLOWED_FAILED_UNITS=""
+systemctl() {{
+    case "$1" in
+        list-units)
+            cat <<'UNITS'
+{list_lines}
+UNITS
+            ;;
+        show)
+            case "$5" in
+{result_cases}
+            esac
+            ;;
+        status) : ;;
+    esac
+}}
+journalctl() {{
+    unit=
+    while [ $# -gt 0 ]; do
+        if [ "$1" = -u ]; then shift; unit=$1; fi
+        shift
+    done
+    [ -n "$unit" ] && cat "{journal_dir}/$unit" 2>/dev/null
+    return 0
+}}
+"""
+            proc = subprocess.run(
+                ["bash", "-c", preamble + script + 'exit "$fail"\n'],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            return proc.returncode, proc.stdout
+
+    def test_failed_units_behavior_across_images_units_and_results(self):
+        metacopy_busy = (
+            'Dec 13 04:10:10 bluefin podman[698]: level=warning msg="Failed to '
+            "unmount check directory /var/lib/containers/storage/overlay/"
+            'metacopy-check1119490977/merged: device or resource busy"\n'
+            "Dec 13 04:10:21 bluefin podman[698]: Error: unlinkat "
+            "/var/lib/containers/storage/overlay/"
+            "metacopy-check1119490977/merged: device or resource busy\n"
+        )
+        cases = [
+            # label, os-release, {unit: Result}, {unit: journal}, expected_rc,
+            # expect_warning, expected_fail_units
+            (
+                "dakota geoclue timeout is warned and not counted",
+                'ID="bluefin-dakota"\n',
+                {"geoclue.service": "timeout"},
+                {},
+                0,
+                True,
+                [],
+            ),
+            (
+                "dakota geoclue core-dump still fails",
+                'ID="bluefin-dakota"\n',
+                {"geoclue.service": "core-dump"},
+                {},
+                1,
+                False,
+                ["geoclue.service"],
+            ),
+            (
+                "dakota geoclue exit-code still fails",
+                'ID="bluefin-dakota"\n',
+                {"geoclue.service": "exit-code"},
+                {},
+                1,
+                False,
+                ["geoclue.service"],
+            ),
+            (
+                "non-dakota bluefin geoclue timeout still fails",
+                'ID=bluefin\n',
+                {"geoclue.service": "timeout"},
+                {},
+                1,
+                False,
+                ["geoclue.service"],
+            ),
+            (
+                "fedora geoclue timeout still fails",
+                'ID=fedora\n',
+                {"geoclue.service": "timeout"},
+                {},
+                1,
+                False,
+                ["geoclue.service"],
+            ),
+            (
+                "missing os-release geoclue timeout still fails",
+                None,
+                {"geoclue.service": "timeout"},
+                {},
+                1,
+                False,
+                ["geoclue.service"],
+            ),
+            (
+                "dakota other unit timeout still fails",
+                'ID="bluefin-dakota"\n',
+                {"power-profiles-daemon.service": "timeout"},
+                {},
+                1,
+                False,
+                ["power-profiles-daemon.service"],
+            ),
+            (
+                "dakota geoclue timeout alongside another failed unit warns and still fails",
+                'ID="bluefin-dakota"\n',
+                {"geoclue.service": "timeout", "gdm.service": "exit-code"},
+                {},
+                1,
+                True,
+                ["gdm.service"],
+            ),
+            (
+                "podman busy metacopy probe is warned and not counted",
+                'ID="bluefin-dakota"\n',
+                {"podman-clean-transient.service": "exit-code"},
+                {"podman-clean-transient.service": metacopy_busy},
+                0,
+                True,
+                [],
+            ),
+            (
+                "podman busy metacopy probe is warned on any image",
+                'ID=bluefin\n',
+                {"podman-clean-transient.service": "exit-code"},
+                {"podman-clean-transient.service": metacopy_busy},
+                0,
+                True,
+                [],
+            ),
+            (
+                "another podman-clean-transient failure still fails",
+                'ID="bluefin-dakota"\n',
+                {"podman-clean-transient.service": "exit-code"},
+                {"podman-clean-transient.service": "Error: reading storage failed\n"},
+                1,
+                False,
+                ["podman-clean-transient.service"],
+            ),
+            (
+                "the probe warning without the fatal unlinkat still fails",
+                'ID="bluefin-dakota"\n',
+                {"podman-clean-transient.service": "exit-code"},
+                {"podman-clean-transient.service": metacopy_busy.splitlines()[0]},
+                1,
+                False,
+                ["podman-clean-transient.service"],
+            ),
+            (
+                "a busy unlinkat outside the probe directory still fails",
+                'ID="bluefin-dakota"\n',
+                {"podman-clean-transient.service": "exit-code"},
+                {
+                    "podman-clean-transient.service": metacopy_busy.replace(
+                        "metacopy-check", "layer"
+                    )
+                },
+                1,
+                False,
+                ["podman-clean-transient.service"],
+            ),
+            (
+                "a probe unlinkat with another error still fails",
+                'ID="bluefin-dakota"\n',
+                {"podman-clean-transient.service": "exit-code"},
+                {
+                    "podman-clean-transient.service": metacopy_busy.replace(
+                        "device or resource busy", "permission denied"
+                    )
+                },
+                1,
+                False,
+                ["podman-clean-transient.service"],
+            ),
+            (
+                "the probe text with a timeout result still fails",
+                'ID="bluefin-dakota"\n',
+                {"podman-clean-transient.service": "timeout"},
+                {"podman-clean-transient.service": metacopy_busy},
+                1,
+                False,
+                ["podman-clean-transient.service"],
+            ),
+            (
+                "another unit with the probe text still fails",
+                'ID="bluefin-dakota"\n',
+                {"systemd-journald.service": "exit-code"},
+                {"systemd-journald.service": metacopy_busy},
+                1,
+                False,
+                ["systemd-journald.service"],
+            ),
+        ]
+        for (
+            label,
+            os_release,
+            unit_results,
+            unit_journals,
+            expected_rc,
+            expect_warning,
+            fail_units,
+        ) in cases:
+            with self.subTest(label):
+                rc, out = self.run_failed_units_check(
+                    os_release, unit_results, unit_journals
+                )
+                self.assertEqual(rc, expected_rc, out)
+                self.assertEqual("WARNING:" in out, expect_warning, out)
+                for unit in fail_units:
+                    self.assertIn(f"FAIL: unit failed: {unit}", out)
+                if not fail_units:
+                    self.assertNotIn("FAIL:", out)
+
+
+if __name__ == "__main__":
+    unittest.main()
