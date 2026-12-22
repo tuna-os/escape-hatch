@@ -4776,7 +4776,7 @@ BIN=bootc-migrate; [ "$E2E_APP_MOVE" != 1 ] || BIN=bootc-rebase
 for V in /sysroot/state/os/default/var /var; do
     [ -x "$V/lib/bootc-migrate/bin/$BIN" ] && break
 done
-"$V/lib/bootc-migrate/bin/$BIN" --version || { echo "FAIL: no rollback copy of $BIN under $V/lib/bootc-migrate/bin"; exit 1; }
+"$V/lib/bootc-migrate/bin/$BIN" --help >/dev/null || { echo "FAIL: no rollback copy of $BIN under $V/lib/bootc-migrate/bin"; exit 1; }
 ENTRY=$(grep -l composefs= /boot/loader/entries/*.conf /boot/efi/loader/entries/*.conf /run/bootc-migrate/esp-migration/loader/entries/*.conf 2>/dev/null | head -n1 || true)
 if [ -n "$ENTRY" ]; then
     grep -E '^options' "$ENTRY"
@@ -5013,7 +5013,7 @@ if [ ! -e "$STATE/e2e-repair-var-in-place" ]; then
 fi
 journalctl -b -u bootc-migrate-repair-firstboot.service --no-pager | grep -q "File check after the system migration" || {
     echo "FAIL: the repair showed no progress"; exit 1; }
-test -x /var/lib/bootc-migrate/bin/bootc-migrate || { echo "FAIL: no rollback copy at /var/lib/bootc-migrate/bin/bootc-migrate"; exit 1; }
+test -x /var/lib/bootc-migrate/bin/bootc-migrate || test -x /var/lib/bootc-migrate/bin/bootc-rebase || { echo "FAIL: no rollback copy in /var/lib/bootc-migrate/bin"; exit 1; }
 echo "OK: canary owner and mtime are as recorded after the first-boot repair."
 REPAIR_ASSERT
 
