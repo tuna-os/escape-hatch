@@ -485,9 +485,11 @@ tunaos-media-writer://build?target=yellowfin%3Agnome%3Alinux%2Famd64
 - The action is `build` or `migrate` as written. All three apps refuse a user
   name or a port around it, also an empty one (`//user@build`, `//build:80`,
   `//@build`, `//build:`), and a percent-encoded action (`//b%75ild`).
-- This contract covers only links that are valid URLs. For other text (a raw
-  space, a control character, a character outside ASCII, a `%` without two hex
-  digits) the apps may differ.
+- This contract covers only links that are valid URLs and whose percent-escapes
+  decode to UTF-8. For other text (a raw space, a control character, a
+  character outside ASCII, a `%` without two hex digits, an escape that is not
+  UTF-8 such as `%FF`) the apps may differ. For example, macOS ignores
+  `cell=%FF` as if it were bare, and Linux and Windows refuse it.
 - The contract is the case table `helper/testdata/launch-links.json`: each
   link with its outcome (`accept` with its fields, or `refuse`), and the
   platforms a case applies to when the apps differ. The Linux
