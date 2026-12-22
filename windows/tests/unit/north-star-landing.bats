@@ -62,10 +62,9 @@ WELCOME="payload/migration/wootc-welcome"
     # single-user fallback), so hooking the bookmark there covers both.
     grep -q 'add_host_bookmark "$home"' "$MOUNTDIRS"
     grep -q 'file:///run/wootc/host Windows drive' "$MOUNTDIRS"
-    # Never duplicated across logins, and owned by the user (the unit runs
-    # as root — a root-owned ~/.config/gtk-3.0 breaks the file manager).
+    # Never duplicated across logins. bridge-home-ownership.bats checks that
+    # the user owns what the unit creates.
     grep -q 'grep -qsF' "$MOUNTDIRS"
-    grep -q -- '--reference="$home"' "$MOUNTDIRS"
     # Both GTK generations read their own path.
     grep -q 'gtk-3.0 gtk-4.0' "$MOUNTDIRS"
 }
