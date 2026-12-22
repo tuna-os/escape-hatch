@@ -90,15 +90,59 @@ sample_slow_units() {
         sleep 5
     done
 }
+
+# Units that download the image's default apps on the first boot. The boot is
+# not complete until they end, and how long they take depends on the network
+# and the app server, not on the migration
+# (projectbluefin/media-writer#550). When only such an install still runs, the
+# check waits a second time. An install that then still runs is a warning. An
+# install that failed is a failed unit, and is reported below as any other.
+APP_INSTALL_UNITS="flatpak-preinstall.service"
+
+# boot_state <seconds>: the system state when the boot ends, or the state now
+# when that takes longer (the wait then prints nothing).
+boot_state() {
+    local s
+    s=$(timeout "$1" systemctl is-system-running --wait 2>/dev/null)
+    echo "${s:-$(systemctl is-system-running 2>/dev/null)}"
+}
+
+# running_app_installs: the app installs that still start. Fails when there is
+# none, or when any other job runs: then the boot waits on something else.
+# Jobs in state "waiting" are queued behind the running ones.
+running_app_installs() {
+    local unit type job_state found=""
+    while read -r _ unit type job_state; do
+        [ "$job_state" = running ] || continue
+        case "$type  $APP_INSTALL_UNITS " in
+            "start "*" $unit "*) found="$found $unit" ;;
+            *) return 1 ;;
+        esac
+    done < <(systemctl list-jobs --no-legend --no-pager 2>/dev/null)
+    [ -n "$found" ] && echo "${found# }"
+}
+
 sample_slow_units </dev/null &
 sampler=$!
-state=$(timeout 300 systemctl is-system-running --wait 2>/dev/null)
+app_installs=""
+for limit in 300 300; do
+    state=$(boot_state "$limit")
+    app_installs=""
+    [ "$state" = starting ] || break
+    app_installs=$(running_app_installs) || break
+    echo "  after a wait of ${limit} s, the boot waits only on the app install: $app_installs"
+done
 kill "$sampler" 2>/dev/null
 wait "$sampler" 2>/dev/null
 echo "  system state: ${state:-<none>}"
-case "$state" in
+case "$state${app_installs:+ installing}" in
     running) ok "boot completed (running)" ;;
     degraded) echo "  boot completed degraded; failed units are checked below" ;;
+    "starting installing")
+        echo "  WARNING: the first-boot app install still runs ($app_installs); not counted"
+        # shellcheck disable=SC2086 # a list of units
+        systemctl status --no-pager --lines 15 $app_installs 2>&1 | sed 's/^/    /'
+        ;;
     *)
         bad "boot did not complete (systemctl is-system-running: ${state:-<none>})"
         # The jobs still queued are what the boot waits on.
@@ -254,9 +298,15 @@ fi
 default_target=$(systemctl get-default 2>/dev/null)
 echo "  default target: ${default_target:-<none>}"
 if [ "$default_target" = graphical.target ]; then
-    systemctl is-active --quiet graphical.target \
-        && ok "graphical.target reached" \
-        || bad "graphical.target was not reached"
+    if systemctl is-active --quiet graphical.target; then
+        ok "graphical.target reached"
+    elif [ -n "$app_installs" ] && systemctl list-jobs --no-legend --no-pager 2>/dev/null \
+        | grep -qE '[[:space:]]graphical\.target[[:space:]]+start[[:space:]]+waiting'; then
+        # The display manager must still run: it does not wait for the apps.
+        echo "  graphical.target is queued behind the app install ($app_installs)"
+    else
+        bad "graphical.target was not reached"
+    fi
     dm=$(systemctl show -p Id --value display-manager.service 2>/dev/null)
     echo "  display manager: ${dm:-<none>}"
     if [ -z "$dm" ] || [ "$dm" = display-manager.service ]; then

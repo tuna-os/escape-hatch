@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"runtime/debug"
+	"slices"
 	"strings"
 
 	"github.com/tuna-os/media-writer/helper/internal/bootables"
@@ -518,6 +519,7 @@ func checkImage(ctx context.Context, stderr io.Writer, image, pin string, signer
 // reports, the same for --image and for catalog images.
 func signatureFailure(ctx context.Context, err error, signer imagesig.Signer) error {
 	var ke *imagesig.KeyError
+	var me *imagesig.MalformedError
 	switch {
 	case ctx.Err() != nil:
 		return ctx.Err()
@@ -529,6 +531,10 @@ func signatureFailure(ctx context.Context, err error, signer imagesig.Signer) er
 		return protocol.Wrap(protocol.KindUsage, err, "This image was not found. Check the name, and that the image is public.")
 	case errors.Is(err, registry.PlatformNotFound):
 		return protocol.Wrap(protocol.KindUsage, err, "This image has no version for 64-bit PCs (amd64).")
+	case errors.As(err, &me):
+		// Before "other-signer": the signature that cannot be read can be
+		// the one that signer made.
+		return protocol.Wrap(protocol.KindNetwork, err, "The server sent a signature of this image that the app cannot read. Try again later.")
 	case errors.Is(err, imagesig.ErrNoSignature):
 		return signatureError(err, "unsigned", signer, fmt.Sprintf("This image has no signature. The app builds an image only when %s signed it.", signer))
 	}
@@ -569,24 +575,31 @@ var catalogVerify = func(ctx context.Context, image, digest, indexDigest string,
 		return r.PlatformDigest, nil
 	}
 	err = checker.Verify(ctx, cl, host, repo, digest, signer)
-	var fe *imagesig.FetchError
-	var se *imagesig.SetupError
-	if err == nil || indexDigest == "" || errors.As(err, &fe) || errors.As(err, &se) {
+	// A fault of the registry or of the check itself is the cause to report,
+	// from either manifest, as in Checker.Resolve.
+	isFault := func(err error) bool {
+		var fe *imagesig.FetchError
+		var se *imagesig.SetupError
+		return errors.As(err, &fe) || errors.As(err, &se)
+	}
+	if err == nil || indexDigest == "" || isFault(err) {
 		return digest, err
 	}
-	// Only the index may be signed. It counts only when it lists digest.
+	// Only the index may be signed. It counts only when it lists digest. An
+	// index that cannot be read, also a missing one, comes before err: it may
+	// be the one that signer signed.
 	idx, top, merr := cl.Manifest(ctx, repo, indexDigest)
-	if merr != nil || top != indexDigest {
+	if merr != nil {
+		return digest, imagesig.RegistryFault("index", indexDigest, merr)
+	}
+	if top != indexDigest || !slices.ContainsFunc(idx.Manifests, func(d registry.Descriptor) bool { return d.Digest == digest }) {
 		return digest, err
 	}
-	for _, d := range idx.Manifests {
-		if d.Digest == digest {
-			if ierr := checker.Verify(ctx, cl, host, repo, indexDigest, signer); ierr == nil {
-				return digest, nil
-			}
-		}
+	ierr := checker.Verify(ctx, cl, host, repo, indexDigest, signer)
+	if ierr == nil || isFault(ierr) {
+		return digest, ierr
 	}
-	return digest, err
+	return digest, imagesig.JoinFailures(ierr, err)
 }
 
 // verifyCatalogImage refuses an unsigned or wrongly signed catalog image

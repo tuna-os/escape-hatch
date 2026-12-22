@@ -871,5 +871,134 @@ journalctl() {{
                     self.assertNotIn("FAIL:", out)
 
 
+class SlowAppInstall(unittest.TestCase):
+    """A first-boot app install that is still running is not a broken boot."""
+
+    HEALTH = (ROOT / "tests/e2e-health.sh").read_text()
+    INSTALL = "flatpak-preinstall.service"
+    QUEUED = "11 multi-user.target start waiting\n12 graphical.target start waiting\n"
+
+    def section(self, number):
+        start = self.HEALTH.index(f"# ---- {number}. ")
+        return self.HEALTH[start : self.HEALTH.index("\n# ---- ", start) + 1]
+
+    def run_boot_checks(self, waits, jobs="", failed=(), inactive=()):
+        """Run the real boot, failed-unit and graphical checks with stubs.
+
+        waits: the answer of each `is-system-running --wait`; "" is a wait
+        that ran out. Returns the exit status, the output and the number of
+        waits.
+        """
+        stubs = """set -u
+fail=0
+bad() { echo "FAIL: $*"; fail=1; }
+ok() { echo "OK: $*"; }
+timeout() { shift; "$@"; }
+sleep() { command sleep 0.05; }
+DEFAULT_ALLOWED_FAILED_UNITS=""
+systemctl() {
+    case "$*" in
+        "is-system-running --wait")
+            echo x >> "$STUB/waits"
+            n=$(wc -l < "$STUB/waits")
+            state=$(sed -n "${n}p" "$STUB/states")
+            [ -n "$state" ] || return 124
+            echo "$state" ;;
+        is-system-running) echo starting ;;
+        list-jobs*) cat "$STUB/jobs" ;;
+        list-units*failed*) cat "$STUB/failed" ;;
+        get-default) echo graphical.target ;;
+        "show -p Id --value display-manager.service") echo gdm.service ;;
+        is-active*) ! grep -qxF "${*: -1}" "$STUB/inactive" ;;
+    esac
+}
+journalctl() { :; }
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            for name, lines in (
+                ("states", waits),
+                ("failed", [f"{unit} loaded failed failed" for unit in failed]),
+                ("inactive", inactive),
+            ):
+                Path(directory, name).write_text("".join(f"{line}\n" for line in lines))
+            Path(directory, "jobs").write_text(jobs)
+            script = Path(directory, "run.sh")
+            script.write_text(
+                stubs + self.section(1) + self.section(2) + self.section(4) + 'exit "$fail"\n'
+            )
+            proc = subprocess.run(
+                ["bash", str(script)],
+                env={**os.environ, "STUB": directory, "TMPDIR": directory},
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=60,
+            )
+            count = len(Path(directory, "waits").read_text().splitlines())
+        return proc.returncode, proc.stdout + proc.stderr, count
+
+    def test_a_slow_install_passes_and_the_wait_is_bounded(self):
+        installing = f"10 {self.INSTALL} start running\n" + self.QUEUED
+        for label, waits, inactive, warns in [
+            ("it ends in the second wait", ["", "running"], [], False),
+            ("it never ends", [""] * 9, ["graphical.target"], True),
+        ]:
+            with self.subTest(label):
+                rc, out, count = self.run_boot_checks(waits, installing, inactive=inactive)
+                self.assertEqual(rc, 0, out)
+                self.assertNotIn("FAIL:", out)
+                self.assertEqual("WARNING:" in out, warns, out)
+                self.assertEqual(count, 2, out)
+
+    def test_a_real_failure_is_still_reported(self):
+        installing = f"10 {self.INSTALL} start running\n" + self.QUEUED
+        slow = ["graphical.target"]
+        for label, kwargs, expected in [
+            (
+                "the install fails",
+                {"waits": ["", "degraded"], "jobs": installing, "failed": [self.INSTALL]},
+                self.INSTALL,
+            ),
+            (
+                "another unit fails during the install",
+                {"waits": ["", ""], "jobs": installing, "failed": ["a.service"], "inactive": slow},
+                "a.service",
+            ),
+            (
+                "another unit is stuck too",
+                {"waits": ["", ""], "jobs": installing + "13 a.service start running\n"},
+                "is-system-running",
+            ),
+            (
+                "only another unit is stuck",
+                {"waits": ["", ""], "jobs": "13 a.service start running\n"},
+                "is-system-running",
+            ),
+            (
+                "the display manager is down during the install",
+                {
+                    "waits": ["", ""],
+                    "jobs": installing,
+                    "inactive": [*slow, "display-manager.service"],
+                },
+                "gdm.service",
+            ),
+            (
+                "graphical.target does not wait for the install",
+                {
+                    "waits": ["", ""],
+                    "jobs": f"10 {self.INSTALL} start running\n",
+                    "inactive": slow,
+                },
+                "graphical.target",
+            ),
+        ]:
+            with self.subTest(label):
+                rc, out, _ = self.run_boot_checks(**kwargs)
+                self.assertEqual(rc, 1, out)
+                fails = [line for line in out.splitlines() if line.startswith("FAIL:")]
+                self.assertTrue(any(expected in line for line in fails), out)
+
+
 if __name__ == "__main__":
     unittest.main()

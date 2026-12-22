@@ -2,8 +2,10 @@ package imagesig_test
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -192,9 +194,9 @@ func TestFetchBundlesSkipsTamperedBlobs(t *testing.T) {
 	for k, b := range reg.Blobs {
 		reg.Blobs[k] = append(append([]byte(nil), b[:len(b)-1]...), ' ')
 	}
-	got, err := imagesig.FetchBundles(context.Background(), serve(t, reg), testRepo, d)
-	if err != nil || len(got) != 0 {
-		t.Fatalf("tampered blob: %d bundles, %v", len(got), err)
+	got, malformed, err := imagesig.FetchBundles(context.Background(), serve(t, reg), testRepo, d)
+	if err != nil || len(got) != 0 || malformed == nil {
+		t.Fatalf("tampered blob: %d bundles, malformed %v, %v", len(got), malformed, err)
 	}
 }
 
@@ -206,7 +208,7 @@ func TestFetchBundlesReportsAMissingBlob(t *testing.T) {
 	for k := range reg.Blobs {
 		delete(reg.Blobs, k) // as when the blob host cannot be reached
 	}
-	_, err := imagesig.FetchBundles(context.Background(), serve(t, reg), testRepo, d)
+	_, _, err := imagesig.FetchBundles(context.Background(), serve(t, reg), testRepo, d)
 	var fe *imagesig.FetchError
 	if !errors.As(err, &fe) {
 		t.Fatalf("missing blob: %v, want a FetchError", err)
@@ -284,6 +286,210 @@ func TestFaultsAreNotWrongSigners(t *testing.T) {
 	}
 	if err := (&imagesig.Checker{}).VerifyBundle(ca.Signature(t, imagesigtest.GoodCert(), d), d, signer); !errors.As(err, &se) {
 		t.Fatalf("no trust root, one bundle: %v, want a SetupError", err)
+	}
+}
+
+// malformedBundles are blobs a registry can serve as a signature bundle
+// that cannot be read as one.
+func malformedBundles(t *testing.T, ca *imagesigtest.CA, digest string) map[string][]byte {
+	t.Helper()
+	edit := func(f func(b map[string]any)) []byte {
+		var b map[string]any
+		if err := json.Unmarshal(ca.MessageBundle(t, imagesigtest.GoodCert(), digest), &b); err != nil {
+			t.Fatal(err)
+		}
+		f(b)
+		out, _ := json.Marshal(b)
+		return out
+	}
+	// A cosign 3 bundle, complete but for its payload.
+	payload := func(p string) []byte {
+		return edit(func(b map[string]any) {
+			delete(b, "messageSignature")
+			b["dsseEnvelope"] = map[string]any{
+				"payload": base64.StdEncoding.EncodeToString([]byte(p)), "payloadType": "application/vnd.in-toto+json",
+				"signatures": []map[string]any{{"sig": "AAAA"}},
+			}
+		})
+	}
+	return map[string][]byte{
+		"not JSON":                    []byte("<html>gateway error</html>"),
+		"no content":                  []byte("{}"),
+		"broken envelope":             []byte(`{"dsseEnvelope":{"payload":"***"}}`),
+		"empty envelope":              []byte(`{"dsseEnvelope":{}}`),
+		"null envelope":               []byte(`{"dsseEnvelope":null}`),
+		"payload not JSON":            payload("not json"),
+		"payload cut off":             payload(`{"predicateType":"` + imagesig.SignPredicateType + `"`),
+		"payload without a predicate": payload("{}"),
+		"payload not a statement":     payload(`{"predicateType":"` + imagesig.SignPredicateType + `","subject":"x"}`),
+		"envelope without a signature": edit(func(b map[string]any) {
+			var signed map[string]any
+			if err := json.Unmarshal(ca.Signature(t, imagesigtest.GoodCert(), digest), &signed); err != nil {
+				t.Fatal(err)
+			}
+			delete(b, "messageSignature")
+			b["dsseEnvelope"] = signed["dsseEnvelope"]
+			delete(b["dsseEnvelope"].(map[string]any), "signatures")
+		}),
+		"message without a signature": edit(func(b map[string]any) { delete(b["messageSignature"].(map[string]any), "signature") }),
+		"no certificate":              edit(func(b map[string]any) { delete(b, "verificationMaterial") }),
+		"broken certificate": edit(func(b map[string]any) {
+			b["verificationMaterial"] = map[string]any{"certificate": map[string]any{"rawBytes": "AAAA"}}
+		}),
+	}
+}
+
+// A bundle that cannot be read says nothing about who signed the image: it
+// is neither a wrong signer nor a missing signature. It also hides no good
+// signature.
+func TestMalformedBundles(t *testing.T) {
+	ca := imagesigtest.NewCA(t)
+	ctx := context.Background()
+	key := imagesigtest.NewKeyPair(t)
+	keys := httptest.NewServer(&imagesigtest.KeyServer{Files: map[string][]byte{keyPath: key.PEM(t)}})
+	t.Cleanup(keys.Close)
+	keySigner, err := imagesig.ParseKeySigner(testRepo+"@main:cosign.pub", key.SHA256(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if keySigner, err = imagesig.LoadKey(ctx, nil, keys.URL, keySigner); err != nil {
+		t.Fatal(err)
+	}
+	signer := mustSigner(t, testRepo)
+	for name, raw := range malformedBundles(t, ca, imageDigest("image")) {
+		t.Run(name, func(t *testing.T) {
+			reg := imagesigtest.NewRegistry()
+			cl := serve(t, reg)
+			idx, amd := reg.PushIndex("latest")
+			reg.Attach(idx, raw)
+			var me *imagesig.MalformedError
+			for _, s := range []imagesig.Signer{signer, keySigner} {
+				if err := ca.Checker().Verify(ctx, cl, "ghcr.io", testRepo, idx, s); !errors.As(err, &me) {
+					t.Errorf("%s: %v, want a MalformedError", s.Spec(), err)
+				}
+			}
+			ref := "ghcr.io/" + testRepo + ":latest"
+			if _, err := ca.Checker().Resolve(ctx, cl, ref, signer); !errors.As(err, &me) {
+				t.Errorf("resolve: %v, want a MalformedError", err)
+			}
+			// The platform manifest is signed: the index's bundle does not hide it.
+			reg.Attach(amd, ca.Signature(t, imagesigtest.GoodCert(), amd))
+			if r, err := ca.Checker().Resolve(ctx, cl, ref, signer); err != nil || r.SignedDigest != amd {
+				t.Errorf("signed platform manifest: %+v %v", r, err)
+			}
+			// A good bundle after the malformed one.
+			reg.Attach(idx, ca.Signature(t, imagesigtest.GoodCert(), idx))
+			if err := ca.Checker().Verify(ctx, cl, "ghcr.io", testRepo, idx, signer); err != nil {
+				t.Errorf("good bundle beside a malformed one: %v", err)
+			}
+		})
+	}
+}
+
+// Signature data that does not get as far as a bundle or a classic signature
+// to verify: it is malformed too, for each kind of signer, and hides no good
+// signature, however much of it there is.
+func TestMalformedSignatureStorage(t *testing.T) {
+	ctx := context.Background()
+	classic := func(f *keyFixture, d string, i int, edit func(layer map[string]any)) {
+		tag := strings.Replace(d, ":", "-", 1) + ".sig"
+		f.signClassic(t, f.key, d, imagesigtest.Payload(fmt.Sprintf("%s:%d", f.image(), i), d))
+		var m map[string]any
+		if err := json.Unmarshal(f.reg.Manifests[tag], &m); err != nil {
+			t.Fatal(err)
+		}
+		layers := m["layers"].([]any)
+		edit(layers[len(layers)-1].(map[string]any))
+		f.reg.Manifests[tag], _ = json.Marshal(m)
+	}
+	annotation := func(v string) func(f *keyFixture, d string, i int) {
+		return func(f *keyFixture, d string, i int) {
+			classic(f, d, i, func(l map[string]any) {
+				l["annotations"] = map[string]any{"dev.cosignproject.cosign/signature": v}
+			})
+		}
+	}
+	for name, attach := range map[string]func(f *keyFixture, d string, i int){
+		"referrer not JSON": func(f *keyFixture, d string, i int) {
+			f.reg.AttachReferrer(d, fmt.Appendf(nil, "not json %d", i))
+		},
+		"referrer that differs from its digest": func(f *keyFixture, d string, i int) {
+			m := fmt.Appendf(nil, "{%d", i)
+			f.reg.AttachReferrer(d, m)
+			f.reg.Manifests[imagesigtest.Digest(m)] = []byte("{}")
+		},
+		"bundle not JSON": func(f *keyFixture, d string, i int) {
+			f.reg.Attach(d, fmt.Appendf(nil, "not json %d", i))
+		},
+		"bundle that differs from its digest": func(f *keyFixture, d string, i int) {
+			b := fmt.Appendf(nil, "{%d", i)
+			f.reg.Attach(d, b)
+			f.reg.Blobs[imagesigtest.Digest(b)] = []byte("<html>gateway error</html>")
+		},
+		"classic signature not base64": annotation("***"),
+		"classic signature empty":      annotation(""),
+		"classic payload that differs from its digest": func(f *keyFixture, d string, i int) {
+			classic(f, d, i, func(l map[string]any) { f.reg.Blobs[l["digest"].(string)] = []byte("{}") })
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newKeyFixture(t, "")
+			d := f.reg.PushImage("latest")
+			keySigner, err := imagesig.LoadKey(ctx, nil, f.base, f.signer(t))
+			if err != nil {
+				t.Fatal(err)
+			}
+			keyless := mustSigner(t, testRepo)
+			attach(f, d, 0)
+			for _, s := range []imagesig.Signer{keyless, keySigner} {
+				var me *imagesig.MalformedError
+				if err := f.checker().Verify(ctx, f.cl, "ghcr.io", testRepo, d, s); !errors.As(err, &me) {
+					t.Errorf("%s: %v, want a MalformedError", s.Spec(), err)
+				}
+			}
+			for i := range 40 { // more than the helper tries
+				attach(f, d, i+1)
+			}
+			payload, sig, cert := f.ca.ClassicKeyless(t, imagesigtest.GoodCert(), f.image(), d)
+			f.reg.AttachClassicKeyless(d, payload, sig, cert)
+			if err := f.checker().Verify(ctx, f.cl, "ghcr.io", testRepo, d, keyless); err != nil {
+				t.Errorf("good classic keyless signature after malformed data: %v", err)
+			}
+			f.reg.Attach(d, f.key.MessageBundle(t, d))
+			if err := f.checker().Verify(ctx, f.cl, "ghcr.io", testRepo, d, keySigner); err != nil {
+				t.Errorf("good key bundle after malformed data: %v", err)
+			}
+		})
+	}
+}
+
+// An attestation is readable as something other than a signature: an image
+// that has only that is unsigned.
+func TestAnAttestationIsNoSignature(t *testing.T) {
+	ca := imagesigtest.NewCA(t)
+	reg := imagesigtest.NewRegistry()
+	d := reg.PushImage("latest")
+	reg.Attach(d, ca.DSSEBundle(t, imagesigtest.GoodCert(), d, "https://spdx.dev/Document"))
+	if err := ca.Checker().Verify(context.Background(), serve(t, reg), "ghcr.io", testRepo, d, mustSigner(t, testRepo)); !errors.Is(err, imagesig.ErrNoSignature) {
+		t.Fatalf("%v, want ErrNoSignature", err)
+	}
+}
+
+// A signature by someone else on the index or on the platform manifest: the
+// image is not unsigned, although the other of the two is.
+func TestResolveWrongSignerOnOneManifest(t *testing.T) {
+	ca := imagesigtest.NewCA(t)
+	for _, onIndex := range []bool{true, false} {
+		reg := imagesigtest.NewRegistry()
+		subject, platform := reg.PushIndex("latest")
+		if !onIndex {
+			subject = platform
+		}
+		reg.Attach(subject, ca.Signature(t, imagesigtest.CertFor("someone/else"), subject))
+		_, err := ca.Checker().Resolve(context.Background(), serve(t, reg), "ghcr.io/"+testRepo+":latest", mustSigner(t, testRepo))
+		if !wrongSigner(err) {
+			t.Errorf("on the index %v: %v, want a wrong signer", onIndex, err)
+		}
 	}
 }
 
