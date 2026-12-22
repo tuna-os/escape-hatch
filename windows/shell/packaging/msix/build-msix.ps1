@@ -4,7 +4,8 @@
 # setup.iss and the MSI package. Writes OutputDirectory/FileName and prints
 # its full path. docs/msix.md describes the package and its open questions.
 #
-# The package layout is the bundle layout, unchanged:
+# The package layout is the bundle layout plus the tile assets, which the
+# staged native-package.json records:
 #
 #   <package root>\   Wootc.Shell.exe, wootc-engine.exe,
 #                     tunaos-media-helper.exe, tunaos-media-engine.exe,
@@ -91,6 +92,37 @@ try {
     $assetsLayout=Join-Path $layout 'Assets'
     [IO.Directory]::CreateDirectory($assetsLayout) | Out-Null
     Copy-Item -Path (Join-Path $assetsSource '*') -Destination $assetsLayout -Recurse -Force
+
+    # The app refuses a package that holds a file native-package.json does
+    # not record, so record the tile assets in the staging copy, and refuse
+    # any other difference. AppxManifest.xml stays unrecorded: Windows owns
+    # it, and both verifiers know it by name (ProtectedPackage.cs and
+    # native_package_store.go).
+    $tiles=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($tile in Get-ChildItem -LiteralPath $assetsSource -Recurse -File -Force) {
+        [void]$tiles.Add('Assets/' + [IO.Path]::GetRelativePath($assetsSource,$tile.FullName).Replace('\','/'))
+    }
+    $recordPath=Join-Path $layout 'native-package.json'
+    $record=Get-Content -LiteralPath $recordPath -Raw | ConvertFrom-Json -AsHashtable
+    $files=[Collections.Generic.SortedDictionary[string,string]]::new([StringComparer]::Ordinal)
+    foreach ($name in $record['files'].Keys) { $files.Add($name,$record['files'][$name]) }
+    $staged=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($file in Get-ChildItem -LiteralPath $layout -Recurse -File -Force) {
+        $relative=[IO.Path]::GetRelativePath($layout,$file.FullName).Replace('\','/')
+        if ($relative -ceq 'native-package.json') { continue }
+        if ($relative -ceq 'AppxManifest.xml' -and -not $files.ContainsKey($relative)) { continue }
+        $digest=(Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($tiles.Contains($relative)) { $files[$relative]=$digest }
+        if (-not $files.ContainsKey($relative)) { throw "native-package.json does not record the staged file $relative" }
+        if ($files[$relative] -cne $digest) { throw "The staged file $relative differs from its record in native-package.json" }
+        [void]$staged.Add($relative)
+    }
+    foreach ($name in $files.Keys) { if (-not $staged.Contains($name)) { throw "The package lacks the recorded file $name" } }
+    if ($files.Count -gt 4096) { throw 'The package exceeds the file limit of native-package.json' }
+    $record['files']=$files
+    $json=ConvertTo-Json -InputObject $record -Depth 4 -Compress
+    if ([Text.Encoding]::UTF8.GetByteCount($json) -gt 1048576) { throw 'native-package.json exceeds its size limit' }
+    [IO.File]::WriteAllText($recordPath,$json,[Text.UTF8Encoding]::new($false))
 
     [IO.Directory]::CreateDirectory($output) | Out-Null
     $msix=Join-Path $output $FileName

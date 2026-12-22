@@ -110,6 +110,8 @@
    * flavorMetadata is the reviewed primary flavor -> {desktop, edition} map.
    * isOffered is the caller's existing admission policy. Without it, target
    * records remain visible but are never selectable. No build gate is copied.
+   * heldReason returns the text for an offered image that is on hold, or null.
+   * A held image stays in the model as `held`, and is never selectable.
    */
   function validate(catalog, snapshot, options = {}) {
     object(catalog, ['schemaVersion', 'kind', 'catalogId', 'generatedAt', 'snapshotDigest', 'leaves'],
@@ -120,6 +122,7 @@
     if (catalog.snapshotDigest !== null && (typeof catalog.snapshotDigest !== 'string' || !DIGEST.test(catalog.snapshotDigest))) fail('invalid snapshotDigest');
     list(catalog.leaves, 1, 4096, 'catalog.leaves');
     if (options.isOffered !== undefined && typeof options.isOffered !== 'function') fail('isOffered must be a function');
+    if (options.heldReason !== undefined && typeof options.heldReason !== 'function') fail('heldReason must be a function');
     const targets = new Map();
     const hasTargets = catalog.leaves.some(leaf => leaf?.source?.kind === 'target');
     if (hasTargets) {
@@ -155,6 +158,7 @@
       let entry = null;
       let available = false;
       let selectable = false;
+      let held = false;
       let unavailableReason = null;
       if (leaf.source?.kind === 'target') {
         object(leaf.source, ['kind', 'targetKey'], ['kind', 'targetKey'], `${where}.source`);
@@ -172,9 +176,11 @@
         entry = freeze(clone(original));
         available = entry.availability?.available === true;
         const offered = typeof options.isOffered === 'function' && options.isOffered(entry) === true;
-        selectable = available && offered;
+        const onHold = (available && offered && options.heldReason?.(entry)) || null;
+        held = onHold !== null;
+        selectable = available && offered && !held;
         unavailableReason = !available ? 'This image is not currently available.' :
-          !offered ? 'This image is not offered by this deployment.' : null;
+          !offered ? 'This image is not offered by this deployment.' : onHold;
       } else if (leaf.source?.kind === 'preview') {
         object(leaf.source, ['kind', 'ref', 'platform', 'evidence'], ['kind', 'ref', 'platform', 'evidence'], `${where}.source`);
         if (options.previewOnly !== true) fail('preview leaves require preview_only=true');
@@ -207,7 +213,7 @@
       }
       return {
         id: leaf.id, source: clone(leaf.source), facets, notices: clone(leaf.notices),
-        entry, available, selectable, unavailableReason,
+        entry, available, selectable, held, unavailableReason,
         // Catalog-owned compatibility facts and acknowledgement text are part
         // of the identity's review evidence. Presentation labels are not.
         evidenceKey: canonical({ source: leaf.source, facets, notices: leaf.notices, entry }),

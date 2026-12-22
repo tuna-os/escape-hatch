@@ -2,19 +2,19 @@
   "version": 1,
   "images": [
     {
-      "name": "Dakota stable",
+      "name": "Bluefin",
       "image": "ghcr.io/projectbluefin/dakota:stable",
       "backend": "composefs",
       "published": true
     },
     {
-      "name": "Dakota NVIDIA",
+      "name": "Bluefin NVIDIA",
       "image": "ghcr.io/projectbluefin/dakota-nvidia:stable",
       "backend": "composefs",
       "published": true
     },
     {
-      "name": "Bluefin",
+      "name": "Bluefin Classic",
       "image": "ghcr.io/ublue-os/bluefin:stable",
       "backend": "ostree",
       "published": true

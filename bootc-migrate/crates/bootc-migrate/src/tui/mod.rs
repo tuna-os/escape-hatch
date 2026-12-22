@@ -1930,7 +1930,7 @@ mod tests {
         let index = app
             .image_choices
             .iter()
-            .position(|c| c.label == "Bluefin")
+            .position(|c| c.label == "Bluefin Classic")
             .unwrap();
         app.image_list_state.select(Some(index));
         let args = app.build_command_args();
@@ -2397,7 +2397,7 @@ mod tests {
         let mut app = app_on(Screen::SelectImage);
         let text = draw_to_text(&mut app);
         assert!(text.contains("Step 3 of 5"), "missing step:\n{text}");
-        assert!(text.contains("Dakota stable"), "missing target:\n{text}");
+        assert!(text.contains("Bluefin NVIDIA"), "missing target:\n{text}");
         assert!(
             app.image_choices.last().is_some_and(|c| c.custom),
             "missing custom row"

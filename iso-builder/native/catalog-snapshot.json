@@ -4,7 +4,7 @@
   "kind": "catalog-snapshot",
   "producerRevision": "tunaos.toml@d85db238f2c6738fe2493fcd4c380cc6a9fb2b67",
   "schemaVersion": 1,
-  "snapshotDigest": "sha256:f88769b599fb07b72f17198a82e73e0ba938af59e1a76c659ddff6c8a9fa6503",
+  "snapshotDigest": "sha256:54cf79ccd2440eb3f572a9f93dd4cd9fdb7ea344caf7686ba4bdf40e1f65a795",
   "targets": [
     {
       "availability": {
@@ -603,35 +603,21 @@
       },
       "qualification": {
         "browser": null,
-        "browserBuildReceiptDigest": null,
-        "buildOrigin": "browser",
-        "isoDigest": "sha256:ac338771766efd61aa9521318dd2f014def5fc6a77667ef0786de148bd0d1d0b",
-        "producer": {
-          "ref": "refs/heads/main",
-          "repository": "tuna-os/iso-builder",
-          "runAttempt": 1,
-          "runId": 43674618171,
-          "sha": "ead4c817dde6c7bdd2f2efae7ca1f32bef168978",
-          "workflow": ".github/workflows/ci.yml"
-        },
         "qualifiedAt": "2026-11-15T05:50:49Z",
-        "reason": null,
+        "reason": "installer-predates-tpm-fix",
         "receiptDigest": "sha256:21ef419ab304b44b9d797b1a5c10ad91d8234af3b0323c77250db96538d730a1",
-        "receiptImageDigest": "sha256:2baebd1f49974e0f14aa23c6037c5e7bbb5445dcec216231aee8a44870906013",
-        "receiptPlatform": "linux/amd64",
-        "receiptSchema": "BrowserIsoQualificationReceipt/v1",
         "resources": null,
-        "status": "qualified"
+        "status": "unqualified"
       },
       "required": true,
       "resolvedInputs": {
-        "configDigest": "sha256:5e08c3d22a29458132848c9b0e444987ab1dc0784abda39dc17b9ffc0d968952",
-        "engineRevision": "sha256:53f9d21b2cbc2d87cfb012ce613f6e9b7e94374c80ca20ead678d2ecadedc550",
-        "indexDigest": "sha256:0567f3e45afa18ea6715b64825230bea65f1f727d03b75cf00ba59c70e905dee",
-        "installerRevision": "sha256:ff28c254d0f0c3fc303cdcd2d7cae1632a55e6f92f1f887c4c6f00559d82417b",
-        "liveOverlayBaseDigest": "sha256:2baebd1f49974e0f14aa23c6037c5e7bbb5445dcec216231aee8a44870906013",
-        "liveOverlayDigest": "sha256:10da8af7e92100bc9a25b5ac4963df12a93dbeccc39efb1275356080837415dc",
-        "platformManifestDigest": "sha256:2baebd1f49974e0f14aa23c6037c5e7bbb5445dcec216231aee8a44870906013"
+        "configDigest": null,
+        "engineRevision": null,
+        "indexDigest": null,
+        "installerRevision": null,
+        "liveOverlayBaseDigest": null,
+        "liveOverlayDigest": null,
+        "platformManifestDigest": "sha256:a3adfa4dea0f438adfc130d15c027ac59bc88cc530882dbed0cdcee3a8f720ea"
       },
       "scheduled": true,
       "target": {
@@ -725,35 +711,20 @@
       },
       "qualification": {
         "browser": null,
-        "browserBuildReceiptDigest": null,
-        "buildOrigin": "browser",
-        "inheritedFrom": "albacore:gnome:linux/amd64",
-        "isoDigest": "sha256:908220ccbbfba16476295fbc1b84adc2b095ed3c32514469953a8a59a322523c",
-        "producer": {
-          "ref": "refs/heads/main",
-          "repository": "tuna-os/iso-builder",
-          "runAttempt": 1,
-          "runId": 43670624774,
-          "sha": "ead4c817dde6c7bdd2f2efae7ca1f32bef168978",
-          "workflow": ".github/workflows/ci.yml"
-        },
         "qualifiedAt": "2026-11-15T04:38:54Z",
-        "reason": null,
+        "reason": "installer-predates-tpm-fix",
         "receiptDigest": "sha256:a209a7af9028514c7163da046c37143c7f50ff7fbe3bb486036f7c9a800597e0",
-        "receiptImageDigest": "sha256:78f440ed6ac6646e2c9f957f1b808f642f18a4d3fdf3b48a74597c607c32585b",
-        "receiptPlatform": "linux/amd64",
-        "receiptSchema": "BrowserIsoQualificationReceipt/v1",
         "resources": null,
-        "status": "qualified"
+        "status": "unqualified"
       },
       "required": true,
       "resolvedInputs": {
         "configDigest": "sha256:547bc2d1a919a916687cd2429231e4653dd2f161d96a219ff622d1f396992aea",
-        "engineRevision": "sha256:53f9d21b2cbc2d87cfb012ce613f6e9b7e94374c80ca20ead678d2ecadedc550",
+        "engineRevision": null,
         "indexDigest": "sha256:e6d35ee0cd47390d2cc46c72c7012237c9dc55449cc44983489b0e526ab43cbc",
-        "installerRevision": "sha256:ff28c254d0f0c3fc303cdcd2d7cae1632a55e6f92f1f887c4c6f00559d82417b",
-        "liveOverlayBaseDigest": "sha256:f62c9054077327e2a887f1b1239b071241594b3ef8f43b3d4e58510ddc537a29",
-        "liveOverlayDigest": "sha256:fada10f1a8d17fe67c0fcfe288ffbe4b910d19fb4d37cc015e2121e8665f3c0f",
+        "installerRevision": null,
+        "liveOverlayBaseDigest": null,
+        "liveOverlayDigest": null,
         "platformManifestDigest": "sha256:f62c9054077327e2a887f1b1239b071241594b3ef8f43b3d4e58510ddc537a29"
       },
       "scheduled": true,
@@ -794,35 +765,21 @@
       },
       "qualification": {
         "browser": null,
-        "browserBuildReceiptDigest": null,
-        "buildOrigin": "browser",
-        "isoDigest": "sha256:908220ccbbfba16476295fbc1b84adc2b095ed3c32514469953a8a59a322523c",
-        "producer": {
-          "ref": "refs/heads/main",
-          "repository": "tuna-os/iso-builder",
-          "runAttempt": 1,
-          "runId": 43670624774,
-          "sha": "ead4c817dde6c7bdd2f2efae7ca1f32bef168978",
-          "workflow": ".github/workflows/ci.yml"
-        },
         "qualifiedAt": "2026-11-15T04:38:54Z",
-        "reason": null,
+        "reason": "installer-predates-tpm-fix",
         "receiptDigest": "sha256:a209a7af9028514c7163da046c37143c7f50ff7fbe3bb486036f7c9a800597e0",
-        "receiptImageDigest": "sha256:78f440ed6ac6646e2c9f957f1b808f642f18a4d3fdf3b48a74597c607c32585b",
-        "receiptPlatform": "linux/amd64",
-        "receiptSchema": "BrowserIsoQualificationReceipt/v1",
         "resources": null,
-        "status": "qualified"
+        "status": "unqualified"
       },
       "required": true,
       "resolvedInputs": {
-        "configDigest": "sha256:f1aee71cefa0d8f6f12ae000ec9539f0bacaabb9f1eaf462a6e4cf0afc0f8e5f",
-        "engineRevision": "sha256:53f9d21b2cbc2d87cfb012ce613f6e9b7e94374c80ca20ead678d2ecadedc550",
-        "indexDigest": "sha256:e138e22fa4c36662fea3fa0faa0bb20de9adfb962f85eaeec73ddf2e8db2191f",
-        "installerRevision": "sha256:ff28c254d0f0c3fc303cdcd2d7cae1632a55e6f92f1f887c4c6f00559d82417b",
-        "liveOverlayBaseDigest": "sha256:78f440ed6ac6646e2c9f957f1b808f642f18a4d3fdf3b48a74597c607c32585b",
-        "liveOverlayDigest": "sha256:cc0c93a606729617215a6bc5e8326ae30c93bdeb7c3df7b7a2e86d5eaa8fb5a9",
-        "platformManifestDigest": "sha256:78f440ed6ac6646e2c9f957f1b808f642f18a4d3fdf3b48a74597c607c32585b"
+        "configDigest": null,
+        "engineRevision": null,
+        "indexDigest": null,
+        "installerRevision": null,
+        "liveOverlayBaseDigest": null,
+        "liveOverlayDigest": null,
+        "platformManifestDigest": "sha256:a6eeef1c3742d3fe1589559f2549d2cb7e85e1e0c8bed470279628d4bd4ff0c0"
       },
       "scheduled": true,
       "target": {
@@ -2662,35 +2619,21 @@
       },
       "qualification": {
         "browser": null,
-        "browserBuildReceiptDigest": null,
-        "buildOrigin": "browser",
-        "isoDigest": "sha256:6f47af6c4f9b44216897505ea646e6526b4852c2499c408467438a444af3be58",
-        "producer": {
-          "ref": "refs/heads/main",
-          "repository": "tuna-os/iso-builder",
-          "runAttempt": 1,
-          "runId": 43584675354,
-          "sha": "45ed4096c85058c31b209c5e454a3fb2961b49fe",
-          "workflow": ".github/workflows/ci.yml"
-        },
         "qualifiedAt": "2026-11-14T11:48:51Z",
-        "reason": null,
+        "reason": "installer-predates-tpm-fix",
         "receiptDigest": "sha256:888c426bba0656175af39b65062a248d6390fd29d56af18936e1359ec9497508",
-        "receiptImageDigest": "sha256:7acb965e3f090275692e96255a5ba9d2f180840879cfc484a2c8a149f6a20eac",
-        "receiptPlatform": "linux/amd64",
-        "receiptSchema": "BrowserIsoQualificationReceipt/v1",
         "resources": null,
-        "status": "qualified"
+        "status": "unqualified"
       },
       "required": true,
       "resolvedInputs": {
-        "configDigest": "sha256:fdd19167f3c54f54db509a9711fba31b4986a4578077fc7c27ab432bf0b9ff45",
-        "engineRevision": "sha256:c8009911f5b2e75ec33a40811dc047bf9545b91a604356f2b85631e1c323da9d",
-        "indexDigest": "sha256:9d0ac62c72b497eab5b42abf3fa26b663e3cef7076e7c3324927ce6957d30a89",
-        "installerRevision": "sha256:ff28c254d0f0c3fc303cdcd2d7cae1632a55e6f92f1f887c4c6f00559d82417b",
-        "liveOverlayBaseDigest": "sha256:7acb965e3f090275692e96255a5ba9d2f180840879cfc484a2c8a149f6a20eac",
-        "liveOverlayDigest": "sha256:b065a066dabb8790602a9ee70e7c7fd99b311354e7f6592c7a13b0de630479d2",
-        "platformManifestDigest": "sha256:7acb965e3f090275692e96255a5ba9d2f180840879cfc484a2c8a149f6a20eac"
+        "configDigest": null,
+        "engineRevision": null,
+        "indexDigest": null,
+        "installerRevision": null,
+        "liveOverlayBaseDigest": null,
+        "liveOverlayDigest": null,
+        "platformManifestDigest": "sha256:1acf8f0e04057087f9afca5a08526dc2cf1a3a616e2748e4c5933e8c39b2084f"
       },
       "scheduled": true,
       "target": {
@@ -3852,35 +3795,21 @@
       },
       "qualification": {
         "browser": null,
-        "browserBuildReceiptDigest": null,
-        "buildOrigin": "browser",
-        "isoDigest": "sha256:3c4d6c8c1cecb65c966e06b0b3de74f3604526e959c4369d0de3bc67aabafbc7",
-        "producer": {
-          "ref": "refs/heads/main",
-          "repository": "tuna-os/iso-builder",
-          "runAttempt": 1,
-          "runId": 43356248300,
-          "sha": "6bd608d7067bf42f7c8f8d0f03b44a434d335ce3",
-          "workflow": ".github/workflows/ci.yml"
-        },
         "qualifiedAt": "2026-11-13T04:56:46Z",
-        "reason": null,
+        "reason": "installer-predates-tpm-fix",
         "receiptDigest": "sha256:457a32f2779daab469c4257cfe466e521906991c88788c8210c91119d410d919",
-        "receiptImageDigest": "sha256:a2d5f1c8a8cc42021b79368eddd7e064629fdf33daed9196d4f88721153835f3",
-        "receiptPlatform": "linux/amd64",
-        "receiptSchema": "BrowserIsoQualificationReceipt/v1",
         "resources": null,
-        "status": "qualified"
+        "status": "unqualified"
       },
       "required": true,
       "resolvedInputs": {
-        "configDigest": "sha256:4f6538360b484607f00a39925d2de24a0cf2c4a52a4a528ffb175a1ea62f9873",
-        "engineRevision": "sha256:399389ecea74de0b9fe8495766a6e33a3592675e2106600f90ea44ae023a1bdd",
-        "indexDigest": "sha256:b1403d9643374dbd844e3797240d16eab733c708fcef1c257ac419d579c8cf2b",
-        "installerRevision": "sha256:ff28c254d0f0c3fc303cdcd2d7cae1632a55e6f92f1f887c4c6f00559d82417b",
-        "liveOverlayBaseDigest": "sha256:a2d5f1c8a8cc42021b79368eddd7e064629fdf33daed9196d4f88721153835f3",
-        "liveOverlayDigest": "sha256:5093ff3e17ef842e817ce526230ffbefd3b558a05d5d2ce81ededa1478aee593",
-        "platformManifestDigest": "sha256:a2d5f1c8a8cc42021b79368eddd7e064629fdf33daed9196d4f88721153835f3"
+        "configDigest": null,
+        "engineRevision": null,
+        "indexDigest": null,
+        "installerRevision": null,
+        "liveOverlayBaseDigest": null,
+        "liveOverlayDigest": null,
+        "platformManifestDigest": "sha256:00c8ae055bedc0b2b62e03205df1fd80edc620028ae71621d292c2473fbb32d9"
       },
       "scheduled": true,
       "target": {
@@ -4136,35 +4065,21 @@
       },
       "qualification": {
         "browser": null,
-        "browserBuildReceiptDigest": null,
-        "buildOrigin": "browser",
-        "isoDigest": "sha256:43cfbb779ef84c05671f3fe855cc0492c5d4c3bccb72cb3835503f0a20b03160",
-        "producer": {
-          "ref": "refs/heads/main",
-          "repository": "tuna-os/iso-builder",
-          "runAttempt": 1,
-          "runId": 42255145643,
-          "sha": "5d689907e09034c0fa492f673dc3a718b3a9a3cc",
-          "workflow": ".github/workflows/ci.yml"
-        },
         "qualifiedAt": "2026-11-06T18:54:48Z",
-        "reason": null,
+        "reason": "installer-predates-tpm-fix",
         "receiptDigest": "sha256:5cd515187c02a10271a95c1b34a299c7fb60c475fa6162139e6d347c51cb2738",
-        "receiptImageDigest": "sha256:037c8821c2afc4bb21dc701ae9c4729b014abfe732573c033be624b46fb2ee05",
-        "receiptPlatform": "linux/amd64",
-        "receiptSchema": "BrowserIsoQualificationReceipt/v1",
         "resources": null,
-        "status": "qualified"
+        "status": "unqualified"
       },
       "required": true,
       "resolvedInputs": {
-        "configDigest": "sha256:f6683333033ea45404d1e0f299550bb9ae91a422673eabefbb37403b54c25a8d",
-        "engineRevision": "sha256:ca5a07efa6b4dbb145d15c32a777de34c3d9a984f83f6fe8e236ffe5a9038aad",
-        "indexDigest": "sha256:6298fcb3fd7f1ccbfdf3492e32a6cef73dc1dc5f3826d48bf7c99028b1a87e2b",
-        "installerRevision": "sha256:ff28c254d0f0c3fc303cdcd2d7cae1632a55e6f92f1f887c4c6f00559d82417b",
-        "liveOverlayBaseDigest": "sha256:037c8821c2afc4bb21dc701ae9c4729b014abfe732573c033be624b46fb2ee05",
-        "liveOverlayDigest": "sha256:7df8a3b3082add514a9fc8991182e2958a0805bcfae51f7b1944ab0c82a71fac",
-        "platformManifestDigest": "sha256:037c8821c2afc4bb21dc701ae9c4729b014abfe732573c033be624b46fb2ee05"
+        "configDigest": null,
+        "engineRevision": null,
+        "indexDigest": null,
+        "installerRevision": null,
+        "liveOverlayBaseDigest": null,
+        "liveOverlayDigest": null,
+        "platformManifestDigest": "sha256:72abf96acb9b4f8f4615bf64159eafa94363e56238ac427063c56274d4dd93d7"
       },
       "scheduled": true,
       "target": {
@@ -4902,35 +4817,20 @@
       },
       "qualification": {
         "browser": null,
-        "browserBuildReceiptDigest": null,
-        "buildOrigin": "browser",
-        "inheritedFrom": "flounder-sid:gnome:linux/amd64",
-        "isoDigest": "sha256:82b5a8305c4e5bc9964c84b20957774a2a958034977a6452994e8056569e8ff4",
-        "producer": {
-          "ref": "refs/heads/main",
-          "repository": "tuna-os/iso-builder",
-          "runAttempt": 1,
-          "runId": 43575869836,
-          "sha": "f36f468b14e4bfbcb3bfe5ce77273101d5155959",
-          "workflow": ".github/workflows/ci.yml"
-        },
         "qualifiedAt": "2026-11-14T09:52:49Z",
-        "reason": null,
+        "reason": "installer-predates-tpm-fix",
         "receiptDigest": "sha256:98492a120626e3b295448d98556ac37ce39eb8023dac061e4f6bdb3134beda4a",
-        "receiptImageDigest": "sha256:c5f41b2b548dacfc61c3c4cf88d79de581ff1fd49187fa4068084e1de512b1e4",
-        "receiptPlatform": "linux/amd64",
-        "receiptSchema": "BrowserIsoQualificationReceipt/v1",
         "resources": null,
-        "status": "qualified"
+        "status": "unqualified"
       },
       "required": true,
       "resolvedInputs": {
         "configDigest": "sha256:c1f5c579d7d5463e5a3ae037cd1c7e1537bd5f9188e63dbdb6dec24cc70a1383",
-        "engineRevision": "sha256:2aafadae4f9a2c830d6152e26aa074ee897cd65a4a0a118f4f888556fe215a55",
+        "engineRevision": null,
         "indexDigest": "sha256:9bb0323f01ce87ec9f8eb153085db4937c9f2f3bc03171867c80f178ceac2bd5",
-        "installerRevision": "sha256:ff28c254d0f0c3fc303cdcd2d7cae1632a55e6f92f1f887c4c6f00559d82417b",
-        "liveOverlayBaseDigest": "sha256:e9024c7f365a4c63e88f13122df89b66533e3ecaf35792cbe9836d035f721960",
-        "liveOverlayDigest": "sha256:23ffafb6dfa40662b957e7666737530404db82e405688b083f0ececb60f4e8a1",
+        "installerRevision": null,
+        "liveOverlayBaseDigest": null,
+        "liveOverlayDigest": null,
         "platformManifestDigest": "sha256:e9024c7f365a4c63e88f13122df89b66533e3ecaf35792cbe9836d035f721960"
       },
       "scheduled": true,
@@ -4971,35 +4871,21 @@
       },
       "qualification": {
         "browser": null,
-        "browserBuildReceiptDigest": null,
-        "buildOrigin": "browser",
-        "isoDigest": "sha256:82b5a8305c4e5bc9964c84b20957774a2a958034977a6452994e8056569e8ff4",
-        "producer": {
-          "ref": "refs/heads/main",
-          "repository": "tuna-os/iso-builder",
-          "runAttempt": 1,
-          "runId": 43575869836,
-          "sha": "f36f468b14e4bfbcb3bfe5ce77273101d5155959",
-          "workflow": ".github/workflows/ci.yml"
-        },
         "qualifiedAt": "2026-11-14T09:52:49Z",
-        "reason": null,
+        "reason": "installer-predates-tpm-fix",
         "receiptDigest": "sha256:98492a120626e3b295448d98556ac37ce39eb8023dac061e4f6bdb3134beda4a",
-        "receiptImageDigest": "sha256:c5f41b2b548dacfc61c3c4cf88d79de581ff1fd49187fa4068084e1de512b1e4",
-        "receiptPlatform": "linux/amd64",
-        "receiptSchema": "BrowserIsoQualificationReceipt/v1",
         "resources": null,
-        "status": "qualified"
+        "status": "unqualified"
       },
       "required": true,
       "resolvedInputs": {
-        "configDigest": "sha256:0cdf61101dd6cf21cc204c99b39f0d040eaa1b25d2ced3abcce5d8c2e034785f",
-        "engineRevision": "sha256:2aafadae4f9a2c830d6152e26aa074ee897cd65a4a0a118f4f888556fe215a55",
-        "indexDigest": "sha256:01084281ba2e2f1a9b8dbbf35c3d8f4504a72a406bcf8071dd386f4573a2e310",
-        "installerRevision": "sha256:ff28c254d0f0c3fc303cdcd2d7cae1632a55e6f92f1f887c4c6f00559d82417b",
-        "liveOverlayBaseDigest": "sha256:c5f41b2b548dacfc61c3c4cf88d79de581ff1fd49187fa4068084e1de512b1e4",
-        "liveOverlayDigest": "sha256:cf34bb1c3f4191ba97b6302789a3e18ba14b317971beeb931505c9b492cda4a6",
-        "platformManifestDigest": "sha256:c5f41b2b548dacfc61c3c4cf88d79de581ff1fd49187fa4068084e1de512b1e4"
+        "configDigest": null,
+        "engineRevision": null,
+        "indexDigest": null,
+        "installerRevision": null,
+        "liveOverlayBaseDigest": null,
+        "liveOverlayDigest": null,
+        "platformManifestDigest": "sha256:1b590cf73c056e5fde760395c4c1dbada8783b986cd2178ec9c075d2859e6456"
       },
       "scheduled": true,
       "target": {
@@ -6112,35 +5998,21 @@
       },
       "qualification": {
         "browser": null,
-        "browserBuildReceiptDigest": null,
-        "buildOrigin": "browser",
-        "isoDigest": "sha256:aba6124e6cc99f9a945bc852a68800389d2677b5cbc0490950068d9f4e0e1fda",
-        "producer": {
-          "ref": "refs/heads/main",
-          "repository": "tuna-os/iso-builder",
-          "runAttempt": 1,
-          "runId": 43189769843,
-          "sha": "8908022434d08fe8ba3c603eb24aebbad4332e31",
-          "workflow": ".github/workflows/ci.yml"
-        },
         "qualifiedAt": "2026-11-12T10:36:12Z",
-        "reason": null,
+        "reason": "installer-predates-tpm-fix",
         "receiptDigest": "sha256:afbf6cc65fd841cad1cbbc8f508048bddd4ce7e5b288e4c03e962834dc7f6990",
-        "receiptImageDigest": "sha256:fae8a52a6ba28ca7a2bdb4a6b14f574947ddd275038ade3f21b32b763d4cf9c4",
-        "receiptPlatform": "linux/amd64",
-        "receiptSchema": "BrowserIsoQualificationReceipt/v1",
         "resources": null,
-        "status": "qualified"
+        "status": "unqualified"
       },
       "required": true,
       "resolvedInputs": {
-        "configDigest": "sha256:5517e7996dbcfe3b16f6a4b106a8b604a7b79a93c4eb801d6d1a5d45b946d1c7",
-        "engineRevision": "sha256:0d7d21ccf19fb0b6f8578f34bcc085578ee698ea2db6f075e255ea992599d26a",
-        "indexDigest": "sha256:2689524279e30ef7969a6b1230459c6b86a3399211b209fa3bf4e9454f502a5f",
-        "installerRevision": "sha256:ff28c254d0f0c3fc303cdcd2d7cae1632a55e6f92f1f887c4c6f00559d82417b",
-        "liveOverlayBaseDigest": "sha256:fae8a52a6ba28ca7a2bdb4a6b14f574947ddd275038ade3f21b32b763d4cf9c4",
-        "liveOverlayDigest": "sha256:b7a11d52258d9038bb53ab367857c1ffe952a621b51376a8c8e7925cbc8ecb5b",
-        "platformManifestDigest": "sha256:fae8a52a6ba28ca7a2bdb4a6b14f574947ddd275038ade3f21b32b763d4cf9c4"
+        "configDigest": null,
+        "engineRevision": null,
+        "indexDigest": null,
+        "installerRevision": null,
+        "liveOverlayBaseDigest": null,
+        "liveOverlayDigest": null,
+        "platformManifestDigest": "sha256:c1158f9d0d7050d915e137b562526e6cf06ccd0a67bdc253864d75a3c3715f76"
       },
       "scheduled": true,
       "target": {
@@ -7357,7 +7229,7 @@
       "qualification": {
         "browser": null,
         "qualifiedAt": null,
-        "reason": "inherited-live-overlay-stale",
+        "reason": "installer-predates-tpm-fix",
         "receiptDigest": null,
         "resources": null,
         "status": "unqualified"
@@ -7410,35 +7282,21 @@
       },
       "qualification": {
         "browser": null,
-        "browserBuildReceiptDigest": null,
-        "buildOrigin": "browser",
-        "isoDigest": "sha256:d25cd3b19f1a07a325e531a9aa6a76c8154f848028f305e6234aa5ad3ccd85a9",
-        "producer": {
-          "ref": "refs/heads/main",
-          "repository": "tuna-os/iso-builder",
-          "runAttempt": 1,
-          "runId": 42193686727,
-          "sha": "e4ea9748a0f9bea4d800465f51fec9e72c96b42c",
-          "workflow": ".github/workflows/ci.yml"
-        },
         "qualifiedAt": "2026-11-06T10:52:25Z",
-        "reason": null,
+        "reason": "installer-predates-tpm-fix",
         "receiptDigest": "sha256:b498c186bd64b6de251b70dddb329ad90021f53d85d795009cb68f6667085dd8",
-        "receiptImageDigest": "sha256:b71d6ab6e652624676803bfc2f04b985a88c48aa138be84eef42fe5a222d83eb",
-        "receiptPlatform": "linux/amd64",
-        "receiptSchema": "BrowserIsoQualificationReceipt/v1",
         "resources": null,
-        "status": "qualified"
+        "status": "unqualified"
       },
       "required": true,
       "resolvedInputs": {
-        "configDigest": "sha256:9e1990c1a2fc2615bce8eba94ebe29bbf949278310626b7e77364b553faa7080",
-        "engineRevision": "sha256:ca5a07efa6b4dbb145d15c32a777de34c3d9a984f83f6fe8e236ffe5a9038aad",
-        "indexDigest": "sha256:244496340ec984f13ce038ca195ad724f5505cfb7cc415af80776ea8def5d0d1",
-        "installerRevision": "sha256:ff28c254d0f0c3fc303cdcd2d7cae1632a55e6f92f1f887c4c6f00559d82417b",
-        "liveOverlayBaseDigest": "sha256:b71d6ab6e652624676803bfc2f04b985a88c48aa138be84eef42fe5a222d83eb",
-        "liveOverlayDigest": "sha256:8317c1621a3a569553317f157a742cb19973e17cd4eb861168eba4e1a401ae61",
-        "platformManifestDigest": "sha256:b71d6ab6e652624676803bfc2f04b985a88c48aa138be84eef42fe5a222d83eb"
+        "configDigest": null,
+        "engineRevision": null,
+        "indexDigest": null,
+        "installerRevision": null,
+        "liveOverlayBaseDigest": null,
+        "liveOverlayDigest": null,
+        "platformManifestDigest": "sha256:b38a410cb398e176a013d44c82929f9c841a69bb32f913aa5450c9af1f9c96f2"
       },
       "scheduled": true,
       "target": {
@@ -8384,35 +8242,21 @@
       },
       "qualification": {
         "browser": null,
-        "browserBuildReceiptDigest": null,
-        "buildOrigin": "browser",
-        "isoDigest": "sha256:6a80a046ca5cceede2bf284c5b75f55b1725b9d4ec2847cbba4ffb8566b2ce1b",
-        "producer": {
-          "ref": "refs/heads/main",
-          "repository": "tuna-os/iso-builder",
-          "runAttempt": 1,
-          "runId": 43156118769,
-          "sha": "d29b5e92b1b5340de08079bf223e3cd18a93ba11",
-          "workflow": ".github/workflows/ci.yml"
-        },
         "qualifiedAt": "2026-11-12T06:15:55Z",
-        "reason": null,
+        "reason": "installer-predates-tpm-fix",
         "receiptDigest": "sha256:30b0bfaade815d07faee41f0c9d8737ff908e344e49280782f1ced05e63e88de",
-        "receiptImageDigest": "sha256:c847dcdc74d0521adec00c2fac7020fdcc4b6ea27e9c239df6cccf859be2c014",
-        "receiptPlatform": "linux/amd64",
-        "receiptSchema": "BrowserIsoQualificationReceipt/v1",
         "resources": null,
-        "status": "qualified"
+        "status": "unqualified"
       },
       "required": true,
       "resolvedInputs": {
-        "configDigest": "sha256:15b2a2e874dcd12697a4bf803c73bb0517300be4491736b988051d0cf9730913",
-        "engineRevision": "sha256:0d7d21ccf19fb0b6f8578f34bcc085578ee698ea2db6f075e255ea992599d26a",
-        "indexDigest": "sha256:3c2556edc8e56a5de29e57868d3820107e4e7efc7f4fecb4c5600dddd023b0db",
-        "installerRevision": "sha256:ff28c254d0f0c3fc303cdcd2d7cae1632a55e6f92f1f887c4c6f00559d82417b",
-        "liveOverlayBaseDigest": "sha256:c847dcdc74d0521adec00c2fac7020fdcc4b6ea27e9c239df6cccf859be2c014",
-        "liveOverlayDigest": "sha256:b8120174d410b850c045f0cfa7c88a247204e2e3ecbdbc089568d24cd5ca49c6",
-        "platformManifestDigest": "sha256:c847dcdc74d0521adec00c2fac7020fdcc4b6ea27e9c239df6cccf859be2c014"
+        "configDigest": null,
+        "engineRevision": null,
+        "indexDigest": null,
+        "installerRevision": null,
+        "liveOverlayBaseDigest": null,
+        "liveOverlayDigest": null,
+        "platformManifestDigest": "sha256:90a62cc9133a2aace9b2c4e09e1e19d0e846754004c58d4e822587b91dabf1fe"
       },
       "scheduled": true,
       "target": {
@@ -9384,35 +9228,21 @@
       },
       "qualification": {
         "browser": null,
-        "browserBuildReceiptDigest": null,
-        "buildOrigin": "browser",
-        "isoDigest": "sha256:12d82aeea8f16ef2ea4bba0c733b7726193c42507c09faf0014dee2ed528bac9",
-        "producer": {
-          "ref": "refs/heads/main",
-          "repository": "tuna-os/iso-builder",
-          "runAttempt": 1,
-          "runId": 43156104464,
-          "sha": "d29b5e92b1b5340de08079bf223e3cd18a93ba11",
-          "workflow": ".github/workflows/ci.yml"
-        },
         "qualifiedAt": "2026-11-12T06:26:19Z",
-        "reason": null,
+        "reason": "installer-predates-tpm-fix",
         "receiptDigest": "sha256:d47c04b794c9b4ea35aa56ddd10a8f2d8988a894f5948404428afe96d5e78a91",
-        "receiptImageDigest": "sha256:0b6b3e023ea9b92b99b79024db89a890e8f75e91245a0d2708037b0f6dfaa148",
-        "receiptPlatform": "linux/amd64",
-        "receiptSchema": "BrowserIsoQualificationReceipt/v1",
         "resources": null,
-        "status": "qualified"
+        "status": "unqualified"
       },
       "required": true,
       "resolvedInputs": {
-        "configDigest": "sha256:0ecfaedb02ae31049c6c891f65600de52de4a6f4e69eceeb3f4c83bae7be67be",
-        "engineRevision": "sha256:0d7d21ccf19fb0b6f8578f34bcc085578ee698ea2db6f075e255ea992599d26a",
-        "indexDigest": "sha256:5c9579b9dd4d1524b2cc741c3bfc83a6c43815fe2fccb7b9c6ee11cc3c5d2ac6",
-        "installerRevision": "sha256:ff28c254d0f0c3fc303cdcd2d7cae1632a55e6f92f1f887c4c6f00559d82417b",
-        "liveOverlayBaseDigest": "sha256:0b6b3e023ea9b92b99b79024db89a890e8f75e91245a0d2708037b0f6dfaa148",
-        "liveOverlayDigest": "sha256:90e6df75917bd45e40ebcda96fcdb4dd1915fd9e1b4ea0c4dbabdc2b5a1ad1bb",
-        "platformManifestDigest": "sha256:0b6b3e023ea9b92b99b79024db89a890e8f75e91245a0d2708037b0f6dfaa148"
+        "configDigest": null,
+        "engineRevision": null,
+        "indexDigest": null,
+        "installerRevision": null,
+        "liveOverlayBaseDigest": null,
+        "liveOverlayDigest": null,
+        "platformManifestDigest": "sha256:5fc74f9ea9ca92d70e70d06219236b5a44011bfbab9f4b2fa8301ef0e6576c4c"
       },
       "scheduled": true,
       "target": {
@@ -9507,7 +9337,7 @@
       "qualification": {
         "browser": null,
         "qualifiedAt": null,
-        "reason": "inherited-live-overlay-stale",
+        "reason": "installer-predates-tpm-fix",
         "receiptDigest": null,
         "resources": null,
         "status": "unqualified"
@@ -9560,35 +9390,21 @@
       },
       "qualification": {
         "browser": null,
-        "browserBuildReceiptDigest": null,
-        "buildOrigin": "browser",
-        "isoDigest": "sha256:bb68387f392860560a0320552c5046bf3fac0d335441991c8bbf09cb45ecf0ee",
-        "producer": {
-          "ref": "refs/heads/main",
-          "repository": "tuna-os/iso-builder",
-          "runAttempt": 1,
-          "runId": 42936641805,
-          "sha": "bc990cb4a2598e9386945fdf8174f10675cc29a1",
-          "workflow": ".github/workflows/ci.yml"
-        },
         "qualifiedAt": "2026-11-11T03:07:30Z",
-        "reason": null,
+        "reason": "installer-predates-tpm-fix",
         "receiptDigest": "sha256:5017c5b42e6a3749919c5fdc384992876e9ed274fbdf13240454df7f9a2dab72",
-        "receiptImageDigest": "sha256:5edcb582bc2a86d932aab2b8ca3c6d27ecb88608573cda3883fcbfc15922177c",
-        "receiptPlatform": "linux/amd64",
-        "receiptSchema": "BrowserIsoQualificationReceipt/v1",
         "resources": null,
-        "status": "qualified"
+        "status": "unqualified"
       },
       "required": true,
       "resolvedInputs": {
-        "configDigest": "sha256:0ba29e87e0401d4c181a8d843f78f973ed8f210778f9ea6f9bab417a80f06f4b",
-        "engineRevision": "sha256:5f2b637d06bf2d954e71bff4f362586e880ffa183c7e841789334ccf09786d17",
+        "configDigest": null,
+        "engineRevision": null,
         "indexDigest": null,
-        "installerRevision": "sha256:ff28c254d0f0c3fc303cdcd2d7cae1632a55e6f92f1f887c4c6f00559d82417b",
-        "liveOverlayBaseDigest": "sha256:5edcb582bc2a86d932aab2b8ca3c6d27ecb88608573cda3883fcbfc15922177c",
-        "liveOverlayDigest": "sha256:7c8908dbb6aa9adc291b6b7732bf338ad64ba40141d12db26b1f1a9deb581b8c",
-        "platformManifestDigest": "sha256:5edcb582bc2a86d932aab2b8ca3c6d27ecb88608573cda3883fcbfc15922177c"
+        "installerRevision": null,
+        "liveOverlayBaseDigest": null,
+        "liveOverlayDigest": null,
+        "platformManifestDigest": "sha256:fcf592d52cd3c16e3cb60d952a31bd1018a86b558406670c90ef87adb00662d6"
       },
       "scheduled": true,
       "target": {
@@ -12292,35 +12108,21 @@
       },
       "qualification": {
         "browser": null,
-        "browserBuildReceiptDigest": null,
-        "buildOrigin": "browser",
-        "isoDigest": "sha256:b89810de251bd5e795e348a33929209a1ae14ec6d0587ba16cf8b1f8d4f9bc47",
-        "producer": {
-          "ref": "refs/heads/main",
-          "repository": "tuna-os/iso-builder",
-          "runAttempt": 1,
-          "runId": 43435708021,
-          "sha": "d9caeb74007553b3fce16ae846e0863eab7da36f",
-          "workflow": ".github/workflows/ci.yml"
-        },
         "qualifiedAt": "2026-11-13T15:41:35Z",
-        "reason": null,
+        "reason": "installer-predates-tpm-fix",
         "receiptDigest": "sha256:813854e8ba9646f8ba52fa4f2bbdec5a1dcb44619950f036511424952c5f20c0",
-        "receiptImageDigest": "sha256:e604d63099bacd621e26ea04fcb8973d1a25fa2d2c0692bf1cac14ffd886fdec",
-        "receiptPlatform": "linux/amd64",
-        "receiptSchema": "BrowserIsoQualificationReceipt/v1",
         "resources": null,
-        "status": "qualified"
+        "status": "unqualified"
       },
       "required": true,
       "resolvedInputs": {
-        "configDigest": "sha256:4f5c8e12f8a9cbab0f599b739266a73b8e9ee0de44707c8cc190128156c08fba",
-        "engineRevision": "sha256:399389ecea74de0b9fe8495766a6e33a3592675e2106600f90ea44ae023a1bdd",
-        "indexDigest": "sha256:fb5515e8352c50d057ccf957fe9b548f415a507c44ede0f93001eb8932f0d6f9",
-        "installerRevision": "sha256:ff28c254d0f0c3fc303cdcd2d7cae1632a55e6f92f1f887c4c6f00559d82417b",
-        "liveOverlayBaseDigest": "sha256:e604d63099bacd621e26ea04fcb8973d1a25fa2d2c0692bf1cac14ffd886fdec",
-        "liveOverlayDigest": "sha256:b648c9756f292c5bfde83600a9a5a420dbf900762e76928235e902130fc9ac21",
-        "platformManifestDigest": "sha256:e604d63099bacd621e26ea04fcb8973d1a25fa2d2c0692bf1cac14ffd886fdec"
+        "configDigest": null,
+        "engineRevision": null,
+        "indexDigest": null,
+        "installerRevision": null,
+        "liveOverlayBaseDigest": null,
+        "liveOverlayDigest": null,
+        "platformManifestDigest": "sha256:260d88d701fbd7d93c5245decbe69f920c30b47b546027229106471ed1020d45"
       },
       "scheduled": true,
       "target": {
@@ -12414,35 +12216,20 @@
       },
       "qualification": {
         "browser": null,
-        "browserBuildReceiptDigest": null,
-        "buildOrigin": "browser",
-        "inheritedFrom": "yellowfin:gnome:linux/amd64",
-        "isoDigest": "sha256:ed605fb99c95707e2b52f87f3e981029d555d8337016d71d6d0291c9fb82a6f7",
-        "producer": {
-          "ref": "refs/heads/main",
-          "repository": "tuna-os/iso-builder",
-          "runAttempt": 1,
-          "runId": 42433495020,
-          "sha": "47d73427cbc09559c2112b649701207a40e4cb71",
-          "workflow": ".github/workflows/ci.yml"
-        },
         "qualifiedAt": "2026-11-08T03:11:11Z",
-        "reason": null,
+        "reason": "installer-predates-tpm-fix",
         "receiptDigest": "sha256:27ca38794686c4a40fee4ebf80ac5d42bc4ecbf73e9999915f96fef0a07049ed",
-        "receiptImageDigest": "sha256:04aa1acf6115143eaa0674d04edb6f3cc5c4222e4fe01831b238324748b5a786",
-        "receiptPlatform": "linux/amd64",
-        "receiptSchema": "BrowserIsoQualificationReceipt/v1",
         "resources": null,
-        "status": "qualified"
+        "status": "unqualified"
       },
       "required": true,
       "resolvedInputs": {
         "configDigest": "sha256:a10ca4aca6df3a717a40aa5aa384fe51630c0b770c0cf369a15906f3eca691fa",
-        "engineRevision": "sha256:2b47b4b078edd5172b4d920a4863d269fd45a5905c1bfb859e91ab9c071c23f5",
+        "engineRevision": null,
         "indexDigest": "sha256:f474c039d23bb478cc0d0e3a8f04da6a4cdc5c86c2af1708032796165c2f3662",
-        "installerRevision": "sha256:ff28c254d0f0c3fc303cdcd2d7cae1632a55e6f92f1f887c4c6f00559d82417b",
-        "liveOverlayBaseDigest": "sha256:445cc6ed2eb4f9c974f11da282db2909b6e1b48b583314112a9e963ccea4b22e",
-        "liveOverlayDigest": "sha256:204aeac62fa71d2a95ec63411892a1cd3e887915f5cb98604539345f4516760e",
+        "installerRevision": null,
+        "liveOverlayBaseDigest": null,
+        "liveOverlayDigest": null,
         "platformManifestDigest": "sha256:445cc6ed2eb4f9c974f11da282db2909b6e1b48b583314112a9e963ccea4b22e"
       },
       "scheduled": true,
@@ -12483,35 +12270,21 @@
       },
       "qualification": {
         "browser": null,
-        "browserBuildReceiptDigest": null,
-        "buildOrigin": "browser",
-        "isoDigest": "sha256:ed605fb99c95707e2b52f87f3e981029d555d8337016d71d6d0291c9fb82a6f7",
-        "producer": {
-          "ref": "refs/heads/main",
-          "repository": "tuna-os/iso-builder",
-          "runAttempt": 1,
-          "runId": 42433495020,
-          "sha": "47d73427cbc09559c2112b649701207a40e4cb71",
-          "workflow": ".github/workflows/ci.yml"
-        },
         "qualifiedAt": "2026-11-08T03:11:11Z",
-        "reason": null,
+        "reason": "installer-predates-tpm-fix",
         "receiptDigest": "sha256:27ca38794686c4a40fee4ebf80ac5d42bc4ecbf73e9999915f96fef0a07049ed",
-        "receiptImageDigest": "sha256:04aa1acf6115143eaa0674d04edb6f3cc5c4222e4fe01831b238324748b5a786",
-        "receiptPlatform": "linux/amd64",
-        "receiptSchema": "BrowserIsoQualificationReceipt/v1",
         "resources": null,
-        "status": "qualified"
+        "status": "unqualified"
       },
       "required": true,
       "resolvedInputs": {
-        "configDigest": "sha256:1f0e8b00eb48b0960a5e983ad7b556ec1c223934c9c08ee6cac4cc3649df610c",
-        "engineRevision": "sha256:2b47b4b078edd5172b4d920a4863d269fd45a5905c1bfb859e91ab9c071c23f5",
+        "configDigest": null,
+        "engineRevision": null,
         "indexDigest": null,
-        "installerRevision": "sha256:ff28c254d0f0c3fc303cdcd2d7cae1632a55e6f92f1f887c4c6f00559d82417b",
-        "liveOverlayBaseDigest": "sha256:04aa1acf6115143eaa0674d04edb6f3cc5c4222e4fe01831b238324748b5a786",
-        "liveOverlayDigest": "sha256:99585c88442b91202f314e4e151f49b93c1419d252720401436b5269c3918a17",
-        "platformManifestDigest": "sha256:04aa1acf6115143eaa0674d04edb6f3cc5c4222e4fe01831b238324748b5a786"
+        "installerRevision": null,
+        "liveOverlayBaseDigest": null,
+        "liveOverlayDigest": null,
+        "platformManifestDigest": "sha256:ce2efebe74f2ff4a43456501dbd2cb32c05d0cc0ddec0f91c5da57d913a4038d"
       },
       "scheduled": true,
       "target": {

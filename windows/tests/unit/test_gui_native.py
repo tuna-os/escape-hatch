@@ -780,6 +780,73 @@ class MsixChecklistTests(unittest.TestCase):
         self.assertNotEqual(run(''), 0)
 
 
+class MsixReadinessWarningTests(unittest.TestCase):
+    """An MSIX run that misses readiness says what the guest shows, in one
+    annotation, and the original failure stands."""
+    REPORTER = ROOT / 'tests/e2e/lib/result-runner.sh'
+
+    def warn(self, qga):
+        return subprocess.run(['bash', '-c', f"set -euo pipefail; source '{self.REPORTER}'; source '{MSIX_MODULE}'; "
+                               f'qga_powershell() {{ {qga}; }}; msix_readiness_warning'],
+                              text=True, capture_output=True)
+
+    def annotation(self, result):
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = [l for l in result.stdout.splitlines() if l.startswith('::')]
+        self.assertEqual(len(lines), 1, result.stdout)
+        self.assertTrue(lines[0].startswith('::warning::'))
+        return lines[0]
+
+    def test_the_guest_answer_becomes_one_escaped_warning(self):
+        line = self.annotation(self.warn(
+            "printf 'processes: shell=1 engine=0\\r\\nshell-env: WOOTC_E2E_DRIVE=1 WOOTC_PRELOAD=0\\r\\n"
+            "unrecorded: refused=1 (Assets/100%%.png)\\r\\n'"))
+        for part in ('shell=1 engine=0', 'shell-env: WOOTC_E2E_DRIVE=1 WOOTC_PRELOAD=0', 'refused=1 (Assets/100%25.png)'):
+            self.assertIn(part, line)
+
+    def test_a_failed_query_still_warns_and_returns_success(self):
+        line = self.annotation(self.warn("printf 'guest agent unavailable\\n'; return 37"))
+        self.assertIn('guest agent unavailable', line)
+        self.assertIn('shell-env: unavailable', line)
+
+    def test_the_runner_warns_before_it_reports_the_missed_readiness(self):
+        runner = (ROOT / 'tests/e2e/run-e2e.sh').read_text()
+        self.assertEqual(runner.count('msix_readiness_warning'), 1)
+        missed = runner.index("if ! qga_read 'C:\\wootc\\e2e-ready.json'")
+        warned = runner.index('msix_readiness_warning')
+        self.assertLess(missed, warned)
+        self.assertLess(warned, runner.index('fail "$GUI_PROCESS.exe did not render within'))
+
+
+class MsixPackageRulesTests(unittest.TestCase):
+    """The shell, the engine, the install test and the E2E query hold the same
+    list of files that Windows owns, and the same package folder."""
+    CS = (ROOT / 'shell/Wootc.Shell.Native/ProtectedPackage.cs').read_text()
+    GO = (ROOT / 'app/native_package_store.go').read_text()
+    OWNED = ['AppxManifest.xml', 'AppxBlockMap.xml', 'AppxSignature.p7x', '[Content_Types].xml',
+             'AppxMetadata/CodeIntegrity.cat']
+
+    def quoted(self, text, start, end):
+        body = text[text.index(start) + len(start):]
+        return re.findall(r"""["']([^"']+)["']""", body[:body.index(end)])
+
+    def test_every_list_of_windows_owned_files_is_the_same(self):
+        self.assertEqual(self.quoted(self.CS, 'string[] StoreOwnedFiles =', '};'), self.OWNED)
+        self.assertEqual(self.quoted(self.GO, 'var storeOwnedFiles = []string{', '\n}'), self.OWNED)
+        install = (ROOT / 'shell/packaging/msix/test-msix-install.ps1').read_text()
+        self.assertEqual(self.quoted(install, '$owned=@(', ')'), self.OWNED)
+        self.assertEqual(self.quoted(MSIX_MODULE.read_text(), '$owned = ', '\n'), self.OWNED)
+
+    def test_the_shell_and_the_engine_name_the_same_package_folder(self):
+        for cs, go in (('StorePackagesFolder = @', 'storePackagesFolder = '), ('StorePackagePrefix = ', 'storePackagePrefix  = '),
+                       ('StorePackageSuffix = ', 'storePackageSuffix  = ')):
+            shell_value = re.search(re.escape(cs) + r'"([^"]+)"', self.CS)[1]
+            engine_value = re.search(re.escape(go) + r'["`]([^"`]+)["`]', self.GO)[1]
+            self.assertEqual(shell_value, engine_value)
+        family = re.search(r'StorePackageSuffix = "__([^"]+)"', self.CS)[1]
+        self.assertTrue(FAMILY.endswith('_' + family))
+
+
 class MsixWiringTests(unittest.TestCase):
     RUNNER = (ROOT / 'tests/e2e/run-e2e.sh').read_text()
     SHELL_SOURCE = (ROOT / 'shell/Wootc.Shell/MainWindow.xaml.cs').read_text()

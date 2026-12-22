@@ -4,7 +4,7 @@
   "rootBinding": "",
   "rootScope": "none",
   "catalogueSource": "embedded",
-  "catalogueMetadataSha256": "78d8dd380b3b87b5263d7f1060b63cc1096d3995941629e38d8cc058eca3cc74",
+  "catalogueMetadataSha256": "7750982e3b9b941ba490051496427f3f7869d73e6e6f353ccda23e14c59dd2db",
   "policySource": "default",
   "policy": {
     "channel": "alpha",
@@ -47,7 +47,7 @@
     {
       "image": {
         "id": "bluefin",
-        "name": "Bluefin",
+        "name": "Bluefin Classic",
         "emoji": "🐟",
         "logo": "https://raw.githubusercontent.com/projectbluefin/common/cc74c4edd754ab269c6be49e6265a42f690e30e7/system_files/bluefin/usr/share/pixmaps/fedora-logo-icon.png",
         "color": "#3550ec",
@@ -55,7 +55,7 @@
         "desktop": "gnome",
         "desktopName": "GNOME",
         "imageRef": "ghcr.io/ublue-os/bluefin:stable",
-        "description": "The next generation Linux workstation — Bluefin's current release.",
+        "description": "The older, Fedora-based version of Bluefin.",
         "bootloader": "grub2",
         "composeFs": false,
         "family": "fedora",
@@ -360,7 +360,7 @@
     {
       "image": {
         "id": "dakota",
-        "name": "Dakota",
+        "name": "Bluefin",
         "emoji": "🐬",
         "logo": "https://raw.githubusercontent.com/projectbluefin/common/cc74c4edd754ab269c6be49e6265a42f690e30e7/system_files/bluefin/usr/share/pixmaps/fedora-logo-icon.png",
         "color": "#3550ec",
@@ -368,7 +368,7 @@
         "desktop": "gnome",
         "desktopName": "GNOME",
         "imageRef": "ghcr.io/projectbluefin/dakota:stable",
-        "description": "The next version of Bluefin.",
+        "description": "The next generation Linux workstation — the current version of Bluefin.",
         "bootloader": "systemd-boot",
         "composeFs": true,
         "family": "fedora",
@@ -383,7 +383,7 @@
     {
       "image": {
         "id": "dakota-nvidia",
-        "name": "Dakota (NVIDIA)",
+        "name": "Bluefin (NVIDIA)",
         "emoji": "🐬",
         "logo": "https://raw.githubusercontent.com/projectbluefin/common/cc74c4edd754ab269c6be49e6265a42f690e30e7/system_files/bluefin/usr/share/pixmaps/fedora-logo-icon.png",
         "color": "#3550ec",
@@ -391,7 +391,7 @@
         "desktop": "gnome",
         "desktopName": "GNOME",
         "imageRef": "ghcr.io/projectbluefin/dakota-nvidia:stable",
-        "description": "Dakota for NVIDIA graphics cards, with the NVIDIA driver. Experimental: not fully tested yet.",
+        "description": "Bluefin for NVIDIA graphics cards, with the NVIDIA driver. Experimental: not fully tested yet.",
         "bootloader": "systemd-boot",
         "composeFs": true,
         "family": "fedora",
@@ -415,7 +415,7 @@
         "desktop": "tuna",
         "desktopName": "Tuna Desktop",
         "imageRef": "ghcr.io/tuna-os/ohio:stable",
-        "description": "Dakota with Tuna Desktop instead of GNOME Shell.",
+        "description": "Bluefin with Tuna Desktop instead of GNOME Shell.",
         "bootloader": "systemd-boot",
         "composeFs": true,
         "family": "custom",
@@ -579,6 +579,8 @@
         "id": "flounder-gnome",
         "name": "Flounder",
         "emoji": "🐡",
+        "logo": "https://raw.githubusercontent.com/tuna-os/tunaOS/d12a9bc6b393793ade6caffdf4616086c916cf78/installer-medium/frontends/gnome/app-icon/fish.svg",
+        "color": "#2f9e8f",
         "base": "Debian 13 Trixie",
         "desktop": "gnome",
         "desktopName": "GNOME",
@@ -623,7 +625,7 @@
     {
       "image": {
         "id": "bluefin-nvidia-open",
-        "name": "Bluefin (NVIDIA)",
+        "name": "Bluefin Classic (NVIDIA)",
         "emoji": "🐧",
         "logo": "https://raw.githubusercontent.com/projectbluefin/common/cc74c4edd754ab269c6be49e6265a42f690e30e7/system_files/bluefin/usr/share/pixmaps/fedora-logo-icon.png",
         "color": "#3550ec",
@@ -631,7 +633,7 @@
         "desktop": "gnome",
         "desktopName": "GNOME",
         "imageRef": "ghcr.io/ublue-os/bluefin-nvidia-open:stable",
-        "description": "Bluefin for NVIDIA RTX 20-series, GTX 16-series and newer, with the open driver.",
+        "description": "Bluefin Classic for NVIDIA RTX 20-series, GTX 16-series and newer, with the open driver.",
         "bootloader": "grub2",
         "composeFs": false,
         "family": "fedora",

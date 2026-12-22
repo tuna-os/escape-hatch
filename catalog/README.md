@@ -237,7 +237,7 @@ other products.
 |---|---|---|---|
 | TunaOS (`imageRef` starts with `ghcr.io/tuna-os/`) | "TunaOS `desktopName` (`distinguisher` base)" | "Based on `base`" | "TunaOS GNOME (Fedora base)", "Based on Fedora 44" |
 | TunaOS, the only image with its desktop | "TunaOS `desktopName`" | "Based on `base`" | "TunaOS Tuna Desktop", "Based on GNOME OS (composefs)" |
-| Other products (Bluefin, Aurora, Bazzite, Dakota) | "`name`" | "`desktopName`, based on `base`" | "Bluefin", "GNOME, based on Universal Blue (Fedora)" |
+| Other products (Bluefin, Bluefin Classic, Aurora, Bazzite) | "`name`" | "`desktopName`, based on `base`" | "Bluefin Classic", "GNOME, based on Universal Blue (Fedora)" |
 
 - `name` is the code name of a TunaOS image, for example "Bonito". It is never
   in the title or the subtitle. An app can show it as small detail text, for

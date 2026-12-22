@@ -79,3 +79,24 @@ setup() {
     block=$(sed -n '/if ! compose_up_windows; then/,/^fi$/p' "$E2E")
     echo "$block" | grep -q 'exit 1'
 }
+
+@test "a failed podman-compose install shows its error and falls back" {
+    # The install is pinned by hash (#118). A changed package must leave a trace.
+    local bash_bin
+    bash_bin=$(command -v bash)
+    mkdir "$BATS_TEST_TMPDIR/bin"
+    printf '#!%s\necho "HASH-MISMATCH $*" >&2\nexit 1\n' "$bash_bin" > "$BATS_TEST_TMPDIR/bin/python3"
+    chmod +x "$BATS_TEST_TMPDIR/bin/python3"
+    {
+        echo 'set -euo pipefail; info() { echo "$*"; }; warn() { echo "WARN $*"; }'
+        echo 'DOCKER=podman; SCRIPT_DIR=/e2e'
+        sed -n '/^# Bootstrap podman-compose/,/^\$COMPOSE /p' "$E2E" | sed '$d'
+        echo 'echo "COMPOSE=$COMPOSE"'
+    } > "$BATS_TEST_TMPDIR/bootstrap.sh"
+    # Only the stub is on PATH: the host may have a podman-compose of its own.
+    HOME="$BATS_TEST_TMPDIR" PATH="$BATS_TEST_TMPDIR/bin" run "$bash_bin" "$BATS_TEST_TMPDIR/bootstrap.sh"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"HASH-MISMATCH"*"--require-hashes"* ]]
+    [[ "$output" == *"WARN "* ]]
+    [[ "$output" == *"COMPOSE=podman compose"* ]]
+}
