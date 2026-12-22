@@ -211,7 +211,7 @@ pub fn readiness_issues(report: &PreflightReport) -> Vec<String> {
     // shim, and the firmware asks once to trust that key.
     if secure_boot_key_may_need_enrolling(report) {
         issues.push(
-            "Secure Boot is on. If the new system is signed with its own key, as Dakota is, \
+            "Secure Boot is on. If the new system is signed with its own key, as Bluefin is, \
              the next start shows a blue \"Perform MOK management\" screen once, to approve \
              that key. The end of the migration draws each screen and gives the password. If \
              you miss it, the old system starts, and the screen comes back on the next restart."
@@ -651,6 +651,9 @@ mod tests {
         assert!(secure_boot_key_may_need_enrolling(&r));
         let before = readiness_issues(&healthy()).len();
         assert_eq!(readiness_issues(&r).len(), before + 1);
+        // The image list has no "Dakota" row.
+        let issues = readiness_issues(&r);
+        assert!(!issues.iter().any(|i| i.contains("Dakota")), "{issues:?}");
         assert_eq!(gate(&r, false, false), MigrationGate::Proceed);
         r.esp_ready_for_systemd_boot = false;
         assert!(!secure_boot_key_may_need_enrolling(&r));

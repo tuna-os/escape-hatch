@@ -107,7 +107,7 @@ def test_offers_name_the_desktop_first_for_tunaos_and_the_product_otherwise():
     by_id = {o.id: o for o in load_offers()}
     bonito, bluefin, ohio = by_id["bonito-gnome"], by_id["bluefin"], by_id["ohio"]
     assert (bonito.title, bonito.subtitle) == ("TunaOS GNOME (Fedora base)", "Based on Fedora 44")
-    assert (bluefin.title, bluefin.subtitle) == ("Bluefin", "GNOME, based on Universal Blue (Fedora)")
+    assert (bluefin.title, bluefin.subtitle) == ("Bluefin Classic", "GNOME, based on Universal Blue (Fedora)")
     assert ohio.title == "TunaOS Tuna Desktop"
     # The code name is small print only: never in the title or the subtitle.
     assert "Bonito" in bonito.code_name and bluefin.code_name == ""
@@ -118,9 +118,9 @@ def test_offers_name_the_desktop_first_for_tunaos_and_the_product_otherwise():
     assert (tuna.title, tuna.subtitle) == ("TunaOS Niri", "Based on Arch Linux")
     bare = Offer("x", "Marlin", "", "ghcr.io/tuna-os/marlin:niri")
     assert (bare.title, bare.subtitle, bare.code_name) == ("TunaOS Marlin", "", "")
-    other = Offer("x", "Dakota", "", DAKOTA, desktop_name="GNOME")
-    assert (other.title, other.subtitle) == ("Dakota", "GNOME")
-    assert Offer("x", "Dakota", "", DAKOTA, base="Fedora").subtitle == "Based on Fedora"
+    other = Offer("x", "Bluefin", "", DAKOTA, desktop_name="GNOME")
+    assert (other.title, other.subtitle) == ("Bluefin", "GNOME")
+    assert Offer("x", "Bluefin", "", DAKOTA, base="Fedora").subtitle == "Based on Fedora"
 
 
 def test_offer_titles_are_unique():
@@ -750,7 +750,7 @@ def test_dismissed_password_for_migration(host, run_until, monkeypatch):
     flow, ctl = reviewed(host, run_until)
     flow.proceed()
     monkeypatch.setenv("FAKE_HOST_PKEXEC", "dismiss")
-    ctl.start("Dakota")
+    ctl.start("Bluefin")
     run_until(lambda: flow.step is not MigrateStep.RUNNING)
     assert (flow.step, flow.failure) == (MigrateStep.FAILED, Failure.PERMISSION)
     assert flow.failure_text[1] == strings.MIGRATE_PERMISSION

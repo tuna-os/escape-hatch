@@ -41,6 +41,13 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
   that only root can write. The repair also no longer follows a link at the
   name of its temporary file (Upstream-PR: projectbluefin/media-writer#535).
 
+### Changed
+
+- The image list uses the names that upstream uses. `dakota:stable` is now
+  "Bluefin", `dakota-nvidia:stable` is "Bluefin NVIDIA" and the Fedora-based
+  `bluefin:stable` is "Bluefin Classic". The image references are the same.
+  The messages and the guides use these names too.
+
 ### Added
 
 - `scan --json` carries the verdict (`compatible`, `issues`) and what the move
@@ -158,6 +165,9 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
   repair class is `container-labels`. It changes podman's `db.sql`, and
   containers/storage's `containers.json` and `layers.json`, for the system
   storage and each user's storage. A BoltDB podman database is reported, not changed.
+- The first-boot repair no longer fails when a user's container storage is a
+  link to a folder of another owner. It leaves that folder alone and names
+  the link in the log.
 
 ### Fixed (btrfs on LUKS, #167 B3/B4)
 - On btrfs on dm-crypt (LUKS), the composefs store lives in an ext4

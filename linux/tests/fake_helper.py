@@ -11,7 +11,9 @@ Environment:
   FAKE_HELPER_FAIL       "<subcommand>:<error kind>", e.g. "build:network" or "check-image:signature"
   FAKE_HELPER_DELAY      seconds between progress events (default 0.02)
   FAKE_HELPER_ISO_BYTES  size of the fake ISO (default 2 MiB)
-  FAKE_HELPER_BUILD_SIGNER  the repository that build --bootables reports as the signer
+  FAKE_HELPER_BUILD_SIGNER  the repository that build --bootables/--image reports as the signer
+                            ("none": build --image reports no signature)
+  FAKE_HELPER_DIGEST     the platform digest that --image finds (a moved tag)
 """
 
 import argparse
@@ -162,6 +164,32 @@ def bootables(listing, signer=""):
          method="keyless", signedDigest=digest, platformDigest=digest)
 
 
+# Custom images and the repository that signed each one (None: unsigned).
+FAKE_IMAGES = {"ghcr.io/fake/own-os": "fake/own-os", "quay.io/fake/own-os": "fake/own-os",
+               "ghcr.io/fake/images/own-os": "fake/own-os", "ghcr.io/fake/unsigned-os": None}
+
+
+def custom_image(image, spec, signer=""):
+    """The `signature` event of `--image --signed-by`, or the refusal of an
+    image that the named repository did not sign."""
+    name, _, tag = image.partition(":")
+    if name not in FAKE_IMAGES:
+        fail("usage", "This image was not found. Check the name, and that the image is public.")
+    named, _, branch = spec.partition("@")
+    signed_by = FAKE_IMAGES[name]
+    fields = {"signedBy": named, "signedByUrl": f"https://github.com/{named}", "branch": branch or "main",
+              "method": "keyless"}
+    if signed_by is None or signed_by.lower() != named.lower():
+        reason = "unsigned" if signed_by is None else "other-signer"
+        emit("error", kind="signature", message=f"{reason}: {named} did not sign this image.", reason=reason, **fields)
+        sys.exit(1)
+    if signer == "none":
+        return
+    digest = os.environ.get("FAKE_HELPER_DIGEST") or "sha256:" + hashlib.sha256(name.encode()).hexdigest()
+    fields["signedBy"] = signer or named
+    emit("signature", image=f"{name}:{tag or 'latest'}", signedDigest=digest, platformDigest=digest, **fields)
+
+
 FAKE_SYSTEMS = [
     {"id": "fake-core", "name": "Fake Core Desktop", "summary": "A sealed desktop for tests.", "desktop": "gnome",
      "base": "Debian", "experimental": True, "note": "Its installer is plain text.",
@@ -200,20 +228,27 @@ def cmd_system(args):
 
 
 def cmd_check_image(args):
-    if not args.bootables:
-        fail("usage", "the fake check-image takes --bootables only", 2)
-    log(f"checking bootables listing {args.bootables}")
+    if bool(args.bootables) == bool(args.image) or bool(args.image) != bool(args.signed_by):
+        fail("usage", "the fake check-image takes --bootables, or --image with --signed-by", 2)
+    log(f"checking {args.bootables or args.image}")
     delay()
-    bootables(args.bootables)
+    if args.image:
+        custom_image(args.image, args.signed_by)
+    else:
+        bootables(args.bootables)
 
 
 def cmd_build(args):
-    if sum(map(bool, (args.target, args.request, args.bootables))) != 1:
-        fail("usage", "build needs --target, --request or --bootables", 2)
+    if sum(map(bool, (args.target, args.request, args.bootables, args.image))) != 1:
+        fail("usage", "build needs --target, --request, --bootables or --image", 2)
+    if bool(args.image) != bool(args.signed_by):
+        fail("usage", "--image and --signed-by go together", 2)
+    if args.image:
+        custom_image(args.image, args.signed_by, os.environ.get("FAKE_HELPER_BUILD_SIGNER", ""))
     if args.bootables:
         bootables(args.bootables, os.environ.get("FAKE_HELPER_BUILD_SIGNER", ""))
     size = int(os.environ.get("FAKE_HELPER_ISO_BYTES", str(2 * 1024 * 1024)))
-    log(f"building {args.target or args.request or args.bootables} -> {args.out}")
+    log(f"building {args.target or args.request or args.bootables or args.image} -> {args.out}")
     # Forward compatibility: unknown events and stray lines must be ignored.
     emit("future-event", detail="ignored by protocol v1 GUIs")
     print("not json", flush=True)
@@ -304,11 +339,15 @@ def main():
     p.add_argument("--target")
     p.add_argument("--request")
     p.add_argument("--bootables")
+    p.add_argument("--image")
+    p.add_argument("--signed-by")
     p.add_argument("--out", required=True)
     p.add_argument("--workdir")
     p.add_argument("--flatpaks")
     p = sub.add_parser("check-image", parents=[common])
     p.add_argument("--bootables")
+    p.add_argument("--image")
+    p.add_argument("--signed-by")
     sub.add_parser("systems", parents=[common])
     p = sub.add_parser("system", parents=[common])
     p.add_argument("--id")

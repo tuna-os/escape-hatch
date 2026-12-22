@@ -14,6 +14,25 @@ HARNESS = (ROOT / "tests/run-e2e.sh").read_text()
 
 
 class HarnessRegressions(unittest.TestCase):
+    def test_a_move_that_the_app_did_not_finish_fails_the_cell(self):
+        # app_drive always exits 0, so the app's own RESULT line decides.
+        start = HARNESS.index('    if [ "$E2E_APP_MOVE" = 1 ]; then\n        app_drive move')
+        block = HARNESS[start : HARNESS.index("\n    fi\n", start) + 8]
+        for output, expected in (
+            ("RESULT ok moved to Bonito", 0),
+            ("RESULT fail the move ended at failed", 1),
+            ("error: no display", 1),
+        ):
+            with self.subTest(output), tempfile.TemporaryDirectory() as directory:
+                script = block.replace("/tmp/", f"{directory}/")
+                subprocess.run(
+                    ["bash", "-c", "app_drive() { echo \"$OUTPUT\"; }\nfetch_app_shots() { :; }\n" + script],
+                    env={**os.environ, "E2E_APP_MOVE": "1", "VM_TARGET_IMAGE": "x", "OUTPUT": output},
+                    check=True,
+                    capture_output=True,
+                )
+                self.assertEqual(Path(directory, "e2e-migrate.rc").read_text(), f"MIGRATE_RC={expected}\n")
+
     def test_a_tool_that_reads_stdin_cannot_end_the_health_check(self):
         # The real assert_system_healthy, with ssh replaced by a local shell
         # and a health script whose first command drains stdin, as ausearch does.
@@ -525,6 +544,49 @@ class KnownFlakeSignature(unittest.TestCase):
             retry.index(f"rm -f {checkpoint}"), retry.index("./tests/run-e2e.sh")
         )
 
+    def test_harness_decides_the_signature_opt_out_from_the_target(self):
+        # The matrix, the single-cell workflow and the `just e2e*` recipes all
+        # run run-e2e.sh. It decides alone, so no caller can forget to opt out.
+        migration_step = HARNESS.index('step "=== Running migration inside VM ==="')
+        start = HARNESS.index('if [ "$IS_PACKAGE_INSTALL" = true ]; then', migration_step)
+        end = HARNESS.index("\n# #256:", start)
+        command_builder = HARNESS[start:end]
+        self.assertIn('ssh $SSH_OPTS root@localhost "$MIGRATE_CMD"', HARNESS[end:])
+
+        opt_out = "BOOTC_MIGRATE_ALLOW_UNSIGNED"
+        script = "\n".join(
+            [
+                "IS_PACKAGE_INSTALL=false",
+                "E2E_PACKAGE_CROSS_FAMILY=0",
+                'VM_TARGET_IMAGE="$1"',
+                'E2E_MODE="$2"',
+                command_builder,
+                'printf "%s\\n" "$MIGRATE_CMD"',
+            ]
+        )
+        clean_env = {k: v for k, v in os.environ.items() if k != opt_out}
+        for target, opted_out in [
+            ("ghcr.io/projectbluefin/dakota:stable", True),
+            ("ghcr.io/projectbluefin/utah:testing", True),
+            ("ghcr.io/bootcrew/opensuse-bootc:latest", True),
+            ("ghcr.io/tuna-os-fork/marlin:gnome", True),
+            ("ghcr.io/tuna-os/marlin:gnome", False),
+        ]:
+            for mode in ["composefs-migrate", "tui-migrate"]:
+                # An exported variable must not weaken the check either.
+                for env in [clean_env, {**clean_env, opt_out: "1"}]:
+                    with self.subTest(target=target, mode=mode, exported=opt_out in env):
+                        command = subprocess.run(
+                            ["bash", "-euc", script, "bash", target, mode],
+                            env=env,
+                            capture_output=True,
+                            text=True,
+                            check=True,
+                        ).stdout
+                        self.assertEqual(command.startswith(f"{opt_out}=1 "), opted_out)
+                        self.assertEqual(command.count(opt_out), int(opted_out))
+                        self.assertIn(f"--target-image {target} ", command)
+
 
 class FailedUnitAllowances(unittest.TestCase):
     """The health check reports a known failure without counting it."""
@@ -871,6 +933,135 @@ class FailureTriageAnnotations(unittest.TestCase):
                 self.assertEqual(out, [self.PREFIX + line for line in expected])
                 self.assertIn("cell", summary)
                 self.assertNotIn(self.PREFIX, summary)
+
+
+class SlowAppInstall(unittest.TestCase):
+    """A first-boot app install that is still running is not a broken boot."""
+
+    HEALTH = (ROOT / "tests/e2e-health.sh").read_text()
+    INSTALL = "flatpak-preinstall.service"
+    QUEUED = "11 multi-user.target start waiting\n12 graphical.target start waiting\n"
+
+    def section(self, number):
+        start = self.HEALTH.index(f"# ---- {number}. ")
+        return self.HEALTH[start : self.HEALTH.index("\n# ---- ", start) + 1]
+
+    def run_boot_checks(self, waits, jobs="", failed=(), inactive=()):
+        """Run the real boot, failed-unit and graphical checks with stubs.
+
+        waits: the answer of each `is-system-running --wait`; "" is a wait
+        that ran out. Returns the exit status, the output and the number of
+        waits.
+        """
+        stubs = """set -u
+fail=0
+bad() { echo "FAIL: $*"; fail=1; }
+ok() { echo "OK: $*"; }
+timeout() { shift; "$@"; }
+sleep() { command sleep 0.05; }
+DEFAULT_ALLOWED_FAILED_UNITS=""
+systemctl() {
+    case "$*" in
+        "is-system-running --wait")
+            echo x >> "$STUB/waits"
+            n=$(wc -l < "$STUB/waits")
+            state=$(sed -n "${n}p" "$STUB/states")
+            [ -n "$state" ] || return 124
+            echo "$state" ;;
+        is-system-running) echo starting ;;
+        list-jobs*) cat "$STUB/jobs" ;;
+        list-units*failed*) cat "$STUB/failed" ;;
+        get-default) echo graphical.target ;;
+        "show -p Id --value display-manager.service") echo gdm.service ;;
+        is-active*) ! grep -qxF "${*: -1}" "$STUB/inactive" ;;
+    esac
+}
+journalctl() { :; }
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            for name, lines in (
+                ("states", waits),
+                ("failed", [f"{unit} loaded failed failed" for unit in failed]),
+                ("inactive", inactive),
+            ):
+                Path(directory, name).write_text("".join(f"{line}\n" for line in lines))
+            Path(directory, "jobs").write_text(jobs)
+            script = Path(directory, "run.sh")
+            script.write_text(
+                stubs + self.section(1) + self.section(2) + self.section(4) + 'exit "$fail"\n'
+            )
+            proc = subprocess.run(
+                ["bash", str(script)],
+                env={**os.environ, "STUB": directory, "TMPDIR": directory},
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=60,
+            )
+            count = len(Path(directory, "waits").read_text().splitlines())
+        return proc.returncode, proc.stdout + proc.stderr, count
+
+    def test_a_slow_install_passes_and_the_wait_is_bounded(self):
+        installing = f"10 {self.INSTALL} start running\n" + self.QUEUED
+        for label, waits, inactive, warns in [
+            ("it ends in the second wait", ["", "running"], [], False),
+            ("it never ends", [""] * 9, ["graphical.target"], True),
+        ]:
+            with self.subTest(label):
+                rc, out, count = self.run_boot_checks(waits, installing, inactive=inactive)
+                self.assertEqual(rc, 0, out)
+                self.assertNotIn("FAIL:", out)
+                self.assertEqual("WARNING:" in out, warns, out)
+                self.assertEqual(count, 2, out)
+
+    def test_a_real_failure_is_still_reported(self):
+        installing = f"10 {self.INSTALL} start running\n" + self.QUEUED
+        slow = ["graphical.target"]
+        for label, kwargs, expected in [
+            (
+                "the install fails",
+                {"waits": ["", "degraded"], "jobs": installing, "failed": [self.INSTALL]},
+                self.INSTALL,
+            ),
+            (
+                "another unit fails during the install",
+                {"waits": ["", ""], "jobs": installing, "failed": ["a.service"], "inactive": slow},
+                "a.service",
+            ),
+            (
+                "another unit is stuck too",
+                {"waits": ["", ""], "jobs": installing + "13 a.service start running\n"},
+                "is-system-running",
+            ),
+            (
+                "only another unit is stuck",
+                {"waits": ["", ""], "jobs": "13 a.service start running\n"},
+                "is-system-running",
+            ),
+            (
+                "the display manager is down during the install",
+                {
+                    "waits": ["", ""],
+                    "jobs": installing,
+                    "inactive": [*slow, "display-manager.service"],
+                },
+                "gdm.service",
+            ),
+            (
+                "graphical.target does not wait for the install",
+                {
+                    "waits": ["", ""],
+                    "jobs": f"10 {self.INSTALL} start running\n",
+                    "inactive": slow,
+                },
+                "graphical.target",
+            ),
+        ]:
+            with self.subTest(label):
+                rc, out, _ = self.run_boot_checks(**kwargs)
+                self.assertEqual(rc, 1, out)
+                fails = [line for line in out.splitlines() if line.startswith("FAIL:")]
+                self.assertTrue(any(expected in line for line in fails), out)
 
 
 if __name__ == "__main__":

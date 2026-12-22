@@ -1205,6 +1205,7 @@ impl FirstbootRun<'_> {
             .collect();
         let mut actions = Vec::new();
         let mut bolt = Vec::new();
+        let mut linked = Vec::new();
         let mut failed = false;
         let mut changed = 0usize;
         for storage in crate::container_labels::container_storages(self.root, &homes) {
@@ -1212,6 +1213,9 @@ impl FirstbootRun<'_> {
                 Ok(outcome) => {
                     if let Some(db) = outcome.bolt_db.as_ref() {
                         bolt.push(db.display().to_string());
+                    }
+                    if let Some(link) = outcome.linked_elsewhere.as_ref() {
+                        linked.push(link.display().to_string());
                     }
                     if outcome.changed() {
                         changed += 1;
@@ -1239,6 +1243,14 @@ impl FirstbootRun<'_> {
                 bolt.join(", ")
             )
         };
+        let linked_note = if linked.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "; links to a folder of another owner are not changed: {}",
+                linked.join(", ")
+            )
+        };
         let status = if failed {
             Status::Failed
         } else if changed > 0 {
@@ -1250,7 +1262,7 @@ impl FirstbootRun<'_> {
             class,
             status,
             detail: format!(
-                "SELinux is disabled; {changed} container storage(s) had stale SELinux labels{bolt_note}"
+                "SELinux is disabled; {changed} container storage(s) had stale SELinux labels{bolt_note}{linked_note}"
             ),
             actions,
         }

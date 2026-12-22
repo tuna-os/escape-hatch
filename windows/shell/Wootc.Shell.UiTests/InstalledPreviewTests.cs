@@ -150,6 +150,9 @@ public sealed class InstalledPreviewTests
                 }
                 return Find("SystemNext").IsEnabled;
             }
+            // The mode page: moving this PC is selected at start.
+            Find("ModeNext").AsButton().Invoke();
+            await Shown("SystemNext");
             // Step 1: no system is chosen at start.
             Assert.False(Find("SystemNext").IsEnabled);
             Assert.Equal("Choose a system.",Text("SystemProblem"));
@@ -162,7 +165,9 @@ public sealed class InstalledPreviewTests
             while(!offeredImage&&++image<imageCount)offeredImage=await Offered(image);
             if(!offeredImage)throw new InvalidOperationException($"No observed image is offered: {Text("SystemProblem")}");
             Find("SystemNext").AsButton().Invoke();
-            // Step 2: the account and the disk.
+            // Step 2: the apps.
+            (await Shown("AppsNext")).AsButton().Invoke();
+            // Step 3: the account and the disk.
             (await Shown("LinuxUsername")).AsTextBox().Text="fixture_user";
             await TypePublicPassword("LinuxPassword");
             await TypePublicPassword("LinuxPasswordConfirmation");
@@ -226,12 +231,14 @@ public sealed class InstalledPreviewTests
                 }
                 if(Find("PrepareInstall").IsEnabled||image+1>=imageCount)break;
                 Find("AccountBack").AsButton().Invoke();
+                (await Shown("AppsBack")).AsButton().Invoke();
                 bool next=false;
                 while(!next&&++image<imageCount)next=await Offered(image);
-                // No other offered image: step 2 again with the last one, for its refusal below.
+                // No other offered image: step 3 again with the last one, for its refusal below.
                 if(!next)await Offered(lastOffered);
                 else lastOffered=image;
                 Find("SystemNext").AsButton().Invoke();
+                (await Shown("AppsNext")).AsButton().Invoke();
                 await Shown("StorageChoice");
                 if(!next)break;
             }
@@ -288,7 +295,7 @@ public sealed class InstalledPreviewTests
             Assert.True(accepted||new[]{"Secure Boot","BitLocker","tested set"}.Any(text=>gateStatus.Contains(text,StringComparison.Ordinal)),
                 $"The plan did not reach the engine's own validation: {gateStatus}");
             Assert.Equal(accepted,Find("InstallLinux").IsEnabled);
-            // Back to step 2: the plan can be checked again.
+            // Back to step 3: the plan can be checked again.
             Find("ReviewBack").AsButton().Invoke();
             Assert.True((await Shown("PrepareInstall")).IsEnabled);
             Assert.Null(window.FindFirstDescendant(cf=>cf.ByAutomationId("InstallConfirmation")));

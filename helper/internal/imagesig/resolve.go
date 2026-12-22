@@ -162,7 +162,7 @@ func (c *Checker) resolve(ctx context.Context, cl *registry.Client, ref, pin str
 	r.IndexDigest, r.PlatformDigest = top, pick.Digest
 	pm, _, err := cl.Manifest(ctx, repo, pick.Digest)
 	if err != nil {
-		return nil, &FetchError{err}
+		return nil, RegistryFault("platform manifest", pick.Digest, err)
 	}
 	if len(pm.Manifests) > 0 {
 		return nil, fmt.Errorf("%s@%s is an index, not a platform manifest: %w", repo, pick.Digest, registry.PlatformNotFound)
@@ -182,11 +182,21 @@ func (c *Checker) resolve(ctx context.Context, cl *registry.Client, ref, pin str
 		if errors.As(err, &fe) || errors.As(err, &se) {
 			return nil, err
 		}
-		if errors.Is(indexErr, ErrNoSignature) && errors.Is(err, ErrNoSignature) {
-			return nil, ErrNoSignature
-		}
-		return nil, errors.Join(indexErr, err)
+		return nil, JoinFailures(indexErr, err)
 	}
 	r.SignedDigest = pick.Digest
 	return r, nil
+}
+
+// JoinFailures is the failure of an image of which neither the index nor the
+// platform manifest passed. The image has no signature (ErrNoSignature) only
+// when neither has one; otherwise the other failure is the cause.
+func JoinFailures(index, platform error) error {
+	switch {
+	case errors.Is(index, ErrNoSignature):
+		return platform
+	case errors.Is(platform, ErrNoSignature):
+		return index
+	}
+	return errors.Join(index, platform)
 }

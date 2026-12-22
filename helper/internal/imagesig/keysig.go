@@ -20,7 +20,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sigstore/sigstore-go/pkg/bundle"
 	"github.com/sigstore/sigstore-go/pkg/root"
 	"github.com/sigstore/sigstore-go/pkg/verify"
 	"github.com/sigstore/sigstore/pkg/signature"
@@ -207,50 +206,57 @@ type ClassicSignature struct {
 }
 
 // FetchClassic returns the classic cosign signatures of repo@digest, from
-// the tag sha256-<hex>.sig. Layers and payloads are checked against their
-// digests; one that does not match is skipped.
-func FetchClassic(ctx context.Context, cl *registry.Client, repo, digest string) ([]ClassicSignature, error) {
+// the tag sha256-<hex>.sig. Payloads are checked against their digests.
+//
+// malformed is the first signature layer whose signature cannot be read or
+// whose payload differs from its digest, or nil. As in FetchBundles, it is
+// apart from the signatures and hides none of them.
+func FetchClassic(ctx context.Context, cl *registry.Client, repo, digest string) (sigs []ClassicSignature, malformed *MalformedError, err error) {
 	if _, err := digestBytes(digest); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	tag := strings.Replace(digest, ":", "-", 1) + ".sig"
 	raw, err := getSmall(ctx, cl, repo, "manifests/"+tag, "application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json")
 	if registry.IsNotFound(err) {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if err != nil {
-		return nil, &FetchError{fmt.Errorf("signatures of %s: %w", digest, err)}
+		return nil, nil, RegistryFault("signatures of", digest, err)
 	}
 	var m registry.Manifest
 	if err := json.Unmarshal(raw, &m); err != nil {
-		return nil, &FetchError{fmt.Errorf("signatures of %s: %w", digest, err)}
+		return nil, nil, &FetchError{fmt.Errorf("signatures of %s: %w", digest, err)}
 	}
-	var out []ClassicSignature
 	for _, l := range m.Layers {
-		if len(out) >= maxCandidates {
+		if len(sigs) >= maxCandidates {
 			break
 		}
 		if l.MediaType != simpleSigningMediaType {
 			continue
 		}
 		sig, err := base64.StdEncoding.DecodeString(l.Annotations[signatureAnnotation])
-		if err != nil || len(sig) == 0 {
+		if err == nil && len(sig) == 0 {
+			err = errors.New("the signature is empty")
+		}
+		if err != nil {
+			malformed = firstMalformed(malformed, "signature of payload", l.Digest, err)
 			continue
 		}
 		payload, err := byDigest(ctx, cl, repo, "blobs/", l.Digest, "*/*")
 		if errors.Is(err, errDigestMismatch) {
+			malformed = firstMalformed(malformed, "signature payload", l.Digest, err)
 			continue
 		}
 		if err != nil {
-			return nil, &FetchError{fmt.Errorf("signature payload %s: %w", l.Digest, err)}
+			return nil, nil, RegistryFault("signature payload", l.Digest, err)
 		}
-		out = append(out, ClassicSignature{
+		sigs = append(sigs, ClassicSignature{
 			Payload: payload, Signature: sig,
 			Certificate: []byte(l.Annotations[certificateAnnotation]),
 			RekorBundle: []byte(l.Annotations[rekorBundleAnnotation]),
 		})
 	}
-	return out, nil
+	return sigs, malformed, nil
 }
 
 // Verify checks that key signed the payload, and that the payload is a
@@ -259,30 +265,47 @@ func (c ClassicSignature) Verify(key *Key, digest, image string) error {
 	if key == nil || key.public == nil {
 		return &SetupError{errors.New("the signing key was not loaded")}
 	}
+	p, err := parsePayload(c.Payload)
+	if err != nil {
+		return err
+	}
 	h := sha256.Sum256(c.Payload)
 	if !ecdsa.VerifyASN1(key.public, h[:], c.Signature) {
 		return errors.New("a signature does not match the key")
 	}
-	return checkPayload(c.Payload, digest, image)
+	return p.check(digest, image)
 }
 
-// checkPayload checks that a classic signature's payload is a cosign image
-// signature of digest in the repository image (host/repo).
-func checkPayload(payload []byte, digest, image string) error {
-	var p struct {
-		Critical struct {
-			Identity struct {
-				DockerReference string `json:"docker-reference"`
-			} `json:"identity"`
-			Image struct {
-				DockerManifestDigest string `json:"docker-manifest-digest"`
-			} `json:"image"`
-			Type string `json:"type"`
-		} `json:"critical"`
+// simplePayload is the signed payload of a classic signature.
+type simplePayload struct {
+	Critical struct {
+		Identity struct {
+			DockerReference string `json:"docker-reference"`
+		} `json:"identity"`
+		Image struct {
+			DockerManifestDigest string `json:"docker-manifest-digest"`
+		} `json:"image"`
+		Type string `json:"type"`
+	} `json:"critical"`
+}
+
+// parsePayload reads the payload of a classic signature. An error is a
+// MalformedError. A caller reads the payload before it checks the signature:
+// one that cannot be read tells nothing about the signer.
+func parsePayload(raw []byte) (*simplePayload, error) {
+	var p simplePayload
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return nil, &MalformedError{fmt.Errorf("signed payload: %w", err)}
 	}
-	if err := json.Unmarshal(payload, &p); err != nil {
-		return fmt.Errorf("signed payload: %w", err)
+	if p.Critical.Type == "" {
+		return nil, &MalformedError{errors.New("signed payload: it has no type")}
 	}
+	return &p, nil
+}
+
+// check checks that the payload is a cosign image signature of digest in the
+// repository image (host/repo).
+func (p *simplePayload) check(digest, image string) error {
 	switch {
 	case p.Critical.Type != simpleSigningType:
 		return fmt.Errorf("signed payload of type %q is not an image signature", p.Critical.Type)
@@ -327,12 +350,12 @@ func verifyKeyBundle(raw []byte, digest string, key *Key) error {
 	if err != nil {
 		return &SetupError{fmt.Errorf("signature verifier: %w", err)}
 	}
-	var b bundle.Bundle
-	if err := b.UnmarshalJSON(raw); err != nil {
-		return fmt.Errorf("signature bundle: %w", err)
-	}
-	if _, err := v.Verify(&b, verify.NewPolicy(verify.WithArtifactDigest("sha256", sum), verify.WithKey())); err != nil {
+	b, err := parseBundle(raw)
+	if err != nil {
 		return err
 	}
-	return checkPredicate(&b)
+	if _, err := v.Verify(b, verify.NewPolicy(verify.WithArtifactDigest("sha256", sum), verify.WithKey())); err != nil {
+		return err
+	}
+	return checkPredicate(b)
 }

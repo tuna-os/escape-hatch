@@ -223,7 +223,11 @@ func (p installPolicy) validate(ctx context.Context, cfg InstallConfig) (Install
 			return InstallConfig{}, fmt.Errorf("replacing Windows is not offered in the %s yet", p.support.Channel)
 		}
 		si := p.systemInfo()
-		if err := replaceWindowsRefusal(cfg, si, p.support.replaceWindowsBitLocker, p.support.ReplaceWindowsComposefs); err != nil {
+		observed, err := p.withCatalogueBootStack(cfg)
+		if err != nil {
+			return InstallConfig{}, err
+		}
+		if err := replaceWindowsRefusal(observed, si, p.support.replaceWindowsBitLocker, p.support.ReplaceWindowsComposefs); err != nil {
 			return InstallConfig{}, err
 		}
 		// A standard-account install gives Linux no key to drive C:.
@@ -279,6 +283,34 @@ func (p installPolicy) gatePolicy(cfg InstallConfig) (InstallConfig, error) {
 		}
 	}
 	return m.gateInstall(cfg, catalog)
+}
+
+// withCatalogueBootStack returns the plan with the boot stack that the
+// catalogues record for its image. The shell sends the defaults ("auto",
+// composeFs false) for every image, so the plan alone does not tell (#547).
+// The result is for replaceWindowsRefusal only: the install keeps the plan's
+// own values, and the deployer probes the image. An image in no catalogue
+// keeps the plan's values.
+func (p installPolicy) withCatalogueBootStack(cfg InstallConfig) (InstallConfig, error) {
+	for _, read := range []func() ([]Image, error){p.images, p.optInImages, p.policyCatalog} {
+		if read == nil {
+			continue
+		}
+		images, err := read()
+		if err != nil {
+			return cfg, fmt.Errorf("read image catalogue: %w", err)
+		}
+		for _, img := range images {
+			if img.ImageRef != cfg.ImageRef {
+				continue
+			}
+			cfg.ComposeFS = cfg.ComposeFS || img.ComposeFS
+			if img.Bootloader == "systemd-boot" {
+				cfg.Bootloader = img.Bootloader
+			}
+		}
+	}
+	return cfg, nil
 }
 
 // replaceWindowsRefusal refuses "Replace Windows" for the cases no E2E has

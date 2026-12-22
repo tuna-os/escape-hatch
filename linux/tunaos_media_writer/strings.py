@@ -36,8 +36,22 @@ LINK_BUSY = _("Finish or cancel the current job, then open the link again.")
 # Links from the Bootables site (tunaos-media-writer://build?bootables=OWNER/ID)
 LINK_BOOTABLES_CHECKING = _("Checking the system from Bootables…")
 LINK_BOOTABLES_FAILED = _("The app could not check the system in that link.")
-# Step 2 for a Bootables listing: "ublue-os/bazzite" is the repository.
+# Step 2 for a Bootables listing or a typed image: "ublue-os/bazzite" is the repository.
 BOOTABLES_IMAGE = _("This system does not come from TunaOS. {signer} built and signed it.")
+
+# Step 1: an image that the user names, with the repository that signed it
+IMAGE_OPEN = _("Use Your Own Image…")
+IMAGE_TITLE = _("Use Your Own Image")
+IMAGE_INTRO = _("Write the image as ghcr.io/owner/name:tag or quay.io/owner/name:tag. Then write the GitHub repository that must have signed it, as owner/name or owner/name@branch.")
+IMAGE_WARNING = _("The image does not come from TunaOS. The signature shows only who built it, not that it is safe or that it starts.")
+IMAGE_ROW = _("Image")
+IMAGE_SIGNER_ROW = _("Signed by GitHub repository")
+IMAGE_CHECK = _("Check the Image")
+IMAGE_FORM = _("Write the image as ghcr.io/owner/name:tag or quay.io/owner/name:tag, in lowercase and without a digest.")
+IMAGE_SIGNER_FORM = _("Write the GitHub repository that must have signed the image as owner/name or owner/name@branch.")
+IMAGE_CHECKING = _("Checking who signed the image…")
+IMAGE_CHECK_FAILED = _("The app could not confirm that {signer} signed this image.")
+IMAGE_BUSY = _("Finish or cancel the current job, then check the image again.")
 
 # Step 1: image-based systems that are not bootc images (Vanilla OS, ...)
 SYSTEMS_ROW = _("Other Image-Based Systems")
@@ -144,6 +158,7 @@ ERROR_TITLE = {
     "device-changed": _("The USB stick changed"),
     "verify-mismatch": _("The USB stick did not verify"),
     "image-mismatch": _("This system is being updated"),
+    "image-changed": _("The image changed"),
     "engine": _("Could not make the installer"),
     "usage": _("Something went wrong"),
 }
@@ -161,6 +176,7 @@ ERROR_DRIVE_GONE = _("The USB stick was removed. Plug it back in and try again."
 ERROR_OPEN_DEVICE = _("Could not open the USB stick for writing.")
 CELL_DIGEST_CHANGED = _("The installer image changed since the link was made. Ask for a fresh link and try again.")
 BOOTABLES_SIGNER_CHANGED = _("The system changed after the app checked it. {signer} no longer signs it. Nothing was written. Open the link again.")
+IMAGE_CHANGED = _("The image changed after the app checked it. Nothing was written. Check the image again.")
 CELL_FETCHED = _("Fetched installer image {manifest}.")
 TRY_AGAIN = _("Try Again")
 CHOOSE_ANOTHER = _("Choose a Different System")

@@ -71,6 +71,10 @@ class Notice(enum.Enum):
     LINK_BUSY = "link-busy"
     LINK_CHECKING = "link-checking"  # a Bootables link: the helper checks the listing
     LINK_REFUSED = "link-refused"  # the helper refused a Bootables link: Flow.link_message says why
+    # The same three for an image that the user typed: no link is involved.
+    IMAGE_BUSY = "image-busy"
+    IMAGE_CHECKING = "image-checking"
+    IMAGE_REFUSED = "image-refused"  # Flow.link_message says why
 
 
 class InvalidTransition(RuntimeError):
@@ -81,8 +85,9 @@ class InvalidTransition(RuntimeError):
 class Source:
     """What to fetch or build: a catalog target, a build-request.json file,
     (with cell set) a prepared installer image, (with bootables set) a
-    Bootables listing that does not come from TunaOS, or (with system set)
-    a system that is not a bootc image, with its project's own installer."""
+    Bootables listing that does not come from TunaOS, (with image set) an
+    image that the user typed, or (with system set) a system that is not a
+    bootc image, with its project's own installer."""
 
     label: str
     save_name: str
@@ -91,13 +96,18 @@ class Source:
     cell: str = ""
     digest: str = ""
     bootables: str = ""
-    signed_by: str = ""  # the repository that signed a Bootables image
+    signed_by: str = ""  # the repository that signed a Bootables or typed image
+    image: str = ""
+    signer: str = ""  # who must have signed `image`: OWNER/NAME or OWNER/NAME@BRANCH
+    platform_digest: str = ""  # what the check of `image` found
     system: protocol.System | None = None
 
     @property
     def key(self) -> str:
         if self.bootables:
             return f"bootables:{self.bootables}"
+        if self.image:
+            return f"image:{self.image}|{self.signer}|{self.platform_digest}"
         if self.system is not None:
             return f"system:{self.system.id}"
         base = self.target_id or f"request:{self.request_path}"
@@ -112,7 +122,7 @@ class Source:
 
     @property
     def from_tunaos(self) -> bool:
-        return not self.bootables and self.system is None
+        return not self.bootables and not self.image and self.system is None
 
     @property
     def cell_text(self) -> str:
@@ -125,6 +135,8 @@ class Source:
             # The helper reads the listing from the signed catalog and
             # checks the image again; the app passes no image or signer.
             return ["--bootables", self.bootables]
+        if self.image:
+            return ["--image", self.image, "--signed-by", self.signer]
         if self.cell:
             return ["--cell", self.cell]
         if self.target_id:
@@ -159,6 +171,13 @@ class Source:
         name = listing.listing.rsplit("/", 1)[-1]
         return cls(label=listing.display_name or listing.listing, save_name=f"{name}.iso",
                    bootables=listing.listing, signed_by=signature.signed_by)
+
+    @classmethod
+    def from_image(cls, signature: protocol.Signature, signer: str) -> "Source":
+        """A typed image after `check-image --image --signed-by` passed."""
+        name = signature.image.rsplit("/", 1)[-1]
+        return cls(label=name, save_name=f"{name.partition(':')[0][:100]}.iso", image=signature.image,
+                   signer=signer, signed_by=signature.signed_by, platform_digest=signature.platform_digest)
 
     @classmethod
     def from_system(cls, system: protocol.System) -> "Source":
@@ -363,10 +382,11 @@ class Flow:
 
     def open_bootables(self, source: Source) -> None:
         """A Bootables link whose listing and image signature the helper
-        checked (Controller.open_bootables): select it like a target link
+        checked (Controller.open_bootables), or a typed image that it
+        checked (Controller.open_image): select it like a target link
         and wait on step 2. Never starts a job."""
         if self.step is Step.PROGRESS:
-            self._notify(Notice.LINK_BUSY)
+            self._notify(Notice.IMAGE_BUSY if source.image else Notice.LINK_BUSY)
             return
         if self.catalog is None:
             self.pending_bootables = source  # applied by catalog_loaded
@@ -382,6 +402,19 @@ class Flow:
         """The helper refused a Bootables link: nothing is selected."""
         self.link_message = message
         self._notify(Notice.LINK_REFUSED)
+
+    def image_checking(self) -> None:
+        """The helper checks a typed image; nothing is selected yet."""
+        self._notify(Notice.IMAGE_CHECKING)
+
+    def image_refused(self, message: str) -> None:
+        """A typed image is not used: nothing is selected."""
+        self.link_message = message
+        self._notify(Notice.IMAGE_REFUSED)
+
+    def image_busy(self) -> None:
+        """An image was typed while another job runs."""
+        self._notify(Notice.IMAGE_BUSY)
 
     def _open(self, source: Source) -> None:
         self.source = source

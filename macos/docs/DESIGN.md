@@ -1,7 +1,7 @@
 # Bootsahi — design
 
 *Draft 1, 2026-07-23. The "ultimate challenge": a good macOS-based installer for
-bootc Asahi images (all TunaOS variants + Dakota + Bluefin).*
+bootc Asahi images (all TunaOS variants + Bluefin + Bluefin Classic).*
 
 ## The core idea: install a bootstrap, not an OS
 
@@ -37,7 +37,7 @@ Why this wins:
   signed pulls — not as a giant zip over asahi-installer's plain HTTP.
 - **One artifact to maintain, test, and sign.** The bootstrap is small enough
   to boot-test in QEMU on every build (it's just an aarch64 UEFI image).
-- Serves TunaOS, Dakota, Bluefin, Bazzite — anyone with a bootc aarch64 image
+- Serves TunaOS, Bluefin, Bluefin Classic, Bazzite — anyone with a bootc aarch64 image
   ref. This is the shared piece the whole ecosystem lacks.
 
 ## Components

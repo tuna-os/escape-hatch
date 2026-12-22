@@ -45,10 +45,10 @@ Source of truth for the table shape:
 | Route | Strategy | Status | Proof |
 |---|---|---|---|
 | ostree → composefs | CoreMigration | **PROVEN** | `bluefin -> dakota` btrfs + ext4 cells green on main 33891928677 (gating) |
-| composefs → composefs | ImageSwap | **RED** (`main`); green once on a PR branch | `dakota -> utah` red on main 33891928677, green on PR 36215098705 — flaky, unproven |
+| composefs → composefs | ImageSwap | **PROVEN** for `dakota -> ohio`; `dakota -> utah` flaky | `dakota -> ohio` green twice with the first-boot ordering fix (#552): 51031090479, 51039441319. `dakota -> utah` red on main 33891928677, green on PR 36215098705 |
 | ostree → ostree | OstreeDeploy | **PROVEN** | `bluefin ostree re-base` green on main 33891928677 (gating) |
-| composefs → ostree | OstreeInstall | **RED** | `dakota -> fedora-bootc` red on main 33891928677 *and* on PR 36215098705 — untriaged |
-| package → ostree | PackageInstall | **UNPROVEN, no implementation** | readiness and hardware reports exist, but #373 has not implemented the install and #380 has no cell |
+| composefs → ostree | OstreeInstall | **PROVEN** for `dakota -> bluefin` | `dakota -> bluefin` with commit green: 50983380292. `dakota -> fedora-bootc` red on main 33891928677 and on PR 36215098705, untriaged |
+| package → ostree | PackageInstall | **PROVEN** for Fedora Cloud to Bonito | move and undo 51010625060; undo from the app 51025108156; commit from the app 51049630284 |
 
 What RED means for the two red routes: nobody triaged the failure, so
 this file makes no claim about *why*. The image-swap red does not prove
@@ -158,6 +158,7 @@ the standard merge ([cross_family.rs](../crates/bootc-migrate-core/src/cross_fam
 |---|---|---|
 | Same DE, any green route | **PROVEN** | gating cells (all GNOME→GNOME) green on main 33891928677 |
 | Cross-DE GNOME → KDE, no `--de-migrate` (aurora) | **PROVEN** (non-gating) | green on main 33891928677 |
+| Cross-DE GNOME → KDE with `--de-migrate` (aurora) | **PROVEN** (non-gating) | 51062258528, with the runner's `mcelog.service` failure allowed |
 | Cross-DE + `--de-migrate` stash/restore (tunaOS ring, 4 cells) | **PROVEN** (non-gating) | all four green on main 33891928677 |
 | `--de-migrate` on CoreMigration / ImageSwap / OstreeInstall | **UNPROVEN** | `--de-migrate` is exercised only in `ostree-rebase` E2E mode |
 
