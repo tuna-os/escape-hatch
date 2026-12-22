@@ -13,6 +13,25 @@ HARNESS = (ROOT / "tests/run-e2e.sh").read_text()
 
 
 class HarnessRegressions(unittest.TestCase):
+    def test_a_move_that_the_app_did_not_finish_fails_the_cell(self):
+        # app_drive always exits 0, so the app's own RESULT line decides.
+        start = HARNESS.index('    if [ "$E2E_APP_MOVE" = 1 ]; then\n        app_drive move')
+        block = HARNESS[start : HARNESS.index("\n    fi\n", start) + 8]
+        for output, expected in (
+            ("RESULT ok moved to Bonito", 0),
+            ("RESULT fail the move ended at failed", 1),
+            ("error: no display", 1),
+        ):
+            with self.subTest(output), tempfile.TemporaryDirectory() as directory:
+                script = block.replace("/tmp/", f"{directory}/")
+                subprocess.run(
+                    ["bash", "-c", "app_drive() { echo \"$OUTPUT\"; }\nfetch_app_shots() { :; }\n" + script],
+                    env={**os.environ, "E2E_APP_MOVE": "1", "VM_TARGET_IMAGE": "x", "OUTPUT": output},
+                    check=True,
+                    capture_output=True,
+                )
+                self.assertEqual(Path(directory, "e2e-migrate.rc").read_text(), f"MIGRATE_RC={expected}\n")
+
     def test_a_tool_that_reads_stdin_cannot_end_the_health_check(self):
         # The real assert_system_healthy, with ssh replaced by a local shell
         # and a health script whose first command drains stdin, as ausearch does.

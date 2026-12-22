@@ -65,7 +65,9 @@ has the proof for each route.
 The list follows the order of the work. Each item is one PR.
 
 1. Linux: prove the app's own steps, "Go back" and "Remove", in a VM (the
-   `app_flatpak_run` input of `bootc-migrate-e2e-single.yml`).
+   `app_flatpak_run` input of `bootc-migrate-e2e-single.yml`), and the move
+   itself from a bootables.org link (the same input with the
+   `E2E_APP_MOVE=1` knob).
 2. Linux: offer "Switch now, replace" as a choice before the move.
 3. Linux: prove GNOME to KDE and composefs to composefs in the nightly run.
 4. All: one format for progress events. The Linux engine gets JSON line events with
