@@ -18,9 +18,9 @@ No gate was removed: PR and push gating is unchanged, and manual
 A dispatch is not a retry. The policy is in tuna-os/ci#33, and
 `.github/scripts/e2e_rerun.py` applies it to `windows-e2e-gui.yml`:
 
-- **Classify first.** A failed job is an infrastructure failure only when the
-  harness wrote a verdict (`qga-channel-lost` or `serial-feed-lost`), or when
-  `.github/flaky-jobs.yml` lists the job. Any other failure is deterministic.
+- **Classify first.** A failed or timed-out job is an infrastructure failure only
+  when the harness wrote a verdict (`qga-channel-lost` or `serial-feed-lost`), or
+  when `.github/flaky-jobs.yml` lists the job. Any other failure is deterministic.
 - **Rerun once.** When every failed job of a first attempt has such a cause, the
   `rerun-infra-failures` job of `windows-soak-ledger.yml` reruns all jobs. A
   second red waits for a person.

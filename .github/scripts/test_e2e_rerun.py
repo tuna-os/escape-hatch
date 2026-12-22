@@ -84,6 +84,13 @@ class RerunOnce(unittest.TestCase):
     def test_a_first_infra_red_is_rerun(self):
         self.assertEqual(self.rerun(run(7), [job(verdict="serial-feed-lost")]), [7])
 
+    def test_every_red_conclusion_is_classified(self):
+        for red in sorted(rerun.RED):
+            with self.subTest(red):
+                known = [job(conclusion=red, verdict="serial-feed-lost")]
+                self.assertEqual(self.rerun(run(7, red), known), [7])
+                self.assertEqual(self.rerun(run(7, red), [job(conclusion=red)]), [])
+
     def test_nothing_else_is(self):
         flake = [job(verdict="serial-feed-lost")]
         self.assertEqual(self.rerun(run(7, attempt=2), flake), [])
@@ -100,7 +107,9 @@ class Guard(unittest.TestCase):
         return found and found["id"]
 
     def test_a_deterministic_red_of_the_same_inputs_blocks(self):
-        self.assertEqual(self.blocked([run(8)], {8: [job()]}), 8)
+        for red in sorted(rerun.RED):
+            with self.subTest(red):
+                self.assertEqual(self.blocked([run(8, red)], {8: [job(conclusion=red)]}), 8)
 
     def test_only_the_last_verdict_counts(self):
         self.assertIsNone(self.blocked([run(8, "success"), run(7)], {7: [job()]}))
@@ -169,6 +178,24 @@ class Wiring(unittest.TestCase):
         source = (WORKFLOWS / "windows-soak-ledger.yml").read_text()
         self.assertIn(f"workflows: ['{gui}']", source)
         self.assertIn("e2e_rerun.py rerun", source)
+
+    def test_every_red_conclusion_reaches_the_classifier(self):
+        source = (WORKFLOWS / "windows-soak-ledger.yml").read_text()
+        condition = re.search(r"(?m)^  rerun-infra-failures:\n    if: (.+)$", source)[1]
+        listed = re.search(r"contains\(fromJSON\('(\[[^']*\])'\), github\.event\.workflow_run\.conclusion\)", condition)
+        self.assertIsNotNone(listed, condition)
+        self.assertEqual(set(json.loads(listed[1])), rerun.RED)
+        # A second, narrower comparison would bring the gap back.
+        self.assertEqual(condition.count("workflow_run.conclusion"), 1)
+
+    def test_a_queued_ledger_run_cannot_drop_the_rerun(self):
+        # A group keeps one pending run and cancels the older ones. Only the
+        # job that writes the ledger may wait in it.
+        head, body = (WORKFLOWS / "windows-soak-ledger.yml").read_text().split("\njobs:\n", 1)
+        self.assertNotRegex(head, r"(?m)^concurrency:")
+        before_record, record = body.split("\n  record:\n", 1)
+        self.assertNotIn("concurrency:", before_record)
+        self.assertIn("    concurrency:\n      group: native-soak-ledger\n      cancel-in-progress: false\n", record)
 
 
 if __name__ == "__main__":

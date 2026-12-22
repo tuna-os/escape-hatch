@@ -8,9 +8,6 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-concurrency:
-  group: native-soak-ledger
-  cancel-in-progress: false
 defaults:
   run:
     working-directory: windows
@@ -18,9 +15,10 @@ jobs:
   # The rerun policy of the E2E workflow (tuna-os/ci#33). It is here because
   # this workflow already listens for the end of that one. At most one rerun of
   # a run, and only when every failed job is classified as infrastructure or as
-  # a quarantined flake (.github/flaky-jobs.yml).
+  # a quarantined flake (.github/flaky-jobs.yml). The conclusions below are RED
+  # in e2e_rerun.py. No concurrency group: a queued run could be dropped there.
   rerun-infra-failures:
-    if: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt == 1 && github.event.workflow_run.head_repository.full_name == github.repository && (github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'workflow_dispatch') }}
+    if: ${{ github.event_name == 'workflow_run' && contains(fromJSON('["failure", "timed_out"]'), github.event.workflow_run.conclusion) && github.event.workflow_run.run_attempt == 1 && github.event.workflow_run.head_repository.full_name == github.repository && (github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'workflow_dispatch') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -42,6 +40,9 @@ jobs:
     if: ${{ github.event_name != 'workflow_run' || (github.event.workflow_run.head_repository.full_name == github.repository && (github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'workflow_dispatch')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    concurrency:
+      group: native-soak-ledger
+      cancel-in-progress: false
     permissions:
       actions: read
       issues: read

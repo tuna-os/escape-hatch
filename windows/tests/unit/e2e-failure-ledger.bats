@@ -262,10 +262,10 @@ setup() {
     # 3. The reusable workflow surfaces the verdict as an output...
     grep -q 'flake_verdict' "$HOSTED"
     grep -q 'steps.flake.outputs.verdict' "$HOSTED"
-    # 4. ...and only a first, FAILED attempt is ever classified for a rerun.
+    # 4. ...and only a first, RED attempt is ever classified for a rerun.
     #    The E2E workflow never dispatches itself. The classifier has its own
     #    tests: .github/scripts/test_e2e_rerun.py.
-    grep -q "workflow_run.conclusion == 'failure'" "$LEDGER"
+    grep -qF '["failure", "timed_out"]' "$LEDGER"
     grep -q 'workflow_run.run_attempt == 1' "$LEDGER"
     ! grep -q 'gh workflow run' "$GUI"
     # 5. The green-only publish gate is untouched — retries never publish red.
