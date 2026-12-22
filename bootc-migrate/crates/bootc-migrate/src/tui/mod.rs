@@ -2162,6 +2162,20 @@ mod tests {
         assert_eq!(app.screen, Screen::Failed);
     }
 
+    /// Long lines wrap. The end of the log, where the reason of a failure is,
+    /// must stay in view all the same.
+    #[test]
+    fn running_screen_shows_the_last_line_below_wrapped_ones() {
+        let mut app = app_on(Screen::Running);
+        for _ in 0..60 {
+            app.log_lines
+                .push(LogLine::classify(&"a long line of words ".repeat(12)));
+        }
+        app.log_lines.push(LogLine::classify("REASON"));
+        app.log_scroll = app.log_lines.len() - 1;
+        assert!(draw_to_text(&mut app).contains("REASON"));
+    }
+
     #[test]
     fn running_screen_scrolls_log() {
         let mut app = app_on(Screen::Running);

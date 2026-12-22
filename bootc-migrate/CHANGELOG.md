@@ -146,6 +146,10 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
   under the global variable GUID, where firmware never puts it, so it
   reported "UEFI db unreadable" and checked no loader's signer.
 
+### Fixed (terminal wizard)
+- The wizard shows why a move failed. Long log lines wrapped and pushed the
+  last line, the reason, below the panel.
+
 ### Fixed (containers after the migration, #167 D6)
 - On a target with SELinux disabled, such as Dakota, the first-boot repair
   clears the SELinux labels that podman containers kept from an SELinux
