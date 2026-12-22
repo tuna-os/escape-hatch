@@ -29,23 +29,6 @@ permissions:
 # the cancelled one would block the merge after the other has passed.
 
 jobs:
-  # In the merge queue this required check also stands for the tests, run on
-  # main plus the queued pull requests. Two pull requests that pass alone can
-  # break main together: #557 and #571 did (#628).
-  queue-tests:
-    if: github.event_name == 'merge_group'
-    permissions:
-      contents: read
-    uses: $/.github/workflows/windows-ci.yml
-
-  # Reads the user docs of the whole repository: #576 and #588 broke it
-  # together (#631).
-  queue-catalog:
-    if: github.event_name == 'merge_group'
-    permissions:
-      contents: read
-    uses: $/.github/workflows/catalog.yml
-
   e2e-proof-gate:
     needs: [queue-tests, queue-catalog]
     # Both are skipped on a pull request.
@@ -89,3 +72,20 @@ jobs:
           PR_FILES="$(gh api --paginate "repos/${GH_REPO}/pulls/${PR_NUMBER}/files" --jq '.[].filename')"
           export PR_FILES
           python3 .github/scripts/e2e_proof_gate.py
+
+  # In the merge queue this required check also stands for the tests, run on
+  # main plus the queued pull requests. Two pull requests that pass alone can
+  # break main together: #557 and #571 did (#628).
+  queue-tests:
+    if: github.event_name == 'merge_group'
+    permissions:
+      contents: read
+    uses: $/.github/workflows/windows-ci.yml
+
+  # Reads the user docs of the whole repository: #576 and #588 broke it
+  # together (#631).
+  queue-catalog:
+    if: github.event_name == 'merge_group'
+    permissions:
+      contents: read
+    uses: $/.github/workflows/catalog.yml
