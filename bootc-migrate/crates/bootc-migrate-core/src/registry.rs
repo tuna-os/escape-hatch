@@ -1386,6 +1386,9 @@ fn parse_image_ref(image_ref: &str) -> Result<(String, String, String)> {
 
     // Split reference. `@` (digest) takes priority over `:` (tag) since digest contains `:`.
     let (repo, reference) = if let Some((r, d)) = rest.split_once('@') {
+        // `name:tag@digest`: the digest names the manifest, so the tag is
+        // dropped. A port can only be in `host`, so any ':' here is a tag.
+        let r = r.split_once(':').map_or(r, |(name, _)| name);
         (r.to_string(), d.to_string())
     } else if let Some((r, t)) = rest.rsplit_once(':') {
         (r.to_string(), t.to_string())
@@ -1904,6 +1907,20 @@ lrwxrwxrwx root/root         0 2026-09-01 00:00 etc/os-release -> ../usr/lib/os-
         let (_, repo, r) = parse_image_ref("ghcr.io/org/img@sha256:abcdef0123456789").unwrap();
         assert_eq!(repo, "org/img");
         assert_eq!(r, "sha256:abcdef0123456789");
+    }
+
+    #[test]
+    fn image_ref_with_tag_and_digest_drops_the_tag() {
+        // `name:tag@digest` is a valid reference (podman, skopeo); the digest
+        // names the manifest. The tag must not stay in the repository path.
+        for input in [
+            "ghcr.io/org/img:stable@sha256:abcdef0123456789",
+            "127.0.0.1:5000/org/img:stable@sha256:abcdef0123456789",
+        ] {
+            let (_, repo, r) = parse_image_ref(input).unwrap();
+            assert_eq!(repo, "org/img", "{input}");
+            assert_eq!(r, "sha256:abcdef0123456789", "{input}");
+        }
     }
 
     #[test]
