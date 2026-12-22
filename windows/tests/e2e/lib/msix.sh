@@ -17,7 +17,8 @@
 # manual and print as such. The run id in the workflow log is the evidence
 # windows/docs/msix.md waits for; nothing is "proven" without it.
 #
-# Needs gui-native.sh, qga_powershell, step/info/pass/fail/infra_fail/
+# Needs gui-native.sh, qga_powershell, wootc_annotation_field
+# (result-runner.sh), step/info/pass/fail/infra_fail/
 # product_pass/product_fail (run-e2e.sh), MSIX_DIR on the host and
 # WOOTC_FAILURE_LEDGER.
 
@@ -93,6 +94,52 @@ if (Test-Path -LiteralPath $probe) { Get-Content -LiteralPath $probe -Raw } else
     fi
 }
 
+# PowerShell for msix_readiness_warning: at most four lines, each on its own
+# try, so one failure does not hide the others. "refused" names the files the
+# package checks of the shell and the engine refuse. "windows-owned" names the
+# unrecorded files they accept (ProtectedPackage.cs, native_package_store.go).
+msix_readiness_ps() {
+    cat <<'PS'
+try { Write-Output ("processes: shell=" + @(Get-Process -Name Wootc.Shell -ErrorAction SilentlyContinue).Count + " engine=" + @(Get-Process -Name wootc-engine -ErrorAction SilentlyContinue).Count) }
+catch { Write-Output "processes: unavailable" }
+$envLine = ""
+try { $envLine = [string](Get-Content -LiteralPath "C:\ProgramData\wootc-e2e-msix\shell-environment.txt" -ErrorAction Stop | Where-Object { $_ -like "shell-env:*" } | Select-Object -First 1) } catch { $envLine = "" }
+if ($envLine) { Write-Output $envLine } else { Write-Output "shell-env: unavailable" }
+try {
+    $root = (Get-AppxPackage -AllUsers -Name EscapeHatch.EscapeHatch | Select-Object -First 1).InstallLocation
+    if (-not $root) { throw "the MSIX is not registered" }
+    $root = $root.TrimEnd("\") + "\"
+    $owned = "AppxManifest.xml","AppxBlockMap.xml","AppxSignature.p7x","[Content_Types].xml","AppxMetadata/CodeIntegrity.cat"
+    $recorded = @((Get-Content -LiteralPath ($root + "native-package.json") -Raw -ErrorAction Stop | ConvertFrom-Json).files.PSObject.Properties | ForEach-Object { $_.Name })
+    $extra = @(Get-ChildItem -LiteralPath $root -Recurse -File -Force -ErrorAction Stop | ForEach-Object { $_.FullName.Substring($root.Length).Replace("\", "/") } | Where-Object { $_ -cne "native-package.json" -and $recorded -cnotcontains $_ })
+    $refused = @($extra | Where-Object { $owned -cnotcontains $_ })
+    $names = @($refused | Select-Object -First 8) -join ", "
+    if (-not $names) { $names = "none" }
+    Write-Output ("unrecorded: refused=" + $refused.Count + " (" + $names + ")")
+    Write-Output ("unrecorded: windows-owned=" + (@($extra | Where-Object { $owned -ccontains $_ }) -join ", "))
+} catch { Write-Output ("unrecorded: unavailable (" + $_.Exception.Message + ")") }
+PS
+}
+
+# The MSIX run missed readiness: one ::warning:: line with what the guest
+# shows. One bounded call, best effort: it always returns 0 and records no
+# failure, so the caller's own failure stands.
+msix_readiness_warning() {
+    local out line text="" lines=0
+    out=$(WOOTC_QGA_CALL_TIMEOUT=60 qga_powershell "$(msix_readiness_ps)" 2>&1) \
+        || out="${out:+$out$'\n'}the guest call failed"
+    out="${out//$'\r'/}"
+    [[ $'\n'"$out" == *$'\n'shell-env:* ]] || out="${out:+$out$'\n'}shell-env: unavailable"
+    while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        # Four lines are normal; an error text could have many more.
+        lines=$((lines + 1))
+        [ "$lines" -gt 8 ] || text+="${text:+; }$(wootc_annotation_field "$line")"
+    done <<< "$out"
+    printf '::warning::MSIX readiness missed, guest: %s\n' "$text"
+    return 0
+}
+
 # The items no VM run does. Never a silent skip.
 msix_not_run_items() {
     msix_item NOT_RUN 3 "the tunaos-media-writer link is proven by the windows-msix-spike install job on a hosted runner, not repeated in the VM"
@@ -101,8 +148,8 @@ msix_not_run_items() {
 }
 
 # PowerShell for the stage script: sets $msix and, for an MSIX install, counts
-# only the files native-package.json records (the package adds its manifest,
-# block map, signature and tile assets) and prints the registered identity.
+# only the files native-package.json records (Windows adds the manifest, the
+# block map and the signature) and prints the registered identity.
 msix_verify_ps() {
     if [ "${NATIVE_INSTALLER:-}" != msix ]; then
         printf '%s\n' '$msix = $false'

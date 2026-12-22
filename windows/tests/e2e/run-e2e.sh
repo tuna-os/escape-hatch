@@ -3303,6 +3303,7 @@ Write-Output "task-scheduled"' 2>&1 | sed 's/^/    stage: /' || {
         done
     fi
     if ! qga_read 'C:\wootc\e2e-ready.json' >/dev/null 2>&1; then
+        if [ "$NATIVE_INSTALLER" = msix ]; then msix_readiness_warning; fi
         if [ "$NATIVE_INSTALLER" = msix ] && ! msix_drive_mode_check true; then
             capture_vm_diagnostics
             exit 1

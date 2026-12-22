@@ -105,9 +105,67 @@ function Assert-StaysUp {
     Start-Sleep -Seconds $StaySeconds
     if ($Process.HasExited) { throw "the shell exited with $(Get-ExitText $Process) within $StaySeconds seconds" }
 }
+# Snapshots of every wootc-engine process. ExecutablePath is empty when the
+# process ends during the query or when this account may not read it.
+function Get-EngineProcess {
+    @(Get-CimInstance Win32_Process -Filter "Name='wootc-engine.exe'")
+}
+# Lists what the app would refuse: an installed file that is neither recorded
+# in native-package.json with its digest nor on the list of files that Windows
+# or the Store owns. ProtectedPackage.cs and native_package_store.go hold the
+# same list.
+function Get-RefusedFile {
+    param([string]$Root)
+    $owned=@('AppxManifest.xml','AppxBlockMap.xml','AppxSignature.p7x','[Content_Types].xml','AppxMetadata/CodeIntegrity.cat')
+    $records=New-Object 'Collections.Generic.Dictionary[string,string]' ([StringComparer]::Ordinal)
+    $manifest=Get-Content -LiteralPath (Join-Path $Root 'native-package.json') -Raw | ConvertFrom-Json
+    foreach ($entry in $manifest.files.PSObject.Properties) { $records.Add($entry.Name,$entry.Value) }
+    $seen=0
+    foreach ($file in @(Get-ChildItem -LiteralPath $Root -Recurse -File -Force)) {
+        $relative=$file.FullName.Substring($Root.Length).Replace('\','/')
+        if ($relative -ceq 'native-package.json') { continue }
+        if (-not $records.ContainsKey($relative)) {
+            if ($owned -cnotcontains $relative) { "$relative (not recorded)" }
+            continue
+        }
+        $seen++
+        if ((Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant() -cne $records[$relative]) { "$relative (other digest)" }
+    }
+    if ($seen -ne $records.Count) { "$($records.Count - $seen) recorded file(s) missing" }
+}
+# Information only: the access rules that Windows puts on the package. Both
+# verifiers judge them, and no run has shown them before.
+function Write-Sddl {
+    param([string]$Path)
+    try { Write-Host "SDDL of ${Path}: $((Get-Acl -LiteralPath $Path).Sddl)" }
+    catch { Write-Host "SDDL of ${Path}: unreadable ($($_.Exception.Message))" }
+}
+# The shell starts its engine by itself, so the engine can appear shortly
+# after the shell has gone. It ends when the shell's pipe closes. Wait until
+# none has run for 3 seconds, and stop one that stays for 30 seconds.
+function Stop-PackagedEngine {
+    param([string]$Root)
+    $deadline=(Get-Date).AddSeconds(30)
+    $quiet=0
+    while ($quiet -lt 3) {
+        $engines=@(Get-EngineProcess | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($Root, [StringComparison]::OrdinalIgnoreCase) })
+        if ($engines.Count -eq 0) { $quiet++ } else { $quiet=0 }
+        if ((Get-Date) -ge $deadline) {
+            foreach ($engine in $engines) {
+                Write-Host "Stopping engine process $($engine.ProcessId): it still runs 30 seconds after the shell"
+                Stop-Process -Id $engine.ProcessId -Force -ErrorAction SilentlyContinue
+                Wait-Process -Id $engine.ProcessId -Timeout 15 -ErrorAction SilentlyContinue
+            }
+            return
+        }
+        Start-Sleep -Seconds 1
+    }
+}
 function Stop-PackagedShell {
     param([string]$Root)
     foreach ($p in (Get-PackagedShell $Root)) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue; $p.WaitForExit(15000) | Out-Null }
+    # Cleanup must reach the package removal even when the query fails.
+    try { Stop-PackagedEngine $Root } catch { Write-Host "Engine cleanup: $($_.Exception.Message)" }
 }
 
 $package=$null
@@ -138,6 +196,16 @@ Invoke-Check 2 'the package folder holds the shell, the engine, the helper and t
         if (-not (Test-Path -LiteralPath (Join-Path $root $file) -PathType Leaf)) { throw "no $file in $root" }
     }
 }
+if ($root) {
+    Write-Sddl (Split-Path -Parent $root.TrimEnd('\'))
+    Write-Sddl $root.TrimEnd('\')
+    Write-Sddl (Join-Path $root 'wootc-engine.exe')
+    Write-Sddl (Join-Path $root 'AppxManifest.xml')
+}
+Invoke-Check 2 'each installed file is recorded with its digest or belongs to Windows' {
+    $refused=@(Get-RefusedFile $root)
+    if ($refused.Count -ne 0) { throw "the app refuses $($refused.Count) file(s): $($refused -join ', ')" }
+}
 Invoke-Check 2 'launch the packaged shell through its application id' {
     $id=[EscapeHatchTest.Native]::Activate($aumid)
     $process=Get-Process -Id $id
@@ -146,9 +214,19 @@ Invoke-Check 2 'launch the packaged shell through its application id' {
     Assert-StaysUp $process
     "process $id, window open, up after $StaySeconds seconds"
 }
-Invoke-Check 2 'the launch starts no engine process' {
-    $engines=@(Get-Process -Name 'wootc-engine' -ErrorAction SilentlyContinue)
-    if ($engines.Count -ne 0) { throw "$($engines.Count) engine process(es) run" }
+# The shell starts its startup read when the window shows, so an engine may
+# run here. This check does not require one.
+Invoke-Check 2 'an engine process runs only from the package folder' {
+    $own=0
+    foreach ($engine in Get-EngineProcess) {
+        if ($engine.ExecutablePath -and [string]::Equals($engine.ExecutablePath, (Join-Path $root 'wootc-engine.exe'), [StringComparison]::OrdinalIgnoreCase)) { $own++; continue }
+        if (-not $engine.ExecutablePath -and -not (Get-Process -Id $engine.ProcessId -ErrorAction SilentlyContinue)) {
+            Write-Host "Engine process $($engine.ProcessId) ended before its path could be read"
+            continue
+        }
+        throw "engine process $($engine.ProcessId) runs '$($engine.ExecutablePath)', not the package copy"
+    }
+    if ($own -eq 0) { 'no engine process ran at the time of the check' } else { "$own engine process(es) from the package ran" }
 }
 if (-not $script:stopped) { Stop-PackagedShell $root }
 Invoke-Check 3 'the manifest declares the tunaos-media-writer scheme' {
