@@ -53,6 +53,15 @@ class ReportTest(unittest.TestCase):
             'check': ['Some Shooter'], 'confirm': ['Mystery'], 'blocked': ['VALORANT'],
             'not-movable': ['Forza'], 'other': ['Elsewhere']})
 
+    def test_gog_stays_in_sign_in_with_its_own_reason(self):
+        built = report.build_report({'games': [entry('gog', 'Witcher'), entry('epic', 'Hades')]}, None)
+        reasons = {g['title']: g['reason'] for g in built['groups']['sign-in']}
+        self.assertEqual(set(reasons), {'Witcher', 'Hades'})
+        self.assertTrue(reasons['Witcher'])
+        # Not the "sign in first" text of the other stores.
+        self.assertNotEqual(reasons['Witcher'].replace('GOG', ''),
+                            reasons['Hades'].replace('Epic Games Store', ''))
+
     def test_blocked_by_anti_cheat_even_when_state_says_found(self):
         record = {'games': [entry('ea', 'Battlefield', anti=[('EA Javelin', 'blocked')])]}
         self.assertEqual(self.groups(record), {'blocked': ['Battlefield']})

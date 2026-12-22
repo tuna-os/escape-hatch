@@ -246,10 +246,13 @@ find_bitlocker_profiles() {
     # as that user, so without it nothing reached the home (run 47550326867).
     # Same options as the host volume's own ntfs-3g mount. nosuid,nodev
     # as on the host volume: no file there gets another account's rights.
+    # umask=000 also as there: ntfs3 otherwise shows root-owned 0755 folders,
+    # and a game overlay (wootc-games-overlay) takes its folder modes from
+    # here, so the user could not save in a game folder. The mount stays ro.
     local driver=""
-    if mount -t ntfs3 -o ro,nosuid,nodev "/dev/mapper/${mapper}" "$mnt" 2>/dev/null; then
+    if mount -t ntfs3 -o ro,umask=000,nosuid,nodev "/dev/mapper/${mapper}" "$mnt" 2>/dev/null; then
         driver=ntfs3
-    elif mount -t ntfs3 -o ro,force,nosuid,nodev "/dev/mapper/${mapper}" "$mnt" 2>/dev/null; then
+    elif mount -t ntfs3 -o ro,force,umask=000,nosuid,nodev "/dev/mapper/${mapper}" "$mnt" 2>/dev/null; then
         driver="ntfs3 (forced: Windows left the volume dirty)"
     elif mount -t ntfs-3g -o ro,allow_other,nosuid,nodev "/dev/mapper/${mapper}" "$mnt" 2>/dev/null; then
         driver=ntfs-3g

@@ -67,6 +67,9 @@ def classify(game):
     if game.get('evidence') == 'guess' or launcher == 'standalone':
         return 'confirm', 'Found from a shortcut or from engine files. Say if this is a game.'
     if game.get('needsSignIn') and launcher in IMPORTABLE:
+        if launcher == 'gog':
+            return 'sign-in', ('It can be added from its existing folder without a sign-in. '
+                               'Sign in to GOG on Linux only for updates and cloud saves.')
         return 'sign-in', 'Sign in to ' + LAUNCHER_NAMES.get(launcher, launcher) + ' on Linux, then import it.'
     if game.get('needsSignIn'):
         return 'guided', ('The launcher is set up in a Linux prefix and then finds the folder. '

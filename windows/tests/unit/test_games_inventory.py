@@ -8,9 +8,11 @@ wrapper and the wootc-mount-user-dirs gate run against real temporary trees.
 The Windows tree is made read-only before the run, so any write fails.
 Only account lookup and mountpoint are fixtures. No Windows VM is involved.
 """
+import contextlib
 import gzip
 import hashlib
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -21,6 +23,7 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 MIGRATION = ROOT / 'payload/migration'
@@ -28,6 +31,10 @@ spec = importlib.util.spec_from_file_location('wootc_games', MIGRATION / 'lib/wo
 games = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(games)
 safety = games.safety
+spec = importlib.util.spec_from_file_location('wootc_games_overlay', MIGRATION / 'lib/wootc_games_overlay.py')
+overlay = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(overlay)
+PRIVATE = '/run/initramfs/wootc-host'  # WOOTC_HOST in wootc-passthrough.service
 
 
 def shell_link(target, unicode=False):
@@ -240,6 +247,27 @@ class GamesInventory(unittest.TestCase):
         self.assertEqual(found['Elsewhere']['state'], 'other-drive')
         self.assertIsNone(found['Elsewhere']['path'])
 
+    def test_gog_primary_task_records_how_the_game_starts(self):
+        dosbox = {'isPrimary': True, 'type': 'FileTask', 'path': 'DOSBOX\\dosbox.exe',
+                  'arguments': '-conf "..\\game.conf"', 'workingDir': 'DOSBOX'}
+        for number, (name, task) in enumerate((
+                ('Typed', dosbox),
+                ('Untyped', {k: v for k, v in dosbox.items() if k != 'type'}),
+                ('Web', {**dosbox, 'type': 'URLTask', 'link': 'https://example.invalid'}),
+                ('Odd', {**dosbox, 'arguments': ['-x'], 'workingDir': 3}),
+                ('Bare', {'isPrimary': True, 'path': 'Game.exe'})), 1):
+            self.put(f'GOG Games/{name}/goggame-{number}.info', json.dumps({
+                'gameId': str(number), 'name': name,
+                'playTasks': [{'type': 'FileTask', 'path': 'setup.exe', 'arguments': '-other'}, task]}))
+        found = self.by_title(self.run_inventory())
+        start = {title: (g['executable'], g['arguments'], g['workingDir']) for title, g in found.items()}
+        full = (dosbox['path'], dosbox['arguments'], dosbox['workingDir'])
+        self.assertEqual(start, {
+            'Typed': full, 'Untyped': full, 'Web': (None, None, None),
+            'Odd': (dosbox['path'], None, None), 'Bare': ('Game.exe', None, None)})
+        for title in found:
+            self.assertEqual((found[title]['linuxTarget'], found[title]['needsSignIn']), ('heroic-gog', True))
+
     def test_anti_cheat_and_store_games_are_reported_not_adoptable(self):
         self.seed()
         found = self.by_title(self.run_inventory())
@@ -306,6 +334,64 @@ class GamesInventory(unittest.TestCase):
         self.assertEqual(games.lnk_target(shell_link('C:\\Spiele\\Größe\\b.exe', unicode=True)),
                          'C:\\Spiele\\Größe\\b.exe')
         self.assertIsNone(games.lnk_target(b'\0' * 100))
+
+    # ── Private mount and read-only view ───────────────────────────────────
+
+    def boot_inventory(self, mounted=True, private=PRIVATE):
+        """main() as the boot service runs it; the fixture host is the read-only view."""
+        checked = []
+
+        def source_mounted(host):
+            checked.append(str(host))
+            return mounted
+        with mock.patch.dict(os.environ, {'WOOTC_HOST': private}), \
+                mock.patch.object(games, 'HOST_VIEW', str(self.host), create=True), \
+                mock.patch.object(games.pwd, 'getpwnam', lambda name: self.account), \
+                mock.patch.object(safety, 'source_mounted', source_mounted), \
+                contextlib.redirect_stdout(io.StringIO()):
+            code = games.main(['Alice', 'fixture'])
+        self.assertEqual(checked, [str(self.host)])
+        return code, json.loads((self.home_path / games.RECORD).read_text())
+
+    def seed_quest(self):
+        self.put('GOG Games/Quest/goggame-1.info', json.dumps({'gameId': '1', 'name': 'Quest'}))
+        self.put('GOG Games/Broken/goggame-2.info', '{')
+        self.put('Users/Alice/Saved Games/Quest/one.sav')
+        self.lock_host()
+
+    def test_private_mount_is_recorded_as_the_read_only_view(self):
+        self.seed_quest()
+        for private in (PRIVATE, PRIVATE + '/'):
+            with self.subTest(private=private):
+                code, record = self.boot_inventory(private=private)
+                self.assertEqual(code, 0, record)
+                self.assertEqual([g['path'] for g in record['games']], [str(self.host / 'GOG Games/Quest')])
+                self.assertEqual([s['path'] for s in record['saveFolders']],
+                                 [str(self.host / 'Users/Alice/Saved Games/Quest')])
+                self.assertEqual([Path(u['path']).is_relative_to(self.host) for u in record['unreadable']], [True])
+                self.assertNotIn(PRIVATE, json.dumps(record))
+
+    def test_unmounted_view_fails_and_does_not_fall_back_to_the_private_mount(self):
+        self.seed_quest()
+        code, record = self.boot_inventory(mounted=False)
+        self.assertEqual((code, record['status'], record['games']), (1, 'failed', []))
+
+    def test_only_the_private_mount_is_mapped_to_the_view(self):
+        view = Path('/run/wootc/host')
+        self.assertEqual(games.source_view(PRIVATE), view)
+        self.assertEqual(games.source_view(PRIVATE + '/'), view)
+        for unchanged in ('/run/wootc/host', '/run/wootc/bitlk-tmp', str(self.host)):
+            self.assertEqual(games.source_view(unchanged), Path(unchanged))
+
+    def test_overlay_accepts_the_record_of_the_boot_service(self):
+        # The older tests gave both halves the same host, so none saw that the
+        # inventory and the overlay named the Windows drive differently.
+        self.seed_quest()
+        self.boot_inventory()
+        result = overlay.prepare(self.home_path, self.host, 'fixture')
+        self.assertEqual([g['title'] for g in result['games']], ['Quest'], result)
+        self.assertEqual(len(result['games'][0]['saves']), 1)
+        self.assertEqual((result['skipped'], result['failed']), ([], []))
 
     # ── Wrapper and boot gate ──────────────────────────────────────────────
 
