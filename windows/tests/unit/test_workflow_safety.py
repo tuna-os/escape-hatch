@@ -188,6 +188,51 @@ class WorkflowSafety(unittest.TestCase):
         self.assertIn("env.HAS_SIGNING == 'true'",
                       block(source, '- name: Authenticode-sign the bundled executables'))
 
+    def pick_brands(self, workspace, **env):
+        """Run the shipped `pick` script where the runner would start it."""
+        source = (WORKFLOWS / 'windows-winui-preview.yml').read_text()
+        step = block(block(source, 'plan:'), '- id: pick')
+        own = re.search(r'(?m)^working-directory: (.+)$', step)
+        default = re.search(r'(?m)^working-directory: (.+)$',
+                            block(block(source, 'defaults:'), 'run:'))
+        cwd = Path(workspace) / (own or default).group(1)
+        self.assertTrue(cwd.is_dir(), f'the step starts in a missing directory: {cwd}')
+        with tempfile.NamedTemporaryFile() as output:
+            subprocess.run(['bash', '-e', '-c', block(step, 'run: |')], cwd=cwd, check=True,
+                           env={**os.environ, 'GITHUB_OUTPUT': output.name, 'RUN_NUMBER': '0',
+                                'PER_PR': '1', 'CALL_BRAND': '', **env})
+            return json.loads(Path(output.name).read_text().removeprefix('brands='))
+
+    def test_preview_plan_checks_out_only_for_a_pull_request_slice(self):
+        source = (WORKFLOWS / 'windows-winui-preview.yml').read_text()
+        checkout = re.search(r'(?ms)^ *- uses: actions/checkout@.*?(?=^ *- id: pick)',
+                             block(source, 'plan:')).group(0)
+        self.assertRegex(checkout, r"(?m)^ *if: inputs\.brand == '' && github\.event_name == 'pull_request'$")
+
+    def test_preview_plan_picks_brands_without_a_checkout(self):
+        everything = ['wootc', 'tunaos', 'aurora', 'bazzite', 'bluefin']
+        with tempfile.TemporaryDirectory() as empty:
+            self.assertEqual(self.pick_brands(empty, EVENT='push', CALL_BRAND='tunaos'), ['tunaos'])
+            for event in ('release', 'workflow_dispatch', 'schedule'):
+                with self.subTest(event=event):
+                    self.assertEqual(self.pick_brands(empty, EVENT=event), everything)
+
+    def test_preview_plan_adds_the_brands_a_pull_request_changes(self):
+        with tempfile.TemporaryDirectory() as repo:
+            def git(*args):
+                subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.invalid',
+                                '-c', 'commit.gpgsign=false', *args], cwd=repo, check=True)
+            git('init', '-q')
+            git('commit', '-q', '--allow-empty', '-m', 'base')
+            # Only windows/app/branding counts, not the same path elsewhere.
+            for name in ('windows/app/branding/bazzite/brand.json', 'app/branding/aurora/brand.json'):
+                path = Path(repo) / name
+                path.parent.mkdir(parents=True)
+                path.write_text('{}')
+            git('add', '.')
+            git('commit', '-q', '-m', 'change')
+            self.assertEqual(self.pick_brands(repo, EVENT='pull_request'), ['wootc', 'bazzite'])
+
 
 if __name__ == '__main__':
     unittest.main()

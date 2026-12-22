@@ -44,6 +44,7 @@ Both `just vm-wootc-fresh` and GUI E2E sign the staged artifacts with that same 
 Set `WOOTC_E2E_MANIFEST_KEY` on the build host to use a specific fixture seed.
 Its public file is `<seed>.pub` for the local recipes.
 Hosted E2E uses a fresh key in the runner's private temporary directory.
+Its `native-engine` job signs the boot artifacts and deletes the seed. The E2E job gets only the public half (`WOOTC_E2E_PRESIGNED_PUBLIC`) and verifies them.
 This variable is a build/harness input; it cannot change the installer's embedded key.
 
 For a custom build, create and sign with the checked-in tool:

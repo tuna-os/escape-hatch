@@ -417,92 +417,6 @@ class IntegrityTests(unittest.TestCase):
         self.assertIn('product_pass native-engine-elevated ', module)
 
 
-class WaitArtifactTests(unittest.TestCase):
-    SCRIPT = ROOT / '.github/scripts/wait-run-artifact.sh'
-
-    def run_with(self, answers, *names, budget='0', jobs=None, runner='GitHub Actions 2'):
-        with tempfile.TemporaryDirectory() as tmp:
-            fake = Path(tmp) / 'gh'
-            # Answers the artifact count per name from $ANSWERS (name=count;...)
-            # and this attempt's job list (name<TAB>status<TAB>runner lines,
-            # what the script's --jq makes of it) from $JOBS.
-            fake.write_text('#!/usr/bin/env bash\n'
-                            'case "$*" in *"/attempts/7/jobs"*) [ "$JOBS" = error ] && exit 1; printf "%s\\n" "$JOBS"; exit 0 ;; esac\n'
-                            'for a in "$@"; do case "$a" in name=*) n=${a#name=} ;; esac; done\n'
-                            'v=$(printf "%s" "$ANSWERS" | tr ";" "\\n" | sed -n "s/^$n=//p")\n'
-                            '[ "$v" = error ] && exit 1\n'
-                            'echo "${v:-0}"\n')
-            fake.chmod(0o755)
-            env = dict(os.environ, PATH=f'{tmp}:{os.environ["PATH"]}', ANSWERS=answers,
-                       GITHUB_REPOSITORY='o/r', GITHUB_RUN_ID='1', GITHUB_RUN_ATTEMPT='7',
-                       RUNNER_NAME=runner, WAIT_RUN_ARTIFACT_INTERVAL='0',
-                       WAIT_RUN_ARTIFACT_SETTLE='0')
-            env.pop('WAIT_RUN_ARTIFACT_PEER', None)
-            if jobs is not None:
-                env['WAIT_RUN_ARTIFACT_PEER'] = 'native-shell'
-                env['JOBS'] = jobs if jobs == 'error' else '\n'.join('\t'.join(job) for job in jobs)
-            return subprocess.run(['bash', str(self.SCRIPT), budget, *names], env=env, text=True,
-                                  capture_output=True, timeout=30)
-
-    def test_the_first_present_name_is_printed(self):
-        result = self.run_with('a=0;b=1', 'a', 'b')
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip(), 'b')
-
-    def test_absence_and_api_errors_time_out(self):
-        result = self.run_with('a=0', 'a')
-        self.assertEqual(result.returncode, 1)
-        result = self.run_with('a=error', 'a')
-        self.assertEqual(result.returncode, 1)
-        self.assertIn('listing artifacts failed', result.stderr)
-
-    def test_bad_arguments(self):
-        self.assertEqual(self.run_with('', 'a', budget='soon').returncode, 2)
-        self.assertEqual(self.run_with('').returncode, 2)
-
-    # Release run 44920191678 attempt 2: "re-run failed jobs" re-ran only e2e.
-    # native-shell was carried over from attempt 1, completed, and never
-    # published this attempt's installer.
-    GATE = 'E2E gate (real Windows VM)'
-
-    def test_a_peer_carried_over_from_an_earlier_attempt_stops_the_wait_at_once(self):
-        jobs = [(f'{self.GATE} / e2e', 'in_progress', 'GitHub Actions 2'),
-                (f'{self.GATE} / native-shell', 'completed', 'GitHub Actions 9'),
-                ('fast + integration', 'completed', 'GitHub Actions 3')]
-        result = self.run_with('i=0', 'i', budget='3600', jobs=jobs)
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("job 'native-shell' already finished in attempt 7", result.stderr)
-        self.assertIn('Re-run all jobs', result.stderr)
-
-    def test_a_running_peer_or_an_unreadable_job_list_keeps_the_wait(self):
-        running = [(f'{self.GATE} / e2e', 'in_progress', 'GitHub Actions 2'),
-                   (f'{self.GATE} / native-shell', 'in_progress', 'GitHub Actions 9')]
-        for jobs in (running, 'error', []):
-            result = self.run_with('i=0', 'i', jobs=jobs)
-            self.assertEqual(result.returncode, 1)
-            self.assertIn('within 0s', result.stderr, jobs)
-
-    def test_a_finished_peer_that_published_is_a_success(self):
-        jobs = [('e2e', 'in_progress', 'GitHub Actions 2'), ('native-shell', 'completed', 'GitHub Actions 9')]
-        result = self.run_with('i=1', 'i', budget='3600', jobs=jobs)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip(), 'i')
-
-    def test_with_several_calls_the_peer_is_the_one_in_this_jobs_call(self):
-        jobs = [('cell (a) / native-shell GUI acceptance', 'in_progress', 'GitHub Actions 2'),
-                ('cell (a) / native-shell', 'in_progress', 'GitHub Actions 9'),
-                ('cell (b) / e2e', 'completed', 'GitHub Actions 4'),
-                ('cell (b) / native-shell', 'completed', 'GitHub Actions 5')]
-        result = self.run_with('i=0', 'i', jobs=jobs)
-        self.assertIn('within 0s', result.stderr)
-        jobs[1] = ('cell (a) / native-shell', 'completed', 'GitHub Actions 9')
-        result = self.run_with('i=0', 'i', budget='3600', jobs=jobs)
-        self.assertIn("job 'native-shell' already finished", result.stderr)
-        # Without its own job in the list it cannot tell which peer is its own.
-        result = self.run_with('i=0', 'i', jobs=jobs, runner='GitHub Actions 77')
-        self.assertIn('within 0s', result.stderr)
-
-
 class ResultLedgerTests(unittest.TestCase):
     def test_a_native_run_requires_the_native_shell_assertion(self):
         runner = (ROOT / 'tests/e2e/run-e2e.sh').read_text()
@@ -540,50 +454,85 @@ class WorkflowTests(unittest.TestCase):
         end = re.search(r'\n  [\w-]+:\n', WORKFLOW[start + 1:])
         return WORKFLOW[start:start + 1 + end.start()] if end else WORKFLOW[start:]
 
-    def test_handoff_artifacts_belong_to_one_attempt_and_each_wait_names_its_peer(self):
-        # A rerun keeps the earlier attempts' artifacts, and each e2e attempt
-        # signs with a new key: run 44920191678 attempt 2 installed attempt 1's
-        # engine and refused its own manifest ("signature is invalid").
-        names = re.findall(r'^\s+(NATIVE_\w+_ARTIFACT): (.*)$', WORKFLOW, re.M)
-        self.assertEqual(len(names), 8, names)
+    def needs(self, name):
+        found = re.search(r'^    needs: (.+)$', self.job(name), re.M)
+        return set(re.findall(r'[\w-]+', found.group(1))) if found else set()
+
+    def test_no_job_polls_for_another_jobs_artifact(self):
+        # A polling job holds a runner slot for its whole wait (#361).
+        self.assertNotIn('wait-run-artifact', WORKFLOW)
+        self.assertNotRegex(WORKFLOW, r'actions/runs/\S*/artifacts')
+        self.assertEqual(self.needs('native-shell'), set())
+        self.assertEqual(self.needs('native-engine'), set())
+        self.assertEqual(self.needs('native-installer'), {'native-shell', 'native-engine'})
+        self.assertEqual(self.needs('e2e'), {'native-shell', 'native-engine', 'native-installer'})
+
+    def test_every_consumer_takes_the_name_its_producer_published(self):
+        # Names carry the producer's attempt. A consumer that made the name
+        # from its own attempt would look for an artifact that a producer
+        # carried over by "re-run failed jobs" never published (release run
+        # 44920191678 attempt 2).
+        names = re.findall(r'^\s+(NATIVE_\w+_ARTIFACT): (e2e-native-.*)$', WORKFLOW, re.M)
+        self.assertEqual(len(names), 5, names)
+        self.assertEqual(len(dict(names)), 5, names)
         for variable, value in names:
             self.assertTrue(value.endswith('-${{ github.run_id }}-${{ github.run_attempt }}'), (variable, value))
-        for job, peer in (('native-shell', "${{ inputs.native_proof && 'native-shell GUI acceptance' || 'e2e' }}"),
-                          ('e2e', 'native-shell')):
-            text = self.job(job)
-            waits = text.count('bash .github/scripts/wait-run-artifact.sh')
-            self.assertGreaterEqual(waits, 1, job)
-            self.assertEqual(text.count(f'WAIT_RUN_ARTIFACT_PEER: {peer}\n'), waits, job)
-        self.assertIn("name: ${{ inputs.native_proof && 'native-shell GUI acceptance' || 'e2e' }}", self.job('e2e'))
+        downloads = 0
+        for job in ('native-shell', 'native-engine', 'native-installer', 'e2e'):
+            for name in re.findall(r'uses: actions/download-artifact@\S+\n\s+with:\n\s+name: (.*)', self.job(job)):
+                downloads += 1
+                source = re.fullmatch(r'\$\{\{ needs\.([\w-]+)\.outputs\.(\w+) \}\}', name)
+                self.assertIsNotNone(source, name)
+                self.assertIn(source.group(1), self.needs(job))
+                # Empty unless that upload succeeded.
+                self.assertRegex(self.job(source.group(1)),
+                                 rf"\n      {source.group(2)}: \$\{{\{{ steps\.\w+\.outcome == 'success' && env\.NATIVE_\w+_ARTIFACT \|\| '' \}}\}}\n")
+        self.assertEqual(downloads, 7)
 
-    def test_the_installer_is_compiled_on_windows_around_the_e2e_engine(self):
-        native = self.job('native-shell')
-        self.assertIn('runs-on: windows-latest', native)
-        self.assertIn('wait-run-artifact.sh 14400 "$NATIVE_ENGINE_ARTIFACT"', native)
-        self.assertIn('python tests/e2e/native-package.py check out/native-shell', native)
-        self.assertIn('./shell/packaging/compile-preview.ps1 -BrandId $env:BRAND', native)
-        # Only an unavailable compiler may fall back, and it says so.
-        self.assertIn("-notlike 'INNO-UNAVAILABLE:*') { throw }", native)
-        self.assertIn('::warning::', native)
-        # The signing seed never leaves the e2e job.
-        self.assertNotIn('signmanifest', native)
-        self.assertNotIn('MANIFEST_KEY', native)
-
-    def test_the_e2e_job_hands_over_only_the_engine_and_manifest(self):
+    def test_the_e2e_job_still_reports_when_a_producer_failed_or_was_skipped(self):
         e2e = self.job('e2e')
-        self.assertNotIn('\n    needs:', e2e)
-        upload = e2e[e2e.index('cp "$pkg/wootc-engine.exe" "$pkg/native-package.json" "$RUNNER_TEMP/native-engine/"'):]
-        self.assertNotIn('seed', upload[:upload.index('- id: native_engine')])
+        # A default `if` would skip the job: no red e2e, and no run at all for
+        # the cells that skip the native jobs.
+        self.assertIn('\n    if: ${{ !cancelled() }}\n', e2e)
+        step = e2e[e2e.index('- name: Refuse a native run without its package'):]
+        script = re.search(r'run: \|\n(.*?)\n\n', step, re.S).group(1)
+        self.assertLess(e2e.index('- name: Refuse a native run'), e2e.index('actions/download-artifact'))
+        names = dict.fromkeys(('SHELL_ARTIFACT', 'ENGINE_ARTIFACT', 'BOOT_ARTIFACT', 'INSTALLER_ARTIFACT'), 'x')
+        run = lambda **env: subprocess.run(['bash', '-euc', script], env=dict(os.environ, **{**names, **env}),
+                                           text=True, capture_output=True)
+        self.assertEqual(run().returncode, 0)
+        for name in names:
+            result = run(**{name: ''})
+            self.assertEqual(result.returncode, 1, name)
+            self.assertIn('::error::', result.stdout)
+
+    def test_the_installer_is_compiled_on_windows_around_the_run_engine(self):
+        installer = self.job('native-installer')
+        self.assertIn('runs-on: windows-latest', installer)
+        self.assertIn('native-package.py write out/native-shell', installer)
+        self.assertIn('python tests/e2e/native-package.py check out/native-shell', installer)
+        self.assertIn('./shell/packaging/compile-preview.ps1 -BrandId $env:BRAND', installer)
+        # Only an unavailable compiler may fall back, and it says so.
+        self.assertIn("-notlike 'INNO-UNAVAILABLE:*') { throw }", installer)
+        self.assertIn('::warning::', installer)
+
+    def test_the_signing_seed_stays_in_the_engine_job(self):
+        engine = self.job('native-engine')
+        # build-boot-artifacts.sh signs and then deletes the seed; it runs
+        # before anything is uploaded (test_boot_artifacts.py runs it).
+        self.assertLess(engine.index('tests/e2e/build-boot-artifacts.sh'), engine.index('actions/upload-artifact'))
+        for job in ('native-shell', 'native-installer', 'e2e'):
+            self.assertNotIn('signmanifest', self.job(job))
+            self.assertNotIn('MANIFEST_KEY', self.job(job))
+
+    def test_the_e2e_job_uses_the_signed_boot_artifacts(self):
+        e2e = self.job('e2e')
+        self.assertIn('[ "$NATIVE" = true ] && FLAGS+=(--skip-build)', e2e)
+        self.assertIn('WOOTC_E2E_PRESIGNED_PUBLIC=', e2e)
         self.assertIn('echo "WOOTC_E2E_NATIVE_INSTALLER=inno" >> "$GITHUB_ENV"', e2e)
         self.assertIn('echo "WOOTC_E2E_NATIVE_INSTALLER=robocopy" >> "$GITHUB_ENV"', e2e)
-        self.assertIn('::error::the native-shell job did not produce the preview installer', e2e)
+        self.assertIn('::error::the native-installer job did not produce the preview installer', e2e)
         self.assertIn("WOOTC_E2E_NATIVE_UNELEVATED: ${{ inputs.native_unelevated && '1' || '0' }}", e2e)
-
-    def test_callers_grant_artifact_listing(self):
-        for name in ('windows-e2e-nightly.yml', 'windows-e2e-gui.yml', 'windows-e2e-matrix.yml', 'windows-release.yml'):
-            text = (ROOT.parent / '.github/workflows' / name).read_text()
-            top = text[text.index('\npermissions:'):text.index('\njobs:')]
-            self.assertIn('actions: read', top, name)
 
     def test_the_e2e_never_publishes_the_gallery(self):
         publishes = [line for line in WORKFLOW.splitlines() if 'dotnet publish' in line]
@@ -843,15 +792,15 @@ class MsixWiringTests(unittest.TestCase):
         self.assertIn('[ "${{ inputs.msix_package }}" = "true" ] && FLAGS+=(--msix-package)', WORKFLOW)
         self.assertIn("WOOTC_E2E_NATIVE_INSTALLER: ${{ inputs.msix_package && 'msix' || env.WOOTC_E2E_NATIVE_INSTALLER }}", WORKFLOW)
 
-    def test_the_msix_is_packed_in_the_native_shell_job_from_the_same_bundle(self):
-        start = WORKFLOW.index('\n  native-shell:\n')
+    def test_the_msix_is_packed_in_the_installer_job_from_the_same_bundle(self):
+        start = WORKFLOW.index('\n  native-installer:\n')
         native = WORKFLOW[start:WORKFLOW.index('\n  e2e:\n')]
         self.assertIn('./shell/packaging/msix/build-msix.ps1', native)
         self.assertIn('-PackageDirectory out/native-shell', native)
         # Dev-signed as the spike does: no certificate, no unsigned package.
         self.assertNotIn('-Unsigned', native)
         self.assertNotIn('-CertificatePfx', native)
-        # The artifact exists before the installer artifact the e2e job waits for.
+        # A run that has its installer artifact has its MSIX too.
         self.assertLess(native.index('name: ${{ env.NATIVE_MSIX_ARTIFACT }}'), native.index('name: ${{ env.NATIVE_INSTALLER_ARTIFACT }}'))
 
     def test_the_runner_requires_the_msix_items(self):
