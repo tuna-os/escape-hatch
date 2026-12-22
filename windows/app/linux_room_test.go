@@ -336,13 +336,14 @@ func TestCheckLinuxRoomCountsTheNewVolume(t *testing.T) {
 func TestReplaceWindowsWithTheNewVolume(t *testing.T) {
 	var roomChecks int
 	policy := installPolicy{
+		policyCatalog: listedTestImages,
 		systemInfo:    func() SystemInfo { return SystemInfo{BitLockerOn: true, BitLockerState: "on"} },
 		checkPlatform: func(InstallConfig) error { return nil },
 		checkSpace:    func(context.Context, InstallConfig) error { return nil },
 		checkRoom:     func(context.Context, InstallConfig) error { roomChecks++; return nil },
 		profiles:      func(string, []ProfileAccount) ([]ProfileAccount, error) { return nil, nil },
 	}
-	cfg := InstallConfig{Username: "alice", StorageDrive: "C", ReplaceWindows: true, newVolume: true}
+	cfg := InstallConfig{ImageRef: testImage, Username: "alice", StorageDrive: "C", ReplaceWindows: true, newVolume: true}
 	policy.support = supportPolicyFor("beta", Branding{}, true)
 	validated, err := policy.validate(context.Background(), cfg)
 	if err != nil || roomChecks != 1 {
@@ -371,6 +372,7 @@ func TestInstallPolicyChecksTheRoomOnlyForReplaceWindows(t *testing.T) {
 	var roomChecks int
 	refused := errors.New("room refused")
 	policy := installPolicy{
+		policyCatalog: listedTestImages,
 		support:       SupportPolicy{ExperimentalImages: true, BitLockerSupported: true, ReplaceWindowsOffered: true},
 		systemInfo:    func() SystemInfo { return SystemInfo{} },
 		checkPlatform: func(InstallConfig) error { return nil },
@@ -378,14 +380,14 @@ func TestInstallPolicyChecksTheRoomOnlyForReplaceWindows(t *testing.T) {
 		checkRoom:     func(context.Context, InstallConfig) error { roomChecks++; return refused },
 		profiles:      func(string, []ProfileAccount) ([]ProfileAccount, error) { return nil, nil },
 	}
-	if _, err := policy.validate(context.Background(), InstallConfig{Username: "alice"}); err != nil || roomChecks != 0 {
+	if _, err := policy.validate(context.Background(), InstallConfig{ImageRef: testImage, Username: "alice"}); err != nil || roomChecks != 0 {
 		t.Fatalf("beside-Windows plan: err=%v room checks=%d", err, roomChecks)
 	}
-	if _, err := policy.validate(context.Background(), InstallConfig{Username: "alice", ReplaceWindows: true}); !errors.Is(err, refused) || roomChecks != 1 {
+	if _, err := policy.validate(context.Background(), InstallConfig{ImageRef: testImage, Username: "alice", ReplaceWindows: true}); !errors.Is(err, refused) || roomChecks != 1 {
 		t.Fatalf("replace-Windows plan: err=%v room checks=%d", err, roomChecks)
 	}
 	policy.checkRoom = nil
-	if _, err := policy.validate(context.Background(), InstallConfig{Username: "alice", ReplaceWindows: true}); err == nil {
+	if _, err := policy.validate(context.Background(), InstallConfig{ImageRef: testImage, Username: "alice", ReplaceWindows: true}); err == nil {
 		t.Fatal("replace-Windows plan accepted without a room check")
 	}
 }
@@ -411,6 +413,7 @@ func TestReplaceWindowsIsOfferedOnlyForTheProvenCase(t *testing.T) {
 	var roomChecks int
 	si := SystemInfo{}
 	policy := installPolicy{
+		policyCatalog: listedTestImages,
 		support:       supportPolicyFor("stable", Branding{}, false),
 		systemInfo:    func() SystemInfo { return si },
 		checkPlatform: func(InstallConfig) error { return nil },
@@ -418,12 +421,12 @@ func TestReplaceWindowsIsOfferedOnlyForTheProvenCase(t *testing.T) {
 		checkRoom:     func(context.Context, InstallConfig) error { roomChecks++; return nil },
 		profiles:      func(string, []ProfileAccount) ([]ProfileAccount, error) { return nil, nil },
 	}
-	ok := InstallConfig{Username: "alice", ReplaceWindows: true}
+	ok := InstallConfig{ImageRef: testImage, Username: "alice", ReplaceWindows: true}
 	if _, err := policy.validate(context.Background(), ok); err != nil || roomChecks != 1 {
 		t.Fatalf("the proven case was refused: err=%v room checks=%d", err, roomChecks)
 	}
 	for name, cfg := range map[string]InstallConfig{
-		"Linux encrypted": {Username: "alice", ReplaceWindows: true, Encryption: "luks-passphrase"},
+		"Linux encrypted": {ImageRef: testImage, Username: "alice", ReplaceWindows: true, Encryption: "luks-passphrase"},
 		"composefs":       {Username: "alice", ReplaceWindows: true, ComposeFS: true},
 		"systemd-boot":    {Username: "alice", ReplaceWindows: true, Bootloader: "systemd-boot"},
 		"other drive":     {Username: "alice", ReplaceWindows: true, StorageDrive: "D"},
@@ -436,21 +439,21 @@ func TestReplaceWindowsIsOfferedOnlyForTheProvenCase(t *testing.T) {
 	// E2E cell may replace Windows with it.
 	drive := installPolicy{support: supportPolicyFor("stable", Branding{}, true), systemInfo: policy.systemInfo,
 		checkPlatform: policy.checkPlatform, checkSpace: policy.checkSpace, checkRoom: func(context.Context, InstallConfig) error { return nil },
-		profiles: policy.profiles}
+		profiles: policy.profiles, policyCatalog: policy.policyCatalog}
 	for _, cfg := range []InstallConfig{
-		{Username: "alice", ReplaceWindows: true, ComposeFS: true, Bootloader: "systemd-boot"},
-		{Username: "alice", ReplaceWindows: true, Bootloader: "systemd-boot"},
+		{ImageRef: testImage, Username: "alice", ReplaceWindows: true, ComposeFS: true, Bootloader: "systemd-boot"},
+		{ImageRef: testImage, Username: "alice", ReplaceWindows: true, Bootloader: "systemd-boot"},
 	} {
 		if _, err := drive.validate(context.Background(), cfg); err != nil {
 			t.Errorf("E2E drive mode refused composefs %+v: %v", cfg, err)
 		}
 	}
-	if _, err := drive.validate(context.Background(), InstallConfig{Username: "alice", ReplaceWindows: true, ComposeFS: true, Encryption: "luks-passphrase"}); err == nil {
+	if _, err := drive.validate(context.Background(), InstallConfig{ImageRef: testImage, Username: "alice", ReplaceWindows: true, ComposeFS: true, Encryption: "luks-passphrase"}); err == nil {
 		t.Error("E2E drive mode accepted an encrypted composefs Linux")
 	}
 	// A BitLocker C: (#232) is not proven yet: refused for real users.
 	si = SystemInfo{BitLockerOn: true, BitLockerState: "on"}
-	if _, err := policy.validate(context.Background(), InstallConfig{Username: "alice", ReplaceWindows: true, StorageDrive: "D"}); err == nil {
+	if _, err := policy.validate(context.Background(), InstallConfig{ImageRef: testImage, Username: "alice", ReplaceWindows: true, StorageDrive: "D"}); err == nil {
 		t.Error("BitLocker C: accepted outside E2E drive mode")
 	}
 	// In E2E drive mode: only with Linux stored on another drive, and only
@@ -459,13 +462,13 @@ func TestReplaceWindowsIsOfferedOnlyForTheProvenCase(t *testing.T) {
 	if _, err := policy.validate(context.Background(), ok); err == nil {
 		t.Error("BitLocker C: accepted with Linux stored on C:")
 	}
-	if _, err := policy.validate(context.Background(), InstallConfig{Username: "alice", ReplaceWindows: true, StorageDrive: "C:"}); err == nil {
+	if _, err := policy.validate(context.Background(), InstallConfig{ImageRef: testImage, Username: "alice", ReplaceWindows: true, StorageDrive: "C:"}); err == nil {
 		t.Error("BitLocker C: accepted with Linux stored on C:")
 	}
 	if roomChecks != 1 {
 		t.Fatalf("a refused plan reached the room check (%d)", roomChecks)
 	}
-	other := InstallConfig{Username: "alice", ReplaceWindows: true, StorageDrive: "D"}
+	other := InstallConfig{ImageRef: testImage, Username: "alice", ReplaceWindows: true, StorageDrive: "D"}
 	if _, err := policy.validate(context.Background(), other); err != nil || roomChecks != 2 {
 		t.Fatalf("BitLocker C: with Linux on D: refused: err=%v room checks=%d", err, roomChecks)
 	}

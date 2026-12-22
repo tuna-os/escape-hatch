@@ -37,6 +37,14 @@ func preloadAndCheckImageHardware(ctx context.Context, imageRef string, signer c
 			return fmt.Errorf("checking the signature of %s: %w", imageRef, err)
 		}
 		pin = checked.PlatformDigest
+		notice := "This image does not come from TunaOS: %s built and signed it."
+		if signer.SignedByKey != "" {
+			notice = "This image does not come from TunaOS: the key of %s signed it."
+		}
+		emit(ProgressEvent{
+			Step: StepInstallerDownloadingYourLinuxSystem, PhaseID: StepInstallerDownloadingYourLinuxSystem,
+			Message: fmt.Sprintf(notice, repository) + " The check does not show that the image is safe or that it starts.", Percent: 2,
+		})
 	}
 	if pin == "" && !shouldPreloadImage(effectiveBranding()) {
 		if bundle := readBundleInfo(); bundle == nil || bundle.Image != imageRef {

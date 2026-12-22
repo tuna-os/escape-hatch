@@ -438,6 +438,7 @@ func (a *App) installPolicy(systemInfo func() SystemInfo) installPolicy {
 		profiles: resolveProfileAccounts, detectedApps: detectInstalledApps,
 		managed:       managedPolicyReader,
 		policyCatalog: func() ([]Image, error) { return policyCatalogAt(wootcDir()) },
+		bundle:        readBundleInfo,
 	}
 }
 

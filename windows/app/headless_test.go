@@ -72,7 +72,7 @@ func TestHeadlessInstallRejectsBadBootloader(t *testing.T) {
 	// All required flags present, but a typo'd -bootloader must fail in
 	// validation rather than falling through to the auto path.
 	args := []string{
-		"-image", "ghcr.io/tuna-os/foo",
+		"-image", "ghcr.io/tuna-os/yellowfin:gnome",
 		"-username", "u",
 		"-password", "p",
 		"-bootloader", "grub99",
