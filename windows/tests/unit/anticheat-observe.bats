@@ -73,3 +73,20 @@ result() { printf '\033[32m\033[1m[%s]\033(B\033[0m %s\n' "$1" "$2"; }
     grep -qx 'qga_exit=42' "$RECORD"
     [ "$(tail -n 1 "$RECORD")" = anticheat_verdict=not_observed ]
 }
+
+@test "a check on a boot that did not settle says so and keeps its verdict" {
+    { result PASS 'TPM 2.0'; echo 'All 1 checks passed.'; } > "$UJUST_OUTPUT"
+    anticheat_observe image no
+    grep -qx 'firstboot_settled=no' "$RECORD"
+    [ "$(tail -n 1 "$RECORD")" = anticheat_verdict=all_passed ]
+}
+
+@test "a check that never ran records why, with the verdict last" {
+    GITHUB_SHA=abc GITHUB_REF_NAME=main anticheat_not_observed image phase2-agent-silent
+    grep -q '^date=.' "$RECORD"
+    grep -qx 'image_ref=image' "$RECORD"
+    grep -qx 'escape_hatch_commit=abc' "$RECORD"
+    grep -qx 'escape_hatch_ref=main' "$RECORD"
+    grep -qx 'reason=phase2-agent-silent' "$RECORD"
+    [ "$(tail -n 1 "$RECORD")" = anticheat_verdict=not_observed ]
+}

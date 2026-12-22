@@ -1,0 +1,87 @@
+# shellcheck shell=bash
+# Source-only: the guest agent during Phase 2's first boot (#112).
+# Uses the QGA helpers of qga-transport.sh, and snapshot_serial, past_deadline,
+# info, warn, PTY, PHASE2_BYTE0 and ARTIFACT_DIR of run-e2e.sh.
+
+PHASE2_AGENT_RECONNECTS=0
+PHASE2_AGENT_RECONNECT_RESULTS=""
+
+# phase2_settle_wait <deadline> — waits until wootc-boot-hold reports the first
+# boot settled (FIRSTBOOT_SETTLED=true), Windows answers, or the deadline
+# passes. FIRSTBOOT_HOLD keeps the last answer. After 180 s in which neither
+# Linux nor Windows answered it runs one qga_reconnect_cycle and polls on, at
+# most twice: an image may restart once here, which can wedge the channel again.
+phase2_settle_wait() {
+    local deadline="$1" quiet_since rc
+    # A cycle takes up to about 66 s; one that starts later outlasts the wait.
+    local quiet_limit=180 max_cycles=2 cycle_secs=70
+    FIRSTBOOT_SETTLED=false
+    FIRSTBOOT_HOLD=""
+    quiet_since=$(date +%s)
+    while ! past_deadline "$deadline"; do
+        rc=0
+        FIRSTBOOT_HOLD=$(WOOTC_QGA_CALL_TIMEOUT=20 qga_call exec /bin/sh -c \
+            'cat /var/lib/wootc/boot-hold.json 2>/dev/null; echo; systemctl is-system-running 2>/dev/null || true' \
+            2>/dev/null) || { rc=$?; FIRSTBOOT_HOLD=""; }
+        if grep -q '"released": true' <<<"$FIRSTBOOT_HOLD"; then
+            # shellcheck disable=SC2034  # read by run-e2e.sh
+            FIRSTBOOT_SETTLED=true
+            return 0
+        fi
+        if [ -z "$FIRSTBOOT_HOLD" ] && qga_windows_probe; then
+            return 0
+        fi
+        if [ "$rc" -eq 0 ]; then
+            quiet_since=$(date +%s)
+        elif [ "$PHASE2_AGENT_RECONNECTS" -lt "$max_cycles" ] \
+            && [ $(( $(date +%s) - quiet_since )) -ge "$quiet_limit" ] \
+            && [ $(( $(date +%s) + cycle_secs )) -le "$deadline" ]; then
+            PHASE2_AGENT_RECONNECTS=$((PHASE2_AGENT_RECONNECTS + 1))
+            if qga_reconnect_cycle; then rc=recovered; else rc=no-answer; fi
+            PHASE2_AGENT_RECONNECT_RESULTS+="${PHASE2_AGENT_RECONNECT_RESULTS:+,}$rc"
+            quiet_since=$(date +%s)
+        fi
+        sleep 10
+    done
+}
+
+# The serial since the Phase-2 one-shot, without colour codes, control
+# characters or non-ASCII bytes.
+phase2_serial() {
+    tail -c +"$((PHASE2_BYTE0 + 1))" "$PTY" 2>/dev/null \
+        | LC_ALL=C sed -E $'s/\x1b(\\[[0-9;?]*[A-Za-z]|\\(B)//g' \
+        | LC_ALL=C tr -cd '\n\40-\176' || true
+}
+
+phase2_kernel_boots() {
+    phase2_serial | grep -c 'Command line: BOOT_IMAGE=/EFI/wootc/phase2-vmlinuz' || true
+}
+
+# phase2_agent_silent_record — writes what the host can see of a Phase 2 that
+# did not settle, or whose agent never answered, to phase2-agent-silent.txt.
+# Its first line names who answers now, because an unsettled boot can still
+# have a live agent. It never stops the run.
+phase2_agent_silent_record() {
+    local record="$ARTIFACT_DIR/phase2-agent-silent.txt"
+    local state=silent ping=no linux=no windows=no snapshot=ok
+    if qga_probe; then ping=yes; state="ping-only"; fi
+    if qga_linux_probe; then linux=yes; state=linux; fi
+    if qga_windows_probe; then windows=yes; state=windows; fi
+    snapshot_serial || snapshot=failed
+    {
+        printf 'agent_state=%s\nqga_ping=%s\nlinux_identity=%s\nwindows_identity=%s\n' \
+            "$state" "$ping" "$linux" "$windows"
+        printf 'reconnect_cycles=%s\nreconnect_results=%s\n' \
+            "$PHASE2_AGENT_RECONNECTS" "${PHASE2_AGENT_RECONNECT_RESULTS:-none}"
+        printf 'serial_snapshot=%s\nphase2_kernel_boots=%s\n' "$snapshot" "$(phase2_kernel_boots)"
+        echo '--- serial: guest agent (last 12) ---'
+        phase2_serial | grep -iE 'qemu-ga|qemu-guest-agent|guest_agent|virtio.ports|virtio_console' \
+            | tail -n 12 | cut -c1-220 || true
+        echo '--- serial: failures and restarts (last 12) ---'
+        phase2_serial | grep -E 'Failed to start|Dependency failed|Timed out|emergency|reboot: ' \
+            | tail -n 12 | cut -c1-220 || true
+        echo '--- serial: last 5 lines ---'
+        phase2_serial | grep '[^ ]' | tail -n 5 | cut -c1-220 || true
+    } > "$record" || { warn "Could not write $record"; return 0; }
+    info "Phase 2 guest agent: $state; recorded in $record"
+}

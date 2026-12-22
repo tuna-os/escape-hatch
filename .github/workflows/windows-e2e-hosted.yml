@@ -957,6 +957,23 @@ jobs:
         if: always()
         run: python3 tests/e2e/safe-log.py --tree /tmp/evidence
 
+      # The record exists only when Phase 2's first boot did not settle or its
+      # guest agent never answered. It is guest text: one escaped annotation.
+      - name: Show why the Phase-2 guest agent was silent
+        if: always() && steps.safe_logs.outcome == 'success'
+        run: |
+          run_id=$(sed -n 's/^run_id=//p' /tmp/evidence/run-e2e.current 2>/dev/null | head -1 || true)
+          record="/tmp/evidence/$run_id/phase2-agent-silent.txt"
+          [ -s "$record" ] || exit 0
+          { echo '### Phase 2 guest agent silent'; echo; sed 's/^/    /' "$record"; } >> "$GITHUB_STEP_SUMMARY"
+          text=$(cat "$record")
+          # Cut before escaping, so that no escape is split.
+          text=${text:0:3000}
+          text=${text//'%'/%25}
+          text=${text//$'\r'/%0D}
+          text=${text//$'\n'/%0A}
+          printf '::error title=Phase 2 guest agent silent::%s\n' "$text"
+
       - uses: actions/upload-artifact@v7.0.2
         if: always() && steps.safe_logs.outcome == 'success'
         with:
@@ -1078,7 +1095,8 @@ jobs:
               # Named, not gated: the install is proven or not by the steps above.
               sed -n 's/%/%25/g; s/^anticheat_failed=/::warning title=EAC v2 requirement failed::/p' "$record" ;;
             *)
-              echo "::error title=EAC v2 readiness::ujust check-anticheat gave no complete result"
+              reason=$(sed -n 's/^reason=//p' "$record" 2>/dev/null | tail -n 1 | tr -cd 'A-Za-z0-9_-' || true)
+              echo "::error title=EAC v2 readiness::ujust check-anticheat gave no complete result${reason:+ (reason=${reason:0:60})}"
               exit 1 ;;
           esac
 

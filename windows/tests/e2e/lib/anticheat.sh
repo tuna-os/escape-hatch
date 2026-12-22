@@ -2,17 +2,35 @@
 # Source-only: Easy Anti-Cheat v2 readiness of the installed Bazzite (#112).
 # Uses qga_call, step, info and warn of run-e2e.sh.
 
-# anticheat_observe <image-ref> — runs `ujust check-anticheat` in the booted
-# Phase-2 Linux and keeps the full output in $ARTIFACT_DIR/anticheat.txt. It
-# never stops the run: the "Show EAC readiness" step of windows-e2e-hosted.yml
-# reports the verdict, which is the last line of the record:
+anticheat_header() {
+    printf 'date=%s\nimage_ref=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1"
+    printf 'escape_hatch_commit=%s\nescape_hatch_ref=%s\n' "${GITHUB_SHA:-unknown}" "${GITHUB_REF_NAME:-unknown}"
+}
+
+# anticheat_not_observed <image-ref> <reason> — the record of a check that
+# could not be run at all. Like anticheat_observe, it never stops the run.
+anticheat_not_observed() {
+    {
+        anticheat_header "$1"
+        printf 'reason=%s\nanticheat_verdict=not_observed\n' "$2"
+    } > "$ARTIFACT_DIR/anticheat.txt" || { warn "Could not write $ARTIFACT_DIR/anticheat.txt"; return 0; }
+    warn "check-anticheat was not run: $2"
+}
+
+# anticheat_observe <image-ref> [<firstboot-settled>] — runs
+# `ujust check-anticheat` in the booted Phase-2 Linux and keeps the full output
+# in $ARTIFACT_DIR/anticheat.txt. It never stops the run: the "Show EAC
+# readiness" step of windows-e2e-hosted.yml reports the verdict, which is the
+# last line of the record:
 #   all_passed           the recipe finished and says that every check passed
 #   requirements_failed  the recipe finished; anticheat_failed= names each one
 #   not_observed         no complete result, so no claim either way
 # The recipe exits 0 when requirements fail, so its exit status only says
 # whether it finished. The result comes from its [FAIL] and summary lines.
+# <firstboot-settled> is recorded when given: "no" marks a check that ran on a
+# boot that never reported settled.
 anticheat_observe() {
-    local image_ref="$1" record="$ARTIFACT_DIR/anticheat.txt" out rc=0 failed verdict=not_observed
+    local image_ref="$1" settled="${2:-}" record="$ARTIFACT_DIR/anticheat.txt" out rc=0 failed verdict=not_observed
     step "Easy Anti-Cheat v2: ujust check-anticheat on the installed system..."
     # shellcheck disable=SC2016  # expanded in the guest
     out=$(WOOTC_QGA_CALL_TIMEOUT=300 qga_call exec /bin/sh -c '
@@ -39,8 +57,8 @@ printf "\nujust_exit=%s\n" "$?"' 2>/dev/null) || rc=$?
         fi
     fi
     {
-        printf 'date=%s\nimage_ref=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$image_ref"
-        printf 'escape_hatch_commit=%s\nescape_hatch_ref=%s\n' "${GITHUB_SHA:-unknown}" "${GITHUB_REF_NAME:-unknown}"
+        anticheat_header "$image_ref"
+        [ -z "$settled" ] || printf 'firstboot_settled=%s\n' "$settled"
         printf '%s\n' "$out"
         [ "$rc" -eq 0 ] || printf 'qga_exit=%s\n' "$rc"
         [ -z "$failed" ] || printf '%s\n' "$failed"

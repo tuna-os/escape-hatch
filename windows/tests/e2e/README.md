@@ -146,6 +146,11 @@ artifact directory. Its last line is the verdict: `all_passed`,
 `windows-e2e-kvm.yml` with `lane=bazzite-anticheat`. The run publishes the
 record as the `eac-readiness-*` artifact and in its summary.
 
+If the first boot does not settle, `phase2-agent-silent.txt` records what the
+host saw: which system answered, the reconnect cycles and the last serial
+lines. CI also shows it as an error annotation. `anticheat.txt` then has
+`firstboot_settled=no`, or a `reason=` when the check could not run.
+
 - `ujust check-anticheat` exits 0 when a requirement fails. Read the verdict,
   not the exit status.
 - A failed requirement does not fail the run. It is a warning that names the
