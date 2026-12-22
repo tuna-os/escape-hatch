@@ -195,6 +195,8 @@ jobs:
       matrix:
         os: [ubuntu-latest]
     runs-on: ${{ matrix.os }}
+    # Provisional: p95 not measured yet.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -221,6 +223,8 @@ jobs:
     if: ${{ !inputs.brand }}
     name: Native preview XAML and packaging build
     runs-on: windows-latest
+    # go test alone may run 10 minutes here before it reports a hang.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7.0.1
         with:

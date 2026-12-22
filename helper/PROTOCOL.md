@@ -109,7 +109,7 @@ Error kinds with extra fields:
    (`catalog/README.md`, "Display names"). The `id` is the code name in lower
    case; apps do not show it as a name.
 
-3. `build (--target ID | --request build-request.json | --image REF SIGNER | --bootables OWNER/ID) --out PATH [--workdir DIR] [--flatpaks default|none|id,id] [--base-url URL] [--clean]`
+3. `build (--target ID | --request build-request.json | --image REF [SIGNER] | --bootables OWNER/ID) --out PATH [--workdir DIR] [--flatpaks default|none|id,id] [--base-url URL] [--clean]`
    → builds the ISO with the tacklebox engine exactly as the browser does for
    that catalog target (BuildRequest v1 constructed the same way as
    `buildRequestFromForm` in `app/public/app.js`: pinned resolvedInputs,
@@ -155,7 +155,7 @@ Error kinds with extra fields:
      1.25 GiB. Downloads kept from an earlier try are already on the disk,
      so the helper subtracts them. The website shows the same number.
 
-   `--image REF SIGNER` builds a custom image, one that is not in the
+   `--image REF [SIGNER]` builds a custom image, one that is not in the
    catalog. `REF` and `SIGNER` are as for `check-image` (item 7). First the
    helper does the `check-image` check and emits the same `signature`
    event. Then it logs an `info` line that says that the image does not
@@ -227,7 +227,7 @@ Error kinds with extra fields:
    `Block.OpenDevice("w")` with polkit and passes it). Emits
    `{"event":"done","device":"...","bytes":N,"verified":true}`.
 
-7. `check-image (--image REF SIGNER | --bootables OWNER/ID)` → checks that `SIGNER` signed the
+7. `check-image (--image REF [SIGNER] | --bootables OWNER/ID)` → checks that `SIGNER` signed the
    image `REF`. `REF` is `ghcr.io/owner/name[:tag]` or
    `quay.io/owner/name[:tag]`; the tag defaults to `latest`. The helper
    reads no other registry. It downloads only manifests, signatures and the
@@ -242,6 +242,10 @@ Error kinds with extra fields:
      signature made with the key pair whose public key is the file `PATH`
      on the branch `BRANCH` of `OWNER/REPO`. `HEX` is the SHA-256 of that
      file, 64 hex digits.
+
+   Without `SIGNER`, the image `ghcr.io/OWNER/REPO` must have the signature
+   that `--signed-by OWNER/REPO` asks for. An image on `quay.io`, or with
+   a longer path, has no default: the helper gives a `usage` error.
 
    A branch is one name of letters, digits, `.`, `_` and `-`, with no `/`.
    A path is names of the same letters, with `/` between them. `.` and
@@ -422,7 +426,7 @@ Error kinds with extra fields:
 
 The website opens Escape Hatch on the image the visitor picked. That is a
 GUI contract, not a helper subcommand; all three apps implement it the same
-way.
+way, except where this section names a difference.
 
 ```
 tunaos-media-writer://build?target=yellowfin%3Agnome%3Alinux%2Famd64
@@ -451,8 +455,52 @@ tunaos-media-writer://build?target=yellowfin%3Agnome%3Alinux%2Famd64
   `tunaos-media-writer://build` with exactly one `target`; an id not shaped
   `base:desktop:os/arch[/variant]` (lower-case `a-z 0-9 . _ -`); an id the
   catalog does not offer; any link while a build or write is running.
-- Cell links add three refusals: more than one `cell` or `digest`; a
-  `digest` without `cell`; a `digest` that is not `sha256:` plus 64 hex digits.
+- Cell links add these refusals: more than one `cell` or `digest`; a
+  `digest` without `cell`; a `digest` that is not `sha256:` plus 64 hex digits;
+  a `cell` that is not a registry reference (`host/path:tag` or
+  `host/path@sha256:...`, at most 1024 characters, so a folder, an option of
+  the engine or a path with `..` is refused); and a `cell` outside the
+  registry and organization of the catalog image of the target (`ghcr.io/tuna-os/`
+  for `ghcr.io/tuna-os/yellowfin:gnome`). The app refuses the last one as soon
+  as the target is known, before step 2: a link is not a source of trust.
+  The helper still checks the signer, and it is the trust boundary.
+- The 64 hex digits in a `cell` (`host/path@sha256:...`) are lower-case. The
+  `digest` parameter may also use upper-case, and the app keeps its case.
+- The target id has one pattern in all three apps:
+  `[a-z0-9][a-z0-9._-]*:[a-z0-9][a-z0-9._-]*:[a-z0-9]+(/[a-z0-9._-]+)+`.
+- The apps differ on a blank parameter (`cell=`) and on a bare one (`cell`,
+  with no `=`). This applies to `target`, `cell`, `digest`, `image` and
+  `switch`:
+
+  | App | Blank (`name=`) | Bare (`name`) |
+  |---|---|---|
+  | Linux | ignored | ignored |
+  | macOS | counted as a value | ignored |
+  | Windows | counted as a value | counted as a blank value |
+
+  A counted value makes a second `target`, `cell`, `digest`, `image` or
+  `switch` a repeat, which is refused. When it is the only one, a blank
+  `target`, `image` or `switch` is refused. A blank `cell` or `digest` then
+  means none on macOS, and Windows refuses it. An ignored parameter is as if
+  absent, so a link without another `target` or `image` is still refused.
+  Two rules are the same in all three apps: `bootables` refuses a `target`,
+  `cell` or `digest` next to it, and a migrate link refuses a `digest`, also
+  when that parameter is blank or bare.
+- The action is `build` or `migrate` as written. All three apps refuse a user
+  name or a port around it, also an empty one (`//user@build`, `//build:80`,
+  `//@build`, `//build:`), and a percent-encoded action (`//b%75ild`).
+- This contract covers only links that are valid URLs and whose percent-escapes
+  decode to UTF-8. For other text (a raw space, a control character, a
+  character outside ASCII, a `%` without two hex digits, an escape that is not
+  UTF-8 such as `%FF`) the apps may differ. For example, macOS ignores
+  `cell=%FF` as if it were bare, and Linux and Windows refuse it.
+- The contract is the case table `helper/testdata/launch-links.json`: each
+  link with its outcome (`accept` with its fields, or `refuse`), and the
+  platforms a case applies to when the apps differ. The Linux
+  (`linux/tests/test_launch.py`), macOS (`LaunchLinkTests.swift`) and Windows
+  (`LaunchLinkTests.cs`) suites each run every case against their own parser.
+  The table records the outcome, never the text of a message. Change the
+  grammar by changing the table first.
 
 ### A Bootables listing
 
@@ -479,7 +527,9 @@ tunaos-media-writer://build?bootables=ublue-os%2Fbazzite
   nothing:
   - a link with `bootables` and `target`, or with `cell` or `digest`;
   - a link with more than one `bootables`;
-  - a listing that is not `OWNER/ID`;
+  - a listing that is not `OWNER/ID`: `OWNER` is 1 to 39 of `A-Z a-z 0-9 -`,
+    does not start with `-` and has no `--`; `ID` is 2 to 63 of `a-z 0-9 -`
+    and does not start with `-`;
   - a listing that the helper refuses (item 8);
   - a listing whose image signature does not pass;
   - any link during a build or a write;
@@ -512,7 +562,9 @@ registers anything more for it.
 
 The website opens Escape Hatch on the system the visitor wants to move
 to. That is a GUI contract, not a helper subcommand; all three apps
-implement it the same way.
+implement it the same way, except for the blank and bare parameters that
+"Opening the app on a target" describes. The rules there for the action and
+for valid URLs apply here too.
 
 ```
 tunaos-media-writer://migrate?image=ohio
@@ -547,8 +599,9 @@ tunaos-media-writer://migrate?image=ohio
     one `image`;
   - an entry id the migrate catalog does not offer, or an OCI ref that
     names no offered system;
-  - any `digest`, and any OCI ref with `@sha256:`;
-  - an unknown `switch` value;
+  - any `digest`, also a blank one, and any OCI ref with `@sha256:`;
+  - more than one `switch`, or an unknown `switch` value (for a blank or
+    bare parameter, see "Opening the app on a target");
   - any link while a build, write or migration runs;
   - a migrate link on a managed device with migration disabled.
 

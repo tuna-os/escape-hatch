@@ -61,6 +61,9 @@ Also available via just: `just watch log="e2e-luks.log"`
 ## CI matrix
 
 The Bluefin sources are the `ghcr.io/ublue-os/bluefin*` images that users run (#167).
+Older Universal Blue Bluefin systems run these images, and you can migrate from
+them. A cell in this table is not proof: `docs/support-matrix.md` says which
+routes are proven, and the other Bluefin images (A2-A7) are unproven.
 
 | Scenario | Base | Target | Filesystem | Disk size |
 |----------|------|--------|------------|-----------|

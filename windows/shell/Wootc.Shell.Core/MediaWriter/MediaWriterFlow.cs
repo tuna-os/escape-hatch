@@ -127,6 +127,7 @@ public sealed class MediaWriterFlow
         if (request.Bootables.Length != 0) { LinkCheck = CheckBootablesAsync(request.Bootables); return; }
         var target = catalog!.Targets.FirstOrDefault(candidate => candidate.Id == request.TargetId);
         if (target is null) { Refuse($"This link cannot be opened. The catalog does not offer {request.TargetId}."); return; }
+        if (request.Cell.Length != 0 && !LaunchLink.CellInNamespace(request.Cell, target.Image)) { Refuse(LaunchLink.ForeignCell); return; }
         var image = Images.FirstOrDefault(candidate => candidate.TargetId == target.Id);
         if (image is null)
         {

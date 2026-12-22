@@ -22,6 +22,7 @@ concurrency:
 jobs:
   actionlint:
     runs-on: ubuntu-26.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -30,9 +31,24 @@ jobs:
         run: python3 .github/scripts/test_windows_download_retries.py
       - name: Test the schedule policy
         run: python3 .github/scripts/test_scheduled_workflows.py
+      - name: Test job timeout floors
+        run: python3 .github/scripts/test_job_timeouts.py
       - name: Test the gate of the automatic release
         run: python3 .github/scripts/test_auto_release_gate.py
       - name: Validate GitHub Actions workflows
         uses: docker://rhysd/actionlint@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 # 1.7.12
         with:
           args: -color -ignore shellcheck
+      # Report only (#359). After 7 days, drop continue-on-error and add
+      # --check, with --max for the justified long jobs.
+      - name: Fetch the timeout audit
+        continue-on-error: true
+        uses: actions/checkout@v7.0.1
+        with:
+          repository: tuna-os/ci
+          ref: ce2e4d902a7dc5b46fed2e88094f285d6dc8e796
+          path: .timeout-audit
+          persist-credentials: false
+      - name: Report job timeouts (report only)
+        continue-on-error: true
+        run: python3 .timeout-audit/scripts/timeout-audit.py --dir .

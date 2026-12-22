@@ -437,7 +437,8 @@ jobs:
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     continue-on-error: ${{ inputs.non_blocking }}
-    timeout-minutes: 330          # under the 6 h hard cap, with headroom
+    # p95 92 min (223 nightly, GUI and matrix jobs, 2026-11-22..2026-12-22).
+    timeout-minutes: 140
     env:
       # Must match the native-shell and native-engine conditions.
       NATIVE: ${{ inputs.gui_frontend == 'native' && (inputs.gui_install || (!inputs.phase3 && inputs.fault_inject == '')) }}
