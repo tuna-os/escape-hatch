@@ -4404,6 +4404,16 @@ else
     MIGRATE_CMD="/var/tmp/bootc-migrate --debug-boot --target-image $VM_TARGET_IMAGE --force --skip-import"
 fi
 
+# Phase 2 refuses an image that the tuna-os build workflow did not sign, and
+# most cells migrate to third-party images such as Dakota (#485). Opt out on
+# the guest command, as a user would for such an image. This script decides
+# from the target, so no caller has to export anything. TunaOS targets always
+# take the strict check.
+case "$VM_TARGET_IMAGE" in
+    ghcr.io/tuna-os/*) ;;
+    *) MIGRATE_CMD="BOOTC_MIGRATE_ALLOW_UNSIGNED=1 $MIGRATE_CMD" ;;
+esac
+
 # #256: the gate must REFUSE a cross-family target without an explicit
 # opt-in — and --force is deliberately not one (it waives warnings; this
 # selects a policy). The early gate refuses when the registry scan can see
