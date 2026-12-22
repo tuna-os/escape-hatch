@@ -362,6 +362,9 @@ pub fn extract_paths_into_dir_with(
     Ok(skipped)
 }
 
+/// How often one blob is fetched before the fetch counts as failed.
+const DOWNLOAD_ATTEMPTS: u32 = 3;
+
 /// How many layers a scan fetches at the same time.
 const PARALLEL_LAYERS: usize = 6;
 
@@ -1108,9 +1111,6 @@ pub fn fetch_cosign_signatures(
     }
     Ok(out)
 }
-
-/// How often one blob is fetched before the fetch counts as failed.
-const DOWNLOAD_ATTEMPTS: u32 = 3;
 
 /// Resolved registry endpoint: base URL (scheme + host), repository, reference, and
 /// optional Bearer token. Built once per image and reused for the manifest + every
