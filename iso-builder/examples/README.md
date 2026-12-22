@@ -19,13 +19,14 @@ targets. `preview_only: true` blocks inspect/build/autorun. Both examples use
 
 ## Bluefin
 
-Illustrated cards and Inter typography identify **Classic**, **Dakota**, and
-**Utah**. Dakota preserves the official picker's Alpha badge. Utah preserves
+Illustrated cards and Inter typography identify **Bluefin Classic**, **Bluefin**
+and **Utah**. "Bluefin" is the `dakota` image; its facet id stays `dakota`. The
+Bluefin card preserves the official picker's Alpha badge. Utah preserves
 Coming soon and the repository's experimental pre-alpha status; its preview
 reference is `ghcr.io/projectbluefin/utah:testing`, never an invented stable tag.
-Classic and Dakota refer to their documented stable streams. Upstream channel
-names do not imply this builder is qualified. The limited three-leaf example
-does not claim to be Bluefin's complete GPU/edition matrix.
+Bluefin Classic and Bluefin refer to their documented stable streams. Upstream
+channel names do not imply this builder is qualified. The limited three-leaf
+example does not claim to be Bluefin's complete GPU/edition matrix.
 
 ## Bazzite
 
