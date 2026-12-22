@@ -247,6 +247,66 @@ serial_failure_lines() {
       | grep -E '\[FAILED\]|DEPEND\]'
 }
 
+# The machine started, but SSH refused the login or never answered, so nothing
+# inside it can be asked. Read the stopped VM's disk instead: sshd's own
+# reason, what sshd's StrictModes looks at, and whether the merged /etc holds
+# the accounts of the old system. Read-only, prints only, and never fails the
+# caller. An encrypted or LVM root is left alone.
+dump_unreachable_disk() {
+    step "=== reading the stopped VM's disk ==="
+    if [ -n "${QEMU_PID:-}" ]; then
+        sudo kill "$QEMU_PID" 2>/dev/null || true
+        wait "$QEMU_PID" 2>/dev/null || true
+        QEMU_PID=""
+    fi
+    local loop part mnt found=0
+    loop=$(sudo losetup --show -f -r -P disk.raw) || return 0
+    mnt=$(mktemp -d)
+    sudo udevadm settle 2>/dev/null || true
+    for part in "$loop"p*; do
+        case "$(sudo blkid -o value -s TYPE "$part" 2>/dev/null)" in
+            # The VM did not shut down, so the log must not be replayed.
+            btrfs) sudo mount -o ro,rescue=nologreplay "$part" "$mnt" 2>/dev/null || continue ;;
+            xfs) sudo mount -o ro,norecovery "$part" "$mnt" 2>/dev/null || continue ;;
+            ext4) sudo mount -o ro,noload "$part" "$mnt" 2>/dev/null || continue ;;
+            *) continue ;;
+        esac
+        if [ -d "$mnt/state/deploy" ] || [ -d "$mnt/ostree/deploy" ]; then
+            found=1
+            sudo bash -s "$mnt" <<'DISKDUMP' || true
+set +e
+shopt -s nullglob
+cd "$1" || exit 0
+for var in state/os/*/var ostree/deploy/*/var; do
+    echo "--- $var: root's home ---"
+    stat -c '%A %u:%g %n' "$var" "$var"/roothome "$var"/roothome/.ssh "$var"/roothome/.ssh/* 2>&1
+    if [ -d "$var/log/journal" ]; then
+        echo "--- $var: sshd in the last start ---"
+        journalctl -D "$var/log/journal" -b --no-pager -o short-monotonic -t sshd -t sshd-session -t sshd-auth 2>&1 | tail -20
+        echo "--- $var: errors in the last start ---"
+        journalctl -D "$var/log/journal" -b --no-pager -o short-monotonic -p err 2>&1 | tail -40
+        echo "--- $var: units that failed or were dropped in the last start ---"
+        journalctl -D "$var/log/journal" -b --no-pager -o short-monotonic _PID=1 2>&1 \
+            | grep -E 'Failed|failed|cycle|root\.mount|roothome' | tail -30
+    fi
+done
+for etc in state/deploy/*/etc ostree/deploy/*/deploy/*/etc; do
+    echo "--- $etc ---"
+    # The password field is dropped: only whether one is set matters here.
+    awk -F: '$1=="root"||$1=="realuser"{print $1": password "($2 ~ /^[!*]/ ? "locked" : $2=="" ? "empty" : "set")", changed "$3", expires "$8}' "$etc/shadow" 2>&1
+    grep -E '^(root|sshd|realuser):' "$etc/passwd" 2>&1
+    stat -c '%A %u:%g %n' "$etc" "$etc"/{passwd,shadow,machine-id,ssh,ssh/sshd_config,rebase-test} 2>&1
+    grep -hvE '^\s*(#|$)' "$etc"/ssh/sshd_config "$etc"/ssh/sshd_config.d/*.conf 2>&1
+done
+DISKDUMP
+        fi
+        sudo umount "$mnt" || true
+    done
+    [ "$found" = 1 ] || echo "no readable bootc root partition on disk.raw"
+    rmdir "$mnt" 2>/dev/null || true
+    sudo losetup -d "$loop" || true
+}
+
 # assert_system_healthy <label>: run tests/e2e-health.sh inside the VM. It
 # checks that the migrated system works, not only that data survived: boot
 # completed, no unexpected failed unit, D-Bus and logind answer, the display
@@ -257,8 +317,11 @@ assert_system_healthy() {
     step "=== $1: system health ==="
     local rc=0
     # pipefail: rc is the remote script's status, not sed's.
+    # Save the script first and run it with no stdin. With `bash -s`, ausearch
+    # read the rest of the script as its input, and the check ended early with
+    # status 0, whatever it had found.
     ssh $SSH_OPTS root@localhost \
-        "E2E_EXPECT_DM='$E2E_EXPECT_DM' E2E_ALLOWED_FAILED_UNITS='$E2E_ALLOWED_FAILED_UNITS' E2E_ALLOWED_MISLABELED='$E2E_ALLOWED_MISLABELED' bash -s" \
+        "f=\$(mktemp) && cat > \"\$f\" && E2E_EXPECT_DM='$E2E_EXPECT_DM' E2E_ALLOWED_FAILED_UNITS='$E2E_ALLOWED_FAILED_UNITS' E2E_ALLOWED_MISLABELED='$E2E_ALLOWED_MISLABELED' bash \"\$f\" </dev/null" \
         < "$(dirname "$0")/e2e-health.sh" 2>&1 | sed 's/^/[health] /' || rc=$?
     if [ "$rc" != 0 ] && [ "${2:-}" = "report" ]; then
         echo "NOTE: baseline health findings above are reported, not asserted"
@@ -1950,6 +2013,7 @@ reboot_vm_and_wait() {
     done
     echo "FAIL: SSH did not answer after the $label (attempt $attempt)"
     tail -100 qemu.log
+    dump_unreachable_disk
     exit 1
 }
 
@@ -2573,11 +2637,19 @@ CROSSFIX
         REMAP_SPEC=$(echo "$GATE_OUT" | sed -nE \
             's/^[[:space:]]*([^[:space:]]+)[[:space:]]+(uid|gid)[[:space:]]+([0-9]+)[[:space:]]+->[[:space:]]+([0-9]+)$/\1 \2 \3 \4/p' \
             | head -1)
-        if [ -z "$REMAP_SPEC" ]; then
+        if [ -z "$REMAP_SPEC" ] && [ "${E2E_DE_MIGRATE:-0}" = "1" ]; then
+            # Bluefin and Aurora can agree on every system account. This cell
+            # is about the desktop, so go on; the cells without --de-migrate
+            # still have to find an account and prove the remap.
+            echo "NOTE: no divergent system account; the remap is NOT exercised here."
+            CROSS_BASE_EXECUTED=0
+        elif [ -z "$REMAP_SPEC" ]; then
             echo "FAIL: cross-base pair has no divergent system account to seed."
             echo "      The remap apply path would remain untested."
             exit 1
         fi
+    fi
+    if [ "${CROSS_BASE_EXECUTED:-0}" = "1" ]; then
         read -r REMAP_NAME REMAP_KIND REMAP_OLD REMAP_NEW <<<"$REMAP_SPEC"
         step "=== ostree-rebase: seeding remap + /etc conflict fixtures (#187) ==="
         ssh $SSH_OPTS root@localhost \
@@ -3518,6 +3590,7 @@ REVSSH
         echo "ERROR: SSH did not answer within $((SECONDS - WAIT_START))s after the composefs -> ostree re-base reboot (after $MAX_ATTEMPTS attempts)."
         serial_failure_lines | tail -40 || true
         tail -120 qemu.log
+        dump_unreachable_disk
         exit 1
     fi
     assert_boot_id_changed "$PRE_OSTREE_INSTALL_BOOT_ID" "composefs-to-ostree reboot"
@@ -3681,6 +3754,7 @@ COMMITCHECK
         echo "ERROR: SSH did not answer within $((SECONDS - WAIT_START))s after the bootc-rebase commit reboot (after $MAX_ATTEMPTS attempts)."
         serial_failure_lines | tail -40 || true
         tail -120 qemu.log
+        dump_unreachable_disk
         exit 1
     fi
     assert_boot_id_changed "$PRE_OSTREE_COMMIT_BOOT_ID" "bootc-rebase commit reboot"
@@ -3908,6 +3982,7 @@ SWAPSSH
         echo "ERROR: SSH did not answer within $((SECONDS - WAIT_START))s after the image-swap reboot (after $MAX_ATTEMPTS attempts)."
         serial_failure_lines | tail -40 || true
         tail -120 qemu.log
+        dump_unreachable_disk
         exit 1
     fi
     assert_boot_id_changed "$PRE_IMAGE_SWAP_BOOT_ID" "image-swap reboot"
@@ -4797,6 +4872,7 @@ if [ $ATTEMPT -gt $MAX_ATTEMPTS ]; then
     echo ""
     echo "--- Last 150 lines of full QEMU log ---"
     tail -150 qemu.log
+    dump_unreachable_disk
     exit 1
 fi
 assert_boot_id_changed "$PRE_MIGRATION_BOOT_ID" "migration reboot"

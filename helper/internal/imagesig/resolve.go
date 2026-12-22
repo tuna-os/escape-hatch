@@ -90,6 +90,21 @@ func ParseRef(ref string) (host, repo, tag string, err error) {
 	return host, repo, tag, nil
 }
 
+// DefaultSigner is the signer of an image for which the caller names none:
+// the GitHub repository with the image's own name, keyless on main. Only
+// ghcr.io/owner/name has one. A quay.io owner is not a GitHub owner, and a
+// longer path does not say which repository built it.
+func DefaultSigner(ref string) (Signer, error) {
+	host, repo, _, err := ParseRef(ref)
+	if err != nil {
+		return Signer{}, err
+	}
+	if host != "ghcr.io" {
+		return Signer{}, fmt.Errorf("an image on %s does not name a GitHub repository", host)
+	}
+	return ParseSigner(repo)
+}
+
 // Resolve reads the tag once, checks the signature of what it names, and
 // returns the digests to build from. An index is accepted when the index is
 // signed or, failing that, its amd64 entry is. cl reads the registry that

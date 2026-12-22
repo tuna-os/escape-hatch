@@ -91,6 +91,13 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
   Before, the slot stayed on the disk and unlocked it for any boot chain.
   Upstream-PR: projectbluefin/media-writer#519.
 
+### Fixed (Secure Boot key screen, #503)
+- After a missed MokManager screen, the unit in the old system took the
+  "MokNew is empty" message of older mokutil versions for a queued key, so it
+  did not queue the key again and the screen did not come back. It now
+  ignores that message.
+  Upstream-PR: projectbluefin/media-writer#518.
+
 ### Changed (Secure Boot key screen, #167 C2)
 - With Secure Boot on, the end of the migration and the TUI's last screen
   draw each MokManager screen the user sees on the next start, with what to

@@ -286,7 +286,8 @@ if ! efibootmgr -v 2>/dev/null | grep -i "^Boot$first" | tr 'A-Z' 'a-z' | grep -
     echo "the new system's boot entry is not first; not queuing the key again"
     exit 0
 fi
-if [ -n "$(mokutil --list-new 2>/dev/null)" ]; then
+# With no key queued, some mokutil versions print "MokNew is empty".
+if mokutil --list-new 2>/dev/null | grep -qv ' is empty$'; then
     echo "the key is queued already"
     exit 0
 fi
@@ -445,6 +446,88 @@ mod tests {
         assert!(script.contains("\\efi\\dakota\\shimx64.efi"), "{script}");
         assert!(script.contains("/var/lib/bootc-migrate/secure-boot/dakota-secure-boot.der"));
         assert!(script.contains("-ge 3"));
+    }
+
+    /// Run the re-queue script with a fake `efibootmgr` and a fake `mokutil`
+    /// whose `--list-new` prints `list_new`. Returns the marker's content and
+    /// whether the script imported the key.
+    fn run_requeue_script(list_new: &str) -> (String, bool) {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let bin = tmp.path().join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        let marker = tmp.path().join("requeue");
+        let imported = tmp.path().join("imported");
+        std::fs::write(&marker, "0\n").unwrap();
+        std::fs::write(tmp.path().join("list-new"), list_new).unwrap();
+
+        let write_executable = |name: &str, body: &str| {
+            let path = bin.join(name);
+            std::fs::write(&path, body).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        write_executable(
+            "efibootmgr",
+            r#"#!/bin/sh
+echo 'BootOrder: 0001,0000'
+echo 'Boot0001* Dakota HD(1,GPT,dead-beef,0x800,0x1000)/File(\EFI\dakota\shimx64.efi)'
+"#,
+        );
+        write_executable(
+            "mokutil",
+            r#"#!/bin/sh
+case "$*" in
+    *--list-new*) cat "$FAKE_DIR/list-new" ;;
+    *--test-key*) echo 'k.der is not enrolled'; exit 1 ;;
+    *--import*) cat >/dev/null; : >"$FAKE_DIR/imported" ;;
+esac
+"#,
+        );
+
+        let script = requeue_script(DAKOTA).replace(REQUEUE_MARKER, marker.to_str().unwrap());
+        let path = format!(
+            "{}:{}",
+            bin.display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        let output = Command::new("bash")
+            .args(["-c", &script])
+            .env("PATH", path)
+            .env("FAKE_DIR", tmp.path())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        (std::fs::read_to_string(marker).unwrap(), imported.exists())
+    }
+
+    /// `mokutil --list-new` prints nothing or a status line when no key is
+    /// queued, depending on its version. Both mean the screen was missed.
+    #[test]
+    fn the_requeue_script_queues_a_missed_key_again() {
+        for list_new in ["", "MokNew is empty\n"] {
+            assert_eq!(
+                run_requeue_script(list_new),
+                ("1\n".to_string(), true),
+                "--list-new printed {list_new:?}"
+            );
+        }
+    }
+
+    /// A key that is still queued does not use up a try. mokutil 0.7.1 lists
+    /// keys in a short form without the `[key 1]` header.
+    #[test]
+    fn the_requeue_script_leaves_a_pending_key_alone() {
+        for list_new in [
+            "[key 1]\nSHA1 Fingerprint: 00:11:22:33\n",
+            "0011223344 Dakota Secure Boot\n",
+        ] {
+            assert_eq!(
+                run_requeue_script(list_new),
+                ("0\n".to_string(), false),
+                "--list-new printed {list_new:?}"
+            );
+        }
     }
 
     #[test]
