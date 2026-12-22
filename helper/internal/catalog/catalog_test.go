@@ -270,7 +270,9 @@ func pin(t *testing.T, c *Catalog, id string) {
 
 // The download page's recommendation is in the catalog output once it has a
 // pinned installer image, although builder-config configures no Tuna desktop
-// (tuna-os/escape-hatch#528).
+// (tuna-os/escape-hatch#528). The pin here is a test pin. This proves the rule,
+// not that the published catalog carries a pin for the target: until it does,
+// the app does not offer the target.
 func TestRecommendedTargetOffered(t *testing.T) {
 	c := embeddedOrFail(t)
 	pin(t, c, recommendedTarget)
