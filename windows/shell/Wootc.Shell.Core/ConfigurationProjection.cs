@@ -11,10 +11,12 @@ public static class ConfigurationProjection
             item.Image.Status, item.Admitted, item.AdmissionBlockedReason, item.RequiresMokEnrollment,
             item.Image.MokEnroll ?? "", item.ContentVerified, item.Image.DesktopName ?? "", item.Image.Base ?? "",
             item.Image.Distinguisher ?? "", item.Image.MinDiskGiB,
-            item.Image.Logo ?? "", item.Image.LogoDark ?? "", item.Image.Color ?? "", item.Experimental)).ToArray(), snapshot.Policy.Channel, snapshot.Policy.ExperimentalImages,
+            item.Image.Logo ?? "", item.Image.LogoDark ?? "", item.Image.Color ?? "", item.Experimental,
+            item.Image.ComposeFs, item.Image.Bootloader ?? "")).ToArray(), snapshot.Policy.Channel, snapshot.Policy.ExperimentalImages,
         new(snapshot.Defaults.DiskSizeGB, snapshot.Defaults.Encryption, snapshot.Defaults.Bootloader,
             snapshot.Defaults.ComposeFs, snapshot.Defaults.WindowsLook),
         snapshot.Storage.Select(volume => new ConfigurationStorage(volume.Id, volume.DriveLetter, volume.DiskGuid,
             volume.PartitionGuid, volume.NtfsSerial, volume.FreeBytes, volume.MaximumRootDiskSizeGB, volume.NewVolume)).ToArray(),
-        snapshot.DetectedApps.Select(app => new ConfigurationApp(app.Flatpak, app.Name, app.DisplayName)).ToArray());
+        snapshot.DetectedApps.Select(app => new ConfigurationApp(app.Flatpak, app.Name, app.DisplayName)).ToArray(),
+        snapshot.Policy.ReplaceWindowsOffered, snapshot.Policy.ReplaceWindowsComposefs);
 }

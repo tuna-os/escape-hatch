@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -396,6 +397,14 @@ func TestReplaceWindowsIsOfferedOnlyForTheProvenCase(t *testing.T) {
 		for _, drive := range []bool{false, true} {
 			if !supportPolicyFor(channel, Branding{}, drive).ReplaceWindowsOffered {
 				t.Fatalf("%s (drive mode %v) does not offer Replace Windows", channel, drive)
+			}
+			// The shell hides the choice for a composefs image by this field.
+			wire, err := json.Marshal(supportPolicyFor(channel, Branding{}, drive))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := fmt.Sprintf(`"replaceWindowsComposefs":%v`, drive); !strings.Contains(string(wire), want) {
+				t.Fatalf("%s (drive mode %v): the policy does not tell the shell %s: %s", channel, drive, want, wire)
 			}
 		}
 	}

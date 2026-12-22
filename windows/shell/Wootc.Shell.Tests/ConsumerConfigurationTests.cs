@@ -520,6 +520,57 @@ public sealed class ConsumerConfigurationTests
         Assert.False(model.ReplaceWindows);
     }
 
+    // The engine refuses "Replace Windows" for a composefs or systemd-boot
+    // image unless the session allows it (replaceWindowsRefusal), so the form
+    // does not offer it, and lets go of a choice made for another image.
+    [Theory]
+    [InlineData(false, "grub2", true, false, true)]
+    [InlineData(true, "grub2", true, false, false)]
+    [InlineData(false, "systemd-boot", true, false, false)]
+    [InlineData(true, "systemd-boot", true, false, false)]
+    [InlineData(true, "systemd-boot", true, true, true)]
+    [InlineData(false, "grub2", false, false, false)]
+    [InlineData(true, "systemd-boot", false, true, false)]
+    public void ReplaceWindowsIsOfferedOnlyForAnImageTheEngineAccepts(bool composeFs, string bootloader, bool policyOffers, bool composefsAllowed, bool offered)
+    {
+        var first = TwoImageCatalogue().Images[0];
+        var model = new ConsumerConfiguration("wootc");
+        model.ApplyCatalogue(TwoImageCatalogue() with
+        {
+            Images = new[] { first, TwoImageCatalogue().Images[1] with { ComposeFs = composeFs, Bootloader = bootloader } },
+            ReplaceWindowsOffered = policyOffers, ReplaceWindowsComposefs = composefsAllowed,
+        });
+        Assert.True(model.SelectImage(first.Id));
+        model.ReplaceWindows = true;
+        Assert.Equal(policyOffers, model.ReplaceWindows);
+
+        Assert.True(model.SelectImage("dakota"));
+        Assert.Equal(offered, model.OffersReplaceWindows);
+        Assert.Equal(offered, model.ReplaceWindows);
+        // A checkbox read back late does not set it again.
+        model.ReplaceWindows = true;
+        Assert.Equal(offered, model.ReplaceWindows);
+
+        // Going back offers it again, but does not choose it again.
+        Assert.True(model.SelectImage(first.Id));
+        Assert.Equal(policyOffers, model.OffersReplaceWindows);
+        Assert.Equal(offered, model.ReplaceWindows);
+    }
+
+    // The rule reads what the engine's snapshot says about each image.
+    [Fact]
+    public void TheProjectionCarriesWhatReplaceWindowsNeeds()
+    {
+        var snapshot = new NativeConfigurationSnapshot { Policy = new() { ReplaceWindowsOffered = true, ReplaceWindowsComposefs = true } };
+        snapshot.Images.Add(new NativeConfigurationImage { Image = new() { Id = "dakota", Bootloader = "systemd-boot", ComposeFs = true } });
+        var catalogue = ConfigurationProjection.ToCatalogue(snapshot);
+        Assert.True(catalogue.ReplaceWindowsOffered);
+        Assert.True(catalogue.ReplaceWindowsComposefs);
+        Assert.Equal("systemd-boot", catalogue.Images[0].Bootloader);
+        Assert.True(catalogue.Images[0].ComposeFs);
+        Assert.False(ConfigurationProjection.ToCatalogue(new NativeConfigurationSnapshot()).ReplaceWindowsOffered);
+    }
+
     // A drive directive sets "Replace Windows" as a person's checkbox does,
     // and one that does not name it leaves it off.
     [Fact]
