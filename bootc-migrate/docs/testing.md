@@ -236,6 +236,11 @@ Planned items per milestone:
 Design rules: create new cells for new capabilities.
 Use `E2E_MODE` flags in the shared harness. Run cells locally with `just e2e*`.
 
+Phase 2 refuses an image that the TunaOS build workflow did not sign.
+`tests/run-e2e.sh` sets `BOOTC_MIGRATE_ALLOW_UNSIGNED=1` in the VM for every
+target outside `ghcr.io/tuna-os/`. You do not have to export it. TunaOS targets
+always take the strict check.
+
 ## TUI testing (three layers)
 
 Interactive code splits into three layers:

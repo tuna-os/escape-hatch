@@ -330,67 +330,48 @@ class KnownFlakeSignature(unittest.TestCase):
             retry.index(f"rm -f {checkpoint}"), retry.index("./tests/run-e2e.sh")
         )
 
-    def test_signature_opt_out_reaches_only_third_party_guest_migrations(self):
-        workflow = (
-            ROOT.parent / ".github/workflows/bootc-migrate-e2e-tests.yml"
-        ).read_text()
-        step = workflow[workflow.index("- name: Run E2E test suite") :]
-        step = step[: step.index("\n      - name:", 1)]
-        self.assertRegex(
-            step,
-            r"(?m)^        env:\n          BOOTC_MIGRATE_ALLOW_UNSIGNED: ['\"]?1['\"]?$",
-        )
-        self.assertEqual(workflow.count("BOOTC_MIGRATE_ALLOW_UNSIGNED"), 1)
-
+    def test_harness_decides_the_signature_opt_out_from_the_target(self):
+        # The matrix, the single-cell workflow and the `just e2e*` recipes all
+        # run run-e2e.sh. It decides alone, so no caller can forget to opt out.
         migration_step = HARNESS.index('step "=== Running migration inside VM ==="')
         start = HARNESS.index('if [ "$IS_PACKAGE_INSTALL" = true ]; then', migration_step)
         end = HARNESS.index("\n# #256:", start)
         command_builder = HARNESS[start:end]
-        self.assertIn('ssh $SSH_OPTS root@localhost "$MIGRATE_CMD"', HARNESS)
+        self.assertIn('ssh $SSH_OPTS root@localhost "$MIGRATE_CMD"', HARNESS[end:])
 
-        def build_command(target, mode="composefs-migrate"):
-            result = subprocess.run(
-                [
-                    "bash",
-                    "-euc",
-                    "\n".join(
-                        [
-                            'IS_PACKAGE_INSTALL=false',
-                            'E2E_MODE="$2"',
-                            'VM_TARGET_IMAGE="$1"',
-                            'E2E_PACKAGE_CROSS_FAMILY=0',
-                            command_builder,
-                            'printf "%s\\n" "$MIGRATE_CMD"',
-                        ]
-                    ),
-                    "bash",
-                    target,
-                    mode,
-                ],
-                env={**os.environ, "BOOTC_MIGRATE_ALLOW_UNSIGNED": "1"},
-                capture_output=True,
-                text=True,
-                check=True,
-            )
-            return result.stdout.strip()
-
-        self.assertTrue(
-            build_command("ghcr.io/projectbluefin/dakota:stable").startswith(
-                "BOOTC_MIGRATE_ALLOW_UNSIGNED=1 /var/tmp/bootc-migrate "
-            )
+        opt_out = "BOOTC_MIGRATE_ALLOW_UNSIGNED"
+        script = "\n".join(
+            [
+                "IS_PACKAGE_INSTALL=false",
+                "E2E_PACKAGE_CROSS_FAMILY=0",
+                'VM_TARGET_IMAGE="$1"',
+                'E2E_MODE="$2"',
+                command_builder,
+                'printf "%s\\n" "$MIGRATE_CMD"',
+            ]
         )
-        self.assertTrue(
-            build_command(
-                "ghcr.io/projectbluefin/dakota:stable", "tui-migrate"
-            ).startswith(
-                "BOOTC_MIGRATE_ALLOW_UNSIGNED=1 BOOTC_MIGRATE_DEBUG_BOOT=1 python3 "
-            )
-        )
-        self.assertFalse(
-            build_command("ghcr.io/tuna-os/marlin:gnome").startswith(
-                "BOOTC_MIGRATE_ALLOW_UNSIGNED=1 "
-            )
-        )
+        clean_env = {k: v for k, v in os.environ.items() if k != opt_out}
+        for target, opted_out in [
+            ("ghcr.io/projectbluefin/dakota:stable", True),
+            ("ghcr.io/projectbluefin/utah:testing", True),
+            ("ghcr.io/bootcrew/opensuse-bootc:latest", True),
+            ("ghcr.io/tuna-os-fork/marlin:gnome", True),
+            ("ghcr.io/tuna-os/marlin:gnome", False),
+        ]:
+            for mode in ["composefs-migrate", "tui-migrate"]:
+                # An exported variable must not weaken the check either.
+                for env in [clean_env, {**clean_env, opt_out: "1"}]:
+                    with self.subTest(target=target, mode=mode, exported=opt_out in env):
+                        command = subprocess.run(
+                            ["bash", "-euc", script, "bash", target, mode],
+                            env=env,
+                            capture_output=True,
+                            text=True,
+                            check=True,
+                        ).stdout
+                        self.assertEqual(command.startswith(f"{opt_out}=1 "), opted_out)
+                        self.assertEqual(command.count(opt_out), int(opted_out))
+                        self.assertIn(f"--target-image {target} ", command)
 
 
 if __name__ == "__main__":
