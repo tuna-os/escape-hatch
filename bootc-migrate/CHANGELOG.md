@@ -32,6 +32,26 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
   to migrate to a third-party image. Port of the check in
   projectbluefin/media-writer#421 (Upstream-PR: projectbluefin/media-writer#421).
 
+### Added
+
+- `scan --json` carries the verdict (`compatible`, `issues`) and what the move
+  changes on this host: `base_change` (a run asks for `--accept-cross-base`)
+  and `desktop_change` (`--de-migrate` has something to do). The table shows a
+  `Desktop change:` line.
+- `scan` prints its progress on stderr as `[scan] 42%`.
+
+### Fixed (scan)
+
+- `scan` fetches up to six layers at a time and no longer forces each unpacked
+  layer to the disk. A scan reads the whole image, and a 3.9 GB image took more
+  than ten minutes.
+- `--de-migrate` finds the desktop of the target in the same pass. It read the
+  whole image a second time.
+- A `scan` or a `--dry-run` that a signal stops removes its files from
+  `/var/tmp`, and its downloads end. It left up to 2 GB there each time.
+- A failed layer download is tried three times, and a connection that sends
+  nothing for a minute counts as failed.
+
 ### Fixed (composefs store on btrfs, #167)
 - On btrfs without LUKS the kernel also reported fs-verity failures
   ("FILE CORRUPTED") while the migration built and read the composefs store,

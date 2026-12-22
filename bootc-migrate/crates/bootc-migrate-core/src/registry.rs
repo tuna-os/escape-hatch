@@ -1,16 +1,17 @@
 //! Disk-bounded extraction of files from OCI registry images.
 //!
-//! Downloads image layers one at a time — fetch → extract needed files →
-//! delete blob → repeat — so peak disk usage is bounded by the largest
-//! single layer instead of the whole image (see docs/architecture.md §1–2).
+//! Downloads image layers, extracts the needed files and deletes each blob, so
+//! peak disk usage is bounded by a few layers instead of the whole image (see
+//! docs/architecture.md §1–2). A scan holds up to [`PARALLEL_LAYERS`] layers at
+//! a time, every other extraction holds one.
 //! This avoids `podman pull`-ing multi-GB images when only a few files
 //! (kernel, initrd, bootloader binaries, kernel modules) are needed, and
 //! works around composefs EROFS mounts zero-filling large file content.
 //!
 //! Base- and direction-agnostic: operates on any OCI image reference.
 
-use anyhow::{Context, Result, anyhow};
-use sha2::Digest;
+use anyhow::{Context, Result, anyhow, bail};
+use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -23,6 +24,54 @@ use crate::preflight::secure_boot::{
 /// disk-backed (unlike `/tmp`, which is a tmpfs on bootc systems and far too
 /// small for a multi-hundred-MB layer).
 const LAYER_SCRATCH_DIR: &str = "/var/tmp";
+
+/// The scratch directories in use, for [`remove_scratch_dirs`].
+static SCRATCH_DIRS: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+/// A temporary directory for image layers. It is removed on drop, and by
+/// [`remove_scratch_dirs`] when a signal ends the process: a signal runs no
+/// destructors, and one scan can hold gigabytes here.
+struct ScratchDir(tempfile::TempDir);
+
+impl ScratchDir {
+    fn new(prefix: &str) -> std::io::Result<Self> {
+        let dir = tempfile::Builder::new()
+            .prefix(prefix)
+            .tempdir_in(LAYER_SCRATCH_DIR)?;
+        if let Ok(mut dirs) = SCRATCH_DIRS.lock() {
+            dirs.push(dir.path().to_path_buf());
+        }
+        Ok(Self(dir))
+    }
+
+    fn path(&self) -> &Path {
+        self.0.path()
+    }
+}
+
+impl Drop for ScratchDir {
+    fn drop(&mut self) {
+        if let Ok(mut dirs) = SCRATCH_DIRS.lock() {
+            dirs.retain(|d| d != self.0.path());
+        }
+    }
+}
+
+/// Remove the scratch directories of this process. Call it only right before
+/// the process ends.
+pub fn remove_scratch_dirs() {
+    let Ok(dirs) = SCRATCH_DIRS.lock() else {
+        return;
+    };
+    for dir in dirs.iter() {
+        // A download thread can add a file while the tree is removed.
+        for _ in 0..5 {
+            if fs::remove_dir_all(dir).is_ok() || !dir.exists() {
+                break;
+            }
+        }
+    }
+}
 
 pub fn extract_files_via_registry(image_ref: &str, files: &[(&Path, &Path)]) -> Result<()> {
     let endpoint = RegistryEndpoint::resolve(image_ref)?;
@@ -238,23 +287,24 @@ pub fn extract_paths_into_dir_with(
             dst_root.display()
         )
     })?;
-    let scratch = tempfile::Builder::new()
-        .prefix("bootc-migrate-paths-")
-        .tempdir_in(LAYER_SCRATCH_DIR)
+    let scratch = ScratchDir::new("bootc-migrate-paths-")
         .context("failed to create /var/tmp scratch dir for layer streaming")?;
-    let blob_path = scratch.path().join("layer.blob");
+    let total = layers
+        .iter()
+        .fold(0u64, |sum, l| sum.saturating_add(layer_size(l)));
+    let mut progress = ScanProgress::new(total);
 
-    for layer in layers.iter() {
-        let Some(digest) = layer.get("digest").and_then(|v| v.as_str()) else {
-            eprintln!("Warning: skipping a layer of {image_ref} with no digest in its manifest");
-            skipped += 1;
-            continue;
+    for_each_layer(&endpoint, layers, scratch.path(), &mut |layer, fetched| {
+        let (blob_path, listing) = match fetched {
+            Ok(fetched) => fetched,
+            Err(e) => {
+                let digest = layer["digest"].as_str().unwrap_or("with no digest");
+                eprintln!("Warning: skipping layer {digest} of {image_ref}: {e:#}");
+                skipped += 1;
+                progress.add(layer_size(layer));
+                return Ok(());
+            }
         };
-        if let Err(e) = endpoint.download_blob(digest, &blob_path) {
-            eprintln!("Warning: skipping layer {digest} of {image_ref}: {e:#}");
-            skipped += 1;
-            continue;
-        }
 
         // ostree-exported layers (fedora-bootc, the base layers of every
         // rpm-ostree-built image) store each file once under
@@ -262,7 +312,6 @@ pub fn extract_paths_into_dir_with(
         // as a hard link to it. Extracting the path alone then fails ("Cannot
         // hard link"), so the link targets are extracted alongside, into a
         // per-layer staging directory that keeps them out of `dst_root`.
-        let listing = layer_listing(&blob_path);
         let extra = per_layer(&listing);
         let mut layer_paths: Vec<&str> = paths.to_vec();
         layer_paths.extend(extra.iter().map(String::as_str));
@@ -307,8 +356,113 @@ pub fn extract_paths_into_dir_with(
                 .status();
         }
         let _ = fs::remove_file(&blob_path);
-    }
+        progress.add(layer_size(layer));
+        Ok(())
+    })?;
     Ok(skipped)
+}
+
+/// How many layers a scan fetches at the same time.
+const PARALLEL_LAYERS: usize = 6;
+
+/// How many compressed bytes of layers a scan holds at the same time, so that
+/// an image with a few huge layers does not fill `/var/tmp`. One layer larger
+/// than this is fetched alone.
+const PARALLEL_BYTES: u64 = 1 << 30;
+
+fn layer_size(layer: &serde_json::Value) -> u64 {
+    layer["size"].as_u64().unwrap_or(0)
+}
+
+/// Whether the next layer may be fetched while `count` layers of `bytes`
+/// bytes in all are fetched or wait for their turn.
+fn may_fetch_next(count: usize, bytes: u64, next: u64) -> bool {
+    count == 0 || (count < PARALLEL_LAYERS && bytes.saturating_add(next) <= PARALLEL_BYTES)
+}
+
+/// One fetched layer: its blob in the scratch directory, and its `tar -tv`
+/// listing.
+type FetchedLayer = Result<(PathBuf, String)>;
+
+/// Fetch `layers` a few at a time, and call `apply` for each one in manifest
+/// order. The order matters: a later layer overwrites the files of an earlier
+/// one.
+fn for_each_layer(
+    endpoint: &RegistryEndpoint,
+    layers: &[serde_json::Value],
+    scratch: &Path,
+    apply: &mut dyn FnMut(&serde_json::Value, FetchedLayer) -> Result<()>,
+) -> Result<()> {
+    let fetch = |index: usize| -> FetchedLayer {
+        let digest = layers[index]["digest"]
+            .as_str()
+            .ok_or_else(|| anyhow!("the manifest gives no digest for it"))?;
+        let blob = scratch.join(format!("layer-{index}.blob"));
+        endpoint.download_blob(digest, &blob)?;
+        let listing = layer_listing(&blob);
+        Ok((blob, listing))
+    };
+    let fetch = &fetch;
+    std::thread::scope(|scope| {
+        let mut waiting = std::collections::VecDeque::new();
+        let mut bytes = 0u64;
+        let mut next = 0;
+        loop {
+            while next < layers.len()
+                && may_fetch_next(waiting.len(), bytes, layer_size(&layers[next]))
+            {
+                let index = next;
+                waiting.push_back((index, scope.spawn(move || fetch(index))));
+                bytes = bytes.saturating_add(layer_size(&layers[index]));
+                next += 1;
+            }
+            let Some((index, worker)) = waiting.pop_front() else {
+                return Ok(());
+            };
+            let fetched = worker
+                .join()
+                .unwrap_or_else(|_| Err(anyhow!("the download stopped unexpectedly")));
+            apply(&layers[index], fetched)?;
+            bytes = bytes.saturating_sub(layer_size(&layers[index]));
+        }
+    })
+}
+
+/// Reports how much of an image a scan has read, as `[scan] 42%` lines on
+/// stderr. A scan reads every layer, which takes minutes on a slow connection.
+struct ScanProgress {
+    total: u64,
+    done: u64,
+    percent: Option<u64>,
+}
+
+impl ScanProgress {
+    fn new(total: u64) -> Self {
+        let mut progress = Self {
+            total,
+            done: 0,
+            percent: None,
+        };
+        progress.add(0);
+        progress
+    }
+
+    fn add(&mut self, bytes: u64) {
+        self.done = self.done.saturating_add(bytes);
+        if let Some(percent) = self.advance() {
+            eprintln!("[scan] {percent}%");
+        }
+    }
+
+    /// The percentage to report, or `None` when it did not change.
+    fn advance(&mut self) -> Option<u64> {
+        let percent = (u128::from(self.done) * 100).checked_div(u128::from(self.total))?;
+        let percent = u64::try_from(percent.min(100)).ok()?;
+        (self.percent != Some(percent)).then(|| {
+            self.percent = Some(percent);
+            percent
+        })
+    }
 }
 
 /// The zstd frame magic number (RFC 8878, section 3.1.1).
@@ -340,6 +494,9 @@ fn decompress_zstd_in_place(blob: &Path) -> Result<()> {
             return Err(e).context("invalid zstd stream");
         }
     }
+    // Not a rename over `blob`: ext4 then writes the whole new file to the disk
+    // at once, although it is deleted again after a few seconds.
+    fs::remove_file(blob).with_context(|| format!("failed to replace {}", blob.display()))?;
     fs::rename(&decoded, blob).with_context(|| format!("failed to replace {}", blob.display()))
 }
 
@@ -692,19 +849,21 @@ fn layers_total_size(manifest: &serde_json::Value) -> Result<u64> {
 }
 
 pub fn fetch_probe_files_via_registry(image_ref: &str) -> Result<crate::scan::ProbeFiles> {
-    let scratch = tempfile::Builder::new()
-        .prefix("bootc-migrate-scan-")
-        .tempdir_in(LAYER_SCRATCH_DIR)
+    let scratch = ScratchDir::new("bootc-migrate-scan-")
         .context("failed to create /var/tmp scratch dir for registry scan")?;
     let mut firmware = std::collections::BTreeSet::new();
     let mut dtbs = std::collections::BTreeSet::new();
-    let skipped =
-        extract_paths_into_dir_with(image_ref, PROBE_PATHS, scratch.path(), &mut |listing| {
-            let names = listing_names(listing);
-            crate::hardware::apply_firmware_listing(&mut firmware, &names);
-            crate::hardware::apply_dtb_listing(&mut dtbs, &names);
-            kernel_inventory_paths(&names)
-        })?;
+    // The desktop detection (#68) reads its files from the same pass.
+    let mut paths = PROBE_PATHS.to_vec();
+    paths.extend(crate::de_detect::evidence_paths());
+    paths.sort_unstable();
+    paths.dedup();
+    let skipped = extract_paths_into_dir_with(image_ref, &paths, scratch.path(), &mut |listing| {
+        let names = listing_names(listing);
+        crate::hardware::apply_firmware_listing(&mut firmware, &names);
+        crate::hardware::apply_dtb_listing(&mut dtbs, &names);
+        kernel_inventory_paths(&names)
+    })?;
 
     let mut probe = crate::scan::ProbeFiles {
         kernel: read_target_kernel(scratch.path(), firmware, &dtbs).map(|k| {
@@ -717,6 +876,9 @@ pub fn fetch_probe_files_via_registry(image_ref: &str) -> Result<crate::scan::Pr
             scratch.path(),
             skipped,
         )),
+        desktop: Some(
+            crate::de_detect::detect_root_desktop(scratch.path()).map_err(|e| format!("{e:#}")),
+        ),
         ..Default::default()
     };
 
@@ -947,6 +1109,9 @@ pub fn fetch_cosign_signatures(
     Ok(out)
 }
 
+/// How often one blob is fetched before the fetch counts as failed.
+const DOWNLOAD_ATTEMPTS: u32 = 3;
+
 /// Resolved registry endpoint: base URL (scheme + host), repository, reference, and
 /// optional Bearer token. Built once per image and reused for the manifest + every
 /// blob fetch.
@@ -1042,36 +1207,63 @@ impl RegistryEndpoint {
     fn download_blob(&self, digest: &str, dst: &Path) -> Result<()> {
         // Refuse up front rather than fetch something we cannot check.
         sha256_digest_hex(digest)?;
-        let url = format!("{}/v2/{}/blobs/{}", self.base_url, self.repo, digest);
-        let mut args: Vec<String> = vec![
-            "-sSL".into(),
-            "--fail".into(),
-            "-o".into(),
-            dst.to_string_lossy().into_owned(),
-        ];
-        if let Some(token) = &self.bearer {
-            args.push("-H".into());
-            args.push(format!("Authorization: Bearer {}", token));
-        }
-        args.push("--url".into());
-        args.push(url);
-        let status = registry_curl(self.base_url.starts_with("http://"))
-            .args(&args)
-            .status()
-            .context("failed to invoke curl for blob fetch")?;
-        if !status.success() {
-            return Err(anyhow!("curl blob fetch failed for {}", digest));
-        }
-        let actual = sha256_hex_of_file(dst)
-            .with_context(|| format!("failed to hash downloaded blob {}", dst.display()))?;
-        if let Err(e) = verify_sha256(digest, &actual) {
+        let mut attempt = 1;
+        while let Err(e) = self.try_download_blob(digest, dst) {
             // Never leave a blob that failed verification where a later
             // step could pick it up.
             let _ = fs::remove_file(dst);
-            return Err(e);
+            if attempt == DOWNLOAD_ATTEMPTS {
+                return Err(e);
+            }
+            attempt += 1;
         }
         decompress_zstd_in_place(dst)
             .with_context(|| format!("failed to decompress zstd blob {digest}"))
+    }
+
+    /// One attempt to fetch a blob into `dst` and check its digest. The blob
+    /// comes through a pipe, not `curl -o`: curl then stops by itself when
+    /// this process ends, and the digest needs no second read of the file.
+    fn try_download_blob(&self, digest: &str, dst: &Path) -> Result<()> {
+        use std::io::{Read, Write};
+        let mut command = registry_curl(self.base_url.starts_with("http://"));
+        command.args(["-sSL", "--fail"]);
+        // Give up on a connection that sends nothing for a minute.
+        command.args(["--connect-timeout", "30"]);
+        command.args(["--speed-limit", "1", "--speed-time", "60"]);
+        if let Some(token) = &self.bearer {
+            command.args(["-H", &format!("Authorization: Bearer {token}")]);
+        }
+        let mut child = command
+            .arg("--url")
+            .arg(format!("{}/v2/{}/blobs/{digest}", self.base_url, self.repo))
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .context("failed to invoke curl for blob fetch")?;
+        let mut body = child.stdout.take().expect("stdout is piped");
+        let copied = (|| -> Result<String> {
+            let mut file = fs::File::create(dst)
+                .with_context(|| format!("failed to create {}", dst.display()))?;
+            let mut hasher = Sha256::new();
+            let mut buf = vec![0u8; 1 << 16];
+            loop {
+                let n = body.read(&mut buf).context("failed to read the blob")?;
+                if n == 0 {
+                    break;
+                }
+                hasher.update(&buf[..n]);
+                file.write_all(&buf[..n])
+                    .with_context(|| format!("failed to write {}", dst.display()))?;
+            }
+            Ok(to_hex(&hasher.finalize()))
+        })();
+        drop(body);
+        let status = child.wait().context("failed to wait for curl")?;
+        let actual = copied?;
+        if !status.success() {
+            bail!("curl blob fetch failed for {digest}");
+        }
+        verify_sha256(digest, &actual)
     }
 
     /// Resolve a (possibly multi-arch) manifest to the concrete image manifest
@@ -1141,23 +1333,6 @@ fn to_hex(bytes: &[u8]) -> String {
 
 fn sha256_hex(bytes: &[u8]) -> String {
     to_hex(&sha2::Sha256::digest(bytes))
-}
-
-/// sha256 of a file, streamed: layer blobs run to hundreds of MB and must
-/// not be read into memory whole.
-fn sha256_hex_of_file(path: &Path) -> Result<String> {
-    use std::io::Read;
-    let mut file = fs::File::open(path)?;
-    let mut hasher = sha2::Sha256::new();
-    let mut buf = vec![0u8; 1 << 16];
-    loop {
-        let n = file.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buf[..n]);
-    }
-    Ok(to_hex(&hasher.finalize()))
 }
 
 /// Local-development hosts that are allowed to use plain HTTP.
@@ -1491,6 +1666,49 @@ mod tests {
         fs::write(&blob, &bad).unwrap();
         assert!(decompress_zstd_in_place(&blob).is_err());
         assert!(!blob.with_extension("tar").exists());
+    }
+
+    #[test]
+    fn the_download_window_is_bounded_by_count_and_bytes() {
+        const MB: u64 = 1 << 20;
+        for (count, bytes, next, want) in [
+            // Always make progress, even with one huge layer.
+            (0, 0, 50 * PARALLEL_BYTES, true),
+            (1, MB, MB, true),
+            (PARALLEL_LAYERS, MB, MB, false),
+            (1, PARALLEL_BYTES, 1, false),
+            (1, 1, u64::MAX, false),
+        ] {
+            assert_eq!(
+                may_fetch_next(count, bytes, next),
+                want,
+                "{count} {bytes} {next}"
+            );
+        }
+    }
+
+    #[test]
+    fn scan_progress_reports_each_percentage_once() {
+        let mut p = ScanProgress::new(1000);
+        assert_eq!(p.percent, Some(0));
+        p.done = 5;
+        assert_eq!(p.advance(), None);
+        p.done = 500;
+        assert_eq!(p.advance(), Some(50));
+        // A manifest can understate its sizes.
+        p.done = 5000;
+        assert_eq!(p.advance(), Some(100));
+        assert_eq!(ScanProgress::new(0).advance(), None);
+    }
+
+    #[test]
+    fn scratch_dirs_are_forgotten_on_drop() {
+        let dir = ScratchDir::new("bootc-migrate-test-").unwrap();
+        let path = dir.path().to_path_buf();
+        assert!(SCRATCH_DIRS.lock().unwrap().contains(&path));
+        drop(dir);
+        assert!(!path.exists());
+        assert!(!SCRATCH_DIRS.lock().unwrap().contains(&path));
     }
 
     #[test]
@@ -2083,14 +2301,87 @@ lrwxrwxrwx root/root         0 2026-09-01 00:00 etc/os-release -> ../usr/lib/os-
     }
 
     #[test]
-    fn sha256_hex_matches_known_vectors_in_memory_and_on_disk() {
+    fn sha256_hex_matches_known_vectors() {
         assert_eq!(sha256_hex(b""), EMPTY_SHA256);
         assert_eq!(sha256_hex(b"abc"), ABC_SHA256);
+    }
 
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("blob");
-        fs::write(&path, b"abc").unwrap();
-        assert_eq!(sha256_hex_of_file(&path).unwrap(), ABC_SHA256);
-        assert!(sha256_hex_of_file(&dir.path().join("missing")).is_err());
+    /// Serve `blobs` (path suffix, delay, body) over HTTP on localhost.
+    fn serve_blobs(blobs: Vec<(String, u64, Vec<u8>)>) -> String {
+        use std::io::{BufRead, BufReader, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let blobs = std::sync::Arc::new(blobs);
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let (mut stream, blobs) = (stream.unwrap(), blobs.clone());
+                std::thread::spawn(move || {
+                    let mut lines = BufReader::new(stream.try_clone().unwrap()).lines();
+                    let request = lines.next().unwrap().unwrap();
+                    while !lines.next().unwrap().unwrap().is_empty() {}
+                    let path = request.split(' ').nth(1).unwrap();
+                    match blobs.iter().find(|(suffix, ..)| path.ends_with(suffix)) {
+                        Some((_, delay, body)) => {
+                            std::thread::sleep(std::time::Duration::from_millis(*delay));
+                            let head = format!(
+                                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                                body.len()
+                            );
+                            stream.write_all(head.as_bytes()).unwrap();
+                            stream.write_all(body).unwrap();
+                        }
+                        None => stream
+                            .write_all(b"HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n")
+                            .unwrap(),
+                    }
+                });
+            }
+        });
+        url
+    }
+
+    /// Layers that finish out of order are still applied in manifest order,
+    /// and a layer that is missing or corrupt is an error for that layer only.
+    #[test]
+    fn layers_are_applied_in_manifest_order() {
+        let count = PARALLEL_LAYERS + 3;
+        let mut blobs = Vec::new();
+        let mut layers = Vec::new();
+        for i in 0..count {
+            let body = format!("layer {i}").into_bytes();
+            let digest = format!("sha256:{}", sha256_hex(&body));
+            layers.push(serde_json::json!({ "digest": digest, "size": body.len() }));
+            // The earlier the layer, the later it arrives.
+            let delay = 40 * (count - i) as u64;
+            match i {
+                1 => blobs.push((digest, 0, b"corrupt".to_vec())),
+                2 => {}
+                _ => blobs.push((digest, delay, body)),
+            }
+        }
+        layers.push(serde_json::json!({ "size": 1 }));
+        let endpoint = RegistryEndpoint {
+            base_url: serve_blobs(blobs),
+            repo: "org/image".into(),
+            reference: "latest".into(),
+            bearer: None,
+        };
+        let scratch = tempfile::tempdir().unwrap();
+        let mut seen = Vec::new();
+        for_each_layer(&endpoint, &layers, scratch.path(), &mut |_, fetched| {
+            seen.push(fetched.ok().map(|(blob, _)| {
+                let body = fs::read_to_string(&blob).unwrap();
+                fs::remove_file(&blob).unwrap();
+                body
+            }));
+            Ok(())
+        })
+        .unwrap();
+        let mut want: Vec<_> = (0..count).map(|i| Some(format!("layer {i}"))).collect();
+        want[1] = None;
+        want[2] = None;
+        want.push(None);
+        assert_eq!(seen, want);
+        assert_eq!(fs::read_dir(scratch.path()).unwrap().count(), 0);
     }
 }
