@@ -216,7 +216,8 @@ jobs:
     if: ${{ !inputs.brand }}
     name: Native preview XAML and packaging build
     runs-on: windows-latest
-    timeout-minutes: 15
+    # go test alone may run 10 minutes here before it reports a hang.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7.0.1
         with:

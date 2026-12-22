@@ -128,7 +128,8 @@ jobs:
   publish:
     needs: [version, macos, windows-boot, windows, linux, msix]
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # Provisional: a 5-minute cap from p95 was too tight for a release, which a stop can leave half published (#359).
+    timeout-minutes: 60
     permissions:
       contents: write
     env:

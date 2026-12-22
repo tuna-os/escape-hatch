@@ -89,6 +89,8 @@ jobs:
       - name: Boot it on an Intel-Mac-shaped disk and install
         env:
           IMAGE: ${{ inputs.image || 'ghcr.io/tuna-os/yellowfin:gnome' }}
+          # Inside the job cap, so a stuck install still prints its diagnosis.
+          INSTALL_TIMEOUT: 1800
         run: |
           sudo -E env "PATH=$PATH" ./scripts/test-bootstrap-x86_64-boot.sh \
             /mnt/bootsahi/tunaesp /mnt/bootsahi/boot
