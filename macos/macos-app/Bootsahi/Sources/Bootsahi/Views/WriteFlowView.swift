@@ -70,6 +70,7 @@ private struct WriteChooseView: View {
                     VStack(alignment: .leading, spacing: 20) {
                         desktopGrid
                         options
+                        testResults
                         otherSystems
                     }
                     .padding(.vertical, 4)
@@ -160,19 +161,9 @@ private struct WriteChooseView: View {
         }
     }
 
-    @ViewBuilder private var options: some View {
-        Form {
-            Picker(Strings.baseLabel, selection: Binding(
-                get: { state.selectedTarget?.id ?? "" },
-                set: { writer.send(.selectChoice($0)) })
-            ) {
-                ForEach(state.availableChoices) { target in
-                    Text(state.label(of: target)).tag(target.id)
-                }
-            }
-            .pickerStyle(.menu)
-            .frame(maxWidth: 460)
-
+    /// Outside the form: its columns give long sentences no width to wrap in.
+    private var testResults: some View {
+        VStack(alignment: .leading, spacing: Metrics.itemSpacing) {
             // What was tested, or why this image counts as not tested.
             if let target = state.selectedTarget, let note = target.testNote, !note.isEmpty {
                 Label(note, systemImage: target.isUntested ? "exclamationmark.triangle" : "checkmark.seal")
@@ -196,6 +187,22 @@ private struct WriteChooseView: View {
             if let day = state.testedOn {
                 Text(Strings.testedOn(day)).font(.callout).foregroundStyle(.secondary)
             }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private var options: some View {
+        Form {
+            Picker(Strings.baseLabel, selection: Binding(
+                get: { state.selectedTarget?.id ?? "" },
+                set: { writer.send(.selectChoice($0)) })
+            ) {
+                ForEach(state.availableChoices) { target in
+                    Text(state.label(of: target)).tag(target.id)
+                }
+            }
+            .pickerStyle(.menu)
+            .frame(maxWidth: 460)
 
             if state.availablePlatforms.count > 1 {
                 DisclosureGroup(Strings.moreOptions) {

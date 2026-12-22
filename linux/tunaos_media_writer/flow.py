@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from typing import Callable
 
 from . import launch, protocol, strings
-from .catalog import Catalog, Target
+from .catalog import Catalog, Target, host_platform, variant_label
 from .protocol import Drive
 
 # A manifest digest pins the exact image bytes a cell link means.
@@ -154,8 +154,9 @@ class Source:
             desktop=desktop.label if desktop else target.desktop,
             base=base.label if base else target.base,
         )
-        if target.variant:
-            label = strings.SOURCE_VARIANT.format(source=label, variant=target.variant)
+        variant = variant_label(target, host_platform())
+        if variant:
+            label = strings.SOURCE_VARIANT.format(source=label, variant=variant)
         untested = target.note or strings.NOT_TESTED if target.untested else ""
         # A target with a pinned installer image stages the prepared image
         # instead of building one: the cell and its manifest digest ride

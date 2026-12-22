@@ -1,4 +1,4 @@
-from tunaos_media_writer.catalog import Catalog, host_platform
+from tunaos_media_writer.catalog import Catalog, Target, host_platform, variant_label
 
 AMD64 = "linux/amd64"
 
@@ -102,6 +102,12 @@ def test_a_failed_image_is_never_a_choice():
 def test_the_date_of_the_results_needs_results():
     assert with_results().tested_on.isoformat() == "2026-12-22"
     assert synthetic().tested_on is None and not synthetic().has_untested
+
+
+def test_the_plain_image_for_this_computer_has_no_variant():
+    arm = Target("bonito:gnome:linux/arm64", "bonito", "gnome", "linux/arm64", variant="ARM64")
+    assert variant_label(arm, "linux/arm64") == ""
+    assert variant_label(arm, "linux/amd64") == "ARM64"
 
 
 def test_host_platform_mapping():

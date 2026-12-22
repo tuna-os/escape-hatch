@@ -84,6 +84,13 @@ class Target:
     variant: str = ""
 
 
+def variant_label(target: Target, platform: str) -> str:
+    """The target's variant, unless it is the standard image for this computer
+    (the helper names every platform other than a 64-bit PC)."""
+    plain = target.platform == platform and target.edition == DEFAULT_EDITION and target.hardware == DEFAULT_HARDWARE
+    return "" if plain else target.variant
+
+
 def _s(obj: dict[str, Any], key: str) -> str:
     value = obj.get(key)
     return value if isinstance(value, str) else ""

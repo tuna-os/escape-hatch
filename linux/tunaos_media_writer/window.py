@@ -14,7 +14,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
 from . import APP_ID, logos, strings
-from .catalog import Target, host_platform
+from .catalog import Target, host_platform, variant_label
 from .controller import Controller, DriveChoice
 from .custom_image import default_signer
 from .flow import DriveDestination, FileDestination, Flow, Notice, Part, Source, Stage, Step, error_text
@@ -523,8 +523,9 @@ class MainWindow(Adw.ApplicationWindow):
         base = self.flow.catalog.base(target.base).label
         if not target.untested:
             return base
-        if target.variant:
-            base = strings.BASE_VARIANT.format(base=base, variant=target.variant)
+        variant = variant_label(target, self.platform)
+        if variant:
+            base = strings.BASE_VARIANT.format(base=base, variant=variant)
         return strings.BASE_NOT_TESTED.format(base=base)
 
     def selected_desktop(self) -> str | None:
