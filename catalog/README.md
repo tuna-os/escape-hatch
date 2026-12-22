@@ -262,10 +262,11 @@ listing records (tuna-os/bootables, `docs/logos.md`):
 - `logoDark` links the version for dark backgrounds, when the project has one.
 - `color` is the project's brand colour as `#rrggbb`.
 
-Escape Hatch ships no logo. The Windows app loads each logo from its link and
-shows the letter tile when the link fails to load. The window's accent follows
-the picked system's colour, shaded so that labels stay readable in light and
-dark mode. A system with no colour keeps the person's Windows accent.
+Escape Hatch ships no logo. The Windows and Linux apps load each logo from its
+link and show the letter tile when the link fails to load. The window's accent
+follows the picked system's colour, shaded so that labels stay readable in light
+and dark mode. A system with no colour, and high contrast, keep the person's own
+accent. The Linux app stores each loaded logo in its cache folder.
 
 New entries take these fields from the listing at intake. To bring every
 entry in line with bootables.org, run:
