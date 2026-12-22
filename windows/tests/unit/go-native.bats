@@ -1004,3 +1004,185 @@ stat -c '%a' '$out/recipe.json' '$out/later'"
     [ "${lines[1]}" = 644 ]
     [ -s "$out/recipe.json" ]
 }
+
+# game_gate_fixture: a valid host conf, so that `check` passes on its own and only
+# the game gate can make it fail.
+game_gate_fixture() {
+    export WOOTC_GN_HOSTCONF="$TMP/host-esp.conf"
+    echo 'BOOTLOADER=grub' >"$WOOTC_GN_HOSTCONF"
+    WOOTC_GN_FORCE_LOOP=1 run bash "$GN" check
+    [ "$status" -eq 0 ]
+}
+
+@test "check blocks while an adopted game has not been copied to Linux" {
+    game_gate_fixture
+    local games="$WOOTC_GN_HOME/.local/share/wootc/games"
+    mkdir -p "$games/hades-1" "$games/done-2/native" "$games/stale-3"
+    echo '{"status":"ready","title":"Hades"}' >"$games/hades-1/state.json"
+    echo '{"status":"ready","title":"Done","nativeAt":5}' >"$games/done-2/state.json"
+    echo '{"status":"stale","title":"Old"}' >"$games/stale-3/state.json"
+    WOOTC_GN_FORCE_LOOP=1 run bash "$GN" check
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"Hades (hades-1)"* ]]
+    [[ "$output" == *"wootc-games-overlay native"* ]]
+    [[ "$output" != *"Done (done-2)"* ]]
+    [[ "$output" == *"Old (stale-3)"* ]]
+    refute_disk_touched
+}
+
+@test "check blocks when an adopted game's state.json cannot be read" {
+    game_gate_fixture
+    local games="$WOOTC_GN_HOME/.local/share/wootc/games"
+    mkdir -p "$games/bad-4"
+    printf '{"status":"rea' >"$games/bad-4/state.json"
+    WOOTC_GN_FORCE_LOOP=1 run bash "$GN" check
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"bad-4"* ]]
+    [[ "$output" == *"unreadable"* ]]
+}
+
+@test "check passes the game gate once every adopted game has nativeAt" {
+    game_gate_fixture
+    local games="$WOOTC_GN_HOME/.local/share/wootc/games"
+    mkdir -p "$games/done-2/native"
+    echo '{"status":"ready","title":"Done","nativeAt":5}' >"$games/done-2/state.json"
+    WOOTC_GN_FORCE_LOOP=1 run bash "$GN" check
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"adopted games"* ]]
+}
+
+@test "check blocks when the native copy of a game is gone or is a link" {
+    game_gate_fixture
+    local games="$WOOTC_GN_HOME/.local/share/wootc/games"
+    mkdir -p "$games/gone-5" "$TMP/windows-game"
+    echo '{"status":"ready","title":"Gone","nativeAt":5}' >"$games/gone-5/state.json"
+    WOOTC_GN_FORCE_LOOP=1 run bash "$GN" check
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"Gone (gone-5)"* ]]
+    ln -s "$TMP/windows-game" "$games/gone-5/native"
+    WOOTC_GN_FORCE_LOOP=1 run bash "$GN" check
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"Gone (gone-5)"* ]]
+}
+
+# adopted_game STATE_JSON: one adopted game, on a system where only the game gate
+# can refuse the removal of Windows (native boot, one converted folder).
+adopted_game() {
+    touch "$WOOTC_GN_HOME/.config/wootc/converted-Documents"
+    local game="$WOOTC_GN_HOME/.local/share/wootc/games/hades-1"
+    mkdir -p "$game/native"
+    echo "$1" >"$game/state.json"
+}
+
+reclaim_dry_run() {
+    WOOTC_GN_FORCE_LOOP=0 WOOTC_GN_ROOT_SRC=/dev/sda3 \
+        WOOTC_GN_DISK=/dev/sda WOOTC_GN_NTFS=/dev/sda2 \
+        run bash "$GN" migrate --reclaim
+}
+
+can_reclaim() {
+    WOOTC_GN_FORCE_LOOP=0 WOOTC_GN_ROOT_SRC=/dev/sda3 run bash "$GN" status
+    [ "$status" -eq 0 ]
+    echo "$output" | python3 -c 'import sys,json; print(json.load(sys.stdin)["canReclaim"])'
+}
+
+@test "migrate --reclaim REFUSES while an adopted game is still on Windows" {
+    adopted_game '{"status":"ready","title":"Hades"}'
+    reclaim_dry_run
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"Hades (hades-1)"* ]]
+    [[ "$output" != *"IRREVERSIBLE"* ]]
+    refute_disk_touched
+    # The same system passes once the game is native.
+    adopted_game '{"status":"ready","title":"Hades","nativeAt":5}'
+    reclaim_dry_run
+    [ "$status" -eq 0 ]
+}
+
+@test "status --json: canReclaim false while an adopted game is still on Windows" {
+    adopted_game '{"status":"ready","title":"Hades"}'
+    [ "$(can_reclaim)" = False ]
+    adopted_game '{"status":"ready","title":"Hades","nativeAt":5}'
+    [ "$(can_reclaim)" = True ]
+}
+
+@test "check blocks when it cannot search a home, at any level" {
+    [[ $EUID -ne 0 ]] || skip "root can search every folder"
+    game_gate_fixture
+    adopted_game '{"status":"ready","title":"Hades","nativeAt":5}'
+    local folder
+    for folder in "" /.local /.local/share/wootc /.local/share/wootc/games \
+        /.local/share/wootc/games/hades-1; do
+        chmod 000 "$WOOTC_GN_HOME$folder"
+        WOOTC_GN_FORCE_LOOP=1 run bash "$GN" check
+        chmod 755 "$WOOTC_GN_HOME$folder"
+        [ "$status" -ne 0 ]
+        [[ "$output" == *"[block]"*"root"* ]]
+    done
+    # Readable but not searchable: the names are visible, the games are not.
+    chmod 644 "$WOOTC_GN_HOME/.local/share/wootc/games"
+    WOOTC_GN_FORCE_LOOP=1 run bash "$GN" check
+    chmod 755 "$WOOTC_GN_HOME/.local/share/wootc/games"
+    [ "$status" -ne 0 ]
+    WOOTC_GN_FORCE_LOOP=1 run bash "$GN" check
+    [ "$status" -eq 0 ]
+}
+
+# blocks_on GAME_ID: `check` ends by itself, fails, and names the game.
+blocks_on() {
+    WOOTC_GN_FORCE_LOOP=1 run timeout 20 bash "$GN" check
+    [ "$status" -eq 1 ] # 124 is a check that hangs
+    [[ "$output" == *"[block]"*"$1"* ]]
+}
+
+@test "check blocks, and does not hang, when state.json is not a regular file" {
+    game_gate_fixture
+    local game="$WOOTC_GN_HOME/.local/share/wootc/games/odd-6"
+    mkdir -p "$game/native"
+    mkfifo "$game/state.json"
+    blocks_on odd-6
+    rm "$game/state.json"
+    ln -s nowhere "$game/state.json"
+    blocks_on odd-6
+    # A link to a good state is refused too, as wootc-graduate does.
+    echo '{"status":"ready","title":"Odd","nativeAt":5}' >"$TMP/state.json"
+    ln -sfn "$TMP/state.json" "$game/state.json"
+    blocks_on odd-6
+    rm "$game/state.json"
+    mkdir "$game/state.json"
+    blocks_on odd-6
+    # Without a state the game is not adopted.
+    rmdir "$game/state.json"
+    WOOTC_GN_FORCE_LOOP=1 run bash "$GN" check
+    [ "$status" -eq 0 ]
+}
+
+@test "check blocks when the games are behind a link that leads nowhere" {
+    game_gate_fixture
+    local share="$WOOTC_GN_HOME/.local/share"
+    mkdir -p "$share/wootc/games"
+    ln -s /nonexistent/disk "$share/wootc/games/moved-7"
+    blocks_on moved-7
+    rm -r "$share/wootc/games"
+    ln -s /nonexistent/disk "$share/wootc/games"
+    blocks_on "$(basename "$WOOTC_GN_HOME")"
+    rm -r "$share/wootc"
+    ln -s /nonexistent/disk "$share/wootc"
+    blocks_on "$(basename "$WOOTC_GN_HOME")"
+}
+
+@test "check blocks on a nativeAt that is not a time" {
+    game_gate_fixture
+    local value
+    for value in '"yes"' true -1 '[1]'; do
+        adopted_game "{\"status\":\"ready\",\"title\":\"Hades\",\"nativeAt\":$value}"
+        blocks_on hades-1
+    done
+}
+
+@test "check blocks on a game that was set aside with fresh" {
+    game_gate_fixture
+    adopted_game '{"status":"fresh","title":"Hades"}'
+    blocks_on hades-1
+    [[ "$output" != *"games-overlay fresh"* ]] # done already; that step would loop
+}

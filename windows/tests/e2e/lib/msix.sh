@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # The MSIX arm of the native GUI E2E (run-e2e.sh --msix-package, e2e-hosted.yml
 # input msix_package): the guest installs the app as the dev-signed MSIX that
-# the native-shell job packed from the same bundle, instead of the preview
+# the native-installer job packed from the same bundle, instead of the preview
 # installer. It runs the items of the checklist in windows/docs/msix.md that
 # a disposable Windows VM can do and an agent-free run can accept:
 #

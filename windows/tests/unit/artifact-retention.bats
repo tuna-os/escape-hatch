@@ -271,5 +271,6 @@ SH
     [ "$status" -ne 0 ]
     # Runtime mirror redirection is rejected by executable Go tests. The
     # harness supplies a signature matching its compiled fixture key.
-    grep -q -- '--manifest-public-key' "$REPO_ROOT/../.github/workflows/windows-e2e-hosted.yml"
+    grep -q -- '--manifest-public-key' "$REPO_ROOT/tests/e2e/build-cli.sh"
+    grep -q 'tests/e2e/build-cli.sh' "$REPO_ROOT/../.github/workflows/windows-e2e-hosted.yml"
 }

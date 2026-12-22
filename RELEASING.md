@@ -58,7 +58,7 @@ release.
 computer to see the decision for a commit:
 
 ```sh
-GH_REPO=tuna-os/media-writer SHA="$(git rev-parse origin/main)" .github/scripts/auto-release-plan.sh
+GH_REPO=tuna-os/escape-hatch SHA="$(git rev-parse origin/main)" .github/scripts/auto-release-plan.sh
 ```
 
 ### The release steps
@@ -71,12 +71,15 @@ GH_REPO=tuna-os/media-writer SHA="$(git rev-parse origin/main)" .github/scripts/
    the pull requests that people merged since the last tag.
 
 A release takes some hours. The workflow does not wait for it. While
-`release.yml` runs, a new run of the workflow waits. When `release.yml`
-fails, the tag has no release. Then each new run stops with an error. Look
-at the failed run and run it again:
+`release.yml` runs, a new run of the workflow waits.
+
+When `release.yml` fails or is cancelled, the tag has no release. The next run
+of the workflow that finds a change to release starts `release.yml` on the
+tag again. It does this one time. When the second attempt also fails, each new
+run stops with an error. Look at the failed run and run it again:
 
 ```sh
-gh run rerun <run-id> --failed -R tuna-os/media-writer
+gh run rerun <run-id> --failed -R tuna-os/escape-hatch
 ```
 
 Do not delete a tag to start again without a reason.
@@ -89,7 +92,7 @@ continues to work.
 ### Make a test run
 
 ```sh
-gh workflow run auto-release.yml -R tuna-os/media-writer -f dry_run=true
+gh workflow run auto-release.yml -R tuna-os/escape-hatch -f dry_run=true
 ```
 
 The summary of the run shows the decision, the gate and the release notes.

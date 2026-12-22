@@ -30,6 +30,8 @@ jobs:
         run: python3 .github/scripts/test_windows_download_retries.py
       - name: Test the schedule policy
         run: python3 .github/scripts/test_scheduled_workflows.py
+      - name: Test the gate of the automatic release
+        run: python3 .github/scripts/test_auto_release_gate.py
       - name: Validate GitHub Actions workflows
         uses: docker://rhysd/actionlint@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 # 1.7.12
         with:
