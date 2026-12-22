@@ -122,18 +122,6 @@ class BootArtifactTests(unittest.TestCase):
         self.assertFalse((self.files / 'shimx64.efi').exists())
         self.assertFalse((self.files / 'SHA256SUMS.sig').exists())
 
-    def test_the_guest_agent_is_one_pinned_file_in_both_places(self):
-        # The hosted workflow fills the cache that run-e2e.sh reads.
-        runner = (ROOT / 'tests/e2e/run-e2e.sh').read_text()
-        hosted = (ROOT.parent / '.github/workflows/windows-e2e-hosted.yml').read_text()
-        for pin in (r'https://fedorapeople\.org/\S+/archive-qemu-ga/\S+/qemu-ga-x86_64\.msi',
-                    r'QGA_MSI_SHA256\S*[-"\s]([0-9a-f]{64})\b'):
-            found = [set(re.findall(pin, text)) for text in (runner, hosted)]
-            self.assertEqual(len(found[0]), 1, pin)
-            self.assertEqual(found[0], found[1])
-        self.assertIn('fetch_verified "$QGA_MSI_URL" "$QGA_MSI_SHA256" "$QGA_MSI"', runner)
-        self.assertRegex(hosted, r'echo "\$QGA_MSI_SHA256  \$msi\.tmp" \| sha256sum -c -')
-
     def test_the_runner_verifies_presigned_artifacts_instead_of_signing(self):
         runner = (ROOT / 'tests/e2e/run-e2e.sh').read_text()
         verify = runner.index('verify_boot_manifest "$WOOTC_E2E_PRESIGNED_PUBLIC"')

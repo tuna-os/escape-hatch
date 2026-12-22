@@ -44,8 +44,7 @@ podman_build_retry() {
 }
 
 # fetch_verified URL SHA256 FILE — download to FILE only if the bytes match.
-# Bounded: an unbounded fetch from a slow mirror hung runs until curl gave up
-# (exit 28) before any test body (39931657846, 39952662292).
+# Bounded, so that a slow mirror cannot hang the run.
 fetch_verified() {
     local tmp="$3.tmp.$$"
     if curl --fail --location --connect-timeout 30 --max-time 600 \

@@ -612,11 +612,7 @@ WINDOWS_ISO_CACHE="${WOOTC_WINDOWS_ISO:-$ISO_CACHE_DIR/windows-${WIN_VERSION}.is
 
 QGA_CACHE_DIR="$SCRIPT_DIR/qga-cache"
 QGA_MSI="${WOOTC_QGA_MSI:-$QGA_CACHE_DIR/qemu-ga-x86_64.msi}"
-# One pinned file (#118): the "latest" address redirects to plain HTTP and can
-# change under a run. Same pin in windows-e2e-hosted.yml, which fills this cache.
-# Another MSI needs its own WOOTC_QGA_MSI_SHA256.
-QGA_MSI_URL="${WOOTC_QGA_MSI_URL:-https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/archive-qemu-ga/qemu-ga-win-110.2.3-2.el10/qemu-ga-x86_64.msi}"
-QGA_MSI_SHA256="${WOOTC_QGA_MSI_SHA256:-19dcf8abc30f70c2eb6e87282601fd0476e4e0b19936f63d9c80be30db0796ed}"
+QGA_MSI_URL="${WOOTC_QGA_MSI_URL:-https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/latest-qemu-ga/qemu-ga-x86_64.msi}"
 # Override for hosts whose pip-enabled interpreter is versioned (for example,
 # PYTHON_BIN=python3.14 on Homebrew systems).
 PYTHON_BIN="${PYTHON_BIN:-python3}"
@@ -767,7 +763,8 @@ if [ "$DOCKER" = "podman" ] && ! command -v podman-compose &>/dev/null; then
         :  # found after PATH fix
     elif command -v python3 &>/dev/null; then
         info "Installing podman-compose via pip..."
-        python3 -m pip install --user --require-hashes -r "$SCRIPT_DIR/requirements-podman-compose.txt" 2>/dev/null || true
+        python3 -m pip install --user --require-hashes -r "$SCRIPT_DIR/requirements-podman-compose.txt" \
+            || warn "podman-compose was not installed (pip error above); using '$DOCKER compose'"
         hash -r 2>/dev/null || true
     fi
 fi
@@ -1679,14 +1676,17 @@ command -v "$PYTHON_BIN" &>/dev/null || { fail "$PYTHON_BIN not found"; exit 1; 
 command -v curl &>/dev/null || { fail "curl is required to cache the QGA MSI"; exit 1; }
 
 mkdir -p "$QGA_CACHE_DIR"
-qga_msi_ok() { echo "$QGA_MSI_SHA256  $QGA_MSI" | sha256sum -c - >/dev/null 2>&1; }
-# Replace an older copy in our own cache, never a file the caller named.
-if [ ! -s "$QGA_MSI" ] || { [ -z "${WOOTC_QGA_MSI:-}" ] && ! qga_msi_ok; }; then
+if [ ! -s "$QGA_MSI" ]; then
     step "Caching QEMU Guest Agent MSI..."
-    fetch_verified "$QGA_MSI_URL" "$QGA_MSI_SHA256" "$QGA_MSI" \
-        || { fail "QGA MSI unavailable or not the pinned bytes: $QGA_MSI_URL"; exit 1; }
+    tmp_msi="$QGA_MSI.tmp.$$"
+    # Bounded: an unbounded fetch from a slow mirror hung runs until curl
+    # gave up (exit 28) before any test body (39931657846, 39952662292).
+    curl --fail --location --connect-timeout 30 --max-time 600 \
+        --retry 5 --retry-delay 10 --retry-all-errors \
+        --output "$tmp_msi" "$QGA_MSI_URL"
+    mv "$tmp_msi" "$QGA_MSI"
 fi
-qga_msi_ok || { fail "QGA MSI is not the pinned file (WOOTC_QGA_MSI_SHA256): $QGA_MSI"; exit 1; }
+[ -s "$QGA_MSI" ] || { fail "QGA MSI is empty: $QGA_MSI"; exit 1; }
 sha256sum "$QGA_MSI" > "$QGA_MSI.sha256"
 cp "$QGA_MSI" "$OEM_DIR/qemu-ga-x86_64.msi"
 

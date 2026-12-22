@@ -28,6 +28,13 @@ EXACT = r"[^=]==[\w.!+]+[\"')]*$"
 # secrets.GITHUB_TOKEN is the job token: the permissions say what it can do.
 SECRET = r"(?is)\$\{\{(?:(?!\}\}).)*?\bsecrets\b(?!\.GITHUB_TOKEN\b)"
 
+# Installs without a hash that wait for a change of their own, with their
+# arguments. Take the entry out when the install gets its hashes.
+WAITING = {
+    # Only on a GPU runner, which no pull request runs (#118).
+    "iso-builder/justfile": ["--break-system-packages --no-cache-dir vncdotool"],
+}
+
 
 def without_comments(source):
     """The text without its comment lines and empty lines."""
@@ -42,6 +49,14 @@ def pip_installs(source):
 
 def unhashed(source):
     return [args.strip() for args in pip_installs(source) if "--require-hashes" not in args.split()]
+
+
+def hidden(source):
+    """Each `pip install` or checksum check whose failure leaves no trace."""
+    code = without_comments(source).replace("\\\n", " ")
+    silent = r"(?:&>>?|2>>?)[ \t]*/dev/null|\|\|[ \t]*(?:true|:)(?![\w-])"
+    return [line.strip() for line in code.splitlines()
+            if re.search(PIP + r"|\bsha256sum -c\b", line) and re.search(silent, line)]
 
 
 def privileged(workflow, job):
@@ -110,8 +125,14 @@ class PinnedInstalls(unittest.TestCase):
         paths = scripts()
         self.assertTrue(any(pip_installs(p.read_text()) for p in paths))
         for path in paths:
+            name = str(path.relative_to(ROOT))
+            with self.subTest(name):
+                self.assertEqual(unhashed(path.read_text()), WAITING.get(name, []))
+
+    def test_a_failed_hash_check_is_not_hidden(self):
+        for path in workflows() + scripts():
             with self.subTest(str(path.relative_to(ROOT))):
-                self.assertEqual(unhashed(path.read_text()), [])
+                self.assertEqual(hidden(path.read_text()), [])
 
     def test_every_oras_download_is_checked_before_it_is_unpacked(self):
         url = "oras-project/oras/releases/download/"
@@ -140,6 +161,13 @@ class PinnedInstalls(unittest.TestCase):
                         "if ! pip install e; then", "X=1 pip install e", "$(pip install e)"):
             with self.subTest(command):
                 self.assertEqual(len(unhashed(command + "\n")), 1)
+
+    def test_the_parser_sees_a_hidden_failure(self):
+        for tail in ("2>/dev/null || true", "|| true", "|| :", "2> /dev/null", "&>/dev/null", "\\\n  || true"):
+            with self.subTest(tail):
+                self.assertEqual(len(hidden(f"pip install --require-hashes -r r.txt {tail}\n")), 1)
+                self.assertEqual(len(hidden(f"echo \"$H  f\" | sha256sum -c - {tail}\n")), 1)
+        self.assertEqual(hidden("pip install --require-hashes -r r.txt || warn \"no\"\nx || true\n"), [])
 
     def test_only_one_version_or_a_hash_is_a_pin(self):
         self.assertEqual(unpinned("pip install 'a==1.2' \"b[x]==2\" c==3.post1\n"), [])
