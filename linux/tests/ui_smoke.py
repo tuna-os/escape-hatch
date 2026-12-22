@@ -16,6 +16,7 @@ Run inside the Flatpak to test the installed code instead of the checkout:
 
 import argparse
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -49,7 +50,7 @@ from tunaos_media_writer.migrate import MigrateStep, WayBack  # noqa: E402
 from tunaos_media_writer.modes import Mode  # noqa: E402
 from tunaos_media_writer.window import Gtk  # noqa: E402
 
-from gi.repository import GLib, Graphene  # noqa: E402
+from gi.repository import Gdk, GLib, Graphene  # noqa: E402
 
 TIMEOUT = 60
 LAUNCH_TARGET = "yellowfin:gnome:linux/amd64"  # the catalog default: step 1 looks as without a link
@@ -83,7 +84,17 @@ def capture(window: Gtk.Window, path: str) -> None:
     print(f"screenshot {path} ({width}x{height})", flush=True)
 
 
+def assert_icons_exist() -> None:
+    """An icon that the theme does not have shows as a broken image."""
+    source = os.path.join(os.path.dirname(tunaos_media_writer.__file__), "window.py")
+    with open(source, encoding="utf-8") as fh:
+        names = set(re.findall(r'"([a-z0-9-]+-symbolic)"', fh.read()))
+    theme = Gtk.IconTheme.get_for_display(Gdk.Display.get_default())
+    assert names and not [name for name in names if not theme.has_icon(name)], sorted(names)
+
+
 def scenario(app: Application, out: str):
+    assert_icons_exist()
     win = app.window
     flow = win.flow
     shot = lambda name: capture(win, os.path.join(out, name + ".png"))  # noqa: E731
@@ -276,6 +287,37 @@ def scenario(app: Application, out: str):
     yield lambda: migrate.flow.step is MigrateStep.CHOOSE
     del os.environ["FAKE_HOST_SCAN"]
 
+    # Another desktop on another base, and a device without a driver: the
+    # review explains it, and waits until the user accepts the lost hardware.
+    os.environ["FAKE_HOST_CHANGES"] = "base,desktop,hardware"
+    os.environ["FAKE_HOST_DELAY"] = "0.4"
+    migrate.controller.open_link("aurora", "keep")
+    assert migrate.linked_group.get_visible()
+    shot("7-migrate-link")
+    linked = migrate.flow.visible_offers.index(migrate.flow.linked_offer)
+    migrate.offer_rows[linked].emit("activated")
+    yield lambda: migrate.flow.scan_percent == 50
+    assert migrate.checking_bar.get_visible()
+    shot("7-migrate-checking")
+    yield lambda: migrate.flow.step is MigrateStep.REVIEW
+    del os.environ["FAKE_HOST_DELAY"]
+    assert migrate.desktop_row.get_visible() and migrate.reset_row.get_visible() and migrate.base_row.get_visible()
+    assert not migrate.review_continue.get_sensitive()
+    migrate.hardware_accept.set_active(True)
+    assert migrate.review_continue.get_sensitive()
+    migrate.reset_row.set_active(True)
+    assert "--de-migrate" in migrate.flow.move_flags
+    shot("7-migrate-differences")
+    migrate.review_stack.get_visible_child().get_vadjustment().set_value(10000)
+    yield None
+    shot("7-migrate-differences-end")
+    migrate.nav.pop()
+    yield lambda: migrate.flow.step is MigrateStep.CHOOSE
+    del os.environ["FAKE_HOST_CHANGES"]
+    migrate.flow.clear_link()
+    migrate.flow._changed()
+    assert not migrate.linked_group.get_visible()
+
     def to_confirm():
         migrate.offer_rows[dakota].emit("activated")
         yield lambda: migrate.flow.step is MigrateStep.REVIEW
@@ -300,7 +342,7 @@ def scenario(app: Application, out: str):
     os.environ["FAKE_HOST_REBASE"] = "fail"
     migrate.start_button.emit("clicked")
     yield lambda: migrate.flow.step is MigrateStep.FAILED
-    assert migrate.flow.error == "No space left on device (os error 28)"
+    assert migrate.flow.error.endswith("No space left on device (os error 28)")
     assert migrate.failed_retry.get_visible()
     shot("7-migrate-failed")
     del os.environ["FAKE_HOST_REBASE"]

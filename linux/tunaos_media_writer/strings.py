@@ -177,6 +177,12 @@ MIGRATE_PROBE_PERMISSION = _("Checking this computer needs your permission. Try 
 MIGRATE_CHOOSE_TITLE = _("Choose a system")
 MIGRATE_CHOOSE_DESCRIPTION = _("This computer switches to the system you pick the next time it restarts.")
 MIGRATE_LINKED = _("From a link")
+MIGRATE_LINKED_GROUP = _("The System You Picked")
+MIGRATE_OTHERS_GROUP = _("Other Systems")
+# A link to a system that is not in the list on this computer.
+MIGRATE_LINK_RUNNING = _("This computer already runs {name}.")
+MIGRATE_LINK_USB_ONLY = _("This computer cannot move to {name} directly. Make a USB installer instead.")
+MIGRATE_LINK_AFTER_MOVE = _("Restart to finish the move first. Then open the link again.")
 # One system in the list (catalog/README.md "Display names"). A TunaOS
 # image: "TunaOS GNOME (Fedora base)" over "Based on Fedora 44", with the
 # code name in small print. Any other product: "Bluefin" over "GNOME,
@@ -191,6 +197,8 @@ MIGRATE_NO_OFFERS = _("No Other Systems Available")
 MIGRATE_EXPERIMENTAL = _("Experimental")
 MIGRATE_EXPERIMENTAL_DESCRIPTION = _("Nobody has tested these systems from start to finish yet")
 MIGRATE_CHECKING = _("Checking {name}…")
+MIGRATE_CHECKING_HINT = _("The app reads the whole system to compare it with this computer. This can take some minutes. Nothing changes yet.")
+MIGRATE_CHECKING_PERCENT = _("{percent} % read")
 MIGRATE_COMPATIBLE = _("Compatible With This Computer")
 MIGRATE_INCOMPATIBLE = _("Not Compatible With This Computer")
 MIGRATE_INCOMPATIBLE_BODY = _("{name} cannot replace the system on this computer. Choose a different system.")
@@ -204,6 +212,8 @@ MIGRATE_SUMMARY = (
     _("{name} downloads now. Then you restart the computer to finish."),
     _("Your current system stays in the boot menu, so you can go back to it"),
 )
+# From ostree to composefs: the old system is not in the new boot menu.
+MIGRATE_SUMMARY_COMPOSEFS = (*MIGRATE_SUMMARY[:3], _("Your current system stays on this computer, so you can go back to it"))
 # The same four lines for a package host (Fedora, Ubuntu, Arch), which
 # switches directly and keeps its old system as "Previous system".
 MIGRATE_SUMMARY_PACKAGE = (
@@ -212,6 +222,18 @@ MIGRATE_SUMMARY_PACKAGE = (
     _("{name} downloads now. Then you restart the computer to finish."),
     _("Your current system stays in the boot menu as “Previous system”, so you can go back to it"),
 )
+# The review rows that depend on this computer and the picked system.
+MIGRATE_DIFFERENCES_TITLE = _("What Is Different")
+MIGRATE_BASE_CHANGE = _("This system has a different base")
+MIGRATE_BASE_CHANGE_BODY = _("Settings that you changed for the whole computer may not all move over.")
+MIGRATE_DESKTOP_CHANGE = _("The desktop changes from {old} to {new}")
+MIGRATE_DESKTOP_CHANGE_BODY = _("Menus, windows and settings look different.")
+MIGRATE_RESET_DESKTOP = _("Put your {old} settings aside")
+MIGRATE_RESET_DESKTOP_BODY = _("The app keeps them for a later move to a system with {old}. They are also missing if you go back to the current system.")
+MIGRATE_HARDWARE = _("Some hardware may stop working")
+MIGRATE_HARDWARE_BODY = _("These parts work on this computer now. The new system has no driver for them. Another system may support them.")
+MIGRATE_HARDWARE_ACCEPT = _("Move Anyway")
+MIGRATE_HARDWARE_ACCEPT_BODY = _("Turn this on to continue without these parts.")
 MIGRATE_ROUTE_NOT_READY = _("Moving this computer to that system is not supported yet.")
 MIGRATE_CONFIRM_TITLE = _("Confirm the Move")
 MIGRATE_CONFIRM_BODY = _("This computer will switch to {name}. Type “{word}” or “migrate” to continue. You will be asked for your password.")
@@ -229,6 +251,8 @@ MIGRATE_STAGES = (
 MIGRATE_DONE_TITLE = _("Restart to finish")
 MIGRATE_DONE_BODY = _("{name} starts the next time this computer restarts.")
 MIGRATE_WAY_BACK = _("Your current system stays in the boot menu as the previous entry. Pick it there to go back.")
+# From ostree to composefs, the old system starts through the firmware.
+MIGRATE_WAY_BACK_COMPOSEFS = _("Your current system stays on this computer. To go back, open this app in the new system and choose “Go Back”.")
 MIGRATE_WAY_BACK_PACKAGE = _("Your current system stays in the boot menu as “Previous system”. Pick it there to go back.")
 MIGRATE_REBOOT = _("Restart Now")
 MIGRATE_RESTART_LATER = _("Restart Later")
@@ -238,6 +262,7 @@ MIGRATE_FAILED_FALLBACK = _("The move stopped before it finished.")
 MIGRATE_NO_SPACE_TITLE = _("Not enough space")
 MIGRATE_NO_SPACE = _("This computer does not have enough free space for {name}. Free up space and try again.")
 MIGRATE_NETWORK = _("Could not download {name}. Check your internet connection and try again.")
+MIGRATE_SIGNATURE = _("The app could not confirm who made {name}, so it did not install it. Try again later, or choose a different system.")
 MIGRATE_PERMISSION = _("Moving this computer needs your permission. Try again and confirm when asked.")
 # After a package host switched: the way back to the old system.
 MIGRATE_GO_BACK = _("Go Back to {name}")
@@ -246,6 +271,7 @@ MIGRATE_GO_BACK_SUBTITLE = _("Use the system that this computer had before the m
 MIGRATE_GO_BACK_CONFIRM_BODY = _("This computer restarts now and starts the previous system from then on. Save your work first. You will be asked for your password.")
 MIGRATE_GO_BACK_CONFIRM = _("Restart and Go Back")
 MIGRATE_GO_BACK_FAILED = _("Could not go back. When the computer starts, pick “Previous system” in the boot menu.")
+MIGRATE_ROLLBACK_FAILED = _("Could not go back. Open the boot menu of the computer when it starts, and pick the previous system there.")
 MIGRATE_GO_BACK_PERMISSION = _("Going back needs your password. Try again and confirm when asked.")
 # ... or remove the old system for good (`bootc-rebase commit`).
 MIGRATE_REMOVE_PREVIOUS = _("Remove {name}")
