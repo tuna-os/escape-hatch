@@ -97,6 +97,12 @@ Error kinds with extra fields:
                 "cosignIdentity":"https://github.com/tuna-os/tunaOS/.github/workflows/image-installer.yml@<sha>"}
    ```
 
+   Tuna Desktop and Pantheon have no entry in `builder-config.json`: the ISO
+   builder cannot make them. A target with one of these desktops is in the
+   list only when it has a valid pin and its base is in the base facet. The
+   helper supplies the label and the description, and lists these desktops
+   after the configured ones. An entry in `builder-config.json` wins.
+
    The pin is the exact image CI qualified, by digest. A missing or
    malformed pin reads as no pin: no installer medium for that cell, never
    a guessed reference. The apps fetch a pinned image with `medium`

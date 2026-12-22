@@ -354,9 +354,19 @@ func (c *Catalog) facet(id string) (order map[string]int, labels map[string]Desk
 	return order, labels
 }
 
+// pinnedDesktops are the desktops the old ISO builder does not configure but
+// a pinned installer image can carry, in picker order after the configured
+// ones. A desktop builder-config.json configures uses its words instead.
+var pinnedDesktops = []Desktop{
+	{ID: "tuna", Label: "Tuna Desktop", Description: "The TunaOS desktop, laid out like GNOME."},
+	{ID: "pantheon", Label: "Pantheon", Description: "The elementary OS desktop, with a dock and an app menu."},
+}
+
 // Model derives the protocol `catalog` event: selectable (available) target
 // leaves whose desktop is a configured desktop facet value and whose platform
-// the engine supports; desktops and bases in builder-config facet order.
+// the engine supports; desktops and bases in builder-config facet order. A
+// pinnedDesktops leaf is selectable too when it has a pinned installer image:
+// that image is fetched, not built, so it needs no builder configuration.
 func (c *Catalog) Model() Event {
 	facets := map[string]map[string]int{}
 	var desktopLabels, baseLabels map[string]Desktop
@@ -368,6 +378,13 @@ func (c *Catalog) Model() Event {
 			desktopLabels = labels
 		case "base":
 			baseLabels = labels
+		}
+	}
+	pinnedOnly := map[string]bool{}
+	for _, d := range pinnedDesktops {
+		if _, ok := facets["desktop"][d.ID]; !ok {
+			facets["desktop"][d.ID] = len(facets["desktop"])
+			pinnedOnly[d.ID] = true
 		}
 	}
 	rank := func(facet, v string) int {
@@ -393,7 +410,15 @@ func (c *Catalog) Model() Event {
 		}
 		desktop := first(leaf.Facets, "desktop")
 		if _, ok := facets["desktop"][desktop]; !ok {
-			continue // base images ("none") and unconfigured desktops
+			continue // base images ("none") and unknown desktops
+		}
+		installer := InstallerForEntry(e)
+		if pinnedOnly[desktop] {
+			// Without a configured base the picker would show the desktop
+			// with nothing to select under it.
+			if _, ok := facets["base"][e.Target.Variant]; !ok || installer == nil {
+				continue
+			}
 		}
 		ev.Targets = append(ev.Targets, Target{
 			ID:               leaf.ID,
@@ -405,7 +430,7 @@ func (c *Catalog) Model() Event {
 			Image:            e.Publication.Ref,
 			CompressedSize:   e.Facts.CompressedSize,
 			BrowserQualified: Qualification(e).Status == "qualified",
-			Installer:        InstallerForEntry(e),
+			Installer:        installer,
 		})
 	}
 	sort.SliceStable(ev.Targets, func(i, j int) bool {
@@ -429,6 +454,11 @@ func (c *Catalog) Model() Event {
 			case f.ID == "base" && seenB[v.ID]:
 				ev.Bases = append(ev.Bases, Base{ID: v.ID, Label: baseLabels[v.ID].Label})
 			}
+		}
+	}
+	for _, d := range pinnedDesktops {
+		if pinnedOnly[d.ID] && seenD[d.ID] {
+			ev.Desktops = append(ev.Desktops, d)
 		}
 	}
 	for _, t := range ev.Targets {
