@@ -257,8 +257,11 @@ assert_system_healthy() {
     step "=== $1: system health ==="
     local rc=0
     # pipefail: rc is the remote script's status, not sed's.
+    # Save the script first and run it with no stdin. With `bash -s`, ausearch
+    # read the rest of the script as its input, and the check ended early with
+    # status 0, whatever it had found.
     ssh $SSH_OPTS root@localhost \
-        "E2E_EXPECT_DM='$E2E_EXPECT_DM' E2E_ALLOWED_FAILED_UNITS='$E2E_ALLOWED_FAILED_UNITS' E2E_ALLOWED_MISLABELED='$E2E_ALLOWED_MISLABELED' bash -s" \
+        "f=\$(mktemp) && cat > \"\$f\" && E2E_EXPECT_DM='$E2E_EXPECT_DM' E2E_ALLOWED_FAILED_UNITS='$E2E_ALLOWED_FAILED_UNITS' E2E_ALLOWED_MISLABELED='$E2E_ALLOWED_MISLABELED' bash \"\$f\" </dev/null" \
         < "$(dirname "$0")/e2e-health.sh" 2>&1 | sed 's/^/[health] /' || rc=$?
     if [ "$rc" != 0 ] && [ "${2:-}" = "report" ]; then
         echo "NOTE: baseline health findings above are reported, not asserted"
