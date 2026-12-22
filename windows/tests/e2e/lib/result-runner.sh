@@ -27,6 +27,57 @@ wootc_report_failure() {
     printf '::error::run-e2e.sh failed during %s; first failure: %s\n' "$step" "$first_failure"
 }
 
+# Removes the fixture administrator's password from $1.
+wootc_redact_fixture_password() {
+    local pw="${STANDARD_USER_ADMIN_PASSWORD:-${WOOTC_E2E_ADMIN_PASSWORD:-wootc-test-123!}}"
+    printf '%s' "${1//"$pw"/(removed)}"
+}
+
+# One free-text field for a ::warning:: line: no password, at most $2 (300)
+# characters, escaped as in wootc_report_failure.
+wootc_annotation_field() {
+    local text max="${2:-300}"
+    text=$(wootc_redact_fixture_password "$1")
+    [ "${#text}" -le "$max" ] || text="${text:0:max}..."
+    text="${text//'%'/'%25'}"
+    text="${text//$'\r'/'%0D'}"
+    text="${text//$'\n'/'%0A'}"
+    printf '%s' "$text"
+}
+
+# Field $2 of the GUI drive report $1, as an annotation field.
+wootc_drive_report_field() {
+    local value="<no report>"
+    if [ -n "$1" ]; then
+        # The trailing dot keeps newlines that $() would drop.
+        value=$(printf '%s' "$1" | python3 -c 'import json,sys
+value = json.load(sys.stdin)[sys.argv[1]]
+print(value if isinstance(value, str) else json.dumps(value), end=".")' "$2" 2>/dev/null) || value="<unreadable>."
+        value="${value%.}"
+    fi
+    wootc_annotation_field "$value"
+}
+
+# The GUI drive loop reached its deadline: one ::warning:: line that says where
+# it stopped (run 51002955863 did not). It gives no verdict.
+# $1 last screen, $2 install clicked, $3 last readable report, $4 last hint
+# before the click, $5 unreadable reads, $6 rejected bytes, $7 why.
+wootc_report_drive_timeout() {
+    local line field
+    line="screen=$(wootc_annotation_field "${1:-<none>}"); clicked=$2"
+    for field in progressStep hint installBtnDisabled error; do
+        line+="; $field=$(wootc_drive_report_field "$3" "$field")"
+    done
+    line+="; hint before the click=$(wootc_annotation_field "${4:-<none>}"); unreadable reads=$5"
+    if [ "$6" -gt 0 ]; then
+        line+="; rejected=$6 bytes, $(wootc_annotation_field "${7:-unknown reason}")"
+    fi
+    if [ "${STANDARD_USER:-false}" = true ]; then
+        line+="; UAC prompts=${STANDARD_USER_PROMPTS:-0}; shell-medium=${GUI_NATIVE_SHELL_UNELEVATED_PROVEN:-false}; engine-elevated=${GUI_NATIVE_ENGINE_ELEVATED_PROVEN:-false}"
+    fi
+    printf '::warning::GUI drive timeout: %s\n' "$line"
+}
+
 pass() { printf '%b[PASS]%b %s\n' "$GREEN" "$NC" "$*"; }
 warn() { printf '%b[WARN]%b %s\n' "$YELLOW" "$NC" "$*"; }
 # Every fail() is RECORDED, and the final banner is gated on the ledger being

@@ -183,6 +183,10 @@ source = Path(sys.argv[1]).read_text()
 start = source.index('    [ "${screen:-}" = "done" ] &&')
 body = source[start:source.index('    # The arm must be observable', start)]
 prefix = """
+. tests/e2e/lib/result-runner.sh
+gui_native_drive_timeout_guest() { echo GUEST; }
+vm_screendump() { echo "SHOT $1"; }
+STANDARD_USER=false GUI_FRONTEND=native
 qga_probe() { return "$PING_RC"; }
 qga_reconnect_cycle() { return "$RECONNECT_RC"; }
 qga_channel_lost() { echo 'INFRA channel-lost'; }
@@ -190,7 +194,7 @@ infra_fail() { echo "INFRA $*"; }
 fail() { echo "PRODUCT $*"; }
 info() { echo "INFO $*"; }
 capture_vm_diagnostics() { echo DIAGNOSTICS; }
-drive_state= screen= driven=false last_screen= last_good= total_empty=0
+drive_state= screen= driven=false last_screen= last_good= last_hint= total_empty=0 drive_raw_len=0 drive_reject=
 """
 def execute(ping, reconnect, code=body):
     return subprocess.run(['bash', '-c', prefix+code], env={'PATH':'/usr/bin:/bin', 'PING_RC':str(ping), 'RECONNECT_RC':str(reconnect)}, capture_output=True, text=True)
@@ -207,6 +211,128 @@ assert 'PRODUCT' in execute(0,0,mutant).stdout
 print('actual timeout consumer refuses a product verdict from ping alone')
 PYTIMEOUT
     [ "$status" -eq 0 ]
+}
+
+# Run 51002955863 ended at the 30-minute limit and its one annotation did not
+# say on which screen. Runs the actual terminal block under the runner's own
+# shell options. Variables come from the caller; the guest call answers
+# $GUEST_OUT and exits $GUEST_EXIT.
+timeout_block() {
+    export BLOCK="$BATS_TEST_TMPDIR/block.sh" CALLS="$BATS_TEST_TMPDIR/calls"
+    : > "$CALLS"
+    python3 - "$ABS_E2E" > "$BLOCK" <<'PYBLOCK'
+from pathlib import Path
+import sys
+source = Path(sys.argv[1]).read_text()
+start = source.index('    [ "${screen:-}" = "done" ] &&')
+print(source[start:source.index('    # The arm must be observable', start)])
+PYBLOCK
+    run env REPO_ROOT="$REPO_ROOT" "$@" bash -c '
+set -Eeuo pipefail
+trap '\''echo "ABORTED: $BASH_COMMAND"'\'' ERR
+source "$REPO_ROOT/tests/e2e/lib/result-runner.sh"
+source "$REPO_ROOT/tests/e2e/lib/gui-native.sh"
+if [ "${STANDARD_USER:=false}" = true ]; then source "$REPO_ROOT/tests/e2e/lib/standard-user.sh"; fi
+STANDARD_USER_PROMPTS="${PROMPTS:-0}"
+: "${GUI_FRONTEND:=native}"
+qga_probe() { return 0; }
+infra_fail() { echo "INFRA $*"; }
+fail() { echo "PRODUCT $*"; }
+info() { echo "INFO $*"; }
+vm_screendump() { echo "SHOT $1" >> "$CALLS"; }
+capture_vm_diagnostics() { echo CAPTURE >> "$CALLS"; }
+qga_powershell() {
+    printf "GUEST timeout=%s\n%s\n" "${WOOTC_QGA_CALL_TIMEOUT:-none}" "$1" >> "$CALLS"
+    printf "%b" "${GUEST_OUT:-}"; return "${GUEST_EXIT:-0}"
+}
+arm() {
+    local screen="" drive_state="" driven="${DRIVEN:-false}" total_empty="${EMPTY:-0}"
+    local last_screen="${LAST_SCREEN:-}" last_good="${LAST_GOOD:-}" last_hint="${LAST_HINT:-}"
+    [ -z "${REJECT:-}" ] || { drive_raw_len=77; drive_reject="$REJECT"; }
+    source "$BLOCK"
+}
+drive_raw_len=0
+arm
+echo CONTINUED
+'
+}
+
+@test "the GUI timeout says where it stopped in one escaped warning line without a password" {
+    good='{"screen":"progress","installBtnDisabled":null,"progressStep":"50% done\r\nwriting","hint":"typed wootc-test-123! here","error":null}'
+    timeout_block STANDARD_USER=true PROMPTS=2 DRIVEN=true LAST_SCREEN=progress EMPTY=4 \
+        LAST_GOOD="$good" LAST_HINT="$(printf 'x%.0s' {1..900})" REJECT='stale report' \
+        GUEST_OUT='guest wootc-test-123!\r\nWootc.Shell pid=7\r\n'
+    [ "$status" -eq 1 ]
+    [[ "$output" != *ABORTED* && "$output" != *CONTINUED* && "$output" != *PRODUCT* ]]
+    [[ "$output" == *'INFRA GUI-driven completion was not observed within 30m'* ]]
+    [[ "$output" != *'wootc-test-123!'* ]]
+    line=$(grep '^::warning::GUI drive timeout:' <<< "$output")
+    [ "$(wc -l <<< "$line")" -eq 1 ]
+    [[ "$line" == *'screen=progress;'*'clicked=true;'*'progressStep=50%25 done%0D%0Awriting;'* ]]
+    [[ "$line" == *'hint=typed (removed) here;'*'installBtnDisabled=null;'*'error=null;'* ]]
+    [[ "$line" == *'unreadable reads=4;'*'rejected=77 bytes, stale report;'* ]]
+    [[ "$line" == *'UAC prompts=2;'*'shell-medium=false;'*'engine-elevated=false'* ]]
+    # Every free-text field is capped.
+    [ "$(tr -cd x <<< "$line" | wc -c)" -le 310 ]
+    # The guest's answer is the only other annotation.
+    [ "$(grep -c '^::warning::' <<< "$output")" -eq 2 ]
+    grep -qx '::warning::GUI drive timeout, guest: guest (removed); Wootc.Shell pid=7' <<< "$output"
+    [ "$(grep -E '^(SHOT|CAPTURE)' "$CALLS" | tr '\n' ' ')" = 'SHOT standard-user-drive-timeout CAPTURE ' ]
+}
+
+@test "the GUI timeout explains a run that never read a report" {
+    timeout_block GUEST_OUT='consent not running\n'
+    [ "$status" -eq 1 ]
+    [[ "$output" != *ABORTED* ]]
+    line=$(grep '^::warning::GUI drive timeout:' <<< "$output")
+    [[ "$line" == *'screen=<none>;'*'clicked=false;'*'progressStep=<no report>;'*'hint=<no report>;'* ]]
+    # Not a standard-account run: no prompt count and no extra picture.
+    [[ "$line" != *'UAC prompts'* && "$line" != *rejected=* ]]
+    [ "$(grep -cE '^SHOT' "$CALLS")" -eq 0 ]
+}
+
+@test "a failed guest diagnostic leaves the GUI timeout as it was" {
+    timeout_block STANDARD_USER=true GUEST_EXIT=42
+    [ "$status" -eq 1 ]
+    [[ "$output" != *ABORTED* ]]
+    [[ "$output" == *'INFRA GUI-driven completion was not observed within 30m'* ]]
+    [[ "$output" == *'::warning::'*'guest call failed'* ]]
+    [ "$(tail -1 "$CALLS")" = CAPTURE ]
+}
+
+@test "the guest diagnostic is one bounded read-only call, for the native shell only" {
+    timeout_block
+    [ "$(grep -c '^GUEST timeout=30$' "$CALLS")" -eq 1 ]
+    [ "$(grep -Ec '(Set|New|Remove|Stop|Restart|Start|Clear)-[A-Z]' "$CALLS")" -eq 0 ]
+    # An engine's command line decides its role and is never printed.
+    [ "$(grep 'Write-Output' "$CALLS" | grep -c CommandLine)" -eq 0 ]
+    timeout_block GUI_FRONTEND=other
+    [ "$status" -eq 1 ]
+    [ "$(grep -c '^GUEST' "$CALLS")" -eq 0 ]
+}
+
+@test "the drive loop logs progressStep only when it changes" {
+    python3 - "$ABS_E2E" > "$BATS_TEST_TMPDIR/narrate.sh" <<'PYBLOCK'
+from pathlib import Path
+import sys
+source = Path(sys.argv[1]).read_text()
+start = source.index('        # Narrate progress:')
+print(source[start:source.index("        # A standard account's plan check", start)])
+PYBLOCK
+    run env NARRATE="$BATS_TEST_TMPDIR/narrate.sh" bash -c '
+set -Eeuo pipefail
+info() { echo "INFO $*"; }
+loop() {
+    local driven=true last_screen="" last_hint="" last_step="" drive_state step
+    for step in "" Copying Copying Verifying; do
+        drive_state="{\"screen\":\"progress\",\"hint\":\"\",\"progressStep\":\"$step\"}"
+        source "$NARRATE"
+    done
+}
+loop'
+    [ "$status" -eq 0 ]
+    [ "$(grep -c 'GUI step' <<< "$output")" -eq 2 ]
+    [[ "$output" == *'-> Copying'*'Copying -> Verifying'* ]]
 }
 
 @test "a channel that comes back is not a failure" {
