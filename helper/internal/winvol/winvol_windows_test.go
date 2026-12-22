@@ -1,14 +1,19 @@
 package winvol
 
 import (
+	"math"
 	"os"
+	"slices"
 	"strings"
 	"testing"
-
-	"golang.org/x/sys/windows"
 )
 
-func systemDrive() string {
+// These tests only read volume and disk information, apart from
+// TestLockDiskWithoutVolumes, which asks to lock a disk number that holds no
+// volume. None of them locks, dismounts or writes a real volume.
+
+// systemRoot is the root of the volume Windows runs from, such as C:\.
+func systemRoot() string {
 	d := os.Getenv("SystemDrive")
 	if d == "" {
 		d = "C:"
@@ -16,70 +21,77 @@ func systemDrive() string {
 	return d + `\`
 }
 
-func TestDisksOfPathSystemDrive(t *testing.T) {
-	disks, err := DisksOfPath(systemDrive())
+// systemDisks returns the physical disks under the system volume. The drive
+// list leaves these disks out, so they must never come back empty.
+func systemDisks(t *testing.T) []uint32 {
+	t.Helper()
+	disks, err := DisksOfPath(systemRoot())
 	if err != nil {
-		t.Skipf("system drive extents unavailable: %v", err)
+		t.Fatalf("DisksOfPath(%q): %v", systemRoot(), err)
 	}
 	if len(disks) == 0 {
-		t.Fatal("system drive reports no physical disks")
+		t.Fatalf("DisksOfPath(%q) found no disk", systemRoot())
+	}
+	return disks
+}
+
+func hasPath(paths []string, want string) bool {
+	return slices.ContainsFunc(paths, func(p string) bool { return strings.EqualFold(p, want) })
+}
+
+func TestDisksOfPathFindsSystemDisk(t *testing.T) {
+	systemDisks(t)
+}
+
+func TestDisksOfPathRejectsInvalidPath(t *testing.T) {
+	if disks, err := DisksOfPath("C:\x00"); err == nil {
+		t.Fatalf("DisksOfPath with a NUL byte = %v, want an error", disks)
 	}
 }
 
-func TestMountPathsOfDiskContainsSystemDrive(t *testing.T) {
-	root := systemDrive()
-	disks, err := DisksOfPath(root)
-	if err != nil || len(disks) == 0 {
-		t.Skipf("system drive extents unavailable: %v", err)
-	}
-	found := false
-	for _, d := range disks {
-		for _, p := range MountPathsOfDisk(d) {
-			if strings.EqualFold(p, root) {
-				found = true
-			}
-		}
-	}
-	if !found {
-		t.Fatalf("no disk of %s lists it among its mount paths", root)
-	}
-}
-
-// removableDisk returns a disk number holding only removable volumes, or false.
-func removableDisk(t *testing.T) (uint32, bool) {
-	t.Helper()
-	sys, _ := DisksOfPath(systemDrive())
+func TestVolumesListsSystemVolume(t *testing.T) {
+	want := systemDisks(t)
 	vols, err := Volumes()
 	if err != nil {
-		return 0, false
+		t.Fatalf("Volumes: %v", err)
 	}
 	for _, v := range vols {
-		if len(v.MountPaths) == 0 || len(v.Disks) != 1 {
+		if !hasPath(v.MountPaths, systemRoot()) {
 			continue
 		}
-		p, err := windows.UTF16PtrFromString(v.MountPaths[0])
-		if err != nil || windows.GetDriveType(p) != windows.DRIVE_REMOVABLE {
-			continue
+		if !strings.HasPrefix(v.GUIDPath, `\\?\Volume{`) {
+			t.Errorf("system volume GUID path = %q, want a \\\\?\\Volume{...} path", v.GUIDPath)
 		}
-		isSys := false
-		for _, s := range sys {
-			isSys = isSys || s == v.Disks[0]
+		if !slices.Equal(v.Disks, want) {
+			t.Errorf("system volume disks = %v, DisksOfPath = %v", v.Disks, want)
 		}
-		if !isSys {
-			return v.Disks[0], true
-		}
+		return
 	}
-	return 0, false
+	t.Fatalf("Volumes lists no volume mounted at %q (got %d volumes)", systemRoot(), len(vols))
 }
 
-func TestLockDiskRemovable(t *testing.T) {
-	disk, ok := removableDisk(t)
-	if !ok {
-		t.Skip("no removable disk present")
+func TestMountPathsOfDiskIncludesSystemRoot(t *testing.T) {
+	for _, d := range systemDisks(t) {
+		if paths := MountPathsOfDisk(d); hasPath(paths, systemRoot()) {
+			return
+		}
 	}
-	release, err := LockDisk(disk)
+	t.Fatalf("no system disk lists %q among its mount paths", systemRoot())
+}
+
+func TestMountPathsOfDiskUnknownDisk(t *testing.T) {
+	if paths := MountPathsOfDisk(math.MaxUint32); len(paths) != 0 {
+		t.Fatalf("MountPathsOfDisk(no such disk) = %v, want none", paths)
+	}
+}
+
+func TestLockDiskWithoutVolumes(t *testing.T) {
+	release, err := LockDisk(math.MaxUint32)
 	if err != nil {
-		t.Skipf("cannot lock disk %d (in use or not elevated): %v", disk, err)
+		t.Fatalf("LockDisk(no such disk): %v", err)
+	}
+	if release == nil {
+		t.Fatal("LockDisk returned a nil release")
 	}
 	release()
 }
