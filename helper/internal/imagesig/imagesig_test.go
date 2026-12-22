@@ -287,6 +287,77 @@ func TestFaultsAreNotWrongSigners(t *testing.T) {
 	}
 }
 
+// malformedBundles are blobs a registry can serve as a signature bundle
+// that cannot be read as one.
+func malformedBundles(t *testing.T, ca *imagesigtest.CA, digest string) map[string][]byte {
+	t.Helper()
+	edit := func(f func(b map[string]any)) []byte {
+		var b map[string]any
+		if err := json.Unmarshal(ca.MessageBundle(t, imagesigtest.GoodCert(), digest), &b); err != nil {
+			t.Fatal(err)
+		}
+		f(b)
+		out, _ := json.Marshal(b)
+		return out
+	}
+	return map[string][]byte{
+		"not JSON":        []byte("<html>gateway error</html>"),
+		"no content":      []byte("{}"),
+		"broken envelope": []byte(`{"dsseEnvelope":{"payload":"***"}}`),
+		"no certificate":  edit(func(b map[string]any) { delete(b, "verificationMaterial") }),
+		"broken certificate": edit(func(b map[string]any) {
+			b["verificationMaterial"] = map[string]any{"certificate": map[string]any{"rawBytes": "AAAA"}}
+		}),
+	}
+}
+
+// A bundle that cannot be read says nothing about who signed the image: it
+// is neither a wrong signer nor a missing signature. It also hides no good
+// signature.
+func TestMalformedBundles(t *testing.T) {
+	ca := imagesigtest.NewCA(t)
+	ctx := context.Background()
+	key := imagesigtest.NewKeyPair(t)
+	keys := httptest.NewServer(&imagesigtest.KeyServer{Files: map[string][]byte{keyPath: key.PEM(t)}})
+	t.Cleanup(keys.Close)
+	keySigner, err := imagesig.ParseKeySigner(testRepo+"@main:cosign.pub", key.SHA256(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if keySigner, err = imagesig.LoadKey(ctx, nil, keys.URL, keySigner); err != nil {
+		t.Fatal(err)
+	}
+	signer := mustSigner(t, testRepo)
+	for name, raw := range malformedBundles(t, ca, imageDigest("image")) {
+		t.Run(name, func(t *testing.T) {
+			reg := imagesigtest.NewRegistry()
+			cl := serve(t, reg)
+			idx, amd := reg.PushIndex("latest")
+			reg.Attach(idx, raw)
+			var me *imagesig.MalformedError
+			for _, s := range []imagesig.Signer{signer, keySigner} {
+				if err := ca.Checker().Verify(ctx, cl, "ghcr.io", testRepo, idx, s); !errors.As(err, &me) {
+					t.Errorf("%s: %v, want a MalformedError", s.Spec(), err)
+				}
+			}
+			ref := "ghcr.io/" + testRepo + ":latest"
+			if _, err := ca.Checker().Resolve(ctx, cl, ref, signer); !errors.As(err, &me) {
+				t.Errorf("resolve: %v, want a MalformedError", err)
+			}
+			// The platform manifest is signed: the index's bundle does not hide it.
+			reg.Attach(amd, ca.Signature(t, imagesigtest.GoodCert(), amd))
+			if r, err := ca.Checker().Resolve(ctx, cl, ref, signer); err != nil || r.SignedDigest != amd {
+				t.Errorf("signed platform manifest: %+v %v", r, err)
+			}
+			// A good bundle after the malformed one.
+			reg.Attach(idx, ca.Signature(t, imagesigtest.GoodCert(), idx))
+			if err := ca.Checker().Verify(ctx, cl, "ghcr.io", testRepo, idx, signer); err != nil {
+				t.Errorf("good bundle beside a malformed one: %v", err)
+			}
+		})
+	}
+}
+
 func TestResolveRefusesANestedIndex(t *testing.T) {
 	ca := imagesigtest.NewCA(t)
 	reg := imagesigtest.NewRegistry()

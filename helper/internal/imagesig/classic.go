@@ -68,9 +68,12 @@ func (c *Checker) VerifyClassic(sig ClassicSignature, digest, image string, sign
 // log evidence gives a bundle without a log entry, which the verifier then
 // refuses.
 func (s ClassicSignature) keylessBundle() (*bundle.Bundle, error) {
+	if len(s.Certificate) == 0 {
+		return nil, errors.New("the signature has no certificate")
+	}
 	block, rest := pem.Decode(s.Certificate)
 	if block == nil || block.Type != "CERTIFICATE" || len(bytes.TrimSpace(rest)) != 0 {
-		return nil, errors.New("the signature has no certificate")
+		return nil, &MalformedError{errors.New("the signature's certificate is not one PEM certificate")}
 	}
 	sum := sha256.Sum256(s.Payload)
 	pb := &protobundle.Bundle{
@@ -90,13 +93,16 @@ func (s ClassicSignature) keylessBundle() (*bundle.Bundle, error) {
 	if len(s.RekorBundle) > 0 {
 		e, err := rekorEntry(s.RekorBundle)
 		if err != nil {
-			return nil, err
+			return nil, &MalformedError{err}
 		}
 		pb.VerificationMaterial.TlogEntries = []*protorekor.TransparencyLogEntry{e}
 	}
 	b, err := bundle.NewBundle(pb)
 	if err != nil {
-		return nil, fmt.Errorf("signature bundle: %w", err)
+		return nil, &MalformedError{fmt.Errorf("signature bundle: %w", err)}
+	}
+	if err := checkReadable(b); err != nil {
+		return nil, err
 	}
 	return b, nil
 }

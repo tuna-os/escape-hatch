@@ -158,6 +158,9 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
   repair class is `container-labels`. It changes podman's `db.sql`, and
   containers/storage's `containers.json` and `layers.json`, for the system
   storage and each user's storage. A BoltDB podman database is reported, not changed.
+- The first-boot repair no longer fails when a user's container storage is a
+  link to a folder of another owner. It leaves that folder alone and names
+  the link in the log.
 
 ### Fixed (btrfs on LUKS, #167 B3/B4)
 - On btrfs on dm-crypt (LUKS), the composefs store lives in an ext4

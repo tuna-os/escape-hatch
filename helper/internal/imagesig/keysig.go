@@ -20,7 +20,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sigstore/sigstore-go/pkg/bundle"
 	"github.com/sigstore/sigstore-go/pkg/root"
 	"github.com/sigstore/sigstore-go/pkg/verify"
 	"github.com/sigstore/sigstore/pkg/signature"
@@ -327,12 +326,12 @@ func verifyKeyBundle(raw []byte, digest string, key *Key) error {
 	if err != nil {
 		return &SetupError{fmt.Errorf("signature verifier: %w", err)}
 	}
-	var b bundle.Bundle
-	if err := b.UnmarshalJSON(raw); err != nil {
-		return fmt.Errorf("signature bundle: %w", err)
-	}
-	if _, err := v.Verify(&b, verify.NewPolicy(verify.WithArtifactDigest("sha256", sum), verify.WithKey())); err != nil {
+	b, err := parseBundle(raw)
+	if err != nil {
 		return err
 	}
-	return checkPredicate(&b)
+	if _, err := v.Verify(b, verify.NewPolicy(verify.WithArtifactDigest("sha256", sum), verify.WithKey())); err != nil {
+		return err
+	}
+	return checkPredicate(b)
 }

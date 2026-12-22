@@ -186,6 +186,11 @@ the host system functions. Issue #267 showed D-Bus failures on Dakota → Utah m
 After every reboot into a migrated system, `tests/e2e-health.sh` runs inside the VM:
 
 - The boot must complete with a valid state (`running` or `degraded`).
+  The check waits 5 minutes. If then only the first-boot app install
+  (`flatpak-preinstall.service`) runs, the check waits 5 more minutes. An
+  install that still runs after that gives a WARNING and does not fail the
+  cell, and `graphical.target` can wait for it. An install that fails, or any
+  other unit that holds up the boot, still fails the cell.
 - No unit must fail, except patterns in `E2E_ALLOWED_FAILED_UNITS`. A cell
   sets them in `allowed_failed_units`. The reason for each unit is in
   `.github/e2e-scenarios.yml`. For two known failures, the check

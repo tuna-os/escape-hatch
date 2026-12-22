@@ -19,6 +19,7 @@ import (
 	"github.com/tuna-os/media-writer/helper/internal/buildreq"
 	"github.com/tuna-os/media-writer/helper/internal/engine"
 	"github.com/tuna-os/media-writer/helper/internal/imagesig"
+	"github.com/tuna-os/media-writer/helper/internal/imagesig/imagesigtest"
 	"github.com/tuna-os/media-writer/helper/internal/protocol"
 )
 
@@ -437,6 +438,54 @@ func TestBuildRefusesUnsignedAndWrongSignerBeforeTheEngine(t *testing.T) {
 			}
 			if _, err := os.Stat(seen); !os.IsNotExist(err) {
 				t.Fatal("the engine ran for an image that is not signed by the catalog signer")
+			}
+		})
+	}
+}
+
+// The real catalog check against a fake registry: each fault is reported by
+// its cause, and none reaches the engine.
+func TestBuildTargetReportsSignatureFaultsByCause(t *testing.T) {
+	realVerify := catalogVerify
+	other := func(t *testing.T, ca *imagesigtest.CA, d string) []byte {
+		return ca.Signature(t, imagesigtest.CertFor("someone/else"), d)
+	}
+	malformed := func(*testing.T, *imagesigtest.CA, string) []byte { return []byte("{}") }
+	for name, tc := range map[string]struct {
+		bundle  func(*testing.T, *imagesigtest.CA, string) []byte
+		onIndex bool
+		checker func() (*imagesig.Checker, error)
+		kind    protocol.Kind
+		reason  any
+	}{
+		"malformed bundle":              {bundle: malformed, kind: protocol.KindNetwork},
+		"malformed bundle on the index": {bundle: malformed, onIndex: true, kind: protocol.KindNetwork},
+		"wrong signer":                  {bundle: other, kind: protocol.KindSignature, reason: "other-signer"},
+		"broken trust root": {bundle: other, kind: protocol.KindEngine,
+			checker: func() (*imagesig.Checker, error) { return imagesig.NewChecker([]byte("{")) }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			seen := fakeEngine(t)
+			ca, reg, _ := fakeCustomRegistry(t)
+			if tc.checker != nil {
+				customChecker = tc.checker
+			}
+			index, platform := reg.PushIndex("catalog")
+			subject := platform
+			if tc.onIndex {
+				subject = index
+			}
+			reg.Attach(subject, tc.bundle(t, ca, subject))
+			// The catalog pins digests of its own; check the fake image.
+			catalogVerify = func(ctx context.Context, _, _, _ string, s imagesig.Signer) (string, error) {
+				return realVerify(ctx, customRef, platform, index, s)
+			}
+			code, evs := call(t, "build", "--target", "flounder:xfce:linux/amd64", "--out", filepath.Join(t.TempDir(), "x.iso"), "--base-url", offline)
+			if e := last(evs); code != protocol.ExitFailure || e["kind"] != string(tc.kind) || e["reason"] != tc.reason {
+				t.Fatalf("%d %v", code, evs)
+			}
+			if _, err := os.Stat(seen); !os.IsNotExist(err) {
+				t.Fatal("the engine ran for an image that did not pass the check")
 			}
 		})
 	}

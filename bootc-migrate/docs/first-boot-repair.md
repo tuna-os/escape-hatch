@@ -74,7 +74,9 @@ the storage of a user with the file access of that user, because the user can
 put a symbolic link at any name in it. Thus the repair cannot read or write a
 file that the user cannot, and the new files belong to the user. If the
 storage directory does not belong to the user, the repair does not change it
-and the class fails.
+and the class fails. If the user linked the storage directory, or a directory
+above it, to a directory of another owner, the repair does not change that
+directory either. The log names the link, and the class does not fail.
 
 ## Findings that the repair only reports
 

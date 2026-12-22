@@ -518,6 +518,7 @@ func checkImage(ctx context.Context, stderr io.Writer, image, pin string, signer
 // reports, the same for --image and for catalog images.
 func signatureFailure(ctx context.Context, err error, signer imagesig.Signer) error {
 	var ke *imagesig.KeyError
+	var me *imagesig.MalformedError
 	switch {
 	case ctx.Err() != nil:
 		return ctx.Err()
@@ -529,6 +530,10 @@ func signatureFailure(ctx context.Context, err error, signer imagesig.Signer) er
 		return protocol.Wrap(protocol.KindUsage, err, "This image was not found. Check the name, and that the image is public.")
 	case errors.Is(err, registry.PlatformNotFound):
 		return protocol.Wrap(protocol.KindUsage, err, "This image has no version for 64-bit PCs (amd64).")
+	case errors.As(err, &me):
+		// Before "unsigned": of an index and its platform manifest, one can
+		// have no signature and the other one that cannot be read.
+		return protocol.Wrap(protocol.KindNetwork, err, "The server sent a signature of this image that the app cannot read. Try again later.")
 	case errors.Is(err, imagesig.ErrNoSignature):
 		return signatureError(err, "unsigned", signer, fmt.Sprintf("This image has no signature. The app builds an image only when %s signed it.", signer))
 	}
@@ -581,8 +586,13 @@ var catalogVerify = func(ctx context.Context, image, digest, indexDigest string,
 	}
 	for _, d := range idx.Manifests {
 		if d.Digest == digest {
-			if ierr := checker.Verify(ctx, cl, host, repo, indexDigest, signer); ierr == nil {
+			ierr := checker.Verify(ctx, cl, host, repo, indexDigest, signer)
+			if ierr == nil {
 				return digest, nil
+			}
+			var me *imagesig.MalformedError
+			if errors.As(ierr, &me) {
+				return digest, errors.Join(err, ierr)
 			}
 		}
 	}

@@ -140,6 +140,9 @@ pub struct StorageOutcome {
     pub storage_layers: usize,
     /// A BoltDB database that was not changed.
     pub bolt_db: Option<PathBuf>,
+    /// The storage, when it is a link to a folder of another owner. It was
+    /// not changed.
+    pub linked_elsewhere: Option<PathBuf>,
 }
 
 impl StorageOutcome {
@@ -155,7 +158,40 @@ impl StorageOutcome {
 /// ([`as_owner`]): the kernel refuses what the owner may not touch, and a
 /// file made here belongs to the owner without a `chown`.
 pub fn clear_storage(storage: &ContainerStorage, dry_run: bool) -> Result<StorageOutcome> {
-    as_owner(storage, || clear_storage_as_caller(storage, dry_run))
+    let outcome = as_owner(storage, || clear_storage_as_caller(storage, dry_run))?;
+    Ok(outcome.unwrap_or_else(|| StorageOutcome {
+        linked_elsewhere: Some(storage.graphroot.clone()),
+        ..StorageOutcome::default()
+    }))
+}
+
+/// The group to work on the storage with: the group of its folder, because
+/// the group of a folder that the user owns is a group the user is in.
+///
+/// A user may link the storage, or a folder above it, to any place. When the
+/// folder there has another owner, it is not this user's storage: `None`,
+/// and nothing in it is read or changed. Without a link, another owner is
+/// damage in the home and an error.
+fn owner_group(storage: &ContainerStorage) -> Result<Option<u32>> {
+    let dir = fs::metadata(&storage.graphroot)
+        .with_context(|| format!("statting {}", storage.graphroot.display()))?;
+    if dir.uid() == storage.uid {
+        return Ok(Some(dir.gid()));
+    }
+    // `.local/share/containers/storage`: the folders below the home.
+    let linked = storage
+        .graphroot
+        .ancestors()
+        .take(4)
+        .any(|p| p.is_symlink());
+    if linked {
+        return Ok(None);
+    }
+    bail!(
+        "{} does not belong to uid {}: left alone",
+        storage.graphroot.display(),
+        storage.uid
+    )
 }
 
 /// Run `work` with the file access of the storage's owner.
@@ -165,14 +201,15 @@ pub fn clear_storage(storage: &ContainerStorage, dry_run: bool) -> Result<Storag
 /// restored. Only the effective ids change: they decide file access and the
 /// owner of new files, and the real uid stays root, so the owner cannot
 /// signal the thread. Without root, only the caller's own storage is
-/// accepted.
+/// accepted. `None` means that the storage is a link to a folder of another
+/// owner ([`owner_group`]) and `work` did not run.
 fn as_owner<T: Send>(
     storage: &ContainerStorage,
     work: impl FnOnce() -> Result<T> + Send,
-) -> Result<T> {
+) -> Result<Option<T>> {
     let me = rustix::process::geteuid();
     if storage.uid == me.as_raw() {
-        return work();
+        return work().map(Some);
     }
     if !me.is_root() {
         bail!(
@@ -181,18 +218,11 @@ fn as_owner<T: Send>(
             storage.uid
         );
     }
-    let dir = fs::metadata(&storage.graphroot)
-        .with_context(|| format!("statting {}", storage.graphroot.display()))?;
-    if dir.uid() != storage.uid {
-        bail!(
-            "{} does not belong to uid {}: left alone",
-            storage.graphroot.display(),
-            storage.uid
-        );
-    }
+    let Some(gid) = owner_group(storage)? else {
+        return Ok(None);
+    };
     let uid = rustix::fs::Uid::from_raw(storage.uid);
-    // The group of a directory that the user owns is a group the user is in.
-    let gid = rustix::fs::Gid::from_raw(dir.gid());
+    let gid = rustix::fs::Gid::from_raw(gid);
     std::thread::scope(|scope| {
         scope
             .spawn(move || {
@@ -206,7 +236,7 @@ fn as_owner<T: Send>(
                         rustix::thread::set_thread_res_uid(None::<rustix::fs::Uid>, uid, None)
                     })
                     .with_context(|| format!("taking the identity of uid {}", uid.as_raw()))?;
-                work()
+                work().map(Some)
             })
             .join()
             .map_err(|_| anyhow!("the label pass on a user's storage panicked"))?
@@ -509,5 +539,72 @@ mod tests {
 
         assert!(err.to_string().contains("only root"), "{err:#}");
         assert!(fs::read_to_string(&json).unwrap().contains("MountLabel"));
+    }
+
+    /// A user's storage folder that is a link to a labelled storage the user
+    /// does not own.
+    fn linked_storage(root: &Path, uid: u32) -> (ContainerStorage, PathBuf) {
+        let (elsewhere, json) = labelled_storage(&root.join("elsewhere"), uid);
+        let parent = root.join("home/.local/share/containers");
+        fs::create_dir_all(&parent).unwrap();
+        let graphroot = parent.join("storage");
+        std::os::unix::fs::symlink(&elsewhere.graphroot, &graphroot).unwrap();
+        (ContainerStorage { graphroot, uid }, json)
+    }
+
+    #[test]
+    fn a_linked_storage_of_another_owner_is_left_alone_without_an_error() {
+        let me = rustix::process::geteuid();
+        if !me.is_root() {
+            // Only root works on another user's storage. The owner check is
+            // tested without root below.
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let (storage, json) = linked_storage(dir.path(), me.as_raw() + 1000);
+        let before = fs::read_to_string(&json).unwrap();
+
+        for dry_run in [true, false] {
+            let done = clear_storage(&storage, dry_run).unwrap();
+            assert!(!done.changed(), "{done:?}");
+            assert_eq!(done.linked_elsewhere.as_ref(), Some(&storage.graphroot));
+        }
+
+        assert_eq!(fs::read_to_string(&json).unwrap(), before);
+        let names = fs::read_dir(json.parent().unwrap()).unwrap().count();
+        assert_eq!(names, 1, "nothing was written beside the file");
+    }
+
+    #[test]
+    fn only_a_link_excuses_a_storage_of_another_owner() {
+        let dir = tempfile::tempdir().unwrap();
+        let me = rustix::process::geteuid().as_raw();
+        let other = me + 1000;
+        let (linked, json) = linked_storage(dir.path(), other);
+
+        assert_eq!(owner_group(&linked).unwrap(), None);
+        // A folder above the storage can be the link too.
+        let home = dir.path().join("home2/.local/share");
+        fs::create_dir_all(&home).unwrap();
+        std::os::unix::fs::symlink(dir.path().join("elsewhere"), home.join("containers")).unwrap();
+        let above = ContainerStorage {
+            graphroot: home.join("containers/storage"),
+            uid: other,
+        };
+        assert_eq!(owner_group(&above).unwrap(), None);
+
+        // The same folder without a link is a wrong owner: still an error.
+        let graphroot = json.ancestors().nth(2).unwrap().to_path_buf();
+        let gid = fs::metadata(&graphroot).unwrap().gid();
+        let real = ContainerStorage {
+            graphroot,
+            uid: other,
+        };
+        let err = owner_group(&real).unwrap_err();
+        assert!(err.to_string().contains("does not belong"), "{err:#}");
+
+        // A link to a folder that the user owns is worked on.
+        let own = ContainerStorage { uid: me, ..linked };
+        assert_eq!(owner_group(&own).unwrap(), Some(gid));
     }
 }

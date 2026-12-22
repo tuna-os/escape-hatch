@@ -177,6 +177,10 @@ func wrongSigner(err error) bool {
 	var fe *imagesig.FetchError
 	var se *imagesig.SetupError
 	var ke *imagesig.KeyError
+	var me *imagesig.MalformedError
+	if errors.As(err, &me) {
+		return false
+	}
 	return err != nil && !errors.Is(err, imagesig.ErrNoSignature) && !errors.As(err, &fe) && !errors.As(err, &se) && !errors.As(err, &ke)
 }
 

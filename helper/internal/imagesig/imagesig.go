@@ -215,6 +215,15 @@ type SetupError struct{ Err error }
 func (e *SetupError) Error() string { return e.Err.Error() }
 func (e *SetupError) Unwrap() error { return e.Err }
 
+// MalformedError is signature data from the registry that cannot be read as
+// a signature. It says nothing about who signed the image, so a caller
+// reports it as a network fault, as a FetchError. It is not a FetchError
+// because it does not end the search: another signature can still pass.
+type MalformedError struct{ Err error }
+
+func (e *MalformedError) Error() string { return e.Err.Error() }
+func (e *MalformedError) Unwrap() error { return e.Err }
+
 // VerifyBundle checks one Sigstore bundle: it signs digest, and a run of
 // signer's branch made it. For a key signer it checks the bundle with the
 // key instead (see verifyKeyBundle).
@@ -229,14 +238,38 @@ func (c *Checker) VerifyBundle(raw []byte, digest string, signer Signer) error {
 	if err != nil {
 		return &FetchError{err}
 	}
-	var b bundle.Bundle
-	if err := b.UnmarshalJSON(raw); err != nil {
-		return fmt.Errorf("signature bundle: %w", err)
-	}
-	if err := c.verifyKeyless(&b, verify.WithArtifactDigest("sha256", sum), signer, c.options()); err != nil {
+	b, err := parseBundle(raw)
+	if err != nil {
 		return err
 	}
-	return checkPredicate(&b)
+	if err := c.verifyKeyless(b, verify.WithArtifactDigest("sha256", sum), signer, c.options()); err != nil {
+		return err
+	}
+	return checkPredicate(b)
+}
+
+// parseBundle reads a Sigstore bundle. An error is a MalformedError.
+func parseBundle(raw []byte) (*bundle.Bundle, error) {
+	var b bundle.Bundle
+	if err := b.UnmarshalJSON(raw); err != nil {
+		return nil, &MalformedError{fmt.Errorf("signature bundle: %w", err)}
+	}
+	if err := checkReadable(&b); err != nil {
+		return nil, err
+	}
+	return &b, nil
+}
+
+// checkReadable refuses a bundle whose certificate or signature cannot be
+// read, which the verifier would report like a signature that does not pass.
+func checkReadable(b *bundle.Bundle) error {
+	if _, err := b.VerificationContent(); err != nil {
+		return &MalformedError{fmt.Errorf("signature bundle: %w", err)}
+	}
+	if _, err := b.SignatureContent(); err != nil {
+		return &MalformedError{fmt.Errorf("signature bundle: %w", err)}
+	}
+	return nil
 }
 
 // verifyKeyless checks a keyless signature against the trust root with
@@ -461,28 +494,28 @@ func byDigest(ctx context.Context, cl *registry.Client, repo, kind, digest, acce
 }
 
 // isSignatureBundle reports, without verifying, whether raw is a message
-// signature or a DSSE envelope with the cosign signature predicate.
+// signature or a DSSE envelope with the cosign signature predicate. Only a
+// bundle that is readable as something else, such as an SBOM attestation, is
+// not one: a malformed bundle counts, so that VerifyBundle reports it and
+// the image does not pass for unsigned.
 func isSignatureBundle(raw []byte) bool {
 	var top map[string]json.RawMessage
 	if json.Unmarshal(raw, &top) != nil {
-		return false
-	}
-	if _, ok := top["messageSignature"]; ok {
 		return true
 	}
 	envRaw, ok := top["dsseEnvelope"]
 	if !ok {
-		return false
+		return true
 	}
 	var env struct {
 		Payload string `json:"payload"`
 	}
 	if json.Unmarshal(envRaw, &env) != nil {
-		return false
+		return true
 	}
 	payload, err := base64.StdEncoding.DecodeString(env.Payload)
 	if err != nil {
-		return false
+		return true
 	}
 	var st struct {
 		PredicateType string `json:"predicateType"`
