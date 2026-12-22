@@ -38,8 +38,8 @@ on:
   schedule:
     # The scheduled GUI timelapse runs weekly (Thursdays) to save CI
     # minutes while the suite is red (#302). Restore the daily cron
-    # ('0 7 * * *') once the suite is green again.
-    - cron: '0 7 * * 4'
+    # ('29 8 * * *') once the suite is green again.
+    - cron: '29 8 * * 4'
 
 permissions:
   contents: read

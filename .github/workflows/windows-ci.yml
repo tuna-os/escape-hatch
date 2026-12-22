@@ -19,13 +19,14 @@ on:
   workflow_dispatch:
   # The full set once a day, whatever changed: the backstop for path scoping.
   schedule:
-    - cron: '23 3 * * *'
+    - cron: '53 8 * * *'
 
 permissions:
   contents: read
 concurrency:
   # Keep every main/dispatch verdict, including queued runs (#363).
-  group: windows-ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  # Scheduled runs share one group: a run_id there limits nothing (#358).
+  group: windows-ci-${{ github.event_name }}-${{ github.event.pull_request.number || (github.event_name == 'schedule' && github.ref) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:

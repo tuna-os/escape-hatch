@@ -47,7 +47,7 @@ class WorkflowSafety(unittest.TestCase):
                 # cancelled as a deadlock.
                 self.assertIn('windows-ci-${{ github.event_name }}', concurrency)
                 self.assertNotIn('github.workflow', concurrency)
-                self.assertIn('${{ github.event.pull_request.number || github.run_id }}', concurrency)
+                self.assertIn("${{ github.event.pull_request.number || (github.event_name == 'schedule' && github.ref) || github.run_id }}", concurrency)
                 self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", concurrency)
 
     def test_write_permissions_are_scoped_to_publishing_and_retry(self):

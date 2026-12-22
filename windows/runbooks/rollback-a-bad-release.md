@@ -64,7 +64,7 @@ See [GitHub's release API](https://docs.github.com/en/rest/releases/releases) an
 
 ## Step 2 — stop the pipeline re-publishing the same commit
 
-`windows-e2e-gui.yml` runs at `cron: '0 7 * * *'`.
+`windows-e2e-gui.yml` runs weekly at `cron: '29 8 * * 4'`.
 A successful scheduled GUI run triggers the auto channel in `windows-release.yml`.
 It publishes `auto-vYYYYMMDD-<sha>` from the tested SHA as a prerelease.
 These releases do not take `latest`, but users can find them on the Releases page.
