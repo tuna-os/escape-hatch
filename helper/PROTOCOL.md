@@ -607,7 +607,7 @@ from TunaOS.
 
 ### Another image-based system
 
-The Linux app also accepts this link:
+All three apps also accept this link:
 
 ```
 tunaos-media-writer://build?system=vanilla-os
@@ -619,7 +619,8 @@ tunaos-media-writer://build?system=vanilla-os
 - The app runs `system --id ID`, then shows step 2. It says that the system
   does not come from TunaOS, where the installer comes from, and the `note`.
   The user still picks the drive and confirms the erase.
-- The macOS and Windows apps refuse this link, with a visible message.
+- An app whose choice of systems is limited by policy or by its brand refuses
+  this link, like a `bootables` link, and does not list these systems.
 
 | | Scheme registration | A link while the app runs |
 |---|---|---|

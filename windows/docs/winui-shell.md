@@ -280,6 +280,13 @@ and `build-msix.ps1` refuse the same package.
 selects the listing and names the repository that signed it. The build is
 `build --bootables OWNER/ID`.
 
+The image list ends with the systems that are not bootc images, such as
+Vanilla OS (`systems`). `tunaos-media-writer://build?system=ID` selects one of
+them (`system --id ID`). The app downloads the project's own installer with
+`system --id ID --out PATH` and writes it only when the helper reports
+`"verified":true`. The window says where the installer comes from. A stick that
+is too small for it cannot be written.
+
 Testable logic lives in `Wootc.Shell.Core/MediaWriter`, with tests in
 `Wootc.Shell.Tests` (`MediaHelperClientTests`, `MediaWriterFlowTests`,
 `LaunchLinkTests`); the screens are `Wootc.Shell/MediaWriter/MediaWriterView`.
@@ -299,7 +306,8 @@ changes what the window offers.
 - With `DisableWriteMedia` set, the window refuses a `tunaos-media-writer://`
   link or `--target` with the same text and selects nothing.
 - With `AllowedImages` set, or with `hideCustomImage` in the brand, the
-  window refuses a `bootables` link and selects nothing.
+  window refuses a `bootables` or `system` link and selects nothing. The list
+  has none of the other systems.
 - The engine's configuration snapshot holds only the images that match
   `AllowedImages`. The shell shows that list and selects `DefaultImage` when
   the list holds it.

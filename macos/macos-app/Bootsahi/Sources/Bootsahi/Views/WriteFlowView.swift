@@ -70,6 +70,7 @@ private struct WriteChooseView: View {
                     VStack(alignment: .leading, spacing: 20) {
                         desktopGrid
                         options
+                        otherSystems
                     }
                     .padding(.vertical, 4)
                 }
@@ -135,6 +136,25 @@ private struct WriteChooseView: View {
                 WriteDesktopCard(desktop: desktop, selected: desktop.id == state.desktopID) {
                     writer.send(.selectDesktop(desktop.id))
                 }
+            }
+        }
+    }
+
+    /// Systems that are not bootc images. Picking one goes on to step 2.
+    @ViewBuilder private var otherSystems: some View {
+        if !state.systems.isEmpty {
+            VStack(alignment: .leading, spacing: Metrics.rowSpacing) {
+                Text(Strings.otherSystemsLabel).font(.headline)
+                Text(Strings.otherSystemsNote)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Menu(Strings.otherSystemsButton) {
+                    ForEach(state.systems) { system in
+                        Button(system.name) { writer.send(.openSystem(system)) }
+                    }
+                }
+                .fixedSize()
             }
         }
     }
@@ -227,13 +247,20 @@ private struct WriteDestinationView: View {
             return "TunaOS \(desktop) · based on \(base) · \(Strings.platformLabel(target.platform))"
         case .bootables(_, let displayName, _)?:
             return displayName
+        case .system(let system)?:
+            return system.name
         case nil:
             return ""
         }
     }
 
-    /// A Bootables image does not come from TunaOS: say who built it.
+    /// A Bootables image does not come from TunaOS: say who built it. The
+    /// same for another system: say where its installer comes from.
     private var bootablesNotice: String? {
+        if let system = state.source?.otherSystem {
+            return [Strings.systemSource(name: system.name, from: system.from), Strings.systemChecksum, system.note]
+                .filter { !$0.isEmpty }.joined(separator: " ")
+        }
         guard case .bootables(_, _, let signedBy)? = state.source else { return nil }
         return Strings.bootablesImage(signer: signedBy)
     }
@@ -289,13 +316,13 @@ private struct WriteDestinationView: View {
         } actions: {
             Button(Strings.backButton) { writer.send(.back) }
                 .secondaryAction()
-            if state.source?.isCell == false {
+            if state.canSaveISO {
                 Button(Strings.saveISOButton, action: saveISO)
                     .secondaryAction()
             }
             Button(Strings.writeButton) { writer.send(.requestErase) }
                 .primaryAction()
-                .disabled(state.selectedDrive == nil)
+                .disabled(!state.canWrite)
         }
         .confirmationDialog(
             eraseTitle,
@@ -307,8 +334,13 @@ private struct WriteDestinationView: View {
             Button(Strings.eraseButton, role: .destructive) { writer.send(.confirmErase) }
             Button(Strings.cancelButton, role: .cancel) { writer.send(.dismissErase) }
         } message: {
-            Text(Strings.eraseMessage)
+            Text(eraseMessage)
         }
+    }
+
+    private var eraseMessage: String {
+        guard let system = state.source?.otherSystem else { return Strings.eraseMessage }
+        return "\(Strings.eraseMessage) \(Strings.systemSource(name: system.name, from: system.from))"
     }
 
     private var eraseTitle: String {
@@ -339,6 +371,11 @@ private struct WriteDestinationView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(drive.name).font(.headline)
                         Text(Format.bytes(drive.sizeBytes)).font(.callout).foregroundStyle(.secondary)
+                        if let system = state.source?.otherSystem, state.isTooSmall(drive) {
+                            Text(Strings.driveTooSmall(name: system.name, size: Format.bytes(system.bytes)))
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 }
                 .padding(.vertical, 4)
@@ -429,8 +466,13 @@ private struct WriteDoneView: View {
             VStack(alignment: .leading, spacing: Metrics.sectionSpacing) {
                 switch writer.state.outcome {
                 case .wroteDrive?:
-                    Text(Strings.doneMessageUSB)
-                    Link(Strings.installDocsLink, destination: Strings.installDocsURL)
+                    if let system = otherSystem {
+                        Text(Strings.doneMessageUSB(name: system.name))
+                        if !system.note.isEmpty { Text(system.note) }
+                    } else {
+                        Text(Strings.doneMessageUSB)
+                        Link(Strings.installDocsLink, destination: Strings.installDocsURL)
+                    }
                 case .savedISO(let url)?:
                     Text(url.lastPathComponent)
                         .font(.callout.monospaced())
@@ -439,7 +481,9 @@ private struct WriteDoneView: View {
                     Text(Strings.doneMessageISO)
                     HStack(spacing: 16) {
                         Button(Strings.showInFinder) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
-                        Link(Strings.installDocsLink, destination: Strings.installDocsURL)
+                        if otherSystem == nil {
+                            Link(Strings.installDocsLink, destination: Strings.installDocsURL)
+                        }
                     }
                 case .failed(let message)?:
                     Text(message)
@@ -470,6 +514,8 @@ private struct WriteDoneView: View {
             }
         }
     }
+
+    private var otherSystem: OtherSystem? { writer.state.job?.source.otherSystem }
 
     private var symbol: String {
         if case .failed? = writer.state.outcome { return "exclamationmark.triangle.fill" }
