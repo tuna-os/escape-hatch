@@ -75,7 +75,8 @@ def test_catalog_backends_agree_with_bootc_migrate_sources():
 def test_offers_are_the_entries_with_a_linux_block():
     with open(ROOT_CATALOG, encoding="utf-8") as fh:
         entries = json.load(fh)["entries"]
-    expected = [(e["id"], e["platforms"]["linux"]["imageRef"]) for e in entries if "linux" in e["platforms"]]
+    expected = [(e["id"], e["platforms"]["linux"]["imageRef"]) for e in entries
+                if "linux" in e["platforms"] and "held" not in e]
     offers = load_offers()
     assert [(o.id, o.image_ref) for o in offers] == expected
     assert expected and len(expected) < len(entries)
@@ -185,6 +186,18 @@ def test_shipped_catalog_offers_experimental_systems_after_the_rest():
     assert not next(o for o in flow.visible_offers if o.id == "dakota").experimental
     assert next(o for o in flow.visible_offers if o.id == "dakota-nvidia").experimental
     assert ids.index("dakota-nvidia") > ids.index("yellowfin-gnome")
+
+
+def test_a_held_entry_is_not_offered(tmp_path):
+    with open(ROOT_CATALOG, encoding="utf-8") as fh:
+        data = json.load(fh)
+    dakota = next(e for e in data["entries"] if e["id"] == "dakota")
+    path = tmp_path / "catalog.json"
+    path.write_text(json.dumps(data))
+    assert "dakota" in [o.id for o in load_offers(str(path))]
+    dakota["held"] = "no tag yet"
+    path.write_text(json.dumps(data))
+    assert "dakota" not in [o.id for o in load_offers(str(path))]
 
 
 def test_classify_failure():

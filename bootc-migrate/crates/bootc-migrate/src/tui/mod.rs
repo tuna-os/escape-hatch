@@ -95,6 +95,8 @@ const SPINNER: &[char] = &['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧
 #[cfg(test)]
 const DAKOTA_STABLE: &str = "ghcr.io/projectbluefin/dakota:stable";
 const DAKOTA_NVIDIA_STABLE: &str = "ghcr.io/projectbluefin/dakota-nvidia:stable";
+const OHIO_STABLE: &str = "ghcr.io/tuna-os/ohio:stable";
+const OHIO_NVIDIA_STABLE: &str = "ghcr.io/tuna-os/ohio-nvidia:stable";
 
 /// One row on the target-image screen.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -159,12 +161,16 @@ fn image_choices_from_catalog(
             choices.insert(0, row);
         }
     }
+    let nvidia_host = booted_image.is_some_and(|b| b.to_ascii_lowercase().contains("nvidia"));
+    if nvidia_host {
+        steer_to_ohio_nvidia(&mut choices);
+    }
     // #167 A6: a host booted from an NVIDIA image (bluefin-nvidia-open,
     // bluefin-dx-nvidia-open) leads with the NVIDIA build of Dakota, so the
     // driver it uses today is in the image it moves to.
     if backend == Some(Backend::Ostree)
         && !current_converts
-        && booted_image.is_some_and(|b| b.to_ascii_lowercase().contains("nvidia"))
+        && nvidia_host
         && let Some(at) = choices.iter().position(|c| c.image == DAKOTA_NVIDIA_STABLE)
     {
         let row = choices.remove(at);
@@ -222,6 +228,26 @@ fn image_choices_from_catalog(
         published: true,
     });
     choices
+}
+
+/// #336: Ohio has no NVIDIA driver. On a host that uses one, list Ohio NVIDIA
+/// before Ohio and say so on the Ohio row. The row names Ohio NVIDIA only when
+/// that image is published, so the warning never points at a row that cannot
+/// be picked.
+fn steer_to_ohio_nvidia(choices: &mut Vec<ImageChoice>) {
+    let Some(ohio) = choices.iter().position(|c| c.image == OHIO_STABLE) else {
+        return;
+    };
+    let nvidia = choices.iter().position(|c| c.image == OHIO_NVIDIA_STABLE);
+    choices[ohio].note = if nvidia.is_some_and(|at| choices[at].published) {
+        "no NVIDIA driver; choose Ohio NVIDIA".into()
+    } else {
+        "no NVIDIA driver".into()
+    };
+    if let Some(at) = nvidia.filter(|at| *at > ohio) {
+        let row = choices.remove(at);
+        choices.insert(ohio, row);
+    }
 }
 
 // ─── Source OS detection ──────────────────────────────────────────────────────
@@ -2423,6 +2449,62 @@ mod tests {
                 1,
                 "for {booted}"
             );
+        }
+    }
+
+    /// #336: an NVIDIA host sees Ohio NVIDIA before Ohio, and a warning on
+    /// Ohio that names Ohio NVIDIA only when it can be picked.
+    #[test]
+    fn nvidia_host_is_steered_from_ohio_to_ohio_nvidia() {
+        let row = |image: &str, published| ImageChoice {
+            label: image.into(),
+            image: image.into(),
+            note: "composefs".into(),
+            custom: false,
+            backend: "composefs".into(),
+            published,
+        };
+        for (backend, booted, nvidia_host) in [
+            (
+                Backend::Ostree,
+                "ghcr.io/ublue-os/bluefin-nvidia-open:stable",
+                true,
+            ),
+            (Backend::Composefs, DAKOTA_NVIDIA_STABLE, true),
+            (Backend::Ostree, "ghcr.io/ublue-os/bluefin:stable", false),
+        ] {
+            for published in [true, false] {
+                let choices = image_choices_from_catalog(
+                    Some(backend),
+                    Some(booted),
+                    "Bluefin",
+                    vec![
+                        row(DAKOTA_STABLE, true),
+                        row(OHIO_STABLE, true),
+                        row(OHIO_NVIDIA_STABLE, published),
+                    ],
+                );
+                let at = |image: &str| choices.iter().position(|c| c.image == image).unwrap();
+                let (ohio, nvidia) = (at(OHIO_STABLE), at(OHIO_NVIDIA_STABLE));
+                assert_eq!(nvidia < ohio, nvidia_host, "{booted}");
+                let note = &choices[ohio].note;
+                assert_eq!(note != "composefs", nvidia_host, "{booted}: {note}");
+                assert_eq!(
+                    note.contains("Ohio NVIDIA"),
+                    nvidia_host && published,
+                    "{booted}: {note}"
+                );
+            }
+        }
+    }
+
+    /// The steering above matches on these references, so the bundled
+    /// catalog must list both.
+    #[test]
+    fn bundled_catalog_lists_both_ohio_images() {
+        let choices = image_choices(Some(Backend::Ostree), None, "Bluefin");
+        for image in [OHIO_STABLE, OHIO_NVIDIA_STABLE] {
+            assert!(choices.iter().any(|c| c.image == image), "{image}");
         }
     }
 

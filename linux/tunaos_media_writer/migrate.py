@@ -210,8 +210,8 @@ class PlanResult:
 
 # -- parsers ---------------------------------------------------------
 def load_offers(path: str = CATALOG_PATH) -> list[Offer]:
-    """Every catalog entry that has a `linux` platform block, in catalog
-    order. Raises OSError/ValueError when the file is missing or malformed."""
+    """Every catalog entry that has a `linux` platform block and is not
+    `held`, in catalog order. Raises OSError/ValueError when the file is missing or malformed."""
     with open(path, encoding="utf-8") as fh:
         data = json.load(fh)
     entries = data.get("entries") if isinstance(data, dict) else None
@@ -220,7 +220,7 @@ def load_offers(path: str = CATALOG_PATH) -> list[Offer]:
     offers = []
     for entry in entries:
         linux = entry.get("platforms", {}).get("linux") if isinstance(entry, dict) else None
-        if not isinstance(linux, dict) or not isinstance(linux.get("imageRef"), str):
+        if not isinstance(linux, dict) or not isinstance(linux.get("imageRef"), str) or "held" in entry:
             continue
         offers.append(Offer(
             id=str(entry.get("id", "")),

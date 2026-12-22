@@ -45,6 +45,11 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
   the object, and it fails when the kernel logged any fs-verity failure
   since the migration started. Both happen before the boot path changes.
 
+### Added (Ohio NVIDIA, #336)
+- The catalog lists Ohio NVIDIA (`ghcr.io/tuna-os/ohio-nvidia:stable`) as
+  unavailable until its first `:stable` tag. A host that runs an NVIDIA image
+  sees it before Ohio, and the Ohio row says that it has no NVIDIA driver.
+
 ### Changed (Secure Boot key screen, #167 C2)
 - With Secure Boot on, the end of the migration and the TUI's last screen
   draw each MokManager screen the user sees on the next start, with what to

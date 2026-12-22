@@ -459,6 +459,31 @@
       }
     },
     {
+      "id": "ohio-nvidia",
+      "name": "Ohio (NVIDIA)",
+      "description": "Ohio for NVIDIA RTX 20-series, GTX 16-series and newer, with the NVIDIA driver. Experimental: not fully tested yet.",
+      "emoji": "🐟",
+      "logo": "https://raw.githubusercontent.com/tuna-os/tunaOS/d12a9bc6b393793ade6caffdf4616086c916cf78/installer-medium/frontends/gnome/app-icon/fish.svg",
+      "color": "#2f9e8f",
+      "base": "GNOME OS (composefs)",
+      "desktop": "tuna",
+      "desktopName": "Tuna Desktop (NVIDIA)",
+      "family": "custom",
+      "backend": "composefs",
+      "held": "ghcr.io/tuna-os/ohio-nvidia has no :stable tag yet. Delete this field when it does.",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/tuna-os/ohio-nvidia:stable",
+          "status": "experimental",
+          "bootloader": "systemd-boot",
+          "minDiskGiB": 40
+        },
+        "linux": {
+          "imageRef": "ghcr.io/tuna-os/ohio-nvidia:stable"
+        }
+      }
+    },
+    {
       "id": "bonito-xfce",
       "name": "Bonito",
       "description": "Light XFCE desktop on Fedora. Fast, and familiar if you come from Windows.",

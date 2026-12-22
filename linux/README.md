@@ -116,7 +116,7 @@ host's polkit agent asks for the administrator password.
    to the write mode. A dismissed password prompt shows "Try Again"
    instead.
 2. **Choose**: every entry of `tunaos_media_writer/data/catalog.json` with a
-   `linux` platform block, minus the one whose `imageRef` is the booted image.
+   `linux` platform block and no `held` field, minus the one whose `imageRef` is the booted image.
    The best-proven entries come first: green on Windows, then verified on
    macOS, then the rest. The rest are in a separate "Experimental" group at
    the end, and each one has an "Experimental" tag. A package host sees the
