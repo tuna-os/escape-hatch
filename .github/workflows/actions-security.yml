@@ -58,12 +58,13 @@ jobs:
   # pin (pip, npm, go install, or a script downloaded and run). The policy
   # (tuna-os/gtk-office-suite#2297) wants a hash where the job holds a write
   # token, a secret or builds a release, and an exact version where it is
-  # read-only. Report-only until every reported site has a hash: remove
-  # continue-on-error then.
+  # read-only. The step is report-only: its findings are warnings on a green
+  # check. Remove its continue-on-error when every reported site has a hash.
+  # Meanwhile .github/scripts/test_pinned_installs.py, run by actionlint.yml,
+  # is the check that blocks a merge.
   pinned-installs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    continue-on-error: true
     permissions:
       contents: read
     env:
@@ -73,7 +74,9 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - run: |
+      - name: Report installs without a hash (report only)
+        continue-on-error: true
+        run: |
           set -euo pipefail
           curl -fsSLo "$RUNNER_TEMP/scorecard.tgz" \
             "https://github.com/ossf/scorecard/releases/download/v${SCORECARD_VERSION}/scorecard_${SCORECARD_VERSION}_linux_amd64.tar.gz"
@@ -82,7 +85,7 @@ jobs:
           "$RUNNER_TEMP/scorecard" --local . --checks Pinned-Dependencies \
             --show-details --format json > "$RUNNER_TEMP/pinned.json"
           unpinned='^Warn: (pipCommand|npmCommand|goCommand|nugetCommand|chocoCommand|downloadThenRun) not pinned by hash: \.github/workflows/'
-          jq -r --arg re "$unpinned" '.checks[0].details[]? | select(test($re))' "$RUNNER_TEMP/pinned.json"
+          jq -r --arg re "$unpinned" '.checks[0].details[]? | select(test($re)) | "::warning::" + .' "$RUNNER_TEMP/pinned.json"
           jq -e --arg re "$unpinned" \
             '.checks[0].name == "Pinned-Dependencies" and ([.checks[0].details[]? | select(test($re))] | length == 0)' \
             "$RUNNER_TEMP/pinned.json" > /dev/null
