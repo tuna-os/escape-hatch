@@ -34,6 +34,7 @@ concurrency:
 jobs:
   version:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       version: ${{ steps.v.outputs.version }}
       tag: ${{ steps.v.outputs.tag }}
@@ -127,6 +128,8 @@ jobs:
   publish:
     needs: [version, macos, windows-boot, windows, linux, msix]
     runs-on: ubuntu-latest
+    # Provisional: a 5-minute cap from p95 was too tight for a release, which a stop can leave half published (#359).
+    timeout-minutes: 60
     permissions:
       contents: write
     env:

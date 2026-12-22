@@ -192,3 +192,98 @@ STANDARD_USER_PROMPTS=$2; standard_user_continue_verdict 1 "$3"' _ "$LIB" "$1" "
     [ "$(grep -c 'if \[ "${STANDARD_USER:-false}" = true \]; then standard_user_answer_uac || true; fi' <<< "$body")" -eq 3 ]
     [[ "$body" == *'standard_user_continue_verdict'* ]]
 }
+
+# Run 50938588740 ended at the first sign-in of the new account, before the
+# app started. Runs $1 with every guest call stubbed. $CALLS records the calls
+# and the PowerShell; $WAIT_EXIT and $DIAG_EXIT end the wait and the
+# diagnostic. The diagnostic stub leaks the account's password on purpose.
+signin() {
+    CALLS="$BATS_TEST_TMPDIR/calls"
+    PW_FILE="$BATS_TEST_TMPDIR/pw"
+    : > "$CALLS"
+    export CALLS PW_FILE
+    run bash -c '
+set -Eeuo pipefail
+trap '\''echo "ABORTED: $BASH_COMMAND"; exit 1'\'' ERR
+source "$1"
+step() { :; }; info() { :; }; warn() { :; }; pass() { echo "PASS $*"; }
+infra_fail() { echo "INFRA $*"; }
+capture_vm_diagnostics() { echo CAPTURE >> "$CALLS"; }
+gui_prepare_account() { echo ACCOUNT >> "$CALLS"; return "${ACCOUNT_EXIT:-0}"; }
+gui_settle_pending_servicing() { echo SERVICING >> "$CALLS"; return "${SERVICING_EXIT:-0}"; }
+qga_restart_windows() { echo RESTART >> "$CALLS"; }
+gui_wait_interactive_session() { echo "WAIT $*" >> "$CALLS"; return "${WAIT_EXIT:-0}"; }
+vm_screendump() { echo "SHOT $1" >> "$CALLS"; return "${DIAG_EXIT:-0}"; }
+qga_powershell() {
+    case "$1" in
+        *New-LocalUser*)
+            printf "CREATE\n%s\n" "$1" >> "$CALLS"
+            printf "%s\n" "$1" | sed -n "s/.*-Name DefaultPassword -Value \"\(.*\)\"$/\1/p" > "$PW_FILE"
+            printf "admin: wootc password reset\r\nstandard-user-ready sid=S-1-5-21-1-2-3-1005\r\n" ;;
+        *AutoLogonCount*)
+            printf "DIAG timeout=%s\n%s\n" "${WOOTC_QGA_CALL_TIMEOUT:-none}" "$1" >> "$CALLS"
+            printf "winlogon: AutoAdminLogon=1\r\nleak=%s %s\r\n" "$(cat "$PW_FILE")" "$STANDARD_USER_ADMIN_PASSWORD"
+            return "${DIAG_EXIT:-0}" ;;
+        *) printf "DESKTOP\\\\wootcperson\r\n" ;;
+    esac
+}
+"$2"
+echo SIGNED-IN
+' _ "$LIB" "$1"
+}
+
+@test "the account is repaired and servicing settled before the standard account is created" {
+    signin standard_user_arm
+    [ "$status" -eq 0 ]
+    [[ "$output" == *SIGNED-IN* ]]
+    order=$(grep -E '^(ACCOUNT|SERVICING|CREATE|RESTART|WAIT)' "$CALLS" | tr '\n' ' ')
+    # The first sign-in also creates the profile: 600 s, not 300.
+    [ "$order" = "ACCOUNT SERVICING CREATE RESTART WAIT 600 " ]
+    ! grep -q '^DIAG' "$CALLS"
+}
+
+@test "a failed account repair or servicing step stops before the account is created" {
+    ACCOUNT_EXIT=1 signin standard_user_arm
+    [ "$status" -eq 1 ]
+    [ "$(tr '\n' ' ' < "$CALLS")" = "ACCOUNT CAPTURE " ]
+    SERVICING_EXIT=1 signin standard_user_arm
+    [ "$status" -eq 1 ]
+    [ "$(tr '\n' ' ' < "$CALLS")" = "ACCOUNT SERVICING CAPTURE " ]
+}
+
+@test "the first sign-in screens are off before the restart and the UAC policy is not changed" {
+    signin standard_user_prepare
+    [ "$status" -eq 0 ]
+    created=$(sed '/^RESTART$/,$d' "$CALLS")
+    grep -Eq '^Set-ItemProperty -LiteralPath \$sys -Name EnableFirstLogonAnimation -Value 0 -Type DWord$' <<< "$created"
+    grep -Eq '^Set-ItemProperty -LiteralPath \$oobe -Name DisablePrivacyExperience -Value 1 -Type DWord$' <<< "$created"
+    grep -Fq '$oobe = "HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE"' <<< "$created"
+    grep -Eq -- '-Name ConsentPromptBehaviorUser -Value 3 ' <<< "$created"
+    [ "$(grep -Ec -- '-Name (PromptOnSecureDesktop|EnableLUA) ' <<< "$created")" -eq 0 ]
+}
+
+@test "a failed sign-in is explained in one warning line without a password" {
+    WAIT_EXIT=1 signin standard_user_prepare
+    [ "$status" -ne 0 ]
+    [[ "$output" != *SIGNED-IN* ]]
+    grep -qx 'SHOT standard-user-signin-failed' "$CALLS"
+    grep -Eq '^DIAG timeout=[0-9]+$' "$CALLS"
+    [ "$(grep -c '^::warning::.*AutoAdminLogon=1.*leak=' <<< "$output")" -eq 1 ]
+    pw=$(cat "$PW_FILE")
+    [ "${#pw}" -ge 16 ]
+    [[ "$output" != *"$pw"* ]]
+    [[ "$output" != *'wootc-test-123!'* ]]
+    # The guest is asked only whether the password exists, and nothing is written.
+    diag=$(sed -n '/^DIAG/,$p' "$CALLS")
+    [ "$(grep -o 'DefaultPassword' <<< "$diag" | wc -l)" -eq "$(grep -oE 'GetValueNames\(\) -contains "DefaultPassword"|DefaultPasswordExists' <<< "$diag" | wc -l)" ]
+    ! grep -Eq '(Set|New|Remove|Stop|Restart)-[A-Z]' <<< "$diag"
+}
+
+@test "a failed sign-in still fails when its diagnostic fails too" {
+    WAIT_EXIT=1 DIAG_EXIT=1 signin standard_user_arm
+    [ "$status" -eq 1 ]
+    [[ "$output" != *SIGNED-IN* ]]
+    [[ "$output" == *'::warning::'* ]]
+    # The runner's own diagnostics still follow.
+    [ "$(tail -1 "$CALLS")" = CAPTURE ]
+}

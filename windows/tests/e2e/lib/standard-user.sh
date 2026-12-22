@@ -21,8 +21,10 @@
 # standard account, which needs an image that enrolls a key, and a person
 # choosing No. See the PR that added this cell.
 #
-# Needs qga_powershell, qga_restart_windows, gui_wait_interactive_session,
-# vm_screendump, demo_sendkeys, info/pass/warn/fail/infra_fail/product_pass.
+# Needs qga_powershell, qga_restart_windows, gui_prepare_account,
+# gui_settle_pending_servicing, gui_wait_interactive_session,
+# capture_vm_diagnostics, vm_screendump, demo_sendkeys,
+# info/pass/warn/fail/infra_fail/product_pass.
 
 STANDARD_USER_NAME="wootcperson"
 # gui_prepare_account (lib/gui-session.sh) accepts this autologon account.
@@ -95,6 +97,47 @@ standard_user_focus_shell() {
     return 0
 }
 
+# Says what the guest showed when the sign-in to the standard account failed.
+# Read-only and best effort: one bounded guest call, and it always returns 0,
+# so the caller's own failure stands. It asks only whether the autologon
+# password exists; $1, the account's password, is removed from the output in
+# case a guest error repeats it.
+standard_user_signin_diagnostic() {
+    local pw="$1" out
+    vm_screendump "standard-user-signin-failed" >/dev/null 2>&1 || true
+    # shellcheck disable=SC2016 # PowerShell variables are literal.
+    out=$(WOOTC_QGA_CALL_TIMEOUT=30 qga_powershell '$ErrorActionPreference = "SilentlyContinue"
+$name = "'"$STANDARD_USER_NAME"'"
+$key = Get-Item -LiteralPath "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"
+foreach ($v in "AutoAdminLogon","DefaultUserName","DefaultDomainName","AutoLogonCount") {
+  $value = $key.GetValue($v)
+  if ($null -eq $value) { $value = "(absent)" }
+  Write-Output "$v=$value"
+}
+$hasPassword = $key.GetValueNames() -contains "DefaultPassword"
+Write-Output "DefaultPasswordExists=$hasPassword"
+$u = Get-LocalUser -Name $name
+if ($u) {
+  $expires = $u.PasswordExpires
+  if ($null -eq $expires) { $expires = "never" }
+  Write-Output "account=$name Enabled=$($u.Enabled) PasswordExpires=$expires"
+} else { Write-Output "account=$name not found" }
+foreach ($p in "LogonUI","explorer","WWAHost") {
+  $running = [bool](Get-Process -Name $p)
+  Write-Output "$p=$running"
+}
+$cbs = Test-Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending"
+$wu = Test-Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired"
+Write-Output "RebootPending=$cbs"
+Write-Output "RebootRequired=$wu"' 2>&1) || out="${out:+$out$'\n'}the diagnostic guest call failed"
+    out="${out//$'\r'/}"
+    [ -z "$pw" ] || out="${out//"$pw"/(removed)}"
+    [ -z "$STANDARD_USER_ADMIN_PASSWORD" ] || out="${out//"$STANDARD_USER_ADMIN_PASSWORD"/(removed)}"
+    printf '%s\n' "$out" | sed 's/^/    /' || true
+    printf '::warning::standard-account sign-in failed; the guest showed: %s\n' "${out//$'\n'/; }" || true
+    return 0
+}
+
 # Creates the standard account, makes it the autologon account and restarts
 # Windows into it.
 standard_user_prepare() {
@@ -142,6 +185,13 @@ $edge = "HKLM:\SOFTWARE\Policies\Microsoft\Edge"
 New-Item -Path $edge -Force | Out-Null
 Set-ItemProperty -LiteralPath $edge -Name HideFirstRunExperience -Value 1 -Type DWord
 Set-ItemProperty -LiteralPath $edge -Name StartupBoostEnabled -Value 0 -Type DWord
+# Run 50938588740 saw no session within 300 s of the restart into the new
+# account. Its cause is not known: turning off the first-sign-in animation and
+# the privacy screens is a precaution, not a proven fix.
+Set-ItemProperty -LiteralPath $sys -Name EnableFirstLogonAnimation -Value 0 -Type DWord
+$oobe = "HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE"
+if (-not (Test-Path -LiteralPath $oobe)) { New-Item -Path $oobe -Force | Out-Null }
+Set-ItemProperty -LiteralPath $oobe -Name DisablePrivacyExperience -Value 1 -Type DWord
 $wl = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"
 Set-ItemProperty -LiteralPath $wl -Name AutoAdminLogon -Value "1"
 Set-ItemProperty -LiteralPath $wl -Name DefaultUserName -Value $name
@@ -160,7 +210,8 @@ Write-Output ("standard-user-ready sid=" + $u.SID.Value)' 2>&1 | tr -d '\r') || 
     STANDARD_USER_SID=$(printf '%s\n' "$out" | sed -n 's/^standard-user-ready sid=\(S-1-5-21-[0-9-]*\)$/\1/p')
     [ -n "$STANDARD_USER_SID" ] || { infra_fail "standard-account: the guest did not report the account"; return 1; }
     qga_restart_windows "Windows into the standard account" 600 || return 1
-    gui_wait_interactive_session 300 || return 1
+    # The first sign-in also creates the profile, so it gets more time.
+    gui_wait_interactive_session 600 || { standard_user_signin_diagnostic "$pw"; return 1; }
     out=$(qga_powershell '(Get-CimInstance Win32_ComputerSystem).UserName' 2>/dev/null | tr -d '\r')
     case "$out" in
         *"\\$STANDARD_USER_NAME") pass "Windows signed in to the standard account $out ($STANDARD_USER_SID)" ;;
@@ -252,9 +303,16 @@ gui_native_engine_elevated_for_standard_user() {
         | grep -vq "sid=${sid} "
 }
 
-# gui_install_arm's first step on a standard-account run: sign in to the
-# standard account; the seed then goes to that account, not the fixture's.
+# gui_install_arm's first step on a standard-account run: settle Windows, then
+# sign in to the standard account; the seed then goes to that account, not the
+# fixture's.
 standard_user_arm() {
+    # Settle pending servicing first, or the restart into the new account
+    # applies it and uses up the sign-in time. An expired administrator
+    # password would block a servicing restart, so repair that before it.
+    # GUI_ACCOUNT_RESTART needs no restart here: standard_user_prepare does one.
+    gui_prepare_account || { capture_vm_diagnostics; exit 1; }
+    gui_settle_pending_servicing || { capture_vm_diagnostics; exit 1; }
     standard_user_prepare || { capture_vm_diagnostics; exit 1; }
     # Nothing else may hold the foreground when the shell asks for elevation:
     # close an Edge window the first sign-in opened before the policy applied.
