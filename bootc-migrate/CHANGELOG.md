@@ -32,6 +32,12 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
   to migrate to a third-party image. Port of the check in
   projectbluefin/media-writer#421 (Upstream-PR: projectbluefin/media-writer#421).
 
+### Fixed (composefs to ostree)
+- A system account that only the target has now belongs to a group that
+  exists. The source's groups keep their ids in the /etc merge, so the
+  account's group id could name no group, or another one. Dakota to Utah left
+  `adm` in group 4, which did not exist.
+
 ### Fixed (composefs store on btrfs, #167)
 - On btrfs without LUKS the kernel also reported fs-verity failures
   ("FILE CORRUPTED") while the migration built and read the composefs store,
