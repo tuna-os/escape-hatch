@@ -32,7 +32,30 @@ type nativePackageManifest struct {
 // Set by the preview packaging build, separately from the primary Wails build.
 var nativeBuildID string
 
+// nativeSystemDrive is the drive Windows runs from, such as "C:".
+func nativeSystemDrive() (string, error) {
+	directory, err := windows.GetSystemWindowsDirectory()
+	if err != nil {
+		return "", err
+	}
+	return filepath.VolumeName(directory), nil
+}
+
 func auditNativePackagePath(path string) error {
+	return auditPathComponents(path, func(component string, ancestor bool) error {
+		return inspectStateObject(component, ancestor)
+	})
+}
+
+// packageInspector inspects the objects of the package in directory. It
+// differs from inspectStateObject only for the installed Store package.
+func packageInspector(directory, systemDrive string) func(string, bool) error {
+	return func(path string, ancestor bool) error {
+		return inspectObject(path, ancestor, judgesConditionalRules(directory, path, systemDrive))
+	}
+}
+
+func auditPathComponents(path string, inspect func(path string, ancestor bool) error) error {
 	path = filepath.Clean(path)
 	volume := filepath.VolumeName(path)
 	if len(volume) != 2 || volume[1] != ':' {
@@ -43,7 +66,7 @@ func auditNativePackagePath(path string) error {
 	if err != nil || windows.GetDriveType(rootUTF16) != windows.DRIVE_FIXED {
 		return fmt.Errorf("native package requires a fixed volume")
 	}
-	if err := inspectStateObject(root, true); err != nil {
+	if err := inspect(root, true); err != nil {
 		return fmt.Errorf("unsafe native package volume: %w", err)
 	}
 	relative, err := filepath.Rel(root, path)
@@ -53,18 +76,18 @@ func auditNativePackagePath(path string) error {
 	current := root
 	for _, part := range strings.Split(relative, `\`) {
 		current = filepath.Join(current, part)
-		if err := inspectStateObject(current, current != path); err != nil {
+		if err := inspect(current, current != path); err != nil {
 			return fmt.Errorf("unsafe native package component %s: %w", current, err)
 		}
 	}
 	return nil
 }
 
-func verifyNativePackageFile(path, expected string) error {
+func verifyNativePackageFile(path, expected string, inspect func(string, bool) error) error {
 	if !lowerHexLength(expected, 64) {
 		return fmt.Errorf("invalid native package digest")
 	}
-	if err := auditNativePackagePath(path); err != nil {
+	if err := auditPathComponents(path, inspect); err != nil {
 		return err
 	}
 	file, err := os.Open(path)
@@ -89,8 +112,13 @@ func verifyNativePackageFile(path, expected string) error {
 func readNativePackage(enginePath string) (nativePackageManifest, error) {
 	var manifest nativePackageManifest
 	directory := filepath.Dir(enginePath)
+	systemDrive, err := nativeSystemDrive()
+	if err != nil {
+		return manifest, err
+	}
+	inspect := packageInspector(directory, systemDrive)
 	manifestPath := filepath.Join(directory, "native-package.json")
-	if err := auditNativePackagePath(manifestPath); err != nil {
+	if err := auditPathComponents(manifestPath, inspect); err != nil {
 		return manifest, err
 	}
 	file, err := os.Open(manifestPath)
@@ -141,7 +169,7 @@ func readNativePackage(enginePath string) (nativePackageManifest, error) {
 		if walkErr != nil {
 			return walkErr
 		}
-		if err := inspectStateObject(path, false); err != nil {
+		if err := inspect(path, false); err != nil {
 			return err
 		}
 		if entry.IsDir() {
@@ -156,10 +184,16 @@ func readNativePackage(enginePath string) (nativePackageManifest, error) {
 			return nil
 		}
 		digest, ok := manifest.Files[relative]
+		if !ok && mayBeUnrecorded(directory, systemDrive, relative) {
+			if !entry.Type().IsRegular() {
+				return fmt.Errorf("native package artifact is not a regular file")
+			}
+			return nil
+		}
 		if !ok {
 			return fmt.Errorf("native package has an unrecorded artifact")
 		}
-		if err := verifyNativePackageFile(path, digest); err != nil {
+		if err := verifyNativePackageFile(path, digest, inspect); err != nil {
 			return err
 		}
 		observed[relative] = true

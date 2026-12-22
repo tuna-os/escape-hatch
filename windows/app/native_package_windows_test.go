@@ -15,6 +15,40 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+const conditionalRead = `(XA;;0x1200a9;;;BU;(WIN://SYSAPPID Contains "ESCAPEHATCH.ESCAPEHATCH_FJYGZ19JRDJSA"))`
+
+// A conditional allow rule counts as if its condition were always true, and
+// only for the installed Store package. Installer state never accepts one.
+func TestConditionalPackageRules(t *testing.T) {
+	const base = "O:SYD:P(A;;FA;;;SY)(A;;FA;;;BA)"
+	for _, tc := range []struct {
+		name, sddl string
+		accept     bool
+	}{
+		{"read", base + conditionalRead, true},
+		{"trusted write", base + `(XA;;FA;;;BA;(WIN://SYSAPPID Contains "ESCAPEHATCH.ESCAPEHATCH_FJYGZ19JRDJSA"))`, true},
+		{"write", base + `(XA;;FW;;;BU;(WIN://SYSAPPID Contains "ESCAPEHATCH.ESCAPEHATCH_FJYGZ19JRDJSA"))`, false},
+		{"delete", base + `(XA;;SD;;;BU;(WIN://SYSAPPID Contains "ESCAPEHATCH.ESCAPEHATCH_FJYGZ19JRDJSA"))`, false},
+		{"inherited write", base + `(XA;OICIIO;FW;;;BU;(WIN://SYSAPPID Contains "ESCAPEHATCH.ESCAPEHATCH_FJYGZ19JRDJSA"))`, false},
+		{"plain write", base + `(A;;FW;;;BU)`, false},
+		{"conditional deny", base + `(XD;;FW;;;BU;(WIN://SYSAPPID Contains "ESCAPEHATCH.ESCAPEHATCH_FJYGZ19JRDJSA"))`, false},
+		{"object rule", base + `(OA;;0x1200a9;00000000-0000-0000-0000-000000000001;;BU)`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sd, err := windows.SecurityDescriptorFromString(tc.sddl)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := validateDescriptorRules(sd, false, false, true); (err == nil) != tc.accept {
+				t.Fatalf("package accept=%v, error=%v", tc.accept, err)
+			}
+			if strings.Contains(tc.sddl, "(X") && validateStateDescriptor(sd, false) == nil {
+				t.Fatal("installer state accepted a conditional rule")
+			}
+		})
+	}
+}
+
 func TestNativePackageProtectedFilesAndManifest(t *testing.T) {
 	// Fresh hosted-test folder only, never installation state or actual packages.
 	parent, err := windows.KnownFolderPath(windows.FOLDERID_ProgramData, 0)
@@ -87,6 +121,39 @@ func TestNativePackageProtectedFilesAndManifest(t *testing.T) {
 		defer os.Remove(path)
 		if _, err := readNativePackage(engine); err == nil {
 			t.Fatal("unrecorded dependency accepted")
+		}
+	})
+	t.Run("package file of Windows outside WindowsApps", func(t *testing.T) {
+		for _, relative := range storeOwnedFiles {
+			path := filepath.Join(root, filepath.FromSlash(relative))
+			if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte("store"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			_, err := readNativePackage(engine)
+			if removeErr := os.Remove(path); removeErr != nil {
+				t.Fatal(removeErr)
+			}
+			if err == nil {
+				t.Fatalf("unrecorded %s accepted outside WindowsApps", relative)
+			}
+		}
+		if _, err := readNativePackage(engine); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("read-only conditional rule outside WindowsApps", func(t *testing.T) {
+		path := filepath.Join(root, "Wootc.Shell.pri")
+		applyTestDACL(t, path, "O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)"+conditionalRead)
+		_, err := readNativePackage(engine)
+		applyTestDACL(t, path, "O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)")
+		if err == nil {
+			t.Fatal("conditional rule accepted outside WindowsApps")
+		}
+		if _, err := readNativePackage(engine); err != nil {
+			t.Fatal(err)
 		}
 	})
 	for _, entry := range []string{"../outside", "C:/outside", "Branding\\brand.json", "Branding/../outside", "/outside"} {
