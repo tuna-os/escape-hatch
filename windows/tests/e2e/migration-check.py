@@ -885,6 +885,8 @@ def adopt_game(title, windows_folder, account, store):
         with open(path, encoding="utf-8") as stream:
             return json.load(stream)
     entry, problems = judge_games_entry(as_user(account, read_json, os.path.join(account.pw_dir, SIDELOAD)), title)
+    if entry is None and adopted.stderr.strip():  # a skipped game still exits 0
+        problems.append(f"wootc-games-adopt stderr: {adopted.stderr.strip()[-300:]}")
     if problems:
         return problems
     folder, working = entry["gameFolder"], entry["workingFolder"]

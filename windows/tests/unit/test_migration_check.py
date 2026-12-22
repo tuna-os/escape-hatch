@@ -130,7 +130,8 @@ class Games(unittest.TestCase):
     def test_wrong_inventory_fails(self):
         for changes in ({"arguments": "-c exit"}, {"arguments": None}, {"workingDir": None}, {"launcher": "standalone"},
                         {"linuxTarget": "heroic-sideload"}, {"executable": "setup.exe"}, {"title": "Other"},
-                        {"state": "blocked"}, {"path": "/home/wootc/GOG Games/Wootc Quest"}):
+                        {"state": "blocked"}, {"path": "/home/wootc/GOG Games/Wootc Quest"},
+                        {"path": "/run/initramfs/wootc-host/GOG Games/Wootc Quest"}):
             self.assertTrue(check.judge_games_inventory(self.inventory(**changes), "Wootc Quest")[1], changes)
         self.assertTrue(check.judge_games_inventory({"status": "failed"}, "Wootc Quest")[1])
 
@@ -159,7 +160,7 @@ class Games(unittest.TestCase):
         with mock.patch.object(check, "PHASE", "native"):
             self.assertEqual([r[0] for r in results(check.check_games, self.header, account)], ["SKIP"])
 
-    def flow(self, adopt_code=0, unmount=True, mounted=True, private=True):
+    def flow(self, adopt_code=0, unmount=True, mounted=True, private=True, manifest=None, stderr=""):
         """check_games against a stand-in guest. Without root there is no real
         overlay: the merged view is a plain copy of the Windows folder."""
         base = Path(tempfile.mkdtemp())
@@ -188,7 +189,7 @@ class Games(unittest.TestCase):
                 if mounted:
                     mounts.append(str(view))
                 self.view = str(view)
-                (config / "heroic-sideload.json").write_text(json.dumps(self.manifest()))
+                (config / "heroic-sideload.json").write_text(json.dumps(manifest or self.manifest()))
                 code = adopt_code
             elif argv[0].endswith("wootc-games-overlay"):
                 self.assertEqual(argv[1:], ["umount", account_for(str(home)).pw_name])
@@ -196,7 +197,7 @@ class Games(unittest.TestCase):
                     mounts.clear()
             elif argv[0] == "findmnt":
                 out = "".join(f"{m} overlay\n" for m in mounts)
-            return SimpleNamespace(returncode=code, stdout=out, stderr="boom" if code else "")
+            return SimpleNamespace(returncode=code, stdout=out, stderr="boom" if code else stderr)
         with mock.patch.object(check, "PHASE", "phase2"), mock.patch.object(check, "HOST_VIEW", str(host)), \
                 mock.patch.object(check, "run", run):
             found = {r[1]: r for r in results(check.check_games, self.header, account_for(str(home)))}
@@ -220,6 +221,15 @@ class Games(unittest.TestCase):
         self.assertEqual(verdict[0], "FAIL")
         self.assertIn("still mounted", verdict[2])
         self.assertTrue((store / "wootc-quest-0123456789").exists())  # never delete through a mount
+
+    def test_a_missing_entry_reports_the_end_of_stderr(self):
+        # The command exits 0 when it skips a game; only stderr has the mount error.
+        for skipped in ([{"title": "Wootc Quest", "reason": "could not be mounted"}], []):
+            verdict = self.flow(manifest={"entries": [], "skipped": skipped},
+                                stderr="x" * 5000 + " wrong fs type\n")[0]
+            self.assertEqual(verdict[0], "FAIL")
+            self.assertIn("wrong fs type", verdict[2])
+            self.assertLess(len(verdict[2]), 1000)
 
     def test_seed_and_checker_agree(self):
         seed = (ROOT / "tests/e2e/oem/seed-profile.ps1").read_text(encoding="utf-8")

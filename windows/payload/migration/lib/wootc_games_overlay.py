@@ -299,8 +299,8 @@ def mount(home_path, host, account=None, mounter=system_mount, mounted=is_mounte
                                f'workdir={fd_path(fds["work"])},redirect_dir=off,metacopy=off')
                     mounter(options, fd_path(fds['merged']))
                     mounts.append(identifier)
-            except (OSError, Refusal):
-                continue
+            except (OSError, Refusal) as error:  # stdout is JSON: the reason goes to stderr
+                print(f'[wootc-games-overlay] {identifier} was not mounted: {error}', file=sys.stderr)
         return mounts
     finally:
         home.close()

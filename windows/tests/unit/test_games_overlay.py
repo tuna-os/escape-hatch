@@ -691,6 +691,23 @@ class Overlay(unittest.TestCase):
                 self.assertIn('state.json', result['failed'][0]['error'])
                 self.assertFalse((root / 'native').exists())
 
+    def test_a_mount_error_is_printed_and_does_not_stop_the_other_games(self):
+        good = self.second_game()
+        bad, _root = self.adopted_root()
+
+        def mounter(options, target):
+            self.record_mount(options, target)
+            if bad['id'] in self.mounts[-1][1]:
+                raise OSError(errno.EINVAL, 'wrong fs type')
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            self.assertEqual(overlay.mount(self.home, self.host, mounter=mounter), [good])
+        self.assertEqual(len(self.mounts), 2)
+        self.assertEqual(out.getvalue(), '')
+        self.assertEqual(len(err.getvalue().splitlines()), 1, err.getvalue())
+        self.assertIn(bad['id'], err.getvalue())
+        self.assertIn('wrong fs type', err.getvalue())
+
     def test_unusable_state_is_reported_when_the_windows_folder_is_gone(self):
         entry, root = self.adopted_root()
         self.writable()
