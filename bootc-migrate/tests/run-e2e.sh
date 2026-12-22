@@ -119,6 +119,16 @@ E2E_RERUN="${E2E_RERUN:-0}"
 #   start, the key must be queued again, and the next restart must enroll it
 #   and start Dakota with Secure Boot on.
 E2E_MOK_MISS="${E2E_MOK_MISS:-0}"
+# E2E_APP_MOVE=1 (with E2E_APP_FLATPAK): the installed app starts the move,
+# from the link that a bootables.org button opens, instead of the command.
+E2E_APP_MOVE="${E2E_APP_MOVE:-0}"
+if [ "$E2E_APP_MOVE" = 1 ]; then
+    case "$E2E_MODE" in
+        package-install|composefs-migrate) ;;
+        *) echo "ERROR: E2E_APP_MOVE=1 needs E2E_MODE=package-install or composefs-migrate"; exit 1 ;;
+    esac
+    [ -n "${E2E_APP_FLATPAK:-}" ] || { echo "ERROR: E2E_APP_MOVE=1 needs E2E_APP_FLATPAK"; exit 1; }
+fi
 if [ "$E2E_MOK_MISS" = 1 ] && [ "$E2E_FIRMWARE" != secureboot ]; then
     echo "ERROR: E2E_MOK_MISS=1 needs E2E_FIRMWARE=secureboot"
     exit 1
@@ -556,19 +566,18 @@ wait_for_package_ssh() {
     return 1
 }
 
-# The installed app drives the way back (E2E_APP_FLATPAK): install the
-# Flatpak in the migrated system and run tests/app-way-back-driver.py on a
-# GTK Broadway display, as root (pkexec then needs no agent). Prints the
-# driver's output; the caller reads its RESULT line.
-app_way_back() {
-    local action="$1" display
-    case "$action" in probe) display=5 ;; go-back) display=6 ;; *) display=7 ;; esac
+# The installed app does the step (E2E_APP_FLATPAK): install the Flatpak and
+# run tests/app-way-back-driver.py on a GTK Broadway display, as root (pkexec
+# then needs no agent). Prints the driver's output; the caller reads its
+# RESULT line.
+app_drive() {
+    local action="$1" args="${2:-}" display
+    case "$action" in probe) display=5 ;; go-back) display=6 ;; move) display=8 ;; *) display=7 ;; esac
     if ! ssh $SSH_OPTS root@localhost "flatpak info org.tunaos.MediaWriter >/dev/null 2>&1"; then
         ssh $SSH_OPTS root@localhost "cat > /var/tmp/app.flatpak" < "$E2E_APP_FLATPAK"
-        ssh $SSH_OPTS root@localhost "cat > /var/tmp/app-way-back-driver.py" < tests/app-way-back-driver.py
         ssh $SSH_OPTS root@localhost \
             "flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo; flatpak install --system -y --noninteractive /var/tmp/app.flatpak" 2>&1 \
-            | tail -5 | sed 's/^/  [app] /'
+            | tail -5
     fi
     ssh $SSH_OPTS root@localhost "cat > /var/tmp/app-way-back-driver.py" < tests/app-way-back-driver.py
     ssh $SSH_OPTS root@localhost 'set -u
@@ -585,11 +594,20 @@ app_way_back() {
             broadway=\$!
             sleep 3
             flatpak run --filesystem=/var/tmp --env=GDK_BACKEND=broadway --env=BROADWAY_DISPLAY=:'"$display"' \
-                --command=python3 org.tunaos.MediaWriter /var/tmp/app-way-back-driver.py '"$action"' --out /var/tmp/app-shots
+                --command=python3 org.tunaos.MediaWriter /var/tmp/app-way-back-driver.py '"$action $args"' --out /var/tmp/app-shots
             status=\$?
             kill \$broadway 2>/dev/null
             exit \$status"' \
-        2>&1 | grep -v -E '^(Gdk|Gtk|dbus-daemon)' | sed 's/^/  [app] /' || true
+        2>&1 | grep --line-buffered -v -E '^(Gdk|Gtk|dbus-daemon)' || true
+}
+
+app_way_back() {
+    app_drive "$1" | sed 's/^/  [app] /'
+}
+
+fetch_app_shots() {
+    mkdir -p app-shots
+    ssh $SSH_OPTS root@localhost "tar -C /var/tmp/app-shots -cf - ." | tar -xf - -C app-shots || true
 }
 
 assert_package_install() {
@@ -711,8 +729,7 @@ assert_package_install() {
             APP_OUT=$(app_way_back remove)
             echo "$APP_OUT"
             echo "$APP_OUT" | grep -q "RESULT ok" || soft_fail "the app's Remove row did not remove the previous system"
-            mkdir -p app-shots
-            ssh $SSH_OPTS root@localhost "tar -C /var/tmp/app-shots -cf - ." | tar -xf - -C app-shots || true
+            fetch_app_shots
         else
             ssh $SSH_OPTS root@localhost "/var/tmp/bootc-rebase commit --apply --yes" \
                 | sed 's/^/  [commit] /' \
@@ -760,8 +777,7 @@ assert_package_install() {
             APP_OUT=$(app_way_back probe)
             echo "$APP_OUT"
             echo "$APP_OUT" | grep -q "RESULT ok" || soft_fail "the app on the switched system offers no way back"
-            mkdir -p app-shots
-            ssh $SSH_OPTS root@localhost "tar -C /var/tmp/app-shots -cf - ." | tar -xf - -C app-shots || true
+            fetch_app_shots
             APP_OUT=$(app_way_back go-back)
             echo "$APP_OUT"
             echo "$APP_OUT" | grep -q "go-back started" || soft_fail "the app's Go back row did not start the way back"
@@ -4503,15 +4519,31 @@ for phase in $E2E_POWER_LOSS; do
     echo "OK: the power cut at Phase $phase left Bluefin booting."
 done
 
+if [ "$E2E_APP_MOVE" = 1 ] && [ "$IS_PACKAGE_INSTALL" = true ]; then
+    # What a desktop already has and a cloud image lacks.
+    step "=== installing what the app needs on a cloud image ==="
+    ssh $SSH_OPTS root@localhost "if command -v dnf >/dev/null; then dnf -y install flatpak polkit dbus-daemon; else DEBIAN_FRONTEND=noninteractive apt-get install -y flatpak pkexec polkitd dbus; fi" 2>&1 \
+        | tail -5 | sed 's/^/  [app] /'
+fi
+
 MIGRATE_START=$SECONDS
 {
     # errexit would end this subshell on a failed migration before the rc
     # is written, and the refusal cells (#167) need that rc.
     set +e
-    ssh $SSH_OPTS root@localhost "$MIGRATE_CMD" 2>&1 \
-      | tee /tmp/e2e-migrate.log \
-      | awk '{ print "[migrate] " $0; fflush() }'
-    echo "MIGRATE_RC=${PIPESTATUS[0]}" > /tmp/e2e-migrate.rc
+    if [ "$E2E_APP_MOVE" = 1 ]; then
+        app_drive move "--image $VM_TARGET_IMAGE" \
+          | tee /tmp/e2e-migrate.log \
+          | awk '{ print "[migrate] " $0; fflush() }'
+        fetch_app_shots
+        grep -q '^RESULT ok' /tmp/e2e-migrate.log
+        echo "MIGRATE_RC=$?" > /tmp/e2e-migrate.rc
+    else
+        ssh $SSH_OPTS root@localhost "$MIGRATE_CMD" 2>&1 \
+          | tee /tmp/e2e-migrate.log \
+          | awk '{ print "[migrate] " $0; fflush() }'
+        echo "MIGRATE_RC=${PIPESTATUS[0]}" > /tmp/e2e-migrate.rc
+    fi
 } &
 MIGRATE_BG=$!
 heartbeat "$MIGRATE_BG" 20 "migration in progress" &
@@ -4782,19 +4814,22 @@ REPAIR_SABOTAGE
 # route, the new system has its own copy of the binary for `rollback`, and
 # the boot entry has the diagnostics that --debug-boot asked for.
 step "=== staged state before reboot: status, rollback copy, boot diagnostics ==="
-ssh $SSH_OPTS root@localhost bash <<'STAGED_CHECK'
+# The app never asks for boot diagnostics.
+ssh $SSH_OPTS root@localhost "E2E_APP_MOVE=$E2E_APP_MOVE bash -s" <<'STAGED_CHECK'
 set -e
 STATUS=$(/var/tmp/bootc-migrate status)
 echo "$STATUS" | sed 's/^/[status] /'
 echo "$STATUS" | grep -qF "ostree -> composefs via CoreMigration" || { echo "FAIL: status does not name the staged migration"; exit 1; }
+# The copy keeps the name of the program that ran the move.
+BIN=bootc-migrate; [ "$E2E_APP_MOVE" != 1 ] || BIN=bootc-rebase
 for V in /sysroot/state/os/default/var /var; do
-    [ -x "$V/lib/bootc-migrate/bin/bootc-migrate" ] && break
+    [ -x "$V/lib/bootc-migrate/bin/$BIN" ] && break
 done
-"$V/lib/bootc-migrate/bin/bootc-migrate" --version || { echo "FAIL: no rollback copy of bootc-migrate under $V/lib/bootc-migrate/bin"; exit 1; }
+"$V/lib/bootc-migrate/bin/$BIN" --help >/dev/null || { echo "FAIL: no rollback copy of $BIN under $V/lib/bootc-migrate/bin"; exit 1; }
 ENTRY=$(grep -l composefs= /boot/loader/entries/*.conf /boot/efi/loader/entries/*.conf /run/bootc-migrate/esp-migration/loader/entries/*.conf 2>/dev/null | head -n1 || true)
 if [ -n "$ENTRY" ]; then
     grep -E '^options' "$ENTRY"
-    grep -E '^options' "$ENTRY" | grep -qw 'systemd.show_status=1' || { echo "FAIL: --debug-boot did not reach $ENTRY"; exit 1; }
+    [ "$E2E_APP_MOVE" = 1 ] || grep -E '^options' "$ENTRY" | grep -qw 'systemd.show_status=1' || { echo "FAIL: --debug-boot did not reach $ENTRY"; exit 1; }
 else
     echo "NOTE: composefs BLS entry not readable from here; boot diagnostics not checked"
 fi
@@ -5027,7 +5062,7 @@ if [ ! -e "$STATE/e2e-repair-var-in-place" ]; then
 fi
 journalctl -b -u bootc-migrate-repair-firstboot.service --no-pager | grep -q "File check after the system migration" || {
     echo "FAIL: the repair showed no progress"; exit 1; }
-test -x /var/lib/bootc-migrate/bin/bootc-migrate || { echo "FAIL: no rollback copy at /var/lib/bootc-migrate/bin/bootc-migrate"; exit 1; }
+test -x /var/lib/bootc-migrate/bin/bootc-migrate || test -x /var/lib/bootc-migrate/bin/bootc-rebase || { echo "FAIL: no rollback copy in /var/lib/bootc-migrate/bin"; exit 1; }
 echo "OK: canary owner and mtime are as recorded after the first-boot repair."
 REPAIR_ASSERT
 

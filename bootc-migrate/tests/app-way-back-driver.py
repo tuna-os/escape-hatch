@@ -1,24 +1,33 @@
 #!/usr/bin/env python3
-"""Drive the installed Linux app (org.tunaos.MediaWriter) on a migrated
-system: open "Move this computer to TunaOS" against the REAL host, check
-that the choose page offers the way back, and activate one of its rows the
-way a person does (the row, then the dialog's button).
+"""Drive the installed Linux app (org.tunaos.MediaWriter) against the REAL
+host, the way a person does.
+
+`move` starts the move: it opens the app with the link a bootables.org
+button opens, picks the system that the link marked, reads the review,
+types the confirmation and starts. The app's log goes to stdout.
+
+The other actions run on a migrated system: check that the choose page
+offers the way back, and activate one of its rows (the row, then the
+dialog's button).
 
 Runs inside the Flatpak, on a GTK Broadway display:
 
     flatpak run --filesystem=/var/tmp --env=GDK_BACKEND=broadway \
         --env=BROADWAY_DISPLAY=:5 --command=python3 org.tunaos.MediaWriter \
         /var/tmp/app-way-back-driver.py {probe|go-back|remove} --out DIR
+        /var/tmp/app-way-back-driver.py move --image REF --out DIR
 
 Prints one RESULT line: `RESULT ok <detail>` or `RESULT fail <detail>`.
 `go-back` ends when the app has started `bootc-rebase undo --reboot`; the
 host then restarts, so the harness checks the old system after the reboot.
+`move` ends on the app's last page; the harness restarts the host.
 """
 
 import argparse
 import os
 import sys
 import time
+from urllib.parse import quote
 
 sys.path.append("/app/share/tunaos-media-writer")
 os.environ.setdefault("GSK_RENDERER", "cairo")
@@ -28,11 +37,13 @@ import gi  # noqa: E402
 gi.require_version("Graphene", "1.0")
 from gi.repository import GLib, Graphene  # noqa: E402
 from tunaos_media_writer.app import Application  # noqa: E402
-from tunaos_media_writer.migrate import MigrateStep  # noqa: E402
+from tunaos_media_writer.migrate import CONFIRM_WORD, MigrateStep  # noqa: E402
 from tunaos_media_writer.modes import Mode  # noqa: E402
 from tunaos_media_writer.window import Gtk  # noqa: E402
 
 TIMEOUT = 180
+CHECK_TIMEOUT = 1200  # reads the target image over the network
+MOVE_TIMEOUT = 5400  # pulls and installs it
 
 
 def capture(window, path: str) -> None:
@@ -53,6 +64,65 @@ def capture(window, path: str) -> None:
     texture = window.get_native().get_renderer().render_texture(node, bounds)
     texture.save_to_png(path)
     print(f"screenshot {path}", flush=True)
+
+
+def settled():
+    """A wait that lets a page change finish, for the screenshot."""
+    end = time.monotonic() + 1
+    return lambda: time.monotonic() > end
+
+
+def move(app, out: str, result: dict):
+    """The link opened "Move this computer" already: from the marked row to
+    the last page. A step may be a (condition, seconds) pair."""
+    win = app.window
+    migrate = win.migrate
+    flow = migrate.flow
+    migrate.log_buffer.connect("insert-text", lambda _buffer, _at, text, _length: print(text, end="", flush=True))
+
+    def shot(name: str) -> None:
+        capture(win, os.path.join(out, f"app-move-{name}.png"))
+
+    yield lambda: flow.step is not MigrateStep.PROBING
+    if flow.step is not MigrateStep.CHOOSE:
+        result["fail"] = f"probe ended at {flow.step.value}: {flow.unavailable_message if flow.unavailable else ''}"
+        return
+    if win.modes.mode is not Mode.MIGRATE:
+        result["fail"] = "the link did not open the move"
+        return
+    yield settled()
+    shot("choose")
+    offer = flow.linked_offer
+    if offer is None:
+        result["fail"] = "the link marked no system"
+        return
+    print(f"the link marked: {offer.title} ({flow.effective_image_ref(offer)})", flush=True)
+    migrate.offer_rows[flow.visible_offers.index(offer)].emit("activated")
+    yield lambda: flow.step is not MigrateStep.CHECKING, CHECK_TIMEOUT
+    yield settled()
+    shot("review")
+    if not migrate.review_continue.get_sensitive():
+        result["fail"] = f"the review does not let the move go on: {flow.scan} {flow.plan}"
+        return
+    migrate.review_continue.emit("clicked")
+    yield lambda: flow.step is MigrateStep.CONFIRM
+    if migrate.start_button.get_sensitive():
+        result["fail"] = "the start button works before the confirmation is typed"
+        return
+    migrate.confirm_entry.set_text(CONFIRM_WORD)
+    yield migrate.start_button.get_sensitive
+    yield settled()
+    shot("confirm")
+    migrate.start_button.emit("clicked")
+    yield lambda: flow.step is not MigrateStep.CONFIRM
+    yield lambda: flow.step is not MigrateStep.RUNNING, MOVE_TIMEOUT
+    yield settled()
+    shot("end")
+    if flow.step is MigrateStep.DONE:
+        result["ok"] = f"moved to {offer.title}"
+    else:
+        print("\n".join(migrate.controller.details[-40:]), flush=True)
+        result["fail"] = f"the move ended at {flow.step.value}: {flow.error}"
 
 
 def scenario(app, action: str, out: str, result: dict):
@@ -113,9 +183,12 @@ def scenario(app, action: str, out: str, result: dict):
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=("probe", "go-back", "remove"))
+    parser.add_argument("action", choices=("probe", "go-back", "remove", "move"))
+    parser.add_argument("--image", help="move: the image that the link names")
     parser.add_argument("--out", required=True)
     args = parser.parse_args()
+    if (args.action == "move") != bool(args.image):
+        parser.error("--image goes with move, and move needs it")
     os.makedirs(args.out, exist_ok=True)
     app = Application()
     result: dict = {}
@@ -125,7 +198,11 @@ def main() -> int:
         if app.window is None:
             return GLib.SOURCE_CONTINUE
         if state["steps"] is None:
-            state["steps"] = scenario(app, args.action, args.out, result)
+            # No browser watches the Broadway display, so no frame ticks and
+            # an animation never ends: a page change would show the old page.
+            Gtk.Settings.get_default().set_property("gtk-enable-animations", False)
+            state["steps"] = (move(app, args.out, result) if args.action == "move"
+                              else scenario(app, args.action, args.out, result))
             state["deadline"] = time.monotonic() + TIMEOUT
         try:
             wait = state["wait"]
@@ -135,8 +212,9 @@ def main() -> int:
                     app.quit()
                     return GLib.SOURCE_REMOVE
                 return GLib.SOURCE_CONTINUE
-            state["wait"] = next(state["steps"]) or (lambda: True)
-            state["deadline"] = time.monotonic() + TIMEOUT
+            step = next(state["steps"])
+            state["wait"], seconds = step if isinstance(step, tuple) else (step, TIMEOUT)
+            state["deadline"] = time.monotonic() + seconds
         except StopIteration:
             app.quit()
             return GLib.SOURCE_REMOVE
@@ -150,7 +228,8 @@ def main() -> int:
         return GLib.SOURCE_CONTINUE
 
     GLib.timeout_add(100, tick)
-    app.run([sys.argv[0]])
+    link = [f"tunaos-media-writer://migrate?image={quote(args.image, safe='')}"] if args.image else []
+    app.run([sys.argv[0], *link])
     if "ok" in result:
         print(f"RESULT ok {result['ok']}", flush=True)
         return 0
