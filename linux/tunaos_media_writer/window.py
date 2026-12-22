@@ -742,6 +742,7 @@ class MigratePages:
         self.controller = controller
         self._rendered_step: MigrateStep | None = None
         self._rendered_offers: list[Offer] | None = None
+        self._rendered_gpus: tuple[int, ...] = ()  # the graphics cards the rows warn about
         self._rendered_link: Offer | None = None  # the linked offer the rows were marked for
         self.offer_rows: list[Adw.ActionRow] = []  # in flow.visible_offers order
         self._offer_groups: list[Adw.PreferencesGroup] = []  # the group of each offer row
@@ -827,6 +828,9 @@ class MigratePages:
         self.verdict_icon = Gtk.Image()
         self.verdict_row.add_prefix(self.verdict_icon)
         verdict_group.add(self.verdict_row)
+        self.gpu_row = Adw.ActionRow(title=strings.MIGRATE_GPU_TITLE)
+        self.gpu_row.add_prefix(Gtk.Image(icon_name="dialog-warning-symbolic"))
+        verdict_group.add(self.gpu_row)
         box.append(verdict_group)
 
         self.hardware_group = Adw.PreferencesGroup()
@@ -1031,8 +1035,10 @@ class MigratePages:
         """The system a link named on top, tagged. Then the proven systems;
         the experimental ones last, in their own group and tagged."""
         linked = self.flow.linked_offer
-        if offers == self._rendered_offers and linked is self._rendered_link:
+        gpus = self.flow.nvidia_gpus
+        if offers == self._rendered_offers and linked is self._rendered_link and gpus == self._rendered_gpus:
             return
+        self._rendered_gpus = gpus
         self._rendered_offers = offers
         self._rendered_link = linked
         for row, group in zip(self.offer_rows, self._offer_groups):
@@ -1047,8 +1053,11 @@ class MigratePages:
         for offer in offers:
             row = Adw.ActionRow(title=GLib.markup_escape_text(offer.title), activatable=True)
             # The rule's line first, then what the catalog says about it,
-            # then the code name in small print.
-            subtitle = GLib.markup_escape_text("\n".join(line for line in (offer.subtitle, offer.description) if line))
+            # then a graphics card that does not match, then the code name in
+            # small print.
+            warning = self.flow.gpu_warning(offer)
+            subtitle = GLib.markup_escape_text(
+                "\n".join(line for line in (offer.subtitle, offer.description, warning) if line))
             if offer.code_name:
                 small = f"<small>{GLib.markup_escape_text(offer.code_name)}</small>"
                 subtitle = f"{subtitle}\n{small}" if subtitle else small
@@ -1063,6 +1072,8 @@ class MigratePages:
                 tag = _label(strings.MIGRATE_EXPERIMENTAL, "caption", "tag", wrap=False)
                 tag.set_valign(Gtk.Align.CENTER)
                 row.add_suffix(tag)
+            if warning:
+                row.add_suffix(Gtk.Image(icon_name="dialog-warning-symbolic"))
             row.add_suffix(Gtk.Image(icon_name="go-next-symbolic"))
             row.connect("activated", lambda _row, o=offer: self.controller.select(o))
             group = self.experimental_group if offer.experimental else self.offers_group
@@ -1095,6 +1106,9 @@ class MigratePages:
             self.verdict_row.set_title(strings.MIGRATE_INCOMPATIBLE)
             self.verdict_row.set_subtitle(GLib.markup_escape_text(strings.MIGRATE_INCOMPATIBLE_BODY.format(name=name)))
             self.verdict_icon.set_from_icon_name("dialog-warning-symbolic")
+        warning = flow.gpu_warning(flow.selected) if flow.selected else ""
+        self.gpu_row.set_subtitle(GLib.markup_escape_text(warning))
+        self.gpu_row.set_visible(bool(warning))
         technical.extend(f"- {reason}" for reason in scan.reasons)
         # What happens to this computer, in plain words; only worth reading
         # when the move can go ahead.

@@ -6,6 +6,7 @@ results into MigrateFlow. The window only calls the public methods here.
   without bootc fails both without a password prompt. A host with no booted
   deployment then asks `bootc-rebase rebase --target-image IMAGE
   --plan-json` (unprivileged, offline) whether it is a package host.
+  The NVIDIA graphics cards come from /sys, without a command.
 - check: `bootc-rebase scan --json IMAGE` (a package host: `rebase
   --target-image IMAGE --dry-run`, its readiness report) and `bootc-rebase
   rebase --target-image IMAGE --plan`, unprivileged, side by side.
@@ -47,6 +48,7 @@ from .migrate import (
     failure_reason,
     last_line,
     load_offers,
+    nvidia_gpus,
     package_source,
     parse_package_readiness,
     parse_scan,
@@ -171,7 +173,7 @@ class MigrateController:
 
         def on_exit(code: int, out: list[str], _err: list[str]) -> None:
             if code == 0 and package_source("\n".join(out)):
-                self.flow.probed(None, offers, package_host=True)
+                self.flow.probed(None, offers, package_host=True, nvidia_gpus=self._nvidia_gpus())
             else:
                 self._finish_probe(None)
 
@@ -191,7 +193,11 @@ class MigrateController:
 
     def _finish_probe(self, booted: str | None, denied: bool = False, way_back=None) -> None:
         offers = self._load_offers() if booted is not None else []
-        self.flow.probed(booted, offers, permission_denied=denied, way_back=way_back)
+        self.flow.probed(booted, offers, permission_denied=denied, way_back=way_back,
+                         nvidia_gpus=self._nvidia_gpus())
+
+    def _nvidia_gpus(self) -> tuple[int, ...]:
+        return nvidia_gpus(self.host.pci_devices)
 
     # -- check -------------------------------------------------------
     def select(self, offer: Offer) -> None:

@@ -35,6 +35,11 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
   writes. The TunaOS images carry only bundles, so the check refused every one
   of them. It also accepts the workflow that signs Dakota, and the one that
   signs Ohio, each for its own repository only.
+- The first-boot repair of container labels works on a user's podman storage
+  with the file access of the user who owns it, not as root. Before, a user
+  could put a symbolic link in that storage and make the repair change a file
+  that only root can write. The repair also no longer follows a link at the
+  name of its temporary file (Upstream-PR: projectbluefin/media-writer#535).
 
 ### Added
 
@@ -79,6 +84,13 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
 - The Phase 3 check now drops each object's cached pages before it reads
   the object, and it fails when the kernel logged any fs-verity failure
   since the migration started. Both happen before the boot path changes.
+
+### Added (Ohio NVIDIA, #336)
+- The catalog lists Ohio NVIDIA (`ghcr.io/tuna-os/ohio-nvidia:stable`) as
+  unavailable until its first `:stable` tag. A host that has an NVIDIA card or
+  runs an NVIDIA image sees it before Ohio, and the Ohio row says that it has
+  no NVIDIA driver. With a card older than RTX 20 and GTX 16, the Ohio NVIDIA
+  row says that it needs a newer one.
 
 ### Fixed (disk unlock keys, #504)
 - The first-boot unit and `rollback` remove the temporary TPM2 key slot of the

@@ -264,6 +264,21 @@ python3 tests/tui-e2e-driver.py --mode wizard-expect-failure \
   --binary target/debug/bootc-migrate --target-image quay.io/x/y:z
 ```
 
+### TUI driver unit tests
+
+Run `just test-tui-driver` after a change to `tests/tui-e2e-driver.py`.
+`just check` also runs these tests. They need only Python: no build, terminal
+or VM. `tests/test_tui_e2e_driver.py` gives the driver a prepared screen and a
+simulated child process, and checks that:
+
+- a wait stops when `Migration Failed` appears, unless the caller expects
+  that screen;
+- a wait reports the exit status of a child that ended, also when the pty
+  closes before the status is available;
+- the driver does not send a signal to a child that already ended.
+
+They do not start the TUI. The self-test above and the `tui-migrate` cell do.
+
 ## KVM runner options
 
 The E2E matrix needs `/dev/kvm`. GitHub-hosted Linux runners provide KVM access.

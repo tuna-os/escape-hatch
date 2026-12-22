@@ -242,7 +242,8 @@ def scenario(app: Application, out: str):
     # Move this computer to TunaOS, on the fake host. Not a bootc system:
     # the way out is the USB installer.
     migrate = win.migrate
-    migrate.controller.host = Host(flatpak_info=FAKE_HOST_INFO)
+    # No PCI devices: the pictures must not depend on this computer's card.
+    migrate.controller.host = Host(flatpak_info=FAKE_HOST_INFO, pci_devices=os.path.join(_host_dir, "no-pci"))
     os.environ["FAKE_HOST_BOOTC"] = "missing"
     win.modes.set(Mode.START)
     yield None
@@ -275,6 +276,23 @@ def scenario(app: Application, out: str):
     assert migrate.remove_row.get_title() == GLib.markup_escape_text(migrate.flow.remove_title)
     shot("7-migrate-way-back")
     migrate.flow.way_back_to = None
+    migrate.flow._changed()
+    # An NVIDIA card (RTX 4090): Ohio, which has no driver for it, says so in
+    # the list and again on the review page.
+    ohio = [o.id for o in migrate.flow.visible_offers].index("ohio")
+    before = migrate.offer_rows[ohio].get_subtitle()
+    migrate.flow.nvidia_gpus = (0x2684,)
+    migrate.flow._changed()
+    ohio = [o.id for o in migrate.flow.visible_offers].index("ohio")
+    assert migrate.offer_rows[ohio].get_subtitle() != before
+    migrate.offer_rows[ohio].emit("activated")
+    yield lambda: migrate.flow.step is MigrateStep.REVIEW
+    assert migrate.gpu_row.get_visible() and migrate.gpu_row.get_subtitle()
+    assert migrate.review_continue.get_sensitive()  # a warning, not a refusal
+    shot("7-migrate-nvidia")
+    migrate.nav.pop()
+    yield lambda: migrate.flow.step is MigrateStep.CHOOSE
+    migrate.flow.nvidia_gpus = ()
     migrate.flow._changed()
     dakota = [o.id for o in migrate.flow.visible_offers].index("dakota")
 
@@ -330,6 +348,7 @@ def scenario(app: Application, out: str):
 
     migrate.offer_rows[dakota].emit("activated")
     yield lambda: migrate.flow.step is MigrateStep.REVIEW
+    assert not migrate.gpu_row.get_visible()
     shot("7-migrate-review")
     migrate.technical.set_expanded(True)
     yield None
@@ -420,7 +439,8 @@ def main() -> int:
                 "3-progress-building", "3-quit-confirm", "3-progress-writing",
                 "4-done-usb", "5-error-storage", "5-error-image-mismatch", "5-error", "5-error-details",
                 "4-done-file", "6-link-forwarded", "6-link-rejected",
-                "7-start", "7-migrate-unavailable", "7-migrate-choose", "7-migrate-incompatible",
+                "7-start", "7-migrate-unavailable", "7-migrate-choose", "7-migrate-nvidia",
+                "7-migrate-incompatible",
                 "7-migrate-review", "7-migrate-review-details", "7-migrate-confirm", "7-migrate-failed",
                 "7-migrate-running", "7-migrate-running-details", "7-migrate-quit-confirm", "7-migrate-done"}
     missing = expected - {os.path.splitext(f)[0] for f in os.listdir(out)}

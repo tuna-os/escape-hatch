@@ -11,7 +11,7 @@ from gi.repository import GLib
 
 from conftest import HERE
 from tunaos_media_writer import migrate, strings
-from tunaos_media_writer.host import Host
+from tunaos_media_writer.host import FLATPAK_INFO, PCI_DEVICES, Host
 from tunaos_media_writer.migrate import (
     RUN_STAGE_COUNT,
     DesktopChange,
@@ -31,6 +31,7 @@ from tunaos_media_writer.migrate import (
     entry_status,
     failure_reason,
     load_offers,
+    nvidia_gpus,
     package_source,
     parse_package_readiness,
     parse_scan,
@@ -92,7 +93,8 @@ def test_an_entry_without_a_linux_block_is_not_offered(tmp_path):
 def test_offers_are_the_entries_with_a_linux_block():
     with open(ROOT_CATALOG, encoding="utf-8") as fh:
         entries = json.load(fh)["entries"]
-    expected = [(e["id"], e["platforms"]["linux"]["imageRef"]) for e in entries if "linux" in e["platforms"]]
+    expected = [(e["id"], e["platforms"]["linux"]["imageRef"]) for e in entries
+                if "linux" in e["platforms"] and "held" not in e]
     offers = load_offers()
     assert [(o.id, o.image_ref) for o in offers] == expected
     assert expected
@@ -216,6 +218,98 @@ def test_shipped_catalog_offers_experimental_systems_after_the_rest():
     assert not next(o for o in flow.visible_offers if o.id == "dakota").experimental
     assert next(o for o in flow.visible_offers if o.id == "dakota-nvidia").experimental
     assert ids.index("dakota-nvidia") > ids.index("yellowfin-gnome")
+
+
+def test_a_held_entry_is_not_offered(tmp_path):
+    with open(ROOT_CATALOG, encoding="utf-8") as fh:
+        data = json.load(fh)
+    dakota = next(e for e in data["entries"] if e["id"] == "dakota")
+    path = tmp_path / "catalog.json"
+    path.write_text(json.dumps(data))
+    assert "dakota" in [o.id for o in load_offers(str(path))]
+    dakota["held"] = "no tag yet"
+    path.write_text(json.dumps(data))
+    assert "dakota" not in [o.id for o in load_offers(str(path))]
+
+
+# -- NVIDIA steering (#336) ----------------------------------------------
+OHIO = "ghcr.io/tuna-os/ohio:stable"
+OHIO_NVIDIA = "ghcr.io/tuna-os/ohio-nvidia:stable"
+RTX_4090, GTX_1650, GTX_1080 = 0x2684, 0x1F82, 0x1B80
+
+
+def pci_device(root, name, vendor, device, pci_class):
+    path = root / name
+    path.mkdir(parents=True)
+    for key, value in (("vendor", vendor), ("device", device), ("class", pci_class)):
+        (path / key).write_text(f"0x{value:0{6 if key == 'class' else 4}x}\n")
+
+
+def ohio_offers(tmp_path, released):
+    """The shipped offers, with ohio-nvidia held or released."""
+    with open(ROOT_CATALOG, encoding="utf-8") as fh:
+        data = json.load(fh)
+    entry = next(e for e in data["entries"] if e["id"] == "ohio-nvidia")
+    entry.pop("held", None)
+    if not released:
+        entry["held"] = "no tag yet"
+    path = tmp_path / "catalog.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return str(path)
+
+
+def test_nvidia_gpus_reads_the_display_controllers(tmp_path):
+    pci_device(tmp_path, "0000:00:02.0", 0x8086, 0xA7A0, 0x030000)  # Intel graphics
+    pci_device(tmp_path, "0000:01:00.0", 0x10DE, RTX_4090, 0x030000)  # VGA
+    pci_device(tmp_path, "0000:01:00.1", 0x10DE, 0x22BA, 0x040300)  # the card's own audio
+    pci_device(tmp_path, "0000:02:00.0", 0x10DE, GTX_1080, 0x030200)  # 3D controller (a laptop)
+    (tmp_path / "0000:03:00.0").mkdir()  # nothing readable
+    pci_device(tmp_path, "0000:04:00.0", 0x10DE, GTX_1650, 0x030000)
+    (tmp_path / "0000:04:00.0" / "device").write_text("garbage")
+    assert nvidia_gpus(str(tmp_path)) == (RTX_4090, GTX_1080)
+    assert nvidia_gpus(str(tmp_path / "missing")) == ()
+
+
+@pytest.mark.skipif(not os.path.exists(FLATPAK_INFO), reason="only the Flatpak sandbox can hide /sys")
+def test_the_sandbox_shows_the_pci_devices():
+    os.listdir(PCI_DEVICES)
+
+
+@pytest.mark.parametrize("gpus, released, warned, nvidia_first, nvidia_warned", [
+    ((), True, False, False, False),
+    ((RTX_4090,), True, True, True, False),
+    ((GTX_1650,), True, True, True, False),
+    ((GTX_1080,), True, True, False, True),
+    ((RTX_4090, GTX_1080), True, True, False, True),
+    ((RTX_4090,), False, True, None, None),
+], ids=["no-nvidia", "rtx", "gtx-16", "older", "mixed", "held"])
+def test_nvidia_computer_is_steered_from_ohio(tmp_path, gpus, released, warned, nvidia_first, nvidia_warned):
+    flow = MigrateFlow()
+    flow.probed(BLUEFIN, load_offers(ohio_offers(tmp_path, released)), nvidia_gpus=gpus)
+    offers = {o.image_ref: o for o in flow.visible_offers}
+    refs = list(offers)
+    warning = flow.gpu_warning(offers[OHIO])
+    assert bool(warning) is warned
+    # Only an Ohio system gets a warning.
+    assert not [ref for ref in refs if ref not in (OHIO, OHIO_NVIDIA) and flow.gpu_warning(offers[ref])]
+    if not released:
+        assert OHIO_NVIDIA not in offers
+        assert "(NVIDIA)" not in warning  # never point at a system that is not in the list
+        return
+    nvidia = offers[OHIO_NVIDIA]
+    assert (refs.index(OHIO_NVIDIA) < refs.index(OHIO)) is nvidia_first
+    assert bool(flow.gpu_warning(nvidia)) is nvidia_warned
+    assert (nvidia.title in warning) is nvidia_first
+    statuses = [o.status for o in flow.visible_offers]
+    assert statuses == sorted(statuses)
+
+
+def test_ohio_warning_does_not_name_the_system_that_runs(tmp_path):
+    """Ohio (NVIDIA) is booted, so it is not in the list."""
+    flow = MigrateFlow()
+    flow.probed(OHIO_NVIDIA, load_offers(ohio_offers(tmp_path, True)), nvidia_gpus=(RTX_4090,))
+    warning = flow.gpu_warning(next(o for o in flow.visible_offers if o.image_ref == OHIO))
+    assert warning and "(NVIDIA)" not in warning
 
 
 def test_classify_failure():
@@ -365,7 +459,9 @@ def host(tmp_path, monkeypatch):
     for name in ("BOOTC", "BOOTED", "PKEXEC", "SCAN", "REBASE", "REBOOT", "DELAY", "ROOT", "WAY_BACK", "UNDO", "COMMIT",
                  "CHANGES", "SOURCE", "READY"):
         monkeypatch.delenv(f"FAKE_HOST_{name}", raising=False)
-    host = Host(flatpak_info=info)
+    pci = tmp_path / "pci"
+    pci.mkdir()
+    host = Host(flatpak_info=info, pci_devices=str(pci))
     host.calls = lambda: [json.loads(line)["argv"] for line in (tmp_path / "host.log").read_text().splitlines()]
     return host
 
@@ -425,6 +521,13 @@ def test_bootc_host_probes_with_root_and_hides_the_booted_image(host, run_until)
     images = [o.image_ref for o in flow.visible_offers]
     assert BLUEFIN not in images and DAKOTA in images
     assert len(images) == len(load_offers()) - 1
+
+
+def test_probe_reads_the_graphics_card(host, run_until, tmp_path):
+    pci_device(tmp_path / "pci", "0000:01:00.0", 0x10DE, RTX_4090, 0x030000)
+    flow, _ctl = probed(host, run_until)
+    assert flow.nvidia_gpus == (RTX_4090,)
+    assert flow.gpu_warning(next(o for o in flow.visible_offers if o.image_ref == OHIO))
 
 
 def test_dismissed_password_prompt_can_be_retried(host, run_until, monkeypatch):

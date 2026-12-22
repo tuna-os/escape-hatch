@@ -116,12 +116,18 @@ host's polkit agent asks for the administrator password.
    to the write mode. A dismissed password prompt shows "Try Again"
    instead.
 2. **Choose**: every entry of `tunaos_media_writer/data/catalog.json` with a
-   `linux` platform block, minus the one whose `imageRef` is the booted image.
+   `linux` platform block and no `held` field, minus the one whose
+   `imageRef` is the booted image.
    The best-proven entries come first: green on Windows, then verified on
    macOS, then the rest. The rest are in a separate "Experimental" group at
    the end, and each one has an "Experimental" tag. A package host sees the
    entries with `"backend": "ostree"` only: the engine has no direct route
-   from a package host to composefs.
+   from a package host to composefs. On a computer with an NVIDIA card (read
+   from `/sys/bus/pci/devices`), Ohio has a warning, here and on the next
+   page: it has no NVIDIA driver. The warning names Ohio (NVIDIA), and the
+   list puts that system before Ohio, only when the app offers it and the card is
+   RTX 20, GTX 16 or newer. With an older card, Ohio (NVIDIA) has the
+   warning too. The user can go on in each case.
    A link (`tunaos-media-writer://migrate?image=ID`, from the Bootables
    site) puts its system on top, in a group of its own. When this computer
    already runs that system, or cannot move to it directly, a message says

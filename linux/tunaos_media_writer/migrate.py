@@ -165,6 +165,8 @@ def scan_progress(line: str) -> int | None:
 DESKTOP_NAMES = {"gnome": "GNOME", "kde": "KDE Plasma", "cosmic": "COSMIC", "niri": "Niri", "xfce": "XFCE"}
 
 TUNAOS_REGISTRY = "ghcr.io/tuna-os/"
+OHIO_REPO = "ghcr.io/tuna-os/ohio"  # no NVIDIA driver
+OHIO_NVIDIA_REPO = "ghcr.io/tuna-os/ohio-nvidia"  # the open driver: Turing and newer
 
 
 @dataclass(frozen=True)
@@ -181,6 +183,12 @@ class Offer:
     status: Status = Status.EXPERIMENTAL
     distinguisher: str = ""  # "Fedora" when another TunaOS image has the same desktop
     backend: str = ""  # "ostree" or "composefs"; a package host can move to ostree only
+
+    @property
+    def repo(self) -> str:
+        """The image without its tag or digest."""
+        parts = _oci_parts(self.image_ref)
+        return parts[0] + parts[1] if parts else self.image_ref
 
     @property
     def tunaos(self) -> bool:
@@ -256,8 +264,9 @@ class PlanResult:
 
 # -- parsers ---------------------------------------------------------
 def load_offers(path: str = CATALOG_PATH) -> list[Offer]:
-    """Every catalog entry that has a `linux` platform block, in catalog
-    order. Raises OSError/ValueError when the file is missing or malformed."""
+    """Every catalog entry that has a `linux` platform block and is not
+    `held`, in catalog order. Raises OSError/ValueError when the file is
+    missing or malformed."""
     with open(path, encoding="utf-8") as fh:
         data = json.load(fh)
     entries = data.get("entries") if isinstance(data, dict) else None
@@ -266,7 +275,7 @@ def load_offers(path: str = CATALOG_PATH) -> list[Offer]:
     offers = []
     for entry in entries:
         linux = entry.get("platforms", {}).get("linux") if isinstance(entry, dict) else None
-        if not isinstance(linux, dict) or not isinstance(linux.get("imageRef"), str):
+        if not isinstance(linux, dict) or not isinstance(linux.get("imageRef"), str) or "held" in entry:
             continue
         offers.append(Offer(
             id=str(entry.get("id", "")),
@@ -455,6 +464,38 @@ def parse_way_back(stdout: str) -> WayBack | None:
     return WayBack(name) if fields.get("Rollback entry") else None
 
 
+PCI_VENDOR_NVIDIA = 0x10DE
+PCI_CLASS_DISPLAY = 0x03
+# The first PCI device id of the Turing family (RTX 20, GTX 16). The open
+# kernel module supports Turing and newer; older cards are below this id.
+# windows/app/gpu_steering.go and bootc-migrate's hardware.rs use the same one.
+NVIDIA_OPEN_FIRST_DEVICE_ID = 0x1E00
+
+
+def nvidia_gpus(pci_devices: str) -> tuple[int, ...]:
+    """The PCI device ids of the NVIDIA display controllers under
+    pci_devices (/sys/bus/pci/devices). Empty when nothing can be read: no
+    steering is better than no list of systems."""
+
+    def read(device: str, name: str) -> int:
+        with open(os.path.join(pci_devices, device, name), encoding="ascii") as fh:
+            return int(fh.read(), 16)
+
+    ids = []
+    try:
+        devices = sorted(os.listdir(pci_devices))
+    except OSError:
+        return ()
+    for device in devices:
+        try:
+            if (read(device, "vendor") == PCI_VENDOR_NVIDIA
+                    and read(device, "class") >> 16 == PCI_CLASS_DISPLAY):
+                ids.append(read(device, "device"))
+        except (OSError, ValueError):
+            continue
+    return tuple(ids)
+
+
 def last_line(lines: list[str]) -> str:
     return next((line.strip() for line in reversed(lines) if line.strip()), "")
 
@@ -480,6 +521,7 @@ class MigrateFlow:
         self.way_back_to: WayBack | None = None  # the old system this computer can go back to
         self.going_back = False  # `bootc-rebase undo` is running
         self.removing = False  # `bootc-rebase commit` is running
+        self.nvidia_gpus: tuple[int, ...] = ()  # PCI device ids, see nvidia_gpus()
         self.linked_image: str = ""  # the image value of a migrate link, until it resolves
         self.linked_switch: str = "keep"  # the link's switch mode; only "keep" exists here
         self.linked_offer: Offer | None = None  # the offer the link resolved to
@@ -523,11 +565,39 @@ class MigrateFlow:
     def visible_offers(self) -> list[Offer]:
         """The offers, minus the image this computer already runs, best
         proven first (catalog order within the same status). A package host
-        can move to an ostree image only."""
+        can move to an ostree image only. When Ohio (NVIDIA) fits the
+        graphics card, it comes before Ohio."""
         offers = [offer for offer in self.offers if offer.image_ref != self.booted]
         if self.host_kind is HostKind.PACKAGE:
             offers = [offer for offer in offers if offer.backend == "ostree"]
-        return sorted(offers, key=lambda offer: offer.status)
+        offers.sort(key=lambda offer: offer.status)
+        repos = [offer.repo for offer in offers]
+        if self._ohio_nvidia_fits and OHIO_REPO in repos and OHIO_NVIDIA_REPO in repos:
+            ohio, nvidia = repos.index(OHIO_REPO), repos.index(OHIO_NVIDIA_REPO)
+            if ohio < nvidia and offers[ohio].status is offers[nvidia].status:
+                offers.insert(ohio, offers.pop(nvidia))
+        return offers
+
+    @property
+    def _ohio_nvidia_fits(self) -> bool:
+        """This computer has NVIDIA graphics, and the driver in Ohio
+        (NVIDIA) supports every card."""
+        return bool(self.nvidia_gpus) and min(self.nvidia_gpus) >= NVIDIA_OPEN_FIRST_DEVICE_ID
+
+    def gpu_warning(self, offer: Offer) -> str:
+        """Why an Ohio system does not match the NVIDIA graphics of this
+        computer, or "". It names Ohio (NVIDIA) only when that system is in
+        the list and fits. A warning, not a refusal: the user can go on."""
+        if not self.nvidia_gpus:
+            return ""
+        if offer.repo == OHIO_NVIDIA_REPO and not self._ohio_nvidia_fits:
+            return strings.MIGRATE_NVIDIA_TOO_OLD
+        if offer.repo != OHIO_REPO:
+            return ""
+        better = next((o for o in self.visible_offers if o.repo == OHIO_NVIDIA_REPO), None)
+        if better is None or not self._ohio_nvidia_fits:
+            return strings.MIGRATE_NO_NVIDIA_DRIVER
+        return f"{strings.MIGRATE_NO_NVIDIA_DRIVER} {strings.MIGRATE_NVIDIA_CHOOSE.format(name=better.title)}"
 
     @property
     def can_reset_desktop(self) -> bool:
@@ -624,12 +694,14 @@ class MigrateFlow:
         self._changed()
 
     def probed(self, booted: str | None, offers: list[Offer], permission_denied: bool = False,
-               package_host: bool = False, way_back: WayBack | None = None) -> None:
+               package_host: bool = False, way_back: WayBack | None = None,
+               nvidia_gpus: tuple[int, ...] = ()) -> None:
         """booted: see booted_image(); None = not a bootc system.
         package_host: not a bootc system, but bootc-rebase found a package
         database, so the direct install is open. way_back: see
-        parse_way_back()."""
+        parse_way_back(). nvidia_gpus: see nvidia_gpus()."""
         self._require(MigrateStep.PROBING)
+        self.nvidia_gpus = nvidia_gpus
         if permission_denied or (booted is None and not package_host):
             self.unavailable = Unavailable.PERMISSION if permission_denied else Unavailable.NOT_BOOTC
             self.step = MigrateStep.UNAVAILABLE

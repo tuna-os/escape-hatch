@@ -70,6 +70,10 @@ class CatalogProjectionTests(unittest.TestCase):
         self.assertEqual(list(images[0])[-1], "minDiskGiB")
         self.assertNotIn("minDiskGiB", images[1])
 
+    def test_a_held_entry_is_not_offered(self):
+        held = dict(entry("ohio-nvidia", "ghcr.io/tuna-os/ohio-nvidia:stable"), held="no :stable tag yet")
+        self.assertEqual([image["id"] for image in catalog.resolve(shared(BLUEFIN, held))], ["bluefin"])
+
     def test_composefs_backend_maps_to_composefs_flag(self):
         dakota = entry("dakota", "ghcr.io/projectbluefin/dakota:stable", backend="composefs",
                        bootloader="systemd-boot")

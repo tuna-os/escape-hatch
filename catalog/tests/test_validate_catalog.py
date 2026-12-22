@@ -198,3 +198,21 @@ def test_windows_min_disk_out_of_range_or_not_an_integer_is_rejected(doc, value)
 def test_min_disk_belongs_to_the_windows_offer_only(doc):
     entry(doc, "bazzite")["platforms"]["linux"]["minDiskGiB"] = 45
     assert any("minDiskGiB" in e for e in errors(doc))
+
+
+def test_held_entry_needs_a_reason(doc):
+    entry(doc, "ohio-nvidia")["held"] = ""
+    assert any("held" in e for e in errors(doc))
+
+
+def test_held_entry_cannot_claim_proof(doc):
+    # A proven image is not one that waits for its first tag.
+    entry(doc, "bluefin")["held"] = "waits for a tag"
+    assert vc.rule_errors(doc)
+
+
+def test_ohio_nvidia_is_an_experimental_twin_of_ohio():
+    base, nvidia = entry(CATALOG, "ohio"), entry(CATALOG, "ohio-nvidia")
+    assert {o["imageRef"] for o in nvidia["platforms"].values()} == {"ghcr.io/tuna-os/ohio-nvidia:stable"}
+    assert nvidia["platforms"]["windows-x86_64"]["status"] == "experimental"
+    assert (nvidia["backend"], nvidia["desktop"]) == (base["backend"], base["desktop"])
