@@ -520,8 +520,9 @@ bind_profile() {
 }
 
 # mkdir_in_home <home> <dir> — create <dir> below <home>, and every missing
-# directory between them, owned by the home's owner. This unit runs as root,
-# so a plain `mkdir -p "$home/.config/gtk-3.0"` on a home with no ~/.config
+# directory between them. Runs as the home's owner (as_home_owner), never as
+# root, so the owner has each directory and no chown is needed. As root, a
+# plain `mkdir -p "$home/.config/gtk-3.0"` on a home with no ~/.config
 # yet left ~/.config root-owned. Every per-user import after it (apps, Office,
 # fonts, SSH, picture, browsers, apply-look, dconf) then could not write there
 # (#73). Bluefin's /etc/skel ships a ~/.config, so only images without one
@@ -537,7 +538,6 @@ mkdir_in_home() {
         path="$path/$part"
         [[ -e "$path" || -L "$path" ]] && continue
         mkdir -- "$path" 2>/dev/null || return 1
-        chown -h --reference="$home" -- "$path" 2>/dev/null || true
     done
 }
 
