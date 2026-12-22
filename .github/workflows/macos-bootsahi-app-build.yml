@@ -95,6 +95,7 @@ jobs:
   #     cannot quietly raise it.
   build:
     runs-on: macos-15
+    timeout-minutes: 5
     if: ${{ !inputs.package_only }}
     env:
       MACOSX_DEPLOYMENT_TARGET: "13.0"
@@ -172,6 +173,7 @@ jobs:
   screenshots:
     needs: build
     runs-on: macos-15
+    timeout-minutes: 5
     env:
       MACOSX_DEPLOYMENT_TARGET: "13.0"
     permissions:

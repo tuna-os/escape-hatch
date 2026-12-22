@@ -26,6 +26,7 @@ jobs:
   # workflows or a locked pin no longer verifies upstream.
   lockfile:
     runs-on: ubuntu-slim
+    timeout-minutes: 5
     permissions:
       contents: read
     env:
@@ -40,6 +41,7 @@ jobs:
   # Security lint for workflows. Fails on any finding.
   zizmor:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       contents: read
     steps:

@@ -85,6 +85,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.deployer == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -124,6 +125,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.app == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -194,6 +196,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.recipe == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -229,6 +232,7 @@ jobs:
   fast:
     name: fast tier (bats + go)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7.0.1
         with: { submodules: recursive, persist-credentials: false }
@@ -287,6 +291,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.migration == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7.0.1
         with: { submodules: recursive, persist-credentials: false }
@@ -303,6 +308,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.partition == 'true'
     runs-on: windows-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -332,6 +338,7 @@ jobs:
   lint:
     name: lint (shellcheck + yamllint)
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7.0.1
         with:

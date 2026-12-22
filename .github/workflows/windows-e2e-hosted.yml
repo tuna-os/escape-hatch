@@ -164,8 +164,10 @@ jobs:
     # Mostly waiting: the e2e job may sit in the runner queue long after this
     # job starts, and its engine comes only after its own setup. A failed e2e
     # job uploads a failure marker and a cancelled run cancels both jobs, so
-    # the wide budget is only ever spent on a queue.
-    timeout-minutes: 280
+    # a long wait is only ever spent on a queue.
+    # p95 36.5 min, that wait included (175 nightly, GUI and matrix jobs,
+    # 2026-11-22..2026-12-22).
+    timeout-minutes: 55
     env:
       NATIVE_SHELL_ARTIFACT: e2e-native-shell-${{ inputs.case_name || 'run' }}-${{ github.run_id }}-${{ github.run_attempt }}
       NATIVE_ENGINE_ARTIFACT: e2e-native-engine-${{ inputs.case_name || 'run' }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -247,7 +249,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           WAIT_RUN_ARTIFACT_PEER: ${{ inputs.native_proof && 'native-shell GUI acceptance' || 'e2e' }}
-        run: bash .github/scripts/wait-run-artifact.sh 14400 "$NATIVE_ENGINE_ARTIFACT"
+        run: bash .github/scripts/wait-run-artifact.sh 2400 "$NATIVE_ENGINE_ARTIFACT"
       - uses: actions/download-artifact@v8.0.2
         with:
           name: ${{ env.NATIVE_ENGINE_ARTIFACT }}
@@ -358,7 +360,8 @@ jobs:
     # hands the package over through artifacts (see native-shell above).
     runs-on: ubuntu-latest
     continue-on-error: ${{ inputs.non_blocking }}
-    timeout-minutes: 330          # under the 6 h hard cap, with headroom
+    # p95 92 min (223 nightly, GUI and matrix jobs, 2026-11-22..2026-12-22).
+    timeout-minutes: 140
     env:
       # Must match the native-shell job's condition: this job waits for it.
       NATIVE: ${{ inputs.gui_frontend == 'native' && (inputs.gui_install || (!inputs.phase3 && inputs.fault_inject == '')) }}

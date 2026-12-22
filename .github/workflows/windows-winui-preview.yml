@@ -188,6 +188,8 @@ jobs:
       matrix:
         os: [ubuntu-latest]
     runs-on: ${{ matrix.os }}
+    # Provisional: p95 not measured yet.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -214,6 +216,7 @@ jobs:
     if: ${{ !inputs.brand }}
     name: Native preview XAML and packaging build
     runs-on: windows-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7.0.1
         with:

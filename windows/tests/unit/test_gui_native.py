@@ -556,10 +556,21 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(text.count(f'WAIT_RUN_ARTIFACT_PEER: {peer}\n'), waits, job)
         self.assertIn("name: ${{ inputs.native_proof && 'native-shell GUI acceptance' || 'e2e' }}", self.job('e2e'))
 
+    def test_each_wait_ends_inside_its_jobs_lowered_cap(self):
+        # A wait that outlives its job is killed with it: no message, and no
+        # failure marker for the peer. Leave 15 minutes for the other steps.
+        for job, ceiling in (('native-shell', 60), ('e2e', 150)):
+            text = self.job(job)
+            cap = int(re.search(r'^    timeout-minutes: (\d+)', text, re.M)[1])
+            self.assertLessEqual(cap, ceiling, job)
+            waits = [int(w) for w in re.findall(r'wait-run-artifact\.sh (\d+) ', text)]
+            self.assertTrue(waits, job)
+            self.assertLessEqual(sum(waits) + 15 * 60, cap * 60, job)
+
     def test_the_installer_is_compiled_on_windows_around_the_e2e_engine(self):
         native = self.job('native-shell')
         self.assertIn('runs-on: windows-latest', native)
-        self.assertIn('wait-run-artifact.sh 14400 "$NATIVE_ENGINE_ARTIFACT"', native)
+        self.assertRegex(native, r'wait-run-artifact\.sh \d+ "\$NATIVE_ENGINE_ARTIFACT"')
         self.assertIn('python tests/e2e/native-package.py check out/native-shell', native)
         self.assertIn('./shell/packaging/compile-preview.ps1 -BrandId $env:BRAND', native)
         # Only an unavailable compiler may fall back, and it says so.
