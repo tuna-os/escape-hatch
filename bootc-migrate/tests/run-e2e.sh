@@ -312,22 +312,60 @@ DISKDUMP
 # completed, no unexpected failed unit, D-Bus and logind answer, the display
 # manager runs, the target's declared accounts exist, and SELinux labels are
 # correct. Exits the run on any failure, unless the second argument is
-# "report": then it only prints, for a baseline of an unmigrated image.
+# "report": then it only prints, for a baseline of an unmigrated image, and
+# keeps the output and status for print_health_baseline.
 assert_system_healthy() {
     step "=== $1: system health ==="
-    local rc=0
-    # pipefail: rc is the remote script's status, not sed's.
+    local rc=0 copy=/dev/null
+    if [ "${2:-}" = "report" ]; then
+        HEALTH_REPORT=$(mktemp)
+        copy=$HEALTH_REPORT
+    fi
+    # pipefail: rc is the remote script's status, not tee's or sed's.
     # Save the script first and run it with no stdin. With `bash -s`, ausearch
     # read the rest of the script as its input, and the check ended early with
     # status 0, whatever it had found.
     ssh $SSH_OPTS root@localhost \
         "f=\$(mktemp) && cat > \"\$f\" && E2E_EXPECT_DM='$E2E_EXPECT_DM' E2E_ALLOWED_FAILED_UNITS='$E2E_ALLOWED_FAILED_UNITS' E2E_ALLOWED_MISLABELED='$E2E_ALLOWED_MISLABELED' bash \"\$f\" </dev/null" \
-        < "$(dirname "$0")/e2e-health.sh" 2>&1 | sed 's/^/[health] /' || rc=$?
+        < "$(dirname "$0")/e2e-health.sh" 2>&1 | tee "$copy" | sed 's/^/[health] /' || rc=$?
+    if [ "${2:-}" = "report" ]; then HEALTH_REPORT_RC=$rc; fi
     if [ "$rc" != 0 ] && [ "${2:-}" = "report" ]; then
         echo "NOTE: baseline health findings above are reported, not asserted"
     elif [ "$rc" != 0 ]; then
         echo "FAIL: the migrated system is not healthy (see the [health] lines above)"
         exit 1
+    fi
+}
+
+# print_health_baseline: repeat the findings of the last "report" health check
+# in a few [baseline] lines, so that they show at the end of a long log.
+# Report only: it never fails the run.
+print_health_baseline() {
+    local max=20 home
+    local -a fails findings
+    echo "[baseline] health findings of $BASE_IMAGE with no migration:"
+    if [ "$HEALTH_REPORT_RC" = 0 ]; then
+        echo "[baseline] no findings"
+        return 0
+    fi
+    # Only the check's own lines start with FAIL:. Quoted journals are indented.
+    mapfile -t fails < <(grep -a '^FAIL:' "$HEALTH_REPORT")
+    mapfile -t findings < <(grep -a '^FAIL:' "$HEALTH_REPORT"
+        sed -n 's/^ *\(Would relabel \/etc\/.* from .* to .*\)/\1/p' "$HEALTH_REPORT")
+    if [ "${#findings[@]}" -gt 0 ]; then
+        printf '[baseline] %s\n' "${findings[@]:0:max}"
+    fi
+    home=$(grep -ac '^ *Would relabel /var/home' "$HEALTH_REPORT" || true)
+    if [ "$home" != 0 ]; then
+        echo "[baseline] $home relabel line(s) under /var/home not shown"
+    fi
+    # e2e-health.sh exits 1 after at least one FAIL line. Anything else means
+    # that it did not run to its end, for example because ssh broke.
+    if [ "$HEALTH_REPORT_RC" != 1 ] || [ "${#fails[@]}" = 0 ]; then
+        echo "[baseline] incomplete: the health check ended with status $HEALTH_REPORT_RC and ${#fails[@]} FAIL line(s)"
+    fi
+    if [ "${#findings[@]}" -gt "$max" ]; then
+        echo "[baseline] cut: $((${#findings[@]} - max)) more finding line(s) in the [health] lines above"
     fi
 }
 
@@ -1105,7 +1143,7 @@ cleanup() {
     exec 9>&- 2>/dev/null || true
     rm -f /tmp/e2e-qemu-stdin 2>/dev/null || true
     rm -f ./test_key ./test_key.pub
-    rm -f "${PACKAGE_CLOUD_INIT_ISO:-}" 2>/dev/null || true
+    rm -f "${PACKAGE_CLOUD_INIT_ISO:-}" "${HEALTH_REPORT:-}" 2>/dev/null || true
 }
 trap cleanup EXIT
 
@@ -2222,6 +2260,7 @@ if [ "$E2E_MODE" = "ostree-rebase-plan" ]; then
         echo "FAIL: expected 'Route: ostree -> ostree via OstreeDeploy' in plan output"
         exit 1
     fi
+    print_health_baseline
     step "=== ostree-rebase-plan PASSED ==="
     exit 0
 fi

@@ -204,6 +204,11 @@ After every reboot into a migrated system, `tests/e2e-health.sh` runs inside the
   The harness records existing mislabeled paths before migration.
   Cells can list globs in `allowed_mislabeled` with a reason.
 
+To tell a migration bug from an image's own bug, dispatch
+`bootc-migrate-e2e-single.yml` with mode `ostree-rebase-plan` and the cell's
+target as `base`. This run checks the image with no migration and does not fail
+on health findings. Read the `[baseline]` lines at the end of the log.
+
 Before each migration, the harness masks `uupd.timer` and
 `fwupd-refresh.timer` on the source. These timers start network updates at
 random times, and the updates can fail in CI or change the deployment. The
