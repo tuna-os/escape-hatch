@@ -13,7 +13,8 @@ name: media-writer-auto-release
 # gate: the commit is still the head of main, every push workflow run on it
 #       is complete and green, no commit status is red or pending, and the
 #       last tag has its GitHub Release. Anything else stops the run; a
-#       pending check only waits for the next trigger.
+#       pending check only waits for the next trigger. When the release of
+#       the last tag failed once, the gate starts release.yml again.
 # tag:  GITHUB_TOKEN tag pushes start no workflows, so this run creates the
 #       tag through the API and then starts release.yml with
 #       workflow_dispatch on the tag ref (dispatch is allowed with
@@ -137,11 +138,35 @@ jobs:
 
           # The last tag must have its release. A tag without one is a
           # release that is running or that failed: never stack a new one on it.
-          if ! gh release view "$LAST_TAG" >/dev/null 2>&1; then
-            busy="$(gh run list --workflow release.yml --branch "$LAST_TAG" --json status \
-              --jq '[.[]|select(.status!="completed")]|length')"
+          # A release that failed once (a timeout, a cancelled run) starts
+          # again by itself, one time. After that a person must look at it.
+          # List the runs before the release: a run that completes between the
+          # two calls then has its release.
+          runs="$(gh run list --workflow release.yml --branch "$LAST_TAG" \
+            --json databaseId,status,conclusion,attempt --jq '
+              [([.[]|select(.status!="completed")]|length),
+               ([.[]|select(.conclusion=="success")]|length),
+               ([.[].attempt]|add // 0),
+               (.[0].databaseId // "<run-id>")] | @tsv')"
+          IFS=$'\t' read -r busy succeeded attempts last_run <<<"$runs"
+          if ! error="$(gh release view "$LAST_TAG" 2>&1 >/dev/null)"; then
+            case "$error" in
+              *"release not found"*) ;;
+              *) stop "cannot read the release of $LAST_TAG: $error" ;;
+            esac
             if [ "$busy" -gt 0 ]; then wait_for "the release of $LAST_TAG is still running"; fi
-            stop "tag $LAST_TAG has no GitHub Release and no running release.yml. Re-run its release (RELEASING.md)."
+            if [ "$succeeded" -gt 0 ]; then
+              stop "release.yml succeeded for $LAST_TAG but its GitHub Release is gone. Check it by hand."
+            fi
+            if [ "$attempts" -gt 1 ]; then
+              stop "tag $LAST_TAG has no GitHub Release after $attempts attempts of release.yml. Look at the failed run, then: gh run rerun $last_run --failed -R $GH_REPO (RELEASING.md)"
+            fi
+            if [ "$DRY_RUN" = true ]; then
+              wait_for "tag $LAST_TAG has no GitHub Release. A run without dry_run starts its release again"
+            fi
+            url="$(.github/scripts/auto-release-start.sh "$LAST_TAG")"
+            echo "::warning::tag $LAST_TAG had no GitHub Release: started release.yml again"
+            wait_for "the release of $LAST_TAG started again: $url"
           fi
 
           # Every workflow run that the push to main started on this commit.
@@ -188,25 +213,15 @@ jobs:
         env:
           SHA: ${{ steps.sha.outputs.sha }}
           TAG: ${{ steps.plan.outputs.tag }}
-          VERSION: ${{ steps.plan.outputs.version }}
         run: |
           set -euo pipefail
           gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$TAG" -f sha="$SHA" >/dev/null
           echo "- tag $TAG → $SHA" >> "$GITHUB_STEP_SUMMARY"
-          since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          gh workflow run release.yml --ref "$TAG" -f dry_run=false -f version="$VERSION"
-          run=""
-          for _ in $(seq 1 30); do
-            sleep 10
-            run="$(gh run list --workflow release.yml --branch "$TAG" --event workflow_dispatch \
-              --json databaseId,createdAt --jq "[.[]|select(.createdAt >= \"$since\")][0].databaseId // empty")"
-            [ -n "$run" ] && break
-          done
-          [ -n "$run" ] || { echo "::error::release.yml did not start for $TAG"; exit 1; }
-          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run"
+          url="$(.github/scripts/auto-release-start.sh "$TAG")"
           echo "- release run: $url" >> "$GITHUB_STEP_SUMMARY"
           # A release takes hours (the macOS and Windows builds), longer than
           # one job may run, so this run does not wait for it. Until the
           # release exists, the gate of every later run waits while
-          # release.yml runs and stops when it has failed.
+          # release.yml runs, starts it again when it failed once, and stops
+          # when it failed again.
           echo "- the release appears at $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG when that run is green" >> "$GITHUB_STEP_SUMMARY"
