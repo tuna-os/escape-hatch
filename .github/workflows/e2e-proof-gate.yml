@@ -24,9 +24,8 @@ permissions:
   pull-requests: read
   actions: read
 
-concurrency:
-  group: e2e-proof-gate-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+# No concurrency group: opening and labelling a PR start two runs at once, and
+# the cancelled one would block the merge after the other has passed.
 
 jobs:
   e2e-proof-gate:
