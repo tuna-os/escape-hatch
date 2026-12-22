@@ -182,16 +182,32 @@ function catalogQualification(entry) {
 // UI control can set it). The grant must name the exact image and, when given,
 // platform of the operation. The build is labelled "diagnostic-unqualified",
 // never becomes "qualified", and never receives a qualificationId.
-// A target on hold has no download here: its live overlay carries an installer
-// with a known defect (scripts/held-targets.json, tunaOS#5971). Escape Hatch
-// and the local command build from the same overlay, so neither is offered in
-// its place. A CI run that qualifies a replacement must still reach the target.
+// A target has no download here when its test failed, when its installer has a
+// known defect, or when nothing has tested it (tunaOS#5971). Escape Hatch and
+// the local command build the same image, so neither is offered in its place.
+// tunaOS computes `offer.app` from the test results at each catalog refresh
+// (its scripts/lib/catalog_offer.py); nobody edits a list. A CI run that
+// qualifies a target must still reach it.
 const HELD_REASON = "installer-predates-tpm-fix";
 const HELD_TEXT = "No download yet. The installer for this image is out of date: it cannot set up automatic disk unlock with the TPM. " +
   "It comes back when a newer installer has passed its tests. Choose another desktop or base for now.";
+const FAILED_TEXT = "No download yet. This image failed its last installation test. " +
+  "It comes back when it passes. Choose another desktop or base for now.";
+const UNTESTED_TEXT = "No download yet. No test has installed this image. Choose another desktop or base for now.";
 function heldText(entry) {
   if (globalThis.__TBOX_DIAGNOSTIC_UNQUALIFIED__ || globalThis.__TBOX_STRICT_OBSERVED__) return null;
-  return entry?.qualification?.reason === HELD_REASON ? HELD_TEXT : null;
+  const app = entry?.offer?.app;
+  // A snapshot from before the test results were part of it.
+  if (!app) return entry?.qualification?.reason === HELD_REASON ? HELD_TEXT : null;
+  if (app.state === "offered") return null;
+  if (app.state === "withheld") return app.reason === HELD_REASON ? HELD_TEXT : FAILED_TEXT;
+  // Not tested as the app builds it. A browser build has its own receipt.
+  return catalogQualification(entry).status === "qualified" ? null : UNTESTED_TEXT;
+}
+// Whether Escape Hatch lists the image without its "untested images" switch.
+function appOffers(entry) {
+  const app = entry?.offer?.app;
+  return !app || app.state === "offered";
 }
 
 function diagnosticUnqualifiedGrant(op) {

@@ -2,7 +2,6 @@
 // generated catalogs, or qualification evidence. Real catalog admission is
 // separately tested without this route.
 const catalog = require('../../app/public/catalog-snapshot.json');
-const held = require('../../scripts/held-targets.json');
 // Serves doc as the deployment's catalog. The page first renders from the copy
 // embedded in app.js, which a deployment keeps equal to catalog-snapshot.json.
 async function serveCatalog(page, doc) {
@@ -14,17 +13,34 @@ async function serveCatalog(page, doc) {
     await route.fulfill({ response, body });
   });
 }
-// The committed catalog with every hold lifted (scripts/held-targets.json), for
-// specs about the default image. held-targets.spec.js tests the holds.
-async function releasedCatalogFixture(page) {
-  const doc = structuredClone(catalog);
+// The committed catalog without the test results of the day: every image is
+// offered. held-targets.spec.js tests what the results change.
+function withoutResults(doc) {
   for (const entry of doc.targets) {
-    if (entry.qualification.reason === held.reason) entry.qualification.reason = 'no-qualification-receipt';
+    delete entry.offer;
+    if (entry.qualification.reason === 'installer-predates-tpm-fix') entry.qualification.reason = 'no-qualification-receipt';
+  }
+  return doc;
+}
+async function releasedCatalogFixture(page) {
+  await serveCatalog(page, withoutResults(structuredClone(catalog)));
+}
+// The committed catalog with made-up test results: `states` maps a targetKey
+// to [state, reason]; every other image passed. No image has a receipt.
+async function offersCatalogFixture(page, states, { generatedAt = new Date().toISOString().replace(/\.\d+Z$/, 'Z') } = {}) {
+  const doc = structuredClone(catalog);
+  doc.generatedAt = generatedAt;
+  for (const entry of doc.targets) {
+    const [state, reason] = states[entry.targetKey] || ['offered', 'test-passed'];
+    entry.offer = { app: { state, reason, evidence: null, related: null, installer: null, imageDigest: entry.facts.digest } };
+    entry.qualification = { browser: null, qualifiedAt: null, receiptDigest: null, resources: null, status: 'unqualified',
+      reason: reason === 'installer-predates-tpm-fix' ? reason : 'no-qualification-receipt' };
   }
   await serveCatalog(page, doc);
+  return doc;
 }
 async function qualifiedCatalogFixture(page) {
-  const doc = structuredClone(catalog);
+  const doc = withoutResults(structuredClone(catalog));
   for (const entry of doc.targets) {
     if (!entry.availability.available) continue;
     const digest = `sha256:${'1'.repeat(64)}`;
@@ -44,4 +60,4 @@ async function qualifiedCatalogFixture(page) {
   await serveCatalog(page, doc);
   return doc;
 }
-module.exports = { serveCatalog, releasedCatalogFixture, qualifiedCatalogFixture };
+module.exports = { serveCatalog, offersCatalogFixture, withoutResults, releasedCatalogFixture, qualifiedCatalogFixture };

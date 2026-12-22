@@ -130,6 +130,9 @@ public enum FlowAction: Equatable, Sendable {
     case selectDesktop(String)
     case selectBase(String)
     case selectPlatform(String)
+    /// One entry of `availableChoices`, by target id.
+    case selectChoice(String)
+    case showUntested(Bool)
     case openRequest(BuildSource)
     /// `--target ID` or tunaos-media-writer://build?target=ID[&cell=…&digest=…]
     /// (see LaunchLink).
@@ -217,6 +220,10 @@ public struct FlowState: Equatable, Sendable {
     public var platform: String
     public var desktopID: String?
     public var baseID: String?
+    /// The exact choice on `baseID`; nil = the best one there.
+    public var targetID: String?
+    /// Step 1 lists images that no test has installed. Off at every start.
+    public var showUntested = false
     /// Systems that are not bootc images, by name. Empty until they are
     /// loaded, and when they could not be.
     public var systems: [OtherSystem] = []
@@ -259,7 +266,8 @@ public struct FlowState: Equatable, Sendable {
 
     private func targets(desktop: String? = nil, base: String? = nil, platform: String? = nil) -> [Catalog.Target] {
         (catalog?.targets ?? []).filter {
-            (desktop == nil || $0.desktop == desktop)
+            (showUntested || !$0.isUntested)
+                && (desktop == nil || $0.desktop == desktop)
                 && (base == nil || $0.base == base)
                 && (platform == nil || $0.platform == platform)
         }
@@ -271,9 +279,25 @@ public struct FlowState: Equatable, Sendable {
     }
 
     public var availableBases: [Catalog.Base] {
-        guard let desktopID else { return [] }
-        let ids = Set(targets(desktop: desktopID, platform: platform).map(\.base))
+        let ids = Set(availableChoices.map(\.base))
         return (catalog?.bases ?? []).filter { ids.contains($0.id) }
+    }
+
+    /// What the base picker lists for the desktop and platform, in base
+    /// order: the standard image of each base and, when they are shown, every
+    /// untested one.
+    public var availableChoices: [Catalog.Target] {
+        guard let desktopID else { return [] }
+        let all = targets(desktop: desktopID, platform: platform)
+        return (catalog?.bases ?? []).flatMap { base -> [Catalog.Target] in
+            let here = all.filter { $0.base == base.id }
+            let standard = here.first(where: \.isStandardGeneric) ?? here.first(where: { !$0.isUntested })
+            return (standard.map { [$0] } ?? []) + here.filter { $0.isUntested && $0.id != standard?.id }
+        }
+    }
+
+    public var hasUntested: Bool {
+        catalog?.targets.contains(where: \.isUntested) ?? false
     }
 
     public var availablePlatforms: [String] {
@@ -285,9 +309,40 @@ public struct FlowState: Equatable, Sendable {
     }
 
     public var selectedTarget: Catalog.Target? {
-        guard let desktopID, let baseID else { return nil }
-        let matches = targets(desktop: desktopID, base: baseID, platform: platform)
-        return matches.first(where: \.isStandardGeneric) ?? matches.first
+        guard let baseID else { return nil }
+        let matches = availableChoices.filter { $0.base == baseID }
+        return matches.first { $0.id == targetID } ?? matches.first { !$0.isUntested } ?? matches.first
+    }
+
+    /// Every image shown for this desktop is untested.
+    public func isUntested(desktop: String) -> Bool {
+        targets(desktop: desktop, platform: platform).allSatisfy(\.isUntested)
+    }
+
+    /// A choice in the base picker: "Fedora 44 · NVIDIA (not tested)".
+    public func label(of target: Catalog.Target) -> String {
+        let base = catalog?.bases.first { $0.id == target.base }?.label ?? target.base
+        return Strings.baseChoice(base: base, variant: target.variant ?? "", untested: target.isUntested)
+    }
+
+    /// The day the test results were read, for people. nil when unknown.
+    public var testedOn: String? {
+        guard let text = catalog?.generatedAt, let date = ISO8601DateFormatter().date(from: text) else { return nil }
+        let formatter = DateFormatter()
+        formatter.dateStyle = .long
+        formatter.timeStyle = .none
+        formatter.timeZone = TimeZone(identifier: "UTC")
+        return formatter.string(from: date)
+    }
+
+    /// The chosen system is not tested. A prepared image that a link names
+    /// has its own signed test receipt, so this is false for it.
+    public var isUntestedSource: Bool {
+        switch source {
+        case .target(let target)?: return target.isUntested
+        case .cell(let target, let ref, _)?: return target.isUntested && ref == target.installer?.ref
+        default: return false
+        }
     }
 
     public var source: BuildSource? {
@@ -353,7 +408,7 @@ public struct FlowState: Equatable, Sendable {
     // MARK: Reducer
 
     private mutating func resolveSelection() {
-        if availableDesktops.isEmpty, let first = catalog?.targets.first(where: \.isStandardGeneric) ?? catalog?.targets.first {
+        if availableDesktops.isEmpty, let first = targets().first(where: \.isStandardGeneric) ?? targets().first {
             platform = first.platform
         }
         let desktops = availableDesktops.map(\.id)
@@ -361,11 +416,17 @@ public struct FlowState: Equatable, Sendable {
             let preferred = defaultParts.desktop
             desktopID = desktops.contains(preferred ?? "") ? preferred : desktops.first
         }
-        let bases = availableBases.map(\.id)
-        if baseID == nil || !bases.contains(baseID!) {
-            let preferred = defaultParts.base
-            baseID = bases.contains(preferred ?? "") ? preferred : bases.first
+        let choices = availableChoices
+        if !choices.contains(where: { $0.id == targetID }) {
+            // The base chosen before, else the default one, else the first: one
+            // with a tested image before one without.
+            let wanted = [baseID, defaultParts.base].compactMap { $0 }
+            let bases = choices.map(\.base)
+            let tested = choices.filter { !$0.isUntested }.map(\.base)
+            baseID = wanted.first(where: { tested.contains($0) }) ?? tested.first
+                ?? wanted.first(where: { bases.contains($0) }) ?? bases.first
         }
+        targetID = selectedTarget?.id
     }
 
     private mutating func resetProgress() {
@@ -408,6 +469,17 @@ public struct FlowState: Equatable, Sendable {
         case .selectBase(let id):
             guard availableBases.contains(where: { $0.id == id }) else { return nil }
             baseID = id
+            targetID = nil
+            targetID = selectedTarget?.id
+
+        case .selectChoice(let id):
+            guard let choice = availableChoices.first(where: { $0.id == id }) else { return nil }
+            baseID = choice.base
+            targetID = id
+
+        case .showUntested(let on):
+            showUntested = on
+            resolveSelection()
 
         case .selectPlatform(let id):
             guard availablePlatforms.contains(id) else { return nil }
@@ -437,8 +509,17 @@ public struct FlowState: Equatable, Sendable {
                 pendingLink = link
                 return nil
             }
+            if let withheld = catalog.withheld?.first(where: { $0.id == link.target }) {
+                linkError = Strings.linkWithheld(reason: withheld.note)
+                return nil
+            }
             guard let target = catalog.targets.first(where: { $0.id == link.target }) else {
                 linkError = Strings.linkUnknownTarget
+                return nil
+            }
+            // A cell has its own signed test receipt.
+            guard showUntested || !target.isUntested || !link.cell.isEmpty else {
+                linkError = Strings.linkUntested
                 return nil
             }
             guard link.cell.isEmpty || LaunchLink.cell(link.cell, isIn: target.image) else {
@@ -448,6 +529,7 @@ public struct FlowState: Equatable, Sendable {
             platform = target.platform
             desktopID = target.desktop
             baseID = target.base
+            targetID = target.id
             request = link.cell.isEmpty
                 ? .target(target)
                 : .cell(target: target, ref: link.cell, digest: link.digest)
@@ -503,11 +585,13 @@ public struct FlowState: Equatable, Sendable {
                 step = .choose
                 request = nil
                 pendingErase = nil
+                resolveSelection()  // a link may have picked a hidden target
             case .done:
                 step = .choose
                 request = nil
                 outcome = nil
                 job = nil
+                resolveSelection()
             case .choose, .progress:
                 break
             }

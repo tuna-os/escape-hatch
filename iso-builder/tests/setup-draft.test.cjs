@@ -4,7 +4,8 @@ const catalog=require('../app/public/guided-catalog');
 const {validFlatpakId}=require('../app/public/builder-config');
 const config=require('../app/public/builder-config.json');
 const metadata=require('../app/public/builder-flavors.json');
-const model=catalog.createModel(require('../app/public/guided-catalog.json'),require('../app/public/catalog-snapshot.json'),config,{flavorMetadata:Object.fromEntries(metadata.flavors.map(item=>[item.id,{desktop:item.desktop,edition:item.edition}])),isOffered:e=>Boolean(e.scheduled||e.availability?.available)});
+const {hiddenLeaves=[],...served}=require('../app/public/guided-catalog.json');
+const model=catalog.createModel({...served,leaves:[...served.leaves,...hiddenLeaves]},require('../app/public/catalog-snapshot.json'),config,{flavorMetadata:Object.fromEntries(metadata.flavors.map(item=>[item.id,{desktop:item.desktop,edition:item.edition}])),isOffered:e=>Boolean(e.scheduled||e.availability?.available)});
 const context={model,experience:'tunaos',catalog,validFlatpakId};
 const value=()=>({version:1,experience:'tunaos',catalogId:model.catalogId,snapshotDigest:model.snapshotDigest,pathId:model.defaultPath,filters:{desktop:'gnome'},leafId:'yellowfin:gnome:linux/amd64/v2',flatpaks:['org.mozilla.firefox'],packages:['vim'],label:'TUNAOS'});
 test('restores only validated catalog choices without a receipt',()=>{

@@ -17,6 +17,10 @@ public sealed partial class MediaWriterView : UserControl
     public MediaWriterView()
     {
         InitializeComponent();
+        WriterUntestedSwitch.Header = MediaWriterText.ShowUntested;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(WriterUntestedSwitch, MediaWriterText.ShowUntested);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(WriterUntestedSwitch, MediaWriterText.ShowUntestedNote);
+        ToolTipService.SetToolTip(WriterUntestedSwitch, MediaWriterText.ShowUntestedNote);
     }
 
     // Starts reading the catalog the first time the mode is shown. Links
@@ -68,6 +72,16 @@ public sealed partial class MediaWriterView : UserControl
                 : model.SelectedImage.Target.Image;
             ToolTipService.SetToolTip(WriterSourceText, source.Length == 0 ? null : source);
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(WriterSourceText, source);
+            // What was tested, or why the image counts as not tested.
+            string note = model.SourceCell.Length != 0 ? "" : model.SelectedImage?.Target.TestNote ?? "";
+            WriterUntestedWarning.Title = MediaWriterText.UntestedWarning;
+            WriterUntestedWarning.Message = note;
+            WriterUntestedWarning.IsOpen = model.SelectedUntested;
+            WriterUntestedWarning.Visibility = model.SelectedUntested ? Visibility.Visible : Visibility.Collapsed;
+            WriterTestNote.Text = string.Join(" ", new[] { model.SelectedUntested ? "" : note, model.TestedOn.Length != 0 ? $"Test results from {model.TestedOn}." : "" }.Where(part => part.Length != 0));
+            WriterTestNote.Visibility = WriterTestNote.Text.Length != 0 ? Visibility.Visible : Visibility.Collapsed;
+            WriterUntestedSwitch.Visibility = model.HasUntested ? Visibility.Visible : Visibility.Collapsed;
+            WriterUntestedSwitch.IsOn = model.ShowUntested;
             if (!ReferenceEquals(shownDrives, model.Drives)) { shownDrives = model.Drives; WriterDriveChoice.ItemsSource = model.Drives; }
             WriterDriveChoice.SelectedItem = model.SelectedDrive;
             WriterDriveStatus.Text = model.ReadingDrives ? "Looking for USB sticks…"
@@ -79,7 +93,7 @@ public sealed partial class MediaWriterView : UserControl
             WriterContinueButton.IsEnabled = model.CanContinue;
 
             if (screen == WriterScreen.Confirm && model.SelectedImage is { } image && model.SelectedDrive is { } drive)
-                WriterEraseWarning.Text = MediaWriterText.EraseWarning(image, drive);
+                WriterEraseWarning.Text = MediaWriterText.EraseWarning(image, drive, model.SelectedUntested);
 
             WriterProgressTitle.Text = model.ProgressTitle;
             WriterProgressMessage.Text = model.ProgressMessage;
@@ -121,6 +135,11 @@ public sealed partial class MediaWriterView : UserControl
     private void ImageChoice_SelectionChanged(object sender, SelectionChangedEventArgs args)
     {
         if (!rendering) flow?.SelectImage((WriterImageChoice.SelectedItem as WriterImage)?.TargetId);
+    }
+
+    private void Untested_Toggled(object sender, RoutedEventArgs args)
+    {
+        if (!rendering) flow?.SetShowUntested(WriterUntestedSwitch.IsOn);
     }
 
     private void DriveChoice_SelectionChanged(object sender, SelectionChangedEventArgs args)

@@ -47,6 +47,7 @@ test('guided desktop and expanded320px layouts capture actual frontend',async({p
  await page.screenshot({path:path.join(dir,'guided-stock-mobile-expanded.png'),fullPage:true});
 });
 test('same-ref platform change clears previous inspection and result identity',async({page})=>{
+ await releasedCatalogFixture(page);
  await guided(page);
  await expect.poll(()=>page.evaluate(()=>guidedModel.leaves.find(l=>l.id==='yellowfin:gnome:linux/amd64/v2')?.selectable)).toBe(true);
  const before=await page.evaluate(()=>{currentOp.ready=true;currentOp.buildResult={test:'stale'};return currentOp.id;});

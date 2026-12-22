@@ -32,5 +32,13 @@ catalog={schemaVersion:1,kind:'guided-image-catalog',catalogId:'stock',generated
 model.validate(catalog,snapshot,{flavorMetadata,isOffered:e=>Boolean(e.scheduled||e.availability?.available)});
 }
 const out=option('--output-dir',root);
-const files={'guided-catalog-omissions.json':JSON.stringify(omitted.sort((a,b)=>a.targetKey.localeCompare(b.targetKey)),null,2)+'\n','guided-catalog.json':JSON.stringify(catalog,null,2)+'\n','guided-catalog-data.js':'// Generated from validated guided catalog inputs; do not edit.\nglobalThis.TBOX_GUIDED_CATALOG = '+JSON.stringify(catalog)+';\nglobalThis.TBOX_FLAVOR_METADATA = '+JSON.stringify(flavorMetadata)+';\n'};
+// Escape Hatch reads guided-catalog.json and offers every leaf in it. So the
+// targets it must not offer (offer.app in the snapshot, tunaOS#5971) are apart
+// in hiddenLeaves, which apps from before that field ignore. The page gets
+// every leaf: it says "No download yet" for them.
+const offerState=new Map(args.includes('--catalog-input')?[]:read(option('--snapshot',path.join(root,'catalog-snapshot.json'))).targets.map(e=>[e.targetKey,e.offer?.app?.state]));
+const hidden=leaf=>offerState.has(leaf.id)&&offerState.get(leaf.id)!==undefined&&offerState.get(leaf.id)!=='offered';
+const hiddenLeaves=catalog.leaves.filter(hidden);
+const forApps=hiddenLeaves.length?{...catalog,leaves:catalog.leaves.filter(leaf=>!hidden(leaf)),hiddenLeaves}:catalog;
+const files={'guided-catalog-omissions.json':JSON.stringify(omitted.sort((a,b)=>a.targetKey.localeCompare(b.targetKey)),null,2)+'\n','guided-catalog.json':JSON.stringify(forApps,null,2)+'\n','guided-catalog-data.js':'// Generated from validated guided catalog inputs; do not edit.\nglobalThis.TBOX_GUIDED_CATALOG = '+JSON.stringify(catalog)+';\nglobalThis.TBOX_FLAVOR_METADATA = '+JSON.stringify(flavorMetadata)+';\n'};
 for(const [name,content]of Object.entries(files)){const file=path.join(out,name);if(args.includes('--check')){if(fs.readFileSync(file,'utf8')!==content)throw Error(`${name} has drifted`);}else fs.writeFileSync(file,content);}

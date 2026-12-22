@@ -261,6 +261,13 @@ signer. An image signed with a key needs the helper on the command line
 The tests use a fake helper. An ISO of a real custom image, built and written
 with this app, is unproven (#212).
 
+## Tested and untested images
+
+Step 1 lists only images that passed an installation test. "Show Untested
+Images" adds the others with "Not tested" and the reason. It is off at each
+start. An image that failed its test is never listed. The helper's `catalog`
+event has the results; see [`../helper/PROTOCOL.md`](../helper/PROTOCOL.md).
+
 ## Links from iso.tunaos.org
 
 `tunaos-media-writer://build?target=ID` (the desktop file registers the

@@ -206,8 +206,31 @@ def test_open_target_before_catalog_waits_then_selects(catalog_event):
 def test_open_target_any_catalog_target(catalog_event):
     flow = Flow()
     flow.catalog_loaded(Catalog.from_event(catalog_event))
+    flow.show_untested = True
     flow.open_target("albacore:gnome-hwe:linux/amd64/v2")
     assert flow.step is Step.DESTINATION and flow.source.target_id == "albacore:gnome-hwe:linux/amd64/v2"
+    assert flow.source.untested  # step 2 and the erase question say so
+
+
+def test_a_link_does_not_go_round_the_switch_for_untested_images(catalog_event):
+    flow = Flow()
+    flow.catalog_loaded(Catalog.from_event(catalog_event))
+    flow.open_target("albacore:gnome-hwe:linux/amd64/v2")
+    assert flow.step is Step.CHOOSE and flow.source is None
+    assert flow.take_notice() is Notice.LINK_UNTESTED
+    # A prepared image named by the link has its own signed test receipt.
+    flow.open_target("albacore:gnome-hwe:linux/amd64/v2", cell="ghcr.io/tuna-os/installer:x")
+    assert flow.step is Step.DESTINATION and not flow.source.untested
+
+
+def test_a_link_to_a_failed_image_is_refused_with_the_reason(catalog_event):
+    flow = Flow()
+    flow.catalog_loaded(Catalog.from_event(catalog_event))
+    flow.show_untested = True
+    (target, note), = flow.catalog.withheld.items()
+    flow.open_target(target)
+    assert flow.step is Step.CHOOSE and flow.source is None
+    assert flow.take_notice() is Notice.LINK_WITHHELD and note in flow.link_message
 
 
 def test_open_unknown_target_selects_nothing(catalog_event):

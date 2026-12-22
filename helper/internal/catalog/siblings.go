@@ -33,6 +33,10 @@ var siblings = []sibling{
 			Hardware:       "generic",
 			Image:          "ghcr.io/tuna-os/ohio:stable",
 			CompressedSize: 5658914817,
+			// The run that published the pinned image installed that image
+			// first; `medium` checks its receipt before the app writes it.
+			Tested:   "passed",
+			TestNote: "This installer passed its installation test on 13 December 2026.",
 			Installer: &Installer{
 				Ref:            "ghcr.io/tuna-os/ohio-installer@sha256:a886d4719f2a6384989471762e52c4cebaa63d3c1d4ab47085bbebd99ec8a7ed",
 				ManifestDigest: "sha256:a886d4719f2a6384989471762e52c4cebaa63d3c1d4ab47085bbebd99ec8a7ed",

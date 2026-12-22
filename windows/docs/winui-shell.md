@@ -263,7 +263,10 @@ with `--events PATH --cancel-file PATH` in
 `%LOCALAPPDATA%\Escape Hatch\runs`:
 
 1. `catalog`, then `drives --exclude <cache>` (unelevated).
-2. The person picks an image and a USB stick and confirms the erase.
+2. The person picks an image and a USB stick and confirms the erase. The list
+   has only images that passed an installation test. "Show untested images"
+   adds the others with "not tested" and the reason. It is off at each start.
+   An image that failed its test is never listed.
 3. `medium --cell REF --out <cache>\staged.img` for a linked cell (the
    manifest must equal the link's `digest`), otherwise
    `build --target ID --out <cache>\staged.iso` (unelevated).
@@ -482,7 +485,9 @@ The test reaches each screen and starts each action with the keyboard only.
 Each control that gets focus must have an accessible name.
 One screen is also shown with the Windows high-contrast setting on.
 The screens are `startup` (the mode page), `system`, `apps`, `account`, `review`,
-`linux-window`, `install-confirm`, `progress`, `done`, `interrupted` (with
+`linux-window`, `install-confirm`, `progress`, `done`, `writer` and
+`writer-untested` (the USB installer, without and with untested images; the
+gallery has no USB stick and writes nothing), `interrupted` (with
 Details open), `manage`, `manage-uninstall-confirm`, `recovery` and
 `startup-high-contrast` (the system step).
 The screenshots and `gallery.json` are in the `winui-native-gallery` artifact, not in git.

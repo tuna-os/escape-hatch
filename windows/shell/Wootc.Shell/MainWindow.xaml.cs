@@ -201,7 +201,12 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     private static MediaWriterFlow CreateWriter(string bootablesRefusal)
     {
         string cache = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Escape Hatch");
+#if NATIVE_GALLERY
+        // The gallery has no helper: a recorded catalog, no USB stick, and no job.
+        var helper = new Wootc.Shell.Gallery.GalleryMediaHelper();
+#else
         var helper = new MediaHelperClient(Path.Combine(AppContext.BaseDirectory, MediaHelperClient.HelperFileName), new SystemHelperProcessLauncher(), Path.Combine(cache, "runs"));
+#endif
         return new MediaWriterFlow(helper, cache, MediaWriterFlow.HostPlatform(), bootablesRefusal);
     }
 

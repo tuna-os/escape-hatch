@@ -133,7 +133,8 @@ private struct WriteChooseView: View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: Metrics.sectionSpacing)],
                   spacing: Metrics.sectionSpacing) {
             ForEach(state.availableDesktops) { desktop in
-                WriteDesktopCard(desktop: desktop, selected: desktop.id == state.desktopID) {
+                WriteDesktopCard(desktop: desktop, selected: desktop.id == state.desktopID,
+                                 untested: state.isUntested(desktop: desktop.id)) {
                     writer.send(.selectDesktop(desktop.id))
                 }
             }
@@ -162,15 +163,39 @@ private struct WriteChooseView: View {
     @ViewBuilder private var options: some View {
         Form {
             Picker(Strings.baseLabel, selection: Binding(
-                get: { state.baseID ?? "" },
-                set: { writer.send(.selectBase($0)) })
+                get: { state.selectedTarget?.id ?? "" },
+                set: { writer.send(.selectChoice($0)) })
             ) {
-                ForEach(state.availableBases) { base in
-                    Text(base.label).tag(base.id)
+                ForEach(state.availableChoices) { target in
+                    Text(state.label(of: target)).tag(target.id)
                 }
             }
             .pickerStyle(.menu)
             .frame(maxWidth: 460)
+
+            // What was tested, or why this image counts as not tested.
+            if let target = state.selectedTarget, let note = target.testNote, !note.isEmpty {
+                Label(note, systemImage: target.isUntested ? "exclamationmark.triangle" : "checkmark.seal")
+                    .font(.callout)
+                    .foregroundStyle(target.isUntested ? Color.orange : Color.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if state.hasUntested {
+                Toggle(isOn: Binding(
+                    get: { state.showUntested },
+                    set: { writer.send(.showUntested($0)) })
+                ) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(Strings.showUntested)
+                        Text(Strings.showUntestedNote).font(.callout).foregroundStyle(.secondary)
+                    }
+                }
+                .toggleStyle(.switch)
+            }
+            if let day = state.testedOn {
+                Text(Strings.testedOn(day)).font(.callout).foregroundStyle(.secondary)
+            }
 
             if state.availablePlatforms.count > 1 {
                 DisclosureGroup(Strings.moreOptions) {
@@ -195,6 +220,8 @@ private struct WriteDesktopCard: View {
     // Qualified: Bootsahi's own `Catalog` is the Mac install catalog.
     let desktop: MediaWriterCore.Catalog.Desktop
     let selected: Bool
+    /// Every image of this desktop is untested.
+    let untested: Bool
     let action: () -> Void
 
     var body: some View {
@@ -202,6 +229,11 @@ private struct WriteDesktopCard: View {
             VStack(alignment: .leading, spacing: Metrics.rowSpacing) {
                 HStack {
                     Text(desktop.label).font(.headline)
+                    if untested {
+                        Text(Strings.notTested)
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    }
                     Spacer()
                     Image(systemName: selected ? "checkmark.circle.fill" : "circle")
                         .foregroundStyle(selected ? Color.accentColor : Color.secondary)
@@ -244,7 +276,9 @@ private struct WriteDestinationView: View {
         case .target(let target)?, .cell(let target, _, _)?:
             let desktop = state.catalog?.desktops.first { $0.id == target.desktop }?.label ?? target.desktop
             let base = state.catalog?.bases.first { $0.id == target.base }?.label ?? target.base
-            return "TunaOS \(desktop) · based on \(base) · \(Strings.platformLabel(target.platform))"
+            // The variant names the computer type itself when that is not the usual one.
+            let detail = [target.variant ?? "", Strings.platformLabel(target.platform)].first { !$0.isEmpty } ?? ""
+            return "TunaOS \(desktop) · based on \(base) · \(detail)"
         case .bootables(_, let displayName, _)?:
             return displayName
         case .system(let system)?:
@@ -288,6 +322,11 @@ private struct WriteDestinationView: View {
                         .textSelection(.enabled)
                         .lineLimit(2)
                         .truncationMode(.middle)
+                }
+                if state.isUntestedSource {
+                    Label(Strings.untestedWarning, systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 if let bootablesNotice {
                     Label(bootablesNotice, systemImage: "exclamationmark.triangle")
@@ -339,6 +378,7 @@ private struct WriteDestinationView: View {
     }
 
     private var eraseMessage: String {
+        if state.isUntestedSource { return "\(Strings.untestedWarning) \(Strings.eraseMessage)" }
         guard let system = state.source?.otherSystem else { return Strings.eraseMessage }
         return "\(Strings.eraseMessage) \(Strings.systemSource(name: system.name, from: system.from))"
     }

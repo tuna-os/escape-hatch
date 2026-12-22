@@ -77,6 +77,16 @@ public struct Catalog: Codable, Equatable, Sendable {
     public var desktops: [Desktop]
     public var bases: [Base]
     public var targets: [Target]
+    /// When the test results of this catalog were read (ISO 8601).
+    public var generatedAt: String?
+    /// Targets that failed their test. Never offered.
+    public var withheld: [Withheld]?
+
+    public struct Withheld: Codable, Equatable, Hashable, Sendable {
+        public var id: String
+        /// The helper's sentence with the reason.
+        public var note: String
+    }
 
     public struct Desktop: Codable, Equatable, Hashable, Identifiable, Sendable {
         public var id: String
@@ -103,6 +113,15 @@ public struct Catalog: Codable, Equatable, Sendable {
         /// catalog carries one. The app fetches it with `medium` instead
         /// of building an ISO for the target. Absent when there is no pin.
         public var installer: InstallerPin?
+        /// "passed" or "untested"; absent when the catalog says nothing
+        /// about tests. A value this app does not know is not a pass.
+        public var tested: String?
+        /// The helper's sentence on what was tested, or why nothing was.
+        public var testNote: String?
+        /// What sets it apart from the standard image ("NVIDIA").
+        public var variant: String?
+
+        public var isUntested: Bool { tested != nil && tested != "passed" }
 
         public var isStandardGeneric: Bool {
             (edition ?? "standard") == "standard" && (hardware ?? "generic") == "generic"

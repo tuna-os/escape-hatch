@@ -26,6 +26,17 @@ public enum Strings {
     public static let chooseTitle = String(localized: "Choose your TunaOS")
     public static let chooseSubtitle = String(localized: "Pick a desktop. You can change the base system below.")
     public static let baseLabel = String(localized: "Base system")
+    // Next to a system in the list that no test has installed.
+    public static let notTested = String(localized: "Not tested")
+    public static func baseChoice(base: String, variant: String, untested: Bool) -> String {
+        let name = variant.isEmpty ? base : "\(base) · \(variant)"
+        return untested ? String(localized: "\(name) (not tested)") : name
+    }
+    public static let showUntested = String(localized: "Show untested images")
+    public static let showUntestedNote = String(localized: "No test has installed these. They may not install or start.")
+    public static func testedOn(_ date: String) -> String {
+        String(localized: "Test results from \(date)")
+    }
     public static let moreOptions = String(localized: "More options")
     public static let computerTypeLabel = String(localized: "Computer type")
     public static let continueButton = String(localized: "Continue")
@@ -41,6 +52,11 @@ public enum Strings {
     public static let linkErrorTitle = String(localized: "Couldn't open that link")
     public static let linkInvalid = String(localized: "That link could not be read.")
     public static let linkUnknownTarget = String(localized: "The system in that link is not available.")
+    /// `reason` is the helper's sentence.
+    public static func linkWithheld(reason: String) -> String {
+        String(localized: "The system in that link is not offered.") + (reason.isEmpty ? "" : " \(reason)")
+    }
+    public static let linkUntested = String(localized: "The system in that link is not tested. Turn on “Show untested images”, then open the link again.")
     public static let linkBusy = String(localized: "Finish or cancel the current job, then open the link again.")
     public static let linkBusyInstall = String(localized: "Finish installing TunaOS on this Mac first, then open the link again.")
 
@@ -76,7 +92,8 @@ public enum Strings {
 
     public static func platformLabel(_ platform: String) -> String {
         switch platform {
-        case "linux/amd64", "linux/amd64/v2": return String(localized: "Intel or AMD PC")
+        case "linux/amd64": return String(localized: "Intel or AMD PC")
+        case "linux/amd64/v2": return String(localized: "Older Intel or AMD PC (x86-64 v2)")
         case "linux/arm64": return String(localized: "ARM PC")
         default: return platform
         }
@@ -97,6 +114,7 @@ public enum Strings {
         String(localized: "Erase \(name) (\(size))?")
     }
     public static let eraseMessage = String(localized: "Everything on it is deleted, and you can't get it back.")
+    public static let untestedWarning = String(localized: "This system is not tested. It may not install or start.")
 
     // 3. Progress
     public static let progressTitleUSB = String(localized: "Creating your USB stick")

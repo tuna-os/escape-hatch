@@ -142,22 +142,26 @@ receipt.
 
 ## Targets on hold
 
-`scripts/held-targets.json` lists targets that must have no browser download
-although they have a valid receipt, with the reason and the issue.
-`scripts/hold-targets.py` marks them unqualified in a snapshot, and the refresh
-workflow runs it before the import. So a refresh cannot offer them again. The
-page shows such a target as "No download yet" and offers no other way to build
-it.
+No list in this repository holds a target back. tunaOS computes a status for
+each target from its test results (`scripts/lib/catalog_offer.py` there), and
+the snapshot carries it as `offer.app`:
 
-To bring one target back:
+| `state` | Escape Hatch | iso.tunaos.org |
+| --- | --- | --- |
+| `offered`: its last test that counts passed | listed | a link to the app; a browser download needs its own receipt |
+| `untested`: no test, a result that is too old, or a pass that does not cover this image | listed only with "Show untested images" on, as "Not tested" | "No download yet", unless it has a browser receipt |
+| `withheld`: the last test failed, or the installer has a known defect | never listed | "No download yet" |
 
-1. Its live overlay is rebuilt with an installer that has the fix.
-2. The strict browser build qualifies it again, and tunaOS commits the receipt.
-3. Delete its line from `held-targets.json`. The next refresh takes the new
-   receipt.
+A target comes back by itself: the next refresh after a passed test offers it.
+A receipt from an overlay whose installer has the known defect does not count
+(`--drop-pre-fix-installers`).
 
-A diagnostic or strict run still reaches a target on hold. The hold is for the
-website only: Escape Hatch offers each available image, qualified or not.
+If the test results cannot be read, the refresh stops and the last snapshot
+stays. It also stops when many targets lose their offer at once. A person
+checks the cause and starts it again with `accept_offer_drop`. The page and the
+apps show the date of the results.
+
+A diagnostic or strict run still reaches a target that is not offered.
 
 ## Cold/warm pair protocol
 

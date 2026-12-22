@@ -14,7 +14,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
 from . import APP_ID, logos, strings
-from .catalog import host_platform
+from .catalog import Target, host_platform
 from .controller import Controller, DriveChoice
 from .custom_image import default_signer
 from .flow import DriveDestination, FileDestination, Flow, Notice, Part, Source, Stage, Step, error_text
@@ -63,6 +63,7 @@ _NOTICES = {
     Notice.CANCELLED: strings.CANCELLED,
     Notice.LINK_INVALID: strings.LINK_INVALID,
     Notice.LINK_UNKNOWN_TARGET: strings.LINK_UNKNOWN_TARGET,
+    Notice.LINK_UNTESTED: strings.LINK_UNTESTED,
     Notice.LINK_BUSY: strings.LINK_BUSY,
     Notice.LINK_CHECKING: strings.LINK_BOOTABLES_CHECKING,
     Notice.IMAGE_BUSY: strings.IMAGE_BUSY,
@@ -164,7 +165,7 @@ class MainWindow(Adw.ApplicationWindow):
         self._rendered_step: Step | None = None
         self._rendered_source: Source | None = None
         self._desktop_ids: list[str] = []
-        self._base_ids: list[str] = []
+        self._choices: list[Target] = []  # the rows of base_row
         self._drive_rows: list[Gtk.Widget] = []
         self._pulse_id = 0
         self.confirm_dialog: Adw.AlertDialog | None = None
@@ -253,10 +254,16 @@ class MainWindow(Adw.ApplicationWindow):
         self.desktop_flow.connect("selected-children-changed", self._on_desktop_selected)
         box.append(self.desktop_flow)
 
-        group = Adw.PreferencesGroup(title=strings.BASE_GROUP)
-        self.base_row = Adw.ComboRow(title=strings.BASE_ROW, model=Gtk.StringList())
-        group.add(self.base_row)
-        box.append(group)
+        self.base_group = Adw.PreferencesGroup(title=strings.BASE_GROUP)
+        # The subtitle says which test passed, or why the image is not tested.
+        self.base_row = Adw.ComboRow(title=strings.BASE_ROW, model=Gtk.StringList(), subtitle_lines=0)
+        self.base_row.connect("notify::selected", self._on_base_selected)
+        self.base_group.add(self.base_row)
+        self.untested_row = Adw.SwitchRow(title=strings.SHOW_UNTESTED, subtitle=strings.SHOW_UNTESTED_SUBTITLE,
+                                          subtitle_lines=0, visible=False)
+        self.untested_row.connect("notify::active", self._on_show_untested)
+        self.base_group.add(self.untested_row)
+        box.append(self.base_group)
 
         others = Adw.PreferencesGroup()
         self.systems_row = Adw.ActionRow(title=strings.SYSTEMS_ROW, subtitle=strings.SYSTEMS_ROW_SUBTITLE,
@@ -414,6 +421,9 @@ class MainWindow(Adw.ApplicationWindow):
                 self.drives_group.set_description(GLib.markup_escape_text(" ".join(filter(None, (about, system.note)))))
             else:
                 self.drives_group.set_description(strings.DRIVES_GROUP_DESCRIPTION)
+            if flow.source is not None and flow.source.untested:
+                self.drives_group.set_description(GLib.markup_escape_text(
+                    f"{strings.ERASE_UNTESTED} {strings.DRIVES_GROUP_DESCRIPTION}"))
             if flow.source != self._rendered_source:
                 self._rendered_source = flow.source
                 if self.systems_dialog is not None:
@@ -438,44 +448,84 @@ class MainWindow(Adw.ApplicationWindow):
         notice = flow.take_notice()
         if self.image_dialog is not None and self._render_own_image(notice):
             return
-        if notice in (Notice.LINK_REFUSED, Notice.IMAGE_REFUSED):
-            # The helper's sentence: why the listing or its image was refused.
+        if notice in (Notice.LINK_REFUSED, Notice.LINK_WITHHELD, Notice.IMAGE_REFUSED):
+            # The helper's sentence: why the system, the listing or its image was refused.
             self.toasts.add_toast(Adw.Toast(title=GLib.markup_escape_text(flow.link_message), timeout=10))
         elif notice is not None:
             self.toasts.add_toast(Adw.Toast(title=_NOTICES[notice]))
 
     def _show_on_choose(self, source: Source | None) -> None:
         """Mirror a linked target on step 1, so Back shows what was picked
-        (when step 1 offers it: a host-platform standard/generic target)."""
+        (when step 1 lists it: a standard target for this computer, or an
+        untested one while those are shown)."""
         catalog = self.flow.catalog
         target = catalog.target(source.target_id) if catalog and source and source.target_id else None
         if target is None or target.desktop not in self._desktop_ids:
             return
-        if catalog.target_for(target.base, target.desktop, self.platform) != target:
+        if target not in catalog.choices_for(target.desktop, self.platform, self.flow.show_untested):
             return
         self.select_desktop(target.desktop)
-        self.base_row.set_selected(self._base_ids.index(target.base))
+        self.base_row.set_selected(self._choices.index(target))
 
     def _fill_choose(self) -> None:
         catalog = self.flow.catalog
         if self.desktop_flow.get_child_at_index(0) is None and catalog is not None:
-            desktops = catalog.desktops_for(self.platform)
-            self._desktop_ids = [d.id for d in desktops]
-            for desktop in desktops:
-                card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-                card.add_css_class("card")
-                card.add_css_class("desktop-card")
-                card.append(_label(desktop.label, "heading", xalign=0))
-                card.append(_label(desktop.description, "dim-label", xalign=0))
-                self.desktop_flow.append(card)
-            default = catalog.default_desktop(self.platform)
-            if default is None:
-                self.continue_button.set_sensitive(False)
+            self.untested_row.set_visible(catalog.has_untested)
+            if catalog.tested_on is not None:
+                shown = GLib.DateTime.new_local(*catalog.tested_on.timetuple()[:3], 0, 0, 0).format("%-d %B %Y")
+                self.base_group.set_description(strings.TESTED_ON.format(date=shown))
+            self._fill_desktops()
+            if not self._desktop_ids:
                 self.toasts.add_toast(Adw.Toast(title=strings.NO_TARGETS_FOR_HOST))
-            else:
-                self.desktop_flow.select_child(self.desktop_flow.get_child_at_index(self._desktop_ids.index(default)))
         self.choose_stack.set_visible_child_name("content")
         self.choose_view.set_reveal_bottom_bars(True)
+
+    def _fill_desktops(self) -> None:
+        """One card for each desktop that has a choice. The selection stays
+        when its desktop does."""
+        catalog, show, before = self.flow.catalog, self.flow.show_untested, self.selected_desktop()
+        self.desktop_flow.remove_all()
+        desktops = catalog.desktops_for(self.platform, show)
+        self._desktop_ids = [d.id for d in desktops]
+        for desktop in desktops:
+            card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            card.add_css_class("card")
+            card.add_css_class("desktop-card")
+            card.append(_label(desktop.label, "heading", xalign=0))
+            card.append(_label(desktop.description, "dim-label", xalign=0))
+            if all(t.untested for t in catalog.choices_for(desktop.id, self.platform, show)):
+                tag = _label(strings.NOT_TESTED, "tag", "caption", xalign=0)
+                tag.set_halign(Gtk.Align.START)
+                card.append(tag)
+            self.desktop_flow.append(card)
+        self.base_row.set_sensitive(bool(desktops))
+        self.continue_button.set_sensitive(bool(desktops))
+        if desktops:
+            self.select_desktop(before if before in self._desktop_ids else catalog.default_desktop(self.platform, show))
+
+    def _on_show_untested(self, row: Adw.SwitchRow, _param) -> None:
+        self.flow.show_untested = row.get_active()
+        if self.flow.catalog is not None:
+            self._fill_desktops()
+            if not self._desktop_ids:
+                self._choices = []
+                self.base_row.set_model(Gtk.StringList())
+
+    def selected_target(self) -> Target | None:
+        index = self.base_row.get_selected()
+        return self._choices[index] if index < len(self._choices) else None
+
+    def _on_base_selected(self, *_args) -> None:
+        target = self.selected_target()
+        self.base_row.set_subtitle(GLib.markup_escape_text(target.note) if target is not None else "")
+
+    def _choice_label(self, target: Target) -> str:
+        base = self.flow.catalog.base(target.base).label
+        if not target.untested:
+            return base
+        if target.variant:
+            base = strings.BASE_VARIANT.format(base=base, variant=target.variant)
+        return strings.BASE_NOT_TESTED.format(base=base)
 
     def selected_desktop(self) -> str | None:
         selected = self.desktop_flow.get_selected_children()
@@ -488,14 +538,14 @@ class MainWindow(Adw.ApplicationWindow):
         catalog, desktop = self.flow.catalog, self.selected_desktop()
         if catalog is None or desktop is None:
             return
-        previous = self._base_ids[self.base_row.get_selected()] if self._base_ids else None
-        bases = catalog.bases_for(desktop, self.platform)
-        self._base_ids = [b.id for b in bases]
-        self.base_row.set_model(Gtk.StringList.new([b.label for b in bases]))
-        keep = catalog.default_base_for(desktop, self.platform, keep=previous)
-        if keep is not None:
-            self.base_row.set_selected(self._base_ids.index(keep))
-        self.continue_button.set_sensitive(bool(bases))
+        previous, show = self.selected_target(), self.flow.show_untested
+        self._choices = catalog.choices_for(desktop, self.platform, show)
+        self.base_row.set_model(Gtk.StringList.new([self._choice_label(t) for t in self._choices]))
+        chosen = catalog.default_choice_for(desktop, self.platform, previous, show)
+        if chosen is not None:
+            self.base_row.set_selected(self._choices.index(chosen))
+        self._on_base_selected()  # the index can be the same as before
+        self.continue_button.set_sensitive(bool(self._choices))
 
     def _render_drives(self, drives: list[DriveChoice]) -> None:
         for row in self._drive_rows:
@@ -658,12 +708,9 @@ class MainWindow(Adw.ApplicationWindow):
 
     # -- actions -----------------------------------------------------
     def _continue(self) -> None:
-        catalog, desktop = self.flow.catalog, self.selected_desktop()
-        if catalog is None or desktop is None or not self._base_ids:
-            return
-        target = catalog.target_for(self._base_ids[self.base_row.get_selected()], desktop, self.platform)
-        if target is not None:
-            self.flow.choose(Source.from_target(catalog, target))
+        target = self.selected_target()
+        if self.flow.catalog is not None and self.selected_desktop() is not None and target is not None:
+            self.flow.choose(Source.from_target(self.flow.catalog, target))
 
     def show_systems(self) -> None:
         """The systems that are not bootc images, in a dialog on step 1.
@@ -834,6 +881,8 @@ class MainWindow(Adw.ApplicationWindow):
     def confirm_erase(self, choice: DriveChoice) -> None:
         source = self.flow.source
         body = strings.ERASE_BODY_CONTENTS.format(summary=choice.summary) if choice.summary else strings.ERASE_BODY
+        if source is not None and source.untested:
+            body = f"{strings.ERASE_UNTESTED} {body}"
         if source is not None and source.cell:
             body = f"{body} {strings.ERASE_CELL.format(digest=source.cell_text)}"
         if source is not None and (source.bootables or source.image):

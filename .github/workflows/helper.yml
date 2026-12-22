@@ -380,10 +380,17 @@ jobs:
           go run ./cmd/build-engine -o "$bin/tunaos-media-engine$ext"
           echo "HELPER=$bin/tunaos-media-helper$ext" >> "$GITHUB_ENV"
 
-      - name: build flounder-sid:xfce:linux/amd64
+      - name: build a TunaOS image (Xfce on Debian Sid when the catalog offers it)
         run: |
           df -h "$RUNNER_TEMP" || true
-          "$HELPER" build --target flounder-sid:xfce:linux/amd64 --out "$RUNNER_TEMP/tunaos.iso" \
+          # The catalog drops an image whose test fails: then build the
+          # smallest other one that it offers and that needs a build.
+          target=$("$HELPER" catalog | jq -r 'select(.event == "catalog") | .targets
+            | map(select(.platform == "linux/amd64" and .tested != "untested" and .installer == null))
+            | sort_by(.id != "flounder-sid:xfce:linux/amd64", .compressedSize) | .[0].id // empty')
+          test -n "$target" || { echo "::error::the catalog offers no image to build"; exit 1; }
+          echo "building $target"
+          "$HELPER" build --target "$target" --out "$RUNNER_TEMP/tunaos.iso" \
             --workdir "$RUNNER_TEMP/work" --events "$RUNNER_TEMP/build.jsonl" 2> "$RUNNER_TEMP/build.log"
           tail -n 1 "$RUNNER_TEMP/build.jsonl" | tee "$RUNNER_TEMP/done.json"
           jq -e '.event == "done" and .bytes > 100000000' "$RUNNER_TEMP/done.json"

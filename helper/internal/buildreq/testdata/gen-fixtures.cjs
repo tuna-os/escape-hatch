@@ -11,11 +11,13 @@ const vm = require('node:vm');
 
 const pub = path.join(__dirname, '../../../../iso-builder/app/public');
 const embedded = path.join(__dirname, '../../catalog/embedded');
-const TARGETS = [
-  'skipjack:gnome:linux/amd64', // browser-qualified
-  'flounder:xfce:linux/amd64',
-  'albacore:gnome-hwe:linux/amd64/v2',
-  'albacore:kde:linux/arm64',
+// One target of each kind. The first ID is used while it fits; a target that
+// the catalog stops offering is replaced, so a refresh never fails on it.
+const KINDS = [
+  { prefer: 'skipjack:gnome:linux/amd64', platform: 'linux/amd64', qualified: true },
+  { prefer: 'flounder:xfce:linux/amd64', platform: 'linux/amd64', qualified: false },
+  { prefer: 'albacore:gnome-hwe:linux/amd64/v2', platform: 'linux/amd64/v2', qualified: false },
+  { prefer: 'albacore:kde:linux/arm64', platform: 'linux/arm64', qualified: false },
 ];
 
 const src = fs.readFileSync(path.join(pub, 'app.js'), 'utf8');
@@ -54,8 +56,20 @@ const context = {
 vm.createContext(context);
 vm.runInContext(code, context);
 
+const leaves = [...guided.leaves, ...(guided.hiddenLeaves || [])];
+const configured = new Set(BUILDER_CONFIG.desktops.map((d) => d.id));
+const fits = (kind) => (entry) => entry.target.platform === kind.platform &&
+  entry.availability?.available === true && !entry.installer && entry.offer?.app?.state !== 'withheld' &&
+  (vm.runInContext('catalogQualification', context)(entry).status === 'qualified') === kind.qualified &&
+  leaves.some((l) => l.id === entry.targetKey && configured.has(l.facets.desktop[0]));
+const TARGETS = KINDS.map((kind) => {
+  const all = catalogSnapshot.targets.filter(fits(kind)).map((e) => e.targetKey).sort();
+  if (!all.length) throw new Error(`the catalog has no ${kind.qualified ? 'browser-qualified' : 'unqualified'} ${kind.platform} target`);
+  return all.includes(kind.prefer) ? kind.prefer : all[0];
+});
+
 const fixtures = TARGETS.map((key) => {
-  const leaf = guided.leaves.find((l) => l.id === key);
+  const leaf = leaves.find((l) => l.id === key);
   const entry = catalogSnapshot.targets.find((t) => t.targetKey === key);
   if (!leaf || !entry) throw new Error(`fixture target ${key} is not in the embedded catalog; pick another`);
   const desktop = leaf.facets.desktop[0];
@@ -72,5 +86,4 @@ const fixtures = TARGETS.map((key) => {
   };
   return { target: key, desktop, request: JSON.parse(JSON.stringify(context.__build())) };
 });
-if (!fixtures.some((f) => f.request.qualificationId)) throw new Error('no fixture target is browser-qualified any more; pick one that is');
 fs.writeFileSync(path.join(__dirname, 'requests.json'), JSON.stringify(fixtures, null, 2) + '\n');

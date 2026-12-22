@@ -72,6 +72,92 @@ final class WriteFlowStateTests: XCTestCase {
         XCTAssertEqual(state.platform, "linux/arm64")
     }
 
+    // MARK: Untested images
+
+    func testUntestedImagesAreHiddenUntilTheSwitchIsOn() throws {
+        var state = try loaded()
+        XCTAssertFalse(state.showUntested)
+        XCTAssertTrue(state.hasUntested)
+        XCTAssertFalse(state.availableChoices.contains(where: \.isUntested))
+        state.reduce(.selectDesktop("xfce"))
+        XCTAssertEqual(state.desktopID, "gnome", "a desktop with only untested images is hidden")
+
+        state.reduce(.showUntested(true))
+        XCTAssertEqual(state.selectedTarget?.id, "yellowfin:gnome:linux/amd64", "the switch changes no choice")
+        XCTAssertEqual(state.availableDesktops.map(\.id), ["gnome", "kde", "niri", "xfce"])
+        XCTAssertTrue(state.isUntested(desktop: "xfce"))
+        XCTAssertFalse(state.isUntested(desktop: "gnome"))
+        XCTAssertEqual(state.availableChoices.map(\.id), [
+            "yellowfin:gnome:linux/amd64", "albacore:gnome:linux/amd64", "albacore:gnome-nvidia:linux/amd64",
+        ])
+        state.reduce(.selectChoice("albacore:gnome-nvidia:linux/amd64"))
+        let target = try XCTUnwrap(state.selectedTarget)
+        XCTAssertEqual(target.id, "albacore:gnome-nvidia:linux/amd64")
+        XCTAssertTrue(state.label(of: target).contains("NVIDIA"))
+        XCTAssertNotNil(target.testNote)
+        XCTAssertTrue(state.isUntestedSource)
+        state.reduce(.continueToDestination)
+        XCTAssertEqual(state.source, .target(target))
+        state.reduce(.back)
+        XCTAssertEqual(state.selectedTarget, target)
+
+        state.reduce(.showUntested(false))
+        XCTAssertEqual(state.selectedTarget?.id, "albacore:gnome:linux/amd64", "back to a tested image on the same base")
+        XCTAssertFalse(state.isUntestedSource)
+    }
+
+    func testSwitchOffLeavesAPlatformWithOnlyUntestedImages() throws {
+        var catalog = try Fixture.catalog
+        catalog.targets.removeAll { $0.platform == "linux/arm64" && !$0.isUntested }
+        var state = FlowState()
+        state.reduce(.catalogLoaded(catalog))
+        XCTAssertEqual(state.availablePlatforms, ["linux/amd64"])
+        state.reduce(.showUntested(true))
+        state.reduce(.selectPlatform("linux/arm64"))
+        XCTAssertEqual(state.selectedTarget?.id, "albacore:gnome:linux/arm64")
+        state.reduce(.showUntested(false))
+        XCTAssertEqual(state.platform, "linux/amd64")
+        XCTAssertEqual(state.selectedTarget?.isUntested, false)
+    }
+
+    /// A catalog without test results behaves as before; a result this app
+    /// does not know is not a pass.
+    func testOnlyAPassCountsAsTested() throws {
+        var target = Catalog.Target(id: "a:gnome:linux/amd64", base: "a", desktop: "gnome", platform: "linux/amd64")
+        XCTAssertFalse(target.isUntested)
+        target.tested = "passed"
+        XCTAssertFalse(target.isUntested)
+        target.tested = "something new"
+        XCTAssertTrue(target.isUntested)
+    }
+
+    func testLinksObeyTheTestResults() throws {
+        let cell = "ghcr.io/tuna-os/albacore-installer:gnome-nvidia"
+        var state = try loaded()
+        state.reduce(link("albacore:gnome-nvidia:linux/amd64"))
+        XCTAssertEqual(state.step, .choose)
+        XCTAssertEqual(state.linkError, Strings.linkUntested)
+
+        state.reduce(.dismissLinkError)
+        state.reduce(link("albacore:gnome-nvidia:linux/amd64", cell: cell))
+        XCTAssertEqual(state.step, .destination, "a prepared image has its own signed test receipt")
+        XCTAssertFalse(state.isUntestedSource)
+        state.reduce(.back)
+        XCTAssertEqual(state.selectedTarget?.isUntested, false, "step 1 does not keep a hidden image")
+
+        state.reduce(.showUntested(true))
+        state.reduce(link("albacore:gnome-nvidia:linux/amd64"))
+        XCTAssertEqual(state.step, .destination)
+        XCTAssertTrue(state.isUntestedSource)
+
+        // A failed image is refused with the switch on too, with the reason.
+        state.reduce(.back)
+        let failed = try XCTUnwrap(state.catalog?.withheld?.first)
+        state.reduce(link(failed.id, cell: cell))
+        XCTAssertEqual(state.step, .choose)
+        XCTAssertEqual(state.linkError?.contains(failed.note), true)
+    }
+
     func testContinueNeedsASource() {
         var state = FlowState()
         XCTAssertNil(state.reduce(.continueToDestination))
