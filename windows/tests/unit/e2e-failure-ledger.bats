@@ -236,16 +236,16 @@ setup() {
     grep -q 'WOOTC_E2E_DRIVE' app/app.go
 }
 
-@test "flake auto-retry: only harness-classified flakes are ever re-dispatched" {
+@test "flake auto-retry: only harness-classified flakes are ever rerun" {
     # Two failure families are infrastructure losing the EVIDENCE channel,
     # not the product failing: QGA going deaf mid-run (#220) and the QEMU
     # serial feed freezing while the guest keeps working (aurora
-    # 32631919777). Those — and ONLY those — earn one automated re-dispatch.
+    # 32631919777). Those — and ONLY those — earn one automated rerun.
     # The day this landed, two real bugs (#263 cert ordering, #264 firmware
     # boot-order leak) wore flake-shaped symptoms; an unclassified red must
     # therefore never be retried, and a retry is a fresh full run, never a
     # weakened gate.
-    local E2E=tests/e2e/run-e2e.sh HOSTED=../.github/workflows/windows-e2e-hosted.yml GUI=../.github/workflows/windows-e2e-gui.yml
+    local E2E=tests/e2e/run-e2e.sh HOSTED=../.github/workflows/windows-e2e-hosted.yml GUI=../.github/workflows/windows-e2e-gui.yml LEDGER=../.github/workflows/windows-soak-ledger.yml
     # 1. The classifier writes a machine-readable verdict; stale verdicts
     #    from a previous run are cleared before this run can fail.
     grep -q 'note_flake()' "$E2E"
@@ -262,12 +262,12 @@ setup() {
     # 3. The reusable workflow surfaces the verdict as an output...
     grep -q 'flake_verdict' "$HOSTED"
     grep -q 'steps.flake.outputs.verdict' "$HOSTED"
-    # 4. ...and the retry job fires only on a FAILED run WITH a verdict, at
-    #    most once (a re-dispatched run carries flake_retry=1 and skips).
-    grep -q "needs.run.result == 'failure'" "$GUI"
-    grep -q "needs.run.outputs.flake_verdict != ''" "$GUI"
-    grep -q 'flake_retry=1' "$GUI"
-    grep -q "inputs.flake_retry == ''" "$GUI"
+    # 4. ...and only a first, RED attempt is ever classified for a rerun.
+    #    The E2E workflow never dispatches itself. The classifier has its own
+    #    tests: .github/scripts/test_e2e_rerun.py.
+    grep -qF '["failure", "timed_out"]' "$LEDGER"
+    grep -q 'workflow_run.run_attempt == 1' "$LEDGER"
+    ! grep -q 'gh workflow run' "$GUI"
     # 5. The green-only publish gate is untouched — retries never publish red.
     grep -q 'name .passed' tests/e2e/publish-visual.sh
 }

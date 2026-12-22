@@ -81,12 +81,12 @@ def install_run(offer):
 
 
 def resolve_entries(shared):
-    """Return (image, backend, install run) for each Windows offer, in catalog order."""
+    """Return (image, backend, install run) for each Windows offer that is not held, in catalog order."""
     require(isinstance(shared, dict) and shared.get("schemaVersion") == 1, "unsupported shared catalog")
     result, ids, refs = [], set(), set()
     for entry in shared.get("entries", []):
         offer = entry["platforms"].get(PLATFORM)
-        if offer is None:
+        if offer is None or "held" in entry:
             continue
         identifier = entry["id"]
         require(identifier not in ids, f"duplicate wootc catalog ID {identifier!r}")

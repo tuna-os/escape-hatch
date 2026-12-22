@@ -21,6 +21,11 @@
 # geoclue.service: tests/e2e-health.sh does not count it when it timed out on
 # a Dakota image (the lock-order bug tuna-os/bootc-migrate#368); it prints a
 # WARNING line instead. Any other geoclue failure still fails the cell.
+#
+# podman-clean-transient.service: tests/e2e-health.sh does not count an
+# exit-code failure whose journal shows podman's busy metacopy-check unlinkat
+# (projectbluefin/media-writer#529); it prints a WARNING line instead. Any
+# other failure of the unit still fails the cell.
 - name: bluefin -> dakota (systemd-boot + composefs)
   base: ghcr.io/ublue-os/bluefin:stable
   target: ghcr.io/projectbluefin/dakota:stable
@@ -285,8 +290,8 @@
   # useful signal, but not a reason to block the OstreeDeploy
   # strategy itself.
   target: ghcr.io/ublue-os/aurora:stable
-  # Display manager tests/e2e-health.sh requires after the reboot.
-  expect_dm: sddm
+  # Aurora moved from sddm to Plasma's own login manager.
+  expect_dm: plasmalogin
   mode: ostree-rebase
   disk_size: 40G
   # #188: this is the only genuinely cross-DE pair in the matrix, so

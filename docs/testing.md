@@ -20,7 +20,8 @@ Scheduled workflows follow the
 `.github/scripts/test_scheduled_workflows.py` checks these rules:
 
 - Scheduled runs of a workflow share one concurrency group and are never
-  cancelled.
+  cancelled. In `windows-soak-ledger.yml` the group is on the `record` job, so
+  that a queued run cannot drop a rerun.
 - Each cron has its own minute and hour, outside 02:00-07:59 UTC. The
   policy's "02-08 UTC" ends at 08:00, so a start at 08:07 is allowed.
   `fork-sync.yml` is the exception: it runs every 6 hours.
@@ -39,3 +40,21 @@ earlier success on the commit does not cover the scheduled run:
 
 `windows-winui-preview.yml` is the one candidate: outside pull requests it
 always packages every brand.
+
+## Reruns of the Windows GUI E2E
+
+A dispatch is not a retry. The policy is in tuna-os/ci#33, and
+`.github/scripts/e2e_rerun.py` applies it to `windows-e2e-gui.yml`:
+
+- **Classify first.** A failed or timed-out job is an infrastructure failure only
+  when the harness wrote a verdict (`qga-channel-lost` or `serial-feed-lost`), or
+  when `.github/flaky-jobs.yml` lists the job. Any other failure is deterministic.
+- **Rerun once.** When every failed job of a first attempt has such a cause, the
+  `rerun-infra-failures` job of `windows-soak-ledger.yml` reruns all jobs. A
+  second red waits for a person.
+- **No dispatch on a deterministic red.** The `dispatch-guard` job refuses a
+  dispatch when the last run of the same commit with the same inputs has a
+  deterministic failure. Push a fix first.
+
+A quarantine entry needs a job, a repository, a tracking issue and an expiry
+date. An expired entry does not count. No entry makes a gate optional.

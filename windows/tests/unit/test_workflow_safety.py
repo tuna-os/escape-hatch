@@ -52,7 +52,8 @@ class WorkflowSafety(unittest.TestCase):
 
     def test_write_permissions_are_scoped_to_publishing_and_retry(self):
         allowed = {'windows-release.yml': {'publish:'},
-                   'windows-e2e-gui.yml': {'publish:', 'flake-retry:'}}
+                   'windows-e2e-gui.yml': {'publish:'},
+                   'windows-soak-ledger.yml': {'record:', 'rerun-infra-failures:'}}
         for name in ('windows-ci.yml', *allowed):
             source = (WORKFLOWS / name).read_text()
             with self.subTest(workflow=name):
@@ -168,6 +169,133 @@ class WorkflowSafety(unittest.TestCase):
         self.assertNotIn('EscapeHatch.msix', check)
         self.assertLess(source.index('- name: keep the unsigned MSIX out of the release'),
                         source.index('- name: check assets and write SHA256SUMS'))
+
+    def show_phase2_verdict(self, record, image='ghcr.io/projectbluefin/dakota:stable', run_id='run1',
+                            safe_logs='success'):
+        """Run the shipped step; return its stdout, outputs and record path."""
+        source = (WORKFLOWS / 'windows-e2e-hosted.yml').read_text()
+        script = block(block(source, '- name: Show Phase-2 bootc verdict'), 'run: |')
+        with tempfile.TemporaryDirectory() as tmp:
+            evidence = Path(tmp) / 'evidence'
+            evidence.mkdir()
+            path = evidence / 'phase2-bootc.txt'
+            if run_id:
+                (evidence / 'run-e2e.current').write_text(f'run_id={run_id}\n')
+                path = evidence / run_id / 'phase2-bootc.txt'
+                path.parent.mkdir()
+            if record is not None:
+                path.write_text(record)
+            output = Path(tmp) / 'output'
+            output.touch()
+            env = {**os.environ, 'E2E_IMAGE': image, 'SAFE_LOGS': safe_logs, 'GITHUB_OUTPUT': str(output),
+                   'GITHUB_STEP_SUMMARY': str(Path(tmp) / 'summary')}
+            result = subprocess.run(['bash', '-e', '-c', script.replace('/tmp/evidence', str(evidence))],
+                                    env=env, cwd=tmp, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            outputs = dict(line.split('=', 1) for line in output.read_text().splitlines())
+            return result.stdout, outputs, str(path)
+
+    def phase2_annotation(self, *lines, **kwargs):
+        """Return the fields of the one annotation the step prints for a Dakota record."""
+        stdout, _, _ = self.show_phase2_verdict('\n'.join((*lines, '')), **kwargs)
+        commands = [x for x in stdout.splitlines() if x.lstrip().startswith('::')]
+        self.assertEqual(len(commands), 1, stdout)
+        return commands[0].split('::', 2)[2].split(';')
+
+    def test_phase2_bootc_verdict_is_an_annotation_and_an_output(self):
+        for verdict, level in (('esp_error_seen', 'warning'), ('inconclusive', 'warning'),
+                               ('not_observed', 'warning'), ('no_esp_error', 'notice')):
+            for switch in ('switch_check_exit=6', 'switch_check=unsupported'):
+                for run_id in ('run1', ''):
+                    with self.subTest(verdict=verdict, switch=switch, run_id=run_id):
+                        record = '\n'.join(('status_exit=0 esp_uuid_error=no',
+                                           'upgrade_exit=5 esp_uuid_error=no',
+                                           f'{switch} esp_uuid_error=no',
+                                           f'phase2_bootc_verdict={verdict}', ''))
+                        stdout, outputs, path = self.show_phase2_verdict(record, run_id=run_id)
+                        self.assertEqual(outputs, {'verdict': verdict, 'record': path})
+                        annotations = [x for x in stdout.splitlines() if x.startswith('::')]
+                        self.assertEqual(len(annotations), 1)
+                        self.assertTrue(annotations[0].startswith(f'::{level} '))
+                        fields = annotations[0].split('::', 2)[2].split(';')
+                        self.assertEqual(fields[:4], [f'phase2_bootc_verdict={verdict}',
+                                                      'status_exit=0', 'upgrade_exit=5', switch])
+                        self.assertNotIn('esp_uuid_error', annotations[0])
+
+    def test_phase2_bootc_verdict_names_the_command_with_the_esp_error(self):
+        status = ('status_exit=1 esp_uuid_error=no', 'status_err=first esp_uuid_error=no',
+                  'status_err=ESP with uuid a not found esp_uuid_error=yes',
+                  'status_err=last esp_uuid_error=no')
+        upgrade = ('upgrade_exit=1 esp_uuid_error=no', 'upgrade_log=one esp_uuid_error=no',
+                   'upgrade_log=two esp_uuid_error=no')
+        unsupported = 'switch_check=unsupported esp_uuid_error=no'
+        verdict = 'phase2_bootc_verdict=esp_error_seen'
+        cases = {
+            'status only': (
+                (*status, *upgrade, 'upgrade_full_log_esp_uuid_error=no', unsupported),
+                ['status_esp_error=yes', 'upgrade_esp_error=no', 'switch_esp_error=not_run',
+                 'status_err=ESP with uuid a not found esp_uuid_error=yes',
+                 'upgrade_log=two esp_uuid_error=no']),
+            'upgrade only': (
+                ('status_exit=0 esp_uuid_error=no', upgrade[0],
+                 'upgrade_log=ESP with uuid b not found esp_uuid_error=yes', upgrade[2],
+                 'upgrade_full_log_esp_uuid_error=yes', unsupported),
+                ['status_esp_error=no', 'upgrade_esp_error=yes', 'switch_esp_error=not_run',
+                 'upgrade_log=ESP with uuid b not found esp_uuid_error=yes']),
+            'switch only': (
+                ('upgrade_full_log_esp_uuid_error=no', 'switch_check_exit=1 esp_uuid_error=no',
+                 'switch_check_full_log_esp_uuid_error=yes'),
+                ['status_esp_error=no', 'upgrade_esp_error=no', 'switch_esp_error=yes']),
+            'result lines missing': (
+                ('status_exit=0 esp_uuid_error=no',),
+                ['status_esp_error=no', 'upgrade_esp_error=unknown', 'switch_esp_error=unknown']),
+        }
+        for name, (record, expected) in cases.items():
+            with self.subTest(name):
+                fields = self.phase2_annotation(*record, verdict)
+                self.assertEqual(fields[fields.index(expected[0]):], expected)
+
+    def test_phase2_bootc_verdict_omits_log_text_that_was_not_sanitized(self):
+        for outcome in ('failure', 'cancelled', 'skipped', ''):
+            with self.subTest(outcome=outcome):
+                text = ';'.join(self.phase2_annotation(
+                    'status_err=secret ESP with uuid esp_uuid_error=yes',
+                    'upgrade_log=secret esp_uuid_error=no', safe_logs=outcome))
+                self.assertIn('status_esp_error=yes', text)
+                for value in ('secret', 'status_err=', 'upgrade_log='):
+                    self.assertNotIn(value, text)
+        step = block((WORKFLOWS / 'windows-e2e-hosted.yml').read_text(),
+                     '- name: Show Phase-2 bootc verdict')
+        self.assertIn('SAFE_LOGS: ${{ steps.safe_logs.outcome }}', step)
+
+    def test_phase2_bootc_verdict_log_text_cannot_start_a_workflow_command(self):
+        attack = 'upgrade_log=x%0A::error::injected\ragain'
+        fields = self.phase2_annotation(attack + ' esp_uuid_error=yes')
+        self.assertEqual(fields[-1],
+                         'upgrade_log=x%250A::error::injectedagain esp_uuid_error=yes')
+        # The cut comes before the escape, so it cannot split an escaped "%25".
+        fields = self.phase2_annotation('upgrade_log=' + '%' * 400 + ' esp_uuid_error=no')
+        self.assertEqual(fields[-1], 'upgrade_log=' + '%25' * (300 - len('upgrade_log=')))
+
+    def test_phase2_bootc_verdict_without_a_usable_record_is_not_observed(self):
+        for record in (None, '', 'phase2_bootc_verdict=../other name\n'):
+            with self.subTest(record=record):
+                stdout, outputs, _ = self.show_phase2_verdict(record)
+                self.assertEqual(outputs['verdict'], 'not_observed')
+                self.assertRegex(stdout, r'(?m)^::warning.*not_observed')
+
+    def test_phase2_bootc_verdict_is_silent_for_other_images(self):
+        stdout, outputs, _ = self.show_phase2_verdict(None, image='ghcr.io/tuna-os/yellowfin:gnome')
+        self.assertEqual(outputs, {})
+        self.assertNotIn('::', stdout)
+
+    def test_phase2_bootc_verdict_names_a_sanitized_artifact(self):
+        source = (WORKFLOWS / 'windows-e2e-hosted.yml').read_text()
+        step = block(source, '- name: Upload Phase-2 bootc verdict')
+        self.assertIn('name: phase2-bootc-verdict-${{ steps.phase2_bootc.outputs.verdict }}-', step)
+        self.assertIn('path: ${{ steps.phase2_bootc.outputs.record }}', step)
+        self.assertIn("steps.safe_logs.outcome == 'success'", step)
+        self.assertIn('id: phase2_bootc', block(source, '- name: Show Phase-2 bootc verdict'))
 
     def test_windows_ci_runs_the_release_first_run_unit_test(self):
         source = (WORKFLOWS / 'windows-ci.yml').read_text()

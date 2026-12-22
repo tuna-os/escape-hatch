@@ -242,7 +242,8 @@ goes for good.
   - BitLocker on C: (only the E2E cell can run it, see below);
   - root.disk on a drive other than C:, if C: does not use BitLocker;
   - an encrypted Linux root;
-  - composefs or systemd-boot (see the next section).
+  - composefs or systemd-boot (see the next section). The app hides the
+    choice when the person selects such a system.
 
 ### A composefs system: Bluefin Dakota (#232)
 
@@ -282,6 +283,18 @@ refuses it for real users. The design is in
 - Refs #417; this does not close it. A live Dakota run must still determine
   whether real `bootc upgrade`/`bootc switch` hit the ESP error; an
   owner-approved upstream report/fix is still required if it appears.
+- The hosted Dakota run now shows the verdict as a run annotation: a notice for
+  `no_esp_error`, a warning for each other verdict. The verdict is also in the
+  name of an artifact, `phase2-bootc-verdict-<verdict>-<case>-<run id>`.
+  The probe is still not a gate. Run 50998827681 (`bluefin-dakota-win11pro`)
+  showed the annotation with the verdict `esp_error_seen`. In that run,
+  `bootc upgrade --check` exited 1, and `bootc switch --check` is unsupported
+  on that image. Which command printed the ESP error is still unproven. The
+  named artifact is also unproven until someone has looked at it.
+- The annotation now also gives the ESP result of each command
+  (`status_esp_error`, `upgrade_esp_error`, `switch_esp_error`) and, if the log
+  sanitizer succeeded, one log line each from `bootc status` and
+  `bootc upgrade --check`. No run has shown these fields yet (unproven).
 - Not done: the native system keeps the deployer kernel. A kernel update of
   the image does not get to the native boot. Phase 2 has the same limit.
 

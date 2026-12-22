@@ -116,30 +116,57 @@ host's polkit agent asks for the administrator password.
    to the write mode. A dismissed password prompt shows "Try Again"
    instead.
 2. **Choose**: every entry of `tunaos_media_writer/data/catalog.json` with a
-   `linux` platform block, minus the one whose `imageRef` is the booted image.
+   `linux` platform block and no `held` field, minus the one whose
+   `imageRef` is the booted image.
    The best-proven entries come first: green on Windows, then verified on
    macOS, then the rest. The rest are in a separate "Experimental" group at
    the end, and each one has an "Experimental" tag. A package host sees the
    entries with `"backend": "ostree"` only: the engine has no direct route
-   from a package host to composefs.
-3. **Check**, unprivileged and side by side: `bootc-rebase scan IMAGE` and
-   `bootc-rebase rebase --target-image IMAGE --plan`. The page shows the
-   verdict as a plain sentence. When the move can go ahead, a "What Will
-   Happen" list follows. It tells the user that files, settings and Flathub
-   apps stay. It also tells that a restart finishes the move, and that the
-   current system stays in the boot menu.
-   The scan reasons and the plan text are under "Technical Details". The
-   verdict is read from the scan's table: `scan --json` (bootc-migrate
-   9803b28) does not carry it. Continue is disabled unless the verdict is
-   YES and the plan's `Route:` is implemented. On a package host, the dry
-   run `rebase --target-image IMAGE --dry-run --accept-cross-base` takes
-   the place of the scan. Its `Package host decision:` line gives the
-   verdict, and its REFUSED or WARNING lines give the reasons. The "What
-   Will Happen" list then adds that programs from the package manager do
-   not move over.
+   from a package host to composefs. On a computer with an NVIDIA card (read
+   from `/sys/bus/pci/devices`), Ohio has a warning, here and on the next
+   page: it has no NVIDIA driver. The warning names Ohio (NVIDIA), and the
+   list puts that system before Ohio, only when the app offers it and the card is
+   RTX 20, GTX 16 or newer. With an older card, Ohio (NVIDIA) has the
+   warning too. The user can go on in each case.
+   A link (`tunaos-media-writer://migrate?image=ID`, from the Bootables
+   site) puts its system on top, in a group of its own. When this computer
+   already runs that system, or cannot move to it directly, a message says
+   so. A link that arrives on the check, review or confirm page of another
+   system goes back to the list.
+3. **Check**, unprivileged and side by side: `bootc-rebase scan --json IMAGE`
+   and `bootc-rebase rebase --target-image IMAGE --target-backend BACKEND
+   --plan`. BACKEND is the `backend` of the catalog entry. Without it the
+   engine takes composefs for every bootc host, and an ostree image such as
+   Aurora goes the wrong route. The scan reads the whole image, so the page
+   shows how much it has read (`[scan] 42%` on stderr).
+   The page shows the verdict as a plain sentence. When the move can go
+   ahead, a "What Will Happen" list follows. It tells the user that files,
+   settings and Flathub apps stay. It also tells that a restart finishes the
+   move, and that the current system stays.
+   "What Is Different" shows what the scan found for this computer:
+   - `desktop_change`: the desktop changes, for example from GNOME to KDE
+     Plasma. A switch puts the settings of the old desktop aside
+     (`--de-migrate`). It is off at first, because the settings are then also
+     missing after a way back. The route from composefs to ostree cannot do
+     it, so the switch does not show there.
+   - `base_change`: the system has another base. The move then gets
+     `--accept-cross-base`; the engine refuses without it.
+   - A `blocking` hardware finding: a part of this computer that works now
+     has no driver in the new system. Continue stays off until the user turns
+     on "Move Anyway" (`--accept-hardware-gaps`).
+
+   The scan reasons and the plan text are under "Technical Details".
+   Continue is disabled unless `compatible` is true and the plan's `Route:`
+   is implemented. On a package host, the dry run `rebase --target-image
+   IMAGE --target-backend ostree --dry-run --accept-cross-base` takes the
+   place of the scan. Its `Package host decision:` line gives the verdict,
+   its REFUSED or WARNING lines give the reasons, and its `[BLOCKING]` lines
+   give the hardware. The "What Will Happen" list then adds that programs
+   from the package manager do not move over.
 4. **Confirm**: the user types the system's name or `migrate`.
-5. **Migrate**: `pkexec bootc-rebase rebase --target-image IMAGE`, stdin
-   `/dev/null`. A package host adds `--accept-cross-base`. No package moves
+5. **Migrate**: `pkexec bootc-rebase rebase --target-image IMAGE
+   --target-backend BACKEND`, stdin `/dev/null`, with the flags from the
+   review. A package host always adds `--accept-cross-base`. No package moves
    over on that route, so Ubuntu to Fedora loses nothing more. A progress
    bar shows four stages (check, download, install, boot menu), which the
    app reads from the tool's output markers (`Pulling`, `[phaseN]`,
@@ -149,9 +176,9 @@ host's polkit agent asks for the administrator password.
    logind). The page also says that the current system stays in the boot
    menu as the previous entry. Any other exit shows a plain reason and the
    next step. The app knows these reasons: no space ("Free up space and try
-   again"), network, and a dismissed password prompt. "Try Again" checks
-   the same system again. The last stderr line is under "Technical
-   Details". When the user quits during the move, the app asks first.
+   again"), network, a missing or unknown signature, and a dismissed password
+   prompt. "Try Again" checks the same system again. The report of the tool,
+   from its last `Error:` line on, is under "Technical Details". When the user quits during the move, the app asks first.
 6. **Go back**: after a package host switched, the app on the new system
    offers the old system again. The probe runs `bootc-rebase status`,
    unprivileged, on a booted bootc system. A `Rollback entry:` line means
@@ -163,6 +190,10 @@ host's polkit agent asks for the administrator password.
    computer. The files in `/home` stay, because both systems use the same
    `/home`. If the command fails, a message tells the user to pick "Previous
    system" in the boot menu.
+   After a move from ostree to composefs, the app offers "Go back" too. It
+   runs `pkexec bootc-rebase rollback --reboot`, which puts the old system
+   first in the boot order of the firmware. The app does not offer to remove
+   the old system there.
    Under it, "Remove NAME" deletes the old system permanently. After a
    confirmation dialog, the app runs `pkexec bootc-rebase commit --apply
    --yes`. That command deletes the old system's own folders and its

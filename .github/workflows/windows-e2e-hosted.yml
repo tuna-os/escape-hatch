@@ -110,9 +110,10 @@ on:
       ref: { type: string, default: '' }
     outputs:
       # Non-empty ONLY when run-e2e.sh classified its own failure as a known
-      # infrastructure flake (qga-channel-lost, serial-feed-lost). Callers may
-      # use it to re-dispatch the same run once; an unclassified failure must
-      # never be retried automatically — the day this was added, two real bugs
+      # infrastructure flake (qga-channel-lost, serial-feed-lost). It
+      # permits one automatic rerun (.github/scripts/e2e_rerun.py, which reads
+      # the verdict steps of the job); an unclassified failure must never be
+      # retried automatically — the day this was added, two real bugs
       # wore flake-shaped symptoms until a human read the serial.
       flake_verdict:
         value: ${{ jobs.e2e.outputs.flake_verdict }}
@@ -843,7 +844,7 @@ jobs:
 
       # Surface the harness's own flake classification (written ONLY when the
       # failure matched a known infra signature — see note_flake in
-      # run-e2e.sh). Callers gate a single automated re-dispatch on this;
+      # run-e2e.sh). A single automatic rerun is gated on this;
       # empty means real failure, never retried.
       - name: Read flake verdict
         id: flake
@@ -852,6 +853,15 @@ jobs:
           v=$(cat tests/e2e/storage/flake-verdict.txt 2>/dev/null | head -1 | tr -cd 'a-z-')
           echo "verdict=$v" >> "$GITHUB_OUTPUT"
           [ -n "$v" ] && echo "::notice::run-e2e.sh classified this failure as a flake: $v" || true
+
+      # The jobs API shows steps but not outputs. .github/scripts/e2e_rerun.py
+      # reads the verdict from the one of these steps that ran.
+      - name: Infrastructure failure - qga-channel-lost
+        if: ${{ always() && steps.flake.outputs.verdict == 'qga-channel-lost' }}
+        run: 'true'
+      - name: Infrastructure failure - serial-feed-lost
+        if: ${{ always() && steps.flake.outputs.verdict == 'serial-feed-lost' }}
+        run: 'true'
 
       - name: Collect evidence
         if: always()
@@ -956,7 +966,11 @@ jobs:
           include-hidden-files: true
 
       - name: Show Phase-2 bootc verdict
+        id: phase2_bootc
         if: always()
+        env:
+          E2E_IMAGE: ${{ inputs.image }}
+          SAFE_LOGS: ${{ steps.safe_logs.outcome }}
         run: |
           run_id=$(sed -n 's/^run_id=//p' /tmp/evidence/run-e2e.current 2>/dev/null | head -1)
           if [ -n "$run_id" ]; then
@@ -968,6 +982,66 @@ jobs:
             cat "$phase2_record"
             cat "$phase2_record" >> "$GITHUB_STEP_SUMMARY"
           fi
+          # Evidence only, never a gate (#417): the annotation and the artifact
+          # name below carry the verdict out of this step's log.
+          if [[ "$E2E_IMAGE" == ghcr.io/projectbluefin/dakota:* ]]; then
+            verdict=$(sed -n 's/^phase2_bootc_verdict=//p' "$phase2_record" 2>/dev/null | tail -1)
+            level=warning
+            case "$verdict" in
+              no_esp_error) level=notice ;;
+              esp_error_seen|inconclusive|not_observed) ;;
+              *) verdict=not_observed ;;
+            esac
+            details=
+            if [ -s "$phase2_record" ]; then
+              # The exit lines carry a fixed "esp_uuid_error=no", so drop it and
+              # name the ESP result of each command instead.
+              esp_result() {
+                sed -nE "s/^$1_full_log_esp_uuid_error=(yes|no)\r?$/\1/p" "$phase2_record" | tail -1
+              }
+              # One log line: the first with the ESP error, else the last one.
+              log_line() {
+                local line
+                line=$(sed -nE "/^$1=.*esp_uuid_error=yes\r?$/{p;q}" "$phase2_record")
+                [ -n "$line" ] || line=$(sed -n "/^$1=/p" "$phase2_record" | tail -1)
+                [ -z "$line" ] || printf '%s\n' "${line:0:300}"
+              }
+              status_esp=no
+              if [ -n "$(sed -nE '/^status_err=.*esp_uuid_error=yes\r?$/p' "$phase2_record")" ]; then
+                status_esp=yes
+              fi
+              upgrade_esp=$(esp_result upgrade)
+              switch_esp=$(esp_result switch_check)
+              if grep -q '^switch_check=unsupported' "$phase2_record"; then
+                switch_esp=not_run
+              fi
+              details=$({
+                sed -nE 's/^((status_exit|upgrade_exit|switch_check(_exit)?)=[^ ]*).*/\1/p' "$phase2_record"
+                echo "status_esp_error=$status_esp"
+                echo "upgrade_esp_error=${upgrade_esp:-unknown}"
+                echo "switch_esp_error=${switch_esp:-unknown}"
+                if [ "$SAFE_LOGS" = success ]; then
+                  log_line status_err
+                  log_line upgrade_log
+                fi
+              } | tr -d '\r' | sed 's/%/%25/g' | paste -sd ';' -)
+            fi
+            echo "::$level title=Phase-2 bootc verdict::phase2_bootc_verdict=$verdict;${details:-no exit lines recorded}"
+            {
+              echo "verdict=$verdict"
+              echo "record=$phase2_record"
+            } >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload Phase-2 bootc verdict
+        # The verdict output is empty for images other than Dakota.
+        if: always() && steps.safe_logs.outcome == 'success' && steps.phase2_bootc.outputs.verdict != ''
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: phase2-bootc-verdict-${{ steps.phase2_bootc.outputs.verdict }}-${{ inputs.case_name || 'run' }}-${{ github.run_id }}
+          path: ${{ steps.phase2_bootc.outputs.record }}
+          retention-days: 14
+          if-no-files-found: warn
 
       - name: Tear down
         if: always()

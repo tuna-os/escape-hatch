@@ -35,7 +35,37 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
   writes. The TunaOS images carry only bundles, so the check refused every one
   of them. It also accepts the workflow that signs Dakota, and the one that
   signs Ohio, each for its own repository only.
+- The first-boot repair of container labels works on a user's podman storage
+  with the file access of the user who owns it, not as root. Before, a user
+  could put a symbolic link in that storage and make the repair change a file
+  that only root can write. The repair also no longer follows a link at the
+  name of its temporary file (Upstream-PR: projectbluefin/media-writer#535).
 
+### Added
+
+- `scan --json` carries the verdict (`compatible`, `issues`) and what the move
+  changes on this host: `base_change` (a run asks for `--accept-cross-base`)
+  and `desktop_change` (`--de-migrate` has something to do). The table shows a
+  `Desktop change:` line.
+- `scan` prints its progress on stderr as `[scan] 42%`.
+
+### Fixed (rollback)
+
+- `rollback` reads the number of the boot entry that it creates when the old
+  one is gone. It took `0000`, which could be any other entry, and so could put
+  the wrong system first.
+
+### Fixed (scan)
+
+- `scan` fetches up to six layers at a time and no longer forces each unpacked
+  layer to the disk. A scan reads the whole image, and a 3.9 GB image took more
+  than ten minutes.
+- `--de-migrate` finds the desktop of the target in the same pass. It read the
+  whole image a second time.
+- A `scan` or a `--dry-run` that a signal stops removes its files from
+  `/var/tmp`, and its downloads end. It left up to 2 GB there each time.
+- A failed layer download is tried three times, and a connection that sends
+  nothing for a minute counts as failed.
 ### Fixed (composefs to ostree)
 - A system account that only the target has now belongs to a group that
   exists. The source's groups keep their ids in the /etc merge, so the
@@ -55,6 +85,13 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
   the object, and it fails when the kernel logged any fs-verity failure
   since the migration started. Both happen before the boot path changes.
 
+### Added (Ohio NVIDIA, #336)
+- The catalog lists Ohio NVIDIA (`ghcr.io/tuna-os/ohio-nvidia:stable`) as
+  unavailable until its first `:stable` tag. A host that has an NVIDIA card or
+  runs an NVIDIA image sees it before Ohio, and the Ohio row says that it has
+  no NVIDIA driver. With a card older than RTX 20 and GTX 16, the Ohio NVIDIA
+  row says that it needs a newer one.
+
 ### Fixed (disk unlock keys, #504)
 - The first-boot unit and `rollback` remove the temporary TPM2 key slot of the
   migration only when the LUKS metadata proves that the recorded slot is still
@@ -65,6 +102,13 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
 - `rollback` now removes a temporary slot that the first-boot unit left.
   Before, the slot stayed on the disk and unlocked it for any boot chain.
   Upstream-PR: projectbluefin/media-writer#519.
+
+### Fixed (Secure Boot key screen, #503)
+- After a missed MokManager screen, the unit in the old system took the
+  "MokNew is empty" message of older mokutil versions for a queued key, so it
+  did not queue the key again and the screen did not come back. It now
+  ignores that message.
+  Upstream-PR: projectbluefin/media-writer#518.
 
 ### Changed (Secure Boot key screen, #167 C2)
 - With Secure Boot on, the end of the migration and the TUI's last screen
@@ -101,6 +145,10 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
 - The Secure Boot preflight now reads the firmware `db`. It looked for it
   under the global variable GUID, where firmware never puts it, so it
   reported "UEFI db unreadable" and checked no loader's signer.
+
+### Fixed (terminal wizard)
+- The wizard shows why a move failed. Long log lines wrapped and pushed the
+  last line, the reason, below the panel.
 
 ### Fixed (containers after the migration, #167 D6)
 - On a target with SELinux disabled, such as Dakota, the first-boot repair

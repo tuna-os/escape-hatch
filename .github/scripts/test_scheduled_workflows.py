@@ -15,6 +15,9 @@ WORKFLOWS = Path(__file__).resolve().parents[1] / "workflows"
 QUIET_HOURS = range(2, 8)
 # Every 6 hours is the policy's own cadence, and one of the four runs is at 06.
 QUIET_HOURS_ALLOWED = {"fork-sync.yml"}
+# The group is on the one job that a scheduled run starts. A workflow-level group
+# could drop a queued rerun-infra-failures job (test_e2e_rerun.py).
+JOB_LEVEL_GROUP = {"windows-soak-ledger.yml": "record"}
 SCHEDULE = {
     "github.event_name": "schedule",
     "github.ref": "refs/heads/main",
@@ -61,20 +64,25 @@ class ScheduledWorkflows(unittest.TestCase):
         }
         self.assertTrue(self.scheduled)
 
-    def concurrency(self, source, key):
+    def concurrency(self, name, key):
+        source = self.scheduled[name]
+        if name in JOB_LEVEL_GROUP:
+            job = re.search(rf"(?m)^  {JOB_LEVEL_GROUP[name]}:\n((?:    .*\n|\n)+)", source)
+            self.assertIsNotNone(job, f"no job {JOB_LEVEL_GROUP[name]}")
+            source = re.sub(r"(?m)^    ", "", job[1])
         block = re.search(r"(?m)^concurrency:\n((?:[ \t]+.*\n|\n)+)", source)
-        self.assertIsNotNone(block, "no workflow-level concurrency")
+        self.assertIsNotNone(block, "no concurrency group")
         value = re.search(rf"(?m)^  {key}: *(.+?)(?: +#.*)?$", block[1])
         self.assertIsNotNone(value, f"no concurrency {key}")
         return evaluate(value[1])
 
     def test_scheduled_runs_share_a_group_and_are_never_cancelled(self):
         groups = {}
-        for name, source in self.scheduled.items():
+        for name in self.scheduled:
             with self.subTest(workflow=name):
-                group = self.concurrency(source, "group")
+                group = self.concurrency(name, "group")
                 self.assertNotIn("RUN_ID", group)
-                self.assertEqual(self.concurrency(source, "cancel-in-progress"), "false")
+                self.assertEqual(self.concurrency(name, "cancel-in-progress"), "false")
                 if "WORKFLOW" not in group:
                     self.assertNotIn(group, groups, f"also the group of {groups.get(group)}")
                     groups[group] = name

@@ -13,7 +13,9 @@ public sealed record ConfigurationImage(string Id, string Name, string ImageRef,
     string Logo = "", string LogoDark = "", string Color = "",
     // Not tested yet: offered only after the person turns on "Show
     // experimental" (#313). Never Admitted; the plan then opts in.
-    bool Experimental = false);
+    bool Experimental = false,
+    // The boot stack: "Replace Windows" depends on it (OffersReplaceWindows).
+    bool ComposeFs = false, string Bootloader = "");
 public sealed record ConfigurationDefaults(int DiskSizeGb, string Encryption, string Bootloader, bool ComposeFs, bool WindowsLook);
 // NewVolume: the install makes a new, unencrypted drive for Linux from free
 // space on the BitLocker drive C: (the engine's new-volume offer).
@@ -24,7 +26,9 @@ public sealed record ConfigurationStorage(string Id, string DriveLetter, string 
 public sealed record ConfigurationApp(string Flatpak, string Name, string DisplayName);
 public sealed record ConfigurationCatalogue(int SchemaVersion, string BrandId, string Source, string MetadataSha256,
     IReadOnlyList<ConfigurationImage> Images, string Channel, bool ExperimentalImages,
-    ConfigurationDefaults Defaults, IReadOnlyList<ConfigurationStorage> Storage, IReadOnlyList<ConfigurationApp>? Apps = null);
+    ConfigurationDefaults Defaults, IReadOnlyList<ConfigurationStorage> Storage, IReadOnlyList<ConfigurationApp>? Apps = null,
+    // The engine's policy: is "Replace Windows" offered, and also for a composefs image?
+    bool ReplaceWindowsOffered = true, bool ReplaceWindowsComposefs = false);
 
 public sealed class InstallDriveMapping
 {
@@ -94,7 +98,14 @@ public sealed class ConsumerConfiguration
     // "Replace Windows" (media-writer#35, stage 1): also set aside space on
     // C: for Linux now. Windows stays until the person is sure. Never chosen
     // for the person; the engine checks the space.
-    public bool ReplaceWindows { get; set; }
+    // It stays off where the form does not offer it.
+    public bool ReplaceWindows { get => replaceWindows; set => replaceWindows = value && OffersReplaceWindows; }
+    private bool replaceWindows;
+    // The engine offers "Replace Windows" by its policy, and for a composefs
+    // or systemd-boot image only when the session allows that too (the
+    // engine's replaceWindowsRefusal).
+    public bool OffersReplaceWindows => catalogue is { ReplaceWindowsOffered: true } &&
+        (catalogue.ReplaceWindowsComposefs || selected is not ({ ComposeFs: true } or { Bootloader: "systemd-boot" }));
     public bool ImageMismatch { get; private set; }
     public ConfigurationImage? SelectedImage => selected;
     public ConfigurationStorage? SelectedStorage => storage;
@@ -259,6 +270,8 @@ public sealed class ConsumerConfiguration
         selected = catalogue?.Images.SingleOrDefault(image => image.Id == id);
         ImageMismatch = false;
         RaiseToImageMinimum();
+        // Another image may not allow the choice made for the last one.
+        if (!OffersReplaceWindows) ReplaceWindows = false;
         if (LinkedImage is not null && selected?.Id != LinkedImage.Id) ClearLink();
         return selected is not null;
     }

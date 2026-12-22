@@ -144,6 +144,11 @@
           "description": "bootc storage backend. composefs-native images need different install handling from classic ostree.",
           "enum": ["ostree", "composefs"]
         },
+        "held": {
+          "description": "Why no app offers this entry yet, for example an image whose tag is not published. Every generator and app skips an entry that has it, on every platform. Delete the field to offer the entry.",
+          "type": "string",
+          "minLength": 1
+        },
         "platforms": {
           "type": "object",
           "additionalProperties": false,
