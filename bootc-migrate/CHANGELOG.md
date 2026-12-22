@@ -46,6 +46,7 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
 - The image list uses the names that upstream uses. `dakota:stable` is now
   "Bluefin", `dakota-nvidia:stable` is "Bluefin NVIDIA" and the Fedora-based
   `bluefin:stable` is "Bluefin Classic". The image references are the same.
+  The messages and the guides use these names too.
 
 ### Added
 

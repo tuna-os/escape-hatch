@@ -468,7 +468,7 @@ pub fn run_rollback(reboot: bool, dry_run: bool) -> Result<()> {
         }
     } else {
         println!(
-            "Reboot now to return to Bluefin OSTree. \
+            "Reboot now to return to the old OSTree system. \
              Run bootc-migrate commit when ready to finalize."
         );
     }
