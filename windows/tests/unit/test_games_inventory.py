@@ -240,6 +240,27 @@ class GamesInventory(unittest.TestCase):
         self.assertEqual(found['Elsewhere']['state'], 'other-drive')
         self.assertIsNone(found['Elsewhere']['path'])
 
+    def test_gog_primary_task_records_how_the_game_starts(self):
+        dosbox = {'isPrimary': True, 'type': 'FileTask', 'path': 'DOSBOX\\dosbox.exe',
+                  'arguments': '-conf "..\\game.conf"', 'workingDir': 'DOSBOX'}
+        for number, (name, task) in enumerate((
+                ('Typed', dosbox),
+                ('Untyped', {k: v for k, v in dosbox.items() if k != 'type'}),
+                ('Web', {**dosbox, 'type': 'URLTask', 'link': 'https://example.invalid'}),
+                ('Odd', {**dosbox, 'arguments': ['-x'], 'workingDir': 3}),
+                ('Bare', {'isPrimary': True, 'path': 'Game.exe'})), 1):
+            self.put(f'GOG Games/{name}/goggame-{number}.info', json.dumps({
+                'gameId': str(number), 'name': name,
+                'playTasks': [{'type': 'FileTask', 'path': 'setup.exe', 'arguments': '-other'}, task]}))
+        found = self.by_title(self.run_inventory())
+        start = {title: (g['executable'], g['arguments'], g['workingDir']) for title, g in found.items()}
+        full = (dosbox['path'], dosbox['arguments'], dosbox['workingDir'])
+        self.assertEqual(start, {
+            'Typed': full, 'Untyped': full, 'Web': (None, None, None),
+            'Odd': (dosbox['path'], None, None), 'Bare': ('Game.exe', None, None)})
+        for title in found:
+            self.assertEqual((found[title]['linuxTarget'], found[title]['needsSignIn']), ('heroic-gog', True))
+
     def test_anti_cheat_and_store_games_are_reported_not_adoptable(self):
         self.seed()
         found = self.by_title(self.run_inventory())

@@ -334,6 +334,15 @@ def gog_info(folder):
     return None
 
 
+def gog_start(info):
+    """executable, arguments and workingDir of the primary play task (null when absent)."""
+    task = next((t for t in info.get('playTasks') or [] if isinstance(t, dict) and t.get('isPrimary')), {})
+    if task.get('type') not in (None, 'FileTask'):  # a URLTask opens a web page
+        task = {}
+    return {field: task[key] if isinstance(task.get(key), str) else None
+            for field, key in (('executable', 'path'), ('arguments', 'arguments'), ('workingDir', 'workingDir'))}
+
+
 def gog(host, profile, note):
     folders = set()
     for root in (('Program Files (x86)', 'GOG Galaxy', 'Games'), ('Program Files', 'GOG Galaxy', 'Games'),
@@ -360,10 +369,9 @@ def gog(host, profile, note):
             continue
         if not info:
             continue
-        tasks = info.get('playTasks') or []
-        primary = next((t for t in tasks if isinstance(t, dict) and t.get('isPrimary')), None)
-        games.append(game(host, 'gog', info.get('name') or folder.name, folder,
-                          launcher_id=info.get('gameId'), executable=(primary or {}).get('path')))
+        record = game(host, 'gog', info.get('name') or folder.name, folder, launcher_id=info.get('gameId'))
+        record.update(gog_start(info))
+        games.append(record)
     return games
 
 
