@@ -43,6 +43,21 @@ podman_build_retry() {
     return 1
 }
 
+# fetch_verified URL SHA256 FILE — download to FILE only if the bytes match.
+# Bounded: an unbounded fetch from a slow mirror hung runs until curl gave up
+# (exit 28) before any test body (39931657846, 39952662292).
+fetch_verified() {
+    local tmp="$3.tmp.$$"
+    if curl --fail --location --connect-timeout 30 --max-time 600 \
+        --retry 5 --retry-delay 10 --retry-all-errors \
+        --output "$tmp" "$1" && echo "$2  $tmp" | sha256sum -c - >&2; then
+        mv -f "$tmp" "$3"
+        return 0
+    fi
+    rm -f "$tmp"
+    return 1
+}
+
 build_boot_artifacts() {
     step "Building deployer initramfs..."
     cd "$REPO_ROOT" || exit 1
@@ -113,15 +128,32 @@ build_boot_artifacts() {
         # The SAME pinned, dual-signed shim the release stages (#322). A
         # harness that proves a 2011-only chain while the release ships a
         # dual-signed one is testing a different product; keep this NVR in
-        # step with .github/workflows/release.yml.
-        _shim_rpm="https://kojipkgs.fedoraproject.org/packages/shim/16.1/7/x86_64/shim-x64-16.1-7.x86_64.rpm"
+        # step with .github/workflows/windows-release.yml.
+        SHIM_NVR="shim-x64-16.1-7.x86_64"
+        SHIM_SHA256="0a119f3488e5da27ca55c1864ee8e131afa5ecf27689385ba09b805eb00dd608"
+        SHIM_RPM="https://kojipkgs.fedoraproject.org/packages/shim/16.1/7/x86_64/${SHIM_NVR}.rpm"
+        # dnf checks no signature on a package it gets by URL: check the bytes
+        # here, then install the local file.
+        _shim_dir=$(mktemp -d)
+        if ! fetch_verified "$SHIM_RPM" "$SHIM_SHA256" "$_shim_dir/shim.rpm"; then
+            rm -rf "$_shim_dir"
+            fail "Shim package unavailable or not the pinned bytes: $SHIM_RPM"
+            exit 1
+        fi
         CID=$(podman create quay.io/fedora/fedora:44 \
-            bash -c "dnf install -y -q '$_shim_rpm' grub2-efi-x64 2>/dev/null && \
+            bash -c "dnf install -y -q /tmp/shim.rpm grub2-efi-x64 2>/dev/null && \
               for f in shimx64.efi mmx64.efi; do \
                 cp /usr/lib/efi/shim/*/EFI/fedora/\$f /tmp/ 2>/dev/null || \
                 cp /boot/efi/EFI/fedora/\$f /tmp/; done && \
               cp /boot/efi/EFI/fedora/grubx64.efi /tmp/ && echo DONE")
-        # The dnf install fetches from koji and the Fedora mirrors. One
+        if ! podman cp "$_shim_dir/shim.rpm" "$CID:/tmp/shim.rpm"; then
+            rm -rf "$_shim_dir"
+            podman rm "$CID" >/dev/null 2>&1 || true
+            fail "Could not copy the shim package into the Fedora container"
+            exit 1
+        fi
+        rm -rf "$_shim_dir"
+        # The dnf install fetches from the Fedora mirrors. One
         # transient fetch failure ended nightly 49479596684 before the
         # install, so retry the whole container a few times.
         for _attempt in 1 2 3; do

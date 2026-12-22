@@ -447,6 +447,8 @@ jobs:
       # Must match the native-shell and native-engine conditions.
       NATIVE: ${{ inputs.gui_frontend == 'native' && (inputs.gui_install || (!inputs.phase3 && inputs.fault_inject == '')) }}
       WOOTC_E2E_NATIVE_PROOF: ${{ inputs.native_proof && '1' || '0' }}
+      # Same pin as QGA_MSI_SHA256 in tests/e2e/run-e2e.sh.
+      QGA_MSI_SHA256: 19dcf8abc30f70c2eb6e87282601fd0476e4e0b19936f63d9c80be30db0796ed
     outputs:
       flake_verdict: ${{ steps.flake.outputs.verdict }}
     steps:
@@ -529,43 +531,33 @@ jobs:
 
       # The QEMU guest agent MSI comes from fedorapeople.org. Fetched fresh on
       # every run with no timeout, a slow mirror killed runs before any test
-      # body (39931657846, 39952662292: curl exit 28). Keep a weekly copy in
-      # the Actions cache and fall back to the last one when the mirror is
-      # down; run-e2e.sh still hashes whatever it ships into the guest.
-      - name: Week of the QEMU guest agent cache
-        id: qga-week
-        run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+      # body (39931657846, 39952662292: curl exit 28). Keep the pinned file in
+      # the Actions cache; run-e2e.sh checks its hash again before it ships it
+      # into the guest.
       - name: Restore the QEMU guest agent MSI
         id: qga-cache
         uses: actions/cache/restore@v6.1.0
         with:
           path: windows/tests/e2e/qga-cache
-          key: qga-msi-${{ runner.os }}-${{ steps.qga-week.outputs.week }}
-          restore-keys: qga-msi-${{ runner.os }}-
+          key: qga-msi-${{ runner.os }}-${{ env.QGA_MSI_SHA256 }}
       - name: Fetch the QEMU guest agent MSI
         if: steps.qga-cache.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           mkdir -p tests/e2e/qga-cache
           msi=tests/e2e/qga-cache/qemu-ga-x86_64.msi
-          if curl --fail --location --connect-timeout 30 --max-time 600 \
-                --retry 5 --retry-delay 10 --retry-all-errors \
-                --output "$msi.tmp" \
-                https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/latest-qemu-ga/qemu-ga-x86_64.msi; then
-            mv "$msi.tmp" "$msi"
-          elif [ -s "$msi" ]; then
-            rm -f "$msi.tmp"
-            echo "::warning::fedorapeople.org unreachable; using the last cached QEMU guest agent MSI"
-          else
-            echo "::error::QEMU guest agent MSI unavailable: fedorapeople.org unreachable and no cached copy"
-            exit 1
-          fi
+          curl --fail --location --connect-timeout 30 --max-time 600 \
+            --retry 5 --retry-delay 10 --retry-all-errors \
+            --output "$msi.tmp" \
+            https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/archive-qemu-ga/qemu-ga-win-110.2.3-2.el10/qemu-ga-x86_64.msi
+          echo "$QGA_MSI_SHA256  $msi.tmp" | sha256sum -c -
+          mv "$msi.tmp" "$msi"
       - name: Save the QEMU guest agent MSI
         if: steps.qga-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6.1.0
         with:
           path: windows/tests/e2e/qga-cache
-          key: qga-msi-${{ runner.os }}-${{ steps.qga-week.outputs.week }}
+          key: qga-msi-${{ runner.os }}-${{ env.QGA_MSI_SHA256 }}
 
       # Ahead of every podman call: the runner's podman is newer than its crun,
       # which makes container CREATE fail (see the action for the full story).
