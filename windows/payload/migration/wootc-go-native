@@ -64,6 +64,81 @@ converted_folders() {
     done
 }
 
+# adopted_games_not_native — one line per adopted game (any
+# ~/.local/share/wootc/games/<id>/state.json) that has no nativeAt yet, whose
+# native/ folder is missing or a link, or whose state cannot be read. Such a
+# game still reads its files from Windows, so removing Windows loses it. A home
+# that cannot be searched also gives a line: "could not look" is not "no games".
+# Only a missing state.json means "not adopted". The file belongs to a user, so
+# a FIFO or link there must neither hold up the check nor pass it.
+# graduate/removewin_games.go has the same rules: change both.
+# Homes: WOOTC_GN_HOME when set, else every /home and /var/home account.
+adopted_games_not_native() {
+    local homes=() h
+    if [[ -n "${WOOTC_GN_HOME:-}" ]]; then
+        homes=("$WOOTC_GN_HOME")
+    else
+        homes=(/home/* /var/home/*)
+    fi
+    for h in "${homes[@]}"; do
+        python3 -I - "$h" <<'PY' || echo "$(basename "$h"): the game check failed to run"
+import json, os, stat, sys
+home = sys.argv[1]
+user = os.path.basename(home.rstrip('/'))
+games = os.path.join(home, '.local/share/wootc/games')
+def unreadable(error):
+    print('%s: cannot look for adopted games, run this as root (%s)' % (user, error))
+def dead_link(path):
+    # True when path is missing because a link on the way to it leads nowhere.
+    part = home
+    for name in os.path.relpath(path, home).split(os.sep):
+        part = os.path.join(part, name)
+        if os.path.islink(part) and not os.path.exists(part):
+            return True
+    return False
+def load(path):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd) as handle:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError('not a regular file')
+        return json.load(handle)
+try:
+    names = sorted(os.listdir(games))
+except (FileNotFoundError, NotADirectoryError):
+    if dead_link(games):
+        print('%s: the games folder is behind a link that leads nowhere' % user)
+    sys.exit(0)
+except OSError as error:
+    unreadable(error)
+    sys.exit(0)
+for name in names:
+    folder = os.path.join(games, name)
+    try:
+        state = load(os.path.join(folder, 'state.json'))
+    except (FileNotFoundError, NotADirectoryError):
+        if dead_link(folder):
+            print('%s: %s — its folder is a link that leads nowhere' % (user, name))
+        continue
+    except PermissionError as error:
+        unreadable(error)
+        continue
+    except (OSError, ValueError, RecursionError):
+        state = None
+    if not isinstance(state, dict):
+        print('%s: %s (%s) — state.json unreadable: run wootc-games-overlay fresh, then prepare, then native' % (user, name, name))
+        continue
+    copied = state.get('nativeAt')
+    if type(copied) is not int or copied <= 0:
+        status = state.get('status')
+        note = '' if status == 'ready' else ' — %s: run wootc-games-overlay %sprepare, then native' % (
+            status, '' if status == 'fresh' else 'fresh, then ')
+        print('%s: %s (%s)%s' % (user, state.get('title') or name, name, note))
+    elif os.path.islink(os.path.join(folder, 'native')) or not os.path.isdir(os.path.join(folder, 'native')):
+        print('%s: %s (%s) — the native copy is missing' % (user, state.get('title') or name, name))
+PY
+    done
+}
+
 # ── plan ────────────────────────────────────────────────────────────────────
 cmd_plan() {
     local src loop hostuuid bootloader
@@ -132,6 +207,18 @@ cmd_check() {
     fi
     local conv; conv=$(converted_folders | wc -l)
     echo "[info] $conv user folder(s) already native"
+    # Adopted games read their files from the Windows drive (the overlay's
+    # lower layer). Removing Windows would take them away.
+    local pending line
+    pending=$(adopted_games_not_native)
+    if [[ -n "$pending" ]]; then
+        while IFS= read -r line; do
+            echo "[block] adopted games not verified native — $line"
+        done <<<"$pending"
+        echo "[block] copy them first: sudo wootc-games-overlay native <linux-user>"
+        echo "[block] or delete a game's folder in ~/.local/share/wootc/games to give it up"
+        ok=1
+    fi
     # Non-destructive NTFS shrink verification (Phase 3-A gate).
     if discover_layout; then
         local shrink_result
@@ -1300,13 +1387,17 @@ cmd_migrate() {
     fi
 
     # Reclaim's hard data-safety gate: never delete Windows while data still
-    # lives only there. Running native + converted folders are preconditions.
+    # lives only there. Running native, converted folders and native
+    # copies of all adopted games are preconditions.
     if [[ "$mode" == "reclaim" ]]; then
         if on_loopback; then
             die "refusing --reclaim: still running from root.disk. Run --dual-boot and reboot native first."
         fi
         [[ "$(converted_folders | wc -l)" -gt 0 ]] \
             || die "refusing --reclaim: no folders verified native (see 'check'). Convert your data first."
+        local pending; pending=$(adopted_games_not_native)
+        [[ -z "$pending" ]] || die "refusing --reclaim: adopted games not verified native (see 'check'):
+$pending"
     fi
 
     echo "── DRY RUN ─────────────────────────────────────────────────────────"
@@ -1347,9 +1438,11 @@ cmd_status() {
     fi
     if command -v btrfs >/dev/null && btrfs subvolume show / >/dev/null 2>&1; then snapshot=1; else snapshot=0; fi
     # reclaim is offered only once native (off loopback) AND at least one folder
-    # is verified native — the same hard gate cmd_migrate enforces.
+    # is verified native AND no adopted game still needs Windows — the same hard
+    # gate cmd_migrate enforces.
     local nconv; nconv=$(converted_folders | grep -c . || true)
-    if [[ "$loop" == 0 && "${nconv:-0}" -gt 0 ]]; then reclaim_ok=1; else reclaim_ok=0; fi
+    reclaim_ok=0
+    if [[ "$loop" == 0 && "${nconv:-0}" -gt 0 && -z "$(adopted_games_not_native)" ]]; then reclaim_ok=1; fi
 
     # Non-destructive NTFS shrink analysis for the GUI (Phase 3-A).
     local shrink_ok=0 shrink_gib=0 shrink_diag=""
