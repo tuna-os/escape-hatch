@@ -257,8 +257,11 @@ assert_system_healthy() {
     step "=== $1: system health ==="
     local rc=0
     # pipefail: rc is the remote script's status, not sed's.
+    # Save the script first and run it with no stdin. With `bash -s`, ausearch
+    # read the rest of the script as its input, and the check ended early with
+    # status 0, whatever it had found.
     ssh $SSH_OPTS root@localhost \
-        "E2E_EXPECT_DM='$E2E_EXPECT_DM' E2E_ALLOWED_FAILED_UNITS='$E2E_ALLOWED_FAILED_UNITS' E2E_ALLOWED_MISLABELED='$E2E_ALLOWED_MISLABELED' bash -s" \
+        "f=\$(mktemp) && cat > \"\$f\" && E2E_EXPECT_DM='$E2E_EXPECT_DM' E2E_ALLOWED_FAILED_UNITS='$E2E_ALLOWED_FAILED_UNITS' E2E_ALLOWED_MISLABELED='$E2E_ALLOWED_MISLABELED' bash \"\$f\" </dev/null" \
         < "$(dirname "$0")/e2e-health.sh" 2>&1 | sed 's/^/[health] /' || rc=$?
     if [ "$rc" != 0 ] && [ "${2:-}" = "report" ]; then
         echo "NOTE: baseline health findings above are reported, not asserted"
@@ -2573,11 +2576,19 @@ CROSSFIX
         REMAP_SPEC=$(echo "$GATE_OUT" | sed -nE \
             's/^[[:space:]]*([^[:space:]]+)[[:space:]]+(uid|gid)[[:space:]]+([0-9]+)[[:space:]]+->[[:space:]]+([0-9]+)$/\1 \2 \3 \4/p' \
             | head -1)
-        if [ -z "$REMAP_SPEC" ]; then
+        if [ -z "$REMAP_SPEC" ] && [ "${E2E_DE_MIGRATE:-0}" = "1" ]; then
+            # Bluefin and Aurora can agree on every system account. This cell
+            # is about the desktop, so go on; the cells without --de-migrate
+            # still have to find an account and prove the remap.
+            echo "NOTE: no divergent system account; the remap is NOT exercised here."
+            CROSS_BASE_EXECUTED=0
+        elif [ -z "$REMAP_SPEC" ]; then
             echo "FAIL: cross-base pair has no divergent system account to seed."
             echo "      The remap apply path would remain untested."
             exit 1
         fi
+    fi
+    if [ "${CROSS_BASE_EXECUTED:-0}" = "1" ]; then
         read -r REMAP_NAME REMAP_KIND REMAP_OLD REMAP_NEW <<<"$REMAP_SPEC"
         step "=== ostree-rebase: seeding remap + /etc conflict fixtures (#187) ==="
         ssh $SSH_OPTS root@localhost \

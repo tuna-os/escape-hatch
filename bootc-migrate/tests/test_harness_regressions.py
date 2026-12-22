@@ -13,6 +13,26 @@ HARNESS = (ROOT / "tests/run-e2e.sh").read_text()
 
 
 class HarnessRegressions(unittest.TestCase):
+    def test_a_tool_that_reads_stdin_cannot_end_the_health_check(self):
+        # The real assert_system_healthy, with ssh replaced by a local shell
+        # and a health script whose first command drains stdin, as ausearch does.
+        start = HARNESS.index("assert_system_healthy() {")
+        function = HARNESS[start : HARNESS.index("\n}\n", start) + 3]
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, "e2e-health.sh").write_text("cat >/dev/null\necho reached\nexit 1\n")
+            script = Path(directory, "run.sh")
+            script.write_text(
+                "set -euo pipefail\n"
+                "SSH_OPTS= E2E_EXPECT_DM= E2E_ALLOWED_FAILED_UNITS= E2E_ALLOWED_MISLABELED=\n"
+                'step() { :; }\nssh() { bash -c "${@: -1}"; }\n'
+                + function
+                + "assert_system_healthy test\necho PASSED\n"
+            )
+            result = subprocess.run(["bash", str(script)], capture_output=True, text=True, check=False)
+        self.assertIn("[health] reached", result.stdout)
+        self.assertNotIn("PASSED", result.stdout)
+        self.assertEqual(result.returncode, 1)
+
     def test_cloud_init_package_names_match_the_base(self):
         # Execute the real distro selection and real cloud-config heredoc,
         # without downloading or modifying a disk.
