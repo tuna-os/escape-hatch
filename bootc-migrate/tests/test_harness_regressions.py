@@ -4,6 +4,7 @@ import configparser
 import os
 import subprocess
 import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 
@@ -1024,6 +1025,69 @@ journalctl() {{
                     self.assertIn(f"FAIL: unit failed: {unit}", out)
                 if not fail_units:
                     self.assertNotIn("FAIL:", out)
+
+
+class FailureTriageAnnotations(unittest.TestCase):
+    """The triage step shows the failing assertions on the check run."""
+
+    PREFIX = "::error title=E2E assertion::"
+
+    def run_triage(self, log):
+        workflow = (ROOT.parent / ".github/workflows/bootc-migrate-e2e-tests.yml").read_text()
+        step = workflow.split("- name: Failure triage into job summary\n", 1)[1]
+        step = step.split("\n      - name:", 1)[0]
+        script = textwrap.dedent(step.split("run: |\n", 1)[1])
+        script = script.replace("${{ matrix.scenario.name }}", "cell")
+        # Any other expression would put workflow data inside the script.
+        self.assertNotIn("${{", script)
+        with tempfile.TemporaryDirectory() as directory:
+            if log is not None:
+                Path(directory, "e2e-run.log").write_bytes(log)
+            summary = Path(directory, "summary.md")
+            # The shell GitHub uses for a step that names none.
+            proc = subprocess.run(
+                ["bash", "-e", "-c", script],
+                cwd=directory,
+                env={**os.environ, "GITHUB_STEP_SUMMARY": str(summary)},
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            return proc.stdout.splitlines(), summary.read_text()
+
+    def test_assertions_become_bounded_escaped_annotations(self):
+        cases = [
+            (
+                "colour, carriage returns and percent signs",
+                b"\x1b[31mFAIL: disk 100% full%0A::x\x1b[0m\r\nok\n",
+                ["FAIL: disk 100%25 full%250A::x"],
+            ),
+            (
+                "every kind of failure line",
+                b"FAIL: a\nERROR: b\nMigration Failed: c\nthread panicked at d\n",
+                ["FAIL: a", "ERROR: b", "Migration Failed: c", "thread panicked at d"],
+            ),
+            (
+                "the last eight distinct lines, in log order",
+                b"".join(b"FAIL: %d\n" % n for n in range(10)) + b"FAIL: 3\n" * 9,
+                [f"FAIL: {n}" for n in (2, 4, 5, 6, 7, 8, 9, 3)],
+            ),
+            ("a long line", b"FAIL: " + b"x" * 5000 + b"\n", ["FAIL: " + "x" * 294]),
+            (
+                "no assertion: the last phase banner",
+                b"=== Phase 1 ===\n\x1b[1m[e2e 10:00:01]\x1b[0m === Phase 2 ===\nhung\n",
+                ["[e2e 10:00:01] === Phase 2 ==="],
+            ),
+            ("neither", b"hung\n", []),
+            ("no log", None, []),
+        ]
+        for label, log, expected in cases:
+            with self.subTest(label):
+                out, summary = self.run_triage(log)
+                self.assertEqual(out, [self.PREFIX + line for line in expected])
+                self.assertIn("cell", summary)
+                self.assertNotIn(self.PREFIX, summary)
 
 
 class SlowAppInstall(unittest.TestCase):
