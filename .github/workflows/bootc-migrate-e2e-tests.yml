@@ -34,12 +34,13 @@ defaults:
 #
 # Runner selection, highest precedence first (docs/testing.md "KVM runner
 # options"):
-# - E2E_RUNSON_SPEC set → RunsOn on AWS (https://runs-on.com) ephemeral EC2.
-#   Value is the label spec after the routing key, e.g.
-#   family=c8i+m8i+r8i/cpu=8/ram=32/volume=120gb/nested-virt/image=ubuntu24-full-x64/spot=false
-#   (nested-virt needs an x64 image on a supported family; spot=false or
-#   retry=when-interrupted because these jobs run 30-90 min). The expression
-#   below prepends the per-run routing key RunsOn requires.
+# - E2E_RUNSON_SPEC set → RunsOn on AWS (https://runs-on.com) ephemeral EC2,
+#   for schedule, workflow_dispatch, merge_group and a push to the default
+#   branch only. A pull request never goes there, from a fork or not
+#   (tuna-os/ci decision 0004); it takes the next option below.
+#   The value is the label spec after the routing key: runner=kvm-amd64, the
+#   pool that tuna-os/ci .github/runs-on.yml defines. The expression below
+#   prepends the per-run routing key RunsOn requires.
 # - E2E_SELF_HOSTED=true → the "kvm"-labelled self-hosted host (kanpur).
 # - neither → ubuntu-24.04 (the default). Pinned, not ubuntu-latest: on
 #   ubuntu-26.04 the bluefin LTS fixture fails in `bootc install to-disk`
@@ -97,6 +98,9 @@ jobs:
     name: ${{ matrix.scenario.name }}
     runs-on: >-
       ${{ vars.E2E_RUNSON_SPEC != '' &&
+          (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
+           github.event_name == 'merge_group' ||
+           github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) &&
           format('runs-on={0}/{1}', github.run_id, vars.E2E_RUNSON_SPEC) ||
           (vars.E2E_SELF_HOSTED == 'true' &&
            fromJSON('["self-hosted", "kvm"]') || 'ubuntu-24.04') }}
@@ -110,6 +114,9 @@ jobs:
     continue-on-error: ${{ matrix.scenario.allow_failure || false }}
     strategy:
       fail-fast: false
+      # The nightly has about 23 cells. On AWS, 8 cells of 8 vCPUs use half of
+      # the account's 128 spot vCPUs. 256 is GitHub's own limit for a matrix.
+      max-parallel: ${{ vars.E2E_RUNSON_SPEC != '' && 8 || 256 }}
       matrix:
         scenario: ${{ fromJSON(needs.plan.outputs.scenarios) }}
     steps:

@@ -303,22 +303,19 @@ to reduce build time to ~8 minutes. Self-hosted runners skip this step.
 
 Runner precedence:
 
-1. **`E2E_RUNSON_SPEC` set**: RunsOn EC2 runners with nested virtualization.
+1. **`E2E_RUNSON_SPEC` set**: RunsOn EC2 runners with nested virtualization, for
+   `schedule`, `workflow_dispatch`, `merge_group` and a push to `main`. A pull
+   request never uses them.
 2. **`E2E_SELF_HOSTED=true`**: self-hosted runner with KVM.
 3. **Default**: `ubuntu-24.04`.
 
 Use `KVM_E2E_ENABLED='false'` to disable the E2E matrix.
 
 The workflows add the RunsOn key `runs-on=<run-id>`.
-You can tune other options and leave the workflow YAML unchanged.
-Keep these constraints:
-
-- `nested-virt` needs an x64 image from a supported family (`c8i`, `m8i`, or `r8i`).
-- The `volume=120gb` setting covers the 60G disk for the guest, two ~5 GB images, and the Rust target.
-- Use `spot=false`, or `retry=when-interrupted`, because spot interruption is risky for a 30–90-minute cell.
-2. **`E2E_SELF_HOSTED=true`** → the `kvm`-labelled self-hosted host
-   (kanpur), the original setup.
-3. **Neither** → `ubuntu-24.04`.
+Set the variable to `runner=kvm-amd64`. The machine is defined in
+[tuna-os/ci](https://github.com/tuna-os/ci/blob/main/.github/runs-on.yml): 8 vCPUs,
+nested virtualization, a 150 GB disk, and a retry when AWS takes a spot machine back.
+With the variable set, the matrix runs at most 8 cells at a time.
 
 Set `KVM_E2E_ENABLED='false'` to stop the matrix.
 The `required-checks` job treats a skipped `e2e` job as a pass.
