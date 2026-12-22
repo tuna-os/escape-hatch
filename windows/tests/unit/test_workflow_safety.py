@@ -202,6 +202,46 @@ class WorkflowSafety(unittest.TestCase):
         self.assertEqual(len(commands), 1, stdout)
         return commands[0].split('::', 2)[2].split(';')
 
+    def show_anticheat(self, record):
+        """Run the shipped step; return its exit status, stdout and summary."""
+        source = (WORKFLOWS / 'windows-e2e-hosted.yml').read_text()
+        script = block(block(source, '- name: Show EAC readiness'), 'run: |')
+        with tempfile.TemporaryDirectory() as tmp:
+            evidence = Path(tmp) / 'evidence'
+            (evidence / 'run1').mkdir(parents=True)
+            (evidence / 'run-e2e.current').write_text('run_id=run1\n')
+            if record is not None:
+                (evidence / 'run1/anticheat.txt').write_text(record)
+            summary = Path(tmp) / 'summary'
+            summary.touch()
+            env = {**os.environ, 'GITHUB_OUTPUT': str(Path(tmp) / 'output'),
+                   'GITHUB_STEP_SUMMARY': str(summary)}
+            result = subprocess.run(['bash', '-e', '-c', script.replace('/tmp/evidence', str(evidence))],
+                                    env=env, cwd=tmp, capture_output=True, text=True)
+            return result.returncode, result.stdout, summary.read_text()
+
+    def test_anticheat_names_each_failed_requirement(self):
+        status, stdout, summary = self.show_anticheat(
+            '::error::from the guest\n[FAIL] TPM 2.0\nanticheat_failed=TPM 2.0: 100% missing\n'
+            'anticheat_failed=Kexec disabled\nanticheat_verdict=requirements_failed\n')
+        self.assertEqual(status, 0)
+        commands = [x for x in stdout.splitlines() if x.lstrip().startswith('::')]
+        self.assertEqual([x.split('::', 2)[2] for x in commands], ['TPM 2.0: 100%25 missing', 'Kexec disabled'])
+        self.assertIn('[FAIL] TPM 2.0', summary)
+
+    def test_anticheat_without_a_result_fails_the_job(self):
+        for record in (None, '', 'ujust_exit=1\nanticheat_verdict=not_observed\n'):
+            with self.subTest(record=record):
+                self.assertNotEqual(self.show_anticheat(record)[0], 0)
+        self.assertEqual(self.show_anticheat('anticheat_verdict=all_passed\n')[0], 0)
+
+    def test_the_kvm_workflow_checks_anticheat_on_a_gui_installed_bazzite(self):
+        job = block((WORKFLOWS / 'windows-e2e-kvm.yml').read_text(), 'bazzite-anticheat:')
+        for line in ('uses: $/.github/workflows/windows-e2e-hosted.yml',
+                     'image: ghcr.io/ublue-os/bazzite:stable', 'gui_install: true', 'anticheat_check: true'):
+            self.assertIn(line, job)
+        self.assertNotIn(': write', job)
+
     def test_phase2_bootc_verdict_is_an_annotation_and_an_output(self):
         for verdict, level in (('esp_error_seen', 'warning'), ('inconclusive', 'warning'),
                                ('not_observed', 'warning'), ('no_esp_error', 'notice')):

@@ -849,6 +849,8 @@ qga_wait_windows() {
 source "$SCRIPT_DIR/lib/gui-session.sh"
 # shellcheck source=tests/e2e/lib/mok.sh
 source "$SCRIPT_DIR/lib/mok.sh"
+# shellcheck source=tests/e2e/lib/anticheat.sh
+source "$SCRIPT_DIR/lib/anticheat.sh"
 # shellcheck source=tests/e2e/lib/phase2-second-boot.sh
 source "$SCRIPT_DIR/lib/phase2-second-boot.sh"
 # shellcheck source=tests/e2e/lib/linux-graduation.sh
@@ -5077,6 +5079,7 @@ if [ "$FIRSTBOOT_SETTLED" = true ]; then
     case "$IMAGE_REF" in
         ghcr.io/projectbluefin/dakota:*) phase2_bootc_observe "$IMAGE_REF" ;;
     esac
+    if [ "${WOOTC_E2E_ANTICHEAT:-0}" = 1 ]; then anticheat_observe "$IMAGE_REF"; fi
 elif qga_windows_probe; then
     product_fail "Linux restarted during its first boot and the PC came back in Windows (#265)"
     exit 1
