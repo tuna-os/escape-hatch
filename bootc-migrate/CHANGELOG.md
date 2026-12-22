@@ -35,6 +35,11 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
   writes. The TunaOS images carry only bundles, so the check refused every one
   of them. It also accepts the workflow that signs Dakota, and the one that
   signs Ohio, each for its own repository only.
+- The first-boot repair of container labels works on a user's podman storage
+  with the file access of the user who owns it, not as root. Before, a user
+  could put a symbolic link in that storage and make the repair change a file
+  that only root can write. The repair also no longer follows a link at the
+  name of its temporary file (Upstream-PR: projectbluefin/media-writer#535).
 
 ### Added
 
