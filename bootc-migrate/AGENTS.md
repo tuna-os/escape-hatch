@@ -63,17 +63,19 @@ Also available via just: `just watch log="e2e-luks.log"`
 The Bluefin sources are the `ghcr.io/ublue-os/bluefin*` images that users run (#167).
 Older Universal Blue Bluefin systems run these images, and you can migrate from
 them. A cell in this table is not proof: `docs/support-matrix.md` says which
-routes are proven, and the other Bluefin images (A2-A7) are unproven.
+routes are proven. Of the other Bluefin images, `:latest` (A3) and `bluefin-dx`
+(A5) are gating; `:gts` (A2) and the NVIDIA images (A6, A7) are unproven.
 
 | Scenario | Base | Target | Filesystem | Disk size |
 |----------|------|--------|------------|-----------|
 | btrfs + composefs | bluefin:stable | dakota:stable | btrfs | 60G |
 | ext4 + composefs | bluefin:lts | dakota:stable | ext4 | 60G |
-| Other Bluefin images (5 cells, non-gating, #167 A2-A7) | bluefin:gts, :latest, bluefin-dx:stable, bluefin-nvidia-open:stable, bluefin-dx-nvidia-open:stable | dakota:stable (NVIDIA images: dakota-nvidia:stable) | btrfs | 60G |
+| Other Bluefin images (2 cells, #167 A3, A5) | bluefin:latest, bluefin-dx:stable | dakota:stable | btrfs | 60G |
+| Other Bluefin images (3 cells, non-gating, #167 A2, A6, A7) | bluefin:gts, bluefin-nvidia-open:stable, bluefin-dx-nvidia-open:stable | dakota:stable (NVIDIA images: dakota-nvidia:stable) | btrfs | 60G |
 | LUKS + xfs | bluefin:lts | dakota:stable | xfs+crypt | 60G |
 | LVM-on-LUKS + /var | bluefin:lts | dakota:stable | xfs+lvm+crypt | 80G |
-| Anaconda layout (`anaconda-btrfs`, non-gating) | ublue-os/bluefin:stable | dakota:stable | ESP + ext4 /boot + btrfs root/home/var subvolumes | 60G |
-| Anaconda layout + LUKS2 (`anaconda-btrfs+crypt`, non-gating; one cell with `tpm_unlock`) | ublue-os/bluefin:stable | dakota:stable | as above, btrfs in LUKS2 | 60G |
+| Anaconda layout (`anaconda-btrfs`) | ublue-os/bluefin:stable | dakota:stable | ESP + ext4 /boot + btrfs root/home/var subvolumes | 60G |
+| Anaconda layout + LUKS2 (`anaconda-btrfs+crypt`, 2 cells; one with `tpm_unlock`) | ublue-os/bluefin:stable | dakota:stable | as above, btrfs in LUKS2 | 60G |
 | ostree re-base (`E2E_MODE=ostree-rebase`) | bluefin:stable | dakota:stable | btrfs | 40G |
 | GRUB2 → systemd-boot trial (`E2E_MODE=bootloader-trial`) | bluefin:lts | dakota:stable | xfs+crypt | 60G |
 | ostree re-base GNOME -> KDE (non-gating) | bluefin:stable | aurora:stable | btrfs | 40G |

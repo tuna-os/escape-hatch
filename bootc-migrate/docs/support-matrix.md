@@ -26,6 +26,8 @@ before the move to `bootc-migrate-e2e-tests.yml` in `tuna-os/media-writer`):
   It shows all gating cells green, except LVM-on-LUKS (red).
 - PR 36215098705 (2026-09-26): recent branch run, cited only to show
   flakiness where a cell disagrees with `main`.
+- nightly 51034481926 (2026-12-22, `main`, in this repository): cited only for
+  the Bluefin Anaconda + LUKS2 cell (#167 B3). A nightly runs half of the cells.
 
 Non-gating cells disagree between runs (image-swap, opensuse, one tunaOS
 cell each flipped). A status changes only on a new `main` run. When you
@@ -101,7 +103,7 @@ first-boot verification (#379) are not ready.
 | KeepSource on ImageSwap (systemd-boot stays) | **UNPROVEN** | route is RED; nothing separable is proven |
 | OstreeInstall journaled rollback-first `BootOrder` + one-shot target `BootNext` | **UNPROVEN** | route cell and both fault-boundary cells are non-gating and have not supplied green evidence |
 | Standalone `migrate-bootloader` (#65/#382) | **IMPLEMENTED; E2E cell added** | `bootloader-trial` stages GRUB2 → systemd-boot with a one-boot trial, kernel-install resync, guarded promotion, and undo; the cell is the pending live proof, while real-hardware firmware behavior remains outside OVMF |
-| BIOS/CSM (non-UEFI) hosts, any route | **UNPROVEN** | harness boots OVMF/UEFI only; no BIOS cell |
+| BIOS/CSM (non-UEFI) hosts, any route | **UNPROVEN** | no cell migrates a BIOS host. The gating legacy BIOS cell (#167 C3) checks that CoreMigration refuses one and changes nothing |
 | GRUB2-BLS as an endpoint (openSUSE default) | **UNPROVEN** | reference note in `docs/references.md` only |
 
 ## LUKS / disk layout
@@ -112,9 +114,10 @@ first-boot verification (#379) are not ready.
 | CoreMigration, LUKS root (`xfs+crypt`, TPM2 unlock) | **PROVEN** | gating cell green on main 33891928677 |
 | CoreMigration, LVM-on-LUKS + separate `/var` | **RED** (`main`); green on a PR branch | red on main 33891928677, green on PR 36215098705 — flaky, unproven |
 | CoreMigration, encrypted `/boot` | **UNPROVEN** | E2E layout assumes unencrypted `/boot`; no code, no cell |
-| CoreMigration, btrfs-on-LUKS | **UNPROVEN** | `utah -> utah` cell (`btrfs+crypt`) added, no `main` run yet; see "Utah OSTree → Utah composefs" below |
+| CoreMigration, btrfs-on-LUKS, Bluefin → Dakota | **PROVEN** | gating `anaconda-btrfs+crypt` cell (#167 B3) green on nightly 51034481926 |
+| CoreMigration, btrfs-on-LUKS, Utah source | **UNPROVEN** | `utah -> utah` cell (`btrfs+crypt`) added, no `main` run yet; see "Utah OSTree → Utah composefs" below |
 | CoreMigration, detached LUKS headers | **UNPROVEN** | no code path, no cell |
-| CoreMigration, passphrase (non-TPM2) unlock | **UNPROVEN** | the `btrfs+crypt` harness layout injects the passphrase over serial; its only cell has no `main` run yet |
+| CoreMigration, passphrase (non-TPM2) unlock | **PROVEN** | the same B3 cell has no TPM2 key slot; the harness types the passphrase over serial. Green on nightly 51034481926 |
 | LUKS of any kind on ImageSwap / OstreeDeploy | **UNPROVEN** | no cells; both rely on `bootc switch` native behavior, which no cell exercises under encryption |
 | LUKS of any kind on OstreeInstall | **UNPROVEN** | `carry_over_kargs` keeps `rd.luks.*`/`rd.lvm.lv` in code, but the route's only cell is RED on unencrypted disk — encryption adds an unproven axis to a red route |
 | PackageInstall, LUKS root with unencrypted ESP at /boot (ARM64 postmarketOS) | **UNPROVEN** | core LUKS preflight, whole-ESP snapshot, bind plan, DTB gating, and kargs derivation implemented (#461); arm64 E2E cell pending |
@@ -167,7 +170,7 @@ no package manager, GNOME) → Utah (ostree, GRUB via bootupd, GNOME).
 |---|---|
 | Backend (composefs → ostree) | **RED** with `fedora-bootc:44`; Utah has an active non-gating cell but no green evidence |
 | Bootloader (systemd-boot fallback first → one-shot GRUB `BootNext` → promote after observed boot) | **UNPROVEN** (route and fault-boundary cells have not supplied green evidence) |
-| LUKS (btrfs-on-LUKS source) | **UNPROVEN** (no btrfs-on-LUKS cell on any route) |
+| LUKS (btrfs-on-LUKS source) | **UNPROVEN** (no btrfs-on-LUKS cell on this route) |
 | UKI | N/A — ostree target boots BLS/GRUB, not a UKI question |
 | Package manager (none → ?) | **UNPROVEN** (Unknown-lineage path, no green E2E) |
 | DE (GNOME → GNOME) | same-DE path, proven on other routes only |
