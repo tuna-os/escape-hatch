@@ -32,17 +32,6 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
   to migrate to a third-party image. Port of the check in
   projectbluefin/media-writer#421 (Upstream-PR: projectbluefin/media-writer#421).
 
-### Fixed (disk unlock keys, #504)
-- The first-boot unit and `rollback` remove the temporary TPM2 key slot of the
-  migration only when the LUKS metadata proves that the recorded slot is still
-  that one: a TPM2 token names it, with no PCRs, no PIN, no signed PCR policy
-  and no pcrlock policy. Before, the unit wiped the recorded slot number
-  without a check, so it could remove a key that the owner had put there
-  since. The source's PCR 7 slot and passphrases stay.
-- `rollback` now removes a temporary slot that the first-boot unit left.
-  Before, the slot stayed on the disk and unlocked it for any boot chain.
-  Upstream-PR: projectbluefin/media-writer#519.
-
 ### Fixed (composefs store on btrfs, #167)
 - On btrfs without LUKS the kernel also reported fs-verity failures
   ("FILE CORRUPTED") while the migration built and read the composefs store,
@@ -55,6 +44,17 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
 - The Phase 3 check now drops each object's cached pages before it reads
   the object, and it fails when the kernel logged any fs-verity failure
   since the migration started. Both happen before the boot path changes.
+
+### Fixed (disk unlock keys, #504)
+- The first-boot unit and `rollback` remove the temporary TPM2 key slot of the
+  migration only when the LUKS metadata proves that the recorded slot is still
+  that one: a TPM2 token names it, with no PCRs, no PIN, no signed PCR policy
+  and no pcrlock policy. Before, the unit wiped the recorded slot number
+  without a check, so it could remove a key that the owner had put there
+  since. The source's PCR 7 slot and passphrases stay.
+- `rollback` now removes a temporary slot that the first-boot unit left.
+  Before, the slot stayed on the disk and unlocked it for any boot chain.
+  Upstream-PR: projectbluefin/media-writer#519.
 
 ### Changed (Secure Boot key screen, #167 C2)
 - With Secure Boot on, the end of the migration and the TUI's last screen

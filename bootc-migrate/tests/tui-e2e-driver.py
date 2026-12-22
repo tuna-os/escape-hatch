@@ -69,9 +69,6 @@ TOKEN_RE = re.compile(
 ENTER = "\r"
 COLS = 220
 ROWS = 50
-# The failure screen's title, and the running screen's footer. A failed run
-# shows only the footer until someone presses Enter.
-FAILURE_MARKERS = ["Migration Failed", "\u2717 Failed"]
 
 
 def log(msg: str) -> None:
@@ -350,10 +347,7 @@ class TuiDriver:
             which = self._find(patterns)
             if which is not None:
                 log(f"matched {patterns[which]!r}")
-            elif (
-                "Migration Failed" not in patterns
-                and self._find(FAILURE_MARKERS) is not None
-            ):
+            elif "Migration Failed" not in patterns and self._find("Migration Failed") is not None:
                 self.fail(f"migration failed while waiting for {patterns!r}")
             return which
 

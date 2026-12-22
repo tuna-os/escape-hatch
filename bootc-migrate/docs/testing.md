@@ -73,8 +73,8 @@ The Bluefin sources are `ghcr.io/ublue-os/bluefin:stable` (Fedora 45) and `:lts`
 | Fedora Workstation → Bluefin (`package-install`) | Fedora Workstation package layout with separate `/boot`, GNOME/GDM, desktop state and Flatpak fixtures | exploratory (#380) |
 | Ubuntu Cloud → `fedora-bootc:43` (`package-install`) | official Ubuntu ext4/dpkg cloud image, `--accept-cross-base`, and cross-family `/etc` policy | exploratory (#380) |
 
-The TUI driver aborts a screen wait when `Migration Failed` appears, when the
-running screen's footer says `✗ Failed`, or when the child exits, reporting its exit status instead of waiting for the timeout.
+The TUI driver aborts a screen wait when `Migration Failed` appears or the
+child exits, reporting its exit status instead of waiting for the timeout.
 The `wizard-expect-failure` self-test explicitly expects the failure screen
 and still passes.
 

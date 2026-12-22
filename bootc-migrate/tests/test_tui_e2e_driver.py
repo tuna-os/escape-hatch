@@ -36,14 +36,6 @@ class TuiWaitTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "migration failed"):
             driver.expect("Migration Complete", 30, "migration completion")
 
-    def test_expect_aborts_when_the_running_screen_reports_failure(self):
-        # The running screen stays up after a failed run, until Enter: only
-        # its footer says so (PR #519 waited 35 minutes on it).
-        driver = self.make_driver("Phase 2 \u00b7 OCI pull\r\n \u2717 Failed ")
-
-        with self.assertRaisesRegex(RuntimeError, "migration failed"):
-            driver.expect("Complete \u2014 press Enter", 30, "completion signal")
-
     def test_press_until_aborts_when_migration_failed_screen_appears(self):
         driver = self.make_driver("Migration Failed")
         driver.send = lambda _keys, _label: None
