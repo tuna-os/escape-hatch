@@ -246,10 +246,10 @@ internal sealed class NativeEngineSession : IConfigurationEngineSession, IInstal
     // Only the intent's identity is sent. The engine runs the action before it
     // answers, and an uninstall or a boot repair is not bounded by a timer
     // here: a timeout must not report success or abandon a running cleanup.
-    public async Task ConfirmMaintenanceAsync(NativeMaintenanceGrant grant, CancellationToken cancellationToken)
+    public async Task<string?> ConfirmMaintenanceAsync(NativeMaintenanceGrant grant, CancellationToken cancellationToken)
     {
         if (installSession is null || grant.Session != installSession) throw new InvalidOperationException("This engine session did not grant that intent");
-        await CallAsync<object?>("ConfirmNativeMaintenance", new { kind = "confirm-maintenance", protocolVersion = 1, session = grant.Session, brandId = grant.BrandId, intentId = grant.IntentId, action = grant.Action }, cancellationToken);
+        return await CallAsync<string?>("ConfirmNativeMaintenance", new { kind = "confirm-maintenance", protocolVersion = 1, session = grant.Session, brandId = grant.BrandId, intentId = grant.IntentId, action = grant.Action }, cancellationToken);
     }
 
     public event Action<VMEvent>? VMProgressReceived;

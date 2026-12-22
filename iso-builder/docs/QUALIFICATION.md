@@ -100,6 +100,14 @@ GitHub does not start CI for a pull request that `GITHUB_TOKEN` opens. Close
 and reopen that pull request to run CI before you merge it. The repository
 setting "Allow GitHub Actions to create and approve pull requests" must be on.
 
+After the refresh, `.github/workflows/iso-builder-strict-runs.yml` starts strict
+runs for the targets whose live overlay has another installer than their newest
+receipt (`scripts/start-strict-runs.py`). At most three run at a time, one of
+them on karnataka, and the newest overlay goes first. After two failed runs on
+one overlay it stops for that target and gives a warning. Start it by hand to
+print the plan; it starts runs only with `dry_run` off. A run that passes
+changes nothing here until tunaOS has committed its receipt.
+
 A target is `qualified` only if a committed receipt names its variant and
 flavor. The receipt image digest must also be the current digest of the
 `linux/amd64` target. A `linux/arm64` target uses the receipt of the

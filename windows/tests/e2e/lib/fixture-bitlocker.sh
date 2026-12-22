@@ -59,14 +59,15 @@ bitlocker_prepare_fixture() {
     remaining=$((deadline - $(date +%s)))
     [ "$remaining" -gt 0 ] || { infra_fail "BitLocker fixture conversion did not complete within $timeout_s s; Linux was not scheduled"; return 1; }
     # Identity is independent from QGA liveness and precedes any fixture write.
-    WOOTC_QGA_CALL_TIMEOUT="$remaining" qga_windows_probe || { infra_fail "BitLocker fixture activation requires positive Windows identity"; return 1; }
+    # One probe gets 5 s at most, so ask until the shared deadline (#223).
+    gui_wait_identity "$deadline" || { infra_fail "BitLocker fixture activation requires positive Windows identity"; return 1; }
     remaining=$((deadline - $(date +%s)))
-    [ "$remaining" -gt 0 ] || return 1
+    [ "$remaining" -gt 0 ] || { infra_fail "BitLocker fixture preparation ran out of time before activation"; return 1; }
     # One actual tree, never the guest_wootc_root fallback to C:.
     root=$(WOOTC_QGA_CALL_TIMEOUT="$remaining" qga_current_storage_root 2>/dev/null) || { infra_fail "Actual BitLocker fixture storage root was not established"; return 1; }
     case "$root" in [A-Za-z]) root="${root}:" ;; *) infra_fail "BitLocker fixture storage root unavailable or ambiguous"; return 1 ;; esac
     remaining=$((deadline - $(date +%s)))
-    [ "$remaining" -gt 0 ] || return 1
+    [ "$remaining" -gt 0 ] || { infra_fail "BitLocker fixture preparation ran out of time before activation"; return 1; }
     # The activation exports the recovery key to the product's handoff path,
     # \wootc\install\bitlocker-key.txt, as its verified receipt. That path is
     # consumed before this runs: the deployer moved the key into the installed
@@ -84,7 +85,7 @@ if (Test-Path -LiteralPath '$handoff' -PathType Leaf) { 'handoff=present' } else
         *) infra_fail "BitLocker fixture: cannot tell whether the recovery key handoff is still on the storage volume"; return 1 ;;
     esac
     remaining=$((deadline - $(date +%s)))
-    [ "$remaining" -gt 0 ] || return 1
+    [ "$remaining" -gt 0 ] || { infra_fail "BitLocker fixture preparation ran out of time before activation"; return 1; }
     activation="$ARTIFACT_DIR/bitlocker-activation.txt"
     printf '%s\n' "$RUN_ID" > "$ARTIFACT_DIR/bitlocker-activation-run-id.txt" || return 1
     # A timeout/failure does not replay enrollment. This command is called once.

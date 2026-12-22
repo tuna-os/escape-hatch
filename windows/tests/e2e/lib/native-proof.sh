@@ -94,42 +94,75 @@ native_proof_capture_linux() {
         2> "$NATIVE_PROOF_DIR/linux-observer.stderr"
 }
 
+# True when a read-only poll ended with <rc> because the call never reached the
+# guest or ran out of time. That is not the observer's error: ask again (#223).
+native_proof_poll_missed() {
+    [ "$1" -eq "${WOOTC_QGA_TRANSPORT_EXIT:-42}" ] || [ "$1" -eq 124 ]
+}
+
 native_proof_capture_return() {
     native_proof_enabled || return 0
     [ -s "$NATIVE_PROOF_DIR/installed-boot-observation.json" ] || { fail "Native proof lacks prior Linux observation"; return 1; }
-    qga_windows_probe && gui_wait_interactive_session || return 1
+    gui_wait_interactive_session || return 1
     native_proof_observe_return install-confirmation installed-boot-summary windows-return
 }
 
 native_proof_observe_return() {
-    native_proof_schedule return || return 1
+    native_proof_schedule return || { fail "Native return observer could not be scheduled"; return 1; }
     # lib/standard-user.sh is loaded only on standard-account runs.
     if [ "${STANDARD_USER:-false}" = true ]; then
         standard_user_keyboard_launch wootc-e2e-return || { fail "Standard account: could not reopen the app from the Run box"; return 1; }
     fi
-    local deadline state journey suffix
-    deadline=$(deadline_in 240)
+    local started deadline state journey suffix rc polls=0 missed=0
+    started=$(date +%s)
+    # The observer itself keeps trying for 20 minutes. It compiles its helper,
+    # waits for the app and for two engine sessions, on a Windows that has just
+    # booted.
+    deadline=$(deadline_in 480)
     state=""
     while ! past_deadline "$deadline"; do
         # A standard account's reopened app asks for the administrator again.
         if [ "${STANDARD_USER:-false}" = true ]; then standard_user_answer_uac || true; fi
-        state=$(qga_powershell '$d="'"$NATIVE_PROOF_GUEST"'"; if (Test-Path "$d\return.error") { Get-Content "$d\return.error" -Raw; exit 1 }; if (Test-Path "$d\return.done") { "observed" }' 2>/dev/null) || {
-            fail "Native return observer failed: $state"; return 1;
+        polls=$((polls + 1))
+        # 30 s: one stalled call must not use up a large part of the wait.
+        state=$(WOOTC_QGA_CALL_TIMEOUT=30 qga_powershell '$d="'"$NATIVE_PROOF_GUEST"'"; if (Test-Path "$d\return.error") { Get-Content "$d\return.error" -Raw; exit 1 }; if (Test-Path "$d\return.done") { "observed" }' 2>/dev/null) || {
+            native_proof_poll_missed "$?" || { fail "Native return observer failed: $state"; return 1; }
+            missed=$((missed + 1))
+            state=""
         }
         [ "${state//$'\r'/}" = observed ] && break
         sleep 2
     done
     if [ "${state//$'\r'/}" != observed ]; then
-        # The observer writes why it is still waiting (return.state).
-        info "  native return observer was waiting on: $(qga_powershell '$f="'"$NATIVE_PROOF_GUEST"'\return.state"; if (Test-Path $f) { Get-Content $f -Raw } else { "no state written" }' 2>/dev/null | tr -d '\r' | head -3)"
-        fail "Native return UIA/framebuffer observation timed out"; return 1
+        # One last read: the observer can finish during a missed poll. If it
+        # did not, return.state says what it still waits on. That goes into the
+        # failure itself, because the CI annotation shows only that line.
+        rc=0
+        state=$(qga_powershell '$d="'"$NATIVE_PROOF_GUEST"'"; if (Test-Path "$d\return.error") { Get-Content "$d\return.error" -Raw; exit 1 }; if (Test-Path "$d\return.done") { "observed" } elseif (Test-Path "$d\return.state") { Get-Content "$d\return.state" -Raw } else { "no state written: the observer did not start its first look" }' 2>/dev/null) || rc=$?
+        if [ "$rc" -ne 0 ]; then
+            if native_proof_poll_missed "$rc"; then
+                state="unknown, the guest agent did not answer"
+            else
+                fail "Native return observer failed: $state"; return 1
+            fi
+        fi
     fi
+    state="${state//$'\r'/}"
+    if [ "$state" != observed ]; then
+        state="${state//$'\n'/ }"
+        fail "Native return UIA/framebuffer observation timed out; the observer was waiting on: ${state:0:300} ($missed of $polls polls missed)"; return 1
+    fi
+    info "Native return observer finished after $(( $(date +%s) - started ))s ($missed of $polls polls missed)"
     for journey in "$@"; do
         for suffix in uia.json observation.json png; do
-            qga_call read "$NATIVE_PROOF_GUEST\\$journey.$suffix" > "$NATIVE_PROOF_DIR/$journey.$suffix" || return 1
+            qga_read "$NATIVE_PROOF_GUEST\\$journey.$suffix" > "$NATIVE_PROOF_DIR/$journey.$suffix" || {
+                fail "Native return evidence could not be read: $journey.$suffix"; return 1;
+            }
         done
     done
-    qga_call read "$NATIVE_PROOF_GUEST\\windows-current-observation.json" > "$NATIVE_PROOF_DIR/windows-current-observation.json" || return 1
+    qga_read "$NATIVE_PROOF_GUEST\\windows-current-observation.json" > "$NATIVE_PROOF_DIR/windows-current-observation.json" || {
+        fail "Native return evidence could not be read: windows-current-observation.json"; return 1;
+    }
 }
 
 # #270/#276: Windows started after MokManager, before the first Linux boot.
@@ -155,7 +188,8 @@ native_continue_capture() {
     while ! past_deadline "$deadline"; do
         if [ "${STANDARD_USER:-false}" = true ]; then standard_user_answer_uac || true; fi
         state=$(qga_powershell '$d="'"$NATIVE_PROOF_GUEST"'"; if (Test-Path "$d\continue.error") { Get-Content "$d\continue.error" -Raw; exit 1 }' 2>/dev/null) || {
-            fail "Native Continue observer failed: $state"; return 1;
+            native_proof_poll_missed "$?" || { fail "Native Continue observer failed: $state"; return 1; }
+            state=""
         }
         opened=$(qga_read "$NATIVE_PROOF_GUEST\\opened.json" 2>/dev/null | tr -d '\r' || true)
         [ -n "$opened" ] && break
@@ -178,7 +212,8 @@ native_continue_capture() {
     while ! past_deadline "$deadline"; do
         if [ "${STANDARD_USER:-false}" = true ]; then standard_user_answer_uac || true; fi
         state=$(qga_powershell '$d="'"$NATIVE_PROOF_GUEST"'"; if (Test-Path "$d\continue.error") { Get-Content "$d\continue.error" -Raw; exit 1 }; if (Test-Path "$d\continue.done") { "observed" }' 2>/dev/null) || {
-            fail "Native Continue observer failed: $state"; return 1;
+            native_proof_poll_missed "$?" || { fail "Native Continue observer failed: $state"; return 1; }
+            state=""
         }
         [ "${state//$'\r'/}" = observed ] && break
         sleep 2
@@ -244,9 +279,15 @@ native_summary_capture() {
     NATIVE_PROOF_DIR="$ARTIFACT_DIR/native-summary"
     NATIVE_PROOF_GUEST="C:\\ProgramData\\wootc-native-summary-$RUN_ID"
     NATIVE_PROOF_TASK="wootc-native-summary-$RUN_ID"
-    python3 "$SCRIPT_DIR/native-proof.py" summary-init "$NATIVE_PROOF_DIR" "$NATIVE_PACKAGE_DIR" "$RUN_ID" "$NATIVE_BUILD" || return 1
-    native_proof_stage_observer || return 1
-    qga_windows_probe && gui_wait_interactive_session || return 1
+    python3 "$SCRIPT_DIR/native-proof.py" summary-init "$NATIVE_PROOF_DIR" "$NATIVE_PACKAGE_DIR" "$RUN_ID" "$NATIVE_BUILD" || {
+        fail "Native installed summary: the proof record could not be created"; return 1;
+    }
+    native_proof_stage_observer || { fail "Native installed summary: the observer could not be staged in Windows"; return 1; }
+    # No identity probe of its own here: the session gate asks until its
+    # deadline and names its refusal. A single 5 s probe in front of it
+    # would end the run without a word when it was missed, before the
+    # BitLocker cell's second boot (#223).
+    gui_wait_interactive_session || return 1
     native_proof_observe_return installed-boot-summary windows-return || return 1
     python3 "$SCRIPT_DIR/native-proof.py" summary "$NATIVE_PROOF_DIR" "$FIRSTBOOT_RECORD_FILE" || {
         fail "Native installed summary differs from independently observed Linux"; return 1;

@@ -12,7 +12,8 @@ name: e2e-proof-gate
 # The check must report on every PR so it can be a required check. It has no
 # path filter, and the job always runs: it passes at once when the PR needs no
 # proof. In the merge queue (merge_group) the PR already passed the gate, so
-# the job reports a pass without looking at the PR again.
+# the job does not look at the PR again. There it waits for `queue-tests` (the
+# fast tier, lint and the lanes the queued change touches) and `queue-catalog`.
 
 on:
   pull_request:
@@ -29,12 +30,19 @@ permissions:
 
 jobs:
   e2e-proof-gate:
+    needs: [queue-tests, queue-catalog]
+    # Both are skipped on a pull request.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - name: Merge queue
         if: github.event_name == 'merge_group'
-        run: echo "The pull request passed this gate before it was queued."
+        env:
+          RESULT: ${{ needs.queue-tests.result }} ${{ needs.queue-catalog.result }}
+        run: |
+          echo "The pull request passed the proof gate before it was queued. Tests in the queue: $RESULT"
+          [ "$RESULT" = "success success" ]
       # The trusted script comes from the base branch, not the PR head.
       - if: github.event_name == 'pull_request'
         uses: actions/checkout@v7.0.1
@@ -64,3 +72,20 @@ jobs:
           PR_FILES="$(gh api --paginate "repos/${GH_REPO}/pulls/${PR_NUMBER}/files" --jq '.[].filename')"
           export PR_FILES
           python3 .github/scripts/e2e_proof_gate.py
+
+  # In the merge queue this required check also stands for the tests, run on
+  # main plus the queued pull requests. Two pull requests that pass alone can
+  # break main together: #557 and #571 did (#628).
+  queue-tests:
+    if: github.event_name == 'merge_group'
+    permissions:
+      contents: read
+    uses: $/.github/workflows/windows-ci.yml
+
+  # Reads the user docs of the whole repository: #576 and #588 broke it
+  # together (#631).
+  queue-catalog:
+    if: github.event_name == 'merge_group'
+    permissions:
+      contents: read
+    uses: $/.github/workflows/catalog.yml

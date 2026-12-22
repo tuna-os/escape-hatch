@@ -10,8 +10,23 @@ wootc_gui_configure() {
     WOOTC_GUI_IDENTITY="$3"
     WOOTC_GUI_RESTART_WINDOWS="$4"
 }
+# Ask for positive Windows identity until <deadline>. The probe is read-only
+# and gets 5 s at most, so one miss says nothing: one 5 s probe, sent right
+# after the caller's own identity wait closed its connection, failed run
+# 48875876320 at its last step. Bluefin had installed, booted, migrated and
+# reported healthy by then. The caller names the refusal.
+gui_wait_identity() {
+    local deadline="$1" remaining
+    while :; do
+        remaining=$((deadline - $(date +%s)))
+        [ "$remaining" -gt 0 ] || return 1
+        if "${WOOTC_GUI_IDENTITY:?Configure GUI first}" "$remaining"; then return 0; fi
+        if past_deadline "$deadline"; then return 1; fi
+        sleep 5
+    done
+}
 gui_prepare_account() {
-    "${WOOTC_GUI_IDENTITY:?Configure GUI first}" || { infra_fail "GUI account preparation requires positive Windows identity"; return 1; }
+    gui_wait_identity "$(deadline_in 60)" || { infra_fail "GUI account preparation requires positive Windows identity"; return 1; }
     local result
     GUI_ACCOUNT_RESTART=false
     # shellcheck disable=SC2016 # PowerShell variables are literal.
@@ -69,22 +84,7 @@ gui_wait_interactive_session() {
     deadline=$(deadline_in "$budget")
     remaining=$((deadline - $(date +%s)))
     [ "$remaining" -gt 0 ] || { infra_fail "Interactive Windows identity deadline expired"; return 1; }
-    # The identity probe is read-only, so ask again inside the deadline. One
-    # 5 s probe, sent right after the caller's own identity wait closed its
-    # connection, failed run 48875876320 at its last step. Bluefin had
-    # installed, booted, migrated and reported healthy by then.
-    until "${WOOTC_GUI_IDENTITY:?Configure GUI first}" "$remaining"; do
-        if past_deadline "$deadline"; then
-            infra_fail "Interactive desktop observation requires positive Windows identity"
-            return 1
-        fi
-        sleep 5
-        remaining=$((deadline - $(date +%s)))
-        if [ "$remaining" -le 0 ]; then
-            infra_fail "Interactive desktop observation requires positive Windows identity"
-            return 1
-        fi
-    done
+    gui_wait_identity "$deadline" || { infra_fail "Interactive desktop observation requires positive Windows identity"; return 1; }
     while ! past_deadline "$deadline"; do
         remaining=$((deadline - $(date +%s)))
         [ "$remaining" -gt 0 ] || break
@@ -146,7 +146,7 @@ $result | ConvertTo-Json -Compress -Depth 4
 }
 
 gui_settle_pending_servicing() {
-    "${WOOTC_GUI_IDENTITY:?Configure GUI first}" || { infra_fail "GUI servicing preparation requires positive Windows identity"; return 1; }
+    gui_wait_identity "$(deadline_in 60)" || { infra_fail "GUI servicing preparation requires positive Windows identity"; return 1; }
     # Best effort per service; these calls do not establish servicing readiness.
     # shellcheck disable=SC2016
     "${WOOTC_GUI_POWERSHELL:?Configure GUI first}" 'foreach ($svc in "wuauserv","UsoSvc","WaaSMedicSvc") {

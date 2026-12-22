@@ -259,16 +259,15 @@ func recordPriorPowerState() error {
 		powershellLiteral(uninstallRegKey), powershellLiteral(hib), powershellLiteral(uninstallRegKey), powershellLiteral(hbb), powershellLiteral(uninstallRegKey), powershellLiteral(hib), powershellLiteral(hbb)))
 }
 
-// readPriorPowerMirror distinguishes absence from a failed observation.
+// readPriorPowerMirror distinguishes absence from a failed observation. An
+// Apps entry that is not ours holds no saved settings, whatever its values.
 func readPriorPowerMirror() (hibernate, hiberboot string, err error) {
-	out, err := runPowerShellOutput(uninstallRegistryOwnershipScript(false) + fmt.Sprintf(
-		`if (Test-Path -LiteralPath %s) { $saved = Get-ItemProperty -LiteralPath %s; `+
-			`[pscustomobject]@{hibernate=[string]$saved.WootcPriorHibernate;hiberboot=[string]$saved.WootcPriorHiberboot} | ConvertTo-Json -Compress }`,
-		powershellLiteral(uninstallRegKey), powershellLiteral(uninstallRegKey)))
+	out, err := runPowerShellReporting(uninstallEntryScript(
+		`[pscustomobject]@{hibernate=[string]$saved.WootcPriorHibernate;hiberboot=[string]$saved.WootcPriorHiberboot} | ConvertTo-Json -Compress`))
 	if err != nil {
 		return "", "", fmt.Errorf("observe saved power mirror: %w", err)
 	}
-	if strings.TrimSpace(out) == "" {
+	if owner, err := parseUninstallEntryOwner(out); err == nil && owner != uninstallEntryOwned {
 		return "", "", nil
 	}
 	var saved struct {

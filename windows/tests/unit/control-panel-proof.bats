@@ -49,12 +49,21 @@ load_oem_gate() {
 
 @test "the OEM summary refuses guest changes before positive Windows identity" {
     load_oem_gate
-    qga_windows_probe() { return 1; }
+    qga_wait_windows() { return 1; }
     run verify_oem_native_summary
     [ "$status" -ne 0 ]
     [[ "$output" == *"positive Windows identity"* ]]
     [ ! -e "$BATS_TEST_TMPDIR/fixture-mutated" ]
     [ ! -e "$BATS_TEST_TMPDIR/summary-observed" ]
+}
+
+@test "one missed identity probe does not end the OEM summary" {
+    # media-writer#223: the gate waits for identity instead of asking once.
+    load_oem_gate
+    qga_windows_probe() { return 1; }
+    run verify_oem_native_summary
+    [ "$status" -eq 0 ]
+    [ -e "$BATS_TEST_TMPDIR/summary-observed" ]
 }
 
 @test "an OEM run without the native setup package is a named failure, not a pass" {

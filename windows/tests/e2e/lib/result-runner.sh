@@ -4,9 +4,11 @@ wootc_report_abort() {
     local rc="$1" cmd="$2"
     # fail+exit sites have already printed their own reason.
     case "$cmd" in exit*) return 0 ;; esac
-    printf '[FAIL] run-e2e.sh aborted: %s (exit %s)\n' "$cmd" "$rc" >&2
+    # A bare `return $?` says nothing about where it stopped (#223).
+    local where="${WOOTC_LAST_STEP:-startup}"
+    printf '[FAIL] run-e2e.sh aborted: %s (exit %s) during: %s\n' "$cmd" "$rc" "$where" >&2
     if [ -n "${WOOTC_RESULT_LEDGER:-}" ]; then
-        wootc_result_record "$WOOTC_RESULT_LEDGER" "$RUN_ID" failure runner "" "" "$cmd (exit $rc)" || return 1
+        wootc_result_record "$WOOTC_RESULT_LEDGER" "$RUN_ID" failure runner "" "" "$cmd (exit $rc) during: $where" || return 1
     fi
 }
 

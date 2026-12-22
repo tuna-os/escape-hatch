@@ -736,10 +736,10 @@ consumer automation API.
 | `Reboot` | — | `null` |
 | `ExistingInstallFound` | — | `bool` |
 | `GetUninstallInfo` | — | `UninstallInfo` |
-| `UninstallWith` | `UninstallOptions` | `null` |
+| `UninstallWith` | `UninstallOptions` | `null`, or a notice string for the person (an Apps entry that was kept) |
 | `InspectBoot` | — | `BootRepairReport` (install session only; saves an evidence bundle, changes no boot entry) |
 | `PrepareNativeMaintenance` | `NativeMaintenancePlan` | `NativeMaintenanceGrant` (install session only; one plan for each session) |
-| `ConfirmNativeMaintenance` | intent confirmation | `null` or error (install session only; the first attempt uses the intent) |
+| `ConfirmNativeMaintenance` | intent confirmation | `null`, a notice string for the person, or error (install session only; the first attempt uses the intent) |
 | `GetNativeVMStatus` | — | `NativeVMStatus` (install session only; no paths, process IDs or runtime hashes) |
 | `PrepareNativeVMAction` | `NativeVMPlan` | `NativeVMGrant` (install session only; one pending VM action at a time) |
 | `ConfirmNativeVMAction` | intent confirmation | `null` or error (install session only; the first attempt uses the intent) |

@@ -51,11 +51,8 @@ setup() {
     [ "$output" -eq 0 ]
 }
 
-@test "prime waits for the guest to power off before converting" {
-    # qga_windows_probe going away == QEMU is exiting; converting a qcow2 QEMU
-    # still holds open yields a corrupt image.
-    grep -q 'qga_windows_probe || break' "$PRIME"
-}
+# The wait for the power-off itself is run, not read, in test_e2e_results.py
+# (test_actual_prime_branch_passes_job_without_product_or_gui_claim).
 
 @test "prime brings the container down before qemu-img convert" {
     local down_line convert_line

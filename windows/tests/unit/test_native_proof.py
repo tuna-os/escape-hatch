@@ -5,6 +5,8 @@ import importlib.util
 import io
 import os
 from pathlib import Path
+import re
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -145,6 +147,31 @@ class NativeProducerTests(unittest.TestCase):
                 native.save(record_path, changed)
                 with self.subTest(field=field), self.assertRaises(ValueError):
                     native.validate_summary(directory, record_path)
+
+
+PWSH = shutil.which('pwsh')
+
+
+@unittest.skipUnless(PWSH, 'pwsh not installed')
+class ObserverScrollTests(unittest.TestCase):
+    """The observer runs only on Windows; its scroll sweep is plain PowerShell."""
+
+    def sweep(self, journey, tries):
+        source = (ROOT / 'tests/e2e/native-proof-observer.ps1').read_text()
+        function = re.search(r'^function Get-ScrollPercent.*?^}', source, re.M | re.S)
+        self.assertIsNotNone(function, 'the observer has no scroll sweep')
+        script = function[0] + f"\n0..{tries - 1} | ForEach-Object {{ Get-ScrollPercent '{journey}' $_ }}"
+        output = subprocess.check_output([PWSH, '-NoProfile', '-Command', script], text=True)
+        return [float(line) for line in output.split()]
+
+    def test_the_sweep_reaches_a_summary_that_neither_end_of_the_page_shows(self):
+        # One fixed percent asked for the same place until the wait ended.
+        for journey, first in (('installed-boot-summary', 100), ('windows-return', 0), ('first-boot-continue', 0)):
+            with self.subTest(journey=journey):
+                percents = self.sweep(journey, 22)
+                self.assertEqual(percents[0], first)
+                self.assertEqual(sorted(percents[:11]), [float(p) for p in range(0, 101, 10)])
+                self.assertEqual(percents[11:], percents[:11])
 
 
 if __name__ == '__main__':

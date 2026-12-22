@@ -341,10 +341,11 @@ func (session *nativeInstallSession) dispatch(method string, params json.RawMess
 		if already || authority == nil {
 			return nil, &jsonrpcError{Code: errCodeInternal, Message: "no maintenance intent is available in this session"}
 		}
-		if err := authority.confirm(params); err != nil {
+		notice, err := authority.confirm(params)
+		if err != nil {
 			return nil, &jsonrpcError{Code: errCodeInternal, Message: err.Error()}
 		}
-		return nil, nil
+		return noticeResult(notice), nil
 	case "PrepareNativeVMAction":
 		session.mu.Lock()
 		defer session.mu.Unlock()

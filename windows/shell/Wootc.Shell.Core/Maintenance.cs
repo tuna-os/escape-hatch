@@ -22,7 +22,8 @@ public interface IMaintenanceEngineSession : IEngineSession
     // Saves an evidence bundle; changes no boot entry.
     Task<BootRepairReport> InspectBootAsync(CancellationToken cancellationToken);
     Task<NativeMaintenanceGrant> PrepareMaintenanceAsync(NativeMaintenancePlan plan, CancellationToken cancellationToken);
-    Task ConfirmMaintenanceAsync(NativeMaintenanceGrant grant, CancellationToken cancellationToken);
+    // The result is the engine's notice for the person, or null.
+    Task<string?> ConfirmMaintenanceAsync(NativeMaintenanceGrant grant, CancellationToken cancellationToken);
 }
 
 public enum MaintenanceGateState { Idle, Opening, Observed, Preparing, Granted, Confirming, Completed, Refused, Failed }
@@ -48,6 +49,8 @@ public sealed class MaintenanceGate : IAsyncDisposable
     // The action of the last confirmation, finished or failed.
     public string? LastAction { get; private set; }
     public string Reason { get; private set; } = "";
+    // What the engine tells the person about the finished action.
+    public string? Notice { get; private set; }
     public bool CanConfirm => State == MaintenanceGateState.Granted && Grant is not null;
 
     public MaintenanceGate(IEngineConnector connector, string brandId)
@@ -68,6 +71,7 @@ public sealed class MaintenanceGate : IAsyncDisposable
             State = MaintenanceGateState.Opening;
             Reason = "";
             CompletedAction = null;
+            Notice = null;
             sessionId = Guid.NewGuid().ToString("N");
             var attempt = await connector.ConnectAsync(new ConnectRequest(sessionId, Install: true), cancellationToken);
             if (attempt.Outcome != ConnectionOutcome.Connected || attempt.Session is not IMaintenanceEngineSession opened)
@@ -143,7 +147,7 @@ public sealed class MaintenanceGate : IAsyncDisposable
             State = MaintenanceGateState.Confirming;
             try
             {
-                await session.ConfirmMaintenanceAsync(granted, cancellationToken);
+                Notice = await session.ConfirmMaintenanceAsync(granted, cancellationToken);
                 CompletedAction = granted.Action;
                 State = MaintenanceGateState.Completed;
             }
@@ -275,8 +279,14 @@ public static class MaintenanceText
     // Recovery (recovery.js)
     public static string RecoveryTitle(RecoveryVerdict? verdict, Branding brand) =>
         string.IsNullOrEmpty(verdict?.Title) ? $"Could not finish setting up {brand.Name} this time" : verdict.Title;
+    // The engine writes a verdict only after Windows started again. Without
+    // one, nothing here has observed a restart (#602).
+    public static bool HasVerdict(RecoveryVerdict? verdict) => !string.IsNullOrEmpty(verdict?.Verdict);
     public static string RecoveryMessage(RecoveryVerdict? verdict) =>
-        string.IsNullOrEmpty(verdict?.Message) ? "Windows restarted before the installation could complete." : verdict.Message;
+        !string.IsNullOrEmpty(verdict?.Message) ? verdict.Message
+        : HasVerdict(verdict) ? "Windows restarted before the installation could complete."
+        : "Setup stopped before it finished.";
+    public static string RecoveryError(string error) => "Error: " + error;
     public const string Safe = "Your Windows and all of your files are safe and untouched.";
     public const string SafeDetail = "Windows remains your default system. No personal files or existing operating systems were changed.";
     public static string Stage(string phase) => "Stage: " + phase;
@@ -457,7 +467,13 @@ public static class MaintenanceScreen
             lines.Add(new("RecoverySafeDetail", MaintenanceText.SafeDetail));
             bool details = false;
             if (!string.IsNullOrEmpty(verdict?.Details)) { lines.Add(new("RecoveryDetails", verdict.Details)); details = true; }
-            if (!string.IsNullOrEmpty(verdict?.Phase)) { lines.Add(new("RecoveryStage", MaintenanceText.Stage(verdict.Phase))); details = true; }
+            if (!MaintenanceText.HasVerdict(verdict) && snapshot.LastRun is { State: "failed" } failed)
+            {
+                string id = !string.IsNullOrEmpty(failed.PhaseId) ? failed.PhaseId : failed.Phase ?? "";
+                if (id.Length != 0) { lines.Add(new("RecoveryStage", MaintenanceText.Stage(stepLabel(id)))); details = true; }
+                if (!string.IsNullOrEmpty(failed.Error)) { lines.Add(new("RecoveryError", MaintenanceText.RecoveryError(failed.Error))); details = true; }
+            }
+            else if (!string.IsNullOrEmpty(verdict?.Phase)) { lines.Add(new("RecoveryStage", MaintenanceText.Stage(verdict.Phase))); details = true; }
             if (verdict?.LogTail is { Count: > 0 }) { lines.Add(new("RecoveryLogDetails", MaintenanceText.LogDetails)); lines.Add(new("RecoveryLog", MaintenanceText.LogTail(verdict))); details = true; }
             if (!details) lines.Add(new("RecoveryNoDetails", MaintenanceText.NoDetails));
             if (boot is not null) lines.Add(new("RecoveryBootState", MaintenanceText.BootState(boot.BootState, brand)));
@@ -480,7 +496,7 @@ public static class MaintenanceScreen
             MaintenanceGateState.Preparing => CheckingAction,
             MaintenanceGateState.Confirming => Working,
             MaintenanceGateState.Refused => gate!.Reason,
-            MaintenanceGateState.Completed => MaintenanceText.Outcome(gate!.CompletedAction ?? "", route == StartupRoute.Recovery, brand, null),
+            MaintenanceGateState.Completed => string.Join("\n", new[] { MaintenanceText.Outcome(gate!.CompletedAction ?? "", route == StartupRoute.Recovery, brand, null), gate.Notice }.Where(text => !string.IsNullOrEmpty(text))),
             MaintenanceGateState.Failed => MaintenanceText.Outcome(gate!.LastAction ?? "", route == StartupRoute.Recovery, brand, gate.Reason),
             _ => "",
         };

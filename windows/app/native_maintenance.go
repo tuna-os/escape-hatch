@@ -72,7 +72,8 @@ type nativeMaintenanceHost struct {
 	inspect        func() BootRepairReport
 	verdict        func() RecoveryVerdict
 	revalidateUser func() error
-	run            func(NativeMaintenancePlan) error
+	// run returns a notice for the person after a successful action, or "".
+	run func(NativeMaintenancePlan) (string, error)
 }
 
 func (host *nativeMaintenanceHost) usable() bool {
@@ -267,14 +268,14 @@ type nativeMaintenanceConfirmation struct {
 	Action          string `json:"action"`
 }
 
-func (authority *nativeMaintenanceAuthorization) confirm(data []byte) error {
+func (authority *nativeMaintenanceAuthorization) confirm(data []byte) (string, error) {
 	if authority == nil {
-		return fmt.Errorf("native maintenance authority unavailable")
+		return "", fmt.Errorf("native maintenance authority unavailable")
 	}
 	authority.mu.Lock()
 	if authority.used {
 		authority.mu.Unlock()
-		return fmt.Errorf("native maintenance intent already consumed")
+		return "", fmt.Errorf("native maintenance intent already consumed")
 	}
 	authority.used = true
 	host, intent, plan, facts := authority.host, authority.intent, authority.plan, authority.facts
@@ -287,53 +288,62 @@ func (authority *nativeMaintenanceAuthorization) confirm(data []byte) error {
 		allowed[field] = true
 	}
 	if strictJSONObject(data, 4096, allowed, fields) != nil {
-		return refused
+		return "", refused
 	}
 	var confirmation nativeMaintenanceConfirmation
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	if decoder.Decode(&confirmation) != nil {
-		return refused
+		return "", refused
 	}
 	if !host.usable() || confirmation.Kind != "confirm-maintenance" || confirmation.ProtocolVersion != 1 || confirmation.Session != host.session ||
 		confirmation.BrandID != host.brand || confirmation.IntentID != intent || !lowerHexLength(confirmation.IntentID, 32) || confirmation.Action != plan.Action {
-		return fmt.Errorf("native maintenance confirmation binding refused")
+		return "", fmt.Errorf("native maintenance confirmation binding refused")
 	}
 	if err := host.revalidateUser(); err != nil {
-		return err
+		return "", err
 	}
 	current, err := admitNativeMaintenance(plan, host.observe())
 	if err != nil {
-		return err
+		return "", err
 	}
 	if current != facts {
-		return fmt.Errorf("this PC changed since the plan was checked; nothing was changed")
+		return "", fmt.Errorf("this PC changed since the plan was checked; nothing was changed")
 	}
 	if err := host.revalidateUser(); err != nil {
-		return err
+		return "", err
 	}
 	return host.run(plan)
 }
 
 // runNativeMaintenance performs an admitted plan with the same engine calls
 // as the legacy screens.
-func runNativeMaintenance(app *App, plan NativeMaintenancePlan) error {
+func runNativeMaintenance(app *App, plan NativeMaintenancePlan) (string, error) {
 	switch plan.Action {
 	case nativeMaintenanceUninstall:
 		return app.UninstallWith(UninstallOptions{DeleteRootDisk: plan.DeleteRootDisk, RemovePartition: plan.RemovePartition})
 	case nativeMaintenanceRepairBoot:
-		return app.RepairBoot()
+		return "", app.RepairBoot()
 	case nativeMaintenanceRestoreWindows:
 		_, err := app.RestoreWindowsBoot()
-		return err
+		return "", err
 	case nativeMaintenanceTryAgain:
-		return app.TryAgain()
+		return "", app.TryAgain()
 	case nativeMaintenanceBootLinux:
-		return app.BootIntoLinux()
+		return "", app.BootIntoLinux()
 	case nativeMaintenanceMoveLinux:
-		return app.MoveLinuxIntoRoom()
+		return "", app.MoveLinuxIntoRoom()
 	}
-	return fmt.Errorf("maintenance plan refused")
+	return "", fmt.Errorf("maintenance plan refused")
+}
+
+// noticeResult is the wire result of an action that finished: null, or the
+// notice text the shell shows with its own words.
+func noticeResult(notice string) any {
+	if notice == "" {
+		return nil
+	}
+	return notice
 }
 
 // linuxRoomGrantGB is the "Replace Windows" space the confirmation names: for
