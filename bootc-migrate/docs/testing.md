@@ -208,6 +208,9 @@ To tell a migration bug from an image's own bug, dispatch
 `bootc-migrate-e2e-single.yml` with mode `ostree-rebase-plan` and the cell's
 target as `base`. This run checks the image with no migration and does not fail
 on health findings. Read the `[baseline]` lines at the end of the log.
+They are a short summary, with the failures last. The `[health]` lines earlier
+in the log have the details, with at most 20 relabel lines. The
+`mislabeled /etc directories` line counts every new path by directory.
 
 Before each migration, the harness masks `uupd.timer` and
 `fwupd-refresh.timer` on the source. These timers start network updates at

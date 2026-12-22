@@ -114,9 +114,63 @@ class HarnessRegressions(unittest.TestCase):
         baseline, _ = self.run_baseline(
             'for i in $(seq 40); do echo "FAIL: unit failed: u$i.service"; done\nexit 1\n'
         )
-        self.assertLessEqual(len(baseline), 25)
         shown = sum("FAIL:" in line for line in baseline)
+        self.assertEqual(shown, 10)
         self.assertIn(f"{40 - shown} more", baseline[-1])
+
+    def test_baseline_summary_ends_with_the_deciding_lines(self):
+        # Run 51104588358 (#531): 20 relabel lines hid the failed units.
+        directories = "mislabeled /etc directories: /etc/foomatic/hashes.d=1 /etc/systemd/system=40"
+        label = "label of /etc/foomatic/hashes.d/hashes.new: mislabeled"
+        baseline, _ = self.run_baseline(
+            "echo 'FAIL: unit failed: libstoragemgmt.service'\n"
+            "echo 'FAIL: 41 path(s) under /etc or /var/home are mislabeled'\n"
+            f"echo '  {directories}'\n"
+            f"echo '  {label}'\n"
+            "for i in $(seq 20); do"
+            ' echo "    Would relabel /etc/systemd/system/u$i from a to b"; done\n'
+            "echo '    Would relabel /var/home/user/x from a to b'\n"
+            "exit 1\n"
+        )
+        kinds = [
+            next(
+                (
+                    kind
+                    for kind in ("Would relabel", "17 more", "/var/home not", directories, "FAIL:")
+                    if kind in line
+                ),
+                line,
+            )
+            for line in baseline[1:]
+        ]
+        self.assertEqual(
+            kinds,
+            ["Would relabel"] * 3
+            + ["17 more", "/var/home not", directories]
+            + ["FAIL:"] * 2
+            + [f"[baseline] {label}"],
+        )
+        self.assertIn("libstoragemgmt.service", "\n".join(baseline))
+
+    def test_baseline_summary_cuts_long_lines_visibly(self):
+        for prefix, limit in [("FAIL: ", 200), ("  mislabeled /etc directories: ", 300)]:
+            for length in (limit, limit + 1):
+                with self.subTest(prefix=prefix, length=length):
+                    text = prefix.strip() + " "
+                    text += "x" * (length - len(text))
+                    baseline, _ = self.run_baseline(
+                        f"echo '{prefix[: len(prefix) - len(prefix.lstrip())]}{text}'\nexit 1\n"
+                    )
+                    expected = text if length == limit else text[:limit] + "..."
+                    self.assertIn(f"[baseline] {expected}", baseline)
+
+    def test_clean_and_incomplete_baselines_keep_the_label_line(self):
+        label = "label of /etc/foomatic/hashes.d/hashes.new: as the policy says"
+        baseline, _ = self.run_baseline(f"echo '  {label}'\nexit 0\n")
+        self.assertEqual(baseline[1:], ["[baseline] no findings", f"[baseline] {label}"])
+        baseline, _ = self.run_baseline(f"echo '  {label}'\nexit 255\n")
+        self.assertEqual(baseline[1], f"[baseline] {label}")
+        self.assertIn("incomplete", baseline[-1])
 
     def test_a_finding_still_fails_without_report_mode(self):
         rc, _, output = self.run_health_check(
@@ -523,6 +577,109 @@ class KnownFlakeSignature(unittest.TestCase):
         self.assertLess(
             retry.index(f"rm -f {checkpoint}"), retry.index("./tests/run-e2e.sh")
         )
+
+
+class MislabeledPaths(unittest.TestCase):
+    """The real SELinux section of e2e-health.sh, with the SELinux tools stubbed."""
+
+    HEALTH = (ROOT / "tests/e2e-health.sh").read_text()
+    HASHES = "/etc/foomatic/hashes.d/hashes.new"
+
+    def run_selinux_section(self, paths, base=(), allowed="", hashes_exists=None):
+        # hashes_exists: None keeps the real path in the script. True or False
+        # moves it into the fixture, and the output names the real path again.
+        section = self.HEALTH[
+            self.HEALTH.index("# ---- 6. SELinux") : self.HEALTH.index("# ---- 7. /var")
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Path(directory)
+            hashes = self.HASHES
+            if hashes_exists is not None:
+                hashes = str(fixture / "hashes.new")
+                section = section.replace(self.HASHES, hashes)
+                if hashes_exists:
+                    Path(hashes).touch()
+            section = section.replace(
+                "/var/lib/e2e-health/label-baseline", str(fixture / "label-baseline")
+            )
+            (fixture / "label-baseline").write_text("".join(f"{path}\n" for path in sorted(base)))
+            (fixture / "relabel").write_text(
+                "".join(
+                    f"Would relabel {path.replace(self.HASHES, hashes)} from a to b\n"
+                    for path in paths
+                )
+            )
+            stubs = f"""set -u
+export LC_ALL=C
+fail=0
+bad() {{ echo "FAIL: $*"; fail=1; }}
+ok() {{ echo "OK: $*"; }}
+getenforce() {{ echo Enforcing; }}
+journalctl() {{ :; }}
+ausearch() {{ :; }}
+matchpathcon() {{ :; }}
+restorecon() {{ cat "{fixture}/relabel"; }}
+E2E_ALLOWED_MISLABELED="{allowed}"
+"""
+            result = subprocess.run(
+                ["bash", "-c", stubs + section + 'exit "$fail"\n'],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        self.assertEqual(result.stderr, "")
+        return result.returncode, result.stdout.replace(hashes, self.HASHES).splitlines()
+
+    def test_every_new_etc_path_is_counted_by_directory(self):
+        # The foomatic path sorts after the 20 paths that the sample shows.
+        paths = [f"/etc/alternatives/a{i:02}" for i in range(30)]
+        paths += [self.HASHES, "/etc/top", "/etc/base/old", "/var/home/user/x"]
+        rc, lines = self.run_selinux_section(paths, base=["/etc/base/old"])
+        self.assertEqual(rc, 1)
+        self.assertEqual(sum("Would relabel" in line for line in lines), 20)
+        self.assertIn(
+            "  mislabeled /etc directories: /etc=1 /etc/alternatives=30 /etc/foomatic/hashes.d=1",
+            lines,
+        )
+
+    def test_no_directory_line_without_a_new_etc_path(self):
+        for label, paths, expected_rc in [
+            ("none", [], 0),
+            ("only home", ["/var/home/user/x"], 1),
+        ]:
+            with self.subTest(label):
+                rc, lines = self.run_selinux_section(paths)
+                self.assertEqual(rc, expected_rc)
+                self.assertFalse([line for line in lines if "directories:" in line])
+
+    def test_the_label_line_says_what_the_policy_says(self):
+        for label, kwargs, expected, expected_rc in [
+            ("mislabeled", {"paths": [self.HASHES], "hashes_exists": True}, "mislabeled", 1),
+            # Decided before the base and the allow list are taken out.
+            (
+                "on the base",
+                {"paths": [self.HASHES], "base": [self.HASHES]},
+                "mislabeled",
+                0,
+            ),
+            ("allowed", {"paths": [self.HASHES], "allowed": self.HASHES}, "mislabeled", 0),
+            ("correct", {"paths": [], "hashes_exists": True}, "as the policy says", 0),
+            # A longer path with the same start is another file.
+            (
+                "other file",
+                {"paths": [self.HASHES + ".bak"], "hashes_exists": True},
+                "as the policy says",
+                1,
+            ),
+            ("absent", {"paths": [], "hashes_exists": False}, "no such file", 0),
+        ]:
+            with self.subTest(label):
+                rc, lines = self.run_selinux_section(**kwargs)
+                self.assertEqual(rc, expected_rc, lines)
+                self.assertEqual(
+                    [line for line in lines if line.startswith("  label of ")],
+                    [f"  label of {self.HASHES}: {expected}"],
+                )
 
 
 class FailedUnitAllowances(unittest.TestCase):

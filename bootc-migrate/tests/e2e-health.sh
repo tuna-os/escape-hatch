@@ -374,6 +374,11 @@ if command -v getenforce >/dev/null 2>&1 && [ "$(getenforce 2>/dev/null)" = Enfo
     if [ -n "$new_mislabeled" ]; then
         bad "$(echo "$new_mislabeled" | wc -l) path(s) under /etc or /var/home are mislabeled for the target's policy and were not on the base"
         restorecon -Rnv /etc /var/home 2>/dev/null | grep -F -f <(echo "$new_mislabeled" | head -20 | sed 's/$/ from/') | head -20 | sed 's/^/    /'
+        # The sample above is cut, so count every new path under /etc by its
+        # parent directory. Information only.
+        etc_dirs=$(echo "$new_mislabeled" | sed -n 's|^\(/etc.*\)/[^/]*$|\1|p' \
+            | sort | uniq -c | awk '{printf " %s=%s", $2, $1}')
+        [ -z "$etc_dirs" ] || echo "  mislabeled /etc directories:$etc_dirs"
         # A home directory the policy maps to default_t means the policy's
         # /var/home -> /home equivalence (file_contexts.subs*) or its home
         # contexts (file_contexts.homedirs) did not survive the /etc merge.
@@ -390,6 +395,17 @@ if command -v getenforce >/dev/null 2>&1 && [ "$(getenforce 2>/dev/null)" = Enfo
         fi
     else
         ok "the migration left no path under /etc or /var/home mislabeled"
+    fi
+    # #531 asks if this file's wrong label comes from the image. Decide it from
+    # every mislabeled path, also those the base or the cell allows.
+    # Information only.
+    hashes_new=/etc/foomatic/hashes.d/hashes.new
+    if printf '%s\n' "$mislabeled" | grep -qxF "$hashes_new"; then
+        echo "  label of $hashes_new: mislabeled"
+    elif [ -e "$hashes_new" ]; then
+        echo "  label of $hashes_new: as the policy says"
+    else
+        echo "  label of $hashes_new: no such file"
     fi
 else
     echo "  SELinux: not enforcing; label checks skipped"

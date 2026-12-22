@@ -338,34 +338,48 @@ assert_system_healthy() {
 }
 
 # print_health_baseline: repeat the findings of the last "report" health check
-# in a few [baseline] lines, so that they show at the end of a long log.
+# in a few [baseline] lines, so that they show at the end of a long log. The
+# lines that decide a question come last: a reader may see only the end.
 # Report only: it never fails the run.
 print_health_baseline() {
-    local max=20 home
-    local -a fails findings
+    local max_relabels=3 max_fails=10 max_dirs_length=300 max_fail_length=200
+    local home dirs label line
+    local -a relabels fails
     echo "[baseline] health findings of $BASE_IMAGE with no migration:"
+    label=$(sed -n 's/^  \(label of \/etc\/foomatic\/hashes\.d\/hashes\.new: .*\)/\1/p' "$HEALTH_REPORT")
     if [ "$HEALTH_REPORT_RC" = 0 ]; then
         echo "[baseline] no findings"
+        [ -z "$label" ] || echo "[baseline] $label"
         return 0
     fi
+    mapfile -t relabels < <(sed -n 's/^ *\(Would relabel \/etc\/.* from .* to .*\)/\1/p' "$HEALTH_REPORT")
     # Only the check's own lines start with FAIL:. Quoted journals are indented.
     mapfile -t fails < <(grep -a '^FAIL:' "$HEALTH_REPORT")
-    mapfile -t findings < <(grep -a '^FAIL:' "$HEALTH_REPORT"
-        sed -n 's/^ *\(Would relabel \/etc\/.* from .* to .*\)/\1/p' "$HEALTH_REPORT")
-    if [ "${#findings[@]}" -gt 0 ]; then
-        printf '[baseline] %s\n' "${findings[@]:0:max}"
+    if [ "${#relabels[@]}" -gt 0 ]; then
+        printf '[baseline] %s\n' "${relabels[@]:0:max_relabels}"
+    fi
+    if [ "${#relabels[@]}" -gt "$max_relabels" ]; then
+        echo "[baseline] $((${#relabels[@]} - max_relabels)) more relabel line(s) in the [health] lines above"
     fi
     home=$(grep -ac '^ *Would relabel /var/home' "$HEALTH_REPORT" || true)
     if [ "$home" != 0 ]; then
         echo "[baseline] $home relabel line(s) under /var/home not shown"
     fi
+    dirs=$(sed -n 's/^  \(mislabeled \/etc directories: .*\)/\1/p' "$HEALTH_REPORT")
+    if [ "${#dirs}" -gt "$max_dirs_length" ]; then dirs="${dirs:0:max_dirs_length}..."; fi
+    [ -z "$dirs" ] || echo "[baseline] $dirs"
+    for line in "${fails[@]:0:max_fails}"; do
+        if [ "${#line}" -gt "$max_fail_length" ]; then line="${line:0:max_fail_length}..."; fi
+        echo "[baseline] $line"
+    done
+    if [ "${#fails[@]}" -gt "$max_fails" ]; then
+        echo "[baseline] $((${#fails[@]} - max_fails)) more FAIL line(s) in the [health] lines above"
+    fi
+    [ -z "$label" ] || echo "[baseline] $label"
     # e2e-health.sh exits 1 after at least one FAIL line. Anything else means
     # that it did not run to its end, for example because ssh broke.
     if [ "$HEALTH_REPORT_RC" != 1 ] || [ "${#fails[@]}" = 0 ]; then
         echo "[baseline] incomplete: the health check ended with status $HEALTH_REPORT_RC and ${#fails[@]} FAIL line(s)"
-    fi
-    if [ "${#findings[@]}" -gt "$max" ]; then
-        echo "[baseline] cut: $((${#findings[@]} - max)) more finding line(s) in the [health] lines above"
     fi
 }
 
