@@ -755,6 +755,20 @@ fn add_relabel_to_unit(unit: &str) -> Option<String> {
     Some(out)
 }
 
+/// What the image-swap first-boot unit runs ahead of: the services that look
+/// up an account the unit may have to add.
+///
+/// `systemd-sysusers.service` must not be here. It runs before
+/// `local-fs-pre.target`, and the unit runs after `local-fs.target`, so the
+/// two orders make a loop. systemd breaks a loop by dropping a job, any one
+/// of them. In E2E run 51016665696 that was the mount of `/root`, and it can
+/// be the mount of `/home`. The loop comes back at every start, because
+/// systemd orders the unit also when its condition is false. The unit runs
+/// `systemd-sysusers` itself, so nothing is lost.
+const IMAGE_SWAP_BEFORE: &str = "Before=sysinit.target systemd-tmpfiles-setup.service \
+     systemd-resolved.service systemd-timesyncd.service systemd-oomd.service \
+     dbus-broker.service dbus.service\n";
+
 /// Render the cross-family first-boot unit used by `ImageSwap`.
 ///
 /// It keeps the remap and relabel work from [`render_firstboot_unit`] and
@@ -770,11 +784,7 @@ pub fn render_image_swap_cross_family_firstboot_unit(
         // repair even when no UID/GID or SELinux work is needed.
         return Some(render_image_swap_firstboot_unit(false));
     };
-    unit = unit.replacen(
-        "Before=sysinit.target\n",
-        "Before=sysinit.target systemd-sysusers.service dbus-broker.service dbus.service\n",
-        1,
-    );
+    unit = unit.replacen("Before=sysinit.target\n", IMAGE_SWAP_BEFORE, 1);
     let marker_command = format!("ExecStart=/usr/bin/rm -f /etc/{FIRSTBOOT_MARKER}\n");
     let mut image_swap_commands =
         String::from("ExecStart=-/usr/bin/systemd-sysusers\nExecStart=-/usr/sbin/ldconfig\n");
@@ -811,9 +821,7 @@ pub fn render_image_swap_firstboot_unit(relabel: bool) -> String {
     unit.push_str(&format!("ConditionPathExists=/etc/{FIRSTBOOT_MARKER}\n"));
     unit.push_str("DefaultDependencies=no\n");
     unit.push_str("After=local-fs.target\n");
-    unit.push_str(
-        "Before=sysinit.target systemd-sysusers.service dbus-broker.service dbus.service\n",
-    );
+    unit.push_str(IMAGE_SWAP_BEFORE);
     unit.push('\n');
     unit.push_str("[Service]\n");
     unit.push_str("Type=oneshot\n");
@@ -1401,7 +1409,63 @@ mod tests {
         assert_eq!(e[e.len() - 2], "-/usr/sbin/restorecon -RF /etc");
         assert!(e.last().unwrap().contains(FIRSTBOOT_MARKER));
         assert!(relabel.contains(&format!("ConditionPathExists=/etc/{FIRSTBOOT_MARKER}")));
-        assert!(relabel.contains("Before=sysinit.target systemd-sysusers.service"));
+    }
+
+    /// Everything a mount waits for. A unit that starts after the mounts and
+    /// before one of these is a loop, and systemd then drops a mount.
+    #[test]
+    fn no_firstboot_unit_waits_for_the_mounts_and_holds_them_up() {
+        let step = || RemapStep {
+            kind: IdKind::Uid,
+            from: 81,
+            to: 499,
+        };
+        for unit in [
+            render_firstboot_unit(&[step()], true).unwrap(),
+            render_image_swap_firstboot_unit(false),
+            render_image_swap_firstboot_unit(true),
+            render_image_swap_cross_family_firstboot_unit(&[step()], true).unwrap(),
+            render_image_swap_cross_family_firstboot_unit(&[], false).unwrap(),
+        ] {
+            let listed = |key: &str| -> Vec<&str> {
+                unit.lines()
+                    .filter_map(|l| l.strip_prefix(key))
+                    .flat_map(str::split_whitespace)
+                    .collect()
+            };
+            assert!(listed("After=").contains(&"local-fs.target"), "{unit}");
+            let before = listed("Before=");
+            assert!(before.contains(&"sysinit.target"), "{unit}");
+            for early in [
+                "local-fs.target",
+                "local-fs-pre.target",
+                "systemd-remount-fs.service",
+                "systemd-sysusers.service",
+                "systemd-tmpfiles-setup-dev-early.service",
+                "systemd-tmpfiles-setup-dev.service",
+                "systemd-udevd.service",
+            ] {
+                assert!(!before.contains(&early), "{early} in {unit}");
+            }
+        }
+    }
+
+    /// The accounts must be there before the services that use them.
+    #[test]
+    fn image_swap_units_run_before_the_bus_and_tmpfiles() {
+        for unit in [
+            render_image_swap_firstboot_unit(false),
+            render_image_swap_cross_family_firstboot_unit(&[], true).unwrap(),
+        ] {
+            let before = unit.lines().find(|l| l.starts_with("Before=")).unwrap();
+            for service in [
+                "dbus.service",
+                "dbus-broker.service",
+                "systemd-tmpfiles-setup.service",
+            ] {
+                assert!(before.contains(service), "{service} in {unit}");
+            }
+        }
     }
     #[test]
     fn image_swap_cross_family_firstboot_unit_preserves_all_steps() {
@@ -1426,7 +1490,6 @@ mod tests {
                 &format!("/usr/bin/rm -f /etc/{FIRSTBOOT_MARKER}"),
             ]
         );
-        assert!(unit.contains("Before=sysinit.target systemd-sysusers.service"));
         let no_policy = render_image_swap_cross_family_firstboot_unit(&[], false).unwrap();
         let execs: Vec<&str> = no_policy
             .lines()

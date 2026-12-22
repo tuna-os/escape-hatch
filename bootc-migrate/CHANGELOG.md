@@ -195,6 +195,14 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
   updates, because it ships no GRUB. `--force` keeps the old behaviour. The
   OSTree re-base (`bootc-rebase`) is not affected.
 
+### Fixed (composefs to composefs)
+- A mount could be missing after a move, a different one at each start. The
+  first-boot unit started after the mounts and before a service that the
+  mounts wait for, so systemd dropped a job to break the loop. After Dakota to
+  Ohio that was `/root`. A system that an older version moved keeps the loop.
+  To remove it, run
+  `sudo systemctl disable bootc-migrate-cross-family-firstboot.service`.
+
 ### Fixed (TUI targets, #167 A6)
 - The catalog's Bluefin and Bluefin LTS targets are the images that users
   run, `ghcr.io/ublue-os/bluefin:stable` and `:lts`. The old references
