@@ -66,6 +66,37 @@ class HarnessRegressions(unittest.TestCase):
                     or "BOOTC_MIGRATE_DEBUG_BOOT=1" in command
                 )
 
+    def test_live_migrations_opt_out_of_the_signature_check_for_third_parties(self):
+        # Phase 2 refuses an image that tuna-os did not sign, and Dakota is
+        # signed by projectbluefin: every Dakota cell stopped there (PR #519).
+        start = HARNESS.index('case "$VM_TARGET_IMAGE" in')
+        block = HARNESS[start : HARNESS.index("esac", start) + len("esac")]
+        for image, expected in {
+            "ghcr.io/projectbluefin/dakota:stable": "BOOTC_MIGRATE_ALLOW_UNSIGNED=1 ",
+            "ghcr.io/bootcrew/arch-bootc:latest": "BOOTC_MIGRATE_ALLOW_UNSIGNED=1 ",
+            "ghcr.io/tuna-os/ohio:stable": "",
+        }.items():
+            with self.subTest(image=image):
+                result = subprocess.run(
+                    ["bash", "-euc", block + '\nprintf %s "$SIGNATURE_ENV"'],
+                    env={**os.environ, "VM_TARGET_IMAGE": image},
+                    text=True,
+                    capture_output=True,
+                    check=True,
+                )
+                self.assertEqual(result.stdout, expected)
+
+        live = [
+            line.strip()
+            for line in HARNESS.splitlines()
+            if "/var/tmp/bootc-migrate" in line and "--target-image" in line
+            and "--dry-run" not in line
+        ]
+        self.assertEqual(len(live), 3, live)
+        for command in live:
+            with self.subTest(command=command):
+                self.assertIn('"${SIGNATURE_ENV}', command)
+
     def test_package_manager_fixture_is_valid_ini_and_keeps_marker(self):
         # Evaluate the exact echo payload written immediately before dnf runs.
         line = next(

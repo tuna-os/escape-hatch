@@ -60,6 +60,10 @@ systems that run a `ghcr.io/ublue-os/bluefin*` image. The engine in
 [`bootc-migrate/docs/support-matrix.md`](../bootc-migrate/docs/support-matrix.md)
 has the proof for each route.
 
+Dakota is not signed by TunaOS, so the engine refuses it by default. Set
+`BOOTC_MIGRATE_ALLOW_UNSIGNED=1` to migrate to it. The engine then does not
+check the signature. The run above is older than this check.
+
 ## Work to align the apps
 
 The list follows the order of the work. Each item is one PR.

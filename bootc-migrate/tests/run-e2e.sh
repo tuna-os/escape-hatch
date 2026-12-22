@@ -2137,6 +2137,14 @@ fi
 VM_TARGET_IMAGE="$TARGET_IMAGE"
 step "=== Target image: ${VM_TARGET_IMAGE} (pulled directly by the migration) ==="
 
+# Phase 2 refuses an image that tuna-os did not sign. Dakota, Utah and the
+# bootcrew images have other signers or none, so their cells use the opt-out
+# that the README gives to users. The tuna-os targets keep the check.
+case "$VM_TARGET_IMAGE" in
+    ghcr.io/tuna-os/*) SIGNATURE_ENV="" ;;
+    *) SIGNATURE_ENV="BOOTC_MIGRATE_ALLOW_UNSIGNED=1 " ;;
+esac
+
 # Tracer mode (#63): verify bootc-rebase route resolution on a real
 # OSTree-booted system, then exit before any migration machinery runs.
 if [ "$E2E_MODE" = "ostree-rebase-plan" ]; then
@@ -4285,9 +4293,9 @@ if [ "$IS_PACKAGE_INSTALL" = true ]; then
         MIGRATE_CMD="$MIGRATE_CMD --accept-cross-base"
     fi
 elif [ "$E2E_MODE" = "tui-migrate" ]; then
-    MIGRATE_CMD="BOOTC_MIGRATE_DEBUG_BOOT=1 python3 /var/tmp/tui-e2e-driver.py --mode wizard --binary /var/tmp/bootc-migrate --target-image $VM_TARGET_IMAGE --transcript /var/tmp/tui-wizard-transcript.txt --record /var/tmp/tui-migrate.cast --snapshot-dir /var/tmp/tui-snapshots"
+    MIGRATE_CMD="${SIGNATURE_ENV}BOOTC_MIGRATE_DEBUG_BOOT=1 python3 /var/tmp/tui-e2e-driver.py --mode wizard --binary /var/tmp/bootc-migrate --target-image $VM_TARGET_IMAGE --transcript /var/tmp/tui-wizard-transcript.txt --record /var/tmp/tui-migrate.cast --snapshot-dir /var/tmp/tui-snapshots"
 else
-    MIGRATE_CMD="/var/tmp/bootc-migrate --debug-boot --target-image $VM_TARGET_IMAGE --force --skip-import"
+    MIGRATE_CMD="${SIGNATURE_ENV}/var/tmp/bootc-migrate --debug-boot --target-image $VM_TARGET_IMAGE --force --skip-import"
 fi
 
 # #256: the gate must REFUSE a cross-family target without an explicit
@@ -5204,7 +5212,7 @@ if [ "$E2E_RERUN" = 1 ]; then
     step "=== re-run: a second migration changes nothing (#167 E4) ==="
     RERUN_BEFORE=$(boot_state_snapshot; ssh $SSH_OPTS root@localhost "bootc status --json | jq -c '[.status.booted.image.image.image, .status.staged, .status.rollback.image.image.image]'")
     RERUN_RC=0
-    ssh $SSH_OPTS root@localhost "/var/tmp/bootc-migrate --target-image $VM_TARGET_IMAGE --skip-import" 2>&1 \
+    ssh $SSH_OPTS root@localhost "${SIGNATURE_ENV}/var/tmp/bootc-migrate --target-image $VM_TARGET_IMAGE --skip-import" 2>&1 \
         | sed 's/^/[rerun] /' || RERUN_RC=$?
     RERUN_AFTER=$(boot_state_snapshot; ssh $SSH_OPTS root@localhost "bootc status --json | jq -c '[.status.booted.image.image.image, .status.staged, .status.rollback.image.image.image]'")
     if ! diff -u <(printf '%s\n' "$RERUN_BEFORE") <(printf '%s\n' "$RERUN_AFTER"); then
