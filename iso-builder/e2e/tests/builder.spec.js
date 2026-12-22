@@ -13,7 +13,7 @@ const { test, expect } = require("./fixtures");
 require('./legacy-deployment').useLegacyDeployment(test);
 const path = require("path");
 const fs = require("fs");
-const { qualifiedCatalogFixture } = require("./qualified-catalog-fixture");
+const { qualifiedCatalogFixture, releasedCatalogFixture } = require("./qualified-catalog-fixture");
 const { observeLoadedWasm, loadedWasmMeasurement, hashSavedIso, buildOperationIdentity, completedBuildResult, diagnosticRecord, observeRegistryTransfers, observeConsumedBuildInputs, completedInputMeasurements, observeFrontendResponses, browserObservedInputRecord, captureExecutingSource, finalizeExecutingSource } = require("./build-measurements");
 const { removeSavePicker, buildFailedSignature } = require("./full-harness");
 const { diagnosticGrantFromEnv, installDiagnosticGrant, strictObservedGrantFromEnv, installStrictObservedGrant, resolveLiveDigests, resolveLiveOverlayPins, catalogEntryFor, pageImageFor, refreshDiagnosticSnapshot, parseGateRefusal, gateRefusalMessage, gateRefusalSummary } = require("./diagnostic-gate");
@@ -212,6 +212,7 @@ test.describe("iso builder", () => {
   }
 
   test("published incomplete provenance keeps browser build blocked and preserves local fallback", async ({ page }) => {
+    await releasedCatalogFixture(page);
     await page.goto("/?variant=yellowfin&flavor=gnome&platform=linux%2Famd64%2Fv2");
     await inspectPreset(page);
     await expect(page.locator(".badge.status")).toContainText("unqualified");
@@ -224,6 +225,7 @@ test.describe("iso builder", () => {
 
   test("an unqualified platform displays its status and exact local-build target", async ({ page }) => {
     test.setTimeout(30_000);
+    await releasedCatalogFixture(page);
     await page.goto("/?variant=yellowfin&flavor=kde&platform=linux%2Farm64");
     await inspectPreset(page);
     await expect(page.locator(".badge.status")).toContainText("unqualified");
@@ -610,7 +612,7 @@ test.describe("iso builder", () => {
     // reported anything.
     class GateRefused extends Error {}
     const gateRefusal = page
-      .waitForFunction(() => /^Browser build unavailable:/.test(document.getElementById("stage")?.textContent || ""), null, { timeout: WAIT_MS, polling: 500 })
+      .waitForFunction(() => /^(Browser build unavailable:|No download yet\.)/.test(document.getElementById("stage")?.textContent || ""), null, { timeout: WAIT_MS, polling: 500 })
       .then(async () => {
         const reason = parseGateRefusal(await stageText()) || "unparsed gate reason";
         const info = { image: IMAGE, platform: process.env.TBOX_E2E_PLATFORM || null, reason, diagnosticRequested: Boolean(diagnosticGrant) };

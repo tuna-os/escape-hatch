@@ -4,6 +4,7 @@ import AppKit
 import ImageIO
 import UniformTypeIdentifiers
 import CryptoKit
+import MediaWriterCore
 @testable import Bootsahi
 
 /// Renders every screen of the installer to PNG, plus an animated walkthrough,
@@ -113,7 +114,8 @@ final class ScreenshotCaptureTests: XCTestCase {
             }
         }
 
-        for shot in Self.shots() {
+        let shots = try Self.shots()
+        for shot in shots {
             let image = try XCTUnwrap(
                 render(shot.view),
                 "failed to render \(shot.name) — a nil here means AppKit could not "
@@ -157,7 +159,7 @@ final class ScreenshotCaptureTests: XCTestCase {
         }
 
         XCTAssertEqual(
-            frames.count, Self.shots().count,
+            frames.count, shots.count,
             "every screen must render; a missing frame would silently shorten the "
                 + "walkthrough rather than fail the docs build")
 
@@ -184,8 +186,21 @@ final class ScreenshotCaptureTests: XCTestCase {
 
     // MARK: - The screens, in the order a user meets them
 
-    private static func shots() -> [Shot] {
-        let catalog = Catalog(
+    /// "Write a USB installer", step 1, with the catalog of the fake helper.
+    private static func writeChoose(_ actions: [FlowAction]) throws -> AnyView {
+        var state = FlowState()
+        state.reduce(.catalogLoaded(try Fixture.catalog))
+        actions.forEach { state.reduce($0) }
+        let writer = FlowController(
+            client: Fixture.client(), writeMode: .direct,
+            stagingDirectory: FileManager.default.temporaryDirectory, state: state)
+        return AnyView(WriteRootView()
+            .environmentObject(AppModeModel())
+            .environmentObject(writer))
+    }
+
+    private static func shots() throws -> [Shot] {
+        let catalog = Bootsahi.Catalog(
             generatedAt: "2026-08-01T00:00:00Z",
             entries: [
                 CatalogEntry(variant: "bonito", desktop: "GNOME", stream: "stable",
@@ -285,6 +300,15 @@ final class ScreenshotCaptureTests: XCTestCase {
                  view: AnyView(RecoveryWalkthroughView()
                     .environmentObject(InstallFlowViewModel.fixture(
                         step: .recoveryWalkthrough)))),
+
+            Shot(name: "07-write-choose",
+                 caption: "A USB installer: only images that passed their installation test.",
+                 view: try writeChoose([])),
+
+            Shot(name: "08-write-choose-untested",
+                 caption: "With untested images shown, and one of them chosen.",
+                 view: try writeChoose([.showUntested(true),
+                                        .selectChoice("albacore:gnome-nvidia:linux/amd64")])),
         ]
     }
 

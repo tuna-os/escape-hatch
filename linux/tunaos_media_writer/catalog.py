@@ -1,12 +1,14 @@
 """The helper's `catalog` event as a model, plus the default-selection rules.
 
-GUIs show standard/generic targets for the host architecture by default.
+GUIs show standard/generic targets for the host architecture by default. A
+target that no test has installed shows only when the person asks for those.
 """
 
 from __future__ import annotations
 
 import platform as _platform
 import re
+from datetime import date
 from dataclasses import dataclass
 from typing import Any
 
@@ -74,6 +76,19 @@ class Target:
     # None when the catalog carries no pin for this target: the target is
     # built, not fetched.
     installer: InstallerPin | None = None
+    # No test has passed on this target; the helper's sentence says why. A
+    # target from a catalog that says nothing about tests is not `untested`.
+    untested: bool = False
+    note: str = ""
+    # What sets it apart from the standard image for a 64-bit PC ("NVIDIA").
+    variant: str = ""
+
+
+def variant_label(target: Target, platform: str) -> str:
+    """The target's variant, unless it is the standard image for this computer
+    (the helper names every platform other than a 64-bit PC)."""
+    plain = target.platform == platform and target.edition == DEFAULT_EDITION and target.hardware == DEFAULT_HARDWARE
+    return "" if plain else target.variant
 
 
 def _s(obj: dict[str, Any], key: str) -> str:
@@ -115,12 +130,17 @@ def _installer_pin(obj: Any) -> InstallerPin | None:
 
 
 class Catalog:
-    def __init__(self, desktops, bases, targets, default_target: str = "", snapshot_digest: str = ""):
+    def __init__(self, desktops, bases, targets, default_target: str = "", snapshot_digest: str = "",
+                 withheld: dict[str, str] | None = None, tested_on: date | None = None):
         self.desktops: tuple[Desktop, ...] = tuple(desktops)
         self.bases: tuple[Base, ...] = tuple(bases)
         self.targets: tuple[Target, ...] = tuple(targets)
         self.default_target = default_target
         self.snapshot_digest = snapshot_digest
+        # Targets that failed their test, with the helper's sentence. Never offered.
+        self.withheld = withheld or {}
+        # When the test results were last read; None when there are none.
+        self.tested_on = tested_on
 
     @classmethod
     def from_event(cls, data: dict[str, Any]) -> "Catalog":
@@ -144,50 +164,67 @@ class Catalog:
                     image=_s(t, "image"),
                     compressed_size=size if isinstance(size, int) and not isinstance(size, bool) else 0,
                     installer=_installer_pin(t.get("installer")),
+                    untested=_s(t, "tested") == "untested",
+                    note=_s(t, "testNote"),
+                    variant=_s(t, "variant"),
                 )
             )
-        return cls(desktops, bases, targets, _s(data, "defaultTarget"), _s(data, "snapshotDigest"))
+        tested_on = None
+        if any(_s(t, "tested") for t in items("targets")):
+            try:
+                tested_on = date.fromisoformat(_s(data, "generatedAt")[:10])
+            except ValueError:
+                pass
+        return cls(desktops, bases, targets, _s(data, "defaultTarget"), _s(data, "snapshotDigest"),
+                   {w["id"]: _s(w, "note") for w in items("withheld")}, tested_on)
 
-    def _default_targets(self, platform: str) -> list[Target]:
+    def _choices(self, platform: str, show_untested: bool) -> list[Target]:
+        """What step 1 lists: the standard targets for this computer, and on
+        request every untested target, whatever computer it is for."""
         return [
             t
             for t in self.targets
-            if t.platform == platform and t.edition == DEFAULT_EDITION and t.hardware == DEFAULT_HARDWARE
+            if (show_untested or not t.untested)
+            and (t.untested or (t.platform == platform and t.edition == DEFAULT_EDITION
+                                and t.hardware == DEFAULT_HARDWARE))
         ]
 
-    def desktops_for(self, platform: str) -> list[Desktop]:
-        """Desktops with at least one default target, in catalog order."""
-        offered = {t.desktop for t in self._default_targets(platform)}
+    @property
+    def has_untested(self) -> bool:
+        return any(t.untested for t in self.targets)
+
+    def desktops_for(self, platform: str, show_untested: bool = False) -> list[Desktop]:
+        """Desktops with at least one choice, in catalog order."""
+        offered = {t.desktop for t in self._choices(platform, show_untested)}
         return [d for d in self.desktops if d.id in offered]
 
-    def bases_for(self, desktop_id: str, platform: str) -> list[Base]:
-        offered = {t.base for t in self._default_targets(platform) if t.desktop == desktop_id}
-        return [b for b in self.bases if b.id in offered]
-
-    def target_for(self, base_id: str, desktop_id: str, platform: str) -> Target | None:
-        for t in self._default_targets(platform):
-            if t.base == base_id and t.desktop == desktop_id:
-                return t
-        return None
+    def choices_for(self, desktop_id: str, platform: str, show_untested: bool = False) -> list[Target]:
+        """The targets of a desktop, in base order; on each base the ones for
+        this computer first."""
+        order = {b.id: i for i, b in enumerate(self.bases)}
+        found = [t for t in self._choices(platform, show_untested) if t.desktop == desktop_id and t.base in order]
+        return sorted(found, key=lambda t: (order[t.base], t.platform != platform, t.variant))
 
     def _default(self) -> Target | None:
         return next((t for t in self.targets if t.id == self.default_target), None)
 
-    def default_base_for(self, desktop_id: str, platform: str, keep: str | None = None) -> str | None:
-        """The base to select for this desktop: `keep` (the base selected
-        before the desktop changed) when it offers this desktop, else the
-        catalog default's base, else the first base."""
-        bases = self.bases_for(desktop_id, platform)
-        if not bases:
-            return None
+    def default_choice_for(self, desktop_id: str, platform: str, keep: Target | None = None,
+                           show_untested: bool = False) -> Target | None:
+        """The target to select for this desktop: `keep` (selected before) when
+        it is still there, else one on its base, else one on the catalog
+        default's base, else the first. A tested one before an untested one."""
+        choices = self.choices_for(desktop_id, platform, show_untested)
+        if keep in choices:
+            return keep
         default = self._default()
-        for wanted in (keep, default.base if default else None):
-            if wanted is not None and any(b.id == wanted for b in bases):
-                return wanted
-        return bases[0].id
+        for wanted in (keep, default):
+            for t in choices:
+                if wanted is not None and t.base == wanted.base and not t.untested:
+                    return t
+        return next((t for t in choices if not t.untested), choices[0] if choices else None)
 
-    def default_desktop(self, platform: str) -> str | None:
-        desktops = self.desktops_for(platform)
+    def default_desktop(self, platform: str, show_untested: bool = False) -> str | None:
+        desktops = self.desktops_for(platform, show_untested)
         if not desktops:
             return None
         default = self._default()

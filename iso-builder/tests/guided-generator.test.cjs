@@ -19,7 +19,9 @@ function fixture(t) {
   const targets = ['yellowfin:gnome-hwe:linux/amd64/v2', 'yellowfin:kde-nvidia:linux/amd64', 'yellowfin:gnome:linux/amd64/v2'].map(key => {
     const entry = realSnapshot.targets.find(target => target.targetKey === key);
     assert.ok(entry, `snapshot fixture exists: ${key}`);
-    return copy(entry);
+    // Not the test results of the day: the test below sets its own.
+    const { offer, ...rest } = copy(entry);
+    return rest;
   });
   const snapshot = { ...copy(realSnapshot), targets };
   const metadata = {
@@ -259,6 +261,28 @@ test('generator fails rather than omit unmapped available or unknown-availabilit
   }
 });
 
+// An installed Escape Hatch offers every leaf of guided-catalog.json, so an
+// image that is not offered must not be among them (tunaOS#5971).
+test('images that did not pass are apart from the leaves, and the page still gets all of them', t => {
+  const f = fixture(t);
+  const states = ['offered', 'untested', 'withheld'];
+  f.snapshot.targets.forEach((entry, index) => { entry.offer = { app: { state: states[index] } }; });
+  f.save();
+  success(f.run());
+  const catalog = JSON.parse(f.read('guided-catalog.json'));
+  const [shown, ...hidden] = f.snapshot.targets.map(entry => entry.targetKey);
+  assert.deepEqual(catalog.leaves.map(leaf => leaf.id), [shown]);
+  assert.deepEqual(catalog.hiddenLeaves.map(leaf => leaf.id), hidden);
+  const context = {};
+  vm.runInNewContext(f.read('guided-catalog-data.js'), context);
+  assert.equal(context.TBOX_GUIDED_CATALOG.leaves.length, 3);
+  assert.equal(context.TBOX_GUIDED_CATALOG.hiddenLeaves, undefined);
+  delete f.snapshot.targets[1].offer;
+  f.save();
+  success(f.run());
+  assert.equal(JSON.parse(f.read('guided-catalog.json')).leaves.length, 2);
+});
+
 test('current stock snapshot generates one exact leaf per target and no omissions', t => {
   const f = fixture(t);
   const snapshotPath = path.resolve(__dirname, '../app/public/catalog-snapshot.json');
@@ -266,7 +290,9 @@ test('current stock snapshot generates one exact leaf per target and no omission
   const before = fs.readFileSync(snapshotPath, 'utf8');
   const result = spawnSync(process.execPath, [generator, '--snapshot', snapshotPath, '--metadata', metadataPath, '--output-dir', f.output], { encoding: 'utf8', timeout: 15000 });
   success(result);
-  assert.equal(JSON.parse(f.read('guided-catalog.json')).leaves.length, realSnapshot.targets.length);
+  const { leaves, hiddenLeaves = [] } = JSON.parse(f.read('guided-catalog.json'));
+  assert.equal(new Set([...leaves, ...hiddenLeaves].map(leaf => leaf.id)).size, realSnapshot.targets.length);
+  assert.equal(leaves.length + hiddenLeaves.length, realSnapshot.targets.length);
   assert.deepEqual(JSON.parse(f.read('guided-catalog-omissions.json')), []);
   assert.equal(fs.readFileSync(snapshotPath, 'utf8'), before);
 });

@@ -14,6 +14,9 @@
     <StackPanel x:Name="WriterChoosePanel" Visibility="Collapsed" Spacing="12" AutomationProperties.AutomationId="WriterChoosePanel">
       <ComboBox x:Name="WriterImageChoice" Header="Installer image" AutomationProperties.Name="Installer image" DisplayMemberPath="Label" SelectionChanged="ImageChoice_SelectionChanged" AutomationProperties.AutomationId="WriterImageChoice" />
       <TextBlock x:Name="WriterSourceText" TextWrapping="Wrap" AutomationProperties.AutomationId="WriterSource" />
+      <InfoBar x:Name="WriterUntestedWarning" Severity="Warning" IsOpen="False" IsClosable="False" AutomationProperties.AutomationId="WriterUntestedWarning" />
+      <TextBlock x:Name="WriterTestNote" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" AutomationProperties.AutomationId="WriterTestNote" />
+      <ToggleSwitch x:Name="WriterUntestedSwitch" Visibility="Collapsed" Toggled="Untested_Toggled" AutomationProperties.AutomationId="WriterShowUntested" />
       <TextBlock Text="USB stick" Style="{StaticResource BodyStrongTextBlockStyle}" AutomationProperties.HeadingLevel="Level3" />
       <TextBlock Text="Choose the USB stick to erase. Disks that hold Windows or the installer image are never listed." TextWrapping="Wrap" />
       <ListView x:Name="WriterDriveChoice" SelectionMode="Single" DisplayMemberPath="Label" MinHeight="64" AutomationProperties.Name="USB stick" SelectionChanged="DriveChoice_SelectionChanged" AutomationProperties.AutomationId="WriterDriveChoice" />

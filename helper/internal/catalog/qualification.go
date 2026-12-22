@@ -14,6 +14,27 @@ var (
 	versionRE   = regexp.MustCompile(`^[1-9][0-9]*(?:\.[0-9]+)*$`)
 )
 
+// receiptProducers are the repository and workflow pairs whose receipts count:
+// the present home of the ISO builder and its earlier ones (app.js).
+var receiptProducers = map[[2]string]bool{
+	{"tuna-os/escape-hatch", ".github/workflows/iso-builder-ci.yml"}: true,
+	{"tuna-os/media-writer", ".github/workflows/iso-builder-ci.yml"}: true,
+	{"tuna-os/iso-builder", ".github/workflows/ci.yml"}:              true,
+}
+
+// nvidiaSibling is the target key of the same image without the NVIDIA
+// driver, or nil for a target that is not NVIDIA.
+func nvidiaSibling(e *Entry) any {
+	parts := strings.Split(e.Target.Flavor, "-")
+	for i, p := range parts {
+		if p == "nvidia" && len(parts) > 1 {
+			rest := append(append([]string{}, parts[:i]...), parts[i+1:]...)
+			return e.Target.Variant + ":" + strings.Join(rest, "-") + ":linux/amd64"
+		}
+	}
+	return nil
+}
+
 // QualificationResult is the part of catalogQualification's result the
 // helper uses.
 type QualificationResult struct {
@@ -68,17 +89,23 @@ func Qualification(e *Entry) QualificationResult {
 		receiptImage, _ := str(q, "receiptImageDigest")
 		repo, _ := str(p, "repository")
 		wf, _ := str(p, "workflow")
+		inherited, inherits := q["inheritedFrom"]
 		ref, _ := str(p, "ref")
 		sha, shaOK := str(p, "sha")
 		platformOK := false
 		switch e.Target.Platform {
 		case "linux/amd64":
+			// An NVIDIA target inherits the receipt of the image without the
+			// driver, on its own overlay.
 			platformOK = pinned && receiptImage == pmd
+			if inherits {
+				platformOK = pinned && inherited == nvidiaSibling(e)
+			}
 		case "linux/arm64":
 			platformOK = true
 		}
 		complete = common && isDigest(q, "receiptImageDigest") && receiptPlatform == "linux/amd64" &&
-			repo == "tuna-os/iso-builder" && wf == ".github/workflows/ci.yml" && ref == "refs/heads/main" &&
+			receiptProducers[[2]string{repo, wf}] && ref == "refs/heads/main" &&
 			shaOK && shaRE.MatchString(sha) && safeRun(p, "runId") && safeRun(p, "runAttempt") && platformOK
 	} else {
 		b, _ := q["browser"].(map[string]any)

@@ -86,6 +86,34 @@ Error kinds with extra fields:
    builder-config facet order. GUIs show standard/generic targets for the host
    architecture by default.
 
+   The event also says what was tested. The helper computes nothing here: it
+   passes on `offer.app` of the snapshot, which tunaOS computes from its
+   installation tests (`docs/build-pipeline.md` there).
+
+   ```
+   {"event":"catalog",...,"generatedAt":"2026-12-22T06:00:00Z",
+    "targets":[{...,"tested":"untested","testNote":"No test has installed ...","variant":"NVIDIA"}],
+    "withheld":[{"id":"hummingbird:gnome:linux/amd64","note":"It failed ..."}]}
+   ```
+
+   - `tested`: `passed` or `untested`. Absent when the snapshot has no test
+     results: an app then claims nothing and lists the target as before. An
+     app reads any other value as `untested`.
+   - `testNote`: a sentence for people. It says which test passed and when,
+     and if it installed another build of the image or an installer that this
+     app does not make. For an untested target it gives the reason.
+   - `variant`: what sets the target apart from the standard image for a
+     64-bit PC. Absent for that image.
+   - `withheld`: targets that failed their last test or have a known defect.
+     They are not in `targets`. An app never offers them; `build --target`
+     refuses them with a `usage` error.
+   - `generatedAt`: when the snapshot was made.
+
+   An app hides untested targets. Its switch "Show untested images" is off at
+   each start. With the switch on, the app lists every untested target, also
+   those for another computer type, with "Not tested" and `testNote`. It
+   repeats the warning before it erases a USB stick.
+
    A target whose snapshot entry carries a pinned prepared installer image
    also carries it, with all six fields:
 
@@ -507,7 +535,10 @@ tunaos-media-writer://build?target=yellowfin%3Agnome%3Alinux%2Famd64
   with that desktop and base selected when step 1 offers them. Any catalog
   target is accepted, including other editions and platforms than step 1
   shows; the app builds exactly the linked id, or fetches the linked cell
-  (see below).
+  (see below). Test results count here too (item 2): a `withheld` target is
+  refused with its `note`, and an `untested` one is refused while "Show
+  untested images" is off. An untested target with a `cell` is accepted: the
+  prepared image has its own signed test receipt.
 - The link may name a cell: `...&cell=REF&digest=sha256:...`. `cell` names
   the prepared installer image to fetch instead of an ISO build. `digest`
   its manifest; the app refuses a staged file whose manifest differs. A

@@ -277,6 +277,9 @@ func build(ctx context.Context, em *protocol.Emitter, stderr io.Writer, target, 
 		if err != nil {
 			return protocol.Wrap(protocol.KindNetwork, err, "Could not load the list of images.")
 		}
+		if note, held := c.WithheldNote(target); held {
+			return protocol.Errorf(protocol.KindUsage, "%s is not offered. %s", target, note)
+		}
 		t, ok := c.Lookup(target)
 		if !ok {
 			return protocol.Errorf(protocol.KindUsage, "%s is not an available image.", target)

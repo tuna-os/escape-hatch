@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from typing import Callable
 
 from . import launch, protocol, strings
-from .catalog import Catalog, Target
+from .catalog import Catalog, Target, host_platform, variant_label
 from .protocol import Drive
 
 # A manifest digest pins the exact image bytes a cell link means.
@@ -68,6 +68,8 @@ class Notice(enum.Enum):
     CANCELLED = "cancelled"
     LINK_INVALID = "link-invalid"
     LINK_UNKNOWN_TARGET = "link-unknown-target"
+    LINK_UNTESTED = "link-untested"  # the switch for untested images is off
+    LINK_WITHHELD = "link-withheld"  # Flow.link_message says why the target is not offered
     LINK_BUSY = "link-busy"
     LINK_CHECKING = "link-checking"  # a Bootables link: the helper checks the listing
     LINK_REFUSED = "link-refused"  # the helper refused a Bootables link: Flow.link_message says why
@@ -101,6 +103,7 @@ class Source:
     signer: str = ""  # who must have signed `image`: OWNER/NAME or OWNER/NAME@BRANCH
     platform_digest: str = ""  # what the check of `image` found
     system: protocol.System | None = None
+    untested: str = ""  # why this target counts as not tested; "" when it does not
 
     @property
     def key(self) -> str:
@@ -151,6 +154,10 @@ class Source:
             desktop=desktop.label if desktop else target.desktop,
             base=base.label if base else target.base,
         )
+        variant = variant_label(target, host_platform())
+        if variant:
+            label = strings.SOURCE_VARIANT.format(source=label, variant=variant)
+        untested = target.note or strings.NOT_TESTED if target.untested else ""
         # A target with a pinned installer image stages the prepared image
         # instead of building one: the cell and its manifest digest ride
         # the source exactly like a deep link's, so the controller's cell
@@ -162,8 +169,10 @@ class Source:
                 target_id=target.id,
                 cell=target.installer.ref,
                 digest=target.installer.manifest_digest,
+                untested=untested,
             )
-        return cls(label=label, save_name=f"tunaos-{target.base}-{target.desktop}.iso", target_id=target.id)
+        return cls(label=label, save_name=f"tunaos-{target.base}-{target.desktop}.iso", target_id=target.id,
+                   untested=untested)
 
     @classmethod
     def from_bootables(cls, listing: protocol.Bootables, signature: protocol.Signature) -> "Source":
@@ -265,6 +274,7 @@ class Flow:
         self.pending_target: tuple[str, str, str] | None = None  # a link that arrived before the catalog
         self.pending_bootables: Source | None = None  # a checked Bootables link that arrived before the catalog
         self.link_message = ""  # why the helper refused a Bootables link
+        self.show_untested = False  # step 1 lists images that no test has installed
         self._listeners: list[Callable[["Flow"], None]] = []
         self._clock = clock
         self._download_mark: tuple[float, int] | None = None  # (time, bytes) of the first download event
@@ -357,9 +367,11 @@ class Flow:
         """A link (`--target ID` or tunaos-media-writer://build?target=ID):
         select that catalog target exactly like picking it on step 1 and
         pressing Continue, then wait on step 2 for the user to choose where
-        it goes. Never starts a job. Unknown target: notice, nothing selected.
-        A cell names the prepared image to fetch instead of building; a
-        digest pins its manifest."""
+        it goes. Never starts a job. A target that is unknown, that failed its
+        test, or that is not tested while those are not shown: notice, nothing
+        selected. A cell names the prepared image to fetch instead of
+        building, which has its own signed test receipt; a digest pins its
+        manifest."""
         if self.step is Step.PROGRESS:
             self._notify(Notice.LINK_BUSY)
             return
@@ -367,7 +379,14 @@ class Flow:
             self.pending_target = (target_id, cell, digest)  # applied by catalog_loaded
             self.pending_bootables = None  # the last link wins
             return
+        if target_id in self.catalog.withheld:
+            self.link_message = " ".join(filter(None, (strings.LINK_WITHHELD, self.catalog.withheld[target_id])))
+            self._notify(Notice.LINK_WITHHELD)
+            return
         target = self.catalog.target(target_id)
+        if target is not None and target.untested and not cell and not self.show_untested:
+            self._notify(Notice.LINK_UNTESTED)
+            return
         if target is None:
             self._notify(Notice.LINK_UNKNOWN_TARGET)
             return

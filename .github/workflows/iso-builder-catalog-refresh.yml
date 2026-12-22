@@ -1,13 +1,20 @@
 # Keep the catalog snapshot in step with the published images.
 #
 # tunaOS owns the target matrix. Its scripts/generate-catalog-snapshot.py reads
-# tunaos.toml, the committed qualification receipts and the public registry
-# (skopeo, no credentials), and writes a CatalogSnapshot v1. This workflow runs
+# tunaos.toml, the committed qualification receipts, the nightly installer test
+# results (its docs/matrix-provenance.json) and the public registry (skopeo, no
+# credentials), and writes a CatalogSnapshot v1. The snapshot says of each
+# target whether it is offered (`offer.app`); nobody edits a list. This workflow runs
 # that generator with the current snapshot as --prior, imports the result with
 # iso-builder/scripts/sync-catalog-snapshot.py (web, native and app.js copies
 # plus the guided catalog) and refreshes the helper's embedded fallback copy.
 # When the snapshot entries change (snapshotDigest or coverageDigest), it opens
 # or updates one pull request from the branch iso-builder/catalog-refresh.
+#
+# When the test results cannot be read, or when many offered targets would go at
+# once, the generator fails and this workflow is red. The catalog then stays as
+# it was, and the site and the app show the date of its test results. After a
+# person has checked the results, a run with `accept_offer_drop` takes them.
 #
 # A stale snapshot pins old image digests while the registry tags move on. The
 # live overlay then no longer fits the pinned image (media-writer#3).
@@ -23,7 +30,12 @@ name: Catalog snapshot refresh
 on:
   schedule:
     - cron: '47 10 * * *'
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      accept_offer_drop:
+        description: "Accept that many offered targets go at once. Check the test results first."
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -66,22 +78,23 @@ jobs:
         run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends skopeo
 
       - name: Generate the snapshot from tunaOS main
+        env:
+          ACCEPT_OFFER_DROP: ${{ inputs.accept_offer_drop }}
         run: |
           set -euo pipefail
+          options=()
+          if [ "$ACCEPT_OFFER_DROP" = true ]; then options+=(--accept-offer-drop); fi
           git clone --quiet --depth 1 https://github.com/tuna-os/tunaOS "$TUNAOS"
           python3 "$TUNAOS/scripts/generate-catalog-snapshot.py" \
             --prior app/public/catalog-snapshot.json --output "$SNAPSHOT" \
+            --drop-pre-fix-installers \
+            --installer-results "$TUNAOS/docs/matrix-provenance.json" "${options[@]}" \
             2> >(tee "$RUNNER_TEMP/generator.log" >&2)
 
       # The generator does not write `installer`. Before the comparison, so an
       # otherwise unchanged snapshot still compares equal.
       - name: Keep the installer-image pins
         run: python3 scripts/carry-installer-pins.py app/public/catalog-snapshot.json "$SNAPSHOT"
-
-      # Also before the comparison: the generator does not know which targets
-      # are on hold.
-      - name: Keep the held targets on hold
-        run: python3 scripts/hold-targets.py "$SNAPSHOT"
 
       - name: Compare with the current snapshot
         id: compare

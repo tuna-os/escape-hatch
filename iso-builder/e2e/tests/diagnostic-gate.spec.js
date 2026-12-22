@@ -11,6 +11,7 @@ const {
   diagnosticGrantFromEnv, installDiagnosticGrant, strictObservedGrantFromEnv, installStrictObservedGrant, resolveLiveDigests, resolveLiveOverlayPins, catalogEntryFor, pageImageFor, refreshDiagnosticSnapshot, parseGateRefusal, gateRefusalMessage, gateRefusalSummary,
 } = require("./diagnostic-gate");
 const { unqualifiedSkipjackCatalog } = require("./unqualified-catalog-fixture");
+const { withoutResults } = require("./qualified-catalog-fixture");
 
 const ROOT = path.resolve(__dirname, "../..");
 const IMAGE = "tuna-os/skipjack:gnome";
@@ -107,6 +108,9 @@ test.describe("catalog gate with the diagnostic grant", () => {
     expect(gateRefusalMessage(info)).toContain("diagnostic override was NOT requested");
     expect(gateRefusalMessage({ ...info, diagnosticRequested: true })).toContain("requested but the app still refused");
     expect(parseGateRefusal("Image inspected — ready to build.")).toBeNull();
+    // The full build reports a failed or untested image at once as well.
+    const held = await page.evaluate(() => heldText({ offer: { app: { state: "withheld", reason: "test-failed" } } }));
+    expect(parseGateRefusal(held)).toBe(held);
   });
 });
 
@@ -416,8 +420,8 @@ test.describe("diagnostic pin refresh", () => {
     const live = { indexDigest: h("1"), platformManifestDigest: h("a"), configDigest: h("c") };
     const overlay = { liveOverlayDigest: h("f"), liveOverlayBaseDigest: h("a") };
     const { doc } = refreshDiagnosticSnapshot(CATALOG, entry.targetKey, live, overlay);
-    // Not on hold: a held target shows its own text instead of the gate's.
-    doc.targets.find((t) => t.targetKey === entry.targetKey).qualification.reason = "no-qualification-receipt";
+    // A failed or untested target shows its own text instead of the gate's.
+    withoutResults(doc);
     await page.route("**/catalog-snapshot.json", (route) => route.fulfill({ json: doc }));
     await page.goto(PRESET);
     await inspectPreset(page);
@@ -530,6 +534,8 @@ test.describe("production code and CI wiring", () => {
     const cell = snapshot.targets.find((t) =>
       t.availability.available && t.availability.ociPlatform.architecture === "amd64" &&
       t.qualification.status === "unqualified" && t.qualification.reason === "no-qualification-receipt" &&
+      // Images without a passed test show another text.
+      (t.offer?.app?.state ?? "offered") === "offered" &&
       // Not a renamed target: its identity must equal its published ref.
       t.targetKey === `${t.publication.ref.replace(/^ghcr\.io\/tuna-os\//, "")}:linux/amd64`);
     expect(cell, "catalog has no amd64 cell refused with no-qualification-receipt").toBeTruthy();

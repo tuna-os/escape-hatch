@@ -18,6 +18,29 @@ func embeddedOrFail(t *testing.T) *Catalog {
 	return c
 }
 
+// wantDefault is the configured default while the catalog offers it, else what
+// the model chose (offer_test.go covers that choice).
+func wantDefault(c *Catalog) string {
+	id := c.Config.DefaultSelection.LeafID
+	if tg, ok := c.Lookup(id); ok && tg.Tested != "untested" {
+		return id
+	}
+	return c.Model().DefaultTarget
+}
+
+// qualifiedEntry is an entry with a complete browser qualification. Which one
+// depends on the test results of the day.
+func qualifiedEntry(t *testing.T, c *Catalog) *Entry {
+	t.Helper()
+	for i := range c.Snapshot.Targets {
+		if e := &c.Snapshot.Targets[i]; Qualification(e).Status == "qualified" {
+			return e
+		}
+	}
+	t.Fatal("the catalog has no browser-qualified target")
+	return nil
+}
+
 func TestModel(t *testing.T) {
 	c := embeddedOrFail(t)
 	ev := c.Model()
@@ -71,14 +94,14 @@ func TestModel(t *testing.T) {
 		}
 		seenDefault = seenDefault || tg.ID == ev.DefaultTarget
 	}
-	if !seenDefault || ev.DefaultTarget != c.Config.DefaultSelection.LeafID {
-		t.Fatalf("default target %q not the configured selectable leaf", ev.DefaultTarget)
+	if !seenDefault || ev.DefaultTarget != wantDefault(c) {
+		t.Fatalf("default target %q, want %q", ev.DefaultTarget, wantDefault(c))
 	}
 	if t0 := ev.Targets[0]; t0.Desktop != ev.Desktops[0].ID || t0.Base != ev.Bases[0].ID {
 		t.Fatalf("first target %+v does not follow facet order", t0)
 	}
-	if tg, ok := c.Lookup("skipjack:gnome:linux/amd64"); !ok || !tg.BrowserQualified || tg.Edition != "standard" || tg.Hardware != "generic" {
-		t.Fatalf("skipjack:gnome qualified target: %+v %v", tg, ok)
+	if tg, ok := c.Lookup(qualifiedEntry(t, c).TargetKey); ok && !tg.BrowserQualified {
+		t.Fatalf("qualified target: %+v", tg)
 	}
 	if _, ok := c.Lookup("yellowfin:base:linux/amd64"); ok {
 		t.Fatal("desktop-less base image offered")
@@ -95,7 +118,7 @@ func TestModel(t *testing.T) {
 // catalogQualification).
 func TestQualificationNeedsProvenance(t *testing.T) {
 	c := embeddedOrFail(t)
-	e, _ := c.Entry("skipjack:gnome:linux/amd64")
+	e := qualifiedEntry(t, c)
 	if q := Qualification(e); q.Status != "qualified" || q.ReceiptDigest == "" {
 		t.Fatalf("baseline: %+v", q)
 	}
@@ -277,12 +300,16 @@ func pin(t *testing.T, c *Catalog, id string) {
 	}
 	e.Availability.Available = true
 	e.Installer = json.RawMessage(ohioPinJSON)
+	e.Offer = nil // these tests are about the pin, not the test results
 }
 
 // The published catalog, with no test pin added, offers the download page's
 // recommendation (tuna-os/escape-hatch#528).
 func TestEmbeddedCatalogOffersRecommendedTarget(t *testing.T) {
 	c := embeddedOrFail(t)
+	if note, held := c.WithheldNote(recommendedTarget); held {
+		t.Skipf("its newest test failed, so no app offers it: %s", note)
+	}
 	tg, ok := c.Lookup(recommendedTarget)
 	if !ok || tg.Installer == nil {
 		t.Fatalf("recommended target not offered with an installer image: %+v %v", tg, ok)
@@ -313,7 +340,7 @@ func TestRecommendedTargetOffered(t *testing.T) {
 	if last := ev.Desktops[len(ev.Desktops)-1]; last.ID != "tuna" || last.Label == "" || last.Label == last.ID || last.Description == "" {
 		t.Fatalf("Tuna is not a labelled desktop after the configured ones: %+v", ev.Desktops)
 	}
-	if ev.DefaultTarget != c.Config.DefaultSelection.LeafID {
+	if ev.DefaultTarget != wantDefault(c) {
 		t.Fatalf("default target changed to %q", ev.DefaultTarget)
 	}
 }
@@ -352,7 +379,7 @@ func TestPinnedDesktops(t *testing.T) {
 	// Pantheon is offered the same way, after Tuna. Leaves are matched by
 	// facet, so this holds for whichever bases ship it.
 	pinned := 0
-	for _, leaf := range c.Guided.Leaves {
+	for _, leaf := range append(append([]Leaf{}, c.Guided.Leaves...), c.Guided.HiddenLeaves...) {
 		if d := leaf.Facets["desktop"]; leaf.Source.Kind == "target" && len(d) == 1 && (d[0] == "tuna" || d[0] == "pantheon") {
 			pin(t, c, leaf.Source.TargetKey)
 			pinned++

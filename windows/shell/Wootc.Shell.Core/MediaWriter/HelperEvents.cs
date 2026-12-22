@@ -19,8 +19,19 @@ public sealed record HelperDone(string? Path, string? Device, long Bytes, string
 public sealed record HelperDrive(string Id, string Path, string Name, long SizeBytes, string Bus, bool Removable, IReadOnlyList<string> Mounted, bool SystemDisk);
 public sealed record HelperDrives(IReadOnlyList<HelperDrive> Drives) : HelperEvent;
 public sealed record CatalogLabel(string Id, string Label);
-public sealed record CatalogTarget(string Id, string Base, string Desktop, string Platform, string Edition, string Hardware, string Image, long CompressedSize);
-public sealed record HelperCatalog(string SnapshotDigest, string DefaultTarget, IReadOnlyList<CatalogLabel> Desktops, IReadOnlyList<CatalogLabel> Bases, IReadOnlyList<CatalogTarget> Targets) : HelperEvent;
+public sealed record CatalogTarget(string Id, string Base, string Desktop, string Platform, string Edition, string Hardware, string Image, long CompressedSize,
+    // Tested: "passed" or "untested", "" when the catalog says nothing about
+    // tests. TestNote says what was tested, or why nothing was. Variant is
+    // what sets the target apart from the standard image ("NVIDIA").
+    string Tested = "", string TestNote = "", string Variant = "")
+{
+    // A result this app does not know is not a pass.
+    public bool Untested => Tested is not ("" or "passed");
+}
+// A target that failed its test: never offered, Note says why.
+public sealed record WithheldTarget(string Id, string Note);
+public sealed record HelperCatalog(string SnapshotDigest, string DefaultTarget, IReadOnlyList<CatalogLabel> Desktops, IReadOnlyList<CatalogLabel> Bases, IReadOnlyList<CatalogTarget> Targets,
+    IReadOnlyList<WithheldTarget> Withheld, string GeneratedAt) : HelperEvent;
 public sealed record HelperVersion(string Helper, string Engine, int Protocol) : HelperEvent;
 // check-image and build: who signed the image the helper checked. Method is
 // "keyless" or "key"; KeyPath is "" for keyless.
@@ -59,7 +70,8 @@ public static class HelperEventParser
                 "catalog" => new HelperCatalog(Text(root, "snapshotDigest"), Text(root, "defaultTarget"),
                     Objects(root, "desktops").Select(Label).Where(label => label.Id.Length != 0).ToArray(),
                     Objects(root, "bases").Select(Label).Where(label => label.Id.Length != 0).ToArray(),
-                    Objects(root, "targets").Select(Target).Where(target => target.Id.Length != 0).ToArray()),
+                    Objects(root, "targets").Select(Target).Where(target => target.Id.Length != 0).ToArray(),
+                    Objects(root, "withheld").Select(target => new WithheldTarget(Text(target, "id"), Text(target, "note"))).ToArray(), Text(root, "generatedAt")),
                 "signature" => new HelperSignature(Text(root, "image"), Text(root, "signedBy"), Text(root, "method"), Text(root, "keyPath"), Text(root, "platformDigest")),
                 "bootables" => new HelperBootables(Text(root, "listing"), Text(root, "name"), Text(root, "variant"), Text(root, "displayName"), Text(root, "image"), Text(root, "digest")),
                 "system" => OtherSystem(root),
@@ -83,7 +95,8 @@ public static class HelperEventParser
     private static CatalogLabel Label(JsonElement label) => new(Text(label, "id"), Text(label, "label"));
 
     private static CatalogTarget Target(JsonElement target) => new(Text(target, "id"), Text(target, "base"), Text(target, "desktop"), Text(target, "platform"),
-        Text(target, "edition"), Text(target, "hardware"), Text(target, "image"), Number(target, "compressedSize"));
+        Text(target, "edition"), Text(target, "hardware"), Text(target, "image"), Number(target, "compressedSize"),
+        Text(target, "tested"), Text(target, "testNote"), Text(target, "variant"));
 
     private static IEnumerable<JsonElement> Objects(JsonElement parent, string name) =>
         parent.TryGetProperty(name, out var array) && array.ValueKind == JsonValueKind.Array

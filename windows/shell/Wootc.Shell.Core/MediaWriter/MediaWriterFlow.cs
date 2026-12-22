@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.InteropServices;
 
 namespace Wootc.Shell.Core.MediaWriter;
@@ -46,6 +47,15 @@ public sealed class MediaWriterFlow
     public WriterStage Stage { get; private set; }
     public IReadOnlyList<WriterImage> Images { get; private set; } = [];
     public WriterImage? SelectedImage { get; private set; }
+    // The list also has the images that no test has installed. Off at every start.
+    public bool ShowUntested { get; private set; }
+    public bool HasUntested => catalog?.Targets.Any(target => target.Untested) == true;
+    // The selected image is not tested. A prepared image that a link names
+    // has its own signed test receipt.
+    public bool SelectedUntested => SelectedImage?.Target.Untested == true && SourceCell.Length == 0;
+    // When the test results were read, "" when the catalog does not say.
+    public string TestedOn => DateTimeOffset.TryParse(catalog?.GeneratedAt, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var read)
+        ? read.UtcDateTime.ToString("D", CultureInfo.CurrentCulture) : "";
     public IReadOnlyList<WriterDrive> Drives { get; private set; } = [];
     public WriterDrive? SelectedDrive { get; private set; }
     public bool ReadingDrives { get; private set; }
@@ -91,13 +101,35 @@ public sealed class MediaWriterFlow
             return;
         }
         catalog = received;
-        Images = received.Targets.Where(IsDefaultChoice).Select(target => new WriterImage(target.Id, Label(target, false), target)).ToArray();
-        SelectedImage = Images.FirstOrDefault(image => image.TargetId == received.DefaultTarget) ?? Images.FirstOrDefault();
+        Images = CatalogImages();
+        SelectedImage = DefaultImage();
         Screen = WriterScreen.Choose;
         if (pendingLink is { } link) { pendingLink = null; Apply(link); }
         Raise();
         await RefreshDrivesAsync();
         await LoadSystemsAsync();
+    }
+
+    // The images for this PC that passed their test and, when they are shown,
+    // every untested one after them.
+    private WriterImage[] CatalogImages() => catalog!.Targets
+        .Where(target => target.Untested ? ShowUntested : IsDefaultChoice(target)).OrderBy(target => target.Untested)
+        .Select(target => new WriterImage(target.Id, Label(target, false), target)).ToArray();
+
+    private WriterImage? DefaultImage() => Images.FirstOrDefault(image => image.TargetId == catalog!.DefaultTarget) ?? Images.FirstOrDefault();
+
+    public void SetShowUntested(bool show)
+    {
+        if (Screen != WriterScreen.Choose || show == ShowUntested) return;
+        ShowUntested = show;
+        var listed = CatalogImages();
+        var known = listed.Select(image => image.TargetId).ToHashSet(StringComparer.Ordinal);
+        // Other systems and what a link opened stay in the list. An untested
+        // image from a link stays only as the prepared image it names.
+        Images = [.. listed, .. Images.Where(image => !known.Contains(image.TargetId)
+            && (!image.Target.Untested || (linkedSource?.TargetId == image.TargetId && linkedSource.Cell.Length != 0)))];
+        SelectedImage = Images.FirstOrDefault(image => image.TargetId == SelectedImage?.TargetId) ?? DefaultImage();
+        Raise();
     }
 
     // The systems that are not bootc images follow the TunaOS images in the
@@ -148,8 +180,15 @@ public sealed class MediaWriterFlow
         StopBootablesCheck();
         if (request.Bootables.Length != 0) { LinkCheck = CheckBootablesAsync(request.Bootables); return; }
         if (request.System.Length != 0) { LinkCheck = CheckSystemAsync(request.System); return; }
-        var target = catalog!.Targets.FirstOrDefault(candidate => candidate.Id == request.TargetId);
+        if (catalog!.Withheld.FirstOrDefault(candidate => candidate.Id == request.TargetId) is { } withheld)
+        {
+            Refuse($"This link cannot be opened. The app does not offer {request.TargetId}. {withheld.Note}".TrimEnd());
+            return;
+        }
+        var target = catalog.Targets.FirstOrDefault(candidate => candidate.Id == request.TargetId);
         if (target is null) { Refuse($"This link cannot be opened. The catalog does not offer {request.TargetId}."); return; }
+        // A cell has its own signed test receipt.
+        if (target.Untested && !ShowUntested && request.Cell.Length == 0) { Refuse(MediaWriterText.LinkUntested(target.Id)); return; }
         if (request.Cell.Length != 0 && !LaunchLink.CellInNamespace(request.Cell, target.Image)) { Refuse(LaunchLink.ForeignCell); return; }
         var image = Images.FirstOrDefault(candidate => candidate.TargetId == target.Id);
         if (image is null)
@@ -440,7 +479,9 @@ public sealed class MediaWriterFlow
         string Name(IReadOnlyList<CatalogLabel> labels, string id) => labels.FirstOrDefault(label => label.Id == id)?.Label is { Length: > 0 } label ? label : id;
         // Desktop first (catalog/README.md "Display names"): "TunaOS GNOME · based on Fedora 44".
         string label = $"TunaOS {Name(catalog!.Desktops, target.Desktop)} · based on {Name(catalog.Bases, target.Base)}";
-        return qualified ? $"{label} ({target.Edition}, {target.Hardware}, {target.Platform})" : label;
+        if (qualified) return $"{label} ({target.Edition}, {target.Hardware}, {target.Platform})";
+        if (!target.Untested) return label;
+        return target.Variant.Length != 0 ? $"{label} · {target.Variant} ({MediaWriterText.NotTested})" : $"{label} ({MediaWriterText.NotTested})";
     }
 
     private void Raise() => Changed?.Invoke();
@@ -484,6 +525,14 @@ public static class MediaWriterText
         return $"{name} — {Size(drive.SizeBytes)} ({drive.Bus}, {drive.Path}{mounted})";
     }
 
+    public const string NotTested = "not tested";
+    public const string ShowUntested = "Show untested images";
+    public const string ShowUntestedNote = "No test has installed these. They may not install or start.";
+    public const string UntestedWarning = "This system is not tested. It may not install or start.";
+
+    public static string LinkUntested(string targetId) =>
+        $"This link was not opened. {targetId} is not tested. Turn on “{ShowUntested}”, then open the link again.";
+
     public const string BootablesNotChecked = "This link cannot be opened. The app could not check the Bootables listing.";
 
     public static string BootablesSigner(WriterBootables listed) => $"This system does not come from TunaOS. {listed.SignedBy} built and signed it.";
@@ -498,8 +547,8 @@ public static class MediaWriterText
 
     public static string DriveTooSmall(HelperSystem system) => $"This USB stick is too small. {system.Name} needs {Size(system.Bytes)}.";
 
-    public static string EraseWarning(WriterImage image, WriterDrive drive) =>
-        $"Everything on {drive.Label} will be erased and replaced with the {image.Label} installer. This cannot be undone."
+    public static string EraseWarning(WriterImage image, WriterDrive drive, bool untested = false) =>
+        (untested ? UntestedWarning + " " : "") + $"Everything on {drive.Label} will be erased and replaced with the {image.Label} installer. This cannot be undone."
         + (image.Bootables is { } listed ? " " + BootablesSigner(listed) : image.System is { } system ? " " + SystemSource(system) : "");
 
     public static string DoneBody(WriterImage? image, HelperDone written) =>

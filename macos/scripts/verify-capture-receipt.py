@@ -15,7 +15,8 @@ import argparse, hashlib, json, os, struct, sys
 
 SCHEMA = "bootsahi.capture-receipt/1"
 FIXTURES = ["01-welcome", "02-choose-image", "03-settings",
-            "04-disk-space", "05-installing", "06-recoveryos"]
+            "04-disk-space", "05-installing", "06-recoveryos",
+            "07-write-choose", "08-write-choose-untested"]
 NOT_RUN = ["interaction", "backend_intent", "real_installation"]
 IDENTITY = ["source_sha", "run_id", "run_attempt", "binary_sha256",
             "macos", "xcode", "renderer", "theme", "scale"]
@@ -116,7 +117,7 @@ def main():
         print(f"::error::capture receipt: {e}")
     if errs:
         return 1
-    print("capture receipt OK: 6 fixtures + walkthrough, synthetic render scope")
+    print(f"capture receipt OK: {len(FIXTURES)} fixtures + walkthrough, synthetic render scope")
     return 0
 
 
