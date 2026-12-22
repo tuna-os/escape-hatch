@@ -1114,9 +1114,10 @@ qga_sync_oem() {
 # Clear the old barrier markers and start the setup, on the freshly booted
 # guest. Both calls were bare, with the default 60 s. Run 48860901034 ended
 # el10-gnome-win10pro with only `return $?` (exit 124) at the payload refresh,
-# whose own calls are all guarded, so one of these two timed out (#223). Give them the reset's budget and name the call
-# that stops. Neither is replayed: a start that timed out may have started,
-# and a second setup would write the same files.
+# whose own calls are all guarded, so one of these two timed out (#223). Give
+# them the reset's budget and name the call that stops. Neither is replayed: a
+# start that timed out may have started, and a second setup would write the
+# same files.
 oem_setup_start() {
     local budget="${WOOTC_E2E_RESET_TIMEOUT:-300}" rc=0
     step "Clearing the old OEM barrier markers..."

@@ -94,6 +94,12 @@ native_proof_capture_linux() {
         2> "$NATIVE_PROOF_DIR/linux-observer.stderr"
 }
 
+# True when a read-only poll ended with <rc> because the call never reached the
+# guest or ran out of time. That is not the observer's error: ask again (#223).
+native_proof_poll_missed() {
+    [ "$1" -eq "${WOOTC_QGA_TRANSPORT_EXIT:-42}" ] || [ "$1" -eq 124 ]
+}
+
 native_proof_capture_return() {
     native_proof_enabled || return 0
     [ -s "$NATIVE_PROOF_DIR/installed-boot-observation.json" ] || { fail "Native proof lacks prior Linux observation"; return 1; }
@@ -107,19 +113,14 @@ native_proof_observe_return() {
     if [ "${STANDARD_USER:-false}" = true ]; then
         standard_user_keyboard_launch wootc-e2e-return || { fail "Standard account: could not reopen the app from the Run box"; return 1; }
     fi
-    local deadline state journey suffix rc
+    local deadline state journey suffix
     deadline=$(deadline_in 240)
     state=""
     while ! past_deadline "$deadline"; do
         # A standard account's reopened app asks for the administrator again.
         if [ "${STANDARD_USER:-false}" = true ]; then standard_user_answer_uac || true; fi
         state=$(qga_powershell '$d="'"$NATIVE_PROOF_GUEST"'"; if (Test-Path "$d\return.error") { Get-Content "$d\return.error" -Raw; exit 1 }; if (Test-Path "$d\return.done") { "observed" }' 2>/dev/null) || {
-            rc=$?
-            # The poll is read-only. A call that never reached the guest or
-            # ran out of time is not the observer's error: ask again (#223).
-            if [ "$rc" -ne "${WOOTC_QGA_TRANSPORT_EXIT:-42}" ] && [ "$rc" -ne 124 ]; then
-                fail "Native return observer failed: $state"; return 1
-            fi
+            native_proof_poll_missed "$?" || { fail "Native return observer failed: $state"; return 1; }
             state=""
         }
         [ "${state//$'\r'/}" = observed ] && break
@@ -165,7 +166,8 @@ native_continue_capture() {
     while ! past_deadline "$deadline"; do
         if [ "${STANDARD_USER:-false}" = true ]; then standard_user_answer_uac || true; fi
         state=$(qga_powershell '$d="'"$NATIVE_PROOF_GUEST"'"; if (Test-Path "$d\continue.error") { Get-Content "$d\continue.error" -Raw; exit 1 }' 2>/dev/null) || {
-            fail "Native Continue observer failed: $state"; return 1;
+            native_proof_poll_missed "$?" || { fail "Native Continue observer failed: $state"; return 1; }
+            state=""
         }
         opened=$(qga_read "$NATIVE_PROOF_GUEST\\opened.json" 2>/dev/null | tr -d '\r' || true)
         [ -n "$opened" ] && break
@@ -188,7 +190,8 @@ native_continue_capture() {
     while ! past_deadline "$deadline"; do
         if [ "${STANDARD_USER:-false}" = true ]; then standard_user_answer_uac || true; fi
         state=$(qga_powershell '$d="'"$NATIVE_PROOF_GUEST"'"; if (Test-Path "$d\continue.error") { Get-Content "$d\continue.error" -Raw; exit 1 }; if (Test-Path "$d\continue.done") { "observed" }' 2>/dev/null) || {
-            fail "Native Continue observer failed: $state"; return 1;
+            native_proof_poll_missed "$?" || { fail "Native Continue observer failed: $state"; return 1; }
+            state=""
         }
         [ "${state//$'\r'/}" = observed ] && break
         sleep 2

@@ -1,11 +1,12 @@
 # shellcheck shell=bash
-# Actual snapshot-prime branch; QGA/container primitives are injected by caller.
+# Actual snapshot-prime branch; QGA/container primitives and gui-session.sh are
+# injected by caller.
 prime_snapshot() {
     command -v qemu-img >/dev/null 2>&1 || { infra_fail "WOOTC_E2E_SNAPSHOT_OUT requires qemu-img (install qemu-utils)"; return 1; }
     step "Priming Windows base image → $SNAPSHOT_OUT (clean shutdown, then compress)"
     mkdir -p "$SNAPSHOT_OUT" || { infra_fail "prime: cannot create snapshot output directory"; return 1; }
 
-    qga_windows_probe || { infra_fail "prime: positive Windows identity required before fixture mutation"; return 1; }
+    gui_wait_identity "$(deadline_in 60)" || { infra_fail "prime: positive Windows identity required before fixture mutation"; return 1; }
     infra_pass snapshot-windows-identity "Prime: positive Windows_NT identity confirmed"
 
     # Future snapshots must remain usable after the local password ages.
@@ -16,8 +17,12 @@ prime_snapshot() {
         || qga_call exec /bin/sh -c 'shutdown /s /t 0' >/dev/null 2>&1 || true
     info "Waiting for the guest to power off cleanly (QGA to go away)..."
     prime_deadline=$(deadline_in 300)
+    # One missed answer is not a power-off (#223): stopping the container then
+    # would capture a Windows that is still shutting down, with dirty NTFS.
+    local misses=0
     while ! past_deadline "$prime_deadline"; do
-        qga_windows_probe || break   # QGA unreachable == guest powered off
+        if qga_windows_probe; then misses=0; else misses=$((misses + 1)); fi
+        [ "$misses" -lt 3 ] || break
         sleep 5
     done
 

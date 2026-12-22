@@ -111,6 +111,46 @@ load_observe() {
     [ "$(grep -c '^poll$' "$CALLS")" -eq 1 ]
 }
 
+# The Continue observer of the MokManager lanes has two polls: one until the
+# app is open, one until Continue is pressed. MISS_AT picks the missed poll.
+load_continue() {
+    load_summary
+    WOOTC_QGA_TRANSPORT_EXIT=42 RUN_ID=run-1
+    mkdir -p "$ARTIFACT_DIR/native-continue-1"
+    native_proof_schedule() { :; }
+    native_continue_opened_by_logon() { return 0; }
+    product_pass() { :; }
+    qga_probe() { return 1; }
+    qga_call() { :; }
+    qga_read() {
+        # The app is open from the second poll on.
+        case "$1" in *opened.json) [ "$(grep -c '^poll$' "$CALLS")" -lt 2 ] || echo '{}' ;; esac
+    }
+    qga_powershell() {
+        case "$1" in *continue.error*) ;; *) return 0 ;; esac
+        echo poll >> "$CALLS"
+        if [ "$(grep -c '^poll$' "$CALLS")" -eq "$MISS_AT" ]; then return "$MISS_RC"; fi
+        case "$1" in *continue.done*) echo observed ;; esac
+    }
+}
+
+@test "a missed poll of the Continue observer is asked again; an observer error is not" {
+    load_continue
+    for MISS_AT in 1 3; do
+        for MISS_RC in 42 124; do
+            : > "$CALLS"
+            run native_continue_capture 1 C:
+            [ "$status" -eq 0 ]
+        done
+        : > "$CALLS"
+        MISS_RC=1
+        run native_continue_capture 1 C:
+        [ "$status" -ne 0 ]
+        [[ "$output" == *"[FAIL] Native Continue observer failed"* ]]
+        [ "$(grep -c '^poll$' "$CALLS")" -eq "$MISS_AT" ]
+    done
+}
+
 @test "return evidence that cannot be read is a named failure" {
     load_observe
     MISS_RC=42 READ_RC=42 run native_proof_observe_return installed-boot-summary
