@@ -513,8 +513,8 @@ func TestReplaceWindowsReadsTheBootStackOfTheCatalogueImage(t *testing.T) {
 		return InstallConfig{ImageRef: ref, Username: "alice", Bootloader: "auto", ReplaceWindows: true}
 	}
 	images := append([]Image{
-		{ID: "only-composefs", ImageRef: "registry.example/composefs:1", ComposeFS: true, Bootloader: "auto"},
-		{ID: "only-systemd-boot", ImageRef: "registry.example/sdboot:1", Bootloader: "systemd-boot"},
+		{ID: "only-composefs", ImageRef: "ghcr.io/example/composefs:1", ComposeFS: true, Bootloader: "auto"},
+		{ID: "only-systemd-boot", ImageRef: "ghcr.io/example/sdboot:1", Bootloader: "systemd-boot"},
 	}, catalog...)
 	var dakota, grub bool
 	for _, img := range images {
@@ -551,7 +551,7 @@ func TestReplaceWindowsReadsTheBootStackOfTheCatalogueImage(t *testing.T) {
 		t.Fatalf("the catalogue must cover both cases: dakota=%v grub=%v", dakota, grub)
 	}
 	// A custom image is in no catalogue: the plan's own values decide.
-	custom := plan("registry.example/custom:1")
+	custom := plan("ghcr.io/example/custom:1")
 	if _, err := newPolicy(false).validate(context.Background(), custom); err != nil {
 		t.Errorf("custom image: %v", err)
 	}
@@ -562,7 +562,7 @@ func TestReplaceWindowsReadsTheBootStackOfTheCatalogueImage(t *testing.T) {
 	// Without its catalogue the engine cannot know the boot stack.
 	unreadable := newPolicy(false)
 	unreadable.policyCatalog = func() ([]Image, error) { return nil, errors.New("unreadable") }
-	if _, err := unreadable.validate(context.Background(), plan("registry.example/custom:1")); err == nil {
+	if _, err := unreadable.validate(context.Background(), plan("ghcr.io/example/custom:1")); err == nil {
 		t.Error("accepted with an unreadable catalogue")
 	}
 }
