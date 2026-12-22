@@ -32,6 +32,11 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
   to migrate to a third-party image. Port of the check in
   projectbluefin/media-writer#421 (Upstream-PR: projectbluefin/media-writer#421).
 
+### Fixed (preinstalled apps)
+- The Flatpak apps that the old system preinstalled stay after every move.
+  Only a move to another distribution family kept them. After Dakota to
+  Bluefin, the first start removed Firefox and 27 other apps.
+
 ### Fixed (composefs store on btrfs, #167)
 - On btrfs without LUKS the kernel also reported fs-verity failures
   ("FILE CORRUPTED") while the migration built and read the composefs store,
