@@ -9,7 +9,7 @@
   },
   "presentation": {
     "headline": "Choose your Bluefin",
-    "intro": "Explore Classic, Dakota and Utah with the same configurable ISO Builder. Upstream release status is separate from this preview.",
+    "intro": "Explore Bluefin Classic, Bluefin and Utah with the same configurable ISO Builder. Upstream release status is separate from this preview.",
     "accent_color": "#4285f4",
     "colors": {
       "background": "#10151f",
@@ -58,8 +58,8 @@
         "values": [
           {
             "id": "classic",
-            "label": "Classic",
-            "description": "The established Bluefin experience. Use the official download guidance for installation.",
+            "label": "Bluefin Classic",
+            "description": "The older, Fedora-based version of Bluefin. Use the official download guidance for installation.",
             "card": {
               "image_url": "https://projectbluefin.io/characters/leaping.webp",
               "image_alt": "Bluefin Classic dinosaur artwork",
@@ -68,11 +68,11 @@
           },
           {
             "id": "dakota",
-            "label": "Dakota",
-            "description": "The next-generation Bluefin. Alpha status on the official picker; review its precautions.",
+            "label": "Bluefin",
+            "description": "The current version of Bluefin. Alpha status on the official picker; review its precautions.",
             "card": {
               "image_url": "https://projectbluefin.io/characters/dakota.webp",
-              "image_alt": "Dakota dinosaur artwork",
+              "image_alt": "Bluefin dinosaur artwork",
               "badge": "Alpha"
             }
           },

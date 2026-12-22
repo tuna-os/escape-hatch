@@ -143,7 +143,10 @@ Error kinds with extra fields:
      `catalog/catalog.json`). A signature on the index that lists the
      digest also counts. Nothing is built from an image that fails. The
      failure is a `signature` error with the same `reason` values as
-     `--image` (`unsigned`, `other-signer`); a registry fault is `network`.
+     `--image` (`unsigned`, `other-signer`); a registry fault is `network`,
+     and so is a signature that the helper cannot read. This applies to
+     the index and its signatures too, also when the registry does not have
+     the index that the request pins.
      When the live overlay check below moves the base, the base that is
      built is checked too. A `--request` file with `"customImage": true` and
      no `cell` is refused with a `usage` error: a request file cannot name
@@ -331,7 +334,10 @@ Error kinds with extra fields:
    signature does not pass for a key signer, and a key signature does not
    pass for a keyless signer. An image that is not found or not public is a
    `usage` error. When the helper cannot read the registry or the key file,
-   it reports a `network` error, never a `signature` error. A fault in the
+   it reports a `network` error, never a `signature` error. The same applies
+   when no signature passes and the registry sent signature data that is
+   malformed (it cannot be read, or differs from its digest): such data
+   does not tell who signed the image. A fault in the
    helper's own check, such as a trust root that does not load, is an
    `engine` error.
 
@@ -434,6 +440,50 @@ Error kinds with extra fields:
      is still signed can name an old digest or an old key. The helper still
      checks the image signature, and the key file must have the hash that
      the catalog names.
+
+9. `systems` and `system --id ID [--out PATH]`: systems of the Bootables
+   catalog that are not bootc images, such as Ubuntu Core Desktop and
+   Vanilla OS. bootc cannot install them, so there is nothing to build. The
+   helper downloads the project's own USB installer instead.
+
+   The helper reads the catalog as in item 8, with the same check of the
+   catalog's signature and the same errors. `ID` is the `id` of an item in
+   the catalog's `systems`. `systems` emits every system with an installer
+   that the helper takes:
+
+   ```
+   {"event":"systems","systems":[{"id":"vanilla-os","name":"Vanilla OS","summary":"...",
+    "desktop":"gnome","base":"Debian","experimental":false,"note":"","from":"github.com/Vanilla-OS/live-iso",
+    "file":"Vanilla-OS-3-stable-amd64.iso","bytes":1756446720}]}
+   ```
+
+   `from` is who serves the installer. `note` is what to tell the user
+   before they start from the stick, or `""`. `bytes` is about the size of
+   the download; 0 means that the catalog does not say.
+
+   `system --id ID` emits one of them as a `system` event with the same
+   fields. With `--out` it then downloads the installer (`progress` events,
+   phase `download`) and emits
+   `{"event":"done","path":"/abs/file.iso","bytes":N,"sha256":"...","verified":true}`.
+   Pass the file to `write --iso`.
+
+   The helper refuses a system with a `usage` error, with `reason` and
+   `listing` (the id): `unknown`, or `not-offered` when the catalog has no
+   amd64 installer for it that the helper takes. Every address must be
+   https, also after a redirect, and the installer and its checksum must
+   come from the same place.
+
+   The checksum of the whole file must match. The signed catalog has it when
+   the project's address names one version. When the address always means the
+   newest build, the helper reads the checksum from the project's own
+   checksum file. A file that does not match, or that has no boot record, is
+   deleted, and the error is `verify-mismatch`.
+
+   Security note: this is weaker than an image signature. It proves that the
+   file is the one that the project's site publishes. It does not prove who
+   built it: a person who controls the project's site can replace the file
+   and, for an address that means the newest build, its checksum. Say where
+   the installer comes from before you write it.
 
 ## Opening the app on a target
 
@@ -560,6 +610,23 @@ of the image.
 This proves who built the image. It does not prove that the image is safe or
 that it starts on a computer. Thus the app says that the image does not come
 from TunaOS.
+
+### Another image-based system
+
+All three apps also accept this link:
+
+```
+tunaos-media-writer://build?system=vanilla-os
+```
+
+- `system` is the `ID` of item 9 of "Subcommands": 2 to 63 of `a-z 0-9 -`,
+  not starting with `-`. It goes alone: a link with another `system`, or
+  with a `target`, `cell`, `digest` or `bootables`, is refused.
+- The app runs `system --id ID`, then shows step 2. It says that the system
+  does not come from TunaOS, where the installer comes from, and the `note`.
+  The user still picks the drive and confirms the erase.
+- An app whose choice of systems is limited by policy or by its brand refuses
+  this link, like a `bootables` link, and does not list these systems.
 
 | | Scheme registration | A link while the app runs |
 |---|---|---|

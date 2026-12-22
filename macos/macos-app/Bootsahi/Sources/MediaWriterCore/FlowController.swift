@@ -21,6 +21,8 @@ public final class FlowController: ObservableObject {
     /// Where an ISO bound for a USB stick is staged (Caches).
     public let stagingDirectory: URL
     public var catalogBaseURL: String?
+    /// False when an organization limits the systems this app offers.
+    public var offersOtherSystems = true
     public var drivePollInterval: TimeInterval = 2
 
     private var currentRun: HelperRun?
@@ -78,7 +80,9 @@ public final class FlowController: ObservableObject {
     /// An already parsed link: selects its target (and cell) and waits on
     /// the USB-stick step. Never starts a job.
     public func open(_ link: LaunchLink.Link) {
-        if link.bootables.isEmpty {
+        if !link.system.isEmpty {
+            open(system: link.system)
+        } else if link.bootables.isEmpty {
             send(.openTarget(link))
         } else {
             open(bootables: link.bootables)
@@ -92,6 +96,39 @@ public final class FlowController: ObservableObject {
     /// a refusal selects nothing. A newer link replaces a check that still
     /// runs. Mirrors the Linux app's `Controller.open_bootables`.
     public func open(bootables listing: String) {
+        let seenListing = LockedValue<BootablesEvent?>(nil)
+        let seenSignature = LockedValue<SignatureEvent?>(nil)
+        checkLink(["check-image", "--bootables", listing]) { event in
+            switch event {
+            case .bootables(let value): seenListing.set(value)
+            case .signature(let value): seenSignature.set(value)
+            default: break
+            }
+        } action: {
+            guard let listed = seenListing.get(), let signed = seenSignature.get(),
+                  listed.listing == listing, signed.image == listed.image, !signed.signedBy.isEmpty
+            else { return nil }
+            return .openBootables(listing: listing, displayName: listed.displayName, signedBy: signed.signedBy)
+        }
+    }
+
+    /// A link to a system that is not a bootc image: the helper reads it from
+    /// the signed Bootables catalog (`system --id`). Then it goes on like a
+    /// Bootables link.
+    public func open(system id: String) {
+        let seen = LockedValue<OtherSystem?>(nil)
+        checkLink(["system", "--id", id]) { event in
+            if case .system(let value) = event { seen.set(value) }
+        } action: {
+            guard let system = seen.get(), system.id == id, !system.from.isEmpty else { return nil }
+            return .openSystem(system)
+        }
+    }
+
+    /// Runs the helper check of a link; `action` gives what to do once it
+    /// passed, or nil when its events do not agree.
+    private func checkLink(_ arguments: [String], onEvent: @escaping @Sendable (HelperEvent) -> Void,
+                           action: @escaping @MainActor () -> FlowAction?) {
         guard state.step != .progress else {
             send(.linkBusy)
             return
@@ -99,23 +136,14 @@ public final class FlowController: ObservableObject {
         bootablesCheck?.cancel()
         bootablesGeneration += 1
         let generation = bootablesGeneration
-        let seenListing = LockedValue<BootablesEvent?>(nil)
-        let seenSignature = LockedValue<SignatureEvent?>(nil)
-        let run = client.start(["check-image", "--bootables", listing], mode: .direct, cancellable: true) { event in
-            switch event {
-            case .bootables(let value): seenListing.set(value)
-            case .signature(let value): seenSignature.set(value)
-            default: break
-            }
-        }
+        let run = client.start(arguments, mode: .direct, cancellable: true, onEvent: onEvent)
         bootablesCheck = run
         Task { @MainActor [weak self] in
             let result = await run.result()
             guard let self, self.bootablesGeneration == generation else { return } // replaced
             self.bootablesCheck = nil
-            if result.succeeded, let listed = seenListing.get(), let signed = seenSignature.get(),
-               listed.listing == listing, signed.image == listed.image, !signed.signedBy.isEmpty {
-                self.send(.openBootables(listing: listing, displayName: listed.displayName, signedBy: signed.signedBy))
+            if result.succeeded, let next = action() {
+                self.send(next)
             } else {
                 let message = result.error?.message ?? ""
                 self.send(.bootablesRefused(message.isEmpty ? Strings.linkBootablesFailed : message))
@@ -153,6 +181,11 @@ public final class FlowController: ObservableObject {
             send(.catalogFailed(failure))
         } catch {
             send(.catalogFailed(HelperFailure(message: error.localizedDescription, details: "")))
+        }
+        // Without this list the TunaOS systems still work, so a failure is
+        // not reported; a link to one of these systems reports its own.
+        if state.catalog != nil, offersOtherSystems, let systems = try? await client.systems() {
+            send(.systemsLoaded(systems))
         }
     }
 
@@ -234,8 +267,8 @@ public final class FlowController: ObservableObject {
         case .isoFile(let url):
             let result = await runHelper(job.buildArguments(output: url.path), mode: .direct)
             if !result.completed { try? FileManager.default.removeItem(at: url) }
-            guard finish(result) != nil else { return }
-            if signerChanged(job.source) {
+            guard let done = finish(result) else { return }
+            if signerChanged(job.source) || installerNotChecked(job.source, done) {
                 try? FileManager.default.removeItem(at: url)
                 return
             }
@@ -259,7 +292,7 @@ public final class FlowController: ObservableObject {
                     try? FileManager.default.removeItem(at: iso)
                     return
                 }
-                if signerChanged(job.source) {
+                if signerChanged(job.source) || installerNotChecked(job.source, done) {
                     try? FileManager.default.removeItem(at: iso)
                     return
                 }
@@ -293,6 +326,14 @@ public final class FlowController: ObservableObject {
     private func signerChanged(_ source: BuildSource) -> Bool {
         guard case .bootables(_, _, let shown) = source, lastSignature?.signedBy != shown else { return false }
         send(.finished(.failed(message: Strings.bootablesSignerChanged(signer: shown))))
+        return true
+    }
+
+    /// Another project's installer that the helper did not report as checked.
+    /// Reports it and returns true; the caller writes nothing.
+    private func installerNotChecked(_ source: BuildSource, _ done: DoneEvent) -> Bool {
+        guard let system = source.otherSystem, done.verified != true else { return false }
+        send(.finished(.failed(message: Strings.systemNotChecked(name: system.name))))
         return true
     }
 

@@ -14,6 +14,7 @@ import json
 import os
 from pathlib import Path
 import pwd
+import re
 import shutil
 import tempfile
 from types import SimpleNamespace
@@ -24,6 +25,9 @@ ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location("migration_check", ROOT / "tests/e2e/migration-check.py")
 check = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(check)
+games_spec = importlib.util.spec_from_file_location("wootc_games", ROOT / "payload/migration/lib/wootc_games.py")
+games = importlib.util.module_from_spec(games_spec)
+games_spec.loader.exec_module(games)
 
 
 def results(function, *args):
@@ -89,6 +93,159 @@ class Files(unittest.TestCase):
         found = results(check.check_rows, "browsers-chrome", [self.row], self.account,
                         lambda r: [os.path.join(self.home, "absent"), os.path.join(self.home, r["path"])])
         self.assertEqual(found[0][0], "PASS")
+
+
+class Games(unittest.TestCase):
+    """The mock GOG game: listed at boot, then adopted through a real overlay."""
+    header = {"gogGame": "Wootc Quest"}
+    view = "/var/home/wootc/.local/share/wootc/games/wootc-quest-0123456789/merged"
+    seen = {"fstype": "overlay", "errors": [], "inMerged": True, "inWindows": False}
+
+    def inventory(self, **changes):
+        return {"status": "success", "games": [{
+            "launcher": "gog", "title": "Wootc Quest", "linuxTarget": "heroic-gog", "state": "found",
+            "path": check.HOST_VIEW + "/GOG Games/Wootc Quest", "executable": "DOSBOX\\dosbox.exe",
+            "arguments": '-conf "..\\quest.conf" -c exit', "workingDir": "DOSBOX", **changes}]}
+
+    def manifest(self, **changes):
+        return {"version": 1, "skipped": [], "entries": [{
+            "title": "Wootc Quest", "launcher": "gog", "arguments": '-conf "..\\quest.conf" -c exit',
+            "needsExecutable": False, "gameFolder": self.view, "executable": self.view + "/DOSBOX/dosbox.exe",
+            "workingFolder": self.view + "/DOSBOX", **changes}]}
+
+    def adopt_problems(self, manifest=None, **seen):
+        entry, problems = check.judge_games_entry(manifest or self.manifest(), "Wootc Quest")
+        return problems + (check.judge_games_layer({**self.seen, **seen}) if entry else [])
+
+    def test_correct_inventory_and_manifest_pass(self):
+        game, problems = check.judge_games_inventory(self.inventory(), "Wootc Quest")
+        self.assertEqual(problems, [])
+        self.assertEqual(game["title"], "Wootc Quest")
+        self.assertEqual(self.adopt_problems(), [])
+
+    def test_a_game_on_the_unlocked_bitlocker_drive_passes(self):
+        path = check.BITLOCKER_VIEW + "/GOG Games/Wootc Quest"
+        self.assertEqual(check.judge_games_inventory(self.inventory(path=path), "Wootc Quest")[1], [])
+
+    def test_wrong_inventory_fails(self):
+        for changes in ({"arguments": "-c exit"}, {"arguments": None}, {"workingDir": None}, {"launcher": "standalone"},
+                        {"linuxTarget": "heroic-sideload"}, {"executable": "setup.exe"}, {"title": "Other"},
+                        {"state": "blocked"}, {"path": "/home/wootc/GOG Games/Wootc Quest"},
+                        {"path": "/run/initramfs/wootc-host/GOG Games/Wootc Quest"}):
+            self.assertTrue(check.judge_games_inventory(self.inventory(**changes), "Wootc Quest")[1], changes)
+        self.assertTrue(check.judge_games_inventory({"status": "failed"}, "Wootc Quest")[1])
+
+    def test_wrong_manifest_entry_fails(self):
+        for changes in ({"arguments": "-c exit"}, {"workingFolder": None}, {"launcher": "standalone"},
+                        {"needsExecutable": True, "executable": None}, {"gameFolder": None},
+                        {"executable": check.HOST_VIEW + "/GOG Games/Wootc Quest/DOSBOX/dosbox.exe"},
+                        {"workingFolder": self.view + "/../upper/DOSBOX"}):
+            self.assertTrue(self.adopt_problems(self.manifest(**changes)), changes)
+
+    def test_a_skipped_game_fails_with_its_reason(self):
+        skipped = {"entries": [], "skipped": [{"title": "Wootc Quest", "reason": "could not be mounted"}]}
+        entry, problems = check.judge_games_entry(skipped, "Wootc Quest")
+        self.assertIsNone(entry)
+        self.assertIn("could not be mounted", problems[0])
+
+    def test_a_folder_that_is_not_a_private_overlay_fails(self):
+        for seen in ({"fstype": ""}, {"fstype": "fuseblk"}, {"inMerged": False}, {"inWindows": True},
+                     {"errors": ["PermissionError: DOSBOX"]}):
+            self.assertTrue(self.adopt_problems(**seen), seen)
+
+    def test_no_header_or_the_native_phase_skips(self):
+        account = account_for("/nonexistent")
+        with mock.patch.object(check, "PHASE", "phase2"):
+            self.assertEqual([r[0] for r in results(check.check_games, {}, account)], ["SKIP"])
+        with mock.patch.object(check, "PHASE", "native"):
+            self.assertEqual([r[0] for r in results(check.check_games, self.header, account)], ["SKIP"])
+
+    def flow(self, adopt_code=0, unmount=True, mounted=True, private=True, manifest=None, stderr=""):
+        """check_games against a stand-in guest. Without root there is no real
+        overlay: the merged view is a plain copy of the Windows folder."""
+        base = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, base)
+        home, host = base / "home", base / "host"
+        windows = host / "GOG Games/Wootc Quest"
+        (windows / "DOSBOX").mkdir(parents=True)
+        (windows / "DOSBOX/dosbox.exe").write_bytes(b"MZ")
+        store = home / ".local/share/wootc/games"
+        (store / "older-0123456789").mkdir(parents=True)
+        config = home / ".config/wootc"
+        config.mkdir(parents=True)
+        (config / "bridge-games.json").write_text(json.dumps(self.inventory(path=str(windows))))
+        view, mounts, calls = store / "wootc-quest-0123456789/merged", [], []
+
+        def run(argv, timeout=120, **kwargs):
+            calls.append(argv)
+            out, code = "", 0
+            if argv[0].endswith("wootc-games-adopt"):
+                self.assertEqual(kwargs["env"]["WOOTC_HOST"], str(host))
+                view.parent.mkdir()
+                if private:
+                    shutil.copytree(windows, view)
+                else:
+                    view.symlink_to(windows)
+                if mounted:
+                    mounts.append(str(view))
+                self.view = str(view)
+                (config / "heroic-sideload.json").write_text(json.dumps(manifest or self.manifest()))
+                code = adopt_code
+            elif argv[0].endswith("wootc-games-overlay"):
+                self.assertEqual(argv[1:], ["umount", account_for(str(home)).pw_name])
+                if unmount:
+                    mounts.clear()
+            elif argv[0] == "findmnt":
+                out = "".join(f"{m} overlay\n" for m in mounts)
+            return SimpleNamespace(returncode=code, stdout=out, stderr="boom" if code else stderr)
+        with mock.patch.object(check, "PHASE", "phase2"), mock.patch.object(check, "HOST_VIEW", str(host)), \
+                mock.patch.object(check, "run", run):
+            found = {r[1]: r for r in results(check.check_games, self.header, account_for(str(home)))}
+        self.assertEqual(found["games-inventory"][0], "PASS")
+        self.assertTrue(any(c[0].endswith("wootc-games-overlay") for c in calls))
+        self.assertEqual([p.name for p in (windows / "DOSBOX").iterdir()], ["dosbox.exe"])
+        return found["games-adopt"], store
+
+    def test_the_whole_check_passes_and_leaves_no_adopted_game(self):
+        # A game without a native copy makes a later `remove-windows` refuse.
+        verdict, store = self.flow()
+        self.assertEqual(verdict[0], "PASS", verdict)
+        self.assertEqual(os.listdir(store), ["older-0123456789"])
+        self.assertFalse((store.parents[3] / ".config/wootc/heroic-sideload.json").exists())
+
+    def test_failures_of_the_whole_check(self):
+        self.assertIn("boom", self.flow(adopt_code=1)[0][2])
+        self.assertEqual(self.flow(mounted=False)[0][0], "FAIL")
+        self.assertEqual(self.flow(private=False)[0][0], "FAIL")
+        verdict, store = self.flow(unmount=False)
+        self.assertEqual(verdict[0], "FAIL")
+        self.assertIn("still mounted", verdict[2])
+        self.assertTrue((store / "wootc-quest-0123456789").exists())  # never delete through a mount
+
+    def test_a_missing_entry_reports_the_end_of_stderr(self):
+        # The command exits 0 when it skips a game; only stderr has the mount error.
+        for skipped in ([{"title": "Wootc Quest", "reason": "could not be mounted"}], []):
+            verdict = self.flow(manifest={"entries": [], "skipped": skipped},
+                                stderr="x" * 5000 + " wrong fs type\n")[0]
+            self.assertEqual(verdict[0], "FAIL")
+            self.assertIn("wrong fs type", verdict[2])
+            self.assertLess(len(verdict[2]), 1000)
+
+    def test_seed_and_checker_agree(self):
+        seed = (ROOT / "tests/e2e/oem/seed-profile.ps1").read_text(encoding="utf-8")
+        info = re.search(r"\$gogInfo = @'\n(.*?)\n'@", seed, re.S).group(1)
+        self.assertIn('"#gogGame=Wootc Quest"', seed)
+        self.assertIn('$gogFolder = "$Drive\\GOG Games\\Wootc Quest"', seed)
+        with tempfile.TemporaryDirectory() as directory:
+            host = Path(directory)
+            folder = host / "GOG Games/Wootc Quest"
+            (folder / "DOSBOX").mkdir(parents=True)
+            # As on Windows: the harness stages the seed with CRLF line ends.
+            (folder / "goggame-1000000079.info").write_bytes(info.replace("\n", "\r\n").encode())
+            listed = games.gog(host, None, lambda path, error: self.fail(f"{path}: {error}"))
+            with mock.patch.object(check, "HOST_VIEW", str(host)):
+                self.assertEqual(check.judge_games_inventory({"games": listed}, "Wootc Quest")[1], [])
+        self.assertEqual(json.loads(info)["rootGameId"], "1000000079")
 
 
 class WiFi(unittest.TestCase):

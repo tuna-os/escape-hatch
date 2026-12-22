@@ -4,6 +4,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -298,6 +299,18 @@ class GitRangeTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 1)
                 self.assertEqual(result.stdout, "")
                 self.assertIn("E2E planning failed:", result.stderr)
+
+
+class MatrixConcurrencyTests(unittest.TestCase):
+    def test_e2e_matrix_max_parallel_is_between_one_and_six(self):
+        workflow = (ROOT.parent / ".github/workflows/bootc-migrate-e2e-tests.yml").read_text()
+        job = re.search(r"(?ms)^  e2e:\n(.*?)(?=^  [\w-]+:|\Z)", workflow)
+        self.assertIsNotNone(job, "missing e2e job")
+        strategy = re.search(r"(?ms)^    strategy:\n(.*?)(?=^    [\w-]+:|\Z)", job.group(1))
+        self.assertIsNotNone(strategy, "missing e2e strategy")
+        cap = re.search(r"(?m)^      max-parallel:[ \t]*(\d+)[ \t]*(?:#.*)?$", strategy.group(1))
+        self.assertIsNotNone(cap, "missing numeric e2e max-parallel")
+        self.assertIn(int(cap.group(1)), range(1, 7))
 
 
 if __name__ == "__main__":

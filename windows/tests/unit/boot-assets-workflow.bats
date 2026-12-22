@@ -9,6 +9,7 @@
 
 RELEASE=../.github/workflows/windows-release.yml
 BOOT=../.github/workflows/windows-boot-assets.yml
+E2E_BOOT=tests/e2e/lib/boot-artifacts.sh
 MW_RELEASE=../.github/workflows/release.yml
 WINUI=../.github/workflows/windows-winui-preview.yml
 
@@ -16,9 +17,27 @@ shim_pin() {
     grep -o 'SHIM_NVR="[^"]*"' "$1"
 }
 
+shim_hash() {
+    grep -o 'SHIM_SHA256="[0-9a-f]\{64\}"' "$1"
+}
+
 @test "both release paths pin the same dual-signed shim" {
     [ -n "$(shim_pin "$RELEASE")" ]
     [ "$(shim_pin "$RELEASE")" = "$(shim_pin "$BOOT")" ]
+    [ -n "$(shim_hash "$RELEASE")" ]
+    [ "$(shim_hash "$RELEASE")" = "$(shim_hash "$BOOT")" ]
+    # The E2E harness installs the same package.
+    [ "$(shim_pin "$RELEASE")" = "$(shim_pin "$E2E_BOOT")" ]
+    [ "$(shim_hash "$RELEASE")" = "$(shim_hash "$E2E_BOOT")" ]
+    grep -qF 'fetch_verified "$SHIM_RPM" "$SHIM_SHA256"' "$E2E_BOOT"
+    # dnf checks no signature on a package it gets by URL, so the runner checks
+    # the bytes and the container installs that file (#118).
+    for wf in "$RELEASE" "$BOOT"; do
+        grep -qF 'echo "$SHIM_SHA256  $RUNNER_TEMP/$SHIM_NVR.rpm" | sha256sum -c -' "$wf"
+    done
+    for f in "$RELEASE" "$BOOT" "$E2E_BOOT"; do
+        grep -qF 'dnf install -y -q /tmp/shim.rpm grub2-efi-x64' "$f"
+    done
     grep -q 'shim-authorities.py --require 2023' "$BOOT"
 }
 

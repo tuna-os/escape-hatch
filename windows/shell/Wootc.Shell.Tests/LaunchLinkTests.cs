@@ -273,7 +273,8 @@ public sealed class LaunchLinkTests
             }
             var expected = new LaunchRequest(
                 entry.GetProperty("target").GetString()!, entry.GetProperty("cell").GetString()!,
-                entry.GetProperty("digest").GetString()!, entry.GetProperty("bootables").GetString()!);
+                entry.GetProperty("digest").GetString()!, entry.GetProperty("bootables").GetString()!,
+                entry.TryGetProperty("system", out var system) ? system.GetString()! : "");
             Assert.True(parsed.Refusal is null, link);
             Assert.Equal(expected, parsed.Request);
         }

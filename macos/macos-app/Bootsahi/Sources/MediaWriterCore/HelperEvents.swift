@@ -174,6 +174,28 @@ public struct BootablesEvent: Codable, Equatable, Sendable {
     }
 }
 
+/// A system of the signed Bootables catalog that is not a bootc image: its
+/// project's own installer goes on the stick (`system`, `systems`;
+/// helper/PROTOCOL.md item 9). `from` is who serves that installer; `bytes`
+/// is about its size, 0 when unknown.
+public struct OtherSystem: Codable, Equatable, Identifiable, Sendable {
+    public var id: String
+    public var name: String
+    public var note: String
+    public var from: String
+    public var file: String
+    public var bytes: Int64
+
+    public init(id: String, name: String, note: String = "", from: String, file: String, bytes: Int64 = 0) {
+        self.id = id
+        self.name = name
+        self.note = note
+        self.from = from
+        self.file = file
+        self.bytes = bytes
+    }
+}
+
 /// Who signed a custom image (`check-image`, `build --image|--bootables`).
 public struct SignatureEvent: Codable, Equatable, Sendable {
     public var image: String
@@ -197,6 +219,8 @@ public enum HelperEvent: Equatable, Sendable {
     case done(DoneEvent)
     case bootables(BootablesEvent)
     case signature(SignatureEvent)
+    case system(OtherSystem)
+    case systems([OtherSystem])
     /// An event name this app does not know. Ignored, so newer helpers can add
     /// events without breaking older apps.
     case unknown(String)
@@ -211,6 +235,7 @@ public enum HelperEventParseError: Error, Equatable {
 extension HelperEvent {
     private struct Envelope: Decodable { var event: String }
     private struct DrivesPayload: Decodable { var drives: [Drive] }
+    private struct SystemsPayload: Decodable { var systems: [OtherSystem] }
 
     /// Parses one JSON Lines record (without its trailing newline).
     public static func parse(line: String) throws -> HelperEvent {
@@ -236,6 +261,8 @@ extension HelperEvent {
             case "done": return .done(try decoder.decode(DoneEvent.self, from: data))
             case "bootables": return .bootables(try decoder.decode(BootablesEvent.self, from: data))
             case "signature": return .signature(try decoder.decode(SignatureEvent.self, from: data))
+            case "system": return .system(try decoder.decode(OtherSystem.self, from: data))
+            case "systems": return .systems(try decoder.decode(SystemsPayload.self, from: data).systems)
             default: return .unknown(envelope.event)
             }
         } catch {

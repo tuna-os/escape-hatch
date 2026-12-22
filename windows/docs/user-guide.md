@@ -338,7 +338,7 @@ Linux disk encryption is a separate choice:
 - **None:** anyone with access to the disk can read its contents.
 
 **One-time MOK enrollment.** Some distributions sign their kernel or drivers with their own key.
-Universal Blue images such as Bazzite, Bluefin and Aurora do, so Secure Boot rejects those drivers until you enroll the key.
+Universal Blue images such as Bazzite, Bluefin Classic and Aurora do, so Secure Boot rejects those drivers until you enroll the key.
 In the list of systems, these images have a note about a blue screen at the first start.
 Choose an image without this note if you do not want this step.
 
@@ -361,7 +361,7 @@ The PC did not enroll the key, so the new system cannot start yet.
 A black screen says so, and after a few seconds Windows starts.
 When the installer opens, click **Continue**, and the blue screen comes back.
 
-**If you miss the blue screen on Bluefin or Aurora.** These systems start anyway, but some drivers wait for the key, for example a virtual camera, an Xbox controller or an NVIDIA graphics card.
+**If you miss the blue screen on Bluefin Classic or Aurora.** These systems start anyway, but some drivers wait for the key, for example a virtual camera, an Xbox controller or an NVIDIA graphics card.
 After you sign in, a message says that one more restart finishes setting up drivers.
 Click **Restart now** in the message, or restart the PC. The blue screen comes back; do the steps above.
 After **Reboot**, Windows starts. Open the installer and click **Restart into** your system.

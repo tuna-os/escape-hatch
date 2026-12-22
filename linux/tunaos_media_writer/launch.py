@@ -1,5 +1,6 @@
 """Links from iso.tunaos.org that open the app on a catalog target,
-links from the Bootables site that open it on a Bootables listing, and
+links from the Bootables site that open it on a Bootables listing or on
+another image-based system, and
 links that open it on "Move this computer".
 
 Two equivalent forms for a target (see helper/PROTOCOL.md, "Opening the app
@@ -12,6 +13,10 @@ one for a listing:
 
     tunaos-media-writer 'tunaos-media-writer://build?bootables=ublue-os%2Fbazzite'
 
+one for a system of the Bootables catalog that is not a bootc image:
+
+    tunaos-media-writer 'tunaos-media-writer://build?system=vanilla-os'
+
 and the migrate form (helper/PROTOCOL.md, "Migrating this computer from
 a link"):
 
@@ -20,7 +25,8 @@ a link"):
 
 This module only checks the form. Whether the catalog offers the target is
 the flow's decision (Flow.open_target); whether Bootables offers the
-listing, and who signed its image, is the helper's (Controller.open_bootables);
+listing, and who signed its image, is the helper's (Controller.open_bootables),
+and so is whether it offers the system (Controller.open_system);
 whether the migrate catalog offers the image is MigrateFlow's
 (MigrateFlow.set_link).
 """
@@ -62,6 +68,9 @@ _CELL_REF = re.compile(
 # then the `id` pattern of the Bootables image schema.
 _LISTING = re.compile(r"(?P<owner>[A-Za-z0-9][A-Za-z0-9-]{0,38})/[a-z0-9][a-z0-9-]{1,62}")
 
+# A system that is not a bootc image: the `id` of the Bootables system schema.
+_SYSTEM_ID = re.compile(r"[a-z0-9][a-z0-9-]{1,62}")
+
 
 class LinkError(ValueError):
     """The argument is not a link or target id this app understands."""
@@ -70,13 +79,14 @@ class LinkError(ValueError):
 @dataclass(frozen=True)
 class Link:
     """What a link opens: a catalog target (with an optional cell and
-    digest), or a Bootables listing. Exactly one of target and bootables is
-    set."""
+    digest), a Bootables listing, or a system that is not a bootc image.
+    Exactly one of target, bootables and system is set."""
 
     target: str = ""
     cell: str = ""
     digest: str = ""
     bootables: str = ""
+    system: str = ""
 
 
 @dataclass(frozen=True)
@@ -101,6 +111,13 @@ def bootables_listing(value: str) -> str:
     match = _LISTING.fullmatch(value)
     if not match or "--" in match.group("owner"):
         raise LinkError(f"{value!r} is not a Bootables listing (owner/name)")
+    return value
+
+
+def system_id(value: str) -> str:
+    """The id of a system that is not a bootc image."""
+    if not _SYSTEM_ID.fullmatch(value):
+        raise LinkError(f"{value!r} is not the id of a system")
     return value
 
 
@@ -137,18 +154,20 @@ def _build_link(uri: str):
 
 def link_from_uri(uri: str) -> Link:
     """A `tunaos-media-writer://build` link with exactly one `target` (and
-    an optional cell and digest) or exactly one `bootables`, never both."""
+    an optional cell and digest), exactly one `bootables` or exactly one
+    `system`, never two of them."""
     parts = _build_link(uri)
     present = parse_qs(parts.query, keep_blank_values=True)
-    if "bootables" not in present:
-        return Link(target_from_uri(uri), *cell_and_digest(uri))
-    listings = present["bootables"]
-    if len(listings) != 1:
-        raise LinkError(f"{uri!r}: needs exactly one bootables=OWNER/ID")
-    others = {"target", "cell", "digest"} & present.keys()
-    if others:
-        raise LinkError(f"{uri!r}: bootables= does not go with {', '.join(sorted(others))}=")
-    return Link(bootables=bootables_listing(listings[0]))
+    for name, check in (("bootables", bootables_listing), ("system", system_id)):
+        if name not in present:
+            continue
+        if len(present[name]) != 1:
+            raise LinkError(f"{uri!r}: needs exactly one {name}=")
+        others = {"target", "cell", "digest", "bootables", "system"} & present.keys() - {name}
+        if others:
+            raise LinkError(f"{uri!r}: {name}= does not go with {', '.join(sorted(others))}=")
+        return Link(**{name: check(present[name][0])})
+    return Link(target_from_uri(uri), *cell_and_digest(uri))
 
 
 def target_from_uri(uri: str) -> str:

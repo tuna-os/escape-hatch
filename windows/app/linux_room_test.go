@@ -487,6 +487,86 @@ func TestReplaceWindowsIsOfferedOnlyForTheProvenCase(t *testing.T) {
 	}
 }
 
+// The shell sends the catalogue defaults (bootloader "auto", composeFs false)
+// for every image, so the engine must refuse from the image's own catalogue
+// entry, whichever of its catalogues lists it (#547).
+func TestReplaceWindowsReadsTheBootStackOfTheCatalogueImage(t *testing.T) {
+	catalog, err := policyCatalogAt(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := func(images ...Image) func() ([]Image, error) {
+		return func() ([]Image, error) { return images, nil }
+	}
+	newPolicy := func(driveMode bool) installPolicy {
+		return installPolicy{
+			support: supportPolicyFor("stable", Branding{}, driveMode),
+			images:  list(), optInImages: list(), policyCatalog: list(),
+			systemInfo:    func() SystemInfo { return SystemInfo{} },
+			checkPlatform: func(InstallConfig) error { return nil },
+			checkSpace:    func(context.Context, InstallConfig) error { return nil },
+			checkRoom:     func(context.Context, InstallConfig) error { return nil },
+			profiles:      func(string, []ProfileAccount) ([]ProfileAccount, error) { return nil, nil },
+		}
+	}
+	plan := func(ref string) InstallConfig {
+		return InstallConfig{ImageRef: ref, Username: "alice", Bootloader: "auto", ReplaceWindows: true}
+	}
+	images := append([]Image{
+		{ID: "only-composefs", ImageRef: "ghcr.io/example/composefs:1", ComposeFS: true, Bootloader: "auto"},
+		{ID: "only-systemd-boot", ImageRef: "ghcr.io/example/sdboot:1", Bootloader: "systemd-boot"},
+	}, catalog...)
+	var dakota, grub bool
+	for _, img := range images {
+		unproven := img.ComposeFS || img.Bootloader == "systemd-boot"
+		dakota = dakota || (img.ID == "dakota" && unproven)
+		grub = grub || !unproven
+		for source, place := range map[string]func(*installPolicy){
+			"images":         func(p *installPolicy) { p.images = list(img) },
+			"opt-in images":  func(p *installPolicy) { p.optInImages = list(img) },
+			"policy catalog": func(p *installPolicy) { p.policyCatalog = list(img) },
+		} {
+			for _, driveMode := range []bool{false, true} {
+				policy := newPolicy(driveMode)
+				place(&policy)
+				got, err := policy.validate(context.Background(), plan(img.ImageRef))
+				if refused := err != nil; refused != (unproven && !driveMode) {
+					t.Errorf("%s from %s (drive mode %v): err=%v", img.ID, source, driveMode, err)
+				}
+				// The deployer still picks the backend itself.
+				if err == nil && (got.Bootloader != "auto" || got.ComposeFS) {
+					t.Errorf("%s: validation changed the boot stack of the plan: %+v", img.ID, got)
+				}
+			}
+			policy := newPolicy(false)
+			place(&policy)
+			beside := plan(img.ImageRef)
+			beside.ReplaceWindows = false
+			if _, err := policy.validate(context.Background(), beside); err != nil {
+				t.Errorf("%s beside Windows: %v", img.ID, err)
+			}
+		}
+	}
+	if !dakota || !grub {
+		t.Fatalf("the catalogue must cover both cases: dakota=%v grub=%v", dakota, grub)
+	}
+	// A custom image is in no catalogue: the plan's own values decide.
+	custom := plan("ghcr.io/example/custom:1")
+	if _, err := newPolicy(false).validate(context.Background(), custom); err != nil {
+		t.Errorf("custom image: %v", err)
+	}
+	custom.ComposeFS = true
+	if _, err := newPolicy(false).validate(context.Background(), custom); err == nil {
+		t.Error("custom composefs image accepted")
+	}
+	// Without its catalogue the engine cannot know the boot stack.
+	unreadable := newPolicy(false)
+	unreadable.policyCatalog = func() ([]Image, error) { return nil, errors.New("unreadable") }
+	if _, err := unreadable.validate(context.Background(), plan("ghcr.io/example/custom:1")); err == nil {
+		t.Error("accepted with an unreadable catalogue")
+	}
+}
+
 // On a BitLocker C:, Linux reads C: with its recovery key to copy the
 // person's files before Windows is removed (#232). Without the key no space
 // is taken from Windows.

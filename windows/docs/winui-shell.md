@@ -207,7 +207,8 @@ The window shows one page at a time, in the order of the Linux and macOS apps.
 `Wootc.Shell.Core/MigrateFlow.cs` selects the page and holds its words.
 `MigrateFlowTests` tests them.
 
-1. Mode: "Install Linux beside Windows" or "Write a USB installer".
+1. Mode: "Install Linux beside Windows" or "Write a USB installer", on a page
+   of its own. A link that names a mode, and the E2E drive, start after it.
 2. System: the list of systems from the engine, with stable systems first.
    The window does not choose a system. Only the `DefaultImage` policy can.
    On a channel that offers only tested systems, the engine also lists the
@@ -219,20 +220,27 @@ The window shows one page at a time, in the order of the Linux and macOS apps.
    `gateScenario` takes only the brand's own untested entries. A trusted
    `images.json`, an organization's image list or a bundled image offers no
    switch.
-3. Account and disk: user name, password, computer name, drive, disk size
+3. Apps and appearance: the familiar Windows appearance, and the apps that
+   the engine detected on this PC.
+4. Account and disk: user name, password, computer name, drive, disk size
    and encryption. Next asks the engine to check the plan.
-4. Review: the plan in plain words, the result of the check, and
+5. Review: the plan in plain words, the result of the check, and
    **Restart and install**. The confirmation dialog has the same button.
-5. Progress: the engine steps, from its `install:progress` events.
-6. Done: **Restart now** or **Restart later**, and the way back to Windows.
+6. Progress: the engine steps, from its `install:progress` events.
+7. Done: **Restart now** or **Restart later**, and the way back to Windows.
 
-The window reads this PC by itself when the mode shows. The read is one
+The steps of a move are numbered 1 to 4, from the system to the review.
+
+The window reads this PC by itself when the mode shows. The read goes on
+behind the mode page, and Next shows its result. The read is one
 elevation, then the startup status, then the list of systems for a new
 installation. These are the calls of the old buttons, in the same order.
 The E2E drive uses the same read.
 
 The status page shows the read. When Windows refuses the elevation, the page
-offers **Try again**. When the engine finds an installation, the manage page opens.
+offers **Try again**. When the engine finds an installation, the manage page opens, also from the
+mode page. **Back** on the status page, the manage page and the USB writer
+returns to the mode page.
 
 The **Details** area at the bottom starts closed. It holds the engine status
 lines and the buttons **Read startup status**, **Disconnect engine** and
@@ -280,6 +288,13 @@ and `build-msix.ps1` refuse the same package.
 selects the listing and names the repository that signed it. The build is
 `build --bootables OWNER/ID`.
 
+The image list ends with the systems that are not bootc images, such as
+Vanilla OS (`systems`). `tunaos-media-writer://build?system=ID` selects one of
+them (`system --id ID`). The app downloads the project's own installer with
+`system --id ID --out PATH` and writes it only when the helper reports
+`"verified":true`. The window says where the installer comes from. A stick that
+is too small for it cannot be written.
+
 Testable logic lives in `Wootc.Shell.Core/MediaWriter`, with tests in
 `Wootc.Shell.Tests` (`MediaHelperClientTests`, `MediaWriterFlowTests`,
 `LaunchLinkTests`); the screens are `Wootc.Shell/MediaWriter/MediaWriterView`.
@@ -299,7 +314,8 @@ changes what the window offers.
 - With `DisableWriteMedia` set, the window refuses a `tunaos-media-writer://`
   link or `--target` with the same text and selects nothing.
 - With `AllowedImages` set, or with `hideCustomImage` in the brand, the
-  window refuses a `bootables` link and selects nothing.
+  window refuses a `bootables` or `system` link and selects nothing. The list
+  has none of the other systems.
 - The engine's configuration snapshot holds only the images that match
   `AllowedImages`. The shell shows that list and selects `DefaultImage` when
   the list holds it.
@@ -465,10 +481,10 @@ The `native-build` job drives the gallery with UI Automation through each screen
 The test reaches each screen and starts each action with the keyboard only.
 Each control that gets focus must have an accessible name.
 One screen is also shown with the Windows high-contrast setting on.
-The screens are `startup` (the system step), `system`, `account`, `review`,
+The screens are `startup` (the mode page), `system`, `apps`, `account`, `review`,
 `linux-window`, `install-confirm`, `progress`, `done`, `interrupted` (with
 Details open), `manage`, `manage-uninstall-confirm`, `recovery` and
-`startup-high-contrast`.
+`startup-high-contrast` (the system step).
 The screenshots and `gallery.json` are in the `winui-native-gallery` artifact, not in git.
 
 ## Native shell E2E

@@ -137,5 +137,23 @@ keep the stock Dockur firmware, which has both CAs.
   with its Secure Boot message, and `wootc.exe status`, the BCD and the
   drives show that nothing was written.
 
+## Easy Anti-Cheat v2 readiness (#112)
+
+`WOOTC_E2E_ANTICHEAT=1` runs `ujust check-anticheat` in the installed Bazzite
+after its first boot settles. The record is `anticheat.txt` in the run's
+artifact directory. Its last line is the verdict: `all_passed`,
+`requirements_failed` or `not_observed`. To run it in CI, dispatch
+`windows-e2e-kvm.yml` with `lane=bazzite-anticheat`. The run publishes the
+record as the `eac-readiness-*` artifact and in its summary.
+
+- `ujust check-anticheat` exits 0 when a requirement fails. Read the verdict,
+  not the exit status.
+- A failed requirement does not fail the run. It is a warning that names the
+  requirement. File each one as its own issue.
+- `compose.yml` gives the VM no virtual IOMMU, so expect the IOMMU check to
+  fail here on any install. A failure of that check says nothing about the app.
+- The check needs kernel arguments that Bazzite does not set by default
+  (`ujust check-anticheat --set-kargs`). This lane does not set them.
+
 See the repository-root [HANDOFF.md](../../HANDOFF.md) for the QGA migration
 design, package cache details, and troubleshooting evidence.

@@ -6,7 +6,7 @@
 #   2. Browser profiles & preferences (Google Chrome, Microsoft Edge, Mozilla Firefox)
 #   3. MS Office / Productivity components (Custom dictionary, templates, fonts, autocorrect)
 #   4. Developer & productivity applications (VS Code settings/keybindings/snippets/extensions,
-#      Discord, Spotify, Telegram Desktop, VLC, GIMP, OBS Studio, Steam library), the
+#      Discord, Spotify, Telegram Desktop, VLC, GIMP, OBS Studio, Steam library, GOG game), the
 #      Windows OpenSSH key pair, ssh config, known_hosts and a git config
 #   4b. Printers: network (reachable and not), parallel-port, virtual; the user's default
 #   5. Windows Registry entries (Installed apps in Uninstall keys, URL associations, Run startup keys, Theme/Accent color)
@@ -347,6 +347,33 @@ Ensure-Directory "$Drive\Games\SteamLibrary\steamapps\common\Portal9"
 Write-TextFile "$steamProgramFiles\steamapps\common\HL3\hl3.exe" "MOCK_STEAM_GAME_EXE" "ASCII"
 Write-TextFile "$Drive\Games\SteamLibrary\steamapps\common\Portal9\portal9.exe" "MOCK_STEAM_GAME_EXE" "ASCII"
 
+# GOG game (#79): a DOS game as GOG ships it. The primary play task starts
+# DOSBox with arguments that only work from its working folder.
+# migration-check.py (GOG_GAME) holds the Linux side to these values.
+$gogFolder = "$Drive\GOG Games\Wootc Quest"
+$gogInfo = @'
+{
+  "gameId": "1000000079",
+  "rootGameId": "1000000079",
+  "name": "Wootc Quest",
+  "playTasks": [
+    { "type": "FileTask", "category": "document", "name": "Manual", "path": "manual.pdf" },
+    {
+      "type": "FileTask",
+      "category": "game",
+      "isPrimary": true,
+      "name": "Wootc Quest",
+      "path": "DOSBOX\\dosbox.exe",
+      "arguments": "-conf \"..\\quest.conf\" -c exit",
+      "workingDir": "DOSBOX"
+    }
+  ]
+}
+'@
+Write-TextFile "$gogFolder\DOSBOX\dosbox.exe" "MOCK_GOG_GAME_EXE" "ASCII"
+Write-TextFile "$gogFolder\quest.conf" "[dosbox]`nmemsize=16" "ASCII"
+[System.IO.File]::WriteAllText("$gogFolder\goggame-1000000079.info", $gogInfo, $utf8NoBom)
+
 # ── 4b. Printers ─────────────────────────────────────────────────────────────
 # A network printer at an address the Linux side can answer driverless IPP
 # on (the check runs an IPP Everywhere responder at 127.0.0.2:631), one on an
@@ -621,6 +648,7 @@ $header = @(
     "#accentColor=#E62D42",
     "#wallpaperSource=$wallpaper",
     "#steamLibraries=Program Files (x86)/Steam/steamapps,Games/SteamLibrary/steamapps",
+    "#gogGame=Wootc Quest",
     "#sshPrivate=.ssh/id_ed25519",
     "#sshHostAlias=$sshHostAlias",
     "#sshHostName=$sshHostName",

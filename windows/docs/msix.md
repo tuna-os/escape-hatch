@@ -18,7 +18,10 @@ had `e2e/native-shell` succeed and `e2e/e2e` fail; it did not complete a
 full pass of the eight steps. On 2026-12-21, the second VM dispatch
 ([50775621352](https://github.com/tuna-os/escape-hatch/actions/runs/50775621352),
 `main` at `ccbff901`) also passed `e2e/native-shell` and failed `e2e/e2e`;
-the cause is unknown. Items 4, 5 and 7 remain unproven. Items 6 and 8
+the cause is unknown. On the same day, the third VM dispatch
+([50845409857](https://github.com/tuna-os/escape-hatch/actions/runs/50845409857),
+`main` at `7570abca`) passed item 1. The app then wrote no readiness marker
+in 180 seconds. Items 4, 5 and 7 remain unproven. Items 6 and 8
 remain manual and not run. The [test checklist](#test-checklist)
 gives the status of each step. The MSI and the setup program stay the packages
 that persons install today.
@@ -43,6 +46,27 @@ it for this package only.
 The package holds no Group Policy templates. The MSI puts the templates
 in `PolicyDefinitions` for administrators to copy. A Store package
 installs for one user and cannot put files in that place.
+
+## How the app checks the package
+
+`native-package.json` records each file of the bundle and its SHA-256
+digest. The app and the engine read all the files at the start. They refuse
+a file that has no record. The package build adds the tile pictures to
+`Assets`, so `build-msix.ps1` records them in its own copy of the manifest.
+The build stops if the package holds any other file with no record.
+
+Windows and the Store own five more files: `AppxManifest.xml`,
+`AppxBlockMap.xml`, `AppxSignature.p7x`, `[Content_Types].xml` and
+`AppxMetadata/CodeIntegrity.cat`. The app and the engine accept these files
+with no record, but only in the package folder of this app under
+`C:\Program Files\WindowsApps`. The checks of the owner, the access rules
+and the links apply to these files too.
+
+In that folder only, the app and the engine also read an access rule that
+has a condition. They accept the rule if it gives no right to change files.
+In all other places they refuse such a rule. Windows can put such rules on
+the package folders. No run has measured this. The install job prints the
+access rules.
 
 ## How the package differs from the MSI
 
@@ -110,11 +134,20 @@ release gate do not call it.
      `EscapeHatch.EscapeHatch_fjygz19jrdjsa`.
    - The entry in Settings, Apps: not run.
 2. **Start.** Start the app from the Start menu. The app window must
-   open, and no engine process must start. The app must find
+   open. The app then starts its engine to read the computer, so an
+   engine process can run. It must be the `wootc-engine.exe` of the package
+   folder. The app must find
    `native-package.json` and `Branding\brand.json` in the package folder.
-   - Start, window and no engine process on a hosted runner: proven,
+   - Start and window on a hosted runner: proven,
      run [47474207180](https://github.com/tuna-os/media-writer/actions/runs/47474207180). The runner starts the app
-     through its application id, not the Start menu.
+     through its application id, not the Start menu. That run also saw no
+     engine process. The package check in the app refused the package before
+     the engine could start (see "Open problems"), so that result does not
+     show a correct start.
+   - Each installed file has a record or belongs to Windows, and an engine
+     process runs only from the package folder: unproven. The install job
+     has these checks, but no run has done them. The job tells if it saw
+     an engine. It does not fail without one.
    - The app reads its bundle files: not run.
 3. **Link.** Open `tunaos-media-writer://build?target=<a test target>`
    from a browser. The app must open with the link as its argument. The
@@ -135,6 +168,8 @@ release gate do not call it.
      [50689000984](https://github.com/tuna-os/escape-hatch/actions/runs/50689000984)
      and [50775621352](https://github.com/tuna-os/escape-hatch/actions/runs/50775621352)
      both failed in `e2e/e2e`; the second run's cause is unknown.
+     Run [50845409857](https://github.com/tuna-os/escape-hatch/actions/runs/50845409857)
+     stopped before this step.
      The test accepts the `runas` elevation of the engine
      (`ConsentPromptBehaviorAdmin=0`). It does not show the UAC prompt on
      the secure desktop, so the prompt itself stays a manual check.
@@ -147,7 +182,9 @@ release gate do not call it.
    - The ESP and BCD write from the package, in the VM E2E: unproven. Run
      [50689000984](https://github.com/tuna-os/escape-hatch/actions/runs/50689000984)
      and [50775621352](https://github.com/tuna-os/escape-hatch/actions/runs/50775621352)
-     both failed in `e2e/e2e`; the second run's cause is unknown. It reuses the
+     both failed in `e2e/e2e`; the second run's cause is unknown.
+     Run [50845409857](https://github.com/tuna-os/escape-hatch/actions/runs/50845409857)
+     stopped before this step. It reuses the
      Phase-1 and Phase-2 checks of the E2E.
 6. **USB write.** In the USB installer mode, select a disposable USB
    device. The helper must ask for administrator rights, download the
@@ -166,6 +203,8 @@ release gate do not call it.
      [50689000984](https://github.com/tuna-os/escape-hatch/actions/runs/50689000984)
      and [50775621352](https://github.com/tuna-os/escape-hatch/actions/runs/50775621352)
      both failed in `e2e/e2e`; the second run's cause is unknown.
+     Run [50845409857](https://github.com/tuna-os/escape-hatch/actions/runs/50845409857)
+     stopped before this step.
      `C:\wootc\install` and `state.json` must be gone.
      `root.disk` stays under `C:\wootc\disks`, because the uninstall keeps
      the data of the user by default.
@@ -228,6 +267,18 @@ owner. `RELEASING.md` gives the steps.
   on 2026-12-21, `main` at `ccbff901`, passed `e2e/native-shell` and failed
   `e2e/e2e`. No cause is established; items 4, 5 and 7 remain unproven.
   Items 6 and 8 remain not run.
+- **Third VM dispatch: the app was not ready in 180 seconds.** Run
+  [50845409857](https://github.com/tuna-os/escape-hatch/actions/runs/50845409857)
+  on 2026-12-21, `main` at `7570abca`, passed item 1 in the VM. The app then
+  wrote no readiness marker in 180 seconds. A defect found by reading the
+  code can cause this. The package held the tile pictures and the files of
+  Windows, and `native-package.json` did not record them. The app and the
+  engine refuse such a package, so the app could not connect to its engine.
+  The code is now changed (see [How the app checks the
+  package](#how-the-app-checks-the-package)). No VM run has proven the
+  change. When an MSIX run misses readiness again, a warning in the run
+  gives the number of app and engine processes, the environment of the app
+  and the names of the files with no record.
 - **Updates and the recovery tasks.** An update replaces the package
   folder. The recovery tasks do not point into that folder. When the
   engine arms a move, it copies itself to `C:\wootc\install` first. It

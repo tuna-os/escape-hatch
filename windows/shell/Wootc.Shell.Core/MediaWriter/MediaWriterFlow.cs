@@ -5,7 +5,7 @@ namespace Wootc.Shell.Core.MediaWriter;
 public enum WriterScreen { Loading, CatalogFailed, Choose, Confirm, Working, Done, Failed, Cancelled }
 public enum WriterStage { None, Staging, Writing, Cancelling }
 
-public sealed record WriterImage(string TargetId, string Label, CatalogTarget Target, WriterBootables? Bootables = null);
+public sealed record WriterImage(string TargetId, string Label, CatalogTarget Target, WriterBootables? Bootables = null, HelperSystem? System = null);
 // A Bootables listing that check-image --bootables accepted: the image the
 // signed Bootables catalog names, and the repository that signed it.
 public sealed record WriterBootables(string Listing, string Image, string Digest, string SignedBy);
@@ -13,7 +13,7 @@ public sealed record WriterDrive(string Id, string Label, HelperDrive Drive);
 
 // The "Write a USB installer" mode: pick an image and a USB stick, confirm
 // the erase, then the helper stages the image (medium for a linked cell,
-// build otherwise) and writes it elevated with a read-back check. All state
+// system for another project's own installer, build otherwise) and writes it elevated with a read-back check. All state
 // the window shows comes from here; the window only renders it.
 public sealed class MediaWriterFlow
 {
@@ -30,8 +30,8 @@ public sealed class MediaWriterFlow
     private bool loadingCatalog;
     private readonly List<string> details = [];
 
-    // bootablesRefusal, when not "", refuses every Bootables link with that
-    // message: for an organization or a brand that limits which systems the
+    // bootablesRefusal, when not "", refuses every link to a Bootables listing
+    // or another system with that message, and leaves those systems out: for an organization or a brand that limits which systems the
     // app offers.
     public MediaWriterFlow(IMediaHelper helper, string cacheDirectory, string hostPlatform, string bootablesRefusal = "")
     {
@@ -67,7 +67,9 @@ public sealed class MediaWriterFlow
     // The cell the selected image is fetched from ("" = an ISO build).
     public string SourceCell => linkedSource is { } source && source.TargetId == SelectedImage?.TargetId ? source.Cell : "";
     public string SourceDigest => SourceCell.Length != 0 ? linkedSource!.Digest : "";
-    public bool CanContinue => Screen == WriterScreen.Choose && SelectedImage is not null && SelectedDrive is not null && !ReadingDrives;
+    public bool CanContinue => Screen == WriterScreen.Choose && SelectedImage is not null && SelectedDrive is not null && !ReadingDrives && !DriveTooSmall;
+    // The stick cannot hold the selected system's installer.
+    public bool DriveTooSmall => SelectedImage?.System is { } system && SelectedDrive is { } drive && drive.Drive.SizeBytes < system.Bytes;
     public string StagedPath => Path.Combine(cacheDirectory, SourceCell.Length != 0 ? "staged.img" : "staged.iso");
 
     public static string HostPlatform() => RuntimeInformation.OSArchitecture == Architecture.Arm64 ? "linux/arm64" : "linux/amd64";
@@ -95,6 +97,26 @@ public sealed class MediaWriterFlow
         if (pendingLink is { } link) { pendingLink = null; Apply(link); }
         Raise();
         await RefreshDrivesAsync();
+        await LoadSystemsAsync();
+    }
+
+    // The systems that are not bootc images follow the TunaOS images in the
+    // list. Without them the rest of the app still works, so a failure here
+    // is not reported; a link to one of them reports its own.
+    private async Task LoadSystemsAsync()
+    {
+        if (bootablesRefusal.Length != 0) return;
+        var outcome = await helper.RunAsync(["systems"], false, _ => { }, CancellationToken.None);
+        if (!outcome.Succeeded || outcome.Result is not HelperSystems received) return;
+        var known = Images.Select(image => image.TargetId).ToHashSet(StringComparer.Ordinal);
+        Images = [.. Images, .. received.Systems.Select(SystemImage).Where(image => !known.Contains(image.TargetId)).OrderBy(image => image.Label, StringComparer.OrdinalIgnoreCase)];
+        Raise();
+    }
+
+    private static WriterImage SystemImage(HelperSystem system)
+    {
+        string id = "system:" + system.Id;
+        return new WriterImage(id, system.Name, new CatalogTarget(id, "", "", "linux/amd64", "system", "generic", system.From, system.Bytes), System: system);
     }
 
     // A link or --target. Opened once the catalog is loaded; refused with a
@@ -107,7 +129,7 @@ public sealed class MediaWriterFlow
         if (link.Migrate is not null) return;
         if (Screen == WriterScreen.Working) { Refuse("A write is running, so the link was not opened."); return; }
         if (link.Request is not { } request) { Refuse(link.Refusal ?? LaunchLink.NotABuildLink); return; }
-        if (request.Bootables.Length != 0 && bootablesRefusal.Length != 0) { Refuse(bootablesRefusal); return; }
+        if ((request.Bootables.Length != 0 || request.System.Length != 0) && bootablesRefusal.Length != 0) { Refuse(bootablesRefusal); return; }
         if (catalog is null)
         {
             pendingLink = request;
@@ -125,6 +147,7 @@ public sealed class MediaWriterFlow
         // The newest link wins: a listing still being checked is dropped.
         StopBootablesCheck();
         if (request.Bootables.Length != 0) { LinkCheck = CheckBootablesAsync(request.Bootables); return; }
+        if (request.System.Length != 0) { LinkCheck = CheckSystemAsync(request.System); return; }
         var target = catalog!.Targets.FirstOrDefault(candidate => candidate.Id == request.TargetId);
         if (target is null) { Refuse($"This link cannot be opened. The catalog does not offer {request.TargetId}."); return; }
         if (request.Cell.Length != 0 && !LaunchLink.CellInNamespace(request.Cell, target.Image)) { Refuse(LaunchLink.ForeignCell); return; }
@@ -183,6 +206,39 @@ public sealed class MediaWriterFlow
         SelectedImage = image;
         LinkRefused = false;
         LinkMessage = $"Opened from a link: {name}, from Bootables. {MediaWriterText.BootablesSigner(image.Bootables!)}";
+        if (Screen is WriterScreen.Confirm or WriterScreen.Done or WriterScreen.Failed or WriterScreen.Cancelled) Screen = WriterScreen.Choose;
+        Raise();
+    }
+
+    // The helper reads the system from the signed Bootables catalog. It is
+    // selected, never written.
+    private async Task CheckSystemAsync(string id)
+    {
+        int generation = ++bootablesGeneration;
+        using var cancel = new CancellationTokenSource();
+        bootablesCheck = cancel;
+        CheckingLink = true;
+        LinkRefused = false;
+        LinkMessage = $"Looking for {id} in the Bootables catalog…";
+        Raise();
+        HelperOutcome outcome;
+        try { outcome = await helper.RunAsync(["system", "--id", id], false, _ => { }, cancel.Token); }
+        finally
+        {
+            if (generation == bootablesGeneration) { bootablesCheck = null; CheckingLink = false; }
+        }
+        if (generation != bootablesGeneration) return;
+        if (Screen == WriterScreen.Working) { Refuse("A write is running, so the link was not opened."); return; }
+        if (!outcome.Succeeded || outcome.Result is not HelperSystem system || system.Id != id || system.From.Length == 0)
+        {
+            Refuse(outcome.Succeeded || outcome.Message.Length == 0 ? MediaWriterText.SystemNotChecked : outcome.Message);
+            return;
+        }
+        var image = SystemImage(system);
+        Images = [.. Images.Where(candidate => candidate.TargetId != image.TargetId), image];
+        SelectedImage = image;
+        LinkRefused = false;
+        LinkMessage = $"Opened from a link: {image.Label}.";
         if (Screen is WriterScreen.Confirm or WriterScreen.Done or WriterScreen.Failed or WriterScreen.Cancelled) Screen = WriterScreen.Choose;
         Raise();
     }
@@ -274,10 +330,11 @@ public sealed class MediaWriterFlow
         {
             Directory.CreateDirectory(cacheDirectory);
             Stage = WriterStage.Staging;
-            Show(cell.Length != 0 ? MediaWriterText.Downloading : MediaWriterText.Building, "", null);
+            Show(cell.Length != 0 || image.System is not null ? MediaWriterText.Downloading : MediaWriterText.Building, "", null);
             // A Bootables image: the helper reads the signed catalog again,
             // builds the digest the catalog names, and checks its signature.
             string[] staging = cell.Length != 0 ? ["medium", "--cell", cell, "--out", staged]
+                : image.System is { } system ? ["system", "--id", system.Id, "--out", staged]
                 : image.Bootables is { } listed ? ["build", "--bootables", listed.Listing, "--out", staged]
                 : ["build", "--target", image.TargetId, "--out", staged];
             var stagedOutcome = await helper.RunAsync(staging, false, update =>
@@ -294,7 +351,7 @@ public sealed class MediaWriterFlow
                 return;
             }
             var done = stagedOutcome.Done!;
-            if (cell.Length != 0 && done.Verified != true)
+            if ((cell.Length != 0 || image.System is not null) && done.Verified != true)
             {
                 Finish(Failure("verify-mismatch", "The installer image did not pass its check after the download. Nothing was written."));
                 return;
@@ -431,12 +488,23 @@ public static class MediaWriterText
 
     public static string BootablesSigner(WriterBootables listed) => $"This system does not come from TunaOS. {listed.SignedBy} built and signed it.";
 
+    public const string SystemNotChecked = "This link cannot be opened. The app could not find that system in the Bootables catalog.";
+
+    public static string SystemSource(HelperSystem system) => $"{system.Name} does not come from TunaOS. Its installer comes from {system.From}.";
+
+    public static string SystemAbout(HelperSystem system) =>
+        $"{SystemSource(system)} The app downloads it{(system.Bytes > 0 ? $" ({Size(system.Bytes)})" : "")}, compares it with the checksum that the project publishes, then writes it to the USB stick."
+        + (system.Note.Length != 0 ? " " + system.Note : "");
+
+    public static string DriveTooSmall(HelperSystem system) => $"This USB stick is too small. {system.Name} needs {Size(system.Bytes)}.";
+
     public static string EraseWarning(WriterImage image, WriterDrive drive) =>
         $"Everything on {drive.Label} will be erased and replaced with the {image.Label} installer. This cannot be undone."
-        + (image.Bootables is { } listed ? " " + BootablesSigner(listed) : "");
+        + (image.Bootables is { } listed ? " " + BootablesSigner(listed) : image.System is { } system ? " " + SystemSource(system) : "");
 
     public static string DoneBody(WriterImage? image, HelperDone written) =>
-        $"The {image?.Label ?? "system"} installer is on the USB stick, and reading it back matched what was written ({Size(written.Bytes)}). You can remove the stick.";
+        $"The {image?.Label ?? "system"} installer is on the USB stick, and reading it back matched what was written ({Size(written.Bytes)}). You can remove the stick."
+        + (image?.System is { Note.Length: > 0 } system ? " " + system.Note : "");
 
     public static string FailureTitle(HelperOutcome outcome) => outcome.Kind == HelperOutcomeKind.ElevationDeclined ? "Permission was not given" : outcome.ErrorKind switch
     {

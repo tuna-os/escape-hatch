@@ -31,10 +31,10 @@ def tree_digest(root):
     return digest.hexdigest()
 
 
-def entry(launcher, title, path, target='heroic-sideload', state='found', anti=(), executable=None):
+def entry(launcher, title, path, target='heroic-sideload', state='found', anti=(), executable=None, **extra):
     return {'launcher': launcher, 'title': title, 'launcherId': None, 'path': str(path),
             'windowsPath': None, 'executable': executable, 'linuxTarget': target,
-            'state': state, 'antiCheat': list(anti)}
+            'state': state, 'antiCheat': list(anti), **extra}
 
 
 class Adopt(unittest.TestCase):
@@ -51,7 +51,8 @@ class Adopt(unittest.TestCase):
         games = {}
         for name, exe in (('Hades', 'Hades.exe'), ('Itch', 'bin/Game.exe'), ('Epic', 'E.exe'),
                           ('Riot', 'R.exe'), ('Xbox', 'X.exe'), ('Eac', 'Eac.exe'),
-                          ('Bad', 'a.exe'), ('Blk', 'B.exe')):
+                          ('Bad', 'a.exe'), ('Blk', 'B.exe'),
+                          ('Gog', 'DOSBOX/dosbox.exe'), ('GogBad', 'G.exe'), ('GogOld', 'O.exe')):
             folder = self.host / 'Games' / name
             (folder / exe).parent.mkdir(parents=True)
             (folder / exe).write_bytes(b'MZ')
@@ -68,6 +69,12 @@ class Adopt(unittest.TestCase):
             entry('standalone', 'Escape', games['Bad'], executable='..\\..\\outside.exe'),
             entry('standalone', 'Blk', games['Blk'], state='blocked',
                   anti=[{'name': 'Vanguard', 'linux': 'blocked'}], executable='B.exe'),
+            entry('gog', 'Gog', games['Gog'], target='heroic-gog', executable='dosbox\\DOSBox.exe',
+                  needsSignIn=True, arguments='-conf "..\\game.conf" -c exit', workingDir='dosbox'),
+            entry('gog', 'GogBad', games['GogBad'], target='heroic-gog', executable='G.exe',
+                  arguments=['not', 'text'], workingDir='..\\Gog'),
+            # Written by an inventory from before `arguments` and `workingDir`.
+            entry('gog', 'GogOld', games['GogOld'], target='heroic-gog', executable='O.exe'),
         ], 'saveFolders': []}
         config = self.home / '.config/wootc'
         config.mkdir(parents=True)
@@ -97,7 +104,8 @@ class Adopt(unittest.TestCase):
             raise OSError(1, 'Operation not permitted')
         result = self.run_adopt(refuse)
         self.assertEqual(result['entries'], [])
-        self.assertEqual({s['title'] for s in result['skipped']}, {'Hades', 'Itch', 'Eac', 'Escape', 'Blk'})
+        self.assertEqual({s['title'] for s in result['skipped']}, 
+                         {'Hades', 'Itch', 'Eac', 'Escape', 'Blk', 'Gog', 'GogBad', 'GogOld'})
 
     def test_game_with_a_native_copy_points_at_native_without_mounting(self):
         self.run_adopt()
@@ -147,7 +155,7 @@ class Adopt(unittest.TestCase):
     def test_only_sideload_games_that_can_move_are_emitted(self):
         result = self.run_adopt()
         titles = {e['title'] for e in result['entries']}
-        self.assertEqual(titles, {'Hades', 'Itch', 'Eac', 'Escape'})
+        self.assertEqual(titles, {'Hades', 'Itch', 'Eac', 'Escape', 'Gog', 'GogBad', 'GogOld'})
         self.assertNotIn('Blk', titles)
         self.assertNotIn('Epic', titles)
         reasons = {s['title'] for s in result['skipped']}
@@ -169,6 +177,50 @@ class Adopt(unittest.TestCase):
         escape = {e['title']: e for e in self.run_adopt()['entries']}['Escape']
         self.assertIsNone(escape['executable'])
         self.assertTrue(escape['needsExecutable'])
+
+    def check_gog(self, found, view):
+        folder = Path(found['winePrefix']).parent / view
+        self.assertEqual(found['launcher'], 'gog')
+        self.assertEqual(found['gameFolder'], str(folder))
+        self.assertEqual(found['executable'], str(folder / 'DOSBOX/dosbox.exe'))
+        self.assertEqual(found['arguments'], '-conf "..\\game.conf" -c exit')
+        self.assertEqual(found['workingFolder'], str(folder / 'DOSBOX'))
+        self.assertFalse(found['needsExecutable'])
+
+    def test_gog_game_keeps_its_start_task_in_both_views(self):
+        first = {e['title']: e for e in self.run_adopt()['entries']}
+        self.check_gog(first['Gog'], 'merged')
+        adopt.overlay.native(self.home, self.host)
+        second = {e['title']: e for e in self.run_adopt()['entries']}
+        self.check_gog(second['Gog'], 'native')
+        self.assertEqual(first['Gog']['id'], second['Gog']['id'])
+        self.assertEqual(tree_digest(self.host), self.before)
+
+    def test_unsafe_start_values_are_null_and_the_game_stays(self):
+        found = {e['title']: e for e in self.run_adopt()['entries']}['GogBad']
+        self.assertIsNone(found['workingFolder'])
+        self.assertIsNone(found['arguments'])
+        self.assertTrue(found['executable'].endswith('/merged/G.exe'))
+
+    def test_record_without_start_values_still_works(self):
+        by_title = {e['title']: e for e in self.run_adopt()['entries']}
+        for title, launcher in (('GogOld', 'gog'), ('Hades', 'standalone')):
+            self.assertEqual(by_title[title]['launcher'], launcher)
+            self.assertIsNone(by_title[title]['arguments'])
+            self.assertIsNone(by_title[title]['workingFolder'])
+            self.assertIsNotNone(by_title[title]['executable'])
+
+    def test_working_folder_must_be_a_real_folder_of_the_game(self):
+        folder = Path(self.tmp.name) / 'game'
+        (folder / 'Data').mkdir(parents=True)
+        (folder / 'file').write_bytes(b'')
+        (folder / 'link').symlink_to(self.host)
+        game = {'windowsPath': 'C:\\GOG Games\\Game'}
+        for raw, parts in (('data', ['Data']), ('C:\\gog games\\Game\\Data', ['Data']), ('.', []),
+                           ('C:\\Windows', None), ('Data\\..\\..', None), ('link', None), ('file', None),
+                           ('absent', None), ('', None), (7, None), (None, None)):
+            with self.subTest(raw=raw):
+                self.assertEqual(adopt.relative_folder({**game, 'workingDir': raw}, folder), parts)
 
     def test_check_flag_is_carried_through(self):
         by_title = {e['title']: e for e in self.run_adopt()['entries']}

@@ -27,7 +27,8 @@ has the newest set from `main`.
 | `tunaos_media_writer/protocol.py` | JSONL event parser (protocol v1) |
 | `tunaos_media_writer/catalog.py` | `catalog` event model, host-arch standard/generic defaults |
 | `tunaos_media_writer/flow.py` | the four-step write flow as a pure state machine |
-| `tunaos_media_writer/launch.py` | `--target ID` / `tunaos-media-writer://build?target=ID` / `?bootables=OWNER/ID` parsing |
+| `tunaos_media_writer/launch.py` | `--target ID` / `tunaos-media-writer://build?target=ID` / `?bootables=OWNER/ID` / `?system=ID` parsing |
+| `tunaos_media_writer/custom_image.py` | the form of a typed image and of the repository that must have signed it |
 | `tunaos_media_writer/helper.py` | `Gio.Subprocess` line reader; `HelperProcess`: events from stdout, stderr kept for "Show Details" |
 | `tunaos_media_writer/udisks.py` | udisks2 over GDBus: hotplug, unmount/lock, `Block.OpenDevice` |
 | `tunaos_media_writer/controller.py` | runs helper subcommands and udisks2 calls, feeds the flow |
@@ -230,6 +231,36 @@ and skips udisks2; the fake helper's "drives" are image files under
 put `tests/fake_host.py` first on `PATH` as `flatpak-spawn`, `pkexec`,
 `bootc` and `systemctl`, and as `bootc-rebase` under a fake `app-path`.
 
+## Your own image
+
+"Use Your Own Image…" in the menu of the first USB step makes an installer
+from an image that somebody else built. The user types two things:
+
+- The image: `ghcr.io/owner/name:tag` or `quay.io/owner/name:tag`. Without a
+  tag it is `latest`. A digest is not accepted.
+- The GitHub repository that must have signed it: `owner/name`, or
+  `owner/name@branch` for a branch other than `main`. For
+  `ghcr.io/owner/name` the app fills in `owner/name`. For quay.io or a longer
+  path the user must type it.
+
+The app runs `check-image --image REF --signed-by SIGNER`. It shows the
+USB-stick step only when a keyless signature of that repository passes. A
+refusal shows the helper's message and selects nothing. Then the step and the
+"Erase?" prompt say that the system does not come from TunaOS, and which
+repository built and signed it. The signature shows only who built the image,
+not that it is safe or that it starts.
+
+`build --image REF --signed-by SIGNER` checks the signature again. If the
+signer or the digest is not the one of the first check, the app deletes the
+ISO, writes nothing and asks for a new check.
+
+No link and no command-line argument of the app can name an image or a
+signer. An image signed with a key needs the helper on the command line
+(`--signed-by-key`, [`../helper/PROTOCOL.md`](../helper/PROTOCOL.md)).
+
+The tests use a fake helper. An ISO of a real custom image, built and written
+with this app, is unproven (#212).
+
 ## Links from iso.tunaos.org
 
 `tunaos-media-writer://build?target=ID` (the desktop file registers the
@@ -249,6 +280,14 @@ python3 -m tunaos_media_writer 'tunaos-media-writer://build?target=yellowfin%3Ag
 `check-image --bootables OWNER/ID`. The helper verifies the signed catalog
 and the image signature. Then the app shows the USB-stick step, and says who
 signed the image. A refusal shows the helper's message and selects nothing.
+
+`tunaos-media-writer://build?system=ID` opens a system that is not a bootc
+image, such as Vanilla OS or Ubuntu Core Desktop. "Other Image-Based Systems"
+on the first USB step lists all of them. The app writes the project's own
+installer to the stick: the helper downloads it and compares it with the
+project's checksum. The app says that the system does not come from TunaOS and
+where its installer comes from. "Move this computer" does not offer these
+systems, because bootc cannot install them.
 
 ## Tests
 

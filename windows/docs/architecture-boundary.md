@@ -169,8 +169,8 @@ or a `tuna-os/wootc` run from before the monorepo).
 `catalog_sync.py` writes these entries to `app/branding/tunaos/images.json`.
 
 After the TunaOS images, the same file lists every other green
-`windows-x86_64` offer of the shared catalog, in catalog order: Bluefin,
-Aurora, Bazzite and the systems that the Bootables intake
+`windows-x86_64` offer of the shared catalog, in catalog order: Bluefin
+Classic, Aurora, Bazzite, Bluefin and the systems that the Bootables intake
 (`catalog/README.md`, "Intake from bootables.org") proves with an install
 run. The TunaOS installer is the one that the release ships, so it offers
 every proven system, not TunaOS alone. Experimental offers stay out, as

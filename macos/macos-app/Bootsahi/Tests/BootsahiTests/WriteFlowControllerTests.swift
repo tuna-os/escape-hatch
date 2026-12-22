@@ -336,4 +336,63 @@ final class WriteFlowControllerTests: XCTestCase {
         XCTAssertEqual(controller.state.step, .progress)
         XCTAssertTrue(invocations().isEmpty, "no helper is started for a refused link")
     }
+
+    // MARK: Systems that are not bootc images: system --id, then write
+
+    private let vanilla = "tunaos-media-writer://build?system=vanilla-os"
+
+    func testSystemLinkOpensStepTwoThenWritesItsOwnInstaller() async throws {
+        let controller = makeController()
+        controller.open(link: URL(string: vanilla)!)
+        await waitUntil("step 2") { controller.state.step == .destination }
+        XCTAssertEqual(controller.state.source?.otherSystem?.id, "vanilla-os")
+        XCTAssertNil(controller.state.job)
+        XCTAssertFalse(invocations().contains { $0.contains("--out") || $0.hasPrefix("write") })
+
+        await chooseDriveAndErase(controller)
+        await waitUntil("done") { controller.state.step == .done }
+        guard case .wroteDrive? = controller.state.outcome else { return XCTFail("\(String(describing: controller.state.outcome))") }
+        let staged = directory.appendingPathComponent("staging/vanilla-os.iso").path
+        let calls = invocations()
+        XCTAssertTrue(calls.contains { $0.hasPrefix("system --id vanilla-os --out \(staged)") }, "\(calls)")
+        XCTAssertTrue(calls.contains { $0.hasPrefix("write --iso \(staged)") })
+        XCTAssertFalse(calls.contains { $0.hasPrefix("build") })
+    }
+
+    func testSystemInstallerThatWasNotCheckedIsNeverWritten() async {
+        let controller = makeController(["FAKE_HELPER_SYSTEM_VERIFIED": "false"])
+        controller.open(link: URL(string: vanilla)!)
+        await waitUntil("step 2") { controller.state.step == .destination }
+        await chooseDriveAndErase(controller)
+        await waitUntil("done") { controller.state.step == .done }
+        guard case .failed? = controller.state.outcome else { return XCTFail("\(String(describing: controller.state.outcome))") }
+        XCTAssertFalse(invocations().contains { $0.hasPrefix("write") })
+        XCTAssertFalse(FileManager.default.fileExists(
+            atPath: directory.appendingPathComponent("staging/vanilla-os.iso").path))
+    }
+
+    func testRefusedSystemSelectsNothingAndShowsTheHelpersReason() async {
+        let controller = makeController(["FAKE_HELPER_FAIL": "system"])
+        controller.open(link: URL(string: vanilla)!)
+        await waitUntil("refusal") { controller.state.linkError != nil }
+        XCTAssertEqual(controller.state.linkError, "The catalog has no such system.")
+        XCTAssertEqual(controller.state.step, .choose)
+        XCTAssertNil(controller.state.request)
+    }
+
+    func testOtherSystemsAreListedByNameUnlessTheChoiceIsLimited() async {
+        let controller = makeController()
+        controller.start()
+        await waitUntil("systems") { !controller.state.systems.isEmpty }
+        XCTAssertEqual(controller.state.systems.map(\.id), ["shanios", "vanilla-os"])
+
+        let limited = makeController()
+        limited.offersOtherSystems = false
+        let before = invocations().filter { $0.hasPrefix("systems") }.count
+        limited.start()
+        await waitUntil("catalog") { limited.state.catalog != nil }
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertTrue(limited.state.systems.isEmpty)
+        XCTAssertEqual(invocations().filter { $0.hasPrefix("systems") }.count, before)
+    }
 }

@@ -186,14 +186,21 @@ the host system functions. Issue #267 showed D-Bus failures on Dakota → Utah m
 After every reboot into a migrated system, `tests/e2e-health.sh` runs inside the VM:
 
 - The boot must complete with a valid state (`running` or `degraded`).
+  The check waits 5 minutes. If then only the first-boot app install
+  (`flatpak-preinstall.service`) runs, the check waits 5 more minutes. An
+  install that still runs after that gives a WARNING and does not fail the
+  cell, and `graphical.target` can wait for it. An install that fails, or any
+  other unit that holds up the boot, still fails the cell.
 - No unit must fail, except patterns in `E2E_ALLOWED_FAILED_UNITS`. A cell
   sets them in `allowed_failed_units`. The reason for each unit is in
-  `.github/e2e-scenarios.yml`. For two known failures, the check
-  prints a WARNING and does not count them. One is a geoclue
-  timeout on Dakota (tuna-os/bootc-migrate#368). The other is the busy
-  metacopy probe in `podman-clean-transient.service`
-  (projectbluefin/media-writer#529). Any other failure of those units still
-  fails the cell.
+  `.github/e2e-scenarios.yml`. For one known failure, the check
+  prints a WARNING and does not count it: the busy metacopy probe in
+  `podman-clean-transient.service` (projectbluefin/media-writer#529). Any
+  other failure of that unit still fails the cell.
+- A geoclue timeout fails the check. If nothing else failed, the workflow
+  retries the cell once. It uploads the log of the first attempt as the
+  `geoclue-retry-<cell index>` artifact, also when the retry passes. The cause
+  is a deadlock in GLib. GLib 2.90.2 fixes it (GNOME/glib#4078).
 - The system bus and logind must answer.
 - For graphical targets, `graphical.target` must be active and the display
   manager must run.
@@ -208,6 +215,9 @@ To tell a migration bug from an image's own bug, dispatch
 `bootc-migrate-e2e-single.yml` with mode `ostree-rebase-plan` and the cell's
 target as `base`. This run checks the image with no migration and does not fail
 on health findings. Read the `[baseline]` lines at the end of the log.
+They are a short summary, with the failures last. The `[health]` lines earlier
+in the log have the details, with at most 20 relabel lines. The
+`mislabeled /etc directories` line counts every new path by directory.
 
 Before each migration, the harness masks `uupd.timer` and
 `fwupd-refresh.timer` on the source. These timers start network updates at
@@ -251,6 +261,11 @@ Planned items per milestone:
 
 Design rules: create new cells for new capabilities.
 Use `E2E_MODE` flags in the shared harness. Run cells locally with `just e2e*`.
+
+Phase 2 refuses an image that the TunaOS build workflow did not sign.
+`tests/run-e2e.sh` sets `BOOTC_MIGRATE_ALLOW_UNSIGNED=1` in the VM for every
+target outside `ghcr.io/tuna-os/`. You do not have to export it. TunaOS targets
+always take the strict check.
 
 ## TUI testing (three layers)
 
@@ -340,6 +355,10 @@ PRs compare the merge base with the head. Pushes compare `before` with `after`.
 A failed diff stops the plan. Tests run with `just test-ci-selection`.
 The nightly schedule runs alternate cells, so each cell runs every other night.
 `workflow_dispatch` runs every cell.
+The matrix runs at most 6 cells at once (`max-parallel`). The pull-request slice
+is normally smaller than that, so the cap mainly affects nightly and dispatched
+runs. Those runs take longer in wall-clock time, while total job-minutes stay
+about the same.
 
 ### Timeouts, and why they are what they are
 

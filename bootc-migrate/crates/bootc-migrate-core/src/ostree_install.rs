@@ -1487,7 +1487,7 @@ impl InstallConfig<'_> {
                             "target image {} ships no bootupd (usr/bin/bootupctl + \
                              usr/lib/bootupd/updates); bootc's ostree backend cannot install \
                              a bootloader from it, so this route needs a target that ships \
-                             bootupd (Bluefin, Fedora or CentOS bootc images do). Use --force \
+                             bootupd (Bluefin Classic, Fedora or CentOS bootc images do). Use --force \
                              to try anyway.",
                             self.target_image
                         );

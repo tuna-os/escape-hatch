@@ -2,9 +2,12 @@
 // single button takes, and that a browser build carries each desktop's
 // default apps. The engine and registry are stubbed; catalog admission is real.
 const { test, expect } = require("@playwright/test");
-const { qualifiedCatalogFixture } = require("./qualified-catalog-fixture");
+const { qualifiedCatalogFixture, serveCatalog } = require("./qualified-catalog-fixture");
 const config = require("../../app/public/builder-config.json");
 const snapshot = require("../../app/public/catalog-snapshot.json");
+// A GNOME target with its real, complete receipt, as the catalog had it before
+// the target went on hold (scripts/held-targets.json).
+const qualifiedTarget = require("./fixtures/qualified-gnome-target.json");
 
 // The deployment default is builder-config's default_selection. The deployed
 // catalog qualifies many targets, the default among them, which changes the
@@ -15,20 +18,19 @@ const snapshot = require("../../app/public/catalog-snapshot.json");
 const [DEFAULT_BASE, DEFAULT_DESKTOP] = config.default_selection.leaf_id.split(":");
 const QUALIFIED_BASE = DEFAULT_BASE === "bonito" ? "yellowfin" : "bonito";
 const QUALIFIED_FOR_SPECS = `${QUALIFIED_BASE}:gnome:linux/amd64`;
-if (DEFAULT_DESKTOP !== "gnome" ||
-    snapshot.targets.find(t => t.targetKey === QUALIFIED_FOR_SPECS)?.qualification.status !== "qualified") {
-  throw new Error(`quick-start specs assume a GNOME default and a qualified ${QUALIFIED_FOR_SPECS}; update them`);
+if (DEFAULT_DESKTOP !== "gnome" || qualifiedTarget.targetKey !== QUALIFIED_FOR_SPECS) {
+  throw new Error(`quick-start specs assume a GNOME default and a fixture for ${QUALIFIED_FOR_SPECS}; update them`);
 }
 // The quick view's desktop cards (the full builder repeats the names).
 const pickDesktop = (page, name) => page.locator("#quick-desktops").getByText(name, { exact: true }).click();
 async function unqualifiedCatalog(page) {
   const doc = structuredClone(snapshot);
   for (const entry of doc.targets) {
-    if (entry.targetKey === QUALIFIED_FOR_SPECS) continue;
+    if (entry.targetKey === QUALIFIED_FOR_SPECS) { Object.assign(entry, structuredClone(qualifiedTarget)); continue; }
     entry.qualification = { browser: null, qualifiedAt: null, reason: "no-qualification-receipt",
       receiptDigest: null, resources: null, status: "unqualified" };
   }
-  await page.route("**/catalog-snapshot.json", route => route.fulfill({ json: doc }));
+  await serveCatalog(page, doc);
 }
 
 const DEFAULT_APPS = Object.fromEntries(config.desktops.map(d => [d.id, d.default_flatpaks]));

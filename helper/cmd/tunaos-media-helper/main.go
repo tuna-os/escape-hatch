@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"runtime/debug"
+	"slices"
 	"strings"
 
 	"github.com/tuna-os/media-writer/helper/internal/bootables"
@@ -39,6 +40,8 @@ commands:
   check-image (--image REF [SIGNER] | --bootables OWNER/ID)
   build (--target ID | --request FILE | --image REF [SIGNER] | --bootables OWNER/ID) --out PATH [--workdir DIR] [--flatpaks default|none|id,id] [--base-url URL] [--clean]
   medium --cell REF --out PATH [--resume] [--layout-name NAME]
+  systems
+  system --id ID [--out PATH]
   drives [--exclude PATH]
   write --iso PATH --device ID [--fd N] [--no-verify]
 
@@ -189,6 +192,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 			}
 			return medium(ctx, em, stderr, *cell, *out, *resume, *layoutName)
 		}
+	case "systems":
+		cmd = listSystems
+	case "system":
+		id := fs.String("id", "", "a system of the Bootables catalog that is not a bootc image, e.g. vanilla-os")
+		out := fs.String("out", "", "where to save its installer (default: only say what the catalog offers)")
+		cmd = func(ctx context.Context, em *protocol.Emitter) error { return fetchSystem(ctx, em, stderr, *id, *out) }
 	case "drives":
 		exclude := fs.String("exclude", "", "never list the disk holding this path (the ISO)")
 		cmd = func(_ context.Context, em *protocol.Emitter) error {
@@ -510,6 +519,7 @@ func checkImage(ctx context.Context, stderr io.Writer, image, pin string, signer
 // reports, the same for --image and for catalog images.
 func signatureFailure(ctx context.Context, err error, signer imagesig.Signer) error {
 	var ke *imagesig.KeyError
+	var me *imagesig.MalformedError
 	switch {
 	case ctx.Err() != nil:
 		return ctx.Err()
@@ -521,6 +531,10 @@ func signatureFailure(ctx context.Context, err error, signer imagesig.Signer) er
 		return protocol.Wrap(protocol.KindUsage, err, "This image was not found. Check the name, and that the image is public.")
 	case errors.Is(err, registry.PlatformNotFound):
 		return protocol.Wrap(protocol.KindUsage, err, "This image has no version for 64-bit PCs (amd64).")
+	case errors.As(err, &me):
+		// Before "other-signer": the signature that cannot be read can be
+		// the one that signer made.
+		return protocol.Wrap(protocol.KindNetwork, err, "The server sent a signature of this image that the app cannot read. Try again later.")
 	case errors.Is(err, imagesig.ErrNoSignature):
 		return signatureError(err, "unsigned", signer, fmt.Sprintf("This image has no signature. The app builds an image only when %s signed it.", signer))
 	}
@@ -561,24 +575,31 @@ var catalogVerify = func(ctx context.Context, image, digest, indexDigest string,
 		return r.PlatformDigest, nil
 	}
 	err = checker.Verify(ctx, cl, host, repo, digest, signer)
-	var fe *imagesig.FetchError
-	var se *imagesig.SetupError
-	if err == nil || indexDigest == "" || errors.As(err, &fe) || errors.As(err, &se) {
+	// A fault of the registry or of the check itself is the cause to report,
+	// from either manifest, as in Checker.Resolve.
+	isFault := func(err error) bool {
+		var fe *imagesig.FetchError
+		var se *imagesig.SetupError
+		return errors.As(err, &fe) || errors.As(err, &se)
+	}
+	if err == nil || indexDigest == "" || isFault(err) {
 		return digest, err
 	}
-	// Only the index may be signed. It counts only when it lists digest.
+	// Only the index may be signed. It counts only when it lists digest. An
+	// index that cannot be read, also a missing one, comes before err: it may
+	// be the one that signer signed.
 	idx, top, merr := cl.Manifest(ctx, repo, indexDigest)
-	if merr != nil || top != indexDigest {
+	if merr != nil {
+		return digest, imagesig.RegistryFault("index", indexDigest, merr)
+	}
+	if top != indexDigest || !slices.ContainsFunc(idx.Manifests, func(d registry.Descriptor) bool { return d.Digest == digest }) {
 		return digest, err
 	}
-	for _, d := range idx.Manifests {
-		if d.Digest == digest {
-			if ierr := checker.Verify(ctx, cl, host, repo, indexDigest, signer); ierr == nil {
-				return digest, nil
-			}
-		}
+	ierr := checker.Verify(ctx, cl, host, repo, indexDigest, signer)
+	if ierr == nil || isFault(ierr) {
+		return digest, ierr
 	}
-	return digest, err
+	return digest, imagesig.JoinFailures(ierr, err)
 }
 
 // verifyCatalogImage refuses an unsigned or wrongly signed catalog image
@@ -739,6 +760,28 @@ func resolveBootables(ctx context.Context, em *protocol.Emitter, spec string) (*
 	if err != nil {
 		return nil, protocol.Wrap(protocol.KindUsage, err, "Write the Bootables listing as owner/name, as in its address on the Bootables site.")
 	}
+	raw, err := bootablesCatalog(ctx, spec)
+	if err != nil {
+		return nil, err
+	}
+	entry, err := bootables.Find(raw, listing)
+	var re *bootables.RefusedError
+	switch {
+	case errors.As(err, &re):
+		return nil, refusedListing(err, re)
+	case err != nil:
+		return nil, unreadableCatalog(err, spec)
+	}
+	em.Emit(map[string]any{
+		"event": "bootables", "listing": entry.Listing.String(), "name": entry.Name, "variant": entry.Variant,
+		"displayName": entry.DisplayName(), "image": entry.Image, "digest": entry.Digest,
+	})
+	return entry, nil
+}
+
+// bootablesCatalog downloads the Bootables catalog and checks its signature.
+// listing is what the caller wants from it, for the error; "" for all of it.
+func bootablesCatalog(ctx context.Context, listing string) ([]byte, error) {
 	raw, bundleJSON, err := bootablesFetcher().Fetch(ctx)
 	var ce *bootables.CatalogError
 	switch {
@@ -760,29 +803,21 @@ func resolveBootables(ctx context.Context, em *protocol.Emitter, spec string) (*
 		}
 		return nil, catalogError(err, listing)
 	}
-	entry, err := bootables.Find(raw, listing)
-	var re *bootables.RefusedError
-	switch {
-	case errors.As(err, &re):
-		return nil, refusedListing(err, re)
-	case err != nil:
-		return nil, &protocol.Error{Kind: protocol.KindUsage, Err: err,
-			Message: "This app cannot read the Bootables catalog. Update the app and try again.",
-			Extra:   map[string]any{"reason": "catalog-version", "listing": listing.String()}}
-	}
-	em.Emit(map[string]any{
-		"event": "bootables", "listing": entry.Listing.String(), "name": entry.Name, "variant": entry.Variant,
-		"displayName": entry.DisplayName(), "image": entry.Image, "digest": entry.Digest,
-	})
-	return entry, nil
+	return raw, nil
 }
 
 // catalogError is the `signature` error for a Bootables catalog that does
 // not verify. Nothing from that catalog is used.
-func catalogError(err error, listing bootables.Listing) error {
+func catalogError(err error, listing string) error {
 	return &protocol.Error{Kind: protocol.KindSignature, Err: err,
-		Message: "The Bootables catalog does not have a valid signature from Bootables. The app does not open this listing.",
-		Extra:   map[string]any{"reason": "catalog", "listing": listing.String()}}
+		Message: "The Bootables catalog does not have a valid signature from Bootables. The app opens nothing from it.",
+		Extra:   map[string]any{"reason": "catalog", "listing": listing}}
+}
+
+func unreadableCatalog(err error, listing string) error {
+	return &protocol.Error{Kind: protocol.KindUsage, Err: err,
+		Message: "This app cannot read the Bootables catalog. Update the app and try again.",
+		Extra:   map[string]any{"reason": "catalog-version", "listing": listing}}
 }
 
 // refusedListing is the `usage` error for a listing that the catalog does

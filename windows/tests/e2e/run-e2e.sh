@@ -763,7 +763,8 @@ if [ "$DOCKER" = "podman" ] && ! command -v podman-compose &>/dev/null; then
         :  # found after PATH fix
     elif command -v python3 &>/dev/null; then
         info "Installing podman-compose via pip..."
-        python3 -m pip install --user podman-compose 2>/dev/null || true
+        python3 -m pip install --user --require-hashes -r "$SCRIPT_DIR/requirements-podman-compose.txt" \
+            || warn "podman-compose was not installed (pip error above); using '$DOCKER compose'"
         hash -r 2>/dev/null || true
     fi
 fi
@@ -849,6 +850,8 @@ qga_wait_windows() {
 source "$SCRIPT_DIR/lib/gui-session.sh"
 # shellcheck source=tests/e2e/lib/mok.sh
 source "$SCRIPT_DIR/lib/mok.sh"
+# shellcheck source=tests/e2e/lib/anticheat.sh
+source "$SCRIPT_DIR/lib/anticheat.sh"
 # shellcheck source=tests/e2e/lib/phase2-second-boot.sh
 source "$SCRIPT_DIR/lib/phase2-second-boot.sh"
 # shellcheck source=tests/e2e/lib/linux-graduation.sh
@@ -3324,6 +3327,7 @@ Write-Output "task-scheduled"' 2>&1 | sed 's/^/    stage: /' || {
         done
     fi
     if ! qga_read 'C:\wootc\e2e-ready.json' >/dev/null 2>&1; then
+        if [ "$NATIVE_INSTALLER" = msix ]; then msix_readiness_warning; fi
         if [ "$NATIVE_INSTALLER" = msix ] && ! msix_drive_mode_check true; then
             capture_vm_diagnostics
             exit 1
@@ -5113,6 +5117,7 @@ if [ "$FIRSTBOOT_SETTLED" = true ]; then
     case "$IMAGE_REF" in
         ghcr.io/projectbluefin/dakota:*) phase2_bootc_observe "$IMAGE_REF" ;;
     esac
+    if [ "${WOOTC_E2E_ANTICHEAT:-0}" = 1 ]; then anticheat_observe "$IMAGE_REF"; fi
 elif qga_windows_probe; then
     product_fail "Linux restarted during its first boot and the PC came back in Windows (#265)"
     exit 1

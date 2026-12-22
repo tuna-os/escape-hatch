@@ -34,7 +34,7 @@ cargo-check:
 
 # Run full E2E migration test.
 # All parameters are env-var driven; set PROFILE_FLAG=--release for CI.
-# Defaults: Bluefin stable → Dakota stable (btrfs, 20G disk).
+# Defaults: Bluefin Classic → Bluefin (btrfs, 20G disk).
 e2e: build test
     sudo -E env PATH="{{env_var_or_default('PATH', '/usr/bin:/usr/sbin:/usr/local/bin')}}" \
       BASE_IMAGE="{{env_var_or_default('BASE_IMAGE', 'ghcr.io/ublue-os/bluefin:stable')}}" \
@@ -43,7 +43,7 @@ e2e: build test
       FILESYSTEM="{{env_var_or_default('FILESYSTEM', 'btrfs')}}" \
       ./tests/run-e2e.sh 2>&1 | tee e2e-run.log
 
-# Bluefin LTS → Dakota (xfs + loopback workaround).
+# Bluefin LTS → Bluefin (xfs + loopback workaround).
 e2e-lts: build test
     sudo -E env PATH="{{env_var_or_default('PATH', '/usr/bin:/usr/sbin:/usr/local/bin')}}" \
       BASE_IMAGE="ghcr.io/ublue-os/bluefin:lts" \
@@ -52,7 +52,7 @@ e2e-lts: build test
       FILESYSTEM="xfs" \
       ./tests/run-e2e.sh 2>&1 | tee e2e-lts.log
 
-# Bluefin LTS → Dakota (xfs + LUKS encryption + loopback).
+# Bluefin LTS → Bluefin (xfs + LUKS encryption + loopback).
 e2e-luks: build test
     sudo -E env PATH="{{env_var_or_default('PATH', '/usr/bin:/usr/sbin:/usr/local/bin')}}" \
       BASE_IMAGE="ghcr.io/ublue-os/bluefin:lts" \
@@ -73,7 +73,7 @@ e2e-bootloader-trial: build-release
       E2E_MODE="bootloader-trial" \
       ./tests/run-e2e.sh 2>&1 | tee e2e-bootloader-trial.log
 
-# Bluefin → Dakota, driven through the TUI wizard + drift checklist.
+# Bluefin Classic → Bluefin, driven through the TUI wizard + drift checklist.
 # The driver reports a failure screen or child exit immediately while
 # waiting for another screen; its expected-failure self-test still passes.
 # (E2E_MODE=tui-migrate; see tests/tui-e2e-driver.py).
@@ -85,7 +85,7 @@ e2e-tui: build test
       E2E_MODE="tui-migrate" \
       ./tests/run-e2e.sh 2>&1 | tee e2e-tui.log
 
-# Bluefin LTS → Dakota (LVM-on-LUKS, separate /var LV + loopback).
+# Bluefin LTS → Bluefin (LVM-on-LUKS, separate /var LV + loopback).
 e2e-lvm: build test
     sudo -E env PATH="{{env_var_or_default('PATH', '/usr/bin:/usr/sbin:/usr/local/bin')}}" \
       BASE_IMAGE="ghcr.io/ublue-os/bluefin:lts" \
@@ -183,7 +183,7 @@ e2e-image-swap: build test
       E2E_EXPECT_OS_ID="hummingbird" \
       ./tests/run-e2e.sh 2>&1 | tee e2e-image-swap.log
 
-# The Dakota -> Utah migration through the OstreeInstall route (#302):
+# The Bluefin -> Utah migration through the OstreeInstall route (#302):
 # dakota (composefs-native) -> utah on the OSTree backend. Asserts the
 # reboot lands in utah with GRUB first and the composefs entry as rollback.
 e2e-dakota-utah: build test
@@ -393,3 +393,4 @@ commit msg:
 # Regression checks for E2E seed data and executable staging (no VM required).
 test-harness:
     python3 -m unittest discover -s tests -p 'test_harness_regressions.py' -v
+    python3 -m unittest discover -s tests -p 'test_containerfile_pins.py' -v

@@ -10,8 +10,8 @@
   "entries": [
     {
       "id": "bluefin",
-      "name": "Bluefin",
-      "description": "The next generation Linux workstation — Bluefin's current release.",
+      "name": "Bluefin Classic",
+      "description": "The older, Fedora-based version of Bluefin.",
       "emoji": "🐟",
       "logo": "https://raw.githubusercontent.com/projectbluefin/common/cc74c4edd754ab269c6be49e6265a42f690e30e7/system_files/bluefin/usr/share/pixmaps/fedora-logo-icon.png",
       "color": "#3550ec",
@@ -395,8 +395,8 @@
     },
     {
       "id": "dakota",
-      "name": "Dakota",
-      "description": "The next version of Bluefin.",
+      "name": "Bluefin",
+      "description": "The next generation Linux workstation — the current version of Bluefin.",
       "emoji": "🐬",
       "logo": "https://raw.githubusercontent.com/projectbluefin/common/cc74c4edd754ab269c6be49e6265a42f690e30e7/system_files/bluefin/usr/share/pixmaps/fedora-logo-icon.png",
       "color": "#3550ec",
@@ -422,8 +422,8 @@
     },
     {
       "id": "dakota-nvidia",
-      "name": "Dakota (NVIDIA)",
-      "description": "Dakota for NVIDIA graphics cards, with the NVIDIA driver. Experimental: not fully tested yet.",
+      "name": "Bluefin (NVIDIA)",
+      "description": "Bluefin for NVIDIA graphics cards, with the NVIDIA driver. Experimental: not fully tested yet.",
       "emoji": "🐬",
       "logo": "https://raw.githubusercontent.com/projectbluefin/common/cc74c4edd754ab269c6be49e6265a42f690e30e7/system_files/bluefin/usr/share/pixmaps/fedora-logo-icon.png",
       "color": "#3550ec",
@@ -447,7 +447,7 @@
     {
       "id": "ohio",
       "name": "Ohio",
-      "description": "Dakota with Tuna Desktop instead of GNOME Shell.",
+      "description": "Bluefin with Tuna Desktop instead of GNOME Shell.",
       "emoji": "🐟",
       "logo": "https://raw.githubusercontent.com/tuna-os/tunaOS/d12a9bc6b393793ade6caffdf4616086c916cf78/installer-medium/frontends/gnome/app-icon/fish.svg",
       "color": "#2f9e8f",
@@ -689,8 +689,8 @@
     },
     {
       "id": "bluefin-nvidia-open",
-      "name": "Bluefin (NVIDIA)",
-      "description": "Bluefin for NVIDIA RTX 20-series, GTX 16-series and newer, with the open driver.",
+      "name": "Bluefin Classic (NVIDIA)",
+      "description": "Bluefin Classic for NVIDIA RTX 20-series, GTX 16-series and newer, with the open driver.",
       "emoji": "🐧",
       "logo": "https://raw.githubusercontent.com/projectbluefin/common/cc74c4edd754ab269c6be49e6265a42f690e30e7/system_files/bluefin/usr/share/pixmaps/fedora-logo-icon.png",
       "color": "#3550ec",

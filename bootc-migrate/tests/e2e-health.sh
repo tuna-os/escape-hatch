@@ -90,15 +90,59 @@ sample_slow_units() {
         sleep 5
     done
 }
+
+# Units that download the image's default apps on the first boot. The boot is
+# not complete until they end, and how long they take depends on the network
+# and the app server, not on the migration
+# (projectbluefin/media-writer#550). When only such an install still runs, the
+# check waits a second time. An install that then still runs is a warning. An
+# install that failed is a failed unit, and is reported below as any other.
+APP_INSTALL_UNITS="flatpak-preinstall.service"
+
+# boot_state <seconds>: the system state when the boot ends, or the state now
+# when that takes longer (the wait then prints nothing).
+boot_state() {
+    local s
+    s=$(timeout "$1" systemctl is-system-running --wait 2>/dev/null)
+    echo "${s:-$(systemctl is-system-running 2>/dev/null)}"
+}
+
+# running_app_installs: the app installs that still start. Fails when there is
+# none, or when any other job runs: then the boot waits on something else.
+# Jobs in state "waiting" are queued behind the running ones.
+running_app_installs() {
+    local unit type job_state found=""
+    while read -r _ unit type job_state; do
+        [ "$job_state" = running ] || continue
+        case "$type  $APP_INSTALL_UNITS " in
+            "start "*" $unit "*) found="$found $unit" ;;
+            *) return 1 ;;
+        esac
+    done < <(systemctl list-jobs --no-legend --no-pager 2>/dev/null)
+    [ -n "$found" ] && echo "${found# }"
+}
+
 sample_slow_units </dev/null &
 sampler=$!
-state=$(timeout 300 systemctl is-system-running --wait 2>/dev/null)
+app_installs=""
+for limit in 300 300; do
+    state=$(boot_state "$limit")
+    app_installs=""
+    [ "$state" = starting ] || break
+    app_installs=$(running_app_installs) || break
+    echo "  after a wait of ${limit} s, the boot waits only on the app install: $app_installs"
+done
 kill "$sampler" 2>/dev/null
 wait "$sampler" 2>/dev/null
 echo "  system state: ${state:-<none>}"
-case "$state" in
+case "$state${app_installs:+ installing}" in
     running) ok "boot completed (running)" ;;
     degraded) echo "  boot completed degraded; failed units are checked below" ;;
+    "starting installing")
+        echo "  WARNING: the first-boot app install still runs ($app_installs); not counted"
+        # shellcheck disable=SC2086 # a list of units
+        systemctl status --no-pager --lines 15 $app_installs 2>&1 | sed 's/^/    /'
+        ;;
     *)
         bad "boot did not complete (systemctl is-system-running: ${state:-<none>})"
         # The jobs still queued are what the boot waits on.
@@ -154,21 +198,7 @@ describe_failed_unit() {
 allowed="$DEFAULT_ALLOWED_FAILED_UNITS ${E2E_ALLOWED_FAILED_UNITS:-}"
 failed_units=$(systemctl list-units --state=failed --no-legend --plain 2>/dev/null | awk '{print $1}')
 unexpected=0
-# Dakota's geoclue.service times out at boot in about 4 of 10 boots: a lock
-# order bug in the image (tuna-os/bootc-migrate#368), not the migration. It
-# made gating cells fail even after their one retry. Only that unit, only on a
-# Dakota image, and only with the timeout result is not counted; the warning
-# keeps it visible. Any other geoclue failure still fails.
-target_id=$(. /etc/os-release 2>/dev/null; echo "${ID:-}")
 for unit in $failed_units; do
-    if [ "$unit" = geoclue.service ] \
-        && [ "$(systemctl show -p Result --value geoclue.service 2>/dev/null)" = timeout ]; then
-        case "$target_id" in
-            *dakota*)
-                echo "  WARNING: geoclue.service timed out: the known Dakota bug (tuna-os/bootc-migrate#368); not counted"
-                continue ;;
-        esac
-    fi
     # podman-clean-transient.service can fail on the first boot of the
     # migrated system when podman's own overlay-driver self-test cannot
     # unmount the temporary "metacopy-check" overlay it just mounted
@@ -254,9 +284,15 @@ fi
 default_target=$(systemctl get-default 2>/dev/null)
 echo "  default target: ${default_target:-<none>}"
 if [ "$default_target" = graphical.target ]; then
-    systemctl is-active --quiet graphical.target \
-        && ok "graphical.target reached" \
-        || bad "graphical.target was not reached"
+    if systemctl is-active --quiet graphical.target; then
+        ok "graphical.target reached"
+    elif [ -n "$app_installs" ] && systemctl list-jobs --no-legend --no-pager 2>/dev/null \
+        | grep -qE '[[:space:]]graphical\.target[[:space:]]+start[[:space:]]+waiting'; then
+        # The display manager must still run: it does not wait for the apps.
+        echo "  graphical.target is queued behind the app install ($app_installs)"
+    else
+        bad "graphical.target was not reached"
+    fi
     dm=$(systemctl show -p Id --value display-manager.service 2>/dev/null)
     echo "  display manager: ${dm:-<none>}"
     if [ -z "$dm" ] || [ "$dm" = display-manager.service ]; then
@@ -374,6 +410,11 @@ if command -v getenforce >/dev/null 2>&1 && [ "$(getenforce 2>/dev/null)" = Enfo
     if [ -n "$new_mislabeled" ]; then
         bad "$(echo "$new_mislabeled" | wc -l) path(s) under /etc or /var/home are mislabeled for the target's policy and were not on the base"
         restorecon -Rnv /etc /var/home 2>/dev/null | grep -F -f <(echo "$new_mislabeled" | head -20 | sed 's/$/ from/') | head -20 | sed 's/^/    /'
+        # The sample above is cut, so count every new path under /etc by its
+        # parent directory. Information only.
+        etc_dirs=$(echo "$new_mislabeled" | sed -n 's|^\(/etc.*\)/[^/]*$|\1|p' \
+            | sort | uniq -c | awk '{printf " %s=%s", $2, $1}')
+        [ -z "$etc_dirs" ] || echo "  mislabeled /etc directories:$etc_dirs"
         # A home directory the policy maps to default_t means the policy's
         # /var/home -> /home equivalence (file_contexts.subs*) or its home
         # contexts (file_contexts.homedirs) did not survive the /etc merge.
@@ -390,6 +431,17 @@ if command -v getenforce >/dev/null 2>&1 && [ "$(getenforce 2>/dev/null)" = Enfo
         fi
     else
         ok "the migration left no path under /etc or /var/home mislabeled"
+    fi
+    # #531 asks if this file's wrong label comes from the image. Decide it from
+    # every mislabeled path, also those the base or the cell allows.
+    # Information only.
+    hashes_new=/etc/foomatic/hashes.d/hashes.new
+    if printf '%s\n' "$mislabeled" | grep -qxF "$hashes_new"; then
+        echo "  label of $hashes_new: mislabeled"
+    elif [ -e "$hashes_new" ]; then
+        echo "  label of $hashes_new: as the policy says"
+    else
+        echo "  label of $hashes_new: no such file"
     fi
 else
     echo "  SELinux: not enforcing; label checks skipped"
