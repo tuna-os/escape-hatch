@@ -37,6 +37,7 @@ jobs:
     permissions:
       contents: read
       packages: read         # e2e-hosted pulls the Windows base image
+      actions: read          # e2e-hosted's jobs hand artifacts to each other
     uses: $/.github/workflows/windows-e2e-hosted.yml
     with:
       image: ghcr.io/ublue-os/bazzite:stable

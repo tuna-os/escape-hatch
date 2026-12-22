@@ -238,9 +238,31 @@ class WorkflowSafety(unittest.TestCase):
     def test_the_kvm_workflow_checks_anticheat_on_a_gui_installed_bazzite(self):
         job = block((WORKFLOWS / 'windows-e2e-kvm.yml').read_text(), 'bazzite-anticheat:')
         for line in ('uses: $/.github/workflows/windows-e2e-hosted.yml',
-                     'image: ghcr.io/ublue-os/bazzite:stable', 'gui_install: true', 'anticheat_check: true'):
+                     'image: ghcr.io/ublue-os/bazzite:stable', 'gui_install: true', 'anticheat_check: true',
+                     'contents: read', 'packages: read', 'actions: read'):
             self.assertIn(line, job)
         self.assertNotIn(': write', job)
+
+    def test_every_hosted_e2e_caller_grants_the_same_read_scopes(self):
+        # A job's own permissions block replaces the workflow's, so a scope it
+        # does not list is lost, and the called workflow cannot add it back.
+        callers = []
+        for path in sorted(WORKFLOWS.glob('*.yml')):
+            source = path.read_text()
+            head, _, _ = source.partition('\njobs:')
+            jobs = block(source, 'jobs:')
+            for name in re.findall(r'^([\w-]+:)', jobs, re.M):
+                job = block(jobs, name)
+                if not re.search(r'^uses: \S*/windows-e2e-hosted\.yml', job, re.M):
+                    continue
+                callers.append((path.name, name))
+                own = re.search(r'^permissions:', job, re.M)
+                granted = dict(re.findall(r'^([\w-]+): *(\w+)', block(job if own else head, 'permissions:'), re.M))
+                with self.subTest(workflow=path.name, job=name):
+                    for scope in ('contents', 'packages', 'actions'):
+                        self.assertEqual(granted.get(scope), 'read', scope)
+                    self.assertNotIn('write', granted.values())
+        self.assertIn(('windows-e2e-kvm.yml', 'bazzite-anticheat:'), callers)
 
     def test_phase2_bootc_verdict_is_an_annotation_and_an_output(self):
         for verdict, level in (('esp_error_seen', 'warning'), ('inconclusive', 'warning'),
