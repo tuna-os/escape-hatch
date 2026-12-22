@@ -18,6 +18,11 @@
 //!    temporary slot and its record and tries again on the next boot: the
 //!    disk never loses its working unlock.
 //!
+//! The record holds a slot number, and the disk's owner can put another key
+//! in that slot later. So the unit and `rollback` wipe the recorded slot only
+//! while the LUKS metadata proves that it is still the temporary one
+//! ([`is_temporary_slot`]).
+//!
 //! The temporary slot unseals for any boot chain until the first boot of the
 //! target replaces it. That is the window this trades for no prompt.
 
@@ -57,6 +62,67 @@ pub fn tpm2_keyslots(luks_json: &str) -> BTreeSet<String> {
         .collect()
 }
 
+/// Whether `slot` still holds the temporary key the migration added: a
+/// `systemd-tpm2` token names it, and that token binds it to nothing. That
+/// means an empty PCR list, no PIN, no signed PCR policy (`tpm2_pubkey*`) and
+/// no pcrlock policy (`tpm2_pcrlock*`). systemd writes an empty PCR list for
+/// the last three too, so the list alone is not proof.
+///
+/// [`CHECK_SLOT_SH`] is the same rule for the first-boot unit.
+pub fn is_temporary_slot(luks_json: &str, slot: &str) -> bool {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(luks_json) else {
+        return false;
+    };
+    let Some(tokens) = value.get("tokens").and_then(|t| t.as_object()) else {
+        return false;
+    };
+    let mut naming = tokens
+        .values()
+        .filter(|t| {
+            t.get("type").and_then(|v| v.as_str()) == Some("systemd-tpm2")
+                && t.get("keyslots") == Some(&serde_json::json!([slot]))
+        })
+        .peekable();
+    naming.peek().is_some() && naming.all(is_unbound)
+}
+
+fn is_unbound(token: &serde_json::Value) -> bool {
+    let is_off = |v: &serde_json::Value| {
+        v.is_null()
+            || v == &serde_json::json!(false)
+            || v == &serde_json::json!("")
+            || v == &serde_json::json!([])
+    };
+    token.get("tpm2-pcrs") == Some(&serde_json::json!([]))
+        && token.as_object().is_some_and(|fields| {
+            fields.iter().all(|(key, value)| {
+                let key = key.replace('-', "_");
+                let binds = ["tpm2_pin", "tpm2_pubkey", "tpm2_pcrlock"]
+                    .iter()
+                    .any(|family| key.starts_with(family));
+                !binds || is_off(value)
+            })
+        })
+}
+
+/// [`is_temporary_slot`] for the first-boot unit, with only the tools that
+/// every target has. A systemd-tpm2 token holds no nested object, so with the
+/// white space gone each one is a `{...}` with no brace inside.
+const CHECK_SLOT_SH: &str = r#"# 0: slot $2 of $1 is still the temporary one. 1: it is not. 2: cannot tell.
+check_slot() {
+    case $2 in '' | *[!0-9]*) return 1 ;; esac
+    json=$(cryptsetup luksDump --dump-json-metadata "$1") && [ -n "$json" ] || return 2
+    tokens=$(printf '%s' "$json" | tr -d '[:space:]' | grep -o '{[^{}]*}' \
+        | grep -F '"type":"systemd-tpm2"' | grep -F "\"keyslots\":[\"$2\"]")
+    [ -n "$tokens" ] || return 1
+    if printf '%s\n' "$tokens" | grep -qvF '"tpm2-pcrs":[]'; then return 1; fi
+    # Drop the fields that are off. A field that is left binds the slot.
+    if printf '%s\n' "$tokens" \
+        | sed -E 's/"tpm2[-_](pin|pubkey|pcrlock)[^"]*":(false|null|""|\[\])//g' \
+        | grep -qE '"tpm2[-_](pin|pubkey|pcrlock)'; then return 1; fi
+    return 0
+}"#;
+
 /// The one key slot that `after` has and `before` does not.
 pub fn new_tpm2_keyslot(before: &str, after: &str) -> Option<String> {
     let before = tpm2_keyslots(before);
@@ -78,10 +144,24 @@ pub fn render_script() -> String {
 # with one bound to PCR 7 as this boot chain measures it (#167 B4).
 state=/etc/{BRIDGE_STATE_REL}
 [ -f "$state" ] || exit 0
+{CHECK_SLOT_SH}
 left=$(mktemp)
 while read -r uuid slot; do
     [ -n "$uuid" ] || continue
     dev=/dev/disk/by-uuid/$uuid
+    check_slot "$dev" "$slot"
+    case $? in
+    0) ;;
+    1)
+        echo "bootc-migrate: key slot $slot on $dev is not the temporary TPM2 slot of the migration; no key slot changed" >&2
+        continue
+        ;;
+    *)
+        echo "bootc-migrate: cannot read the key slots of $dev; no key slot changed, and the next boot tries again" >&2
+        echo "$uuid $slot" >> "$left"
+        continue
+        ;;
+    esac
     if systemd-cryptenroll --unlock-tpm2-device=auto --tpm2-device=auto --tpm2-pcrs=7 "$dev" \
         && systemd-cryptenroll --wipe-slot="$slot" "$dev"; then
         echo "bootc-migrate: $dev unlocks with a TPM2 key slot bound to PCR 7; temporary slot $slot removed"
@@ -142,7 +222,8 @@ pub fn install(etc_dir: &Path, entries: &[(String, String)]) -> Result<()> {
     Ok(())
 }
 
-fn luks_json(dev: &str) -> Result<String> {
+/// The LUKS metadata of `dev`, as [`is_temporary_slot`] reads it.
+pub fn luks_json(dev: &str) -> Result<String> {
     let out = Command::new("cryptsetup")
         .args(["luksDump", "--dump-json-metadata", dev])
         .output()
@@ -231,6 +312,141 @@ mod tests {
         );
         let unit = render_unit();
         assert!(unit.contains(&format!("ConditionPathExists=/etc/{BRIDGE_STATE_REL}")));
+    }
+
+    /// LUKS metadata with the source's PCR 7 slot 1, a passphrase in slot 0,
+    /// and `token` naming slot 2. Laid out over several lines, as cryptsetup
+    /// prints it.
+    fn metadata(token: &str) -> String {
+        format!(
+            r#"{{
+  "keyslots":{{ "0":{{"type":"luks2"}}, "1":{{"type":"luks2"}}, "2":{{"type":"luks2","kdf":{{"type":"pbkdf2"}}}} }},
+  "tokens":{{
+    "0":{{ "type":"systemd-tpm2", "keyslots":[ "1" ], "tpm2-pcrs":[ 7 ], "tpm2_pcrlock":false }},
+    "1":{{ {token} }}
+  }}
+}}"#
+        )
+    }
+
+    /// `(what, metadata, recorded slot, whether it is the temporary slot)`.
+    fn slot_cases() -> Vec<(&'static str, String, &'static str, bool)> {
+        let ours = r#""type":"systemd-tpm2", "keyslots":[ "2" ], "tpm2-pcrs":[ ]"#;
+        let with = |extra: &str| metadata(&format!("{ours}, {extra}"));
+        vec![
+            ("temporary", metadata(ours), "2", true),
+            (
+                "policy fields that are off",
+                with(r#""tpm2-pin":false, "tpm2_pcrlock":false, "tpm2_pubkey_pcrs":[ ]"#),
+                "2",
+                true,
+            ),
+            ("the source's PCR 7 slot", metadata(ours), "1", false),
+            ("a passphrase", metadata(ours), "0", false),
+            ("a slot that is gone", metadata(ours), "3", false),
+            ("not a slot number", metadata(ours), "tpm2", false),
+            ("a pattern", metadata(ours), ".", false),
+            (
+                "PCR 7 now in the recorded slot",
+                metadata(r#""type":"systemd-tpm2", "keyslots":[ "2" ], "tpm2-pcrs":[ 7 ]"#),
+                "2",
+                false,
+            ),
+            (
+                "a security key now in the recorded slot",
+                metadata(r#""type":"systemd-fido2", "keyslots":[ "2" ], "tpm2-pcrs":[ ]"#),
+                "2",
+                false,
+            ),
+            ("PIN", with(r#""tpm2-pin":true"#), "2", false),
+            ("key", with(r#""tpm2_pubkey":"cHVi""#), "2", false),
+            ("key PCRs", with(r#""tpm2_pubkey_pcrs":[ 11 ]"#), "2", false),
+            ("pcrlock", with(r#""tpm2_pcrlock":true"#), "2", false),
+            (
+                "pcrlock NV",
+                with(r#""tpm2_pcrlock_nv":"cGl2""#),
+                "2",
+                false,
+            ),
+        ]
+    }
+
+    #[test]
+    fn only_the_unbound_tpm2_slot_is_the_temporary_one() {
+        for (what, json, slot, ours) in slot_cases() {
+            assert_eq!(is_temporary_slot(&json, slot), ours, "{what}");
+        }
+        assert!(!is_temporary_slot("not json", "2"));
+    }
+
+    /// Run the unit's script against stub tools. `metadata` is what
+    /// cryptsetup prints (`None`: it fails). Returns the systemd-cryptenroll
+    /// calls and the record that is left.
+    fn run_script(record: &str, metadata: Option<&str>) -> (String, Option<String>) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = |name: &str| dir.path().join(name);
+        let stub = |name: &str, body: String| {
+            std::fs::write(path(name), format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(path(name), std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        std::fs::write(path("record"), record).unwrap();
+        std::fs::write(path("calls"), "").unwrap();
+        std::fs::write(path("json"), metadata.unwrap_or_default()).unwrap();
+        stub(
+            "cryptsetup",
+            match metadata {
+                Some(_) => format!("cat '{}'", path("json").display()),
+                None => "exit 1".to_string(),
+            },
+        );
+        stub(
+            "systemd-cryptenroll",
+            format!("echo \"$*\" >> '{}'", path("calls").display()),
+        );
+        let script = render_script().replace(
+            &format!("/etc/{BRIDGE_STATE_REL}"),
+            path("record").to_str().unwrap(),
+        );
+        let path_var = format!(
+            "{}:{}",
+            dir.path().display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        Command::new("/bin/sh")
+            .args(["-c", &script])
+            .env("PATH", path_var)
+            .status()
+            .unwrap();
+        (
+            std::fs::read_to_string(path("calls")).unwrap(),
+            std::fs::read_to_string(path("record")).ok(),
+        )
+    }
+
+    /// #504: a slot number alone is not proof. The disk's owner can have
+    /// put another key in that slot since the migration.
+    #[test]
+    fn the_unit_wipes_only_the_slot_the_metadata_proves() {
+        for (what, json, slot, ours) in slot_cases() {
+            let (calls, record) = run_script(&format!("uuid-1 {slot}\n"), Some(&json));
+            if ours {
+                assert!(calls.contains("--tpm2-pcrs=7"), "{what}: {calls}");
+                assert!(
+                    calls.contains(&format!("--wipe-slot={slot} /dev/disk/by-uuid/uuid-1")),
+                    "{what}: {calls}"
+                );
+            } else {
+                assert_eq!(calls, "", "{what}: the disk stays as it is");
+            }
+            assert_eq!(record, None, "{what}: nothing is left to retry");
+        }
+    }
+
+    #[test]
+    fn the_unit_keeps_the_record_when_the_metadata_is_unreadable() {
+        let (calls, record) = run_script("uuid-1 2\n", None);
+        assert_eq!(calls, "");
+        assert_eq!(record.as_deref(), Some("uuid-1 2\n"));
     }
 
     #[test]
