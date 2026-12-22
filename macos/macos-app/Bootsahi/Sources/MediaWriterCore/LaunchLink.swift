@@ -87,12 +87,22 @@ public enum LaunchLink {
         return Link(target: target, cell: cell, digest: digest)
     }
 
+    /// The action as the link spells it, in lower case: all of the text
+    /// between `//` and the next `/`, `?` or `#`. `URLComponents.host` drops
+    /// a user name and a port and decodes `b%75ild`; the Linux and Windows
+    /// apps refuse such links, so this app does too.
+    private static func spelledAction(of url: URL) -> String? {
+        let rest = url.absoluteString.dropFirst(scheme.count)
+        guard rest.hasPrefix("://") else { return nil }
+        return rest.dropFirst(3).prefix { !"/?#".contains($0) }.lowercased()
+    }
+
     /// `build` or `migrate`, from the action of a tunaos-media-writer://
     /// link; nil when it is not such a link, or the action is unknown.
     public static func action(from url: URL) -> String? {
         guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
               parts.scheme?.lowercased() == scheme,
-              let host = parts.host?.lowercased(),
+              let host = spelledAction(of: url),
               host == action || host == migrateAction,
               parts.path.isEmpty || parts.path == "/"
         else { return nil }
@@ -141,7 +151,7 @@ public enum LaunchLink {
         guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
               parts.scheme?.lowercased() == scheme
         else { throw Failure.notALink }
-        guard parts.host?.lowercased() == migrateAction, parts.path.isEmpty || parts.path == "/" else {
+        guard spelledAction(of: url) == migrateAction, parts.path.isEmpty || parts.path == "/" else {
             throw Failure.unknownAction
         }
         let items = parts.queryItems ?? []
@@ -249,7 +259,7 @@ public enum LaunchLink {
         let items = parts.queryItems ?? []
         let listings = items.filter { $0.name == "bootables" }
         guard !listings.isEmpty else { return nil }
-        guard parts.host?.lowercased() == action, parts.path.isEmpty || parts.path == "/" else {
+        guard spelledAction(of: url) == action, parts.path.isEmpty || parts.path == "/" else {
             throw Failure.unknownAction
         }
         guard !items.contains(where: { ["target", "cell", "digest"].contains($0.name) }) else {
@@ -336,7 +346,7 @@ public enum LaunchLink {
         guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
               parts.scheme?.lowercased() == scheme
         else { throw Failure.notALink }
-        guard parts.host?.lowercased() == action, parts.path.isEmpty || parts.path == "/" else {
+        guard spelledAction(of: url) == action, parts.path.isEmpty || parts.path == "/" else {
             throw Failure.unknownAction
         }
         let values = (parts.queryItems ?? []).filter { $0.name == "target" }.compactMap(\.value)

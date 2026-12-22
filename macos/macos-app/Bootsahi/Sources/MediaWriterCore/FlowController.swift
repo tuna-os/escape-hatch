@@ -68,9 +68,9 @@ public final class FlowController: ObservableObject {
 
     /// A tunaos-media-writer:// URL (SwiftUI `onOpenURL`).
     public func open(link url: URL) {
-        do {
-            open(try LaunchLink.parse(url))
-        } catch {
+        if let link = try? LaunchLink.parse(url) {
+            open(link)
+        } else {
             send(.linkRejected)
         }
     }

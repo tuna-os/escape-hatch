@@ -460,6 +460,8 @@ tunaos-media-writer://build?target=yellowfin%3Agnome%3Alinux%2Famd64
   for `ghcr.io/tuna-os/yellowfin:gnome`). The app refuses the last one as soon
   as the target is known, before step 2: a link is not a source of trust.
   The helper still checks the signer, and it is the trust boundary.
+- The 64 hex digits in a `cell` (`host/path@sha256:...`) are lower-case. The
+  `digest` parameter may also use upper-case, and the app keeps its case.
 - The target id has one pattern in all three apps:
   `[a-z0-9][a-z0-9._-]*:[a-z0-9][a-z0-9._-]*:[a-z0-9]+(/[a-z0-9._-]+)+`.
 - The apps differ on a blank parameter (`cell=`) and on a bare one (`cell`,
@@ -480,8 +482,12 @@ tunaos-media-writer://build?target=yellowfin%3Agnome%3Alinux%2Famd64
   Two rules are the same in all three apps: `bootables` refuses a `target`,
   `cell` or `digest` next to it, and a migrate link refuses a `digest`, also
   when that parameter is blank or bare.
-- macOS ignores a user name or a port around the action (`//user@build`,
-  `//build:80`). Linux and Windows refuse such a link.
+- The action is `build` or `migrate` as written. All three apps refuse a user
+  name or a port around it, also an empty one (`//user@build`, `//build:80`,
+  `//@build`, `//build:`), and a percent-encoded action (`//b%75ild`).
+- This contract covers only links that are valid URLs. For other text (a raw
+  space, a control character, a character outside ASCII, a `%` without two hex
+  digits) the apps may differ.
 - The contract is the case table `helper/testdata/launch-links.json`: each
   link with its outcome (`accept` with its fields, or `refuse`), and the
   platforms a case applies to when the apps differ. The Linux
@@ -550,8 +556,9 @@ registers anything more for it.
 
 The website opens Escape Hatch on the system the visitor wants to move
 to. That is a GUI contract, not a helper subcommand; all three apps
-implement it the same way, except for the blank and bare parameters and the
-user name or port that "Opening the app on a target" describes.
+implement it the same way, except for the blank and bare parameters that
+"Opening the app on a target" describes. The rules there for the action and
+for valid URLs apply here too.
 
 ```
 tunaos-media-writer://migrate?image=ohio

@@ -133,10 +133,7 @@ final class AppModeModel: ObservableObject {
             routeMigrate(link, install: install, installStep: installStep)
             return
         }
-        let link: LaunchLink.Link
-        do {
-            link = try LaunchLink.parse(url)
-        } catch {
+        guard let link = try? LaunchLink.parse(url) else {
             linkRefusal = Strings.linkInvalid
             return
         }

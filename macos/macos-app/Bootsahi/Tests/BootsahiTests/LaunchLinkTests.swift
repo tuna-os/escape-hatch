@@ -278,6 +278,18 @@ final class LaunchLinkTests: XCTestCase {
         }
     }
 
+    /// `action(from:)` and `migrate(from:)` each check the action. The table
+    /// goes through both, so it does not notice when only one of them does.
+    func testEachMigrateEntryPointChecksTheSpelledAction() {
+        for action in ["user@migrate", "@migrate", "migrate:80", "migrate:", "m%69grate"] {
+            let link = url("tunaos-media-writer://\(action)?image=ohio")
+            XCTAssertNil(LaunchLink.action(from: link), action)
+            XCTAssertThrowsError(try LaunchLink.migrate(from: link), action) {
+                XCTAssertEqual($0 as? LaunchLink.Failure, .unknownAction, action)
+            }
+        }
+    }
+
     func testSharedNamespaceCases() throws {
         let cases = try XCTUnwrap(try table()["namespace"] as? [[String: Any]])
         XCTAssertFalse(cases.isEmpty)
