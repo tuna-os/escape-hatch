@@ -31,6 +31,10 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
   by anyone but the tuna-os build workflow. Set `BOOTC_MIGRATE_ALLOW_UNSIGNED=1`
   to migrate to a third-party image. Port of the check in
   projectbluefin/media-writer#421 (Upstream-PR: projectbluefin/media-writer#421).
+- The signature check also reads Sigstore bundles, the format that cosign 3
+  writes. The TunaOS images carry only bundles, so the check refused every one
+  of them. It also accepts the workflow that signs Dakota, and the one that
+  signs Ohio, each for its own repository only.
 
 ### Added
 
