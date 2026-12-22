@@ -14,7 +14,7 @@ on:
     types: [completed]
     branches: [main]
   schedule:
-    - cron: "30 6 * * *"
+    - cron: "49 11 * * *"
   workflow_dispatch:
 
 permissions:

@@ -18,7 +18,7 @@ on:
   # Pull requests reach this workflow through pr.yml.
   workflow_call:
   schedule:
-    - cron: '23 6 * * 1'
+    - cron: '31 11 * * 1'
   workflow_dispatch:
 
 permissions:

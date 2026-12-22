@@ -23,6 +23,8 @@ ADMIN_PASSWORD='e2e-Lived-in-1'
 CONTAINER_IMAGE=docker.io/library/alpine:3.22
 # Groups that Bluefin DX adds its users to; the ones the image has are seeded.
 DX_GROUPS="docker libvirt incus-admin"
+# Where fprintd keeps enrolled fingerprints.
+FPRINT_DIR="${FPRINT_DIR:-/var/lib/fprint}"
 
 fail() { echo "FAIL: $*"; exit 1; }
 ok() { echo "OK: $*"; }
@@ -47,6 +49,33 @@ as_admin() {
 }
 expect() { printf '%s=%s\n' "$1" "$2" >> "$EXPECT"; }
 expected() { sed -n "s/^$1=//p" "${EXPECT_FILE:-/run/e2e-lived-in.expect}" | head -n 1; }
+
+# One hash over the type, mode, owner, path and content of the admin's
+# enrolments. The C locale keeps the order: `seed` changes the system locale.
+fingerprint_state() {
+    (cd "$FPRINT_DIR" && {
+        find "$ADMIN" -printf '%y %m %U:%G %p\n'
+        find "$ADMIN" -type f -exec sha256sum {} +
+    } | LC_ALL=C sort | sha256sum | cut -d' ' -f1)
+}
+
+# D11: a fingerprint enrolment. The VM has no reader, so write the file where
+# fprintd's file storage does: <user>/<driver>/<device id>/<finger number>,
+# readable by root only. The content is not a real print.
+seed_fingerprint() {
+    local device="$FPRINT_DIR/$ADMIN/synaptics/0"
+    (umask 077 && mkdir -p "$device" && printf 'FP3 e2e-lived-in\n' > "$device/7")
+    if command -v restorecon >/dev/null; then restorecon -R "$FPRINT_DIR"; fi
+    expect fingerprint "$(fingerprint_state)"
+}
+
+assert_fingerprint() {
+    if [ "$(fingerprint_state)" = "$(expected fingerprint)" ]; then
+        ok "fingerprint enrolment"
+    else
+        fail "the fingerprint enrolment was lost or changed: $(find "$FPRINT_DIR" -ls 2>&1)"
+    fi
+}
 
 layer() {
     if rpm -q "$LAYERED_PACKAGE" >/dev/null 2>&1; then
@@ -193,6 +222,7 @@ VPN
     done
     grep -q '<Printer e2e-printer>' /etc/cups/printers.conf || fail "CUPS did not write e2e-printer"
     expect printer e2e-printer
+    seed_fingerprint
 
     # D12: the SSH host keys.
     expect ssh_host_keys "$(cat /etc/ssh/ssh_host_*_key.pub | sha256sum | cut -d' ' -f1)"
@@ -317,6 +347,7 @@ assert_lived_in() {
         lpstat -v "$(expected printer)" || fail "CUPS does not list $(expected printer)"
     fi
     ok "CUPS printer"
+    assert_fingerprint
 
     # D12
     [ "$(cat /etc/ssh/ssh_host_*_key.pub | sha256sum | cut -d' ' -f1)" = "$(expected ssh_host_keys)" ] \
