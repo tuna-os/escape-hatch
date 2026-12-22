@@ -207,7 +207,8 @@ The window shows one page at a time, in the order of the Linux and macOS apps.
 `Wootc.Shell.Core/MigrateFlow.cs` selects the page and holds its words.
 `MigrateFlowTests` tests them.
 
-1. Mode: "Install Linux beside Windows" or "Write a USB installer".
+1. Mode: "Install Linux beside Windows" or "Write a USB installer". **Next**
+   opens the choice. A link opens its own page and skips this one.
 2. System: the list of systems from the engine, with stable systems first.
    The window does not choose a system. Only the `DefaultImage` policy can.
    On a channel that offers only tested systems, the engine also lists the
@@ -219,20 +220,23 @@ The window shows one page at a time, in the order of the Linux and macOS apps.
    `gateScenario` takes only the brand's own untested entries. A trusted
    `images.json`, an organization's image list or a bundled image offers no
    switch.
-3. Account and disk: user name, password, computer name, drive, disk size
+3. Apps and appearance: the familiar Windows appearance, and the apps that
+   the engine found on this PC. The window hides the apps when there are none.
+4. Account and disk: user name, password, computer name, drive, disk size
    and encryption. Next asks the engine to check the plan.
-4. Review: the plan in plain words, the result of the check, and
+5. Review: the plan in plain words, the result of the check, and
    **Restart and install**. The confirmation dialog has the same button.
-5. Progress: the engine steps, from its `install:progress` events.
-6. Done: **Restart now** or **Restart later**, and the way back to Windows.
+6. Progress: the engine steps, from its `install:progress` events.
+7. Done: **Restart now** or **Restart later**, and the way back to Windows.
 
-The window reads this PC by itself when the mode shows. The read is one
+The window reads this PC by itself behind the mode page. The read is one
 elevation, then the startup status, then the list of systems for a new
 installation. These are the calls of the old buttons, in the same order.
 The E2E drive uses the same read.
 
 The status page shows the read. When Windows refuses the elevation, the page
 offers **Try again**. When the engine finds an installation, the manage page opens.
+**Back to the start** on both pages opens the mode page.
 
 The **Details** area at the bottom starts closed. It holds the engine status
 lines and the buttons **Read startup status**, **Disconnect engine** and
@@ -247,7 +251,8 @@ Each control keeps its AutomationId.
 
 The first screen offers two modes: "Install Linux beside Windows" (the
 migration flow above, selected at start) and "Write a USB installer". Every
-brand has both; the TunaOS build is named "Escape Hatch".
+brand has both; the TunaOS build is named "Escape Hatch". **Next** opens the
+writer, and **Back to the start** leaves it.
 
 The writer never writes anything itself. It runs `tunaos-media-helper.exe`
 from beside `Wootc.Shell.exe` as [`helper/PROTOCOL.md`](../../helper/PROTOCOL.md) specifies, always
@@ -466,7 +471,7 @@ The `native-build` job drives the gallery with UI Automation through each screen
 The test reaches each screen and starts each action with the keyboard only.
 Each control that gets focus must have an accessible name.
 One screen is also shown with the Windows high-contrast setting on.
-The screens are `startup` (the system step), `system`, `account`, `review`,
+The screens are `startup` (the mode page), `system`, `apps`, `account`, `review`,
 `linux-window`, `install-confirm`, `progress`, `done`, `interrupted` (with
 Details open), `manage`, `manage-uninstall-confirm`, `recovery` and
 `startup-high-contrast`.

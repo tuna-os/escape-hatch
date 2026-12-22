@@ -60,22 +60,25 @@
          policy is set, and the page shown when both modes are turned off. -->
     <InfoBar x:Name="PolicyNotice" Severity="Informational" IsOpen="False" IsClosable="False" AutomationProperties.AutomationId="PolicyNotice" />
     <TextBlock x:Name="PolicyTurnedOff" Visibility="Collapsed" Style="{StaticResource SubtitleTextBlockStyle}" AutomationProperties.HeadingLevel="Level2" AutomationProperties.AutomationId="PolicyTurnedOff" />
-    <!-- The mode chooser. Moving this PC is selected at start, so the
-         migration flow, its UI tests and the E2E drive start unchanged;
-         a tunaos-media-writer:// link or the target argument opens the writer.
-         Policy can turn either mode off, and then refuses links. The chooser
-         hides on the later steps of a move, which have their own Back. -->
-    <RadioButtons x:Name="ModeChoice" Header="What would you like to do?" MaxColumns="2" AutomationProperties.Name="What would you like to do?" AutomationProperties.AutomationId="ModeChoice">
-      <RadioButton x:Name="MigrateModeChoice" AutomationProperties.AutomationId="MigrateMode" />
-      <RadioButton x:Name="WriteModeChoice" AutomationProperties.AutomationId="WriteMode" />
-    </RadioButtons>
+    <!-- The first page: what to do. Moving this PC is selected at start; a
+         tunaos-media-writer:// link or the target argument opens the writer
+         at once, and a migrate link the list of systems. Policy can turn
+         either mode off, and then refuses links. -->
+    <StackPanel x:Name="ModePage" Spacing="16" AutomationProperties.AutomationId="ModePage">
+      <RadioButtons x:Name="ModeChoice" MaxColumns="2" AutomationProperties.AutomationId="ModeChoice">
+        <RadioButton x:Name="MigrateModeChoice" AutomationProperties.AutomationId="MigrateMode" />
+        <RadioButton x:Name="WriteModeChoice" AutomationProperties.AutomationId="WriteMode" />
+      </RadioButtons>
+      <TextBlock x:Name="PreviewStatus" TextWrapping="Wrap" AutomationProperties.AutomationId="PreviewStatus" />
+      <Button x:Name="ModeNextButton" Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Right" Click="ModeNext_Click" AutomationProperties.AutomationId="ModeNext" />
+    </StackPanel>
+    <!-- Back to the first page, from the pages outside the numbered steps. -->
+    <Button x:Name="ModeBackButton" Visibility="Collapsed" Click="ModeBack_Click" AutomationProperties.AutomationId="ModeBack" />
     <InfoBar x:Name="PolicyLinkRefusal" Severity="Warning" IsOpen="False" IsClosable="False" AutomationProperties.AutomationId="PolicyLinkRefusal" />
     <writer:MediaWriterView x:Name="WriterView" Visibility="Collapsed" />
 
     <!-- "Move this PC": one step per page. MigrateFlow.Page chooses the page. -->
     <StackPanel x:Name="MigratePanel" Spacing="16" AutomationProperties.AutomationId="MigratePanel">
-    <TextBlock x:Name="PreviewStatus" TextWrapping="Wrap" AutomationProperties.AutomationId="PreviewStatus" />
-
     <!-- The startup read runs by itself when this mode shows. -->
     <StackPanel x:Name="StatusPage" Spacing="12" AutomationProperties.AutomationId="StatusPage">
       <TextBlock x:Name="StatusTitle" Style="{StaticResource SubtitleTextBlockStyle}" AutomationProperties.HeadingLevel="Level2" AutomationProperties.AutomationId="StatusTitle" />
@@ -91,27 +94,37 @@
       <TextBlock x:Name="SystemIntro" TextWrapping="Wrap" />
       <!-- No system is chosen for the person: focus does not select. The
            list scrolls inside its own box, so however many systems the
-           catalog lists, the options and Next stay on screen. -->
+           catalog lists, Next stays on screen. -->
       <!-- "Show experimental" (#313): shown only when the engine lists
            systems that have not passed an install test. Off by default;
            once on, a warning stays above the list. -->
       <ToggleSwitch x:Name="ShowExperimentalSwitch" Visibility="Collapsed" Toggled="ShowExperimental_Toggled" AutomationProperties.AutomationId="ShowExperimental" />
       <InfoBar x:Name="ExperimentalWarning" Severity="Warning" IsClosable="False" IsOpen="False" AutomationProperties.AutomationId="ExperimentalWarning" />
       <ListView x:Name="ImageChoice" SelectionMode="Single" SingleSelectionFollowsFocus="False" MinHeight="64" MaxHeight="360" Padding="0,4,0,4" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="{StaticResource ControlCornerRadius}" AutomationProperties.Name="System" SelectionChanged="ConfigurationChanged" AutomationProperties.AutomationId="ImageChoice" />
+      <TextBlock x:Name="SystemProblem" TextWrapping="Wrap" AutomationProperties.AutomationId="SystemProblem" />
+      <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+        <Button x:Name="SystemBackButton" Click="SystemBack_Click" AutomationProperties.AutomationId="SystemBack" />
+        <Button x:Name="SystemNextButton" Style="{StaticResource AccentButtonStyle}" Click="SystemNext_Click" IsEnabled="False" AutomationProperties.AutomationId="SystemNext" />
+      </StackPanel>
+    </StackPanel>
+
+    <!-- Step 2: the look, and the apps that the engine found on this PC. -->
+    <StackPanel x:Name="AppsPage" Visibility="Collapsed" Spacing="12" AutomationProperties.AutomationId="AppsPage">
+      <TextBlock x:Name="AppsStep" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" AutomationProperties.AutomationId="AppsStep" />
+      <TextBlock x:Name="AppsTitle" Style="{StaticResource SubtitleTextBlockStyle}" AutomationProperties.HeadingLevel="Level2" AutomationProperties.AutomationId="AppsTitle" />
       <CheckBox x:Name="LinuxWindowsLook" Content="Use a familiar Windows appearance" Checked="ConfigurationChanged" Unchecked="ConfigurationChanged" AutomationProperties.AutomationId="LinuxWindowsLook" />
       <StackPanel x:Name="AppsPanel" Visibility="Collapsed" Spacing="8" AutomationProperties.AutomationId="AppsPanel">
         <TextBlock Text="Apps" Style="{StaticResource BodyLargeStrongTextBlockStyle}" AutomationProperties.HeadingLevel="Level3" />
         <TextBlock x:Name="AppsDisclosure" TextWrapping="Wrap" AutomationProperties.AutomationId="AppsDisclosure" />
         <StackPanel x:Name="AppChoices" Spacing="4" AutomationProperties.AutomationId="AppChoices" />
       </StackPanel>
-      <TextBlock x:Name="SystemProblem" TextWrapping="Wrap" AutomationProperties.AutomationId="SystemProblem" />
       <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
-        <Button x:Name="SystemBackButton" Click="SystemBack_Click" Visibility="Collapsed" AutomationProperties.AutomationId="SystemBack" />
-        <Button x:Name="SystemNextButton" Style="{StaticResource AccentButtonStyle}" Click="SystemNext_Click" IsEnabled="False" AutomationProperties.AutomationId="SystemNext" />
+        <Button x:Name="AppsBackButton" Click="AppsBack_Click" AutomationProperties.AutomationId="AppsBack" />
+        <Button x:Name="AppsNextButton" Style="{StaticResource AccentButtonStyle}" Click="AppsNext_Click" AutomationProperties.AutomationId="AppsNext" />
       </StackPanel>
     </StackPanel>
 
-    <!-- Step 2: the account and the disk. Next asks the engine to check the plan. -->
+    <!-- Step 3: the account and the disk. Next asks the engine to check the plan. -->
     <StackPanel x:Name="AccountPage" Visibility="Collapsed" Spacing="12" AutomationProperties.AutomationId="AccountPage">
       <TextBlock x:Name="AccountStep" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" AutomationProperties.AutomationId="AccountStep" />
       <TextBlock x:Name="AccountTitle" Style="{StaticResource SubtitleTextBlockStyle}" AutomationProperties.HeadingLevel="Level2" AutomationProperties.AutomationId="AccountTitle" />
@@ -138,7 +151,7 @@
       </StackPanel>
     </StackPanel>
 
-    <!-- Step 3: the plan in plain words, the engine's check, and the confirm. -->
+    <!-- Step 4: the plan in plain words, the engine's check, and the confirm. -->
     <StackPanel x:Name="ReviewPage" Visibility="Collapsed" Spacing="12" AutomationProperties.AutomationId="ReviewPage">
       <TextBlock x:Name="ReviewStep" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" AutomationProperties.AutomationId="ReviewStep" />
       <TextBlock x:Name="ReviewTitle" Style="{StaticResource SubtitleTextBlockStyle}" AutomationProperties.HeadingLevel="Level2" AutomationProperties.AutomationId="ReviewTitle" />

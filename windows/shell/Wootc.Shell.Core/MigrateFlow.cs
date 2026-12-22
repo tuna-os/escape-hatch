@@ -2,11 +2,11 @@ using Wootc.Shell.Engine;
 
 namespace Wootc.Shell.Core;
 
-// The pages of "Install Linux beside Windows". Each page is one step, in
-// the order of the Linux and macOS apps: choose a system, account and disk,
-// review, progress, done. Status covers the automatic startup read. Manage
+// The pages of the window. Mode asks what to do. Then "Install Linux beside
+// Windows" has one step per page, in the order of the Linux and macOS apps:
+// choose a system, apps, account and disk, review, progress, done. Status covers the automatic startup read. Manage
 // covers an installation that the engine found at startup.
-public enum MigratePage { Status, System, Account, Review, Progress, Done, Manage }
+public enum MigratePage { Mode, Status, System, Apps, Account, Review, Progress, Done, Manage }
 
 // What the status page offers: start the startup read again, or read the
 // list of systems again.
@@ -26,6 +26,8 @@ public static class MigrateFlow
     public const string AccountIntro = "Make the account that you use to sign in to Linux. Then choose where Linux keeps its disk.";
     public const string Next = "Next";
     public const string Back = "Back";
+    // From a page outside the numbered steps to the first page.
+    public const string BackToStart = "Back to the start";
     public const string CheckAgain = "Check again";
     public const string Stable = "Stable";
     public const string Experimental = "Experimental";
@@ -43,27 +45,55 @@ public static class MigrateFlow
         if (view.HasProgress && view.Gate is InstallGateState.Finished or InstallGateState.Restarting) return MigratePage.Done;
         if (view.HasProgress && view.Gate is InstallGateState.Confirming or InstallGateState.Started or InstallGateState.Cancelling or InstallGateState.Failed)
             return MigratePage.Progress;
+        // The first page stays until the person chooses Next: the read of this
+        // PC runs behind it.
+        if (view.Requested == MigratePage.Mode) return MigratePage.Mode;
         // The logon route (ADR 0006): before any engine connects, the Continue
         // screen shows from the protected status file.
         if (view.Connection != ConnectionState.Ready) return view.LogonContinue && view.Connection == ConnectionState.Offline ? MigratePage.Manage : MigratePage.Status;
         // An installation that exists: Manage, until Reinstall reads the list of systems.
         if (view.Route != StartupRoute.Assessment && (!view.Configured || view.Requested == MigratePage.Manage)) return MigratePage.Manage;
         if (!view.Configured) return MigratePage.Status;
-        return view.Requested is MigratePage.Account or MigratePage.Review ? view.Requested : MigratePage.System;
+        return view.Requested is MigratePage.Apps or MigratePage.Account or MigratePage.Review ? view.Requested : MigratePage.System;
     }
+
+    // The page that Next opens. existing: the app found an installation.
+    public static MigratePage After(MigratePage page, bool existing) => page switch
+    {
+        MigratePage.Mode => existing ? MigratePage.Manage : MigratePage.System,
+        MigratePage.System => MigratePage.Apps,
+        MigratePage.Apps => MigratePage.Account,
+        MigratePage.Account => MigratePage.Review,
+        _ => page,
+    };
+
+    // The page that Back opens. Manage comes before the list of systems that
+    // Reinstall opens.
+    public static MigratePage Before(MigratePage page, bool existing) => page switch
+    {
+        MigratePage.Status or MigratePage.Manage => MigratePage.Mode,
+        MigratePage.System => existing ? MigratePage.Manage : MigratePage.Mode,
+        MigratePage.Apps => MigratePage.System,
+        MigratePage.Account => MigratePage.Apps,
+        MigratePage.Review => MigratePage.Account,
+        _ => page,
+    };
 
     // The step line above the title of a form page.
     public static string Step(MigratePage page) => page switch
     {
-        MigratePage.System => "Step 1 of 3",
-        MigratePage.Account => "Step 2 of 3",
-        MigratePage.Review => "Step 3 of 3",
+        MigratePage.System => "Step 1 of 4",
+        MigratePage.Apps => "Step 2 of 4",
+        MigratePage.Account => "Step 3 of 4",
+        MigratePage.Review => "Step 4 of 4",
         _ => "",
     };
 
     public static string Title(MigratePage page) => page switch
     {
+        MigratePage.Mode => "What would you like to do?",
         MigratePage.System => "Choose a system",
+        MigratePage.Apps => "Apps and appearance",
         MigratePage.Account => "Your account and disk",
         MigratePage.Review => "Check and confirm",
         _ => "",

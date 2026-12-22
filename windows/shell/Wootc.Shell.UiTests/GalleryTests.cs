@@ -132,15 +132,22 @@ public sealed class GalleryTests
         {
             using (var fresh = new Session("fresh"))
             {
-                // The startup read and the list of systems load without a click.
+                // The first page: what to do. This PC is read behind it, without a click.
+                await fresh.WaitFor("ModeNext");
+                await Capture(fresh, "startup", "ModeNext", await fresh.Reach("ModeNext"));
+                await fresh.Press("ModeNext");
                 await fresh.WaitFor("ImageChoice0");
-                await Capture(fresh, "startup", "ImageChoice0", await fresh.Reach("ImageChoice0"));
-                // Step 1: the system. The recorded configuration detects three apps (native-gallery/configuration.json).
+                await fresh.TabTo("ImageChoice0");
+                // Step 1: the system.
                 Keyboard.Type(VirtualKeyShort.SPACE);
                 await fresh.WaitFor("SystemNext", element => element.IsEnabled, 10);
-                await Capture(fresh, "system", "SystemNext", await fresh.Reach("LinuxWindowsLook", "AppChoice0", "AppChoice1", "AppChoice2", "SystemNext"));
+                await Capture(fresh, "system", "SystemNext", await fresh.Reach("SystemBack", "SystemNext"));
                 await fresh.Press("SystemNext");
-                // Step 2: the account and the disk.
+                // Step 2: the look and the apps. The recorded configuration detects three apps (native-gallery/configuration.json).
+                await fresh.WaitFor("AppsNext");
+                await Capture(fresh, "apps", "AppsNext", await fresh.Reach("LinuxWindowsLook", "AppChoice0", "AppChoice1", "AppChoice2", "AppsBack", "AppsNext"));
+                await fresh.Press("AppsNext");
+                // Step 3: the account and the disk.
                 await fresh.WaitFor("LinuxUsername");
                 foreach (var (id, text) in new[] { ("LinuxUsername", "gallery_user"), ("LinuxPassword", "public gallery password"), ("LinuxPasswordConfirmation", "public gallery password"), ("LinuxHostname", "gallery-pc") })
                 {
@@ -155,7 +162,7 @@ public sealed class GalleryTests
                 await fresh.WaitFor("PrepareInstall", element => element.IsEnabled, 10);
                 await Capture(fresh, "account", "PrepareInstall", await fresh.Reach("LinuxUsername", "LinuxPassword", "LinuxPasswordConfirmation", "LinuxHostname", "StorageChoice", "LinuxEncryption", "AccountBack", "PrepareInstall"));
                 await fresh.Press("PrepareInstall");
-                // Step 3: the plan in plain words, after the engine's check.
+                // Step 4: the plan in plain words, after the engine's check.
                 await fresh.WaitFor("InstallLinux", element => element.IsEnabled);
                 Assert.StartsWith("The app installs ", fresh.Find("ReviewLine0").Name, StringComparison.Ordinal);
                 await Capture(fresh, "review", "InstallLinux", await fresh.Reach("ReviewBack", "InstallLinux"));
@@ -217,6 +224,8 @@ public sealed class GalleryTests
                 await Task.Delay(2000);
                 using var contrast = new Session("fresh");
                 Assert.Equal("Palette: high-contrast", contrast.Find("ProductName").Properties.HelpText.ValueOrDefault);
+                await contrast.WaitFor("ModeNext");
+                await contrast.Press("ModeNext");
                 await contrast.WaitFor("ImageChoice0");
                 await Capture(contrast, "startup-high-contrast", "ImageChoice0", await contrast.Reach("ImageChoice0"));
             }
@@ -226,7 +235,7 @@ public sealed class GalleryTests
             Directory.CreateDirectory(Output);
             File.WriteAllText(Path.Combine(Output, "gallery.json"), JsonSerializer.Serialize(new { source = "recorded fixtures (shell/Wootc.Shell.Gallery)", shots }, new JsonSerializerOptions { WriteIndented = true }));
         }
-        string[] screens = ["startup", "system", "account", "review", "linux-window", "install-confirm", "progress", "done-mok-guide", "done", "interrupted", "manage", "manage-uninstall-confirm", "recovery", "startup-high-contrast"];
+        string[] screens = ["startup", "system", "apps", "account", "review", "linux-window", "install-confirm", "progress", "done-mok-guide", "done", "interrupted", "manage", "manage-uninstall-confirm", "recovery", "startup-high-contrast"];
         Assert.Equal(screens, shots.Select(shot => shot.Screen));
         foreach (var shot in shots) Assert.True(new FileInfo(Path.Combine(Output, shot.File)).Length > 0);
     }

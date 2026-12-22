@@ -212,7 +212,11 @@ func (p installPolicy) validate(ctx context.Context, cfg InstallConfig) (Install
 			return InstallConfig{}, fmt.Errorf("replacing Windows is not offered in the %s yet", p.support.Channel)
 		}
 		si := p.systemInfo()
-		if err := replaceWindowsRefusal(cfg, si, p.support.replaceWindowsBitLocker, p.support.ReplaceWindowsComposefs); err != nil {
+		booted, err := p.withImageBootStack(cfg)
+		if err != nil {
+			return InstallConfig{}, err
+		}
+		if err := replaceWindowsRefusal(booted, si, p.support.replaceWindowsBitLocker, p.support.ReplaceWindowsComposefs); err != nil {
 			return InstallConfig{}, err
 		}
 		// A standard-account install gives Linux no key to drive C:.
@@ -268,6 +272,32 @@ func (p installPolicy) gatePolicy(cfg InstallConfig) (InstallConfig, error) {
 		}
 	}
 	return m.gateInstall(cfg, catalog)
+}
+
+// withImageBootStack returns cfg with the boot stack of its catalogue image
+// added, for replaceWindowsRefusal only. The app sends the catalogue defaults
+// (bootloader auto, composeFs false), not the values of the chosen image
+// (#547). A custom ref in no catalogue keeps the plan's own values.
+func (p installPolicy) withImageBootStack(cfg InstallConfig) (InstallConfig, error) {
+	for _, catalogue := range []func() ([]Image, error){p.images, p.optInImages, p.policyCatalog} {
+		if catalogue == nil {
+			continue
+		}
+		images, err := catalogue()
+		if err != nil {
+			return cfg, fmt.Errorf("read image catalogue: %w", err)
+		}
+		for _, img := range images {
+			if img.ImageRef != cfg.ImageRef {
+				continue
+			}
+			cfg.ComposeFS = cfg.ComposeFS || img.ComposeFS
+			if img.Bootloader == "systemd-boot" {
+				cfg.Bootloader = img.Bootloader
+			}
+		}
+	}
+	return cfg, nil
 }
 
 // replaceWindowsRefusal refuses "Replace Windows" for the cases no E2E has
