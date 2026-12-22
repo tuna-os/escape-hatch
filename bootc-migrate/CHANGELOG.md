@@ -36,6 +36,31 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
   of them. It also accepts the workflow that signs Dakota, and the one that
   signs Ohio, each for its own repository only.
 
+### Added
+
+- `scan --json` carries the verdict (`compatible`, `issues`) and what the move
+  changes on this host: `base_change` (a run asks for `--accept-cross-base`)
+  and `desktop_change` (`--de-migrate` has something to do). The table shows a
+  `Desktop change:` line.
+- `scan` prints its progress on stderr as `[scan] 42%`.
+
+### Fixed (rollback)
+
+- `rollback` reads the number of the boot entry that it creates when the old
+  one is gone. It took `0000`, which could be any other entry, and so could put
+  the wrong system first.
+
+### Fixed (scan)
+
+- `scan` fetches up to six layers at a time and no longer forces each unpacked
+  layer to the disk. A scan reads the whole image, and a 3.9 GB image took more
+  than ten minutes.
+- `--de-migrate` finds the desktop of the target in the same pass. It read the
+  whole image a second time.
+- A `scan` or a `--dry-run` that a signal stops removes its files from
+  `/var/tmp`, and its downloads end. It left up to 2 GB there each time.
+- A failed layer download is tried three times, and a connection that sends
+  nothing for a minute counts as failed.
 ### Fixed (composefs to ostree)
 - A system account that only the target has now belongs to a group that
   exists. The source's groups keep their ids in the /etc merge, so the
