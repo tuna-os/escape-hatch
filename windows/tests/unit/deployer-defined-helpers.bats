@@ -110,3 +110,89 @@ staged_key() {
     [ -z "$outside" ] || { echo "$outside"; return 1; }
     grep -Fq 'DEBUG_SSH_KEY="$(staged_debug_ssh_key "$DEBUG_SSH_KEY_FILE")"' "$DEPLOY"
 }
+
+# failing_site <name>: the real code of deploy.sh that ends in one failure,
+# with the state that makes it fail.
+failing_site() {
+    case "$1" in
+        no-image) echo 'IMAGE=""'
+            sed -n '/^if \[\[ -z "\$IMAGE" \]\]; then/,/^fi/p' "$DEPLOY" ;;
+        no-root-disk) echo 'NTFS_PART=""'
+            sed -n '/^if \[\[ -z "\$NTFS_PART" \]\]; then/,/^fi/p' "$DEPLOY" ;;
+        ntfs-mount) echo 'NTFS_PART=/dev/absent; mount() { return 1; }'
+            sed -n '/^if ! mount -t ntfs3 -o rw,force/,/^fi/p' "$DEPLOY" ;;
+        scratch-too-small) sed -n '/^scratch_too_small()/,/^}/p' "$DEPLOY"
+            echo 'scratch_too_small 30 0' ;;
+        pull-no-space) echo 'timeout() { [[ "$*" != *"podman pull"* ]] || echo "no space left on device" >&2; return 1; }'
+            sed -n '/^acquire_image()/,/^}/p' "$DEPLOY"
+            echo 'acquire_image test' ;;
+        no-checked-bundle) echo 'REQUIRE_BUNDLE=1 WOOTC_OFFLINE=0'
+            sed -n '/^if \[\[ "\$REQUIRE_BUNDLE" == 1 &&/,/^fi/p' "$DEPLOY" ;;
+        no-network) echo 'WOOTC_OFFLINE=0; ip() { :; }; phase() { :; }'
+            sed -n '/^if \[\[ "\$WOOTC_OFFLINE" != 1 \]\]; then/,/^fi/p' "$DEPLOY" ;;
+        no-registry) echo 'cp() { :; }; skopeo() { return 1; }'
+            sed -n '/^if ! skopeo inspect/,/^fi/p' "$DEPLOY" | sed 's#/etc/resolv.conf#/dev/null#g' ;;
+    esac
+}
+
+# fail_at <cmdline> <site>: fail there under the real EXIT trap. The Windows
+# volume is a directory, and state.json gets the arguments of its writer.
+fail_at() {
+    local vol="$BATS_TEST_TMPDIR/ntfs" code
+    rm -rf "$vol"
+    mkdir -p "$vol"
+    code=$(printf '%s\n' \
+        'err() { log "$@"; }; splash_set() { :; }; splash_stop() { :; }; sleep() { :; }' \
+        'wootc_diagnostic_finish() { :; }; journalctl() { echo journal; }; sync() { :; }' \
+        'mountpoint() { [[ "$2" == /mnt/ntfs ]]; }' \
+        'umount() { echo "$1" >>/mnt/ntfs/umounted; }' \
+        'write_ntfs_state() { echo "$1" >/mnt/ntfs/state.json; }' \
+        'IMAGE=example.org/os SCRATCH_IMG=/dev/null SPLASH_TTY=/dev/null PERSIST_LOG=""' \
+        'JOURNAL_STREAM_PID="" HEARTBEAT_PID="" VERIFY_CRYPT="" VERIFY_LOOP="" SCRATCH_LOOP="" LOOP_DEV=""'
+        sed -n -e '/^cleanup()/,/^}/p' -e '/^trap cleanup EXIT/p' "$DEPLOY"
+        failing_site "$2"
+        # The site must end the run by itself.
+        echo 'echo PAST-THE-FAILURE; exit 97')
+    debug_run "$1" "${code//\/mnt\/ntfs/$vol}" </dev/null
+}
+
+@test "every failure with a debug flag cleans up and records failed" {
+    local cmdline site vol="$BATS_TEST_TMPDIR/ntfs"
+    for cmdline in "wootc.debug" "wootc.debug=1" "quiet"; do
+        for site in no-image no-root-disk ntfs-mount scratch-too-small \
+            pull-no-space no-checked-bundle no-network no-registry; do
+            echo "case: $site with $cmdline"
+            run fail_at "$cmdline" "$site"
+            [ "$status" -eq 1 ] || { echo "exit $status: $output"; cat "$BATS_TEST_TMPDIR/stderr"; return 1; }
+            [ "$(cat "$vol/state.json")" = failed ]
+            [ -s "$vol/wootc/logs/deployer-last-journal.log" ]
+            [ -s "$vol/wootc/logs/deployer-last-mounts.log" ]
+            grep -qxF "$vol" "$vol/umounted"
+        done
+    done
+}
+
+@test "deploy.sh never replaces itself with a shell, which would skip cleanup" {
+    run grep -nE '^[^#]*\bexec +[^ ]*(ba)?sh\b' "$DEPLOY"
+    [ "$status" -eq 1 ] || { echo "$output"; return 1; }
+}
+
+# What a debug run prints for the MOK steps, when the splash is off.
+@test "a debug run prints the Secure Boot key steps that the splash shows" {
+    local cmdline code
+    code="SPLASH_STATE='$BATS_TEST_TMPDIR/splash'
+$(sed -n -e '/^splash_on()/p' -e '/^splash_set()/,/^}/p' "$DEPLOY")
+SPLASH_TTY=/dev/null MOK_QUEUED=1 MOK_PASSWORD=test-password
+sleep() { :; }
+$(sed -n '/^if \[\[ "\$MOK_QUEUED" == 1 \]\]; then/,/^fi/p' "$DEPLOY")"
+    for cmdline in "wootc.debug" "wootc.debug=1"; do
+        run debug_run "$cmdline" "$code"
+        [ "$status" -eq 0 ]
+        [[ "$output" == LOG*test-password* ]] || { echo "$cmdline: $output"; return 1; }
+    done
+    # A normal run shows them on the splash only.
+    run debug_run "quiet" "$code"
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+    grep -q test-password "$BATS_TEST_TMPDIR/splash"
+}

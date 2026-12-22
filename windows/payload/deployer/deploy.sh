@@ -227,6 +227,9 @@ cleanup() {
         sleep 6 2>/dev/null || true
     fi
 }
+# Fail with `exit`, never `exec` a shell: exec skips this trap, so the failure
+# is not recorded and the Windows volume stays mounted read-write. In a debug
+# run deploy-hook.sh opens the shell after this script ends.
 trap cleanup EXIT
 
 # Name the command that aborts the deploy. `set -e` here is silent, and the
@@ -421,7 +424,7 @@ fi
 if [[ -z "$IMAGE" ]]; then
     err "wootc.image= not set on kernel command line"
     err "Add wootc.image=ghcr.io/tuna-os/yellowfin:gnome to the GRUB menu entry"
-    if [[ "$DEBUG" ]]; then exec /bin/bash; else exit 1; fi
+    exit 1
 fi
 
 ROOT_DISK_PATH="/wootc/disks/root.disk"
@@ -538,7 +541,7 @@ if [[ -z "$NTFS_PART" ]]; then
     err "scan verdict per device: ${SCAN_REPORT:-<none scanned>}"
     err "final /proc/partitions:"
     cat /proc/partitions >&2 || true
-    if [[ "$DEBUG" ]]; then exec /bin/bash; else exit 1; fi
+    exit 1
 fi
 
 # ── Mount NTFS read-write ───────────────────────────────────────────────────
@@ -547,7 +550,7 @@ if ! mount -t ntfs3 -o rw,force "$NTFS_PART" /mnt/ntfs 2>/dev/null && ! mount -t
     err "cannot mount ${NTFS_PART} read-write — the NTFS volume is likely dirty"
     err "(Windows hibernated, Fast Startup, or an unclean shutdown)."
     err "Boot Windows once, perform a full shutdown, and retry."
-    if [[ "$DEBUG" ]]; then exec /bin/bash; else exit 1; fi
+    exit 1
 fi
 DISK="/mnt/ntfs/wootc/disks/root.disk"
 
@@ -792,7 +795,6 @@ scratch_too_small() {  # <need GiB> <free bytes on the Windows drive>
     err "         Free up space on the Windows drive and run the installer again."
     splash_set "Not enough free space on the Windows drive to unpack the system. Restarting into Windows - free up ${need} GB and try again."
     sleep 5 2>/dev/null || true
-    if [[ "${DEBUG:-}" ]]; then exec /bin/bash; fi
     exit 1
 }
 
@@ -848,7 +850,6 @@ acquire_image() {  # <who is asking>
             err "         fisherman would pull it into the same store and fail the same way."
             splash_set "Not enough free space to unpack the system. Restarting into Windows - free up disk space and try again."
             sleep 5 2>/dev/null || true
-            if [[ "${DEBUG:-}" ]]; then exec /bin/bash; fi
             exit 1
         fi
         [[ "$attempt" -lt 3 ]] && sleep $(( attempt * 10 ))
@@ -965,7 +966,6 @@ if [[ "$REQUIRE_BUNDLE" == 1 && "$WOOTC_OFFLINE" != 1 ]]; then
     err "  Refusing to download it again here, where its signature cannot be checked."
     splash_set "The checked download of this system is missing. Restarting into Windows - run the installer again."
     sleep 5 2>/dev/null || true
-    if [[ "$DEBUG" ]]; then exec /bin/bash; fi
     exit 1
 fi
 
@@ -988,7 +988,7 @@ if [[ "$WOOTC_OFFLINE" != 1 ]]; then
             err "Connect a network cable and try again — or reinstall using an installer that downloads the system on Windows first."
             splash_set "No internet connection. Restarting into Windows - connect a network cable and try again."
             sleep 5 2>/dev/null || true
-            if [[ "$DEBUG" ]]; then exec /bin/bash; else exit 1; fi
+            exit 1
         fi
     done
 fi
@@ -1016,7 +1016,7 @@ if ! skopeo inspect --retry-times 3 "docker://${IMAGE}" >/dev/null; then
     log "resolv.conf fallback: $(cat /etc/resolv.conf)"
     if ! skopeo inspect --retry-times 3 "docker://${IMAGE}" >/dev/null; then
         err "cannot reach registry for ${IMAGE} (see skopeo error above)"
-        if [[ "$DEBUG" ]]; then exec /bin/bash; else exit 1; fi
+        exit 1
     fi
 fi
 # Before the first pull: grow the scratch to fit this image, or refuse with
@@ -3932,7 +3932,10 @@ rearm_bootnext
 if [[ "$MOK_QUEUED" == 1 ]]; then
     # The next boot shows firmware's blue "MOK management" screen — scary if
     # unannounced, routine if explained. Hold this screen long enough to read.
-    splash_set "One more one-time step: a blue 'MOK management' screen appears next. Choose Enroll MOK, then Continue, then Yes, and type the password: ${MOK_PASSWORD}"
+    MOK_STEPS="One more one-time step: a blue 'MOK management' screen appears next. Choose Enroll MOK, then Continue, then Yes, and type the password: ${MOK_PASSWORD}"
+    splash_set "$MOK_STEPS"
+    # A debug run has no splash, and nothing else shows these steps.
+    [[ "${DEBUG:-}" != 1 ]] || log "$MOK_STEPS"
     sleep 18 2>/dev/null || true
 elif [[ -n "$WOOTC_OBSERVED" || -n "$WOOTC_REARMED" ]]; then
     splash_set "All set! Starting your new Linux system..."

@@ -220,6 +220,14 @@ deployer's GRUB entry (press `e` in the boot menu). You then get verbose
 consoles, and a shell instead of the auto-return on failure. Normal runs stay
 calm on purpose.
 
+The shell opens after the deployer has saved its logs to `C:\wootc\logs`,
+recorded the failure and unmounted the Windows volume.
+
+A successful install from a debug run also writes the verbose console
+arguments (such as `console=ttyS0,115200`) into the boot entries of the
+installed system. It keeps booting with them, where a normal install boots
+with `quiet`.
+
 `wootc.debug=1` does the same. It also takes the first key from
 `C:\wootc\install\debug_authorized_keys` for root SSH on the installed system.
 The bare flag and the debug entry ignore that file. Use `wootc.debug=1` only
