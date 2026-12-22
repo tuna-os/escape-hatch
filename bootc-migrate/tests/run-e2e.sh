@@ -354,11 +354,15 @@ assert_system_healthy() {
 print_health_baseline() {
     local max_relabels=3 max_fails=10 max_dirs_length=300 max_fail_length=200
     local home dirs label line
-    local -a relabels fails
+    local -a relabels fails lsm
     echo "[baseline] health findings of $BASE_IMAGE with no migration:"
     label=$(sed -n 's/^  \(label of \/etc\/foomatic\/hashes\.d\/hashes\.new: .*\)/\1/p' "$HEALTH_REPORT")
+    # The facts about libstoragemgmt.service (#531), to compare with the
+    # [health] lines of a migrated system. e2e-health.sh has the same limits.
+    mapfile -t lsm < <(grep -a '^lsm: ' "$HEALTH_REPORT" | head -n 12 | cut -c1-200)
     if [ "$HEALTH_REPORT_RC" = 0 ]; then
         echo "[baseline] no findings"
+        [ "${#lsm[@]}" = 0 ] || printf '[baseline] %s\n' "${lsm[@]}"
         [ -z "$label" ] || echo "[baseline] $label"
         return 0
     fi
@@ -378,6 +382,7 @@ print_health_baseline() {
     dirs=$(sed -n 's/^  \(mislabeled \/etc directories: .*\)/\1/p' "$HEALTH_REPORT")
     if [ "${#dirs}" -gt "$max_dirs_length" ]; then dirs="${dirs:0:max_dirs_length}..."; fi
     [ -z "$dirs" ] || echo "[baseline] $dirs"
+    [ "${#lsm[@]}" = 0 ] || printf '[baseline] %s\n' "${lsm[@]}"
     for line in "${fails[@]:0:max_fails}"; do
         if [ "${#line}" -gt "$max_fail_length" ]; then line="${line:0:max_fail_length}..."; fi
         echo "[baseline] $line"

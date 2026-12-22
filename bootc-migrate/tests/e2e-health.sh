@@ -545,4 +545,41 @@ else
     echo "  no first-boot verify result; the probe did not run (this route stages none)"
 fi
 
+# ---- 9. Facts about libstoragemgmt.service ------------------------------------
+# #531: the unit fails after a re-base ("Unable to access socket directory")
+# and not on the unmigrated image. Print what can tell the two apart.
+# Information only: it never changes the exit status.
+# At most 12 lines: 1 unit, 2 directories, 4 tmpfiles.d, 2 accounts, 3 journal.
+describe_lsm() {
+    local unit=libstoragemgmt.service name=libstoragemgmt dir found
+    systemctl cat "$unit" >/dev/null 2>&1 || return 0
+    echo "$unit: is-enabled=$(systemctl is-enabled "$unit" 2>/dev/null)" \
+        "$(systemctl show -p ActiveState -p Result "$unit" 2>/dev/null | paste -sd ' ')"
+    for dir in /run/lsm /run/lsm/ipc; do
+        echo "$dir: $(stat -c '%U(%u):%G(%g) %a' "$dir" 2>/dev/null || echo missing)"
+    done
+    found=$(grep -raHE '^[^#]*/run/lsm([^[:alnum:]_-]|$)' \
+        /etc/tmpfiles.d /run/tmpfiles.d /usr/lib/tmpfiles.d 2>/dev/null | sort | head -n 4)
+    echo "${found:-tmpfiles.d: no line names the directory}"
+    echo "user $name: $(lsm_ids "$name" '$3 ":" $4' /etc/passwd /usr/lib/passwd)"
+    echo "group $name: $(lsm_ids "$name" '$3' /etc/group /usr/lib/group)"
+    journalctl -b --no-pager -o cat -u systemd-tmpfiles-setup.service 2>/dev/null \
+        | grep -aE 'lsm|libstoragemgmt' | head -n 3
+}
+# lsm_ids <name> <awk fields> <file>...: only the id fields of the account in
+# each file, or "absent".
+lsm_ids() {
+    local name=$1 fields=$2 file id out=""
+    shift 2
+    for file in "$@"; do
+        id=$(awk -F: -v name="$name" "\$1 == name { print $fields; exit }" "$file" 2>/dev/null)
+        out="$out $file=${id:-absent}"
+    done
+    echo "${out# }"
+}
+describe_lsm | while IFS= read -r line; do
+    line="lsm: $line"
+    echo "${line:0:200}"
+done | head -n 12
+
 exit "$fail"
