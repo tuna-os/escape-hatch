@@ -55,6 +55,11 @@
       "reason": "The kernel is unsigned, so Secure Boot refuses it.",
       "evidence": "https://github.com/tuna-os/escape-hatch/actions/runs/51016874268",
       "recheck": "2027-03-21"
+    },
+    "tuna-os/wolffish-tuna": {
+      "reason": "The kernel is unsigned, so Secure Boot refuses it.",
+      "evidence": "https://github.com/tuna-os/escape-hatch/actions/runs/51016874268",
+      "recheck": "2027-03-22"
     }
   }
 }

@@ -23,7 +23,7 @@ conditions below are true. No person must start it.
 - When a CI workflow of `main` completes with success. These workflows are
   `media-writer-linux`, `media-writer-helper`, `CI`, `bootc-migrate CI`,
   `check`, `Selftest` and `bootsahi-app-build`.
-- Each day at 06:17 UTC. This run is a fallback.
+- Each day at 11:07 UTC. This run is a fallback.
 - When a person starts it. The `dry_run` input is on by default.
 
 ### The conditions for a release

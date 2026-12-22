@@ -45,9 +45,9 @@ name: Catalog intake
 
 on:
   schedule:
-    # After the bootables.org publish (about 05:40 UTC) of the day before,
-    # and clear of the E2E canary (weekly, Mondays at 05:11).
-    - cron: '23 2 * * *'
+    # After the bootables.org publish (about 05:40 UTC),
+    # and clear of the E2E canary (weekly, Mondays at 10:09).
+    - cron: '7 8 * * *'
   workflow_dispatch:
     inputs:
       max_candidates:

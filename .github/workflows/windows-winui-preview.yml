@@ -53,13 +53,15 @@ on:
         required: false
   # Nightly: the full branded-package matrix (a PR runs a rotating slice).
   schedule:
-    - cron: '40 4 * * *'
+    - cron: '41 9 * * *'
 
 permissions:
   contents: read
 
 concurrency:
-  group: winui-preview-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  # Scheduled runs share one group (#358). Dispatches keep one each, because
+  # their inputs differ and a pending run is dropped when a newer one queues.
+  group: winui-preview-${{ github.event_name }}-${{ github.event.pull_request.number || (github.event_name == 'schedule' && github.ref) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:

@@ -29,6 +29,8 @@ jobs:
           persist-credentials: false
       - name: Test Windows setup download retries
         run: python3 .github/scripts/test_windows_download_retries.py
+      - name: Test the schedule policy
+        run: python3 .github/scripts/test_scheduled_workflows.py
       - name: Test job timeout floors
         run: python3 .github/scripts/test_job_timeouts.py
       - name: Test the gate of the automatic release

@@ -4,7 +4,7 @@ on:
     workflows: ['E2E GUI-driven (publish timelapse)']
     types: [completed]
   schedule:
-    - cron: '25 9 * * *'
+    - cron: '57 11 * * *'
   workflow_dispatch:
 permissions:
   contents: read
