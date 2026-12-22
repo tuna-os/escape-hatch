@@ -910,7 +910,10 @@ jobs:
           include-hidden-files: true
 
       - name: Show Phase-2 bootc verdict
+        id: phase2_bootc
         if: always()
+        env:
+          E2E_IMAGE: ${{ inputs.image }}
         run: |
           run_id=$(sed -n 's/^run_id=//p' /tmp/evidence/run-e2e.current 2>/dev/null | head -1)
           if [ -n "$run_id" ]; then
@@ -922,6 +925,34 @@ jobs:
             cat "$phase2_record"
             cat "$phase2_record" >> "$GITHUB_STEP_SUMMARY"
           fi
+          # Evidence only, never a gate (#417): the annotation and the artifact
+          # name below carry the verdict out of this step's log.
+          if [[ "$E2E_IMAGE" == ghcr.io/projectbluefin/dakota:* ]]; then
+            verdict=$(sed -n 's/^phase2_bootc_verdict=//p' "$phase2_record" 2>/dev/null | tail -1)
+            level=warning
+            case "$verdict" in
+              no_esp_error) level=notice ;;
+              esp_error_seen|inconclusive|not_observed) ;;
+              *) verdict=not_observed ;;
+            esac
+            details=$(sed -nE '/^(status_exit|upgrade_exit|switch_check(_exit)?)=/p' "$phase2_record" 2>/dev/null \
+              | tr -d '\r' | sed 's/%/%25/g' | paste -sd ';' -)
+            echo "::$level title=Phase-2 bootc verdict::phase2_bootc_verdict=$verdict;${details:-no exit lines recorded}"
+            {
+              echo "verdict=$verdict"
+              echo "record=$phase2_record"
+            } >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload Phase-2 bootc verdict
+        # The verdict output is empty for images other than Dakota.
+        if: always() && steps.safe_logs.outcome == 'success' && steps.phase2_bootc.outputs.verdict != ''
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: phase2-bootc-verdict-${{ steps.phase2_bootc.outputs.verdict }}-${{ inputs.case_name || 'run' }}-${{ github.run_id }}
+          path: ${{ steps.phase2_bootc.outputs.record }}
+          retention-days: 14
+          if-no-files-found: warn
 
       - name: Tear down
         if: always()

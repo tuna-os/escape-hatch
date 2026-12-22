@@ -275,6 +275,10 @@ refuses it for real users. The design is in
 - Refs #417; this does not close it. A live Dakota run must still determine
   whether real `bootc upgrade`/`bootc switch` hit the ESP error; an
   owner-approved upstream report/fix is still required if it appears.
+- The hosted Dakota run now shows the verdict as a run annotation: a notice for
+  `no_esp_error`, a warning for each other verdict. The verdict is also in the
+  name of an artifact, `phase2-bootc-verdict-<verdict>-<case>-<run id>`.
+  The probe is still not a gate. No run has shown this output yet (unproven).
 - Not done: the native system keeps the deployer kernel. A kernel update of
   the image does not get to the native boot. Phase 2 has the same limit.
 
