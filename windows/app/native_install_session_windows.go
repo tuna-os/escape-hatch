@@ -20,7 +20,7 @@ func (authorization *nativeInstallAuthorization) confirmIntent(data []byte, acti
 // image the engine observed, and grants an intent only through
 // prepareNativeInstallAuthorization, whose revalidation re-observes that
 // volume before the plan is granted and again before it runs.
-func newWindowsNativeInstallPrepare(ctx context.Context, app *App, user *nativeOriginalUser, session, brand string, observe func(context.Context) (NativeConfigurationSnapshot, error), selection func(context.Context) error) nativeInstallPrepare {
+func newWindowsNativeInstallPrepare(ctx context.Context, app *App, user *nativeOriginalUser, session, brand string, observe func(context.Context) (NativeConfigurationSnapshot, error), selection func(context.Context) error, exit *nativeExitRecorder) nativeInstallPrepare {
 	return func(plan InstallConfig) (nativeInstallAuthority, NativeInstallGrant, error) {
 		if user == nil {
 			return nil, NativeInstallGrant{}, fmt.Errorf("native install preparation unavailable")
@@ -46,7 +46,11 @@ func newWindowsNativeInstallPrepare(ctx context.Context, app *App, user *nativeO
 			fmt.Fprintf(os.Stderr, "native-install: plan check refused: %v\n", err)
 			return nil, NativeInstallGrant{}, err
 		}
-		revalidate := func() error {
+		// The authorization answers a failed validation or observation with
+		// one general sentence. The exit record also keeps the cause.
+		var cause error
+		revalidate := func() (err error) {
+			defer func() { cause = err }()
 			readCtx, cancel := context.WithTimeout(ctx, nativeConfigurationBudget)
 			defer cancel()
 			if err := selection(readCtx); err != nil {
@@ -59,11 +63,14 @@ func newWindowsNativeInstallPrepare(ctx context.Context, app *App, user *nativeO
 			return binding.unchangedIn(current, validated)
 		}
 		validate := func(config InstallConfig) error {
-			_, err := app.validateInstallConfigWith(config, systemInfo)
-			return err
+			_, cause = app.validateInstallConfigWith(config, systemInfo)
+			return cause
 		}
 		authority, err := prepareNativeInstallAuthorization(user, session, brand, validated, validate, revalidate)
 		if err != nil {
+			if cause != nil {
+				exit.refuse(fmt.Errorf("%w: %w", err, cause))
+			}
 			return nil, NativeInstallGrant{}, err
 		}
 		info := systemInfo()

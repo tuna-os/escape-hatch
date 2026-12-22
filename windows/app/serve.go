@@ -330,6 +330,7 @@ func (s *Server) dispatch(ctx context.Context, req jsonrpcRequest) (any, *jsonrp
 		case "PrepareNativeInstall", "ConfirmNativeInstall", "PrepareNativeMaintenance", "ConfirmNativeMaintenance", "PrepareNativeVMAction", "ConfirmNativeVMAction":
 			if s.startupValidate != nil {
 				if err := s.startupValidate(ctx); err != nil {
+					s.installSession.exit.refuse(err)
 					return nil, &jsonrpcError{Code: errCodeInternal, Message: "native startup observation refused"}
 				}
 			}

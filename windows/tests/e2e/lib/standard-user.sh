@@ -24,7 +24,8 @@
 # Needs qga_powershell, qga_restart_windows, gui_prepare_account,
 # gui_settle_pending_servicing, gui_wait_interactive_session,
 # capture_vm_diagnostics, vm_screendump, demo_sendkeys,
-# info/pass/warn/fail/infra_fail/product_pass.
+# info/pass/warn/fail/infra_fail/product_pass, wootc_redact_fixture_password,
+# wootc_annotation_field.
 
 STANDARD_USER_NAME="wootcperson"
 # gui_prepare_account (lib/gui-session.sh) accepts this autologon account.
@@ -34,6 +35,10 @@ STANDARD_USER_SID=""
 STANDARD_USER_PROMPTS=0
 STANDARD_USER_LAST_CONSENT=""
 STANDARD_USER_LAST_TYPED=0
+# What the last read of the engine's exit record gave, for the timeout warning:
+# absent, unreadable, or its stage.
+# shellcheck disable=SC2034 # read by lib/result-runner.sh
+STANDARD_USER_EXIT_RECORD=absent
 # The fixture administrator's password: Dockur's PASSWORD (compose.yml).
 STANDARD_USER_ADMIN_PASSWORD="${WOOTC_E2E_ADMIN_PASSWORD:-wootc-test-123!}"
 
@@ -269,6 +274,61 @@ standard_user_answer_uac() {
     sleep 4
     vm_screendump "standard-user-uac-$STANDARD_USER_PROMPTS-after" || warn "  standard-account: screendump failed"
     return 0
+}
+
+# PowerShell that removes the exit record of an earlier run. It runs before the
+# app starts, and so before the install directive: a failure this run's engine
+# records in between is kept.
+standard_user_exit_record_clear_ps() {
+    printf '%s\n' 'Remove-Item -LiteralPath C:\wootc\e2e-engine-exit.json -Force -ErrorAction SilentlyContinue'
+}
+
+# Validates the engine's exit record (app/native_exit_record.go) on stdin.
+# Prints its stage and, on a second line, its error text in one line.
+standard_user_exit_record_parse() {
+    python3 -c 'import json, re, sys
+raw = sys.stdin.buffer.read(16385)
+value = json.loads(raw.decode("utf-8")) if len(raw) <= 16384 else None
+fields = {"schemaVersion", "session", "stage", "error", "at"}
+stages = {"waiting", "connected", "handshake", "ready", "plan-refused", "plan-granted", "confirmed", "ended"}
+if (not isinstance(value, dict) or set(value) != fields
+        or type(value["schemaVersion"]) is not int or value["schemaVersion"] != 1
+        or any(type(value[key]) is not str for key in fields - {"schemaVersion"})
+        or not re.fullmatch("[0-9a-f]{32}", value["session"]) or value["stage"] not in stages):
+    sys.exit(1)
+text = "".join(c if c.isprintable() else " " for c in value["error"])
+if value["stage"] == "plan-refused" and not text.strip():
+    text = "no reason recorded"
+sys.stdout.buffer.write((value["stage"] + "\n" + " ".join(text.split())[:300]).encode("utf-8"))' 2>/dev/null
+}
+
+# Reads the exit record of the --then-install engine. Returns 1 only when it
+# holds a refusal or a failure, after reporting it. No record, or one that
+# cannot be read, is no verdict: the caller goes on to its own deadline.
+standard_user_exit_record_ok() {
+    local raw parsed rc=0 stage text
+    raw=$(WOOTC_QGA_CALL_TIMEOUT=15 qga_read 'C:\wootc\e2e-engine-exit.json' 2>/dev/null) || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        # A timeout or a dead channel says nothing about the file.
+        case "$rc" in
+            124|"${WOOTC_QGA_TRANSPORT_EXIT:-42}") STANDARD_USER_EXIT_RECORD=unreadable ;;
+            *) STANDARD_USER_EXIT_RECORD=absent ;;
+        esac
+        return 0
+    fi
+    if ! parsed=$(printf '%s' "$raw" | standard_user_exit_record_parse); then
+        STANDARD_USER_EXIT_RECORD=unreadable
+        return 0
+    fi
+    stage="${parsed%%$'\n'*}"
+    # shellcheck disable=SC2034 # read by lib/result-runner.sh
+    STANDARD_USER_EXIT_RECORD="stage=$stage"
+    [ "$parsed" != "$stage" ] || return 0
+    text=$(wootc_redact_fixture_password "${parsed#*$'\n'}")
+    fail "the engine's install session ended at stage $stage: $text"
+    printf '::warning::Engine exit record: stage=%s; error=%s\n' "$stage" "$(wootc_annotation_field "$text")"
+    vm_screendump "standard-user-engine-exit" || true
+    return 1
 }
 
 # #294: one password for the check and the install together. One engine
