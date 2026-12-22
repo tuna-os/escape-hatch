@@ -61,7 +61,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     private readonly MigrateRequest? migrateLink;
     // The step the person went to with Next or Back; MigrateFlow.Page
     // decides which page shows.
-    private MigratePage requestedPage = MigratePage.System;
+    private MigratePage requestedPage;
     private MigratePage? shownPage;
     // The image on the done screen, and the one its MOK guide was built for.
     private ConfigurationImage? doneImage;
@@ -102,11 +102,12 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         LinuxReplaceWindows.Content = MigrateFlow.ReplaceWindowsChoice;
         AutomationProperties.SetName(LinuxReplaceWindows, MigrateFlow.ReplaceWindowsChoice);
         LinuxReplaceWindowsDetail.Text = MigrateFlow.ReplaceWindowsDetail;
-        foreach (var (step, title, page) in new[] { (SystemStep, SystemTitle, MigratePage.System), (AccountStep, AccountTitle, MigratePage.Account), (ReviewStep, ReviewTitle, MigratePage.Review) })
+        foreach (var (step, title, page) in new[] { (SystemStep, SystemTitle, MigratePage.System), (AppsStep, AppsTitle, MigratePage.Apps), (AccountStep, AccountTitle, MigratePage.Account), (ReviewStep, ReviewTitle, MigratePage.Review) })
         { step.Text = MigrateFlow.Step(page); title.Text = MigrateFlow.Title(page); }
-        SystemNextButton.Content = MigrateFlow.Next;
-        PrepareInstallButton.Content = MigrateFlow.Next;
-        foreach (var back in new[] { SystemBackButton, AccountBackButton, ReviewBackButton }) back.Content = MigrateFlow.Back;
+        ModeChoice.Header = MigrateFlow.Title(MigratePage.Mode);
+        AutomationProperties.SetName(ModeChoice, MigrateFlow.Title(MigratePage.Mode));
+        foreach (var next in new[] { ModeNextButton, SystemNextButton, AppsNextButton, PrepareInstallButton }) next.Content = MigrateFlow.Next;
+        foreach (var back in new[] { ModeBackButton, SystemBackButton, AppsBackButton, AccountBackButton, ReviewBackButton }) back.Content = MigrateFlow.Back;
         RecheckButton.Content = MigrateFlow.CheckAgain;
         RebootLaterButton.Content = InstallProgressText.RebootLater;
         RebootNowButton.Content = InstallProgressText.RebootNow;
@@ -148,6 +149,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         // list of systems has loaded.
         modes = ModeDecision.Decide(policy, LaunchLink.FromArguments(Environment.GetCommandLineArgs().Skip(1).ToArray()));
         migrateLink = modes.Launch?.Migrate;
+        requestedPage = MigrateFlow.First(modeChosen: driveMode || modes.Launch is { Refusal: null });
 #if NATIVE_GALLERY
         // Screen gallery build: recorded engine answers, no engine process.
         connector = Wootc.Shell.Gallery.GalleryConnector.FromEnvironment(AppContext.BaseDirectory);
@@ -203,6 +205,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         return new MediaWriterFlow(helper, cache, MediaWriterFlow.HostPlatform(), bootablesRefusal);
     }
 
+    // "Move this PC" is the selected mode, on the mode page and after it.
     private bool MigrateShown => modes.Initial != ShellMode.TurnedOff && ModeChoice.SelectedIndex != 1;
 
     private void ShowMode()
@@ -210,8 +213,10 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         bool turnedOff = modes.Initial == ShellMode.TurnedOff;
         bool write = !turnedOff && ModeChoice.SelectedIndex == 1;
         MigratePanel.Visibility = turnedOff || write ? Visibility.Collapsed : Visibility.Visible;
-        WriterView.Visibility = write ? Visibility.Visible : Visibility.Collapsed;
-        if (write) WriterView.Start(writer);
+        // The writer has its own page, after Next on the mode page.
+        bool writing = write && requestedPage != MigratePage.Mode;
+        WriterView.Visibility = writing ? Visibility.Visible : Visibility.Collapsed;
+        if (writing) WriterView.Start(writer);
         // The status reads by itself; the person does not start it.
         // A standard account first reads that an administrator's password is
         // needed, then starts the read with Check this PC.
@@ -253,6 +258,13 @@ public sealed partial class MainWindow : Window, IE2EDriveView
             });
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { logonRoute = null; }
+        ShowFoundInstallation(logonRoute is not null);
+    }
+
+    // The manage page opens by itself, unless the person picked the writer.
+    private void ShowFoundInstallation(bool found)
+    {
+        if (MigrateShown) requestedPage = MigrateFlow.AfterRead(requestedPage, found);
     }
 
     private Task EnsureStartupReadAsync() => startupRead ??= ConnectAsync();
@@ -270,7 +282,6 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         bool turnedOff = modes.Initial == ShellMode.TurnedOff;
         PolicyTurnedOff.Text = turnedOff ? PolicyText.AppTurnedOff(brand.ProductName) : "";
         PolicyTurnedOff.Visibility = turnedOff ? Visibility.Visible : Visibility.Collapsed;
-        ModeChoice.Visibility = turnedOff ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private static void ShowModeChoice(RadioButton choice, string label, bool available)
@@ -561,7 +572,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
             BrandCard.Background = Brush(theme.Card!.Value);
             var text = Brush(theme.Text!.Value);
             foreach (var block in new[] { ProductName, DistributionName, PolicyTurnedOff, PreviewStatus, StatusTitle, StatusBody,
-                SystemStep, SystemTitle, SystemIntro, SystemProblem, AccountStep, AccountTitle, AccountIntro, LinuxReplaceWindowsDetail, InstallBlockedReason, ReviewStep, ReviewTitle, InstallGateStatus,
+                SystemStep, SystemTitle, SystemIntro, SystemProblem, AppsStep, AppsTitle, AccountStep, AccountTitle, AccountIntro, LinuxReplaceWindowsDetail, InstallBlockedReason, ReviewStep, ReviewTitle, InstallGateStatus,
                 ManageNote, InstallRecoveryText, ConnectionStatus, StartupRouteText, StartupObservations })
                 block.Foreground = text;
         }
@@ -590,6 +601,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         var requesting = controller.RequestPermissionAsync();
         RenderPage();
         await requesting;
+        ShowFoundInstallation(controller.Connection == ConnectionState.Ready && controller.Route != StartupRoute.Assessment);
         UpdateConnection();
         if (controller.Connection == ConnectionState.Ready && controller.Route == StartupRoute.Assessment && configuration is null && configurationRead is null)
             await ReadConfigurationAsync();
@@ -652,7 +664,8 @@ public sealed partial class MainWindow : Window, IE2EDriveView
             if (migrateLink is { } link) observed.SetMigrateLink(link);
             updatingConfiguration = true;
             configuration = observed;
-            requestedPage = MigratePage.System;
+            // The list waits behind the mode page until Next.
+            if (requestedPage != MigratePage.Mode) requestedPage = MigratePage.System;
             // The engine's snapshot offers only the images policy allows; a
             // DefaultImage it offers starts selected. A migrate link it does
             // not offer is refused here, visibly, and selects nothing.
@@ -1132,10 +1145,18 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         await PrepareInstallAsync();
     }
 
-    private void SystemNext_Click(object sender, RoutedEventArgs args) { requestedPage = MigratePage.Account; RenderPage(); }
-    private void SystemBack_Click(object sender, RoutedEventArgs args) { requestedPage = MigratePage.Manage; RenderPage(); }
-    private void AccountBack_Click(object sender, RoutedEventArgs args) { requestedPage = MigratePage.System; RenderPage(); }
-    private void ReviewBack_Click(object sender, RoutedEventArgs args) { requestedPage = MigratePage.Account; RenderPage(); }
+    private void ModeNext_Click(object sender, RoutedEventArgs args) => GoNext(MigratePage.Mode);
+    private void SystemNext_Click(object sender, RoutedEventArgs args) => GoNext(MigratePage.System);
+    private void AppsNext_Click(object sender, RoutedEventArgs args) => GoNext(MigratePage.Apps);
+    private void ModeBack_Click(object sender, RoutedEventArgs args) { requestedPage = MigratePage.Mode; ShowMode(); }
+    private void SystemBack_Click(object sender, RoutedEventArgs args) => GoBack(MigratePage.System);
+    private void AppsBack_Click(object sender, RoutedEventArgs args) => GoBack(MigratePage.Apps);
+    private void AccountBack_Click(object sender, RoutedEventArgs args) => GoBack(MigratePage.Account);
+    private void ReviewBack_Click(object sender, RoutedEventArgs args) => GoBack(MigratePage.Review);
+
+    // ShowMode, not RenderPage alone: the mode page is a page of both modes.
+    private void GoNext(MigratePage from) { requestedPage = MigrateFlow.After(from, controller.Route); ShowMode(); }
+    private void GoBack(MigratePage from) { requestedPage = MigrateFlow.Before(from, controller.Route); ShowMode(); }
 
     private async Task PrepareInstallAsync()
     {
@@ -1534,26 +1555,27 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     // Linux in a window belongs to a chosen plan or to an installation.
     private bool VMShown => controller.Connection == ConnectionState.Ready && shownPage is MigratePage.Review or MigratePage.Manage;
 
-    // One page of the move at a time (MigrateFlow.Page). The mode chooser
-    // shows only while no step of a move is open.
+    // One page at a time (MigrateFlow.Page).
     private void RenderPage()
     {
         var page = MigrateFlow.Page(new(controller.Connection, controller.Route, configuration is not null,
             installGate?.State ?? InstallGateState.Idle, installGate?.Progress is not null, requestedPage, logonRoute is not null));
+        bool turnedOff = modes.Initial == ShellMode.TurnedOff;
+        Show(ModePage, !turnedOff && page == MigratePage.Mode);
+        // Every other page without a Back of its own; an install has none.
+        Show(ModeBackButton, !turnedOff && page != MigratePage.Mode && (!MigrateShown || page is MigratePage.Status or MigratePage.Manage));
         Show(StatusPage, page == MigratePage.Status);
         Show(SystemPage, page == MigratePage.System);
+        Show(AppsPage, page == MigratePage.Apps);
         Show(AccountPage, page == MigratePage.Account);
         Show(ReviewPage, page == MigratePage.Review);
         Show(ManagePage, page == MigratePage.Manage);
         Show(ProgressPanel, page == MigratePage.Progress);
         Show(DonePanel, page == MigratePage.Done);
-        Show(PreviewStatus, page is MigratePage.Status or MigratePage.System);
-        bool midMove = MigrateShown && page is MigratePage.Account or MigratePage.Review or MigratePage.Progress or MigratePage.Done;
-        Show(ModeChoice, modes.Initial != ShellMode.TurnedOff && !midMove);
+        Show(PreviewStatus, page is MigratePage.Mode or MigratePage.Status or MigratePage.System);
         RenderStatus();
         SystemProblem.Text = configuration is null ? "" : MigrateFlow.SystemProblem(configuration);
         SystemNextButton.IsEnabled = configuration is not null && SystemProblem.Text.Length == 0;
-        Show(SystemBackButton, controller.Route != StartupRoute.Assessment);
         ManageNote.Text = MigrateFlow.ManageNote(controller.Route);
         Show(ManageNote, ManageNote.Text.Length != 0);
         if (page == MigratePage.Review && configuration is not null)
@@ -1578,7 +1600,9 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         RootScroll.ChangeView(null, 0, null, true);
         Control? focus = page switch
         {
+            MigratePage.Mode => MigrateModeChoice,
             MigratePage.System => ImageChoice,
+            MigratePage.Apps => LinuxWindowsLook,
             MigratePage.Account => LinuxUsername,
             MigratePage.Review => ReviewBackButton,
             MigratePage.Progress => CancelInstallButton,

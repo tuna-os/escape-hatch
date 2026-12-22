@@ -46,6 +46,46 @@ public sealed class MigrateFlowTests
     }
 
     [Fact]
+    public void TheModeTheSystemAndTheAppsEachHaveTheirOwnPage()
+    {
+        MigratePage[] order = [MigratePage.Mode, MigratePage.System, MigratePage.Apps, MigratePage.Account, MigratePage.Review];
+        for (int index = 0; index < order.Length; index++)
+        {
+            Assert.Equal(order[index], MigrateFlow.Page(View(requested: order[index])));
+            if (index + 1 < order.Length) Assert.Equal(order[index + 1], MigrateFlow.After(order[index], StartupRoute.Assessment));
+            if (index > 0) Assert.Equal(order[index - 1], MigrateFlow.Before(order[index], StartupRoute.Assessment));
+        }
+        // The read of this PC goes on behind the mode page; its page waits for Next.
+        foreach (var state in Enum.GetValues<ConnectionState>())
+            Assert.Equal(MigratePage.Mode, MigrateFlow.Page(View(connection: state, configured: false, requested: MigratePage.Mode)));
+        Assert.Equal(MigratePage.Mode, MigrateFlow.Before(MigratePage.Status, StartupRoute.Assessment));
+    }
+
+    [Fact]
+    public void ALinkOrTheDriveStartsPastTheModePage()
+    {
+        Assert.Equal(MigratePage.Mode, MigrateFlow.First(modeChosen: false));
+        Assert.Equal(MigratePage.System, MigrateFlow.First(modeChosen: true));
+    }
+
+    [Fact]
+    public void AnInstallationThatTheReadFindsReplacesTheModePageOnce()
+    {
+        foreach (var route in new[] { StartupRoute.Manage, StartupRoute.Recovery, StartupRoute.Interrupted, StartupRoute.Progress })
+        {
+            Assert.Equal(MigratePage.Manage, MigrateFlow.AfterRead(MigratePage.Mode, installationFound: true));
+            // Back from the manage page shows the modes; Next returns to it.
+            Assert.Equal(MigratePage.Mode, MigrateFlow.Before(MigratePage.Manage, route));
+            Assert.Equal(MigratePage.Mode, MigrateFlow.Page(View(route: route, configured: false, requested: MigratePage.Mode)));
+            Assert.Equal(MigratePage.Manage, MigrateFlow.After(MigratePage.Mode, route));
+            // Reinstall went to the list of systems from the manage page.
+            Assert.Equal(MigratePage.Manage, MigrateFlow.Before(MigratePage.System, route));
+        }
+        Assert.Equal(MigratePage.Mode, MigrateFlow.AfterRead(MigratePage.Mode, installationFound: false));
+        Assert.Equal(MigratePage.System, MigrateFlow.AfterRead(MigratePage.System, installationFound: true));
+    }
+
+    [Fact]
     public void TheInstallOfThisSessionKeepsItsPagesWithoutTheStartupConnection()
     {
         foreach (var gate in new[] { InstallGateState.Confirming, InstallGateState.Started, InstallGateState.Cancelling, InstallGateState.Failed })
@@ -179,9 +219,13 @@ public sealed class MigrateFlowTests
     [Fact]
     public void FormPagesNameTheirStep()
     {
-        Assert.Equal(("Step 1 of 3", "Choose a system"), (MigrateFlow.Step(MigratePage.System), MigrateFlow.Title(MigratePage.System)));
-        Assert.Equal(("Step 2 of 3", "Your account and disk"), (MigrateFlow.Step(MigratePage.Account), MigrateFlow.Title(MigratePage.Account)));
-        Assert.Equal(("Step 3 of 3", "Check and confirm"), (MigrateFlow.Step(MigratePage.Review), MigrateFlow.Title(MigratePage.Review)));
+        Assert.Equal(("Step 1 of 4", "Choose a system"), (MigrateFlow.Step(MigratePage.System), MigrateFlow.Title(MigratePage.System)));
+        Assert.Equal(("Step 2 of 4", "Apps and appearance"), (MigrateFlow.Step(MigratePage.Apps), MigrateFlow.Title(MigratePage.Apps)));
+        Assert.Equal(("Step 3 of 4", "Your account and disk"), (MigrateFlow.Step(MigratePage.Account), MigrateFlow.Title(MigratePage.Account)));
+        Assert.Equal(("Step 4 of 4", "Check and confirm"), (MigrateFlow.Step(MigratePage.Review), MigrateFlow.Title(MigratePage.Review)));
+        // The mode page comes before the steps of a move: a link skips it,
+        // and the USB writer has steps of its own.
+        Assert.Equal(("", "What would you like to do?"), (MigrateFlow.Step(MigratePage.Mode), MigrateFlow.Title(MigratePage.Mode)));
         Assert.Equal("", MigrateFlow.Step(MigratePage.Progress));
         Assert.Contains("changes nothing until you confirm", MigrateFlow.Intro);
         Assert.NotEqual("", MigrateFlow.ManageNote(StartupRoute.Progress));
