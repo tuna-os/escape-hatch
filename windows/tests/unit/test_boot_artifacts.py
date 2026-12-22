@@ -5,7 +5,9 @@ native-engine runs build-boot-artifacts.sh, which signs and deletes the seed.
 run-e2e.sh then has only the public half, and must refuse bytes that the seed
 did not sign. podman is a stub here; the signer is the real one.
 """
+import hashlib
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -21,10 +23,22 @@ case "$1" in
     run) printf 'bytes of %s\\n' "${@: -1}" ;;
     create) echo cid ;;
     start) echo DONE ;;
-    cp) printf 'bytes of %s\\n' "$2" > "$3" ;;
+    cp)
+        case "$3" in
+            cid:*) cmp -s "$2" "$SHIM_FIXTURE" && : > "$COPIED_IN" ;;
+            *) printf 'bytes of %s\\n' "$2" > "$3" ;;
+        esac ;;
     rm) exit 0 ;;
     *) exit 64 ;;
 esac
+'''
+
+
+CURL = '''#!/usr/bin/env bash
+while [ $# -gt 0 ]; do
+    [ "$1" != --output ] || cp "$SHIM_FIXTURE" "$2"
+    shift
+done
 '''
 
 
@@ -39,16 +53,28 @@ class BootArtifactTests(unittest.TestCase):
         (self.root / 'app').symlink_to(ROOT / 'app')
         for name in ('build-boot-artifacts.sh', 'lib/boot-artifacts.sh'):
             shutil.copy(ROOT / 'tests/e2e' / name, self.e2e / name)
+        # The real shim is a download; pin the bytes of a fixture instead.
+        self.shim = Path(tmp.name) / 'shim.rpm'
+        self.shim.write_text('the shim package\n')
+        self.copied_in = Path(tmp.name) / 'copied-in'
+        lib = self.e2e / 'lib/boot-artifacts.sh'
+        lib.write_text(re.sub('SHIM_SHA256="[0-9a-f]{64}"',
+                              f'SHIM_SHA256="{hashlib.sha256(self.shim.read_bytes()).hexdigest()}"',
+                              lib.read_text()))
         (self.e2e / 'setup-wootc.ps1').write_text('fixture\n')
         self.files = self.e2e / 'wootc-files'
         podman = Path(tmp.name) / 'bin/podman'
         podman.parent.mkdir()
         podman.write_text(PODMAN)
         podman.chmod(0o755)
+        curl = podman.with_name('curl')
+        curl.write_text(CURL)
+        curl.chmod(0o755)
         self.seed, self.public = self.key(tmp.name, 'run')
         self.other = self.key(tmp.name, 'other')[1]
         self.env = dict(os.environ, PATH=f'{podman.parent}:{os.environ["PATH"]}',
-                        WOOTC_E2E_MANIFEST_KEY=str(self.seed))
+                        WOOTC_E2E_MANIFEST_KEY=str(self.seed),
+                        SHIM_FIXTURE=str(self.shim), COPIED_IN=str(self.copied_in))
 
     def key(self, tmp, name):
         seed, public = Path(tmp) / f'{name}.seed', Path(tmp) / f'{name}.hex'
@@ -71,6 +97,7 @@ class BootArtifactTests(unittest.TestCase):
         result = self.build()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(self.seed.exists())
+        self.assertTrue(self.copied_in.exists(), 'the container did not get the checked package')
         self.assertEqual({line.split()[1] for line in (self.files / 'SHA256SUMS').read_text().splitlines()},
                          {'deployer-vmlinuz', 'deployer-initramfs.img', 'shimx64.efi', 'grubx64.efi',
                           'mmx64.efi', 'wubildr.efi'})
@@ -85,6 +112,15 @@ class BootArtifactTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse((self.files / 'SHA256SUMS.sig').exists())
         self.assertFalse(self.seed.exists())
+
+    def test_a_changed_shim_package_stops_the_build(self):
+        # dnf checks no signature on this package (#118).
+        self.shim.write_text('the shim package, changed\n')
+        result = self.build()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(self.copied_in.exists())
+        self.assertFalse((self.files / 'shimx64.efi').exists())
+        self.assertFalse((self.files / 'SHA256SUMS.sig').exists())
 
     def test_the_runner_verifies_presigned_artifacts_instead_of_signing(self):
         runner = (ROOT / 'tests/e2e/run-e2e.sh').read_text()

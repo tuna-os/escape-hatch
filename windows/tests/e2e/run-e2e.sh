@@ -763,7 +763,8 @@ if [ "$DOCKER" = "podman" ] && ! command -v podman-compose &>/dev/null; then
         :  # found after PATH fix
     elif command -v python3 &>/dev/null; then
         info "Installing podman-compose via pip..."
-        python3 -m pip install --user podman-compose 2>/dev/null || true
+        python3 -m pip install --user --require-hashes -r "$SCRIPT_DIR/requirements-podman-compose.txt" \
+            || warn "podman-compose was not installed (pip error above); using '$DOCKER compose'"
         hash -r 2>/dev/null || true
     fi
 fi
