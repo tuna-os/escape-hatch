@@ -110,6 +110,9 @@ jobs:
     continue-on-error: ${{ matrix.scenario.allow_failure || false }}
     strategy:
       fail-fast: false
+      # Limits how many runner slots one nightly or dispatched matrix holds at
+      # once. It does not reduce job-minutes.
+      max-parallel: 6
       matrix:
         scenario: ${{ fromJSON(needs.plan.outputs.scenarios) }}
     steps:
