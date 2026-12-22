@@ -178,6 +178,8 @@ def main() -> int:
         command = ["gh", "workflow", "run", WORKFLOW, "--repo", repository, "--ref", "main",
                    "-f", f"only={target['slug']}", "-f", f"runner={target['runner']}",
                    "-f", "run_full=true", "-f", "retain_iso_artifact=true",
+                   # tunaOS cannot import a receipt whose ISO artifact is gone.
+                   "-f", "retain_iso_artifact_days=14",
                    "-f", "strict_roundtrip_test=true", "-f", "strict_install_mode=both",
                    "-f", "diagnostic_unqualified=false"]
         if args.dry_run:
