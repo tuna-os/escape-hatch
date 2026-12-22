@@ -32,7 +32,7 @@ catalog={schemaVersion:1,kind:'guided-image-catalog',catalogId:'stock',generated
 model.validate(catalog,snapshot,{flavorMetadata,isOffered:e=>Boolean(e.scheduled||e.availability?.available)});
 }
 const out=option('--output-dir',root);
-// Escape Hatch reads guided-catalog.json and offers every leaf in it. So the
+// The desktop app reads guided-catalog.json and offers every leaf in it. So the
 // targets it must not offer (offer.app in the snapshot, tunaOS#5971) are apart
 // in hiddenLeaves, which apps from before that field ignore. The page gets
 // every leaf: it says "No download yet" for them.
