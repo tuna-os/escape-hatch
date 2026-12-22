@@ -622,6 +622,11 @@ note also gives the `mokutil --delete` command that removes the key at the next
 start. Rollback does not remove the key itself. MokManager asks you to confirm
 the deletion at the next boot.
 
+On a disk that unlocks with the TPM, the migration adds a temporary TPM2 key
+slot, and the first boot of the new system removes it. If that slot is still
+there, rollback removes it. It checks the slot first, and it never removes the
+TPM slot of the old system or a passphrase.
+
 #### Manual firmware recovery
 
 If the system fails to boot into composefs or NVRAM state breaks:
