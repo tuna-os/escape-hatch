@@ -15,6 +15,29 @@ defaults:
   run:
     working-directory: windows
 jobs:
+  # The rerun policy of the E2E workflow (tuna-os/ci#33). It is here because
+  # this workflow already listens for the end of that one. At most one rerun of
+  # a run, and only when every failed job is classified as infrastructure or as
+  # a quarantined flake (.github/flaky-jobs.yml).
+  rerun-infra-failures:
+    if: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt == 1 && github.event.workflow_run.head_repository.full_name == github.repository && (github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'workflow_dispatch') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write     # rerun the classified run once
+      contents: read
+    steps:
+      # Always execute trusted main code, never the completed run's checkout.
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Classify the failure and rerun it at most once
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: python3 ../.github/scripts/e2e_rerun.py rerun "$RUN_ID"
+
   record:
     if: ${{ github.event_name != 'workflow_run' || (github.event.workflow_run.head_repository.full_name == github.repository && (github.event.workflow_run.event == 'schedule' || github.event.workflow_run.event == 'workflow_dispatch')) }}
     runs-on: ubuntu-latest
