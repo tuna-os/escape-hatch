@@ -134,7 +134,12 @@ darwin/amd64, windows/amd64, linux/amd64 and linux/arm64 as
   `PROTOCOL.md` item 7, tuna-os/escape-hatch#212 and #236). TunaOS did not
   build or qualify such an image; the signature says only who did.
   `check-image` does the check alone. CI job `custom-image-ghcr` runs it
-  against real images on ghcr.io and quay.io.
+  against real images on ghcr.io and quay.io. CI job `custom-image-smoke`
+  uses `build`. It checks that a wrong signer and an unsigned image are
+  refused with nothing written. Then it builds a real ISO from
+  `ghcr.io/hanthor/bst-template-test`, writes it to a file-backed device and
+  verifies it. It runs only when someone starts the `media-writer-helper`
+  workflow (`helper.yml`) by hand with `custom_image_smoke` on.
 
 - **Bootables listings.** `check-image --bootables OWNER/ID` and
   `build --bootables OWNER/ID` take the image and its signer from the

@@ -12,6 +12,9 @@ name: media-writer-helper
 #          tunaos-media-helper-<os>-<arch>.
 # engine-smoke (dispatch only, engine_smoke=true) — a real ISO build of the
 #          smallest catalog desktop with the shipped binaries on each OS.
+# custom-image-smoke (dispatch only, custom_image_smoke=true) — a wrong
+#          signer and an unsigned image are refused before any output, then
+#          a real ISO of a signed custom image is built, written and verified.
 
 on:
   # Pull requests reach this workflow through pr.yml.
@@ -32,6 +35,10 @@ on:
     inputs:
       engine_smoke:
         description: "Also build a real ISO (flounder-sid:xfce, ~1.2 GB download) on Linux, macOS and Windows"
+        type: boolean
+        default: false
+      custom_image_smoke:
+        description: "Also build and write a real ISO from ghcr.io/hanthor/bst-template-test on Linux (~3.6 GB download)"
         type: boolean
         default: false
 
@@ -420,4 +427,142 @@ jobs:
             ${{ runner.temp }}/build.log
             ${{ runner.temp }}/done.json
             ${{ runner.temp }}/write.json
+          if-no-files-found: ignore
+
+  # `build` of a custom image end to end (tuna-os/escape-hatch#212). The
+  # signer check comes before any output: the refused cases must leave both
+  # folders empty. Here a network error is a failure, not a skipped case.
+  custom-image-smoke:
+    name: real ISO build (custom image)
+    if: github.event_name == 'workflow_dispatch' && inputs.custom_image_smoke
+    runs-on: ubuntu-latest
+    # No p95 yet: no hosted run so far. It downloads about 3.6 GB and writes an
+    # ISO of up to 8 times that size twice.
+    timeout-minutes: 120
+    env:
+      IMAGE: ghcr.io/hanthor/bst-template-test:latest
+      SIGNER: hanthor/bst-template-test
+      UNSIGNED_IMAGE: ghcr.io/hanthor/bst-template-test/live-iso:latest
+      OTHER_SIGNER: tuna-os/bst-image-template
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      # One Go module download cache per OS and arch, shared by every workflow
+      # that builds helper, windows/app or iso-builder/native. Only main saves it.
+      - uses: actions/cache/restore@v6.1.0 # zizmor: ignore[cache-poisoning] Go module download cache only; Go verifies every module against go.sum
+        id: go-mod
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('helper/go.sum', 'windows/app/go.sum', 'iso-builder/native/go.sum') }}
+          restore-keys: go-mod-${{ runner.os }}-${{ runner.arch }}-
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: helper/go.mod
+          cache: false
+
+      # The helper asks for 16 times the compressed image, about 59 GB, when
+      # the work folder and the ISO share a disk (internal/engine/space.go).
+      - name: free disk and choose the folders
+        working-directory: .
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/powershell /usr/local/share/boost
+          df -h / /mnt || true
+          free() { df --output=avail -B1 "$1" | tail -n 1 | tr -d ' '; }
+          out="$RUNNER_TEMP/out"; work="$RUNNER_TEMP/work"
+          if mountpoint -q /mnt && [ "$(free /mnt)" -gt "$(free "$RUNNER_TEMP")" ]; then
+            work=/mnt/work
+            sudo install -d -o "$(id -u)" -g "$(id -g)" "$work"
+          fi
+          mkdir -p "$out" "$work" "$RUNNER_TEMP/evidence"
+          echo "work folder: $work"
+          {
+            echo "OUT=$out"
+            echo "WORK=$work"
+            echo "EVIDENCE=$RUNNER_TEMP/evidence"
+          } >> "$GITHUB_ENV"
+
+      - name: build helper (testdevices) and engine
+        run: |
+          bin="$RUNNER_TEMP/bin"; mkdir -p "$bin"
+          go build -tags testdevices -o "$bin/tunaos-media-helper" ./cmd/tunaos-media-helper
+          go run ./cmd/build-engine -o "$bin/tunaos-media-engine"
+          echo "HELPER=$bin/tunaos-media-helper" >> "$GITHUB_ENV"
+
+      - name: a wrong signer and an unsigned image are refused before any output
+        run: |
+          refused() {
+            local image="$1" signer="$2" reason="$3" rc=0
+            local ev="$EVIDENCE/refused-$reason.jsonl" log="$EVIDENCE/refused-$reason.log"
+            "$HELPER" build --image "$image" --signed-by "$signer" --out "$OUT/custom.iso" \
+              --workdir "$WORK" --events "$ev" 2> "$log" || rc=$?
+            echo "$image signed by $signer -> exit $rc"
+            cat "$ev"
+            [ "$rc" != 0 ] || { echo "::error::$image signed by $signer: build did not fail"; exit 1; }
+            tail -n 1 "$ev" | jq -e --arg r "$reason" \
+              '.event == "error" and .kind == "signature" and .reason == $r' > /dev/null \
+              || { echo "::error::$image signed by $signer: want a signature error, reason $reason"; exit 1; }
+            jq -se 'all(.[]; .event != "done")' "$ev" > /dev/null \
+              || { echo "::error::$image signed by $signer: a done event"; exit 1; }
+            local left; left="$(find "$OUT" "$WORK" -mindepth 1)"
+            [ -z "$left" ] || { echo "::error::$image signed by $signer: files were written: $left"; exit 1; }
+          }
+          refused "$IMAGE" "$OTHER_SIGNER" other-signer
+          refused "$UNSIGNED_IMAGE" "$SIGNER" unsigned
+
+      - name: build the signed custom image
+        run: |
+          "$HELPER" build --image "$IMAGE" --signed-by "$SIGNER" --out "$OUT/custom.iso" \
+            --workdir "$WORK" --events "$EVIDENCE/build.jsonl" 2> "$EVIDENCE/build.log" \
+            || { tail -n 30 "$EVIDENCE/build.log"; tail -n 1 "$EVIDENCE/build.jsonl"; exit 1; }
+          jq -c 'select(.event == "signature")' "$EVIDENCE/build.jsonl" | tee "$EVIDENCE/signature.json"
+          jq -e --arg s "$SIGNER" '.signedBy == $s and .method == "keyless" and (.platformDigest | length) > 0' \
+            "$EVIDENCE/signature.json"
+          tail -n 1 "$EVIDENCE/build.jsonl" | tee "$EVIDENCE/done.json"
+          jq -e '.event == "done" and .bytes > 100000000' "$EVIDENCE/done.json"
+          # The request that the engine got, not the log line of the check.
+          sed -n '/^request:$/,/^}/p' "$EVIDENCE/build.log" | tail -n +2 > "$EVIDENCE/request.json"
+          jq -e --arg d "$(jq -r .platformDigest "$EVIDENCE/signature.json")" \
+            '.resolvedInputs.platformManifestDigest == $d' "$EVIDENCE/request.json"
+
+      - name: delete the work folder
+        run: |
+          rm -rf "${WORK:?}"/*
+          df -h / /mnt || true
+
+      - name: write to a file-backed device and verify
+        run: |
+          size=$(jq -r .bytes "$EVIDENCE/done.json")
+          dev="$RUNNER_TEMP/usb.img"
+          # Sparse device = ISO rounded up to 64 MiB.
+          truncate -s $(( (size / 67108864 + 1) * 67108864 )) "$dev"
+          export TUNAOS_MEDIA_HELPER_TEST_DEVICES="$dev"
+          id=$("$HELPER" drives | jq -r '.drives[] | select(.name | startswith("Test device")) | .id' | head -n1)
+          test -n "$id"
+          "$HELPER" write --iso "$OUT/custom.iso" --device "$id" 2> "$EVIDENCE/write.log" \
+            | tail -n 1 | tee "$EVIDENCE/write.json"
+          jq -e '.event == "done" and .verified == true' "$EVIDENCE/write.json"
+
+      - name: summary
+        if: always()
+        run: |
+          evidence="$RUNNER_TEMP/evidence"
+          {
+            echo "### real ISO build of a custom image"
+            echo '```'
+            for f in refused-other-signer.jsonl refused-unsigned.jsonl signature.json done.json write.json; do
+              echo "# $f"
+              cat "$evidence/$f" 2>/dev/null || echo "not reached"
+            done
+            grep '"event":"error"' "$evidence/build.jsonl" 2>/dev/null || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: custom-image-smoke
+          path: ${{ runner.temp }}/evidence/
           if-no-files-found: ignore
