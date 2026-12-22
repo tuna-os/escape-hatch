@@ -36,14 +36,15 @@ const usage = `usage: tunaos-media-helper <command> [flags]
 commands:
   version
   catalog [--base-url URL]
-  check-image (--image REF SIGNER | --bootables OWNER/ID)
-  build (--target ID | --request FILE | --image REF SIGNER | --bootables OWNER/ID) --out PATH [--workdir DIR] [--flatpaks default|none|id,id] [--base-url URL] [--clean]
+  check-image (--image REF [SIGNER] | --bootables OWNER/ID)
+  build (--target ID | --request FILE | --image REF [SIGNER] | --bootables OWNER/ID) --out PATH [--workdir DIR] [--flatpaks default|none|id,id] [--base-url URL] [--clean]
   medium --cell REF --out PATH [--resume] [--layout-name NAME]
   drives [--exclude PATH]
   write --iso PATH --device ID [--fd N] [--no-verify]
 
 SIGNER is --signed-by OWNER/REPO[@BRANCH]
        or --signed-by-key OWNER/REPO@BRANCH:PATH --key-sha256 HEX
+       (default for ghcr.io/OWNER/REPO: --signed-by OWNER/REPO)
 
 every command: [--events PATH] [--cancel-file PATH]
 `
@@ -138,7 +139,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 			if *image == "" {
 				return build(ctx, em, stderr, *target, *request, *out, *workdir, *flatpaks, *baseURL, *clean)
 			}
-			signer, err := sf.parse()
+			signer, err := sf.parse(*image)
 			if err != nil {
 				return err
 			}
@@ -164,9 +165,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 				return nil
 			}
 			if *image == "" {
-				return protocol.Errorf(protocol.KindUsage, "check-image needs --image and --signed-by or --signed-by-key, or --bootables.")
+				return protocol.Errorf(protocol.KindUsage, "check-image needs --image or --bootables.")
 			}
-			signer, err := sf.parse()
+			signer, err := sf.parse(*image)
 			if err != nil {
 				return err
 			}
@@ -427,7 +428,7 @@ type signerFlagSet struct {
 func signerFlags(fs *flag.FlagSet) (*string, signerFlagSet) {
 	image := fs.String("image", "", "custom image on "+imagesig.HostList()+", e.g. ghcr.io/owner/name:latest")
 	return image, signerFlagSet{
-		signedBy:    fs.String("signed-by", "", "GitHub repository (owner/name, or owner/name@branch) whose workflow on that branch (main by default) must have signed --image without a key"),
+		signedBy:    fs.String("signed-by", "", "GitHub repository (owner/name, or owner/name@branch) whose workflow on that branch (main by default) must have signed --image without a key (default: the repository with the name of a ghcr.io/owner/name image)"),
 		signedByKey: fs.String("signed-by-key", "", "owner/name@branch:path of the cosign public key in a GitHub repository that must have signed --image"),
 		keySHA256:   fs.String("key-sha256", "", "SHA-256 (hex) that the key file of --signed-by-key must have"),
 	}
@@ -437,9 +438,9 @@ func (f signerFlagSet) given() bool {
 	return *f.signedBy != "" || *f.signedByKey != "" || *f.keySHA256 != ""
 }
 
-// parse reads exactly one signer: --signed-by, or --signed-by-key with
-// --key-sha256.
-func (f signerFlagSet) parse() (imagesig.Signer, error) {
+// parse reads the signer of image: --signed-by, or --signed-by-key with
+// --key-sha256, or without any of them the repository with the image's name.
+func (f signerFlagSet) parse(image string) (imagesig.Signer, error) {
 	switch {
 	case *f.signedBy != "" && (*f.signedByKey != "" || *f.keySHA256 != ""):
 		return imagesig.Signer{}, protocol.Errorf(protocol.KindUsage, "Give --signed-by or --signed-by-key, not both.")
@@ -449,8 +450,12 @@ func (f signerFlagSet) parse() (imagesig.Signer, error) {
 			return s, protocol.Wrap(protocol.KindUsage, err, "Write the repository that built the image as owner/name, or owner/name@branch, as on GitHub.")
 		}
 		return s, nil
-	case *f.signedByKey == "" && *f.keySHA256 == "":
-		return imagesig.Signer{}, protocol.Errorf(protocol.KindUsage, "--image needs --signed-by or --signed-by-key.")
+	case !f.given():
+		s, err := imagesig.DefaultSigner(image)
+		if err != nil {
+			return s, protocol.Wrap(protocol.KindUsage, err, "Name the GitHub repository that built the image with --signed-by or --signed-by-key. Only an image like ghcr.io/owner/name can go without.")
+		}
+		return s, nil
 	case *f.signedByKey == "" || *f.keySHA256 == "":
 		return imagesig.Signer{}, protocol.Errorf(protocol.KindUsage, "--signed-by-key and --key-sha256 go together.")
 	}

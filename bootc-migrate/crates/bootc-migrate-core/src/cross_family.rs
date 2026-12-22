@@ -1869,6 +1869,7 @@ mod tests {
             initramfs_has_composefs_module: false,
             filesystem_expectation: None,
             kernel_version: None,
+            desktop: None,
             kernel: None,
             software: Default::default(),
         }

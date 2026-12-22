@@ -13,6 +13,26 @@ HARNESS = (ROOT / "tests/run-e2e.sh").read_text()
 
 
 class HarnessRegressions(unittest.TestCase):
+    def test_a_tool_that_reads_stdin_cannot_end_the_health_check(self):
+        # The real assert_system_healthy, with ssh replaced by a local shell
+        # and a health script whose first command drains stdin, as ausearch does.
+        start = HARNESS.index("assert_system_healthy() {")
+        function = HARNESS[start : HARNESS.index("\n}\n", start) + 3]
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, "e2e-health.sh").write_text("cat >/dev/null\necho reached\nexit 1\n")
+            script = Path(directory, "run.sh")
+            script.write_text(
+                "set -euo pipefail\n"
+                "SSH_OPTS= E2E_EXPECT_DM= E2E_ALLOWED_FAILED_UNITS= E2E_ALLOWED_MISLABELED=\n"
+                'step() { :; }\nssh() { bash -c "${@: -1}"; }\n'
+                + function
+                + "assert_system_healthy test\necho PASSED\n"
+            )
+            result = subprocess.run(["bash", str(script)], capture_output=True, text=True, check=False)
+        self.assertIn("[health] reached", result.stdout)
+        self.assertNotIn("PASSED", result.stdout)
+        self.assertEqual(result.returncode, 1)
+
     def test_cloud_init_package_names_match_the_base(self):
         # Execute the real distro selection and real cloud-config heredoc,
         # without downloading or modifying a disk.
@@ -187,6 +207,37 @@ uname() { echo fixture-kernel; }
                     self.assertIn("readlink-attempt", result.stdout)
                     self.assertIn("fixture-kernel", result.stdout)
                     self.assertIn("title test fixture", result.stdout)
+
+    def test_disk_dump_shows_the_login_state_without_a_password_hash(self):
+        # A swapped VM started and refused every login (run 50989016549), and
+        # the log could not say why. Run the real dump on a disk tree.
+        start = HARNESS.index("<<'DISKDUMP'")
+        script = HARNESS[HARNESS.index("\n", start) + 1 : HARNESS.index("\nDISKDUMP\n", start)]
+        with tempfile.TemporaryDirectory() as directory:
+            disk = Path(directory)
+            ssh = disk / "state/os/default/var/roothome/.ssh"
+            ssh.mkdir(parents=True)
+            (ssh / "authorized_keys").write_text("ssh-ed25519 TEST\n")
+            etc = disk / "state/deploy/abc/etc"
+            (etc / "ssh/sshd_config.d").mkdir(parents=True)
+            (etc / "shadow").write_text(
+                "root:!unprovisioned:15289::::::\nrealuser:$6$SECRETHASH:20000::::::\n"
+            )
+            (etc / "passwd").write_text("root:x:0:0::/root:/bin/bash\n")
+            (etc / "ssh/sshd_config").write_text("# note\nUsePAM yes\n")
+            (etc / "ssh/sshd_config.d/90-e2e.conf").write_text("PermitRootLogin yes\n")
+            out = subprocess.run(
+                ["bash", "-s", directory], input=script, capture_output=True, text=True, check=True
+            ).stdout
+        for expected in (
+            "roothome/.ssh/authorized_keys",
+            "root: password locked",
+            "realuser: password set",
+            "UsePAM yes",
+            "PermitRootLogin yes",
+        ):
+            self.assertIn(expected, out)
+        self.assertNotIn("SECRETHASH", out)
 
     def test_remote_setup_propagates_failed_executable_staging(self):
         setup = HARNESS.split("<<'TRIAL_BIN_SETUP'\n", 1)[1].split("\nTRIAL_BIN_SETUP", 1)[0]

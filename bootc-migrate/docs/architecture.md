@@ -31,7 +31,8 @@ composefs EROFS returns zero-filled file content past an inline data threshold
 
 `extract_files_via_registry()` and `extract_subtree_via_registry()` download
 OCI layers in steps: fetch → extract needed files → delete blob → repeat.
-This limits disk use to the size of the largest single layer (~200 MB).
+This limits disk use to the size of the largest single layer (~200 MB). A
+capability scan holds up to six layers, or 1 GiB of compressed layers, at a time.
 
 Used for: vmlinuz, initrd, `systemd-bootx64.efi`, and kernel modules (`/usr/lib/modules/<kver>/`).
 

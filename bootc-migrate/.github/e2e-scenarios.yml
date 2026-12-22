@@ -285,8 +285,8 @@
   # useful signal, but not a reason to block the OstreeDeploy
   # strategy itself.
   target: ghcr.io/ublue-os/aurora:stable
-  # Display manager tests/e2e-health.sh requires after the reboot.
-  expect_dm: sddm
+  # Aurora moved from sddm to Plasma's own login manager.
+  expect_dm: plasmalogin
   mode: ostree-rebase
   disk_size: 40G
   # #188: this is the only genuinely cross-DE pair in the matrix, so

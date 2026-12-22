@@ -142,7 +142,7 @@ const DEFAULT_SESSION_KEYS: &[&str] = &["session", "user-session", "defaultsessi
 
 /// Every root-relative path DE detection needs out of a target image — the
 /// argument for [`crate::registry::extract_paths_into_dir`].
-fn evidence_paths() -> Vec<&'static str> {
+pub(crate) fn evidence_paths() -> Vec<&'static str> {
     let mut paths: Vec<&'static str> = Vec::new();
     paths.extend_from_slice(SESSION_DIRS);
     paths.extend(BINARY_MARKERS.iter().map(|(p, _)| *p));
@@ -336,24 +336,33 @@ pub fn detect_host_desktop() -> Result<DesktopDetection> {
     Ok(detect_desktop(&evidence))
 }
 
-/// Detect the desktop `image_ref` ships, streaming only the paths that carry
-/// the evidence out of the registry (peak disk ≈ one layer, no `podman pull`).
-pub fn detect_image_desktop(image_ref: &str) -> Result<DesktopDetection> {
-    let scratch = tempfile::Builder::new()
-        .prefix("bootc-migrate-de-")
-        .tempdir_in(DE_EVIDENCE_SCRATCH_DIR)
-        .context("failed to create scratch dir for desktop-environment detection")?;
-    crate::registry::extract_paths_into_dir(image_ref, &evidence_paths(), scratch.path())
-        .with_context(|| format!("streaming desktop evidence from {image_ref}"))?;
-    let evidence = collect_evidence_from_root(scratch.path())
-        .with_context(|| format!("collecting desktop evidence from {image_ref}"))?;
-    Ok(detect_desktop(&evidence))
+/// Detect the desktop of a tree that holds an image's [`evidence_paths`].
+pub(crate) fn detect_root_desktop(root: &Path) -> Result<DesktopDetection> {
+    Ok(detect_desktop(&collect_evidence_from_root(root)?))
 }
 
-/// Same disk-backed scratch space the layer streamer itself uses — the
-/// unpacked evidence is tiny, but it must not land on `/tmp`'s tmpfs
-/// alongside the layer blob it is extracted from.
-const DE_EVIDENCE_SCRATCH_DIR: &str = "/var/tmp";
+/// Detect the desktop `image_ref` ships. The answer comes from the capability
+/// scan, which reads the evidence in the same pass over the image layers. One
+/// run scans an image once ([`crate::scan::scan_target_image`]).
+pub fn detect_image_desktop(image_ref: &str) -> Result<DesktopDetection> {
+    let caps = crate::scan::scan_target_image(image_ref)
+        .with_context(|| format!("streaming desktop evidence from {image_ref}"))?;
+    match caps.desktop {
+        Some(Ok(desktop)) => Ok(desktop),
+        Some(Err(reason)) => Err(anyhow::anyhow!(reason))
+            .with_context(|| format!("collecting desktop evidence from {image_ref}")),
+        None => Ok(DesktopDetection::Unknown),
+    }
+}
+
+/// The desktops that a move from this host to the scanned image changes
+/// between. `None` when both start the same one, or when either is not clear.
+pub fn desktop_change_from_host(
+    caps: &crate::scan::Capabilities,
+) -> Option<(DesktopEnvironment, DesktopEnvironment)> {
+    let host = detect_host_desktop().ok()?;
+    cross_desktop_pair(&host, caps.desktop.as_ref()?.as_ref().ok()?)
+}
 
 /// Whether a re-base from `from` to `to` needs the DE stash/restore step —
 /// i.e. both sides are unambiguous and they disagree. Returns the pair to
