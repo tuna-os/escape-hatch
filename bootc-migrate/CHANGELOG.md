@@ -51,8 +51,10 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
 
 ### Added (Ohio NVIDIA, #336)
 - The catalog lists Ohio NVIDIA (`ghcr.io/tuna-os/ohio-nvidia:stable`) as
-  unavailable until its first `:stable` tag. A host that runs an NVIDIA image
-  sees it before Ohio, and the Ohio row says that it has no NVIDIA driver.
+  unavailable until its first `:stable` tag. A host that has an NVIDIA card or
+  runs an NVIDIA image sees it before Ohio, and the Ohio row says that it has
+  no NVIDIA driver. With a card older than RTX 20 and GTX 16, the Ohio NVIDIA
+  row says that it needs a newer one.
 
 ### Changed (Secure Boot key screen, #167 C2)
 - With Secure Boot on, the end of the migration and the TUI's last screen

@@ -499,6 +499,41 @@ pub fn read_host_hardware() -> HostHardware {
     })
 }
 
+/// The PCI device ids of this machine's NVIDIA display controllers.
+///
+/// Read apart from [`read_host_hardware_from`], which lists only devices with
+/// a bound driver: a card that no driver runs yet is still an NVIDIA card.
+pub fn nvidia_gpus_from(sys_root: &Path) -> Vec<u16> {
+    let hex = |path: PathBuf| {
+        fs::read_to_string(path)
+            .ok()
+            .and_then(|s| u32::from_str_radix(s.trim().trim_start_matches("0x"), 16).ok())
+    };
+    let Ok(entries) = fs::read_dir(sys_root.join("sys/bus/pci/devices")) else {
+        return Vec::new();
+    };
+    let mut devices: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+    devices.sort();
+    devices
+        .into_iter()
+        .filter(|d| hex(d.join("vendor")) == Some(PCI_VENDOR_NVIDIA))
+        .filter(|d| is_display(hex(d.join("class"))))
+        .filter_map(|d| hex(d.join("device")).and_then(|id| u16::try_from(id).ok()))
+        .collect()
+}
+
+const PCI_VENDOR_NVIDIA: u32 = 0x10de;
+/// The first PCI device id of the Turing family.
+const NVIDIA_OPEN_FIRST_DEVICE_ID: u16 = 0x1e00;
+
+/// Whether the open NVIDIA kernel module supports every one of `gpus` (PCI
+/// device ids, see [`nvidia_gpus_from`]): Turing (RTX 20, GTX 16) and newer.
+/// `windows/app/gpu_steering.go` and `linux/tunaos_media_writer/migrate.py`
+/// use the same limit.
+pub fn nvidia_open_driver_supports(gpus: &[u16]) -> bool {
+    gpus.iter().all(|id| *id >= NVIDIA_OPEN_FIRST_DEVICE_ID)
+}
+
 /// Whether `name` (normalized, possibly a pattern) exists in any firmware
 /// directory, compressed or not.
 fn firmware_exists(dirs: &[PathBuf], name: &str) -> bool {
@@ -1898,5 +1933,40 @@ mod tests {
             .find(|f| f.subject == "devicetree")
             .expect("an unreadable board identity must still be reported");
         assert_eq!(finding.severity, Severity::Warning);
+    }
+
+    #[test]
+    fn nvidia_gpus_are_the_nvidia_display_controllers() {
+        let root = tempfile::tempdir().unwrap();
+        let bus = root.path().join("sys/bus/pci/devices");
+        for (name, vendor, device, class) in [
+            ("0000:00:02.0", "0x8086", "0xa7a0", "0x030000"), // Intel graphics
+            ("0000:01:00.0", "0x10de", "0x2684", "0x030000"), // RTX 4090
+            ("0000:01:00.1", "0x10de", "0x22ba", "0x040300"), // its audio function
+            ("0000:02:00.0", "0x10de", "0x1b80", "0x030200"), // GTX 1080, 3D controller
+            ("0000:03:00.0", "0x10de", "garbage", "0x030000"),
+        ] {
+            let dev = bus.join(name);
+            fs::create_dir_all(&dev).unwrap();
+            for (file, value) in [("vendor", vendor), ("device", device), ("class", class)] {
+                fs::write(dev.join(file), format!("{value}\n")).unwrap();
+            }
+        }
+        // No `driver` link anywhere: a card without a driver counts.
+        assert_eq!(nvidia_gpus_from(root.path()), vec![0x2684, 0x1b80]);
+        assert!(nvidia_gpus_from(&root.path().join("missing")).is_empty());
+    }
+
+    #[test]
+    fn the_open_nvidia_driver_needs_turing_or_newer() {
+        for (gpus, supported) in [
+            (&[0x2684][..], true),          // RTX 4090
+            (&[0x1f82][..], true),          // GTX 1650
+            (&[0x1b80][..], false),         // GTX 1080
+            (&[0x1d81][..], false),         // Volta
+            (&[0x2684, 0x1b80][..], false), // every card counts
+        ] {
+            assert_eq!(nvidia_open_driver_supports(gpus), supported, "{gpus:x?}");
+        }
     }
 }
