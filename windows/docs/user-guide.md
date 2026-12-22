@@ -62,6 +62,10 @@ This refusal needs complete inventories from Windows and from one target kernel.
 Nouveau-only graphics or firmware-framebuffer support gives a warning, not a
 promise of an accelerated desktop.
 
+On a PC with an NVIDIA card, Bluefin, Bluefin Classic, Aurora, Bazzite and Ohio
+images that do not fit the card give a warning. The warning names a better image
+only when you can choose that image in this installer.
+
 Missing declared firmware also warns: Windows cannot establish which Linux
 firmware variant the device uses. USB PnP identifiers do not supply a complete
 Linux modalias. Partial or unknown inventory gives a warning, not a fabricated
