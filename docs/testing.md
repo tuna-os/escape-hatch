@@ -21,7 +21,8 @@ Scheduled workflows follow the
 
 - Scheduled runs of a workflow share one concurrency group and are never
   cancelled.
-- Each cron has its own minute and hour, outside 02:00-08:00 UTC.
+- Each cron has its own minute and hour, outside 02:00-07:59 UTC. The
+  policy's "02-08 UTC" ends at 08:00, so a start at 08:07 is allowed.
   `fork-sync.yml` is the exception: it runs every 6 hours.
 
 No workflow here uses the policy's gate, which skips a scheduled run when the

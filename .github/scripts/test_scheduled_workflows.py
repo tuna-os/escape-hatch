@@ -2,7 +2,7 @@
 
 Every workflow with a cron has a concurrency group that its scheduled runs
 share, never cancels a scheduled run, and starts at a time of its own outside
-02:00-08:00 UTC. No YAML dependency: the runner image need not ship one.
+02:00-07:59 UTC. No YAML dependency: the runner image need not ship one.
 """
 
 import re
@@ -10,6 +10,8 @@ import unittest
 from pathlib import Path
 
 WORKFLOWS = Path(__file__).resolve().parents[1] / "workflows"
+# The policy's "02-08 UTC" is the six hours from 02:00 up to, not including,
+# 08:00. A start at 08:07 is outside it.
 QUIET_HOURS = range(2, 8)
 # Every 6 hours is the policy's own cadence, and one of the four runs is at 06.
 QUIET_HOURS_ALLOWED = {"fork-sync.yml"}

@@ -4279,18 +4279,15 @@ fi
 # pty instead (custom image typed in, dry-run off, skip-import + force
 # toggled on — the exact configuration of the CLI invocation), so the
 # `[migrate]` stream carries the driver's screen-by-screen progress.
-# BOOTC_MIGRATE_ALLOW_UNSIGNED=1: Phase 2 accepts only images signed by the
-# tunaOS build workflow (#398). Dakota and the other targets here have other
-# signers, so the migration would refuse them.
 if [ "$IS_PACKAGE_INSTALL" = true ]; then
     MIGRATE_CMD="/var/tmp/bootc-rebase --debug-boot --source-backend package --target-backend ostree --target-image '$VM_TARGET_IMAGE' --force"
     if [ "$E2E_PACKAGE_CROSS_FAMILY" = "1" ]; then
         MIGRATE_CMD="$MIGRATE_CMD --accept-cross-base"
     fi
 elif [ "$E2E_MODE" = "tui-migrate" ]; then
-    MIGRATE_CMD="BOOTC_MIGRATE_DEBUG_BOOT=1 BOOTC_MIGRATE_ALLOW_UNSIGNED=1 python3 /var/tmp/tui-e2e-driver.py --mode wizard --binary /var/tmp/bootc-migrate --target-image $VM_TARGET_IMAGE --transcript /var/tmp/tui-wizard-transcript.txt --record /var/tmp/tui-migrate.cast --snapshot-dir /var/tmp/tui-snapshots"
+    MIGRATE_CMD="BOOTC_MIGRATE_DEBUG_BOOT=1 python3 /var/tmp/tui-e2e-driver.py --mode wizard --binary /var/tmp/bootc-migrate --target-image $VM_TARGET_IMAGE --transcript /var/tmp/tui-wizard-transcript.txt --record /var/tmp/tui-migrate.cast --snapshot-dir /var/tmp/tui-snapshots"
 else
-    MIGRATE_CMD="BOOTC_MIGRATE_ALLOW_UNSIGNED=1 /var/tmp/bootc-migrate --debug-boot --target-image $VM_TARGET_IMAGE --force --skip-import"
+    MIGRATE_CMD="/var/tmp/bootc-migrate --debug-boot --target-image $VM_TARGET_IMAGE --force --skip-import"
 fi
 
 # #256: the gate must REFUSE a cross-family target without an explicit
