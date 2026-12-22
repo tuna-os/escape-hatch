@@ -1,0 +1,69 @@
+# Test the live overlays that got a newer installer (tunaOS#5971).
+#
+# scripts/start-strict-runs.py finds the targets whose overlay carries another
+# installer than their qualification receipt, and dispatches iso-builder-ci.yml
+# for them, a few at a time. A passing run emits an attested receipt; tunaOS
+# imports it, and the catalog refresh then offers the target. Nothing here
+# changes the catalog, and a merged catalog refresh is not needed first.
+#
+# There is no schedule of its own. It runs after the daily catalog refresh, and
+# after each dispatched CI run, so a free slot is used at once. If GitHub does
+# not report a finished run that GITHUB_TOKEN dispatched, the daily run is what
+# keeps this going.
+#
+# The dispatch needs `actions: write` for this repository only. GITHUB_TOKEN may
+# start workflow_dispatch runs, so no other token is used.
+name: Strict runs for new installers
+
+on:
+  workflow_run:  # zizmor: ignore[dangerous-triggers] checks out main only and reads nothing from the finished run
+    workflows: [Catalog snapshot refresh, CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Only print which strict runs would start"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+# One at a time: two copies would both see the same free slot.
+concurrency:
+  group: iso-builder-strict-runs
+  cancel-in-progress: false
+
+jobs:
+  start:
+    # Two workflows are named CI; only a dispatched run of the ISO builder's
+    # frees a slot.
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+      github.event.workflow_run.path == '.github/workflows/iso-builder-catalog-refresh.yml' ||
+      (github.event.workflow_run.path == '.github/workflows/iso-builder-ci.yml' &&
+      github.event.workflow_run.event == 'workflow_dispatch'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Install registry inspector
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends skopeo
+      - name: Start strict runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          git clone --quiet --depth 1 https://github.com/tuna-os/tunaOS "$RUNNER_TEMP/tunaOS"
+          args=(--receipts "$RUNNER_TEMP/tunaOS/iso-qualification/receipts")
+          [[ "$DRY_RUN" != "true" ]] || args+=(--dry-run)
+          python3 iso-builder/scripts/start-strict-runs.py "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"

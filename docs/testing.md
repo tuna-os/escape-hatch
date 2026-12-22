@@ -36,7 +36,7 @@ earlier success on the commit does not cover the scheduled run:
 | `bootc-migrate-e2e-tests.yml` | The scenarios alternate from night to night. |
 | `windows-e2e-matrix.yml`, `windows-e2e-nightly.yml`, `windows-e2e-gui.yml` | They test image tags that move, and the scheduled cells differ from the default dispatch. |
 | `iso-builder-ci.yml`, `iso-builder-catalog-refresh.yml`, `bootc-migrate-catalog.yml`, `bootc-migrate-upstream-drift-canary.yml`, `catalog-intake.yml`, `govulncheck.yml`, `fork-sync.yml` | They check registries, advisories or other repositories. |
-| `auto-release.yml`, `iso-builder-ci-reaper.yml`, `screenshots.yml`, `windows-soak-ledger.yml` | They act on the state of runs and releases. |
+| `auto-release.yml`, `iso-builder-ci-reaper.yml`, `iso-builder-strict-runs.yml`, `screenshots.yml`, `windows-soak-ledger.yml` | They act on the state of runs and releases. |
 
 `windows-winui-preview.yml` is the one candidate: outside pull requests it
 always packages every brand.
