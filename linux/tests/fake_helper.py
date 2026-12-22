@@ -52,9 +52,14 @@ def fail(kind, message, code=1):
     sys.exit(code)
 
 
+class Cancelled(BaseException):
+    """The app asked to stop."""
+
+
 def on_term(_signum, _frame):
-    emit("error", kind="cancelled", message="Cancelled.")
-    sys.exit(130)
+    # Not emit(): the signal can arrive inside a write to the same stream,
+    # and Python refuses a second one there. main() reports it instead.
+    raise Cancelled
 
 
 def delay():
@@ -288,4 +293,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Cancelled:
+        fail("cancelled", "Cancelled.", code=130)
