@@ -43,8 +43,12 @@ Refusal = safety.Refusal
 
 RECORD = '.config/wootc/bridge-games.json'
 GAMES = '.local/share/wootc/games'
+# wootc-mount-user-dirs mounts an unlocked BitLocker C: here, read-only. The
+# inventory then records paths below it: the host view is another volume.
+BITLOCKER_VIEW = '/run/wootc/bitlk-tmp'
 IDENTIFIER = re.compile(r'[a-z0-9][a-z0-9-]*')
 MS_NOSUID, MS_NODEV = 2, 4
+UMOUNT_NOFOLLOW = 8
 # Characters that would split or escape the mount option string.
 BAD_OPTION = re.compile(r'[,:\\\n\x00]')
 # Free space kept back when a game is copied to Linux: the game needs 110%.
@@ -76,11 +80,9 @@ def game_id(game):
 
 
 def inside(host, path):
-    try:
-        Path(os.path.realpath(path)).relative_to(os.path.realpath(host))
-    except ValueError:
-        return False
-    return True
+    """True when path is on the Windows drive: the host view or the unlocked BitLocker C:."""
+    roots = [host] + ([BITLOCKER_VIEW] if os.path.ismount(BITLOCKER_VIEW) else [])
+    return any(Path(os.path.realpath(path)).is_relative_to(os.path.realpath(root)) for root in roots)
 
 
 def adoptable(game):
@@ -251,7 +253,7 @@ def system_mount(options, target):
 
 
 def system_umount(target):
-    if libc().umount2(target.encode(), 0) != 0:
+    if libc().umount2(target.encode(), UMOUNT_NOFOLLOW) != 0:
         error = ctypes.get_errno()
         raise OSError(error, os.strerror(error), target)
 
@@ -317,10 +319,11 @@ def umount(home_path, account=None, unmounter=system_umount, mounted=is_mounted)
             if not IDENTIFIER.fullmatch(name):
                 continue
             try:
-                with home.directory(f'{GAMES}/{name}', create=False) as base, \
-                        home.directory(f'{GAMES}/{name}/merged', create=False) as merged:
-                    if mounted(base, merged):
-                        unmounter(fd_path(merged))
+                with home.directory(f'{GAMES}/{name}', create=False) as base:
+                    with home.directory(f'{GAMES}/{name}/merged', create=False) as merged:
+                        up = mounted(base, merged)
+                    if up:  # only now: an open fd on the mount keeps it busy
+                        unmounter(f'{fd_path(base)}/merged')
                         done.append(name)
             except (OSError, Refusal):
                 continue

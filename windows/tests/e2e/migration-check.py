@@ -794,6 +794,172 @@ def check_steam(header, account):
          f"to add the {len(failed)} Windows libraries in Steam Settings > Storage")
 
 
+# ── games outside Steam (#79) ───────────────────────────────────────────────
+# What oem/seed-profile.ps1 puts in the primary play task of the mock GOG game.
+GOG_GAME = {"executable": "DOSBOX\\dosbox.exe", "arguments": '-conf "..\\quest.conf" -c exit', "workingDir": "DOSBOX"}
+# Where wootc-mount-user-dirs mounts an unlocked BitLocker C:.
+BITLOCKER_VIEW = "/run/wootc/bitlk-tmp"
+GAMES_STORE = ".local/share/wootc/games"
+SIDELOAD = ".config/wootc/heroic-sideload.json"
+
+
+def mismatches(got, want):
+    return [f"{key} {got.get(key)!r} != {value!r}" for key, value in want.items() if got.get(key) != value]
+
+
+def judge_games_inventory(record, title):
+    """The seeded game in bridge-games.json (or None), and what is wrong with it."""
+    game = next((g for g in record.get("games") or [] if g.get("title") == title), None)
+    if game is None:
+        return None, [f"{title!r} is not in bridge-games.json (status {record.get('status')}, "
+                      f"unreadable {json.dumps(record.get('unreadable'))[:200]})"]
+    problems = mismatches(game, {"launcher": "gog", "linuxTarget": "heroic-gog", "state": "found", **GOG_GAME})
+    if game.get("path") not in [f"{view}/GOG Games/{title}" for view in (HOST_VIEW, BITLOCKER_VIEW)]:
+        problems.append(f"path {game.get('path')!r} is not the seeded folder on the Windows drive")
+    return game, problems
+
+
+def judge_games_entry(manifest, title):
+    """The game's entry in heroic-sideload.json (or None), and what is wrong with it."""
+    entry = next((e for e in manifest.get("entries") or [] if e.get("title") == title), None)
+    if entry is None:
+        reasons = [s.get("reason") for s in manifest.get("skipped") or [] if s.get("title") == title]
+        return None, [f"{title!r} was skipped: {reasons[0]}" if reasons else f"{title!r} is not in heroic-sideload.json"]
+    folder = entry.get("gameFolder")
+    if not isinstance(folder, str) or not os.path.isabs(folder):
+        return None, [f"gameFolder is {folder!r}"]
+    return entry, mismatches(entry, {
+        "launcher": "gog", "arguments": GOG_GAME["arguments"], "needsExecutable": False,
+        "executable": os.path.join(folder, *GOG_GAME["executable"].split("\\")),
+        "workingFolder": os.path.join(folder, GOG_GAME["workingDir"])})
+
+
+def judge_games_layer(seen):
+    """The game folder must be a writable layer that keeps Windows unchanged."""
+    if seen["fstype"] != "overlay":
+        return [f"gameFolder is not an overlay mount (found {seen['fstype'] or 'no mount'})"]
+    problems = list(seen["errors"])
+    if not seen["inMerged"]:
+        problems.append("a file written as the user does not appear in the game folder")
+    if seen["inWindows"]:
+        problems.append("a file written on Linux appeared in the Windows game folder")
+    return problems
+
+
+def observe_game(executable, folder, probe):
+    """In the user's context: open the executable, write a file, list it."""
+    errors = []
+    try:
+        with open(executable, "rb") as stream:
+            stream.read(1)
+        with open(probe, "x", encoding="utf-8") as stream:
+            stream.write("wootc-e2e\n")
+    except OSError as error:
+        errors.append(f"{type(error).__name__}: {error}")
+    try:
+        listed = os.path.basename(probe) in os.listdir(folder)
+    except OSError as error:
+        listed = False
+        errors.append(f"{type(error).__name__}: {error}")
+    return {"errors": errors, "inMerged": listed}
+
+
+def mounts_below(folder):
+    """{mount point: filesystem type} below a folder."""
+    result = run(["findmnt", "-rn", "-o", "TARGET,FSTYPE"])
+    if result.returncode != 0:
+        raise RuntimeError(f"findmnt exits {result.returncode}: {result.stderr.strip()[-200:]}")
+    mounts = dict(line.rsplit(" ", 1) for line in result.stdout.splitlines() if " " in line)
+    return {target: kind for target, kind in mounts.items() if target.startswith(folder + "/")}
+
+
+def adopt_game(title, windows_folder, account, store):
+    """Run the adoption and return what is wrong with the result."""
+    adopted = run(["/var/usrlocal/bin/wootc-games-adopt", account.pw_name], timeout=300,
+                  env=dict(os.environ, WOOTC_HOST=HOST_VIEW))
+    if adopted.returncode != 0:  # the reason is JSON on stdout, or a traceback on stderr
+        return [f"wootc-games-adopt exits {adopted.returncode}: "
+                f"{adopted.stdout.strip()[-200:]} {adopted.stderr.strip()[-300:]}"]
+
+    def read_json(path):
+        with open(path, encoding="utf-8") as stream:
+            return json.load(stream)
+    entry, problems = judge_games_entry(as_user(account, read_json, os.path.join(account.pw_dir, SIDELOAD)), title)
+    if problems:
+        return problems
+    folder, working = entry["gameFolder"], entry["workingFolder"]
+    seen = {"fstype": mounts_below(store).get(folder, ""), "errors": [], "inMerged": False, "inWindows": False}
+    if seen["fstype"] == "overlay":  # never write into anything else
+        windows_working = os.path.join(windows_folder, GOG_GAME["workingDir"])
+        probe = os.path.join(working, f"wootc-e2e-{os.getpid()}.tmp")
+        try:
+            seen.update(as_user(account, observe_game, entry["executable"], working, probe))
+            # A listing, not exists(): an unreadable Windows folder proves nothing.
+            seen["inWindows"] = os.path.basename(probe) in os.listdir(windows_working)
+        finally:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(probe)
+    return judge_games_layer(seen)
+
+
+def drop_adopted_games(account, store, before):
+    """Unmount, then delete what this check adopted. wootc-go-native and
+    wootc-graduate refuse to remove Windows while an adopted game has no
+    native copy, so a game left here would stop the later stages of the run."""
+    result = run(["/var/usrlocal/bin/wootc-games-overlay", "umount", account.pw_name])
+    # The command does not report a mount that it could not release.
+    left = sorted(mounts_below(store))
+    if result.returncode != 0 or left:
+        return [f"wootc-games-overlay umount exits {result.returncode}, still mounted: {left} "
+                f"{result.stderr.strip()[-200:]}"]
+    for name in sorted(set(os.listdir(store) if os.path.isdir(store) else []) - before):
+        shutil.rmtree(os.path.join(store, name))
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(os.path.join(account.pw_dir, SIDELOAD))
+    return []
+
+
+def check_games(header, account):
+    title = header.get("gogGame")
+    if not title:
+        emit("SKIP", "games", "the seed recorded no GOG game")
+        return
+    if PHASE == "native":
+        emit("SKIP", "games", "the native disk is checked without the Windows drive that holds the game")
+        return
+
+    def read_json(path):
+        with open(path, encoding="utf-8") as stream:
+            return json.load(stream)
+    try:
+        record = as_user(account, read_json, os.path.join(account.pw_dir, ".config/wootc/bridge-games.json"))
+    except RuntimeError as error:
+        emit("FAIL", "games-inventory", f"no game inventory: {error}")
+        return
+    game, problems = judge_games_inventory(record, title)
+    emit("FAIL" if problems else "PASS", "games-inventory",
+         "; ".join(problems) or f"the GOG game {title!r} is listed with its start arguments and working folder")
+    if game is None or not game.get("path"):
+        emit("FAIL", "games-adopt", "not run: the inventory does not give the folder of the game")
+        return
+    # Fedora's /home is a link to /var/home; mounts and the manifest use the real path.
+    store = os.path.join(os.path.realpath(account.pw_dir), GAMES_STORE)
+    before = set(os.listdir(store)) if os.path.isdir(store) else set()
+    problems = []
+    try:
+        problems += adopt_game(title, game["path"], account, store)
+    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+        problems.append(f"{type(error).__name__}: {error}")
+    finally:
+        try:
+            problems += drop_adopted_games(account, store, before)
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            problems.append(f"clean-up: {type(error).__name__}: {error}")
+    emit("FAIL" if problems else "PASS", "games-adopt",
+         "; ".join(problems) or f"{title!r} has a Heroic entry with its arguments; its game folder is an overlay where "
+         "the user can write, the Windows folder stayed unchanged, and the overlay was unmounted")
+
+
 # ── browsers ────────────────────────────────────────────────────────────────
 def check_browsers(header, rows, account):
     # The Phase-2 boot bridge imports browsers once per user (no harness step).
@@ -1238,6 +1404,7 @@ def main():
                         ("apps", lambda: check_apps(header, rows, account)),
                         ("identity", lambda: check_identity(rows, account)),
                         ("steam", lambda: check_steam(header, account)),
+                        ("games", lambda: check_games(header, account)),
                         ("browsers", lambda: check_browsers(header, rows, account)),
                         ("wifi", lambda: check_wifi(header, raw_header)),
                         ("look", lambda: check_look(header, rows, account)),

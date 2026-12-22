@@ -94,6 +94,57 @@ class Overlay(unittest.TestCase):
     def run_prepare(self):
         return overlay.prepare(self.home, self.host, 'ann')
 
+    def test_game_on_the_unlocked_bitlocker_drive_is_adopted(self):
+        # wootc-mount-user-dirs mounts an encrypted C: beside the host view, and
+        # the inventory records paths there. The host view is then another volume.
+        other = Path(self.tmp.name) / 'host-view'
+        other.mkdir()
+        with mock.patch.object(overlay, 'BITLOCKER_VIEW', str(self.host), create=True):
+            with mock.patch.object(overlay.os.path, 'ismount', lambda path: str(path) == str(self.host)):
+                result = overlay.prepare(self.home, other, 'ann')
+                self.assertEqual([g['title'] for g in result['games']], ['Hades'])
+                self.assertEqual(len(result['games'][0]['saves']), 1)
+            # A plain folder at that path is not the Windows drive.
+            with mock.patch.object(overlay.os.path, 'ismount', lambda path: False):
+                self.assertEqual(overlay.prepare(self.home, other, 'ann')['games'], [])
+
+    def test_unlocked_bitlocker_drive_is_mounted_for_writable_layers(self):
+        # Without umask=000 ntfs3 shows root-owned 0755 folders, and the overlay
+        # takes its folder modes from there: the user could not save in a game folder.
+        source = (ROOT / 'payload/migration/wootc-mount-user-dirs').read_text(encoding='utf-8')
+        body = re.search(r'^find_bitlocker_profiles\(\) \{\n.*?^\}', source, re.M | re.S).group(0)
+        body = body.replace('/dev/sd*[0-9] /dev/nvme*n*p* /dev/vd*[0-9]', '/dev/test1').replace(
+            '[[ -b "$dev" ]]', 'true').replace('/run/wootc/bitlk-tmp', self.tmp.name + '/bitlk')
+        stubs = '''
+            HOST=/nonexistent WOOTC_ETC=/nonexistent
+            log() { :; }; warn() { :; }; seal_bitlocker_key() { :; }
+            bitlocker_key_file() { echo key; }; bitlocker_key_material() { echo key; }
+            bitlocker_recovery_password() { cat; }; blkid() { echo BitLocker; }
+            cryptsetup() { echo bitlkOpen; }
+            mount() { echo "$*" >&3; return 1; }
+        '''
+        done = subprocess.run(['bash', '-c', stubs + body + '\nfind_bitlocker_profiles 3>&1 >/dev/null'],
+                              capture_output=True, text=True, check=True)
+        options = [line.split()[3].split(',') for line in done.stdout.splitlines() if line.startswith('-t ntfs3 ')]
+        self.assertEqual(len(options), 2, done.stdout + done.stderr)
+        for option in options:
+            self.assertIn('ro', option)
+            self.assertIn('umask=000', option)
+
+    def test_umount_holds_no_open_file_on_the_mount(self):
+        # An open descriptor below the mount makes umount2 fail with EBUSY.
+        entry = self.run_prepare()['games'][0]
+        merged = os.path.realpath(self.home / '.local/share/wootc/games' / entry['id'] / 'merged')
+        targets = []
+
+        def unmounter(target):
+            targets.append(os.path.realpath(target))
+            for fd in os.listdir('/proc/self/fd'):
+                with contextlib.suppress(FileNotFoundError):
+                    self.assertNotEqual(os.readlink(f'/proc/self/fd/{fd}'), merged)
+        done = overlay.umount(self.home, unmounter=unmounter, mounted=lambda parent, child: True)
+        self.assertEqual((done, targets), ([entry['id']], [merged]))
+
     def test_prepare_builds_layers_and_prefix_without_touching_windows(self):
         result = self.run_prepare()
         self.assertEqual([g['title'] for g in result['games']], ['Hades'])
@@ -168,7 +219,7 @@ class Overlay(unittest.TestCase):
         calls = []
 
         def unmount(target):
-            calls.append(os.readlink(target))
+            calls.append(os.path.realpath(target))
         overlay.umount(self.home, unmounter=unmount)
         self.assertEqual(calls, [])
         overlay.umount(self.home, unmounter=unmount, mounted=lambda parent, child: True)
