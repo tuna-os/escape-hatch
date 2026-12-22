@@ -500,6 +500,23 @@ public sealed class ConsumerConfigurationTests
         Assert.Equal("", model.StorageProblem);
     }
 
+    // The engine can refuse each install while it still lists a drive: the
+    // alpha channel with BitLocker on C: and an unencrypted second drive.
+    [Fact]
+    public void AnEngineReasonBlocksAListedDrive()
+    {
+        const string reason = "public fixture reason";
+        var model = Complete();
+        Assert.Equal("", model.FormProblem);
+        model.ApplyCatalogue(Catalogue() with { StorageBlockedReason = reason });
+        model.SelectImage("yellowfin");
+        Assert.Null(model.PreselectedStorage);
+        Assert.True(model.SelectStorage(StorageId));
+        Assert.Equal(reason, model.StorageProblem);
+        Assert.Equal(reason, model.FormProblem);
+        Assert.Throws<InvalidOperationException>(() => model.CreateDraft());
+    }
+
     [Fact]
     public void OnlyASingleEligibleDriveIsPreselected()
     {

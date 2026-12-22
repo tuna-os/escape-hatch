@@ -28,7 +28,7 @@ func readPlanSystemInfo() SystemInfo {
 	var info SystemInfo
 	// BitLocker: detailed C: state (SPEC §3.5).
 	info.BitLockerState = bitlockerState(`C:`)
-	info.BitLockerOn = info.BitLockerState == "on" || info.BitLockerState == "encrypting"
+	info.BitLockerOn = bitLockerStateOn(info.BitLockerState)
 
 	// Fast Startup: HKLM\...\Power HiberbootEnabled != 0
 	info.FastStartupOn = fastStartupEnabled()

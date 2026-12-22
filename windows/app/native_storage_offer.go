@@ -108,29 +108,36 @@ type nativeStorageDrops struct {
 	lowSpace []string
 }
 
-// storageBlock names why no drive can hold Linux.
+// storageBlock names why the install cannot use any drive.
 type storageBlock string
 
 const (
-	storageBlockNone           storageBlock = ""
-	storageBlockBitLocker      storageBlock = "bitlocker"
-	storageBlockBitLockerBusy  storageBlock = "bitlocker-busy"
-	storageBlockBitLockerSpace storageBlock = "bitlocker-low-space"
-	storageBlockSpace          storageBlock = "low-space"
-	storageBlockNoDrive        storageBlock = "no-drive"
+	storageBlockNone storageBlock = ""
+	// storageBlockBitLocker is the BitLocker gate of gateScenario: it refuses
+	// each plan, whatever the drive, so no other drive is a way out.
+	storageBlockBitLocker       storageBlock = "bitlocker"
+	storageBlockBitLockerBusy   storageBlock = "bitlocker-busy"
+	storageBlockBitLockerPaused storageBlock = "bitlocker-paused"
+	storageBlockBitLockerSpace  storageBlock = "bitlocker-low-space"
+	storageBlockSpace           storageBlock = "low-space"
+	storageBlockNoDrive         storageBlock = "no-drive"
 )
 
-// emptyStorageBlock names the filter that left the person no drive to choose.
+// storageBlockFor names what stops the install at the drive choice: the gate
+// that refuses each drive, or the filter that left no drive to choose.
 // storage is the observation before filterNewVolumeOffers.
-func emptyStorageBlock(storage []NativeConfigurationStorage, drops nativeStorageDrops, policy SupportPolicy) storageBlock {
+func storageBlockFor(storage []NativeConfigurationStorage, drops nativeStorageDrops, policy SupportPolicy) storageBlock {
+	c := drops.encryptedC
 	switch {
+	case c != nil && !policy.BitLockerSupported && bitLockerStateOn(classifyBitLockerVolume(c.VolumeStatus, c.ProtectionStatus)):
+		return storageBlockBitLocker
 	case len(filterNewVolumeOffers(storage, policy)) != 0:
 		return storageBlockNone
-	case drops.encryptedC != nil && !newVolumeAllowed(policy):
-		return storageBlockBitLocker
-	case drops.encryptedC != nil && !bitLockerFullyEncrypted(*drops.encryptedC):
+	case c != nil && (c.VolumeStatus == "EncryptionPaused" || c.VolumeStatus == "DecryptionPaused"):
+		return storageBlockBitLockerPaused
+	case c != nil && !bitLockerFullyEncrypted(*c):
 		return storageBlockBitLockerBusy
-	case drops.encryptedC != nil:
+	case c != nil:
 		return storageBlockBitLockerSpace
 	case len(drops.lowSpace) != 0:
 		return storageBlockSpace
@@ -147,9 +154,11 @@ func (block storageBlock) reason(drops nativeStorageDrops) string {
 	case storageBlockNone:
 		return ""
 	case storageBlockBitLocker:
-		return fmt.Sprintf("Drive C: uses BitLocker encryption. This version cannot install Linux from an encrypted drive C: alone. It needs a second drive that is not encrypted and has at least %d GB free.", driveGiB)
+		return "Drive C: uses BitLocker or device encryption. This version cannot install Linux while that encryption is on, not even on another drive."
 	case storageBlockBitLockerBusy:
 		return "BitLocker is still encrypting or decrypting drive C:. Wait until Windows finishes, then open this app again."
+	case storageBlockBitLockerPaused:
+		return "The BitLocker encryption or decryption of drive C: is paused. Resume it in Windows and wait until it finishes, then open this app again."
 	case storageBlockBitLockerSpace:
 		return fmt.Sprintf("Drive C: uses BitLocker encryption, so Linux needs a new drive made from its free space. Drive C: has too little free space for that. Free up space until at least %d GB is free, then open this app again.", driveGiB+newVolumeHeadroomGiB+newVolumeKeepForWindowsGiB)
 	case storageBlockSpace:

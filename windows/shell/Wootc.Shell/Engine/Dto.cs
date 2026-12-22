@@ -63,8 +63,9 @@ public class NativeConfigurationSnapshot
     public List<NativeConfigurationStorage> Storage { get; set; } = new();
 
     /// <summary>
-    /// StorageBlockedReason says in plain words why an observed Storage is
-    /// empty (emptyStorageBlock); "" when a drive can be chosen.
+    /// StorageBlockedReason says in plain words why the install cannot use any
+    /// drive (storageBlockFor); "" when a drive can be chosen. Storage can still
+    /// list a drive: the BitLocker gate refuses each one.
     /// </summary>
     [JsonPropertyName("storageBlockedReason")]
     public string StorageBlockedReason { get; set; } = string.Empty;

@@ -81,7 +81,7 @@ func observeWindowsNativeConfiguration(ctx context.Context, selectedRoot string,
 		return empty, err
 	}
 	snapshot.StorageStatus, snapshot.Storage = "observed", filterNewVolumeOffers(storage, snapshot.Policy)
-	snapshot.StorageBlockedReason = emptyStorageBlock(storage, drops, snapshot.Policy).reason(drops)
+	snapshot.StorageBlockedReason = storageBlockFor(storage, drops, snapshot.Policy).reason(drops)
 	// Registry reads only, through the API: milliseconds, inside the
 	// final-selection phase. The install plan revalidates the selection
 	// against a fresh detection (installPolicy.detectedApps).

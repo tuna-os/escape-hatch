@@ -110,8 +110,8 @@ func TestNativeConfigurationStorageBitLockerCOffersNewVolumeOnly(t *testing.T) {
 	}
 }
 
-// The observation reports each drive it leaves out, so an empty list can name
-// its cause (emptyStorageBlock).
+// The observation reports each drive it leaves out, so the shell can name
+// the cause (storageBlockFor).
 func TestNativeConfigurationStorageReportsWhatItDrops(t *testing.T) {
 	c := nativeStorageRow{DriveLetter: "C", DiskGUID: "11111111-1111-1111-1111-111111111111", PartitionGUID: "22222222-2222-2222-2222-222222222222", VolumeStatus: "EncryptionInProgress", ProtectionStatus: "Off", EncryptionPercentage: 40}
 	d := nativeStorageRow{DriveLetter: "D", DiskGUID: c.DiskGUID, PartitionGUID: "33333333-3333-3333-3333-333333333333", VolumeStatus: "FullyDecrypted", ProtectionStatus: "Off"}

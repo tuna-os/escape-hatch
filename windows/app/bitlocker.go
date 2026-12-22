@@ -68,6 +68,12 @@ func classifyBitLockerVolume(volumeStatus, protectionStatus string) string {
 	}
 }
 
+// bitLockerStateOn is SystemInfo.BitLockerOn for a classified state. A volume
+// that Windows is decrypting is on its way to "off", so it does not count.
+func bitLockerStateOn(state string) bool {
+	return state == "on" || state == "encrypting"
+}
+
 // classifyManageBdeStatus applies the same rule to `manage-bde -status`
 // output, the fallback when the BitLocker cmdlets are missing. Output with
 // no conversion status line means the volume has no BitLocker metadata.

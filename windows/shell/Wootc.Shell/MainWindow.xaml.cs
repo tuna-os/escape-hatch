@@ -781,7 +781,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         _ = DiscardInstallGrantAsync();
     }
 
-    // The drives the engine offers, or why it offers none.
+    // The drives the engine offers, and why none can be used.
     private void ShowStorage(ConsumerConfiguration model)
     {
         StorageChoice.Items.Clear();
