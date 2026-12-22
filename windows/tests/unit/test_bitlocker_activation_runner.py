@@ -84,13 +84,21 @@ class ActivationRunnerTests(unittest.TestCase):
             body = r'''set -euo pipefail
 SCRIPT_DIR="$1/tests/e2e"; ARTIFACT_DIR="$2"; RUN_ID=current-run; case_name="$3"
 source "$SCRIPT_DIR/lib/diagnostics.sh"
+source "$SCRIPT_DIR/lib/gui-session.sh"
 source "$SCRIPT_DIR/lib/fixture-bitlocker.sh"
 date() { cat "$ARTIFACT_DIR/now"; }
 deadline_in() { echo $(( $(date) + $1 )); }
 past_deadline() { [ "$(date)" -ge "$1" ]; }
 sleep() { echo $(( $(date) + $1 )) > "$ARTIFACT_DIR/now"; }
-info() { :; }; pass() { :; }; fail() { :; }; infra_fail() { :; }
-qga_windows_probe() { [ "$case_name" != wrong-identity ]; }
+info() { :; }; pass() { :; }; fail() { :; }; infra_fail() { echo "$*" >> "$ARTIFACT_DIR/refusals"; }
+qga_windows_probe() {
+ echo probe >> "$ARTIFACT_DIR/probes"
+ case "$case_name" in
+   wrong-identity) return 1 ;;
+   missed-identity) [ "$(wc -l < "$ARTIFACT_DIR/probes")" -ge 2 ] ;;
+ esac
+}
+qga_restart_windows() { :; }
 qga_powershell() {
  remaining=$((120-$(date)))
  [ "$WOOTC_QGA_CALL_TIMEOUT" -le "$remaining" ] || return 90
@@ -125,6 +133,7 @@ qga_powershell() {
    if [ "$case_name" = missing-receipt ]; then echo 'guest-ping alive'; else cat "$ARTIFACT_DIR/receipt"; fi
  else return 99; fi
 }
+wootc_gui_configure "$SCRIPT_DIR" qga_powershell qga_windows_probe qga_restart_windows
 bitlocker_prepare_fixture 20
 echo SCHEDULED
 '''
@@ -143,6 +152,20 @@ echo SCHEDULED
         # E2E 39974443063: the activation's copy of the recovery key outlived
         # it on the unencrypted volume. It is removed once, after activation.
         self.assertEqual(files['retired'].splitlines(), ['retired'])
+
+    def test_one_missed_identity_answer_does_not_end_the_activation(self):
+        # media-writer#223: the probe gets 5 s at most, so one miss says nothing.
+        result, files = self.run_case('missed-identity')
+        self.assertEqual(result.returncode, 0, files.get('refusals', result.stderr))
+        self.assertIn('SCHEDULED', result.stdout)
+        self.assertEqual(files['activated'].splitlines(), ['called'])
+
+    def test_a_guest_that_never_identifies_itself_is_a_named_refusal(self):
+        result, files = self.run_case('wrong-identity')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertGreater(len(files['probes'].splitlines()), 1)
+        self.assertIn('Windows identity', files['refusals'])
+        self.assertNotIn('activated', files)
 
     def test_the_deployers_own_handoff_is_kept(self):
         # A handoff present before activation is the deployer's kept copy

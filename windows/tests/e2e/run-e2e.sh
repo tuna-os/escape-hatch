@@ -1114,6 +1114,30 @@ qga_sync_oem() {
     pass "OEM payload refreshed through QGA (RunId $want_run_id confirmed in guest)"
 }
 
+# Clear the old barrier markers and start the setup, on the freshly booted
+# guest. Both calls were bare, with the default 60 s. Run 48860901034 ended
+# el10-gnome-win10pro with only `return $?` (exit 124) at the payload refresh,
+# whose own calls are all guarded, so one of these two timed out (#223). Give
+# them the reset's budget and name the call that stops. Neither is replayed: a
+# start that timed out may have started, and a second setup would write the
+# same files.
+oem_setup_start() {
+    local budget="${WOOTC_E2E_RESET_TIMEOUT:-300}" rc=0
+    step "Clearing the old OEM barrier markers..."
+    WOOTC_QGA_CALL_TIMEOUT="$budget" qga_powershell '@("C:\OEM\e2e-setup-complete.txt","C:\OEM\e2e-setup-failed.txt","C:\OEM\e2e-snapshot-complete.txt") | Where-Object { Test-Path -LiteralPath $_ } | ForEach-Object { Remove-Item -LiteralPath $_ -Force }' >/dev/null || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        infra_fail "OEM start: could not clear the old barrier markers in Windows (exit $rc, budget ${budget}s)"
+        return 1
+    fi
+    step "Launching the OEM setup in Windows..."
+    WOOTC_QGA_CALL_TIMEOUT="$budget" qga_powershell "Start-Process -FilePath 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe' -ArgumentList @('-NoLogo','-NoProfile','-ExecutionPolicy','Bypass','-File','C:\\OEM\\run-wootc-e2e.ps1') -WindowStyle Hidden" >/dev/null || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        infra_fail "OEM start: Windows did not confirm that the setup process started (exit $rc, budget ${budget}s)"
+        return 1
+    fi
+    pass "OEM setup process started through QGA as SYSTEM"
+}
+
 # `--skip-install` is a new deployment attempt on an existing disposable
 # Windows installation.  Reset just the handoff-owned guest state so failures
 # cannot leak root.disk/root.vhdx, failure markers, or a still-running setup
@@ -3944,9 +3968,7 @@ if [ "$OFFLINE" = true ]; then
     offline_stage_bundle || { capture_vm_diagnostics; exit 1; }
 fi
 
-qga_powershell '@("C:\OEM\e2e-setup-complete.txt","C:\OEM\e2e-setup-failed.txt","C:\OEM\e2e-snapshot-complete.txt") | Where-Object { Test-Path -LiteralPath $_ } | ForEach-Object { Remove-Item -LiteralPath $_ -Force }' >/dev/null
-qga_powershell "Start-Process -FilePath 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe' -ArgumentList @('-NoLogo','-NoProfile','-ExecutionPolicy','Bypass','-File','C:\\OEM\\run-wootc-e2e.ps1') -WindowStyle Hidden" >/dev/null
-pass "OEM setup process started through QGA as SYSTEM"
+oem_setup_start || { capture_vm_diagnostics; exit 1; }
 
 # The OEM wrapper deliberately pauses after staging BootNext. Do not permit
 # its first deployer reboot until a reusable, crash-consistent VM snapshot is
