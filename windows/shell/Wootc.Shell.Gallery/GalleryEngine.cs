@@ -141,7 +141,7 @@ internal sealed class GallerySession(GalleryConnector gallery, ConnectRequest re
         grant.DeleteRootDisk = plan.DeleteRootDisk; grant.RemovePartition = plan.RemovePartition;
         return Task.FromResult(grant);
     }
-    public Task ConfirmMaintenanceAsync(NativeMaintenanceGrant grant, CancellationToken cancellationToken) => Task.FromException(Refused("remove or repair anything"));
+    public Task<string?> ConfirmMaintenanceAsync(NativeMaintenanceGrant grant, CancellationToken cancellationToken) => Task.FromException<string?>(Refused("remove or repair anything"));
 
     public Task<NativeVMStatus> ReadVMStatusAsync(CancellationToken cancellationToken) =>
         Task.FromResult(gallery.Results("native-vm")[1].Deserialize<NativeVMStatus>()!);

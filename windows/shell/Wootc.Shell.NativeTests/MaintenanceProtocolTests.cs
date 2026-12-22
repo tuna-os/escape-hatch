@@ -123,8 +123,13 @@ public sealed class MaintenanceProtocolTests
         })
             Assert.Throws<InvalidDataException>(() => Decode<NativeMaintenanceGrant>("PrepareNativeMaintenance", refused));
         Assert.Throws<InvalidDataException>(() => Decode<NativeMaintenanceGrant>("PrepareNativeMaintenance", grant, brand: "another"));
-        using var notNull = JsonDocument.Parse("{}");
-        Assert.Throws<InvalidDataException>(() => NativeProtocol.DecodeResult<object?>("ConfirmNativeMaintenance", notNull.RootElement, "wootc"));
+        foreach (string refused in new[] { "{}", "\"\"", "7", "true", $"\"{new string('x', 1025)}\"" })
+        {
+            using var result = JsonDocument.Parse(refused);
+            Assert.Throws<InvalidDataException>(() => NativeProtocol.DecodeResult<string?>("ConfirmNativeMaintenance", result.RootElement, "wootc"));
+        }
+        using var nothing = JsonDocument.Parse("null");
+        Assert.Null(NativeProtocol.DecodeResult<string?>("ConfirmNativeMaintenance", nothing.RootElement, "wootc"));
     }
 
     private sealed class Duplex(Stream input, Stream output) : Stream
@@ -172,11 +177,11 @@ public sealed class MaintenanceProtocolTests
         Assert.Equal(["action", "deleteRootDisk", "removePartition"], plan!.Value.EnumerateObject().Select(property => property.Name));
         var grant = await preparing;
         var confirming = session.ConfirmMaintenanceAsync(grant, deadline.Token);
-        var consent = await Answer("ConfirmNativeMaintenance", "null");
+        var consent = await Answer("ConfirmNativeMaintenance", "\"synthetic notice\"");
         Assert.Equal(["kind", "protocolVersion", "session", "brandId", "intentId", "action"], consent!.Value.EnumerateObject().Select(property => property.Name));
         Assert.Equal("confirm-maintenance", consent.Value.GetProperty("kind").GetString());
         Assert.Equal("fedcba9876543210fedcba9876543210", consent.Value.GetProperty("intentId").GetString());
-        await confirming;
+        Assert.Equal("synthetic notice", await confirming);
         Assert.Equal("rpc-maintenance-plan", NativeEngineSession.RpcStage("PrepareNativeMaintenance"));
         Assert.Equal("rpc-maintenance-consent", NativeEngineSession.RpcStage("ConfirmNativeMaintenance"));
         Assert.Equal("rpc-boot-check", NativeEngineSession.RpcStage("InspectBoot"));

@@ -99,13 +99,13 @@ func collectPrograms() error { return nil }
 // uninstallDisplayNames reads the Windows uninstall keys; elsewhere there are none.
 func uninstallDisplayNames() []string { return nil }
 
-func collectSessions() ([]SessionCandidate, error)                { return nil, nil }
-func sessionCandidates() ([]SessionCandidate, error)              { return nil, nil }
-func exportSession(string, string, bool) error                    { return nil }
-func uninstall(ctx context.Context) error                         { return nil }
-func uninstallWith(ctx context.Context, o UninstallOptions) error { return nil }
-func getUninstallInfo() UninstallInfo                             { return UninstallInfo{Found: false} }
-func rebootWindows() error                                        { return fmt.Errorf("reboot not available on %s", runtime.GOOS) }
+func collectSessions() ([]SessionCandidate, error)                          { return nil, nil }
+func sessionCandidates() ([]SessionCandidate, error)                        { return nil, nil }
+func exportSession(string, string, bool) error                              { return nil }
+func uninstall(ctx context.Context) (string, error)                         { return "", nil }
+func uninstallWith(ctx context.Context, o UninstallOptions) (string, error) { return "", nil }
+func getUninstallInfo() UninstallInfo                                       { return UninstallInfo{Found: false} }
+func rebootWindows() error                                                  { return fmt.Errorf("reboot not available on %s", runtime.GOOS) }
 
 // wootcDir returns the wootc data directory.
 // On non-Windows this points to /tmp/wootc for dev/testing.

@@ -24,6 +24,7 @@ type fakeMaintenanceMachine struct {
 	userErr     error
 	ran         []NativeMaintenancePlan
 	runErr      error
+	notice      string
 	inspections int
 }
 
@@ -41,9 +42,9 @@ func (machine *fakeMaintenanceMachine) host() *nativeMaintenanceHost {
 		},
 		verdict:        func() RecoveryVerdict { return machine.verdict },
 		revalidateUser: func() error { return machine.userErr },
-		run: func(plan NativeMaintenancePlan) error {
+		run: func(plan NativeMaintenancePlan) (string, error) {
 			machine.ran = append(machine.ran, plan)
-			return machine.runErr
+			return machine.notice, machine.runErr
 		},
 	}
 }
@@ -301,6 +302,28 @@ func TestNativeInstallSessionMaintenanceRevalidatesBeforeItRuns(t *testing.T) {
 	}
 }
 
+// #602: a removal that kept an Apps entry says so; any other finished action
+// answers null, as before.
+func TestNativeInstallSessionMaintenanceReportsTheRemovalNotice(t *testing.T) {
+	for _, notice := range []string{"", "synthetic notice"} {
+		machine := installedMachine()
+		machine.notice = notice
+		server := maintenanceServer(machine)
+		result, failure := maintenanceCall(server, "PrepareNativeMaintenance", `{"action":"uninstall"}`)
+		if failure != nil {
+			t.Fatalf("plan refused: %+v", failure)
+		}
+		result, failure = maintenanceCall(server, "ConfirmNativeMaintenance", maintenanceConfirmation(result.(NativeMaintenanceGrant)))
+		var want any
+		if notice != "" {
+			want = notice
+		}
+		if failure != nil || result != want {
+			t.Errorf("notice %q: got %#v, %+v", notice, result, failure)
+		}
+	}
+}
+
 func TestNativeInstallSessionMaintenanceRefusalsRunNothing(t *testing.T) {
 	machine := installedMachine()
 	machine.boot.CanRepairBoot = false
@@ -326,17 +349,21 @@ func TestNativeMaintenanceAuthorizationIsSingleUse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if authority.confirm([]byte(`{}`)) == nil {
+	confirm := func(data string) error {
+		_, err := authority.confirm([]byte(data))
+		return err
+	}
+	if confirm(`{}`) == nil {
 		t.Fatal("a malformed confirmation was accepted")
 	}
-	if authority.confirm([]byte(maintenanceConfirmation(grant))) == nil || len(machine.ran) != 0 {
+	if confirm(maintenanceConfirmation(grant)) == nil || len(machine.ran) != 0 {
 		t.Fatal("the intent survived its first attempt")
 	}
 	authority, grant, _ = machine.host().prepare(NativeMaintenancePlan{Action: "restore-windows-boot"})
-	if err := authority.confirm([]byte(maintenanceConfirmation(grant))); err != nil || len(machine.ran) != 1 {
+	if err := confirm(maintenanceConfirmation(grant)); err != nil || len(machine.ran) != 1 {
 		t.Fatalf("a fresh intent was refused: %v", err)
 	}
-	if authority.confirm([]byte(maintenanceConfirmation(grant))) == nil || len(machine.ran) != 1 {
+	if confirm(maintenanceConfirmation(grant)) == nil || len(machine.ran) != 1 {
 		t.Fatal("a used intent ran again")
 	}
 }
