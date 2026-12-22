@@ -268,11 +268,29 @@ func pin(t *testing.T, c *Catalog, id string) {
 	e.Installer = json.RawMessage(ohioPinJSON)
 }
 
-// The download page's recommendation is in the catalog output once it has a
-// pinned installer image, although builder-config configures no Tuna desktop
-// (tuna-os/escape-hatch#528). The pin here is a test pin. This proves the rule,
-// not that the published catalog carries a pin for the target: until it does,
-// the app does not offer the target.
+// The published catalog, with no test pin added, offers the download page's
+// recommendation (tuna-os/escape-hatch#528).
+func TestEmbeddedCatalogOffersRecommendedTarget(t *testing.T) {
+	c := embeddedOrFail(t)
+	tg, ok := c.Lookup(recommendedTarget)
+	if !ok || tg.Installer == nil {
+		t.Fatalf("recommended target not offered with an installer image: %+v %v", tg, ok)
+	}
+	for _, d := range c.Model().Desktops {
+		if d.ID == "tuna" {
+			if d.Label == "" || d.Label == d.ID || d.Description == "" {
+				t.Fatalf("Tuna has no label or description: %+v", d)
+			}
+			return
+		}
+	}
+	t.Fatal("Tuna is not in the desktop list")
+}
+
+// A target with a pinned installer image is in the catalog output although
+// builder-config configures no Tuna desktop. The pin here is a test pin, so
+// this proves the rule whatever the published catalog carries;
+// TestEmbeddedCatalogOffersRecommendedTarget covers the published pin.
 func TestRecommendedTargetOffered(t *testing.T) {
 	c := embeddedOrFail(t)
 	pin(t, c, recommendedTarget)

@@ -73,6 +73,11 @@ jobs:
             --prior app/public/catalog-snapshot.json --output "$SNAPSHOT" \
             2> >(tee "$RUNNER_TEMP/generator.log" >&2)
 
+      # The generator does not write `installer`. Before the comparison, so an
+      # otherwise unchanged snapshot still compares equal.
+      - name: Keep the installer-image pins
+        run: python3 scripts/carry-installer-pins.py app/public/catalog-snapshot.json "$SNAPSHOT"
+
       - name: Compare with the current snapshot
         id: compare
         run: |
