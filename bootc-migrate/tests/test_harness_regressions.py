@@ -749,15 +749,13 @@ class FailedUnitAllowances(unittest.TestCase):
 
     HEALTH = (ROOT / "tests/e2e-health.sh").read_text()
 
-    def test_the_exception_is_narrow(self):
-        block = self.HEALTH[self.HEALTH.index("target_id=$(") : self.HEALTH.index("permitted=0")]
-        # Only geoclue, only a timeout, only a Dakota image, and it says so.
-        self.assertIn('[ "$unit" = geoclue.service ]', block)
-        self.assertIn("systemctl show -p Result --value geoclue.service", block)
-        self.assertIn("= timeout ]", block)
-        self.assertIn("*dakota*)", block)
-        self.assertIn("WARNING:", block)
-        self.assertIn("#368", block)
+    def test_the_failed_units_block_has_no_geoclue_exception(self):
+        # A geoclue timeout must fail the cell, or green cells cannot show
+        # that the GLib deadlock behind it is gone (GNOME/glib#4078).
+        block = self.HEALTH[
+            self.HEALTH.index("for unit in $failed_units; do") : self.HEALTH.index("permitted=0")
+        ]
+        self.assertNotIn("geoclue", block)
         self.assertNotIn('DEFAULT_ALLOWED_FAILED_UNITS="geoclue', self.HEALTH)
 
     def run_failed_units_check(
@@ -855,13 +853,13 @@ journalctl() {{
             # label, os-release, {unit: Result}, {unit: journal}, expected_rc,
             # expect_warning, expected_fail_units
             (
-                "dakota geoclue timeout is warned and not counted",
+                "dakota geoclue timeout fails",
                 'ID="bluefin-dakota"\n',
                 {"geoclue.service": "timeout"},
                 {},
-                0,
-                True,
-                [],
+                1,
+                False,
+                ["geoclue.service"],
             ),
             (
                 "dakota geoclue core-dump still fails",
@@ -918,13 +916,13 @@ journalctl() {{
                 ["power-profiles-daemon.service"],
             ),
             (
-                "dakota geoclue timeout alongside another failed unit warns and still fails",
+                "dakota geoclue timeout alongside another failed unit fails for both",
                 'ID="bluefin-dakota"\n',
                 {"geoclue.service": "timeout", "gdm.service": "exit-code"},
                 {},
                 1,
-                True,
-                ["gdm.service"],
+                False,
+                ["geoclue.service", "gdm.service"],
             ),
             (
                 "podman busy metacopy probe is warned and not counted",

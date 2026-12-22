@@ -18,10 +18,6 @@
 # nfs-server.service and fixes both paths. Remove these entries when
 # dakota:stable contains it.
 #
-# geoclue.service: tests/e2e-health.sh does not count it when it timed out on
-# a Dakota image (the lock-order bug tuna-os/bootc-migrate#368); it prints a
-# WARNING line instead. Any other geoclue failure still fails the cell.
-#
 # podman-clean-transient.service: tests/e2e-health.sh does not count an
 # exit-code failure whose journal shows podman's busy metacopy-check unlinkat
 # (projectbluefin/media-writer#529); it prints a WARNING line instead. Any
