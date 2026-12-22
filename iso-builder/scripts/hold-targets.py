@@ -9,7 +9,7 @@ target without a receipt. Nothing else in the snapshot changes.
 
 To bring one target back, delete its line from held-targets.json after its live
 overlay carries a fixed installer, and import a new snapshot. The target is then
-offered through Escape Hatch, and in the browser once a new receipt qualifies it.
+offered through the desktop app, and in the browser once a new receipt qualifies it.
 
 Usage:
   hold-targets.py <catalog-snapshot.json>     (rewritten in place)
