@@ -8,14 +8,13 @@
 # Kernel cmdline args:
 #   wootc.image=ghcr.io/tuna-os/yellowfin:gnome   (required)
 #   wootc.hostname=myhost                          (optional, default: tunaos)
-#   wootc.debug                                     (optional, drops to shell)
 #   wootc.filesystem=xfs|btrfs|ext4                (optional, default: xfs for EL10, btrfs for Fedora)
 #   wootc.luks=none|luks-passphrase|tpm2-luks       (optional)
 #   wootc.luks-passphrase=...                        (optional)
 #   wootc.bootloader=grub2|systemd                   (optional)
 #   wootc.composefs=0|1                              (optional)
 #   wootc.require_bundle=1                           (optional, signed custom image: install only the app's checked bundle)
-#   wootc.debug                                      (optional, drops to shell)
+#   wootc.debug                                      (optional, shell on failure, takes the staged debug SSH key)
 #   wootc.debug_ssh_key=<base64 pubkey>              (optional, enables root SSH)
 
 set -Eeuo pipefail

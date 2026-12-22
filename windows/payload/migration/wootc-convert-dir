@@ -142,7 +142,7 @@ if [[ "$file_count" -eq 0 ]]; then
     exit 2
 fi
 
-# 1. Copy Windows → native staging (resumable on re-run).
+# 1. Copy Windows → native staging (resumable on re-run when rsync is there).
 #
 # --safe-links + Windows-cruft excludes: a Windows user profile is full of
 # NTFS reparse junctions for XP-era path compatibility — Documents\My Music
