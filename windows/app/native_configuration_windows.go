@@ -19,7 +19,7 @@ func observeWindowsNativeConfiguration(ctx context.Context, selectedRoot string,
 			var failure *nativeStorageObservationFailure
 			if !errors.As(resultErr, &failure) {
 				state := nativeStorageContextState(ctx)
-				failure = &nativeStorageObservationFailure{ExitCode: -1, Phase: "no-child-phase-observed", AuditStage: "not-started", ContextState: state, DeadlineExceeded: state == "deadline"}
+				failure = &nativeStorageObservationFailure{ExitCode: -1, Phase: "no-child-phase-observed", AuditStage: "not-started", ContextState: state, DeadlineExceeded: state == "deadline", cause: resultErr.Error()}
 			}
 			failure.CallPhase, failure.CallMilliseconds, failure.PhaseTimings = timing.finish()
 			resultErr = failure

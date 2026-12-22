@@ -74,11 +74,11 @@ func serveNativeSession(ctx context.Context, sourcePID uint32, session, purpose 
 	if !thenInstall {
 		return serveNativeConnection(ctx, source, engine, account, enginePath, `\\.\pipe\wootc-preview-`+session, session, "", purpose, 15*time.Second, ctx, nil)
 	}
-	exit := newNativeExitRecorder(e2eDrivePath(nativeExitRecordName), session)
+	exit := newNativeExitRecorder(e2eDrivePath(nativeExitRecordName), session, source.checkAlive)
 	return runNativeSessions(ctx,
-		func(ctx context.Context) error {
+		exit.watchAssessment(func(ctx context.Context) error {
 			return serveNativeConnection(ctx, source, engine, account, enginePath, `\\.\pipe\wootc-preview-`+session, session, "", "", 15*time.Second, ctx, nil)
-		},
+		}),
 		func(ctx, connect context.Context) error {
 			exit.reach(nativeExitWaiting)
 			// A shell that exits ends the wait at once.
@@ -206,6 +206,7 @@ func serveNativeConnection(ctx context.Context, source, engine *nativeProcessPee
 	var selectedFound bool
 	err = prepareNativeAssessment(startupCtx, hello, connection, func(readCtx context.Context) (bool, error) {
 		_, root, found, err := selectWindowsStatusState(readCtx, true)
+		exit.because(err) // the startup answers with one general sentence
 		if err == nil {
 			selectedRoot, selectedFound = root, found
 		}
@@ -224,7 +225,11 @@ func serveNativeConnection(ctx context.Context, source, engine *nativeProcessPee
 		}
 		validateSelection := func(readCtx context.Context) error {
 			_, root, currentFound, err := selectWindowsStatusState(readCtx, true)
-			if err != nil || currentFound != selectedFound || root != selectedRoot {
+			if err != nil {
+				// The response stays general; the exit record keeps the cause.
+				return fmt.Errorf("native installation observation changed: %w", err)
+			}
+			if currentFound != selectedFound || root != selectedRoot {
 				return fmt.Errorf("native installation observation changed")
 			}
 			return nil

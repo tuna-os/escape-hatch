@@ -37,24 +37,6 @@ func (b *boundedNativeOutput) Write(p []byte) (int, error) {
 	return b.buffer.Write(p)
 }
 
-type nativeStorageObservationFailure struct {
-	PreparedParentExited, PreparedJobDrained, PreparedStreamsDrained, PreparedForcedCleanup bool
-	ExitCode                                                                                int
-	Stdout, Stderr                                                                          []byte
-	Phase, AuditStage, ContextState                                                         string
-	CommandAttempted, CommandStarted, WaitCompleted                                         bool
-	CommandPID                                                                              int
-	DeadlineExceeded                                                                        bool
-	AuditMilliseconds, CommandMilliseconds                                                  int64
-	CallPhase                                                                               string
-	CallMilliseconds                                                                        int64
-	PhaseTimings                                                                            map[string]int64
-}
-
-func (e *nativeStorageObservationFailure) Error() string {
-	return "storage observation command refused"
-}
-
 // Only fixed enums and bounded process/timing facts cross the authenticated
 // current-response boundary. Captured command text/streams never leave here.
 func (e *nativeStorageObservationFailure) nativeConfigurationDiagnostic() any {

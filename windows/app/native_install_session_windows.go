@@ -47,10 +47,10 @@ func newWindowsNativeInstallPrepare(ctx context.Context, app *App, user *nativeO
 			return nil, NativeInstallGrant{}, err
 		}
 		// The authorization answers a failed validation or observation with
-		// one general sentence. The exit record also keeps the cause.
-		var cause error
+		// one general sentence, here and again at the confirmation. The exit
+		// record also keeps the cause.
 		revalidate := func() (err error) {
-			defer func() { cause = err }()
+			defer func() { exit.because(err) }()
 			readCtx, cancel := context.WithTimeout(ctx, nativeConfigurationBudget)
 			defer cancel()
 			if err := selection(readCtx); err != nil {
@@ -63,14 +63,12 @@ func newWindowsNativeInstallPrepare(ctx context.Context, app *App, user *nativeO
 			return binding.unchangedIn(current, validated)
 		}
 		validate := func(config InstallConfig) error {
-			_, cause = app.validateInstallConfigWith(config, systemInfo)
-			return cause
+			_, err := app.validateInstallConfigWith(config, systemInfo)
+			exit.because(err)
+			return err
 		}
 		authority, err := prepareNativeInstallAuthorization(user, session, brand, validated, validate, revalidate)
 		if err != nil {
-			if cause != nil {
-				exit.refuse(fmt.Errorf("%w: %w", err, cause))
-			}
 			return nil, NativeInstallGrant{}, err
 		}
 		info := systemInfo()

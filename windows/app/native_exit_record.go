@@ -2,9 +2,13 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -47,14 +51,16 @@ type nativeExitRecorder struct {
 	stage         string
 	final         bool
 	secrets       []string
+	cause         error        // see because
+	shell         func() error // an error once the shell process is gone
 }
 
 // newNativeExitRecorder returns nil outside E2E drive mode.
-func newNativeExitRecorder(path, session string) *nativeExitRecorder {
+func newNativeExitRecorder(path, session string, shell func() error) *nativeExitRecorder {
 	if os.Getenv("WOOTC_E2E_DRIVE") != "1" {
 		return nil
 	}
-	return &nativeExitRecorder{path: path, session: session, stage: nativeExitWaiting}
+	return &nativeExitRecorder{path: path, session: session, stage: nativeExitWaiting, shell: shell}
 }
 
 // hide keeps these values out of every later text.
@@ -69,6 +75,9 @@ func (recorder *nativeExitRecorder) hide(secrets ...string) {
 			recorder.secrets = append(recorder.secrets, secret)
 		}
 	}
+	// Longest first: one secret can contain another, and removing the short
+	// one first would leave the rest of the long one.
+	sort.Slice(recorder.secrets, func(i, j int) bool { return len(recorder.secrets[i]) > len(recorder.secrets[j]) })
 }
 
 // reach records progress. Nothing follows the first refusal, failure or end.
@@ -83,46 +92,118 @@ func (recorder *nativeExitRecorder) reach(stage string) {
 	}
 }
 
+// because keeps the cause that a later general sentence hides, for example
+// "native install observations changed". A nil error clears it.
+func (recorder *nativeExitRecorder) because(err error) {
+	if recorder == nil {
+		return
+	}
+	recorder.mu.Lock()
+	defer recorder.mu.Unlock()
+	recorder.cause = err
+}
+
 // refuse records why the plan check refused, or why a granted plan did not
-// start: that one keeps its stage.
+// start: that one keeps its stage. A check that was cancelled refused nothing,
+// so it keeps its stage too.
 func (recorder *nativeExitRecorder) refuse(err error) {
 	if recorder == nil || err == nil {
 		return
 	}
 	recorder.mu.Lock()
 	defer recorder.mu.Unlock()
-	if recorder.final {
-		return
+	err = recorder.withCause(err)
+	switch {
+	case nativeExitCancelled(err):
+		recorder.finish(recorder.stage, recorder.withShell(err))
+	case recorder.stage == nativeExitPlanGranted || recorder.stage == nativeExitConfirmed:
+		recorder.finish(recorder.stage, err)
+	default:
+		recorder.finish(nativeExitPlanRefused, err)
 	}
-	stage := nativeExitPlanRefused
-	if recorder.stage == nativeExitPlanGranted || recorder.stage == nativeExitConfirmed {
-		stage = recorder.stage
+}
+
+// watchAssessment records a failed assessment before runNativeSessions sees
+// it and cancels the install. An assessment that was itself cancelled did not
+// fail: the install session ended first.
+func (recorder *nativeExitRecorder) watchAssessment(assessment func(context.Context) error) func(context.Context) error {
+	return func(ctx context.Context) error {
+		err := assessment(ctx)
+		if recorder != nil && err != nil && ctx.Err() == nil {
+			recorder.mu.Lock()
+			defer recorder.mu.Unlock()
+			recorder.finish(recorder.stage, recorder.withShell(fmt.Errorf("the assessment session failed: %w", err)))
+		}
+		return err
 	}
-	recorder.final = true
-	recorder.write(stage, err.Error())
 }
 
 // end records what the install connection returned. A close without an error
 // is normal only after the confirmation; before it, the text says where the
-// shell gave up.
+// shell gave up. A shell process that is gone is named in every case.
 func (recorder *nativeExitRecorder) end(err error) {
 	if recorder == nil {
 		return
 	}
 	recorder.mu.Lock()
 	defer recorder.mu.Unlock()
+	if err != nil {
+		err = recorder.withCause(err)
+	}
+	err = recorder.withShell(err)
+	switch {
+	case err != nil:
+		recorder.finish(recorder.stage, err)
+	case recorder.stage == nativeExitConfirmed:
+		recorder.finish(nativeExitEnded, nil)
+	default:
+		recorder.finish(nativeExitEnded, errors.New("the shell closed the install session before a confirmation; last stage: "+recorder.stage))
+	}
+}
+
+func (recorder *nativeExitRecorder) withCause(err error) error {
+	if recorder.cause == nil || errors.Is(err, recorder.cause) {
+		return err
+	}
+	return fmt.Errorf("%w: %w", err, recorder.cause)
+}
+
+// withShell puts the end of the shell process, if it has ended, before what
+// that looked like to the engine: a cancelled read, a broken pipe or a close.
+func (recorder *nativeExitRecorder) withShell(err error) error {
+	if recorder.shell == nil {
+		return err
+	}
+	gone := recorder.shell()
+	switch {
+	case gone == nil:
+		return err
+	case err == nil:
+		return fmt.Errorf("the shell process: %w", gone)
+	}
+	return fmt.Errorf("the shell process: %w; %w", gone, err)
+}
+
+// finish writes the one refusal, failure or end that is kept.
+func (recorder *nativeExitRecorder) finish(stage string, err error) {
 	if recorder.final {
 		return
 	}
 	recorder.final = true
-	switch {
-	case err != nil:
-		recorder.write(recorder.stage, err.Error())
-	case recorder.stage == nativeExitConfirmed:
-		recorder.write(nativeExitEnded, "")
-	default:
-		recorder.write(nativeExitEnded, "the shell closed the install session before a confirmation; last stage: "+recorder.stage)
+	text := ""
+	if err != nil {
+		text = err.Error()
+		var failure *nativeStorageObservationFailure
+		if errors.As(err, &failure) {
+			text += " " + failure.exitFacts()
+		}
 	}
+	recorder.write(stage, text)
+}
+
+func nativeExitCancelled(err error) bool {
+	var failure *nativeStorageObservationFailure
+	return errors.Is(err, context.Canceled) || (errors.As(err, &failure) && failure.ContextState == "canceled")
 }
 
 var nativeExitSID = regexp.MustCompile(`S-1-[0-9-]+`)

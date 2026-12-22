@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -61,6 +62,35 @@ func TestNativeInstallSessionActualOneShotAuthority(t *testing.T) {
 		}
 		if _, failure := server.dispatch(context.Background(), jsonrpcRequest{Method: "ConfirmNativeInstall", Params: confirmation(grant.IntentID)}); failure == nil || len(starts) != 1 {
 			t.Fatal("a consumed intent started again")
+		}
+	})
+	t.Run("exit-record-keeps-the-cause-of-a-changed-observation", func(t *testing.T) {
+		for _, failAt := range []int{1, 2} { // the plan check, the confirmation
+			recorder, path := exitRecorderForTest(t)
+			var starts []InstallConfig
+			calls := 0
+			server := newServer(func() (err error) {
+				defer func() { recorder.because(err) }()
+				if calls++; calls == failAt {
+					return errors.New("disk swapped")
+				}
+				return nil
+			}, &starts)
+			server.installSession.withExitRecord(recorder)
+			stage := nativeExitPlanRefused
+			var failure *jsonrpcError
+			if failAt == 1 {
+				failure = dispatchInstall(server, "PrepareNativeInstall", nativeInstallPlanFixture)
+			} else {
+				stage = nativeExitPlanGranted
+				failure = dispatchInstall(server, "ConfirmNativeInstall", string(confirmation(grantOf(t, server).IntentID)))
+			}
+			if failure == nil || strings.Contains(failure.Message, "swapped") || len(starts) != 0 {
+				t.Fatalf("response %+v, starts %d", failure, len(starts))
+			}
+			if record := readExitRecord(t, path); record.Stage != stage || !strings.Contains(record.Error, "disk swapped") {
+				t.Fatalf("record %+v", record)
+			}
 		}
 	})
 	for name, mutate := range map[string]func(NativeInstallGrant) json.RawMessage{
