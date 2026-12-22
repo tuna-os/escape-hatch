@@ -97,24 +97,30 @@ native_proof_capture_linux() {
 native_proof_capture_return() {
     native_proof_enabled || return 0
     [ -s "$NATIVE_PROOF_DIR/installed-boot-observation.json" ] || { fail "Native proof lacks prior Linux observation"; return 1; }
-    qga_windows_probe && gui_wait_interactive_session || return 1
+    gui_wait_interactive_session || return 1
     native_proof_observe_return install-confirmation installed-boot-summary windows-return
 }
 
 native_proof_observe_return() {
-    native_proof_schedule return || return 1
+    native_proof_schedule return || { fail "Native return observer could not be scheduled"; return 1; }
     # lib/standard-user.sh is loaded only on standard-account runs.
     if [ "${STANDARD_USER:-false}" = true ]; then
         standard_user_keyboard_launch wootc-e2e-return || { fail "Standard account: could not reopen the app from the Run box"; return 1; }
     fi
-    local deadline state journey suffix
+    local deadline state journey suffix rc
     deadline=$(deadline_in 240)
     state=""
     while ! past_deadline "$deadline"; do
         # A standard account's reopened app asks for the administrator again.
         if [ "${STANDARD_USER:-false}" = true ]; then standard_user_answer_uac || true; fi
         state=$(qga_powershell '$d="'"$NATIVE_PROOF_GUEST"'"; if (Test-Path "$d\return.error") { Get-Content "$d\return.error" -Raw; exit 1 }; if (Test-Path "$d\return.done") { "observed" }' 2>/dev/null) || {
-            fail "Native return observer failed: $state"; return 1;
+            rc=$?
+            # The poll is read-only. A call that never reached the guest or
+            # ran out of time is not the observer's error: ask again (#223).
+            if [ "$rc" -ne "${WOOTC_QGA_TRANSPORT_EXIT:-42}" ] && [ "$rc" -ne 124 ]; then
+                fail "Native return observer failed: $state"; return 1
+            fi
+            state=""
         }
         [ "${state//$'\r'/}" = observed ] && break
         sleep 2
@@ -126,10 +132,14 @@ native_proof_observe_return() {
     fi
     for journey in "$@"; do
         for suffix in uia.json observation.json png; do
-            qga_call read "$NATIVE_PROOF_GUEST\\$journey.$suffix" > "$NATIVE_PROOF_DIR/$journey.$suffix" || return 1
+            qga_read "$NATIVE_PROOF_GUEST\\$journey.$suffix" > "$NATIVE_PROOF_DIR/$journey.$suffix" || {
+                fail "Native return evidence could not be read: $journey.$suffix"; return 1;
+            }
         done
     done
-    qga_call read "$NATIVE_PROOF_GUEST\\windows-current-observation.json" > "$NATIVE_PROOF_DIR/windows-current-observation.json" || return 1
+    qga_read "$NATIVE_PROOF_GUEST\\windows-current-observation.json" > "$NATIVE_PROOF_DIR/windows-current-observation.json" || {
+        fail "Native return evidence could not be read: windows-current-observation.json"; return 1;
+    }
 }
 
 # #270/#276: Windows started after MokManager, before the first Linux boot.
@@ -244,9 +254,15 @@ native_summary_capture() {
     NATIVE_PROOF_DIR="$ARTIFACT_DIR/native-summary"
     NATIVE_PROOF_GUEST="C:\\ProgramData\\wootc-native-summary-$RUN_ID"
     NATIVE_PROOF_TASK="wootc-native-summary-$RUN_ID"
-    python3 "$SCRIPT_DIR/native-proof.py" summary-init "$NATIVE_PROOF_DIR" "$NATIVE_PACKAGE_DIR" "$RUN_ID" "$NATIVE_BUILD" || return 1
-    native_proof_stage_observer || return 1
-    qga_windows_probe && gui_wait_interactive_session || return 1
+    python3 "$SCRIPT_DIR/native-proof.py" summary-init "$NATIVE_PROOF_DIR" "$NATIVE_PACKAGE_DIR" "$RUN_ID" "$NATIVE_BUILD" || {
+        fail "Native installed summary: the proof record could not be created"; return 1;
+    }
+    native_proof_stage_observer || { fail "Native installed summary: the observer could not be staged in Windows"; return 1; }
+    # No identity probe of its own here: the session gate asks until its
+    # deadline and names its refusal. A single 5 s probe in front of it
+    # would end the run without a word when it was missed, before the
+    # BitLocker cell's second boot (#223).
+    gui_wait_interactive_session || return 1
     native_proof_observe_return installed-boot-summary windows-return || return 1
     python3 "$SCRIPT_DIR/native-proof.py" summary "$NATIVE_PROOF_DIR" "$FIRSTBOOT_RECORD_FILE" || {
         fail "Native installed summary differs from independently observed Linux"; return 1;
