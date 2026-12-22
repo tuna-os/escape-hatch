@@ -164,6 +164,59 @@ SCRATCH_LOOP=""
 SCRATCH_IMG=""
 JOURNAL_STREAM_PID=""
 HEARTBEAT_PID=""
+
+# unmount_source <device> [partition prefix]: unmount every mount of the device
+# (or of its partitions), with its children, deepest first.
+unmount_source() {
+    local target
+    awk -v d="$1" -v p="${2:-}" '$1 == d || (p != "" && index($1, p) == 1) {print $2}' /proc/mounts 2>/dev/null \
+        | sort -r | while read -r target; do
+            umount -R "$target" 2>/dev/null || umount -Rl "$target" 2>/dev/null || true
+        done
+}
+
+# unmount_ntfs: release everything that holds a file on /mnt/ntfs open, then
+# unmount it. An attached loop (scratch, root.disk) keeps the volume busy, and
+# a loop that is still mounted or still under a LUKS mapping does not detach.
+# The retries are for a writer that was just stopped (the journal stream).
+# Returns 1 when the volume is still busy; the caller decides what then.
+unmount_ntfs() {
+    local loop holder name target
+    sync || true
+    for loop in $(losetup -ln -O NAME,BACK-FILE 2>/dev/null | awk '$2 ~ /\/mnt\/ntfs\// {print $1}'); do
+        unmount_source "$loop" "${loop}p"
+        for holder in "/sys/class/block/${loop##*/}"/holders/dm-* "/sys/class/block/${loop##*/}"p*/holders/dm-*; do
+            name=$(cat "$holder/dm/name" 2>/dev/null) || continue
+            unmount_source "/dev/mapper/$name"
+            cryptsetup close "$name" 2>/dev/null || true
+        done
+        losetup -d "$loop" 2>/dev/null || true
+    done
+    awk '$2 ~ /^\/mnt\/ntfs\// {print $2}' /proc/mounts 2>/dev/null | sort -r | while read -r target; do
+        umount "$target" 2>/dev/null || umount -l "$target" 2>/dev/null || true
+    done
+    for _ in 1 2 3 4 5; do
+        if umount /mnt/ntfs 2>/dev/null; then return 0; fi
+        sync || true
+        sleep 2
+    done
+    return 1
+}
+
+# Name the holder ON THE SERIAL. The disk post-mortem that could have
+# said what pinned the volume lived in a 14-day artifact and expired
+# before #218 was read; the job log keeps the serial for 90 days.
+report_ntfs_holders() {
+    local line
+    losetup -ln -O NAME,BACK-FILE 2>/dev/null | while read -r line; do
+        err "    holder: loop $line"
+    done
+    awk '$1 ~ /^\/dev\/loop/ || $2 ~ /^\/mnt\/(ntfs|fisherman-target|verify)/ {print $1" on "$2" ("$3")"}' \
+        /proc/mounts 2>/dev/null | while read -r line; do
+        err "    holder: mount $line"
+    done
+}
+
 cleanup() {
     local _rc=$? mount
     wootc_diagnostic_finish "$_rc"
@@ -206,13 +259,18 @@ cleanup() {
     for mount in $(awk '$2 ~ "^/mnt/verify" {print $2}' /proc/mounts 2>/dev/null | sort -r); do
         umount "$mount" 2>/dev/null || true
     done
-    for mount in /mnt/verify /mnt/esp /var/tmp /var/lib/containers /var/fisherman-tmp /mnt/ntfs; do
+    for mount in /mnt/verify /mnt/esp /var/tmp /var/lib/containers /var/fisherman-tmp; do
         mountpoint -q "$mount" 2>/dev/null && umount "$mount" 2>/dev/null || true
     done
     [[ -n "$VERIFY_CRYPT" ]] && cryptsetup close "$VERIFY_CRYPT" 2>/dev/null || true
     [[ -n "$VERIFY_LOOP" ]] && losetup -d "$VERIFY_LOOP" 2>/dev/null || true
     [[ -n "$SCRATCH_LOOP" ]] && losetup -d "$SCRATCH_LOOP" 2>/dev/null || true
     [[ -n "$LOOP_DEV" ]] && losetup -d "$LOOP_DEV" 2>/dev/null || true
+    # Last: the scratch and root.disk loops hold files on this volume open.
+    if mountpoint -q /mnt/ntfs 2>/dev/null && ! unmount_ntfs; then
+        err "  [WARN] /mnt/ntfs is still busy and mounted read-write"
+        report_ntfs_holders
+    fi
     splash_stop
     # On any failure the user must not be left on a frozen "installing"
     # screen. Show the recovery path; technical detail remains in the log.
@@ -227,9 +285,9 @@ cleanup() {
         sleep 6 2>/dev/null || true
     fi
 }
-# Fail with `exit`, never `exec` a shell: exec skips this trap, so the failure
-# is not recorded and the Windows volume stays mounted read-write. In a debug
-# run deploy-hook.sh opens the shell after this script ends.
+# Fail with `exit`, never `exec` a shell: exec skips this trap, which records
+# the failure and unmounts the Windows volume. In a debug run deploy-hook.sh
+# opens the shell after this script ends.
 trap cleanup EXIT
 
 # Name the command that aborts the deploy. `set -e` here is silent, and the
@@ -3980,31 +4038,12 @@ rm -f "$SCRATCH_IMG"
 # /mnt/fisherman-target is not under /mnt/ntfs, so nothing below ever
 # unmounted it. Unmount every mount sourced from an NTFS-backed loop (the
 # whole device or a partition of it), with its children, BEFORE detaching.
-sync || true
-for _lp in $(losetup -ln -O NAME,BACK-FILE 2>/dev/null | awk '$2 ~ /\/mnt\/ntfs\// {print $1}'); do
-    awk -v lp="$_lp" '$1 == lp || index($1, lp "p") == 1 {print $2}' /proc/mounts 2>/dev/null \
-        | sort -r | while read -r _m; do
-            umount -R "$_m" 2>/dev/null || umount -Rl "$_m" 2>/dev/null || true
-        done
-    losetup -d "$_lp" 2>/dev/null || true
-done
-awk '$2 ~ /^\/mnt\/ntfs\// {print $2}' /proc/mounts 2>/dev/null | sort -r | while read -r _m; do
-    umount "$_m" 2>/dev/null || umount -l "$_m" 2>/dev/null || true
-done
+# unmount_ntfs does all of this; cleanup() uses it on every failure too.
 _ntfs_umounted=false
-for _ in 1 2 3 4 5; do umount /mnt/ntfs 2>/dev/null && { _ntfs_umounted=true; break; }; sync; sleep 2; done
+unmount_ntfs && _ntfs_umounted=true
 if [ "$_ntfs_umounted" != true ]; then
     err "  [WARN] /mnt/ntfs still busy after retries; lazy-detaching so the deploy can reboot into Phase 2"
-    # Name the holder ON THE SERIAL. The disk post-mortem that could have
-    # said what pinned the volume lived in a 14-day artifact and expired
-    # before #218 was read; the job log keeps the serial for 90 days.
-    losetup -ln -O NAME,BACK-FILE 2>/dev/null | while read -r _l; do
-        err "    holder: loop $_l"
-    done
-    awk '$1 ~ /^\/dev\/loop/ || $2 ~ /^\/mnt\/(ntfs|fisherman-target|verify)/ {print $1" on "$2" ("$3")"}' \
-        /proc/mounts 2>/dev/null | while read -r _l; do
-        err "    holder: mount $_l"
-    done
+    report_ntfs_holders
     umount -l /mnt/ntfs 2>/dev/null || true
 fi
 

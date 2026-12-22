@@ -221,7 +221,10 @@ consoles, and a shell instead of the auto-return on failure. Normal runs stay
 calm on purpose.
 
 The shell opens after the deployer has saved its logs to `C:\wootc\logs`,
-recorded the failure and unmounted the Windows volume.
+recorded the failure and unmounted the Windows volume. If something still
+holds the volume, the console says that `/mnt/ntfs` is still busy and names the
+holder. Then stop the holder and run `umount /mnt/ntfs` before you turn the
+machine off.
 
 A successful install from a debug run also writes the verbose console
 arguments (such as `console=ttyS0,115200`) into the boot entries of the

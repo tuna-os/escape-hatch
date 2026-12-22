@@ -137,19 +137,31 @@ failing_site() {
 
 # fail_at <cmdline> <site>: fail there under the real EXIT trap. The Windows
 # volume is a directory, and state.json gets the arguments of its writer.
+# From the scratch setup on, a loop holds the scratch image on that volume
+# open, and the volume does not unmount before the loop is detached.
 fail_at() {
-    local vol="$BATS_TEST_TMPDIR/ntfs" code
+    local vol="$BATS_TEST_TMPDIR/ntfs" code loop=""
     rm -rf "$vol"
     mkdir -p "$vol"
+    : >"$BATS_TEST_TMPDIR/loops"
+    case "$2" in
+        no-image | no-root-disk | ntfs-mount) ;;
+        *) loop=/dev/loop7
+            echo "$loop /mnt/ntfs/wootc/cache/deployer-scratch.img" >"$BATS_TEST_TMPDIR/loops" ;;
+    esac
     code=$(printf '%s\n' \
         'err() { log "$@"; }; splash_set() { :; }; splash_stop() { :; }; sleep() { :; }' \
         'wootc_diagnostic_finish() { :; }; journalctl() { echo journal; }; sync() { :; }' \
         'mountpoint() { [[ "$2" == /mnt/ntfs ]]; }' \
-        'umount() { echo "$1" >>/mnt/ntfs/umounted; }' \
+        "LOOPS='$BATS_TEST_TMPDIR/loops'" \
+        'losetup() { case "$1" in -d) sed -i "\\#^$2 #d" "$LOOPS" ;; *) cat "$LOOPS" ;; esac; }' \
+        'umount() { [[ "$1" != /mnt/ntfs || ! -s "$LOOPS" ]] || return 32; echo "$1" >>/mnt/ntfs/umounted; }' \
         'write_ntfs_state() { echo "$1" >/mnt/ntfs/state.json; }' \
         'IMAGE=example.org/os SCRATCH_IMG=/dev/null SPLASH_TTY=/dev/null PERSIST_LOG=""' \
-        'JOURNAL_STREAM_PID="" HEARTBEAT_PID="" VERIFY_CRYPT="" VERIFY_LOOP="" SCRATCH_LOOP="" LOOP_DEV=""'
-        sed -n -e '/^cleanup()/,/^}/p' -e '/^trap cleanup EXIT/p' "$DEPLOY"
+        'JOURNAL_STREAM_PID="" HEARTBEAT_PID="" VERIFY_CRYPT="" VERIFY_LOOP="" LOOP_DEV=""' \
+        "SCRATCH_LOOP='$loop'"
+        sed -n -e '/^unmount_source()/,/^}/p' -e '/^unmount_ntfs()/,/^}/p' \
+            -e '/^report_ntfs_holders()/,/^}/p' -e '/^cleanup()/,/^}/p' -e '/^trap cleanup EXIT/p' "$DEPLOY"
         failing_site "$2"
         # The site must end the run by itself.
         echo 'echo PAST-THE-FAILURE; exit 97')
@@ -167,7 +179,7 @@ fail_at() {
             [ "$(cat "$vol/state.json")" = failed ]
             [ -s "$vol/wootc/logs/deployer-last-journal.log" ]
             [ -s "$vol/wootc/logs/deployer-last-mounts.log" ]
-            grep -qxF "$vol" "$vol/umounted"
+            grep -qxF "$vol" "$vol/umounted" || { echo "the Windows volume stays mounted"; return 1; }
         done
     done
 }
