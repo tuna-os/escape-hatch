@@ -41,6 +41,13 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
   that only root can write. The repair also no longer follows a link at the
   name of its temporary file (Upstream-PR: projectbluefin/media-writer#535).
 
+### Changed
+
+- The image list uses the names that upstream uses. `dakota:stable` is now
+  "Bluefin", `dakota-nvidia:stable` is "Bluefin NVIDIA" and the Fedora-based
+  `bluefin:stable` is "Bluefin Classic". The image references are the same.
+  The messages and the guides use these names too.
+
 ### Added
 
 - `scan --json` carries the verdict (`compatible`, `issues`) and what the move

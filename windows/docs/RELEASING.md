@@ -555,7 +555,7 @@ sets the decision order and verification steps for a bad release.
    off** (alpha) and free space on `C:`. It needs at least 42 GB free for the
    smallest image (a 20 GB Linux disk plus a 22 GB install reserve). Larger
    images need more.
-3. Run the setup, pick Bluefin, set a username + password, and choose
+3. Run the setup, pick Bluefin Classic, set a username + password, and choose
    **Restart and install**. The install creates the Linux disk file and changes
    the boot setup before you choose **Restart now**. Save your work before you restart.
 4. The one-time deployer boot prepares Linux. Windows normally returns after

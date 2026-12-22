@@ -40,7 +40,7 @@ struct WelcomeView: View {
         WizardPage(
             symbol: "sparkles",
             title: Strings.appName,
-            subtitle: String(localized: "Install TunaOS, Dakota, or Bluefin alongside macOS on this Apple Silicon Mac, or make a USB installer for another computer.")
+            subtitle: String(localized: "Install TunaOS, Bluefin, or Bluefin Classic alongside macOS on this Apple Silicon Mac, or make a USB installer for another computer.")
         ) {
             VStack(alignment: .leading, spacing: Metrics.sectionSpacing) {
                 ForEach(points) { point in

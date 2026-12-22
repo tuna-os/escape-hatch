@@ -52,7 +52,7 @@ systems that run a `ghcr.io/ublue-os/bluefin*` image. The engine in
 
 | Source image | Status |
 |---|---|
-| `bluefin:stable` (btrfs) and `bluefin:lts` (ext4, or XFS on LUKS), to Dakota | Proven for the engine: run 33891928677 in tuna-os/bootc-migrate. |
+| `bluefin:stable` (btrfs) and `bluefin:lts` (ext4, or XFS on LUKS), to today's Bluefin (`dakota:stable`) | Proven for the engine: run 33891928677 in tuna-os/bootc-migrate. |
 | `bluefin:lts` with LVM on LUKS and a separate `/var` | Unproven: the cell failed in that run. |
 | `bluefin:gts`, `bluefin:latest`, `bluefin-dx`, `bluefin-nvidia-open` and `bluefin-dx-nvidia-open` | Unproven: CI has cells for them, and this page has no passed run to name. |
 | Any of these images, moved with the Linux app | Unproven: the CI cells run the engine, not the app. |

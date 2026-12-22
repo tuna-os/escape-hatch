@@ -51,23 +51,23 @@ sudo apt install qemu-system-x86 ovmf podman cryptsetup-bin lvm2 swtpm
 ```
 
 You also need root (for loop mounts and pflash) and outbound registry access
-(`ghcr.io`) to pull the Bluefin/Dakota images. On a fresh machine, seed the
+(`ghcr.io`) to pull the Bluefin Classic and Bluefin images. On a fresh machine, seed the
 local registry cache first (saves ~8 GB of re-pulls on every run):
 
 ```console
 $ just registry-start   # start a local OCI registry on localhost:5000
-$ just registry-cache   # pull Bluefin + Dakota; push to local registry
+$ just registry-cache   # pull Bluefin Classic + Bluefin; push to local registry
 ```
 
 ### E2E scenarios
 
 | Recipe | What it tests | Disk | Notes |
 |--------|--------------|------|-------|
-| `just e2e` | Bluefin stable → Dakota (btrfs, x86_64) | 20 GB | Default; fastest |
-| `just e2e-lts` | Bluefin LTS → Dakota (XFS + ext4 loopback) | 20 GB | LTS base |
-| `just e2e-luks` | Bluefin LTS → Dakota (XFS + LUKS + swtpm) | 40 GB | Encrypted root |
-| `just e2e-lvm` | Bluefin LTS → Dakota (LVM-on-LUKS, separate `/var`) | 80 GB | Most complex |
-| `just e2e-tui` | Bluefin stable → Dakota, driven through the TUI wizard | 40 GB | `E2E_MODE=tui-migrate` |
+| `just e2e` | Bluefin Classic → Bluefin (btrfs, x86_64) | 20 GB | Default; fastest |
+| `just e2e-lts` | Bluefin LTS → Bluefin (XFS + ext4 loopback) | 20 GB | LTS base |
+| `just e2e-luks` | Bluefin LTS → Bluefin (XFS + LUKS + swtpm) | 40 GB | Encrypted root |
+| `just e2e-lvm` | Bluefin LTS → Bluefin (LVM-on-LUKS, separate `/var`) | 80 GB | Most complex |
+| `just e2e-tui` | Bluefin Classic → Bluefin, driven through the TUI wizard | 40 GB | `E2E_MODE=tui-migrate` |
 
 The local recipes differ from the CI matrix.
 For example, `just e2e-lts` uses XFS and a 20 GB disk to test the ext4
@@ -114,7 +114,7 @@ $ SKIP_SETUP=1 just e2e-reboot-test
 [Corral](https://github.com/tuna-os/corral) provisions KubeVirt (or local QEMU) VMs from bootc container images.
 Corral is useful for interactive TUI tests when the scripted QEMU harness is too rigid.
 
-**Setup** — install the `corral` binary (see Corral's README), then create a Bluefin VM:
+**Setup** — install the `corral` binary (see Corral's README), then create a Bluefin Classic VM:
 
 ```console
 $ corral create tui-e2e --image ghcr.io/projectbluefin/bluefin:stable \
