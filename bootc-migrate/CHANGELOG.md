@@ -40,6 +40,12 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
   `Desktop change:` line.
 - `scan` prints its progress on stderr as `[scan] 42%`.
 
+### Fixed (rollback)
+
+- `rollback` reads the number of the boot entry that it creates when the old
+  one is gone. It took `0000`, which could be any other entry, and so could put
+  the wrong system first.
+
 ### Fixed (scan)
 
 - `scan` fetches up to six layers at a time and no longer forces each unpacked

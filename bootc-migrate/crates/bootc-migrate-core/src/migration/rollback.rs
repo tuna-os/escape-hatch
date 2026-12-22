@@ -253,6 +253,21 @@ fn set_boot_order_and_report(
     Ok(())
 }
 
+/// The output of `efibootmgr -v`: every boot entry and the boot order.
+fn read_boot_entries() -> Result<String> {
+    let output = Command::new("efibootmgr")
+        .arg("-v")
+        .output()
+        .context("failed to invoke efibootmgr")?;
+    if !output.status.success() {
+        bail!(
+            "efibootmgr failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
 /// Execute rollback: re-orders UEFI BootOrder to prioritize OSTree deployment.
 pub fn run_rollback(reboot: bool, dry_run: bool) -> Result<()> {
     if !dry_run {
@@ -267,19 +282,7 @@ pub fn run_rollback(reboot: bool, dry_run: bool) -> Result<()> {
 
     println!("Checking UEFI NVRAM boot entries...");
 
-    let output = Command::new("efibootmgr")
-        .arg("-v")
-        .output()
-        .context("failed to invoke efibootmgr")?;
-
-    if !output.status.success() {
-        bail!(
-            "efibootmgr failed: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        );
-    }
-
-    let txt = String::from_utf8_lossy(&output.stdout);
+    let mut txt = read_boot_entries()?;
     let target_id = parse_ostree_boot_entry_id(&txt);
 
     let target_id = match target_id {
@@ -300,12 +303,18 @@ pub fn run_rollback(reboot: bool, dry_run: bool) -> Result<()> {
                 if !status.success() {
                     bail!("Failed to re-register Fedora boot entry in UEFI NVRAM via efibootmgr.");
                 }
+                // The firmware picks the number of the new entry, and
+                // efibootmgr puts it into the boot order: read both again.
+                txt = read_boot_entries()?;
+                parse_ostree_boot_entry_id(&txt).context(
+                    "the firmware did not keep the new Fedora boot entry; the boot order is unchanged",
+                )?
             } else {
                 println!(
                     "[DRY RUN] Would execute: efibootmgr --create --label Fedora --loader \\EFI\\fedora\\shimx64.efi"
                 );
+                "(new entry)".to_string()
             }
-            "0000".to_string()
         }
     };
 
