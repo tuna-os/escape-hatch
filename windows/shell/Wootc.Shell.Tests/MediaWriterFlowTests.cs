@@ -149,6 +149,19 @@ public sealed class MediaWriterFlowTests : IDisposable
     }
 
     [Fact]
+    public async Task ACellOutsideTheCatalogImagesNamespaceIsRefusedAndNothingIsSelected()
+    {
+        var flow = Flow(Helper());
+        await flow.LoadAsync();
+        var before = flow.SelectedImage;
+        flow.OpenLink(LaunchLink.Parse("tunaos-media-writer://build?target=bonito%3Agnome%3Alinux%2Famd64&cell=evil.example%2Fx%2Fy%3A1"));
+
+        Assert.True(flow.LinkRefused);
+        Assert.Equal(before, flow.SelectedImage);
+        Assert.Equal("", flow.SourceCell);
+    }
+
+    [Fact]
     public async Task WithoutACellTheChosenTargetIsBuilt()
     {
         var launcher = Helper();
