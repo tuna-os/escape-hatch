@@ -367,6 +367,8 @@ var pinnedDesktops = []Desktop{
 // the engine supports; desktops and bases in builder-config facet order. A
 // pinnedDesktops leaf is selectable too when it has a pinned installer image:
 // that image is fetched, not built, so it needs no builder configuration.
+// The siblings the snapshot does not list follow, on bases after the
+// configured ones.
 func (c *Catalog) Model() Event {
 	facets := map[string]map[string]int{}
 	var desktopLabels, baseLabels map[string]Desktop
@@ -385,6 +387,13 @@ func (c *Catalog) Model() Event {
 		if _, ok := facets["desktop"][d.ID]; !ok {
 			facets["desktop"][d.ID] = len(facets["desktop"])
 			pinnedOnly[d.ID] = true
+		}
+	}
+	siblingBases := []Base{}
+	for _, s := range siblings {
+		if _, ok := facets["base"][s.base.ID]; !ok {
+			facets["base"][s.base.ID] = len(facets["base"])
+			siblingBases = append(siblingBases, s.base)
 		}
 	}
 	rank := func(facet, v string) int {
@@ -433,6 +442,11 @@ func (c *Catalog) Model() Event {
 			Installer:        installer,
 		})
 	}
+	for _, s := range siblings {
+		if _, listed := c.entries[s.target.ID]; !listed {
+			ev.Targets = append(ev.Targets, s.target)
+		}
+	}
 	sort.SliceStable(ev.Targets, func(i, j int) bool {
 		a, b := ev.Targets[i], ev.Targets[j]
 		for _, k := range [][3]string{{"desktop", a.Desktop, b.Desktop}, {"base", a.Base, b.Base}, {"edition", a.Edition, b.Edition}, {"hardware", a.Hardware, b.Hardware}, {"platform", a.Platform, b.Platform}} {
@@ -459,6 +473,11 @@ func (c *Catalog) Model() Event {
 	for _, d := range pinnedDesktops {
 		if pinnedOnly[d.ID] && seenD[d.ID] {
 			ev.Desktops = append(ev.Desktops, d)
+		}
+	}
+	for _, b := range siblingBases {
+		if seenB[b.ID] {
+			ev.Bases = append(ev.Bases, b)
 		}
 	}
 	for _, t := range ev.Targets {

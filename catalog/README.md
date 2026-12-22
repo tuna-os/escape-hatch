@@ -248,7 +248,9 @@ other products.
   desktop has none.
 - No entry is "recommended". The apps show all entries in the same way.
 - "Write a USB installer" uses the same order: "TunaOS GNOME · based on Fedora 44".
-  The desktop and base labels come from the helper's `catalog` event.
+  The desktop and base labels come from the helper's `catalog` event. A base
+  that is not ready for everyone has its stage in the label: "TunaOS Tuna
+  Desktop · based on GNOME OS (alpha)".
 - Each projection keeps `name`, `desktopName`, `distinguisher` and `base`, so
   that each app can apply the rule.
 

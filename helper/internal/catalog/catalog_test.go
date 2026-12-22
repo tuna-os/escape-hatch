@@ -39,6 +39,14 @@ func TestModel(t *testing.T) {
 			order["desktop/"+d.ID] = len(order)
 		}
 	}
+	// So do the bases of the siblings, which the snapshot does not list.
+	sibling := map[string]bool{}
+	for _, s := range siblings {
+		sibling[s.target.ID] = true
+		if _, ok := order["base/"+s.base.ID]; !ok {
+			order["base/"+s.base.ID] = len(order)
+		}
+	}
 	for i := 1; i < len(ev.Desktops); i++ {
 		if order["desktop/"+ev.Desktops[i-1].ID] >= order["desktop/"+ev.Desktops[i].ID] {
 			t.Fatalf("desktops out of facet order: %+v", ev.Desktops)
@@ -51,6 +59,9 @@ func TestModel(t *testing.T) {
 	}
 	seenDefault := false
 	for _, tg := range ev.Targets {
+		if sibling[tg.ID] {
+			continue // siblings_test.go
+		}
 		e, ok := c.Entry(tg.ID)
 		if !ok || !e.Availability.Available {
 			t.Fatalf("unavailable target listed: %s", tg.ID)
