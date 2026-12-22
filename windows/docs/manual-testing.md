@@ -220,14 +220,6 @@ to keep verbose consoles and get a shell instead of the auto-return on
 failure. This is the observed/E2E behavior; normal runs stay calm on
 purpose.
 
-The debug entry of the boot menu passes the same flag. Two effects reach the
-installed Linux, so use debug mode only on a test machine:
-
-- If `C:\wootc\install\debug_authorized_keys` exists, its first public key
-  can log in as root through SSH, and the SSH server is on. A normal run
-  ignores this file.
-- Linux starts with verbose console messages instead of a quiet boot.
-
 ---
 
 ## Fresh-eyes usability protocol (Milestone M5.1 / 1.0 Criterion 1)

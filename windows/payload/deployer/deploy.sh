@@ -8,13 +8,14 @@
 # Kernel cmdline args:
 #   wootc.image=ghcr.io/tuna-os/yellowfin:gnome   (required)
 #   wootc.hostname=myhost                          (optional, default: tunaos)
+#   wootc.debug                                     (optional, drops to shell)
 #   wootc.filesystem=xfs|btrfs|ext4                (optional, default: xfs for EL10, btrfs for Fedora)
 #   wootc.luks=none|luks-passphrase|tpm2-luks       (optional)
 #   wootc.luks-passphrase=...                        (optional)
 #   wootc.bootloader=grub2|systemd                   (optional)
 #   wootc.composefs=0|1                              (optional)
 #   wootc.require_bundle=1                           (optional, signed custom image: install only the app's checked bundle)
-#   wootc.debug                                      (optional, shell on failure, takes the staged debug SSH key)
+#   wootc.debug                                      (optional, drops to shell)
 #   wootc.debug_ssh_key=<base64 pubkey>              (optional, enables root SSH)
 
 set -Eeuo pipefail
@@ -258,22 +259,6 @@ read_cmdline() {
     echo "$default"
 }
 
-# debug_flag [source]: the value of wootc.debug. The bare flag 'wootc.debug'
-# (as documented, and as the debug entry of the boot menu passes it) reads as
-# 1; read_cmdline alone only matches 'wootc.debug=<value>'.
-debug_flag() {
-    local arg line source="${1:-/proc/cmdline}" value
-    value="$(read_cmdline wootc.debug "" "$source")"
-    if [[ -z "$value" ]]; then
-        while IFS= read -r line; do
-            # shellcheck disable=SC2013  # intentional word splitting on cmdline
-            for arg in $line; do
-                [[ "$arg" == wootc.debug ]] && { value=1; break 2; }
-            done
-        done < "$source"
-    fi
-    echo "$value"
-}
 
 check_fault_injection() {
     local stage="$1"
@@ -302,7 +287,7 @@ HOSTNAME="$(read_cmdline wootc.hostname tunaos)"
 LUKS_TYPE="$(read_cmdline wootc.luks none)"
 LUKS_PASSPHRASE="$(read_cmdline wootc.luks-passphrase)"
 VAULT_PATH="$(read_cmdline wootc.vault)"
-DEBUG="$(debug_flag)"
+DEBUG="$(read_cmdline wootc.debug)"
 FAULT="$(read_cmdline wootc.fault)"
 
 # ── Observed vs product mode ────────────────────────────────────────────────

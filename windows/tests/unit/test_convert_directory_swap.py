@@ -12,12 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / 'payload/migration/wootc-convert-dir'
 
 
-class ConversionSwap(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        if not shutil.which('rsync'):
-            raise RuntimeError('rsync required for actual conversion behavior tests')
-
+class ConversionFixture(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='wootc convert swap ')
         self.addCleanup(self.temp.cleanup)
@@ -55,6 +50,44 @@ class ConversionSwap(unittest.TestCase):
     def assert_refused(self, result):
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertFalse(self.marker.exists(), 'refused swap published conversion')
+
+    def path_without_rsync(self):
+        # Every command on PATH except rsync, as on an image that lacks it.
+        tools = self.base / 'tools'
+        tools.mkdir()
+        for directory in os.environ['PATH'].split(os.pathsep):
+            if not os.path.isdir(directory):
+                continue
+            for name in os.listdir(directory):
+                link = tools / name
+                if name != 'rsync' and not os.path.lexists(link):
+                    link.symlink_to(os.path.join(directory, name))
+        return str(tools)
+
+
+class CopyWithoutRsync(ConversionFixture):
+    # Needs no rsync on the host, unlike ConversionSwap.
+    def test_copy_without_rsync_starts_from_a_fresh_staging_directory(self):
+        # cp -a writes through a symlink that is already at the destination,
+        # so a link left in the staging directory sent the copy elsewhere.
+        other = self.home / 'other.txt'
+        other.write_bytes(b'Another file\n')
+        self.staging.mkdir()
+        (self.staging / 'work.txt').symlink_to(other)
+        (self.staging / 'stale.txt').write_bytes(b'From an earlier try\n')
+        result = self.run_script(path=self.path_without_rsync())
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(other.read_bytes(), b'Another file\n')
+        self.assertFalse((self.dst / 'work.txt').is_symlink())
+        self.assertEqual((self.dst / 'work.txt').read_bytes(), b'Windows original\n')
+        self.assertFalse((self.dst / 'stale.txt').exists())
+
+
+class ConversionSwap(ConversionFixture):
+    @classmethod
+    def setUpClass(cls):
+        if not shutil.which('rsync'):
+            raise RuntimeError('rsync required for actual conversion behavior tests')
 
     def test_native_work_refused_before_copy(self):
         self.command('mountpoint', 'exit 1')
@@ -111,19 +144,6 @@ class ConversionSwap(unittest.TestCase):
         self.assertEqual((self.dst / 'work.txt').read_bytes(), b'New Linux edits\n')
         self.assertEqual(self.marker.read_bytes(), marker)
 
-    def path_without_rsync(self):
-        # Every command on PATH except rsync, as on an image that lacks it.
-        tools = self.base / 'tools'
-        tools.mkdir()
-        for directory in os.environ['PATH'].split(os.pathsep):
-            if not os.path.isdir(directory):
-                continue
-            for name in os.listdir(directory):
-                link = tools / name
-                if name != 'rsync' and not os.path.lexists(link):
-                    link.symlink_to(os.path.join(directory, name))
-        return str(tools)
-
     def seed_profile_cruft(self):
         (self.src / 'desktop.ini').write_text('[.ShellClassInfo]\n')
         (self.src / 'album').mkdir()
@@ -177,21 +197,6 @@ class ConversionSwap(unittest.TestCase):
 
     def busy_env(self, proc, tries=3):
         return {'WOOTC_UMOUNT_TRIES': str(tries), 'WOOTC_UMOUNT_WAIT': '0', 'WOOTC_PROC': proc}
-
-    def test_copy_without_rsync_starts_from_a_fresh_staging_directory(self):
-        # cp -a writes through a symlink that is already at the destination,
-        # so a link left in the staging directory sent the copy elsewhere.
-        other = self.home / 'other.txt'
-        other.write_bytes(b'Another file\n')
-        self.staging.mkdir()
-        (self.staging / 'work.txt').symlink_to(other)
-        (self.staging / 'stale.txt').write_bytes(b'From an earlier try\n')
-        result = self.run_script(path=self.path_without_rsync())
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(other.read_bytes(), b'Another file\n')
-        self.assertFalse((self.dst / 'work.txt').is_symlink())
-        self.assertEqual((self.dst / 'work.txt').read_bytes(), b'Windows original\n')
-        self.assertFalse((self.dst / 'stale.txt').exists())
 
     def test_busy_folder_names_the_apps_and_keeps_everything(self):
         calls = self.busy_umount(fails=99)
