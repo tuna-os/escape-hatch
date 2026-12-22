@@ -104,6 +104,10 @@ on:
       # Secure Boot db holds — 2011, 2023, both, or none. Empty keeps
       # Dockur's stock vars. "none" needs gui_install: its pass is a refusal.
       firmware_db: { type: string, default: '' }
+      # Run `ujust check-anticheat` on the installed Bazzite and publish its
+      # output (#112). A failed requirement is a warning that names it; a run
+      # without a complete result fails.
+      anticheat_check: { type: boolean, default: false }
       # The commit to build and test. Empty means the caller's commit. The
       # catalog intake (catalog-intake-candidate.yml) tests the intake branch
       # that it pushed in the same run, before any pull request exists.
@@ -787,6 +791,7 @@ jobs:
           WOOTC_TARGET_IMAGE: ${{ inputs.image }}
           WOOTC_FAULT_INJECT: ${{ inputs.fault_inject }}
           WOOTC_E2E_FIRMWARE_DB: ${{ inputs.firmware_db }}
+          WOOTC_E2E_ANTICHEAT: ${{ inputs.anticheat_check && '1' || '0' }}
         run: |
           cd tests/e2e
           FLAGS=()
@@ -1045,6 +1050,37 @@ jobs:
           path: ${{ steps.phase2_bootc.outputs.record }}
           retention-days: 14
           if-no-files-found: warn
+
+      # Its own artifact, kept as long as the native proof: the catalog's
+      # Bazzite evidence link points at the run that holds it (#112).
+      - name: Upload EAC readiness
+        if: always() && inputs.anticheat_check && steps.safe_logs.outcome == 'success'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: eac-readiness-${{ inputs.case_name || 'run' }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: /tmp/evidence/*/anticheat.txt
+          retention-days: 90
+          if-no-files-found: warn
+
+      - name: Show EAC readiness
+        if: always() && inputs.anticheat_check && steps.safe_logs.outcome == 'success'
+        run: |
+          run_id=$(sed -n 's/^run_id=//p' /tmp/evidence/run-e2e.current 2>/dev/null | head -1)
+          record="/tmp/evidence/$run_id/anticheat.txt"
+          verdict=$(tail -n 1 "$record" 2>/dev/null | sed -n 's/^anticheat_verdict=//p')
+          if [ -s "$record" ]; then
+            { echo '### ujust check-anticheat'; echo; sed 's/^/    /' "$record"; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          case "$verdict" in
+            all_passed)
+              echo "::notice title=EAC v2 readiness::every requirement passed" ;;
+            requirements_failed)
+              # Named, not gated: the install is proven or not by the steps above.
+              sed -n 's/%/%25/g; s/^anticheat_failed=/::warning title=EAC v2 requirement failed::/p' "$record" ;;
+            *)
+              echo "::error title=EAC v2 readiness::ujust check-anticheat gave no complete result"
+              exit 1 ;;
+          esac
 
       - name: Tear down
         if: always()

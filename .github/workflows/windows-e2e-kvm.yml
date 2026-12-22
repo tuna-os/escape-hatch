@@ -9,21 +9,44 @@ concurrency:
   group: e2e-kvm-pages
   cancel-in-progress: false
 
-# Needs a KVM-capable self-hosted runner (nested virt is NOT available on
-# GitHub-hosted runners). Wire the kanpur KVM host as an org runner with the
-# "kvm" label, then set the KVM_E2E_ENABLED org variable to "true".
-# Job is gated off by default so dispatch doesn't hang on an unmatched label.
+# lane=bazzite-anticheat (#112): install bazzite:stable alongside Windows with
+# the real app, boot it, and publish the output of `ujust check-anticheat`. It
+# runs on hosted KVM runners. Dispatch it on a release tag to test that release.
+#
+# lane=walkthrough needs a KVM-capable self-hosted runner. Wire the kanpur KVM
+# host as an org runner with the "kvm" label, then set the KVM_E2E_ENABLED org
+# variable to "true". That job is gated off by default so dispatch doesn't hang
+# on an unmatched label.
 
 on:
   workflow_dispatch:        # manual trigger
+    inputs:
+      lane:
+        description: 'bazzite-anticheat (hosted runner) or walkthrough (self-hosted runner)'
+        type: choice
+        options: [bazzite-anticheat, walkthrough]
+        default: bazzite-anticheat
 
 defaults:
   run:
     working-directory: windows
 
 jobs:
+  bazzite-anticheat:
+    if: ${{ inputs.lane == 'bazzite-anticheat' }}
+    permissions:
+      contents: read
+      packages: read         # e2e-hosted pulls the Windows base image
+      actions: read          # e2e-hosted's jobs hand artifacts to each other
+    uses: $/.github/workflows/windows-e2e-hosted.yml
+    with:
+      image: ghcr.io/ublue-os/bazzite:stable
+      case_name: bazzite-anticheat
+      gui_install: true
+      anticheat_check: true
+
   e2e:
-    if: ${{ vars.KVM_E2E_ENABLED == 'true' }}
+    if: ${{ inputs.lane == 'walkthrough' && vars.KVM_E2E_ENABLED == 'true' }}
     runs-on: [self-hosted, kvm]
     # p95 unknown: no completed run of this job 2026-11-22..2026-12-22.
     timeout-minutes: 90
