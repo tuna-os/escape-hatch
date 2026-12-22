@@ -227,14 +227,14 @@
     "emoji": "🐬",
     "logo": "https://raw.githubusercontent.com/projectbluefin/common/cc74c4edd754ab269c6be49e6265a42f690e30e7/system_files/bluefin/usr/share/pixmaps/fedora-logo-icon.png",
     "color": "#3550ec",
-    "base": "Universal Blue (Fedora, composefs)",
+    "base": "GNOME OS (composefs)",
     "desktop": "gnome",
     "desktopName": "GNOME",
     "imageRef": "ghcr.io/projectbluefin/dakota:stable",
     "description": "The next generation Linux workstation — the current version of Bluefin.",
     "bootloader": "systemd-boot",
     "composeFs": true,
-    "family": "fedora",
+    "family": "custom",
     "status": "green"
   }
 ]

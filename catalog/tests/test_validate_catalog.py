@@ -49,6 +49,13 @@ def test_bluefin_names_follow_upstream():
     assert [e["id"] for e in CATALOG["entries"] if "Dakota" in e["name"] + e["description"]] == []
 
 
+def test_dakota_images_do_not_claim_a_fedora_base():
+    """Dakota is built on GNOME OS, as Ohio is. Every picker shows `base`."""
+    bases = {e["id"]: e["base"] for e in CATALOG["entries"]}
+    assert bases["dakota"] == bases["dakota-nvidia"] == bases["ohio"]
+    assert "Fedora" not in bases["dakota"]
+
+
 @pytest.mark.parametrize("path", [
     "bootc-migrate/README.md",
     "bootc-migrate/CONTRIBUTING.md",
