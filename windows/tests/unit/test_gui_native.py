@@ -489,6 +489,12 @@ class WorkflowTests(unittest.TestCase):
                                  rf"\n      {source.group(2)}: \$\{{\{{ steps\.\w+\.outcome == 'success' && env\.NATIVE_\w+_ARTIFACT \|\| '' \}}\}}\n")
         self.assertEqual(downloads, 7)
 
+    def test_the_lowered_job_caps_stay_low(self):
+        # About 1.5x the measured p95 (#359); these were 280 and 330 minutes.
+        for job, ceiling in (('native-shell', 60), ('e2e', 150)):
+            cap = int(re.search(r'^    timeout-minutes: (\d+)', self.job(job), re.M)[1])
+            self.assertLessEqual(cap, ceiling, job)
+
     def test_the_e2e_job_still_reports_when_a_producer_failed_or_was_skipped(self):
         e2e = self.job('e2e')
         # A default `if` would skip the job: no red e2e, and no run at all for

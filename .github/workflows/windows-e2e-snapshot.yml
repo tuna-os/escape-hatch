@@ -52,6 +52,7 @@ jobs:
     # 120 could not contain a 90-minute QGA budget plus deps, qcow2 compaction
     # and the ORAS push. This job runs rarely (once per version/BitLocker axis)
     # and every matrix cell depends on its output, so give it real headroom.
+    # p95 unknown: no completed run of this job 2026-11-22..2026-12-22.
     timeout-minutes: 240
     env:
       WIN_VERSION: ${{ github.event.inputs.win_version || '11' }}

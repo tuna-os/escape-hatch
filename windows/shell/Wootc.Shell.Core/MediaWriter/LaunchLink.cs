@@ -39,10 +39,12 @@ public static partial class LaunchLink
     public const string Scheme = "tunaos-media-writer";
     public const string NotABuildLink = "This link cannot be opened. An Escape Hatch link is tunaos-media-writer://build with exactly one target or one Bootables listing.";
     public const string NotAMigrateLink = "This link cannot be opened. An Escape Hatch link is tunaos-media-writer://migrate with exactly one image.";
-    public const string BadCell = "This link cannot be opened. It names the installer image or its digest more than once, or names an empty image.";
+    public const string BadCell = "This link cannot be opened. It names the installer image or its digest more than once, or names an image that is not a registry reference such as ghcr.io/tuna-os/name:tag.";
     public const string BadDigest = "This link cannot be opened. Its image digest is not sha256: followed by 64 hexadecimal digits, or it names no image.";
     public const string BadSwitch = "This link cannot be opened. Its switch is not keep, replace or try.";
     public const string MigrateDigest = "This link cannot be opened. A migrate link names a system, never a digest. The catalogue decides what is installed.";
+
+    public const string ForeignCell = "This link cannot be opened. Its installer image is not in the registry and organization of the catalog image of that system.";
 
     public static string BadListing(string listing) => $"This link cannot be opened. \"{listing}\" is not a Bootables listing such as owner/name.";
 
@@ -104,7 +106,7 @@ public static partial class LaunchLink
         if (!IsTargetId(targets[0])) return LaunchParse.Refuse(BadTarget(targets[0]));
         var cells = Values("cell");
         var digests = Values("digest");
-        if (cells.Count > 1 || digests.Count > 1 || cells is [""]) return LaunchParse.Refuse(BadCell);
+        if (cells.Count > 1 || digests.Count > 1 || cells is [""] || (cells.Count == 1 && !IsCellReference(cells[0]))) return LaunchParse.Refuse(BadCell);
         if (digests.Count == 1 && (cells.Count == 0 || !DigestPattern().IsMatch(digests[0]))) return LaunchParse.Refuse(BadDigest);
         return LaunchParse.Accept(new LaunchRequest(targets[0], cells.Count == 1 ? cells[0] : "", digests.Count == 1 ? digests[0] : ""));
     }
@@ -137,7 +139,22 @@ public static partial class LaunchLink
         return parameters;
     }
 
-    // base:desktop:os/arch[/variant], lower-case a-z 0-9 . _ -
+    // A cell in a link is a registry reference and nothing else: host/path:tag
+    // or host/path@sha256:…, at most 1024 characters. A folder on this
+    // computer, an option of the engine and a path with ".." are not.
+    public static bool IsCellReference(string cell) => cell.Length <= 1024 && CellRefPattern().IsMatch(cell);
+
+    // A link is not a source of trust: any web page can open one. The
+    // catalog is. So a link names a prepared image only where the catalog's
+    // own image of that target comes from (the registry and organization).
+    public static bool CellInNamespace(string cell, string image)
+    {
+        string[] parts = image.Split('/');
+        return parts.Length >= 3 && parts[0].Length != 0 && parts[1].Length != 0 && cell.StartsWith($"{parts[0]}/{parts[1]}/", StringComparison.Ordinal);
+    }
+
+    // base:desktop:os/arch[/variant…], lower-case a-z 0-9 . _ -; the os is
+    // letters and digits only. The same pattern as the Linux app.
     public static bool IsTargetId(string id) => TargetIdPattern().IsMatch(id);
 
     // OWNER/ID as Bootables names a listing: a GitHub owner and a listing id.
@@ -154,13 +171,13 @@ public static partial class LaunchLink
     [GeneratedRegex(@"\A(?<owner>[A-Za-z0-9][A-Za-z0-9-]{0,38})/[a-z0-9][a-z0-9-]{1,62}\z")]
     private static partial Regex ListingPattern();
 
-    [GeneratedRegex(@"\A[a-z0-9._-]+:[a-z0-9._-]+:[a-z0-9._-]+/[a-z0-9._-]+(/[a-z0-9._-]+)?\z")]
+    [GeneratedRegex(@"\A[a-z0-9][a-z0-9._-]*:[a-z0-9][a-z0-9._-]*:[a-z0-9]+(?:/[a-z0-9._-]+)+\z")]
     private static partial Regex TargetIdPattern();
 
     [GeneratedRegex(@"\A[a-z0-9][a-z0-9._-]*\z")]
     private static partial Regex EntryIdPattern();
 
-    [GeneratedRegex(@"\A[a-z0-9.-]+(?::[0-9]{1,5})?((?:/[a-z0-9]+(?:[._-][a-z0-9]+)*)+)(?::([A-Za-z0-9_][A-Za-z0-9_.-]{0,127})|@sha256:([0-9a-fA-F]{64}))\z")]
+    [GeneratedRegex(@"\A[a-z0-9.-]+(?::[0-9]{1,5})?((?:/[a-z0-9]+(?:[._-][a-z0-9]+)*)+)(?::([A-Za-z0-9_][A-Za-z0-9_.-]{0,127})|@sha256:([0-9a-f]{64}))\z")]
     private static partial Regex CellRefPattern();
 
     [GeneratedRegex(@"\Asha256:[0-9a-fA-F]{64}\z")]

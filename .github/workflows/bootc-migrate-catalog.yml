@@ -26,6 +26,7 @@ defaults:
 jobs:
   compose:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -47,6 +48,7 @@ jobs:
     if: github.ref == 'refs/heads/main'
     needs: compose
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
     steps:
