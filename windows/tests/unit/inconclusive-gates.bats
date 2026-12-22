@@ -111,6 +111,65 @@ load_observe() {
     [ "$(grep -c '^poll$' "$CALLS")" -eq 1 ]
 }
 
+# The clock moves with sleep and with missed calls, so the whole wait runs.
+load_return_clock() {
+    load_observe
+    echo 1000 > "$BATS_TEST_TMPDIR/now"
+    date() { cat "$BATS_TEST_TMPDIR/now"; }
+    pass_time() { echo $(( $(date) + $1 )) > "$BATS_TEST_TMPDIR/now"; }
+    sleep() { pass_time "$1"; }
+}
+
+@test "a return timeout names what the observer waited on in the failure itself" {
+    # Run 51102785756: the annotation said only "timed out"; the reason was in
+    # another line, which the CI report did not carry.
+    load_return_clock
+    qga_powershell() {
+        case "$1" in *return.state*) printf 'installed-boot-summary: InstalledBootSource controls: 0\r\nsecond line\r\n' ;; esac
+    }
+    run native_proof_observe_return installed-boot-summary
+    [ "$status" -ne 0 ]
+    line=$(grep -F '[FAIL]' <<<"$output")
+    [ "$(wc -l <<<"$line")" -eq 1 ]
+    [[ "$line" == *"InstalledBootSource controls: 0"* ]]
+}
+
+@test "a return timeout with a silent guest agent says so" {
+    load_return_clock
+    qga_powershell() { echo "${WOOTC_QGA_CALL_TIMEOUT:-60}" >> "$CALLS"; pass_time "${WOOTC_QGA_CALL_TIMEOUT:-60}"; return 124; }
+    run native_proof_observe_return installed-boot-summary
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"[FAIL]"*"guest agent"* ]]
+    # One stalled call must not use up a large part of the wait.
+    [ "$(head -1 "$CALLS")" -le 30 ]
+}
+
+@test "an observer that finished during the last missed poll still counts" {
+    load_return_clock
+    qga_powershell() {
+        case "$1" in
+            *return.state*) echo observed ;;
+            *) pass_time 60; return 124 ;;
+        esac
+    }
+    run native_proof_observe_return installed-boot-summary
+    [ "$status" -eq 0 ]
+    grep -q '^read .*installed-boot-summary.png$' "$CALLS"
+}
+
+@test "an observer error found by the last read is reported as that error" {
+    load_return_clock
+    qga_powershell() {
+        case "$1" in
+            *return.state*) echo 'Observed shell is outside the installed package'; return 1 ;;
+            *) pass_time 60; return 124 ;;
+        esac
+    }
+    run native_proof_observe_return installed-boot-summary
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"[FAIL] Native return observer failed"*"outside the installed package"* ]]
+}
+
 # The Continue observer of the MokManager lanes has two polls: one until the
 # app is open, one until Continue is pressed. MISS_AT picks the missed poll.
 load_continue() {

@@ -113,24 +113,46 @@ native_proof_observe_return() {
     if [ "${STANDARD_USER:-false}" = true ]; then
         standard_user_keyboard_launch wootc-e2e-return || { fail "Standard account: could not reopen the app from the Run box"; return 1; }
     fi
-    local deadline state journey suffix
-    deadline=$(deadline_in 240)
+    local started deadline state journey suffix rc polls=0 missed=0
+    started=$(date +%s)
+    # The observer itself keeps trying for 20 minutes. It compiles its helper,
+    # waits for the app and for two engine sessions, on a Windows that has just
+    # booted.
+    deadline=$(deadline_in 480)
     state=""
     while ! past_deadline "$deadline"; do
         # A standard account's reopened app asks for the administrator again.
         if [ "${STANDARD_USER:-false}" = true ]; then standard_user_answer_uac || true; fi
-        state=$(qga_powershell '$d="'"$NATIVE_PROOF_GUEST"'"; if (Test-Path "$d\return.error") { Get-Content "$d\return.error" -Raw; exit 1 }; if (Test-Path "$d\return.done") { "observed" }' 2>/dev/null) || {
+        polls=$((polls + 1))
+        # 30 s: one stalled call must not use up a large part of the wait.
+        state=$(WOOTC_QGA_CALL_TIMEOUT=30 qga_powershell '$d="'"$NATIVE_PROOF_GUEST"'"; if (Test-Path "$d\return.error") { Get-Content "$d\return.error" -Raw; exit 1 }; if (Test-Path "$d\return.done") { "observed" }' 2>/dev/null) || {
             native_proof_poll_missed "$?" || { fail "Native return observer failed: $state"; return 1; }
+            missed=$((missed + 1))
             state=""
         }
         [ "${state//$'\r'/}" = observed ] && break
         sleep 2
     done
     if [ "${state//$'\r'/}" != observed ]; then
-        # The observer writes why it is still waiting (return.state).
-        info "  native return observer was waiting on: $(qga_powershell '$f="'"$NATIVE_PROOF_GUEST"'\return.state"; if (Test-Path $f) { Get-Content $f -Raw } else { "no state written" }' 2>/dev/null | tr -d '\r' | head -3)"
-        fail "Native return UIA/framebuffer observation timed out"; return 1
+        # One last read: the observer can finish during a missed poll. If it
+        # did not, return.state says what it still waits on. That goes into the
+        # failure itself, because the CI annotation shows only that line.
+        rc=0
+        state=$(qga_powershell '$d="'"$NATIVE_PROOF_GUEST"'"; if (Test-Path "$d\return.error") { Get-Content "$d\return.error" -Raw; exit 1 }; if (Test-Path "$d\return.done") { "observed" } elseif (Test-Path "$d\return.state") { Get-Content "$d\return.state" -Raw } else { "no state written: the observer did not start its first look" }' 2>/dev/null) || rc=$?
+        if [ "$rc" -ne 0 ]; then
+            if native_proof_poll_missed "$rc"; then
+                state="unknown, the guest agent did not answer"
+            else
+                fail "Native return observer failed: $state"; return 1
+            fi
+        fi
     fi
+    state="${state//$'\r'/}"
+    if [ "$state" != observed ]; then
+        state="${state//$'\n'/ }"
+        fail "Native return UIA/framebuffer observation timed out; the observer was waiting on: ${state:0:300} ($missed of $polls polls missed)"; return 1
+    fi
+    info "Native return observer finished after $(( $(date +%s) - started ))s ($missed of $polls polls missed)"
     for journey in "$@"; do
         for suffix in uia.json observation.json png; do
             qga_read "$NATIVE_PROOF_GUEST\\$journey.$suffix" > "$NATIVE_PROOF_DIR/$journey.$suffix" || {

@@ -21,6 +21,14 @@ $utf8 = New-Object Text.UTF8Encoding($false)
 function Write-Json($Name, $Value) {
     [IO.File]::WriteAllText((Join-Path $Directory $Name), ($Value | ConvertTo-Json -Depth 16), $utf8)
 }
+# Where to scroll on the nth try. One fixed percent never shows a control that
+# is on screen at neither end of the page, so sweep the page in steps of 10.
+# Start at the end where the control is expected.
+function Get-ScrollPercent($Journey, $Try) {
+    $step = ($Try % 11) * 10
+    if ($Journey -in 'windows-return','first-boot-continue') { return [double]$step }
+    return [double](100 - $step)
+}
 function Observe($Journey, $Required) {
     $processes = @(Get-Process -Name Wootc.Shell -ErrorAction SilentlyContinue)
     if ($processes.Count -ne 1) { $script:why = "shell processes: $($processes.Count)"; return $false }
@@ -100,7 +108,11 @@ function Observe($Journey, $Required) {
     }
     foreach ($id in $Required) {
         $matches = @($controls | Where-Object { $_.automationId -eq $id })
-        if ($matches.Count -ne 1 -or -not $matches[0].enabled) { $script:why = "$id controls: $($matches.Count), enabled: $($matches | ForEach-Object { $_.enabled })"; return $false }
+        if ($matches.Count -ne 1 -or -not $matches[0].enabled) {
+            # What the app says itself: a refused or failed read stays on screen.
+            $says = @($controls | Where-Object { $_.automationId -in 'StartupRoute','MaintenanceStatus' -and $_.name } | ForEach-Object { "$($_.automationId) '$($_.name)'" }) -join ', '
+            $script:why = "$id controls: $($matches.Count), enabled: $($matches | ForEach-Object { $_.enabled }); app says: $says"; return $false
+        }
         if (-not $matches[0].visible) {
             # Real UIA scrolling, never marking an offscreen control visible.
             # Re-observe the full tree and framebuffer on the next iteration.
@@ -113,8 +125,8 @@ function Observe($Journey, $Required) {
                 while ($ancestor -and $ancestor.Current.ProcessId -eq $process.Id) {
                     $scroll = $null
                     if ($ancestor.TryGetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern, [ref]$scroll) -and $scroll.Current.VerticallyScrollable) {
-                        $percent = if ($Journey -in 'windows-return','first-boot-continue') { 0.0 } else { 100.0 }
-                        $scroll.SetScrollPercent([Windows.Automation.ScrollPattern]::NoScroll, $percent)
+                        $scroll.SetScrollPercent([Windows.Automation.ScrollPattern]::NoScroll, (Get-ScrollPercent $Journey $script:scrollTry))
+                        $script:scrollTry++
                         break
                     }
                     $ancestor = [Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($ancestor)
@@ -129,6 +141,7 @@ function Observe($Journey, $Required) {
         $elements[$actionId][0].GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
         if ($actionId -eq 'ConnectEngine') { $script:startupInvoked = $true }
         if ($actionId -eq 'ReadInstallation') { $script:installationInvoked = $true }
+        $script:scrollTry = 0
         $script:why = "invoked $actionId"; return $false
     }
     if ($Journey -eq 'install-confirmation' -and $elements.InstallConfirmation[0].Current.Name -ne 'Ready to install') { throw 'Unexpected install dialog' }
@@ -230,6 +243,7 @@ try {
         }
         $observed = $false
         $script:why = ''
+        $script:scrollTry = 0
         while ([DateTime]::UtcNow -lt $deadline) {
             if (Observe $journey $required) { $observed=$true; break }
             # Why it is still waiting, for the harness to print on a timeout.
