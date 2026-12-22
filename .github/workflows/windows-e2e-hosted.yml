@@ -914,6 +914,7 @@ jobs:
         if: always()
         env:
           E2E_IMAGE: ${{ inputs.image }}
+          SAFE_LOGS: ${{ steps.safe_logs.outcome }}
         run: |
           run_id=$(sed -n 's/^run_id=//p' /tmp/evidence/run-e2e.current 2>/dev/null | head -1)
           if [ -n "$run_id" ]; then
@@ -935,8 +936,40 @@ jobs:
               esp_error_seen|inconclusive|not_observed) ;;
               *) verdict=not_observed ;;
             esac
-            details=$(sed -nE '/^(status_exit|upgrade_exit|switch_check(_exit)?)=/p' "$phase2_record" 2>/dev/null \
-              | tr -d '\r' | sed 's/%/%25/g' | paste -sd ';' -)
+            details=
+            if [ -s "$phase2_record" ]; then
+              # The exit lines carry a fixed "esp_uuid_error=no", so drop it and
+              # name the ESP result of each command instead.
+              esp_result() {
+                sed -nE "s/^$1_full_log_esp_uuid_error=(yes|no)\r?$/\1/p" "$phase2_record" | tail -1
+              }
+              # One log line: the first with the ESP error, else the last one.
+              log_line() {
+                local line
+                line=$(sed -nE "/^$1=.*esp_uuid_error=yes\r?$/{p;q}" "$phase2_record")
+                [ -n "$line" ] || line=$(sed -n "/^$1=/p" "$phase2_record" | tail -1)
+                [ -z "$line" ] || printf '%s\n' "${line:0:300}"
+              }
+              status_esp=no
+              if [ -n "$(sed -nE '/^status_err=.*esp_uuid_error=yes\r?$/p' "$phase2_record")" ]; then
+                status_esp=yes
+              fi
+              upgrade_esp=$(esp_result upgrade)
+              switch_esp=$(esp_result switch_check)
+              if grep -q '^switch_check=unsupported' "$phase2_record"; then
+                switch_esp=not_run
+              fi
+              details=$({
+                sed -nE 's/^((status_exit|upgrade_exit|switch_check(_exit)?)=[^ ]*).*/\1/p' "$phase2_record"
+                echo "status_esp_error=$status_esp"
+                echo "upgrade_esp_error=${upgrade_esp:-unknown}"
+                echo "switch_esp_error=${switch_esp:-unknown}"
+                if [ "$SAFE_LOGS" = success ]; then
+                  log_line status_err
+                  log_line upgrade_log
+                fi
+              } | tr -d '\r' | sed 's/%/%25/g' | paste -sd ';' -)
+            fi
             echo "::$level title=Phase-2 bootc verdict::phase2_bootc_verdict=$verdict;${details:-no exit lines recorded}"
             {
               echo "verdict=$verdict"
