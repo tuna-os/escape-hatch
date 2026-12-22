@@ -165,12 +165,14 @@ fake_package_identity() {
 }
 
 @test "OEM Phase-2 cells build and stage the native package the summary needs" {
-    local wf="$ROOT/../.github/workflows/windows-e2e-hosted.yml" job env
+    local wf="$ROOT/../.github/workflows/windows-e2e-hosted.yml" job engine env
     job=$(sed -n '/^  native-shell:$/,/^    runs-on:/p' "$wf" | sed -n 's/^    if: //p')
+    engine=$(sed -n '/^  native-engine:$/,/^    runs-on:/p' "$wf" | sed -n 's/^    if: //p')
     env=$(sed -n 's/^      NATIVE: //p' "$wf")
     [ -n "$job" ]
-    # The e2e job waits for the native-shell job, so both conditions must agree.
+    # The e2e job needs both jobs' artifacts, so the conditions must agree.
     [ "$job" = "$env" ]
+    [ "$engine" = "$env" ]
     [[ "$job" == *"inputs.gui_frontend == 'native'"* ]]
     # Not gated on gui_install alone: the nightly OEM cell (gui_install=false).
     [[ "$job" == *"inputs.gui_install || (!inputs.phase3 && inputs.fault_inject == '')"* ]]

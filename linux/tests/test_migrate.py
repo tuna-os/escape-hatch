@@ -72,6 +72,17 @@ def test_catalog_backends_agree_with_bootc_migrate_sources():
     assert not disagree, f"backend differs (catalog/catalog.json, bootc-migrate/catalog/sources.json): {disagree}"
 
 
+def test_an_entry_without_a_linux_block_is_not_offered(tmp_path):
+    with open(ROOT_CATALOG, encoding="utf-8") as fh:
+        data = json.load(fh)
+    hidden = next(e for e in data["entries"] if "linux" in e["platforms"])
+    del hidden["platforms"]["linux"]
+    path = tmp_path / "catalog.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    ids = [o.id for o in load_offers(str(path))]
+    assert ids and hidden["id"] not in ids
+
+
 def test_offers_are_the_entries_with_a_linux_block():
     with open(ROOT_CATALOG, encoding="utf-8") as fh:
         entries = json.load(fh)["entries"]
@@ -79,7 +90,7 @@ def test_offers_are_the_entries_with_a_linux_block():
                 if "linux" in e["platforms"] and "held" not in e]
     offers = load_offers()
     assert [(o.id, o.image_ref) for o in offers] == expected
-    assert expected and len(expected) < len(entries)
+    assert expected
     # Every row of the list can be told apart (TunaOS GNOME on Fedora vs on AlmaLinux).
     assert all(o.name for o in offers) and len({(o.title, o.subtitle) for o in offers}) == len(offers)
 

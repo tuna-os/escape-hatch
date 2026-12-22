@@ -249,8 +249,17 @@ def test_make_entry_is_a_valid_experimental_catalog_entry():
     assert entry["id"] == "amyos"
     assert entry["platforms"] == {"windows-x86_64": {
         "imageRef": "ghcr.io/astrovm/amyos:fedora", "status": "experimental", "bootloader": "grub2",
-        "mokEnroll": "universalblue"}}
+        "mokEnroll": "universalblue"}, "linux": {"imageRef": "ghcr.io/astrovm/amyos:fedora"}}
     assert entry["family"] == "fedora"
+    doc["entries"].append(entry)
+    assert vc.validate(doc, SCHEMA) == []
+
+
+def test_make_entry_leaves_a_composefs_listing_off_linux():
+    """The Linux engine refuses a composefs image with no accepted signer."""
+    doc = copy.deepcopy(CATALOG)
+    entry = ie.make_entry(item(), {**PROBE, "backend": "composefs", "bootloader": "systemd-boot"}, doc)
+    assert set(entry["platforms"]) == {"windows-x86_64"}
     doc["entries"].append(entry)
     assert vc.validate(doc, SCHEMA) == []
 
