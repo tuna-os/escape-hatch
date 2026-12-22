@@ -26,9 +26,12 @@ type installPolicy struct {
 	// Flatpaks it found on this computer; nil means none were detected.
 	detectedApps func() []DetectedApp
 	// managed is the organization's Group Policy (managed_policy.go); nil
-	// means none. policyCatalog maps the policy's catalog ids to refs.
+	// means none. policyCatalog maps the policy's catalog ids to refs,
+	// and lists the images that need no signature (withDefaultSigner).
 	managed       func() (ManagedPolicy, error)
 	policyCatalog func() ([]Image, error)
+	// bundle is the offline image bundle on this computer; nil means none.
+	bundle func() *BundleInfo
 }
 
 // normalizeBootloader validates the requested boot chain and fills in the
@@ -167,6 +170,14 @@ func (p installPolicy) validate(ctx context.Context, cfg InstallConfig) (Install
 	// not proven, so an alpha user can never be walked into a known-red path.
 	// The frontend gates the UI too; this is the authoritative backstop.
 	if err := p.gateScenario(cfg); err != nil {
+		return InstallConfig{}, err
+	}
+	// An image that this installer does not list needs a signature (#212).
+	cfg, err = withDefaultSigner(cfg, imageSources{catalog: p.policyCatalog, bundle: p.bundle, managed: p.managed})
+	if err != nil {
+		return InstallConfig{}, err
+	}
+	if err := customImageGate(cfg, p.support); err != nil {
 		return InstallConfig{}, err
 	}
 	if err := newVolumeRefusal(cfg, p.support); err != nil {

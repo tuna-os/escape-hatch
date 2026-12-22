@@ -3,6 +3,8 @@
 You can move a Windows PC to your own bootc image, such as an image that you
 build from [bst-image-template](https://github.com/tuna-os/bst-image-template).
 The engine installs the image only when your GitHub repository signed it.
+The image comes from its builder, not from TunaOS. The signature shows only who
+built the image. It does not show that the image is safe or that it starts.
 This is the same check that the Linux helper does before it builds an ISO
 (issue #212). Images can use either keyless cosign signatures or a cosign key
 whose public key is published in its source repository.
@@ -38,6 +40,15 @@ Run the engine as an administrator:
 wootc-engine.exe install --image ghcr.io/owner/name:latest --signed-by owner/name --username me --password ...
 ```
 
+For an image `ghcr.io/owner/name:tag`, you can leave out `--signed-by`. The
+engine then uses the GitHub repository with the same name, `owner/name`, and
+its `main` branch. All other images that are not on the list below need
+`--signed-by` or `--signed-by-key`:
+
+- an image on `quay.io`
+- an image with a longer path, such as `ghcr.io/owner/name/other:tag`
+- an image that a repository with a different name, or a different branch, signed
+
 `--signed-by` is the repository that must have signed the image, written as
 `owner/name` or `owner/name@branch`. For a key signer, give both
 `--signed-by-key owner/name@branch:path` and `--key-sha256 HEX`. Give the
@@ -63,18 +74,30 @@ The engine refuses the install and changes nothing when:
 - the key file is missing, has a different hash, or cannot verify the signature
 - the keyless signature does not match the repository and branch you named
 - the helper is missing or gives no clear answer
+- you gave no signer, and the image reference does not name one
+- you gave no signer, and the image has no tag or is given as a digest
+
+## Images that need no signer
+
+The engine installs these images without a signature check when you give no
+signer. The image reference must match exactly:
+
+- an image in the catalog of the installer, also an experimental one
+- an image in the `C:\wootc\images.json` file of your organization
+- the image that an offline installer includes
+- an image that the `AllowedImages` policy allows
+
+An image that the engine downloaded for an earlier install is not on this list.
 
 ## Where you can use it
 
-| Installer | Custom signer flags |
-|---|---|
-| Alpha channel | Refused |
-| Beta and stable channels | `--signed-by` or `--signed-by-key` allowed |
-| Branded installer (`hideCustomImage`) | Refused |
-| `AllowedImages` policy | Only for an image that the policy allows |
-| `--managed` | Refused, as for all install flags |
-
-Without custom signer flags, the install works as before.
+| Installer | With custom signer flags | Without them, for an image that needs a signer |
+|---|---|---|
+| Alpha channel | Refused | Refused |
+| Beta and stable channels | Allowed | `ghcr.io/owner/name:tag` must have the signature of `owner/name`; others refused |
+| Branded installer (`hideCustomImage`) | Refused | Refused |
+| `AllowedImages` policy | Refused. An image that the policy allows needs no signer | Refused, because the policy does not allow the image |
+| `--managed` | Refused, as for all install flags | Not checked: the administrator chose the image |
 
 ## Limits
 

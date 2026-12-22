@@ -119,6 +119,10 @@ var headlessSupportPolicy = func() SupportPolicy { return supportPolicyAt(wootcD
 // in Windows programs the build host does not have.
 var headlessDetectedApps = detectInstalledApps
 
+// headlessInstallEngine makes the engine of a plain `install`, swappable so
+// tests can stand in the steps that change this computer.
+var headlessInstallEngine = newInstallEngine
+
 // parseFlatpakFlag splits -flatpaks: comma-separated IDs, blanks ignored.
 func parseFlatpakFlag(value string) []string {
 	ids := []string{}
@@ -179,7 +183,8 @@ func headlessInstall(args []string) int {
 	}
 	diskSizeSet := false
 	fs.Visit(func(f *flag.Flag) { diskSizeSet = diskSizeSet || f.Name == "disk-size" })
-	gated, code := headlessPolicyGate(cfg, diskSizeSet, managedPolicyReader, func() ([]Image, error) { return policyCatalogAt(wootcDir()) })
+	catalog := func() ([]Image, error) { return policyCatalogAt(wootcDir()) }
+	gated, code := headlessPolicyGate(cfg, diskSizeSet, managedPolicyReader, catalog)
 	if code != 0 {
 		return code
 	}
@@ -190,7 +195,14 @@ func headlessInstall(args []string) int {
 	if !diskSizeSet && cfg.DiskSizeGB == defaultHeadlessDiskSizeGB {
 		cfg.DiskSizeGB = defaultDiskSizeFor(cfg.ImageRef, cfg.DiskSizeGB)
 	}
-	// A signed custom image (#212) only where custom images are offered.
+	// An image that this installer does not list needs a signature (#212):
+	// by default, from the repository with the image's own name.
+	cfg, err := withDefaultSigner(cfg, imageSources{catalog: catalog, bundle: readBundleInfo, managed: managedPolicyReader})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "install: %v\n", err)
+		return 2
+	}
+	// A signed custom image only where custom images are offered.
 	// The signature itself is checked by the engine's first download step,
 	// before any change to this PC.
 	if err := customImageGate(cfg, headlessSupportPolicy()); err != nil {
@@ -231,7 +243,7 @@ func headlessInstall(args []string) int {
 		return 1
 	}
 
-	err = newInstallEngine().Run(ctx, cfg, func(e ProgressEvent) {
+	err = headlessInstallEngine().Run(ctx, cfg, func(e ProgressEvent) {
 		if e.Error != "" {
 			fmt.Fprintf(os.Stderr, "[wootc %3.0f%%] ERROR %s: %s\n", e.Percent, e.Step, e.Error)
 			return

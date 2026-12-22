@@ -51,7 +51,18 @@ func TestCustomImageLive(t *testing.T) {
 		t.Logf("REFUSED %s signed by %s: %s (%s)", r.image, r.label, ce.Reason, ce.Kind)
 	}
 
-	signer := customImageSigner{SignedBy: "hanthor/bst-template-test"}
+	// No signer flag: the repository with the image's own name must have
+	// signed it.
+	derived, err := withDefaultSigner(InstallConfig{ImageRef: image}, imageSources{
+		catalog: func() ([]Image, error) { return catalogForBrand(brandFS, brandID) },
+	})
+	if err != nil {
+		t.Fatalf("default signer: %v", err)
+	}
+	signer := derived.customImageSigner()
+	if signer != (customImageSigner{SignedBy: "hanthor/bst-template-test"}) {
+		t.Fatalf("default signer of %s = %+v", image, signer)
+	}
 	checked, err := helperCheckImage(ctx, image, signer)
 	if err != nil {
 		t.Fatalf("check: %v", err)

@@ -183,6 +183,7 @@ func TestDecodeNativeInstallPlanFlatpaks(t *testing.T) {
 func TestInstallPolicyAcceptsOnlyDetectedFlatpaks(t *testing.T) {
 	detections := 0
 	policy := installPolicy{
+		policyCatalog: listedTestImages,
 		support:       SupportPolicy{ExperimentalImages: true, BitLockerSupported: true},
 		systemInfo:    func() SystemInfo { return SystemInfo{} },
 		checkPlatform: func(InstallConfig) error { return nil },
@@ -193,15 +194,15 @@ func TestInstallPolicyAcceptsOnlyDetectedFlatpaks(t *testing.T) {
 			return []DetectedApp{{Flatpak: "org.gimp.GIMP", Name: "GIMP", DisplayName: "GIMP 2.10.36"}}
 		},
 	}
-	config, err := policy.validate(context.Background(), InstallConfig{Username: "alice", Flatpaks: []string{"org.gimp.GIMP"}})
+	config, err := policy.validate(context.Background(), InstallConfig{ImageRef: testImage, Username: "alice", Flatpaks: []string{"org.gimp.GIMP"}})
 	if err != nil || !reflect.DeepEqual(config.Flatpaks, []string{"org.gimp.GIMP"}) {
 		t.Fatalf("detected app refused or dropped: %+v %v", config.Flatpaks, err)
 	}
-	if _, err := policy.validate(context.Background(), InstallConfig{Username: "alice", Flatpaks: []string{"org.kde.krita"}}); err == nil || !strings.Contains(err.Error(), "org.kde.krita") {
+	if _, err := policy.validate(context.Background(), InstallConfig{ImageRef: testImage, Username: "alice", Flatpaks: []string{"org.kde.krita"}}); err == nil || !strings.Contains(err.Error(), "org.kde.krita") {
 		t.Fatalf("undetected app accepted: %v", err)
 	}
 	before := detections
-	if _, err := policy.validate(context.Background(), InstallConfig{Username: "alice"}); err != nil || detections != before {
+	if _, err := policy.validate(context.Background(), InstallConfig{ImageRef: testImage, Username: "alice"}); err != nil || detections != before {
 		t.Fatalf("empty app list: err %v, detections %d -> %d", err, before, detections)
 	}
 }
@@ -229,7 +230,7 @@ func TestHeadlessInstallRefusesUndetectedFlatpak(t *testing.T) {
 		return SystemInfo{SecureBootOn: true, SecureBootKnown: true, UefiDbRead: true, TrustedUefiAuthorities: []string{"2023"}}
 	}
 	headlessDetectedApps = func() []DetectedApp { return []DetectedApp{{Flatpak: "org.gimp.GIMP"}} }
-	base := []string{"-image", "ghcr.io/tuna-os/foo", "-username", "u", "-password", "p"}
+	base := []string{"-image", "ghcr.io/tuna-os/yellowfin:gnome", "-username", "u", "-password", "p"}
 	if got := headlessInstall(append(base, "-flatpaks", "org.gimp.GIMP,org.kde.krita")); got != 2 {
 		t.Fatalf("headlessInstall(undetected flatpak) = %d, want 2", got)
 	}
