@@ -176,13 +176,15 @@ class Offer:
     id: str
     name: str
     description: str
-    emoji: str
     image_ref: str
     desktop_name: str = ""
     base: str = ""
     status: Status = Status.EXPERIMENTAL
     distinguisher: str = ""  # "Fedora" when another TunaOS image has the same desktop
     backend: str = ""  # "ostree" or "composefs"; a package host can move to ostree only
+    logo: str = ""  # a link; logos.py checks and loads it
+    logo_dark: str = ""  # for a dark background, when the logo is dark itself
+    color: str = ""  # the brand colour, "#rrggbb"
 
     @property
     def repo(self) -> str:
@@ -281,13 +283,15 @@ def load_offers(path: str = CATALOG_PATH) -> list[Offer]:
             id=str(entry.get("id", "")),
             name=str(entry.get("name", "")),
             description=str(entry.get("description", "")),
-            emoji=str(entry.get("emoji", "")),
             image_ref=linux["imageRef"],
             desktop_name=str(entry.get("desktopName", "")),
             base=str(entry.get("base", "")),
             status=entry_status(entry),
             backend=str(entry.get("backend", "")),
             distinguisher=str(entry.get("distinguisher", "")),
+            logo=str(entry.get("logo", "")),
+            logo_dark=str(entry.get("logoDark", "")),
+            color=str(entry.get("color", "")),
         ))
     return offers
 
