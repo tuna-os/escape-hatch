@@ -275,6 +275,17 @@ jobs:
           sudo rm -f disk.raw.pre-migration
           sudo -E PATH="$PATH" ./tests/run-e2e.sh 2>&1 | tee e2e-run.log
 
+      # Only the known-flake retry above creates this file, so the artifact
+      # shows a retry even on a green cell.
+      - name: Upload the first attempt of a retried cell
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: geoclue-retry-${{ strategy.job-index }}
+          path: bootc-migrate/e2e-run.attempt-1.log
+          if-no-files-found: ignore
+          retention-days: 14
+
       - name: Disk space after E2E
         if: always()
         run: df -h /
