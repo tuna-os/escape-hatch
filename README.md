@@ -12,6 +12,10 @@ The apps have two modes:
 
 - **Move this computer to TunaOS** — migrate this machine to a TunaOS bootc
   image.
+  This also works from older Universal Blue Bluefin systems (the
+  `ghcr.io/ublue-os/bluefin*` images).
+  [`docs/migrators.md`](docs/migrators.md#from-older-universal-blue-bluefin-systems)
+  says which of them CI has proven.
 - **Write a USB installer** — fetch the installer image that CI qualified
   (tunaOS ADR 0018). Then write it to a USB stick and read it back.
 

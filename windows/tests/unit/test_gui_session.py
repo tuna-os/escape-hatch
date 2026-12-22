@@ -136,6 +136,35 @@ gui_wait_interactive_session; echo "SCHEDULED probes=$n"''',
                 self.assertIn("autologon-no-session", result.stdout)
                 self.assertIn("query user", calls)
 
+    def test_timeout_message_carries_the_last_observation(self):
+        # Run 50938588740 said only that no session was paired. The reader
+        # could not tell a dead probe from an account that never signed in.
+        user = "interactive-user=DESKTOP\\wootc\r\n"
+        cases = [
+            ("empty UserName", dict(SESSION_REPLY=""), ["UserName was empty"]),
+            ("malformed UserName", dict(SESSION_REPLY="odd\r\nreply"), ["malformed", "odd", "reply"]),
+            ("failed probe", dict(REPLY="", REPLY_RC="42"), ["probe call failed", "42"]),
+            ("no listed session", dict(SESSION_REPLY=user, QUERY_REPLY="No User exists\r\nfor *"),
+             ["DESKTOP\\wootc", "query user", "No User exists", "for *"]),
+            ("long text", dict(SESSION_REPLY=user, QUERY_REPLY="No User exists " + "x" * 900), ["No User exists"]),
+        ]
+        prefix = ("FAIL autologon-no-session: Win32_ComputerSystem.UserName never paired with a "
+                  "query-user session within 120 s; GUI was not scheduled")
+        for name, env, wanted in cases:
+            with self.subTest(name):
+                result, _ = self.shell('gui_wait_interactive_session; echo SCHEDULED', **env)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn("SCHEDULED", result.stdout)
+                self.assertNotIn("\r", result.stdout)
+                # One line: the CI annotation shows only the first.
+                lines = result.stdout.splitlines()
+                self.assertEqual(len(lines), 1, result.stdout)
+                self.assertTrue(lines[0].startswith(prefix), lines[0])
+                observed = lines[0][len(prefix):]
+                for text in wanted:
+                    self.assertIn(text, observed)
+                self.assertLessEqual(len(observed), 230)
+
     def test_paired_username_and_session_allows_launch(self):
         result, calls = self.shell('gui_wait_interactive_session; echo SCHEDULED',
                                    SESSION_REPLY="interactive-user=DESKTOP\\wootc\r\n",
