@@ -325,6 +325,16 @@ def test_flow_link_to_a_system_this_host_cannot_reach_says_so():
     assert flow.take_notice() == strings.MIGRATE_LINK_USB_ONLY.format(name="Dakota")
 
 
+@pytest.mark.parametrize("switch, notice", [
+    ("keep", None), ("try", strings.MIGRATE_LINK_KEEPS_OLD), ("replace", strings.MIGRATE_LINK_KEEPS_OLD)])
+def test_flow_link_with_a_switch_mode_the_app_lacks_says_so(switch, notice):
+    flow = MigrateFlow()
+    flow.probed(BLUEFIN, OFFERS)
+    flow.set_link("dakota", switch)
+    assert flow.linked_offer is OFFERS[1]
+    assert (flow.take_notice() or None) == notice
+
+
 def test_flow_picking_another_system_clears_the_link():
     flow = MigrateFlow()
     flow.probed(BLUEFIN, OFFERS)

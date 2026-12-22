@@ -181,6 +181,7 @@ MIGRATE_LINKED_GROUP = _("The System You Picked")
 MIGRATE_OTHERS_GROUP = _("Other Systems")
 # A link to a system that is not in the list on this computer.
 MIGRATE_LINK_RUNNING = _("This computer already runs {name}.")
+MIGRATE_LINK_KEEPS_OLD = _("This app always keeps your current system, so that you can go back to it.")
 MIGRATE_LINK_USB_ONLY = _("This computer cannot move to {name} directly. Make a USB installer instead.")
 MIGRATE_LINK_AFTER_MOVE = _("Restart to finish the move first. Then open the link again.")
 # One system in the list (catalog/README.md "Display names"). A TunaOS

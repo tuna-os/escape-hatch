@@ -481,7 +481,7 @@ class MigrateFlow:
         self.going_back = False  # `bootc-rebase undo` is running
         self.removing = False  # `bootc-rebase commit` is running
         self.linked_image: str = ""  # the image value of a migrate link, until it resolves
-        self.linked_switch: str = "keep"  # the link's switch mode (no Linux control shows it yet)
+        self.linked_switch: str = "keep"  # the link's switch mode; only "keep" exists here
         self.linked_offer: Offer | None = None  # the offer the link resolved to
         self.linked_ref: str = ""  # the exact ref the move pulls for the linked offer
         self._notice: str | None = None
@@ -671,6 +671,10 @@ class MigrateFlow:
         offer, ref = resolved
         self.linked_offer = offer
         self.linked_ref = ref
+        if self.linked_switch != "keep":
+            # The app has one way to move: say so, a link must not promise another.
+            self.linked_switch = "keep"
+            self.notify(strings.MIGRATE_LINK_KEEPS_OLD)
         self._changed()
 
     def _link_refusal(self, image: str) -> str:
