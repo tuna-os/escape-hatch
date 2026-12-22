@@ -109,7 +109,7 @@ Error kinds with extra fields:
    (`catalog/README.md`, "Display names"). The `id` is the code name in lower
    case; apps do not show it as a name.
 
-3. `build (--target ID | --request build-request.json | --image REF SIGNER | --bootables OWNER/ID) --out PATH [--workdir DIR] [--flatpaks default|none|id,id] [--base-url URL] [--clean]`
+3. `build (--target ID | --request build-request.json | --image REF [SIGNER] | --bootables OWNER/ID) --out PATH [--workdir DIR] [--flatpaks default|none|id,id] [--base-url URL] [--clean]`
    → builds the ISO with the tacklebox engine exactly as the browser does for
    that catalog target (BuildRequest v1 constructed the same way as
    `buildRequestFromForm` in `app/public/app.js`: pinned resolvedInputs,
@@ -155,7 +155,7 @@ Error kinds with extra fields:
      1.25 GiB. Downloads kept from an earlier try are already on the disk,
      so the helper subtracts them. The website shows the same number.
 
-   `--image REF SIGNER` builds a custom image, one that is not in the
+   `--image REF [SIGNER]` builds a custom image, one that is not in the
    catalog. `REF` and `SIGNER` are as for `check-image` (item 7). First the
    helper does the `check-image` check and emits the same `signature`
    event. Then it logs an `info` line that says that the image does not
@@ -227,7 +227,7 @@ Error kinds with extra fields:
    `Block.OpenDevice("w")` with polkit and passes it). Emits
    `{"event":"done","device":"...","bytes":N,"verified":true}`.
 
-7. `check-image (--image REF SIGNER | --bootables OWNER/ID)` → checks that `SIGNER` signed the
+7. `check-image (--image REF [SIGNER] | --bootables OWNER/ID)` → checks that `SIGNER` signed the
    image `REF`. `REF` is `ghcr.io/owner/name[:tag]` or
    `quay.io/owner/name[:tag]`; the tag defaults to `latest`. The helper
    reads no other registry. It downloads only manifests, signatures and the
@@ -242,6 +242,10 @@ Error kinds with extra fields:
      signature made with the key pair whose public key is the file `PATH`
      on the branch `BRANCH` of `OWNER/REPO`. `HEX` is the SHA-256 of that
      file, 64 hex digits.
+
+   Without `SIGNER`, the image `ghcr.io/OWNER/REPO` must have the signature
+   that `--signed-by OWNER/REPO` asks for. An image on `quay.io`, or with
+   a longer path, has no default: the helper gives a `usage` error.
 
    A branch is one name of letters, digits, `.`, `_` and `-`, with no `/`.
    A path is names of the same letters, with `/` between them. `.` and
