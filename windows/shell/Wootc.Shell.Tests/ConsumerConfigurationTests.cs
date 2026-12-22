@@ -437,6 +437,30 @@ public sealed class ConsumerConfigurationTests
         Assert.Throws<InvalidOperationException>(() => model.CreateDraft());
     }
 
+    // The engine refuses the same names (TestInstallPolicyChecksPrimaryUsername).
+    [Theory]
+    [InlineData("root")]
+    [InlineData("nobody")]
+    [InlineData("daemon")]
+    [InlineData("bin")]
+    [InlineData("sys")]
+    [InlineData("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")] // 33 characters
+    public void PrimaryUsernameThatUseraddWouldRefuseBlocksTheForm(string username)
+    {
+        var model = Complete();
+        model.Username = username;
+        Assert.NotEmpty(model.FormProblem);
+        Assert.False(model.CanInstall);
+    }
+
+    [Fact]
+    public void PrimaryUsernameMayUseAll32Characters()
+    {
+        var model = Complete();
+        model.Username = new string('a', 32);
+        Assert.Empty(model.FormProblem);
+    }
+
     [Fact]
     public void MatchingDriveIdentityMapsExactImageAndConfigurationWithoutInstallReceipt()
     {

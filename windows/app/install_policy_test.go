@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -52,8 +53,47 @@ func TestInstallPolicyStopsAtRefusedPlatformBeforeSpaceOrProfiles(t *testing.T) 
 			return nil, nil
 		},
 	}
-	_, err := policy.validate(context.Background(), InstallConfig{ImageRef: testImage})
+	_, err := policy.validate(context.Background(), InstallConfig{ImageRef: testImage, Username: "alice"})
 	if !errors.Is(err, refused) {
 		t.Fatalf("validation error = %v", err)
+	}
+}
+
+// useradd refuses these names only in phase 2, after the download and the
+// restart, so the plan must refuse them first (#623).
+func TestInstallPolicyChecksPrimaryUsername(t *testing.T) {
+	for _, test := range []struct {
+		name, username string
+		accepted       bool
+	}{
+		{"ordinary", "alice", true},
+		{"underscore first", "_alice-2", true},
+		{"32 characters", strings.Repeat("a", 32), true},
+		{"33 characters", strings.Repeat("a", 33), false},
+		{"empty", "", false},
+		{"uppercase", "Alice", false},
+		{"digit first", "2alice", false},
+		{"space", "alice b", false},
+		{"root", "root", false},
+		{"nobody", "nobody", false},
+		{"daemon", "daemon", false},
+		{"bin", "bin", false},
+		{"sys", "sys", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			probed := false
+			policy := installPolicy{
+				policyCatalog: listedTestImages,
+				support:       SupportPolicy{ExperimentalImages: true, BitLockerSupported: true},
+				systemInfo:    func() SystemInfo { return SystemInfo{} },
+				checkPlatform: func(InstallConfig) error { return nil },
+				checkSpace:    func(context.Context, InstallConfig) error { probed = true; return nil },
+				profiles:      func(string, []ProfileAccount) ([]ProfileAccount, error) { return nil, nil },
+			}
+			_, err := policy.validate(context.Background(), InstallConfig{ImageRef: testImage, Username: test.username})
+			if (err == nil) != test.accepted || probed != test.accepted {
+				t.Fatalf("username %q: error = %v, space checked = %v", test.username, err, probed)
+			}
+		})
 	}
 }

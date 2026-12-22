@@ -351,6 +351,9 @@ public sealed class ConsumerConfiguration
             DiskSizeGb = Math.Max(floor, largest / 5 * 5);
     }
 
+    // The same names as reservedProfileAccount in app/profiles.go.
+    private static bool ReservedAccount(string name) => name is "root" or "nobody" or "daemon" or "bin" or "sys";
+
     public string FormProblem
     {
         get
@@ -367,7 +370,8 @@ public sealed class ConsumerConfiguration
                         return "Each Windows profile needs a unique Linux username (up to 32 lowercase letters, digits, - or _), different from your primary account.";
             }
             if (Username.Length == 0) return "Enter a Linux username.";
-            if (!Regex.IsMatch(Username, "^[a-z_][a-z0-9_-]*$")) return "Username must be lowercase letters, digits, - or _.";
+            if (!Regex.IsMatch(Username, "^[a-z_][a-z0-9_-]{0,31}$")) return "Username must be lowercase letters, digits, - or _, and up to 32 characters.";
+            if (ReservedAccount(Username)) return $"Linux keeps the name {Username} for itself. Choose another username.";
             if (Password.Length == 0) return "Set a password.";
             if (Password != PasswordConfirmation) return "Passwords do not match.";
             if (Hostname.Length != 0 && !Regex.IsMatch(Hostname, "^[a-zA-Z0-9][a-zA-Z0-9-]{0,62}$")) return "Choose a computer name with letters, digits, or hyphens.";

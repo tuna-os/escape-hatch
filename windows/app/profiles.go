@@ -176,6 +176,11 @@ func reservedProfileAccount(name string) bool {
 	return false
 }
 
+// validPrimaryUsername reports whether useradd can create name in phase 2.
+func validPrimaryUsername(name string) bool {
+	return name != "" && sanitizeUsername(name) == name && !reservedProfileAccount(name)
+}
+
 // applyProfileAccountEdits accepts a complete mapping, not a partial overlay:
 // a profile appearing or disappearing after review requires another review.
 func applyProfileAccountEdits(discovered, edits []ProfileAccount, primary string) ([]ProfileAccount, error) {
