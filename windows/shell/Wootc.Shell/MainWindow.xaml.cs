@@ -671,11 +671,6 @@ public sealed partial class MainWindow : Window, IE2EDriveView
             LinuxEncryption.SelectedItem = LinuxEncryption.Items.OfType<Microsoft.UI.Xaml.Controls.ComboBoxItem>().Single(item => (string)item.Tag == observed.Encryption);
             LinuxWindowsLook.IsChecked = observed.WindowsLook;
             LinuxReplaceWindows.IsChecked = false;
-            // The engine offers "Replace Windows" only where its policy allows
-            // it (install_policy.go); it refuses the plan otherwise.
-            var replaceOffered = snapshot.Policy.ReplaceWindowsOffered ? Visibility.Visible : Visibility.Collapsed;
-            LinuxReplaceWindows.Visibility = replaceOffered;
-            LinuxReplaceWindowsDetail.Visibility = replaceOffered;
             RenderApps(observed);
             ConfigurationObservation.Text = $"Catalogue: {snapshot.CatalogueSource}; channel: {snapshot.Policy.Channel}; storage: {snapshot.StorageStatus}; installation authorization: unavailable";
             ConfigurationObservation.Visibility = Visibility.Visible;
@@ -754,6 +749,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         configuration.LuksPassphrase = LinuxLuksPassphrase.Password;
         configuration.WindowsLook = LinuxWindowsLook.IsChecked == true;
         configuration.ReplaceWindows = LinuxReplaceWindows.IsChecked == true;
+        ShowReplaceWindows(configuration);
         foreach (var box in AppChoices.Children.OfType<CheckBox>())
             configuration.SelectApp((string)box.Tag, box.IsChecked == true);
         ImageFacts.Text = configuration.SelectedImage is null ? "Choose an observed image" :
@@ -769,6 +765,19 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         // Any change to the plan on screen discards an earlier grant and its
         // install session; the new plan needs its own engine check.
         _ = DiscardInstallGrantAsync();
+    }
+
+    // "Replace Windows" shows only where the engine accepts it for the chosen
+    // system; where it is hidden, it is also off.
+    private void ShowReplaceWindows(ConsumerConfiguration model)
+    {
+        var offered = model.OffersReplaceWindows ? Visibility.Visible : Visibility.Collapsed;
+        LinuxReplaceWindows.Visibility = offered;
+        LinuxReplaceWindowsDetail.Visibility = offered;
+        // The checkbox reports its change, which would refresh the form again.
+        updatingConfiguration = true;
+        try { LinuxReplaceWindows.IsChecked = model.ReplaceWindows; }
+        finally { updatingConfiguration = false; }
     }
 
     // The Apps section (SPEC §4.3): one checkbox per app the engine detected,

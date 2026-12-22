@@ -363,6 +363,14 @@ public class SupportPolicy
     public bool ReplaceWindowsOffered { get; set; }
 
     /// <summary>
+    /// ReplaceWindowsComposefs allows "Replace Windows" for a composefs
+    /// image (Bluefin Dakota, #232). Only E2E drive mode sets it until an
+    /// E2E run proves the case. The shell hides the choice by it (#323).
+    /// </summary>
+    [JsonPropertyName("replaceWindowsComposefs")]
+    public bool ReplaceWindowsComposefs { get; set; }
+
+    /// <summary>
     /// one-liner for the UI
     /// </summary>
     [JsonPropertyName("reason")]

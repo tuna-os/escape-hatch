@@ -284,7 +284,11 @@ type SupportPolicy struct {
 	BitLockerSupported    bool   `json:"bitlockerSupported"`    // is the FDE path green yet? (#34)
 	CustomImageAllowed    bool   `json:"customImageAllowed"`    // arbitrary OCI ref?
 	ReplaceWindowsOffered bool   `json:"replaceWindowsOffered"` // offer "Replace Windows" (#35)?
-	Reason                string `json:"reason"`                // one-liner for the UI
+	// ReplaceWindowsComposefs allows "Replace Windows" for a composefs
+	// image (Bluefin Dakota, #232). Only E2E drive mode sets it until an
+	// E2E run proves the case. The shell hides the choice by it (#323).
+	ReplaceWindowsComposefs bool   `json:"replaceWindowsComposefs"`
+	Reason                  string `json:"reason"` // one-liner for the UI
 	// replaceWindowsBitLocker allows "Replace Windows" on a BitLocker C:
 	// (#232). Only E2E drive mode sets it until an E2E run proves the case.
 	replaceWindowsBitLocker bool
@@ -292,10 +296,6 @@ type SupportPolicy struct {
 	// space on a BitLocker C: when no other volume can hold Linux. Only E2E
 	// drive mode sets it until an E2E run proves the case.
 	bitLockerNewVolume bool
-	// replaceWindowsComposefs allows "Replace Windows" for a composefs
-	// image (Bluefin Dakota, #232). Only E2E drive mode sets it until an
-	// E2E run proves the case.
-	replaceWindowsComposefs bool
 }
 
 // supportChannel resolves the active release channel. Default is the

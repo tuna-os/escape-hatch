@@ -242,7 +242,8 @@ goes for good.
   - BitLocker on C: (only the E2E cell can run it, see below);
   - root.disk on a drive other than C:, if C: does not use BitLocker;
   - an encrypted Linux root;
-  - composefs or systemd-boot (see the next section).
+  - composefs or systemd-boot (see the next section). The app hides the
+    choice when the person selects such a system.
 
 ### A composefs system: Bluefin Dakota (#232)
 
