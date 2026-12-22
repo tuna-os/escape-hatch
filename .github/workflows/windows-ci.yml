@@ -85,6 +85,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.deployer == 'true'
     runs-on: ubuntu-latest
+    # Provisional: 15 minutes is too tight when a Fedora mirror is slow (#359).
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -124,6 +126,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.app == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -194,6 +197,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.recipe == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -229,6 +233,7 @@ jobs:
   fast:
     name: fast tier (bats + go)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7.0.1
         with: { submodules: recursive, persist-credentials: false }
@@ -287,6 +292,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.migration == 'true'
     runs-on: ubuntu-latest
+    # Provisional: 15 minutes is too tight when a Fedora mirror is slow (#359).
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7.0.1
         with: { submodules: recursive, persist-credentials: false }
@@ -303,6 +310,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.partition == 'true'
     runs-on: windows-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -332,6 +340,7 @@ jobs:
   lint:
     name: lint (shellcheck + yamllint)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -358,6 +367,7 @@ jobs:
             tests/e2e/lib/qga-transport.sh tests/e2e/lib/host-runtime.sh tests/e2e/lib/retention.sh tests/e2e/lib/vm-start.sh tests/e2e/lib/gui-session.sh tests/e2e/lib/gui-observations.sh tests/e2e/lib/gui-native.sh tests/e2e/lib/msix.sh tests/e2e/lib/standard-user.sh tests/e2e/lib/oem-native-summary.sh tests/e2e/lib/mok.sh tests/e2e/lib/phase2-second-boot.sh tests/e2e/lib/linux-graduation.sh tests/e2e/lib/remove-windows.sh \
             tests/e2e/lib/result-runner.sh tests/e2e/lib/migration.sh tests/e2e/lib/phase2-units.sh \
             tests/e2e/lib/snapshot-prime.sh tests/e2e/lib/offline-bundle.sh \
+            tests/e2e/lib/boot-artifacts.sh tests/e2e/build-boot-artifacts.sh tests/e2e/build-cli.sh \
             payload/steps.sh
 
       - name: ShellCheck migration scripts

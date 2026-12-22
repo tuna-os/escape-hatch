@@ -1112,6 +1112,98 @@ pub fn fetch_cosign_signatures(
     Ok(out)
 }
 
+/// The media type (without its version) of a Sigstore bundle layer.
+const SIGSTORE_BUNDLE_MEDIA_TYPE: &str = "application/vnd.dev.sigstore.bundle";
+
+/// How many referrers of an image are read at most. An image has one
+/// signature per signer plus a few attestations.
+const MAX_SIGNATURE_REFERRERS: usize = 16;
+
+/// Fetch the Sigstore bundles stored as referrers of `manifest_digest`: the
+/// format cosign 3 writes. They are read from the fallback tag
+/// `sha256-<hex>`, an index of the referrers, because ghcr.io has no
+/// referrers API. Nothing is verified here except the blob digests. Bundles
+/// that are attestations (an SBOM, provenance) are returned too; the
+/// signature check tells them apart.
+pub fn fetch_sigstore_bundles(image_ref: &str, manifest_digest: &str) -> Result<Vec<Vec<u8>>> {
+    let hex = sha256_digest_hex(manifest_digest)?;
+    let (host, repo, _) = parse_image_ref(image_ref)?;
+    let endpoint = RegistryEndpoint::resolve(&format!("{host}/{repo}:sha256-{hex}"))?;
+    let index = endpoint
+        .fetch_manifest(&endpoint.reference)
+        .with_context(|| format!("no Sigstore bundle found for {repo}@{manifest_digest}"))?;
+    let scratch = tempfile::tempdir_in(LAYER_SCRATCH_DIR)
+        .or_else(|_| tempfile::tempdir())
+        .context("failed to create a scratch directory for signatures")?;
+    let mut out = Vec::new();
+    for (i, digest) in bundle_referrers(&index).into_iter().enumerate() {
+        let manifest = endpoint.fetch_manifest(digest)?;
+        for (j, layer) in bundle_layers(&manifest).into_iter().enumerate() {
+            let blob = scratch.path().join(format!("bundle-{i}-{j}"));
+            endpoint.download_blob(layer, &blob)?;
+            out.push(fs::read(&blob).context("failed to read signature bundle")?);
+        }
+    }
+    Ok(out)
+}
+
+/// The digests of the referrers in `index` that can hold a Sigstore bundle.
+/// A referrer that names no artifact type may hold one too.
+fn bundle_referrers(index: &serde_json::Value) -> Vec<&str> {
+    index["manifests"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|m| {
+            m["artifactType"]
+                .as_str()
+                .is_none_or(|t| t.starts_with(SIGSTORE_BUNDLE_MEDIA_TYPE))
+        })
+        .filter_map(|m| m["digest"].as_str())
+        .take(MAX_SIGNATURE_REFERRERS)
+        .collect()
+}
+
+/// The digests of the Sigstore bundle layers of a referrer manifest.
+fn bundle_layers(manifest: &serde_json::Value) -> Vec<&str> {
+    manifest["layers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|l| {
+            l["mediaType"]
+                .as_str()
+                .is_some_and(|t| t.starts_with(SIGSTORE_BUNDLE_MEDIA_TYPE))
+        })
+        .filter_map(|l| l["digest"].as_str())
+        .collect()
+}
+
+/// The digest of the manifest podman selects for `image_ref` on this
+/// architecture.
+#[cfg(test)]
+pub(crate) fn platform_manifest_digest(image_ref: &str) -> Result<String> {
+    let endpoint = RegistryEndpoint::resolve(image_ref)?;
+    let body = endpoint.fetch_manifest_bytes(&endpoint.reference)?;
+    let manifest: serde_json::Value = serde_json::from_slice(&body)?;
+    if endpoint.is_manifest_index(&manifest) {
+        let arch = if cfg!(target_arch = "aarch64") {
+            "arm64"
+        } else {
+            "amd64"
+        };
+        return manifest["manifests"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|m| m["platform"]["architecture"] == arch)
+            .and_then(|m| m["digest"].as_str())
+            .map(str::to_string)
+            .ok_or_else(|| anyhow!("{image_ref} has no image for {arch}"));
+    }
+    Ok(format!("sha256:{}", sha256_hex(&body)))
+}
+
 /// Resolved registry endpoint: base URL (scheme + host), repository, reference, and
 /// optional Bearer token. Built once per image and reused for the manifest + every
 /// blob fetch.
@@ -1159,6 +1251,11 @@ impl RegistryEndpoint {
     }
 
     fn fetch_manifest(&self, reference: &str) -> Result<serde_json::Value> {
+        let body = self.fetch_manifest_bytes(reference)?;
+        serde_json::from_slice(&body).context("failed to parse manifest JSON")
+    }
+
+    fn fetch_manifest_bytes(&self, reference: &str) -> Result<Vec<u8>> {
         let url = format!("{}/v2/{}/manifests/{}", self.base_url, self.repo, reference);
         let mut args: Vec<String> = vec![
             "-sSL".into(),
@@ -1189,7 +1286,7 @@ impl RegistryEndpoint {
             verify_sha256(reference, &sha256_hex(&out.stdout))
                 .with_context(|| format!("manifest {reference} failed integrity check"))?;
         }
-        serde_json::from_slice(&out.stdout).context("failed to parse manifest JSON")
+        Ok(out.stdout)
     }
 
     fn is_manifest_index(&self, m: &serde_json::Value) -> bool {
@@ -2098,6 +2195,22 @@ lrwxrwxrwx root/root         0 2026-09-01 00:00 etc/os-release -> ../usr/lib/os-
     fn unreachable_registry_message_is_explicit_when_nothing_was_tried() {
         let msg = unreachable_registry_message("example.test", &[]);
         assert!(msg.contains("no scheme was attempted"), "{msg}");
+    }
+
+    #[test]
+    fn bundle_referrers_skip_other_artifacts() {
+        let index = serde_json::json!({"manifests": [
+            {"digest": "sha256:a", "artifactType": "application/vnd.dev.sigstore.bundle.v0.3+json"},
+            {"digest": "sha256:b", "artifactType": "application/vnd.spdx+json"},
+            {"digest": "sha256:c"},
+        ]});
+        assert_eq!(bundle_referrers(&index), ["sha256:a", "sha256:c"]);
+        assert!(bundle_referrers(&serde_json::json!({})).is_empty());
+        let manifest = serde_json::json!({"layers": [
+            {"digest": "sha256:d", "mediaType": "application/vnd.dev.sigstore.bundle.v0.3+json"},
+            {"digest": "sha256:e", "mediaType": "text/plain"},
+        ]});
+        assert_eq!(bundle_layers(&manifest), ["sha256:d"]);
     }
 
     #[test]

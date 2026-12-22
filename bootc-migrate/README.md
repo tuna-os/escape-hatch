@@ -478,13 +478,20 @@ and the target image ships Plymouth, the tool adds `splash`.
 ### Image signature check
 
 Phase 2 checks that the target image was signed before it imports anything. The
-signature is the keyless cosign signature stored beside the image (the tag
+signature is the keyless cosign signature stored beside the image: a Sigstore
+bundle (the tag `sha256-<hex>`, cosign 3) or a classic signature (the tag
 `sha256-<hex>.sig`). It must chain to the vendored Sigstore trusted root
 (`crates/bootc-migrate-core/src/sigstore-trusted-root.json`), be recorded in
-the Rekor log, and name one of the accepted signers by exact match: the
-`reusable-build-image.yml@refs/heads/main` workflow of `tuna-os/tunaOS`,
-issued by GitHub Actions (the `trustedSigners` of `catalog/catalog.json`). The
-signed payload must name the image and its manifest digest. A missing or
+the Rekor log, and name an accepted signer by exact match. GitHub Actions must
+have issued its certificate. The accepted signers are:
+
+| Image | Signer |
+|---|---|
+| `ghcr.io/projectbluefin/dakota`, `dakota-nvidia` | `publish.yml` of `projectbluefin/dakota`, on `testing` or `main` |
+| `ghcr.io/tuna-os/ohio` | `build-ohio.yml` of `tuna-os/ohio`, on `testing` |
+| Every other image | `reusable-build-image.yml` of `tuna-os/tunaOS`, on `main` (the `trustedSigners` of `catalog/catalog.json`) |
+
+The signed payload must name the manifest digest of the image. A missing or
 invalid signature, or any other signer, stops the migration before the system
 changes.
 
@@ -621,6 +628,11 @@ In that case it prints a note that shim still trusts software with that key. The
 note also gives the `mokutil --delete` command that removes the key at the next
 start. Rollback does not remove the key itself. MokManager asks you to confirm
 the deletion at the next boot.
+
+On a disk that unlocks with the TPM, the migration adds a temporary TPM2 key
+slot, and the first boot of the new system removes it. If that slot is still
+there, rollback removes it. It checks the slot first, and it never removes the
+TPM slot of the old system or a passphrase.
 
 #### Manual firmware recovery
 

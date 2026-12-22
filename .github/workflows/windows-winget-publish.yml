@@ -28,6 +28,8 @@ jobs:
     # media-writer-v* releases belong to release.yml, not to the wootc line.
     if: ${{ github.event_name != 'release' || (!github.event.release.prerelease && !startsWith(github.event.release.tag_name, 'media-writer-v')) }}
     runs-on: windows-latest
+    # Provisional: p95 unknown, no completed run 2026-11-22..2026-12-22.
+    timeout-minutes: 60
     outputs:
       manifest_dir: ${{ steps.manifests.outputs.manifest_dir }}
     steps:
@@ -88,6 +90,8 @@ jobs:
   submit:
     needs: render
     runs-on: windows-latest
+    # Provisional: p95 unknown, no completed run 2026-11-22..2026-12-22.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7.0.1
         with:

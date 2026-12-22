@@ -43,6 +43,7 @@
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -59,6 +60,7 @@ use crate::ostree_install_txn::{
 use crate::preflight;
 use crate::rebase_controller::validate_target_image;
 use crate::registry;
+use crate::remap;
 use crate::scan;
 use crate::sysroot::{SYSROOT, SysrootWritable};
 use crate::xattr;
@@ -3407,6 +3409,17 @@ fn merge_etc_into(
         );
     }
 
+    if package_db.is_none() && plan.is_none() {
+        let moved = align_added_account_groups(current, deploy_root, &out)?;
+        if !moved.is_empty() {
+            println!(
+                "[etc] {} added account(s) use this system's id for their group: {}",
+                moved.len(),
+                moved.join(", ")
+            );
+        }
+    }
+
     match mergetc::prune_dangling_symlinks(&out, deploy_root) {
         Ok(n) if n > 0 => println!("[etc] pruned {n} dangling symlink(s)"),
         Ok(_) => {}
@@ -3482,6 +3495,74 @@ pub fn supplement_identity_from_usr_lib(deploy_root: &Path, out_etc: &Path) -> R
         }
     }
     Ok(supplemented)
+}
+
+/// Give the accounts that only the target has the merged id of their own group.
+///
+/// The source's groups win in this merge, so a group both images ship keeps
+/// the source's gid. The target's passwd line still names the target's gid:
+/// Utah's `adm` user (3:4) came to a system whose `adm` group had Dakota's
+/// gid, and group 4 did not exist (run 50784732196). The target's group table
+/// says which group the line means, and the merged one says what its id is
+/// now. Returns the names of the accounts that changed.
+pub fn align_added_account_groups(
+    source_etc: &Path,
+    deploy_root: &Path,
+    out_etc: &Path,
+) -> Result<Vec<String>> {
+    let read = |path: PathBuf| fs::read_to_string(path).unwrap_or_default();
+    let target = |name: &str| {
+        mergetc::union_by_first_field(
+            &read(deploy_root.join("usr/etc").join(name)),
+            &read(deploy_root.join("usr/lib").join(name)),
+        )
+    };
+    let source_users: HashSet<String> = remap::parse_passwd(&read(source_etc.join("passwd")))
+        .into_iter()
+        .map(|u| u.name)
+        .collect();
+    let target_gids: HashMap<String, u32> = remap::parse_passwd(&target("passwd"))
+        .into_iter()
+        .map(|u| (u.name, u.gid))
+        .collect();
+    let mut target_group_names: HashMap<u32, String> = HashMap::new();
+    for group in remap::parse_group(&target("group")) {
+        target_group_names.entry(group.gid).or_insert(group.name);
+    }
+    let merged_gids: HashMap<String, u32> = remap::parse_group(&read(out_etc.join("group")))
+        .into_iter()
+        .map(|g| (g.name, g.gid))
+        .collect();
+
+    let passwd_path = out_etc.join("passwd");
+    let passwd = read(passwd_path.clone());
+    let mut moved = Vec::new();
+    let mut out = String::with_capacity(passwd.len());
+    for line in passwd.lines() {
+        let mut fields: Vec<&str> = line.split(':').collect();
+        let gid = match fields.as_slice() {
+            [name, _, _, gid, ..] if !source_users.contains(*name) => target_gids
+                .get(*name)
+                .filter(|target_gid| gid.trim().parse() == Ok(**target_gid))
+                .and_then(|target_gid| target_group_names.get(target_gid))
+                .and_then(|group| merged_gids.get(group))
+                .map(u32::to_string)
+                .filter(|merged| merged != gid.trim()),
+            _ => None,
+        };
+        if let Some(gid) = &gid {
+            fields[3] = gid;
+            moved.push(fields[0].to_string());
+        }
+        out.push_str(&fields.join(":"));
+        out.push('\n');
+    }
+    if !moved.is_empty() {
+        // Written in place: the file keeps its mode and owner.
+        fs::write(&passwd_path, out)
+            .with_context(|| format!("failed to rewrite {}", passwd_path.display()))?;
+    }
+    Ok(moved)
 }
 
 /// Whether root's podman store holds any image. Unknown counts as yes, so
@@ -4582,6 +4663,58 @@ mod tests {
             Some("3E7D-D5C0")
         );
         assert_eq!(uuid_from_mount_source("/dev/nvme0n1p1"), None);
+    }
+
+    #[test]
+    fn an_added_account_follows_its_group_to_the_merged_id() {
+        let tmp = tempfile::tempdir().unwrap();
+        let write = |path: &str, text: &str| {
+            let path = tmp.path().join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        };
+        write(
+            "source/passwd",
+            "root:x:0:0::/root:/bin/bash\nme:x:1000:4::/home/me:/bin/bash\n",
+        );
+        write(
+            "deploy/usr/etc/passwd",
+            "root:x:0:0::/root:/bin/bash\nadm:x:3:4:adm:/var/adm:/sbin/nologin\n",
+        );
+        write("deploy/usr/etc/group", "root:x:0:\nadm:x:4:\n");
+        write(
+            "deploy/usr/lib/passwd",
+            "rpc:x:32:32::/:/sbin/nologin\nodd:x:50:77::/:/sbin/nologin\n",
+        );
+        write("deploy/usr/lib/group", "rpc:x:32:\n");
+        // adm has the source's id; 32 now belongs to another source group.
+        write(
+            "out/group",
+            "root:x:0:\nadm:x:990:\nother:x:32:\nrpc:x:991:\n",
+        );
+        write(
+            "out/passwd",
+            "root:x:0:0::/root:/bin/bash\nme:x:1000:4::/home/me:/bin/bash\n\
+             adm:x:3:4:adm:/var/adm:/sbin/nologin\nrpc:x:32:32::/:/sbin/nologin\n\
+             odd:x:50:77::/:/sbin/nologin\n",
+        );
+        let run = || {
+            align_added_account_groups(
+                &tmp.path().join("source"),
+                &tmp.path().join("deploy"),
+                &tmp.path().join("out"),
+            )
+            .unwrap()
+        };
+        assert_eq!(run(), ["adm", "rpc"]);
+        // The source's account and one with no known group stay as they were.
+        assert_eq!(
+            fs::read_to_string(tmp.path().join("out/passwd")).unwrap(),
+            "root:x:0:0::/root:/bin/bash\nme:x:1000:4::/home/me:/bin/bash\n\
+             adm:x:3:990:adm:/var/adm:/sbin/nologin\nrpc:x:32:991::/:/sbin/nologin\n\
+             odd:x:50:77::/:/sbin/nologin\n"
+        );
+        assert!(run().is_empty());
     }
 
     #[test]

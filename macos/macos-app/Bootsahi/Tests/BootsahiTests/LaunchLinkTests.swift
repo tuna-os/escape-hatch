@@ -90,15 +90,19 @@ final class LaunchLinkTests: XCTestCase {
     /// not a single reference. A refused link selects nothing.
     func testRefusedCellLinks() {
         let base = "tunaos-media-writer://build?target=bonito%3Agnome%3Alinux%2Famd64"
+        let ref = "ghcr.io%2Ftuna-os%2Fx%3Ay"
         let cases: [(String, LaunchLink.Failure)] = [
-            (base + "&cell=a&cell=b", .invalidCell),
-            (base + "&cell=a&digest=\(digest)&digest=\(digest)", .invalidCell),
+            (base + "&cell=\(ref)&cell=\(ref)", .invalidCell),
+            (base + "&cell=\(ref)&digest=\(digest)&digest=\(digest)", .invalidCell),
             (base + "&digest=\(digest)", .digestWithoutCell),
-            (base + "&cell=a&digest=sha256:abc", .invalidDigest),
-            (base + "&cell=a&digest=md5:" + String(repeating: "0", count: 64), .invalidDigest),
-            (base + "&cell=a&digest=sha256:" + String(repeating: "g", count: 64), .invalidDigest),
+            (base + "&cell=\(ref)&digest=sha256:abc", .invalidDigest),
+            (base + "&cell=\(ref)&digest=md5:" + String(repeating: "0", count: 64), .invalidDigest),
+            (base + "&cell=\(ref)&digest=sha256:" + String(repeating: "g", count: 64), .invalidDigest),
             (base + "&cell=a%20b", .invalidCell),
             (base + "&cell=a%3Fb", .invalidCell),
+            (base + "&cell=%2Ftmp%2Flayout", .invalidCell),
+            (base + "&cell=--resume", .invalidCell),
+            (base + "&cell=a", .invalidCell),
             ("tunaos-media-writer://build?cell=a", .missingTarget),
         ]
         for (link, expected) in cases {
@@ -220,6 +224,82 @@ final class LaunchLinkTests: XCTestCase {
         }
     }
 
+    // MARK: The shared case table (helper/testdata/launch-links.json)
+
+    /// The contract for the link grammar; the Linux and Windows suites run
+    /// the same cases. A case with `platforms` that omits "macos" is not
+    /// this app's.
+    private func table() throws -> [String: Any] {
+        var file = URL(fileURLWithPath: #filePath)
+        for _ in 0..<6 { file.deleteLastPathComponent() } // up to the repository root
+        let data = try Data(contentsOf: file.appendingPathComponent("helper/testdata/launch-links.json"))
+        return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    }
+
+    private func mine(_ table: [String: Any], _ key: String) throws -> [[String: Any]] {
+        let cases = try XCTUnwrap(table[key] as? [[String: Any]])
+        return cases.filter { ($0["platforms"] as? [String])?.contains("macos") ?? true }
+    }
+
+    func testSharedBuildLinkCases() throws {
+        let cases = try mine(try table(), "build")
+        XCTAssertFalse(cases.isEmpty)
+        for entry in cases {
+            let link = try XCTUnwrap(entry["link"] as? String)
+            let parsed = URL(string: link).flatMap { try? LaunchLink.parse($0) }
+            if entry["outcome"] as? String == "refuse" {
+                XCTAssertNil(parsed, link)
+                continue
+            }
+            let listing = entry["bootables"] as? String ?? ""
+            XCTAssertEqual(parsed, listing.isEmpty
+                ? LaunchLink.Link(
+                    target: entry["target"] as? String ?? "",
+                    cell: entry["cell"] as? String ?? "",
+                    digest: entry["digest"] as? String ?? "")
+                : LaunchLink.Link(bootables: listing), link)
+        }
+    }
+
+    func testSharedMigrateLinkCases() throws {
+        let cases = try mine(try table(), "migrate")
+        XCTAssertFalse(cases.isEmpty)
+        for entry in cases {
+            let link = try XCTUnwrap(entry["link"] as? String)
+            let url = URL(string: link)
+            let parsed = url.flatMap { LaunchLink.action(from: $0) == LaunchLink.migrateAction ? try? LaunchLink.migrate(from: $0) : nil }
+            if entry["outcome"] as? String == "refuse" {
+                XCTAssertNil(parsed, link)
+                continue
+            }
+            XCTAssertEqual(parsed, LaunchLink.MigrateLink(
+                image: entry["image"] as? String ?? "",
+                switchMode: entry["switch"] as? String ?? ""), link)
+        }
+    }
+
+    /// `action(from:)` and `migrate(from:)` each check the action. The table
+    /// goes through both, so it does not notice when only one of them does.
+    func testEachMigrateEntryPointChecksTheSpelledAction() {
+        for action in ["user@migrate", "@migrate", "migrate:80", "migrate:", "m%69grate"] {
+            let link = url("tunaos-media-writer://\(action)?image=ohio")
+            XCTAssertNil(LaunchLink.action(from: link), action)
+            XCTAssertThrowsError(try LaunchLink.migrate(from: link), action) {
+                XCTAssertEqual($0 as? LaunchLink.Failure, .unknownAction, action)
+            }
+        }
+    }
+
+    func testSharedNamespaceCases() throws {
+        let cases = try XCTUnwrap(try table()["namespace"] as? [[String: Any]])
+        XCTAssertFalse(cases.isEmpty)
+        for entry in cases {
+            let cell = try XCTUnwrap(entry["cell"] as? String)
+            let image = try XCTUnwrap(entry["image"] as? String)
+            XCTAssertEqual(LaunchLink.cell(cell, isIn: image), entry["inside"] as? Bool, cell)
+        }
+    }
+
     // MARK: Bootables links (…build?bootables=OWNER%2FID)
 
     func testBootablesLinkIsParsed() throws {
@@ -227,7 +307,10 @@ final class LaunchLinkTests: XCTestCase {
             try LaunchLink.parse(url("tunaos-media-writer://build?bootables=ublue-os%2Fbazzite")),
             LaunchLink.Link(bootables: "ublue-os/bazzite"))
         XCTAssertEqual(
-            try LaunchLink.parse(url("tunaos-media-writer://build?bootables=a1%2Fb.c_d-e")).target, "")
+            try LaunchLink.parse(url("tunaos-media-writer://build?bootables=Some-Owner%2Fos-2")),
+            LaunchLink.Link(bootables: "Some-Owner/os-2"))
+        XCTAssertEqual(
+            try LaunchLink.parse(url("tunaos-media-writer://build?bootables=a1%2Fb-c")).target, "")
     }
 
     func testRefusedBootablesLinks() {
@@ -235,7 +318,8 @@ final class LaunchLinkTests: XCTestCase {
             ("tunaos-media-writer://build?bootables=", .invalidBootables),
             ("tunaos-media-writer://build?bootables=bazzite", .invalidBootables),
             ("tunaos-media-writer://build?bootables=ublue-os%2Fbazzite%2Fx", .invalidBootables),
-            ("tunaos-media-writer://build?bootables=Ublue-os%2Fbazzite", .invalidBootables),
+            ("tunaos-media-writer://build?bootables=ub--lue%2Fbazzite", .invalidBootables),
+            ("tunaos-media-writer://build?bootables=ublue-os%2FBazzite", .invalidBootables),
             ("tunaos-media-writer://build?bootables=ublue-os%2F.bazzite", .invalidBootables),
             ("tunaos-media-writer://build?bootables=ublue-os%2Fbazzite%0A", .invalidBootables),
             ("tunaos-media-writer://build?bootables=%2Fbazzite", .invalidBootables),

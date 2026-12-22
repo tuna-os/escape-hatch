@@ -44,6 +44,22 @@ engines therefore need two parts: a direct switch, and a finish step.
 | Admin rights | UAC for each change | `pkexec` | Absent in install mode; Asahi needs root |
 | Progress | JSON-RPC events with percent | Text and `[scan] N%` lines, read with patterns | JSON lines |
 
+## From older Universal Blue Bluefin systems
+
+You can migrate from an older Universal Blue Bluefin system. These are the
+systems that run a `ghcr.io/ublue-os/bluefin*` image. The engine in
+`bootc-migrate/` does the work.
+
+| Source image | Status |
+|---|---|
+| `bluefin:stable` (btrfs) and `bluefin:lts` (ext4, or XFS on LUKS), to Dakota | Proven for the engine: run 33891928677 in tuna-os/bootc-migrate. |
+| `bluefin:lts` with LVM on LUKS and a separate `/var` | Unproven: the cell failed in that run. |
+| `bluefin:gts`, `bluefin:latest`, `bluefin-dx`, `bluefin-nvidia-open` and `bluefin-dx-nvidia-open` | Unproven: CI has cells for them, and this page has no passed run to name. |
+| Any of these images, moved with the Linux app | Unproven: the CI cells run the engine, not the app. |
+
+[`bootc-migrate/docs/support-matrix.md`](../bootc-migrate/docs/support-matrix.md)
+has the proof for each route.
+
 ## Work to align the apps
 
 The list follows the order of the work. Each item is one PR.
