@@ -259,6 +259,22 @@ read_cmdline() {
     echo "$default"
 }
 
+# debug_flag [source]: the value of wootc.debug. The bare flag 'wootc.debug'
+# (as documented, and as the debug entry of the boot menu passes it) reads as
+# 1; read_cmdline alone only matches 'wootc.debug=<value>'.
+debug_flag() {
+    local arg line source="${1:-/proc/cmdline}" value
+    value="$(read_cmdline wootc.debug "" "$source")"
+    if [[ -z "$value" ]]; then
+        while IFS= read -r line; do
+            # shellcheck disable=SC2013  # intentional word splitting on cmdline
+            for arg in $line; do
+                [[ "$arg" == wootc.debug ]] && { value=1; break 2; }
+            done
+        done < "$source"
+    fi
+    echo "$value"
+}
 
 check_fault_injection() {
     local stage="$1"
@@ -287,7 +303,7 @@ HOSTNAME="$(read_cmdline wootc.hostname tunaos)"
 LUKS_TYPE="$(read_cmdline wootc.luks none)"
 LUKS_PASSPHRASE="$(read_cmdline wootc.luks-passphrase)"
 VAULT_PATH="$(read_cmdline wootc.vault)"
-DEBUG="$(read_cmdline wootc.debug)"
+DEBUG="$(debug_flag)"
 FAULT="$(read_cmdline wootc.fault)"
 
 # ── Observed vs product mode ────────────────────────────────────────────────

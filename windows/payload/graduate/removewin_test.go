@@ -553,6 +553,41 @@ func TestTheBootServiceStopsArmingTheVarMove(t *testing.T) {
 	}
 }
 
+// The reason a /var copy refused belongs to that try. Arming the next try
+// clears it, so the final refusal does not show an earlier try's reason when
+// a later try failed before the copy could record one.
+func TestArmingTheVarMoveClearsTheLastTrysReason(t *testing.T) {
+	fx := newRWFixture(t)
+	fx.r.Drive = true
+	if err := fx.r.run(true); !errors.Is(err, errRebootRequired) {
+		t.Fatal(err)
+	}
+	writeFile(t, fx.path("proc/cmdline"), []byte("root=UUID=x rw\n"))
+	fx.mountinfo(mRoot)
+	if err := fx.r.run(false); !errors.Is(err, errRebootRequired) {
+		t.Fatalf("to var-armed: %v", err)
+	}
+	fx.r.Auto = true
+	for i := 1; i <= rwVarArmsMax; i++ {
+		s := fx.state()
+		s.VarMoveError = fmt.Sprintf("old reason %d", i)
+		if err := fx.r.saveState(s); err != nil {
+			t.Fatal(err)
+		}
+		if err := fx.r.run(false); !errors.Is(err, errRebootRequired) {
+			t.Fatalf("restart %d: %v", i, err)
+		}
+		if s := fx.state(); s.VarMoveError != "" {
+			t.Fatalf("restart %d kept the reason %q", i, s.VarMoveError)
+		}
+	}
+	err := fx.r.run(false)
+	var ref refusal
+	if !errors.As(err, &ref) || strings.Contains(ref.msg, "old reason") {
+		t.Fatalf("refusal %v", err)
+	}
+}
+
 func TestConversionMustLeaveNothingFromWindows(t *testing.T) {
 	fx := newRWFixture(t)
 	fx.r.Drive = true

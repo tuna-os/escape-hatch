@@ -8,8 +8,9 @@
 # root in a home that the account controls can be sent to another file.
 #
 # The test runs unprivileged, so stubs record each chown in the home, and
-# whether each directory was created through setpriv. The Windows profile name (Docker) differs from the Linux account, as
-# in the E2E run that found the bug.
+# whether each directory was created through setpriv. The Windows profile name
+# (Docker) differs from the Linux account, as in the E2E run that found the
+# bug.
 
 setup() {
     ROOT="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"

@@ -178,6 +178,21 @@ class ConversionSwap(unittest.TestCase):
     def busy_env(self, proc, tries=3):
         return {'WOOTC_UMOUNT_TRIES': str(tries), 'WOOTC_UMOUNT_WAIT': '0', 'WOOTC_PROC': proc}
 
+    def test_copy_without_rsync_starts_from_a_fresh_staging_directory(self):
+        # cp -a writes through a symlink that is already at the destination,
+        # so a link left in the staging directory sent the copy elsewhere.
+        other = self.home / 'other.txt'
+        other.write_bytes(b'Another file\n')
+        self.staging.mkdir()
+        (self.staging / 'work.txt').symlink_to(other)
+        (self.staging / 'stale.txt').write_bytes(b'From an earlier try\n')
+        result = self.run_script(path=self.path_without_rsync())
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(other.read_bytes(), b'Another file\n')
+        self.assertFalse((self.dst / 'work.txt').is_symlink())
+        self.assertEqual((self.dst / 'work.txt').read_bytes(), b'Windows original\n')
+        self.assertFalse((self.dst / 'stale.txt').exists())
+
     def test_busy_folder_names_the_apps_and_keeps_everything(self):
         calls = self.busy_umount(fails=99)
         real = os.path.realpath(self.dst)

@@ -176,6 +176,12 @@ else
     # then drop what the excludes and --safe-links would have left out.
     log "rsync is not installed; copying with cp"
     echo "PROGRESS 0"
+    # Unlike rsync (temp file + rename), cp -a writes through a symlink that
+    # is already at the destination. So start from a fresh, private staging
+    # directory instead of resuming; mkdir without -p refuses if something
+    # reappears in between.
+    as_account rm -rf -- "$staging"
+    as_account mkdir -m 0700 -- "$staging"
     as_account cp -a -- "$src/." "$staging/"
     as_account find "$staging" -depth \( -name 'desktop.ini' -o -name 'Thumbs.db' -o -name 'ehthumbs.db' \
         -o -name '$RECYCLE.BIN' -o -name 'System Volume Information' -o -name '*:Zone.Identifier' \) \

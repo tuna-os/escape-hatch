@@ -59,3 +59,32 @@ staged_debug_ssh_key '$BATS_TEST_TMPDIR/${3:-keys}'" 2>"$BATS_TEST_TMPDIR/stderr
     [ -z "$outside" ] || { echo "$outside"; return 1; }
     grep -Fq 'DEBUG_SSH_KEY="$(staged_debug_ssh_key "$DEBUG_SSH_KEY_FILE")"' "$DEPLOY"
 }
+
+# The bare 'wootc.debug' flag (manual-testing.md, setup-wootc.ps1) must turn
+# on debug mode, so a debug run takes the staged key as the log message says.
+debug_from_cmdline() {
+    local fns
+    fns=$(sed -n '/^read_cmdline()/,/^}/p;/^debug_flag()/,/^}/p' "$DEPLOY")
+    [ -n "$fns" ] || return 1
+    printf '%s\n' "$1" >"$BATS_TEST_TMPDIR/cmdline"
+    bash -c "$fns
+debug_flag '$BATS_TEST_TMPDIR/cmdline'"
+}
+
+@test "the bare wootc.debug flag reads as debug mode 1" {
+    run debug_from_cmdline "quiet wootc.debug wootc.image=x"
+    [ "$status" -eq 0 ]
+    [ "$output" = 1 ]
+    run debug_from_cmdline "wootc.debug=2"
+    [ "$output" = 2 ]
+    run debug_from_cmdline "quiet wootc.debug_ssh_key=QUFB wootc.debugx"
+    [ -z "$output" ]
+    grep -Fqx 'DEBUG="$(debug_flag)"' "$DEPLOY"
+}
+
+@test "a debug run from the bare wootc.debug flag takes the staged debug SSH key" {
+    run debug_from_cmdline "quiet wootc.debug"
+    run staged_key "" "$output"
+    [ "$status" -eq 0 ]
+    [ "$output" = "ssh-ed25519 AAAAfirst one" ]
+}
