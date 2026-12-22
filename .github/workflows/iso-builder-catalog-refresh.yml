@@ -78,6 +78,11 @@ jobs:
       - name: Keep the installer-image pins
         run: python3 scripts/carry-installer-pins.py app/public/catalog-snapshot.json "$SNAPSHOT"
 
+      # Also before the comparison: the generator does not know which targets
+      # are on hold.
+      - name: Keep the held targets on hold
+        run: python3 scripts/hold-targets.py "$SNAPSHOT"
+
       - name: Compare with the current snapshot
         id: compare
         run: |

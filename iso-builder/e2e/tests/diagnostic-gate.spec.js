@@ -398,7 +398,7 @@ test.describe("diagnostic pin refresh", () => {
   test("an overlay-pinned target refuses an image-only or stale-overlay refresh", () => {
     // iso-builder run 42894083700: the image moved 80f53cbc -> 5edcb582, only
     // the image pins were refreshed, and the engine refused the pair.
-    const entry = catalogEntryFor(CATALOG, "tuna-os/skipjack:gnome", "linux/amd64");
+    const entry = catalogEntryFor(CATALOG, "tuna-os/skipjack:kde", "linux/amd64");
     expect(entry.resolvedInputs.liveOverlayBaseDigest).toBe(entry.resolvedInputs.platformManifestDigest);
     const live = { indexDigest: h("1"), platformManifestDigest: h("a"), configDigest: h("c") };
     expect(() => refreshDiagnosticSnapshot(CATALOG, entry.targetKey, live))
@@ -416,6 +416,8 @@ test.describe("diagnostic pin refresh", () => {
     const live = { indexDigest: h("1"), platformManifestDigest: h("a"), configDigest: h("c") };
     const overlay = { liveOverlayDigest: h("f"), liveOverlayBaseDigest: h("a") };
     const { doc } = refreshDiagnosticSnapshot(CATALOG, entry.targetKey, live, overlay);
+    // Not on hold: a held target shows its own text instead of the gate's.
+    doc.targets.find((t) => t.targetKey === entry.targetKey).qualification.reason = "no-qualification-receipt";
     await page.route("**/catalog-snapshot.json", (route) => route.fulfill({ json: doc }));
     await page.goto(PRESET);
     await inspectPreset(page);

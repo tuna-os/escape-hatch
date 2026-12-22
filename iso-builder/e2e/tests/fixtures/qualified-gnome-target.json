@@ -1,0 +1,34 @@
+{
+  "targetKey": "yellowfin:gnome:linux/amd64",
+  "qualification": {
+    "browser": null,
+    "browserBuildReceiptDigest": null,
+    "buildOrigin": "browser",
+    "isoDigest": "sha256:ed605fb99c95707e2b52f87f3e981029d555d8337016d71d6d0291c9fb82a6f7",
+    "producer": {
+      "ref": "refs/heads/main",
+      "repository": "tuna-os/iso-builder",
+      "runAttempt": 1,
+      "runId": 42433495020,
+      "sha": "47d73427cbc09559c2112b649701207a40e4cb71",
+      "workflow": ".github/workflows/ci.yml"
+    },
+    "qualifiedAt": "2026-11-08T03:11:11Z",
+    "reason": null,
+    "receiptDigest": "sha256:27ca38794686c4a40fee4ebf80ac5d42bc4ecbf73e9999915f96fef0a07049ed",
+    "receiptImageDigest": "sha256:04aa1acf6115143eaa0674d04edb6f3cc5c4222e4fe01831b238324748b5a786",
+    "receiptPlatform": "linux/amd64",
+    "receiptSchema": "BrowserIsoQualificationReceipt/v1",
+    "resources": null,
+    "status": "qualified"
+  },
+  "resolvedInputs": {
+    "configDigest": "sha256:1f0e8b00eb48b0960a5e983ad7b556ec1c223934c9c08ee6cac4cc3649df610c",
+    "engineRevision": "sha256:2b47b4b078edd5172b4d920a4863d269fd45a5905c1bfb859e91ab9c071c23f5",
+    "indexDigest": null,
+    "installerRevision": "sha256:ff28c254d0f0c3fc303cdcd2d7cae1632a55e6f92f1f887c4c6f00559d82417b",
+    "liveOverlayBaseDigest": "sha256:04aa1acf6115143eaa0674d04edb6f3cc5c4222e4fe01831b238324748b5a786",
+    "liveOverlayDigest": "sha256:99585c88442b91202f314e4e151f49b93c1419d252720401436b5269c3918a17",
+    "platformManifestDigest": "sha256:04aa1acf6115143eaa0674d04edb6f3cc5c4222e4fe01831b238324748b5a786"
+  }
+}

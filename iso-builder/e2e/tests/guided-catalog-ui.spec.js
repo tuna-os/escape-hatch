@@ -1,4 +1,5 @@
 const {test,expect}=require('@playwright/test');
+const {releasedCatalogFixture}=require('./qualified-catalog-fixture');
 const fs=require('node:fs'),path=require('node:path');
 const root=path.join(__dirname,'../..');
 const config=require('../../tests/fixtures/guided/stock-config-v2.json');
@@ -9,6 +10,7 @@ async function guided(page,edit=()=>{}){
  await page.goto('/?customize=1');await expect(page.locator('#guided-picker')).toBeVisible();
 }
 test('guided stock default has no manual reference field and preserves exact target evidence',async({page})=>{
+ await releasedCatalogFixture(page);
  await guided(page);
  await expect(page.locator('#guided-selection-summary')).toContainText('GNOME');
  await expect(page.locator('#guided-picker')).not.toContainText(/recommend|starting point/i);
