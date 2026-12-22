@@ -36,6 +36,10 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
   of them. It also accepts the workflow that signs Dakota, and the one that
   signs Ohio, each for its own repository only.
 
+### Fixed (terminal wizard)
+- The wizard shows why a move failed. Long log lines wrapped and pushed the
+  last line, the reason, below the panel.
+
 ### Fixed (composefs store on btrfs, #167)
 - On btrfs without LUKS the kernel also reported fs-verity failures
   ("FILE CORRUPTED") while the migration built and read the composefs store,
