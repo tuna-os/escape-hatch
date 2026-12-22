@@ -11,7 +11,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/msix.sh"
 #
 # Installation (NATIVE_INSTALLER):
 #   inno      the default. The real preview installer (shell/packaging/preview.iss),
-#             compiled for this run's brand by e2e-hosted.yml's native-shell job,
+#             compiled for this run's brand by e2e-hosted.yml's native-installer job,
 #             runs silently in the guest. It puts the package at
 #             {autopf}\wootc Native Preview\<brand>\bundle and registers its
 #             uninstaller, which the verification below observes.
@@ -19,7 +19,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/msix.sh"
 #             obtain the pinned Inno compiler, and never silently: the run says
 #             so and the native-shell assertion names the method.
 #   msix      --msix-package (lib/msix.sh): the dev-signed EscapeHatch.msix that
-#             e2e-hosted.yml's native-shell job packs from the same bundle,
+#             e2e-hosted.yml's native-installer job packs from the same bundle,
 #             installed for the autologged user. Windows owns the folder
 #             (C:\Program Files\WindowsApps\EscapeHatch.EscapeHatch_*), so the
 #             path assertions below follow it. Checklist item 3 of

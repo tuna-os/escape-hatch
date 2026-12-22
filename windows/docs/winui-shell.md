@@ -479,17 +479,19 @@ The screenshots and `gallery.json` are in the `winui-native-gallery` artifact, n
 
 1. A Windows job publishes the shell with the run's commit as `NativeBuildId` and the image's brand as `NativeBrandId`.
    It is the preview build. Each step refuses the gallery build (`-p:NativeGallery=true`).
-2. The Linux E2E job builds `wootc-engine.exe` with the same build and brand identity.
-   The engine also carries the public half of the run's manifest key. The harness signs the staged `SHA256SUMS.sig` with that key.
-   `tests/e2e/native-package.py` then writes `native-package.json`, as `shell/packaging/write-manifest.ps1` does for the preview installer.
-3. The Windows job compiles both Inno packages around that engine and manifest.
+2. At the same time, a Linux job (`native-engine`) builds `wootc-engine.exe` with the same build and brand identity.
+   The engine also carries the public half of the run's manifest key.
+   The job builds the boot artifacts, signs their `SHA256SUMS` with that key, and deletes the seed (`tests/e2e/build-boot-artifacts.sh`).
+   Thus the seed of the manifest key stays in this job.
+3. A second Windows job (`native-installer`) puts the shell and the engine together.
+   `tests/e2e/native-package.py` writes `native-package.json`, as `shell/packaging/write-manifest.ps1` does for the preview installer.
+   The job then compiles both Inno packages around them.
    The production `setup.iss` output is `<Product>-Installer-Setup.exe`.
    The `preview.iss` output remains the disposable GUI-package proof. It uses
    the pinned compiler through `shell/packaging/compile-preview.ps1`, the same
-   script that `winui-preview.yml` uses. The two jobs run at the same time.
-   They give the shell, engine, and both installers to each other as artifacts.
-   Thus the seed of the manifest key stays in the Linux job
-   (`.github/scripts/wait-run-artifact.sh`).
+   script that `winui-preview.yml` uses.
+   The E2E job starts after these three jobs (`needs:`), so no job holds a runner while it waits.
+   It checks its copy of the package against the manifest, and the signature of the boot artifacts.
 4. Before reboot, `setup-wootc.ps1` silently runs the production setup from
    the OEM payload. It stages the protected engine for recovery and status.
    The GUI path copies the preview installer separately. It compares the digest
