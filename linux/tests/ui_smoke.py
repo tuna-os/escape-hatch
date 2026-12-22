@@ -269,7 +269,7 @@ def scenario(app: Application, out: str):
     migrate.write_instead_button.emit("clicked")
     yield lambda: win.mode_stack.get_visible_child_name() == Mode.WRITE.value
 
-    # A bootc host (Bluefin): Bluefin itself is not offered.
+    # A bootc host (Bluefin Classic): Bluefin Classic itself is not offered.
     del os.environ["FAKE_HOST_BOOTC"]
     win.modes.set(Mode.MIGRATE)
     migrate.controller.probe()
@@ -279,7 +279,7 @@ def scenario(app: Application, out: str):
     # Desktop first for TunaOS images, the product name for any other.
     titles = [row.get_title() for row in migrate.offer_rows]
     assert titles == [GLib.markup_escape_text(o.title) for o in migrate.flow.visible_offers], titles
-    assert any(title.startswith("TunaOS GNOME") for title in titles) and "Dakota" in titles, titles
+    assert any(title.startswith("TunaOS GNOME") for title in titles) and "Bluefin" in titles, titles
     # Letters while no logo loads, then the logos.
     assert len(migrate._offer_logos) == len(titles)
     yield lambda: not migrate.logos._waiting
@@ -370,7 +370,7 @@ def scenario(app: Application, out: str):
         migrate.review_continue.emit("clicked")
         yield lambda: migrate.flow.step is MigrateStep.CONFIRM
         assert not migrate.start_button.get_sensitive()
-        migrate.confirm_entry.set_text("Dakota")
+        migrate.confirm_entry.set_text("Bluefin")
         assert migrate.start_button.get_sensitive()
 
     migrate.offer_rows[dakota].emit("activated")

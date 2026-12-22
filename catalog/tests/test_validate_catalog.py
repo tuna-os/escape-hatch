@@ -36,6 +36,19 @@ def test_shipped_catalog_is_valid():
     assert errors(copy.deepcopy(CATALOG)) == []
 
 
+def test_bluefin_names_follow_upstream():
+    """Upstream calls the Dakota image Bluefin and the Fedora image Bluefin
+    Classic. The ids stay: links and evidence use them."""
+    names = {e["id"]: e["name"] for e in CATALOG["entries"]}
+    assert {i: names[i] for i in ("bluefin", "bluefin-nvidia-open", "dakota", "dakota-nvidia")} == {
+        "bluefin": "Bluefin Classic",
+        "bluefin-nvidia-open": "Bluefin Classic (NVIDIA)",
+        "dakota": "Bluefin",
+        "dakota-nvidia": "Bluefin (NVIDIA)",
+    }
+    assert [e["id"] for e in CATALOG["entries"] if "Dakota" in e["name"] + e["description"]] == []
+
+
 def test_shipped_catalog_serves_every_platform_from_shared_entries():
     platforms = [set(e["platforms"]) for e in CATALOG["entries"]]
     assert any("windows-x86_64" in p for p in platforms)
