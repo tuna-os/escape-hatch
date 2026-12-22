@@ -8,14 +8,14 @@
 # Kernel cmdline args:
 #   wootc.image=ghcr.io/tuna-os/yellowfin:gnome   (required)
 #   wootc.hostname=myhost                          (optional, default: tunaos)
-#   wootc.debug                                     (optional, drops to shell)
 #   wootc.filesystem=xfs|btrfs|ext4                (optional, default: xfs for EL10, btrfs for Fedora)
 #   wootc.luks=none|luks-passphrase|tpm2-luks       (optional)
 #   wootc.luks-passphrase=...                        (optional)
 #   wootc.bootloader=grub2|systemd                   (optional)
 #   wootc.composefs=0|1                              (optional)
 #   wootc.require_bundle=1                           (optional, signed custom image: install only the app's checked bundle)
-#   wootc.debug                                      (optional, drops to shell)
+#   wootc.debug                                      (optional, verbose consoles and a shell on failure)
+#   wootc.debug=1                                    (optional, the same, and accepts the staged debug SSH key)
 #   wootc.debug_ssh_key=<base64 pubkey>              (optional, enables root SSH)
 
 set -Eeuo pipefail
@@ -259,6 +259,17 @@ read_cmdline() {
     echo "$default"
 }
 
+# debug_flag [cmdline file]: the value of wootc.debug=<value>, or 1 for the
+# bare word wootc.debug that the debug menu entry passes. An observed run
+# ignores the bare word: the E2E debug entry carries it too, and that run
+# must not change.
+debug_flag() {
+    local source="${1:-/proc/cmdline}" bare=""
+    if [[ -z "$WOOTC_OBSERVED" ]] && grep -qE '(^|[[:space:]])wootc\.debug([[:space:]]|$)' "$source"; then
+        bare=1
+    fi
+    read_cmdline wootc.debug "$bare" "$source"
+}
 
 check_fault_injection() {
     local stage="$1"
@@ -287,7 +298,6 @@ HOSTNAME="$(read_cmdline wootc.hostname tunaos)"
 LUKS_TYPE="$(read_cmdline wootc.luks none)"
 LUKS_PASSPHRASE="$(read_cmdline wootc.luks-passphrase)"
 VAULT_PATH="$(read_cmdline wootc.vault)"
-DEBUG="$(read_cmdline wootc.debug)"
 FAULT="$(read_cmdline wootc.fault)"
 
 # ── Observed vs product mode ────────────────────────────────────────────────
@@ -299,6 +309,10 @@ FAULT="$(read_cmdline wootc.fault)"
 # calmer product behavior below applies only to real users.
 WOOTC_OBSERVED=""
 grep -q 'console=ttyS0' /proc/cmdline 2>/dev/null && WOOTC_OBSERVED=1
+
+DEBUG="$(debug_flag)"
+# Only the explicit wootc.debug=1 accepts the staged root SSH key.
+DEBUG_SSH_OPT_IN="$(read_cmdline wootc.debug)"
 
 # Product: the VGA console is the splash's screen. Tool output (podman,
 # fisherman, dracut) inherits this script's stdout, and on a serial-less
@@ -379,13 +393,14 @@ fi
 DEBUG_SSH_KEY_FILE="/mnt/ntfs/wootc/install/debug_authorized_keys"
 
 # staged_debug_ssh_key <file>: print the first public key of a staged key
-# file, in a debug run (wootc.debug) or an observed run only. The key gives
-# root on the installed system through SSH, and the file is on the Windows
-# volume. A normal install must not take a root login from a file there.
+# file, only with wootc.debug=1 or in an observed run. The key gives root on
+# the installed system through SSH, and the file is on the Windows volume. A
+# normal install must not take a root login from a file there, and neither
+# must the debug menu entry, which passes the bare wootc.debug.
 staged_debug_ssh_key() {
     [[ -f "$1" ]] || return 0
-    if [[ -z "$WOOTC_OBSERVED" && "${DEBUG:-}" != 1 ]]; then
-        log "debug SSH key file $1 ignored: it needs wootc.debug or an observed run" >&2
+    if [[ -z "$WOOTC_OBSERVED" && "$DEBUG_SSH_OPT_IN" != 1 ]]; then
+        log "debug SSH key file $1 ignored: it needs wootc.debug=1 or an observed run" >&2
         return 0
     fi
     grep -E '^(ssh-|ecdsa-|sk-)' "$1" 2>/dev/null | head -1 || true

@@ -215,10 +215,15 @@ results.
 
 ## Debug mode
 
-Add `wootc.debug` to the deployer's GRUB entry (press `e` in the boot menu)
-to keep verbose consoles and get a shell instead of the auto-return on
-failure. This is the observed/E2E behavior; normal runs stay calm on
-purpose.
+Choose the debug entry in the boot menu, or add `wootc.debug` to the
+deployer's GRUB entry (press `e` in the boot menu). You then get verbose
+consoles, and a shell instead of the auto-return on failure. Normal runs stay
+calm on purpose.
+
+`wootc.debug=1` does the same. It also takes the first key from
+`C:\wootc\install\debug_authorized_keys` for root SSH on the installed system.
+The bare flag and the debug entry ignore that file. Use `wootc.debug=1` only
+on a test machine.
 
 ---
 
