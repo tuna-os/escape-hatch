@@ -15,11 +15,13 @@ WORKFLOWS = Path(__file__).resolve().parents[1] / "workflows"
 FLOORS = (
     # A release that is stopped can stay half published.
     ("creates a release", r"\bgh release create\b", 60),
+    # Most install Fedora packages. In run 50958855637 a slow mirror kept one such
+    # build busy for over 46 minutes, until a tighter cap stopped it.
+    ("runs containers", r"/podman-runtime\b|\b(?:podman|docker) (?:build|run)\b", 60),
     ("publishes the WinUI app", r"\bdotnet publish\b", 30),
     ("builds with Swift", r"\bswift (?:build|test)\b", 20),
     # deploy-pages alone waits up to 10 minutes.
     ("publishes", r"\bgit\b[^\n]* push\b|/deploy-pages@|\bgh release (?:upload|edit)\b", 15),
-    ("runs containers", r"/podman-runtime\b|\b(?:podman|docker) (?:build|run)\b", 15),
     ("runs on macOS", r"(?m)^    runs-on: macos-", 15),
     ("runs on Windows", r"(?m)^    runs-on: windows-", 10),
     ("compiles", r"\b(?:cargo|go|dotnet) (?:build|test|install)\b", 10),
@@ -92,11 +94,12 @@ class JobTimeouts(unittest.TestCase):
 
     def test_the_intel_install_wait_ends_inside_its_job(self):
         # The boot script waits an hour by default. A job that is stopped first
-        # loses the script's own diagnosis. Leave 15 minutes to build and boot.
+        # loses the script's own diagnosis. Leave an hour for the build before it:
+        # with a slow Fedora mirror it was not done after 46 minutes.
         text = dict(jobs((WORKFLOWS / "macos-bootstrap-x86_64.yml").read_text()))["build-and-boot"]
         cap = int(re.search(r"(?m)^    timeout-minutes: (\d+)", text)[1])
         wait = re.search(r"(?m)^ +INSTALL_TIMEOUT: \D?(\d+)", text)
-        self.assertLessEqual(int(wait[1]) if wait else 3600, (cap - 15) * 60)
+        self.assertLessEqual(int(wait[1]) if wait else 3600, (cap - 60) * 60)
 
     def test_a_floor_ignores_comments_and_expression_caps(self):
         job = "    timeout-minutes: {}\n    steps:\n      {}- run: swift test\n"

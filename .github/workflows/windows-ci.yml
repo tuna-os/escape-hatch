@@ -85,7 +85,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.deployer == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # Provisional: 15 minutes is too tight when a Fedora mirror is slow (#359).
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -291,7 +292,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.migration == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # Provisional: 15 minutes is too tight when a Fedora mirror is slow (#359).
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7.0.1
         with: { submodules: recursive, persist-credentials: false }
