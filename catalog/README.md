@@ -263,7 +263,11 @@ The command updates `catalog.json` and its generated copies.
 ## Notes
 
 - Linux blocks need no gate field: `bootc-rebase scan` checks the host
-  against the image before anything changes.
+  against the image before anything changes. A system offered on Windows is
+  offered on Linux too. The bootables.org intake adds both blocks for an
+  ostree image. For a composefs image it adds only the Windows block: the
+  Linux engine refuses one whose signer is not in
+  `../bootc-migrate/crates/bootc-migrate-core/src/image_signature.rs`.
 - Windows blocks were seeded from wootc `app/data/catalog-policy.json` at
   tuna-os/wootc@7e93328: its `evidence.run` IDs became wootc run URLs. wootc
   kept `bluefin`, `aurora` and `bazzite` green with no recorded run; their
