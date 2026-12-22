@@ -66,6 +66,24 @@ class HarnessRegressions(unittest.TestCase):
                     or "BOOTC_MIGRATE_DEBUG_BOOT=1" in command
                 )
 
+    def test_composefs_migrations_opt_out_of_the_signature_check(self):
+        # Phase 2 trusts only the tunaOS build workflow (#398). The matrix
+        # targets are not signed by it, so every real migration stopped there
+        # (run 50949394190).
+        commands = [
+            line.strip()
+            for line in HARNESS.splitlines()
+            if line.strip().startswith('MIGRATE_CMD="') and "/var/tmp/bootc-migrate" in line
+        ]
+        self.assertEqual(len(commands), 2, commands)
+        for command in commands:
+            with self.subTest(command=command):
+                # An environment prefix: it must come before the program.
+                self.assertRegex(
+                    command,
+                    r'^MIGRATE_CMD="(?:[A-Z_]+=\S+ )*BOOTC_MIGRATE_ALLOW_UNSIGNED=1 ',
+                )
+
     def test_package_manager_fixture_is_valid_ini_and_keeps_marker(self):
         # Evaluate the exact echo payload written immediately before dnf runs.
         line = next(
