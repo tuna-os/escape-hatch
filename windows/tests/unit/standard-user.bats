@@ -159,3 +159,36 @@ standard_user_keyboard_launch wootc-e2e-return
     block=$(awk '/keyboardLaunch = /{on=1} on{print} /Write-Output "task-scheduled"/{exit}' "$runner")
     [ "$(printf '%s\n' "$block" | grep -c "'")" -eq 2 ]
 }
+
+# #294: the check and the install cost one password, and the logon reopen
+# plus Continue at most one.
+@test "the install is proven with exactly one credential prompt" {
+    for count in 0 1 2; do
+        run bash -c 'source "$1"; STANDARD_USER_PROMPTS=$2; standard_user_install_prompts_ok' _ "$LIB" "$count"
+        if [ "$count" -eq 1 ]; then [ "$status" -eq 0 ]; else [ "$status" -ne 0 ]; fi
+    done
+    grep -Fq 'if standard_user_install_prompts_ok &&' "$BATS_TEST_DIRNAME/../e2e/run-e2e.sh"
+}
+
+@test "the logon reopen and Continue are proven with at most one prompt after the install" {
+    verdict() {
+        run bash -c '
+source "$1"
+product_pass() { echo "PASS $1"; }; product_fail() { echo "FAIL $1"; }
+STANDARD_USER_PROMPTS=$2; standard_user_continue_verdict 1 "$3"' _ "$LIB" "$1" "$2"
+    }
+    # Total prompts, then the total when the app had opened by itself.
+    verdict 1 1; [ "$status" -eq 0 ]; [[ "$output" == PASS* ]]
+    verdict 2 1; [ "$status" -eq 0 ]; [[ "$output" == PASS* ]]
+    verdict 3 1; [ "$status" -ne 0 ]; [[ "$output" == FAIL* ]]
+    # A prompt before Continue was pressed is the reopen's: 0 are allowed.
+    verdict 2 2; [ "$status" -ne 0 ]; [[ "$output" == FAIL* ]]
+}
+
+@test "the Continue capture answers the prompt and checks the count on a standard account" {
+    proof="$BATS_TEST_DIRNAME/../e2e/lib/native-proof.sh"
+    body=$(awk '/^native_continue_capture\(\) \{/{on=1} on{print} on && /^}$/{exit}' "$proof")
+    # Every wait loop: the reopen, the observation and the restart.
+    [ "$(grep -c 'if \[ "${STANDARD_USER:-false}" = true \]; then standard_user_answer_uac || true; fi' <<< "$body")" -eq 3 ]
+    [[ "$body" == *'standard_user_continue_verdict'* ]]
+}

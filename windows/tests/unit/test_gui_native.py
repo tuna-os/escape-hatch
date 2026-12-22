@@ -679,6 +679,33 @@ class MsixInstallTests(unittest.TestCase):
         self.assertNotEqual(shell(call, OUT=moved, NATIVE_BRAND='bluefin', NATIVE_INSTALLER='msix').returncode, 0)
 
 
+class StandardAccountEngineTests(unittest.TestCase):
+    """#294: a standard account's check engine also serves the install session."""
+    PERSON = 'S-1-5-21-1-2-3-1002'
+    ADMIN = 'S-1-5-21-1-2-3-1001'
+
+    def proven(self, role, sid):
+        bundle = IntegrityTests.BUNDLE
+        out = '\r\n'.join([
+            f'native-integrity: role=shell pid=4 rid=0x2000 elevated=0 sid={self.PERSON} path={bundle}Wootc.Shell.exe',
+            f'native-integrity: role={role} pid=9 rid=0x3000 elevated=1 sid={sid} path={bundle}wootc-engine.exe',
+            'native-integrity-done', ''])
+        module = MODULE.parent / 'standard-user.sh'
+        return subprocess.run(['bash', '-c', f"source '{MODULE}'; source '{module}'; STANDARD_USER_SID={self.PERSON}; "
+                               'gui_native_engine_elevated_for_standard_user "$OUT"'],
+                              env=dict(os.environ, OUT=out, NATIVE_BRAND='bluefin')).returncode == 0
+
+    def test_the_shared_engine_is_an_install_engine_of_the_administrator(self):
+        self.assertTrue(self.proven('engine-handoff', self.ADMIN))
+        self.assertTrue(self.proven('engine-install', self.ADMIN))
+        self.assertFalse(self.proven('engine-config', self.ADMIN))
+        self.assertFalse(self.proven('engine-handoff', self.PERSON))
+
+    def test_the_probe_names_the_shared_engine_from_its_launch_argument(self):
+        self.assertIn('--then-install(\\s|$)', shell('gui_native_integrity_ps').stdout)
+        self.assertIn('start.ArgumentList.Add("--then-install");', (ROOT / 'shell/Wootc.Shell.Native/RunasLaunch.cs').read_text())
+
+
 class MsixChecklistTests(unittest.TestCase):
     """Each checklist line is PASS, FAIL or NOT RUN with its item number."""
 

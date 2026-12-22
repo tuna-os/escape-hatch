@@ -159,9 +159,12 @@ SYSTEM and Administrators may change it. It holds the verdict word, Continue,
 the time and the app to open. The unelevated logon task reads it and takes the
 same decision as an administrator's task. Continue needs a new elevation.
 The prompt counts, the logon route that shows Continue from that file
-without elevation, the rejected standing scheduled task and the design for one
-engine process that serves the check and the install are in
+without elevation, the rejected standing scheduled task and the one engine
+process that serves the check and the install are in
 [ADR 0006](adr/0006-standard-account-prompt-count.md).
+A standard account's shell starts the assessment engine with `--then-install`.
+That process also serves one new install session, so the check and the install
+cost one prompt. An administrator's shell keeps one engine for each session.
 A standard-account install stages no BitLocker recovery key. With the key,
 the Linux root the person gets could open all of drive C:, other accounts
 included. Without it, Linux cannot open the Windows drive. The engine takes

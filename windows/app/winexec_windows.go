@@ -5,6 +5,7 @@ package main
 import (
 	"os/exec"
 	"strings"
+	"sync"
 	"syscall"
 )
 
@@ -41,14 +42,21 @@ func restrictFileACL(path string) error {
 // storageDrive is the drive letter (no colon) where root.disk + vault
 // live; empty means C:. Set from InstallConfig.StorageDrive so BitLocker
 // installs can place them on an unencrypted volume (SPEC §3.5).
-var storageDrive = ""
+var (
+	storageDriveMu sync.RWMutex
+	storageDrive   = ""
+)
 
 func setStorageDrive(letter string) {
+	storageDriveMu.Lock()
+	defer storageDriveMu.Unlock()
 	storageDrive = strings.TrimSuffix(strings.ToUpper(strings.TrimSpace(letter)), ":")
 }
 
 func wootcDir() string {
+	storageDriveMu.RLock()
 	d := storageDrive
+	storageDriveMu.RUnlock()
 	if d == "" {
 		d = "C"
 	}

@@ -14,6 +14,8 @@ public sealed class NativeEngineConnector : IBrandedEngineConnector
     private readonly string directory;
     private readonly Action<NativeDiagnosticObservation>? observe;
     private long observationGeneration;
+    // The engine of the last assessment, when it can also serve one install.
+    private EngineHandoff? handoff;
     public NativeEngineConnector(string directory, Action<NativeDiagnosticObservation>? observe = null) { this.directory = directory; this.observe = observe; }
     // The brand of the protected package the last session authenticated.
     public string? AuthenticatedBrandId { get; private set; }
@@ -60,7 +62,10 @@ public sealed class NativeEngineConnector : IBrandedEngineConnector
         var account = WindowsAccountProbe.Current();
         if (!string.Equals(Path.GetFullPath(source.ImagePath), Path.Combine(package.Directory, "Wootc.Shell.exe"), StringComparison.OrdinalIgnoreCase))
             return new(ConnectionOutcome.Incompatible, Reason: "The shell is outside this protected preview package");
-        var start = RunasLaunch.Create(package.EnginePath, request.SessionId, sourceProcess.Id, request.Install);
+        if (request.Install && request.FromAssessment && handoff is { } waiting && waiting.TryTake())
+            return await OpenSessionAsync(request, waiting.Engine, waiting, waiting.PipeSession, package, source, account, Observe, cancellationToken);
+        bool thenInstall = EngineHandoff.Offers(request, account);
+        var start = RunasLaunch.Create(package.EnginePath, request.SessionId, sourceProcess.Id, request.Install, thenInstall);
         // Do not abandon a pending interactive consent request. Any returned
         // process remains our responsibility through disconnect completion.
         Observe("launch");
@@ -70,6 +75,18 @@ public sealed class NativeEngineConnector : IBrandedEngineConnector
         Process? engine = launched.Process;
         if (engine is null) return new(ConnectionOutcome.Unavailable, Reason: "Windows did not return the launched engine process");
         _ = engine.Handle;
+        var shared = thenInstall ? new EngineHandoff(engine, request.SessionId, async (session, process, token) => await OpenPipeAsync(session, process, token)) : null;
+        var attempt = await OpenSessionAsync(request, engine, shared, request.SessionId, package, source, account, Observe, cancellationToken);
+        if (shared is not null && attempt.Outcome == ConnectionOutcome.Connected) handoff = shared;
+        return attempt;
+    }
+
+    // Opens and authenticates one session's pipe on a retained engine process.
+    // The second session of a shared process passes every check again.
+    private async Task<ConnectionAttempt> OpenSessionAsync(ConnectRequest request, Process engine, EngineHandoff? shared, string pipeSession,
+        ProtectedPackage package, WindowsPeer source, WindowsAccount account, Action<string, Exception?, Process?> observeStage, CancellationToken cancellationToken)
+    {
+        void Observe(string stage, Exception? error = null, Process? engine = null) => observeStage(stage, error, engine);
         NamedPipeClientStream? pipe = null;
         string stage = "pipe-open";
         Observe(stage, engine: engine);
@@ -77,22 +94,7 @@ public sealed class NativeEngineConnector : IBrandedEngineConnector
         {
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             deadline.CancelAfter(TimeSpan.FromSeconds(15));
-            string name = @"\\.\pipe\wootc-preview-" + request.SessionId;
-            while (pipe is null)
-            {
-                deadline.Token.ThrowIfCancellationRequested();
-                if (engine.HasExited) throw new IOException("The engine refused this install context or package before connection");
-                // GenericWrite includes FILE_CREATE_PIPE_INSTANCE. Request the
-                // same narrow access mask as the engine's source-user ACE.
-                var handle = CreateFile(name, 0x0012019b, 0, 0, 3, 0x40000000 | 0x00100000 | 0x00020000, 0);
-                if (!handle.IsInvalid) pipe = new NamedPipeClientStream(PipeDirection.InOut, true, true, handle);
-                else
-                {
-                    int error = Marshal.GetLastWin32Error(); handle.Dispose();
-                    if (error is not (2 or 231)) throw new Win32Exception(error);
-                    await Task.Delay(25, deadline.Token);
-                }
-            }
+            pipe = await OpenPipeAsync(pipeSession, engine, deadline.Token);
             stage = "peer";
             Observe(stage, engine: engine);
             WindowsPeer.VerifyPipeServer(pipe.SafePipeHandle, engine, source, package.EnginePath, account);
@@ -105,7 +107,7 @@ public sealed class NativeEngineConnector : IBrandedEngineConnector
             WindowsPeer.VerifyPipeServer(pipe.SafePipeHandle, engine, source, package.EnginePath, account);
             Observe("authenticated", engine: engine);
             AuthenticatedBrandId = package.Manifest.BrandId;
-            return new(ConnectionOutcome.Connected, new NativeEngineSession(pipe, engine, (phase, error) => Observe(phase, error, engine), package.Manifest.BrandId, request.Install ? request.SessionId : null));
+            return new(ConnectionOutcome.Connected, new NativeEngineSession(pipe, engine, (phase, error) => Observe(phase, error, engine), package.Manifest.BrandId, request.Install ? request.SessionId : null, shared));
         }
         catch (Exception error)
         {
@@ -113,12 +115,36 @@ public sealed class NativeEngineConnector : IBrandedEngineConnector
             // There has been no StartInstall RPC. Close the private transport
             // and await this exact retained engine; never kill by name/PID scan.
             if (pipe is not null) await pipe.DisposeAsync();
+            if (shared is not null)
+            {
+                // The install pipe did not open: the assessment and its engine
+                // go on, and a later check can ask again.
+                if (request.Install && pipe is null) { shared.Return(); throw; }
+                if (!request.Install) await shared.EndUnusedAsync();
+            }
             using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             try { await engine.WaitForExitAsync(cleanup.Token); }
-            catch (OperationCanceledException) { Observe("cleanup-pending", error, engine); return new(ConnectionOutcome.Unavailable, new NativeEngineSession(Stream.Null, engine), "Engine disconnect is still pending"); }
+            catch (OperationCanceledException) { Observe("cleanup-pending", error, engine); return new(ConnectionOutcome.Unavailable, new NativeEngineSession(Stream.Null, engine, installSession: request.Install ? request.SessionId : null, handoff: shared), "Engine disconnect is still pending"); }
             Observe("cleanup-exited", error, engine);
-            engine.Dispose();
+            if (shared is null) engine.Dispose(); else shared.Release(request.Install);
             throw;
+        }
+    }
+
+    private static async Task<NamedPipeClientStream> OpenPipeAsync(string session, Process engine, CancellationToken token)
+    {
+        string name = @"\\.\pipe\wootc-preview-" + session;
+        while (true)
+        {
+            token.ThrowIfCancellationRequested();
+            if (engine.HasExited) throw new IOException("The engine refused this install context or package before connection");
+            // GenericWrite includes FILE_CREATE_PIPE_INSTANCE. Request the
+            // same narrow access mask as the engine's source-user ACE.
+            var handle = CreateFile(name, 0x0012019b, 0, 0, 3, 0x40000000 | 0x00100000 | 0x00020000, 0);
+            if (!handle.IsInvalid) return new NamedPipeClientStream(PipeDirection.InOut, true, true, handle);
+            int error = Marshal.GetLastWin32Error(); handle.Dispose();
+            if (error is not (2 or 231)) throw new Win32Exception(error);
+            await Task.Delay(25, token);
         }
     }
 

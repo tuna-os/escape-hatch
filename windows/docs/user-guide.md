@@ -505,6 +505,8 @@ Whoever set the PC up has an administrator account.
 Start the app in your own standard account.
 When the app must read or change this PC, Windows will ask for the password of an administrator on this PC (the person who set it up).
 That person types the password, and the app moves your files, not theirs.
+One password covers the check of this PC and the install.
+If you change your choices after the app checked them, Windows asks for the password again.
 Your Windows look, signed-in apps and cloud drive settings are not copied from a standard account.
 If drive C: uses BitLocker, Linux won't be able to open the Windows drive, because this was set up from a standard account.
 The app does not save the BitLocker recovery key for Linux. Linux gets only what the app copies for you during setup.

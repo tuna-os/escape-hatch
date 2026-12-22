@@ -102,6 +102,21 @@ public sealed class InstallGateTests
         Assert.Equal("Administrator permission was declined. You can retry.", InstallGateText.Status(gate.State, gate.Reason, gate.CheckElapsed));
     }
 
+    // #294: the plan check may use the engine process the assessment already
+    // elevated, so a standard account types one password for the install. The
+    // session is new each time.
+    [Fact]
+    public async Task ThePlanCheckAsksForANewSessionFromTheAssessmentEngine()
+    {
+        var connector = new FakeConnector();
+        await using var gate = new InstallGate(connector, Brand);
+        await gate.PrepareAsync(Plan());
+        await gate.PrepareAsync(Plan());
+        Assert.Equal(2, connector.Requests.Count);
+        Assert.All(connector.Requests, request => Assert.True(request.Install && request.FromAssessment));
+        Assert.NotEqual(connector.Requests[0].SessionId, connector.Requests[1].SessionId);
+    }
+
     [Fact]
     public async Task OnlyAMatchingEngineGrantEnablesInstall()
     {

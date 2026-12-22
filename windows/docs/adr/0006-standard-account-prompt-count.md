@@ -1,7 +1,7 @@
 # ADR 0006 — Administrator prompts for a standard-account install
 
 - **Date:** 2026-12-20
-- **Status:** Decided for issue #294 by the maintainer's ruling (relayed by hive-lite). Decision 1 is implemented. Decision 2 is designed here and not implemented yet.
+- **Status:** Decision 1 is implemented. Decision 2 is implemented in the engine (`--then-install`) and in the shell, for a standard account only. The standard-account E2E measurement is not run.
 - **Scope:** How many Windows credential prompts a standard account sees during the install and the logon reopen. It does not change who may be served (see the 2026-12-18 decision in [winui-shell.md](../winui-shell.md)).
 
 ## Context
@@ -37,9 +37,15 @@ Its code is `LogonStatusRoute` in `Wootc.Shell.Core`, with no engine type in its
 
 The engine side keeps the check that Continue refuses on a changed state: `admitNativeMaintenance` observes again for `boot-linux` and refuses when nothing is left to start or the resume limit is reached (`TestContinueRefusesWhenTheStateChangedSinceTheStatusFileWasWritten`).
 
-## Decision 2: one elevated engine process for the check and the install (design, not yet implemented)
+## Decision 2: one engine process serves the check and one install session
 
-Approved only in this form: **one elevated engine process, one UAC prompt**, serves the assessment session and then, over a fresh authenticated pipe connection, a **new install-purpose session**.
+A standard account's shell starts its assessment engine with `--then-install`.
+That one elevated process serves the assessment session and then, over a fresh
+authenticated pipe connection, one **new install-purpose session**. The check
+and the first plan check together cost one prompt.
+
+An administrator's shell never passes the flag. It keeps a separate `runas`
+launch for each session, so the administrator journey does not change.
 
 Unchanged:
 
@@ -47,14 +53,23 @@ Unchanged:
 - Preparation is one-shot per session. A changed plan needs a new session.
 - A confirmation binds session and intent. The consent boundary of #606 is the same.
 
-Changed: only the process lifetime. Today each session has its own `runas` launch.
+Changed: process lifetime only.
 
-Design outline for the later slice:
+How it works:
 
-1. After the assessment session closes, the engine process stays alive and listens for one more connection. It does not accept an install request on the old pipe.
-2. The shell opens a new pipe with a new session id. The engine authenticates the peer again (same source token, same pid check) and creates an install-purpose session with its own state. Nothing from the assessment session carries over except what the engine itself re-reads.
-3. The process accepts at most one install-purpose session and then exits when it closes. A timeout ends an idle engine.
-4. The shell checks the retained runas handle, the process session and the protected engine path on every connection, as today.
-5. Proof needed: a test that an assessment session cannot prepare an install, a test that the second connection starts with no grant, and the standard-account E2E showing exactly 1 credential prompt (`standard-user-uac-*.png` opened).
+1. When launched with `--then-install`, the engine also listens on a second pipe for one more connection while the assessment connection stays open. It does not accept an install request on the old pipe, and the assessment connection keeps its reads and E2E drive channel until the process exits. `runNativeSessions` sequences this.
+2. The install connection uses a new pipe whose name both sides derive from the assessment session id. The hello names a new session id, and the engine refuses the assessment's id. The engine authenticates the peer again (same source token, same pid check, same package and shell path check) and creates an install-purpose session with its own state. Nothing from the assessment session carries over. The shell also verifies its package, the pipe server's pid against the process handle that `runas` returned, the Windows session and the engine path again.
+3. In the shell, only the install plan (`InstallGate`) asks for this session (`ConnectRequest.FromAssessment`). Maintenance and the Linux window start their own engine, so they cannot use up the install's session. `EngineHandoff` gives the session out once.
+4. The process accepts at most one install-purpose session and exits when it closes. It also exits when the shell ends, or after 15 minutes without the connection once the assessment session has closed.
+5. When the shell closes an assessment whose install session nobody used, it opens the install pipe and closes it without a hello. That uses up the one session, so the elevated process exits at once and not after 15 minutes.
+6. When the install session closes, for example because the person changed the plan, the process ends and the assessment connection with it. The form stays, and the next plan check asks for the password again. Until a new check, the size of another image is not read and the form uses the smallest image's reserve; the engine still refuses a plan that does not fit. A configuration read that finds no engine moves the shell out of `Ready` and offers a new check.
+7. Proof: Go tests (`native_handoff_test.go`) cover the engine side. Shell tests (`EngineHandoffTests.cs`, `InstallGateTests.cs`, `StartupTests.cs`) cover the single use, the process handle's lifetime and the lost engine. The standard-account E2E run fails unless the install reaches done with exactly one prompt, and unless the logon reopen costs none and Continue at most one. That run, with opened `standard-user-uac-*.png` captures, is **not run**.
 
-Until that slice lands, the install costs 2 prompts, and the sequence is: check (1), install (2), reopen (0), Continue (1).
+The prompt counts for a standard account are, by design and not yet measured:
+
+| Moment | Prompts |
+|---|---|
+| Check this PC (assessment) and the first plan check and install | 1 |
+| The app reopens at logon | 0 |
+| Continue | 1 |
+| Another install-purpose session after the one-shot session ends | 1 more |

@@ -10,8 +10,9 @@ namespace Wootc.Shell.Native;
 internal sealed record RunasResult(Process? Process, bool Declined, bool PolicyBlocked = false);
 internal static class RunasLaunch
 {
-    public static ProcessStartInfo Create(string engine, string session, int sourcePid, bool install = false)
+    public static ProcessStartInfo Create(string engine, string session, int sourcePid, bool install = false, bool thenInstall = false)
     {
+        if (install && thenInstall) throw new InvalidDataException("An install engine serves no second session");
         if (!Path.IsPathFullyQualified(engine) || !ProtectedPackage.LowerHex(session, 32) || sourcePid <= 0)
             throw new InvalidDataException("Invalid retained native launch context");
         var start = new ProcessStartInfo(engine) { UseShellExecute = true, Verb = "runas", WorkingDirectory = Path.GetDirectoryName(engine)! };
@@ -19,6 +20,8 @@ internal static class RunasLaunch
         start.ArgumentList.Add("--source-pid"); start.ArgumentList.Add(sourcePid.ToString(System.Globalization.CultureInfo.InvariantCulture));
         // A separate install-purpose engine; the assessment engine never gains it.
         if (install) { start.ArgumentList.Add("--purpose"); start.ArgumentList.Add("install"); }
+        // This process also serves one install session, on a second pipe.
+        if (thenInstall) start.ArgumentList.Add("--then-install");
         return start;
     }
     public static async Task<RunasResult> StartAsync(ProcessStartInfo request, Func<ProcessStartInfo, Process?> launch)

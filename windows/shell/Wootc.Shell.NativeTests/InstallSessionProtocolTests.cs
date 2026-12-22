@@ -96,6 +96,9 @@ public sealed class InstallSessionProtocolTests
         Assert.DoesNotContain("--purpose", RunasLaunch.Create(engine, Session, 42).ArgumentList);
         var install = RunasLaunch.Create(engine, Session, 42, install: true).ArgumentList.ToArray();
         Assert.Equal(new[] { "--native-serve", "--session", Session, "--source-pid", "42", "--purpose", "install" }, install);
+        var handoff = RunasLaunch.Create(engine, Session, 42, thenInstall: true).ArgumentList.ToArray();
+        Assert.Equal(new[] { "--native-serve", "--session", Session, "--source-pid", "42", "--then-install" }, handoff);
+        Assert.Throws<InvalidDataException>(() => RunasLaunch.Create(engine, Session, 42, install: true, thenInstall: true));
     }
 
     // A duplex stream over two anonymous pipes stands in for the named pipe.

@@ -149,10 +149,11 @@ native_continue_capture() {
     python3 "$SCRIPT_DIR/native-proof.py" summary-init "$NATIVE_PROOF_DIR" "$NATIVE_PACKAGE_DIR" "$RUN_ID" "$NATIVE_BUILD" || return 1
     native_proof_stage_observer || return 1
     native_proof_schedule continue || return 1
-    local deadline
+    local deadline prompts_before="${STANDARD_USER_PROMPTS:-0}" prompts_opened
     deadline=$(deadline_in 660)
     opened=""
     while ! past_deadline "$deadline"; do
+        if [ "${STANDARD_USER:-false}" = true ]; then standard_user_answer_uac || true; fi
         state=$(qga_powershell '$d="'"$NATIVE_PROOF_GUEST"'"; if (Test-Path "$d\continue.error") { Get-Content "$d\continue.error" -Raw; exit 1 }' 2>/dev/null) || {
             fail "Native Continue observer failed: $state"; return 1;
         }
@@ -169,10 +170,13 @@ native_continue_capture() {
         product_fail "After MokManager the app did not open by itself (observer: '$(head -c 300 <<<"$opened")'; engine: '$(head -c 300 <<<"$engine")')"
         return 1
     fi
+    # A standard account: the app is open and Continue is not pressed yet.
+    prompts_opened="${STANDARD_USER_PROMPTS:-0}"
     qga_powershell 'New-Item -ItemType File -Path "'"$NATIVE_PROOF_GUEST"'\continue.go" -Force | Out-Null' >/dev/null || return 1
     deadline=$(deadline_in 300)
     state=""
     while ! past_deadline "$deadline"; do
+        if [ "${STANDARD_USER:-false}" = true ]; then standard_user_answer_uac || true; fi
         state=$(qga_powershell '$d="'"$NATIVE_PROOF_GUEST"'"; if (Test-Path "$d\continue.error") { Get-Content "$d\continue.error" -Raw; exit 1 }; if (Test-Path "$d\continue.done") { "observed" }' 2>/dev/null) || {
             fail "Native Continue observer failed: $state"; return 1;
         }
@@ -191,7 +195,12 @@ native_continue_capture() {
     # screen said until then; a refusal is read here, not guessed later.
     deadline=$(deadline_in 240)
     while ! past_deadline "$deadline"; do
-        qga_probe || return 0
+        if [ "${STANDARD_USER:-false}" = true ]; then standard_user_answer_uac || true; fi
+        if ! qga_probe; then
+            [ "${STANDARD_USER:-false}" = true ] || return 0
+            standard_user_continue_verdict "$prompts_before" "$prompts_opened"
+            return
+        fi
         qga_call read "$NATIVE_PROOF_GUEST\\continue-status.txt" > "$NATIVE_PROOF_DIR/continue-status.txt" 2>/dev/null || true
         sleep 5
     done
