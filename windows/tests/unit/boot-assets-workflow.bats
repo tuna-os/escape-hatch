@@ -16,9 +16,21 @@ shim_pin() {
     grep -o 'SHIM_NVR="[^"]*"' "$1"
 }
 
+shim_hash() {
+    grep -o 'SHIM_SHA256="[0-9a-f]\{64\}"' "$1"
+}
+
 @test "both release paths pin the same dual-signed shim" {
     [ -n "$(shim_pin "$RELEASE")" ]
     [ "$(shim_pin "$RELEASE")" = "$(shim_pin "$BOOT")" ]
+    [ -n "$(shim_hash "$RELEASE")" ]
+    [ "$(shim_hash "$RELEASE")" = "$(shim_hash "$BOOT")" ]
+    # dnf checks no signature on a package it gets by URL, so the runner checks
+    # the bytes and the container installs that file (#118).
+    for wf in "$RELEASE" "$BOOT"; do
+        grep -qF 'echo "$SHIM_SHA256  $RUNNER_TEMP/$SHIM_NVR.rpm" | sha256sum -c -' "$wf"
+        if grep -qF "dnf install -y -q '\$SHIM_RPM'" "$wf"; then false; fi
+    done
     grep -q 'shim-authorities.py --require 2023' "$BOOT"
 }
 

@@ -31,6 +31,8 @@ jobs:
         run: python3 .github/scripts/test_windows_download_retries.py
       - name: Test job timeout floors
         run: python3 .github/scripts/test_job_timeouts.py
+      - name: Test that run steps pin what they install
+        run: python3 .github/scripts/test_pinned_installs.py
       - name: Test the gate of the automatic release
         run: python3 .github/scripts/test_auto_release_gate.py
       - name: Test the rerun policy of the E2E workflow

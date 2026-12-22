@@ -215,7 +215,7 @@ jobs:
       # the browser live-root receipt tests build EROFS images with mkfs.erofs.
       - name: install just and erofs-utils
         run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends just erofs-utils
-      - run: python -m pip install pytest PyYAML
+      - run: python -m pip install pytest==9.2.0 PyYAML==6.0.4
       - run: python -m pytest -q tests
 
   native-linux:

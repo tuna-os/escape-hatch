@@ -492,7 +492,6 @@ jobs:
           # is the pre-#58 behaviour. qemu-system-x86 + qemu-utils: Ubuntu 26.04
           # (ubuntu-latest since 2026-11) dropped the qemu-kvm transitional package.
           sudo apt-get install -y -qq qemu-system-x86 qemu-utils podman podman-compose python3-pip wimtools p7zip-full
-          pip install --quiet podman-compose || true
           # let the unprivileged runner user open /dev/kvm
           sudo usermod -aG kvm "$USER" || true
           sudo chmod 0666 /dev/kvm
@@ -672,6 +671,7 @@ jobs:
           VERSION=1.2.0
           curl -fsSL -o oras.tar.gz \
             "https://github.com/oras-project/oras/releases/download/v${VERSION}/oras_${VERSION}_linux_amd64.tar.gz"
+          echo "5b3f1cbb86d869eee68120b9b45b9be983f3738442f87ee5f06b00edd0bab336  oras.tar.gz" | sha256sum -c -
           tar -xzf oras.tar.gz oras && sudo install -m 0755 oras /usr/local/bin/oras
           PKG="ghcr.io/${{ github.repository_owner }}/wootc-winbase"
           # Tag includes the EDITION: the product key selects the edition inside the

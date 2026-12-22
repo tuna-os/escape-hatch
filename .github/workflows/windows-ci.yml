@@ -385,7 +385,7 @@ jobs:
 
       - name: yamllint
         run: |
-          pip install --break-system-packages yamllint
+          pip install --break-system-packages yamllint==1.38.0
           yamllint tests/e2e/compose.yml
           # The release workflow holds the signing and OIDC wiring; a YAML or
           # expression mistake there only shows on a tag push. Relaxed rules:
@@ -412,7 +412,7 @@ jobs:
 
       - name: Validate autounattend.xml
         run: |
-          pip install --break-system-packages xmlschema
+          pip install --break-system-packages xmlschema==4.3.2
           python3 -c "
           import xml.etree.ElementTree as ET
           tree = ET.parse('tests/e2e/autounattend.xml')
