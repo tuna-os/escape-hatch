@@ -29,6 +29,14 @@ test("token request with a disallowed scope is rejected", async () => {
   assert.equal(await res.text(), "scope not allowed");
 });
 
+test("the recommended COSMIC image can be pulled through the relay", async (t) => {
+  t.mock.method(globalThis, "fetch", async () => new Response("{}", { status: 200 }));
+  for (const path of ["token?scope=repository:razorfinos-org/cosmic:pull", "v2/razorfinos-org/cosmic/manifests/nightly"]) {
+    const res = await worker.fetch(req(`https://relay.tunaos.org/${path}`));
+    assert.equal(res.status, 200, path);
+  }
+});
+
 test("token request with an allowed scope forwards only the accept header, never authorization", async (t) => {
   let capturedUrl, capturedHeaders;
   t.mock.method(globalThis, "fetch", async (url, opts) => {
