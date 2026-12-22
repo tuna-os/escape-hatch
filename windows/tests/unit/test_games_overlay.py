@@ -5,15 +5,21 @@ Run with: python3 tests/unit/test_games_overlay.py
 A fake host tree stands in for /run/wootc/host. The mount command is a recorder:
 no overlay is really mounted. The host tree is made read-only, so any write fails.
 """
+import contextlib
+import errno
 import hashlib
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import stat
+import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location(
@@ -64,6 +70,10 @@ class Overlay(unittest.TestCase):
         ]}
         (config / 'bridge-games.json').write_text(json.dumps(self.record))
         (base / 'elsewhere').mkdir()
+        # The tests run without root; the check itself has its own tests below.
+        privileged = mock.patch.object(overlay, 'can_read_trusted', lambda fd: True, create=True)
+        privileged.start()
+        self.addCleanup(privileged.stop)
         self.mounts = []
         self.before = tree_digest(self.host)
         for path in [self.host, *self.host.rglob('*')]:
@@ -108,6 +118,7 @@ class Overlay(unittest.TestCase):
         self.assertIn('lowerdir=' + str(self.game), options)
         self.assertIn('upperdir=' + str(root / 'upper'), options)
         self.assertIn('workdir=' + str(root / 'work'), options)
+        self.assertIn('redirect_dir=off,metacopy=off', options)
         self.assertEqual(target, str(root / 'merged'))
         self.assertEqual(tree_digest(self.host), self.before)
 
@@ -223,6 +234,504 @@ class Overlay(unittest.TestCase):
         (root / 'state.json').write_text(json.dumps(state))
         overlay.mount(self.home, self.host, mounter=self.record_mount)
         self.assertIn('lowerdir=' + str(self.game), self.mounts[0][0])
+
+    def adopted_root(self):
+        entry = self.run_prepare()['games'][0]
+        return entry, self.home / '.local/share/wootc/games' / entry['id']
+
+    def test_native_copy_has_lower_files_and_upper_wins(self):
+        entry, root = self.adopted_root()
+        (root / 'upper/data.pak').write_bytes(b'changed')
+        (root / 'upper/settings.ini').write_text('k=v')
+        result = overlay.native(self.home, self.host)
+        self.assertEqual([g['id'] for g in result['copied']], [entry['id']])
+        copy = root / 'native'
+        self.assertEqual((copy / 'Hades.exe').read_bytes(), b'MZ')
+        self.assertEqual((copy / 'data.pak').read_bytes(), b'changed')
+        self.assertEqual((copy / 'settings.ini').read_text(), 'k=v')
+        state = json.loads((root / 'state.json').read_text())
+        self.assertTrue(state['nativeAt'])
+        self.assertEqual(state['nativePath'], str(copy))
+        self.assertEqual(tree_digest(self.host), self.before)
+
+    def test_native_refuses_while_the_overlay_is_mounted(self):
+        entry, root = self.adopted_root()
+        original = overlay.is_mounted
+        overlay.is_mounted = lambda a, b: True
+        try:
+            result = overlay.native(self.home, self.host)
+        finally:
+            overlay.is_mounted = original
+        self.assertEqual(result['copied'], [])
+        self.assertIn('unmount', result['failed'][0]['error'])
+        self.assertNotIn('nativeAt', json.loads((root / 'state.json').read_text()))
+
+    def assert_refused_for_link(self, entry, root, path):
+        for attempt in ('first run', 'second run'):
+            with self.subTest(attempt=attempt):
+                result = overlay.native(self.home, self.host)
+                self.assertEqual(result['copied'], [])
+                self.assertEqual(result['skipped'], [])
+                self.assertEqual([g['id'] for g in result['failed']], [entry['id']])
+                self.assertEqual(result['failed'][0]['notCopied'], [path])
+                self.assertIn(path, result['failed'][0]['error'])
+                self.assertNotIn('nativeAt', json.loads((root / 'state.json').read_text()))
+                self.assertFalse(os.path.lexists(root / 'native'))
+                self.assertFalse(os.path.lexists(root / 'native.partial'))
+
+    def test_native_refuses_a_game_with_a_link_in_the_windows_folder(self):
+        self.writable()
+        (self.host / 'Shared').mkdir()
+        (self.host / 'Shared/level.pak').write_bytes(b'level')
+        (self.game / 'assets').symlink_to(self.host / 'Shared')
+        entry, root = self.adopted_root()
+        self.assert_refused_for_link(entry, root, 'assets')
+        account = mock.Mock(pw_dir=str(self.home), pw_uid=os.getuid(), pw_gid=os.getgid())
+        with mock.patch.object(overlay.pwd, 'getpwnam', return_value=account), \
+                mock.patch.dict(os.environ, {'WOOTC_HOST': str(self.host)}), \
+                contextlib.redirect_stdout(io.StringIO()) as printed:
+            self.assertNotEqual(overlay.main(['native', 'ann']), 0)
+        self.assertEqual(json.loads(printed.getvalue())['failed'][0]['notCopied'], ['assets'])
+
+    def test_native_refuses_a_game_with_a_link_in_the_upper_layer(self):
+        entry, root = self.adopted_root()
+        (root / 'upper/saves').mkdir()
+        (root / 'upper/saves/slot').symlink_to('../data.pak')  # links inside the game count too
+        self.assert_refused_for_link(entry, root, 'saves/slot')
+
+    def test_native_fails_when_the_game_is_mounted_during_the_copy(self):
+        entry, root = self.adopted_root()
+        with mock.patch.object(overlay, 'is_mounted', side_effect=[False, True]) as mounted:
+            result = overlay.native(self.home, self.host)
+        self.assertEqual(mounted.call_count, 2)
+        self.assertEqual(result['copied'], [])
+        self.assertEqual([g['id'] for g in result['failed']], [entry['id']])
+        self.assertIn('unmount', result['failed'][0]['error'])
+        self.assertNotIn('nativeAt', json.loads((root / 'state.json').read_text()))
+        self.assertFalse((root / 'native').exists())
+        self.assertEqual(self.leftovers(root), [])
+
+    def test_native_command_exits_nonzero_when_a_game_has_no_copy(self):
+        account = mock.Mock(pw_dir=str(self.home))
+        for result, code in (({}, 0), ({'copied': [{}], 'skipped': [{}]}, 0),
+                             ({'copied': [{}], 'failed': [{}]}, 1), ({'no-space': [{}]}, 1)):
+            out = {'copied': [], 'skipped': [], 'no-space': [], 'failed': [], **result}
+            with self.subTest(result=result), \
+                    mock.patch.object(overlay.pwd, 'getpwnam', return_value=account), \
+                    mock.patch.object(overlay, 'native', return_value=out), \
+                    contextlib.redirect_stdout(io.StringIO()) as printed:
+                self.assertEqual(overlay.main(['native', 'ann']), code)
+            self.assertEqual(json.loads(printed.getvalue()), out)
+
+    def test_native_can_be_retried_after_fresh(self):
+        entry, root = self.adopted_root()
+        (root / 'upper/settings.ini').write_text('one')
+        overlay.native(self.home, self.host)
+        overlay.fresh(self.home, self.host, entry['id'])
+        self.assertFalse((root / 'native').exists())
+        self.run_prepare()
+        (root / 'upper/settings.ini').write_text('two')
+        result = overlay.native(self.home, self.host)
+        self.assertEqual(len(result['copied']), 1, result)
+        self.assertEqual((root / 'native/settings.ini').read_text(), 'two')
+
+    def leftovers(self, root):
+        return sorted(p.name for p in root.iterdir() if p.name.startswith('native.partial'))
+
+    def test_native_removes_the_partial_copy_of_an_interrupted_run(self):
+        entry, root = self.adopted_root()
+        (root / 'native.partial/sub').mkdir(parents=True)
+        (root / 'native.partial/Hades.exe').write_bytes(b'half')
+        result = overlay.native(self.home, self.host)
+        self.assertEqual(len(result['copied']), 1, result)
+        self.assertEqual((root / 'native/Hades.exe').read_bytes(), b'MZ')
+        self.assertFalse((root / 'native/sub').exists())
+        self.assertEqual(self.leftovers(root), [])
+
+    def test_native_removes_the_partial_copy_before_it_checks_the_free_space(self):
+        entry, root = self.adopted_root()
+        (root / 'native.partial').mkdir()
+        (root / 'native.partial/Hades.exe').write_bytes(b'half')
+        seen = []
+
+        def usage(path):
+            seen.append(self.leftovers(root))
+            return mock.Mock(free=0)
+        with mock.patch.object(overlay.shutil, 'disk_usage', usage):
+            result = overlay.native(self.home, self.host)
+        self.assertEqual(len(result['no-space']), 1, result)
+        self.assertEqual(seen, [[]])
+
+    def test_native_removes_a_partial_link_without_following_it(self):
+        entry, root = self.adopted_root()
+        outside = self.home / 'keep'
+        outside.mkdir()
+        (outside / 'file').write_text('mine')
+        (root / 'native.partial').symlink_to(outside)
+        result = overlay.native(self.home, self.host)
+        self.assertEqual(len(result['copied']), 1, result)
+        self.assertEqual((outside / 'file').read_text(), 'mine')
+        self.assertEqual(self.leftovers(root), [])
+
+    def test_failed_copy_leaves_no_partial_copy(self):
+        entry, root = self.adopted_root()
+        publish = overlay.safety.Home.publish
+        calls = []
+
+        def full(home, relative, **options):
+            calls.append(relative)
+            if len(calls) == 2:
+                raise OSError(errno.ENOSPC, 'No space left on device')
+            return publish(home, relative, **options)
+        with mock.patch.object(overlay.safety.Home, 'publish', full):
+            result = overlay.native(self.home, self.host)
+        self.assertEqual([g['id'] for g in result['failed']], [entry['id']])
+        self.assertEqual(self.leftovers(root), [])
+        self.assertFalse((root / 'native').exists())
+        self.assertEqual(len(overlay.native(self.home, self.host)['copied']), 1)
+        self.assertEqual(self.leftovers(root), [])
+
+    def test_second_native_run_does_not_touch_the_copy_of_the_first(self):
+        entry, root = self.adopted_root()
+        (root / 'native.partial').mkdir()
+        account = overlay.account_for(self.home, None)
+        first = overlay.safety.Home(account)
+        self.addCleanup(first.close)
+        with first.lock(overlay.NATIVE_LOCK):
+            with self.assertRaises(overlay.Refusal):
+                overlay.native(self.home, self.host)
+        self.assertEqual(self.leftovers(root), ['native.partial'])
+
+    def test_native_fails_when_it_cannot_read_trusted_attributes(self):
+        entry, root = self.adopted_root()
+        mock.patch.stopall()
+        with mock.patch.object(overlay.os, 'setxattr', side_effect=PermissionError(errno.EPERM, 'no')):
+            result = overlay.native(self.home, self.host)
+        self.assertEqual([g['id'] for g in result['failed']], [entry['id']])
+        self.assertIn('root', result['failed'][0]['error'])
+        self.assertFalse((root / 'native').exists())
+        self.assertNotIn('nativeAt', json.loads((root / 'state.json').read_text()))
+
+    @unittest.skipIf(os.geteuid() == 0, 'root can read trusted attributes')
+    def test_native_fails_for_a_normal_user(self):
+        entry, root = self.adopted_root()
+        mock.patch.stopall()
+        result = overlay.native(self.home, self.host)
+        self.assertEqual([g['id'] for g in result['failed']], [entry['id']])
+        self.assertEqual(result['copied'], [])
+
+    def test_native_reports_a_prepared_game_that_left_the_inventory(self):
+        entry, root = self.adopted_root()
+        (self.home / '.config/wootc/bridge-games.json').write_text('{"games": []}')
+        result = overlay.native(self.home, self.host)
+        self.assertEqual([(g['id'], g['title']) for g in result['failed']], [(entry['id'], 'Hades')])
+
+    def test_native_does_not_report_a_native_game_that_left_the_inventory(self):
+        self.adopted_root()
+        overlay.native(self.home, self.host)
+        (self.home / '.config/wootc/bridge-games.json').write_text('{"games": []}')
+        self.assertEqual(overlay.native(self.home, self.host)['failed'], [])
+
+    def test_mount_skips_a_game_with_a_native_copy(self):
+        entry, root = self.adopted_root()
+        overlay.native(self.home, self.host)
+        calls = []
+        done = overlay.mount(self.home, self.host, mounter=lambda o, t: calls.append(t),
+                             mounted=lambda a, b: False)
+        self.assertEqual(done, [])
+        self.assertEqual(calls, [])
+
+    def test_native_reports_a_game_whose_windows_folder_is_gone(self):
+        entry, root = self.adopted_root()
+        for path in [self.host, *self.host.rglob('*')]:
+            path.chmod(path.stat().st_mode | 0o700)
+        shutil.rmtree(self.host / 'Games')
+        result = overlay.native(self.home, self.host)
+        self.assertEqual([g['id'] for g in result['failed']], [entry['id']])
+
+    def test_native_honours_whiteouts(self):
+        entry, root = self.adopted_root()
+        try:
+            os.mknod(root / 'upper/data.pak', 0o600 | stat.S_IFCHR, os.makedev(0, 0))
+        except PermissionError:
+            self.skipTest('cannot create a whiteout device without privileges')
+        overlay.native(self.home, self.host)
+        self.assertFalse((root / 'native/data.pak').exists())
+        self.assertTrue((root / 'native/Hades.exe').exists())
+
+    def test_native_honours_opaque_folders(self):
+        self.writable()
+        (self.game / 'mods').mkdir()
+        (self.game / 'mods/old.pak').write_bytes(b'old')
+        _, root = self.adopted_root()
+        (root / 'upper/mods').mkdir()
+        (root / 'upper/mods/new.pak').write_bytes(b'new')
+        try:
+            os.setxattr(root / 'upper/mods', 'user.overlay.opaque', b'y')
+        except OSError as error:
+            if error.errno != errno.ENOTSUP:
+                raise
+            self.skipTest('no user xattrs on this filesystem')
+        overlay.native(self.home, self.host)
+        self.assertEqual([p.name for p in (root / 'native/mods').iterdir()], ['new.pak'])
+        self.assertTrue((root / 'native/Hades.exe').exists())
+
+    def test_native_copies_again_when_the_native_folder_was_deleted(self):
+        entry, root = self.adopted_root()
+        overlay.native(self.home, self.host)
+        shutil.rmtree(root / 'native')
+        result = overlay.native(self.home, self.host)
+        self.assertEqual(result['skipped'], [])
+        self.assertEqual([g['id'] for g in result['copied']], [entry['id']])
+        self.assertEqual((root / 'native/Hades.exe').read_bytes(), b'MZ')
+
+    def test_native_does_not_trust_a_link_in_place_of_the_native_folder(self):
+        entry, root = self.adopted_root()
+        overlay.native(self.home, self.host)
+        shutil.rmtree(root / 'native')
+        (root / 'native').symlink_to(self.game)
+        result = overlay.native(self.home, self.host)
+        self.assertEqual([g['id'] for g in result['copied']], [entry['id']])
+        self.assertFalse((root / 'native').is_symlink())
+
+    def test_deleted_native_copy_without_windows_is_reported_as_failed(self):
+        entry, root = self.adopted_root()
+        overlay.native(self.home, self.host)
+        shutil.rmtree(root / 'native')
+        self.writable()
+        shutil.rmtree(self.host / 'Games')
+        result = overlay.native(self.home, self.host)
+        self.assertEqual(result['skipped'], [])
+        self.assertEqual([g['id'] for g in result['failed']], [entry['id']])
+
+    def test_deleted_native_copy_is_forgotten_by_prepare_and_mounts_again(self):
+        entry, root = self.adopted_root()
+        overlay.native(self.home, self.host)
+        shutil.rmtree(root / 'native')
+        self.assertEqual(overlay.mount(self.home, self.host, mounter=self.record_mount), [entry['id']])
+        self.run_prepare()
+        state = json.loads((root / 'state.json').read_text())
+        self.assertNotIn('nativeAt', state)
+        self.assertNotIn('nativePath', state)
+
+    def test_native_reports_a_game_that_prepare_marked_stale(self):
+        entry, root = self.adopted_root()
+        self.writable()
+        (self.game / 'data.pak').write_bytes(b'y' * 200)
+        self.assertEqual(self.run_prepare()['games'][0]['status'], 'stale')
+        result = overlay.native(self.home, self.host)
+        self.assertEqual([g['id'] for g in result['failed']], [entry['id']])
+        self.assertIn('fresh', result['failed'][0]['error'])
+        self.assertFalse((root / 'native').exists())
+
+    def test_native_reports_a_game_that_was_never_prepared(self):
+        result = overlay.native(self.home, self.host)
+        self.assertEqual([g['title'] for g in result['failed']], ['Hades'])
+        self.assertIn('prepare', result['failed'][0]['error'])
+
+    def test_native_reports_a_game_that_does_not_fit_and_copies_nothing(self):
+        entry, root = self.adopted_root()
+        result = overlay.native(self.home, self.host, free=100)
+        self.assertEqual(result['copied'], [])
+        self.assertEqual(result['no-space'][0]['id'], entry['id'])
+        self.assertEqual(result['no-space'][0]['bytesNeeded'], 102)
+        self.assertFalse((root / 'native').exists())
+        self.assertNotIn('nativeAt', json.loads((root / 'state.json').read_text()))
+        # The margin counts: exactly the size is not enough.
+        self.assertEqual(len(overlay.native(self.home, self.host, free=102)['no-space']), 1)
+        self.assertEqual(len(overlay.native(self.home, self.host, free=113)['copied']), 1)
+
+    def test_native_second_run_skips_games_already_copied(self):
+        entry, root = self.adopted_root()
+        overlay.native(self.home, self.host)
+        (root / 'native/Hades.exe').write_bytes(b'played')
+        again = overlay.native(self.home, self.host)
+        self.assertEqual(again['copied'], [])
+        self.assertEqual(again['skipped'][0]['id'], entry['id'])
+        self.assertEqual((root / 'native/Hades.exe').read_bytes(), b'played')
+
+    def test_native_skips_stale_games(self):
+        entry, root = self.adopted_root()
+        self.writable()
+        (self.game / 'data.pak').write_bytes(b'y' * 200)
+        result = overlay.native(self.home, self.host)
+        self.assertEqual(result['copied'], [])
+        self.assertEqual(len(result['failed']), 1)
+        self.assertFalse((root / 'native').exists())
+
+    def test_prepare_after_native_keeps_the_native_copy(self):
+        entry, root = self.adopted_root()
+        overlay.native(self.home, self.host)
+        self.run_prepare()
+        state = json.loads((root / 'state.json').read_text())
+        self.assertTrue(state['nativeAt'])
+        self.assertEqual(state['nativePath'], str(root / 'native'))
+        (root / 'native/marker.txt').write_text('played')
+        again = overlay.native(self.home, self.host)
+        self.assertEqual(again['copied'], [])
+        self.assertEqual(again['skipped'][0]['id'], entry['id'])
+        self.assertEqual((root / 'native/marker.txt').read_text(), 'played')
+        self.assertEqual(list(root.glob('native.old-*')), [])
+
+    def test_prepare_keeps_native_copy_when_the_game_goes_stale(self):
+        entry, root = self.adopted_root()
+        overlay.native(self.home, self.host)
+        self.writable()
+        (self.game / 'data.pak').write_bytes(b'y' * 200)
+        self.assertEqual(self.run_prepare()['games'][0]['status'], 'stale')
+        state = json.loads((root / 'state.json').read_text())
+        self.assertTrue(state['nativeAt'])
+        self.assertEqual(state['nativePath'], str(root / 'native'))
+
+    def second_game(self):
+        """A second adoptable game, so that a test can see that one bad game does not stop it."""
+        self.writable()
+        other = self.host / 'Games' / 'Celeste'
+        other.mkdir()
+        (other / 'Celeste.exe').write_bytes(b'MZ')
+        self.record['games'].append({'launcher': 'itch', 'title': 'Celeste', 'launcherId': None,
+                                     'path': str(other), 'state': 'found', 'antiCheat': []})
+        (self.home / '.config/wootc/bridge-games.json').write_text(json.dumps(self.record))
+        return overlay.game_id(self.record['games'][-1])
+
+    @staticmethod
+    def unusable_states():
+        """Every kind of state.json that no command can use: name -> how to make it."""
+        def hard_link(path):
+            path.write_text('{"status": "ready"}')
+            os.link(path, path.parent / 'other-name')
+        return {
+            'folder': lambda path: path.mkdir(),
+            'hard link': hard_link,
+            'dangling link': lambda path: path.symlink_to('nowhere'),
+            'fifo': lambda path: os.mkfifo(path),
+            'list': lambda path: path.write_text('[1]'),
+            'null': lambda path: path.write_text('null'),
+            'cut off': lambda path: path.write_text('{"status": "rea'),
+            'not text': lambda path: path.write_bytes(b'\xff\xfe'),
+            'nested too deep': lambda path: path.write_text('[' * 200000),
+        }
+
+    @staticmethod
+    def remove(path):
+        if path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path)
+        else:
+            path.unlink(missing_ok=True)
+        (path.parent / 'other-name').unlink(missing_ok=True)
+
+    def test_one_unusable_state_does_not_stop_the_other_games(self):
+        good = self.second_game()
+        bad, root = self.adopted_root()
+        other = root.parent / good
+        for name, make in self.unusable_states().items():
+            with self.subTest(state=name):
+                self.remove(root / 'state.json')
+                make(root / 'state.json')
+                self.remove(other / 'native')
+                prepared = self.run_prepare()
+                self.assertEqual([g['id'] for g in prepared['games']], [good])
+                self.assertEqual([(g['id'], g['title']) for g in prepared['failed']], [(bad['id'], 'Hades')])
+                self.mounts.clear()
+                self.assertEqual(overlay.mount(self.home, self.host, mounter=self.record_mount), [good])
+                result = overlay.native(self.home, self.host)
+                self.assertEqual([g['id'] for g in result['copied']], [good])
+                self.assertEqual([(g['id'], g['title']) for g in result['failed']], [(bad['id'], 'Hades')])
+                self.assertIn('state.json', result['failed'][0]['error'])
+                self.assertFalse((root / 'native').exists())
+
+    def test_unusable_state_is_reported_when_the_windows_folder_is_gone(self):
+        entry, root = self.adopted_root()
+        self.writable()
+        shutil.rmtree(self.host / 'Games')
+        (root / 'state.json').write_text('[1]')
+        self.assertEqual([g['id'] for g in overlay.native(self.home, self.host)['failed']], [entry['id']])
+        (self.home / '.config/wootc/bridge-games.json').write_text('{"games": []}')
+        self.assertEqual([g['id'] for g in overlay.native(self.home, self.host)['failed']], [entry['id']])
+
+    def test_fresh_repairs_an_unusable_state_and_keeps_the_old_layer(self):
+        entry, root = self.adopted_root()
+        for name, make in self.unusable_states().items():
+            with self.subTest(state=name):
+                for old in root.glob('*.old-*'):
+                    self.remove(old)
+                self.remove(root / 'state.json')
+                make(root / 'state.json')
+                (root / 'upper/settings.ini').write_text('k=v')
+                overlay.fresh(self.home, self.host, entry['id'])
+                self.assertEqual(json.loads((root / 'state.json').read_text())['status'], 'fresh')
+                self.assertEqual(len(list(root.glob('upper.old-*/settings.ini'))), 1)
+                self.assertEqual(self.run_prepare()['games'][0]['status'], 'ready')
+                self.assertEqual(len(overlay.native(self.home, self.host)['copied']), 1)
+
+    def test_a_game_that_cannot_be_read_does_not_stop_prepare(self):
+        good = self.second_game()
+        fingerprint = overlay.fingerprint
+
+        def broken(lower):
+            if Path(lower) == self.game:
+                raise OSError(errno.EIO, 'Input/output error')
+            return fingerprint(lower)
+        with mock.patch.object(overlay, 'fingerprint', broken):
+            result = self.run_prepare()
+        self.assertEqual([g['id'] for g in result['games']], [good])
+        self.assertEqual([g['title'] for g in result['failed']], ['Hades'])
+
+    def test_a_native_mark_that_is_not_a_time_is_not_a_copy(self):
+        # The gates that keep Windows want a number; `native` must then copy.
+        entry, root = self.adopted_root()
+        for mark in ('yes', True, -1, [1]):
+            with self.subTest(mark=mark):
+                self.remove(root / 'native')
+                (root / 'native').mkdir()
+                state = json.loads((root / 'state.json').read_text())
+                (root / 'state.json').write_text(json.dumps({**state, 'nativeAt': mark}))
+                self.assertEqual(len(overlay.native(self.home, self.host)['copied']), 1)
+
+    def gate(self):
+        """`wootc-go-native check` for this home, on a system where only a game can block."""
+        conf = Path(self.tmp.name) / 'host-esp.conf'
+        conf.write_text('BOOTLOADER=grub\n')
+        env = {**os.environ, 'WOOTC_GN_HOSTCONF': str(conf), 'WOOTC_GN_HOME': str(self.home),
+               'WOOTC_GN_FORCE_LOOP': '1'}
+        return subprocess.run(['bash', str(ROOT / 'payload/migration/wootc-go-native'), 'check'],
+                              env=env, capture_output=True, text=True, timeout=60)
+
+    def test_fresh_does_not_open_the_gate_that_keeps_windows(self):
+        self.assertEqual(self.gate().returncode, 0)
+        entry, root = self.adopted_root()
+        (root / 'upper/save.dat').write_text('mine')
+        self.writable()
+        (self.game / 'data.pak').write_bytes(b'y' * 200)
+        self.assertEqual(self.run_prepare()['games'][0]['status'], 'stale')
+        self.assertNotEqual(self.gate().returncode, 0)
+
+        overlay.fresh(self.home, self.host, entry['id'])
+        after_fresh = self.gate()
+        self.assertNotEqual(after_fresh.returncode, 0)
+        self.assertIn(entry['id'], after_fresh.stdout)
+        state = json.loads((root / 'state.json').read_text())
+        self.assertEqual((state['status'], state['title']), ('fresh', 'Hades'))
+        self.assertEqual(overlay.mount(self.home, self.host, mounter=self.record_mount), [])
+        waiting = overlay.native(self.home, self.host)
+        self.assertEqual([g['id'] for g in waiting['failed']], [entry['id']])
+        self.assertIn('prepare', waiting['failed'][0]['error'])
+
+        ready = self.run_prepare()['games'][0]
+        self.assertEqual((ready['status'], ready['version']), ('ready', overlay.fingerprint(self.game)))
+        self.assertNotEqual(self.gate().returncode, 0)
+        self.assertEqual(len(overlay.native(self.home, self.host)['copied']), 1)
+        self.assertEqual(self.gate().returncode, 0)
+
+    def test_fresh_game_that_prepare_skips_still_blocks(self):
+        entry, root = self.adopted_root()
+        overlay.native(self.home, self.host)
+        overlay.fresh(self.home, self.host, entry['id'])
+        self.writable()
+        shutil.rmtree(self.host / 'Games')
+        self.assertEqual(self.run_prepare()['games'], [])
+        self.assertNotEqual(self.gate().returncode, 0)
+        self.assertEqual([g['id'] for g in overlay.native(self.home, self.host)['failed']], [entry['id']])
 
     def test_service_orders_after_host_bind_and_stops_before_it(self):
         text = (ROOT / 'payload/migration/wootc-games-overlay@.service').read_text()
