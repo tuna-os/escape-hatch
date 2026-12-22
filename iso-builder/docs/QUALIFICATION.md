@@ -89,7 +89,9 @@ document and then writes the web copy, the native copy, the fallback in
 
 The workflow `.github/workflows/iso-builder-catalog-refresh.yml` does this
 every day, and you can also start it by hand. It runs the generator on tunaOS
-`main` with the current snapshot as `--prior`, then runs the import and
+`main` with the current snapshot as `--prior`. The generator does not write
+the installer-image pins (`installer`), so `scripts/carry-installer-pins.py`
+copies them from the current snapshot. Then the workflow runs the import and
 refreshes the helper's embedded copy. If the snapshot entries change, it opens
 or updates a pull request from the branch `iso-builder/catalog-refresh`. The
 generator reads only public data, so the workflow needs no secrets.
