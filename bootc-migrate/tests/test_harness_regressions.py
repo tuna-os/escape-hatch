@@ -281,6 +281,51 @@ FAIL: the migrated system is not healthy (see the [health] lines above)
 """
 
 
+class LivedInFingerprints(unittest.TestCase):
+    """#167 D11: the lived-in fixture enrols a fingerprint and checks it."""
+
+    def run_fixture(self, damage):
+        # The real functions of lived-in.sh on a scratch directory: seed, then
+        # `damage` in place of the migration, then assert.
+        script = (ROOT / "tests/lived-in.sh").read_text()
+        functions = script[script.index("fail() {") : script.index('case "$MODE" in')]
+        with tempfile.TemporaryDirectory() as directory:
+            return subprocess.run(
+                ["bash", "-c", "set -euo pipefail\n" + functions
+                 + "seed_fingerprint\n" + damage + "\nassert_fingerprint\n"],
+                env={**os.environ, "ADMIN": "e2eadmin",
+                     "FPRINT_DIR": f"{directory}/fprint",
+                     "EXPECT": f"{directory}/expect",
+                     "EXPECT_FILE": f"{directory}/expect"},
+                capture_output=True, text=True, check=False,
+            )
+
+    def test_a_kept_enrolment_passes(self):
+        result = self.run_fixture(":")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("OK:", result.stdout)
+
+    def test_a_lost_or_changed_enrolment_fails(self):
+        for damage in (
+            'rm -r "$FPRINT_DIR"',
+            'find "$FPRINT_DIR" -type f -delete',
+            'find "$FPRINT_DIR" -type f -exec sh -c \'echo x >> "$1"\' _ {} +',
+            'find "$FPRINT_DIR" -type f -exec chmod 644 {} +',
+            'chmod 755 "$FPRINT_DIR/$ADMIN"',
+        ):
+            with self.subTest(damage=damage):
+                result = self.run_fixture(damage)
+                self.assertIn("FAIL:", result.stdout, result.stderr)
+                self.assertNotEqual(result.returncode, 0)
+
+    def test_the_fixture_runs_both_halves(self):
+        script = (ROOT / "tests/lived-in.sh").read_text()
+        seed = script[script.index("\nseed() {") : script.index("\nassert_lived_in() {")]
+        check = script[script.index("\nassert_lived_in() {") : script.index('case "$MODE" in')]
+        self.assertRegex(seed, r"(?m)^    seed_fingerprint$")
+        self.assertRegex(check, r"(?m)^    assert_fingerprint$")
+
+
 class KnownFlakeSignature(unittest.TestCase):
     """tests/e2e-known-flake.sh decides the one e2e retry (#368)."""
 
