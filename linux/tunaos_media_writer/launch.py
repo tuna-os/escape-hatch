@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import SplitResult, parse_qs, urlsplit
 
 SCHEME = "tunaos-media-writer"
 ACTION = "build"
@@ -117,8 +117,17 @@ def migrate_image(value: str) -> str:
     raise LinkError(f"{value!r} is not a migrate-catalog entry id or an image reference")
 
 
+def _split(uri: str) -> SplitResult:
+    """urlsplit, with its ValueError (a malformed `[` in the action) as a
+    LinkError, so the app refuses the link visibly."""
+    try:
+        return urlsplit(uri)
+    except ValueError as exc:
+        raise LinkError(f"{uri!r} is not a valid link: {exc}") from exc
+
+
 def _build_link(uri: str):
-    parts = urlsplit(uri)
+    parts = _split(uri)
     if parts.scheme.lower() != SCHEME:
         raise LinkError(f"{uri!r} is not a {SCHEME}:// link")
     if parts.netloc.lower() != ACTION or parts.path not in ("", "/"):
@@ -157,7 +166,7 @@ def cell_and_digest(uri: str) -> tuple[str, str]:
     A cell names the prepared installer image to fetch instead of building.
     A digest pins its manifest; the fetch fails if it differs.
     """
-    query = parse_qs(urlsplit(uri).query)
+    query = parse_qs(_split(uri).query)
     cells = query.get("cell", [])
     digests = query.get("digest", [])
     if len(cells) > 1 or len(digests) > 1:
@@ -189,7 +198,7 @@ def cell_in_namespace(cell: str, image: str) -> bool:
 
 def action_from_uri(uri: str) -> str:
     """`build` or `migrate`, from the action of a tunaos-media-writer:// link."""
-    parts = urlsplit(uri)
+    parts = _split(uri)
     if parts.scheme.lower() != SCHEME:
         raise LinkError(f"{uri!r} is not a {SCHEME}:// link")
     action = parts.netloc.lower()
@@ -201,7 +210,7 @@ def action_from_uri(uri: str) -> str:
 def migrate_from_uri(uri: str) -> MigrateLink:
     """The image of a `tunaos-media-writer://migrate?image=ID` link, with
     its optional switch mode. A `digest` is refused."""
-    parts = urlsplit(uri)
+    parts = _split(uri)
     if parts.scheme.lower() != SCHEME:
         raise LinkError(f"{uri!r} is not a {SCHEME}:// link")
     if parts.netloc.lower() != MIGRATE_ACTION or parts.path not in ("", "/"):
