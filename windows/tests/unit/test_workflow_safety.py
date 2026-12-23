@@ -235,6 +235,54 @@ class WorkflowSafety(unittest.TestCase):
                 self.assertNotEqual(self.show_anticheat(record)[0], 0)
         self.assertEqual(self.show_anticheat('anticheat_verdict=all_passed\n')[0], 0)
 
+    def test_anticheat_without_a_result_names_the_reason(self):
+        status, stdout, _ = self.show_anticheat(
+            'reason=phase2-agent-silent\nanticheat_verdict=not_observed\n')
+        self.assertNotEqual(status, 0)
+        self.assertIn('phase2-agent-silent', stdout)
+        self.assertEqual(len([x for x in stdout.splitlines() if x.startswith('::error ')]), 1)
+
+    def show_silent_agent(self, record):
+        """Run the shipped step; return its stdout and summary."""
+        source = (WORKFLOWS / 'windows-e2e-hosted.yml').read_text()
+        script = block(block(source, '- name: Show why the Phase-2 guest agent was silent'), 'run: |')
+        with tempfile.TemporaryDirectory() as tmp:
+            evidence = Path(tmp) / 'evidence'
+            (evidence / 'run1').mkdir(parents=True)
+            (evidence / 'run-e2e.current').write_text('run_id=run1\n')
+            if record is not None:
+                (evidence / 'run1/phase2-agent-silent.txt').write_bytes(record)
+            summary = Path(tmp) / 'summary'
+            summary.touch()
+            result = subprocess.run(
+                ['bash', '-eo', 'pipefail', '-c', script.replace('/tmp/evidence', str(evidence))],
+                env={**os.environ, 'GITHUB_STEP_SUMMARY': str(summary)}, cwd=tmp, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return result.stdout.decode(), summary.read_text()
+
+    def test_a_silent_phase2_agent_is_one_escaped_annotation(self):
+        stdout, summary = self.show_silent_agent(b'agent_state=silent\r\n::warning::100% from the guest\n')
+        self.assertEqual(stdout, '::error title=Phase 2 guest agent silent::'
+                                 'agent_state=silent%0D%0A::warning::100%25 from the guest\n')
+        self.assertIn('    ::warning::100% from the guest', summary)
+
+    def test_a_long_silent_record_is_cut_without_splitting_an_escape(self):
+        stdout, summary = self.show_silent_agent(b'%' * 5000 + b'\n')
+        text = stdout.rstrip('\n').split('::', 2)[2]
+        self.assertEqual(text, '%25' * 3000)
+        self.assertIn('%' * 5000, summary)
+
+    def test_no_silent_record_prints_nothing(self):
+        self.assertEqual(self.show_silent_agent(None), ('', ''))
+
+    def test_the_silent_record_is_read_only_after_sanitizing(self):
+        source = (WORKFLOWS / 'windows-e2e-hosted.yml').read_text()
+        name = '- name: Show why the Phase-2 guest agent was silent'
+        step = block(source, name)
+        self.assertIn("if: always() && steps.safe_logs.outcome == 'success'", step)
+        self.assertGreater(source.index(name), source.index('id: safe_logs'))
+        self.assertNotIn('tests/e2e/storage', step)
+
     def test_the_kvm_workflow_checks_anticheat_on_a_gui_installed_bazzite(self):
         job = block((WORKFLOWS / 'windows-e2e-kvm.yml').read_text(), 'bazzite-anticheat:')
         for line in ('uses: $/.github/workflows/windows-e2e-hosted.yml',

@@ -852,6 +852,8 @@ source "$SCRIPT_DIR/lib/gui-session.sh"
 source "$SCRIPT_DIR/lib/mok.sh"
 # shellcheck source=tests/e2e/lib/anticheat.sh
 source "$SCRIPT_DIR/lib/anticheat.sh"
+# shellcheck source=tests/e2e/lib/phase2-agent.sh
+source "$SCRIPT_DIR/lib/phase2-agent.sh"
 # shellcheck source=tests/e2e/lib/phase2-second-boot.sh
 source "$SCRIPT_DIR/lib/phase2-second-boot.sh"
 # shellcheck source=tests/e2e/lib/linux-graduation.sh
@@ -5088,27 +5090,12 @@ mok_miss_summary
 # again — so wait for the release record, through a Linux→Linux restart, and
 # fail as a product fault if the PC came back in Windows instead.
 step "Waiting for Phase 2's first boot to settle (an image may restart once on its own)..."
-FIRSTBOOT_SETTLED=false
-FIRSTBOOT_DEADLINE=$(deadline_in "${WOOTC_E2E_FIRSTBOOT_SETTLE_SECS:-1200}")
-FIRSTBOOT_HOLD=""
-while ! past_deadline "$FIRSTBOOT_DEADLINE"; do
-    FIRSTBOOT_HOLD=$(WOOTC_QGA_CALL_TIMEOUT=20 qga_call exec /bin/sh -c \
-        'cat /var/lib/wootc/boot-hold.json 2>/dev/null; echo; systemctl is-system-running 2>/dev/null || true' \
-        2>/dev/null) || FIRSTBOOT_HOLD=""
-    if grep -q '"released": true' <<<"$FIRSTBOOT_HOLD"; then
-        FIRSTBOOT_SETTLED=true
-        break
-    fi
-    if [ -z "$FIRSTBOOT_HOLD" ] && qga_windows_probe; then
-        break
-    fi
-    sleep 10
-done
+phase2_settle_wait "$(deadline_in "${WOOTC_E2E_FIRSTBOOT_SETTLE_SECS:-1200}")"
 snapshot_serial || true
-FIRSTBOOT_KERNELS=$(tail -c +"$((PHASE2_BYTE0 + 1))" "$PTY" 2>/dev/null \
-    | grep -ac 'Command line: BOOT_IMAGE=/EFI/wootc/phase2-vmlinuz' || true)
+FIRSTBOOT_KERNELS=$(phase2_kernel_boots)
 printf '%s\n' "$FIRSTBOOT_HOLD" > "$ARTIFACT_DIR/phase2-boot-hold.txt" 2>/dev/null || true
 info "Phase-2 kernel boots on the serial since the one-shot: ${FIRSTBOOT_KERNELS:-0}"
+[ "$FIRSTBOOT_SETTLED" = true ] || phase2_agent_silent_record
 if [ "$FIRSTBOOT_SETTLED" = true ]; then
     pass "Phase 2 first boot settled in Linux; the next boot is Windows again (boot-hold released)"
     WOOTC_QGA_CALL_TIMEOUT=60 qga_call exec /bin/sh -c \
@@ -5119,10 +5106,18 @@ if [ "$FIRSTBOOT_SETTLED" = true ]; then
     esac
     if [ "${WOOTC_E2E_ANTICHEAT:-0}" = 1 ]; then anticheat_observe "$IMAGE_REF"; fi
 elif qga_windows_probe; then
+    if [ "${WOOTC_E2E_ANTICHEAT:-0}" = 1 ]; then anticheat_not_observed "$IMAGE_REF" returned-to-windows; fi
     product_fail "Linux restarted during its first boot and the PC came back in Windows (#265)"
     exit 1
 else
     warn "Phase 2's first boot did not report settled within ${WOOTC_E2E_FIRSTBOOT_SETTLE_SECS:-1200}s; the checks below decide"
+    if [ "${WOOTC_E2E_ANTICHEAT:-0}" = 1 ]; then
+        if qga_linux_probe; then
+            anticheat_observe "$IMAGE_REF" no
+        else
+            anticheat_not_observed "$IMAGE_REF" phase2-agent-silent
+        fi
+    fi
 fi
 
 # ── Step 8a': the Secure Boot key, from Linux ──────────────────────────────
@@ -5479,6 +5474,7 @@ if ! printf '%s' "$USERDATA_PROBE" | grep -q WOOTC_AGENT_OK; then
     else
         info "  The serial console never mentions the guest agent or its virtio port"
     fi
+    [ -f "$ARTIFACT_DIR/phase2-agent-silent.txt" ] || phase2_agent_silent_record
 elif printf '%s' "$USERDATA_HOME" | grep -q "$RUN_ID"; then
     product_pass user-data "User data: Windows Documents file readable at $USERDATA_PATH with this run's ID"
 else
