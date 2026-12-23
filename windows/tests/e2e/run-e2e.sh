@@ -961,8 +961,9 @@ source "$SCRIPT_DIR/lib/oem-native-summary.sh"
 # then failed outright — 39 minutes after a deploy that had actually SUCCEEDED
 # and passed both FDE assertions.
 #
-# Ask the guest rather than inferring: the answer is only cached once found, so
-# an early call before setup has created the tree cannot pin the wrong letter.
+# Ask the guest rather than inferring. Callers use $(...), so an answer found
+# here does not reach the parent shell: each call asks again, unless
+# collect_windows_diagnostic_metadata has set WOOTC_GUEST_ROOT in the parent.
 WOOTC_GUEST_ROOT=""
 guest_wootc_root() {
     if [ -z "$WOOTC_GUEST_ROOT" ]; then
@@ -974,6 +975,63 @@ guest_wootc_root() {
         esac
     fi
     printf '%s' "$WOOTC_GUEST_ROOT"
+}
+
+# guest_wootc_root_wait <seconds>: guest_wootc_root for the callers where one
+# missed answer decides the run (#223). It repeats the read-only query until the
+# guest names one drive or the budget ends. It never guesses a drive and never
+# resets the VM. Only the drive goes to stdout. Each miss goes to
+# storage-root-probe.txt: a variable would be lost with the $(...) subshell.
+guest_wootc_root_wait() {
+    local budget="$1" pause="${WOOTC_STORAGE_ROOT_PAUSE_S:-5}"
+    local log="$ARTIFACT_DIR/storage-root-probe.txt"
+    local errors deadline remaining call_timeout found rc attempt=0 reason detail
+    if [ -n "$WOOTC_GUEST_ROOT" ]; then
+        printf '%s' "$WOOTC_GUEST_ROOT"
+        return 0
+    fi
+    # Also keeps an earlier wait's reason from being read as this one's.
+    echo "storage query started, budget ${budget} s; no result recorded" >> "$log"
+    errors=$(mktemp "${TMPDIR:-/tmp}/wootc-storage-root.XXXXXX") || return 1
+    deadline=$(($(date +%s) + budget))
+    while remaining=$((deadline - $(date +%s))); [ "$remaining" -gt 0 ]; do
+        call_timeout=30
+        [ "$remaining" -ge "$call_timeout" ] || call_timeout="$remaining"
+        attempt=$((attempt + 1))
+        rc=0
+        found=$(WOOTC_QGA_CALL_TIMEOUT="$call_timeout" qga_current_storage_root 2> "$errors") || rc=$?
+        case "$rc:$found" in
+            0:[A-Za-z])
+                echo "attempt $attempt: ${found}:" >> "$log"
+                rm -f "$errors"
+                printf '%s:' "$found"
+                return 0
+                ;;
+            0:*) reason="unavailable or ambiguous, the answer is not one drive letter (exit 0)" ;;
+            # 42 is qga.py's transport failure, 124 is timeout(1).
+            42:*|124:*) reason="the guest agent did not answer (exit $rc)" ;;
+            *) reason="the storage query failed (exit $rc)" ;;
+        esac
+        # The raw text stays private: redact it, then keep one short line.
+        detail=$({ printf '%s\n' "$found"; cat "$errors"; } | python3 "$SCRIPT_DIR/safe-log.py" | tr -s '\r\n\t ' ' ') \
+            || detail="(text withheld: redaction failed)"
+        detail=$(wootc_redact_fixture_password "$detail")
+        detail="${detail# }"
+        reason="$reason: ${detail:0:300}"
+        echo "attempt $attempt: $reason" >> "$log"
+        remaining=$((deadline - $(date +%s)))
+        [ "$remaining" -gt 0 ] || break
+        [ "$remaining" -ge "$pause" ] || pause="$remaining"
+        sleep "$pause"
+    done
+    rm -f "$errors"
+    echo "$attempt attempts in ${budget} s; last: ${reason:-none}" >> "$log"
+    return 1
+}
+
+# Why the last guest_wootc_root_wait gave up, for the caller's failure message.
+guest_wootc_root_reason() {
+    tail -n 1 "$ARTIFACT_DIR/storage-root-probe.txt" 2>/dev/null || printf 'no reason recorded'
 }
 
 # Advisory guest-side progress sample for long quiet deploys. This deliberately
@@ -1366,7 +1424,7 @@ seed_user_data() {
         drive="C:"
         info "BitLocker fixture: seeding the Windows profile on encrypted C:"
     else
-        drive=$(guest_wootc_root) || { fail "Cannot seed user data without unique actual storage"; return 1; }
+        drive=$(guest_wootc_root_wait 120) || { fail "Cannot seed user data without unique actual storage: $(guest_wootc_root_reason)"; return 1; }
     fi
     local guser; guser=$(guest_windows_user)
     local seed_dir="${drive}\\Users\\${guser}\\Documents"
@@ -1441,10 +1499,13 @@ snapshot_before_deployer() {
     seed_user_data || true
     # The installer has run its collectors; add what it cannot collect on a
     # VM (saved Wi-Fi) and record what it collected.
-    _mig_root=$(guest_wootc_root || true)
-    if [ -n "$_mig_root" ]; then
+    # The guest waits 10 minutes for the marker below, so this wait and the
+    # one in seed_user_data stay short.
+    if _mig_root=$(guest_wootc_root_wait 60); then
         migration_seed_wifi "$_mig_root" || warn "Migration Wi-Fi profiles were not staged"
         migration_record_windows_handoff "$_mig_root"
+    else
+        warn "Migration handoff not recorded, no unique actual storage: $(guest_wootc_root_reason)"
     fi
 
     if [ "$WOOTC_E2E_SNAPSHOT" != "1" ]; then
@@ -4693,7 +4754,7 @@ step "Scheduling one-shot Phase 2 Linux boot..."
 # must not be trusted across a reboot that could re-letter volumes, and this is
 # exactly where a stale letter would do damage.
 WOOTC_GUEST_ROOT=""
-_phase2_root=$(guest_wootc_root) || { infra_fail "Cannot schedule Phase 2 without unique actual storage"; exit 1; }
+_phase2_root=$(guest_wootc_root_wait 120) || { infra_fail "Cannot schedule Phase 2 without unique actual storage: $(guest_wootc_root_reason)"; exit 1; }
 _deployer_started="$ARTIFACT_DIR/deployer-started.json"
 _deployer_state="$ARTIFACT_DIR/deployer-lifecycle.json"
 if qga_read "${_phase2_root}\\wootc\\install\\deployer-started.json" > "$_deployer_started" \
@@ -5918,8 +5979,10 @@ else
     # the user-data proof above stays the harness's own observation.
     step "Asserting the installed system's first-boot evidence on Windows..."
     _ev_status=2
-    if _ev_root=$(guest_wootc_root) \
-        && qga_read "${_ev_root}\\wootc\\install\\installed-linux-boot.json" \
+    _ev_reason=""
+    if ! _ev_root=$(guest_wootc_root_wait 120); then
+        _ev_reason="; storage volume not found: $(guest_wootc_root_reason)"
+    elif qga_read "${_ev_root}\\wootc\\install\\installed-linux-boot.json" \
             > "$ARTIFACT_DIR/installed-linux-boot.json" 2> "$ARTIFACT_DIR/installed-linux-boot.stderr"; then
         _ev_status=0
         python3 "$SCRIPT_DIR/firstboot-evidence-check.py" "$ARTIFACT_DIR/installed-linux-boot.json" \
@@ -5928,7 +5991,7 @@ else
     case "$_ev_status" in
         0) product_pass firstboot-evidence "installed-linux-boot.json names this Phase-2 boot and the selected image" ;;
         3) product_fail "installed-linux-boot.json does not describe this Phase-2 boot of the selected image" ;;
-        *) product_fail "installed-linux-boot.json was not written to \\wootc\\install by the Phase-2 first boot (or is unreadable)" ;;
+        *) product_fail "installed-linux-boot.json was not written to \\wootc\\install by the Phase-2 first boot (or is unreadable)$_ev_reason" ;;
     esac
     step "Asserting Phase-2 first boot lifecycle state on Windows..."
     # shellcheck disable=SC2016
@@ -5958,11 +6021,11 @@ else
     # there and the encrypted Windows original must still be unchanged.
     if [ "${WOOTC_E2E_BITLOCKER:-off}" = on ]; then
         WOOTC_GUEST_ROOT=""
-        if _second_root=$(guest_wootc_root); then
+        if _second_root=$(guest_wootc_root_wait 120); then
             phase2_second_boot_check "$PHASE2_GUID" "$_second_root" phase2_monitor_reset \
                 "$USERDATA_PATH" bitlocker_documents_second_boot || true
         else
-            infra_fail "Second Phase 2 boot: cannot find the unique storage volume holding \\wootc"
+            infra_fail "Second Phase 2 boot: cannot find the unique storage volume holding \\wootc: $(guest_wootc_root_reason)"
         fi
     fi
     # Windows is verifiably back — put the untouched machine on camera
@@ -5974,7 +6037,7 @@ else
     # space back with -remove-linux.
     if [ "$REPLACE_WINDOWS" = true ]; then
         WOOTC_GUEST_ROOT=""
-        if _grad_root=$(guest_wootc_root); then
+        if _grad_root=$(guest_wootc_root_wait 120); then
             linux_graduation_check "$PHASE2_GUID" "$_grad_root" phase2_monitor_reset \
                 || { capture_vm_diagnostics; exit 1; }
             # Stage 4: from here the run ends in Linux.
@@ -5983,7 +6046,7 @@ else
                     || { capture_vm_diagnostics; exit 1; }
             fi
         else
-            infra_fail "Replace Windows: cannot find the unique storage volume holding \\wootc"
+            infra_fail "Replace Windows: cannot find the unique storage volume holding \\wootc: $(guest_wootc_root_reason)"
         fi
     fi
     # Reversibility is half the promise: prove leaving works too (opt-in,
@@ -6009,7 +6072,9 @@ if [ -s "$WOOTC_FAILURE_LEDGER" ]; then
     echo -e "${RED}║   wootc E2E test: TESTS FAILED       ║${NC}"
     echo -e "${RED}╚══════════════════════════════════════╝${NC}"
     echo ""
-    fail "$_wootc_n failure(s) were recorded during this run:"
+    # Not fail(): in the ledger this summary became the "last failure" and hid
+    # the real one (#223). matrix-evidence.py looks for these words.
+    echo "$_wootc_n failure(s) were recorded during this run:" >&2
     sed 's/^/  - /' "$WOOTC_FAILURE_LEDGER" >&2
     info "Image tested: $IMAGE_REF"
     exit 1

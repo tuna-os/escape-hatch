@@ -414,10 +414,23 @@ load_report() {
     fail "last 100% $(printf 'x%.0s' {1..900})" 2>/dev/null
     run wootc_report_failure 1
     [ "$status" -eq 0 ]
-    [ "${#lines[@]}" -eq 2 ]
-    [[ "$output" == *"::error::"*"first failure: first cause"*3* ]]
+    [ "${#lines[@]}" -eq 3 ]
+    [[ "${lines[0]}" == "::error::"*"first failure: first cause"*3* ]]
+    [[ "${lines[1]}" == "::error::"*"2 of 3"*"second cause" ]]
     [[ "$output" == *"::error::"*"last 100%25 xxx"* ]]
     [ "${#output}" -lt 700 ]
+}
+
+@test "the failure report names at most five failures between the first and the last" {
+    local n
+    load_report
+    for n in 1 2 3 4 5 6 7 8 9; do fail "cause-$n 50%" 2>/dev/null; done
+    run wootc_report_failure 1
+    [ "$status" -eq 0 ]
+    [ "${#lines[@]}" -eq 7 ]
+    [[ "${lines[1]}" == "::error::"*"2 of 9"*"cause-2 50%25" ]]
+    [[ "${lines[5]}" == "::error::"*"6 of 9"*"cause-6 50%25" ]]
+    [[ "${lines[6]}" == "::error::"*"9 of 9"*"cause-9 50%25" ]]
 }
 
 @test "the failure report names a repeated or single failure once" {

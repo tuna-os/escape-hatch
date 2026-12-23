@@ -14,7 +14,7 @@ qga_safe_log() {
 qga_current_storage_root() {
     local query response
     query=$(cat "$SCRIPT_DIR/windows-storage-root.ps1") || return 1
-    response=$(qga_powershell "$query") || return 1
+    response=$(qga_powershell "$query") || return $?
     printf '%s' "$response" | tr -d '[:space:]'
 }
 
