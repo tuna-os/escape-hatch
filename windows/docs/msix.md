@@ -217,6 +217,10 @@ unproven.
      now also records the bytes that differ in the first MiB, with the name of
      the field or the partition (`usb-diff-bytes:`). The `FAIL` line has a
      short form. These lines do not change the verdict.
+     Run [51377714202](https://github.com/tuna-os/escape-hatch/actions/runs/51377714202)
+     (2026-12-23, `main`) failed in the Passthrough check of the boot output.
+     The boot line that matched is not known, and the run is not recorded as
+     a pass for this item.
    - The start of a computer from the written disk: not run. The VM E2E does
      not do this.
 7. **Removal.** Remove the package in Settings. The package folder and

@@ -22,6 +22,7 @@ const maxKernelInventoryFile = 64 << 20
 type targetOverlay struct {
 	moduleFiles map[string][]byte
 	firmware    map[string]struct{}
+	bootFiles   map[string]bootFile
 }
 
 type whiteout struct {
@@ -34,11 +35,14 @@ type layerInventory struct {
 	moduleFiles map[string][]byte
 	firmware    map[string]struct{}
 	hardlinks   map[string]string
+	bootFiles   map[string]bootFile
+	bootLinks   map[string]string
 }
 
-// inspectOCIBundle reads only kernel metadata and firmware names from a local,
-// digest-addressed OCI layout. A broken layer makes the inventory partial; it
-// never turns an unreadable absence into a blocking compatibility result.
+// inspectOCIBundle reads only kernel metadata, firmware names and the facts
+// about the startup files (esp_phase2.go) from a local, digest-addressed OCI
+// layout. A broken layer makes the inventory partial; it never turns an
+// unreadable absence into a blocking compatibility result.
 func inspectOCIBundle(ociDir string) (*TargetKernel, error) {
 	indexRaw, err := readFileLimit(filepath.Join(ociDir, "index.json"), 32<<20)
 	if err != nil {
@@ -64,7 +68,7 @@ func inspectOCIBundle(ociDir string) (*TargetKernel, error) {
 		return nil, fmt.Errorf("parse OCI manifest: %w", err)
 	}
 
-	overlay := targetOverlay{moduleFiles: make(map[string][]byte), firmware: make(map[string]struct{})}
+	overlay := targetOverlay{moduleFiles: make(map[string][]byte), firmware: make(map[string]struct{}), bootFiles: make(map[string]bootFile)}
 	skipped := 0
 	for _, descriptor := range manifest.Layers {
 		blob, pathErr := ociBlobPath(ociDir, descriptor.Digest)
@@ -126,6 +130,8 @@ func scanHardwareLayer(blob string) (layerInventory, error) {
 		moduleFiles: make(map[string][]byte),
 		firmware:    make(map[string]struct{}),
 		hardlinks:   make(map[string]string),
+		bootFiles:   make(map[string]bootFile),
+		bootLinks:   make(map[string]string),
 	}
 	if err := walkLayerTar(blob, func(header *tar.Header, reader io.Reader) error {
 		name, ok := cleanArchivePath(header.Name)
@@ -138,6 +144,16 @@ func scanHardwareLayer(blob string) (layerInventory, error) {
 		}
 		if strings.HasPrefix(name, "usr/lib/firmware/") && header.Typeflag != tar.TypeDir {
 			layer.firmware[normalizeFirmware(strings.TrimPrefix(name, "usr/lib/firmware/"))] = struct{}{}
+		}
+		if isBootFilePath(name) && header.Typeflag != tar.TypeDir {
+			file, err := readBootFile(name, header, reader)
+			if err != nil {
+				return err
+			}
+			layer.bootFiles[name] = file
+			if target, ok := cleanArchivePath(header.Linkname); ok && header.Typeflag == tar.TypeLink {
+				layer.bootLinks[name] = target
+			}
 		}
 		if !isKernelInventoryPath(name) {
 			return nil
@@ -163,7 +179,7 @@ func scanHardwareLayer(blob string) (layerInventory, error) {
 	}); err != nil {
 		return layerInventory{}, err
 	}
-	if len(layer.hardlinks) == 0 {
+	if len(layer.hardlinks) == 0 && len(layer.bootLinks) == 0 {
 		return layer, nil
 	}
 
@@ -171,11 +187,26 @@ func scanHardwareLayer(blob string) (layerInventory, error) {
 	for _, target := range layer.hardlinks {
 		wanted[target] = struct{}{}
 	}
+	bootNames := make(map[string][]string, len(layer.bootLinks))
+	for name, target := range layer.bootLinks {
+		bootNames[target] = append(bootNames[target], name)
+	}
 	resolved := make(map[string][]byte, len(wanted))
 	if err := walkLayerTar(blob, func(header *tar.Header, reader io.Reader) error {
 		name, ok := cleanArchivePath(header.Name)
 		if !ok {
 			return nil
+		}
+		// A boot file whose target is not in this layer keeps size 0, "not
+		// known": it must not make the hardware inventory unreadable.
+		if names := bootNames[name]; len(names) > 0 && header.Typeflag != tar.TypeLink {
+			for _, link := range names {
+				file, err := readBootFile(link, header, reader)
+				if err != nil {
+					return err
+				}
+				layer.bootFiles[link] = file
+			}
 		}
 		if _, needed := wanted[name]; !needed || (header.Typeflag != tar.TypeReg && header.Typeflag != tar.TypeRegA) {
 			return nil
@@ -200,6 +231,18 @@ func scanHardwareLayer(blob string) (layerInventory, error) {
 		layer.moduleFiles[name] = data
 	}
 	return layer, nil
+}
+
+// readBootFile records a file that esp_phase2.go asks about: its size, and the
+// content of prepare-root.conf only.
+func readBootFile(name string, header *tar.Header, reader io.Reader) (bootFile, error) {
+	file := bootFile{size: header.Size}
+	if name != prepareRootConf {
+		return file, nil
+	}
+	var err error
+	file.data, err = io.ReadAll(io.LimitReader(reader, maxPrepareRootConf))
+	return file, err
 }
 
 func walkLayerTar(blob string, visit func(*tar.Header, io.Reader) error) error {
@@ -299,6 +342,11 @@ func applyHardwareLayer(overlay *targetOverlay, layer layerInventory) {
 				delete(overlay.moduleFiles, name)
 			}
 		}
+		for name := range overlay.bootFiles {
+			if name == removal.path || strings.HasPrefix(name, prefix) {
+				delete(overlay.bootFiles, name)
+			}
+		}
 		if removal.path == "usr/lib/firmware" {
 			clear(overlay.firmware)
 		} else if relative, ok := strings.CutPrefix(removal.path, "usr/lib/firmware/"); ok {
@@ -313,6 +361,9 @@ func applyHardwareLayer(overlay *targetOverlay, layer layerInventory) {
 	}
 	for name, data := range layer.moduleFiles {
 		overlay.moduleFiles[name] = data
+	}
+	for name, file := range layer.bootFiles {
+		overlay.bootFiles[name] = file
 	}
 	for name := range layer.firmware {
 		if name != "" {
@@ -348,6 +399,8 @@ func targetKernelFromOverlay(overlay targetOverlay) *TargetKernel {
 		Builtin:  parseModuleList(read("modules.builtin")),
 		Aliases:  aliases,
 		Firmware: overlay.firmware,
+
+		bootFiles: overlay.bootFiles,
 	}
 }
 

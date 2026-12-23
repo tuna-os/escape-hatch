@@ -65,6 +65,25 @@ func setupESP(cfg InstallConfig, changed func(string)) error {
 	}
 }
 
+// espSpaceForPhase2 measures the ESP for checkPhase2ESPSpace. It writes nothing
+// there; a drive letter that findESP had to assign is removed again.
+func espSpaceForPhase2() (int64, error) {
+	espPath, err := findESP()
+	if err != nil {
+		return 0, err
+	}
+	defer releaseESPLetter()
+	espPtr, err := syscall.UTF16PtrFromString(espPath)
+	if err != nil {
+		return 0, err
+	}
+	var free uint64
+	if err := windows.GetDiskFreeSpaceEx(espPtr, &free, nil, nil); err != nil {
+		return 0, fmt.Errorf("reading the free space of %s: %w", espPath, err)
+	}
+	return phase2Available(espPath, int64(free)), nil
+}
+
 // setupSignedChain stages the E2E-proven Secure Boot chain:
 // BCD → EFI\fedora\shimx64.efi (MS-signed) → grubx64.efi (embedded prefix
 // \EFI\fedora) → grub.cfg → deployer kernel+initramfs on the ESP (the

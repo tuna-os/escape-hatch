@@ -5,6 +5,11 @@ hash, but it is report-only and reads only the workflows. This holds the policy
 on every change, also for the scripts and recipes that a workflow runs: a hash
 where the job has a write token or a secret, an exact version where it is
 read-only. A script or recipe does not say which job runs it, so it needs a hash.
+
+npm, Go and Cargo have no such hash option: they need an exact version, and a
+privileged job uses only `npm ci`, which checks the hashes of the lockfile.
+There is no rule for apt. It checks signed repository metadata, and an exact
+version there breaks when the archive drops it at the next update.
 """
 
 import re
@@ -20,6 +25,17 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 # `pip install` in any spelling, except after "name: " in the text of a message.
 PIP = (r"(?:\brun: [\"']?|-m|(?<!: )(?<![\w.-]))pip[\d.]*\"?"
        r"[ \t]+(?:-\S+[ \t]+(?:\w+[ \t]+)?)*install\b([^\n;&|]*)")
+# The same for npm, Go and Cargo: the tool and the arguments of its install.
+TOOL = (r"(?:\brun: [\"']?|(?<!: )(?<![\w.-]))(npm|go|cargo)(?:\.\w+)?[ \t]+"
+        r"(?:[-+]\S+[ \t]+(?:[^-\s]\S*[ \t]+)??)*(install|i|add)(?![\w-])([^\n;&|]*)")
+# Three numbers, so not 1, 1.2 or 1.2.x.
+VERSION = r"\d+\.\d+\.\d+(?:[-+][\w.+-]+)?(?![^\s\"'`)])"
+# Options of npm and Cargo installs that take the next word as their value.
+TOOL_VALUED = {
+    "npm": {"--prefix", "-C", "--registry", "--cache"},
+    "cargo": {"--path", "--root", "--version", "--vers", "--features", "-F", "--target", "--bin",
+              "--profile", "--registry", "--index", "-j", "--jobs"},
+}
 # Options of `pip install` that take the next word as their value.
 VALUED = {"--target", "--retries", "--timeout"}
 # One exact version: `a==1.2`, not `a==1.*`.
@@ -100,7 +116,75 @@ def unpinned(source):
     return found
 
 
+def tool_installs(source):
+    """(tool, arguments) of each npm, Go and Cargo install in the text, not of `npm ci`."""
+    code = without_comments(source).replace("\\\n", " ")
+    # Only npm has short names for it: `cargo add` edits a manifest.
+    return [(tool, args) for tool, verb, args in re.findall(TOOL, code) if tool == "npm" or verb == "install"]
+
+
+def loose(source):
+    """What an npm, Go or Cargo install names without one exact version."""
+    found = []
+    for tool, args in tool_installs(source):
+        args = re.sub(r"(?:(?<=\s)\d)?>.*", "", args)  # A redirection is not a package.
+        if tool == "go":  # Without @version, go.mod and go.sum pin the package.
+            found += [w for w in args.split() if "@" in w and not re.search("@v" + VERSION, w)]
+            continue
+        if tool == "cargo" and re.search(r"--vers(?:ion)?[ =][\"']?=?" + VERSION, args):
+            continue
+        if tool == "cargo" and "--git" in args:
+            found.append(args.strip())
+            continue
+        words = iter(args.split())
+        for word in words:
+            name = word.strip("\"'`()")
+            if name in TOOL_VALUED[tool]:
+                next(words, None)
+            elif name and not re.match(r"-|\.{1,2}(?:/|$)", name) and not re.search(r"\w@=?" + VERSION, name):
+                found.append(name)
+    return found
+
+
 class PinnedInstalls(unittest.TestCase):
+    def test_every_npm_go_and_cargo_install_names_exact_versions(self):
+        paths = workflows() + scripts()
+        self.assertTrue(any(tool_installs(p.read_text()) for p in paths))
+        for path in paths:
+            with self.subTest(str(path.relative_to(ROOT))):
+                self.assertEqual(loose(path.read_text()), [])
+
+    def test_a_privileged_job_uses_only_npm_ci(self):
+        for path in workflows():
+            source = path.read_text()
+            for name, job in jobs(source):
+                if privileged(source, job):
+                    with self.subTest(f"{path.name}: {name}"):
+                        self.assertEqual(tool_installs(job), [])
+
+    def test_the_parser_accepts_exact_npm_go_and_cargo_versions(self):
+        for command in ("npm ci", "npm install", "npm install ./tool", "cargo add a", "npm i -g a@1.2.3 @s/b@2.0.0-rc.1",
+                        "npm --prefix app install --registry https://r.example a@1.2.3",
+                        "npm install a@1.2.3 >/dev/null 2>&1",
+                        "go install ./cmd/a", "go install x.example/a@v1.2.3",
+                        "GOBIN=/b go install -ldflags '-s -w' \"x.example/a@v0.0.0-20260102030405-0123456789ab\"",
+                        "cargo install a@1.2.3 --locked", "cargo install --locked --version 1.2.3 a",
+                        "cargo +stable install a --version==1.2.3", "cargo install --path ./a", "cargo install --path a"):
+            with self.subTest(command):
+                self.assertEqual(loose(f"run: {command}\n"), [])
+        self.assertEqual(tool_installs("npm ci\n# npm install a\n"), [])
+        self.assertEqual(tool_installs('fail "needs it: cargo install a"\n'), [])
+
+    def test_the_parser_sees_loose_npm_go_and_cargo_versions(self):
+        for command in ("npm install a", "npm i a@latest", "npm add @s/a", "npm install -g a@^1.2.3", "npm install a@1.2",
+                        "npm --prefix app install a", "npm -g i a", "npm install \\\n  a", "npm install a@1.2.x", "x && npm install a",
+                        "go install x.example/a@latest", "go install x.example/a@v1", "$(go install x.example/a@main)",
+                        "go install x.example/a@${VERSION}",
+                        "cargo install a", "cargo install a@1", "cargo install --version ^1.2.3 a", "cargo install a --version 1.2",
+                        "cargo +stable install --locked a", "cargo install --git https://g.example/a"):
+            with self.subTest(command):
+                self.assertEqual(len(loose(f"run: {command}\n")), 1)
+
     def test_every_pip_install_names_exact_versions(self):
         for path in workflows():
             with self.subTest(path.name):
