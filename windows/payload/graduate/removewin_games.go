@@ -143,7 +143,7 @@ func (r *removeWindows) gamesReason(driveOpen bool) string {
 		return why + "; the Windows drive is not open in Linux on this start, so they cannot be copied now. " +
 			"Windows stays on the disk. To continue, " + giveUp
 	}
-	return why + "; copy them with `sudo wootc-games-overlay native <user>`, or " + giveUp
+	return why + "; close them, unmount them with `sudo wootc-games-overlay umount <user>` and copy them with `sudo wootc-games-overlay native <user>`, or " + giveUp
 }
 
 // refuseForGames stops a removal that already started: a game can be adopted,

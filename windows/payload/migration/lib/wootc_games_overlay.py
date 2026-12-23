@@ -4,6 +4,11 @@
     wootc_games_overlay.py prepare|mount|umount <linux-user>
     wootc_games_overlay.py fresh <linux-user> <game-id>
     wootc_games_overlay.py native <linux-user>
+    wootc_games_overlay.py mount-all|umount-all
+
+`mount-all` and `umount-all` do `mount` and `umount` for every user. The unit
+wootc-games-overlay.service runs them at boot and at shutdown. They adopt nothing:
+only a game that `prepare` made ready before is mounted.
 
 `native` (stage 5, first slice) copies the merged view of each ready game (lower
 folder plus upper layer, upper wins) to games/<id>/native/, so that the game
@@ -54,6 +59,7 @@ BAD_OPTION = re.compile(r'[,:\\\n\x00]')
 # Free space kept back when a game is copied to Linux: the game needs 110%.
 NATIVE_MARGIN = 0.10
 NATIVE_LOCK = '.games-native.lock'
+FIRST_USER_UID = 1000  # below it are system accounts
 
 
 def fingerprint(lower):
@@ -95,7 +101,17 @@ def account_for(home, account):
     if account is not None:
         return account
     info = os.stat(home)
-    return types.SimpleNamespace(pw_uid=info.st_uid, pw_gid=info.st_gid, pw_dir=str(home))
+    return types.SimpleNamespace(pw_name=Path(home).name, pw_uid=info.st_uid, pw_gid=info.st_gid,
+                                 pw_dir=str(home))
+
+
+def say(message):
+    """Tell the person or the journal. stdout is JSON only."""
+    print(f'[wootc-games-overlay] {message}', file=sys.stderr)
+
+
+def unmount_first(user):
+    return f'unmount the game first: sudo wootc-games-overlay umount {user}'
 
 
 def read_json(home, relative):
@@ -145,7 +161,10 @@ def native_ready(home, root, state):
 def game_lower(host, game):
     """The validated lower layer of an inventory game, or (None, reason)."""
     if not adoptable(game):
-        return None, 'not adoptable: ' + str(game.get('state'))
+        reason = str(game.get('state'))
+        if reason == 'found' and game.get('path'):
+            reason = 'its anti-cheat does not run on Linux'
+        return None, 'not adoptable: ' + reason
     lower = Path(game['path'])
     if not inside(host, lower) or not lower.is_dir() or lower.is_symlink():
         return None, 'not a folder on the Windows drive'
@@ -270,23 +289,37 @@ def mount(home_path, host, account=None, mounter=system_mount, mounted=is_mounte
     """Mount the overlays. Runs as root, so every user-side directory is opened
     through the no-symlink, owner-checked fd chain and handed to the kernel as
     /proc/self/fd/N. The lower layer is re-derived from the inventory, never
-    taken from state.json."""
+    taken from state.json.
+
+    The launcher entries of an adopted game lead to merged/. When it stays empty,
+    say() tells why. A game that was never adopted, or has a native copy, is skipped
+    without a message."""
     host = Path(host)
-    home = safety.Home(account_for(home_path, account))
+    account = account_for(home_path, account)
+    home = safety.Home(account)
     mounts = []
+    seen = set()
     try:
         for game in (read_json(home, RECORD) or {}).get('games') or []:
-            lower, _ = game_lower(host, game)
-            if lower is None:
-                continue
             identifier = game_id(game)
+            seen.add(identifier)
             root = f'{GAMES}/{identifier}'
             try:
-                state = read_json(home, f'{root}/state.json') or {}
-                if state.get('status') != 'ready' or fingerprint(lower) != state.get('version'):
+                state = read_state(home, identifier)
+                if state is None or native_ready(home, root, state):
+                    continue  # not adopted, or the native copy is used
+                lower, reason = game_lower(host, game)
+                if lower is None:
+                    say(f'{identifier} was not mounted: {reason}')
                     continue
-                if native_ready(home, root, state):
-                    continue  # the native copy is used; do not mount the overlay
+                if state.get('status') not in ('ready', 'stale'):  # set aside with fresh
+                    say(f'{identifier} was not mounted: it is not prepared. '
+                        f'Run wootc-games-overlay prepare {account.pw_name}')
+                    continue
+                if state['status'] == 'stale' or fingerprint(lower) != state.get('version'):
+                    say(f'{identifier} was not mounted: Windows changed the game. Run wootc-games-overlay '
+                        f'fresh {account.pw_name} {identifier}, then wootc-games-overlay prepare {account.pw_name}')
+                    continue
                 with contextlib.ExitStack() as stack:
                     base = stack.enter_context(home.directory(root, create=False))
                     fds = {n: stack.enter_context(home.directory(f'{root}/{n}', create=False))
@@ -299,8 +332,11 @@ def mount(home_path, host, account=None, mounter=system_mount, mounted=is_mounte
                                f'workdir={fd_path(fds["work"])},redirect_dir=off,metacopy=off')
                     mounter(options, fd_path(fds['merged']))
                     mounts.append(identifier)
-            except (OSError, Refusal) as error:  # stdout is JSON: the reason goes to stderr
-                print(f'[wootc-games-overlay] {identifier} was not mounted: {error}', file=sys.stderr)
+            except (OSError, Refusal) as error:
+                say(f'{identifier} was not mounted: {error}')
+        for identifier, _, problem in unlisted(home, seen):
+            say(f'{identifier} was not mounted: '
+                f'{problem or f"it is not in the list of Windows games, {home.path / RECORD}"}')
         return mounts
     finally:
         home.close()
@@ -313,7 +349,10 @@ def umount(home_path, account=None, unmounter=system_umount, mounted=is_mounted)
         try:
             with home.directory(GAMES, create=False) as games:
                 names = sorted(os.listdir(games))
-        except (OSError, Refusal):
+        except FileNotFoundError:
+            return done
+        except (OSError, Refusal) as error:
+            say(f'the games in {home.path / GAMES} were not unmounted: {error}')
             return done
         for name in names:
             if not IDENTIFIER.fullmatch(name):
@@ -325,11 +364,44 @@ def umount(home_path, account=None, unmounter=system_umount, mounted=is_mounted)
                     if up:  # only now: an open fd on the mount keeps it busy
                         unmounter(f'{fd_path(base)}/merged')
                         done.append(name)
-            except (OSError, Refusal):
-                continue
+            except (FileNotFoundError, NotADirectoryError):
+                continue  # not the folder of a game: nothing is mounted there
+            except (OSError, Refusal) as error:
+                say(f'{home.path / GAMES / name}/merged was not unmounted: {error}')
         return done
     finally:
         home.close()
+
+
+def user_accounts():
+    """The accounts with a home below WOOTC_HOME_ROOT, as in wootc-mount-user-dirs."""
+    for home in sorted(Path(os.environ.get('WOOTC_HOME_ROOT') or '/home').glob('*/')):
+        try:
+            account = pwd.getpwnam(home.name)
+        except KeyError:
+            continue
+        if account.pw_uid >= FIRST_USER_UID:
+            yield account
+
+
+def for_all(key, action):
+    """Call action(account) for each user: {key: {user: ids}, 'failed': [users]}."""
+    result = {key: {}, 'failed': []}
+    for account in user_accounts():
+        try:
+            result[key][account.pw_name] = action(account)
+        except Exception as error:  # any: a user can write anything in the inventory
+            say(f'the games of {account.pw_name} could not be processed: {type(error).__name__}: {error}')
+            result['failed'].append(account.pw_name)
+    return result
+
+
+def mount_all(host, mounter=system_mount, mounted=is_mounted):
+    return for_all('mounted', lambda account: mount(account.pw_dir, host, account, mounter, mounted))
+
+
+def umount_all(unmounter=system_umount, mounted=is_mounted):
+    return for_all('unmounted', lambda account: umount(account.pw_dir, account, unmounter, mounted))
 
 
 def fresh(home_path, host, identifier, account=None):
@@ -339,7 +411,8 @@ def fresh(home_path, host, identifier, account=None):
     still only on Windows. An unusable state.json is set aside like the layers."""
     if not IDENTIFIER.fullmatch(identifier):
         raise ValueError('unknown game: ' + identifier)
-    home = safety.Home(account_for(home_path, account))
+    account = account_for(home_path, account)
+    home = safety.Home(account)
     root = f'{GAMES}/{identifier}'
     try:
         try:
@@ -353,7 +426,7 @@ def fresh(home_path, host, identifier, account=None):
         with home.directory(root, create=False) as base:
             with home.directory(f'{root}/merged', create=False) as merged:
                 if is_mounted(base, merged):
-                    raise ValueError('unmount the game first')
+                    raise ValueError(unmount_first(account.pw_name))
             for name in ('upper', 'work', 'native'):
                 try:
                     os.stat(name, dir_fd=base, follow_symlinks=False)
@@ -408,29 +481,38 @@ def discard_partial(home, root):
         pass
 
 
-def left_inventory(home, seen):
-    """Adopted games without a native copy that bridge-games.json no longer lists."""
+def unlisted(home, seen):
+    """(id, state, problem) of each adopted game without a native copy that is not in
+    `seen`, the ids of bridge-games.json. problem: why its state.json cannot be used."""
     try:
         with home.directory(GAMES, create=False) as games:
             names = sorted(os.listdir(games))
     except FileNotFoundError:
         return
     for name in names:
-        root = f'{GAMES}/{name}'
         if name in seen or not IDENTIFIER.fullmatch(name):
             continue
-        title = name
         try:
             state = read_state(home, name)
-            if state is None or native_ready(home, root, state):
-                continue
-            title = state.get('title') or name
-            discard_partial(home, root)
-            error = ('the game is no longer in the list of Windows games; install it again in Windows, '
-                     f'or delete {home.path / root} to give it up')
         except (OSError, Refusal) as problem:
-            error = str(problem)
-        yield {'id': name, 'title': title, 'error': error}
+            yield name, {}, str(problem)
+            continue
+        if state is not None and not native_ready(home, f'{GAMES}/{name}', state):
+            yield name, state, None
+
+
+def left_inventory(home, seen):
+    """The games of unlisted() as failures of native()."""
+    for name, state, error in unlisted(home, seen):
+        root = f'{GAMES}/{name}'
+        if error is None:
+            try:
+                discard_partial(home, root)
+                error = ('the game is no longer in the list of Windows games; install it again in Windows, '
+                         f'or delete {home.path / root} to give it up')
+            except (OSError, Refusal) as problem:
+                error = str(problem)
+        yield {'id': name, 'title': state.get('title') or name, 'error': error}
 
 
 def is_opaque(path):
@@ -488,7 +570,8 @@ def native(home_path, host, account=None, free=None):
     So is a game with a link or special file in either layer: no link is followed
     or made again, and an incomplete copy must never let Windows be removed."""
     host = Path(host)
-    home = safety.Home(account_for(home_path, account))
+    account = account_for(home_path, account)
+    home = safety.Home(account)
     result = {'copied': [], 'skipped': [], 'no-space': [], 'failed': []}
     seen = set()
     stack = contextlib.ExitStack()
@@ -537,7 +620,7 @@ def native(home_path, host, account=None, free=None):
                         home.directory(f'{root}/merged', create=False) as merged:
                     if is_mounted(base, merged):
                         result['failed'].append({'id': identifier, 'title': title,
-                                                 'error': 'unmount the game first'})
+                                                 'error': unmount_first(account.pw_name)})
                         continue
                     if not can_read_trusted(base):
                         result['failed'].append({'id': identifier, 'title': title,
@@ -580,7 +663,7 @@ def native(home_path, host, account=None, free=None):
                     with home.directory(root, create=False) as base, \
                             home.directory(f'{root}/merged', create=False) as merged:
                         if is_mounted(base, merged):  # the copy takes long; the game may have run since
-                            raise Refusal('the game was mounted during the copy; unmount it and try again')
+                            raise Refusal('the game was mounted during the copy; ' + unmount_first(account.pw_name))
                         os.rename('native.partial', 'native', src_dir_fd=base, dst_dir_fd=base)
                 except BaseException:
                     with contextlib.suppress(OSError, Refusal):  # the next run tries again and reports it
@@ -600,15 +683,20 @@ def native(home_path, host, account=None, free=None):
 
 
 def main(argv):
+    host = Path(os.environ.get('WOOTC_HOST', '/run/wootc/host'))
+    if argv in (['mount-all'], ['umount-all']):
+        out = mount_all(host) if argv == ['mount-all'] else umount_all()
+        print(json.dumps(out))
+        return 1 if out['failed'] else 0
     if len(argv) < 2 or argv[0] not in ('prepare', 'mount', 'umount', 'fresh', 'native') or \
             (argv[0] == 'fresh') != (len(argv) == 3) or len(argv) > 3:
-        print('usage: wootc-games-overlay prepare|mount|umount|native <linux-user> | fresh <linux-user> <game-id>\n'
-              '       mount, umount and native need root',
+        print('usage: wootc-games-overlay prepare|mount|umount|native <linux-user> | fresh <linux-user> <game-id>'
+              ' | mount-all | umount-all\n'
+              '       mount, umount, native, mount-all and umount-all need root',
               file=sys.stderr)
         return 2
     account = pwd.getpwnam(argv[1])
     home = account.pw_dir
-    host = Path(os.environ.get('WOOTC_HOST', '/run/wootc/host'))
     if argv[0] == 'prepare':
         out = prepare(home, host, argv[1], account)
     elif argv[0] == 'mount':
