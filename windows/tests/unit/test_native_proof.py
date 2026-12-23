@@ -204,5 +204,50 @@ class ObserverForegroundTests(unittest.TestCase):
         self.assertLess(len(text), 220)
 
 
+@unittest.skipUnless(PWSH, 'pwsh not installed')
+class ObserverBehindTests(unittest.TestCase):
+    """Run 51298043806: one method that never works must not be the only one."""
+
+    BLOCKERS = (('explorer', 'ApplicationFrameWindow'), ('ApplicationFrameHost', 'ApplicationFrameWindow'))
+
+    def steps(self, process, window_class, tries=200):
+        """The step for each look, from the first look behind to the last."""
+        source = (ROOT / 'tests/e2e/native-proof-observer.ps1').read_text()
+        function = re.search(r'^function Get-BehindStep.*?^}', source, re.M | re.S)
+        self.assertIsNotNone(function, 'the observer has only one way to bring the app forward')
+        script = ("$ErrorActionPreference = 'Stop'\n" + function[0] +
+                  f"\n1..{tries} | ForEach-Object {{ Get-BehindStep $_ '{process}' '{window_class}' }}\nexit 0")
+        output = subprocess.check_output([PWSH, '-NoProfile', '-Command', script], text=True).split()
+        self.assertEqual(len(output), tries)
+        return output
+
+    def test_the_first_looks_only_press_alt_and_ask(self):
+        for blocker in self.BLOCKERS:
+            with self.subTest(blocker=blocker):
+                self.assertEqual(set(self.steps(*blocker, tries=19)), {'ask'})
+
+    def test_the_app_is_restored_before_the_blocker_is_minimised(self):
+        for blocker in self.BLOCKERS:
+            with self.subTest(blocker=blocker):
+                steps = self.steps(*blocker)
+                escalations = [step for step in steps if step != 'ask']
+                self.assertEqual(escalations[:2], ['restore-app', 'minimise-blocker'])
+
+    def test_escalations_are_at_least_twenty_looks_apart(self):
+        steps = self.steps(*self.BLOCKERS[0])
+        looks = [look for look, step in enumerate(steps, 1) if step != 'ask']
+        self.assertGreater(len(looks), 2)
+        self.assertTrue(all(b - a >= 20 for a, b in zip(looks, looks[1:])), looks)
+
+    def test_no_other_window_is_ever_minimised(self):
+        for other in (('consent', 'ApplicationFrameWindow'), ('consent.exe', 'ApplicationFrameWindow'),
+                      ('consent', 'Credential Dialog Xaml Host'), ('CredentialUIBroker', 'ApplicationFrameWindow'),
+                      ('Wootc.Shell', 'ApplicationFrameWindow'), ('Wootc.Shell', 'WinUIDesktopWin32WindowClass'),
+                      ('explorer', 'Shell_TrayWnd'), ('explorer', 'Progman'), ('explorer', 'CabinetWClass'),
+                      ('explorer', ''), ('', 'ApplicationFrameWindow'), ('', ''), ('notepad', 'ApplicationFrameWindow')):
+            with self.subTest(other=other):
+                self.assertEqual(set(self.steps(*other)), {'ask', 'restore-app'})
+
+
 if __name__ == '__main__':
     unittest.main()
