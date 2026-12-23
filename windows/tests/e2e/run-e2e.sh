@@ -138,6 +138,13 @@ MSIX_PACKAGE=false
 MSIX_UPDATE=false
 # Item 6 of that checklist: the installed package writes a virtual USB disk.
 MSIX_USB_WRITE=false
+# Boot the "(own kernel, experimental)" menu entry with Secure Boot off
+# (#717): see lib/own-kernel.sh.
+case "${WOOTC_E2E_OWN_KERNEL:-0}" in
+    0) OWN_KERNEL=false ;;
+    1) OWN_KERNEL=true ;;
+    *) echo "[FAIL] WOOTC_E2E_OWN_KERNEL must be 0 or 1 (got '$WOOTC_E2E_OWN_KERNEL')" >&2; exit 2 ;;
+esac
 for arg in "$@"; do
     case "$arg" in
         --skip-build)   SKIP_BUILD=true ;;
@@ -167,6 +174,14 @@ for arg in "$@"; do
     esac
 done
 IMAGE_REF="${IMAGE_REF:-ghcr.io/tuna-os/yellowfin:gnome}"
+# shellcheck source=tests/e2e/lib/own-kernel.sh
+source "$SCRIPT_DIR/lib/own-kernel.sh"
+own_kernel_options_valid || exit 2
+if [ "$OWN_KERNEL" = true ]; then
+    # Its ESP mount.
+    # shellcheck source=tests/e2e/lib/engine-install.sh
+    source "$SCRIPT_DIR/lib/engine-install.sh"
+fi
 if [ "$MSIX_UPDATE" = true ] && [ "$MSIX_PACKAGE" != true ]; then
     echo "[FAIL] --msix-update needs --msix-package: it updates the installed MSIX" >&2
     exit 1
@@ -451,6 +466,15 @@ if [ "$RESULT_SCENARIO" = full-cycle ] && [ "${WOOTC_E2E_BITLOCKER:-off}" = on ]
         RESULT_REQUIRED="$RESULT_REQUIRED,user-data-second-boot"
     else
         RESULT_REQUIRED="user-data-second-boot"
+    fi
+fi
+# The own-kernel boot (#717) is what this run exists for: a skipped one must
+# not read as a pass.
+if [ "${OWN_KERNEL:-false}" = true ]; then
+    if [ -n "$RESULT_REQUIRED" ]; then
+        RESULT_REQUIRED="$RESULT_REQUIRED,own-kernel-boot"
+    else
+        RESULT_REQUIRED="own-kernel-boot"
     fi
 fi
 wootc_result_init "$WOOTC_RESULT_LEDGER" "$RUN_ID" "$RESULT_SCENARIO" "$RESULT_REQUIRED" || exit 2
@@ -2182,6 +2206,19 @@ if [ "${RUN_PHASE3:-false}" = true ]; then
     rm -f "$STORAGE_DIR/phase3/data2.qcow2"
 fi
 
+# firmware_vars_from_template <vars> <who> — the image's own template, unless
+# there is a vars file already.
+firmware_vars_from_template() {
+    local vars="$1" image="${WOOTC_E2E_IMAGE:-localhost/wootc-e2e-windows-ssh:latest}"
+    [ ! -s "$vars" ] || return 0
+    "$DOCKER" run --rm --entrypoint cat "$image" /usr/share/OVMF/OVMF_VARS_4M.ms.fd > "$vars.tmp" \
+        && [ -s "$vars.tmp" ] && mv "$vars.tmp" "$vars" || {
+        rm -f "$vars.tmp"
+        infra_fail "Could not read OVMF_VARS_4M.ms.fd from $image for the $2"
+        return 1
+    }
+}
+
 # ── Firmware db axis (#322) ─────────────────────────────────────────────────
 # Dockur copies OVMF_VARS_4M.ms.fd to /storage/windows_secure.vars only when
 # that file is absent, and QEMU then writes Secure Boot state there. So the
@@ -2203,15 +2240,7 @@ seed_firmware_db() {
         infra_fail "Firmware db axis needs virt-fw-vars: pip install virt-firmware"
         return 1
     }
-    if [ ! -s "$vars" ]; then
-        local image="${WOOTC_E2E_IMAGE:-localhost/wootc-e2e-windows-ssh:latest}"
-        "$DOCKER" run --rm --entrypoint cat "$image" /usr/share/OVMF/OVMF_VARS_4M.ms.fd > "$vars.tmp" \
-            && [ -s "$vars.tmp" ] && mv "$vars.tmp" "$vars" || {
-            rm -f "$vars.tmp"
-            infra_fail "Could not read OVMF_VARS_4M.ms.fd from $image for the firmware db axis"
-            return 1
-        }
-    fi
+    firmware_vars_from_template "$vars" "firmware db axis" || return 1
     python3 "$SCRIPT_DIR/firmware-db.py" build --cell "$FIRMWARE_DB" "$vars" || {
         infra_fail "Could not build the '$FIRMWARE_DB' firmware db"
         return 1
@@ -2275,7 +2304,9 @@ while ! past_deadline "$RAM_WAIT_DEADLINE"; do
     sleep 15
 done
 
+own_kernel_discard_vars
 seed_firmware_db || exit 1
+own_kernel_seed_vars || exit 1
 
 if ! compose_up_windows; then
     infra_fail "Could not start the Windows container (all recovery paths exhausted)"
@@ -3065,6 +3096,7 @@ if [ -n "$DIRTY_CHECK" ]; then
     info "[PREFLIGHT] Windows C: volume status: $DIRTY_CHECK"
 fi
 assert_firmware_db || { capture_vm_diagnostics; exit 1; }
+own_kernel_assert_secure_boot_off || { capture_vm_diagnostics; exit 1; }
 
 # Only a later --skip-install run on this host reads the pristine copy. A
 # GitHub Actions runner never makes one, and the copy (a full copy on ext4,
@@ -6026,6 +6058,16 @@ else
                 "$USERDATA_PATH" bitlocker_documents_second_boot || true
         else
             infra_fail "Second Phase 2 boot: cannot find the unique storage volume holding \\wootc"
+        fi
+    fi
+    # The image's own kernel, from its experimental menu entry (#717).
+    if [ "$OWN_KERNEL" = true ]; then
+        WOOTC_GUEST_ROOT=""
+        if _own_root=$(guest_wootc_root); then
+            own_kernel_boot_check "$PHASE2_GUID" "$_own_root" phase2_monitor_reset \
+                || { capture_vm_diagnostics; exit 1; }
+        else
+            infra_fail "Own-kernel boot: cannot find the unique storage volume holding \\wootc"
         fi
     fi
     # Windows is verifiably back — put the untouched machine on camera

@@ -306,9 +306,10 @@ refuses it for real users. The design is in
   (not run).
 - With Secure Boot off, the Phase 2 menu of a composefs system has one more
   entry, "(own kernel, experimental)" (#717). It starts the default deployment
-  with its own kernel, and it is not the default. Only unit tests cover it: no
-  run in a VM or on an NVIDIA PC exists (not run). Still open: the same with
-  Secure Boot on, the native entries, and the own kernel as the default.
+  with its own kernel, and it is not the default. A manual VM test of this entry
+  exists (`windows-e2e-own-kernel.yml`), but it has not run (not run). No run on
+  an NVIDIA PC exists (not run). Still open: the run of the VM test, the same
+  with Secure Boot on, the native entries, and the own kernel as the default.
 
 ### BitLocker on C: (#232)
 

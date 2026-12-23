@@ -137,6 +137,30 @@ keep the stock Dockur firmware, which has both CAs.
   with its Secure Boot message, and `wootc.exe status`, the BCD and the
   drives show that nothing was written.
 
+## Own-kernel boot (#717)
+
+`WOOTC_E2E_OWN_KERNEL=1` starts the "(own kernel, experimental)" menu entry of
+a composefs image, with Secure Boot off. It is off by default. To run it in CI,
+dispatch `windows-e2e-own-kernel.yml`. No schedule, matrix cell or release
+gate starts it. No run exists yet (not run).
+
+- Before QEMU starts, `virt-fw-vars` sets `SecureBootEnable` to false in
+  `storage/windows_secure.vars`. All other variables stay. A later run without
+  the knob discards that file.
+- `Confirm-SecureBootUEFI` in Windows must return `False`, or the run stops.
+- After the first return to Windows, the harness makes the entry the default
+  in the wootc menus on the ESP and starts Phase 2 again. If the menu does not
+  have the entry, the run fails and shows the free space of the ESP.
+- That Linux must run the kernel file of the image, have its module folder,
+  and load one module that was not loaded.
+- `wootc-esp-sync` must then set the menu back to `set default=0`, and Windows
+  must return. The required result is `own-kernel-boot`.
+- The records are the `own-kernel-*` files in the run's artifact directory.
+- The knob does not work with a `db` cell, BitLocker, `--offline`,
+  `--replace-windows`, `--msix-package`, `--engine-install`, `--phase3`,
+  `--mok-miss-first`, a recovery check or a base image build.
+- The VM has no NVIDIA GPU. A pass does not prove the NVIDIA driver.
+
 ## Easy Anti-Cheat v2 readiness (#112)
 
 `WOOTC_E2E_ANTICHEAT=1` runs `ujust check-anticheat` in the installed Bazzite
