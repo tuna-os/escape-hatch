@@ -66,6 +66,13 @@ On a PC with an NVIDIA card, Bluefin, Bluefin Classic, Aurora, Bazzite and Ohio
 images that do not fit the card give a warning. The warning names a better image
 only when you can choose that image in this installer.
 
+Bluefin (NVIDIA) and Ohio (NVIDIA) have a known limit. The installed system
+starts with the installer's kernel, not the kernel of the image. The NVIDIA
+driver in the image is built for the image's kernel, so it may not load. The
+installer shows a warning for these images on a PC with an NVIDIA card, and it
+does not recommend them. To turn off Secure Boot does not help. Bluefin Classic,
+Aurora and Bazzite do not have this limit.
+
 Missing declared firmware also warns: Windows cannot establish which Linux
 firmware variant the device uses. USB PnP identifiers do not supply a complete
 Linux modalias. Partial or unknown inventory gives a warning, not a fabricated
