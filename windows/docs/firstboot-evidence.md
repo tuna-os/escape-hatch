@@ -80,14 +80,16 @@ Each deployment has its own `/etc`, so a record there does not show a change mad
 `wootc-esp-control` can refuse to refresh the signed boot files.
 Then `wootc-esp-sync` can still update `grub.cfg`, so that the menu has the new ostree boot path.
 It does this only when the boot identity and the ownership of the ESP files pass their checks.
-The kernel and the initramfs of the default boot entry must also be identical to the files on the ESP.
+The kernel of the default boot entry must also be identical to the kernel on the ESP.
+The initramfs must be identical too, or be the form that the deployer writes (see below).
 It does not write the shim, GRUB, MokManager, the kernel or the initramfs.
 If a check fails, it writes nothing, and the old menu stays.
 In both cases the unit fails, and the kernel log has the reason on a line that starts with `wootc-esp-sync:`.
 
 The deployer puts its own files in front of the initramfs on the ESP.
 Thus that initramfs is not identical to the one in `/boot` until one normal sync completes.
-Before that sync, a refusal leaves the old menu in place.
+The menu update accepts that form: the files of the deployer, then the exact bytes of the initramfs in `/boot`.
+It refuses all other differences.
 
 The first-boot record names the first boot, also when the image restarts after it.
 The E2E check compares `bootId` with the oldest boot in the journal of the installed system.

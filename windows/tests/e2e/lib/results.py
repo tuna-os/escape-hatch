@@ -44,10 +44,15 @@ REQUIRED = {
 # standard-account-continue: the same run on an image that enrolls a key
 # (catalog mokEnroll): the logon reopen costs no password and Continue at most
 # one (#294).
+# engine-install-*: the engine's install command on a custom image
+# (lib/engine-install.sh, run-e2e.sh --engine-install, #212).
 OPTIONAL = {'gui-install', 'native-shell', 'native-shell-unelevated', 'native-engine-elevated',
             'user-data-second-boot', 'linux-room-made', 'linux-room-returned',
             'linux-graduated', 'linux-graduated-windows-return', 'linux-native-boot', 'linux-room-kept',
             'linux-uninstall-kept',
+            'engine-install-package', 'engine-install-other-signer', 'engine-install-other-signer-unchanged',
+            'engine-install-unsigned', 'engine-install-unsigned-unchanged', 'engine-install-armed',
+            'engine-install-bundle', 'engine-install-require-bundle', 'engine-install-one-shot',
             'windows-removed', 'windows-removed-boot', 'windows-removed-files', 'windows-removed-space',
             'windows-removal-notice', 'windows-removal-notice-quiet', 'standard-account-install',
             'standard-account-continue',

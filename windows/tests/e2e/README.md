@@ -148,10 +148,10 @@ record as the `eac-readiness-*` artifact and in its summary.
 
 If the first boot does not settle, `phase2-agent-silent.txt` records what the
 host saw: which system answered, the reconnect cycles, the `ostree=` path of
-each Phase 2 boot and the last serial lines. The failure lines include the
-reason of a refused `wootc-esp-sync`. CI also shows the record as an error
-annotation. `anticheat.txt` then has `firstboot_settled=no`, or a `reason=`
-when the check could not run.
+each Phase 2 boot and the last serial lines. The reasons of a
+refused `wootc-esp-sync` come before the other failure lines. CI also shows the
+record as an error annotation. `anticheat.txt` then has `firstboot_settled=no`,
+or a `reason=` when the check could not run.
 
 If the image restarts and that boot stops in emergency mode, the wait ends at
 once and the run fails. The reason is `phase2-emergency-after-restart`, and the

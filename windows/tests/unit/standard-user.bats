@@ -401,7 +401,7 @@ set -Eeuo pipefail
 source "$1/lib/mok.sh"
 REPO_ROOT="$1/../.." IMAGE_REF="$2" STANDARD_USER="$3" MOK_MISS_FIRST="$4"
 GUI_INSTALL=true RECOVERY_CHECK=false RESULT_SCENARIO=full-cycle GUI_FRONTEND=native NATIVE_UNELEVATED=1
-MSIX_PACKAGE=false WINDOWS_STYLE=on REPLACE_WINDOWS=false
+MSIX_PACKAGE=false WINDOWS_STYLE=on REPLACE_WINDOWS=false ENGINE_INSTALL=false
 eval "$5"
 python3 "$1/lib/results.py" init "$6" run-1 --scenario full-cycle --required "$RESULT_REQUIRED" >/dev/null
 echo ",$RESULT_REQUIRED,"
