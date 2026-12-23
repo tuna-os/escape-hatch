@@ -54,6 +54,26 @@ installs without the GUI:
 - `71d8d74c` removes the `live-iso-mode` marker when the ISO has no
   `media-input.json`.
 
+## A new installer bundle
+
+`scripts/lib/measured-bundles.json` lists the installer digests that can pass a
+strict run. A driver walks the pages of an unlisted bundle and records the
+result, but the run still fails. To add a digest:
+
+1. Run the strict cell on both legs (plain and LUKS). Each leg must reach the
+   done page and refuse only the digest.
+2. From `iso-builder/`, read the evidence of that run:
+
+   ```bash
+   harness/scripts/measure-installer-bundle.py --de gnome --run RUN_ID --slug bonito-gnome-nvidia
+   ```
+
+3. Run it again with `--write`, and commit the changed list.
+
+`--run` reads runs of tuna-os/escape-hatch. For an older run, add
+`--repo tuna-os/iso-builder`. Pantheon carries GNOME's Flatpak, so
+`--de pantheon` adds to the `gnome` list. Do not add a digest by hand.
+
 ## Tests
 
 `tests/` holds the tunaOS tests that cover these files. The required
