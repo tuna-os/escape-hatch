@@ -255,6 +255,10 @@ unproven.
      (2026-12-23) failed in the install session, before the update check.
      Run [51329034694](https://github.com/tuna-os/escape-hatch/actions/runs/51329034694)
      (2026-12-23), on the branch of PR #723, failed in the uninstall flow.
+     Run [51377714202](https://github.com/tuna-os/escape-hatch/actions/runs/51377714202)
+     (2026-12-23), on `main`, failed because the scan of the Phase-2 boot
+     output reported an unrecoverable error. The annotations of the run did
+     not record the line that matched, so the cause is not established.
      The run installs version `0.0.2.0` over `0.0.1.0`
      from the same bundle. Each package has its own run-only certificate.
      The test closes the app first, so it restarts Windows itself with the
