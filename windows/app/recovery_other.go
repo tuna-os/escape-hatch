@@ -31,12 +31,7 @@ func runRecoverStartup() error {
 
 	verdict := EvaluateRecovery(armed, startedExists, ls, wootcDir())
 	if verdict.Verdict == VerdictHealthy {
-		_ = os.Remove(armedPath())
-		_ = os.Remove(verdictPath())
-		_ = os.Remove(logonOpenRecordPath())
-		_ = scrubFile(vaultPathIn(wootcDir()))
-		clearFirstBootResumes()
-		return nil
+		return retireHealthyInstallIn(wootcDir(), unregisterRecoveryTasks)
 	}
 	return writeRecoveryVerdict(verdict)
 }

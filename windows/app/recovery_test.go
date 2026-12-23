@@ -97,6 +97,15 @@ func writeTestVault(t *testing.T, root string) {
 	}
 }
 
+// blockVaultScrub puts something at the vault path that scrubFile cannot
+// remove, for any account on any system: a directory that is not empty.
+func blockVaultScrub(t *testing.T, root string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(vaultPathIn(root), "held"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // #612: Windows cannot make vault.json again, so an attempt whose vault is
 // gone must send the person to a new install, not to a deployer that has no
 // account to create.
@@ -272,6 +281,61 @@ func TestBootRepairRefusesWithoutVault(t *testing.T) {
 	r := planBootRepair(obs)
 	if r.CanRepairBoot || len(r.Refusals) == 0 {
 		t.Fatalf("repair=%t refusals=%v without a vault", r.CanRepairBoot, r.Refusals)
+	}
+}
+
+// Whatever step of the healthy cleanup fails, armed.json stays, because the
+// next start does nothing without it, and the tasks outlive a failed scrub.
+func TestRetireHealthyInstallKeepsItsRecordUntilTheCleanupIsDone(t *testing.T) {
+	root := t.TempDir()
+	blockVaultScrub(t, root)
+	install := filepath.Join(root, "install")
+	records := []string{"armed.json", "recovery-verdict.json", "logon-open.json"}
+	for _, name := range records {
+		if err := os.WriteFile(filepath.Join(install, name), []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := recordFirstBootResumeIn(root); err != nil {
+		t.Fatal(err)
+	}
+	unregistered := 0
+	retire := func(taskErr error) error {
+		return retireHealthyInstallIn(root, func() error { unregistered++; return taskErr })
+	}
+	kept := func(step string) {
+		t.Helper()
+		for _, name := range records {
+			if !pathExists(filepath.Join(install, name)) {
+				t.Errorf("%s: %s was removed", step, name)
+			}
+		}
+	}
+	if err := retire(nil); err == nil || unregistered != 0 {
+		t.Fatalf("failed scrub: err=%v, tasks removed %d times", err, unregistered)
+	}
+	kept("failed scrub")
+
+	if err := os.RemoveAll(vaultPathIn(root)); err != nil {
+		t.Fatal(err)
+	}
+	writeTestVault(t, root)
+	if err := retire(os.ErrPermission); err == nil || !vaultMissingIn(root) {
+		t.Fatalf("failed task removal: err=%v, vault gone=%t", err, vaultMissingIn(root))
+	}
+	kept("failed task removal")
+
+	// The vault is gone already, as after a normal deploy.
+	if err := retire(nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range records {
+		if pathExists(filepath.Join(install, name)) {
+			t.Errorf("%s is left after the cleanup", name)
+		}
+	}
+	if readFirstBootResumesIn(root) != 0 {
+		t.Error("the first-boot count is left after the cleanup")
 	}
 }
 

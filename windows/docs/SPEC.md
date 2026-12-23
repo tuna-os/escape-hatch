@@ -524,6 +524,12 @@ loses power, the vault stays, and **Try again** creates the same account
 (#612). Until then the password hash stays on NTFS, with an ACL for
 `SYSTEM` and `Administrators` only. Uninstall overwrites and removes it.
 
+A failure after the verification, for example of the reboot, keeps the
+`deployed` state, so Windows can still start the finished system. If the
+deployer could not erase the vault, the Windows startup task scrubs it after
+the first healthy Linux boot. If that fails too, the task and its record stay,
+and the next Windows start tries again.
+
 When the vault is absent and the system is not deployed, Windows recovery
 disables **Try again** and **Repair boot**. It tells the user to remove the
 installation and install again.

@@ -145,6 +145,25 @@ func resetForRetryIn(root string) {
 	_ = os.Remove(filepath.Join(root, "install", "recovery-verdict.json"))
 }
 
+// retireHealthyInstallIn ends recovery for an install that Linux reported
+// healthy. The deployer shreds the vault, but a power loss just before that
+// leaves it. The next start cleans up only while armed.json and the startup
+// task exist, so both stay until the scrub has succeeded. The tasks go before
+// the records: a task without its record could run an old binary.
+func retireHealthyInstallIn(root string, unregisterTasks func() error) error {
+	if err := scrubFile(vaultPathIn(root)); err != nil {
+		return fmt.Errorf("scrubbing vault.json after a healthy install: %w", err)
+	}
+	if err := unregisterTasks(); err != nil {
+		return fmt.Errorf("cleaning recovery tasks after a healthy install: %w", err)
+	}
+	for _, name := range []string{"armed.json", "recovery-verdict.json", "logon-open.json"} {
+		_ = os.Remove(filepath.Join(root, "install", name))
+	}
+	clearFirstBootResumesIn(root)
+	return nil
+}
+
 // writeArmedJSON persists armed.json atomically.
 func writeArmedJSON(armed ArmedState) error {
 	path := armedPath()

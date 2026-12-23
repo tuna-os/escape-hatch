@@ -98,24 +98,29 @@ ingest() {
 }
 
 # finish <stub overrides> — run the real end of deploy.sh, from the MOK step to
-# the reboot, with every command that touches the machine stubbed. The EXIT
-# trap records the state the way cleanup() does: "failed" on a non-zero exit.
+# the reboot, under the real EXIT trap, with every command that touches the
+# machine stubbed. /mnt/ntfs counts as mounted to the end: a lazy unmount can
+# fail too, and that is when the trap can still write to the volume.
 finish() {
     echo secret > "$VAULT"
     echo deployed > "$T/state"
     { prelude
       printf 'VAULT_FILE=%q; SCRATCH_IMG=%q; T=%q\n' "$VAULT" "$T/scratch.img" "$T"
       cat <<'STUBS'
-SCRATCH_LOOP=""; MOK_QUEUED=0; WOOTC_OBSERVED=1; DISTRO_NAME=Linux; DEPLOY_OK=0
+SCRATCH_LOOP=""; MOK_QUEUED=0; WOOTC_OBSERVED=1; DISTRO_NAME=Linux; DEBUG=1
+JOURNAL_STREAM_PID=""; HEARTBEAT_PID=""; VERIFY_CRYPT=""; VERIFY_LOOP=""; LOOP_DEV=""
 phase() { :; }; queue_mok_enrollment() { :; }; rearm_bootnext() { :; }; splash_stop() { :; }
 sleep() { :; }; sync() { :; }; umount() { :; }; losetup() { :; }; report_ntfs_holders() { :; }
 unmount_ntfs() { [ -e "$VAULT_FILE" ] || echo "UNMOUNT without vault"; }
+mountpoint() { [ "${*: -1}" = "$T/ntfs" ]; }; journalctl() { :; }; wootc_diagnostic_finish() { :; }
+write_ntfs_state() { echo "$1" > "$T/state"; }
 reboot() { echo REBOOT; exit 0; }
-trap '[ $? -eq 0 ] || echo failed > "$T/state"' EXIT
 STUBS
+      sed -n '/^cleanup() {/,/^trap cleanup EXIT/p' "$DEPLOY"
       echo "$1"
       sed -n '/^queue_mok_enrollment || true/,$p' "$DEPLOY"
-    } > "$T/finish.sh"
+    } | sed "s#/mnt/ntfs#$T/ntfs#g" > "$T/finish.sh"
+    grep -q '^trap cleanup EXIT' "$T/finish.sh"
     run bash "$T/finish.sh"
 }
 
@@ -126,16 +131,32 @@ STUBS
     [ "$(cat "$T/state")" = deployed ]
 }
 
-@test "a failure at the end of the deploy never leaves a failed state without a vault" {
+@test "a failure before the deploy is finished records failed and keeps the vault" {
     finish 'phase() { return 1; }'
     [ "$status" -ne 0 ]
     [ "$(cat "$T/state")" = failed ]
     [ -e "$VAULT" ]
 }
 
-@test "a scratch file or a busy volume does not fail a finished deploy" {
+@test "a failure after the deploy is finished never records failed" {
+    # The vault is gone by the reboot. "failed" would then tell the person to
+    # remove a verified system. The first case fails before the shred.
+    finish 'rearm_bootnext() { return 1; }'
+    [ "$status" -ne 0 ]
+    [ "$(cat "$T/state")" = deployed ]
+    [ -e "$VAULT" ]
+
+    finish 'reboot() { echo "REBOOT $*"; return 1; }'
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"REBOOT -ff"*"REBOOT -f"* ]]
+    [ "$(cat "$T/state")" = deployed ]
+    [ ! -e "$VAULT" ]
+}
+
+@test "a small step that fails at the end does not stop the reboot" {
     for stub in 'rm() { case "$*" in *scratch.img*) return 1 ;; esac; command rm "$@"; }' \
-                'unmount_ntfs() { return 1; }; report_ntfs_holders() { return 1; }'; do
+                'unmount_ntfs() { return 1; }; report_ntfs_holders() { return 1; }' \
+                'sleep() { return 1; }; sync() { return 1; }'; do
         finish "$stub"
         [ "$status" -eq 0 ]
         [[ "$output" == *REBOOT* ]]

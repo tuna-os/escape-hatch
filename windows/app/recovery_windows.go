@@ -91,18 +91,10 @@ func runRecoverStartup() error {
 
 	switch verdict.Verdict {
 	case VerdictHealthy:
-		// Completed cleanly: task removal must be confirmed before recovery
-		// state is deleted, otherwise a stale task can run an old binary.
-		if err := unregisterRecoveryTasks(); err != nil {
-			return fmt.Errorf("cleaning recovery tasks after a healthy install: %w", err)
+		if err := retireHealthyInstallIn(wootcDir(), unregisterRecoveryTasks); err != nil {
+			return err
 		}
-		_ = os.Remove(armedPath())
-		_ = os.Remove(verdictPath())
-		_ = os.Remove(logonOpenRecordPath())
-		// The deployer shreds it; a power loss just before that leaves it.
-		_ = scrubFile(vaultPathIn(wootcDir()))
 		_ = removeLogonStatus()
-		clearFirstBootResumes()
 		return nil
 
 	case VerdictDeployed:

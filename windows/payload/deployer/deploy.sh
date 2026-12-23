@@ -245,7 +245,10 @@ cleanup() {
         { journalctl -b --no-pager 2>&1 | tail -c 2000000; } \
             > /mnt/ntfs/wootc/logs/deployer-last-journal.log || true
         cat /proc/mounts > /mnt/ntfs/wootc/logs/deployer-last-mounts.log 2>&1 || true
-        if [[ "$_rc" -ne 0 || "${DEPLOY_OK:-0}" -ne 1 ]]; then
+        # Once DEPLOY_OK is set the system is verified and "deployed" is on
+        # record. A later failure (the reboot) must not overrule that: the
+        # vault may be gone, and "failed" would refuse a retry (#612).
+        if [[ "${DEPLOY_OK:-0}" -ne 1 ]]; then
             _fail_phase=$(cat /run/wootc-phase 2>/dev/null || echo "unknown")
             write_ntfs_state "failed" "$_fail_phase" "Deployer failed in phase $_fail_phase (exit $_rc)"
         fi
@@ -269,7 +272,7 @@ cleanup() {
     # Last: the scratch and root.disk loops hold files on this volume open.
     if mountpoint -q /mnt/ntfs 2>/dev/null && ! unmount_ntfs; then
         err "  [WARN] /mnt/ntfs is still busy and mounted read-write"
-        report_ntfs_holders
+        report_ntfs_holders || true
     fi
     splash_stop
     # On any failure the user must not be left on a frozen "installing"
@@ -4083,10 +4086,10 @@ rm -f "$SCRATCH_IMG" || err "  [WARN] could not remove ${SCRATCH_IMG}"
 # whole device or a partition of it), with its children, BEFORE detaching.
 # unmount_ntfs does all of this; cleanup() uses it on every failure too.
 #
-# The vault goes last, while the volume is still mounted. A failure before this
-# line records "failed", and the retry needs the vault; nothing after it may
-# fail, because "failed" without a vault tells the person to remove this
-# finished system (#612).
+# The vault goes last, while the volume is still mounted: until DEPLOY_OK a
+# failure records "failed", and that retry needs the vault. After it, cleanup()
+# keeps "deployed", so a failed reboot leaves a system that Windows can start
+# (#612).
 shred_vault "$VAULT_FILE"
 _ntfs_umounted=false
 unmount_ntfs && _ntfs_umounted=true
@@ -4096,7 +4099,7 @@ if [ "$_ntfs_umounted" != true ]; then
     umount -l /mnt/ntfs 2>/dev/null || true
 fi
 
-sleep 3
+sleep 3 || true
 sync || true
 # reboot -f is systemctl reboot -f and hangs under emergency mode; use the
 # direct syscall (everything is unmounted by this point).
