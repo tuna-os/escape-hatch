@@ -486,6 +486,34 @@ class WorkflowSafety(unittest.TestCase):
             git('commit', '-q', '-m', 'change')
             self.assertEqual(self.pick_brands(repo, EVENT='pull_request'), ['wootc', 'bazzite'])
 
+    def test_shared_fixture_changes_run_the_tests_that_read_them(self):
+        # A fixture that both the shell and the engine test holds their wire
+        # contract. A change to it alone must run both sides (#605).
+        filters = block((WORKFLOWS / 'pr.yml').read_text(), 'filters: |')
+        fixtures = set()
+        for project in (ROOT / 'shell').glob('*/*.csproj'):
+            fixtures.update(re.findall(r'tests/unit/fixtures/([\w-]+)/', project.read_text()))
+        self.assertIn('native-install-plan', fixtures)
+        preview = block(filters, 'windows-winui-preview:')
+        for name in sorted(fixtures):
+            with self.subTest(filter='windows-winui-preview', fixture=name):
+                self.assertIn(f"- 'windows/tests/unit/fixtures/{name}/**'", preview)
+
+        # The Windows job runs only the Go tests that its -run pattern selects.
+        workflow = (WORKFLOWS / 'windows-native-original-user.yml').read_text()
+        selected = re.compile(re.search(r"go test .*-run '([^']+)'", workflow).group(1))
+        original_user = block(filters, 'windows-native-original-user:')
+        read = set()
+        for source in (ROOT / 'app').glob('*_test.go'):
+            for test in re.split(r'(?m)^(?=func )', source.read_text()):
+                name = re.match(r'func (Test\w+)', test)
+                if name and selected.search(name.group(1)):
+                    read.update(re.findall(r'fixtures(?:/|", ")([\w-]+)', test))
+        self.assertIn('native-install-plan', read)
+        for name in sorted(read):
+            with self.subTest(filter='windows-native-original-user', fixture=name):
+                self.assertIn(f"- 'windows/tests/unit/fixtures/{name}/**'", original_user)
+
     def run_apt_step(self, script, sources, down):
         """Run a step against fake apt sources; update fails if one uses `down`."""
         with tempfile.TemporaryDirectory() as tmp:

@@ -24,10 +24,10 @@ internal sealed class EngineHandoff(Process engine, string assessment, Func<stri
         SHA256.HashData(Encoding.ASCII.GetBytes("wootc-install-connection:" + assessment)), 0, 16).ToLowerInvariant();
     public bool InstallOpen { get { lock (gate) return installOpen; } }
 
-    // Only a standard account types a password at each elevation. An
-    // administrator keeps separate engine processes.
-    public static bool Offers(ConnectRequest request, WindowsAccount account) =>
-        account == WindowsAccount.Standard && !request.Install;
+    // Every assessment offers its engine, for a standard account and for an
+    // administrator: the check and the first install then need one prompt. An
+    // install engine serves no second session.
+    public static bool Offers(ConnectRequest request) => !request.Install;
 
     // True once, while the engine still runs and waits for the install session.
     public bool TryTake()

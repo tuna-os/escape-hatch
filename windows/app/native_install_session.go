@@ -173,7 +173,7 @@ func decodeNativeInstallPlan(raw json.RawMessage) (InstallConfig, error) {
 	if err != nil || token != json.Delim('{') {
 		return config, fmt.Errorf("install plan refused")
 	}
-	allowed := map[string]bool{"imageRef": true, "diskSizeGB": true, "username": true, "password": true, "hostname": true, "bootloader": true, "composeFs": true, "storageDrive": true, "encryption": true, "luksPassphrase": true, "windowsLook": true, "profileAccounts": true, "flatpaks": true, "replaceWindows": true}
+	allowed := map[string]bool{"imageRef": true, "diskSizeGB": true, "username": true, "password": true, "hostname": true, "bootloader": true, "composeFs": true, "storageDrive": true, "encryption": true, "luksPassphrase": true, "windowsLook": true, "profileAccounts": true, "flatpaks": true, "replaceWindows": true, "allowExperimental": true}
 	seen := map[string]bool{}
 	for keys.More() {
 		token, err = keys.Token()

@@ -111,6 +111,38 @@ test.describe("app result lifecycle VM", () => {
     expect(a.trace.calls).toBe(0);
     expect(a.trace.aborts).toBe(1);
   });
+  // A custom image has no TunaOS live overlay, so the engine cannot write the
+  // live-source receipt that engineDigest asks for (tuna-os/iso-builder#822).
+  for (const digest of [null, `sha256:${"a".repeat(64)}`]) {
+    test(`a native custom-image build asks for no receipt (${digest ? "digest loaded" : "no digest"})`, async () => {
+      const a = app();
+      a.op.request.customImage = true;
+      a.c.wasmEngineDigest = digest;
+      a.c.wasmNativeBuildIsoWithResult = a.c.tboxBuildIsoWithResult;
+      await a.c.build();
+      expect(a.op.state).toBe("completed");
+      expect(a.trace.options).toHaveLength(1);
+      expect(a.trace.options[0].request.customImage).toBe(true);
+      expect(a.trace.options[0]).not.toHaveProperty("engineDigest");
+    });
+  }
+  test("a native catalog build passes the exact digest and refuses without it", async () => {
+    const digest = `sha256:${"c".repeat(64)}`;
+    const ok = app();
+    ok.op.request.customImage = false;
+    ok.c.wasmEngineDigest = digest;
+    ok.c.wasmNativeBuildIsoWithResult = ok.c.tboxBuildIsoWithResult;
+    await ok.c.build();
+    expect(ok.op.state).toBe("completed");
+    expect(ok.trace.options[0].engineDigest).toBe(digest);
+
+    const missing = app();
+    missing.op.request.customImage = false;
+    missing.c.wasmNativeBuildIsoWithResult = missing.c.tboxBuildIsoWithResult;
+    await missing.c.build();
+    expectFailed(missing);
+    expect(missing.trace.calls).toBe(0);
+  });
   test("never attributes the loaded WASM digest to a replaced build function", async () => {
     const a = app();
     a.c.wasmEngineDigest = `sha256:${"b".repeat(64)}`;

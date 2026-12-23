@@ -157,7 +157,7 @@ class ProvenOnlyBrandTests(unittest.TestCase):
     def test_only_tunaos_images_with_a_passing_install_run_are_shown(self):
         tunaos_run = entry("yellowfin-gnome", "ghcr.io/tuna-os/yellowfin:gnome", status="green",
                            evidence="https://github.com/tuna-os/tunaOS/actions/runs/5")
-        shown = self.brand(BLUEFIN, tunaos_run, PROVEN)
+        shown = self.brand(tunaos_run, PROVEN)
         self.assertEqual([image["id"] for image in shown], ["yellowfin-xfce"])
         self.assertNotIn("evidence", shown[0])
         with self.assertRaisesRegex(ValueError, "no TunaOS snapshot candidate"):
@@ -166,11 +166,21 @@ class ProvenOnlyBrandTests(unittest.TestCase):
     def test_other_shared_offers_follow_the_tunaos_images_in_catalog_order(self):
         # The shared catalog is where the Bootables intake lands; the TunaOS
         # installer offers those systems after its own, with their own status.
-        # Only green ones: an experimental offer stays out, as a TunaOS one does.
         intake = entry("amyos", "ghcr.io/astrovm/amyos:fedora", status="green", evidence=RUN + "7")
         aurora = entry("aurora", "ghcr.io/ublue-os/aurora:stable", status="green", evidence=RUN + "8")
-        shown = self.brand(intake, PROVEN, BLUEFIN, aurora)
+        shown = self.brand(intake, PROVEN, aurora)
         self.assertEqual([image["id"] for image in shown], ["yellowfin-xfce", "amyos", "aurora"])
+
+    def test_experimental_offers_follow_the_green_ones_and_keep_their_status(self):
+        # "Show experimental" (#313) needs them in the brand catalog (#605). A
+        # TunaOS one needs no install run and no snapshot target: it claims none.
+        ohio = entry("ohio", "ghcr.io/tuna-os/ohio:stable", backend="composefs", bootloader="systemd-boot")
+        aurora = entry("aurora", "ghcr.io/ublue-os/aurora:stable", status="green", evidence=RUN + "8")
+        held = dict(entry("ohio-nvidia", "ghcr.io/tuna-os/ohio-nvidia:stable"), held="no :stable tag yet")
+        shown = self.brand(BLUEFIN, ohio, held, PROVEN, aurora)
+        self.assertEqual([(image["id"], image["status"]) for image in shown],
+                         [("yellowfin-xfce", "green"), ("aurora", "green"),
+                          ("bluefin", "experimental"), ("ohio", "experimental")])
 
     def test_proven_image_missing_from_the_snapshot_fails_closed(self):
         snapshot = dict(SNAPSHOT, targets=[target("yellowfin", "xfce", available=False), target("yellowfin", "gnome")])
@@ -254,7 +264,7 @@ class CatalogCommandTests(unittest.TestCase):
         before = self.snapshot()
         self.assertEqual(self.command(), 0)
         after = self.snapshot()
-        self.assertEqual({key for key in before if before[key] != after[key]}, {"images.json"})
+        self.assertEqual({key for key in before if before[key] != after[key]}, {"images.json", "brand"})
         doc["entries"][2]["name"] = "Proven local name"
         self.shared_path.write_bytes(catalog.render(doc))
         self.assertEqual(self.command(), 0)
