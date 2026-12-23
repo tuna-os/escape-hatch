@@ -57,6 +57,9 @@ source "$SCRIPT_DIR/lib/snapshot-prime.sh"
 source "$SCRIPT_DIR/lib/offline-bundle.sh"
 # shellcheck source=tests/e2e/lib/boot-artifacts.sh
 source "$SCRIPT_DIR/lib/boot-artifacts.sh"
+# shellcheck source=tests/e2e/lib/anticheat.sh
+source "$SCRIPT_DIR/lib/anticheat.sh"
+anticheat_vm_configure
 trap 'wootc_report_abort "$?" "$BASH_COMMAND"' ERR
 trap 'rc=$?; wootc_report_failure "$rc"; exit "$rc"' EXIT
 # IMAGE_REF is the first NON-FLAG positional (set in the parse loop below), not
@@ -910,8 +913,6 @@ qga_wait_windows() {
 source "$SCRIPT_DIR/lib/gui-session.sh"
 # shellcheck source=tests/e2e/lib/mok.sh
 source "$SCRIPT_DIR/lib/mok.sh"
-# shellcheck source=tests/e2e/lib/anticheat.sh
-source "$SCRIPT_DIR/lib/anticheat.sh"
 # shellcheck source=tests/e2e/lib/phase2-agent.sh
 source "$SCRIPT_DIR/lib/phase2-agent.sh"
 # shellcheck source=tests/e2e/lib/phase2-second-boot.sh

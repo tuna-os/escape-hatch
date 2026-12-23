@@ -90,3 +90,13 @@ result() { printf '\033[32m\033[1m[%s]\033(B\033[0m %s\n' "$1" "$2"; }
     grep -qx 'reason=phase2-agent-silent' "$RECORD"
     [ "$(tail -n 1 "$RECORD")" = anticheat_verdict=not_observed ]
 }
+
+@test "the record says whether the guest sees an IOMMU" {
+    { result FAIL 'IOMMU enabled, passthrough disabled'; echo '1 of 1 checks failed.'; } > "$UJUST_OUTPUT"
+    anticheat_observe image
+    grep -qxE 'acpi_dmar=(present|absent)' "$RECORD"
+    grep -qE '^iommu_devices=.' "$RECORD"
+    # Facts about the guest, before the recipe's own output.
+    [ "$(grep -n '^iommu_devices=' "$RECORD" | cut -d: -f1)" -lt "$(grep -n '^--- ujust' "$RECORD" | cut -d: -f1)" ]
+    [ "$(tail -n 1 "$RECORD")" = anticheat_verdict=requirements_failed ]
+}

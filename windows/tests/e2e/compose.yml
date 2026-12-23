@@ -75,10 +75,13 @@ services:
       # it is extremely verbose (~10 MB per boot).  Set to "Y" when tracking
       # UEFI / Secure Boot / firmware-path issues.
       # QEMU_LOG: "Y"
+      # WOOTC_E2E_IOMMU_ARGS is empty, except on the anti-cheat lane (#734):
+      # anticheat_vm_configure in lib/anticheat.sh sets it. The value starts
+      # with a space, so all other lanes keep these exact arguments.
       ARGUMENTS: >-
         -qmp unix:/run/shm/wootc-control/qmp.sock,server=on,wait=off
         -chardev socket,id=qga0,path=/run/shm/qga.sock,server=on,wait=off
-        -device virtio-serial
+        -device virtio-serial${WOOTC_E2E_IOMMU_ARGS:-}
         -device virtserialport,chardev=qga0,name=org.qemu.guest_agent.0
       # USER_PORTS is not needed: QGA is private and does not use guest TCP.
     devices:

@@ -520,6 +520,13 @@ Uninstall does not undo work that you made on a graduated native disk.
   To see the same result in a terminal, run `wootc.exe recover --classify`.
 - **Windows asks to scan a drive:** a power cut or forced shutdown can leave it unclean.
   Complete the Windows check and inspect its result. Do not assume every file survived a failed shutdown.
+- **Easy Anti-Cheat reports that kexec is enabled on Bazzite:** this is the default of Linux, not a fault of the install.
+  Bazzite does not set the kernel arguments that Easy Anti-Cheat needs, and Escape Hatch does not set them for you.
+  In Bazzite, open a terminal and run `ujust check-anticheat --set-kargs`. Restart the PC and start Bazzite again.
+  Then run `ujust check-anticheat` to see the result.
+  The command also sets other arguments, for example kernel lockdown, which turns off hibernation.
+  `ujust check-anticheat --unset-kargs` removes them.
+  We have not tested this step on an Escape Hatch install yet.
 
 For support, retain the exact release/build SHA, frontend, selected image,
 `C:\wootc\state.json` (or the selected drive's install root) and relevant

@@ -2,6 +2,19 @@
 # Source-only: Easy Anti-Cheat v2 readiness of the installed Bazzite (#112).
 # Uses qga_call, step, info and warn of run-e2e.sh.
 
+# anticheat_vm_configure — gives the VM of this lane a virtual IOMMU (#734).
+# Without one, the EAC requirement "IOMMU enabled" measures the test VM, not
+# the installed system. compose.yml adds the value to the QEMU arguments. A
+# second -machine adds to Dockur's own; under KVM, interrupt remapping needs
+# the split irqchip. Every other lane gets an empty value, also when the
+# environment had one.
+anticheat_vm_configure() {
+    export WOOTC_E2E_IOMMU_ARGS=""
+    if [ "${WOOTC_E2E_ANTICHEAT:-0}" = 1 ]; then
+        WOOTC_E2E_IOMMU_ARGS=" -machine kernel-irqchip=split -device intel-iommu,intremap=on"
+    fi
+}
+
 anticheat_header() {
     printf 'date=%s\nimage_ref=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1"
     printf 'escape_hatch_commit=%s\nescape_hatch_ref=%s\n' "${GITHUB_SHA:-unknown}" "${GITHUB_REF_NAME:-unknown}"
@@ -27,6 +40,8 @@ anticheat_not_observed() {
 #   not_observed         no complete result, so no claim either way
 # The recipe exits 0 when requirements fail, so its exit status only says
 # whether it finished. The result comes from its [FAIL] and summary lines.
+# acpi_dmar= says whether the VM offers an Intel IOMMU, and iommu_devices= lists
+# the ones that the installed kernel uses (#734).
 # <firstboot-settled> is recorded when given: "no" marks a check that ran on a
 # boot that never reported settled.
 anticheat_observe() {
@@ -35,6 +50,9 @@ anticheat_observe() {
     # shellcheck disable=SC2016  # expanded in the guest
     out=$(WOOTC_QGA_CALL_TIMEOUT=300 qga_call exec /bin/sh -c '
 printf "kernel=%s\n" "$(uname -r)"
+if [ -e /sys/firmware/acpi/tables/DMAR ]; then echo acpi_dmar=present; else echo acpi_dmar=absent; fi
+v=$(ls /sys/class/iommu 2>/dev/null | tr "\n" " ")
+printf "iommu_devices=%s\n" "${v:-none}"
 printf "cmdline=%s\n" "$(cat /proc/cmdline)"
 sed -n "s/^\(OSTREE_VERSION\|IMAGE_VERSION\)=/os_release_&/p" /etc/os-release
 echo "--- ujust check-anticheat ---"

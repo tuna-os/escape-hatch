@@ -291,6 +291,50 @@ class WorkflowSafety(unittest.TestCase):
             self.assertIn(line, job)
         self.assertNotIn(': write', job)
 
+    def vm_arguments(self, anticheat):
+        """QEMU arguments that compose.yml gives Dockur after the shipped setup."""
+        compose = block((ROOT / 'tests/e2e/compose.yml').read_text(), 'ARGUMENTS: >-')
+        value = ' '.join(line.strip() for line in compose.splitlines()
+                         if line.strip() and not line.startswith('#'))
+        env = {**os.environ, 'WOOTC_E2E_IOMMU_ARGS': ' -device inherited'}
+        env.pop('WOOTC_E2E_ANTICHEAT', None)
+        if anticheat is not None:
+            env['WOOTC_E2E_ANTICHEAT'] = anticheat
+        script = ('. "$1"; anticheat_vm_configure; exec bash -c \'printf %s "' + value + '"\'')
+        result = subprocess.run(['bash', '-euc', script, 'bash', str(ROOT / 'tests/e2e/lib/anticheat.sh')],
+                                env=env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout
+
+    def test_only_the_anticheat_lane_has_a_virtual_iommu(self):
+        # #734: without one, the EAC IOMMU requirement measures the VM.
+        plain = self.vm_arguments('0')
+        self.assertEqual(self.vm_arguments(None), plain)
+        self.assertNotIn('iommu', plain)
+        self.assertNotIn('-machine', plain)
+        self.assertEqual(plain, plain.strip())
+        lane = self.vm_arguments('1')
+        # Interrupt remapping under KVM needs the split irqchip.
+        added = ' -machine kernel-irqchip=split -device intel-iommu,intremap=on'
+        self.assertEqual(lane.count(added + ' '), 1, lane)
+        self.assertEqual(lane.replace(added, ''), plain)
+
+        # The lane is the only caller that turns the switch on.
+        lanes = []
+        for path in sorted(WORKFLOWS.glob('*.yml')):
+            jobs = block(path.read_text(), 'jobs:') if '\njobs:' in path.read_text() else ''
+            for name in re.findall(r'^([\w-]+:)', jobs, re.M):
+                if re.search(r'^\s*anticheat_check: *[^{\s]', block(jobs, name), re.M):
+                    lanes.append((path.name, name))
+        self.assertEqual(lanes, [('windows-e2e-kvm.yml', 'bazzite-anticheat:')])
+        hosted = (WORKFLOWS / 'windows-e2e-hosted.yml').read_text()
+        self.assertIn('anticheat_check: { type: boolean, default: false }', hosted)
+        self.assertIn("WOOTC_E2E_ANTICHEAT: ${{ inputs.anticheat_check && '1' || '0' }}", hosted)
+
+        # Set before compose.yml is rendered for the first time.
+        runner = (ROOT / 'tests/e2e/run-e2e.sh').read_text()
+        self.assertLess(runner.index('\nanticheat_vm_configure\n'), runner.index('$COMPOSE -f'))
+
     def test_every_hosted_e2e_caller_grants_the_same_read_scopes(self):
         # A job's own permissions block replaces the workflow's, so a scope it
         # does not list is lost, and the called workflow cannot add it back.

@@ -270,6 +270,27 @@ else:
         phase2=self.synced_menu()[0];args=self.linux_args(phase2)
         self.assertTrue(phase2.startswith('menuentry "wootc Linux" {'),phase2)
         self.assertIn('quiet',args);self.assertIn('rhgb',args);self.assertNotIn('console=tty1',args)
+    # #736: the arguments of `ujust check-anticheat --set-kargs` are the user's.
+    EAC_ARGS=('lockdown=integrity','iommu.passthrough=0','sysctl.kernel.kexec_load_disabled=1')
+    def test_the_synced_menu_keeps_the_users_anticheat_arguments(self):
+        self.deployed_conf('Bazzite','quiet')
+        self.bls_options('ro rhgb quiet '+' '.join(self.EAC_ARGS))
+        args=self.linux_args(self.synced_menu()[0])
+        for arg in self.EAC_ARGS:self.assertEqual(args.count(arg),1,args)
+    def test_the_synced_menu_adds_no_kexec_argument(self):
+        self.deployed_conf('Bazzite','quiet');self.bls_options('ro rhgb quiet')
+        self.assertNotIn('kexec',' '.join(self.linux_args(self.synced_menu()[0])))
+    def test_the_deployer_removes_only_console_arguments_of_the_image(self):
+        deploy=(ROOT/'payload/deployer/deploy.sh').read_text()
+        filters=[line.strip() for line in deploy.splitlines() if line.strip().startswith('ROOT_OPTIONS=')]
+        self.assertEqual(len(filters),4,filters)
+        source='ro root=UUID=x ostree=/ostree/boot.1/default/0 quiet rhgb $tuned_params '+' '.join(self.EAC_ARGS)
+        self.bls_options(source)
+        for pair in (filters[:2],filters[2:]):
+            result=subprocess.run(['bash','-euo','pipefail','-c','\n'.join(pair)+'\nprintf %s "$ROOT_OPTIONS"'],
+                                  env=dict(os.environ,BLS_DIR=str(self.boot/'loader/entries')),capture_output=True,text=True)
+            self.assertEqual(result.returncode,0,result.stderr)
+            self.assertEqual(result.stdout.split(),[arg for arg in source.split() if arg not in ('quiet','rhgb','$tuned_params')])
     def test_refused_kernel_is_recorded_and_windows_starts(self):
         self.deployed_conf('Bazzite','quiet')
         lines=[line.strip() for line in self.synced_menu()[0].splitlines()]

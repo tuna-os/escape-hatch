@@ -162,8 +162,21 @@ on both boots can mean that the menu on the Windows ESP is stale.
   not the exit status.
 - A failed requirement does not fail the run. It is a warning that names the
   requirement. File each one as its own issue.
-- `compose.yml` gives the VM no virtual IOMMU, so expect the IOMMU check to
-  fail here on any install. A failure of that check says nothing about the app.
+- Only this lane gives the VM a virtual IOMMU (`anticheat_vm_configure` in
+  `lib/anticheat.sh`), so the IOMMU check measures the installed system (#734).
+  `compose-rendered.yml` has the QEMU arguments. In `anticheat.txt`,
+  `acpi_dmar=present` means that the guest sees the IOMMU, and `iommu_devices=`
+  lists what its kernel uses. `present` with `none` means that the kernel did
+  not turn it on. With `acpi_dmar=absent`, the result says nothing about the
+  installed system. No run has shown this yet: **unproven**.
+- "Kexec disabled" is not caused by Escape Hatch (#736). The Linux kernel
+  [permits kexec by default](https://docs.kernel.org/admin-guide/sysctl/kernel.html#kexec-load-disabled),
+  and the check asks for `sysctl.kernel.kexec_load_disabled=1` on the kernel
+  command line. Escape Hatch adds no kexec argument. From the arguments of the
+  image it removes only `quiet`, `rhgb` and unexpanded `$` variables. So expect
+  the same failure on a stock Bazzite install, but no stock install was run:
+  that comparison is **unproven**. The user step is in the
+  [user guide](../../docs/user-guide.md#10-problems-and-recovery).
 - The check needs kernel arguments that Bazzite does not set by default
   (`ujust check-anticheat --set-kargs`). This lane does not set them.
 
