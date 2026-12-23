@@ -212,6 +212,7 @@ install() {
     inst /usr/lib/wootc/migration/wootc-games-gui
     inst /usr/lib/wootc/migration/wootc-games.desktop
     inst /usr/lib/wootc/migration/wootc-games-overlay
+    inst /usr/lib/wootc/migration/wootc-games-overlay.service
     inst /usr/lib/wootc/migration/wootc-games-adopt
     inst /usr/lib/wootc/migration/wootc-wifi-bridge
     inst /usr/lib/wootc/migration/wootc-wifi-import.service

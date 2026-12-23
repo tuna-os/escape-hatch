@@ -2996,10 +2996,17 @@ QGAEOF
     # The "Your Games" window that shows the report. Read-only, no autostart.
     mig_opt 755 wootc-games-gui "$DEPLOY_ROOT/var/usrlocal/bin/wootc-games-gui"
     mig_opt 644 wootc-games.desktop "$DEPLOY_ROOT/var/usrlocal/share/applications/wootc-games.desktop"
-    # Stage 3: per-game overlay and prefix. The unit that mounts it is not enabled yet.
+    # Stage 3: per-game overlay and prefix. The unit mounts the games that were
+    # adopted before at each boot. It adopts nothing.
     mig_opt 755 wootc-games-overlay "$DEPLOY_ROOT/var/usrlocal/bin/wootc-games-overlay"
     install -D -m644 /usr/lib/wootc/migration/lib/wootc_games_overlay.py \
         "$DEPLOY_ROOT/var/usrlocal/lib/wootc/wootc_games_overlay.py"
+    mig_opt 644 wootc-games-overlay.service "$DEPLOY_ROOT/etc/systemd/system/wootc-games-overlay.service"
+    if [[ -f "$DEPLOY_ROOT/etc/systemd/system/wootc-games-overlay.service" ]]; then
+        mkdir -p "$DEPLOY_ROOT/etc/systemd/system/multi-user.target.wants"
+        ln -sf ../wootc-games-overlay.service \
+            "$DEPLOY_ROOT/etc/systemd/system/multi-user.target.wants/wootc-games-overlay.service"
+    fi
     # Stage 4 (first slice): Heroic sideload manifest. Not run at boot yet.
     mig_opt 755 wootc-games-adopt "$DEPLOY_ROOT/var/usrlocal/bin/wootc-games-adopt"
     install -D -m644 /usr/lib/wootc/migration/lib/wootc_games_adopt.py \

@@ -205,7 +205,9 @@ goes for good.
   The next boot tries again.
 - It also refuses while an adopted game (#79) has no copy in Linux, or when
   it cannot search a home folder for games. The base files of such a game are
-  only on the Windows drive. The message names the games.
+  only on the Windows drive. The message names the games. Linux mounts adopted
+  games at each boot, and a mounted game cannot be copied. So close the games,
+  run `sudo wootc-games-overlay umount <user>`, and then
   `sudo wootc-games-overlay native <user>` copies them. The engine looks again
   at each step before it deletes the partitions. After the bridge is off, a
   game can no longer be copied. The message then says so. The person can only
@@ -220,8 +222,9 @@ goes for good.
   Documents. It does not change Linux files. If the copy fails,
   the removal stops, and Windows stays.
 - After the confirmation, it copies each bridged folder into Linux. It turns
-  off the bridge, drops `wootc.host_uuid=` from the native entry, and puts the
-  Linux firmware entry first. Then the computer restarts.
+  off the bridge and the units that need it (the mounts of adopted games and
+  the first-boot evidence), drops `wootc.host_uuid=` from the native entry, and
+  puts the Linux firmware entry first. Then the computer restarts.
 - On a boot without Windows, it deletes C: and the MSR in one GPT write. This
   is the commit point. It identifies each partition by the room receipt and
   by its GPT type. It refuses a partition that is in use.

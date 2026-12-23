@@ -51,6 +51,10 @@ source "$SCRIPT_DIR/lib/results.sh"
 source "$SCRIPT_DIR/lib/layer-evidence.sh"
 # shellcheck source=tests/e2e/lib/result-runner.sh
 source "$SCRIPT_DIR/lib/result-runner.sh"
+# Before the flags and the result ledger: mok_catalog_enroll decides which
+# assertions a run requires. Sourcing it only defines functions and defaults.
+# shellcheck source=tests/e2e/lib/mok.sh
+source "$SCRIPT_DIR/lib/mok.sh"
 # shellcheck source=tests/e2e/lib/snapshot-prime.sh
 source "$SCRIPT_DIR/lib/snapshot-prime.sh"
 # shellcheck source=tests/e2e/lib/offline-bundle.sh
@@ -450,7 +454,17 @@ if [ "$GUI_INSTALL" = true ] && [ "$RECOVERY_CHECK" = false ] && [ "$RESULT_SCEN
     fi
     # A standard-account run must prove the account and the prompts, or its
     # green would read exactly like an administrator's run.
-    if [ "$STANDARD_USER" = true ]; then RESULT_REQUIRED="$RESULT_REQUIRED,standard-account-install"; fi
+    if [ "$STANDARD_USER" = true ]; then
+        RESULT_REQUIRED="$RESULT_REQUIRED,standard-account-install"
+        # An image that enrolls a key goes through MokManager, the logon
+        # reopen and Continue; a run that skipped them would read as green
+        # (#294). mok_continue_phase2 records it on every native run, whether
+        # or not WOOTC_E2E_NATIVE_PROOF is set, so do not require that here.
+        # A deliberately missed countdown returns by another way.
+        if [ "$MOK_MISS_FIRST" != true ] && [ -n "$(mok_catalog_enroll "$REPO_ROOT/app/data/images.json" "$IMAGE_REF")" ]; then
+            RESULT_REQUIRED="$RESULT_REQUIRED,standard-account-continue"
+        fi
+    fi
     # A passphrase run must see the prompt and the encrypted root, or its
     # green would read exactly like an unencrypted install.
     if [ "$LUKS_INSTALL" = true ]; then RESULT_REQUIRED="$RESULT_REQUIRED,luks-unlock-prompt,luks-root"; fi
@@ -716,6 +730,10 @@ cleanup() {
     local result=$?
     wootc_result_abort "$WOOTC_RESULT_LEDGER" "$RUN_ID" "$result" || result=1
     wootc_report_failure "$result"
+    # lib/standard-user.sh is loaded only on standard-account runs.
+    if declare -F standard_user_prompts_notice >/dev/null; then
+        standard_user_prompts_notice || true
+    fi
     run_state "exited (status $result) during: ${WOOTC_LAST_STEP:-startup}"
     # Whatever happened, keep the installer media: the next run on this host can
     # then read its image names before Setup starts (#58) and skips a multi-GB
@@ -946,8 +964,6 @@ qga_wait_windows() {
 # password and autologon configuration intact. Never change machine-wide policy.
 # shellcheck source=tests/e2e/lib/gui-session.sh
 source "$SCRIPT_DIR/lib/gui-session.sh"
-# shellcheck source=tests/e2e/lib/mok.sh
-source "$SCRIPT_DIR/lib/mok.sh"
 # shellcheck source=tests/e2e/lib/anticheat.sh
 source "$SCRIPT_DIR/lib/anticheat.sh"
 # shellcheck source=tests/e2e/lib/phase2-agent.sh
@@ -3971,10 +3987,12 @@ Write-Output 'gui-install-directive-written'" 2>/dev/null); then
         if [ "$screen" = "done" ]; then
             product_pass gui-install "GUI-driven install completed — real pipeline reached the done screen"
             if [ "$STANDARD_USER" = true ]; then
+                standard_user_prompts_record install "$STANDARD_USER_PROMPTS"
                 if standard_user_install_prompts_ok && [ "$GUI_NATIVE_SHELL_UNELEVATED_PROVEN" = true ] && [ "$GUI_NATIVE_ENGINE_ELEVATED_PROVEN" = true ]; then
                     product_pass standard-account-install "The standard account $STANDARD_USER_NAME ($STANDARD_USER_SID) installed through the native shell; $STANDARD_USER_PROMPTS UAC credential prompt(s) on the secure desktop were answered with the administrator's password (captures standard-user-uac-*.png)"
                 else
                     product_fail "standard-account install reached done without proof: prompts=$STANDARD_USER_PROMPTS (want exactly 1, #294) shell-medium=$GUI_NATIVE_SHELL_UNELEVATED_PROVEN engine-elevated-as-admin=$GUI_NATIVE_ENGINE_ELEVATED_PROVEN"
+                    standard_user_prompts_notice
                 fi
             fi
             if [ "$GUI_FRONTEND" = native ]; then

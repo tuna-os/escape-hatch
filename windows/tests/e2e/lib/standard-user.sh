@@ -17,9 +17,12 @@
 #   4. Each prompt is captured before and after the password, so the
 #      artifact shows what Windows asked.
 #
-# What this does not prove: the logon reopen after MokManager (#276) for a
-# standard account, which needs an image that enrolls a key, and a person
-# choosing No. See the PR that added this cell.
+# What this does not prove: a person choosing No. The logon reopen after
+# MokManager (#276) and Continue are measured only on an image with a catalog
+# mokEnroll key (for example ghcr.io/ublue-os/bluefin:stable), where
+# standard-account-continue is a required assertion; on any other image their
+# counts are "not-measured". The counts are in standard-user-prompts.txt. They
+# prove nothing until someone has opened the standard-user-uac-*.png captures.
 #
 # Needs qga_powershell, qga_restart_windows, gui_prepare_account,
 # gui_settle_pending_servicing, gui_wait_interactive_session,
@@ -35,6 +38,11 @@ STANDARD_USER_SID=""
 STANDARD_USER_PROMPTS=0
 STANDARD_USER_LAST_CONSENT=""
 STANDARD_USER_LAST_TYPED=0
+# The prompt counts of #294, each a number or not-measured.
+STANDARD_USER_COUNT_INSTALL=not-measured
+STANDARD_USER_COUNT_REOPEN=not-measured
+STANDARD_USER_COUNT_CONTINUE=not-measured
+STANDARD_USER_LAST_NOTICE=""
 # The fixture administrator's password: Dockur's PASSWORD (compose.yml).
 STANDARD_USER_ADMIN_PASSWORD="${WOOTC_E2E_ADMIN_PASSWORD:-wootc-test-123!}"
 
@@ -278,16 +286,53 @@ standard_user_install_prompts_ok() {
     [ "${STANDARD_USER_PROMPTS:-0}" -eq 1 ]
 }
 
+# Keeps prompt counts and writes all three to standard-user-prompts.txt.
+# Arguments are pairs: install|reopen|continue, then the count. Evidence only:
+# it always returns 0.
+standard_user_prompts_record() {
+    local count
+    while [ $# -ge 2 ]; do
+        count="$2"
+        [[ "$count" =~ ^[0-9]+$ ]] || count=not-measured
+        case "$1" in
+            install) STANDARD_USER_COUNT_INSTALL="$count" ;;
+            reopen) STANDARD_USER_COUNT_REOPEN="$count" ;;
+            continue) STANDARD_USER_COUNT_CONTINUE="$count" ;;
+        esac
+        shift 2
+    done
+    [ -n "${ARTIFACT_DIR:-}" ] || return 0
+    { printf 'install=%s\nreopen=%s\ncontinue=%s\n' "$STANDARD_USER_COUNT_INSTALL" \
+        "$STANDARD_USER_COUNT_REOPEN" "$STANDARD_USER_COUNT_CONTINUE" \
+        > "$ARTIFACT_DIR/standard-user-prompts.txt"; } 2>/dev/null \
+        || warn "  standard-account: could not write standard-user-prompts.txt"
+    return 0
+}
+
+# One annotation with the three counts: at a failed verdict and at the end of
+# the run (the exit trap). The same counts are not said twice.
+standard_user_prompts_notice() {
+    [ "${STANDARD_USER:-false}" = true ] || return 0
+    # Also writes the file for a run that ended before the done screen.
+    standard_user_prompts_record
+    local line="install=$STANDARD_USER_COUNT_INSTALL reopen=$STANDARD_USER_COUNT_REOPEN continue=$STANDARD_USER_COUNT_CONTINUE"
+    [ "$line" != "$STANDARD_USER_LAST_NOTICE" ] || return 0
+    STANDARD_USER_LAST_NOTICE="$line"
+    printf '::notice title=Standard-account prompts::%s image=%s\n' "$line" "$(wootc_annotation_field "${IMAGE_REF:-unknown}")"
+}
+
 # #294: no prompt for the logon reopen, at most one for Continue. $1 is the
 # prompt count when Windows came back, $2 the count when the app had opened
 # by itself and Continue was not pressed yet.
 standard_user_continue_verdict() {
     local reopen=$(($2 - $1)) continue_prompts=$((STANDARD_USER_PROMPTS - $2))
+    standard_user_prompts_record reopen "$reopen" continue "$continue_prompts"
     if [ "$reopen" -eq 0 ] && [ "$continue_prompts" -le 1 ]; then
         product_pass standard-account-continue "The logon reopen asked for no password and Continue asked $continue_prompts time(s) (captures standard-user-uac-*.png)"
         return 0
     fi
     product_fail "standard-account Continue asked too often: logon reopen $reopen (want 0), Continue $continue_prompts (want at most 1)"
+    standard_user_prompts_notice
     return 1
 }
 

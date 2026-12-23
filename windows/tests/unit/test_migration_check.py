@@ -160,9 +160,13 @@ class Games(unittest.TestCase):
         with mock.patch.object(check, "PHASE", "native"):
             self.assertEqual([r[0] for r in results(check.check_games, self.header, account)], ["SKIP"])
 
-    def flow(self, adopt_code=0, unmount=True, mounted=True, private=True, manifest=None, stderr=""):
+    def flow(self, adopt_code=0, unmount=True, mounted=True, private=True, manifest=None, stderr="",
+             unit="active", stop=None, start=None):
         """check_games against a stand-in guest. Without root there is no real
-        overlay: the merged view is a plain copy of the Windows folder."""
+        overlay: the merged view is a plain copy of the Windows folder.
+        `unit` is the state of wootc-games-overlay.service after the boot; `stop`
+        and `start` are what goes wrong with it: "exit", "timeout" or "ignored"
+        (exit 0, but the mounts stay as they are)."""
         base = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, base)
         home, host = base / "home", base / "host"
@@ -175,6 +179,7 @@ class Games(unittest.TestCase):
         config.mkdir(parents=True)
         (config / "bridge-games.json").write_text(json.dumps(self.inventory(path=str(windows))))
         view, mounts, calls = store / "wootc-quest-0123456789/merged", [], []
+        state = {"unit": unit}
 
         def run(argv, timeout=120, **kwargs):
             calls.append(argv)
@@ -195,13 +200,32 @@ class Games(unittest.TestCase):
                 self.assertEqual(argv[1:], ["umount", account_for(str(home)).pw_name])
                 if unmount:
                     mounts.clear()
+            elif argv[0] == "systemctl":
+                self.assertIn("wootc-games-overlay.service", argv)
+                verb = argv[1]
+                if verb == "show":
+                    out = state["unit"] + "\n"
+                else:
+                    fault = {"stop": stop, "start": start}[verb]
+                    if fault == "timeout":
+                        raise check.subprocess.TimeoutExpired(argv, timeout)
+                    if fault == "exit":
+                        code = 1
+                    else:
+                        state["unit"] = {"stop": "inactive", "start": "active"}[verb]
+                    if fault is None and verb == "stop":
+                        mounts.clear()
+                    elif fault is None and view.exists():
+                        mounts.append(str(view))
             elif argv[0] == "findmnt":
                 out = "".join(f"{m} overlay\n" for m in mounts)
             return SimpleNamespace(returncode=code, stdout=out, stderr="boom" if code else stderr)
         with mock.patch.object(check, "PHASE", "phase2"), mock.patch.object(check, "HOST_VIEW", str(host)), \
-                mock.patch.object(check, "run", run):
+                mock.patch.object(check, "run", run), \
+                mock.patch.object(check.time, "sleep"):
             found = {r[1]: r for r in results(check.check_games, self.header, account_for(str(home)))}
         self.categories = set(found)
+        self.remount, self.unit, self.calls = found["games-remount"], state["unit"], calls
         self.assertEqual(found["games-inventory"][0], "PASS")
         self.assertTrue(any(c[0].endswith("wootc-games-overlay") for c in calls))
         self.assertEqual([p.name for p in (windows / "DOSBOX").iterdir()], ["dosbox.exe"])
@@ -222,6 +246,35 @@ class Games(unittest.TestCase):
         self.assertEqual(verdict[0], "FAIL")
         self.assertIn("still mounted", verdict[2])
         self.assertTrue((store / "wootc-quest-0123456789").exists())  # never delete through a mount
+
+    def test_the_unit_unmounts_and_mounts_the_game_again(self):
+        self.assertEqual(self.flow()[0][0], "PASS")
+        self.assertEqual(self.remount[0], "PASS", self.remount)
+        self.assertEqual(self.unit, "active")
+        order = [c[1] for c in self.calls if c[0] == "systemctl" and c[1] != "show"
+                 or c[0].endswith("wootc-games-overlay")]
+        self.assertEqual(order, ["stop", "start", "umount"])
+
+    def test_failures_of_the_remount_always_clean_up(self):
+        for fault, text in (({"unit": "inactive"}, "inactive"), ({"unit": "failed"}, "failed"),
+                            ({"stop": "exit"}, "stop"), ({"stop": "timeout"}, "timed out"),
+                            ({"stop": "ignored"}, "wootc-quest"),
+                            ({"start": "exit"}, "start"), ({"start": "timeout"}, "timed out"),
+                            ({"start": "ignored"}, "wootc-quest")):
+            with self.subTest(fault):
+                verdict, store = self.flow(**fault)
+                self.assertEqual(self.remount[0], "FAIL")
+                self.assertIn(text, self.remount[2])
+                # The other result stays its own, and nothing is left behind.
+                self.assertEqual(verdict[0], "PASS", verdict)
+                self.assertEqual(os.listdir(store), ["older-0123456789"])
+                # Also after a stop that failed: the unit is started again.
+                self.assertIn("start", [c[1] for c in self.calls if c[0] == "systemctl"])
+
+    def test_the_remount_is_not_claimed_without_an_adopted_game(self):
+        self.flow(mounted=False)
+        self.assertEqual(self.remount[0], "FAIL")
+        self.assertNotIn("stop", [c[1] for c in self.calls if c[0] == "systemctl"])
 
     def test_a_missing_entry_reports_the_end_of_stderr(self):
         # The command exits 0 when it skips a game; only stderr has the mount error.

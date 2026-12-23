@@ -1,0 +1,27 @@
+[Unit]
+Description=Mount the adopted Windows games of all users
+# The lower layers are on the Windows drive: the view /run/wootc/host, or a
+# BitLocker C: that wootc-passthrough.service unlocks and mounts. That unit also
+# refreshes the list of games. After= both, so this unit also stops before both
+# and releases the drive. PartOf=: a stop of the bridge unmounts the games first.
+After=wootc-host-bind.service wootc-passthrough.service
+BindsTo=wootc-host-bind.service
+PartOf=wootc-passthrough.service
+RequiresMountsFor=/run/wootc/host
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/var/usrlocal/bin/wootc-games-overlay mount-all
+ExecStop=/var/usrlocal/bin/wootc-games-overlay umount-all
+# Exit 1: the games of one user could not be processed (the journal names the
+# user). The unit must stay active for the others: systemd skips ExecStop= when
+# the start failed, and their games would then keep the Windows drive busy.
+SuccessExitStatus=1
+# The start reads the file list of each game. After a timeout ExecStop= does not
+# run, so this line releases what was mounted until then.
+TimeoutStartSec=300
+ExecStopPost=/var/usrlocal/bin/wootc-games-overlay umount-all
+
+[Install]
+WantedBy=multi-user.target
