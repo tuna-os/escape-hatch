@@ -486,6 +486,45 @@ class WorkflowSafety(unittest.TestCase):
             git('commit', '-q', '-m', 'change')
             self.assertEqual(self.pick_brands(repo, EVENT='pull_request'), ['wootc', 'bazzite'])
 
+    def run_apt_step(self, script, sources, down):
+        """Run a step against fake apt sources; update fails if one uses `down`."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            parts, tools = tmp / 'sources.list.d', tmp / 'bin'
+            parts.mkdir()
+            tools.mkdir()
+            for name, text in sources.items():
+                (parts / name).write_text(text)
+            stubs = {'sudo': 'exec "$@"', 'sleep': 'exit 0', 'flatpak': 'exit 0',
+                     'apt-get': 'case " $* " in *" update "*) ! grep -rqF "$DOWN" "$PARTS" ;; esac'}
+            for name, body in stubs.items():
+                (tools / name).write_text(f'#!/bin/bash\n{body}\n')
+                (tools / name).chmod(0o755)
+            self.assertIn('/etc/apt/sources.list.d', script)
+            result = subprocess.run(
+                ['bash', '-e', '-c', script.replace('/etc/apt/sources.list.d', str(parts))],
+                capture_output=True, text=True,
+                env={**os.environ, 'PATH': f'{tools}:{os.environ["PATH"]}', 'DOWN': down,
+                     'PARTS': str(parts), 'BUNDLE': 'test.flatpak', 'APP': 'org.example.Test'})
+            return result.returncode, {path.name for path in parts.iterdir()}
+
+    def test_apt_updates_survive_only_a_microsoft_package_server_outage(self):
+        ubuntu = {'ubuntu.sources': 'Types: deb\nURIs: http://archive.ubuntu.com/ubuntu/\n'}
+        microsoft = {'microsoft-prod.list': 'deb https://packages.microsoft.com/ubuntu/24.04/prod noble main\n',
+                     'azure-cli.sources': 'Types: deb\nURIs: https://packages.microsoft.com/repos/azure-cli/\n'}
+        for name in ('linux.yml', 'windows-ci.yml'):
+            steps = [step for step in re.split(r'(?m)^(?=      - )', (WORKFLOWS / name).read_text())
+                     if re.search(r'apt-get\b.*\bupdate\b', step)]
+            self.assertTrue(steps, f'{name} has no apt-get update step')
+            for step in steps:
+                with self.subTest(workflow=name, step=step.splitlines()[0].strip()):
+                    script = block(step, 'run: |')
+                    code, left = self.run_apt_step(script, ubuntu | microsoft, 'packages.microsoft.com')
+                    self.assertEqual((code, left), (0, set(ubuntu)))
+                    # A runner image without the Microsoft sources works too.
+                    self.assertEqual(self.run_apt_step(script, ubuntu, 'packages.microsoft.com')[0], 0)
+                    self.assertNotEqual(self.run_apt_step(script, ubuntu | microsoft, 'archive.ubuntu.com')[0], 0)
+
 
 if __name__ == '__main__':
     unittest.main()
