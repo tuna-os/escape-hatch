@@ -97,7 +97,7 @@ public sealed class UacRefusalTests
                 Assert.True(retry.IsEnabled);
                 Assert.False(Find("DisconnectEngine").IsEnabled);
                 Assert.Equal(product, Find("ProductName").Name);
-                Assert.Equal(product + " — Preview", window.Title);
+                Assert.Equal(product, window.Title);
                 Assert.Equal("Startup status has not been read", Find("StartupRoute").Name);
                 Assert.Equal("No authenticated startup observations", Find("StartupObservations").Name);
                 Assert.Contains("Engine:not-launched", Find("ConnectionStatus").Properties.HelpText.ValueOrDefault);

@@ -285,7 +285,7 @@ public sealed class StartupWindowTests
         {
             var window = application.GetMainWindow(automation, TimeSpan.FromSeconds(30));
             Assert.NotNull(window);
-            Assert.Equal("wootc — Preview", window.Title);
+            Assert.Equal("wootc", window.Title);
             Assert.Equal("wootc", (window.FindFirstDescendant(cf => cf.ByAutomationId("ProductName")) ?? throw new InvalidOperationException("Product identity is absent")).Name);
             // wootc has no catalog of its own, so it is vendor-neutral: the
             // header names the picked system, never the brand's distribution.

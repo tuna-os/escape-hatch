@@ -111,6 +111,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         RecheckButton.Content = MigrateFlow.CheckAgain;
         RebootLaterButton.Content = InstallProgressText.RebootLater;
         RebootNowButton.Content = InstallProgressText.RebootNow;
+        RebootFailure.Title = InstallProgressText.RebootFailedTitle;
         // A focused engine action in the Details area scrolls into view, for
         // a keyboard user and for UI Automation focus alike.
         foreach (var action in new[] { ConnectButton, DisconnectButton, ConfigurationButton })
@@ -128,7 +129,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         if (string.IsNullOrWhiteSpace(brand.ProductName) || string.IsNullOrWhiteSpace(brand.Name))
             throw new InvalidDataException("Preview branding has no product or distribution identity");
         WindowsReturnStatus.Visibility = OperatingSystem.IsWindows() ? Visibility.Visible : Visibility.Collapsed;
-        Title = $"{brand.ProductName} — Preview";
+        Title = brand.ProductName;
         ProductName.Text = brand.ProductName;
         // Windows names the window by what its title bar shows, so the title
         // bar carries the whole window title.
@@ -1145,9 +1146,15 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         if (installGate is null) return "There is no install session to restart from.";
         if (!MokGuide.RestartAllowed(doneImage, MokReady.IsChecked == true)) return "Check \"I'm ready\" in the blue screen steps first.";
         RebootNowButton.IsEnabled = false;
+        RebootFailure.IsOpen = false;
         string? failure = null;
         try { await installGate.RebootAsync(); }
-        catch (Exception error) { failure = error.Message; InstallGateStatus.Text = error.Message; }
+        catch (Exception error)
+        {
+            failure = error.Message;
+            RebootFailure.Message = InstallProgressText.RebootFailed(error.Message);
+            RebootFailure.IsOpen = true;
+        }
         UpdateInstallGate();
         return failure;
     }
