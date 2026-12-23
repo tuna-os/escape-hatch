@@ -53,7 +53,9 @@ func hashPassword(password string) (string, error) {
 // ── vault.json writer ────────────────────────────────────────────────────────
 
 // writeVault writes C:\wootc\install\vault.json with the hashed credential.
-// The plaintext password never touches disk — only the hash is persisted.
+// The plaintext account password never touches disk — only the hash is persisted.
+// The disk passphrase of passphrase encryption is there in plaintext, until the
+// deployer shreds the file.
 // ACL is restricted to SYSTEM and Administrators only.
 func writeVault(cfg InstallConfig) error {
 	if cfg.Password == "" {
@@ -65,21 +67,7 @@ func writeVault(cfg InstallConfig) error {
 		return fmt.Errorf("hash password: %w", err)
 	}
 
-	vault := map[string]any{
-		"username":      cfg.Username,
-		"hostname":      cfg.Hostname,
-		"image":         cfg.ImageRef,
-		"password_hash": hash,
-		// The deployer names the Phase-2 boot menu entry after this, so a
-		// Bazzite install boots "Bazzite", not another product's name.
-		"distro_name": effectiveBranding().Name,
-		// The account's Windows full name, sanitised for GECOS, "" when
-		// Windows has none. Collected here, on every install path, not in
-		// the opt-in Windows-Style Mode slurp: the person's name is part of
-		// the account, like the username. The deployer passes it to
-		// fisherman as user.fullname (useradd --comment).
-		"full_name": primaryFullName(),
-	}
+	vault := vaultAccount(cfg, hash, primaryFullName())
 
 	// Every other Windows profile gets an account so its data has somewhere to
 	// land (#16). Deliberately NO password: we will not invent credentials for
@@ -115,15 +103,22 @@ func writeVault(cfg InstallConfig) error {
 	}
 
 	vaultPath := filepath.Join(wootcDir(), "install", "vault.json")
-	if err := os.WriteFile(vaultPath, data, 0o600); err != nil {
+	// Restrict the ACL (SYSTEM and Administrators only) while the file is still
+	// empty, so no other local user can read a secret in between.
+	if err := os.WriteFile(vaultPath, nil, 0o600); err != nil {
 		return fmt.Errorf("write vault.json: %w", err)
 	}
-
-	// Restrict ACL: only SYSTEM and Administrators
 	if err := restrictFileACL(vaultPath); err != nil {
-		// Non-fatal: ACL restriction is a defense-in-depth best-effort measure.
-		// The file is already in a directory only accessible to admins.
+		// A plaintext disk passphrase never goes into a file that others may read.
+		if _, secret := vault["luks_passphrase"]; secret {
+			_ = os.Remove(vaultPath)
+			return fmt.Errorf("restrict vault.json; the disk passphrase was not saved: %w", err)
+		}
+		// Non-fatal for a password hash: the restriction is best-effort there.
 		fmt.Fprintf(os.Stderr, "[wootc] warning: ACL restriction failed for vault.json: %v\n", err)
+	}
+	if err := os.WriteFile(vaultPath, data, 0o600); err != nil {
+		return fmt.Errorf("write vault.json: %w", err)
 	}
 
 	return nil

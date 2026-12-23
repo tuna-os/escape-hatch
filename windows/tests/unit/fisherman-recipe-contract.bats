@@ -47,6 +47,30 @@ deploy_fn() {
     for f in "$@"; do sed -n "/^$f() {/,/^}/p" "$DEPLOY"; done
 }
 
+# luks_block — the deploy.sh code that builds LUKS_JSON, for eval.
+luks_block() {
+    sed -n '/^# Build LUKS encryption JSON$/,/^# Build user JSON/p' "$DEPLOY"
+}
+
+@test "the recipe keeps a passphrase with a quote, a backslash and a newline exact" {
+    heredoc=$(sed -n '/^cat > "\$RECIPE" << EOF$/,/^EOF$/p' "$DEPLOY" | sed '1d;$d')
+    [ -n "$heredoc" ]
+    LOOP_DEV=/dev/loop0 FILESYSTEM=xfs COMPOSEFS=0 GENERIC_IMAGE=0 BOOTLOADER=grub2
+    IMAGE=ghcr.io/projectbluefin/bluefin:stable HOSTNAME=tunaos
+    USER_JSON='' BUNDLE_JSON='' SETTINGS_JSON=''
+    LUKS_PASSPHRASE=$'a"b\\c\n$HOME `id`'
+    for LUKS_TYPE in luks-passphrase none tpm2-luks; do
+        [ "$LUKS_TYPE" != tpm2-luks ] || LUKS_PASSPHRASE=''
+        eval "$(luks_block)"
+        eval "cat <<EOF
+$heredoc
+EOF" >"$TMP/recipe.json"
+        want='{type: $t}'
+        [ "$LUKS_TYPE" != luks-passphrase ] || want='{type: $t, passphrase: $p}'
+        jq -e --arg t "$LUKS_TYPE" --arg p "$LUKS_PASSPHRASE" ".encryption == $want" "$TMP/recipe.json"
+    done
+}
+
 @test "the pinned fisherman refuses the removed slurp fields (the check below is not vacuous)" {
     printf '%s\n' '{"disk": "/dev/sdz", "image": "ghcr.io/projectbluefin/bluefin:stable", "hostname": "wootc",' \
         '"slurp": {"source": "/mnt/windows"}, "slurpWallpapers": true}' >"$TMP/recipe.json"
@@ -61,7 +85,8 @@ deploy_fn() {
     heredoc=$(sed -n '/^cat > "\$RECIPE" << EOF$/,/^EOF$/p' "$DEPLOY" | sed '1d;$d')
     [ -n "$heredoc" ]
     LOOP_DEV=/dev/loop0 FILESYSTEM=xfs COMPOSEFS=0 GENERIC_IMAGE=0 BOOTLOADER=grub2
-    LUKS_JSON='"encryption": { "type": "luks-passphrase", "passphrase": "correct horse battery" }'
+    LUKS_TYPE=luks-passphrase LUKS_PASSPHRASE='correct "horse" \battery'
+    eval "$(luks_block)"
     IMAGE=ghcr.io/projectbluefin/bluefin:stable HOSTNAME=tunaos
     FLATPAKS_JSON='["org.mozilla.firefox"]'
     USER_JSON=',"user": { "username": "alex", "password": "$6$saltsalt$Ae0Ld4bIb0k2Q6bUp0sTQ0i7l1bS4q9dQ7g7mX9dDq1cX2e0l9n1lQ1g3zQ0r5Y6hF8vT4w2s1k0j9h8g7f6e5", "groups": ["wheel"] }'
@@ -72,7 +97,7 @@ deploy_fn() {
     eval "cat <<EOF
 $heredoc
 EOF" >"$TMP/recipe.json"
-    jq -e '.encryption.type == "luks-passphrase" and .user.username == "alex" and .keyboard.layout == "de"' "$TMP/recipe.json"
+    jq -e '.encryption.type == "luks-passphrase" and .encryption.passphrase == "correct \"horse\" \\battery" and .user.username == "alex" and .keyboard.layout == "de"' "$TMP/recipe.json"
     run recipe_problems "$TMP/recipe.json"
     [ "$status" -eq 0 ]
     [ -z "$output" ]

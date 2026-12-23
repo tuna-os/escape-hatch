@@ -10,7 +10,7 @@
 #   wootc.hostname=myhost                          (optional, default: tunaos)
 #   wootc.filesystem=xfs|btrfs|ext4                (optional, default: xfs for EL10, btrfs for Fedora)
 #   wootc.luks=none|luks-passphrase|tpm2-luks       (optional)
-#   wootc.luks-passphrase=...                        (optional)
+#   wootc.luks-passphrase=...                        (optional, manual runs only: the app puts it in vault.json)
 #   wootc.bootloader=grub2|systemd                   (optional)
 #   wootc.composefs=0|1                              (optional)
 #   wootc.require_bundle=1                           (optional, signed custom image: install only the app's checked bundle)
@@ -479,10 +479,7 @@ case "$LUKS_TYPE" in
     none|luks-passphrase|tpm2-luks|tpm2-luks-passphrase) ;;
     *) err "unsupported wootc.luks type: $LUKS_TYPE"; exit 1 ;;
 esac
-if [[ "$LUKS_TYPE" == *passphrase && -z "$LUKS_PASSPHRASE" ]]; then
-    err "$LUKS_TYPE requires wootc.luks-passphrase"
-    exit 1
-fi
+# The passphrase itself is checked after the vault is read (#604).
 
 if [[ -z "$IMAGE" ]]; then
     err "wootc.image= not set on kernel command line"
@@ -1205,7 +1202,7 @@ shred_vault() {
         sync -f "${1%/*}" 2>/dev/null || sync || true
         log "Shredded vault.json"
     else
-        err "  [WARN] could not remove vault.json; the password hash stays on the Windows volume"
+        err "  [WARN] could not remove vault.json; the password hash and any disk passphrase stay on the Windows volume"
     fi
 }
 
@@ -1239,6 +1236,13 @@ if [[ -n "$VAULT_PATH" ]]; then
         VAULT_DISTRO_NAME=$(jq -r '.distro_name // empty' "$VAULT_FILE" 2>/dev/null || true)
         # The Windows account's full name, for the account's GECOS field.
         VAULT_FULL_NAME=$(vault_full_name "$VAULT_FILE")
+        # The disk passphrase (#604). The "x" keeps trailing newlines, which
+        # $(...) strips.
+        VAULT_LUKS_PASSPHRASE=$(jq -j '.luks_passphrase // empty' "$VAULT_FILE" 2>/dev/null || true; printf x)
+        VAULT_LUKS_PASSPHRASE=${VAULT_LUKS_PASSPHRASE%x}
+        if [[ -n "$VAULT_LUKS_PASSPHRASE" ]]; then
+            LUKS_PASSPHRASE="$VAULT_LUKS_PASSPHRASE"
+        fi
         if [[ -n "$VAULT_HOSTNAME" ]]; then
             HOSTNAME="$VAULT_HOSTNAME"
         fi
@@ -1282,6 +1286,14 @@ MIRRORCONF
             log "Registry mirror '${WOOTC_MIRROR:-}' not reachable — pulling direct"
         fi
     fi
+fi
+
+if [[ "$LUKS_TYPE" == *passphrase && -z "$LUKS_PASSPHRASE" ]]; then
+    err "$LUKS_TYPE needs a disk passphrase, and vault.json has none; refusing to install."
+    err "Remove the installation in Windows, then install again."
+    splash_set "The disk passphrase for Linux is missing. Restarting into Windows - remove the installation and install again."
+    sleep 5 2>/dev/null || true
+    exit 1
 fi
 
 # What the Phase-2 boot menu calls the installed system. Branded installers
@@ -1999,14 +2011,10 @@ slurp_recipe_settings() {
 # (install_selected_flatpaks, SPEC §4.3).
 
 # Build LUKS encryption JSON
-LUKS_JSON='"encryption": { "type": "none" }'
-if [[ "$LUKS_TYPE" != "none" ]]; then
-    if [[ -n "$LUKS_PASSPHRASE" ]]; then
-        LUKS_JSON="\"encryption\": { \"type\": \"${LUKS_TYPE}\", \"passphrase\": \"${LUKS_PASSPHRASE}\" }"
-    else
-        LUKS_JSON="\"encryption\": { \"type\": \"${LUKS_TYPE}\" }"
-    fi
-fi
+# jq builds the object so a quote or backslash in the passphrase cannot break
+# the recipe.
+LUKS_JSON="\"encryption\": $(jq -cn --arg t "$LUKS_TYPE" --arg p "$LUKS_PASSPHRASE" \
+    '{type: $t} + (if $t == "none" or $p == "" then {} else {passphrase: $p} end)')"
 
 # Build user JSON if vault provided credentials.
 # groups: wheel ONLY. useradd --root consults just the target's /etc/group; on
