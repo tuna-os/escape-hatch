@@ -785,6 +785,29 @@
           "imageRef": "ghcr.io/razorfinos-org/razorfin-dx:stable"
         }
       }
+    },
+    {
+      "id": "kyanite",
+      "name": "Kyanite",
+      "description": "Fedora Kinoite with KDE Plasma, fuller video codecs and Flathub set up on first boot.",
+      "emoji": "🐧",
+      "base": "Fedora 45",
+      "desktop": "kde",
+      "desktopName": "KDE Plasma",
+      "family": "fedora",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/alyraffauf/kyanite:stable",
+          "status": "experimental",
+          "bootloader": "grub2",
+          "minDiskGiB": 35
+        },
+        "linux": {
+          "imageRef": "ghcr.io/alyraffauf/kyanite:stable"
+        }
+      },
+      "logo": "https://raw.githubusercontent.com/alyraffauf/kyanite/df49b591148196778b530469a6dd513ae0e6b8de/_img/kyanite-logo.png"
     }
   ]
 }

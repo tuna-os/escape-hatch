@@ -479,5 +479,21 @@
     "status": "experimental",
     "mokEnroll": "universalblue",
     "minDiskGiB": 45
+  },
+  {
+    "id": "kyanite",
+    "name": "Kyanite",
+    "emoji": "🐧",
+    "logo": "https://raw.githubusercontent.com/alyraffauf/kyanite/df49b591148196778b530469a6dd513ae0e6b8de/_img/kyanite-logo.png",
+    "base": "Fedora 45",
+    "desktop": "kde",
+    "desktopName": "KDE Plasma",
+    "imageRef": "ghcr.io/alyraffauf/kyanite:stable",
+    "description": "Fedora Kinoite with KDE Plasma, fuller video codecs and Flathub set up on first boot.",
+    "bootloader": "grub2",
+    "composeFs": false,
+    "family": "fedora",
+    "status": "experimental",
+    "minDiskGiB": 35
   }
 ]
