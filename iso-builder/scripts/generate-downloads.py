@@ -11,11 +11,11 @@ each one from its GHCR image or hands it to Media Writer.
     `version`, `size`, `signed` and `checksumsUrl` describe `url`, which is
     pinned to that release. `latestUrl` and `latestChecksumsUrl` follow
     releases/latest, so a release published after this deploy reaches the
-    page; never apply `version`, `size` or `signed` to them. They stay valid
-    between deploys because only media-writer-v* releases become latest
-    (.github/scripts/test_latest_release.py) and because only the files that
-    release.yml requires get one. They are left out when the release is not
-    the one GitHub marks as latest.
+    page; never apply `version`, `size` or `signed` to them. They are left out
+    unless GitHub's latest release is this release at deploy time, and only
+    the files that release.yml requires get one. `latest` is shared by every
+    release of the repository: when a release without the app files takes it
+    after a deploy, the latest links are 404s until the next deploy.
 
 A release list that cannot be read leaves the app out and prints a GitHub
 Actions warning: the page then offers fewer routes, never a dead link.
@@ -100,8 +100,8 @@ def media_writer_from_releases(releases: list, fetch=fetch_json, host: str = REL
 
 
 def add_latest_urls(writer: dict, latest: dict) -> None:
-    # The workflows keep releases/latest on the app. A person can still move
-    # it to another release, and then every latest link would be a 404.
+    # The repository has one `latest`, and windows-winui-preview.yml gives it to
+    # a full Windows release. Every latest link would then be a 404.
     tag = f"media-writer-v{writer['version']}"
     if latest.get("tag_name") != tag:
         print(f"::warning::releases/latest is {latest.get('tag_name')}, not {tag}; app links stay on {tag}")

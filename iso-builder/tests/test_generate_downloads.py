@@ -84,7 +84,8 @@ def test_no_latest_checksums_link_when_the_release_has_no_checksums(tmp_path, mo
 def test_no_latest_link_unless_github_latest_is_the_chosen_release(tmp_path, monkeypatch, capsys):
     # releases/latest is repository-wide: on another release the link is a 404.
     newest = release("media-writer-v1.2.0", ["TunaOS-Media-Writer-macOS.dmg", "SHA256SUMS"])
-    for latest in (release("bootc-migrate-v5", ["x.zip"]), OSError("503")):
+    # v1.0.0: windows-winui-preview.yml gives latest to a full Windows release.
+    for latest in (release("v1.0.0", ["TunaOS-Installer.exe"]), release("bootc-migrate-v5", ["x.zip"]), OSError("503")):
         writer = generate(tmp_path, monkeypatch, [newest], latest)
         assert "latestUrl" not in writer["assets"]["macos"]
         assert "latestChecksumsUrl" not in writer

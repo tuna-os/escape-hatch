@@ -429,11 +429,11 @@ jobs:
           } > NOTES.md
           cat NOTES.md
 
-      # A Windows release never becomes `latest`: releases/latest belongs to
-      # the app (media-writer-v*, release.yml), and the pages that link
-      # releases/latest/download/<app file> would get a 404. Its primary
-      # download, TunaOS-Installer.exe, is the native setup that
-      # winui-preview.yml attaches about an hour later, before winget.
+      # A full release does not become `latest` here. Its primary download,
+      # TunaOS-Installer.exe, is the native setup that winui-preview.yml
+      # attaches about an hour later, and releases/latest/download/... would
+      # 404 for that hour (v0.1.0-alpha.2). winui-preview.yml marks the
+      # release latest after the upload and then dispatches winget.
       - uses: softprops/action-gh-release@v3.0.4 # zizmor: ignore[superfluous-actions] replacing the release action would change how releases publish
         with:
           tag_name: ${{ steps.chan.outputs.tag }}
@@ -471,8 +471,8 @@ jobs:
       - name: Dispatch native setup packaging
         # The release has to exist before winui-preview.yml can fetch the
         # public half of artifact-public-key.hex. It builds and attaches the
-        # setup assets at this exact tag, then dispatches winget for a full
-        # release.
+        # setup assets at this exact tag, then makes a full release `latest`
+        # and dispatches winget.
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ steps.chan.outputs.tag }}

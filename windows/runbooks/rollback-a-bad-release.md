@@ -49,14 +49,11 @@ Mark the bad release as a prerelease:
 gh release edit <bad-tag> --repo tuna-os/media-writer --prerelease
 ```
 
-`releases/latest` belongs to Escape Hatch (`media-writer-v*`). Do not select a
-Windows release (`v*`): the download links of the app then give 404.
-Observe the result. If the bad release was an app release, explicitly select
-the last app release that passed its tests:
+Observe the result and explicitly select the full release that passed its tests:
 
 ```sh
 gh api repos/tuna-os/media-writer/releases/latest --jq '.tag_name, .prerelease'
-gh release edit media-writer-v<last-good-version> --repo tuna-os/media-writer --latest
+gh release edit <last-good-tag> --repo tuna-os/media-writer --latest
 gh api repos/tuna-os/media-writer/releases/latest --jq '.tag_name, .prerelease'
 ```
 
@@ -149,7 +146,7 @@ A release does not automatically update copies on users' disks.
 
 Keep each result with its timestamp, source, tag, and artifact identity:
 
-- [ ] The latest-release API returns the intended `media-writer-v*` tag, or records that no eligible fallback exists.
+- [ ] The latest-release API returns the intended tag for a full release, or records that no eligible fallback exists.
 - [ ] The intended good tag's `SHA256SUMS` and `SHA256SUMS.sig` download and verify against its trusted key.
 - [ ] Required boot files and branded installers match the authenticated hashes and their recorded gate evidence.
 - [ ] The bad tag has the intended metadata and asset availability; verify actual URLs, not only command status.

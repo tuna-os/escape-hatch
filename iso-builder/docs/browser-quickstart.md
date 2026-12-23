@@ -63,8 +63,7 @@ this file with `scripts/generate-downloads.py`. The script reads the GitHub
 releases, including the release's `SHA256SUMS` URL. The Windows first-launch
 warning links its published SHA-256 checksum text to that file. Its `prebuilt`
 section stays in the file and is always empty. If the script cannot read the
-releases, the page does not show the app route. Thus the page never links to a
-missing file.
+releases, the page does not show the app route.
 
 The app links use `latestUrl`, a `releases/latest/download/` address. A new
 Escape Hatch release thus reaches the page without a deploy. The checksum link
@@ -74,17 +73,18 @@ describe the pinned `url` of each asset. Use them only for `url`, not for
 `latestUrl`. Thus the page always shows the first-launch hint of macOS and
 Windows next to a latest link: a later release can have another signature.
 
-The page does not change between deploys, so two rules keep the latest
-addresses valid:
+The script writes a latest address only when both of these are true:
 
-- Only an Escape Hatch release (`media-writer-v*`) becomes the latest release
-  of this repository. The release workflows do this, and
-  `.github/scripts/test_latest_release.py` checks them.
-- Only a file that `release.yml` requires gets a `latestUrl`. The Flatpak for
-  aarch64 is optional, so its link stays pinned to a release that has it.
+- The release that it chose is the one that GitHub marks as latest at the
+  deploy. If it is not, the script leaves out both latest addresses and the
+  page uses the pinned ones.
+- `release.yml` requires the file. The Flatpak for aarch64 is optional, so its
+  link stays pinned to a release that has it.
 
-If the release is not the one that GitHub marks as latest at the deploy, the
-script leaves out both latest addresses and the page uses the pinned ones.
+The script checks this only at the deploy. This repository has one latest
+release for all its products, and a full Windows release (`v*`) also becomes
+latest. If that occurs after a deploy, the latest addresses give 404. Deploy
+again: the page then uses the pinned addresses.
 
 tunaos.org reads the same file from its download page, so
 `app/public/_headers` serves it (and `catalog-snapshot.json`) with

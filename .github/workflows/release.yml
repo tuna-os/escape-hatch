@@ -265,6 +265,4 @@ jobs:
           Verify downloads with SHA256SUMS. The other files are the boot files that the Windows app downloads. boot-SHA256SUMS lists them, signed with artifact-public-key.hex.
 
           $changes"
-          # --latest: releases/latest belongs to this app, and every page links
-          # it. Without the flag, GitHub decides by date and version.
-          gh release create "$TAG" --verify-tag --latest --title "$name $VERSION" --notes "$notes" ./*
+          gh release create "$TAG" --verify-tag --title "$name $VERSION" --notes "$notes" ./*
