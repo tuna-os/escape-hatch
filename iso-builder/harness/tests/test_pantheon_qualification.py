@@ -46,8 +46,13 @@ class FakeScreen:
 
 # ── Installer driving for Pantheon ──────────────────────────────────────────
 
-def test_pantheon_installer_driver_evidence_and_receipt(tmp_path):
-    """The installer driver writes walkthrough-pantheon.json and names pantheon driver."""
+@pytest.mark.parametrize("digest,measured", [(gd.BUNDLE_DIGEST, True), ("sha256:" + "0" * 64, False)])
+def test_pantheon_installer_driver_evidence_and_receipt(tmp_path, digest, measured):
+    """The installer driver writes walkthrough-pantheon.json and names pantheon driver.
+
+    Pantheon carries GNOME's Flatpak, so GNOME's measured list decides here too: an
+    unlisted bundle is walked and recorded, and still refused.
+    """
     screens = [
         GnomeFakeScreen('welcome', product='Gurnard'),
         GnomeFakeScreen('encryption', encrypted=True, product='Gurnard'),
@@ -76,7 +81,7 @@ def test_pantheon_installer_driver_evidence_and_receipt(tmp_path):
         str(tmp_path), "plain", tmp_path / "vnc.sock", capture,
         lambda *k: events.append(('key', k)),
         lambda p: events.append(('type', len(p))),
-        gd.BUNDLE_DIGEST, LUKS, "tuna-os/skipjack:gnome",
+        digest, LUKS, "tuna-os/skipjack:gnome",
         screen_factory=factory, pointer=pointer, sleep=lambda _: None,
         clock=lambda: 0.0, flavor="pantheon"
     )
@@ -87,7 +92,10 @@ def test_pantheon_installer_driver_evidence_and_receipt(tmp_path):
     assert evidence["driver"] == "pantheon-23e47c51"
     assert evidence["mode"] == "plain"
     assert evidence["completed"] is True
-    assert rc == 0
+    assert evidence["ui_contract_walked"] is True
+    assert evidence["bundle_measured"] is measured
+    assert rc == (0 if measured else 1)
+    assert evidence.get("error", "").startswith("unsupported installer bundle") is not measured
 
 
 # ── Initial Setup, greeter and session for Pantheon ─────────────────────────
