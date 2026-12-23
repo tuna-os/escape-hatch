@@ -26,8 +26,8 @@ in 180 seconds. On 2026-12-22, a later VM dispatch
 got past that stop. It did the move and returned to Windows, and then
 the uninstall in item 7 failed. The cause is not established. Items 4, 5
 and 7 remain unproven. Items 6 and 8 remain manual and not run. The
-[test checklist](#test-checklist) gives the status of each step. The MSI and the setup program stay the packages
-that persons install today.
+[test checklist](#test-checklist) gives the status of each step. The MSI
+and the setup program stay the packages that persons install today.
 
 ## What the package holds
 
@@ -173,6 +173,10 @@ release gate do not call it.
      both failed in `e2e/e2e`; the second run's cause is unknown.
      Run [50845409857](https://github.com/tuna-os/escape-hatch/actions/runs/50845409857)
      stopped before this step.
+     Run [51162146243](https://github.com/tuna-os/escape-hatch/actions/runs/51162146243)
+     got past the readiness stop, did the move and returned to Windows.
+     Its first recorded failure came later, in item 7. No person has
+     read its `PASS` line for this item yet, so the item stays unproven.
      The test accepts the `runas` elevation of the engine
      (`ConsentPromptBehaviorAdmin=0`). It does not show the UAC prompt on
      the secure desktop, so the prompt itself stays a manual check.
@@ -187,8 +191,12 @@ release gate do not call it.
      and [50775621352](https://github.com/tuna-os/escape-hatch/actions/runs/50775621352)
      both failed in `e2e/e2e`; the second run's cause is unknown.
      Run [50845409857](https://github.com/tuna-os/escape-hatch/actions/runs/50845409857)
-     stopped before this step. It reuses the
-     Phase-1 and Phase-2 checks of the E2E.
+     stopped before this step.
+     Run [51162146243](https://github.com/tuna-os/escape-hatch/actions/runs/51162146243)
+     got past the readiness stop, did the move and returned to Windows.
+     Its first recorded failure came later, in item 7. No person has
+     read its `PASS` line for this item yet, so the item stays unproven.
+     The item reuses the Phase-1 and Phase-2 checks of the E2E.
 6. **USB write.** In the USB installer mode, select a disposable USB
    device. The helper must ask for administrator rights, download the
    image and write the device. The device must start a test computer.
@@ -285,8 +293,9 @@ owner. `RELEASING.md` gives the steps.
   package](#how-the-app-checks-the-package)). Run
   [51162146243](https://github.com/tuna-os/escape-hatch/actions/runs/51162146243)
   on 2026-12-22 got past this stop. When an MSIX run misses readiness
-  again, a warning in the run gives the number of app and engine processes, the environment of the app
-  and the names of the files with no record.
+  again, a warning in the run gives the number of app and engine
+  processes, the environment of the app and the names of the files with no
+  record.
 - **VM dispatch of 2026-12-22: the uninstall did not report success.** Run
   [51162146243](https://github.com/tuna-os/escape-hatch/actions/runs/51162146243)
   got past the readiness stop, did the move and returned to Windows. The
@@ -295,9 +304,11 @@ owner. `RELEASING.md` gives the steps.
   established, because the run did not report the reason. The test now gives
   the uninstall 900 seconds, not 60. This is a precaution, not a proven fix.
   When the uninstall fails again, an error annotation in the run gives the
-  last lines of its output. The `FAIL` line of item 7 names each claim that
-  failed or that the test did not observe. Items 4, 5 and 7 remain unproven
-  until a person reads the `PASS` lines of a later run.
+  exit code of the guest call and the last lines of the output. The `FAIL`
+  line of item 7 names each claim that does not hold: `present` means that
+  the thing is still there, and `not-observed` means that the test has no
+  result for the claim. Items 4, 5 and 7 remain unproven until a person
+  reads the `PASS` lines of a run.
 - **Updates and the recovery tasks.** An update replaces the package
   folder. The recovery tasks do not point into that folder. When the
   engine arms a move, it copies itself to `C:\wootc\install` first. It

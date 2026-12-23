@@ -2742,7 +2742,7 @@ uninstall_check() {
         # The reason, where the run page shows it. The exit code matters when
         # the outer timeout (124) kills the client, which then prints nothing.
         un_why=$(printf '%s\n' "$un_out" | tr -d '\r' | sed '/^[[:space:]]*$/d' | tail -n 8)
-        printf '::error::Uninstall: no success report (guest call exit %s): %s\n' \
+        printf '::error::Uninstall: no success report from the guest call: exit=%s reason=%s\n' \
             "$un_rc" "$(wootc_annotation_field "${un_why:-no output from the guest}" 1500)"
         return 0
     fi

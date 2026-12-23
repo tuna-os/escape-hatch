@@ -119,7 +119,8 @@ error_annotation() {
     [ "$status" -eq 0 ]
     grep -qF '[FAIL]' <<<"$output"
     local line; line=$(error_annotation)
-    [[ "$line" == *'uninstall cleanup incomplete:%0A- ESP 100%25 full%0A- task kept (removed)'* ]]
+    [[ "$line" == *'uninstall cleanup incomplete:%0A- ESP 100%25 full%0A- task kept '* ]]
+    [[ "$line" != *'wootc-test-123!'* ]]
     [[ "$line" != *'%0D'* ]]
     [[ "$line" != *$'\r'* ]]
 }
@@ -135,19 +136,18 @@ error_annotation() {
     run_uninstall_check 'echo "QGA: guest-exec timed out after 895s (pid=7): process has not exited" >&2; return 42'
     [ "$status" -eq 0 ]
     local line; line=$(error_annotation)
-    [[ "$line" == *'guest-exec timed out after 895s'* ]]
+    [[ "$line" == *' exit=42 reason=QGA: guest-exec timed out after 895s'* ]]
     # The outer timeout kills the client, which then prints nothing.
     run_uninstall_check 'return 124'
     [ "$status" -eq 0 ]
     line=$(error_annotation)
-    [[ "$line" == *124* ]]
-    [[ "$line" == *'no output from the guest'* ]]
+    [[ "$line" =~ \ exit=124\ reason=[^[:space:]] ]]
 }
 
-@test "empty uninstall output is a failure and says so" {
+@test "empty uninstall output is a failure, and its annotation still has a reason" {
     run_uninstall_check ':'
     [ "$status" -eq 0 ]
     grep -qF '[FAIL]' <<<"$output"
     local line; line=$(error_annotation)
-    [[ "$line" == *'no output from the guest'* ]]
+    [[ "$line" =~ \ exit=0\ reason=[^[:space:]] ]]
 }

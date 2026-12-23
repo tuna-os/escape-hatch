@@ -269,24 +269,26 @@ msix_removal_proven() {
     printf '%s\n' "$out" | grep -qx 'msix-removal-done' || return 1
 }
 
-# The claims in the removal output $1 that msix_removal_proven refuses, as one
-# comma-separated line; nothing when every claim holds. A claim with no line in
-# the output is "not observed", which is not the same as "still there".
+# The claims in the removal output $1 that msix_removal_proven refuses, as
+# space-separated <claim>=<status> entries; nothing when every claim holds.
+# The status is "present" when the thing is still there, and "not-observed"
+# when the output has no line for the claim. The unit tests read these tokens.
 msix_removal_failures() {
-    local out="${1:-}" name good seen bad failed=""
+    local out="${1:-}" claim good seen status failed=""
     out="${out//$'\r'/}"
-    # name | line that proves the claim | line that shows it was looked at | failure
-    while IFS='|' read -r name good seen bad; do
+    # claim | line that proves the claim | line that shows it was looked at
+    while IFS='|' read -r claim good seen; do
         if printf '%s\n' "$out" | grep -qxE "$good"; then continue; fi
-        if ! printf '%s\n' "$out" | grep -qE "$seen"; then bad="not observed"; fi
-        failed+="${failed:+, }$name $bad"
+        status=not-observed
+        if printf '%s\n' "$out" | grep -qE "$seen"; then status=present; fi
+        failed+="${failed:+ }$claim=$status"
     done <<'CLAIMS'
-the package registration|msix-removed: registered=0|^msix-removed: registered=|still there
-the package folder|msix-folder: gone|^msix-folder: |still there
-the link scheme|msix-scheme: unresolved|^msix-scheme: |still there
-C:\wootc\install|wootc-state: install=absent state=.*|^wootc-state: install=|still there
-C:\wootc\state.json|wootc-state: install=.* state=absent|^wootc-state: .*state=|still there
-the done marker of the state query|msix-removal-done|^msix-removal-done|not observed
+registration|msix-removed: registered=0|^msix-removed: registered=
+package-folder|msix-folder: gone|^msix-folder:
+link-scheme|msix-scheme: unresolved|^msix-scheme:
+C:\wootc\install|wootc-state: install=absent state=.*|^wootc-state: install=
+C:\wootc\state.json|wootc-state: install=.* state=absent|^wootc-state: .* state=
+done-marker|msix-removal-done|^msix-removal-done$
 CLAIMS
     printf '%s' "$failed"
 }
