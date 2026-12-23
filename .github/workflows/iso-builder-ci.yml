@@ -4,15 +4,19 @@
 # Two tiers, deliberately split:
 #   e2e         — always runs, --grep-invert @full. Page load + inspect only,
 #                 ~2 min, no ISO written. This is the merge gate.
-#   full-matrix — dispatch-only, one cell per base variant, each actually
+#   full-matrix — dispatch-only, one cell per edition, each actually
 #                 building and validating a multi-GB ISO.
 #
 # @full itself is a *format* proof: it asserts size >100 MB and the ISO9660
 # CD001 magic at sector 16. The *boot* proof is the step chained behind it
-# in full-matrix, which installs each built ISO with LUKS under QEMU and
-# verifies the installed system reboots (harness/scripts/iso-e2e.sh). A green
-# full-matrix cell therefore means: built in the browser, installed with
-# full-disk encryption, and booted — not just "looks like an ISO".
+# in full-matrix (harness/scripts/iso-e2e.sh), and it differs per cell:
+#   qualify=true (the 76 TunaOS cells): the live medium boots under QEMU. An
+#     installer walkthrough also runs, but it is advisory and cannot fail the
+#     cell. A green cell does NOT prove an encrypted install or a reboot;
+#     only strict_roundtrip_test with strict_install_mode=both proves those.
+#   qualify=false (bluefin-dakota, aurora-stable): installed with LUKS, and
+#     the installed system reboots.
+# full-matrix-report joins all cells of a sweep into one dated table.
 # (Browser/CI boot parity history: tuna-os/tunaOS#673.)
 #
 # Historical context, now resolved: do not read a red cell here as expected.
@@ -33,8 +37,8 @@
 # Both were fixed in tacklebox's engine (tuna-os/tacklebox#156, closed), and
 # the local trackers #47/#48/#49 are closed with the roadmap rows complete.
 #
-# What is not established is that this job passes: verification is still
-# active (#126). Treat a failure as a new finding to diagnose, and still
+# Verification is still active (tuna-os/iso-builder#126). Treat a failure that
+# the report does not show as `gated` as a new finding to diagnose, and still
 # don't "fix" it by raising budgets, which measurement refuted the first time.
 name: CI
 # scripts/start-strict-runs.py reads the target of a dispatched run from this
@@ -118,8 +122,8 @@ on:
 # github.ref and still groups correctly for every trigger type.
 #
 # Dispatch runs get their own group keyed on run_id, so they neither cancel
-# nor get cancelled. A full-matrix sweep is ~40 min of deliberate,
-# hand-triggered work across nine cells, and under a shared branch key a
+# nor get cancelled. A full-matrix sweep is long, deliberate, hand-triggered
+# work: 78 cells, three at a time. Under a shared branch key a
 # single push to the PR wipes it out — that is exactly what happened to
 # run 30510986807, where six cells died mid-pull as "The operation was
 # canceled" and the sweep taught us nothing about those bases.
@@ -929,6 +933,23 @@ jobs:
             iso-builder/e2e/test-results/
           if-no-files-found: ignore
 
+      # Collect before cleanup removes e2e/test-results; the file lives directly
+      # under RUNNER_TEMP, which ci-cleanup does not own.
+      - name: summarize failure (before cleanup)
+        if: failure()
+        timeout-minutes: 2
+        env:
+          SLUG: ${{ matrix.edition.slug }}
+          OUTCOME_BROWSER_BUILD: ${{ steps.browser-build.outcome }}
+          OUTCOME_ISO_ARTIFACT: ${{ steps.iso-artifact.outcome }}
+          OUTCOME_ISO_ARTIFACT_UPLOAD: ${{ steps.iso-artifact-upload.outcome }}
+        run: |
+          python3 -I scripts/ci-failure-summary.py --slug "$SLUG" \
+            --step browser-build="$OUTCOME_BROWSER_BUILD" \
+            --step iso-artifact="$OUTCOME_ISO_ARTIFACT" \
+            --step iso-artifact-upload="$OUTCOME_ISO_ARTIFACT_UPLOAD" \
+            --out "$RUNNER_TEMP/failure-summary-$SLUG.txt"
+
       - name: cleanup (this cell's ISOs, harness output and browser profile)
         if: always()
         timeout-minutes: 3
@@ -939,6 +960,19 @@ jobs:
             just ci-cleanup
           else
             echo "just was never installed in this job; nothing was created"
+          fi
+
+      # Last step: the final log lines before post-job cleanup name the failure.
+      - name: report failure summary
+        if: failure()
+        timeout-minutes: 2
+        env:
+          SLUG: ${{ matrix.edition.slug }}
+        run: |
+          f="$RUNNER_TEMP/failure-summary-$SLUG.txt"
+          if [ -f "$f" ]; then
+            cat "$f"
+            echo "::error title=$SLUG failed::$(sed -e 's/%/%25/g' "$f" | sed -z 's/\n/%0A/g')"
           fi
 
   # One cell per base variant — the editions the picker actually offers.
@@ -961,9 +995,8 @@ jobs:
   # that up when the change reaches main (deploy job), so a dispatch from a
   # PR branch that predates the deployed allowlist will 403 on these two.
   # At ~3.1 GB (dakota) and ~3.6 GB (aurora) of compressed layers they sit
-  # in the same size band as yellowfin:gnome/bonito:kde, so expect the same
-  # two engine bugs above to bite until tacklebox#156 lands — the cells are
-  # still worth having, as the baseline that turns green first.
+  # in the same size band as yellowfin:gnome/bonito:kde, so they
+  # exercise the engine at the same scale.
   #
   # Dispatch-only: each cell pulls a multi-GB image and writes a multi-GB
   # ISO, so this is not a per-push gate.
@@ -1164,6 +1197,7 @@ jobs:
       # sudo-executed here comes from another repository (iso-builder#117).
 
       - name: verify guest under QEMU (${{ matrix.edition.slug }})
+        id: verify-guest
         if: github.event.inputs.strict_roundtrip_test != 'true' && github.event.inputs.pair != 'true'
         timeout-minutes: 25
         env:
@@ -1416,6 +1450,7 @@ jobs:
             !${{ runner.temp }}/luks-verify-*/*.qcow2
             !${{ runner.temp }}/luks-verify-*/swtpm/
             !${{ runner.temp }}/luks-verify-*/vsock-ssh-key*
+            !${{ runner.temp }}/luks-verify-*/**/*.sock
           if-no-files-found: ignore
 
       # The spec writes one browser-half QualificationEvidence v1 file
@@ -1441,7 +1476,68 @@ jobs:
           path: iso-builder/e2e/test-results/qual-evidence-${{ matrix.edition.slug }}*.json
           if-no-files-found: error
 
-      # Last step, after every upload that reads test-results/ and luks-verify-*/:
+      # One small JSON per cell for full-matrix-report. After every step that
+      # can turn the cell red, and before cleanup removes luks-verify-*/.
+      - name: write cell result
+        if: ${{ always() && github.event.inputs.strict_roundtrip_test != 'true' && github.event.inputs.pair != 'true' }}
+        timeout-minutes: 2
+        env:
+          SLUG: ${{ matrix.edition.slug }}
+          EDITION_REF: ${{ matrix.edition.ref }}
+          EDITION_BASE: ${{ matrix.edition.base }}
+          QUALIFY: ${{ matrix.edition.qualify }}
+          OUTCOME_BROWSER_BUILD: ${{ steps.browser-build.outcome }}
+          OUTCOME_VERIFY_GUEST: ${{ steps.verify-guest.outcome }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          python3 -I scripts/full-matrix-report.py cell \
+            --slug "$SLUG" --ref "$EDITION_REF" --base "$EDITION_BASE" --qualify "$QUALIFY" \
+            --browser-build "$OUTCOME_BROWSER_BUILD" --verify-guest "$OUTCOME_VERIFY_GUEST" \
+            --job-status "$JOB_STATUS" --harness-output "$RUNNER_TEMP/luks-verify-$SLUG" \
+            --run-id "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" --sha "$GITHUB_SHA" \
+            --out "$RUNNER_TEMP/cell-result-$SLUG.json"
+
+      - name: upload cell result
+        if: ${{ always() && github.event.inputs.strict_roundtrip_test != 'true' && github.event.inputs.pair != 'true' }}
+        timeout-minutes: 5
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: cell-result-${{ matrix.edition.slug }}-run${{ github.run_id }}-a${{ github.run_attempt }}
+          path: ${{ runner.temp }}/cell-result-${{ matrix.edition.slug }}.json
+          if-no-files-found: error
+
+      # Collect before cleanup removes e2e/test-results; the file lives directly
+      # under RUNNER_TEMP, which ci-cleanup does not own.
+      - name: summarize failure (before cleanup)
+        if: failure()
+        timeout-minutes: 2
+        env:
+          SLUG: ${{ matrix.edition.slug }}
+          OUTCOME_BROWSER_BUILD: ${{ steps.browser-build.outcome }}
+          OUTCOME_VERIFY_GUEST: ${{ steps.verify-guest.outcome }}
+          OUTCOME_ISO_ARTIFACT: ${{ steps.iso-artifact.outcome }}
+          OUTCOME_ISO_ARTIFACT_UPLOAD: ${{ steps.iso-artifact-upload.outcome }}
+          OUTCOME_HOSTED_DISK_CHECK: ${{ steps.hosted-disk-check.outcome }}
+          OUTCOME_ISO_ROUNDTRIP: ${{ steps.iso-roundtrip.outcome }}
+          OUTCOME_SAME_BYTE_INPUTS: ${{ steps.same-byte-inputs.outcome }}
+          OUTCOME_STRICT_GUEST: ${{ steps.strict-guest.outcome }}
+          OUTCOME_QUALIFICATION_RECEIPT: ${{ steps.qualification-receipt.outcome }}
+          OUTCOME_ATTEST_RECEIPT: ${{ steps.attest-receipt.outcome }}
+        run: |
+          python3 -I scripts/ci-failure-summary.py --slug "$SLUG" \
+            --step browser-build="$OUTCOME_BROWSER_BUILD" \
+            --step verify-guest="$OUTCOME_VERIFY_GUEST" \
+            --step iso-artifact="$OUTCOME_ISO_ARTIFACT" \
+            --step iso-artifact-upload="$OUTCOME_ISO_ARTIFACT_UPLOAD" \
+            --step hosted-disk-check="$OUTCOME_HOSTED_DISK_CHECK" \
+            --step iso-roundtrip="$OUTCOME_ISO_ROUNDTRIP" \
+            --step same-byte-inputs="$OUTCOME_SAME_BYTE_INPUTS" \
+            --step strict-guest="$OUTCOME_STRICT_GUEST" \
+            --step qualification-receipt="$OUTCOME_QUALIFICATION_RECEIPT" \
+            --step attest-receipt="$OUTCOME_ATTEST_RECEIPT" \
+            --out "$RUNNER_TEMP/failure-summary-$SLUG.txt"
+
+      # After every upload that reads test-results/ and luks-verify-*/:
       # remove what this cell created and nothing else (its multi-GB ISOs under
       # RUNNER_TEMP, the root-owned harness output with its qcow2 disks, the
       # run-scoped browser profile) and stop any QEMU/swtpm/Chromium still
@@ -1458,6 +1554,68 @@ jobs:
           else
             echo "just was never installed in this job; nothing was created"
           fi
+
+      # Last step: the final log lines before post-job cleanup name the failure.
+      - name: report failure summary
+        if: failure()
+        timeout-minutes: 2
+        env:
+          SLUG: ${{ matrix.edition.slug }}
+        run: |
+          f="$RUNNER_TEMP/failure-summary-$SLUG.txt"
+          if [ -f "$f" ]; then
+            cat "$f"
+            echo "::error title=$SLUG failed::$(sed -e 's/%/%25/g' "$f" | sed -z 's/\n/%0A/g')"
+          fi
+
+  # One dated table for the whole sweep (tuna-os/iso-builder#126): every planned
+  # edition, also the ones whose cell failed or left no result. always(),
+  # because a cancelled sweep needs its table too. Read-only, and green once the
+  # table exists, because the cells themselves carry the red. Editions that the
+  # catalog does not qualify are refused by the app, so the table shows them as
+  # `gated`.
+  full-matrix-report:
+    needs: [full-plan, full-matrix]
+    if: ${{ always() && github.event_name == 'workflow_dispatch' && github.event.inputs.run_full == 'true' && github.event.inputs.strict_roundtrip_test != 'true' && github.event.inputs.pair != 'true' && needs.full-plan.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: download cell results
+        uses: actions/download-artifact@v8.0.2
+        with:
+          pattern: cell-result-*
+          path: iso-builder/cell-results
+
+      - name: write the result table
+        if: always()
+        env:
+          EDITIONS: ${{ needs.full-plan.outputs.editions }}
+          DIAGNOSTIC_UNQUALIFIED: ${{ github.event.inputs.diagnostic_unqualified }}
+        run: |
+          printf '%s' "$EDITIONS" > "$RUNNER_TEMP/plan.json"
+          python3 -I scripts/full-matrix-report.py report \
+            --plan "$RUNNER_TEMP/plan.json" --cells cell-results \
+            --catalog app/public/catalog-snapshot.json \
+            --diagnostic-unqualified "$DIAGNOSTIC_UNQUALIFIED" \
+            --run-id "$GITHUB_RUN_ID" --sha "$GITHUB_SHA" \
+            --markdown full-matrix-report/full-matrix-report.md \
+            --json full-matrix-report/full-matrix-report.json
+          tee -a "$GITHUB_STEP_SUMMARY" < full-matrix-report/full-matrix-report.md
+
+      - name: upload the result table
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: full-matrix-report-run${{ github.run_id }}-a${{ github.run_attempt }}
+          path: iso-builder/full-matrix-report/
+          retention-days: 90
+          if-no-files-found: error
 
   deploy:
     needs: [e2e, wasm, node-tests]
