@@ -339,6 +339,27 @@ func TestRetireHealthyInstallKeepsItsRecordUntilTheCleanupIsDone(t *testing.T) {
 	}
 }
 
+// #683: a recovery key that is still staged after a healthy boot may be the
+// only copy Linux has, and no record tells Windows otherwise. It must stay.
+func TestRetireHealthyInstallKeepsTheBitLockerKey(t *testing.T) {
+	root := t.TempDir()
+	writeTestVault(t, root)
+	writeStateAt(filepath.Join(root, "state.json"), StateHealthy, "", "")
+	key := filepath.Join(root, "install", "bitlocker-key.txt")
+	if err := os.WriteFile(key, []byte("key"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := retireHealthyInstallIn(root, func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(key); err != nil || string(b) != "key" {
+		t.Errorf("the key the bridge may need is gone: %q, %v", b, err)
+	}
+	if !vaultMissingIn(root) {
+		t.Error("the vault is left")
+	}
+}
+
 func TestFriendlySplashMessageForPhase(t *testing.T) {
 	phases := []string{
 		"ntfs-mounted",

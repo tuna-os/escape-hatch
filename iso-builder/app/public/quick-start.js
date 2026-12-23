@@ -68,7 +68,7 @@
   loaded.then(() => {
     const asset = appAsset();
     if (!asset || !$q('fallback-app')) return;
-    Object.assign($q('fallback-app-link'), { href: asset.url, textContent: `${APP_NAME} for ${OS_NAMES[OS.id]}` });
+    Object.assign($q('fallback-app-link'), { href: appUrl(asset), textContent: `${APP_NAME} for ${OS_NAMES[OS.id]}` });
     $q('fallback-app').hidden = false;
   });
   $q('quick-back').hidden = !offered;
@@ -174,8 +174,19 @@
   const installerForLeaf = (leaf) => leaf ? globalThis.TboxWriteMedium?.installerForEntry?.(leaf.entry) ?? null : null;
   const prebuiltFor = (leaf) => leaf && downloads.prebuilt[`${leaf.entry.target.variant}-${leaf.entry.target.flavor}`];
   function appAsset() { return (OS.asset && downloads.mediaWriter?.assets?.[OS.asset]) || null; }
+  // latestUrl follows new releases between deploys. downloads.json's version,
+  // size and signed describe the pinned url, so do not apply them to this link.
+  function appUrl(asset) { return asset.latestUrl || asset.url; }
+  // The checksums of the release appUrl() downloads, never of another one.
+  function appChecksumsUrl(asset) {
+    return asset.latestUrl ? downloads.mediaWriter.latestChecksumsUrl : downloads.mediaWriter.checksumsUrl;
+  }
+  // Only a release's signing.json can say that the OS trusts its app. What a
+  // later release is signed with is not known here.
+  function appIsTrusted(asset) { return !asset.latestUrl && asset.signed === true; }
   // tunaos-media-writer:// links open the app from 0.2.0 on; an older app
-  // registers no handler, and the browser drops the link without a word.
+  // registers no handler, and the browser drops the link without a word. The
+  // pinned version is enough here: a later release opens the links too.
   const DEEP_LINK_SINCE = [0, 2, 0];
   function appOpensLinks() {
     const parts = String(downloads.mediaWriter?.version || '').split(/[.-]/).slice(0, 3).map(Number);
@@ -245,7 +256,7 @@
     other.append('Also for ');
     rest.forEach(([key, value], index) => {
       if (index) other.append(' · ');
-      const link = Object.assign(document.createElement('a'), { href: value.url, textContent: assetLabel(key) });
+      const link = Object.assign(document.createElement('a'), { href: appUrl(value), textContent: assetLabel(key) });
       other.append(link);
     });
     if (asset) other.append('.');
@@ -406,7 +417,7 @@
     $q('quick-app-title').hidden = primary;
     if (primary) $q('quick-app-reason').textContent = qualified(leaf) && legacyBlockReason() ? legacyBlockReason() : 'This one can’t be built in a browser yet.';
     $q('quick-app-download').textContent = `Get ${APP_NAME} for ${OS_NAMES[OS.id]}`;
-    $q('quick-app-download').href = asset.url;
+    $q('quick-app-download').href = appUrl(asset);
     const links = appOpensLinks();
     $q('quick-app-links').hidden = !leaf;
     $q('quick-app-open').hidden = !links;
@@ -416,14 +427,13 @@
       ? 'Already installed? Open in Media Writer. Otherwise install it, then choose Open in Media Writer again.'
       : 'Install it, then pick this desktop in the app, or choose Open build request… with the file above.';
     appLinks(asset);
-    // Only the release's signing.json can say the OS trusts the app.
-    const hint = asset.signed === true ? '' : FIRST_LAUNCH_HINTS[OS.id] || '';
+    const hint = appIsTrusted(asset) ? '' : FIRST_LAUNCH_HINTS[OS.id] || '';
     const hintElement = $q('quick-app-hint');
     const checksumText = 'published SHA-256 checksum';
     const hintParts = hint.split(checksumText);
-    if (OS.id === 'windows' && downloads.mediaWriter?.checksumsUrl && hintParts.length === 2) {
+    if (OS.id === 'windows' && appChecksumsUrl(asset) && hintParts.length === 2) {
       const checksumLink = Object.assign(document.createElement('a'), {
-        href: downloads.mediaWriter.checksumsUrl,
+        href: appChecksumsUrl(asset),
         textContent: checksumText,
       });
       hintElement.replaceChildren(hintParts[0], checksumLink, hintParts[1]);
@@ -614,7 +624,7 @@
 
   function buildOnComputer() {
     const asset = appAsset();
-    if (asset) { location.assign(asset.url); return; }
+    if (asset) { location.assign(appUrl(asset)); return; }
     leaveQuick();
     renderFallbackCard(currentOp, 'Build this image on your own computer.');
     $q('fallbackcard').scrollIntoView({ block: 'start' });
