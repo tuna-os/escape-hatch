@@ -44,7 +44,7 @@ defaults:
 
 jobs:
   build-and-boot:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     # p95 30.3 min (26 jobs, 2026-11-22..2026-12-22). Kept above 1.5x p95: with a
     # slow Fedora mirror the build alone was not done after 46 min (run 50958855637), and
     # the install wait after it is up to 60.
