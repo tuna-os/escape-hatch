@@ -40,6 +40,14 @@ MSIX_USER_OUT=""
 # shellcheck disable=SC2034 # Read by gui_native_observe_integrity (gui-native.sh).
 MSIX_ITEM4_DONE=false
 
+# msix_record N STATUS: keeps a result for the failure annotation
+# (wootc_msix_checklist_summary, result-runner.sh). It is only a report: an
+# error here changes nothing in the run.
+msix_record() {
+    [ -n "${WOOTC_MSIX_CHECKLIST:-}" ] || return 0
+    { printf '%s=%s\n' "$1" "$2" >> "$WOOTC_MSIX_CHECKLIST"; } 2>/dev/null || true
+}
+
 # msix_item PASS|FAIL|NOT_RUN N MESSAGE: one checklist line.
 msix_item() {
     local status="$1" item="$2" message status_line annotation_type annotation
@@ -51,6 +59,7 @@ msix_item() {
         NOT_RUN) status_line="NOT RUN: checklist item $item: $message"; annotation_type=notice ;;
         *) return 1 ;;
     esac
+    msix_record "$item" "$status"
     annotation="$message"
     annotation="${annotation//'%'/'%25'}"
     annotation="${annotation//$'\r'/'%0D'}"
@@ -454,8 +463,8 @@ msix_usb_check() {
 msix_not_run_items() {
     msix_item NOT_RUN 3 "the tunaos-media-writer link is proven by the windows-msix-spike install job on a hosted runner, not repeated in the VM"
     # With --msix-usb-write, msix_usb_check printed the line of item 6.
-    [ "${MSIX_USB_WRITE:-false}" = true ] || printf 'NOT RUN: manual checklist item 6: the helper writes a real USB device, and the device starts a computer (the VM has no USB stick to sacrifice)\n'
-    [ "${MSIX_UPDATE:-false}" = true ] || printf 'NOT RUN: manual checklist item 8: a higher-version package installed over this one, then the recovery task paths checked (needs --msix-update, the update_check input of windows-e2e-msix.yml; see "Updates and the recovery tasks" under Open problems in windows/docs/msix.md)\n'
+    [ "${MSIX_USB_WRITE:-false}" = true ] || { msix_record 6 NOT_RUN; printf 'NOT RUN: manual checklist item 6: the helper writes a real USB device, and the device starts a computer (the VM has no USB stick to sacrifice)\n'; }
+    [ "${MSIX_UPDATE:-false}" = true ] || { msix_record 8 NOT_RUN; printf 'NOT RUN: manual checklist item 8: a higher-version package installed over this one, then the recovery task paths checked (needs --msix-update, the update_check input of windows-e2e-msix.yml; see "Updates and the recovery tasks" under Open problems in windows/docs/msix.md)\n'; }
 }
 
 # PowerShell for the stage script: sets $msix and, for an MSIX install, counts

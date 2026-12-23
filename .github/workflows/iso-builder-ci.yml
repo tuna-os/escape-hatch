@@ -284,9 +284,6 @@ jobs:
     if: ${{ !cancelled() && github.event_name != 'workflow_dispatch' && (needs.changes.result != 'success' || needs.changes.outputs.native == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    permissions:
-      contents: read
-      id-token: write # Codecov OIDC upload
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -331,13 +328,14 @@ jobs:
         working-directory: iso-builder/native
         run: go tool cover -func coverage.out
 
-      - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@v7.1.1
+      # native-coverage sends it to Codecov, so this job needs no OIDC token.
+      - name: upload coverage for native-coverage
+        uses: actions/upload-artifact@v7.0.2
         with:
-          files: iso-builder/native/coverage.out
-          # OIDC instead of a stored CODECOV_TOKEN secret; the job grants id-token: write.
-          use_oidc: true
-          fail_ci_if_error: false
+          name: native-coverage
+          path: iso-builder/native/coverage.out
+          if-no-files-found: error
+          retention-days: 1
 
       - name: go build
         working-directory: iso-builder/native
@@ -377,6 +375,32 @@ jobs:
         with:
           path: ~/.cache/go-build
           key: ${{ steps.go-build.outputs.cache-primary-key }}
+
+  # The only job here that gets an OIDC token on a pull request. It has no run
+  # step: native-linux, which installs packages and runs the tests, has no token.
+  native-coverage:
+    needs: native-linux
+    if: ${{ !cancelled() && needs.native-linux.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write # Codecov OIDC upload
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: native-coverage
+          path: iso-builder/native
+      - name: Upload coverage to Codecov
+        uses: codecov/codecov-action@v7.1.1
+        with:
+          files: iso-builder/native/coverage.out
+          # OIDC instead of a stored CODECOV_TOKEN secret.
+          use_oidc: true
+          fail_ci_if_error: false
 
   native-windows:
     # Dispatch is the full-matrix entry point, and a matrix sweep has no
@@ -636,7 +660,7 @@ jobs:
           cache-dependency-path: iso-builder/e2e/package-lock.json
 
       - name: Cache Playwright browsers
-        uses: actions/cache@v6.1.0
+        uses: actions/cache/restore@v6.1.0
         id: playwright-cache
         with:
           path: ~/.cache/ms-playwright
@@ -671,6 +695,15 @@ jobs:
             iso-builder/e2e/playwright-report/
             iso-builder/e2e/test-results/
           if-no-files-found: warn
+
+      # Only a push to main saves the browsers, so no pull request stores a copy
+      # or writes a cache that main restores.
+      - name: save Playwright browsers
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.playwright-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ steps.playwright-cache.outputs.cache-primary-key }}
 
       # Last, after the uploads above have read test-results/: remove this run's
       # browser profile and Playwright output (`just ci-cleanup`, scoped to this
@@ -816,7 +849,7 @@ jobs:
           cache-dependency-path: iso-builder/e2e/package-lock.json
 
       - name: Cache Playwright browsers
-        uses: actions/cache@v6.1.0
+        uses: actions/cache/restore@v6.1.0
         timeout-minutes: 5
         id: playwright-cache
         with:
@@ -1128,7 +1161,7 @@ jobs:
 
       - name: Cache Playwright browsers
         if: needs.full-gpu-build.result != 'success'
-        uses: actions/cache@v6.1.0
+        uses: actions/cache/restore@v6.1.0
         timeout-minutes: 5
         id: playwright-cache
         with:
@@ -1616,6 +1649,32 @@ jobs:
           path: iso-builder/full-matrix-report/
           retention-days: 90
           if-no-files-found: error
+
+  # Report-only copy-paste detector: lists jscpd clones that have a side in a
+  # file this pull request changed, in the job log and step summary. It never
+  # fails and no job needs it, because clone counts move whenever code moves.
+  # Configuration is .jscpd.json; logic is scripts/clone-report.py, called
+  # directly so that the job installs no package for `just clone-report`.
+  clone-report:
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: 26
+      - name: report clones touching this change
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 scripts/clone-report.py
 
   deploy:
     needs: [e2e, wasm, node-tests]

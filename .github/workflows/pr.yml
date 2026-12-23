@@ -71,6 +71,7 @@ jobs:
           - '.github/workflows/catalog.yml'
         govulncheck:
           - 'helper/**'
+          - 'iso-builder/native/**'
           - 'iso-builder/safedrives/**'
           - 'windows/app/**'
           - 'windows/slurp/**'
@@ -367,7 +368,7 @@ jobs:
       (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
       (needs.changes.outputs.detected != 'true' || contains(needs.changes.outputs.changes, '"iso-builder-ci"'))
     permissions:
-      # The ceiling for the called workflow: native-linux and full-matrix
+      # The ceiling for the called workflow: native-coverage and full-matrix
       # declare these. full-matrix is dispatch-only and never runs here.
       contents: read
       id-token: write

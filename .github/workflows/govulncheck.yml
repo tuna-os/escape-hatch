@@ -1,7 +1,8 @@
 name: govulncheck
 
 # Known-vulnerability scan of the Go programs that a release ships: the
-# helper (Linux Flatpak, Windows MSI, macOS app) and the Windows engine.
+# helper (Linux Flatpak, Windows MSI, macOS app), the Windows engine and the
+# ISO builder desktop app.
 # Each job installs the Go release that the module's go.mod names, as the
 # release jobs do, so a go line that names a release with advisories fails
 # here. The weekly run catches advisories published after the last merge.
@@ -11,6 +12,7 @@ on:
     branches: [main]
     paths:
       - helper/**
+      - iso-builder/native/**
       - iso-builder/safedrives/**
       - windows/app/**
       - windows/slurp/**
@@ -43,6 +45,7 @@ jobs:
           - { module: helper, goos: windows }
           - { module: helper, goos: darwin }
           - { module: windows/app, goos: windows }
+          - { module: iso-builder/native, goos: linux }
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -52,6 +55,15 @@ jobs:
         with:
           go-version-file: ${{ matrix.module }}/go.mod
           cache: false
+
+      # The scan type-checks the cgo packages of Fyne, which need these headers.
+      - name: Install the GUI toolkit packages
+        if: matrix.module == 'iso-builder/native'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libgl1-mesa-dev xorg-dev libxxf86vm-dev \
+            libwayland-dev libxkbcommon-dev
 
       - name: Install govulncheck
         run: go install golang.org/x/vuln/cmd/govulncheck@v1.9.0

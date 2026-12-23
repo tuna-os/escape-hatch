@@ -167,6 +167,7 @@ workflows:
         - 'actions/checkout@v7.0.1'
     '.github/workflows/windows-e2e-msix.yml': []
     '.github/workflows/windows-e2e-nightly.yml': []
+    '.github/workflows/windows-e2e-own-kernel.yml': []
     '.github/workflows/windows-e2e-snapshot.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/upload-artifact@v7.0.2'

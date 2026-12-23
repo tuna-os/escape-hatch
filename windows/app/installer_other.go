@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"math"
 	"os"
 	"runtime"
 	"time"
@@ -79,6 +80,9 @@ func setupESP(cfg InstallConfig, changed func(string)) error {
 	changed(HostChangeStartupFiles)
 	return nil
 }
+
+// The dev build has no EFI system partition to measure: the check is off.
+func espSpaceForPhase2() (int64, error) { return math.MaxInt64, nil }
 func configureBCD(cfg InstallConfig, changed func(string)) error {
 	changed(HostChangeStartupEntry)
 	return nil
