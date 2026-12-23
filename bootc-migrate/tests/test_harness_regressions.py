@@ -1184,9 +1184,10 @@ class FailureTriageAnnotations(unittest.TestCase):
     """The triage step shows the failing assertions on the check run."""
 
     PREFIX = "::error title=E2E assertion::"
+    WORKFLOWS = ("bootc-migrate-e2e-tests.yml", "bootc-migrate-e2e-single.yml")
 
-    def run_triage(self, log):
-        workflow = (ROOT.parent / ".github/workflows/bootc-migrate-e2e-tests.yml").read_text()
+    def run_triage(self, workflow_name, log):
+        workflow = (ROOT.parent / ".github/workflows" / workflow_name).read_text()
         step = workflow.split("- name: Failure triage into job summary\n", 1)[1]
         step = step.split("\n      - name:", 1)[0]
         script = textwrap.dedent(step.split("run: |\n", 1)[1])
@@ -1235,12 +1236,13 @@ class FailureTriageAnnotations(unittest.TestCase):
             ("neither", b"hung\n", []),
             ("no log", None, []),
         ]
-        for label, log, expected in cases:
-            with self.subTest(label):
-                out, summary = self.run_triage(log)
-                self.assertEqual(out, [self.PREFIX + line for line in expected])
-                self.assertIn("cell", summary)
-                self.assertNotIn(self.PREFIX, summary)
+        for workflow in self.WORKFLOWS:
+            for label, log, expected in cases:
+                with self.subTest(label, workflow=workflow):
+                    out, summary = self.run_triage(workflow, log)
+                    self.assertEqual(out, [self.PREFIX + line for line in expected])
+                    self.assertIn("cell", summary)
+                    self.assertNotIn(self.PREFIX, summary)
 
 
 class SlowAppInstall(unittest.TestCase):
