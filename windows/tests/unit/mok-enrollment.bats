@@ -19,7 +19,7 @@ E2E=tests/e2e/run-e2e.sh
     grep -q 'mmx64.efi' ../.github/workflows/windows-release.yml
     grep -q 'mmx64.efi' "$E2E"
     grep -q 'mmx64.efi' tests/e2e/setup-wootc.ps1
-    grep -q '"mmx64.efi"' app/deployer_windows.go
+    grep -q '"mmx64.efi"' app/artifact_manifest.go
     grep -q '"mmx64.efi", filepath.Join("EFI", "fedora", "mmx64.efi"), true' app/installer_esp.go
     # ...and the ownership guard knows about the new destination, or the
     # reinstall path would refuse its own file as another OS's.

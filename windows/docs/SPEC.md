@@ -554,17 +554,23 @@ Phase 3 (`wootc-go-native`) takes the first comma subfield of the Phase-2
 account's GECOS field, applies the same rule and copies it to the native
 install's account.
 
-The installer also reads the Windows time zone, UI language and keyboard
-layout into `\wootc\install\slurp\slurp.json` (`timezone`, `language`,
-`keyboardLayout`). The deployer gives them to fisherman as the recipe
+The installer also reads the Windows UI language and keyboard layout into
+`\wootc\install\locale.json` (`schemaVersion`, `language`,
+`keyboardLayout`) and the time zone into `clock.json` (below), on every
+install. With Windows-Style Mode on, `\wootc\install\slurp\slurp.json` has
+the same three values, and they win. The deployer gives them to fisherman as the recipe
 fields `timezone`, `locale` and `keyboard`. It changes the BCP-47 language
 tag to a glibc locale: `en-US` becomes `en_US.UTF-8`, and a tag without a
 region gets the main region of its language (`ja` becomes `ja_JP.UTF-8`).
+A keyboard layout that types no Latin letters gets `us` before it (`ru`
+becomes `us,ru`), so that a Latin password can be typed at the login screen.
+`us` is first because fisherman takes the console keymap, which the disk
+passphrase prompt uses, from the first layout.
 fisherman writes `/etc/localtime`, `/etc/locale.conf`, `/etc/vconsole.conf`
 and the X11 keyboard file in the deployment's `/etc`. The deployer leaves
 out a value that fisherman's recipe rules refuse, and logs it, because one
-refused value stops the whole install. Without `slurp.json`, the time zone
-comes from `clock.json` (below) and the image's other settings stay.
+refused value stops the whole install. The image's setting stays for a value
+that Windows did not name.
 
 When the user moves to a native disk (Phase 3), `wootc-go-native` gives
 fisherman the settings of the Phase-2 system. These are its hostname

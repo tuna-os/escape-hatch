@@ -142,6 +142,21 @@ try {
     if (-not $failed -or [IO.File]::ReadAllText($foreign) -ne 'foreign-bytes' -or -not [IO.File]::Exists($owned)) { throw 'Companion preflight did not preserve foreign data and owned state' }
     Write-Output 'PASS actual temporary companion foreign sibling preserves all bytes'
     [IO.File]::Delete($foreign)
+    # The Wi-Fi export directory is made on every install. Its files hold
+    # passwords and block removal; the empty directory does not.
+    $wifi=Join-Path $temporary 'wootc/install/wifi'
+    [IO.Directory]::CreateDirectory($wifi) | Out-Null
+    $wifiProfile=Join-Path $wifi 'Home.xml'
+    [IO.File]::WriteAllText($wifiProfile, 'network-key')
+    $failed=$false
+    try { Remove-WootcInstallerFiles -Root $temporary | Out-Null } catch { $failed=$true }
+    if (-not $failed -or -not [IO.File]::Exists($wifiProfile) -or -not [IO.File]::Exists($owned)) { throw 'Companion preflight did not preserve an exported Wi-Fi profile' }
+    Write-Output 'PASS exported Wi-Fi profile blocks companion cleanup'
+    [IO.File]::Delete($wifiProfile)
+    # The records that every install leaves beside the vault.
+    foreach ($name in @('apps.json','clock.json','locale.json','printers.json','programs.json','journal.json','boot-txn.json')) {
+        [IO.File]::WriteAllText((Join-Path $temporary "wootc/install/$name"), '{}')
+    }
     $result=Remove-WootcInstallerFiles -Root $temporary
     if ($result -ne 'companion-cleanup-verified' -or [IO.Directory]::Exists((Join-Path $temporary 'wootc'))) { throw 'Exact companion cleanup did not remove only owned files and empty directories' }
     Write-Output 'PASS actual temporary companion exact files and empty directories removed'

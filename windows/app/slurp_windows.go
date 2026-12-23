@@ -123,14 +123,10 @@ func collectLook() error {
 	}
 
 	// Language + keyboard layout (SPEC §4.4/§4.6 tier-1 auto-apply). The
-	// primary UI language is a BCP-47 tag; derive a coarse XKB layout from it.
-	if v, err := runPowerShellOutput(`(Get-WinUserLanguageList)[0].LanguageTag`); err == nil {
-		tag := strings.TrimSpace(v)
-		if tag != "" {
-			look.Language = tag
-			look.KeyboardLayout = slurp.XKBFromLanguageTag(tag)
-		}
-	}
+	// same values go into locale.json on every install; here they are for
+	// wootc-apply-look and wootc-identity.
+	locale := windowsLocale()
+	look.Language, look.KeyboardLayout = locale.Language, locale.KeyboardLayout
 
 	// Taskbar pins + desktop shortcuts (SPEC §4.4 Windows-Style Mode): bring
 	// the user's own quick-access set over so the Linux dock/desktop feels

@@ -1863,14 +1863,19 @@ locale_from_language_tag() {
     printf '%s_%s.UTF-8\n' "$lang" "$region"
 }
 
-# slurp_recipe_settings <slurp.json> [clock.json] — the recipe members for the
-# time zone, language and keyboard layout the installer read from Windows
-# (slurp.json: timezone, language, keyboardLayout). slurp.json exists only
-# with Windows-Style Mode; clock.json is written on every install, and its
-# zone is the time zone when slurp.json has none (write_rtc_adjtime relies on
-# it). Nothing when neither names a value: the image's settings stay.
+# slurp_recipe_settings <slurp.json> [clock.json] [locale.json] — the recipe
+# members for the time zone, language and keyboard layout the installer read
+# from Windows (slurp.json: timezone, language, keyboardLayout). slurp.json
+# exists only with Windows-Style Mode; clock.json and locale.json are written
+# on every install. When slurp.json has none, the time zone is clock.json's
+# (write_rtc_adjtime relies on it) and the language and keyboard layout are
+# locale.json's. Nothing when none names a value: the image's settings stay.
+# A layout that types no Latin letters gets us before it: the account name,
+# the password and the disk passphrase usually are Latin. us is the first of
+# the two because fisherman takes the console keymap, which the passphrase
+# prompt uses, from the first layout. jp, kr, cn and vn type Latin letters.
 slurp_recipe_settings() {
-    local slurp=$1 clock=${2:-} tz="" lang="" layout=""
+    local slurp=$1 clock=${2:-} locale=${3:-} tz="" lang="" layout=""
     if [[ -f "$slurp" ]]; then
         tz=$(jq -r '.timezone | strings' "$slurp" 2>/dev/null || true)
         lang=$(jq -r '.language | strings' "$slurp" 2>/dev/null || true)
@@ -1879,6 +1884,13 @@ slurp_recipe_settings() {
     if [[ -z "$tz" && -n "$clock" && -f "$clock" ]]; then
         tz=$(jq -r 'select(.schemaVersion == 1) | .timezone | strings' "$clock" 2>/dev/null || true)
     fi
+    if [[ -z "$lang" && -n "$locale" && -f "$locale" ]]; then
+        lang=$(jq -r 'select(.schemaVersion == 1) | .language | strings' "$locale" 2>/dev/null || true)
+        layout=$(jq -r 'select(.schemaVersion == 1) | .keyboardLayout | strings' "$locale" 2>/dev/null || true)
+    fi
+    case "$layout" in
+        ru | ua | gr | il | ara | ir | th | in | bg | rs) layout="us,$layout" ;;
+    esac
     fisherman_settings_members "$tz" "$(locale_from_language_tag "$lang")" "$layout" "" ""
 }
 
@@ -1938,7 +1950,7 @@ fi
 # automatically): fisherman writes them into the deployment's /etc, where
 # a composefs /usr is no obstacle.
 SETTINGS_ERR="${TMPDIR:-/tmp}/wootc-settings.err"
-SETTINGS_JSON=$(slurp_recipe_settings /mnt/ntfs/wootc/install/slurp/slurp.json /mnt/ntfs/wootc/install/clock.json 2>"$SETTINGS_ERR")
+SETTINGS_JSON=$(slurp_recipe_settings /mnt/ntfs/wootc/install/slurp/slurp.json /mnt/ntfs/wootc/install/clock.json /mnt/ntfs/wootc/install/locale.json 2>"$SETTINGS_ERR")
 while IFS= read -r _line; do err "  [WARN] $_line"; done <"$SETTINGS_ERR"
 if [[ -n "$SETTINGS_JSON" ]]; then
     log "  settings from Windows: $(tr -d '\n' <<<"$SETTINGS_JSON")"

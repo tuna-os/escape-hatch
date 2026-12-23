@@ -6,6 +6,13 @@ import (
 	"path/filepath"
 )
 
+// The image step of the install starts at imageStepPercent, the download takes
+// it to imageCheckPercent, and the next step starts at 5.
+const (
+	imageStepPercent  = 3.0
+	imageCheckPercent = 4.5
+)
+
 // preloadAndCheckImageHardware runs before any power-state, disk or boot
 // change. Offline-first (docs/branding-and-distribution.md §3): it pulls the
 // selected image to C:\wootc\bundle\oci while the user's working Windows
@@ -30,7 +37,7 @@ func preloadAndCheckImageHardware(ctx context.Context, imageRef string, signer c
 		}
 		emit(ProgressEvent{
 			Step: StepInstallerDownloadingYourLinuxSystem, PhaseID: StepInstallerDownloadingYourLinuxSystem,
-			Message: message, Percent: 2,
+			Message: message, Percent: imageStepPercent,
 		})
 		checked, err := runCustomImageCheck(ctx, imageRef, signer)
 		if err != nil {
@@ -43,7 +50,7 @@ func preloadAndCheckImageHardware(ctx context.Context, imageRef string, signer c
 		}
 		emit(ProgressEvent{
 			Step: StepInstallerDownloadingYourLinuxSystem, PhaseID: StepInstallerDownloadingYourLinuxSystem,
-			Message: fmt.Sprintf(notice, repository) + " The check does not show that the image is safe or that it starts.", Percent: 2,
+			Message: fmt.Sprintf(notice, repository) + " The check does not show that the image is safe or that it starts.", Percent: imageStepPercent,
 		})
 	}
 	if pin == "" && !shouldPreloadImage(effectiveBranding()) {
@@ -51,10 +58,10 @@ func preloadAndCheckImageHardware(ctx context.Context, imageRef string, signer c
 			return nil
 		}
 	} else if err := stageImageBundle(ctx, imageRef, pin, signer, func(done, total int64) {
-		pct := 2.0
+		pct := imageStepPercent
 		msg := displayStepLabel(StepInstallerDownloadingYourLinuxSystem) + "…"
 		if total > 0 {
-			pct += 2 * float64(done) / float64(total)
+			pct += (imageCheckPercent - imageStepPercent) * float64(done) / float64(total)
 			msg = fmt.Sprintf("%s… %.1f of %.1f GB", displayStepLabel(StepInstallerDownloadingYourLinuxSystem),
 				float64(done)/1e9, float64(total)/1e9)
 		}
@@ -67,9 +74,9 @@ func preloadAndCheckImageHardware(ctx context.Context, imageRef string, signer c
 	}
 	emit(ProgressEvent{
 		Step: StepInstallerDownloadingYourLinuxSystem, PhaseID: StepInstallerDownloadingYourLinuxSystem,
-		Message: "Checking the Linux image for this PC's hardware support…", Percent: 4,
+		Message: "Checking the Linux image for this PC's hardware support…", Percent: imageCheckPercent,
 	})
-	return enforceHardwareCompatibility(assessStagedHardware(imageRef), StepInstallerDownloadingYourLinuxSystem, 4, emit)
+	return enforceHardwareCompatibility(assessStagedHardware(imageRef), StepInstallerDownloadingYourLinuxSystem, imageCheckPercent, emit)
 }
 
 // assessStagedHardware compares Windows' active PnP devices with the image

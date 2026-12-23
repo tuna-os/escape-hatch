@@ -23,13 +23,18 @@ function Get-WootcPartitionProductFiles {
         'wootc/install/SHA256SUMS', 'wootc/install/SHA256SUMS.sig',
         'wootc/install/deployer-vmlinuz', 'wootc/install/deployer-initramfs.img',
         'wootc/install/shimx64.efi', 'wootc/install/grubx64.efi', 'wootc/install/mmx64.efi',
-        'wootc/install/systemd-bootx64.efi', 'wootc/install/shim-authorities.json',
+        'wootc/install/systemd-bootx64.efi', 'wootc/install/wubildr.efi', 'wootc/install/shim-authorities.json',
         'wootc/install/grub.install.cfg', 'wootc/install/wubildr.cfg', 'wootc/install/wubildr-bootstrap.cfg',
         'wootc/install/programs.json', 'wootc/install/linux-room.json', 'wootc/install/slurp/slurp.json',
+        'wootc/install/apps.json', 'wootc/install/flatpak-install.json', 'wootc/install/clock.json', 'wootc/install/locale.json',
+        'wootc/install/printers.json', 'wootc/install/journal.json', 'wootc/install/boot-txn.json',
+        'wootc/install/esp-letter-assigned.txt', 'wootc/install/first-boot-resume.json',
+        'wootc/install/logon-open.json', 'wootc/install/logon-status.json',
+        'wootc/install/mok-observation.json', 'wootc/install/mok-retries.json',
         'wootc/install/slurp/wallpaper.jpg', 'wootc/install/slurp/wallpaper.jpeg',
         'wootc/install/slurp/wallpaper.png', 'wootc/install/slurp/wallpaper.bmp',
-        'wootc/install/slurp/session/exports.json', 'wootc/logs/deployer.log',
-        'wootc/logs/deployer-last-journal.log',
+        'wootc/install/slurp/session/exports.json', 'wootc/install/slurp/session/candidates.json', 'wootc/logs/deployer.log',
+        'wootc/logs/deployer-last-journal.log', 'wootc/logs/deployer-last-mounts.log',
         'system volume information/mountpointmanagerremotedatabase',
         'system volume information/wpsettings.dat', '$recycle.bin/desktop.ini'
     )
@@ -41,7 +46,9 @@ function Assert-WootcPartitionContents {
     $root = [IO.Path]::GetFullPath($Root).TrimEnd('\', '/')
     $root = "$root$([IO.Path]::DirectorySeparatorChar)"
     $files = @(Get-WootcPartitionProductFiles)
-    $directories = @('wootc', '$recycle.bin', 'system volume information')
+    # Every install makes the Wi-Fi export directory. Only an empty one passes:
+    # the exported profiles in it are not product files.
+    $directories = @('wootc', '$recycle.bin', 'system volume information', 'wootc/install/wifi')
     foreach ($file in $files) {
         $parts = $file.Split('/')
         for ($i = 1; $i -lt $parts.Count; $i++) {
@@ -177,7 +184,7 @@ function Remove-WootcInstallerFiles {
     Assert-WootcPartitionContents -Root $Root -InstallerTreeOnly
     $root = [IO.Path]::GetFullPath($Root).TrimEnd('\', '/')
     $root = "$root$([IO.Path]::DirectorySeparatorChar)"
-    $directories = @{}
+    $directories = @{ (Join-Path $root 'wootc/install/wifi') = $true }
     foreach ($relative in @(Get-WootcPartitionProductFiles)) {
         if (-not $relative.StartsWith('wootc/')) { continue }
         $path = Join-Path $root $relative

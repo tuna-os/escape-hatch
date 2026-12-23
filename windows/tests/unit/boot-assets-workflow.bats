@@ -43,7 +43,7 @@ shim_hash() {
 
 @test "the boot assets carry every file the app downloads, MokManager included" {
     for name in deployer-vmlinuz deployer-initramfs.img shimx64.efi grubx64.efi mmx64.efi wubildr.efi; do
-        grep -q "\"$name\"" app/deployer_windows.go
+        grep -q "\"$name\"" app/artifact_manifest.go
         grep -q "$name" "$BOOT"
     done
 }
