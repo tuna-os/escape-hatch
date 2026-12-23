@@ -14,6 +14,9 @@
 #                phase3=on     — pass --phase3 (rung-3 graduate onto blank disk)
 #                firmware_db=2011|2023|both|none — WOOTC_E2E_FIRMWARE_DB, the
 #                              Secure Boot db cell (#322); none forces GUI mode
+#                windows_style=off — leave Windows-Style Mode off, so locale.json
+#                              carries the language (#665); needs gui_install=on
+#                windows_language=de-DE|ru-RU — the first Windows language
 #                offline=on    — pass --offline (guest has no NIC; deploy from a
 #                                pre-staged OCI bundle, #217). Script path only.
 #
@@ -141,3 +144,8 @@ full	sb-db-2011-win11pro	ghcr.io/tuna-os/yellowfin:gnome	11	pro	W269N-WFGWX-YVC9
 full	sb-db-2023-win11pro	ghcr.io/tuna-os/yellowfin:gnome	11	pro	W269N-WFGWX-YVC9B-4J6C9-T83GX	firmware_db=2023
 full	sb-db-both-win11pro	ghcr.io/tuna-os/yellowfin:gnome	11	pro	W269N-WFGWX-YVC9B-4J6C9-T83GX	firmware_db=both
 full	sb-db-none-refusal-win11pro	ghcr.io/tuna-os/yellowfin:gnome	11	pro	W269N-WFGWX-YVC9B-4J6C9-T83GX	firmware_db=none
+# locale.json axis (#665): Windows-Style Mode off, so the engine's locale.json
+# and clock.json decide the language, keyboard and time zone of the installed
+# system. ru-RU has a layout without Latin letters: the system gets us,ru.
+full	el10-gnome-win11pro-locale-de	ghcr.io/tuna-os/yellowfin:gnome	11	pro	W269N-WFGWX-YVC9B-4J6C9-T83GX	gui_install=on,windows_style=off,windows_language=de-DE
+full	el10-gnome-win11pro-locale-ru	ghcr.io/tuna-os/yellowfin:gnome	11	pro	W269N-WFGWX-YVC9B-4J6C9-T83GX	gui_install=on,windows_style=off,windows_language=ru-RU
