@@ -157,6 +157,24 @@ try {
     foreach ($name in @('apps.json','clock.json','locale.json','printers.json','programs.json','journal.json','boot-txn.json')) {
         [IO.File]::WriteAllText((Join-Path $temporary "wootc/install/$name"), '{}')
     }
+    # Files with names that vary: a product name passes, any other file blocks.
+    $digest='ab' * 32
+    foreach ($pair in @(
+        @("bundle/oci/blobs/sha256/$digest", 'bundle/oci/blobs/sha256/photo.jpg'),
+        @('install/repair/20260101T000000Z/report.json', 'install/repair/20260101T000000Z/photo.jpg'),
+        @('install/slurp/wallpapers/My-Beach-0123456789ab.jpg', 'install/slurp/wallpapers/beach.jpg'),
+        @('install/mok-request/MokNew.efivar', 'install/mok-request/photo.jpg'))) {
+        $product=Join-Path $temporary "wootc/$($pair[0])"
+        $personal=Join-Path $temporary "wootc/$($pair[1])"
+        [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($product)) | Out-Null
+        [IO.File]::WriteAllText($product, 'product')
+        [IO.File]::WriteAllText($personal, 'personal')
+        $failed=$false
+        try { Remove-WootcInstallerFiles -Root $temporary | Out-Null } catch { $failed=$true }
+        if (-not $failed -or -not [IO.File]::Exists($personal) -or -not [IO.File]::Exists($product)) { throw "Companion preflight did not preserve $($pair[1])" }
+        [IO.File]::Delete($personal)
+        Write-Output "PASS personal file blocks companion cleanup: $($pair[1])"
+    }
     $result=Remove-WootcInstallerFiles -Root $temporary
     if ($result -ne 'companion-cleanup-verified' -or [IO.Directory]::Exists((Join-Path $temporary 'wootc'))) { throw 'Exact companion cleanup did not remove only owned files and empty directories' }
     Write-Output 'PASS actual temporary companion exact files and empty directories removed'

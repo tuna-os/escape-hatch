@@ -1,22 +1,27 @@
 # shellcheck shell=bash
 # Source-only: the guest agent during Phase 2's first boot (#112).
 # Uses the QGA helpers of qga-transport.sh, and snapshot_serial, past_deadline,
+# qga_wait_windows, qga_wait_screen, capture_vm_diagnostics, infra_fail,
 # info, warn, PTY, PHASE2_BYTE0 and ARTIFACT_DIR of run-e2e.sh.
 
 PHASE2_AGENT_RECONNECTS=0
 PHASE2_AGENT_RECONNECT_RESULTS=""
+FIRSTBOOT_EMERGENCY=false
 
 # phase2_settle_wait <deadline> — waits until wootc-boot-hold reports the first
 # boot settled (FIRSTBOOT_SETTLED=true), Windows answers, or the deadline
 # passes. FIRSTBOOT_HOLD keeps the last answer. After 180 s in which neither
 # Linux nor Windows answered it runs one qga_reconnect_cycle and polls on, at
 # most twice: an image may restart once here, which can wedge the channel again.
+# When the serial shows the latest Phase-2 boot in emergency mode, no agent will
+# ever answer: FIRSTBOOT_EMERGENCY=true, and the wait ends at once.
 phase2_settle_wait() {
     local deadline="$1" quiet_since rc
     # A cycle takes up to about 66 s; one that starts later outlasts the wait.
     local quiet_limit=180 max_cycles=2 cycle_secs=70
     FIRSTBOOT_SETTLED=false
     FIRSTBOOT_HOLD=""
+    FIRSTBOOT_EMERGENCY=false
     quiet_since=$(date +%s)
     while ! past_deadline "$deadline"; do
         rc=0
@@ -26,6 +31,11 @@ phase2_settle_wait() {
         if grep -q '"released": true' <<<"$FIRSTBOOT_HOLD"; then
             # shellcheck disable=SC2034  # read by run-e2e.sh
             FIRSTBOOT_SETTLED=true
+            return 0
+        fi
+        snapshot_serial || true
+        if phase2_latest_boot_emergency; then
+            FIRSTBOOT_EMERGENCY=true
             return 0
         fi
         if [ -z "$FIRSTBOOT_HOLD" ] && qga_windows_probe; then
@@ -45,6 +55,26 @@ phase2_settle_wait() {
     done
 }
 
+# phase2_windows_return_recover: the first wait for Windows after Phase 2 ran
+# out (#223). Keeps a screen, which qga_wait_windows takes only after 900 s,
+# then reopens the agent channel once and asks for Windows once more. Never
+# resets the VM: Windows may be starting. Succeeds only on a positive Windows
+# identity.
+phase2_windows_return_recover() {
+    local why="one reconnect did not bring the guest agent back"
+    qga_wait_screen 600 || true
+    if qga_reconnect_cycle; then
+        if WOOTC_WINDOWS_WAIT_REPORT=warn qga_wait_windows 300; then
+            warn "return to Windows after Phase 2: Windows answered only after a guest-agent reconnect"
+            return 0
+        fi
+        why="the guest agent channel reopened, but Windows did not identify itself in 300 s more"
+    fi
+    capture_vm_diagnostics || true
+    infra_fail "return to Windows after Phase 2: no positive Windows identity within 600 s; $why"
+    return 1
+}
+
 # The serial since the Phase-2 one-shot, without colour codes, control
 # characters or non-ASCII bytes.
 phase2_serial() {
@@ -57,6 +87,36 @@ phase2_kernel_boots() {
     phase2_serial | grep -c 'Command line: BOOT_IMAGE=/EFI/wootc/phase2-vmlinuz' || true
 }
 
+# Whether the latest Phase-2 kernel boot on the serial reached emergency mode.
+phase2_latest_boot_emergency() {
+    phase2_serial | awk '
+        /Command line: BOOT_IMAGE=\/EFI\/wootc\/phase2-vmlinuz/ { boot = 1; hit = 0; next }
+        boot && /Entering emergency mode|Reached target emergency\.target/ { hit = 1 }
+        END { exit !hit }'
+}
+
+# phase2_boot_<n>_ostree=<path> for each Phase-2 kernel boot: the same path
+# before and after a restart that changed kernel arguments is a stale menu.
+phase2_ostree_paths() {
+    phase2_serial | awk '
+        /Command line: BOOT_IMAGE=\/EFI\/wootc\/phase2-vmlinuz/ {
+            path = "none"
+            for (i = 1; i <= NF; i++) if ($i ~ /^ostree=/) { path = substr($i, 8); break }
+            printf "phase2_boot_%d_ostree=%s\n", ++boot, path
+        }' | cut -c1-220
+}
+
+# The failure lines of the serial in order. The ESP sync has its own share, so
+# that a boot with many failed units cannot push its reason out.
+phase2_failure_lines() {
+    local lines
+    lines=$(phase2_serial | grep -nE 'wootc-esp-sync|Failed to start|Dependency failed|Timed out|emergency|reboot: ' || true)
+    {
+        grep 'wootc-esp-sync' <<<"$lines" | tail -n 6 || true
+        grep -v 'wootc-esp-sync' <<<"$lines" | tail -n 12 || true
+    } | sort -n | cut -d: -f2- | cut -c1-220
+}
+
 # phase2_agent_silent_record — writes what the host can see of a Phase 2 that
 # did not settle, or whose agent never answered, to phase2-agent-silent.txt.
 # Its first line names who answers now, because an unsettled boot can still
@@ -67,6 +127,7 @@ phase2_agent_silent_record() {
     if qga_probe; then ping=yes; state="ping-only"; fi
     if qga_linux_probe; then linux=yes; state=linux; fi
     if qga_windows_probe; then windows=yes; state=windows; fi
+    if [ "$FIRSTBOOT_EMERGENCY" = true ]; then state=emergency; fi
     snapshot_serial || snapshot=failed
     {
         printf 'agent_state=%s\nqga_ping=%s\nlinux_identity=%s\nwindows_identity=%s\n' \
@@ -74,11 +135,11 @@ phase2_agent_silent_record() {
         printf 'reconnect_cycles=%s\nreconnect_results=%s\n' \
             "$PHASE2_AGENT_RECONNECTS" "${PHASE2_AGENT_RECONNECT_RESULTS:-none}"
         printf 'serial_snapshot=%s\nphase2_kernel_boots=%s\n' "$snapshot" "$(phase2_kernel_boots)"
+        phase2_ostree_paths || true
+        echo '--- serial: failures and restarts (last 12), ESP sync (last 6) ---'
+        phase2_failure_lines || true
         echo '--- serial: guest agent (last 12) ---'
         phase2_serial | grep -iE 'qemu-ga|qemu-guest-agent|guest_agent|virtio.ports|virtio_console' \
-            | tail -n 12 | cut -c1-220 || true
-        echo '--- serial: failures and restarts (last 12) ---'
-        phase2_serial | grep -E 'Failed to start|Dependency failed|Timed out|emergency|reboot: ' \
             | tail -n 12 | cut -c1-220 || true
         echo '--- serial: last 5 lines ---'
         phase2_serial | grep '[^ ]' | tail -n 5 | cut -c1-220 || true

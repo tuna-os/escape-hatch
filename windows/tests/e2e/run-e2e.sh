@@ -789,7 +789,10 @@ qga_wait_screen() {
         "$ARTIFACT_DIR/identity-wait-$(printf '%05d' "$elapsed")s.png" 2>/dev/null || true
 }
 
+# WOOTC_WINDOWS_WAIT_REPORT=warn: a caller that can still recover reports the
+# final failure itself.
 qga_wait_windows() {
+    local report="${WOOTC_WINDOWS_WAIT_REPORT:-infra_fail}"
     local budget="$1" started deadline remaining pause now cpu idle_hits=0 next_idle_check
     wootc_qga_valid_timeout "$budget" || { infra_fail "Invalid Windows identity deadline"; return 2; }
     wootc_phase_boundary
@@ -821,7 +824,7 @@ qga_wait_windows() {
                     idle_hits=$((idle_hits + 1))
                     warn "Windows identity unavailable; observed guest CPU ${cpu}% (${idle_hits}/3 samples)"
                     if [ "$idle_hits" -ge 3 ]; then
-                        infra_fail "Windows identity unavailable with repeated low CPU; startup observation refused"
+                        "$report" "Windows identity unavailable with repeated low CPU; startup observation refused"
                         return 1
                     fi
                 else
@@ -838,7 +841,7 @@ qga_wait_windows() {
         [ "$remaining" -ge "$pause" ] || pause="$remaining"
         sleep "$pause"
     done
-    infra_fail "Windows identity unavailable within the deadline"
+    "$report" "Windows identity unavailable within the deadline"
     return 1
 }
 
@@ -4867,11 +4870,7 @@ mok_continue_phase2() {
         sleep 10
     done
     printf '%s\n' "$_verdict" > "$ARTIFACT_DIR/mok-continue-verdict-$MOK_CONTINUES.json"
-    if grep -q '"canContinue"[[:space:]]*:[[:space:]]*true' <<<"$_verdict"; then
-        product_pass mok-continue-offered "Windows after MokManager: the startup verdict offers Continue (#270)"
-    else
-        product_fail "Windows after MokManager: the startup verdict does not offer Continue (got: '$(printf '%s' "$_verdict" | tr -d '\n' | head -c 400)')"
-    fi
+    mok_judge_verdict "$_verdict" "$_phase2_root" "$MOK_CONTINUES"
     mok_miss_after_verdict "$_phase2_root" "$MOK_CONTINUES" "$(tail -c +"$((MOK_DELIBERATE_MISS_BYTE + 1))" "$PTY" 2>/dev/null || true)"
     # Windows is up and writes nothing to the serial, so everything after
     # this byte is the boot that Continue starts. The callers read on from
@@ -5138,6 +5137,17 @@ if [ "$FIRSTBOOT_SETTLED" = true ]; then
         ghcr.io/projectbluefin/dakota:*) phase2_bootc_observe "$IMAGE_REF" ;;
     esac
     if [ "${WOOTC_E2E_ANTICHEAT:-0}" = 1 ]; then anticheat_observe "$IMAGE_REF"; fi
+elif [ "$FIRSTBOOT_EMERGENCY" = true ]; then
+    if [ "${FIRSTBOOT_KERNELS:-0}" -gt 1 ]; then
+        emergency_reason=phase2-emergency-after-restart
+        emergency_text="Linux restarted during its first boot, and that restart failed: it stopped in emergency mode (#112)"
+    else
+        emergency_reason=phase2-emergency
+        emergency_text="Linux stopped in emergency mode during its first boot"
+    fi
+    if [ "${WOOTC_E2E_ANTICHEAT:-0}" = 1 ]; then anticheat_not_observed "$IMAGE_REF" "$emergency_reason"; fi
+    product_fail "$emergency_text; see phase2-agent-silent.txt"
+    exit 1
 elif qga_windows_probe; then
     if [ "${WOOTC_E2E_ANTICHEAT:-0}" = 1 ]; then anticheat_not_observed "$IMAGE_REF" returned-to-windows; fi
     product_fail "Linux restarted during its first boot and the PC came back in Windows (#265)"
@@ -5871,7 +5881,10 @@ else
     esac
     # Assert WINDOWS answered, not merely "some agent": a Phase 2 that never
     # went down would satisfy a bare QGA wait instantly and fake the return.
-    qga_wait_windows 600
+    # A wait that a reconnect can still save must not record a failure.
+    if ! WOOTC_WINDOWS_WAIT_REPORT=warn qga_wait_windows 600 && ! phase2_windows_return_recover; then
+        exit 1
+    fi
     product_pass windows-return "One-shot Phase 2 boot consumed; Windows returned successfully"
     migration_check_windows_intact
     # The product's own evidence of the Phase-2 boot, read back from the
