@@ -32,6 +32,8 @@ MSIX_PUBLISHER='CN=00398F6B-4DAD-4526-90A6-2903E9F842C0'
 # EscapeHatch-update.msix.
 MSIX_FIRST_VERSION='0.0.1.0'
 MSIX_UPDATE_VERSION='0.0.2.0'
+# The one full name that may be registered on the machine after the update.
+MSIX_UPDATE_FULL_NAME="EscapeHatch.EscapeHatch_${MSIX_UPDATE_VERSION}_x64__${MSIX_FAMILY##*_}"
 MSIX_USER_OUT=""
 # shellcheck disable=SC2034 # Read by gui_native_observe_integrity (gui-native.sh).
 MSIX_ITEM4_DONE=false
@@ -299,10 +301,14 @@ PS
 }
 
 # What the recovery needs after the update, read as SYSTEM. It only observes:
-# msix_update_failures has the expected values.
+# msix_update_failures has the expected values. Windows can remove the replaced
+# version a moment after Add-AppxPackage returns, so the machine-wide list gets
+# 60 s to come down to one package; what is left then is what it prints.
 msix_update_observe_ps() {
     cat <<'PS'
 $ErrorActionPreference = "Stop"
+$deadline = (Get-Date).AddSeconds(60)
+while (@(Get-AppxPackage -AllUsers -Name EscapeHatch.EscapeHatch).Count -gt 1 -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 2 }
 foreach ($p in @(Get-AppxPackage -AllUsers -Name EscapeHatch.EscapeHatch)) { Write-Output ("all-users: " + $p.PackageFullName) }
 foreach ($name in "wootc-recovery","wootc-recovery-prompt") {
     $task = Get-ScheduledTask -TaskName $name -TaskPath "\" -ErrorAction SilentlyContinue
@@ -331,6 +337,10 @@ msix_update_failures() {
     }
     _msix_update_claim first-version "msix-update-from: $MSIX_FIRST_VERSION"
     _msix_update_claim "one-package-at-$MSIX_UPDATE_VERSION" "msix-update-to: registered=1 version=$MSIX_UPDATE_VERSION"
+    # Every machine-wide line counts, not only the expected one: a version that
+    # stayed for another user is a second line.
+    [ "$(printf '%s\n' "$out" | grep '^all-users:' || true)" = "all-users: $MSIX_UPDATE_FULL_NAME" ] \
+        || failed+="${failed:+ }one-package-machine-wide"
     _msix_update_claim startup-task 'recovery-task: wootc-recovery actions=1 execute=C:\wootc\install\wootc.exe arguments=recover --startup'
     _msix_update_claim logon-task 'recovery-task: wootc-recovery-prompt actions=1 execute=C:\wootc\install\wootc.exe arguments=recover --prompt'
     while IFS= read -r line; do
@@ -374,11 +384,11 @@ Write-Output ("msix-update-to: registered=" + $after.Count + " version=" + (($af
         product_fail "MSIX checklist item 8: the package update failed"
         return 0
     fi
-    out=$(WOOTC_QGA_CALL_TIMEOUT=120 qga_powershell "$(msix_update_observe_ps)" 2>&1 | tr -d '\r') || true
+    out=$(WOOTC_QGA_CALL_TIMEOUT=180 qga_powershell "$(msix_update_observe_ps)" 2>&1 | tr -d '\r') || true
     printf '%s\n' "$out" | sed 's/^/    msix-update: /'
     failed=$(msix_update_failures "$MSIX_USER_OUT"$'\n'"$out")
     if [ -z "$failed" ]; then
-        msix_item PASS 8 "$MSIX_UPDATE_VERSION replaced $MSIX_FIRST_VERSION while the move was armed: one package is registered, both recovery tasks point at C:\\wootc\\install\\wootc.exe, and the hash of that file matches armed.json"
+        msix_item PASS 8 "$MSIX_UPDATE_VERSION replaced $MSIX_FIRST_VERSION while the move was armed: one package is registered for the user and on the machine, both recovery tasks point at C:\\wootc\\install\\wootc.exe, and the hash of that file matches armed.json"
         product_pass msix-item-8 "MSIX checklist item 8: the recovery tasks and their engine copy survive the update from $MSIX_FIRST_VERSION to $MSIX_UPDATE_VERSION"
     else
         msix_item FAIL 8 "the update is not proven: $failed"

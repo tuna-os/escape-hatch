@@ -223,6 +223,8 @@ release gate do not call it.
      from the same bundle. Each package has its own run-only certificate.
      The test closes the app first, so it restarts Windows itself with the
      command that the engine uses. It does not use the restart button.
+     Exactly one package must be registered, for the user and for the whole
+     machine, at `0.0.2.0`.
      The check reads the recovery tasks only after the update, and it does
      not start the app again. Those parts of the step stay manual.
      Without `update_check`, the run prints `NOT RUN` for this item.

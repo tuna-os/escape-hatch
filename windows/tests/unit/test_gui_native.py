@@ -951,13 +951,15 @@ class MsixUpdateTests(unittest.TestCase):
     first one while the move is armed (windows/docs/msix.md)."""
     HASH = 'ab' * 32
     USER = ['msix-update-from: 0.0.1.0', 'msix-update-to: registered=1 version=0.0.2.0']
-    SYSTEM = [r'recovery-task: wootc-recovery actions=1 execute=C:\wootc\install\wootc.exe arguments=recover --startup',
+    ALL_USERS = 'all-users: EscapeHatch.EscapeHatch_0.0.2.0_x64__fjygz19jrdjsa'
+    SYSTEM = [ALL_USERS,
+              r'recovery-task: wootc-recovery actions=1 execute=C:\wootc\install\wootc.exe arguments=recover --startup',
               r'recovery-task: wootc-recovery-prompt actions=1 execute=C:\wootc\install\wootc.exe arguments=recover --prompt',
               f'engine-copy: actual={HASH} armed={HASH}',
               'bcd-one-shot: armed',
               'msix-update-observed']
-    CLAIMS = ['first-version', 'one-package-at-0.0.2.0', 'startup-task', 'logon-task', 'engine-copy-hash',
-              'one-shot', 'done-marker']
+    CLAIMS = ['first-version', 'one-package-at-0.0.2.0', 'one-package-machine-wide', 'startup-task', 'logon-task',
+              'engine-copy-hash', 'one-shot', 'done-marker']
     STUBS = ('set -euo pipefail; step() { :; }; info() { :; }; '
              'product_pass() { printf "PRODUCT-PASS: %s\n" "$1"; }; product_fail() { printf "PRODUCT-FAIL: %s\n" "$*"; }; '
              'msix_user_run() { printf "USER-RUN\n"; MSIX_USER_OUT="$USER_OUT"; return "${USER_RC:-0}"; }; '
@@ -1006,6 +1008,20 @@ class MsixUpdateTests(unittest.TestCase):
                 self.assertIn(old, good)
                 self.assertEqual(self.failures(good.replace(old, new).split('\n')), [claim])
 
+    def test_the_machine_wide_registrations_are_exactly_the_update(self):
+        old = self.ALL_USERS.replace('0.0.2.0', '0.0.1.0')
+        for name, lines in (('none', []), ('only the old version', [old]),
+                            ('old version left, listed first', [old, self.ALL_USERS]),
+                            ('old version left, listed last', [self.ALL_USERS, old]),
+                            ('two at the new version', [self.ALL_USERS, self.ALL_USERS]),
+                            ('second architecture', [self.ALL_USERS, self.ALL_USERS.replace('_x64_', '_arm64_')]),
+                            ('other publisher', [self.ALL_USERS.replace('fjygz19jrdjsa', 'aaaaaaaaaaaaa')])):
+            with self.subTest(name):
+                self.assertEqual(self.failures(self.USER + lines + self.SYSTEM[1:]), ['one-package-machine-wide'])
+                result = self.check(system=lines + self.SYSTEM[1:])
+                self.assertRegex(result.stdout, r'(?m)^FAIL: checklist item 8:.*one-package-machine-wide')
+                self.assertNotIn('PRODUCT-PASS', result.stdout)
+
     def test_a_proven_update_passes_item_eight(self):
         result = self.check()
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -1014,7 +1030,7 @@ class MsixUpdateTests(unittest.TestCase):
         self.assertNotIn('FAIL', result.stdout)
 
     def test_a_wrong_observation_fails_item_eight(self):
-        for env in ({'system': self.SYSTEM[1:]}, {'user': self.USER[:1]}, {'USER_RC': '1'}):
+        for env in ({'system': self.SYSTEM[1:]}, {'system': self.SYSTEM[:1] + self.SYSTEM[2:]}, {'user': self.USER[:1]}, {'USER_RC': '1'}):
             with self.subTest(env=env):
                 result = self.check(**env)
                 self.assertEqual(result.returncode, 0, result.stderr)
