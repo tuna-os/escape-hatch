@@ -6,6 +6,7 @@ import shutil
 import socket
 import struct
 import subprocess
+import sys
 import textwrap
 import threading
 from pathlib import Path
@@ -13,6 +14,9 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).parents[1]
+sys.path.insert(0, str(ROOT / 'scripts'))
+from lib import measured_bundles
+
 spec = importlib.util.spec_from_file_location('gnome_driver', ROOT / 'scripts/lib/gnome_installer_driver.py')
 driver = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(driver)
@@ -131,7 +135,7 @@ def test_plain_toggle_verified_submit_once_then_observe(tmp_path):
     rc, result, events = execute(tmp_path, screens)
     assert rc == 0 and result['accepted'] and result['completed']
     assert result['driver'] == 'gnome-23e47c51'
-    assert result['installer_digest'] == 'sha256:ff28c254d0f0c3fc303cdcd2d7cae1632a55e6f92f1f887c4c6f00559d82417b'
+    assert result['installer_digest'] == driver.BUNDLE_DIGEST
     assert result['transitions'] == ['welcome', 'encryption', 'summary', 'progress', 'done']
     assert sum(event[0] == 'click' for event in events) == 4
     accepted = next(i for i, e in enumerate(events) if e == ('capture', 'await-progress'))
@@ -200,15 +204,46 @@ def test_invalid_early_states_never_accept(tmp_path, bad_state):
     assert rc == 1 and not result['accepted'] and not result['completed']
 
 
+def walk_screens(mode, product='TunaOS'):
+    """Every page of a complete walk, in the order drive() captures them."""
+    luks = mode == 'luks'
+    pages = [('encryption', {'encrypted': luks})] * (4 if luks else 1)
+    return [FakeScreen(state, mode=mode, product=product, **extra) for state, extra in
+            [('welcome', {}), *pages, ('summary', {}), ('progress', {}), ('done', {})]]
+
+
+@pytest.mark.parametrize('mode', ['plain', 'luks'])
 @pytest.mark.parametrize('digest', [
     'sha256:'+'0'*64,
     'sha256:04252eaf80ee5675aa37bdb482847c77310efbee058dc63ba161a1d5991f9823',
+    '',
 ])
-def test_wrong_bundle_no_input_or_capture(tmp_path, digest):
-    rc, result, events = execute(tmp_path, [], digest=digest)
-    assert rc == 1 and events == []
-    assert not result['submitted'] and not result['accepted'] and not result['completed']
-    assert result['installer_digest'] == digest
+def test_unmeasured_bundle_is_walked_recorded_and_still_refused(tmp_path, capsys, mode, digest):
+    """Falsification: refusing before the first page records no transitions; dropping the
+    final refusal returns 0."""
+    rc, result, events = execute(tmp_path, walk_screens(mode), mode, digest=digest)
+    assert rc == 1 and result['installer_digest'] == digest
+    assert result['bundle_measured'] is False and result['ui_contract_walked'] is True
+    assert result['transitions'] == ['welcome', 'encryption', 'summary', 'progress', 'done']
+    assert result['error'].startswith('unsupported installer bundle')
+    assert '\nok - ' not in '\n' + capsys.readouterr().out
+
+
+@pytest.mark.parametrize('mode', ['plain', 'luks'])
+@pytest.mark.parametrize('digest', measured_bundles.digests('gnome'))
+def test_every_measured_bundle_passes(tmp_path, mode, digest):
+    rc, result, _ = execute(tmp_path, walk_screens(mode), mode, digest=digest)
+    assert rc == 0 and 'error' not in result
+    assert result['bundle_measured'] is True and result['ui_contract_walked'] is True
+
+
+def test_unmeasured_bundle_with_a_changed_page_is_never_submitted(tmp_path):
+    """The page-text contract holds for an unlisted digest too: no install, no walk recorded."""
+    screens = walk_screens('plain')
+    screens[2] = FakeScreen('summary', valid=False)
+    rc, result, _ = execute(tmp_path, screens, digest='sha256:'+'0'*64)
+    assert rc == 1 and not result['submit_attempted'] and 'ui_contract_walked' not in result
+    assert not result['error'].startswith('unsupported installer bundle')
 
 
 def test_empty_summary_cannot_submit(tmp_path):

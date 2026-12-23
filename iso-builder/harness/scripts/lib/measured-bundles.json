@@ -48,5 +48,11 @@
       "digest": "sha256:24b60f19d58b62000754e2a28be0134dab4e3bfd3cc9e6c719f77b78fa67ee39",
       "evidence": "every page walked on both legs (/tmp/n4-yellowfin-niri/luks-verify-yellowfin-niri/walkthrough-plain/walkthrough-niri.json, /tmp/n4-yellowfin-niri/luks-verify-yellowfin-niri/walkthrough-luks/walkthrough-niri.json)"
     }
+  ],
+  "gnome": [
+    {
+      "digest": "sha256:ff28c254d0f0c3fc303cdcd2d7cae1632a55e6f92f1f887c4c6f00559d82417b",
+      "evidence": "the bundle the driver was written against (bootc-installer 23e47c51), pinned in gnome_installer_driver.py before this list; pages read in runs 41255653588 (welcome), 41262519173 (skipjack:gnome summary) and 47536172946 (Pantheon welcome)"
+    }
   ]
 }

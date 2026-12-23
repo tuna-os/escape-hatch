@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Add an installer bundle digest to scripts/lib/measured-bundles.json from strict-run evidence.
 
-  measure-installer-bundle.py --de kde --run 43593732151 --slug flounder-kde [--write]
+  measure-installer-bundle.py --de gnome --run RUN_ID --slug bonito-gnome-nvidia [--write]
+  measure-installer-bundle.py --de kde --run 43593732151 --slug flounder-kde --repo tuna-os/iso-builder [--write]
   measure-installer-bundle.py --de kde FILE... [--write]
 
 Every bootc-installer release changes the digest of each desktop's Flatpak, and
@@ -11,7 +12,8 @@ when a strict run of that bundle walked every page of the wizard on BOTH legs
 reached the done page) and the only thing it refused was the digest. The
 page-text contract is not relaxed: a bundle that changed a page fails the walk
 and is never added. One measurement covers every cell, because the digest is
-per desktop, not per base.
+per desktop, not per base. Pantheon carries GNOME's Flatpak and shares its
+driver, so `--de pantheon` evidence adds to the `gnome` list.
 
 FILE is a walkthrough-<de>.json (artifact `full-<slug>-diag`, path
 luks-verify-<slug>/walkthrough-{plain,luks}/). Without --write the tool only
@@ -31,6 +33,13 @@ sys.path.insert(0, str(Path(__file__).parent))
 from lib import measured_bundles
 
 REFUSAL = 'unsupported installer bundle'
+REGISTRY = measured_bundles.PATH
+# The repositories that run strict cells: this one, and the one it moved from.
+REPOS = ('tuna-os/escape-hatch', 'tuna-os/iso-builder')
+# The GNOME driver names the flavor and its contract revision; the others are `<desktop>-installer`.
+DRIVERS = {'gnome': 'gnome-23e47c51', 'pantheon': 'pantheon-23e47c51'}
+# The list a desktop's driver reads, when it is not the desktop's own.
+LISTS = {'pantheon': 'gnome'}
 
 
 def judge(desktop, files):
@@ -39,7 +48,7 @@ def judge(desktop, files):
     for path in files:
         evidence = json.loads(Path(path).read_text())
         where = str(path)
-        if evidence.get('driver') != f'{desktop}-installer':
+        if evidence.get('driver') != DRIVERS.get(desktop, f'{desktop}-installer'):
             raise ValueError(f'{where}: not a {desktop} installer walk (driver {evidence.get("driver")!r})')
         digest = evidence.get('installer_digest')
         if not isinstance(digest, str) or not measured_bundles.DIGEST.fullmatch(digest):
@@ -61,9 +70,9 @@ def judge(desktop, files):
     return digests.pop()
 
 
-def append(digest, desktop, note, path=measured_bundles.PATH):
+def append(digest, desktop, note, path):
     data = json.loads(Path(path).read_text())
-    entries = data.setdefault(desktop, [])
+    entries = data.setdefault(LISTS.get(desktop, desktop), [])
     if any(entry['digest'] == digest for entry in entries):
         return False
     entries.append({'digest': digest, 'evidence': note})
@@ -75,7 +84,8 @@ def append(digest, desktop, note, path=measured_bundles.PATH):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--de', required=True)
-    parser.add_argument('--run', help='iso-builder run id; downloads the small full-<slug>-diag artifact')
+    parser.add_argument('--run', help='strict run id; downloads the small full-<slug>-diag artifact')
+    parser.add_argument('--repo', choices=REPOS, default=REPOS[0], help='repository of --run (default: %(default)s)')
     parser.add_argument('--slug')
     parser.add_argument('--write', action='store_true')
     parser.add_argument('files', nargs='*')
@@ -88,16 +98,16 @@ def main():
             if not args.slug:
                 parser.error('--run needs --slug')
             tmp = tempfile.mkdtemp(prefix='measure-bundle-')
-            subprocess.run(['gh', 'run', 'download', args.run, '--repo', 'tuna-os/iso-builder',
+            subprocess.run(['gh', 'run', 'download', args.run, '--repo', args.repo,
                             '-n', f'full-{args.slug}-diag', '-D', tmp], check=True)
             files += sorted(str(p) for p in Path(tmp).glob(f'**/walkthrough-*/walkthrough-{args.de}.json'))
-            note = f'{args.slug}, iso-builder run {args.run}'
+            note = f'{args.slug}, {args.repo.split("/")[1]} run {args.run}'
         if not files:
             parser.error('no evidence files')
         digest = judge(args.de, files)
         if not args.write:
             print(f'{args.de}: {digest} was walked on both legs ({note}); rerun with --write to pin it')
-        elif append(digest, args.de, f'every page walked on both legs ({note})'):
+        elif append(digest, args.de, f'every page walked on both legs ({note})', REGISTRY):
             print(f'{args.de}: pinned {digest}')
         else:
             print(f'{args.de}: {digest} is already measured')

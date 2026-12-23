@@ -1,6 +1,7 @@
 """Fail-closed GUI driver for the observed GNOME installer, using real pointer input.
 
-Contract measured from bootc-installer 23e47c51 and bundle sha256:ff28c254...
+Contract measured from bootc-installer 23e47c51. Only a bundle listed for `gnome`
+in measured-bundles.json can pass; an unlisted one is walked, recorded and refused.
 No guest execution, disk injection, or synthetic completion markers.
 """
 import csv
@@ -12,10 +13,16 @@ import re
 import socket
 import struct
 import subprocess
+import sys
 import time
 import tempfile
 import os
 import stat
+
+# observe-installed-boot.py and replay-strict-frames.py load this file by path,
+# so `lib` is not always importable yet.
+sys.path.append(str(Path(__file__).resolve().parents[1]))
+from lib import measured_bundles
 
 
 class Unverified(RuntimeError):
@@ -1048,7 +1055,13 @@ def click_unix(path, x, y, width, height, click=True, buttons=1, drag_to=None, h
         return _pointer_barrier(sock, width, height, deadline)
 
 
-BUNDLE_DIGEST = 'sha256:ff28c254d0f0c3fc303cdcd2d7cae1632a55e6f92f1f887c4c6f00559d82417b'
+# The live overlay's installer receipt (org.tunaos.live-overlay.installer) must be
+# a digest listed for `gnome` in measured-bundles.json. Pantheon carries the same
+# Flatpak (org.bootcinstaller.Installer), so both flavors read that one list.
+# `scripts/measure-installer-bundle.py` adds a digest from a run that walked every
+# page (`ui_contract_walked`). The page-text checks run on every digest.
+MEASURED_BUNDLES = measured_bundles.digests('gnome')
+BUNDLE_DIGEST = MEASURED_BUNDLES[-1]
 IMAGE_REFERENCE = re.compile(r'[a-z0-9][a-z0-9./_-]*:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}')
 
 
@@ -1259,8 +1272,9 @@ def drive(outdir, mode, vnc, capture, keys, type_text, installer_digest,
         return screen
 
     try:
-        if installer_digest != BUNDLE_DIGEST:
-            raise Unverified('unsupported installer bundle: measured UI contract digest differs')
+        # An unmeasured bundle is still walked, so its evidence can measure it,
+        # but it can never pass: the result fails closed at the done page.
+        evidence['bundle_measured'] = installer_digest in MEASURED_BUNDLES
         if mode not in ('plain', 'luks') or not re.fullmatch('[a-z0-9_.-]{8,64}', password):
             raise Unverified('unsupported mode or test-only passphrase format')
         if (not isinstance(source_ref, str)
@@ -1317,6 +1331,10 @@ def drive(outdir, mode, vnc, capture, keys, type_text, installer_digest,
             if screen.state == 'done':
                 evidence['completed'] = True
                 evidence['transitions'].append('done')
+                evidence['ui_contract_walked'] = True
+                if not evidence['bundle_measured']:
+                    raise Unverified('unsupported installer bundle: measured UI contract digest differs '
+                                     f'(observed {installer_digest or "none"})')
                 return 0
             if screen.state not in ('progress', 'unknown'):
                 raise Unverified(f'installation left progress unexpectedly: {screen.state}')
@@ -1332,5 +1350,6 @@ def drive(outdir, mode, vnc, capture, keys, type_text, installer_digest,
         if private_frames is not None:
             private_frames.cleanup()
         Path(outdir, f'walkthrough-{flavor}.json').write_text(json.dumps(evidence, indent=2)+'\n')
-        print(f'ok - strict {flavor.upper()} installer completed' if evidence['completed'] else
+        print(f'ok - strict {flavor.upper()} installer completed'
+              if evidence['completed'] and evidence.get('bundle_measured') else
               f'# no completed {flavor} installation proven', flush=True)
