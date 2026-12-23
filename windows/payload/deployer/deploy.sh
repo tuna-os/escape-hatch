@@ -237,6 +237,18 @@ cleanup() {
         done
         err "──── end deployer log ────"
     fi
+    # An unfinished ESP staging took the deployer off the ESP. Undo it while
+    # both volumes are mounted, and before the state below offers a retry.
+    local retry_blocked="" retry_note=""
+    if [[ -n "${ESP_STAGING_SNAPSHOT:-}" ]]; then
+        if esp_staging_rollback /mnt/esp /mnt/ntfs/wootc/install; then
+            log "  ESP staging undone: the deployer can start again"
+        else
+            err "  [WARN] the deployer's boot files are not back on the ESP; a retry is blocked"
+            retry_blocked=retry-blocked
+            retry_note="; its boot files could not be put back on the EFI partition, so it cannot start again until the boot files are repaired"
+        fi
+    fi
     # Persist the boot journal and lifecycle state to NTFS while it is still mounted: the VM has
     # no console input, so this is the only way to read fisherman/podman
     # errors after the fail-path reboot to Windows.
@@ -250,7 +262,7 @@ cleanup() {
         # vault may be gone, and "failed" would refuse a retry (#612).
         if [[ "${DEPLOY_OK:-0}" -ne 1 ]]; then
             _fail_phase=$(cat /run/wootc-phase 2>/dev/null || echo "unknown")
-            write_ntfs_state "failed" "$_fail_phase" "Deployer failed in phase $_fail_phase (exit $_rc)"
+            write_ntfs_state "failed" "$_fail_phase" "Deployer failed in phase $_fail_phase (exit $_rc)$retry_note" "$retry_blocked"
         fi
         # reboot -f follows an unmount failure here; without an explicit sync
         # the log data never reaches the NTFS volume (observed as a
@@ -3285,6 +3297,12 @@ QGAEOF
                 esp_claim_before_write /mnt/esp "$owned_path" || exit 1
             done
             mkdir -p /mnt/esp/EFI/wootc
+            # From here to esp_staging_end, any exit makes cleanup() put the
+            # ESP back as Windows left it (#716).
+            esp_staging_begin /mnt/esp || {
+                err "  [FAIL] could not save the ESP boot files before staging Phase 2"
+                exit 1
+            }
             # The deployer kernel+initramfs (~153M) are dead weight on the
             # ESP after deployment, and a 256M ESP cannot hold both them and
             # the Phase-2 pair (canonical copies remain in C:\wootc\install).
@@ -3812,14 +3830,7 @@ GRUBEOF
                         "$DEPLOY_ROOT/etc/systemd/system/multi-user.target.wants/wootc-esp-sync-shutdown.service"
                 fi
             else
-                # Never leave the ESP kernel-less: the deployer pair was
-                # removed above to make room, so restore it from the
-                # canonical NTFS copies before failing.
                 err "  [FAIL] Phase-2 ESP sync failed (missing or unwritable kernel/initramfs)"
-                rm -f /mnt/esp/EFI/wootc/phase2-vmlinuz /mnt/esp/EFI/wootc/phase2-initramfs.img
-                cp /mnt/ntfs/wootc/install/deployer-vmlinuz /mnt/esp/EFI/wootc/deployer-vmlinuz 2>/dev/null || true
-                cp /mnt/ntfs/wootc/install/deployer-initramfs.img /mnt/esp/EFI/wootc/deployer-initramfs.img 2>/dev/null || true
-                umount /mnt/esp 2>/dev/null || true
                 exit 1
             fi
             fi
@@ -3827,6 +3838,7 @@ GRUBEOF
             install -D -m644 /mnt/esp/EFI/wootc/wootc-owned.txt \
                 "$DEPLOY_ROOT/etc/wootc/esp-manifest"
             sync -f "$DEPLOY_ROOT/etc/wootc/esp-manifest"
+            esp_staging_end
             umount /mnt/esp 2>/dev/null || err "  [WARN] could not unmount /mnt/esp (busy?) — continuing"
         else
             err "  [FAIL] could not mount ESP ${ESP_DEV}; Phase 2 cannot be staged"

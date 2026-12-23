@@ -17,6 +17,8 @@
 #   stage_ntfs3g_closure       a userspace NTFS driver for kernels without ntfs3
 #   stage_qemu_ga_into_target  fallback guest agent for the installed system
 #   build_phase2_initrd        pack the overlay in front of the base initrd
+#   esp_staging_begin/_end     bracket the changes to the Windows ESP
+#   esp_staging_rollback       undo them when the staging fails
 #
 # Inputs the caller provides (read at call time, never set here):
 #   DEPLOY_ROOT   the mounted root of the installed deployment
@@ -445,4 +447,82 @@ build_phase2_initrd() {
     fi
     log "  early-cpio: base initrd verified (sh/losetup/udevadm/mount present)"
     return 0
+}
+
+# ── Rollback of a failed ESP staging (#716) ────────────────────────────────
+# Staging deletes the deployer's own files from the Windows ESP to make room.
+# Try again in Windows boots the deployer from that ESP, so a staging that
+# fails must put them back. deploy.sh's EXIT trap calls esp_staging_rollback
+# while a staging is open, which covers every way out of it.
+
+# The boot files that staging may change, except the deployer pair: that one
+# has its canonical copies in C:\wootc\install.
+esp_staging_files() {
+    printf '%s\n' EFI/fedora/grub.cfg EFI/redhat/grub.cfg EFI/wootc/grub.cfg \
+        EFI/fedora/shimx64.efi EFI/fedora/grubx64.efi EFI/fedora/mmx64.efi \
+        loader/entries/wootc.conf loader/entries/wootc-deployer.conf
+}
+
+# esp_staging_begin <esp>: call before the first deletion. Keeps a copy of the
+# boot files and the names of the entry initrds that are already there.
+esp_staging_begin() {
+    local esp="$1" snapshot rel initrd
+    snapshot=$(mktemp -d) || return 1
+    while IFS= read -r rel; do
+        [[ -f "$esp/$rel" ]] || continue
+        mkdir -p "$snapshot/${rel%/*}" && cp "$esp/$rel" "$snapshot/$rel" || return 1
+    done < <(esp_staging_files)
+    : > "$snapshot/initrds" || return 1
+    for initrd in "$esp"/EFI/wootc/bootc_composefs-*; do
+        [[ ! -e "$initrd" ]] || printf '%s\n' "${initrd##*/}" >> "$snapshot/initrds" || return 1
+    done
+    ESP_STAGING_SNAPSHOT="$snapshot"
+}
+
+# esp_staging_end: the staging is complete; there is nothing to undo.
+esp_staging_end() {
+    rm -rf "${ESP_STAGING_SNAPSHOT:?}"
+    ESP_STAGING_SNAPSHOT=""
+}
+
+# same_content <a> <b>: the initramfs has no cmp.
+same_content() {
+    local a b
+    [[ -s "$1" && -s "$2" ]] || return 1
+    a=$(sha256sum < "$1") && b=$(sha256sum < "$2") && [[ "$a" == "$b" ]]
+}
+
+# esp_staging_rollback <esp> <install-dir>: remove what this attempt wrote,
+# put the boot files and the deployer pair back, and check them. Returns 1
+# when the ESP cannot start the deployer again.
+esp_staging_rollback() {
+    local esp="$1" install="$2" snapshot="$ESP_STAGING_SNAPSHOT" rel initrd rc=0
+    # First, because the ESP may be full.
+    for rel in phase2-vmlinuz phase2-initramfs.img phase2-overlay.cpio; do
+        rm -f "${esp:?}/EFI/wootc/${rel:?}" || true
+    done
+    for initrd in "$esp"/EFI/wootc/bootc_composefs-*; do
+        grep -qxF -- "${initrd##*/}" "$snapshot/initrds" || rm -f "${initrd:?}" || true
+    done
+    while IFS= read -r rel; do
+        rm -f "${esp:?}/${rel:?}.new" || true
+        if [[ ! -f "$snapshot/$rel" ]]; then
+            rm -f "${esp:?}/${rel:?}" || rc=1
+        elif ! same_content "$snapshot/$rel" "$esp/$rel"; then
+            cp "$snapshot/$rel" "$esp/$rel" && same_content "$snapshot/$rel" "$esp/$rel" || {
+                err "  [WARN] could not put $rel back on the ESP"
+                rc=1
+            }
+        fi
+    done < <(esp_staging_files)
+    for rel in deployer-vmlinuz deployer-initramfs.img; do
+        same_content "$install/$rel" "$esp/EFI/wootc/$rel" && continue
+        cp "$install/$rel" "$esp/EFI/wootc/$rel" && same_content "$install/$rel" "$esp/EFI/wootc/$rel" || {
+            err "  [WARN] could not put EFI/wootc/$rel back on the ESP"
+            rc=1
+        }
+    done
+    sync -f "$esp/EFI/wootc" || rc=1
+    ESP_STAGING_SNAPSHOT=""
+    return "$rc"
 }
