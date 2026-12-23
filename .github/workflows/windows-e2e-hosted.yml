@@ -1101,6 +1101,34 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
+      # The prompt counts of #294 and their captures, apart from the very large
+      # evidence artifact. The counts are only digits or not-measured, because
+      # they become part of the artifact's name.
+      - name: Read the standard-account prompt counts
+        id: standard_prompts
+        if: always() && inputs.standard_user && steps.safe_logs.outcome == 'success'
+        run: |
+          run_id=$(sed -n 's/^run_id=//p' /tmp/evidence/run-e2e.current 2>/dev/null | head -1 || true)
+          [[ "$run_id" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "::warning::no standard-account prompt counts: the run has no usable id"; exit 0; }
+          record="/tmp/evidence/$run_id/standard-user-prompts.txt"
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+          for moment in install reopen continue; do
+            count=$(sed -n "s/^$moment=//p" "$record" 2>/dev/null | head -1 || true)
+            [[ "$count" =~ ^[0-9]+$ ]] || count=not-measured
+            echo "$moment=$count" >> "$GITHUB_OUTPUT"
+          done
+
+      - name: Upload the standard-account prompt captures
+        if: always() && inputs.standard_user && steps.safe_logs.outcome == 'success' && steps.standard_prompts.outputs.run_id != ''
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: standard-account-prompts-install-${{ steps.standard_prompts.outputs.install }}-reopen-${{ steps.standard_prompts.outputs.reopen }}-continue-${{ steps.standard_prompts.outputs.continue }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            /tmp/evidence/${{ steps.standard_prompts.outputs.run_id }}/standard-user-prompts.txt
+            /tmp/evidence/${{ steps.standard_prompts.outputs.run_id }}/standard-user-uac-*.png
+          retention-days: 30
+          if-no-files-found: warn
+
       # Its own artifact, kept as long as the native proof: the catalog's
       # Bazzite evidence link points at the run that holds it (#112).
       - name: Upload EAC readiness

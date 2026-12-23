@@ -41,12 +41,16 @@ REQUIRED = {
 # standard-account-install: an install from a standard account with an
 # administrator's password at the UAC credential prompt
 # (lib/standard-user.sh, run-e2e.sh --standard-user).
+# standard-account-continue: the same run on an image that enrolls a key
+# (catalog mokEnroll): the logon reopen costs no password and Continue at most
+# one (#294).
 OPTIONAL = {'gui-install', 'native-shell', 'native-shell-unelevated', 'native-engine-elevated',
             'user-data-second-boot', 'linux-room-made', 'linux-room-returned',
             'linux-graduated', 'linux-graduated-windows-return', 'linux-native-boot', 'linux-room-kept',
             'linux-uninstall-kept',
             'windows-removed', 'windows-removed-boot', 'windows-removed-files', 'windows-removed-space',
             'windows-removal-notice', 'windows-removal-notice-quiet', 'standard-account-install',
+            'standard-account-continue',
             'msix-item-4', 'msix-item-5', 'msix-item-6', 'msix-item-7', 'msix-item-8',
             'migration-phase2-locale-handoff', 'migration-phase2-locale', 'migration-phase2-keyboard'}
 DOMAINS = {'runner', 'infrastructure', 'product'}
