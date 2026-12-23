@@ -128,4 +128,9 @@ public static class InstallProgressText
     public const string SaveWork = "Save any open work first — the restart closes other apps without asking.";
     public const string RebootLater = "Restart later";
     public const string RebootNow = "Restart now";
+
+    // The done screen's message when the restart request fails.
+    public const string RebootFailedTitle = "Windows did not restart";
+    public static string RebootFailed(string error) =>
+        (error.Trim() + "\nTry again, or save your work and restart Windows from the Start menu. The setup continues after the restart.").TrimStart();
 }

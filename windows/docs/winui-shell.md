@@ -228,6 +228,7 @@ The window shows one page at a time, in the order of the Linux and macOS apps.
    **Restart and install**. The confirmation dialog has the same button.
 6. Progress: the engine steps, from its `install:progress` events.
 7. Done: **Restart now** or **Restart later**, and the way back to Windows.
+   If the restart fails, the page shows the error and how to restart Windows by hand.
 
 The steps of a move are numbered 1 to 4, from the system to the review.
 
@@ -376,6 +377,7 @@ It keeps its name, logo and palette on every screen, as before.
 
 The window uses the WinUI `TitleBar` control with `ExtendsContentIntoTitleBar`.
 Its title is the whole window title, because Windows names the window by what the title bar shows.
+It is the brand's `productName`; the screen gallery build adds its own suffix.
 The card is centred with a maximum width of 760 epx, and the main action of each step sits at the right.
 
 - The window opens wide enough for the card at the display's scale, centred in the work area (`WindowPlacement`).
@@ -482,7 +484,8 @@ The test reaches each screen and starts each action with the keyboard only.
 Each control that gets focus must have an accessible name.
 One screen is also shown with the Windows high-contrast setting on.
 The screens are `startup` (the mode page), `system`, `apps`, `account`, `review`,
-`install-confirm`, `progress`, `done`, `interrupted` (with Details open),
+`install-confirm`, `progress`, `done-mok-guide`, `done`,
+`done-restart-failed` (the gallery refuses the restart), `interrupted` (with Details open),
 `manage`, `manage-uninstall-confirm`, `linux-window` (the manage page with
 `WOOTC_EXPERIMENTAL_VM=1`), `recovery` and
 `startup-high-contrast` (the system step).

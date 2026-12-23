@@ -37,7 +37,7 @@ public sealed class InstalledPreviewTests
             var window = application.GetMainWindow(automation, TimeSpan.FromSeconds(30));
             Assert.NotNull(window);
             AutomationElement Find(string id) => window.FindFirstDescendant(cf => cf.ByAutomationId(id)) ?? throw new InvalidOperationException($"Installed preview element {id} absent");
-            Assert.Equal(product + " — Preview", window.Title);
+            Assert.Equal(product, window.Title);
             Assert.Equal(product, Find("ProductName").Name);
             if (neutral) Assert.False(string.IsNullOrWhiteSpace(Find("DistributionName").Name));
             else Assert.Equal(distribution, Find("DistributionName").Name);

@@ -189,6 +189,16 @@ public sealed class GalleryTests
                 await fresh.Press("MokReady");
                 await fresh.WaitFor("RebootNow", element => element.IsEnabled, 10);
                 await Capture(fresh, "done", "RebootNow", await fresh.Reach("RebootLater", "RebootNow"));
+                // The gallery engine refuses the restart: the done screen
+                // shows the failure, and Restart now can be tried again.
+                // A closed InfoBar has no visible text.
+                static bool ShowsText(AutomationElement bar) => !bar.IsOffscreen
+                    && bar.FindAllDescendants(cf => cf.ByControlType(ControlType.Text)).Any(text => !text.IsOffscreen && text.Name.Length != 0);
+                Assert.False(fresh.Maybe("RebootFailure") is { } closed && ShowsText(closed), "A restart failure shows before Restart now");
+                await fresh.Press("RebootNow");
+                await fresh.WaitFor("RebootFailure", ShowsText, 10);
+                await fresh.WaitFor("RebootNow", element => element.IsEnabled, 10);
+                await Capture(fresh, "done-restart-failed", "RebootNow", await fresh.Reach("RebootLater", "RebootNow"));
             }
             using (var interrupted = new Session("interrupted"))
             {
@@ -243,7 +253,7 @@ public sealed class GalleryTests
             Directory.CreateDirectory(Output);
             File.WriteAllText(Path.Combine(Output, "gallery.json"), JsonSerializer.Serialize(new { source = "recorded fixtures (shell/Wootc.Shell.Gallery)", shots }, new JsonSerializerOptions { WriteIndented = true }));
         }
-        string[] screens = ["startup", "system", "apps", "account", "review", "install-confirm", "progress", "done-mok-guide", "done", "interrupted", "manage", "manage-uninstall-confirm", "linux-window", "recovery", "startup-high-contrast"];
+        string[] screens = ["startup", "system", "apps", "account", "review", "install-confirm", "progress", "done-mok-guide", "done", "done-restart-failed", "interrupted", "manage", "manage-uninstall-confirm", "linux-window", "recovery", "startup-high-contrast"];
         Assert.Equal(screens, shots.Select(shot => shot.Screen));
         foreach (var shot in shots) Assert.True(new FileInfo(Path.Combine(Output, shot.File)).Length > 0);
     }

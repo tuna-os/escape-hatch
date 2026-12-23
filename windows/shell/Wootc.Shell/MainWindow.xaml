@@ -242,6 +242,7 @@
       <TextBlock x:Name="DoneWayBack" TextWrapping="Wrap" AutomationProperties.AutomationId="DoneWayBack" />
       <TextBlock x:Name="DoneSaveWork" TextWrapping="Wrap" AutomationProperties.AutomationId="DoneSaveWork" />
       <CheckBox x:Name="MokReady" Visibility="Collapsed" Checked="MokReady_Changed" Unchecked="MokReady_Changed" AutomationProperties.AutomationId="MokReady" />
+      <InfoBar x:Name="RebootFailure" Severity="Error" IsOpen="False" IsClosable="False" AutomationProperties.AutomationId="RebootFailure" />
       <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
         <Button x:Name="RebootLaterButton" Click="RebootLater_Click" AutomationProperties.AutomationId="RebootLater" />
         <Button x:Name="RebootNowButton" Style="{StaticResource AccentButtonStyle}" Click="RebootNow_Click" AutomationProperties.AutomationId="RebootNow" />
