@@ -46,6 +46,13 @@ The app checks your PC at startup. Its current requirements include:
 
   VM preparation has a separate conservative gate: 88 GiB of free space on the
   host. See [managed VM](managed-vm.md).
+- **Enough free space on the EFI system partition.** The files that start Linux
+  go there. Some images, such as Bluefin (`dakota`), need about 285 MiB, and many
+  PCs have a partition of only 100 to 200 MiB. For these images the app compares
+  the two sizes after the image download. If the files do not fit, it stops
+  before it changes the startup files or the boot entry, and it tells you the
+  space that is necessary and the space that is available. Then choose another
+  image. For other images, the app checks only the files of the installer.
 - **Secure Boot can remain on.** The installer checks whether your firmware trusts its Microsoft-signed loader before it changes boot configuration.
   It stops if it cannot confirm that trust.
 - **BitLocker off for the alpha install path.** The released alpha refuses an encrypted Windows drive.
@@ -189,6 +196,15 @@ The helpers cover these categories:
   a game to Linux for the removal of Windows, close it. Then run
   `sudo wootc-games-overlay umount <user>`, and after that
   `sudo wootc-games-overlay native <user>`.
+- **Games with Easy Anti-Cheat on Bazzite:** some games, for example Fortnite,
+  need kernel settings that Bazzite does not turn on by default. If
+  `ujust check-anticheat` says **Kexec disabled** or **Kernel lockdown integrity
+  mode** failed, keep Secure Boot on. Run `ujust check-anticheat --set-kargs`,
+  answer `y`, and restart into Bazzite. Then run `ujust check-anticheat` again.
+  These settings turn off hibernation and block some undervolting and fan
+  control tools. `ujust check-anticheat --unset-kargs` and a restart undo them.
+  This step has not been proven on a real installed system. Other checks can
+  still fail, and a passed check does not prove that a game runs.
 - **Office:** the helper copies your selected styles, dictionaries, and preferences for LibreOffice.
 - **Apps:** the Windows installer lists your Windows programs that have a
   Linux Flatpak. The installer installs the apps that you keep selected

@@ -62,11 +62,11 @@ Rules for each port:
 |---|---|---|
 | #721 run wrangler from the lockfiles | ported | The deploy job runs `npm ci` and `npx --no-install wrangler deploy` in `app/` and `worker/`. |
 | #720 run the relay worker tests and gate the deploy on them | ported | tuna-os/escape-hatch#702. The `node-tests` job runs `just test-node`, and `deploy` needs it. |
-| #722 report-only clone-report job | to port | The recipe and the script are here. The job is not. |
+| #722 report-only clone-report job | ported | tuna-os/escape-hatch#702. Adapted: the job calls `scripts/clone-report.py` without `just`, so it installs no package, and the script asks git for paths relative to `iso-builder/`. |
 | #738 test the `safedrives` module, start the Go jobs on its changes | ported | tuna-os/escape-hatch#702. A change in `safedrives/` starts the `safedrives` job and the three `native` jobs. |
 | #779 `safedrives` vet and tests on each native OS | ported | With #738. |
-| #725 weekly govulncheck, Go 1.27.4 | to port | Only the scan of `iso-builder/native`. `govulncheck.yml` here scans `helper` and `windows/app`, and Go is newer. |
-| #765 save caches only on `main` | to port | Only the Playwright browser cache. tuna-os/escape-hatch#365 did the Go caches. |
+| #725 weekly govulncheck, Go 1.27.4 | ported | tuna-os/escape-hatch#702. Only the scan of `iso-builder/native`, as one more entry in `govulncheck.yml`. The Go and govulncheck versions stay those of this repository. `golang.org/x/image` moved to v0.43.0: the scan found four reachable vulnerabilities in v0.24.0. |
+| #765 save caches only on `main` | ported | tuna-os/escape-hatch#702. Only the Playwright browser cache: each job restores it, and `e2e` saves it on a push to `main`. tuna-os/escape-hatch#365 did the Go caches. |
 | #711 reclaim more hosted disk, warn when a large ISO does not fit | ported | tuna-os/escape-hatch#702. Ported with #771, #774, #775 and #780, as their end state: `just hosted-disk-reclaim` and `just hosted-disk-check`. The route ran on a hosted runner up to the booted guest in [run 51328347637](https://github.com/tuna-os/escape-hatch/actions/runs/51328347637). That cell failed before the installation, so a full installation was not reached. |
 | #771 verify the strict ISO without a second copy | ported | tuna-os/escape-hatch#702. `verify --consume`. |
 | #774 reclaim and check disk in strict-reuse | ported | tuna-os/escape-hatch#702. |
@@ -76,9 +76,9 @@ Rules for each port:
 | #825 show the real build error in that summary, record the 2026-12-22 sweep | ported | tuna-os/escape-hatch#702. Only the summary fix came over, with #784. The sweep record belongs to the old repository. |
 | #806 dated full-matrix result table, bounded guest check | ported | tuna-os/escape-hatch#702. Ported in the end state of #816. Adapted: the harness output and the excluded sockets are under `RUNNER_TEMP`, artifact paths start with `iso-builder/`, and the docs count the 78 editions here. The old sweep results did not come over. No sweep has used the report here yet. |
 | #816 report cancelled sweeps and catalog-gated editions | ported | tuna-os/escape-hatch#702. With #806. Adapted: `STALE_DISPATCH_HOURS` works beside `REAP_WORKFLOW_PREFIX`, which only this repository has. |
-| #790 check the published live overlay for every target | to port | `builder.spec.js` here checks only targets that pin an overlay. |
-| #801 report unpinned installs in privileged jobs | to port | Compare with tuna-os/escape-hatch#572 and #646 first: they pin some of the same installs. |
-| #804 enforce hashed installs in privileged jobs | to port | With #801. |
+| #790 check the published live overlay for every target | ported | tuna-os/escape-hatch#702. Adapted: only the text of the comments and of `QUALIFICATION.md`. No full-matrix cell has run the check here yet. |
+| #801 report unpinned installs in privileged jobs | ported | tuna-os/escape-hatch#702. The pin guard of this repository, `.github/scripts/test_pinned_installs.py`, takes the place of the old script and now also reads npm, Go and Cargo installs. The Codecov upload moved to `native-coverage`, so `native-linux` has no OIDC token. `iso-builder-ci-reaper.yml` did not change. |
+| #804 enforce hashed installs in privileged jobs | ported | tuna-os/escape-hatch#702. With #801. The pin guard here already enforces hashes for pip in privileged jobs, so the old script, its fixtures and its requirements files did not come over. Privileged jobs may use only `npm ci` from npm, Go and Cargo. |
 | #782 Auto-QA tuning policy | deferred | The policy names the checks of the old repository. A maintainer must decide if this repository wants one. |
 | #745 remove Cloudflare R2 from the workflows | ported | tuna-os/escape-hatch#201. |
 | #760 remove the STE prose linter | ported | tuna-os/escape-hatch#289. |

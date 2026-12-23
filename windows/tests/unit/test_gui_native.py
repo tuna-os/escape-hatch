@@ -254,8 +254,63 @@ class MsixReportingTests(unittest.TestCase):
             self.assertIn('NOT RUN: checklist item 6:', summary_text)
             self.assertIn('::notice title=MSIX checklist item 6::', summary_text)
 
+    def test_items_are_recorded_for_the_failure_annotation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            record = Path(tmp) / 'checklist'
+            result = msix_shell(
+                'set -Eeuo pipefail; msix_item PASS 5 "a"; msix_item FAIL 6 "b"; msix_not_run_items',
+                WOOTC_MSIX_CHECKLIST=str(record), MSIX_USB_WRITE='true')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(record.read_text().split(), ['5=PASS', '6=FAIL', '3=NOT_RUN', '8=NOT_RUN'])
+            record.unlink()
+            msix_shell('msix_not_run_items', WOOTC_MSIX_CHECKLIST=str(record), MSIX_USB_WRITE='false', MSIX_UPDATE='true')
+            self.assertEqual(record.read_text().split(), ['3=NOT_RUN', '6=NOT_RUN'])
+
+    def test_an_unwritable_record_changes_nothing(self):
+        call = 'set -Eeuo pipefail; trap "echo ABORTED" ERR; msix_item PASS 5 "a"; msix_not_run_items; echo DONE'
+        plain = msix_shell(call)
+        self.assertIn('DONE', plain.stdout)
+        with tempfile.TemporaryDirectory() as tmp:
+            broken = msix_shell(call, WOOTC_MSIX_CHECKLIST=tmp)
+        self.assertEqual((broken.returncode, broken.stdout, broken.stderr), (0, plain.stdout, ''))
+
 
 class FailureReportingTests(unittest.TestCase):
+    def report(self, checklist):
+        """The failure annotation, with the text checklist recorded (None: no file)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger, record = Path(tmp) / 'failures', Path(tmp) / 'checklist'
+            ledger.write_text('the first failure\n')
+            if checklist is not None:
+                record.write_text(checklist)
+            result = subprocess.run(
+                ['bash', '-c', f"set -Eeuo pipefail; trap 'echo ABORTED' ERR; "
+                 f"source '{ROOT / 'tests/e2e/lib/result-runner.sh'}'; wootc_report_failure 1"],
+                env=dict(os.environ, WOOTC_FAILURE_LEDGER=str(ledger), WOOTC_MSIX_CHECKLIST=str(record)),
+                text=True, capture_output=True)
+        self.assertEqual((result.returncode, result.stderr), (0, ''))
+        return result.stdout
+
+    def test_the_annotation_has_the_checklist_results(self):
+        plain = self.report(None)
+        self.assertNotIn('checklist', plain)
+        self.assertEqual(self.report(''), plain)
+        self.assertEqual(self.report('torn line\n'), plain)
+        # In item order; a FAIL stays when the same item is recorded again.
+        self.assertEqual(self.report('6=PASS\n4=FAIL\n4=PASS\n8=NOT_RUN\n::error::x\n'),
+                         plain.rstrip('\n') + '; MSIX checklist: 4=FAIL 6=PASS 8=NOT_RUN\n')
+
+    def test_the_runner_starts_with_no_old_checklist_record(self):
+        runner = (ROOT / 'tests/e2e/run-e2e.sh').read_text()
+        lines = [line for line in runner.splitlines() if 'WOOTC_MSIX_CHECKLIST' in line]
+        with tempfile.TemporaryDirectory() as tmp:
+            old = Path(tmp) / 'msix-checklist.txt'
+            old.write_text('6=PASS\n')
+            result = subprocess.run(['bash', '-euc', '\n'.join([*lines, 'echo "$WOOTC_MSIX_CHECKLIST"'])],
+                                    env=dict(os.environ, ARTIFACT_DIR=tmp), text=True, capture_output=True)
+            self.assertEqual(result.stdout.strip(), str(old), result.stderr)
+            self.assertFalse(old.exists())
+
     def test_nonzero_run_annotation_names_the_step_and_first_ledger_entry(self):
         reporter = ROOT / 'tests/e2e/lib/result-runner.sh'
         with tempfile.TemporaryDirectory() as tmp:
