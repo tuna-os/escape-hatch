@@ -72,10 +72,10 @@ Rules for each port:
 | #774 reclaim and check disk in strict-reuse | ported | tuna-os/escape-hatch#702. |
 | #775 fail fast when a hosted runner lacks disk | ported | tuna-os/escape-hatch#702. The check is an error, not the warning of #711. |
 | #780 consume the ISO while splitting it | ported | tuna-os/escape-hatch#702. `split --consume-source`, only on the strict route. |
-| #784 failure summary at the end of a failed job | to port | |
-| #825 show the real build error in that summary, record the 2026-12-22 sweep | to port | Only the summary fix, with #784. The sweep record belongs to the old repository. |
-| #806 dated full-matrix result table, bounded guest check | to port | |
-| #816 report cancelled sweeps and catalog-gated editions | to port | After #806. |
+| #784 failure summary at the end of a failed job | ported | tuna-os/escape-hatch#702. Ported in the end state of #825. Adapted: the guest step gets the id `verify-guest`, and the wiring test parses the workflow YAML. |
+| #825 show the real build error in that summary, record the 2026-12-22 sweep | ported | tuna-os/escape-hatch#702. Only the summary fix came over, with #784. The sweep record belongs to the old repository. |
+| #806 dated full-matrix result table, bounded guest check | ported | tuna-os/escape-hatch#702. Ported in the end state of #816. Adapted: the harness output and the excluded sockets are under `RUNNER_TEMP`, artifact paths start with `iso-builder/`, and the docs count the 78 editions here. The old sweep results did not come over. No sweep has used the report here yet. |
+| #816 report cancelled sweeps and catalog-gated editions | ported | tuna-os/escape-hatch#702. With #806. Adapted: `STALE_DISPATCH_HOURS` works beside `REAP_WORKFLOW_PREFIX`, which only this repository has. |
 | #790 check the published live overlay for every target | to port | `builder.spec.js` here checks only targets that pin an overlay. |
 | #801 report unpinned installs in privileged jobs | to port | Compare with tuna-os/escape-hatch#572 and #646 first: they pin some of the same installs. |
 | #804 enforce hashed installs in privileged jobs | to port | With #801. |
