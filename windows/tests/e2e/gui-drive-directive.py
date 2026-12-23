@@ -4,6 +4,7 @@
 usage: gui-drive-directive.py <wails|native> <run-id> <directive-id> <image>
        gui-drive-directive.py --manifest <wails|native|engine>
        gui-drive-directive.py --disk-gb [<image>]
+       gui-drive-directive.py --luks-passphrase
 Prints the directive as base64 so the guest write can verify it byte for byte;
 --manifest prints the migration-manifest header lines (tests/e2e/lib/
 migration.sh) that record what this frontend's directive chose.
@@ -38,6 +39,11 @@ as a person's choice. --disk-gb prints the Linux disk size for <image> (the
 default image when none is named), which is also the size of the root
 partition that the proof asserts.
 
+With WOOTC_E2E_LUKS_PASSPHRASE_INSTALL=1 (run-e2e.sh --luks-passphrase) the
+native directive also asks for passphrase encryption (#604).
+--luks-passphrase prints the passphrase, which the harness types at the unlock
+prompt of the installed system.
+
 On the BitLocker axis C: is encrypted and is the only drive, so the shell
 offers a new volume made from free space on C:, under the drive letter C:.
 WOOTC_E2E_NATIVE_STORAGE can still name another drive letter for the
@@ -64,6 +70,10 @@ NATIVE_WINDOWS_LOOK = os.environ.get('WOOTC_E2E_NATIVE_STANDARD_USER') != '1' an
 NATIVE_FLATPAKS = ('org.audacityteam.Audacity', 'org.inkscape.Inkscape')
 # Detected on Windows (seed-profile.ps1 registers GIMP) and left unchecked.
 NATIVE_DESELECTED = ('org.gimp.GIMP',)
+
+# A synthetic value for a disposable VM. Lowercase letters and digits, without
+# y and z: a German keyboard types these the same as a US one.
+LUKS_PASSPHRASE = 'wootc2disk604'
 
 
 def native_target():
@@ -99,6 +109,9 @@ def install_directive(frontend, run_id, directive_id, image):
         value['flatpaks'] = list(NATIVE_FLATPAKS)
         if os.environ.get('WOOTC_E2E_REPLACE_WINDOWS') == '1':
             value['replaceWindows'] = True
+        if os.environ.get('WOOTC_E2E_LUKS_PASSPHRASE_INSTALL') == '1':
+            value['encryption'] = 'luks-passphrase'
+            value['luksPassphrase'] = LUKS_PASSPHRASE
     return json.dumps(value, separators=(',', ':'))
 
 
@@ -125,6 +138,9 @@ if __name__ == '__main__':
     try:
         if len(sys.argv) in (2, 3) and sys.argv[1] == '--disk-gb':
             print(native_disk_gb(sys.argv[2]) if len(sys.argv) == 3 else NATIVE_DISK_GB)
+            sys.exit(0)
+        if sys.argv[1:] == ['--luks-passphrase']:
+            print(LUKS_PASSPHRASE)
             sys.exit(0)
         if len(sys.argv) == 3 and sys.argv[1] == '--manifest':
             headers = manifest_headers(sys.argv[2])

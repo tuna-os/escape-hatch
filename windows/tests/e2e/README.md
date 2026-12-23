@@ -191,5 +191,48 @@ on both boots can mean that the menu on the Windows ESP is stale.
 - The check needs kernel arguments that Bazzite does not set by default
   (`ujust check-anticheat --set-kargs`). This lane does not set them.
 
+### Kernel lockdown is `none` (#735)
+
+Expect this failure on a stock Bazzite install too, also with Secure Boot on.
+This comes from the Bazzite and kernel sources, read on 2026-12-23. No stock
+install was run on the same firmware, so that comparison is **unproven**.
+
+- The check passes only when the kernel command line has `lockdown=integrity`.
+  Bazzite's own arguments (`/usr/lib/bootc/kargs.d`) are `quiet rhgb`.
+- Fedora's kernel turns lockdown on by itself under Secure Boot. That is a
+  Fedora patch. Bazzite's OGC kernel is the kernel.org source and the OGC patch,
+  and neither has that code (patch releases 7.0.9-ogc3, 7.3.4-ogc10 and
+  7.3.9-ogc2 were searched). Its lockdown mode stays `none` until the command
+  line asks for it.
+
+The failure of run 51341273492 fits this. When `mokutil` does not report Secure
+Boot as on, the recipe adds "Set up Secure Boot first" to that failure, and the
+text quoted in #735 does not have it. The record now has the direct evidence,
+before the output of the recipe:
+
+| Record | Meaning |
+|---|---|
+| `efi_secureboot=0`, or `sb_state=` starts with `SecureBoot disabled` | Secure Boot is off in the guest. Fix that first. |
+| `sb_state=` has more text after `SecureBoot enabled`, such as `SecureBoot validation is disabled in shim` | The firmware has Secure Boot on, but shim does not validate. Fix that first. |
+| `efi_secureboot=1`, `sb_state=SecureBoot enabled` and no more text, `lockdown=[none] …`, no `lockdown=integrity` in `cmdline=` | The result that the sources predict for a stock install. The user takes the step below. |
+| The same, but with `lockdown=integrity` in `cmdline=` | The kernel ignored the argument. This is a bug: read the `dmesg:` lines. |
+
+`unreadable` means that the guest could not read the value, for example because
+`mokutil` is missing or failed. It does not mean "off", and it matches no row:
+a record with an `unreadable` value that a row needs does not prove that row.
+
+The step for a user, with Secure Boot on:
+
+1. Run `ujust check-anticheat --set-kargs` and answer `y`. It also sets the
+   IOMMU and kexec arguments. Lockdown turns off hibernation and blocks some
+   undervolting and fan control tools.
+2. Restart into Bazzite, then run `ujust check-anticheat` again.
+
+On an Escape Hatch install, `wootc-esp-sync` copies the new arguments to the
+boot menu on the Windows ESP at shutdown. If `lockdown=integrity` is in
+`rpm-ostree kargs` but not in `/proc/cmdline` after the restart, that copy
+failed, and it is an Escape Hatch bug. No run has done this step yet, so it is
+**unproven** here. `ujust check-anticheat --unset-kargs` removes the arguments.
+
 See the repository-root [HANDOFF.md](../../HANDOFF.md) for the QGA migration
 design, package cache details, and troubleshooting evidence.

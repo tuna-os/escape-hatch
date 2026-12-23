@@ -126,6 +126,10 @@ ENGINE_INSTALL=false
 # see lib/standard-user.sh.
 STANDARD_USER=false
 [ "${WOOTC_E2E_NATIVE_STANDARD_USER:-0}" = 1 ] && STANDARD_USER=true
+# Install with a disk passphrase and answer Phase 2's unlock prompt (#604):
+# see lib/luks-passphrase.sh. The directive builder reads the variable.
+LUKS_INSTALL=false
+[ "${WOOTC_E2E_LUKS_PASSPHRASE_INSTALL:-0}" = 1 ] && LUKS_INSTALL=true
 # Windows-Style Mode of the GUI directive (on|off) and the first Windows
 # language that seed-profile.ps1 sets. With the mode off the engine writes no
 # slurp.json, so locale.json decides the language and keyboard (#665).
@@ -161,6 +165,7 @@ for arg in "$@"; do
         --msix-update) MSIX_UPDATE=true ;;  # with --msix-package: update the armed app to a higher version; run checklist item 8
         --msix-usb-write) MSIX_USB_WRITE=true ;;  # checklist item 6 on a virtual USB disk; needs --msix-package
         --standard-user) STANDARD_USER=true ;;  # install from a standard account; type the admin password at UAC
+        --luks-passphrase) LUKS_INSTALL=true ;;  # #604: install with a disk passphrase; type it at Phase 2's prompt
         --fault-inject=*) FAULT_INJECT="${arg#--fault-inject=}" ; RECOVERY_CHECK=true ;;
         --recovery-check) RECOVERY_CHECK=true ;;
         --offline)      OFFLINE=true ;;  # guest has no NIC; deploy from a pre-staged bundle (#217)
@@ -181,6 +186,12 @@ if [ "$OWN_KERNEL" = true ]; then
     # Its ESP mount.
     # shellcheck source=tests/e2e/lib/engine-install.sh
     source "$SCRIPT_DIR/lib/engine-install.sh"
+fi
+if [ "$LUKS_INSTALL" = true ]; then
+    # shellcheck source=tests/e2e/lib/luks-passphrase.sh
+    source "$SCRIPT_DIR/lib/luks-passphrase.sh"
+    luks_options_valid || exit 2
+    export WOOTC_E2E_LUKS_PASSPHRASE_INSTALL=1
 fi
 if [ "$MSIX_UPDATE" = true ] && [ "$MSIX_PACKAGE" != true ]; then
     echo "[FAIL] --msix-update needs --msix-package: it updates the installed MSIX" >&2
@@ -440,6 +451,9 @@ if [ "$GUI_INSTALL" = true ] && [ "$RECOVERY_CHECK" = false ] && [ "$RESULT_SCEN
     # A standard-account run must prove the account and the prompts, or its
     # green would read exactly like an administrator's run.
     if [ "$STANDARD_USER" = true ]; then RESULT_REQUIRED="$RESULT_REQUIRED,standard-account-install"; fi
+    # A passphrase run must see the prompt and the encrypted root, or its
+    # green would read exactly like an unencrypted install.
+    if [ "$LUKS_INSTALL" = true ]; then RESULT_REQUIRED="$RESULT_REQUIRED,luks-unlock-prompt,luks-root"; fi
     # The "Replace Windows" proof must observe both halves, or a run that
     # skipped them would read as green.
     # Stage 3 rides on the same run: the move into the partitions, the way
@@ -5169,7 +5183,19 @@ while ! past_deadline "$BOOT_DEADLINE"; do
         # that the initramfs started. "ostree=" matches the kernel cmdline echo
         # inside the initramfs, so it fired even when the boot then dropped to an
         # emergency shell — reporting PASS for a system with no root at all.
-        if printf '%s\n' "$NEW_OUTPUT" | grep -E "Reached target (multi-user|graphical)|login:|Welcome to" >/dev/null 2>&1; then
+        ROOT_OUTPUT=$NEW_OUTPUT
+        # With a disk passphrase the boot stops at a prompt, after the
+        # initramfs's own "Welcome to": only what follows the answer counts.
+        if [ "$LUKS_INSTALL" = true ]; then
+            luks_unlock_poll
+            if luks_root_without_prompt; then
+                PHASE2_DIAGNOSED=true
+                product_fail "Phase 2 reached its root without asking for the disk passphrase"
+                break
+            fi
+            ROOT_OUTPUT=$(luks_root_output)
+        fi
+        if printf '%s\n' "$ROOT_OUTPUT" | grep -E "Reached target (multi-user|graphical)|login:|Welcome to" >/dev/null 2>&1; then
             BOOT_SUCCESS=true
             product_pass linux-root "Phase 2 Linux system booted (reached its real root)"
             break
@@ -5232,6 +5258,7 @@ mok_miss_summary
     # "did not boot within 2m (budget 5m)" directly under
     # "dropped to an emergency shell — root.disk never attached" — a
     # self-contradicting verdict that buries the actual cause one line up.
+    if [ "$LUKS_INSTALL" = true ] && [ "${PHASE2_DIAGNOSED:-false}" != true ]; then luks_boot_failed_report; fi
     if [ "${PHASE2_DIAGNOSED:-false}" = true ]; then
         fail "Phase 2 FAILED after $(elapsed_min_since "$BOOT_STARTED")m — see the diagnosed cause above; this is NOT a timeout"
     else
@@ -5301,6 +5328,9 @@ if [ "$MOK_MISS_LINUX" = true ]; then
 elif [ "$MOK_QUEUED_AT_DEPLOY" = true ]; then
     mok_linux_enrolled_check
 fi
+
+# ── Step 8a'': the disk passphrase cell's root (#604) ───────────────────────
+if [ "$LUKS_INSTALL" = true ]; then luks_root_check; fi
 
 # ── Step 8b (rung 3): graduate Phase 2 → a native disk ──────────────────────
 # Only with --phase3. Phase-2 enables qemu-guest-agent (MGMT_KARG), so we can

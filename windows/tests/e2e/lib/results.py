@@ -45,6 +45,9 @@ REQUIRED = {
 # (lib/engine-install.sh, run-e2e.sh --engine-install, #212).
 # own-kernel-boot: the "(own kernel, experimental)" menu entry with Secure
 # Boot off (lib/own-kernel.sh, WOOTC_E2E_OWN_KERNEL=1, #717).
+# luks-unlock-prompt and luks-root: an install with a disk passphrase asks for
+# it at boot and runs from a root on LUKS (lib/luks-passphrase.sh,
+# run-e2e.sh --luks-passphrase, #604).
 OPTIONAL = {'gui-install', 'native-shell', 'native-shell-unelevated', 'native-engine-elevated',
             'user-data-second-boot', 'own-kernel-boot', 'linux-room-made', 'linux-room-returned',
             'linux-graduated', 'linux-graduated-windows-return', 'linux-native-boot', 'linux-room-kept',
@@ -54,6 +57,7 @@ OPTIONAL = {'gui-install', 'native-shell', 'native-shell-unelevated', 'native-en
             'engine-install-bundle', 'engine-install-require-bundle', 'engine-install-one-shot',
             'windows-removed', 'windows-removed-boot', 'windows-removed-files', 'windows-removed-space',
             'windows-removal-notice', 'windows-removal-notice-quiet', 'standard-account-install',
+            'luks-unlock-prompt', 'luks-root',
             'msix-item-4', 'msix-item-5', 'msix-item-6', 'msix-item-7', 'msix-item-8',
             'migration-phase2-locale-handoff', 'migration-phase2-locale', 'migration-phase2-keyboard'}
 DOMAINS = {'runner', 'infrastructure', 'product'}
