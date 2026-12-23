@@ -13,6 +13,19 @@ BASE = (ROOT / "tests/package-base.sh").read_text()
 HARNESS = (ROOT / "tests/run-e2e.sh").read_text()
 
 
+def albacore_xfce_to_gnome(key):
+    """The value of one key of the albacore xfce -> gnome cell."""
+    scenarios = (ROOT / ".github/e2e-scenarios.yml").read_text()
+    name = '- name: "tunaOS albacore xfce -> gnome (OstreeDeploy, --de-migrate)"\n'
+    cell = scenarios.split(name, 1)[1].split("\n- name:", 1)[0]
+    (value,) = [
+        line.split(":", 1)[1].strip().strip('"')
+        for line in cell.splitlines()
+        if line.startswith(f"  {key}:")
+    ]
+    return value
+
+
 class HarnessRegressions(unittest.TestCase):
     def test_a_move_that_the_app_did_not_finish_fails_the_cell(self):
         # app_drive always exits 0, so the app's own RESULT line decides.
@@ -191,6 +204,20 @@ class HarnessRegressions(unittest.TestCase):
         baseline, _ = self.run_baseline(f"echo '  {label}'\nexit 255\n")
         self.assertEqual(baseline[1], f"[baseline] {label}")
         self.assertIn("incomplete", baseline[-1])
+
+    def test_baseline_summary_repeats_the_lsm_lines(self):
+        label = "label of /etc/foomatic/hashes.d/hashes.new: mislabeled"
+        lsm = "echo 'lsm: one'\necho 'lsm: two'\necho '    journal: lsm: quoted'\n"
+        shown = ["[baseline] lsm: one", "[baseline] lsm: two"]
+        baseline, _ = self.run_baseline(f"echo '  {label}'\n{lsm}exit 0\n")
+        self.assertEqual(
+            baseline[1:], ["[baseline] no findings", *shown, f"[baseline] {label}"]
+        )
+        fail = "FAIL: unit failed: a.service"
+        baseline, _ = self.run_baseline(f"echo '{fail}'\necho '  {label}'\n{lsm}exit 1\n")
+        self.assertEqual(
+            baseline[1:], [*shown, f"[baseline] {fail}", f"[baseline] {label}"]
+        )
 
     def test_a_finding_still_fails_without_report_mode(self):
         rc, _, output = self.run_health_check(
@@ -744,6 +771,134 @@ E2E_ALLOWED_MISLABELED="{allowed}"
                     [f"  label of {self.HASHES}: {expected}"],
                 )
 
+    def test_albacore_xfce_to_gnome_allows_only_the_hashes_file_in_etc(self):
+        # #531: the unmigrated image has the wrong label on this one file.
+        allowed = albacore_xfce_to_gnome("allowed_mislabeled")
+        for path, expected_rc in [
+            (self.HASHES, 0),
+            ("/var/home/user/x", 0),
+            ("/etc/foomatic/hashes.d/other", 1),
+            (self.HASHES + ".bak", 1),
+            ("/etc/passwd", 1),
+        ]:
+            with self.subTest(path):
+                rc, lines = self.run_selinux_section([path], allowed=allowed)
+                self.assertEqual(rc, expected_rc, lines)
+
+
+class LsmDiagnostic(unittest.TestCase):
+    """The libstoragemgmt block at the end of e2e-health.sh only informs (#531)."""
+
+    HEALTH = (ROOT / "tests/e2e-health.sh").read_text()
+
+    def run_block(self, fail, unit=True, files=None, journal="", run_dirs=False):
+        """Run the real end of the script, its exit included, on a fixture root."""
+        block = self.HEALTH[self.HEALTH.index("# ---- 9. ") :]
+        stubs = f"""set -u
+fail={fail}
+systemctl() {{
+    case "$1" in
+        cat) return {0 if unit else 1} ;;
+        is-enabled) echo enabled ;;
+        show) printf 'Result=exit-code\\nActiveState=failed\\n' ;;
+    esac
+}}
+journalctl() {{ cat "$STUB/journal"; }}
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            for path in (
+                "/etc/passwd",
+                "/usr/lib/passwd",
+                "/etc/group",
+                "/usr/lib/group",
+                "/etc/tmpfiles.d",
+                "/run/tmpfiles.d",
+                "/usr/lib/tmpfiles.d",
+                " /run/lsm",
+            ):
+                self.assertIn(path, block)
+                lead = path[: len(path) - len(path.lstrip())]
+                block = block.replace(path, f"{lead}{directory}{path.lstrip()}")
+            for path, text in (files or {}).items():
+                target = Path(directory + path)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(text)
+            if run_dirs:
+                Path(directory, "run/lsm/ipc").mkdir(parents=True)
+                Path(directory, "run/lsm/ipc").chmod(0o750)
+            Path(directory, "journal").write_text(journal)
+            result = subprocess.run(
+                ["bash", "-c", stubs + block],
+                env={**os.environ, "STUB": directory},
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        self.assertEqual(result.stderr, "")
+        return result.returncode, result.stdout.replace(directory, "").splitlines()
+
+    def test_the_exit_status_stays_and_no_unit_prints_nothing(self):
+        for fail in (0, 1):
+            for unit in (True, False):
+                with self.subTest(fail=fail, unit=unit):
+                    # No account, directory, tmpfiles.d line or journal exists.
+                    rc, lines = self.run_block(fail, unit=unit)
+                    self.assertEqual(rc, fail)
+                    self.assertEqual(bool(lines), unit)
+                    self.assertTrue(all(line.startswith("lsm: ") for line in lines), lines)
+                    if unit:
+                        text = "\n".join(lines)
+                        self.assertIn("/run/lsm/ipc: missing", text)
+                        self.assertIn("/etc/passwd=absent", text)
+
+    def test_it_prints_the_facts_and_only_the_id_fields(self):
+        rc, lines = self.run_block(
+            1,
+            files={
+                "/etc/passwd": "root:x:0:0:root:/root:/bin/sh\n",
+                "/usr/lib/passwd": "libstoragemgmt:x:991:990:secret gecos:/:/sbin/nologin\n",
+                "/etc/group": "libstoragemgmt:x:985:member\n",
+                "/usr/lib/tmpfiles.d/libstoragemgmt.conf": (
+                    "# comment about /run/lsm\n"
+                    "d /run/lsm 0755 libstoragemgmt libstoragemgmt -\n"
+                    "d /run/lsmother 0755 root root -\n"
+                ),
+                "/etc/tmpfiles.d/old.conf": "d /var/run/lsm/ipc 0755 root root -\n",
+            },
+            journal="Failed to resolve user 'libstoragemgmt'\nunrelated\n",
+            run_dirs=True,
+        )
+        self.assertEqual(rc, 1)
+        text = "\n".join(lines)
+        for expected in (
+            "enabled",
+            "ActiveState=failed",
+            "Result=exit-code",
+            "/usr/lib/passwd=991:990",
+            "/etc/passwd=absent",
+            "/etc/group=985",
+            "/usr/lib/group=absent",
+            "/usr/lib/tmpfiles.d/libstoragemgmt.conf:d /run/lsm 0755",
+            "/etc/tmpfiles.d/old.conf:d /var/run/lsm/ipc",
+            "Failed to resolve user",
+        ):
+            self.assertIn(expected, text)
+        (ipc,) = [line for line in lines if line.startswith("lsm: /run/lsm/ipc: ")]
+        self.assertTrue(ipc.endswith(" 750"), ipc)
+        for unexpected in ("secret", "member", "comment", "lsmother", "unrelated"):
+            self.assertNotIn(unexpected, text)
+
+    def test_it_is_limited_in_lines_and_width(self):
+        rc, lines = self.run_block(
+            0,
+            files={"/etc/tmpfiles.d/a.conf": ("d /run/lsm/" + "x" * 400 + "\n") * 30},
+            journal=("lsm " + "y" * 400 + "\n") * 30,
+        )
+        self.assertEqual(rc, 0)
+        self.assertLessEqual(len(lines), 12)
+        self.assertLessEqual(max(map(len, lines)), 200)
+        self.assertEqual(sum("yyy" in line for line in lines), 3)
+
 
 class FailedUnitAllowances(unittest.TestCase):
     """The health check reports a known failure without counting it."""
@@ -823,18 +978,16 @@ journalctl() {{
             )
             return proc.returncode, proc.stdout
 
-    def test_albacore_xfce_to_gnome_allows_mcelog_but_not_libstoragemgmt(self):
-        # #531: mcelog fails because of the runner's CPU. The cause of the
-        # libstoragemgmt failure is not known, so it must still fail the cell.
-        scenarios = (ROOT / ".github/e2e-scenarios.yml").read_text()
-        name = '- name: "tunaOS albacore xfce -> gnome (OstreeDeploy, --de-migrate)"\n'
-        cell = scenarios.split(name, 1)[1].split("\n- name:", 1)[0]
-        (allowed,) = [
-            line.split(":", 1)[1].strip()
-            for line in cell.splitlines()
-            if line.startswith("  allowed_failed_units:")
-        ]
-        for unit, expected_rc in [("mcelog.service", 0), ("libstoragemgmt.service", 1)]:
+    def test_albacore_xfce_to_gnome_allows_image_failures_but_not_libstoragemgmt(self):
+        # #531: mcelog fails because of the runner's CPU, and the branding
+        # contract fails on the unmigrated image too. libstoragemgmt did not
+        # fail there, so it must still fail the cell.
+        allowed = albacore_xfce_to_gnome("allowed_failed_units")
+        for unit, expected_rc in [
+            ("mcelog.service", 0),
+            ("tunaos-branding-contract.service", 0),
+            ("libstoragemgmt.service", 1),
+        ]:
             with self.subTest(unit):
                 rc, out = self.run_failed_units_check(
                     "ID=albacore\n", {unit: "exit-code"}, allowed_units=allowed

@@ -546,18 +546,21 @@
   # mcelog.service: mcelog exits on the AMD family 25 CPU of the
   # runner ("mcelog does not support this processor", run
   # 50784732196). It judges the runner, not the migration.
-  # Not allowed, because the cause is not known (#531):
-  # libstoragemgmt.service and the label of
-  # /etc/foomatic/hashes.d/hashes.new.
-  allowed_failed_units: tunaos-base-contract.service mcelog.service
+  # tunaos-branding-contract.service: it also fails on the unmigrated
+  # albacore:gnome (run 51157438457). It judges the image.
+  # Not allowed: libstoragemgmt.service. It did not fail on the
+  # unmigrated image in that run, and the cause is not known (#531).
+  allowed_failed_units: tunaos-base-contract.service tunaos-branding-contract.service mcelog.service
   # albacore:gnome's own policy is inconsistent: its
   # file_contexts.subs_dist maps /var/home to /home, but its
   # file_contexts.homedirs is written for /var/home, so it labels
   # every home default_t (niri, cosmic and xfce map /home to
   # /var/home and label homes user_home_t). /var/home labels then
   # differ across this pair whichever way the migration goes.
-  # /etc stays fully checked.
-  allowed_mislabeled: "/var/home/*"
+  # /etc/foomatic/hashes.d/hashes.new: the unmigrated albacore:gnome
+  # has the same wrong label (run 51157438457, #531). Everything else
+  # in /etc is still checked.
+  allowed_mislabeled: "/var/home/* /etc/foomatic/hashes.d/hashes.new"
   # Forward the journal to the serial console on one ring cell, so
   # an EL10 base that cannot start D-Bus (and so never reaches
   # SSH) leaves the reason in qemu.log. This is how tunaOS#2485
