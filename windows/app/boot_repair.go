@@ -117,7 +117,8 @@ var bcdHeaderUnderline = regexp.MustCompile(`^-+$`)
 
 // parseBCDEntries splits a bcdedit /enum dump into objects. Each object
 // starts with a title line followed by a dashed underline; values that span
-// several lines (displayorder, bootsequence) continue on indented lines.
+// several lines (displayorder, bootsequence) continue on indented lines. The
+// identifier is stored under "identifier" in every Windows language.
 func parseBCDEntries(out string) []bcdEntry {
 	var entries []bcdEntry
 	var cur *bcdEntry
@@ -147,15 +148,20 @@ func parseBCDEntries(out string) []bcdEntry {
 			}
 			continue
 		}
+		if len(cur.Fields) == 0 {
+			if id := bcdIdentifier(trimmed); id != "" {
+				cur.ID = strings.ToLower(id)
+				cur.Fields["identifier"] = []string{id}
+				lastKey = "identifier"
+				continue
+			}
+		}
 		parts := strings.Fields(trimmed)
 		key := strings.ToLower(parts[0])
 		val := strings.TrimSpace(strings.TrimPrefix(trimmed, parts[0]))
 		cur.Fields[key] = append(cur.Fields[key], val)
 		lastKey = key
-		switch key {
-		case "identifier":
-			cur.ID = strings.ToLower(val)
-		case "description":
+		if key == "description" {
 			cur.Description = val
 		}
 	}

@@ -554,8 +554,8 @@
   # 50784732196). It judges the runner, not the migration.
   # tunaos-branding-contract.service: it also fails on the unmigrated
   # albacore:gnome (run 51157438457). It judges the image.
-  # Not allowed: libstoragemgmt.service. It did not fail on the
-  # unmigrated image in that run, and the cause is not known (#531).
+  # Not allowed: libstoragemgmt.service. The re-base dropped its
+  # account (#531), so it is the regression check for that fix.
   allowed_failed_units: tunaos-base-contract.service tunaos-branding-contract.service mcelog.service
   # albacore:gnome's own policy is inconsistent: its
   # file_contexts.subs_dist maps /var/home to /home, but its

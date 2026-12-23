@@ -822,7 +822,9 @@ $armedObj = @{
     exeHash          = $exeHash
 }
 $armedJson = $armedObj | ConvertTo-Json -Depth 4
-Set-Content -Force -Path "$installDir\armed.json" -Value $armedJson -Encoding UTF8
+# No byte-order mark: PowerShell 5.1's -Encoding UTF8 adds one, the engine's JSON
+# reader rejects it, and the startup check then writes no verdict (#223).
+[System.IO.File]::WriteAllText("$installDir\armed.json", $armedJson, (New-Object System.Text.UTF8Encoding $false))
 
 if (Test-Path $exeCopy) {
     try {

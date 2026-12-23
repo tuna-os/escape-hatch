@@ -147,9 +147,16 @@ artifact directory. Its last line is the verdict: `all_passed`,
 record as the `eac-readiness-*` artifact and in its summary.
 
 If the first boot does not settle, `phase2-agent-silent.txt` records what the
-host saw: which system answered, the reconnect cycles and the last serial
-lines. CI also shows it as an error annotation. `anticheat.txt` then has
-`firstboot_settled=no`, or a `reason=` when the check could not run.
+host saw: which system answered, the reconnect cycles, the `ostree=` path of
+each Phase 2 boot and the last serial lines. The failure lines include the
+reason of a refused `wootc-esp-sync`. CI also shows the record as an error
+annotation. `anticheat.txt` then has `firstboot_settled=no`, or a `reason=`
+when the check could not run.
+
+If the image restarts and that boot stops in emergency mode, the wait ends at
+once and the run fails. The reason is `phase2-emergency-after-restart`, and the
+record has `agent_state=emergency`. Compare the `ostree=` paths: the same path
+on both boots can mean that the menu on the Windows ESP is stale.
 
 - `ujust check-anticheat` exits 0 when a requirement fails. Read the verdict,
   not the exit status.

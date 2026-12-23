@@ -9,8 +9,8 @@ use anyhow::{Context, Result, bail};
 
 use std::path::{Path, PathBuf};
 
-use crate::cross_base;
-use crate::cross_family;
+use crate::cross_base::{self, CrossBaseVerdict, EtcPolicy};
+use crate::cross_family::{self, CrossFamilyPlan};
 use crate::de_controller::DesktopMigrationController;
 use crate::migration;
 use crate::ostree_install;
@@ -1140,7 +1140,9 @@ pub struct OstreeDeployConfig<'a> {
 /// Same-family cross-base re-bases keep the existing `cross_base` remap and
 /// conflict policy. A genuinely cross-family target is reconciled after
 /// OSTree finalization, because finalization performs the native merge and
-/// would otherwise overwrite a pre-finalization rewrite.
+/// would otherwise overwrite a pre-finalization rewrite. For the same reason,
+/// a same-lineage re-base adds the target's missing system accounts to the
+/// staged `/etc` after finalization ([`crate::identity_supplement`]).
 ///
 /// Bootloader: the standalone `migrate-bootloader` route owns the audited
 /// systemd-boot trial. Backend re-bases keep their current bootloader because
@@ -1183,7 +1185,7 @@ impl OstreeDeployConfig<'_> {
 
         // Cross-base gate (#67 part 1): preserve its remap report and
         // unknown-target refusal for same-family cross-base re-bases.
-        let cross_base_plan =
+        let cross_base_verdict =
             cross_base::gate_cross_base(self.target_image, self.accept_cross_base, self.force)?;
 
         // #80: advisory identity-DB gap check, independent of cross-base status
@@ -1234,14 +1236,13 @@ impl OstreeDeployConfig<'_> {
         })?;
 
         let mut etc_policy = None;
-        let finalized = if let Some(plan) = &cross_family_plan {
+        if let Some(plan) = &cross_family_plan {
             // libostree performs its native /etc merge while finalizing. The
             // cross-family policy must see that result and run afterwards.
             finalize_staged_now()?;
             apply_cross_family_ostree_policy(&staged_root, &booted_root, plan)?;
-            true
         } else {
-            if let Some(plan) = &cross_base_plan {
+            if let Some(plan) = cross_base_verdict.plan() {
                 cross_base::apply_cross_base_remap(&staged_root, plan)?;
                 etc_policy = cross_base::plan_cross_base_etc_policy(&staged_root)?;
 
@@ -1258,22 +1259,23 @@ impl OstreeDeployConfig<'_> {
                     }
                 }
             }
-            false
-        };
+        }
 
         if let Some(plan) = &de_plan {
             de.run_post_switch(plan, false)?;
         }
 
-        // #262: finalization comes after writes into the deployment root.
-        // Cross-base /etc rewrites run after finalization because libostree
-        // merges the live /etc into the deployment during finalization.
-        if !finalized {
+        // The cross-family branch above has finalized the deployment already.
+        if cross_family_plan.is_none() {
             finalize_staged_now()?;
-            if let Some(policy) = &etc_policy {
-                policy.apply()?;
-            }
         }
+        finish_staged_etc(
+            &booted_root,
+            &staged_root,
+            &cross_base_verdict,
+            cross_family_plan.as_ref(),
+            etc_policy.as_ref(),
+        )?;
 
         println!(
             "Re-base staged. Reboot to enter the new deployment; the previous \
@@ -1283,8 +1285,95 @@ impl OstreeDeployConfig<'_> {
     }
 }
 
+/// The `/etc` rewrites that come after finalization, because libostree merges
+/// the live `/etc` into the staged deployment while it finalizes (#262).
+fn finish_staged_etc(
+    booted_root: &Path,
+    staged_root: &Path,
+    cross_base: &CrossBaseVerdict,
+    cross_family: Option<&CrossFamilyPlan>,
+    etc_policy: Option<&EtcPolicy>,
+) -> Result<()> {
+    if let Some(policy) = etc_policy {
+        policy.apply()?;
+    }
+    // #531: the native merge drops the accounts that only the target's own
+    // /etc has.
+    if is_same_lineage(cross_base, cross_family) {
+        cross_base::add_missing_accounts_to_staged_etc(booted_root, staged_root);
+    }
+    Ok(())
+}
+
+/// Whether both checks leave the re-base within one OS lineage. The
+/// cross-family and cross-base routes have their own account handling, and an
+/// accepted `Unknown` verdict is not evidence of a shared lineage.
+fn is_same_lineage(cross_base: &CrossBaseVerdict, cross_family: Option<&CrossFamilyPlan>) -> bool {
+    cross_family.is_none() && matches!(cross_base, CrossBaseVerdict::SameLineage)
+}
+
 #[cfg(test)]
 mod tests {
+    /// #531: only a checked, shared lineage gets the target's missing
+    /// accounts. The files show that the step ran, not only the decision.
+    #[test]
+    fn missing_accounts_are_added_only_on_a_same_lineage_rebase() {
+        let base = |id: &str| scan::BaseInfo {
+            id: id.to_string(),
+            id_like: None,
+            version_id: None,
+            pkg_family: None,
+        };
+        let family = CrossFamilyPlan {
+            host: base("fedora"),
+            target: base("debian"),
+        };
+        let cross_base =
+            || CrossBaseVerdict::CrossBase(Box::new(remap::plan_remap(&[], &[], &[], &[])));
+        for (label, verdict, cross_family, added) in [
+            ("no plan", CrossBaseVerdict::SameLineage, None, true),
+            ("cross-base", cross_base(), None, false),
+            (
+                "cross-family",
+                CrossBaseVerdict::SameLineage,
+                Some(&family),
+                false,
+            ),
+            ("both", cross_base(), Some(&family), false),
+            ("unknown", CrossBaseVerdict::Unknown("no scan"), None, false),
+            (
+                "unknown and cross-family",
+                CrossBaseVerdict::Unknown("no scan"),
+                Some(&family),
+                false,
+            ),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let (booted, staged) = (dir.path().join("booted"), dir.path().join("staged"));
+            for (etc, passwd, group) in [
+                (booted.join("usr/etc"), "", ""),
+                (
+                    staged.join("usr/etc"),
+                    "lsm:x:976:976::/:/sbin/nologin\n",
+                    "lsm:x:976:\n",
+                ),
+                (staged.join("etc"), "", ""),
+            ] {
+                std::fs::create_dir_all(&etc).unwrap();
+                std::fs::write(etc.join("passwd"), passwd).unwrap();
+                std::fs::write(etc.join("group"), group).unwrap();
+            }
+
+            assert_eq!(is_same_lineage(&verdict, cross_family), added, "{label}");
+            finish_staged_etc(&booted, &staged, &verdict, cross_family, None).unwrap();
+
+            for name in ["passwd", "group"] {
+                let content = std::fs::read_to_string(staged.join("etc").join(name)).unwrap();
+                assert_eq!(content.contains("lsm:"), added, "{label}: {name}");
+            }
+        }
+    }
+
     /// #167 E4: a second run with the booted image is a no-op, and any
     /// other image, or a staged deployment, still goes through the swap.
     #[test]
