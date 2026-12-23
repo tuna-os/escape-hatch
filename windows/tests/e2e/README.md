@@ -188,12 +188,14 @@ before the output of the recipe:
 
 | Record | Meaning |
 |---|---|
-| `efi_secureboot=0`, or `sb_state=` is not `SecureBoot enabled` | Secure Boot is off in the guest, or shim does not validate. Fix that first. |
-| `efi_secureboot=1`, `lockdown=[none] …`, no `lockdown=integrity` in `cmdline=` | The stock result. The user takes the step below. |
-| `efi_secureboot=1`, `lockdown=[none] …`, `lockdown=integrity` in `cmdline=` | The kernel ignored the argument. This is a bug: read the `dmesg:` lines. |
+| `efi_secureboot=0`, or `sb_state=` starts with `SecureBoot disabled` | Secure Boot is off in the guest. Fix that first. |
+| `sb_state=` has more text after `SecureBoot enabled`, such as `SecureBoot validation is disabled in shim` | The firmware has Secure Boot on, but shim does not validate. Fix that first. |
+| `efi_secureboot=1`, `sb_state=SecureBoot enabled` and no more text, `lockdown=[none] …`, no `lockdown=integrity` in `cmdline=` | The result that the sources predict for a stock install. The user takes the step below. |
+| The same, but with `lockdown=integrity` in `cmdline=` | The kernel ignored the argument. This is a bug: read the `dmesg:` lines. |
 
-`unreadable` means that the guest could not read the value. It does not mean
-"off".
+`unreadable` means that the guest could not read the value, for example because
+`mokutil` is missing or failed. It does not mean "off", and it matches no row:
+a record with an `unreadable` value that a row needs does not prove that row.
 
 The step for a user, with Secure Boot on:
 

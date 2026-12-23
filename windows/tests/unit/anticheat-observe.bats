@@ -34,7 +34,9 @@ SH
     cat > "$T/bin/mokutil" <<'SH'
 #!/bin/sh
 [ "$*" = --sb-state ] || exit 64
-/bin/cat "$GUEST/sb-state" 2>/dev/null
+[ ! -e "$GUEST/sb-state-stderr" ] || /bin/cat "$GUEST/sb-state-stderr" >&2
+[ ! -e "$GUEST/sb-state" ] || /bin/cat "$GUEST/sb-state"
+exit "${MOKUTIL_EXIT:-0}"
 SH
     cat > "$T/bin/dmesg" <<'SH'
 #!/bin/sh
@@ -157,9 +159,33 @@ guest_state() {
     grep -qx 'sb_state=SecureBoot enabled SecureBoot validation is disabled in shim' "$RECORD"
 }
 
+@test "a mokutil that gives no Secure Boot state is unreadable, not a state" {
+    : > "$UJUST_OUTPUT"
+    # Not installed: the shell's own message, and nothing on stdout.
+    echo 'sh: mokutil: not found' > "$GUEST/sb-state-stderr"
+    MOKUTIL_EXIT=127 anticheat_observe image
+    grep -qx 'sb_state=unreadable' "$RECORD"
+
+    # A failure wins over what was printed before it.
+    echo 'SecureBoot disabled' > "$GUEST/sb-state"
+    MOKUTIL_EXIT=255 anticheat_observe image
+    grep -qx 'sb_state=unreadable' "$RECORD"
+
+    # Exit 0 without an answer.
+    echo 'Cannot determine secure boot state.' > "$GUEST/sb-state"
+    anticheat_observe image
+    grep -qx 'sb_state=unreadable' "$RECORD"
+
+    # A warning on stderr is not part of the state.
+    echo 'SecureBoot enabled' > "$GUEST/sb-state"
+    anticheat_observe image
+    grep -qx 'sb_state=SecureBoot enabled' "$RECORD"
+}
+
 @test "state the guest cannot read is said so and does not change the verdict" {
     { result PASS 'TPM 2.0'; echo 'All 1 checks passed.'; } > "$UJUST_OUTPUT"
     anticheat_observe image
+    grep -qx 'cmdline=unreadable' "$RECORD"
     grep -qx 'lockdown=unreadable' "$RECORD"
     grep -qx 'sb_state=unreadable' "$RECORD"
     grep -qx 'efi_secureboot=unreadable' "$RECORD"
