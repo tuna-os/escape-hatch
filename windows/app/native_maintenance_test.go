@@ -21,6 +21,7 @@ type fakeMaintenanceMachine struct {
 	info        UninstallInfo
 	boot        BootRepairReport
 	verdict     RecoveryVerdict
+	retryDeploy bool
 	userErr     error
 	ran         []NativeMaintenancePlan
 	runErr      error
@@ -41,6 +42,7 @@ func (machine *fakeMaintenanceMachine) host() *nativeMaintenanceHost {
 			return report
 		},
 		verdict:        func() RecoveryVerdict { return machine.verdict },
+		retryDeploy:    func() bool { return machine.retryDeploy },
 		revalidateUser: func() error { return machine.userErr },
 		run: func(plan NativeMaintenancePlan) (string, error) {
 			machine.ran = append(machine.ran, plan)
@@ -128,6 +130,7 @@ func TestNativeMaintenanceAdmissionFollowsTheEngineObservations(t *testing.T) {
 		{"restore refused", func(m *fakeMaintenanceMachine) { m.boot.CanRestoreWindows = false }, NativeMaintenancePlan{Action: "restore-windows-boot"}, "cannot be restored from here"},
 		{"try again", nil, NativeMaintenancePlan{Action: "try-again"}, ""},
 		{"no attempt", func(m *fakeMaintenanceMachine) { m.verdict = RecoveryVerdict{} }, NativeMaintenancePlan{Action: "try-again"}, "no recorded installation attempt"},
+		{"interrupted without a verdict", func(m *fakeMaintenanceMachine) { m.verdict, m.retryDeploy = RecoveryVerdict{}, true }, NativeMaintenancePlan{Action: "try-again"}, ""},
 		{"boot linux", nil, NativeMaintenancePlan{Action: "boot-linux"}, ""},
 		{"not deployed", func(m *fakeMaintenanceMachine) { m.info.Deployed = false }, NativeMaintenancePlan{Action: "boot-linux"}, "has not finished"},
 		{"move linux", func(m *fakeMaintenanceMachine) { m.info.LinuxRoom, m.info.LinuxRoomGB = true, 41 }, NativeMaintenancePlan{Action: "move-linux"}, ""},

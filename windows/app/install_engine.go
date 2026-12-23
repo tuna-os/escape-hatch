@@ -43,15 +43,34 @@ func (windowsInstallPlatform) prepare(storageDrive string) (func(), error) {
 	if err := prepareInstallState(storageDrive); err != nil {
 		return nil, err
 	}
-	release, err := acquireNativeInstallLease(wootcDir())
+	release, err := leaseNewInstall(wootcDir())
 	if err != nil {
 		return nil, err
 	}
-	if err := requireNewInstallRootDisk(); err != nil {
+	if err := discardStaleFirstBootEvidence(wootcDir()); err != nil {
 		release()
 		return nil, err
 	}
-	if err := discardStaleFirstBootEvidence(wootcDir()); err != nil {
+	return release, nil
+}
+
+// leaseNewInstall takes the install lease for a data directory and refuses
+// one that already holds a Linux disk. The one exception is the unfinished
+// root.disk of an interrupted attempt (#610): the classification proves that
+// the attempt made it and that no deployer ran, so it holds no Linux. The lease
+// is held first, so no other install or VM uses the disk.
+func leaseNewInstall(dir string) (func(), error) {
+	release, err := acquireNativeInstallLease(dir)
+	if err != nil {
+		return nil, err
+	}
+	if classifyInstall(observeInstallAt(dir, processAlive)).DiscardsRootDisk {
+		if _, err := prepareResumeAt(dir, processAlive); err != nil {
+			release()
+			return nil, err
+		}
+	}
+	if err := requireNewRootDiskPath(filepath.Join(dir, "disks", "root.disk")); err != nil {
 		release()
 		return nil, err
 	}

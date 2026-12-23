@@ -161,10 +161,6 @@ func removePartitionAndExtendC(drive string, receipt StoragePartitionReceipt) er
 //   - allocate with SetLength (sparse on NTFS, instant), and
 //   - extend the Valid Data Length with `fsutil file setvaliddata` —
 //     without it the Linux ntfs3 driver EIOs on every loop0 write past VDL.
-func requireNewInstallRootDisk() error {
-	return requireNewRootDiskPath(filepath.Join(wootcDir(), "disks", "root.disk"))
-}
-
 func createRootDisk(sizeGB int) error {
 	if sizeGB <= 0 || int64(sizeGB) > (int64(1<<63-1)/(1024*1024*1024)) {
 		return fmt.Errorf("root.disk size is invalid")

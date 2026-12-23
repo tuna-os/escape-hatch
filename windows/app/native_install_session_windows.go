@@ -92,11 +92,12 @@ func newWindowsNativeInstallPrepare(ctx context.Context, app *App, user *nativeO
 func newWindowsNativeMaintenanceHost(app *App, user *nativeOriginalUser, session, brand string) *nativeMaintenanceHost {
 	return &nativeMaintenanceHost{
 		session: session, brand: brand,
-		running: func() bool { return app.GetStatus().Running },
-		info:    getUninstallInfo,
-		boot:    func() BootRepairReport { return planBootRepair(observeBoot()) },
-		inspect: app.InspectBoot,
-		verdict: app.GetRecoveryVerdict,
+		running:     func() bool { return app.GetStatus().Running },
+		info:        getUninstallInfo,
+		boot:        func() BootRepairReport { return planBootRepair(observeBoot()) },
+		inspect:     app.InspectBoot,
+		verdict:     app.GetRecoveryVerdict,
+		retryDeploy: func() bool { return app.GetInstallRecovery().Actions.RetryDeploy },
 		revalidateUser: func() error {
 			if user == nil {
 				return fmt.Errorf("native maintenance captured user unavailable")
