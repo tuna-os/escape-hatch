@@ -8,8 +8,5 @@ tests/unit/fixtures/native-vm/*.ndjson text eol=lf
 app/data/tunaos-catalog-snapshot.json text eol=lf
 
 # The engine embeds these scripts and passes them on the powershell.exe command
-# line, which has a length limit. A Windows checkout that adds a CR to every line
-# fails TestPartitionPoliciesFitTheWindowsCommandLine. Only these three files.
-app/partition-policy.ps1 text eol=lf
-app/partition-policy-linux-room.ps1 text eol=lf
-app/partition-policy-data-volume.ps1 text eol=lf
+# line. A CRLF checkout adds one byte per line and can exceed its limit.
+app/partition-policy*.ps1 text eol=lf

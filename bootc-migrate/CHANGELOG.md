@@ -79,6 +79,14 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
   account's group id could name no group, or another one. Dakota to Utah left
   `adm` in group 4, which did not exist.
 
+### Fixed (re-base within one OS lineage, #531)
+- `bootc-rebase` adds the system accounts that only the target image has to
+  the new deployment's `/etc`. `bootc switch` keeps a changed `/etc/passwd` and
+  `/etc/group` whole, so an account that the target ships only there was lost.
+  Albacore XFCE to GNOME lost `libstoragemgmt`, and its service failed. The
+  existing accounts keep their ids, and the running system's `/etc` does not
+  change.
+
 ### Fixed (composefs store on btrfs, #167)
 - On btrfs without LUKS the kernel also reported fs-verity failures
   ("FILE CORRUPTED") while the migration built and read the composefs store,

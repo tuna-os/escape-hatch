@@ -68,6 +68,9 @@ type nativeMaintenanceObservation struct {
 	Info    UninstallInfo
 	Boot    BootRepairReport
 	Verdict RecoveryVerdict
+	// RetryDeploy is the classification's own offer for an attempt that the
+	// deployer did not finish (InstallRecoveryActions).
+	RetryDeploy bool
 }
 
 // nativeMaintenanceHost holds what one install-purpose session needs for
@@ -80,6 +83,7 @@ type nativeMaintenanceHost struct {
 	boot           func() BootRepairReport
 	inspect        func() BootRepairReport
 	verdict        func() RecoveryVerdict
+	retryDeploy    func() bool
 	revalidateUser func() error
 	// run returns a notice for the person after a successful action, or "".
 	run func(NativeMaintenancePlan) (string, error)
@@ -87,11 +91,11 @@ type nativeMaintenanceHost struct {
 
 func (host *nativeMaintenanceHost) usable() bool {
 	return host != nil && lowerHexLength(host.session, 32) && host.brand != "" && host.running != nil && host.info != nil &&
-		host.boot != nil && host.inspect != nil && host.verdict != nil && host.revalidateUser != nil && host.run != nil
+		host.boot != nil && host.inspect != nil && host.verdict != nil && host.retryDeploy != nil && host.revalidateUser != nil && host.run != nil
 }
 
 func (host *nativeMaintenanceHost) observe() nativeMaintenanceObservation {
-	return nativeMaintenanceObservation{Running: host.running(), Info: host.info(), Boot: host.boot(), Verdict: host.verdict()}
+	return nativeMaintenanceObservation{Running: host.running(), Info: host.info(), Boot: host.boot(), Verdict: host.verdict(), RetryDeploy: host.retryDeploy()}
 }
 
 // decodeNativeMaintenancePlan accepts exactly the plan fields, once each.
@@ -207,10 +211,12 @@ func admitNativeMaintenance(plan NativeMaintenancePlan, observed nativeMaintenan
 			return "", fmt.Errorf("the Windows boot cannot be restored from here, nothing was changed: %s", strings.Join(boot.Refusals, "; "))
 		}
 	case nativeMaintenanceTryAgain:
-		if !observed.Verdict.CanTryAgain {
+		// Without a recorded verdict (the app opened before one was written),
+		// the classification of the attempt decides (#610).
+		if !observed.Verdict.CanTryAgain && !(observed.Verdict.Verdict == "" && observed.RetryDeploy) {
 			return "", fmt.Errorf("there is no recorded installation attempt to try again")
 		}
-		return fmt.Sprintf("try-again|%s|%s", observed.Verdict.Verdict, observed.Verdict.Timestamp), nil
+		return fmt.Sprintf("try-again|%s|%s|%t", observed.Verdict.Verdict, observed.Verdict.Timestamp, observed.RetryDeploy), nil
 	case nativeMaintenanceBootLinux:
 		// A first boot that Windows started before (BootPending, #270) is
 		// started the same way as a verified one, a bounded number of times.

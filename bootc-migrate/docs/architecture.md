@@ -136,6 +136,23 @@ If the system does not mount the loopback in time, `bootc-root-setup.service` ca
 the composefs repository (`Repository::open_upgrade(sysroot, "composefs")`).
 Then the system falls back to the OSTree XFS root (Bluefin).
 
+### The source's GPU `force_drivers`
+
+The rebuild runs the source system's dracut, so the source's dracut
+configuration applies to the target's initrd. The NVIDIA Bluefin images have a
+`99-nvidia.conf` that force-loads `i915`, `amdgpu` and `nvidia*`. The target's
+initrd does not need the source's GPU drivers, and with their firmware they can
+fill the ESP or `/var/tmp`.
+
+So the rebuild removes the GPU names from `force_drivers` and keeps every other
+driver and line. It passes the result with `--confdir`: a file there wins over
+the file with the same name in `/usr/lib/dracut/dracut.conf.d`. A source with
+no such entry gets no `--confdir`.
+
+**Unproven:** E2E run 51230171067 (#167 A6/A7) failed in this rebuild, and its log
+annotation cut off dracut's error. The GPU drivers are the likely cause, not a
+confirmed one. A6 and A7 need a green run.
+
 ### Lesson learned
 
 Any dracut-based initrd rebuild for composefs must use `--add bootc`. The

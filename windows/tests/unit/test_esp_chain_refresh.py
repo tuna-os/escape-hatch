@@ -24,8 +24,8 @@ class ConsumerTests(unittest.TestCase):
 from pathlib import Path
 args=sys.argv[1:]
 with open(os.environ['CALLS'],'a') as stream:stream.write(json.dumps(args)+'\\n')
-if args[0]=='prepare':
- if os.environ.get('REFUSE'):sys.exit(1)
+if args[0].startswith('prepare'):
+ if os.environ.get('REFUSE'):sys.exit('[wootc-esp-control] refusing refresh: fixture reason '+'x'*400)
  print(os.environ.get('PREPARED',json.dumps({'cfgs':['EFI/fedora/grub.cfg'],'chainChanged':False})))
 else:
  destination=args[args.index('--destination')+1]
@@ -41,13 +41,15 @@ else:
         self.calls.unlink()
         self.env=dict(os.environ,WOOTC_ESP_DIR=str(self.esp),WOOTC_BOOT_DIR=str(self.boot),
                       WOOTC_CMDLINE=str(self.cmd),WOOTC_ESP_UUID='fixture',
-                      WOOTC_ESP_CONTROL=str(self.wrapper),CALLS=str(self.calls))
+                      WOOTC_ESP_CONTROL=str(self.wrapper),CALLS=str(self.calls),
+                      WOOTC_KMSG=str(self.root/'kmsg'))
     def run_sync(self):return subprocess.run(['bash',str(ROOT/'payload/migration/wootc-esp-sync')],env=self.env,capture_output=True,text=True)
     def snapshot(self):return {str(p.relative_to(self.esp)):p.read_bytes() for p in self.esp.rglob('*') if p.is_file()}
     def test_refused_preflight_writes_nothing(self):
         before=self.snapshot();self.env['REFUSE']='1'
         self.assertNotEqual(self.run_sync().returncode,0);self.assertEqual(self.snapshot(),before)
-        self.assertEqual(len(self.calls.read_text().splitlines()),1)
+        calls=[json.loads(line)[0] for line in self.calls.read_text().splitlines()]
+        self.assertEqual(calls,['prepare','prepare-menu'])
     def test_malformed_controller_response_writes_nothing(self):
         before=self.snapshot();self.env['PREPARED']='{"cfgs":["../foreign/grub.cfg"]}'
         self.assertNotEqual(self.run_sync().returncode,0);self.assertEqual(self.snapshot(),before)
@@ -297,5 +299,72 @@ else:
         self.assertIn('title Bazzite\n',entry)
         options=next(line for line in entry.splitlines() if line.startswith('options ')).split()
         self.assertIn('quiet',options);self.assertNotIn('console=tty1',options)
+
+    # #112: prepare refused, and the ESP menu kept an ostree= path that a
+    # kernel-argument change had removed. These run the shipped controller;
+    # only its observation of the boot and the refusal are fixtures.
+    def refusing_controller(self,observation="{'loaderVendor':'fedora','bootId':'this-boot'}"):
+        for name in ('shimx64.efi','grubx64.efi','mmx64.efi'):(self.esp/'EFI/fedora'/name).write_bytes(name.encode())
+        (self.esp/'EFI/wootc/phase2-vmlinuz').write_bytes(b'kernel')
+        (self.esp/'EFI/wootc/phase2-initramfs.img').write_bytes(b'initrd')
+        (self.esp/'EFI/fedora/grub.cfg').write_text('# wootc\nlinux /EFI/wootc/phase2-vmlinuz ostree=/ostree/boot.1/default/a/0\n')
+        manifest='\n'.join(sorted(self.snapshot()))
+        (self.esp/'EFI/wootc/wootc-owned.txt').write_text(manifest);(self.root/'manifest').write_text(manifest)
+        self.bls_options('ro ostree=/ostree/boot.0/default/a/0')
+        self.control.write_text('''import importlib.machinery,importlib.util,json,os,sys
+with open(os.environ['CALLS'],'a') as stream:stream.write(json.dumps(sys.argv[1:])+'\\n')
+os.environ['WOOTC_CHAIN_LIBRARY']=%r
+loader=importlib.machinery.SourceFileLoader('esp_control',%r)
+control=importlib.util.module_from_spec(importlib.util.spec_from_loader('esp_control',loader));loader.exec_module(control)
+def observe(*_):return %s
+def refuse(*_):raise ValueError('fixture reason')
+control.observe_installed_boot=observe;control.prepare=refuse
+sys.argv+=['--state',%r,'--receipt',%r,'--legacy-receipt',%r,'--manifest',%r]
+try:control.main()
+except ValueError as error:sys.exit('[wootc-esp-control] refusing refresh: '+str(error))
+'''%(str(ROOT/'payload/migration/lib'),str(ROOT/'payload/migration/wootc-esp-control'),observation,
+     *(str(self.root/name) for name in ('state','receipt','absent','manifest'))))
+    def kmsg(self):return (self.root/'kmsg').read_text().splitlines()
+    def test_refused_chain_with_the_same_pair_updates_only_the_menu(self):
+        self.refusing_controller();before=self.snapshot()
+        result=self.run_sync();self.assertNotEqual(result.returncode,0)
+        after=self.snapshot();menu=after.pop('EFI/fedora/grub.cfg').decode();before.pop('EFI/fedora/grub.cfg')
+        self.assertEqual(after,before)
+        self.assertIn('ostree=/ostree/boot.0/default/a/0',menu);self.assertNotIn('boot.1',menu)
+        self.assertIn('NOT refreshed',result.stdout);self.assertFalse((self.root/'receipt').exists())
+        # The next sync changes nothing, and the unit still fails.
+        before=self.snapshot()
+        self.assertNotEqual(self.run_sync().returncode,0);self.assertEqual(self.snapshot(),before)
+    def test_refused_chain_with_another_pair_writes_nothing(self):
+        self.refusing_controller()
+        for name in ('vmlinuz-new','initrd-new'):
+            data=(self.boot/name).read_bytes();(self.boot/name).write_bytes(b'updated');before=self.snapshot()
+            with self.subTest(name=name):
+                self.assertNotEqual(self.run_sync().returncode,0);self.assertEqual(self.snapshot(),before)
+            (self.boot/name).write_bytes(data)
+    def test_failed_ownership_or_observation_writes_nothing(self):
+        self.refusing_controller();(self.root/'manifest').write_text('EFI/fedora/grub.cfg');before=self.snapshot()
+        self.assertNotEqual(self.run_sync().returncode,0);self.assertEqual(self.snapshot(),before)
+        self.refusing_controller('refuse()');before=self.snapshot()
+        self.assertNotEqual(self.run_sync().returncode,0);self.assertEqual(self.snapshot(),before)
+    def test_refused_chain_never_defaults_to_a_native_pair_that_is_absent(self):
+        # The menu would start native-vmlinuz, which only a normal sync writes.
+        self.refusing_controller();self.graduate();before=self.snapshot()
+        self.assertNotEqual(self.run_sync().returncode,0);self.assertEqual(self.snapshot(),before)
+        for name in ('native-vmlinuz','native-initramfs.img'):(self.esp/'EFI/wootc'/name).write_bytes(b'native')
+        self.assertNotEqual(self.run_sync().returncode,0)
+        self.assertIn('set default=wootc-native\n',(self.esp/'EFI/fedora/grub.cfg').read_text())
+    def test_refusal_reason_reaches_the_kernel_log_at_a_level_quiet_hides(self):
+        self.env['REFUSE']='1';result=self.run_sync();self.assertNotEqual(result.returncode,0)
+        self.assertIn('fixture reason',result.stderr)
+        line=self.kmsg()[0]
+        self.assertTrue(line.startswith('<28>wootc-esp-sync: '),line);self.assertIn('fixture reason',line)
+        for line in self.kmsg():self.assertLessEqual(len(line),330)
+    def test_a_kernel_log_that_cannot_be_written_changes_nothing(self):
+        self.env['WOOTC_KMSG']=str(self.root/'absent/kmsg');self.refusing_controller()
+        self.assertNotEqual(self.run_sync().returncode,0)
+        self.assertIn('boot.0',(self.esp/'EFI/fedora/grub.cfg').read_text())
+    def test_a_sync_that_works_leaves_the_kernel_log_alone(self):
+        self.assertEqual(self.run_sync().returncode,0);self.assertFalse((self.root/'kmsg').exists())
 
 if __name__=='__main__':unittest.main()

@@ -125,4 +125,158 @@ class SharedReceiptTests(unittest.TestCase):
             control.adopt_legacy_receipt(shared,None)
             self.assertFalse(shared.exists())
 
+class MenuOnlyTests(unittest.TestCase):
+    """#112: a refused signed-chain refresh left the ESP on an ostree= path that
+    no longer existed. The menu-only path publishes grub.cfg and nothing else."""
+    OLD=b'menuentry "x" {\n linux /EFI/wootc/phase2-vmlinuz ostree=/ostree/boot.1/default/a/0\n}\n'
+    NEW=OLD.replace(b'boot.1',b'boot.0')
+    BOOT={'loaderVendor':'fedora','bootId':'this-boot'}
+
+    def setUp(self):
+        temporary=tempfile.TemporaryDirectory();self.addCleanup(temporary.cleanup)
+        self.root=Path(temporary.name);self.esp=self.root/'esp'
+        files={'EFI/fedora/'+name:b'old '+name.encode() for name in control.FILES}
+        files.update({'EFI/fedora/grub.cfg':self.OLD,'EFI/wootc/grub.cfg':self.OLD,
+                      # Phase 1's deployer menu: owned, but not a Phase 2 menu.
+                      'EFI/redhat/grub.cfg':b'linux /EFI/wootc/deployer-vmlinuz\n',
+                      'EFI/wootc/phase2-vmlinuz':b'kernel','EFI/wootc/phase2-initramfs.img':b'initramfs'})
+        for path,data in files.items():
+            target=self.esp/path;target.parent.mkdir(parents=True,exist_ok=True);target.write_bytes(data)
+        # Claimed before a write that never came: owned, but absent.
+        self.set_manifest([*files,'EFI/gone/grub.cfg'])
+        (self.esp/'EFI/ubuntu').mkdir();(self.esp/'EFI/ubuntu/grub.cfg').write_bytes(self.OLD)
+        for name,data in (('kernel',b'kernel'),('initramfs',b'initramfs'),('menu',self.NEW)):
+            (self.root/name).write_bytes(data)
+        self.args=SimpleNamespace(esp=str(self.esp),receipt=str(self.root/'receipt'),state=str(self.root/'state'),
+            uuid='fixture',manifest=str(self.root/'manifest'),kernel=str(self.root/'kernel'),
+            initramfs=str(self.root/'initramfs'),source=str(self.root/'menu'),destination='EFI/fedora/grub.cfg',
+            host='/fixture',efivars='/fixture',verifier='/fixture',updates='/fixture',versioned='/fixture')
+
+    def set_manifest(self,paths):
+        raw=('\n'.join(paths)+'\n').encode()
+        (self.esp/'EFI/wootc/wootc-owned.txt').write_bytes(raw);(self.root/'manifest').write_bytes(raw)
+    def snapshot(self):
+        return {str(p.relative_to(self.esp)):p.read_bytes() for p in self.esp.rglob('*') if p.is_file()}
+    def normal_prepare(self,kernel_error=None):
+        """The shipped prepare; only the signature tools and sources are fixtures."""
+        source=self.root/'updates/EFI/fedora';source.mkdir(parents=True,exist_ok=True)
+        for name in control.FILES:(source/name).write_bytes(b'old '+name.encode())
+        (source.parent.parent/'EFI.json').write_text('{"version":"1","timestamp":"2026-12-23T00:00:00Z"}')
+        def verified(old,new,*_):
+            return {'verified':True,'current':{n:control.digest(old/n) for n in control.FILES},
+                    'candidate':{n:control.digest(new/n) for n in control.FILES}}
+        refresh=control.Transaction.refresh
+        verifier=MagicMock();verifier.return_value.authenticate.side_effect=kernel_error
+        pe=MagicMock();pe.return_value.vendor_trust.return_value=([],[])
+        with patch.multiple(control,freeze_sources=MagicMock(return_value={'fedora':source}),verify_transition=verified,
+                            Verifier=verifier,PE=pe,checked_database=MagicMock(return_value=[]),
+                            efi_variable=MagicMock(),mok_trust=MagicMock(return_value=[])),\
+             patch.object(control.Transaction,'refresh',lambda tx,*a:refresh(tx,*a,verify=verified)):
+            return control.prepare(self.args,self.BOOT)
+    def publish(self):
+        for path in control.prepare_menu(self.args,self.BOOT)['cfgs']:
+            self.args.destination=path;control.write_menu(self.args,self.BOOT)
+    def assert_only_the_menus_changed(self,before):
+        want=dict(before);want.update({'EFI/fedora/grub.cfg':self.NEW,'EFI/wootc/grub.cfg':self.NEW})
+        self.assertEqual(self.snapshot(),want)
+    def assert_refused(self,message):
+        before=self.snapshot()
+        receipt=Path(self.args.receipt);record=receipt.read_bytes() if receipt.exists() else None
+        for operation in (control.prepare_menu,control.write_menu):
+            with self.subTest(operation=operation.__name__),self.assertRaisesRegex(ValueError,message):
+                operation(self.args,self.BOOT)
+        self.assertEqual(self.snapshot(),before)
+        self.assertEqual(receipt.read_bytes() if receipt.exists() else None,record)
+
+    def test_first_run_publishes_the_owned_menus_and_leaves_no_receipt(self):
+        before=self.snapshot();self.publish()
+        self.assert_only_the_menus_changed(before)
+        self.assertFalse(Path(self.args.receipt).exists())
+        self.assertFalse((self.root/'state/pending.json').exists())
+        self.normal_prepare()
+        self.assertEqual(control.read_json(Path(self.args.receipt))['preparedBootId'],'this-boot')
+
+    def test_with_a_receipt_only_the_menu_hashes_change(self):
+        self.normal_prepare();old=control.read_json(Path(self.args.receipt))
+        self.BOOT=dict(self.BOOT,bootId='next-boot')
+        before=self.snapshot();self.publish()
+        self.assert_only_the_menus_changed(before)
+        new=control.read_json(Path(self.args.receipt))
+        for path in ('efi/fedora/grub.cfg','efi/wootc/grub.cfg'):
+            self.assertEqual(new['files'][path],control.digest(self.root/'menu'));old['files'][path]=new['files'][path]
+        self.assertEqual(new,old)
+        # No prepared chain: the normal write still refuses on this boot.
+        with self.assertRaisesRegex(ValueError,'no authenticated preflight'):control.write(self.args,self.BOOT)
+        self.normal_prepare()
+
+    def test_a_prepare_that_refuses_the_kernel_can_be_followed_by_the_menu(self):
+        with self.assertRaisesRegex(ValueError,'bad signature'):self.normal_prepare(ValueError('bad signature'))
+        before=self.snapshot();self.publish();self.assert_only_the_menus_changed(before)
+        self.assertNotIn('approvedKernelSha256',control.read_json(Path(self.args.receipt)))
+        self.normal_prepare()
+
+    def test_a_different_kernel_or_initramfs_writes_nothing(self):
+        # The last one is what deploy.sh stages: its overlay before the initramfs.
+        for with_receipt in (False,True):
+            if with_receipt:self.normal_prepare()
+            for name,data in (('phase2-vmlinuz',b'other'),('phase2-initramfs.img',b'other'),
+                              ('phase2-initramfs.img',b'overlay'+b'initramfs')):
+                source=self.root/('kernel' if name=='phase2-vmlinuz' else 'initramfs')
+                target=self.esp/'EFI/wootc'/name
+                with self.subTest(name=name,data=data,receipt=with_receipt):
+                    kept=(source,source.read_bytes()) if with_receipt else (target,target.read_bytes())
+                    kept[0].write_bytes(data)
+                    self.assert_refused(name+'.*differs')
+                    kept[0].write_bytes(kept[1])
+
+    def test_failed_ownership_writes_nothing(self):
+        owned=(self.root/'manifest').read_text().splitlines()
+        self.set_manifest([path for path in owned if path!='EFI/wootc/phase2-initramfs.img'])
+        self.assert_refused('did not claim')
+        self.set_manifest(owned);(self.root/'manifest').write_text('EFI/fedora/grub.cfg\n')
+        self.assert_refused('manifest differs')
+        self.set_manifest(owned);self.normal_prepare()
+        (self.esp/'EFI/fedora/shimx64.efi').write_bytes(b'foreign shim')
+        self.assert_refused('changed outside transaction')
+
+    def test_another_loader_vendor_writes_nothing(self):
+        self.normal_prepare();self.BOOT=dict(self.BOOT,loaderVendor='redhat')
+        self.assert_refused('loader differs')
+
+    def test_only_an_owned_phase2_menu_is_a_destination(self):
+        for with_receipt in (False,True):
+            if with_receipt:self.normal_prepare()
+            before=self.snapshot()
+            for destination in ('EFI/fedora/shimx64.efi','EFI/fedora/grubx64.efi','EFI/fedora/mmx64.efi',
+                                'EFI/wootc/phase2-vmlinuz','EFI/wootc/phase2-initramfs.img','EFI/wootc/wootc-owned.txt',
+                                'EFI/ubuntu/grub.cfg','EFI/redhat/grub.cfg','EFI/gone/grub.cfg','../grub.cfg'):
+                self.args.destination=destination
+                with self.subTest(destination=destination,receipt=with_receipt),self.assertRaises(ValueError):
+                    control.write_menu(self.args,self.BOOT)
+            self.assertEqual(self.snapshot(),before)
+
+    def test_an_interrupted_first_menu_write_rolls_back_without_a_receipt(self):
+        before=self.snapshot()
+        class PowerLoss(BaseException):pass
+        def cut(*_):raise PowerLoss
+        with patch.object(control.Transaction,'recover',side_effect=[None,PowerLoss]),\
+             patch.object(control.Transaction,'replace_verified',cut),self.assertRaises(PowerLoss):
+            control.write_menu(self.args,self.BOOT)
+        (self.esp/'EFI/fedora/grub.cfg').write_bytes(self.NEW)
+        self.assertTrue((self.root/'state/pending.json').exists())
+        control.prepare_menu(self.args,self.BOOT)
+        self.assertEqual(self.snapshot(),before)
+        self.assertFalse(Path(self.args.receipt).exists())
+        self.normal_prepare()
+
+    def test_the_menu_actions_observe_this_boot_first(self):
+        for action in ('prepare-menu','write-menu'):
+            argv=['esp-control',action,'--esp','/fixture','--uuid','fixture','--kernel','k','--initramfs','i',
+                  '--source','s','--destination','d']
+            with self.subTest(action=action),patch.object(sys,'argv',argv),\
+                 patch.object(control,'observe_installed_boot',side_effect=ValueError('native ancestry')),\
+                 patch.object(control,'prepare_menu') as prepare,patch.object(control,'write_menu') as write:
+                with self.assertRaisesRegex(ValueError,'native ancestry'):control.main()
+                prepare.assert_not_called();write.assert_not_called()
+
 if __name__=='__main__':unittest.main()

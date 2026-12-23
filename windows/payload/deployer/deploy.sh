@@ -1121,13 +1121,19 @@ log "Attached raw image ${DISK} as ${LOOP_DEV}"
 # The bridge needs it on EVERY Phase-2 boot: it unlocks C: and bind-mounts the
 # profile folders live, it never copies them. So the key cannot just be
 # shredded after first use (that made unconverted folders vanish on the second
-# boot). It moves instead: into the deployment's /etc/wootc (root:root 0600),
-# then the NTFS copy is shredded, so "no credentials persist on NTFS" holds.
+# boot). It moves instead: a copy goes into the deployment's /etc/wootc
+# (root:root 0600) here, while the deployment is mounted, and
+# shred_bitlocker_key destroys the NTFS copy at the end of a finished deploy,
+# so "no credentials persist on NTFS" holds.
 # wootc-convert-dir retires it once nothing is bridged from C: any more.
 #
-# The NTFS copy is shredded only after the deployment copy is verified
-# byte-for-byte. A failure keeps the NTFS copy, which the bridge still reads as
-# its legacy fallback: losing the user's folders is worse than a late shred.
+# Not earlier: Windows does not stage the key again, so "Try again" after a
+# later verification failure needs the NTFS copy for its new target (#683).
+# And only when this run verified the deployment copy byte-for-byte, which
+# BITLOCKER_KEY_COPIED (the NTFS path) records. Otherwise the NTFS copy stays,
+# and the bridge still reads it as its legacy fallback: losing the user's
+# folders is worse than a late shred.
+BITLOCKER_KEY_COPIED=""
 persist_bitlocker_key() {
     local src="$1" root="$2" dst tmp
     [[ -f "$src" ]] || return 0
@@ -1144,13 +1150,26 @@ persist_bitlocker_key() {
        [[ "$(sha256sum < "$tmp")" == "$want" ]] && mv -f "$tmp" "$dst" &&
        [[ "$(sha256sum < "$dst")" == "$want" ]]; then
         sync -f "$dst" 2>/dev/null || sync
-        shred -u "$src" 2>/dev/null || rm -f "$src"
-        log "  [PASS] BitLocker recovery key moved to /etc/wootc/bitlocker-key (root 0600); NTFS copy shredded (#279)"
+        BITLOCKER_KEY_COPIED="$src"
+        log "  [PASS] BitLocker recovery key copied to /etc/wootc/bitlocker-key (root 0600); the NTFS copy goes when the deploy is finished (#279)"
         return 0
     fi
     rm -f "$tmp" 2>/dev/null || true
-    err "  could not move the BitLocker recovery key into the installed system — keeping the NTFS copy so the bridge can still unlock C: (#279)"
+    err "  could not copy the BitLocker recovery key into the installed system — keeping the NTFS copy so the bridge can still unlock C: (#279)"
     return 1
+}
+
+# shred_bitlocker_key <file> — destroy the NTFS copy of the recovery key, or do
+# nothing when <file> is empty (no verified copy in this run). Best-effort,
+# like shred_vault: a file that stays does not fail a finished deploy.
+shred_bitlocker_key() {
+    [[ -n "$1" && -e "$1" ]] || return 0
+    if shred -u "$1" 2>/dev/null || rm -f "$1"; then
+        sync -f "${1%/*}" 2>/dev/null || sync || true
+        log "Shredded the NTFS copy of the BitLocker recovery key"
+    else
+        err "  [WARN] could not remove bitlocker-key.txt; the BitLocker recovery key stays on the Windows volume"
+    fi
 }
 
 # sanitize_full_name <name> — the account full name made safe for GECOS and
@@ -1287,6 +1306,43 @@ write_host_esp_conf() {
         printf 'SOURCE_IMAGE_REF=%s\nSOURCE_FILESYSTEM=%s\n' "$SOURCE_IMAGE" "$FILESYSTEM"
         printf 'DISTRO_NAME=%q\nPHASE2_CONSOLE=%s\n' "$DISTRO_NAME" "$PHASE2_CONSOLE"
     } > "$DEPLOY_ROOT/etc/wootc/host-esp.conf"
+}
+
+# find_phase2_esp — set ESP_DEV to the EFI System Partition Phase 1 staged.
+# Windows records its GPT partition GUID next to root.disk. Nothing else names
+# it: root.disk can be on another disk, and partition 1 can be WinRE (#606).
+# A recorded GUID is binding: when it does not resolve, another ESP is the
+# wrong one. Only an install without a record gets the partition-1 guess. The
+# GPT type must match either way; the caller checks the contents once mounted.
+find_phase2_esp() {
+    local record guid="" type
+    ESP_DEV=""
+    for record in installation.json armed.json; do
+        guid=$(jq -r '.espPartitionGuid // empty' "/mnt/ntfs/wootc/install/$record" 2>/dev/null) || guid=""
+        guid="${guid#\{}"
+        guid="${guid%\}}"
+        guid="${guid,,}"
+        [[ "$guid" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] && break
+        guid=""
+    done
+    if [[ -n "$guid" ]]; then
+        ESP_DEV="/dev/disk/by-partuuid/$guid"
+        log "  ESP_DEV=${ESP_DEV} (recorded by Windows in ${record})"
+        udevadm settle --timeout=10 2>/dev/null || true
+    else
+        # /dev/sda3 → /dev/sda1, /dev/nvme0n1p3 → /dev/nvme0n1p1
+        ESP_DEV=$(printf '%s' "$NTFS_PART" | sed -E 's/(p?)[0-9]+$/\11/')
+        log "  ESP_DEV=${ESP_DEV} (no recorded ESP; guessed from NTFS_PART=${NTFS_PART})"
+    fi
+    if [[ ! -b "$ESP_DEV" ]]; then
+        err "  ESP device ${ESP_DEV} not found"
+        return 1
+    fi
+    type=$(blkid -p -s PART_ENTRY_TYPE -o value "$ESP_DEV" 2>/dev/null) || type=""
+    if [[ "${type,,}" != c12a7328-f81f-11d2-ba4b-00a0c93ec93b ]]; then
+        err "  ${ESP_DEV} is not an EFI System Partition (GPT type ${type:-unknown})"
+        return 1
+    fi
 }
 
 # ╔═══════════════════════════════════════════════════════════════════════════
@@ -3189,17 +3245,22 @@ QGAEOF
         log "  installed OS has no SELinux configuration: Phase 2 boots with $PHASE2_LSM_KARG"
     fi
 
-    # ESP is partition 1 of the disk containing the NTFS partition.
-    # /dev/sda3 → /dev/sda1, /dev/nvme0n1p3 → /dev/nvme0n1p1
-    ESP_DEV=$(printf '%s' "$NTFS_PART" | sed -E 's/(p?)[0-9]+$/\11/')
-    log "  ESP_DEV=${ESP_DEV} (derived from NTFS_PART=${NTFS_PART})"
-    if [[ ! -b "$ESP_DEV" ]]; then
-        err "  [WARN] ESP device ${ESP_DEV} not found; Phase-2 boot will fail"
+    # FAIL CLOSED (#606): without the Phase-2 files on the ESP the next boot is
+    # the old deployer entry, so never go on to state=deployed.
+    if ! find_phase2_esp; then
+        err "  [FAIL] cannot find the Windows ESP; Phase 2 cannot be staged"
+        exit 1
     else
         mkdir -p /mnt/esp
         if mount -t vfat "$ESP_DEV" /mnt/esp 2>/dev/null; then
             # shellcheck source=payload/migration/wootc-esp-own
             source /usr/lib/wootc/migration/wootc-esp-own
+            # Phase 1 left its manifest here, or (scripted Phase 1) its marked
+            # grub.cfg. An ESP with neither is not the one this PC booted from.
+            if [[ ! -e /mnt/esp/EFI/wootc/wootc-owned.txt ]] && ! esp_fedora_tree_is_wootc /mnt/esp; then
+                err "  [FAIL] ESP ${ESP_DEV} has no wootc files from Windows; refusing to write to it"
+                exit 1
+            fi
             esp_ensure_manifest /mnt/esp || {
                 err "  [FAIL] ESP ownership manifest EFI/wootc/wootc-owned.txt is not a regular file"
                 exit 1
@@ -3768,7 +3829,8 @@ GRUBEOF
             sync -f "$DEPLOY_ROOT/etc/wootc/esp-manifest"
             umount /mnt/esp 2>/dev/null || err "  [WARN] could not unmount /mnt/esp (busy?) — continuing"
         else
-            err "  [WARN] Could not mount ESP ${ESP_DEV}; Phase-2 boot will fail"
+            err "  [FAIL] could not mount ESP ${ESP_DEV}; Phase 2 cannot be staged"
+            exit 1
         fi
     fi
 
@@ -4086,11 +4148,12 @@ rm -f "$SCRATCH_IMG" || err "  [WARN] could not remove ${SCRATCH_IMG}"
 # whole device or a partition of it), with its children, BEFORE detaching.
 # unmount_ntfs does all of this; cleanup() uses it on every failure too.
 #
-# The vault goes last, while the volume is still mounted: until DEPLOY_OK a
-# failure records "failed", and that retry needs the vault. After it, cleanup()
-# keeps "deployed", so a failed reboot leaves a system that Windows can start
-# (#612).
+# The vault and the BitLocker recovery key go last, while the volume is still
+# mounted: until DEPLOY_OK a failure records "failed", and that retry needs
+# both. After it, cleanup() keeps "deployed", so a failed reboot leaves a
+# system that Windows can start (#612, #683).
 shred_vault "$VAULT_FILE"
+shred_bitlocker_key "$BITLOCKER_KEY_COPIED"
 _ntfs_umounted=false
 unmount_ntfs && _ntfs_umounted=true
 if [ "$_ntfs_umounted" != true ]; then

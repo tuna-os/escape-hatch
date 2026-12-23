@@ -280,7 +280,7 @@ func classifyInstall(o InstallObservation) InstallRecovery {
 			r.DiscardsRootDisk = true
 		} else {
 			// A root.disk wootc cannot prove is this attempt's own blocks
-			// a new install (requireNewInstallRootDisk), and it is never
+			// a new install (leaseNewInstall), and it is never
 			// deleted on a guess.
 			r.Actions.ResumeInstall = false
 			r.Recommended = "remove"

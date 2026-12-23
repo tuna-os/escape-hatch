@@ -266,3 +266,171 @@ oem_setup_start || exit 1
     [ "$status" -eq 0 ]
     [[ "$output" == *"[FAIL]"*'return $?'*"124"*"Refreshing OEM payload"* ]]
 }
+
+# The verdict after MokManager. The probe answers unless ANSWER_FROM is high.
+load_verdict() {
+    ARTIFACT_DIR="$BATS_TEST_TMPDIR"
+    # shellcheck source=/dev/null
+    source "$E2E/lib/mok.sh"
+    infra_fail() { printf '[INFRA] %s\n' "$*"; }
+    product_fail() { printf '[PRODUCT] %s\n' "$*"; }
+    product_pass() { printf '[PASS] %s\n' "$*"; }
+    qga_powershell() {
+        printf '%s\n' "$1" >> "$BATS_TEST_TMPDIR/asked"
+        printf 'recovery-verdict.json=absent\r\narmed.json=present\r\narmed.json-bom=True\r\nLastTaskResult=1\r\n'
+        return "${FACTS_RC:-0}"
+    }
+}
+
+@test "an empty startup verdict on a Windows that answers is a product failure with the facts" {
+    load_verdict
+    run mok_judge_verdict "" E: 1
+    [ "$status" -eq 0 ]
+    [ "${#lines[@]}" -eq 1 ]
+    [[ "$output" == "[PRODUCT]"*"recovery-verdict.json=absent"*"armed.json-bom=True"*"LastTaskResult=1"* ]]
+    grep -q 'armed.json-bom=True' "$ARTIFACT_DIR/mok-continue-verdict-diagnosis-1.txt"
+    grep -qF 'E:\wootc\install' "$BATS_TEST_TMPDIR/asked"
+    # Read-only: nothing that changes the guest.
+    run grep -Ei 'Set-|Remove-|Start-|Out-File|WriteAll|Register-' "$BATS_TEST_TMPDIR/asked"
+    [ "$status" -ne 0 ]
+}
+
+@test "an empty startup verdict on a Windows that does not answer is an infrastructure failure" {
+    load_verdict
+    ANSWER_FROM=999 run mok_judge_verdict "" C: 2
+    [ "$status" -eq 0 ]
+    [[ "$output" == "[INFRA]"* ]]
+    [ ! -e "$BATS_TEST_TMPDIR/asked" ]
+    [ "$(grep -c '^probe$' "$CALLS")" -le 5 ]
+    [ -s "$ARTIFACT_DIR/mok-continue-verdict-diagnosis-2.txt" ]
+}
+
+@test "a startup verdict that was read is judged without a diagnosis" {
+    load_verdict
+    run mok_judge_verdict '{"canContinue": true}' C: 1
+    [[ "$output" == "[PASS] mok-continue-offered"* ]]
+    run mok_judge_verdict '{"canContinue": false}' C: 1
+    [[ "$output" == "[PRODUCT]"*'"canContinue": false'* ]]
+    [ ! -s "$CALLS" ]
+    [ ! -e "$ARTIFACT_DIR/mok-continue-verdict-diagnosis-1.txt" ]
+}
+
+@test "the verdict diagnosis cannot abort the run" {
+    run bash -c '
+set -Eeuo pipefail
+trap "echo ABORTED" ERR
+source "$1"
+ARTIFACT_DIR=/nonexistent/dir
+sleep() { :; }
+infra_fail() { echo "[INFRA] $*"; }; product_fail() { echo "[PRODUCT] $*"; }
+qga_windows_probe() { [ "$ANSWERS" = yes ]; }
+qga_powershell() { return 124; }
+for ANSWERS in yes no; do mok_judge_verdict "" C: 1; done
+echo survived
+' _ "$E2E/lib/mok.sh"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"[PRODUCT]"*"[INFRA]"*survived* ]]
+    [[ "$output" != *ABORTED* ]]
+}
+
+# The runner's own lines for the return to Windows after Phase 2, under its
+# shell options. $1: which identity wait succeeds (0: none); $2: reconnect rc.
+windows_return() {
+    sed -n '/^qga_wait_windows() {$/,/^}$/p' "$E2E/run-e2e.sh" > "$BATS_TEST_TMPDIR/wait.sh"
+    sed -n '/^    # Assert WINDOWS answered, not merely/,/^    product_pass windows-return/p' \
+        "$E2E/run-e2e.sh" > "$BATS_TEST_TMPDIR/return.sh"
+    [ -s "$BATS_TEST_TMPDIR/wait.sh" ]
+    [ -s "$BATS_TEST_TMPDIR/return.sh" ]
+    echo 1000 > "$BATS_TEST_TMPDIR/now"
+    run bash -c '
+set -Eeuo pipefail
+CALLS=$1 E2E=$2 TMP=$3 GOOD=$4 RECONNECT_RC=$5
+source "$E2E/lib/qga-transport.sh"
+source "$E2E/lib/phase2-agent.sh"
+source "$TMP/wait.sh"
+date() { cat "$TMP/now"; }
+sleep() { echo $(( $(date) + $1 )) > "$TMP/now"; }
+step() { echo wait >> "$CALLS"; }
+info() { :; }; warn() { echo "[WARN] $*"; }; pass() { echo "[PASS] $*"; }
+wootc_phase_boundary() { :; }
+infra_fail() { echo "[FAIL] $*"; }
+product_pass() { echo "[PRODUCT-PASS] $1"; }
+qga_windows_probe() { [ "$(grep -c "^wait$" "$CALLS")" -eq "$GOOD" ]; }
+qga_wait_screen() { echo screen >> "$CALLS"; }
+qga_reconnect_cycle() { echo reconnect >> "$CALLS"; return "$RECONNECT_RC"; }
+capture_vm_diagnostics() { echo diagnostics >> "$CALLS"; }
+source "$TMP/return.sh"
+' _ "$CALLS" "$E2E" "$BATS_TEST_TMPDIR" "$1" "$2"
+}
+
+@test "Windows that returns after Phase 2 needs no recovery" {
+    windows_return 1 0
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"[PRODUCT-PASS] windows-return"* ]]
+    [ "$(cat "$CALLS")" = wait ]
+}
+
+@test "a lost channel on the return to Windows gets a screen, one reconnect and one more wait" {
+    windows_return 2 0
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"[PRODUCT-PASS] windows-return"* ]]
+    # A recorded failure would fail a run that recovered.
+    [[ "$output" != *"[FAIL]"* ]]
+    [ "$(tr '\n' ' ' < "$CALLS")" = "wait screen reconnect wait " ]
+    # At most 600 s and then 300 s.
+    [ "$(cat "$BATS_TEST_TMPDIR/now")" -le 1900 ]
+}
+
+@test "a return to Windows that never comes is a named failure with diagnostics, and no pass" {
+    local rc
+    for rc in 0 1; do
+        : > "$CALLS"
+        windows_return 0 "$rc"
+        [ "$status" -eq 1 ]
+        [ "$(grep -c '^\[FAIL\]' <<<"$output")" -eq 1 ]
+        [[ "$output" == *"[FAIL]"*"return to Windows after Phase 2"* ]]
+        [[ "$output" != *PRODUCT-PASS* ]]
+        [ "$(grep -cx screen "$CALLS")" -eq 1 ]
+        [ "$(grep -cx reconnect "$CALLS")" -eq 1 ]
+        [ "$(grep -cx diagnostics "$CALLS")" -eq 1 ]
+        [ "$(grep -cx wait "$CALLS")" -eq "$((2 - rc))" ]
+        [ "$(cat "$BATS_TEST_TMPDIR/now")" -le 1900 ]
+    done
+}
+
+load_report() {
+    # shellcheck source=/dev/null
+    source "$E2E/lib/result-runner.sh"
+    RED="" NC="" RUN_ID=run-1 WOOTC_RESULT_LEDGER=/dev/null
+    wootc_result_record() { :; }
+    WOOTC_FAILURE_LEDGER="$BATS_TEST_TMPDIR/ledger"
+    : > "$WOOTC_FAILURE_LEDGER"
+}
+
+@test "the failure report gives the number of failures and the last one" {
+    load_report
+    fail "first cause" 2>/dev/null
+    fail "$(printf 'second\ncause')" 2>/dev/null
+    fail "last 100% $(printf 'x%.0s' {1..900})" 2>/dev/null
+    run wootc_report_failure 1
+    [ "$status" -eq 0 ]
+    [ "${#lines[@]}" -eq 2 ]
+    [[ "$output" == *"::error::"*"first failure: first cause"*3* ]]
+    [[ "$output" == *"::error::"*"last 100%25 xxx"* ]]
+    [ "${#output}" -lt 700 ]
+}
+
+@test "the failure report names a repeated or single failure once" {
+    load_report
+    fail "only cause" 2>/dev/null
+    run wootc_report_failure 1
+    [ "${#lines[@]}" -eq 1 ]
+    fail "only cause" 2>/dev/null
+    run wootc_report_failure 1
+    [ "${#lines[@]}" -eq 1 ]
+    [[ "$output" == *"first failure: only cause"*2* ]]
+    : > "$WOOTC_FAILURE_LEDGER"
+    run wootc_report_failure 1
+    [ "$status" -eq 0 ]
+    [ "${#lines[@]}" -eq 1 ]
+}
