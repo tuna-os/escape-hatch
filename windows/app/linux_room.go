@@ -163,6 +163,73 @@ func linuxRoomReceiptPowerShell(receipt LinuxRoomReceipt) (string, error) {
 	return "$receipt = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + encoded + "')) | ConvertFrom-Json\n", nil
 }
 
+// makeLinuxRoomWith keeps the records of one room creation, as
+// createDataPartitionWith does for the data partition: a durable pending
+// marker before create changes storage, then the receipt of the observed GPT
+// identities. create returns the output of New-WootcLinuxRoom. A failed attempt
+// that the script undid and observed removes the pending marker; any other
+// failure keeps it, and a new room is refused until it is inspected. handoff
+// saves the copy of the receipt for Linux. changed is called as runDiskScript
+// does.
+func makeLinuxRoomWith(path string, rootBytes uint64, create func() (string, error), handoff func(LinuxRoomReceipt) error, changed func(string)) error {
+	pendingPath := path + ".pending"
+	pending, err := os.OpenFile(pendingPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return fmt.Errorf("setting aside space for Linux is already pending or cannot be reserved: %w", err)
+	}
+	if _, err := pending.WriteString("linux-room-pending\n"); err != nil {
+		_ = pending.Close()
+		return err
+	}
+	if err := pending.Sync(); err != nil {
+		_ = pending.Close()
+		return err
+	}
+	if err := pending.Close(); err != nil {
+		return err
+	}
+	out, err := runDiskScript(create, changed)
+	if err != nil {
+		return fmt.Errorf("setting aside space for Linux did not finish and could not be undone; the attempt stays recorded: %w (output: %s)", err, strings.TrimSpace(out))
+	}
+	var result struct {
+		RolledBack bool              `json:"rolledBack"`
+		Error      string            `json:"error"`
+		Receipt    *LinuxRoomReceipt `json:"receipt"`
+	}
+	if err := json.Unmarshal([]byte(lastNonEmptyLine(out)), &result); err != nil {
+		return fmt.Errorf("the space set aside for Linux was not confirmed; the attempt stays recorded: %w", err)
+	}
+	if result.RolledBack {
+		if err := os.Remove(pendingPath); err != nil {
+			return fmt.Errorf("could not set aside space for Linux (%s), and the record of the attempt could not be cleared: %w", result.Error, err)
+		}
+		return fmt.Errorf("could not set aside space for Linux, and drive C: kept its size: %s", result.Error)
+	}
+	if result.Receipt == nil {
+		return fmt.Errorf("the space set aside for Linux was not confirmed; the attempt stays recorded")
+	}
+	receipt := *result.Receipt
+	if err := receipt.validate(); err != nil {
+		return fmt.Errorf("the space set aside for Linux has an invalid record; the attempt stays recorded: %w", err)
+	}
+	if receipt.RootSizeBytes != rootBytes {
+		return fmt.Errorf("the space set aside for Linux has the wrong size; the attempt stays recorded")
+	}
+	if err := persistNewLinuxRoomReceipt(path, receipt); err != nil {
+		return fmt.Errorf("space for Linux was set aside but its record could not be saved; the space stays set aside: %w", err)
+	}
+	// Stage 3 reads the GPT identities from the storage volume, which Phase 2
+	// Linux mounts. ProgramData stays the only removal authority.
+	if err := handoff(receipt); err != nil {
+		return fmt.Errorf("space for Linux was set aside but the copy for Linux could not be saved: %w", err)
+	}
+	if err := os.Remove(pendingPath); err != nil {
+		return fmt.Errorf("the record of space for Linux was saved but the pending marker could not be cleared: %w", err)
+	}
+	return nil
+}
+
 // finalizeLinuxRoomRemoval records completion and then clears the receipt and
 // its markers. Completion stays the last file removed, so an interrupted
 // cleanup can be retried without a second deletion.

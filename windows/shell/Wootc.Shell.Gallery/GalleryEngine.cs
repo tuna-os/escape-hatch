@@ -11,7 +11,9 @@ public static class GalleryScenes
     public const string Interrupted = "interrupted";
     public const string Manage = "manage";
     public const string Recovery = "recovery";
-    public static readonly string[] All = [Fresh, Interrupted, Manage, Recovery];
+    // Starts like Fresh; its confirmed install stops with an error.
+    public const string InstallFailed = "install-failed";
+    public static readonly string[] All = [Fresh, Interrupted, Manage, Recovery, InstallFailed];
 }
 
 // The screen gallery's engine: recorded engine answers and event streams,
@@ -67,6 +69,8 @@ public sealed class GalleryConnector : IBrandedEngineConnector
         };
     }
 
+    // The recorded install:progress stream that a confirmed install replays.
+    internal string InstallStream => scene == GalleryScenes.InstallFailed ? "failure-before-arm.ndjson" : "success.ndjson";
     internal TimeSpan Step => step;
     internal TimeSpan Hold => hold;
 }
@@ -76,7 +80,8 @@ internal sealed class GallerySession(GalleryConnector gallery, ConnectRequest re
 {
     private const string Intent = "fedcba9876543210fedcba9876543210";
     private readonly CancellationTokenSource closed = new();
-    private bool finished;
+    private volatile bool finished;
+    private volatile string? failure;
 
     private static Exception Refused(string what) => new InvalidOperationException($"The screen gallery does not {what}; it has no engine.");
 
@@ -103,11 +108,12 @@ internal sealed class GallerySession(GalleryConnector gallery, ConnectRequest re
             StorageDrive = plan.StorageDrive, DiskSizeGB = plan.DiskSizeGB, Encryption = plan.Encryption.Length == 0 ? "none" : plan.Encryption,
         });
 
-    // Replays the engine's recorded stream; the final event waits, so each
-    // screen of the install can be seen.
+    // Replays the engine's recorded stream. The final event of a success
+    // waits, so the progress screen can be seen. The status changes before the
+    // last event is sent, as it does in the engine.
     public Task ConfirmInstallAsync(NativeInstallGrant grant, CancellationToken cancellationToken)
     {
-        var events = gallery.Read("install-progress", "success.ndjson").Split('\n', StringSplitOptions.RemoveEmptyEntries)
+        var events = gallery.Read("install-progress", gallery.InstallStream).Split('\n', StringSplitOptions.RemoveEmptyEntries)
             .Select(line => JsonNode.Parse(line)!["params"]!.Deserialize<ProgressEvent>()!).ToArray();
         _ = Task.Run(async () =>
         {
@@ -115,17 +121,19 @@ internal sealed class GallerySession(GalleryConnector gallery, ConnectRequest re
             {
                 for (int index = 0; index < events.Length; index++)
                 {
-                    await Task.Delay(index == events.Length - 1 ? gallery.Hold : gallery.Step, closed.Token);
-                    ProgressReceived?.Invoke(events[index]);
+                    var update = events[index];
+                    await Task.Delay(update.Done ? gallery.Hold : gallery.Step, closed.Token);
+                    if (update.Done) finished = true;
+                    else if (!string.IsNullOrEmpty(update.Error)) failure = update.Error;
+                    ProgressReceived?.Invoke(update);
                 }
-                finished = true;
             }
             catch (OperationCanceledException) { }
         });
         return Task.CompletedTask;
     }
 
-    public Task<InstallStatus> GetInstallStatusAsync(CancellationToken cancellationToken) => Task.FromResult(new InstallStatus { Done = finished });
+    public Task<InstallStatus> GetInstallStatusAsync(CancellationToken cancellationToken) => Task.FromResult(new InstallStatus { Done = finished, Error = failure });
     public Task CancelInstallAsync(CancellationToken cancellationToken) => Task.FromException(Refused("cancel an install"));
     public Task RebootAsync(CancellationToken cancellationToken) => Task.FromException(Refused("restart Windows"));
 

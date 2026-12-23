@@ -79,10 +79,11 @@ func dedicatedVolumeInfo(d string) (bool, float64) {
 // so the partition table can be edited; the disk stays encrypted and
 // protection auto-resumes on next boot, or at once when C: did not shrink.
 func (a *App) CreateDataPartition(sizeGB int) (DataPartition, error) {
-	return createDataPartition(sizeGB)
+	return createDataPartition(sizeGB, func(string) {})
 }
 
-func createDataPartition(sizeGB int) (DataPartition, error) {
+// createDataPartition reports the change to drive C: as runDiskScript does.
+func createDataPartition(sizeGB int, changed func(string)) (DataPartition, error) {
 	if sizeGB < 20 {
 		sizeGB = 20
 	}
@@ -98,7 +99,7 @@ func createDataPartition(sizeGB int) (DataPartition, error) {
 	return createDataPartitionWith(receiptPath, func() (string, error) {
 		return runPowerShellOutput(partitionPolicyScript + "\n" + dataPartitionPolicyScript + "\n" +
 			fmt.Sprintf("New-WootcDataPartition -ShrinkBytes %d", uint64(sizeGB)<<30))
-	})
+	}, changed)
 }
 
 // removePartitionAndExtendC deletes the wootc data partition and grows C:

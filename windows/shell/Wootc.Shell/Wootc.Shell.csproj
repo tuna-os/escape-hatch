@@ -56,6 +56,7 @@
   <ItemGroup Condition="'$(NativeGallery)' == 'true'">
     <ProjectReference Include="../Wootc.Shell.Gallery/Wootc.Shell.Gallery.csproj" />
     <Content Include="../../tests/unit/fixtures/install-progress/success.ndjson" Link="Fixtures/install-progress/success.ndjson" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="../../tests/unit/fixtures/install-progress/failure-before-arm.ndjson" Link="Fixtures/install-progress/failure-before-arm.ndjson" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../../tests/unit/fixtures/install-recovery/none.json" Link="Fixtures/install-recovery/none.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../../tests/unit/fixtures/install-recovery/interrupted.json" Link="Fixtures/install-recovery/interrupted.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../../tests/unit/fixtures/native-maintenance/responses.ndjson" Link="Fixtures/native-maintenance/responses.ndjson" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
