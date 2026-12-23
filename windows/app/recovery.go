@@ -189,6 +189,9 @@ func vaultPathIn(root string) string {
 // vaultGoneAdvice tells the person what is left to do without the vault.
 const vaultGoneAdvice = "The account details for Linux are no longer on this PC, so this attempt cannot run again. Remove the installation, then install again."
 
+// retryBlockedAdvice tells the person why Try again is not offered (#716).
+const retryBlockedAdvice = "The files that start the Linux installer could not be put back, so Try again cannot work. Repair the startup entry, or remove the installation."
+
 func vaultMissingIn(root string) bool {
 	_, err := os.Lstat(vaultPathIn(root))
 	return os.IsNotExist(err)
@@ -222,6 +225,9 @@ func tryAgainIn(root string, startInstalled, armDeployer func() error) error {
 	}
 	if err := retryCredentialsAvailable(root, ls); err != nil {
 		return err
+	}
+	if ls.RetryBlocked {
+		return fmt.Errorf("the files that start the Linux installer could not be put back on the EFI partition, so this attempt cannot run again; repair the startup entry, or remove the installation")
 	}
 	return armDeployer()
 }
@@ -383,6 +389,9 @@ func EvaluateRecovery(armed ArmedState, startedExists bool, ls LifecycleState, l
 		v.CanTryAgain = false
 		v.CanRepair = false
 		v.Message += " " + vaultGoneAdvice
+	} else if ls.RetryBlocked {
+		v.CanTryAgain = false
+		v.Message += " " + retryBlockedAdvice
 	}
 	return v
 }
