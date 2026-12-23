@@ -228,7 +228,8 @@ python3 scripts/retain-iso-artifact.py verify --dir dl --diagnostic-unqualified 
 
 ## Limits
 
-These limits come from documents, not from a run of this workflow:
+These limits come from documents and from the script, except for the two items
+that name a run. Only one of those is a run of this workflow:
 
 - The `upload-artifact` README names no size limit for one artifact. It names 500
   artifacts for each job and the storage quota of the account.
@@ -237,10 +238,16 @@ These limits come from documents, not from a run of this workflow:
   shows it.
 - `retention-days` must be from 1 to 90. GitHub deletes an artifact when it
   expires. Nothing here needs cleanup.
-- The tunaOS#3662 run moved an artifact of 6.16 GB and checked its SHA. A run of
-  this workflow at 5 to 7 GB has not happened yet.
+- The tunaOS#3662 run moved an artifact of 6.16 GB and checked its SHA.
+- [Run 51328347637](https://github.com/tuna-os/escape-hatch/actions/runs/51328347637)
+  of this workflow moved an ISO of 16,737,634,304 bytes on a GitHub-hosted runner
+  (`bonito:gnome-nvidia`, `linux/amd64`). The strict guest reached the readiness
+  marker on the plain and LUKS legs. The cell then failed before the installation,
+  because the GNOME driver does not support the digest of that installer bundle.
+  A full installation next to an ISO of this size is unproven, and so is the 6 GiB
+  disk margin during an installation.
 - Chunks of 2 GiB keep each file small. A bad transfer names the chunk by its hash.
-  The script allows 64 chunks and an ISO of 16 GiB at most.
+  The script allows 64 chunks and an ISO of 24 GiB at most.
 
 ## Tests
 

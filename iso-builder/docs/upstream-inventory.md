@@ -71,7 +71,7 @@ Rules for each port:
 | #779 `safedrives` vet and tests on each native OS | ported | With #738. |
 | #725 weekly govulncheck, Go 1.27.4 | to port | Only the scan of `iso-builder/native`. `govulncheck.yml` here scans `helper` and `windows/app`, and Go is newer. |
 | #765 save caches only on `main` | to port | Only the Playwright browser cache. tuna-os/escape-hatch#365 did the Go caches. |
-| #711 reclaim more hosted disk, warn when a large ISO does not fit | ported | tuna-os/escape-hatch#702. Ported with #771, #774, #775 and #780, as their end state: `just hosted-disk-reclaim` and `just hosted-disk-check`. |
+| #711 reclaim more hosted disk, warn when a large ISO does not fit | ported | tuna-os/escape-hatch#702. Ported with #771, #774, #775 and #780, as their end state: `just hosted-disk-reclaim` and `just hosted-disk-check`. The route ran on a hosted runner up to the booted guest in [run 51328347637](https://github.com/tuna-os/escape-hatch/actions/runs/51328347637). That cell failed before the installation, so a full installation was not reached. |
 | #771 verify the strict ISO without a second copy | ported | tuna-os/escape-hatch#702. `verify --consume`. |
 | #774 reclaim and check disk in strict-reuse | ported | tuna-os/escape-hatch#702. |
 | #775 fail fast when a hosted runner lacks disk | ported | tuna-os/escape-hatch#702. The check is an error, not the warning of #711. |
