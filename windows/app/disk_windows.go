@@ -4,7 +4,6 @@ package main
 
 import (
 	_ "embed"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -83,8 +82,7 @@ func (a *App) CreateDataPartition(sizeGB int) (DataPartition, error) {
 	return createDataPartition(sizeGB, func(string) {})
 }
 
-// createDataPartition calls changed after the script that shrinks C:, unless
-// the script observed that no partition changed.
+// createDataPartition reports the change to drive C: as runDiskScript does.
 func createDataPartition(sizeGB int, changed func(string)) (DataPartition, error) {
 	if sizeGB < 20 {
 		sizeGB = 20
@@ -99,16 +97,9 @@ func createDataPartition(sizeGB int, changed func(string)) (DataPartition, error
 		return DataPartition{}, err
 	}
 	return createDataPartitionWith(receiptPath, func() (string, error) {
-		out, err := runPowerShellOutput(partitionPolicyScript + "\n" + dataPartitionPolicyScript + "\n" +
+		return runPowerShellOutput(partitionPolicyScript + "\n" + dataPartitionPolicyScript + "\n" +
 			fmt.Sprintf("New-WootcDataPartition -ShrinkBytes %d", uint64(sizeGB)<<30))
-		var result struct {
-			RolledBack bool `json:"rolledBack"`
-		}
-		if err != nil || json.Unmarshal([]byte(lastNonEmptyLine(out)), &result) != nil || !result.RolledBack {
-			changed(HostChangeDisk)
-		}
-		return out, err
-	})
+	}, changed)
 }
 
 // removePartitionAndExtendC deletes the wootc data partition and grows C:

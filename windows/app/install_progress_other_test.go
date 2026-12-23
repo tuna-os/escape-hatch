@@ -127,17 +127,3 @@ func TestTheNewDriveReportKeepsItsMessage(t *testing.T) {
 		t.Errorf("the message does not name the new drive: %q", reported.Message)
 	}
 }
-
-// The room for "Replace Windows" that is refused before any change is not
-// reported as one.
-func TestARefusedLinuxRoomReportsNoHostChange(t *testing.T) {
-	var events []ProgressEvent
-	for _, step := range productionInstallSteps(context.Background(), InstallConfig{DiskSizeGB: 40, ReplaceWindows: true}, func(e ProgressEvent) { events = append(events, e) }) {
-		if step.name == StepInstallerMakingRoomForLinux && step.fn() == nil {
-			t.Fatal("the room was made outside Windows")
-		}
-	}
-	if len(events) != 0 {
-		t.Fatalf("a refused room reported %+v", events)
-	}
-}

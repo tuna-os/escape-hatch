@@ -48,8 +48,10 @@ public sealed class InstallProgress
         Message = update.Message;
         if (update.Message.StartsWith("Hardware compatibility WARNING", StringComparison.Ordinal) && !hardwareWarnings.Contains(update.Message))
             hardwareWarnings.Add(update.Message);
-        Percent = double.IsFinite(update.Percent) ? Math.Clamp(update.Percent, 0, 100) : Percent;
+        // A failure event carries no percent of its own (it is 0): the bar
+        // stays where the install stopped.
         if (!string.IsNullOrEmpty(update.Error)) Error = update.Error;
+        else if (double.IsFinite(update.Percent)) Percent = Math.Clamp(update.Percent, 0, 100);
         if (update.Warnings is not null)
             foreach (string warning in update.Warnings)
                 if (warning.Length != 0 && !warnings.Contains(warning, StringComparer.Ordinal)) warnings.Add(warning);
@@ -121,6 +123,9 @@ public static class InstallProgressText
 
     public const string NothingOutsideChanged = "Your files and Windows are unharmed — nothing outside the installation folder was changed. You can safely close this and try again.";
 
+    // Said only after changes that leave the files and the startup alone.
+    public const string FilesUnharmed = "Your files are unharmed and Windows stays your default system.";
+
     // The engine's ids for a change outside the installation folder
     // (HostChange* in app/install_contract.go).
     public const string DiskChange = "disk";
@@ -129,7 +134,7 @@ public static class InstallProgressText
     public const string StartupEntryChange = "startup-entry";
     public const string AppsEntryChange = "apps-entry";
 
-    private static string ChangeLabel(string change) => change switch
+    public static string ChangeLabel(string change) => change switch
     {
         DiskChange => "the space on drive C:",
         PowerChange => "hibernation and Fast Startup",
@@ -149,7 +154,7 @@ public static class InstallProgressText
         bool disk = hostChanges.Contains(DiskChange, StringComparer.Ordinal);
         bool harmless = hostChanges.All(change => change is PowerChange or AppsEntryChange);
         var lines = new List<string>();
-        if (harmless) lines.Add("Your files are unharmed and Windows stays your default system.");
+        if (harmless) lines.Add(FilesUnharmed);
         lines.Add($"The app changed, or started to change, this outside the installation folder: {string.Join("; ", hostChanges.Select(ChangeLabel).Distinct())}.");
         if (disk) lines.Add("Drive C: may be partly resized, and BitLocker on it may be paused until the next restart.");
         if (hostChanges.Contains(StartupEntryChange, StringComparer.Ordinal))

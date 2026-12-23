@@ -156,23 +156,38 @@ public sealed class InstallProgressTests
     [InlineData(false, "startup-entry")]
     [InlineData(false, "a change from a newer engine")]
     public void NoTextClaimsUnharmedFilesAfterAChangeThatMayBePartial(bool claimed, params string[] changes) =>
-        Assert.Equal(claimed, FailedAt("Downloading Linux", changes).Any(note => note.Contains("unharmed", StringComparison.OrdinalIgnoreCase)));
+        Assert.Equal(claimed, FailedAt("Downloading Linux", changes).Any(note => note.Contains(InstallProgressText.FilesUnharmed) || note.Contains(InstallProgressText.NothingOutsideChanged)));
 
-    // Each change has words of its own: a failure at the startup entry and
-    // one at the end name the entry and the list of apps too.
+    // Each change has words of its own, and a failure names exactly the
+    // changes that the engine reported.
     [Fact]
     public void AFailureNamesEveryReportedChange()
     {
         string[] changes = ["disk", "power", "startup-files", "startup-entry", "apps-entry", "a change from a newer engine"];
         Assert.Equal(changes.Length, changes.Select(change => FailedAt("Finishing up", change)[1]).Distinct().Count());
-        string Calm(string stream) => InstallProgressText.Notes(Run(stream), "", Brand)[1];
         Assert.Equal(new[] { "apps-entry", "power", "startup-files", "startup-entry" }, Run("failure-at-arm.ndjson").HostChanges);
         Assert.False(Run("failure-at-arm.ndjson").PastArm);
-        Assert.Contains("startup entry", Calm("failure-at-arm.ndjson"));
-        Assert.Contains("startup entry", Calm("failure-at-finish.ndjson"));
-        foreach (string stream in new[] { "failure-at-arm.ndjson", "failure-at-finish.ndjson" })
-            Assert.Contains("list of apps", Calm(stream));
-        Assert.DoesNotContain("startup entry", Calm("failure-before-arm.ndjson"));
+        foreach (string stream in new[] { "failure-before-arm.ndjson", "failure-at-arm.ndjson", "failure-at-finish.ndjson" })
+        {
+            var progress = Run(stream);
+            string calm = InstallProgressText.Notes(progress, "", Brand)[1];
+            Assert.Equal(changes.Where(progress.HostChanges.Contains), changes.Where(change => calm.Contains(InstallProgressText.ChangeLabel(change))));
+        }
+    }
+
+    // The engine's failure event carries percent 0. The bar stays where the
+    // install stopped.
+    [Theory]
+    [InlineData("failure-before-changes.ndjson")]
+    [InlineData("failure-before-arm.ndjson")]
+    [InlineData("failure-at-arm.ndjson")]
+    [InlineData("failure-after-arm.ndjson")]
+    [InlineData("failure-at-finish.ndjson")]
+    public void AFailureKeepsThePercentOfTheStepThatStopped(string stream)
+    {
+        double reached = Replay(stream).Last(update => string.IsNullOrEmpty(update.Error)).Percent;
+        Assert.True(reached > 0);
+        Assert.Equal(reached, Run(stream).Percent);
     }
 
     [Fact]

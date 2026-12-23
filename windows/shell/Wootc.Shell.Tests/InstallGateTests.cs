@@ -498,6 +498,7 @@ public sealed class InstallGateTests
         var session = connector.Sessions[0];
         foreach (var update in updates[..^1]) session.Emit(update);
         string[] changes = gate.Progress!.HostChanges.ToArray();
+        double reached = gate.Progress.Percent;
         session.Stopped = new InstallStatus { Done = last.Done, Error = last.Error };
         if (seen != "status") session.Cancelling = () => session.Emit(last);
         if (seen == "event, then no status") session.StatusFailure = new TimeoutException("no answer from the engine");
@@ -508,6 +509,7 @@ public sealed class InstallGateTests
         Assert.Equal(end, gate.State);
         Assert.Equal(last.Error, gate.Progress!.Error);
         Assert.Equal(changes, gate.Progress.HostChanges);
+        Assert.Equal(last.Done ? 100 : reached, gate.Progress.Percent);
         Assert.Equal(end == InstallGateState.Failed ? MigratePage.Progress : MigratePage.Done,
             MigrateFlow.Page(new(ConnectionState.Ready, StartupRoute.Assessment, true, gate.State, gate.Progress is not null, MigratePage.Review)));
         Assert.False(gate.CanCancel);
