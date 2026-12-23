@@ -83,6 +83,14 @@ menuentry "Install %s (debug)" {
 `, wootcGrubMarker, label, imageRef, hostname, args, filesystem, label, imageRef, hostname, args, filesystem), nil
 }
 
+// luksCmdline names the LUKS type for the deployer, never the passphrase.
+func luksCmdline(cfg InstallConfig) string {
+	if cfg.Encryption == "" || cfg.Encryption == "none" {
+		return ""
+	}
+	return " wootc.luks=" + cfg.Encryption
+}
+
 // deployerInstallMenu is install\grub.install.cfg, the first-boot menu kept
 // beside the deployer files on the Windows drive.
 func deployerInstallMenu(label, imageRef, hostname string) string {

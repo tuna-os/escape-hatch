@@ -646,8 +646,18 @@ class KnownFlakeSignature(unittest.TestCase):
             ]
         )
         clean_env = {k: v for k, v in os.environ.items() if k != opt_out}
+        digest = "sha256:" + "0" * 64
         for target, opted_out in [
-            ("ghcr.io/projectbluefin/dakota:stable", True),
+            ("ghcr.io/projectbluefin/dakota:stable", False),
+            (f"ghcr.io/projectbluefin/dakota@{digest}", False),
+            ("ghcr.io/projectbluefin/dakota-nvidia:stable", False),
+            (f"ghcr.io/projectbluefin/dakota-nvidia@{digest}", False),
+            ("ghcr.io/projectbluefin/dakota-evil:stable", True),
+            (f"ghcr.io/projectbluefin/dakota-evil@{digest}", True),
+            ("ghcr.io/projectbluefin/dakota-nvidia-evil:stable", True),
+            ("ghcr.io/projectbluefin/dakota/evil:stable", True),
+            ("ghcr.io/projectbluefin-evil/dakota:stable", True),
+            ("example.com/ghcr.io/projectbluefin/dakota:stable", True),
             ("ghcr.io/projectbluefin/utah:testing", True),
             ("ghcr.io/bootcrew/opensuse-bootc:latest", True),
             ("ghcr.io/tuna-os-fork/marlin:gnome", True),
@@ -1227,7 +1237,6 @@ class FailureTriageAnnotations(unittest.TestCase):
                 b"".join(b"FAIL: %d\n" % n for n in range(10)) + b"FAIL: 3\n" * 9,
                 [f"FAIL: {n}" for n in (2, 4, 5, 6, 7, 8, 9, 3)],
             ),
-            ("a long line", b"FAIL: " + b"x" * 5000 + b"\n", ["FAIL: " + "x" * 294]),
             (
                 "no assertion: the last phase banner",
                 b"=== Phase 1 ===\n\x1b[1m[e2e 10:00:01]\x1b[0m === Phase 2 ===\nhung\n",
@@ -1243,6 +1252,30 @@ class FailureTriageAnnotations(unittest.TestCase):
                     self.assertEqual(out, [self.PREFIX + line for line in expected])
                     self.assertIn("cell", summary)
                     self.assertNotIn(self.PREFIX, summary)
+
+    def test_long_lines_are_cut(self):
+        for workflow, limit in zip(self.WORKFLOWS, (300, 1500), strict=True):
+            with self.subTest(workflow=workflow):
+                out, _ = self.run_triage(workflow, b"FAIL: " + b"x" * 5000 + b"\n")
+                self.assertEqual(out, [self.PREFIX + "FAIL: " + "x" * (limit - 6)])
+
+    def test_single_cell_shows_why_the_initrd_rebuild_failed(self):
+        causes = [
+            "dracut[E]: FAILED: dracut-install",
+            "dracut[F]: Creation of /esp/initrd failed",
+            "cp: error writing '/var/tmp/x': No space left on device",
+            "[phase5] initrd rebuild failed; free space now: /var/tmp 1 MiB",
+        ]
+        noise = ["dracut[I]: *** Creating image file ***", "[phase5] Rebuilding initrd"]
+        log = "\n".join(noise + causes + noise) + "\n"
+        out, summary = self.run_triage(self.WORKFLOWS[1], log.encode())
+        self.assertEqual(out, [self.PREFIX + line for line in causes])
+        assertions = summary.split("### Assertions and errors", 1)[1]
+        assertions = assertions.split("### Log tail", 1)[0]
+        for line in causes:
+            self.assertIn(line, assertions)
+        for line in noise:
+            self.assertNotIn(line, assertions)
 
 
 class SlowAppInstall(unittest.TestCase):

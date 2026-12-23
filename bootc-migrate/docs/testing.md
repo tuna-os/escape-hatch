@@ -266,10 +266,17 @@ Planned items per milestone:
 Design rules: create new cells for new capabilities.
 Use `E2E_MODE` flags in the shared harness. Run cells locally with `just e2e*`.
 
-Phase 2 refuses an image that the TunaOS build workflow did not sign.
-`tests/run-e2e.sh` sets `BOOTC_MIGRATE_ALLOW_UNSIGNED=1` in the VM for every
-target outside `ghcr.io/tuna-os/`. You do not have to export it. TunaOS targets
-always take the strict check.
+Phase 2 refuses an image that no trusted signer signed. These targets always
+take the strict check:
+
+- all images in `ghcr.io/tuna-os/`
+- `ghcr.io/projectbluefin/dakota` and `ghcr.io/projectbluefin/dakota-nvidia`,
+  with a tag or a digest.
+
+For every other target, `tests/run-e2e.sh` sets
+`BOOTC_MIGRATE_ALLOW_UNSIGNED=1` in the VM. You do not have to export it.
+If the check refuses a Dakota image, it also refuses that image for users. Do
+not add the opt-out to make the cell pass.
 
 ## TUI testing (three layers)
 

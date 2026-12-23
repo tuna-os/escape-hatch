@@ -57,6 +57,24 @@ type ArmedState struct {
 	// administrator elevated the engine for it. Empty when the
 	// installing account was itself the administrator.
 	PersonSID string `json:"personSid,omitempty"`
+	// BootParams are the install choices that Repair boot must put back on
+	// the deployer's command line (#613). Nil in a record written before
+	// they were kept: repair then refuses, because it cannot know whether
+	// encryption or a signed image was chosen.
+	BootParams *ArmedBootParams `json:"bootParams,omitempty"`
+}
+
+// ArmedBootParams holds only non-secret choices. NEVER add LuksPassphrase,
+// Password or Username here: they travel in the ACL-restricted vault.json.
+type ArmedBootParams struct {
+	Encryption string `json:"encryption"`
+	Hostname   string `json:"hostname"`
+	ComposeFS  bool   `json:"composeFs"`
+	// The signer fields, not a flag: requireBundleCmdline derives
+	// wootc.require_bundle=1 from them.
+	SignedBy    string `json:"signedBy,omitempty"`
+	SignedByKey string `json:"signedByKey,omitempty"`
+	KeySHA256   string `json:"keySha256,omitempty"`
 }
 
 // RecoveryVerdict is persisted at C:\wootc\install\recovery-verdict.json.
@@ -78,6 +96,77 @@ type RecoveryVerdict struct {
 	Timestamp   string `json:"timestamp"`
 }
 
+// armedBootParams returns the boot choices of cfg that armed.json keeps.
+func armedBootParams(cfg InstallConfig) *ArmedBootParams {
+	p := &ArmedBootParams{
+		Encryption:  cfg.Encryption,
+		Hostname:    cfg.Hostname,
+		ComposeFS:   cfg.ComposeFS,
+		SignedBy:    cfg.SignedBy,
+		SignedByKey: cfg.SignedByKey,
+		KeySHA256:   cfg.KeySHA256,
+	}
+	if p.Encryption == "" {
+		p.Encryption = "none"
+	}
+	return p
+}
+
+// repairConfigFromArmed rebuilds the config that Repair boot stages from. It
+// refuses a record that does not prove the original choices: a guessed default
+// could install Linux without the encryption or the signed image the person
+// chose (#613).
+func repairConfigFromArmed(armed ArmedState) (InstallConfig, error) {
+	refuse := func(why string) (InstallConfig, error) {
+		return InstallConfig{}, fmt.Errorf("%s, so the boot files cannot be repaired safely. Nothing was changed. "+
+			"You can keep Windows only, or remove this installation and start it again", why)
+	}
+	p := armed.BootParams
+	if p == nil {
+		return refuse("the original install choices, such as disk encryption, were not recorded")
+	}
+	switch p.Encryption {
+	case "none", "luks-passphrase", "tpm2-luks":
+	default:
+		return refuse(fmt.Sprintf("the recorded disk encryption choice %q is not known", p.Encryption))
+	}
+	if _, _, _, err := registryRef(armed.ImageRef); err != nil || !bootArgumentSafe(armed.ImageRef) {
+		return refuse(fmt.Sprintf("the recorded system image %q is not valid", armed.ImageRef))
+	}
+	if !bootArgumentSafe(p.Hostname) {
+		return refuse(fmt.Sprintf("the recorded computer name %q is not valid", p.Hostname))
+	}
+	cfg := InstallConfig{
+		ImageRef:     armed.ImageRef,
+		StorageDrive: armed.StorageDrive,
+		Bootloader:   armed.Bootloader,
+		Encryption:   p.Encryption,
+		Hostname:     p.Hostname,
+		ComposeFS:    p.ComposeFS,
+		SignedBy:     p.SignedBy,
+		SignedByKey:  p.SignedByKey,
+		KeySHA256:    p.KeySHA256,
+	}
+	if cfg.Bootloader == "" {
+		cfg.Bootloader = "auto"
+	}
+	if requireBundleCmdline(cfg) != "" {
+		if _, ok := cfg.customImageSigner().repository(); !ok {
+			return refuse("the recorded signer of the system image is not valid")
+		}
+	}
+	return cfg, nil
+}
+
+// bootArgumentSafe reports whether s stays one kernel argument in the GRUB
+// menu and the loader entry. It is wider than sanitizeHostname on purpose: the
+// install accepts names, such as upper-case ones, that sanitizeHostname changes.
+func bootArgumentSafe(s string) bool {
+	return !strings.ContainsFunc(s, func(r rune) bool {
+		return r <= ' ' || r > '~' || strings.ContainsRune("\"'\\$;&|<>{}#", r)
+	})
+}
+
 func armedPath() string {
 	return filepath.Join(wootcDir(), "install", "armed.json")
 }
@@ -88,6 +177,80 @@ func verdictPath() string {
 
 func deployerStartedPath() string {
 	return filepath.Join(wootcDir(), "install", "deployer-started.json")
+}
+
+// vaultPathIn is the credential file that the deployer reads. Windows keeps
+// only the password hash in it, so nothing can make it again after the install.
+func vaultPathIn(root string) string {
+	return filepath.Join(root, "install", "vault.json")
+}
+
+// vaultGoneAdvice tells the person what is left to do without the vault.
+const vaultGoneAdvice = "The account details for Linux are no longer on this PC, so this attempt cannot run again. Remove the installation, then install again."
+
+func vaultMissingIn(root string) bool {
+	_, err := os.Lstat(vaultPathIn(root))
+	return os.IsNotExist(err)
+}
+
+// retryCredentialsAvailable refuses to arm the deployer again when the
+// account it must create is gone (#612). A deployed system has its account
+// already, and its boot entry starts that system, not the deployer.
+func retryCredentialsAvailable(root string, ls LifecycleState) error {
+	if installFinished(ls) || !vaultMissingIn(root) {
+		return nil
+	}
+	return fmt.Errorf("the account details for Linux (vault.json) are no longer on this PC, so this attempt cannot run again; remove the installation, then install again")
+}
+
+// installFinished reports a deploy that ended well: the boot entry starts the
+// installed system, and the deployer has shredded the vault.
+func installFinished(ls LifecycleState) bool {
+	return ls.State == StateDeployed || ls.State == StateHealthy
+}
+
+// tryAgainIn decides what Try again does with the install under root. A
+// finished install is started as Continue starts it, and its record stays: a
+// reset to "armed" would lose the reason why the vault is gone. Any other
+// attempt arms the deployer again, and only while the vault is there. This is
+// checked here too, because a verdict from an older version may offer it.
+func tryAgainIn(root string, startInstalled, armDeployer func() error) error {
+	ls, _ := readStateFrom(filepath.Join(root, "state.json"))
+	if installFinished(ls) {
+		return startInstalled()
+	}
+	if err := retryCredentialsAvailable(root, ls); err != nil {
+		return err
+	}
+	return armDeployer()
+}
+
+// resetForRetryIn forgets the last attempt once the deployer is armed again.
+// Never call it for a finished install (tryAgainIn, planBootRepair).
+func resetForRetryIn(root string) {
+	writeStateAt(filepath.Join(root, "state.json"), StateArmed, "", "")
+	clearFirstBootResumesIn(root)
+	_ = os.Remove(filepath.Join(root, "install", "deployer-started.json"))
+	_ = os.Remove(filepath.Join(root, "install", "recovery-verdict.json"))
+}
+
+// retireHealthyInstallIn ends recovery for an install that Linux reported
+// healthy. The deployer shreds the vault, but a power loss just before that
+// leaves it. The next start cleans up only while armed.json and the startup
+// task exist, so both stay until the scrub has succeeded. The tasks go before
+// the records: a task without its record could run an old binary.
+func retireHealthyInstallIn(root string, unregisterTasks func() error) error {
+	if err := scrubFile(vaultPathIn(root)); err != nil {
+		return fmt.Errorf("scrubbing vault.json after a healthy install: %w", err)
+	}
+	if err := unregisterTasks(); err != nil {
+		return fmt.Errorf("cleaning recovery tasks after a healthy install: %w", err)
+	}
+	for _, name := range []string{"armed.json", "recovery-verdict.json", "logon-open.json"} {
+		_ = os.Remove(filepath.Join(root, "install", name))
+	}
+	clearFirstBootResumesIn(root)
+	return nil
 }
 
 // writeArmedJSON persists armed.json atomically.
@@ -209,6 +372,18 @@ func readLastLogLines(logDir string, n int) []string {
 // EvaluateRecovery applies the Libertix-derived decision table to determine
 // the recovery verdict based on armed state, marker files, and lifecycle state.
 func EvaluateRecovery(armed ArmedState, startedExists bool, ls LifecycleState, logDir string) RecoveryVerdict {
+	v := recoveryDecision(armed, startedExists, ls, logDir)
+	if err := retryCredentialsAvailable(logDir, ls); err != nil {
+		v.CanTryAgain = false
+		v.CanRepair = false
+		v.Message += " " + vaultGoneAdvice
+	}
+	return v
+}
+
+// recoveryDecision is the decision table itself, before EvaluateRecovery
+// checks that a retry still has its credentials.
+func recoveryDecision(armed ArmedState, startedExists bool, ls LifecycleState, logDir string) RecoveryVerdict {
 	now := time.Now().UTC().Format(time.RFC3339)
 	phaseID := observedStepID(ls.PhaseID)
 	if phaseID == "" {
@@ -281,6 +456,8 @@ func EvaluateRecovery(armed ArmedState, startedExists bool, ls LifecycleState, l
 		if o, ok := readMokObservationIn(logDir); ok && imageNeedsMok(armed.ImageRef) {
 			v = mokTimedOutVerdict(v, o)
 		}
+		// Try again starts this system the same way, with the same limit.
+		v.CanTryAgain = v.CanContinue
 		return v
 	}
 
