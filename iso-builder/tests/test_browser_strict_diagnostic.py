@@ -210,4 +210,42 @@ def test_contained_harness_preserves_window_primary_failure_and_cleanup(tmp_path
 def test_harness_revision_refused_before_import(tmp_path, monkeypatch):
     monkeypatch.setattr(adapter.subprocess, 'check_output', lambda *args, **kwargs: 'b' * 40)
     with pytest.raises(ValueError, match='harness_revision'):
-        adapter.load_supervisor(tmp_path)
+        adapter.load_supervisor(tmp_path, 'a' * 40)
+
+
+@pytest.fixture
+def harness_checkout(tmp_path):
+    root = tmp_path / 'checkout/iso-builder/harness'
+    (root / 'scripts').mkdir(parents=True)
+    (root / 'scripts/diagnose-installed-luks.py').write_text('LOADED = True\n')
+    top = tmp_path / 'checkout'
+
+    def git(*args):
+        return adapter.subprocess.check_output(
+            ['git', '-c', 'user.name=t', '-c', 'user.email=t@example.com', *args], cwd=top, text=True).strip()
+    git('init', '-q')
+    git('add', '.')
+    git('commit', '-qm', 'fixture')
+    return top, root, git('rev-parse', 'HEAD')
+
+
+def test_harness_loads_at_the_run_commit_beside_other_untracked_files(harness_checkout, monkeypatch):
+    """harness/ is part of this checkout: job output outside it is not a dirty harness."""
+    top, root, head = harness_checkout
+    monkeypatch.setattr(adapter.sys, 'path', list(adapter.sys.path))
+    monkeypatch.setattr(adapter.sys, 'dont_write_bytecode', True)
+    (top / 'changed-paths').write_text('job output')
+    assert adapter.load_supervisor(root, head).LOADED
+
+
+def test_changed_harness_is_refused(harness_checkout):
+    _, root, head = harness_checkout
+    (root / 'scripts/extra.py').write_text('')
+    with pytest.raises(ValueError, match='harness_dirty'):
+        adapter.load_supervisor(root, head)
+
+
+@pytest.mark.parametrize('revision', [None, ''])
+def test_harness_needs_the_run_commit(harness_checkout, revision):
+    with pytest.raises(ValueError, match='harness_revision'):
+        adapter.load_supervisor(harness_checkout[1], revision)

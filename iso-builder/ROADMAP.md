@@ -44,9 +44,12 @@ stream a custom bootable ISO to local storage.
 | Goal | Owner | Tracking | Status |
 |------|-------|----------|--------|
 | Browser channel compatibility validation across all catalog editions | iso-builder | #126 | 🟡 Active |
-| Native desktop writer versioned distribution release (Linux, macOS, Windows) | iso-builder | native/ | 🟢 In Progress |
-| Code signing & macOS notarization integration for native desktop releases | iso-builder | native/package/ | ⚪ Planned |
+| Versioned Escape Hatch downloads for Linux, macOS, and Windows | escape-hatch | [Escape Hatch releases](https://github.com/tuna-os/escape-hatch/releases) | 🟢 Shipped |
+| Desktop package signing and macOS notarization | escape-hatch | [Release signing status](https://github.com/tuna-os/escape-hatch/releases/latest/download/signing.json) | 🟡 Pending — macOS ad hoc; Windows and Linux packages unsigned |
 | Multi-boot USB drive bundle format contract and restore/recovery verification | iso-builder | docs/ | ⚪ Planned |
+
+The Escape Hatch releases are the versioned desktop distribution channel.
+The Fyne app in `native/` is not a separate release channel.
 
 ### Next Quarter (2027 Q1) — "Scale"
 
@@ -61,7 +64,7 @@ stream a custom bootable ISO to local storage.
 
 | Item | Issue | Priority | Effort |
 |------|-------|----------|--------|
-| Automated signing & notarization pipeline | native/package/ | P1 | M |
+| Complete desktop package signing and macOS notarization | [escape-hatch](https://github.com/tuna-os/escape-hatch) | P1 | M |
 | Renovate dependency health tracking | #7 | P2 | L |
 
 ---

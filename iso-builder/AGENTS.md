@@ -80,7 +80,7 @@ The e2e suite is two tiers:
 `@full` is a **format** proof: size >100 MB and the ISO9660 `CD001` magic at
 sector 16. The **boot** proof is the step chained behind it, which installs
 each ISO with LUKS under QEMU and verifies the installed system reboots
-(tunaOS `scripts/iso-e2e.sh`).
+([`harness/scripts/iso-e2e.sh`](harness/README.md)).
 
 **Expect `full-matrix` to be mostly red, and do not "fix" it by raising
 budgets.** Measurement found two independent engine bugs, not one:
@@ -115,6 +115,7 @@ build depends on.
 ```bash
 cd native && go vet ./... && go test -race ./...   # needs the GUI toolkit headers
 just test                                          # the required qualification-contract check
+just test-harness                                  # the strict harness tests, same check
 cd e2e && npx playwright test --grep-invert @full  # the e2e inspect tier
 ```
 

@@ -47,7 +47,7 @@ These inputs select one flagship target on x86:
 This selects `tuna-os/yellowfin:gnome`, `linux/amd64/v2`.
 It does not pin the mutable image tags or preserve a failed candidate.
 
-Do not leave `only` blank: that selects all eleven editions.
+Do not leave `only` blank: that selects every edition in `e2e/editions.json`.
 Upstream reference cells use `qualify=false`. They prove no offline GUI parity for
 TunaOS and qualify no TunaOS target. The input `benchmark=true` creates three cold
 profiles, not a cold/warm pair. The input `pair=true` runs three cold/warm pairs; see
