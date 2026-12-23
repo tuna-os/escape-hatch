@@ -30,6 +30,8 @@ import ctypes
 import ctypes.util
 import grp
 import hashlib
+import importlib.machinery
+import importlib.util
 import json
 import os
 import pty
@@ -921,6 +923,63 @@ def drop_adopted_games(account, store, before):
     return []
 
 
+# The "Your Games" window. This check runs before a graphical login, so it does
+# not open the window: it runs the installed window's own engine as the user and
+# loads the libraries that the window needs.
+GAMES_GUI = "/var/usrlocal/bin/wootc-games-gui"
+GAMES_DESKTOP = "/var/usrlocal/share/applications/wootc-games.desktop"
+GTK_PROBE = ("import gi; gi.require_version('Gtk', '4.0'); gi.require_version('Adw', '1'); "
+             "from gi.repository import Adw, GLib, Gtk, Pango")
+
+
+def gtk_problem():
+    """Why the window's libraries do not load, or "" when they do."""
+    probe = subprocess.run([sys.executable, "-c", GTK_PROBE], capture_output=True, text=True, timeout=60)
+    return "" if probe.returncode == 0 else f"exit {probe.returncode}: {probe.stderr.strip()[-200:]}"
+
+
+def observe_games_page(gui):
+    """In the user's context: what the window would show, and if GTK loads."""
+    sys.dont_write_bytecode = True  # leave nothing beside the installed program
+    loader = importlib.machinery.SourceFileLoader("wootc_games_gui", gui)
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(module)
+    return {"executable": os.access(gui, os.X_OK), "page": module.GamesEngine().page(), "gtk": gtk_problem()}
+
+
+def judge_games_page(seen, record, title):
+    """The page must list exactly the games of the inventory, with the seeded one."""
+    page, problems = seen["page"], []
+    if not seen["executable"]:
+        problems.append(f"the user cannot run {GAMES_GUI}")
+    if seen["gtk"]:
+        problems.append(f"GTK 4 and libadwaita do not load ({seen['gtk']})")
+    if page["state"] != "games":
+        return problems + [f"the page state is {page['state']!r}: {page['detail'][-200:]}"]
+    shown = sorted(game["title"] for group in page["groups"] for game in group["games"])
+    listed = sorted(game.get("title") or "(unknown)" for game in record.get("games") or [])
+    if shown != listed:
+        problems.append(f"the page shows {shown[:10]}, the inventory lists {listed[:10]}")
+    if title not in shown:
+        problems.append(f"the page does not show {title!r}")
+    return problems
+
+
+def check_games_page(record, title, account):
+    try:
+        problems = judge_games_page(as_user(account, observe_games_page, GAMES_GUI), record, title)
+    except RuntimeError as error:
+        problems = [str(error)]
+    entry = configparser.RawConfigParser(interpolation=None, strict=False)
+    entry.read(GAMES_DESKTOP, encoding="utf-8")  # a missing file reads as empty
+    command = entry.get("Desktop Entry", "Exec", fallback=None)
+    if command != GAMES_GUI:
+        problems.append(f"the menu entry {GAMES_DESKTOP} starts {command!r}")
+    emit("FAIL" if problems else "PASS", "games-page",
+         "; ".join(problems) or f"the Your Games page lists the inventory with {title!r} for the user, its menu entry "
+         "starts it, and GTK 4 and libadwaita load; the window itself was not opened")
+
+
 def check_games(header, account):
     title = header.get("gogGame")
     if not title:
@@ -941,6 +1000,7 @@ def check_games(header, account):
     game, problems = judge_games_inventory(record, title)
     emit("FAIL" if problems else "PASS", "games-inventory",
          "; ".join(problems) or f"the GOG game {title!r} is listed with its start arguments and working folder")
+    check_games_page(record, title, account)
     if game is None or not game.get("path"):
         emit("FAIL", "games-adopt", "not run: the inventory does not give the folder of the game")
         return

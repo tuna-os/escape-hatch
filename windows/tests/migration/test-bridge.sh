@@ -346,6 +346,9 @@ check 'echo "$MANI" | python3 -c "import sys,json; d=json.load(sys.stdin); c={x[
 MGUI=$(WOOTC_MANIFEST_BIN=/scripts/wootc-manifest WOOTC_HOST=/run/wootc/host \
        python3 /scripts/wootc-manifest-gui --self-test 2>&1)
 check 'echo "$MGUI" | grep -q "self-test OK"' "manifest GUI: engine self-test passes (default-on selection)"
+GGUI=$(WOOTC_GAMES_REPORT_BIN=/scripts/wootc-games-report \
+       python3 /scripts/wootc-games-gui --self-test 2>&1)
+check 'echo "$GGUI" | grep -q "self-test OK"' "games GUI: engine self-test passes (list, no games, no inventory)"
 
 # ── 10. Account setup (identity pre-fill; the password is never persisted) ──
 UGUI=$(WOOTC_IDENTITY_BIN=/scripts/wootc-identity WOOTC_HOST=/run/wootc/host \

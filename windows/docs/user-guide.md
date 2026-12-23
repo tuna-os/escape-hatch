@@ -161,6 +161,11 @@ The helpers cover these categories:
 - **Steam:** your Windows games play in place, without another download.
   Open Steam on Linux once. Then add each Windows library in Steam
   **Settings → Storage → Add Library**. The migration chooser shows this step.
+- **Other games:** open **Your Games** to see the games from Epic, GOG, Amazon
+  and other launchers that were found on your Windows drive. It shows which ones
+  can move to Linux, and why the others cannot. The window only shows the list.
+  It does not move a game or sign in to a store yet. It has not been proven on a
+  real installed system.
 - **Office:** the helper copies your selected styles, dictionaries, and preferences for LibreOffice.
 - **Apps:** the Windows installer lists your Windows programs that have a
   Linux Flatpak. The installer installs the apps that you keep selected

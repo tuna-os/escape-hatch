@@ -88,6 +88,30 @@ class ReportTest(unittest.TestCase):
         self.assertIn('Hades', text)
         self.assertIn('separate saves', text)
 
+    def test_json_carries_the_wording_that_a_screen_needs(self):
+        built = report.build_report({**RECORD, 'unreadable': [{'path': 'a'}]}, 50 * 10**9)
+        self.assertEqual(list(built['groups']), [n for n in report.GROUPS if n in built['groups']])
+        self.assertEqual(built['groupTitles'], {n: report.GROUP_TITLES[n] for n in built['groups']})
+        sizes = {g['title']: g['sizeText'] for items in built['groups'].values() for g in items}
+        self.assertEqual(sizes['Hades'], '10.0 GB')
+        self.assertEqual(sizes['Mystery'], report.human_size(None))
+        self.assertEqual(built['freeText'], '50.0 GB')
+        self.assertTrue(built['copySizeText'].startswith('17.0 GB'))
+        self.assertNotEqual(built['copySizeText'], '17.0 GB')  # some sizes are unknown
+        # The text output and the JSON use the same notes.
+        text = report.render(built)
+        for note in ('savesNote', 'unreadableNote', 'copySizeText'):
+            self.assertIn(built[note], text)
+        self.assertIsNone(report.build_report(RECORD, None)['unreadableNote'])
+
+    def test_space_wording_at_the_edges(self):
+        blocked = {'games': [entry('riot', 'VALORANT', state='blocked')]}
+        unknown = {'games': [entry('itch', 'Celeste', sign_in=False)]}
+        self.assertEqual(report.build_report(blocked, 0)['freeText'], '0 B')  # full, not unknown
+        self.assertIsNone(report.build_report(blocked, None)['freeText'])
+        self.assertIsNone(report.build_report(blocked, 0)['copySizeText'])  # nothing can move
+        self.assertEqual(report.build_report(unknown, 0)['copySizeText'], report.human_size(None))
+
     def test_malformed_records_do_not_crash(self):
         built = report.build_report({'games': [None, 3, {'antiCheat': None}]}, None)
         self.assertEqual(built['total'], 1)

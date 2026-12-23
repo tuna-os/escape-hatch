@@ -1,0 +1,192 @@
+#!/usr/bin/env python3
+# /usr/local/bin/wootc-games-gui — "Your Games" (issue #79).
+# Shows the list that `wootc-games-report --json` makes from the game inventory:
+# which Windows games can move to Linux, and why the others cannot. It only
+# shows. It runs as the normal user, writes nothing, and starts no launcher,
+# sign-in, mount or adoption.
+#
+# The grouping and its wording belong to the report. GamesEngine turns the
+# report into a page and can be tested without a display:
+#   wootc-games-gui --self-test
+import gettext
+import json
+import os
+import shutil
+import subprocess
+import sys
+
+_ = gettext.translation("wootc", fallback=True).gettext
+
+
+def helper_path(name):
+    """Find an installed wootc helper: PATH first, then the directory the
+    deployer installs helpers in. /usr/local is not always a link to
+    /var/usrlocal (yellowfin ships a real /usr/local directory)."""
+    directory = os.environ.get("WOOTC_HELPER_DIR", "/var/usrlocal/bin")
+    search = os.pathsep.join(p for p in (os.environ.get("PATH", os.defpath), directory) if p)
+    return shutil.which(name, path=search) or name
+
+
+REPORT = os.environ.get("WOOTC_GAMES_REPORT_BIN", helper_path("wootc-games-report"))
+
+
+class GamesEngine:
+    def __init__(self, report=REPORT, env=None):
+        self.report = report
+        self.env = env
+
+    def page(self):
+        """What the window shows. `state` is one of:
+        games        there is a list
+        empty        the inventory finished and found no games
+        unavailable  there is no finished inventory (the report exits 1)
+        unreadable   the report did not run, or its output makes no sense
+        """
+        try:
+            done = subprocess.run([self.report, "--json"], capture_output=True, env=self.env,
+                                  encoding="utf-8", errors="replace")
+        except OSError as error:
+            return self._error("unreadable", str(error))
+        if done.returncode == 1:
+            return self._error("unavailable", done.stderr.strip())
+        if done.returncode != 0:
+            return self._error("unreadable", done.stderr.strip())
+        try:
+            return self._from_report(json.loads(done.stdout))
+        except (ValueError, KeyError, TypeError, AttributeError) as error:
+            return self._error("unreadable", f"{type(error).__name__}: {error}")
+
+    @staticmethod
+    def _error(state, detail):
+        if state == "unavailable":
+            title = _("Your Games Are Not Listed Yet")
+            message = _("There is no finished list of your Windows games. Linux makes the list when it "
+                        "starts with the Windows drive connected and Games is on in Bring Over From "
+                        "Windows. Restart Linux, then open this window again.")
+        else:
+            title = _("Could Not Show Your Games")
+            message = _("The list of your Windows games could not be read. This does not mean that "
+                        "you have no games. Try again later.")
+        return {"state": state, "title": title, "message": message, "detail": detail,
+                "incomplete": None, "groups": [], "space": [], "saves": None}
+
+    @staticmethod
+    def _from_report(report):
+        groups = [{
+            "title": report["groupTitles"][name],
+            "games": [{
+                "title": game["title"],
+                "detail": f"{game['launcherName']} · {game['sizeText']}\n{game['reason']}",
+            } for game in games],
+        } for name, games in report["groups"].items()]
+        if sum(len(group["games"]) for group in groups) != report["total"]:
+            raise ValueError("the total does not match the list")
+        page = {"state": "games", "title": _("Your Windows Games"),
+                "message": _("These are the games outside Steam that were found on your Windows drive. "
+                             "This window only shows them. It does not move or change anything."),
+                "detail": "", "incomplete": report["unreadableNote"], "groups": groups,
+                "space": [], "saves": None}
+        if not groups:
+            page.update(state="empty", title=_("No Games Found"), message=report["emptyNote"])
+            return page
+        page["space"] = [
+            (_("Free space on Linux"), report["freeText"] or _("Unknown")),
+            (_("Full copy of the games that can move"), report["copySizeText"] or _("No game can move")),
+        ]
+        page["saves"] = report["savesNote"]
+        return page
+
+
+def self_test():
+    """Run the engine against the real report with a throwaway home."""
+    import tempfile
+    record = {"stage": "inventory", "status": "success", "launchers": {}, "games": [
+        {"launcher": "riot", "title": "Blocked", "state": "blocked"},
+        {"launcher": "itch", "title": "Ready", "state": "found", "sizeBytes": 10}]}
+    with tempfile.TemporaryDirectory() as home:
+        engine = GamesEngine(env={**os.environ, "HOME": home})
+        assert engine.page()["state"] == "unavailable"
+        path = os.path.join(home, ".config", "wootc", "bridge-games.json")
+        os.makedirs(os.path.dirname(path))
+        for games, state in ((record["games"], "games"), ([], "empty")):
+            with open(path, "w") as handle:
+                json.dump({**record, "games": games}, handle)
+            page = engine.page()
+            assert page["state"] == state, page
+            titles = [g["title"] for group in page["groups"] for g in group["games"]]
+            assert titles == (["Ready", "Blocked"] if games else []), page
+    print("self-test OK: list, no games, no inventory")
+    return 0
+
+
+def build_gui():
+    import gi
+    gi.require_version("Gtk", "4.0")
+    gi.require_version("Adw", "1")
+    from gi.repository import Adw, GLib, Gtk, Pango  # noqa: E402
+    # Register a real program name: this is what the AT-SPI bus and
+    # screen readers show — without it every wootc GUI is "python3".
+    GLib.set_prgname("wootc-games-gui")
+
+    engine = GamesEngine()
+
+    class Win(Adw.ApplicationWindow):
+        def __init__(self, app):
+            super().__init__(application=app, title=_("Your Games"),
+                             default_width=560, default_height=640,
+                             width_request=360, height_request=294)
+            tb = Adw.ToolbarView()
+            tb.add_top_bar(Adw.HeaderBar())
+            self.body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
+                                margin_top=18, margin_bottom=18, margin_start=12, margin_end=12)
+            sc = Gtk.ScrolledWindow(vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
+            sc.set_child(Adw.Clamp(maximum_size=600, child=self.body))
+            tb.set_content(sc)
+            self.set_content(tb)
+            self.render(engine.page())
+
+        def _text(self, text, *classes):
+            # Paths have no spaces: break inside a word so 360 px is enough.
+            label = Gtk.Label(label=text, xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR)
+            for name in classes:
+                label.add_css_class(name)
+            self.body.append(label)
+
+        def _group(self, title, rows):
+            group = Adw.PreferencesGroup(title=GLib.markup_escape_text(title))
+            for name, detail in rows:
+                row = Adw.ActionRow(title=GLib.markup_escape_text(name),
+                                    subtitle=GLib.markup_escape_text(detail))
+                row.update_property(
+                    [Gtk.AccessibleProperty.LABEL, Gtk.AccessibleProperty.DESCRIPTION], [name, detail])
+                group.add(row)
+            self.body.append(group)
+
+        def render(self, page):
+            self._text(page["title"], "title-2")
+            self._text(page["message"], "dim-label")
+            if page["detail"]:
+                self._text(page["detail"], "caption", "dim-label")
+            if page["incomplete"]:
+                self._text(page["incomplete"], "warning")
+            for group in page["groups"]:
+                self._group(group["title"], [(g["title"], g["detail"]) for g in group["games"]])
+            if page["space"]:
+                self._group(_("Space"), page["space"])
+            if page["saves"]:
+                self._group(_("Saves"), [(_("Separate on Windows and Linux"), page["saves"])])
+
+    class App(Adw.Application):
+        def __init__(self):
+            super().__init__(application_id="org.tunaos.wootc.Games")
+
+        def do_activate(self):
+            (self.get_active_window() or Win(self)).present()
+
+    return App().run(None)
+
+
+if __name__ == "__main__":
+    if "--self-test" in sys.argv:
+        sys.exit(self_test())
+    sys.exit(build_gui())

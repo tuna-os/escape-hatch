@@ -201,6 +201,7 @@ class Games(unittest.TestCase):
         with mock.patch.object(check, "PHASE", "phase2"), mock.patch.object(check, "HOST_VIEW", str(host)), \
                 mock.patch.object(check, "run", run):
             found = {r[1]: r for r in results(check.check_games, self.header, account_for(str(home)))}
+        self.categories = set(found)
         self.assertEqual(found["games-inventory"][0], "PASS")
         self.assertTrue(any(c[0].endswith("wootc-games-overlay") for c in calls))
         self.assertEqual([p.name for p in (windows / "DOSBOX").iterdir()], ["dosbox.exe"])
@@ -230,6 +231,52 @@ class Games(unittest.TestCase):
             self.assertEqual(verdict[0], "FAIL")
             self.assertIn("wrong fs type", verdict[2])
             self.assertLess(len(verdict[2]), 1000)
+
+    def page_verdict(self, record=None, shown=None, gtk="", gui=None, exec_line=None):
+        """games-page for the real window's engine and the real report. `record` is the
+        inventory that the check read, `shown` the one that the page reads."""
+        record = self.inventory() if record is None else record
+        base = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, base)
+        path = base / ".config/wootc/bridge-games.json"
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps(record if shown is None else shown))
+        gui = gui or str(ROOT / "payload/migration/wootc-games-gui")
+        desktop = base / "wootc-games.desktop"
+        desktop.write_text(f"[Desktop Entry]\nType=Application\nExec={exec_line or gui}\n")
+        with mock.patch.object(check, "GAMES_GUI", gui), mock.patch.object(check, "GAMES_DESKTOP", str(desktop)), \
+                mock.patch.object(check, "gtk_problem", lambda: gtk), \
+                mock.patch.dict(os.environ, {"WOOTC_HELPER_DIR": str(ROOT / "payload/migration")}):
+            found = results(check.check_games_page, record, "Wootc Quest", account_for(str(base)))
+        self.assertEqual([r[1] for r in found], ["games-page"])
+        return found[0]
+
+    def inventory_with_launchers(self, *more):
+        record = self.inventory()
+        return {**record, "stage": "inventory", "launchers": {}, "games": record["games"] + list(more)}
+
+    def test_the_page_that_lists_the_inventory_passes(self):
+        other = {"launcher": "riot", "title": "Blocked", "state": "blocked"}
+        for record in (self.inventory_with_launchers(), self.inventory_with_launchers(other)):
+            verdict = self.page_verdict(record)
+            self.assertEqual(verdict[0], "PASS", verdict)
+
+    def test_a_page_that_does_not_show_the_inventory_fails(self):
+        full = self.inventory_with_launchers()
+        other = {"launcher": "riot", "title": "Blocked", "state": "blocked"}
+        for shown in ({**full, "games": []}, {**full, "games": [other]}, {"status": "partial"},
+                      self.inventory_with_launchers(other)):
+            self.assertEqual(self.page_verdict(full, shown)[0], "FAIL", shown)
+
+    def test_a_page_that_cannot_open_fails(self):
+        full = self.inventory_with_launchers()
+        self.assertIn("no libadwaita", self.page_verdict(full, gtk="no libadwaita")[2])
+        self.assertEqual(self.page_verdict(full, gui="/nonexistent/wootc-games-gui")[0], "FAIL")
+        self.assertEqual(self.page_verdict(full, exec_line="/usr/bin/other")[0], "FAIL")
+
+    def test_check_games_runs_the_page_check(self):
+        self.flow()
+        self.assertIn("games-page", self.categories)
 
     def test_seed_and_checker_agree(self):
         seed = (ROOT / "tests/e2e/oem/seed-profile.ps1").read_text(encoding="utf-8")
