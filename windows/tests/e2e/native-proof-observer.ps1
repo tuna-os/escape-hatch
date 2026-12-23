@@ -45,9 +45,10 @@ function Get-ForegroundText($ForegroundProcess, $Class, $Title) {
     }
     return "foreground pid $ForegroundProcess '$($parts[0])', class '$($parts[1])', title '$($parts[2])'"
 }
-# What to do on the nth look in a row that finds the app behind. Run 51298043806
-# asked in one way for the whole wait and an explorer ApplicationFrameWindow
-# without a title stayed in front. Why it stayed there is not known, and only a
+# What to do on the nth look in a row that finds the app behind. Run 51298043806,
+# the E2E run of the game mounts at boot (#79), stopped here: the observer asked
+# in one way for the whole wait and an explorer ApplicationFrameWindow without a
+# title stayed in front. Why it stayed there is not known, and only a
 # green VM run can prove that these steps move it. Every 20th look goes further:
 # first restore our own window, then minimise that one kind of blocker. No other
 # window is ever minimised, above all no UAC or credential prompt.
