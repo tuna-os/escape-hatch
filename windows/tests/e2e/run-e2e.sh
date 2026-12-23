@@ -298,6 +298,15 @@ if [ "${RUN_PHASE3:-false}" = true ]; then
     # PRESENCE of /storage2, so non-phase3 runs mount it somewhere harmless.
     export WOOTC_E2E_DISK2_MOUNT=/storage2
 fi
+# Only the anti-cheat check wants a virtual IOMMU (#734): the recipe looks in
+# /sys/class/iommu, and without one it measures this VM, not the install.
+# virtio-iommu and not intel-iommu: Bazzite's kernel has
+# CONFIG_INTEL_IOMMU_DEFAULT_ON unset, so intel-iommu stays off, and
+# /sys/class/iommu empty, until the command line has intel_iommu=on.
+export WOOTC_E2E_VIOMMU=""
+if [ "${WOOTC_E2E_ANTICHEAT:-0}" = 1 ]; then
+    WOOTC_E2E_VIOMMU="-device virtio-iommu-pci,bus=pcie.0"
+fi
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'

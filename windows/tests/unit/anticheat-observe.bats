@@ -26,6 +26,11 @@ case "$1" in
 esac
 exec /bin/cat "$@"
 SH
+    cat > "$T/bin/ls" <<'SH'
+#!/bin/sh
+[ "$*" = /sys/class/iommu ] || exit 64
+exec /bin/ls "$GUEST/iommu"
+SH
     cat > "$T/bin/od" <<'SH'
 #!/bin/bash
 [ "${!#}" = /sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c ] || exit 64
@@ -186,6 +191,7 @@ guest_state() {
     { result PASS 'TPM 2.0'; echo 'All 1 checks passed.'; } > "$UJUST_OUTPUT"
     anticheat_observe image
     grep -qx 'cmdline=unreadable' "$RECORD"
+    grep -qx 'iommu=unreadable' "$RECORD"
     grep -qx 'lockdown=unreadable' "$RECORD"
     grep -qx 'sb_state=unreadable' "$RECORD"
     grep -qx 'efi_secureboot=unreadable' "$RECORD"
@@ -195,4 +201,16 @@ guest_state() {
     echo '[    0.100000] usb 1-1: new device' > "$GUEST/dmesg"
     anticheat_observe image
     grep -qx 'dmesg: no lockdown or Secure Boot line' "$RECORD"
+}
+
+@test "the record tells a guest with an IOMMU from one without" {
+    { result FAIL 'IOMMU enabled, passthrough disabled'; echo '1 of 1 checks failed.'; } > "$UJUST_OUTPUT"
+    mkdir "$GUEST/iommu"
+    anticheat_observe image
+    grep -qx 'iommu=none' "$RECORD"
+
+    touch "$GUEST/iommu/0000:00:09.0" "$GUEST/iommu/dmar0"
+    anticheat_observe image
+    grep -qx 'iommu=0000:00:09.0 dmar0' "$RECORD"
+    [ "$(tail -n 1 "$RECORD")" = anticheat_verdict=requirements_failed ]
 }
