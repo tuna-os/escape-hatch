@@ -176,11 +176,6 @@ func writeLinuxRoomHandoff(receipt LinuxRoomReceipt) error {
 	return os.WriteFile(filepath.Join(wootcDir(), "install", linuxRoomHandoffName), data, 0o600)
 }
 
-func lastNonEmptyLine(out string) string {
-	lines := strings.Split(strings.TrimSpace(out), "\n")
-	return strings.TrimSpace(lines[len(lines)-1])
-}
-
 // assessLinuxRoom re-enumerates the Windows disk and binds each partition to
 // its receipt GUID, type, size and position. It reports which partitions are
 // still present; any identity mismatch is an error, never "absent".
