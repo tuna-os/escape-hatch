@@ -70,6 +70,12 @@ result, but the run still fails. To add a digest:
 
 3. Run it again with `--write`, and commit the changed list.
 
+The strict cell of an unlisted bundle is red even when both legs reach the done
+page. If a leg stops earlier, the bundle changed a page, and the digest cannot
+be added yet. For GNOME, a summary-page refusal names what was read: check that
+the installer changed the text on purpose, then add that exact spelling to the
+driver with a test. Do not loosen the match to a pattern.
+
 `--run` reads runs of tuna-os/escape-hatch. For an older run, add
 `--repo tuna-os/iso-builder`. Pantheon carries GNOME's Flatpak, so
 `--de pantheon` adds to the `gnome` list. Do not add a digest by hand.
