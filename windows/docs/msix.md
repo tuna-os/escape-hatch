@@ -207,11 +207,16 @@ unproven.
      `not-observed` means that the run has no result for the claim. Record
      the run id and the package version here when it passes.
      Run [51290191789](https://github.com/tuna-os/escape-hatch/actions/runs/51290191789)
-     tried the write and reported `written-bytes=refuted`. The cause is not
-     known yet. A run now also records the result that the app showed
-     (`usb-ui:`), and which 1 MiB chunks of the disk differ and the
-     partitions that they overlap (`usb-diff:`). The `FAIL` line has a short
-     form. These lines do not change the verdict.
+     tried the write and reported `written-bytes=refuted`. A run now also
+     records the result that the app showed (`usb-ui:`), and which 1 MiB
+     chunks of the disk differ and the partitions that they overlap
+     (`usb-diff:`).
+     Run [51335372496](https://github.com/tuna-os/escape-hatch/actions/runs/51335372496)
+     recorded them: 1 of 2116 chunks differs, the first MiB of the disk, and
+     the app reported a successful write. The cause is still unproven. A run
+     now also records the bytes that differ in the first MiB, with the name of
+     the field or the partition (`usb-diff-bytes:`). The `FAIL` line has a
+     short form. These lines do not change the verdict.
    - The start of a computer from the written disk: not run. The VM E2E does
      not do this.
 7. **Removal.** Remove the package in Settings. The package folder and
