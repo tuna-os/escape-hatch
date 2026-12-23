@@ -6,8 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"wootc/internal/privatefile"
 )
 
 func TestEvaluateRecoveryDecisionTable(t *testing.T) {
@@ -469,10 +467,15 @@ func TestRetryBlockedByTheDeployer(t *testing.T) {
 		}
 	}
 	state := filepath.Join(root, "state.json")
-	// As payload/deployer/lifecycle.sh writes it: the app's private file, whose
-	// Windows permissions the deployer keeps. os.WriteFile would inherit the
-	// directory's, and an elevated reset refuses to write such a file.
-	if err := privatefile.WriteFile(state, []byte(`{"state":"failed","phase":"verification","error":"x","retryBlocked": true}`)); err != nil {
+	// The app creates state.json as a private file, and the deployer keeps its
+	// Windows descriptor. A file that os.WriteFile creates has an inherited ACL,
+	// which the private writer refuses, so the reset below could not write it.
+	writeStateAt(state, StateArmed, "", "")
+	if ls, ok := readStateFrom(state); !ok || ls.State != StateArmed {
+		t.Fatalf("armed record: ok=%t %+v", ok, ls)
+	}
+	// As payload/deployer/lifecycle.sh writes it.
+	if err := os.WriteFile(state, []byte(`{"state":"failed","phase":"verification","error":"x","retryBlocked": true}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	ls, _ := readStateFrom(state)
@@ -490,6 +493,9 @@ func TestRetryBlockedByTheDeployer(t *testing.T) {
 	}
 	// A repair stages the files again and resets the record.
 	resetForRetryIn(root)
+	if ls, ok := readStateFrom(state); !ok || ls.State != StateArmed || ls.RetryBlocked {
+		t.Errorf("record after the reset: ok=%t %+v", ok, ls)
+	}
 	if err := tryAgainIn(root, arm, arm); err != nil || armed != 1 {
 		t.Errorf("after a repair: err=%v armed=%d", err, armed)
 	}

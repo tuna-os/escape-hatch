@@ -269,6 +269,8 @@ jobs:
           - 'windows/app/serve*'
           - 'windows/app/native_peer*'
           - 'windows/app/native_pipe*'
+          - 'windows/app/logon_open*'
+          - 'windows/app/recovery_processes*'
           - 'windows/app/native_handshake*'
           - 'windows/app/native_package*'
           - 'windows/app/native_serve*'

@@ -19,6 +19,8 @@ type logonFixture struct {
 	opened     []string
 	records    []LogonOpenRecord
 	slept      time.Duration
+	// armedNow answers the read in the wait loop, after the time slept.
+	armedNow func(slept time.Duration) (ArmedState, error)
 }
 
 func newLogonFixture(t *testing.T) *logonFixture {
@@ -43,7 +45,7 @@ func (f *logonFixture) run(t *testing.T) (string, error) {
 	t.Helper()
 	boot := time.Date(2026, 12, 17, 9, 0, 0, 0, time.UTC)
 	clock := boot.Add(30 * time.Second)
-	return openAppForFirstBoot(logonEnv{
+	env := logonEnv{
 		readArmed: func() (ArmedState, error) { return f.armed, f.armedErr },
 		readVerdict: func() (RecoveryVerdict, time.Time, error) {
 			return f.verdict, f.written, f.verdictErr
@@ -64,7 +66,11 @@ func (f *logonFixture) run(t *testing.T) (string, error) {
 			f.records = append(f.records, r)
 			return nil
 		},
-	})
+	}
+	if f.armedNow != nil {
+		env.readArmedNow = func() (ArmedState, error) { return f.armedNow(f.slept) }
+	}
+	return openAppForFirstBoot(env)
 }
 
 func TestTheLogonOpensTheAppWhenContinueIsOffered(t *testing.T) {
@@ -126,6 +132,41 @@ func TestTheLogonWaitsForThisStartsVerdictAndNeverUsesAnOldOne(t *testing.T) {
 	f.verdictErr = os.ErrNotExist
 	if path, err := f.run(t); err != nil || path != "" || len(f.opened) != 0 {
 		t.Fatalf("a missing verdict opened %v, err %v", f.opened, err)
+	}
+}
+
+// A healthy first boot or an uninstall removes the record and writes no
+// verdict. A logon task that keeps waiting keeps the staged engine in use.
+func TestTheLogonStopsWaitingWhenTheRecordIsRemoved(t *testing.T) {
+	const retiredAfter = 10 * time.Second
+	f := newLogonFixture(t)
+	f.verdictErr = os.ErrNotExist
+	f.armedNow = func(slept time.Duration) (ArmedState, error) {
+		if slept >= retiredAfter {
+			return ArmedState{}, os.ErrNotExist
+		}
+		return f.armed, nil
+	}
+	if path, err := f.run(t); err != nil || path != "" || len(f.opened) != 0 {
+		t.Fatalf("a removed record opened %v, err %v", f.opened, err)
+	}
+	if f.slept != retiredAfter {
+		t.Fatalf("waited %v, want the wait to end at %v", f.slept, retiredAfter)
+	}
+}
+
+func TestTheLogonKeepsWaitingWhileTheRecordIsNotKnownToBeGone(t *testing.T) {
+	for name, readErr := range map[string]error{"present": nil, "unreadable": os.ErrPermission} {
+		f := newLogonFixture(t)
+		f.verdictErr = os.ErrNotExist
+		reads := 0
+		f.armedNow = func(time.Duration) (ArmedState, error) { reads++; return f.armed, readErr }
+		if path, err := f.run(t); err != nil || path != "" || len(f.opened) != 0 {
+			t.Errorf("%s: opened %v, err %v", name, f.opened, err)
+		}
+		if f.slept < logonVerdictWait || reads == 0 {
+			t.Errorf("%s: waited %v with %d reads, want %v", name, f.slept, reads, logonVerdictWait)
+		}
 	}
 }
 

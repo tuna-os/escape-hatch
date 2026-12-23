@@ -849,6 +849,22 @@ jobs:
           PAIR: ${{ github.event.inputs.pair }}
         run: just full-build
 
+      - name: disk after build
+        if: always()
+        timeout-minutes: 2
+        run: df -h / "$RUNNER_TEMP"
+
+      # The build is finished, so its browser profile (OPFS) is dead weight.
+      - name: drop browser profile
+        if: ${{ always() && !cancelled() && steps.browser-build.outcome == 'success' }}
+        timeout-minutes: 3
+        run: rm -rf "$RUNNER_TEMP"/pw-profile-*
+
+      - name: reclaim hosted-runner disk
+        if: ${{ always() && !cancelled() && steps.browser-build.outcome == 'success' }}
+        timeout-minutes: 10
+        run: just hosted-disk-reclaim
+
       - name: retain ISO as GitHub artifact (chunked, sha256-verified)
         id: iso-artifact
         if: ${{ always() && !cancelled() && steps.browser-build.outcome == 'success' }}
@@ -856,7 +872,13 @@ jobs:
         env:
           SLUG: ${{ matrix.edition.slug }}
           DIAGNOSTIC_UNQUALIFIED: ${{ github.event.inputs.diagnostic_unqualified }}
+          STRICT_ROUNDTRIP_TEST: ${{ github.event.inputs.strict_roundtrip_test }}
         run: just iso-artifact-split
+
+      - name: disk after split
+        if: always()
+        timeout-minutes: 2
+        run: df -h / "$RUNNER_TEMP"
 
       - name: upload ISO chunks
         id: iso-artifact-upload
@@ -869,6 +891,11 @@ jobs:
           compression-level: 0
           retention-days: ${{ github.event.inputs.retain_iso_artifact_days }}
           if-no-files-found: error
+
+      - name: disk after upload
+        if: always()
+        timeout-minutes: 2
+        run: df -h / "$RUNNER_TEMP"
 
       - name: upload ISO manifest (small, fetch without the ISO)
         if: ${{ always() && !cancelled() && steps.iso-artifact.outcome == 'success' }}
@@ -1162,6 +1189,7 @@ jobs:
         env:
           SLUG: ${{ matrix.edition.slug }}
           DIAGNOSTIC_UNQUALIFIED: ${{ github.event.inputs.diagnostic_unqualified }}
+          STRICT_ROUNDTRIP_TEST: ${{ github.event.inputs.strict_roundtrip_test }}
         run: just iso-artifact-split
 
       - name: upload ISO chunks
@@ -1199,25 +1227,33 @@ jobs:
         run: just iso-artifact-drop-local
 
       # Large ISOs (16-19 GB: skipjack-kde, bonito-gnome-nvidia, guppy-gnome)
-      # need the original, the round-trip copy and the guest overlay at once,
-      # which does not fit a stock hosted runner (#447: ENOSPC at the strict
-      # guest step). The browser build is finished here, so reclaiming the
+      # need the verified ISO and the guest install disk at once, which can
+      # exhaust a stock hosted runner (tuna-os/iso-builder#447: ENOSPC at the
+      # strict guest step). The browser build is finished here, so reclaiming the
       # preinstalled toolchains cannot move the OPFS quota that the note above
       # warns about. Only paths outside RUNNER_TEMP and the workspace are
       # removed. karnataka keeps its own disk.
       - name: free hosted-runner disk before round trip and guest
         if: ${{ always() && !cancelled() && github.event.inputs.runner != 'karnataka-gpu' && github.event.inputs.strict_roundtrip_test == 'true' }}
         timeout-minutes: 10
-        run: |
-          df -h /
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
-            /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/boost
-          df -h /
+        run: just hosted-disk-reclaim
+
+      # The download, the reassembled ISO and the guest install disk must fit
+      # together. iso-artifact-verify --consume unlinks each downloaded chunk
+      # after checking it, so the verified ISO replaces the chunks instead of
+      # sitting beside them (tuna-os/iso-builder#447). Check before the
+      # download, using the manifest this job's split already wrote: after the
+      # download the same free-space figure would wrongly demand a second ISO.
+      - name: check free disk for the strict guest
+        id: hosted-disk-check
+        if: ${{ always() && !cancelled() && github.event.inputs.runner != 'karnataka-gpu' && github.event.inputs.strict_roundtrip_test == 'true' }}
+        timeout-minutes: 5
+        run: ISO_SIZE_JSON="$RUNNER_TEMP/iso-artifact-manifest.json" && export ISO_SIZE_JSON && just hosted-disk-check
 
       # A karnataka-gpu strict cell fetches what full-gpu-build uploaded under
       # the same run-scoped name.
       - name: download ISO artifact again
-        if: ${{ always() && !cancelled() && (steps.iso-artifact-upload.outcome == 'success' || needs.full-gpu-build.result == 'success') }}
+        if: ${{ always() && !cancelled() && (steps.iso-artifact-upload.outcome == 'success' || needs.full-gpu-build.result == 'success') && steps.hosted-disk-check.outcome != 'failure' }}
         # karnataka pulled 2.4 GB of registry layers in 449 s (~5.3 MB/s,
         # run 42919271864): a ~10 GB ISO needs ~32 min there.
         timeout-minutes: ${{ github.event.inputs.runner == 'karnataka-gpu' && 90 || 30 }}
@@ -1238,7 +1274,7 @@ jobs:
 
       - name: verify ISO artifact round trip
         id: iso-roundtrip
-        if: ${{ always() && !cancelled() && (steps.iso-artifact-upload.outcome == 'success' || needs.full-gpu-build.result == 'success') }}
+        if: ${{ always() && !cancelled() && (steps.iso-artifact-upload.outcome == 'success' || needs.full-gpu-build.result == 'success') && steps.hosted-disk-check.outcome != 'failure' }}
         timeout-minutes: 30
         env:
           SLUG: ${{ matrix.edition.slug }}
@@ -1252,7 +1288,7 @@ jobs:
         run: just iso-artifact-verify
       - name: prepare strict inputs from round-tripped media receipts
         id: same-byte-inputs
-        if: ${{ always() && !cancelled() && github.event.inputs.strict_roundtrip_test == 'true' && steps.iso-roundtrip.outcome == 'success' }}
+        if: ${{ always() && !cancelled() && github.event.inputs.strict_roundtrip_test == 'true' && steps.iso-roundtrip.outcome == 'success' && steps.hosted-disk-check.outcome != 'failure' }}
         timeout-minutes: 25
         env:
           SLUG: ${{ matrix.edition.slug }}
@@ -1270,7 +1306,7 @@ jobs:
 
       - name: verify exact retained ISO under current strict harness
         id: strict-guest
-        if: ${{ always() && !cancelled() && github.event.inputs.strict_roundtrip_test == 'true' && steps.iso-roundtrip.outcome == 'success' && steps.same-byte-inputs.outcome == 'success' }}
+        if: ${{ always() && !cancelled() && github.event.inputs.strict_roundtrip_test == 'true' && steps.iso-roundtrip.outcome == 'success' && steps.hosted-disk-check.outcome != 'failure' && steps.same-byte-inputs.outcome == 'success' }}
         timeout-minutes: ${{ github.event.inputs.strict_install_mode == 'both' && 120 || 60 }}
         env:
           SLUG: ${{ matrix.edition.slug }}
