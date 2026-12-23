@@ -26,7 +26,7 @@ This replaces the unsigned `wubildr.efi` which Secure Boot rejects with `Access 
 
 **BCD Entry**: A Windows Boot Manager entry (created via `bcdedit /copy {bootmgr}`) that points UEFI at `\EFI\wootc\wubildr.efi` on the ESP. Uses `bootsequence` for one-shot boots (test the deployer, test Phase 2) or `displayorder` for persistent dual-boot setups.
 
-**vault.json**: A transient JSON file written to `C:\wootc\install\` during installation, containing the hashed user password ($6$ SHA-512), username, and hostname. The deployer initramfs reads it, injects credentials into the fisherman recipe, and shreds the file after the installed system is verified. A failed deploy keeps it, because "Try again" needs it.
+**vault.json**: A transient JSON file written to `C:\wootc\install\` during installation, containing the hashed user password ($6$ SHA-512), username, and hostname, and the disk passphrase when the user chose passphrase encryption. The deployer initramfs reads it, injects credentials into the fisherman recipe, and shreds the file after the installed system is verified. A failed deploy keeps it, because "Try again" needs it.
 
 **Deployer**: A minimal Linux initramfs that runs once to populate `root.disk` with the chosen bootc image. It mounts the Windows NTFS partition, finds root.disk, sets up a loop device, runs fisherman, verifies the installation, and reboots.
 

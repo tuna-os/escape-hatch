@@ -401,6 +401,7 @@ public sealed class ConsumerConfiguration
                 return $"{selected.Name} needs a Linux disk of at least {MinimumDiskSizeGb} GB. Choose {MinimumDiskSizeGb} GB or more.";
             if (Encryption is not ("none" or "tpm2-luks" or "luks-passphrase")) return "Choose a supported encryption option.";
             if (Encryption == "luks-passphrase" && LuksPassphrase.Length == 0) return "Set a LUKS passphrase, or switch to TPM or no encryption.";
+            if (Encryption == "luks-passphrase" && LuksPassphrase.Any(char.IsControl)) return "The LUKS passphrase must not contain control characters, such as a line break or a tab. They cannot be typed when the PC starts.";
             if (StorageProblem.Length != 0) return StorageProblem;
             if (storage is null) return "Choose a drive for Linux.";
             // A disk at the image's own minimum that the volume cannot hold
