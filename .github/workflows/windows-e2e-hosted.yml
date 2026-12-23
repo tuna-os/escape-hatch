@@ -97,6 +97,12 @@ on:
       # each UAC credential prompt. Needs gui_install. See
       # tests/e2e/lib/standard-user.sh.
       standard_user: { type: boolean, default: false }
+      # Install with the engine's command, `wootc-engine.exe install`, on a
+      # custom image, not through the shell (#212). Needs gui_install=true and
+      # an image that the catalog does not list; run-e2e.sh accepts only
+      # ghcr.io/hanthor/bst-template-test:latest. See
+      # tests/e2e/lib/engine-install.sh.
+      engine_install: { type: boolean, default: false }
       # Fault-injection axis (#288): injects simulated failure or cancellation
       # at an install boundary: "root-disk", "image-pull", "efi-staging", "bcd-arming", "pre-reboot", "deploy-failure".
       fault_inject: { type: string, default: '' }
@@ -806,6 +812,7 @@ jobs:
           [ "${{ inputs.remove_windows }}" = "true" ] && FLAGS+=(--remove-windows)
           [ "${{ inputs.mok_miss_first }}" = "true" ] && FLAGS+=(--mok-miss-first)
           [ "${{ inputs.standard_user }}" = "true" ] && FLAGS+=(--standard-user)
+          [ "${{ inputs.engine_install }}" = "true" ] && FLAGS+=(--engine-install)
           [ -n "$WOOTC_FAULT_INJECT" ] && FLAGS+=("--fault-inject=$WOOTC_FAULT_INJECT")
           # tee the run's own log. GitHub withholds workflow logs until the
           # ENTIRE matrix finishes, so without this a failing cell cannot be
