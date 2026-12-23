@@ -70,8 +70,9 @@ bitlocker_prepare_fixture() {
     [ "$remaining" -gt 0 ] || { infra_fail "BitLocker fixture preparation ran out of time before activation"; return 1; }
     # The activation exports the recovery key to the product's handoff path,
     # \wootc\install\bitlocker-key.txt, as its verified receipt. That path is
-    # consumed before this runs: the deployer moved the key into the installed
-    # system and shredded the handoff (persist_bitlocker_key, #279). Record
+    # consumed before this runs: the deployer copied the key into the installed
+    # system (persist_bitlocker_key, #279) and shredded the handoff when the
+    # deploy was finished (shred_bitlocker_key, #683). Record
     # whether a handoff is still there: only the deployer's own kept copy
     # (persistence failed, so the bridge still needs it) may outlive the
     # activation. A copy the activation writes after deploy is removed below,

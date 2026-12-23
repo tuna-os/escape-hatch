@@ -1121,13 +1121,19 @@ log "Attached raw image ${DISK} as ${LOOP_DEV}"
 # The bridge needs it on EVERY Phase-2 boot: it unlocks C: and bind-mounts the
 # profile folders live, it never copies them. So the key cannot just be
 # shredded after first use (that made unconverted folders vanish on the second
-# boot). It moves instead: into the deployment's /etc/wootc (root:root 0600),
-# then the NTFS copy is shredded, so "no credentials persist on NTFS" holds.
+# boot). It moves instead: a copy goes into the deployment's /etc/wootc
+# (root:root 0600) here, while the deployment is mounted, and
+# shred_bitlocker_key destroys the NTFS copy at the end of a finished deploy,
+# so "no credentials persist on NTFS" holds.
 # wootc-convert-dir retires it once nothing is bridged from C: any more.
 #
-# The NTFS copy is shredded only after the deployment copy is verified
-# byte-for-byte. A failure keeps the NTFS copy, which the bridge still reads as
-# its legacy fallback: losing the user's folders is worse than a late shred.
+# Not earlier: Windows does not stage the key again, so "Try again" after a
+# later verification failure needs the NTFS copy for its new target (#683).
+# And only when this run verified the deployment copy byte-for-byte, which
+# BITLOCKER_KEY_COPIED (the NTFS path) records. Otherwise the NTFS copy stays,
+# and the bridge still reads it as its legacy fallback: losing the user's
+# folders is worse than a late shred.
+BITLOCKER_KEY_COPIED=""
 persist_bitlocker_key() {
     local src="$1" root="$2" dst tmp
     [[ -f "$src" ]] || return 0
@@ -1144,13 +1150,26 @@ persist_bitlocker_key() {
        [[ "$(sha256sum < "$tmp")" == "$want" ]] && mv -f "$tmp" "$dst" &&
        [[ "$(sha256sum < "$dst")" == "$want" ]]; then
         sync -f "$dst" 2>/dev/null || sync
-        shred -u "$src" 2>/dev/null || rm -f "$src"
-        log "  [PASS] BitLocker recovery key moved to /etc/wootc/bitlocker-key (root 0600); NTFS copy shredded (#279)"
+        BITLOCKER_KEY_COPIED="$src"
+        log "  [PASS] BitLocker recovery key copied to /etc/wootc/bitlocker-key (root 0600); the NTFS copy goes when the deploy is finished (#279)"
         return 0
     fi
     rm -f "$tmp" 2>/dev/null || true
-    err "  could not move the BitLocker recovery key into the installed system — keeping the NTFS copy so the bridge can still unlock C: (#279)"
+    err "  could not copy the BitLocker recovery key into the installed system — keeping the NTFS copy so the bridge can still unlock C: (#279)"
     return 1
+}
+
+# shred_bitlocker_key <file> — destroy the NTFS copy of the recovery key, or do
+# nothing when <file> is empty (no verified copy in this run). Best-effort,
+# like shred_vault: a file that stays does not fail a finished deploy.
+shred_bitlocker_key() {
+    [[ -n "$1" && -e "$1" ]] || return 0
+    if shred -u "$1" 2>/dev/null || rm -f "$1"; then
+        sync -f "${1%/*}" 2>/dev/null || sync || true
+        log "Shredded the NTFS copy of the BitLocker recovery key"
+    else
+        err "  [WARN] could not remove bitlocker-key.txt; the BitLocker recovery key stays on the Windows volume"
+    fi
 }
 
 # sanitize_full_name <name> — the account full name made safe for GECOS and
@@ -4086,11 +4105,12 @@ rm -f "$SCRATCH_IMG" || err "  [WARN] could not remove ${SCRATCH_IMG}"
 # whole device or a partition of it), with its children, BEFORE detaching.
 # unmount_ntfs does all of this; cleanup() uses it on every failure too.
 #
-# The vault goes last, while the volume is still mounted: until DEPLOY_OK a
-# failure records "failed", and that retry needs the vault. After it, cleanup()
-# keeps "deployed", so a failed reboot leaves a system that Windows can start
-# (#612).
+# The vault and the BitLocker recovery key go last, while the volume is still
+# mounted: until DEPLOY_OK a failure records "failed", and that retry needs
+# both. After it, cleanup() keeps "deployed", so a failed reboot leaves a
+# system that Windows can start (#612, #683).
 shred_vault "$VAULT_FILE"
+shred_bitlocker_key "$BITLOCKER_KEY_COPIED"
 _ntfs_umounted=false
 unmount_ntfs && _ntfs_umounted=true
 if [ "$_ntfs_umounted" != true ]; then
