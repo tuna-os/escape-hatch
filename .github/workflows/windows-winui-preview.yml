@@ -718,10 +718,8 @@ jobs:
             [ -s "$src" ] || { echo "::error::missing tested native installer for $brand: $src"; exit 1; }
             cp "$src" "$dest"
             # Every earlier full release published each brand as <exeName>.exe
-            # (TunaOS-Installer.exe, wootc.exe, ...), and external pages link
-            # releases/latest/download/<that name>. Keep that name on the
-            # tested setup so those links reach the current installer instead
-            # of a 404.
+            # (TunaOS-Installer.exe, wootc.exe, ...). Keep that name on the
+            # tested setup, so a link to it at the tag of a release works.
             if [ "$PRODUCTION" = true ]; then
               cp "$src" "preview-assets/${exe}.exe"
             fi
@@ -738,16 +736,18 @@ jobs:
           set -euo pipefail
           # No --clobber: a tested native asset never replaces one already published.
           gh release upload "$TAG" preview-assets/* --repo "$GITHUB_REPOSITORY"
-      # release.yml publishes a full release with make_latest: false, so
-      # releases/latest/download/TunaOS-Installer.exe keeps serving the
-      # previous release until this job has attached the native setup under
-      # that name. Only then does the release become latest, and only then is
-      # winget dispatched: it renders its manifest from wootc-Installer-Setup.exe.
+      # releases/latest belongs to Escape Hatch (media-writer-v*): its website,
+      # README.md and iso.tunaos.org link releases/latest/download/<app file>,
+      # and each link is a 404 while a Windows release is latest.
+      # windows-release.yml publishes with make_latest: false. A release that a
+      # person published can have taken latest: give it back to the app.
+      # Winget is dispatched only after the native setup is attached: it
+      # renders its manifest from wootc-Installer-Setup.exe.
       # GitHub never triggers workflows from GITHUB_TOKEN events (the
       # v0.1.0-alpha.1 publish had 0 winget runs), so the dispatch from
       # release.yml's run is explicit; a release a person published already
       # triggered winget-publish.yml through its release event.
-      - name: Make the full release latest and dispatch winget
+      - name: Keep the app release latest and dispatch winget
         if: ${{ needs.release-context.outputs.production == 'true' && steps.tag.outputs.prerelease == 'false' }}
         env:
           GH_TOKEN: ${{ github.token }}
@@ -756,12 +756,15 @@ jobs:
           set -euo pipefail
           curl -fsSL --retry 5 --retry-all-errors -o /dev/null \
             "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/TunaOS-Installer.exe"
-          id=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq .id)
-          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$id" -f make_latest=true > /dev/null
           latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
-          [ "$latest" = "$TAG" ] || { echo "::error::releases/latest is $latest, not $TAG"; exit 1; }
-          curl -fsSL --retry 5 --retry-all-errors -o /dev/null \
-            "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/TunaOS-Installer.exe"
+          if [[ "$latest" != media-writer-v* ]]; then
+            id=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq \
+              '[.[] | select((.draft or .prerelease | not) and (.tag_name | startswith("media-writer-v")))][0].id // empty')
+            [ -n "$id" ] || { echo "::error::releases/latest is $latest, and no media-writer-v* release can replace it"; exit 1; }
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$id" -f make_latest=true > /dev/null
+            latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+            [[ "$latest" == media-writer-v* ]] || { echo "::error::releases/latest is $latest, not an app release"; exit 1; }
+          fi
           if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
             gh workflow run windows-winget-publish.yml --repo "$GITHUB_REPOSITORY" -f tag="$TAG"
           fi

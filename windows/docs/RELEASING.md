@@ -178,8 +178,9 @@ brand: `wootc-Installer-Setup.exe`, `TunaOS-Installer-Setup.exe`,
 protected Go engine and carries the release's public verification key.
 A full release also attaches each setup under the name that earlier releases
 used for that brand: `TunaOS-Installer.exe`, `wootc.exe`, and so on.
-External pages link `releases/latest/download/TunaOS-Installer.exe`, so this
-name must stay on the current setup.
+Link these files by the tag of the release, for example
+`releases/download/v1.0.0/TunaOS-Installer.exe`. The address
+`releases/latest/download/` has only the files of Escape Hatch.
 
 `v0.1.0-alpha.2` published the Wails build once as `wootc-legacy.exe`. The release
 workflow no longer builds it (#346).
@@ -198,8 +199,10 @@ setup workflow.
 
 The publish job does not make a full release `latest`. The setup
 workflow attaches `TunaOS-Installer.exe` and the other setup files. Then it
-makes the release `latest` and starts winget. Until then, the `latest` link
-serves the previous release and does not give 404.
+starts winget. A Windows release never becomes `latest`: `releases/latest`
+belongs to Escape Hatch (`media-writer-v*`), and its download pages link it.
+If a person publishes a Windows release, use `--latest=false`. If that release
+is `latest`, the setup workflow gives `latest` back to the newest app release.
 
 ## Full-matrix evidence at the RC SHA (v1.0 criterion 3)
 
@@ -534,7 +537,7 @@ Do these steps in order:
 [runbooks/rollback-a-bad-release.md](../runbooks/rollback-a-bad-release.md)
 sets the decision order and verification steps for a bad release.
 
-- Mark the bad release as a **pre-release** and explicitly select a full release that passed its tests for `latest`.
+- Mark the bad release as a **pre-release**. Make sure that `latest` is an Escape Hatch release (`media-writer-v*`), not a Windows release.
   If no full release passed its tests, remove download recommendations until a replacement passes.
 - **Delete** remote assets only for a dangerous build.
   Uncached downloads can then fail; valid signed caches and offline bundles can still work.

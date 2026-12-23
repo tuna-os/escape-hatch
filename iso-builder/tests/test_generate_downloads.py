@@ -1,5 +1,6 @@
 """scripts/generate-downloads.py: which published files the one-click page may link."""
 import importlib.util
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).parents[1]
@@ -56,12 +57,21 @@ def test_latest_links_follow_new_releases_and_version_stays_with_the_pinned_url(
     assert set(writer["assets"]) == set(gen.MEDIA_WRITER_ASSETS.values())
     for name, key in gen.MEDIA_WRITER_ASSETS.items():
         asset = writer["assets"][key]
-        assert asset["latestUrl"] == latest + name
+        assert asset.get("latestUrl") == (None if name in gen.OPTIONAL_ASSETS else latest + name)
         # The version names the release of `url`, so the two cannot disagree.
         assert asset["url"].endswith(f"/releases/download/media-writer-v{writer['version']}/{name}")
     # The checksums must come from the same release as the file they verify.
     assert writer["latestChecksumsUrl"] == latest + "SHA256SUMS"
     assert writer["checksumsUrl"].endswith("/releases/download/media-writer-v1.2.0/SHA256SUMS")
+
+
+def test_only_files_that_every_app_release_carries_get_a_latest_link():
+    # A later release may leave out an optional file: its latest link is then a 404.
+    workflow = (ROOT.parent / ".github/workflows/release.yml").read_text()
+    required, optional = (set(re.search(rf"(?m)^ *{name}=\((.*)\)$", workflow).group(1).split())
+                          for name in ("required", "optional"))
+    assert required == set(gen.MEDIA_WRITER_ASSETS) - gen.OPTIONAL_ASSETS
+    assert optional == gen.OPTIONAL_ASSETS
 
 
 def test_no_latest_checksums_link_when_the_release_has_no_checksums(tmp_path, monkeypatch):

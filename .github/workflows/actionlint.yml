@@ -37,6 +37,8 @@ jobs:
         run: python3 .github/scripts/test_pinned_installs.py
       - name: Test the gate of the automatic release
         run: python3 .github/scripts/test_auto_release_gate.py
+      - name: Test that the app release keeps releases/latest
+        run: python3 .github/scripts/test_latest_release.py
       - name: Test the rerun policy of the E2E workflow
         run: python3 .github/scripts/test_e2e_rerun.py
       - name: Test that the docs name the E2E proof gate and its workflows

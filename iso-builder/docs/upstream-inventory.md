@@ -42,7 +42,7 @@ Rules for each port:
 | Change | Status | Note |
 |---|---|---|
 | #813 ask for a 32 GB USB stick | ported | With this page. |
-| #814 link the app to the latest Escape Hatch release | ported | With this page. Adapted: the page here also links `SHA256SUMS`, so `latestChecksumsUrl` keeps the file and its checksums on one release. |
+| #814 link the app to the latest Escape Hatch release | ported | With this page. Adapted: the page here also links `SHA256SUMS`, so `latestChecksumsUrl` keeps the file and its checksums on one release. The aarch64 Flatpak keeps its pinned link, because a release can leave it out. The release workflows here keep `releases/latest` on the app. |
 | #808 read releases from the renamed repository | ported | tuna-os/escape-hatch#466. The fallback to old tuna-os/iso-builder releases stays here. |
 | #770 align write-medium with tacklebox v0.2.0 | to port | See "Port these first". |
 | #772 keep the legacy build off for pinned cells, report stream storage limits | to port | After #770. |

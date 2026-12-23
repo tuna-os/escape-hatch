@@ -69,9 +69,21 @@ missing file.
 The app links use `latestUrl`, a `releases/latest/download/` address. A new
 Escape Hatch release thus reaches the page without a deploy. The checksum link
 uses `latestChecksumsUrl` for the same reason: a file and its checksums must
-come from the same release. `version`, `size` and `checksumsUrl` describe the
-pinned `url` of each asset. Show them only next to `url`, not next to
-`latestUrl`. If the release is not the one that GitHub marks as latest, the
+come from the same release. `version`, `size`, `signed` and `checksumsUrl`
+describe the pinned `url` of each asset. Use them only for `url`, not for
+`latestUrl`. Thus the page always shows the first-launch hint of macOS and
+Windows next to a latest link: a later release can have another signature.
+
+The page does not change between deploys, so two rules keep the latest
+addresses valid:
+
+- Only an Escape Hatch release (`media-writer-v*`) becomes the latest release
+  of this repository. The release workflows do this, and
+  `.github/scripts/test_latest_release.py` checks them.
+- Only a file that `release.yml` requires gets a `latestUrl`. The Flatpak for
+  aarch64 is optional, so its link stays pinned to a release that has it.
+
+If the release is not the one that GitHub marks as latest at the deploy, the
 script leaves out both latest addresses and the page uses the pinned ones.
 
 tunaos.org reads the same file from its download page, so

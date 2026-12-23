@@ -11,8 +11,11 @@ each one from its GHCR image or hands it to Media Writer.
     `version`, `size`, `signed` and `checksumsUrl` describe `url`, which is
     pinned to that release. `latestUrl` and `latestChecksumsUrl` follow
     releases/latest, so a release published after this deploy reaches the
-    page; never show `version` or `size` next to them. They are left out when
-    that release is not the one GitHub marks as latest.
+    page; never apply `version`, `size` or `signed` to them. They stay valid
+    between deploys because only media-writer-v* releases become latest
+    (.github/scripts/test_latest_release.py) and because only the files that
+    release.yml requires get one. They are left out when the release is not
+    the one GitHub marks as latest.
 
 A release list that cannot be read leaves the app out and prints a GitHub
 Actions warning: the page then offers fewer routes, never a dead link.
@@ -42,6 +45,9 @@ MEDIA_WRITER_ASSETS = {
     "TunaOS-Media-Writer-Linux-x86_64.flatpak": "linux-x86_64",
     "TunaOS-Media-Writer-Linux-aarch64.flatpak": "linux-aarch64",
 }
+# release.yml publishes without these when their build is missing, so a latest
+# link to one can become a 404 after the deploy: they keep only the pinned url.
+OPTIONAL_ASSETS = {"TunaOS-Media-Writer-Linux-aarch64.flatpak"}
 # signing.json, attached by the Media Writer release workflow, records what each
 # platform job actually did. Only these values mean the OS will open the app
 # without a warning; anything else (absent, adhoc, unsigned) shows the
@@ -94,14 +100,14 @@ def media_writer_from_releases(releases: list, fetch=fetch_json, host: str = REL
 
 
 def add_latest_urls(writer: dict, latest: dict) -> None:
-    # releases/latest covers the whole repository, which also releases other
-    # tools: on one of those, every latest link would be a 404.
+    # The workflows keep releases/latest on the app. A person can still move
+    # it to another release, and then every latest link would be a 404.
     tag = f"media-writer-v{writer['version']}"
     if latest.get("tag_name") != tag:
         print(f"::warning::releases/latest is {latest.get('tag_name')}, not {tag}; app links stay on {tag}")
         return
     for name, key in MEDIA_WRITER_ASSETS.items():
-        if key in writer["assets"]:
+        if key in writer["assets"] and name not in OPTIONAL_ASSETS:
             writer["assets"][key]["latestUrl"] = LATEST_HOST + name
     if writer["checksumsUrl"]:
         writer["latestChecksumsUrl"] = LATEST_HOST + CHECKSUMS_ASSET

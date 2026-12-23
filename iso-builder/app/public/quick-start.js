@@ -174,15 +174,19 @@
   const installerForLeaf = (leaf) => leaf ? globalThis.TboxWriteMedium?.installerForEntry?.(leaf.entry) ?? null : null;
   const prebuiltFor = (leaf) => leaf && downloads.prebuilt[`${leaf.entry.target.variant}-${leaf.entry.target.flavor}`];
   function appAsset() { return (OS.asset && downloads.mediaWriter?.assets?.[OS.asset]) || null; }
-  // latestUrl follows new releases between deploys. downloads.json's version
-  // and size describe the pinned url, so do not show them next to this link.
+  // latestUrl follows new releases between deploys. downloads.json's version,
+  // size and signed describe the pinned url, so do not apply them to this link.
   function appUrl(asset) { return asset.latestUrl || asset.url; }
   // The checksums of the release appUrl() downloads, never of another one.
-  function appChecksumsUrl() {
-    return downloads.mediaWriter?.latestChecksumsUrl || downloads.mediaWriter?.checksumsUrl;
+  function appChecksumsUrl(asset) {
+    return asset.latestUrl ? downloads.mediaWriter.latestChecksumsUrl : downloads.mediaWriter.checksumsUrl;
   }
+  // Only a release's signing.json can say that the OS trusts its app. What a
+  // later release is signed with is not known here.
+  function appIsTrusted(asset) { return !asset.latestUrl && asset.signed === true; }
   // tunaos-media-writer:// links open the app from 0.2.0 on; an older app
-  // registers no handler, and the browser drops the link without a word.
+  // registers no handler, and the browser drops the link without a word. The
+  // pinned version is enough here: a later release opens the links too.
   const DEEP_LINK_SINCE = [0, 2, 0];
   function appOpensLinks() {
     const parts = String(downloads.mediaWriter?.version || '').split(/[.-]/).slice(0, 3).map(Number);
@@ -423,14 +427,13 @@
       ? 'Already installed? Open in Media Writer. Otherwise install it, then choose Open in Media Writer again.'
       : 'Install it, then pick this desktop in the app, or choose Open build request… with the file above.';
     appLinks(asset);
-    // Only the release's signing.json can say the OS trusts the app.
-    const hint = asset.signed === true ? '' : FIRST_LAUNCH_HINTS[OS.id] || '';
+    const hint = appIsTrusted(asset) ? '' : FIRST_LAUNCH_HINTS[OS.id] || '';
     const hintElement = $q('quick-app-hint');
     const checksumText = 'published SHA-256 checksum';
     const hintParts = hint.split(checksumText);
-    if (OS.id === 'windows' && appChecksumsUrl() && hintParts.length === 2) {
+    if (OS.id === 'windows' && appChecksumsUrl(asset) && hintParts.length === 2) {
       const checksumLink = Object.assign(document.createElement('a'), {
-        href: appChecksumsUrl(),
+        href: appChecksumsUrl(asset),
         textContent: checksumText,
       });
       hintElement.replaceChildren(hintParts[0], checksumLink, hintParts[1]);

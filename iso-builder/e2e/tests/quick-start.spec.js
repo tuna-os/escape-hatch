@@ -210,6 +210,21 @@ test("the first-launch hint follows the release's recorded signing, per OS", asy
   await expect(page.locator("#quick-app-hint a")).toHaveText("published SHA-256 checksum");
 });
 
+test("a latest link keeps the first-launch hint: the recorded signing is of the pinned release", async ({ page }) => {
+  const writer = structuredClone(WRITER);
+  for (const key of ["macos", "windows-x64"]) {
+    const asset = writer.assets[key];
+    asset.signed = true;
+    asset.latestUrl = `https://github.com/tuna-os/escape-hatch/releases/latest/download/${asset.url.split("/").pop()}`;
+  }
+  for (const [platform, key] of [["macOS", "macos"], ["Windows", "windows-x64"]]) {
+    await open(page, { prebuilt: {}, mediaWriter: writer, platform });
+    await settled(page);
+    await expect(page.locator("#quick-app-download")).toHaveAttribute("href", writer.assets[key].latestUrl);
+    await expect(page.locator("#quick-app-hint")).toBeVisible();
+  }
+});
+
 test("every app link, and the checksums beside it, follow the latest release when downloads.json names one", async ({ page }) => {
   const latest = name => `https://github.com/tuna-os/escape-hatch/releases/latest/download/${name}`;
   const writer = structuredClone(WRITER);
@@ -230,6 +245,12 @@ test("every app link, and the checksums beside it, follow the latest release whe
   await open(page, { prebuilt: {}, mediaWriter: writer, platform: "Windows" });
   await settled(page);
   await expect(page.locator("#quick-app-hint a")).toHaveAttribute("href", writer.latestChecksumsUrl);
+  // A file with only a pinned link keeps the checksums of its own release.
+  delete writer.assets["windows-x64"].latestUrl;
+  await open(page, { prebuilt: {}, mediaWriter: writer, platform: "Windows" });
+  await settled(page);
+  await expect(page.locator("#quick-app-download")).toHaveAttribute("href", writer.assets["windows-x64"].url);
+  await expect(page.locator("#quick-app-hint a")).toHaveAttribute("href", writer.checksumsUrl);
 });
 
 test("macOS: the unsigned app opens from Privacy & Security, and Apple Silicon is told the stick is for a PC", async ({ page }) => {
