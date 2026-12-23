@@ -145,8 +145,13 @@ class Transaction:
         finally:
             temporary.unlink(missing_ok=True)
 
-    def write_artifact(self, source, relative, receipt, approved_hash=None):
-        """Journal one owned artifact and its receipt; not an atomic kernel pair."""
+    def write_artifact(self, source, relative, receipt, approved_hash=None, keep_receipt=True):
+        """Journal one owned artifact and its receipt; not an atomic kernel pair.
+
+        keep_receipt=False: no receipt exists yet, and the one passed in only
+        describes the ESP for this write. Neither the write nor its recovery
+        stores it, so a later first `prepare` still makes the receipt itself.
+        """
         self.require_lock()
         if self.journal.exists():
             raise ValueError('pending transaction must recover before artifact write')
@@ -171,13 +176,14 @@ class Transaction:
             raise ValueError('artifact rollback archive corrupt')
         record = {'schemaVersion':1,'kind':'artifact','hostEspUuid':self.observed_uuid,
                   'target':relative,'oldHash':files[relative],'newHash':expected,
-                  'oldReceipt':receipt}
+                  'oldReceipt':receipt,'keepReceipt':keep_receipt}
         atomic_json(self.journal, record)
         try:
             self.replace_verified(source, destination, expected, 'artifact')
             updated = dict(receipt); updated['files'] = files
             updated['files'][relative] = expected
-            atomic_json(self.receipt_path, updated)
+            if keep_receipt:
+                atomic_json(self.receipt_path, updated)
             self.journal.unlink(); sync_directory(self.state)
             return True
         except BaseException:
@@ -211,7 +217,8 @@ class Transaction:
                 if path != relative and digest(find_owned_path(self.esp,path)) != expected:
                     raise ValueError('owned ESP content changed outside artifact transaction')
             self.replace_verified(archive,destination,record['oldHash'],'rollback-artifact')
-            atomic_json(self.receipt_path,receipt)
+            if record.get('keepReceipt', True):
+                atomic_json(self.receipt_path,receipt)
             self.journal.unlink(); sync_directory(self.state)
             return
         # Journal contains relative paths only. Revalidate all destinations and

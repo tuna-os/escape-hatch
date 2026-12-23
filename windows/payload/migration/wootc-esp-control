@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import sys
@@ -31,6 +32,26 @@ def adopt_legacy_receipt(receipt_path, legacy):
         return
     receipt_path.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
     atomic_json(receipt_path,read_json(legacy))
+
+
+def booted_kernel(esp, vendor):
+    """The kernel path of the first entry in the loader's own menu."""
+    cfg=find_owned_path(esp,'EFI/'+vendor+'/grub.cfg').read_text()
+    linux=[line.split()[1] for line in cfg.splitlines() if line.strip().startswith(('linux ','linuxefi '))]
+    if not linux:raise ValueError('owned GRUB config has no kernel path')
+    return relative_path(linux[0])
+
+
+def first_claims(esp, mirror, vendor, kernel_relative):
+    """(manifest, owned paths, boot artifacts) while there is no receipt yet."""
+    raw=mirror.read_bytes()
+    if raw!=find_owned_path(esp,'EFI/wootc/wootc-owned.txt').read_bytes():
+        raise ValueError('actual owned manifest differs from installed mirror')
+    owned={relative_path(line) for line in raw.decode('utf-8-sig').splitlines() if line.strip()}
+    desired={'efi/'+vendor.lower()+'/'+n for n in FILES}
+    desired.update(('efi/'+vendor.lower()+'/grub.cfg','efi/wootc/phase2-vmlinuz','efi/wootc/phase2-initramfs.img',kernel_relative))
+    if not desired<=owned:raise ValueError('Phase1/deployer did not claim complete boot artifacts before writing')
+    return raw,owned,desired
 
 
 def prepare(args, observation):
@@ -62,19 +83,10 @@ def prepare(args, observation):
                 valid.append((source_vendor,candidate,proof))
             if len(valid)!=1:raise ValueError('no unique complete authenticated source matches current boot chain')
             source_vendor,candidate,proof=valid[0]
-            cfg=find_owned_path(esp,'EFI/'+vendor+'/grub.cfg').read_text()
-            linux=[line.split()[1] for line in cfg.splitlines() if line.strip().startswith(('linux ','linuxefi '))]
-            if not linux:raise ValueError('owned GRUB config has no kernel path')
-            kernel_relative=relative_path(linux[0])
+            kernel_relative=booted_kernel(esp,vendor)
             old_kernel=find_owned_path(esp,kernel_relative)
             if receipt is None:
-                raw=mirror.read_bytes()
-                if raw!=find_owned_path(esp,'EFI/wootc/wootc-owned.txt').read_bytes():
-                    raise ValueError('actual owned manifest differs from installed mirror')
-                owned={relative_path(line) for line in raw.decode('utf-8-sig').splitlines() if line.strip()}
-                desired={'efi/'+vendor.lower()+'/'+n for n in FILES}
-                desired.update(('efi/'+vendor.lower()+'/grub.cfg','efi/wootc/phase2-vmlinuz','efi/wootc/phase2-initramfs.img',kernel_relative))
-                if not desired<=owned:raise ValueError('Phase1/deployer did not claim complete boot artifacts before writing')
+                raw,owned,desired=first_claims(esp,mirror,vendor,kernel_relative)
                 cfgs={path for path in owned if path.endswith('/grub.cfg') and
                       path in {'efi/'+vendor.lower()+'/grub.cfg','efi/'+source_vendor.lower()+'/grub.cfg','efi/wootc/grub.cfg'}}
                 receipt={'schemaVersion':1,'hostEspUuid':args.uuid,'sourceVendor':source_vendor,
@@ -153,9 +165,68 @@ def write(args,observation):
         return {'changed':tx.write_artifact(Path(args.source),relative,receipt,approved_hash=approved)}
 
 
+def phase2_menus(esp, owned):
+    """The owned vendor-directory menus that boot the Phase 2 kernel now."""
+    menus=set()
+    for path in owned:
+        if re.fullmatch('efi/[^/]+/grub.cfg',path):
+            try:text=find_owned_path(esp,path).read_bytes()
+            except (OSError,ValueError):continue  # claimed, never written
+            if b'/EFI/wootc/phase2-vmlinuz' in text:menus.add(path)
+    return menus
+
+
+def check_menu_only(tx, args, observation):
+    """(receipt, menus, whether the receipt is stored) for a menu-only write.
+
+    A kernel-argument change moves ostree's boot path, and the ESP menu must
+    follow it even while `prepare` refuses the signed chain (#112). This
+    authenticates nothing, so it allows nothing new to boot: the default
+    kernel and initramfs must be the bytes that are on the ESP already.
+    """
+    esp=Path(args.esp);receipt_path=Path(args.receipt);mirror=Path(args.manifest)
+    tx.recover()
+    adopt_legacy_receipt(receipt_path,Path(args.legacy_receipt) if getattr(args,'legacy_receipt',None) else None)
+    vendor=observation['loaderVendor'];stored=receipt_path.exists()
+    if stored:
+        receipt=read_json(receipt_path)
+        if receipt['loaderVendor'].lower()!=vendor.lower():
+            raise ValueError('current EFI loader differs from installed receipt')
+        menus={relative_path(path) for path in receipt['files'] if path.endswith('/grub.cfg')}
+    else:
+        raw,owned,desired=first_claims(esp,mirror,vendor,booted_kernel(esp,vendor))
+        menus=phase2_menus(esp,owned)
+        receipt={'schemaVersion':1,'hostEspUuid':args.uuid,'loaderVendor':vendor,
+                 'ownedManifestSha256':hashlib.sha256(raw).hexdigest(),
+                 'files':{path:digest(find_owned_path(esp,path)) for path in desired|menus}}
+    ownership(esp,mirror,receipt,args.uuid)
+    files={relative_path(path):value for path,value in receipt['files'].items()}
+    for name,source in (('phase2-vmlinuz',args.kernel),('phase2-initramfs.img',args.initramfs)):
+        if digest(Path(source))!=files.get('efi/wootc/'+name):
+            raise ValueError('menu-only: '+name+' on the ESP differs from the default boot entry')
+    if not menus:raise ValueError('menu-only: no owned Phase 2 menu')
+    return receipt,menus,stored
+
+
+def prepare_menu(args, observation):
+    with Transaction(args.esp,args.state,args.receipt,args.uuid,local_manifest=args.manifest) as tx:
+        _,menus,_=check_menu_only(tx,args,observation)
+        return {'cfgs':sorted(menus),'chainChanged':False}
+
+
+def write_menu(args, observation):
+    """Every check again, under the lock of this write: nothing is stored
+    between prepare-menu and write-menu that could authorize it."""
+    with Transaction(args.esp,args.state,args.receipt,args.uuid,local_manifest=args.manifest) as tx:
+        receipt,menus,stored=check_menu_only(tx,args,observation)
+        relative=relative_path(args.destination)
+        if relative not in menus:raise ValueError('menu-only write is limited to the owned Phase 2 menus')
+        return {'changed':tx.write_artifact(Path(args.source),relative,receipt,keep_receipt=stored)}
+
+
 def main():
     parser=argparse.ArgumentParser()
-    parser.add_argument('action',choices=('prepare','write'))
+    parser.add_argument('action',choices=('prepare','write','prepare-menu','write-menu'))
     parser.add_argument('--esp',required=True);parser.add_argument('--uuid',required=True)
     parser.add_argument('--host',default='/run/initramfs/wootc-host')
     parser.add_argument('--state',default='/var/lib/wootc/esp-transactions')
@@ -168,11 +239,13 @@ def main():
     parser.add_argument('--verifier',default='/var/usrlocal/lib/wootc/sbverify')
     parser.add_argument('--updates',default='/usr/lib/bootupd/updates')
     parser.add_argument('--versioned',default='/usr/lib/efi')
-    parser.add_argument('--kernel');parser.add_argument('--source');parser.add_argument('--destination')
+    parser.add_argument('--kernel');parser.add_argument('--initramfs');parser.add_argument('--source');parser.add_argument('--destination')
     args=parser.parse_args()
-    if args.action=='write' and (not args.source or not args.destination):parser.error('write requires source/destination')
+    if args.action.startswith('write') and (not args.source or not args.destination):parser.error('write requires source/destination')
+    if args.action.endswith('-menu') and (not args.kernel or not args.initramfs):parser.error('menu-only requires kernel/initramfs')
     observation=observe_installed_boot(Path(args.esp),Path(args.host),args.uuid)
-    result=prepare(args,observation) if args.action=='prepare' else write(args,observation)
+    action={'prepare':prepare,'write':write,'prepare-menu':prepare_menu,'write-menu':write_menu}[args.action]
+    result=action(args,observation)
     print(json.dumps(result,sort_keys=True))
 
 

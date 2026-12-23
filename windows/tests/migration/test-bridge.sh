@@ -219,39 +219,66 @@ import json,os,sys
 from pathlib import Path
 args=sys.argv[1:]
 with open('/tmp/fixture-control-calls','a') as stream:stream.write(json.dumps(args)+'\n')
-if args[0]=='prepare':
-    if os.environ.get('FIXTURE_REFUSE')=='1':raise SystemExit(1)
+def refuse():raise SystemExit('[wootc-esp-control] refusing refresh: fixture refused '+args[0])
+if args[0] in os.environ.get('FIXTURE_REFUSE','').split():refuse()
+if args[0] in ('prepare','prepare-menu'):
     cfg='../foreign/grub.cfg' if os.environ.get('FIXTURE_BAD_OUTPUT')=='1' else 'EFI/fedora/grub.cfg'
     print(json.dumps({'cfgs':[cfg],'chainChanged':False}))
-elif args[0]=='write':
+elif args[0] in ('write','write-menu'):
     destination=args[args.index('--destination')+1]
-    if destination not in ('EFI/wootc/phase2-vmlinuz','EFI/wootc/phase2-initramfs.img','EFI/fedora/grub.cfg'):
+    allowed=['EFI/fedora/grub.cfg']
+    if args[0]=='write':allowed+=['EFI/wootc/phase2-vmlinuz','EFI/wootc/phase2-initramfs.img']
+    if destination not in allowed:
         raise SystemExit('unexpected consumer destination')
     source=Path(args[args.index('--source')+1]);esp=Path(args[args.index('--esp')+1])
     (esp/destination).write_bytes(source.read_bytes())
 else:raise SystemExit('unexpected adapter action')
 PYCONTROL
 chmod 755 /tmp/fixture-esp-control
+# FIXTURE_REFUSE lists the controller actions that refuse. Each run starts new
+# call and kernel logs, so a check sees only the calls of the run before it.
 fixture_sync() {
+    rm -f /tmp/fixture-control-calls /tmp/fixture-kmsg
+    WOOTC_KMSG=/tmp/fixture-kmsg \
     WOOTC_ESP_DIR=/tmp/esp WOOTC_ESP_UUID=fixture WOOTC_BOOT_DIR=/tmp/boot \
     WOOTC_CMDLINE=/tmp/cmdline WOOTC_ESP_CONTROL=/tmp/fixture-esp-control \
         bash /scripts/wootc-esp-sync > /tmp/fixture-esp-sync.log 2>&1
 }
-# Refused preparation must leave all existing bytes unchanged.
-FIXTURE_REFUSE=1
-export FIXTURE_REFUSE
+fixture_calls() {
+    python3 -c 'import json;print(*(json.loads(line)[0] for line in open("/tmp/fixture-control-calls")))'
+}
+esp_bytes() { (cd /tmp/esp && find . -type f -exec sha256sum {} + | sort -k2); }
+original_esp=$(esp_bytes)
+# Refused preparation must leave all existing bytes unchanged when the menu-only
+# route refuses too, before its write or at it.
+export FIXTURE_REFUSE='prepare prepare-menu'
 if fixture_sync; then bad "ESP consumer: refused preparation returned success"; else ok "ESP consumer: refused preparation reports failure"; fi
-check '[ "$(cat /tmp/esp/EFI/wootc/phase2-vmlinuz)" = old-kernel ] && [ "$(cat /tmp/esp/EFI/fedora/grub.cfg)" = original-config ]' "ESP consumer: refused preparation writes no artifacts"
+check '[ "$(esp_bytes)" = "$original_esp" ]' "ESP consumer: refused preparation writes no artifacts"
+check '[ "$(fixture_calls)" = "prepare prepare-menu" ]' "ESP consumer: refused preparation asks only for the menu-only route"
+check 'grep -q "wootc-esp-sync: .*fixture refused prepare$" /tmp/fixture-kmsg' "ESP consumer: refusal reason reaches the kernel log"
+export FIXTURE_REFUSE='prepare write-menu'
+if fixture_sync; then bad "ESP consumer: refused menu write returned success"; else ok "ESP consumer: refused menu write reports failure"; fi
+check '[ "$(esp_bytes)" = "$original_esp" ]' "ESP consumer: refused menu write writes no artifacts"
+check '[ "$(fixture_calls)" = "prepare prepare-menu write-menu" ]' "ESP consumer: refused menu write has no fallback"
+# An accepted menu-only route writes the menu and nothing else, and still
+# fails. That the pair must match is the controller's check, not this adapter's.
+export FIXTURE_REFUSE=prepare
+if fixture_sync; then bad "ESP consumer: menu-only refresh returned success"; else ok "ESP consumer: menu-only refresh reports failure"; fi
+check '[ "$(fixture_calls)" = "prepare prepare-menu write-menu" ]' "ESP consumer: menu-only refresh writes once, through write-menu"
+check 'grep -q "ostree=/ostree/boot.1" /tmp/esp/EFI/fedora/grub.cfg' "ESP consumer: menu-only refresh updates the menu"
+echo original-config > /tmp/esp/EFI/fedora/grub.cfg
+check '[ "$(esp_bytes)" = "$original_esp" ]' "ESP consumer: menu-only refresh writes only the menu"
+export FIXTURE_BAD_OUTPUT=1
+if fixture_sync; then bad "ESP consumer: malformed menu-only output returned success"; else ok "ESP consumer: malformed menu-only output reports failure"; fi
+check '[ "$(esp_bytes)" = "$original_esp" ] && [ "$(fixture_calls)" = "prepare prepare-menu" ]' "ESP consumer: malformed menu-only output writes no artifacts"
 unset FIXTURE_REFUSE
-FIXTURE_BAD_OUTPUT=1
-export FIXTURE_BAD_OUTPUT
 if fixture_sync; then bad "ESP consumer: malformed output returned success"; else ok "ESP consumer: malformed controller output reports failure"; fi
-check '[ "$(cat /tmp/esp/EFI/wootc/phase2-vmlinuz)" = old-kernel ] && [ ! -e /tmp/esp/foreign ]' "ESP consumer: malformed output writes no artifacts"
+check '[ "$(esp_bytes)" = "$original_esp" ] && [ "$(fixture_calls)" = prepare ]' "ESP consumer: malformed output writes no artifacts"
 unset FIXTURE_BAD_OUTPUT
 fixture_sync
 check '[ "$(cat /tmp/esp/EFI/wootc/phase2-vmlinuz)" = new-kernel ]' "ESP consumer: stale kernel refreshed from actual BLS entry"
 check 'grep -q "loop=/wootc/disks/root.disk" /tmp/esp/EFI/fedora/grub.cfg' "ESP consumer: GRUB config carries actual loop args"
-check 'python3 -c "import json;calls=[json.loads(line) for line in open(\"/tmp/fixture-control-calls\")];assert calls[2][0]==\"prepare\";assert all(call[0]==\"write\" for call in calls[3:])"' "ESP consumer: preparation precedes delegated writes"
+check '[ "$(fixture_calls)" = "prepare write write write" ]' "ESP consumer: preparation precedes delegated writes"
 # A foreign neighboring systemd file cannot override the observed shim route.
 mkdir -p /tmp/esp/EFI/systemd
 echo foreign-systemd > /tmp/esp/EFI/systemd/systemd-bootx64.efi
@@ -275,13 +302,16 @@ check '[ "$(cat /tmp/esp/EFI/wootc/phase2-vmlinuz)" = classic-kernel ]' "ESP con
 # No missing library/dependency is accepted as a successful refusal.
 before_kernel=$(sha256sum /tmp/esp/EFI/wootc/phase2-vmlinuz)
 before_config=$(sha256sum /tmp/esp/EFI/fedora/grub.cfg)
-if WOOTC_CHAIN_LIBRARY=/scripts/lib WOOTC_ESP_DIR=/tmp/esp WOOTC_ESP_UUID=fixture \
+rm -f /tmp/actual-controller-kmsg
+if WOOTC_CHAIN_LIBRARY=/scripts/lib WOOTC_KMSG=/tmp/actual-controller-kmsg WOOTC_ESP_DIR=/tmp/esp WOOTC_ESP_UUID=fixture \
     WOOTC_BOOT_DIR=/tmp/boot WOOTC_CMDLINE=/tmp/cmdline \
     WOOTC_ESP_CONTROL=/usr/local/bin/wootc-esp-control \
     bash /scripts/wootc-esp-sync > /tmp/actual-controller-refusal.log 2>&1; then
     bad "Actual ESP controller: fake installed identity returned success"
 else
     check 'grep -q "refusing refresh:.*root" /tmp/actual-controller-refusal.log' "Actual ESP controller: measured root identity refusal"
+    # Both routes run in the shipped controller, and both refuse this identity.
+    check '[ "$(grep -cE "wootc-esp-sync: prepare(-menu)?: refusing refresh:.*root" /tmp/actual-controller-kmsg)" -eq 2 ]' "Actual ESP controller: menu-only route has the same root identity refusal"
 fi
 check '[ "$(sha256sum /tmp/esp/EFI/wootc/phase2-vmlinuz)" = "$before_kernel" ] && [ "$(sha256sum /tmp/esp/EFI/fedora/grub.cfg)" = "$before_config" ]' "Actual ESP controller: refusal preserves all boot artifacts"
 
