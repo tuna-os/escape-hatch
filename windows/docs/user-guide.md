@@ -46,6 +46,13 @@ The app checks your PC at startup. Its current requirements include:
 
   VM preparation has a separate conservative gate: 88 GiB of free space on the
   host. See [managed VM](managed-vm.md).
+- **Enough free space on the EFI system partition.** The files that start Linux
+  go there. Some images, such as Bluefin (`dakota`), need about 285 MiB, and many
+  PCs have a partition of only 100 to 200 MiB. For these images the app compares
+  the two sizes after the image download. If the files do not fit, it stops
+  before it changes the startup files or the boot entry, and it tells you the
+  space that is necessary and the space that is available. Then choose another
+  image. For other images, the app checks only the files of the installer.
 - **Secure Boot can remain on.** The installer checks whether your firmware trusts its Microsoft-signed loader before it changes boot configuration.
   It stops if it cannot confirm that trust.
 - **BitLocker off for the alpha install path.** The released alpha refuses an encrypted Windows drive.

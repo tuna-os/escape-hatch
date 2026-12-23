@@ -13,15 +13,17 @@ const (
 	imageCheckPercent = 4.5
 )
 
-// preloadAndCheckImageHardware runs before any power-state, disk or boot
+// preloadAndCheckImage runs before any power-state, disk or boot
 // change. Offline-first (docs/branding-and-distribution.md §3): it pulls the
 // selected image to C:\wootc\bundle\oci while the user's working Windows
 // network still exists, because the deployer initramfs has no Wi-Fi. A
 // failed pull is fatal on purpose, so the user sees an error while Windows
 // can still show one. It then compares this PC's hardware with the staged
-// image. WOOTC_PRELOAD=0 (and an unbranded build) skips the pull; a shipped
-// offline bundle for the same image is still checked.
-func preloadAndCheckImageHardware(ctx context.Context, imageRef string, signer customImageSigner, emit func(ProgressEvent)) error {
+// image, and the room on the ESP with the image's startup files (#715).
+// WOOTC_PRELOAD=0 (and an unbranded build) skips the pull; a shipped offline
+// bundle for the same image is still checked.
+func preloadAndCheckImage(ctx context.Context, cfg InstallConfig, emit func(ProgressEvent)) error {
+	imageRef, signer := cfg.ImageRef, cfg.customImageSigner()
 	// A signed custom image (#212): check the signature first, then download
 	// only the digest that was checked. The deployer installs only that
 	// download, so the download is not optional here.
@@ -76,14 +78,30 @@ func preloadAndCheckImageHardware(ctx context.Context, imageRef string, signer c
 		Step: StepInstallerDownloadingYourLinuxSystem, PhaseID: StepInstallerDownloadingYourLinuxSystem,
 		Message: "Checking the Linux image for this PC's hardware support…", Percent: imageCheckPercent,
 	})
-	return enforceHardwareCompatibility(assessStagedHardware(imageRef), StepInstallerDownloadingYourLinuxSystem, imageCheckPercent, emit)
+	target, inspectErr := inspectOCIBundle(filepath.Join(bundleDir(), "oci"))
+	if err := enforceHardwareCompatibility(assessStagedHardware(imageRef, target, inspectErr), StepInstallerDownloadingYourLinuxSystem, imageCheckPercent, emit); err != nil {
+		return err
+	}
+	if target == nil {
+		return nil // the hardware report just warned that the image is not readable
+	}
+	warning, err := checkPhase2ESPSpace(cfg, target)
+	if err != nil {
+		return err
+	}
+	if warning != "" {
+		emit(ProgressEvent{
+			Step: StepInstallerDownloadingYourLinuxSystem, PhaseID: StepInstallerDownloadingYourLinuxSystem,
+			Message: "The size of the startup files could not be checked.", Percent: imageCheckPercent, Warnings: []string{warning},
+		})
+	}
+	return nil
 }
 
 // assessStagedHardware compares Windows' active PnP devices with the image
 // already downloaded for offline installation. Failure to inventory either
 // side is an explicit warning, never a false compatibility pass or refusal.
-func assessStagedHardware(imageRef string) HardwareReport {
-	target, err := inspectOCIBundle(filepath.Join(bundleDir(), "oci"))
+func assessStagedHardware(imageRef string, target *TargetKernel, err error) HardwareReport {
 	if err != nil {
 		return HardwareReport{Findings: []HardwareFinding{{
 			Severity: HardwareWarning,

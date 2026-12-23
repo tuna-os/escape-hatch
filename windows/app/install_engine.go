@@ -119,7 +119,7 @@ func productionInstallSteps(ctx context.Context, cfg InstallConfig, emit func(Pr
 		// The image must be inspected before any power-state, disk or boot
 		// changes. This also owns offline preloading, once, on Windows.
 		{StepInstallerDownloadingYourLinuxSystem, imageStepPercent, func() error {
-			return preloadAndCheckImageHardware(ctx, cfg.ImageRef, cfg.customImageSigner(), emit)
+			return preloadAndCheckImage(ctx, cfg, emit)
 		}},
 		{StepInstallerPreparingWindows, 5, func() error {
 			return disableFastStartup(changed(StepInstallerPreparingWindows, 5))

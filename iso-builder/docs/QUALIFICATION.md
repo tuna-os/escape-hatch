@@ -386,11 +386,15 @@ gh workflow run ci.yml -f run_full=true -f only=skipjack-gnome -f diagnostic_unq
   2026-11-07 snapshot. An overlay is bound to one base. Run 42894083700
   refreshed only the image (`80f53cbc` to `5edcb582`), and the engine refused
   the pair: `liveOverlayBaseDigest ... does not match platformManifestDigest`.
-  For such a target, the refresh now also reads
-  `live-overlay:<variant>-<flavor>`. It takes the platform manifest and the
+  Run 50549295477 of the old repository (guppy-gnome) pinned no overlay, so
+  nothing looked at the published one. The engine refused it as stale about 20
+  minutes into the build.
+  Thus the refresh reads `live-overlay:<variant>-<flavor>` for every target,
+  pinned or not. It takes the platform manifest and the
   `org.tunaos.live-overlay.base-digest` annotation. If that base is not the
-  live image, the cell fails before the build starts and names the stale
-  overlay.
+  live image, the cell fails before the build starts, and the job summary names
+  the target and both digests. A target with no published overlay (no tag, or
+  not for this platform) still builds. Any other registry error fails the cell.
 - If the gate refuses a target, the `@full` cell now fails in seconds. It prints
   the gate reason and writes it to the job summary. Before, the cell waited for
   the inspect watchdog of five minutes.

@@ -93,6 +93,8 @@ type TargetKernel struct {
 	Aliases       []moduleAlias
 	Firmware      map[string]struct{}
 	LayersSkipped int
+
+	bootFiles map[string]bootFile // what decides the startup files (esp_phase2.go)
 }
 
 type moduleAlias struct {
