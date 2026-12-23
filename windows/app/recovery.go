@@ -239,6 +239,11 @@ func resetForRetryIn(root string) {
 // leaves it. The next start cleans up only while armed.json and the startup
 // task exist, so both stay until the scrub has succeeded. The tasks go before
 // the records: a task without its record could run an old binary.
+//
+// The same power loss can leave bitlocker-key.txt. It stays here on purpose
+// (#683): the deployer also leaves it when it could not copy the key into
+// Linux, and then the bridge needs it on every start. No record that Windows
+// can read tells the two cases apart. Removing the installation scrubs it.
 func retireHealthyInstallIn(root string, unregisterTasks func() error) error {
 	if err := scrubFile(vaultPathIn(root)); err != nil {
 		return fmt.Errorf("scrubbing vault.json after a healthy install: %w", err)

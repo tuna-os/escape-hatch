@@ -203,10 +203,15 @@ public sealed class GalleryTests
             using (var interrupted = new Session("interrupted"))
             {
                 await interrupted.WaitFor("InstallRecovery", element => element.Name.Length != 0);
+                // The engine's actions for this attempt, and no others (#610).
+                await interrupted.WaitFor("ResumeInstall", element => element.IsEnabled);
+                await interrupted.WaitFor("RemoveLinux", element => element.IsEnabled);
+                Assert.Null(interrupted.Maybe("TryAgain"));
+                Assert.Null(interrupted.Maybe("RepairBoot"));
                 // This shot shows the Details area open, with the engine status.
                 await DetailsArea.OpenAsync(interrupted.Window);
                 await interrupted.WaitFor("ConnectionStatus", element => element.Name == "Ready");
-                await Capture(interrupted, "interrupted", "ReadConfiguration", await interrupted.Reach("DisconnectEngine", "ReadConfiguration"));
+                await Capture(interrupted, "interrupted", "ReadConfiguration", await interrupted.Reach("ResumeInstall", "ReadInstallation", "RemoveLinux", "DisconnectEngine", "ReadConfiguration"));
             }
             using (var manage = new Session("manage"))
             {

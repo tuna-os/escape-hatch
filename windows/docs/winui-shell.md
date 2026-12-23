@@ -207,6 +207,11 @@ On the recovery screen, one click on the remove button opens the install session
 The screen never opens the session or asks for administrator permission on its own.
 The boot check lines and the log lines are in a collapsed **Technical details** area.
 
+The interrupted screen offers only the actions that `GetInstallRecovery` reports.
+**Resume installation** goes back to the install form.
+If the stopped attempt made a `root.disk` that no deployer used, the new install deletes that file first.
+**Try again** and **Repair boot** need the installation details first. The remove button opens the install session itself.
+
 ### The steps of "Move this PC"
 
 The window shows one page at a time, in the order of the Linux and macOS apps.

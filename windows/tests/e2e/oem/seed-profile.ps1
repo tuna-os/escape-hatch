@@ -22,6 +22,8 @@ param(
     [string]$Drive = "C:",
     [string]$RunId = "test-run",
     [switch]$IncludeRegistry = $true,
+    # The first Windows language; English stays the second.
+    [ValidateSet("de-DE", "ru-RU")][string]$Language = "de-DE",
     # Expected-state manifest: UTF-8 TSV, "#key=value" header lines then
     # "category<TAB>profile-relative path<TAB>size<TAB>sha256<TAB>mtime".
     [string]$ManifestPath = "C:\ProgramData\wootc-e2e\migration-expected.tsv"
@@ -480,8 +482,9 @@ if ($IncludeRegistry) {
         Set-RegValue "$hkcu\Software\Microsoft\Windows\DWM" "ColorizationColor" ([int32]-991548094) "DWord"
         Set-RegValue "$hkcu\Control Panel\Desktop" "WallPaper" $wallpaper
         Set-RegValue "$hkcu\Software\Microsoft\Windows\CurrentVersion\Explorer\Wallpapers" "BackgroundHistoryPath1" $historyWallpaper
-        Set-RegValue "$hkcu\Control Panel\International\User Profile" "Languages" ([string[]]@("de-DE", "en-US")) "MultiString"
-        Set-RegValue "$hkcu\Control Panel\International\User Profile\de-DE" "0407:00000407" 1 "DWord"
+        $inputMethod = @{ "de-DE" = "0407:00000407"; "ru-RU" = "0419:00000419" }[$Language]
+        Set-RegValue "$hkcu\Control Panel\International\User Profile" "Languages" ([string[]]@($Language, "en-US")) "MultiString"
+        Set-RegValue "$hkcu\Control Panel\International\User Profile\$Language" $inputMethod 1 "DWord"
         # The user's default printer (per-user; Windows would otherwise pick
         # the last one used): the office laser.
         $printerKey = "$hkcu\Software\Microsoft\Windows NT\CurrentVersion\Windows"
@@ -643,7 +646,7 @@ $header = @(
     "#dictionary=Kubernetes,wootc,TunaOS,containerd,MicroOS",
     "#vscodeExtensions=golang.go,ms-python.python",
     "#timezone=Asia/Tokyo",
-    "#language=de-DE",
+    "#language=$Language",
     "#darkMode=true",
     "#accentColor=#E62D42",
     "#wallpaperSource=$wallpaper",

@@ -21,6 +21,7 @@ PRIMARY_EXCLUDED = (
     "offline=",
     "phase3=",
     "replace_windows=",
+    "windows_style=",
 )
 
 

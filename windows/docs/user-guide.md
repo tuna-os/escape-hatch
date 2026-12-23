@@ -322,7 +322,12 @@ A partition change needs a separate safety review; it does not have the same sco
 **Your BitLocker recovery key.** Linux uses your recovery key to open the Windows drive on each start.
 It needs the key to show your Windows folders until you convert them to Linux folders.
 The installer writes a copy to the installer folder, which only administrators can read.
-The Linux installer moves that copy into the Linux disk and erases the copy on the Windows side.
+The Linux installer puts the key on the Linux disk.
+It erases the copy on the Windows side at the end, when the installation is finished.
+If the installation fails before that, the copy stays, so that **Try again** can use it.
+The copy also stays if it could not be put on the Linux disk, because Linux then reads it from the installer folder.
+In rare cases, such as a power loss at the very end, a copy can stay that Linux does not need.
+When you remove the installation, the app erases any copy that is left.
 
 The TPM path tries to seal the copy to this PC. On a TPM machine, it refuses
 a downgrade to default PCRs. It keeps root-only plaintext for a retry and does

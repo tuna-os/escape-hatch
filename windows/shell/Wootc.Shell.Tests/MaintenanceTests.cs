@@ -438,6 +438,63 @@ public sealed class MaintenanceScreenTests
         Assert.DoesNotContain(recorded.Lines, line => line.Id == "RecoveryError");
     }
 
+    // #610: an interrupted install offers exactly the engine's actions.
+    private static StartupSnapshot Interrupted(bool resume = false, bool retry = false, bool repair = false, bool remove = false, bool discards = false) =>
+        new(new InstallStatus { Existing = true }, new RecoveryVerdict(), new LifecycleState { State = "staged" }, new InstallRecoverySummary
+        {
+            Class = "resumable", Title = "Engine title", Message = "Engine message", DiscardsRootDisk = discards,
+            Actions = new InstallRecoveryActions { ResumeInstall = resume, RetryDeploy = retry, RepairBoot = repair, Remove = remove },
+        });
+
+    [Fact]
+    public async Task InterruptedOffersExactlyTheEnginesActions()
+    {
+        await using var open = await Opened(session => session.Boot = new BootRepairReport { BootState = "windows-only", CanRepairBoot = true });
+        await using var refused = await Opened(session => session.Boot = new BootRepairReport { BootState = "windows-only", CanRepairBoot = false });
+        for (int mask = 0; mask < 16; mask++)
+        {
+            bool resume = (mask & 1) != 0, retry = (mask & 2) != 0, repair = (mask & 4) != 0, remove = (mask & 8) != 0;
+            var snapshot = Interrupted(resume, retry, repair, remove);
+            Assert.Equal(StartupRoute.Interrupted, StartupController.SelectRoute(snapshot));
+            string[] actions = [.. new[] { resume ? "ResumeInstall" : "", retry ? "TryAgain" : "", repair ? "RepairBoot" : "", remove ? "RemoveLinux" : "" }.Where(id => id.Length != 0)];
+            string[] Offered(MaintenanceView view, bool onlyEnabled = false) =>
+                [.. view.Buttons.Where(button => button.Id != "ReadInstallation" && (!onlyEnabled || button.Enabled)).Select(button => button.Id)];
+
+            // Resume needs no session, and Remove opens it itself.
+            var before = MaintenanceScreen.For(StartupRoute.Interrupted, snapshot, null, Brand, id => id)!;
+            Assert.Equal(actions, Offered(before));
+            Assert.Equal(actions.Where(id => id is "ResumeInstall" or "RemoveLinux"), Offered(before, onlyEnabled: true));
+            Assert.Equal(retry || repair || remove, before.Buttons.Any(button => button.Id == "ReadInstallation"));
+
+            var after = MaintenanceScreen.For(StartupRoute.Interrupted, snapshot, open, Brand, id => id)!;
+            Assert.Equal(actions, Offered(after, onlyEnabled: true));
+            Assert.Equal(remove, after.OfferDeleteData);
+            Assert.Equal(actions.Where(id => id != "RepairBoot"), Offered(MaintenanceScreen.For(StartupRoute.Interrupted, snapshot, refused, Brand, id => id)!, onlyEnabled: true));
+        }
+    }
+
+    [Fact]
+    public void InterruptedWithoutARecoveryRecordOffersNothing() =>
+        Assert.Null(MaintenanceScreen.For(StartupRoute.Interrupted, Snapshot("staged"), null, Brand, id => id));
+
+    [Fact]
+    public async Task InterruptedOffersNoDataChoiceWhenThereIsNoDisk()
+    {
+        await using var gate = await Opened(session => session.Info = new UninstallInfo { Found = true, Orphaned = true });
+        var view = MaintenanceScreen.For(StartupRoute.Interrupted, Interrupted(remove: true), gate, Brand, id => id)!;
+        Assert.True(Enabled(view, "RemoveLinux"));
+        Assert.False(view.OfferDeleteData);
+    }
+
+    [Fact]
+    public void InterruptedSaysWhenResumeDeletesTheUnfinishedDisk()
+    {
+        static bool Says(StartupSnapshot snapshot) => MaintenanceScreen.For(StartupRoute.Interrupted, snapshot, null, Brand, id => id)!.Lines.Any(line => line.Id == "ResumeDiscardsDisk");
+        Assert.True(Says(Interrupted(resume: true, discards: true)));
+        Assert.False(Says(Interrupted(resume: true)));
+        Assert.False(Says(Interrupted(remove: true, discards: true)));
+    }
+
     [Fact]
     public async Task TheOutcomeUsesTheLegacyWordsOfTheScreenItCameFrom()
     {
