@@ -231,14 +231,14 @@ internal sealed class NativeEngineSession : IConfigurationEngineSession, IInstal
         return await CallAsync<BootRepairReport>("InspectBoot", deadline.Token);
     }
 
-    // The plan carries the action and the two uninstall choices, nothing else.
+    // The plan carries the action and the uninstall choices, nothing else.
     public async Task<NativeMaintenanceGrant> PrepareMaintenanceAsync(NativeMaintenancePlan plan, CancellationToken cancellationToken)
     {
         RequireInstallSession();
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(TimeSpan.FromSeconds(120));
         var grant = await CallAsync<NativeMaintenanceGrant>("PrepareNativeMaintenance",
-            new { action = plan.Action, deleteRootDisk = plan.DeleteRootDisk, removePartition = plan.RemovePartition }, deadline.Token);
+            new { action = plan.Action, deleteRootDisk = plan.DeleteRootDisk, removePartition = plan.RemovePartition, removeLinux = plan.RemoveLinux }, deadline.Token);
         if (grant.Session != installSession) throw new InvalidDataException("The maintenance grant names another session");
         return grant;
     }

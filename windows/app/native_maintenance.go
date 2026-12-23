@@ -32,6 +32,14 @@ type NativeMaintenancePlan struct {
 	Action          string `json:"action"`
 	DeleteRootDisk  bool   `json:"deleteRootDisk"`
 	RemovePartition bool   `json:"removePartition"`
+	// RemoveLinux deletes the Linux that moved into the "Replace Windows"
+	// space (stage 3). It needs RemovePartition, which gives that space back.
+	RemoveLinux bool `json:"removeLinux"`
+}
+
+// uninstallOptions are the uninstall choices of the plan.
+func (plan NativeMaintenancePlan) uninstallOptions() UninstallOptions {
+	return UninstallOptions{DeleteRootDisk: plan.DeleteRootDisk, RemovePartition: plan.RemovePartition, RemoveLinux: plan.RemoveLinux}
 }
 
 // NativeMaintenanceGrant names the admitted plan and the observed facts the
@@ -44,6 +52,7 @@ type NativeMaintenanceGrant struct {
 	Action          string `json:"action"`
 	DeleteRootDisk  bool   `json:"deleteRootDisk"`
 	RemovePartition bool   `json:"removePartition"`
+	RemoveLinux     bool   `json:"removeLinux"`
 	DiskPath        string `json:"diskPath"`
 	StorageDrive    string `json:"storageDrive"`
 	VolumeLabel     string `json:"volumeLabel"`
@@ -89,7 +98,7 @@ func (host *nativeMaintenanceHost) observe() nativeMaintenanceObservation {
 func decodeNativeMaintenancePlan(raw json.RawMessage) (NativeMaintenancePlan, error) {
 	var plan NativeMaintenancePlan
 	refused := fmt.Errorf("maintenance plan refused")
-	if err := strictJSONObject(raw, 1024, map[string]bool{"action": true, "deleteRootDisk": true, "removePartition": true}, []string{"action"}); err != nil {
+	if err := strictJSONObject(raw, 1024, map[string]bool{"action": true, "deleteRootDisk": true, "removePartition": true, "removeLinux": true}, []string{"action"}); err != nil {
 		return plan, refused
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
@@ -100,7 +109,7 @@ func decodeNativeMaintenancePlan(raw json.RawMessage) (NativeMaintenancePlan, er
 	switch plan.Action {
 	case nativeMaintenanceUninstall:
 	case nativeMaintenanceRepairBoot, nativeMaintenanceRestoreWindows, nativeMaintenanceTryAgain, nativeMaintenanceBootLinux, nativeMaintenanceMoveLinux:
-		if plan.DeleteRootDisk || plan.RemovePartition {
+		if plan.DeleteRootDisk || plan.RemovePartition || plan.RemoveLinux {
 			return NativeMaintenancePlan{}, refused
 		}
 	default:
@@ -165,6 +174,20 @@ func admitNativeMaintenance(plan NativeMaintenancePlan, observed nativeMaintenan
 			return "", fmt.Errorf("the Linux disk file is already gone, so there is no Linux data to delete")
 		}
 		room := info.LinuxRoom && info.LinuxRoomGB > 0
+		// Once Linux runs from the room, uninstallWith refuses without the
+		// choice to remove it (guardLinuxInRoom). Refuse here too, before the
+		// person confirms. The choice always gives the space back: without
+		// that, a later give-back would find no record of the move.
+		switch {
+		case plan.RemoveLinux && !info.LinuxInRoom:
+			return "", fmt.Errorf("Linux has not moved into the space set aside for it, so there is no Linux to remove from it")
+		case info.LinuxInRoom && !room && info.LinuxRoomReason != "":
+			return "", fmt.Errorf("%s", info.LinuxRoomReason)
+		case info.LinuxInRoom && !plan.RemoveLinux:
+			return "", errLinuxInRoom()
+		case plan.RemoveLinux && !(plan.RemovePartition && room):
+			return "", fmt.Errorf("Linux can be removed only together with giving its space back to Windows")
+		}
 		if plan.RemovePartition && !(info.OnDedicatedVol && info.ReclaimGB > 0) && !room {
 			if info.PartitionRemovalReason != "" {
 				return "", fmt.Errorf("%s", info.PartitionRemovalReason)
@@ -174,7 +197,7 @@ func admitNativeMaintenance(plan NativeMaintenancePlan, observed nativeMaintenan
 			}
 			return "", fmt.Errorf("the storage volume was not created for this installation, so it cannot be removed")
 		}
-		return fmt.Sprintf("uninstall|%t|%t|%s|%s|%t|%s|%t|%g", info.Found, info.Orphaned, info.DiskPath, info.StorageDrive, info.OnDedicatedVol, info.VolumeLabel, room, info.LinuxRoomGB), nil
+		return fmt.Sprintf("uninstall|%t|%t|%s|%s|%t|%s|%t|%g|%t", info.Found, info.Orphaned, info.DiskPath, info.StorageDrive, info.OnDedicatedVol, info.VolumeLabel, room, info.LinuxRoomGB, info.LinuxInRoom), nil
 	case nativeMaintenanceRepairBoot:
 		if !boot.CanRepairBoot {
 			return "", fmt.Errorf("repair refused, nothing was changed: %s", strings.Join(boot.Refusals, "; "))
@@ -252,7 +275,7 @@ func (host *nativeMaintenanceHost) prepare(plan NativeMaintenancePlan) (*nativeM
 	authority := &nativeMaintenanceAuthorization{host: host, intent: hex.EncodeToString(nonce[:]), plan: plan, facts: facts}
 	return authority, NativeMaintenanceGrant{
 		SchemaVersion: 1, Session: host.session, BrandID: host.brand, IntentID: authority.intent,
-		Action: plan.Action, DeleteRootDisk: plan.DeleteRootDisk, RemovePartition: plan.RemovePartition,
+		Action: plan.Action, DeleteRootDisk: plan.DeleteRootDisk, RemovePartition: plan.RemovePartition, RemoveLinux: plan.RemoveLinux,
 		DiskPath: observed.Info.DiskPath, StorageDrive: observed.Info.StorageDrive, VolumeLabel: observed.Info.VolumeLabel,
 		Orphaned: observed.Info.Orphaned, BootState: observed.Boot.BootState,
 		LinuxRoomGB: linuxRoomGrantGB(plan, observed.Info),
@@ -321,7 +344,7 @@ func (authority *nativeMaintenanceAuthorization) confirm(data []byte) (string, e
 func runNativeMaintenance(app *App, plan NativeMaintenancePlan) (string, error) {
 	switch plan.Action {
 	case nativeMaintenanceUninstall:
-		return app.UninstallWith(UninstallOptions{DeleteRootDisk: plan.DeleteRootDisk, RemovePartition: plan.RemovePartition})
+		return app.UninstallWith(plan.uninstallOptions())
 	case nativeMaintenanceRepairBoot:
 		return "", app.RepairBoot()
 	case nativeMaintenanceRestoreWindows:

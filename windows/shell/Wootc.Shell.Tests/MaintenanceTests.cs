@@ -17,7 +17,7 @@ public sealed class MaintenanceGateTests
         public Func<NativeMaintenancePlan, string, NativeMaintenanceGrant> Grant = (plan, session) => new NativeMaintenanceGrant
         {
             SchemaVersion = 1, Session = session, BrandId = Brand, IntentId = Intent, Action = plan.Action,
-            DeleteRootDisk = plan.DeleteRootDisk, RemovePartition = plan.RemovePartition, DiskPath = @"D:\wootc\disks\root.disk", StorageDrive = "D", VolumeLabel = "wootc-data",
+            DeleteRootDisk = plan.DeleteRootDisk, RemovePartition = plan.RemovePartition, RemoveLinux = plan.RemoveLinux, DiskPath = @"D:\wootc\disks\root.disk", StorageDrive = "D", VolumeLabel = "wootc-data",
         };
         public Exception? Refusal, ConfirmFailure;
         public readonly List<NativeMaintenancePlan> Plans = new();
@@ -88,7 +88,7 @@ public sealed class MaintenanceGateTests
         Assert.NotEqual(connector.Requests[0].SessionId, connector.Requests[1].SessionId);
     }
 
-    public static TheoryData<string> Mismatches() => new() { "session", "brand", "intent", "schema", "action", "delete", "partition" };
+    public static TheoryData<string> Mismatches() => new() { "session", "brand", "intent", "schema", "action", "delete", "partition", "linux" };
 
     [Theory]
     [MemberData(nameof(Mismatches))]
@@ -111,6 +111,7 @@ public sealed class MaintenanceGateTests
                         case "action": grant.Action = MaintenanceActions.RepairBoot; break;
                         case "delete": grant.DeleteRootDisk = true; break;
                         case "partition": grant.RemovePartition = true; break;
+                        case "linux": grant.RemoveLinux = true; break;
                     }
                     return grant;
                 };
@@ -263,6 +264,31 @@ public sealed class MaintenanceScreenTests
         Assert.Contains("Windows and your files stay", question);
         Assert.DoesNotContain("partition", question, StringComparison.OrdinalIgnoreCase);
         Assert.Equal("", MaintenanceText.Outcome(MaintenanceActions.MoveLinux, false, Brand, null));
+    }
+
+    // #609: once Linux runs from the space, one choice deletes it and gives
+    // the space back. It replaces the plain give-back, which the engine refuses.
+    [Fact]
+    public async Task ManageOffersToRemoveALinuxThatMoved()
+    {
+        await using var gate = await Opened(session => { session.Info.LinuxRoom = true; session.Info.LinuxRoomGB = 41; session.Info.LinuxInRoom = true; });
+        var view = MaintenanceScreen.For(StartupRoute.Manage, Snapshot(), gate, Brand, id => id)!;
+        Assert.True(view.OfferRemoveLinux);
+        Assert.False(view.OfferPartition);
+        var unchosen = MaintenanceText.UninstallPlan(gate.Info!, deleteData: false, giveBack: false, removeLinux: false);
+        Assert.False(unchosen.RemoveLinux || unchosen.RemovePartition);
+        await gate.PrepareAsync(MaintenanceText.UninstallPlan(gate.Info!, deleteData: false, giveBack: false, removeLinux: true));
+        Assert.True(gate.CanConfirm);
+        Assert.True(gate.Grant!.RemoveLinux && gate.Grant.RemovePartition);
+
+        await using var waiting = await Opened(session => { session.Info.LinuxRoom = true; session.Info.LinuxRoomGB = 41; });
+        var before = MaintenanceScreen.For(StartupRoute.Manage, Snapshot(), waiting, Brand, id => id)!;
+        Assert.False(before.OfferRemoveLinux);
+        Assert.True(before.OfferPartition);
+        // A choice the screen does not offer never reaches the plan.
+        Assert.False(MaintenanceText.UninstallPlan(waiting.Info!, deleteData: false, giveBack: true, removeLinux: true).RemoveLinux);
+        await using var unverified = await Opened(session => session.Info.LinuxInRoom = true);
+        Assert.False(MaintenanceScreen.For(StartupRoute.Manage, Snapshot(), unverified, Brand, id => id)!.OfferRemoveLinux);
     }
 
     // #270: Windows started before the installed system's first boot (the
@@ -437,6 +463,23 @@ public sealed class MaintenanceTextTests
         Assert.Equal(MaintenanceText.ConfirmUninstallHead(Brand) + MaintenanceText.ConfirmDeleteData + MaintenanceText.ConfirmRemovePartition(grant), MaintenanceText.Confirmation(grant, recovery: false, Brand));
         Assert.Equal(MaintenanceText.ConfirmRemove(Brand), MaintenanceText.Confirmation(grant, recovery: true, Brand));
         Assert.Null(MaintenanceText.Confirmation(new NativeMaintenanceGrant { Action = MaintenanceActions.RepairBoot }, recovery: true, Brand));
+    }
+
+    // #609: the question discloses the deletion of a moved Linux, and never
+    // says that its files stay.
+    [Fact]
+    public void TheConfirmationDisclosesTheRemovalOfAMovedLinux()
+    {
+        var grant = new NativeMaintenanceGrant { Action = MaintenanceActions.Uninstall, RemovePartition = true, RemoveLinux = true, StorageDrive = "C", LinuxRoomGB = 41 };
+        foreach (bool recovery in new[] { false, true })
+        {
+            string question = MaintenanceText.Confirmation(grant, recovery, Brand)!;
+            Assert.Contains(MaintenanceText.ConfirmRemoveLinux(Brand), question);
+            Assert.Contains(MaintenanceText.ConfirmRemovePartition(grant), question);
+            Assert.DoesNotContain(MaintenanceText.ConfirmKeepData, question);
+        }
+        grant.RemoveLinux = false;
+        Assert.DoesNotContain(MaintenanceText.ConfirmRemoveLinux(Brand), MaintenanceText.Confirmation(grant, false, Brand)!);
     }
 
     // The space set aside to replace Windows (media-writer#35) is offered
