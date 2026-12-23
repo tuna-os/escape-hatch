@@ -5,9 +5,12 @@ No credentials, no network. `split` writes <slug>.iso.partNNNN files plus a
 manifest recording the sha256 of the whole ISO and of every chunk, tied to the
 browser measurements of the same bytes. `verify` re-reads a downloaded copy,
 checks every chunk and the reassembled ISO against that manifest, and can write
-the restored ISO. Nothing here qualifies media: the manifest carries the
-measurements' own label (`not-assessed` or `diagnostic-unqualified`) and refuses
-anything else.
+the restored ISO. `--consume` unlinks each chunk after checking it, so the
+restored ISO never needs a second full copy on disk. `split --consume-source`
+does the same in the other direction: it removes the ISO as it writes the
+chunks. Without these flags, both commands leave their input alone. Nothing
+here qualifies media: the manifest carries the measurements' own label
+(`not-assessed` or `diagnostic-unqualified`) and refuses anything else.
 """
 import argparse
 import hashlib
@@ -20,7 +23,7 @@ import sys
 # guppy:gnome builds a 19,415,322,624-byte ISO (run 43429581152), above the
 # old 16 GiB bound, and failed here after a clean 56-minute build. The hosted
 # runner had 66 GB free at this step. Splitting adds one ISO of chunks; the
-# strict route deletes them before downloading the round-trip copy.
+# strict route passes --consume-source, so it adds about one chunk instead.
 MAX_ISO_BYTES = 24 * 1024 ** 3
 DEFAULT_CHUNK_BYTES = 2 * 1024 ** 3
 MAX_CHUNKS = 64
@@ -75,6 +78,62 @@ def load_measurements(path, iso_digest, iso_size, diagnostic_unqualified=False):
     return m
 
 
+def split_copying(iso, out, slug, chunk_bytes, size, count, digest):
+    chunks, whole = [], hashlib.sha256()
+    with open(iso, 'rb') as src:
+        for i in range(count):
+            name = f'{slug}.iso.part{i:04d}'
+            h, written, want = hashlib.sha256(), 0, min(chunk_bytes, size - i * chunk_bytes)
+            with open(out / name, 'xb') as dst:
+                while written < want:
+                    block = src.read(min(BLOCK, want - written))
+                    if not block:
+                        fail('ISO changed while splitting (short read)')
+                    dst.write(block)
+                    h.update(block)
+                    whole.update(block)
+                    written += len(block)
+            chunks.append({'name': name, 'offset': i * chunk_bytes, 'sizeBytes': written, 'sha256': sha(h)})
+        if src.read(1) or sha(whole) != digest:
+            fail('ISO changed while splitting (hash differs from the pre-split hash)')
+    return chunks
+
+
+def split_consuming(iso, out, slug, chunk_bytes, size, count):
+    """Write chunks last to first, truncating the source after each is durable.
+
+    Peak disk is about one ISO plus one chunk instead of two ISOs
+    (tuna-os/iso-builder#447). The caller has already hashed the whole ISO
+    against the browser measurement, so that digest is the pre-split one; each
+    chunk is hashed as it is written.
+    """
+    chunks = [None] * count
+    with open(iso, 'r+b') as src:
+        if os.fstat(src.fileno()).st_size != size:
+            fail('ISO changed while splitting (size differs from the pre-split size)')
+        for i in reversed(range(count)):
+            offset = i * chunk_bytes
+            name = f'{slug}.iso.part{i:04d}'
+            h, written, want = hashlib.sha256(), 0, size - offset if i == count - 1 else chunk_bytes
+            src.seek(offset)
+            with open(out / name, 'xb') as dst:
+                while written < want:
+                    block = src.read(min(BLOCK, want - written))
+                    if not block:
+                        fail('ISO changed while splitting (short read)')
+                    dst.write(block)
+                    h.update(block)
+                    written += len(block)
+                dst.flush()
+                os.fsync(dst.fileno())
+            chunks[i] = {'name': name, 'offset': offset, 'sizeBytes': written, 'sha256': sha(h)}
+            os.truncate(iso, offset)
+    if os.path.getsize(iso) != 0:
+        fail('source ISO is not empty after consuming it')
+    Path(iso).unlink()
+    return chunks
+
+
 def split(args):
     iso = Path(args.iso)
     if not SLUG.match(args.slug):
@@ -92,23 +151,10 @@ def split(args):
     out.mkdir(parents=True, exist_ok=True)
     if any(out.iterdir()):
         fail(f'{out} is not empty')
-    chunks, whole = [], hashlib.sha256()
-    with open(iso, 'rb') as src:
-        for i in range(count):
-            name = f'{args.slug}.iso.part{i:04d}'
-            h, written, want = hashlib.sha256(), 0, min(args.chunk_bytes, size - i * args.chunk_bytes)
-            with open(out / name, 'xb') as dst:
-                while written < want:
-                    block = src.read(min(BLOCK, want - written))
-                    if not block:
-                        fail('ISO changed while splitting (short read)')
-                    dst.write(block)
-                    h.update(block)
-                    whole.update(block)
-                    written += len(block)
-            chunks.append({'name': name, 'offset': i * args.chunk_bytes, 'sizeBytes': written, 'sha256': sha(h)})
-        if src.read(1) or sha(whole) != digest:
-            fail('ISO changed while splitting (hash differs from the pre-split hash)')
+    if args.consume_source:
+        chunks = split_consuming(iso, out, args.slug, args.chunk_bytes, size, count)
+    else:
+        chunks = split_copying(iso, out, args.slug, args.chunk_bytes, size, count, digest)
     manifest = {
         'schemaVersion': 1, 'kind': 'candidate-iso-artifact-manifest',
         'qualification': m['qualification'], 'slug': args.slug,
@@ -128,6 +174,8 @@ def verify(args):
     manifest = json.loads((d / args.manifest_name).read_text())
     if manifest.get('kind') != 'candidate-iso-artifact-manifest' or manifest.get('schemaVersion') != 1:
         fail('not a candidate-iso-artifact-manifest v1')
+    if args.consume and not args.output:
+        fail('--consume requires --output: chunks are never destroyed without a restored ISO')
     if manifest.get('qualification') not in LABELS:
         fail('manifest qualification label invalid')
     measurements = manifest.get('measurements')
@@ -162,13 +210,20 @@ def verify(args):
             if n != c['sizeBytes'] or sha(h) != c['sha256']:
                 fail(f"chunk {c['name']} differs from manifest")
             offset += n
+            if args.consume:
+                dst.flush()
+                # The restored ISO replaces this chunk on disk. Unlinking it
+                # after it has been hashed keeps a multi-GB round trip at one
+                # ISO-sized footprint instead of two (tuna-os/iso-builder#447).
+                (d / c['name']).unlink()
     finally:
         if dst:
             dst.close()
     if offset != iso['sizeBytes'] or sha(whole) != iso['sha256']:
         fail('reassembled ISO differs from manifest')
-    print(json.dumps({'verified': True, 'iso': iso, 'chunks': len(chunks), 'qualification': manifest['qualification'],
-                      'restored': args.output}, sort_keys=True))
+    print(json.dumps({'verified': True, 'iso': iso, 'chunks': len(chunks),
+                      'qualification': manifest['qualification'], 'restored': args.output,
+                      'consumed': args.consume}, sort_keys=True))
 
 
 def main(argv=None):
@@ -185,6 +240,8 @@ def main(argv=None):
     s.add_argument('--run-attempt')
     s.add_argument('--sha')
     s.add_argument('--diagnostic-unqualified', choices=('true', 'false'), default='false')
+    s.add_argument('--consume-source', action='store_true',
+                   help='write chunks last to first, truncating the ISO as it goes, then delete it')
     s.set_defaults(fn=split)
     v = sub.add_parser('verify')
     v.add_argument('--dir', required=True)
@@ -192,6 +249,8 @@ def main(argv=None):
     v.add_argument('--output')
     v.add_argument('--expected-sha256', help='independent ISO hash, e.g. from the browser measurements')
     v.add_argument('--diagnostic-unqualified', choices=('true', 'false'), default='false')
+    v.add_argument('--consume', action='store_true',
+                   help='unlink each chunk after verifying it; keep only the restored ISO')
     v.set_defaults(fn=verify)
     args = p.parse_args(argv)
     args.fn(args)

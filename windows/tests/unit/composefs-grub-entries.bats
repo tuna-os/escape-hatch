@@ -14,6 +14,8 @@ setup() {
     DEPLOY="$REPO_ROOT/payload/deployer/deploy.sh"
     export WOOTC_ESP_OWN="$REPO_ROOT/payload/migration/wootc-esp-own"
     T="$BATS_TEST_TMPDIR"
+    # Never the host's own variable: without it there is no own-kernel entry.
+    export WOOTC_SECURE_BOOT_VAR="$T/SecureBoot"
     IMG_ESP="$T/image-esp"     # root.disk's ESP, as bootc installed it
     BOOT="$T/sysroot/boot"     # the physical root's /boot
     HOST_ESP="$T/windows-esp"  # the Windows ESP
@@ -406,4 +408,202 @@ cfg() { cat "$HOST_ESP/EFI/fedora/grub.cfg"; }
     [ "$status" -eq 0 ]
     ! cfg | grep -q "^menuentry 'Windows'" || false
     ! cfg | grep -q 'wootc.host_uuid=' || false
+}
+
+# The own-kernel entry (#717): with Secure Boot off, one extra entry that is
+# not the default boots the default deployment's own kernel.
+
+# secure_boot <printf bytes>: the SecureBoot variable as efivarfs presents it.
+secure_boot() { printf "$1" > "$WOOTC_SECURE_BOOT_VAR"; }
+SB_OFF='\x06\x00\x00\x00\x00'
+SB_ON='\x06\x00\x00\x00\x01'
+
+# kernel_entry <dir> <file>: boot_entry with the deployment's kernel.
+kernel_entry() {
+    boot_entry "$1" "$2"
+    echo "vmlinuz $1" > "$BOOT/$1/vmlinuz"
+}
+
+cfs_sync() { bash "$CFS" sync --boot "$BOOT" --esp "$HOST_ESP" "$@"; }
+own_entry() { cfg | sed -n '/^menuentry .*own kernel/,/^}/p'; }
+no_own_kernel() {  # neither an entry nor a copy
+    [ -z "$(own_entry)" ] && [ -z "$(find "$HOST_ESP/EFI/wootc" -name '*-vmlinuz*' ! -name deployer-vmlinuz)" ]
+}
+
+# stub_df <KiB>: the ESP's free space. Each kernel copy on it takes 20 MiB.
+stub_df() {
+    mkdir -p "$T/bin"
+    cat > "$T/bin/df" <<EOF2
+#!/bin/bash
+copies=\$(find "$HOST_ESP/EFI/wootc" -name 'bootc_composefs-*-vmlinuz' | wc -l)
+printf 'Filesystem 1024-blocks Used Available Capacity Mounted\nesp 1 1 %s 1%% /esp\n' "\$(($1 - copies * 20480))"
+EOF2
+    chmod +x "$T/bin/df"
+    PATH="$T/bin:$PATH"
+}
+
+@test "Secure Boot off adds one own-kernel entry before Windows and changes nothing else" {
+    kernel_entry "$A" bootc_ubuntu-1-0.conf
+    kernel_entry "$B" bootc_ubuntu-2-1.conf
+    cfs_sync --install
+    no_own_kernel
+    cfg > "$T/normal"
+    secure_boot "$SB_OFF"
+    run cfs_sync
+    [ "$status" -eq 0 ]
+    [ "$(cfg | grep -c 'own kernel, experimental')" -eq 1 ]
+    cfg | grep -qx 'set default=0'
+    [ "$(cfg | grep '^menuentry' | cut -d"'" -f2 | tr '\n' '|')" = "Grouper GNOME|Grouper GNOME (rollback)|Grouper GNOME (own kernel, experimental)|Windows|" ]
+    cfg | grep -m1 '^    linux ' | grep -q '/EFI/wootc/deployer-vmlinuz '
+    own_entry | grep -qx "    linux /EFI/wootc/$B-vmlinuz root=UUID=1234 rw composefs=${B#bootc_composefs-} loop=/wootc/disks/root.disk"
+    own_entry | grep -qx "    initrd /EFI/wootc/phase2-overlay.cpio /EFI/wootc/$B-initrd"
+    [ "$(cat "$HOST_ESP/EFI/wootc/$B-vmlinuz")" = "vmlinuz $B" ]
+    [ ! -e "$HOST_ESP/EFI/wootc/$A-vmlinuz" ]
+    # Uninstall removes what the ownership list names.
+    grep -qx "efi/wootc/$B-vmlinuz" "$HOST_ESP/EFI/wootc/wootc-owned.txt"
+    # Without the extra entry the menu is the normal one, byte for byte.
+    diff <(cfg | sed '/^menuentry .*own kernel/,/^}/d' | cat -s) <(cat -s "$T/normal")
+}
+
+@test "Secure Boot on, missing or malformed adds no own-kernel entry" {
+    kernel_entry "$A" bootc_ubuntu-1-1.conf
+    cfs_sync --install
+    cfg > "$T/normal"
+    local value
+    for value in "$SB_ON" '\x06\x00\x00\x00' '' '\x06\x00\x00\x00\x02' '\x06\x00\x00\x000' '\x06\x00\x00\x00\x00\x00'; do
+        secure_boot "$value"
+        cfs_sync
+        no_own_kernel
+        cfg | cmp - "$T/normal"
+    done
+    rm "$WOOTC_SECURE_BOOT_VAR"
+    mkdir "$WOOTC_SECURE_BOOT_VAR"   # there, but not readable as a file
+    cfs_sync
+    no_own_kernel
+    cfg | cmp - "$T/normal"
+}
+
+@test "the own-kernel entry follows an update and a rollback, and the old copy goes" {
+    secure_boot "$SB_OFF"
+    kernel_entry "$A" bootc_ubuntu-1-1.conf
+    cfs_sync --install
+    own_entry | grep -qF "linux /EFI/wootc/$A-vmlinuz "
+    mv "$BOOT/loader/entries/bootc_ubuntu-1-1.conf" "$BOOT/loader/entries/bootc_ubuntu-1-0.conf"
+    kernel_entry "$B" bootc_ubuntu-2-1.conf
+    cfs_sync
+    own_entry | grep -qF "linux /EFI/wootc/$B-vmlinuz "
+    [ -f "$HOST_ESP/EFI/wootc/$B-vmlinuz" ]
+    [ ! -e "$HOST_ESP/EFI/wootc/$A-vmlinuz" ]
+    rm "$BOOT/loader/entries/"*.conf
+    kernel_entry "$A" bootc_bootc-2-1.conf
+    kernel_entry "$B" bootc_bootc-2-0.conf
+    cfs_sync
+    own_entry | grep -qF "linux /EFI/wootc/$A-vmlinuz "
+    [ -f "$HOST_ESP/EFI/wootc/$A-vmlinuz" ]
+    [ ! -e "$HOST_ESP/EFI/wootc/$B-vmlinuz" ]
+}
+
+@test "turning Secure Boot on removes the own-kernel entry and its copy" {
+    secure_boot "$SB_OFF"
+    kernel_entry "$A" bootc_ubuntu-1-1.conf
+    cfs_sync --install
+    [ -f "$HOST_ESP/EFI/wootc/$A-vmlinuz" ]
+    secure_boot "$SB_ON"
+    cfs_sync
+    no_own_kernel
+    [ -f "$HOST_ESP/EFI/wootc/$A-initrd" ]
+}
+
+@test "an own kernel that is missing or not under /boot leaves only its entry out" {
+    secure_boot "$SB_OFF"
+    boot_entry "$A" bootc_ubuntu-1-1.conf
+    local entry="$BOOT/loader/entries/bootc_ubuntu-1-1.conf" line
+    echo kernel > "$T/sysroot/vmlinuz"
+    for line in "linux /boot/$A/vmlinuz" "linux /boot/$A/../../vmlinuz" "linux /vmlinuz" ""; do
+        sed -i '/^linux/d' "$entry"
+        echo "$line" >> "$entry"
+        run cfs_sync --install
+        [ "$status" -eq 0 ]
+        [[ "$output" == *WARNING* ]]
+        no_own_kernel
+        cfg | grep -q "^menuentry 'Grouper GNOME' {"
+    done
+}
+
+@test "the own kernel is copied only when the ESP keeps room for one more initrd" {
+    secure_boot "$SB_OFF"
+    kernel_entry "$A" bootc_ubuntu-1-1.conf
+    truncate -s 20M "$BOOT/$A/vmlinuz"
+    truncate -s 30M "$BOOT/$A/initrd"
+    stub_df $(((20 + 30 + 16) * 1024 - 1))
+    run cfs_sync --install
+    [ "$status" -eq 0 ]
+    [[ "$output" == *WARNING* ]]
+    no_own_kernel
+    cfg | grep -q "^menuentry 'Grouper GNOME' {"
+    stub_df $(((20 + 30 + 16) * 1024))
+    cfs_sync
+    [ -n "$(own_entry)" ]
+    # The copy that is there already needs no second one.
+    cfs_sync
+    [ -n "$(own_entry)" ]
+    # The next deployment's kernel fits once the old copy is gone.
+    kernel_entry "$B" bootc_ubuntu-2-1.conf
+    truncate -s 20M "$BOOT/$B/vmlinuz"
+    truncate -s 30M "$BOOT/$B/initrd"
+    cfs_sync
+    own_entry | grep -qF "linux /EFI/wootc/$B-vmlinuz "
+    [ ! -e "$HOST_ESP/EFI/wootc/$A-vmlinuz" ]
+    # Something else fills the ESP: the reserve comes first.
+    stub_df $(((20 + 30 + 16) * 1024 - 1))
+    cfs_sync
+    no_own_kernel
+}
+
+@test "an own kernel that cannot be copied leaves the normal menu" {
+    secure_boot "$SB_OFF"
+    kernel_entry "$A" bootc_ubuntu-1-1.conf
+    mkdir -p "$T/bin"
+    printf '#!/bin/bash\n[[ "$1" != */vmlinuz ]] || exit 1\nexec %s "$@"\n' "$(command -v cp)" > "$T/bin/cp"
+    chmod +x "$T/bin/cp"
+    PATH="$T/bin:$PATH" run cfs_sync --install
+    [ "$status" -eq 0 ]
+    [[ "$output" == *WARNING* ]]
+    no_own_kernel
+    cfg | grep -q "^menuentry 'Grouper GNOME' {"
+}
+
+@test "an own-kernel copy makes room for an initrd that does not fit" {
+    secure_boot "$SB_OFF"
+    kernel_entry "$A" bootc_ubuntu-1-1.conf
+    cfs_sync --install
+    [ -f "$HOST_ESP/EFI/wootc/$A-vmlinuz" ]
+    kernel_entry "$B" bootc_ubuntu-2-1.conf
+    # The ESP is full for as long as A's kernel is on it.
+    mkdir -p "$T/bin"
+    printf '#!/bin/bash\n[[ "$1" != */initrd || ! -e "%s" ]] || exit 1\nexec %s "$@"\n' \
+        "$HOST_ESP/EFI/wootc/$A-vmlinuz" "$(command -v cp)" > "$T/bin/cp"
+    chmod +x "$T/bin/cp"
+    PATH="$T/bin:$PATH" run cfs_sync
+    [ "$status" -eq 0 ]
+    [ "$(cat "$HOST_ESP/EFI/wootc/$B-initrd")" = "initrd $B" ]
+    [ ! -e "$HOST_ESP/EFI/wootc/$A-vmlinuz" ]
+    [ "$(menu_composefs | head -1)" = b ]
+}
+
+@test "after the move only a Phase 2 boot has the own-kernel entry" {
+    secure_boot "$SB_OFF"
+    graduated_entry "$A" bootc_bluefin-1-1.conf "$PHASE2_ROOT"
+    echo kernel > "$BOOT/$A/vmlinuz"
+    cfs_sync --install --native-root "$PHASE2_ROOT:$NATIVE"
+    cfg | grep -qx 'set default=wootc-native'
+    [ "$(cfg | grep '^menuentry' | tail -2 | cut -d"'" -f2 | head -1)" = "Bluefin (from the Windows drive) (own kernel, experimental)" ]
+    own_entry | grep -qF "root=UUID=$PHASE2_ROOT "
+    rm -rf "$BOOT"; mkdir -p "$BOOT"
+    graduated_entry "$A" bootc_bluefin-1-1.conf "$NATIVE"
+    echo kernel > "$BOOT/$A/vmlinuz"
+    cfs_sync --native-root "$PHASE2_ROOT:$NATIVE" --booted native
+    no_own_kernel
+    cfg | grep -q "^menuentry 'Bluefin (from the Windows drive)' {"
+    cfg | grep -q "^menuentry 'Bluefin' --id wootc-native {"
 }
