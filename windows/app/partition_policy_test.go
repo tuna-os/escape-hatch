@@ -25,6 +25,7 @@ var notInstallProductFiles = map[string]string{
 	"wootc/vm/firmware-vars.fd":               "state of the Linux window feature",
 	"wootc/vm/qemu.log":                       "state of the Linux window feature",
 	"wootc/vm/state.json":                     "state of the Linux window feature",
+	"wootc/install/mirror.txt":                "the image cache address that only the E2E rig stages; the deployer reads it",
 	"wootc/debian/shimx64.efi":                "a boot file read from beside the app",
 	"wootc/debian/systemd-bootx64.efi.signed": "a boot file read from beside the app",
 }
@@ -140,8 +141,63 @@ func enginePath(expr ast.Expr, locals, constants map[string]string) (string, boo
 	return "", false
 }
 
+// hostScripts are the shell scripts that run on the Linux side and name files
+// on the Windows drive.
+var hostScripts = []string{
+	"../payload/deployer/deploy.sh",
+	"../payload/deployer/lifecycle.sh",
+	"../payload/migration/wootc-esp-sync",
+	"../payload/migration/wootc-firstboot-evidence",
+	"../payload/migration/wootc-go-native",
+}
+
+var (
+	shellAssignment = regexp.MustCompile(`(?:^|[\s;(])(\w+)=("[^"]*"|[^\s;]*)`)
+	shellVariable   = regexp.MustCompile(`\$(?:(\w+)|\{(\w+)\})`)
+	shellDefault    = regexp.MustCompile(`\$\{\w+:-([^{}]*)\}`)
+	shellHostPath   = regexp.MustCompile(`(?:/mnt/ntfs|/run/initramfs/wootc-host)/(wootc(?:/[\w.-]*\w)+)`)
+	shellHostRoot   = strings.NewReplacer(
+		// The directory of the vault argument, which is always in install.
+		"${VAULT_PATH%/*}", "/wootc/install",
+		// The function gives the wootc directory of the Windows drive.
+		"$(host_wootc_dir)", "/mnt/ntfs/wootc",
+	)
+)
+
+// shellPaths is every file under \wootc that a shell script names, relative
+// to the drive. It follows variables, because the scripts build most names
+// from one ("$LOG_DIR/live-journal.log").
+func shellPaths(script string) []string {
+	var found []string
+	values := map[string]string{}
+	expand := func(text string) string {
+		text = shellDefault.ReplaceAllString(shellHostRoot.Replace(text), "$1")
+		return shellVariable.ReplaceAllStringFunc(text, func(use string) string {
+			if value, ok := values[strings.Trim(use, "${}")]; ok {
+				return value
+			}
+			return use
+		})
+	}
+	for _, line := range strings.Split(script, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "#") {
+			continue
+		}
+		for _, match := range shellAssignment.FindAllStringSubmatch(line, -1) {
+			values[match[1]] = expand(strings.Trim(match[2], `"`))
+		}
+		for _, match := range shellHostPath.FindAllStringSubmatch(expand(line), -1) {
+			if path.Ext(match[1]) != "" {
+				found = append(found, match[1])
+			}
+		}
+	}
+	return found
+}
+
 // installPaths is every fixed file name under \wootc that the engine, its
-// download list and the deployer name, with where it was found.
+// download list, the deployer and the installed system name, with where it was
+// found.
 func installPaths(t *testing.T) map[string]string {
 	t.Helper()
 	named := enginePaths(t)
@@ -159,17 +215,24 @@ func installPaths(t *testing.T) map[string]string {
 	for _, name := range deployerArtifacts {
 		named["wootc/install/"+name] = "deployerArtifacts"
 	}
-	// The deployer leaves its own records on the same drive.
-	deployer, err := os.ReadFile("../payload/deployer/deploy.sh")
-	if err != nil {
-		t.Fatal(err)
+	// The Linux side leaves its own files on the same drive.
+	for _, name := range hostScripts {
+		script, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, file := range shellPaths(string(script)) {
+			named[file] = path.Base(name)
+		}
 	}
-	records := regexp.MustCompile(`/mnt/ntfs/(wootc/(?:install|logs)/[\w./-]+\.(?:json|log))\b`).FindAllStringSubmatch(string(deployer), -1)
-	if len(records) == 0 {
-		t.Error("the scan of deploy.sh found no record")
-	}
-	for _, record := range records {
-		named[record[1]] = "deploy.sh"
+	// One for each way in which a script builds a path.
+	for _, known := range []string{
+		"wootc/logs/deployer-last-mounts.log", "wootc/logs/live-journal.log", "wootc/logs/live-journal.log.tmp",
+		"wootc/install/mirror.txt", "wootc/cache/native-scratch.img", "wootc/install/installed-linux-boot.complete",
+	} {
+		if named[known] == "" {
+			t.Errorf("the scan of the shell scripts did not find %s", known)
+		}
 	}
 	// Joined by code that the scan of the engine cannot follow.
 	for _, file := range []string{mokNewFileName, mokAuthFileName} {
@@ -320,6 +383,15 @@ func runPartitionPolicy(t *testing.T, shell, drive, call string) (string, error)
 	return strings.TrimSpace(string(out)), err
 }
 
+// refusable runs a policy call and prints policyRefused when the policy itself
+// refuses, with a throw statement. Any other error still fails the script, so
+// a broken run does not count as a refusal, and no test needs the message.
+func refusable(call string) string {
+	return "try {\n" + call + "\n} catch {\nif ($_.CategoryInfo.Category -ne 'OperationStopped') { throw }\n'" + policyRefused + "'\n}"
+}
+
+const policyRefused = "policy-refused"
+
 // The audit accepts what a real install leaves, and still stops at anything
 // else, in each directory where file names vary (#611).
 func TestPartitionPolicyAcceptsARealInstallAndNothingElse(t *testing.T) {
@@ -361,8 +433,8 @@ func TestPartitionPolicyAcceptsARealInstallAndNothingElse(t *testing.T) {
 		parent := filepath.Dir(file)
 		_, statErr := os.Stat(parent)
 		writePolicyFixture(t, drive, foreign)
-		if out, err := runPartitionPolicy(t, shell, drive, audit); err == nil || !strings.Contains(out, "unattributed") {
-			t.Errorf("the audit accepts %s: %v\n%s", foreign, err, out)
+		if out, err := runPartitionPolicy(t, shell, drive, refusable(audit)); err != nil || out != policyRefused {
+			t.Errorf("the audit does not refuse %s: %v\n%s", foreign, err, out)
 		}
 		if err := os.Remove(file); err != nil {
 			t.Fatal(err)
@@ -374,15 +446,23 @@ func TestPartitionPolicyAcceptsARealInstallAndNothingElse(t *testing.T) {
 		}
 	}
 
-	// A link with a product name is not followed and not accepted.
+	// A link is refused where a real file or directory of that name passes.
 	outside := t.TempDir()
-	for _, link := range []string{repair + "/link", "wootc/bundle/oci/blobs/sha256/" + digest, "wootc/install/repair/20260101T000000Z"} {
+	writePolicyFixture(t, outside, "file")
+	if err := os.Mkdir(filepath.Join(outside, "directory"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for link, target := range map[string]string{
+		"wootc/bundle/oci/blobs/sha256/" + digest:               "file",
+		"wootc/install/slurp/wallpapers/beach-0123456789ab.jpg": "file",
+		"wootc/install/repair/20260101T000000Z":                 "directory",
+	} {
 		file := filepath.Join(drive, filepath.FromSlash(link))
-		if err := os.Symlink(outside, file); err != nil {
+		if err := os.Symlink(filepath.Join(outside, target), file); err != nil {
 			t.Skipf("no links here: %v", err)
 		}
-		if out, err := runPartitionPolicy(t, shell, drive, audit); err == nil || !strings.Contains(out, "reparse point") {
-			t.Errorf("the audit accepts the link %s: %v\n%s", link, err, out)
+		if out, err := runPartitionPolicy(t, shell, drive, refusable(audit)); err != nil || out != policyRefused {
+			t.Errorf("the audit does not refuse the link %s: %v\n%s", link, err, out)
 		}
 		if err := os.Remove(file); err != nil {
 			t.Fatal(err)
@@ -400,8 +480,8 @@ func TestCompanionCleanupRemovesARealInstall(t *testing.T) {
 	if err := os.WriteFile(foreign, []byte("personal"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := runPartitionPolicy(t, shell, drive, cleanup); err == nil {
-		t.Fatalf("the cleanup accepts a personal file:\n%s", out)
+	if out, err := runPartitionPolicy(t, shell, drive, refusable(cleanup)); err != nil || out != policyRefused {
+		t.Fatalf("the cleanup does not refuse a personal file: %v\n%s", err, out)
 	}
 	for _, kept := range []string{foreign, filepath.Join(drive, "wootc", "install", "journal.json")} {
 		if _, err := os.Stat(kept); err != nil {

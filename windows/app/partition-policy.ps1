@@ -17,7 +17,7 @@ function Get-WootcPartitionProductFiles {
         'wootc/e2e-drive.json', 'wootc/e2e-drive-state.json', 'wootc/e2e-ready.json',
         'wootc/e2e-restart.json', 'wootc/e2e-engine-exit.json',
         'wootc/bundle/bundle.json', 'wootc/bundle/oci/index.json', 'wootc/bundle/oci/oci-layout',
-        'wootc/cache/deployer-scratch.img',
+        'wootc/cache/deployer-scratch.img', 'wootc/cache/native-scratch.img',
         'wootc/install/vault.json', 'wootc/install/prior-power.txt', 'wootc/install/bcd-before.bak',
         'wootc/install/bcd-guid.txt', 'wootc/install/wootc.exe', 'wootc/install/armed.json',
         'wootc/install/deployer-started.json', 'wootc/install/recovery-verdict.json',
@@ -39,7 +39,7 @@ function Get-WootcPartitionProductFiles {
         'wootc/install/slurp/wallpaper.jpg', 'wootc/install/slurp/wallpaper.jpeg',
         'wootc/install/slurp/wallpaper.png', 'wootc/install/slurp/wallpaper.bmp',
         'wootc/install/slurp/session/exports.json', 'wootc/install/slurp/session/candidates.json', 'wootc/logs/deployer.log',
-        'wootc/logs/deployer-last-journal.log', 'wootc/logs/deployer-last-mounts.log',
+        'wootc/logs/live-journal.log', 'wootc/logs/live-journal.log.tmp', 'wootc/logs/deployer-last-journal.log', 'wootc/logs/deployer-last-mounts.log',
         'system volume information/mountpointmanagerremotedatabase',
         'system volume information/wpsettings.dat', '$recycle.bin/desktop.ini'
     )
