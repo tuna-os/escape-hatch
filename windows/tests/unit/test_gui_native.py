@@ -387,6 +387,21 @@ class IntegrityTests(unittest.TestCase):
                                   f'pid=4300 rid=0x3000 elevated=1 sid={self.SID} path=C:\\Users\\wootc\\')
         self.assertNotEqual(self.proven('gui_native_engine_elevated_proven', stray), 0)
 
+    def test_an_administrators_shared_engine_is_proven_like_an_install_engine(self):
+        # ADR 0006, decision 2: the check engine also serves the first install.
+        prove = lambda out: self.proven('gui_native_engine_elevated_proven', out)
+        lines = [l for l in self.GOOD.split('\r\n') if 'engine-config' not in l]
+        shared = '\r\n'.join(lines).replace('role=engine-install', 'role=engine-handoff')
+        self.assertEqual(prove(shared), 0)
+        engine = f'pid=4300 rid=0x3000 elevated=1 sid={self.SID} path={self.BUNDLE}'
+        for bad in (engine.replace('rid=0x3000 elevated=1', 'rid=0x2000 elevated=0'),
+                    engine.replace('elevated=1', 'elevated=0'),
+                    engine.replace(self.SID, 'S-1-5-21-9-9-9-500'),
+                    engine.replace(self.BUNDLE, 'C:\\Users\\wootc\\')):
+            self.assertIn(engine, shared)
+            self.assertNotEqual(prove(shared.replace(engine, bad)), 0, bad)
+        self.assertNotEqual(prove(shared.replace('role=engine-handoff', 'role=engine-config')), 0)
+
     def test_silence_or_an_unreadable_token_proves_nothing(self):
         for fn in ('gui_native_shell_unelevated_proven', 'gui_native_engine_elevated_proven'):
             self.assertNotEqual(self.proven(fn, ''), 0)

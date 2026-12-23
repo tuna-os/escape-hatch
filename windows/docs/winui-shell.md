@@ -162,9 +162,10 @@ The prompt counts, the logon route that shows Continue from that file
 without elevation, the rejected standing scheduled task and the one engine
 process that serves the check and the install are in
 [ADR 0006](adr/0006-standard-account-prompt-count.md).
-A standard account's shell starts the assessment engine with `--then-install`.
-That process also serves one new install session, so the check and the install
-cost one prompt. An administrator's shell keeps one engine for each session.
+The shell starts the assessment engine with `--then-install`, for a standard
+account and for an administrator. That process also serves one new install
+session, so the check and the first install cost one prompt by design. A
+changed plan needs a new engine and a new prompt.
 A standard-account install stages no BitLocker recovery key. With the key,
 the Linux root the person gets could open all of drive C:, other accounts
 included. Without it, Linux cannot open the Windows drive. The engine takes
@@ -529,11 +530,11 @@ The screenshots and `gallery.json` are in the `winui-native-gallery` artifact, n
    compiler. We do not claim the production setup in that fallback. The run
    then shows a warning and names the method.
 5. `WOOTC_E2E_DRIVE=1` and `WOOTC_PRELOAD=0` are set machine-wide, because the engine starts through `runas` and need not inherit the shell's environment.
-   `ConsentPromptBehaviorAdmin=0` makes each engine elevation non-interactive: startup, then one install session per plan check.
+   `ConsentPromptBehaviorAdmin=0` makes each engine elevation non-interactive: startup, whose engine also serves the first plan check and install, then one for each later plan check.
 6. The shell starts unelevated: from a `/RL LIMITED` task as the autologged administrator (`WOOTC_E2E_NATIVE_UNELEVATED=1`, the default; `0` restores `/RL HIGHEST`).
    A guest probe reads each token's integrity level and elevation.
    The ledger then needs `native-shell-unelevated` (shell at medium, 0x2000, not elevated, from the package).
-   It also needs `native-engine-elevated` (the `--purpose install` engine at high, 0x3000, elevated, for the shell's own user, from the package).
+   It also needs `native-engine-elevated` (the engine that serves, or can serve, the install session: `--then-install` or `--purpose install`, at high, 0x3000, elevated, for the shell's own user, from the package).
    The single-instance check must find exactly one `Wootc.Shell.exe` from that package directory and no Wails app.
    A native run also needs a `native-shell` assertion, so the ledger never records a native green as a Wails one.
 

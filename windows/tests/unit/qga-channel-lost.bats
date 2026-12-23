@@ -332,7 +332,7 @@ source "$REPO_ROOT/tests/e2e/lib/gui-native.sh"
 if [ "${STANDARD_USER:=true}" = true ]; then source "$REPO_ROOT/tests/e2e/lib/standard-user.sh"; fi
 SCRIPT_DIR="$REPO_ROOT/tests/e2e" RUN_ID=run-1 IMAGE_REF=img
 drive_directive_id=0123456789abcdef0123456789abcdef
-GUI_FRONTEND=native NATIVE_UNELEVATED=0 FIRMWARE_DB="" GUI_PROCESS=Wootc.Shell NATIVE_INSTALLER=inno single_out=""
+GUI_FRONTEND=native NATIVE_UNELEVATED=0 FIRMWARE_DB="${FIRMWARE_DB:-}" GUI_PROCESS=Wootc.Shell NATIVE_INSTALLER=inno single_out=""
 GUI_NATIVE_SHELL_UNELEVATED_PROVEN=true GUI_NATIVE_ENGINE_ELEVATED_PROVEN=true
 STANDARD_USER_PROMPTS=1 STANDARD_USER_SID=S
 passes=0
@@ -356,6 +356,7 @@ infra_fail() { echo "INFRA $*"; }
 fail() { echo "PRODUCT $*"; }
 product_pass() { echo "PROVEN $1"; }
 product_fail() { echo "PRODUCT $*"; }
+secure_boot_refusal_verdict() { echo "REFUSAL $1"; exit 0; }
 freeze_frame() { :; }; gui_mok_guide_check() { :; }; gui_native_drive_timeout_guest() { :; }
 info() { echo "INFO $*"; }; warn() { echo "WARN $*"; }; pass() { echo "OK $*"; }
 vm_screendump() { echo "SHOT $1" >> "$CALLS"; }
@@ -377,8 +378,9 @@ exit_record() {
 # Run 51102368044 waited 30 minutes on a report from the start of the plan
 # check: the engine that refused had taken the drive channel with it.
 @test "a recorded engine refusal ends the drive loop at once with its text" {
-    for state in "$(drive_report launchpad false)" ""; do
-        drive_loop STATE="$state" RECORD="$(exit_record plan-refused 'no room 5%\n::error::x wootc-test-123!')" PASSES=9
+    # An administrator's engine is shared too (#627).
+    for run in "true $(drive_report launchpad false)" "true " "false $(drive_report launchpad false)" "false "; do
+        drive_loop STANDARD_USER="${run%% *}" STATE="${run#* }" RECORD="$(exit_record plan-refused 'no room 5%\n::error::x wootc-test-123!')" PASSES=9
         [ "$status" -eq 1 ]
         [[ "$output" != *ABORTED* && "$output" != *CONTINUED* && "$output" != *INFRA* ]]
         [[ "$output" != *'wootc-test-123!'* ]]
@@ -386,7 +388,7 @@ exit_record() {
         [[ "$(grep '^PRODUCT' <<< "$output")" == *plan-refused*'no room 5%'*'(removed)'* ]]
         [ "$(grep -c '^::' <<< "$output")" -eq 1 ]
         [[ "$(grep '^::warning::' <<< "$output")" == *plan-refused*'no room 5%25'*'(removed)'* ]]
-        [ "$(grep -cE '^SHOT standard-user-' "$CALLS")" -eq 1 ]
+        [ "$(grep -cE '^SHOT native-engine-exit$' "$CALLS")" -eq 1 ]
         [ "$(tail -1 "$CALLS")" = CAPTURE ]
     done
 }
@@ -419,15 +421,26 @@ exit_record() {
     [[ "$(grep '^::warning::GUI drive timeout:' <<< "$output")" == *'engine exit record'*ready* ]]
 }
 
-@test "the done screen wins over an exit record, and other runs never read one" {
+@test "the done screen wins over an exit record" {
     drive_loop STATE="$(drive_report done true)" RECORD="$(exit_record confirmed 'closed at restart')"
     [ "$status" -eq 0 ]
     [[ "$output" == *CONTINUED* && "$output" != *PRODUCT* ]]
     [ "$(grep -c '^RECORD$' "$CALLS")" -eq 0 ]
-    drive_loop STANDARD_USER=false STATE="$(drive_report launchpad false)" RECORD="$(exit_record plan-refused x)"
+}
+
+# The Secure Boot refusal cell passes on the refusal itself, and the shared
+# engine takes the drive channel with it: the record carries the sentence.
+@test "a recorded plan refusal is the Secure Boot refusal cell's verdict, a failure is not" {
+    long="$(printf 'x%.0s' {1..450}) end"
+    drive_loop STANDARD_USER=false FIRMWARE_DB=none STATE="$(drive_report launchpad false)" \
+        RECORD="$(exit_record plan-refused "$long")" PASSES=9
+    [ "$status" -eq 0 ]
+    grep -qx "REFUSAL $long" <<< "$output"
+    [[ "$output" != *PRODUCT* && "$output" != *ABORTED* ]]
+    drive_loop STANDARD_USER=false FIRMWARE_DB=none STATE="$(drive_report launchpad false)" \
+        RECORD="$(exit_record handshake 'pipe broke')" PASSES=9
     [ "$status" -eq 1 ]
-    [ "$(grep -c '^RECORD$' "$CALLS")" -eq 0 ]
-    [[ "$output" != *PRODUCT* && "$output" != *'exit record'* ]]
+    [[ "$output" == *PRODUCT*handshake* && "$output" != *REFUSAL* ]]
 }
 
 @test "the timeout calls a report rejected only when the last read was rejected" {
@@ -445,7 +458,7 @@ from pathlib import Path
 import sys
 source = Path(sys.argv[1]).read_text()
 start = source.index('        # Narrate progress:')
-print(source[start:source.index("        # A standard account's plan check", start)])
+print(source[start:source.index("        # The first plan check uses", start)])
 PYBLOCK
     run env NARRATE="$BATS_TEST_TMPDIR/narrate.sh" bash -c '
 set -Eeuo pipefail

@@ -3240,7 +3240,7 @@ New-Item -ItemType Directory -Force -Path C:\wootc\install | Out-Null
 Copy-WootcStatusCLI -SourceDirectory "\\host.lan\Data" -Destination "C:\wootc\wootc.exe"
 foreach ($f in "deployer-vmlinuz","deployer-initramfs.img","shimx64.efi","grubx64.efi","mmx64.efi","wubildr.efi","mirror.txt","SHA256SUMS","SHA256SUMS.sig","shim-authorities.json") { if (Test-Path "\\host.lan\Data\$f") { Copy-Item "\\host.lan\Data\$f" "C:\wootc\install\$f" -Force } }
 Remove-Item C:\wootc\e2e-drive.json,C:\wootc\e2e-drive-state.json,C:\wootc\e2e-ready.json -Force -ErrorAction SilentlyContinue
-'"$([ "${STANDARD_USER:-false}" != true ] || standard_user_exit_record_clear_ps)"'
+'"$(gui_native_exit_record_clear_ps)"'
 '"$(gui_storage_stage_ps)"'
 '"$gui_launch_ps"'
 Write-Output ("launch target: " + $launch)
@@ -3620,12 +3620,17 @@ Write-Output 'gui-install-directive-written'" 2>/dev/null); then
             sleep 2
         done
 
-        # A standard account's one engine takes the drive channel with it when
-        # its install session ends, so the last report goes stale. Its own
+        # The shared engine takes the drive channel with it when its install
+        # session ends, so the last report goes stale. Its own
         # record says why: stop on a refusal or a failure (run 51102368044
         # waited 30 minutes). gui-drive-receipt.py writes canonical JSON, so
         # this text can only be the screen field.
-        if [ "$STANDARD_USER" = true ] && [[ "$drive_state" != *'"screen":"done"'* ]] && ! standard_user_exit_record_ok; then
+        if [[ "$drive_state" != *'"screen":"done"'* ]] && ! gui_native_exit_record_ok; then
+            # Firmware db cell 'none': the refused plan is the pass.
+            if [ "$FIRMWARE_DB" = none ] && [ "$GUI_NATIVE_EXIT_STAGE" = plan-refused ]; then
+                secure_boot_refusal_verdict "$GUI_NATIVE_EXIT_TEXT"
+            fi
+            gui_native_exit_record_report
             capture_vm_diagnostics
             exit 1
         fi
@@ -3762,8 +3767,8 @@ Write-Output 'gui-install-directive-written'" 2>/dev/null); then
             fi
             last_hint="$hint_now"
         fi
-        # A standard account's plan check uses the engine that the first
-        # password started (#294). Answer a second prompt all the same: the
+        # The first plan check uses the engine that the first password
+        # started (#294). Answer a second prompt all the same: the
         # count then fails the run instead of a timeout.
         if [ "$STANDARD_USER" = true ]; then standard_user_answer_uac; fi
         # Until both are proven: the shell at medium integrity and the

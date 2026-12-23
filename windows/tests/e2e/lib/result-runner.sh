@@ -75,8 +75,9 @@ wootc_report_drive_timeout() {
         line+="; rejected=$6 bytes, $(wootc_annotation_field "${7:-unknown reason}")"
     fi
     if [ "${STANDARD_USER:-false}" = true ]; then
-        line+="; UAC prompts=${STANDARD_USER_PROMPTS:-0}; shell-medium=${GUI_NATIVE_SHELL_UNELEVATED_PROVEN:-false}; engine-elevated=${GUI_NATIVE_ENGINE_ELEVATED_PROVEN:-false}; engine exit record ${STANDARD_USER_EXIT_RECORD:-absent}"
+        line+="; UAC prompts=${STANDARD_USER_PROMPTS:-0}; shell-medium=${GUI_NATIVE_SHELL_UNELEVATED_PROVEN:-false}; engine-elevated=${GUI_NATIVE_ENGINE_ELEVATED_PROVEN:-false}"
     fi
+    line+="; engine exit record ${GUI_NATIVE_EXIT_RECORD:-absent}"
     printf '::warning::GUI drive timeout: %s\n' "$line"
 }
 

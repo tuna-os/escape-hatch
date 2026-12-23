@@ -29,10 +29,10 @@ source "$(dirname "${BASH_SOURCE[0]}")/msix.sh"
 #   1  the default. launch-gui.cmd runs from a /RL LIMITED task as the
 #      autologged administrator, so the shell starts at medium integrity, as a
 #      real user's does. The shell asks for the engine with ShellExecute
-#      "runas" once per session (startup, then one install-purpose session per
-#      plan check); ConsentPromptBehaviorAdmin=0 elevates each of those without
-#      a prompt. A standard account's check engine also serves its first
-#      install session (engine-handoff below). gui_native_observe_integrity records both levels.
+#      "runas" at startup. That engine also serves the first plan check and
+#      install (engine-handoff below); a later plan check starts a new one.
+#      ConsentPromptBehaviorAdmin=0 elevates each of those without a prompt.
+#      gui_native_observe_integrity records both levels.
 #   0  the earlier mode: a /RL HIGHEST task, so the shell itself is elevated.
 # Neither mode proves interactive consent on the secure desktop.
 #
@@ -48,6 +48,10 @@ GUI_NATIVE_COPY_BUDGET="${GUI_NATIVE_COPY_BUDGET:-900}"
 GUI_NATIVE_SHELL_UNELEVATED_PROVEN=false
 GUI_NATIVE_ENGINE_ELEVATED_PROVEN=false
 GUI_NATIVE_INTEGRITY_LAST=""
+# What the last read of the engine's exit record gave, for the timeout warning:
+# absent, unreadable, or its stage.
+# shellcheck disable=SC2034 # read by lib/result-runner.sh
+GUI_NATIVE_EXIT_RECORD=absent
 
 # Where launch-gui.cmd lives. C:\wootc carries the installer-state ACL
 # (SYSTEM and Administrators only, tests/e2e/state-trust.ps1). A /RL LIMITED
@@ -410,8 +414,8 @@ Write-Output "native-package-installed"' 2>&1) || true
 # PowerShell that prints one line per Wootc.Shell.exe and wootc-engine.exe:
 #   native-integrity: role=<shell|engine-install|engine-handoff|engine-config> pid=N rid=0x2000 elevated=0 sid=S-... path=...
 # rid is the token's mandatory integrity level (0x2000 medium, 0x3000 high);
-# engine-handoff is a standard account's check engine, which also serves one
-# install session (--then-install, ADR 0006).
+# engine-handoff is the check's engine, which also serves one install session
+# (--then-install, ADR 0006).
 # elevated is TokenElevation. An unreadable token prints error=... instead.
 gui_native_integrity_ps() {
     cat <<'PS'
@@ -507,14 +511,16 @@ gui_native_shell_unelevated_proven() {
         | grep -qiE "^native-integrity: role=shell pid=[0-9]+ rid=0x2000 elevated=0 sid=S-1-5-21-[0-9-]+ path=$(gui_native_integrity_path_re 'Wootc\.Shell\.exe')$"
 }
 
-# Positive evidence only: an install-purpose engine from the installed
-# package, at high integrity (0x3000), elevated, for the shell's own user.
+# Positive evidence only: an engine that serves, or can serve, the install
+# session, from the installed package, at high integrity (0x3000), elevated,
+# for the shell's own user. engine-handoff has that role from the check on, so
+# it does not prove that the install session is open.
 gui_native_engine_elevated_proven() {
     local out="${1//$'\r'/}" sid
     printf '%s\n' "$out" | grep -qx 'native-integrity-done' || return 1
     sid=$(gui_native_integrity_shell_sid "$out") || return 1
-    printf '%s\n' "$out" | grep '^native-integrity: role=engine-install ' \
-        | grep -qiE "^native-integrity: role=engine-install pid=[0-9]+ rid=0x3000 elevated=1 sid=${sid} path=$(gui_native_integrity_path_re 'wootc-engine\.exe')$"
+    printf '%s\n' "$out" | grep -E '^native-integrity: role=engine-(install|handoff) ' \
+        | grep -qiE "^native-integrity: role=engine-(install|handoff) pid=[0-9]+ rid=0x3000 elevated=1 sid=${sid} path=$(gui_native_integrity_path_re 'wootc-engine\.exe')$"
 }
 
 # Samples the shell's and the install engine's integrity until each is
@@ -542,7 +548,7 @@ gui_native_observe_integrity() {
         fi
     elif [ "$GUI_NATIVE_ENGINE_ELEVATED_PROVEN" = false ] && gui_native_engine_elevated_proven "$out"; then
         GUI_NATIVE_ENGINE_ELEVATED_PROVEN=true
-        product_pass native-engine-elevated "The install-session wootc-engine.exe runs elevated at high integrity (0x3000) for the shell's own user, through runas with ConsentPromptBehaviorAdmin=0"
+        product_pass native-engine-elevated "The wootc-engine.exe that serves, or can serve, the install session runs elevated at high integrity (0x3000) for the shell's own user, through runas with ConsentPromptBehaviorAdmin=0"
     fi
     # Checklist item 4: the path regex above already demands the package
     # folder under WindowsApps, so the same proof is the item's proof.
@@ -551,6 +557,67 @@ gui_native_observe_integrity() {
         msix_item PASS 4 "wootc-engine.exe ran elevated (high integrity) from the package folder under C:\\Program Files\\WindowsApps\\EscapeHatch.EscapeHatch_*; the shell started unelevated"
         product_pass msix-item-4 "MSIX checklist item 4: the elevated engine runs from the package folder (runas, ConsentPromptBehaviorAdmin=0; no secure-desktop prompt)"
     fi
+}
+
+# PowerShell that removes the exit record of an earlier run. It runs before the
+# app starts, and so before the install directive: a failure this run's engine
+# records in between is kept.
+gui_native_exit_record_clear_ps() {
+    printf '%s\n' 'Remove-Item -LiteralPath C:\wootc\e2e-engine-exit.json -Force -ErrorAction SilentlyContinue'
+}
+
+# Validates the engine's exit record (app/native_exit_record.go) on stdin.
+# Prints its stage and, on a second line, its error text in one line.
+gui_native_exit_record_parse() {
+    python3 -c 'import json, re, sys
+raw = sys.stdin.buffer.read(16385)
+value = json.loads(raw.decode("utf-8")) if len(raw) <= 16384 else None
+fields = {"schemaVersion", "session", "stage", "error", "at"}
+stages = {"waiting", "connected", "handshake", "ready", "plan-refused", "plan-granted", "confirmed", "ended"}
+if (not isinstance(value, dict) or set(value) != fields
+        or type(value["schemaVersion"]) is not int or value["schemaVersion"] != 1
+        or any(type(value[key]) is not str for key in fields - {"schemaVersion"})
+        or not re.fullmatch("[0-9a-f]{32}", value["session"]) or value["stage"] not in stages):
+    sys.exit(1)
+text = "".join(c if c.isprintable() else " " for c in value["error"])
+if value["stage"] == "plan-refused" and not text.strip():
+    text = "no reason recorded"
+sys.stdout.buffer.write((value["stage"] + "\n" + " ".join(text.split())[:1000]).encode("utf-8"))' 2>/dev/null
+}
+
+# Reads the exit record of the --then-install engine. Returns 1 only when it
+# holds a refusal or a failure; GUI_NATIVE_EXIT_STAGE and GUI_NATIVE_EXIT_TEXT
+# then say which. No record, or one that cannot be read, is no verdict: the
+# caller goes on to its own deadline.
+gui_native_exit_record_ok() {
+    local raw parsed rc=0
+    GUI_NATIVE_EXIT_STAGE="" GUI_NATIVE_EXIT_TEXT=""
+    raw=$(WOOTC_QGA_CALL_TIMEOUT=15 qga_read 'C:\wootc\e2e-engine-exit.json' 2>/dev/null) || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        # A timeout or a dead channel says nothing about the file.
+        case "$rc" in
+            124|"${WOOTC_QGA_TRANSPORT_EXIT:-42}") GUI_NATIVE_EXIT_RECORD=unreadable ;;
+            *) GUI_NATIVE_EXIT_RECORD=absent ;;
+        esac
+        return 0
+    fi
+    if ! parsed=$(printf '%s' "$raw" | gui_native_exit_record_parse); then
+        GUI_NATIVE_EXIT_RECORD=unreadable
+        return 0
+    fi
+    GUI_NATIVE_EXIT_STAGE="${parsed%%$'\n'*}"
+    # shellcheck disable=SC2034 # read by lib/result-runner.sh
+    GUI_NATIVE_EXIT_RECORD="stage=$GUI_NATIVE_EXIT_STAGE"
+    [ "$parsed" != "$GUI_NATIVE_EXIT_STAGE" ] || return 0
+    GUI_NATIVE_EXIT_TEXT=$(wootc_redact_fixture_password "${parsed#*$'\n'}")
+    return 1
+}
+
+# Fails the run with what gui_native_exit_record_ok found.
+gui_native_exit_record_report() {
+    fail "the engine's install session ended at stage $GUI_NATIVE_EXIT_STAGE: $GUI_NATIVE_EXIT_TEXT"
+    printf '::warning::Engine exit record: stage=%s; error=%s\n' "$GUI_NATIVE_EXIT_STAGE" "$(wootc_annotation_field "$GUI_NATIVE_EXIT_TEXT")"
+    vm_screendump "native-engine-exit" || true
 }
 
 # PowerShell that says what the guest runs when the drive loop times out.
