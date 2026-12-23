@@ -43,7 +43,7 @@
  * Runs after app.js and write-medium.js and reads their script-scope state
  * (guidedModel, guidedPicker, inspect, build, ...). Quick mode is only
  * offered by a guided, buildable deployment, on the bare URL or on a link
- * naming only a TunaOS image (index.html's TBOX_QUICK_IMAGE, as tunaos.org
+ * naming only a TunaOS image (quick-init.js's TBOX_QUICK_IMAGE, as tunaos.org
  * links), which opens on that desktop and base. Any other query parameter
  * (a share link, ?customize=1, a test preset), or an image this view does
  * not offer, opens the full builder unchanged. */
