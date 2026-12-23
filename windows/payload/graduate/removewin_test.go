@@ -82,6 +82,15 @@ const (
 	mBridge = "8:3 /var/home/alice/Documents ntfs3 /dev/vda3"
 )
 
+// rwBridgeUnits are the units that deploy.sh enables and that cannot start
+// without the Windows drive, with the target that wants each one.
+var rwBridgeUnits = map[string]string{
+	"wootc-games-overlay.service":      "multi-user.target",
+	"wootc-firstboot-evidence.service": "multi-user.target",
+	"wootc-passthrough.service":        "multi-user.target",
+	"wootc-host-bind.service":          "local-fs.target",
+}
+
 func newRWFixture(t *testing.T) *rwFixture {
 	fx := &rwFixture{t: t, root: t.TempDir(), now: time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)}
 	fx.parts = []part{
@@ -112,7 +121,7 @@ func newRWFixture(t *testing.T) *rwFixture {
 	writeFile(t, fx.path("esp/EFI/wootc/phase2-vmlinuz"), []byte("k"))
 	writeFile(t, fx.path("esp/EFI/wootc/native-vmlinuz"), []byte("k"))
 	// The deployer installs the bridge units as files in /etc (deploy.sh).
-	for unit, target := range map[string]string{"wootc-passthrough.service": "multi-user.target", "wootc-host-bind.service": "local-fs.target"} {
+	for unit, target := range rwBridgeUnits {
 		writeFile(t, fx.path("etc/systemd/system/"+unit), []byte("[Unit]\n"))
 		os.MkdirAll(fx.path("etc/systemd/system/"+target+".wants"), 0o755)
 		os.Symlink("../"+unit, fx.path("etc/systemd/system/"+target+".wants/"+unit))
@@ -654,9 +663,9 @@ func TestRemoveWindowsMasksBridgeUnitsInstalledInEtc(t *testing.T) {
 	if err := fx.r.run(true); !errors.Is(err, errRebootRequired) {
 		t.Fatalf("first run: %v", err)
 	}
-	for _, unit := range []string{"wootc-passthrough.service", "wootc-host-bind.service"} {
+	for unit := range rwBridgeUnits {
 		if dst, err := os.Readlink(fx.path("etc/systemd/system/" + unit)); err != nil || dst != "/dev/null" {
-			t.Fatalf("%s not masked: %q %v", unit, dst, err)
+			t.Errorf("%s not masked: %q %v", unit, dst, err)
 		}
 	}
 	if links, _ := filepath.Glob(fx.path("etc/systemd/system/*.wants/wootc-*")); len(links) != 0 {
@@ -665,6 +674,52 @@ func TestRemoveWindowsMasksBridgeUnitsInstalledInEtc(t *testing.T) {
 	// Retiring again (a retried run) is harmless.
 	if err := fx.r.retireUnit("wootc-passthrough.service"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A unit that requires a masked unit can never start again. So detach must
+// also retire each unit that needs a bridge unit, and must do it first: the
+// unit then never depends on a masked one, also when detach stops halfway.
+func TestDetachRetiresEveryUnitThatNeedsABridgeUnit(t *testing.T) {
+	fx := newRWFixture(t)
+	fx.r.Drive = true
+	if err := fx.r.run(true); !errors.Is(err, errRebootRequired) {
+		t.Fatalf("first run: %v", err)
+	}
+	masked := map[string]int{}
+	for i, c := range callsOf(fx, "systemctl mask") {
+		masked[strings.TrimPrefix(c, "systemctl mask ")] = i
+	}
+	files, err := filepath.Glob("../migration/*.service")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no units to check: %v %v", files, err)
+	}
+	needs := 0
+	for _, file := range files {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		unit := filepath.Base(file)
+		for _, line := range strings.Split(string(data), "\n") {
+			key, value, _ := strings.Cut(line, "=")
+			if key != "Requires" && key != "Requisite" && key != "BindsTo" {
+				continue
+			}
+			for _, dep := range strings.Fields(value) {
+				at, gone := masked[dep]
+				if !gone {
+					continue
+				}
+				needs++
+				if own, ok := masked[unit]; !ok || own > at {
+					t.Errorf("%s has %s, but is not retired before %s", unit, line, dep)
+				}
+			}
+		}
+	}
+	if needs == 0 {
+		t.Fatal("found no unit that needs a bridge unit")
 	}
 }
 

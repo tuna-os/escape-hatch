@@ -222,8 +222,9 @@ goes for good.
   Documents. It does not change Linux files. If the copy fails,
   the removal stops, and Windows stays.
 - After the confirmation, it copies each bridged folder into Linux. It turns
-  off the bridge, drops `wootc.host_uuid=` from the native entry, and puts the
-  Linux firmware entry first. Then the computer restarts.
+  off the bridge and the units that need it (the mounts of adopted games and
+  the first-boot evidence), drops `wootc.host_uuid=` from the native entry, and
+  puts the Linux firmware entry first. Then the computer restarts.
 - On a boot without Windows, it deletes C: and the MSR in one GPT write. This
   is the commit point. It identifies each partition by the room receipt and
   by its GPT type. It refuses a partition that is in use.

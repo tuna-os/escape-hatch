@@ -884,6 +884,16 @@ func contains(xs []string, x string) bool {
 	return false
 }
 
+// bridgeUnits need the Windows drive and are turned off for good at detach. A
+// unit that requires another one comes before it: it could never start again
+// once the other one is masked.
+var bridgeUnits = []string{
+	"wootc-games-overlay.service",
+	"wootc-firstboot-evidence.service",
+	"wootc-passthrough.service",
+	"wootc-host-bind.service",
+}
+
 // detachArm turns off the bridge, lets wootc-esp-sync write a native entry
 // without wootc.host_uuid= (it reads the stage), and puts the Linux entry
 // first in the firmware boot order. Windows stays bootable.
@@ -902,7 +912,7 @@ func (r *removeWindows) detachArm(s *rwState) (string, error) {
 	if err := r.refuseForGames(len(open) > 0); err != nil {
 		return "", err
 	}
-	for _, unit := range []string{"wootc-passthrough.service", "wootc-host-bind.service"} {
+	for _, unit := range bridgeUnits {
 		if err := r.retireUnit(unit); err != nil {
 			return "", fmt.Errorf("turn off %s: %w", unit, err)
 		}
