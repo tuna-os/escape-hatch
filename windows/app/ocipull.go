@@ -21,9 +21,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -79,6 +81,39 @@ func registryRef(imageRef string) (host, repo, ref string, err error) {
 // ociHTTPClient makes a pull's client, swappable so tests can reach a
 // local TLS registry.
 var ociHTTPClient = func() *http.Client { return &http.Client{Timeout: 0} }
+
+// blobAttempts is how often one blob is requested in total. blobRetryPause is
+// the wait before the second request; it doubles after that. Tests shorten it.
+const blobAttempts = 3
+
+var blobRetryPause = 2 * time.Second
+
+// httpStatusError is a registry answer other than 200.
+type httpStatusError struct {
+	path string
+	code int
+}
+
+func (e *httpStatusError) Error() string { return fmt.Sprintf("GET %s: HTTP %d", e.path, e.code) }
+
+// bodyError is a blob body that broke off: the rest never arrived.
+type bodyError struct{ err error }
+
+func (e *bodyError) Error() string { return e.err.Error() }
+func (e *bodyError) Unwrap() error { return e.err }
+
+// transientBlobError reports whether another request can succeed: a transport
+// error, a body that ended early, HTTP 429 or HTTP 5xx. A digest mismatch,
+// any other answer and a local file error are final.
+func transientBlobError(err error) bool {
+	var status *httpStatusError
+	if errors.As(err, &status) {
+		return status.code == http.StatusTooManyRequests || status.code >= 500
+	}
+	var transport *url.Error
+	var body *bodyError
+	return errors.As(err, &transport) || errors.As(err, &body)
+}
 
 // ociPuller carries one pull's registry session (anonymous bearer token).
 type ociPuller struct {
@@ -165,7 +200,7 @@ func (p *ociPuller) get(ctx context.Context, path, accept string) (*http.Respons
 	}
 	if resp.StatusCode != http.StatusOK {
 		resp.Body.Close()
-		return nil, fmt.Errorf("GET %s: HTTP %d", path, resp.StatusCode)
+		return nil, &httpStatusError{path: path, code: resp.StatusCode}
 	}
 	return resp, nil
 }
@@ -207,7 +242,8 @@ func (p *ociPuller) fetchManifest(ctx context.Context, ref string) ([]byte, stri
 // writeBlob streams one blob into blobs/sha256/<hex>, verifying the digest as
 // it writes. An existing file of the right size is trusted (its name IS its
 // checksum — an earlier verified download) so an interrupted pull resumes
-// instead of starting over.
+// instead of starting over. A network fault is retried from byte zero, at most
+// blobAttempts requests in total; tick never counts a byte twice.
 func (p *ociPuller) writeBlob(ctx context.Context, blobDir string, d ociDescriptor, tick func(delta int64)) error {
 	hexPart, ok := strings.CutPrefix(d.Digest, "sha256:")
 	if !ok {
@@ -218,6 +254,50 @@ func (p *ociPuller) writeBlob(ctx context.Context, blobDir string, d ociDescript
 		tick(d.Size)
 		return nil
 	}
+	// The furthest byte that tick knows of, over all attempts.
+	var ticked int64
+	progress := func(written int64) {
+		if written > ticked {
+			tick(written - ticked)
+			ticked = written
+		}
+	}
+	pause, renewed := blobRetryPause, false
+	for attempt := 1; ; attempt++ {
+		err := p.fetchBlob(ctx, final, d, progress)
+		if err == nil {
+			return nil
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if attempt == blobAttempts {
+			return err
+		}
+		// A registry token can expire during a long download.
+		var status *httpStatusError
+		if errors.As(err, &status) && status.code == http.StatusUnauthorized && !renewed {
+			renewed = true
+			if err := p.authorize(ctx); err != nil {
+				return err
+			}
+			continue
+		}
+		if !transientBlobError(err) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(pause):
+		}
+		pause *= 2
+	}
+}
+
+// fetchBlob is one attempt of writeBlob. progress gets the bytes that this
+// attempt has written so far.
+func (p *ociPuller) fetchBlob(ctx context.Context, final string, d ociDescriptor, progress func(written int64)) error {
 	resp, err := p.get(ctx, "blobs/"+d.Digest, "")
 	if err != nil {
 		return err
@@ -241,7 +321,7 @@ func (p *ociPuller) writeBlob(ctx context.Context, blobDir string, d ociDescript
 				return werr
 			}
 			written += int64(n)
-			tick(int64(n))
+			progress(written)
 		}
 		if rerr == io.EOF {
 			break
@@ -249,7 +329,7 @@ func (p *ociPuller) writeBlob(ctx context.Context, blobDir string, d ociDescript
 		if rerr != nil {
 			f.Close()
 			os.Remove(tmp)
-			return rerr
+			return &bodyError{rerr}
 		}
 	}
 	if err := f.Close(); err != nil {
@@ -258,7 +338,12 @@ func (p *ociPuller) writeBlob(ctx context.Context, blobDir string, d ociDescript
 	}
 	if got := "sha256:" + hex.EncodeToString(h.Sum(nil)); got != d.Digest {
 		os.Remove(tmp)
-		return fmt.Errorf("blob %s downloaded as %s — refusing corrupted or tampered content", d.Digest, got)
+		err := fmt.Errorf("blob %s downloaded as %s — refusing corrupted or tampered content", d.Digest, got)
+		if written < d.Size {
+			// A body without a length can end early without a read error.
+			return &bodyError{err}
+		}
+		return err
 	}
 	if d.Size >= 0 && written != d.Size {
 		os.Remove(tmp)

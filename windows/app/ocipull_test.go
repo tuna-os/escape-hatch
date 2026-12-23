@@ -5,12 +5,15 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestRegistryRef(t *testing.T) {
@@ -230,4 +233,228 @@ func TestPullImageToOCILayout(t *testing.T) {
 			t.Errorf("incomplete blobs left after a refused pull: %v", parts)
 		}
 	})
+}
+
+// blobRegistry serves a one-layer image. respond answers the layer's nth
+// request (from 1); a registry token is good for the requests that authorized
+// says, and all of them when it is nil.
+type blobRegistry struct {
+	image      string
+	total      int64
+	layer      []byte
+	respond    func(w http.ResponseWriter, n int)
+	authorized func(token string) bool
+
+	requests, tokens int
+}
+
+func newBlobRegistry(t *testing.T) *blobRegistry {
+	t.Helper()
+	digestOf := func(b []byte) string {
+		s := sha256.Sum256(b)
+		return "sha256:" + hex.EncodeToString(s[:])
+	}
+	// Larger than one read of writeBlob, so a cut body has progress to undo.
+	r := &blobRegistry{layer: []byte(strings.Repeat("layer-bytes-here", 200_000))}
+	config := []byte(`{"architecture":"amd64","os":"linux"}`)
+	manifest, err := json.Marshal(map[string]any{
+		"schemaVersion": 2, "mediaType": mtOCIManifest,
+		"config": map[string]any{"digest": digestOf(config), "size": len(config)},
+		"layers": []map[string]any{{"digest": digestOf(r.layer), "size": len(r.layer)}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.total = int64(len(config) + len(r.layer))
+	var srv *httptest.Server
+	srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		token := strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer ")
+		switch {
+		case req.URL.Path == "/v2/":
+			w.Header().Set("Www-Authenticate", `Bearer realm="`+srv.URL+`/token",service="test"`)
+			w.WriteHeader(http.StatusUnauthorized)
+		case req.URL.Path == "/token":
+			r.tokens++
+			json.NewEncoder(w).Encode(map[string]string{"token": "tok" + strconv.Itoa(r.tokens)})
+		case strings.Contains(req.URL.Path, "/manifests/"):
+			w.Write(manifest)
+		case strings.HasSuffix(req.URL.Path, digestOf(config)):
+			w.Write(config)
+		default:
+			r.requests++
+			if r.authorized != nil && !r.authorized(token) {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			r.respond(w, r.requests)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	r.image = strings.TrimPrefix(srv.URL, "https://") + "/org/img:v1"
+
+	client, pause := ociHTTPClient, blobRetryPause
+	ociHTTPClient, blobRetryPause = srv.Client, time.Millisecond
+	t.Cleanup(func() { ociHTTPClient, blobRetryPause = client, pause })
+	return r
+}
+
+// cut sends the first half of the layer and drops the connection.
+func (r *blobRegistry) cut(w http.ResponseWriter) {
+	w.Header().Set("Content-Length", strconv.Itoa(len(r.layer)))
+	w.Write(r.layer[:len(r.layer)/2])
+	w.(http.Flusher).Flush()
+	panic(http.ErrAbortHandler)
+}
+
+// pull downloads the image and checks what holds for every download: the
+// progress never goes back or past the total, and no .part file is left.
+func (r *blobRegistry) pull(t *testing.T, ctx context.Context) (done int64, err error) {
+	t.Helper()
+	dest := t.TempDir()
+	_, _, err = pullImageToOCILayout(ctx, r.image, dest, func(d, total int64) {
+		if d < done || d > total || total != r.total {
+			t.Errorf("progress went from %d to %d of %d, image has %d", done, d, total, r.total)
+		}
+		done = d
+	})
+	if parts, _ := filepath.Glob(filepath.Join(dest, "blobs", "sha256", "*.part")); len(parts) != 0 {
+		t.Errorf("incomplete blobs left: %v", parts)
+	}
+	return done, err
+}
+
+func TestBlobDownloadSurvivesOneNetworkFault(t *testing.T) {
+	faults := map[string]func(*blobRegistry, http.ResponseWriter){
+		"connection dropped in the body": func(r *blobRegistry, w http.ResponseWriter) { r.cut(w) },
+		"connection dropped before an answer": func(*blobRegistry, http.ResponseWriter) {
+			panic(http.ErrAbortHandler)
+		},
+		"body without a length that ends early": func(r *blobRegistry, w http.ResponseWriter) {
+			w.Write(r.layer[:len(r.layer)/2])
+		},
+		"HTTP 503": func(_ *blobRegistry, w http.ResponseWriter) { w.WriteHeader(http.StatusServiceUnavailable) },
+		"HTTP 429": func(_ *blobRegistry, w http.ResponseWriter) { w.WriteHeader(http.StatusTooManyRequests) },
+	}
+	for name, fault := range faults {
+		t.Run(name, func(t *testing.T) {
+			r := newBlobRegistry(t)
+			r.respond = func(w http.ResponseWriter, n int) {
+				if n == 1 {
+					fault(r, w)
+					return
+				}
+				w.Write(r.layer)
+			}
+			done, err := r.pull(t, context.Background())
+			if err != nil {
+				t.Fatalf("pull: %v", err)
+			}
+			if done != r.total {
+				t.Errorf("progress ended at %d, want %d", done, r.total)
+			}
+			if r.requests != 2 {
+				t.Errorf("layer requested %d times, want 2", r.requests)
+			}
+		})
+	}
+}
+
+func TestBlobDownloadStopsAfterThreeAttempts(t *testing.T) {
+	r := newBlobRegistry(t)
+	for name, respond := range map[string]func(http.ResponseWriter, int){
+		"cut":      func(w http.ResponseWriter, _ int) { r.cut(w) },
+		"HTTP 503": func(w http.ResponseWriter, _ int) { w.WriteHeader(http.StatusServiceUnavailable) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			r.requests, r.respond = 0, respond
+			if _, err := r.pull(t, context.Background()); err == nil {
+				t.Fatal("pull succeeded without the layer")
+			}
+			if r.requests != 3 {
+				t.Errorf("layer requested %d times, want 3", r.requests)
+			}
+		})
+	}
+}
+
+func TestBlobDownloadDoesNotRepeatAFinalAnswer(t *testing.T) {
+	r := newBlobRegistry(t)
+	for name, respond := range map[string]func(http.ResponseWriter, int){
+		"wrong bytes": func(w http.ResponseWriter, _ int) {
+			w.Write([]byte(strings.Repeat("evil!-bytes-here", 200_000)))
+		},
+		"HTTP 404": func(w http.ResponseWriter, _ int) { w.WriteHeader(http.StatusNotFound) },
+		"HTTP 403": func(w http.ResponseWriter, _ int) { w.WriteHeader(http.StatusForbidden) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			r.requests, r.respond = 0, respond
+			_, err := r.pull(t, context.Background())
+			if err == nil {
+				t.Fatal("pull succeeded without the layer")
+			}
+			if name == "wrong bytes" && !strings.Contains(err.Error(), "refusing") {
+				t.Errorf("err = %v, want the digest refusal", err)
+			}
+			if r.requests != 1 {
+				t.Errorf("layer requested %d times, want 1", r.requests)
+			}
+		})
+	}
+}
+
+func TestBlobDownloadDoesNotRepeatALocalFileError(t *testing.T) {
+	r := newBlobRegistry(t)
+	r.respond = func(w http.ResponseWriter, _ int) { w.Write(r.layer) }
+	p := &ociPuller{client: ociHTTPClient(), host: strings.TrimSuffix(r.image, "/org/img:v1"), repo: "org/img"}
+	sum := sha256.Sum256(r.layer)
+	d := ociDescriptor{Digest: "sha256:" + hex.EncodeToString(sum[:]), Size: int64(len(r.layer))}
+	missing := filepath.Join(t.TempDir(), "missing")
+	if err := p.writeBlob(context.Background(), missing, d, func(int64) {}); !os.IsNotExist(err) {
+		t.Fatalf("err = %v, want the missing directory", err)
+	}
+	if r.requests != 1 {
+		t.Errorf("layer requested %d times, want 1", r.requests)
+	}
+}
+
+func TestBlobDownloadRenewsAnExpiredTokenOnce(t *testing.T) {
+	r := newBlobRegistry(t)
+	r.respond = func(w http.ResponseWriter, _ int) { w.Write(r.layer) }
+
+	r.authorized = func(token string) bool { return token == "tok2" }
+	if done, err := r.pull(t, context.Background()); err != nil || done != r.total {
+		t.Fatalf("pull with an expired token: %d of %d, %v", done, r.total, err)
+	}
+	if r.requests != 2 || r.tokens != 2 {
+		t.Errorf("%d layer requests and %d tokens, want 2 and 2", r.requests, r.tokens)
+	}
+
+	r.requests, r.tokens = 0, 0
+	r.authorized = func(string) bool { return false }
+	if _, err := r.pull(t, context.Background()); err == nil {
+		t.Fatal("pull succeeded without access")
+	}
+	if r.requests != 2 || r.tokens != 2 {
+		t.Errorf("%d layer requests and %d tokens, want 2 and 2", r.requests, r.tokens)
+	}
+}
+
+func TestBlobDownloadStopsAtOnceWhenCancelled(t *testing.T) {
+	r := newBlobRegistry(t)
+	blobRetryPause = time.Hour
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	r.respond = func(w http.ResponseWriter, _ int) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		time.AfterFunc(50*time.Millisecond, cancel)
+	}
+	start := time.Now()
+	_, err := r.pull(t, ctx)
+	// The engine tells a cancel from a failed install by this error.
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v, want context.Canceled", err)
+	}
+	if r.requests != 1 || time.Since(start) > time.Minute {
+		t.Errorf("layer requested %d times in %s, want once and no pause", r.requests, time.Since(start))
+	}
 }

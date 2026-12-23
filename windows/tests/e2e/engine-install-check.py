@@ -6,9 +6,11 @@ usage: engine-install-check.py refusal <reason> <engine-rc> <helper-rc> <helper-
        engine-install-check.py bundle <bundle.json> <image> <signer>
        engine-install-check.py cmdline <grub.cfg> <image>
        engine-install-check.py one-shot <boot entries>
+       engine-install-check.py failure-reason <state.json> <stderr>
 
 Prints what it saw. Exit status: 0 the claim holds, 3 the product did
 something else, 4 the evidence cannot decide (network, no answer), 2 usage.
+failure-reason gives no verdict: it prints one line and exits 0.
 """
 from collections import Counter
 import json
@@ -124,8 +126,20 @@ def one_shot(path):
                                      f'one-shot {armed.group(1) if armed else "none"}')
 
 
+def failure_reason(state_path, stderr_path):
+    """Why the engine stopped, on one line: its own record, or its last words."""
+    state = read_object(state_path)
+    if state.get('state') == 'failed':
+        parts = [' '.join(str(state.get(key) or '').split()) for key in ('phase', 'error')]
+        if any(parts):
+            return PROVEN, ': '.join(p for p in parts if p)
+    lines = [' '.join(line.split()) for line in read(stderr_path).splitlines() if line.strip()]
+    return PROVEN, lines[-1] if lines else 'the engine gave no reason'
+
+
 COMMANDS = {'refusal': (refusal, 5), 'unchanged': (unchanged, 2), 'bundle': (bundle, 3),
-            'cmdline': (cmdline, 2), 'one-shot': (one_shot, 1)}
+            'cmdline': (cmdline, 2), 'one-shot': (one_shot, 1),
+            'failure-reason': (failure_reason, 2)}
 
 
 def main(argv):

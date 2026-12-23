@@ -343,14 +343,36 @@ Write-Output "entry=$g"
 bcdedit /enum "{fwbootmgr}"' 2>/dev/null | tr -d '\r' > "$1/one-shot.txt" || true
 }
 
+# The engine's own reason for a failed install, for the failure message: one
+# line, no password, at most 600 characters. <state fresh> is false when the
+# state.json of an earlier refusal may still be there.
+engine_install_failure_reason() { # <state fresh>
+    local dir="$ARTIFACT_DIR/engine-install" state="" reason
+    if [ "$1" = true ]; then
+        engine_install_read_state "$dir/install.state.json"
+        state=$(engine_install_redact "$(cat "$dir/install.state.json")")
+    fi
+    printf '%s\n' "$state" > "$dir/install.state.json"
+    reason=$(python3 "$SCRIPT_DIR/engine-install-check.py" failure-reason "$dir/install.state.json" "$dir/install.err") \
+        || reason="its reason could not be read"
+    # Again, now that the JSON is decoded, and before the cut.
+    reason=$(engine_install_redact "$reason")
+    [ "${#reason}" -le 600 ] || reason="${reason:0:597}..."
+    printf '%s' "$reason"
+}
+
 engine_install_right_signer() {
-    local dir="$ARTIFACT_DIR/engine-install" failed=0
+    local dir="$ARTIFACT_DIR/engine-install" failed=0 out state_fresh=false
     local -a args
     step "Engine install: $IMAGE_REF with no --signed-by (the default signer rule)..."
     mapfile -t args < <(engine_install_args "$IMAGE_REF")
+    # The refusal before this one left its state.json.
+    out=$(qga_powershell 'Remove-Item -LiteralPath C:\wootc\state.json -Force -ErrorAction SilentlyContinue
+if (-not (Test-Path -LiteralPath C:\wootc\state.json)) { Write-Output "state-removed" }' 2>/dev/null | tr -d '\r') || true
+    if printf '%s\n' "$out" | grep -qx state-removed; then state_fresh=true; fi
     engine_install_run install "$ENGINE_INSTALL_BUDGET" wootc-engine.exe "${args[@]}" || return 1
     if [ "$ENGINE_INSTALL_RC" != 0 ]; then
-        product_fail "engine-install-armed: wootc-engine.exe install of $IMAGE_REF exited $ENGINE_INSTALL_RC"
+        product_fail "engine-install-armed: wootc-engine.exe install of $IMAGE_REF exited $ENGINE_INSTALL_RC: $(engine_install_failure_reason "$state_fresh")"
         return 1
     fi
     product_pass engine-install-armed "wootc-engine.exe install of $IMAGE_REF exited 0 with the default signer"
