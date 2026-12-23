@@ -6,9 +6,10 @@ import (
 	"strings"
 )
 
-// GPU steering for the Bazzite and Ohio images. Bazzite ships one image per GPU
-// family; the wrong pick is a broken first boot. This check reads the PCI
-// display controllers Windows reports and compares them with the chosen image.
+// GPU steering for the Bazzite, Bluefin, Aurora and Ohio images. They ship
+// separate images for NVIDIA GPUs; the wrong pick is a broken first boot. This
+// check reads the PCI display controllers Windows reports and compares them
+// with the chosen image.
 
 const (
 	bazziteRepoPrefix = "ghcr.io/ublue-os/bazzite"
@@ -83,48 +84,91 @@ func bazziteRefHasOpenDriver(ref string) bool {
 	return strings.Contains(ref, "-nvidia-open") || strings.HasPrefix(ref, bazziteDXNvidiaPrefix)
 }
 
-// catalogOffers reports whether the embedded catalog lists the image. An entry
-// that the shared catalog holds back is not in it.
-func catalogOffers(ref string) bool {
-	for _, image := range embeddedCatalog {
-		if image.ImageRef == ref {
-			return true
-		}
-	}
-	return false
+// nvidiaVariants maps an image without an NVIDIA driver to the image of the
+// same system that has one. Each NVIDIA image here needs Turing or newer.
+var nvidiaVariants = map[string]string{
+	"ghcr.io/projectbluefin/dakota:stable": "ghcr.io/projectbluefin/dakota-nvidia:stable",
+	"ghcr.io/ublue-os/bluefin:stable":      "ghcr.io/ublue-os/bluefin-nvidia-open:stable",
+	"ghcr.io/ublue-os/aurora:stable":       "ghcr.io/ublue-os/aurora-nvidia-open:stable",
 }
 
-// ohioSteeringFindings warns when an Ohio image does not match the NVIDIA GPUs.
-// Ohio has no NVIDIA driver; Ohio (NVIDIA) needs Turing or newer. The warning
-// names Ohio (NVIDIA) only when nvidiaOffered says that the user can pick it.
-func ohioSteeringFindings(ids []uint16, imageRef string, nvidiaOffered bool) []HardwareFinding {
-	if len(ids) == 0 {
+// selectableImages lists the images this installer lets the user pick: the
+// active brand's catalog after the channel, bundle and AllowedImages rules,
+// plus the ones "Show experimental" adds. An unreadable list offers nothing.
+func selectableImages() []Image {
+	root := wootcDir()
+	images, err := imagesAt(root)
+	if err != nil {
 		return nil
 	}
-	repo, _, _ := strings.Cut(imageRef, ":")
-	switch {
-	case repo == ohioNvidiaRepo && !openDriverSupports(ids):
-		return []HardwareFinding{{Severity: HardwareWarning, Subject: "NVIDIA graphics card (older generation)",
-			Detail: "this PC has an NVIDIA card older than the RTX 20 and GTX 16 series. The driver in this image does not support it."}}
-	case repo == ohioRepo:
-		detail := "this PC has an NVIDIA graphics card, but this image has no NVIDIA driver. The desktop can be slow or fail to start."
-		if nvidiaOffered && openDriverSupports(ids) {
-			detail += " Choose Ohio (NVIDIA), " + ohioNvidia + ", instead."
+	untested, err := experimentalImagesAt(root)
+	if err != nil {
+		return images
+	}
+	return append(images, untested...)
+}
+
+// chooseInstead is the sentence that sends the user to another image, by its
+// catalog name. It is empty when the user cannot pick that image.
+func chooseInstead(ref string, selectable []Image) string {
+	for _, image := range selectable {
+		if image.ImageRef != ref {
+			continue
 		}
-		return []HardwareFinding{{Severity: HardwareWarning, Subject: "NVIDIA graphics card", Detail: detail}}
+		if image.Status == "experimental" {
+			return " Choose " + image.Name + " instead. It is an experimental image."
+		}
+		return " Choose " + image.Name + " instead."
+	}
+	return ""
+}
+
+func nvidiaWarning(subject, detail string) []HardwareFinding {
+	return []HardwareFinding{{Severity: HardwareWarning, Subject: subject, Detail: detail}}
+}
+
+// variantSteeringFindings warns when a Bluefin, Aurora or Ohio image does not
+// match the NVIDIA GPUs. The base images have no NVIDIA driver; their NVIDIA
+// images need Turing or newer, so an older GPU gets no suggestion.
+func variantSteeringFindings(ids []uint16, imageRef string, selectable []Image) []HardwareFinding {
+	repo, _, _ := strings.Cut(imageRef, ":")
+	nvidia, isBase := nvidiaVariants[imageRef]
+	if repo == ohioRepo {
+		nvidia, isBase = ohioNvidia, true
+	}
+	if isBase {
+		detail := "this PC has an NVIDIA graphics card, but this image has no NVIDIA driver. The desktop can be slow or fail to start."
+		if openDriverSupports(ids) {
+			detail += chooseInstead(nvidia, selectable)
+		}
+		return nvidiaWarning("NVIDIA graphics card", detail)
+	}
+	isNvidia := repo == ohioNvidiaRepo
+	for _, ref := range nvidiaVariants {
+		isNvidia = isNvidia || imageRef == ref
+	}
+	if isNvidia && !openDriverSupports(ids) {
+		return nvidiaWarning("NVIDIA graphics card (older generation)",
+			"this PC has an NVIDIA card older than the RTX 20 and GTX 16 series. The driver in this image does not support it.")
 	}
 	return nil
 }
 
-// gpuSteeringFindings warns when a Bazzite or Ohio image does not match this
-// PC's NVIDIA GPU. It says nothing for other images and for PCs without NVIDIA.
+// gpuSteeringFindings warns when a Bazzite, Bluefin, Aurora or Ohio image does
+// not match this PC's NVIDIA GPU. It says nothing for other images and for PCs
+// without NVIDIA.
 func gpuSteeringFindings(host HostHardware, imageRef string) []HardwareFinding {
+	return gpuSteeringFindingsFor(host, imageRef, selectableImages())
+}
+
+// gpuSteeringFindingsFor names another image only when selectable lists it.
+func gpuSteeringFindingsFor(host HostHardware, imageRef string, selectable []Image) []HardwareFinding {
 	ids := nvidiaGPUs(host)
 	if len(ids) == 0 {
 		return nil
 	}
 	if !isBazziteRef(imageRef) {
-		return ohioSteeringFindings(ids, imageRef, catalogOffers(ohioNvidia))
+		return variantSteeringFindings(ids, imageRef, selectable)
 	}
 	want := bazziteNvidiaImage(ids)
 	base := imageRef
@@ -143,12 +187,12 @@ func gpuSteeringFindings(host HostHardware, imageRef string) []HardwareFinding {
 			return nil
 		}
 		if open {
-			return []HardwareFinding{{Severity: HardwareWarning, Subject: "NVIDIA graphics card (older generation)",
-				Detail: "this PC has an NVIDIA card older than the RTX 20 and GTX 16 series. The open driver in this image does not support it. Choose Bazzite (NVIDIA Legacy), " + bazziteNvidia + "."}}
+			return nvidiaWarning("NVIDIA graphics card (older generation)",
+				"this PC has an NVIDIA card older than the RTX 20 and GTX 16 series. The open driver in this image does not support it."+chooseInstead(want, selectable))
 		}
-		return []HardwareFinding{{Severity: HardwareWarning, Subject: "NVIDIA graphics card",
-			Detail: "this PC has an NVIDIA RTX 20, GTX 16 or newer card. Bazzite (NVIDIA Open), " + bazziteNvidiaOpen + ", fits it better than the legacy driver in this image."}}
+		return nvidiaWarning("NVIDIA graphics card",
+			"this PC has an NVIDIA RTX 20, GTX 16 or newer card. The open driver fits it better than the legacy driver in this image."+chooseInstead(want, selectable))
 	}
-	return []HardwareFinding{{Severity: HardwareWarning, Subject: "NVIDIA graphics card",
-		Detail: "this PC has an NVIDIA graphics card, but this Bazzite image is for AMD and Intel graphics. It can fail to start the desktop. Choose " + want + " instead."}}
+	return nvidiaWarning("NVIDIA graphics card",
+		"this PC has an NVIDIA graphics card, but this Bazzite image is for AMD and Intel graphics. It can fail to start the desktop."+chooseInstead(want, selectable))
 }
