@@ -144,6 +144,124 @@ func TestRecoveryWithoutVaultRefusesRetry(t *testing.T) {
 	}
 }
 
+// Try again on a finished install must start that system and keep its record.
+// A reset to "armed" would erase the only explanation of the absent vault, and
+// the next Windows start would tell the person to remove a working Linux.
+func TestTryAgainKeepsAFinishedInstall(t *testing.T) {
+	for _, state := range []string{StateDeployed, StateHealthy} {
+		root := t.TempDir()
+		writeStateAt(filepath.Join(root, "state.json"), state, "", "")
+		if err := os.MkdirAll(filepath.Join(root, "install"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		marker := filepath.Join(root, "install", "deployer-started.json")
+		if err := os.WriteFile(marker, []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := recordFirstBootResumeIn(root); err != nil {
+			t.Fatal(err)
+		}
+		started := 0
+		err := tryAgainIn(root, func() error { started++; return nil }, func() error {
+			t.Errorf("state %q: the deployer was armed again", state)
+			return nil
+		})
+		if err != nil || started != 1 {
+			t.Fatalf("state %q: started=%d err=%v", state, started, err)
+		}
+		ls, ok := readStateFrom(filepath.Join(root, "state.json"))
+		if !ok || ls.State != state || !pathExists(marker) || readFirstBootResumesIn(root) != 1 {
+			t.Fatalf("state %q: the retry changed the record: %+v", state, ls)
+		}
+		if state == StateDeployed {
+			if v := EvaluateRecovery(ArmedState{}, pathExists(marker), ls, root); v.Verdict != VerdictDeployed || !v.CanContinue || !v.CanTryAgain {
+				t.Errorf("the next Windows start does not offer the installed system: %+v", v)
+			}
+		}
+	}
+}
+
+func TestTryAgainArmsAnUnfinishedInstallOnlyWithItsVault(t *testing.T) {
+	root := t.TempDir()
+	statePath := filepath.Join(root, "state.json")
+	writeStateAt(statePath, StateFailed, "fisherman", "disk write error")
+	armed := 0
+	try := func(armErr error) error {
+		return tryAgainIn(root, func() error {
+			t.Error("an unfinished install was started as a finished one")
+			return nil
+		}, func() error { armed++; return armErr })
+	}
+	if err := try(nil); err == nil || armed != 0 {
+		t.Fatalf("without a vault: armed=%d err=%v", armed, err)
+	}
+	writeTestVault(t, root)
+	if err := try(os.ErrPermission); err == nil {
+		t.Fatal("a boot entry that could not be armed was reported as a retry")
+	}
+	if ls, _ := readStateFrom(statePath); ls.State != StateFailed {
+		t.Fatalf("a refused retry changed the state to %q", ls.State)
+	}
+	if err := try(nil); err != nil || armed != 2 {
+		t.Fatalf("with a vault: armed=%d err=%v", armed, err)
+	}
+}
+
+func TestResetForRetryForgetsTheLastAttempt(t *testing.T) {
+	root := t.TempDir()
+	writeTestVault(t, root)
+	writeStateAt(filepath.Join(root, "state.json"), StateFailed, "fisherman", "disk write error")
+	marker := filepath.Join(root, "install", "deployer-started.json")
+	verdict := filepath.Join(root, "install", "recovery-verdict.json")
+	for _, path := range []string{marker, verdict} {
+		if err := os.WriteFile(path, []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := recordFirstBootResumeIn(root); err != nil {
+		t.Fatal(err)
+	}
+	resetForRetryIn(root)
+	ls, _ := readStateFrom(filepath.Join(root, "state.json"))
+	if ls.State != StateArmed || pathExists(marker) || pathExists(verdict) || readFirstBootResumesIn(root) != 0 {
+		t.Fatalf("state=%q started=%t verdict=%t resumes=%d", ls.State, pathExists(marker), pathExists(verdict), readFirstBootResumesIn(root))
+	}
+	if vaultMissingIn(root) {
+		t.Fatal("the reset removed the vault the retry needs")
+	}
+}
+
+// The attempt classifier (recover --classify) offers the same actions as the
+// verdict, so it must refuse them for the same reason.
+func TestClassifierRefusesRetryWithoutVault(t *testing.T) {
+	root := t.TempDir()
+	install := filepath.Join(root, "install")
+	if err := os.MkdirAll(install, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"armed.json", "deployer-started.json"} {
+		if err := os.WriteFile(filepath.Join(install, name), []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, state := range []string{StateDeploying, StateFailed} {
+		_ = os.Remove(vaultPathIn(root))
+		writeStateAt(filepath.Join(root, "state.json"), state, "fisherman", "")
+		gone := classifyInstall(observeInstallAt(root, nil))
+		if gone.Actions.RetryDeploy || gone.Actions.RepairBoot || !gone.Actions.Remove || gone.Recommended != "remove" {
+			t.Errorf("state %q without a vault: %+v recommended=%q", state, gone.Actions, gone.Recommended)
+		}
+		writeTestVault(t, root)
+		kept := classifyInstall(observeInstallAt(root, nil))
+		if !kept.Actions.RetryDeploy || !kept.Actions.RepairBoot {
+			t.Errorf("state %q with a vault: %+v", state, kept.Actions)
+		}
+		if kept.Message == gone.Message {
+			t.Errorf("state %q: the message does not say that a new install is needed", state)
+		}
+	}
+}
+
 func TestBootRepairRefusesWithoutVault(t *testing.T) {
 	obs := armedObservation(firmwareDump([]string{"{bootmgr}"}, nil, wootcApp))
 	if r := planBootRepair(obs); !r.CanRepairBoot {

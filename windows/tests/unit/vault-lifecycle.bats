@@ -2,8 +2,8 @@
 # vault-lifecycle.bats — vault.json holds the only copy of the person's
 # account. deploy.sh once shredded it at ingest, before the image pull, so
 # "Try again" after a failure deployed a Linux with no account to sign in to
-# (#612). These tests run the production ingest block and shred
-# helper, and check the order of the script: the vault survives everything that can still fail, and a
+# (#612). These tests run the production ingest block, the shred helper and the
+# end of the script: the vault survives everything that can still fail, and a
 # deploy that was promised a vault stops when it has none.
 
 setup() {
@@ -84,12 +84,62 @@ ingest() {
     [ "$(printf '%s\n' "$calls" | wc -l)" -eq 1 ]
     call=${calls%%:*}
     for marker in '^fisherman "\$RECIPE"' 'done <<< "\$VAULT_SECONDARY_USERS"' '/etc/wootc/profile-map.tsv"; then' \
-                  'write_ntfs_state "deployed"' '^losetup -d "\$VERIFY_LOOP"' '^queue_mok_enrollment'; do
+                  'write_ntfs_state "deployed"' '^losetup -d "\$VERIFY_LOOP"' '^queue_mok_enrollment' \
+                  '^phase "reboot"' '^rm -f "\$SCRATCH_IMG"'; do
         last=$(grep -nE "$marker" "$DEPLOY" | tail -1 | cut -d: -f1)
         [ -n "$last" ]
         [ "$last" -lt "$call" ]
     done
+    # The volume is still mounted when the vault goes.
+    [ "$call" -lt "$(grep -nE '^unmount_ntfs ' "$DEPLOY" | tail -1 | cut -d: -f1)" ]
     # Nothing else in the script destroys it.
     run grep -nE '^[^#]*(shred|rm) .*VAULT_FILE' "$DEPLOY"
     [ "$status" -ne 0 ]
+}
+
+# finish <stub overrides> — run the real end of deploy.sh, from the MOK step to
+# the reboot, with every command that touches the machine stubbed. The EXIT
+# trap records the state the way cleanup() does: "failed" on a non-zero exit.
+finish() {
+    echo secret > "$VAULT"
+    echo deployed > "$T/state"
+    { prelude
+      printf 'VAULT_FILE=%q; SCRATCH_IMG=%q; T=%q\n' "$VAULT" "$T/scratch.img" "$T"
+      cat <<'STUBS'
+SCRATCH_LOOP=""; MOK_QUEUED=0; WOOTC_OBSERVED=1; DISTRO_NAME=Linux; DEPLOY_OK=0
+phase() { :; }; queue_mok_enrollment() { :; }; rearm_bootnext() { :; }; splash_stop() { :; }
+sleep() { :; }; sync() { :; }; umount() { :; }; losetup() { :; }; report_ntfs_holders() { :; }
+unmount_ntfs() { [ -e "$VAULT_FILE" ] || echo "UNMOUNT without vault"; }
+reboot() { echo REBOOT; exit 0; }
+trap '[ $? -eq 0 ] || echo failed > "$T/state"' EXIT
+STUBS
+      echo "$1"
+      sed -n '/^queue_mok_enrollment || true/,$p' "$DEPLOY"
+    } > "$T/finish.sh"
+    run bash "$T/finish.sh"
+}
+
+@test "the end of the deploy shreds the vault before it unmounts the volume" {
+    finish ''
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"UNMOUNT without vault"*REBOOT* ]]
+    [ "$(cat "$T/state")" = deployed ]
+}
+
+@test "a failure at the end of the deploy never leaves a failed state without a vault" {
+    finish 'phase() { return 1; }'
+    [ "$status" -ne 0 ]
+    [ "$(cat "$T/state")" = failed ]
+    [ -e "$VAULT" ]
+}
+
+@test "a scratch file or a busy volume does not fail a finished deploy" {
+    for stub in 'rm() { case "$*" in *scratch.img*) return 1 ;; esac; command rm "$@"; }' \
+                'unmount_ntfs() { return 1; }; report_ntfs_holders() { return 1; }'; do
+        finish "$stub"
+        [ "$status" -eq 0 ]
+        [[ "$output" == *REBOOT* ]]
+        [ "$(cat "$T/state")" = deployed ]
+        [ ! -e "$VAULT" ]
+    done
 }

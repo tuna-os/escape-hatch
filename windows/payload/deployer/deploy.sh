@@ -4008,9 +4008,6 @@ save_mok_request() {
 }
 queue_mok_enrollment || true
 
-# Last: every step that can fail is done, so no retry needs the vault now.
-shred_vault "$VAULT_FILE"
-
 phase "reboot"
 DEPLOY_OK=1   # success — the EXIT trap shows "starting Linux", not the failure card
 log "Verification complete. Deployer requested reboot..."
@@ -4050,7 +4047,8 @@ umount /var/lib/containers 2>/dev/null || true
 umount /var/fisherman-tmp 2>/dev/null || true
 [[ -n "$SCRATCH_LOOP" ]] && losetup -d "$SCRATCH_LOOP" 2>/dev/null || true
 SCRATCH_LOOP=""
-rm -f "$SCRATCH_IMG"
+# Best-effort: a scratch file that stays must not fail a finished deploy.
+rm -f "$SCRATCH_IMG" || err "  [WARN] could not remove ${SCRATCH_IMG}"
 
 # Robustly unmount the host NTFS. (The verify path that reached here having
 # failed to mount the installed root is now fatal — #45 — but a loop device or
@@ -4077,11 +4075,17 @@ rm -f "$SCRATCH_IMG"
 # unmounted it. Unmount every mount sourced from an NTFS-backed loop (the
 # whole device or a partition of it), with its children, BEFORE detaching.
 # unmount_ntfs does all of this; cleanup() uses it on every failure too.
+#
+# The vault goes last, while the volume is still mounted. A failure before this
+# line records "failed", and the retry needs the vault; nothing after it may
+# fail, because "failed" without a vault tells the person to remove this
+# finished system (#612).
+shred_vault "$VAULT_FILE"
 _ntfs_umounted=false
 unmount_ntfs && _ntfs_umounted=true
 if [ "$_ntfs_umounted" != true ]; then
     err "  [WARN] /mnt/ntfs still busy after retries; lazy-detaching so the deploy can reboot into Phase 2"
-    report_ntfs_holders
+    report_ntfs_holders || true
     umount -l /mnt/ntfs 2>/dev/null || true
 fi
 

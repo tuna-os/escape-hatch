@@ -509,14 +509,16 @@ The deployer initramfs handles the vault in three steps:
 
 #### Self-Destruct
 
-The deployer erases the vault file as its last step before the reboot:
+The deployer erases the vault file at the end, just before it unmounts the
+NTFS volume and reboots:
 
 ```bash
 shred -u /mnt/ntfs/wootc/install/vault.json
 ```
 
 This runs only **after** fisherman, the accounts for the other Windows
-profiles, the profile map and the verification succeed. Windows no longer
+profiles, the profile map, the verification and the scratch cleanup are
+done. Windows no longer
 has the password, so it cannot make the vault again. If a deploy fails or
 loses power, the vault stays, and **Try again** creates the same account
 (#612). Until then the password hash stays on NTFS, with an ACL for
@@ -525,6 +527,10 @@ loses power, the vault stays, and **Try again** creates the same account
 When the vault is absent and the system is not deployed, Windows recovery
 disables **Try again** and **Repair boot**. It tells the user to remove the
 installation and install again.
+
+When the system is deployed, **Try again** does the same as **Continue**: it
+starts the installed system one time and keeps the `deployed` state. The same
+limit applies. After the limit, recovery offers neither.
 
 #### Target Provisioning
 

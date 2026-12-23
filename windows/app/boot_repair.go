@@ -348,7 +348,7 @@ func planBootRepair(obs BootObservation) BootRepairReport {
 	needsRestore := len(r.BootSequence) > 0 || wootcInOrder || winIdx < 0
 	r.CanRestoreWindows = bcdTrusted && needsRestore && !foreignNext
 
-	healthyOrDeployed := obs.Lifecycle.State == StateHealthy || obs.Lifecycle.State == StateDeployed
+	healthyOrDeployed := installFinished(obs.Lifecycle)
 	switch {
 	case !obs.ArmedPresent:
 		r.Refusals = append(r.Refusals, "repair needs the install record (armed.json); without it the boot chain cannot be attributed to an install — use Remove or reinstall")

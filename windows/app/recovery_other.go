@@ -68,15 +68,9 @@ func unregisterRecoveryTasks() error {
 }
 
 func tryAgainFromArmed(noReboot bool) error {
-	ls, _ := readState()
-	if err := retryCredentialsAvailable(wootcDir(), ls); err != nil {
-		return err
-	}
-	writeState(StateArmed, "", "")
-	clearFirstBootResumes()
-	_ = os.Remove(deployerStartedPath())
-	_ = os.Remove(verdictPath())
-	return nil
+	return tryAgainIn(wootcDir(),
+		func() error { return bootIntoLinux(!noReboot) },
+		func() error { resetForRetryIn(wootcDir()); return nil })
 }
 
 // repairBootFromArmed refuses outside Windows: there is no boot
