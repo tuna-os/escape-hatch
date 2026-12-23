@@ -9,7 +9,7 @@
 use anyhow::{Context, Result, bail};
 use std::path::{Path, PathBuf};
 
-use crate::{etc_conflict, registry, remap, scan};
+use crate::{etc_conflict, identity_supplement, registry, remap, scan};
 
 /// Scan `target_image`'s capabilities, retrying on transient registry
 /// failures — early-boot E2E runs have raced the guest's own network coming
@@ -251,7 +251,11 @@ pub const SAME_LINEAGE_NOTE: &str =
 /// image's `sysusers.d` declares that this host's live identity DB lacks —
 /// `bootc switch`'s native `/etc` merge has no key-level reconciliation for
 /// them (see `remap::missing_target_sysusers`'s doc for the confirmed
-/// mechanism). Advisory only; never refuses the re-base. Degrades silently
+/// mechanism). Advisory only; never refuses the re-base. It reads only
+/// `sysusers.d`, so it cannot see an account that the target ships only in its
+/// own `/etc`. On a same-lineage re-base,
+/// [`add_missing_accounts_to_staged_etc`] adds those to the staged `/etc`
+/// after finalization; the live `/etc` is not touched. Degrades silently
 /// (via `scan_target_capabilities_with_retries`'s own warning) when the
 /// target can't be scanned — this is a courtesy heads-up, not a gate.
 pub fn warn_identity_merge_gap(target_image: &str) {
@@ -278,13 +282,37 @@ pub fn warn_identity_merge_gap(target_image: &str) {
     println!(
         "Note (#80): the target image expects system account(s) not present in this \
          host's live /etc/passwd or /etc/group: {}. `bootc switch`'s native /etc merge \
-         does not reconcile identity databases (unlike this tool's own composefs-conversion \
-         merge) — if a locally-modified /etc/passwd is kept verbatim across the switch, \
-         these accounts won't be added, and any service depending on them (e.g. dbus \
-         needing a `messagebus` user) may fail to start after reboot. This is informational; \
-         the re-base is not blocked.",
+         does not reconcile identity databases. When host and target share an OS lineage, \
+         this tool adds the missing accounts that the target ships in its own /etc to the \
+         staged /etc after finalization. The live /etc is not changed. An account that is \
+         still missing after the reboot can stop a service that needs it (e.g. dbus needing \
+         a `messagebus` user). This is informational; the re-base is not blocked.",
         missing.join(", ")
     );
+}
+
+/// #531: add the system accounts that only the target image has to the staged
+/// deployment's `/etc`, and print the result. For the same-lineage route,
+/// after finalization. A failure is a warning: the re-base is already staged,
+/// and without this step it has `bootc switch`'s own merge result.
+pub fn add_missing_accounts_to_staged_etc(booted_root: &Path, staged_root: &Path) {
+    let staged_etc = staged_root.join("etc");
+    match identity_supplement::add_missing_accounts(booted_root, staged_root, &staged_etc) {
+        Ok(report) => {
+            for warning in &report.warnings {
+                eprintln!("Warning: {warning}");
+            }
+            if let Some(summary) = report.summary() {
+                println!("{summary}");
+            }
+        }
+        Err(e) => eprintln!(
+            "Warning: could not add the target image's missing system accounts to {}: {e:#}. \
+             The re-base continues, but a service that needs such an account may fail \
+             after the reboot.",
+            staged_etc.display()
+        ),
+    }
 }
 
 /// `ostree admin status` stdout, or an error naming why it could not be

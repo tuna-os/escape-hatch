@@ -3348,7 +3348,9 @@ echo "OK: /etc + /var preserved, rollback deployment present"
 # survives even when old==cur locally). A divergent system-user set between
 # source and target images (different DE spins, different dbus stack) could
 # in principle drop an account the merge doesn't know is load-bearing, which
-# manifests as dbus/logind failing to start post-reboot. Assert the bus
+# manifests as dbus/logind failing to start post-reboot. When both images have
+# one OS lineage, bootc-rebase now adds the missing accounts to the staged /etc
+# after finalization (#531); it does not touch the live /etc. Assert the bus
 # actually works rather than just checking the deployment staged/booted.
 if systemctl is-active --quiet dbus.service || systemctl is-active --quiet dbus-broker.service; then
     echo "OK: system dbus is active."

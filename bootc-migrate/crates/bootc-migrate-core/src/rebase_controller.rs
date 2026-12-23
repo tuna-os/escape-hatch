@@ -1140,7 +1140,9 @@ pub struct OstreeDeployConfig<'a> {
 /// Same-family cross-base re-bases keep the existing `cross_base` remap and
 /// conflict policy. A genuinely cross-family target is reconciled after
 /// OSTree finalization, because finalization performs the native merge and
-/// would otherwise overwrite a pre-finalization rewrite.
+/// would otherwise overwrite a pre-finalization rewrite. For the same reason,
+/// a same-lineage re-base adds the target's missing system accounts to the
+/// staged `/etc` after finalization ([`crate::identity_supplement`]).
 ///
 /// Bootloader: the standalone `migrate-bootloader` route owns the audited
 /// systemd-boot trial. Backend re-bases keep their current bootloader because
@@ -1272,6 +1274,11 @@ impl OstreeDeployConfig<'_> {
             finalize_staged_now()?;
             if let Some(policy) = &etc_policy {
                 policy.apply()?;
+            }
+            // #531: the same merge drops the accounts that only the target's
+            // own /etc has. The cross-base route is left to its id remap.
+            if cross_base_plan.is_none() {
+                cross_base::add_missing_accounts_to_staged_etc(&booted_root, &staged_root);
             }
         }
 
