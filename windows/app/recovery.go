@@ -57,6 +57,24 @@ type ArmedState struct {
 	// administrator elevated the engine for it. Empty when the
 	// installing account was itself the administrator.
 	PersonSID string `json:"personSid,omitempty"`
+	// BootParams are the install choices that Repair boot must put back on
+	// the deployer's command line (#613). Nil in a record written before
+	// they were kept: repair then refuses, because it cannot know whether
+	// encryption or a signed image was chosen.
+	BootParams *ArmedBootParams `json:"bootParams,omitempty"`
+}
+
+// ArmedBootParams holds only non-secret choices. NEVER add LuksPassphrase,
+// Password or Username here: they travel in the ACL-restricted vault.json.
+type ArmedBootParams struct {
+	Encryption string `json:"encryption"`
+	Hostname   string `json:"hostname"`
+	ComposeFS  bool   `json:"composeFs"`
+	// The signer fields, not a flag: requireBundleCmdline derives
+	// wootc.require_bundle=1 from them.
+	SignedBy    string `json:"signedBy,omitempty"`
+	SignedByKey string `json:"signedByKey,omitempty"`
+	KeySHA256   string `json:"keySha256,omitempty"`
 }
 
 // RecoveryVerdict is persisted at C:\wootc\install\recovery-verdict.json.
@@ -76,6 +94,77 @@ type RecoveryVerdict struct {
 	// its first boot, and one more one-shot into it is allowed (#270).
 	CanContinue bool   `json:"canContinue,omitempty"`
 	Timestamp   string `json:"timestamp"`
+}
+
+// armedBootParams returns the boot choices of cfg that armed.json keeps.
+func armedBootParams(cfg InstallConfig) *ArmedBootParams {
+	p := &ArmedBootParams{
+		Encryption:  cfg.Encryption,
+		Hostname:    cfg.Hostname,
+		ComposeFS:   cfg.ComposeFS,
+		SignedBy:    cfg.SignedBy,
+		SignedByKey: cfg.SignedByKey,
+		KeySHA256:   cfg.KeySHA256,
+	}
+	if p.Encryption == "" {
+		p.Encryption = "none"
+	}
+	return p
+}
+
+// repairConfigFromArmed rebuilds the config that Repair boot stages from. It
+// refuses a record that does not prove the original choices: a guessed default
+// could install Linux without the encryption or the signed image the person
+// chose (#613).
+func repairConfigFromArmed(armed ArmedState) (InstallConfig, error) {
+	refuse := func(why string) (InstallConfig, error) {
+		return InstallConfig{}, fmt.Errorf("%s, so the boot files cannot be repaired safely. Nothing was changed. "+
+			"You can keep Windows only, or remove this installation and start it again", why)
+	}
+	p := armed.BootParams
+	if p == nil {
+		return refuse("the original install choices, such as disk encryption, were not recorded")
+	}
+	switch p.Encryption {
+	case "none", "luks-passphrase", "tpm2-luks":
+	default:
+		return refuse(fmt.Sprintf("the recorded disk encryption choice %q is not known", p.Encryption))
+	}
+	if _, _, _, err := registryRef(armed.ImageRef); err != nil || !bootArgumentSafe(armed.ImageRef) {
+		return refuse(fmt.Sprintf("the recorded system image %q is not valid", armed.ImageRef))
+	}
+	if !bootArgumentSafe(p.Hostname) {
+		return refuse(fmt.Sprintf("the recorded computer name %q is not valid", p.Hostname))
+	}
+	cfg := InstallConfig{
+		ImageRef:     armed.ImageRef,
+		StorageDrive: armed.StorageDrive,
+		Bootloader:   armed.Bootloader,
+		Encryption:   p.Encryption,
+		Hostname:     p.Hostname,
+		ComposeFS:    p.ComposeFS,
+		SignedBy:     p.SignedBy,
+		SignedByKey:  p.SignedByKey,
+		KeySHA256:    p.KeySHA256,
+	}
+	if cfg.Bootloader == "" {
+		cfg.Bootloader = "auto"
+	}
+	if requireBundleCmdline(cfg) != "" {
+		if _, ok := cfg.customImageSigner().repository(); !ok {
+			return refuse("the recorded signer of the system image is not valid")
+		}
+	}
+	return cfg, nil
+}
+
+// bootArgumentSafe reports whether s stays one kernel argument in the GRUB
+// menu and the loader entry. It is wider than sanitizeHostname on purpose: the
+// install accepts names, such as upper-case ones, that sanitizeHostname changes.
+func bootArgumentSafe(s string) bool {
+	return !strings.ContainsFunc(s, func(r rune) bool {
+		return r <= ' ' || r > '~' || strings.ContainsRune("\"'\\$;&|<>{}#", r)
+	})
 }
 
 func armedPath() string {
