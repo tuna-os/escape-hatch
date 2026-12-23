@@ -141,14 +141,15 @@ func connectNativePipe(ctx context.Context, pipe windows.Handle) error {
 		return err
 	}
 	defer windows.CloseHandle(event)
-	overlapped := windows.Overlapped{HEvent: event}
-	// Windows writes the completion to this address while the connect is
-	// pending. x/sys passes it as a uintptr, so without the pin the value stays
-	// on the goroutine stack, and Go can move that stack during the wait.
+	// The kernel keeps this address while the connection is pending, but the
+	// windows wrappers pass it as a uintptr, which escape analysis does not see.
+	// On the stack, it goes stale when the runtime moves the goroutine's stack:
+	// the event is signalled, but the moved copy still says pending.
+	overlapped := &windows.Overlapped{HEvent: event}
 	var pinner runtime.Pinner
-	pinner.Pin(&overlapped)
+	pinner.Pin(overlapped)
 	defer pinner.Unpin()
-	err = windows.ConnectNamedPipe(pipe, &overlapped)
+	err = windows.ConnectNamedPipe(pipe, overlapped)
 	if err == nil || errors.Is(err, windows.ERROR_PIPE_CONNECTED) {
 		return nil
 	}
@@ -158,18 +159,18 @@ func connectNativePipe(ctx context.Context, pipe windows.Handle) error {
 	var transferred uint32
 	for {
 		if err := ctx.Err(); err != nil {
-			_ = windows.CancelIoEx(pipe, &overlapped)
-			_ = windows.GetOverlappedResult(pipe, &overlapped, &transferred, true)
+			_ = windows.CancelIoEx(pipe, overlapped)
+			_ = windows.GetOverlappedResult(pipe, overlapped, &transferred, true)
 			return err
 		}
 		state, err := windows.WaitForSingleObject(event, 50)
 		if err != nil {
-			_ = windows.CancelIoEx(pipe, &overlapped)
-			_ = windows.GetOverlappedResult(pipe, &overlapped, &transferred, true)
+			_ = windows.CancelIoEx(pipe, overlapped)
+			_ = windows.GetOverlappedResult(pipe, overlapped, &transferred, true)
 			return err
 		}
 		if state == windows.WAIT_OBJECT_0 {
-			return windows.GetOverlappedResult(pipe, &overlapped, &transferred, false)
+			return windows.GetOverlappedResult(pipe, overlapped, &transferred, false)
 		}
 	}
 }
