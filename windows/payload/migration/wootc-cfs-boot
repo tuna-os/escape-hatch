@@ -388,7 +388,7 @@ render() {
         if ((ok == 0)); then
             # Without the default entry nothing would boot: keep the current
             # configuration rather than publish one that cannot.
-            ((index > 0)) || die "the default entry ${entry##*/} cannot be published; ESP left unchanged"
+            ((index > 0)) || die "the default entry ${entry##*/} cannot be published; the boot menu was not changed"
             warn "leaving ${entry##*/} out of the boot menu"
             continue
         fi

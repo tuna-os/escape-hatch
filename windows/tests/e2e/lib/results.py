@@ -41,10 +41,15 @@ REQUIRED = {
 # standard-account-install: an install from a standard account with an
 # administrator's password at the UAC credential prompt
 # (lib/standard-user.sh, run-e2e.sh --standard-user).
+# engine-install-*: the engine's install command on a custom image
+# (lib/engine-install.sh, run-e2e.sh --engine-install, #212).
 OPTIONAL = {'gui-install', 'native-shell', 'native-shell-unelevated', 'native-engine-elevated',
             'user-data-second-boot', 'linux-room-made', 'linux-room-returned',
             'linux-graduated', 'linux-graduated-windows-return', 'linux-native-boot', 'linux-room-kept',
             'linux-uninstall-kept',
+            'engine-install-package', 'engine-install-other-signer', 'engine-install-other-signer-unchanged',
+            'engine-install-unsigned', 'engine-install-unsigned-unchanged', 'engine-install-armed',
+            'engine-install-bundle', 'engine-install-require-bundle', 'engine-install-one-shot',
             'windows-removed', 'windows-removed-boot', 'windows-removed-files', 'windows-removed-space',
             'windows-removal-notice', 'windows-removal-notice-quiet', 'standard-account-install',
             'msix-item-4', 'msix-item-5', 'msix-item-6', 'msix-item-7', 'msix-item-8',

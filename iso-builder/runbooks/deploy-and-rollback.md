@@ -22,7 +22,8 @@ runs it with your Cloudflare token.
 ## What the deploy gate does and does not prove
 
 `e2e` runs Playwright against `http://127.0.0.1:8931` — a local static server over
-`app/public/` — with the freshly built engine dropped in. It proves the committed
+`app/public/` that applies `app/public/_headers` (`e2e/serve.py`) — with the
+freshly built engine dropped in. It proves the committed
 source works when served locally, against the live relay and live GHCR.
 
 It proves nothing about production. A `wrangler deploy` that exits 0 means the

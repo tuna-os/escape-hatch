@@ -125,6 +125,18 @@ class SharedReceiptTests(unittest.TestCase):
             control.adopt_legacy_receipt(shared,None)
             self.assertFalse(shared.exists())
 
+HOOK='usr/lib/wootc/wootc-attach-loop.sh'
+def newc(*members):
+    """What `find . | cpio -o -H newc` writes: GNU cpio stores ./a/b as a/b,
+    and pads the archive with NUL to a whole number of 512-byte blocks."""
+    out=b''
+    for name,data in (*members,('TRAILER!!!',b'')):
+        raw=name.encode()+b'\0'
+        out+=b'070701'+b''.join(b'%08X'%n for n in (1,0o100755,0,0,1,0,len(data),0,0,0,0,len(raw),0))+raw
+        out+=b'\0'*(-len(out)%4)+data;out+=b'\0'*(-len(out)%4)
+    return out+b'\0'*(-len(out)%512)
+OVERLAY=newc(('.',b''),(HOOK,b'#!/bin/sh\n'))
+
 class MenuOnlyTests(unittest.TestCase):
     """#112: a refused signed-chain refresh left the ESP on an ostree= path that
     no longer existed. The menu-only path publishes grub.cfg and nothing else."""
@@ -216,7 +228,7 @@ class MenuOnlyTests(unittest.TestCase):
         self.normal_prepare()
 
     def test_a_different_kernel_or_initramfs_writes_nothing(self):
-        # The last one is what deploy.sh stages: its overlay before the initramfs.
+        # The last one has bytes in front that are not the deployer's overlay.
         for with_receipt in (False,True):
             if with_receipt:self.normal_prepare()
             for name,data in (('phase2-vmlinuz',b'other'),('phase2-initramfs.img',b'other'),
@@ -228,6 +240,51 @@ class MenuOnlyTests(unittest.TestCase):
                     kept[0].write_bytes(data)
                     self.assert_refused(name+'.*differs')
                     kept[0].write_bytes(kept[1])
+
+    def test_the_deployer_overlay_before_the_same_initramfs_is_accepted(self):
+        # A fresh install: build_phase2_initrd wrote the ESP initramfs (#112).
+        (self.esp/'EFI/wootc/phase2-initramfs.img').write_bytes(OVERLAY+b'initramfs')
+        for with_receipt in (False,True):
+            with self.subTest(receipt=with_receipt):
+                if with_receipt:self.normal_prepare()
+                for path in ('EFI/fedora/grub.cfg','EFI/wootc/grub.cfg'):
+                    self.assertEqual((self.esp/path).read_bytes(),self.OLD)
+                before=self.snapshot();self.publish();self.assert_only_the_menus_changed(before)
+                self.assertEqual(Path(self.args.receipt).exists(),with_receipt)
+            if not with_receipt:
+                for path in ('EFI/fedora/grub.cfg','EFI/wootc/grub.cfg'):(self.esp/path).write_bytes(self.OLD)
+
+    def test_anything_but_overlay_and_the_same_initramfs_writes_nothing(self):
+        kernel,initramfs='phase2-vmlinuz','phase2-initramfs.img'
+        cases=(('another initramfs',initramfs,OVERLAY+b'other',b'initramfs'),
+               ('trailing bytes',initramfs,OVERLAY+b'initramfs'+b'more',b'initramfs'),
+               ('bytes between',initramfs,OVERLAY+b'more'+b'initramfs',b'initramfs'),
+               ('bytes in front',initramfs,b'more'+OVERLAY+b'initramfs',b'initramfs'),
+               ('no wootc hook',initramfs,newc(('.',b''),('usr/bin/other',b'x'))+b'initramfs',b'initramfs'),
+               ('longer hook name',initramfs,newc((HOOK+'.bak',b'x'))+b'initramfs',b'initramfs'),
+               ('no end record',initramfs,OVERLAY[:OVERLAY.index(b'TRAILER!!!')]+b'initramfs',b'initramfs'),
+               ('empty default initramfs',initramfs,OVERLAY,b''),
+               ('both initramfs empty',initramfs,b'',b''),
+               ('overlay before the kernel',kernel,OVERLAY+b'kernel',b'kernel'))
+        pristine=self.snapshot()
+        for with_receipt in (False,True):
+            for label,name,on_esp,default in cases:
+                with self.subTest(label,receipt=with_receipt):
+                    Path(self.args.receipt).unlink(missing_ok=True)
+                    for path,data in pristine.items():(self.esp/path).write_bytes(data)
+                    source=self.root/('kernel' if name==kernel else 'initramfs');kept=source.read_bytes()
+                    (self.esp/'EFI/wootc'/name).write_bytes(on_esp)
+                    if with_receipt:self.normal_prepare()
+                    source.write_bytes(default)
+                    self.assert_refused(name+'.*differs')
+                    source.write_bytes(kept)
+
+    def test_an_overlay_the_receipt_does_not_own_writes_nothing(self):
+        self.normal_prepare()
+        (self.esp/'EFI/wootc/phase2-initramfs.img').write_bytes(OVERLAY+b'initramfs')
+        self.assert_refused('changed outside transaction')
+        # The bytes that are compared must be the owned ones on their own account.
+        with patch.object(control,'ownership'):self.assert_refused('phase2-initramfs.img.*differs')
 
     def test_failed_ownership_writes_nothing(self):
         owned=(self.root/'manifest').read_text().splitlines()
