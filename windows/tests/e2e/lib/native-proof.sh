@@ -107,13 +107,42 @@ native_proof_capture_return() {
     native_proof_observe_return install-confirmation installed-boot-summary windows-return
 }
 
+# What the engine says about the first boot now, in a few words. `status` makes
+# the same check of the first-boot evidence as the app and gives its reason on
+# stderr. Read-only, asked once, and only for a failure that is already certain:
+# it always returns 0.
+native_proof_engine_status() {
+    local rc=0 out errors="" stderr_text="" saved="$NATIVE_PROOF_DIR/status-at-timeout.txt"
+    errors=$(mktemp) || { printf 'status was not asked: no temporary file'; return 0; }
+    # shellcheck disable=SC2016
+    out=$(WOOTC_QGA_CALL_TIMEOUT=120 qga_powershell '& cmd.exe /d /c "C:\wootc\wootc.exe status"; exit $LASTEXITCODE' 2> "$errors") || rc=$?
+    stderr_text=$(tr -d '\0' < "$errors") || true
+    rm -f "$errors" || true
+    {
+        local text
+        text=$(printf 'exit code: %s\n--- stdout\n%s\n--- stderr\n%s\n' "$rc" "$out" "$stderr_text" | python3 "$WOOTC_SAFE_LOG") ||
+            text="exit code: $rc (text withheld: redaction failed)"
+        printf '%s\n' "$(wootc_redact_fixture_password "$text")" > "$saved"
+    } 2>/dev/null || true
+    if native_proof_poll_missed "$rc"; then
+        printf 'status did not answer'
+    elif [ "$rc" -ne 0 ]; then
+        printf 'exit %s: %s' "$rc" "$(wootc_safe_reason <<<"${stderr_text:-$out}")"
+    elif grep -q '"state"[[:space:]]*:[[:space:]]*"healthy"' <<<"$out" &&
+        grep -q '"verdict"[[:space:]]*:[[:space:]]*"verified"' <<<"$out"; then
+        printf 'verified'
+    else
+        printf 'exit 0, but no verified first boot: %s' "$(wootc_safe_reason <<<"$out")"
+    fi
+}
+
 native_proof_observe_return() {
     native_proof_schedule return || { fail "Native return observer could not be scheduled"; return 1; }
     # lib/standard-user.sh is loaded only on standard-account runs.
     if [ "${STANDARD_USER:-false}" = true ]; then
         standard_user_keyboard_launch wootc-e2e-return || { fail "Standard account: could not reopen the app from the Run box"; return 1; }
     fi
-    local started deadline state journey suffix rc polls=0 missed=0
+    local started deadline state journey suffix rc engine="" polls=0 missed=0
     started=$(date +%s)
     # The observer itself keeps trying for 20 minutes. It compiles its helper,
     # waits for the app and for two engine sessions, on a Windows that has just
@@ -150,7 +179,10 @@ native_proof_observe_return() {
     state="${state//$'\r'/}"
     if [ "$state" != observed ]; then
         state="${state//$'\n'/ }"
-        fail "Native return UIA/framebuffer observation timed out; the observer was waiting on: ${state:0:300} ($missed of $polls polls missed)"; return 1
+        case "$state" in
+            installed-boot-summary:*) engine="; engine status now: $(native_proof_engine_status)" || engine="" ;;
+        esac
+        fail "Native return UIA/framebuffer observation timed out; the observer was waiting on: ${state:0:300} ($missed of $polls polls missed)$engine"; return 1
     fi
     info "Native return observer finished after $(( $(date +%s) - started ))s ($missed of $polls polls missed)"
     for journey in "$@"; do
@@ -289,8 +321,19 @@ native_summary_capture() {
     # BitLocker cell's second boot (#223).
     gui_wait_interactive_session || return 1
     native_proof_observe_return installed-boot-summary windows-return || return 1
-    python3 "$SCRIPT_DIR/native-proof.py" summary "$NATIVE_PROOF_DIR" "$FIRSTBOOT_RECORD_FILE" || {
-        fail "Native installed summary differs from independently observed Linux"; return 1;
-    }
+    local rc=0 reason
+    python3 "$SCRIPT_DIR/native-proof.py" summary "$NATIVE_PROOF_DIR" "$FIRSTBOOT_RECORD_FILE" \
+        2> "$NATIVE_PROOF_DIR/summary-check.stderr" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        reason=$(wootc_safe_reason < "$NATIVE_PROOF_DIR/summary-check.stderr") || reason="no reason could be read"
+        # 3: valid evidence shows a wrong fact in the app, a product verdict.
+        # Any other code: the evidence cannot judge the app.
+        if [ "$rc" -eq 3 ]; then
+            product_fail "Native installed summary differs from independently observed Linux: $reason"
+        else
+            fail "Native installed summary could not be judged (exit $rc): $reason"
+        fi
+        return 1
+    fi
     native_proof_cleanup
 }

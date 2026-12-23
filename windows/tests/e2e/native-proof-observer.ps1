@@ -43,6 +43,28 @@ function Get-ForegroundText($ForegroundProcess, $Class, $Title) {
     }
     return "foreground pid $ForegroundProcess '$($parts[0])', class '$($parts[1])', title '$($parts[2])'"
 }
+# Why a required control cannot be used, in one line. On the return screen it
+# also says what the installation details show, which tells three cases apart:
+# the read never opened, it found no verified first boot, or only a part of the
+# facts is there. The app's own words come last, because only they are cut: with
+# the journey name the state stays under the 300 characters the harness prints.
+function Get-MissingControlText($Mode, $Journey, $Id, $Controls) {
+    $found = @($Controls | Where-Object { $_.automationId -eq $Id })
+    $text = "$Id controls: $($found.Count), enabled: $($found | ForEach-Object { $_.enabled })"
+    if ($Mode -eq 'return') {
+        foreach ($shown in 'ManageCardTitle','ManageInstalledTitle','ManageBootEvidence') {
+            $answer = if (@($Controls | Where-Object { $_.automationId -eq $shown }).Count) { 'yes' } else { 'no' }
+            $text += "; $shown $answer"
+        }
+        $read = @($Controls | Where-Object { $_.automationId -eq 'ReadInstallation' })
+        $answer = if (-not $read.Count) { 'missing' } elseif ($read[0].enabled) { 'enabled' } else { 'disabled' }
+        $text += "; ReadInstallation $answer"
+    }
+    # What the app says itself: a refused or failed read stays on screen.
+    $says = @($Controls | Where-Object { $_.automationId -in 'StartupRoute','MaintenanceStatus' -and $_.name } | ForEach-Object { "$($_.automationId) '$($_.name)'" }) -join ', '
+    $text = "$text; app says: $says" -replace '[\x00-\x1f]+', ' '
+    return $text.Substring(0, [Math]::Min(290 - "$Journey".Length, $text.Length))
+}
 function Observe($Journey, $Required) {
     $processes = @(Get-Process -Name Wootc.Shell -ErrorAction SilentlyContinue)
     if ($processes.Count -ne 1) { $script:why = "shell processes: $($processes.Count)"; return $false }
@@ -128,9 +150,7 @@ function Observe($Journey, $Required) {
     foreach ($id in $Required) {
         $matches = @($controls | Where-Object { $_.automationId -eq $id })
         if ($matches.Count -ne 1 -or -not $matches[0].enabled) {
-            # What the app says itself: a refused or failed read stays on screen.
-            $says = @($controls | Where-Object { $_.automationId -in 'StartupRoute','MaintenanceStatus' -and $_.name } | ForEach-Object { "$($_.automationId) '$($_.name)'" }) -join ', '
-            $script:why = "$id controls: $($matches.Count), enabled: $($matches | ForEach-Object { $_.enabled }); app says: $says"; return $false
+            $script:why = Get-MissingControlText $Mode $Journey $id $controls; return $false
         }
         if (-not $matches[0].visible) {
             # Real UIA scrolling, never marking an offscreen control visible.

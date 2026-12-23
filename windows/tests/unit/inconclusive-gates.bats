@@ -8,10 +8,13 @@ setup() {
     CALLS="$BATS_TEST_TMPDIR/calls"
     : > "$CALLS"
     # shellcheck source=/dev/null
+    source "$E2E/lib/result-runner.sh"
+    # shellcheck source=/dev/null
     source "$E2E/lib/gui-session.sh"
     # shellcheck source=/dev/null
     source "$E2E/lib/native-proof.sh"
     fail() { printf '[FAIL] %s\n' "$*"; }
+    product_fail() { printf '[PRODUCT] %s\n' "$*"; }
     infra_fail() { fail "$@"; }
     pass() { printf '[PASS] %s\n' "$*"; }
     info() { printf '[INFO] %s\n' "$*"; }
@@ -37,7 +40,13 @@ load_summary() {
     ARTIFACT_DIR="$BATS_TEST_TMPDIR"
     SCRIPT_DIR="$E2E"
     NATIVE_PACKAGE_DIR=pkg NATIVE_BUILD=b FIRSTBOOT_RECORD_FILE=facts
-    python3() { [ "$2" != "${PYTHON_FAILS:-none}" ]; }
+    mkdir -p "$ARTIFACT_DIR/native-summary"
+    # Only the redaction filter runs for real.
+    python3() {
+        [ "$1" != "$WOOTC_SAFE_LOG" ] || { command python3 "$@"; return; }
+        [ "$2" != summary ] || { printf '%s' "${SUMMARY_SAYS:-}" >&2; return "${SUMMARY_RC:-0}"; }
+        [ "$2" != "${PYTHON_FAILS:-none}" ]
+    }
     native_proof_stage_observer() { return "${STAGE_RC:-0}"; }
     native_proof_observe_return() { echo observed >> "$CALLS"; }
     native_proof_cleanup() { :; }
@@ -58,6 +67,27 @@ load_summary() {
     STAGE_RC=1 run native_summary_capture
     [ "$status" -ne 0 ]
     [[ "$output" == *"[FAIL]"* ]]
+}
+
+@test "a wrong fact in the native summary is a product failure with its reason" {
+    load_summary
+    SUMMARY_RC=3 SUMMARY_SAYS="InstalledBootKernel expected '6.12', got '6.99' wootc-test-123!" run native_summary_capture
+    [ "$status" -ne 0 ]
+    [ "$(grep -c '^\[FAIL\]' <<<"$output")" -eq 0 ]
+    [[ "$output" == *"[PRODUCT] Native installed summary differs from independently observed Linux"*"expected '6.12', got '6.99'"* ]]
+    [[ "$output" != *wootc-test-123* ]]
+    grep -q InstalledBootKernel "$ARTIFACT_DIR/native-summary/summary-check.stderr"
+}
+
+@test "native summary evidence that cannot be judged is no product failure" {
+    load_summary
+    local rc
+    for rc in 1 2 137; do
+        SUMMARY_RC=$rc SUMMARY_SAYS="processPath expected 'a', got 'b'" run native_summary_capture
+        [ "$status" -ne 0 ]
+        [[ "$output" != *"[PRODUCT]"* ]]
+        [[ "$output" == *"[FAIL]"*"processPath expected 'a', got 'b'"* ]]
+    done
 }
 
 @test "the return proof survives one missed identity probe" {
@@ -132,6 +162,72 @@ load_return_clock() {
     line=$(grep -F '[FAIL]' <<<"$output")
     [ "$(wc -l <<<"$line")" -eq 1 ]
     [[ "$line" == *"InstalledBootSource controls: 0"* ]]
+}
+
+# The observer waits on ${WAITS_ON}; `status` ends with STATUS_RC.
+load_status() {
+    load_return_clock
+    qga_powershell() {
+        case "$1" in
+            *return.state*) printf '%s: InstalledBootSource controls: 0' "${WAITS_ON:-installed-boot-summary}" ;;
+            *'wootc.exe status'*)
+                echo "status ${WOOTC_QGA_CALL_TIMEOUT:-60}" >> "$CALLS"
+                printf '%s' "${STATUS_OUT:-}"
+                printf '%s' "${STATUS_ERR:-}" >&2
+                return "${STATUS_RC:-0}" ;;
+        esac
+    }
+}
+
+@test "a summary timeout adds what the engine says about the first boot" {
+    load_status
+    STATUS_OUT='{"state":"healthy","bootEvidence":{"verdict":"verified"}}' run native_proof_observe_return installed-boot-summary
+    [ "$status" -ne 0 ]
+    [ "${#lines[@]}" -eq 1 ]
+    [[ "$output" == "[FAIL]"*"timed out"*"InstalledBootSource controls: 0"*"polls missed"*"engine status now: verified"* ]]
+    [ "$(cat "$CALLS")" = "status 120" ]
+    grep -q healthy "$NATIVE_PROOF_DIR/status-at-timeout.txt"
+
+    STATUS_RC=1 STATUS_ERR=$'status: boot is unverified:\r\nwootc-test-123!' run native_proof_observe_return installed-boot-summary
+    [ "$status" -ne 0 ]
+    [ "${#lines[@]}" -eq 1 ]
+    [[ "$output" == "[FAIL]"*"InstalledBootSource controls: 0"*"exit 1"*"boot is unverified"* ]]
+    [[ "$output" != *wootc-test-123* ]]
+    grep -q 'exit code: 1' "$NATIVE_PROOF_DIR/status-at-timeout.txt"
+    grep -q 'boot is unverified' "$NATIVE_PROOF_DIR/status-at-timeout.txt"
+    run grep -r wootc-test-123 "$NATIVE_PROOF_DIR"
+    [ "$status" -ne 0 ]
+}
+
+@test "an engine status that is not a verified first boot is not called verified" {
+    load_status
+    STATUS_OUT='{"state":"absent"}' run native_proof_observe_return installed-boot-summary
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"exit 0"*absent* ]]
+    [[ "$output" != *"now: verified"* ]]
+}
+
+@test "an engine status that does not answer keeps the timeout message" {
+    load_status
+    local rc
+    for rc in 42 124; do
+        STATUS_RC=$rc run native_proof_observe_return installed-boot-summary
+        [ "$status" -ne 0 ]
+        [ "${#lines[@]}" -eq 1 ]
+        [[ "$output" == "[FAIL]"*"timed out"*"InstalledBootSource controls: 0"*"status did not answer"* ]]
+    done
+    # Nor can a directory that takes no file change the failure.
+    NATIVE_PROOF_DIR=/nonexistent/dir STATUS_RC=1 run native_proof_observe_return installed-boot-summary
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"[FAIL]"*"InstalledBootSource controls: 0"* ]]
+}
+
+@test "a timeout on another journey does not ask the engine" {
+    load_status
+    WAITS_ON=windows-return run native_proof_observe_return installed-boot-summary windows-return
+    [ "$status" -ne 0 ]
+    [[ "$output" == "[FAIL]"*"windows-return"* ]]
+    [ ! -s "$CALLS" ]
 }
 
 @test "a return timeout with a silent guest agent says so" {
