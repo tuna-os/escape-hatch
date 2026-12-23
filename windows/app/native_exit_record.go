@@ -20,9 +20,11 @@ import (
 // the shell cannot report a refusal itself (run 51102368044).
 const nativeExitRecordName = "e2e-engine-exit.json"
 
-const nativeExitTextLimit = 300
+// Long enough for the longest refusal a harness cell reads in full
+// (checkSecureBootChain).
+const nativeExitTextLimit = 1000
 
-// How far the install connection got. run-e2e.sh (lib/standard-user.sh)
+// How far the install connection got. run-e2e.sh (lib/gui-native.sh)
 // accepts exactly these.
 const (
 	nativeExitWaiting     = "waiting"      // listening, no client yet
