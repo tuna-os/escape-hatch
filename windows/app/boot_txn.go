@@ -153,6 +153,7 @@ func (o bcdObject) first(key string) string {
 
 var (
 	bcdFieldLine = regexp.MustCompile(`^(\S+)\s{2,}(\S.*)$`)
+	bcdIDLine    = regexp.MustCompile(`^\S.*?\s+(\{[^{}\s]+\})$`)
 	bcdGUIDRe    = regexp.MustCompile(`\{[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\}`)
 	bcdGUIDExact = regexp.MustCompile(`^` + bcdGUIDRe.String() + `$`)
 )
@@ -161,12 +162,26 @@ var (
 // as {bootmgr}: cleanup must not be able to delete something that is not ours.
 func validBCDGUID(g string) bool { return bcdGUIDExact.MatchString(g) }
 
+// bcdIdentifier returns the braced identifier in the first line of a bcdedit
+// section, or "". Windows translates that line's label ("Bezeichner",
+// "identificateur", ...), so only its position and value identify it (#607).
+// The caller must pass only the first line after a dash underline: other
+// elements, such as default and resumeobject, hold a braced identifier too.
+func bcdIdentifier(line string) string {
+	if m := bcdIDLine.FindStringSubmatch(line); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
 // parseBCDEnum parses bcdedit's two-column listing. Headings and their dash
-// underlines are skipped; an indented line continues the previous field.
+// underlines are skipped; an indented line continues the previous field. The
+// identifier is stored under "identifier" in every Windows language.
 func parseBCDEnum(out string) []bcdObject {
 	var objs []bcdObject
 	cur := -1
 	lastKey := ""
+	sectionStart := false // the previous line was a dash underline
 	for _, raw := range strings.Split(strings.ReplaceAll(out, "\r\n", "\n"), "\n") {
 		line := strings.TrimRight(raw, " \t\r")
 		if strings.TrimSpace(line) == "" {
@@ -174,7 +189,16 @@ func parseBCDEnum(out string) []bcdObject {
 			continue
 		}
 		if strings.Trim(line, "-") == "" {
+			cur, lastKey, sectionStart = -1, "", true
 			continue
+		}
+		if sectionStart {
+			sectionStart = false
+			if id := bcdIdentifier(line); id != "" {
+				objs = append(objs, bcdObject{ID: id, Fields: map[string][]string{"identifier": {id}}})
+				cur, lastKey = len(objs)-1, "identifier"
+				continue
+			}
 		}
 		if line[0] == ' ' || line[0] == '\t' {
 			if cur >= 0 && lastKey != "" {
@@ -187,14 +211,10 @@ func parseBCDEnum(out string) []bcdObject {
 			cur, lastKey = -1, "" // a heading starts the next object
 			continue
 		}
-		key, val := strings.ToLower(m[1]), strings.TrimSpace(m[2])
-		if key == "identifier" {
-			objs = append(objs, bcdObject{ID: val, Fields: map[string][]string{}})
-			cur = len(objs) - 1
-		}
 		if cur < 0 {
 			continue
 		}
+		key, val := strings.ToLower(m[1]), strings.TrimSpace(m[2])
 		objs[cur].Fields[key] = append(objs[cur].Fields[key], val)
 		lastKey = key
 	}
