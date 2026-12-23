@@ -304,3 +304,194 @@ wootc_report_drive_timeout launchpad false "{\"hint\":\"S3cret*pw\"}" "a S3cret*
     [[ "$output" == *'hint before the click=a (removed) b;'* ]]
     [[ "$output" != *'S3cret'* ]]
 }
+
+# #294: the three prompt counts leave the run as one small file and one
+# annotation. Runs $2 with the real annotation code and an ARTIFACT_DIR;
+# $1 is STANDARD_USER.
+counts() {
+    COUNTS="$BATS_TEST_TMPDIR/standard-user-prompts.txt"
+    rm -f "$COUNTS"
+    run env WOOTC_E2E_ADMIN_PASSWORD='S3cret-pw' bash -c '
+set -Eeuo pipefail
+trap '\''echo "ABORTED: $BASH_COMMAND"'\'' ERR
+source "$1/result-runner.sh"
+source "$1/standard-user.sh"
+product_pass() { echo "PASS $1"; }; product_fail() { echo "FAIL $1"; }
+warn() { echo "WARN $*"; }
+ARTIFACT_DIR="$2" STANDARD_USER="$3" IMAGE_REF="ghcr.io/x/y:S3cret-pw%"
+eval "$4"
+' _ "$(dirname "$LIB")" "$BATS_TEST_TMPDIR" "$1" "$2"
+    [[ "$output" != *ABORTED* && "$output" != *S3cret* ]]
+    notices=$(grep '^::notice title=Standard-account prompts::' <<< "$output" || true)
+}
+
+@test "a full standard-account run reports its three prompt counts once" {
+    counts true 'standard_user_prompts_record install 1
+STANDARD_USER_PROMPTS=2; standard_user_continue_verdict 1 1
+standard_user_prompts_notice; standard_user_prompts_notice'
+    [ "$status" -eq 0 ]
+    [ "$(cat "$COUNTS")" = $'install=1\nreopen=0\ncontinue=1' ]
+    [ "$notices" = '::notice title=Standard-account prompts::install=1 reopen=0 continue=1 image=ghcr.io/x/y:(removed)%25' ]
+}
+
+@test "a run that never reached Continue reports it as not measured" {
+    counts true 'standard_user_prompts_record install 1; standard_user_prompts_notice'
+    [ "$(cat "$COUNTS")" = $'install=1\nreopen=not-measured\ncontinue=not-measured' ]
+    [[ "$notices" == *'::install=1 reopen=not-measured continue=not-measured image='* ]]
+    # Nor the done screen; and only digits count as a measurement.
+    counts true 'standard_user_prompts_notice'
+    [ "$(cat "$COUNTS")" = $'install=not-measured\nreopen=not-measured\ncontinue=not-measured' ]
+    counts true 'standard_user_prompts_record install "" reopen -1 continue "1 x"; standard_user_prompts_notice'
+    [ "$(cut -d= -f2 "$COUNTS" | sort -u)" = not-measured ]
+}
+
+@test "a failing Continue verdict still reports its counts" {
+    counts true 'standard_user_prompts_record install 1
+STANDARD_USER_PROMPTS=4; standard_user_continue_verdict 1 2 || echo "REFUSED"
+standard_user_prompts_notice'
+    [[ "$output" == *FAIL*REFUSED* ]]
+    [ "$(cat "$COUNTS")" = $'install=1\nreopen=1\ncontinue=2' ]
+    [ "$(wc -l <<< "$notices")" -eq 1 ]
+    [[ "$notices" == *'::install=1 reopen=1 continue=2 image='* ]]
+}
+
+@test "an administrator run reports no standard-account prompt counts" {
+    counts false 'standard_user_prompts_notice; echo END'
+    [ "$output" = END ]
+    [ ! -e "$COUNTS" ]
+    # The exit trap runs without lib/standard-user.sh on such a run.
+    grep -Fq 'if declare -F standard_user_prompts_notice >/dev/null; then' \
+        <(awk '/^cleanup\(\) \{/{on=1} on{print} on && /^}$/{exit}' "$BATS_TEST_DIRNAME/../e2e/run-e2e.sh")
+}
+
+@test "unwritable counts do not fail the run" {
+    counts true 'ARTIFACT_DIR=/nonexistent/dir; standard_user_prompts_record install 1; standard_user_prompts_notice; echo END'
+    [ "$status" -eq 0 ]
+    [[ "$output" == *END ]]
+    [[ "$notices" == *'::install=1 '* ]]
+}
+
+@test "the done screen records the install count before it is judged" {
+    block=$(awk '/product_pass gui-install "GUI-driven install completed/{on=1} on && /^            fi$/{print; exit} on{print}' "$BATS_TEST_DIRNAME/../e2e/run-e2e.sh")
+    for prompts in 1 2; do
+        counts true "GUI_NATIVE_SHELL_UNELEVATED_PROVEN=true GUI_NATIVE_ENGINE_ELEVATED_PROVEN=true
+STANDARD_USER_PROMPTS=$prompts
+$block"
+        [ "$(head -1 "$COUNTS")" = "install=$prompts" ]
+        if [ "$prompts" -eq 1 ]; then
+            [[ "$output" == *'PASS standard-account-install'* && -z "$notices" ]]
+        else
+            [[ "$output" == *FAIL* && "$notices" == *'::install=2 reopen=not-measured continue=not-measured '* ]]
+        fi
+    done
+}
+
+# Runs the runner's own block that builds the required assertions, with the
+# real catalog, and has results.py accept the list.
+required() {  # required <image> <standard-user> <mok-miss-first> [native-proof]
+    local e2e="$BATS_TEST_DIRNAME/../e2e" block source_line block_line
+    # What the block calls must be loaded before it.
+    source_line=$(grep -n '^source "$SCRIPT_DIR/lib/mok.sh"' "$e2e/run-e2e.sh" | cut -d: -f1)
+    block_line=$(grep -n '^RESULT_REQUIRED=""$' "$e2e/run-e2e.sh" | cut -d: -f1)
+    [ "$source_line" -lt "$block_line" ]
+    block=$(awk '/^RESULT_REQUIRED=""$/{on=1} /^wootc_result_init /{exit} on{print}' "$e2e/run-e2e.sh")
+    rm -f "$BATS_TEST_TMPDIR/ledger"
+    WOOTC_E2E_NATIVE_PROOF="${4:-0}" run bash -c '
+set -Eeuo pipefail
+source "$1/lib/mok.sh"; source "$1/lib/native-proof.sh"
+REPO_ROOT="$1/../.." IMAGE_REF="$2" STANDARD_USER="$3" MOK_MISS_FIRST="$4"
+GUI_INSTALL=true RECOVERY_CHECK=false RESULT_SCENARIO=full-cycle GUI_FRONTEND=native NATIVE_UNELEVATED=1
+MSIX_PACKAGE=false WINDOWS_STYLE=on REPLACE_WINDOWS=false ENGINE_INSTALL=false LUKS_INSTALL=false
+eval "$5"
+python3 "$1/lib/results.py" init "$6" run-1 --scenario full-cycle --required "$RESULT_REQUIRED" >/dev/null
+echo ",$RESULT_REQUIRED,"
+' _ "$e2e" "$1" "$2" "$3" "$block" "$BATS_TEST_TMPDIR/ledger"
+    [ "$status" -eq 0 ]
+}
+
+@test "Continue is a required proof exactly where a standard-account run reaches it" {
+    # With the native proof off (every nightly run) as well as on: the next
+    # test shows that both runs record it.
+    for proof in 0 1; do
+        required ghcr.io/ublue-os/bluefin:stable true false "$proof"
+        [[ "$output" == *,standard-account-install,* && "$output" == *,standard-account-continue,* ]]
+    done
+    # No key to enrol: the run never meets MokManager.
+    required ghcr.io/tuna-os/yellowfin:gnome true false
+    [[ "$output" == *,standard-account-install,* && "$output" != *standard-account-continue* ]]
+    # The missed countdown returns by another way, from Linux on bluefin.
+    required ghcr.io/ublue-os/bluefin:stable true true
+    [[ "$output" == *,standard-account-install,* && "$output" != *standard-account-continue* ]]
+    required ghcr.io/ublue-os/bluefin:stable false false
+    [[ "$output" != *standard-account* ]]
+}
+
+# The proof that the run above requires must be one it can record. Runs the
+# runner's own return from MokManager (mok_continue_phase2) with the real
+# Continue capture and verdict; only the guest and the clock are stubbed.
+# $1 is WOOTC_E2E_NATIVE_PROOF. The app asks for one password at Continue.
+mok_return() {
+    local e2e="$BATS_TEST_DIRNAME/../e2e" body
+    body=$(sed -n '/^mok_continue_phase2() {/,/^}/p' "$e2e/run-e2e.sh")
+    [ -n "$body" ]
+    COUNTS="$BATS_TEST_TMPDIR/standard-user-prompts.txt"
+    rm -f "$COUNTS" "$BATS_TEST_TMPDIR/pressed"
+    mkdir -p "$BATS_TEST_TMPDIR/native-continue-1"
+    WOOTC_E2E_NATIVE_PROOF="$1" run bash -c '
+set -Eeuo pipefail
+source "$1/lib/mok.sh"; source "$1/lib/native-proof.sh"; source "$1/lib/standard-user.sh"
+info() { :; }; warn() { :; }; sleep() { :; }; snapshot_serial() { :; }
+fail() { echo "FAIL $*"; }; infra_fail() { fail "$@"; }; product_fail() { fail "$@"; }
+product_pass() { echo "PASS $1"; }
+deadline_in() { echo 0; }; past_deadline() { return 1; }
+qga_windows_probe() { :; }; gui_wait_interactive_session() { :; }
+qga_probe() { return 1; }; qga_call() { :; }
+python3() { :; }; native_proof_stage_observer() { :; }; native_proof_schedule() { :; }
+native_continue_opened_by_logon() { :; }
+qga_read() { case "$1" in *recovery-verdict.json) echo "{\"canContinue\": true}" ;; *) echo "{}" ;; esac; }
+qga_powershell() { case "$1" in *continue.go*) : > "$ARTIFACT_DIR/pressed" ;; *continue.done*) echo observed ;; esac; }
+standard_user_answer_uac() { [ ! -e "$ARTIFACT_DIR/pressed" ] || STANDARD_USER_PROMPTS=2; }
+ARTIFACT_DIR="$2" SCRIPT_DIR="$1" PTY="$2/serial" RUN_ID=run-1 TIMEOUT=1 MOK_CONTINUES=0 _phase2_root=C:
+NATIVE_PACKAGE_DIR=pkg NATIVE_BUILD=b GUI_FRONTEND=native STANDARD_USER=true STANDARD_USER_PROMPTS=1
+eval "$3"
+mok_continue_phase2
+' _ "$e2e" "$BATS_TEST_TMPDIR" "$body"
+    [ "$status" -eq 0 ]
+}
+
+@test "a standard-account run records Continue with the native proof off and on" {
+    for proof in 0 1; do
+        mok_return "$proof"
+        grep -qx 'PASS standard-account-continue' <<< "$output"
+        ! grep '^FAIL' <<< "$output" || return 1
+        [ "$(cat "$COUNTS")" = $'install=not-measured\nreopen=0\ncontinue=1' ]
+    done
+}
+
+# The workflow step that turns the counts file into the artifact's name.
+prompt_outputs() {  # prompt_outputs <run id> <counts file content>
+    local workflow="$BATS_TEST_DIRNAME/../../../.github/workflows/windows-e2e-hosted.yml" evidence="$BATS_TEST_TMPDIR/evidence" script
+    script=$(awk '/^        id: standard_prompts$/{step=1} step && /^      - /{exit} on{print} step && /^        run: \|$/{on=1}' "$workflow")
+    [ -n "$script" ]
+    # Values reach the script through files, never by expression.
+    [[ "$script" != *'${{'* ]]
+    rm -rf "$evidence"; mkdir -p "$evidence/run-1"
+    printf 'pid=1\nrun_id=%s\n' "$1" > "$evidence/run-e2e.current"
+    [ -z "$2" ] || printf '%b' "$2" > "$evidence/run-1/standard-user-prompts.txt"
+    : > "$BATS_TEST_TMPDIR/out"
+    GITHUB_OUTPUT="$BATS_TEST_TMPDIR/out" run bash -e -c "${script//\/tmp\/evidence/$evidence}"
+    [ "$status" -eq 0 ]
+    outputs=$(tr '\n' ' ' < "$BATS_TEST_TMPDIR/out")
+}
+
+@test "the counts artifact is named from digits or not-measured only" {
+    prompt_outputs run-1 'install=1\nreopen=0\ncontinue=not-measured\n'
+    [ "$outputs" = 'run_id=run-1 install=1 reopen=0 continue=not-measured ' ]
+    prompt_outputs run-1 'install=1/../x\nreopen=$(id)\ncontinue=\nevil=1\n'
+    [ "$outputs" = 'run_id=run-1 install=not-measured reopen=not-measured continue=not-measured ' ]
+    prompt_outputs run-1 ''
+    [ "$outputs" = 'run_id=run-1 install=not-measured reopen=not-measured continue=not-measured ' ]
+    # A run id that is not one names no path.
+    prompt_outputs '../run-1' 'install=1\n'
+    [ -z "$outputs" ]
+}

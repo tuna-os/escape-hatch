@@ -41,6 +41,9 @@ REQUIRED = {
 # standard-account-install: an install from a standard account with an
 # administrator's password at the UAC credential prompt
 # (lib/standard-user.sh, run-e2e.sh --standard-user).
+# standard-account-continue: the same run on an image that enrolls a key
+# (catalog mokEnroll): the logon reopen costs no password and Continue at most
+# one (#294).
 # engine-install-*: the engine's install command on a custom image
 # (lib/engine-install.sh, run-e2e.sh --engine-install, #212).
 # luks-unlock-prompt and luks-root: an install with a disk passphrase asks for
@@ -55,6 +58,7 @@ OPTIONAL = {'gui-install', 'native-shell', 'native-shell-unelevated', 'native-en
             'engine-install-bundle', 'engine-install-require-bundle', 'engine-install-one-shot',
             'windows-removed', 'windows-removed-boot', 'windows-removed-files', 'windows-removed-space',
             'windows-removal-notice', 'windows-removal-notice-quiet', 'standard-account-install',
+            'standard-account-continue',
             'luks-unlock-prompt', 'luks-root',
             'msix-item-4', 'msix-item-5', 'msix-item-6', 'msix-item-7', 'msix-item-8',
             'migration-phase2-locale-handoff', 'migration-phase2-locale', 'migration-phase2-keyboard'}
