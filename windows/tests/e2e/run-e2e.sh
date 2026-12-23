@@ -432,7 +432,9 @@ if [ "$GUI_INSTALL" = true ] && [ "$RECOVERY_CHECK" = false ] && [ "$RESULT_SCEN
         RESULT_REQUIRED="$RESULT_REQUIRED,standard-account-install"
         # An image that enrolls a key goes through MokManager, the logon
         # reopen and Continue; a run that skipped them would read as green
-        # (#294). A deliberately missed countdown returns by another way.
+        # (#294). mok_continue_phase2 records it on every native run, whether
+        # or not WOOTC_E2E_NATIVE_PROOF is set, so do not require that here.
+        # A deliberately missed countdown returns by another way.
         if [ "$MOK_MISS_FIRST" != true ] && [ -n "$(mok_catalog_enroll "$REPO_ROOT/app/data/images.json" "$IMAGE_REF")" ]; then
             RESULT_REQUIRED="$RESULT_REQUIRED,standard-account-continue"
         fi

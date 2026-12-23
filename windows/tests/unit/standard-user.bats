@@ -388,7 +388,7 @@ $block"
 
 # Runs the runner's own block that builds the required assertions, with the
 # real catalog, and has results.py accept the list.
-required() {  # required <image> <standard-user> <mok-miss-first>
+required() {  # required <image> <standard-user> <mok-miss-first> [native-proof]
     local e2e="$BATS_TEST_DIRNAME/../e2e" block source_line block_line
     # What the block calls must be loaded before it.
     source_line=$(grep -n '^source "$SCRIPT_DIR/lib/mok.sh"' "$e2e/run-e2e.sh" | cut -d: -f1)
@@ -396,9 +396,9 @@ required() {  # required <image> <standard-user> <mok-miss-first>
     [ "$source_line" -lt "$block_line" ]
     block=$(awk '/^RESULT_REQUIRED=""$/{on=1} /^wootc_result_init /{exit} on{print}' "$e2e/run-e2e.sh")
     rm -f "$BATS_TEST_TMPDIR/ledger"
-    run bash -c '
+    WOOTC_E2E_NATIVE_PROOF="${4:-0}" run bash -c '
 set -Eeuo pipefail
-source "$1/lib/mok.sh"
+source "$1/lib/mok.sh"; source "$1/lib/native-proof.sh"
 REPO_ROOT="$1/../.." IMAGE_REF="$2" STANDARD_USER="$3" MOK_MISS_FIRST="$4"
 GUI_INSTALL=true RECOVERY_CHECK=false RESULT_SCENARIO=full-cycle GUI_FRONTEND=native NATIVE_UNELEVATED=1
 MSIX_PACKAGE=false WINDOWS_STYLE=on REPLACE_WINDOWS=false ENGINE_INSTALL=false
@@ -410,8 +410,12 @@ echo ",$RESULT_REQUIRED,"
 }
 
 @test "Continue is a required proof exactly where a standard-account run reaches it" {
-    required ghcr.io/ublue-os/bluefin:stable true false
-    [[ "$output" == *,standard-account-install,* && "$output" == *,standard-account-continue,* ]]
+    # With the native proof off (every nightly run) as well as on: the next
+    # test shows that both runs record it.
+    for proof in 0 1; do
+        required ghcr.io/ublue-os/bluefin:stable true false "$proof"
+        [[ "$output" == *,standard-account-install,* && "$output" == *,standard-account-continue,* ]]
+    done
     # No key to enrol: the run never meets MokManager.
     required ghcr.io/tuna-os/yellowfin:gnome true false
     [[ "$output" == *,standard-account-install,* && "$output" != *standard-account-continue* ]]
@@ -420,6 +424,48 @@ echo ",$RESULT_REQUIRED,"
     [[ "$output" == *,standard-account-install,* && "$output" != *standard-account-continue* ]]
     required ghcr.io/ublue-os/bluefin:stable false false
     [[ "$output" != *standard-account* ]]
+}
+
+# The proof that the run above requires must be one it can record. Runs the
+# runner's own return from MokManager (mok_continue_phase2) with the real
+# Continue capture and verdict; only the guest and the clock are stubbed.
+# $1 is WOOTC_E2E_NATIVE_PROOF. The app asks for one password at Continue.
+mok_return() {
+    local e2e="$BATS_TEST_DIRNAME/../e2e" body
+    body=$(sed -n '/^mok_continue_phase2() {/,/^}/p' "$e2e/run-e2e.sh")
+    [ -n "$body" ]
+    COUNTS="$BATS_TEST_TMPDIR/standard-user-prompts.txt"
+    rm -f "$COUNTS" "$BATS_TEST_TMPDIR/pressed"
+    mkdir -p "$BATS_TEST_TMPDIR/native-continue-1"
+    WOOTC_E2E_NATIVE_PROOF="$1" run bash -c '
+set -Eeuo pipefail
+source "$1/lib/mok.sh"; source "$1/lib/native-proof.sh"; source "$1/lib/standard-user.sh"
+info() { :; }; warn() { :; }; sleep() { :; }; snapshot_serial() { :; }
+fail() { echo "FAIL $*"; }; infra_fail() { fail "$@"; }; product_fail() { fail "$@"; }
+product_pass() { echo "PASS $1"; }
+deadline_in() { echo 0; }; past_deadline() { return 1; }
+qga_windows_probe() { :; }; gui_wait_interactive_session() { :; }
+qga_probe() { return 1; }; qga_call() { :; }
+python3() { :; }; native_proof_stage_observer() { :; }; native_proof_schedule() { :; }
+native_continue_opened_by_logon() { :; }
+qga_read() { case "$1" in *recovery-verdict.json) echo "{\"canContinue\": true}" ;; *) echo "{}" ;; esac; }
+qga_powershell() { case "$1" in *continue.go*) : > "$ARTIFACT_DIR/pressed" ;; *continue.done*) echo observed ;; esac; }
+standard_user_answer_uac() { [ ! -e "$ARTIFACT_DIR/pressed" ] || STANDARD_USER_PROMPTS=2; }
+ARTIFACT_DIR="$2" SCRIPT_DIR="$1" PTY="$2/serial" RUN_ID=run-1 TIMEOUT=1 MOK_CONTINUES=0 _phase2_root=C:
+NATIVE_PACKAGE_DIR=pkg NATIVE_BUILD=b GUI_FRONTEND=native STANDARD_USER=true STANDARD_USER_PROMPTS=1
+eval "$3"
+mok_continue_phase2
+' _ "$e2e" "$BATS_TEST_TMPDIR" "$body"
+    [ "$status" -eq 0 ]
+}
+
+@test "a standard-account run records Continue with the native proof off and on" {
+    for proof in 0 1; do
+        mok_return "$proof"
+        grep -qx 'PASS standard-account-continue' <<< "$output"
+        ! grep '^FAIL' <<< "$output" || return 1
+        [ "$(cat "$COUNTS")" = $'install=not-measured\nreopen=0\ncontinue=1' ]
+    done
 }
 
 # The workflow step that turns the counts file into the artifact's name.
