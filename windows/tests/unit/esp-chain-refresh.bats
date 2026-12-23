@@ -20,3 +20,7 @@ setup() { REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"; }
     run python3 "$REPO_ROOT/tests/unit/test_wootc_chain_staging.py"
     [ "$status" -eq 0 ]
 }
+@test "controller mutation paths are bound to this boot, ownership and content" {
+    run python3 "$REPO_ROOT/tests/unit/test_wootc_esp_control.py"
+    [ "$status" -eq 0 ]
+}

@@ -130,7 +130,7 @@ settle_section() {
     grep -qx 'reconnect_cycles=0' "$SILENT"
     grep -qx 'phase2_kernel_boots=2' "$SILENT"
     [ "$(grep -c 'before Phase 2' "$SILENT" || true)" -eq 0 ]
-    [ "$(sed -n '/^--- .*agent/,/^--- .*fail/p' "$SILENT" | grep -c 'qemu-guest-agent line')" -eq 12 ]
+    [ "$(sed -n '/^--- .*agent/,/^--- .*last 5/p' "$SILENT" | grep -c 'qemu-guest-agent line')" -eq 12 ]
     grep -q 'Failed to start foo.service$' "$SILENT"
     grep -q 'reboot: Restarting system' "$SILENT"
     grep -q '^ *x\{100,\}$' "$SILENT"
@@ -192,4 +192,78 @@ settle_section() {
     [ "$FIRSTBOOT_SETTLED" = true ]
     [ ! -e "$SILENT" ]
     [ ! -e "$EAC" ]
+}
+
+# Two Phase-2 kernel boots, as in run 51219886358: the image restarts itself,
+# and the ostree= path of the second boot no longer exists. $1 and $2: the
+# last line of the first and of the second boot.
+restarted_serial() {
+    local boot=1 last
+    for last in "$1" "$2"; do
+        printf '[    0.000000] Command line: BOOT_IMAGE=/EFI/wootc/phase2-vmlinuz rw ostree=/ostree/boot.1/default/abc/0 quiet\r\n'
+        printf '[    0.100000] Kernel command line: BOOT_IMAGE=/EFI/wootc/phase2-vmlinuz rw ostree=/ostree/boot.1/default/abc/0\r\n'
+        [ "$boot" != 1 ] || printf '[   88.0] wootc-esp-sync: refusing refresh: fixture reason\r\n'
+        for i in $(seq 1 15); do echo "Failed to start boot$boot-$i.service"; done
+        printf '%b\r\n' "$last"
+        boot=$((boot + 1))
+    done > "$PTY"
+}
+EMERGENCY='[\033[0;32m  OK  \033[0m] Reached target \033[0;1;39memergency.target\033[0m - Emergency Mode.'
+
+@test "emergency mode on the latest boot ends the wait without a reconnect" {
+    for text in "$EMERGENCY" 'Entering emergency mode. Exit the shell to continue.'; do
+        echo 1000 > "$CLOCK"
+        restarted_serial 'reboot: Restarting system' "$text"
+        phase2_settle_wait "$(deadline_in 1200)"
+        [ "$FIRSTBOOT_SETTLED" = false ]
+        [ "$FIRSTBOOT_EMERGENCY" = true ]
+        [ "$(cycles)" -eq 0 ]
+        [ "$(now)" -le 1060 ]
+    done
+}
+
+@test "the wait reads a fresh serial on each poll" {
+    snapshot_serial() { [ "$(now)" -lt 1100 ] || restarted_serial x "$EMERGENCY"; }
+    phase2_settle_wait "$(deadline_in 1200)"
+    [ "$FIRSTBOOT_EMERGENCY" = true ]
+    [ "$(now)" -le 1160 ]
+}
+
+@test "emergency mode on an earlier boot does not end the wait" {
+    restarted_serial "$EMERGENCY" 'Startup finished'
+    phase2_settle_wait "$(deadline_in 1200)"
+    [ "$FIRSTBOOT_EMERGENCY" = false ]
+    [ "$(cycles)" -eq 2 ]
+    phase2_agent_silent_record
+    [ "$(head -n 1 "$SILENT")" = agent_state=silent ]
+}
+
+@test "runner: emergency after the restart is a product failure with its own reason" {
+    WOOTC_E2E_ANTICHEAT=1
+    restarted_serial 'reboot: Restarting system' "$EMERGENCY"
+    run settle_section
+    [ "$status" -eq 1 ]
+    [ "$(wc -l < "$FAILURES")" -eq 1 ]
+    grep -qi 'restart' "$FAILURES"
+    [ "$(cycles)" -eq 0 ]
+    grep -qx 'reason=phase2-emergency-after-restart' "$EAC"
+    [ "$(tail -n 1 "$EAC")" = anticheat_verdict=not_observed ]
+    cat "$SILENT"
+    [ "$(head -n 1 "$SILENT")" = agent_state=emergency ]
+    # The refusal reason survives the many failures of the second boot.
+    grep -q 'wootc-esp-sync: refusing refresh: fixture reason' "$SILENT"
+    [ "$(grep -cx 'phase2_boot_[12]_ostree=/ostree/boot.1/default/abc/0' "$SILENT")" -eq 2 ]
+    failures=$(grep -n '^--- .*failures' "$SILENT" | cut -d: -f1)
+    agent=$(grep -n '^--- .*guest agent' "$SILENT" | cut -d: -f1)
+    [ "$failures" -lt "$agent" ]
+}
+
+@test "runner: emergency on the only boot does not claim a restart" {
+    WOOTC_E2E_ANTICHEAT=1
+    restarted_serial x "$EMERGENCY"
+    sed -i '1,/^x/d' "$PTY"
+    run settle_section
+    [ "$status" -eq 1 ]
+    grep -qx 'reason=phase2-emergency' "$EAC"
+    [ "$(grep -ci 'restart' "$FAILURES" || true)" -eq 0 ]
 }

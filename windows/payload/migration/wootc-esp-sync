@@ -32,15 +32,27 @@
 # because a shim the firmware will not accept is worse than a stale one: the
 # stale one still boots.
 #
+# When the controller refuses that refresh, only grub.cfg may still follow the
+# system (publish_menu_only below), and the unit fails all the same.
+#
 # Test hooks: WOOTC_ESP_DIR overrides mounting (points at a fake ESP);
 # WOOTC_ESP_CONF overrides host-esp.conf; WOOTC_BOOT_DIR overrides /boot;
-# WOOTC_CMDLINE overrides /proc/cmdline;
+# WOOTC_CMDLINE overrides /proc/cmdline; WOOTC_KMSG overrides /dev/kmsg;
 # WOOTC_CHAIN_SOURCE overrides where the replacement signed chain is read
 # from (normally bootupd's staged payload).
 
 set -Eeuo pipefail
 
 log() { printf '[wootc-esp-sync] %s\n' "$*"; }
+
+# One line in the kernel log, for a refusal: the serial console of an observed
+# run shows it even when the next boot never reaches a journal (#112). <28> is
+# a warning, which `quiet` keeps off the screen of a product install.
+kmsg() {
+    local line
+    line=$(printf '%s' "$*" | LC_ALL=C tr -c '\40-\176' ' ')
+    { printf '<28>wootc-esp-sync: %s\n' "${line:0:300}" >> "${WOOTC_KMSG:-/dev/kmsg}"; } 2>/dev/null || true
+}
 
 CONF="${WOOTC_ESP_CONF:-/etc/wootc/host-esp.conf}"
 BOOT="${WOOTC_BOOT_DIR:-/boot}"
@@ -494,15 +506,28 @@ fi
 # ── Compare and sync ────────────────────────────────────────────────────────
 [[ -n "${HOST_ESP_UUID:-}" ]] || HOST_ESP_UUID=${WOOTC_ESP_UUID:-}
 [[ -n "$HOST_ESP_UUID" ]] || { log "missing observed ESP UUID configuration"; exit 1; }
+# control ARGS... — runs the controller. Its last line on stderr is the reason
+# of a refusal; that one also goes to the kernel log.
+control() {
+    local err="" rc=0
+    { err=$("$CONTROL" "$@" 2>&1 1>&3 3>&-) || rc=$?; } 3>&1
+    [[ -z "$err" ]] || printf '%s\n' "$err" >&2
+    if [[ "$rc" -ne 0 ]]; then
+        err="${err##*$'\n'}"
+        err="${err#"[wootc-esp-control] "}"
+        kmsg "$1: ${err:-exit status $rc}"
+    fi
+    return "$rc"
+}
 control_args=(--esp "$ESP_MNT" --uuid "$HOST_ESP_UUID")
 [[ -z "${WOOTC_HOST_DIR:-}" ]] || control_args+=(--host "$WOOTC_HOST_DIR")
 # Ownership and fresh boot/root identity precede every artifact/config write.
 # A full same-source trio is authenticated and recovered under the writer lock.
 prepare_args=()
 [[ "$HAVE_KERNEL_PAIR" -eq 0 ]] || prepare_args+=(--kernel "$KERNEL")
-prepared=$("$CONTROL" prepare "${control_args[@]}" "${prepare_args[@]}")
 # Parse and validate the bounded controller result before any artifact write.
-config_lines=$(printf '%s' "$prepared" | python3 -c '
+config_paths() {
+    printf '%s' "$1" | python3 -c '
 import json,sys
 raw=sys.stdin.buffer.read(65537)
 if len(raw)>65536: raise ValueError("oversized controller output")
@@ -511,7 +536,49 @@ if not isinstance(data.get("chainChanged"),bool): raise ValueError("invalid chai
 paths=data["cfgs"]
 if not isinstance(paths,list) or not paths or any(not isinstance(p,str) or not p.endswith("/grub.cfg") or "\n" in p or ".." in p.split("/") or p.startswith("/") for p in paths): raise ValueError("invalid config paths")
 print("\n".join(paths))
-')
+'
+}
+
+# A refused signed-chain refresh must not also leave a stale menu: after a
+# kernel-argument change its ostree= path is gone, and the next boot stops in
+# emergency mode (#265, #112). The controller allows this only while the ESP
+# has the very kernel and initramfs of the default boot entry.
+publish_menu_only() {
+    local menu_args menu lines relative source rc=0
+    [[ "$HAVE_KERNEL_PAIR" -eq 1 ]] || { log "no complete kernel/initramfs source pair under $BOOT"; return 1; }
+    # init_native_pair has not run: never make an entry the default without its files.
+    if [[ "$GRADUATED" -eq 1 && ! ( -f "$WOOTC_DIR/native-vmlinuz" && -f "$WOOTC_DIR/native-initramfs.img" ) ]]; then
+        log "the native kernel pair is not on the ESP yet"
+        return 1
+    fi
+    menu_args=("${control_args[@]}" --kernel "$KERNEL" --initramfs "$INITRD")
+    menu=$(control prepare-menu "${menu_args[@]}") || return 1
+    lines=$(config_paths "$menu") || return 1
+    source=$(mktemp) || return 1
+    printf '%s' "$WANT_CFG" > "$source" || rc=1
+    while [[ "$rc" -eq 0 ]] && IFS= read -r relative; do
+        cmp -s "$source" "$ESP_MNT/$relative" && continue
+        if control write-menu "${menu_args[@]}" --source "$source" --destination "$relative" >/dev/null; then
+            log "updated $relative"
+        else
+            rc=1
+        fi
+    done <<< "$lines"
+    rm -f "$source"
+    return "$rc"
+}
+
+if ! prepared=$(control prepare "${control_args[@]}" "${prepare_args[@]}"); then
+    if publish_menu_only; then
+        outcome="signed chain NOT refreshed; only the boot menu is up to date"
+    else
+        outcome="signed chain NOT refreshed; the boot menu was not updated either"
+    fi
+    log "$outcome"
+    kmsg "$outcome"
+    exit 1
+fi
+config_lines=$(config_paths "$prepared")
 mapfile -t GRUB_CONFIGS <<< "$config_lines"
 chain_changed=$(printf '%s' "$prepared" | python3 -c 'import json,sys;print(int(json.load(sys.stdin)["chainChanged"]))')
 [[ "$chain_changed" -eq 0 ]] || changed=1
@@ -524,7 +591,7 @@ fi
 sync_file() {
     local src="$1" dst="$2"
     if [[ ! -f "$dst" ]] || ! cmp -s "$src" "$dst"; then
-        "$CONTROL" write "${control_args[@]}" --source "$src" --destination "${dst#"$ESP_MNT"/}" >/dev/null
+        control write "${control_args[@]}" --source "$src" --destination "${dst#"$ESP_MNT"/}" >/dev/null
         changed=1
         log "updated $(basename "$dst")"
     fi
@@ -539,7 +606,7 @@ for config_relative in "${GRUB_CONFIGS[@]}"; do
     if [[ ! -f "$GRUB_CFG" ]] || [[ "$(cat "$GRUB_CFG")" != "$WANT_CFG" ]]; then
         config_source=$(mktemp)
         printf '%s' "$WANT_CFG" > "$config_source"
-        "$CONTROL" write "${control_args[@]}" --source "$config_source" --destination "$config_relative" >/dev/null
+        control write "${control_args[@]}" --source "$config_source" --destination "$config_relative" >/dev/null
         rm -f "$config_source"
         changed=1
         log "updated $config_relative"
