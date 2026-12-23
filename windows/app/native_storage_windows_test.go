@@ -15,6 +15,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -144,6 +145,102 @@ func TestNativeConfigurationActualSystemStorageQueryAndSerialReadOnly(t *testing
 	}
 	if len(rows) == 0 {
 		t.Fatal("actual Windows query observed no fixed NTFS GPT volume; runtime control inconclusive")
+	}
+}
+
+// nativeStorageFixtureQuery keeps the real script and its real module imports
+// and replaces only the machine it observes. C: is an ordinary GPT volume;
+// each other drive letter is one layout from #608 that cannot hold Linux.
+func nativeStorageFixtureQuery(query string, bitLockerModule bool) string {
+	const fixture = `
+function Get-FixtureVolume { foreach ($letter in 'D','E','F','G','H','I','C','J') { [pscustomobject]@{ DriveType='Fixed'; DriveLetter=$letter; FileSystem='NTFS' } } }
+function Get-FixturePartition { param($DriveLetter, $ErrorAction)
+    if ($DriveLetter -eq 'D') { throw 'no partition for a dynamic or VeraCrypt volume' }
+    $copies = 1
+    if ($DriveLetter -eq 'E') { $copies = 2 }
+    for ($copy = 0; $copy -lt $copies; $copy++) {
+        [pscustomobject]@{ DiskNumber=[int][char]$DriveLetter; IsReadOnly=$false; IsHidden=$false; GptType='{ebd0a0a2-b9e5-4433-87c0-68b6b72699c7}'; Guid='{22222222-2222-2222-2222-2222222222' + ([int][char]$DriveLetter) + '}' }
+    }
+}
+function Get-FixtureDisk { param($Number, $ErrorAction)
+    if ($Number -eq [int][char]'F') { return }
+    $bus = 'NVMe'
+    if ($Number -eq [int][char]'G') { $bus = 'Spaces' }
+    if ($Number -eq [int][char]'H') { $bus = 'File Backed Virtual' }
+    [pscustomobject]@{ PartitionStyle='GPT'; IsOffline=$false; IsReadOnly=$false; BusType=$bus; Guid='{11111111-1111-1111-1111-111111111111}' }
+}
+function Get-FixtureProtection { param($MountPoint, $ErrorAction)
+    if ($MountPoint -eq 'I:') { return [pscustomobject]@{ VolumeStatus=$null; ProtectionStatus='Unknown'; EncryptionPercentage=$null } }
+    if ($MountPoint -eq 'J:') { return [pscustomobject]@{ VolumeStatus='FullyEncrypted'; ProtectionStatus='On'; EncryptionPercentage=100 } }
+    [pscustomobject]@{ VolumeStatus='FullyDecrypted'; ProtectionStatus='Off'; EncryptionPercentage=0 }
+}
+function Get-FixtureEncryptable { param($Namespace, $ClassName, $Filter, $ErrorAction)
+    if ($Namespace -ne 'root\cimv2\Security\MicrosoftVolumeEncryption' -or $ClassName -ne 'Win32_EncryptableVolume' -or $Filter -notmatch "^DriveLetter='[A-Z]:'$") { throw 'unexpected query' }
+    [pscustomobject]@{ DriveLetter=$Filter.Substring(13, 2) }
+}
+function Invoke-FixtureMethod { param($InputObject, $MethodName, $ErrorAction)
+    $locked = $InputObject.DriveLetter -eq 'I:'
+    $encrypted = [uint32]($InputObject.DriveLetter -eq 'J:')
+    if ($MethodName -eq 'GetProtectionStatus') {
+        if ($locked) { $encrypted = [uint32]2 }
+        return [pscustomobject]@{ ReturnValue=[uint32]0; ProtectionStatus=$encrypted }
+    }
+    if ($MethodName -ne 'GetConversionStatus') { throw 'unexpected method' }
+    if ($locked) { return [pscustomobject]@{ ReturnValue=[uint32]2150694912; ConversionStatus=$null; EncryptionPercentage=$null } }
+    [pscustomobject]@{ ReturnValue=[uint32]0; ConversionStatus=$encrypted; EncryptionPercentage=[uint32](100 * $encrypted) }
+}
+`
+	replacements := []string{
+		`Storage\Get-Volume`, "Get-FixtureVolume",
+		`Storage\Get-Partition`, "Get-FixturePartition",
+		`Storage\Get-Disk`, "Get-FixtureDisk",
+		`BitLocker\Get-BitLockerVolume`, "Get-FixtureProtection",
+		`CimCmdlets\Get-CimInstance`, "Get-FixtureEncryptable",
+		`CimCmdlets\Invoke-CimMethod`, "Invoke-FixtureMethod",
+	}
+	if !bitLockerModule {
+		replacements = append(replacements, `Modules\BitLocker\`, `Modules\BitLocker-absent-on-Home\`)
+	}
+	return fixture + strings.NewReplacer(replacements...).Replace(query)
+}
+
+func TestNativeConfigurationStorageSkipsVolumesThatCannotHoldLinux(t *testing.T) {
+	original := nativeStorageQuery
+	defer func() { nativeStorageQuery = original }()
+	for name, bitLockerModule := range map[string]bool{"bitlocker-module": true, "home-without-bitlocker-module": false} {
+		t.Run(name, func(t *testing.T) {
+			nativeStorageQuery = nativeStorageFixtureQuery(original, bitLockerModule)
+			rows, err := queryNativeStorage(context.Background())
+			if err != nil {
+				retainNativeStorageQueryFailure(t, err)
+				t.Fatal(err)
+			}
+			const disk = "{11111111-1111-1111-1111-111111111111}"
+			want := []nativeStorageRow{
+				{DriveLetter: "C", DiskGUID: disk, PartitionGUID: "{22222222-2222-2222-2222-222222222267}", VolumeStatus: "FullyDecrypted", ProtectionStatus: "Off"},
+				{DriveLetter: "J", DiskGUID: disk, PartitionGUID: "{22222222-2222-2222-2222-222222222274}", VolumeStatus: "FullyEncrypted", ProtectionStatus: "On", EncryptionPercentage: 100},
+			}
+			if !slices.Equal(rows, want) {
+				t.Fatalf("rows = %+v, want %+v", rows, want)
+			}
+		})
+	}
+}
+
+// Windows Home has no BitLocker module directory. Every other module stays
+// required, and a BitLocker module that is there is still audited.
+func TestNativeConfigurationStorageModulesOnHome(t *testing.T) {
+	modules := t.TempDir()
+	home, err := nativeStorageModules(modules)
+	if err != nil || !slices.Equal(home, []string{"Storage", "Microsoft.PowerShell.Utility", "CimCmdlets"}) {
+		t.Fatalf("modules without BitLocker = %v, %v", home, err)
+	}
+	if err := os.Mkdir(filepath.Join(modules, "BitLocker"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	pro, err := nativeStorageModules(modules)
+	if err != nil || !slices.Contains(pro, "BitLocker") || len(pro) != 4 {
+		t.Fatalf("modules with BitLocker = %v, %v", pro, err)
 	}
 }
 
