@@ -119,7 +119,8 @@ with `msix_package` and `gui_install`. The guest installs the dev-signed
 MSIX from the same bundle instead of the preview installer, starts the
 shell through its package application id, and the engine elevates by
 itself. The run prints one `PASS`, `FAIL` or `NOT RUN` line for each item,
-with its number. The code is `tests/e2e/lib/msix.sh`. The nightly and the
+with its number. Item 8 runs only when the input `update_check` is on.
+The code is `tests/e2e/lib/msix.sh`. The nightly and the
 release gate do not call it. With `usb_write` on, the workflow can also do
 the write of item 6 on a virtual USB disk. No run has done this yet, so
 item 6 is still not run.
@@ -227,12 +228,22 @@ item 6 is still not run.
    higher version while the move is armed, before the restart: the engine
    removes the recovery tasks after a healthy first boot. Record the path
    of both recovery tasks before and after the update. After the update,
-   both tasks must still point at the copy in `C:\wootc\install`. The hash
-   of that copy must match the recorded hash. Then start the app again.
+   one package must be registered, at the higher version. Both tasks must
+   still point at `C:\wootc\install\wootc.exe`, and the hash of that file
+   must match `armed.json`. Then start the app again.
    See [Updates and the recovery tasks](#open-problems) under "Open
    problems".
-   - The recovery tasks after an update: unproven, not run. This step needs
-     a second package and an armed move.
+   - Not run by hand.
+   - The update in the VM E2E (`update_check`, off by default): unproven.
+     No run has done it. The run installs version `0.0.2.0` over `0.0.1.0`
+     from the same bundle. Each package has its own run-only certificate.
+     The test closes the app first, so it restarts Windows itself with the
+     command that the engine uses. It does not use the restart button.
+     Exactly one package must be registered, for the user and for the whole
+     machine, at `0.0.2.0`.
+     The check reads the recovery tasks only after the update, and it does
+     not start the app again. Those parts of the step stay manual.
+     Without `update_check`, the run prints `NOT RUN` for this item.
 
 ## The package in a release
 
@@ -300,6 +311,13 @@ owner. `RELEASING.md` gives the steps.
   after a change, not at update time. A task that points at a missing
   file cannot start the engine. Its repair waits for the next start of
   the other task, or for a retry from the app.
+- **The recorded app path after an update.** `armed.json` records the path
+  of the app when the engine arms the move. For the MSIX, that path has the
+  package version in it, and an update replaces the folder. The logon task
+  opens the app at that path when it offers Continue. After an update, it
+  cannot find the app there and does not open it. This comes from reading
+  the code (`app/logon_open.go`); no run has shown it. The check of item 8
+  does not cover it.
 - **State outside the package.** The app writes Linux state to
   `C:\wootc`. A full-trust program can write there from a package, but
   removal of the package does not remove that state. The app removes it

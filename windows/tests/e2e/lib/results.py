@@ -31,8 +31,9 @@ REQUIRED = {
 # windows-removed-files and windows-removed-space: the stage 4 proof
 # (lib/remove-windows.sh, run-e2e.sh --remove-windows); windows-removal-notice
 # and windows-removal-notice-quiet: its login notice (#231).
-# msix-item-4, msix-item-5 and msix-item-7: items of the MSIX checklist
-# (windows/docs/msix.md) that a run with --msix-package proves (lib/msix.sh).
+# msix-item-4, msix-item-5, msix-item-7 and msix-item-8: items of the MSIX checklist
+# (windows/docs/msix.md) that a run with --msix-package proves (lib/msix.sh);
+# msix-item-8 also needs --msix-update.
 # msix-item-6 (run-e2e.sh --msix-usb-write): its USB write, on a virtual USB
 # disk.
 # migration-phase2-locale-handoff, -locale and -keyboard: the cell with
@@ -46,7 +47,7 @@ OPTIONAL = {'gui-install', 'native-shell', 'native-shell-unelevated', 'native-en
             'linux-uninstall-kept',
             'windows-removed', 'windows-removed-boot', 'windows-removed-files', 'windows-removed-space',
             'windows-removal-notice', 'windows-removal-notice-quiet', 'standard-account-install',
-            'msix-item-4', 'msix-item-5', 'msix-item-6', 'msix-item-7',
+            'msix-item-4', 'msix-item-5', 'msix-item-6', 'msix-item-7', 'msix-item-8',
             'migration-phase2-locale-handoff', 'migration-phase2-locale', 'migration-phase2-keyboard'}
 DOMAINS = {'runner', 'infrastructure', 'product'}
 
