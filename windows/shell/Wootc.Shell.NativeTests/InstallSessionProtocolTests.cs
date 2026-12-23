@@ -160,6 +160,32 @@ public sealed class InstallSessionProtocolTests
         toShell.Dispose();
     }
 
+    // "Show experimental" (#313, #605). The fixture is what the engine's own
+    // test decodes (app/native_install_session_test.go), so both sides agree.
+    [Fact]
+    public async Task TheExperimentalOptInCrossesThePipeAsTheEngineReadsIt()
+    {
+        using var toEngine = new AnonymousPipeServerStream(PipeDirection.Out);
+        using var engineReads = new AnonymousPipeClientStream(PipeDirection.In, toEngine.ClientSafePipeHandle);
+        using var toShell = new AnonymousPipeServerStream(PipeDirection.Out);
+        using var shellReads = new AnonymousPipeClientStream(PipeDirection.In, toShell.ClientSafePipeHandle);
+        var engineSide = new Duplex(engineReads, toShell);
+        var session = new NativeEngineSession(new Duplex(shellReads, toEngine), Process.GetCurrentProcess(), expectedBrand: "wootc", installSession: Session);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var plan = new InstallConfig { ImageRef = "ghcr.io/tuna-os/untested:gnome", DiskSizeGB = 40, Username = "linux_user", Password = "public synthetic password", Hostname = "linux-pc", Bootloader = "auto", StorageDrive = "D", Encryption = "none", AllowExperimental = true };
+        var preparing = session.PrepareInstallAsync(plan, deadline.Token);
+        using (var request = JsonDocument.Parse(await NativeEngineSession.ReadLineAsync(engineSide, 65536, deadline.Token)))
+        {
+            var expected = JsonNode.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "native-install-plan", "experimental.json")));
+            var sent = JsonNode.Parse(request.RootElement.GetProperty("params").GetRawText());
+            Assert.True(JsonNode.DeepEquals(expected, sent), sent?.ToJsonString());
+            await engineSide.WriteAsync(Encoding.UTF8.GetBytes($"{{\"jsonrpc\":\"2.0\",\"id\":{request.RootElement.GetProperty("id").GetInt64()},\"result\":{Grant().ToJsonString()}}}\n"), deadline.Token);
+            await engineSide.FlushAsync(deadline.Token);
+        }
+        await preparing;
+        toShell.Dispose();
+    }
+
     [Fact]
     public async Task AnAssessmentSessionCannotSendAPlan()
     {
