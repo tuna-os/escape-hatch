@@ -30,10 +30,7 @@ SECRET = r"(?is)\$\{\{(?:(?!\}\}).)*?\bsecrets\b(?!\.GITHUB_TOKEN\b)"
 
 # Installs without a hash that wait for a change of their own, with their
 # arguments. Take the entry out when the install gets its hashes.
-WAITING = {
-    # Only on a GPU runner, which no pull request runs (#118).
-    "iso-builder/justfile": ["--break-system-packages --no-cache-dir vncdotool"],
-}
+WAITING = {}
 
 
 def without_comments(source):

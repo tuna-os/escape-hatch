@@ -346,9 +346,13 @@ full-strict-inputs:
     # 43354056905 / 43354053681 stopped at 'GUI capture unavailable' without
     # it: socat was present, vncdo was not.
     if [ -e /dev/dri/renderD128 ]; then
-      sudo apt-get install -y --no-install-recommends python3-pip
-      sudo python3 -m pip install --break-system-packages --no-cache-dir vncdotool
+      # A venv, because pip cannot replace the Pillow of the distribution.
+      sudo apt-get install -y --no-install-recommends python3-venv
+      sudo python3 -m venv --clear /opt/vncdotool
+      sudo /opt/vncdotool/bin/python -m pip install --no-cache-dir --only-binary :all: --require-hashes -r scripts/requirements-vncdotool.txt
+      sudo ln -sfn /opt/vncdotool/bin/vncdo /usr/local/bin/vncdo
       command -v vncdo
+      vncdo --version
     fi
     IFS=: read -r variant flavor <<< "$EDITION_REF"
     iso="$RUNNER_TEMP/${SLUG}-roundtrip.iso"

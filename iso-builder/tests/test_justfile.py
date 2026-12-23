@@ -538,3 +538,19 @@ def test_kvm_udev_rule_is_skipped_when_kvm_is_already_accessible():
     text = (ROOT / 'justfile').read_text()
     assert text.count('if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then') == 2
     assert text.count('sudo udevadm control --reload-rules') == 2
+
+
+def test_vncdotool_is_installed_by_hash():
+    """full-strict-inputs runs beside write tokens, and no pull request reaches its GPU block (#118)."""
+    recipe = re.search(r'(?m)^full-strict-inputs:\n((?:[ \t]+.*\n|\n)+)', (ROOT / 'justfile').read_text())[1]
+    installs = [line.split() for line in recipe.splitlines() if re.search(r'\bpip install\b', line)]
+    assert len(installs) == 1
+    assert '--require-hashes' in installs[0]
+    requirements = installs[0][installs[0].index('-r') + 1]
+    assert requirements == 'scripts/requirements-vncdotool.txt'
+
+    text = re.sub(r'(?m)^\s*#.*\n', '', (ROOT / requirements).read_text()).replace('\\\n', ' ')
+    pins = text.splitlines()
+    assert any(pin.startswith('vncdotool==') for pin in pins)
+    for pin in pins:
+        assert re.match(r'[\w.-]+==[\w.!+]+(?: ; [^#]*?)?(?:\s+--hash=sha256:[0-9a-f]{64})+\s*$', pin), pin
