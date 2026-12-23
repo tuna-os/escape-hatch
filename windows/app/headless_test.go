@@ -62,6 +62,46 @@ func TestHeadlessInstallRequiresAllCredentials(t *testing.T) {
 	}
 }
 
+// A plain install bypasses StartInstall, so it must refuse the names that
+// useradd would refuse only after the restart (#623).
+func TestHeadlessInstallChecksUsernameBeforeThePipeline(t *testing.T) {
+	for _, c := range []struct {
+		username string
+		accepted bool
+	}{
+		{"root", false},
+		{"nobody", false},
+		{strings.Repeat("a", 33), false},
+		{"Alice Smith", false},
+		{strings.Repeat("a", 32), true},
+		{"alice-", true},
+		{"a--b", true},
+	} {
+		t.Run(c.username, func(t *testing.T) {
+			// The refused signature stops an accepted name at the download
+			// step (exit 1), so the test needs no network.
+			platform := stubHeadlessInstall(t, supportPolicyFor("beta", Branding{}, false),
+				func(string, customImageSigner) (checkedImage, error) {
+					return checkedImage{}, &customImageError{Kind: "signature", Message: "refused", Reason: "unsigned"}
+				})
+			want := 2
+			if c.accepted {
+				want = 1
+			}
+			var code int
+			captureStdout(t, func() {
+				code = headlessInstall([]string{"-image", testImage, "-username", c.username, "-password", "pw"})
+			})
+			if code != want {
+				t.Errorf("exit = %d, want %d", code, want)
+			}
+			if started := platform.prepared || len(platform.run) != 0; started != c.accepted {
+				t.Errorf("pipeline started = %v, steps %v", started, platform.run)
+			}
+		})
+	}
+}
+
 func TestHeadlessInstallRejectsUnknownFlag(t *testing.T) {
 	if got := headlessInstall([]string{"--definitely-not-a-flag"}); got != 2 {
 		t.Errorf("headlessInstall(bad flag) = %d, want 2", got)

@@ -12,7 +12,7 @@ type ProfileAccountPlan struct {
 // GetProfileAccountPlan discovers defaults without writing a vault or changing
 // accounts. StartInstall independently revalidates the complete edited mapping.
 func (a *App) GetProfileAccountPlan(primary string) (ProfileAccountPlan, error) {
-	if !validPrimaryUsername(primary) {
+	if !validLinuxUsername(primary) {
 		return ProfileAccountPlan{}, fmt.Errorf("choose a valid non-system primary Linux account before reviewing the profile plan")
 	}
 	if err := checkProfileCollectionIdentity(); err != nil {

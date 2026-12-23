@@ -186,6 +186,8 @@ public sealed class ConsumerConfigurationTests
 
     [Theory]
     [InlineData("linux_user")]
+    [InlineData("root")]
+    [InlineData("nobody")]
     [InlineData("Root")]
     [InlineData("../escape")]
     [InlineData("")]
@@ -453,11 +455,14 @@ public sealed class ConsumerConfigurationTests
         Assert.False(model.CanInstall);
     }
 
-    [Fact]
-    public void PrimaryUsernameMayUseAll32Characters()
+    [Theory]
+    [InlineData("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")] // 32 characters
+    [InlineData("alice-")]
+    [InlineData("a--b")]
+    public void PrimaryUsernameThatTheEngineAcceptsPassesTheForm(string username)
     {
         var model = Complete();
-        model.Username = new string('a', 32);
+        model.Username = username;
         Assert.Empty(model.FormProblem);
     }
 

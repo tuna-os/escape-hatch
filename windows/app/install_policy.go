@@ -210,8 +210,8 @@ func (p installPolicy) validate(ctx context.Context, cfg InstallConfig) (Install
 		return InstallConfig{}, fmt.Errorf("unsupported Linux disk encryption mode %q", cfg.Encryption)
 	}
 	// useradd would refuse this name only after the download and the restart.
-	if !validPrimaryUsername(cfg.Username) {
-		return InstallConfig{}, fmt.Errorf("choose a non-system Linux username of up to 32 lowercase letters, digits, underscores or hyphens")
+	if !validLinuxUsername(cfg.Username) {
+		return InstallConfig{}, fmt.Errorf("the Linux username must be %s", linuxUsernameRule)
 	}
 	if err := p.checkPlatform(cfg); err != nil {
 		return InstallConfig{}, err

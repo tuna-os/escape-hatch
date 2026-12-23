@@ -366,11 +366,11 @@ public sealed class ConsumerConfiguration
             {
                 var names = new HashSet<string>(StringComparer.Ordinal) { Username };
                 foreach (var account in profileAccounts)
-                    if (!Regex.IsMatch(account.LinuxUser, "^[a-z_][a-z0-9_-]{0,31}$") || !names.Add(account.LinuxUser))
-                        return "Each Windows profile needs a unique Linux username (up to 32 lowercase letters, digits, - or _), different from your primary account.";
+                    if (!Regex.IsMatch(account.LinuxUser, "^[a-z_][a-z0-9_-]{0,31}$") || ReservedAccount(account.LinuxUser) || !names.Add(account.LinuxUser))
+                        return "Each Windows profile needs a unique Linux username (up to 32 lowercase letters, digits, - or _, starting with a letter or _), different from your primary account and from system names such as root.";
             }
             if (Username.Length == 0) return "Enter a Linux username.";
-            if (!Regex.IsMatch(Username, "^[a-z_][a-z0-9_-]{0,31}$")) return "Username must be lowercase letters, digits, - or _, and up to 32 characters.";
+            if (!Regex.IsMatch(Username, "^[a-z_][a-z0-9_-]{0,31}$")) return "Username must be lowercase letters, digits, - or _, start with a letter or _, and have up to 32 characters.";
             if (ReservedAccount(Username)) return $"Linux keeps the name {Username} for itself. Choose another username.";
             if (Password.Length == 0) return "Set a password.";
             if (Password != PasswordConfirmation) return "Passwords do not match.";
