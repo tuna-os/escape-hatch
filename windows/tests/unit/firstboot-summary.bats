@@ -34,3 +34,33 @@ PY
     grep -q 'wootc_firstboot_evidence.py' "$check"
     grep -q 'Installed Linux first-boot record is absent, incomplete or differs from this boot' "$runner"
 }
+
+# The runner's own block that judges the record, with only the guest stubbed.
+record_section() {
+    SCRIPT_DIR="$BATS_TEST_DIRNAME/../e2e"
+    ARTIFACT_DIR="$BATS_TEST_TMPDIR"
+    P2_FIRST_BOOT_ID=oldest
+    pass() { echo "PASS $*"; }
+    fail() { echo "FAIL $*"; }
+    native_proof_capture_linux() { :; }
+    eval "$(sed -n '/^FIRSTBOOT_RECORD_FILE=/,/^fi$/p' "$SCRIPT_DIR/run-e2e.sh")"
+    echo "expected=$P2_FIRST_BOOT_ID"
+}
+
+@test "a refused first-boot record names its reason in the failure itself" {
+    qga_call() { printf 'Traceback (most recent call last):\nValueError: fixture reason\n\n' >&2; return 1; }
+    run record_section
+    [ "$status" -eq 0 ]
+    grep -q '^FAIL .*ValueError: fixture reason$' <<<"$output"
+    grep -qx 'expected=oldest' <<<"$output"
+}
+
+@test "the Windows check expects the boot that the Linux check found measured" {
+    qga_call() { echo '{"firstBootId": "measured"}'; }
+    run record_section
+    [ "$status" -eq 0 ]
+    grep -qx 'expected=measured' <<<"$output"
+    qga_call() { echo 'not json'; }
+    run record_section
+    grep -qx 'expected=oldest' <<<"$output"
+}

@@ -93,6 +93,8 @@ It refuses all other differences.
 
 The first-boot record names the first boot, also when the image restarts after it.
 The E2E check compares `bootId` with the oldest boot in the journal of the installed system.
+If the restart stops the first boot before the service measures it, the service measures the next boot.
+The record then names that boot, and the E2E check reads it from the journal of the service.
 
 ## Windows and the UI
 
