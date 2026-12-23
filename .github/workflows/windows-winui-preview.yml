@@ -295,6 +295,21 @@ jobs:
           $env:WOOTC_NATIVE_GALLERY_EXE = Join-Path $env:GITHUB_WORKSPACE 'windows/out/winui-gallery/Wootc.Shell.exe'
           $env:WOOTC_NATIVE_GALLERY_OUT = Join-Path $env:GITHUB_WORKSPACE 'windows/out/native-gallery'
           dotnet test Wootc.Shell.UiTests --configuration Release --filter FullyQualifiedName~GalleryTests --logger "trx;LogFileName=native-gallery.trx"
+          $code = $LASTEXITCODE
+          if ($code -ne 0) {
+            $why = ''
+            try {
+              $trx = [xml](Get-Content -Raw -LiteralPath Wootc.Shell.UiTests/TestResults/native-gallery.trx)
+              $failure = $trx.SelectSingleNode("//*[local-name()='UnitTestResult' and @outcome='Failed']//*[local-name()='ErrorInfo']")
+              if ($failure) {
+                $stack = @("$($failure.StackTrace)" -split '\r?\n' | Select-Object -First 5)
+                $why = (@("$($failure.Message)") + $stack) -join "`n"
+              }
+            } catch { $why = "native-gallery.trx could not be read: $_" }
+            if (-not $why) { $why = "dotnet test exited with $code and native-gallery.trx has no failed test" }
+            Write-Host "::error::$($why.Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A'))"
+          }
+          exit $code
       # Save from main only: tag, release and PR refs each stored their own
       # copy of this same key. Those refs still restore main's cache.
       - uses: actions/cache/save@v6.1.0

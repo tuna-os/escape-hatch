@@ -66,7 +66,7 @@ public sealed class GalleryTests
                 try { isReady = element is not null && (ready is null || ready(element)); }
                 catch (FlaUI.Core.Exceptions.PropertyNotSupportedException) { isReady = false; }
                 if (isReady) return element!;
-                if (deadline.IsCancellationRequested) throw new InvalidOperationException($"Gallery element {id} did not become ready in scene {Scene}; status={Maybe("ConnectionStatus")?.Name}");
+                if (deadline.IsCancellationRequested) throw new InvalidOperationException($"Gallery element {id} did not become ready in scene {Scene}; status={Maybe("ConnectionStatus")?.Properties.Name.ValueOrDefault}");
                 await Task.Delay(100);
             }
         }
@@ -175,12 +175,31 @@ public sealed class GalleryTests
         Keyboard.Type(VirtualKeyShort.SPACE);
     }
 
+    // One session of the gallery. When it fails, failure.png shows the window
+    // at that moment; a picture that cannot be taken must not
+    // hide why the scene failed.
+    private static async Task Scene(string scene, Func<Session, Task> steps, bool linuxWindow = false)
+    {
+        using var session = new Session(scene, linuxWindow);
+        try { await steps(session); }
+        catch
+        {
+            try
+            {
+                Directory.CreateDirectory(Output);
+                FlaUI.Core.Capturing.Capture.Element(session.Window).ToFile(Path.Combine(Output, "failure.png"));
+            }
+            catch { /* The scene's own exception says more. */ }
+            throw;
+        }
+    }
+
     [Fact]
     public async Task EveryNativeScreenIsReachableByKeyboardAndCaptured()
     {
         try
         {
-            using (var fresh = new Session("fresh"))
+            await Scene("fresh", async fresh =>
             {
                 await ToConfirmedInstall(fresh, capture: true);
                 await fresh.WaitFor("ProgressTitle", element => element.Name.Length != 0);
@@ -208,39 +227,43 @@ public sealed class GalleryTests
                 await fresh.WaitFor("RebootFailure", ShowsText, 10);
                 await fresh.WaitFor("RebootNow", element => element.IsEnabled, 10);
                 await Capture(fresh, "done-restart-failed", "RebootNow", await fresh.Reach("RebootLater", "RebootNow"));
-            }
-            using (var failed = new Session("install-failed"))
+            });
+            await Scene("install-failed", async failed =>
             {
                 await ToConfirmedInstall(failed, capture: false);
                 // The install stopped: Back takes the place of Cancel.
-                await failed.WaitFor("ProgressBack", element => element.IsEnabled && !element.IsOffscreen);
-                Assert.True(failed.Maybe("CancelInstall") is not { } cancel || cancel.IsOffscreen, "Cancel still shows after the install stopped");
-                Assert.NotEmpty(failed.Find("ProgressTitle").Name);
-                string step = failed.Find("ProgressStep").Name;
-                Assert.NotEmpty(step);
+                // It can be below the viewport until focus scrolls to it.
+                await failed.WaitFor("ProgressBack", element => element.IsEnabled);
+                Assert.True(failed.Maybe("CancelInstall") is not { } cancel || cancel.Properties.IsOffscreen.ValueOrDefault, "Cancel still shows after the install stopped");
+                Assert.False(string.IsNullOrEmpty(failed.Find("ProgressTitle").Properties.Name.ValueOrDefault), "The failed page has no title");
+                string? step = failed.Find("ProgressStep").Properties.Name.ValueOrDefault;
+                Assert.False(string.IsNullOrEmpty(step), "The failed page has no step");
                 Assert.NotEqual("error", step);
                 // The bar stays where the install stopped.
                 Assert.True(failed.Find("InstallProgressBar").Patterns.RangeValue.Pattern.Value.Value > 0, "The progress bar is empty after the install stopped");
                 // A panel has no automation element of its own; its first note has.
-                Assert.NotEmpty(failed.Find("ProgressNote0").Name);
-                // The page moves focus to Back itself. Leave it first, so that
+                Assert.False(string.IsNullOrEmpty(failed.Find("ProgressNote0").Properties.Name.ValueOrDefault), "The failed page has no note");
+                // The page moves focus to Back itself. Leave it then, so that
                 // Tab must find it.
+                await failed.WaitFor("ProgressBack", element => element.Properties.HasKeyboardFocus.ValueOrDefault, 10);
                 Keyboard.Type(VirtualKeyShort.TAB);
                 await Task.Delay(60);
                 await Capture(failed, "install-failed", "ProgressBack", await failed.Reach("ProgressBack"));
+                Assert.False(failed.Find("ProgressBack").Properties.IsOffscreen.ValueOrDefault, "Back is out of view with keyboard focus on it");
                 await failed.Press("ProgressBack");
                 await failed.WaitFor("ReviewBack", element => element.IsEnabled);
-                Assert.True(failed.Maybe("ProgressTitle") is not { } title || title.IsOffscreen, "The progress page still shows after Back");
-            }
-            using (var interrupted = new Session("interrupted"))
+                await failed.WaitFor("ReviewBack", element => element.Properties.HasKeyboardFocus.ValueOrDefault, 10);
+                Assert.True(failed.Maybe("ProgressTitle") is not { } title || title.Properties.IsOffscreen.ValueOrDefault, "The progress page still shows after Back");
+            });
+            await Scene("interrupted", async interrupted =>
             {
                 await interrupted.WaitFor("InstallRecovery", element => element.Name.Length != 0);
                 // This shot shows the Details area open, with the engine status.
                 await DetailsArea.OpenAsync(interrupted.Window);
                 await interrupted.WaitFor("ConnectionStatus", element => element.Name == "Ready");
                 await Capture(interrupted, "interrupted", "ReadConfiguration", await interrupted.Reach("DisconnectEngine", "ReadConfiguration"));
-            }
-            using (var manage = new Session("manage"))
+            });
+            await Scene("manage", async manage =>
             {
                 await manage.WaitFor("ReadInstallation", element => element.IsEnabled);
                 await manage.Press("ReadInstallation");
@@ -253,31 +276,33 @@ public sealed class GalleryTests
                 await Capture(manage, "manage-uninstall-confirm", "CloseButton", await manage.Reach("CloseButton"));
                 Keyboard.Type(VirtualKeyShort.ESCAPE);
                 await manage.WaitFor("ReadInstallation", element => element.IsEnabled);
-            }
-            using (var optedIn = new Session("manage", linuxWindow: true))
+            });
+            await Scene("manage", linuxWindow: true, steps: async optedIn =>
             {
                 await optedIn.WaitFor("ReadVMStatus", element => element.IsEnabled);
                 await optedIn.Press("ReadVMStatus");
                 await optedIn.WaitFor("VMTitle", element => element.Name.StartsWith("Linux is shut down", StringComparison.Ordinal));
                 await Capture(optedIn, "linux-window", "StartLinuxAgain", await optedIn.Reach("StartLinuxAgain"));
-            }
-            using (var recovery = new Session("recovery"))
+            });
+            await Scene("recovery", async recovery =>
             {
                 await recovery.WaitFor("RecoveryTitle");
                 await recovery.Press("ReadInstallation");
                 await recovery.WaitFor("RecoveryBootState");
                 var reached = await recovery.Reach("RemoveLinux", "KeepWindowsOnly", "RepairBoot");
                 await Capture(recovery, "recovery", "RemoveLinux", reached);
-            }
+            });
             using (HighContrast.On())
             {
                 await Task.Delay(2000);
-                using var contrast = new Session("fresh");
-                Assert.Equal("Palette: high-contrast", contrast.Find("ProductName").Properties.HelpText.ValueOrDefault);
-                await contrast.WaitFor("ModeNext");
-                await contrast.Press("ModeNext");
-                await contrast.WaitFor("ImageChoice0");
-                await Capture(contrast, "startup-high-contrast", "ImageChoice0", await contrast.Reach("ImageChoice0"));
+                await Scene("fresh", async contrast =>
+                {
+                    Assert.Equal("Palette: high-contrast", contrast.Find("ProductName").Properties.HelpText.ValueOrDefault);
+                    await contrast.WaitFor("ModeNext");
+                    await contrast.Press("ModeNext");
+                    await contrast.WaitFor("ImageChoice0");
+                    await Capture(contrast, "startup-high-contrast", "ImageChoice0", await contrast.Reach("ImageChoice0"));
+                });
             }
         }
         finally

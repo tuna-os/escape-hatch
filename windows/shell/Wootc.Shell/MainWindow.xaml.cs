@@ -63,6 +63,8 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     // decides which page shows.
     private MigratePage requestedPage;
     private MigratePage? shownPage;
+    // The last key or pointer press on the page was in the Details area.
+    private bool detailsInput;
     // The image on the done screen, and the one its MOK guide was built for.
     private ConfigurationImage? doneImage;
     private string? mokGuideImageId;
@@ -91,6 +93,10 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         // A wheel turn that no scrolling control took scrolls the page, so
         // the wheel keeps working wherever the pointer is (#311).
         WindowRoot.AddHandler(UIElement.PointerWheelChangedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler(PageWheel), false);
+        // Tab counts where it arrives (its key up), every other key where it is pressed.
+        WindowRoot.AddHandler(UIElement.KeyDownEvent, new Microsoft.UI.Xaml.Input.KeyEventHandler((_, args) => detailsInput = InDetails(args.OriginalSource)), true);
+        WindowRoot.AddHandler(UIElement.KeyUpEvent, new Microsoft.UI.Xaml.Input.KeyEventHandler((_, args) => { if (args.Key == Windows.System.VirtualKey.Tab) detailsInput = InDetails(args.OriginalSource); }), true);
+        WindowRoot.AddHandler(UIElement.PointerPressedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((_, args) => detailsInput = InDetails(args.OriginalSource)), true);
         AppsDisclosure.Text = ConsumerConfiguration.AppsDisclosure;
         PreviewStatus.Text = MigrateFlow.Intro;
         SystemIntro.Text = MigrateFlow.SystemIntro;
@@ -116,6 +122,12 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         // a keyboard user and for UI Automation focus alike.
         foreach (var action in new[] { ConnectButton, DisconnectButton, ConfigurationButton })
             action.GotFocus += (_, _) => action.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
+        // Back of a failed install gets focus in the same turn that shows it
+        // and rebuilds the notes above it: scroll after the layout.
+        ProgressBackButton.GotFocus += (_, _) => DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+        {
+            if (!closing && ProgressBackButton.FocusState != FocusState.Unfocused) ProgressBackButton.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
+        });
         if (observeFixtureInput)
         {
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(LinuxPassword,"InputChangeSequence:0");
@@ -1018,12 +1030,16 @@ public sealed partial class MainWindow : Window, IE2EDriveView
             }
             // Back takes the place of Cancel, and its keyboard focus, once the
             // install stopped. Until then Cancel stays (InstallGate.CanCancel).
-            bool moveFocus = failed && ProgressBackButton.Visibility != Visibility.Visible && shownPage == MigratePage.Progress && !FocusInDetails();
+            bool moveFocus = failed && ProgressBackButton.Visibility != Visibility.Visible && shownPage == MigratePage.Progress && !WorkingInDetails();
             Show(ProgressBackButton, failed);
             ProgressBackButton.IsEnabled = failed;
             if (moveFocus) ProgressBackButton.Focus(FocusState.Programmatic);
             Show(CancelInstallButton, !failed);
+            // Cancel can be disabled when the page opens, and then cannot take
+            // focus: it takes it once it can be used.
+            bool focusCancel = !failed && installGate.CanCancel && !CancelInstallButton.IsEnabled && shownPage == MigratePage.Progress && !WorkingInDetails();
             CancelInstallButton.IsEnabled = installGate.CanCancel;
+            if (focusCancel) CancelInstallButton.Focus(FocusState.Programmatic);
         }
         if (finished)
         {
@@ -1144,7 +1160,8 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     private async void ProgressBack_Click(object sender, RoutedEventArgs args)
     {
         if (installGate is null) return;
-        ProgressBackButton.IsEnabled = false;
+        // Back stays enabled, so it keeps its focus until the review page
+        // shows. A second click does nothing (InstallGate.LeaveFailureAsync).
         requestedPage = MigratePage.Review;
         await installGate.LeaveFailureAsync();
         UpdateInstallGate();
@@ -1632,12 +1649,13 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         }
         if (shownPage == page) return;
         bool vmWasShown = VMPanel.Visibility == Visibility.Visible;
+        bool install = page == MigratePage.Progress || shownPage == MigratePage.Progress;
         shownPage = page;
         if (VMShown != vmWasShown) RenderVM();
         // A new page starts at its top, with keyboard focus on its first or
         // safe control, unless the person works in the Details area: moving
         // focus or scrolling there would leave the focused action out of view.
-        if (!loaded || !MigrateShown || FocusInDetails()) return;
+        if (!loaded || !MigrateShown || (install ? WorkingInDetails() : FocusInDetails())) return;
         RootScroll.ChangeView(null, 0, null, true);
         Control? focus = page switch
         {
@@ -1667,10 +1685,17 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         action.IsEnabled = enabled;
     }
 
-    private bool FocusInDetails()
+    private bool FocusInDetails() =>
+        Content?.XamlRoot is { } root && InDetails(Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(root));
+
+    // The buttons of an install are disabled and hidden while they have focus,
+    // and WinUI then moves focus on its own, also to the Details header. Only
+    // focus that a key or a pointer left there is the person's.
+    private bool WorkingInDetails() => detailsInput && FocusInDetails();
+
+    private bool InDetails(object? source)
     {
-        if (Content?.XamlRoot is not { } root) return false;
-        for (var element = Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(root) as DependencyObject; element is not null; element = VisualTreeHelper.GetParent(element))
+        for (DependencyObject? element = source as UIElement; element is not null; element = VisualTreeHelper.GetParent(element))
             if (ReferenceEquals(element, DetailsExpander)) return true;
         return false;
     }

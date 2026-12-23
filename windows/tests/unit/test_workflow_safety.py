@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 import textwrap
@@ -524,6 +525,41 @@ class WorkflowSafety(unittest.TestCase):
                     # A runner image without the Microsoft sources works too.
                     self.assertEqual(self.run_apt_step(script, ubuntu, 'packages.microsoft.com')[0], 0)
                     self.assertNotEqual(self.run_apt_step(script, ubuntu | microsoft, 'archive.ubuntu.com')[0], 0)
+
+    def run_gallery_step(self, code, trx):
+        source = (WORKFLOWS / 'windows-winui-preview.yml').read_text()
+        step = block(source, '- name: Capture the native screen gallery with keyboard-only and high-contrast checks')
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            results = tmp / 'Wootc.Shell.UiTests/TestResults'
+            results.mkdir(parents=True)
+            if trx is not None:
+                (results / 'native-gallery.trx').write_text(trx, encoding='utf-8')
+            (tmp / 'dotnet').write_text(f'#!/bin/sh\nexit {code}\n')
+            (tmp / 'dotnet').chmod(0o755)
+            script = tmp / 'step.ps1'
+            # The wrapper that GitHub Actions puts around a pwsh step.
+            script.write_text("$ErrorActionPreference = 'stop'\n" + block(step, 'run: |')
+                              + '\nif ((Test-Path -LiteralPath variable:\\LASTEXITCODE)) { exit $LASTEXITCODE }\n')
+            result = subprocess.run(['pwsh', '-NoProfile', '-File', str(script)], cwd=tmp, capture_output=True, text=True,
+                                    env={**os.environ, 'PATH': f'{tmp}:{os.environ["PATH"]}', 'GITHUB_WORKSPACE': str(tmp)})
+            return result.returncode, [line for line in result.stdout.splitlines() if line.startswith('::error')]
+
+    @unittest.skipUnless(shutil.which('pwsh'), 'needs PowerShell')
+    def test_a_gallery_failure_says_why_and_keeps_its_exit_code(self):
+        trx = ('<TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010"><Results>'
+               '<UnitTestResult outcome="Passed"><Output /></UnitTestResult>'
+               '<UnitTestResult outcome="Failed"><Output><ErrorInfo><Message>first 50%\nsecond</Message>'
+               '<StackTrace>at One()\nat Two()</StackTrace></ErrorInfo></Output></UnitTestResult></Results></TestRun>')
+        code, errors = self.run_gallery_step(3, trx)
+        self.assertEqual(code, 3)
+        self.assertEqual(len(errors), 1)
+        self.assertIn('first 50%25%0Asecond%0Aat One()%0Aat Two()', errors[0])
+        for broken in (None, '<TestRun', '<TestRun />'):
+            with self.subTest(trx=broken):
+                code, errors = self.run_gallery_step(3, broken)
+                self.assertEqual((code, len(errors)), (3, 1))
+        self.assertEqual(self.run_gallery_step(0, None), (0, []))
 
 
 if __name__ == '__main__':

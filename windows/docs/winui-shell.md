@@ -496,6 +496,7 @@ The screens are `startup` (the mode page), `system`, `apps`, `account`, `review`
 `WOOTC_EXPERIMENTAL_VM=1`), `recovery` and
 `startup-high-contrast` (the system step).
 The screenshots and `gallery.json` are in the `winui-native-gallery` artifact, not in git.
+After a failed run, `failure.png` in the same artifact shows the window at the failure.
 
 ## Native shell E2E
 
