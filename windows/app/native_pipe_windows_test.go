@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"os"
+	"runtime"
 	"testing"
 	"time"
 
@@ -150,5 +151,81 @@ func TestNativePipeFirstInstanceAndCancellation(t *testing.T) {
 	}
 	if err := peer.checkAlive(); err != nil {
 		t.Fatal("pipe cancellation affected source process")
+	}
+}
+
+// growNativeTestStack uses about 1 KiB of stack for each level.
+//
+//go:noinline
+func growNativeTestStack(depth int) byte {
+	var frame [1024]byte
+	frame[depth%len(frame)] = byte(depth)
+	if depth == 0 {
+		return frame[0]
+	}
+	return growNativeTestStack(depth-1) + frame[depth%len(frame)]
+}
+
+// stackMovingContext moves the stack of its caller on the first Err call.
+// connectNativePipe calls Err only after the kernel reports a pending connect,
+// so the move always happens while Windows holds the OVERLAPPED address. A
+// garbage collection alone moves the stack only in some runs.
+type stackMovingContext struct {
+	context.Context
+	pending chan struct{}
+	moved   bool
+}
+
+func (c *stackMovingContext) Err() error {
+	if !c.moved {
+		c.moved = true
+		growNativeTestStack(4096)
+		close(c.pending)
+	}
+	return c.Context.Err()
+}
+
+func TestNativePipePendingConnectionSurvivesStackMove(t *testing.T) {
+	pipe, name, _ := nativeTestPipe(t)
+	path, err := windows.UTF16PtrFromString(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	timeout, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx := &stackMovingContext{Context: timeout, pending: make(chan struct{})}
+	result := make(chan error, 1)
+	// The wait must end before the cleanup closes the pipe.
+	defer func() {
+		cancel()
+		for range result {
+		}
+	}()
+	go func() {
+		defer close(result)
+		growNativeTestStack(256)
+		result <- connectNativePipe(ctx, pipe)
+	}()
+	select {
+	case <-ctx.pending:
+	case err := <-result:
+		t.Fatalf("connection wait ended before a client: %v", err)
+	}
+	// Pauses longer than the 50 ms wait slice also let the stack shrink.
+	for range 5 {
+		runtime.GC()
+		time.Sleep(60 * time.Millisecond)
+	}
+	client, err := windows.CreateFile(path, 0x0012019b, 0, nil, windows.OPEN_EXISTING, windows.SECURITY_SQOS_PRESENT|windows.SECURITY_IMPERSONATION, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer windows.CloseHandle(client)
+	select {
+	case err := <-result:
+		if err != nil {
+			t.Fatalf("pending connection: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("pending connection did not complete")
 	}
 }

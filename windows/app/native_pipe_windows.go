@@ -142,6 +142,12 @@ func connectNativePipe(ctx context.Context, pipe windows.Handle) error {
 	}
 	defer windows.CloseHandle(event)
 	overlapped := windows.Overlapped{HEvent: event}
+	// Windows writes the completion to this address while the connect is
+	// pending. x/sys passes it as a uintptr, so without the pin the value stays
+	// on the goroutine stack, and Go can move that stack during the wait.
+	var pinner runtime.Pinner
+	pinner.Pin(&overlapped)
+	defer pinner.Unpin()
 	err = windows.ConnectNamedPipe(pipe, &overlapped)
 	if err == nil || errors.Is(err, windows.ERROR_PIPE_CONNECTED) {
 		return nil
