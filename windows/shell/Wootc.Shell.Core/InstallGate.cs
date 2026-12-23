@@ -179,6 +179,25 @@ public sealed class InstallGate : IAsyncDisposable
         Changed?.Invoke();
     }
 
+    // Back on the progress page of a failed install: its session closes and its
+    // progress goes, so the review page shows and a new check can start.
+    public async Task LeaveFailureAsync()
+    {
+        await gate.WaitAsync();
+        try
+        {
+            if (State != InstallGateState.Failed) return;
+            if (session is not null) session.ProgressReceived -= OnProgress;
+            string? cleanup = await CloseSessionAfterFailureAsync();
+            Progress = null;
+            Reason = "";
+            if (cleanup is null) State = InstallGateState.Idle;
+            else Refuse(cleanup);
+        }
+        finally { gate.Release(); }
+        Changed?.Invoke();
+    }
+
     // Only a finished install of this session can request the restart.
     public async Task RebootAsync(CancellationToken cancellationToken = default)
     {

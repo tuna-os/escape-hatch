@@ -37,10 +37,13 @@ func readPlanSystemInfo() SystemInfo { return getSystemInfo() }
 func checkSystem() error                         { return nil }
 func validatePlatformConfig(InstallConfig) error { return nil }
 func defragDrive() error                         { return fmt.Errorf("defragmentation is only available on Windows") }
-func disableFastStartup() error                  { return nil }
-func recordKnownFolders()                        {}
-func createDirectories() error                   { return os.MkdirAll("/tmp/wootc/install", 0o755) }
-func requireNewInstallRootDisk() error           { return nil }
+
+// disableFastStartup and setupESP change nothing here, but report the change
+// that the Windows code makes, so the event stream has the same shape.
+func disableFastStartup(changed func()) error { changed(); return nil }
+func recordKnownFolders()                     {}
+func createDirectories() error                { return os.MkdirAll("/tmp/wootc/install", 0o755) }
+func requireNewInstallRootDisk() error        { return nil }
 func createRootDisk(sizeGB int) error {
 	// Create a small placeholder file for dev testing
 	path := "/tmp/wootc/disks/root.vhdx"
@@ -67,10 +70,10 @@ func downloadDeployer(ctx context.Context, progress func(float64)) error {
 	return nil
 }
 
-func writeGrubConfig(cfg InstallConfig) error { return nil }
-func setupESP(cfg InstallConfig) error        { return nil }
-func configureBCD(cfg InstallConfig) error    { return nil }
-func armBootChain() error                     { return nil }
+func writeGrubConfig(cfg InstallConfig) error          { return nil }
+func setupESP(cfg InstallConfig, changed func()) error { changed(); return nil }
+func configureBCD(cfg InstallConfig) error             { return nil }
+func armBootChain() error                              { return nil }
 
 func writeVault(cfg InstallConfig) error {
 	vault := map[string]string{
@@ -139,7 +142,7 @@ func armLinuxGraduation() error {
 	return fmt.Errorf("moving Linux into the space set aside for it is only available on Windows")
 }
 func cDriveBitLockerState() string { return "off" }
-func makeLinuxRoom(int) error {
+func makeLinuxRoom(int, func()) error {
 	return fmt.Errorf("setting aside space for Linux is only available on Windows")
 }
 

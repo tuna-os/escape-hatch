@@ -70,3 +70,48 @@ func TestInstallProgressNeverGoesBackwards(t *testing.T) {
 		t.Errorf("%d events from the boot file download step, want its own progress too", got)
 	}
 }
+
+// A failed install says what it changed outside the installation folder
+// (#614), so each step reports its change before a later step can fail.
+func TestInstallStepsReportTheirHostChanges(t *testing.T) {
+	var events []ProgressEvent
+	steps := productionInstallSteps(context.Background(), InstallConfig{}, func(e ProgressEvent) { events = append(events, e) })
+	want := map[string]string{
+		StepInstallerPreparingWindows:     HostChangePower,
+		StepInstallerGettingLinuxPrepared: HostChangeStartupFiles,
+	}
+	for _, step := range steps {
+		change, ok := want[step.name]
+		if !ok {
+			continue
+		}
+		events = nil
+		if err := step.fn(); err != nil {
+			t.Fatal(err)
+		}
+		if len(events) != 1 || len(events[0].HostChanges) != 1 || events[0].HostChanges[0] != change {
+			t.Errorf("%s reported %+v, want the change %q", step.name, events, change)
+		}
+		if len(events) == 1 && (events[0].Step != step.name || events[0].Percent != step.percent) {
+			t.Errorf("%s moved the progress view to %q at %v%%", step.name, events[0].Step, events[0].Percent)
+		}
+		delete(want, step.name)
+	}
+	if len(want) != 0 {
+		t.Errorf("steps not found: %v", want)
+	}
+}
+
+// The room for "Replace Windows" that is refused before any change is not
+// reported as one.
+func TestARefusedLinuxRoomReportsNoHostChange(t *testing.T) {
+	var events []ProgressEvent
+	for _, step := range productionInstallSteps(context.Background(), InstallConfig{DiskSizeGB: 40, ReplaceWindows: true}, func(e ProgressEvent) { events = append(events, e) }) {
+		if step.name == StepInstallerMakingRoomForLinux && step.fn() == nil {
+			t.Fatal("the room was made outside Windows")
+		}
+	}
+	if len(events) != 0 {
+		t.Fatalf("a refused room reported %+v", events)
+	}
+}

@@ -349,6 +349,32 @@ public sealed class InstallGateTests
         Assert.Equal(0, connector.Sessions[0].Restarts);
     }
 
+    [Theory]
+    [InlineData("failure-before-changes.ndjson")]
+    [InlineData("failure-before-arm.ndjson")]
+    [InlineData("failure-after-arm.ndjson")]
+    public async Task BackLeavesAFailedInstallAndANewCheckCanStart(string stream)
+    {
+        var connector = new FakeConnector();
+        await using var gate = new InstallGate(connector, Brand);
+        MigratePage Page() => MigrateFlow.Page(new(ConnectionState.Ready, StartupRoute.Assessment, true, gate.State, gate.Progress is not null, MigratePage.Review));
+        await gate.PrepareAsync(Plan());
+        await gate.ConfirmAsync(Steps);
+        // A running install does not end this way.
+        await gate.LeaveFailureAsync();
+        Assert.Equal(InstallGateState.Started, gate.State);
+        foreach (var update in InstallProgressTests.Replay(stream)) connector.Sessions[0].Emit(update);
+        Assert.Equal(MigratePage.Progress, Page());
+        await gate.LeaveFailureAsync();
+        Assert.Equal(InstallGateState.Idle, gate.State);
+        Assert.Null(gate.Progress);
+        Assert.Equal("", gate.Reason);
+        Assert.Equal(1, connector.Sessions[0].Disposed);
+        Assert.Equal(MigratePage.Review, Page());
+        await gate.PrepareAsync(Plan());
+        Assert.True(gate.CanInstall);
+    }
+
     [Fact]
     public async Task CancelGoesThroughTheSessionAndWaitsForTheInstallToStop()
     {

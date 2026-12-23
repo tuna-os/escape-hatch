@@ -136,7 +136,19 @@ type ProgressEvent struct {
 	// They disclose degraded or incomplete compatibility checks without
 	// turning uncertainty into a refusal.
 	Warnings []string `json:"warnings,omitempty"`
+	// HostChanges names what the install just changed, or began to change,
+	// outside the installation folder (HostChangeDisk, HostChangePower,
+	// HostChangeStartupFiles). The view keeps every one, so a failed install
+	// says what it really changed.
+	HostChanges []string `json:"hostChanges,omitempty"`
 }
+
+// The values of ProgressEvent.HostChanges.
+const (
+	HostChangeDisk         = "disk"          // drive C: shrank, or a partition was made
+	HostChangePower        = "power"         // hibernation and Fast Startup
+	HostChangeStartupFiles = "startup-files" // files on the EFI system partition
+)
 
 // InstallStatus is the current state of a running or completed install.
 type InstallStatus struct {

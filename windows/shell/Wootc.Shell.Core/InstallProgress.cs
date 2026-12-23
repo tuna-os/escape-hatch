@@ -23,7 +23,13 @@ public sealed class InstallProgress
     public string? Error { get; private set; }
     private readonly List<string> warnings = [];
     public IReadOnlyList<string> Warnings => warnings;
+    private readonly List<string> hostChanges = [];
+    // What the engine reported as changed outside the installation folder.
+    public IReadOnlyList<string> HostChanges => hostChanges;
     public bool Done { get; private set; }
+    // The last catalogue step that started: a failure names it, because the
+    // failure event itself carries no catalogue step.
+    private string lastStep = "";
 
     public InstallProgress(IEnumerable<StepDefinition> catalogue)
     {
@@ -47,8 +53,12 @@ public sealed class InstallProgress
         if (update.Warnings is not null)
             foreach (string warning in update.Warnings)
                 if (warning.Length != 0 && !warnings.Contains(warning, StringComparer.Ordinal)) warnings.Add(warning);
+        if (update.HostChanges is not null)
+            foreach (string change in update.HostChanges)
+                if (change.Length != 0 && !hostChanges.Contains(change, StringComparer.Ordinal)) hostChanges.Add(change);
         if (update.Done) { Done = true; return; }
         int index = IndexOf(Step);
+        if (index >= 0) lastStep = Step;
         for (int earlier = 0; earlier < index; earlier++) completed.Add(steps[earlier].Id);
     }
 
@@ -60,13 +70,16 @@ public sealed class InstallProgress
 
     public string StepLabel => steps.FirstOrDefault(step => step.Id == Step)?.Label ?? (Step.Length != 0 ? Step : "Starting…");
 
+    // The label of the step that a stopped install was in, or "" before the first.
+    public string LastStepLabel => steps.FirstOrDefault(step => step.Id == lastStep)?.Label ?? "";
+
     // From the step that arms the one-time startup entry, "nothing changed"
     // is no longer true. The legacy screen says what is true at each point.
     public bool PastArm => completed.Contains(ArmStep) || (Step == ArmStep && Error is null);
 
     public IReadOnlyList<InstallStepView> Steps => steps.Select(step =>
     {
-        bool active = Step == step.Id;
+        bool active = Step == step.Id || (Error is not null && lastStep == step.Id);
         var state = completed.Contains(step.Id) ? InstallStepState.Done
             : active && Error is null ? InstallStepState.Active
             : active ? InstallStepState.Error : InstallStepState.Pending;
@@ -84,14 +97,48 @@ public static class InstallProgressText
         : string.Join(" — ", new[] { MigrateFlow.ImageTitle(image), MigrateFlow.ImageSubtitle(image) }.Where(part => part.Length != 0));
     public const string Cancel = "Cancel";
 
+    // The title and the step line of an install that stopped.
+    public static string FailedTitle(Branding brand, ConfigurationImage? image = null) => $"{BrandIdentity.SystemName(brand, image)} was not installed";
+    public static string FailedStep(InstallProgress progress) => progress.LastStepLabel.Length == 0
+        ? "The installation stopped" : $"The installation stopped at this step: {progress.LastStepLabel}";
+
     public static string BitLockerKeyCopy(string storageDrive, Branding brand) =>
         $"A copy of your recovery key is stored at {(storageDrive.Length != 0 ? storageDrive : "C")}:\\wootc\\install, readable only by administrators, until Linux first starts. Linux then moves it into its own disk and seals it to this PC, so it can reach your files on every boot. Deleting your Linux data when you uninstall {brand.ProductName} erases it.";
 
     public static string ErrorLine(string error) => "✖ " + error;
 
-    public static string ErrorCalm(bool pastArm) => pastArm
-        ? "Your files and Windows are unharmed — everything lives in the installation folder, and the one-time startup entry has been removed again. You can safely close this and try again."
-        : "Your files and Windows are unharmed — nothing outside the installation folder was changed. You can safely close this and try again.";
+    public const string NothingOutsideChanged = "Your files and Windows are unharmed — nothing outside the installation folder was changed. You can safely close this and try again.";
+
+    // The engine's ids for a change outside the installation folder
+    // (HostChange* in app/install_contract.go).
+    public const string DiskChange = "disk";
+    public const string PowerChange = "power";
+    public const string StartupFilesChange = "startup-files";
+
+    private static string ChangeLabel(string change) => change switch
+    {
+        DiskChange => "the space on drive C:",
+        PowerChange => "hibernation and Fast Startup",
+        StartupFilesChange => "the startup files on the EFI system partition",
+        _ => "other Windows settings",
+    };
+
+    // What is true after a failure. Only the engine's own reports decide
+    // whether something outside the installation folder changed (#614): the
+    // startup entry is the last such change, not the first.
+    public static string ErrorCalm(bool pastArm, IReadOnlyList<string> hostChanges)
+    {
+        if (!pastArm && hostChanges.Count == 0) return NothingOutsideChanged;
+        var lines = new List<string> { "Your files are unharmed and Windows stays your default system." };
+        if (hostChanges.Count != 0)
+            lines.Add($"The app changed, or started to change, this outside the installation folder: {string.Join("; ", hostChanges.Select(ChangeLabel).Distinct())}.");
+        if (pastArm) lines.Add("The one-time startup entry has been removed again.");
+        // The engine refuses a second change to the space on C: until the first is given back.
+        lines.Add(hostChanges.Contains(DiskChange, StringComparer.Ordinal)
+            ? "Before you try again, remove this installation and choose to give the space back to Windows."
+            : "You can safely close this and try again.");
+        return string.Join(" ", lines);
+    }
 
     public static string Calm(bool pastArm, Branding brand) => pastArm
         ? $"Your files and Windows stay untouched. {brand.ProductName} has added a one-time startup entry for the setup boot — everything else lives in one folder, Windows stays your default, and you can undo this at any time."
@@ -100,14 +147,18 @@ public static class InstallProgressText
     // What the progress view shows for the current event stream.
     // keyStaged is false when the engine's grant says the install stages no
     // recovery key (a standard-account install, NativeInstallGrant.WindowsDriveClosed).
-    public static IReadOnlyList<string> Notes(InstallProgress progress, string storageDrive, Branding brand, bool keyStaged = true)
+    // failure is the gate's reason when it is Failed without an error event (a
+    // cancel that did not finish): then only the reason is known to be true.
+    public static IReadOnlyList<string> Notes(InstallProgress progress, string storageDrive, Branding brand, bool keyStaged = true, string? failure = null)
     {
         var lines = new List<string>();
-        if (progress.Error is { } error) { lines.Add(ErrorLine(error)); lines.Add(ErrorCalm(progress.PastArm)); }
+        if (progress.Error is { } error) { lines.Add(ErrorLine(error)); lines.Add(ErrorCalm(progress.PastArm, progress.HostChanges)); }
+        else if (failure is not null) lines.Add(ErrorLine(failure));
         foreach (string warning in progress.Warnings) lines.Add("Hardware compatibility warning: " + warning);
         if (progress.Step == InstallProgress.BitLockerStep && keyStaged) lines.Add(BitLockerKeyCopy(storageDrive, brand));
         lines.AddRange(progress.HardwareWarnings);
-        lines.Add(Calm(progress.PastArm, brand));
+        // The note of a running install is not true for one that stopped.
+        if (progress.Error is null && failure is null) lines.Add(Calm(progress.PastArm, brand));
         return lines;
     }
 

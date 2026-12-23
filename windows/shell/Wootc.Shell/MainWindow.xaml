@@ -202,6 +202,7 @@
       <ProgressBar x:Name="InstallProgressBar" Minimum="0" Maximum="100" AutomationProperties.Name="Installation progress" AutomationProperties.AutomationId="InstallProgressBar" />
       <StackPanel x:Name="ProgressNotes" Spacing="8" />
       <StackPanel x:Name="ProgressSteps" Spacing="4" AutomationProperties.AutomationId="ProgressSteps" />
+      <Button x:Name="ProgressBackButton" Visibility="Collapsed" HorizontalAlignment="Left" Click="ProgressBack_Click" AutomationProperties.AutomationId="ProgressBack" />
       <Button x:Name="CancelInstallButton" Content="Cancel" HorizontalAlignment="Right" Click="CancelInstall_Click" AutomationProperties.AutomationId="CancelInstall" />
     </StackPanel>
 

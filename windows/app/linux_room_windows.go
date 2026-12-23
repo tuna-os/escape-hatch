@@ -95,7 +95,9 @@ func cDriveBitLockerState() string { return bitlockerState("C:") }
 // on the first error, and a receipt of the observed GPT identities. A failed
 // attempt that the script undid and observed removes the pending marker; any
 // other failure keeps it, and a new room is refused until it is inspected.
-func makeLinuxRoom(diskSizeGB int) error {
+//
+// changed is called unless the script observed that it undid everything.
+func makeLinuxRoom(diskSizeGB int, changed func()) error {
 	if diskSizeGB < 20 {
 		return fmt.Errorf("the Linux disk size is invalid")
 	}
@@ -128,6 +130,7 @@ func makeLinuxRoom(diskSizeGB int) error {
 	out, err := runPowerShellOutput(linuxRoomScript(fmt.Sprintf("New-WootcLinuxRoom -BootBytes %d -RootBytes %d -SlackBytes %d",
 		linuxRoomBootBytes, rootBytes, linuxRoomSlackBytes)))
 	if err != nil {
+		changed()
 		return fmt.Errorf("setting aside space for Linux did not finish and could not be undone; the attempt stays recorded: %w (output: %s)", err, strings.TrimSpace(out))
 	}
 	var result struct {
@@ -136,6 +139,7 @@ func makeLinuxRoom(diskSizeGB int) error {
 		Receipt    *LinuxRoomReceipt `json:"receipt"`
 	}
 	if err := json.Unmarshal([]byte(lastNonEmptyLine(out)), &result); err != nil {
+		changed()
 		return fmt.Errorf("the space set aside for Linux was not confirmed; the attempt stays recorded: %w", err)
 	}
 	if result.RolledBack {
@@ -144,6 +148,7 @@ func makeLinuxRoom(diskSizeGB int) error {
 		}
 		return fmt.Errorf("could not set aside space for Linux on drive C:, and nothing was changed: %s", result.Error)
 	}
+	changed()
 	if result.Receipt == nil {
 		return fmt.Errorf("the space set aside for Linux was not confirmed; the attempt stays recorded")
 	}

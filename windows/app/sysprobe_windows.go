@@ -164,12 +164,14 @@ func totalRAMGB() float64 {
 
 // ── Fast Startup ──────────────────────────────────────────────────────────────
 
-func disableFastStartup() error {
+// changed is called just before the first power setting changes.
+func disableFastStartup(changed func()) error {
 	// Do not change power settings until their prior values are durable and
 	// the Add/Remove key is positively attributable to this installation.
 	if err := recordPriorPowerState(); err != nil {
 		return err
 	}
+	changed()
 	// `powercfg /h off` is the part that matters and the part we were missing
 	// (#63): clearing HiberbootEnabled disables FAST STARTUP, but a genuinely
 	// hibernated machine still has hiberfil.sys and a stale on-disk NTFS

@@ -76,10 +76,12 @@ func dedicatedVolumeInfo(d string) (bool, float64) {
 // so the partition table can be edited; the disk stays encrypted and
 // protection auto-resumes on next boot.
 func (a *App) CreateDataPartition(sizeGB int) (DataPartition, error) {
-	return createDataPartition(sizeGB)
+	return createDataPartition(sizeGB, func() {})
 }
 
-func createDataPartition(sizeGB int) (DataPartition, error) {
+// createDataPartition calls changed just before the script that shrinks C:.
+// The script does not undo a partial run, so its failure counts as a change.
+func createDataPartition(sizeGB int, changed func()) (DataPartition, error) {
 	if sizeGB < 20 {
 		sizeGB = 20
 	}
@@ -141,6 +143,7 @@ Set-Acl -LiteralPath $volumeRoot -AclObject $acl
 $receipt = New-WootcPartitionCreationReceipt -CreatedPartition $np -SourcePartition $c -SourceDiskGuid $originalDiskGuid
 [pscustomobject]@{letter=[string]$np.DriveLetter;receipt=$receipt} | ConvertTo-Json -Compress`, sizeGB)
 
+	changed()
 	out, err := runPowerShellOutput(script)
 	if err != nil {
 		return DataPartition{}, fmt.Errorf("create data partition: %w (output: %s)", err, strings.TrimSpace(out))

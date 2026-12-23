@@ -550,7 +550,7 @@ func repairBootFromArmed(noReboot bool) error {
 	}
 
 	// Re-run setupESP and configureBCD
-	if err := setupESP(cfg); err != nil {
+	if err := setupESP(cfg, func() {}); err != nil {
 		return fmt.Errorf("repairing ESP files: %w", err)
 	}
 	if err := configureBCD(cfg); err != nil {

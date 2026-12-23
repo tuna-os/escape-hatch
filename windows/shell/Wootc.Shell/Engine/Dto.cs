@@ -915,14 +915,20 @@ public class InstallConfig
     public string? FaultInject { get; set; }
 
     /// <summary>
-    /// SignedBy names the GitHub repository (owner/name) whose main branch
-    /// must have signed ImageRef, for a custom image (#212). Empty installs
-    /// as before. When set, the engine checks the signature with the bundled
-    /// helper before any change to the PC, downloads only the digest that it
-    /// checked, and the deployer installs only that download.
+    /// SignedBy names the GitHub repository (owner/name[@branch]) whose
+    /// keyless signature must cover ImageRef. SignedByKey and KeySHA256 name
+    /// a repository key file and its pinned hash instead. At most one signer
+    /// form may be set; the engine verifies it before changing the PC, then
+    /// downloads only the verified digest.
     /// </summary>
     [JsonPropertyName("signedBy")]
     public string? SignedBy { get; set; }
+
+    [JsonPropertyName("signedByKey")]
+    public string? SignedByKey { get; set; }
+
+    [JsonPropertyName("keySha256")]
+    public string? KeySha256 { get; set; }
 }
 
 /// <summary>
@@ -968,6 +974,15 @@ public class ProgressEvent
     /// </summary>
     [JsonPropertyName("warnings")]
     public List<string>? Warnings { get; set; }
+
+    /// <summary>
+    /// HostChanges names what the install just changed, or began to change,
+    /// outside the installation folder (HostChangeDisk, HostChangePower,
+    /// HostChangeStartupFiles). The view keeps every one, so a failed install
+    /// says what it really changed.
+    /// </summary>
+    [JsonPropertyName("hostChanges")]
+    public List<string>? HostChanges { get; set; }
 }
 
 public class StepDefinition
@@ -1829,10 +1844,16 @@ public class BundleInfo
     public string? Source { get; set; }
 
     /// <summary>
-    /// SignedBy is the GitHub repository whose signature on Digest the app
-    /// checked, for a custom image (#212). The deployer installs such an
-    /// image only from this bundle, never from the network.
+    /// These fields retain the full custom-image signer checked for Digest
+    /// (#212, #236). The deployer installs such an image only from this
+    /// bundle, never from the network.
     /// </summary>
     [JsonPropertyName("signedBy")]
     public string? SignedBy { get; set; }
+
+    [JsonPropertyName("signedByKey")]
+    public string? SignedByKey { get; set; }
+
+    [JsonPropertyName("keySha256")]
+    public string? KeySha256 { get; set; }
 }

@@ -85,32 +85,81 @@ public sealed class InstallProgressTests
         Assert.Equal(100, finished.Percent);
     }
 
-    [Fact]
-    public void BeforeTheStartupEntryAFailureSaysNothingOutsideTheFolderChanged()
+    private static readonly string[] AnyCalm = { InstallProgressText.Calm(false, Brand), InstallProgressText.Calm(true, Brand) };
+
+    // #614: a failed run shows the error and what is true after it, never the
+    // note of a running install as well.
+    [Theory]
+    [InlineData("failure-before-changes.ndjson")]
+    [InlineData("failure-before-arm.ndjson")]
+    [InlineData("failure-after-arm.ndjson")]
+    public void AFailureDropsTheNoteOfARunningInstall(string stream)
     {
-        var progress = Run("failure-before-arm.ndjson");
+        var progress = Run(stream);
         Assert.False(progress.Done);
-        Assert.False(progress.PastArm);
         Assert.Equal("public synthetic step failure", progress.Error);
-        Assert.Equal(new[]
+        var notes = InstallProgressText.Notes(progress, "", Brand);
+        Assert.Equal(InstallProgressText.ErrorLine(progress.Error!), notes[0]);
+        Assert.Equal(2, notes.Count);
+        Assert.DoesNotContain(notes, note => AnyCalm.Contains(note));
+    }
+
+    // "Nothing outside the installation folder was changed" shows only when
+    // the engine reported no change to this PC.
+    [Theory]
+    [InlineData("failure-before-changes.ndjson", true)]
+    [InlineData("failure-before-arm.ndjson", false)]
+    [InlineData("failure-after-arm.ndjson", false)]
+    public void OnlyAFailureBeforeAnyChangeSaysNothingChanged(string stream, bool nothingChanged)
+    {
+        var progress = Run(stream);
+        Assert.Equal(nothingChanged, InstallProgressText.Notes(progress, "", Brand).Contains(InstallProgressText.NothingOutsideChanged));
+    }
+
+    // Each change alone ends the claim, whatever step the failure is in.
+    [Theory]
+    [InlineData("Checking your PC", "disk")]
+    [InlineData("Preparing Windows", "power")]
+    [InlineData("Making room for Linux", "disk")]
+    [InlineData("Getting Linux prepared", "startup-files")]
+    [InlineData("Getting Linux prepared", "a change from a newer engine")]
+    public void EachReportedChangeEndsTheClaimThatNothingChanged(string step, string change)
+    {
+        IReadOnlyList<string> Fail(bool changed)
         {
-            "✖ public synthetic step failure",
-            "Your files and Windows are unharmed — nothing outside the installation folder was changed. You can safely close this and try again.",
-            "Your files and Windows stay untouched. Everything here goes into one folder — until Linux is proven working, nothing permanent changes, and you can undo this at any time.",
-        }, InstallProgressText.Notes(progress, "", Brand));
+            var progress = new InstallProgress(Catalogue());
+            progress.Apply(new ProgressEvent { Step = step, PhaseId = step });
+            if (changed) progress.Apply(new ProgressEvent { Step = step, PhaseId = step, HostChanges = [change] });
+            progress.Apply(new ProgressEvent { Step = "error", Error = "failed" });
+            return InstallProgressText.Notes(progress, "", Brand);
+        }
+        Assert.Contains(InstallProgressText.NothingOutsideChanged, Fail(changed: false));
+        Assert.DoesNotContain(InstallProgressText.NothingOutsideChanged, Fail(changed: true));
     }
 
     [Fact]
-    public void AfterTheStartupEntryAFailureSaysItWasRemovedAgain()
+    public void AFailureNamesTheStepThatStopped()
     {
-        var progress = Run("failure-after-arm.ndjson");
-        Assert.True(progress.PastArm);
-        Assert.Equal(new[]
-        {
-            "✖ public synthetic step failure",
-            "Your files and Windows are unharmed — everything lives in the installation folder, and the one-time startup entry has been removed again. You can safely close this and try again.",
-            "Your files and Windows stay untouched. Fixture Installer has added a one-time startup entry for the setup boot — everything else lives in one folder, Windows stays your default, and you can undo this at any time.",
-        }, InstallProgressText.Notes(progress, "", Brand));
+        var progress = Run("failure-before-arm.ndjson");
+        Assert.Equal("Downloading Linux", progress.LastStepLabel);
+        Assert.Contains("Downloading Linux", InstallProgressText.FailedStep(progress));
+        Assert.Equal(InstallStepState.Error, progress.Steps.Single(step => step.Id == "Downloading Linux").State);
+        Assert.NotEqual(InstallProgressText.Title(Brand), InstallProgressText.FailedTitle(Brand));
+        Assert.Contains(Brand.Name, InstallProgressText.FailedTitle(Brand));
+        // A failure before the first step has no step to name.
+        var early = new InstallProgress(Catalogue());
+        early.Apply(new ProgressEvent { Step = "error", Error = "failed" });
+        Assert.Equal("", early.LastStepLabel);
+        Assert.False(string.IsNullOrWhiteSpace(InstallProgressText.FailedStep(early)));
+    }
+
+    // A cancel that did not finish fails without an error event: the reason
+    // shows, with no claim about what the engine did.
+    [Fact]
+    public void AFailureWithoutAnErrorEventShowsOnlyItsReason()
+    {
+        var progress = Run("success.ndjson", update => update.PhaseId == "Downloading Linux");
+        Assert.Equal(new[] { InstallProgressText.ErrorLine("reason") }, InstallProgressText.Notes(progress, "", Brand, failure: "reason"));
     }
 
     [Fact]

@@ -79,7 +79,9 @@ func makeNewLinuxVolume(ctx context.Context, cfg InstallConfig, emit func(Progre
 
 	emit(ProgressEvent{Step: StepInstallerCheckingYourPC, PhaseID: observedStepID(StepInstallerCheckingYourPC),
 		Message: fmt.Sprintf("Making a new drive of %d GB for Linux from free space on drive C:…", sizeGiB), Percent: 1})
-	part, err := createDataPartition(sizeGiB)
+	part, err := createDataPartition(sizeGiB, func() {
+		emit(installHostChange(StepInstallerCheckingYourPC, 1, HostChangeDisk))
+	})
 	if err != nil {
 		return "", err
 	}

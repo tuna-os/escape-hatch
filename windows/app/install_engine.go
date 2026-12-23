@@ -89,6 +89,11 @@ type installPipelineStep struct {
 
 // Build the real ordered pipeline without executing its operations.
 func productionInstallSteps(ctx context.Context, cfg InstallConfig, emit func(ProgressEvent)) []installPipelineStep {
+	// The code that makes a change calls this, so a step that fails before
+	// its change reports none.
+	changed := func(step string, percent float64, change string) func() {
+		return func() { emit(installHostChange(step, percent, change)) }
+	}
 	return []installPipelineStep{
 		{StepInstallerCheckingYourPC, 2, func() error { return checkSystem() }},
 		// The image must be inspected before any power-state, disk or boot
@@ -96,7 +101,9 @@ func productionInstallSteps(ctx context.Context, cfg InstallConfig, emit func(Pr
 		{StepInstallerDownloadingYourLinuxSystem, imageStepPercent, func() error {
 			return preloadAndCheckImageHardware(ctx, cfg.ImageRef, cfg.customImageSigner(), emit)
 		}},
-		{StepInstallerPreparingWindows, 5, func() error { return disableFastStartup() }},
+		{StepInstallerPreparingWindows, 5, func() error {
+			return disableFastStartup(changed(StepInstallerPreparingWindows, 5, HostChangePower))
+		}},
 		{StepInstallerSettingThingsUp, 8, func() error { return createDirectories() }},
 		// Resolve where the user's files ACTUALLY live while Windows is still
 		// running and can read its own registry (#64). Best-effort: on a machine
@@ -115,7 +122,7 @@ func productionInstallSteps(ctx context.Context, cfg InstallConfig, emit func(Pr
 				if err := keepRoomRecoveryKey(state, captureBitLockerRecoveryKey, writeBitLockerKey); err != nil {
 					return err
 				}
-				if err := makeLinuxRoom(cfg.DiskSizeGB); err != nil {
+				if err := makeLinuxRoom(cfg.DiskSizeGB, changed(StepInstallerMakingRoomForLinux, 12, HostChangeDisk)); err != nil {
 					return err
 				}
 			}
@@ -132,7 +139,9 @@ func productionInstallSteps(ctx context.Context, cfg InstallConfig, emit func(Pr
 			})
 		}},
 		{StepInstallerPreparingTheStartupMenu, 55, func() error { return writeGrubConfig(cfg) }},
-		{StepInstallerGettingLinuxPrepared, 65, func() error { return setupESP(cfg) }},
+		{StepInstallerGettingLinuxPrepared, 65, func() error {
+			return setupESP(cfg, changed(StepInstallerGettingLinuxPrepared, 65, HostChangeStartupFiles))
+		}},
 		{StepInstallerMakingLinuxBootableOnYourMachine, 80, func() error { return configureBCD(cfg) }},
 		{StepInstallerSavingYourSettings, 85, func() error {
 			if err := writeVault(cfg); err != nil {

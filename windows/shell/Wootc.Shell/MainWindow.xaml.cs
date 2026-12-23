@@ -107,7 +107,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         ModeChoice.Header = MigrateFlow.Title(MigratePage.Mode);
         AutomationProperties.SetName(ModeChoice, MigrateFlow.Title(MigratePage.Mode));
         foreach (var next in new[] { ModeNextButton, SystemNextButton, AppsNextButton, PrepareInstallButton }) next.Content = MigrateFlow.Next;
-        foreach (var back in new[] { ModeBackButton, SystemBackButton, AppsBackButton, AccountBackButton, ReviewBackButton }) back.Content = MigrateFlow.Back;
+        foreach (var back in new[] { ModeBackButton, SystemBackButton, AppsBackButton, AccountBackButton, ReviewBackButton, ProgressBackButton }) back.Content = MigrateFlow.Back;
         RecheckButton.Content = MigrateFlow.CheckAgain;
         RebootLaterButton.Content = InstallProgressText.RebootLater;
         RebootNowButton.Content = InstallProgressText.RebootNow;
@@ -992,13 +992,15 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         var image = configuration?.Images.FirstOrDefault(candidate => candidate.ImageRef == grant?.ImageRef);
         if (installing)
         {
-            ProgressTitle.Text = InstallProgressText.Title(brand, image);
+            bool failed = MigrateFlow.CanLeaveProgress(state);
+            ProgressTitle.Text = failed ? InstallProgressText.FailedTitle(brand, image) : InstallProgressText.Title(brand, image);
             ProgressSubtitle.Text = InstallProgressText.Subtitle(image);
-            ProgressStep.Text = progress.StepLabel;
-            ProgressMessage.Text = progress.Message;
+            ProgressStep.Text = failed ? InstallProgressText.FailedStep(progress) : progress.StepLabel;
+            // The notes show the error of a failed install.
+            ProgressMessage.Text = failed ? "" : progress.Message;
             InstallProgressBar.Value = progress.Percent;
             ProgressNotes.Children.Clear();
-            var notes = InstallProgressText.Notes(progress, grant?.StorageDrive ?? "", brand, string.IsNullOrEmpty(grant?.WindowsDriveClosed));
+            var notes = InstallProgressText.Notes(progress, grant?.StorageDrive ?? "", brand, string.IsNullOrEmpty(grant?.WindowsDriveClosed), failed ? installGate.Reason : null);
             for (int index = 0; index < notes.Count; index++)
             {
                 var note = new TextBlock { Text = notes[index], TextWrapping = TextWrapping.Wrap };
@@ -1017,6 +1019,12 @@ public sealed partial class MainWindow : Window, IE2EDriveView
                 AutomationProperties.SetHelpText(item, step.State.ToString());
                 ProgressSteps.Children.Add(item);
             }
+            // Back takes the place of Cancel, and its keyboard focus.
+            bool moveFocus = failed && ProgressBackButton.Visibility != Visibility.Visible && shownPage == MigratePage.Progress && !FocusInDetails();
+            Show(ProgressBackButton, failed);
+            ProgressBackButton.IsEnabled = failed;
+            if (moveFocus) ProgressBackButton.Focus(FocusState.Programmatic);
+            Show(CancelInstallButton, !failed);
             CancelInstallButton.IsEnabled = state == InstallGateState.Started;
         }
         if (finished)
@@ -1131,6 +1139,16 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         if (installGate is null) return;
         CancelInstallButton.IsEnabled = false;
         await installGate.CancelAsync();
+        UpdateInstallGate();
+    }
+
+    // Back from a failed install to the review page, where the plan can be checked again.
+    private async void ProgressBack_Click(object sender, RoutedEventArgs args)
+    {
+        if (installGate is null) return;
+        ProgressBackButton.IsEnabled = false;
+        requestedPage = MigratePage.Review;
+        await installGate.LeaveFailureAsync();
         UpdateInstallGate();
     }
 
@@ -1627,7 +1645,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
             MigratePage.Apps => LinuxWindowsLook,
             MigratePage.Account => LinuxUsername,
             MigratePage.Review => ReviewBackButton,
-            MigratePage.Progress => CancelInstallButton,
+            MigratePage.Progress => ProgressBackButton.Visibility == Visibility.Visible ? ProgressBackButton : CancelInstallButton,
             MigratePage.Done => RebootLaterButton,
             _ => null,
         };

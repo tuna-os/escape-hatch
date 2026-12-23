@@ -23,3 +23,11 @@ func displayStepLabel(id string) string {
 func installStepProgress(id string, percent float64) ProgressEvent {
 	return ProgressEvent{Step: id, PhaseID: observedStepID(id), Message: displayStepLabel(id) + "…", Percent: percent}
 }
+
+// installHostChange reports a change outside the installation folder, made by
+// the step that runs now. It leaves the step and the bar where they are.
+func installHostChange(id string, percent float64, change string) ProgressEvent {
+	event := installStepProgress(id, percent)
+	event.HostChanges = []string{change}
+	return event
+}
