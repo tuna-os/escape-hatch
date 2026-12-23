@@ -29,6 +29,11 @@ The steps run after the browser build, and also after a failed guest check:
    `verify` checks each chunk and the joined ISO against the hash from the browser
    measurement. It does not use the hash in the manifest under test.
 
+With `strict_roundtrip_test`, the split deletes the ISO as it writes the chunks
+(`--consume-source`), and `verify` deletes each downloaded chunk after its check
+(`--consume`). Thus the disk never holds two full copies. Without it, both
+commands keep their input.
+
 ## Optional strict test of the exact round-tripped bytes
 
 The bounded same-byte path is off by default. It accepts two contexts with one

@@ -71,11 +71,11 @@ Rules for each port:
 | #779 `safedrives` vet and tests on each native OS | ported | With #738. |
 | #725 weekly govulncheck, Go 1.27.4 | to port | Only the scan of `iso-builder/native`. `govulncheck.yml` here scans `helper` and `windows/app`, and Go is newer. |
 | #765 save caches only on `main` | to port | Only the Playwright browser cache. tuna-os/escape-hatch#365 did the Go caches. |
-| #711 reclaim more hosted disk, warn when a large ISO does not fit | to port | Port #711, #771, #774, #775 and #780 as one group: each one changes the one before. |
-| #771 verify the strict ISO without a second copy | to port | Disk group. |
-| #774 reclaim and check disk in strict-reuse | to port | Disk group. |
-| #775 fail fast when a hosted runner lacks disk | to port | Disk group. |
-| #780 consume the ISO while splitting it | to port | Disk group. |
+| #711 reclaim more hosted disk, warn when a large ISO does not fit | ported | tuna-os/escape-hatch#702. Ported with #771, #774, #775 and #780, as their end state: `just hosted-disk-reclaim` and `just hosted-disk-check`. |
+| #771 verify the strict ISO without a second copy | ported | tuna-os/escape-hatch#702. `verify --consume`. |
+| #774 reclaim and check disk in strict-reuse | ported | tuna-os/escape-hatch#702. |
+| #775 fail fast when a hosted runner lacks disk | ported | tuna-os/escape-hatch#702. The check is an error, not the warning of #711. |
+| #780 consume the ISO while splitting it | ported | tuna-os/escape-hatch#702. `split --consume-source`, only on the strict route. |
 | #784 failure summary at the end of a failed job | to port | |
 | #825 show the real build error in that summary, record the 2026-12-22 sweep | to port | Only the summary fix, with #784. The sweep record belongs to the old repository. |
 | #806 dated full-matrix result table, bounded guest check | to port | |
@@ -147,7 +147,7 @@ Renovate updates this repository on its own, so do not copy these versions.
 |---|---|---|
 | #701 split a paragraph in the quick start | ported | The text here has the split. |
 | #710 do not count editions in the blank-only warning | ported | `docs/browser-qualification-integration-plan.md`. |
-| #719 document the `runner` input and strict-reuse | ported | `README.md`. Adapted: the workflow names of this repository, and no disk comparison before the round trip, because #711 is not here. |
+| #719 document the `runner` input and strict-reuse | ported | `README.md`. Adapted: the workflow names of this repository. The disk comparison before the round trip came later, with #711. |
 | #756 correct the desktop writer release status | ported | `ROADMAP.md`. Adapted: links this repository and its latest `signing.json`. |
 | #812 link Escape Hatch and its latest release | ported | `README.md`. The "development moved" notice is not needed here. |
 | #744 Hive guidance for other agents | ported | The root `AGENTS.md` has it. |
