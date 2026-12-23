@@ -6,10 +6,11 @@ namespace Wootc.Shell.Core;
 public enum InstallGateState { Idle, Preparing, Granted, Refused, Confirming, Started, Failed, Cancelling, Cancelled, Finished, Restarting }
 
 // Install is enabled only by an engine grant for the exact plan on screen.
-// Each plan gets its own install-purpose session. Windows asks for permission
-// for it, except for the first plan of a standard account, whose assessment
-// engine serves it (ADR 0006). A changed form discards the grant and that session. Confirming uses the grant's
-// intent once: success or failure, a retry needs a new plan.
+// Each plan gets its own install-purpose session. The assessment's engine
+// serves the first one without a new prompt (ADR 0006); Windows asks for
+// permission again for a later one. A changed form discards the grant and that
+// session. Confirming uses the grant's intent once: success or failure, a retry
+// needs a new plan.
 public sealed class InstallGate : IAsyncDisposable
 {
     private static readonly Regex LowerHex32 = new("^[0-9a-f]{32}$", RegexOptions.CultureInvariant);

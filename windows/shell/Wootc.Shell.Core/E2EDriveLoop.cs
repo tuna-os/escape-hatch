@@ -29,7 +29,7 @@ public interface IE2EDriveView
     DriveMappingObservation MapInstall(E2EDriveDirective directive);
     // The install controls a person uses. True only when the engine accepted
     // the confirmation and the install started. The plan check behind it can
-    // take minutes (a second elevation, then PrepareNativeInstall); the loop
+    // take minutes (PrepareNativeInstall observes the PC again); the loop
     // never awaits it inside a tick, so the window keeps reporting meanwhile.
     Task<bool> ClickInstallAsync();
     // Check the MOK guide's "I'm ready" box on the done screen.
