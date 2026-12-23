@@ -30,6 +30,8 @@ namespace Wootc.Shell.Core;
 // replaceWindows (true or false) sets the "Replace Windows" checkbox
 // (media-writer#35); absent keeps it off, as a person's form starts. The
 // engine checks the plan as it checks a person's.
+// luksPassphrase goes with encryption "luks-passphrase" (#604). Like password
+// it is private: no report, message or ToString carries it.
 
 public sealed class E2EDriveDirective
 {
@@ -37,7 +39,7 @@ public sealed class E2EDriveDirective
     private static readonly Regex DirectiveIdPattern = new("^[0-9a-f]{32}$", RegexOptions.CultureInvariant);
     private static readonly HashSet<string> Actions = new(StringComparer.Ordinal) { "install", "reboot", "prepare-vm", "manage-move" };
     private static readonly HashSet<string> TextFields = new(StringComparer.Ordinal)
-        { "image", "username", "password", "hostname", "encryption", "storageId" };
+        { "image", "username", "password", "hostname", "encryption", "luksPassphrase", "storageId" };
     private static readonly HashSet<string> Required = new(StringComparer.Ordinal)
         { "schemaVersion", "runId", "directiveId", "action" };
 
@@ -50,6 +52,7 @@ public sealed class E2EDriveDirective
     internal string Password { get; private init; } = "";
     public string Hostname { get; private init; } = "";
     public string Encryption { get; private init; } = "";
+    internal string LuksPassphrase { get; private init; } = "";
     public string StorageId { get; private init; } = "";
     public int DiskSizeGb { get; private init; }
     public const int MaximumFlatpaks = 64;
@@ -130,7 +133,7 @@ public sealed class E2EDriveDirective
         {
             SchemaVersion = schema, RunId = runId, DirectiveId = directiveId, Action = action,
             Image = Text("image"), Username = Text("username"), Password = Text("password"),
-            Hostname = Text("hostname"), Encryption = Text("encryption"), StorageId = Text("storageId"),
+            Hostname = Text("hostname"), Encryption = Text("encryption"), LuksPassphrase = Text("luksPassphrase"), StorageId = Text("storageId"),
             DiskSizeGb = diskSize, WindowsLook = windowsLook, Flatpaks = flatpaks?.AsReadOnly(),
             ReplaceWindows = replaceWindows,
         };
@@ -145,7 +148,7 @@ public sealed class E2EDriveDirective
         {
             SchemaVersion = SchemaVersion, RunId = RunId, DirectiveId = DirectiveId, Action = Action,
             ImageRef = Image, Username = Username, Password = Password, Hostname = Hostname,
-            DiskSizeGb = DiskSizeGb, Encryption = Encryption, StorageId = StorageId,
+            DiskSizeGb = DiskSizeGb, Encryption = Encryption, LuksPassphrase = LuksPassphrase, StorageId = StorageId,
             WindowsLook = WindowsLook, Flatpaks = Flatpaks, ReplaceWindows = ReplaceWindows,
         };
 

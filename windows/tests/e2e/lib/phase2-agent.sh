@@ -34,6 +34,8 @@ phase2_settle_wait() {
             return 0
         fi
         snapshot_serial || true
+        # An image that restarts itself here asks for the disk passphrase again.
+        if [ "${LUKS_INSTALL:-false}" = true ]; then luks_unlock_poll; fi
         if phase2_latest_boot_emergency; then
             FIRSTBOOT_EMERGENCY=true
             return 0
