@@ -108,14 +108,23 @@ round-robin schedule.
 
 Two consequences worth knowing:
 
-- A **direct push to `main`** that bypasses a pull request bypasses the gate
-  entirely, and if it carries a version bump it releases. Don't do that.
+- A **direct push to `main`** gets no CI before it lands. The push then starts
+  `bootc-migrate-ci.yml`, with a round-robin slice of the gating E2E cells, and
+  `bootc-migrate-release.yml` as two independent runs. The release run does not
+  wait for the CI run. If the push carries a version bump and the release
+  builds succeed, it releases even when CI later goes red. Don't do that.
 - The commit that gets released is the **squashed merge commit**, not the pull
-  request head that E2E actually ran on. Those are identical in content unless
-  `main` moved between the E2E run and the merge. Closing that window is what
-  the merge queue in `docs/testing.md`'s "Gaps / next automation" is for; it is
-  the one respect in which this is weaker than a human tagging a commit whose
-  own E2E run they had watched go green.
+  request head that CI and E2E ran on. The two can differ in content when
+  `main` moved after the pull request's run. CI does test the squashed commit,
+  but only in the post-landing push run described above, so a red result
+  cannot stop the release.
+
+A merge queue does not close that window as the workflows stand. Neither
+`bootc-migrate-ci.yml` nor `pr.yml` has a `merge_group` trigger, so neither
+runs on a queued commit. `pr.yml` would need that trigger, and its
+`bootc-migrate-ci` job would have to run for the event, before the queue could
+validate the squashed commit. Until then, check the E2E matrix yourself as
+described below.
 
 `bootc-migrate-release.yml` deliberately does not re-check CI or E2E itself. A second gate
 would have to wait for the same multi-hour matrix the `e2e` job already runs
