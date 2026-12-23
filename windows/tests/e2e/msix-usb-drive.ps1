@@ -75,7 +75,12 @@ $items[0].GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).
 
 Invoke-Control 'WriterContinue' 60
 Invoke-Control 'WriterErase' 60
+# One line for each text, as lib/msix.sh copies whole lines. The console writer
+# does not wrap a long line, which the output of Windows PowerShell can do.
+function Write-Text([string]$Label, [string]$Text) {
+    [Console]::Out.WriteLine('usb-ui: ' + $Label + ' ' + ($Text -replace '\s+', ' ').Trim())
+}
 $result = Wait-Control 'WriterResultTitle' 2400 { param($c) $c.Current.Name }
-Write-Output ('usb-ui: result ' + $result.Current.Name)
+Write-Text 'result' $result.Current.Name
 $body = Find-Control 'WriterResultBody'
-if ($body) { Write-Output ('usb-ui: detail ' + $body.Current.Name) }
+if ($body) { Write-Text 'detail' $body.Current.Name }

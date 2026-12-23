@@ -161,8 +161,16 @@ func classifyInstall(o InstallObservation) InstallRecovery {
 			r.Message = "Windows is still the default system. " + vaultGoneAdvice
 			return
 		}
-		r.Actions.RetryDeploy = o.ArmedFile
 		r.Actions.RepairBoot = o.ArmedFile
+		if o.State != nil && o.State.RetryBlocked {
+			// Repair boot stages the missing files again.
+			r.Message = "Windows is still the default system. " + retryBlockedAdvice
+			if o.ArmedFile {
+				r.Recommended = "repair-boot"
+			}
+			return
+		}
+		r.Actions.RetryDeploy = o.ArmedFile
 		if o.ArmedFile {
 			r.Recommended = "retry-deploy"
 		}

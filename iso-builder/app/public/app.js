@@ -9,7 +9,7 @@
  *
  * A link carrying only a TunaOS ?image= (and optionally the amd64 platform),
  * as tunaos.org sends, opens the one-click view on that desktop and base
- * instead (index.html, quick-start.js).
+ * instead (quick-init.js, quick-start.js).
  *
  * ?shim= and ?initrd= are NOT accepted from URLs (iso-builder#114): they
  * would let a shared link swap the registry every layer is pulled from and
@@ -2355,7 +2355,7 @@ function applyUrlParams(q) {
   }
 }
 // A plain ?image= link opens the one-click view on that image
-// (index.html's TBOX_QUICK_IMAGE, quick-start.js) instead of this form;
+// (quick-init.js's TBOX_QUICK_IMAGE, quick-start.js) instead of this form;
 // quick-start.js applies the parameters here when the image is not one it
 // offers.
 const QUICK_PRESELECT = GUIDED && !BUILDER_CONFIG.preview_only ? globalThis.TBOX_QUICK_IMAGE || null : null;

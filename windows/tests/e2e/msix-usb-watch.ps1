@@ -4,10 +4,12 @@
 # hashes the image that the helper was given. The app deletes that image after
 # a good write, so this opens the file when the helper starts and reads it at
 # the end. lib/msix.sh puts the WootcIntegrity type (gui-native.sh) before
-# this text, writes usb-watch.stop, and judges the log.
+# this text, writes usb-watch.stop, and judges the log. The hash of each MiB of
+# the image goes to usb-image-chunks.txt, for usb-image-diff.py.
 $ErrorActionPreference = 'Stop'
 $log = Join-Path $PSScriptRoot 'usb-watch.log'
 $stop = Join-Path $PSScriptRoot 'usb-watch.stop'
+$chunks = Join-Path $PSScriptRoot 'usb-image-chunks.txt'
 # The guest agent reads the log while this runs, and its open file refuses a
 # writer for that moment.
 function Write-Evidence([string]$Line) {
@@ -34,6 +36,25 @@ function Open-Image([string]$Path) {
     }
     return $null
 }
+function ConvertTo-Hex([byte[]]$Bytes) {
+    return [BitConverter]::ToString($Bytes).Replace('-', '').ToLowerInvariant()
+}
+# One SHA-256 for each MiB of the image, in order; the last can be short.
+function Write-ChunkDigest([IO.Stream]$Stream, [Security.Cryptography.SHA256]$Sha) {
+    $Stream.Position = 0
+    $buffer = New-Object byte[] 1048576
+    $lines = New-Object Text.StringBuilder
+    do {
+        $have = 0
+        while ($have -lt $buffer.Length) {
+            $n = $Stream.Read($buffer, $have, $buffer.Length - $have)
+            if ($n -le 0) { break }
+            $have += $n
+        }
+        if ($have -gt 0) { $null = $lines.Append((ConvertTo-Hex ($Sha.ComputeHash($buffer, 0, $have))) + "`n") }
+    } while ($have -eq $buffer.Length)
+    [IO.File]::WriteAllText($chunks, $lines.ToString())
+}
 $seen = @{}
 $image = $null
 try {
@@ -52,8 +73,11 @@ try {
     }
     if ($null -ne $image) {
         $sha = [Security.Cryptography.SHA256]::Create()
-        $digest = [BitConverter]::ToString($sha.ComputeHash($image)).Replace('-', '').ToLowerInvariant()
+        $digest = ConvertTo-Hex ($sha.ComputeHash($image))
         Write-Evidence ('usb-image: bytes=' + $image.Length + ' sha256=' + $digest)
+        # Diagnostics only: without them the watch is still complete.
+        try { Write-ChunkDigest $image $sha }
+        catch { Write-Evidence ('usb-chunks-failed: ' + $_.Exception.Message) }
     }
     Write-Evidence 'usb-watch-done'
 } catch {

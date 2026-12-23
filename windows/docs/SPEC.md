@@ -399,12 +399,12 @@ populate root.disk with the chosen bootc image.
      wootc.hostname=tunaos                           (optional)
      wootc.filesystem=xfs|btrfs|ext4                 (optional, per-distro default)
      wootc.luks=none|tpm2-luks|luks-passphrase       (optional)
-     wootc.luks-passphrase=...                        (optional)
+     wootc.luks-passphrase=...                        (optional, manual runs only; the app uses vault.json)
      wootc.vault=/wootc/install/vault.json          (optional, secure credentials)
 5. Find NTFS partition containing /wootc/disks/root.disk
 6. Mount NTFS read-write at /mnt/ntfs (in-kernel ntfs3 driver, Linux 5.15+)
 7. If wootc.vault= is set: ingest vault.json. Stop if it is missing or
-   has no usable account
+   has no usable account, or no passphrase for a passphrase LUKS mode
 8. losetup -fP /mnt/ntfs/wootc/disks/root.disk
 9. Write fisherman recipe JSON → /tmp/recipe.json
 10. Run: fisherman /tmp/recipe.json
@@ -420,7 +420,9 @@ Passing user credentials from Windows to the non-interactive Linux
 deployer requires care: plain-text passwords must never appear in
 `/proc/cmdline` (readable by unprivileged processes and captured in
 logs) or persist on the unencrypted NTFS partition after deployment.
-Only the password hash is on NTFS, and only until a deploy succeeds.
+Only the password hash is on NTFS, and only until a deploy succeeds. The
+one exception is the disk passphrase of `luks-passphrase` (§2.6): the
+deployer needs it in plain text, so it is in the same file for the same time.
 
 wootc uses a **transient host-file payload with client-side hashing**:
 
@@ -449,7 +451,7 @@ wootc uses a **transient host-file payload with client-side hashing**:
 
 #### Windows Side: Hash Before Storage
 
-wootc.exe does not store or forward raw passwords. It uses a bundled
+wootc.exe does not store or forward raw account passwords. It uses a bundled
 native `libcrypt` implementation to hash credentials before they leave
 the process:
 
@@ -467,9 +469,13 @@ Windows ACLs restricting read access to `SYSTEM` and `Administrators`:
   "full_name": "Zoë O'Brien-Åberg",
   "password_hash": "$y$j9T$RlhOWV...$v9zZ291aEF...",
   "timezone": "America/New_York",
-  "locale": "en_US.UTF-8"
+  "locale": "en_US.UTF-8",
+  "luks_passphrase": "correct horse battery"
 }
 ```
+
+`luks_passphrase` is the disk passphrase in plain text. It is there only for
+`luks-passphrase` (§2.6).
 
 #### Bootloader Link
 
@@ -489,7 +495,8 @@ The deployer initramfs handles the vault in three steps:
 2. **Locate vault** — reads `wootc.vault` from `/proc/cmdline`,
    parses JSON into in-memory variables. If the file is missing, or has
    no username or password hash, the deployer stops with an error. It never
-   installs a system without a user account.
+   installs a system without a user account. It also stops if a passphrase
+   LUKS mode is selected and there is no `luks_passphrase`.
 3. **Merge into recipe** — injects credentials into the fisherman
    recipe's `user` field:
 
@@ -521,8 +528,9 @@ profiles, the profile map, the verification and the scratch cleanup are
 done. Windows no longer
 has the password, so it cannot make the vault again. If a deploy fails or
 loses power, the vault stays, and **Try again** creates the same account
-(#612). Until then the password hash stays on NTFS, with an ACL for
-`SYSTEM` and `Administrators` only. Uninstall overwrites and removes it.
+(#612). Until then the password hash, and the disk passphrase if there is
+one, stay on NTFS, with an ACL for `SYSTEM` and `Administrators` only.
+Uninstall overwrites and removes the file.
 
 A failure after the verification, for example of the reboot, keeps the
 `deployed` state, so Windows can still start the finished system. If the
@@ -722,9 +730,18 @@ and the volume stays locked.
 **Deployer cmdline for LUKS:**
 
 ```
-wootc.luks=tpm2-luks
-wootc.luks-passphrase=hunter2    # only for passphrase modes
+wootc.luks=luks-passphrase
 ```
+
+The passphrase is never on the command line of an app install. The app
+writes it to `vault.json` (§2.3) as `luks_passphrase`, only for
+`luks-passphrase`. If Windows cannot restrict the file to `SYSTEM` and
+`Administrators`, the install stops and the passphrase is not saved. A manual
+deployer run can use `wootc.luks-passphrase=` instead.
+
+The wizard and the engine refuse a passphrase with a control character, such
+as a line break or a tab, before the download. It cannot be typed at the boot
+prompt, and fisherman refuses it.
 
 The deployer writes these into the fisherman recipe's `encryption`
 field. fisherman handles `luksFormat`, `luksOpen`, `cryptsetup`,

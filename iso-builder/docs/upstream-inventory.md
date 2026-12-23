@@ -24,7 +24,7 @@ Rules for each port:
 
 ## Port these first
 
-1. **#781 and #721.** The response headers, and wrangler from the lockfiles.
+1. **#721.** Wrangler from the lockfiles.
 
 ## The page and the browser engine
 
@@ -36,7 +36,7 @@ Rules for each port:
 | #770 align write-medium with tacklebox v0.2.0 | ported | tuna-os/escape-hatch#698. Checked against the commit that `native/go.mod` pins. Adapted: the page closes the saved file only after the result matches the catalog pin. Not run with the real installer image. |
 | #772 keep the legacy build off for pinned cells, report stream storage limits | ported | tuna-os/escape-hatch#698. The labelled fallback of #786 replaces the switch-off where this browser can build. A target on hold keeps its own text. |
 | #786 pin verified installer images, keep the old ISO build as a labelled fallback | ported | tuna-os/escape-hatch#698. Only the fallback in the page. The USB stick size stays at 32 GB (#813). Not brought: `scripts/pin-installer-images.py`, its workflow and `scripts/installer-images.json`. That script finds and verifies new pins, and drops a pin with no verified image. `scripts/carry-installer-pins.py` here only keeps the committed pins when the catalog refreshes, and `scripts/start-strict-runs.py` starts strict runs, not pins. |
-| #781 response headers (CSP) and the inline quick-init script in a file | to port | `app/public/_headers` here has only the two CORS rules. |
+| #781 response headers (CSP) and the inline quick-init script in a file | ported | Adapted: the e2e suite here serves the page with these headers (`e2e/serve.py`). |
 | #826 keep the layer cache on when Chromium caps the reported free space | ported | tuna-os/escape-hatch#700. |
 | #783 `catalog.js` | to port | Module split of `app.js`. Port the split in order, after #770 and #772. |
 | #785 `image-ref.js` | to port | Module split. |
