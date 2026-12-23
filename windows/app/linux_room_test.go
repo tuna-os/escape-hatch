@@ -673,22 +673,24 @@ func TestLinuxRoomHandoffIsAKnownInstallFile(t *testing.T) {
 
 // Windows passes the embedded policy on the powershell.exe command line,
 // which holds at most 32767 characters.
-func TestLinuxRoomPolicyFitsTheWindowsCommandLine(t *testing.T) {
-	total := 0
-	for _, name := range []string{"partition-policy.ps1", "partition-policy-linux-room.ps1"} {
-		data, err := os.ReadFile(name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, b := range data {
-			if b > 0x7e || (b < 0x20 && b != '\n' && b != '\r' && b != '\t') {
-				t.Fatalf("%s holds a byte that is not printable ASCII", name)
+func TestPartitionPoliciesFitTheWindowsCommandLine(t *testing.T) {
+	for _, policy := range []string{"partition-policy-linux-room.ps1", "partition-policy-data-volume.ps1"} {
+		total := 0
+		for _, name := range []string{"partition-policy.ps1", policy} {
+			data, err := os.ReadFile(name)
+			if err != nil {
+				t.Fatal(err)
 			}
+			for _, b := range data {
+				if b > 0x7e || (b < 0x20 && b != '\n' && b != '\r' && b != '\t') {
+					t.Fatalf("%s holds a byte that is not printable ASCII", name)
+				}
+			}
+			total += len(data)
 		}
-		total += len(data)
-	}
-	if total > 28000 {
-		t.Fatalf("policy scripts are %d bytes; the command line leaves too little room", total)
+		if total > 28000 {
+			t.Fatalf("policy scripts with %s are %d bytes; the command line leaves too little room", policy, total)
+		}
 	}
 }
 

@@ -869,37 +869,15 @@ manage-bde -status C:
 └──────────────────────────────────────────────────────┘
 ```
 
-**Auto-create implementation** — the installer suspends BitLocker
-(if active), shrinks C:, creates D:, then resumes protection:
+**Auto-create implementation** (`app/partition-policy-data-volume.ps1`):
 
-```powershell
-# 1. Check and suspend BitLocker if active
-$bitlocker = Get-BitLockerVolume -MountPoint "C:" -ErrorAction SilentlyContinue
-if ($bitlocker -and $bitlocker.ProtectionStatus -eq "On") {
-    Suspend-BitLocker -MountPoint "C:" -RebootCount 1
-    Write-Host "BitLocker suspended for resize"
-}
-
-# 2. Query maximum shrink size
-$partition = Get-Partition -DriveLetter C
-$maxShrink = Get-PartitionSupportedSize -DriveLetter C
-$targetSize = 60GB
-
-# 3. Shrink C: and create D:
-if ($maxShrink.SizeMax - $maxShrink.SizeMin -gt ($targetSize * 1.1GB)) {
-    Resize-Partition -DriveLetter C -Size ($maxShrink.SizeMax - ($targetSize * 1GB))
-    $newPart = New-Partition -DiskNumber $partition.DiskNumber `
-        -UseMaximumSize -DriveLetter D
-    Format-Volume -DriveLetter D -FileSystem NTFS `
-        -NewFileSystemLabel "wootc-data" -Confirm:$false
-    Write-Host "Created D: ($targetSize GB) for wootc"
-}
-
-# 4. Resume BitLocker (or let it auto-resume on reboot)
-if ($bitlocker -and $bitlocker.ProtectionStatus -eq "On") {
-    Resume-BitLocker -MountPoint "C:"
-}
-```
+1. Check that C: can give the space: its size minus the new volume must not be
+   below `SizeMin` of `Get-PartitionSupportedSize`. If it is, stop. Nothing
+   changed, and the person can free space and try again.
+2. Suspend BitLocker for one restart, if it is active.
+3. Shrink C:, make the new volume and format it as NTFS (`wootc-data`).
+4. If the shrink fails and C: still has its earlier size, resume BitLocker at
+   once. Otherwise protection resumes on the next restart.
 
 **Why this is safe:** `Suspend-BitLocker -RebootCount 1` writes the
 encryption key to the volume metadata in the clear — the disk stays
