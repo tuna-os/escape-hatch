@@ -78,6 +78,9 @@ func (windowsInstallPlatform) disarmOneShot() {
 	disarmOneShot()
 }
 
+// installPipelineStep is one step of the install. percent is where it starts.
+// A step that reports its own progress stays at or above that and below the
+// next step's percent, so the bar never goes backwards (#620).
 type installPipelineStep struct {
 	name    string
 	percent float64
@@ -90,7 +93,7 @@ func productionInstallSteps(ctx context.Context, cfg InstallConfig, emit func(Pr
 		{StepInstallerCheckingYourPC, 2, func() error { return checkSystem() }},
 		// The image must be inspected before any power-state, disk or boot
 		// changes. This also owns offline preloading, once, on Windows.
-		{StepInstallerDownloadingYourLinuxSystem, 3, func() error {
+		{StepInstallerDownloadingYourLinuxSystem, imageStepPercent, func() error {
 			return preloadAndCheckImageHardware(ctx, cfg.ImageRef, cfg.customImageSigner(), emit)
 		}},
 		{StepInstallerPreparingWindows, 5, func() error { return disableFastStartup() }},
@@ -100,7 +103,7 @@ func productionInstallSteps(ctx context.Context, cfg InstallConfig, emit func(Pr
 		// with no redirection nothing is lost if this fails, and the Phase-2
 		// bridge falls back to the literal profile layout.
 		{StepInstallerFindingYourFiles, 9, func() error { recordKnownFolders(); return nil }},
-		{StepInstallerMakingRoomForLinux, 15, func() error {
+		{StepInstallerMakingRoomForLinux, 12, func() error {
 			// "Replace Windows" (#35 stage 1): shrink C: and leave the empty
 			// Linux partitions first, so a refusal changes nothing else.
 			if cfg.ReplaceWindows {
@@ -118,12 +121,12 @@ func productionInstallSteps(ctx context.Context, cfg InstallConfig, emit func(Pr
 			}
 			return createRootDisk(cfg.DiskSizeGB)
 		}},
-		{StepInstallerDownloadingLinux, 50, func() error {
+		{StepInstallerDownloadingLinux, 15, func() error {
 			return downloadDeployer(ctx, func(p float64) {
 				emit(ProgressEvent{
 					Step:    StepInstallerDownloadingLinux,
 					PhaseID: StepInstallerDownloadingLinux,
-					Message: fmt.Sprintf("%s… %.0f%%", displayStepLabel(StepInstallerDownloadingLinux), p*35),
+					Message: fmt.Sprintf("%s… %.0f%%", displayStepLabel(StepInstallerDownloadingLinux), p*100),
 					Percent: 15 + p*35,
 				})
 			})

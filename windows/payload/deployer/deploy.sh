@@ -1870,6 +1870,10 @@ locale_from_language_tag() {
 # on every install. When slurp.json has none, the time zone is clock.json's
 # (write_rtc_adjtime relies on it) and the language and keyboard layout are
 # locale.json's. Nothing when none names a value: the image's settings stay.
+# A layout that types no Latin letters gets us before it: the account name,
+# the password and the disk passphrase usually are Latin. us is the first of
+# the two because fisherman takes the console keymap, which the passphrase
+# prompt uses, from the first layout. jp, kr, cn and vn type Latin letters.
 slurp_recipe_settings() {
     local slurp=$1 clock=${2:-} locale=${3:-} tz="" lang="" layout=""
     if [[ -f "$slurp" ]]; then
@@ -1884,6 +1888,9 @@ slurp_recipe_settings() {
         lang=$(jq -r 'select(.schemaVersion == 1) | .language | strings' "$locale" 2>/dev/null || true)
         layout=$(jq -r 'select(.schemaVersion == 1) | .keyboardLayout | strings' "$locale" 2>/dev/null || true)
     fi
+    case "$layout" in
+        ru | ua | gr | il | ara | ir | th | in | bg | rs) layout="us,$layout" ;;
+    esac
     fisherman_settings_members "$tz" "$(locale_from_language_tag "$lang")" "$layout" "" ""
 }
 

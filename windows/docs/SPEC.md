@@ -562,6 +562,10 @@ the same three values, and they win. The deployer gives them to fisherman as the
 fields `timezone`, `locale` and `keyboard`. It changes the BCP-47 language
 tag to a glibc locale: `en-US` becomes `en_US.UTF-8`, and a tag without a
 region gets the main region of its language (`ja` becomes `ja_JP.UTF-8`).
+A keyboard layout that types no Latin letters gets `us` before it (`ru`
+becomes `us,ru`), so that a Latin password can be typed at the login screen.
+`us` is first because fisherman takes the console keymap, which the disk
+passphrase prompt uses, from the first layout.
 fisherman writes `/etc/localtime`, `/etc/locale.conf`, `/etc/vconsole.conf`
 and the X11 keyboard file in the deployment's `/etc`. The deployer leaves
 out a value that fisherman's recipe rules refuse, and logs it, because one

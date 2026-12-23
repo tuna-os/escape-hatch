@@ -72,6 +72,29 @@ deploy_fn() {
     grep -Eq '^SETTINGS_JSON=\$\(slurp_recipe_settings .* /mnt/ntfs/wootc/install/locale.json ' "$DEPLOY"
 }
 
+@test "a keyboard layout without Latin letters gets us before it, so a Latin password can be typed" {
+    eval "$(deploy_fn fisherman_settings_members locale_from_language_tag slurp_recipe_settings)"
+    layout_from() { slurp_recipe_settings "$@" | sed -n 's/^"keyboard": {"layout": "\(.*\)"},$/\1/p'; }
+    # Every layout slurp/locale.go can name. jp, kr, cn and vn type Latin letters.
+    names=$(sed -n '/^func XKBFromLanguageTag/,/^}/s/.*return "\([a-z]*\)"$/\1/p; /^var xkbByLanguage/,/^}/p' \
+        "$REPO_ROOT/slurp/locale.go" | sed 's/"[a-z]*": //g' | tr -c 'a-z\n' ' ' | sed 's/var xkb.*//' | tr ' ' '\n' | sort -u | sed '/^$/d')
+    [ "$(wc -l <<<"$names")" -gt 30 ]
+    checked=0
+    for name in $names; do
+        case $name in
+            ru | ua | gr | il | ara | ir | th | in | bg | rs) want="us,$name"; checked=$((checked + 1)) ;;
+            *) want=$name ;;
+        esac
+        printf '{"schemaVersion":1,"language":"en-US","keyboardLayout":"%s"}\n' "$name" >"$TMP/locale.json"
+        echo "locale.json: $name"
+        [ "$(layout_from "$TMP/absent.json" "$TMP/absent.json" "$TMP/locale.json")" = "$want" ]
+        # The login screen is the same with Windows-Style Mode on.
+        echo "slurp.json: $name"
+        [ "$(layout_from "$TMP/locale.json")" = "$want" ]
+    done
+    [ "$checked" -eq 10 ]
+}
+
 @test "a value fisherman would refuse is left out, not put in the recipe" {
     eval "$(deploy_fn fisherman_settings_members)"
     members=$(fisherman_settings_members 'Europe/Berlin"; rm' 'de_DE.UTF-8' 'de nodeadkeys' '' '' 2>"$TMP/err")
