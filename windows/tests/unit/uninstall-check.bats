@@ -63,3 +63,91 @@ E2E=tests/e2e/run-e2e.sh
     grep -q 'uninstall_check: { type: boolean, default: false }' ../.github/workflows/windows-e2e-hosted.yml
     grep -q -- '--uninstall-check' ../.github/workflows/windows-e2e-hosted.yml
 }
+
+# Runs the real uninstall_check with a stubbed guest. $1 is the body of the
+# stub for the uninstall call; its budget goes to $BATS_TEST_TMPDIR/budget.
+# Every later guest call answers with clean claims. The function is cut at the
+# next one, because its PowerShell text has lines that hold only a brace.
+run_uninstall_check() {
+    cat > "$BATS_TEST_TMPDIR/harness.sh" <<HARNESS
+set -Eeuo pipefail
+source tests/e2e/lib/result-runner.sh
+WOOTC_E2E_UNINSTALL=1 REPLACE_WINDOWS=false
+step() { echo "[STEP] \$*"; }
+info() { echo "\$*"; }
+pass() { echo "[PASS] \$*"; }
+fail() { echo "[FAIL] \$*"; }
+linux_room_returned_check() { :; }
+qga_restart_windows() { :; }
+guest_uninstall() { $1
+}
+qga_powershell() {
+    case "\$1" in
+        *'wootc.exe uninstall'*)
+            echo "\${WOOTC_QGA_CALL_TIMEOUT:-default}" >> '$BATS_TEST_TMPDIR/budget'
+            guest_uninstall ;;
+        *) printf 'WOOTCDIR=False\nFEDORAOURS=False\nINSTALL=False\nROOTDISK=True\nARP=False\nTASKS=False\n' ;;
+    esac
+}
+$(sed -n '/^uninstall_check() {/,/^recovery_evidence() {/p' "$E2E" | sed '$d')
+uninstall_check
+HARNESS
+    run bash "$BATS_TEST_TMPDIR/harness.sh"
+}
+
+# The one ::error:: line of the last run.
+error_annotation() {
+    [ "$(grep -c '^::error::' <<<"$output")" -eq 1 ] || return 1
+    grep '^::error::' <<<"$output"
+}
+
+@test "the plain uninstall runs once, with the 900 s budget" {
+    run_uninstall_check 'echo uninstalled'
+    [ "$status" -eq 0 ]
+    [ "$(cat "$BATS_TEST_TMPDIR/budget")" = 900 ]
+}
+
+@test "a successful uninstall emits no error annotation" {
+    run_uninstall_check 'echo uninstalled'
+    [ "$status" -eq 0 ]
+    ! grep -q '^::error::' <<<"$output" || false
+    ! grep -qF '[FAIL]' <<<"$output" || false
+}
+
+@test "a failing uninstall names its reason in one redacted, escaped annotation" {
+    run_uninstall_check 'printf "old noise\r\nuninstall cleanup incomplete:\r\n- ESP 100%% full\r\n\r\n- task kept wootc-test-123!\r\n"; return 1'
+    [ "$status" -eq 0 ]
+    grep -qF '[FAIL]' <<<"$output"
+    local line; line=$(error_annotation)
+    [[ "$line" == *'uninstall cleanup incomplete:%0A- ESP 100%25 full%0A- task kept (removed)'* ]]
+    [[ "$line" != *'%0D'* ]]
+    [[ "$line" != *$'\r'* ]]
+}
+
+@test "the annotation keeps the last eight non-empty lines" {
+    run_uninstall_check 'for i in 1 2 3 4 5 6 7 8 9; do printf "line-%s\n\n" "$i"; done; return 1'
+    local line; line=$(error_annotation)
+    [[ "$line" != *line-1* ]]
+    [[ "$line" == *line-2%0A*line-9 ]]
+}
+
+@test "a guest call timeout is in the annotation, with or without a message" {
+    run_uninstall_check 'echo "QGA: guest-exec timed out after 895s (pid=7): process has not exited" >&2; return 42'
+    [ "$status" -eq 0 ]
+    local line; line=$(error_annotation)
+    [[ "$line" == *'guest-exec timed out after 895s'* ]]
+    # The outer timeout kills the client, which then prints nothing.
+    run_uninstall_check 'return 124'
+    [ "$status" -eq 0 ]
+    line=$(error_annotation)
+    [[ "$line" == *124* ]]
+    [[ "$line" == *'no output from the guest'* ]]
+}
+
+@test "empty uninstall output is a failure and says so" {
+    run_uninstall_check ':'
+    [ "$status" -eq 0 ]
+    grep -qF '[FAIL]' <<<"$output"
+    local line; line=$(error_annotation)
+    [[ "$line" == *'no output from the guest'* ]]
+}

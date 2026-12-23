@@ -2719,7 +2719,9 @@ linux_room_returned_check() {
 uninstall_check() {
     [ "${WOOTC_E2E_UNINSTALL:-0}" = "1" ] || return 0
     step "Uninstall: running the documented uninstaller and holding it to its claims..."
-    local un_out
+    local un_out un_rc=0 un_why
+    # $(($?)), not $?: the assignment scan in e2e-failure-ledger.bats reads up
+    # to a line that ends in a parenthesis.
     if [ "$REPLACE_WINDOWS" = true ]; then
         # "Give the space back": the Linux room goes, root.disk stays. Linux
         # moved into the room (stage 3), so the person also chooses to
@@ -2727,13 +2729,21 @@ uninstall_check() {
         # Deleting two partitions and extending C: can take minutes: the 60 s
         # default QGA budget cut this call off while the uninstall went on in
         # the guest (run 47516625850). The verdict is "uninstalled" anyway.
-        un_out=$(WOOTC_QGA_CALL_TIMEOUT=900 qga_powershell 'cmd.exe /d /c "C:\wootc\wootc.exe uninstall -remove-partition -remove-linux 2>&1"' 2>&1 || true)
+        un_out=$(WOOTC_QGA_CALL_TIMEOUT=900 qga_powershell 'cmd.exe /d /c "C:\wootc\wootc.exe uninstall -remove-partition -remove-linux 2>&1"' 2>&1) || un_rc=$(($?))
     else
-        un_out=$(qga_powershell 'cmd.exe /d /c "C:\wootc\wootc.exe uninstall 2>&1"' 2>&1 || true)
+        # The same budget as a precaution. It is not a proven cause of the
+        # uninstall failure in run 51162146243. No retry: uninstall has side
+        # effects.
+        un_out=$(WOOTC_QGA_CALL_TIMEOUT=900 qga_powershell 'cmd.exe /d /c "C:\wootc\wootc.exe uninstall 2>&1"' 2>&1) || un_rc=$(($?))
     fi
     printf '%s\n' "$un_out" | tail -4 | sed 's/^/    uninstall: /'
     if ! printf '%s' "$un_out" | grep -q 'uninstalled'; then
         fail "Uninstall: wootc.exe uninstall did not report success"
+        # The reason, where the run page shows it. The exit code matters when
+        # the outer timeout (124) kills the client, which then prints nothing.
+        un_why=$(printf '%s\n' "$un_out" | tr -d '\r' | sed '/^[[:space:]]*$/d' | tail -n 8)
+        printf '::error::Uninstall: no success report (guest call exit %s): %s\n' \
+            "$un_rc" "$(wootc_annotation_field "${un_why:-no output from the guest}" 1500)"
         return 0
     fi
     linux_room_returned_check
