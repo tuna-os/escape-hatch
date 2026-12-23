@@ -22,10 +22,6 @@ Rules for each port:
   producer names.
 - Change the status in this page in the same pull request.
 
-## Port these first
-
-1. **#721.** Wrangler from the lockfiles.
-
 ## The page and the browser engine
 
 | Change | Status | Note |
@@ -64,7 +60,7 @@ Rules for each port:
 
 | Change | Status | Note |
 |---|---|---|
-| #721 run wrangler from the lockfiles | to port | The deploy job here uses `wrangler-action` with `wranglerVersion: "4"`. |
+| #721 run wrangler from the lockfiles | ported | The deploy job runs `npm ci` and `npx --no-install wrangler deploy` in `app/` and `worker/`. |
 | #720 run the relay worker tests and gate the deploy on them | ported | tuna-os/escape-hatch#702. The `node-tests` job runs `just test-node`, and `deploy` needs it. |
 | #722 report-only clone-report job | to port | The recipe and the script are here. The job is not. |
 | #738 test the `safedrives` module, start the Go jobs on its changes | ported | tuna-os/escape-hatch#702. A change in `safedrives/` starts the `safedrives` job and the three `native` jobs. |
