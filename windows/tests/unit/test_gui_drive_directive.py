@@ -131,5 +131,48 @@ class ReplaceWindowsDirectiveTests(unittest.TestCase):
         self.assertEqual(int(result.stdout), json.loads(module.install_directive('native', RUN, DIRECTIVE, IMAGE))['diskSizeGb'])
 
 
+class WindowsStyleOffTests(unittest.TestCase):
+    """The locale.json cell (#665): Windows-Style Mode stays off, as in the shell's default."""
+    CASES = ROOT.parent / '.github/workflows'
+
+    def build(self, *args, **extra):
+        env = {k: v for k, v in os.environ.items() if not k.startswith('WOOTC_E2E_')}
+        return subprocess.run(['python3', str(BUILDER), *args], text=True, capture_output=True, env={**env, **extra})
+
+    def test_the_cell_turns_the_mode_off_and_records_the_path(self):
+        off = {'WOOTC_E2E_WINDOWS_STYLE': 'off'}
+        value = json.loads(base64.b64decode(self.build('native', RUN, DIRECTIVE, IMAGE, **off).stdout))
+        self.assertIs(value['windowsLook'], False)
+        lines = self.build('--manifest', 'native', **off).stdout.splitlines()
+        self.assertIn('#windowsLook=0', lines)
+        self.assertIn('#settingsPath=handoff', lines)
+        # A standard account's run has the mode off too, but is not this cell.
+        lines = self.build('--manifest', 'native', WOOTC_E2E_NATIVE_STANDARD_USER='1').stdout.splitlines()
+        self.assertIn('#windowsLook=0', lines)
+        self.assertNotIn('#settingsPath=handoff', lines)
+        self.assertNotIn('settingsPath', self.build('--manifest', 'native').stdout)
+
+    def test_the_runner_refuses_a_cell_that_proves_nothing(self):
+        env = {k: v for k, v in os.environ.items() if not k.startswith('WOOTC_E2E_')}
+        for extra, args in (({'WOOTC_E2E_WINDOWS_STYLE': 'off'}, []),
+                            ({'WOOTC_E2E_WINDOWS_STYLE': 'maybe'}, ['--gui-install']),
+                            ({'WOOTC_E2E_WINDOWS_LANGUAGE': 'xx-XX'}, ['--gui-install']),
+                            ({'WOOTC_E2E_WINDOWS_STYLE': 'off'}, ['--gui-install', '--standard-user'])):
+            result = subprocess.run(['bash', str(RUNNER), *args], env={**env, **extra}, text=True, capture_output=True, timeout=60)
+            self.assertEqual(result.returncode, 2, (extra, args, result.stderr))
+            self.assertIn('WOOTC_E2E_WINDOWS_', result.stderr)
+
+    def test_the_matrix_has_a_latin_and_a_non_latin_cell_and_threads_them(self):
+        rows = [l.split('\t') for l in (ROOT / 'tests/e2e/matrix.tsv').read_text().splitlines() if l and not l.startswith('#')]
+        cells = {tuple(sorted(r[6].split(','))) for r in rows if len(r) > 6 and 'windows_style=off' in r[6]}
+        self.assertEqual(cells, {('gui_install=on', 'windows_language=de-DE', 'windows_style=off'),
+                                 ('gui_install=on', 'windows_language=ru-RU', 'windows_style=off')})
+        matrix = (self.CASES / 'windows-e2e-matrix.yml').read_text()
+        hosted = (self.CASES / 'windows-e2e-hosted.yml').read_text()
+        for name in ('windows_style', 'windows_language'):
+            self.assertIn(f'{name}: ${{{{ matrix.{name} }}}}', matrix)
+            self.assertIn(f'WOOTC_E2E_{name.upper()}: ${{{{ inputs.{name} }}}}', hosted)
+
+
 if __name__ == '__main__':
     unittest.main()

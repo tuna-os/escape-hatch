@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -108,6 +109,11 @@ type installPipelineStep struct {
 
 // Build the real ordered pipeline without executing its operations.
 func productionInstallSteps(ctx context.Context, cfg InstallConfig, emit func(ProgressEvent)) []installPipelineStep {
+	// The code that makes a change calls this, so a step that fails before
+	// its change reports none.
+	changed := func(step string, percent float64) func(string) {
+		return func(change string) { emit(installHostChange(installStepProgress(step, percent), change)) }
+	}
 	return []installPipelineStep{
 		{StepInstallerCheckingYourPC, 2, func() error { return checkSystem() }},
 		// The image must be inspected before any power-state, disk or boot
@@ -115,7 +121,9 @@ func productionInstallSteps(ctx context.Context, cfg InstallConfig, emit func(Pr
 		{StepInstallerDownloadingYourLinuxSystem, imageStepPercent, func() error {
 			return preloadAndCheckImageHardware(ctx, cfg.ImageRef, cfg.customImageSigner(), emit)
 		}},
-		{StepInstallerPreparingWindows, 5, func() error { return disableFastStartup() }},
+		{StepInstallerPreparingWindows, 5, func() error {
+			return disableFastStartup(changed(StepInstallerPreparingWindows, 5))
+		}},
 		{StepInstallerSettingThingsUp, 8, func() error { return createDirectories() }},
 		// Resolve where the user's files ACTUALLY live while Windows is still
 		// running and can read its own registry (#64). Best-effort: on a machine
@@ -134,7 +142,7 @@ func productionInstallSteps(ctx context.Context, cfg InstallConfig, emit func(Pr
 				if err := keepRoomRecoveryKey(state, captureBitLockerRecoveryKey, writeBitLockerKey); err != nil {
 					return err
 				}
-				if err := makeLinuxRoom(cfg.DiskSizeGB); err != nil {
+				if err := makeLinuxRoom(cfg.DiskSizeGB, changed(StepInstallerMakingRoomForLinux, 12)); err != nil {
 					return err
 				}
 			}
@@ -151,8 +159,12 @@ func productionInstallSteps(ctx context.Context, cfg InstallConfig, emit func(Pr
 			})
 		}},
 		{StepInstallerPreparingTheStartupMenu, 55, func() error { return writeGrubConfig(cfg) }},
-		{StepInstallerGettingLinuxPrepared, 65, func() error { return setupESP(cfg) }},
-		{StepInstallerMakingLinuxBootableOnYourMachine, 80, func() error { return configureBCD(cfg) }},
+		{StepInstallerGettingLinuxPrepared, 65, func() error {
+			return setupESP(cfg, changed(StepInstallerGettingLinuxPrepared, 65))
+		}},
+		{StepInstallerMakingLinuxBootableOnYourMachine, 80, func() error {
+			return configureBCD(cfg, changed(StepInstallerMakingLinuxBootableOnYourMachine, 80))
+		}},
 		{StepInstallerSavingYourSettings, 85, func() error {
 			if err := writeVault(cfg); err != nil {
 				return err
@@ -275,7 +287,7 @@ func productionInstallSteps(ctx context.Context, cfg InstallConfig, emit func(Pr
 		{StepInstallerFinishingUp, 96, func() error {
 			// Register removal before committing the one-shot boot, so a
 			// failed registration never leaves an undiscoverable installation.
-			if err := registerUninstallEntry(); err != nil {
+			if err := registerUninstallEntry(changed(StepInstallerFinishingUp, 96)); err != nil {
 				return err
 			}
 			// Small deliberate pause so the user sees "done"
@@ -391,6 +403,13 @@ func (e *installEngine) Run(ctx context.Context, cfg InstallConfig, emit func(Pr
 		if err := s.fn(); err != nil {
 			if armed {
 				e.platform.disarmOneShot()
+			}
+			// A download returns the person's cancel inside its own error.
+			// That is a cancel, as at a step boundary, not a failed install.
+			if ctx.Err() != nil && errors.Is(err, context.Canceled) {
+				e.platform.writeState(StateStaged, "cancelled", "")
+				journal.end(JournalCancelled, "")
+				return ctx.Err()
 			}
 			e.platform.writeState(StateFailed, s.name, err.Error())
 			journal.end(JournalFailed, err.Error())

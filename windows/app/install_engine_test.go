@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
+	"path/filepath"
 	"reflect"
 	"testing"
 )
@@ -20,6 +22,7 @@ type recordingInstallPlatform struct {
 	states       []string
 	disarmCnt    int
 	journalPath  string
+	duringStep   func()
 }
 
 func (p *recordingInstallPlatform) makeNewVolume(context.Context, InstallConfig, func(ProgressEvent)) (string, error) {
@@ -39,6 +42,9 @@ func (p *recordingInstallPlatform) steps(context.Context, InstallConfig, func(Pr
 		step := steps[i]
 		steps[i].fn = func() error {
 			p.run = append(p.run, step.name)
+			if p.duringStep != nil {
+				p.duringStep()
+			}
 			return p.failure
 		}
 	}
@@ -100,6 +106,52 @@ func TestInstallEngineCancelsBeforeFirstStep(t *testing.T) {
 	}
 	if want := []string{"staged:cancelled:"}; !reflect.DeepEqual(platform.states, want) {
 		t.Fatalf("cancel state = %v, want %v", platform.states, want)
+	}
+}
+
+// A download that a cancel interrupts returns the cancel inside its own error.
+// That is a cancel, not a failed install. An error of its own stays a failure,
+// also when a cancel came at the same time (#614).
+func TestInstallEngineTellsACancelledStepFromAFailedOne(t *testing.T) {
+	wrapped := fmt.Errorf("downloading: %w", context.Canceled)
+	for name, tc := range map[string]struct {
+		failure           error
+		cancel, cancelled bool
+	}{
+		"cancel inside the step's error": {wrapped, true, true},
+		"failure during a cancel":        {errors.New("disk full"), true, false},
+		"cancel that nobody asked for":   {wrapped, false, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			path := filepath.Join(t.TempDir(), "install", "journal.json")
+			platform := &recordingInstallPlatform{
+				journalPath: path,
+				pipeline:    []installPipelineStep{{name: StepInstallerMakingLinuxBootableOnYourMachine}},
+				failure:     tc.failure,
+			}
+			if tc.cancel {
+				platform.duringStep = cancel
+			}
+			err := (&installEngine{platform: platform}).Run(ctx, InstallConfig{ImageRef: "img"}, func(ProgressEvent) {})
+			if (err == context.Canceled) != tc.cancelled || !errors.Is(err, tc.failure) && !tc.cancelled {
+				t.Errorf("Run() error = %v", err)
+			}
+			state, outcome := "failed:"+StepInstallerMakingLinuxBootableOnYourMachine+":"+tc.failure.Error(), JournalFailed
+			if tc.cancelled {
+				state, outcome = "staged:cancelled:", JournalCancelled
+			}
+			if want := []string{state}; !reflect.DeepEqual(platform.states, want) {
+				t.Errorf("state = %v, want %v", platform.states, want)
+			}
+			if j, ok, err := readJournalAt(path); err != nil || !ok || j.Outcome != outcome {
+				t.Errorf("journal = %+v, %v, %v, want outcome %v", j, ok, err, outcome)
+			}
+			if platform.disarmCnt != 1 {
+				t.Errorf("disarm count = %d, want 1", platform.disarmCnt)
+			}
+		})
 	}
 }
 
