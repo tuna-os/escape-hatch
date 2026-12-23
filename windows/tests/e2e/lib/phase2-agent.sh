@@ -1,6 +1,7 @@
 # shellcheck shell=bash
 # Source-only: the guest agent during Phase 2's first boot (#112).
 # Uses the QGA helpers of qga-transport.sh, and snapshot_serial, past_deadline,
+# qga_wait_windows, qga_wait_screen, capture_vm_diagnostics, infra_fail,
 # info, warn, PTY, PHASE2_BYTE0 and ARTIFACT_DIR of run-e2e.sh.
 
 PHASE2_AGENT_RECONNECTS=0
@@ -52,6 +53,26 @@ phase2_settle_wait() {
         fi
         sleep 10
     done
+}
+
+# phase2_windows_return_recover: the first wait for Windows after Phase 2 ran
+# out (#223). Keeps a screen, which qga_wait_windows takes only after 900 s,
+# then reopens the agent channel once and asks for Windows once more. Never
+# resets the VM: Windows may be starting. Succeeds only on a positive Windows
+# identity.
+phase2_windows_return_recover() {
+    local why="one reconnect did not bring the guest agent back"
+    qga_wait_screen 600 || true
+    if qga_reconnect_cycle; then
+        if WOOTC_WINDOWS_WAIT_REPORT=warn qga_wait_windows 300; then
+            warn "return to Windows after Phase 2: Windows answered only after a guest-agent reconnect"
+            return 0
+        fi
+        why="the guest agent channel reopened, but Windows did not identify itself in 300 s more"
+    fi
+    capture_vm_diagnostics || true
+    infra_fail "return to Windows after Phase 2: no positive Windows identity within 600 s; $why"
+    return 1
 }
 
 # The serial since the Phase-2 one-shot, without colour codes, control

@@ -14,11 +14,15 @@ wootc_report_abort() {
 
 wootc_report_failure() {
     local rc="${1:-1}" step="${WOOTC_LAST_STEP:-startup}"
-    local first_failure="no failure ledger entry recorded"
+    local first_failure="no failure ledger entry recorded" last_failure="" count=0 recorded=""
     [ "$rc" -ne 0 ] || return 0
     if [ -n "${WOOTC_FAILURE_LEDGER:-}" ] && [ -r "$WOOTC_FAILURE_LEDGER" ]; then
         IFS= read -r first_failure < "$WOOTC_FAILURE_LEDGER" || true
         [ -n "$first_failure" ] || first_failure="no failure ledger entry recorded"
+        count=$(wc -l < "$WOOTC_FAILURE_LEDGER" | tr -d '[:space:]') || count=0
+        last_failure=$(tail -n 1 "$WOOTC_FAILURE_LEDGER") || last_failure=""
+        [ "$last_failure" != "$first_failure" ] || last_failure=""
+        [ "$count" -eq 0 ] || recorded="; failures recorded: $count"
     fi
     step="${step//'%'/'%25'}"
     step="${step//$'\r'/'%0D'}"
@@ -26,7 +30,12 @@ wootc_report_failure() {
     first_failure="${first_failure//'%'/'%25'}"
     first_failure="${first_failure//$'\r'/'%0D'}"
     first_failure="${first_failure//$'\n'/'%0A'}"
-    printf '::error::run-e2e.sh failed during %s; first failure: %s\n' "$step" "$first_failure"
+    printf '::error::run-e2e.sh failed during %s; first failure: %s%s\n' "$step" "$first_failure" "$recorded"
+    # The first failure can hide a second cause (#223). It gets its own
+    # annotation; the runner reads commands from stderr too.
+    if [ -n "$last_failure" ]; then
+        printf '::error::run-e2e.sh last failure (%s of %s): %s\n' "$count" "$count" "$(wootc_annotation_field "$last_failure")" >&2
+    fi
 }
 
 # Removes the fixture administrator's password from $1.
@@ -103,7 +112,9 @@ fail() {
     # "C:\\OEMun-wootc-e2e.ps1" because \r became a carriage return. \t, \n and
     # \b mangle just as silently.
     printf '%b[FAIL]%b %s\n' "$RED" "$NC" "$*" >&2
-    printf '%s\n' "$*" >> "$WOOTC_FAILURE_LEDGER" || return 1
+    # One line for each failure: the ledger is counted and read by line.
+    local entry="$*"
+    printf '%s\n' "${entry//$'\n'/ }" >> "$WOOTC_FAILURE_LEDGER" || return 1
     wootc_result_record "$WOOTC_RESULT_LEDGER" "$RUN_ID" failure "${WOOTC_FAILURE_DOMAIN:-runner}" "" "${WOOTC_CURRENT_PHASE_ID:-}" "$*" || return 1
     if [ -n "${WOOTC_PHASE_LEDGER:-}" ] && [ -n "${WOOTC_CURRENT_PHASE_ID:-}" ]; then
         if [ "${WOOTC_FAILURE_DOMAIN:-runner}" = product ]; then wootc_phase_record failed "$WOOTC_CURRENT_PHASE_ID" "$*" || return 1; fi
