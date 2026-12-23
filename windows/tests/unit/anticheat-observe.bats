@@ -14,7 +14,33 @@ setup() {
 cat "$UJUST_OUTPUT"
 exit "${UJUST_EXIT:-0}"
 SH
-    chmod +x "$T/bin/ujust"
+    # The guest's firmware and kernel state, instead of the test machine's. A
+    # missing fixture file is a file that the guest does not have.
+    export GUEST="$T/guest"
+    mkdir -p "$GUEST"
+    cat > "$T/bin/cat" <<'SH'
+#!/bin/sh
+case "$1" in
+    /sys/kernel/security/lockdown) exec /bin/cat "$GUEST/lockdown" ;;
+    /proc/cmdline) exec /bin/cat "$GUEST/cmdline" ;;
+esac
+exec /bin/cat "$@"
+SH
+    cat > "$T/bin/od" <<'SH'
+#!/bin/bash
+[ "${!#}" = /sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c ] || exit 64
+exec /usr/bin/od "${@:1:$#-1}" "$GUEST/efivar"
+SH
+    cat > "$T/bin/mokutil" <<'SH'
+#!/bin/sh
+[ "$*" = --sb-state ] || exit 64
+/bin/cat "$GUEST/sb-state" 2>/dev/null
+SH
+    cat > "$T/bin/dmesg" <<'SH'
+#!/bin/sh
+/bin/cat "$GUEST/dmesg"
+SH
+    chmod +x "$T/bin/"*
     export UJUST_OUTPUT="$T/output"
     # shellcheck source=tests/e2e/lib/anticheat.sh
     source "$REPO_ROOT/tests/e2e/lib/anticheat.sh"
@@ -89,4 +115,58 @@ result() { printf '\033[32m\033[1m[%s]\033(B\033[0m %s\n' "$1" "$2"; }
     grep -qx 'escape_hatch_ref=main' "$RECORD"
     grep -qx 'reason=phase2-agent-silent' "$RECORD"
     [ "$(tail -n 1 "$RECORD")" = anticheat_verdict=not_observed ]
+}
+
+# guest_state <lockdown> <sb-state> <efivar data byte, octal> <cmdline>
+guest_state() {
+    echo "$1" > "$GUEST/lockdown"
+    printf '%s\n' "$2" > "$GUEST/sb-state"
+    # efivarfs: 4 attribute bytes, then the value.
+    printf "\\006\\000\\000\\000\\$3" > "$GUEST/efivar"
+    echo "$4" > "$GUEST/cmdline"
+}
+
+@test "the record tells Secure Boot off from lockdown none with Secure Boot on" {
+    { result FAIL 'Kernel lockdown integrity mode'; echo '1 of 1 checks failed.'; } > "$UJUST_OUTPUT"
+    printf '%s\n' '[    0.000000] secureboot: Secure boot enabled' '[    0.100000] usb 1-1: new device' \
+        '[    0.200000] Kernel is locked down from command line; see man kernel_lockdown.7' > "$GUEST/dmesg"
+    guest_state '[none] integrity confidentiality' 'SecureBoot enabled' 001 'root=UUID=x quiet'
+    anticheat_observe image
+    cat "$RECORD"
+    grep -qxF 'lockdown=[none] integrity confidentiality' "$RECORD"
+    grep -qx 'sb_state=SecureBoot enabled' "$RECORD"
+    grep -qx 'efi_secureboot=1' "$RECORD"
+    grep -qx 'cmdline=root=UUID=x quiet' "$RECORD"
+    grep -qxF 'dmesg: [    0.000000] secureboot: Secure boot enabled' "$RECORD"
+    grep -qF 'dmesg: [    0.200000] Kernel is locked down' "$RECORD"
+    ! grep -q 'usb 1-1' "$RECORD" || false
+    [ "$(tail -n 1 "$RECORD")" = anticheat_verdict=requirements_failed ]
+
+    guest_state 'none [integrity] confidentiality' 'SecureBoot disabled' 000 'quiet lockdown=integrity'
+    anticheat_observe image
+    grep -qxF 'lockdown=none [integrity] confidentiality' "$RECORD"
+    grep -qx 'sb_state=SecureBoot disabled' "$RECORD"
+    grep -qx 'efi_secureboot=0' "$RECORD"
+    grep -qx 'cmdline=quiet lockdown=integrity' "$RECORD"
+}
+
+@test "shim validation that is off stays on the Secure Boot line" {
+    : > "$UJUST_OUTPUT"
+    guest_state '[none] integrity confidentiality' $'SecureBoot enabled\nSecureBoot validation is disabled in shim' 001 quiet
+    anticheat_observe image
+    grep -qx 'sb_state=SecureBoot enabled SecureBoot validation is disabled in shim' "$RECORD"
+}
+
+@test "state the guest cannot read is said so and does not change the verdict" {
+    { result PASS 'TPM 2.0'; echo 'All 1 checks passed.'; } > "$UJUST_OUTPUT"
+    anticheat_observe image
+    grep -qx 'lockdown=unreadable' "$RECORD"
+    grep -qx 'sb_state=unreadable' "$RECORD"
+    grep -qx 'efi_secureboot=unreadable' "$RECORD"
+    grep -qx 'dmesg: unreadable' "$RECORD"
+    [ "$(tail -n 1 "$RECORD")" = anticheat_verdict=all_passed ]
+
+    echo '[    0.100000] usb 1-1: new device' > "$GUEST/dmesg"
+    anticheat_observe image
+    grep -qx 'dmesg: no lockdown or Secure Boot line' "$RECORD"
 }

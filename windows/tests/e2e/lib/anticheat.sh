@@ -29,6 +29,10 @@ anticheat_not_observed() {
 # whether it finished. The result comes from its [FAIL] and summary lines.
 # <firstboot-settled> is recorded when given: "no" marks a check that ran on a
 # boot that never reported settled.
+# The lines before the recipe's output say why its lockdown check failed (#735):
+# cmdline= (is lockdown=integrity there?), lockdown= (the active mode is in
+# brackets), sb_state= (mokutil), efi_secureboot= (the firmware variable, 1 is
+# on) and dmesg: (the kernel's own lockdown and Secure Boot lines).
 anticheat_observe() {
     local image_ref="$1" settled="${2:-}" record="$ARTIFACT_DIR/anticheat.txt" out rc=0 failed verdict=not_observed
     step "Easy Anti-Cheat v2: ujust check-anticheat on the installed system..."
@@ -37,6 +41,18 @@ anticheat_observe() {
 printf "kernel=%s\n" "$(uname -r)"
 printf "cmdline=%s\n" "$(cat /proc/cmdline)"
 sed -n "s/^\(OSTREE_VERSION\|IMAGE_VERSION\)=/os_release_&/p" /etc/os-release
+v=$(cat /sys/kernel/security/lockdown 2>/dev/null)
+printf "lockdown=%s\n" "${v:-unreadable}"
+v=$(mokutil --sb-state 2>&1 | tr "\n" " ")
+printf "sb_state=%s\n" "$(printf %s "${v:-unreadable}" | sed "s/ *$//")"
+v=$(od -An -tu1 -j4 -N1 /sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c 2>/dev/null | tr -d " ")
+printf "efi_secureboot=%s\n" "${v:-unreadable}"
+if v=$(dmesg 2>/dev/null); then
+    v=$(printf "%s\n" "$v" | grep -iE "lockdown|locked down|secure ?boot" | head -n 40)
+    printf "%s\n" "${v:-no lockdown or Secure Boot line}" | sed "s/^/dmesg: /"
+else
+    echo "dmesg: unreadable"
+fi
 echo "--- ujust check-anticheat ---"
 timeout 240 ujust check-anticheat </dev/null 2>&1
 printf "\nujust_exit=%s\n" "$?"' 2>/dev/null) || rc=$?
