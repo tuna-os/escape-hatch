@@ -1087,6 +1087,11 @@ func TestAGameAdoptedAfterTheConfirmationStopsTheRemoval(t *testing.T) {
 			if advised := strings.Contains(ref.msg, "wootc-games-overlay native"); advised != (stage != "detached") {
 				t.Fatalf("at %s, copy advised = %v: %s", stage, advised, ref.msg)
 			}
+			// A game is mounted after each boot, and `native` refuses a mounted game.
+			umount, native := strings.Index(ref.msg, "wootc-games-overlay umount"), strings.Index(ref.msg, "wootc-games-overlay native")
+			if stage != "detached" && (umount < 0 || umount > native) {
+				t.Fatalf("at %s, the unmount step does not come before the copy: %s", stage, ref.msg)
+			}
 			if s := fx.state(); s.Stage != stage || !strings.Contains(s.Reason, "Hades") {
 				t.Fatalf("state %+v", s)
 			}

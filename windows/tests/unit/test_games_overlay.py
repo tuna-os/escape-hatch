@@ -18,6 +18,7 @@ import shutil
 import stat
 import subprocess
 import tempfile
+import types
 import unittest
 from unittest import mock
 
@@ -801,12 +802,188 @@ class Overlay(unittest.TestCase):
         self.assertNotEqual(self.gate().returncode, 0)
         self.assertEqual([g['id'] for g in overlay.native(self.home, self.host)['failed']], [entry['id']])
 
-    def test_service_orders_after_host_bind_and_stops_before_it(self):
-        text = (ROOT / 'payload/migration/wootc-games-overlay@.service').read_text()
-        self.assertIn('wootc-host-bind.service', text.split('[Service]')[0])
-        for key in ('After=', 'BindsTo='):
-            self.assertTrue(any(l.startswith(key) and 'wootc-host-bind.service' in l
-                                for l in text.splitlines()), key)
+    def household(self, *names):
+        """Home folders for mount-all: {name: home}. Each has the same game in its inventory."""
+        self.root = Path(self.tmp.name) / 'homes'
+        homes = {}
+        for name in names:
+            homes[name] = self.root / name
+            shutil.copytree(self.home / '.config', homes[name] / '.config')
+
+        def getpwnam(name):
+            if name not in homes:
+                raise KeyError(name)
+            return types.SimpleNamespace(pw_name=name, pw_uid=os.getuid(), pw_gid=os.getgid(),
+                                         pw_dir=str(self.root / name))
+        for patch in (mock.patch.dict(os.environ, {'WOOTC_HOME_ROOT': str(self.root)}),
+                      mock.patch.object(overlay.pwd, 'getpwnam', getpwnam),
+                      mock.patch.object(overlay, 'FIRST_USER_UID', os.getuid(), create=True)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        return homes
+
+    def everyone(self, action, **options):
+        """Run mount_all or umount_all: (result, stderr)."""
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            result = action(**options)
+        return result, err.getvalue()
+
+    def test_mount_all_mounts_every_user_and_one_failure_does_not_stop_the_others(self):
+        homes = self.household('ann', 'bob', 'cleo')
+        for name, home in homes.items():
+            overlay.prepare(home, self.host, name)
+        identifier = overlay.game_id(self.record['games'][0])
+        (self.root / 'lost+found').mkdir()  # no account has this name
+        # Each is a file that the user controls; none may stop the others.
+        for broken in ('{"games": [1]}', '{"games": 5}', None):
+            with self.subTest(inventory=broken):
+                record = homes['ann'] / '.config/wootc/bridge-games.json'
+                record.unlink()
+                if broken is None:
+                    record.symlink_to('nowhere')
+                else:
+                    record.write_text(broken)
+                self.mounts.clear()
+                result, err = self.everyone(overlay.mount_all, host=self.host, mounter=self.record_mount)
+                self.assertEqual(result['mounted'], {'bob': [identifier], 'cleo': [identifier]})
+                self.assertEqual(result['failed'], ['ann'])
+                self.assertEqual([target for _, target in self.mounts],
+                                 [str(homes[n] / overlay.GAMES / identifier / 'merged') for n in ('bob', 'cleo')])
+                self.assertIn('ann', err)
+
+    def test_all_commands_take_no_user_and_exit_1_when_a_user_failed(self):
+        for command, name in (('mount-all', 'mount_all'), ('umount-all', 'umount_all')):
+            for failed, code in (([], 0), (['ann'], 1)):
+                with self.subTest(command=command, failed=failed), \
+                        mock.patch.object(overlay, name, return_value={'failed': failed}), \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(overlay.main([command]), code)
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(overlay.main([command, 'ann']), 2)
+                self.assertEqual(overlay.main(['mount']), 2)
+
+    def test_mount_all_adopts_nothing(self):
+        homes = self.household('ann', 'bob')
+        shutil.rmtree(homes['bob'] / '.config')  # bob has no inventory
+        before = sorted(self.root.rglob('*'))
+        result, err = self.everyone(overlay.mount_all, host=self.host, mounter=self.record_mount)
+        self.assertEqual((result['failed'], self.mounts, err), ([], [], ''))
+        self.assertEqual(self.everyone(overlay.umount_all)[0]['failed'], [])
+        self.assertEqual(sorted(self.root.rglob('*')), before)
+
+    def test_mount_all_skips_system_accounts(self):
+        homes = self.household('ann')
+        overlay.prepare(homes['ann'], self.host, 'ann')
+        with mock.patch.object(overlay, 'FIRST_USER_UID', os.getuid() + 1):
+            result, _ = self.everyone(overlay.mount_all, host=self.host, mounter=self.record_mount)
+        self.assertEqual((result['mounted'], result['failed'], self.mounts), ({}, [], []))
+
+    def test_mount_all_reports_a_stale_game_and_does_not_mount_it(self):
+        homes = self.household('ann')
+        overlay.prepare(homes['ann'], self.host, 'ann')
+        identifier = overlay.game_id(self.record['games'][0])
+        self.writable()
+        (self.game / 'data.pak').write_bytes(b'y' * 200)  # Windows updated the game
+        for prepared in (False, True):  # the second time, prepare recorded it as stale
+            with self.subTest(prepared=prepared):
+                if prepared:
+                    overlay.prepare(homes['ann'], self.host, 'ann')
+                result, err = self.everyone(overlay.mount_all, host=self.host, mounter=self.record_mount)
+                self.assertEqual((result['failed'], self.mounts), ([], []))
+                self.assertEqual(len(err.splitlines()), 1, err)
+                self.assertIn(f'fresh ann {identifier}', err)
+                self.assertIn('prepare ann', err)
+
+    def test_mount_all_does_not_mount_or_report_a_game_with_a_native_copy(self):
+        homes = self.household('ann')
+        overlay.prepare(homes['ann'], self.host, 'ann')
+        self.assertEqual(len(overlay.native(homes['ann'], self.host)['copied']), 1)
+        self.writable()
+        (self.game / 'data.pak').write_bytes(b'y' * 200)  # no matter for the copy
+        result, err = self.everyone(overlay.mount_all, host=self.host, mounter=self.record_mount)
+        self.assertEqual((result['failed'], self.mounts, err), ([], [], ''))
+
+    def test_umount_all_releases_every_user_and_reports_a_mount_that_stays(self):
+        homes = self.household('ann', 'bob')
+        for name, home in homes.items():
+            overlay.prepare(home, self.host, name)
+        identifier = overlay.game_id(self.record['games'][0])
+        merged = {name: str(home / overlay.GAMES / identifier / 'merged') for name, home in homes.items()}
+        released = []
+
+        def unmounter(target, busy=()):
+            if os.path.realpath(target) in busy:
+                raise OSError(errno.EBUSY, 'target is busy')
+            released.append(os.path.realpath(target))
+        result, err = self.everyone(overlay.umount_all, unmounter=unmounter, mounted=lambda a, b: True)
+        self.assertEqual((released, err), (list(merged.values()), ''))
+        self.assertEqual(result['unmounted'], {'ann': [identifier], 'bob': [identifier]})
+        released.clear()
+        result, err = self.everyone(overlay.umount_all, mounted=lambda a, b: True,
+                                    unmounter=lambda target: unmounter(target, busy=[merged['ann']]))
+        self.assertEqual(released, [merged['bob']])
+        self.assertEqual(result['unmounted'], {'ann': [], 'bob': [identifier]})
+        self.assertEqual(len(err.splitlines()), 1, err)
+        self.assertIn(merged['ann'], err)
+        self.assertIn('target is busy', err)
+
+    def test_a_mounted_game_is_refused_with_the_command_that_unmounts_it(self):
+        entry, _root = self.adopted_root()
+        account = types.SimpleNamespace(pw_name='ann', pw_uid=os.getuid(), pw_gid=os.getgid(), pw_dir=str(self.home))
+        command = 'sudo wootc-games-overlay umount ann'
+        with mock.patch.object(overlay, 'is_mounted', lambda a, b: True):
+            self.assertIn(command, overlay.native(self.home, self.host, account)['failed'][0]['error'])
+            with self.assertRaises(ValueError) as refused:
+                overlay.fresh(self.home, self.host, entry['id'], account)
+        self.assertIn(command, str(refused.exception))
+
+    def test_the_unit_mounts_after_the_drive_and_stops_before_it(self):
+        unit = {}
+        for line in (ROOT / 'payload/migration/wootc-games-overlay.service').read_text().splitlines():
+            key, separator, value = line.partition('=')
+            if separator and not line.startswith('#'):
+                unit.setdefault(key, []).extend(value.split())
+        host, bridge = 'wootc-host-bind.service', 'wootc-passthrough.service'
+        self.assertLessEqual({host, bridge}, set(unit['After']))
+        self.assertEqual((unit['BindsTo'], unit['PartOf']), ([host], [bridge]))
+        self.assertEqual((unit['Type'], unit['RemainAfterExit']), (['oneshot'], ['yes']))
+        command = '/var/usrlocal/bin/wootc-games-overlay'
+        self.assertEqual((unit['ExecStart'], unit['ExecStop']), ([command, 'mount-all'], [command, 'umount-all']))
+        # systemd does not run ExecStop= for a unit that failed to start. One user
+        # that fails (exit 1) must not leave the other users' games mounted for good.
+        self.assertEqual(unit['SuccessExitStatus'], ['1'])
+        self.assertEqual(unit['ExecStopPost'], [command, 'umount-all'])
+        self.assertGreater(int(unit['TimeoutStartSec'][0]), 0)  # oneshot has no limit by default
+        self.assertEqual(unit['WantedBy'], ['multi-user.target'])
+        # The lower layers are on the read-only view. Nothing holds up the login.
+        self.assertFalse({'Environment', 'Before', 'RequiredBy'} & set(unit))
+        self.assertFalse((ROOT / 'payload/migration/wootc-games-overlay@.service').exists())
+
+    def install_unit(self, shipped):
+        """Run the lines of deploy.sh that install the unit: the target's /etc/systemd/system."""
+        deploy = (ROOT / 'payload/deployer/deploy.sh').read_text(encoding='utf-8')
+        helper = re.search(r'^    mig_opt\(\) \{.*?^    \}\n', deploy, re.M | re.S).group(0)
+        block = re.search(r'^    mig_opt 644 wootc-games-overlay\.service .*?^    fi\n', deploy, re.M | re.S).group(0)
+        base = Path(tempfile.mkdtemp(dir=self.tmp.name))
+        source = base / 'migration'
+        source.mkdir()
+        if shipped:
+            shutil.copy(ROOT / 'payload/migration/wootc-games-overlay.service', source)
+        script = 'set -Eeuo pipefail\nlog() { :; }\n' + (helper + block).replace(
+            '/usr/lib/wootc/migration', str(source)) + 'echo finished\n'
+        done = subprocess.run(['bash', '-c', script], env={**os.environ, 'DEPLOY_ROOT': str(base / 'root')},
+                              capture_output=True, text=True)
+        self.assertEqual((done.returncode, done.stdout), (0, 'finished\n'), done.stderr)
+        return base / 'root/etc/systemd/system'
+
+    def test_the_deployer_enables_the_unit_only_when_it_is_shipped(self):
+        link = 'multi-user.target.wants/wootc-games-overlay.service'
+        units = self.install_unit(shipped=True)
+        self.assertTrue((units / link).is_symlink())
+        self.assertEqual((units / link).resolve(), (units / 'wootc-games-overlay.service').resolve(strict=True))
+        self.assertFalse(os.path.lexists(self.install_unit(shipped=False) / link))
+        module = (ROOT / 'payload/deployer/module-setup.sh').read_text(encoding='utf-8')
+        self.assertIn('inst /usr/lib/wootc/migration/wootc-games-overlay.service\n', module)
 
 
 if __name__ == '__main__':

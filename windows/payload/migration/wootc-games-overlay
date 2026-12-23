@@ -3,6 +3,7 @@
 #   wootc-games-overlay prepare|mount|umount <linux-user>
 #   wootc-games-overlay native <linux-user>   (copy adopted games off Windows; needs root)
 #   wootc-games-overlay fresh <linux-user> <game-id>
+#   wootc-games-overlay mount-all|umount-all   (every user; wootc-games-overlay.service)
 # The Windows game folder is only ever a read-only lower layer.
 set -Eeuo pipefail
 base="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"

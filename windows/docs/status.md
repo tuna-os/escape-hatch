@@ -205,7 +205,9 @@ goes for good.
   The next boot tries again.
 - It also refuses while an adopted game (#79) has no copy in Linux, or when
   it cannot search a home folder for games. The base files of such a game are
-  only on the Windows drive. The message names the games.
+  only on the Windows drive. The message names the games. Linux mounts adopted
+  games at each boot, and a mounted game cannot be copied. So close the games,
+  run `sudo wootc-games-overlay umount <user>`, and then
   `sudo wootc-games-overlay native <user>` copies them. The engine looks again
   at each step before it deletes the partitions. After the bridge is off, a
   game can no longer be copied. The message then says so. The person can only

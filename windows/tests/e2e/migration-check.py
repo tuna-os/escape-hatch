@@ -906,12 +906,62 @@ def adopt_game(title, windows_folder, account, store):
     return judge_games_layer(seen)
 
 
+GAMES_UNIT = "wootc-games-overlay.service"
+
+
+def games_unit_state(wait=0):
+    """ActiveState of the unit. Waits up to `wait` seconds while the boot has not finished it."""
+    deadline = time.monotonic() + wait
+    while True:
+        state = run(["systemctl", "show", "-p", "ActiveState", "--value", GAMES_UNIT]).stdout.strip()
+        if state in ("active", "failed") or time.monotonic() >= deadline:
+            return state
+        time.sleep(3)
+
+
+def remount_games(store):
+    """Stop and start the unit that mounts adopted games at boot, and return
+    what is wrong. This simulates the boot step; it is not a reboot."""
+    def overlays():
+        return {target for target, kind in mounts_below(store).items() if kind == "overlay"}
+    problems = []
+
+    def systemctl(verb, timeout):
+        try:
+            result = run(["systemctl", verb, GAMES_UNIT], timeout=timeout)
+        except subprocess.TimeoutExpired as error:
+            problems.append(str(error))
+            return
+        if result.returncode != 0:
+            problems.append(f"systemctl {verb} exits {result.returncode}: {result.stderr.strip()[-200:]}")
+    adopted = overlays()
+    if not adopted:
+        return ["no overlay is mounted before the test"]
+    state = games_unit_state(wait=60)
+    if state != "active":
+        problems.append(f"the boot left {GAMES_UNIT} {state!r}")
+    try:
+        systemctl("stop", 120)
+        left = sorted(overlays())
+        if left:
+            problems.append(f"still mounted after the stop: {left}")
+    finally:  # the unit must be active when the check ends
+        systemctl("start", 330)  # longer than its own TimeoutStartSec=
+    missing = sorted(adopted - overlays())
+    if missing:
+        problems.append(f"not mounted again after the start: {missing}")
+    state = games_unit_state()
+    if state != "active":
+        problems.append(f"{GAMES_UNIT} is {state!r} after the start")
+    return problems
+
+
 def drop_adopted_games(account, store, before):
     """Unmount, then delete what this check adopted. wootc-go-native and
     wootc-graduate refuse to remove Windows while an adopted game has no
     native copy, so a game left here would stop the later stages of the run."""
     result = run(["/var/usrlocal/bin/wootc-games-overlay", "umount", account.pw_name])
-    # The command does not report a mount that it could not release.
+    # The command names a mount that it could not release only on stderr.
     left = sorted(mounts_below(store))
     if result.returncode != 0 or left:
         return [f"wootc-games-overlay umount exits {result.returncode}, still mounted: {left} "
@@ -1007,9 +1057,14 @@ def check_games(header, account):
     # Fedora's /home is a link to /var/home; mounts and the manifest use the real path.
     store = os.path.join(os.path.realpath(account.pw_dir), GAMES_STORE)
     before = set(os.listdir(store)) if os.path.isdir(store) else set()
-    problems = []
+    problems, remount = [], ["not run: the adoption gave no game folder that works"]
     try:
         problems += adopt_game(title, game["path"], account, store)
+        if not problems:
+            try:
+                remount = remount_games(store)
+            except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+                remount = [f"{type(error).__name__}: {error}"]
     except (OSError, RuntimeError, subprocess.SubprocessError) as error:
         problems.append(f"{type(error).__name__}: {error}")
     finally:
@@ -1020,6 +1075,9 @@ def check_games(header, account):
     emit("FAIL" if problems else "PASS", "games-adopt",
          "; ".join(problems) or f"{title!r} has a Heroic entry with its arguments; its game folder is an overlay where "
          "the user can write, the Windows folder stayed unchanged, and the overlay was unmounted")
+    emit("FAIL" if remount else "PASS", "games-remount",
+         "; ".join(remount) or f"a stop of {GAMES_UNIT} released the overlay of {title!r} and a start mounted it "
+         "again; this simulates the boot step, it is not a reboot")
 
 
 # ── browsers ────────────────────────────────────────────────────────────────
