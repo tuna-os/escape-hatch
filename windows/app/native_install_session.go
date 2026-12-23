@@ -74,6 +74,8 @@ type nativeInstallSession struct {
 	prepared    bool
 	confirmed   bool
 	started     bool
+	// exit is the E2E drive mode record of a --then-install engine, or nil.
+	exit *nativeExitRecorder
 }
 
 // withReboot sets the restart action. A restart is offered only after this
@@ -87,6 +89,22 @@ func (session *nativeInstallSession) withReboot(reboot func() error) *nativeInst
 func (session *nativeInstallSession) withMaintenance(host *nativeMaintenanceHost) *nativeInstallSession {
 	session.maintenance = host
 	return session
+}
+
+// withExitRecord sets where this session records why it ended.
+func (session *nativeInstallSession) withExitRecord(exit *nativeExitRecorder) *nativeInstallSession {
+	session.exit = exit
+	return session
+}
+
+// startupRefused records a request refused because the startup observation
+// changed. It ends no install that is already confirmed.
+func (session *nativeInstallSession) startupRefused(err error) {
+	session.mu.Lock()
+	defer session.mu.Unlock()
+	if !session.confirmed {
+		session.exit.refuse(err)
+	}
 }
 
 // read serves the two observations the Manage and Recovery screens need
@@ -233,28 +251,41 @@ func (session *nativeInstallSession) dispatch(method string, params json.RawMess
 		session.mu.Lock()
 		defer session.mu.Unlock()
 		if session.prepared || session.vmUsed {
-			return nil, &jsonrpcError{Code: errCodeInternal, Message: "this install session already holds a plan; start a new session for a changed plan"}
+			err := fmt.Errorf("this install session already holds a plan; start a new session for a changed plan")
+			// A granted or started plan goes on: this ends nothing.
+			if session.authority == nil && !session.confirmed {
+				session.exit.refuse(err)
+			}
+			return nil, &jsonrpcError{Code: errCodeInternal, Message: err.Error()}
 		}
 		session.prepared = true
 		plan, err := decodeNativeInstallPlan(params)
 		if err != nil {
+			session.exit.refuse(err)
 			return nil, &jsonrpcError{Code: errCodeInvalidParams, Message: err.Error()}
 		}
 		if session.prepare == nil {
-			return nil, &jsonrpcError{Code: errCodeInternal, Message: "native install preparation unavailable"}
+			err := fmt.Errorf("native install preparation unavailable")
+			session.exit.refuse(err)
+			return nil, &jsonrpcError{Code: errCodeInternal, Message: err.Error()}
 		}
+		session.exit.hide(plan.Password, plan.LuksPassphrase)
 		authority, grant, err := session.prepare(plan)
 		if err != nil || authority == nil {
-			message := "native install preparation refused"
-			if err != nil {
-				message = err.Error()
+			refusal := err
+			if refusal == nil {
+				refusal = fmt.Errorf("native install preparation refused")
 			}
-			return nil, &jsonrpcError{Code: errCodeInternal, Message: message, Data: policyErrorData(err)}
+			session.exit.refuse(refusal)
+			return nil, &jsonrpcError{Code: errCodeInternal, Message: refusal.Error(), Data: policyErrorData(err)}
 		}
 		if grant.IntentID != authority.intentID() || !lowerHexLength(grant.IntentID, 32) {
-			return nil, &jsonrpcError{Code: errCodeInternal, Message: "native install preparation refused"}
+			err := fmt.Errorf("native install preparation refused")
+			session.exit.refuse(err)
+			return nil, &jsonrpcError{Code: errCodeInternal, Message: err.Error()}
 		}
 		session.authority = authority
+		session.exit.reach(nativeExitPlanGranted)
 		return grant, nil
 	case "ConfirmNativeInstall":
 		session.mu.Lock()
@@ -264,14 +295,21 @@ func (session *nativeInstallSession) dispatch(method string, params json.RawMess
 		session.authority = nil
 		session.mu.Unlock()
 		if already || authority == nil || start == nil {
-			return nil, &jsonrpcError{Code: errCodeInternal, Message: "no install intent is available in this session"}
+			err := fmt.Errorf("no install intent is available in this session")
+			// A repeated confirmation does not end the first one.
+			if !already {
+				session.exit.refuse(err)
+			}
+			return nil, &jsonrpcError{Code: errCodeInternal, Message: err.Error()}
 		}
 		if err := authority.confirmIntent(params, start); err != nil {
+			session.exit.refuse(err)
 			return nil, &jsonrpcError{Code: errCodeInternal, Message: err.Error(), Data: policyErrorData(err)}
 		}
 		session.mu.Lock()
 		session.started = true
 		session.mu.Unlock()
+		session.exit.reach(nativeExitConfirmed)
 		return nil, nil
 	case "PrepareNativeMaintenance":
 		session.mu.Lock()

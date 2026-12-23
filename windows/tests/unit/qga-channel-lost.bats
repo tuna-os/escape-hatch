@@ -311,6 +311,134 @@ echo CONTINUED
     [ "$(grep -c '^GUEST' "$CALLS")" -eq 0 ]
 }
 
+# Runs the actual drive loop and its terminal block. $STATE is the drive
+# report, $RECORD the engine exit record ("-" is absent, "!" a channel that
+# does not answer). The deadline passes after $PASSES passes.
+drive_loop() {
+    export LOOP="$BATS_TEST_TMPDIR/loop.sh" CALLS="$BATS_TEST_TMPDIR/calls"
+    : > "$CALLS"
+    python3 - "$ABS_E2E" > "$LOOP" <<'PYBLOCK'
+from pathlib import Path
+import sys
+source = Path(sys.argv[1]).read_text()
+start = source.index('    local drive_deadline drive_state=""')
+print(source[start:source.index('    # The arm must be observable', start)])
+PYBLOCK
+    run env REPO_ROOT="$REPO_ROOT" "$@" bash -c '
+set -Eeuo pipefail
+trap '\''echo "ABORTED: $BASH_COMMAND"'\'' ERR
+source "$REPO_ROOT/tests/e2e/lib/result-runner.sh"
+source "$REPO_ROOT/tests/e2e/lib/gui-native.sh"
+if [ "${STANDARD_USER:=true}" = true ]; then source "$REPO_ROOT/tests/e2e/lib/standard-user.sh"; fi
+SCRIPT_DIR="$REPO_ROOT/tests/e2e" RUN_ID=run-1 IMAGE_REF=img
+drive_directive_id=0123456789abcdef0123456789abcdef
+GUI_FRONTEND=native NATIVE_UNELEVATED=0 FIRMWARE_DB="" GUI_PROCESS=Wootc.Shell NATIVE_INSTALLER=inno single_out=""
+GUI_NATIVE_SHELL_UNELEVATED_PROVEN=true GUI_NATIVE_ENGINE_ELEVATED_PROVEN=true
+STANDARD_USER_PROMPTS=1 STANDARD_USER_SID=S
+passes=0
+deadline_in() { echo "DEADLINE $1" >> "$CALLS"; }
+past_deadline() { [ "$passes" -lt "${PASSES:-2}" ] || return 0; passes=$((passes + 1)); echo PASS >> "$CALLS"; return 1; }
+sleep() { :; }
+qga_probe() { return 0; }
+qga_read() {
+    case "$1" in
+        *e2e-drive-state.json) [ -n "${STATE:-}" ] || return 1; printf "%s" "$STATE" ;;
+        *e2e-engine-exit.json)
+            echo RECORD >> "$CALLS"
+            case "${RECORD:--}" in -) return 1 ;; "!") return 42 ;; esac
+            printf "%s" "$RECORD" ;;
+        *) return 1 ;;
+    esac
+}
+qga_powershell() { return 1; }
+standard_user_answer_uac() { :; }
+infra_fail() { echo "INFRA $*"; }
+fail() { echo "PRODUCT $*"; }
+product_pass() { echo "PROVEN $1"; }
+product_fail() { echo "PRODUCT $*"; }
+freeze_frame() { :; }; gui_mok_guide_check() { :; }; gui_native_drive_timeout_guest() { :; }
+info() { echo "INFO $*"; }; warn() { echo "WARN $*"; }; pass() { echo "OK $*"; }
+vm_screendump() { echo "SHOT $1" >> "$CALLS"; }
+capture_vm_diagnostics() { echo CAPTURE >> "$CALLS"; }
+arm() { source "$LOOP"; }
+arm
+echo CONTINUED
+'
+}
+
+drive_report() {
+    printf '{"schemaVersion":1,"runId":"run-1","directiveId":"0123456789abcdef0123456789abcdef","action":"install","screen":"%s","installDriven":%s,"installBtnDisabled":null,"hint":"checking","progressStep":"","error":null,"selectedRef":"img","imageMismatch":false}' "$1" "$2"
+}
+
+exit_record() {
+    printf '{"schemaVersion":1,"session":"0123456789abcdef0123456789abcdef","stage":"%s","error":"%s","at":"2026-12-22T17:46:40Z"}' "$1" "$2"
+}
+
+# Run 51102368044 waited 30 minutes on a report from the start of the plan
+# check: the engine that refused had taken the drive channel with it.
+@test "a recorded engine refusal ends the drive loop at once with its text" {
+    for state in "$(drive_report launchpad false)" ""; do
+        drive_loop STATE="$state" RECORD="$(exit_record plan-refused 'no room 5%\n::error::x wootc-test-123!')" PASSES=9
+        [ "$status" -eq 1 ]
+        [[ "$output" != *ABORTED* && "$output" != *CONTINUED* && "$output" != *INFRA* ]]
+        [[ "$output" != *'wootc-test-123!'* ]]
+        [ "$(grep -c '^PASS$' "$CALLS")" -eq 1 ]
+        [[ "$(grep '^PRODUCT' <<< "$output")" == *plan-refused*'no room 5%'*'(removed)'* ]]
+        [ "$(grep -c '^::' <<< "$output")" -eq 1 ]
+        [[ "$(grep '^::warning::' <<< "$output")" == *plan-refused*'no room 5%25'*'(removed)'* ]]
+        [ "$(grep -cE '^SHOT standard-user-' "$CALLS")" -eq 1 ]
+        [ "$(tail -1 "$CALLS")" = CAPTURE ]
+    done
+}
+
+@test "a recorded connection failure ends the drive loop with its stage" {
+    drive_loop STATE="$(drive_report launchpad false)" RECORD="$(exit_record handshake 'pipe broke')" PASSES=9
+    [ "$status" -eq 1 ]
+    [ "$(grep -c '^PASS$' "$CALLS")" -eq 1 ]
+    [[ "$(grep '^PRODUCT' <<< "$output")" == *handshake*'pipe broke'* ]]
+}
+
+@test "an absent, unreadable or malformed exit record keeps the deadline and says so" {
+    good=$(exit_record plan-refused x)
+    for case in "-|absent" "!|unreadable" "not json|unreadable" "[]|unreadable" \
+        "${good/plan-refused/invented}|unreadable" "${good/:1,/:2,}|unreadable" "${good/\"x\"/7}|unreadable"; do
+        drive_loop STATE="$(drive_report launchpad false)" RECORD="${case%|*}" PASSES=3
+        [ "$status" -eq 1 ]
+        [[ "$output" != *ABORTED* && "$output" != *CONTINUED* && "$output" != *PRODUCT* && "$output" != *PROVEN* ]]
+        [ "$(grep -c '^PASS$' "$CALLS")" -eq 3 ]
+        grep -qx 'DEADLINE 1800' "$CALLS"
+        [[ "$(grep '^::warning::GUI drive timeout:' <<< "$output")" == *"engine exit record ${case#*|}"* ]]
+    done
+}
+
+@test "a record without a failure keeps the loop running and the timeout names its stage" {
+    drive_loop STATE="$(drive_report launchpad false)" RECORD="$(exit_record ready '')" PASSES=3
+    [ "$status" -eq 1 ]
+    [ "$(grep -c '^PASS$' "$CALLS")" -eq 3 ]
+    [[ "$output" != *PRODUCT* ]]
+    [[ "$(grep '^::warning::GUI drive timeout:' <<< "$output")" == *'engine exit record'*ready* ]]
+}
+
+@test "the done screen wins over an exit record, and other runs never read one" {
+    drive_loop STATE="$(drive_report done true)" RECORD="$(exit_record confirmed 'closed at restart')"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *CONTINUED* && "$output" != *PRODUCT* ]]
+    [ "$(grep -c '^RECORD$' "$CALLS")" -eq 0 ]
+    drive_loop STANDARD_USER=false STATE="$(drive_report launchpad false)" RECORD="$(exit_record plan-refused x)"
+    [ "$status" -eq 1 ]
+    [ "$(grep -c '^RECORD$' "$CALLS")" -eq 0 ]
+    [[ "$output" != *PRODUCT* && "$output" != *'exit record'* ]]
+}
+
+@test "the timeout calls a report rejected only when the last read was rejected" {
+    drive_loop STATE="$(drive_report launchpad false)"
+    [ "$status" -eq 1 ]
+    [[ "$output" != *'rejected'* ]]
+    drive_loop STATE='{"schemaVersion":1}'
+    [ "$status" -eq 1 ]
+    [[ "$(grep '^::warning::GUI drive timeout:' <<< "$output")" == *'rejected=19 bytes'* ]]
+}
+
 @test "the drive loop logs progressStep only when it changes" {
     python3 - "$ABS_E2E" > "$BATS_TEST_TMPDIR/narrate.sh" <<'PYBLOCK'
 from pathlib import Path
