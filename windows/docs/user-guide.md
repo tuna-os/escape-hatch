@@ -471,6 +471,9 @@ Uninstall does not undo work that you made on a graduated native disk.
   The recovery screen shows the boot configuration that wootc reads now.
   **Keep Windows only** removes the wootc entries from the boot order. It keeps the files, so you can try again later.
   **Repair boot** writes the installer boot files again and sets the next restart to the installer.
+  It keeps the disk encryption, computer name and signed-image choices of the install.
+  An install started by an older version did not record these choices. For it, **Repair boot** stops and changes nothing.
+  Use **Keep Windows only**, or remove the installation and start again.
   wootc disables a button when it cannot prove that it owns the boot entries or files.
   Select **Read installation details** first to make these two buttons available.
   The button that removes Linux needs no such step. It asks for administrator permission and then for your confirmation.

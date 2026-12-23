@@ -351,13 +351,6 @@ func setupSystemdBoot(espPath string, cfg InstallConfig) error {
 	return os.WriteFile(filepath.Join(loaderEntries, "wootc-deployer.conf"), []byte(entry), 0o644)
 }
 
-func luksCmdline(cfg InstallConfig) string {
-	if cfg.Encryption == "" || cfg.Encryption == "none" {
-		return ""
-	}
-	return " wootc.luks=" + cfg.Encryption
-}
-
 type systemdBootAssets struct {
 	loader       string
 	shim         string
@@ -556,6 +549,7 @@ func configureBCD(cfg InstallConfig) error {
 		Bootloader:       cfg.Bootloader,
 		Timestamp:        time.Now().UTC().Format(time.RFC3339),
 		ExeHash:          exeHash,
+		BootParams:       armedBootParams(cfg),
 	}
 	armed.ShellPath, armed.ShellHash = nativeShellRecord(curExe)
 	// the standard account the install is for, so the startup task
