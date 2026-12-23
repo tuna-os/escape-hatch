@@ -39,7 +39,7 @@ public sealed class MaintenanceProtocolTests
     public void RecordedResponsesDecode()
     {
         var recorded = Recorded();
-        Assert.Equal(["GetUninstallInfo", "GetUninstallInfo", "InspectBoot", "PrepareNativeMaintenance"], recorded.Select(frame => frame.Method));
+        Assert.Equal(["GetUninstallInfo", "GetUninstallInfo", "InspectBoot", "PrepareNativeMaintenance", "PrepareNativeMaintenance", "GetUninstallInfo", "PrepareNativeMaintenance"], recorded.Select(frame => frame.Method));
         var info = Decode<UninstallInfo>("GetUninstallInfo", recorded[0].Result);
         Assert.Equal(@"D:\wootc\disks\root.disk", info.DiskPath);
         Assert.True(info.Deployed);
@@ -51,6 +51,39 @@ public sealed class MaintenanceProtocolTests
         Assert.Equal(MaintenanceActions.Uninstall, grant.Action);
         Assert.True(grant.DeleteRootDisk && grant.RemovePartition);
         Assert.Equal("wootc-data", grant.VolumeLabel);
+    }
+
+    // #609: "Replace Windows" stage 3, from the engine's recorded responses.
+    [Fact]
+    public void TheMoveGrantDecodes()
+    {
+        var recorded = Recorded()[4].Result;
+        var grant = Decode<NativeMaintenanceGrant>("PrepareNativeMaintenance", recorded);
+        Assert.Equal(MaintenanceActions.MoveLinux, grant.Action);
+        Assert.Equal(41, grant.LinuxRoomGB);
+        foreach (string choice in new[] { "deleteRootDisk", "removePartition", "removeLinux" })
+            Assert.Throws<InvalidDataException>(() => Decode<NativeMaintenanceGrant>("PrepareNativeMaintenance", Mutated(recorded, node => node[choice] = true)));
+    }
+
+    [Fact]
+    public void AMovedLinuxDecodesInTheInstallationDetails()
+    {
+        var recorded = Recorded();
+        Assert.False(Decode<UninstallInfo>("GetUninstallInfo", recorded[0].Result).LinuxInRoom);
+        var info = Decode<UninstallInfo>("GetUninstallInfo", recorded[5].Result);
+        Assert.True(info.LinuxInRoom && info.LinuxRoom);
+        foreach (var value in new JsonNode?[] { "true", 1, null })
+            Assert.Throws<InvalidDataException>(() => Decode<UninstallInfo>("GetUninstallInfo", Mutated(recorded[5].Result, node => node["linuxInRoom"] = value?.DeepClone())));
+    }
+
+    [Fact]
+    public void TheRemoveLinuxGrantDecodesOnlyWithItsSpace()
+    {
+        var recorded = Recorded()[6].Result;
+        var grant = Decode<NativeMaintenanceGrant>("PrepareNativeMaintenance", recorded);
+        Assert.True(grant.RemoveLinux && grant.RemovePartition);
+        foreach (var refused in new[] { Mutated(recorded, node => node["removeLinux"] = "true"), Mutated(recorded, node => node.Remove("removeLinux")), Mutated(recorded, node => node["removePartition"] = false) })
+            Assert.Throws<InvalidDataException>(() => Decode<NativeMaintenanceGrant>("PrepareNativeMaintenance", refused));
     }
 
     // What GetUninstallInfo attaches once Windows verified the first boot.
@@ -172,9 +205,10 @@ public sealed class MaintenanceProtocolTests
         var inspecting = session.InspectBootAsync(deadline.Token);
         Assert.Null(await Answer("InspectBoot", recorded[2].Result.ToJsonString()));
         Assert.Equal("wootc-listed", (await inspecting).BootState);
-        var preparing = session.PrepareMaintenanceAsync(new NativeMaintenancePlan { Action = "uninstall", DeleteRootDisk = true, RemovePartition = true }, deadline.Token);
-        var plan = await Answer("PrepareNativeMaintenance", recorded[3].Result.ToJsonString());
-        Assert.Equal(["action", "deleteRootDisk", "removePartition"], plan!.Value.EnumerateObject().Select(property => property.Name));
+        var preparing = session.PrepareMaintenanceAsync(new NativeMaintenancePlan { Action = "uninstall", RemovePartition = true, RemoveLinux = true }, deadline.Token);
+        var plan = await Answer("PrepareNativeMaintenance", recorded[6].Result.ToJsonString());
+        Assert.Equal(["action", "deleteRootDisk", "removePartition", "removeLinux"], plan!.Value.EnumerateObject().Select(property => property.Name));
+        Assert.True(plan.Value.GetProperty("removeLinux").GetBoolean());
         var grant = await preparing;
         var confirming = session.ConfirmMaintenanceAsync(grant, deadline.Token);
         var consent = await Answer("ConfirmNativeMaintenance", "\"synthetic notice\"");

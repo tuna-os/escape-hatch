@@ -156,7 +156,10 @@ below.
 - Every uninstall refuses with exit code 3 while the record says
   "graduated", also one without `-remove-partition`. A plain uninstall would
   delete the boot entry and `EFI\wootc`, so Linux would no longer start.
-  `-remove-linux` is the explicit choice to delete Linux.
+  `-remove-linux` is the explicit choice to delete Linux. The Manage screen
+  has the same choice: a check box that deletes Linux and gives its space back
+  to C:. It shows only after the move, and the confirmation names the deletion.
+  Only tests ran for this check box. No run on a Windows PC has used it.
 - Status: proven on one cell, yellowfin:gnome (ostree, ext4 `/boot`, xfs
   root), in run 47547302394 with 100 checks passed. That run graduated,
   booted natively from `/dev/sda5` and returned to Windows. Uninstall refused
