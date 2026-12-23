@@ -90,55 +90,46 @@ setup() {
     # Treating that as fatal would trade the old false green for a false red.
     grep -q 'warn "Passthrough: mount errors in boot output' "$E2E"
     # Only unrecoverable conditions may fail.
-    grep -q 'fail "Passthrough: unrecoverable errors detected in boot output:' "$E2E"
-    run grep -c 'grep -qiE "Kernel panic - not syncing|kernel BUG at|ntfs3\.\*refus"' "$E2E"
-    [ "$output" -ge 1 ]
+    passthrough_scan 'wootc: ntfs3 mount failed: /dev/sda3: unknown filesystem type '"'ntfs3'"
+    [ "$status" -eq 0 ]
+    [ ! -s "$LEDGER" ]
+    passthrough_scan 'ntfs3: error -22 mounting host'
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"[WARN]"* ]]
+    [[ "$output" == *"OK=true"* ]]
+    [ ! -s "$LEDGER" ]
 }
 
-# Runs the fatal-error branch of run-e2e.sh itself on the serial text $1, under
-# the options and the ERR trap of the runner.
-passthrough_fatal_check() {
-    sed -n '/^if echo "\$PASSTHROUGH_MARKERS" | grep -qiE "Kernel panic/,/^elif /p' "$E2E" \
-        | sed '$s/.*/fi/' > "$BATS_TEST_TMPDIR/check.sh"
-    [ "$(wc -l < "$BATS_TEST_TMPDIR/check.sh")" -gt 3 ]
-    (
-        set -Eeuo pipefail
-        trap 'echo "ABORTED: $BASH_COMMAND"' ERR
-        PASSTHROUGH_MARKERS="$1"
-        source "$BATS_TEST_TMPDIR/check.sh"
-        echo "OK=$PASSTHROUGH_OK"
-    )
-}
-
-@test "the passthrough failure names the first matching boot line, clean and capped" {
+@test "the passthrough failure names the matching boot lines, clean and capped" {
     local serial long entry
     long=$(printf 'x%.0s' {1..500})
     serial=$(printf 'line %s\n' {1..100})
     serial+=$'\n\e[1;31m[   12.5]\e[0m Kernel panic - not syncing: \x01first\xff '"$long"$'\r\n'
     serial+=$(printf 'after %s\n' {1..100})
     serial+=$'\nkernel BUG at second\r\n'
-    run passthrough_fatal_check "$serial"
+    passthrough_scan "$serial"
     [ "$status" -eq 0 ]
     [[ "$output" == *"OK=false"* ]]
-    [[ "$output" != *ABORTED* ]]
+    [[ "$output" != *aborted* ]]
     [ "$(wc -l < "$LEDGER")" -eq 1 ]
     entry=$(cat "$LEDGER")
     [[ "$entry" == *"boot output: [   12.5] Kernel panic - not syncing: first xxx"* ]]
-    [[ "$entry" != *second* ]]
+    [[ "$entry" == *" | kernel BUG at second" ]]
     ! LC_ALL=C grep -q '[^ -~]' "$LEDGER"
     entry="${entry#*boot output: }"
+    entry="${entry%% | *}"
     [ "${#entry}" -le 203 ]
     # The log has every matching line and some lines around the first one.
     [[ "$output" == *"kernel BUG at second"* ]]
     [[ "$output" == *"line 100"* ]]
     [[ "$output" == *"after 1"* ]]
     [[ "$output" != *"line 50"* ]]
-    [[ "$output" != *"after 50"* ]]
-    [ "${#lines[@]}" -le 50 ]
+    [[ "$output" != *"after 70"* ]]
+    [ "${#lines[@]}" -le 80 ]
 }
 
 @test "the excerpt shows the match when it is far into a long serial line" {
-    run passthrough_fatal_check "$(printf 'y%.0s' {1..900}) kernel BUG at fs/inode.c:1"
+    passthrough_scan "$(printf 'y%.0s' {1..900}) kernel BUG at fs/inode.c:1"
     [[ "$output" == *"OK=false"* ]]
     grep -q 'kernel BUG at fs/inode.c:1' "$LEDGER"
     [ "$(wc -c < "$LEDGER")" -le 300 ]
@@ -146,18 +137,10 @@ passthrough_fatal_check() {
 
 @test "a large boot output does not abort the passthrough excerpt" {
     # The match is last: grep -q in the check reads all of the text first.
-    run passthrough_fatal_check "$(seq 1 60000)"$'\nntfs3: volume is dirty, refusing\n'
+    passthrough_scan "$(seq 1 60000)"$'\nntfs3: volume is dirty, refusing\n'
     [ "$status" -eq 0 ]
-    [[ "$output" != *ABORTED* ]]
+    [[ "$output" != *aborted* ]]
     grep -q 'ntfs3: volume is dirty, refusing' "$LEDGER"
-}
-
-@test "the serial helpers survive a text without a match" {
-    run bash -c 'set -Eeuo pipefail; trap "echo ABORTED" ERR; source "$1"
-        x=$(wootc_serial_excerpt "healthy boot" "kernel BUG at"); wootc_serial_matches "healthy boot" "kernel BUG at"; echo "[$x]"' _ \
-        "$REPO_ROOT/tests/e2e/lib/result-runner.sh"
-    [ "$status" -eq 0 ]
-    [ "$output" = "[]" ]
 }
 
 @test "a drm_panic handler registration is not a kernel panic" {
@@ -165,15 +148,131 @@ passthrough_fatal_check() {
     # HANDLER registering during a perfectly healthy boot. The bare "panic"
     # pattern matched it, and once failures became binding that turned every
     # fedora/bonito cell red (fedora-gnome/kde/niri, run 30230608430).
-    pat='Kernel panic - not syncing|kernel BUG at|ntfs3.*refus'
-    run bash -c "echo '[   11.675448] virtio-pci 0000:00:01.0: [drm] Registered 1 planes with drm panic' | grep -qiE '$pat'"
-    [ "$status" -ne 0 ]
-    run bash -c "echo 'Kernel panic - not syncing: VFS: Unable to mount root fs' | grep -qiE '$pat'"
+    [ "$(fatal_re)" = 'Kernel panic - not syncing|kernel BUG at|ntfs3.*refus' ]
+    passthrough_scan '[   11.675448] virtio-pci 0000:00:01.0: [drm] Registered 1 planes with drm panic'
     [ "$status" -eq 0 ]
-    run bash -c "echo 'kernel BUG at fs/ntfs3/inode.c:123' | grep -qiE '$pat'"
+    [[ "$output" == *"OK=true"* ]]
+    [ ! -s "$LEDGER" ]
+    [ ! -e "$BATS_TEST_TMPDIR/passthrough-fatal.txt" ]
+}
+
+# The pattern of the passthrough scan, read from the harness.
+fatal_re() { sed -n "s/^PASSTHROUGH_FATAL_RE='\(.*\)'$/\1/p" "$E2E"; }
+
+# Runs the harness's own scan of the boot output $1 under the harness's shell
+# options and ERR trap. Prints OK=<PASSTHROUGH_OK> when the scan came to its end.
+passthrough_scan() {
+    sed -n "/^PASSTHROUGH_FATAL_RE=/,/^fi$/p" "$E2E" > "$BATS_TEST_TMPDIR/scan.sh"
+    [ -s "$BATS_TEST_TMPDIR/scan.sh" ]
+    # A file, because one environment string holds at most 128 KiB.
+    printf '%s' "$1" > "$BATS_TEST_TMPDIR/serial"
+    SERIAL="$BATS_TEST_TMPDIR/serial" ARTIFACT_DIR="${2:-$BATS_TEST_TMPDIR}" \
+        WOOTC_FAILURE_LEDGER="$LEDGER" WOOTC_RESULT_LEDGER="$WOOTC_RESULT_LEDGER" \
+        RUN_ID="$RUN_ID" LIB="$REPO_ROOT/tests/e2e/lib" SCAN="$BATS_TEST_TMPDIR/scan.sh" \
+        run bash -c 'set -Eeuo pipefail
+            RED="" GREEN="" YELLOW="" NC="" PASSTHROUGH_OK=true
+            source "$LIB/results.sh"
+            source "$LIB/result-runner.sh"
+            trap '"'"'wootc_report_abort "$?" "$BASH_COMMAND"'"'"' ERR
+            PASSTHROUGH_MARKERS=$(cat "$SERIAL")
+            source "$SCAN"
+            echo "OK=$PASSTHROUGH_OK"'
+}
+
+@test "a kernel BUG in the boot output is named with its context" {
+    text=$(seq -f 'before %g' 1 20)
+    text+=$'\n[   20.1] kernel BUG at fs/ntfs3/inode.c:123!\r
+[   20.2] CPU: 1 PID: 77 Comm: mount Not tainted 6.17.1\r
+[   20.3] RIP: 0010:ntfs_evict_inode+0x10/0x20\r
+[   20.4] Call Trace:\r
+[   20.5]  <TASK>\r
+[   20.6]  evict+0x100/0x2a0\r\n'
+    text+=$(seq -f 'after %g' 1 100)
+    passthrough_scan "$text"
     [ "$status" -eq 0 ]
-    # And the harness must use exactly that pattern.
-    grep -q 'Kernel panic - not syncing|kernel BUG at|ntfs3.\*refus' "$E2E"
+    [[ "$output" == *"OK=false"* ]]
+    [[ "$output" != *aborted* ]]
+    # One failure, one line.
+    [ "$(wc -l < "$LEDGER")" -eq 1 ]
+    grep -qF 'kernel BUG at fs/ntfs3/inode.c:123!' "$LEDGER"
+    # The context file has 5 lines before the match and 60 after it.
+    file="$BATS_TEST_TMPDIR/passthrough-fatal.txt"
+    [ "$(wc -l < "$file")" -eq 66 ]
+    [ "$(head -1 "$file")" = 'before 16' ]
+    grep -qF 'evict+0x100' "$file"
+    [[ "$output" == *"    | before 16"* ]]
+    # One annotation with the trace.
+    [ "$(grep -c '^::warning::' <<<"$output")" -eq 1 ]
+    warning=$(grep '^::warning::' <<<"$output")
+    [[ "$warning" == *'Comm: mount'* ]]
+    [[ "$warning" == *'RIP: 0010:ntfs_evict_inode'* ]]
+    [[ "$warning" == *'Call Trace:'* ]]
+    [[ "$warning" == *'evict+0x100'* ]]
+    # The first-failure annotation carries the line.
+    run wootc_report_failure 1
+    [[ "$output" == *'first failure: '*'kernel BUG at fs/ntfs3/inode.c:123!'* ]]
+}
+
+@test "a kernel panic and a refused ntfs3 mount are named, without a trace" {
+    for line in 'Kernel panic - not syncing: VFS: Unable to mount root fs' \
+        'ntfs3: /dev/sda3: volume is dirty, mount refused'; do
+        : > "$LEDGER"
+        passthrough_scan "$line"
+        [ "$status" -eq 0 ]
+        [[ "$output" == *"OK=false"* ]]
+        [[ "$output" != *aborted* ]]
+        [[ "$output" != *::warning::* ]]
+        [ "$(wc -l < "$LEDGER")" -eq 1 ]
+        grep -qF "$line" "$LEDGER"
+    done
+}
+
+@test "an unwritable artifact folder does not hide the boot failure" {
+    passthrough_scan 'kernel BUG at mm/slub.c:1!' "$BATS_TEST_TMPDIR/missing"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"OK=false"* ]]
+    [[ "$output" != *aborted* ]]
+    [ "$(wc -l < "$LEDGER")" -eq 1 ]
+    grep -qF 'kernel BUG at mm/slub.c:1!' "$LEDGER"
+}
+
+@test "the named boot lines are distinct, few, short, clean and redacted" {
+    long=$(printf 'x%.0s' $(seq 1 500))
+    text=$'\e[1;31mkernel BUG at a.c:1!\e[0m\a 100% wootc-test-123!\r
+kernel BUG at a.c:1! 100% wootc-test-123!
+kernel BUG at b.c:2! '"$long"$'
+healthy
+kernel BUG at c.c:3!
+kernel BUG at d.c:4!'
+    run wootc_boot_fatal_summary "$text" "$(fatal_re)"
+    [ "$status" -eq 0 ]
+    [ "${#lines[@]}" -eq 1 ]
+    # The ledger's reader escapes "%"; this function must not.
+    [[ "$output" == 'kernel BUG at a.c:1! 100% (removed) | kernel BUG at b.c:2! x'*' | kernel BUG at c.c:3!' ]]
+    [[ "$output" != *[[:cntrl:]]* ]]
+    [ "${#output}" -lt 320 ]
+    fail "$output"
+    run wootc_report_failure 1
+    [[ "$output" == *'100%25 (removed)'* ]]
+    [[ "$output" != *'%2525'* ]]
+}
+
+@test "cleaning boot text removes whole escapes and keeps the visible text" {
+    run wootc_clean_boot_text < <(printf '\e]0;title\a\e[1;2HAbc\e(B Def\r\n\e]8;;u\e\\link\e[m\303\251\tEnd\n')
+    [ "${lines[0]}" = 'Abc Def' ]
+    [ "${lines[1]}" = 'link End' ]
+}
+
+@test "text without a fatal line gives an empty summary and no error" {
+    run bash -c 'set -Eeuo pipefail
+        source "$1"
+        trap "echo aborted" ERR
+        wootc_boot_fatal_summary "healthy boot" "kernel BUG at"
+        wootc_serial_matches "healthy boot" "kernel BUG at"
+        wootc_boot_fatal_context "healthy boot" "kernel BUG at"
+        wootc_boot_trace_summary "healthy boot"' _ "$REPO_ROOT/tests/e2e/lib/result-runner.sh"
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
 }
 
 @test "OEM payload transfers retry and report instead of aborting silently" {
