@@ -499,6 +499,12 @@ class WorkflowSafety(unittest.TestCase):
             with self.subTest(filter='windows-winui-preview', fixture=name):
                 self.assertIn(f"- 'windows/tests/unit/fixtures/{name}/**'", preview)
 
+        # The process tests in recovery_processes_windows_test.go need Windows,
+        # and only this lane runs the full windows/app module there.
+        for name in ('logon_open', 'recovery_processes'):
+            with self.subTest(filter='windows-winui-preview', source=name):
+                self.assertIn(f"- 'windows/app/{name}*'", preview)
+
         # The Windows job runs only the Go tests that its -run pattern selects.
         workflow = (WORKFLOWS / 'windows-native-original-user.yml').read_text()
         selected = re.compile(re.search(r"go test .*-run '([^']+)'", workflow).group(1))
