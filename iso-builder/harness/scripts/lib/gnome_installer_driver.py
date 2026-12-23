@@ -1,6 +1,7 @@
 """Fail-closed GUI driver for the observed GNOME installer, using real pointer input.
 
-Contract measured from bootc-installer 23e47c51 and bundle sha256:ff28c254...
+Contract measured from bootc-installer 23e47c51. Only a bundle listed for `gnome`
+in measured-bundles.json can pass; an unlisted one is walked, recorded and refused.
 No guest execution, disk injection, or synthetic completion markers.
 """
 import csv
@@ -12,10 +13,16 @@ import re
 import socket
 import struct
 import subprocess
+import sys
 import time
 import tempfile
 import os
 import stat
+
+# observe-installed-boot.py and replay-strict-frames.py load this file by path,
+# so `lib` is not always importable yet.
+sys.path.append(str(Path(__file__).resolve().parents[1]))
+from lib import measured_bundles
 
 
 class Unverified(RuntimeError):
@@ -1048,7 +1055,13 @@ def click_unix(path, x, y, width, height, click=True, buttons=1, drag_to=None, h
         return _pointer_barrier(sock, width, height, deadline)
 
 
-BUNDLE_DIGEST = 'sha256:ff28c254d0f0c3fc303cdcd2d7cae1632a55e6f92f1f887c4c6f00559d82417b'
+# The live overlay's installer receipt (org.tunaos.live-overlay.installer) must be
+# a digest listed for `gnome` in measured-bundles.json. Pantheon carries the same
+# Flatpak (org.bootcinstaller.Installer), so both flavors read that one list.
+# `scripts/measure-installer-bundle.py` adds a digest from a run that walked every
+# page (`ui_contract_walked`). The page-text checks run on every digest.
+MEASURED_BUNDLES = measured_bundles.digests('gnome')
+BUNDLE_DIGEST = MEASURED_BUNDLES[-1]
 IMAGE_REFERENCE = re.compile(r'[a-z0-9][a-z0-9./_-]*:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}')
 
 
@@ -1070,6 +1083,11 @@ def image_ref_from_environment(environment):
 # The CI install target: a 64 GiB virtio disk. Other hosts (corral/KubeVirt)
 # pass their own exact disk label; the check stays exact either way.
 TARGET_DISK = '/dev/vda (64 GiB)'
+# Newer installers put the disk model first and write "Btrfs" on the summary page
+# (tuna-os/installer#258; escape-hatch run 51372582123 read this target value).
+# Each spelling is exact: no other model name or letter case is accepted.
+TARGET_DISK_LABELS = (TARGET_DISK, 'Virtual disk (/dev/vda, 64 GiB)')
+BTRFS_LABELS = ('btrfs', 'Btrfs')
 
 
 def _slash_misread(value):
@@ -1096,6 +1114,17 @@ def expected_filesystem(source_ref):
     return 'XFS' if name in EL10_VARIANTS else 'btrfs'
 
 
+def _read_text(text):
+    """repr of OCR text for a refusal message, bounded so a noisy crop cannot flood it."""
+    return repr(text if len(text) <= 120 else text[:120] + '…')
+
+
+def _read_rows(rows):
+    """The first OCR rows with their boxes for a refusal message, bounded like _read_text."""
+    shown = [f'{_read_text(text)} at {list(box)}' for text, box in rows[:4]]
+    return f'[{", ".join(shown)}] ({len(rows)} rows)'
+
+
 def verify_summary_cards(cards, mode, source_ref, target_disk=TARGET_DISK):
     """Exactly associate every destructive choice with the bound media source."""
     if (mode not in ('plain', 'luks')
@@ -1103,28 +1132,34 @@ def verify_summary_cards(cards, mode, source_ref, target_disk=TARGET_DISK):
             or not isinstance(source_ref, str)
             or not IMAGE_REFERENCE.fullmatch(source_ref)):
         raise Unverified('invalid summary card contract')
-    expected = {'Target disk': target_disk, 'Filesystem': expected_filesystem(source_ref),
-                'Encryption': 'No encryption' if mode == 'plain' else 'Passphrase',
-                'Image': source_ref}
-    for label, value in expected.items():
+    filesystem = expected_filesystem(source_ref)
+    expected = {'Target disk': TARGET_DISK_LABELS if target_disk == TARGET_DISK else (target_disk,),
+                'Filesystem': BTRFS_LABELS if filesystem == 'btrfs' else (filesystem,),
+                'Encryption': ('No encryption' if mode == 'plain' else 'Passphrase',),
+                'Image': (source_ref,)}
+    for label, values in expected.items():
         rows = cards[label]
         if len(rows) != 2:
-            raise Unverified('summary card has absent or ambiguous rows')
+            raise Unverified(f'summary card has absent or ambiguous rows: card {label!r}, '
+                             f'read [{", ".join(_read_text(text) for text, _ in rows)}]')
         title, subtitle = rows
         # Pantheon's font draws "rn" so close together that OCR reads "m"
         # (run 43605675939: "gumard:pantheon" for "gurnard:pantheon").
         read = ' '.join(subtitle[0].split())
         if (' '.join(title[0].split()) != label
-                or (read not in (value, value.replace('rn', 'm'))
-                    and not _slash_misread(value).fullmatch(read))):
-            raise Unverified('summary card does not exactly match the intended target or encryption')
+                or not any(read in (value, value.replace('rn', 'm'))
+                           or _slash_misread(value).fullmatch(read) for value in values)):
+            raise Unverified('summary card does not exactly match the intended target or encryption: '
+                             f'card {label!r}, read title {_read_text(title[0])}, '
+                             f'read value {_read_text(subtitle[0])}, expected {" or ".join(map(repr, values))}')
         a, b = title[1], subtitle[1]
         if not (all(len(box) == 4 and 0 <= box[0] < box[2] <= 1680
                     and 0 <= box[1] < box[3] <= 135 for box in (a, b))
                 and 10 <= a[1] <= 25 and 25 <= a[3]-a[1] <= 50
                 and 68 <= b[1] <= 90 and 22 <= b[3]-b[1] <= 45
                 and 10 <= b[1]-a[3] <= 45 and abs(a[0]-b[0]) <= 8):
-            raise Unverified('summary label/value row association is unverified')
+            raise Unverified('summary label/value row association is unverified: '
+                             f'card {label!r}, read {_read_rows(rows)}')
 
 
 def verify_summary(screen, mode, source_ref, target_disk=TARGET_DISK):
@@ -1135,7 +1170,9 @@ def verify_summary(screen, mode, source_ref, target_disk=TARGET_DISK):
                 if 'will be erased' in line.lower()]
     if (len(warnings) != 1
             or any(device != '/dev/vda' for device in re.findall(r'/dev/[A-Za-z0-9]+', warnings[0]))):
-        raise Unverified('summary erase warning does not uniquely match the intended target')
+        raise Unverified('summary erase warning does not uniquely match the intended target: '
+                         f'read [{", ".join(map(_read_text, warnings[:4]))}] ({len(warnings)} lines), '
+                         f'expected {warning!r}')
     # The raw crop supplies exact device proof when full-frame thresholding
     # corrupts slash glyphs. Its original-pixel text must agree in full.
     # The crop's slashes get the same relaxation as the target card
@@ -1144,7 +1181,8 @@ def verify_summary(screen, mode, source_ref, target_disk=TARGET_DISK):
     rows = screen.summary_warning()
     if len(rows) != 1 or not (rows[0][0] == warning
                               or _slash_misread(warning).fullmatch(rows[0][0])):
-        raise Unverified('summary erase warning does not exactly match the intended target')
+        raise Unverified('summary erase warning does not exactly match the intended target: '
+                         f'read {_read_rows(rows)}, expected {warning!r}')
     box = rows[0][1]
     # The right edge follows the font: Adwaita measured 420-446, Ubuntu's
     # 405 (grouper:gnome, run 42274770358), and marlin:pantheon's 354
@@ -1152,7 +1190,7 @@ def verify_summary(screen, mode, source_ref, target_disk=TARGET_DISK):
     if not (len(box) == 4 and 0 <= box[0] <= 10 and 3 <= box[1] <= 13
             and 345 <= box[2] <= 446 and 17 <= box[3] <= 27
             and 10 <= box[3]-box[1] <= 20):
-        raise Unverified('summary erase warning geometry is unverified')
+        raise Unverified(f'summary erase warning geometry is unverified: read {_read_rows(rows)}')
     # Independent full-frame mode observation must agree with the card crop.
     expected = 'No encryption' if mode == 'plain' else 'Passphrase'
     screen.box(expected)
@@ -1259,8 +1297,9 @@ def drive(outdir, mode, vnc, capture, keys, type_text, installer_digest,
         return screen
 
     try:
-        if installer_digest != BUNDLE_DIGEST:
-            raise Unverified('unsupported installer bundle: measured UI contract digest differs')
+        # An unmeasured bundle is still walked, so its evidence can measure it,
+        # but it can never pass: the result fails closed at the done page.
+        evidence['bundle_measured'] = installer_digest in MEASURED_BUNDLES
         if mode not in ('plain', 'luks') or not re.fullmatch('[a-z0-9_.-]{8,64}', password):
             raise Unverified('unsupported mode or test-only passphrase format')
         if (not isinstance(source_ref, str)
@@ -1317,6 +1356,10 @@ def drive(outdir, mode, vnc, capture, keys, type_text, installer_digest,
             if screen.state == 'done':
                 evidence['completed'] = True
                 evidence['transitions'].append('done')
+                evidence['ui_contract_walked'] = True
+                if not evidence['bundle_measured']:
+                    raise Unverified('unsupported installer bundle: measured UI contract digest differs '
+                                     f'(observed {installer_digest or "none"})')
                 return 0
             if screen.state not in ('progress', 'unknown'):
                 raise Unverified(f'installation left progress unexpectedly: {screen.state}')
@@ -1332,5 +1375,6 @@ def drive(outdir, mode, vnc, capture, keys, type_text, installer_digest,
         if private_frames is not None:
             private_frames.cleanup()
         Path(outdir, f'walkthrough-{flavor}.json').write_text(json.dumps(evidence, indent=2)+'\n')
-        print(f'ok - strict {flavor.upper()} installer completed' if evidence['completed'] else
+        print(f'ok - strict {flavor.upper()} installer completed'
+              if evidence['completed'] and evidence.get('bundle_measured') else
               f'# no completed {flavor} installation proven', flush=True)
