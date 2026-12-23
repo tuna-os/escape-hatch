@@ -119,6 +119,9 @@ REMOVE_WINDOWS=false
 # Let the first MokManager countdown run out (#286): see lib/mok.sh.
 MOK_MISS_FIRST=false
 [ "${WOOTC_E2E_MOK_MISS_FIRST:-0}" = 1 ] && MOK_MISS_FIRST=true
+# Install with `wootc-engine.exe install`, not through the shell (#212):
+# see lib/engine-install.sh.
+ENGINE_INSTALL=false
 # Install from a standard account with an administrator's password:
 # see lib/standard-user.sh.
 STANDARD_USER=false
@@ -126,9 +129,6 @@ STANDARD_USER=false
 # Install the app in the guest as the dev-signed MSIX instead of the preview
 # installer (item 3 of the MSIX checklist, windows/docs/msix.md): see lib/msix.sh.
 MSIX_PACKAGE=false
-# Install with `wootc-engine.exe install`, not through the shell (#212):
-# see lib/engine-install.sh.
-ENGINE_INSTALL=false
 for arg in "$@"; do
     case "$arg" in
         --skip-build)   SKIP_BUILD=true ;;
@@ -139,9 +139,9 @@ for arg in "$@"; do
         --uninstall-check) WOOTC_E2E_UNINSTALL=1 ;;  # after Windows returns: prove leaving works
         --replace-windows) REPLACE_WINDOWS=true ;;  # #35 stage 1: make room after C:, then give it back
         --remove-windows) REMOVE_WINDOWS=true ;;  # #35 stage 4: after stage 3, delete Windows; the run ends in Linux
+        --engine-install) ENGINE_INSTALL=true ;;  # with --gui-install: run the engine's install command on a custom image, without the shell
         --mok-miss-first) MOK_MISS_FIRST=true ;;  # #286: let the first MokManager countdown run out, then recover (from Windows, or from Linux on a Fedora-signed kernel)
         --msix-package) MSIX_PACKAGE=true ;;  # install the dev-signed MSIX, not the preview installer; run checklist items 4, 5 and 7
-        --engine-install) ENGINE_INSTALL=true ;;  # with --gui-install: run the engine's install command on a custom image, without the shell
         --standard-user) STANDARD_USER=true ;;  # install from a standard account; type the admin password at UAC
         --fault-inject=*) FAULT_INJECT="${arg#--fault-inject=}" ; RECOVERY_CHECK=true ;;
         --recovery-check) RECOVERY_CHECK=true ;;
@@ -156,11 +156,6 @@ for arg in "$@"; do
     esac
 done
 IMAGE_REF="${IMAGE_REF:-ghcr.io/tuna-os/yellowfin:gnome}"
-if [ "$ENGINE_INSTALL" = true ]; then
-    # shellcheck source=tests/e2e/lib/engine-install.sh
-    source "$SCRIPT_DIR/lib/engine-install.sh"
-    engine_install_options_valid || exit 2
-fi
 # The Phase-3 rung is intentionally destructive only to a dedicated blank
 # disk. Make the command-line contract self-contained: `--phase3` must create
 # that disk unless the caller explicitly chose another size. Previously only a
@@ -168,6 +163,11 @@ fi
 # target and aborted immediately after the safe status probe. 64G: fisherman
 # refuses a disk under 50 GiB (disk_too_small), and a 40G spare failed probe
 # 44807218628 that way after the whole image pull.
+if [ "$ENGINE_INSTALL" = true ]; then
+    # shellcheck source=tests/e2e/lib/engine-install.sh
+    source "$SCRIPT_DIR/lib/engine-install.sh"
+    engine_install_options_valid || exit 2
+fi
 # "Replace Windows" (media-writer#35, stage 1). The drive directive sets
 # replaceWindows, so the engine shrinks C: and leaves the two Linux partitions
 # through the same plan check as a person's choice. The proof needs:

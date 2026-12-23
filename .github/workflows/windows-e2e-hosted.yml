@@ -92,17 +92,17 @@ on:
       # kernel and starts Windows, Continue writes the key request again,
       # the blue screen returns and is enrolled. See tests/e2e/lib/mok.sh.
       mok_miss_first: { type: boolean, default: false }
-      # Install from a standard account: the harness creates one,
-      # signs in to it, and types the fixture administrator's password at
-      # each UAC credential prompt. Needs gui_install. See
-      # tests/e2e/lib/standard-user.sh.
-      standard_user: { type: boolean, default: false }
       # Install with the engine's command, `wootc-engine.exe install`, on a
       # custom image, not through the shell (#212). Needs gui_install=true and
       # an image that the catalog does not list; run-e2e.sh accepts only
       # ghcr.io/hanthor/bst-template-test:latest. See
       # tests/e2e/lib/engine-install.sh.
       engine_install: { type: boolean, default: false }
+      # Install from a standard account: the harness creates one,
+      # signs in to it, and types the fixture administrator's password at
+      # each UAC credential prompt. Needs gui_install. See
+      # tests/e2e/lib/standard-user.sh.
+      standard_user: { type: boolean, default: false }
       # Fault-injection axis (#288): injects simulated failure or cancellation
       # at an install boundary: "root-disk", "image-pull", "efi-staging", "bcd-arming", "pre-reboot", "deploy-failure".
       fault_inject: { type: string, default: '' }

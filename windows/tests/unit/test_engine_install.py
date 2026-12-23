@@ -83,7 +83,7 @@ class FlagTests(unittest.TestCase):
         ([], {'WOOTC_E2E_BITLOCKER': 'on'}), ([], {'WOOTC_E2E_GUI_DOCUMENTS': '1'}),
         ([], {'WOOTC_E2E_NATIVE_PROOF': '1'}), ([], {'WOOTC_E2E_GUI_FRONTEND': 'wails'}),
         ([], {'WOOTC_E2E_NATIVE_INSTALLER': 'msix'}), ([], {'WOOTC_E2E_FIRMWARE_DB': 'none'}),
-        ([], {'WOOTC_E2E_SNAPSHOT_OUT': '/nonexistent'}),
+        ([], {'WOOTC_E2E_SNAPSHOT_OUT': '/nonexistent'}), ([], {'WOOTC_E2E_WINDOWS_STYLE': 'off'}),
     ]
 
     def assertRefused(self, result):
@@ -427,7 +427,7 @@ class RequiredResultTests(unittest.TestCase):
         block = source[start:source.index('wootc_result_init "$WOOTC_RESULT_LEDGER"', start)]
         env = dict(GUI_INSTALL='true', RECOVERY_CHECK='false', RESULT_SCENARIO='full-cycle', GUI_FRONTEND='native',
                    NATIVE_UNELEVATED='1', MSIX_PACKAGE='false', STANDARD_USER='false', REPLACE_WINDOWS='false',
-                   REMOVE_WINDOWS='false')
+                   REMOVE_WINDOWS='false', WINDOWS_STYLE='on')
 
         def run(engine):
             script = f"source '{LIB}'\n{block}\necho \"$RESULT_REQUIRED\""

@@ -6,3 +6,7 @@ tests/unit/fixtures/native-vm/*.ndjson text eol=lf
 # Catalog provenance hashes the pinned iso.tunaos.org snapshot's exact raw
 # bytes. Keep Windows checkout conversion from changing the embedded snapshot.
 app/data/tunaos-catalog-snapshot.json text eol=lf
+
+# The engine embeds these scripts and passes them on the powershell.exe command
+# line. A CRLF checkout adds one byte per line and can exceed its limit.
+app/partition-policy*.ps1 text eol=lf

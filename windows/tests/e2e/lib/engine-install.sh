@@ -52,6 +52,7 @@ engine_install_options_valid() {
     elif [ "${WOOTC_E2E_BITLOCKER:-off}" = on ]; then why="cannot combine with WOOTC_E2E_BITLOCKER=on"
     elif [ "${WOOTC_E2E_GUI_DOCUMENTS:-0}" = 1 ]; then why="cannot combine with the GUI Documents gate"
     elif [ "${WOOTC_E2E_NATIVE_PROOF:-0}" = 1 ]; then why="cannot combine with the native proof: no shell runs"
+    elif [ "${WOOTC_E2E_WINDOWS_STYLE:-on}" = off ]; then why="cannot combine with WOOTC_E2E_WINDOWS_STYLE=off: it proves a choice of the shell"
     elif [ "$FIRMWARE_DB" = none ]; then why="cannot combine with WOOTC_E2E_FIRMWARE_DB=none"
     elif [ -n "${WOOTC_E2E_SNAPSHOT_OUT:-}" ]; then why="cannot prepare a base image"
     elif [ "$IMAGE_REF" != "$ENGINE_INSTALL_IMAGE" ]; then why="knows the signers of $ENGINE_INSTALL_IMAGE only, not of $IMAGE_REF"

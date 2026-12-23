@@ -42,12 +42,12 @@ OPTIONAL = {'gui-install', 'native-shell', 'native-shell-unelevated', 'native-en
             'user-data-second-boot', 'linux-room-made', 'linux-room-returned',
             'linux-graduated', 'linux-graduated-windows-return', 'linux-native-boot', 'linux-room-kept',
             'linux-uninstall-kept',
-            'windows-removed', 'windows-removed-boot', 'windows-removed-files', 'windows-removed-space',
-            'windows-removal-notice', 'windows-removal-notice-quiet', 'standard-account-install',
-            'msix-item-4', 'msix-item-5', 'msix-item-7',
             'engine-install-package', 'engine-install-other-signer', 'engine-install-other-signer-unchanged',
             'engine-install-unsigned', 'engine-install-unsigned-unchanged', 'engine-install-armed',
-            'engine-install-bundle', 'engine-install-require-bundle', 'engine-install-one-shot'}
+            'engine-install-bundle', 'engine-install-require-bundle', 'engine-install-one-shot',
+            'windows-removed', 'windows-removed-boot', 'windows-removed-files', 'windows-removed-space',
+            'windows-removal-notice', 'windows-removal-notice-quiet', 'standard-account-install',
+            'msix-item-4', 'msix-item-5', 'msix-item-7'}
 DOMAINS = {'runner', 'infrastructure', 'product'}
 
 
