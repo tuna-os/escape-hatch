@@ -10,7 +10,7 @@
 #   wootc.hostname=myhost                          (optional, default: tunaos)
 #   wootc.filesystem=xfs|btrfs|ext4                (optional, default: xfs for EL10, btrfs for Fedora)
 #   wootc.luks=none|luks-passphrase|tpm2-luks       (optional)
-#   wootc.luks-passphrase=...                        (optional)
+#   wootc.luks-passphrase=...                        (optional, manual runs only: the app puts it in vault.json)
 #   wootc.bootloader=grub2|systemd                   (optional)
 #   wootc.composefs=0|1                              (optional)
 #   wootc.require_bundle=1                           (optional, signed custom image: install only the app's checked bundle)
@@ -237,6 +237,18 @@ cleanup() {
         done
         err "──── end deployer log ────"
     fi
+    # An unfinished ESP staging took the deployer off the ESP. Undo it while
+    # both volumes are mounted, and before the state below offers a retry.
+    local retry_blocked="" retry_note=""
+    if [[ -n "${ESP_STAGING_SNAPSHOT:-}" ]]; then
+        if esp_staging_rollback /mnt/esp /mnt/ntfs/wootc/install; then
+            log "  ESP staging undone: the deployer can start again"
+        else
+            err "  [WARN] the deployer's boot files are not back on the ESP; a retry is blocked"
+            retry_blocked=retry-blocked
+            retry_note="; its boot files could not be put back on the EFI partition, so it cannot start again until the boot files are repaired"
+        fi
+    fi
     # Persist the boot journal and lifecycle state to NTFS while it is still mounted: the VM has
     # no console input, so this is the only way to read fisherman/podman
     # errors after the fail-path reboot to Windows.
@@ -250,7 +262,7 @@ cleanup() {
         # vault may be gone, and "failed" would refuse a retry (#612).
         if [[ "${DEPLOY_OK:-0}" -ne 1 ]]; then
             _fail_phase=$(cat /run/wootc-phase 2>/dev/null || echo "unknown")
-            write_ntfs_state "failed" "$_fail_phase" "Deployer failed in phase $_fail_phase (exit $_rc)"
+            write_ntfs_state "failed" "$_fail_phase" "Deployer failed in phase $_fail_phase (exit $_rc)$retry_note" "$retry_blocked"
         fi
         # reboot -f follows an unmount failure here; without an explicit sync
         # the log data never reaches the NTFS volume (observed as a
@@ -479,10 +491,7 @@ case "$LUKS_TYPE" in
     none|luks-passphrase|tpm2-luks|tpm2-luks-passphrase) ;;
     *) err "unsupported wootc.luks type: $LUKS_TYPE"; exit 1 ;;
 esac
-if [[ "$LUKS_TYPE" == *passphrase && -z "$LUKS_PASSPHRASE" ]]; then
-    err "$LUKS_TYPE requires wootc.luks-passphrase"
-    exit 1
-fi
+# The passphrase itself is checked after the vault is read (#604).
 
 if [[ -z "$IMAGE" ]]; then
     err "wootc.image= not set on kernel command line"
@@ -1205,7 +1214,7 @@ shred_vault() {
         sync -f "${1%/*}" 2>/dev/null || sync || true
         log "Shredded vault.json"
     else
-        err "  [WARN] could not remove vault.json; the password hash stays on the Windows volume"
+        err "  [WARN] could not remove vault.json; the password hash and any disk passphrase stay on the Windows volume"
     fi
 }
 
@@ -1239,6 +1248,13 @@ if [[ -n "$VAULT_PATH" ]]; then
         VAULT_DISTRO_NAME=$(jq -r '.distro_name // empty' "$VAULT_FILE" 2>/dev/null || true)
         # The Windows account's full name, for the account's GECOS field.
         VAULT_FULL_NAME=$(vault_full_name "$VAULT_FILE")
+        # The disk passphrase (#604). The "x" keeps trailing newlines, which
+        # $(...) strips.
+        VAULT_LUKS_PASSPHRASE=$(jq -j '.luks_passphrase // empty' "$VAULT_FILE" 2>/dev/null || true; printf x)
+        VAULT_LUKS_PASSPHRASE=${VAULT_LUKS_PASSPHRASE%x}
+        if [[ -n "$VAULT_LUKS_PASSPHRASE" ]]; then
+            LUKS_PASSPHRASE="$VAULT_LUKS_PASSPHRASE"
+        fi
         if [[ -n "$VAULT_HOSTNAME" ]]; then
             HOSTNAME="$VAULT_HOSTNAME"
         fi
@@ -1282,6 +1298,14 @@ MIRRORCONF
             log "Registry mirror '${WOOTC_MIRROR:-}' not reachable — pulling direct"
         fi
     fi
+fi
+
+if [[ "$LUKS_TYPE" == *passphrase && -z "$LUKS_PASSPHRASE" ]]; then
+    err "$LUKS_TYPE needs a disk passphrase, and vault.json has none; refusing to install."
+    err "Remove the installation in Windows, then install again."
+    splash_set "The disk passphrase for Linux is missing. Restarting into Windows - remove the installation and install again."
+    sleep 5 2>/dev/null || true
+    exit 1
 fi
 
 # What the Phase-2 boot menu calls the installed system. Branded installers
@@ -1999,14 +2023,10 @@ slurp_recipe_settings() {
 # (install_selected_flatpaks, SPEC §4.3).
 
 # Build LUKS encryption JSON
-LUKS_JSON='"encryption": { "type": "none" }'
-if [[ "$LUKS_TYPE" != "none" ]]; then
-    if [[ -n "$LUKS_PASSPHRASE" ]]; then
-        LUKS_JSON="\"encryption\": { \"type\": \"${LUKS_TYPE}\", \"passphrase\": \"${LUKS_PASSPHRASE}\" }"
-    else
-        LUKS_JSON="\"encryption\": { \"type\": \"${LUKS_TYPE}\" }"
-    fi
-fi
+# jq builds the object so a quote or backslash in the passphrase cannot break
+# the recipe.
+LUKS_JSON="\"encryption\": $(jq -cn --arg t "$LUKS_TYPE" --arg p "$LUKS_PASSPHRASE" \
+    '{type: $t} + (if $t == "none" or $p == "" then {} else {passphrase: $p} end)')"
 
 # Build user JSON if vault provided credentials.
 # groups: wheel ONLY. useradd --root consults just the target's /etc/group; on
@@ -3285,6 +3305,12 @@ QGAEOF
                 esp_claim_before_write /mnt/esp "$owned_path" || exit 1
             done
             mkdir -p /mnt/esp/EFI/wootc
+            # From here to esp_staging_end, any exit makes cleanup() put the
+            # ESP back as Windows left it (#716).
+            esp_staging_begin /mnt/esp || {
+                err "  [FAIL] could not save the ESP boot files before staging Phase 2"
+                exit 1
+            }
             # The deployer kernel+initramfs (~153M) are dead weight on the
             # ESP after deployment, and a 256M ESP cannot hold both them and
             # the Phase-2 pair (canonical copies remain in C:\wootc\install).
@@ -3812,14 +3838,7 @@ GRUBEOF
                         "$DEPLOY_ROOT/etc/systemd/system/multi-user.target.wants/wootc-esp-sync-shutdown.service"
                 fi
             else
-                # Never leave the ESP kernel-less: the deployer pair was
-                # removed above to make room, so restore it from the
-                # canonical NTFS copies before failing.
                 err "  [FAIL] Phase-2 ESP sync failed (missing or unwritable kernel/initramfs)"
-                rm -f /mnt/esp/EFI/wootc/phase2-vmlinuz /mnt/esp/EFI/wootc/phase2-initramfs.img
-                cp /mnt/ntfs/wootc/install/deployer-vmlinuz /mnt/esp/EFI/wootc/deployer-vmlinuz 2>/dev/null || true
-                cp /mnt/ntfs/wootc/install/deployer-initramfs.img /mnt/esp/EFI/wootc/deployer-initramfs.img 2>/dev/null || true
-                umount /mnt/esp 2>/dev/null || true
                 exit 1
             fi
             fi
@@ -3827,6 +3846,7 @@ GRUBEOF
             install -D -m644 /mnt/esp/EFI/wootc/wootc-owned.txt \
                 "$DEPLOY_ROOT/etc/wootc/esp-manifest"
             sync -f "$DEPLOY_ROOT/etc/wootc/esp-manifest"
+            esp_staging_end
             umount /mnt/esp 2>/dev/null || err "  [WARN] could not unmount /mnt/esp (busy?) — continuing"
         else
             err "  [FAIL] could not mount ESP ${ESP_DEV}; Phase 2 cannot be staged"

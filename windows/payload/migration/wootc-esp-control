@@ -176,13 +176,34 @@ def phase2_menus(esp, owned):
     return menus
 
 
+def same_initramfs(on_esp, default, owned_sha256):
+    """Whether the owned ESP initramfs is the default boot entry's.
+
+    Until the first normal sync, the ESP has what the deployer's
+    build_phase2_initrd wrote: its own newc overlay, then the exact bytes of
+    the /boot initramfs (#112). That form is accepted too. This is safe:
+    both files are on the ESP already and only grub.cfg is written, so nothing
+    new becomes bootable. The end of the overlay must touch the initramfs;
+    cpio writes only NUL padding after its end record.
+    """
+    data=on_esp.read_bytes();base=default.read_bytes()
+    if not base or hashlib.sha256(data).hexdigest()!=owned_sha256:return False
+    if data==base:return True
+    if not data.endswith(base):return False
+    overlay=data[:-len(base)]
+    # GNU cpio stores ./usr/... from `find .` as usr/..., NUL-terminated.
+    return (overlay.startswith(b'070701') and
+            b'usr/lib/wootc/wootc-attach-loop.sh\0' in overlay and
+            overlay.rstrip(b'\0').endswith(b'TRAILER!!!'))
+
+
 def check_menu_only(tx, args, observation):
     """(receipt, menus, whether the receipt is stored) for a menu-only write.
 
     A kernel-argument change moves ostree's boot path, and the ESP menu must
     follow it even while `prepare` refuses the signed chain (#112). This
     authenticates nothing, so it allows nothing new to boot: the default
-    kernel and initramfs must be the bytes that are on the ESP already.
+    kernel and initramfs must be on the ESP already (see same_initramfs).
     """
     esp=Path(args.esp);receipt_path=Path(args.receipt);mirror=Path(args.manifest)
     tx.recover()
@@ -201,8 +222,12 @@ def check_menu_only(tx, args, observation):
                  'files':{path:digest(find_owned_path(esp,path)) for path in desired|menus}}
     ownership(esp,mirror,receipt,args.uuid)
     files={relative_path(path):value for path,value in receipt['files'].items()}
-    for name,source in (('phase2-vmlinuz',args.kernel),('phase2-initramfs.img',args.initramfs)):
-        if digest(Path(source))!=files.get('efi/wootc/'+name):
+    initramfs='efi/wootc/phase2-initramfs.img'
+    for name,same in (
+            ('phase2-vmlinuz',digest(Path(args.kernel))==files.get('efi/wootc/phase2-vmlinuz')),
+            ('phase2-initramfs.img',initramfs in files and
+             same_initramfs(find_owned_path(esp,initramfs),Path(args.initramfs),files[initramfs]))):
+        if not same:
             raise ValueError('menu-only: '+name+' on the ESP differs from the default boot entry')
     if not menus:raise ValueError('menu-only: no owned Phase 2 menu')
     return receipt,menus,stored

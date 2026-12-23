@@ -466,6 +466,23 @@ public sealed class ConsumerConfigurationTests
         Assert.Empty(model.FormProblem);
     }
 
+    // The engine applies the same rule (TestInstallPolicyChecksDiskPassphrase).
+    [Theory]
+    [InlineData("luks-passphrase", "correct \"horse\" \\battery \u00e9", true)]
+    [InlineData("luks-passphrase", "a\nb", false)]
+    [InlineData("luks-passphrase", "secret\r\n", false)]
+    [InlineData("luks-passphrase", "a\tb", false)]
+    [InlineData("luks-passphrase", "a\u007f", false)]
+    [InlineData("luks-passphrase", "a\u0085b", false)]
+    [InlineData("none", "a\nb", true)]
+    public void DiskPassphraseWithAControlCharacterBlocksTheForm(string encryption, string passphrase, bool accepted)
+    {
+        var model = Complete();
+        model.Encryption = encryption;
+        model.LuksPassphrase = passphrase;
+        Assert.Equal(accepted, model.FormProblem.Length == 0);
+    }
+
     [Fact]
     public void MatchingDriveIdentityMapsExactImageAndConfigurationWithoutInstallReceipt()
     {

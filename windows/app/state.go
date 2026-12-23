@@ -24,12 +24,16 @@ const (
 
 // LifecycleState is the persisted contents of state.json.
 type LifecycleState struct {
-	PhaseID   string `json:"phaseId,omitempty"`
-	State     string `json:"state"`
-	Phase     string `json:"phase,omitempty"` // failing step/phase when failed
-	Error     string `json:"error,omitempty"`
-	UpdatedAt string `json:"updatedAt"`
-	UpdatedBy string `json:"updatedBy"`
+	PhaseID string `json:"phaseId,omitempty"`
+	State   string `json:"state"`
+	Phase   string `json:"phase,omitempty"` // failing step/phase when failed
+	Error   string `json:"error,omitempty"`
+	// RetryBlocked: the deployer could not put its boot files back on the
+	// ESP after a failed staging, so arming it again would start nothing
+	// (#716). Repair boot stages them again and clears this.
+	RetryBlocked bool   `json:"retryBlocked,omitempty"`
+	UpdatedAt    string `json:"updatedAt"`
+	UpdatedBy    string `json:"updatedBy"`
 }
 
 func statePath() string {
