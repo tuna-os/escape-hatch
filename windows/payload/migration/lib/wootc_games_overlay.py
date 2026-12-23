@@ -161,7 +161,10 @@ def native_ready(home, root, state):
 def game_lower(host, game):
     """The validated lower layer of an inventory game, or (None, reason)."""
     if not adoptable(game):
-        return None, 'not adoptable: ' + str(game.get('state'))
+        reason = str(game.get('state'))
+        if reason == 'found' and game.get('path'):
+            reason = 'its anti-cheat does not run on Linux'
+        return None, 'not adoptable: ' + reason
     lower = Path(game['path'])
     if not inside(host, lower) or not lower.is_dir() or lower.is_symlink():
         return None, 'not a folder on the Windows drive'
@@ -286,24 +289,33 @@ def mount(home_path, host, account=None, mounter=system_mount, mounted=is_mounte
     """Mount the overlays. Runs as root, so every user-side directory is opened
     through the no-symlink, owner-checked fd chain and handed to the kernel as
     /proc/self/fd/N. The lower layer is re-derived from the inventory, never
-    taken from state.json."""
+    taken from state.json.
+
+    The launcher entries of an adopted game lead to merged/. When it stays empty,
+    say() tells why. A game that was never adopted, or has a native copy, is skipped
+    without a message."""
     host = Path(host)
     account = account_for(home_path, account)
     home = safety.Home(account)
     mounts = []
+    seen = set()
     try:
         for game in (read_json(home, RECORD) or {}).get('games') or []:
-            lower, _ = game_lower(host, game)
-            if lower is None:
-                continue
             identifier = game_id(game)
+            seen.add(identifier)
             root = f'{GAMES}/{identifier}'
             try:
-                state = read_json(home, f'{root}/state.json') or {}
-                if native_ready(home, root, state):
-                    continue  # the native copy is used; do not mount the overlay
-                if state.get('status') not in ('ready', 'stale'):
-                    continue  # not adopted, or set aside with fresh
+                state = read_state(home, identifier)
+                if state is None or native_ready(home, root, state):
+                    continue  # not adopted, or the native copy is used
+                lower, reason = game_lower(host, game)
+                if lower is None:
+                    say(f'{identifier} was not mounted: {reason}')
+                    continue
+                if state.get('status') not in ('ready', 'stale'):  # set aside with fresh
+                    say(f'{identifier} was not mounted: it is not prepared. '
+                        f'Run wootc-games-overlay prepare {account.pw_name}')
+                    continue
                 if state['status'] == 'stale' or fingerprint(lower) != state.get('version'):
                     say(f'{identifier} was not mounted: Windows changed the game. Run wootc-games-overlay '
                         f'fresh {account.pw_name} {identifier}, then wootc-games-overlay prepare {account.pw_name}')
@@ -322,6 +334,9 @@ def mount(home_path, host, account=None, mounter=system_mount, mounted=is_mounte
                     mounts.append(identifier)
             except (OSError, Refusal) as error:
                 say(f'{identifier} was not mounted: {error}')
+        for identifier, _, problem in unlisted(home, seen):
+            say(f'{identifier} was not mounted: '
+                f'{problem or f"it is not in the list of Windows games, {home.path / RECORD}"}')
         return mounts
     finally:
         home.close()
@@ -466,29 +481,38 @@ def discard_partial(home, root):
         pass
 
 
-def left_inventory(home, seen):
-    """Adopted games without a native copy that bridge-games.json no longer lists."""
+def unlisted(home, seen):
+    """(id, state, problem) of each adopted game without a native copy that is not in
+    `seen`, the ids of bridge-games.json. problem: why its state.json cannot be used."""
     try:
         with home.directory(GAMES, create=False) as games:
             names = sorted(os.listdir(games))
     except FileNotFoundError:
         return
     for name in names:
-        root = f'{GAMES}/{name}'
         if name in seen or not IDENTIFIER.fullmatch(name):
             continue
-        title = name
         try:
             state = read_state(home, name)
-            if state is None or native_ready(home, root, state):
-                continue
-            title = state.get('title') or name
-            discard_partial(home, root)
-            error = ('the game is no longer in the list of Windows games; install it again in Windows, '
-                     f'or delete {home.path / root} to give it up')
         except (OSError, Refusal) as problem:
-            error = str(problem)
-        yield {'id': name, 'title': title, 'error': error}
+            yield name, {}, str(problem)
+            continue
+        if state is not None and not native_ready(home, f'{GAMES}/{name}', state):
+            yield name, state, None
+
+
+def left_inventory(home, seen):
+    """The games of unlisted() as failures of native()."""
+    for name, state, error in unlisted(home, seen):
+        root = f'{GAMES}/{name}'
+        if error is None:
+            try:
+                discard_partial(home, root)
+                error = ('the game is no longer in the list of Windows games; install it again in Windows, '
+                         f'or delete {home.path / root} to give it up')
+            except (OSError, Refusal) as problem:
+                error = str(problem)
+        yield {'id': name, 'title': state.get('title') or name, 'error': error}
 
 
 def is_opaque(path):

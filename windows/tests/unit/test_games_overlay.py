@@ -894,6 +894,99 @@ class Overlay(unittest.TestCase):
                 self.assertIn(f'fresh ann {identifier}', err)
                 self.assertIn('prepare ann', err)
 
+    def another_game(self, home):
+        """Install a second game in Windows, only in this user's inventory. Returns its id."""
+        self.writable()
+        folder = self.host / 'Games' / 'Celeste'
+        folder.mkdir()
+        (folder / 'Celeste.exe').write_bytes(b'MZ')
+        game = {**self.record['games'][0], 'title': 'Celeste', 'path': str(folder)}
+        self.inventory(home, [*self.record['games'], game])
+        return overlay.game_id(game)
+
+    def inventory(self, home, games):
+        (home / '.config/wootc/bridge-games.json').write_text(json.dumps({**self.record, 'games': games}))
+
+    def test_mount_all_reports_an_adopted_game_without_a_lower_layer(self):
+        homes = self.household('ann', 'bob')
+        good = self.another_game(homes['ann'])
+        for name, home in homes.items():
+            overlay.prepare(home, self.host, name)
+        hades = self.record['games'][0]
+        identifier = overlay.game_id(hades)
+        celeste = {**hades, 'title': 'Celeste', 'path': str(self.host / 'Games' / 'Celeste')}
+        state = homes['ann'] / overlay.GAMES / identifier / 'state.json'
+        away = self.host / 'Games' / 'Moved'
+        blocked = {'antiCheat': [{'name': 'Vanguard', 'linux': 'blocked'}]}
+        # Each case: the entry in the inventory of ann (None: not listed), whether
+        # the folder is in Windows, and what the line must say.
+        for status in ('ready', 'stale'):
+            state.write_text(json.dumps({**json.loads(state.read_text()), 'status': status}))
+            for entry, present, reason in ((hades, False, 'not a folder on the Windows drive'),
+                                           ({**hades, 'state': 'missing'}, True, 'not adoptable: missing'),
+                                           ({**hades, **blocked}, True, 'anti-cheat'),
+                                           (None, True, 'bridge-games.json')):
+                with self.subTest(status=status, reason=reason):
+                    self.inventory(homes['ann'], [g for g in (entry, *self.record['games'][1:], celeste) if g])
+                    if not present:
+                        self.game.rename(away)
+                    self.mounts.clear()
+                    result, err = self.everyone(overlay.mount_all, host=self.host, mounter=self.record_mount)
+                    if not present:
+                        away.rename(self.game)
+                    self.assertTrue(all(identifier in line and reason in line for line in err.splitlines()), err)
+                    self.assertEqual(result['mounted'], {'ann': [good], 'bob': [identifier] if present else []})
+                    self.assertEqual(result['failed'], [])
+                    # One line for each adopted game that is not mounted, and none for the others.
+                    self.assertEqual(len(err.splitlines()), 1 if present else 2, err)
+                    self.assertNotIn(good, err)
+
+    def test_mount_all_reports_every_adopted_game_when_the_inventory_is_gone(self):
+        homes = self.household('ann')
+        overlay.prepare(homes['ann'], self.host, 'ann')
+        identifier = overlay.game_id(self.record['games'][0])
+        record = homes['ann'] / '.config/wootc/bridge-games.json'
+        for content in ('[]', '{"games": [', None):
+            with self.subTest(inventory=content):
+                record.unlink() if content is None else record.write_text(content)
+                result, err = self.everyone(overlay.mount_all, host=self.host, mounter=self.record_mount)
+                self.assertEqual((result['failed'], self.mounts), ([], []))
+                self.assertEqual(len(err.splitlines()), 1, err)
+                self.assertIn(identifier, err)
+
+    def test_mount_all_reports_a_state_that_mounts_nothing(self):
+        homes = self.household('ann')
+        good = self.another_game(homes['ann'])
+        overlay.prepare(homes['ann'], self.host, 'ann')
+        identifier = overlay.game_id(self.record['games'][0])
+        state = homes['ann'] / overlay.GAMES / identifier / 'state.json'
+        # Not a JSON object: only `fresh` repairs it. Set aside with fresh: prepare is next.
+        for content, command in (('{"status": ', 'fresh'), ('[]', 'fresh'), ('{"status": "fresh"}', 'prepare ann')):
+            with self.subTest(state=content):
+                state.write_text(content)
+                result, err = self.everyone(overlay.mount_all, host=self.host, mounter=self.record_mount)
+                self.assertEqual((result['mounted'], result['failed']), ({'ann': [good]}, []))
+                self.assertEqual(len(err.splitlines()), 1, err)
+                self.assertIn(identifier, err)
+                self.assertIn(command, err)
+
+    def test_mount_all_goes_on_after_a_folder_that_cannot_be_read(self):
+        homes = self.household('ann')
+        good = self.another_game(homes['ann'])
+        overlay.prepare(homes['ann'], self.host, 'ann')
+        identifier = overlay.game_id(self.record['games'][0])
+        find = overlay.game_lower
+
+        def broken(host, game):
+            if game.get('title') == 'Hades':
+                raise OSError(errno.EIO, 'Input/output error')
+            return find(host, game)
+        with mock.patch.object(overlay, 'game_lower', broken):
+            result, err = self.everyone(overlay.mount_all, host=self.host, mounter=self.record_mount)
+        self.assertEqual((result['mounted'], result['failed']), ({'ann': [good]}, []))
+        self.assertEqual(len(err.splitlines()), 1, err)
+        self.assertIn(identifier, err)
+
     def test_mount_all_does_not_mount_or_report_a_game_with_a_native_copy(self):
         homes = self.household('ann')
         overlay.prepare(homes['ann'], self.host, 'ann')
