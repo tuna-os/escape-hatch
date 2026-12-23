@@ -91,8 +91,8 @@ type installPipelineStep struct {
 func productionInstallSteps(ctx context.Context, cfg InstallConfig, emit func(ProgressEvent)) []installPipelineStep {
 	// The code that makes a change calls this, so a step that fails before
 	// its change reports none.
-	changed := func(step string, percent float64, change string) func() {
-		return func() { emit(installHostChange(step, percent, change)) }
+	changed := func(step string, percent float64) func(string) {
+		return func(change string) { emit(installHostChange(installStepProgress(step, percent), change)) }
 	}
 	return []installPipelineStep{
 		{StepInstallerCheckingYourPC, 2, func() error { return checkSystem() }},
@@ -102,7 +102,7 @@ func productionInstallSteps(ctx context.Context, cfg InstallConfig, emit func(Pr
 			return preloadAndCheckImageHardware(ctx, cfg.ImageRef, cfg.customImageSigner(), emit)
 		}},
 		{StepInstallerPreparingWindows, 5, func() error {
-			return disableFastStartup(changed(StepInstallerPreparingWindows, 5, HostChangePower))
+			return disableFastStartup(changed(StepInstallerPreparingWindows, 5))
 		}},
 		{StepInstallerSettingThingsUp, 8, func() error { return createDirectories() }},
 		// Resolve where the user's files ACTUALLY live while Windows is still
@@ -122,7 +122,7 @@ func productionInstallSteps(ctx context.Context, cfg InstallConfig, emit func(Pr
 				if err := keepRoomRecoveryKey(state, captureBitLockerRecoveryKey, writeBitLockerKey); err != nil {
 					return err
 				}
-				if err := makeLinuxRoom(cfg.DiskSizeGB, changed(StepInstallerMakingRoomForLinux, 12, HostChangeDisk)); err != nil {
+				if err := makeLinuxRoom(cfg.DiskSizeGB, changed(StepInstallerMakingRoomForLinux, 12)); err != nil {
 					return err
 				}
 			}
@@ -140,9 +140,11 @@ func productionInstallSteps(ctx context.Context, cfg InstallConfig, emit func(Pr
 		}},
 		{StepInstallerPreparingTheStartupMenu, 55, func() error { return writeGrubConfig(cfg) }},
 		{StepInstallerGettingLinuxPrepared, 65, func() error {
-			return setupESP(cfg, changed(StepInstallerGettingLinuxPrepared, 65, HostChangeStartupFiles))
+			return setupESP(cfg, changed(StepInstallerGettingLinuxPrepared, 65))
 		}},
-		{StepInstallerMakingLinuxBootableOnYourMachine, 80, func() error { return configureBCD(cfg) }},
+		{StepInstallerMakingLinuxBootableOnYourMachine, 80, func() error {
+			return configureBCD(cfg, changed(StepInstallerMakingLinuxBootableOnYourMachine, 80))
+		}},
 		{StepInstallerSavingYourSettings, 85, func() error {
 			if err := writeVault(cfg); err != nil {
 				return err
@@ -265,7 +267,7 @@ func productionInstallSteps(ctx context.Context, cfg InstallConfig, emit func(Pr
 		{StepInstallerFinishingUp, 96, func() error {
 			// Register removal before committing the one-shot boot, so a
 			// failed registration never leaves an undiscoverable installation.
-			if err := registerUninstallEntry(); err != nil {
+			if err := registerUninstallEntry(changed(StepInstallerFinishingUp, 96)); err != nil {
 				return err
 			}
 			// Small deliberate pause so the user sees "done"

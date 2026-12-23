@@ -137,9 +137,8 @@ type ProgressEvent struct {
 	// turning uncertainty into a refusal.
 	Warnings []string `json:"warnings,omitempty"`
 	// HostChanges names what the install just changed, or began to change,
-	// outside the installation folder (HostChangeDisk, HostChangePower,
-	// HostChangeStartupFiles). The view keeps every one, so a failed install
-	// says what it really changed.
+	// outside the installation folder (a HostChange value). The view keeps
+	// every one, so a failed install says what it really changed.
 	HostChanges []string `json:"hostChanges,omitempty"`
 }
 
@@ -148,6 +147,8 @@ const (
 	HostChangeDisk         = "disk"          // drive C: shrank, or a partition was made
 	HostChangePower        = "power"         // hibernation and Fast Startup
 	HostChangeStartupFiles = "startup-files" // files on the EFI system partition
+	HostChangeStartupEntry = "startup-entry" // the boot entry and the recovery tasks that guard it
+	HostChangeAppsEntry    = "apps-entry"    // the Add/Remove Programs registry key
 )
 
 // InstallStatus is the current state of a running or completed install.

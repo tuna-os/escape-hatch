@@ -126,6 +126,7 @@ Restart when you are ready. The one-time boot starts the deployer.
 Windows remains the default after that entry expires.
 If the install fails, the app names the step that stopped and what it changed outside the installation folder.
 **Back** returns to the review page, where you can check the plan again.
+If a cancel does not finish, the install may still run. The page then keeps **Cancel** and shows no **Back** until the install stops.
 A failed install can need recovery or cleanup. A one-time entry does not guarantee every failure returns safely.
 
 <a id="3-first-boot-into-linux-phase-2"></a>

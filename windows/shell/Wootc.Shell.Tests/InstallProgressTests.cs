@@ -92,7 +92,9 @@ public sealed class InstallProgressTests
     [Theory]
     [InlineData("failure-before-changes.ndjson")]
     [InlineData("failure-before-arm.ndjson")]
+    [InlineData("failure-at-arm.ndjson")]
     [InlineData("failure-after-arm.ndjson")]
+    [InlineData("failure-at-finish.ndjson")]
     public void AFailureDropsTheNoteOfARunningInstall(string stream)
     {
         var progress = Run(stream);
@@ -109,7 +111,9 @@ public sealed class InstallProgressTests
     [Theory]
     [InlineData("failure-before-changes.ndjson", true)]
     [InlineData("failure-before-arm.ndjson", false)]
+    [InlineData("failure-at-arm.ndjson", false)]
     [InlineData("failure-after-arm.ndjson", false)]
+    [InlineData("failure-at-finish.ndjson", false)]
     public void OnlyAFailureBeforeAnyChangeSaysNothingChanged(string stream, bool nothingChanged)
     {
         var progress = Run(stream);
@@ -122,19 +126,53 @@ public sealed class InstallProgressTests
     [InlineData("Preparing Windows", "power")]
     [InlineData("Making room for Linux", "disk")]
     [InlineData("Getting Linux prepared", "startup-files")]
+    [InlineData("Making Linux bootable on your machine", "startup-entry")]
+    [InlineData("Finishing up", "apps-entry")]
     [InlineData("Getting Linux prepared", "a change from a newer engine")]
     public void EachReportedChangeEndsTheClaimThatNothingChanged(string step, string change)
     {
-        IReadOnlyList<string> Fail(bool changed)
-        {
-            var progress = new InstallProgress(Catalogue());
-            progress.Apply(new ProgressEvent { Step = step, PhaseId = step });
-            if (changed) progress.Apply(new ProgressEvent { Step = step, PhaseId = step, HostChanges = [change] });
-            progress.Apply(new ProgressEvent { Step = "error", Error = "failed" });
-            return InstallProgressText.Notes(progress, "", Brand);
-        }
-        Assert.Contains(InstallProgressText.NothingOutsideChanged, Fail(changed: false));
-        Assert.DoesNotContain(InstallProgressText.NothingOutsideChanged, Fail(changed: true));
+        Assert.Contains(InstallProgressText.NothingOutsideChanged, FailedAt(step));
+        Assert.DoesNotContain(InstallProgressText.NothingOutsideChanged, FailedAt(step, change));
+    }
+
+    private static IReadOnlyList<string> FailedAt(string step, params string[] changes)
+    {
+        var progress = new InstallProgress(Catalogue());
+        progress.Apply(new ProgressEvent { Step = step, PhaseId = step });
+        foreach (string change in changes) progress.Apply(new ProgressEvent { Step = step, PhaseId = step, HostChanges = [change] });
+        progress.Apply(new ProgressEvent { Step = "error", Error = "failed" });
+        return InstallProgressText.Notes(progress, "", Brand);
+    }
+
+    // The disk or the startup files can be half changed, and nobody observed
+    // the files after that. Only the power settings and the entry in the
+    // list of apps leave them alone for sure.
+    [Theory]
+    [InlineData(true, "power")]
+    [InlineData(true, "apps-entry", "power")]
+    [InlineData(false, "disk")]
+    [InlineData(false, "apps-entry", "power", "disk")]
+    [InlineData(false, "startup-files")]
+    [InlineData(false, "startup-entry")]
+    [InlineData(false, "a change from a newer engine")]
+    public void NoTextClaimsUnharmedFilesAfterAChangeThatMayBePartial(bool claimed, params string[] changes) =>
+        Assert.Equal(claimed, FailedAt("Downloading Linux", changes).Any(note => note.Contains("unharmed", StringComparison.OrdinalIgnoreCase)));
+
+    // Each change has words of its own: a failure at the startup entry and
+    // one at the end name the entry and the list of apps too.
+    [Fact]
+    public void AFailureNamesEveryReportedChange()
+    {
+        string[] changes = ["disk", "power", "startup-files", "startup-entry", "apps-entry", "a change from a newer engine"];
+        Assert.Equal(changes.Length, changes.Select(change => FailedAt("Finishing up", change)[1]).Distinct().Count());
+        string Calm(string stream) => InstallProgressText.Notes(Run(stream), "", Brand)[1];
+        Assert.Equal(new[] { "apps-entry", "power", "startup-files", "startup-entry" }, Run("failure-at-arm.ndjson").HostChanges);
+        Assert.False(Run("failure-at-arm.ndjson").PastArm);
+        Assert.Contains("startup entry", Calm("failure-at-arm.ndjson"));
+        Assert.Contains("startup entry", Calm("failure-at-finish.ndjson"));
+        foreach (string stream in new[] { "failure-at-arm.ndjson", "failure-at-finish.ndjson" })
+            Assert.Contains("list of apps", Calm(stream));
+        Assert.DoesNotContain("startup entry", Calm("failure-before-arm.ndjson"));
     }
 
     [Fact]

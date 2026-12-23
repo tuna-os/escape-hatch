@@ -247,12 +247,15 @@ func headlessInstall(args []string) int {
 		return 1
 	}
 
+	newLine := newProgressLine()
 	err = headlessInstallEngine().Run(ctx, cfg, func(e ProgressEvent) {
 		if e.Error != "" {
 			fmt.Fprintf(os.Stderr, "[wootc %3.0f%%] ERROR %s: %s\n", e.Percent, e.Step, e.Error)
 			return
 		}
-		fmt.Printf("[wootc %3.0f%%] %s\n", e.Percent, e.Message)
+		if newLine(e) {
+			fmt.Printf("[wootc %3.0f%%] %s\n", e.Percent, e.Message)
+		}
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "install failed: %v\n", err)

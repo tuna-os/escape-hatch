@@ -28,6 +28,14 @@ public sealed class InstallGate : IAsyncDisposable
     public event Action? Changed;
     public string Reason { get; private set; } = "";
     public NativeInstallGrant? Grant { get; private set; }
+    // An error event, or the engine's own status, said that the confirmed
+    // install stopped. A cancel that did not finish says neither.
+    private bool stopped;
+    // The install failed and nothing runs any more: Back leaves it.
+    public bool CanLeaveFailure { get { lock (stateLock) return state == InstallGateState.Failed && Progress is not null && stopped; } }
+    // The cancel did not finish, so the install may still run in this session.
+    public bool CancelUnfinished { get { lock (stateLock) return state == InstallGateState.Failed && Progress is not null && !stopped; } }
+    public bool CanCancel => State == InstallGateState.Started || CancelUnfinished;
     public bool CanInstall => State == InstallGateState.Granted && Grant is not null;
     private DateTimeOffset checkStarted;
     // How long the engine has been checking the current plan, or null when no
@@ -50,7 +58,7 @@ public sealed class InstallGate : IAsyncDisposable
         if (!await gate.WaitAsync(0, cancellationToken)) return;
         try
         {
-            if (State is not (InstallGateState.Idle or InstallGateState.Granted or InstallGateState.Refused or InstallGateState.Failed or InstallGateState.Cancelled)) return;
+            if (State is not (InstallGateState.Idle or InstallGateState.Granted or InstallGateState.Refused or InstallGateState.Failed or InstallGateState.Cancelled) || CancelUnfinished) return;
             await CloseSessionAsync();
             Progress = null;
             checkStarted = time.GetUtcNow();
@@ -115,6 +123,7 @@ public sealed class InstallGate : IAsyncDisposable
             if (!CanInstall || session is null) throw new InvalidOperationException("No granted install plan");
             var progress = new InstallProgress(steps);
             Progress = progress;
+            stopped = false;
             State = InstallGateState.Confirming;
             session.ProgressReceived += OnProgress;
             try
@@ -140,8 +149,10 @@ public sealed class InstallGate : IAsyncDisposable
     {
         lock (stateLock)
         {
-            if (Progress is null || state is not (InstallGateState.Confirming or InstallGateState.Started or InstallGateState.Cancelling)) return;
+            // An install that a cancel did not stop still reports its end.
+            if (Progress is null || !(state is InstallGateState.Confirming or InstallGateState.Started or InstallGateState.Cancelling || CancelUnfinished)) return;
             Progress.Apply(update);
+            if (Progress.Error is not null) stopped = true;
             if (Progress.Done && state != InstallGateState.Cancelling) state = InstallGateState.Finished;
             else if (Progress.Error is { } error && state != InstallGateState.Cancelling) { state = InstallGateState.Failed; Reason = error; }
         }
@@ -150,13 +161,14 @@ public sealed class InstallGate : IAsyncDisposable
 
     // Cancel goes through the install session; the session stays open until
     // the engine reports the install stopped, because closing it is itself a
-    // cancellation request that must not race the first one.
+    // cancellation request that must not race the first one. A cancel that did
+    // not finish keeps the session too, and can be asked for again.
     public async Task CancelAsync(CancellationToken cancellationToken = default)
     {
         await gate.WaitAsync(cancellationToken);
         try
         {
-            if (State != InstallGateState.Started || session is null) return;
+            if (!CanCancel || session is null) return;
             State = InstallGateState.Cancelling;
             Changed?.Invoke();
             try
@@ -165,14 +177,19 @@ public sealed class InstallGate : IAsyncDisposable
                 using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 deadline.CancelAfter(TimeSpan.FromMinutes(5));
                 while ((await session.GetInstallStatusAsync(deadline.Token)).Running) await Task.Delay(500, deadline.Token);
+                lock (stateLock) stopped = true;
                 session.ProgressReceived -= OnProgress;
                 await CloseSessionAsync();
                 State = InstallGateState.Cancelled;
             }
             catch (Exception error)
             {
-                State = InstallGateState.Failed;
-                Reason = error.Message;
+                lock (stateLock)
+                {
+                    // The install can end before the cancel reaches it.
+                    if (Progress is { Done: true } && !stopped) state = InstallGateState.Finished;
+                    else { state = InstallGateState.Failed; Reason = error is OperationCanceledException ? "The installation did not stop in time." : error.Message; }
+                }
             }
         }
         finally { gate.Release(); }
@@ -186,7 +203,7 @@ public sealed class InstallGate : IAsyncDisposable
         await gate.WaitAsync();
         try
         {
-            if (State != InstallGateState.Failed) return;
+            if (!CanLeaveFailure) return;
             if (session is not null) session.ProgressReceived -= OnProgress;
             string? cleanup = await CloseSessionAfterFailureAsync();
             Progress = null;

@@ -50,7 +50,7 @@ func writeGrubConfig(cfg InstallConfig) error {
 
 // changed is called just before the first write to the ESP: every guard above
 // it can still refuse with nothing changed.
-func setupESP(cfg InstallConfig, changed func()) error {
+func setupESP(cfg InstallConfig, changed func(string)) error {
 	espPath, err := findESP()
 	if err != nil {
 		return err
@@ -69,7 +69,7 @@ func setupESP(cfg InstallConfig, changed func()) error {
 // BCD → EFI\fedora\shimx64.efi (MS-signed) → grubx64.efi (embedded prefix
 // \EFI\fedora) → grub.cfg → deployer kernel+initramfs on the ESP (the
 // signed GRUB cannot read NTFS, so the pair must live on FAT32).
-func setupSignedChain(espPath string, cfg InstallConfig, changed func()) error {
+func setupSignedChain(espPath string, cfg InstallConfig, changed func(string)) error {
 	installDir := filepath.Join(wootcDir(), "install")
 	fedoraEFI := filepath.Join(espPath, "EFI", "fedora")
 	wootcEFI := filepath.Join(espPath, "EFI", "wootc")
@@ -148,7 +148,7 @@ func setupSignedChain(espPath string, cfg InstallConfig, changed func()) error {
 		}
 	}
 
-	changed()
+	changed(HostChangeStartupFiles)
 	for _, dir := range []string{fedoraEFI, wootcEFI} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return err
@@ -257,7 +257,7 @@ func setupSignedChain(espPath string, cfg InstallConfig, changed func()) error {
 	return nil
 }
 
-func setupSystemdBoot(espPath string, cfg InstallConfig, changed func()) error {
+func setupSystemdBoot(espPath string, cfg InstallConfig, changed func(string)) error {
 	asset, err := systemdBootAsset()
 	if err != nil {
 		return err
@@ -304,7 +304,7 @@ func setupSystemdBoot(espPath string, cfg InstallConfig, changed func()) error {
 	}
 
 	sdEFI := filepath.Join(espPath, "EFI", "systemd")
-	changed()
+	changed(HostChangeStartupFiles)
 	if err := os.MkdirAll(sdEFI, 0o755); err != nil {
 		return err
 	}
@@ -438,7 +438,8 @@ func backupBCD() error {
 // The one-shot that makes it boot is set later by armBootChain, the last
 // change before reboot, so an interruption anywhere in between returns to
 // Windows. Any failure here rolls back what this step changed.
-func configureBCD(cfg InstallConfig) error {
+// changed is called just before the recovery tasks and the entry are made.
+func configureBCD(cfg InstallConfig, changed func(string)) error {
 	var efiRelPath string
 
 	switch cfg.Bootloader {
@@ -576,6 +577,7 @@ func configureBCD(cfg InstallConfig) error {
 	// Windows start (bootTxnStartupAction). A task conflict or an
 	// unobservable registration is fatal: continuing would create a boot
 	// chain with no trusted recovery guard.
+	changed(HostChangeStartupEntry)
 	if err := registerRecoveryTasks(installExe); err != nil {
 		_ = unregisterRecoveryTasks()
 		return fmt.Errorf("registering recovery tasks before boot transaction: %w", err)

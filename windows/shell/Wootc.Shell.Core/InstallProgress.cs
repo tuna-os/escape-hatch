@@ -102,6 +102,18 @@ public static class InstallProgressText
     public static string FailedStep(InstallProgress progress) => progress.LastStepLabel.Length == 0
         ? "The installation stopped" : $"The installation stopped at this step: {progress.LastStepLabel}";
 
+    // The title, the step line and the message of the progress page. After a
+    // cancel that did not finish, the install may still run: nothing here
+    // says that it stopped.
+    public static (string Title, string Step, string Message) Head(InstallGate gate, Branding brand, ConfigurationImage? image = null)
+    {
+        var progress = gate.Progress ?? throw new ArgumentException("No install to show", nameof(gate));
+        // The notes show the error of a failed install.
+        if (gate.CanLeaveFailure) return (FailedTitle(brand, image), FailedStep(progress), "");
+        if (gate.CancelUnfinished) return ("The cancellation did not finish", progress.StepLabel, "The installation may still be running. Keep this window open, or cancel again.");
+        return (Title(brand, image), progress.StepLabel, progress.Message);
+    }
+
     public static string BitLockerKeyCopy(string storageDrive, Branding brand) =>
         $"A copy of your recovery key is stored at {(storageDrive.Length != 0 ? storageDrive : "C")}:\\wootc\\install, readable only by administrators, until Linux first starts. Linux then moves it into its own disk and seals it to this PC, so it can reach your files on every boot. Deleting your Linux data when you uninstall {brand.ProductName} erases it.";
 
@@ -114,29 +126,39 @@ public static class InstallProgressText
     public const string DiskChange = "disk";
     public const string PowerChange = "power";
     public const string StartupFilesChange = "startup-files";
+    public const string StartupEntryChange = "startup-entry";
+    public const string AppsEntryChange = "apps-entry";
 
     private static string ChangeLabel(string change) => change switch
     {
         DiskChange => "the space on drive C:",
         PowerChange => "hibernation and Fast Startup",
         StartupFilesChange => "the startup files on the EFI system partition",
+        StartupEntryChange => "the one-time startup entry and the tasks that guard it",
+        AppsEntryChange => "the entry in the Windows list of apps",
         _ => "other Windows settings",
     };
 
     // What is true after a failure. Only the engine's own reports decide
-    // whether something outside the installation folder changed (#614): the
-    // startup entry is the last such change, not the first.
-    public static string ErrorCalm(bool pastArm, IReadOnlyList<string> hostChanges)
+    // what is said to have changed (#614). A disk or startup change can be
+    // partial and is not observed again, so only the changes known to leave
+    // the files and the startup alone keep the claim that they are unharmed.
+    public static string ErrorCalm(IReadOnlyList<string> hostChanges)
     {
-        if (!pastArm && hostChanges.Count == 0) return NothingOutsideChanged;
-        var lines = new List<string> { "Your files are unharmed and Windows stays your default system." };
-        if (hostChanges.Count != 0)
-            lines.Add($"The app changed, or started to change, this outside the installation folder: {string.Join("; ", hostChanges.Select(ChangeLabel).Distinct())}.");
-        if (pastArm) lines.Add("The one-time startup entry has been removed again.");
-        // The engine refuses a second change to the space on C: until the first is given back.
-        lines.Add(hostChanges.Contains(DiskChange, StringComparer.Ordinal)
-            ? "Before you try again, remove this installation and choose to give the space back to Windows."
-            : "You can safely close this and try again.");
+        if (hostChanges.Count == 0) return NothingOutsideChanged;
+        bool disk = hostChanges.Contains(DiskChange, StringComparer.Ordinal);
+        bool harmless = hostChanges.All(change => change is PowerChange or AppsEntryChange);
+        var lines = new List<string>();
+        if (harmless) lines.Add("Your files are unharmed and Windows stays your default system.");
+        lines.Add($"The app changed, or started to change, this outside the installation folder: {string.Join("; ", hostChanges.Select(ChangeLabel).Distinct())}.");
+        if (disk) lines.Add("Drive C: may be partly resized, and BitLocker on it may be paused until the next restart.");
+        if (hostChanges.Contains(StartupEntryChange, StringComparer.Ordinal))
+            lines.Add("After a failure the app removes the startup entry again. If that does not work, it tries again the next time Windows starts.");
+        // The engine refuses a second change to the space on C: until the first
+        // is given back, and a new install over old startup files is unproven.
+        lines.Add(harmless ? "You can safely close this and try again."
+            : disk ? "Before you try again, remove this installation. If the app offers to give the space back to Windows, accept it."
+            : "Before you try again, remove this installation.");
         return string.Join(" ", lines);
     }
 
@@ -152,7 +174,7 @@ public static class InstallProgressText
     public static IReadOnlyList<string> Notes(InstallProgress progress, string storageDrive, Branding brand, bool keyStaged = true, string? failure = null)
     {
         var lines = new List<string>();
-        if (progress.Error is { } error) { lines.Add(ErrorLine(error)); lines.Add(ErrorCalm(progress.PastArm, progress.HostChanges)); }
+        if (progress.Error is { } error) { lines.Add(ErrorLine(error)); lines.Add(ErrorCalm(progress.HostChanges)); }
         else if (failure is not null) lines.Add(ErrorLine(failure));
         foreach (string warning in progress.Warnings) lines.Add("Hardware compatibility warning: " + warning);
         if (progress.Step == InstallProgress.BitLockerStep && keyStaged) lines.Add(BitLockerKeyCopy(storageDrive, brand));

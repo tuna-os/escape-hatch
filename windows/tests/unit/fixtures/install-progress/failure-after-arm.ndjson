@@ -1,6 +1,7 @@
 {"jsonrpc":"2.0","method":"install:progress","params":{"phaseId":"Checking your PC","step":"Checking your PC","message":"Checking your PC…","percent":5,"done":false}}
 {"jsonrpc":"2.0","method":"install:progress","params":{"phaseId":"Downloading your Linux system","step":"Downloading your Linux system","message":"Downloading your Linux system…","percent":10,"done":false}}
 {"jsonrpc":"2.0","method":"install:progress","params":{"phaseId":"Preparing Windows","step":"Preparing Windows","message":"Preparing Windows…","percent":15,"done":false}}
+{"jsonrpc":"2.0","method":"install:progress","params":{"phaseId":"Preparing Windows","step":"Preparing Windows","message":"Preparing Windows…","percent":15,"done":false,"hostChanges":["apps-entry"]}}
 {"jsonrpc":"2.0","method":"install:progress","params":{"phaseId":"Preparing Windows","step":"Preparing Windows","message":"Preparing Windows…","percent":15,"done":false,"hostChanges":["power"]}}
 {"jsonrpc":"2.0","method":"install:progress","params":{"phaseId":"Setting things up","step":"Setting things up","message":"Setting things up…","percent":20,"done":false}}
 {"jsonrpc":"2.0","method":"install:progress","params":{"phaseId":"Finding your files","step":"Finding your files","message":"Finding your files…","percent":26,"done":false}}
@@ -10,5 +11,6 @@
 {"jsonrpc":"2.0","method":"install:progress","params":{"phaseId":"Getting Linux prepared","step":"Getting Linux prepared","message":"Getting Linux prepared…","percent":47,"done":false}}
 {"jsonrpc":"2.0","method":"install:progress","params":{"phaseId":"Getting Linux prepared","step":"Getting Linux prepared","message":"Getting Linux prepared…","percent":47,"done":false,"hostChanges":["startup-files"]}}
 {"jsonrpc":"2.0","method":"install:progress","params":{"phaseId":"Making Linux bootable on your machine","step":"Making Linux bootable on your machine","message":"Making Linux bootable on your machine…","percent":52,"done":false}}
+{"jsonrpc":"2.0","method":"install:progress","params":{"phaseId":"Making Linux bootable on your machine","step":"Making Linux bootable on your machine","message":"Making Linux bootable on your machine…","percent":52,"done":false,"hostChanges":["startup-entry"]}}
 {"jsonrpc":"2.0","method":"install:progress","params":{"phaseId":"Saving your settings","step":"Saving your settings","message":"Saving your settings…","percent":57,"done":false}}
 {"jsonrpc":"2.0","method":"install:progress","params":{"step":"error","message":"public synthetic step failure","percent":0,"done":false,"error":"public synthetic step failure"}}

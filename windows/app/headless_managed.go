@@ -390,12 +390,15 @@ func managedInstall(ctx context.Context, d managedDeps, flags managedInstallFlag
 		return r, exitManagedNotEligible, reasons[0].Message
 	}
 
+	newLine := newProgressLine()
 	err = d.run(ctx, cfg, func(e ProgressEvent) {
 		if e.Error != "" {
 			fmt.Fprintf(out, "[%3.0f%%] ERROR %s: %s\n", e.Percent, e.Step, e.Error)
 			return
 		}
-		fmt.Fprintf(out, "[%3.0f%%] %s\n", e.Percent, e.Message)
+		if newLine(e) {
+			fmt.Fprintf(out, "[%3.0f%%] %s\n", e.Percent, e.Message)
+		}
 	})
 	if err != nil {
 		code := "install-failed"

@@ -84,15 +84,18 @@ func TestNativeInstallProgressRecordedStreams(t *testing.T) {
 	}
 	// The changes outside the installation folder that each step reports, as
 	// productionInstallSteps does.
+	hostChanges := map[string][]string{
+		StepInstallerPreparingWindows:                 {HostChangeAppsEntry, HostChangePower},
+		StepInstallerGettingLinuxPrepared:             {HostChangeStartupFiles},
+		StepInstallerMakingLinuxBootableOnYourMachine: {HostChangeStartupEntry},
+		StepInstallerFinishingUp:                      {HostChangeAppsEntry},
+	}
 	changedUpTo := func(last string) []ProgressEvent {
 		var events []ProgressEvent
 		for _, event := range upTo(last) {
 			events = append(events, event)
-			switch event.Step {
-			case StepInstallerPreparingWindows:
-				events = append(events, installHostChange(event.Step, event.Percent, HostChangePower))
-			case StepInstallerGettingLinuxPrepared:
-				events = append(events, installHostChange(event.Step, event.Percent, HostChangeStartupFiles))
+			for _, change := range hostChanges[event.Step] {
+				events = append(events, installHostChange(event, change))
 			}
 		}
 		return events
@@ -102,6 +105,8 @@ func TestNativeInstallProgressRecordedStreams(t *testing.T) {
 		"success.ndjson":                append(upTo(""), installDoneEvent()),
 		"failure-before-changes.ndjson": append(changedUpTo(StepInstallerDownloadingYourLinuxSystem), installFailureEvent(failure)),
 		"failure-before-arm.ndjson":     append(changedUpTo(StepInstallerDownloadingLinux), installFailureEvent(failure)),
+		"failure-at-arm.ndjson":         append(changedUpTo(StepInstallerMakingLinuxBootableOnYourMachine), installFailureEvent(failure)),
+		"failure-at-finish.ndjson":      append(changedUpTo(StepInstallerFinishingUp), installFailureEvent(failure)),
 		"failure-after-arm.ndjson":      append(changedUpTo(StepInstallerSavingYourSettings), installFailureEvent(failure)),
 	}
 	for name, events := range streams {

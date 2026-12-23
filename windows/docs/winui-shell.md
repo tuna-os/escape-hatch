@@ -863,8 +863,9 @@ Notifications omit `id`. Install progress carries `ProgressEvent`:
 
 `phaseId`, `error` and `hostChanges` may be absent. `hostChanges` names what the
 install just changed, or began to change, outside the installation folder:
-`disk`, `power` or `startup-files`. The shell keeps every one, and a failed install
-says that nothing else changed only when there was none. The example is a shape illustration, not
+`disk`, `power`, `startup-files`, `startup-entry` or `apps-entry`. Such an event
+repeats the step, the message and the percent on screen. The shell keeps every one, and a failed install
+says that nothing outside the folder changed only when there was none. The example is a shape illustration, not
 an observed run. `vm:progress` carries `VMEvent` (`stage:string`,
 `percent:number`, `message:string`). A progress
 percentage, helper exit or active QEMU process does not establish login,

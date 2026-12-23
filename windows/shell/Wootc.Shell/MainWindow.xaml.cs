@@ -992,15 +992,12 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         var image = configuration?.Images.FirstOrDefault(candidate => candidate.ImageRef == grant?.ImageRef);
         if (installing)
         {
-            bool failed = MigrateFlow.CanLeaveProgress(state);
-            ProgressTitle.Text = failed ? InstallProgressText.FailedTitle(brand, image) : InstallProgressText.Title(brand, image);
+            bool failed = installGate.CanLeaveFailure;
+            (ProgressTitle.Text, ProgressStep.Text, ProgressMessage.Text) = InstallProgressText.Head(installGate, brand, image);
             ProgressSubtitle.Text = InstallProgressText.Subtitle(image);
-            ProgressStep.Text = failed ? InstallProgressText.FailedStep(progress) : progress.StepLabel;
-            // The notes show the error of a failed install.
-            ProgressMessage.Text = failed ? "" : progress.Message;
             InstallProgressBar.Value = progress.Percent;
             ProgressNotes.Children.Clear();
-            var notes = InstallProgressText.Notes(progress, grant?.StorageDrive ?? "", brand, string.IsNullOrEmpty(grant?.WindowsDriveClosed), failed ? installGate.Reason : null);
+            var notes = InstallProgressText.Notes(progress, grant?.StorageDrive ?? "", brand, string.IsNullOrEmpty(grant?.WindowsDriveClosed), state == InstallGateState.Failed ? installGate.Reason : null);
             for (int index = 0; index < notes.Count; index++)
             {
                 var note = new TextBlock { Text = notes[index], TextWrapping = TextWrapping.Wrap };
@@ -1019,13 +1016,14 @@ public sealed partial class MainWindow : Window, IE2EDriveView
                 AutomationProperties.SetHelpText(item, step.State.ToString());
                 ProgressSteps.Children.Add(item);
             }
-            // Back takes the place of Cancel, and its keyboard focus.
+            // Back takes the place of Cancel, and its keyboard focus, once the
+            // install stopped. Until then Cancel stays (InstallGate.CanCancel).
             bool moveFocus = failed && ProgressBackButton.Visibility != Visibility.Visible && shownPage == MigratePage.Progress && !FocusInDetails();
             Show(ProgressBackButton, failed);
             ProgressBackButton.IsEnabled = failed;
             if (moveFocus) ProgressBackButton.Focus(FocusState.Programmatic);
             Show(CancelInstallButton, !failed);
-            CancelInstallButton.IsEnabled = state == InstallGateState.Started;
+            CancelInstallButton.IsEnabled = installGate.CanCancel;
         }
         if (finished)
         {

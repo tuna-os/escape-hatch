@@ -977,9 +977,8 @@ public class ProgressEvent
 
     /// <summary>
     /// HostChanges names what the install just changed, or began to change,
-    /// outside the installation folder (HostChangeDisk, HostChangePower,
-    /// HostChangeStartupFiles). The view keeps every one, so a failed install
-    /// says what it really changed.
+    /// outside the installation folder (a HostChange value). The view keeps
+    /// every one, so a failed install says what it really changed.
     /// </summary>
     [JsonPropertyName("hostChanges")]
     public List<string>? HostChanges { get; set; }

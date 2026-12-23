@@ -5,6 +5,8 @@ package main
 import (
 	"context"
 	"os"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -72,16 +74,18 @@ func TestInstallProgressNeverGoesBackwards(t *testing.T) {
 }
 
 // A failed install says what it changed outside the installation folder
-// (#614), so each step reports its change before a later step can fail.
+// (#614), so each step reports its changes before a later step can fail.
 func TestInstallStepsReportTheirHostChanges(t *testing.T) {
 	var events []ProgressEvent
 	steps := productionInstallSteps(context.Background(), InstallConfig{}, func(e ProgressEvent) { events = append(events, e) })
-	want := map[string]string{
-		StepInstallerPreparingWindows:     HostChangePower,
-		StepInstallerGettingLinuxPrepared: HostChangeStartupFiles,
+	want := map[string][]string{
+		StepInstallerPreparingWindows:                 {HostChangeAppsEntry, HostChangePower},
+		StepInstallerGettingLinuxPrepared:             {HostChangeStartupFiles},
+		StepInstallerMakingLinuxBootableOnYourMachine: {HostChangeStartupEntry},
+		StepInstallerFinishingUp:                      {HostChangeAppsEntry},
 	}
 	for _, step := range steps {
-		change, ok := want[step.name]
+		changes, ok := want[step.name]
 		if !ok {
 			continue
 		}
@@ -89,16 +93,38 @@ func TestInstallStepsReportTheirHostChanges(t *testing.T) {
 		if err := step.fn(); err != nil {
 			t.Fatal(err)
 		}
-		if len(events) != 1 || len(events[0].HostChanges) != 1 || events[0].HostChanges[0] != change {
-			t.Errorf("%s reported %+v, want the change %q", step.name, events, change)
+		var got []string
+		for _, event := range events {
+			got = append(got, event.HostChanges...)
+			// The report leaves the progress view as the step's start set it.
+			shown := installStepProgress(step.name, step.percent)
+			if event.Step != shown.Step || event.PhaseID != shown.PhaseID || event.Percent != shown.Percent || event.Message != shown.Message {
+				t.Errorf("%s moved the progress view to %+v, want %+v", step.name, event, shown)
+			}
 		}
-		if len(events) == 1 && (events[0].Step != step.name || events[0].Percent != step.percent) {
-			t.Errorf("%s moved the progress view to %q at %v%%", step.name, events[0].Step, events[0].Percent)
+		if !slices.Equal(got, changes) {
+			t.Errorf("%s reported %v, want %v", step.name, got, changes)
 		}
 		delete(want, step.name)
 	}
 	if len(want) != 0 {
 		t.Errorf("steps not found: %v", want)
+	}
+}
+
+// The new drive is made while "Checking your PC" runs, and its shrink takes
+// minutes: the change report must not put that step's own message back.
+func TestTheNewDriveReportKeepsItsMessage(t *testing.T) {
+	shown := newVolumeProgress(40)
+	reported := installHostChange(shown, HostChangeDisk)
+	if !slices.Equal(reported.HostChanges, []string{HostChangeDisk}) {
+		t.Errorf("reported %v", reported.HostChanges)
+	}
+	if reported.Message != shown.Message || reported.Percent != shown.Percent || reported.Step != shown.Step || reported.PhaseID != shown.PhaseID {
+		t.Errorf("the report replaced %+v with %+v", shown, reported)
+	}
+	if reported.Message == installStepProgress(reported.Step, 1).Message || !strings.Contains(reported.Message, "40") {
+		t.Errorf("the message does not name the new drive: %q", reported.Message)
 	}
 }
 

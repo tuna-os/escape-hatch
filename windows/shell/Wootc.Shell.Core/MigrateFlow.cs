@@ -56,10 +56,6 @@ public static class MigrateFlow
         return view.Requested is MigratePage.Apps or MigratePage.Account or MigratePage.Review ? view.Requested : MigratePage.System;
     }
 
-    // A failed install leaves the progress page with Back
-    // (InstallGate.LeaveFailureAsync); a running one has only Cancel.
-    public static bool CanLeaveProgress(InstallGateState gate) => gate == InstallGateState.Failed;
-
     // The page that opens the window. An accepted link and the E2E drive have already
     // chosen the mode.
     public static MigratePage First(bool modeChosen) => modeChosen ? MigratePage.System : MigratePage.Mode;

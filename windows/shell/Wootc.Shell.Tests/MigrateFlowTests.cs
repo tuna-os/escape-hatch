@@ -85,17 +85,6 @@ public sealed class MigrateFlowTests
         Assert.Equal(MigratePage.System, MigrateFlow.AfterRead(MigratePage.System, installationFound: true));
     }
 
-    // #614: a failure before and after each change shows on the progress page,
-    // which Back leaves for the review page.
-    [Fact]
-    public void OnlyAFailedInstallCanLeaveTheProgressPage()
-    {
-        foreach (var gate in Enum.GetValues<InstallGateState>())
-            Assert.Equal(gate == InstallGateState.Failed, MigrateFlow.CanLeaveProgress(gate));
-        Assert.Equal(MigratePage.Progress, MigrateFlow.Page(View(gate: InstallGateState.Failed, progress: true, requested: MigratePage.Review)));
-        Assert.Equal(MigratePage.Review, MigrateFlow.Page(View(gate: InstallGateState.Idle, progress: false, requested: MigratePage.Review)));
-    }
-
     [Fact]
     public void TheInstallOfThisSessionKeepsItsPagesWithoutTheStartupConnection()
     {
