@@ -342,7 +342,11 @@ sleep() { :; }
 qga_probe() { return 0; }
 qga_read() {
     case "$1" in
-        *e2e-drive-state.json) [ -n "${STATE:-}" ] || return 1; printf "%s" "$STATE" ;;
+        *e2e-drive-state.json)
+            [ -n "${STATE:-}" ] || return 1
+            # LIVE: the engine still writes a new report on every pass.
+            [ -z "${LIVE:-}" ] || { printf "%s" "${STATE/checking/checking $passes}"; return 0; }
+            printf "%s" "$STATE" ;;
         *e2e-engine-exit.json)
             echo RECORD >> "$CALLS"
             case "${RECORD:--}" in -) return 1 ;; "!") return 42 ;; esac
@@ -377,6 +381,7 @@ exit_record() {
 
 # Run 51102368044 waited 30 minutes on a report from the start of the plan
 # check: the engine that refused had taken the drive channel with it.
+# A new report is read first, so a report that stays the same costs one pass.
 @test "a recorded engine refusal ends the drive loop at once with its text" {
     # An administrator's engine is shared too (#627).
     for run in "true $(drive_report launchpad false)" "true " "false $(drive_report launchpad false)" "false "; do
@@ -384,7 +389,9 @@ exit_record() {
         [ "$status" -eq 1 ]
         [[ "$output" != *ABORTED* && "$output" != *CONTINUED* && "$output" != *INFRA* ]]
         [[ "$output" != *'wootc-test-123!'* ]]
-        [ "$(grep -c '^PASS$' "$CALLS")" -eq 1 ]
+        passes=2; [ -n "${run#* }" ] || passes=1
+        [ "$(grep -c '^PASS$' "$CALLS")" -eq "$passes" ]
+        [ "$(grep -c '^RECORD$' "$CALLS")" -eq 1 ]
         [[ "$(grep '^PRODUCT' <<< "$output")" == *plan-refused*'no room 5%'*'(removed)'* ]]
         [ "$(grep -c '^::' <<< "$output")" -eq 1 ]
         [[ "$(grep '^::warning::' <<< "$output")" == *plan-refused*'no room 5%25'*'(removed)'* ]]
@@ -396,7 +403,7 @@ exit_record() {
 @test "a recorded connection failure ends the drive loop with its stage" {
     drive_loop STATE="$(drive_report launchpad false)" RECORD="$(exit_record handshake 'pipe broke')" PASSES=9
     [ "$status" -eq 1 ]
-    [ "$(grep -c '^PASS$' "$CALLS")" -eq 1 ]
+    [ "$(grep -c '^PASS$' "$CALLS")" -eq 2 ]
     [[ "$(grep '^PRODUCT' <<< "$output")" == *handshake*'pipe broke'* ]]
 }
 
@@ -419,6 +426,18 @@ exit_record() {
     [ "$(grep -c '^PASS$' "$CALLS")" -eq 3 ]
     [[ "$output" != *PRODUCT* ]]
     [[ "$(grep '^::warning::GUI drive timeout:' <<< "$output")" == *'engine exit record'*ready* ]]
+}
+
+# A new report came over the drive channel, so the engine that would write the
+# record still runs. Reading the record then is one guest call per pass for nothing.
+@test "a report that still changes costs no read of the exit record" {
+    for user in true false; do
+        drive_loop STANDARD_USER="$user" LIVE=1 STATE="$(drive_report launchpad false)" RECORD="$(exit_record ready '')" PASSES=4
+        [ "$status" -eq 1 ]
+        [ "$(grep -c '^PASS$' "$CALLS")" -eq 4 ]
+        [ "$(grep -c '^RECORD$' "$CALLS")" -eq 0 ]
+        [[ "$(grep '^::warning::GUI drive timeout:' <<< "$output")" == *'engine exit record not read'* ]]
+    done
 }
 
 @test "the done screen wins over an exit record" {

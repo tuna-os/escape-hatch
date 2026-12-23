@@ -77,7 +77,7 @@ wootc_report_drive_timeout() {
     if [ "${STANDARD_USER:-false}" = true ]; then
         line+="; UAC prompts=${STANDARD_USER_PROMPTS:-0}; shell-medium=${GUI_NATIVE_SHELL_UNELEVATED_PROVEN:-false}; engine-elevated=${GUI_NATIVE_ENGINE_ELEVATED_PROVEN:-false}"
     fi
-    line+="; engine exit record ${GUI_NATIVE_EXIT_RECORD:-absent}"
+    line+="; engine exit record ${GUI_NATIVE_EXIT_RECORD:-not read}"
     printf '::warning::GUI drive timeout: %s\n' "$line"
 }
 

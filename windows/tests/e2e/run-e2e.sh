@@ -3580,7 +3580,7 @@ Write-Output 'gui-install-directive-written'" 2>/dev/null); then
     #
     # So: keep the last state we actually saw, log every screen transition, and
     # when reads come back empty, probe QGA liveness and say which one broke.
-    local drive_deadline drive_state="" driven=false
+    local drive_deadline drive_state="" last_report="" driven=false
     local last_good="" last_screen="" last_hint="" last_step="" empty_reads=0 total_empty=0 blocked_reads=0
     local dead_app_checks=0
     # One reconnect cycle per run, not per stall: the second time the channel
@@ -3623,9 +3623,12 @@ Write-Output 'gui-install-directive-written'" 2>/dev/null); then
         # The shared engine takes the drive channel with it when its install
         # session ends, so the last report goes stale. Its own
         # record says why: stop on a refusal or a failure (run 51102368044
-        # waited 30 minutes). gui-drive-receipt.py writes canonical JSON, so
-        # this text can only be the screen field.
-        if [[ "$drive_state" != *'"screen":"done"'* ]] && ! gui_native_exit_record_ok; then
+        # waited 30 minutes). A new report came through that engine, so the
+        # record is read only when there is none. gui-drive-receipt.py writes
+        # canonical JSON, so this text can only be the screen field.
+        if [ -n "$drive_state" ] && [ "$drive_state" != "$last_report" ]; then
+            last_report="$drive_state"
+        elif [[ "$drive_state" != *'"screen":"done"'* ]] && ! gui_native_exit_record_ok; then
             # Firmware db cell 'none': the refused plan is the pass.
             if [ "$FIRMWARE_DB" = none ] && [ "$GUI_NATIVE_EXIT_STAGE" = plan-refused ]; then
                 secure_boot_refusal_verdict "$GUI_NATIVE_EXIT_TEXT"

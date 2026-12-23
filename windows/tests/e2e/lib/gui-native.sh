@@ -49,9 +49,9 @@ GUI_NATIVE_SHELL_UNELEVATED_PROVEN=false
 GUI_NATIVE_ENGINE_ELEVATED_PROVEN=false
 GUI_NATIVE_INTEGRITY_LAST=""
 # What the last read of the engine's exit record gave, for the timeout warning:
-# absent, unreadable, or its stage.
+# not read (no report went stale), absent, unreadable, or its stage.
 # shellcheck disable=SC2034 # read by lib/result-runner.sh
-GUI_NATIVE_EXIT_RECORD=absent
+GUI_NATIVE_EXIT_RECORD="not read"
 
 # Where launch-gui.cmd lives. C:\wootc carries the installer-state ACL
 # (SYSTEM and Administrators only, tests/e2e/state-trust.ps1). A /RL LIMITED

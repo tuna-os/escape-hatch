@@ -108,6 +108,14 @@ public sealed class InstalledPreviewTests
                 {if(firstCompletion.IsCancellationRequested)throw new InvalidOperationException("First configuration view appeared without completed consumer");await Task.Delay(50);}
             }
             string initialGeneration=Find("ReadConfiguration").Properties.HelpText.Value;
+            // The window counts its configuration reads and never resets the
+            // count, not even for a new engine: no two reads share a number.
+            const string generationPrefix="ConfigurationGeneration:";
+            long Generation(string read)
+            {
+                Assert.StartsWith(generationPrefix,read);
+                return long.Parse(read[generationPrefix.Length..].Split(';')[0],System.Globalization.CultureInfo.InvariantCulture);
+            }
             async Task TypePublicPassword(string id)
             {
                 const string publicPassword="public component fixture password";
@@ -304,7 +312,7 @@ public sealed class InstalledPreviewTests
             // The plan check used the engine's one install session, and the
             // process ends with it (ADR 0006, decision 2). Connect again: the
             // new engine reads the startup status and the configuration.
-            string sharedRead=Find("ReadConfiguration").Properties.HelpText.Value;
+            long sharedGeneration=Generation(Find("ReadConfiguration").Properties.HelpText.Value);
             Find("DisconnectEngine").AsButton().Invoke();
             await Expect("ConnectionStatus","Offline");
             Find("ConnectEngine").AsButton().Invoke();
@@ -312,11 +320,13 @@ public sealed class InstalledPreviewTests
             using(var reconnected=new CancellationTokenSource(TimeSpan.FromSeconds(60)))
             {
                 string read;
-                while((read=Find("ReadConfiguration").Properties.HelpText.Value)==sharedRead||!read.EndsWith("; State:completed",StringComparison.Ordinal))
+                while(Generation(read=Find("ReadConfiguration").Properties.HelpText.Value)<=sharedGeneration||!read.EndsWith("; State:completed",StringComparison.Ordinal))
                 {
-                    if(reconnected.IsCancellationRequested)throw new InvalidOperationException($"No configuration from the new engine; {read}; {Find("ConnectionStatus").Name}");
+                    if(reconnected.IsCancellationRequested)throw new InvalidOperationException($"No configuration from the new engine; {read}; {Find("ConnectionStatus").Name}; {Find("ConnectionStatus").Properties.HelpText.Value}");
                     await Task.Delay(100);
                 }
+                // A failed read completes too, with its reason in this text.
+                Assert.Contains("installation authorization: unavailable",Text("ConfigurationObservation"));
             }
             }
             // Drive a real second configuration RPC, then disconnect while its
@@ -344,9 +354,7 @@ public sealed class InstalledPreviewTests
                 }
             }
             string completedRead = secondRead.Properties.HelpText.Value;
-            string generationPrefix = "ConfigurationGeneration:";
-            Assert.StartsWith(generationPrefix, completedRead);
-            long completedGeneration = long.Parse(completedRead[generationPrefix.Length..].Split(';')[0], System.Globalization.CultureInfo.InvariantCulture);
+            long completedGeneration = Generation(completedRead);
             long completedRequest = long.Parse(completedRead.Split(';')[1].Trim()["Request:".Length..], System.Globalization.CultureInfo.InvariantCulture);
             Assert.True(completedRequest > 0);
             bool CurrentRequestPending()
