@@ -736,7 +736,7 @@ jobs:
           set -euo pipefail
           # No --clobber: a tested native asset never replaces one already published.
           gh release upload "$TAG" preview-assets/* --repo "$GITHUB_REPOSITORY"
-      # releases/latest belongs to Escape Hatch (media-writer-v*): its website,
+      # releases/latest belongs to the app (media-writer-v*): tunaos.org,
       # README.md and iso.tunaos.org link releases/latest/download/<app file>,
       # and each link is a 404 while a Windows release is latest.
       # windows-release.yml publishes with make_latest: false. A release that a

@@ -5,78 +5,110 @@ RELEASE=../.github/workflows/windows-release.yml
 WINGET=../.github/workflows/windows-winget-publish.yml
 WINUI=../.github/workflows/windows-winui-preview.yml
 
-@test "a full release becomes latest and goes to winget only after its native setup is attached" {
-    # v0.1.0-alpha.2: release.yml published the boot artifacts as the new
-    # latest release, and releases/latest/download/TunaOS-Installer.exe gave
-    # 404 until winui-preview.yml attached the native setup about an hour
-    # later; the winget run it dispatched gave up on the setup after 30 min.
+@test "a full release never takes latest and goes to winget only after its native setup is attached" {
+    # releases/latest belongs to the app (media-writer-v*). v0.1.0-alpha.2:
+    # the winget run that release.yml dispatched gave up on the native setup
+    # after 30 min; winui-preview.yml attaches it about an hour later.
     grep -q 'make_latest: false' "$RELEASE"
     ! grep -q 'gh workflow run windows-winget-publish.yml' "$RELEASE"
     grep -q 'actions: write' "$RELEASE"
-    # winui-preview.yml makes it latest after the upload, for full production
-    # releases, then dispatches winget (GitHub never triggers workflows from
-    # GITHUB_TOKEN events: v0.1.0-alpha.1 had 0 winget runs).
+    # winui-preview.yml dispatches winget after the upload, for full production
+    # releases (GitHub never triggers workflows from GITHUB_TOKEN events:
+    # v0.1.0-alpha.1 had 0 winget runs).
     awk '/^  publish-preview:/,0' "$WINUI" | grep -q 'actions: write'
     grep -q "steps.tag.outputs.prerelease == 'false'" "$WINUI"
     upload=$(grep -n -- '- name: Upload beside the existing release assets' "$WINUI" | cut -d: -f1)
-    latest=$(grep -n -- '- name: Make the full release latest and dispatch winget' "$WINUI" | cut -d: -f1)
-    [ "$upload" -lt "$latest" ]
+    winget=$(grep -n -- '- name: Keep the app release latest and dispatch winget' "$WINUI" | cut -d: -f1)
+    [ "$upload" -lt "$winget" ]
     # The receiving side must accept a tag over workflow_dispatch.
     grep -q 'workflow_dispatch' "$WINGET"
     grep -q "inputs.tag" "$WINGET"
 }
 
-# Run winui-preview.yml's "make latest" step with gh and curl recording their
-# calls in $work/calls. FAKE_LATEST is what releases/latest answers.
-run_make_latest() {  # <work dir> <event name> <latest tag>
+# Run winui-preview.yml's "keep latest" step for the tag v9 with gh and curl
+# recording their calls in $work/calls. $work/latest is what releases/latest
+# answers, and a PATCH changes it. The step's own --jq query selects from the
+# release list.
+run_keep_latest() {  # <work dir> <event name> <latest tag> <release list JSON>
     local script
-    script=$(awk '/- name: Make the full release latest and dispatch winget/{f=1; next}
+    script=$(awk '/- name: Keep the app release latest and dispatch winget/{f=1; next}
                   f && /^      - /{exit}
                   f && /^        run: \|/{r=1; next}
                   r && /^          /{sub(/^          /, ""); print}' "$WINUI")
     [ -n "$script" ]
     mkdir -p "$1/bin"
+    echo "$3" > "$1/latest"
+    echo "$4" > "$1/releases.json"
     cat > "$1/bin/gh" <<'EOF'
 #!/usr/bin/env bash
-echo "gh $*" >> "$CALLS"
+echo "gh $*" >> "$WORK/calls"
 case "$*" in
-    *releases/tags/*) echo 42 ;;
-    *releases/latest*) echo "$FAKE_LATEST" ;;
+    "api -X PATCH "*)
+        [ -n "${PATCH_IGNORED:-}" ] ||
+            jq -r --arg id "${4##*/}" '.[] | select((.id | tostring) == $id).tag_name' "$WORK/releases.json" > "$WORK/latest" ;;
+    *releases/latest*) cat "$WORK/latest" ;;
+    *releases\?per_page=100*) jq -r "${*: -1}" "$WORK/releases.json" ;;
 esac
 EOF
-    printf '#!/usr/bin/env bash\necho "curl ${*: -1}" >> "$CALLS"\n' > "$1/bin/curl"
+    printf '#!/usr/bin/env bash\necho "curl ${*: -1}" >> "$WORK/calls"\nexit "${CURL_STATUS:-0}"\n' > "$1/bin/curl"
     chmod +x "$1/bin/gh" "$1/bin/curl"
-    (PATH="$1/bin:$PATH" CALLS="$1/calls" FAKE_LATEST=$3 GITHUB_EVENT_NAME=$2 \
+    (PATH="$1/bin:$PATH" WORK="$1" GITHUB_EVENT_NAME=$2 \
         GITHUB_REPOSITORY=o/r TAG=v9 bash -c "set -euo pipefail; $script")
 }
 
-@test "make latest: the tag's setup is checked, then latest, then winget is dispatched" {
+# Newest first, as GitHub lists them. 3 is the newest full app release.
+RELEASES='[{"id":6,"tag_name":"v9","draft":false,"prerelease":false},
+  {"id":5,"tag_name":"media-writer-v0.31.0","draft":true,"prerelease":false},
+  {"id":4,"tag_name":"media-writer-v0.30.2","draft":false,"prerelease":true},
+  {"id":3,"tag_name":"media-writer-v0.30.1","draft":false,"prerelease":false},
+  {"id":2,"tag_name":"media-writer-v0.30.0","draft":false,"prerelease":false}]'
+
+@test "keep latest: the tag's setup is checked, the app stays latest, then winget is dispatched" {
     work=$(mktemp -d)
-    run run_make_latest "$work" workflow_dispatch v9
+    run run_keep_latest "$work" workflow_dispatch media-writer-v0.30.1 "$RELEASES"
     [ "$status" -eq 0 ] || { echo "$output"; false; }
     run cat "$work/calls"
+    [ "${#lines[@]}" -eq 3 ]
     [ "${lines[0]}" = "curl https://github.com/o/r/releases/download/v9/TunaOS-Installer.exe" ]
-    [[ "${lines[2]}" == "gh api -X PATCH repos/o/r/releases/42 -f make_latest=true" ]]
-    [ "${lines[4]}" = "curl https://github.com/o/r/releases/latest/download/TunaOS-Installer.exe" ]
-    [ "${lines[5]}" = "gh workflow run windows-winget-publish.yml --repo o/r -f tag=v9" ]
+    [ "${lines[1]}" = "gh api repos/o/r/releases/latest --jq .tag_name" ]
+    [ "${lines[2]}" = "gh workflow run windows-winget-publish.yml --repo o/r -f tag=v9" ]
     rm -rf "$work"
 }
 
-@test "make latest: a release a person published does not dispatch winget a second time" {
+@test "keep latest: a Windows release that took latest gives it back to the newest full app release" {
+    # A person can publish the release by hand, and GitHub then marks it.
     work=$(mktemp -d)
-    run run_make_latest "$work" release v9
+    run run_keep_latest "$work" release v9 "$RELEASES"
     [ "$status" -eq 0 ] || { echo "$output"; false; }
-    grep -q 'make_latest=true' "$work/calls"
-    ! grep -q 'winget-publish' "$work/calls"
+    grep -qx 'gh api -X PATCH repos/o/r/releases/3 -f make_latest=true' "$work/calls"
+    [ "$(cat "$work/latest")" = media-writer-v0.30.1 ]
+    # That release's own event already started winget.
+    run grep -c 'winget-publish' "$work/calls"
+    [ "$output" = 0 ]
     rm -rf "$work"
 }
 
-@test "make latest: latest still naming another release fails before winget" {
+@test "keep latest: a latest that cannot go back to the app fails before winget" {
     work=$(mktemp -d)
-    run run_make_latest "$work" workflow_dispatch v8
+    # No app release exists.
+    run run_keep_latest "$work" workflow_dispatch v9 '[{"id":6,"tag_name":"v9","draft":false,"prerelease":false}]'
     [ "$status" -ne 0 ]
-    [[ "$output" == *"releases/latest is v8, not v9"* ]]
-    ! grep -q 'winget-publish' "$work/calls"
+    [[ "$output" == *"::error::"* ]]
+    # GitHub accepts the change, but still names the Windows release.
+    PATCH_IGNORED=1 run run_keep_latest "$work" workflow_dispatch v9 "$RELEASES"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"::error::"* ]]
+    run grep -c 'winget-publish' "$work/calls"
+    [ "$output" = 0 ]
+    rm -rf "$work"
+}
+
+@test "keep latest: a missing setup fails before winget" {
+    work=$(mktemp -d)
+    CURL_STATUS=22 run run_keep_latest "$work" workflow_dispatch media-writer-v0.30.1 "$RELEASES"
+    [ "$status" -ne 0 ]
+    run grep -c 'winget-publish' "$work/calls"
+    [ "$output" = 0 ]
     rm -rf "$work"
 }
 
@@ -122,7 +154,7 @@ run_native_asset_naming() {  # <production true|false>
 
 @test "a production release keeps every brand's earlier <exeName>.exe download name" {
     work=$(run_native_asset_naming true)
-    # tunaos.org links releases/latest/download/TunaOS-Installer.exe.
+    # Links to releases/download/<tag>/<exeName>.exe keep working.
     cmp "$work/preview-assets/TunaOS-Installer.exe" "$work/preview-assets/TunaOS-Installer-Setup.exe"
     cmp "$work/preview-assets/wootc.exe" "$work/preview-assets/wootc-Installer-Setup.exe"
     while IFS=$'\t' read -r _ exe; do

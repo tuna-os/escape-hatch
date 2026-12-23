@@ -430,7 +430,7 @@ jobs:
           cat NOTES.md
 
       # A Windows release never becomes `latest`: releases/latest belongs to
-      # Escape Hatch (media-writer-v*, release.yml), and the pages that link
+      # the app (media-writer-v*, release.yml), and the pages that link
       # releases/latest/download/<app file> would get a 404. Its primary
       # download, TunaOS-Installer.exe, is the native setup that
       # winui-preview.yml attaches about an hour later, before winget.
