@@ -222,4 +222,80 @@ else:
         self.assertEqual(len(data),1024);self.assertIn(b'\nwootc_varmove=cccccccc-0000-0000-0000-000000000007\n',data)
         self.assertIn(b'\nwootc_graduate=\n',data)
 
+    # #617: the synced menu keeps the name, the console policy and the Secure
+    # Boot fallback of the menu that deploy.sh staged.
+    def deployed_conf(self,name,console,*lines):
+        """host-esp.conf as deploy.sh's own writer records it."""
+        deploy=(ROOT/'payload/deployer/deploy.sh').read_text()
+        self.assertIn('\nwrite_host_esp_conf() {',deploy)
+        start=deploy.index('\nwrite_host_esp_conf() {')
+        writer=deploy[start:deploy.index('\n}\n',start)+3]
+        env=dict(os.environ,DEPLOY_ROOT=str(self.root/'deploy'),ESP_UUID='1234-5678',SOURCE_IMAGE='ghcr.io/x/y:z',
+                 FILESYSTEM='xfs',DISTRO_NAME=name,PHASE2_CONSOLE=console)
+        subprocess.run(['bash','-euc',writer+'write_host_esp_conf "$@"','bash',*lines],env=env,check=True)
+        conf=self.root/'deploy/etc/wootc/host-esp.conf'
+        self.env['WOOTC_ESP_CONF']=str(conf)
+        return conf.read_text()
+    def bls_options(self,options):
+        (self.boot/'loader/entries/test.conf').write_text('linux /vmlinuz-new\ninitrd /initrd-new\noptions '+options+'\n')
+    def synced_menu(self):
+        result=self.run_sync();self.assertEqual(result.returncode,0,result.stderr)
+        return self.entries((self.esp/'EFI/fedora/grub.cfg').read_text())
+    def linux_args(self,entry):
+        return next(line.split() for line in entry.splitlines() if line.strip().startswith('linux '))
+    def test_product_menu_keeps_the_name_and_the_quiet_boot(self):
+        conf=self.deployed_conf("Bluefin's Classic (LTS)",'quiet')
+        self.assertIn('HOST_ESP_UUID=1234-5678\n',conf);self.assertIn('SOURCE_IMAGE_REF=ghcr.io/x/y:z\n',conf)
+        self.bls_options('ro rhgb quiet splash')
+        phase2=self.synced_menu()[0]
+        self.assertTrue(phase2.startswith('menuentry "Bluefin\'s Classic (LTS)" {'),phase2)
+        self.assertNotIn('wootc Linux',phase2)
+        args=self.linux_args(phase2)
+        for arg in ('quiet','rhgb','splash'):self.assertEqual(args.count(arg),1,args)
+        self.assertNotIn('console=tty1',args)
+    def test_product_menu_is_quiet_when_the_image_does_not_ask_for_it(self):
+        # deploy.sh adds quiet to its own menu; the source options lack it.
+        self.deployed_conf('Bazzite','quiet')
+        args=self.linux_args(self.synced_menu()[0])
+        self.assertEqual(args.count('quiet'),1,args)
+    def test_observed_install_keeps_the_verbose_console(self):
+        self.deployed_conf('Bazzite','verbose');self.bls_options('ro rhgb quiet splash')
+        args=self.linux_args(self.synced_menu()[0])
+        self.assertIn('console=tty1',args)
+        for arg in ('quiet','rhgb','splash'):self.assertNotIn(arg,args)
+    def test_install_without_the_record_keeps_the_old_title_and_its_own_options(self):
+        self.bls_options('ro rhgb quiet')
+        phase2=self.synced_menu()[0];args=self.linux_args(phase2)
+        self.assertTrue(phase2.startswith('menuentry "wootc Linux" {'),phase2)
+        self.assertIn('quiet',args);self.assertIn('rhgb',args);self.assertNotIn('console=tty1',args)
+    def test_refused_kernel_is_recorded_and_windows_starts(self):
+        self.deployed_conf('Bazzite','quiet')
+        lines=[line.strip() for line in self.synced_menu()[0].splitlines()]
+        linux=next(i for i,line in enumerate(lines) if line.startswith('linux '))
+        # GRUB's $? of the linux command, read before anything else runs.
+        self.assertEqual(lines[linux+1],'set wootc_linux_status="$?"')
+        self.assertTrue(lines[linux+2].startswith('initrd '))
+        steps=['if [ "${wootc_linux_status}" != "0" ]; then','set wootc_kernel_refused=1',
+               'save_env -f /EFI/wootc/grubenv wootc_kernel_refused',
+               'chainloader /EFI/Microsoft/Boot/bootmgfw.efi','fi']
+        for step in steps:self.assertIn(step,lines)
+        self.assertEqual([lines.index(s) for s in steps],sorted(lines.index(s) for s in steps))
+    def test_graduated_menu_names_both_entries_and_a_native_boot_keeps_the_fallback(self):
+        self.deployed_conf('Bazzite','quiet');self.graduate()
+        phase2,native,_=self.synced_menu()
+        self.assertIn('menuentry "Bazzite (from the Windows drive)" {',phase2)
+        self.assertIn('menuentry "Bazzite" --id wootc-native {',native)
+        self.assertIn('quiet',self.linux_args(native));self.assertNotIn('console=tty1',native)
+        self.cmd.write_text('root=UUID='+self.NATIVE+' wootc.host_uuid=0123456789ABCDEF\n')
+        self.bls_options('root=UUID='+self.NATIVE+' rw')
+        kept=self.synced_menu()[0]
+        self.assertEqual(kept,phase2);self.assertIn('wootc_kernel_refused=1',kept)
+    def test_systemd_boot_entry_keeps_the_name_and_the_quiet_boot(self):
+        self.deployed_conf('Bazzite','quiet','BOOTLOADER=systemd')
+        result=self.run_sync();self.assertEqual(result.returncode,0,result.stderr)
+        entry=(self.esp/'loader/entries/wootc.conf').read_text()
+        self.assertIn('title Bazzite\n',entry)
+        options=next(line for line in entry.splitlines() if line.startswith('options ')).split()
+        self.assertIn('quiet',options);self.assertNotIn('console=tty1',options)
+
 if __name__=='__main__':unittest.main()

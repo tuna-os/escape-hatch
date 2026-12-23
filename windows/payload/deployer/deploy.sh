@@ -393,9 +393,11 @@ fi
 if [[ -n "$WOOTC_OBSERVED" || "${DEBUG:-}" == 1 ]]; then
     PHASE2_CONSOLE_FULL="console=tty1 console=ttyS0,115200 earlycon=uart8250,io,0x3f8,115200n8 ignore_loglevel"
     PHASE2_CONSOLE_BASIC="console=tty1 console=ttyS0,115200"
+    PHASE2_CONSOLE=verbose
 else
     PHASE2_CONSOLE_FULL="quiet"
     PHASE2_CONSOLE_BASIC="quiet"
+    PHASE2_CONSOLE=quiet
 fi
 
 # After a verified deploy, arm ONE more one-shot so the next boot actually
@@ -1249,6 +1251,20 @@ fi
 DISTRO_NAME="${VAULT_DISTRO_NAME:-TunaOS}"
 DISTRO_NAME=$(printf '%s' "$DISTRO_NAME" | tr -d '"$`\\')
 [[ -n "$DISTRO_NAME" ]] || DISTRO_NAME="TunaOS"
+
+# write_host_esp_conf [KEY=VALUE...] — what wootc-esp-sync needs to refresh the
+# Windows ESP from the installed system: the ESP, and the name and console
+# policy of the menu written here, so its menu stays this one (#617). The
+# installed system sources the file, hence %q for the free-text name.
+write_host_esp_conf() {
+    mkdir -p "$DEPLOY_ROOT/etc/wootc"
+    {
+        printf 'HOST_ESP_UUID=%s\n' "$ESP_UUID"
+        (( $# == 0 )) || printf '%s\n' "$@"
+        printf 'SOURCE_IMAGE_REF=%s\nSOURCE_FILESYSTEM=%s\n' "$SOURCE_IMAGE" "$FILESYSTEM"
+        printf 'DISTRO_NAME=%q\nPHASE2_CONSOLE=%s\n' "$DISTRO_NAME" "$PHASE2_CONSOLE"
+    } > "$DEPLOY_ROOT/etc/wootc/host-esp.conf"
+}
 
 # ╔═══════════════════════════════════════════════════════════════════════════
 # ║ PROVISIONER: bootc/fisherman — begins here.
@@ -3397,9 +3413,7 @@ SMODSH
                 ln -sf ../wootc-esp-sync-shutdown.service \
                     "$DEPLOY_ROOT/etc/systemd/system/multi-user.target.wants/wootc-esp-sync-shutdown.service"
                 if [[ -n "$ESP_UUID" ]]; then
-                    mkdir -p "$DEPLOY_ROOT/etc/wootc"
-                    printf 'HOST_ESP_UUID=%s\nBOOTLOADER=grub2\nPHASE2_BOOT=composefs-bls\nSOURCE_IMAGE_REF=%s\nSOURCE_FILESYSTEM=%s\n' \
-                        "$ESP_UUID" "$SOURCE_IMAGE" "$FILESYSTEM" > "$DEPLOY_ROOT/etc/wootc/host-esp.conf"
+                    write_host_esp_conf BOOTLOADER=grub2 PHASE2_BOOT=composefs-bls
                 else
                     err "  [WARN] no UUID for the Windows ESP $ESP_DEV: updates will not reach the boot menu"
                 fi
@@ -3460,9 +3474,7 @@ GRUBCFGEOF
                 done
 
                 if [[ -n "$ESP_UUID" ]]; then
-                    mkdir -p "$DEPLOY_ROOT/etc/wootc"
-                    printf 'HOST_ESP_UUID=%s\nBOOTLOADER=systemd\nSOURCE_IMAGE_REF=%s\nSOURCE_FILESYSTEM=%s\n' \
-                        "$ESP_UUID" "$SOURCE_IMAGE" "$FILESYSTEM" > "$DEPLOY_ROOT/etc/wootc/host-esp.conf"
+                    write_host_esp_conf BOOTLOADER=systemd
                 fi
                 log "  [PASS] Phase-2 composefs/systemd-boot entry written (root+composefs+loop kargs)"
                 fi   # close CFS_GRUB (systemd-boot chain)
@@ -3517,9 +3529,7 @@ BLSEOF
                 fi
                 ESP_UUID=$(blkid -s UUID -o value "$ESP_DEV" 2>/dev/null || true)
                 if [[ -n "$ESP_UUID" ]]; then
-                    mkdir -p "$DEPLOY_ROOT/etc/wootc"
-                    printf 'HOST_ESP_UUID=%s\nBOOTLOADER=systemd\nSOURCE_IMAGE_REF=%s\nSOURCE_FILESYSTEM=%s\n' \
-                        "$ESP_UUID" "$SOURCE_IMAGE" "$FILESYSTEM" > "$DEPLOY_ROOT/etc/wootc/host-esp.conf"
+                    write_host_esp_conf BOOTLOADER=systemd
                 fi
             else
 
@@ -3706,10 +3716,7 @@ GRUBEOF
                 # refresh this pair after OS updates inside the target.
                 ESP_UUID=$(blkid -s UUID -o value "$ESP_DEV" 2>/dev/null || true)
                 if [[ -n "$ESP_UUID" ]]; then
-                    mkdir -p "$DEPLOY_ROOT/etc/wootc" 2>/dev/null || true
-                    printf 'HOST_ESP_UUID=%s\nSOURCE_IMAGE_REF=%s\nSOURCE_FILESYSTEM=%s\n' \
-                        "$ESP_UUID" "$SOURCE_IMAGE" "$FILESYSTEM" \
-                        > "$DEPLOY_ROOT/etc/wootc/host-esp.conf" 2>/dev/null || true
+                    write_host_esp_conf 2>/dev/null || true
                     log "  [PASS] host-esp.conf written (UUID $ESP_UUID)"
                     # Sync again at shutdown, after ostree finalizes a staged
                     # deployment: a karg change flips the bootversion, and the
