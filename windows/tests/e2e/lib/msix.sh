@@ -207,8 +207,9 @@ msix_usb_failures() {
 }
 
 # Why written-bytes is refuted, from the diagnostic lines of the evidence $1:
-# what the app showed, how much differs and the first two ranges. One line of
-# at most 400 characters. The callers escape it for the annotation.
+# what the app showed, how much differs, the first four runs of changed bytes
+# and the first two ranges. One line of at most 900 characters. The callers
+# escape it for the annotation.
 msix_usb_diagnosis() {
     local out="${1//$'\r'/}" app diff line text
     app=$(sed -n '/^usb-ui: result /{s///p;q}' <<< "$out")
@@ -221,13 +222,19 @@ msix_usb_diagnosis() {
     diff=$(sed -n '/^usb-diff: /{s///p;q}' <<< "$out")
     if [[ "$diff" =~ ^chunks=([0-9]+)\ differ=([0-9]+)\  ]]; then
         text+="; differ=${BASH_REMATCH[2]}/${BASH_REMATCH[1]} chunks of 1 MiB"
+        # The bytes come first: the limit below cuts the end.
+        line=$(sed -n '/^usb-diff-bytes: /{s///p;q}' <<< "$out")
+        [ -z "$line" ] || text+="; bytes: $line"
+        while IFS= read -r line; do
+            [ -z "$line" ] || text+="; $line"
+        done < <(sed -n 's/^usb-diff-bytes-run: //p' <<< "$out" | sed -n '1,4p')
         while IFS= read -r line; do
             [ -z "$line" ] || text+="; $line"
         done < <(sed -n 's/^usb-diff-range: //p' <<< "$out" | sed -n '1,2p')
     else
         text+="; comparison ${diff:-not recorded}"
     fi
-    [ "${#text}" -le 400 ] || text="${text:0:397}..."
+    [ "${#text}" -le 900 ] || text="${text:0:897}..."
     printf '%s' "$text"
 }
 
@@ -321,7 +328,7 @@ msix_usb_disk_sha() {
 # Where the first $1 bytes of the disk differ from the image, as the evidence
 # lines of usb-image-diff.py. Diagnostics only: always returns 0.
 msix_usb_diff() {
-    local bytes="$1" chunks="$ARTIFACT_DIR/usb-image-chunks.txt" out=""
+    local bytes="$1" chunks="$ARTIFACT_DIR/usb-image-chunks.txt" head="$ARTIFACT_DIR/usb-image-head.txt" out=""
     # shellcheck disable=SC2086
     if ! qga_read "$MSIX_USB_WATCH_DIR\\usb-image-chunks.txt" > "$chunks" 2>/dev/null; then
         out='usb-diff: unavailable (the chunk digests could not be read from the guest)'
@@ -329,8 +336,12 @@ msix_usb_diff() {
         || ! $DOCKER cp "$SCRIPT_DIR/usb-image-diff.py" "$CONTAINER_NAME:/tmp/usb-image-diff.py" >/dev/null 2>&1; then
         out='usb-diff: unavailable (the comparison could not be copied into the container)'
     else
+        # Without the head, usb-image-diff.py says so and compares the chunks.
+        if qga_read "$MSIX_USB_WATCH_DIR\\usb-image-head.txt" > "$head" 2>/dev/null; then
+            $DOCKER cp "$head" "$CONTAINER_NAME:/tmp/usb-image-head.txt" >/dev/null 2>&1 || true
+        fi
         # The limit keeps a stuck read from holding up the detach.
-        out=$($DOCKER exec "$CONTAINER_NAME" timeout 600 python3 /tmp/usb-image-diff.py "$MSIX_USB_FILE" "$bytes" /tmp/usb-image-chunks.txt 2>/dev/null \
+        out=$($DOCKER exec "$CONTAINER_NAME" timeout 600 python3 /tmp/usb-image-diff.py "$MSIX_USB_FILE" "$bytes" /tmp/usb-image-chunks.txt /tmp/usb-image-head.txt 2>/dev/null \
             | grep '^usb-diff') || true
     fi
     printf '%s\n' "${out:-usb-diff: unavailable (the comparison did not run)}"
@@ -363,7 +374,7 @@ msix_usb_write() {
 Remove-Item -LiteralPath C:\wootc\e2e-drive.json -Force -ErrorAction SilentlyContinue
 $dir = "'"$MSIX_USB_WATCH_DIR"'"
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
-Remove-Item -LiteralPath "$dir\usb-watch.log","$dir\usb-watch.stop","$dir\usb-image-chunks.txt" -Force -ErrorAction SilentlyContinue' >/dev/null 2>&1 || true
+Remove-Item -LiteralPath "$dir\usb-watch.log","$dir\usb-watch.stop","$dir\usb-image-chunks.txt","$dir\usb-image-head.txt" -Force -ErrorAction SilentlyContinue' >/dev/null 2>&1 || true
     # PS 5.1 needs BOM + CRLF (AGENTS.md R4).
     { printf '\xEF\xBB\xBF'; { gui_native_integrity_type_ps; cat "$SCRIPT_DIR/msix-usb-watch.ps1"; } | sed 's/$/\r/'; } > "$staged"
     migration_put "$staged" "$MSIX_USB_WATCH_DIR\\watch.ps1" || { infra_fail "MSIX checklist item 6: could not stage the helper watch"; return 1; }
