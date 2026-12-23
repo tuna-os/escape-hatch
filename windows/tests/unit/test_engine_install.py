@@ -418,6 +418,67 @@ if engine_install_arm; then echo ARMED; else echo STOPPED; fi
             self.assertIn('STOPPED', out)
             self.assertNotIn('RESTART', out)
 
+    # A guest whose install fails: the harness's own reads of state.json and
+    # install.err. C:\\wootc\\state.json is the file "$ARTIFACT_DIR/guest-state".
+    FAILED_INSTALL = r'''
+engine_install_read_state() { qga_read 'C:\wootc\state.json' > "$1" 2>/dev/null || : > "$1"; }
+qga_read() { cat "$ARTIFACT_DIR/guest-state"; }
+qga_powershell() {
+    case "$1" in *Remove-Item*state.json*) [ -z "${REMOVE_FAILS:-}" ] || return 1; rm -f "$ARTIFACT_DIR/guest-state"; echo state-removed ;; esac
+}
+engine_install_run() {
+    mkdir -p "$ARTIFACT_DIR/engine-install"
+    printf '%s' "$ERR" > "$ARTIFACT_DIR/engine-install/install.err"
+    [ -z "${STATE:-}" ] || printf '%s' "$STATE" > "$ARTIFACT_DIR/guest-state"
+    ENGINE_INSTALL_RC=1
+}
+printf '{"state":"failed","phase":"old","error":"stale refusal"}' > "$ARTIFACT_DIR/guest-state"
+if engine_install_right_signer; then echo ARMED; else echo STOPPED; fi
+'''
+
+    def failed_install(self, state='', err='', **env):
+        state = state if isinstance(state, str) else json.dumps(state)
+        result = self.bash(self.FAILED_INSTALL, STATE=state, ERR=err, **env)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('STOPPED', result.stdout)
+        failures = [l for l in result.stdout.splitlines() if 'FAIL' in l]
+        self.assertEqual(len(failures), 1, result.stdout)
+        self.assertRegex(failures[0], r'^PRODUCT_FAIL engine-install-armed: .*\bexited 1\b')
+        self.assertNotIn('stale refusal', result.stdout)
+        for path in (self.dir / 'engine-install').glob('*.state.json'):
+            self.assertNotIn(PASSWORD, path.read_text())
+        self.assertNotIn(PASSWORD, result.stdout + result.stderr)
+        return failures[0]
+
+    def test_a_failed_install_names_the_step_and_the_error_of_the_engine(self):
+        line = self.failed_install({'state': 'failed', 'phase': 'Downloading X', 'error': 'read tcp:\r\nreset 100%'},
+                                   err='other text\n')
+        self.assertIn('Downloading X: read tcp: reset 100%', line)
+        self.assertNotIn('other text', line)
+        self.assertTrue((self.dir / 'engine-install/install.state.json').read_text())
+
+    def test_a_failed_install_without_a_usable_state_shows_the_last_error_line(self):
+        for state in ('', 'not json', '[]', {'state': 'armed', 'error': 'not this'}, {'state': 'failed'}):
+            with self.subTest(state=state):
+                line = self.failed_install(state, err='first\nthe last line\n\n  \n')
+                self.assertIn('the last line', line)
+                self.assertNotIn('first', line)
+                self.assertNotIn('not this', line)
+
+    def test_a_failed_install_without_any_reason_says_more_than_the_exit_code(self):
+        self.assertRegex(self.failed_install(), r'exited 1\b.*\w')
+
+    def test_a_state_that_could_not_be_removed_is_not_the_reason(self):
+        self.assertIn('the last line', self.failed_install(err='the last line', REMOVE_FAILS='1'))
+
+    def test_the_reason_holds_no_password_and_is_short(self):
+        # The password is across the cut: it must be removed before the cut.
+        for lead in (0, 590, 595, 5000):
+            line = self.failed_install({'state': 'failed', 'phase': '', 'error': 'x' * lead + PASSWORD + 'y' * 900})
+            self.assertNotIn('wootc-e2e-', line.replace(IMAGE, ''))
+            self.assertLess(len(line), 800)
+        self.failed_install(err=f'bad --password {PASSWORD}')
+
     # One level lower: the lane's own guest scripts, answered by a stub agent.
     AGENT = r'''
 qga_powershell() {
@@ -536,7 +597,7 @@ class RequiredResultTests(unittest.TestCase):
         block = source[start:source.index('wootc_result_init "$WOOTC_RESULT_LEDGER"', start)]
         env = dict(GUI_INSTALL='true', RECOVERY_CHECK='false', RESULT_SCENARIO='full-cycle', GUI_FRONTEND='native',
                    NATIVE_UNELEVATED='1', MSIX_PACKAGE='false', STANDARD_USER='false', REPLACE_WINDOWS='false',
-                   REMOVE_WINDOWS='false', WINDOWS_STYLE='on')
+                   REMOVE_WINDOWS='false', WINDOWS_STYLE='on', LUKS_INSTALL='false')
 
         def run(engine):
             script = f"source '{LIB}'\n{block}\necho \"$RESULT_REQUIRED\""

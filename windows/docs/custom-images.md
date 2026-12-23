@@ -62,6 +62,7 @@ The engine does these steps in this order:
    or the key from the named repository against the pinned hash.
 2. The engine downloads the image by the digest that the helper checked, not
    by the tag. A tag that moves during the install has no effect.
+   When the connection drops, it tries each part at most three times.
 3. The installer on the next start installs only that download.
    If the download is missing or fails its check, the installer stops.
    It does not download the image again, because it cannot check a
@@ -107,7 +108,10 @@ An image that the engine downloaded for an earlier install is not on this list.
   the registry. The move off `root.disk` also gets the tag. The app does not
   check these.
 - A full move of a Windows PC to a custom image is unproven. The E2E lane
-  below exists, but it has not run.
+  below ran for the first time in run 51344095444. The engine refused the
+  wrong signer and the unsigned image, and nothing changed on the PC. The
+  install of the signed image then failed with exit code 1. The cause is not
+  yet known.
 
 ## Test it end to end
 

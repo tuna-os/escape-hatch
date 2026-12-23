@@ -6,6 +6,7 @@ import shutil
 import socket
 import struct
 import subprocess
+import sys
 import textwrap
 import threading
 from pathlib import Path
@@ -13,6 +14,9 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).parents[1]
+sys.path.insert(0, str(ROOT / 'scripts'))
+from lib import measured_bundles
+
 spec = importlib.util.spec_from_file_location('gnome_driver', ROOT / 'scripts/lib/gnome_installer_driver.py')
 driver = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(driver)
@@ -131,7 +135,7 @@ def test_plain_toggle_verified_submit_once_then_observe(tmp_path):
     rc, result, events = execute(tmp_path, screens)
     assert rc == 0 and result['accepted'] and result['completed']
     assert result['driver'] == 'gnome-23e47c51'
-    assert result['installer_digest'] == 'sha256:ff28c254d0f0c3fc303cdcd2d7cae1632a55e6f92f1f887c4c6f00559d82417b'
+    assert result['installer_digest'] == driver.BUNDLE_DIGEST
     assert result['transitions'] == ['welcome', 'encryption', 'summary', 'progress', 'done']
     assert sum(event[0] == 'click' for event in events) == 4
     accepted = next(i for i, e in enumerate(events) if e == ('capture', 'await-progress'))
@@ -200,15 +204,46 @@ def test_invalid_early_states_never_accept(tmp_path, bad_state):
     assert rc == 1 and not result['accepted'] and not result['completed']
 
 
+def walk_screens(mode, product='TunaOS'):
+    """Every page of a complete walk, in the order drive() captures them."""
+    luks = mode == 'luks'
+    pages = [('encryption', {'encrypted': luks})] * (4 if luks else 1)
+    return [FakeScreen(state, mode=mode, product=product, **extra) for state, extra in
+            [('welcome', {}), *pages, ('summary', {}), ('progress', {}), ('done', {})]]
+
+
+@pytest.mark.parametrize('mode', ['plain', 'luks'])
 @pytest.mark.parametrize('digest', [
     'sha256:'+'0'*64,
     'sha256:04252eaf80ee5675aa37bdb482847c77310efbee058dc63ba161a1d5991f9823',
+    '',
 ])
-def test_wrong_bundle_no_input_or_capture(tmp_path, digest):
-    rc, result, events = execute(tmp_path, [], digest=digest)
-    assert rc == 1 and events == []
-    assert not result['submitted'] and not result['accepted'] and not result['completed']
-    assert result['installer_digest'] == digest
+def test_unmeasured_bundle_is_walked_recorded_and_still_refused(tmp_path, capsys, mode, digest):
+    """Falsification: refusing before the first page records no transitions; dropping the
+    final refusal returns 0."""
+    rc, result, events = execute(tmp_path, walk_screens(mode), mode, digest=digest)
+    assert rc == 1 and result['installer_digest'] == digest
+    assert result['bundle_measured'] is False and result['ui_contract_walked'] is True
+    assert result['transitions'] == ['welcome', 'encryption', 'summary', 'progress', 'done']
+    assert result['error'].startswith('unsupported installer bundle')
+    assert '\nok - ' not in '\n' + capsys.readouterr().out
+
+
+@pytest.mark.parametrize('mode', ['plain', 'luks'])
+@pytest.mark.parametrize('digest', measured_bundles.digests('gnome'))
+def test_every_measured_bundle_passes(tmp_path, mode, digest):
+    rc, result, _ = execute(tmp_path, walk_screens(mode), mode, digest=digest)
+    assert rc == 0 and 'error' not in result
+    assert result['bundle_measured'] is True and result['ui_contract_walked'] is True
+
+
+def test_unmeasured_bundle_with_a_changed_page_is_never_submitted(tmp_path):
+    """The page-text contract holds for an unlisted digest too: no install, no walk recorded."""
+    screens = walk_screens('plain')
+    screens[2] = FakeScreen('summary', valid=False)
+    rc, result, _ = execute(tmp_path, screens, digest='sha256:'+'0'*64)
+    assert rc == 1 and not result['submit_attempted'] and 'ui_contract_walked' not in result
+    assert not result['error'].startswith('unsupported installer bundle')
 
 
 def test_empty_summary_cannot_submit(tmp_path):
@@ -841,6 +876,181 @@ def test_summary_card_negatives_fail_closed(mode, change):
         cards['Filesystem'][1], cards['Image'][1] = cards['Image'][1], cards['Filesystem'][1]
     with pytest.raises(driver.Unverified):
         driver.verify_summary_cards(cards, mode, SOURCE_REF)
+
+
+CARD_VALUES = [('Target disk', '/dev/vda (64 GiB)'), ('Filesystem', 'XFS'),
+               ('Encryption', 'No encryption'), ('Image', SOURCE_REF)]
+
+
+def refused_cards(cards):
+    with pytest.raises(driver.Unverified) as refusal:
+        driver.verify_summary_cards(cards, 'plain', SOURCE_REF)
+    return str(refusal.value)
+
+
+@pytest.mark.parametrize('label,expected', CARD_VALUES)
+def test_wrong_card_value_is_refused_with_what_was_read_and_expected(label, expected):
+    cards = measured_cards()
+    cards[label][1] = ('Other value', cards[label][1][1])
+    error = refused_cards(cards)
+    assert label in error and repr('Other value') in error and repr(expected) in error
+    assert not any(other in error for other, _ in CARD_VALUES if other != label)
+
+
+@pytest.mark.parametrize('label,expected', CARD_VALUES)
+def test_wrong_card_title_is_refused_and_still_names_the_card(label, expected):
+    cards = measured_cards()
+    cards[label][0] = ('Misread', cards[label][0][1])
+    error = refused_cards(cards)
+    assert label in error and repr('Misread') in error and repr(expected) in error
+
+
+@pytest.mark.parametrize('label', [label for label, _ in CARD_VALUES])
+@pytest.mark.parametrize('texts', [[], ['Lone row'], ['First row', 'Second row', 'Third row']])
+def test_wrong_card_row_count_is_refused_and_names_the_card(label, texts):
+    cards = measured_cards()
+    cards[label] = [(text, (13, 14, 200, 45)) for text in texts]
+    error = refused_cards(cards)
+    assert label in error and all(repr(text) in error for text in texts)
+
+
+@pytest.mark.parametrize('rows', [1, 2])
+def test_card_text_in_a_refusal_is_bounded(rows):
+    cards = measured_cards()
+    cards['Image'] = [('x'*5000, (13, 14, 200, 45))] * rows
+    assert 'x'*100 in refused_cards(cards)
+    assert len(refused_cards(cards)) < 500
+
+
+BONITO_REF = 'ghcr.io/tuna-os/bonito:gnome-nvidia'
+VIRTUAL_DISK = 'Virtual disk (/dev/vda, 64 GiB)'
+
+
+def cards_reading(mode='plain', source_ref=SOURCE_REF, **values):
+    """The measured cards with other subtitle texts in the measured boxes."""
+    cards = measured_cards(mode)
+    for label, text in {'Image': source_ref, **values}.items():
+        cards[label][1] = (text, cards[label][1][1])
+    return cards
+
+
+@pytest.mark.parametrize('mode', ['plain', 'luks'])
+@pytest.mark.parametrize('target', ['/dev/vda (64 GiB)', VIRTUAL_DISK])
+def test_both_target_disk_spellings_pass(mode, target):
+    driver.verify_summary_cards(cards_reading(mode, **{'Target disk': target}), mode, SOURCE_REF)
+
+
+@pytest.mark.parametrize('target', [
+    'Virtual disk (/dev/vdb, 64 GiB)', 'Virtual disk (/dev/vda, 32 GiB)',
+    'Virtual disk (/dev/vda1, 64 GiB)', 'Other disk (/dev/vda, 64 GiB)',
+    'Virtual disk (/dev/vda, 64 GiB) x', 'virtual disk (/dev/vda, 64 GiB)',
+    'Virtual disk /dev/vda (64 GiB)',
+])
+@pytest.mark.parametrize('mode', ['plain', 'luks'])
+def test_other_named_target_disks_are_refused_with_every_accepted_value(mode, target):
+    cards = cards_reading(mode, **{'Target disk': target})
+    with pytest.raises(driver.Unverified) as refusal:
+        driver.verify_summary_cards(cards, mode, SOURCE_REF)
+    for value in (target, '/dev/vda (64 GiB)', VIRTUAL_DISK):
+        assert repr(value) in str(refusal.value)
+
+
+def test_a_custom_target_disk_accepts_only_its_own_value():
+    custom = '/dev/vda (100 GiB)'
+    driver.verify_summary_cards(cards_reading(**{'Target disk': custom}), 'plain', SOURCE_REF, custom)
+    for other in (VIRTUAL_DISK, '/dev/vda (64 GiB)', 'Virtual disk (/dev/vda, 100 GiB)'):
+        with pytest.raises(driver.Unverified) as refusal:
+            driver.verify_summary_cards(cards_reading(**{'Target disk': other}), 'plain', SOURCE_REF, custom)
+        assert repr(other) in str(refusal.value) and repr(custom) in str(refusal.value)
+
+
+@pytest.mark.parametrize('mode', ['plain', 'luks'])
+@pytest.mark.parametrize('source_ref,filesystem,accepted', [
+    (BONITO_REF, 'btrfs', True), (BONITO_REF, 'Btrfs', True),
+    (BONITO_REF, 'BTRFS', False), (BONITO_REF, 'XFS', False),
+    (SOURCE_REF, 'XFS', True), (SOURCE_REF, 'xfs', False),
+    (SOURCE_REF, 'btrfs', False), (SOURCE_REF, 'Btrfs', False),
+])
+def test_filesystem_spellings_follow_the_base(mode, source_ref, filesystem, accepted):
+    cards = cards_reading(mode, source_ref, Filesystem=filesystem)
+    if accepted:
+        driver.verify_summary_cards(cards, mode, source_ref)
+        return
+    with pytest.raises(driver.Unverified) as refusal:
+        driver.verify_summary_cards(cards, mode, source_ref)
+    values = ('btrfs', 'Btrfs') if source_ref == BONITO_REF else ('XFS',)
+    assert all(repr(value) in str(refusal.value) for value in (filesystem, *values))
+
+
+def test_row_association_refusal_shows_the_texts_and_boxes():
+    cards = measured_cards()
+    title, (text, _) = cards['Target disk']
+    moved = (200, 78, 500, 111)
+    cards['Target disk'][1] = (text, moved)
+    error = refused_cards(cards)
+    for part in ('Target disk', title[0], text, str(list(title[1])), str(list(moved))):
+        assert part in error
+
+
+def refused_summary(screen):
+    with pytest.raises(driver.Unverified) as refusal:
+        driver.verify_summary(screen, 'plain', SOURCE_REF)
+    assert not screen._summary_verified
+    return str(refusal.value)
+
+
+def test_full_frame_warning_refusal_shows_what_was_read():
+    screen = FakeScreen('summary')
+    screen.lines = [line.replace('/dev/vda will', '/dev/vdb will') for line in screen.lines]
+    assert 'Everything on /dev/vdb will be erased.' in refused_summary(screen)
+
+
+@pytest.mark.parametrize('rows', [
+    [('Everything on /dev/vdb will be erased.', (5, 8, 420, 22))],
+    [('First row', (5, 8, 420, 22)), ('Second row', (5, 30, 420, 44))],
+])
+def test_warning_crop_refusal_shows_texts_and_boxes(rows):
+    screen = FakeScreen('summary')
+    screen.summary_warning = lambda: rows
+    error = refused_summary(screen)
+    assert all(text in error and str(list(box)) in error for text, box in rows)
+
+
+def test_warning_geometry_refusal_shows_the_text_and_box():
+    screen = FakeScreen('summary')
+    (text, (left, top, _, bottom)), = screen.summary_warning()
+    screen.summary_warning = lambda: [(text, (left, top, 447, bottom))]
+    error = refused_summary(screen)
+    assert text in error and str([left, top, 447, bottom]) in error
+
+
+def test_warning_text_in_a_refusal_is_bounded():
+    full_frame, crop = FakeScreen('summary'), FakeScreen('summary')
+    full_frame.lines = ['will be erased ' + 'x'*5000] * 50
+    crop.summary_warning = lambda: [('x'*5000, (5, 8, 420, 22))] * 50
+    for screen in (full_frame, crop):
+        error = refused_summary(screen)
+        assert 'x'*100 in error and len(error) < 1000
+
+
+def test_luks_card_mismatch_is_reported_without_the_passphrase_or_an_install(tmp_path, capsys):
+    screens = walk_screens('luks')
+    # The pages after the first encryption page follow typed input: private frames.
+    for screen in screens[2:5]:
+        screen.lines.append('test-only-passphrase')
+    summary = next(screen for screen in screens if screen.state == 'summary')
+    cards = measured_cards('luks')
+    cards['Filesystem'][1] = ('Other value', cards['Filesystem'][1][1])
+    summary.summary_cards = lambda: cards
+    rc, result, events = execute(tmp_path, screens, 'luks')
+    output = capsys.readouterr().out
+    assert rc == 1 and sum(event[0] == 'type' for event in events) == 2
+    for report in (result['error'], output):
+        assert 'Filesystem' in report and repr('Other value') in report and repr('XFS') in report
+    assert 'test-only-passphrase' not in json.dumps(result) + output
+    assert not result['submit_attempted'] and not result['submitted']
+    assert 'submit-install' not in [click['action'] for click in result['clicks']]
+    assert ('capture', 'await-progress') not in events
 
 
 @pytest.mark.parametrize('mode', ['plain', 'luks'])

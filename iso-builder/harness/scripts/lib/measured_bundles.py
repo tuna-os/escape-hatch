@@ -4,7 +4,8 @@ A strict receipt binds the InstallerKde (etc.) Flatpak digest the live overlay
 carries (`org.tunaos.live-overlay.installer`). A driver passes a run only when
 that digest was measured: a strict run walked every page of the bundle and
 installed. Every bootc-installer release changes the digest, so the list lives
-in `measured-bundles.json`, keyed by desktop, and `scripts/measure-installer-bundle.py`
+in `measured-bundles.json`, keyed by desktop (Pantheon carries GNOME's Flatpak and
+reads the `gnome` list), and `scripts/measure-installer-bundle.py`
 appends a digest from a run's own evidence. The driver's page-text contract
 still runs on every page of every run; the digest pin never replaces it.
 """
