@@ -24,18 +24,9 @@ Rules for each port:
 
 ## Port these first
 
-1. **#770, then #772.** `app/public/write-medium.js` here calls
-   `tboxWriteMedium({ ref, … }, write, progress)` and reads `bytesWritten`. The
-   engine that `native/go.mod` pins takes `(ref, opts, sink)` and returns
-   `totalSize`. The catalog here pins an installer image for
-   `bonito:tuna:linux/amd64`, so that route calls the engine in a way it does
-   not accept. This comes from reading both sources. It was not run in a
-   browser with the real image.
-2. **#735 and #736.** The macOS VM console here accepts a WebSocket from any
+1. **#735 and #736.** The macOS VM console here accepts a WebSocket from any
    web page, and the guest SSH port listens on every host interface.
-3. **#826.** The layer cache turns itself off for large images when Chromium
-   caps the free space it reports.
-4. **#781 and #721.** The response headers, and wrangler from the lockfiles.
+2. **#781 and #721.** The response headers, and wrangler from the lockfiles.
 
 ## The page and the browser engine
 
@@ -44,11 +35,11 @@ Rules for each port:
 | #813 ask for a 32 GB USB stick | ported | With this page. |
 | #814 link the app to the latest Escape Hatch release | ported | With this page. Adapted: the page here also links `SHA256SUMS`, so `latestChecksumsUrl` keeps the file and its checksums on one release. The aarch64 Flatpak keeps its pinned link, because a release can leave it out. A full Windows release here can also become `releases/latest`, so the deploy script leaves out the latest links unless `latest` is the chosen app release. |
 | #808 read releases from the renamed repository | ported | tuna-os/escape-hatch#466. The fallback to old tuna-os/iso-builder releases stays here. |
-| #770 align write-medium with tacklebox v0.2.0 | to port | See "Port these first". |
-| #772 keep the legacy build off for pinned cells, report stream storage limits | to port | After #770. |
-| #786 pin verified installer images, keep the old ISO build as a labelled fallback | to port | Only the fallback in the page. `scripts/carry-installer-pins.py` and `scripts/start-strict-runs.py` are the pin tooling here: compare them with `scripts/pin-installer-images.py` before you bring any of it. |
+| #770 align write-medium with tacklebox v0.2.0 | ported | tuna-os/escape-hatch#698. Checked against the commit that `native/go.mod` pins. Adapted: the page closes the saved file only after the result matches the catalog pin. Not run with the real installer image. |
+| #772 keep the legacy build off for pinned cells, report stream storage limits | ported | tuna-os/escape-hatch#698. The labelled fallback of #786 replaces the switch-off where this browser can build. A target on hold keeps its own text. |
+| #786 pin verified installer images, keep the old ISO build as a labelled fallback | ported | tuna-os/escape-hatch#698. Only the fallback in the page. The USB stick size stays at 32 GB (#813). Not brought: `scripts/pin-installer-images.py`, its workflow and `scripts/installer-images.json`. That script finds and verifies new pins, and drops a pin with no verified image. `scripts/carry-installer-pins.py` here only keeps the committed pins when the catalog refreshes, and `scripts/start-strict-runs.py` starts strict runs, not pins. |
 | #781 response headers (CSP) and the inline quick-init script in a file | to port | `app/public/_headers` here has only the two CORS rules. |
-| #826 keep the layer cache on when Chromium caps the reported free space | to port | `app/public/layercache.js`. |
+| #826 keep the layer cache on when Chromium caps the reported free space | ported | tuna-os/escape-hatch#700. |
 | #783 `catalog.js` | to port | Module split of `app.js`. Port the split in order, after #770 and #772. |
 | #785 `image-ref.js` | to port | Module split. |
 | #788 `relay.js` | to port | Module split. |

@@ -14,7 +14,9 @@ depends on evidence, not preference (`app/public/quick-start.js`):
    storage. It needs free space for the file size, twice without the save
    dialog. There is no device-memory gate and no 9.5 GB build gate. The save
    dialog opens first. The page shows the digest, the receipt and the fixed
-   app set before it downloads.
+   app set before it downloads. When this browser can also build the image
+   (route 2), a **Fallback** line under the button offers the old live ISO
+   build.
 2. **Download ISO, built in your browser.** The page uses this route only for
    cells with no installer pin. Two conditions gate it. The catalog has
    a complete receipt of browser qualification for the image. This browser
@@ -108,8 +110,9 @@ Open the full builder ([iso.tunaos.org/?customize=1](https://iso.tunaos.org/?cus
 to choose any image. A cell with a pinned installer image offers
 **Download the installer image**: the tab fetches the image, verifies it,
 and saves one file. The file boots as an ISO and also works with `dd`.
-**Advanced settings** stays hidden for that cell, and
-**Build ISO** stays off: CI bakes the fixed app set into the image. Cells with no pin
+**Advanced settings** stays hidden for that cell: CI bakes the fixed app set
+into the image. **Build ISO** becomes **Build the old live ISO (fallback)**. It
+turns on after the image check, under the same conditions as before. Cells with no pin
 keep the check-and-build flow below.
 
 ## Choose and check an image

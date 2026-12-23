@@ -131,6 +131,8 @@ WINDOWS_LANGUAGE="${WOOTC_E2E_WINDOWS_LANGUAGE:-de-DE}"
 # Install the app in the guest as the dev-signed MSIX instead of the preview
 # installer (item 3 of the MSIX checklist, windows/docs/msix.md): see lib/msix.sh.
 MSIX_PACKAGE=false
+# Then install a higher version over it while the move is armed (item 8).
+MSIX_UPDATE=false
 # Item 6 of that checklist: the installed package writes a virtual USB disk.
 MSIX_USB_WRITE=false
 for arg in "$@"; do
@@ -145,6 +147,7 @@ for arg in "$@"; do
         --remove-windows) REMOVE_WINDOWS=true ;;  # #35 stage 4: after stage 3, delete Windows; the run ends in Linux
         --mok-miss-first) MOK_MISS_FIRST=true ;;  # #286: let the first MokManager countdown run out, then recover (from Windows, or from Linux on a Fedora-signed kernel)
         --msix-package) MSIX_PACKAGE=true ;;  # install the dev-signed MSIX, not the preview installer; run checklist items 4, 5 and 7
+        --msix-update) MSIX_UPDATE=true ;;  # with --msix-package: update the armed app to a higher version; run checklist item 8
         --msix-usb-write) MSIX_USB_WRITE=true ;;  # checklist item 6 on a virtual USB disk; needs --msix-package
         --standard-user) STANDARD_USER=true ;;  # install from a standard account; type the admin password at UAC
         --fault-inject=*) FAULT_INJECT="${arg#--fault-inject=}" ; RECOVERY_CHECK=true ;;
@@ -160,6 +163,10 @@ for arg in "$@"; do
     esac
 done
 IMAGE_REF="${IMAGE_REF:-ghcr.io/tuna-os/yellowfin:gnome}"
+if [ "$MSIX_UPDATE" = true ] && [ "$MSIX_PACKAGE" != true ]; then
+    echo "[FAIL] --msix-update needs --msix-package: it updates the installed MSIX" >&2
+    exit 1
+fi
 if [ "$MSIX_USB_WRITE" = true ] && [ "$MSIX_PACKAGE" != true ]; then
     echo "[FAIL] --msix-usb-write needs --msix-package: item 6 is about the packaged helper" >&2
     exit 2
@@ -347,6 +354,10 @@ case "$GUI_FRONTEND" in
                 echo "[FAIL] --msix-package: wootc-files/native-msix must hold EscapeHatch.msix and EscapeHatch-dev.cer (build them with shell/packaging/msix/build-msix.ps1 as e2e-hosted.yml does)" >&2
                 exit 1
             fi
+            if [ "$MSIX_UPDATE" = true ] && { [ ! -s "$MSIX_DIR/EscapeHatch-update.msix" ] || [ ! -s "$MSIX_DIR/EscapeHatch-update-dev.cer" ]; }; then
+                echo "[FAIL] --msix-update: wootc-files/native-msix must also hold EscapeHatch-update.msix and EscapeHatch-update-dev.cer (a higher version of the same bundle)" >&2
+                exit 1
+            fi
             # shellcheck source=tests/e2e/lib/msix.sh
             source "$SCRIPT_DIR/lib/msix.sh"
         elif [ "$NATIVE_INSTALLER" = inno ]; then
@@ -395,6 +406,7 @@ if [ "$GUI_INSTALL" = true ] && [ "$RECOVERY_CHECK" = false ] && [ "$RESULT_SCEN
         RESULT_REQUIRED="$RESULT_REQUIRED,msix-item-4,msix-item-5"
         if [ "$MSIX_USB_WRITE" = true ]; then RESULT_REQUIRED="$RESULT_REQUIRED,msix-item-6"; fi
         if [ "${WOOTC_E2E_UNINSTALL:-0}" = 1 ]; then RESULT_REQUIRED="$RESULT_REQUIRED,msix-item-7"; fi
+        if [ "$MSIX_UPDATE" = true ]; then RESULT_REQUIRED="$RESULT_REQUIRED,msix-item-8"; fi
     fi
     # The locale.json cell must observe its record and both settings: a
     # skipped check would read as green.
@@ -3277,7 +3289,7 @@ New-Item -ItemType Directory -Force -Path C:\wootc\install | Out-Null
 Copy-WootcStatusCLI -SourceDirectory "\\host.lan\Data" -Destination "C:\wootc\wootc.exe"
 foreach ($f in "deployer-vmlinuz","deployer-initramfs.img","shimx64.efi","grubx64.efi","mmx64.efi","wubildr.efi","mirror.txt","SHA256SUMS","SHA256SUMS.sig","shim-authorities.json") { if (Test-Path "\\host.lan\Data\$f") { Copy-Item "\\host.lan\Data\$f" "C:\wootc\install\$f" -Force } }
 Remove-Item C:\wootc\e2e-drive.json,C:\wootc\e2e-drive-state.json,C:\wootc\e2e-ready.json -Force -ErrorAction SilentlyContinue
-'"$([ "${STANDARD_USER:-false}" != true ] || standard_user_exit_record_clear_ps)"'
+'"$(gui_native_exit_record_clear_ps)"'
 '"$(gui_storage_stage_ps)"'
 '"$gui_launch_ps"'
 Write-Output ("launch target: " + $launch)
@@ -3617,7 +3629,7 @@ Write-Output 'gui-install-directive-written'" 2>/dev/null); then
     #
     # So: keep the last state we actually saw, log every screen transition, and
     # when reads come back empty, probe QGA liveness and say which one broke.
-    local drive_deadline drive_state="" driven=false
+    local drive_deadline drive_state="" last_report="" driven=false
     local last_good="" last_screen="" last_hint="" last_step="" empty_reads=0 total_empty=0 blocked_reads=0
     local dead_app_checks=0
     # One reconnect cycle per run, not per stall: the second time the channel
@@ -3657,12 +3669,20 @@ Write-Output 'gui-install-directive-written'" 2>/dev/null); then
             sleep 2
         done
 
-        # A standard account's one engine takes the drive channel with it when
-        # its install session ends, so the last report goes stale. Its own
+        # The shared engine takes the drive channel with it when its install
+        # session ends, so the last report goes stale. Its own
         # record says why: stop on a refusal or a failure (run 51102368044
-        # waited 30 minutes). gui-drive-receipt.py writes canonical JSON, so
-        # this text can only be the screen field.
-        if [ "$STANDARD_USER" = true ] && [[ "$drive_state" != *'"screen":"done"'* ]] && ! standard_user_exit_record_ok; then
+        # waited 30 minutes). A new report came through that engine, so the
+        # record is read only when there is none. gui-drive-receipt.py writes
+        # canonical JSON, so this text can only be the screen field.
+        if [ -n "$drive_state" ] && [ "$drive_state" != "$last_report" ]; then
+            last_report="$drive_state"
+        elif [[ "$drive_state" != *'"screen":"done"'* ]] && ! gui_native_exit_record_ok; then
+            # Firmware db cell 'none': the refused plan is the pass.
+            if [ "$FIRMWARE_DB" = none ] && [ "$GUI_NATIVE_EXIT_STAGE" = plan-refused ]; then
+                secure_boot_refusal_verdict "$GUI_NATIVE_EXIT_TEXT"
+            fi
+            gui_native_exit_record_report
             capture_vm_diagnostics
             exit 1
         fi
@@ -3799,8 +3819,8 @@ Write-Output 'gui-install-directive-written'" 2>/dev/null); then
             fi
             last_hint="$hint_now"
         fi
-        # A standard account's plan check uses the engine that the first
-        # password started (#294). Answer a second prompt all the same: the
+        # The first plan check uses the engine that the first password
+        # started (#294). Answer a second prompt all the same: the
         # count then fails the run instead of a timeout.
         if [ "$STANDARD_USER" = true ]; then standard_user_answer_uac; fi
         # Until both are proven: the shell at medium integrity and the
@@ -3969,6 +3989,16 @@ if (Test-Path $cfg) { Write-Output "grub.cfg first line:"; Write-Output ("  " + 
     [ -n "$mig_root" ] || mig_root="C:"
     migration_seed_wifi "$mig_root" || warn "Migration Wi-Fi profiles were not staged"
     migration_record_windows_handoff "$mig_root"
+
+    # Checklist item 8 closes the app to update it, so the restart cannot come
+    # from its done screen (lib/msix.sh). The rest of the run is the same.
+    if [ "$MSIX_UPDATE" = true ]; then
+        msix_update_check
+        msix_update_restart || { capture_vm_diagnostics; exit 1; }
+        step "Waiting for Windows to reboot after the MSIX update..."
+        gui_wait_handover 600 || { gui_restart_evidence; capture_vm_diagnostics; exit 1; }
+        return 0
+    fi
 
     # Hand control to the deployer exactly as a user would: the app's own
     # Reboot binding, triggered by the reboot directive on the done screen.

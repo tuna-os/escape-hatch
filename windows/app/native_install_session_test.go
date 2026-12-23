@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 )
@@ -110,6 +111,36 @@ func TestNativeInstallSessionPlanDecodeRefusesAmbiguousOrForeignFields(t *testin
 				t.Fatalf("ambiguous plan reached preparation: %+v %d", failure, calls)
 			}
 		})
+	}
+}
+
+// The "Show experimental" opt-in (#313) crosses the native protocol (#605).
+// The fixture is the request the shell sends: InstallSessionProtocolTests.cs
+// compares its own request with it.
+func TestNativeInstallSessionAcceptsTheExperimentalOptIn(t *testing.T) {
+	wire, err := os.ReadFile("../tests/unit/fixtures/native-install-plan/experimental.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var received []InstallConfig
+	authority := &fakeNativeInstallAuthority{intent: "0123456789abcdef0123456789abcdef"}
+	server := nativeInstallTestServer(t, grantingPrepare(authority, &received), nil)
+	if _, failure := server.dispatch(context.Background(), jsonrpcRequest{Method: "PrepareNativeInstall", Params: wire}); failure != nil {
+		t.Fatalf("the engine refused the shell's opted-in plan: %+v", failure)
+	}
+	if len(received) != 1 || !received[0].AllowExperimental || received[0].ImageRef != "ghcr.io/tuna-os/untested:gnome" {
+		t.Fatalf("the opt-in did not reach the plan check: %+v", received)
+	}
+
+	plan, err := decodeNativeInstallPlan(json.RawMessage(nativeInstallPlanFixture))
+	if err != nil || plan.AllowExperimental {
+		t.Fatalf("a plan without the opt-in: %v %v", plan.AllowExperimental, err)
+	}
+	for _, bad := range []string{`null`, `"true"`, `true,"allowExperimental":true`} {
+		raw := strings.TrimSuffix(nativeInstallPlanFixture, "}") + `,"allowExperimental":` + bad + `}`
+		if _, err := decodeNativeInstallPlan(json.RawMessage(raw)); err == nil {
+			t.Errorf("accepted allowExperimental: %s", bad)
+		}
 	}
 }
 
