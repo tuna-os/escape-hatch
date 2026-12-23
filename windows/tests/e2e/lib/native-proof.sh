@@ -137,17 +137,24 @@ native_proof_engine_status() {
 }
 
 native_proof_observe_return() {
+    # Windows has just booted, and its guest agent can stall for minutes. In run
+    # 51390983648 9 of 40 polls were missed while the app was still connecting to
+    # its engine. A slow guest is the likely cause, not a proven one. So open the
+    # app only when the guest answers promptly. Read-only; it returns 0 with a
+    # warning when its budget ends.
+    qga_wait_settled 600
     native_proof_schedule return || { fail "Native return observer could not be scheduled"; return 1; }
     # lib/standard-user.sh is loaded only on standard-account runs.
     if [ "${STANDARD_USER:-false}" = true ]; then
         standard_user_keyboard_launch wootc-e2e-return || { fail "Standard account: could not reopen the app from the Run box"; return 1; }
     fi
-    local started deadline state journey suffix rc engine="" polls=0 missed=0
+    local started waited deadline state journey suffix rc engine="" polls=0 missed=0
     started=$(date +%s)
     # The observer itself keeps trying for 20 minutes. It compiles its helper,
     # waits for the app and for two engine sessions, on a Windows that has just
-    # booted.
-    deadline=$(deadline_in 480)
+    # booted. Each missed poll can cost 30 s of this wait. Keep it below the
+    # observer's 20 minutes: the observer must still be looking when it ends.
+    deadline=$(deadline_in 900)
     state=""
     while ! past_deadline "$deadline"; do
         # A standard account's reopened app asks for the administrator again.
@@ -162,6 +169,7 @@ native_proof_observe_return() {
         [ "${state//$'\r'/}" = observed ] && break
         sleep 2
     done
+    waited=$(( $(date +%s) - started ))
     if [ "${state//$'\r'/}" != observed ]; then
         # One last read: the observer can finish during a missed poll. If it
         # did not, return.state says what it still waits on. That goes into the
@@ -182,7 +190,7 @@ native_proof_observe_return() {
         case "$state" in
             installed-boot-summary:*) engine="; engine status now: $(native_proof_engine_status)" || engine="" ;;
         esac
-        fail "Native return UIA/framebuffer observation timed out; the observer was waiting on: ${state:0:300} ($missed of $polls polls missed)$engine"; return 1
+        fail "Native return UIA/framebuffer observation timed out after ${waited}s; the observer was waiting on: ${state:0:300} ($missed of $polls polls missed)$engine"; return 1
     fi
     info "Native return observer finished after $(( $(date +%s) - started ))s ($missed of $polls polls missed)"
     for journey in "$@"; do

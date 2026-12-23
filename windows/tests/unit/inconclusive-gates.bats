@@ -116,6 +116,7 @@ load_observe() {
     NATIVE_PROOF_DIR="$BATS_TEST_TMPDIR" NATIVE_PROOF_GUEST='C:\proof'
     WOOTC_QGA_TRANSPORT_EXIT=42
     native_proof_schedule() { :; }
+    qga_wait_settled() { :; }
     qga_read() { echo "read $1" >> "$CALLS"; return "${READ_RC:-0}"; }
     qga_call() { return 124; }
     # The first poll ends with MISS_RC, the second one sees the marker.
@@ -162,6 +163,63 @@ load_return_clock() {
     line=$(grep -F '[FAIL]' <<<"$output")
     [ "$(wc -l <<<"$line")" -eq 1 ]
     [[ "$line" == *"InstalledBootSource controls: 0"* ]]
+}
+
+@test "the return observer is scheduled only after the settle wait" {
+    load_observe
+    MISS_RC=42
+    qga_wait_settled() { echo "settle $*" >> "$CALLS"; }
+    native_proof_schedule() { echo "schedule $*" >> "$CALLS"; }
+    run native_proof_observe_return installed-boot-summary
+    [ "$status" -eq 0 ]
+    [ "$(head -2 "$CALLS")" = $'settle 600\nschedule return' ]
+    [ "$(grep -c '^settle' "$CALLS")" -eq 1 ]
+}
+
+@test "a settle wait that gives up does not end the return proof" {
+    load_return_clock
+    # The real wait, on a guest that misses every identity question.
+    # shellcheck source=/dev/null
+    source "$E2E/lib/qga-transport.sh"
+    qga_read() { :; }
+    native_proof_schedule() { echo "schedule $*" >> "$CALLS"; }
+    qga_powershell() {
+        case "$1" in
+            '$env:OS') pass_time 30; return 124 ;;
+            *) echo observed ;;
+        esac
+    }
+    run native_proof_observe_return installed-boot-summary
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"::warning::Guest agent still slow after 600s"* ]]
+    [[ "$output" == *"Native return observer finished"* ]]
+    [ "$(cat "$CALLS")" = "schedule return" ]
+}
+
+# The observer writes return.done DONE_AT seconds after the wait began.
+load_late_observer() {
+    load_return_clock
+    qga_powershell() {
+        if [ "$(date)" -ge $((1000 + DONE_AT)) ]; then echo observed; return; fi
+        case "$1" in *return.state*) printf 'installed-boot-summary: ConnectEngine controls: 1, enabled: False' ;; esac
+    }
+}
+
+@test "an observer that finishes late, but inside the 900 s wait, passes" {
+    load_late_observer
+    for DONE_AT in 500 880; do
+        echo 1000 > "$BATS_TEST_TMPDIR/now"
+        run native_proof_observe_return installed-boot-summary
+        [ "$status" -eq 0 ]
+    done
+}
+
+@test "an observer that never finishes fails with the reason and the seconds waited" {
+    load_late_observer
+    DONE_AT=99999 run native_proof_observe_return installed-boot-summary
+    [ "$status" -ne 0 ]
+    [ "${#lines[@]}" -eq 1 ]
+    [[ "$output" == "[FAIL]"*"timed out after 900s"*"ConnectEngine controls: 1, enabled: False"*"0 of 450 polls missed"*"engine status now:"* ]]
 }
 
 # The observer waits on ${WAITS_ON}; `status` ends with STATUS_RC.

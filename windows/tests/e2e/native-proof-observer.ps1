@@ -45,15 +45,37 @@ function Get-ForegroundText($ForegroundProcess, $Class, $Title) {
     }
     return "foreground pid $ForegroundProcess '$($parts[0])', class '$($parts[1])', title '$($parts[2])'"
 }
+# What the engine connection is doing, in one line. The shell writes the HelpText
+# of ConnectionStatus as 'Stage:<stage>; <failure>; Engine:<process>; ...'
+# (NativeDiagnosticState.cs). Keep these three parts in at most 110 characters.
+# Only the failure is cut, so the engine process stays readable.
+function Get-ConnectionText($Controls) {
+    $connection = @($Controls | Where-Object { $_.automationId -eq 'ConnectionStatus' })
+    if (-not $connection.Count) { return 'ConnectionStatus missing' }
+    $name = "$($connection[0].name)" -replace '[\x00-\x1f]+', ' '
+    $name = $name.Substring(0, [Math]::Min(50, $name.Length))
+    $doing = 'stage unknown'
+    $help = "$($connection[0].helpText)" -replace '[\x00-\x1f]+', ' '
+    if ($help -match '^(Stage:[^;]{1,40})[^;]*; (.*?); (Engine:[^;]{1,30})') {
+        $stage, $failure, $engine = $Matches[1], $Matches[2], $Matches[3]
+        $room = 110 - "$stage; ; $engine".Length
+        $doing = "$stage; $($failure.Substring(0, [Math]::Min($room, $failure.Length))); $engine"
+    }
+    return "ConnectionStatus '$name', $doing"
+}
 # Why a required control cannot be used, in one line. On the return screen it
 # also says what the installation details show, which tells three cases apart:
 # the read never opened, it found no verified first boot, or only a part of the
 # facts is there. The app's own words come last, because only they are cut: with
 # the journey name the state stays under the 300 characters the harness prints.
+# Before the connection is ready those details say nothing. The shell disables
+# ConnectEngine while it connects, so for that control name the connection.
 function Get-MissingControlText($Mode, $Journey, $Id, $Controls) {
     $found = @($Controls | Where-Object { $_.automationId -eq $Id })
     $text = "$Id controls: $($found.Count), enabled: $($found | ForEach-Object { $_.enabled })"
-    if ($Mode -eq 'return') {
+    if ($Id -eq 'ConnectEngine') {
+        $text += "; $(Get-ConnectionText $Controls)"
+    } elseif ($Mode -eq 'return') {
         foreach ($shown in 'ManageCardTitle','ManageInstalledTitle','ManageBootEvidence') {
             $answer = if (@($Controls | Where-Object { $_.automationId -eq $shown }).Count) { 'yes' } else { 'no' }
             $text += "; $shown $answer"
@@ -146,6 +168,7 @@ function Observe($Journey, $Required) {
                 visible=(-not $current.IsOffscreen -and $rect.Width -gt 0 -and $rect.Height -gt 0); enabled=$current.IsEnabled;
                 controlType=$current.ControlType.ProgrammaticName; processId=$current.ProcessId;
                 bounds=@{x=$rect.X;y=$rect.Y;width=$rect.Width;height=$rect.Height}}
+            if ($current.AutomationId -eq 'ConnectionStatus') { $control.helpText = $current.HelpText }
             $controls.Add($control)
             if ($current.AutomationId) {
                 if (-not $elements.ContainsKey($current.AutomationId)) { $elements[$current.AutomationId] = @() }

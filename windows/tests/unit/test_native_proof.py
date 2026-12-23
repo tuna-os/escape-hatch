@@ -324,14 +324,16 @@ class ObserverForegroundTests(unittest.TestCase):
 class ObserverMissingControlTests(unittest.TestCase):
     """What the return screen shows instead of the control that is missing."""
 
-    def describe(self, mode, controls, journey='installed-boot-summary'):
+    def describe(self, mode, controls, journey='installed-boot-summary', missing='InstalledBootSource', connection=None):
         source = (ROOT / 'tests/e2e/native-proof-observer.ps1').read_text()
-        function = re.search(r'^function Get-MissingControlText.*?^}', source, re.M | re.S)
-        self.assertIsNotNone(function, 'the observer does not describe a missing control')
+        functions = re.findall(r'^function Get-(?:ConnectionText|MissingControlText)\b.*?^}', source, re.M | re.S)
+        self.assertEqual(len(functions), 2, 'the observer does not describe a missing control')
         listed = ','.join("[ordered]@{automationId='%s';name='%s';enabled=$%s}" % control for control in controls)
-        script = ("$ErrorActionPreference = 'Stop'\n" + function[0] + "\n$controls = New-Object Collections.Generic.List[object]\n"
+        if connection:  # (name, HelpText) of ConnectionStatus, the one control with a recorded HelpText
+            listed += ",[ordered]@{automationId='ConnectionStatus';name='%s';enabled=$true;helpText='%s'}" % connection
+        script = ("$ErrorActionPreference = 'Stop'\n" + '\n'.join(functions) + "\n$controls = New-Object Collections.Generic.List[object]\n"
                   + f"foreach ($c in @({listed})) {{ $controls.Add($c) }}\n"
-                  + f"Get-MissingControlText '{mode}' '{journey}' 'InstalledBootSource' $controls\nexit 0")
+                  + f"Get-MissingControlText '{mode}' '{journey}' '{missing}' $controls\nexit 0")
         return subprocess.check_output([PWSH, '-NoProfile', '-Command', script], text=True).rstrip('\n')
 
     ROUTE = ('StartupRoute', 'Manage the existing installation', 'true')
@@ -361,6 +363,48 @@ class ObserverMissingControlTests(unittest.TestCase):
         text = self.describe('continue', [self.ROUTE], 'first-boot-continue')
         self.assertNotIn('ManageCardTitle', text)
         self.assertIn('Manage the existing installation', text)
+
+    CONNECTING = 'Requesting administrator permission'
+    WAITING = [('ConnectEngine', 'Read startup status', 'false'),
+               ('StartupRoute', 'Startup status has not been read', 'true')]
+
+    def connecting(self, help_text, name=CONNECTING, mode='return', journey='installed-boot-summary'):
+        return self.describe(mode, self.WAITING, journey, 'ConnectEngine', (name, help_text))
+
+    def test_a_disabled_connect_button_names_the_connection_and_its_stage(self):
+        help_text = 'Stage:pipe-open; Failure:none; HResult:0; NativeCode:0; Engine:retained-running; Cleanup:none; PrimaryRpc:none; PrimaryStartup:none'
+        for mode, journey in (('return', 'installed-boot-summary'), ('continue', 'first-boot-continue')):
+            with self.subTest(mode=mode):
+                text = self.connecting(help_text, mode=mode, journey=journey)
+                self.assertTrue(text.startswith(
+                    f"ConnectEngine controls: 1, enabled: False; ConnectionStatus '{self.CONNECTING}', "
+                    'Stage:pipe-open; Failure:none; HResult:0; NativeCode:0; Engine:retained-running; app says: '), text)
+                self.assertIn('Startup status has not been read', text)
+                for word in ('Manage', 'ReadInstallation', 'Cleanup', 'PrimaryRpc'):
+                    self.assertNotIn(word, text)
+
+    def test_a_long_connection_text_stays_one_line_under_the_harness_cut(self):
+        help_text = 'Stage:rpc-lifecycle-response; Failure:' + 'failed\n' * 200 + '; Engine:exited:1; Cleanup:none'
+        text = 'installed-boot-summary: ' + self.connecting(help_text, 'Unavailable: ' + 'long\n' * 200)
+        self.assertNotIn('\n', text)
+        self.assertLess(len(text), 300)
+        # Only the failure and the name are cut, so the fields around them stay.
+        for part in ("ConnectionStatus 'Unavailable: ", 'Stage:rpc-lifecycle-response; Failure:failed', 'Engine:exited:1', 'app says: StartupRoute'):
+            self.assertIn(part, text)
+
+    def test_a_connection_without_help_text_says_stage_unknown(self):
+        self.assertIn(f"ConnectionStatus '{self.CONNECTING}', stage unknown", self.connecting(''))
+
+    def test_help_text_is_recorded_for_the_connection_status_only(self):
+        source = (ROOT / 'tests/e2e/native-proof-observer.ps1').read_text()
+        # The statements that build one control record, run on stand-in elements.
+        record = re.search(r'^            \$control = \[ordered\].*?(?=^            \$controls\.Add)', source, re.M | re.S)
+        script = ("$ErrorActionPreference = 'Stop'\n$rect = @{X=0;Y=0;Width=1;Height=1}\n"
+                  "foreach ($id in 'ConnectionStatus','ProductName') {\n"
+                  "$current = [pscustomobject]@{AutomationId=$id;Name='n';HelpText='Stage:hello';IsOffscreen=$false;IsEnabled=$true;"
+                  "ProcessId=1;ControlType=@{ProgrammaticName='t'}}\n" + record[0] + "\n\"$id=$($control.helpText)\" }\nexit 0")
+        output = subprocess.check_output([PWSH, '-NoProfile', '-Command', script], text=True).split()
+        self.assertEqual(output, ['ConnectionStatus=Stage:hello', 'ProductName='])
 
 
 @unittest.skipUnless(PWSH, 'pwsh not installed')
