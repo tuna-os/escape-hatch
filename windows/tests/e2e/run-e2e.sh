@@ -5178,8 +5178,9 @@ info "Phase-2 kernel boots on the serial since the one-shot: ${FIRSTBOOT_KERNELS
 [ "$FIRSTBOOT_SETTLED" = true ] || phase2_agent_silent_record
 if [ "$FIRSTBOOT_SETTLED" = true ]; then
     pass "Phase 2 first boot settled in Linux; the next boot is Windows again (boot-hold released)"
+    # The boot before a restart too: a refused signed-chain refresh is there (#112).
     WOOTC_QGA_CALL_TIMEOUT=60 qga_call exec /bin/sh -c \
-        'journalctl -b -o short-monotonic --no-pager -u wootc-boot-hold -u wootc-boot-hold-release -u wootc-esp-sync -u bootloader-update 2>&1 | tail -200; journalctl --list-boots --no-pager 2>&1 | tail -5' \
+        'echo "--- previous boot ---"; journalctl -b -1 -o short-monotonic --no-pager -u wootc-esp-sync -u wootc-esp-sync-shutdown 2>&1 | tail -100; echo "--- this boot ---"; journalctl -b -o short-monotonic --no-pager -u wootc-boot-hold -u wootc-boot-hold-release -u wootc-esp-sync -u wootc-esp-sync-shutdown -u bootloader-update 2>&1 | tail -200; journalctl --list-boots --no-pager 2>&1 | tail -5' \
         > "$ARTIFACT_DIR/phase2-firstboot-units.log" 2>/dev/null || true
     case "$IMAGE_REF" in
         ghcr.io/projectbluefin/dakota:*) phase2_bootc_observe "$IMAGE_REF" ;;

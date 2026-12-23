@@ -106,15 +106,27 @@ phase2_ostree_paths() {
         }' | cut -c1-220
 }
 
-# The failure lines of the serial in order. The ESP sync has its own share, so
-# that a boot with many failed units cannot push its reason out.
+# Each message once: the console can show it with and without its `[ time]`.
+phase2_unique_lines() {
+    awk '{ key = $0; sub(/^ *(\[ *[0-9.]+\] *)?/, "", key) } !seen[key]++'
+}
+
+# The failure lines of the serial, in three shares, so that no other line can
+# push out why the ESP sync refused. CI shows only the start of the record, so
+# the refusals come first. A unit's audit and start/stop lines say nothing
+# about the reason and are left out.
 phase2_failure_lines() {
-    local lines
-    lines=$(phase2_serial | grep -nE 'wootc-esp-sync|Failed to start|Dependency failed|Timed out|emergency|reboot: ' || true)
+    local lines esp refusal='wootc-esp-sync: (prepare|write|prepare-menu|write-menu): '
+    lines=$(phase2_serial | grep -E 'wootc-esp-sync|Failed to start|Dependency failed|Timed out|emergency|reboot: ' || true)
+    esp=$(grep 'wootc-esp-sync' <<<"$lines" | phase2_unique_lines || true)
     {
-        grep 'wootc-esp-sync' <<<"$lines" | tail -n 6 || true
+        echo '--- serial: ESP sync refusals (last 6) ---'
+        grep -E "$refusal" <<<"$esp" | tail -n 6 || true
+        echo '--- serial: other ESP sync lines (last 4) ---'
+        grep -vE "$refusal|audit[:(]|Start(ed|ing) |Stopp(ed|ing) " <<<"$esp" | tail -n 4 || true
+        echo '--- serial: failures and restarts (last 12) ---'
         grep -v 'wootc-esp-sync' <<<"$lines" | tail -n 12 || true
-    } | sort -n | cut -d: -f2- | cut -c1-220
+    } | cut -c1-220
 }
 
 # phase2_agent_silent_record — writes what the host can see of a Phase 2 that
@@ -136,7 +148,6 @@ phase2_agent_silent_record() {
             "$PHASE2_AGENT_RECONNECTS" "${PHASE2_AGENT_RECONNECT_RESULTS:-none}"
         printf 'serial_snapshot=%s\nphase2_kernel_boots=%s\n' "$snapshot" "$(phase2_kernel_boots)"
         phase2_ostree_paths || true
-        echo '--- serial: failures and restarts (last 12), ESP sync (last 6) ---'
         phase2_failure_lines || true
         echo '--- serial: guest agent (last 12) ---'
         phase2_serial | grep -iE 'qemu-ga|qemu-guest-agent|guest_agent|virtio.ports|virtio_console' \

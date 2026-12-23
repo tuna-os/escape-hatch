@@ -267,3 +267,84 @@ EMERGENCY='[\033[0;32m  OK  \033[0m] Reached target \033[0;1;39memergency.target
     grep -qx 'reason=phase2-emergency' "$EAC"
     [ "$(grep -ci 'restart' "$FAILURES" || true)" -eq 0 ]
 }
+
+# The first boot of run 51270633000: both refusals and the outcome are each on
+# the console twice, then the unit's own status and audit lines follow.
+refused_serial() {
+    local unit='wootc-esp-sync-shutdown.service - Sync the boot entry to the Windows ESP'
+    {
+        printf '[    0.000000] Command line: BOOT_IMAGE=/EFI/wootc/phase2-vmlinuz rw ostree=/ostree/boot.1/default/abc/0 quiet\r\n'
+        for text in 'prepare: refusing refresh: fixture chain reason' \
+            'prepare-menu: refusing refresh: menu-only: phase2-initramfs.img on the ESP differs from the default boot entry' \
+            'signed chain NOT refreshed; the boot menu was not updated either'; do
+            printf '[   88.123456] wootc-esp-sync: %s\r\nwootc-esp-sync: %s\r\n' "$text" "$text"
+        done
+        for i in 1 2 3 4; do
+            printf '[\033[0;32m  OK  \033[0m] Stopped \033[0;1;39m%s\033[0m.\r\n' "$unit"
+            printf "[   89.$i] audit: type=1131 audit(1766500000.$i:9): pid=1 uid=0 msg='unit=wootc-esp-sync-shutdown comm=\"systemd\" res=failed'\r\n"
+            printf '[   89.%s] systemd[1]: Started %s.\r\n' "$i" "$unit"
+        done
+        for i in $(seq 1 15); do echo "Failed to start other-$i.service"; done
+        printf 'reboot: Restarting system\r\n'
+    } > "$PTY"
+}
+
+@test "the record keeps each ESP sync refusal once, before the other failures" {
+    refused_serial
+    phase2_agent_silent_record
+    cat "$SILENT"
+    # Inside the 3000 characters that the CI annotation shows.
+    head -c 3000 "$SILENT" > "$T/shown"
+    for text in 'prepare: refusing refresh: fixture chain reason' \
+        'prepare-menu: refusing refresh: menu-only: phase2-initramfs.img on the ESP differs' \
+        'signed chain NOT refreshed'; do
+        [ "$(grep -c "wootc-esp-sync: $text" "$T/shown")" -eq 1 ]
+    done
+    [ "$(grep -cE 'audit:|Stopped|Started' "$SILENT" || true)" -eq 0 ]
+    refusal=$(grep -n 'prepare: refusing' "$SILENT" | cut -d: -f1)
+    other=$(grep -n -m 1 'Failed to start other-' "$SILENT" | cut -d: -f1)
+    [ "$refusal" -lt "$other" ]
+    grep -q 'reboot: Restarting system' "$SILENT"
+}
+
+@test "other ESP sync lines cannot push a refusal out" {
+    refused_serial
+    for i in $(seq 1 30); do echo "wootc-esp-sync: something else $i"; done >> "$PTY"
+    phase2_agent_silent_record
+    grep -q 'wootc-esp-sync: prepare: refusing refresh: fixture chain reason' "$SILENT"
+}
+
+# The guest's journalctl: boot -1 has the refusal; NO_PREVIOUS has no such boot.
+guest_journal() {
+    mkdir -p "$T/bin"
+    cat > "$T/bin/journalctl" <<'JOURNAL'
+#!/bin/sh
+case " $* " in
+    *" -b -1 "*)
+        [ -z "${NO_PREVIOUS:-}" ] || { echo 'no such boot' >&2; exit 1; }
+        case "$*" in *"-u wootc-esp-sync "*"-u wootc-esp-sync-shutdown"*) echo 'previous boot: fixture refusal' ;; esac ;;
+    *" -b "*) case "$*" in *"-u wootc-esp-sync-shutdown"*) echo 'this boot: fixture line' ;; esac ;;
+    *) echo 'boot list' ;;
+esac
+JOURNAL
+    chmod +x "$T/bin/journalctl"
+    qga_call() {
+        case "$*" in
+            *journalctl*) shift; PATH="$T/bin:$PATH" "$@" ;;
+            *) echo '{"released": true}' ;;
+        esac
+    }
+}
+
+@test "runner: a settled boot keeps the ESP sync journal of the boot before it" {
+    WOOTC_E2E_ANTICHEAT=0
+    guest_journal
+    settle_section
+    log="$ARTIFACT_DIR/phase2-firstboot-units.log"
+    grep -q 'previous boot: fixture refusal' "$log"
+    grep -q 'this boot: fixture line' "$log"
+    export NO_PREVIOUS=1
+    settle_section
+    grep -q 'this boot: fixture line' "$log"
+    [ ! -s "$FAILURES" ]
+}
