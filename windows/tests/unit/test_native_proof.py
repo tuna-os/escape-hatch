@@ -249,5 +249,104 @@ class ObserverBehindTests(unittest.TestCase):
                 self.assertEqual(set(self.steps(*other)), {'ask', 'restore-app'})
 
 
+@unittest.skipUnless(PWSH, 'pwsh not installed')
+class ObserverBehindActionTests(unittest.TestCase):
+    """Runs the real start of Observe, up to its first control read, against a
+    stand-in desktop: the shell is process 11 with window 1, and window 2 of
+    process 22 is the blocker. The rest of Observe needs Windows."""
+
+    DESKTOP = r"""
+$ErrorActionPreference = 'Stop'
+Add-Type @'
+using System;
+using System.Collections.Generic;
+using System.Text;
+public static class NativeProofDesktop {
+    public static List<string> Log = new List<string>();
+    public static int Front = 2;
+    public static string Class = "";
+    public static IntPtr GetForegroundWindow() { return (IntPtr)Front; }
+    public static uint GetWindowThreadProcessId(IntPtr w, out uint p) { p = (uint)((int)w * 11); return 1; }
+    public static int GetClassName(IntPtr w, StringBuilder t, int size) { t.Append(Class); return t.Length; }
+    public static int GetWindowText(IntPtr w, StringBuilder t, int size) { return 0; }
+    public static bool SetForegroundWindow(IntPtr w) { Log.Add("front " + w); return false; }
+    public static bool ShowWindow(IntPtr w, int c) { Log.Add("show " + w + " " + c); return true; }
+    public static bool ShowWindowAsync(IntPtr w, int c) { Log.Add("async " + w + " " + c); return true; }
+    public static bool BringWindowToTop(IntPtr w) { Log.Add("top " + w); return true; }
+    public static void keybd_event(byte k, byte s, uint f, UIntPtr e) { Log.Add("key " + k + " " + f); }
+}
+namespace System.Windows.Automation {
+    public enum TreeScope { Children }
+    public class PropertyCondition { public PropertyCondition(object property, object value) {} }
+    public class AutomationElement {
+        public static object ProcessIdProperty = new object();
+        public static AutomationElement RootElement = new AutomationElement();
+        public object[] FindAll(TreeScope scope, object condition) { return new object[0]; }
+    }
+}
+'@
+$config = [pscustomobject]@{packagePath='shell.exe'; identity=[pscustomobject]@{artifactSha256='aa'}}
+function Get-FileHash($LiteralPath, $Algorithm) { [pscustomobject]@{Hash='AA'} }
+function Get-Process($Name, $Id, $ErrorAction) {
+    if ($Name) { return [pscustomobject]@{Id=11; MainWindowHandle=[IntPtr]1; MainModule=[pscustomobject]@{FileName='shell.exe'}} }
+    [pscustomobject]@{ProcessName=$blocker}
+}
+$script:behindTry = 0
+$script:behindStep = 'ask'
+function Look($Front) {
+    [NativeProofDesktop]::Front = $Front
+    [NativeProofDesktop]::Log.Clear()
+    $seen = Observe 'windows-return' @('WindowsReturnStatus')
+    "$seen|$([NativeProofDesktop]::Log -join ',')|$script:why"
+}
+"""
+    ASK = 'show 1 3,key 18 0,key 18 2,front 1'
+    RESTORE = 'show 1 3,show 1 6,show 1 3,key 18 0,key 18 2,top 1,front 1'
+    MINIMISE = 'show 1 3,async 2 6,key 18 0,key 18 2,front 1'
+
+    def looks(self, mode, fronts, blocker='explorer', window_class='ApplicationFrameWindow'):
+        """(calls, reason) of each look; `fronts` is the window in front at each."""
+        source = (ROOT / 'tests/e2e/native-proof-observer.ps1').read_text()
+        functions = [re.search(rf'^function {name}\b.*?^}}', source, re.M | re.S)[0]
+                     for name in ('Get-ForegroundText', 'Get-BehindStep')]
+        observe = re.search(r'^function Observe\b.*?(?=^    \$controls = )', source, re.M | re.S)
+        self.assertIsNotNone(observe, 'Observe does not start with the look for the window in front')
+        script = '\n'.join([self.DESKTOP, *functions, observe[0] + "$script:why = 'reads controls'; return $false }",
+                            f"$Mode = '{mode}'; $blocker = '{blocker}'",
+                            f"[NativeProofDesktop]::Class = '{window_class}'",
+                            f"{','.join(map(str, fronts))} | ForEach-Object {{ Look $_ }}", 'exit 0'])
+        output = subprocess.check_output([PWSH, '-NoProfile', '-Command', script], text=True).splitlines()
+        self.assertEqual(len(output), len(fronts), output)
+        looks = [line.split('|') for line in output]
+        self.assertEqual({seen for seen, _, _ in looks}, {'False'})  # never a proof from behind
+        return [(calls, why) for _, calls, why in looks]
+
+    def test_each_step_acts_on_its_own_window(self):
+        for mode in ('return', 'continue'):
+            with self.subTest(mode=mode):
+                looks = self.looks(mode, [2] * 40)
+                self.assertEqual([calls for calls, _ in looks],
+                                 [self.ASK] * 19 + [self.RESTORE] + [self.ASK] * 19 + [self.MINIMISE])
+                why = looks[-1][1]
+                self.assertIn('try 40, last step minimise-blocker', why)
+                self.assertLess(why.index("'explorer'"), why.index('try 40'))
+
+    def test_a_uac_prompt_is_never_minimised(self):
+        looks = self.looks('return', [2] * 40, 'consent', 'Credential Dialog Xaml Host')
+        self.assertEqual([calls for calls, _ in looks if 'async' in calls], [])
+
+    def test_install_only_asks(self):
+        for calls, why in self.looks('install', [2] * 40):
+            self.assertEqual(calls, 'show 1 3,front 1')
+            self.assertNotIn('last step', why)
+
+    def test_controls_are_read_only_in_front_and_the_count_starts_again(self):
+        looks = self.looks('return', [2] * 20 + [1] + [2] * 20)
+        self.assertEqual([i for i, (_, why) in enumerate(looks) if why == 'reads controls'], [20])
+        self.assertEqual(looks[20][0], 'show 1 3')
+        self.assertIn('try 1, last step ask', looks[21][1])
+        self.assertEqual(looks[40][0], self.RESTORE)
+
+
 if __name__ == '__main__':
     unittest.main()
