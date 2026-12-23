@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"strings"
 )
 
 // nativeStorageRow is one fixed NTFS volume as native_storage_query.ps1
@@ -81,9 +82,14 @@ func offerNewVolume(eligible []NativeConfigurationStorage) bool {
 	return len(eligible) == 0
 }
 
+// newVolumeAllowed is the policy side of the offer.
+func newVolumeAllowed(policy SupportPolicy) bool {
+	return policy.BitLockerSupported && policy.bitLockerNewVolume
+}
+
 // filterNewVolumeOffers leaves the offer out unless the policy allows it.
 func filterNewVolumeOffers(storage []NativeConfigurationStorage, policy SupportPolicy) []NativeConfigurationStorage {
-	allowed := policy.BitLockerSupported && policy.bitLockerNewVolume
+	allowed := newVolumeAllowed(policy)
 	kept := make([]NativeConfigurationStorage, 0, len(storage))
 	for _, volume := range storage {
 		if volume.NewVolume && !allowed {
@@ -92,6 +98,74 @@ func filterNewVolumeOffers(storage []NativeConfigurationStorage, policy SupportP
 		kept = append(kept, volume)
 	}
 	return kept
+}
+
+// nativeStorageDrops is what the storage observation left out of its list.
+type nativeStorageDrops struct {
+	// encryptedC is a C: that BitLocker encrypts, or is converting.
+	encryptedC *nativeStorageRow
+	// lowSpace are the unencrypted drives with less than rootDiskFloorGiB free.
+	lowSpace []string
+}
+
+// storageBlock names why the install cannot use any drive.
+type storageBlock string
+
+const (
+	storageBlockNone storageBlock = ""
+	// storageBlockBitLocker is the BitLocker gate of gateScenario: it refuses
+	// each plan, whatever the drive, so no other drive is a way out.
+	storageBlockBitLocker       storageBlock = "bitlocker"
+	storageBlockBitLockerBusy   storageBlock = "bitlocker-busy"
+	storageBlockBitLockerPaused storageBlock = "bitlocker-paused"
+	storageBlockBitLockerSpace  storageBlock = "bitlocker-low-space"
+	storageBlockSpace           storageBlock = "low-space"
+	storageBlockNoDrive         storageBlock = "no-drive"
+)
+
+// storageBlockFor names what stops the install at the drive choice: the gate
+// that refuses each drive, or the filter that left no drive to choose.
+// storage is the observation before filterNewVolumeOffers.
+func storageBlockFor(storage []NativeConfigurationStorage, drops nativeStorageDrops, policy SupportPolicy) storageBlock {
+	c := drops.encryptedC
+	switch {
+	case c != nil && !policy.BitLockerSupported && bitLockerStateOn(classifyBitLockerVolume(c.VolumeStatus, c.ProtectionStatus)):
+		return storageBlockBitLocker
+	case len(filterNewVolumeOffers(storage, policy)) != 0:
+		return storageBlockNone
+	case c != nil && (c.VolumeStatus == "EncryptionPaused" || c.VolumeStatus == "DecryptionPaused"):
+		return storageBlockBitLockerPaused
+	case c != nil && !bitLockerFullyEncrypted(*c):
+		return storageBlockBitLockerBusy
+	case c != nil:
+		return storageBlockBitLockerSpace
+	case len(drops.lowSpace) != 0:
+		return storageBlockSpace
+	default:
+		return storageBlockNoDrive
+	}
+}
+
+// reason is the plain-language text the shell shows above the drive list.
+func (block storageBlock) reason(drops nativeStorageDrops) string {
+	// The smallest Linux disk and the working space the install needs beside it.
+	const driveGiB = rootDiskFloorGiB + minimumInstallReserveGiB
+	switch block {
+	case storageBlockNone:
+		return ""
+	case storageBlockBitLocker:
+		return "Drive C: uses BitLocker or device encryption. This version cannot install Linux while that encryption is on, not even on another drive."
+	case storageBlockBitLockerBusy:
+		return "BitLocker is still encrypting or decrypting drive C:. Wait until Windows finishes, then open this app again."
+	case storageBlockBitLockerPaused:
+		return "The BitLocker encryption or decryption of drive C: is paused. Resume it in Windows and wait until it finishes, then open this app again."
+	case storageBlockBitLockerSpace:
+		return fmt.Sprintf("Drive C: uses BitLocker encryption, so Linux needs a new drive made from its free space. Drive C: has too little free space for that. Free up space until at least %d GB is free, then open this app again.", driveGiB+newVolumeHeadroomGiB+newVolumeKeepForWindowsGiB)
+	case storageBlockSpace:
+		return fmt.Sprintf("There is not enough free space for Linux on %s:. Free up space until a drive has at least %d GB free, then open this app again.", strings.Join(drops.lowSpace, ":, "), driveGiB)
+	default:
+		return fmt.Sprintf("This PC has no drive that can hold Linux. Linux needs an internal NTFS drive on a GPT disk that is not encrypted and has at least %d GB free.", driveGiB)
+	}
 }
 
 // newVolumeConfigurationFiles are the configuration files of the installer

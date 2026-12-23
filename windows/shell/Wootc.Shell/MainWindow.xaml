@@ -134,7 +134,9 @@
       <PasswordBox x:Name="LinuxPassword" AutomationProperties.Name="Password" Header="Password" PasswordChanged="ConfigurationChanged" AutomationProperties.AutomationId="LinuxPassword" />
       <PasswordBox x:Name="LinuxPasswordConfirmation" AutomationProperties.Name="Confirm password" Header="Confirm password" PasswordChanged="ConfigurationChanged" AutomationProperties.AutomationId="LinuxPasswordConfirmation" />
       <TextBox x:Name="LinuxHostname" AutomationProperties.Name="Computer name (optional)" Header="Computer name (optional)" TextChanged="ConfigurationChanged" AutomationProperties.AutomationId="LinuxHostname" />
-      <ComboBox x:Name="StorageChoice" AutomationProperties.Name="Drive for Linux" Header="Drive for Linux" DisplayMemberPath="DriveLetter" SelectionChanged="ConfigurationChanged" AutomationProperties.AutomationId="StorageChoice" />
+      <!-- Why no drive can be used; hidden while one can be chosen. -->
+      <TextBlock x:Name="StorageProblem" Visibility="Collapsed" TextWrapping="Wrap" AutomationProperties.AutomationId="StorageProblem" />
+      <ComboBox x:Name="StorageChoice" AutomationProperties.Name="Drive for Linux" Header="Drive for Linux" SelectionChanged="ConfigurationChanged" AutomationProperties.AutomationId="StorageChoice" />
       <NumberBox x:Name="LinuxDiskSize" AutomationProperties.Name="Linux disk size (GB)" Header="Linux disk size (GB)" Minimum="20" Maximum="2048" ValueChanged="ConfigurationChanged" AutomationProperties.AutomationId="LinuxDiskSize" />
       <TextBlock x:Name="FixedDiskSizeText" Visibility="Collapsed" TextWrapping="Wrap" AutomationProperties.AutomationId="FixedDiskSize" />
       <ComboBox x:Name="LinuxEncryption" AutomationProperties.Name="Encryption" Header="Encryption" SelectionChanged="ConfigurationChanged" AutomationProperties.AutomationId="LinuxEncryption">

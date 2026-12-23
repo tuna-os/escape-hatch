@@ -28,7 +28,9 @@ public sealed record ConfigurationCatalogue(int SchemaVersion, string BrandId, s
     IReadOnlyList<ConfigurationImage> Images, string Channel, bool ExperimentalImages,
     ConfigurationDefaults Defaults, IReadOnlyList<ConfigurationStorage> Storage, IReadOnlyList<ConfigurationApp>? Apps = null,
     // The engine's policy: is "Replace Windows" offered, and also for a composefs image?
-    bool ReplaceWindowsOffered = true, bool ReplaceWindowsComposefs = false);
+    bool ReplaceWindowsOffered = true, bool ReplaceWindowsComposefs = false,
+    // The engine's plain-language reason why no drive can be used.
+    string StorageBlockedReason = "");
 
 public sealed class InstallDriveMapping
 {
@@ -282,6 +284,25 @@ public sealed class ConsumerConfiguration
         return storage is not null;
     }
 
+    // The drive the form selects at the start: the only one, if usable. The
+    // person picks between several. The model itself selects none, so a drive
+    // directive without a target stays refused (E2EDriveTarget).
+    public ConfigurationStorage? PreselectedStorage => catalogue is { Storage.Count: 1 } && StorageProblem.Length == 0 ? catalogue.Storage[0] : null;
+
+    // What the drive list shows for one drive. The free space is rounded down.
+    public static string StorageLabel(ConfigurationStorage volume)
+    {
+        string free = $"{volume.FreeBytes / (1L << 30)} GB free";
+        return volume.NewVolume ? $"{volume.DriveLetter}: \u2014 create new Linux drive ({free})" : $"{volume.DriveLetter}: \u2014 {free}";
+    }
+
+    // Why the install cannot use any drive, or "" while one can be chosen. The
+    // engine can give a reason for a list that is not empty: it then refuses
+    // each drive in it.
+    public string StorageProblem => catalogue is null ? "" :
+        !string.IsNullOrWhiteSpace(catalogue.StorageBlockedReason) ? catalogue.StorageBlockedReason :
+        catalogue.Storage.Count == 0 ? "No assessed storage location on this PC can hold Linux." : "";
+
     public bool IsAppSelected(string flatpak) => selectedApps.Contains(flatpak);
 
     // A person's checkbox. Only an app the engine detected can be checked.
@@ -376,7 +397,8 @@ public sealed class ConsumerConfiguration
                 return $"{selected.Name} needs a Linux disk of at least {MinimumDiskSizeGb} GB. Choose {MinimumDiskSizeGb} GB or more.";
             if (Encryption is not ("none" or "tpm2-luks" or "luks-passphrase")) return "Choose a supported encryption option.";
             if (Encryption == "luks-passphrase" && LuksPassphrase.Length == 0) return "Set a LUKS passphrase, or switch to TPM or no encryption.";
-            if (storage is null) return "Choose an assessed storage location for Linux.";
+            if (StorageProblem.Length != 0) return StorageProblem;
+            if (storage is null) return "Choose a drive for Linux.";
             // A disk at the image's own minimum that the volume cannot hold
             // gets the refusal below, which says how much to free (scheduled
             // run 50040009733: Bazzite's 40 GB on a C: with 23 GB free).

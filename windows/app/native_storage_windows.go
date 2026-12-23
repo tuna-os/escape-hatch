@@ -254,9 +254,9 @@ func observeNativeNtfsSerial(letter string) (string, error) {
 }
 
 func observeNativeStorage(ctx context.Context, between func() error) ([]NativeConfigurationStorage, error) {
-	return observeNativeStorageTimed(ctx, between, nil)
+	return observeNativeStorageTimed(ctx, between, nil, nil)
 }
-func observeNativeStorageTimed(ctx context.Context, between func() error, mark func(string)) (result []NativeConfigurationStorage, resultErr error) {
+func observeNativeStorageTimed(ctx context.Context, between func() error, mark func(string), drops *nativeStorageDrops) (result []NativeConfigurationStorage, resultErr error) {
 	ctx, cancel := context.WithTimeout(ctx, nativeStorageQueryBudget)
 	defer cancel()
 	if mark != nil {
@@ -277,13 +277,18 @@ func observeNativeStorageTimed(ctx context.Context, between func() error, mark f
 		var available, total uint64
 		err := windows.GetDiskFreeSpaceEx(path, &available, &total, nil)
 		return available, total, err
-	}, mark)
+	}, mark, drops)
 }
 
 func observeNativeStorageWith(ctx context.Context, between func() error, query func(context.Context) ([]nativeStorageRow, error), serialRead func(string) (string, error), capacityRead func(string) (uint64, uint64, error)) ([]NativeConfigurationStorage, error) {
-	return observeNativeStorageWithTiming(ctx, between, query, serialRead, capacityRead, nil)
+	return observeNativeStorageWithTiming(ctx, between, query, serialRead, capacityRead, nil, nil)
 }
-func observeNativeStorageWithTiming(ctx context.Context, between func() error, query func(context.Context) ([]nativeStorageRow, error), serialRead func(string) (string, error), capacityRead func(string) (uint64, uint64, error), mark func(string)) ([]NativeConfigurationStorage, error) {
+
+// drops, when not nil, receives what the observation left out of its list.
+func observeNativeStorageWithTiming(ctx context.Context, between func() error, query func(context.Context) ([]nativeStorageRow, error), serialRead func(string) (string, error), capacityRead func(string) (uint64, uint64, error), mark func(string), drops *nativeStorageDrops) ([]NativeConfigurationStorage, error) {
+	if drops == nil {
+		drops = &nativeStorageDrops{}
+	}
 	if mark != nil {
 		mark("storage-first-query")
 	}
@@ -303,9 +308,12 @@ func observeNativeStorageWithTiming(ctx context.Context, between func() error, q
 		// Encrypted, paused and in-progress volumes are never offered as an
 		// unencrypted host for root.disk. This observation grants no operation.
 		if row.VolumeStatus != "FullyDecrypted" || row.ProtectionStatus != "Off" || row.EncryptionPercentage != 0 {
-			if row.DriveLetter == "C" && bitLockerFullyEncrypted(row) {
+			if row.DriveLetter == "C" {
 				encrypted := row
-				encryptedC = &encrypted
+				drops.encryptedC = &encrypted
+				if bitLockerFullyEncrypted(row) {
+					encryptedC = &encrypted
+				}
 			}
 			continue
 		}
@@ -321,7 +329,8 @@ func observeNativeStorageWithTiming(ctx context.Context, between func() error, q
 			return nil, fmt.Errorf("storage capacity refused")
 		}
 		size := available / (1 << 30)
-		if size < 20 {
+		if size < rootDiskFloorGiB {
+			drops.lowSpace = append(drops.lowSpace, row.DriveLetter)
 			continue
 		}
 		if size > 2048 {

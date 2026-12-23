@@ -110,6 +110,23 @@ func TestNativeConfigurationStorageBitLockerCOffersNewVolumeOnly(t *testing.T) {
 	}
 }
 
+// The observation reports each drive it leaves out, so the shell can name
+// the cause (storageBlockFor).
+func TestNativeConfigurationStorageReportsWhatItDrops(t *testing.T) {
+	c := nativeStorageRow{DriveLetter: "C", DiskGUID: "11111111-1111-1111-1111-111111111111", PartitionGUID: "22222222-2222-2222-2222-222222222222", VolumeStatus: "EncryptionInProgress", ProtectionStatus: "Off", EncryptionPercentage: 40}
+	d := nativeStorageRow{DriveLetter: "D", DiskGUID: c.DiskGUID, PartitionGUID: "33333333-3333-3333-3333-333333333333", VolumeStatus: "FullyDecrypted", ProtectionStatus: "Off"}
+	var drops nativeStorageDrops
+	result, err := observeNativeStorageWithTiming(context.Background(), func() error { return nil }, func(context.Context) ([]nativeStorageRow, error) {
+		return []nativeStorageRow{c, d}, nil
+	}, func(string) (string, error) { return "0123456789abcdef", nil }, func(string) (uint64, uint64, error) { return 19 << 30, 200 << 30, nil }, nil, &drops)
+	if err != nil || len(result) != 0 {
+		t.Fatalf("a dropped drive became a choice: %v %+v", err, result)
+	}
+	if drops.encryptedC == nil || *drops.encryptedC != c || len(drops.lowSpace) != 1 || drops.lowSpace[0] != "D" {
+		t.Fatalf("drops = %+v", drops)
+	}
+}
+
 func TestNativeConfigurationActualSystemStorageQueryAndSerialReadOnly(t *testing.T) {
 	rows, err := queryNativeStorage(context.Background())
 	if err != nil {

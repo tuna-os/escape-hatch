@@ -63,6 +63,14 @@ public class NativeConfigurationSnapshot
     public List<NativeConfigurationStorage> Storage { get; set; } = new();
 
     /// <summary>
+    /// StorageBlockedReason says in plain words why the install cannot use any
+    /// drive (storageBlockFor); "" when a drive can be chosen. Storage can still
+    /// list a drive: the BitLocker gate refuses each one.
+    /// </summary>
+    [JsonPropertyName("storageBlockedReason")]
+    public string StorageBlockedReason { get; set; } = string.Empty;
+
+    /// <summary>
     /// DetectedApps are the Windows programs with a Flathub counterpart
     /// (app-flatpaks.json), one per Flatpak. The engine fills it on Windows
     /// after the storage observation; it is never null on the wire.
