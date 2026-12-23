@@ -10,15 +10,19 @@
 #   4  the elevated engine runs from the package folder (gui-native.sh)
 #   5  C:\wootc state, the ESP entries, the one-time BCD entry and the
 #      deployer boot: the existing Phase-1 and Phase-2 checks, not copied here
+#   6  the USB write, on a virtual USB disk (only with --msix-usb-write)
 #   7  uninstall flow, then Remove-AppxPackage (needs --uninstall-check)
+#   8  a higher version installed over the first one while the move is armed
+#      (needs --msix-update)
 #
 # Each line is PASS, FAIL or NOT RUN with its checklist item number, the way
-# shell/packaging/msix/test-msix-install.ps1 prints them. Items 6 and 8 stay
-# manual and print as such. The run id in the workflow log is the evidence
-# windows/docs/msix.md waits for; nothing is "proven" without it.
+# shell/packaging/msix/test-msix-install.ps1 prints them. Item 6 without
+# --msix-usb-write and item 8 without --msix-update stay manual and print as
+# such. The run id in the workflow log is the evidence windows/docs/msix.md
+# waits for; nothing is "proven" without it.
 #
 # Needs gui-native.sh, qga_powershell, wootc_annotation_field
-# (result-runner.sh), step/info/pass/fail/infra_fail/
+# (result-runner.sh), migration_put (migration.sh, item 6), step/info/pass/fail/infra_fail/
 # product_pass/product_fail (run-e2e.sh), MSIX_DIR on the host and
 # WOOTC_FAILURE_LEDGER.
 
@@ -26,6 +30,12 @@ MSIX_GUEST_DIR='C:\ProgramData\wootc-e2e-msix'
 MSIX_BUDGET="${MSIX_BUDGET:-900}"
 MSIX_FAMILY='EscapeHatch.EscapeHatch_fjygz19jrdjsa'
 MSIX_PUBLISHER='CN=00398F6B-4DAD-4526-90A6-2903E9F842C0'
+# The versions e2e-hosted.yml packs: EscapeHatch.msix and, for --msix-update,
+# EscapeHatch-update.msix.
+MSIX_FIRST_VERSION='0.0.1.0'
+MSIX_UPDATE_VERSION='0.0.2.0'
+# The one full name that may be registered on the machine after the update.
+MSIX_UPDATE_FULL_NAME="EscapeHatch.EscapeHatch_${MSIX_UPDATE_VERSION}_x64__${MSIX_FAMILY##*_}"
 MSIX_USER_OUT=""
 # shellcheck disable=SC2034 # Read by gui_native_observe_integrity (gui-native.sh).
 MSIX_ITEM4_DONE=false
@@ -140,11 +150,312 @@ msix_readiness_warning() {
     return 0
 }
 
+# ── Checklist item 6: the USB write, on a virtual USB disk (#672) ──────────
+# Off by default (run-e2e.sh --msix-usb-write). A blank file becomes a
+# removable USB disk of the VM for this item only. The installed app writes
+# to it in its own USB installer mode: the signed Bootables catalog names the
+# image, the helper downloads it, and the app starts the helper again with
+# administrator rights for the write. Not shown here: a physical stick, and a
+# computer that starts from the disk.
+MSIX_USB_FILE=/storage/msix-usb.img
+MSIX_USB_SIZE=8G
+# The smallest installer in that catalog (2.2 GB on 2026-12-23). The guest and
+# the runner each hold it once.
+MSIX_USB_SYSTEM="${MSIX_USB_SYSTEM:-arkane-linux}"
+MSIX_USB_WATCH_DIR='C:\ProgramData\wootc-e2e-msix-usb'
+
+# The claims of item 6 that the evidence $1 does not prove, as space-separated
+# <claim>=<status> entries; nothing when all hold. "refuted" means the
+# evidence shows the opposite, "not-observed" that it has no answer.
+msix_usb_failures() {
+    local out="${1//$'\r'/}" helpers count good target image written before after failed=""
+    helpers=$(printf '%s\n' "$out" | grep '^usb-helper: ' || true)
+    # Without its last line the watcher can have missed a helper.
+    printf '%s\n' "$out" | grep -qx 'usb-watch-done' || helpers=""
+    count=$(printf '%s' "$helpers" | grep -c '^usb-helper: ' || true)
+
+    if [ "$count" -eq 0 ]; then
+        failed+=" elevated-helper=not-observed"
+    else
+        good=$(printf '%s\n' "$helpers" | grep -ciE "^usb-helper: pid=[0-9]+ rid=0x3000 elevated=1 sid=S-1-5-21-[0-9-]+ device=.* path=$(gui_native_integrity_path_re 'tunaos-media-helper\.exe')$" || true)
+        [ "$good" -eq "$count" ] || failed+=" elevated-helper=refuted"
+    fi
+
+    # Every write names the one USB disk, and the start of each other disk
+    # (its partition table) is the same as before.
+    target=$(printf '%s\n' "$out" | sed -n 's/^usb-target: \([0-9][0-9]*\)$/\1/p')
+    before=$(printf '%s\n' "$out" | sed -n 's/^disk-head-before: \([0-9]* [0-9a-f]\{64\}\)$/\1/p' | sort)
+    after=$(printf '%s\n' "$out" | sed -n 's/^disk-head-after: \([0-9]* [0-9a-f]\{64\}\)$/\1/p' | sort)
+    good=$(printf '%s\n' "$helpers" | grep -ciE "^usb-helper: .* device=\\\\\\\\\\.\\\\PHYSICALDRIVE${target:-none}\\|" || true)
+    if [ "$count" -eq 0 ] || [ -z "$target" ] || [ -z "$before" ] || [ -z "$after" ] \
+        || ! printf '%s\n' "$out" | grep -q '^usb-disks-before: [0-9]'; then
+        failed+=" only-virtual-disk=not-observed"
+    elif [ "$good" -ne "$count" ] || [ "$before" != "$after" ] || ! printf '%s\n' "$out" | grep -qx 'usb-disks-before: 0'; then
+        failed+=" only-virtual-disk=refuted"
+    fi
+
+    # What the helper was given (hashed in the guest) against the file behind
+    # the disk (hashed on the host, so not the helper's own read-back).
+    image=$(printf '%s\n' "$out" | sed -n 's/^usb-image: \(bytes=[1-9][0-9]* sha256=[0-9a-f]\{64\}\)$/\1/p')
+    written=$(printf '%s\n' "$out" | sed -n 's/^usb-written: \(bytes=[1-9][0-9]* sha256=[0-9a-f]\{64\}\)$/\1/p')
+    if [ -z "$image" ] || [ -z "$written" ]; then
+        failed+=" written-bytes=not-observed"
+    elif [ "$image" != "$written" ]; then
+        failed+=" written-bytes=refuted"
+    fi
+    printf '%s' "${failed# }"
+}
+
+# Why written-bytes is refuted, from the diagnostic lines of the evidence $1:
+# what the app showed, how much differs, the first four runs of changed bytes
+# and the first two ranges. One line of at most 900 characters. The callers
+# escape it for the annotation.
+msix_usb_diagnosis() {
+    local out="${1//$'\r'/}" app diff line text
+    app=$(sed -n '/^usb-ui: result /{s///p;q}' <<< "$out")
+    if [ -n "$app" ]; then
+        text="the app showed '${app:0:120}'"
+    else
+        app=$(sed -n '/^usb-ui: error /{s///p;q}' <<< "$out")
+        text="the app showed no result${app:+ (${app:0:120})}"
+    fi
+    diff=$(sed -n '/^usb-diff: /{s///p;q}' <<< "$out")
+    if [[ "$diff" =~ ^chunks=([0-9]+)\ differ=([0-9]+)\  ]]; then
+        text+="; differ=${BASH_REMATCH[2]}/${BASH_REMATCH[1]} chunks of 1 MiB"
+        # The bytes come first: the limit below cuts the end.
+        line=$(sed -n '/^usb-diff-bytes: /{s///p;q}' <<< "$out")
+        [ -z "$line" ] || text+="; bytes: $line"
+        while IFS= read -r line; do
+            [ -z "$line" ] || text+="; $line"
+        done < <(sed -n 's/^usb-diff-bytes-run: //p' <<< "$out" | sed -n '1,4p')
+        while IFS= read -r line; do
+            [ -z "$line" ] || text+="; $line"
+        done < <(sed -n 's/^usb-diff-range: //p' <<< "$out" | sed -n '1,2p')
+    else
+        text+="; comparison ${diff:-not recorded}"
+    fi
+    [ "${#text}" -le 900 ] || text="${text:0:897}..."
+    printf '%s' "$text"
+}
+
+msix_usb_verdict() {
+    local failed
+    failed=$(msix_usb_failures "$1")
+    if [ -z "$failed" ]; then
+        msix_item PASS 6 "on a virtual USB disk: tunaos-media-helper.exe ran elevated from the package folder under WindowsApps, wrote only that disk, and the bytes on it are the image; no computer was started from it, and no physical stick was written"
+        product_pass msix-item-6 "MSIX checklist item 6: the packaged helper wrote the image to the virtual USB disk"
+    else
+        [[ "$failed" != *written-bytes=refuted* ]] || failed+="; $(msix_usb_diagnosis "$1")"
+        msix_item FAIL 6 "on a virtual USB disk, not proven: $failed"
+        product_fail "MSIX checklist item 6: the USB write is not proven ($failed)"
+    fi
+}
+
+# PowerShell that prints the USB disks of Windows.
+msix_usb_disks_ps() {
+    cat <<'PS'
+$usb = @(Get-CimInstance Win32_DiskDrive | Where-Object { $_.InterfaceType -eq "USB" })
+Write-Output ("usb-disks: " + $usb.Count)
+foreach ($d in $usb) { Write-Output ("usb-disk: " + $d.Index + " size=" + $d.Size + " media=" + $d.MediaType + " serial=" + $d.SerialNumber) }
+PS
+}
+
+# PowerShell that hashes the first MiB of each disk except $1. A FileStream
+# refuses a \\.\ path, so the handle comes from CreateFile.
+msix_usb_heads_ps() { # <disk number to leave out> <before|after>
+    printf '%s\n' "\$skip = $1" "\$when = '$2'"
+    cat <<'PS'
+$ErrorActionPreference = "Stop"
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+public static class WootcRawDisk {
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    public static extern SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr security, uint mode, uint flags, IntPtr template);
+}
+'@
+foreach ($d in @(Get-CimInstance Win32_DiskDrive | Where-Object { $_.Index -ne $skip })) {
+    $handle = [WootcRawDisk]::CreateFile($d.DeviceID, 2147483648, 3, [IntPtr]::Zero, 3, 0, [IntPtr]::Zero)
+    if ($handle.IsInvalid) { throw ("cannot read disk " + $d.Index) }
+    $stream = New-Object IO.FileStream($handle, [IO.FileAccess]::Read, 65536)
+    try {
+        $head = New-Object byte[] 1048576
+        $have = 0
+        while ($have -lt $head.Length) {
+            $n = $stream.Read($head, $have, $head.Length - $have)
+            if ($n -le 0) { throw ("short read of disk " + $d.Index) }
+            $have += $n
+        }
+    } finally { $stream.Dispose() }
+    $digest = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($head)).Replace("-", "").ToLowerInvariant()
+    Write-Output ("disk-head-" + $when + ": " + $d.Index + " " + $digest)
+}
+PS
+}
+
+# QMP helper in the container: attach or detach the disk.
+msix_usb_qmp() {
+    # The QMP client has its own 15 s deadline.
+    # shellcheck disable=SC2086 # DOCKER may carry a runtime prefix.
+    $DOCKER exec "$CONTAINER_NAME" python3 /tmp/qmp-usb-disk.py "$@"
+}
+
+# What the app showed at the end, from MSIX_USER_OUT, as evidence lines. $1 is
+# the exit status of the drive script. A script that threw has no result line:
+# its error text comes after its last own line and before PowerShell's "At
+# <file>:<line> char:<column>". Only ASCII stays: Windows writes another code
+# page, and grep would take the whole evidence for a binary file.
+msix_usb_app_lines() {
+    local out error
+    out=$(printf '%s' "${MSIX_USER_OUT//$'\r'/}" | LC_ALL=C tr -c '\n -~' '?')
+    grep -E '^usb-ui: (result|detail) ' <<< "$out" || true
+    [ "$1" -ne 0 ] || return 0
+    error=$(awk '/^usb-ui: /{ text = ""; ended = 0; next } /^At .*char:[0-9]+/{ ended = 1 } !ended { text = text " " $0 } END { print text }' <<< "$out" \
+        | tr -s '[:space:]' ' ')
+    error="${error# }"
+    error="${error% }"
+    error="${error:-no error text}"
+    printf 'usb-ui: error %s\n' "${error:0:300}"
+}
+
+# The SHA-256 of the first $1 bytes of the file behind the disk.
+msix_usb_disk_sha() {
+    # shellcheck disable=SC2016,SC2086 # The command runs in the container.
+    $DOCKER exec "$CONTAINER_NAME" sh -c 'head -c "$1" "$2" | sha256sum' sh "$1" "$MSIX_USB_FILE" | cut -d' ' -f1
+}
+
+# Where the first $1 bytes of the disk differ from the image, as the evidence
+# lines of usb-image-diff.py. Diagnostics only: always returns 0.
+msix_usb_diff() {
+    local bytes="$1" chunks="$ARTIFACT_DIR/usb-image-chunks.txt" head="$ARTIFACT_DIR/usb-image-head.txt" out=""
+    # shellcheck disable=SC2086
+    if ! qga_read "$MSIX_USB_WATCH_DIR\\usb-image-chunks.txt" > "$chunks" 2>/dev/null; then
+        out='usb-diff: unavailable (the chunk digests could not be read from the guest)'
+    elif ! $DOCKER cp "$chunks" "$CONTAINER_NAME:/tmp/usb-image-chunks.txt" >/dev/null 2>&1 \
+        || ! $DOCKER cp "$SCRIPT_DIR/usb-image-diff.py" "$CONTAINER_NAME:/tmp/usb-image-diff.py" >/dev/null 2>&1; then
+        out='usb-diff: unavailable (the comparison could not be copied into the container)'
+    else
+        # Without the head, usb-image-diff.py says so and compares the chunks.
+        if qga_read "$MSIX_USB_WATCH_DIR\\usb-image-head.txt" > "$head" 2>/dev/null; then
+            $DOCKER cp "$head" "$CONTAINER_NAME:/tmp/usb-image-head.txt" >/dev/null 2>&1 || true
+        fi
+        # The limit keeps a stuck read from holding up the detach.
+        out=$($DOCKER exec "$CONTAINER_NAME" timeout 600 python3 /tmp/usb-image-diff.py "$MSIX_USB_FILE" "$bytes" /tmp/usb-image-chunks.txt /tmp/usb-image-head.txt 2>/dev/null \
+            | grep '^usb-diff') || true
+    fi
+    printf '%s\n' "${out:-usb-diff: unavailable (the comparison did not run)}"
+}
+
+# Steps between the attach and the detach. Prints the evidence lines that
+# msix_usb_failures reads into the file $1. A step that fails returns early:
+# its claims then have no line and count as not observed.
+msix_usb_write() {
+    local evidence="$1" out="" target deadline bytes sha drive_rc=0 staged="$ARTIFACT_DIR/msix-usb-watch.ps1"
+    deadline=$(( $(date +%s) + ${MSIX_USB_APPEAR_BUDGET:-90} ))
+    while :; do
+        out=$(qga_powershell "$(msix_usb_disks_ps)" 2>&1 | tr -d '\r' || true)
+        target=$(printf '%s\n' "$out" | sed -n 's/^usb-disk: \([0-9][0-9]*\) .*/\1/p')
+        if printf '%s\n' "$out" | grep -qx 'usb-disks: 1' && [ -n "$target" ]; then break; fi
+        if [ "$(date +%s)" -ge "$deadline" ]; then
+            infra_fail "MSIX checklist item 6: Windows does not show exactly one USB disk: $(printf '%s' "$out" | tr '\n' ' ' | cut -c1-200)"
+            return 1
+        fi
+        sleep 3
+    done
+    info "  virtual USB disk: $(printf '%s\n' "$out" | grep '^usb-disk: ')"
+    printf 'usb-target: %s\n' "$target" >> "$evidence"
+    qga_powershell "$(msix_usb_heads_ps "$target" before)" >> "$evidence" 2>&1 || true
+
+    # A clean app start: the running shell holds the pages of the move, and a
+    # drive directive left on disk could act in the new one.
+    # shellcheck disable=SC2016
+    qga_powershell 'Stop-Process -Name Wootc.Shell -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath C:\wootc\e2e-drive.json -Force -ErrorAction SilentlyContinue
+$dir = "'"$MSIX_USB_WATCH_DIR"'"
+New-Item -ItemType Directory -Force -Path $dir | Out-Null
+Remove-Item -LiteralPath "$dir\usb-watch.log","$dir\usb-watch.stop","$dir\usb-image-chunks.txt","$dir\usb-image-head.txt" -Force -ErrorAction SilentlyContinue' >/dev/null 2>&1 || true
+    # PS 5.1 needs BOM + CRLF (AGENTS.md R4).
+    { printf '\xEF\xBB\xBF'; { gui_native_integrity_type_ps; cat "$SCRIPT_DIR/msix-usb-watch.ps1"; } | sed 's/$/\r/'; } > "$staged"
+    migration_put "$staged" "$MSIX_USB_WATCH_DIR\\watch.ps1" || { infra_fail "MSIX checklist item 6: could not stage the helper watch"; return 1; }
+    qga_powershell "Start-Process -FilePath powershell.exe -WindowStyle Hidden -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File','$MSIX_USB_WATCH_DIR\\watch.ps1')" >/dev/null || true
+    if ! msix_usb_wait_log usb-watching 90; then
+        infra_fail "MSIX checklist item 6: the helper watch did not start"
+        return 1
+    fi
+
+    MSIX_BUDGET=3300 msix_user_run usbwrite "\$System = '$MSIX_USB_SYSTEM'
+\$DiskNumber = $target
+$(cat "$SCRIPT_DIR/msix-usb-drive.ps1")" || { drive_rc=1; info "  the app's USB write did not reach its result screen"; }
+    msix_usb_app_lines "$drive_rc" >> "$evidence" || true
+
+    qga_powershell "Set-Content -LiteralPath '$MSIX_USB_WATCH_DIR\\usb-watch.stop' -Value stop" >/dev/null 2>&1 || true
+    msix_usb_wait_log 'usb-watch-(done|failed: .*)' 600 || info "  the helper watch did not finish"
+    qga_read "$MSIX_USB_WATCH_DIR\\usb-watch.log" >> "$evidence" 2>/dev/null || true
+    qga_powershell "$(msix_usb_heads_ps "$target" after)" >> "$evidence" 2>&1 || true
+
+    bytes=$(tr -d '\r' < "$evidence" | sed -n 's/^usb-image: bytes=\([1-9][0-9]*\) .*/\1/p')
+    [ -n "$bytes" ] || return 0
+    sha=$(msix_usb_disk_sha "$bytes") || return 0
+    printf 'usb-written: bytes=%s sha256=%s\n' "$bytes" "$sha" >> "$evidence"
+    # The rest only explains a difference; msix_usb_failures does not read it.
+    msix_usb_diff "$bytes" >> "$evidence"
+    # Another hash than usb-written: something still changes the disk.
+    sha=$(msix_usb_disk_sha "$bytes") || return 0
+    printf 'usb-written-again: bytes=%s sha256=%s\n' "$bytes" "$sha" >> "$evidence"
+}
+
+# Waits until the watch log has a line that matches the ERE $1.
+msix_usb_wait_log() { # <ERE> <seconds>
+    local deadline
+    deadline=$(( $(date +%s) + $2 ))
+    while :; do
+        if qga_read "$MSIX_USB_WATCH_DIR\\usb-watch.log" 2>/dev/null | tr -d '\r' | grep -qxE "$1"; then return 0; fi
+        [ "$(date +%s)" -lt "$deadline" ] || return 1
+        sleep 5
+    done
+}
+
+# Returns 1 when the written disk may still be in the VM: the caller must stop.
+msix_usb_check() {
+    [ "${MSIX_USB_WRITE:-false}" = true ] || return 0
+    local evidence="$ARTIFACT_DIR/msix-usb-evidence.txt" tool ready=true detached=true
+    step "MSIX checklist item 6: writing a virtual USB disk from the installed package..."
+    : > "$evidence"
+    qga_powershell "$(msix_usb_disks_ps)" 2>&1 | tr -d '\r' | sed -n 's/^usb-disks: /usb-disks-before: /p' >> "$evidence" || true
+    # shellcheck disable=SC2086
+    for tool in qmp-optical-media.py qmp-usb-disk.py; do
+        $DOCKER cp "$SCRIPT_DIR/$tool" "$CONTAINER_NAME:/tmp/$tool" || ready=false
+    done
+    # shellcheck disable=SC2016,SC2086 # The command runs in the container.
+    $DOCKER exec "$CONTAINER_NAME" sh -c 'rm -f "$1" && truncate -s "$2" "$1"' sh "$MSIX_USB_FILE" "$MSIX_USB_SIZE" || ready=false
+    if [ "$ready" = true ] && msix_usb_qmp attach "$MSIX_USB_FILE"; then
+        msix_usb_write "$evidence" || true
+        # Before the uninstall restarts Windows: the disk now holds a system
+        # that the firmware could start.
+        if ! msix_usb_qmp detach; then
+            detached=false
+            infra_fail "MSIX checklist item 6: the virtual USB disk could not be detached; the run stops before Windows restarts"
+        fi
+    else
+        infra_fail "MSIX checklist item 6: the virtual USB disk could not be attached"
+    fi
+    # shellcheck disable=SC2016,SC2086
+    $DOCKER exec "$CONTAINER_NAME" rm -f "$MSIX_USB_FILE" || true
+    sed 's/^/    usb: /' "$evidence"
+    msix_usb_verdict "$(cat "$evidence")"
+    [ "$detached" = false ] || return 0
+    msix_item NOT_RUN 7 "the written virtual USB disk is still attached, so the uninstall flow, which restarts Windows, did not run"
+    msix_not_run_items
+    return 1
+}
+
 # The items no VM run does. Never a silent skip.
 msix_not_run_items() {
     msix_item NOT_RUN 3 "the tunaos-media-writer link is proven by the windows-msix-spike install job on a hosted runner, not repeated in the VM"
-    printf 'NOT RUN: manual checklist item 6: the helper writes a real USB device, and the device starts a computer (the VM has no USB stick to sacrifice)\n'
-    printf 'NOT RUN: manual checklist item 8: a higher-version package installed over this one, then the recovery task paths checked (needs a second package and the recovery tasks from item 5; see "Updates and the recovery tasks" under Open problems in windows/docs/msix.md)\n'
+    # With --msix-usb-write, msix_usb_check printed the line of item 6.
+    [ "${MSIX_USB_WRITE:-false}" = true ] || printf 'NOT RUN: manual checklist item 6: the helper writes a real USB device, and the device starts a computer (the VM has no USB stick to sacrifice)\n'
+    [ "${MSIX_UPDATE:-false}" = true ] || printf 'NOT RUN: manual checklist item 8: a higher-version package installed over this one, then the recovery task paths checked (needs --msix-update, the update_check input of windows-e2e-msix.yml; see "Updates and the recovery tasks" under Open problems in windows/docs/msix.md)\n'
 }
 
 # PowerShell for the stage script: sets $msix and, for an MSIX install, counts
@@ -256,6 +567,150 @@ Write-Output ("registered: " + $found[0].PackageFullName)'
         return 1
     fi
     msix_item PASS 1 "the dev certificate is trusted in LocalMachine\\TrustedPeople and Add-AppxPackage installed the package for the user"
+}
+
+# Checklist item 8, first half: bring the higher version to the guest, trust
+# its own run-only certificate, then close the app. The install is done at this
+# point, so the engine has nothing left to write; it gets 30 s to end by
+# itself after its shell is gone. "msix-app-closed" is printed only when no
+# process runs from the package folder.
+msix_update_prepare_ps() {
+    # shellcheck disable=SC2016
+    printf '%s\n' '$ErrorActionPreference = "Stop"' '$dir = "'"$MSIX_GUEST_DIR"'"'
+    cat <<'PS'
+Copy-Item "\\host.lan\Data\native-msix\EscapeHatch-update.msix" "$dir\EscapeHatch-update.msix" -Force
+Copy-Item "\\host.lan\Data\native-msix\EscapeHatch-update-dev.cer" "$dir\EscapeHatch-update-dev.cer" -Force
+Write-Output ("msix-digest: " + (Get-FileHash -LiteralPath "$dir\EscapeHatch-update.msix" -Algorithm SHA256).Hash.ToLowerInvariant())
+Write-Output ("cer-digest: " + (Get-FileHash -LiteralPath "$dir\EscapeHatch-update-dev.cer" -Algorithm SHA256).Hash.ToLowerInvariant())
+$cert = Import-Certificate -FilePath "$dir\EscapeHatch-update-dev.cer" -CertStoreLocation Cert:\LocalMachine\TrustedPeople
+if (-not (Test-Path ("Cert:\LocalMachine\TrustedPeople\" + $cert.Thumbprint))) { throw "the certificate is not in the store" }
+Write-Output ("trusted: " + $cert.Thumbprint)
+$root = (Get-AppxPackage -AllUsers -Name EscapeHatch.EscapeHatch | Select-Object -First 1).InstallLocation
+if (-not $root) { throw "the MSIX is not registered" }
+$root = $root.TrimEnd([char]92) + [char]92
+function Get-AppProcess { Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($root, [StringComparison]::OrdinalIgnoreCase) } }
+Stop-Process -Name Wootc.Shell -Force -ErrorAction SilentlyContinue
+$deadline = (Get-Date).AddSeconds(30)
+while (@(Get-AppProcess).Count -gt 0 -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 1 }
+foreach ($p in @(Get-AppProcess)) {
+    Write-Output ("still running, stopping: " + $p.Name)
+    Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue
+}
+Start-Sleep -Seconds 2
+$left = @(Get-AppProcess)
+if ($left.Count -ne 0) { throw ("the app still runs: " + (($left | ForEach-Object { $_.Name }) -join ", ")) }
+Write-Output "msix-app-closed"
+PS
+}
+
+# What the recovery needs after the update, read as SYSTEM. It only observes:
+# msix_update_failures has the expected values. Windows can remove the replaced
+# version a moment after Add-AppxPackage returns, so the machine-wide list gets
+# 60 s to come down to one package; what is left then is what it prints.
+msix_update_observe_ps() {
+    cat <<'PS'
+$ErrorActionPreference = "Stop"
+$deadline = (Get-Date).AddSeconds(60)
+while (@(Get-AppxPackage -AllUsers -Name EscapeHatch.EscapeHatch).Count -gt 1 -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 2 }
+foreach ($p in @(Get-AppxPackage -AllUsers -Name EscapeHatch.EscapeHatch)) { Write-Output ("all-users: " + $p.PackageFullName) }
+foreach ($name in "wootc-recovery","wootc-recovery-prompt") {
+    $task = Get-ScheduledTask -TaskName $name -TaskPath "\" -ErrorAction SilentlyContinue
+    if ($null -eq $task) { Write-Output ("recovery-task-missing: " + $name); continue }
+    $actions = @($task.Actions)
+    Write-Output ("recovery-task: " + $name + " actions=" + $actions.Count + " execute=" + $actions[0].Execute + " arguments=" + $actions[0].Arguments)
+}
+$actual = ""
+$armed = ""
+try { $actual = (Get-FileHash -LiteralPath "C:\wootc\install\wootc.exe" -Algorithm SHA256).Hash.ToLowerInvariant() } catch { Write-Output ("engine copy: " + $_.Exception.Message) }
+try { $armed = [string](Get-Content -LiteralPath "C:\wootc\install\armed.json" -Raw | ConvertFrom-Json).exeHash } catch { Write-Output ("armed.json: " + $_.Exception.Message) }
+Write-Output ("engine-copy: actual=" + $actual + " armed=" + $armed)
+$fw = (bcdedit.exe /enum "{fwbootmgr}") -join " "
+if ($fw -match "bootsequence") { Write-Output "bcd-one-shot: armed" } else { Write-Output "bcd-one-shot: absent" }
+Write-Output "msix-update-observed"
+PS
+}
+
+# The claims of item 8 that the output $1 does not prove, space-separated;
+# nothing when every claim holds.
+msix_update_failures() {
+    local out="${1:-}" failed="" line hash=""
+    out="${out//$'\r'/}"
+    _msix_update_claim() {
+        printf '%s\n' "$out" | grep -qxF -- "$2" || failed+="${failed:+ }$1"
+    }
+    _msix_update_claim first-version "msix-update-from: $MSIX_FIRST_VERSION"
+    _msix_update_claim "one-package-at-$MSIX_UPDATE_VERSION" "msix-update-to: registered=1 version=$MSIX_UPDATE_VERSION"
+    # Every machine-wide line counts, not only the expected one: a version that
+    # stayed for another user is a second line.
+    [ "$(printf '%s\n' "$out" | grep '^all-users:' || true)" = "all-users: $MSIX_UPDATE_FULL_NAME" ] \
+        || failed+="${failed:+ }one-package-machine-wide"
+    _msix_update_claim startup-task 'recovery-task: wootc-recovery actions=1 execute=C:\wootc\install\wootc.exe arguments=recover --startup'
+    _msix_update_claim logon-task 'recovery-task: wootc-recovery-prompt actions=1 execute=C:\wootc\install\wootc.exe arguments=recover --prompt'
+    while IFS= read -r line; do
+        if [[ "$line" =~ ^engine-copy:\ actual=([0-9a-f]{64})\ armed=([0-9a-f]{64})$ ]] \
+            && [ "${BASH_REMATCH[1]}" = "${BASH_REMATCH[2]}" ]; then hash=match; fi
+    done <<< "$out"
+    [ "$hash" = match ] || failed+="${failed:+ }engine-copy-hash"
+    _msix_update_claim one-shot 'bcd-one-shot: armed'
+    _msix_update_claim done-marker 'msix-update-observed'
+    printf '%s' "$failed"
+}
+
+# Checklist item 8: install the higher version over the first one while the
+# move is armed, before the restart into the deployer. A healthy first boot
+# removes the recovery tasks, so a later update would have none to check.
+# It always returns 0: the failure ledger carries the verdict, and the run
+# goes on to the deployer boot.
+msix_update_check() {
+    local out digest cer_digest user_ps failed
+    step "MSIX checklist item 8: installing $MSIX_UPDATE_VERSION over $MSIX_FIRST_VERSION while the move is armed..."
+    digest=$(sha256sum "$MSIX_DIR/EscapeHatch-update.msix" | cut -d' ' -f1)
+    cer_digest=$(sha256sum "$MSIX_DIR/EscapeHatch-update-dev.cer" | cut -d' ' -f1)
+    out=$(WOOTC_QGA_CALL_TIMEOUT=900 qga_powershell "$(msix_update_prepare_ps)" 2>&1) || true
+    printf '%s\n' "$out" | sed 's/^/    msix-update: /'
+    out="${out//$'\r'/}"
+    if ! printf '%s\n' "$out" | grep -qx "msix-digest: $digest" || ! printf '%s\n' "$out" | grep -qx "cer-digest: $cer_digest" \
+        || ! printf '%s\n' "$out" | grep -q '^trusted: [0-9A-F]\{40\}$' || ! printf '%s\n' "$out" | grep -qx 'msix-app-closed'; then
+        msix_item FAIL 8 "the update was not installed: the second package did not reach the guest whole, its certificate was not trusted, or the app did not close"
+        product_fail "MSIX checklist item 8: the update could not be prepared"
+        return 0
+    fi
+    # shellcheck disable=SC2016
+    user_ps='$ErrorActionPreference = "Stop"
+$before = @(Get-AppxPackage -Name EscapeHatch.EscapeHatch)
+Write-Output ("msix-update-from: " + (($before | ForEach-Object { $_.Version }) -join ","))
+Add-AppxPackage -Path "'"$MSIX_GUEST_DIR"'\EscapeHatch-update.msix"
+$after = @(Get-AppxPackage -Name EscapeHatch.EscapeHatch)
+Write-Output ("msix-update-to: registered=" + $after.Count + " version=" + (($after | ForEach-Object { $_.Version }) -join ","))'
+    if ! msix_user_run update "$user_ps"; then
+        msix_item FAIL 8 "Add-AppxPackage did not install $MSIX_UPDATE_VERSION over $MSIX_FIRST_VERSION for the user"
+        product_fail "MSIX checklist item 8: the package update failed"
+        return 0
+    fi
+    out=$(WOOTC_QGA_CALL_TIMEOUT=180 qga_powershell "$(msix_update_observe_ps)" 2>&1 | tr -d '\r') || true
+    printf '%s\n' "$out" | sed 's/^/    msix-update: /'
+    failed=$(msix_update_failures "$MSIX_USER_OUT"$'\n'"$out")
+    if [ -z "$failed" ]; then
+        msix_item PASS 8 "$MSIX_UPDATE_VERSION replaced $MSIX_FIRST_VERSION while the move was armed: one package is registered for the user and on the machine, both recovery tasks point at C:\\wootc\\install\\wootc.exe, and the hash of that file matches armed.json"
+        product_pass msix-item-8 "MSIX checklist item 8: the recovery tasks and their engine copy survive the update from $MSIX_FIRST_VERSION to $MSIX_UPDATE_VERSION"
+    else
+        msix_item FAIL 8 "the update is not proven: $failed"
+        product_fail "MSIX checklist item 8: not proven after the update: $failed"
+    fi
+}
+
+# The update closed the app, so its done screen cannot restart Windows. This
+# is the command the engine runs for that button (rebootWindows in
+# app/installer_windows.go).
+msix_update_restart() {
+    local out
+    # shellcheck disable=SC2016
+    out=$(qga_powershell '$r = cmd.exe /d /c "shutdown /r /t 5 /f 2>&1"
+if ($LASTEXITCODE -ne 0) { throw ("shutdown failed: " + ($r -join " ")) }
+Write-Output "msix-restart-scheduled"' 2>&1) || true
+    printf '%s\n' "${out//$'\r'/}" | grep -qx 'msix-restart-scheduled' && return 0
+    infra_fail "MSIX checklist item 8: Windows did not accept the restart after the update"
+    return 1
 }
 
 # The verdict on the removal output: every claim, positively.

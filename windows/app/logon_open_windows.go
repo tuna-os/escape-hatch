@@ -54,6 +54,7 @@ func openAppAtLogon() (string, error) {
 			}
 			return armed, err
 		},
+		readArmedNow: readArmedJSON,
 		readVerdict: func() (RecoveryVerdict, time.Time, error) {
 			info, err := os.Stat(verdictPath())
 			if err != nil {
@@ -250,6 +251,10 @@ func personLogonEnv() logonEnv {
 				}
 				time.Sleep(5 * time.Second)
 			}
+		},
+		readArmedNow: func() (ArmedState, error) {
+			armed, _, _, err := read()
+			return armed, err
 		},
 		readVerdict: func() (RecoveryVerdict, time.Time, error) {
 			_, verdict, written, err := read()

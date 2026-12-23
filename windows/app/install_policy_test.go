@@ -101,3 +101,42 @@ func TestInstallPolicyChecksPrimaryUsername(t *testing.T) {
 		})
 	}
 }
+
+// fisherman refuses a control character in the passphrase, because nobody can
+// type it at the boot prompt. That is after the download and the restart, so
+// the plan must refuse it first (#604).
+func TestInstallPolicyChecksDiskPassphrase(t *testing.T) {
+	for _, test := range []struct {
+		name, encryption, passphrase string
+		accepted                     bool
+	}{
+		{"ordinary", "luks-passphrase", "correct horse battery", true},
+		{"quote, backslash, not ASCII", "luks-passphrase", "a\"b\\c $é田\u00a0", true},
+		{"empty", "luks-passphrase", "", false},
+		{"newline inside", "luks-passphrase", "a\nb", false},
+		{"trailing line break", "luks-passphrase", "secret\r\n", false},
+		{"tab", "luks-passphrase", "a\tb", false},
+		{"NUL", "luks-passphrase", "a\x00b", false},
+		{"escape", "luks-passphrase", "\x1b[A", false},
+		{"DEL", "luks-passphrase", "a\x7f", false},
+		{"C1 control", "luks-passphrase", "a\u0085b", false},
+		{"unused without encryption", "none", "a\nb", true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			probed := false
+			policy := installPolicy{
+				policyCatalog: listedTestImages,
+				support:       SupportPolicy{ExperimentalImages: true, BitLockerSupported: true},
+				systemInfo:    func() SystemInfo { return SystemInfo{} },
+				checkPlatform: func(InstallConfig) error { return nil },
+				checkSpace:    func(context.Context, InstallConfig) error { probed = true; return nil },
+				profiles:      func(string, []ProfileAccount) ([]ProfileAccount, error) { return nil, nil },
+			}
+			_, err := policy.validate(context.Background(), InstallConfig{ImageRef: testImage, Username: "alice",
+				Encryption: test.encryption, LuksPassphrase: test.passphrase})
+			if (err == nil) != test.accepted || probed != test.accepted {
+				t.Fatalf("passphrase %q: error = %v, space checked = %v", test.passphrase, err, probed)
+			}
+		})
+	}
+}

@@ -549,6 +549,54 @@ class Look(unittest.TestCase):
         self.assertEqual(self.verdict(self.rendered)[0], "FAIL")
         self.assertEqual(self.verdict("")[2], "no wallpaper was collected")
 
+class SystemSettings(unittest.TestCase):
+    """The locale.json path (#665): Windows-Style Mode off, so the engine wrote
+    no slurp.json and the deployer took the language from locale.json."""
+
+    def run_check(self, language="de-DE", record=None, lang=None, layout=None, zone="Asia/Tokyo", phase="phase2", **header):
+        if record is None:
+            record = {"schemaVersion": 1, "language": language, "keyboardLayout": language.split("-")[0]}
+        header = {"windowsLook": "0", "settingsPath": "handoff", "language": language, "timezone": "Asia/Tokyo",
+                  "localeHandoff": base64.b64encode(json.dumps(record).encode()).decode() if record else "", **header}
+        files = {"/etc/locale.conf": f"LANG={lang or language.replace('-', '_') + '.UTF-8'}\n", "/etc/vconsole.conf": "KEYMAP=us\n"}
+        wanted = layout or {"de-DE": "de", "ru-RU": "us,ru"}[language]
+        with mock.patch.object(check, "PHASE", phase), \
+                mock.patch.object(check, "read_text", lambda path: files.get(path, "")), \
+                mock.patch.object(check.os.path, "realpath", lambda path: "/usr/share/zoneinfo/" + zone), \
+                mock.patch.object(check.shutil, "which", lambda name: "/usr/bin/" + name), \
+                mock.patch.object(check, "run", lambda *a, **k: SimpleNamespace(
+                    returncode=0, stderr="", stdout=f"System Locale: x\n    VC Keymap: us\n   X11 Layout: {wanted}\n")), \
+                mock.patch.object(check, "check_apply_look", side_effect=AssertionError("no look was collected")):
+            return {r[1]: r[0] for r in results(check.check_look, header, [], account_for("/nonexistent"))}
+
+    def test_the_handoff_reaches_the_installed_system(self):
+        for language in ("de-DE", "ru-RU"):
+            self.assertEqual(self.run_check(language), dict.fromkeys(("locale-handoff", "timezone", "locale", "keyboard"), "PASS"), language)
+
+    def test_a_system_that_kept_the_image_settings_fails(self):
+        out = self.run_check(lang="en_US.UTF-8", layout="us", zone="UTC")
+        self.assertEqual((out["timezone"], out["locale"], out["keyboard"]), ("FAIL", "FAIL", "FAIL"))
+
+    def test_a_layout_without_latin_letters_needs_us_before_it(self):
+        for layout in ("ru", "us", "ru,us"):
+            self.assertEqual(self.run_check("ru-RU", layout=layout)["keyboard"], "FAIL", layout)
+
+    def test_another_source_or_a_wrong_record_does_not_prove_the_path(self):
+        self.assertEqual(self.run_check(slurp="e30=")["locale-handoff"], "FAIL")
+        self.assertEqual(self.run_check(record=False)["locale-handoff"], "FAIL")
+        for change in ({"language": "en-US"}, {"keyboardLayout": "us"}, {"schemaVersion": 2}):
+            record = {"schemaVersion": 1, "language": "de-DE", "keyboardLayout": "de", **change}
+            self.assertEqual(self.run_check(record=record)["locale-handoff"], "FAIL", change)
+
+    def test_the_native_disk_keeps_the_settings(self):
+        self.assertEqual(self.run_check(phase="native"), dict.fromkeys(("timezone", "locale", "keyboard"), "PASS"))
+
+    def test_other_cells_with_the_mode_off_still_skip(self):
+        with mock.patch.object(check, "PHASE", "phase2"):
+            out = results(check.check_look, {"windowsLook": "0"}, [], account_for("/nonexistent"))
+        self.assertEqual([r[:2] for r in out], [["SKIP", "look"]])
+
+
 class WallpaperGallery(unittest.TestCase):
     """The advisory wallpaper-gallery check: PASS or ADVISORY, never FAIL."""
 

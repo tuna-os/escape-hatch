@@ -9,6 +9,9 @@
  *                streams its chunks into the file the user picks, verifies
  *                the digest and receipt, and saves one file. The file boots
  *                as an ISO and also works with `dd`. No build, no R2.
+ *                The old in-tab build (route 2) stays under it as a labelled
+ *                fallback until it is retired (ADR 0018: two :stable
+ *                promotions after the installer image became the default).
  *   2. browser:  the legacy path for cells with no installer pin. The catalog
  *                carries a complete qualification receipt
  *                (catalogQualification) AND this browser can build it
@@ -40,7 +43,7 @@
  * Runs after app.js and write-medium.js and reads their script-scope state
  * (guidedModel, guidedPicker, inspect, build, ...). Quick mode is only
  * offered by a guided, buildable deployment, on the bare URL or on a link
- * naming only a TunaOS image (index.html's TBOX_QUICK_IMAGE, as tunaos.org
+ * naming only a TunaOS image (quick-init.js's TBOX_QUICK_IMAGE, as tunaos.org
  * links), which opens on that desktop and base. Any other query parameter
  * (a share link, ?customize=1, a test preset), or an image this view does
  * not offer, opens the full builder unchanged. */
@@ -68,7 +71,7 @@
   loaded.then(() => {
     const asset = appAsset();
     if (!asset || !$q('fallback-app')) return;
-    Object.assign($q('fallback-app-link'), { href: asset.url, textContent: `${APP_NAME} for ${OS_NAMES[OS.id]}` });
+    Object.assign($q('fallback-app-link'), { href: appUrl(asset), textContent: `${APP_NAME} for ${OS_NAMES[OS.id]}` });
     $q('fallback-app').hidden = false;
   });
   $q('quick-back').hidden = !offered;
@@ -123,6 +126,13 @@
   }
   const mediumStorageBlocked = (installer) =>
     measuredFreeBytes !== null && measuredFreeBytes < mediumNeedBytes(installer);
+  function mediumBlockReason(installer) {
+    if (!capable.ok) return capable.reason;
+    if (installer && mediumStorageBlocked(installer)) {
+      return `This browser can use only ${gb(measuredFreeBytes)} of storage; saving this image needs ${gb(mediumNeedBytes(installer))}.`;
+    }
+    return null;
+  }
 
   // The legacy build path keeps its own gates: the engine is 32-bit
   // WebAssembly and can use up to 4 GiB, and it needs MIN_FREE_GB (app.js)
@@ -174,8 +184,19 @@
   const installerForLeaf = (leaf) => leaf ? globalThis.TboxWriteMedium?.installerForEntry?.(leaf.entry) ?? null : null;
   const prebuiltFor = (leaf) => leaf && downloads.prebuilt[`${leaf.entry.target.variant}-${leaf.entry.target.flavor}`];
   function appAsset() { return (OS.asset && downloads.mediaWriter?.assets?.[OS.asset]) || null; }
+  // latestUrl follows new releases between deploys. downloads.json's version,
+  // size and signed describe the pinned url, so do not apply them to this link.
+  function appUrl(asset) { return asset.latestUrl || asset.url; }
+  // The checksums of the release appUrl() downloads, never of another one.
+  function appChecksumsUrl(asset) {
+    return asset.latestUrl ? downloads.mediaWriter.latestChecksumsUrl : downloads.mediaWriter.checksumsUrl;
+  }
+  // Only a release's signing.json can say that the OS trusts its app. What a
+  // later release is signed with is not known here.
+  function appIsTrusted(asset) { return !asset.latestUrl && asset.signed === true; }
   // tunaos-media-writer:// links open the app from 0.2.0 on; an older app
-  // registers no handler, and the browser drops the link without a word.
+  // registers no handler, and the browser drops the link without a word. The
+  // pinned version is enough here: a later release opens the links too.
   const DEEP_LINK_SINCE = [0, 2, 0];
   function appOpensLinks() {
     const parts = String(downloads.mediaWriter?.version || '').split(/[.-]/).slice(0, 3).map(Number);
@@ -194,7 +215,7 @@
     if (leaf.held) return { kind: 'held' };
     const installer = installerForLeaf(leaf);
     if (installer && capable.ok && !mediumStorageBlocked(installer)) return { kind: 'installer', installer };
-    if (qualified(leaf) && !legacyBlockReason()) return { kind: 'browser' };
+    if (!installer && qualified(leaf) && !legacyBlockReason()) return { kind: 'browser' };
     if (!installer) {
       const iso = prebuiltFor(leaf);
       if (iso) return { kind: 'prebuilt', iso };
@@ -203,6 +224,9 @@
     if (asset) return { kind: 'app', asset };
     return { kind: 'local' };
   }
+
+  // The old route, offered under the installer image while it is retired.
+  const legacyFallback = (leaf, r) => r.kind === 'installer' && qualified(leaf) && !legacyBlockReason();
 
   function basesFor(leaves, de) {
     const order = guidedModel.facetPresentation.base?.values.map((v) => v.id) || [];
@@ -245,7 +269,7 @@
     other.append('Also for ');
     rest.forEach(([key, value], index) => {
       if (index) other.append(' · ');
-      const link = Object.assign(document.createElement('a'), { href: value.url, textContent: assetLabel(key) });
+      const link = Object.assign(document.createElement('a'), { href: appUrl(value), textContent: assetLabel(key) });
       other.append(link);
     });
     if (asset) other.append('.');
@@ -318,6 +342,10 @@
       : r.kind === 'installer' ? 'Download the installer image' : 'Download ISO';
     $q('quick-download').disabled = busy;
     $q('quick-prebuilt').hidden = busy || r.kind !== 'prebuilt';
+    // The installer image is the default; the old in-tab build stays as a
+    // labelled fallback wherever it would have been the route.
+    $q('quick-legacy').hidden = busy || !legacyFallback(leaf, r);
+    $q('quick-legacy-note').textContent = globalThis.LEGACY_BUILD_FALLBACK_NOTE || '';
     $q('quick-under').hidden = busy;
     $q('quick-phone').hidden = r.kind !== 'mobile';
     // The phone's own message already names the USB stick.
@@ -347,7 +375,7 @@
     } else if (r.kind === 'mobile') {
       meta.textContent = '';
     } else {
-      const blocked = legacyBlockReason();
+      const blocked = installer ? mediumBlockReason(installer) : legacyBlockReason();
       meta.textContent = blocked
         ? `${blocked} You can build it on your computer instead.`
         : 'Not available as a one-click download yet. You can build it on your computer.';
@@ -404,9 +432,11 @@
     if (primary) app.after($q('quick-under')); else app.before($q('quick-under'));
     $q('quick-app-reason').hidden = !primary;
     $q('quick-app-title').hidden = primary;
-    if (primary) $q('quick-app-reason').textContent = qualified(leaf) && legacyBlockReason() ? legacyBlockReason() : 'This one can’t be built in a browser yet.';
+    const installer = installerForLeaf(leaf);
+    const blockReason = installer ? mediumBlockReason(installer) : (qualified(leaf) ? legacyBlockReason() : null);
+    if (primary) $q('quick-app-reason').textContent = blockReason || 'This one can’t be built in a browser yet.';
     $q('quick-app-download').textContent = `Get ${APP_NAME} for ${OS_NAMES[OS.id]}`;
-    $q('quick-app-download').href = asset.url;
+    $q('quick-app-download').href = appUrl(asset);
     const links = appOpensLinks();
     $q('quick-app-links').hidden = !leaf;
     $q('quick-app-open').hidden = !links;
@@ -416,14 +446,13 @@
       ? 'Already installed? Open in Media Writer. Otherwise install it, then choose Open in Media Writer again.'
       : 'Install it, then pick this desktop in the app, or choose Open build request… with the file above.';
     appLinks(asset);
-    // Only the release's signing.json can say the OS trusts the app.
-    const hint = asset.signed === true ? '' : FIRST_LAUNCH_HINTS[OS.id] || '';
+    const hint = appIsTrusted(asset) ? '' : FIRST_LAUNCH_HINTS[OS.id] || '';
     const hintElement = $q('quick-app-hint');
     const checksumText = 'published SHA-256 checksum';
     const hintParts = hint.split(checksumText);
-    if (OS.id === 'windows' && downloads.mediaWriter?.checksumsUrl && hintParts.length === 2) {
+    if (OS.id === 'windows' && appChecksumsUrl(asset) && hintParts.length === 2) {
       const checksumLink = Object.assign(document.createElement('a'), {
-        href: downloads.mediaWriter.checksumsUrl,
+        href: appChecksumsUrl(asset),
         textContent: checksumText,
       });
       hintElement.replaceChildren(hintParts[0], checksumLink, hintParts[1]);
@@ -474,13 +503,15 @@
   // so starting again is faster.
   const CANCELLED_KEY = 'tbox-quick-cancelled';
   let activeSink = null;
+  let activeAbort = null;
   async function cancelBuild() {
     if (!busy) return;
     $q('quick-cancel').disabled = true;
     busy = false; // stop mirroring the engine's stage over this one
     $q('quick-stage').textContent = 'Cancelling…';
     try { sessionStorage.setItem(CANCELLED_KEY, '1'); } catch { /* the reload still stops it */ }
-    await activeSink?.w.abort?.().catch(() => {});
+    activeAbort?.abort();
+    await activeSink?.w?.abort?.().catch(() => {});
     location.reload();
   }
 
@@ -577,17 +608,26 @@
       return;
     }
     if (!sink) return; // save dialog cancelled
+    const controller = new AbortController();
     activeSink = sink;
+    activeAbort = controller;
     setBusy(true);
     clearResult();
     $q('quick-progress').hidden = false;
     $q('quick-cancel').disabled = false;
     $q('quick-stage').textContent = `Fetching ${installer.ref}…`;
     $q('quick-bar').removeAttribute('value');
+    if (typeof updateShim === 'function') updateShim();
     try {
+      if (typeof globalThis.tboxWriteMedium !== 'function' && typeof window.loadWasm === 'function') {
+        $q('quick-stage').textContent = 'Loading installer engine…';
+        await window.loadWasm();
+      }
       const receipt = await globalThis.TboxWriteMedium.writeInstallerImage({
         installer,
-        write: (u8) => sink.w.write(u8),
+        sink: sink.w,
+        registry: typeof SHIM === 'string' ? SHIM : undefined,
+        signal: controller.signal,
         onProgress: ({ stage, done, total }) => {
           $q('quick-stage').textContent = stage === 'verify' ? 'Verifying the image…' : `Fetching ${installer.ref}…`;
           if (Number.isFinite(done) && Number.isFinite(total) && total > 0) {
@@ -596,25 +636,30 @@
           }
         },
       });
-      await finishIsoSink(sink, name);
-      showResult('done', `Saved ${name}. Installer digest ${receipt.installerDigest}, raw sha256 ${receipt.rawSha256}. ` +
+      const outputDelivery = await finishIsoSink(sink, name, { alreadyClosed: true });
+      sink = null;
+      const savedLine = outputDelivery.kind === 'picker'
+        ? `Saved ${name}.`
+        : `Your browser is saving ${name}. Check its downloads.`;
+      showResult('done', `${savedLine} Installer digest ${receipt.installerDigest}, raw sha256 ${receipt.rawSha256}. ` +
         `This file boots as an ISO and also works with dd.`);
     } catch (error) {
-      await sink.w.abort?.().catch(() => {});
-      if (error?.name === 'AbortError') {
+      await sink?.w?.abort?.().catch(() => {});
+      if (controller.signal.aborted || error?.name === 'AbortError') {
         showResult('failed', 'Save cancelled — no completed save confirmed.');
       } else {
         showResult('failed', String(error?.message || error));
       }
     } finally {
       activeSink = null;
+      activeAbort = null;
       setBusy(false);
     }
   }
 
   function buildOnComputer() {
     const asset = appAsset();
-    if (asset) { location.assign(asset.url); return; }
+    if (asset) { location.assign(appUrl(asset)); return; }
     leaveQuick();
     renderFallbackCard(currentOp, 'Build this image on your own computer.');
     $q('fallbackcard').scrollIntoView({ block: 'start' });
@@ -661,6 +706,11 @@
     if (r.kind === 'installer') installerDownload(leaf, r.installer);
     else if (r.kind === 'browser') browserBuild(leaf);
     else if (r.kind === 'local') buildOnComputer();
+  });
+  $q('quick-legacy-build').addEventListener('click', () => {
+    if (busy || isOperationBusy()) return;
+    const leaf = selectedLeaf();
+    if (legacyFallback(leaf, route(leaf))) browserBuild(leaf);
   });
   $q('quick-prebuilt').addEventListener('click', () => showResult('done', 'Your download has started.'));
   $q('quick-app-download').addEventListener('click', () => showResult('app', appOpensLinks()

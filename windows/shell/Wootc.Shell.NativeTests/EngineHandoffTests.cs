@@ -43,12 +43,14 @@ public sealed class EngineHandoffTests
         Assert.Equal("8ce2172e5d1509c8259044cbc839795b", Handoff(engine, []).PipeSession);
     }
 
+    // #627: Offers does not take the account kind, so an administrator's
+    // assessment offers the handoff as a standard account's does.
     [Fact]
-    public void OnlyAStandardAccountsAssessmentKeepsItsEngineForTheInstall()
+    public void EveryAssessmentKeepsItsEngineForTheInstallAndNoInstallDoes()
     {
-        Assert.True(EngineHandoff.Offers(new(Assessment), WindowsAccount.Standard));
-        Assert.False(EngineHandoff.Offers(new(Assessment), WindowsAccount.Administrator));
-        Assert.False(EngineHandoff.Offers(new(Install, Install: true, FromAssessment: true), WindowsAccount.Standard));
+        Assert.True(EngineHandoff.Offers(new(Assessment)));
+        Assert.False(EngineHandoff.Offers(new(Install, Install: true, FromAssessment: true)));
+        Assert.False(EngineHandoff.Offers(new(Install, Install: true)));
     }
 
     [Fact]

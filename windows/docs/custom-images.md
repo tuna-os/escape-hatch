@@ -62,6 +62,7 @@ The engine does these steps in this order:
    or the key from the named repository against the pinned hash.
 2. The engine downloads the image by the digest that the helper checked, not
    by the tag. A tag that moves during the install has no effect.
+   When the connection drops, it tries each part at most three times.
 3. The installer on the next start installs only that download.
    If the download is missing or fails its check, the installer stops.
    It does not download the image again, because it cannot check a
@@ -106,3 +107,38 @@ An image that the engine downloaded for an earlier install is not on this list.
 - Later updates of the installed system (`bootc upgrade`) get the tag from
   the registry. The move off `root.disk` also gets the tag. The app does not
   check these.
+- A full move of a Windows PC to a custom image is unproven. The E2E lane
+  below ran for the first time in run 51344095444. The engine refused the
+  wrong signer and the unsigned image, and nothing changed on the PC. The
+  install of the signed image then failed with exit code 1. The cause is not
+  yet known.
+
+## Test it end to end
+
+The engine-install lane of the Windows E2E test runs the installed engine
+from the command line. It never opens the app window. It uses
+`ghcr.io/hanthor/bst-template-test:latest`, which the catalog does not list.
+
+To start the lane, dispatch the workflow `windows-e2e-nightly.yml` on main
+with these inputs:
+
+- `image`: `ghcr.io/hanthor/bst-template-test:latest`
+- `gui_install`: on
+- `engine_install`: on
+
+On a Linux PC with KVM, the same lane is
+`WOOTC_E2E_GUI_FRONTEND=native ./run-e2e.sh --gui-install --engine-install IMAGE`
+in `windows/tests/e2e`. The harness refuses other images and the options that do not
+fit the lane, before it starts a VM.
+
+The lane does these steps in this order:
+
+1. It names a wrong signer. The engine must refuse with `other-signer`.
+2. It names an image without a signature. The engine must refuse with
+   `unsigned`.
+3. After each refusal, it checks that the disk image, the EFI files, the boot
+   entries and the bundle did not change.
+4. It installs with the right signer and without `--signed-by`. Then it checks
+   the bundle, the boot arguments and the one-time boot entry.
+5. It restarts the PC and follows the same path as the other lanes: the
+   installer, the first Linux start and the return to Windows.

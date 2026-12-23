@@ -5,27 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ISO Builder</title>
 <link rel="icon" type="image/png" href="data:,">
-<script>
-  // The bare URL opens the one-click download view, and so does a link that
-  // names only a TunaOS image (?image=tuna-os/<variant>:<flavor>, optionally
-  // with the amd64 ?platform=), as tunaos.org sends: the view opens on that
-  // desktop and base (TBOX_QUICK_IMAGE, read by app.js and quick-start.js).
-  // Any other query parameter (a share link, ?customize=1, a preset) opens
-  // the full builder. Set before first paint so the full builder never
-  // flashes. quick-start.js removes the class when this deployment cannot
-  // offer the quick view or does not offer that image in it.
-  (function () {
-    const q = new URLSearchParams(location.search);
-    const keys = [...q.keys()];
-    const amd64 = (p) => p === "linux/amd64" || p === "x86_64";
-    if (keys.length && keys.every((k) => k === "image" || k === "platform") && q.getAll("image").length === 1 &&
-        q.getAll("platform").length <= 1 && (!q.has("platform") || amd64(q.get("platform")))) {
-      const m = /^(?:(?:ghcr\.io\/)?tuna-os\/)?([a-z0-9-]+):([a-z0-9-]+)$/.exec(q.get("image").trim());
-      if (m) globalThis.TBOX_QUICK_IMAGE = { variant: m[1], flavor: m[2] };
-    }
-    if (!location.search || globalThis.TBOX_QUICK_IMAGE) document.documentElement.classList.add("quick");
-  })();
-</script>
+<script src="quick-init.js"></script>
 <style>
   /* Palette and type shared with tunaos.org (src/css/custom.css and
      src/css/page.module.css there). The two sites sit behind one nav bar and
@@ -318,8 +298,9 @@
       <p id="quick-arm" role="note" hidden>This download is for PCs with Intel or AMD processors. Macs with Apple chips (M1, M2 and newer) can’t start TunaOS yet: <a href="https://tunaos.org/docs/apple-silicon">Apple Silicon Macs</a>.</p>
       <button id="quick-download" type="button">Download ISO</button>
       <a id="quick-prebuilt" class="button" hidden>Download ISO</a>
+      <p class="quick-fine" id="quick-legacy" hidden>Fallback: <button type="button" id="quick-legacy-build" class="linklike">build the old live ISO in this tab instead</button>. <span id="quick-legacy-note"></span></p>
       <div id="quick-phone" hidden>
-        <p id="quick-phone-text">You’ll need a Windows, Mac or Linux PC and a USB stick of 16 GB or larger. Open this page on that computer to download TunaOS.</p>
+        <p id="quick-phone-text">You’ll need a Windows, Mac or Linux PC and a USB stick of 32 GB or larger. Open this page on that computer to download TunaOS.</p>
         <button type="button" id="quick-phone-share" class="button">Copy link</button>
         <p class="quick-fine" id="quick-phone-status" role="status"></p>
       </div>
@@ -333,7 +314,7 @@
         <p class="quick-fine" id="quick-space" hidden></p>
         <p class="quick-fine" id="quick-pin" hidden></p>
         <p class="quick-fine" id="quick-flatpaks" hidden></p>
-        <p class="quick-fine" id="quick-usb">You need a USB stick of 16 GB or larger; everything on it is erased.</p>
+        <p class="quick-fine" id="quick-usb">You need a USB stick of 32 GB or larger; everything on it is erased.</p>
         <p class="quick-fine" id="quick-erase">Installing erases the computer’s drive. Want to keep Windows? <a href="https://github.com/tuna-os/media-writer/releases/latest/download/TunaOS-Media-Writer-Windows-x64.msi">Escape Hatch can install TunaOS next to it</a>.</p>
         <p class="quick-fine" id="quick-mac" hidden>For PCs and Intel Macs. Macs with Apple chips can’t start it: <a href="https://tunaos.org/docs/apple-silicon">Apple Silicon Macs</a>.</p>
       </div>
@@ -559,7 +540,7 @@
     
     <p id="delivery-status" role="status"></p>
     <p class="helper">Saving does not independently verify the saved file. Input digest checks establish byte integrity, not publisher authentication. A successful build does not establish that this ISO boots or installs on your computer.</p>
-    <p id="postcard-next">Next: write the ISO to a USB stick of 16 GB or larger with <a href="https://etcher.balena.io/" target="_blank" rel="noopener">balenaEtcher</a> (choose Flash from file; everything on the stick is erased). Then follow the <a id="postcard-guide" target="_blank" rel="noopener">installation guide</a>.</p>
+    <p id="postcard-next">Next: write the ISO to a USB stick of 32 GB or larger with <a href="https://etcher.balena.io/" target="_blank" rel="noopener">balenaEtcher</a> (choose Flash from file; everything on the stick is erased). Then follow the <a id="postcard-guide" target="_blank" rel="noopener">installation guide</a>.</p>
   </div>
 
   <details id="planning-recovery"><summary>Save planning choices for a refresh</summary>
@@ -585,6 +566,7 @@
 <script src="experiences.js"></script>
 <script src="flatpak-defaults.js"></script>
 <script src="write-medium.js"></script>
+<script src="legacy-fallback.js"></script>
 <script src="setup-safety.js"></script>
 <script src="setup-draft.js"></script>
 <script src="app.js"></script>

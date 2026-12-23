@@ -14,7 +14,9 @@ depends on evidence, not preference (`app/public/quick-start.js`):
    storage. It needs free space for the file size, twice without the save
    dialog. There is no device-memory gate and no 9.5 GB build gate. The save
    dialog opens first. The page shows the digest, the receipt and the fixed
-   app set before it downloads.
+   app set before it downloads. When this browser can also build the image
+   (route 2), a **Fallback** line under the button offers the old live ISO
+   build.
 2. **Download ISO, built in your browser.** The page uses this route only for
    cells with no installer pin. Two conditions gate it. The catalog has
    a complete receipt of browser qualification for the image. This browser
@@ -38,7 +40,7 @@ image, plus 1.25 GiB, rounded up to whole GB. The app uses the same estimate
 before it downloads (`helper/internal/engine/space.go`).
 
 On a phone, the page does not use these routes and offers no ISO. It says
-that you need a Windows, Mac or Linux PC and a USB stick of 16 GB or larger.
+that you need a Windows, Mac or Linux PC and a USB stick of 32 GB or larger.
 Its button sends the page link to your computer, or copies the link when the
 phone cannot share it. The link opens the page on the same desktop and base.
 
@@ -63,8 +65,28 @@ this file with `scripts/generate-downloads.py`. The script reads the GitHub
 releases, including the release's `SHA256SUMS` URL. The Windows first-launch
 warning links its published SHA-256 checksum text to that file. Its `prebuilt`
 section stays in the file and is always empty. If the script cannot read the
-releases, the page does not show the app route. Thus the page never links to a
-missing file.
+releases, the page does not show the app route.
+
+The app links use `latestUrl`, a `releases/latest/download/` address. A new
+Escape Hatch release thus reaches the page without a deploy. The checksum link
+uses `latestChecksumsUrl` for the same reason: a file and its checksums must
+come from the same release. `version`, `size`, `signed` and `checksumsUrl`
+describe the pinned `url` of each asset. Use them only for `url`, not for
+`latestUrl`. Thus the page always shows the first-launch hint of macOS and
+Windows next to a latest link: a later release can have another signature.
+
+The script writes a latest address only when both of these are true:
+
+- The release that it chose is the one that GitHub marks as latest at the
+  deploy. If it is not, the script leaves out both latest addresses and the
+  page uses the pinned ones.
+- `release.yml` requires the file. The Flatpak for aarch64 is optional, so its
+  link stays pinned to a release that has it.
+
+The script checks this only at the deploy. This repository has one latest
+release for all its products, and a full Windows release (`v*`) also becomes
+latest. If that occurs after a deploy, the latest addresses give 404. Deploy
+again: the page then uses the pinned addresses.
 
 tunaos.org reads the same file from its download page, so
 `app/public/_headers` serves it (and `catalog-snapshot.json`) with
@@ -88,8 +110,9 @@ Open the full builder ([iso.tunaos.org/?customize=1](https://iso.tunaos.org/?cus
 to choose any image. A cell with a pinned installer image offers
 **Download the installer image**: the tab fetches the image, verifies it,
 and saves one file. The file boots as an ISO and also works with `dd`.
-**Advanced settings** stays hidden for that cell, and
-**Build ISO** stays off: CI bakes the fixed app set into the image. Cells with no pin
+**Advanced settings** stays hidden for that cell: CI bakes the fixed app set
+into the image. **Build ISO** becomes **Build the old live ISO (fallback)**. It
+turns on after the image check, under the same conditions as before. Cells with no pin
 keep the check-and-build flow below.
 
 ## Choose and check an image

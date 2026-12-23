@@ -180,13 +180,17 @@ func deployerStartedPath() string {
 }
 
 // vaultPathIn is the credential file that the deployer reads. Windows keeps
-// only the password hash in it, so nothing can make it again after the install.
+// only the hash of the account password, so nothing can make it again after the
+// install.
 func vaultPathIn(root string) string {
 	return filepath.Join(root, "install", "vault.json")
 }
 
 // vaultGoneAdvice tells the person what is left to do without the vault.
 const vaultGoneAdvice = "The account details for Linux are no longer on this PC, so this attempt cannot run again. Remove the installation, then install again."
+
+// retryBlockedAdvice tells the person why Try again is not offered (#716).
+const retryBlockedAdvice = "The files that start the Linux installer could not be put back, so Try again cannot work. Repair the startup entry, or remove the installation."
 
 func vaultMissingIn(root string) bool {
 	_, err := os.Lstat(vaultPathIn(root))
@@ -222,6 +226,9 @@ func tryAgainIn(root string, startInstalled, armDeployer func() error) error {
 	if err := retryCredentialsAvailable(root, ls); err != nil {
 		return err
 	}
+	if ls.RetryBlocked {
+		return fmt.Errorf("the files that start the Linux installer could not be put back on the EFI partition, so this attempt cannot run again; repair the startup entry, or remove the installation")
+	}
 	return armDeployer()
 }
 
@@ -239,6 +246,11 @@ func resetForRetryIn(root string) {
 // leaves it. The next start cleans up only while armed.json and the startup
 // task exist, so both stay until the scrub has succeeded. The tasks go before
 // the records: a task without its record could run an old binary.
+//
+// The same power loss can leave bitlocker-key.txt. It stays here on purpose
+// (#683): the deployer also leaves it when it could not copy the key into
+// Linux, and then the bridge needs it on every start. No record that Windows
+// can read tells the two cases apart. Removing the installation scrubs it.
 func retireHealthyInstallIn(root string, unregisterTasks func() error) error {
 	if err := scrubFile(vaultPathIn(root)); err != nil {
 		return fmt.Errorf("scrubbing vault.json after a healthy install: %w", err)
@@ -377,6 +389,9 @@ func EvaluateRecovery(armed ArmedState, startedExists bool, ls LifecycleState, l
 		v.CanTryAgain = false
 		v.CanRepair = false
 		v.Message += " " + vaultGoneAdvice
+	} else if ls.RetryBlocked {
+		v.CanTryAgain = false
+		v.Message += " " + retryBlockedAdvice
 	}
 	return v
 }

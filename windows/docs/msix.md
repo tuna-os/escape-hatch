@@ -12,20 +12,15 @@ test machine, and the Store had not accepted it. On the same day, a
 hosted runner installed, started and removed it in run
 [47474207180](https://github.com/tuna-os/media-writer/actions/runs/47474207180). On 2026-12-15, run
 [49575804255](https://github.com/tuna-os/escape-hatch/actions/runs/49575804255) did the same steps again on the bundle of
-the pull request. On 2026-12-20, the first VM dispatch of
-[`windows-e2e-msix.yml` on `main`](https://github.com/tuna-os/escape-hatch/actions/runs/50689000984)
-had `e2e/native-shell` succeed and `e2e/e2e` fail; it did not complete a
-full pass of the eight steps. On 2026-12-21, the second VM dispatch
-([50775621352](https://github.com/tuna-os/escape-hatch/actions/runs/50775621352),
-`main` at `ccbff901`) also passed `e2e/native-shell` and failed `e2e/e2e`;
-the cause is unknown. On the same day, the third VM dispatch
-([50845409857](https://github.com/tuna-os/escape-hatch/actions/runs/50845409857),
-`main` at `7570abca`) passed item 1. The app then wrote no readiness marker
-in 180 seconds. On 2026-12-22, a later VM dispatch
-([51162146243](https://github.com/tuna-os/escape-hatch/actions/runs/51162146243))
-got past that stop. It did the move and returned to Windows, and then
-the uninstall in item 7 failed. The cause is not established. Items 4, 5
-and 7 remain unproven. Items 6 and 8 remain manual and not run. The
+the pull request.
+
+On 2026-12-23, the VM run
+[51233403302](https://github.com/tuna-os/escape-hatch/actions/runs/51233403302)
+of `windows-e2e-msix.yml` on `main` at `6b645671` passed. It used the
+dev-signed package, version `0.0.1.0`. This is an automated VM pass of
+items 1, 2, 4, 5 and 7. It is not a full pass of the eight steps, and it
+is not a pass by a person. Earlier VM runs failed (see
+[Open problems](#open-problems)). Items 6 and 8 are not run. The
 [test checklist](#test-checklist) gives the status of each step. The MSI
 and the setup program stay the packages that persons install today.
 
@@ -124,8 +119,12 @@ with `msix_package` and `gui_install`. The guest installs the dev-signed
 MSIX from the same bundle instead of the preview installer, starts the
 shell through its package application id, and the engine elevates by
 itself. The run prints one `PASS`, `FAIL` or `NOT RUN` line for each item,
-with its number. The code is `tests/e2e/lib/msix.sh`. The nightly and the
-release gate do not call it.
+with its number. Item 8 runs only when the input `update_check` is on.
+The code is `tests/e2e/lib/msix.sh`. The nightly and the
+release gate do not call it. With `usb_write` on, the workflow can also do
+the write of item 6 on a virtual USB disk. One run tried this, and the
+bytes on the disk were not the image (see item 6), so item 6 is still
+unproven.
 
 1. **Trust and install.** Import `EscapeHatch-dev.cer` into Local
    Machine, Trusted People. Install the package with
@@ -135,6 +134,9 @@ release gate do not call it.
    - Trust, install and the identity on a hosted runner: proven, run
      [47474207180](https://github.com/tuna-os/media-writer/actions/runs/47474207180). The family name is
      `EscapeHatch.EscapeHatch_fjygz19jrdjsa`.
+   - Trust in Local Machine, Trusted People, and install for the user, in
+     the VM E2E: proven, run
+     [51233403302](https://github.com/tuna-os/escape-hatch/actions/runs/51233403302).
    - The entry in Settings, Apps: not run.
 2. **Start.** Start the app from the Start menu. The app window must
    open. The app then starts its engine to read the computer, so an
@@ -147,6 +149,9 @@ release gate do not call it.
      engine process. The package check in the app refused the package before
      the engine could start (see "Open problems"), so that result does not
      show a correct start.
+   - Start through the application id, in the VM E2E: proven, run
+     [51233403302](https://github.com/tuna-os/escape-hatch/actions/runs/51233403302).
+     The app wrote its readiness marker.
    - Each installed file has a record or belongs to Windows, and an engine
      process runs only from the package folder: unproven. The install job
      has these checks, but no run has done them. The job tells if it saw
@@ -164,43 +169,56 @@ release gate do not call it.
    `wootc-engine.exe` must show. The engine must run as administrator
    from the package folder under `WindowsApps`. This step tests
    `allowElevation`.
-   - Not run. A hosted runner has no person to accept UAC, and the
-     engine changes disks.
    - The engine as administrator from the package folder, in the VM E2E:
-     unproven. Run
-     [50689000984](https://github.com/tuna-os/escape-hatch/actions/runs/50689000984)
-     and [50775621352](https://github.com/tuna-os/escape-hatch/actions/runs/50775621352)
-     both failed in `e2e/e2e`; the second run's cause is unknown.
-     Run [50845409857](https://github.com/tuna-os/escape-hatch/actions/runs/50845409857)
-     stopped before this step.
-     Run [51162146243](https://github.com/tuna-os/escape-hatch/actions/runs/51162146243)
-     got past the readiness stop, did the move and returned to Windows.
-     Its first recorded failure came later, in item 7. No person has
-     read its `PASS` line for this item yet, so the item stays unproven.
-     The test accepts the `runas` elevation of the engine
-     (`ConsentPromptBehaviorAdmin=0`). It does not show the UAC prompt on
-     the secure desktop, so the prompt itself stays a manual check.
+     proven, run
+     [51233403302](https://github.com/tuna-os/escape-hatch/actions/runs/51233403302).
+     `wootc-engine.exe` ran elevated (high integrity) from the package
+     folder under `C:\Program Files\WindowsApps`. The app started
+     unelevated.
+   - The UAC prompt on the secure desktop: not run. The VM E2E accepts the
+     `runas` elevation of the engine (`ConsentPromptBehaviorAdmin=0`) and
+     does not show the prompt. A hosted runner has no person to accept it,
+     so the prompt stays a manual check.
 5. **ESP and BCD.** Let the move write the boot files. The engine must
    write its state to `C:\wootc`. It must write the ESP entries and add
    the one-time BCD entry. The build without a package does the same.
    Restart. The
    computer must start the deployer one time, and then Windows again.
    - Not run by hand. This step needs a disposable disk and restarts.
-   - The ESP and BCD write from the package, in the VM E2E: unproven. Run
-     [50689000984](https://github.com/tuna-os/escape-hatch/actions/runs/50689000984)
-     and [50775621352](https://github.com/tuna-os/escape-hatch/actions/runs/50775621352)
-     both failed in `e2e/e2e`; the second run's cause is unknown.
-     Run [50845409857](https://github.com/tuna-os/escape-hatch/actions/runs/50845409857)
-     stopped before this step.
-     Run [51162146243](https://github.com/tuna-os/escape-hatch/actions/runs/51162146243)
-     got past the readiness stop, did the move and returned to Windows.
-     Its first recorded failure came later, in item 7. No person has
-     read its `PASS` line for this item yet, so the item stays unproven.
-     The item reuses the Phase-1 and Phase-2 checks of the E2E.
+   - The ESP and BCD write from the package, in the VM E2E: proven, run
+     [51233403302](https://github.com/tuna-os/escape-hatch/actions/runs/51233403302).
+     The packaged engine wrote the `C:\wootc` state, the ESP entries and the
+     one-time BCD entry. The VM started the deployer one time and returned
+     to Windows. The item reuses the Phase-1 and Phase-2 checks of the E2E.
 6. **USB write.** In the USB installer mode, select a disposable USB
    device. The helper must ask for administrator rights, download the
    image and write the device. The device must start a test computer.
-   - Not run. This step needs a USB device.
+   - A physical USB device: not run. This is a manual check.
+   - The write to a virtual USB disk, in the VM E2E: unproven. Dispatch
+     `windows-e2e-msix.yml` with `usb_write` on (it is off by default). The
+     VM then gets a blank file as a removable USB disk. The installed app
+     downloads a small installer that the signed Bootables catalog names, and
+     writes it. The run prints `PASS` or `FAIL` for this item. A `FAIL` line
+     names each claim that does not hold: `elevated-helper` (the helper runs
+     as administrator from the package folder under `WindowsApps`),
+     `only-virtual-disk` (each write names the virtual disk, and the first
+     MiB of each other disk did not change) and `written-bytes` (the bytes on
+     the disk are the image). `refuted` means that the run saw the opposite.
+     `not-observed` means that the run has no result for the claim. Record
+     the run id and the package version here when it passes.
+     Run [51290191789](https://github.com/tuna-os/escape-hatch/actions/runs/51290191789)
+     tried the write and reported `written-bytes=refuted`. A run now also
+     records the result that the app showed (`usb-ui:`), and which 1 MiB
+     chunks of the disk differ and the partitions that they overlap
+     (`usb-diff:`).
+     Run [51335372496](https://github.com/tuna-os/escape-hatch/actions/runs/51335372496)
+     recorded them: 1 of 2116 chunks differs, the first MiB of the disk, and
+     the app reported a successful write. The cause is still unproven. A run
+     now also records the bytes that differ in the first MiB, with the name of
+     the field or the partition (`usb-diff-bytes:`). The `FAIL` line has a
+     short form. These lines do not change the verdict.
+   - The start of a computer from the written disk: not run. The VM E2E does
+     not do this.
 7. **Removal.** Remove the package in Settings. The package folder and
    the link scheme must go. `C:\wootc` stays: the uninstall flow of the
    app removes it, as for the MSI. Run that flow before you remove the
@@ -208,27 +226,40 @@ release gate do not call it.
    - Removal, the package folder and the link scheme on a hosted
      runner: proven, run [47474207180](https://github.com/tuna-os/media-writer/actions/runs/47474207180). The runner
      removes the package with `Remove-AppxPackage`, not in Settings.
-   - The uninstall flow of the app: not run by hand.
    - The uninstall flow, then `Remove-AppxPackage`, in the VM E2E
-     (`uninstall_check`): unproven. Run
-     [50689000984](https://github.com/tuna-os/escape-hatch/actions/runs/50689000984)
-     and [50775621352](https://github.com/tuna-os/escape-hatch/actions/runs/50775621352)
-     both failed in `e2e/e2e`; the second run's cause is unknown.
-     Run [50845409857](https://github.com/tuna-os/escape-hatch/actions/runs/50845409857)
-     stopped before this step.
-     Run [51162146243](https://github.com/tuna-os/escape-hatch/actions/runs/51162146243)
-     reached this step and failed. The first recorded failure was
-     "Uninstall: wootc.exe uninstall did not report success". The removal
-     check of this item then failed too. The cause is not established.
-     `C:\wootc\install` and `state.json` must be gone.
-     `root.disk` stays under `C:\wootc\disks`, because the uninstall keeps
-     the data of the user by default.
-8. **Update.** Build the package with a higher version. Install it over
-   the package from step 1. Look at the recovery tasks that the engine
-   registered in step 5, and record their path. This step must fail
-   today. See [Updates and the recovery
-   tasks](#open-problems) under "Open problems".
-   - Not run. This step needs the recovery tasks from step 5.
+     (`uninstall_check`): proven, run
+     [51233403302](https://github.com/tuna-os/escape-hatch/actions/runs/51233403302).
+     No registration, package folder or link handler stayed.
+     `C:\wootc\install` and `state.json` were gone. `root.disk` stays under
+     `C:\wootc\disks`, because the uninstall keeps the data of the user by
+     default.
+   - The uninstall flow of the app by hand: not run.
+   - The removal in Settings: not run.
+8. **Update.** Build the package with a higher version. Do steps 1 to 4
+   again, and let the move of step 5 write the boot files. Install the
+   higher version while the move is armed, before the restart: the engine
+   removes the recovery tasks after a healthy first boot. Record the path
+   of both recovery tasks before and after the update. After the update,
+   one package must be registered, at the higher version. Both tasks must
+   still point at `C:\wootc\install\wootc.exe`, and the hash of that file
+   must match `armed.json`. Then start the app again.
+   See [Updates and the recovery tasks](#open-problems) under "Open
+   problems".
+   - Not run by hand.
+   - The update in the VM E2E (`update_check`, off by default): unproven.
+     Run [51313880331](https://github.com/tuna-os/escape-hatch/actions/runs/51313880331)
+     (2026-12-23) failed in the install session, before the update check.
+     Run [51329034694](https://github.com/tuna-os/escape-hatch/actions/runs/51329034694)
+     (2026-12-23), on the branch of PR #723, failed in the uninstall flow.
+     The run installs version `0.0.2.0` over `0.0.1.0`
+     from the same bundle. Each package has its own run-only certificate.
+     The test closes the app first, so it restarts Windows itself with the
+     command that the engine uses. It does not use the restart button.
+     Exactly one package must be registered, for the user and for the whole
+     machine, at `0.0.2.0`.
+     The check reads the recovery tasks only after the update, and it does
+     not start the app again. Those parts of the step stay manual.
+     Without `update_check`, the run prints `NOT RUN` for this item.
 
 ## The package in a release
 
@@ -266,49 +297,22 @@ owner. `RELEASING.md` gives the steps.
 
 ## Open problems
 
-- **First VM dispatch failed before readiness.** Run
+- **History: four VM runs failed before the first pass.** Runs
   [50689000984](https://github.com/tuna-os/escape-hatch/actions/runs/50689000984)
-  on 2026-12-20 passed `e2e/native-shell` and failed `e2e/e2e`; no full VM
-  pass is proven. MSIX activation hands off to the already-running Explorer,
-  so `launch-gui.cmd` does not set drive-mode variables for this package.
-  When readiness is missing, the activated shell's startup probe records its
-  effective process environment; the runner uses that probe, not the staged
-  machine registry values, to report `FAIL: checklist item 4` when drive mode
-  did not reach the shell. After Phase 2 the native summary expects the
-  packaged `Wootc.Shell.exe` under WindowsApps, which needs the engine's
-  logon task to start it.
-- **Second VM dispatch failed without an identified cause.** Run
+  (2026-12-20),
   [50775621352](https://github.com/tuna-os/escape-hatch/actions/runs/50775621352)
-  on 2026-12-21, `main` at `ccbff901`, passed `e2e/native-shell` and failed
-  `e2e/e2e`. No cause is established; items 4, 5 and 7 remain unproven.
-  Items 6 and 8 remain not run.
-- **Third VM dispatch: the app was not ready in 180 seconds.** Run
+  and
   [50845409857](https://github.com/tuna-os/escape-hatch/actions/runs/50845409857)
-  on 2026-12-21, `main` at `7570abca`, passed item 1 in the VM. The app then
-  wrote no readiness marker in 180 seconds. A defect found by reading the
-  code can cause this. The package held the tile pictures and the files of
-  Windows, and `native-package.json` did not record them. The app and the
-  engine refuse such a package, so the app could not connect to its engine.
-  The code is now changed (see [How the app checks the
-  package](#how-the-app-checks-the-package)). Run
+  (2026-12-21) failed in `e2e/e2e`. In the third run, the app wrote no
+  readiness marker in 180 seconds. A defect found by reading the code can
+  cause this: the package held files that `native-package.json` did not
+  record, and the app refuses such a package. The code is now changed (see
+  [How the app checks the package](#how-the-app-checks-the-package)). Run
   [51162146243](https://github.com/tuna-os/escape-hatch/actions/runs/51162146243)
-  on 2026-12-22 got past this stop. When an MSIX run misses readiness
-  again, a warning in the run gives the number of app and engine
-  processes, the environment of the app and the names of the files with no
-  record.
-- **VM dispatch of 2026-12-22: the uninstall did not report success.** Run
-  [51162146243](https://github.com/tuna-os/escape-hatch/actions/runs/51162146243)
-  got past the readiness stop, did the move and returned to Windows. The
-  first recorded failure was "Uninstall: wootc.exe uninstall did not report
-  success". The removal check of item 7 then failed too. The cause is not
-  established, because the run did not report the reason. The test now gives
-  the uninstall 900 seconds, not 60. This is a precaution, not a proven fix.
-  When the uninstall fails again, an error annotation in the run gives the
-  exit code of the guest call and the last lines of the output. The `FAIL`
-  line of item 7 names each claim that does not hold: `present` means that
-  the thing is still there, and `not-observed` means that the test has no
-  result for the claim. Items 4, 5 and 7 remain unproven until a person
-  reads the `PASS` lines of a run.
+  (2026-12-22) did the move, and then the uninstall did not report success.
+  The cause of that failure is not established. Run
+  [51233403302](https://github.com/tuna-os/escape-hatch/actions/runs/51233403302)
+  (2026-12-23) later passed.
 - **Updates and the recovery tasks.** An update replaces the package
   folder. The recovery tasks do not point into that folder. When the
   engine arms a move, it copies itself to `C:\wootc\install` first. It
@@ -323,6 +327,13 @@ owner. `RELEASING.md` gives the steps.
   after a change, not at update time. A task that points at a missing
   file cannot start the engine. Its repair waits for the next start of
   the other task, or for a retry from the app.
+- **The recorded app path after an update.** `armed.json` records the path
+  of the app when the engine arms the move. For the MSIX, that path has the
+  package version in it, and an update replaces the folder. The logon task
+  opens the app at that path when it offers Continue. After an update, it
+  cannot find the app there and does not open it. This comes from reading
+  the code (`app/logon_open.go`); no run has shown it. The check of item 8
+  does not cover it.
 - **State outside the package.** The app writes Linux state to
   `C:\wootc`. A full-trust program can write there from a package, but
   removal of the package does not remove that state. The app removes it

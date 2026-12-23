@@ -2,7 +2,7 @@
 """Build this run's GUI install directive for the frontend being driven.
 
 usage: gui-drive-directive.py <wails|native> <run-id> <directive-id> <image>
-       gui-drive-directive.py --manifest <wails|native>
+       gui-drive-directive.py --manifest <wails|native|engine>
        gui-drive-directive.py --disk-gb [<image>]
 Prints the directive as base64 so the guest write can verify it byte for byte;
 --manifest prints the migration-manifest header lines (tests/e2e/lib/
@@ -25,6 +25,11 @@ apps the engine detects from tests/e2e/oem/seed-profile.ps1 it keeps Audacity
 and Inkscape and unchecks GIMP, so the installed system must carry exactly
 the kept apps. The shared golden tests/unit/fixtures/e2e-drive/
 directive-install.json is these bytes.
+
+With WOOTC_E2E_WINDOWS_STYLE=off the native directive leaves Windows-Style
+Mode off, as the shell's default does. The engine then writes no slurp.json,
+so the installed system gets its language, keyboard and time zone from
+locale.json and clock.json, which every install writes.
 
 With WOOTC_E2E_REPLACE_WINDOWS=1 (run-e2e.sh --replace-windows) the native
 directive also sets replaceWindows: the "Replace Windows" proof of
@@ -51,10 +56,11 @@ import image_disk  # noqa: E402
 FRONTENDS = ('wails', 'native')
 NATIVE_TARGET = 'C:'
 NATIVE_DISK_GB = 30
+WINDOWS_STYLE_OFF = os.environ.get('WOOTC_E2E_WINDOWS_STYLE') == 'off'
 # A standard account's install runs as the administrator, who cannot
 # read that account's look: the shell does not offer it, and neither does the
 # directive.
-NATIVE_WINDOWS_LOOK = os.environ.get('WOOTC_E2E_NATIVE_STANDARD_USER') != '1'
+NATIVE_WINDOWS_LOOK = os.environ.get('WOOTC_E2E_NATIVE_STANDARD_USER') != '1' and not WINDOWS_STYLE_OFF
 NATIVE_FLATPAKS = ('org.audacityteam.Audacity', 'org.inkscape.Inkscape')
 # Detected on Windows (seed-profile.ps1 registers GIMP) and left unchecked.
 NATIVE_DESELECTED = ('org.gimp.GIMP',)
@@ -98,12 +104,19 @@ def install_directive(frontend, run_id, directive_id, image):
 
 def manifest_headers(frontend):
     """What the directive chose, as migration-manifest headers. The Wails
-    directive sets neither key, so it records nothing."""
+    directive sets neither key, so it records nothing. `engine` is the
+    engine's install command (lib/engine-install.sh): it has no look option and
+    is given no apps, so none of the detected apps may be installed."""
+    if frontend == 'engine':
+        return ['#windowsLook=0', '#flatpaksSelected=',
+                '#flatpaksDeselected=' + ','.join(NATIVE_FLATPAKS + NATIVE_DESELECTED)]
     if frontend not in FRONTENDS:
         raise ValueError('unknown GUI frontend')
     if frontend != 'native':
         return []
-    return [f'#windowsLook={1 if NATIVE_WINDOWS_LOOK else 0}',
+    # settingsPath makes migration-check.py hold the system to locale.json.
+    path = ['#settingsPath=handoff'] if WINDOWS_STYLE_OFF else []
+    return [f'#windowsLook={1 if NATIVE_WINDOWS_LOOK else 0}', *path,
             '#flatpaksSelected=' + ','.join(NATIVE_FLATPAKS),
             '#flatpaksDeselected=' + ','.join(NATIVE_DESELECTED)]
 

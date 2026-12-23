@@ -76,8 +76,15 @@ on:
       # the guest as the dev-signed MSIX (built from the same shell and engine
       # bundle) instead of the preview installer. Needs gui_install and the
       # native frontend; it adds checklist items 4, 5 and 7 to the run's
-      # evidence and prints NOT RUN for the manual items 6 and 8.
+      # evidence and prints NOT RUN for item 6 without msix_usb_write, and for
+      # item 8 without msix_update.
       msix_package: { type: boolean, default: false }
+      # Item 8 of the same checklist: also pack version 0.0.2 of the bundle and
+      # install it over 0.0.1 while the move is armed. Needs msix_package.
+      msix_update: { type: boolean, default: false }
+      # Item 6 of that checklist on a virtual USB disk: the installed package
+      # downloads a small installer and writes it. Needs msix_package.
+      msix_usb_write: { type: boolean, default: false }
       # "Replace Windows" stage 1 proof (media-writer#35). Needs gui_install:
       # the drive directive sets replaceWindows, so the engine makes the room
       # through the same plan check as a person. run-e2e.sh then asserts the
@@ -92,11 +99,23 @@ on:
       # kernel and starts Windows, Continue writes the key request again,
       # the blue screen returns and is enrolled. See tests/e2e/lib/mok.sh.
       mok_miss_first: { type: boolean, default: false }
+      # Install with the engine's command, `wootc-engine.exe install`, on a
+      # custom image, not through the shell (#212). Needs gui_install=true and
+      # an image that the catalog does not list; run-e2e.sh accepts only
+      # ghcr.io/hanthor/bst-template-test:latest. See
+      # tests/e2e/lib/engine-install.sh.
+      engine_install: { type: boolean, default: false }
       # Install from a standard account: the harness creates one,
       # signs in to it, and types the fixture administrator's password at
       # each UAC credential prompt. Needs gui_install. See
       # tests/e2e/lib/standard-user.sh.
       standard_user: { type: boolean, default: false }
+      # The locale.json path (#665): off leaves Windows-Style Mode off in the
+      # GUI install, so the engine writes no slurp.json. windows_language is
+      # the first Windows language of the seeded profile (de-DE or ru-RU);
+      # empty is de-DE.
+      windows_style: { type: string, default: 'on' }
+      windows_language: { type: string, default: '' }
       # Fault-injection axis (#288): injects simulated failure or cancellation
       # at an install boundary: "root-disk", "image-pull", "efi-staging", "bcd-arming", "pre-reboot", "deploy-failure".
       fault_inject: { type: string, default: '' }
@@ -391,6 +410,20 @@ jobs:
           foreach ($f in 'EscapeHatch.msix','EscapeHatch-dev.cer') {
             if (-not (Test-Path -LiteralPath "out/native-msix/$f" -PathType Leaf)) { throw "build-msix.ps1 wrote no $f" }
           }
+      # The same bundle with a higher version and its own one-run certificate,
+      # which the guest trusts beside the first one.
+      - name: Pack the higher-version MSIX for the update check
+        if: ${{ inputs.msix_package && inputs.msix_update }}
+        shell: pwsh
+        env:
+          BRAND: ${{ steps.brand.outputs.brand }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          ./shell/packaging/msix/build-msix.ps1 -BrandId $env:BRAND -PackageDirectory out/native-shell -OutputDirectory out/native-msix -Version 0.0.2 -FileName EscapeHatch-update.msix
+          foreach ($f in 'EscapeHatch-update.msix','EscapeHatch-update-dev.cer') {
+            if (-not (Test-Path -LiteralPath "out/native-msix/$f" -PathType Leaf)) { throw "build-msix.ps1 wrote no $f" }
+          }
+      # The two update files exist only when msix_update is set.
       - name: Hand the MSIX and its certificate to the e2e job
         id: msix
         if: ${{ inputs.msix_package }}
@@ -400,6 +433,8 @@ jobs:
           path: |
             windows/out/native-msix/EscapeHatch.msix
             windows/out/native-msix/EscapeHatch-dev.cer
+            windows/out/native-msix/EscapeHatch-update.msix
+            windows/out/native-msix/EscapeHatch-update-dev.cer
           if-no-files-found: error
           retention-days: 3
       - name: Compile the preview and production setup installers for the brand (pinned Inno Setup)
@@ -791,6 +826,8 @@ jobs:
           WOOTC_TARGET_IMAGE: ${{ inputs.image }}
           WOOTC_FAULT_INJECT: ${{ inputs.fault_inject }}
           WOOTC_E2E_FIRMWARE_DB: ${{ inputs.firmware_db }}
+          WOOTC_E2E_WINDOWS_STYLE: ${{ inputs.windows_style }}
+          WOOTC_E2E_WINDOWS_LANGUAGE: ${{ inputs.windows_language }}
           WOOTC_E2E_ANTICHEAT: ${{ inputs.anticheat_check && '1' || '0' }}
         run: |
           cd tests/e2e
@@ -802,10 +839,13 @@ jobs:
           [ "${{ inputs.gui_install }}" = "true" ] && FLAGS+=(--gui-install)
           [ "${{ inputs.uninstall_check }}" = "true" ] && FLAGS+=(--uninstall-check)
           [ "${{ inputs.msix_package }}" = "true" ] && FLAGS+=(--msix-package)
+          [ "${{ inputs.msix_update }}" = "true" ] && FLAGS+=(--msix-update)
+          [ "${{ inputs.msix_usb_write }}" = "true" ] && FLAGS+=(--msix-usb-write)
           [ "${{ inputs.replace_windows }}" = "true" ] && FLAGS+=(--replace-windows)
           [ "${{ inputs.remove_windows }}" = "true" ] && FLAGS+=(--remove-windows)
           [ "${{ inputs.mok_miss_first }}" = "true" ] && FLAGS+=(--mok-miss-first)
           [ "${{ inputs.standard_user }}" = "true" ] && FLAGS+=(--standard-user)
+          [ "${{ inputs.engine_install }}" = "true" ] && FLAGS+=(--engine-install)
           [ -n "$WOOTC_FAULT_INJECT" ] && FLAGS+=("--fault-inject=$WOOTC_FAULT_INJECT")
           # tee the run's own log. GitHub withholds workflow logs until the
           # ENTIRE matrix finishes, so without this a failing cell cannot be

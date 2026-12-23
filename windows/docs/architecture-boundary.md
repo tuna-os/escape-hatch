@@ -162,9 +162,9 @@ is a TunaOS candidate. Flavors with an `nvidia`, `hwe`, `cachyos`, `asahi`,
 `x13s`, `t2` or `zfs` part need special hardware, so they are not
 candidates. `publication.ref` is the image reference.
 
-The TunaOS brand shows a candidate only when its `windows-x86_64` block in the
-shared catalog has the green status. Its evidence must also name an install run
-of this installer (`https://github.com/tuna-os/media-writer/actions/runs/<ID>`,
+The TunaOS brand shows a candidate as tested only when its `windows-x86_64`
+block in the shared catalog has the green status. Its evidence must also name
+an install run of this installer (`https://github.com/tuna-os/media-writer/actions/runs/<ID>`,
 or a `tuna-os/wootc` run from before the monorepo).
 `catalog_sync.py` writes these entries to `app/branding/tunaos/images.json`.
 
@@ -173,8 +173,12 @@ After the TunaOS images, the same file lists every other green
 Classic, Aurora, Bazzite, Bluefin and the systems that the Bootables intake
 (`catalog/README.md`, "Intake from bootables.org") proves with an install
 run. The TunaOS installer is the one that the release ships, so it offers
-every proven system, not TunaOS alone. Experimental offers stay out, as
-TunaOS ones do.
+every proven system, not TunaOS alone.
+
+The experimental `windows-x86_64` offers come last, TunaOS ones too, in
+catalog order. They keep `"status": "experimental"`, so the alpha channel hides
+them until a person turns on **Show experimental** (`winui-shell.md`).
+
 `--candidates` lists each candidate as proven or unproven. Use the list to
 pick the next E2E runs.
 

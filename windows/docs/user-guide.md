@@ -66,6 +66,19 @@ On a PC with an NVIDIA card, Bluefin, Bluefin Classic, Aurora, Bazzite and Ohio
 images that do not fit the card give a warning. The warning names a better image
 only when you can choose that image in this installer.
 
+Bluefin (NVIDIA) and Ohio (NVIDIA) have a known limit. The installed system
+starts with the installer's kernel, not the kernel of the image. The NVIDIA
+driver in the image is built for the image's kernel, so it may not load. The
+installer shows a warning for these images on a PC with an NVIDIA card, and it
+does not recommend them. Bluefin Classic, Aurora and Bazzite do not have this
+limit.
+
+If Secure Boot is already off, the boot menu has one more entry for these
+systems: "(own kernel, experimental)". It starts the image's own kernel. It is
+not the default, and it is missing if the EFI partition has too little space. No
+one has tested it in a VM or on an NVIDIA PC, so we do not know if the NVIDIA
+driver works with it. Do not turn off Secure Boot for this entry.
+
 Missing declared firmware also warns: Windows cannot establish which Linux
 firmware variant the device uses. USB PnP identifiers do not supply a complete
 Linux modalias. Partial or unknown inventory gives a warning, not a fabricated
@@ -124,6 +137,10 @@ screenshots need their own retained evidence.*
 
 Restart when you are ready. The one-time boot starts the deployer.
 Windows remains the default after that entry expires.
+If the install fails, the app names the step that stopped and what it changed outside the installation folder.
+The step list marks that step with ✖.
+**Back** returns to the review page, where you can check the plan again.
+If a cancel does not finish, the install may still run. The page then keeps **Cancel** and shows no **Back** until the install stops.
 A failed install can need recovery or cleanup. A one-time entry does not guarantee every failure returns safely.
 
 <a id="3-first-boot-into-linux-phase-2"></a>
@@ -328,7 +345,12 @@ A partition change needs a separate safety review; it does not have the same sco
 **Your BitLocker recovery key.** Linux uses your recovery key to open the Windows drive on each start.
 It needs the key to show your Windows folders until you convert them to Linux folders.
 The installer writes a copy to the installer folder, which only administrators can read.
-The Linux installer moves that copy into the Linux disk and erases the copy on the Windows side.
+The Linux installer puts the key on the Linux disk.
+It erases the copy on the Windows side at the end, when the installation is finished.
+If the installation fails before that, the copy stays, so that **Try again** can use it.
+The copy also stays if it could not be put on the Linux disk, because Linux then reads it from the installer folder.
+In rare cases, such as a power loss at the very end, a copy can stay that Linux does not need.
+When you remove the installation, the app erases any copy that is left.
 
 The TPM path tries to seal the copy to this PC. On a TPM machine, it refuses
 a downgrade to default PCRs. It keeps root-only plaintext for a retry and does
@@ -350,7 +372,8 @@ Linux disk encryption is a separate choice:
 - **TPM auto-unlock:** a planned LUKS/TPM path; current install admission refuses
   `tpm2-luks` until it meets all safety gates. A UI default or option does not
   prove that encryption works.
-- **Passphrase:** Linux disk encryption that needs a password at boot;
+- **Passphrase:** Linux disk encryption that needs a password at boot.
+  It cannot contain a line break, a tab or another control character;
   verify qualification of the selected image/path.
 - **None:** anyone with access to the disk can read its contents.
 

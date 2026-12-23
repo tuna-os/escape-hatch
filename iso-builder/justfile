@@ -29,7 +29,8 @@ ci-cleanup:
     python3 scripts/ci-cleanup.py
 
 # Cancel stuck runs and delete old runs/expired artifacts through `gh api`.
-# Env: STALE_QUEUED_HOURS (6), STALE_RUNNING_HOURS (12), KEEP_RUN_DAYS (14),
+# Env: STALE_QUEUED_HOURS (6), STALE_RUNNING_HOURS (12), STALE_DISPATCH_HOURS
+# (36, workflow_dispatch runs in both states), KEEP_RUN_DAYS (14),
 # DRY_RUN=1 prints only. Needs GH_TOKEN with actions: write and
 # GITHUB_REPOSITORY (or REPO). Never touches the newest run per
 # workflow+branch, its own run, or young default-branch pushes.
@@ -42,6 +43,14 @@ ci-reap-stale:
 # Python contract/unit tests (what qualification-contract runs in CI).
 test:
     python3 -m pytest -q tests
+
+# The strict harness's own tests (harness/README.md).
+test-harness:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd harness
+    mapfile -t deselect < <(sed 's/^/--deselect=/' DESELECTED.txt)
+    python3 -m pytest -q tests "${deselect[@]}"
 
 # Node unit tests that run offline (builder config, guided catalog, relay shim).
 test-node:
@@ -205,13 +214,17 @@ full-build:
       mv "${RUNNER_TEMP}/${SLUG}-s${last}.iso" "${RUNNER_TEMP}/${SLUG}.iso"
     fi
 
-# Install the built ISO under QEMU with LUKS and verify the installed system
-# reboots (tunaOS scripts/iso-e2e.sh from the pinned tunaos-e2e checkout).
+# Boot the built ISO under QEMU (harness/scripts/iso-e2e.sh; harness/README.md).
+# QUALIFY=true checks the live boot and drives the installer (advisory);
+# otherwise it installs with LUKS and verifies the installed system reboots.
 # Env: SLUG, QUALIFY, TBOX_E2E_IMAGE.
-# Install and boot the built ISO under QEMU (LUKS or strict GUI).
+# Verify the built ISO under QEMU (published live boot, or LUKS install).
 full-guest-verify:
     #!/usr/bin/env bash
     set -euo pipefail
+    # The workflow step is capped at 25 minutes. Give the harness an absolute
+    # deadline inside that cap, so it stops and prints its own diagnosis.
+    deadline=$(( $(date +%s) + 22 * 60 ))
     ISO="${RUNNER_TEMP}/${SLUG}.iso"
     if [ ! -f "$ISO" ]; then
       echo "::error::ISO file $ISO was not produced by Playwright build"
@@ -251,12 +264,16 @@ full-guest-verify:
     # full-guest-verify-strict).
     if [ "${QUALIFY}" = "true" ]; then
       echo "Running published-medium boot verification..."
-      sudo env -u TBOX_E2E_IMAGE "${GITHUB_WORKSPACE}/tunaos-e2e/scripts/iso-e2e.sh" "$ISO" --published \
+      # The advisory walkthrough polls a started install for 5400 s by default,
+      # longer than the whole step. The harness handles the deadline's TERM
+      # only after the walkthrough returns, so bound both.
+      sudo env -u TBOX_E2E_IMAGE E2E_WALL_CLOCK_DEADLINE="$deadline" TUNAOS_WALKTHROUGH_INSTALL_TIMEOUT=600 "${GITHUB_WORKSPACE}/iso-builder/harness/scripts/iso-e2e.sh" "$ISO" --published \
         --output "${RUNNER_TEMP}/luks-verify-${SLUG}" \
         --timeout 900
     else
       echo "Running LUKS installation and reboot verification..."
-      sudo TBOX_E2E_IMAGE="$TBOX_E2E_IMAGE" "${GITHUB_WORKSPACE}/tunaos-e2e/scripts/iso-e2e.sh" "$ISO" --luks \
+      sudo TBOX_E2E_IMAGE="$TBOX_E2E_IMAGE" E2E_WALL_CLOCK_DEADLINE="$deadline" \
+        "${GITHUB_WORKSPACE}/iso-builder/harness/scripts/iso-e2e.sh" "$ISO" --luks \
         --output "${RUNNER_TEMP}/luks-verify-${SLUG}" \
         --timeout 900
     fi
@@ -270,7 +287,14 @@ full-guest-verify:
 iso-artifact-split:
     #!/usr/bin/env bash
     set -euo pipefail
-    python3 scripts/retain-iso-artifact.py split \
+    # Strict runs delete the ISO after the upload anyway, so let the split
+    # consume it chunk by chunk instead of holding two copies
+    # (tuna-os/iso-builder#447).
+    consume=()
+    if [ "${STRICT_ROUNDTRIP_TEST:-false}" = "true" ]; then
+      consume=(--consume-source)
+    fi
+    python3 scripts/retain-iso-artifact.py split "${consume[@]}" \
       --iso "$RUNNER_TEMP/${SLUG}.iso" \
       --measurements "e2e/test-results/build-measurements-qual-evidence-${SLUG}-s1.json" \
       --out "$RUNNER_TEMP/iso-artifact" --slug "$SLUG" \
@@ -285,7 +309,8 @@ iso-artifact-split:
     echo "iso_sha256=${iso_sha}" >> "$GITHUB_OUTPUT"
 
 # Free the local copy first so the round trip reads GitHub's bytes, not ours.
-# The strict route also drops the original ISO. Env: SLUG, STRICT_ROUNDTRIP_TEST.
+# The strict route also drops the original ISO, if the split left one.
+# Env: SLUG, STRICT_ROUNDTRIP_TEST.
 # Drop the local ISO chunks before the artifact round trip.
 iso-artifact-drop-local:
     #!/usr/bin/env bash
@@ -293,6 +318,42 @@ iso-artifact-drop-local:
     rm -rf "$RUNNER_TEMP/iso-artifact" "$RUNNER_TEMP/iso-roundtrip"
     if [ "$STRICT_ROUNDTRIP_TEST" = "true" ]; then
       rm -f "$RUNNER_TEMP/${SLUG}.iso"
+    fi
+
+# Free disk for the split, the strict round trip and the guest
+# (tuna-os/iso-builder#447). Never run it before the browser build.
+# Only paths outside RUNNER_TEMP and the workspace are removed.
+# Reclaim preinstalled hosted-runner toolchains after the browser build.
+hosted-disk-reclaim:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    df -h /
+    sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+      /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/boost \
+      /usr/share/swift /usr/local/share/powershell /opt/az \
+      /usr/local/julia* /usr/lib/google-cloud-sdk /usr/lib/jvm
+    docker system prune --all --force >/dev/null 2>&1 || true
+    sudo apt-get clean || true
+    df -h /
+
+# Fail before downloading a strict ISO artifact on a hosted runner if free
+# space on RUNNER_TEMP is smaller than the ISO plus guest headroom
+# (tuna-os/iso-builder#447).
+# Env: ISO_SIZE_JSON (path to JSON containing iso.sizeBytes).
+# Check free disk space on RUNNER_TEMP before downloading a strict ISO.
+hosted-disk-check:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    temp="${RUNNER_TEMP:-/tmp}"
+    df -h / "$temp"
+    [ -n "${ISO_SIZE_JSON:-}" ] && [ -f "$ISO_SIZE_JSON" ] || exit 0
+    iso_bytes=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["iso"]["sizeBytes"])' "$ISO_SIZE_JSON")
+    iso_kb=$(( iso_bytes / 1024 ))
+    free_kb=$(df --output=avail -k "$temp" | tail -1)
+    need_kb=$(( iso_kb + 6 * 1024 * 1024 ))
+    if [ "$free_kb" -lt "$need_kb" ]; then
+      echo "::error::only $((free_kb / 1048576)) GiB free for a $((iso_kb / 1048576)) GiB ISO (want about $((need_kb / 1048576)) GiB for the download, verified ISO and guest overlay); this cell would hit ENOSPC on a hosted runner. Re-run with runner=karnataka-gpu (tuna-os/iso-builder#447)."
+      exit 1
     fi
 
 # Re-verify the downloaded artifact chunk by chunk and as a whole against the
@@ -304,18 +365,15 @@ iso-artifact-verify:
     set -euo pipefail
     output_args=()
     if [ "$STRICT_ROUNDTRIP_TEST" = "true" ]; then
-      output_args=(--output "$RUNNER_TEMP/${SLUG}-roundtrip.iso")
+      # Reassemble in place: each verified chunk is unlinked as the ISO is
+      # written, so the strict route never holds the chunks and a full second
+      # copy at once. A 16 GB ISO ran out of disk that way
+      # (tuna-os/iso-builder#447, run 42895481162). Only the manifest stays.
+      output_args=(--output "$RUNNER_TEMP/${SLUG}-roundtrip.iso" --consume)
     fi
     python3 scripts/retain-iso-artifact.py verify --dir "$RUNNER_TEMP/iso-roundtrip" \
       --diagnostic-unqualified "${DIAGNOSTIC_UNQUALIFIED:-false}" \
       --expected-sha256 "$ISO_SHA256" "${output_args[@]}" > "$RUNNER_TEMP/iso-roundtrip-result.json"
-    # The strict route boots the reassembled ISO and later reads only the
-    # manifest, so the verified chunks are a second full copy of the ISO on
-    # the runner's one disk. A 13.5 GB ISO left 47 GB free with them kept
-    # (run 42894110929); a 16 GB ISO ran out (run 42895481162).
-    if [ "$STRICT_ROUNDTRIP_TEST" = "true" ]; then
-      find "$RUNNER_TEMP/iso-roundtrip" -maxdepth 1 -type f -name '*.part*' -delete
-    fi
     {
       echo "### ISO retained as GitHub artifact (observed, not qualified)"
       echo ""
@@ -361,7 +419,7 @@ full-strict-inputs:
       --measurements "e2e/test-results/build-measurements-qual-evidence-${SLUG}-s1.json" \
       --browser-evidence "e2e/test-results/qual-evidence-${SLUG}-s1.json" \
       --manifest "$RUNNER_TEMP/iso-roundtrip/manifest.json" \
-      --payload-extractor "$GITHUB_WORKSPACE/tunaos-e2e-current/scripts/extract-iso-payloads.py" \
+      --payload-extractor "$GITHUB_WORKSPACE/iso-builder/harness/scripts/extract-iso-payloads.py" \
       --repository "$REPOSITORY" --run-id "$RUN_ID" --run-attempt "$RUN_ATTEMPT" \
       --source-sha "$SOURCE_SHA" --artifact-id "$ARTIFACT_ID" --artifact-name "$ARTIFACT_NAME" \
       --variant "$variant" --flavor "$flavor" --slug "$SLUG" --platform "$PLATFORM" \
@@ -432,7 +490,7 @@ full-guest-verify-strict:
       fi
       STRICT_INSTALL_MODE="$STRICT_INSTALL_MODE" DIAGNOSTIC_UNQUALIFIED="$DIAGNOSTIC_UNQUALIFIED" \
         python3 scripts/browser-strict-diagnostic.py \
-        --harness-root "$GITHUB_WORKSPACE/tunaos-e2e-current" \
+        --harness-root "$GITHUB_WORKSPACE/iso-builder/harness" \
         --iso "$ISO" --binding "e2e/test-results/same-byte-guest-test-binding-${SLUG}.json" \
         --output "$OUT"
     else
@@ -454,7 +512,7 @@ full-guest-verify-strict:
       TUNAOS_QUAL_BROWSER_VERSION="$TUNAOS_QUAL_BROWSER_VERSION" \
       TUNAOS_QUAL_BROWSER_MEMORY_GIB="$TUNAOS_QUAL_BROWSER_MEMORY_GIB" \
       TUNAOS_QUAL_BROWSER_FREE_DISK_GIB="$TUNAOS_QUAL_BROWSER_FREE_DISK_GIB" \
-      "$GITHUB_WORKSPACE/tunaos-e2e-current/scripts/iso-e2e.sh" "$ISO" --strict-offline-gui="$HARNESS_MODES" \
+      "$GITHUB_WORKSPACE/iso-builder/harness/scripts/iso-e2e.sh" "$ISO" --strict-offline-gui="$HARNESS_MODES" \
       --output "$OUT" --timeout 900
     fi
     if [ "$STRICT_INSTALL_MODE" = "both" ]; then
@@ -481,8 +539,7 @@ full-qualification-receipt:
     python3 scripts/build-qualification-receipt.py \
       --harness-output "$RUNNER_TEMP/luks-verify-${SLUG}" \
       --binding "e2e/test-results/same-byte-guest-test-binding-${SLUG}.json" \
-      --workflow ../.github/workflows/iso-builder-ci.yml \
-      --harness-checkout "$GITHUB_WORKSPACE/tunaos-e2e-current" \
+      --harness-checkout "$GITHUB_WORKSPACE" \
       --slug "$SLUG" \
       --install-mode "$STRICT_INSTALL_MODE" --diagnostic-unqualified "$DIAGNOSTIC_UNQUALIFIED" \
       --out "$RUNNER_TEMP/qualification-receipt/receipt.json"
@@ -525,13 +582,13 @@ full-qualification-receipt-verify:
 
 # Validate a harness-only change against the frames a failed strict run already
 # captured, in seconds instead of a ~3 h dispatch. Download the diag artifact
-# (`gh run download <run> -n full-<slug>-diag`), check out the harness at the
-# pin ci.yml names, then: just strict-replay <dir> [--text-only] [--expect progress]
+# (`gh run download <run> -n full-<slug>-diag`), then:
+# just strict-replay <dir> [--text-only] [--expect progress]
 # Needs tesseract-ocr and imagemagick unless --text-only. Env: HARNESS_ROOT
-# (default tunaos-e2e-current).
+# (default harness, the in-repo strict harness).
 # Replay recorded strict walkthrough frames through the current harness driver.
 strict-replay DIR *ARGS:
-    python3 scripts/replay-strict-frames.py "{{DIR}}" --harness-root "${HARNESS_ROOT:-tunaos-e2e-current}" {{ARGS}}
+    python3 scripts/replay-strict-frames.py "{{DIR}}" --harness-root "${HARNESS_ROOT:-harness}" {{ARGS}}
 
 # The guest harness runs under sudo, so its output starts root-owned. Label
 # the strict receipt first, then hand the tree back to the runner user so

@@ -20,12 +20,14 @@ prelude() {
     for f in sanitize_full_name vault_full_name shred_vault; do sed -n "/^$f() {/,/^}/p" "$DEPLOY"; done
 }
 
-# ingest <wootc.vault value> — run the ingest block against $T/ntfs.
+# ingest <wootc.vault value> [wootc.luks value] — run the ingest block against
+# $T/ntfs. The passphrase it reads goes to $T/passphrase byte for byte.
 ingest() {
     { prelude
-      printf 'VAULT_PATH=%q\n' "$1"
+      printf 'VAULT_PATH=%q; LUKS_TYPE=%q; LUKS_PASSPHRASE=""\n' "$1" "${2:-none}"
       sed -n '/^VAULT_USER=""$/,/^# What the Phase-2 boot menu calls/p' "$DEPLOY" | sed "s#/mnt/ntfs#$T/ntfs#g"
       echo 'echo "CONTINUED user=$VAULT_USER hash=$VAULT_PASSWORD_HASH host=$HOSTNAME"'
+      printf 'printf %%s "$LUKS_PASSPHRASE" > %q\n' "$T/passphrase"
     } > "$T/ingest.sh"
     grep -q 'VAULT_PASSWORD_HASH=\$(jq' "$T/ingest.sh"
     run bash "$T/ingest.sh"
@@ -61,6 +63,39 @@ ingest() {
     ingest ""
     [ "$status" -eq 0 ]
     [[ "$output" == *'CONTINUED user= hash= host=cmdline-host'* ]]
+}
+
+@test "ingest reads the exact disk passphrase, and never prints it" {
+    printf 'a"b\\c $HOME `id`\nsecond line\n' > "$T/want"
+    jq -n --rawfile p "$T/want" '{username: "ann", password_hash: "$6$s$h", luks_passphrase: $p}' > "$VAULT"
+    ingest /wootc/install/vault.json luks-passphrase
+    [ "$status" -eq 0 ]
+    diff "$T/want" "$T/passphrase"
+    [[ "$output" != *'second line'* ]]
+}
+
+@test "passphrase encryption without a passphrase in the vault stops the deploy" {
+    for member in '' ', "luks_passphrase": ""'; do
+        printf '{"username":"ann","password_hash":"$6$s$h"%s}' "$member" > "$VAULT"
+        for type in luks-passphrase tpm2-luks-passphrase; do
+            ingest /wootc/install/vault.json "$type"
+            [ "$status" -ne 0 ]
+            [[ "$output" == *"ERR $type "* ]]
+            [[ "$output" != *CONTINUED* ]]
+        done
+        ingest /wootc/install/vault.json tpm2-luks
+        [ "$status" -eq 0 ]
+    done
+}
+
+@test "the command line checks do not ask for a passphrase before the vault is read" {
+    { prelude; echo 'LUKS_TYPE=luks-passphrase; LUKS_PASSPHRASE=""'
+      sed -n '/^case "\$LUKS_TYPE" in$/,/^if \[\[ -z "\$IMAGE" \]\]; then$/p' "$DEPLOY" | sed '$d'
+      echo 'echo CONTINUED'; } > "$T/early.sh"
+    grep -q 'unsupported wootc.luks type' "$T/early.sh"
+    run bash "$T/early.sh"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *CONTINUED* ]]
 }
 
 @test "shred_vault removes the vault, and a failure does not fail a finished deploy" {
@@ -107,6 +142,7 @@ finish() {
     { prelude
       printf 'VAULT_FILE=%q; SCRATCH_IMG=%q; T=%q\n' "$VAULT" "$T/scratch.img" "$T"
       cat <<'STUBS'
+BITLOCKER_KEY_COPIED=""; shred_bitlocker_key() { :; }
 SCRATCH_LOOP=""; MOK_QUEUED=0; WOOTC_OBSERVED=1; DISTRO_NAME=Linux; DEBUG=1
 JOURNAL_STREAM_PID=""; HEARTBEAT_PID=""; VERIFY_CRYPT=""; VERIFY_LOOP=""; LOOP_DEV=""
 phase() { :; }; queue_mok_enrollment() { :; }; rearm_bootnext() { :; }; splash_stop() { :; }

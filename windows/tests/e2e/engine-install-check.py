@@ -1,0 +1,156 @@
+#!/usr/bin/env python3
+"""Verdicts of the engine-install lane (lib/engine-install.sh, #212).
+
+usage: engine-install-check.py refusal <reason> <engine-rc> <helper-rc> <helper-out> <state.json>
+       engine-install-check.py unchanged <before> <after>
+       engine-install-check.py bundle <bundle.json> <image> <signer>
+       engine-install-check.py cmdline <grub.cfg> <image>
+       engine-install-check.py one-shot <boot entries>
+       engine-install-check.py failure-reason <state.json> <stderr>
+
+Prints what it saw. Exit status: 0 the claim holds, 3 the product did
+something else, 4 the evidence cannot decide (network, no answer), 2 usage.
+failure-reason gives no verdict: it prints one line and exits 0.
+"""
+from collections import Counter
+import json
+from pathlib import Path
+import re
+import sys
+
+PROVEN, WRONG, UNKNOWN = 0, 3, 4
+ENGINE_FAILED = '1'  # headless.go: 2 is usage or the channel gate, 10 a policy
+SECTIONS = ('esp', 'firmware', 'bootmgr')
+
+
+def read(path):
+    try:
+        return Path(path).read_text(encoding='utf-8-sig', errors='replace')
+    except OSError:
+        return ''
+
+
+def read_object(path):
+    try:
+        value = json.loads(read(path))
+    except ValueError:
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def helper_answer(path):
+    """The last `error` or `signature` event of check-image (JSON Lines)."""
+    found = {}
+    for line in read(path).splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict) and event.get('event') in ('error', 'signature'):
+            found = event
+    return found
+
+
+def refusal(reason, engine_rc, helper_rc, helper_out, state_path):
+    """The engine refused the image, and for its signature.
+
+    The engine's exit code says only that it stopped. The helper's structured
+    answer for the same image and signer gives the reason. The engine's own
+    state.json must carry that answer's message: the engine then stopped on
+    this answer and not on something else.
+    """
+    answer = helper_answer(helper_out)
+    kind, got = answer.get('kind'), answer.get('reason')
+    if not engine_rc:
+        return UNKNOWN, 'no-answer: the engine gave no exit code'
+    if engine_rc == '0':
+        return WRONG, 'accepted: the engine installed the image'
+    if engine_rc != ENGINE_FAILED:
+        return WRONG, f'usage: the engine stopped before the check (exit {engine_rc})'
+    if answer.get('event') == 'signature':
+        return WRONG, 'accepted: the helper accepts this signer'
+    if not helper_rc or helper_rc == '0' or not kind:
+        return UNKNOWN, f'no-answer: the helper named no error (exit {helper_rc or "none"})'
+    if kind == 'network':
+        return UNKNOWN, 'network: the signature could not be checked'
+    if kind != 'signature':
+        return WRONG, f'usage: the helper answered {kind}'
+    if got != reason:
+        return WRONG, f'other-reason: {got}, not {reason}'
+    state, message = read_object(state_path), answer.get('message')
+    if state.get('state') != 'failed' or not message or message not in str(state.get('error', '')):
+        return UNKNOWN, 'engine-unattributed: state.json does not carry the answer of the check'
+    return PROVEN, f'refused: signature, {got}'
+
+
+def snapshot(path):
+    """The lines of a complete snapshot, or None."""
+    lines = [line.rstrip() for line in read(path).splitlines()]
+    if 'snapshot-begin' not in lines or 'snapshot-complete' not in lines:
+        return None
+    body = [l for l in lines[lines.index('snapshot-begin') + 1:lines.index('snapshot-complete')] if l]
+    if not all(any(l.startswith(name + ' ') for l in body) for name in SECTIONS):
+        return None
+    return Counter(body)
+
+
+def unchanged(before_path, after_path):
+    before, after = snapshot(before_path), snapshot(after_path)
+    if before is None or after is None:
+        return UNKNOWN, 'a snapshot is incomplete'
+    changes = ['+ ' + l for l in (after - before).elements()] + ['- ' + l for l in (before - after).elements()]
+    return (WRONG, '\n'.join(changes)) if changes else (PROVEN, f'{sum(before.values())} items unchanged')
+
+
+def bundle(path, image, signer):
+    value = read_object(path)
+    seen = {key: value.get(key) for key in ('image', 'digest', 'signedBy')}
+    good = (seen['image'] == image and seen['signedBy'] == signer
+            and re.fullmatch(r'sha256:[0-9a-f]{64}', str(seen['digest'])))
+    return PROVEN if good else WRONG, json.dumps(seen)
+
+
+def cmdline(path, image):
+    entries = [l.split() for l in read(path).splitlines() if l.split()[:1] == ['linux']]
+    good = [e for e in entries if 'wootc.require_bundle=1' in e and f'wootc.image={image}' in e]
+    ok = entries and len(good) == len(entries)
+    return PROVEN if ok else WRONG, f'{len(good)} of {len(entries)} deployer entries require the bundle of this image'
+
+
+def one_shot(path):
+    text = read(path)
+    entry = re.search(r'^entry=(\{[0-9A-Fa-f-]+\})\s*$', text, re.M)
+    armed = re.search(r'^bootsequence\s+(\{[^}]*\})', text, re.M)
+    ok = entry and armed and entry.group(1).lower() == armed.group(1).lower()
+    return PROVEN if ok else WRONG, (f'recorded entry {entry.group(1) if entry else "none"}, '
+                                     f'one-shot {armed.group(1) if armed else "none"}')
+
+
+def failure_reason(state_path, stderr_path):
+    """Why the engine stopped, on one line: its own record, or its last words."""
+    state = read_object(state_path)
+    if state.get('state') == 'failed':
+        parts = [' '.join(str(state.get(key) or '').split()) for key in ('phase', 'error')]
+        if any(parts):
+            return PROVEN, ': '.join(p for p in parts if p)
+    lines = [' '.join(line.split()) for line in read(stderr_path).splitlines() if line.strip()]
+    return PROVEN, lines[-1] if lines else 'the engine gave no reason'
+
+
+COMMANDS = {'refusal': (refusal, 5), 'unchanged': (unchanged, 2), 'bundle': (bundle, 3),
+            'cmdline': (cmdline, 2), 'one-shot': (one_shot, 1),
+            'failure-reason': (failure_reason, 2)}
+
+
+def main(argv):
+    command, count = COMMANDS.get(argv[0] if argv else '', (None, 0))
+    if command is None or len(argv) != count + 1:
+        print(__doc__, file=sys.stderr)
+        return 2
+    code, text = command(*argv[1:])
+    print(text)
+    return code
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

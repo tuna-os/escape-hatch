@@ -77,9 +77,9 @@ func makeNewLinuxVolume(ctx context.Context, cfg InstallConfig, emit func(Progre
 		return "", fmt.Errorf("the BitLocker recovery key of drive C: could not be saved, so nothing was changed: %w", err)
 	}
 
-	emit(ProgressEvent{Step: StepInstallerCheckingYourPC, PhaseID: observedStepID(StepInstallerCheckingYourPC),
-		Message: fmt.Sprintf("Making a new drive of %d GB for Linux from free space on drive C:…", sizeGiB), Percent: 1})
-	part, err := createDataPartition(sizeGiB)
+	making := newVolumeProgress(sizeGiB)
+	emit(making)
+	part, err := createDataPartition(sizeGiB, func(change string) { emit(installHostChange(making, change)) })
 	if err != nil {
 		return "", err
 	}

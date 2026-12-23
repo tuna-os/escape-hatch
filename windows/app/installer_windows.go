@@ -510,6 +510,22 @@ func uninstallWith(ctx context.Context, opts UninstallOptions) (string, error) {
 	if err := unregisterRecoveryTasks(); err != nil {
 		return "", fmt.Errorf("uninstall refused before deleting install state: %w", err)
 	}
+	// Removing a task does not end its running process, and Windows does not
+	// delete the staged engine while a process runs it.
+	var stagedEngines []string
+	for _, d := range targetDrives {
+		stagedEngines = append(stagedEngines, filepath.Join(d+`:\wootc`, "install", stagedEngineName))
+	}
+	ended, err := endLeftoverRecoveryProcesses(stagedEngines, leftoverRecoveryGrace)
+	if err != nil {
+		return "", fmt.Errorf("uninstall kept the install state for a retry: %w", err)
+	}
+	if ended {
+		// A running recovery start can register the tasks again.
+		if err := unregisterRecoveryTasks(); err != nil {
+			return "", fmt.Errorf("uninstall refused before deleting install state: %w", err)
+		}
+	}
 	if err := cleanupESP(); err != nil {
 		return "", fmt.Errorf("uninstall kept install state after EFI cleanup failed: %w", err)
 	}
@@ -724,7 +740,8 @@ func observeUninstallEntry() (uninstallEntryOwner, error) {
 	return parseUninstallEntryOwner(out)
 }
 
-func registerUninstallEntry() error {
+// changed is called just before the key is written.
+func registerUninstallEntry(changed func(string)) error {
 	exe, err := os.Executable()
 	if err != nil {
 		return err
@@ -743,6 +760,7 @@ func registerUninstallEntry() error {
 	}
 	script += "Set-ItemProperty -Path " + quote(uninstallRegKey) + " -Name NoModify -Value 1 -Type DWord; "
 	script += "Set-ItemProperty -Path " + quote(uninstallRegKey) + " -Name NoRepair -Value 1 -Type DWord"
+	changed(HostChangeAppsEntry)
 	return runPowerShell(script)
 }
 

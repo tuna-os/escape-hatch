@@ -12,7 +12,8 @@ them" are one observation.
 The manifest is written on Windows by tests/e2e/oem/seed-profile.ps1
 ("#key=value" header, then category<TAB>profile path<TAB>size<TAB>sha256<TAB>
 mtime rows); the harness appends the keys only it knows (linuxUser, password,
-hostname, wifi, flatpaksSelected/Deselected, windowsLook, slurp,
+hostname, wifi, flatpaksSelected/Deselected, windowsLook, settingsPath,
+localeHandoff, slurp,
 slurpWallpaperSha256, renderedWallpaperSha256/Source, seededBeforeInstall,
 ippResponder, actions it ran).
 
@@ -74,6 +75,14 @@ def read_manifest(path):
             rows.append({"category": category, "path": relative, "size": int(size),
                          "sha256": digest, "mtime": int(mtime)})
     return {k: v[-1] for k, v in header.items()}, header, rows
+
+
+def read_text(path):
+    """The text of a file, or "" when it does not exist."""
+    if not os.path.exists(path):
+        return ""
+    with open(path, encoding="utf-8", errors="replace") as stream:
+        return stream.read()
 
 
 def sha256(path):
@@ -1186,6 +1195,12 @@ def wallpaper_reference(header, rows):
 
 
 def check_look(header, rows, account):
+    if header.get("settingsPath") == "handoff":
+        # The windows_style=off cell: no look, but the language, keyboard and
+        # time zone still arrive, from locale.json and clock.json.
+        check_locale_handoff(header)
+        check_system_settings(header)
+        return
     if header.get("windowsLook") != "1":
         emit("SKIP", "look", "Windows-Style Mode was not selected on Windows (native shell default: off)")
         return
@@ -1207,6 +1222,52 @@ def check_look(header, rows, account):
     if PHASE == "phase2":
         emit("FAIL" if problems else "PASS", "look-collected",
              "; ".join(problems) or "Windows time zone, language, dark mode, accent and wallpaper collected")
+    check_system_settings(header)
+    if PHASE == "phase2":
+        check_apply_look(header, rows, account, slurp)
+
+
+# Layouts that type no Latin letters get us first (deploy.sh
+# slurp_recipe_settings); the seed offers one of them, ru-RU.
+SYSTEM_LAYOUTS = {"ru": "us,ru"}
+
+
+def check_locale_handoff(header):
+    """What the engine handed over with Windows-Style Mode off. A slurp.json
+    would win over locale.json, so with one the checks after this would prove
+    the other path."""
+    if PHASE != "phase2":
+        return
+    language = header.get("language", "")
+    problems = []
+    if header.get("slurp"):
+        problems.append("the installer wrote slurp.json with Windows-Style Mode off")
+    try:
+        record = json.loads(base64.b64decode(header.get("localeHandoff", "")))
+    except ValueError:
+        record = None
+    wanted = {"schemaVersion": 1, "language": language, "keyboardLayout": language.split("-")[0].lower()}
+    if record is None:
+        problems.append("the installer wrote no readable locale.json")
+    elif record != wanted:
+        problems.append(f"locale.json is {record!r}, Windows had {wanted!r}")
+    emit("FAIL" if problems else "PASS", "locale-handoff",
+         "; ".join(problems) or f"locale.json names {language}, and there is no slurp.json")
+
+
+def system_keyboard_is(layout, localectl, vconsole):
+    """Whether the installed system's X11 layout list is exactly layout. The
+    console keymap alone counts only for one layout: of two it names the
+    first, which is the default of every image."""
+    found = re.search(r"X11 Layout:\s*(\S+)", localectl) or re.search(r'^XKBLAYOUT="?([^"\s]+)', vconsole, re.M)
+    if found and found[1] == layout:
+        return True
+    return "," not in layout and bool(re.search(r'KEYMAP="?' + re.escape(layout), vconsole))
+
+
+def check_system_settings(header):
+    """Time zone, locale and keyboard of the installed system, whichever
+    record the deployer took them from."""
     zone = os.path.realpath("/etc/localtime")
     wanted = header.get("timezone", "")
     emit("PASS" if zone.endswith("/" + wanted) else "FAIL", "timezone",
@@ -1214,21 +1275,17 @@ def check_look(header, rows, account):
     language = header.get("language", "")
     lang = language.replace("-", "_") + ".UTF-8" if language else ""
     current = ""
-    if os.path.exists("/etc/locale.conf"):
-        with open("/etc/locale.conf") as stream:
-            for line in stream:
-                if line.startswith("LANG="):
-                    current = line.split("=", 1)[1].strip().strip('"')
+    for line in read_text("/etc/locale.conf").splitlines():
+        if line.startswith("LANG="):
+            current = line.split("=", 1)[1].strip().strip('"')
     emit("PASS" if current == lang else "FAIL", "locale",
          f"LANG={current!r}" + ("" if current == lang else f", Windows language {language} wants {lang}"))
     layout = language.split("-")[0].lower() if language else ""
+    layout = SYSTEM_LAYOUTS.get(layout, layout)
     keyboard = run(["localectl", "status"]).stdout if shutil.which("localectl") else ""
-    vconsole = open("/etc/vconsole.conf").read() if os.path.exists("/etc/vconsole.conf") else ""
-    has = re.search(r"X11 Layout:\s*" + re.escape(layout) + r"\b", keyboard) or re.search(r"KEYMAP=\"?" + re.escape(layout), vconsole)
+    has = system_keyboard_is(layout, keyboard, read_text("/etc/vconsole.conf"))
     emit("PASS" if has else "FAIL", "keyboard",
          f"system keyboard layout {layout}" if has else f"system keyboard is not {layout!r}: {' '.join(keyboard.split())[:160]}")
-    if PHASE == "phase2":
-        check_apply_look(header, rows, account, slurp)
 
 
 def check_apply_look(header, rows, account, slurp):

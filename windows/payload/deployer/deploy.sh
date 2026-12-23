@@ -10,7 +10,7 @@
 #   wootc.hostname=myhost                          (optional, default: tunaos)
 #   wootc.filesystem=xfs|btrfs|ext4                (optional, default: xfs for EL10, btrfs for Fedora)
 #   wootc.luks=none|luks-passphrase|tpm2-luks       (optional)
-#   wootc.luks-passphrase=...                        (optional)
+#   wootc.luks-passphrase=...                        (optional, manual runs only: the app puts it in vault.json)
 #   wootc.bootloader=grub2|systemd                   (optional)
 #   wootc.composefs=0|1                              (optional)
 #   wootc.require_bundle=1                           (optional, signed custom image: install only the app's checked bundle)
@@ -237,6 +237,18 @@ cleanup() {
         done
         err "──── end deployer log ────"
     fi
+    # An unfinished ESP staging took the deployer off the ESP. Undo it while
+    # both volumes are mounted, and before the state below offers a retry.
+    local retry_blocked="" retry_note=""
+    if [[ -n "${ESP_STAGING_SNAPSHOT:-}" ]]; then
+        if esp_staging_rollback /mnt/esp /mnt/ntfs/wootc/install; then
+            log "  ESP staging undone: the deployer can start again"
+        else
+            err "  [WARN] the deployer's boot files are not back on the ESP; a retry is blocked"
+            retry_blocked=retry-blocked
+            retry_note="; its boot files could not be put back on the EFI partition, so it cannot start again until the boot files are repaired"
+        fi
+    fi
     # Persist the boot journal and lifecycle state to NTFS while it is still mounted: the VM has
     # no console input, so this is the only way to read fisherman/podman
     # errors after the fail-path reboot to Windows.
@@ -250,7 +262,7 @@ cleanup() {
         # vault may be gone, and "failed" would refuse a retry (#612).
         if [[ "${DEPLOY_OK:-0}" -ne 1 ]]; then
             _fail_phase=$(cat /run/wootc-phase 2>/dev/null || echo "unknown")
-            write_ntfs_state "failed" "$_fail_phase" "Deployer failed in phase $_fail_phase (exit $_rc)"
+            write_ntfs_state "failed" "$_fail_phase" "Deployer failed in phase $_fail_phase (exit $_rc)$retry_note" "$retry_blocked"
         fi
         # reboot -f follows an unmount failure here; without an explicit sync
         # the log data never reaches the NTFS volume (observed as a
@@ -479,10 +491,7 @@ case "$LUKS_TYPE" in
     none|luks-passphrase|tpm2-luks|tpm2-luks-passphrase) ;;
     *) err "unsupported wootc.luks type: $LUKS_TYPE"; exit 1 ;;
 esac
-if [[ "$LUKS_TYPE" == *passphrase && -z "$LUKS_PASSPHRASE" ]]; then
-    err "$LUKS_TYPE requires wootc.luks-passphrase"
-    exit 1
-fi
+# The passphrase itself is checked after the vault is read (#604).
 
 if [[ -z "$IMAGE" ]]; then
     err "wootc.image= not set on kernel command line"
@@ -1121,13 +1130,19 @@ log "Attached raw image ${DISK} as ${LOOP_DEV}"
 # The bridge needs it on EVERY Phase-2 boot: it unlocks C: and bind-mounts the
 # profile folders live, it never copies them. So the key cannot just be
 # shredded after first use (that made unconverted folders vanish on the second
-# boot). It moves instead: into the deployment's /etc/wootc (root:root 0600),
-# then the NTFS copy is shredded, so "no credentials persist on NTFS" holds.
+# boot). It moves instead: a copy goes into the deployment's /etc/wootc
+# (root:root 0600) here, while the deployment is mounted, and
+# shred_bitlocker_key destroys the NTFS copy at the end of a finished deploy,
+# so "no credentials persist on NTFS" holds.
 # wootc-convert-dir retires it once nothing is bridged from C: any more.
 #
-# The NTFS copy is shredded only after the deployment copy is verified
-# byte-for-byte. A failure keeps the NTFS copy, which the bridge still reads as
-# its legacy fallback: losing the user's folders is worse than a late shred.
+# Not earlier: Windows does not stage the key again, so "Try again" after a
+# later verification failure needs the NTFS copy for its new target (#683).
+# And only when this run verified the deployment copy byte-for-byte, which
+# BITLOCKER_KEY_COPIED (the NTFS path) records. Otherwise the NTFS copy stays,
+# and the bridge still reads it as its legacy fallback: losing the user's
+# folders is worse than a late shred.
+BITLOCKER_KEY_COPIED=""
 persist_bitlocker_key() {
     local src="$1" root="$2" dst tmp
     [[ -f "$src" ]] || return 0
@@ -1144,13 +1159,26 @@ persist_bitlocker_key() {
        [[ "$(sha256sum < "$tmp")" == "$want" ]] && mv -f "$tmp" "$dst" &&
        [[ "$(sha256sum < "$dst")" == "$want" ]]; then
         sync -f "$dst" 2>/dev/null || sync
-        shred -u "$src" 2>/dev/null || rm -f "$src"
-        log "  [PASS] BitLocker recovery key moved to /etc/wootc/bitlocker-key (root 0600); NTFS copy shredded (#279)"
+        BITLOCKER_KEY_COPIED="$src"
+        log "  [PASS] BitLocker recovery key copied to /etc/wootc/bitlocker-key (root 0600); the NTFS copy goes when the deploy is finished (#279)"
         return 0
     fi
     rm -f "$tmp" 2>/dev/null || true
-    err "  could not move the BitLocker recovery key into the installed system — keeping the NTFS copy so the bridge can still unlock C: (#279)"
+    err "  could not copy the BitLocker recovery key into the installed system — keeping the NTFS copy so the bridge can still unlock C: (#279)"
     return 1
+}
+
+# shred_bitlocker_key <file> — destroy the NTFS copy of the recovery key, or do
+# nothing when <file> is empty (no verified copy in this run). Best-effort,
+# like shred_vault: a file that stays does not fail a finished deploy.
+shred_bitlocker_key() {
+    [[ -n "$1" && -e "$1" ]] || return 0
+    if shred -u "$1" 2>/dev/null || rm -f "$1"; then
+        sync -f "${1%/*}" 2>/dev/null || sync || true
+        log "Shredded the NTFS copy of the BitLocker recovery key"
+    else
+        err "  [WARN] could not remove bitlocker-key.txt; the BitLocker recovery key stays on the Windows volume"
+    fi
 }
 
 # sanitize_full_name <name> — the account full name made safe for GECOS and
@@ -1186,7 +1214,7 @@ shred_vault() {
         sync -f "${1%/*}" 2>/dev/null || sync || true
         log "Shredded vault.json"
     else
-        err "  [WARN] could not remove vault.json; the password hash stays on the Windows volume"
+        err "  [WARN] could not remove vault.json; the password hash and any disk passphrase stay on the Windows volume"
     fi
 }
 
@@ -1220,6 +1248,13 @@ if [[ -n "$VAULT_PATH" ]]; then
         VAULT_DISTRO_NAME=$(jq -r '.distro_name // empty' "$VAULT_FILE" 2>/dev/null || true)
         # The Windows account's full name, for the account's GECOS field.
         VAULT_FULL_NAME=$(vault_full_name "$VAULT_FILE")
+        # The disk passphrase (#604). The "x" keeps trailing newlines, which
+        # $(...) strips.
+        VAULT_LUKS_PASSPHRASE=$(jq -j '.luks_passphrase // empty' "$VAULT_FILE" 2>/dev/null || true; printf x)
+        VAULT_LUKS_PASSPHRASE=${VAULT_LUKS_PASSPHRASE%x}
+        if [[ -n "$VAULT_LUKS_PASSPHRASE" ]]; then
+            LUKS_PASSPHRASE="$VAULT_LUKS_PASSPHRASE"
+        fi
         if [[ -n "$VAULT_HOSTNAME" ]]; then
             HOSTNAME="$VAULT_HOSTNAME"
         fi
@@ -1265,6 +1300,14 @@ MIRRORCONF
     fi
 fi
 
+if [[ "$LUKS_TYPE" == *passphrase && -z "$LUKS_PASSPHRASE" ]]; then
+    err "$LUKS_TYPE needs a disk passphrase, and vault.json has none; refusing to install."
+    err "Remove the installation in Windows, then install again."
+    splash_set "The disk passphrase for Linux is missing. Restarting into Windows - remove the installation and install again."
+    sleep 5 2>/dev/null || true
+    exit 1
+fi
+
 # What the Phase-2 boot menu calls the installed system. Branded installers
 # pass their distribution's name through the vault; everything else (older
 # vaults, headless runs) keeps the TunaOS default. grub.cfg menu titles have
@@ -1287,6 +1330,43 @@ write_host_esp_conf() {
         printf 'SOURCE_IMAGE_REF=%s\nSOURCE_FILESYSTEM=%s\n' "$SOURCE_IMAGE" "$FILESYSTEM"
         printf 'DISTRO_NAME=%q\nPHASE2_CONSOLE=%s\n' "$DISTRO_NAME" "$PHASE2_CONSOLE"
     } > "$DEPLOY_ROOT/etc/wootc/host-esp.conf"
+}
+
+# find_phase2_esp — set ESP_DEV to the EFI System Partition Phase 1 staged.
+# Windows records its GPT partition GUID next to root.disk. Nothing else names
+# it: root.disk can be on another disk, and partition 1 can be WinRE (#606).
+# A recorded GUID is binding: when it does not resolve, another ESP is the
+# wrong one. Only an install without a record gets the partition-1 guess. The
+# GPT type must match either way; the caller checks the contents once mounted.
+find_phase2_esp() {
+    local record guid="" type
+    ESP_DEV=""
+    for record in installation.json armed.json; do
+        guid=$(jq -r '.espPartitionGuid // empty' "/mnt/ntfs/wootc/install/$record" 2>/dev/null) || guid=""
+        guid="${guid#\{}"
+        guid="${guid%\}}"
+        guid="${guid,,}"
+        [[ "$guid" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] && break
+        guid=""
+    done
+    if [[ -n "$guid" ]]; then
+        ESP_DEV="/dev/disk/by-partuuid/$guid"
+        log "  ESP_DEV=${ESP_DEV} (recorded by Windows in ${record})"
+        udevadm settle --timeout=10 2>/dev/null || true
+    else
+        # /dev/sda3 → /dev/sda1, /dev/nvme0n1p3 → /dev/nvme0n1p1
+        ESP_DEV=$(printf '%s' "$NTFS_PART" | sed -E 's/(p?)[0-9]+$/\11/')
+        log "  ESP_DEV=${ESP_DEV} (no recorded ESP; guessed from NTFS_PART=${NTFS_PART})"
+    fi
+    if [[ ! -b "$ESP_DEV" ]]; then
+        err "  ESP device ${ESP_DEV} not found"
+        return 1
+    fi
+    type=$(blkid -p -s PART_ENTRY_TYPE -o value "$ESP_DEV" 2>/dev/null) || type=""
+    if [[ "${type,,}" != c12a7328-f81f-11d2-ba4b-00a0c93ec93b ]]; then
+        err "  ${ESP_DEV} is not an EFI System Partition (GPT type ${type:-unknown})"
+        return 1
+    fi
 }
 
 # ╔═══════════════════════════════════════════════════════════════════════════
@@ -1943,14 +2023,10 @@ slurp_recipe_settings() {
 # (install_selected_flatpaks, SPEC §4.3).
 
 # Build LUKS encryption JSON
-LUKS_JSON='"encryption": { "type": "none" }'
-if [[ "$LUKS_TYPE" != "none" ]]; then
-    if [[ -n "$LUKS_PASSPHRASE" ]]; then
-        LUKS_JSON="\"encryption\": { \"type\": \"${LUKS_TYPE}\", \"passphrase\": \"${LUKS_PASSPHRASE}\" }"
-    else
-        LUKS_JSON="\"encryption\": { \"type\": \"${LUKS_TYPE}\" }"
-    fi
-fi
+# jq builds the object so a quote or backslash in the passphrase cannot break
+# the recipe.
+LUKS_JSON="\"encryption\": $(jq -cn --arg t "$LUKS_TYPE" --arg p "$LUKS_PASSPHRASE" \
+    '{type: $t} + (if $t == "none" or $p == "" then {} else {passphrase: $p} end)')"
 
 # Build user JSON if vault provided credentials.
 # groups: wheel ONLY. useradd --root consults just the target's /etc/group; on
@@ -3196,17 +3272,22 @@ QGAEOF
         log "  installed OS has no SELinux configuration: Phase 2 boots with $PHASE2_LSM_KARG"
     fi
 
-    # ESP is partition 1 of the disk containing the NTFS partition.
-    # /dev/sda3 → /dev/sda1, /dev/nvme0n1p3 → /dev/nvme0n1p1
-    ESP_DEV=$(printf '%s' "$NTFS_PART" | sed -E 's/(p?)[0-9]+$/\11/')
-    log "  ESP_DEV=${ESP_DEV} (derived from NTFS_PART=${NTFS_PART})"
-    if [[ ! -b "$ESP_DEV" ]]; then
-        err "  [WARN] ESP device ${ESP_DEV} not found; Phase-2 boot will fail"
+    # FAIL CLOSED (#606): without the Phase-2 files on the ESP the next boot is
+    # the old deployer entry, so never go on to state=deployed.
+    if ! find_phase2_esp; then
+        err "  [FAIL] cannot find the Windows ESP; Phase 2 cannot be staged"
+        exit 1
     else
         mkdir -p /mnt/esp
         if mount -t vfat "$ESP_DEV" /mnt/esp 2>/dev/null; then
             # shellcheck source=payload/migration/wootc-esp-own
             source /usr/lib/wootc/migration/wootc-esp-own
+            # Phase 1 left its manifest here, or (scripted Phase 1) its marked
+            # grub.cfg. An ESP with neither is not the one this PC booted from.
+            if [[ ! -e /mnt/esp/EFI/wootc/wootc-owned.txt ]] && ! esp_fedora_tree_is_wootc /mnt/esp; then
+                err "  [FAIL] ESP ${ESP_DEV} has no wootc files from Windows; refusing to write to it"
+                exit 1
+            fi
             esp_ensure_manifest /mnt/esp || {
                 err "  [FAIL] ESP ownership manifest EFI/wootc/wootc-owned.txt is not a regular file"
                 exit 1
@@ -3231,6 +3312,12 @@ QGAEOF
                 esp_claim_before_write /mnt/esp "$owned_path" || exit 1
             done
             mkdir -p /mnt/esp/EFI/wootc
+            # From here to esp_staging_end, any exit makes cleanup() put the
+            # ESP back as Windows left it (#716).
+            esp_staging_begin /mnt/esp || {
+                err "  [FAIL] could not save the ESP boot files before staging Phase 2"
+                exit 1
+            }
             # The deployer kernel+initramfs (~153M) are dead weight on the
             # ESP after deployment, and a 256M ESP cannot hold both them and
             # the Phase-2 pair (canonical copies remain in C:\wootc\install).
@@ -3758,14 +3845,7 @@ GRUBEOF
                         "$DEPLOY_ROOT/etc/systemd/system/multi-user.target.wants/wootc-esp-sync-shutdown.service"
                 fi
             else
-                # Never leave the ESP kernel-less: the deployer pair was
-                # removed above to make room, so restore it from the
-                # canonical NTFS copies before failing.
                 err "  [FAIL] Phase-2 ESP sync failed (missing or unwritable kernel/initramfs)"
-                rm -f /mnt/esp/EFI/wootc/phase2-vmlinuz /mnt/esp/EFI/wootc/phase2-initramfs.img
-                cp /mnt/ntfs/wootc/install/deployer-vmlinuz /mnt/esp/EFI/wootc/deployer-vmlinuz 2>/dev/null || true
-                cp /mnt/ntfs/wootc/install/deployer-initramfs.img /mnt/esp/EFI/wootc/deployer-initramfs.img 2>/dev/null || true
-                umount /mnt/esp 2>/dev/null || true
                 exit 1
             fi
             fi
@@ -3773,9 +3853,11 @@ GRUBEOF
             install -D -m644 /mnt/esp/EFI/wootc/wootc-owned.txt \
                 "$DEPLOY_ROOT/etc/wootc/esp-manifest"
             sync -f "$DEPLOY_ROOT/etc/wootc/esp-manifest"
+            esp_staging_end
             umount /mnt/esp 2>/dev/null || err "  [WARN] could not unmount /mnt/esp (busy?) — continuing"
         else
-            err "  [WARN] Could not mount ESP ${ESP_DEV}; Phase-2 boot will fail"
+            err "  [FAIL] could not mount ESP ${ESP_DEV}; Phase 2 cannot be staged"
+            exit 1
         fi
     fi
 
@@ -4093,11 +4175,12 @@ rm -f "$SCRATCH_IMG" || err "  [WARN] could not remove ${SCRATCH_IMG}"
 # whole device or a partition of it), with its children, BEFORE detaching.
 # unmount_ntfs does all of this; cleanup() uses it on every failure too.
 #
-# The vault goes last, while the volume is still mounted: until DEPLOY_OK a
-# failure records "failed", and that retry needs the vault. After it, cleanup()
-# keeps "deployed", so a failed reboot leaves a system that Windows can start
-# (#612).
+# The vault and the BitLocker recovery key go last, while the volume is still
+# mounted: until DEPLOY_OK a failure records "failed", and that retry needs
+# both. After it, cleanup() keeps "deployed", so a failed reboot leaves a
+# system that Windows can start (#612, #683).
 shred_vault "$VAULT_FILE"
+shred_bitlocker_key "$BITLOCKER_KEY_COPIED"
 _ntfs_umounted=false
 unmount_ntfs && _ntfs_umounted=true
 if [ "$_ntfs_umounted" != true ]; then

@@ -94,7 +94,7 @@ PY
 
 @test "deploy.sh cleanup writes state.json = failed with phase on non-zero exit" {
     # Pin cleanup() writes failed state while NTFS is mounted
-    run grep -A40 'cleanup()' "$DEPLOY"
+    run sed -n '/^cleanup() {/,/^}/p' "$DEPLOY"
     [ "$status" -eq 0 ]
     echo "$output" | grep -q 'mountpoint -q /mnt/ntfs'
     echo "$output" | grep -q 'write_ntfs_state "failed"'

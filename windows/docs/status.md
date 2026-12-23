@@ -304,6 +304,14 @@ refuses it for real users. The design is in
   `bootc upgrade --check`. No run has shown these fields yet (unproven).
 - Not done: the native system keeps the deployer kernel. A kernel update of
   the image does not get to the native boot. Phase 2 has the same limit.
+  Thus the NVIDIA driver of a composefs image may not load (#717). The installer
+  warns about this before the installation. No run on an NVIDIA PC exists
+  (not run).
+- With Secure Boot off, the Phase 2 menu of a composefs system has one more
+  entry, "(own kernel, experimental)" (#717). It starts the default deployment
+  with its own kernel, and it is not the default. Only unit tests cover it: no
+  run in a VM or on an NVIDIA PC exists (not run). Still open: the same with
+  Secure Boot on, the native entries, and the own kernel as the default.
 
 ### BitLocker on C: (#232)
 
