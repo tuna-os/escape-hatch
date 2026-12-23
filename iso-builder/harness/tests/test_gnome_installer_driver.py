@@ -922,6 +922,117 @@ def test_card_text_in_a_refusal_is_bounded(rows):
     assert len(refused_cards(cards)) < 500
 
 
+BONITO_REF = 'ghcr.io/tuna-os/bonito:gnome-nvidia'
+VIRTUAL_DISK = 'Virtual disk (/dev/vda, 64 GiB)'
+
+
+def cards_reading(mode='plain', source_ref=SOURCE_REF, **values):
+    """The measured cards with other subtitle texts in the measured boxes."""
+    cards = measured_cards(mode)
+    for label, text in {'Image': source_ref, **values}.items():
+        cards[label][1] = (text, cards[label][1][1])
+    return cards
+
+
+@pytest.mark.parametrize('mode', ['plain', 'luks'])
+@pytest.mark.parametrize('target', ['/dev/vda (64 GiB)', VIRTUAL_DISK])
+def test_both_target_disk_spellings_pass(mode, target):
+    driver.verify_summary_cards(cards_reading(mode, **{'Target disk': target}), mode, SOURCE_REF)
+
+
+@pytest.mark.parametrize('target', [
+    'Virtual disk (/dev/vdb, 64 GiB)', 'Virtual disk (/dev/vda, 32 GiB)',
+    'Virtual disk (/dev/vda1, 64 GiB)', 'Other disk (/dev/vda, 64 GiB)',
+    'Virtual disk (/dev/vda, 64 GiB) x', 'virtual disk (/dev/vda, 64 GiB)',
+    'Virtual disk /dev/vda (64 GiB)',
+])
+@pytest.mark.parametrize('mode', ['plain', 'luks'])
+def test_other_named_target_disks_are_refused_with_every_accepted_value(mode, target):
+    cards = cards_reading(mode, **{'Target disk': target})
+    with pytest.raises(driver.Unverified) as refusal:
+        driver.verify_summary_cards(cards, mode, SOURCE_REF)
+    for value in (target, '/dev/vda (64 GiB)', VIRTUAL_DISK):
+        assert repr(value) in str(refusal.value)
+
+
+def test_a_custom_target_disk_accepts_only_its_own_value():
+    custom = '/dev/vda (100 GiB)'
+    driver.verify_summary_cards(cards_reading(**{'Target disk': custom}), 'plain', SOURCE_REF, custom)
+    for other in (VIRTUAL_DISK, '/dev/vda (64 GiB)', 'Virtual disk (/dev/vda, 100 GiB)'):
+        with pytest.raises(driver.Unverified) as refusal:
+            driver.verify_summary_cards(cards_reading(**{'Target disk': other}), 'plain', SOURCE_REF, custom)
+        assert repr(other) in str(refusal.value) and repr(custom) in str(refusal.value)
+
+
+@pytest.mark.parametrize('mode', ['plain', 'luks'])
+@pytest.mark.parametrize('source_ref,filesystem,accepted', [
+    (BONITO_REF, 'btrfs', True), (BONITO_REF, 'Btrfs', True),
+    (BONITO_REF, 'BTRFS', False), (BONITO_REF, 'XFS', False),
+    (SOURCE_REF, 'XFS', True), (SOURCE_REF, 'xfs', False),
+    (SOURCE_REF, 'btrfs', False), (SOURCE_REF, 'Btrfs', False),
+])
+def test_filesystem_spellings_follow_the_base(mode, source_ref, filesystem, accepted):
+    cards = cards_reading(mode, source_ref, Filesystem=filesystem)
+    if accepted:
+        driver.verify_summary_cards(cards, mode, source_ref)
+        return
+    with pytest.raises(driver.Unverified) as refusal:
+        driver.verify_summary_cards(cards, mode, source_ref)
+    values = ('btrfs', 'Btrfs') if source_ref == BONITO_REF else ('XFS',)
+    assert all(repr(value) in str(refusal.value) for value in (filesystem, *values))
+
+
+def test_row_association_refusal_shows_the_texts_and_boxes():
+    cards = measured_cards()
+    title, (text, _) = cards['Target disk']
+    moved = (200, 78, 500, 111)
+    cards['Target disk'][1] = (text, moved)
+    error = refused_cards(cards)
+    for part in ('Target disk', title[0], text, str(list(title[1])), str(list(moved))):
+        assert part in error
+
+
+def refused_summary(screen):
+    with pytest.raises(driver.Unverified) as refusal:
+        driver.verify_summary(screen, 'plain', SOURCE_REF)
+    assert not screen._summary_verified
+    return str(refusal.value)
+
+
+def test_full_frame_warning_refusal_shows_what_was_read():
+    screen = FakeScreen('summary')
+    screen.lines = [line.replace('/dev/vda will', '/dev/vdb will') for line in screen.lines]
+    assert 'Everything on /dev/vdb will be erased.' in refused_summary(screen)
+
+
+@pytest.mark.parametrize('rows', [
+    [('Everything on /dev/vdb will be erased.', (5, 8, 420, 22))],
+    [('First row', (5, 8, 420, 22)), ('Second row', (5, 30, 420, 44))],
+])
+def test_warning_crop_refusal_shows_texts_and_boxes(rows):
+    screen = FakeScreen('summary')
+    screen.summary_warning = lambda: rows
+    error = refused_summary(screen)
+    assert all(text in error and str(list(box)) in error for text, box in rows)
+
+
+def test_warning_geometry_refusal_shows_the_text_and_box():
+    screen = FakeScreen('summary')
+    (text, (left, top, _, bottom)), = screen.summary_warning()
+    screen.summary_warning = lambda: [(text, (left, top, 447, bottom))]
+    error = refused_summary(screen)
+    assert text in error and str([left, top, 447, bottom]) in error
+
+
+def test_warning_text_in_a_refusal_is_bounded():
+    full_frame, crop = FakeScreen('summary'), FakeScreen('summary')
+    full_frame.lines = ['will be erased ' + 'x'*5000] * 50
+    crop.summary_warning = lambda: [('x'*5000, (5, 8, 420, 22))] * 50
+    for screen in (full_frame, crop):
+        error = refused_summary(screen)
+        assert 'x'*100 in error and len(error) < 1000
+
+
 def test_luks_card_mismatch_is_reported_without_the_passphrase_or_an_install(tmp_path, capsys):
     screens = walk_screens('luks')
     # The pages after the first encryption page follow typed input: private frames.

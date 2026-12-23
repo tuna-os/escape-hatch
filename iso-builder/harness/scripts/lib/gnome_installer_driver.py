@@ -1083,6 +1083,11 @@ def image_ref_from_environment(environment):
 # The CI install target: a 64 GiB virtio disk. Other hosts (corral/KubeVirt)
 # pass their own exact disk label; the check stays exact either way.
 TARGET_DISK = '/dev/vda (64 GiB)'
+# Newer installers put the disk model first and write "Btrfs" on the summary page
+# (tuna-os/installer#258; escape-hatch run 51372582123 read this target value).
+# Each spelling is exact: no other model name or letter case is accepted.
+TARGET_DISK_LABELS = (TARGET_DISK, 'Virtual disk (/dev/vda, 64 GiB)')
+BTRFS_LABELS = ('btrfs', 'Btrfs')
 
 
 def _slash_misread(value):
@@ -1114,6 +1119,12 @@ def _read_text(text):
     return repr(text if len(text) <= 120 else text[:120] + '…')
 
 
+def _read_rows(rows):
+    """The first OCR rows with their boxes for a refusal message, bounded like _read_text."""
+    shown = [f'{_read_text(text)} at {list(box)}' for text, box in rows[:4]]
+    return f'[{", ".join(shown)}] ({len(rows)} rows)'
+
+
 def verify_summary_cards(cards, mode, source_ref, target_disk=TARGET_DISK):
     """Exactly associate every destructive choice with the bound media source."""
     if (mode not in ('plain', 'luks')
@@ -1121,10 +1132,12 @@ def verify_summary_cards(cards, mode, source_ref, target_disk=TARGET_DISK):
             or not isinstance(source_ref, str)
             or not IMAGE_REFERENCE.fullmatch(source_ref)):
         raise Unverified('invalid summary card contract')
-    expected = {'Target disk': target_disk, 'Filesystem': expected_filesystem(source_ref),
-                'Encryption': 'No encryption' if mode == 'plain' else 'Passphrase',
-                'Image': source_ref}
-    for label, value in expected.items():
+    filesystem = expected_filesystem(source_ref)
+    expected = {'Target disk': TARGET_DISK_LABELS if target_disk == TARGET_DISK else (target_disk,),
+                'Filesystem': BTRFS_LABELS if filesystem == 'btrfs' else (filesystem,),
+                'Encryption': ('No encryption' if mode == 'plain' else 'Passphrase',),
+                'Image': (source_ref,)}
+    for label, values in expected.items():
         rows = cards[label]
         if len(rows) != 2:
             raise Unverified(f'summary card has absent or ambiguous rows: card {label!r}, '
@@ -1134,18 +1147,19 @@ def verify_summary_cards(cards, mode, source_ref, target_disk=TARGET_DISK):
         # (run 43605675939: "gumard:pantheon" for "gurnard:pantheon").
         read = ' '.join(subtitle[0].split())
         if (' '.join(title[0].split()) != label
-                or (read not in (value, value.replace('rn', 'm'))
-                    and not _slash_misread(value).fullmatch(read))):
+                or not any(read in (value, value.replace('rn', 'm'))
+                           or _slash_misread(value).fullmatch(read) for value in values)):
             raise Unverified('summary card does not exactly match the intended target or encryption: '
                              f'card {label!r}, read title {_read_text(title[0])}, '
-                             f'read value {_read_text(subtitle[0])}, expected {value!r}')
+                             f'read value {_read_text(subtitle[0])}, expected {" or ".join(map(repr, values))}')
         a, b = title[1], subtitle[1]
         if not (all(len(box) == 4 and 0 <= box[0] < box[2] <= 1680
                     and 0 <= box[1] < box[3] <= 135 for box in (a, b))
                 and 10 <= a[1] <= 25 and 25 <= a[3]-a[1] <= 50
                 and 68 <= b[1] <= 90 and 22 <= b[3]-b[1] <= 45
                 and 10 <= b[1]-a[3] <= 45 and abs(a[0]-b[0]) <= 8):
-            raise Unverified('summary label/value row association is unverified')
+            raise Unverified('summary label/value row association is unverified: '
+                             f'card {label!r}, read {_read_rows(rows)}')
 
 
 def verify_summary(screen, mode, source_ref, target_disk=TARGET_DISK):
@@ -1156,7 +1170,9 @@ def verify_summary(screen, mode, source_ref, target_disk=TARGET_DISK):
                 if 'will be erased' in line.lower()]
     if (len(warnings) != 1
             or any(device != '/dev/vda' for device in re.findall(r'/dev/[A-Za-z0-9]+', warnings[0]))):
-        raise Unverified('summary erase warning does not uniquely match the intended target')
+        raise Unverified('summary erase warning does not uniquely match the intended target: '
+                         f'read [{", ".join(map(_read_text, warnings[:4]))}] ({len(warnings)} lines), '
+                         f'expected {warning!r}')
     # The raw crop supplies exact device proof when full-frame thresholding
     # corrupts slash glyphs. Its original-pixel text must agree in full.
     # The crop's slashes get the same relaxation as the target card
@@ -1165,7 +1181,8 @@ def verify_summary(screen, mode, source_ref, target_disk=TARGET_DISK):
     rows = screen.summary_warning()
     if len(rows) != 1 or not (rows[0][0] == warning
                               or _slash_misread(warning).fullmatch(rows[0][0])):
-        raise Unverified('summary erase warning does not exactly match the intended target')
+        raise Unverified('summary erase warning does not exactly match the intended target: '
+                         f'read {_read_rows(rows)}, expected {warning!r}')
     box = rows[0][1]
     # The right edge follows the font: Adwaita measured 420-446, Ubuntu's
     # 405 (grouper:gnome, run 42274770358), and marlin:pantheon's 354
@@ -1173,7 +1190,7 @@ def verify_summary(screen, mode, source_ref, target_disk=TARGET_DISK):
     if not (len(box) == 4 and 0 <= box[0] <= 10 and 3 <= box[1] <= 13
             and 345 <= box[2] <= 446 and 17 <= box[3] <= 27
             and 10 <= box[3]-box[1] <= 20):
-        raise Unverified('summary erase warning geometry is unverified')
+        raise Unverified(f'summary erase warning geometry is unverified: read {_read_rows(rows)}')
     # Independent full-frame mode observation must agree with the card crop.
     expected = 'No encryption' if mode == 'plain' else 'Passphrase'
     screen.box(expected)
