@@ -161,7 +161,7 @@ public sealed class InstallSessionProtocolTests
     }
 
     // "Show experimental" (#313, #605). The fixture is what the engine's own
-    // test decodes (app/show_experimental_test.go), so both sides agree.
+    // test decodes (app/native_install_session_test.go), so both sides agree.
     [Fact]
     public async Task TheExperimentalOptInCrossesThePipeAsTheEngineReadsIt()
     {

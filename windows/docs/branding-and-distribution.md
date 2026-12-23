@@ -114,7 +114,9 @@ fields:
   Empty = full catalog (wootc generic). The Bluefin brand lists
   `["bluefin", "dakota"]`. Its default is `bluefin`. A brand with its own
   `app/branding/<brand>/images.json` can omit `catalog`. TunaOS does this:
-  `catalog_sync.py` generates its list with only the proven images (see
+  `catalog_sync.py` generates its list, the proven images first and then the
+  experimental ones, which the alpha channel hides behind
+  **Show experimental** (see
   [architecture-boundary.md](architecture-boundary.md)).
 - `defaultImage`: pre-selected card.
 - `policyKey`: the Group Policy key below `HKLM\SOFTWARE\Policies`. Each brand
