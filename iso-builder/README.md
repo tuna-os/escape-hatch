@@ -162,11 +162,14 @@ cell closed if the host has no KVM, no render node or no QEMU with GL. With
 ISO on a GitHub-hosted runner. The `karnataka-gpu` cell only downloads the ISO
 and runs the guest.
 
-The ISO, its round-trip copy and the guest overlay must fit on the disk at the
-same time. Before the round trip, a strict cell on a hosted runner removes
-preinstalled toolchains to free disk space. It does not compare the free space
-with the ISO size. If the cell runs out of space, dispatch it again with
-`-f runner=karnataka-gpu` (tuna-os/iso-builder#447).
+The joined ISO and the guest install disk must fit on the disk at the same
+time. The strict route never holds a second full copy of the ISO: the split
+removes the ISO as it writes the chunks, and the round trip removes each
+downloaded chunk after its check. Before the download, a strict cell on a
+hosted runner removes preinstalled toolchains. Then it compares the free space
+with the ISO size plus 6 GiB. If the space is too small, the cell fails before
+the download. Then dispatch it again with `-f runner=karnataka-gpu`
+(tuna-os/iso-builder#447).
 
 #### Test a retained ISO again (`iso-builder-strict-reuse.yml`)
 

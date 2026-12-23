@@ -70,8 +70,14 @@ Bluefin (NVIDIA) and Ohio (NVIDIA) have a known limit. The installed system
 starts with the installer's kernel, not the kernel of the image. The NVIDIA
 driver in the image is built for the image's kernel, so it may not load. The
 installer shows a warning for these images on a PC with an NVIDIA card, and it
-does not recommend them. To turn off Secure Boot does not help. Bluefin Classic,
-Aurora and Bazzite do not have this limit.
+does not recommend them. Bluefin Classic, Aurora and Bazzite do not have this
+limit.
+
+If Secure Boot is already off, the boot menu has one more entry for these
+systems: "(own kernel, experimental)". It starts the image's own kernel. It is
+not the default, and it is missing if the EFI partition has too little space. No
+one has tested it in a VM or on an NVIDIA PC, so we do not know if the NVIDIA
+driver works with it. Do not turn off Secure Boot for this entry.
 
 Missing declared firmware also warns: Windows cannot establish which Linux
 firmware variant the device uses. USB PnP identifiers do not supply a complete

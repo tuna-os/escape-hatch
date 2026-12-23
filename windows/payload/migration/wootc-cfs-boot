@@ -40,6 +40,14 @@
 # for that kernel) loaded ahead of the entry's own initrd. GRUB concatenates
 # the two exactly as the overlay used to be prepended to one file.
 #
+# So the image's own modules (its NVIDIA driver) may not load (#717). When
+# Secure Boot is off, a sync of the Phase 2 system adds one more entry, "(own
+# kernel, experimental)": the default deployment with its own kernel, copied
+# to EFI/wootc. It is never the default, and it gives way to the normal
+# entries: whatever goes wrong with it, only this entry is left out. It has
+# not been run in a VM or on an NVIDIA PC. There is no such entry with Secure
+# Boot on or unknown, and none for the native system.
+#
 #   wootc-cfs-boot adopt --esp DIR --boot DIR [--kargs ARGS] [--drop ARGS]
 #   wootc-cfs-boot sync --boot DIR --esp DIR [--install]
 #                       [--native-root FROM:TO [--booted phase2|native]
@@ -57,7 +65,8 @@
 #
 # --install (the deployer) claims and writes all three wootc grub.cfg paths;
 # without it only the ones that exist and carry the "# wootc" marker are
-# rewritten. WOOTC_ESP_OWN overrides where the ESP ownership helpers are.
+# rewritten. WOOTC_ESP_OWN overrides where the ESP ownership helpers are;
+# WOOTC_SECURE_BOOT_VAR overrides the SecureBoot EFI variable (tests).
 
 set -Eeuo pipefail
 
@@ -210,6 +219,91 @@ publish() {
     log "updated $rel"
 }
 
+# secure_boot_off — true only when the firmware says that Secure Boot is off.
+# A variable that is missing, unreadable or malformed is "not off".
+secure_boot_off() {
+    local var="${WOOTC_SECURE_BOOT_VAR:-/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c}" data
+    # efivarfs: 4 attribute bytes, then 1 data byte. Bash drops NUL bytes, so
+    # tr spells them: 0 for NUL, x for every other byte.
+    [[ -f "$var" && -r "$var" ]] || return 1
+    data=$(tail -c +5 "$var" 2>/dev/null | LC_ALL=C tr '\000\001-\377' '0[x*]') || return 1
+    [[ "$data" == 0 ]]
+}
+
+# drop_own_kernels — delete every own-kernel copy from the ESP; false when
+# there was none. The initrds (bootc_composefs-*-initrd) stay.
+drop_own_kernels() {
+    local copy dropped=1
+    for copy in "$ESP/EFI/wootc/$TYPE1_DIR_PREFIX"*-vmlinuz*; do
+        [[ -f "$copy" ]] || continue
+        rm -f "$copy" || continue
+        log "removed ${copy#"$ESP"/} to make room"
+        dropped=0
+    done
+    return "$dropped"
+}
+
+# publish_initrd SRC RELATIVE — publish, and if that fails, once more without
+# the own-kernel copies: the normal entries need the space first.
+publish_initrd() {
+    publish "$1" "$2" && return 0
+    drop_own_kernels || return 1
+    publish "$1" "$2"
+}
+
+# own_kernel_fits SRC RELATIVE — true when the ESP, with SRC on it, still has
+# room for one more initrd of the current size plus 16 MiB. A copy that is
+# there already takes no more space, but the reserve must be free all the same.
+own_kernel_fits() {
+    local src="$1" rel="$2" need=$((16 * 1024 * 1024)) size free path
+    for path in $OWN_INITRDS; do
+        size=$(stat -Lc %s "$ESP$path") || return 1
+        need=$((need + size))
+    done
+    if [[ ! -f "$ESP/$rel" ]] || ! cmp -s "$src" "$ESP/$rel" 2>/dev/null; then
+        size=$(stat -Lc %s "$src") || return 1
+        need=$((need + size))
+    fi
+    free=$(df -Pk "$ESP" | awk 'NR == 2 { print $4 }') || return 1
+    [[ "$free" =~ ^[0-9]+$ ]] || return 1
+    ((free * 1024 >= need))
+}
+
+# render_own_kernel — the extra entry of the default deployment with its own
+# kernel, into OWN_MENU. Every failure leaves only this entry out. The title,
+# options and initrds are those of the first entry render made.
+render_own_kernel() {
+    local entry="${ENTRIES[0]}" path src rel
+    OWN_MENU=""
+    path=$(entry_value "$entry" linux)
+    # bootc names the kernel "vmlinuz"; drop_own_kernels and the stale-file
+    # cleanup know the copy by this name.
+    if [[ ! "$path" =~ ^/boot/${TYPE1_DIR_PREFIX}[A-Za-z0-9._+-]+/vmlinuz[A-Za-z0-9._+-]*$ ]] ||
+        [[ ! -f "$BOOT/${path#/boot/}" ]]; then
+        warn "${entry##*/}: kernel ${path:-(no linux line)} is not a bootc kernel under $BOOT; no own-kernel entry"
+        return 0
+    fi
+    src="$BOOT/${path#/boot/}"
+    path="${path#/boot/}"
+    rel="EFI/wootc/${path//\//-}"
+    # The copy of the deployment that was the default before is no longer
+    # needed: it goes first when the space is short.
+    if ! own_kernel_fits "$src" "$rel" && ! { drop_own_kernels && own_kernel_fits "$src" "$rel"; }; then
+        warn "${entry##*/}: too little free space on the ESP for its kernel; no own-kernel entry"
+        return 0
+    fi
+    if ! publish "$src" "$rel"; then
+        warn "${entry##*/}: could not copy its kernel to $rel; no own-kernel entry"
+        return 0
+    fi
+    OWN_MENU="
+menuentry '${OWN_TITLE} (own kernel, experimental)' {
+    linux /${rel} ${OWN_OPTIONS}
+    initrd /EFI/wootc/phase2-overlay.cpio${OWN_INITRDS}
+}
+"
+}
+
 # The one-time variables of "Replace Windows" (#35), the same hook as the
 # ostree menu of wootc-esp-sync: wootc_graduate (stage 3, set by
 # `wootc.exe graduate`) boots the first Phase 2 entry with wootc.graduate=;
@@ -283,7 +377,7 @@ render() {
             fi
             rel="${path#/boot/}"
             name="${rel//\//-}"
-            if ! publish "$BOOT/$rel" "EFI/wootc/$name"; then
+            if ! publish_initrd "$BOOT/$rel" "EFI/wootc/$name"; then
                 warn "${entry##*/}: could not copy $path to EFI/wootc/$name (ESP full?)"
                 ok=0
                 break
@@ -299,6 +393,7 @@ render() {
             continue
         fi
         if [[ "$mode" == phase2 ]]; then
+            ((index > 0)) || OWN_TITLE="$title" OWN_OPTIONS="$options" OWN_INITRDS="$initrds"
             RENDERED+="
 menuentry '${title}' {
     linux /EFI/wootc/deployer-vmlinuz ${options} \${wootc_graduate_args}
@@ -368,7 +463,10 @@ cmd_sync() {
     # The entries of the system that booted come from $BOOT; the entries of
     # the other one stay as they are on the menu, since its /boot is not
     # mounted here. Each kind is rendered again when it boots.
+    # The own-kernel entry is only for a Phase 2 boot, so a native one does
+    # not keep it.
     local phase2="" native_menu="" count=0
+    OWN_MENU=""
     if [[ "$booted" == phase2 ]]; then
         render phase2
         phase2="$RENDERED" count=$RENDERED_COUNT
@@ -381,11 +479,13 @@ cmd_sync() {
                 native_menu="$RENDERED"
             fi
         fi
+        # Last, when every initrd that the normal entries need is there.
+        if secure_boot_off; then render_own_kernel; fi
     else
         render native
         native_menu="$RENDERED" count=$RENDERED_COUNT
         if ((gone == 0)); then
-            [[ -z "$current" ]] || phase2=$(menu_blocks "$current" '^[[:space:]]*linux .* loop=')
+            [[ -z "$current" ]] || phase2=$(menu_blocks "$current" '^[[:space:]]*linux /EFI/wootc/deployer-vmlinuz .* loop=')
             if [[ -z "$phase2" ]]; then
                 # Keep the way back exactly as it is; do not write a menu
                 # without it.
@@ -405,7 +505,7 @@ set default=${default}
 set timeout=5
 ${GRAD_HOOK}
 ${phase2}${native_menu:+
-${native_menu}}"
+${native_menu}}${OWN_MENU}"
     if ((gone == 0)); then
         cfg+="
 menuentry 'Windows' {
@@ -436,8 +536,8 @@ menuentry 'Windows' {
     done
     ((written)) || die "no wootc grub.cfg on the ESP to update"
 
-    # Initrds that no menu entry boots any more (bootc deleted the
-    # deployment). An entry that was kept as it is keeps its initrd.
+    # Initrds and own kernels that no menu entry boots any more (bootc deleted
+    # the deployment, or Secure Boot is no longer off). An entry that was kept as it is keeps its initrd.
     local stale
     shopt -s nullglob
     for stale in "$ESP/EFI/wootc/$TYPE1_DIR_PREFIX"*; do
