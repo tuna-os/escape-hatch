@@ -31,6 +31,9 @@ a signature is not valid.
 The initial entry is `ESP:/loader/entries/wootc-deployer.conf`. Deployment
 replaces it with `wootc.conf`; `wootc-esp-sync.service` then atomically
 refreshes the installed kernel, initramfs, and BLS entry after OS updates.
+The refreshed entry keeps the distribution name and the console policy that the
+deployer recorded in `/etc/wootc/host-esp.conf` (`DISTRO_NAME`,
+`PHASE2_CONSOLE`). The GRUB menu uses the same two values.
 
 ## composefs images on the GRUB chain
 

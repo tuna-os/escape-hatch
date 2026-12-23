@@ -39,7 +39,7 @@ Values in the `ManagedInstall` subkey:
 |---|---|---|
 | `Enabled` | `REG_DWORD` 1 | Lets `install --managed` run. |
 | `Image` | `REG_SZ` | A catalog ID or an exact image reference. It must pass `AllowedImages`. |
-| `Username` | `REG_SZ` | The first Linux user name. |
+| `Username` | `REG_SZ` | The first Linux user name: up to 32 lowercase letters, digits, `-` or `_`, starting with a letter or `_`. The engine refuses `root`, `nobody`, `daemon`, `bin` and `sys` with `policy-managed-username-invalid`. |
 | `Hostname` | `REG_SZ` | The Linux host name. Leave it empty to use the brand default. |
 | `PasswordFile` | `REG_SZ` | The full path of a file with the first password on its first line. |
 | `RebootPolicy` | `REG_SZ` | `defer` (the default) arms the move for the next restart. `now` restarts at once. |

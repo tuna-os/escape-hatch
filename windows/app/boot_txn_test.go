@@ -593,3 +593,61 @@ func TestValidBCDGUIDRejectsAliases(t *testing.T) {
 		t.Error("real GUID rejected")
 	}
 }
+
+// Startup recovery disarms only wootc's one-shot (#618). The entry itself
+// stays: Try again and Repair boot arm it again.
+func TestDisarmWootcOneShotKeepsForeignEntries(t *testing.T) {
+	const ours = "{aaaaaaaa-0000-0000-0000-000000000001}"
+	cases := map[string]struct {
+		seq, want []string
+		mutations int
+	}{
+		"ours then foreign": {seq: []string{ours, foreignGUID}, want: []string{foreignGUID}, mutations: 1},
+		"only foreign":      {seq: []string{foreignGUID}, want: []string{foreignGUID}},
+		"only ours":         {seq: []string{ours}, mutations: 1},
+		"already consumed":  {},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness()
+			h.bcd.entries[ours] = &fakeEntry{desc: "wootc", path: testLoader}
+			h.bcd.seq = tc.seq
+			if err := disarmWootcOneShot(h.env(), ours); err != nil {
+				t.Fatal(err)
+			}
+			if strings.Join(h.bcd.seq, ",") != strings.Join(tc.want, ",") {
+				t.Fatalf("bootsequence = %v, want %v", h.bcd.seq, tc.want)
+			}
+			if h.bcd.mutations != tc.mutations {
+				t.Fatalf("%d BCD changes, want %d", h.bcd.mutations, tc.mutations)
+			}
+			if h.bcd.entries[ours] == nil || h.bcd.entries[foreignGUID] == nil {
+				t.Fatalf("a firmware entry was deleted: %v", h.bcd.ids())
+			}
+		})
+	}
+}
+
+func TestDisarmWootcOneShotReportsFailure(t *testing.T) {
+	const ours = "{aaaaaaaa-0000-0000-0000-000000000001}"
+	cases := map[string]func(*fakeBCD){
+		"change refused": func(f *fakeBCD) {
+			f.failOn = func(int, []string) error { return fmt.Errorf("access denied") }
+		},
+		"listing unreadable": func(f *fakeBCD) { f.enumFails = true },
+	}
+	for name, fault := range cases {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness()
+			h.bcd.entries[ours] = &fakeEntry{desc: "wootc", path: testLoader}
+			h.bcd.seq = []string{ours, foreignGUID}
+			fault(h.bcd)
+			if err := disarmWootcOneShot(h.env(), ours); err == nil {
+				t.Fatal("an unconfirmed disarm was reported as success")
+			}
+			if !containsID(h.bcd.seq, foreignGUID) {
+				t.Fatalf("foreign one-shot was removed: %v", h.bcd.seq)
+			}
+		})
+	}
+}

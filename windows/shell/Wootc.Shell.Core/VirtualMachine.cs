@@ -226,9 +226,10 @@ public static class VMScreen
     public const string OptInVariable = "WOOTC_EXPERIMENTAL_VM";
     public static bool OptedIn(string? value) => value == "1";
 
-    // Linux in a window belongs to a chosen plan or to an installation.
-    public static bool Shown(bool optedIn, ConnectionState connection, MigratePage? page) =>
-        optedIn && connection == ConnectionState.Ready && page is MigratePage.Review or MigratePage.Manage;
+    // Linux in a window belongs to a chosen plan or to an installation. A failed
+    // or interrupted attempt shares the manage page, and has neither.
+    public static bool Shown(bool optedIn, ConnectionState connection, MigratePage? page, StartupRoute route) =>
+        optedIn && connection == ConnectionState.Ready && (page == MigratePage.Review || page == MigratePage.Manage && route == StartupRoute.Manage);
 
     public static VMView For(VMGate? gate, Branding brand, string? imageName, string prepareBlocked)
     {

@@ -266,7 +266,8 @@ public sealed class VMScreenTests
     public void TheLinuxWindowIsHiddenOnEveryPageByDefault()
     {
         foreach (var page in Enum.GetValues<MigratePage>())
-            Assert.False(VMScreen.Shown(VMScreen.OptedIn(null), ConnectionState.Ready, page));
+            foreach (var route in Enum.GetValues<StartupRoute>())
+                Assert.False(VMScreen.Shown(VMScreen.OptedIn(null), ConnectionState.Ready, page, route));
     }
 
     [Theory]
@@ -281,9 +282,12 @@ public sealed class VMScreenTests
     public void AnOptInShowsTheLinuxWindowOnlyOnReviewAndManageOnceConnected()
     {
         foreach (var page in Enum.GetValues<MigratePage>())
+        foreach (var route in Enum.GetValues<StartupRoute>())
         {
-            Assert.Equal(page is MigratePage.Review or MigratePage.Manage, VMScreen.Shown(true, ConnectionState.Ready, page));
-            Assert.False(VMScreen.Shown(true, ConnectionState.Offline, page));
+            // The recovery and interrupted screens share the manage page (#602).
+            bool expected = page == MigratePage.Review || page == MigratePage.Manage && route == StartupRoute.Manage;
+            Assert.Equal(expected, VMScreen.Shown(true, ConnectionState.Ready, page, route));
+            Assert.False(VMScreen.Shown(true, ConnectionState.Offline, page, route));
         }
     }
 

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -333,5 +334,39 @@ func TestHeadlessRecoverDispatch(t *testing.T) {
 	rc := runHeadless([]string{"wootc.exe", "recover", "--status"})
 	if rc != 0 {
 		t.Errorf("headless recover --status returned code %d, want 0", rc)
+	}
+}
+
+func TestArmThenReboot(t *testing.T) {
+	armErr := fmt.Errorf("arm failed")
+	rebootErr := fmt.Errorf("reboot failed")
+	cases := map[string]struct {
+		noReboot          bool
+		armErr, rebootErr error
+		wantReboot        bool
+		want              error
+	}{
+		"restarts after arming":  {wantReboot: true},
+		"honours no-reboot":      {noReboot: true},
+		"failed arm stays":       {armErr: armErr, want: armErr},
+		"failed restart is told": {rebootErr: rebootErr, wantReboot: true, want: rebootErr},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			var calls []string
+			err := armThenReboot(tc.noReboot,
+				func() error { calls = append(calls, "arm"); return tc.armErr },
+				func() error { calls = append(calls, "reboot"); return tc.rebootErr })
+			if err != tc.want {
+				t.Fatalf("err = %v, want %v", err, tc.want)
+			}
+			want := "arm"
+			if tc.wantReboot {
+				want = "arm,reboot"
+			}
+			if got := strings.Join(calls, ","); got != want {
+				t.Fatalf("calls = %s, want %s", got, want)
+			}
+		})
 	}
 }
