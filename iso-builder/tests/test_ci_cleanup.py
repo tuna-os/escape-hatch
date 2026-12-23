@@ -264,8 +264,11 @@ def test_browser_profile_root_the_recipes_choose_is_the_one_cleanup_owns(job, tm
 
 def test_every_job_that_builds_isos_or_browsers_has_an_always_cleanup_step():
     workflow = yaml.safe_load((ROOT.parent / '.github/workflows/iso-builder-ci.yml').read_text())
-    for name in ('e2e', 'full-matrix'):
+    for name in ('e2e', 'full-gpu-build', 'full-matrix'):
         steps = workflow['jobs'][name]['steps']
+        # Only the failure() report may follow cleanup (tuna-os/iso-builder#447).
+        if steps[-1]['name'] == 'report failure summary':
+            steps = steps[:-1]
         last = steps[-1]
         assert last['if'] == 'always()', name
         assert 'just ci-cleanup' in last['run'], name
