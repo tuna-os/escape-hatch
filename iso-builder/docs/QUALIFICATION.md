@@ -42,8 +42,7 @@ Synthetic metadata exists only in UI fixtures, never as runtime evidence.
 
 ## Strict harness handoff
 
-The tunaOS harness that the `ref:` lines in `.github/workflows/iso-builder-ci.yml` pin
-rejects `TBOX_E2E_IMAGE` in strict mode because it enables the generic CLI install
+The strict harness ([`harness/`](../harness/README.md)) rejects `TBOX_E2E_IMAGE` in strict mode because it enables the generic CLI install
 fallback. Pass it only to the upstream-reference LUKS path. Explicitly unset it
 for strict GUI qualification. Keep the harness guard.
 
@@ -53,7 +52,7 @@ Issue #270 still needs these steps:
 - Support isolated candidate builds before any public claim of qualification.
 - Preserve each sample outside the output directory that Playwright clears.
 - Run the cold/warm pair protocol below and review its evidence.
-- Review the harness pin against the newer strict contract in
+- Review the harness against the newer strict contract in
   [tunaOS #3431](https://github.com/tuna-os/tunaOS/pull/3431).
 
 The benchmark (`benchmark=true`) uses three cold profiles. It does not prove warm reuse.

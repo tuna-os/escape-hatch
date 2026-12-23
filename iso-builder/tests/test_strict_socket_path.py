@@ -29,7 +29,7 @@ def longest_slug():
 
 def run_strict(tmp_path, media, slug, mode=None):
     """Run the recipe with RUNNER_TEMP=`media`, where the harness output goes."""
-    harness = tmp_path / 'ws/tunaos-e2e-current/scripts/iso-e2e.sh'
+    harness = tmp_path / 'ws/iso-builder/harness/scripts/iso-e2e.sh'
     harness.parent.mkdir(parents=True)
     ran = tmp_path / 'harness-ran'
     harness.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > {ran}\n')
