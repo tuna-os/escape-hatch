@@ -269,6 +269,30 @@ msix_removal_proven() {
     printf '%s\n' "$out" | grep -qx 'msix-removal-done' || return 1
 }
 
+# The claims in the removal output $1 that msix_removal_proven refuses, as
+# space-separated <claim>=<status> entries; nothing when every claim holds.
+# The status is "present" when the thing is still there, and "not-observed"
+# when the output has no line for the claim. The unit tests read these tokens.
+msix_removal_failures() {
+    local out="${1:-}" claim good seen status failed=""
+    out="${out//$'\r'/}"
+    # claim | line that proves the claim | line that shows it was looked at
+    while IFS='|' read -r claim good seen; do
+        if printf '%s\n' "$out" | grep -qxE "$good"; then continue; fi
+        status=not-observed
+        if printf '%s\n' "$out" | grep -qE "$seen"; then status=present; fi
+        failed+="${failed:+ }$claim=$status"
+    done <<'CLAIMS'
+registration|msix-removed: registered=0|^msix-removed: registered=
+package-folder|msix-folder: gone|^msix-folder:
+link-scheme|msix-scheme: unresolved|^msix-scheme:
+C:\wootc\install|wootc-state: install=absent state=.*|^wootc-state: install=
+C:\wootc\state.json|wootc-state: install=.* state=absent|^wootc-state: .* state=
+done-marker|msix-removal-done|^msix-removal-done$
+CLAIMS
+    printf '%s' "$failed"
+}
+
 # Checklist item 5: reads what the run already proved. The Phase-1 checks
 # (ESP entries, the one-time BCD entry, C:\wootc state) and the Phase-2 boot
 # are the run's own; this line only refuses to call them the item's proof when
@@ -348,7 +372,7 @@ Write-Output "msix-removal-done"' 2>&1 | tr -d '\r' || true)
         msix_item PASS 7 "after the app's uninstall flow, Remove-AppxPackage left no registration, no package folder and no tunaos-media-writer handler, and C:\\wootc\\install and state.json are gone (root.disk stays by the documented default)"
         product_pass msix-item-7 "MSIX checklist item 7: the package, its folder and its scheme are gone after the uninstall flow"
     else
-        msix_item FAIL 7 "the removal left a registration, the package folder, the scheme or C:\\wootc state behind"
+        msix_item FAIL 7 "the removal is not proven: $(msix_removal_failures "$MSIX_USER_OUT"$'\n'"$sys_out")"
         product_fail "MSIX checklist item 7: the removal is incomplete"
     fi
 }

@@ -779,6 +779,49 @@ class MsixChecklistTests(unittest.TestCase):
         self.assertNotEqual(run(good.replace('install=absent', 'install=present')), 0)
         self.assertNotEqual(run(''), 0)
 
+    REMOVAL_CLAIMS = ('registration', 'package-folder', 'link-scheme', r'C:\wootc\install',
+                      r'C:\wootc\state.json', 'done-marker')
+
+    def test_the_removal_failure_names_each_claim_that_does_not_hold(self):
+        good = '\r\n'.join(['msix-removed: registered=0', 'msix-folder: gone', 'msix-scheme: unresolved',
+                            'wootc-state: install=absent state=absent', 'msix-removal-done', ''])
+
+        def failures(out):
+            result = self.item('set -euo pipefail; msix_removal_failures "$OUT"', OUT=out)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return dict(entry.rsplit('=', 1) for entry in result.stdout.split())
+
+        self.assertEqual(failures(good), {})
+        for old, new, claim in (('registered=0', 'registered=1', 'registration'),
+                                ('msix-folder: gone', 'msix-folder: present', 'package-folder'),
+                                ('msix-scheme: unresolved', 'msix-scheme: resolved', 'link-scheme'),
+                                ('install=absent', 'install=present', r'C:\wootc\install'),
+                                ('state=absent', 'state=present', r'C:\wootc\state.json')):
+            with self.subTest(changed=new):
+                self.assertEqual(failures(good.replace(old, new)), {claim: 'present'})
+        for line, claims in (('msix-removed: registered=0', ['registration']),
+                             ('msix-folder: gone', ['package-folder']),
+                             ('msix-scheme: unresolved', ['link-scheme']),
+                             ('wootc-state: install=absent state=absent',
+                              [r'C:\wootc\install', r'C:\wootc\state.json']),
+                             ('msix-removal-done', ['done-marker'])):
+            with self.subTest(removed=line):
+                self.assertEqual(failures(good.replace(line + '\r\n', '')),
+                                 dict.fromkeys(claims, 'not-observed'))
+        self.assertEqual(failures(''), dict.fromkeys(self.REMOVAL_CLAIMS, 'not-observed'))
+
+    def test_the_item_seven_failure_line_carries_the_failed_claims(self):
+        result = self.item(
+            'set -euo pipefail; step() { :; }; product_fail() { printf "PRODUCT: %s\\n" "$*"; }; '
+            'msix_user_run() { MSIX_USER_OUT=$(printf "msix-removed: registered=0\\nmsix-folder: gone"); }; '
+            'qga_powershell() { printf "wootc-state: install=present state=absent\\r\\nmsix-removal-done\\r\\n"; }; '
+            'msix_removal_check', WOOTC_E2E_UNINSTALL='1')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        line = next(l for l in result.stdout.splitlines() if l.startswith('FAIL: checklist item 7:'))
+        self.assertEqual(dict(re.findall(r'(\S+)=(present|not-observed)(?!\S)', line)),
+                         {r'C:\wootc\install': 'present', 'link-scheme': 'not-observed'})
+        self.assertIn('PRODUCT:', result.stdout)
+
 
 class MsixReadinessWarningTests(unittest.TestCase):
     """An MSIX run that misses readiness says what the guest shows, in one
