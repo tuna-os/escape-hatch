@@ -16,6 +16,7 @@ echo "[wootc] initqueue hook fired; starting deployer..."
 # (live guest-exec for df/journalctl, file reads, interactive debugging).
 if command -v qemu-ga >/dev/null 2>&1; then
     ga_dev=/dev/virtio-ports/org.qemu.guest_agent.0
+    # shellcheck disable=SC2012  # device names, always plain
     [ -e "$ga_dev" ] || ga_dev=$(ls /dev/vport*p* 2>/dev/null | head -1)
     if [ -n "$ga_dev" ] && [ -e "$ga_dev" ]; then
         qemu-ga --daemonize -m virtio-serial -p "$ga_dev" 2>/dev/null \
@@ -67,10 +68,24 @@ echo "[wootc] Deployer exited with status $status"
 echo "[wootc] Deployer exited with status $status" > /dev/kmsg 2>/dev/null || true
 
 # On success the deployer reboots the machine itself, so reaching this point
-# means failure. An interactive shell is only useful with wootc.debug (the
-# E2E serial console has no input); otherwise emit the failure marker for the
+# means failure. An interactive shell is only useful in a debug run (the E2E
+# serial console has no input). Otherwise emit the failure marker for the
 # serial monitor and return to Windows so QGA-based diagnostics work again.
-if grep -q 'wootc\.debug' /proc/cmdline 2>/dev/null; then
+#
+# Same rule as debug_flag in deploy.sh: the first wootc.debug=<value> wins,
+# the bare word wootc.debug counts as 1 only without one, and only 1 is debug.
+# One deliberate difference: the bare word also counts with console=ttyS0, so
+# the E2E debug menu entry still opens the shell.
+debug=""
+cmdline=""
+IFS= read -r cmdline 2>/dev/null </proc/cmdline || true
+for arg in $cmdline; do
+    case "$arg" in
+        wootc.debug=*) debug="${arg#*=}"; break ;;
+        wootc.debug) debug=1 ;;
+    esac
+done
+if [ "$debug" = 1 ]; then
     echo "[wootc] wootc.debug set; opening an emergency shell."
     exec /bin/bash
 fi

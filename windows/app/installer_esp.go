@@ -286,13 +286,6 @@ func setupSystemdBoot(espPath string, cfg InstallConfig, changed func(string)) e
 	return stageSystemdBoot(espPath, filepath.Join(wootcDir(), "install"), asset, entry, changed)
 }
 
-func luksCmdline(cfg InstallConfig) string {
-	if cfg.Encryption == "" || cfg.Encryption == "none" {
-		return ""
-	}
-	return " wootc.luks=" + cfg.Encryption
-}
-
 func validAuthenticode(path string) bool {
 	quoted := strings.ReplaceAll(path, "'", "''")
 	out, err := runPowerShellOutput("(Get-AuthenticodeSignature -LiteralPath '" + quoted + "').Status")
@@ -486,6 +479,7 @@ func configureBCD(cfg InstallConfig, changed func(string)) error {
 		Bootloader:       cfg.Bootloader,
 		Timestamp:        time.Now().UTC().Format(time.RFC3339),
 		ExeHash:          exeHash,
+		BootParams:       armedBootParams(cfg),
 	}
 	armed.ShellPath, armed.ShellHash = nativeShellRecord(curExe)
 	// the standard account the install is for, so the startup task

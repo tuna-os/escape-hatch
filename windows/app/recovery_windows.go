@@ -547,13 +547,13 @@ func repairBootFromArmed(noReboot bool) error {
 		return fmt.Errorf("reading armed.json for repair: %w", err)
 	}
 
-	cfg := InstallConfig{
-		ImageRef:     armed.ImageRef,
-		StorageDrive: armed.StorageDrive,
-		Bootloader:   armed.Bootloader,
+	if armed.StorageDrive != "" {
+		setStorageDrive(armed.StorageDrive)
 	}
-	if cfg.Bootloader == "" {
-		cfg.Bootloader = "auto"
+	// Refuse before the first write to the ESP or the BCD (#613).
+	cfg, err := repairConfigFromArmed(armed)
+	if err != nil {
+		return fmt.Errorf("repair refused: %w", err)
 	}
 
 	// Re-run setupESP and configureBCD
