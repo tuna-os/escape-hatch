@@ -127,6 +127,10 @@ on:
       # Secure Boot db holds — 2011, 2023, both, or none. Empty keeps
       # Dockur's stock vars. "none" needs gui_install: its pass is a refusal.
       firmware_db: { type: string, default: '' }
+      # The "(own kernel, experimental)" menu entry (#717): turn Secure Boot
+      # off in the VM's firmware and boot that entry after the full cycle.
+      # Needs a composefs image. See tests/e2e/lib/own-kernel.sh.
+      own_kernel: { type: boolean, default: false }
       # Run `ujust check-anticheat` on the installed Bazzite and publish its
       # output (#112). A failed requirement is a warning that names it; a run
       # without a complete result fails.
@@ -540,11 +544,12 @@ jobs:
           sudo chmod 0666 /dev/kvm
           kvm-ok || true
 
-      # virt-fw-vars writes the firmware db cell into the OVMF vars (#322).
+      # virt-fw-vars writes the firmware db cell into the OVMF vars (#322), or
+      # turns Secure Boot off there for the own-kernel boot (#717).
       # Its own venv, linked onto PATH as a command: the harness's python3
       # stays the system one, and the step costs nothing on other cells.
-      - name: Install virt-fw-vars for the firmware db axis
-        if: ${{ inputs.firmware_db != '' }}
+      - name: Install virt-fw-vars for the VM's firmware variables
+        if: ${{ inputs.firmware_db != '' || inputs.own_kernel }}
         run: |
           python3 -m venv "$RUNNER_TEMP/virt-firmware"
           "$RUNNER_TEMP/virt-firmware/bin/pip" install --quiet 'virt-firmware==26.9'
@@ -830,6 +835,7 @@ jobs:
           WOOTC_TARGET_IMAGE: ${{ inputs.image }}
           WOOTC_FAULT_INJECT: ${{ inputs.fault_inject }}
           WOOTC_E2E_FIRMWARE_DB: ${{ inputs.firmware_db }}
+          WOOTC_E2E_OWN_KERNEL: ${{ inputs.own_kernel && '1' || '0' }}
           WOOTC_E2E_WINDOWS_STYLE: ${{ inputs.windows_style }}
           WOOTC_E2E_WINDOWS_LANGUAGE: ${{ inputs.windows_language }}
           WOOTC_E2E_ANTICHEAT: ${{ inputs.anticheat_check && '1' || '0' }}
