@@ -5,11 +5,13 @@
 # a good write, so this opens the file when the helper starts and reads it at
 # the end. lib/msix.sh puts the WootcIntegrity type (gui-native.sh) before
 # this text, writes usb-watch.stop, and judges the log. The hash of each MiB of
-# the image goes to usb-image-chunks.txt, for usb-image-diff.py.
+# the image goes to usb-image-chunks.txt, and the first MiB itself, as base64,
+# to usb-image-head.txt, both for usb-image-diff.py.
 $ErrorActionPreference = 'Stop'
 $log = Join-Path $PSScriptRoot 'usb-watch.log'
 $stop = Join-Path $PSScriptRoot 'usb-watch.stop'
 $chunks = Join-Path $PSScriptRoot 'usb-image-chunks.txt'
+$head = Join-Path $PSScriptRoot 'usb-image-head.txt'
 # The guest agent reads the log while this runs, and its open file refuses a
 # writer for that moment.
 function Write-Evidence([string]$Line) {
@@ -39,21 +41,33 @@ function Open-Image([string]$Path) {
 function ConvertTo-Hex([byte[]]$Bytes) {
     return [BitConverter]::ToString($Bytes).Replace('-', '').ToLowerInvariant()
 }
+# Fills the buffer from the stream; returns less than its length at the end.
+function Read-Chunk([IO.Stream]$Stream, [byte[]]$Buffer) {
+    $have = 0
+    while ($have -lt $Buffer.Length) {
+        $n = $Stream.Read($Buffer, $have, $Buffer.Length - $have)
+        if ($n -le 0) { break }
+        $have += $n
+    }
+    return $have
+}
 # One SHA-256 for each MiB of the image, in order; the last can be short.
 function Write-ChunkDigest([IO.Stream]$Stream, [Security.Cryptography.SHA256]$Sha) {
     $Stream.Position = 0
     $buffer = New-Object byte[] 1048576
     $lines = New-Object Text.StringBuilder
     do {
-        $have = 0
-        while ($have -lt $buffer.Length) {
-            $n = $Stream.Read($buffer, $have, $buffer.Length - $have)
-            if ($n -le 0) { break }
-            $have += $n
-        }
+        $have = Read-Chunk $Stream $buffer
         if ($have -gt 0) { $null = $lines.Append((ConvertTo-Hex ($Sha.ComputeHash($buffer, 0, $have))) + "`n") }
     } while ($have -eq $buffer.Length)
     [IO.File]::WriteAllText($chunks, $lines.ToString())
+}
+# The first MiB of the image (all of a shorter one).
+function Write-ImageHead([IO.Stream]$Stream) {
+    $Stream.Position = 0
+    $buffer = New-Object byte[] 1048576
+    $have = Read-Chunk $Stream $buffer
+    [IO.File]::WriteAllText($head, [Convert]::ToBase64String($buffer, 0, $have))
 }
 $seen = @{}
 $image = $null
@@ -78,6 +92,8 @@ try {
         # Diagnostics only: without them the watch is still complete.
         try { Write-ChunkDigest $image $sha }
         catch { Write-Evidence ('usb-chunks-failed: ' + $_.Exception.Message) }
+        try { Write-ImageHead $image }
+        catch { Write-Evidence ('usb-head-failed: ' + $_.Exception.Message) }
     }
     Write-Evidence 'usb-watch-done'
 } catch {
