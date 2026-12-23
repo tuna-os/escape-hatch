@@ -131,6 +131,9 @@ public sealed class InstallGate : IAsyncDisposable
                 await session.ConfirmInstallAsync(Grant!, cancellationToken);
                 lock (stateLock) { if (state == InstallGateState.Confirming) state = InstallGateState.Started; }
             }
+            // The install ran and ended, only the answer was lost: OnProgress
+            // already shows that end.
+            catch (Exception) when (Ended) { }
             catch (Exception error)
             {
                 session.ProgressReceived -= OnProgress;
@@ -153,11 +156,31 @@ public sealed class InstallGate : IAsyncDisposable
             if (Progress is null || !(state is InstallGateState.Confirming or InstallGateState.Started or InstallGateState.Cancelling || CancelUnfinished)) return;
             Progress.Apply(update);
             if (Progress.Error is not null) stopped = true;
-            if (Progress.Done && state != InstallGateState.Cancelling) state = InstallGateState.Finished;
-            else if (Progress.Error is { } error && state != InstallGateState.Cancelling) { state = InstallGateState.Failed; Reason = error; }
+            // A cancel in progress shows this end itself, once the engine answers.
+            if (state != InstallGateState.Cancelling) ShowEnd();
         }
         Changed?.Invoke();
     }
+
+    // Takes the state from the end that the install itself reported. False
+    // when it reported none. The caller holds stateLock.
+    private bool ShowEnd()
+    {
+        if (Progress is { Done: true }) { state = InstallGateState.Finished; return true; }
+        if (Progress?.Error is { } error) { state = InstallGateState.Failed; Reason = error; return true; }
+        return false;
+    }
+
+    // The engine sets its status before it sends the last event, so the status
+    // can bring the end of the install first. The caller holds stateLock.
+    private void ApplyEnd(InstallStatus status)
+    {
+        if (Progress is null or { Done: true } or { Error: not null }) return;
+        if (status.Done) Progress.Apply(new ProgressEvent { Step = "done", Percent = 100, Done = true });
+        else if (!string.IsNullOrEmpty(status.Error)) Progress.Apply(new ProgressEvent { Step = "error", Message = status.Error, Error = status.Error });
+    }
+
+    private bool Ended { get { lock (stateLock) return Progress is { Done: true } or { Error: not null }; } }
 
     // Cancel goes through the install session; the session stays open until
     // the engine reports the install stopped, because closing it is itself a
@@ -176,19 +199,31 @@ public sealed class InstallGate : IAsyncDisposable
                 await session.CancelInstallAsync(cancellationToken);
                 using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 deadline.CancelAfter(TimeSpan.FromMinutes(5));
-                while ((await session.GetInstallStatusAsync(deadline.Token)).Running) await Task.Delay(500, deadline.Token);
-                lock (stateLock) stopped = true;
-                session.ProgressReceived -= OnProgress;
-                await CloseSessionAsync();
-                State = InstallGateState.Cancelled;
+                InstallStatus status;
+                while ((status = await session.GetInstallStatusAsync(deadline.Token)).Running) await Task.Delay(500, deadline.Token);
+                bool ended;
+                lock (stateLock)
+                {
+                    stopped = true;
+                    ApplyEnd(status);
+                    ended = ShowEnd();
+                }
+                // An install that failed or finished before the cancel reached
+                // it was not cancelled. It keeps its session, as it does
+                // without a cancel: Back or the restart needs it.
+                if (!ended)
+                {
+                    session.ProgressReceived -= OnProgress;
+                    await CloseSessionAsync();
+                    State = InstallGateState.Cancelled;
+                }
             }
             catch (Exception error)
             {
                 lock (stateLock)
                 {
                     // The install can end before the cancel reaches it.
-                    if (Progress is { Done: true } && !stopped) state = InstallGateState.Finished;
-                    else { state = InstallGateState.Failed; Reason = error is OperationCanceledException ? "The installation did not stop in time." : error.Message; }
+                    if (!ShowEnd()) { state = InstallGateState.Failed; Reason = error is OperationCanceledException ? "The installation did not stop in time." : error.Message; }
                 }
             }
         }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -383,6 +384,13 @@ func (e *installEngine) Run(ctx context.Context, cfg InstallConfig, emit func(Pr
 		if err := s.fn(); err != nil {
 			if armed {
 				e.platform.disarmOneShot()
+			}
+			// A download returns the person's cancel inside its own error.
+			// That is a cancel, as at a step boundary, not a failed install.
+			if ctx.Err() != nil && errors.Is(err, context.Canceled) {
+				e.platform.writeState(StateStaged, "cancelled", "")
+				journal.end(JournalCancelled, "")
+				return ctx.Err()
 			}
 			e.platform.writeState(StateFailed, s.name, err.Error())
 			journal.end(JournalFailed, err.Error())
