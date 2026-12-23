@@ -4121,7 +4121,7 @@ BARRIER_REACHED=false
 while ! past_deadline "$BARRIER_DEADLINE"; do
     BARRIER_MARK=$(qga_read 'C:\OEM\e2e-setup-complete.txt' 2>/dev/null | tr -d '\r\n' || true)
     if [ -n "$BARRIER_MARK" ] && [ "$BARRIER_MARK" = "$RUN_ID" ]; then
-        wootc_layer_oem "$BARRIER_MARK" || { capture_vm_diagnostics; exit 1; }
+        wootc_layer_oem "$BARRIER_MARK" || { infra_fail "Could not record the OEM handoff of this run"; capture_vm_diagnostics; exit 1; }
         # Best-effort snapshot: releases the barrier and continues even if the
         # host-side crash-consistent copy had to be skipped.
         snapshot_before_deployer
@@ -4768,7 +4768,7 @@ if qga_read "${_phase2_root}\\wootc\\install\\deployer-started.json" > "$_deploy
             capture_vm_diagnostics
             exit 1
         fi
-        wootc_layer_oem "$BARRIER_MARK" || { capture_vm_diagnostics; exit 1; }
+        wootc_layer_oem "$BARRIER_MARK" || { infra_fail "Could not record the OEM handoff of this run"; capture_vm_diagnostics; exit 1; }
         wootc_layer_deployer oem "${BARRIER_MARK:-}" "$_deployer_started" "$_deployer_state" || { capture_vm_diagnostics; exit 1; }
     fi
 else

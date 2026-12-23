@@ -1,5 +1,6 @@
 # shellcheck shell=bash
 # Logging adapter: caller supplies run paths; this module starts no VM.
+WOOTC_SAFE_LOG="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/safe-log.py"
 wootc_report_abort() {
     local rc="$1" cmd="$2"
     # fail+exit sites have already printed their own reason.
@@ -54,6 +55,18 @@ wootc_report_failure() {
 wootc_redact_fixture_password() {
     local pw="${STANDARD_USER_ADMIN_PASSWORD:-${WOOTC_E2E_ADMIN_PASSWORD:-wootc-test-123!}}"
     printf '%s' "${1//"$pw"/(removed)}"
+}
+
+# Raw diagnostic text on stdin becomes one short line without passwords. Text
+# that cannot be redacted is withheld.
+wootc_safe_reason() {
+    local text
+    text=$(python3 "$WOOTC_SAFE_LOG" 2>/dev/null) || { printf '(text withheld: redaction failed)'; return 0; }
+    text=$(wootc_redact_fixture_password "$text")
+    text=$(printf '%s' "$text" | tr -s '\r\n\t ' ' ')
+    text="${text# }"
+    text="${text% }"
+    printf '%s' "${text:0:300}"
 }
 
 # One free-text field for a ::warning:: line: no password, at most $2 (300)
