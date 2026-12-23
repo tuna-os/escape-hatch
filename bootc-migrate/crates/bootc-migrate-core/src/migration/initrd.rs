@@ -13,10 +13,14 @@
 //! take an update (see `prepare_composefs_loopback_include`).
 
 use anyhow::{Context, Result, anyhow};
+use std::collections::VecDeque;
+use std::ffi::{OsStr, OsString};
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::preflight::system_info::get_free_space;
 use crate::registry::extract_kernel_modules_via_registry;
 
 use super::boot::copy_kernel_modules_from_mount;
@@ -221,13 +225,14 @@ journalctl -b --no-pager | tail -100 > /dev/console 2>&1 || true\n";
 ///
 /// The stock target initrd already assembles dm/crypt roots, so a failed
 /// rebuild that only *adds* LVM/DM/crypt modules leaves an initrd that most
-/// likely still boots: warn and continue. An XFS root is different. The stock
-/// initrd has no xfs driver, so `sysroot.mount` fails and the system drops to
-/// the emergency shell on the first boot. Making that entry the default is
-/// worse than stopping, so the migration stops before Phase 5 writes the
-/// composefs boot entry or `loader.conf`.
-fn rebuild_failure_is_fatal(needs_xfs: bool) -> bool {
-    needs_xfs
+/// likely still boots: warn and continue. A root with the ext4 loopback store
+/// (XFS and btrfs) is different. The stock initrd does not mount the store,
+/// and has no xfs driver, so the system drops to the emergency shell on the
+/// first boot. Making that entry the default is worse than stopping, so the
+/// migration stops before Phase 5 writes the composefs boot entry or
+/// `loader.conf`.
+fn rebuild_failure_is_fatal(needs_loopback: bool) -> bool {
+    needs_loopback
 }
 
 /// Rebuild the staged initrd with LVM/DM/crypt and XFS support, using the
@@ -243,14 +248,14 @@ pub(crate) fn rebuild_initrd_with_lvm_if_needed(
     initrd_dst: &Path,
 ) -> Result<()> {
     let needs_xfs = Path::new("/sysroot/composefs-loopback.ext4").exists();
-    match rebuild_initrd(kver, mount_path, target_image, initrd_dst, needs_xfs) {
+    let size_before = fs::metadata(initrd_dst).ok().map(|m| m.len());
+    let result = rebuild_initrd(kver, mount_path, target_image, initrd_dst, needs_xfs);
+    if result.is_err() {
+        report_rebuild_space(initrd_dst, size_before);
+    }
+    match result {
         Ok(()) => Ok(()),
-        Err(e) if rebuild_failure_is_fatal(needs_xfs) => Err(e.context(
-            "the target initrd has no xfs driver, so the composefs entry cannot mount this \
-             XFS root without the rebuild. The migration stopped before it changed the boot \
-             entries; the system still boots its current deployment. Free space on / \
-             (dracut builds the initrd under /var/tmp) and run the migration again",
-        )),
+        Err(e) if rebuild_failure_is_fatal(needs_xfs) => Err(fatal_rebuild_error(e, initrd_dst)),
         Err(e) => {
             eprintln!(
                 "[phase5] Warning: {e:#}. The composefs initrd is left as the target ships it; \
@@ -288,7 +293,7 @@ fn rebuild_initrd(
         features.push("LVM/DM/crypt");
     }
     if needs_xfs {
-        features.push("XFS");
+        features.push("loopback store");
     }
     if separate_var.is_some() {
         features.push("dedicated /var");
@@ -368,8 +373,14 @@ fn rebuild_initrd(
         None
     };
 
+    // Kept until dracut ends, like the include trees above.
+    let confdir = prepare_dracut_confdir(
+        Path::new("/etc/dracut.conf.d"),
+        Path::new("/usr/lib/dracut/dracut.conf.d"),
+    )?;
+
     let mut bound = false;
-    let run_rebuild = |bound: &mut bool| -> Result<std::process::ExitStatus> {
+    let run_rebuild = |bound: &mut bool| -> Result<()> {
         if staging.exists() {
             let _ = fs::remove_dir_all(&staging);
         }
@@ -415,6 +426,9 @@ fn rebuild_initrd(
             .arg("--force")
             .arg("--add")
             .arg("bootc");
+        if let Some(ref dir) = confdir {
+            cmd.arg("--confdir").arg(dir.path());
+        }
         if needs_dm {
             cmd.arg("--add").arg("lvm dm crypt");
         }
@@ -454,33 +468,26 @@ fn rebuild_initrd(
     }
     let _ = fs::remove_dir_all(&staging);
 
-    match result {
-        Ok(s) if s.success() => {
-            println!(
-                "[phase5] {label} initrd rebuilt and staged at {}.",
-                initrd_dst.display()
-            );
-            Ok(())
-        }
-        Ok(s) => Err(anyhow!(
-            "dracut exited {:?} while rebuilding the composefs initrd with {label} support",
-            s.code()
-        )),
-        Err(e) => Err(e.context(format!(
-            "failed to rebuild the composefs initrd with {label} support"
-        ))),
-    }
+    result
+        .with_context(|| format!("failed to rebuild the composefs initrd with {label} support"))?;
+    println!(
+        "[phase5] {label} initrd rebuilt and staged at {}.",
+        initrd_dst.display()
+    );
+    Ok(())
 }
 
 /// Run dracut with its stderr read line by line: each line goes to our
 /// stderr unchanged, except a microcode directory `cat` complaint, which
-/// becomes one explained note ([`microcode_dir_skipped`]).
-fn run_dracut(cmd: &mut Command) -> Result<std::process::ExitStatus> {
+/// becomes one explained note ([`microcode_dir_skipped`]). The error of a
+/// failed run quotes the lines that say why ([`DracutStderr`]).
+fn run_dracut(cmd: &mut Command) -> Result<()> {
     use std::io::{BufRead, BufReader};
     let mut child = cmd
         .stderr(std::process::Stdio::piped())
         .spawn()
         .context("failed to run dracut --rebuild")?;
+    let mut kept = DracutStderr::default();
     if let Some(stderr) = child.stderr.take() {
         for line in BufReader::new(stderr).lines() {
             let line = line.context("failed to read dracut's output")?;
@@ -490,11 +497,20 @@ fn run_dracut(cmd: &mut Command) -> Result<std::process::ExitStatus> {
                      microcode for CPUs with known caveats, which is not loaded by default. \
                      The other microcode files are in the initrd."
                 ),
-                None => eprintln!("{line}"),
+                None => {
+                    eprintln!("{line}");
+                    kept.push(&line);
+                }
             }
         }
     }
-    child.wait().context("failed to wait for dracut --rebuild")
+    let status = child
+        .wait()
+        .context("failed to wait for dracut --rebuild")?;
+    if !status.success() {
+        return Err(anyhow!("dracut failed ({status}): {}", kept.summary()));
+    }
+    Ok(())
 }
 
 /// The directory named by dracut's early-microcode step when it fails on one.
@@ -513,6 +529,245 @@ fn microcode_dir_skipped(line: &str) -> Option<&str> {
         .iter()
         .any(|d| path.contains(d))
         .then_some(path)
+}
+
+/// Whether a line of dracut's stderr names a reason for a failure.
+fn is_dracut_cause(line: &str) -> bool {
+    [
+        "dracut[F]",
+        "dracut[E]",
+        "FATAL",
+        "ERROR:",
+        "No space left on device",
+    ]
+    .iter()
+    .any(|mark| line.contains(mark))
+}
+
+/// The part of dracut's stderr that a failure quotes. The summary is one line
+/// below 1200 characters, because the E2E triage step cuts each annotation at
+/// 1500.
+#[derive(Default)]
+struct DracutStderr {
+    /// The last lines, for a failure that names no cause.
+    tail: VecDeque<String>,
+    /// The last lines that name a cause, however much output follows them.
+    causes: VecDeque<String>,
+}
+
+impl DracutStderr {
+    const TAIL_LINES: usize = 20;
+    const CAUSE_LINES: usize = 5;
+    const SUMMARY_CHARS: usize = 1100;
+
+    fn push(&mut self, line: &str) {
+        Self::keep(&mut self.tail, line, Self::TAIL_LINES);
+        if is_dracut_cause(line) {
+            Self::keep(&mut self.causes, line, Self::CAUSE_LINES);
+        }
+    }
+
+    fn keep(lines: &mut VecDeque<String>, line: &str, limit: usize) {
+        if lines.len() == limit {
+            lines.pop_front();
+        }
+        lines.push_back(line.trim().to_string());
+    }
+
+    fn summary(&self) -> String {
+        let lines = if self.causes.is_empty() {
+            &self.tail
+        } else {
+            &self.causes
+        };
+        if lines.is_empty() {
+            return "dracut wrote nothing to stderr".to_string();
+        }
+        let share = Self::SUMMARY_CHARS / lines.len() - " | ".len();
+        lines
+            .iter()
+            .map(|line| line.chars().take(share).collect::<String>())
+            .collect::<Vec<_>>()
+            .join(" | ")
+    }
+}
+
+/// Whether dracut's `force_drivers` entry `name` is a GPU driver. dracut
+/// reads `-` and `_` as the same character.
+fn is_gpu_driver(name: &str) -> bool {
+    matches!(
+        name,
+        "nvidia" | "nouveau" | "i915" | "xe" | "amdgpu" | "radeon"
+    ) || name.starts_with("nvidia_")
+        || name.starts_with("nvidia-")
+}
+
+/// `conf` (a dracut configuration file, which is shell) without the GPU
+/// drivers in its `force_drivers` assignments, or `None` when it has none.
+/// All other text stays as it is.
+fn filter_gpu_force_drivers(conf: &str) -> Option<String> {
+    const BLANK: [char; 2] = [' ', '\t'];
+    let mut out = String::with_capacity(conf.len());
+    let mut removed = false;
+    let mut rest = conf;
+    while !rest.is_empty() {
+        let value = rest
+            .trim_start_matches(BLANK)
+            .strip_prefix("force_drivers")
+            .and_then(|r| r.strip_prefix("+=").or_else(|| r.strip_prefix('=')));
+        if let Some(value) = value {
+            out.push_str(&rest[..rest.len() - value.len()]);
+            rest = value;
+            // A quoted value can continue on the next line.
+            let mut quote = None;
+            loop {
+                let end = rest
+                    .find(|c: char| c.is_ascii_whitespace() || "\"'\\;".contains(c))
+                    .unwrap_or(rest.len());
+                let (word, tail) = rest.split_at(end);
+                if is_gpu_driver(word) {
+                    removed = true;
+                    rest = match quote {
+                        Some(_) => tail.trim_start_matches(BLANK),
+                        None => tail,
+                    };
+                    continue;
+                }
+                out.push_str(word);
+                rest = tail;
+                let Some(c) = rest.chars().next() else { break };
+                match quote {
+                    None if c == '"' || c == '\'' => quote = Some(c),
+                    None if c != '\\' => break,
+                    Some(open) if open == c => quote = None,
+                    _ => {}
+                }
+                out.push(c);
+                rest = &rest[c.len_utf8()..];
+            }
+        }
+        let line_end = rest.find('\n').map_or(rest.len(), |i| i + 1);
+        out.push_str(&rest[..line_end]);
+        rest = &rest[line_end..];
+    }
+    removed.then_some(out)
+}
+
+/// The `*.conf` files that dracut reads from `dir`: name and content. An
+/// absent directory has none.
+fn read_dracut_confs(dir: &Path) -> Result<Vec<(OsString, Vec<u8>)>> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e).with_context(|| format!("read {}", dir.display())),
+    };
+    let mut confs = Vec::new();
+    for entry in entries {
+        let path = entry
+            .with_context(|| format!("read {}", dir.display()))?
+            .path();
+        // dracut skips a dangling link. A link to /dev/null counts: it turns
+        // off the file with the same name in /usr.
+        if path.extension() != Some(OsStr::new("conf")) || !path.exists() || path.is_dir() {
+            continue;
+        }
+        if let Some(name) = path.file_name() {
+            let body = fs::read(&path).with_context(|| format!("read {}", path.display()))?;
+            confs.push((name.to_os_string(), body));
+        }
+    }
+    Ok(confs)
+}
+
+/// Build the directory for `dracut --confdir` that keeps the source's GPU
+/// `force_drivers` out of the target's initrd, or `None` when the source has
+/// no such entry and dracut can read its default directories.
+///
+/// The rebuild runs the *source's* dracut, so the source's configuration
+/// applies to the target's initrd. The NVIDIA Bluefin images force-load
+/// i915, amdgpu and nvidia* there (`99-nvidia.conf`). Hypothesis, not proven:
+/// these drivers and their firmware are why the rebuild failed in E2E run
+/// 51230171067 (#167 A6/A7), for lack of space on the ESP or in /var/tmp.
+///
+/// `--confdir` replaces only `etc`. dracut still reads `usr`, but a file in
+/// `--confdir` wins over the file with the same name there. So the directory
+/// holds every file of `etc`, and a filtered copy of each file of `usr` that
+/// has a GPU entry and that `etc` does not already override.
+fn prepare_dracut_confdir(etc: &Path, usr: &Path) -> Result<Option<tempfile::TempDir>> {
+    let filter = |body: &[u8]| {
+        filter_gpu_force_drivers(std::str::from_utf8(body).ok()?).map(String::into_bytes)
+    };
+    let mut filtered = Vec::new();
+    let mut confs = read_dracut_confs(etc)?;
+    for (name, body) in &mut confs {
+        if let Some(new) = filter(body) {
+            *body = new;
+            filtered.push(etc.join(name));
+        }
+    }
+    for (name, body) in read_dracut_confs(usr)? {
+        if confs.iter().any(|(n, _)| *n == name) {
+            continue;
+        }
+        if let Some(new) = filter(&body) {
+            filtered.push(usr.join(&name));
+            confs.push((name, new));
+        }
+    }
+    if filtered.is_empty() {
+        return Ok(None);
+    }
+    for path in &filtered {
+        println!(
+            "[phase5] The GPU drivers that {} force-loads stay out of the target's initrd.",
+            path.display()
+        );
+    }
+    let tmp = tempfile::Builder::new()
+        .prefix("bootc-dracut-conf-")
+        .tempdir_in("/var/tmp")
+        .context("failed to create scratch dir for the dracut configuration")?;
+    for (name, body) in confs {
+        let path = tmp.path().join(name);
+        fs::write(&path, body).with_context(|| format!("write {}", path.display()))?;
+    }
+    Ok(Some(tmp))
+}
+
+/// The directory whose filesystem holds the staged initrd.
+fn initrd_dir(initrd_dst: &Path) -> &Path {
+    initrd_dst.parent().unwrap_or(Path::new("/"))
+}
+
+/// Print the space figures that tell a full disk from another cause.
+fn report_rebuild_space(initrd_dst: &Path, size_before: Option<u64>) {
+    let mib = |bytes: Option<u64>| {
+        bytes.map_or("unknown".to_string(), |b| {
+            format!("{} MiB", b / 1024 / 1024)
+        })
+    };
+    let dir = initrd_dir(initrd_dst);
+    // dracut has removed its work files by now, so /var/tmp can have had less.
+    eprintln!(
+        "[phase5] initrd rebuild failed; free space now: /var/tmp {}, {} {}; the initrd was {} \
+         before the rebuild.",
+        mib(get_free_space("/var/tmp").ok()),
+        dir.display(),
+        mib(get_free_space(dir).ok()),
+        mib(size_before),
+    );
+}
+
+/// The error that stops the migration: the cause first, then what it means.
+fn fatal_rebuild_error(cause: anyhow::Error, initrd_dst: &Path) -> anyhow::Error {
+    anyhow!(
+        "{cause:#}. This root needs the ext4 loopback store, and the target's own initrd does \
+         not mount it, so the composefs entry cannot boot without the rebuild. The migration \
+         stopped before it changed the boot entries; the system still boots its current \
+         deployment. If the cause above is a lack of space, free some on /var/tmp (dracut's work \
+         directory) or on {} (the initrd), and run the migration again",
+        initrd_dir(initrd_dst).display()
+    )
 }
 
 #[cfg(test)]
@@ -619,5 +874,206 @@ mod tests {
         let hook_body = std::fs::read_to_string(&hook).unwrap();
         assert!(hook_body.contains("DRACUT EMERGENCY HOOK DIAGNOSTIC DUMP"));
         assert!(hook_body.contains("systemctl status sysroot.mount"));
+    }
+
+    #[test]
+    fn gpu_force_drivers_filter_table() {
+        for (label, conf, expected) in [
+            (
+                "the line of the Universal Blue NVIDIA images",
+                "force_drivers+=\" i915 amdgpu nvidia nvidia_modeset nvidia_uvm nvidia_drm \"\n",
+                Some("force_drivers+=\" \"\n"),
+            ),
+            (
+                "GPU and storage drivers mixed, other lines kept",
+                "# storage\nhostonly=\"no\"\nforce_drivers+=\" nvme nvidia-drm vmd xe \"\nadd_drivers+=\" nvidia \"\n",
+                Some(
+                    "# storage\nhostonly=\"no\"\nforce_drivers+=\" nvme vmd \"\nadd_drivers+=\" nvidia \"\n",
+                ),
+            ),
+            (
+                "other assignment forms",
+                "  force_drivers='nouveau radeon dm_crypt' # nvidia\nforce_drivers+=nvidia\n",
+                Some("  force_drivers='dm_crypt' # nvidia\nforce_drivers+=\n"),
+            ),
+            (
+                "a value over two lines",
+                "force_drivers+=\" nvidia \\\n  nvidia_drm nvme \"\nomit_drivers+=\" nouveau \"\n",
+                Some("force_drivers+=\" \\\n  nvme \"\nomit_drivers+=\" nouveau \"\n"),
+            ),
+            ("no force_drivers", "omit_drivers+=\" nouveau \"\n", None),
+            ("a commented line", "#force_drivers+=\" nvidia \"\n", None),
+            (
+                "storage only",
+                "force_drivers+=\" nvme xen_blkfront \"\n",
+                None,
+            ),
+        ] {
+            assert_eq!(
+                filter_gpu_force_drivers(conf).as_deref(),
+                expected,
+                "{label}"
+            );
+        }
+    }
+
+    /// dracut takes a file in --confdir over the file with the same name in
+    /// /usr/lib/dracut/dracut.conf.d.
+    #[test]
+    fn dracut_confdir_overrides_only_what_the_filter_changes() {
+        const GPU: &str = "force_drivers+=\" nvidia nvme \"\n";
+        const FILTERED: &str = "force_drivers+=\" nvme \"\n";
+        type Files = &'static [(&'static str, &'static str)];
+        let cases: [(&str, Files, Files, Option<Files>); 5] = [
+            (
+                "no GPU entry: dracut keeps its default directories",
+                &[("10-local.conf", "compress=zstd\n")],
+                &[("01-dist.conf", "hostonly=no\n")],
+                None,
+            ),
+            (
+                "a GPU entry in /usr",
+                &[("10-local.conf", "compress=zstd\n"), ("README", GPU)],
+                &[("99-nvidia.conf", GPU), ("01-dist.conf", "hostonly=no\n")],
+                Some(&[
+                    ("10-local.conf", "compress=zstd\n"),
+                    ("99-nvidia.conf", FILTERED),
+                ]),
+            ),
+            (
+                "/etc already overrides the /usr file",
+                &[("99-nvidia.conf", "")],
+                &[("99-nvidia.conf", GPU)],
+                None,
+            ),
+            (
+                "the /etc override of another file stays an override",
+                &[("50-x.conf", "")],
+                &[("50-x.conf", GPU), ("99-nvidia.conf", GPU)],
+                Some(&[("50-x.conf", ""), ("99-nvidia.conf", FILTERED)]),
+            ),
+            (
+                "a GPU entry in /etc",
+                &[("99-nvidia.conf", GPU)],
+                &[],
+                Some(&[("99-nvidia.conf", FILTERED)]),
+            ),
+        ];
+        for (label, etc_files, usr_files, expected) in cases {
+            let root = tempfile::tempdir().unwrap();
+            let (etc, usr) = (root.path().join("etc"), root.path().join("usr"));
+            for (dir, files) in [(&etc, etc_files), (&usr, usr_files)] {
+                // An absent directory is normal: leave it out when empty.
+                for (name, body) in files {
+                    fs::create_dir_all(dir).unwrap();
+                    fs::write(dir.join(name), body).unwrap();
+                }
+            }
+            let confdir = prepare_dracut_confdir(&etc, &usr).unwrap();
+            let got = confdir.map(|dir| {
+                let mut files: Vec<(String, String)> = fs::read_dir(dir.path())
+                    .unwrap()
+                    .map(|e| e.unwrap())
+                    .map(|e| {
+                        (
+                            e.file_name().into_string().unwrap(),
+                            fs::read_to_string(e.path()).unwrap(),
+                        )
+                    })
+                    .collect();
+                files.sort();
+                files
+            });
+            let expected = expected.map(|files| {
+                files
+                    .iter()
+                    .map(|(n, b)| (n.to_string(), b.to_string()))
+                    .collect::<Vec<_>>()
+            });
+            assert_eq!(got, expected, "{label}");
+        }
+    }
+
+    /// `/etc/dracut.conf.d/x.conf -> /dev/null` turns off the /usr file.
+    #[test]
+    fn dracut_confdir_keeps_a_dev_null_mask() {
+        let root = tempfile::tempdir().unwrap();
+        let (etc, usr) = (root.path().join("etc"), root.path().join("usr"));
+        fs::create_dir_all(&etc).unwrap();
+        fs::create_dir_all(&usr).unwrap();
+        std::os::unix::fs::symlink("/dev/null", etc.join("50-x.conf")).unwrap();
+        fs::write(usr.join("50-x.conf"), "compress=zstd\n").unwrap();
+        fs::write(usr.join("99-nvidia.conf"), "force_drivers+=\" nvidia \"\n").unwrap();
+        let confdir = prepare_dracut_confdir(&etc, &usr)
+            .unwrap()
+            .expect("there is a GPU entry");
+        assert_eq!(fs::read(confdir.path().join("50-x.conf")).unwrap(), b"");
+    }
+
+    #[test]
+    fn dracut_stderr_summary_table() {
+        let noise = |n: usize| (0..n).map(|i| format!("noise {i}")).collect::<Vec<_>>();
+        let enospc = "cp: error writing '/var/tmp/x': No space left on device";
+        let fatal = "dracut[F]: Creation of /esp/initrd failed";
+
+        // The lines that matter survive any amount of output after them.
+        let mut early = vec![enospc.to_string(), fatal.to_string()];
+        early.extend(noise(100));
+        // With no such line, the last lines are the best evidence.
+        let plain = noise(100);
+
+        for (label, lines, present, absent) in [
+            ("early cause", early, vec![enospc, fatal], vec!["noise 99"]),
+            (
+                "no cause",
+                plain,
+                vec!["noise 99", "noise 80"],
+                vec!["noise 79"],
+            ),
+        ] {
+            let mut stderr = DracutStderr::default();
+            for line in &lines {
+                stderr.push(line);
+            }
+            let summary = stderr.summary();
+            for text in present {
+                assert!(summary.contains(text), "{label}: {summary}");
+            }
+            for text in absent {
+                assert!(!summary.contains(text), "{label}: {summary}");
+            }
+            // One line: the triage step makes one annotation per line.
+            assert!(!summary.contains('\n'), "{label}: {summary}");
+        }
+
+        // A flood of long lines stays below the 1500-character annotation.
+        let mut stderr = DracutStderr::default();
+        for i in 0..50 {
+            stderr.push(&format!("dracut[E]: {i} {}", "é".repeat(5000)));
+        }
+        assert!(stderr.summary().chars().count() < 1200);
+    }
+
+    #[test]
+    fn failed_dracut_names_its_cause_first() {
+        let err = run_dracut(
+            Command::new("sh")
+                .arg("-c")
+                .arg("echo 'dracut[I]: start' >&2; echo 'dracut[F]: the cause' >&2; exit 3"),
+        )
+        .expect_err("a non-zero exit is an error");
+        let text = format!(
+            "{:#}",
+            fatal_rebuild_error(err, Path::new("/esp/dir/initrd"))
+        );
+
+        let cause = text.find("dracut[F]: the cause").expect(&text);
+        // The advice on space names both filesystems, after the cause.
+        for path in ["/var/tmp", "/esp/dir"] {
+            assert!(text.find(path).expect(&text) > cause, "{text}");
+        }
+        assert!(!text.contains("dracut[I]: start"), "{text}");
+        assert!(!text.contains('\n'), "{text}");
+        run_dracut(&mut Command::new("true")).unwrap();
     }
 }

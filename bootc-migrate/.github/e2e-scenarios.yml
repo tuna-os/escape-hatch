@@ -88,8 +88,11 @@
   allowed_failed_units: nfs-idmapd.service rpc-statd.service nfs-mountd.service systemd-modules-load.service nvidia-cdi-refresh.service nvidia-cdi-refresh.path
   disk_size: 60G
   # Non-gating: this cell failed in every nightly from 2026-12-11 to
-  # 2026-12-22 and in dispatch run 51069946214. The failing check is not
-  # identified yet.
+  # 2026-12-22 and in dispatch run 51069946214. Dispatch run 51230171067
+  # failed in the Phase 5 initrd rebuild; the log line that names the cause
+  # was cut off. The rebuild now leaves out the source's GPU force_drivers,
+  # which is unproven as the fix. The cell stays non-gating until it has
+  # three green nightly runs in a row.
   allow_failure: true
 - name: "bluefin-dx-nvidia-open -> dakota-nvidia (#167 A7)"
   base: ghcr.io/ublue-os/bluefin-dx-nvidia-open:stable
@@ -104,8 +107,11 @@
   allowed_failed_units: nfs-idmapd.service rpc-statd.service nfs-mountd.service systemd-modules-load.service nvidia-cdi-refresh.service nvidia-cdi-refresh.path
   disk_size: 60G
   # Non-gating: this cell failed in every nightly from 2026-12-11 to
-  # 2026-12-22 and in dispatch run 51069946214. The failing check is not
-  # identified yet.
+  # 2026-12-22 and in dispatch run 51069946214. Dispatch run 51230171067
+  # failed in the Phase 5 initrd rebuild; the log line that names the cause
+  # was cut off. The rebuild now leaves out the source's GPU force_drivers,
+  # which is unproven as the fix. The cell stays non-gating until it has
+  # three green nightly runs in a row.
   allow_failure: true
 - name: bluefin LTS -> dakota (systemd-boot + composefs)
   base: ghcr.io/ublue-os/bluefin:lts
