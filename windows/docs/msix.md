@@ -247,7 +247,11 @@ unproven.
    problems".
    - Not run by hand.
    - The update in the VM E2E (`update_check`, off by default): unproven.
-     No run has done it. The run installs version `0.0.2.0` over `0.0.1.0`
+     Run [51313880331](https://github.com/tuna-os/escape-hatch/actions/runs/51313880331)
+     (2026-12-23) failed in the install session, before the update check.
+     Run [51329034694](https://github.com/tuna-os/escape-hatch/actions/runs/51329034694)
+     (2026-12-23), on the branch of PR #723, failed in the uninstall flow.
+     The run installs version `0.0.2.0` over `0.0.1.0`
      from the same bundle. Each package has its own run-only certificate.
      The test closes the app first, so it restarts Windows itself with the
      command that the engine uses. It does not use the restart button.
