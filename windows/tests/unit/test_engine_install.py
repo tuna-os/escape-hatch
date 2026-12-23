@@ -536,7 +536,7 @@ class RequiredResultTests(unittest.TestCase):
         block = source[start:source.index('wootc_result_init "$WOOTC_RESULT_LEDGER"', start)]
         env = dict(GUI_INSTALL='true', RECOVERY_CHECK='false', RESULT_SCENARIO='full-cycle', GUI_FRONTEND='native',
                    NATIVE_UNELEVATED='1', MSIX_PACKAGE='false', STANDARD_USER='false', REPLACE_WINDOWS='false',
-                   REMOVE_WINDOWS='false', WINDOWS_STYLE='on')
+                   REMOVE_WINDOWS='false', WINDOWS_STYLE='on', LUKS_INSTALL='false')
 
         def run(engine):
             script = f"source '{LIB}'\n{block}\necho \"$RESULT_REQUIRED\""

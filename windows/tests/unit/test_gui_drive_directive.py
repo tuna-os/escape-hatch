@@ -131,6 +131,37 @@ class ReplaceWindowsDirectiveTests(unittest.TestCase):
         self.assertEqual(int(result.stdout), json.loads(module.install_directive('native', RUN, DIRECTIVE, IMAGE))['diskSizeGb'])
 
 
+class LuksPassphraseDirectiveTests(unittest.TestCase):
+    """The passphrase lane (#604, run-e2e.sh --luks-passphrase) adds two keys, only on request."""
+    ON = {'WOOTC_E2E_LUKS_PASSPHRASE_INSTALL': '1'}
+
+    def build(self, *args, **extra):
+        env = {k: v for k, v in os.environ.items() if not k.startswith('WOOTC_E2E_')}
+        result = subprocess.run(['python3', str(BUILDER), *args], text=True, capture_output=True, env={**env, **extra})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.strip()
+
+    def directive(self, frontend, **extra):
+        return base64.b64decode(self.build(frontend, RUN, DIRECTIVE, IMAGE, **extra)).decode()
+
+    def test_the_lane_sets_the_encryption_and_the_passphrase_the_runner_types(self):
+        value = json.loads(self.directive('native', **self.ON))
+        typed = self.build('--luks-passphrase')
+        self.assertEqual(value.pop('encryption'), 'luks-passphrase')
+        self.assertEqual(value.pop('luksPassphrase'), typed)
+        # Nothing else of the install changes.
+        self.assertEqual(value, json.loads((FIXTURES / 'directive-install.json').read_text()))
+
+    def test_without_the_variable_the_bytes_are_the_golden(self):
+        golden = (FIXTURES / 'directive-install.json').read_text()
+        self.assertEqual(self.directive('native'), golden)
+        self.assertEqual(self.directive('native', WOOTC_E2E_LUKS_PASSPHRASE_INSTALL='0'), golden)
+        self.assertEqual(self.directive('wails', **self.ON), self.directive('wails'))
+
+    def test_the_passphrase_types_the_same_on_a_us_and_a_german_keyboard(self):
+        self.assertRegex(self.build('--luks-passphrase'), r'\A[a-x0-9]{8,}\Z')
+
+
 class WindowsStyleOffTests(unittest.TestCase):
     """The locale.json cell (#665): Windows-Style Mode stays off, as in the shell's default."""
     CASES = ROOT.parent / '.github/workflows'
