@@ -186,6 +186,8 @@ public sealed class ConsumerConfigurationTests
 
     [Theory]
     [InlineData("linux_user")]
+    [InlineData("root")]
+    [InlineData("nobody")]
     [InlineData("Root")]
     [InlineData("../escape")]
     [InlineData("")]
@@ -435,6 +437,33 @@ public sealed class ConsumerConfigurationTests
         Assert.Contains(reason, model.InstallationBlockedReason);
         Assert.False(model.CanInstall);
         Assert.Throws<InvalidOperationException>(() => model.CreateDraft());
+    }
+
+    // The engine refuses the same names (TestInstallPolicyChecksPrimaryUsername).
+    [Theory]
+    [InlineData("root")]
+    [InlineData("nobody")]
+    [InlineData("daemon")]
+    [InlineData("bin")]
+    [InlineData("sys")]
+    [InlineData("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")] // 33 characters
+    public void PrimaryUsernameThatUseraddWouldRefuseBlocksTheForm(string username)
+    {
+        var model = Complete();
+        model.Username = username;
+        Assert.NotEmpty(model.FormProblem);
+        Assert.False(model.CanInstall);
+    }
+
+    [Theory]
+    [InlineData("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")] // 32 characters
+    [InlineData("alice-")]
+    [InlineData("a--b")]
+    public void PrimaryUsernameThatTheEngineAcceptsPassesTheForm(string username)
+    {
+        var model = Complete();
+        model.Username = username;
+        Assert.Empty(model.FormProblem);
     }
 
     [Fact]
