@@ -184,7 +184,7 @@ func TestPreloadStopsWhenTheSignatureIsRefused(t *testing.T) {
 	savedClient := ociHTTPClient
 	defer func() { ociHTTPClient = savedClient }()
 	ociHTTPClient = func() *http.Client { staged = true; return &http.Client{} }
-	err := preloadAndCheckImageHardware(context.Background(), testImage, customImageSigner{SignedBy: testSigner}, func(ProgressEvent) {})
+	err := preloadAndCheckImage(context.Background(), InstallConfig{ImageRef: testImage, SignedBy: testSigner}, func(ProgressEvent) {})
 	var refusal *customImageError
 	if !errors.As(err, &refusal) || refusal.Kind != "signature" || refusal.Reason != "unsigned" {
 		t.Fatalf("refusal = %+v, err = %v", refusal, err)
