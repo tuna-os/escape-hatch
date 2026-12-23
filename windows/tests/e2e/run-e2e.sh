@@ -5130,6 +5130,17 @@ if [ "$FIRSTBOOT_SETTLED" = true ]; then
         ghcr.io/projectbluefin/dakota:*) phase2_bootc_observe "$IMAGE_REF" ;;
     esac
     if [ "${WOOTC_E2E_ANTICHEAT:-0}" = 1 ]; then anticheat_observe "$IMAGE_REF"; fi
+elif [ "$FIRSTBOOT_EMERGENCY" = true ]; then
+    if [ "${FIRSTBOOT_KERNELS:-0}" -gt 1 ]; then
+        emergency_reason=phase2-emergency-after-restart
+        emergency_text="Linux restarted during its first boot, and that restart failed: it stopped in emergency mode (#112)"
+    else
+        emergency_reason=phase2-emergency
+        emergency_text="Linux stopped in emergency mode during its first boot"
+    fi
+    if [ "${WOOTC_E2E_ANTICHEAT:-0}" = 1 ]; then anticheat_not_observed "$IMAGE_REF" "$emergency_reason"; fi
+    product_fail "$emergency_text; see phase2-agent-silent.txt"
+    exit 1
 elif qga_windows_probe; then
     if [ "${WOOTC_E2E_ANTICHEAT:-0}" = 1 ]; then anticheat_not_observed "$IMAGE_REF" returned-to-windows; fi
     product_fail "Linux restarted during its first boot and the PC came back in Windows (#265)"
