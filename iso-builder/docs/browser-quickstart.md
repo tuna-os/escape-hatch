@@ -38,7 +38,7 @@ image, plus 1.25 GiB, rounded up to whole GB. The app uses the same estimate
 before it downloads (`helper/internal/engine/space.go`).
 
 On a phone, the page does not use these routes and offers no ISO. It says
-that you need a Windows, Mac or Linux PC and a USB stick of 16 GB or larger.
+that you need a Windows, Mac or Linux PC and a USB stick of 32 GB or larger.
 Its button sends the page link to your computer, or copies the link when the
 phone cannot share it. The link opens the page on the same desktop and base.
 
@@ -65,6 +65,14 @@ warning links its published SHA-256 checksum text to that file. Its `prebuilt`
 section stays in the file and is always empty. If the script cannot read the
 releases, the page does not show the app route. Thus the page never links to a
 missing file.
+
+The app links use `latestUrl`, a `releases/latest/download/` address. A new
+Escape Hatch release thus reaches the page without a deploy. The checksum link
+uses `latestChecksumsUrl` for the same reason: a file and its checksums must
+come from the same release. `version`, `size` and `checksumsUrl` describe the
+pinned `url` of each asset. Show them only next to `url`, not next to
+`latestUrl`. If the release is not the one that GitHub marks as latest, the
+script leaves out both latest addresses and the page uses the pinned ones.
 
 tunaos.org reads the same file from its download page, so
 `app/public/_headers` serves it (and `catalog-snapshot.json`) with

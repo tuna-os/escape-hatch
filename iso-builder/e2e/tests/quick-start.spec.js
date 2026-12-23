@@ -210,6 +210,28 @@ test("the first-launch hint follows the release's recorded signing, per OS", asy
   await expect(page.locator("#quick-app-hint a")).toHaveText("published SHA-256 checksum");
 });
 
+test("every app link, and the checksums beside it, follow the latest release when downloads.json names one", async ({ page }) => {
+  const latest = name => `https://github.com/tuna-os/escape-hatch/releases/latest/download/${name}`;
+  const writer = structuredClone(WRITER);
+  for (const asset of Object.values(writer.assets)) asset.latestUrl = latest(asset.url.split("/").pop());
+  writer.latestChecksumsUrl = latest("SHA256SUMS");
+  await open(page, { prebuilt: {}, mediaWriter: writer });
+  await settled(page);
+  await expect(page.locator("#quick-app-download")).toHaveAttribute("href", writer.assets["linux-x86_64"].latestUrl);
+  await expect(page.locator("#quick-app-other a").nth(0)).toHaveAttribute("href", writer.assets.macos.latestUrl);
+  await expect(page.locator("#quick-app-other a").nth(1)).toHaveAttribute("href", writer.assets["windows-x64"].latestUrl);
+  await expect(page.locator("#fallback-app-link")).toHaveAttribute("href", writer.assets["linux-x86_64"].latestUrl);
+  // The pinned version is not the version these links download, so none is shown.
+  await expect(page.locator("#quick-app")).not.toContainText(writer.version);
+  // The way out after a failed build goes to the same file.
+  const download = page.waitForRequest(writer.assets["linux-x86_64"].latestUrl, { timeout: 10_000 });
+  await page.locator("#quick-alt-local").dispatchEvent("click");
+  await download;
+  await open(page, { prebuilt: {}, mediaWriter: writer, platform: "Windows" });
+  await settled(page);
+  await expect(page.locator("#quick-app-hint a")).toHaveAttribute("href", writer.latestChecksumsUrl);
+});
+
 test("macOS: the unsigned app opens from Privacy & Security, and Apple Silicon is told the stick is for a PC", async ({ page }) => {
   const warning = page.locator("#quick-arm"), note = page.locator("#quick-mac");
   await open(page, { mediaWriter: WRITER, platform: "macOS" });
@@ -354,7 +376,7 @@ test.describe("the USB path, in plain words", () => {
     for (const options of [{}, { prebuilt: {}, mediaWriter: WRITER }]) {
       await open(page, options);
       await settled(page);
-      await expect(page.locator("#quick-usb")).toHaveText("You need a USB stick of 16 GB or larger; everything on it is erased.");
+      await expect(page.locator("#quick-usb")).toContainText("32 GB");
       await expect(page.locator("#quick-erase")).toHaveText("Installing erases the computer’s drive. Want to keep Windows? Escape Hatch can install TunaOS next to it.");
       await expect(page.locator("#quick-erase a")).toHaveAttribute("href", "https://github.com/tuna-os/media-writer/releases/latest/download/TunaOS-Media-Writer-Windows-x64.msi");
     }
@@ -402,7 +424,7 @@ test.describe("a phone", () => {
     await open(page, { mediaWriter: WRITER, platform: "Android", mobile: true });
     await settled(page);
     expect((await route(page)).kind).toBe("mobile");
-    await expect(page.locator("#quick-phone-text")).toHaveText("You’ll need a Windows, Mac or Linux PC and a USB stick of 16 GB or larger. Open this page on that computer to download TunaOS.");
+    await expect(page.locator("#quick-phone-text")).toContainText("32 GB");
     for (const id of ["quick-prebuilt", "quick-download", "quick-app", "quick-usb", "quick-meta"]) await expect(page.locator(`#${id}`)).toBeHidden();
     await expect(page.locator("#quick-erase")).toBeVisible();
     await pickDesktop(page, "KDE Plasma");

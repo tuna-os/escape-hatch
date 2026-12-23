@@ -8,6 +8,11 @@ each one from its GHCR image or hands it to Media Writer.
     tagged media-writer-v*, keyed by platform. tuna-os/escape-hatch is asked
     first; until it has published one, the releases tuna-os/iso-builder made
     before the move are used, so the page never loses its app route.
+    `version`, `size`, `signed` and `checksumsUrl` describe `url`, which is
+    pinned to that release. `latestUrl` and `latestChecksumsUrl` follow
+    releases/latest, so a release published after this deploy reaches the
+    page; never show `version` or `size` next to them. They are left out when
+    that release is not the one GitHub marks as latest.
 
 A release list that cannot be read leaves the app out and prints a GitHub
 Actions warning: the page then offers fewer routes, never a dead link.
@@ -23,6 +28,8 @@ import urllib.request
 
 RELEASES_URL = "https://api.github.com/repos/tuna-os/escape-hatch/releases?per_page=30"
 RELEASE_HOST = "https://github.com/tuna-os/escape-hatch/releases/download/"
+LATEST_RELEASE_URL = "https://api.github.com/repos/tuna-os/escape-hatch/releases/latest"
+LATEST_HOST = "https://github.com/tuna-os/escape-hatch/releases/latest/download/"
 # Searched in order; the first source with a usable release wins.
 RELEASE_SOURCES = (
     (RELEASES_URL, RELEASE_HOST),
@@ -40,6 +47,7 @@ MEDIA_WRITER_ASSETS = {
 # without a warning; anything else (absent, adhoc, unsigned) shows the
 # first-launch hint on the page.
 SIGNING_ASSET = "signing.json"
+CHECKSUMS_ASSET = "SHA256SUMS"
 TRUSTED_SIGNING = {"developer-id-notarized", "authenticode"}
 
 
@@ -63,7 +71,7 @@ def media_writer_from_releases(releases: list, fetch=fetch_json, host: str = REL
                 continue
             if asset.get("name") == SIGNING_ASSET:
                 signing_url = url
-            elif asset.get("name") == "SHA256SUMS":
+            elif asset.get("name") == CHECKSUMS_ASSET:
                 checksums_url = url
             elif key := MEDIA_WRITER_ASSETS.get(asset.get("name")):
                 assets[key] = {"url": url, "size": asset.get("size")}
@@ -85,6 +93,20 @@ def media_writer_from_releases(releases: list, fetch=fetch_json, host: str = REL
     return None
 
 
+def add_latest_urls(writer: dict, latest: dict) -> None:
+    # releases/latest covers the whole repository, which also releases other
+    # tools: on one of those, every latest link would be a 404.
+    tag = f"media-writer-v{writer['version']}"
+    if latest.get("tag_name") != tag:
+        print(f"::warning::releases/latest is {latest.get('tag_name')}, not {tag}; app links stay on {tag}")
+        return
+    for name, key in MEDIA_WRITER_ASSETS.items():
+        if key in writer["assets"]:
+            writer["assets"][key]["latestUrl"] = LATEST_HOST + name
+    if writer["checksumsUrl"]:
+        writer["latestChecksumsUrl"] = LATEST_HOST + CHECKSUMS_ASSET
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out", default="app/public/downloads.json")
@@ -99,14 +121,21 @@ def main() -> int:
         "prebuilt": {},
         "mediaWriter": None,
     }
+    token = os.environ.get("GITHUB_TOKEN")
     for url, host in sources:
         try:
-            writer = media_writer_from_releases(fetch_json(url, os.environ.get("GITHUB_TOKEN")), host=host)
+            writer = media_writer_from_releases(fetch_json(url, token), host=host)
         except Exception as error:  # noqa: BLE001
             print(f"::warning::release list {url} unavailable ({error})")
             continue
         if writer:
             doc["mediaWriter"], doc["sources"]["mediaWriter"] = writer, url
+            # A release from before the move is not in releases/latest.
+            if host == RELEASE_HOST:
+                try:
+                    add_latest_urls(writer, fetch_json(LATEST_RELEASE_URL, token))
+                except Exception as error:  # noqa: BLE001 - the pinned links still work
+                    print(f"::warning::latest release unreadable ({error}); app links stay on the pinned release")
             break
     if doc["mediaWriter"] is None:
         print("::warning::no Media Writer release found; the download page offers no Media Writer app")

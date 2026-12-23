@@ -33,6 +33,63 @@ def run_main(tmp_path, monkeypatch, lists):
     return gen.json.loads(out.read_text())
 
 
+def generate(tmp_path, monkeypatch, releases, latest, old=()):
+    """Run main() and return its mediaWriter block; `latest` answers releases/latest."""
+    (new_url, _), (old_url, _) = gen.RELEASE_SOURCES
+    answers = {new_url: releases, old_url: list(old), gen.LATEST_RELEASE_URL: latest}
+
+    def fetch(url, token=None):
+        if isinstance(answers[url], Exception):
+            raise answers[url]
+        return answers[url]
+    out = tmp_path / "downloads.json"
+    monkeypatch.setattr(gen, "fetch_json", fetch)
+    monkeypatch.setattr(gen.sys, "argv", ["generate-downloads.py", "--out", str(out)])
+    assert gen.main() == 0
+    return gen.json.loads(out.read_text())["mediaWriter"]
+
+
+def test_latest_links_follow_new_releases_and_version_stays_with_the_pinned_url(tmp_path, monkeypatch):
+    newest = release("media-writer-v1.2.0", [*gen.MEDIA_WRITER_ASSETS, "SHA256SUMS"])
+    writer = generate(tmp_path, monkeypatch, [release("native-v5", ["x.zip"]), newest], newest)
+    latest = "https://github.com/tuna-os/escape-hatch/releases/latest/download/"
+    assert set(writer["assets"]) == set(gen.MEDIA_WRITER_ASSETS.values())
+    for name, key in gen.MEDIA_WRITER_ASSETS.items():
+        asset = writer["assets"][key]
+        assert asset["latestUrl"] == latest + name
+        # The version names the release of `url`, so the two cannot disagree.
+        assert asset["url"].endswith(f"/releases/download/media-writer-v{writer['version']}/{name}")
+    # The checksums must come from the same release as the file they verify.
+    assert writer["latestChecksumsUrl"] == latest + "SHA256SUMS"
+    assert writer["checksumsUrl"].endswith("/releases/download/media-writer-v1.2.0/SHA256SUMS")
+
+
+def test_no_latest_checksums_link_when_the_release_has_no_checksums(tmp_path, monkeypatch):
+    newest = release("media-writer-v1.2.0", ["TunaOS-Media-Writer-macOS.dmg"])
+    writer = generate(tmp_path, monkeypatch, [newest], newest)
+    assert "latestUrl" in writer["assets"]["macos"]
+    assert "latestChecksumsUrl" not in writer
+
+
+def test_no_latest_link_unless_github_latest_is_the_chosen_release(tmp_path, monkeypatch, capsys):
+    # releases/latest is repository-wide: on another release the link is a 404.
+    newest = release("media-writer-v1.2.0", ["TunaOS-Media-Writer-macOS.dmg", "SHA256SUMS"])
+    for latest in (release("bootc-migrate-v5", ["x.zip"]), OSError("503")):
+        writer = generate(tmp_path, monkeypatch, [newest], latest)
+        assert "latestUrl" not in writer["assets"]["macos"]
+        assert "latestChecksumsUrl" not in writer
+        assert writer["assets"]["macos"]["url"] == newest["assets"][0]["browser_download_url"]
+        assert "::warning::" in capsys.readouterr().out
+
+
+def test_a_release_from_before_the_move_gets_no_latest_link(tmp_path, monkeypatch):
+    # Same tag in both repositories: the latest link would leave the chosen one.
+    old = release("media-writer-v0.2.0", ["TunaOS-Media-Writer-macOS.dmg"], repo="iso-builder")
+    writer = generate(tmp_path, monkeypatch, [], release("media-writer-v0.2.0", []), old=[old])
+    assert writer["version"] == "0.2.0"
+    assert "latestUrl" not in writer["assets"]["macos"]
+
+
 def test_legacy_iso_builder_release_is_used_until_the_monorepo_publishes(tmp_path, monkeypatch):
     (new_url, _), (old_url, _) = gen.RELEASE_SOURCES
     old = [release("media-writer-v0.2.0", ["TunaOS-Media-Writer-macOS.dmg"], repo="iso-builder")]

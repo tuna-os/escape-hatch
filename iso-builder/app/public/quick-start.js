@@ -68,7 +68,7 @@
   loaded.then(() => {
     const asset = appAsset();
     if (!asset || !$q('fallback-app')) return;
-    Object.assign($q('fallback-app-link'), { href: asset.url, textContent: `${APP_NAME} for ${OS_NAMES[OS.id]}` });
+    Object.assign($q('fallback-app-link'), { href: appUrl(asset), textContent: `${APP_NAME} for ${OS_NAMES[OS.id]}` });
     $q('fallback-app').hidden = false;
   });
   $q('quick-back').hidden = !offered;
@@ -174,6 +174,13 @@
   const installerForLeaf = (leaf) => leaf ? globalThis.TboxWriteMedium?.installerForEntry?.(leaf.entry) ?? null : null;
   const prebuiltFor = (leaf) => leaf && downloads.prebuilt[`${leaf.entry.target.variant}-${leaf.entry.target.flavor}`];
   function appAsset() { return (OS.asset && downloads.mediaWriter?.assets?.[OS.asset]) || null; }
+  // latestUrl follows new releases between deploys. downloads.json's version
+  // and size describe the pinned url, so do not show them next to this link.
+  function appUrl(asset) { return asset.latestUrl || asset.url; }
+  // The checksums of the release appUrl() downloads, never of another one.
+  function appChecksumsUrl() {
+    return downloads.mediaWriter?.latestChecksumsUrl || downloads.mediaWriter?.checksumsUrl;
+  }
   // tunaos-media-writer:// links open the app from 0.2.0 on; an older app
   // registers no handler, and the browser drops the link without a word.
   const DEEP_LINK_SINCE = [0, 2, 0];
@@ -245,7 +252,7 @@
     other.append('Also for ');
     rest.forEach(([key, value], index) => {
       if (index) other.append(' · ');
-      const link = Object.assign(document.createElement('a'), { href: value.url, textContent: assetLabel(key) });
+      const link = Object.assign(document.createElement('a'), { href: appUrl(value), textContent: assetLabel(key) });
       other.append(link);
     });
     if (asset) other.append('.');
@@ -406,7 +413,7 @@
     $q('quick-app-title').hidden = primary;
     if (primary) $q('quick-app-reason').textContent = qualified(leaf) && legacyBlockReason() ? legacyBlockReason() : 'This one can’t be built in a browser yet.';
     $q('quick-app-download').textContent = `Get ${APP_NAME} for ${OS_NAMES[OS.id]}`;
-    $q('quick-app-download').href = asset.url;
+    $q('quick-app-download').href = appUrl(asset);
     const links = appOpensLinks();
     $q('quick-app-links').hidden = !leaf;
     $q('quick-app-open').hidden = !links;
@@ -421,9 +428,9 @@
     const hintElement = $q('quick-app-hint');
     const checksumText = 'published SHA-256 checksum';
     const hintParts = hint.split(checksumText);
-    if (OS.id === 'windows' && downloads.mediaWriter?.checksumsUrl && hintParts.length === 2) {
+    if (OS.id === 'windows' && appChecksumsUrl() && hintParts.length === 2) {
       const checksumLink = Object.assign(document.createElement('a'), {
-        href: downloads.mediaWriter.checksumsUrl,
+        href: appChecksumsUrl(),
         textContent: checksumText,
       });
       hintElement.replaceChildren(hintParts[0], checksumLink, hintParts[1]);
@@ -614,7 +621,7 @@
 
   function buildOnComputer() {
     const asset = appAsset();
-    if (asset) { location.assign(asset.url); return; }
+    if (asset) { location.assign(appUrl(asset)); return; }
     leaveQuick();
     renderFallbackCard(currentOp, 'Build this image on your own computer.');
     $q('fallbackcard').scrollIntoView({ block: 'start' });
