@@ -119,6 +119,9 @@ REMOVE_WINDOWS=false
 # Let the first MokManager countdown run out (#286): see lib/mok.sh.
 MOK_MISS_FIRST=false
 [ "${WOOTC_E2E_MOK_MISS_FIRST:-0}" = 1 ] && MOK_MISS_FIRST=true
+# Install with `wootc-engine.exe install`, not through the shell (#212):
+# see lib/engine-install.sh.
+ENGINE_INSTALL=false
 # Install from a standard account with an administrator's password:
 # see lib/standard-user.sh.
 STANDARD_USER=false
@@ -145,6 +148,7 @@ for arg in "$@"; do
         --uninstall-check) WOOTC_E2E_UNINSTALL=1 ;;  # after Windows returns: prove leaving works
         --replace-windows) REPLACE_WINDOWS=true ;;  # #35 stage 1: make room after C:, then give it back
         --remove-windows) REMOVE_WINDOWS=true ;;  # #35 stage 4: after stage 3, delete Windows; the run ends in Linux
+        --engine-install) ENGINE_INSTALL=true ;;  # with --gui-install: run the engine's install command on a custom image, without the shell
         --mok-miss-first) MOK_MISS_FIRST=true ;;  # #286: let the first MokManager countdown run out, then recover (from Windows, or from Linux on a Fedora-signed kernel)
         --msix-package) MSIX_PACKAGE=true ;;  # install the dev-signed MSIX, not the preview installer; run checklist items 4, 5 and 7
         --msix-update) MSIX_UPDATE=true ;;  # with --msix-package: update the armed app to a higher version; run checklist item 8
@@ -187,6 +191,11 @@ case "$WINDOWS_STYLE" in
     *) echo "[FAIL] WOOTC_E2E_WINDOWS_STYLE must be on or off (got '$WINDOWS_STYLE')" >&2; exit 2 ;;
 esac
 export WOOTC_E2E_WINDOWS_STYLE="$WINDOWS_STYLE" WOOTC_E2E_WINDOWS_LANGUAGE="$WINDOWS_LANGUAGE"
+if [ "$ENGINE_INSTALL" = true ]; then
+    # shellcheck source=tests/e2e/lib/engine-install.sh
+    source "$SCRIPT_DIR/lib/engine-install.sh"
+    engine_install_options_valid || exit 2
+fi
 # The Phase-3 rung is intentionally destructive only to a dedicated blank
 # disk. Make the command-line contract self-contained: `--phase3` must create
 # that disk unless the caller explicitly chose another size. Previously only a
@@ -431,6 +440,8 @@ if [ "$GUI_INSTALL" = true ] && [ "$RECOVERY_CHECK" = false ] && [ "$RESULT_SCEN
             RESULT_REQUIRED="$RESULT_REQUIRED,linux-room-returned"
         fi
     fi
+    # No shell runs in the engine-install lane, so it proves none of the above.
+    if [ "$ENGINE_INSTALL" = true ]; then RESULT_REQUIRED="$ENGINE_INSTALL_RESULTS"; fi
 fi
 # The BitLocker cell boots Phase 2 twice: the bridge unlocks C: on every boot,
 # and a key that does not survive the first shutdown is invisible to one boot
@@ -3194,6 +3205,33 @@ Write-Output ("root-disk=" + ($disks -join ","))' 2>/dev/null | tr -d '\r' || tr
     exit 0
 }
 
+# PowerShell that stages C:\wootc: its directory, the status CLI and the signed
+# boot artifacts. The caller sets $ErrorActionPreference.
+gui_phase1_files_ps() {
+    cat <<'PS'
+. "\\host.lan\Data\state-trust.ps1"
+Initialize-WootcStateDirectory -Path C:\wootc
+New-Item -ItemType Directory -Force -Path C:\wootc\install | Out-Null
+. "\\host.lan\Data\stage-status-cli.ps1"
+Copy-WootcStatusCLI -SourceDirectory "\\host.lan\Data" -Destination "C:\wootc\wootc.exe"
+foreach ($f in "deployer-vmlinuz","deployer-initramfs.img","shimx64.efi","grubx64.efi","mmx64.efi","wubildr.efi","mirror.txt","SHA256SUMS","SHA256SUMS.sig","shim-authorities.json") { if (Test-Path "\\host.lan\Data\$f") { Copy-Item "\\host.lan\Data\$f" "C:\wootc\install\$f" -Force } }
+PS
+}
+
+# After the return: the first-boot summary, in the app that this run drove.
+first_boot_summary_check() {
+    step "Verifying the real Windows control-panel first-boot summary..."
+    if [ "$ENGINE_INSTALL" = true ]; then
+        info "Not run: the engine-install lane opens no shell, so it says nothing about this summary"
+    elif native_proof_enabled; then
+        native_proof_capture_return || { capture_vm_diagnostics; exit 1; }
+    elif [ "$GUI_FRONTEND" = native ]; then
+        native_summary_capture || { capture_vm_diagnostics; exit 1; }
+    else
+        verify_oem_native_summary || { capture_vm_diagnostics; exit 1; }
+    fi
+}
+
 gui_install_arm() {
     # A standard-account run first signs in to that account (seed and install are its).
     if [ "$STANDARD_USER" = true ]; then standard_user_arm; fi
@@ -3254,6 +3292,12 @@ gui_install_arm() {
     # makes the volume for Linux from free space on C: (#232).
     gui_bitlocker_prepare_storage || { capture_vm_diagnostics; exit 1; }
 
+    if [ "$ENGINE_INSTALL" = true ]; then
+        gui_native_stage_package || { capture_vm_diagnostics; exit 1; }
+        engine_install_arm || { capture_vm_diagnostics; exit 1; }
+        return 0
+    fi
+
     # What launch-gui.cmd starts. The native shell must run from its protected
     # package (ProtectedPackage refuses any other location), so its path is
     # computed in the guest from the same Program Files root its install used.
@@ -3282,12 +3326,7 @@ Set-Content -LiteralPath "$probeDir\shell-environment.request" -Value "capture" 
     fi
 
     qga_powershell '$ErrorActionPreference = "Stop"
-. "\\host.lan\Data\state-trust.ps1"
-Initialize-WootcStateDirectory -Path C:\wootc
-New-Item -ItemType Directory -Force -Path C:\wootc\install | Out-Null
-. "\\host.lan\Data\stage-status-cli.ps1"
-Copy-WootcStatusCLI -SourceDirectory "\\host.lan\Data" -Destination "C:\wootc\wootc.exe"
-foreach ($f in "deployer-vmlinuz","deployer-initramfs.img","shimx64.efi","grubx64.efi","mmx64.efi","wubildr.efi","mirror.txt","SHA256SUMS","SHA256SUMS.sig","shim-authorities.json") { if (Test-Path "\\host.lan\Data\$f") { Copy-Item "\\host.lan\Data\$f" "C:\wootc\install\$f" -Force } }
+'"$(gui_phase1_files_ps)"'
 Remove-Item C:\wootc\e2e-drive.json,C:\wootc\e2e-drive-state.json,C:\wootc\e2e-ready.json -Force -ErrorAction SilentlyContinue
 '"$(gui_native_exit_record_clear_ps)"'
 '"$(gui_storage_stage_ps)"'
@@ -5972,14 +6011,7 @@ else
         product_fail "wootc.exe status did not report healthy after Phase-2 first boot (got: '$_state_raw')"
     fi
 
-    step "Verifying the real Windows control-panel first-boot summary..."
-    if native_proof_enabled; then
-        native_proof_capture_return || { capture_vm_diagnostics; exit 1; }
-    elif [ "$GUI_FRONTEND" = native ]; then
-        native_summary_capture || { capture_vm_diagnostics; exit 1; }
-    else
-        verify_oem_native_summary || { capture_vm_diagnostics; exit 1; }
-    fi
+    first_boot_summary_check
 
     # BitLocker cell: the bridge must unlock C: again on the next boot, with
     # the recovery key it sealed to this machine (#279). The verdict is the
