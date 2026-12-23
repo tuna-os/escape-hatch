@@ -1428,7 +1428,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         switch (id)
         {
             case "CloseWindow": Close(); return false;
-            case "Reinstall":
+            case "Reinstall" or "ResumeInstall":
                 if (logonRoute is not null)
                 {
                     // No engine is connected on the logon route: take today's flow.
@@ -1451,7 +1451,9 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         }
         var gate = maintenanceGate;
         if (gate is null || gate.State != MaintenanceGateState.Observed) return false;
-        var plan = id == "UninstallLinux" && gate.Info is { } installed
+        // A choice that the screen does not offer is hidden and unchecked, so
+        // the Recovery screen's Remove keeps the Linux data, as the legacy one did.
+        var plan = id is "UninstallLinux" or "RemoveLinux" && gate.Info is { } installed
             ? MaintenanceText.UninstallPlan(installed, DeleteLinuxData.IsChecked == true,
                 giveBack: GiveSpaceBack.IsChecked == true && GiveSpaceBack.Visibility == Visibility.Visible,
                 removeLinux: RemoveMovedLinux.IsChecked == true && RemoveMovedLinux.Visibility == Visibility.Visible)
@@ -1459,8 +1461,6 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         {
             Action = id switch
             {
-                // The Recovery screen's Remove keeps the Linux data, as the legacy one did.
-                "RemoveLinux" => MaintenanceActions.Uninstall,
                 "KeepWindowsOnly" => MaintenanceActions.RestoreWindowsBoot,
                 "RepairBoot" => MaintenanceActions.RepairBoot,
                 "TryAgain" => MaintenanceActions.TryAgain,
@@ -1557,8 +1557,8 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         var observed = controller.Snapshot;
         StartupObservations.Text = observed is null ? "No authenticated startup observations" :
             $"Running: {observed.Status.Running}; Existing: {observed.Status.Existing}; Lifecycle: {observed.LastRun?.State ?? ""}; Recovery: {observed.Recovery?.Verdict ?? ""}; Install: {observed.InstallRecovery?.Class ?? ""}";
-        // The engine's own text for the interrupted attempt. No action runs
-        // from this preview; the safe actions need the install route.
+        // The engine's own text for the interrupted attempt. The maintenance
+        // panel below it offers the engine's safe actions (#610).
         var interrupted = controller.Connection == ConnectionState.Ready && controller.Route == StartupRoute.Interrupted ? observed?.InstallRecovery : null;
         InstallRecoveryText.Text = interrupted is null ? "" : $"{interrupted.Title} {interrupted.Message}";
         InstallRecoveryText.Visibility = interrupted is null ? Visibility.Collapsed : Visibility.Visible;
