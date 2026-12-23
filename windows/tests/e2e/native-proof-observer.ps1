@@ -8,9 +8,12 @@ Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,System.Drawing,Syste
 Add-Type @'
 using System;
 using System.Runtime.InteropServices;
+using System.Text;
 public static class NativeProofDesktop {
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr window, StringBuilder text, int size);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr window, StringBuilder text, int size);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int command);
     [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
@@ -29,6 +32,17 @@ function Get-ScrollPercent($Journey, $Try) {
     if ($Journey -in 'windows-return','first-boot-continue') { return [double]$step }
     return [double](100 - $step)
 }
+# Names the window that is in front instead of the app. A process ID alone says
+# nothing after the run, when the VM is gone. One line, bounded: the harness
+# prints at most 300 characters of the state.
+function Get-ForegroundText($ForegroundProcess, $Class, $Title) {
+    $name = (Get-Process -Id $ForegroundProcess -ErrorAction SilentlyContinue).ProcessName
+    $parts = foreach ($part in $name, $Class, $Title) {
+        $line = "$part" -replace '[\x00-\x1f]+', ' '
+        $line.Substring(0, [Math]::Min(50, $line.Length))
+    }
+    return "foreground pid $ForegroundProcess '$($parts[0])', class '$($parts[1])', title '$($parts[2])'"
+}
 function Observe($Journey, $Required) {
     $processes = @(Get-Process -Name Wootc.Shell -ErrorAction SilentlyContinue)
     if ($processes.Count -ne 1) { $script:why = "shell processes: $($processes.Count)"; return $false }
@@ -42,8 +56,13 @@ function Observe($Journey, $Required) {
     if ($process.MainWindowHandle -eq [IntPtr]::Zero) { $script:why = 'shell has no main window'; return $false }
     [NativeProofDesktop]::ShowWindow($process.MainWindowHandle, 3) | Out-Null
     [uint32]$foregroundProcess = 0
-    [NativeProofDesktop]::GetWindowThreadProcessId([NativeProofDesktop]::GetForegroundWindow(), [ref]$foregroundProcess) | Out-Null
+    $foreground = [NativeProofDesktop]::GetForegroundWindow()
+    [NativeProofDesktop]::GetWindowThreadProcessId($foreground, [ref]$foregroundProcess) | Out-Null
     if ($foregroundProcess -ne $process.Id) {
+        $class = New-Object Text.StringBuilder 256
+        $title = New-Object Text.StringBuilder 256
+        [NativeProofDesktop]::GetClassName($foreground, $class, $class.Capacity) | Out-Null
+        [NativeProofDesktop]::GetWindowText($foreground, $title, $title.Capacity) | Out-Null
         if ($Mode -in 'return','continue') {
             # #276: the logon task, not this session's input, opened the app,
             # so Windows can refuse to bring it forward. One Alt press gives
@@ -54,7 +73,7 @@ function Observe($Journey, $Required) {
             [NativeProofDesktop]::keybd_event(0x12, 0, 2, [UIntPtr]::Zero)
         }
         [NativeProofDesktop]::SetForegroundWindow($process.MainWindowHandle) | Out-Null
-        $script:why = "not in front (foreground pid $foregroundProcess, shell $($process.Id))"; return $false
+        $script:why = "not in front ($(Get-ForegroundText $foregroundProcess $class $title); shell $($process.Id))"; return $false
     }
     $controls = New-Object Collections.Generic.List[object]
     $elements = @{}

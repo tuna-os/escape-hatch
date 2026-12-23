@@ -174,5 +174,35 @@ class ObserverScrollTests(unittest.TestCase):
                 self.assertEqual(percents[11:], percents[:11])
 
 
+@unittest.skipUnless(PWSH, 'pwsh not installed')
+class ObserverForegroundTests(unittest.TestCase):
+    """A bare process ID says nothing once the VM is gone: name the window."""
+
+    def describe(self, call):
+        source = (ROOT / 'tests/e2e/native-proof-observer.ps1').read_text()
+        function = re.search(r'^function Get-ForegroundText.*?^}', source, re.M | re.S)
+        self.assertIsNotNone(function, 'the observer does not describe the window in front')
+        script = "$ErrorActionPreference = 'Stop'\n" + function[0] + '\n' + call + '\nexit 0'
+        return subprocess.check_output([PWSH, '-NoProfile', '-Command', script], text=True).rstrip('\n')
+
+    def test_the_window_in_front_is_named_by_process_class_and_title(self):
+        text = self.describe("Get-ForegroundText $PID 'BlockerClass' 'Blocker title'; (Get-Process -Id $PID).ProcessName; $PID")
+        text, name, pid = text.split('\n')
+        for part in (name, pid, 'BlockerClass', 'Blocker title'):
+            self.assertIn(part, text)
+
+    def test_a_process_that_is_gone_still_leaves_its_window(self):
+        text = self.describe("Get-ForegroundText ([uint32]2147483646) 'BlockerClass' ''")
+        self.assertIn('2147483646', text)
+        self.assertIn('BlockerClass', text)
+
+    def test_the_text_is_one_short_line(self):
+        # The harness prints at most 300 characters of the observer's state.
+        text = self.describe("Get-ForegroundText $PID ('c' * 256) (\"a`r`nb\" + ('t' * 5000))")
+        self.assertNotIn('\n', text)
+        self.assertNotIn('\r', text)
+        self.assertLess(len(text), 220)
+
+
 if __name__ == '__main__':
     unittest.main()
