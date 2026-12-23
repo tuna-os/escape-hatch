@@ -1,0 +1,164 @@
+# Changes in tuna-os/iso-builder since the import
+
+This tree was imported from tuna-os/iso-builder at `b5b78ae`, which is
+`b7774cf` (#697) on its `main` plus the move commit (#698). That repository kept
+merging changes. This page lists each one, up to `ad1fb3b` (#826), compared on
+2026-12-23. Numbers without a repository name are pull requests of
+tuna-os/iso-builder.
+
+| Status | Meaning |
+|---|---|
+| ported | The change, or an equal one, is in this repository. |
+| to port | It is missing here and belongs here. A later pull request brings it. |
+| not needed | It must not come here. The reason is in the table. |
+| deferred | It waits for something else. The reason is in the table. |
+
+Rules for each port:
+
+- Do not copy catalog files or `worker/cors-shim.js` from the old repository.
+  The versions here are newer: they hold targets back and allow
+  `razorfinos-org`.
+- Keep `scripts/hold-targets.py`, `scripts/held-targets.json` and the receipt
+  producer names.
+- Change the status in this page in the same pull request.
+
+## Port these first
+
+1. **#770, then #772.** `app/public/write-medium.js` here calls
+   `tboxWriteMedium({ ref, … }, write, progress)` and reads `bytesWritten`. The
+   engine that `native/go.mod` pins takes `(ref, opts, sink)` and returns
+   `totalSize`. The catalog here pins an installer image for
+   `bonito:tuna:linux/amd64`, so that route calls the engine in a way it does
+   not accept. This comes from reading both sources. It was not run in a
+   browser with the real image.
+2. **#735 and #736.** The macOS VM console here accepts a WebSocket from any
+   web page, and the guest SSH port listens on every host interface.
+3. **#826.** The layer cache turns itself off for large images when Chromium
+   caps the free space it reports.
+4. **#781 and #721.** The response headers, and wrangler from the lockfiles.
+
+## The page and the browser engine
+
+| Change | Status | Note |
+|---|---|---|
+| #813 ask for a 32 GB USB stick | ported | With this page. |
+| #814 link the app to the latest Escape Hatch release | ported | With this page. Adapted: the page here also links `SHA256SUMS`, so `latestChecksumsUrl` keeps the file and its checksums on one release. The aarch64 Flatpak keeps its pinned link, because a release can leave it out. A full Windows release here can also become `releases/latest`, so the deploy script leaves out the latest links unless `latest` is the chosen app release. |
+| #808 read releases from the renamed repository | ported | tuna-os/escape-hatch#466. The fallback to old tuna-os/iso-builder releases stays here. |
+| #770 align write-medium with tacklebox v0.2.0 | to port | See "Port these first". |
+| #772 keep the legacy build off for pinned cells, report stream storage limits | to port | After #770. |
+| #786 pin verified installer images, keep the old ISO build as a labelled fallback | to port | Only the fallback in the page. `scripts/carry-installer-pins.py` and `scripts/start-strict-runs.py` are the pin tooling here: compare them with `scripts/pin-installer-images.py` before you bring any of it. |
+| #781 response headers (CSP) and the inline quick-init script in a file | to port | `app/public/_headers` here has only the two CORS rules. |
+| #826 keep the layer cache on when Chromium caps the reported free space | to port | `app/public/layercache.js`. |
+| #783 `catalog.js` | to port | Module split of `app.js`. Port the split in order, after #770 and #772. |
+| #785 `image-ref.js` | to port | Module split. |
+| #788 `relay.js` | to port | Module split. |
+| #789 `iso-output.js` | to port | Module split. |
+| #791 `wasm-engine.js` | to port | Module split. |
+| #793 `package-search.js` | to port | Module split. |
+| #794 `ddi.js` | to port | Module split. |
+| #796 `share-url.js` | to port | Module split. |
+| #797 `operation-state.js` | to port | Module split. |
+| #798 `verify-catalog.py` reads the builder configuration, not `app.js` | to port | After the module split. |
+| #800 the native catalog test does not read `app.js` | to port | After the module split. |
+| #343 LZ4 compression choice | deferred | Not merged: tuna-os/escape-hatch#668 records it as an open draft. Look at it again when it is finished. |
+
+## Catalog
+
+| Change | Status | Note |
+|---|---|---|
+| #656 periodic catalog sync | not needed | `iso-builder-catalog-refresh.yml` refreshes the catalog here. The snapshot here is newer. |
+| #723 add `marlin:pantheon` | not needed | The catalog and `e2e/editions.json` here have it. |
+| #787 pin the `albacore:gnome` installer image | not needed | `scripts/held-targets.json` holds this target back. The pin must come from the tooling here after the hold ends. |
+| #817 pin the `bonito:tuna` installer image | ported | tuna-os/escape-hatch#570. |
+
+## Deploy, CI and the strict guest
+
+| Change | Status | Note |
+|---|---|---|
+| #721 run wrangler from the lockfiles | to port | The deploy job here uses `wrangler-action` with `wranglerVersion: "4"`. |
+| #720 run the relay worker tests and gate the deploy on them | to port | No workflow here runs `worker/*.test.js` or `tests/*.test.cjs` directly. |
+| #722 report-only clone-report job | to port | The recipe and the script are here. The job is not. |
+| #738 test the `safedrives` module, start the Go jobs on its changes | to port | No workflow here runs its tests. |
+| #779 `safedrives` vet and tests on each native OS | to port | With #738. |
+| #725 weekly govulncheck, Go 1.27.4 | to port | Only the scan of `iso-builder/native`. `govulncheck.yml` here scans `helper` and `windows/app`, and Go is newer. |
+| #765 save caches only on `main` | to port | Only the Playwright browser cache. tuna-os/escape-hatch#365 did the Go caches. |
+| #711 reclaim more hosted disk, warn when a large ISO does not fit | to port | Port #711, #771, #774, #775 and #780 as one group: each one changes the one before. |
+| #771 verify the strict ISO without a second copy | to port | Disk group. |
+| #774 reclaim and check disk in strict-reuse | to port | Disk group. |
+| #775 fail fast when a hosted runner lacks disk | to port | Disk group. |
+| #780 consume the ISO while splitting it | to port | Disk group. |
+| #784 failure summary at the end of a failed job | to port | |
+| #825 show the real build error in that summary, record the 2026-12-22 sweep | to port | Only the summary fix, with #784. The sweep record belongs to the old repository. |
+| #806 dated full-matrix result table, bounded guest check | to port | |
+| #816 report cancelled sweeps and catalog-gated editions | to port | After #806. |
+| #790 check the published live overlay for every target | to port | `builder.spec.js` here checks only targets that pin an overlay. |
+| #801 report unpinned installs in privileged jobs | to port | Compare with tuna-os/escape-hatch#572 and #646 first: they pin some of the same installs. |
+| #804 enforce hashed installs in privileged jobs | to port | With #801. |
+| #782 Auto-QA tuning policy | deferred | The policy names the checks of the old repository. A maintainer must decide if this repository wants one. |
+| #745 remove Cloudflare R2 from the workflows | ported | tuna-os/escape-hatch#201. |
+| #760 remove the STE prose linter | ported | tuna-os/escape-hatch#289. |
+| #706 untrack Python bytecode | ported | tuna-os/escape-hatch#67. |
+| #824 remove the deploy job | not needed | It makes this repository the only deployer, so the job here must stay. |
+
+## Strict harness
+
+#724 moved the strict harness from tuna-os/tunaOS into the old repository. The
+workflows here still check it out from tuna-os/tunaOS at a pinned commit. Port
+#724 and its later fixes together, and compare them with tunaOS `main` first.
+
+| Change | Status | Note |
+|---|---|---|
+| #724 move the harness, fix the Pantheon welcome subtitle | to port | |
+| #726 accept misread slashes in the summary target | to port | With #724. |
+| #731 read the Pantheon erase warning like the target card | to port | With #724. |
+| #732 accept the 34px Install label of Pantheon | to port | With #724. |
+| #734 recognise the progress page of `marlin:pantheon` | to port | With #724. |
+| #740 recognise the completion page of `marlin:pantheon` | to port | With #724. |
+| #742 pass the `tunaos.e2e` credential on every QEMU boot | to port | With #724. |
+| #769 expect btrfs on summary cards that are not EL | to port | With #724. |
+
+## The native app (`native/`) and `safedrives/`
+
+| Change | Status | Note |
+|---|---|---|
+| #735 accept the VM console WebSocket only from its own origin | to port | See "Port these first". |
+| #736 forward guest SSH on loopback only, no helper VM monitor | to port | `native/exec_darwin.go`. The harness part goes with #724. |
+| #803 fetch the pinned tacklebox commit by SHA | to port | `git clone --branch` does not accept a commit SHA, and `native/exec_windows.go` passes one. |
+| #802 fuzz targets for the disk and image parsers | to port | |
+| #773 Xvfb walkthrough as a smoke gate | to port | |
+| #776 drive selection state machine | to port | |
+| #777 noVNC vendor manifest and integrity check | to port | |
+| #778 drive operation controller | to port | After #776. |
+| #759 Go 1.27.5 | ported | tuna-os/escape-hatch#184. |
+
+## Desktop writer (`desktop/` in the old repository)
+
+| Change | Status | Note |
+|---|---|---|
+| #698 move the desktop writer out | not needed | The import already has this change. |
+| #717 harden the launch link input | ported | The Linux, macOS and Windows apps here accept an image only from the registry and organization of the catalog image. tuna-os/escape-hatch#136 did Linux. |
+
+## Dependency updates
+
+Renovate updates this repository on its own, so do not copy these versions.
+
+| Change | Status | Note |
+|---|---|---|
+| #700, #708, #713, #729 wrangler | not needed | Renovate. |
+| #715 @playwright/test | not needed | Renovate. |
+| #699 zizmor-action, #733 setup-node | not needed | Renovate. |
+| #703 Windows SDK build tools, #712 xunit runner | not needed | Renovate. The projects are not in this tree. |
+| #702 tacklebox v0.2.0 | not needed | `native/go.mod` pins a newer commit. |
+| #716, #739 golang.org/x/crypto, #728 fyne | not needed | Renovate. |
+| #746 all non-major dependencies | not needed | Renovate. |
+
+## Documentation
+
+| Change | Status | Note |
+|---|---|---|
+| #701 split a paragraph in the quick start | ported | The text here has the split. |
+| #710 do not count editions in the blank-only warning | to port | `docs/browser-qualification-integration-plan.md`. |
+| #719 document the `runner` input and strict-reuse | to port | `README.md`, with the workflow names of this repository. |
+| #756 correct the desktop writer release status | to port | `ROADMAP.md`. |
+| #812 link Escape Hatch and its latest release | to port | `README.md` here still links tuna-os/media-writer. |
+| #744 Hive guidance for other agents | ported | The root `AGENTS.md` has it. |

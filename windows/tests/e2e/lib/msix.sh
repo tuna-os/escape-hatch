@@ -10,17 +10,19 @@
 #   4  the elevated engine runs from the package folder (gui-native.sh)
 #   5  C:\wootc state, the ESP entries, the one-time BCD entry and the
 #      deployer boot: the existing Phase-1 and Phase-2 checks, not copied here
+#   6  the USB write, on a virtual USB disk (only with --msix-usb-write)
 #   7  uninstall flow, then Remove-AppxPackage (needs --uninstall-check)
 #   8  a higher version installed over the first one while the move is armed
 #      (needs --msix-update)
 #
 # Each line is PASS, FAIL or NOT RUN with its checklist item number, the way
-# shell/packaging/msix/test-msix-install.ps1 prints them. Item 6 stays
-# manual and prints as such; so does item 8 without --msix-update. The run id in the workflow log is the evidence
-# windows/docs/msix.md waits for; nothing is "proven" without it.
+# shell/packaging/msix/test-msix-install.ps1 prints them. Item 6 without
+# --msix-usb-write and item 8 without --msix-update stay manual and print as
+# such. The run id in the workflow log is the evidence windows/docs/msix.md
+# waits for; nothing is "proven" without it.
 #
 # Needs gui-native.sh, qga_powershell, wootc_annotation_field
-# (result-runner.sh), step/info/pass/fail/infra_fail/
+# (result-runner.sh), migration_put (migration.sh, item 6), step/info/pass/fail/infra_fail/
 # product_pass/product_fail (run-e2e.sh), MSIX_DIR on the host and
 # WOOTC_FAILURE_LEDGER.
 
@@ -148,10 +150,227 @@ msix_readiness_warning() {
     return 0
 }
 
+# ── Checklist item 6: the USB write, on a virtual USB disk (#672) ──────────
+# Off by default (run-e2e.sh --msix-usb-write). A blank file becomes a
+# removable USB disk of the VM for this item only. The installed app writes
+# to it in its own USB installer mode: the signed Bootables catalog names the
+# image, the helper downloads it, and the app starts the helper again with
+# administrator rights for the write. Not shown here: a physical stick, and a
+# computer that starts from the disk.
+MSIX_USB_FILE=/storage/msix-usb.img
+MSIX_USB_SIZE=8G
+# The smallest installer in that catalog (2.2 GB on 2026-12-23). The guest and
+# the runner each hold it once.
+MSIX_USB_SYSTEM="${MSIX_USB_SYSTEM:-arkane-linux}"
+MSIX_USB_WATCH_DIR='C:\ProgramData\wootc-e2e-msix-usb'
+
+# The claims of item 6 that the evidence $1 does not prove, as space-separated
+# <claim>=<status> entries; nothing when all hold. "refuted" means the
+# evidence shows the opposite, "not-observed" that it has no answer.
+msix_usb_failures() {
+    local out="${1//$'\r'/}" helpers count good target image written before after failed=""
+    helpers=$(printf '%s\n' "$out" | grep '^usb-helper: ' || true)
+    # Without its last line the watcher can have missed a helper.
+    printf '%s\n' "$out" | grep -qx 'usb-watch-done' || helpers=""
+    count=$(printf '%s' "$helpers" | grep -c '^usb-helper: ' || true)
+
+    if [ "$count" -eq 0 ]; then
+        failed+=" elevated-helper=not-observed"
+    else
+        good=$(printf '%s\n' "$helpers" | grep -ciE "^usb-helper: pid=[0-9]+ rid=0x3000 elevated=1 sid=S-1-5-21-[0-9-]+ device=.* path=$(gui_native_integrity_path_re 'tunaos-media-helper\.exe')$" || true)
+        [ "$good" -eq "$count" ] || failed+=" elevated-helper=refuted"
+    fi
+
+    # Every write names the one USB disk, and the start of each other disk
+    # (its partition table) is the same as before.
+    target=$(printf '%s\n' "$out" | sed -n 's/^usb-target: \([0-9][0-9]*\)$/\1/p')
+    before=$(printf '%s\n' "$out" | sed -n 's/^disk-head-before: \([0-9]* [0-9a-f]\{64\}\)$/\1/p' | sort)
+    after=$(printf '%s\n' "$out" | sed -n 's/^disk-head-after: \([0-9]* [0-9a-f]\{64\}\)$/\1/p' | sort)
+    good=$(printf '%s\n' "$helpers" | grep -ciE "^usb-helper: .* device=\\\\\\\\\\.\\\\PHYSICALDRIVE${target:-none}\\|" || true)
+    if [ "$count" -eq 0 ] || [ -z "$target" ] || [ -z "$before" ] || [ -z "$after" ] \
+        || ! printf '%s\n' "$out" | grep -q '^usb-disks-before: [0-9]'; then
+        failed+=" only-virtual-disk=not-observed"
+    elif [ "$good" -ne "$count" ] || [ "$before" != "$after" ] || ! printf '%s\n' "$out" | grep -qx 'usb-disks-before: 0'; then
+        failed+=" only-virtual-disk=refuted"
+    fi
+
+    # What the helper was given (hashed in the guest) against the file behind
+    # the disk (hashed on the host, so not the helper's own read-back).
+    image=$(printf '%s\n' "$out" | sed -n 's/^usb-image: \(bytes=[1-9][0-9]* sha256=[0-9a-f]\{64\}\)$/\1/p')
+    written=$(printf '%s\n' "$out" | sed -n 's/^usb-written: \(bytes=[1-9][0-9]* sha256=[0-9a-f]\{64\}\)$/\1/p')
+    if [ -z "$image" ] || [ -z "$written" ]; then
+        failed+=" written-bytes=not-observed"
+    elif [ "$image" != "$written" ]; then
+        failed+=" written-bytes=refuted"
+    fi
+    printf '%s' "${failed# }"
+}
+
+msix_usb_verdict() {
+    local failed
+    failed=$(msix_usb_failures "$1")
+    if [ -z "$failed" ]; then
+        msix_item PASS 6 "on a virtual USB disk: tunaos-media-helper.exe ran elevated from the package folder under WindowsApps, wrote only that disk, and the bytes on it are the image; no computer was started from it, and no physical stick was written"
+        product_pass msix-item-6 "MSIX checklist item 6: the packaged helper wrote the image to the virtual USB disk"
+    else
+        msix_item FAIL 6 "on a virtual USB disk, not proven: $failed"
+        product_fail "MSIX checklist item 6: the USB write is not proven ($failed)"
+    fi
+}
+
+# PowerShell that prints the USB disks of Windows.
+msix_usb_disks_ps() {
+    cat <<'PS'
+$usb = @(Get-CimInstance Win32_DiskDrive | Where-Object { $_.InterfaceType -eq "USB" })
+Write-Output ("usb-disks: " + $usb.Count)
+foreach ($d in $usb) { Write-Output ("usb-disk: " + $d.Index + " size=" + $d.Size + " media=" + $d.MediaType + " serial=" + $d.SerialNumber) }
+PS
+}
+
+# PowerShell that hashes the first MiB of each disk except $1. A FileStream
+# refuses a \\.\ path, so the handle comes from CreateFile.
+msix_usb_heads_ps() { # <disk number to leave out> <before|after>
+    printf '%s\n' "\$skip = $1" "\$when = '$2'"
+    cat <<'PS'
+$ErrorActionPreference = "Stop"
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+public static class WootcRawDisk {
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    public static extern SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr security, uint mode, uint flags, IntPtr template);
+}
+'@
+foreach ($d in @(Get-CimInstance Win32_DiskDrive | Where-Object { $_.Index -ne $skip })) {
+    $handle = [WootcRawDisk]::CreateFile($d.DeviceID, 2147483648, 3, [IntPtr]::Zero, 3, 0, [IntPtr]::Zero)
+    if ($handle.IsInvalid) { throw ("cannot read disk " + $d.Index) }
+    $stream = New-Object IO.FileStream($handle, [IO.FileAccess]::Read, 65536)
+    try {
+        $head = New-Object byte[] 1048576
+        $have = 0
+        while ($have -lt $head.Length) {
+            $n = $stream.Read($head, $have, $head.Length - $have)
+            if ($n -le 0) { throw ("short read of disk " + $d.Index) }
+            $have += $n
+        }
+    } finally { $stream.Dispose() }
+    $digest = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($head)).Replace("-", "").ToLowerInvariant()
+    Write-Output ("disk-head-" + $when + ": " + $d.Index + " " + $digest)
+}
+PS
+}
+
+# QMP helper in the container: attach or detach the disk.
+msix_usb_qmp() {
+    # The QMP client has its own 15 s deadline.
+    # shellcheck disable=SC2086 # DOCKER may carry a runtime prefix.
+    $DOCKER exec "$CONTAINER_NAME" python3 /tmp/qmp-usb-disk.py "$@"
+}
+
+# Steps between the attach and the detach. Prints the evidence lines that
+# msix_usb_failures reads into the file $1. A step that fails returns early:
+# its claims then have no line and count as not observed.
+msix_usb_write() {
+    local evidence="$1" out="" target deadline bytes sha staged="$ARTIFACT_DIR/msix-usb-watch.ps1"
+    deadline=$(( $(date +%s) + ${MSIX_USB_APPEAR_BUDGET:-90} ))
+    while :; do
+        out=$(qga_powershell "$(msix_usb_disks_ps)" 2>&1 | tr -d '\r' || true)
+        target=$(printf '%s\n' "$out" | sed -n 's/^usb-disk: \([0-9][0-9]*\) .*/\1/p')
+        if printf '%s\n' "$out" | grep -qx 'usb-disks: 1' && [ -n "$target" ]; then break; fi
+        if [ "$(date +%s)" -ge "$deadline" ]; then
+            infra_fail "MSIX checklist item 6: Windows does not show exactly one USB disk: $(printf '%s' "$out" | tr '\n' ' ' | cut -c1-200)"
+            return 1
+        fi
+        sleep 3
+    done
+    info "  virtual USB disk: $(printf '%s\n' "$out" | grep '^usb-disk: ')"
+    printf 'usb-target: %s\n' "$target" >> "$evidence"
+    qga_powershell "$(msix_usb_heads_ps "$target" before)" >> "$evidence" 2>&1 || true
+
+    # A clean app start: the running shell holds the pages of the move, and a
+    # drive directive left on disk could act in the new one.
+    # shellcheck disable=SC2016
+    qga_powershell 'Stop-Process -Name Wootc.Shell -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath C:\wootc\e2e-drive.json -Force -ErrorAction SilentlyContinue
+$dir = "'"$MSIX_USB_WATCH_DIR"'"
+New-Item -ItemType Directory -Force -Path $dir | Out-Null
+Remove-Item -LiteralPath "$dir\usb-watch.log","$dir\usb-watch.stop" -Force -ErrorAction SilentlyContinue' >/dev/null 2>&1 || true
+    # PS 5.1 needs BOM + CRLF (AGENTS.md R4).
+    { printf '\xEF\xBB\xBF'; { gui_native_integrity_type_ps; cat "$SCRIPT_DIR/msix-usb-watch.ps1"; } | sed 's/$/\r/'; } > "$staged"
+    migration_put "$staged" "$MSIX_USB_WATCH_DIR\\watch.ps1" || { infra_fail "MSIX checklist item 6: could not stage the helper watch"; return 1; }
+    qga_powershell "Start-Process -FilePath powershell.exe -WindowStyle Hidden -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File','$MSIX_USB_WATCH_DIR\\watch.ps1')" >/dev/null || true
+    if ! msix_usb_wait_log usb-watching 90; then
+        infra_fail "MSIX checklist item 6: the helper watch did not start"
+        return 1
+    fi
+
+    MSIX_BUDGET=3300 msix_user_run usbwrite "\$System = '$MSIX_USB_SYSTEM'
+\$DiskNumber = $target
+$(cat "$SCRIPT_DIR/msix-usb-drive.ps1")" || info "  the app's USB write did not reach its result screen"
+
+    qga_powershell "Set-Content -LiteralPath '$MSIX_USB_WATCH_DIR\\usb-watch.stop' -Value stop" >/dev/null 2>&1 || true
+    msix_usb_wait_log 'usb-watch-(done|failed: .*)' 600 || info "  the helper watch did not finish"
+    qga_read "$MSIX_USB_WATCH_DIR\\usb-watch.log" >> "$evidence" 2>/dev/null || true
+    qga_powershell "$(msix_usb_heads_ps "$target" after)" >> "$evidence" 2>&1 || true
+
+    bytes=$(tr -d '\r' < "$evidence" | sed -n 's/^usb-image: bytes=\([1-9][0-9]*\) .*/\1/p')
+    [ -n "$bytes" ] || return 0
+    # shellcheck disable=SC2016,SC2086 # The command runs in the container.
+    sha=$($DOCKER exec "$CONTAINER_NAME" sh -c 'head -c "$1" "$2" | sha256sum' sh "$bytes" "$MSIX_USB_FILE" | cut -d' ' -f1) || return 0
+    printf 'usb-written: bytes=%s sha256=%s\n' "$bytes" "$sha" >> "$evidence"
+}
+
+# Waits until the watch log has a line that matches the ERE $1.
+msix_usb_wait_log() { # <ERE> <seconds>
+    local deadline
+    deadline=$(( $(date +%s) + $2 ))
+    while :; do
+        if qga_read "$MSIX_USB_WATCH_DIR\\usb-watch.log" 2>/dev/null | tr -d '\r' | grep -qxE "$1"; then return 0; fi
+        [ "$(date +%s)" -lt "$deadline" ] || return 1
+        sleep 5
+    done
+}
+
+# Returns 1 when the written disk may still be in the VM: the caller must stop.
+msix_usb_check() {
+    [ "${MSIX_USB_WRITE:-false}" = true ] || return 0
+    local evidence="$ARTIFACT_DIR/msix-usb-evidence.txt" tool ready=true detached=true
+    step "MSIX checklist item 6: writing a virtual USB disk from the installed package..."
+    : > "$evidence"
+    qga_powershell "$(msix_usb_disks_ps)" 2>&1 | tr -d '\r' | sed -n 's/^usb-disks: /usb-disks-before: /p' >> "$evidence" || true
+    # shellcheck disable=SC2086
+    for tool in qmp-optical-media.py qmp-usb-disk.py; do
+        $DOCKER cp "$SCRIPT_DIR/$tool" "$CONTAINER_NAME:/tmp/$tool" || ready=false
+    done
+    # shellcheck disable=SC2016,SC2086 # The command runs in the container.
+    $DOCKER exec "$CONTAINER_NAME" sh -c 'rm -f "$1" && truncate -s "$2" "$1"' sh "$MSIX_USB_FILE" "$MSIX_USB_SIZE" || ready=false
+    if [ "$ready" = true ] && msix_usb_qmp attach "$MSIX_USB_FILE"; then
+        msix_usb_write "$evidence" || true
+        # Before the uninstall restarts Windows: the disk now holds a system
+        # that the firmware could start.
+        if ! msix_usb_qmp detach; then
+            detached=false
+            infra_fail "MSIX checklist item 6: the virtual USB disk could not be detached; the run stops before Windows restarts"
+        fi
+    else
+        infra_fail "MSIX checklist item 6: the virtual USB disk could not be attached"
+    fi
+    # shellcheck disable=SC2016,SC2086
+    $DOCKER exec "$CONTAINER_NAME" rm -f "$MSIX_USB_FILE" || true
+    sed 's/^/    usb: /' "$evidence"
+    msix_usb_verdict "$(cat "$evidence")"
+    [ "$detached" = false ] || return 0
+    msix_item NOT_RUN 7 "the written virtual USB disk is still attached, so the uninstall flow, which restarts Windows, did not run"
+    msix_not_run_items
+    return 1
+}
+
 # The items no VM run does. Never a silent skip.
 msix_not_run_items() {
     msix_item NOT_RUN 3 "the tunaos-media-writer link is proven by the windows-msix-spike install job on a hosted runner, not repeated in the VM"
-    printf 'NOT RUN: manual checklist item 6: the helper writes a real USB device, and the device starts a computer (the VM has no USB stick to sacrifice)\n'
+    # With --msix-usb-write, msix_usb_check printed the line of item 6.
+    [ "${MSIX_USB_WRITE:-false}" = true ] || printf 'NOT RUN: manual checklist item 6: the helper writes a real USB device, and the device starts a computer (the VM has no USB stick to sacrifice)\n'
     [ "${MSIX_UPDATE:-false}" = true ] || printf 'NOT RUN: manual checklist item 8: a higher-version package installed over this one, then the recovery task paths checked (needs --msix-update, the update_check input of windows-e2e-msix.yml; see "Updates and the recovery tasks" under Open problems in windows/docs/msix.md)\n'
 }
 

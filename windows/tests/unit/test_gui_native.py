@@ -1085,7 +1085,8 @@ class MsixUpdateWiringTests(unittest.TestCase):
         block = block[:block.index('\n    fi\n') + 8]
         for update in ('true', 'false'):
             result = subprocess.run(['bash', '-c', 'set -eu; ' + block + '\nprintf %s "$RESULT_REQUIRED"'], text=True, capture_output=True,
-                                    env=dict(os.environ, MSIX_PACKAGE='true', MSIX_UPDATE=update, RESULT_REQUIRED='gui-install'))
+                                    env=dict(os.environ, MSIX_PACKAGE='true', MSIX_USB_WRITE='false', MSIX_UPDATE=update,
+                                             RESULT_REQUIRED='gui-install'))
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual('msix-item-8' in result.stdout.split(','), update == 'true')
         self.assertIn("'msix-item-8'", (ROOT / 'tests/e2e/lib/results.py').read_text())
@@ -1098,6 +1099,207 @@ class MsixUpdateWiringTests(unittest.TestCase):
         self.assertLess(armed, update)
         self.assertLess(update, restart)
         self.assertLess(restart, handover)
+
+
+class MsixUsbWriteTests(unittest.TestCase):
+    """Checklist item 6 on a virtual USB disk (#672, --msix-usb-write)."""
+    HELPER = (r'usb-helper: pid=77 rid=0x3000 elevated=1 sid=S-1-5-21-1-2-3-1001 device=\\.\PHYSICALDRIVE1|8587192320|WOOTCUSB1 '
+              r'path=C:\Program Files\WindowsApps\EscapeHatch.EscapeHatch_0.0.1.0_x64__fjygz19jrdjsa\tunaos-media-helper.exe')
+    SHA, OTHER = 'a' * 64, 'b' * 64
+    GOOD = '\r\n'.join([
+        'usb-disks-before: 0', 'usb-target: 1', 'disk-head-before: 0 ' + 'c' * 64, HELPER,
+        f'usb-image: bytes=2218049536 sha256={SHA}', 'usb-watch-done', 'disk-head-after: 0 ' + 'c' * 64,
+        f'usb-written: bytes=2218049536 sha256={SHA}', ''])
+
+    def item(self, call, **env):
+        return subprocess.run(['bash', '-c', f"source '{MODULE}'; source '{MSIX_MODULE}'; {call}"],
+                              env=dict(os.environ, NATIVE_INSTALLER='msix', **env), text=True, capture_output=True)
+
+    def failures(self, out):
+        result = self.item('set -euo pipefail; msix_usb_failures "$OUT"', OUT=out)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return dict(entry.rsplit('=', 1) for entry in result.stdout.split())
+
+    def test_whole_evidence_proves_every_claim(self):
+        self.assertEqual(self.failures(self.GOOD), {})
+
+    def test_silence_proves_nothing(self):
+        self.assertEqual(self.failures(''), dict.fromkeys(('elevated-helper', 'only-virtual-disk', 'written-bytes'), 'not-observed'))
+        # The watcher must have finished, or it can have missed a helper.
+        self.assertEqual(self.failures(self.GOOD.replace('usb-watch-done', '')),
+                         {'elevated-helper': 'not-observed', 'only-virtual-disk': 'not-observed'})
+
+    def test_each_regression_names_its_claim(self):
+        second = self.HELPER.replace('PHYSICALDRIVE1', 'PHYSICALDRIVE0').replace('pid=77', 'pid=78')
+        for old, new, claim, status in (
+                ('rid=0x3000 elevated=1', 'rid=0x2000 elevated=0', 'elevated-helper', 'refuted'),
+                (r'C:\Program Files\WindowsApps', r'C:\Temp', 'elevated-helper', 'refuted'),
+                ('PHYSICALDRIVE1', 'PHYSICALDRIVE0', 'only-virtual-disk', 'refuted'),
+                ('PHYSICALDRIVE1', 'PHYSICALDRIVE10', 'only-virtual-disk', 'refuted'),
+                (self.HELPER, self.HELPER + '\r\n' + second, 'only-virtual-disk', 'refuted'),
+                ('usb-disks-before: 0', 'usb-disks-before: 1', 'only-virtual-disk', 'refuted'),
+                ('disk-head-after: 0 c', 'disk-head-after: 0 d', 'only-virtual-disk', 'refuted'),
+                ('disk-head-after: 0 ' + 'c' * 64, '', 'only-virtual-disk', 'not-observed'),
+                (f'usb-written: bytes=2218049536 sha256={self.SHA}', f'usb-written: bytes=2218049536 sha256={self.OTHER}', 'written-bytes', 'refuted'),
+                ('usb-image: bytes=2218049536', 'usb-image: bytes=0', 'written-bytes', 'not-observed'),
+                (f'usb-image: bytes=2218049536 sha256={self.SHA}', '', 'written-bytes', 'not-observed')):
+            with self.subTest(new=new, claim=claim):
+                self.assertIn(old, self.GOOD)
+                self.assertEqual(self.failures(self.GOOD.replace(old, new)), {claim: status})
+
+    def verdict(self, evidence):
+        return self.item('product_pass() { echo "PRODUCT-PASS: $*"; }; product_fail() { echo "PRODUCT-FAIL: $*"; }; '
+                         'msix_usb_verdict "$OUT"', OUT=evidence).stdout
+
+    def test_the_line_is_pass_or_fail_and_names_the_failing_claim(self):
+        out = self.verdict(self.GOOD)
+        self.assertRegex(out, r'(?m)^PASS: checklist item 6: .*virtual USB disk')
+        self.assertIn('PRODUCT-PASS: msix-item-6 ', out)
+        out = self.verdict(self.GOOD.replace('PHYSICALDRIVE1', 'PHYSICALDRIVE0'))
+        self.assertRegex(out, r'(?m)^FAIL: checklist item 6: .*virtual USB disk.* only-virtual-disk=refuted')
+        self.assertNotIn('written-bytes', out)
+        self.assertIn('PRODUCT-FAIL: ', out)
+
+    def test_the_manual_line_goes_only_when_the_run_has_its_own(self):
+        manual = 'NOT RUN: manual checklist item 6:'
+        self.assertIn(manual, self.item('msix_not_run_items').stdout)
+        self.assertIn(manual, self.item('msix_not_run_items', MSIX_USB_WRITE='false').stdout)
+        on = self.item('msix_not_run_items', MSIX_USB_WRITE='true').stdout
+        self.assertNotIn(manual, on)
+        self.assertIn('NOT RUN: manual checklist item 8:', on)
+
+    def test_without_the_flag_nothing_touches_the_guest(self):
+        result = self.item('step() { echo TOUCHED; }; qga_powershell() { echo TOUCHED; }; DOCKER=echo; msix_usb_check')
+        self.assertEqual((result.returncode, result.stdout), (0, ''))
+
+    def test_a_disk_that_never_appears_fails_the_item_and_is_detached(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result = self.item(
+                'set -euo pipefail; step() { :; }; info() { echo "INFO: $*"; }; infra_fail() { echo "INFRA: $*"; }; '
+                'product_fail() { echo "PRODUCT-FAIL: $*"; }; product_pass() { echo "PRODUCT-PASS: $*"; }; '
+                'qga_powershell() { echo "usb-disks: 0"; }; docker_stub() { echo "DOCKER: $*" >> "$ARTIFACT_DIR/docker"; }; '
+                'DOCKER=docker_stub; CONTAINER_NAME=vm; msix_usb_check',
+                MSIX_USB_WRITE='true', ARTIFACT_DIR=tmp, SCRIPT_DIR=str(ROOT / 'tests/e2e'), MSIX_USB_APPEAR_BUDGET='1')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('FAIL: checklist item 6:', result.stdout)
+            self.assertNotIn('PRODUCT-PASS', result.stdout)
+            calls = (Path(tmp) / 'docker').read_text()
+            self.assertLess(calls.index('qmp-usb-disk.py attach'), calls.index('qmp-usb-disk.py detach'))
+
+    def usb_check(self, tmp, detach):
+        """msix_usb_check as run-e2e.sh calls it, with a recorded container."""
+        return self.item(
+            'set -Eeuo pipefail; step() { :; }; info() { :; }; infra_fail() { echo "INFRA: $*"; }; '
+            'product_fail() { echo "PRODUCT-FAIL: $*"; }; product_pass() { :; }; msix_usb_write() { :; }; '
+            'qga_powershell() { echo "usb-disks: 0"; }; '
+            'docker_stub() { echo "$*" >> "$ARTIFACT_DIR/docker"; case "$*" in *" detach") return "$DETACH" ;; esac; }; '
+            'DOCKER=docker_stub; CONTAINER_NAME=vm; msix_usb_check || { echo STOPPED; exit 1; }; echo UNINSTALL',
+            MSIX_USB_WRITE='true', ARTIFACT_DIR=tmp, SCRIPT_DIR=str(ROOT / 'tests/e2e'), DETACH=str(detach))
+
+    def test_a_failed_detach_stops_the_run_before_the_uninstall(self):
+        # The uninstall restarts Windows, and the firmware could start the
+        # installer on a disk that is still attached.
+        with tempfile.TemporaryDirectory() as tmp:
+            result = self.usb_check(tmp, 1)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('STOPPED', result.stdout)
+        self.assertNotIn('UNINSTALL', result.stdout)
+        self.assertIn('INFRA: ', result.stdout)
+        # Every item that has no result still has its line.
+        for line in ('FAIL: checklist item 6:', 'NOT RUN: checklist item 7:', 'NOT RUN: manual checklist item 8:'):
+            self.assertIn(line, result.stdout)
+
+    def test_a_good_detach_goes_on_to_the_uninstall(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result = self.usb_check(tmp, 0)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('UNINSTALL', result.stdout)
+        self.assertNotIn('checklist item 7:', result.stdout)
+
+    def test_the_runner_stops_when_the_usb_check_does(self):
+        self.assertRegex(MsixWiringTests.RUNNER, r'msix_usb_check \|\| \{[^}]*exit 1; \}')
+
+    # The UI Automation patterns that each WinUI control of the page has.
+    PATTERNS = {'Button': {'Invoke'}, 'ComboBox': {'ExpandCollapse', 'Selection', 'Value'},
+                'ListView': {'Selection', 'Scroll'}, 'TextBlock': set(), 'InfoBar': set()}
+
+    def test_the_drive_script_uses_only_what_the_page_has(self):
+        import xml.etree.ElementTree as ET
+        page = ET.parse(ROOT / 'shell/Wootc.Shell/MediaWriter/MediaWriterView.xaml')
+        kinds = {e.get('AutomationProperties.AutomationId'): e.tag.rsplit('}', 1)[-1] for e in page.iter()}
+        script = (ROOT / 'tests/e2e/msix-usb-drive.ps1').read_text()
+        ids = set(re.findall(r"'(Writer\w+)'", script))
+        self.assertTrue(ids)
+        self.assertEqual(ids - kinds.keys(), set())
+        for name in re.findall(r"(?m)^Invoke-Control '(\w+)'", script):
+            self.assertIn('Invoke', self.PATTERNS[kinds[name]], name)
+        controls = dict(re.findall(r"\$(\w+) = (?:Find|Wait)-Control '(\w+)'", script))
+        for variable, name in controls.items():
+            used = set(re.findall(r'\$' + variable + r'\.GetCurrentPattern\(\[Windows\.Automation\.(\w+)Pattern\]', script))
+            self.assertLessEqual(used, self.PATTERNS[kinds[name]], f'{name} is a {kinds[name]}')
+
+    def test_the_option_is_off_by_default_and_reaches_the_runner(self):
+        caller = MsixWiringTests.CALLER.read_text()
+        self.assertRegex(caller, r'(?m)^      usb_write: \{.*type: boolean, default: false \}$')
+        self.assertIn('msix_usb_write: ${{ inputs.usb_write }}', caller)
+        self.assertIn('msix_usb_write: { type: boolean, default: false }', WORKFLOW)
+        self.assertIn('[ "${{ inputs.msix_usb_write }}" = "true" ] && FLAGS+=(--msix-usb-write)', WORKFLOW)
+        env = {k: v for k, v in os.environ.items() if not k.startswith('WOOTC_E2E_')}
+        result = subprocess.run(['bash', str(ROOT / 'tests/e2e/run-e2e.sh'), '--msix-usb-write'], env=env,
+                                text=True, capture_output=True, timeout=60)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn('--msix-package', result.stderr)
+
+    def test_the_write_comes_before_the_uninstall(self):
+        runner = MsixWiringTests.RUNNER
+        self.assertLess(runner.index('\n        msix_usb_check || '), runner.index('\n    uninstall_check\n'))
+        self.assertIn('RESULT_REQUIRED="$RESULT_REQUIRED,msix-item-6"', runner)
+
+
+class QmpUsbDiskTests(unittest.TestCase):
+    """The hotplug of the blank USB disk, against a recorded QMP."""
+
+    def setUp(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('qmp_usb', ROOT / 'tests/e2e/qmp-usb-disk.py')
+        self.module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.module)
+        self.calls = []
+
+    def qmp(self, fail=()):
+        test = self
+
+        class Fake:
+            def command(self, name, arguments=None):
+                test.calls.append((name, arguments))
+                if name in fail:
+                    raise test.module.Refusal(name)
+                return {}
+        return Fake()
+
+    def test_attach_adds_a_removable_usb_disk_on_the_blank_file(self):
+        self.module.attach(self.qmp(), '/storage/msix-usb.img')
+        (_, block), (_, device) = self.calls
+        self.assertEqual([c[0] for c in self.calls], ['blockdev-add', 'device_add'])
+        self.assertEqual((block['driver'], block['file']['filename']), ('raw', '/storage/msix-usb.img'))
+        self.assertEqual((device['driver'], device['removable'], device['drive']), ('usb-storage', True, block['node-name']))
+
+    def test_a_refused_device_leaves_no_block_node(self):
+        with self.assertRaises(self.module.Refusal):
+            self.module.attach(self.qmp(fail=('device_add',)), '/storage/msix-usb.img')
+        self.assertEqual(self.calls[-1][0], 'blockdev-del')
+
+    def test_only_the_runs_own_file_is_accepted(self):
+        for path in ('/storage/data.qcow2', '/dev/sda', '/storage/../msix-usb.img'):
+            with self.assertRaises(self.module.Refusal):
+                self.module.attach(self.qmp(), path)
+        self.assertEqual(self.calls, [])
+
+    def test_detach_removes_the_device_then_its_node(self):
+        self.module.detach(self.qmp(), pause=0)
+        self.assertEqual([c[0] for c in self.calls], ['device_del', 'blockdev-del'])
+        with self.assertRaises(self.module.Refusal):
+            self.module.detach(self.qmp(fail=('blockdev-del',)), pause=0)
 
 
 if __name__ == '__main__':

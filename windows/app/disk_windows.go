@@ -79,10 +79,11 @@ func dedicatedVolumeInfo(d string) (bool, float64) {
 // so the partition table can be edited; the disk stays encrypted and
 // protection auto-resumes on next boot, or at once when C: did not shrink.
 func (a *App) CreateDataPartition(sizeGB int) (DataPartition, error) {
-	return createDataPartition(sizeGB)
+	return createDataPartition(sizeGB, func(string) {})
 }
 
-func createDataPartition(sizeGB int) (DataPartition, error) {
+// createDataPartition reports the change to drive C: as runDiskScript does.
+func createDataPartition(sizeGB int, changed func(string)) (DataPartition, error) {
 	if sizeGB < 20 {
 		sizeGB = 20
 	}
@@ -98,7 +99,7 @@ func createDataPartition(sizeGB int) (DataPartition, error) {
 	return createDataPartitionWith(receiptPath, func() (string, error) {
 		return runPowerShellOutput(partitionPolicyScript + "\n" + dataPartitionPolicyScript + "\n" +
 			fmt.Sprintf("New-WootcDataPartition -ShrinkBytes %d", uint64(sizeGB)<<30))
-	})
+	}, changed)
 }
 
 // removePartitionAndExtendC deletes the wootc data partition and grows C:
@@ -161,10 +162,6 @@ func removePartitionAndExtendC(drive string, receipt StoragePartitionReceipt) er
 //   - allocate with SetLength (sparse on NTFS, instant), and
 //   - extend the Valid Data Length with `fsutil file setvaliddata` —
 //     without it the Linux ntfs3 driver EIOs on every loop0 write past VDL.
-func requireNewInstallRootDisk() error {
-	return requireNewRootDiskPath(filepath.Join(wootcDir(), "disks", "root.disk"))
-}
-
 func createRootDisk(sizeGB int) error {
 	if sizeGB <= 0 || int64(sizeGB) > (int64(1<<63-1)/(1024*1024*1024)) {
 		return fmt.Errorf("root.disk size is invalid")

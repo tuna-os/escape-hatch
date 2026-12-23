@@ -332,6 +332,9 @@ public static class MaintenanceText
     public const string KeepWindows = "Keep Windows only";
     public const string RepairBoot = "Repair boot";
     public const string TryAgain = "Try again";
+    // Interrupted (#610): back to the install form, with the verified download kept.
+    public const string Resume = "Resume installation";
+    public const string ResumeDiscardsDisk = "If you resume, the app deletes the unfinished Linux disk file of the last attempt and makes a new one. Linux was never installed in that file.";
     public static string ConfirmRemove(Branding brand) => $"Remove the {brand.Name} files and make Windows start normally again?";
     public static string RemovalError(string error) => "Removal encountered an error: " + error;
     public const string WindowsRestored = "Windows will start normally. Your setup files are kept, so you can try again later.";
@@ -379,7 +382,7 @@ public sealed record MaintenanceLine(string Id, string Text, bool ReadOnlyValue 
 public sealed record MaintenanceButton(string Id, string Label, bool Enabled);
 public sealed record MaintenanceView(IReadOnlyList<MaintenanceLine> Lines, IReadOnlyList<MaintenanceButton> Buttons, bool OfferDeleteData, bool OfferPartition, bool OfferRemoveLinux, string Status);
 
-// What the Manage and Recovery screens show for a route, the startup
+// What the Manage, Recovery and Interrupted screens show for a route, the startup
 // snapshot and the maintenance session. The legacy screens read the
 // installation at launch; here every action needs the install session, so
 // the details appear once that session has read them, and actions are
@@ -394,7 +397,8 @@ public static class MaintenanceScreen
 
     public static MaintenanceView? For(StartupRoute route, StartupSnapshot? snapshot, MaintenanceGate? gate, Branding brand, Func<string, string> stepLabel, WindowsAccount account = WindowsAccount.Administrator)
     {
-        if (route is not (StartupRoute.Manage or StartupRoute.Recovery) || snapshot is null) return null;
+        if (route is not (StartupRoute.Manage or StartupRoute.Recovery or StartupRoute.Interrupted) || snapshot is null) return null;
+        if (route == StartupRoute.Interrupted && snapshot.InstallRecovery is null) return null;
         var state = gate?.State ?? MaintenanceGateState.Idle;
         bool open = state == MaintenanceGateState.Observed;
         var info = open || state is MaintenanceGateState.Completed or MaintenanceGateState.Failed ? gate!.Info : null;
@@ -475,6 +479,28 @@ public static class MaintenanceScreen
             buttons.Add(new("UninstallLinux", MaintenanceText.Uninstall(brand), open));
             buttons.Add(new("CloseWindow", MaintenanceText.Close, state != MaintenanceGateState.Confirming));
         }
+        else if (route == StartupRoute.Interrupted)
+        {
+            // The window shows the engine's title and message above this
+            // view. The buttons are the engine's own actions, no others (#610).
+            var recovery = snapshot.InstallRecovery!;
+            var actions = recovery.Actions;
+            if (actions.ResumeInstall && recovery.DiscardsRootDisk) lines.Add(new("ResumeDiscardsDisk", MaintenanceText.ResumeDiscardsDisk));
+            AddBootCheck();
+            if (info is not null && actions.Remove)
+            {
+                offerDelete = open && !info.Orphaned;
+                offerRemoveLinux = open && MaintenanceText.OffersRemoveLinux(info);
+                offerPartition = open && !offerRemoveLinux && MaintenanceText.OffersPartition(info);
+                if (!string.IsNullOrEmpty(info.PartitionRemovalReason)) lines.Add(new("ManagePartitionReason", info.PartitionRemovalReason));
+            }
+            if (actions.ResumeInstall) buttons.Add(new("ResumeInstall", MaintenanceText.Resume, state is not (MaintenanceGateState.Preparing or MaintenanceGateState.Confirming)));
+            if (actions.RetryDeploy || actions.RepairBoot || actions.Remove) buttons.Add(new("ReadInstallation", ReadDetails, readable));
+            if (actions.RetryDeploy) buttons.Add(new("TryAgain", MaintenanceText.TryAgain, open));
+            if (actions.RepairBoot) buttons.Add(new("RepairBoot", MaintenanceText.RepairBoot, open && MaintenanceText.CanRepairBoot(boot)));
+            // As on the Recovery screen, one click opens the session itself.
+            if (actions.Remove) buttons.Add(new("RemoveLinux", MaintenanceText.Remove(brand), readable || open));
+        }
         else
         {
             var verdict = snapshot.Recovery;
@@ -493,13 +519,7 @@ public static class MaintenanceScreen
             else if (!string.IsNullOrEmpty(verdict?.Phase)) { lines.Add(new("RecoveryStage", MaintenanceText.Stage(verdict.Phase))); details = true; }
             if (verdict?.LogTail is { Count: > 0 }) { lines.Add(new("RecoveryLogDetails", MaintenanceText.LogDetails, Technical: true)); lines.Add(new("RecoveryLog", MaintenanceText.LogTail(verdict), Technical: true)); details = true; }
             if (!details) lines.Add(new("RecoveryNoDetails", MaintenanceText.NoDetails));
-            if (boot is not null) lines.Add(new("RecoveryBootState", MaintenanceText.BootState(boot.BootState, brand)));
-            else if (state == MaintenanceGateState.Opening) lines.Add(new("RecoveryBootState", MaintenanceText.CheckingBoot));
-            if (boot is not null)
-            {
-                var bootLines = MaintenanceText.BootLines(boot);
-                for (int index = 0; index < bootLines.Count; index++) lines.Add(new($"RecoveryBootLine{index}", bootLines[index], Technical: true));
-            }
+            AddBootCheck();
             buttons.Add(new("ReadInstallation", ReadDetails, readable));
             // One click: the button opens the install session itself when it is
             // not open yet, then asks for the confirmation (#602).
@@ -520,5 +540,16 @@ public static class MaintenanceScreen
             _ => "",
         };
         return new MaintenanceView(lines, buttons, offerDelete, offerPartition, offerRemoveLinux, status);
+
+        void AddBootCheck()
+        {
+            if (boot is not null) lines.Add(new("RecoveryBootState", MaintenanceText.BootState(boot.BootState, brand)));
+            else if (state == MaintenanceGateState.Opening) lines.Add(new("RecoveryBootState", MaintenanceText.CheckingBoot));
+            if (boot is not null)
+            {
+                var bootLines = MaintenanceText.BootLines(boot);
+                for (int index = 0; index < bootLines.Count; index++) lines.Add(new($"RecoveryBootLine{index}", bootLines[index], Technical: true));
+            }
+        }
     }
 }

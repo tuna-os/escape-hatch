@@ -164,12 +164,15 @@ func totalRAMGB() float64 {
 
 // ── Fast Startup ──────────────────────────────────────────────────────────────
 
-func disableFastStartup() error {
+// changed is called just before each change: the saved copy of the power
+// settings in the Add/Remove Programs key, then the settings themselves.
+func disableFastStartup(changed func(string)) error {
 	// Do not change power settings until their prior values are durable and
 	// the Add/Remove key is positively attributable to this installation.
-	if err := recordPriorPowerState(); err != nil {
+	if err := recordPriorPowerState(changed); err != nil {
 		return err
 	}
+	changed(HostChangePower)
 	// `powercfg /h off` is the part that matters and the part we were missing
 	// (#63): clearing HiberbootEnabled disables FAST STARTUP, but a genuinely
 	// hibernated machine still has hiberfil.sys and a stale on-disk NTFS
@@ -190,7 +193,7 @@ func priorPowerPath() string {
 	return filepath.Join(wootcDir(), "install", "prior-power.txt")
 }
 
-func recordPriorPowerState() error {
+func recordPriorPowerState(changed func(string)) error {
 	if err := verifyUninstallRegistryOwnership(); err != nil {
 		return err
 	}
@@ -251,6 +254,7 @@ func recordPriorPowerState() error {
 	}
 	// The mirror survives removal of the installer folder. A failed mirror
 	// write prevents mutation, and a retry reuses the already-durable file.
+	changed(HostChangeAppsEntry)
 	return runPowerShell(uninstallRegistryOwnershipScript(true) + fmt.Sprintf(
 		`Set-ItemProperty -LiteralPath %s -Name WootcPriorHibernate -Value %s; `+
 			`Set-ItemProperty -LiteralPath %s -Name WootcPriorHiberboot -Value %s; `+

@@ -123,11 +123,18 @@ MOK_MISS_FIRST=false
 # see lib/standard-user.sh.
 STANDARD_USER=false
 [ "${WOOTC_E2E_NATIVE_STANDARD_USER:-0}" = 1 ] && STANDARD_USER=true
+# Windows-Style Mode of the GUI directive (on|off) and the first Windows
+# language that seed-profile.ps1 sets. With the mode off the engine writes no
+# slurp.json, so locale.json decides the language and keyboard (#665).
+WINDOWS_STYLE="${WOOTC_E2E_WINDOWS_STYLE:-on}"
+WINDOWS_LANGUAGE="${WOOTC_E2E_WINDOWS_LANGUAGE:-de-DE}"
 # Install the app in the guest as the dev-signed MSIX instead of the preview
 # installer (item 3 of the MSIX checklist, windows/docs/msix.md): see lib/msix.sh.
 MSIX_PACKAGE=false
 # Then install a higher version over it while the move is armed (item 8).
 MSIX_UPDATE=false
+# Item 6 of that checklist: the installed package writes a virtual USB disk.
+MSIX_USB_WRITE=false
 for arg in "$@"; do
     case "$arg" in
         --skip-build)   SKIP_BUILD=true ;;
@@ -141,6 +148,7 @@ for arg in "$@"; do
         --mok-miss-first) MOK_MISS_FIRST=true ;;  # #286: let the first MokManager countdown run out, then recover (from Windows, or from Linux on a Fedora-signed kernel)
         --msix-package) MSIX_PACKAGE=true ;;  # install the dev-signed MSIX, not the preview installer; run checklist items 4, 5 and 7
         --msix-update) MSIX_UPDATE=true ;;  # with --msix-package: update the armed app to a higher version; run checklist item 8
+        --msix-usb-write) MSIX_USB_WRITE=true ;;  # checklist item 6 on a virtual USB disk; needs --msix-package
         --standard-user) STANDARD_USER=true ;;  # install from a standard account; type the admin password at UAC
         --fault-inject=*) FAULT_INJECT="${arg#--fault-inject=}" ; RECOVERY_CHECK=true ;;
         --recovery-check) RECOVERY_CHECK=true ;;
@@ -159,6 +167,26 @@ if [ "$MSIX_UPDATE" = true ] && [ "$MSIX_PACKAGE" != true ]; then
     echo "[FAIL] --msix-update needs --msix-package: it updates the installed MSIX" >&2
     exit 1
 fi
+if [ "$MSIX_USB_WRITE" = true ] && [ "$MSIX_PACKAGE" != true ]; then
+    echo "[FAIL] --msix-usb-write needs --msix-package: item 6 is about the packaged helper" >&2
+    exit 2
+fi
+case "$WINDOWS_LANGUAGE" in
+    de-DE|ru-RU) ;;
+    *) echo "[FAIL] WOOTC_E2E_WINDOWS_LANGUAGE must be de-DE or ru-RU (got '$WINDOWS_LANGUAGE')" >&2; exit 2 ;;
+esac
+case "$WINDOWS_STYLE" in
+    on) ;;
+    off)
+        # The scripted path has no such mode, and a standard account's run
+        # has it off already.
+        if [ "$GUI_INSTALL" != true ] || [ "$STANDARD_USER" = true ]; then
+            echo "[FAIL] WOOTC_E2E_WINDOWS_STYLE=off needs --gui-install and an administrator's account" >&2
+            exit 2
+        fi ;;
+    *) echo "[FAIL] WOOTC_E2E_WINDOWS_STYLE must be on or off (got '$WINDOWS_STYLE')" >&2; exit 2 ;;
+esac
+export WOOTC_E2E_WINDOWS_STYLE="$WINDOWS_STYLE" WOOTC_E2E_WINDOWS_LANGUAGE="$WINDOWS_LANGUAGE"
 # The Phase-3 rung is intentionally destructive only to a dedicated blank
 # disk. Make the command-line contract self-contained: `--phase3` must create
 # that disk unless the caller explicitly chose another size. Previously only a
@@ -376,8 +404,14 @@ if [ "$GUI_INSTALL" = true ] && [ "$RECOVERY_CHECK" = false ] && [ "$RESULT_SCEN
     # uninstall flow to run first (--uninstall-check).
     if [ "$MSIX_PACKAGE" = true ]; then
         RESULT_REQUIRED="$RESULT_REQUIRED,msix-item-4,msix-item-5"
+        if [ "$MSIX_USB_WRITE" = true ]; then RESULT_REQUIRED="$RESULT_REQUIRED,msix-item-6"; fi
         if [ "${WOOTC_E2E_UNINSTALL:-0}" = 1 ]; then RESULT_REQUIRED="$RESULT_REQUIRED,msix-item-7"; fi
         if [ "$MSIX_UPDATE" = true ]; then RESULT_REQUIRED="$RESULT_REQUIRED,msix-item-8"; fi
+    fi
+    # The locale.json cell must observe its record and both settings: a
+    # skipped check would read as green.
+    if [ "$WINDOWS_STYLE" = off ]; then
+        RESULT_REQUIRED="$RESULT_REQUIRED,migration-phase2-locale-handoff,migration-phase2-locale,migration-phase2-keyboard"
     fi
     # A standard-account run must prove the account and the prompts, or its
     # green would read exactly like an administrator's run.
@@ -5976,7 +6010,10 @@ else
     fi
     # Reversibility is half the promise: prove leaving works too (opt-in,
     # after the demo — the timelapse keeps its untouched-Windows ending).
-    if [ "$MSIX_PACKAGE" = true ]; then msix_item5_check; fi
+    if [ "$MSIX_PACKAGE" = true ]; then
+        msix_item5_check
+        msix_usb_check || { capture_vm_diagnostics; exit 1; }
+    fi
     uninstall_check
     if [ "$MSIX_PACKAGE" = true ]; then
         msix_removal_check

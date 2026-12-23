@@ -107,6 +107,7 @@ finish() {
     { prelude
       printf 'VAULT_FILE=%q; SCRATCH_IMG=%q; T=%q\n' "$VAULT" "$T/scratch.img" "$T"
       cat <<'STUBS'
+BITLOCKER_KEY_COPIED=""; shred_bitlocker_key() { :; }
 SCRATCH_LOOP=""; MOK_QUEUED=0; WOOTC_OBSERVED=1; DISTRO_NAME=Linux; DEBUG=1
 JOURNAL_STREAM_PID=""; HEARTBEAT_PID=""; VERIFY_CRYPT=""; VERIFY_LOOP=""; LOOP_DEV=""
 phase() { :; }; queue_mok_enrollment() { :; }; rearm_bootnext() { :; }; splash_stop() { :; }

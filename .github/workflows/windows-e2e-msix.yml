@@ -9,10 +9,11 @@ name: E2E MSIX (manual)
 #   1 trust the dev certificate and install   2 start through the package id
 #   4 the elevated engine runs from WindowsApps
 #   5 C:\wootc state, ESP entries, the one-time BCD entry, one deployer boot
+#   6 the USB write, on a virtual USB disk (only when usb_write is set)
 #   7 the uninstall flow, then Remove-AppxPackage (when uninstall_check is set)
 #   8 a higher version installed over the first one while the move is armed
 #     (only when update_check is set; it is off by default)
-# Item 6 (real USB write), and item 8 without update_check, print
+# Item 6 without usb_write, and item 8 without update_check, print
 # "NOT RUN: manual checklist item N". The dev certificate is made in the run
 # and never ships; no secret is used.
 
@@ -24,6 +25,7 @@ on:
       use_base_image: { description: 'Restore cached Windows base image (false = full install)', type: boolean, default: true }
       uninstall_check: { description: 'Run the app uninstall flow, then Remove-AppxPackage (checklist item 7)', type: boolean, default: true }
       update_check: { description: 'Install version 0.0.2 over 0.0.1 while the move is armed (checklist item 8)', type: boolean, default: false }
+      usb_write: { description: 'Write an installer to a virtual USB disk from the installed package (checklist item 6)', type: boolean, default: false }
 
 permissions:
   contents: read
@@ -50,3 +52,4 @@ jobs:
       msix_package: true
       uninstall_check: ${{ inputs.uninstall_check }}
       msix_update: ${{ inputs.update_check }}
+      msix_usb_write: ${{ inputs.usb_write }}

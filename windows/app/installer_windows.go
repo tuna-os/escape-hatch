@@ -724,7 +724,8 @@ func observeUninstallEntry() (uninstallEntryOwner, error) {
 	return parseUninstallEntryOwner(out)
 }
 
-func registerUninstallEntry() error {
+// changed is called just before the key is written.
+func registerUninstallEntry(changed func(string)) error {
 	exe, err := os.Executable()
 	if err != nil {
 		return err
@@ -743,6 +744,7 @@ func registerUninstallEntry() error {
 	}
 	script += "Set-ItemProperty -Path " + quote(uninstallRegKey) + " -Name NoModify -Value 1 -Type DWord; "
 	script += "Set-ItemProperty -Path " + quote(uninstallRegKey) + " -Name NoRepair -Value 1 -Type DWord"
+	changed(HostChangeAppsEntry)
 	return runPowerShell(script)
 }
 
