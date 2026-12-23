@@ -63,6 +63,8 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     // decides which page shows.
     private MigratePage requestedPage;
     private MigratePage? shownPage;
+    // The last key or pointer press on the page was in the Details area.
+    private bool detailsInput;
     // The image on the done screen, and the one its MOK guide was built for.
     private ConfigurationImage? doneImage;
     private string? mokGuideImageId;
@@ -91,6 +93,10 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         // A wheel turn that no scrolling control took scrolls the page, so
         // the wheel keeps working wherever the pointer is (#311).
         WindowRoot.AddHandler(UIElement.PointerWheelChangedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler(PageWheel), false);
+        // Tab counts where it arrives (its key up), every other key where it is pressed.
+        WindowRoot.AddHandler(UIElement.KeyDownEvent, new Microsoft.UI.Xaml.Input.KeyEventHandler((_, args) => detailsInput = InDetails(args.OriginalSource)), true);
+        WindowRoot.AddHandler(UIElement.KeyUpEvent, new Microsoft.UI.Xaml.Input.KeyEventHandler((_, args) => { if (args.Key == Windows.System.VirtualKey.Tab) detailsInput = InDetails(args.OriginalSource); }), true);
+        WindowRoot.AddHandler(UIElement.PointerPressedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((_, args) => detailsInput = InDetails(args.OriginalSource)), true);
         AppsDisclosure.Text = ConsumerConfiguration.AppsDisclosure;
         PreviewStatus.Text = MigrateFlow.Intro;
         SystemIntro.Text = MigrateFlow.SystemIntro;
@@ -107,7 +113,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         ModeChoice.Header = MigrateFlow.Title(MigratePage.Mode);
         AutomationProperties.SetName(ModeChoice, MigrateFlow.Title(MigratePage.Mode));
         foreach (var next in new[] { ModeNextButton, SystemNextButton, AppsNextButton, PrepareInstallButton }) next.Content = MigrateFlow.Next;
-        foreach (var back in new[] { ModeBackButton, SystemBackButton, AppsBackButton, AccountBackButton, ReviewBackButton }) back.Content = MigrateFlow.Back;
+        foreach (var back in new[] { ModeBackButton, SystemBackButton, AppsBackButton, AccountBackButton, ReviewBackButton, ProgressBackButton }) back.Content = MigrateFlow.Back;
         RecheckButton.Content = MigrateFlow.CheckAgain;
         RebootLaterButton.Content = InstallProgressText.RebootLater;
         RebootNowButton.Content = InstallProgressText.RebootNow;
@@ -116,6 +122,12 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         // a keyboard user and for UI Automation focus alike.
         foreach (var action in new[] { ConnectButton, DisconnectButton, ConfigurationButton })
             action.GotFocus += (_, _) => action.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
+        // Back of a failed install gets focus in the same turn that shows it
+        // and rebuilds the notes above it: scroll after the layout.
+        ProgressBackButton.GotFocus += (_, _) => DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+        {
+            if (!closing && ProgressBackButton.FocusState != FocusState.Unfocused) ProgressBackButton.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
+        });
         if (observeFixtureInput)
         {
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(LinuxPassword,"InputChangeSequence:0");
@@ -992,13 +1004,12 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         var image = configuration?.Images.FirstOrDefault(candidate => candidate.ImageRef == grant?.ImageRef);
         if (installing)
         {
-            ProgressTitle.Text = InstallProgressText.Title(brand, image);
+            bool failed = installGate.CanLeaveFailure;
+            (ProgressTitle.Text, ProgressStep.Text, ProgressMessage.Text) = InstallProgressText.Head(installGate, brand, image);
             ProgressSubtitle.Text = InstallProgressText.Subtitle(image);
-            ProgressStep.Text = progress.StepLabel;
-            ProgressMessage.Text = progress.Message;
             InstallProgressBar.Value = progress.Percent;
             ProgressNotes.Children.Clear();
-            var notes = InstallProgressText.Notes(progress, grant?.StorageDrive ?? "", brand, string.IsNullOrEmpty(grant?.WindowsDriveClosed));
+            var notes = InstallProgressText.Notes(progress, grant?.StorageDrive ?? "", brand, string.IsNullOrEmpty(grant?.WindowsDriveClosed), state == InstallGateState.Failed ? installGate.Reason : null);
             for (int index = 0; index < notes.Count; index++)
             {
                 var note = new TextBlock { Text = notes[index], TextWrapping = TextWrapping.Wrap };
@@ -1008,16 +1019,27 @@ public sealed partial class MainWindow : Window, IE2EDriveView
             ProgressSteps.Children.Clear();
             foreach (var step in progress.Steps)
             {
-                var item = new TextBlock { Text = step.Label, Style = TextStyle(step.State switch
+                var item = new TextBlock { Text = InstallProgressText.StepLine(step), Style = TextStyle(step.State switch
                 {
                     InstallStepState.Pending => "SecondaryBodyTextBlockStyle",
-                    InstallStepState.Active => "BodyStrongTextBlockStyle",
+                    InstallStepState.Active or InstallStepState.Error => "BodyStrongTextBlockStyle",
                     _ => "BodyTextBlockStyle",
                 }) };
                 AutomationProperties.SetHelpText(item, step.State.ToString());
                 ProgressSteps.Children.Add(item);
             }
-            CancelInstallButton.IsEnabled = state == InstallGateState.Started;
+            // Back takes the place of Cancel, and its keyboard focus, once the
+            // install stopped. Until then Cancel stays (InstallGate.CanCancel).
+            bool moveFocus = failed && ProgressBackButton.Visibility != Visibility.Visible && shownPage == MigratePage.Progress && !WorkingInDetails();
+            Show(ProgressBackButton, failed);
+            ProgressBackButton.IsEnabled = failed;
+            if (moveFocus) ProgressBackButton.Focus(FocusState.Programmatic);
+            Show(CancelInstallButton, !failed);
+            // Cancel can be disabled when the page opens, and then cannot take
+            // focus: it takes it once it can be used.
+            bool focusCancel = !failed && installGate.CanCancel && !CancelInstallButton.IsEnabled && shownPage == MigratePage.Progress && !WorkingInDetails();
+            CancelInstallButton.IsEnabled = installGate.CanCancel;
+            if (focusCancel) CancelInstallButton.Focus(FocusState.Programmatic);
         }
         if (finished)
         {
@@ -1131,6 +1153,17 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         if (installGate is null) return;
         CancelInstallButton.IsEnabled = false;
         await installGate.CancelAsync();
+        UpdateInstallGate();
+    }
+
+    // Back from a failed install to the review page, where the plan can be checked again.
+    private async void ProgressBack_Click(object sender, RoutedEventArgs args)
+    {
+        if (installGate is null) return;
+        // Back stays enabled, so it keeps its focus until the review page
+        // shows. A second click does nothing (InstallGate.LeaveFailureAsync).
+        requestedPage = MigratePage.Review;
+        await installGate.LeaveFailureAsync();
         UpdateInstallGate();
     }
 
@@ -1428,7 +1461,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         switch (id)
         {
             case "CloseWindow": Close(); return false;
-            case "Reinstall":
+            case "Reinstall" or "ResumeInstall":
                 if (logonRoute is not null)
                 {
                     // No engine is connected on the logon route: take today's flow.
@@ -1451,7 +1484,9 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         }
         var gate = maintenanceGate;
         if (gate is null || gate.State != MaintenanceGateState.Observed) return false;
-        var plan = id == "UninstallLinux" && gate.Info is { } installed
+        // A choice that the screen does not offer is hidden and unchecked, so
+        // the Recovery screen's Remove keeps the Linux data, as the legacy one did.
+        var plan = id is "UninstallLinux" or "RemoveLinux" && gate.Info is { } installed
             ? MaintenanceText.UninstallPlan(installed, DeleteLinuxData.IsChecked == true,
                 giveBack: GiveSpaceBack.IsChecked == true && GiveSpaceBack.Visibility == Visibility.Visible,
                 removeLinux: RemoveMovedLinux.IsChecked == true && RemoveMovedLinux.Visibility == Visibility.Visible)
@@ -1459,8 +1494,6 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         {
             Action = id switch
             {
-                // The Recovery screen's Remove keeps the Linux data, as the legacy one did.
-                "RemoveLinux" => MaintenanceActions.Uninstall,
                 "KeepWindowsOnly" => MaintenanceActions.RestoreWindowsBoot,
                 "RepairBoot" => MaintenanceActions.RepairBoot,
                 "TryAgain" => MaintenanceActions.TryAgain,
@@ -1557,8 +1590,8 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         var observed = controller.Snapshot;
         StartupObservations.Text = observed is null ? "No authenticated startup observations" :
             $"Running: {observed.Status.Running}; Existing: {observed.Status.Existing}; Lifecycle: {observed.LastRun?.State ?? ""}; Recovery: {observed.Recovery?.Verdict ?? ""}; Install: {observed.InstallRecovery?.Class ?? ""}";
-        // The engine's own text for the interrupted attempt. No action runs
-        // from this preview; the safe actions need the install route.
+        // The engine's own text for the interrupted attempt. The maintenance
+        // panel below it offers the engine's safe actions (#610).
         var interrupted = controller.Connection == ConnectionState.Ready && controller.Route == StartupRoute.Interrupted ? observed?.InstallRecovery : null;
         InstallRecoveryText.Text = interrupted is null ? "" : $"{interrupted.Title} {interrupted.Message}";
         InstallRecoveryText.Visibility = interrupted is null ? Visibility.Collapsed : Visibility.Visible;
@@ -1622,12 +1655,13 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         }
         if (shownPage == page) return;
         bool vmWasShown = VMPanel.Visibility == Visibility.Visible;
+        bool install = page == MigratePage.Progress || shownPage == MigratePage.Progress;
         shownPage = page;
         if (VMShown != vmWasShown) RenderVM();
         // A new page starts at its top, with keyboard focus on its first or
         // safe control, unless the person works in the Details area: moving
         // focus or scrolling there would leave the focused action out of view.
-        if (!loaded || !MigrateShown || FocusInDetails()) return;
+        if (!loaded || !MigrateShown || (install ? WorkingInDetails() : FocusInDetails())) return;
         RootScroll.ChangeView(null, 0, null, true);
         Control? focus = page switch
         {
@@ -1636,7 +1670,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
             MigratePage.Apps => LinuxWindowsLook,
             MigratePage.Account => LinuxUsername,
             MigratePage.Review => ReviewBackButton,
-            MigratePage.Progress => CancelInstallButton,
+            MigratePage.Progress => ProgressBackButton.Visibility == Visibility.Visible ? ProgressBackButton : CancelInstallButton,
             MigratePage.Done => RebootLaterButton,
             _ => null,
         };
@@ -1657,10 +1691,17 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         action.IsEnabled = enabled;
     }
 
-    private bool FocusInDetails()
+    private bool FocusInDetails() =>
+        Content?.XamlRoot is { } root && InDetails(Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(root));
+
+    // The buttons of an install are disabled and hidden while they have focus,
+    // and WinUI then moves focus on its own, also to the Details header. Only
+    // focus that a key or a pointer left there is the person's.
+    private bool WorkingInDetails() => detailsInput && FocusInDetails();
+
+    private bool InDetails(object? source)
     {
-        if (Content?.XamlRoot is not { } root) return false;
-        for (var element = Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(root) as DependencyObject; element is not null; element = VisualTreeHelper.GetParent(element))
+        for (DependencyObject? element = source as UIElement; element is not null; element = VisualTreeHelper.GetParent(element))
             if (ReferenceEquals(element, DetailsExpander)) return true;
         return false;
     }

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -705,5 +706,109 @@ func TestLinuxRoomBootHoldsTheRootDiskBoot(t *testing.T) {
 	old.BootSizeBytes = testGiB
 	if err := old.validate(); err == nil {
 		t.Fatal("a 1 GiB /boot room validated")
+	}
+}
+
+func createdLinuxRoomOutput(t *testing.T, receipt LinuxRoomReceipt) string {
+	t.Helper()
+	data, err := json.Marshal(map[string]any{"rolledBack": false, "error": "", "receipt": receipt})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return "WARNING: a warning line\r\n" + string(data) + "\r\n"
+}
+
+// A room that the script undid changed nothing: no disk change is reported
+// (#614), the marker goes, and a retry succeeds and reports its change.
+func TestLinuxRoomRolledBackReportsNoChangeAndCanBeRetried(t *testing.T) {
+	path := filepath.Join(t.TempDir(), linuxRoomReceiptName)
+	var changes []string
+	changed := func(change string) { changes = append(changes, change) }
+	var handedOff []LinuxRoomReceipt
+	handoff := func(receipt LinuxRoomReceipt) error { handedOff = append(handedOff, receipt); return nil }
+	err := makeLinuxRoomWith(path, 40*testGiB, func() (string, error) {
+		if _, err := os.Lstat(path + ".pending"); err != nil {
+			t.Errorf("storage work started without the pending marker: %v", err)
+		}
+		return `{"rolledBack":true,"error":"reason from Windows","receipt":null}` + "\r\n", nil
+	}, handoff, changed)
+	if err == nil || !strings.Contains(err.Error(), "reason from Windows") {
+		t.Fatalf("the refusal does not carry its reason: %v", err)
+	}
+	if len(changes) != 0 || len(handedOff) != 0 {
+		t.Errorf("an attempt that changed nothing reported %v and handed off %v", changes, handedOff)
+	}
+	for _, name := range []string{path, path + ".pending"} {
+		if _, err := os.Lstat(name); !os.IsNotExist(err) {
+			t.Errorf("%s is left after an attempt that changed nothing: %v", filepath.Base(name), err)
+		}
+	}
+
+	want := testLinuxRoomReceipt()
+	if err := makeLinuxRoomWith(path, 40*testGiB, func() (string, error) { return createdLinuxRoomOutput(t, want), nil }, handoff, changed); err != nil {
+		t.Fatalf("retry refused: %v", err)
+	}
+	if !slices.Equal(changes, []string{HostChangeDisk}) {
+		t.Errorf("the created room reported %v", changes)
+	}
+	if !slices.Equal(handedOff, []LinuxRoomReceipt{want}) {
+		t.Errorf("handed off %v", handedOff)
+	}
+	if data, err := os.ReadFile(path); err != nil {
+		t.Error(err)
+	} else if saved, err := decodeLinuxRoomReceipt(data); err != nil || saved != want {
+		t.Errorf("saved receipt = %+v, %v", saved, err)
+	}
+	if _, err := os.Lstat(path + ".pending"); !os.IsNotExist(err) {
+		t.Errorf("the pending marker is left after a finished creation: %v", err)
+	}
+}
+
+// Anything but a verified "nothing changed" reports a disk change and keeps
+// the marker: C: may be smaller, or hold partitions that no receipt names.
+func TestLinuxRoomUnverifiedFailureReportsAChangeAndKeepsTheMarker(t *testing.T) {
+	created := createdLinuxRoomOutput(t, testLinuxRoomReceipt())
+	invalid := testLinuxRoomReceipt()
+	invalid.PartitionType = ""
+	saved := func(LinuxRoomReceipt) error { return nil }
+	for name, tc := range map[string]struct {
+		out       string
+		err       error
+		rootBytes uint64
+		handoff   func(LinuxRoomReceipt) error
+	}{
+		"script error":                  {"Mock shrink failure", errors.New("exit status 1"), 40 * testGiB, saved},
+		"rollback claimed by a failure": {`{"rolledBack":true,"error":"x"}`, errors.New("exit status 1"), 40 * testGiB, saved},
+		"unparsable output":             {"not JSON", nil, 40 * testGiB, saved},
+		"no output":                     {"", nil, 40 * testGiB, saved},
+		"no receipt":                    {`{"rolledBack":false,"error":"","receipt":null}`, nil, 40 * testGiB, saved},
+		"invalid receipt":               {createdLinuxRoomOutput(t, invalid), nil, 40 * testGiB, saved},
+		"wrong size":                    {created, nil, 41 * testGiB, saved},
+		"failed copy for Linux":         {created, nil, 40 * testGiB, func(LinuxRoomReceipt) error { return errors.New("disk full") }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), linuxRoomReceiptName)
+			var changes []string
+			changed := func(change string) { changes = append(changes, change) }
+			if err := makeLinuxRoomWith(path, tc.rootBytes, func() (string, error) { return tc.out, tc.err }, tc.handoff, changed); err == nil {
+				t.Fatal("an unverified room was reported as done")
+			}
+			if !slices.Equal(changes, []string{HostChangeDisk}) {
+				t.Errorf("an unverified room reported %v, want one disk change", changes)
+			}
+			if _, err := os.Lstat(path + ".pending"); err != nil {
+				t.Fatalf("the pending marker is gone: %v", err)
+			}
+			changes = nil
+			if err := makeLinuxRoomWith(path, tc.rootBytes, func() (string, error) {
+				t.Error("storage work ran again before the first attempt was inspected")
+				return "", nil
+			}, tc.handoff, changed); err == nil {
+				t.Fatal("a second room was accepted")
+			}
+			if len(changes) != 0 {
+				t.Errorf("the refused second room reported %v", changes)
+			}
+		})
 	}
 }

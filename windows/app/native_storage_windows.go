@@ -104,6 +104,18 @@ func queryNativeStorage(ctx context.Context) ([]nativeStorageRow, error) {
 	return rows, nil
 }
 
+// nativeStorageModules names the system modules the query imports. Windows Home
+// can lack the BitLocker module; the query then asks Win32_EncryptableVolume.
+func nativeStorageModules(directory string) ([]string, error) {
+	modules := []string{"Storage", "Microsoft.PowerShell.Utility", "CimCmdlets"}
+	if _, err := os.Lstat(filepath.Join(directory, "BitLocker")); err == nil {
+		modules = append(modules, "BitLocker")
+	} else if !os.IsNotExist(err) {
+		return nil, err
+	}
+	return modules, nil
+}
+
 func prepareNativeStorageCommand(ctx context.Context) (*exec.Cmd, int64, error) {
 	started := time.Now()
 	auditStage := "kernel-directories"
@@ -144,7 +156,12 @@ func prepareNativeStorageCommand(ctx context.Context) (*exec.Cmd, int64, error) 
 	if err := auditNativePackagePath(shellPath); err != nil {
 		return nil, 0, auditFailure()
 	}
-	for _, name := range []string{"Storage", "BitLocker", "Microsoft.PowerShell.Utility", "CimCmdlets"} {
+	auditStage = "bitlocker-module"
+	modules, err := nativeStorageModules(filepath.Join(shellDirectory, "Modules"))
+	if err != nil {
+		return nil, 0, auditFailure()
+	}
+	for _, name := range modules {
 		auditStage = map[string]string{"Storage": "storage-module", "BitLocker": "bitlocker-module", "Microsoft.PowerShell.Utility": "utility-module", "CimCmdlets": "cim-module"}[name]
 		module := filepath.Join(shellDirectory, "Modules", name)
 		if err := auditNativePackagePath(module); err != nil {

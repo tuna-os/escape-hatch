@@ -29,6 +29,7 @@ public sealed class GalleryEngineTests
     [InlineData(GalleryScenes.Interrupted, StartupRoute.Interrupted)]
     [InlineData(GalleryScenes.Manage, StartupRoute.Manage)]
     [InlineData(GalleryScenes.Recovery, StartupRoute.Recovery)]
+    [InlineData(GalleryScenes.InstallFailed, StartupRoute.Assessment)]
     public async Task EachSceneReachesItsScreenThroughTheStartupController(string scene, StartupRoute route)
     {
         var controller = new StartupController(Brand, new GalleryConnector(Fixtures, scene));
@@ -38,10 +39,10 @@ public sealed class GalleryEngineTests
         await controller.DisposeAsync();
     }
 
-    [Fact]
-    public async Task TheRecordedConfigurationMakesACompletePlanAndAnInstallOnlyReplaysItsStream()
+    // Fills in the form from the recorded configuration, confirms the install
+    // and waits until the gate reaches the end state.
+    private static async Task<InstallGate> InstallUntil(GallerySessionView opened, InstallGateState end)
     {
-        var opened = await Open(GalleryScenes.Fresh, install: true);
         var snapshot = await ((IConfigurationEngineSession)opened.Session).ReadConfigurationAsync(CancellationToken.None);
         var form = new ConsumerConfiguration(snapshot.BrandId);
         form.ApplyCatalogue(ConfigurationProjection.ToCatalogue(snapshot));
@@ -55,13 +56,49 @@ public sealed class GalleryEngineTests
         var gate = new InstallGate(opened.Connector, snapshot.BrandId);
         await gate.PrepareAsync(form.CreateDraft());
         Assert.True(gate.CanInstall, gate.Reason);
-        var finished = new TaskCompletionSource();
-        gate.Changed += () => { if (gate.State == InstallGateState.Finished) finished.TrySetResult(); };
+        var ended = new TaskCompletionSource();
+        gate.Changed += () => { if (gate.State == end) ended.TrySetResult(); };
         await gate.ConfirmAsync(snapshot.Steps);
-        await finished.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await ended.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        return gate;
+    }
+
+    [Fact]
+    public async Task TheRecordedConfigurationMakesACompletePlanAndAnInstallOnlyReplaysItsStream()
+    {
+        var gate = await InstallUntil(await Open(GalleryScenes.Fresh, install: true), InstallGateState.Finished);
         Assert.True(gate.Progress!.Done);
         await Assert.ThrowsAsync<InvalidOperationException>(() => gate.RebootAsync());
         Assert.Equal(InstallGateState.Finished, gate.State);
+    }
+
+    [Fact]
+    public async Task TheFailedInstallSceneStopsWithItsHostChangesAndBackLeavesIt()
+    {
+        var gate = await InstallUntil(await Open(GalleryScenes.InstallFailed, install: true), InstallGateState.Failed);
+        Assert.True(gate.CanLeaveFailure);
+        Assert.NotEmpty(gate.Progress!.HostChanges);
+        await gate.LeaveFailureAsync();
+        Assert.Equal(InstallGateState.Idle, gate.State);
+        Assert.Null(gate.Progress);
+    }
+
+    // The engine's status agrees with the last event of the stream.
+    [Theory]
+    [InlineData(GalleryScenes.Fresh)]
+    [InlineData(GalleryScenes.InstallFailed)]
+    public async Task TheInstallStatusReportsTheRecordedEnd(string scene)
+    {
+        var session = (IInstallEngineSession)(await Open(scene, install: true)).Session;
+        var ended = new TaskCompletionSource<ProgressEvent>();
+        session.ProgressReceived += update => { if (update.Done || !string.IsNullOrEmpty(update.Error)) ended.TrySetResult(update); };
+        await session.ConfirmInstallAsync(new NativeInstallGrant(), CancellationToken.None);
+        var last = await ended.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        var status = await session.GetInstallStatusAsync(CancellationToken.None);
+        Assert.False(status.Running);
+        Assert.Equal(last.Done, status.Done);
+        Assert.Equal(last.Error ?? "", status.Error ?? "");
+        Assert.Equal(scene == GalleryScenes.InstallFailed, !string.IsNullOrEmpty(status.Error));
     }
 
     [Fact]

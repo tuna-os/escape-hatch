@@ -12,7 +12,8 @@ import (
 // what it made. create returns the output of New-WootcDataPartition. Only its
 // positive report that no partition changed clears the marker without a
 // receipt; after any other failure a new creation is refused.
-func createDataPartitionWith(receiptPath string, create func() (string, error)) (DataPartition, error) {
+// changed is called as runDiskScript does.
+func createDataPartitionWith(receiptPath string, create func() (string, error), changed func(string)) (DataPartition, error) {
 	// Reserve before touching storage. Any interrupted creation remains blocked
 	// for explicit inspection; absence of a receipt never authorizes deletion.
 	pendingPath := receiptPath + ".pending"
@@ -31,7 +32,7 @@ func createDataPartitionWith(receiptPath string, create func() (string, error)) 
 	if err := pending.Close(); err != nil {
 		return DataPartition{}, err
 	}
-	out, err := create()
+	out, err := runDiskScript(create, changed)
 	if err != nil {
 		return DataPartition{}, fmt.Errorf("create data partition: %w (output: %s)", err, strings.TrimSpace(out))
 	}
@@ -61,6 +62,21 @@ func createDataPartitionWith(receiptPath string, create func() (string, error)) 
 		return DataPartition{}, fmt.Errorf("creation receipt saved but pending marker cleanup failed: %w", err)
 	}
 	return DataPartition{Letter: result.Letter, Label: "wootc-data", FreeGB: float64(result.Receipt.SizeBytes) / (1024 * 1024 * 1024), Encrypted: false}, nil
+}
+
+// runDiskScript runs a script that shrinks drive C: and prints its result as
+// JSON on the last line. It reports a disk change unless the script succeeded
+// and says that it rolled everything back: after an error, or with a result
+// that cannot be read, nobody knows that the disk is unchanged.
+func runDiskScript(run func() (string, error), changed func(string)) (string, error) {
+	out, err := run()
+	var result struct {
+		RolledBack bool `json:"rolledBack"`
+	}
+	if err != nil || json.Unmarshal([]byte(lastNonEmptyLine(out)), &result) != nil || !result.RolledBack {
+		changed(HostChangeDisk)
+	}
+	return out, err
 }
 
 func lastNonEmptyLine(out string) string {

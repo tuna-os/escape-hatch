@@ -206,6 +206,11 @@ On the recovery screen, one click on the remove button opens the install session
 The screen never opens the session or asks for administrator permission on its own.
 The boot check lines and the log lines are in a collapsed **Technical details** area.
 
+The interrupted screen offers only the actions that `GetInstallRecovery` reports.
+**Resume installation** goes back to the install form.
+If the stopped attempt made a `root.disk` that no deployer used, the new install deletes that file first.
+**Try again** and **Repair boot** need the installation details first. The remove button opens the install session itself.
+
 ### The steps of "Move this PC"
 
 The window shows one page at a time, in the order of the Linux and macOS apps.
@@ -481,7 +486,7 @@ It does not qualify an RC or start or complete a thirty-day soak.
 The gallery is a separate build of the shell (`-p:NativeGallery=true`).
 It uses recorded fixtures in `shell/Wootc.Shell.Gallery` in place of the engine, and it starts no engine process.
 It cannot install, remove, repair, restart Windows, or run a VM.
-A confirmed install in the gallery only replays the recorded `install:progress` stream.
+A confirmed install in the gallery only replays a recorded `install:progress` stream: a success, or a failure in the `install-failed` scene.
 The shipped preview never references the gallery project or its fixtures.
 
 The `native-build` job drives the gallery with UI Automation through each screen.
@@ -490,11 +495,13 @@ Each control that gets focus must have an accessible name.
 One screen is also shown with the Windows high-contrast setting on.
 The screens are `startup` (the mode page), `system`, `apps`, `account`, `review`,
 `install-confirm`, `progress`, `done-mok-guide`, `done`,
-`done-restart-failed` (the gallery refuses the restart), `interrupted` (with Details open),
+`done-restart-failed` (the gallery refuses the restart),
+`install-failed` (the install stopped with an error, with ✖ at the failed step and Back in place of Cancel), `interrupted` (with Details open),
 `manage`, `manage-uninstall-confirm`, `linux-window` (the manage page with
 `WOOTC_EXPERIMENTAL_VM=1`), `recovery` and
 `startup-high-contrast` (the system step).
 The screenshots and `gallery.json` are in the `winui-native-gallery` artifact, not in git.
+After a failed run, `failure.png` in the same artifact shows the window at the failure.
 
 ## Native shell E2E
 
@@ -867,7 +874,12 @@ Notifications omit `id`. Install progress carries `ProgressEvent`:
 {"jsonrpc":"2.0","method":"install:progress","params":{"phaseId":"image-pull","step":"Downloading Linux","message":"Downloading Linux…","percent":50,"done":false}}
 ```
 
-`phaseId` and `error` may be absent. The example is a shape illustration, not
+`phaseId`, `error` and `hostChanges` may be absent. `hostChanges` names what the
+install just changed, or began to change, outside the installation folder:
+`disk`, `power`, `startup-files`, `startup-entry` or `apps-entry`. Such an event
+repeats the step, the message and the percent on screen. The shell keeps every one, and a failed install
+says that nothing outside the folder changed only when there was none. An event with an
+`error` does not move the progress bar: it stays where the install stopped. The example is a shape illustration, not
 an observed run. `vm:progress` carries `VMEvent` (`stage:string`,
 `percent:number`, `message:string`). A progress
 percentage, helper exit or active QEMU process does not establish login,

@@ -1,0 +1,3 @@
+{"jsonrpc":"2.0","method":"install:progress","params":{"phaseId":"Checking your PC","step":"Checking your PC","message":"Checking your PC…","percent":5,"done":false}}
+{"jsonrpc":"2.0","method":"install:progress","params":{"phaseId":"Downloading your Linux system","step":"Downloading your Linux system","message":"Downloading your Linux system…","percent":10,"done":false}}
+{"jsonrpc":"2.0","method":"install:progress","params":{"step":"error","message":"public synthetic step failure","percent":0,"done":false,"error":"public synthetic step failure"}}

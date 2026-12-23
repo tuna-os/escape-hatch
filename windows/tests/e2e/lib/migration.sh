@@ -68,7 +68,7 @@ migration_seed() { # <drive> <windows user>
         printf '%s\r\n' "\$ErrorActionPreference = 'Stop'" \
             "Remove-Item -LiteralPath '$done_file' -Force -ErrorAction SilentlyContinue" \
             "try {" \
-            "    & '$MIGRATION_GUEST_DIR\\seed-profile.ps1' -Username '$guser' -Drive '$drive' -RunId '$RUN_ID' -ManifestPath '$MIGRATION_GUEST_DIR\\migration-expected.tsv' *>&1 | Out-File -Encoding utf8 '$MIGRATION_GUEST_DIR\\seed.log'" \
+            "    & '$MIGRATION_GUEST_DIR\\seed-profile.ps1' -Username '$guser' -Drive '$drive' -RunId '$RUN_ID' -ManifestPath '$MIGRATION_GUEST_DIR\\migration-expected.tsv' -Language '${WOOTC_E2E_WINDOWS_LANGUAGE:-de-DE}' *>&1 | Out-File -Encoding utf8 '$MIGRATION_GUEST_DIR\\seed.log'" \
             "    'SEED-OK $RUN_ID' | Set-Content -LiteralPath '$done_file'" \
             "} catch {" \
             "    ('SEED-FAILED: ' + \$_.Exception.Message + ' at ' + \$_.InvocationInfo.PositionMessage) | Set-Content -LiteralPath '$done_file'" \
@@ -151,7 +151,13 @@ EOF
 # check holds the collected image to the rendered one only when Windows
 # rendered it from the seeded image.
 migration_record_windows_handoff() { # <storage root>
-    local root="$1" slurp apps script rendered sha source
+    local root="$1" slurp apps script rendered sha source locale
+    # The windows_style=off cell judges this record (#665).
+    if locale=$(qga_read "$root\\wootc\\install\\locale.json" 2>/dev/null) && [ -n "$locale" ]; then
+        printf '%s' "$locale" > "$ARTIFACT_DIR/windows-locale.json"
+        migration_header localeHandoff "$(printf '%s' "$locale" | base64 -w0)"
+        info "Migration: installer handed over locale.json: $(printf '%s' "$locale" | tr -d '\r\n' | cut -c1-200)"
+    fi
     if slurp=$(qga_read "$root\\wootc\\install\\slurp\\slurp.json" 2>/dev/null) && [ -n "$slurp" ]; then
         printf '%s' "$slurp" > "$ARTIFACT_DIR/windows-slurp.json"
         migration_header slurp "$(printf '%s' "$slurp" | base64 -w0)"

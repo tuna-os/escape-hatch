@@ -26,10 +26,14 @@ public sealed class InstallGateTests
         public readonly List<NativeInstallGrant> Confirmed = new();
         public int Disposed, Cancels, Restarts;
         public Queue<bool> Running = new();
+        // The engine's status once nothing runs.
+        public InstallStatus Stopped = new();
         public event Action<ProgressEvent>? ProgressReceived;
         public void Emit(ProgressEvent update) => ProgressReceived?.Invoke(update);
-        public Task<InstallStatus> GetInstallStatusAsync(CancellationToken token) => Task.FromResult(new InstallStatus { Running = Running.Count > 0 && Running.Dequeue() });
-        public Task CancelInstallAsync(CancellationToken token) { Cancels++; return Task.CompletedTask; }
+        public Exception? CancelFailure, StatusFailure;
+        public Action? Cancelling;
+        public Task<InstallStatus> GetInstallStatusAsync(CancellationToken token) => StatusFailure is not null ? Task.FromException<InstallStatus>(StatusFailure) : Task.FromResult(Running.Count > 0 && Running.Dequeue() ? new InstallStatus { Running = true } : Stopped);
+        public Task CancelInstallAsync(CancellationToken token) { Cancels++; Cancelling?.Invoke(); return CancelFailure is null ? Task.CompletedTask : Task.FromException(CancelFailure); }
         public Task RebootAsync(CancellationToken token) { Restarts++; return Task.CompletedTask; }
         public Task<StartupSnapshot> ReadStartupAsync(CancellationToken token) => throw new InvalidOperationException("An install session has no startup read");
         public Task<NativeInstallGrant> PrepareInstallAsync(InstallConfig plan, CancellationToken token)
@@ -37,9 +41,11 @@ public sealed class InstallGateTests
             Plans.Add(plan);
             return Refusal is null ? Task.FromResult(Grant(plan, SessionId)) : Task.FromException<NativeInstallGrant>(Refusal);
         }
+        public Action? Confirming;
         public Task ConfirmInstallAsync(NativeInstallGrant grant, CancellationToken token)
         {
             Confirmed.Add(grant);
+            Confirming?.Invoke();
             return ConfirmFailure is null ? Task.CompletedTask : Task.FromException(ConfirmFailure);
         }
         public Exception? DisposeFailure;
@@ -347,6 +353,200 @@ public sealed class InstallGateTests
         Assert.True(gate.Progress!.PastArm);
         await Assert.ThrowsAsync<InvalidOperationException>(() => gate.RebootAsync());
         Assert.Equal(0, connector.Sessions[0].Restarts);
+    }
+
+    [Theory]
+    [InlineData("failure-before-changes.ndjson")]
+    [InlineData("failure-before-arm.ndjson")]
+    [InlineData("failure-after-arm.ndjson")]
+    public async Task BackLeavesAFailedInstallAndANewCheckCanStart(string stream)
+    {
+        var connector = new FakeConnector();
+        await using var gate = new InstallGate(connector, Brand);
+        MigratePage Page() => MigrateFlow.Page(new(ConnectionState.Ready, StartupRoute.Assessment, true, gate.State, gate.Progress is not null, MigratePage.Review));
+        await gate.PrepareAsync(Plan());
+        await gate.ConfirmAsync(Steps);
+        // A running install does not end this way.
+        await gate.LeaveFailureAsync();
+        Assert.Equal(InstallGateState.Started, gate.State);
+        Assert.False(gate.CanLeaveFailure);
+        Assert.True(gate.CanCancel);
+        foreach (var update in InstallProgressTests.Replay(stream)) connector.Sessions[0].Emit(update);
+        Assert.Equal(MigratePage.Progress, Page());
+        Assert.True(gate.CanLeaveFailure);
+        Assert.False(gate.CanCancel);
+        Assert.Equal(InstallProgressText.FailedTitle(new Branding()), InstallProgressText.Head(gate, new Branding()).Title);
+        await gate.LeaveFailureAsync();
+        Assert.Equal(InstallGateState.Idle, gate.State);
+        Assert.Null(gate.Progress);
+        Assert.Equal("", gate.Reason);
+        Assert.Equal(1, connector.Sessions[0].Disposed);
+        Assert.Equal(MigratePage.Review, Page());
+        await gate.PrepareAsync(Plan());
+        Assert.True(gate.CanInstall);
+    }
+
+    // A cancel that did not finish says nothing about the engine: the install
+    // may still run. Closing its session or checking a new plan now would
+    // put a second install beside it.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ACancelThatDidNotFinishKeepsTheInstallItsSession(bool requestFailed)
+    {
+        var connector = new FakeConnector();
+        await using var gate = new InstallGate(connector, Brand);
+        await gate.PrepareAsync(Plan());
+        await gate.ConfirmAsync(Steps);
+        var session = connector.Sessions[0];
+        session.Emit(InstallProgressTests.Replay("success.ndjson").First());
+        var failure = new TimeoutException("no answer from the engine");
+        if (requestFailed) session.CancelFailure = failure; else session.StatusFailure = failure;
+        await gate.CancelAsync();
+        Assert.Equal(InstallGateState.Failed, gate.State);
+        Assert.Equal(failure.Message, gate.Reason);
+        Assert.False(gate.CanLeaveFailure);
+        Assert.True(gate.CanCancel);
+        // The page keeps the step that runs, and does not say that it stopped.
+        var head = InstallProgressText.Head(gate, new Branding());
+        Assert.NotEqual(InstallProgressText.FailedTitle(new Branding()), head.Title);
+        Assert.NotEqual(InstallProgressText.Title(new Branding()), head.Title);
+        Assert.Equal(gate.Progress!.StepLabel, head.Step);
+        await gate.LeaveFailureAsync();
+        await gate.PrepareAsync(Plan());
+        Assert.Equal(InstallGateState.Failed, gate.State);
+        Assert.NotNull(gate.Progress);
+        Assert.Equal(0, session.Disposed);
+        Assert.Single(connector.Requests);
+        // Cancel is still there, and works once the engine answers.
+        session.CancelFailure = session.StatusFailure = null;
+        await gate.CancelAsync();
+        Assert.Equal(InstallGateState.Cancelled, gate.State);
+        Assert.Equal(2, session.Cancels);
+        Assert.Equal(1, session.Disposed);
+    }
+
+    // The install that a cancel did not stop reports its own end.
+    [Theory]
+    [InlineData("failure-after-arm.ndjson", InstallGateState.Failed)]
+    [InlineData("success.ndjson", InstallGateState.Finished)]
+    public async Task TheEndOfTheInstallStillShowsAfterACancelThatDidNotFinish(string stream, InstallGateState end)
+    {
+        var connector = new FakeConnector { Configure = session => session.CancelFailure = new TimeoutException("no answer from the engine") };
+        await using var gate = new InstallGate(connector, Brand);
+        await gate.PrepareAsync(Plan());
+        await gate.ConfirmAsync(Steps);
+        await gate.CancelAsync();
+        foreach (var update in InstallProgressTests.Replay(stream)) connector.Sessions[0].Emit(update);
+        Assert.Equal(end, gate.State);
+        await gate.LeaveFailureAsync();
+        Assert.Equal(end == InstallGateState.Failed ? InstallGateState.Idle : end, gate.State);
+    }
+
+    // The engine said that the install stopped; only its session did not
+    // close. Nothing runs any more, so Back is right.
+    [Fact]
+    public async Task AStoppedInstallWhoseSessionDidNotCloseCanBeLeft()
+    {
+        var connector = new FakeConnector { Configure = session => session.DisposeFailure = new TimeoutException("the engine did not close") };
+        await using var gate = new InstallGate(connector, Brand);
+        await gate.PrepareAsync(Plan());
+        await gate.ConfirmAsync(Steps);
+        await gate.CancelAsync();
+        Assert.Equal(InstallGateState.Failed, gate.State);
+        Assert.True(gate.CanLeaveFailure);
+        await gate.LeaveFailureAsync();
+        Assert.Equal(InstallGateState.Idle, gate.State);
+    }
+
+    // The install ended while its cancel was on the way: the prepared restart
+    // is there, so the done page shows, not a failed cancel.
+    [Fact]
+    public async Task AnInstallThatEndedBeforeItsCancelFailedIsFinished()
+    {
+        var connector = new FakeConnector();
+        connector.Configure = session =>
+        {
+            session.CancelFailure = new InvalidOperationException("no install runs");
+            session.Cancelling = () => { foreach (var update in InstallProgressTests.Replay("success.ndjson")) session.Emit(update); };
+        };
+        await using var gate = new InstallGate(connector, Brand);
+        await gate.PrepareAsync(Plan());
+        await gate.ConfirmAsync(Steps);
+        await gate.CancelAsync();
+        Assert.Equal(InstallGateState.Finished, gate.State);
+    }
+
+    // The install failed or finished while its cancel was on the way. The
+    // engine then reports it stopped, and that end shows, not a cancel. The
+    // status can arrive before the last event, or the poll can fail after it.
+    [Theory]
+    [InlineData("failure-after-arm.ndjson", InstallGateState.Failed, "event")]
+    [InlineData("failure-after-arm.ndjson", InstallGateState.Failed, "status")]
+    [InlineData("failure-after-arm.ndjson", InstallGateState.Failed, "event, then no status")]
+    [InlineData("success.ndjson", InstallGateState.Finished, "event")]
+    [InlineData("success.ndjson", InstallGateState.Finished, "status")]
+    [InlineData("success.ndjson", InstallGateState.Finished, "event, then no status")]
+    public async Task ACancelDoesNotHideTheEndOfTheInstall(string stream, InstallGateState end, string seen)
+    {
+        var updates = InstallProgressTests.Replay(stream).ToArray();
+        var last = updates[^1];
+        var connector = new FakeConnector();
+        await using var gate = new InstallGate(connector, Brand);
+        await gate.PrepareAsync(Plan());
+        await gate.ConfirmAsync(Steps);
+        var session = connector.Sessions[0];
+        foreach (var update in updates[..^1]) session.Emit(update);
+        string[] changes = gate.Progress!.HostChanges.ToArray();
+        double reached = gate.Progress.Percent;
+        session.Stopped = new InstallStatus { Done = last.Done, Error = last.Error };
+        if (seen != "status") session.Cancelling = () => session.Emit(last);
+        if (seen == "event, then no status") session.StatusFailure = new TimeoutException("no answer from the engine");
+        else session.Running = new Queue<bool>(new[] { true, false });
+        await gate.CancelAsync();
+        // The last event can still come after the status.
+        session.Emit(last);
+        Assert.Equal(end, gate.State);
+        Assert.Equal(last.Error, gate.Progress!.Error);
+        Assert.Equal(changes, gate.Progress.HostChanges);
+        Assert.Equal(last.Done ? 100 : reached, gate.Progress.Percent);
+        Assert.Equal(end == InstallGateState.Failed ? MigratePage.Progress : MigratePage.Done,
+            MigrateFlow.Page(new(ConnectionState.Ready, StartupRoute.Assessment, true, gate.State, gate.Progress is not null, MigratePage.Review)));
+        Assert.False(gate.CanCancel);
+        Assert.Equal(0, session.Disposed);
+        if (end == InstallGateState.Finished)
+        {
+            await gate.RebootAsync();
+            Assert.Equal(1, session.Restarts);
+            return;
+        }
+        Assert.Equal(last.Error, gate.Reason);
+        Assert.True(gate.CanLeaveFailure);
+        await gate.LeaveFailureAsync();
+        Assert.Equal(InstallGateState.Idle, gate.State);
+        Assert.Equal(1, session.Disposed);
+    }
+
+    // The same for a confirmation whose answer was lost after the install ended.
+    [Theory]
+    [InlineData("failure-after-arm.ndjson", InstallGateState.Failed)]
+    [InlineData("success.ndjson", InstallGateState.Finished)]
+    public async Task ALostConfirmationDoesNotHideTheEndOfTheInstall(string stream, InstallGateState end)
+    {
+        var updates = InstallProgressTests.Replay(stream).ToArray();
+        var connector = new FakeConnector();
+        connector.Configure = session =>
+        {
+            session.ConfirmFailure = new TimeoutException("no answer from the engine");
+            session.Confirming = () => { foreach (var update in updates) session.Emit(update); };
+        };
+        await using var gate = new InstallGate(connector, Brand);
+        await gate.PrepareAsync(Plan());
+        await gate.ConfirmAsync(Steps);
+        Assert.Equal(end, gate.State);
+        Assert.NotNull(gate.Progress);
+        Assert.Equal(updates[^1].Error ?? "", gate.Reason);
+        Assert.Equal(0, connector.Sessions[0].Disposed);
     }
 
     [Fact]

@@ -407,13 +407,9 @@ Write-Output "native-package-installed"' 2>&1) || true
     fi
 }
 
-# PowerShell that prints one line per Wootc.Shell.exe and wootc-engine.exe:
-#   native-integrity: role=<shell|engine-install|engine-handoff|engine-config> pid=N rid=0x2000 elevated=0 sid=S-... path=...
-# rid is the token's mandatory integrity level (0x2000 medium, 0x3000 high);
-# engine-handoff is a standard account's check engine, which also serves one
-# install session (--then-install, ADR 0006).
-# elevated is TokenElevation. An unreadable token prints error=... instead.
-gui_native_integrity_ps() {
+# PowerShell that defines [WootcIntegrity]::Probe(pid), which prints the rid,
+# elevated and sid fields of the lines below.
+gui_native_integrity_type_ps() {
     cat <<'PS'
 $ErrorActionPreference = "Stop"
 if (-not ("WootcIntegrity" -as [type])) {
@@ -467,6 +463,18 @@ public static class WootcIntegrity {
 }
 '@
 }
+PS
+}
+
+# PowerShell that prints one line per Wootc.Shell.exe and wootc-engine.exe:
+#   native-integrity: role=<shell|engine-install|engine-handoff|engine-config> pid=N rid=0x2000 elevated=0 sid=S-... path=...
+# rid is the token's mandatory integrity level (0x2000 medium, 0x3000 high);
+# engine-handoff is a standard account's check engine, which also serves one
+# install session (--then-install, ADR 0006).
+# elevated is TokenElevation. An unreadable token prints error=... instead.
+gui_native_integrity_ps() {
+    gui_native_integrity_type_ps
+    cat <<'PS'
 foreach ($p in @(Get-CimInstance Win32_Process | Where-Object { $_.Name -eq "Wootc.Shell.exe" -or $_.Name -eq "wootc-engine.exe" })) {
     $role = "shell"
     if ($p.Name -eq "wootc-engine.exe") {

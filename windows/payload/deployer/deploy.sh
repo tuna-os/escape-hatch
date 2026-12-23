@@ -1308,6 +1308,43 @@ write_host_esp_conf() {
     } > "$DEPLOY_ROOT/etc/wootc/host-esp.conf"
 }
 
+# find_phase2_esp — set ESP_DEV to the EFI System Partition Phase 1 staged.
+# Windows records its GPT partition GUID next to root.disk. Nothing else names
+# it: root.disk can be on another disk, and partition 1 can be WinRE (#606).
+# A recorded GUID is binding: when it does not resolve, another ESP is the
+# wrong one. Only an install without a record gets the partition-1 guess. The
+# GPT type must match either way; the caller checks the contents once mounted.
+find_phase2_esp() {
+    local record guid="" type
+    ESP_DEV=""
+    for record in installation.json armed.json; do
+        guid=$(jq -r '.espPartitionGuid // empty' "/mnt/ntfs/wootc/install/$record" 2>/dev/null) || guid=""
+        guid="${guid#\{}"
+        guid="${guid%\}}"
+        guid="${guid,,}"
+        [[ "$guid" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] && break
+        guid=""
+    done
+    if [[ -n "$guid" ]]; then
+        ESP_DEV="/dev/disk/by-partuuid/$guid"
+        log "  ESP_DEV=${ESP_DEV} (recorded by Windows in ${record})"
+        udevadm settle --timeout=10 2>/dev/null || true
+    else
+        # /dev/sda3 → /dev/sda1, /dev/nvme0n1p3 → /dev/nvme0n1p1
+        ESP_DEV=$(printf '%s' "$NTFS_PART" | sed -E 's/(p?)[0-9]+$/\11/')
+        log "  ESP_DEV=${ESP_DEV} (no recorded ESP; guessed from NTFS_PART=${NTFS_PART})"
+    fi
+    if [[ ! -b "$ESP_DEV" ]]; then
+        err "  ESP device ${ESP_DEV} not found"
+        return 1
+    fi
+    type=$(blkid -p -s PART_ENTRY_TYPE -o value "$ESP_DEV" 2>/dev/null) || type=""
+    if [[ "${type,,}" != c12a7328-f81f-11d2-ba4b-00a0c93ec93b ]]; then
+        err "  ${ESP_DEV} is not an EFI System Partition (GPT type ${type:-unknown})"
+        return 1
+    fi
+}
+
 # ╔═══════════════════════════════════════════════════════════════════════════
 # ║ PROVISIONER: bootc/fisherman — begins here.
 # ║ Everything above this line is generic orchestration (disk discovery, NTFS,
@@ -3208,17 +3245,22 @@ QGAEOF
         log "  installed OS has no SELinux configuration: Phase 2 boots with $PHASE2_LSM_KARG"
     fi
 
-    # ESP is partition 1 of the disk containing the NTFS partition.
-    # /dev/sda3 → /dev/sda1, /dev/nvme0n1p3 → /dev/nvme0n1p1
-    ESP_DEV=$(printf '%s' "$NTFS_PART" | sed -E 's/(p?)[0-9]+$/\11/')
-    log "  ESP_DEV=${ESP_DEV} (derived from NTFS_PART=${NTFS_PART})"
-    if [[ ! -b "$ESP_DEV" ]]; then
-        err "  [WARN] ESP device ${ESP_DEV} not found; Phase-2 boot will fail"
+    # FAIL CLOSED (#606): without the Phase-2 files on the ESP the next boot is
+    # the old deployer entry, so never go on to state=deployed.
+    if ! find_phase2_esp; then
+        err "  [FAIL] cannot find the Windows ESP; Phase 2 cannot be staged"
+        exit 1
     else
         mkdir -p /mnt/esp
         if mount -t vfat "$ESP_DEV" /mnt/esp 2>/dev/null; then
             # shellcheck source=payload/migration/wootc-esp-own
             source /usr/lib/wootc/migration/wootc-esp-own
+            # Phase 1 left its manifest here, or (scripted Phase 1) its marked
+            # grub.cfg. An ESP with neither is not the one this PC booted from.
+            if [[ ! -e /mnt/esp/EFI/wootc/wootc-owned.txt ]] && ! esp_fedora_tree_is_wootc /mnt/esp; then
+                err "  [FAIL] ESP ${ESP_DEV} has no wootc files from Windows; refusing to write to it"
+                exit 1
+            fi
             esp_ensure_manifest /mnt/esp || {
                 err "  [FAIL] ESP ownership manifest EFI/wootc/wootc-owned.txt is not a regular file"
                 exit 1
@@ -3787,7 +3829,8 @@ GRUBEOF
             sync -f "$DEPLOY_ROOT/etc/wootc/esp-manifest"
             umount /mnt/esp 2>/dev/null || err "  [WARN] could not unmount /mnt/esp (busy?) — continuing"
         else
-            err "  [WARN] Could not mount ESP ${ESP_DEV}; Phase-2 boot will fail"
+            err "  [FAIL] could not mount ESP ${ESP_DEV}; Phase 2 cannot be staged"
+            exit 1
         fi
     fi
 

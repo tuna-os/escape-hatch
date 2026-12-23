@@ -396,3 +396,29 @@ func TestManagedInstallRaisesTheDefaultDiskToTheImageMinimum(t *testing.T) {
 		t.Errorf("the policy size was changed: %+v", probe.ran)
 	}
 }
+
+// A change report repeats the event that the view shows (installHostChange).
+// The console prints that line once.
+func TestManagedInstallPrintsAChangeReportOnce(t *testing.T) {
+	probe := &managedProbe{}
+	d := eligibleDeps(managedTestPolicy(), probe)
+	d.stdin = strings.NewReader("s3cret\n")
+	started := installStepProgress(StepInstallerPreparingWindows, 5)
+	next := installStepProgress(StepInstallerSettingThingsUp, 8)
+	d.run = func(_ context.Context, _ InstallConfig, emit func(ProgressEvent)) error {
+		for _, event := range []ProgressEvent{started, installHostChange(started, HostChangeAppsEntry), installHostChange(started, HostChangePower), next} {
+			emit(event)
+		}
+		return nil
+	}
+	var out, errOut strings.Builder
+	if code := runManagedInstall(d, managedInstallFlags{passwordStdin: true}, &out, &errOut); code != exitManagedOK {
+		t.Fatalf("exit %d: %s%s", code, out.String(), errOut.String())
+	}
+	printed := out.String() + errOut.String()
+	for _, event := range []ProgressEvent{started, next} {
+		if got := strings.Count(printed, event.Message); got != 1 {
+			t.Errorf("%q printed %d times in %q", event.Message, got, printed)
+		}
+	}
+}

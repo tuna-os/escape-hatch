@@ -33,6 +33,10 @@ REQUIRED = {
 # and windows-removal-notice-quiet: its login notice (#231).
 # msix-item-4, msix-item-5 and msix-item-7: items of the MSIX checklist
 # (windows/docs/msix.md) that a run with --msix-package proves (lib/msix.sh).
+# msix-item-6 (run-e2e.sh --msix-usb-write): its USB write, on a virtual USB
+# disk.
+# migration-phase2-locale-handoff, -locale and -keyboard: the cell with
+# Windows-Style Mode off (WOOTC_E2E_WINDOWS_STYLE=off, lib/migration.sh).
 # standard-account-install: an install from a standard account with an
 # administrator's password at the UAC credential prompt
 # (lib/standard-user.sh, run-e2e.sh --standard-user).
@@ -47,7 +51,8 @@ OPTIONAL = {'gui-install', 'native-shell', 'native-shell-unelevated', 'native-en
             'engine-install-bundle', 'engine-install-require-bundle', 'engine-install-one-shot',
             'windows-removed', 'windows-removed-boot', 'windows-removed-files', 'windows-removed-space',
             'windows-removal-notice', 'windows-removal-notice-quiet', 'standard-account-install',
-            'msix-item-4', 'msix-item-5', 'msix-item-7'}
+            'msix-item-4', 'msix-item-5', 'msix-item-6', 'msix-item-7',
+            'migration-phase2-locale-handoff', 'migration-phase2-locale', 'migration-phase2-keyboard'}
 DOMAINS = {'runner', 'infrastructure', 'product'}
 
 
