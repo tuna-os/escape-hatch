@@ -180,9 +180,9 @@ public static class VMText
 {
     public static string StartInWindow(Branding brand) => $"Start {brand.Name} in a window";
     public const string SetUpRuntime = "Set up Linux in a window";
-    public const string ChooseVersion = "Choose a Linux version above";
-    public const string EnterUsername = "Enter a valid Linux username below";
-    public const string SetPassword = "Set your Linux password below";
+    public const string ChooseVersion = "Choose a Linux version first";
+    public const string EnterUsername = "Enter a valid Linux username first";
+    public const string SetPassword = "Set your Linux password first";
     public const string PasswordsDiffer = "Passwords do not match";
     public const string BuilderStarting = "Preparing the builder…";
     public const string CheckingRelease = "Checking this release…";
@@ -220,6 +220,15 @@ public static class VMScreen
     public const string ReadStatus = "Open Linux in a window";
     public const string RequestingPermission = "Requesting administrator permission";
     public const string Checking = "Checking this action with the engine";
+
+    // The Linux window is unproven (docs/status.md, Phase 1), so it stays
+    // hidden unless this environment variable of the app is "1".
+    public const string OptInVariable = "WOOTC_EXPERIMENTAL_VM";
+    public static bool OptedIn(string? value) => value == "1";
+
+    // Linux in a window belongs to a chosen plan or to an installation.
+    public static bool Shown(bool optedIn, ConnectionState connection, MigratePage? page) =>
+        optedIn && connection == ConnectionState.Ready && page is MigratePage.Review or MigratePage.Manage;
 
     public static VMView For(VMGate? gate, Branding brand, string? imageName, string prepareBlocked)
     {

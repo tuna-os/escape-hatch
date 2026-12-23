@@ -185,7 +185,7 @@
       </StackPanel>
     </StackPanel>
 
-    <!-- Linux in a window: on the review and manage pages. -->
+    <!-- Linux in a window: unproven, so only after an opt-in (VMScreen.Shown), on the review and manage pages. -->
     <StackPanel x:Name="VMPanel" Visibility="Collapsed" Spacing="12" AutomationProperties.AutomationId="VMPanel">
       <StackPanel x:Name="VMLines" Spacing="8" />
       <ProgressBar x:Name="VMProgressBar" Minimum="0" Maximum="100" Visibility="Collapsed" AutomationProperties.Name="Linux window progress" AutomationProperties.AutomationId="VMProgressBar" />
