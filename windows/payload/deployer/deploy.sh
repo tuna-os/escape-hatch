@@ -245,7 +245,10 @@ cleanup() {
         { journalctl -b --no-pager 2>&1 | tail -c 2000000; } \
             > /mnt/ntfs/wootc/logs/deployer-last-journal.log || true
         cat /proc/mounts > /mnt/ntfs/wootc/logs/deployer-last-mounts.log 2>&1 || true
-        if [[ "$_rc" -ne 0 || "${DEPLOY_OK:-0}" -ne 1 ]]; then
+        # Once DEPLOY_OK is set the system is verified and "deployed" is on
+        # record. A later failure (the reboot) must not overrule that: the
+        # vault may be gone, and "failed" would refuse a retry (#612).
+        if [[ "${DEPLOY_OK:-0}" -ne 1 ]]; then
             _fail_phase=$(cat /run/wootc-phase 2>/dev/null || echo "unknown")
             write_ntfs_state "failed" "$_fail_phase" "Deployer failed in phase $_fail_phase (exit $_rc)"
         fi
@@ -269,7 +272,7 @@ cleanup() {
     # Last: the scratch and root.disk loops hold files on this volume open.
     if mountpoint -q /mnt/ntfs 2>/dev/null && ! unmount_ntfs; then
         err "  [WARN] /mnt/ntfs is still busy and mounted read-write"
-        report_ntfs_holders
+        report_ntfs_holders || true
     fi
     splash_stop
     # On any failure the user must not be left on a frozen "installing"
@@ -1174,7 +1177,24 @@ vault_full_name() {
     sanitize_full_name "$(jq -r '.full_name | strings' "$1" 2>/dev/null || true)"
 }
 
+# shred_vault <vault.json> — destroy the credential file once nothing needs it
+# for a retry. Best-effort: the system is installed and staged by then, so a
+# file that stays is reported and does not fail the deploy.
+shred_vault() {
+    [[ -n "$1" && -e "$1" ]] || return 0
+    if shred -u "$1" 2>/dev/null || rm -f "$1"; then
+        sync -f "${1%/*}" 2>/dev/null || sync || true
+        log "Shredded vault.json"
+    else
+        err "  [WARN] could not remove vault.json; the password hash stays on the Windows volume"
+    fi
+}
+
 # ── Ingest vault.json (secure credential handoff) ───────────────────────────
+# Read it here, but keep it: Windows cannot make it again (it no longer has
+# the password), so "Try again" after any later failure needs this file.
+# shred_vault runs at the end of this script (#612).
+VAULT_FILE=""
 VAULT_USER=""
 VAULT_PASSWORD_HASH=""
 VAULT_SECONDARY_USERS=""
@@ -1188,8 +1208,7 @@ if [[ -n "$VAULT_PATH" ]]; then
         VAULT_USER=$(jq -r '.username // empty' "$VAULT_FILE" 2>/dev/null || true)
         VAULT_PASSWORD_HASH=$(jq -r '.password_hash // empty' "$VAULT_FILE" 2>/dev/null || true)
         VAULT_HOSTNAME=$(jq -r '.hostname // empty' "$VAULT_FILE" 2>/dev/null || true)
-        # Other Windows profiles (#16). Read HERE, before the shred below —
-        # this is the only moment the vault exists.
+        # Other Windows profiles (#16).
         VAULT_SECONDARY_USERS=$(jq -r '.secondary_users[]? // empty' "$VAULT_FILE" 2>/dev/null || true)
         # Windows profile directory → Linux account map, one "dir<TAB>user"
         # line per profile (the primary included). Persisted into the target
@@ -1204,11 +1223,15 @@ if [[ -n "$VAULT_PATH" ]]; then
         if [[ -n "$VAULT_HOSTNAME" ]]; then
             HOSTNAME="$VAULT_HOSTNAME"
         fi
-        # Shred before deployment — no credentials persist on NTFS
-        log "Shredding vault.json..."
-        shred -u "$VAULT_FILE" 2>/dev/null || rm -f "$VAULT_FILE"
-    else
-        log "vault.json not found at ${VAULT_FILE} — using cmdline defaults"
+    fi
+    # Fail closed (#612): without the account this deploys a Linux that nobody
+    # can sign in to. An unreadable vault is the same as a missing one.
+    if [[ -z "$VAULT_USER" || -z "$VAULT_PASSWORD_HASH" ]]; then
+        err "vault.json at ${VAULT_FILE} is missing or has no usable account; refusing to install a system without a user account."
+        err "Remove the installation in Windows, then install again."
+        splash_set "The account details for Linux are missing. Restarting into Windows - remove the installation and install again."
+        sleep 5 2>/dev/null || true
+        exit 1
     fi
 
     # ── Optional registry mirror (E2E bandwidth relief) ─────────────────────
@@ -4034,7 +4057,8 @@ umount /var/lib/containers 2>/dev/null || true
 umount /var/fisherman-tmp 2>/dev/null || true
 [[ -n "$SCRATCH_LOOP" ]] && losetup -d "$SCRATCH_LOOP" 2>/dev/null || true
 SCRATCH_LOOP=""
-rm -f "$SCRATCH_IMG"
+# Best-effort: a scratch file that stays must not fail a finished deploy.
+rm -f "$SCRATCH_IMG" || err "  [WARN] could not remove ${SCRATCH_IMG}"
 
 # Robustly unmount the host NTFS. (The verify path that reached here having
 # failed to mount the installed root is now fatal — #45 — but a loop device or
@@ -4061,15 +4085,21 @@ rm -f "$SCRATCH_IMG"
 # unmounted it. Unmount every mount sourced from an NTFS-backed loop (the
 # whole device or a partition of it), with its children, BEFORE detaching.
 # unmount_ntfs does all of this; cleanup() uses it on every failure too.
+#
+# The vault goes last, while the volume is still mounted: until DEPLOY_OK a
+# failure records "failed", and that retry needs the vault. After it, cleanup()
+# keeps "deployed", so a failed reboot leaves a system that Windows can start
+# (#612).
+shred_vault "$VAULT_FILE"
 _ntfs_umounted=false
 unmount_ntfs && _ntfs_umounted=true
 if [ "$_ntfs_umounted" != true ]; then
     err "  [WARN] /mnt/ntfs still busy after retries; lazy-detaching so the deploy can reboot into Phase 2"
-    report_ntfs_holders
+    report_ntfs_holders || true
     umount -l /mnt/ntfs 2>/dev/null || true
 fi
 
-sleep 3
+sleep 3 || true
 sync || true
 # reboot -f is systemctl reboot -f and hangs under emergency mode; use the
 # direct syscall (everything is unmounted by this point).

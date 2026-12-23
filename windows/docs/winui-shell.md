@@ -792,7 +792,7 @@ booleans JSON booleans, and passwords strings. Never log request payloads.
 | `ProfileAccount` | `{"windowsDir":"<observed raw profile directory>","linuxUser":"<reviewed account name>"}`; only Linux account names are editable, all discovered profiles must remain represented, and duplicates/invalid/reserved names refuse |
 | `GetNativeInstallSpace` | `{"imageRef":"<observed ref>","storageDrive":"C"}`; must name one admitted image/drive from the last configuration read |
 | `UninstallOptions` | `{"deleteRootDisk":false,"removePartition":false}`; destructive choices remain subject to engine ownership and safety checks |
-| `NativeMaintenancePlan` | `action:string`: `uninstall`, `repair-boot`, `restore-windows-boot`, `try-again`, or `boot-linux`; `deleteRootDisk:boolean`, `removePartition:boolean` apply only to uninstall |
+| `NativeMaintenancePlan` | `action:string`: `uninstall`, `repair-boot`, `restore-windows-boot`, `try-again`, `boot-linux`, or `move-linux`; `deleteRootDisk:boolean`, `removePartition:boolean`, `removeLinux:boolean` apply only to uninstall; `removeLinux` needs `removePartition` and a Linux that moved into its own space (`linuxInRoom`) |
 | `VMInstallConfig` / `PrepareVM` | `{"imageRef":"<ref>","username":"<Linux user>","password":"<secret>"}`; no implied encryption, Windows-look or session-migration options |
 | `NativeVMPlan` | `action:string`: `install-runtime`, `prepare`, `boot`, `stop`, `force-stop`; only `prepare` includes `imageRef:string`, `username:string`, `password:string` |
 | `TryInVMFresh`, `E2EDriveReport`, `E2EDriveReady` | String params; report/ready accept serialized report text, not an arbitrary JSON report object |

@@ -14,7 +14,8 @@ func TestScrubInstallSecrets(t *testing.T) {
 		t.Fatal(err)
 	}
 	keep := filepath.Join(dir, "slurp", "session", "exports.json")
-	for _, p := range []string{key, filepath.Join(sess, "chrome.enc"), filepath.Join(sess, "edge.enc"), keep} {
+	vault := filepath.Join(dir, "vault.json")
+	for _, p := range []string{key, vault, filepath.Join(sess, "chrome.enc"), filepath.Join(sess, "edge.enc"), keep} {
 		if err := os.WriteFile(p, []byte("secret material"), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -31,7 +32,7 @@ func TestScrubInstallSecrets(t *testing.T) {
 	if failed := scrubInstallSecrets(dir); len(failed) != 0 {
 		t.Fatalf("failed: %v", failed)
 	}
-	for _, p := range []string{key, filepath.Join(sess, "chrome.enc"), filepath.Join(sess, "edge.enc"), filepath.Join(sess, "link.enc")} {
+	for _, p := range []string{key, vault, filepath.Join(sess, "chrome.enc"), filepath.Join(sess, "edge.enc"), filepath.Join(sess, "link.enc")} {
 		if _, err := os.Lstat(p); !os.IsNotExist(err) {
 			t.Errorf("%s still exists", p)
 		}

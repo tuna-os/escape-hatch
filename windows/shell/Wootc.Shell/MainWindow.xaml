@@ -185,6 +185,7 @@
         </Expander>
         <CheckBox x:Name="DeleteLinuxData" Visibility="Collapsed" AutomationProperties.AutomationId="DeleteLinuxData" />
         <CheckBox x:Name="GiveSpaceBack" Visibility="Collapsed" AutomationProperties.AutomationId="GiveSpaceBack" />
+        <CheckBox x:Name="RemoveMovedLinux" Visibility="Collapsed" AutomationProperties.AutomationId="RemoveMovedLinux" />
         <TextBlock x:Name="MaintenanceStatus" TextWrapping="Wrap" AutomationProperties.AutomationId="MaintenanceStatus" />
         <StackPanel x:Name="MaintenanceButtons" Spacing="8" />
       </StackPanel>

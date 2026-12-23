@@ -83,8 +83,12 @@ func recordFirstBootResumeIn(root string) error {
 // clearFirstBootResumes forgets the count when the install is armed again
 // from the start (Try again, Repair boot) or has finished.
 func clearFirstBootResumes() {
-	_ = os.Remove(firstBootResumePath())
-	clearMokRetriesIn(wootcDir())
+	clearFirstBootResumesIn(wootcDir())
+}
+
+func clearFirstBootResumesIn(root string) {
+	_ = os.Remove(firstBootResumePathIn(root))
+	clearMokRetriesIn(root)
 }
 
 // firstBootResumeAllowed is the one rule for every resume path.

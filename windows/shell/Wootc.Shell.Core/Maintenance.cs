@@ -106,7 +106,7 @@ public sealed class MaintenanceGate : IAsyncDisposable
         {
             if (State != MaintenanceGateState.Observed || session is null) throw new InvalidOperationException("Read the installation before choosing an action");
             State = MaintenanceGateState.Preparing;
-            plan = new NativeMaintenancePlan { Action = chosen.Action, DeleteRootDisk = chosen.DeleteRootDisk, RemovePartition = chosen.RemovePartition };
+            plan = new NativeMaintenancePlan { Action = chosen.Action, DeleteRootDisk = chosen.DeleteRootDisk, RemovePartition = chosen.RemovePartition, RemoveLinux = chosen.RemoveLinux };
             var grant = await session.PrepareMaintenanceAsync(plan, cancellationToken);
             string? mismatch = Mismatch(grant, plan);
             if (mismatch is not null) { await CloseSessionAsync(); Refuse(mismatch); return; }
@@ -170,7 +170,7 @@ public sealed class MaintenanceGate : IAsyncDisposable
     {
         if (grant is null || grant.SchemaVersion != 1 || grant.Session != sessionId || grant.BrandId != brandId || !LowerHex32.IsMatch(grant.IntentId))
             return "The engine's grant does not belong to this session.";
-        if (grant.Action != chosen.Action || grant.DeleteRootDisk != chosen.DeleteRootDisk || grant.RemovePartition != chosen.RemovePartition)
+        if (grant.Action != chosen.Action || grant.DeleteRootDisk != chosen.DeleteRootDisk || grant.RemovePartition != chosen.RemovePartition || grant.RemoveLinux != chosen.RemoveLinux)
             return "The engine granted a different action from the one on screen.";
         return null;
     }
@@ -247,6 +247,19 @@ public static class MaintenanceText
         OffersDrive(info) ? $"Removes the {Label(info.VolumeLabel)} drive ({info.StorageDrive}:) and extends C: into the freed space." : "",
         OffersRoom(info) ? "Gives drive C: back the space that was set aside to replace Windows." : "",
     }.Where(text => text.Length != 0));
+    // Once Linux runs from that space, giving it back deletes Linux, so one
+    // explicit choice stands for both; the engine refuses any other uninstall.
+    public static bool OffersRemoveLinux(UninstallInfo info) => info.LinuxInRoom && OffersRoom(info);
+    public static string RemoveLinux(Branding brand, UninstallInfo info) => $"Delete {brand.Name} and {char.ToLowerInvariant(GiveBack(info)[0])}{GiveBack(info)[1..]}";
+    public static string RemoveLinuxDetail(Branding brand, UninstallInfo info) =>
+        $"{brand.Name} runs from its own space now. {brand.Name} and all your files in it are permanently deleted. Without this choice, nothing is uninstalled. {GiveBackDetail(info)}";
+    // The uninstall plan of the Manage screen's choices. A choice the screen
+    // does not offer for this installation never reaches the plan.
+    public static NativeMaintenancePlan UninstallPlan(UninstallInfo info, bool deleteData, bool giveBack, bool removeLinux)
+    {
+        bool remove = removeLinux && OffersRemoveLinux(info);
+        return new() { Action = MaintenanceActions.Uninstall, DeleteRootDisk = deleteData, RemovePartition = giveBack || remove, RemoveLinux = remove };
+    }
     // "Replace Windows" stage 3 (media-writer#35): Linux moves from its file
     // on drive C: into the space set aside for it. Windows stays.
     public static bool OffersMove(UninstallInfo info) => info.Deployed && info.LinuxRoom && !info.LinuxInRoom && info.LinuxRoomGB > 0;
@@ -267,12 +280,13 @@ public static class MaintenanceText
     public static string ConfirmUninstallHead(Branding brand) => $"Remove {brand.Name}?\n\nThis removes {brand.Name} from the startup menu of this PC, with its startup files. Windows stays as it is.";
     public const string ConfirmDeleteData = "\n\nYour Linux files are permanently deleted.";
     public const string ConfirmKeepData = "\n\nYour Linux files stay on this PC.";
+    public static string ConfirmRemoveLinux(Branding brand) => $"\n\n⚠ {brand.Name} runs from its own space on this PC. {brand.Name} and all your files in it are permanently deleted.";
     public static string ConfirmRemovePartition(NativeMaintenanceGrant grant) =>
         (grant.LinuxRoomGB > 0 && string.IsNullOrEmpty(grant.VolumeLabel) ? "" :
             $"\n⚠ The {Label(grant.VolumeLabel)} drive ({(grant.StorageDrive.Length != 0 ? grant.StorageDrive : "D")}:) will be removed and its space returned to C:.") +
         (grant.LinuxRoomGB > 0 ? $"\n⚠ The {Round(grant.LinuxRoomGB)} GB set aside to replace Windows will be returned to C:." : "");
     public static string ConfirmUninstall(Branding brand, NativeMaintenanceGrant grant) =>
-        ConfirmUninstallHead(brand) + (grant.DeleteRootDisk ? ConfirmDeleteData : ConfirmKeepData) + (grant.RemovePartition ? ConfirmRemovePartition(grant) : "");
+        ConfirmUninstallHead(brand) + (grant.RemoveLinux ? ConfirmRemoveLinux(brand) : grant.DeleteRootDisk ? ConfirmDeleteData : ConfirmKeepData) + (grant.RemovePartition ? ConfirmRemovePartition(grant) : "");
     public static string Removed(Branding brand) => $"{brand.Name} has been removed. Windows is unchanged.";
     public static string UninstallProblem(string error) => "Uninstall hit a problem: " + error;
 
@@ -354,7 +368,7 @@ public static class MaintenanceText
     // single-use intent still sit between that click and the action.
     public static string? Confirmation(NativeMaintenanceGrant grant, bool recovery, Branding brand) => grant.Action switch
     {
-        MaintenanceActions.Uninstall => recovery ? ConfirmRemove(brand) : ConfirmUninstall(brand, grant),
+        MaintenanceActions.Uninstall => recovery && !grant.RemoveLinux ? ConfirmRemove(brand) : ConfirmUninstall(brand, grant),
         MaintenanceActions.MoveLinux => ConfirmMove(brand, grant),
         _ => null,
     };
@@ -363,7 +377,7 @@ public static class MaintenanceText
 // Technical: for a report, not for the choice on the screen; it shows behind an expander.
 public sealed record MaintenanceLine(string Id, string Text, bool ReadOnlyValue = false, bool Technical = false);
 public sealed record MaintenanceButton(string Id, string Label, bool Enabled);
-public sealed record MaintenanceView(IReadOnlyList<MaintenanceLine> Lines, IReadOnlyList<MaintenanceButton> Buttons, bool OfferDeleteData, bool OfferPartition, string Status);
+public sealed record MaintenanceView(IReadOnlyList<MaintenanceLine> Lines, IReadOnlyList<MaintenanceButton> Buttons, bool OfferDeleteData, bool OfferPartition, bool OfferRemoveLinux, string Status);
 
 // What the Manage and Recovery screens show for a route, the startup
 // snapshot and the maintenance session. The legacy screens read the
@@ -388,7 +402,7 @@ public static class MaintenanceScreen
         var lines = new List<MaintenanceLine>();
         var buttons = new List<MaintenanceButton>();
         bool readable = state is MaintenanceGateState.Idle or MaintenanceGateState.Refused or MaintenanceGateState.Failed or MaintenanceGateState.Completed;
-        bool offerDelete = false, offerPartition = false;
+        bool offerDelete = false, offerPartition = false, offerRemoveLinux = false;
         if (route == StartupRoute.Manage)
         {
             lines.Add(new("ManageTitle", MaintenanceText.ManageTitle(brand)));
@@ -452,7 +466,8 @@ public static class MaintenanceScreen
                     buttons.Add(new("MoveLinux", MaintenanceText.Move(brand), open));
                 }
                 offerDelete = open;
-                offerPartition = open && MaintenanceText.OffersPartition(info);
+                offerRemoveLinux = open && MaintenanceText.OffersRemoveLinux(info);
+                offerPartition = open && !offerRemoveLinux && MaintenanceText.OffersPartition(info);
                 if (!string.IsNullOrEmpty(info.PartitionRemovalReason)) lines.Add(new("ManagePartitionReason", info.PartitionRemovalReason));
             }
             buttons.Add(new("ReadInstallation", ReadDetails, readable));
@@ -504,6 +519,6 @@ public static class MaintenanceScreen
             MaintenanceGateState.Failed => MaintenanceText.Outcome(gate!.LastAction ?? "", route == StartupRoute.Recovery, brand, gate.Reason),
             _ => "",
         };
-        return new MaintenanceView(lines, buttons, offerDelete, offerPartition, status);
+        return new MaintenanceView(lines, buttons, offerDelete, offerPartition, offerRemoveLinux, status);
     }
 }

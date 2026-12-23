@@ -1205,6 +1205,13 @@ public class NativeMaintenancePlan
 
     [JsonPropertyName("removePartition")]
     public bool RemovePartition { get; set; }
+
+    /// <summary>
+    /// RemoveLinux deletes the Linux that moved into the "Replace Windows"
+    /// space (stage 3). It needs RemovePartition, which gives that space back.
+    /// </summary>
+    [JsonPropertyName("removeLinux")]
+    public bool RemoveLinux { get; set; }
 }
 
 /// <summary>
@@ -1233,6 +1240,9 @@ public class NativeMaintenanceGrant
 
     [JsonPropertyName("removePartition")]
     public bool RemovePartition { get; set; }
+
+    [JsonPropertyName("removeLinux")]
+    public bool RemoveLinux { get; set; }
 
     [JsonPropertyName("diskPath")]
     public string DiskPath { get; set; } = string.Empty;

@@ -179,6 +179,80 @@ func deployerStartedPath() string {
 	return filepath.Join(wootcDir(), "install", "deployer-started.json")
 }
 
+// vaultPathIn is the credential file that the deployer reads. Windows keeps
+// only the password hash in it, so nothing can make it again after the install.
+func vaultPathIn(root string) string {
+	return filepath.Join(root, "install", "vault.json")
+}
+
+// vaultGoneAdvice tells the person what is left to do without the vault.
+const vaultGoneAdvice = "The account details for Linux are no longer on this PC, so this attempt cannot run again. Remove the installation, then install again."
+
+func vaultMissingIn(root string) bool {
+	_, err := os.Lstat(vaultPathIn(root))
+	return os.IsNotExist(err)
+}
+
+// retryCredentialsAvailable refuses to arm the deployer again when the
+// account it must create is gone (#612). A deployed system has its account
+// already, and its boot entry starts that system, not the deployer.
+func retryCredentialsAvailable(root string, ls LifecycleState) error {
+	if installFinished(ls) || !vaultMissingIn(root) {
+		return nil
+	}
+	return fmt.Errorf("the account details for Linux (vault.json) are no longer on this PC, so this attempt cannot run again; remove the installation, then install again")
+}
+
+// installFinished reports a deploy that ended well: the boot entry starts the
+// installed system, and the deployer has shredded the vault.
+func installFinished(ls LifecycleState) bool {
+	return ls.State == StateDeployed || ls.State == StateHealthy
+}
+
+// tryAgainIn decides what Try again does with the install under root. A
+// finished install is started as Continue starts it, and its record stays: a
+// reset to "armed" would lose the reason why the vault is gone. Any other
+// attempt arms the deployer again, and only while the vault is there. This is
+// checked here too, because a verdict from an older version may offer it.
+func tryAgainIn(root string, startInstalled, armDeployer func() error) error {
+	ls, _ := readStateFrom(filepath.Join(root, "state.json"))
+	if installFinished(ls) {
+		return startInstalled()
+	}
+	if err := retryCredentialsAvailable(root, ls); err != nil {
+		return err
+	}
+	return armDeployer()
+}
+
+// resetForRetryIn forgets the last attempt once the deployer is armed again.
+// Never call it for a finished install (tryAgainIn, planBootRepair).
+func resetForRetryIn(root string) {
+	writeStateAt(filepath.Join(root, "state.json"), StateArmed, "", "")
+	clearFirstBootResumesIn(root)
+	_ = os.Remove(filepath.Join(root, "install", "deployer-started.json"))
+	_ = os.Remove(filepath.Join(root, "install", "recovery-verdict.json"))
+}
+
+// retireHealthyInstallIn ends recovery for an install that Linux reported
+// healthy. The deployer shreds the vault, but a power loss just before that
+// leaves it. The next start cleans up only while armed.json and the startup
+// task exist, so both stay until the scrub has succeeded. The tasks go before
+// the records: a task without its record could run an old binary.
+func retireHealthyInstallIn(root string, unregisterTasks func() error) error {
+	if err := scrubFile(vaultPathIn(root)); err != nil {
+		return fmt.Errorf("scrubbing vault.json after a healthy install: %w", err)
+	}
+	if err := unregisterTasks(); err != nil {
+		return fmt.Errorf("cleaning recovery tasks after a healthy install: %w", err)
+	}
+	for _, name := range []string{"armed.json", "recovery-verdict.json", "logon-open.json"} {
+		_ = os.Remove(filepath.Join(root, "install", name))
+	}
+	clearFirstBootResumesIn(root)
+	return nil
+}
+
 // writeArmedJSON persists armed.json atomically.
 func writeArmedJSON(armed ArmedState) error {
 	path := armedPath()
@@ -298,6 +372,18 @@ func readLastLogLines(logDir string, n int) []string {
 // EvaluateRecovery applies the Libertix-derived decision table to determine
 // the recovery verdict based on armed state, marker files, and lifecycle state.
 func EvaluateRecovery(armed ArmedState, startedExists bool, ls LifecycleState, logDir string) RecoveryVerdict {
+	v := recoveryDecision(armed, startedExists, ls, logDir)
+	if err := retryCredentialsAvailable(logDir, ls); err != nil {
+		v.CanTryAgain = false
+		v.CanRepair = false
+		v.Message += " " + vaultGoneAdvice
+	}
+	return v
+}
+
+// recoveryDecision is the decision table itself, before EvaluateRecovery
+// checks that a retry still has its credentials.
+func recoveryDecision(armed ArmedState, startedExists bool, ls LifecycleState, logDir string) RecoveryVerdict {
 	now := time.Now().UTC().Format(time.RFC3339)
 	phaseID := observedStepID(ls.PhaseID)
 	if phaseID == "" {
@@ -370,6 +456,8 @@ func EvaluateRecovery(armed ArmedState, startedExists bool, ls LifecycleState, l
 		if o, ok := readMokObservationIn(logDir); ok && imageNeedsMok(armed.ImageRef) {
 			v = mokTimedOutVerdict(v, o)
 		}
+		// Try again starts this system the same way, with the same limit.
+		v.CanTryAgain = v.CanContinue
 		return v
 	}
 

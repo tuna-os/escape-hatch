@@ -1433,6 +1433,10 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         GiveSpaceBack.Visibility = view.OfferPartition && info is not null ? Visibility.Visible : Visibility.Collapsed;
         GiveSpaceBack.Content = info is null ? "" : $"{MaintenanceText.GiveBack(info)}\n{MaintenanceText.GiveBackDetail(info)}";
         if (!view.OfferPartition) GiveSpaceBack.IsChecked = false;
+        var shownBrand = BrandIdentity.ForScreens(brand, null);
+        RemoveMovedLinux.Visibility = view.OfferRemoveLinux && info is not null ? Visibility.Visible : Visibility.Collapsed;
+        RemoveMovedLinux.Content = info is null || !view.OfferRemoveLinux ? "" : $"{MaintenanceText.RemoveLinux(shownBrand, info)}\n{MaintenanceText.RemoveLinuxDetail(shownBrand, info)}";
+        if (!view.OfferRemoveLinux) RemoveMovedLinux.IsChecked = false;
         MaintenanceStatus.Text = view.Status;
         MaintenanceButtons.Children.Clear();
         foreach (var action in view.Buttons)
@@ -1480,11 +1484,16 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         }
         var gate = maintenanceGate;
         if (gate is null || gate.State != MaintenanceGateState.Observed) return false;
-        var plan = new NativeMaintenancePlan
+        var plan = id == "UninstallLinux" && gate.Info is { } installed
+            ? MaintenanceText.UninstallPlan(installed, DeleteLinuxData.IsChecked == true,
+                giveBack: GiveSpaceBack.IsChecked == true && GiveSpaceBack.Visibility == Visibility.Visible,
+                removeLinux: RemoveMovedLinux.IsChecked == true && RemoveMovedLinux.Visibility == Visibility.Visible)
+            : new NativeMaintenancePlan
         {
             Action = id switch
             {
-                "UninstallLinux" or "RemoveLinux" => MaintenanceActions.Uninstall,
+                // The Recovery screen's Remove keeps the Linux data, as the legacy one did.
+                "RemoveLinux" => MaintenanceActions.Uninstall,
                 "KeepWindowsOnly" => MaintenanceActions.RestoreWindowsBoot,
                 "RepairBoot" => MaintenanceActions.RepairBoot,
                 "TryAgain" => MaintenanceActions.TryAgain,
@@ -1492,9 +1501,6 @@ public sealed partial class MainWindow : Window, IE2EDriveView
                 "MoveLinux" => MaintenanceActions.MoveLinux,
                 _ => throw new InvalidDataException("Unsupported maintenance action"),
             },
-            // The Recovery screen's Remove keeps the Linux data, as the legacy one did.
-            DeleteRootDisk = id == "UninstallLinux" && DeleteLinuxData.IsChecked == true,
-            RemovePartition = id == "UninstallLinux" && GiveSpaceBack.IsChecked == true && GiveSpaceBack.Visibility == Visibility.Visible,
         };
         var preparing = gate.PrepareAsync(plan);
         RenderMaintenance();

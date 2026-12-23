@@ -146,7 +146,7 @@ internal sealed class GallerySession(GalleryConnector gallery, ConnectRequest re
     {
         var grant = gallery.Results("native-maintenance")[3].Deserialize<NativeMaintenanceGrant>()!;
         grant.Session = request.SessionId; grant.Action = plan.Action;
-        grant.DeleteRootDisk = plan.DeleteRootDisk; grant.RemovePartition = plan.RemovePartition;
+        grant.DeleteRootDisk = plan.DeleteRootDisk; grant.RemovePartition = plan.RemovePartition; grant.RemoveLinux = plan.RemoveLinux;
         return Task.FromResult(grant);
     }
     public Task<string?> ConfirmMaintenanceAsync(NativeMaintenanceGrant grant, CancellationToken cancellationToken) => Task.FromException<string?>(Refused("remove or repair anything"));

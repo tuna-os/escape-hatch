@@ -480,6 +480,8 @@ Uninstall does not undo work that you made on a graduated native disk.
   wootc disables a button when it cannot prove that it owns the boot entries or files.
   Select **Read installation details** first to make these two buttons available.
   The button that removes Linux needs no such step. It asks for administrator permission and then for your confirmation.
+  wootc also disables **Try again** and **Repair boot** when the account details for Linux are no longer on the PC.
+  Then remove the installation and install again.
   From a command prompt, `wootc.exe recover --inspect` shows the same report and changes nothing.
   Each check saves its evidence in `C:\wootc\install\repair\`. Attach that folder to a bug report.
 - **An import asks you to sign in:** authenticate again in the destination app.

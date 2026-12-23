@@ -290,8 +290,8 @@ internal static class NativeProtocol
 
     private static bool DriveLetter(string value) => value.Length == 0 || (value.Length == 1 && value[0] is >= 'A' and <= 'Z');
 
-    private static readonly string[] MaintenanceActionNames = ["uninstall", "repair-boot", "restore-windows-boot", "try-again", "boot-linux"];
-    private static readonly string[] MaintenanceGrantFields = ["schemaVersion", "session", "brandId", "intentId", "action", "deleteRootDisk", "removePartition", "diskPath", "storageDrive", "volumeLabel", "orphaned", "bootState"];
+    private static readonly string[] MaintenanceActionNames = ["uninstall", "repair-boot", "restore-windows-boot", "try-again", "boot-linux", "move-linux"];
+    private static readonly string[] MaintenanceGrantFields = ["schemaVersion", "session", "brandId", "intentId", "action", "deleteRootDisk", "removePartition", "removeLinux", "diskPath", "storageDrive", "volumeLabel", "orphaned", "bootState"];
 
     // A maintenance grant names one session, brand, single-use intent and
     // action, with the facts the engine observed for the confirmation.
@@ -302,13 +302,15 @@ internal static class NativeProtocol
             (room.ValueKind != JsonValueKind.Number || !room.TryGetDouble(out double roomGb) || !double.IsFinite(roomGb) || roomGb < 0))
             throw new InvalidDataException("Maintenance grant carries an invalid size");
         foreach (var (field, limit) in new[] { ("session", 32), ("brandId", 64), ("intentId", 32), ("action", 32), ("diskPath", 1024), ("storageDrive", 1), ("volumeLabel", 256), ("bootState", 64) }) BoundedText(result, field, limit);
-        foreach (string field in new[] { "deleteRootDisk", "removePartition", "orphaned" }) Require(result, field, JsonValueKind.True);
+        foreach (string field in new[] { "deleteRootDisk", "removePartition", "removeLinux", "orphaned" }) Require(result, field, JsonValueKind.True);
         string Text(string field) => result.GetProperty(field).GetString()!;
         bool uninstall = Text("action") == "uninstall";
         if (!result.GetProperty("schemaVersion").TryGetInt32(out int schema) || schema != 1 ||
             !ProtectedPackage.LowerHex(Text("session"), 32) || !ProtectedPackage.LowerHex(Text("intentId"), 32) ||
             expectedBrand is null || Text("brandId") != expectedBrand || !MaintenanceActionNames.Contains(Text("action")) || !DriveLetter(Text("storageDrive")) ||
-            (!uninstall && (result.GetProperty("deleteRootDisk").GetBoolean() || result.GetProperty("removePartition").GetBoolean())))
+            (!uninstall && (result.GetProperty("deleteRootDisk").GetBoolean() || result.GetProperty("removePartition").GetBoolean())) ||
+            // A moved Linux is removed only by an uninstall that gives its space back.
+            (result.GetProperty("removeLinux").GetBoolean() && !(uninstall && result.GetProperty("removePartition").GetBoolean())))
             throw new InvalidDataException("Maintenance grant is invalid");
         return result.Deserialize<NativeMaintenanceGrant>() ?? throw new InvalidDataException("Maintenance grant is missing");
     }
@@ -339,12 +341,13 @@ internal static class NativeProtocol
     internal static UninstallInfo DecodeUninstallInfo(JsonElement result)
     {
         Exactly(result, "Installation details", ["found", "storageDrive", "diskPath", "diskSizeGB", "onDedicatedVol", "reclaimGB", "orphaned", "deployed", "bootPending"],
-            ["partitionRemovalReason", "volumeLabel", "bootEvidence", "linuxRoom", "linuxRoomGB", "linuxRoomReason", "firstBootResumes"]);
+            ["partitionRemovalReason", "volumeLabel", "bootEvidence", "linuxRoom", "linuxRoomGB", "linuxRoomReason", "linuxInRoom", "firstBootResumes"]);
         // #270: restarts the app armed before the first boot; omitted at zero.
         if (result.TryGetProperty("firstBootResumes", out var resumes) && (resumes.ValueKind != JsonValueKind.Number || !resumes.TryGetInt32(out int count) || count < 0))
             throw new InvalidDataException("Installation details carry an invalid restart count");
         foreach (string field in new[] { "found", "onDedicatedVol", "orphaned", "deployed", "bootPending" }) Require(result, field, JsonValueKind.True);
         if (result.TryGetProperty("linuxRoom", out _)) Require(result, "linuxRoom", JsonValueKind.True);
+        if (result.TryGetProperty("linuxInRoom", out _)) Require(result, "linuxInRoom", JsonValueKind.True);
         BoundedText(result, "linuxRoomReason", 1024, optional: true);
         if (result.TryGetProperty("linuxRoomGB", out var room) &&
             (room.ValueKind != JsonValueKind.Number || !room.TryGetDouble(out double roomGb) || !double.IsFinite(roomGb) || roomGb < 0))

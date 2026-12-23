@@ -91,16 +91,10 @@ func runRecoverStartup() error {
 
 	switch verdict.Verdict {
 	case VerdictHealthy:
-		// Completed cleanly: task removal must be confirmed before recovery
-		// state is deleted, otherwise a stale task can run an old binary.
-		if err := unregisterRecoveryTasks(); err != nil {
-			return fmt.Errorf("cleaning recovery tasks after a healthy install: %w", err)
+		if err := retireHealthyInstallIn(wootcDir(), unregisterRecoveryTasks); err != nil {
+			return err
 		}
-		_ = os.Remove(armedPath())
-		_ = os.Remove(verdictPath())
-		_ = os.Remove(logonOpenRecordPath())
 		_ = removeLogonStatus()
-		clearFirstBootResumes()
 		return nil
 
 	case VerdictDeployed:
@@ -483,15 +477,23 @@ func runRecoverPrompt() error {
 	return nil
 }
 
-// tryAgainFromArmed re-arms the recorded BCD entry and prepares for reboot.
+// tryAgainFromArmed starts a finished install, or arms the deployer again for
+// an unfinished one (tryAgainIn).
 func tryAgainFromArmed(noReboot bool) error {
-	armed, err := readArmedJSON()
-	if err != nil {
+	armed, armedErr := readArmedJSON()
+	if armedErr == nil && armed.StorageDrive != "" {
+		setStorageDrive(armed.StorageDrive)
+	}
+	return tryAgainIn(wootcDir(),
+		func() error { return bootIntoLinux(!noReboot) },
+		func() error { return armDeployerAgain(armed, armedErr, noReboot) })
+}
+
+// armDeployerAgain re-arms the recorded BCD entry and prepares for reboot.
+func armDeployerAgain(armed ArmedState, armedErr error, noReboot bool) error {
+	if armedErr != nil {
 		// Fallback to persisted GUID if armed.json is missing
 		return armThenReboot(noReboot, armOneShotFromPersistedGUID, rebootWindows)
-	}
-	if armed.StorageDrive != "" {
-		setStorageDrive(armed.StorageDrive)
 	}
 
 	guid := armed.BcdGuid
@@ -520,10 +522,7 @@ func tryAgainFromArmed(noReboot bool) error {
 	}
 
 	// Reset lifecycle state and markers
-	writeState(StateArmed, "", "")
-	clearFirstBootResumes()
-	_ = os.Remove(deployerStartedPath())
-	_ = os.Remove(verdictPath())
+	resetForRetryIn(wootcDir())
 
 	if !noReboot {
 		return rebootWindows()
@@ -581,10 +580,7 @@ func repairBootFromArmed(noReboot bool) error {
 	}
 
 	// Reset lifecycle markers
-	writeState(StateArmed, "", "")
-	clearFirstBootResumes()
-	_ = os.Remove(deployerStartedPath())
-	_ = os.Remove(verdictPath())
+	resetForRetryIn(wootcDir())
 
 	if !noReboot {
 		return rebootWindows()
