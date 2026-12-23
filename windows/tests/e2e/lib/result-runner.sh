@@ -56,6 +56,58 @@ wootc_annotation_field() {
     printf '%s' "$text"
 }
 
+# Boot output on stdin, readable: no ANSI escape, no control or non-ASCII byte,
+# no password.
+wootc_clean_boot_text() {
+    local text esc=$'\e' bel=$'\a'
+    text=$(LC_ALL=C sed -e "s,${esc}\[[0-?]*[ -/]*[@-~],,g" \
+        -e "s,${esc}\][^${bel}${esc}]*\(${bel}\|${esc}\\\\\),,g" -e "s,${esc}[ -/]*[0-~],,g" \
+        | LC_ALL=C tr '\t' ' ' | LC_ALL=C tr -cd '\n\040-\176') || true
+    wootc_redact_fixture_password "$text"
+}
+
+# Lines on stdin as one line, joined by " | ": each cut to 200 characters, at
+# most $1 distinct ones.
+wootc_join_lines() {
+    local max="$1" line out="" count=0
+    while IFS= read -r line || [ -n "$line" ]; do
+        [ "${#line}" -le 200 ] || line="${line:0:200}..."
+        case " | $out | " in *" | $line | "*) continue ;; esac
+        count=$((count + 1))
+        [ "$count" -le "$max" ] || continue
+        out+="${out:+ | }$line"
+    done
+    printf '%s' "$out"
+}
+
+# The three functions below only describe a failure. They give no verdict and
+# always return 0, so that they cannot hide it under set -e and the ERR trap.
+
+# The first distinct lines of the boot output $1 that match the pattern $2, as
+# one line. Not escaped: wootc_report_failure escapes the ledger entry.
+wootc_boot_fatal_summary() {
+    { grep -aiE -- "$2" <<<"$1" || true; } | wootc_clean_boot_text | wootc_join_lines 3 || true
+}
+
+# The first line of $1 that matches $2, with 5 lines before and 60 after it.
+wootc_boot_fatal_context() {
+    local at from
+    at=$(grep -naiE -m1 -- "$2" <<<"$1" || true)
+    at="${at%%:*}"
+    [ -n "$at" ] || return 0
+    from=$((at > 5 ? at - 5 : 1))
+    { sed -n "${from},$((at + 60))p" <<<"$1" | wootc_clean_boot_text; echo; } || true
+}
+
+# The first Comm and RIP lines of the context $1 and the start of its call
+# trace, as one line. Empty when there are none.
+wootc_boot_trace_summary() {
+    { awk '/Call Trace:/ && !trace { trace = 1; left = 5 }
+        left > 0 { left--; print; next }
+        /RIP:/ && !rip { rip = 1; print; next }
+        /Comm:/ && !comm { comm = 1; print }' <<<"$1" | wootc_join_lines 7; } || true
+}
+
 # Field $2 of the GUI drive report $1, as an annotation field.
 wootc_drive_report_field() {
     local value="<no report>"

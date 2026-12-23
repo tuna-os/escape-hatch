@@ -5579,10 +5579,22 @@ fi
 # bare "panic" pattern matched it — turning every fedora/bonito cell red the
 # moment failures became binding (fedora-gnome/kde/niri, run 30230608430).
 # A kernel panic announces itself as "Kernel panic - not syncing".
-if echo "$PASSTHROUGH_MARKERS" | grep -qiE "Kernel panic - not syncing|kernel BUG at|ntfs3.*refus"; then
-    fail "Passthrough: unrecoverable errors detected in boot output:"
-    echo "$PASSTHROUGH_MARKERS" | grep -iE "Kernel panic - not syncing|kernel BUG at|ntfs3.*refus"
+PASSTHROUGH_FATAL_RE='Kernel panic - not syncing|kernel BUG at|ntfs3.*refus'
+if echo "$PASSTHROUGH_MARKERS" | grep -qiE "$PASSTHROUGH_FATAL_RE"; then
     PASSTHROUGH_OK=false
+    # The message names the line: run 51377714202 did not, so nobody could tell
+    # a real kernel BUG from a false match.
+    fail "Passthrough: unrecoverable errors detected in boot output: $(wootc_boot_fatal_summary "$PASSTHROUGH_MARKERS" "$PASSTHROUGH_FATAL_RE")"
+    # Best effort from here: the failure is recorded.
+    PASSTHROUGH_CONTEXT=$(wootc_boot_fatal_context "$PASSTHROUGH_MARKERS" "$PASSTHROUGH_FATAL_RE")
+    { printf '%s\n' "$PASSTHROUGH_CONTEXT" > "$ARTIFACT_DIR/passthrough-fatal.txt"; } 2>/dev/null \
+        || info "Could not write passthrough-fatal.txt"
+    # The bar keeps a guest line from being read as a workflow command.
+    printf '%s\n' "$PASSTHROUGH_CONTEXT" | sed 's/^/    | /' || true
+    PASSTHROUGH_TRACE=$(wootc_boot_trace_summary "$PASSTHROUGH_CONTEXT")
+    if [ -n "$PASSTHROUGH_TRACE" ]; then
+        printf '::warning::Passthrough: kernel trace in boot output: %s\n' "$(wootc_annotation_field "$PASSTHROUGH_TRACE" 1500)"
+    fi
 elif echo "$PASSTHROUGH_MARKERS" | grep -qiE "failed.*host|host.*failed|ntfs3.*error"; then
     warn "Passthrough: mount errors in boot output (a fallback may have recovered these):"
     echo "$PASSTHROUGH_MARKERS" | grep -iE "failed.*host|host.*failed|ntfs3.*error" | sed 's/^/    /'
