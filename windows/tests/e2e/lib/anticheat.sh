@@ -279,12 +279,14 @@ anticheat_clear_bootnext() {
 # takes the documented user step on the installed system and records in
 # $ARTIFACT_DIR/anticheat-set-kargs.txt whether lockdown turns on. Call it in
 # Linux, after anticheat_observe. That function's anticheat.txt is only read: it
-# stays the record of the default install. Never stops the run. Leaves the
-# machine in Linux with Windows next, or sets ANTICHEAT_GUEST_OS=windows. The
-# last line of the record is set_kargs_verdict=:
+# stays the record of the default install. Never stops the run itself. Leaves
+# the machine in Linux with Windows next, or sets ANTICHEAT_GUEST_OS=windows. The
+# exception is reason=no-agent-after-restart: that guest is left as it is, and
+# the return to Windows in run-e2e.sh can then fail the run. The last line of the
+# record is set_kargs_verdict=:
 #   lockdown_on   the argument is in /proc/cmdline and [integrity] is active
-#   karg_lost     it is in `rpm-ostree kargs` but not in /proc/cmdline: an
-#                 Escape Hatch bug
+#   karg_lost     it is in `rpm-ostree kargs` but not in /proc/cmdline: a
+#                 product bug
 #   karg_ignored  it is in /proc/cmdline but integrity is not active
 #   not_observed  no result; the reason= line before it says why
 anticheat_set_kargs_observe() {

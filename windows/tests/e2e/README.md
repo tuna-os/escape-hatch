@@ -282,9 +282,15 @@ line is `set_kargs_verdict=`, which CI also shows as an annotation:
 
 The lane takes the step only when the first boot settled and the first check was
 complete with Secure Boot on. It does not restart when the argument was not set.
-No verdict here fails the run or changes the verdict of `anticheat.txt`. If the
-new boot stops in emergency mode, the lane resets the VM to get Windows back. The
-record then has `guest_reset=yes`, and the verdict is `not_observed`.
+The verdict itself does not fail the run or change the verdict of
+`anticheat.txt`. If the new boot stops in emergency mode, the lane resets the VM
+to get Windows back. The record then has `guest_reset=yes`, and the verdict is
+`not_observed`.
+
+The extra restart can still make the run fail. If no system answers after it, the
+record has `reason=no-agent-after-restart`, and this step does not reset the VM.
+If the guest then stays silent, the run fails later, at the return to Windows.
+When a run fails there, read `anticheat-set-kargs.txt` first.
 
 See the repository-root [HANDOFF.md](../../HANDOFF.md) for the QGA migration
 design, package cache details, and troubleshooting evidence.

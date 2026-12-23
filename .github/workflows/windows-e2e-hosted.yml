@@ -1192,7 +1192,7 @@ jobs:
             set_kargs_verdict=lockdown_on)
               echo "::notice title=EAC v2 set-kargs::lockdown_on: the user step turned kernel lockdown on" ;;
             set_kargs_verdict=karg_lost)
-              echo "::warning title=EAC v2 set-kargs::karg_lost: lockdown=integrity is in rpm-ostree kargs but not on the kernel command line (an Escape Hatch bug)" ;;
+              echo "::warning title=EAC v2 set-kargs::karg_lost: lockdown=integrity is in rpm-ostree kargs but not on the kernel command line (a product bug)" ;;
             set_kargs_verdict=karg_ignored)
               echo "::warning title=EAC v2 set-kargs::karg_ignored: lockdown=integrity is on the kernel command line but integrity mode is not active" ;;
             *)
