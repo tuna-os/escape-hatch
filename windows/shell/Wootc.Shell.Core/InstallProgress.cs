@@ -99,6 +99,10 @@ public static class InstallProgressText
         : string.Join(" — ", new[] { MigrateFlow.ImageTitle(image), MigrateFlow.ImageSubtitle(image) }.Where(part => part.Length != 0));
     public const string Cancel = "Cancel";
 
+    // Marks an error and the step that failed. It is text, not a colour, so
+    // it also shows in high contrast.
+    public const string FailedMark = "✖ ";
+
     // The title and the step line of an install that stopped.
     public static string FailedTitle(Branding brand, ConfigurationImage? image = null) => $"{BrandIdentity.SystemName(brand, image)} was not installed";
     public static string FailedStep(InstallProgress progress) => progress.LastStepLabel.Length == 0
@@ -119,7 +123,10 @@ public static class InstallProgressText
     public static string BitLockerKeyCopy(string storageDrive, Branding brand) =>
         $"A copy of your recovery key is stored at {(storageDrive.Length != 0 ? storageDrive : "C")}:\\wootc\\install, readable only by administrators, until Linux first starts. Linux then moves it into its own disk and seals it to this PC, so it can reach your files on every boot. Deleting your Linux data when you uninstall {brand.ProductName} erases it.";
 
-    public static string ErrorLine(string error) => "✖ " + error;
+    public static string ErrorLine(string error) => FailedMark + error;
+
+    // One line of the step list.
+    public static string StepLine(InstallStepView step) => step.State == InstallStepState.Error ? FailedMark + step.Label : step.Label;
 
     public const string NothingOutsideChanged = "Your files and Windows are unharmed — nothing outside the installation folder was changed. You can safely close this and try again.";
 

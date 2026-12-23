@@ -243,6 +243,10 @@ public sealed class GalleryTests
                 Assert.True(failed.Find("InstallProgressBar").Patterns.RangeValue.Pattern.Value.Value > 0, "The progress bar is empty after the install stopped");
                 // A panel has no automation element of its own; its first note has.
                 Assert.False(string.IsNullOrEmpty(failed.Find("ProgressNote0").Properties.Name.ValueOrDefault), "The failed page has no note");
+                // The step list marks the failed step in its visible text, not
+                // only in the help text.
+                var marked = Assert.Single(failed.Window.FindAllDescendants(cf => cf.ByHelpText("Error")));
+                Assert.StartsWith("✖", marked.Properties.Name.ValueOrDefault ?? "", StringComparison.Ordinal);
                 // The page moves focus to Back itself. Leave it then, so that
                 // Tab must find it.
                 await failed.WaitFor("ProgressBack", element => element.Properties.HasKeyboardFocus.ValueOrDefault, 10);

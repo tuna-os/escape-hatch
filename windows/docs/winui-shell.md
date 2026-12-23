@@ -491,7 +491,7 @@ One screen is also shown with the Windows high-contrast setting on.
 The screens are `startup` (the mode page), `system`, `apps`, `account`, `review`,
 `install-confirm`, `progress`, `done-mok-guide`, `done`,
 `done-restart-failed` (the gallery refuses the restart),
-`install-failed` (the install stopped with an error, with Back in place of Cancel), `interrupted` (with Details open),
+`install-failed` (the install stopped with an error, with ✖ at the failed step and Back in place of Cancel), `interrupted` (with Details open),
 `manage`, `manage-uninstall-confirm`, `linux-window` (the manage page with
 `WOOTC_EXPERIMENTAL_VM=1`), `recovery` and
 `startup-high-contrast` (the system step).

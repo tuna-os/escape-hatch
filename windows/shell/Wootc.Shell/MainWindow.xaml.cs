@@ -1019,10 +1019,10 @@ public sealed partial class MainWindow : Window, IE2EDriveView
             ProgressSteps.Children.Clear();
             foreach (var step in progress.Steps)
             {
-                var item = new TextBlock { Text = step.Label, Style = TextStyle(step.State switch
+                var item = new TextBlock { Text = InstallProgressText.StepLine(step), Style = TextStyle(step.State switch
                 {
                     InstallStepState.Pending => "SecondaryBodyTextBlockStyle",
-                    InstallStepState.Active => "BodyStrongTextBlockStyle",
+                    InstallStepState.Active or InstallStepState.Error => "BodyStrongTextBlockStyle",
                     _ => "BodyTextBlockStyle",
                 }) };
                 AutomationProperties.SetHelpText(item, step.State.ToString());

@@ -206,6 +206,24 @@ public sealed class InstallProgressTests
         Assert.False(string.IsNullOrWhiteSpace(InstallProgressText.FailedStep(early)));
     }
 
+    // The step list marks the step that failed, and only that one, where a
+    // person can see it: a completed step must not look the same.
+    [Theory]
+    [InlineData("failure-before-changes.ndjson", 1)]
+    [InlineData("failure-before-arm.ndjson", 1)]
+    [InlineData("failure-at-arm.ndjson", 1)]
+    [InlineData("failure-after-arm.ndjson", 1)]
+    [InlineData("failure-at-finish.ndjson", 1)]
+    [InlineData("success.ndjson", 0)]
+    public void OnlyTheFailedStepIsMarkedInTheStepList(string stream, int failed)
+    {
+        var steps = Run(stream).Steps;
+        Assert.All(steps, step => Assert.Contains(step.Label, InstallProgressText.StepLine(step)));
+        var marked = steps.Where(step => InstallProgressText.StepLine(step) != step.Label).ToArray();
+        Assert.Equal(failed, marked.Length);
+        Assert.All(marked, step => Assert.Equal(InstallStepState.Error, step.State));
+    }
+
     // A cancel that did not finish fails without an error event: the reason
     // shows, with no claim about what the engine did.
     [Fact]
