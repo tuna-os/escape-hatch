@@ -67,10 +67,10 @@ Rules for each port:
 | Change | Status | Note |
 |---|---|---|
 | #721 run wrangler from the lockfiles | to port | The deploy job here uses `wrangler-action` with `wranglerVersion: "4"`. |
-| #720 run the relay worker tests and gate the deploy on them | to port | No workflow here runs `worker/*.test.js` or `tests/*.test.cjs` directly. |
+| #720 run the relay worker tests and gate the deploy on them | ported | tuna-os/escape-hatch#702. The `node-tests` job runs `just test-node`, and `deploy` needs it. |
 | #722 report-only clone-report job | to port | The recipe and the script are here. The job is not. |
-| #738 test the `safedrives` module, start the Go jobs on its changes | to port | No workflow here runs its tests. |
-| #779 `safedrives` vet and tests on each native OS | to port | With #738. |
+| #738 test the `safedrives` module, start the Go jobs on its changes | ported | tuna-os/escape-hatch#702. A change in `safedrives/` starts the `safedrives` job and the three `native` jobs. |
+| #779 `safedrives` vet and tests on each native OS | ported | With #738. |
 | #725 weekly govulncheck, Go 1.27.4 | to port | Only the scan of `iso-builder/native`. `govulncheck.yml` here scans `helper` and `windows/app`, and Go is newer. |
 | #765 save caches only on `main` | to port | Only the Playwright browser cache. tuna-os/escape-hatch#365 did the Go caches. |
 | #711 reclaim more hosted disk, warn when a large ISO does not fit | to port | Port #711, #771, #774, #775 and #780 as one group: each one changes the one before. |

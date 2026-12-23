@@ -142,7 +142,8 @@ jobs:
   # weekly schedule, dispatch) or whose diff cannot be computed runs everything.
   # The gated jobs also run when this job itself fails (result != success), so a
   # broken selector can never turn a required check into a vacuous skip.
-  #   native: native/** or this workflow (the Go module the three OS jobs test)
+  #   native: native/**, safedrives/** (native/ builds against it) or this workflow
+  #   safedrives: safedrives/** or this workflow
   #   code:   anything except docs/examples/licence-type files
   #   catalog: the catalog sources scripts/verify-catalog.py reads. The registry
   #           check is for the weekly schedule; a pull request or push runs it
@@ -152,6 +153,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       native: ${{ steps.sel.outputs.native }}
+      safedrives: ${{ steps.sel.outputs.safedrives }}
       code: ${{ steps.sel.outputs.code }}
       catalog: ${{ steps.sel.outputs.catalog }}
     steps:
@@ -167,16 +169,17 @@ jobs:
         # git diff prints repository paths: this tree's are matched relative to
         # iso-builder/, and this workflow's own root file keeps its full path.
         run: |
-          all() { printf '%s\n' native=true code=true catalog=true >> "$GITHUB_OUTPUT"; exit 0; }
+          all() { printf '%s\n' native=true safedrives=true code=true catalog=true >> "$GITHUB_OUTPUT"; exit 0; }
           if [[ "$EVENT" != pull_request && "$EVENT" != push ]] || [[ -z "$BASE" || "$BASE" =~ ^0+$ ]]; then all; fi
           if [[ "$EVENT" == pull_request ]]; then range="$BASE...$HEAD"; else range="$BASE $HEAD"; fi
           # shellcheck disable=SC2086
           git diff --no-renames --name-only -z $range -- . ':/.github/workflows/iso-builder-ci.yml' > changed-paths 2>/dev/null || all
-          native=false code=false catalog=false
+          native=false safedrives=false code=false catalog=false
           while IFS= read -r -d '' path; do
             path="${path#iso-builder/}"
             case "$path" in
-              native/*|.github/workflows/iso-builder-ci.yml) native=true; code=true ;;
+              safedrives/*|.github/workflows/iso-builder-ci.yml) safedrives=true; native=true; code=true ;;
+              native/*) native=true; code=true ;;
               *.md|docs/*|LICENSE|examples/*|.editorconfig|.github/CODEOWNERS) ;;
               *) code=true ;;
             esac
@@ -184,7 +187,7 @@ jobs:
               app/*|native/catalog*|scripts/verify-catalog.py|e2e/editions.json|.github/workflows/iso-builder-ci.yml) catalog=true ;;
             esac
           done < changed-paths
-          printf '%s\n' "native=$native" "code=$code" "catalog=$catalog" >> "$GITHUB_OUTPUT"
+          printf '%s\n' "native=$native" "safedrives=$safedrives" "code=$code" "catalog=$catalog" >> "$GITHUB_OUTPUT"
 
   # Three OS-native jobs, not one cross-compiled one: exec_windows.go,
   # exec_darwin.go, blockdev_windows.go, blockdev_darwin.go,
@@ -220,6 +223,51 @@ jobs:
         run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends just erofs-utils
       - run: python -m pip install pytest==9.2.0 PyYAML==6.0.4
       - run: python -m pytest -q tests
+
+  # The Node suites, among them the relay's (worker/*.test.js). deploy needs this
+  # job: it ships worker/ to relay.tunaos.org, which every browser build uses.
+  node-tests:
+    needs: changes
+    if: ${{ !cancelled() && github.event_name != 'workflow_dispatch' && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: 26
+      - name: install just
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends just
+      - run: just test-node
+
+  # The filter that decides which disks a user may overwrite. `./...` in native/
+  # does not reach it: it is a separate module, shared with helper/.
+  safedrives:
+    needs: changes
+    if: ${{ !cancelled() && github.event_name != 'workflow_dispatch' && (needs.changes.result != 'success' || needs.changes.outputs.safedrives == 'true') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      # The toolchain that native/ ships with. The module has no dependencies.
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: iso-builder/native/go.mod
+          cache: false
+      - name: go vet
+        working-directory: iso-builder/safedrives
+        run: go vet ./...
+      - name: go test
+        working-directory: iso-builder/safedrives
+        run: go test -v ./...
 
   native-linux:
     # See native-windows: same rationale for dispatch (55 runs/week x 5.7 min).
@@ -1376,7 +1424,7 @@ jobs:
           fi
 
   deploy:
-    needs: [e2e, wasm]
+    needs: [e2e, wasm, node-tests]
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 10
