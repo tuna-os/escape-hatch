@@ -120,7 +120,9 @@ MSIX from the same bundle instead of the preview installer, starts the
 shell through its package application id, and the engine elevates by
 itself. The run prints one `PASS`, `FAIL` or `NOT RUN` line for each item,
 with its number. The code is `tests/e2e/lib/msix.sh`. The nightly and the
-release gate do not call it.
+release gate do not call it. With `usb_write` on, the workflow can also do
+the write of item 6 on a virtual USB disk. No run has done this yet, so
+item 6 is still not run.
 
 1. **Trust and install.** Import `EscapeHatch-dev.cer` into Local
    Machine, Trusted People. Install the package with
@@ -189,7 +191,21 @@ release gate do not call it.
 6. **USB write.** In the USB installer mode, select a disposable USB
    device. The helper must ask for administrator rights, download the
    image and write the device. The device must start a test computer.
-   - Not run. This step needs a USB device.
+   - A physical USB device: not run. This is a manual check.
+   - The write to a virtual USB disk, in the VM E2E: not run. Dispatch
+     `windows-e2e-msix.yml` with `usb_write` on (it is off by default). The
+     VM then gets a blank file as a removable USB disk. The installed app
+     downloads a small installer that the signed Bootables catalog names, and
+     writes it. The run prints `PASS` or `FAIL` for this item. A `FAIL` line
+     names each claim that does not hold: `elevated-helper` (the helper runs
+     as administrator from the package folder under `WindowsApps`),
+     `only-virtual-disk` (each write names the virtual disk, and the first
+     MiB of each other disk did not change) and `written-bytes` (the bytes on
+     the disk are the image). `refuted` means that the run saw the opposite.
+     `not-observed` means that the run has no result for the claim. Record
+     the run id and the package version here when it passes.
+   - The start of a computer from the written disk: not run. The VM E2E does
+     not do this.
 7. **Removal.** Remove the package in Settings. The package folder and
    the link scheme must go. `C:\wootc` stays: the uninstall flow of the
    app removes it, as for the MSI. Run that flow before you remove the

@@ -76,8 +76,12 @@ on:
       # the guest as the dev-signed MSIX (built from the same shell and engine
       # bundle) instead of the preview installer. Needs gui_install and the
       # native frontend; it adds checklist items 4, 5 and 7 to the run's
-      # evidence and prints NOT RUN for the manual items 6 and 8.
+      # evidence and prints NOT RUN for the manual item 8, and for item 6
+      # without msix_usb_write.
       msix_package: { type: boolean, default: false }
+      # Item 6 of that checklist on a virtual USB disk: the installed package
+      # downloads a small installer and writes it. Needs msix_package.
+      msix_usb_write: { type: boolean, default: false }
       # "Replace Windows" stage 1 proof (media-writer#35). Needs gui_install:
       # the drive directive sets replaceWindows, so the engine makes the room
       # through the same plan check as a person. run-e2e.sh then asserts the
@@ -97,6 +101,12 @@ on:
       # each UAC credential prompt. Needs gui_install. See
       # tests/e2e/lib/standard-user.sh.
       standard_user: { type: boolean, default: false }
+      # The locale.json path (#665): off leaves Windows-Style Mode off in the
+      # GUI install, so the engine writes no slurp.json. windows_language is
+      # the first Windows language of the seeded profile (de-DE or ru-RU);
+      # empty is de-DE.
+      windows_style: { type: string, default: 'on' }
+      windows_language: { type: string, default: '' }
       # Fault-injection axis (#288): injects simulated failure or cancellation
       # at an install boundary: "root-disk", "image-pull", "efi-staging", "bcd-arming", "pre-reboot", "deploy-failure".
       fault_inject: { type: string, default: '' }
@@ -791,6 +801,8 @@ jobs:
           WOOTC_TARGET_IMAGE: ${{ inputs.image }}
           WOOTC_FAULT_INJECT: ${{ inputs.fault_inject }}
           WOOTC_E2E_FIRMWARE_DB: ${{ inputs.firmware_db }}
+          WOOTC_E2E_WINDOWS_STYLE: ${{ inputs.windows_style }}
+          WOOTC_E2E_WINDOWS_LANGUAGE: ${{ inputs.windows_language }}
           WOOTC_E2E_ANTICHEAT: ${{ inputs.anticheat_check && '1' || '0' }}
         run: |
           cd tests/e2e
@@ -802,6 +814,7 @@ jobs:
           [ "${{ inputs.gui_install }}" = "true" ] && FLAGS+=(--gui-install)
           [ "${{ inputs.uninstall_check }}" = "true" ] && FLAGS+=(--uninstall-check)
           [ "${{ inputs.msix_package }}" = "true" ] && FLAGS+=(--msix-package)
+          [ "${{ inputs.msix_usb_write }}" = "true" ] && FLAGS+=(--msix-usb-write)
           [ "${{ inputs.replace_windows }}" = "true" ] && FLAGS+=(--replace-windows)
           [ "${{ inputs.remove_windows }}" = "true" ] && FLAGS+=(--remove-windows)
           [ "${{ inputs.mok_miss_first }}" = "true" ] && FLAGS+=(--mok-miss-first)

@@ -114,6 +114,7 @@ jobs:
               firmware_db = ''
               gui_install = False
               replace_windows = False
+              windows_style, windows_language = 'on', ''
               for o in opts.split(','):
                   if o.startswith('filesystem='):
                       fs = o.split('=', 1)[1]
@@ -125,6 +126,12 @@ jobs:
                       firmware_db = o.split('=', 1)[1]
                   if o == 'gui_install=on':
                       gui_install = True
+                  # windows_style=off, windows_language=<tag> (#665): the
+                  # locale.json path. run-e2e.sh checks both values.
+                  if o.startswith('windows_style='):
+                      windows_style = o.split('=', 1)[1]
+                  if o.startswith('windows_language='):
+                      windows_language = o.split('=', 1)[1]
                   if o == 'replace_windows=on':
                       replace_windows = True
               cases.append({
@@ -138,6 +145,8 @@ jobs:
                   'firmware_db': firmware_db,
                   'gui_install': gui_install,
                   'replace_windows': replace_windows,
+                  'windows_style': windows_style,
+                  'windows_language': windows_language,
               })
           if pr_smoke:
               found = {case['name'] for case in cases}
@@ -176,6 +185,8 @@ jobs:
       firmware_db: ${{ matrix.firmware_db }}
       gui_install: ${{ (inputs.gui_install || matrix.firmware_db == 'none' || matrix.gui_install) && matrix.bitlocker != 'on' && (matrix.filesystem == '' || matrix.replace_windows) && !matrix.offline }}
       replace_windows: ${{ matrix.replace_windows }}
+      windows_style: ${{ matrix.windows_style }}
+      windows_language: ${{ matrix.windows_language }}
       use_base_image: ${{ !matrix.replace_windows }}
       non_blocking: ${{ matrix.replace_windows }}
       # GUI mode has only ever been exercised on one cell (bluefin:lts via
