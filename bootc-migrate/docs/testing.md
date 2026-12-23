@@ -382,6 +382,7 @@ gh workflow run bootc-migrate-e2e-single.yml -R tuna-os/media-writer -f filesyst
 ```
 
 This tests one scenario without the full matrix.
+A failed run also shows its failing assertions as annotations on the check run.
 
 ## Coverage floor
 
