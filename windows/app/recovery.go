@@ -90,6 +90,27 @@ func deployerStartedPath() string {
 	return filepath.Join(wootcDir(), "install", "deployer-started.json")
 }
 
+// vaultPathIn is the credential file that the deployer reads. Windows keeps
+// only the password hash in it, so nothing can make it again after the install.
+func vaultPathIn(root string) string {
+	return filepath.Join(root, "install", "vault.json")
+}
+
+func vaultMissingIn(root string) bool {
+	_, err := os.Lstat(vaultPathIn(root))
+	return os.IsNotExist(err)
+}
+
+// retryCredentialsAvailable refuses to arm the deployer again when the
+// account it must create is gone (#612). A deployed system has its account
+// already, and its boot entry starts that system, not the deployer.
+func retryCredentialsAvailable(root string, ls LifecycleState) error {
+	if ls.State == StateDeployed || ls.State == StateHealthy || !vaultMissingIn(root) {
+		return nil
+	}
+	return fmt.Errorf("the account details for Linux (vault.json) are no longer on this PC, so this attempt cannot run again; remove the installation, then install again")
+}
+
 // writeArmedJSON persists armed.json atomically.
 func writeArmedJSON(armed ArmedState) error {
 	path := armedPath()
@@ -209,6 +230,18 @@ func readLastLogLines(logDir string, n int) []string {
 // EvaluateRecovery applies the Libertix-derived decision table to determine
 // the recovery verdict based on armed state, marker files, and lifecycle state.
 func EvaluateRecovery(armed ArmedState, startedExists bool, ls LifecycleState, logDir string) RecoveryVerdict {
+	v := recoveryDecision(armed, startedExists, ls, logDir)
+	if err := retryCredentialsAvailable(logDir, ls); err != nil {
+		v.CanTryAgain = false
+		v.CanRepair = false
+		v.Message += " The account details for Linux are no longer on this PC, so this attempt cannot run again. Remove the installation, then install again."
+	}
+	return v
+}
+
+// recoveryDecision is the decision table itself, before EvaluateRecovery
+// checks that a retry still has its credentials.
+func recoveryDecision(armed ArmedState, startedExists bool, ls LifecycleState, logDir string) RecoveryVerdict {
 	now := time.Now().UTC().Format(time.RFC3339)
 	phaseID := observedStepID(ls.PhaseID)
 	if phaseID == "" {

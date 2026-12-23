@@ -17,7 +17,7 @@ the Wails v2 app. The shell has the same journey: launchpad, progress, done,
 and a control screen. The engine exposes `GetImages`, `GetSystemInfo`,
 `StartInstall` (9-step pipeline), `CancelInstall`, `Uninstall`, `Reboot`.
 The vault (sha512-crypt hash, ACL-restricted `vault.json`, deployer
-shreds after ingest) is correct and matches SPEC §2.3.
+shreds after a verified deploy) is correct and matches SPEC §2.3.
 
 Hard facts to anchor planning:
 

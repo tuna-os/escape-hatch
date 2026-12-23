@@ -98,6 +98,8 @@ func runRecoverStartup() error {
 		_ = os.Remove(armedPath())
 		_ = os.Remove(verdictPath())
 		_ = os.Remove(logonOpenRecordPath())
+		// The deployer shreds it; a power loss just before that leaves it.
+		_ = scrubFile(vaultPathIn(wootcDir()))
 		_ = removeLogonStatus()
 		clearFirstBootResumes()
 		return nil
@@ -479,12 +481,17 @@ func runRecoverPrompt() error {
 // tryAgainFromArmed re-arms the recorded BCD entry and prepares for reboot.
 func tryAgainFromArmed(noReboot bool) error {
 	armed, err := readArmedJSON()
+	if err == nil && armed.StorageDrive != "" {
+		setStorageDrive(armed.StorageDrive)
+	}
+	// Checked here too: a verdict from an older version may still offer this.
+	ls, _ := readState()
+	if err := retryCredentialsAvailable(wootcDir(), ls); err != nil {
+		return err
+	}
 	if err != nil {
 		// Fallback to persisted GUID if armed.json is missing
 		return armOneShotFromPersistedGUID()
-	}
-	if armed.StorageDrive != "" {
-		setStorageDrive(armed.StorageDrive)
 	}
 
 	guid := armed.BcdGuid

@@ -34,6 +34,7 @@ func runRecoverStartup() error {
 		_ = os.Remove(armedPath())
 		_ = os.Remove(verdictPath())
 		_ = os.Remove(logonOpenRecordPath())
+		_ = scrubFile(vaultPathIn(wootcDir()))
 		clearFirstBootResumes()
 		return nil
 	}
@@ -67,6 +68,10 @@ func unregisterRecoveryTasks() error {
 }
 
 func tryAgainFromArmed(noReboot bool) error {
+	ls, _ := readState()
+	if err := retryCredentialsAvailable(wootcDir(), ls); err != nil {
+		return err
+	}
 	writeState(StateArmed, "", "")
 	clearFirstBootResumes()
 	_ = os.Remove(deployerStartedPath())

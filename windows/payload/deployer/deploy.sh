@@ -1172,7 +1172,24 @@ vault_full_name() {
     sanitize_full_name "$(jq -r '.full_name | strings' "$1" 2>/dev/null || true)"
 }
 
+# shred_vault <vault.json> — destroy the credential file once nothing needs it
+# for a retry. Best-effort: the system is installed and staged by then, so a
+# file that stays is reported and does not fail the deploy.
+shred_vault() {
+    [[ -n "$1" && -e "$1" ]] || return 0
+    if shred -u "$1" 2>/dev/null || rm -f "$1"; then
+        sync -f "${1%/*}" 2>/dev/null || sync || true
+        log "Shredded vault.json"
+    else
+        err "  [WARN] could not remove vault.json; the password hash stays on the Windows volume"
+    fi
+}
+
 # ── Ingest vault.json (secure credential handoff) ───────────────────────────
+# Read it here, but keep it: Windows cannot make it again (it no longer has
+# the password), so "Try again" after any later failure needs this file.
+# shred_vault runs at the end of this script (#612).
+VAULT_FILE=""
 VAULT_USER=""
 VAULT_PASSWORD_HASH=""
 VAULT_SECONDARY_USERS=""
@@ -1186,8 +1203,7 @@ if [[ -n "$VAULT_PATH" ]]; then
         VAULT_USER=$(jq -r '.username // empty' "$VAULT_FILE" 2>/dev/null || true)
         VAULT_PASSWORD_HASH=$(jq -r '.password_hash // empty' "$VAULT_FILE" 2>/dev/null || true)
         VAULT_HOSTNAME=$(jq -r '.hostname // empty' "$VAULT_FILE" 2>/dev/null || true)
-        # Other Windows profiles (#16). Read HERE, before the shred below —
-        # this is the only moment the vault exists.
+        # Other Windows profiles (#16).
         VAULT_SECONDARY_USERS=$(jq -r '.secondary_users[]? // empty' "$VAULT_FILE" 2>/dev/null || true)
         # Windows profile directory → Linux account map, one "dir<TAB>user"
         # line per profile (the primary included). Persisted into the target
@@ -1202,11 +1218,15 @@ if [[ -n "$VAULT_PATH" ]]; then
         if [[ -n "$VAULT_HOSTNAME" ]]; then
             HOSTNAME="$VAULT_HOSTNAME"
         fi
-        # Shred before deployment — no credentials persist on NTFS
-        log "Shredding vault.json..."
-        shred -u "$VAULT_FILE" 2>/dev/null || rm -f "$VAULT_FILE"
-    else
-        log "vault.json not found at ${VAULT_FILE} — using cmdline defaults"
+    fi
+    # Fail closed (#612): without the account this deploys a Linux that nobody
+    # can sign in to. An unreadable vault is the same as a missing one.
+    if [[ -z "$VAULT_USER" || -z "$VAULT_PASSWORD_HASH" ]]; then
+        err "vault.json at ${VAULT_FILE} is missing or has no usable account; refusing to install a system without a user account."
+        err "Remove the installation in Windows, then install again."
+        splash_set "The account details for Linux are missing. Restarting into Windows - remove the installation and install again."
+        sleep 5 2>/dev/null || true
+        exit 1
     fi
 
     # ── Optional registry mirror (E2E bandwidth relief) ─────────────────────
@@ -3987,6 +4007,9 @@ save_mok_request() {
     err "  MOK: request copy kept for Continue: MokNew $(($(stat -c %s "$dir/MokNew.efivar") - 4)) bytes, MokAuth $(($(stat -c %s "$dir/MokAuth.efivar") - 4)) bytes"
 }
 queue_mok_enrollment || true
+
+# Last: every step that can fail is done, so no retry needs the vault now.
+shred_vault "$VAULT_FILE"
 
 phase "reboot"
 DEPLOY_OK=1   # success — the EXIT trap shows "starting Linux", not the failure card

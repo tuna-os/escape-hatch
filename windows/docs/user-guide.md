@@ -467,6 +467,8 @@ Uninstall does not undo work that you made on a graduated native disk.
   **Keep Windows only** removes the wootc entries from the boot order. It keeps the files, so you can try again later.
   **Repair boot** writes the installer boot files again and sets the next restart to the installer.
   wootc disables a button when it cannot prove that it owns the boot entries or files.
+  It also disables **Try again** and **Repair boot** when the account details for Linux are no longer on the PC.
+  Then remove the installation and install again.
   From a command prompt, `wootc.exe recover --inspect` shows the same report and changes nothing.
   Each check saves its evidence in `C:\wootc\install\repair\`. Attach that folder to a bug report.
 - **An import asks you to sign in:** authenticate again in the destination app.

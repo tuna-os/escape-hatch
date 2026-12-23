@@ -403,13 +403,14 @@ populate root.disk with the chosen bootc image.
      wootc.vault=/wootc/install/vault.json          (optional, secure credentials)
 5. Find NTFS partition containing /wootc/disks/root.disk
 6. Mount NTFS read-write at /mnt/ntfs (in-kernel ntfs3 driver, Linux 5.15+)
-7. If wootc.vault= is set: ingest vault.json, shred it from NTFS
+7. If wootc.vault= is set: ingest vault.json. Stop if it is missing or
+   has no usable account
 8. losetup -fP /mnt/ntfs/wootc/disks/root.disk
 9. Write fisherman recipe JSON → /tmp/recipe.json
 10. Run: fisherman /tmp/recipe.json
 11. If /wootc/install/apps.json lists Flatpaks: install them into the
     target (§4.3)
-12. losetup -d, umount
+12. losetup -d, shred vault.json from NTFS, umount
 13. reboot
 ```
 
@@ -419,6 +420,7 @@ Passing user credentials from Windows to the non-interactive Linux
 deployer requires care: plain-text passwords must never appear in
 `/proc/cmdline` (readable by unprivileged processes and captured in
 logs) or persist on the unencrypted NTFS partition after deployment.
+Only the password hash is on NTFS, and only until a deploy succeeds.
 
 wootc uses a **transient host-file payload with client-side hashing**:
 
@@ -434,13 +436,14 @@ wootc uses a **transient host-file payload with client-side hashing**:
 │ DEPLOYER INITRAMFS                                     │
 │ 3. Mount NTFS, read vault.json                         │
 │ 4. Merge credentials into fisherman recipe             │
-│ 5. shred -u vault.json                                 │
+│ 5. Run fisherman, verify the installed system          │
+│ 6. shred -u vault.json                                 │
 └───────────────────────────┬────────────────────────────┘
-                            │ fisherman runs
+                            │ Reboot
                             ▼
 ┌────────────────────────────────────────────────────────┐
 │ TARGET SYSTEM                                          │
-│ 6. User account, hostname, timezone injected           │
+│ 7. User account, hostname, timezone injected           │
 └────────────────────────────────────────────────────────┘
 ```
 
@@ -484,7 +487,9 @@ The deployer initramfs handles the vault in three steps:
 1. **Mount NTFS** — the host partition is already mounted at
    `/run/initramfs/wootc-host`.
 2. **Locate vault** — reads `wootc.vault` from `/proc/cmdline`,
-   confirms the file exists, parses JSON into in-memory variables.
+   parses JSON into in-memory variables. If the file is missing, or has
+   no username or password hash, the deployer stops with an error. It never
+   installs a system without a user account.
 3. **Merge into recipe** — injects credentials into the fisherman
    recipe's `user` field:
 
@@ -504,15 +509,22 @@ The deployer initramfs handles the vault in three steps:
 
 #### Self-Destruct
 
-Before fisherman begins deployment, the vault file is securely erased:
+The deployer erases the vault file as its last step before the reboot:
 
 ```bash
-shred -u /run/initramfs/wootc-host/wootc/install/vault.json
+shred -u /mnt/ntfs/wootc/install/vault.json
 ```
 
-This runs **before** a single OCI layer is extracted. Even if the
-machine loses power mid-installation, no authentication metadata
-persists on the unencrypted NTFS partition.
+This runs only **after** fisherman, the accounts for the other Windows
+profiles, the profile map and the verification succeed. Windows no longer
+has the password, so it cannot make the vault again. If a deploy fails or
+loses power, the vault stays, and **Try again** creates the same account
+(#612). Until then the password hash stays on NTFS, with an ACL for
+`SYSTEM` and `Administrators` only. Uninstall overwrites and removes it.
+
+When the vault is absent and the system is not deployed, Windows recovery
+disables **Try again** and **Repair boot**. It tells the user to remove the
+installation and install again.
 
 #### Target Provisioning
 

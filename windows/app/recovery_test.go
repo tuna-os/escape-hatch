@@ -25,6 +25,8 @@ func TestEvaluateRecoveryDecisionTable(t *testing.T) {
 	logFile := filepath.Join(logDir, "deployer-last-journal.log")
 	_ = os.WriteFile(logFile, []byte("line 1\nline 2\nline 3\nline 4\nerror: something failed\n"), 0o644)
 
+	writeTestVault(t, tempDir)
+
 	// Row 1: armed.json present, deployer-started absent, state=armed
 	v1 := EvaluateRecovery(armed, false, LifecycleState{State: StateArmed}, tempDir)
 	if v1.Verdict != VerdictNeverBooted {
@@ -80,6 +82,77 @@ func TestEvaluateRecoveryDecisionTable(t *testing.T) {
 	v5 := EvaluateRecovery(armed, true, LifecycleState{State: StateHealthy}, tempDir)
 	if v5.Verdict != VerdictHealthy {
 		t.Errorf("Row 5: got verdict %q, want %q", v5.Verdict, VerdictHealthy)
+	}
+}
+
+func writeTestVault(t *testing.T, root string) {
+	t.Helper()
+	path := vaultPathIn(root)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"username":"ann","password_hash":"$6$s$h"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// #612: Windows cannot make vault.json again, so an attempt whose vault is
+// gone must send the person to a new install, not to a deployer that has no
+// account to create.
+func TestRecoveryWithoutVaultRefusesRetry(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		started bool
+		ls      LifecycleState
+	}{
+		{"never booted", false, LifecycleState{State: StateArmed}},
+		{"interrupted", true, LifecycleState{State: StateDeploying}},
+		{"failed", true, LifecycleState{State: StateFailed, Phase: "fisherman"}},
+		{"unrecognized", true, LifecycleState{State: "other"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			root := t.TempDir()
+			gone := EvaluateRecovery(ArmedState{}, c.started, c.ls, root)
+			if gone.CanTryAgain || gone.CanRepair || !gone.CanRemove {
+				t.Errorf("without a vault: tryAgain=%t repair=%t remove=%t", gone.CanTryAgain, gone.CanRepair, gone.CanRemove)
+			}
+			if err := retryCredentialsAvailable(root, c.ls); err == nil {
+				t.Error("a retry without a vault was allowed")
+			}
+			writeTestVault(t, root)
+			kept := EvaluateRecovery(ArmedState{}, c.started, c.ls, root)
+			if !kept.CanTryAgain || !kept.CanRepair {
+				t.Errorf("with a vault: tryAgain=%t repair=%t", kept.CanTryAgain, kept.CanRepair)
+			}
+			if kept.Message == gone.Message {
+				t.Error("the message does not tell the person that a new install is needed")
+			}
+			if err := retryCredentialsAvailable(root, c.ls); err != nil {
+				t.Errorf("a retry with a vault was refused: %v", err)
+			}
+		})
+	}
+	// A deployed system has its account already; its vault is gone by design.
+	root := t.TempDir()
+	for _, state := range []string{StateDeployed, StateHealthy} {
+		if err := retryCredentialsAvailable(root, LifecycleState{State: state}); err != nil {
+			t.Errorf("state %q: %v", state, err)
+		}
+	}
+	if v := EvaluateRecovery(ArmedState{}, true, LifecycleState{State: StateDeployed}, root); !v.CanTryAgain || !v.CanContinue {
+		t.Error("a deployed install lost its actions because its vault was shredded")
+	}
+}
+
+func TestBootRepairRefusesWithoutVault(t *testing.T) {
+	obs := armedObservation(firmwareDump([]string{"{bootmgr}"}, nil, wootcApp))
+	if r := planBootRepair(obs); !r.CanRepairBoot {
+		t.Fatalf("repair refused with a vault: %v", r.Refusals)
+	}
+	obs.VaultMissing = true
+	r := planBootRepair(obs)
+	if r.CanRepairBoot || len(r.Refusals) == 0 {
+		t.Fatalf("repair=%t refusals=%v without a vault", r.CanRepairBoot, r.Refusals)
 	}
 }
 

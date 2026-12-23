@@ -78,6 +78,7 @@ type BootObservation struct {
 	LifecyclePresent bool           `json:"lifecyclePresent"`
 	Lifecycle        LifecycleState `json:"lifecycle"`
 	DeployerStarted  bool           `json:"deployerStarted"`
+	VaultMissing     bool           `json:"vaultMissing,omitempty"` // install\vault.json, which a new deployer run needs
 }
 
 // BootRepairReport is what the user (GUI or `recover --inspect`) sees.
@@ -353,11 +354,13 @@ func planBootRepair(obs BootObservation) BootRepairReport {
 		r.Refusals = append(r.Refusals, "repair needs the install record (armed.json); without it the boot chain cannot be attributed to an install — use Remove or reinstall")
 	case healthyOrDeployed:
 		r.Refusals = append(r.Refusals, fmt.Sprintf("the install reached %q; re-staging the installer would overwrite the installed system's boot files", obs.Lifecycle.State))
+	case obs.VaultMissing:
+		r.Refusals = append(r.Refusals, "repair starts the Linux installer again, and the account details it needs (vault.json) are no longer on this PC; remove the installation, then install again")
 	case !espOK:
 		r.Refusals = append(r.Refusals, "repair re-stages ESP files, and the ESP cannot be verified")
 	}
 	r.CanRepairBoot = bcdTrusted && r.Ownership != OwnershipUncertain && !foreignNext &&
-		obs.ArmedPresent && !healthyOrDeployed && espOK && obs.ArmedErr == ""
+		obs.ArmedPresent && !healthyOrDeployed && !obs.VaultMissing && espOK && obs.ArmedErr == ""
 
 	switch {
 	case r.CanRestoreWindows:
@@ -471,6 +474,7 @@ func observeLocalState(obs *BootObservation) {
 	obs.Lifecycle, obs.LifecyclePresent = readState()
 	_, err := os.Stat(deployerStartedPath())
 	obs.DeployerStarted = err == nil
+	obs.VaultMissing = vaultMissingIn(wootcDir())
 }
 
 // observeESP fills the ESP fields from a mounted ESP root.
