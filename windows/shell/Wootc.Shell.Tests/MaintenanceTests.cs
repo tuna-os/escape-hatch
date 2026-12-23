@@ -346,7 +346,10 @@ public sealed class MaintenanceScreenTests
         Assert.Equal("Stage: synthetic-phase", Line(before, "RecoveryStage"));
         Assert.StartsWith("line 3\n", Line(before, "RecoveryLog"));
         Assert.DoesNotContain(before.Lines, line => line.Id == "RecoveryBootState");
-        Assert.All(before.Buttons.Where(button => button.Id != "ReadInstallation"), button => Assert.False(button.Enabled));
+        // Removal opens the session itself on one click (#602); the engine decides the others.
+        Assert.Equal(["ReadInstallation", "RemoveLinux"], before.Buttons.Where(button => button.Enabled).Select(button => button.Id));
+        Assert.Equal(["KeepWindowsOnly", "RepairBoot", "TryAgain"], before.Buttons.Where(button => !button.Enabled).Select(button => button.Id));
+        Assert.Equal(["RecoveryLogDetails", "RecoveryLog"], before.Lines.Where(line => line.Technical).Select(line => line.Id));
 
         await using var gate = await Opened(session => session.Boot = new BootRepairReport { BootState = "wootc-default", CanRepairBoot = true, Findings = ["synthetic finding"], Refusals = ["synthetic refusal"], BundlePath = @"C:\wootc\install\repair\synthetic" });
         var view = MaintenanceScreen.For(StartupRoute.Recovery, Snapshot(verdict: new RecoveryVerdict()), gate, Brand, id => id)!;
@@ -354,6 +357,7 @@ public sealed class MaintenanceScreenTests
         Assert.Equal(MaintenanceText.NoDetails, Line(view, "RecoveryNoDetails"));
         Assert.Equal("A startup entry from Fixture Installer is ahead of Windows in the boot order.", Line(view, "RecoveryBootState"));
         Assert.Equal(["synthetic finding", "Not offered: synthetic refusal", @"Details saved to C:\wootc\install\repair\synthetic"], view.Lines.Where(line => line.Id.StartsWith("RecoveryBootLine")).Select(line => line.Text));
+        Assert.Equal(["RecoveryBootLine0", "RecoveryBootLine1", "RecoveryBootLine2"], view.Lines.Where(line => line.Technical).Select(line => line.Id));
         Assert.True(Enabled(view, "RepairBoot"));
         Assert.False(Enabled(view, "KeepWindowsOnly"));
         Assert.True(Enabled(view, "RemoveLinux"));

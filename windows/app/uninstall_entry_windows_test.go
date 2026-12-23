@@ -5,6 +5,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"strings"
 	"testing"
@@ -107,4 +108,47 @@ func uninstallEntryFixture(t *testing.T, owner string) registry.Key {
 		}
 	}
 	return key
+}
+
+// #602: the plan check refuses before the download, for every bootloader.
+func TestThePlanCheckRefusesAnUninstallEntryThatIsNotOurs(t *testing.T) {
+	cfg := InstallConfig{Bootloader: "grub2"}
+	for name, owner := range map[string]string{"unmarked": "", "foreign": "foreign-fixture", "owned": "wootc-install-v1"} {
+		t.Run(name, func(t *testing.T) {
+			key := uninstallEntryFixture(t, owner)
+			before := uninstallEntryFixtureValues(t, key)
+
+			err := validatePlatformConfig(cfg)
+			if name == "owned" {
+				if err != nil {
+					t.Errorf("our own entry blocks the install: %v", err)
+				}
+			} else if err == nil {
+				t.Error("the plan check accepted an entry that is not ours")
+			} else if path := strings.Replace(uninstallRegKey, ":", "", 1); !strings.Contains(err.Error(), path) {
+				t.Errorf("the refusal does not name %s: %v", path, err)
+			}
+
+			if after := uninstallEntryFixtureValues(t, key); !maps.Equal(before, after) {
+				t.Errorf("the plan check changed the entry: %v, then %v", before, after)
+			}
+		})
+	}
+}
+
+func uninstallEntryFixtureValues(t *testing.T, key registry.Key) map[string]string {
+	t.Helper()
+	names, err := key.ReadValueNames(-1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	values := map[string]string{}
+	for _, name := range names {
+		value, _, err := key.GetStringValue(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		values[name] = value
+	}
+	return values
 }
