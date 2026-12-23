@@ -400,10 +400,10 @@
       "emoji": "🐬",
       "logo": "https://raw.githubusercontent.com/projectbluefin/common/cc74c4edd754ab269c6be49e6265a42f690e30e7/system_files/bluefin/usr/share/pixmaps/fedora-logo-icon.png",
       "color": "#3550ec",
-      "base": "Universal Blue (Fedora, composefs)",
+      "base": "GNOME OS (composefs)",
       "desktop": "gnome",
       "desktopName": "GNOME",
-      "family": "fedora",
+      "family": "custom",
       "backend": "composefs",
       "platforms": {
         "windows-x86_64": {
@@ -427,10 +427,10 @@
       "emoji": "🐬",
       "logo": "https://raw.githubusercontent.com/projectbluefin/common/cc74c4edd754ab269c6be49e6265a42f690e30e7/system_files/bluefin/usr/share/pixmaps/fedora-logo-icon.png",
       "color": "#3550ec",
-      "base": "Universal Blue (Fedora, composefs)",
+      "base": "GNOME OS (composefs)",
       "desktop": "gnome",
       "desktopName": "GNOME",
-      "family": "fedora",
+      "family": "custom",
       "backend": "composefs",
       "platforms": {
         "windows-x86_64": {
