@@ -646,8 +646,18 @@ class KnownFlakeSignature(unittest.TestCase):
             ]
         )
         clean_env = {k: v for k, v in os.environ.items() if k != opt_out}
+        digest = "sha256:" + "0" * 64
         for target, opted_out in [
-            ("ghcr.io/projectbluefin/dakota:stable", True),
+            ("ghcr.io/projectbluefin/dakota:stable", False),
+            (f"ghcr.io/projectbluefin/dakota@{digest}", False),
+            ("ghcr.io/projectbluefin/dakota-nvidia:stable", False),
+            (f"ghcr.io/projectbluefin/dakota-nvidia@{digest}", False),
+            ("ghcr.io/projectbluefin/dakota-evil:stable", True),
+            (f"ghcr.io/projectbluefin/dakota-evil@{digest}", True),
+            ("ghcr.io/projectbluefin/dakota-nvidia-evil:stable", True),
+            ("ghcr.io/projectbluefin/dakota/evil:stable", True),
+            ("ghcr.io/projectbluefin-evil/dakota:stable", True),
+            ("example.com/ghcr.io/projectbluefin/dakota:stable", True),
             ("ghcr.io/projectbluefin/utah:testing", True),
             ("ghcr.io/bootcrew/opensuse-bootc:latest", True),
             ("ghcr.io/tuna-os-fork/marlin:gnome", True),
