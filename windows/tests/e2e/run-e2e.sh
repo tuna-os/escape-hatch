@@ -191,6 +191,11 @@ case "$WINDOWS_STYLE" in
     *) echo "[FAIL] WOOTC_E2E_WINDOWS_STYLE must be on or off (got '$WINDOWS_STYLE')" >&2; exit 2 ;;
 esac
 export WOOTC_E2E_WINDOWS_STYLE="$WINDOWS_STYLE" WOOTC_E2E_WINDOWS_LANGUAGE="$WINDOWS_LANGUAGE"
+if [ "$ENGINE_INSTALL" = true ]; then
+    # shellcheck source=tests/e2e/lib/engine-install.sh
+    source "$SCRIPT_DIR/lib/engine-install.sh"
+    engine_install_options_valid || exit 2
+fi
 # The Phase-3 rung is intentionally destructive only to a dedicated blank
 # disk. Make the command-line contract self-contained: `--phase3` must create
 # that disk unless the caller explicitly chose another size. Previously only a
@@ -198,11 +203,6 @@ export WOOTC_E2E_WINDOWS_STYLE="$WINDOWS_STYLE" WOOTC_E2E_WINDOWS_LANGUAGE="$WIN
 # target and aborted immediately after the safe status probe. 64G: fisherman
 # refuses a disk under 50 GiB (disk_too_small), and a 40G spare failed probe
 # 44807218628 that way after the whole image pull.
-if [ "$ENGINE_INSTALL" = true ]; then
-    # shellcheck source=tests/e2e/lib/engine-install.sh
-    source "$SCRIPT_DIR/lib/engine-install.sh"
-    engine_install_options_valid || exit 2
-fi
 # "Replace Windows" (media-writer#35, stage 1). The drive directive sets
 # replaceWindows, so the engine shrinks C: and leaves the two Linux partitions
 # through the same plan check as a person's choice. The proof needs:
@@ -3218,6 +3218,20 @@ foreach ($f in "deployer-vmlinuz","deployer-initramfs.img","shimx64.efi","grubx6
 PS
 }
 
+# After the return: the first-boot summary, in the app that this run drove.
+first_boot_summary_check() {
+    step "Verifying the real Windows control-panel first-boot summary..."
+    if [ "$ENGINE_INSTALL" = true ]; then
+        info "Not run: the engine-install lane opens no shell, so it says nothing about this summary"
+    elif native_proof_enabled; then
+        native_proof_capture_return || { capture_vm_diagnostics; exit 1; }
+    elif [ "$GUI_FRONTEND" = native ]; then
+        native_summary_capture || { capture_vm_diagnostics; exit 1; }
+    else
+        verify_oem_native_summary || { capture_vm_diagnostics; exit 1; }
+    fi
+}
+
 gui_install_arm() {
     # A standard-account run first signs in to that account (seed and install are its).
     if [ "$STANDARD_USER" = true ]; then standard_user_arm; fi
@@ -5996,16 +6010,7 @@ else
         product_fail "wootc.exe status did not report healthy after Phase-2 first boot (got: '$_state_raw')"
     fi
 
-    step "Verifying the real Windows control-panel first-boot summary..."
-    if [ "$ENGINE_INSTALL" = true ]; then
-        info "Not run: the engine-install lane opens no shell, so it says nothing about this summary"
-    elif native_proof_enabled; then
-        native_proof_capture_return || { capture_vm_diagnostics; exit 1; }
-    elif [ "$GUI_FRONTEND" = native ]; then
-        native_summary_capture || { capture_vm_diagnostics; exit 1; }
-    else
-        verify_oem_native_summary || { capture_vm_diagnostics; exit 1; }
-    fi
+    first_boot_summary_check
 
     # BitLocker cell: the bridge must unlock C: again on the next boot, with
     # the recovery key it sealed to this machine (#279). The verdict is the

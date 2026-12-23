@@ -11,6 +11,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -43,9 +44,31 @@ def clean_env(**extra):
     return env
 
 
+# The gate after the flag checks is native-package.py. This python3 records that
+# the runner got there and refuses the package, so that no run starts a VM.
+PYTHON_STUB = f"""#!/bin/sh
+case "$1" in */native-package.py) : > "$PACKAGE_GATE"; exit 1 ;; esac
+exec '{sys.executable}' "$@"
+"""
+
+
 def runner(*args, **env):
-    return subprocess.run(['bash', str(RUNNER), *args], env=clean_env(**env),
-                          text=True, capture_output=True, timeout=60)
+    """run-e2e.sh up to the package gate: its exit code, and whether it got there."""
+    with tempfile.TemporaryDirectory() as tmp:
+        stub, gate = Path(tmp) / 'python3', Path(tmp) / 'gate'
+        stub.write_text(PYTHON_STUB)
+        stub.chmod(0o755)
+        result = subprocess.run(
+            ['bash', str(RUNNER), *args], text=True, capture_output=True, timeout=60,
+            env=clean_env(**env, PATH=f"{tmp}:{os.environ['PATH']}", PACKAGE_GATE=str(gate)))
+        return result, gate.exists()
+
+
+def runner_function(name, end='\n}\n'):
+    """The source of one function of run-e2e.sh, to run it against stubs."""
+    source = RUNNER.read_text()
+    start = source.index(f'\n{name}() {{\n')
+    return source[start:source.index(end, start) + len(end)]
 
 
 STUBS = r'''
@@ -86,9 +109,10 @@ class FlagTests(unittest.TestCase):
         ([], {'WOOTC_E2E_SNAPSHOT_OUT': '/nonexistent'}), ([], {'WOOTC_E2E_WINDOWS_STYLE': 'off'}),
     ]
 
-    def assertRefused(self, result):
+    def assertRefused(self, run):
+        result, reached_package = run
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
-        self.assertIn('[FAIL] --engine-install', result.stderr)
+        self.assertFalse(reached_package)
 
     def test_every_refused_combination_stops_at_the_flag_check(self):
         for flags, env in self.REFUSED:
@@ -105,11 +129,10 @@ class FlagTests(unittest.TestCase):
         self.assertRefused(runner('--gui-install', '--engine-install'))
 
     def test_the_supported_combination_passes_the_flag_check(self):
-        # The next gate is the native package, which this checkout does not hold.
         for flags in ([], ['--uninstall-check']):
-            result = runner(IMAGE, '--gui-install', '--engine-install', *flags)
-            self.assertNotIn('[FAIL] --engine-install', result.stderr)
-            self.assertIn('no valid native shell package', result.stderr)
+            with self.subTest(flags=flags):
+                result, reached_package = runner(IMAGE, '--gui-install', '--engine-install', *flags)
+                self.assertTrue(reached_package, result.stdout + result.stderr)
 
 
 class CommandTests(LibTestCase):
@@ -149,10 +172,6 @@ class CommandTests(LibTestCase):
         # Elevated, for the signed-in account: the engine refuses any other.
         self.assertRegex(text, r'schtasks /Create /TN wootc-e2e-engine .*/RU \$who /IT /RL HIGHEST')
         self.assertIn('schtasks /Run /TN wootc-e2e-engine', text)
-
-    def test_nothing_in_the_lane_starts_the_shell(self):
-        self.assertNotIn('Wootc.Shell.exe', LIB.read_text().split('\nENGINE_INSTALL_', 1)[1])
-        self.assertNotIn('e2e-drive.json', LIB.read_text())
 
     def test_an_argument_that_cmd_or_powershell_would_read_is_refused(self):
         for bad in ('a b', 'a&b', '$x', '`x', '%PATH%', 'a"b', "a|b", ''):
@@ -399,25 +418,115 @@ if engine_install_arm; then echo ARMED; else echo STOPPED; fi
             self.assertIn('STOPPED', out)
             self.assertNotIn('RESTART', out)
 
-    def test_the_runner_branches_off_before_any_shell_launch(self):
-        source = RUNNER.read_text()
-        arm = source[source.index('\ngui_install_arm() {'):source.index('\nif [ "$GUI_INSTALL" = true ]; then\n    gui_install_arm')]
-        lane = arm.index('engine_install_arm ||')
-        self.assertLess(arm.index('gui_wait_interactive_session'), lane)
-        self.assertLess(arm.index('gui_native_stage_package ||'), lane)
-        self.assertLess(lane, arm.index('launch-gui.cmd starts'))
-        self.assertIn('return 0', arm[lane:lane + 160])
-        # Both lanes stage the same files through one function.
-        self.assertIn('gui_phase1_files_ps', arm)
-        self.assertIn('gui_phase1_files_ps', LIB.read_text())
+    # One level lower: the lane's own guest scripts, answered by a stub agent.
+    AGENT = r'''
+qga_powershell() {
+    printf '%s\n' "$1" >> "$ARTIFACT_DIR/guest-scripts"
+    case "$1" in
+        *engine-package:*) echo 'engine-package: C:\bundle' ;;
+        *engine-install-staged*) echo engine-install-staged ;;
+        *snapshot-begin*) printf '%s\n' "$SNAPSHOT" ;;
+        *engine-run-started:*) printf '%s\n' "$1" | sed -n 's/^Write-Output "\(engine-run-started: .*\)"$/\1/p' ;;
+        *install.rc*) echo rc=0 ;;
+        *.rc*) echo rc=1 ;;
+        *grub.cfg*) printf 'linux /k wootc.image=%s wootc.require_bundle=1\n' "$IMAGE_REF" ;;
+        *bcd-guid.txt*) printf 'entry={1}\nbootsequence {1}\n' ;;
+        *windows-restart-requested*) echo windows-restart-requested ;;
+    esac
+}
+qga_read() {
+    case "$1" in
+        *state.json) echo '{"state":"failed","error":"x m"}' ;;
+        *bundle.json) printf '{"image":"%s","digest":"sha256:%064d","signedBy":"%s"}' "$IMAGE_REF" 0 "$ENGINE_INSTALL_OWNER" ;;
+        *other-signer-check.out) echo '{"event":"error","kind":"signature","reason":"other-signer","message":"m"}' ;;
+        *unsigned-check.out) echo '{"event":"error","kind":"signature","reason":"unsigned","message":"m"}' ;;
+    esac
+}
+migration_seed_wifi() { :; }; migration_record_windows_handoff() { :; }
+gui_wait_handover() { WOOTC_GUI_HANDOVER_OBSERVATION=linux; }
+MIGRATION_EXPECTED="$ARTIFACT_DIR/expected"
+engine_install_arm
+'''
 
-    def test_only_this_lane_writes_the_beta_channel_here(self):
-        result = self.bash('gui_phase1_files_ps() { echo FILES; }; qga_powershell() { echo "$1" > "$ARTIFACT_DIR/ps"; echo engine-install-staged; }; engine_install_stage')
+    def test_the_guest_gets_the_boot_files_and_the_beta_channel_but_no_shell(self):
+        result = self.bash(runner_function('gui_phase1_files_ps') + self.AGENT,
+                           SNAPSHOT=SNAPSHOT.replace('\r', '').strip())
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        text = (self.dir / 'ps').read_text()
-        self.assertIn('FILES', text)
-        self.assertRegex(text, r'Set-Content -LiteralPath C:\\wootc\\channel\.txt -Value "?beta')
-        self.assertNotIn('channel.txt', RUNNER.read_text())
+        self.assertEqual(self.passes(result.stdout), RESULTS, result.stdout)
+        scripts = (self.dir / 'guest-scripts').read_text()
+        self.assertEqual(re.findall(r'<NUL "\$bundle\\(\S+)" (\S+)', scripts), [
+            ('wootc-engine.exe', 'install'), ('tunaos-media-helper.exe', 'check-image'),
+            ('wootc-engine.exe', 'install'), ('tunaos-media-helper.exe', 'check-image'),
+            ('wootc-engine.exe', 'install')])
+        self.assertIn('"deployer-vmlinuz"', scripts)
+        self.assertRegex(scripts, r'Set-Content -LiteralPath C:\\wootc\\channel\.txt -Value "?beta')
+        self.assertNotIn('Wootc.Shell.exe', scripts)
+        self.assertNotIn('e2e-drive.json', scripts)
+
+
+class RunnerTests(LibTestCase):
+    """The two places where run-e2e.sh leaves the path of the app window."""
+    ARM = r'''
+SCRIPT_DIR="$ARTIFACT_DIR"; mkdir -p "$SCRIPT_DIR/wootc-files"; : > "$SCRIPT_DIR/wootc-files/wootc.exe"
+STANDARD_USER=false; GUI_ACCOUNT_RESTART=false
+seed_user_data() { :; }; mark_phase() { :; }; gui_settle_pending_servicing() { :; }; gui_prepare_account() { :; }
+gui_wait_interactive_session() { echo SESSION; }; gui_bitlocker_prepare_storage() { :; }
+gui_native_stage_package() { echo "PACKAGE"; return "${PACKAGE_RC:-0}"; }
+engine_install_arm() { echo LANE; return "${LANE_RC:-0}"; }
+capture_vm_diagnostics() { echo DIAGNOSTICS; }
+native_proof_enabled() { return 1; }; native_proof_prepare() { :; }
+gui_storage_stage_ps() { :; }; gui_launcher_ps() { :; }
+# The app's path ends at its first guest script, which is kept.
+qga_powershell() { printf '%s\n' "$1" > "$ARTIFACT_DIR/shell-script"; return 1; }
+'''
+
+    def arm(self, engine, **env):
+        body = (runner_function('gui_phase1_files_ps')
+                + runner_function('gui_install_arm', '\nif [ "$GUI_INSTALL" = true ]; then').rsplit('\nif ', 1)[0])
+        result = self.bash(self.ARM + body + '\ngui_install_arm\necho JOINED', ENGINE_INSTALL=engine, **env)
+        seen = [l for l in result.stdout.splitlines() if l.isupper() and ' ' not in l]
+        return result.returncode, seen, result.stdout + result.stderr
+
+    def test_the_lane_leaves_before_any_shell_launch(self):
+        code, seen, output = self.arm('true')
+        self.assertEqual((code, seen), (0, ['SESSION', 'PACKAGE', 'LANE', 'JOINED']), output)
+        self.assertFalse((self.dir / 'shell-script').exists())
+
+    def test_a_failed_step_ends_the_run(self):
+        code, seen, output = self.arm('true', PACKAGE_RC='1')
+        self.assertEqual((code, seen), (1, ['SESSION', 'PACKAGE', 'DIAGNOSTICS']), output)
+        code, seen, output = self.arm('true', LANE_RC='1')
+        self.assertEqual((code, seen), (1, ['SESSION', 'PACKAGE', 'LANE', 'DIAGNOSTICS']), output)
+
+    def test_the_gui_lane_still_stages_the_files_and_launches_the_shell(self):
+        code, seen, output = self.arm('false')
+        self.assertEqual((code, seen), (1, ['SESSION', 'PACKAGE']), output)
+        script = (self.dir / 'shell-script').read_text()
+        self.assertIn('"deployer-vmlinuz"', script)
+        self.assertIn('Wootc.Shell.exe', script)
+        # Only the engine-install lane changes the channel.
+        self.assertNotIn('channel.txt', script)
+
+    def summary(self, engine, frontend='native', proof='1'):
+        result = self.bash('''
+capture_vm_diagnostics() { echo DIAGNOSTICS; }
+native_proof_enabled() { return "$PROOF_RC"; }
+native_proof_capture_return() { echo PROOF; }
+native_summary_capture() { echo NATIVE; }
+verify_oem_native_summary() { echo OEM; }
+GUI_FRONTEND="$FRONTEND"
+''' + runner_function('first_boot_summary_check') + 'first_boot_summary_check',
+                           ENGINE_INSTALL=engine, FRONTEND=frontend, PROOF_RC=proof)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return [l for l in result.stdout.splitlines() if l.isupper() and ' ' not in l]
+
+    def test_no_shell_is_opened_after_the_return_either(self):
+        self.assertEqual(self.summary('true'), [])
+
+    def test_the_other_lanes_observe_the_summary_as_before(self):
+        self.assertEqual(self.summary('false'), ['NATIVE'])
+        self.assertEqual(self.summary('false', proof='0'), ['PROOF'])
+        self.assertEqual(self.summary('false', frontend='none'), ['OEM'])
 
 
 class RequiredResultTests(unittest.TestCase):
@@ -461,12 +570,6 @@ class RequiredResultTests(unittest.TestCase):
                 done = call('finish', str(ledger), 'r', '--legacy', str(legacy))
                 self.assertEqual(done.returncode == 0, skipped is None, (skipped, done.stdout, done.stderr))
 
-    def test_no_shell_is_opened_after_the_return_either(self):
-        source = RUNNER.read_text()
-        block = source[source.index('Verifying the real Windows control-panel first-boot summary') - 400:]
-        block = block[:block.index('native_summary_capture ||')]
-        self.assertIn('if [ "$ENGINE_INSTALL" = true ]; then', block)
-
 
 class MigrationExpectationTests(unittest.TestCase):
     def manifest(self, frontend):
@@ -487,14 +590,29 @@ class WorkflowTests(unittest.TestCase):
     HOSTED = (WORKFLOWS / 'windows-e2e-hosted.yml').read_text()
     NIGHTLY = (WORKFLOWS / 'windows-e2e-nightly.yml').read_text()
 
-    def test_the_input_reaches_the_flag_and_is_off_by_default(self):
-        self.assertIn('engine_install: { type: boolean, default: false }', self.HOSTED)
-        self.assertIn('[ "${{ inputs.engine_install }}" = "true" ] && FLAGS+=(--engine-install)', self.HOSTED)
-        line = next(l for l in self.NIGHTLY.splitlines() if l.strip().startswith('engine_install: {'))
-        self.assertIn('type: boolean, default: false', line)
-        self.assertIn('gui_install', line)
+    def flags(self, value):
+        """The flags that the hosted workflow gives run-e2e.sh for this input."""
+        lines = [l.strip() for l in self.HOSTED.splitlines() if 'FLAGS' in l and 'run-e2e.sh' not in l]
+        script = re.sub(r'\$\{\{\s*inputs\.(\w+)\s*\}\}',
+                        lambda m: value if m[1] == 'engine_install' else 'false', '\n'.join(lines))
+        result = subprocess.run(['bash', '-c', script + '\nprintf "%s\\n" "${FLAGS[@]}"'], text=True,
+                                capture_output=True, env=clean_env())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.split()
+
+    def test_the_input_reaches_the_flag(self):
+        self.assertEqual(self.flags('true'), ['--engine-install'])
+        self.assertEqual(self.flags('false'), [])
         # Null on a schedule, so a scheduled run never takes this lane.
-        self.assertIn("engine_install: ${{ github.event.inputs.engine_install == 'true' }}", self.NIGHTLY)
+        self.assertRegex(self.NIGHTLY, r"engine_install: \$\{\{ github\.event\.inputs\.engine_install == 'true' \}\}")
+
+    def test_the_input_is_off_by_default(self):
+        for name, text in (('hosted', self.HOSTED), ('nightly', self.NIGHTLY)):
+            with self.subTest(workflow=name):
+                declared = re.findall(r'^ +engine_install: \{(.*)\}$', text, re.M)
+                self.assertEqual(len(declared), 1)
+                self.assertRegex(declared[0], r'\btype: boolean\b')
+                self.assertRegex(declared[0], r'\bdefault: false\b')
 
     def test_the_lint_job_checks_the_new_file(self):
         self.assertIn('tests/e2e/lib/engine-install.sh', (WORKFLOWS / 'windows-ci.yml').read_text())
