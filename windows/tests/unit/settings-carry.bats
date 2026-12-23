@@ -53,6 +53,25 @@ deploy_fn() {
     [ -z "$output" ]
 }
 
+@test "locale.json gives the language and keyboard when slurp.json has none (#620)" {
+    eval "$(deploy_fn fisherman_settings_members locale_from_language_tag slurp_recipe_settings)"
+    # app/locale_handoff_test.go checks the installer writes this same record.
+    golden="$REPO_ROOT/tests/unit/fixtures/locale-handoff/german.json"
+    run slurp_recipe_settings "$TMP/absent.json" "$TMP/absent.json" "$golden"
+    [ "$status" -eq 0 ]
+    [ "$output" = "$(printf '%s\n' '"locale": "de_DE.UTF-8",' '"keyboard": {"layout": "de"},')" ]
+    # slurp.json's own values win.
+    printf '%s\n' '{"language":"fr-FR","keyboardLayout":"fr"}' >"$TMP/slurp.json"
+    run slurp_recipe_settings "$TMP/slurp.json" "$TMP/absent.json" "$golden"
+    [ "$output" = "$(printf '%s\n' '"locale": "fr_FR.UTF-8",' '"keyboard": {"layout": "fr"},')" ]
+    # Windows named no language: the image's settings stay.
+    printf '%s\n' '{"schemaVersion":1,"language":"","keyboardLayout":""}' >"$TMP/empty.json"
+    run slurp_recipe_settings "$TMP/absent.json" "$TMP/absent.json" "$TMP/empty.json"
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+    grep -Eq '^SETTINGS_JSON=\$\(slurp_recipe_settings .* /mnt/ntfs/wootc/install/locale.json ' "$DEPLOY"
+}
+
 @test "a value fisherman would refuse is left out, not put in the recipe" {
     eval "$(deploy_fn fisherman_settings_members)"
     members=$(fisherman_settings_members 'Europe/Berlin"; rm' 'de_DE.UTF-8' 'de nodeadkeys' '' '' 2>"$TMP/err")

@@ -160,7 +160,7 @@ func productionInstallSteps(ctx context.Context, cfg InstallConfig, emit func(Pr
 				capture: captureBitLockerRecoveryKey, write: writeBitLockerKey, discard: discardBitLockerKey,
 			})
 		}},
-		{StepInstallerLookingAtYourInstalledApps, 82, func() error {
+		{StepInstallerLookingAtYourInstalledApps, 88, func() error {
 			// Registry-based program inventory (§4.3): enumerate HKLM/HKCU
 			// uninstall keys before Windows goes away, so the migration
 			// dashboard can show the complete picture — not just apps with
@@ -199,7 +199,7 @@ func productionInstallSteps(ctx context.Context, cfg InstallConfig, emit func(Pr
 			}
 			return nil
 		}},
-		{StepInstallerLookingForYourCloudDrives, 88, func() error {
+		{StepInstallerLookingForYourCloudDrives, 91, func() error {
 			// Cloud-storage detection (#66): OneDrive, Google Drive and
 			// Dropbox. Google Drive lives at a virtual drive letter (G:)
 			// produced by DriveFS at runtime — from Linux, reading the
@@ -232,8 +232,13 @@ func productionInstallSteps(ctx context.Context, cfg InstallConfig, emit func(Pr
 			if err := collectPrinters(); err != nil {
 				fmt.Fprintf(os.Stderr, "[wootc] printer inventory skipped: %v\n", err)
 			}
-			// Windows-Style Mode (SPEC §4.4) is on by default and opt-out in
-			// the GUI. When declined we collect nothing and the deployed
+			// The language and keyboard layout are recorded unconditionally
+			// too: they are how the person reads and types, not a look.
+			if err := writeLocaleHandoff(wootcDir(), windowsLocale()); err != nil {
+				fmt.Fprintf(os.Stderr, "[wootc] language and keyboard skipped: %v\n", err)
+			}
+			// Windows-Style Mode (SPEC §4.4) is off by default and opt-in in
+			// the GUI. When it is off we collect no look and the deployed
 			// system keeps the image maker's desktop defaults — no slurp data
 			// means apply-look no-ops on first login.
 			if cfg.WindowsLook && !perUserCollectionFor(!engineActsForAnotherPerson()).Look {

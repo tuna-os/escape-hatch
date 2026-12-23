@@ -143,3 +143,17 @@ func TestInstallPipelineInspectsImageBeforeDestructiveOperations(t *testing.T) {
 		}
 	}
 }
+
+// The person watches this number: a step that starts below the one before it
+// makes the progress bar go backwards (#620).
+func TestInstallPipelinePercentagesStrictlyIncrease(t *testing.T) {
+	steps := productionInstallSteps(context.Background(), InstallConfig{}, func(ProgressEvent) {})
+	for i := 1; i < len(steps); i++ {
+		if steps[i].percent <= steps[i-1].percent {
+			t.Errorf("%q is at %v%%, after %q at %v%%", steps[i].name, steps[i].percent, steps[i-1].name, steps[i-1].percent)
+		}
+	}
+	if last := steps[len(steps)-1].percent; last >= 100 {
+		t.Errorf("the last step starts at %v%%, want below 100", last)
+	}
+}
