@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"os"
+	"runtime"
 	"testing"
 	"time"
 
@@ -60,18 +61,23 @@ func TestNativePipeActualConnectionIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer windows.CloseHandle(event)
-	overlapped := windows.Overlapped{HEvent: event}
-	var read uint32
+	// The kernel keeps both addresses while the read is pending.
+	overlapped := &windows.Overlapped{HEvent: event}
 	buffer := make([]byte, 1)
-	err = windows.ReadFile(pipe, buffer, &read, &overlapped)
+	var pinner runtime.Pinner
+	pinner.Pin(overlapped)
+	pinner.Pin(&buffer[0])
+	defer pinner.Unpin()
+	var read uint32
+	err = windows.ReadFile(pipe, buffer, &read, overlapped)
 	if errors.Is(err, windows.ERROR_IO_PENDING) {
 		state, waitErr := windows.WaitForSingleObject(event, 5000)
 		if waitErr != nil || state != windows.WAIT_OBJECT_0 {
-			_ = windows.CancelIoEx(pipe, &overlapped)
-			_ = windows.GetOverlappedResult(pipe, &overlapped, &read, true)
+			_ = windows.CancelIoEx(pipe, overlapped)
+			_ = windows.GetOverlappedResult(pipe, overlapped, &read, true)
 			t.Fatalf("bounded message wait: %v, %d", waitErr, state)
 		}
-		err = windows.GetOverlappedResult(pipe, &overlapped, &read, false)
+		err = windows.GetOverlappedResult(pipe, overlapped, &read, false)
 	}
 	if err != nil || read != 1 || buffer[0] != 'H' {
 		t.Fatalf("server message: %v, %d", err, read)
@@ -129,6 +135,59 @@ func TestNativePipeActualConnectionIdentity(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("disconnect did not release pending native pipe read")
+	}
+}
+
+// growNativeTestStack makes the runtime give this goroutine a large stack. The
+// stack is mostly unused after the return, so the next collections shrink it,
+// and each shrink moves it.
+//
+//go:noinline
+func growNativeTestStack(depth int) byte {
+	var local [1024]byte
+	local[depth%len(local)] = byte(depth)
+	if depth == 0 {
+		return local[0]
+	}
+	return growNativeTestStack(depth-1) + local[depth%len(local)]
+}
+
+// The install pipe waits for minutes while the assessment stays open. A stack
+// move in that time must not lose the kernel's completion (#294).
+func TestNativePipeLateClientAfterStackMove(t *testing.T) {
+	pipe, name, _ := nativeTestPipe(t)
+	path, err := windows.UTF16PtrFromString(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	connected := make(chan error, 1)
+	go func() {
+		growNativeTestStack(256)
+		connected <- connectNativePipe(ctx, pipe)
+	}()
+	// Let the wait start, then give it a chance to shrink after each collection:
+	// the stack moves only when the goroutine is back from its 50 ms wait.
+	for range 8 {
+		time.Sleep(75 * time.Millisecond)
+		runtime.GC()
+	}
+	time.Sleep(75 * time.Millisecond)
+	select {
+	case err := <-connected:
+		t.Fatalf("connection wait ended before a client opened the pipe: %v", err)
+	default:
+	}
+	client, err := windows.CreateFile(path, 0x0012019b, 0, nil, windows.OPEN_EXISTING, windows.SECURITY_SQOS_PRESENT|windows.SECURITY_IMPERSONATION, 0)
+	if err != nil {
+		cancel()
+		<-connected // the wait must end before the cleanup closes the pipe
+		t.Fatal(err)
+	}
+	defer windows.CloseHandle(client)
+	if err := <-connected; err != nil {
+		t.Fatalf("late client: %v", err)
 	}
 }
 
