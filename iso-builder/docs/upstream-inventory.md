@@ -24,9 +24,7 @@ Rules for each port:
 
 ## Port these first
 
-1. **#735 and #736.** The macOS VM console here accepts a WebSocket from any
-   web page, and the guest SSH port listens on every host interface.
-2. **#781 and #721.** The response headers, and wrangler from the lockfiles.
+1. **#781 and #721.** The response headers, and wrangler from the lockfiles.
 
 ## The page and the browser engine
 
@@ -67,10 +65,10 @@ Rules for each port:
 | Change | Status | Note |
 |---|---|---|
 | #721 run wrangler from the lockfiles | to port | The deploy job here uses `wrangler-action` with `wranglerVersion: "4"`. |
-| #720 run the relay worker tests and gate the deploy on them | to port | No workflow here runs `worker/*.test.js` or `tests/*.test.cjs` directly. |
+| #720 run the relay worker tests and gate the deploy on them | ported | tuna-os/escape-hatch#702. The `node-tests` job runs `just test-node`, and `deploy` needs it. |
 | #722 report-only clone-report job | to port | The recipe and the script are here. The job is not. |
-| #738 test the `safedrives` module, start the Go jobs on its changes | to port | No workflow here runs its tests. |
-| #779 `safedrives` vet and tests on each native OS | to port | With #738. |
+| #738 test the `safedrives` module, start the Go jobs on its changes | ported | tuna-os/escape-hatch#702. A change in `safedrives/` starts the `safedrives` job and the three `native` jobs. |
+| #779 `safedrives` vet and tests on each native OS | ported | With #738. |
 | #725 weekly govulncheck, Go 1.27.4 | to port | Only the scan of `iso-builder/native`. `govulncheck.yml` here scans `helper` and `windows/app`, and Go is newer. |
 | #765 save caches only on `main` | to port | Only the Playwright browser cache. tuna-os/escape-hatch#365 did the Go caches. |
 | #711 reclaim more hosted disk, warn when a large ISO does not fit | to port | Port #711, #771, #774, #775 and #780 as one group: each one changes the one before. |
@@ -93,33 +91,33 @@ Rules for each port:
 
 ## Strict harness
 
-#724 moved the strict harness from tuna-os/tunaOS into the old repository. The
-workflows here still check it out from tuna-os/tunaOS at a pinned commit. Port
-#724 and its later fixes together, and compare them with tunaOS `main` first.
+#724 moved the strict harness from tuna-os/tunaOS into the old repository. It is
+in `harness/` here, with every later fix. `harness/README.md` compares it with
+tunaOS `main`. No full strict run has used this copy yet.
 
 | Change | Status | Note |
 |---|---|---|
-| #724 move the harness, fix the Pantheon welcome subtitle | to port | |
-| #726 accept misread slashes in the summary target | to port | With #724. |
-| #731 read the Pantheon erase warning like the target card | to port | With #724. |
-| #732 accept the 34px Install label of Pantheon | to port | With #724. |
-| #734 recognise the progress page of `marlin:pantheon` | to port | With #724. |
-| #740 recognise the completion page of `marlin:pantheon` | to port | With #724. |
-| #742 pass the `tunaos.e2e` credential on every QEMU boot | to port | With #724. |
-| #769 expect btrfs on summary cards that are not EL | to port | With #724. |
+| #724 move the harness, fix the Pantheon welcome subtitle | ported | With tuna-os/iso-builder#745, which drops an R2 key from `harness/tunaos.toml`. Adapted: receipts name tuna-os/escape-hatch as the harness repository, and the diagnostic LUKS run checks the harness against the run's own commit. |
+| #726 accept misread slashes in the summary target | ported | With #724. |
+| #731 read the Pantheon erase warning like the target card | ported | With #724. |
+| #732 accept the 34px Install label of Pantheon | ported | With #724. |
+| #734 recognise the progress page of `marlin:pantheon` | ported | With #724. |
+| #740 recognise the completion page of `marlin:pantheon` | ported | With #724. |
+| #742 pass the `tunaos.e2e` credential on every QEMU boot | ported | With #724. |
+| #769 expect btrfs on summary cards that are not EL | ported | With #724. |
 
 ## The native app (`native/`) and `safedrives/`
 
 | Change | Status | Note |
 |---|---|---|
-| #735 accept the VM console WebSocket only from its own origin | to port | See "Port these first". |
-| #736 forward guest SSH on loopback only, no helper VM monitor | to port | `native/exec_darwin.go`. The harness part goes with #724. |
-| #803 fetch the pinned tacklebox commit by SHA | to port | `git clone --branch` does not accept a commit SHA, and `native/exec_windows.go` passes one. |
-| #802 fuzz targets for the disk and image parsers | to port | |
-| #773 Xvfb walkthrough as a smoke gate | to port | |
-| #776 drive selection state machine | to port | |
-| #777 noVNC vendor manifest and integrity check | to port | |
-| #778 drive operation controller | to port | After #776. |
+| #735 accept the VM console WebSocket only from its own origin | ported | Goes with #736. |
+| #736 forward guest SSH on loopback only, no helper VM monitor | ported | Both parts: `native/exec_darwin.go` and `harness/scripts/iso-e2e.sh`. |
+| #803 fetch the pinned tacklebox commit by SHA | ported | macOS and Windows share one clone script. It fetches the commit by SHA. |
+| #802 fuzz targets for the disk and image parsers | ported | The import had no fuzz targets. |
+| #773 Xvfb walkthrough as a smoke gate | ported | In `native-linux` of `iso-builder-ci.yml`. |
+| #776 drive selection state machine | ported | |
+| #777 noVNC vendor manifest and integrity check | ported | |
+| #778 drive operation controller | ported | After #776. Adapted: without the unused `BootCheckSupport` port. |
 | #759 Go 1.27.5 | ported | tuna-os/escape-hatch#184. |
 
 ## Desktop writer (`desktop/` in the old repository)
@@ -148,8 +146,8 @@ Renovate updates this repository on its own, so do not copy these versions.
 | Change | Status | Note |
 |---|---|---|
 | #701 split a paragraph in the quick start | ported | The text here has the split. |
-| #710 do not count editions in the blank-only warning | to port | `docs/browser-qualification-integration-plan.md`. |
-| #719 document the `runner` input and strict-reuse | to port | `README.md`, with the workflow names of this repository. |
-| #756 correct the desktop writer release status | to port | `ROADMAP.md`. |
-| #812 link Escape Hatch and its latest release | to port | `README.md` here still links tuna-os/media-writer. |
+| #710 do not count editions in the blank-only warning | ported | `docs/browser-qualification-integration-plan.md`. |
+| #719 document the `runner` input and strict-reuse | ported | `README.md`. Adapted: the workflow names of this repository, and no disk comparison before the round trip, because #711 is not here. |
+| #756 correct the desktop writer release status | ported | `ROADMAP.md`. Adapted: links this repository and its latest `signing.json`. |
+| #812 link Escape Hatch and its latest release | ported | `README.md`. The "development moved" notice is not needed here. |
 | #744 Hive guidance for other agents | ported | The root `AGENTS.md` has it. |

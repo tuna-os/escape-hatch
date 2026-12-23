@@ -7,6 +7,7 @@ harness must refuse: a gallery build, a package that differs from its
 manifest, a copy that did not finish, a guest that was not provisioned, or a
 shell running from somewhere other than the installed package.
 """
+import hashlib
 import json
 import os
 import re
@@ -386,6 +387,21 @@ class IntegrityTests(unittest.TestCase):
         stray = self.GOOD.replace(f'pid=4300 rid=0x3000 elevated=1 sid={self.SID} path={self.BUNDLE}',
                                   f'pid=4300 rid=0x3000 elevated=1 sid={self.SID} path=C:\\Users\\wootc\\')
         self.assertNotEqual(self.proven('gui_native_engine_elevated_proven', stray), 0)
+
+    def test_an_administrators_shared_engine_is_proven_like_an_install_engine(self):
+        # ADR 0006, decision 2: the check engine also serves the first install.
+        prove = lambda out: self.proven('gui_native_engine_elevated_proven', out)
+        lines = [l for l in self.GOOD.split('\r\n') if 'engine-config' not in l]
+        shared = '\r\n'.join(lines).replace('role=engine-install', 'role=engine-handoff')
+        self.assertEqual(prove(shared), 0)
+        engine = f'pid=4300 rid=0x3000 elevated=1 sid={self.SID} path={self.BUNDLE}'
+        for bad in (engine.replace('rid=0x3000 elevated=1', 'rid=0x2000 elevated=0'),
+                    engine.replace('elevated=1', 'elevated=0'),
+                    engine.replace(self.SID, 'S-1-5-21-9-9-9-500'),
+                    engine.replace(self.BUNDLE, 'C:\\Users\\wootc\\')):
+            self.assertIn(engine, shared)
+            self.assertNotEqual(prove(shared.replace(engine, bad)), 0, bad)
+        self.assertNotEqual(prove(shared.replace('role=engine-handoff', 'role=engine-config')), 0)
 
     def test_silence_or_an_unreadable_token_proves_nothing(self):
         for fn in ('gui_native_shell_unelevated_proven', 'gui_native_engine_elevated_proven'):
@@ -943,6 +959,161 @@ class MsixWiringTests(unittest.TestCase):
     def test_the_nightly_and_release_gate_are_unchanged(self):
         for name in ('windows-e2e-nightly.yml', 'windows-release.yml'):
             self.assertNotIn('msix_package', (ROOT.parent / '.github/workflows' / name).read_text(), name)
+
+
+class MsixUpdateTests(unittest.TestCase):
+    """--msix-update: checklist item 8, a higher version installed over the
+    first one while the move is armed (windows/docs/msix.md)."""
+    HASH = 'ab' * 32
+    USER = ['msix-update-from: 0.0.1.0', 'msix-update-to: registered=1 version=0.0.2.0']
+    ALL_USERS = 'all-users: EscapeHatch.EscapeHatch_0.0.2.0_x64__fjygz19jrdjsa'
+    SYSTEM = [ALL_USERS,
+              r'recovery-task: wootc-recovery actions=1 execute=C:\wootc\install\wootc.exe arguments=recover --startup',
+              r'recovery-task: wootc-recovery-prompt actions=1 execute=C:\wootc\install\wootc.exe arguments=recover --prompt',
+              f'engine-copy: actual={HASH} armed={HASH}',
+              'bcd-one-shot: armed',
+              'msix-update-observed']
+    CLAIMS = ['first-version', 'one-package-at-0.0.2.0', 'one-package-machine-wide', 'startup-task', 'logon-task',
+              'engine-copy-hash', 'one-shot', 'done-marker']
+    STUBS = ('set -euo pipefail; step() { :; }; info() { :; }; '
+             'product_pass() { printf "PRODUCT-PASS: %s\n" "$1"; }; product_fail() { printf "PRODUCT-FAIL: %s\n" "$*"; }; '
+             'msix_user_run() { printf "USER-RUN\n"; MSIX_USER_OUT="$USER_OUT"; return "${USER_RC:-0}"; }; '
+             # Each guest call is told apart by the marker its script prints.
+             'qga_powershell() { case "$1" in '
+             '*msix-app-closed*) printf "%s\r\n" "$CLOSED" ;; '
+             '*msix-update-observed*) printf "%s\r\n" "$SYS_OUT" ;; '
+             '*msix-restart-scheduled*) printf "%s\r\n" "$RESTART" ;; esac; }; ')
+
+    def failures(self, lines):
+        result = msix_shell('set -euo pipefail; msix_update_failures "$OUT"', OUT='\r\n'.join([*lines, '']))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.split()
+
+    def check(self, closed=None, user=None, system=None, **env):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ('EscapeHatch-update.msix', 'EscapeHatch-update-dev.cer'):
+                (Path(tmp) / name).write_bytes(name.encode())
+            if closed is None:
+                closed = '\r\n'.join([
+                    'msix-digest: ' + hashlib.sha256(b'EscapeHatch-update.msix').hexdigest(),
+                    'cer-digest: ' + hashlib.sha256(b'EscapeHatch-update-dev.cer').hexdigest(),
+                    'trusted: ' + 'A1' * 20, 'msix-app-closed'])
+            return msix_shell(self.STUBS + 'msix_update_check', MSIX_DIR=tmp, CLOSED=closed,
+                              USER_OUT='\n'.join(user or self.USER), SYS_OUT='\r\n'.join(system or self.SYSTEM), **env)
+
+    def test_a_complete_update_proves_every_claim(self):
+        self.assertEqual(self.failures(self.USER + self.SYSTEM), [])
+
+    def test_nothing_observed_proves_nothing(self):
+        self.assertEqual(self.failures([]), self.CLAIMS)
+
+    def test_each_wrong_observation_fails_its_own_claim(self):
+        good = '\n'.join(self.USER + self.SYSTEM)
+        for old, new, claim in (
+                ('update-from: 0.0.1.0', 'update-from: 0.0.2.0', 'first-version'),
+                ('registered=1', 'registered=2', 'one-package-at-0.0.2.0'),
+                ('version=0.0.2.0', 'version=0.0.1.0', 'one-package-at-0.0.2.0'),
+                (r'wootc-recovery actions=1 execute=C:\wootc\install', r'wootc-recovery actions=1 execute=C:\Program Files\WindowsApps', 'startup-task'),
+                ('recover --prompt', 'recover --startup', 'logon-task'),
+                ('wootc-recovery-prompt actions=1', 'wootc-recovery-prompt actions=2', 'logon-task'),
+                ('armed=ab', 'armed=cd', 'engine-copy-hash'),
+                (f'actual={self.HASH} armed={self.HASH}', 'actual= armed=', 'engine-copy-hash'),
+                ('bcd-one-shot: armed', 'bcd-one-shot: absent', 'one-shot')):
+            with self.subTest(new=new):
+                self.assertIn(old, good)
+                self.assertEqual(self.failures(good.replace(old, new).split('\n')), [claim])
+
+    def test_the_machine_wide_registrations_are_exactly_the_update(self):
+        old = self.ALL_USERS.replace('0.0.2.0', '0.0.1.0')
+        for name, lines in (('none', []), ('only the old version', [old]),
+                            ('old version left, listed first', [old, self.ALL_USERS]),
+                            ('old version left, listed last', [self.ALL_USERS, old]),
+                            ('two at the new version', [self.ALL_USERS, self.ALL_USERS]),
+                            ('second architecture', [self.ALL_USERS, self.ALL_USERS.replace('_x64_', '_arm64_')]),
+                            ('other publisher', [self.ALL_USERS.replace('fjygz19jrdjsa', 'aaaaaaaaaaaaa')])):
+            with self.subTest(name):
+                self.assertEqual(self.failures(self.USER + lines + self.SYSTEM[1:]), ['one-package-machine-wide'])
+                result = self.check(system=lines + self.SYSTEM[1:])
+                self.assertRegex(result.stdout, r'(?m)^FAIL: checklist item 8:.*one-package-machine-wide')
+                self.assertNotIn('PRODUCT-PASS', result.stdout)
+
+    def test_a_proven_update_passes_item_eight(self):
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertRegex(result.stdout, r'(?m)^PASS: checklist item 8:')
+        self.assertIn('PRODUCT-PASS: msix-item-8', result.stdout)
+        self.assertNotIn('FAIL', result.stdout)
+
+    def test_a_wrong_observation_fails_item_eight(self):
+        for env in ({'system': self.SYSTEM[1:]}, {'system': self.SYSTEM[:1] + self.SYSTEM[2:]}, {'user': self.USER[:1]}, {'USER_RC': '1'}):
+            with self.subTest(env=env):
+                result = self.check(**env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertRegex(result.stdout, r'(?m)^FAIL: checklist item 8:')
+                self.assertIn('PRODUCT-FAIL:', result.stdout)
+                self.assertNotIn('PRODUCT-PASS', result.stdout)
+
+    def test_no_update_is_installed_over_a_running_app_or_a_partial_copy(self):
+        for closed in ('', 'msix-app-closed'):
+            with self.subTest(closed=closed):
+                result = self.check(closed=closed)
+                self.assertRegex(result.stdout, r'(?m)^FAIL: checklist item 8:')
+                self.assertNotIn('USER-RUN', result.stdout)
+
+    def test_the_restart_needs_its_acknowledgment(self):
+        call = self.STUBS + 'infra_fail() { :; }; msix_update_restart'
+        self.assertEqual(msix_shell(call, RESTART='msix-restart-scheduled').returncode, 0)
+        self.assertNotEqual(msix_shell(call, RESTART='').returncode, 0)
+
+    def test_item_eight_is_not_run_only_without_the_update(self):
+        off = msix_shell('set -euo pipefail; msix_not_run_items').stdout
+        self.assertIn('NOT RUN: manual checklist item 8:', off)
+        on = msix_shell('set -euo pipefail; MSIX_UPDATE=true; msix_not_run_items').stdout
+        self.assertNotIn('item 8', on)
+        self.assertIn('NOT RUN: manual checklist item 6:', on)
+
+
+class MsixUpdateWiringTests(unittest.TestCase):
+    RUNNER = (ROOT / 'tests/e2e/run-e2e.sh').read_text()
+    CALLER = (ROOT.parent / '.github/workflows/windows-e2e-msix.yml').read_text()
+
+    def test_the_input_is_off_by_default_everywhere(self):
+        self.assertRegex(self.CALLER, r'update_check: \{[^\n]*type: boolean, default: false \}')
+        self.assertIn('msix_update: ${{ inputs.update_check }}', self.CALLER)
+        self.assertIn('msix_update: { type: boolean, default: false }', WORKFLOW)
+        self.assertIn('[ "${{ inputs.msix_update }}" = "true" ] && FLAGS+=(--msix-update)', WORKFLOW)
+        self.assertRegex(self.RUNNER, r'(?m)^MSIX_UPDATE=false$')
+
+    def test_the_second_package_is_packed_only_for_the_update(self):
+        step = WORKFLOW[WORKFLOW.index('- name: Pack the higher-version MSIX'):]
+        step = step[:step.index('\n      - name:', 1)]
+        self.assertIn('if: ${{ inputs.msix_package && inputs.msix_update }}', step)
+        self.assertIn('-PackageDirectory out/native-shell', step)
+        version = re.search(r'-Version (\S+) -FileName EscapeHatch-update\.msix', step)[1]
+        module = MSIX_MODULE.read_text()
+        self.assertIn(f"MSIX_UPDATE_VERSION='{version}.0'", module)
+        first = re.search(r'-Version (\S+) -FileName EscapeHatch\.msix', WORKFLOW)[1]
+        self.assertIn(f"MSIX_FIRST_VERSION='{first}.0'", module)
+
+    def test_the_run_requires_item_eight_only_with_the_update(self):
+        block = self.RUNNER[self.RUNNER.index('    if [ "$MSIX_PACKAGE" = true ]; then\n        RESULT_REQUIRED='):]
+        block = block[:block.index('\n    fi\n') + 8]
+        for update in ('true', 'false'):
+            result = subprocess.run(['bash', '-c', 'set -eu; ' + block + '\nprintf %s "$RESULT_REQUIRED"'], text=True, capture_output=True,
+                                    env=dict(os.environ, MSIX_PACKAGE='true', MSIX_USB_WRITE='false', MSIX_UPDATE=update,
+                                             RESULT_REQUIRED='gui-install'))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual('msix-item-8' in result.stdout.split(','), update == 'true')
+        self.assertIn("'msix-item-8'", (ROOT / 'tests/e2e/lib/results.py').read_text())
+
+    def test_the_update_runs_while_armed_and_before_the_restart(self):
+        armed = self.RUNNER.index('pass "BCD one-shot armed after GUI install')
+        update = self.RUNNER.index('msix_update_check\n')
+        restart = self.RUNNER.index('msix_update_restart')
+        handover = self.RUNNER.index('gui_wait_handover 600')
+        self.assertLess(armed, update)
+        self.assertLess(update, restart)
+        self.assertLess(restart, handover)
 
 
 class MsixUsbWriteTests(unittest.TestCase):

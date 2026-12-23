@@ -64,7 +64,7 @@ public sealed class NativeEngineConnector : IBrandedEngineConnector
             return new(ConnectionOutcome.Incompatible, Reason: "The shell is outside this protected preview package");
         if (request.Install && request.FromAssessment && handoff is { } waiting && waiting.TryTake())
             return await OpenSessionAsync(request, waiting.Engine, waiting, waiting.PipeSession, package, source, account, Observe, cancellationToken);
-        bool thenInstall = EngineHandoff.Offers(request, account);
+        bool thenInstall = EngineHandoff.Offers(request);
         var start = RunasLaunch.Create(package.EnginePath, request.SessionId, sourceProcess.Id, request.Install, thenInstall);
         // Do not abandon a pending interactive consent request. Any returned
         // process remains our responsibility through disconnect completion.

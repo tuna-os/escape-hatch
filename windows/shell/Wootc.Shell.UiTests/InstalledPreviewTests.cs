@@ -108,6 +108,14 @@ public sealed class InstalledPreviewTests
                 {if(firstCompletion.IsCancellationRequested)throw new InvalidOperationException("First configuration view appeared without completed consumer");await Task.Delay(50);}
             }
             string initialGeneration=Find("ReadConfiguration").Properties.HelpText.Value;
+            // The window counts its configuration reads and never resets the
+            // count, not even for a new engine: no two reads share a number.
+            const string generationPrefix="ConfigurationGeneration:";
+            long Generation(string read)
+            {
+                Assert.StartsWith(generationPrefix,read);
+                return long.Parse(read[generationPrefix.Length..].Split(';')[0],System.Globalization.CultureInfo.InvariantCulture);
+            }
             async Task TypePublicPassword(string id)
             {
                 const string publicPassword="public component fixture password";
@@ -174,9 +182,9 @@ public sealed class InstalledPreviewTests
             var selectedEncryption=Find("LinuxEncryption").AsComboBox().SelectedItem;
             Assert.NotNull(selectedEncryption);
             Assert.Equal("No encryption",selectedEncryption.Text);
-            // A separate install-purpose engine checks this plan (a second
-            // elevation, original-user capture, the plan over the pipe) when
-            // Next is chosen. The test never confirms an accepted intent, so it cannot install.
+            // A separate install-purpose session of the same engine process
+            // checks this plan (original-user capture, the plan over its own
+            // pipe) when Next is chosen. The test never confirms an accepted intent, so it cannot install.
             Assert.False(Find("PrepareInstall").IsEnabled);
             // The engine's default size can exceed what a hosted volume holds.
             // Every observed volume holds at least 20 GB, the form's minimum.
@@ -301,6 +309,25 @@ public sealed class InstalledPreviewTests
             Assert.Null(window.FindFirstDescendant(cf=>cf.ByAutomationId("InstallConfirmation")));
             Assert.Equal(stateRootBefore,Directory.Exists(stateRoot));
             Console.WriteLine($"Install plan check outcome: {gateStatus}");
+            // The plan check used the engine's one install session, and the
+            // process ends with it (ADR 0006, decision 2). Connect again: the
+            // new engine reads the startup status and the configuration.
+            long sharedGeneration=Generation(Find("ReadConfiguration").Properties.HelpText.Value);
+            Find("DisconnectEngine").AsButton().Invoke();
+            await Expect("ConnectionStatus","Offline");
+            Find("ConnectEngine").AsButton().Invoke();
+            await Expect("ConnectionStatus","Ready");
+            using(var reconnected=new CancellationTokenSource(TimeSpan.FromSeconds(60)))
+            {
+                string read;
+                while(Generation(read=Find("ReadConfiguration").Properties.HelpText.Value)<=sharedGeneration||!read.EndsWith("; State:completed",StringComparison.Ordinal))
+                {
+                    if(reconnected.IsCancellationRequested)throw new InvalidOperationException($"No configuration from the new engine; {read}; {Find("ConnectionStatus").Name}; {Find("ConnectionStatus").Properties.HelpText.Value}");
+                    await Task.Delay(100);
+                }
+                // A failed read completes too, with its reason in this text.
+                Assert.Contains("installation authorization: unavailable",Text("ConfigurationObservation"));
+            }
             }
             // Drive a real second configuration RPC, then disconnect while its
             // consumer is pending. A late response must not restore the form.
@@ -327,9 +354,7 @@ public sealed class InstalledPreviewTests
                 }
             }
             string completedRead = secondRead.Properties.HelpText.Value;
-            string generationPrefix = "ConfigurationGeneration:";
-            Assert.StartsWith(generationPrefix, completedRead);
-            long completedGeneration = long.Parse(completedRead[generationPrefix.Length..].Split(';')[0], System.Globalization.CultureInfo.InvariantCulture);
+            long completedGeneration = Generation(completedRead);
             long completedRequest = long.Parse(completedRead.Split(';')[1].Trim()["Request:".Length..], System.Globalization.CultureInfo.InvariantCulture);
             Assert.True(completedRequest > 0);
             bool CurrentRequestPending()

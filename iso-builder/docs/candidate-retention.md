@@ -109,8 +109,8 @@ The workflow adds no cross-repository artifact credential. It deletes the local 
 
 Before guest execution, the workflow reads `live-source.json` and
 `live-installer-info` from the ISO payloads. These use SquashFS or the EROFS live
-root that the browser engine writes. The strict harness is the commit that the
-`ref:` lines in `.github/workflows/iso-builder-ci.yml` pin. It checks a fragmented welcome
+root that the browser engine writes. The strict harness is
+[`harness/`](../harness/README.md) at the commit of the run. It checks a fragmented welcome
 heading against one exact, original-pixel OCR crop and the complete Install action.
 It does not relax confidence, phase, geometry, or duplicate guards.
 

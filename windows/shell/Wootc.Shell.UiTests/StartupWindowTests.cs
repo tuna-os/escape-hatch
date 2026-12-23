@@ -109,8 +109,8 @@ public sealed class StartupWindowTests
                     using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
                     while (Find(id).Name != expected)
                     {
-                        if (deadline.IsCancellationRequested) throw new InvalidOperationException($"Expected {id}={expected}; observed {Find(id).Name}; connection={Find("ConnectionStatus").Name}");
-                        await Task.Delay(100, deadline.Token);
+                        if (deadline.IsCancellationRequested) throw new InvalidOperationException($"Expected {id}={expected}; observed {Find(id).Name}; connection={Find("ConnectionStatus").Name}; {Find("ConnectionStatus").Properties.HelpText.Value}");
+                        await Task.Delay(100);
                     }
                 }
                 await ExpectName("ConnectionStatus", "Ready");
@@ -212,7 +212,7 @@ public sealed class StartupWindowTests
                 while (Find(id).Name != expected)
                 {
                     if (deadline.IsCancellationRequested) throw new InvalidOperationException($"Expected {id}={expected}; observed {Find(id).Name}; connection={Find("ConnectionStatus").Name}; {Find("ConnectionStatus").Properties.HelpText.Value}");
-                    await Task.Delay(100, deadline.Token);
+                    await Task.Delay(100);
                 }
             }
             await ExpectName("ConnectionStatus", "Ready");
@@ -248,7 +248,11 @@ public sealed class StartupWindowTests
             AutomationElement Find(string id) => window.FindFirstDescendant(cf => cf.ByAutomationId(id)) ?? throw new InvalidOperationException($"Preview element {id} is absent");
             await DetailsArea.OpenAsync(window);
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
-            while (!Find("ConnectionStatus").Name.StartsWith("Unavailable", StringComparison.Ordinal)) await Task.Delay(100, deadline.Token);
+            while (!Find("ConnectionStatus").Name.StartsWith("Unavailable", StringComparison.Ordinal))
+            {
+                if (deadline.IsCancellationRequested) throw new InvalidOperationException($"Expected Unavailable with {primaryFailure}; observed {Find("ConnectionStatus").Name}; {Find("ConnectionStatus").Properties.HelpText.Value}");
+                await Task.Delay(100);
+            }
             string diagnostic = Find("ConnectionStatus").Properties.HelpText.Value;
             Assert.Contains(primaryFailure, diagnostic);
             Assert.Contains("Engine:exited:", diagnostic);
