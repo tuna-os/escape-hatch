@@ -481,7 +481,7 @@ It does not qualify an RC or start or complete a thirty-day soak.
 The gallery is a separate build of the shell (`-p:NativeGallery=true`).
 It uses recorded fixtures in `shell/Wootc.Shell.Gallery` in place of the engine, and it starts no engine process.
 It cannot install, remove, repair, restart Windows, or run a VM.
-A confirmed install in the gallery only replays the recorded `install:progress` stream.
+A confirmed install in the gallery only replays a recorded `install:progress` stream: a success, or a failure in the `install-failed` scene.
 The shipped preview never references the gallery project or its fixtures.
 
 The `native-build` job drives the gallery with UI Automation through each screen.
@@ -490,7 +490,8 @@ Each control that gets focus must have an accessible name.
 One screen is also shown with the Windows high-contrast setting on.
 The screens are `startup` (the mode page), `system`, `apps`, `account`, `review`,
 `install-confirm`, `progress`, `done-mok-guide`, `done`,
-`done-restart-failed` (the gallery refuses the restart), `interrupted` (with Details open),
+`done-restart-failed` (the gallery refuses the restart),
+`install-failed` (the install stopped with an error, with Back in place of Cancel), `interrupted` (with Details open),
 `manage`, `manage-uninstall-confirm`, `linux-window` (the manage page with
 `WOOTC_EXPERIMENTAL_VM=1`), `recovery` and
 `startup-high-contrast` (the system step).

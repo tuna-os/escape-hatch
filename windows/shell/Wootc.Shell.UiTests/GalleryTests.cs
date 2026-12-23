@@ -127,6 +127,54 @@ public sealed class GalleryTests
         shots.Add(new(screen, file, session.Scene, reached, palette));
     }
 
+    // From the start to a confirmed install, with the keyboard only. Each
+    // screen is captured only when asked: the gallery holds one picture of it.
+    private async Task ToConfirmedInstall(Session session, bool capture)
+    {
+        // Without a picture, the screen still gets the time to settle.
+        Task Shoot(string screen, string focusId, string[] reached) => capture ? Capture(session, screen, focusId, reached) : Task.Delay(600);
+        // The mode page: moving this PC is selected at start.
+        await session.WaitFor("ModeNext");
+        await Shoot("startup", "ModeNext", await session.Reach("ModeNext"));
+        await session.Press("ModeNext");
+        // Step 1: the system. The startup read and the list of systems load without a click.
+        await session.WaitFor("ImageChoice0");
+        await session.TabTo("ImageChoice0");
+        Keyboard.Type(VirtualKeyShort.SPACE);
+        await session.WaitFor("SystemNext", element => element.IsEnabled, 10);
+        await Shoot("system", "SystemNext", await session.Reach("SystemBack", "SystemNext"));
+        await session.Press("SystemNext");
+        // Step 2: the apps. The recorded configuration detects three (native-gallery/configuration.json).
+        await session.WaitFor("AppsNext");
+        await Shoot("apps", "AppsNext", await session.Reach("LinuxWindowsLook", "AppChoice0", "AppChoice1", "AppChoice2", "AppsBack", "AppsNext"));
+        await session.Press("AppsNext");
+        // Step 3: the account and the disk.
+        await session.WaitFor("LinuxUsername");
+        foreach (var (id, text) in new[] { ("LinuxUsername", "gallery_user"), ("LinuxPassword", "public gallery password"), ("LinuxPasswordConfirmation", "public gallery password"), ("LinuxHostname", "gallery-pc") })
+        {
+            await session.TabTo(id);
+            Keyboard.Type(text);
+            await Task.Delay(100);
+        }
+        var storage = session.Find("StorageChoice").AsComboBox(); storage.Expand(); storage.Select(0); storage.Collapse();
+        var encryption = session.Find("LinuxEncryption").AsComboBox(); encryption.Expand(); encryption.Select(1); encryption.Collapse();
+        var size = session.Find("LinuxDiskSize");
+        if (size.Patterns.RangeValue.IsSupported) size.Patterns.RangeValue.Pattern.SetValue(20);
+        await session.WaitFor("PrepareInstall", element => element.IsEnabled, 10);
+        await Shoot("account", "PrepareInstall", await session.Reach("LinuxUsername", "LinuxPassword", "LinuxPasswordConfirmation", "LinuxHostname", "StorageChoice", "LinuxEncryption", "AccountBack", "PrepareInstall"));
+        await session.Press("PrepareInstall");
+        // Step 4: the plan in plain words, after the engine's check.
+        await session.WaitFor("InstallLinux", element => element.IsEnabled);
+        Assert.StartsWith("The app installs ", session.Find("ReviewLine0").Name, StringComparison.Ordinal);
+        await Shoot("review", "InstallLinux", await session.Reach("ReviewBack", "InstallLinux"));
+        Assert.Null(session.Maybe("ReadVMStatus")); // the unproven Linux window needs an opt-in
+        await session.Press("InstallLinux");
+        await session.WaitFor("InstallConfirmation");
+        await Shoot("install-confirm", "PrimaryButton", await session.Reach("PrimaryButton"));
+        Assert.StartsWith("Restart and ", session.Find("PrimaryButton").Name, StringComparison.Ordinal);
+        Keyboard.Type(VirtualKeyShort.SPACE);
+    }
+
     [Fact]
     public async Task EveryNativeScreenIsReachableByKeyboardAndCaptured()
     {
@@ -134,46 +182,7 @@ public sealed class GalleryTests
         {
             using (var fresh = new Session("fresh"))
             {
-                // The mode page: moving this PC is selected at start.
-                await fresh.WaitFor("ModeNext");
-                await Capture(fresh, "startup", "ModeNext", await fresh.Reach("ModeNext"));
-                await fresh.Press("ModeNext");
-                // Step 1: the system. The startup read and the list of systems load without a click.
-                await fresh.WaitFor("ImageChoice0");
-                await fresh.TabTo("ImageChoice0");
-                Keyboard.Type(VirtualKeyShort.SPACE);
-                await fresh.WaitFor("SystemNext", element => element.IsEnabled, 10);
-                await Capture(fresh, "system", "SystemNext", await fresh.Reach("SystemBack", "SystemNext"));
-                await fresh.Press("SystemNext");
-                // Step 2: the apps. The recorded configuration detects three (native-gallery/configuration.json).
-                await fresh.WaitFor("AppsNext");
-                await Capture(fresh, "apps", "AppsNext", await fresh.Reach("LinuxWindowsLook", "AppChoice0", "AppChoice1", "AppChoice2", "AppsBack", "AppsNext"));
-                await fresh.Press("AppsNext");
-                // Step 3: the account and the disk.
-                await fresh.WaitFor("LinuxUsername");
-                foreach (var (id, text) in new[] { ("LinuxUsername", "gallery_user"), ("LinuxPassword", "public gallery password"), ("LinuxPasswordConfirmation", "public gallery password"), ("LinuxHostname", "gallery-pc") })
-                {
-                    await fresh.TabTo(id);
-                    Keyboard.Type(text);
-                    await Task.Delay(100);
-                }
-                var storage = fresh.Find("StorageChoice").AsComboBox(); storage.Expand(); storage.Select(0); storage.Collapse();
-                var encryption = fresh.Find("LinuxEncryption").AsComboBox(); encryption.Expand(); encryption.Select(1); encryption.Collapse();
-                var size = fresh.Find("LinuxDiskSize");
-                if (size.Patterns.RangeValue.IsSupported) size.Patterns.RangeValue.Pattern.SetValue(20);
-                await fresh.WaitFor("PrepareInstall", element => element.IsEnabled, 10);
-                await Capture(fresh, "account", "PrepareInstall", await fresh.Reach("LinuxUsername", "LinuxPassword", "LinuxPasswordConfirmation", "LinuxHostname", "StorageChoice", "LinuxEncryption", "AccountBack", "PrepareInstall"));
-                await fresh.Press("PrepareInstall");
-                // Step 4: the plan in plain words, after the engine's check.
-                await fresh.WaitFor("InstallLinux", element => element.IsEnabled);
-                Assert.StartsWith("The app installs ", fresh.Find("ReviewLine0").Name, StringComparison.Ordinal);
-                await Capture(fresh, "review", "InstallLinux", await fresh.Reach("ReviewBack", "InstallLinux"));
-                Assert.Null(fresh.Maybe("ReadVMStatus")); // the unproven Linux window needs an opt-in
-                await fresh.Press("InstallLinux");
-                await fresh.WaitFor("InstallConfirmation");
-                await Capture(fresh, "install-confirm", "PrimaryButton", await fresh.Reach("PrimaryButton"));
-                Assert.StartsWith("Restart and ", fresh.Find("PrimaryButton").Name, StringComparison.Ordinal);
-                Keyboard.Type(VirtualKeyShort.SPACE);
+                await ToConfirmedInstall(fresh, capture: true);
                 await fresh.WaitFor("ProgressTitle", element => element.Name.Length != 0);
                 await fresh.WaitFor("ProgressStep", element => element.Name != "Starting…" && element.Name.Length != 0);
                 await Capture(fresh, "progress", "CancelInstall", Array.Empty<string>());
@@ -199,6 +208,27 @@ public sealed class GalleryTests
                 await fresh.WaitFor("RebootFailure", ShowsText, 10);
                 await fresh.WaitFor("RebootNow", element => element.IsEnabled, 10);
                 await Capture(fresh, "done-restart-failed", "RebootNow", await fresh.Reach("RebootLater", "RebootNow"));
+            }
+            using (var failed = new Session("install-failed"))
+            {
+                await ToConfirmedInstall(failed, capture: false);
+                // The install stopped: Back takes the place of Cancel.
+                await failed.WaitFor("ProgressBack", element => element.IsEnabled && !element.IsOffscreen);
+                Assert.True(failed.Maybe("CancelInstall") is not { } cancel || cancel.IsOffscreen, "Cancel still shows after the install stopped");
+                Assert.NotEmpty(failed.Find("ProgressTitle").Name);
+                string step = failed.Find("ProgressStep").Name;
+                Assert.NotEmpty(step);
+                Assert.NotEqual("error", step);
+                // A panel has no automation element of its own; its first note has.
+                Assert.NotEmpty(failed.Find("ProgressNote0").Name);
+                // The page moves focus to Back itself. Leave it first, so that
+                // Tab must find it.
+                Keyboard.Type(VirtualKeyShort.TAB);
+                await Task.Delay(60);
+                await Capture(failed, "install-failed", "ProgressBack", await failed.Reach("ProgressBack"));
+                await failed.Press("ProgressBack");
+                await failed.WaitFor("ReviewBack", element => element.IsEnabled);
+                Assert.True(failed.Maybe("ProgressTitle") is not { } title || title.IsOffscreen, "The progress page still shows after Back");
             }
             using (var interrupted = new Session("interrupted"))
             {
@@ -253,7 +283,7 @@ public sealed class GalleryTests
             Directory.CreateDirectory(Output);
             File.WriteAllText(Path.Combine(Output, "gallery.json"), JsonSerializer.Serialize(new { source = "recorded fixtures (shell/Wootc.Shell.Gallery)", shots }, new JsonSerializerOptions { WriteIndented = true }));
         }
-        string[] screens = ["startup", "system", "apps", "account", "review", "install-confirm", "progress", "done-mok-guide", "done", "done-restart-failed", "interrupted", "manage", "manage-uninstall-confirm", "linux-window", "recovery", "startup-high-contrast"];
+        string[] screens = ["startup", "system", "apps", "account", "review", "install-confirm", "progress", "done-mok-guide", "done", "done-restart-failed", "install-failed", "interrupted", "manage", "manage-uninstall-confirm", "linux-window", "recovery", "startup-high-contrast"];
         Assert.Equal(screens, shots.Select(shot => shot.Screen));
         foreach (var shot in shots) Assert.True(new FileInfo(Path.Combine(Output, shot.File)).Length > 0);
     }
