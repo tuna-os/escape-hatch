@@ -166,6 +166,12 @@ The helpers cover these categories:
   can move to Linux, and why the others cannot. The window only shows the list.
   It does not move a game or sign in to a store yet. It has not been proven on a
   real installed system.
+  Nothing is adopted automatically. Games that you adopted with the
+  `wootc-games-overlay` and `wootc-games-adopt` commands are mounted again at
+  each Linux start. The Windows game folder is not changed. Before you copy such
+  a game to Linux for the removal of Windows, close it. Then run
+  `sudo wootc-games-overlay umount <user>`, and after that
+  `sudo wootc-games-overlay native <user>`.
 - **Office:** the helper copies your selected styles, dictionaries, and preferences for LibreOffice.
 - **Apps:** the Windows installer lists your Windows programs that have a
   Linux Flatpak. The installer installs the apps that you keep selected
