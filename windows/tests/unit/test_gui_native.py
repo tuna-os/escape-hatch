@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -1175,6 +1176,172 @@ class MsixUsbWriteTests(unittest.TestCase):
         self.assertNotIn('written-bytes', out)
         self.assertIn('PRODUCT-FAIL: ', out)
 
+    REFUTED = GOOD.replace(f'usb-written: bytes=2218049536 sha256={SHA}', f'usb-written: bytes=2218049536 sha256={OTHER}')
+
+    def test_a_refuted_write_says_what_the_app_showed_and_where_the_bytes_differ(self):
+        diagnosis = '\r\n'.join([
+            'usb-ui: result The 100% title', 'usb-ui: detail The detail',
+            'usb-diff: chunks=2116 differ=3 first=0 last=9437183',
+            'usb-diff-range: 0-1048575 overlaps partition table area; content=data',
+            'usb-diff-range: 4194304-5242879 overlaps partition 1 (EFI system); content=data',
+            'usb-diff-range: 8388608-9437183 overlaps partition 2 (0x83); content=all-zero', ''])
+        out = self.verdict(self.REFUTED + diagnosis)
+        for start in ('FAIL: checklist item 6:', 'PRODUCT-FAIL: '):
+            line = next(line for line in out.splitlines() if line.startswith(start))
+            for part in ('written-bytes=refuted', 'The 100% title', 'differ=3/2116', '0-1048575 overlaps partition table area',
+                         '4194304-5242879 overlaps partition 1 (EFI system)'):
+                self.assertIn(part, line)
+            self.assertNotIn('8388608', line)
+        self.assertRegex(out, r'(?m)^::error .*The 100%25 title')
+        # The app's text is the guest's: it must not fill the annotation.
+        out = self.verdict(self.REFUTED + diagnosis.replace('title', 'x' * 5000))
+        self.assertLess(max(map(len, out.splitlines())), 1200)
+        self.assertIn('differ=3/2116', out)
+        error = self.verdict(self.REFUTED + 'usb-ui: error the drive stopped\r\n')
+        self.assertIn('the drive stopped', error)
+
+    BYTES = '\r\n'.join([
+        'usb-diff: chunks=2116 differ=1 first=0 last=1048575',
+        'usb-diff-range: 0-1048575 overlaps partition table area; content=data',
+        'usb-diff-bytes: compared=1048576 differ=8 runs=2',
+        'usb-diff-bytes-run: 440-443 MBR disk signature; image=00000000 disk=a1b2c3d4',
+        'usb-diff-bytes-run: 528-531 GPT header CRC; image=01020304 disk=05060708', ''])
+
+    def test_a_refuted_write_names_the_changed_bytes_before_the_ranges(self):
+        out = self.verdict(self.REFUTED + self.BYTES)
+        for start in ('FAIL: checklist item 6:', 'PRODUCT-FAIL: '):
+            line = next(line for line in out.splitlines() if line.startswith(start))
+            places = [line.index(part) for part in (
+                'differ=1/2116', 'differ=8 runs=2', '440-443 MBR disk signature; image=00000000 disk=a1b2c3d4',
+                '528-531 GPT header CRC; image=01020304 disk=05060708', '0-1048575 overlaps')]
+            self.assertEqual(places, sorted(places))
+        # Long runs do not lift the hard limit of the line.
+        runs = ''.join(f'usb-diff-bytes-run: {n}-{n} x; image={"0" * 64} disk={"f" * 64}\r\n' for n in range(16))
+        out = self.verdict(self.REFUTED + 'usb-ui: result ' + 'x' * 500 + '\r\n' + self.BYTES + runs)
+        self.assertLess(max(map(len, out.splitlines())), 1200)
+        out = self.verdict(self.REFUTED + self.BYTES.split('usb-diff-bytes')[0] + 'usb-diff-bytes: unavailable (no head)\r\n')
+        self.assertIn('bytes: unavailable (no head); 0-1048575 overlaps', out)
+
+    def test_the_diagnosis_changes_no_verdict(self):
+        good_diff = 'usb-ui: result Done\r\nusb-diff: chunks=2116 differ=0 first=none last=none\r\n'
+        bad_diff = 'usb-ui: error x\r\nusb-diff: chunks=2116 differ=9 first=0 last=9437183\r\nusb-diff: unavailable (x)\r\n'
+        again = f'usb-written-again: bytes=2218049536 sha256={self.SHA}\r\n'
+        self.assertEqual(self.failures(self.REFUTED), {'written-bytes': 'refuted'})
+        self.assertEqual(self.failures(self.REFUTED + good_diff + again), {'written-bytes': 'refuted'})
+        self.assertEqual(self.failures(self.GOOD + bad_diff + again.replace(self.SHA, self.OTHER)), {})
+        self.assertIn('PRODUCT-PASS: ', self.verdict(self.GOOD + bad_diff))
+        self.assertEqual(self.failures(self.REFUTED + self.BYTES), {'written-bytes': 'refuted'})
+        self.assertEqual(self.failures(self.GOOD + self.BYTES), {})
+        self.assertRegex(self.verdict(self.REFUTED), r'(?m)^FAIL: checklist item 6: .*written-bytes=refuted')
+
+    def full_write(self, tmp, user_out, user_rc=0, diff='echo "usb-diff: chunks=2116 differ=1 first=0 last=1048575"', chunks_rc=0, head_rc=0, head_cp=0):
+        """msix_usb_check with a guest that wrote the disk; returns (result, evidence, container calls)."""
+        log = '\n'.join(['usb-watching', self.HELPER, f'usb-image: bytes=2218049536 sha256={self.SHA}', 'usb-watch-done'])
+        result = self.item(
+            'set -Eeuo pipefail; step() { :; }; info() { :; }; infra_fail() { echo "INFRA: $*"; }; '
+            'product_fail() { echo "PRODUCT-FAIL: $*"; }; product_pass() { echo "PRODUCT-PASS: $*"; }; migration_put() { :; }; '
+            'msix_user_run() { MSIX_USER_OUT="$USER_OUT"; return "$USER_RC"; }; '
+            'qga_powershell() { case "$1" in '
+            '*disk-head-*) printf "disk-head-%s: 0 %s\\r\\n" "$(grep -q "when = .before" <<< "$1" && echo before || echo after)" "$HEAD_SHA" ;; '
+            '*usb-disks*) if grep -q attach "$ARTIFACT_DIR/docker" 2>/dev/null; then printf "usb-disks: 1\\nusb-disk: 1 size=8\\n"; else echo "usb-disks: 0"; fi ;; esac; }; '
+            'qga_read() { case "$1" in *chunks.txt) echo digest; return "$CHUNKS_RC" ;; *head.txt) echo aGVhZA==; return "$HEAD_RC" ;; *) printf "%s\\n" "$LOG" ;; esac; }; '
+            'docker_stub() { echo "$*" >> "$ARTIFACT_DIR/docker"; case "$*" in "exec "*usb-image-diff.py*) ' + diff + ' ;; '
+            '"cp "*usb-image-head.txt*) return "$HEAD_CP" ;; '
+            '*sha256sum*) echo "$DISK_SHA  -" ;; esac; }; '
+            'DOCKER=docker_stub; CONTAINER_NAME=vm; msix_usb_check; echo UNINSTALL',
+            MSIX_USB_WRITE='true', ARTIFACT_DIR=tmp, SCRIPT_DIR=str(ROOT / 'tests/e2e'), USER_OUT=user_out, USER_RC=str(user_rc),
+            CHUNKS_RC=str(chunks_rc), HEAD_RC=str(head_rc), HEAD_CP=str(head_cp), LOG=log, HEAD_SHA='c' * 64, DISK_SHA=self.OTHER)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result, (Path(tmp) / 'msix-usb-evidence.txt').read_text(), (Path(tmp) / 'docker').read_text()
+
+    def test_the_evidence_has_the_app_result_and_the_comparison(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result, evidence, calls = self.full_write(tmp, 'usb-ui: offers X\r\nusb-ui: result T\r\nusb-ui: detail D\r\n')
+        lines = evidence.splitlines()
+        for line in ('usb-ui: result T', 'usb-ui: detail D', 'usb-diff: chunks=2116 differ=1 first=0 last=1048575',
+                     f'usb-written-again: bytes=2218049536 sha256={self.OTHER}'):
+            self.assertIn(line, lines)
+        self.assertNotIn('usb-ui: error', evidence)
+        self.assertIn('differ=1/2116', result.stdout)
+        # On the disk as the run left it: before the detach and the removal.
+        self.assertLess(calls.index('python3 /tmp/usb-image-diff.py'), calls.index('qmp-usb-disk.py detach'))
+
+    def test_a_drive_script_that_threw_leaves_one_short_error_line(self):
+        thrown = ('usb-ui: pressed WriterErase\r\nWriterResultTitle was not ready in 2400 s; the \r\napp shows nothing\r\n'
+                  'At C:\\ProgramData\\wootc-e2e-msix\\usbwrite.ps1:44 char:5\r\n+     throw ($Id)\r\n')
+        with tempfile.TemporaryDirectory() as tmp:
+            _, evidence, _ = self.full_write(tmp, thrown, user_rc=1)
+        errors = [line for line in evidence.splitlines() if line.startswith('usb-ui: error ')]
+        self.assertEqual(len(errors), 1)
+        self.assertIn('WriterResultTitle was not ready in 2400 s; the app shows nothing', errors[0])
+        self.assertNotIn('char:5', errors[0])
+        self.assertNotIn('pressed', errors[0])
+
+    def test_text_in_another_code_page_hides_no_evidence(self):
+        # grep prints no lines of a file that it takes for binary.
+        text = os.fsdecode(b'usb-ui: result Can\x92t write\r\nusb-ui: detail \xff\x01\r\n')
+        with tempfile.TemporaryDirectory() as tmp:
+            result, evidence, _ = self.full_write(tmp, text)
+        self.assertRegex(evidence, r'(?m)^usb-ui: result Can.t write$')
+        self.assertRegex(result.stdout, r'(?m)^FAIL: checklist item 6: .*not proven: written-bytes=refuted')
+
+    def test_a_failed_comparison_keeps_the_verdict_and_the_detach(self):
+        for case in ({'diff': 'return 1'}, {'diff': 'echo Traceback; return 1'}, {'chunks_rc': 1}):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
+                result, evidence, calls = self.full_write(tmp, '', **case)
+                self.assertRegex(evidence, r'(?m)^usb-diff: unavailable \(.+\)$')
+                self.assertNotIn('Traceback', evidence)
+                self.assertRegex(result.stdout, r'(?m)^FAIL: checklist item 6: .*not proven: written-bytes=refuted')
+                self.assertIn('qmp-usb-disk.py detach', calls)
+                self.assertIn('UNINSTALL', result.stdout)
+
+    def test_the_comparison_gets_the_head_of_the_image(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _, _, calls = self.full_write(tmp, '')
+        copy = 'usb-image-head.txt vm:/tmp/usb-image-head.txt'
+        run = re.search(r'usb-image-diff\.py \S+ 2218049536 /tmp/usb-image-chunks\.txt /tmp/usb-image-head\.txt', calls)
+        self.assertIn(copy, calls)
+        self.assertLess(calls.index(copy), run.start())
+
+    def test_a_missing_head_keeps_the_chunk_comparison_and_the_detach(self):
+        for case in ({'head_rc': 1}, {'head_cp': 1}):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
+                result, evidence, calls = self.full_write(tmp, '', **case)
+                self.assertIn('usb-diff: chunks=2116 differ=1 first=0 last=1048575', evidence.splitlines())
+                self.assertRegex(result.stdout, r'(?m)^FAIL: checklist item 6: .*not proven: written-bytes=refuted')
+                self.assertIn('qmp-usb-disk.py detach', calls)
+                self.assertIn('UNINSTALL', result.stdout)
+                # A part of a head must not reach the container.
+                self.assertEqual('usb-image-head.txt vm:' in calls, 'head_cp' in case)
+
+    @unittest.skipUnless(shutil.which('pwsh'), 'pwsh not installed')
+    def test_the_watch_saves_the_head_of_the_image(self):
+        import base64
+        stubs = ('Add-Type -TypeDefinition "public static class WootcIntegrity { public static string Probe(int p) { return \\"rid=0\\"; } }"\n'
+                 'function Get-CimInstance { Set-Content -LiteralPath (Join-Path $PSScriptRoot "usb-watch.stop") -Value stop\n'
+                 '[pscustomobject]@{ ProcessId = 7; ExecutablePath = "helper"; CommandLine = "helper write --iso ""$PSScriptRoot/image"" --device D" } }\n'
+                 ).replace('\\"', '`"')
+        mib = 1024 * 1024
+        for size, blocked in ((2 * mib + 5, None), (mib, None), (700, None),
+                              (700, 'usb-image-head.txt'), (700, 'usb-image-chunks.txt')):
+            with self.subTest(size=size, blocked=blocked), tempfile.TemporaryDirectory() as tmp:
+                folder = Path(tmp)
+                image = (bytes(range(251)) * (size // 251 + 1))[:size]
+                (folder / 'image').write_bytes(image)
+                (folder / 'watch.ps1').write_text(stubs + (ROOT / 'tests/e2e/msix-usb-watch.ps1').read_text())
+                if blocked:
+                    (folder / blocked).mkdir()
+                subprocess.run(['pwsh', '-NoProfile', '-File', str(folder / 'watch.ps1')], check=True, capture_output=True, timeout=120)
+                log = (folder / 'usb-watch.log').read_text().splitlines()
+                self.assertIn(f'usb-image: bytes={size} sha256={hashlib.sha256(image).hexdigest()}', log)
+                self.assertEqual(log[-1], 'usb-watch-done')
+                self.assertEqual(sum('-failed: ' in line for line in log), int(blocked is not None))
+                if blocked != 'usb-image-head.txt':
+                    self.assertEqual(base64.b64decode((folder / 'usb-image-head.txt').read_text(), validate=True), image[:mib])
+                if blocked != 'usb-image-chunks.txt':
+                    self.assertEqual((folder / 'usb-image-chunks.txt').read_text().split(),
+                                     [hashlib.sha256(image[at:at + mib]).hexdigest() for at in range(0, size, mib)])
+
     def test_the_manual_line_goes_only_when_the_run_has_its_own(self):
         manual = 'NOT RUN: manual checklist item 6:'
         self.assertIn(manual, self.item('msix_not_run_items').stdout)
@@ -1269,6 +1436,224 @@ class MsixUsbWriteTests(unittest.TestCase):
         runner = MsixWiringTests.RUNNER
         self.assertLess(runner.index('\n        msix_usb_check || '), runner.index('\n    uninstall_check\n'))
         self.assertIn('RESULT_REQUIRED="$RESULT_REQUIRED,msix-item-6"', runner)
+
+
+class UsbImageDiffTests(unittest.TestCase):
+    """Where the written disk differs from the image (usb-image-diff.py)."""
+    MIB = 1024 * 1024
+    ESP = 'C12A7328-F81F-11D2-BA4B-00A0C93EC93B'
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+
+    def image(self, chunks=20, tail=512):
+        """A GPT image: partition 1 (ESP) at 2-4 MiB, partition 2 at 4-10 MiB."""
+        import struct
+        import uuid
+        import zlib
+        data = bytearray(b'\x5a' * (chunks * self.MIB + tail))
+        entries = b''.join(struct.pack('<16s16sQQQ72s', uuid.UUID(kind).bytes_le, uuid.uuid4().bytes_le, first, last, 0, b'')
+                           for kind, first, last in ((self.ESP, 4096, 8191), ('0FC63DAF-8483-4772-8E79-3D69D8477DE4', 8192, 20479)))
+        entries = entries.ljust(128 * 128, b'\0')
+        header = struct.pack('<8sIIIIQQQQ16sQIII', b'EFI PART', 0x10000, 92, 0, 0, 1, len(data) // 512 - 1, 34, 20480,
+                             b'\1' * 16, 2, 128, 128, zlib.crc32(entries))
+        header = header[:16] + struct.pack('<I', zlib.crc32(header)) + header[20:]
+        data[:512] = bytes(446) + struct.pack('<B3sB3sII', 0, b'', 0xEE, b'', 1, 0xFFFFFFFF) + bytes(48) + b'\x55\xaa'
+        data[512:1024] = header.ljust(512, b'\0')
+        data[1024:1024 + len(entries)] = entries
+        return data
+
+    def diff(self, image, disk, digests=None, size=None, head=None):
+        lines = [hashlib.sha256(image[at:at + self.MIB]).hexdigest() for at in range(0, len(image), self.MIB)]
+        (self.tmp / 'disk').write_bytes(bytes(disk) + bytes(3 * self.MIB))
+        (self.tmp / 'chunks').write_text('\n'.join(lines if digests is None else digests(lines)) + '\n')
+        result = subprocess.run(['python3', str(ROOT / 'tests/e2e/usb-image-diff.py'), str(self.tmp / 'disk'),
+                                 str(len(image) if size is None else size), str(self.tmp / 'chunks'), *([] if head is None else [str(head)])],
+                                text=True, capture_output=True)
+        self.assertNotIn('Traceback', result.stderr)
+        return result.stdout.splitlines()
+
+    def byte_diff(self, image, disk, head=None):
+        """The lines after the chunk lines, with the head of the image (or the text HEAD)."""
+        import base64
+        path = self.tmp / 'head'
+        path.write_text(base64.b64encode(bytes(image[:self.MIB])).decode() if head is None else head)
+        lines = self.diff(image, disk, head=path)
+        # The head adds lines; it changes none of the others.
+        plain = self.diff(image, disk)
+        self.assertEqual(lines[:len(plain)], plain)
+        return lines[len(plain):]
+
+    def test_a_changed_mbr_disk_signature_is_named(self):
+        image = self.image()
+        disk = bytearray(image)
+        disk[440:444] = b'\xa1\xb2\xc3\xd4'
+        self.assertEqual(self.byte_diff(image, disk), [
+            f'usb-diff-bytes: compared={self.MIB} differ=4 runs=1',
+            'usb-diff-bytes-run: 440-443 MBR disk signature; image=00000000 disk=a1b2c3d4'])
+
+    def test_every_mbr_field_has_its_name(self):
+        image = self.image()
+        disk = bytearray(image)
+        disk[430:512] = bytes(255 - byte for byte in disk[430:512])
+        names = [re.match(r'usb-diff-bytes-run: (\d+-\d+) (.+?); ', line).groups() for line in self.byte_diff(image, disk)[1:]]
+        self.assertEqual(names, [
+            ('430-439', 'MBR boot code'), ('440-443', 'MBR disk signature'), ('444-445', 'MBR reserved'),
+            ('446-461', 'MBR partition entry 1'), ('462-477', 'MBR partition entry 2'), ('478-493', 'MBR partition entry 3'),
+            ('494-509', 'MBR partition entry 4'), ('510-511', 'MBR boot signature')])
+
+    def test_changed_gpt_fields_are_named_and_split(self):
+        image = self.image()
+        disk = bytearray(image)
+        for start, end in ((528, 532), (536, 604), (1024 + 128 + 40, 1024 + 128 + 41)):
+            disk[start:end] = bytes(255 - byte for byte in disk[start:end])
+        head, *lines = self.byte_diff(image, disk)
+        self.assertEqual(head, f'usb-diff-bytes: compared={self.MIB} differ=73 runs=11')
+        names = [re.match(r'usb-diff-bytes-run: (\d+-\d+) (.+?); ', line).groups() for line in lines]
+        self.assertEqual(names, [
+            ('528-531', 'GPT header CRC'), ('536-543', 'GPT current LBA'), ('544-551', 'GPT backup LBA'),
+            ('552-559', 'GPT first usable LBA'), ('560-567', 'GPT last usable LBA'), ('568-583', 'GPT disk GUID'),
+            ('584-591', 'GPT entries LBA'), ('592-595', 'GPT entry count'), ('596-599', 'GPT entry size'),
+            ('600-603', 'GPT entries CRC'), ('1192-1192', 'GPT partition entry 2')])
+
+    def test_gpt_names_need_a_gpt_in_the_image(self):
+        import struct
+        gpt = self.image()
+        image = bytearray(gpt)
+        image[:512] = bytes(446) + struct.pack('<B3sB3sII', 0x80, b'', 0x83, b'', 1024, 4096) + bytes(48) + b'\x55\xaa'
+        image[512:1024] = bytes(512)
+        disk = bytearray(image)
+        disk[512:1024] = gpt[512:1024]
+        disk[600000] ^= 1
+        lines = self.byte_diff(image, disk)
+        self.assertNotIn('GPT', '\n'.join(lines))
+        self.assertIn('512-', lines[1])
+        self.assertIn(' outside any partition; ', lines[1])
+        # A partition in the first MiB, and the old and the new byte.
+        self.assertEqual(lines[-1], 'usb-diff-bytes-run: 600000-600000 partition 1 (0x83); image=5a disk=5b')
+
+    def test_a_run_stops_where_a_partition_starts(self):
+        import struct
+        image = bytearray(b'\x5a' * (2 * self.MIB))
+        image[:512] = bytes(446) + struct.pack('<B3sB3sII', 0x80, b'', 0x83, b'', 1024, 1024) + bytes(48) + b'\x55\xaa'
+        disk = bytearray(image)
+        disk[524288 - 40:524288 + 2] = bytes(42)
+        self.assertEqual(self.byte_diff(image, disk), [
+            f'usb-diff-bytes: compared={self.MIB} differ=42 runs=2',
+            f'usb-diff-bytes-run: 524248-524287 outside any partition; image={"5a" * 32}... disk={"00" * 32}...',
+            'usb-diff-bytes-run: 524288-524289 partition 1 (0x83); image=5a5a disk=0000'])
+
+    def test_byte_runs_are_bounded(self):
+        image = self.image()
+        disk = bytearray(image)
+        for at in range(600000, 600040, 2):
+            disk[at] ^= 1
+        lines = self.byte_diff(image, disk)
+        self.assertEqual(lines[0], f'usb-diff-bytes: compared={self.MIB} differ=20 runs=20')
+        self.assertEqual(sum(line.startswith('usb-diff-bytes-run: ') for line in lines), 16)
+        self.assertEqual(lines[-1], 'usb-diff-bytes-omitted: 4')
+
+    def test_a_bad_head_leaves_only_the_chunk_comparison(self):
+        image = self.image()
+        disk = bytearray(image)
+        disk[440] ^= 1
+        for head in ('', 'aGVhZA==', 'not base64', '\xe9'):
+            with self.subTest(head=head):
+                line, = self.byte_diff(image, disk, head=head)
+                self.assertRegex(line, r'^usb-diff-bytes: unavailable \(.+\)$')
+        self.assertIn('does not match the first chunk digest', self.byte_diff(image, disk, head='aGVhZA==')[0])
+        *chunks, line = self.diff(image, disk, head=self.tmp / 'absent')
+        self.assertEqual(chunks, self.diff(image, disk))
+        self.assertRegex(line, r'^usb-diff-bytes: unavailable \(.+\)$')
+
+    def test_a_good_first_chunk_has_no_byte_lines(self):
+        image = self.image()
+        disk = bytearray(image)
+        disk[2 * self.MIB] ^= 1
+        self.assertEqual(self.byte_diff(image, disk), [])
+
+    def test_an_image_shorter_than_the_head(self):
+        image = self.image()[:100 * 512]
+        disk = bytearray(image)
+        disk[-1] ^= 1
+        self.assertEqual(self.byte_diff(image, disk)[0], 'usb-diff-bytes: compared=51200 differ=1 runs=1')
+
+    def test_identical(self):
+        image = self.image()
+        self.assertEqual(self.diff(image, image), ['usb-diff: chunks=21 differ=0 first=none last=none'])
+
+    def test_a_changed_chunk_names_its_partition(self):
+        image = self.image()
+        disk = bytearray(image)
+        disk[2 * self.MIB + 77] ^= 1
+        head, line = self.diff(image, disk)
+        self.assertEqual(head, f'usb-diff: chunks=21 differ=1 first={2 * self.MIB} last={3 * self.MIB - 1}')
+        self.assertTrue(line.startswith(f'usb-diff-range: {2 * self.MIB}-{3 * self.MIB - 1} overlaps partition 1 ('), line)
+        self.assertIn('content=data', line)
+        self.assertNotIn('partition 2', line)
+
+    def test_every_region_of_a_range_is_named(self):
+        image = self.image()
+        disk = bytearray(image)
+        for chunk in (0, 3, 4):
+            disk[chunk * self.MIB + 600000] ^= 1
+        _, first, second = self.diff(image, disk)
+        self.assertIn('partition table area', first)
+        self.assertIn('outside any partition', first)
+        self.assertIn('partition 1 (', second)
+        self.assertIn('partition 2 (', second)
+        self.assertNotIn('outside', second)
+
+    def test_an_unwritten_tail_is_all_zero(self):
+        image = self.image()
+        disk = image[:15 * self.MIB] + bytes(len(image) - 15 * self.MIB)
+        head, line = self.diff(image, disk)
+        self.assertIn('differ=6 ', head)
+        self.assertIn(f'{15 * self.MIB}-{len(image) - 1} ', line)
+        self.assertIn('content=all-zero', line)
+
+    def test_ranges_are_bounded(self):
+        image = self.image()
+        disk = bytearray(image)
+        for chunk in range(0, 20, 2):
+            disk[chunk * self.MIB + 600000] ^= 1
+        lines = self.diff(image, disk)
+        self.assertEqual(sum(line.startswith('usb-diff-range: ') for line in lines), 8)
+        self.assertEqual(lines[-1], 'usb-diff-ranges-omitted: 2')
+
+    def test_a_bad_partition_table_is_unknown(self):
+        import struct
+        image = self.image()
+        for at, junk in ((512, b'\xff' * 512), (0, b'\xff' * 34 * 512), (0, bytes(34 * 512)),
+                         (512 + 72, struct.pack('<Q', 2 ** 64 - 1)), (512 + 80, b'\xff' * 8), (1024 + 32, b'\xff' * 16)):
+            with self.subTest(at=at, junk=junk[:4]):
+                disk = bytearray(image)
+                disk[at:at + len(junk)] = junk
+                head, line = self.diff(image, disk)
+                self.assertIn('differ=1 ', head)
+                self.assertIn('unknown', line)
+
+    def test_an_mbr_names_its_partition(self):
+        import struct
+        image = bytearray(b'\x5a' * (4 * self.MIB))
+        image[:512] = bytes(446) + struct.pack('<B3sB3sII', 0x80, b'', 0x83, b'', 2048, 2048) + bytes(48) + b'\x55\xaa'
+        disk = bytearray(image)
+        disk[self.MIB] ^= 1
+        disk[3 * self.MIB] ^= 1
+        _, first, second = self.diff(image, disk)
+        self.assertIn('partition 1 (0x83)', first)
+        self.assertIn('outside any partition', second)
+
+    def test_bad_input_is_unavailable(self):
+        image = self.image()
+        for change in ({'digests': lambda lines: lines[:-1]}, {'digests': lambda lines: ['no digest'] + lines[1:]},
+                       {'digests': lambda lines: []}, {'size': 0}, {'size': '-5'}, {'size': 'x'}, {'size': 10 ** 12}):
+            with self.subTest(change=change):
+                out = self.diff(image, image, **change)
+                self.assertEqual(len(out), 1)
+                self.assertRegex(out[0], r'^usb-diff: unavailable \(.+\)$')
 
 
 class QmpUsbDiskTests(unittest.TestCase):

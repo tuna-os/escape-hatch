@@ -140,6 +140,9 @@ darwin/amd64, windows/amd64, linux/amd64 and linux/arm64 as
   `ghcr.io/hanthor/bst-template-test`, writes it to a file-backed device and
   verifies it. It runs only when someone starts the `media-writer-helper`
   workflow (`helper.yml`) by hand with `custom_image_smoke` on.
+  It passed in run 51195327544 on 2026-12-22: the wrong signer and the
+  unsigned image were refused with nothing written, then the ISO was built,
+  written to the file-backed device and verified.
 
 - **Bootables listings.** `check-image --bootables OWNER/ID` and
   `build --bootables OWNER/ID` take the image and its signer from the

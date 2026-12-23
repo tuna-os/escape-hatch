@@ -122,8 +122,9 @@ itself. The run prints one `PASS`, `FAIL` or `NOT RUN` line for each item,
 with its number. Item 8 runs only when the input `update_check` is on.
 The code is `tests/e2e/lib/msix.sh`. The nightly and the
 release gate do not call it. With `usb_write` on, the workflow can also do
-the write of item 6 on a virtual USB disk. No run has done this yet, so
-item 6 is still not run.
+the write of item 6 on a virtual USB disk. One run tried this, and the
+bytes on the disk were not the image (see item 6), so item 6 is still
+unproven.
 
 1. **Trust and install.** Import `EscapeHatch-dev.cer` into Local
    Machine, Trusted People. Install the package with
@@ -193,7 +194,7 @@ item 6 is still not run.
    device. The helper must ask for administrator rights, download the
    image and write the device. The device must start a test computer.
    - A physical USB device: not run. This is a manual check.
-   - The write to a virtual USB disk, in the VM E2E: not run. Dispatch
+   - The write to a virtual USB disk, in the VM E2E: unproven. Dispatch
      `windows-e2e-msix.yml` with `usb_write` on (it is off by default). The
      VM then gets a blank file as a removable USB disk. The installed app
      downloads a small installer that the signed Bootables catalog names, and
@@ -205,6 +206,17 @@ item 6 is still not run.
      the disk are the image). `refuted` means that the run saw the opposite.
      `not-observed` means that the run has no result for the claim. Record
      the run id and the package version here when it passes.
+     Run [51290191789](https://github.com/tuna-os/escape-hatch/actions/runs/51290191789)
+     tried the write and reported `written-bytes=refuted`. A run now also
+     records the result that the app showed (`usb-ui:`), and which 1 MiB
+     chunks of the disk differ and the partitions that they overlap
+     (`usb-diff:`).
+     Run [51335372496](https://github.com/tuna-os/escape-hatch/actions/runs/51335372496)
+     recorded them: 1 of 2116 chunks differs, the first MiB of the disk, and
+     the app reported a successful write. The cause is still unproven. A run
+     now also records the bytes that differ in the first MiB, with the name of
+     the field or the partition (`usb-diff-bytes:`). The `FAIL` line has a
+     short form. These lines do not change the verdict.
    - The start of a computer from the written disk: not run. The VM E2E does
      not do this.
 7. **Removal.** Remove the package in Settings. The package folder and
@@ -235,7 +247,11 @@ item 6 is still not run.
    problems".
    - Not run by hand.
    - The update in the VM E2E (`update_check`, off by default): unproven.
-     No run has done it. The run installs version `0.0.2.0` over `0.0.1.0`
+     Run [51313880331](https://github.com/tuna-os/escape-hatch/actions/runs/51313880331)
+     (2026-12-23) failed in the install session, before the update check.
+     Run [51329034694](https://github.com/tuna-os/escape-hatch/actions/runs/51329034694)
+     (2026-12-23), on the branch of PR #723, failed in the uninstall flow.
+     The run installs version `0.0.2.0` over `0.0.1.0`
      from the same bundle. Each package has its own run-only certificate.
      The test closes the app first, so it restarts Windows itself with the
      command that the engine uses. It does not use the restart button.

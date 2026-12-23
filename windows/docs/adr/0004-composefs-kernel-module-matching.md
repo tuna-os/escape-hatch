@@ -30,3 +30,10 @@ To ensure strict parity between the running kernel and the sealed /usr/lib/modul
 - **Module Tree Alignment**: uname -r in the booted target system MUST match /usr/lib/modules/$(uname -r).
 - **Zero Missing Module Timeouts**: Eliminates dev-zram0 and driver load timeouts during systemd initialization.
 - **E2E Validation**: The E2E test matrix validates module loading (lsmod, modprobe zram) in Phase-2 composefs boots.
+
+---
+
+## 3. Progress
+
+- **Secure Boot off (#717)**: `wootc-cfs-boot` adds one extra, non-default menu entry that boots the default Phase 2 deployment with its own kernel. It is experimental and has not been run in a VM or on an NVIDIA PC.
+- **Still open**: the signed path of section 1. With Secure Boot on or unknown, every entry still boots the deployer's kernel. The native ("Replace Windows") entries do so in all cases.

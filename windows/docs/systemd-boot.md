@@ -54,5 +54,23 @@ The items have the order that bootc uses for GRUB: the file names in reverse ord
 `wootc-esp-sync-shutdown.service` runs it at shutdown, after `bootc-finalize-staged.service`.
 Thus an upgrade or a rollback starts on the next boot.
 
-Each menu entry starts the deployer kernel, because the Fedora shim trusts only that kernel.
+Each normal menu entry starts the deployer kernel, because the Fedora shim trusts only that kernel.
 GRUB loads `EFI/wootc/phase2-overlay.cpio` first and then the initrd of the entry.
+
+### The own-kernel entry (experimental)
+
+The image's own modules may not load with the deployer kernel (#717).
+When Secure Boot is off, a sync of the Phase 2 system adds one more entry: `<title> (own kernel, experimental)`.
+It starts the default deployment with that deployment's own kernel.
+The options and the initrds are the same as in the normal entry.
+
+- The entry is never the default. The normal entries do not change.
+- `wootc-cfs-boot` reads the `SecureBoot` EFI variable. If the variable is missing, malformed or not 0, there is no such entry.
+- The kernel is copied to `EFI/wootc/` only if the ESP then still has room for one more initrd and 16 MiB.
+- If a step for this entry fails, the sync writes a warning and the normal menu.
+- If a necessary initrd does not fit, the sync deletes the kernel copy and tries one more time.
+- After an update or a rollback, the entry follows the new default deployment. If Secure Boot is on at a later sync, the entry and the copy go away.
+- The native system ("Replace Windows") has no such entry.
+
+This entry has not been run in a VM or on an NVIDIA PC (not run).
+A start of the image's own kernel with Secure Boot on is still open.

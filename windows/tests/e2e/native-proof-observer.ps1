@@ -16,6 +16,8 @@ public static class NativeProofDesktop {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr window, StringBuilder text, int size);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int command);
+    [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr window, int command);
+    [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr window);
     [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
 }
 '@
@@ -65,6 +67,18 @@ function Get-MissingControlText($Mode, $Journey, $Id, $Controls) {
     $text = "$text; app says: $says" -replace '[\x00-\x1f]+', ' '
     return $text.Substring(0, [Math]::Min(290 - "$Journey".Length, $text.Length))
 }
+# What to do on the nth look in a row that finds the app behind. In run
+# 51298043806 an explorer ApplicationFrameWindow without a title stayed in front
+# for the whole wait, while the observer only repeated 'ask'. The cause is not
+# known. Every 20th look goes further: first restore our own window, then
+# minimise that one kind of blocker. No other window is ever minimised, above
+# all no UAC or credential prompt.
+function Get-BehindStep($Try, $ProcessName, $Class) {
+    if ($Try % 20 -ne 0) { return 'ask' }
+    if ($Try % 40 -eq 0 -and $Class -eq 'ApplicationFrameWindow' -and
+        $ProcessName -in 'explorer','ApplicationFrameHost') { return 'minimise-blocker' }
+    return 'restore-app'
+}
 function Observe($Journey, $Required) {
     $processes = @(Get-Process -Name Wootc.Shell -ErrorAction SilentlyContinue)
     if ($processes.Count -ne 1) { $script:why = "shell processes: $($processes.Count)"; return $false }
@@ -85,7 +99,20 @@ function Observe($Journey, $Required) {
         $title = New-Object Text.StringBuilder 256
         [NativeProofDesktop]::GetClassName($foreground, $class, $class.Capacity) | Out-Null
         [NativeProofDesktop]::GetWindowText($foreground, $title, $title.Capacity) | Out-Null
+        $tries = ''
         if ($Mode -in 'return','continue') {
+            $script:behindTry++
+            $blocker = (Get-Process -Id $foregroundProcess -ErrorAction SilentlyContinue).ProcessName
+            $step = Get-BehindStep $script:behindTry $blocker $class.ToString()
+            # Keep the last step beyond 'ask': nearly every look is an 'ask'.
+            if ($step -ne 'ask') { $script:behindStep = $step }
+            if ($step -eq 'restore-app') {
+                [NativeProofDesktop]::ShowWindow($process.MainWindowHandle, 6) | Out-Null
+                [NativeProofDesktop]::ShowWindow($process.MainWindowHandle, 3) | Out-Null
+            } elseif ($step -eq 'minimise-blocker') {
+                [NativeProofDesktop]::ShowWindowAsync($foreground, 6) | Out-Null
+            }
+            $tries = "; try $script:behindTry, last step $script:behindStep"
             # #276: the logon task, not this session's input, opened the app,
             # so Windows can refuse to bring it forward. One Alt press gives
             # this process the right to do so; it types nothing into the app.
@@ -93,10 +120,13 @@ function Observe($Journey, $Required) {
             # prompts close (run 50264514414 timed out on return here).
             [NativeProofDesktop]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero)
             [NativeProofDesktop]::keybd_event(0x12, 0, 2, [UIntPtr]::Zero)
+            if ($step -eq 'restore-app') { [NativeProofDesktop]::BringWindowToTop($process.MainWindowHandle) | Out-Null }
         }
         [NativeProofDesktop]::SetForegroundWindow($process.MainWindowHandle) | Out-Null
-        $script:why = "not in front ($(Get-ForegroundText $foregroundProcess $class $title); shell $($process.Id))"; return $false
+        $script:why = "not in front ($(Get-ForegroundText $foregroundProcess $class $title); shell $($process.Id)$tries)"; return $false
     }
+    $script:behindTry = 0
+    $script:behindStep = 'ask'
     $controls = New-Object Collections.Generic.List[object]
     $elements = @{}
     foreach ($window in $windows) {
@@ -283,6 +313,8 @@ try {
         $observed = $false
         $script:why = ''
         $script:scrollTry = 0
+        $script:behindTry = 0
+        $script:behindStep = 'ask'
         while ([DateTime]::UtcNow -lt $deadline) {
             if (Observe $journey $required) { $observed=$true; break }
             # Why it is still waiting, for the harness to print on a timeout.

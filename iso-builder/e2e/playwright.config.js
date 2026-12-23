@@ -1,6 +1,6 @@
 // Playwright config for the ISO builder web app.
-// Serves ../app statically; tests drive the real WASM engine against the
-// real registry relay (network!), so timeouts are generous.
+// Serves ../app/public with its _headers applied (serve.py); tests drive
+// the real WASM engine against the real registry relay (network!), so timeouts are generous.
 const { defineConfig } = require("@playwright/test");
 
 module.exports = defineConfig({
@@ -18,7 +18,7 @@ module.exports = defineConfig({
     launchOptions: { args: ["--disable-dev-shm-usage"] },
   },
   webServer: {
-    command: "python3 -m http.server 8931 --directory ../app/public",
+    command: "python3 serve.py 8931",
     url: "http://127.0.0.1:8931",
     reuseExistingServer: true,
   },

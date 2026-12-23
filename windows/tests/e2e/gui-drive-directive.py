@@ -2,7 +2,7 @@
 """Build this run's GUI install directive for the frontend being driven.
 
 usage: gui-drive-directive.py <wails|native> <run-id> <directive-id> <image>
-       gui-drive-directive.py --manifest <wails|native>
+       gui-drive-directive.py --manifest <wails|native|engine>
        gui-drive-directive.py --disk-gb [<image>]
 Prints the directive as base64 so the guest write can verify it byte for byte;
 --manifest prints the migration-manifest header lines (tests/e2e/lib/
@@ -104,7 +104,12 @@ def install_directive(frontend, run_id, directive_id, image):
 
 def manifest_headers(frontend):
     """What the directive chose, as migration-manifest headers. The Wails
-    directive sets neither key, so it records nothing."""
+    directive sets neither key, so it records nothing. `engine` is the
+    engine's install command (lib/engine-install.sh): it has no look option and
+    is given no apps, so none of the detected apps may be installed."""
+    if frontend == 'engine':
+        return ['#windowsLook=0', '#flatpaksSelected=',
+                '#flatpaksDeselected=' + ','.join(NATIVE_FLATPAKS + NATIVE_DESELECTED)]
     if frontend not in FRONTENDS:
         raise ValueError('unknown GUI frontend')
     if frontend != 'native':

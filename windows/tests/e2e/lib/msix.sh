@@ -206,6 +206,38 @@ msix_usb_failures() {
     printf '%s' "${failed# }"
 }
 
+# Why written-bytes is refuted, from the diagnostic lines of the evidence $1:
+# what the app showed, how much differs, the first four runs of changed bytes
+# and the first two ranges. One line of at most 900 characters. The callers
+# escape it for the annotation.
+msix_usb_diagnosis() {
+    local out="${1//$'\r'/}" app diff line text
+    app=$(sed -n '/^usb-ui: result /{s///p;q}' <<< "$out")
+    if [ -n "$app" ]; then
+        text="the app showed '${app:0:120}'"
+    else
+        app=$(sed -n '/^usb-ui: error /{s///p;q}' <<< "$out")
+        text="the app showed no result${app:+ (${app:0:120})}"
+    fi
+    diff=$(sed -n '/^usb-diff: /{s///p;q}' <<< "$out")
+    if [[ "$diff" =~ ^chunks=([0-9]+)\ differ=([0-9]+)\  ]]; then
+        text+="; differ=${BASH_REMATCH[2]}/${BASH_REMATCH[1]} chunks of 1 MiB"
+        # The bytes come first: the limit below cuts the end.
+        line=$(sed -n '/^usb-diff-bytes: /{s///p;q}' <<< "$out")
+        [ -z "$line" ] || text+="; bytes: $line"
+        while IFS= read -r line; do
+            [ -z "$line" ] || text+="; $line"
+        done < <(sed -n 's/^usb-diff-bytes-run: //p' <<< "$out" | sed -n '1,4p')
+        while IFS= read -r line; do
+            [ -z "$line" ] || text+="; $line"
+        done < <(sed -n 's/^usb-diff-range: //p' <<< "$out" | sed -n '1,2p')
+    else
+        text+="; comparison ${diff:-not recorded}"
+    fi
+    [ "${#text}" -le 900 ] || text="${text:0:897}..."
+    printf '%s' "$text"
+}
+
 msix_usb_verdict() {
     local failed
     failed=$(msix_usb_failures "$1")
@@ -213,6 +245,7 @@ msix_usb_verdict() {
         msix_item PASS 6 "on a virtual USB disk: tunaos-media-helper.exe ran elevated from the package folder under WindowsApps, wrote only that disk, and the bytes on it are the image; no computer was started from it, and no physical stick was written"
         product_pass msix-item-6 "MSIX checklist item 6: the packaged helper wrote the image to the virtual USB disk"
     else
+        [[ "$failed" != *written-bytes=refuted* ]] || failed+="; $(msix_usb_diagnosis "$1")"
         msix_item FAIL 6 "on a virtual USB disk, not proven: $failed"
         product_fail "MSIX checklist item 6: the USB write is not proven ($failed)"
     fi
@@ -268,11 +301,57 @@ msix_usb_qmp() {
     $DOCKER exec "$CONTAINER_NAME" python3 /tmp/qmp-usb-disk.py "$@"
 }
 
+# What the app showed at the end, from MSIX_USER_OUT, as evidence lines. $1 is
+# the exit status of the drive script. A script that threw has no result line:
+# its error text comes after its last own line and before PowerShell's "At
+# <file>:<line> char:<column>". Only ASCII stays: Windows writes another code
+# page, and grep would take the whole evidence for a binary file.
+msix_usb_app_lines() {
+    local out error
+    out=$(printf '%s' "${MSIX_USER_OUT//$'\r'/}" | LC_ALL=C tr -c '\n -~' '?')
+    grep -E '^usb-ui: (result|detail) ' <<< "$out" || true
+    [ "$1" -ne 0 ] || return 0
+    error=$(awk '/^usb-ui: /{ text = ""; ended = 0; next } /^At .*char:[0-9]+/{ ended = 1 } !ended { text = text " " $0 } END { print text }' <<< "$out" \
+        | tr -s '[:space:]' ' ')
+    error="${error# }"
+    error="${error% }"
+    error="${error:-no error text}"
+    printf 'usb-ui: error %s\n' "${error:0:300}"
+}
+
+# The SHA-256 of the first $1 bytes of the file behind the disk.
+msix_usb_disk_sha() {
+    # shellcheck disable=SC2016,SC2086 # The command runs in the container.
+    $DOCKER exec "$CONTAINER_NAME" sh -c 'head -c "$1" "$2" | sha256sum' sh "$1" "$MSIX_USB_FILE" | cut -d' ' -f1
+}
+
+# Where the first $1 bytes of the disk differ from the image, as the evidence
+# lines of usb-image-diff.py. Diagnostics only: always returns 0.
+msix_usb_diff() {
+    local bytes="$1" chunks="$ARTIFACT_DIR/usb-image-chunks.txt" head="$ARTIFACT_DIR/usb-image-head.txt" out=""
+    # shellcheck disable=SC2086
+    if ! qga_read "$MSIX_USB_WATCH_DIR\\usb-image-chunks.txt" > "$chunks" 2>/dev/null; then
+        out='usb-diff: unavailable (the chunk digests could not be read from the guest)'
+    elif ! $DOCKER cp "$chunks" "$CONTAINER_NAME:/tmp/usb-image-chunks.txt" >/dev/null 2>&1 \
+        || ! $DOCKER cp "$SCRIPT_DIR/usb-image-diff.py" "$CONTAINER_NAME:/tmp/usb-image-diff.py" >/dev/null 2>&1; then
+        out='usb-diff: unavailable (the comparison could not be copied into the container)'
+    else
+        # Without the head, usb-image-diff.py says so and compares the chunks.
+        if qga_read "$MSIX_USB_WATCH_DIR\\usb-image-head.txt" > "$head" 2>/dev/null; then
+            $DOCKER cp "$head" "$CONTAINER_NAME:/tmp/usb-image-head.txt" >/dev/null 2>&1 || true
+        fi
+        # The limit keeps a stuck read from holding up the detach.
+        out=$($DOCKER exec "$CONTAINER_NAME" timeout 600 python3 /tmp/usb-image-diff.py "$MSIX_USB_FILE" "$bytes" /tmp/usb-image-chunks.txt /tmp/usb-image-head.txt 2>/dev/null \
+            | grep '^usb-diff') || true
+    fi
+    printf '%s\n' "${out:-usb-diff: unavailable (the comparison did not run)}"
+}
+
 # Steps between the attach and the detach. Prints the evidence lines that
 # msix_usb_failures reads into the file $1. A step that fails returns early:
 # its claims then have no line and count as not observed.
 msix_usb_write() {
-    local evidence="$1" out="" target deadline bytes sha staged="$ARTIFACT_DIR/msix-usb-watch.ps1"
+    local evidence="$1" out="" target deadline bytes sha drive_rc=0 staged="$ARTIFACT_DIR/msix-usb-watch.ps1"
     deadline=$(( $(date +%s) + ${MSIX_USB_APPEAR_BUDGET:-90} ))
     while :; do
         out=$(qga_powershell "$(msix_usb_disks_ps)" 2>&1 | tr -d '\r' || true)
@@ -295,7 +374,7 @@ msix_usb_write() {
 Remove-Item -LiteralPath C:\wootc\e2e-drive.json -Force -ErrorAction SilentlyContinue
 $dir = "'"$MSIX_USB_WATCH_DIR"'"
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
-Remove-Item -LiteralPath "$dir\usb-watch.log","$dir\usb-watch.stop" -Force -ErrorAction SilentlyContinue' >/dev/null 2>&1 || true
+Remove-Item -LiteralPath "$dir\usb-watch.log","$dir\usb-watch.stop","$dir\usb-image-chunks.txt","$dir\usb-image-head.txt" -Force -ErrorAction SilentlyContinue' >/dev/null 2>&1 || true
     # PS 5.1 needs BOM + CRLF (AGENTS.md R4).
     { printf '\xEF\xBB\xBF'; { gui_native_integrity_type_ps; cat "$SCRIPT_DIR/msix-usb-watch.ps1"; } | sed 's/$/\r/'; } > "$staged"
     migration_put "$staged" "$MSIX_USB_WATCH_DIR\\watch.ps1" || { infra_fail "MSIX checklist item 6: could not stage the helper watch"; return 1; }
@@ -307,7 +386,8 @@ Remove-Item -LiteralPath "$dir\usb-watch.log","$dir\usb-watch.stop" -Force -Erro
 
     MSIX_BUDGET=3300 msix_user_run usbwrite "\$System = '$MSIX_USB_SYSTEM'
 \$DiskNumber = $target
-$(cat "$SCRIPT_DIR/msix-usb-drive.ps1")" || info "  the app's USB write did not reach its result screen"
+$(cat "$SCRIPT_DIR/msix-usb-drive.ps1")" || { drive_rc=1; info "  the app's USB write did not reach its result screen"; }
+    msix_usb_app_lines "$drive_rc" >> "$evidence" || true
 
     qga_powershell "Set-Content -LiteralPath '$MSIX_USB_WATCH_DIR\\usb-watch.stop' -Value stop" >/dev/null 2>&1 || true
     msix_usb_wait_log 'usb-watch-(done|failed: .*)' 600 || info "  the helper watch did not finish"
@@ -316,9 +396,13 @@ $(cat "$SCRIPT_DIR/msix-usb-drive.ps1")" || info "  the app's USB write did not 
 
     bytes=$(tr -d '\r' < "$evidence" | sed -n 's/^usb-image: bytes=\([1-9][0-9]*\) .*/\1/p')
     [ -n "$bytes" ] || return 0
-    # shellcheck disable=SC2016,SC2086 # The command runs in the container.
-    sha=$($DOCKER exec "$CONTAINER_NAME" sh -c 'head -c "$1" "$2" | sha256sum' sh "$bytes" "$MSIX_USB_FILE" | cut -d' ' -f1) || return 0
+    sha=$(msix_usb_disk_sha "$bytes") || return 0
     printf 'usb-written: bytes=%s sha256=%s\n' "$bytes" "$sha" >> "$evidence"
+    # The rest only explains a difference; msix_usb_failures does not read it.
+    msix_usb_diff "$bytes" >> "$evidence"
+    # Another hash than usb-written: something still changes the disk.
+    sha=$(msix_usb_disk_sha "$bytes") || return 0
+    printf 'usb-written-again: bytes=%s sha256=%s\n' "$bytes" "$sha" >> "$evidence"
 }
 
 # Waits until the watch log has a line that matches the ERE $1.

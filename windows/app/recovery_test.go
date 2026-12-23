@@ -455,3 +455,48 @@ func TestArmThenReboot(t *testing.T) {
 		})
 	}
 }
+
+// #716: the deployer could not put its files back on the ESP. Try again would
+// boot a menu that names a missing initramfs, so only repair and remove stay.
+func TestRetryBlockedByTheDeployer(t *testing.T) {
+	root := t.TempDir()
+	writeTestVault(t, root)
+	for _, name := range []string{"armed.json", "deployer-started.json"} {
+		if err := os.WriteFile(filepath.Join(root, "install", name), []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	state := filepath.Join(root, "state.json")
+	// The app creates state.json as a private file, and the deployer keeps its
+	// Windows descriptor. A file that os.WriteFile creates has an inherited ACL,
+	// which the private writer refuses, so the reset below could not write it.
+	writeStateAt(state, StateArmed, "", "")
+	if ls, ok := readStateFrom(state); !ok || ls.State != StateArmed {
+		t.Fatalf("armed record: ok=%t %+v", ok, ls)
+	}
+	// As payload/deployer/lifecycle.sh writes it.
+	if err := os.WriteFile(state, []byte(`{"state":"failed","phase":"verification","error":"x","retryBlocked": true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ls, _ := readStateFrom(state)
+	if v := EvaluateRecovery(ArmedState{}, true, ls, root); v.CanTryAgain || !v.CanRepair || !v.CanRemove {
+		t.Errorf("verdict: tryAgain=%t repair=%t remove=%t", v.CanTryAgain, v.CanRepair, v.CanRemove)
+	}
+	r := classifyInstall(observeInstallAt(root, nil))
+	if r.Actions.RetryDeploy || !r.Actions.RepairBoot || !r.Actions.Remove || r.Recommended != "repair-boot" {
+		t.Errorf("classifier: %+v recommended=%q", r.Actions, r.Recommended)
+	}
+	armed := 0
+	arm := func() error { armed++; return nil }
+	if err := tryAgainIn(root, arm, arm); err == nil || armed != 0 {
+		t.Errorf("a blocked retry was armed: err=%v armed=%d", err, armed)
+	}
+	// A repair stages the files again and resets the record.
+	resetForRetryIn(root)
+	if ls, ok := readStateFrom(state); !ok || ls.State != StateArmed || ls.RetryBlocked {
+		t.Errorf("record after the reset: ok=%t %+v", ok, ls)
+	}
+	if err := tryAgainIn(root, arm, arm); err != nil || armed != 1 {
+		t.Errorf("after a repair: err=%v armed=%d", err, armed)
+	}
+}

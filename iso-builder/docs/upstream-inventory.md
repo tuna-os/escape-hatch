@@ -22,10 +22,6 @@ Rules for each port:
   producer names.
 - Change the status in this page in the same pull request.
 
-## Port these first
-
-1. **#781 and #721.** The response headers, and wrangler from the lockfiles.
-
 ## The page and the browser engine
 
 | Change | Status | Note |
@@ -36,7 +32,7 @@ Rules for each port:
 | #770 align write-medium with tacklebox v0.2.0 | ported | tuna-os/escape-hatch#698. Checked against the commit that `native/go.mod` pins. Adapted: the page closes the saved file only after the result matches the catalog pin. Not run with the real installer image. |
 | #772 keep the legacy build off for pinned cells, report stream storage limits | ported | tuna-os/escape-hatch#698. The labelled fallback of #786 replaces the switch-off where this browser can build. A target on hold keeps its own text. |
 | #786 pin verified installer images, keep the old ISO build as a labelled fallback | ported | tuna-os/escape-hatch#698. Only the fallback in the page. The USB stick size stays at 32 GB (#813). Not brought: `scripts/pin-installer-images.py`, its workflow and `scripts/installer-images.json`. That script finds and verifies new pins, and drops a pin with no verified image. `scripts/carry-installer-pins.py` here only keeps the committed pins when the catalog refreshes, and `scripts/start-strict-runs.py` starts strict runs, not pins. |
-| #781 response headers (CSP) and the inline quick-init script in a file | to port | `app/public/_headers` here has only the two CORS rules. |
+| #781 response headers (CSP) and the inline quick-init script in a file | ported | Adapted: the e2e suite here serves the page with these headers (`e2e/serve.py`). |
 | #826 keep the layer cache on when Chromium caps the reported free space | ported | tuna-os/escape-hatch#700. |
 | #783 `catalog.js` | to port | Module split of `app.js`. Port the split in order, after #770 and #772. |
 | #785 `image-ref.js` | to port | Module split. |
@@ -64,18 +60,18 @@ Rules for each port:
 
 | Change | Status | Note |
 |---|---|---|
-| #721 run wrangler from the lockfiles | to port | The deploy job here uses `wrangler-action` with `wranglerVersion: "4"`. |
+| #721 run wrangler from the lockfiles | ported | The deploy job runs `npm ci` and `npx --no-install wrangler deploy` in `app/` and `worker/`. |
 | #720 run the relay worker tests and gate the deploy on them | ported | tuna-os/escape-hatch#702. The `node-tests` job runs `just test-node`, and `deploy` needs it. |
 | #722 report-only clone-report job | to port | The recipe and the script are here. The job is not. |
 | #738 test the `safedrives` module, start the Go jobs on its changes | ported | tuna-os/escape-hatch#702. A change in `safedrives/` starts the `safedrives` job and the three `native` jobs. |
 | #779 `safedrives` vet and tests on each native OS | ported | With #738. |
 | #725 weekly govulncheck, Go 1.27.4 | to port | Only the scan of `iso-builder/native`. `govulncheck.yml` here scans `helper` and `windows/app`, and Go is newer. |
 | #765 save caches only on `main` | to port | Only the Playwright browser cache. tuna-os/escape-hatch#365 did the Go caches. |
-| #711 reclaim more hosted disk, warn when a large ISO does not fit | to port | Port #711, #771, #774, #775 and #780 as one group: each one changes the one before. |
-| #771 verify the strict ISO without a second copy | to port | Disk group. |
-| #774 reclaim and check disk in strict-reuse | to port | Disk group. |
-| #775 fail fast when a hosted runner lacks disk | to port | Disk group. |
-| #780 consume the ISO while splitting it | to port | Disk group. |
+| #711 reclaim more hosted disk, warn when a large ISO does not fit | ported | tuna-os/escape-hatch#702. Ported with #771, #774, #775 and #780, as their end state: `just hosted-disk-reclaim` and `just hosted-disk-check`. The route ran on a hosted runner up to the booted guest in [run 51328347637](https://github.com/tuna-os/escape-hatch/actions/runs/51328347637). That cell failed before the installation, so a full installation was not reached. |
+| #771 verify the strict ISO without a second copy | ported | tuna-os/escape-hatch#702. `verify --consume`. |
+| #774 reclaim and check disk in strict-reuse | ported | tuna-os/escape-hatch#702. |
+| #775 fail fast when a hosted runner lacks disk | ported | tuna-os/escape-hatch#702. The check is an error, not the warning of #711. |
+| #780 consume the ISO while splitting it | ported | tuna-os/escape-hatch#702. `split --consume-source`, only on the strict route. |
 | #784 failure summary at the end of a failed job | to port | |
 | #825 show the real build error in that summary, record the 2026-12-22 sweep | to port | Only the summary fix, with #784. The sweep record belongs to the old repository. |
 | #806 dated full-matrix result table, bounded guest check | to port | |
@@ -147,7 +143,7 @@ Renovate updates this repository on its own, so do not copy these versions.
 |---|---|---|
 | #701 split a paragraph in the quick start | ported | The text here has the split. |
 | #710 do not count editions in the blank-only warning | ported | `docs/browser-qualification-integration-plan.md`. |
-| #719 document the `runner` input and strict-reuse | ported | `README.md`. Adapted: the workflow names of this repository, and no disk comparison before the round trip, because #711 is not here. |
+| #719 document the `runner` input and strict-reuse | ported | `README.md`. Adapted: the workflow names of this repository. The disk comparison before the round trip came later, with #711. |
 | #756 correct the desktop writer release status | ported | `ROADMAP.md`. Adapted: links this repository and its latest `signing.json`. |
 | #812 link Escape Hatch and its latest release | ported | `README.md`. The "development moved" notice is not needed here. |
 | #744 Hive guidance for other agents | ported | The root `AGENTS.md` has it. |

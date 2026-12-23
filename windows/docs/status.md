@@ -304,6 +304,11 @@ refuses it for real users. The design is in
   Thus the NVIDIA driver of a composefs image may not load (#717). The installer
   warns about this before the installation. No run on an NVIDIA PC exists
   (not run).
+- With Secure Boot off, the Phase 2 menu of a composefs system has one more
+  entry, "(own kernel, experimental)" (#717). It starts the default deployment
+  with its own kernel, and it is not the default. Only unit tests cover it: no
+  run in a VM or on an NVIDIA PC exists (not run). Still open: the same with
+  Secure Boot on, the native entries, and the own kernel as the default.
 
 ### BitLocker on C: (#232)
 
