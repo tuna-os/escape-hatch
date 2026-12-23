@@ -353,7 +353,8 @@ Linux disk encryption is a separate choice:
 - **TPM auto-unlock:** a planned LUKS/TPM path; current install admission refuses
   `tpm2-luks` until it meets all safety gates. A UI default or option does not
   prove that encryption works.
-- **Passphrase:** Linux disk encryption that needs a password at boot;
+- **Passphrase:** Linux disk encryption that needs a password at boot.
+  It cannot contain a line break, a tab or another control character;
   verify qualification of the selected image/path.
 - **None:** anyone with access to the disk can read its contents.
 

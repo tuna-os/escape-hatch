@@ -451,7 +451,7 @@ wootc uses a **transient host-file payload with client-side hashing**:
 
 #### Windows Side: Hash Before Storage
 
-wootc.exe does not store or forward raw passwords. It uses a bundled
+wootc.exe does not store or forward raw account passwords. It uses a bundled
 native `libcrypt` implementation to hash credentials before they leave
 the process:
 
@@ -469,9 +469,13 @@ Windows ACLs restricting read access to `SYSTEM` and `Administrators`:
   "full_name": "Zoë O'Brien-Åberg",
   "password_hash": "$y$j9T$RlhOWV...$v9zZ291aEF...",
   "timezone": "America/New_York",
-  "locale": "en_US.UTF-8"
+  "locale": "en_US.UTF-8",
+  "luks_passphrase": "correct horse battery"
 }
 ```
+
+`luks_passphrase` is the disk passphrase in plain text. It is there only for
+`luks-passphrase` (§2.6).
 
 #### Bootloader Link
 
@@ -734,6 +738,10 @@ writes it to `vault.json` (§2.3) as `luks_passphrase`, only for
 `luks-passphrase`. If Windows cannot restrict the file to `SYSTEM` and
 `Administrators`, the install stops and the passphrase is not saved. A manual
 deployer run can use `wootc.luks-passphrase=` instead.
+
+The wizard and the engine refuse a passphrase with a control character, such
+as a line break or a tab, before the download. It cannot be typed at the boot
+prompt, and fisherman refuses it.
 
 The deployer writes these into the fisherman recipe's `encryption`
 field. fisherman handles `luksFormat`, `luksOpen`, `cryptsetup`,

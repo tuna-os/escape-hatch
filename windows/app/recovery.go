@@ -180,7 +180,8 @@ func deployerStartedPath() string {
 }
 
 // vaultPathIn is the credential file that the deployer reads. Windows keeps
-// only the password hash in it, so nothing can make it again after the install.
+// only the hash of the account password, so nothing can make it again after the
+// install.
 func vaultPathIn(root string) string {
 	return filepath.Join(root, "install", "vault.json")
 }

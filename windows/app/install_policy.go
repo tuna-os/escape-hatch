@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"unicode"
 )
 
 // installPolicy consumes observed facts and explicit platform gates. It owns
@@ -205,6 +206,11 @@ func (p installPolicy) validate(ctx context.Context, cfg InstallConfig) (Install
 	case "luks-passphrase":
 		if cfg.LuksPassphrase == "" {
 			return InstallConfig{}, fmt.Errorf("a LUKS passphrase is required for passphrase encryption")
+		}
+		// fisherman refuses these only after the download and the restart.
+		if strings.ContainsFunc(cfg.LuksPassphrase, unicode.IsControl) {
+			return InstallConfig{}, fmt.Errorf("the LUKS passphrase must not contain control characters, " +
+				"such as a line break or a tab: they cannot be typed when the PC starts")
 		}
 	default:
 		return InstallConfig{}, fmt.Errorf("unsupported Linux disk encryption mode %q", cfg.Encryption)

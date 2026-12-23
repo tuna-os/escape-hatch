@@ -5,7 +5,6 @@ package main
 import (
 	"crypto/rand"
 	"fmt"
-	"os"
 	"path/filepath"
 
 	"github.com/tredoe/osutil/user/crypt/sha512_crypt"
@@ -97,29 +96,5 @@ func writeVault(cfg InstallConfig) error {
 		vault["profile_map"] = profileMap
 	}
 
-	data, err := marshalJSON(vault)
-	if err != nil {
-		return err
-	}
-
-	vaultPath := filepath.Join(wootcDir(), "install", "vault.json")
-	// Restrict the ACL (SYSTEM and Administrators only) while the file is still
-	// empty, so no other local user can read a secret in between.
-	if err := os.WriteFile(vaultPath, nil, 0o600); err != nil {
-		return fmt.Errorf("write vault.json: %w", err)
-	}
-	if err := restrictFileACL(vaultPath); err != nil {
-		// A plaintext disk passphrase never goes into a file that others may read.
-		if _, secret := vault["luks_passphrase"]; secret {
-			_ = os.Remove(vaultPath)
-			return fmt.Errorf("restrict vault.json; the disk passphrase was not saved: %w", err)
-		}
-		// Non-fatal for a password hash: the restriction is best-effort there.
-		fmt.Fprintf(os.Stderr, "[wootc] warning: ACL restriction failed for vault.json: %v\n", err)
-	}
-	if err := os.WriteFile(vaultPath, data, 0o600); err != nil {
-		return fmt.Errorf("write vault.json: %w", err)
-	}
-
-	return nil
+	return writeVaultFile(filepath.Join(wootcDir(), "install", "vault.json"), vault, restrictFileACL)
 }
