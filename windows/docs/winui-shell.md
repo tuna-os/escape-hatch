@@ -162,9 +162,10 @@ The prompt counts, the logon route that shows Continue from that file
 without elevation, the rejected standing scheduled task and the one engine
 process that serves the check and the install are in
 [ADR 0006](adr/0006-standard-account-prompt-count.md).
-A standard account's shell starts the assessment engine with `--then-install`.
-That process also serves one new install session, so the check and the install
-cost one prompt. An administrator's shell keeps one engine for each session.
+The shell starts the assessment engine with `--then-install`, for a standard
+account and for an administrator. That process also serves one new install
+session, so the check and the first install cost one prompt by design. A
+changed plan needs a new engine and a new prompt.
 A standard-account install stages no BitLocker recovery key. With the key,
 the Linux root the person gets could open all of drive C:, other accounts
 included. Without it, Linux cannot open the Windows drive. The engine takes
@@ -536,11 +537,11 @@ After a failed run, `failure.png` in the same artifact shows the window at the f
    compiler. We do not claim the production setup in that fallback. The run
    then shows a warning and names the method.
 5. `WOOTC_E2E_DRIVE=1` and `WOOTC_PRELOAD=0` are set machine-wide, because the engine starts through `runas` and need not inherit the shell's environment.
-   `ConsentPromptBehaviorAdmin=0` makes each engine elevation non-interactive: startup, then one install session per plan check.
+   `ConsentPromptBehaviorAdmin=0` makes each engine elevation non-interactive: startup, whose engine also serves the first plan check and install, then one for each later plan check.
 6. The shell starts unelevated: from a `/RL LIMITED` task as the autologged administrator (`WOOTC_E2E_NATIVE_UNELEVATED=1`, the default; `0` restores `/RL HIGHEST`).
    A guest probe reads each token's integrity level and elevation.
    The ledger then needs `native-shell-unelevated` (shell at medium, 0x2000, not elevated, from the package).
-   It also needs `native-engine-elevated` (the `--purpose install` engine at high, 0x3000, elevated, for the shell's own user, from the package).
+   It also needs `native-engine-elevated` (the engine that serves, or can serve, the install session: `--then-install` or `--purpose install`, at high, 0x3000, elevated, for the shell's own user, from the package).
    The single-instance check must find exactly one `Wootc.Shell.exe` from that package directory and no Wails app.
    A native run also needs a `native-shell` assertion, so the ledger never records a native green as a Wails one.
 
@@ -792,8 +793,8 @@ booleans JSON booleans, and passwords strings. Never log request payloads.
 
 | Type/call | JSON object fields and constraints |
 |---|---|
-| `InstallConfig` / `StartInstall` | `imageRef:string`, `diskSizeGB:integer`, `username:string`, `password:string`, `hostname:string`, `bootloader:string` (`auto`, `grub2`, `systemd-boot`), `composeFs:boolean`, `storageDrive:string` (letter without colon; legacy empty means C), `encryption:string` (`none`, `luks-passphrase`, or currently refused `tpm2-luks`), `luksPassphrase:string`, `windowsLook:boolean`, `flatpaks:array<string>` (checked detected apps; each must be in the engine's own detection, no duplicates, at most 64; empty installs none); optional `sessionConsent:object<string,boolean>` is per-app opt-in, optional `profileAccounts:array<ProfileAccount>` is the reviewed complete mapping, optional `faultInject:string` is a test-only boundary |
-| `PrepareNativeInstall` | Same install object **except** `sessionConsent` and `faultInject` are forbidden. Object only, at most 16 KiB; unknown/duplicate/null fields refused. Nonempty image, username, password and storage drive and positive disk size required. Admission further checks policy, image and physical storage observations |
+| `InstallConfig` / `StartInstall` | `imageRef:string`, `diskSizeGB:integer`, `username:string`, `password:string`, `hostname:string`, `bootloader:string` (`auto`, `grub2`, `systemd-boot`), `composeFs:boolean`, `storageDrive:string` (letter without colon; legacy empty means C), `encryption:string` (`none`, `luks-passphrase`, or currently refused `tpm2-luks`), `luksPassphrase:string`, `windowsLook:boolean`, `flatpaks:array<string>` (checked detected apps; each must be in the engine's own detection, no duplicates, at most 64; empty installs none); optional `replaceWindows:boolean` is the "Replace Windows" choice (absent means false: install beside Windows); optional `allowExperimental:boolean` is the **Show experimental** choice (absent means false), and lets the plan name an image that the engine marked `experimental`; optional `sessionConsent:object<string,boolean>` is per-app opt-in, optional `profileAccounts:array<ProfileAccount>` is the reviewed complete mapping, optional `faultInject:string` is a test-only boundary |
+| `PrepareNativeInstall` | Same install object **except** `sessionConsent` and `faultInject` are forbidden. Object only, at most 16 KiB; unknown/duplicate/null fields and values of the wrong type refused. The shell sends `replaceWindows` and `allowExperimental` only when true. Nonempty image, username, password and storage drive and positive disk size required. Admission further checks policy, image and physical storage observations |
 | `ProfileAccount` | `{"windowsDir":"<observed raw profile directory>","linuxUser":"<reviewed account name>"}`; only Linux account names are editable, all discovered profiles must remain represented, and duplicates/invalid/reserved names refuse |
 | `GetNativeInstallSpace` | `{"imageRef":"<observed ref>","storageDrive":"C"}`; must name one admitted image/drive from the last configuration read |
 | `UninstallOptions` | `{"deleteRootDisk":false,"removePartition":false}`; destructive choices remain subject to engine ownership and safety checks |
@@ -810,7 +811,8 @@ native plan/confirmation contracts do **not** accept positional arrays.
 The native install grant returns `schemaVersion`, `session`, `brandId`,
 `intentId`, admitted `imageRef`, `storageDrive`, `diskSizeGB`, `encryption`,
 `bitLockerOn`, `bitLockerRecoveryKeyWarning`, `fastStartupOn`, and
-`secureBootChainWarning`, `profileAccounts` and `profileWarnings`. Display the
+`secureBootChainWarning`, `profileAccounts` and `profileWarnings`. It adds
+`replaceWindows` and `windowsDriveClosed` only when they apply. Display the
 engine's grant and mapping before confirmation; do not manufacture a grant
 from the form. Confirmation is:
 

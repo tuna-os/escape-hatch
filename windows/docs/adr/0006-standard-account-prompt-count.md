@@ -1,14 +1,16 @@
-# ADR 0006 — Administrator prompts for a standard-account install
+# ADR 0006 — Administrator prompts for an install
 
 - **Date:** 2026-12-20
-- **Status:** Decision 1 is implemented. Decision 2 is implemented in the engine (`--then-install`) and in the shell, for a standard account only. The prompt counts are still not measured: the standard-account E2E run 50938588740 was attempted on 2026-12-22 and ended at the account sign-in, before the app started. Run 51002955863 (2026-12-22) passed the sign-in and the app launch, but did not reach the done screen within 30 minutes. Run 51102368044 answered one prompt and did not reach the done screen either: the last report is from the start of the plan check, and the shared engine was gone at the timeout. Run 51268460055 (2026-12-23) recorded why: the engine's install session ended at stage `waiting` with "Overlapped I/O event is not in a signaled state". Decision 2, item 7 gives the cause and the fix. The two earlier runs likely had the same cause, but that is not proven.
-- **Scope:** How many Windows credential prompts a standard account sees during the install and the logon reopen. It does not change who may be served (see the 2026-12-18 decision in [winui-shell.md](../winui-shell.md)).
+- **Status:** Decision 1 is implemented. Decision 2 is implemented in the engine (`--then-install`) and in the shell, for a standard account and, since 2026-12-23 (#627), for an administrator. The prompt counts are still not measured: the standard-account E2E run 50938588740 was attempted on 2026-12-22 and ended at the account sign-in, before the app started. Run 51002955863 (2026-12-22) passed the sign-in and the app launch, but did not reach the done screen within 30 minutes. Run 51102368044 answered one prompt and did not reach the done screen either: the last report is from the start of the plan check, and the shared engine was gone at the timeout. Run 51268460055 (2026-12-23) recorded why: the engine's install session ended at stage `waiting` with "Overlapped I/O event is not in a signaled state". Decision 2, item 7 gives the cause and the fix. The two earlier runs likely had the same cause, but that is not proven.
+- **Scope:** How many Windows credential prompts a standard account sees during the install and the logon reopen, and how many consent prompts an administrator sees for the check and the install. It does not change who may be served (see the 2026-12-18 decision in [winui-shell.md](../winui-shell.md)).
 
 ## Context
 
 A standard account cannot say Yes to a UAC prompt. Each elevation asks for an administrator's password.
 #292 asks for that password four times: the check and list of systems, the install, the reopen at logon (the person presses Check this PC) and Continue.
 The goal is one prompt for the check and install together, none for the logon reopen, and one for Continue.
+
+An administrator can say Yes, but was asked for the check, and again for each plan check (#627).
 
 ## Decision 1: the logon reopen reads the status file without elevation
 
@@ -39,13 +41,25 @@ The engine side keeps the check that Continue refuses on a changed state: `admit
 
 ## Decision 2: one engine process serves the check and one install session
 
-A standard account's shell starts its assessment engine with `--then-install`.
+The shell starts its assessment engine with `--then-install`, whatever the account kind.
 That one elevated process serves the assessment session and then, over a fresh
 authenticated pipe connection, one **new install-purpose session**. The check
 and the first plan check together cost one prompt.
 
-An administrator's shell never passes the flag. It keeps a separate `runas`
-launch for each session, so the administrator journey does not change.
+An administrator's shell passes the flag too (#627). Every check below is the
+same for both account kinds, and an administrator's shell still refuses another
+administrator's engine.
+
+The tradeoff: an administrator's elevated process can now also wait for one
+install session after the check. The same limits bound that wait: it serves one
+install session, and it exits when the shell ends, when the shell disconnects
+with the install session unused, or after 15 minutes without the connection.
+
+The limit: only the first plan check is covered. When the person changes the
+plan, the install session closes, the shared process ends, and the assessment
+connection ends with it (step 6). The next plan check asks again. Keeping an
+engine across several plan changes, and the prompts of Manage and Recovery, are
+out of scope.
 
 Unchanged:
 
@@ -62,8 +76,8 @@ How it works:
 3. In the shell, only the install plan (`InstallGate`) asks for this session (`ConnectRequest.FromAssessment`). Maintenance and the Linux window start their own engine, so they cannot use up the install's session. `EngineHandoff` gives the session out once.
 4. The process accepts at most one install-purpose session and exits when it closes. It also exits when the shell ends, or after 15 minutes without the connection once the assessment session has closed.
 5. When the shell closes an assessment whose install session nobody used, it opens the install pipe and closes it without a hello. That uses up the one session, so the elevated process exits at once and not after 15 minutes.
-6. When the install session closes, for example because the person changed the plan, the process ends and the assessment connection with it. The form stays, and the next plan check asks for the password again. Until a new check, the size of another image is not read and the form uses the smallest image's reserve; the engine still refuses a plan that does not fit. A configuration read that finds no engine moves the shell out of `Ready` and offers a new check.
-7. Proof: Go tests (`native_handoff_test.go`) cover the engine side. Shell tests (`EngineHandoffTests.cs`, `InstallGateTests.cs`, `StartupTests.cs`) cover the single use, the process handle's lifetime and the lost engine. The standard-account E2E run fails unless the install reaches done with exactly one prompt, and unless the logon reopen costs none and Continue at most one. No such run has got that far. Run 50938588740 (2026-12-22) ended at the sign-in to the standard account, before the app started. Run 51002955863 (2026-12-22) passed the sign-in and the app launch, but did not reach the done screen within 30 minutes. Run 51102368044 answered one prompt. Its last report is from the start of the plan check, the shared engine was not running at the timeout, and the run did not reach the done screen. In E2E drive mode the shared engine now records why its install session ended (`C:\wootc\e2e-engine-exit.json`), because the drive channel ends with it. Run 51268460055 (2026-12-23) failed with that record: stage `waiting`, error "Overlapped I/O event is not in a signaled state" (`ERROR_IO_INCOMPLETE`). The cause: `connectNativePipe` kept the `OVERLAPPED` of the pending connection on the goroutine's stack. The install pipe waits for minutes while the assessment is open. When the Go runtime moved the stack in that time, Windows wrote the completion to the old address, and the engine read a copy that still said pending. The fix keeps the `OVERLAPPED` on the heap and pins it until the wait ends (`TestNativePipeLateClientAfterStackMove`). Runs 51002955863 and 51102368044 likely had the same cause, but that is not proven: they made no such record. No standard-account run has tested the fix yet. The prompt counts, with opened `standard-user-uac-*.png` captures, are **unproven**.
+6. When the install session closes, for example because the person changed the plan, the process ends and the assessment connection with it. The form stays, and the next plan check asks for permission again. Until a new check, the size of another image is not read and the form uses the smallest image's reserve; the engine still refuses a plan that does not fit. A configuration read that finds no engine moves the shell out of `Ready` and offers a new check.
+7. Proof: Go tests (`native_handoff_test.go`) cover the engine side. Shell tests (`EngineHandoffTests.cs`, `InstallGateTests.cs`, `StartupTests.cs`) cover the single use, the process handle's lifetime and the lost engine. The standard-account E2E run fails unless the install reaches done with exactly one prompt, and unless the logon reopen costs none and Continue at most one. No such run has got that far. Run 50938588740 (2026-12-22) ended at the sign-in to the standard account, before the app started. Run 51002955863 (2026-12-22) passed the sign-in and the app launch, but did not reach the done screen within 30 minutes. Run 51102368044 answered one prompt. Its last report is from the start of the plan check, the shared engine was not running at the timeout, and the run did not reach the done screen. In E2E drive mode the shared engine now records why its install session ended (`C:\wootc\e2e-engine-exit.json`), because the drive channel ends with it. Run 51268460055 (2026-12-23) failed with that record: stage `waiting`, error "Overlapped I/O event is not in a signaled state" (`ERROR_IO_INCOMPLETE`). The cause: `connectNativePipe` kept the `OVERLAPPED` of the pending connection on the goroutine's stack. The install pipe waits for minutes while the assessment is open. When the Go runtime moved the stack in that time, Windows wrote the completion to the old address, and the engine read a copy that still said pending. The fix keeps the `OVERLAPPED` on the heap and pins it until the wait ends (`TestNativePipeLateClientAfterStackMove`). Runs 51002955863 and 51102368044 likely had the same cause, but that is not proven: they made no such record. No standard-account run has tested the fix yet. The harness reads that record on administrator runs too. The prompt counts, with opened `standard-user-uac-*.png` captures, are **unproven**.
 
 The prompt counts for a standard account are, by design and not yet measured:
 
@@ -73,3 +87,15 @@ The prompt counts for a standard account are, by design and not yet measured:
 | The app reopens at logon | 0 |
 | Continue | 1 |
 | Another install-purpose session after the one-shot session ends | 1 more |
+
+For an administrator, by design:
+
+| Moment | Prompts |
+|---|---|
+| Check this PC (assessment) and the first plan check and install | 1 |
+| Another install-purpose session after the one-shot session ends | 1 more |
+
+This count is not measured. The administrator E2E run uses
+`ConsentPromptBehaviorAdmin=0`, so Windows shows no prompt to count. That run
+proves only that the engine which serves, or can serve, the install session is
+elevated for the shell's own user.

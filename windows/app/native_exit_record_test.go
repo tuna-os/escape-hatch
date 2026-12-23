@@ -171,8 +171,19 @@ func TestNativeExitRecordBoundsTheText(t *testing.T) {
 	recorder, path := exitRecorderForTest(t)
 	recorder.refuse(errors.New(strings.Repeat("é", 5000)))
 	text := readExitRecord(t, path).Error
-	if !utf8.ValidString(text) || utf8.RuneCountInString(text) != 300 {
+	if !utf8.ValidString(text) || utf8.RuneCountInString(text) != nativeExitTextLimit {
 		t.Fatalf("%d characters", utf8.RuneCountInString(text))
+	}
+}
+
+// The Secure Boot refusal cell of the E2E reads this sentence from the record:
+// the shared engine takes the drive channel with it.
+func TestNativeExitRecordKeepsTheWholeSecureBootRefusal(t *testing.T) {
+	recorder, path := exitRecorderForTest(t)
+	want := checkSecureBootChain(true, true, true, nil, []string{"2011", "2023"}).Message
+	recorder.refuse(errors.New(want))
+	if got := readExitRecord(t, path).Error; want == "" || got != want {
+		t.Fatalf("got %q, want %q", got, want)
 	}
 }
 

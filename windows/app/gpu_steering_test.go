@@ -133,7 +133,8 @@ func TestOhioGPUSteering(t *testing.T) {
 }
 
 // Each warning names the image by its catalog name, and only when the active
-// brand lets the user pick it. The TunaOS catalog has no NVIDIA image.
+// brand lets the user pick it, "Show experimental" included. The TunaOS catalog
+// lists the same NVIDIA images as the shared one.
 func TestGPUSteeringActiveBrandCatalog(t *testing.T) {
 	const (
 		dakota       = "ghcr.io/projectbluefin/dakota:stable"
@@ -172,12 +173,12 @@ func TestGPUSteeringActiveBrandCatalog(t *testing.T) {
 		{"amd on bluefin", "wootc", "1002", "73BF", dakota, false, ""},
 		{"amd on aurora", "wootc", "1002", "73BF", aurora, false, ""},
 
-		{"tunaos: rtx on bluefin", "tunaos", "10DE", rtx, dakota, true, ""},
-		{"tunaos: rtx on bluefin classic", "tunaos", "10DE", rtx, bluefin, true, ""},
+		{"tunaos: rtx on bluefin", "tunaos", "10DE", rtx, dakota, true, "Bluefin (NVIDIA)"},
+		{"tunaos: rtx on bluefin classic", "tunaos", "10DE", rtx, bluefin, true, "Bluefin Classic (NVIDIA)"},
 		{"tunaos: rtx on aurora", "tunaos", "10DE", rtx, aurora, true, ""},
-		{"tunaos: rtx on bazzite", "tunaos", "10DE", rtx, bazzite, true, ""},
-		{"tunaos: pascal on bazzite open", "tunaos", "10DE", pascal, bazziteOpen, true, ""},
-		{"tunaos: rtx on bazzite legacy", "tunaos", "10DE", rtx, bazziteOld, true, ""},
+		{"tunaos: rtx on bazzite", "tunaos", "10DE", rtx, bazzite, true, "Bazzite (NVIDIA Open)"},
+		{"tunaos: pascal on bazzite open", "tunaos", "10DE", pascal, bazziteOpen, true, "Bazzite (NVIDIA Legacy)"},
+		{"tunaos: rtx on bazzite legacy", "tunaos", "10DE", rtx, bazziteOld, true, "Bazzite (NVIDIA Open)"},
 	}
 	previous := brandID
 	t.Cleanup(func() { brandID = previous })
