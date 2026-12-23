@@ -342,7 +342,7 @@ standard_user_prompts_notice; standard_user_prompts_notice'
     counts true 'standard_user_prompts_notice'
     [ "$(cat "$COUNTS")" = $'install=not-measured\nreopen=not-measured\ncontinue=not-measured' ]
     counts true 'standard_user_prompts_record install "" reopen -1 continue "1 x"; standard_user_prompts_notice'
-    [ "$(sort -u -t= -k2 "$COUNTS" | cut -d= -f2)" = not-measured ]
+    [ "$(cut -d= -f2 "$COUNTS" | sort -u)" = not-measured ]
 }
 
 @test "a failing Continue verdict still reports its counts" {
