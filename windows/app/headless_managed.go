@@ -344,9 +344,9 @@ func managedInstall(ctx context.Context, d managedDeps, flags managedInstallFlag
 	if !m.allowsRef(img.ImageRef, catalog) {
 		return blockedResult(reasonPolicyImageNotAllowed), exitManagedPolicy, "the AllowedImages policy does not allow the ManagedInstall image"
 	}
-	if mi.Username == "" || sanitizeUsername(mi.Username) != mi.Username {
+	if !validLinuxUsername(mi.Username) {
 		return blockedResult("policy-managed-username-invalid"), exitManagedPolicy,
-			"ManagedInstall Username must be a Linux user name: lowercase letters, digits, - and _"
+			"ManagedInstall Username must be " + linuxUsernameRule
 	}
 	hostname := mi.Hostname
 	if hostname == "" {

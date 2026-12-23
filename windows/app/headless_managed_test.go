@@ -181,6 +181,21 @@ func TestManagedInstallArmsFromPolicyWithStdinPassword(t *testing.T) {
 	}
 }
 
+// The form and the plan check accept these names too (#623).
+func TestManagedInstallAcceptsEveryHyphenPosition(t *testing.T) {
+	for _, username := range []string{"alice-", "a--b"} {
+		probe := &managedProbe{}
+		m := managedTestPolicy()
+		m.ManagedInstall.Username = username
+		d := eligibleDeps(m, probe)
+		d.stdin = strings.NewReader("pw\n")
+		result, code := runManagedJSON(t, d, managedInstallFlags{passwordStdin: true})
+		if code != exitManagedOK || result.State != "armed" || len(probe.ran) != 1 || probe.ran[0].Username != username {
+			t.Errorf("username %q: exit %d result %+v probe %+v", username, code, result, probe)
+		}
+	}
+}
+
 func TestManagedInstallRebootsNowAndReadsPasswordFile(t *testing.T) {
 	probe := &managedProbe{}
 	m := managedTestPolicy()
@@ -210,6 +225,15 @@ func TestManagedInstallRefusals(t *testing.T) {
 		{"migrate-disabled", func(m *ManagedPolicy, _ *managedDeps) { m.DisableMigrate = true }, managedInstallFlags{}, exitManagedPolicy, "blocked", reasonPolicyMigrateDisabled},
 		{"image-not-allowed", func(m *ManagedPolicy, _ *managedDeps) { m.ManagedInstall.Image = "bluefin" }, managedInstallFlags{}, exitManagedPolicy, "blocked", reasonPolicyImageNotAllowed},
 		{"bad-username", func(m *ManagedPolicy, _ *managedDeps) { m.ManagedInstall.Username = "Alice Smith" }, managedInstallFlags{}, exitManagedPolicy, "blocked", "policy-managed-username-invalid"},
+		// With a password, so that only the username can stop these.
+		{"reserved-username", func(m *ManagedPolicy, d *managedDeps) {
+			m.ManagedInstall.Username = "root"
+			d.stdin = strings.NewReader("pw\n")
+		}, managedInstallFlags{passwordStdin: true}, exitManagedPolicy, "blocked", "policy-managed-username-invalid"},
+		{"overlong-username", func(m *ManagedPolicy, d *managedDeps) {
+			m.ManagedInstall.Username = strings.Repeat("a", 33)
+			d.stdin = strings.NewReader("pw\n")
+		}, managedInstallFlags{passwordStdin: true}, exitManagedPolicy, "blocked", "policy-managed-username-invalid"},
 		{"no-password", nil, managedInstallFlags{}, exitManagedPolicy, "blocked", "policy-password-missing"},
 		{"empty-stdin", nil, managedInstallFlags{passwordStdin: true}, exitManagedPolicy, "blocked", "policy-password-missing"},
 		{"password-file-acl", func(m *ManagedPolicy, d *managedDeps) {

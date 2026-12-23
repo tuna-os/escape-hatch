@@ -3,6 +3,7 @@
 package main
 
 import (
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -10,6 +11,9 @@ import (
 	"strconv"
 	"strings"
 )
+
+//go:embed partition-policy-data-volume.ps1
+var dataPartitionPolicyScript string
 
 // ── Volumes, partitions and the root.disk image ───────────────────────────────
 
@@ -74,13 +78,13 @@ func dedicatedVolumeInfo(d string) (bool, float64) {
 // encrypted region and holds only root.disk + vault (SPEC §3.5). We never
 // decrypt C:. Suspend-BitLocker (RebootCount 1) only relaxes the TPM seal
 // so the partition table can be edited; the disk stays encrypted and
-// protection auto-resumes on next boot.
+// protection auto-resumes on next boot, or at once when C: did not shrink.
 func (a *App) CreateDataPartition(sizeGB int) (DataPartition, error) {
 	return createDataPartition(sizeGB, func(string) {})
 }
 
-// createDataPartition calls changed just before the script that shrinks C:.
-// The script does not undo a partial run, so its failure counts as a change.
+// createDataPartition calls changed after the script that shrinks C:, unless
+// the script observed that no partition changed.
 func createDataPartition(sizeGB int, changed func(string)) (DataPartition, error) {
 	if sizeGB < 20 {
 		sizeGB = 20
@@ -94,78 +98,17 @@ func createDataPartition(sizeGB int, changed func(string)) (DataPartition, error
 	} else if !os.IsNotExist(err) {
 		return DataPartition{}, err
 	}
-	// Reserve before touching storage. Any interrupted creation remains blocked
-	// for explicit inspection; absence of a receipt never authorizes deletion.
-	pendingPath := receiptPath + ".pending"
-	pending, err := os.OpenFile(pendingPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil {
-		return DataPartition{}, fmt.Errorf("partition creation is already pending or its authority cannot be reserved: %w", err)
-	}
-	if _, err := pending.WriteString("creation-pending\n"); err != nil {
-		_ = pending.Close()
-		return DataPartition{}, err
-	}
-	if err := pending.Sync(); err != nil {
-		_ = pending.Close()
-		return DataPartition{}, err
-	}
-	if err := pending.Close(); err != nil {
-		return DataPartition{}, err
-	}
-	script := partitionPolicyScript + fmt.Sprintf(`
-$ErrorActionPreference = 'Stop'
-$sources = @(Get-Partition -DriveLetter C -ErrorAction Stop)
-if ($sources.Count -ne 1 -or $sources[0].IsBoot -ne $true) { throw 'Windows source partition is missing or ambiguous' }
-$c = $sources[0]
-$originalSourceGuid = Convert-WootcPartitionGuid $c.Guid
-$disks = @(Get-Disk -Number $c.DiskNumber -ErrorAction Stop)
-if ($disks.Count -ne 1 -or $disks[0].PartitionStyle -ne 'GPT') { throw 'Windows source GPT disk is missing or ambiguous' }
-$originalDiskGuid = Convert-WootcPartitionGuid $disks[0].Guid
-$bl = Get-BitLockerVolume -MountPoint 'C:' -ErrorAction SilentlyContinue
-if ($bl -and $bl.ProtectionStatus -eq 'On') { Suspend-BitLocker -MountPoint 'C:' -RebootCount 1 | Out-Null }
-$supported = Get-PartitionSupportedSize -DriveLetter C
-$shrinkBytes = %dGB
-$target = $supported.SizeMax - $shrinkBytes
-if ($target -lt $supported.SizeMin) { throw 'Not enough free space on C: to shrink by the requested amount' }
-Resize-Partition -DriveLetter C -Size $target
-$np = New-Partition -DiskNumber $c.DiskNumber -UseMaximumSize -AssignDriveLetter
-$createdGuid = Convert-WootcPartitionGuid $np.Guid
-Format-Volume -Partition $np -FileSystem NTFS -NewFileSystemLabel 'wootc-data' -Confirm:$false | Out-Null
-$np = Get-Partition -DiskNumber $c.DiskNumber -PartitionNumber $np.PartitionNumber
-if ((Convert-WootcPartitionGuid $np.Guid) -ne $createdGuid) { throw 'Created partition identity changed during formatting' }
-if ((Convert-WootcPartitionGuid $c.Guid) -ne $originalSourceGuid) { throw 'Original Windows source identity changed' }
-# This is the new, dedicated volume only. Prevent DELETE_CHILD on its root
-# from bypassing the protected ACL on the installer directory below it.
-$volumeRoot = "$($np.DriveLetter):" + [IO.Path]::DirectorySeparatorChar
-$acl = New-Object System.Security.AccessControl.DirectorySecurity
-$acl.SetSecurityDescriptorSddlForm('O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)')
-Set-Acl -LiteralPath $volumeRoot -AclObject $acl
-$receipt = New-WootcPartitionCreationReceipt -CreatedPartition $np -SourcePartition $c -SourceDiskGuid $originalDiskGuid
-[pscustomobject]@{letter=[string]$np.DriveLetter;receipt=$receipt} | ConvertTo-Json -Compress`, sizeGB)
-
-	changed(HostChangeDisk)
-	out, err := runPowerShellOutput(script)
-	if err != nil {
-		return DataPartition{}, fmt.Errorf("create data partition: %w (output: %s)", err, strings.TrimSpace(out))
-	}
-	var result struct {
-		Letter  string                  `json:"letter"`
-		Receipt StoragePartitionReceipt `json:"receipt"`
-	}
-	// The JSON is the last line: a warning line before it must not hide it.
-	if err := json.Unmarshal([]byte(lastNonEmptyLine(out)), &result); err != nil {
-		return DataPartition{}, fmt.Errorf("created partition ownership was not returned; pending receipt retained: %w", err)
-	}
-	if len(result.Letter) != 1 || result.Letter[0] < 'A' || result.Letter[0] > 'Z' || result.Letter == "C" {
-		return DataPartition{}, fmt.Errorf("created partition lacks a valid dedicated drive letter")
-	}
-	if err := persistNewStoragePartitionReceipt(receiptPath, result.Receipt); err != nil {
-		return DataPartition{}, fmt.Errorf("partition created but ownership persistence failed; partition preserved: %w", err)
-	}
-	if err := os.Remove(pendingPath); err != nil {
-		return DataPartition{}, fmt.Errorf("creation receipt saved but pending marker cleanup failed: %w", err)
-	}
-	return DataPartition{Letter: result.Letter, Label: "wootc-data", FreeGB: float64(result.Receipt.SizeBytes) / (1024 * 1024 * 1024), Encrypted: false}, nil
+	return createDataPartitionWith(receiptPath, func() (string, error) {
+		out, err := runPowerShellOutput(partitionPolicyScript + "\n" + dataPartitionPolicyScript + "\n" +
+			fmt.Sprintf("New-WootcDataPartition -ShrinkBytes %d", uint64(sizeGB)<<30))
+		var result struct {
+			RolledBack bool `json:"rolledBack"`
+		}
+		if err != nil || json.Unmarshal([]byte(lastNonEmptyLine(out)), &result) != nil || !result.RolledBack {
+			changed(HostChangeDisk)
+		}
+		return out, err
+	})
 }
 
 // removePartitionAndExtendC deletes the wootc data partition and grows C:

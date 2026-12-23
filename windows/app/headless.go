@@ -185,6 +185,12 @@ func headlessInstall(args []string) int {
 		fs.Usage()
 		return 2
 	}
+	// headless bypasses StartInstall and its plan check. useradd would refuse
+	// this name only after the download and the restart (#623).
+	if !validLinuxUsername(cfg.Username) {
+		fmt.Fprintf(os.Stderr, "install: -username must be %s\n", linuxUsernameRule)
+		return 2
+	}
 	diskSizeSet := false
 	fs.Visit(func(f *flag.Flag) { diskSizeSet = diskSizeSet || f.Name == "disk-size" })
 	catalog := func() ([]Image, error) { return policyCatalogAt(wootcDir()) }

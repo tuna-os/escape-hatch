@@ -1385,6 +1385,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         MaintenancePanel.Visibility = view is null ? Visibility.Collapsed : Visibility.Visible;
         if (view is null) return;
         MaintenanceLines.Children.Clear();
+        MaintenanceTechnicalLines.Children.Clear();
         foreach (var line in view.Lines)
         {
             if (line.ReadOnlyValue)
@@ -1405,8 +1406,9 @@ public sealed partial class MainWindow : Window, IE2EDriveView
             if (line.Id is "ManageTitle" or "RecoveryTitle" or "ResumeTitle") { block.Style = TextStyle("SubtitleTextBlockStyle"); AutomationProperties.SetHeadingLevel(block, AutomationHeadingLevel.Level2); }
             else if (line.Id is "ManageCardTitle" or "ManageInstalledTitle" or "RecoverySafe" or "RecoveryBootState") block.Style = TextStyle("BodyStrongTextBlockStyle");
             AutomationProperties.SetAutomationId(block, line.Id);
-            MaintenanceLines.Children.Add(block);
+            (line.Technical ? MaintenanceTechnicalLines : MaintenanceLines).Children.Add(block);
         }
+        Show(MaintenanceTechnical, MaintenanceTechnicalLines.Children.Count != 0);
         var info = maintenanceGate?.Info;
         DeleteLinuxData.Visibility = view.OfferDeleteData ? Visibility.Visible : Visibility.Collapsed;
         DeleteLinuxData.Content = $"{MaintenanceText.DeleteData}\n{MaintenanceText.DeleteDataDetail}";
@@ -1452,9 +1454,10 @@ public sealed partial class MainWindow : Window, IE2EDriveView
             case "ReadInstallation":
                 await OpenMaintenanceAsync();
                 return false;
-            case "ContinueSetup":
-                // Windows started before the first boot (#270): one click
-                // reads the installation and restarts into it.
+            case "ContinueSetup" or "RemoveLinux":
+                // One click reads the installation, then restarts into it
+                // when Windows started before the first boot (#270), or asks
+                // for the removal confirmation below (#602).
                 if (maintenanceGate?.State != MaintenanceGateState.Observed && !await OpenMaintenanceAsync()) return false;
                 break;
         }
@@ -1591,7 +1594,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     private static void Show(UIElement element, bool shown) => element.Visibility = shown ? Visibility.Visible : Visibility.Collapsed;
 
     private readonly bool vmOptedIn = VMScreen.OptedIn(Environment.GetEnvironmentVariable(VMScreen.OptInVariable));
-    private bool VMShown => VMScreen.Shown(vmOptedIn, controller.Connection, shownPage);
+    private bool VMShown => VMScreen.Shown(vmOptedIn, controller.Connection, shownPage, controller.Route);
 
     // One page at a time (MigrateFlow.Page).
     private void RenderPage()

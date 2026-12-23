@@ -180,6 +180,9 @@
       <TextBlock x:Name="InstallRecoveryText" Visibility="Collapsed" AutomationProperties.AutomationId="InstallRecovery" TextWrapping="Wrap" />
       <StackPanel x:Name="MaintenancePanel" Visibility="Collapsed" Spacing="12" AutomationProperties.AutomationId="MaintenancePanel">
         <StackPanel x:Name="MaintenanceLines" Spacing="8" />
+        <Expander x:Name="MaintenanceTechnical" Header="Technical details" Visibility="Collapsed" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" AutomationProperties.Name="Technical details" AutomationProperties.AutomationId="MaintenanceTechnical">
+          <StackPanel x:Name="MaintenanceTechnicalLines" Spacing="8" />
+        </Expander>
         <CheckBox x:Name="DeleteLinuxData" Visibility="Collapsed" AutomationProperties.AutomationId="DeleteLinuxData" />
         <CheckBox x:Name="GiveSpaceBack" Visibility="Collapsed" AutomationProperties.AutomationId="GiveSpaceBack" />
         <TextBlock x:Name="MaintenanceStatus" TextWrapping="Wrap" AutomationProperties.AutomationId="MaintenanceStatus" />
@@ -187,7 +190,7 @@
       </StackPanel>
     </StackPanel>
 
-    <!-- Linux in a window: unproven, so only after an opt-in (VMScreen.Shown), on the review and manage pages. -->
+    <!-- Linux in a window: unproven, so only after an opt-in (VMScreen.Shown), on the review page and for an existing installation. -->
     <StackPanel x:Name="VMPanel" Visibility="Collapsed" Spacing="12" AutomationProperties.AutomationId="VMPanel">
       <StackPanel x:Name="VMLines" Spacing="8" />
       <ProgressBar x:Name="VMProgressBar" Minimum="0" Maximum="100" Visibility="Collapsed" AutomationProperties.Name="Linux window progress" AutomationProperties.AutomationId="VMProgressBar" />

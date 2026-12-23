@@ -360,7 +360,8 @@ public static class MaintenanceText
     };
 }
 
-public sealed record MaintenanceLine(string Id, string Text, bool ReadOnlyValue = false);
+// Technical: for a report, not for the choice on the screen; it shows behind an expander.
+public sealed record MaintenanceLine(string Id, string Text, bool ReadOnlyValue = false, bool Technical = false);
 public sealed record MaintenanceButton(string Id, string Label, bool Enabled);
 public sealed record MaintenanceView(IReadOnlyList<MaintenanceLine> Lines, IReadOnlyList<MaintenanceButton> Buttons, bool OfferDeleteData, bool OfferPartition, string Status);
 
@@ -368,7 +369,8 @@ public sealed record MaintenanceView(IReadOnlyList<MaintenanceLine> Lines, IRead
 // snapshot and the maintenance session. The legacy screens read the
 // installation at launch; here every action needs the install session, so
 // the details appear once that session has read them, and actions are
-// enabled only while it is open.
+// enabled only while it is open. Continue and the Recovery screen's Remove
+// open it themselves.
 public static class MaintenanceScreen
 {
     public const string ReadDetails = "Read installation details";
@@ -474,17 +476,19 @@ public static class MaintenanceScreen
                 if (!string.IsNullOrEmpty(failed.Error)) { lines.Add(new("RecoveryError", MaintenanceText.RecoveryError(failed.Error))); details = true; }
             }
             else if (!string.IsNullOrEmpty(verdict?.Phase)) { lines.Add(new("RecoveryStage", MaintenanceText.Stage(verdict.Phase))); details = true; }
-            if (verdict?.LogTail is { Count: > 0 }) { lines.Add(new("RecoveryLogDetails", MaintenanceText.LogDetails)); lines.Add(new("RecoveryLog", MaintenanceText.LogTail(verdict))); details = true; }
+            if (verdict?.LogTail is { Count: > 0 }) { lines.Add(new("RecoveryLogDetails", MaintenanceText.LogDetails, Technical: true)); lines.Add(new("RecoveryLog", MaintenanceText.LogTail(verdict), Technical: true)); details = true; }
             if (!details) lines.Add(new("RecoveryNoDetails", MaintenanceText.NoDetails));
             if (boot is not null) lines.Add(new("RecoveryBootState", MaintenanceText.BootState(boot.BootState, brand)));
             else if (state == MaintenanceGateState.Opening) lines.Add(new("RecoveryBootState", MaintenanceText.CheckingBoot));
             if (boot is not null)
             {
                 var bootLines = MaintenanceText.BootLines(boot);
-                for (int index = 0; index < bootLines.Count; index++) lines.Add(new($"RecoveryBootLine{index}", bootLines[index]));
+                for (int index = 0; index < bootLines.Count; index++) lines.Add(new($"RecoveryBootLine{index}", bootLines[index], Technical: true));
             }
             buttons.Add(new("ReadInstallation", ReadDetails, readable));
-            buttons.Add(new("RemoveLinux", MaintenanceText.Remove(brand), open));
+            // One click: the button opens the install session itself when it is
+            // not open yet, then asks for the confirmation (#602).
+            buttons.Add(new("RemoveLinux", MaintenanceText.Remove(brand), readable || open));
             buttons.Add(new("KeepWindowsOnly", MaintenanceText.KeepWindows, open && MaintenanceText.CanRestoreWindows(boot)));
             buttons.Add(new("RepairBoot", MaintenanceText.RepairBoot, open && MaintenanceText.CanRepairBoot(boot)));
             // The engine admits Try again only for a recorded attempt; the button mirrors it.

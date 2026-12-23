@@ -115,3 +115,12 @@ func TestOnlyAForeignUninstallEntryIsReportedAsKept(t *testing.T) {
 		t.Errorf("the kept entry is not named: %q", notice)
 	}
 }
+
+// #602: the person reads this before anything is downloaded, so it has to
+// name the key in the form that Registry Editor accepts.
+func TestABlockingUninstallEntryIsNamedForRegistryEditor(t *testing.T) {
+	message := blockingUninstallEntryMessage(`HKLM:\synthetic\key`)
+	if !strings.Contains(message, `HKLM\synthetic\key`) {
+		t.Errorf("the blocking entry is not named: %q", message)
+	}
+}

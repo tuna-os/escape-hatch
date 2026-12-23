@@ -96,6 +96,9 @@ jobs:
 
       - name: Install podman
         run: |
+          # Nothing here comes from the runner's Microsoft sources: an outage there
+          # must not fail the update.
+          sudo find /etc/apt/sources.list.d -type f -exec grep -qF packages.microsoft.com {} \; -delete
           sudo apt-get update -qq && sudo apt-get install -y -qq podman
       - uses: $/windows/.github/actions/podman-runtime
 
@@ -249,7 +252,11 @@ jobs:
       - uses: actions/setup-go@v7.1.0
         with: {go-version: '1.27', cache: false}
       - name: Install native fast-tier fixture dependencies
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq bats rsync qemu-system-common qemu-system-gui binutils
+        run: |
+          # Nothing here comes from the runner's Microsoft sources: an outage there
+          # must not fail the update.
+          sudo find /etc/apt/sources.list.d -type f -exec grep -qF packages.microsoft.com {} \; -delete
+          sudo apt-get update -qq && sudo apt-get install -y -qq bats rsync qemu-system-common qemu-system-gui binutils
       - name: Fetch coverage comparison base
         if: github.event_name == 'pull_request'
         env:
@@ -319,10 +326,11 @@ jobs:
       - name: Validate PowerShell policy and execute mocked storage controls
         shell: powershell
         run: |
-          & ./tests/lint-ps1.ps1 -Files @('app/partition-policy.ps1', 'app/partition-policy.tests.ps1', 'app/partition-policy-linux-room.ps1', 'app/partition-policy-linux-room.tests.ps1')
+          & ./tests/lint-ps1.ps1 -Files @('app/partition-policy.ps1', 'app/partition-policy.tests.ps1', 'app/partition-policy-linux-room.ps1', 'app/partition-policy-linux-room.tests.ps1', 'app/partition-policy-data-volume.ps1', 'app/partition-policy-data-volume.tests.ps1')
           if ($LASTEXITCODE -ne 0) { throw 'PowerShell policy lint failed' }
           & ./app/partition-policy.tests.ps1
           & ./app/partition-policy-linux-room.tests.ps1
+          & ./app/partition-policy-data-volume.tests.ps1
 
   release-first-run-unit:
     name: Windows release first-run script (mocked)
