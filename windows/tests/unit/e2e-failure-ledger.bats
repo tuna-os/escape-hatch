@@ -90,9 +90,74 @@ setup() {
     # Treating that as fatal would trade the old false green for a false red.
     grep -q 'warn "Passthrough: mount errors in boot output' "$E2E"
     # Only unrecoverable conditions may fail.
-    grep -q 'fail "Passthrough: unrecoverable errors detected in boot output:"' "$E2E"
+    grep -q 'fail "Passthrough: unrecoverable errors detected in boot output:' "$E2E"
     run grep -c 'grep -qiE "Kernel panic - not syncing|kernel BUG at|ntfs3\.\*refus"' "$E2E"
     [ "$output" -ge 1 ]
+}
+
+# Runs the fatal-error branch of run-e2e.sh itself on the serial text $1, under
+# the options and the ERR trap of the runner.
+passthrough_fatal_check() {
+    sed -n '/^if echo "\$PASSTHROUGH_MARKERS" | grep -qiE "Kernel panic/,/^elif /p' "$E2E" \
+        | sed '$s/.*/fi/' > "$BATS_TEST_TMPDIR/check.sh"
+    [ "$(wc -l < "$BATS_TEST_TMPDIR/check.sh")" -gt 3 ]
+    (
+        set -Eeuo pipefail
+        trap 'echo "ABORTED: $BASH_COMMAND"' ERR
+        PASSTHROUGH_MARKERS="$1"
+        source "$BATS_TEST_TMPDIR/check.sh"
+        echo "OK=$PASSTHROUGH_OK"
+    )
+}
+
+@test "the passthrough failure names the first matching boot line, clean and capped" {
+    local serial long entry
+    long=$(printf 'x%.0s' {1..500})
+    serial=$(printf 'line %s\n' {1..100})
+    serial+=$'\n\e[1;31m[   12.5]\e[0m Kernel panic - not syncing: \x01first\xff '"$long"$'\r\n'
+    serial+=$(printf 'after %s\n' {1..100})
+    serial+=$'\nkernel BUG at second\r\n'
+    run passthrough_fatal_check "$serial"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"OK=false"* ]]
+    [[ "$output" != *ABORTED* ]]
+    [ "$(wc -l < "$LEDGER")" -eq 1 ]
+    entry=$(cat "$LEDGER")
+    [[ "$entry" == *"boot output: [   12.5] Kernel panic - not syncing: first xxx"* ]]
+    [[ "$entry" != *second* ]]
+    ! LC_ALL=C grep -q '[^ -~]' "$LEDGER"
+    entry="${entry#*boot output: }"
+    [ "${#entry}" -le 203 ]
+    # The log has every matching line and some lines around the first one.
+    [[ "$output" == *"kernel BUG at second"* ]]
+    [[ "$output" == *"line 100"* ]]
+    [[ "$output" == *"after 1"* ]]
+    [[ "$output" != *"line 50"* ]]
+    [[ "$output" != *"after 50"* ]]
+    [ "${#lines[@]}" -le 50 ]
+}
+
+@test "the excerpt shows the match when it is far into a long serial line" {
+    run passthrough_fatal_check "$(printf 'y%.0s' {1..900}) kernel BUG at fs/inode.c:1"
+    [[ "$output" == *"OK=false"* ]]
+    grep -q 'kernel BUG at fs/inode.c:1' "$LEDGER"
+    [ "$(wc -c < "$LEDGER")" -le 300 ]
+}
+
+@test "a large boot output does not abort the passthrough excerpt" {
+    # The match is last: grep -q in the check reads all of the text first.
+    run passthrough_fatal_check "$(seq 1 60000)"$'\nntfs3: volume is dirty, refusing\n'
+    [ "$status" -eq 0 ]
+    [[ "$output" != *ABORTED* ]]
+    grep -q 'ntfs3: volume is dirty, refusing' "$LEDGER"
+}
+
+@test "the serial helpers survive a text without a match" {
+    run bash -c 'set -Eeuo pipefail; trap "echo ABORTED" ERR; source "$1"
+        x=$(wootc_serial_excerpt "healthy boot" "kernel BUG at"); wootc_serial_matches "healthy boot" "kernel BUG at"; echo "[$x]"' _ \
+        "$REPO_ROOT/tests/e2e/lib/result-runner.sh"
+    [ "$status" -eq 0 ]
+    [ "$output" = "[]" ]
 }
 
 @test "a drm_panic handler registration is not a kernel panic" {

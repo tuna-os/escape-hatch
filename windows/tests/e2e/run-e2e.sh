@@ -603,6 +603,9 @@ mkdir -p "$ARTIFACT_DIR"
 cp -- "$WOOTC_RESULT_LEDGER" "$ARTIFACT_DIR/results.jsonl"
 WOOTC_RESULT_LEDGER="$ARTIFACT_DIR/results.jsonl"
 export WOOTC_RESULT_LEDGER
+# The MSIX checklist results for the failure annotation (msix_record, lib/msix.sh).
+WOOTC_MSIX_CHECKLIST="$ARTIFACT_DIR/msix-checklist.txt"
+rm -f -- "$WOOTC_MSIX_CHECKLIST" || WOOTC_MSIX_CHECKLIST=""
 
 # ── artifact retention ──────────────────────────────────────────────────────
 # Each run writes a full artifact set — container logs, screenshots, video, a
@@ -5580,8 +5583,9 @@ fi
 # moment failures became binding (fedora-gnome/kde/niri, run 30230608430).
 # A kernel panic announces itself as "Kernel panic - not syncing".
 if echo "$PASSTHROUGH_MARKERS" | grep -qiE "Kernel panic - not syncing|kernel BUG at|ntfs3.*refus"; then
-    fail "Passthrough: unrecoverable errors detected in boot output:"
-    echo "$PASSTHROUGH_MARKERS" | grep -iE "Kernel panic - not syncing|kernel BUG at|ntfs3.*refus"
+    _fatal_re="Kernel panic - not syncing|kernel BUG at|ntfs3.*refus"
+    fail "Passthrough: unrecoverable errors detected in boot output: $(wootc_serial_excerpt "$PASSTHROUGH_MARKERS" "$_fatal_re")"
+    wootc_serial_matches "$PASSTHROUGH_MARKERS" "$_fatal_re"
     PASSTHROUGH_OK=false
 elif echo "$PASSTHROUGH_MARKERS" | grep -qiE "failed.*host|host.*failed|ntfs3.*error"; then
     warn "Passthrough: mount errors in boot output (a fallback may have recovered these):"
