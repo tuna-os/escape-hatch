@@ -94,28 +94,44 @@ a commit that is not the head of `main`.
 Nothing in `bootc-migrate-release.yml`. The gate is `required-checks` in `bootc-migrate-ci.yml`, and
 every other gate feeds into it, the `e2e` job included. On a pull request it
 reports as `bootc-migrate-ci / required-checks`, after CI and the pull
-request's round-robin slice of the gating E2E cells. The nightly run covers
-the full matrix.
+request's round-robin slice of the gating E2E cells. A pull request from a
+fork skips the E2E cells, and a skipped `e2e` job passes. Each nightly run
+covers alternate cells of the matrix, so every cell runs every other night.
+Only a manual dispatch runs every cell at once.
 
 `main` does not require that check today. The repository requires no status
 check, and the organization ruleset blocks only deletion and force pushes. A
-pull request with a red `required-checks` can merge, so look at it on the head
-commit before you merge a version bump. If the owner adds a required check,
-the context to require is `required-checks` in `.github/workflows/pr.yml`,
-which fails when `bootc-migrate-ci` fails. `docs/testing.md` records the incident
-that established the "everything feeds required-checks" rule and the
-round-robin schedule.
+pull request with a red `required-checks` can merge, so look at the result
+reported on its latest commit before you merge a version bump. If the owner
+adds a required check, the context to require is `required-checks` in
+`.github/workflows/pr.yml`, which fails when `bootc-migrate-ci` fails.
+`docs/testing.md` records the incident that established the "everything feeds
+required-checks" rule and the round-robin schedule.
 
 Two consequences worth knowing:
 
-- A **direct push to `main`** that bypasses a pull request bypasses the gate
-  entirely, and if it carries a version bump it releases. Don't do that.
-- The commit that gets released is the **squashed merge commit**, not the pull
-  request head that E2E actually ran on. Those are identical in content unless
-  `main` moved between the E2E run and the merge. Closing that window is what
-  the merge queue in `docs/testing.md`'s "Gaps / next automation" is for; it is
-  the one respect in which this is weaker than a human tagging a commit whose
-  own E2E run they had watched go green.
+- A **direct push to `main`** gets no CI before it lands. The push then starts
+  `bootc-migrate-ci.yml`, with a round-robin slice of the gating E2E cells, and
+  `bootc-migrate-release.yml` as two independent runs. The release run does not
+  wait for the CI run. If the push carries a version bump and the release
+  builds succeed, it releases even when CI later goes red. Don't do that.
+- The commit that gets released is the **squashed merge commit**, which no
+  pull request run has tested. GitHub shows the checks on the pull request
+  head, but CI and E2E do not check out that head either. They check out the
+  pull request's merge ref (`refs/pull/<number>/merge`), a temporary commit
+  that merges the head into `main` as it was when the run was triggered. The
+  squashed commit has the same content as that test merge only if neither the
+  head nor `main` moved after the run was triggered. CI runs on the squashed
+  commit itself only in the post-landing push run described above, so a red
+  result there cannot stop the release.
+
+A merge queue does not close that window as the workflows stand. Neither
+`bootc-migrate-ci.yml` nor `pr.yml` has a `merge_group` trigger, so neither
+runs on a queued commit. Before the queue could validate the commit that
+lands, `pr.yml` would need that trigger, its `bootc-migrate-ci` job would have
+to run for the event, and `scripts/select_e2e.py`, which rejects the event
+today, would have to pick cells for it. Until then, check the E2E matrix
+yourself as described below.
 
 `bootc-migrate-release.yml` deliberately does not re-check CI or E2E itself. A second gate
 would have to wait for the same multi-hour matrix the `e2e` job already runs
@@ -130,10 +146,13 @@ they are red (see "What gates a release"), so check them yourself. Items 4 and 5
 check can tell whether the changelog describes what is about to ship.
 
 1. `just check` — clippy, rustfmt, unit tests, shellcheck. *(CI: `validate`.)*
-2. The **E2E matrix green on the commit being merged.** CI runs a round-robin
-   slice of the gating cells; before a version bump, dispatch
-   `E2E Migration Tests` on `main` (or check the latest nightly run) so every
-   cell is green on the commit being released. *(CI: `e2e`.)*
+2. The **E2E matrix green on the content being merged.** CI runs only a
+   round-robin slice of the gating cells, and a nightly run only half the
+   matrix. Before you merge a version bump, bring its branch up to date with
+   `main` and dispatch `E2E Migration Tests` on that branch. A dispatch runs
+   every cell on the branch head, which has the content of the squashed commit
+   as long as neither the branch nor `main` moves before the merge.
+   *(CI: `e2e`, the slice only.)*
 3. `cargo deny check advisories bans sources licenses` clean. Run
    `cargo update` first — a stale registry index silently hides yanked
    crates, which is exactly how a yanked `chacha20` sat in the lockfile
