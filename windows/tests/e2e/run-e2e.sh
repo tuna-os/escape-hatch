@@ -6012,6 +6012,11 @@ if [ "${RUN_PHASE3:-false}" = true ]; then
     fi
 
 else
+    # The user step for kernel lockdown (#735). It restarts Linux once more, so
+    # it comes after every check of the first boot, also when one of them failed.
+    if [ "${WOOTC_E2E_ANTICHEAT:-0}" = 1 ]; then
+        anticheat_set_kargs_observe "$IMAGE_REF" "$FIRSTBOOT_SETTLED" phase2_monitor_reset
+    fi
     step "Rebooting Phase 2 Linux and verifying return to Windows..."
     # A guest-exec RPC accepting the request only proves a process SPAWNED —
     # not that the guest rebooted. On bonito the request was accepted and
@@ -6033,7 +6038,10 @@ else
     # agent. A timeout of 5s or less keeps the request to a single attempt,
     # and guest-exec spawns asynchronously, so the request lands
     # whether or not we linger for an exit status we never read.
-    WOOTC_QGA_CALL_TIMEOUT=5 qga_call exec /bin/sh -c 'systemctl reboot || systemctl reboot -ff' 2>/dev/null || true
+    # Windows may already be back from the restart of the lockdown step.
+    if [ "$ANTICHEAT_GUEST_OS" != windows ]; then
+        WOOTC_QGA_CALL_TIMEOUT=5 qga_call exec /bin/sh -c 'systemctl reboot || systemctl reboot -ff' 2>/dev/null || true
+    fi
     # "An agent answers" is NOT "Phase 2 is still up" — guest-ping answers for
     # whoever is home, and after this reboot that is increasingly Windows. The
     # old loop only looked for the ping to FAIL, so a Windows that returned

@@ -189,7 +189,11 @@ on both boots can mean that the menu on the Windows ESP is stale.
 - `compose.yml` gives the VM no virtual IOMMU, so expect the IOMMU check to
   fail here on any install. A failure of that check says nothing about the app.
 - The check needs kernel arguments that Bazzite does not set by default
-  (`ujust check-anticheat --set-kargs`). This lane does not set them.
+  (`ujust check-anticheat --set-kargs`). `anticheat.txt` is the record of the
+  default install, without them. The lane sets them later and keeps a second
+  record: see [the user step](#the-user-step-for-lockdown-and-kexec).
+- CI also shows `efi_secureboot`, `sb_state`, `lockdown` and whether the command
+  line has `lockdown=integrity` as one notice, "EAC v2 guest state".
 
 ### Kernel lockdown is `none` (#735)
 
@@ -207,7 +211,8 @@ install was run on the same firmware, so that comparison is **unproven**.
 
 The failure of run 51341273492 fits this. When `mokutil` does not report Secure
 Boot as on, the recipe adds "Set up Secure Boot first" to that failure, and the
-text quoted in #735 does not have it. The record now has the direct evidence,
+text quoted in #735 does not have it. Run 51415428875 repeated the lockdown
+failure, also without that note. The record now has the direct evidence,
 before the output of the recipe:
 
 | Record | Meaning |
@@ -259,6 +264,27 @@ failed, and it is an Escape Hatch bug. `tests/unit/test_esp_chain_refresh.py`
 covers the copy with a fixture. No run has done this step yet, so it is
 **unproven** on an installed system. `ujust check-anticheat --unset-kargs`
 removes the arguments.
+
+The `bazzite-anticheat` lane takes this step after its other Linux checks. It
+sets the arguments, points the next boot at Linux (the next boot is Windows
+otherwise), restarts with a normal shutdown and runs the check again. The record
+is `anticheat-set-kargs.txt`, beside `anticheat.txt` in the artifact and in the
+run's summary. It has the output of the recipe, the arguments, the state after
+the restart, and the `wootc-esp-sync` journal of the boot before it. Its last
+line is `set_kargs_verdict=`, which CI also shows as an annotation:
+
+| Verdict | Meaning |
+|---|---|
+| `lockdown_on` | `lockdown=integrity` is in `/proc/cmdline` and integrity mode is active. The user step works. |
+| `karg_lost` | The argument is in `rpm-ostree kargs` but not in `/proc/cmdline`. This is an Escape Hatch bug: read the journal in the record. |
+| `karg_ignored` | The argument is in `/proc/cmdline`, but integrity mode is not active. |
+| `not_observed` | No result. The `reason=` line says why. |
+
+The lane takes the step only when the first boot settled and the first check was
+complete with Secure Boot on. It does not restart when the argument was not set.
+No verdict here fails the run or changes the verdict of `anticheat.txt`. If the
+new boot stops in emergency mode, the lane resets the VM to get Windows back. The
+record then has `guest_reset=yes`, and the verdict is `not_observed`.
 
 See the repository-root [HANDOFF.md](../../HANDOFF.md) for the QGA migration
 design, package cache details, and troubleshooting evidence.
