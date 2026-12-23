@@ -1109,6 +1109,11 @@ def expected_filesystem(source_ref):
     return 'XFS' if name in EL10_VARIANTS else 'btrfs'
 
 
+def _read_text(text):
+    """repr of OCR text for a refusal message, bounded so a noisy crop cannot flood it."""
+    return repr(text if len(text) <= 120 else text[:120] + '…')
+
+
 def verify_summary_cards(cards, mode, source_ref, target_disk=TARGET_DISK):
     """Exactly associate every destructive choice with the bound media source."""
     if (mode not in ('plain', 'luks')
@@ -1122,7 +1127,8 @@ def verify_summary_cards(cards, mode, source_ref, target_disk=TARGET_DISK):
     for label, value in expected.items():
         rows = cards[label]
         if len(rows) != 2:
-            raise Unverified('summary card has absent or ambiguous rows')
+            raise Unverified(f'summary card has absent or ambiguous rows: card {label!r}, '
+                             f'read [{", ".join(_read_text(text) for text, _ in rows)}]')
         title, subtitle = rows
         # Pantheon's font draws "rn" so close together that OCR reads "m"
         # (run 43605675939: "gumard:pantheon" for "gurnard:pantheon").
@@ -1130,7 +1136,9 @@ def verify_summary_cards(cards, mode, source_ref, target_disk=TARGET_DISK):
         if (' '.join(title[0].split()) != label
                 or (read not in (value, value.replace('rn', 'm'))
                     and not _slash_misread(value).fullmatch(read))):
-            raise Unverified('summary card does not exactly match the intended target or encryption')
+            raise Unverified('summary card does not exactly match the intended target or encryption: '
+                             f'card {label!r}, read title {_read_text(title[0])}, '
+                             f'read value {_read_text(subtitle[0])}, expected {value!r}')
         a, b = title[1], subtitle[1]
         if not (all(len(box) == 4 and 0 <= box[0] < box[2] <= 1680
                     and 0 <= box[1] < box[3] <= 135 for box in (a, b))

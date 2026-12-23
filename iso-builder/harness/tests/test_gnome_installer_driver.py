@@ -878,6 +878,70 @@ def test_summary_card_negatives_fail_closed(mode, change):
         driver.verify_summary_cards(cards, mode, SOURCE_REF)
 
 
+CARD_VALUES = [('Target disk', '/dev/vda (64 GiB)'), ('Filesystem', 'XFS'),
+               ('Encryption', 'No encryption'), ('Image', SOURCE_REF)]
+
+
+def refused_cards(cards):
+    with pytest.raises(driver.Unverified) as refusal:
+        driver.verify_summary_cards(cards, 'plain', SOURCE_REF)
+    return str(refusal.value)
+
+
+@pytest.mark.parametrize('label,expected', CARD_VALUES)
+def test_wrong_card_value_is_refused_with_what_was_read_and_expected(label, expected):
+    cards = measured_cards()
+    cards[label][1] = ('Other value', cards[label][1][1])
+    error = refused_cards(cards)
+    assert label in error and repr('Other value') in error and repr(expected) in error
+    assert not any(other in error for other, _ in CARD_VALUES if other != label)
+
+
+@pytest.mark.parametrize('label,expected', CARD_VALUES)
+def test_wrong_card_title_is_refused_and_still_names_the_card(label, expected):
+    cards = measured_cards()
+    cards[label][0] = ('Misread', cards[label][0][1])
+    error = refused_cards(cards)
+    assert label in error and repr('Misread') in error and repr(expected) in error
+
+
+@pytest.mark.parametrize('label', [label for label, _ in CARD_VALUES])
+@pytest.mark.parametrize('texts', [[], ['Lone row'], ['First row', 'Second row', 'Third row']])
+def test_wrong_card_row_count_is_refused_and_names_the_card(label, texts):
+    cards = measured_cards()
+    cards[label] = [(text, (13, 14, 200, 45)) for text in texts]
+    error = refused_cards(cards)
+    assert label in error and all(repr(text) in error for text in texts)
+
+
+@pytest.mark.parametrize('rows', [1, 2])
+def test_card_text_in_a_refusal_is_bounded(rows):
+    cards = measured_cards()
+    cards['Image'] = [('x'*5000, (13, 14, 200, 45))] * rows
+    assert 'x'*100 in refused_cards(cards)
+    assert len(refused_cards(cards)) < 500
+
+
+def test_luks_card_mismatch_is_reported_without_the_passphrase_or_an_install(tmp_path, capsys):
+    screens = walk_screens('luks')
+    # The pages after the first encryption page follow typed input: private frames.
+    for screen in screens[2:5]:
+        screen.lines.append('test-only-passphrase')
+    summary = next(screen for screen in screens if screen.state == 'summary')
+    cards = measured_cards('luks')
+    cards['Filesystem'][1] = ('Other value', cards['Filesystem'][1][1])
+    summary.summary_cards = lambda: cards
+    rc, result, events = execute(tmp_path, screens, 'luks')
+    output = capsys.readouterr().out
+    assert rc == 1 and sum(event[0] == 'type' for event in events) == 2
+    for report in (result['error'], output):
+        assert 'Filesystem' in report and repr('Other value') in report and repr('XFS') in report
+    assert 'test-only-passphrase' not in json.dumps(result) + output
+    assert not result['submit_attempted'] and not result['submitted']
+    assert 'submit-install' not in [click['action'] for click in result['clicks']]
+    assert ('capture', 'await-progress') not in events
+
+
 @pytest.mark.parametrize('mode', ['plain', 'luks'])
 def test_summary_warning_and_full_frame_mode_must_agree(mode):
     screen = FakeScreen('summary', mode=mode)
