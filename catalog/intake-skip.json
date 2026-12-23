@@ -11,6 +11,11 @@
       "evidence": "https://github.com/tuna-os/escape-hatch/actions/runs/49812798328",
       "recheck": "2027-03-19"
     },
+    "l0g0ff/kompassos-dx-hwe": {
+      "reason": "The image needs a 70 GB Linux disk, over the 60 GB that a hosted E2E runner can hold beside Windows.",
+      "evidence": "https://github.com/tuna-os/escape-hatch/actions/runs/51371359534",
+      "recheck": "2027-03-23"
+    },
     "secureblue/cosmic-main-hardened": {
       "reason": "The kernel is signed with secureblue's own Secure Boot key (O=secureblue, CN=secureblue secureboot key). The Windows deployer can enroll only the shim/Universal Blue keys, so the probe rejects it as not-offerable.",
       "evidence": "https://github.com/tuna-os/escape-hatch/actions/runs/50256401446",
