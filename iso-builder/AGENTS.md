@@ -57,9 +57,10 @@ deletion and force pushes. A red check does not block a merge, so read the
 results before you merge.
 
 Make `qualification-contract` (`python -m pytest -q tests`, the same as
-`just test`), `native-linux` and `wasm` pass. `native-windows`, `native-macos`
-and `e2e` also run: make them pass too. On a pull request, each job reports as
-`iso-builder-ci / <job>`. Each job also runs only when its paths change (the
+`just test`), `native-linux` and `wasm` pass. `native-windows`, `native-macos`,
+`e2e`, `node-tests` (`just test-node`, which includes the relay suite) and
+`safedrives` (`go vet` and `go test` on each OS) also run: make them pass too.
+On a pull request, each job reports as `iso-builder-ci / <job>`. Each job also runs only when its paths change (the
 `changes` job). A pull request that changes only Markdown, `docs/`,
 `examples/` or `desktop/` runs none of them.
 
@@ -80,7 +81,7 @@ The e2e suite is two tiers:
 `@full` is a **format** proof: size >100 MB and the ISO9660 `CD001` magic at
 sector 16. The **boot** proof is the step chained behind it, which installs
 each ISO with LUKS under QEMU and verifies the installed system reboots
-(tunaOS `scripts/iso-e2e.sh`).
+([`harness/scripts/iso-e2e.sh`](harness/README.md)).
 
 **Expect `full-matrix` to be mostly red, and do not "fix" it by raising
 budgets.** Measurement found two independent engine bugs, not one:
@@ -106,7 +107,8 @@ Renovate-rebase runs and starved the shared macOS/Windows pool
 ## Deploys are automatic on `main`
 
 The `deploy` job publishes **both** `iso.tunaos.org` (`app/`) and
-`relay.tunaos.org` (`worker/`) via wrangler on every push to `main`. A change
+`relay.tunaos.org` (`worker/`) via wrangler on every push to `main`, after
+`node-tests`, `e2e` and `wasm` pass. A change
 to `worker/cors-shim.js` is a production change to the relay every browser
 build depends on.
 
@@ -115,6 +117,7 @@ build depends on.
 ```bash
 cd native && go vet ./... && go test -race ./...   # needs the GUI toolkit headers
 just test                                          # the required qualification-contract check
+just test-harness                                  # the strict harness tests, same check
 cd e2e && npx playwright test --grep-invert @full  # the e2e inspect tier
 ```
 

@@ -68,7 +68,7 @@ func TestGPUSteeringNamesCatalogImages(t *testing.T) {
 	// Aurora is not here: its NVIDIA image is not in the shared catalog yet.
 	for _, ref := range []string{"ghcr.io/projectbluefin/dakota-nvidia:stable", "ghcr.io/ublue-os/bluefin-nvidia-open:stable"} {
 		if !offered[ref] {
-			t.Errorf("GPU steering names %s, which the embedded catalog does not offer", ref)
+			t.Errorf("GPU steering uses %s, which the embedded catalog does not offer", ref)
 		}
 	}
 	for base, nvidia := range nvidiaVariants {
@@ -81,7 +81,7 @@ func TestGPUSteeringNamesCatalogImages(t *testing.T) {
 	}
 	for _, ref := range []string{bazziteNvidiaOpen, bazziteNvidia} {
 		if !offered[ref] {
-			t.Errorf("GPU steering names %s, which the embedded catalog does not offer", ref)
+			t.Errorf("GPU steering uses %s, which the embedded catalog does not offer", ref)
 		}
 		if !isBazziteRef(ref) {
 			t.Errorf("GPU steering names %s, outside the Bazzite repositories it checks (%s)", ref, bazziteRepoPrefix)
@@ -94,26 +94,21 @@ func TestOhioGPUSteering(t *testing.T) {
 	const ohioNvidiaName = "Ohio (NVIDIA)"
 	cases := []struct {
 		name, vendor, device, ref string
-		offered                   bool
-		warn, names               bool
+		warn                      bool
 	}{
-		{"rtx on base image", "10DE", "2684", ohio, true, true, true},
-		{"turing on base image", "10DE", "1F82", ohio, true, true, true},
-		{"rtx on another base tag", "10DE", "2684", "ghcr.io/tuna-os/ohio:testing", true, true, true},
-		// While the catalog holds the NVIDIA image, the warning stays but
-		// must not send anyone to an image the picker does not list.
-		{"rtx on base image, nvidia image held", "10DE", "2684", ohio, false, true, false},
-		{"pascal on base image", "10DE", "1B80", ohio, true, true, false},
-		{"amd on base image", "1002", "73BF", ohio, true, false, false},
-		{"rtx on nvidia image", "10DE", "2684", ohioNvidia, true, false, false},
-		{"pascal on nvidia image", "10DE", "1B80", ohioNvidia, true, true, false},
-		{"nvidia on another tuna image", "10DE", "2684", "ghcr.io/tuna-os/ohio-installer:stable", true, false, false},
+		{"rtx on base image", "10DE", "2684", ohio, true},
+		{"turing on base image", "10DE", "1F82", ohio, true},
+		{"rtx on another base tag", "10DE", "2684", "ghcr.io/tuna-os/ohio:testing", true},
+		{"pascal on base image", "10DE", "1B80", ohio, true},
+		{"amd on base image", "1002", "73BF", ohio, false},
+		{"rtx on nvidia image", "10DE", "2684", ohioNvidia, true},
+		{"pascal on nvidia image", "10DE", "1B80", ohioNvidia, true},
+		{"nvidia on another tuna image", "10DE", "2684", "ghcr.io/tuna-os/ohio-installer:stable", false},
 	}
+	// The picker offers the NVIDIA image, but it starts with the installer's
+	// kernel (#717), so no warning may recommend it.
+	images := []Image{{Name: ohioNvidiaName, ImageRef: ohioNvidia}}
 	for _, c := range cases {
-		var images []Image
-		if c.offered {
-			images = []Image{{Name: ohioNvidiaName, ImageRef: ohioNvidia}}
-		}
 		got := gpuSteeringFindingsFor(gpuHost(c.vendor, c.device), c.ref, images)
 		if (len(got) > 0) != c.warn {
 			t.Errorf("%s: findings = %v, want warn=%v", c.name, got, c.warn)
@@ -122,8 +117,8 @@ func TestOhioGPUSteering(t *testing.T) {
 			if f.Severity != HardwareWarning {
 				t.Errorf("%s: severity %v, want warning", c.name, f.Severity)
 			}
-			if strings.Contains(f.Detail, ohioNvidiaName) != c.names {
-				t.Errorf("%s: names the NVIDIA image = %v, want %v: %s", c.name, !c.names, c.names, f.Detail)
+			if strings.Contains(f.Detail, ohioNvidiaName) {
+				t.Errorf("%s: recommends the NVIDIA image: %s", c.name, f.Detail)
 			}
 		}
 	}
@@ -147,6 +142,8 @@ func TestGPUSteeringActiveBrandCatalog(t *testing.T) {
 		bazziteOpen  = "ghcr.io/ublue-os/bazzite-nvidia-open:stable"
 		bazziteOld   = "ghcr.io/ublue-os/bazzite-nvidia:stable"
 		rtx, pascal  = "2684", "1B80"
+
+		dakotaNvidiaDigest = "ghcr.io/projectbluefin/dakota-nvidia@sha256:f5cf38f679247efefc06eb2b76494148a365e88afad0f33f8fbb2b72ed62647e"
 	)
 	names := []string{"Bluefin (NVIDIA)", "Bluefin Classic (NVIDIA)", "Bazzite (NVIDIA Open)", "Bazzite (NVIDIA Legacy)"}
 	cases := []struct {
@@ -154,7 +151,7 @@ func TestGPUSteeringActiveBrandCatalog(t *testing.T) {
 		warn                             bool
 		names                            string
 	}{
-		{"rtx on bluefin", "wootc", "10DE", rtx, dakota, true, "Bluefin (NVIDIA)"},
+		{"rtx on bluefin", "wootc", "10DE", rtx, dakota, true, ""},
 		{"rtx on bluefin classic", "wootc", "10DE", rtx, bluefin, true, "Bluefin Classic (NVIDIA)"},
 		{"rtx on aurora, nvidia image not in catalog", "wootc", "10DE", rtx, aurora, true, ""},
 		{"rtx on bazzite", "wootc", "10DE", rtx, bazzite, true, "Bazzite (NVIDIA Open)"},
@@ -168,12 +165,19 @@ func TestGPUSteeringActiveBrandCatalog(t *testing.T) {
 		{"pascal on bluefin nvidia", "wootc", "10DE", pascal, dakotaNvidia, true, ""},
 		{"pascal on bluefin classic nvidia", "wootc", "10DE", pascal, bluefinOpen, true, ""},
 		{"pascal on aurora nvidia", "wootc", "10DE", pascal, auroraOpen, true, ""},
-		{"rtx on bluefin nvidia", "wootc", "10DE", rtx, dakotaNvidia, false, ""},
+		// The composefs NVIDIA images start with the installer's kernel (#717):
+		// they get a warning of their own, and no warning recommends them.
+		{"rtx on bluefin nvidia", "wootc", "10DE", rtx, dakotaNvidia, true, ""},
+		{"turing on bluefin nvidia", "wootc", "10DE", "1F82", dakotaNvidia, true, ""},
+		{"rtx on bluefin nvidia by digest", "wootc", "10DE", rtx, dakotaNvidiaDigest, true, ""},
+		{"pascal on bluefin nvidia by digest", "wootc", "10DE", pascal, dakotaNvidiaDigest, true, ""},
+		{"amd on bluefin nvidia", "wootc", "1002", "73BF", dakotaNvidia, false, ""},
 		{"rtx on bluefin classic nvidia", "wootc", "10DE", rtx, bluefinOpen, false, ""},
 		{"amd on bluefin", "wootc", "1002", "73BF", dakota, false, ""},
 		{"amd on aurora", "wootc", "1002", "73BF", aurora, false, ""},
 
-		{"tunaos: rtx on bluefin", "tunaos", "10DE", rtx, dakota, true, "Bluefin (NVIDIA)"},
+		{"tunaos: rtx on bluefin", "tunaos", "10DE", rtx, dakota, true, ""},
+		{"tunaos: rtx on bluefin nvidia", "tunaos", "10DE", rtx, dakotaNvidia, true, ""},
 		{"tunaos: rtx on bluefin classic", "tunaos", "10DE", rtx, bluefin, true, "Bluefin Classic (NVIDIA)"},
 		{"tunaos: rtx on aurora", "tunaos", "10DE", rtx, aurora, true, ""},
 		{"tunaos: rtx on bazzite", "tunaos", "10DE", rtx, bazzite, true, "Bazzite (NVIDIA Open)"},
@@ -207,17 +211,17 @@ func TestGPUSteeringActiveBrandCatalog(t *testing.T) {
 // An organization that allows only some images must not see a suggestion for
 // one that the installer then refuses.
 func TestGPUSteeringRespectsAllowedImages(t *testing.T) {
-	const dakota = "ghcr.io/projectbluefin/dakota:stable"
+	const bluefin = "ghcr.io/ublue-os/bluefin:stable"
 	previous := managedPolicyReader
 	t.Cleanup(func() { managedPolicyReader = previous })
 	managedPolicyReader = func() (ManagedPolicy, error) {
-		return ManagedPolicy{AllowedImages: []string{dakota}}, nil
+		return ManagedPolicy{AllowedImages: []string{bluefin}}, nil
 	}
-	got := gpuSteeringFindings(gpuHost("10DE", "2684"), dakota)
+	got := gpuSteeringFindings(gpuHost("10DE", "2684"), bluefin)
 	if len(got) != 1 {
 		t.Fatalf("findings = %v, want one warning", got)
 	}
-	if strings.Contains(got[0].Detail, "Bluefin (NVIDIA)") {
+	if strings.Contains(got[0].Detail, "Bluefin Classic (NVIDIA)") {
 		t.Errorf("names an image the policy does not allow: %s", got[0].Detail)
 	}
 }

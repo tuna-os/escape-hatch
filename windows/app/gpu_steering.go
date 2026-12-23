@@ -17,6 +17,7 @@ const (
 	bazziteNvidia     = "ghcr.io/ublue-os/bazzite-nvidia:stable"
 	ohioRepo          = "ghcr.io/tuna-os/ohio"
 	ohioNvidiaRepo    = "ghcr.io/tuna-os/ohio-nvidia"
+	dakotaNvidiaRepo  = "ghcr.io/projectbluefin/dakota-nvidia"
 	ohioNvidia        = ohioNvidiaRepo + ":stable"
 	pciVendorNVIDIA   = "10DE"
 	// First NVIDIA PCI device id of the Turing family (RTX 20, GTX 16). The
@@ -87,9 +88,27 @@ func bazziteRefHasOpenDriver(ref string) bool {
 // nvidiaVariants maps an image without an NVIDIA driver to the image of the
 // same system that has one. Each NVIDIA image here needs Turing or newer.
 var nvidiaVariants = map[string]string{
-	"ghcr.io/projectbluefin/dakota:stable": "ghcr.io/projectbluefin/dakota-nvidia:stable",
+	"ghcr.io/projectbluefin/dakota:stable": dakotaNvidiaRepo + ":stable",
 	"ghcr.io/ublue-os/bluefin:stable":      "ghcr.io/ublue-os/bluefin-nvidia-open:stable",
 	"ghcr.io/ublue-os/aurora:stable":       "ghcr.io/ublue-os/aurora-nvidia-open:stable",
+}
+
+// imageRepo is the image ref without its tag or digest.
+func imageRepo(ref string) string {
+	if i := strings.IndexAny(ref, ":@"); i >= 0 {
+		return ref[:i]
+	}
+	return ref
+}
+
+// startsWithInstallerKernel reports whether the image is a composefs NVIDIA
+// image. wootc-cfs-boot starts an installed composefs system with the deployer
+// kernel, not the image's own, and the NVIDIA driver in the image is built for
+// the image's kernel (#717). No warning may recommend such an image. Remove
+// this when the installed system starts its own kernel.
+func startsWithInstallerKernel(ref string) bool {
+	repo := imageRepo(ref)
+	return repo == dakotaNvidiaRepo || repo == ohioNvidiaRepo
 }
 
 // selectableImages lists the images this installer lets the user pick: the
@@ -129,27 +148,32 @@ func nvidiaWarning(subject, detail string) []HardwareFinding {
 
 // variantSteeringFindings warns when a Bluefin, Aurora or Ohio image does not
 // match the NVIDIA GPUs. The base images have no NVIDIA driver; their NVIDIA
-// images need Turing or newer, so an older GPU gets no suggestion.
+// images need Turing or newer, so an older GPU gets no suggestion. The
+// composefs NVIDIA images warn on every NVIDIA GPU and are never suggested.
 func variantSteeringFindings(ids []uint16, imageRef string, selectable []Image) []HardwareFinding {
-	repo, _, _ := strings.Cut(imageRef, ":")
 	nvidia, isBase := nvidiaVariants[imageRef]
-	if repo == ohioRepo {
+	if imageRepo(imageRef) == ohioRepo {
 		nvidia, isBase = ohioNvidia, true
 	}
 	if isBase {
 		detail := "this PC has an NVIDIA graphics card, but this image has no NVIDIA driver. The desktop can be slow or fail to start."
-		if openDriverSupports(ids) {
+		if openDriverSupports(ids) && !startsWithInstallerKernel(nvidia) {
 			detail += chooseInstead(nvidia, selectable)
 		}
 		return nvidiaWarning("NVIDIA graphics card", detail)
 	}
-	isNvidia := repo == ohioNvidiaRepo
+	installerKernel := startsWithInstallerKernel(imageRef)
+	isNvidia := installerKernel
 	for _, ref := range nvidiaVariants {
 		isNvidia = isNvidia || imageRef == ref
 	}
 	if isNvidia && !openDriverSupports(ids) {
 		return nvidiaWarning("NVIDIA graphics card (older generation)",
 			"this PC has an NVIDIA card older than the RTX 20 and GTX 16 series. The driver in this image does not support it.")
+	}
+	if installerKernel {
+		return nvidiaWarning("NVIDIA graphics card",
+			"the installed system starts with the installer's kernel, not the kernel of this image. The NVIDIA driver in this image may not load. The desktop can be slow or fail to start.")
 	}
 	return nil
 }
