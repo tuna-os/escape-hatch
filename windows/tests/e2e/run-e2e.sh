@@ -5975,7 +5975,10 @@ else
     fi
     # Reversibility is half the promise: prove leaving works too (opt-in,
     # after the demo — the timelapse keeps its untouched-Windows ending).
-    if [ "$MSIX_PACKAGE" = true ]; then msix_item5_check; msix_usb_check; fi
+    if [ "$MSIX_PACKAGE" = true ]; then
+        msix_item5_check
+        msix_usb_check || { capture_vm_diagnostics; exit 1; }
+    fi
     uninstall_check
     if [ "$MSIX_PACKAGE" = true ]; then
         msix_removal_check

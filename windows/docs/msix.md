@@ -25,7 +25,7 @@ in 180 seconds. On 2026-12-22, a later VM dispatch
 ([51162146243](https://github.com/tuna-os/escape-hatch/actions/runs/51162146243))
 got past that stop. It did the move and returned to Windows, and then
 the uninstall in item 7 failed. The cause is not established. Items 4, 5
-and 7 remain unproven. Items 6 and 8 remain manual and not run. The
+and 7 remain unproven. Items 6 and 8 remain not run. The
 [test checklist](#test-checklist) gives the status of each step. The MSI
 and the setup program stay the packages that persons install today.
 
@@ -118,14 +118,16 @@ checklist item N`.
 Each status below is "proven", "unproven" or "not run". A status is
 "proven" only when a run id shows it.
 
-Items 4, 5 and 7 also have a VM run, and so does the write of item 6. The workflow `windows-e2e-msix.yml`
+Items 4, 5 and 7 also have a VM run. The workflow `windows-e2e-msix.yml`
 ("E2E MSIX (manual)", `workflow_dispatch` only) calls the hosted KVM E2E
 with `msix_package` and `gui_install`. The guest installs the dev-signed
 MSIX from the same bundle instead of the preview installer, starts the
 shell through its package application id, and the engine elevates by
 itself. The run prints one `PASS`, `FAIL` or `NOT RUN` line for each item,
 with its number. The code is `tests/e2e/lib/msix.sh`. The nightly and the
-release gate do not call it.
+release gate do not call it. With `usb_write` on, the workflow can also do
+the write of item 6 on a virtual USB disk. No run has done this yet, so
+item 6 is still not run.
 
 1. **Trust and install.** Import `EscapeHatch-dev.cer` into Local
    Machine, Trusted People. Install the package with

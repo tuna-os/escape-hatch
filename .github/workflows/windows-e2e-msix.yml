@@ -9,8 +9,8 @@ name: E2E MSIX (manual)
 #   1 trust the dev certificate and install   2 start through the package id
 #   4 the elevated engine runs from WindowsApps
 #   5 C:\wootc state, ESP entries, the one-time BCD entry, one deployer boot
-#   7 the uninstall flow, then Remove-AppxPackage (when uninstall_check is set)
 #   6 the USB write, on a virtual USB disk (only when usb_write is set)
+#   7 the uninstall flow, then Remove-AppxPackage (when uninstall_check is set)
 # Item 8 (update over a step-5 install), and item 6 without usb_write, print
 # "NOT RUN: manual checklist item N". The dev certificate is made in the run
 # and never ships; no secret is used.

@@ -15,8 +15,9 @@
 #
 # Each line is PASS, FAIL or NOT RUN with its checklist item number, the way
 # shell/packaging/msix/test-msix-install.ps1 prints them. Item 8 stays
-# manual and prints as such, and so does item 6 without --msix-usb-write. The run id in the workflow log is the evidence
-# windows/docs/msix.md waits for; nothing is "proven" without it.
+# manual and prints as such, and so does item 6 without --msix-usb-write. The
+# run id in the workflow log is the evidence windows/docs/msix.md waits for;
+# nothing is "proven" without it.
 #
 # Needs gui-native.sh, qga_powershell, wootc_annotation_field
 # (result-runner.sh), migration_put (migration.sh, item 6), step/info/pass/fail/infra_fail/
@@ -323,9 +324,10 @@ msix_usb_wait_log() { # <ERE> <seconds>
     done
 }
 
+# Returns 1 when the written disk may still be in the VM: the caller must stop.
 msix_usb_check() {
     [ "${MSIX_USB_WRITE:-false}" = true ] || return 0
-    local evidence="$ARTIFACT_DIR/msix-usb-evidence.txt" tool ready=true
+    local evidence="$ARTIFACT_DIR/msix-usb-evidence.txt" tool ready=true detached=true
     step "MSIX checklist item 6: writing a virtual USB disk from the installed package..."
     : > "$evidence"
     qga_powershell "$(msix_usb_disks_ps)" 2>&1 | tr -d '\r' | sed -n 's/^usb-disks: /usb-disks-before: /p' >> "$evidence" || true
@@ -339,7 +341,10 @@ msix_usb_check() {
         msix_usb_write "$evidence" || true
         # Before the uninstall restarts Windows: the disk now holds a system
         # that the firmware could start.
-        msix_usb_qmp detach || infra_fail "MSIX checklist item 6: the virtual USB disk could not be detached"
+        if ! msix_usb_qmp detach; then
+            detached=false
+            infra_fail "MSIX checklist item 6: the virtual USB disk could not be detached; the run stops before Windows restarts"
+        fi
     else
         infra_fail "MSIX checklist item 6: the virtual USB disk could not be attached"
     fi
@@ -347,6 +352,10 @@ msix_usb_check() {
     $DOCKER exec "$CONTAINER_NAME" rm -f "$MSIX_USB_FILE" || true
     sed 's/^/    usb: /' "$evidence"
     msix_usb_verdict "$(cat "$evidence")"
+    [ "$detached" = false ] || return 0
+    msix_item NOT_RUN 7 "the written virtual USB disk is still attached, so the uninstall flow, which restarts Windows, did not run"
+    msix_not_run_items
+    return 1
 }
 
 # The items no VM run does. Never a silent skip.

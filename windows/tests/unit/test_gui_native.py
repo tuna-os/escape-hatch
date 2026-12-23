@@ -1030,6 +1030,58 @@ class MsixUsbWriteTests(unittest.TestCase):
             calls = (Path(tmp) / 'docker').read_text()
             self.assertLess(calls.index('qmp-usb-disk.py attach'), calls.index('qmp-usb-disk.py detach'))
 
+    def usb_check(self, tmp, detach):
+        """msix_usb_check as run-e2e.sh calls it, with a recorded container."""
+        return self.item(
+            'set -Eeuo pipefail; step() { :; }; info() { :; }; infra_fail() { echo "INFRA: $*"; }; '
+            'product_fail() { echo "PRODUCT-FAIL: $*"; }; product_pass() { :; }; msix_usb_write() { :; }; '
+            'qga_powershell() { echo "usb-disks: 0"; }; '
+            'docker_stub() { echo "$*" >> "$ARTIFACT_DIR/docker"; case "$*" in *" detach") return "$DETACH" ;; esac; }; '
+            'DOCKER=docker_stub; CONTAINER_NAME=vm; msix_usb_check || { echo STOPPED; exit 1; }; echo UNINSTALL',
+            MSIX_USB_WRITE='true', ARTIFACT_DIR=tmp, SCRIPT_DIR=str(ROOT / 'tests/e2e'), DETACH=str(detach))
+
+    def test_a_failed_detach_stops_the_run_before_the_uninstall(self):
+        # The uninstall restarts Windows, and the firmware could start the
+        # installer on a disk that is still attached.
+        with tempfile.TemporaryDirectory() as tmp:
+            result = self.usb_check(tmp, 1)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('STOPPED', result.stdout)
+        self.assertNotIn('UNINSTALL', result.stdout)
+        self.assertIn('INFRA: ', result.stdout)
+        # Every item that has no result still has its line.
+        for line in ('FAIL: checklist item 6:', 'NOT RUN: checklist item 7:', 'NOT RUN: manual checklist item 8:'):
+            self.assertIn(line, result.stdout)
+
+    def test_a_good_detach_goes_on_to_the_uninstall(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result = self.usb_check(tmp, 0)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('UNINSTALL', result.stdout)
+        self.assertNotIn('checklist item 7:', result.stdout)
+
+    def test_the_runner_stops_when_the_usb_check_does(self):
+        self.assertRegex(MsixWiringTests.RUNNER, r'msix_usb_check \|\| \{[^}]*exit 1; \}')
+
+    # The UI Automation patterns that each WinUI control of the page has.
+    PATTERNS = {'Button': {'Invoke'}, 'ComboBox': {'ExpandCollapse', 'Selection', 'Value'},
+                'ListView': {'Selection', 'Scroll'}, 'TextBlock': set(), 'InfoBar': set()}
+
+    def test_the_drive_script_uses_only_what_the_page_has(self):
+        import xml.etree.ElementTree as ET
+        page = ET.parse(ROOT / 'shell/Wootc.Shell/MediaWriter/MediaWriterView.xaml')
+        kinds = {e.get('AutomationProperties.AutomationId'): e.tag.rsplit('}', 1)[-1] for e in page.iter()}
+        script = (ROOT / 'tests/e2e/msix-usb-drive.ps1').read_text()
+        ids = set(re.findall(r"'(Writer\w+)'", script))
+        self.assertTrue(ids)
+        self.assertEqual(ids - kinds.keys(), set())
+        for name in re.findall(r"(?m)^Invoke-Control '(\w+)'", script):
+            self.assertIn('Invoke', self.PATTERNS[kinds[name]], name)
+        controls = dict(re.findall(r"\$(\w+) = (?:Find|Wait)-Control '(\w+)'", script))
+        for variable, name in controls.items():
+            used = set(re.findall(r'\$' + variable + r'\.GetCurrentPattern\(\[Windows\.Automation\.(\w+)Pattern\]', script))
+            self.assertLessEqual(used, self.PATTERNS[kinds[name]], f'{name} is a {kinds[name]}')
+
     def test_the_option_is_off_by_default_and_reaches_the_runner(self):
         caller = MsixWiringTests.CALLER.read_text()
         self.assertRegex(caller, r'(?m)^      usb_write: \{.*type: boolean, default: false \}$')
@@ -1044,7 +1096,7 @@ class MsixUsbWriteTests(unittest.TestCase):
 
     def test_the_write_comes_before_the_uninstall(self):
         runner = MsixWiringTests.RUNNER
-        self.assertLess(runner.index('then msix_item5_check; msix_usb_check; fi\n    uninstall_check'), len(runner))
+        self.assertLess(runner.index('\n        msix_usb_check || '), runner.index('\n    uninstall_check\n'))
         self.assertIn('RESULT_REQUIRED="$RESULT_REQUIRED,msix-item-6"', runner)
 
 

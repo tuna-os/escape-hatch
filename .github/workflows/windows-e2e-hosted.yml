@@ -76,7 +76,8 @@ on:
       # the guest as the dev-signed MSIX (built from the same shell and engine
       # bundle) instead of the preview installer. Needs gui_install and the
       # native frontend; it adds checklist items 4, 5 and 7 to the run's
-      # evidence and prints NOT RUN for the manual items 6 and 8.
+      # evidence and prints NOT RUN for the manual item 8, and for item 6
+      # without msix_usb_write.
       msix_package: { type: boolean, default: false }
       # Item 6 of that checklist on a virtual USB disk: the installed package
       # downloads a small installer and writes it. Needs msix_package.

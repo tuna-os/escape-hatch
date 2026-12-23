@@ -57,26 +57,21 @@ Invoke-Control 'WriterRefreshDrives' 120
 # later would replace the list under the selection.
 Start-Sleep -Seconds 3
 $null = Wait-Control 'WriterRefreshDrives' 120 { param($c) $c.Current.IsEnabled }
-$choice = Wait-Control 'WriterDriveChoice' 60 { param($c) $c.Current.IsEnabled }
 $isItem = New-Object Windows.Automation.PropertyCondition($automation::ControlTypeProperty, [Windows.Automation.ControlType]::ListItem)
 $items = @()
 $deadline = (Get-Date).AddSeconds(120)
+# The drives are a list on the page, not a drop-down: its items are there
+# without opening anything.
 while ($items.Count -eq 0 -and (Get-Date) -lt $deadline) {
     $choice = Find-Control 'WriterDriveChoice'
-    if ($choice) {
-        $choice.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
-        Start-Sleep -Seconds 1
-        $items = @($choice.FindAll($scope::Descendants, $isItem))
-        if ($items.Count -eq 0) { $choice.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Collapse() }
-    }
-    Start-Sleep -Seconds 2
+    if ($choice) { $items = @($choice.FindAll($scope::Descendants, $isItem)) }
+    if ($items.Count -eq 0) { Start-Sleep -Seconds 2 }
 }
 foreach ($item in $items) { Write-Output ('usb-ui: offers ' + $item.Current.Name) }
 # The app must offer the virtual USB disk and nothing else of this computer.
 if ($items.Count -ne 1) { throw ('the app offers ' + $items.Count + ' drives, not 1') }
 if ($items[0].Current.Name -notmatch ('PHYSICALDRIVE' + $DiskNumber + '(\D|$)')) { throw 'the offered drive is not the virtual USB disk' }
 $items[0].GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
-$choice.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Collapse()
 
 Invoke-Control 'WriterContinue' 60
 Invoke-Control 'WriterErase' 60
