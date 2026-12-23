@@ -28,6 +28,10 @@ spec.loader.exec_module(check)
 games_spec = importlib.util.spec_from_file_location("wootc_games", ROOT / "payload/migration/lib/wootc_games.py")
 games = importlib.util.module_from_spec(games_spec)
 games_spec.loader.exec_module(games)
+overlay_spec = importlib.util.spec_from_file_location(
+    "wootc_games_overlay", ROOT / "payload/migration/lib/wootc_games_overlay.py")
+overlay = importlib.util.module_from_spec(overlay_spec)
+overlay_spec.loader.exec_module(overlay)
 
 
 def results(function, *args):
@@ -161,12 +165,13 @@ class Games(unittest.TestCase):
             self.assertEqual([r[0] for r in results(check.check_games, self.header, account)], ["SKIP"])
 
     def flow(self, adopt_code=0, unmount=True, mounted=True, private=True, manifest=None, stderr="",
-             unit="active", stop=None, start=None):
+             unit="active", stop=None, start=None, extra=False, report=None):
         """check_games against a stand-in guest. Without root there is no real
         overlay: the merged view is a plain copy of the Windows folder.
         `unit` is the state of wootc-games-overlay.service after the boot; `stop`
         and `start` are what goes wrong with it: "exit", "timeout" or "ignored"
-        (exit 0, but the mounts stay as they are)."""
+        (exit 0, but the mounts stay as they are). `extra`: the command also
+        adopts a game that was not asked for. The report is the real one."""
         base = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, base)
         home, host = base / "home", base / "host"
@@ -177,8 +182,9 @@ class Games(unittest.TestCase):
         (store / "older-0123456789").mkdir(parents=True)
         config = home / ".config/wootc"
         config.mkdir(parents=True)
-        (config / "bridge-games.json").write_text(json.dumps(self.inventory(path=str(windows))))
-        view, mounts, calls = store / "wootc-quest-0123456789/merged", [], []
+        (config / "bridge-games.json").write_text(json.dumps(self.inventory_with_launchers(path=str(windows))))
+        self.game = overlay.game_id(self.inventory(path=str(windows))["games"][0])
+        view, mounts, calls = store / self.game / "merged", [], []
         state = {"unit": unit}
 
         def run(argv, timeout=120, **kwargs):
@@ -186,7 +192,10 @@ class Games(unittest.TestCase):
             out, code = "", 0
             if argv[0].endswith("wootc-games-adopt"):
                 self.assertEqual(kwargs["env"]["WOOTC_HOST"], str(host))
+                self.assertEqual(argv[1:], [account_for(str(home)).pw_name, self.game])
                 view.parent.mkdir()
+                if extra:
+                    (store / "other-0123456789").mkdir()
                 if private:
                     shutil.copytree(windows, view)
                 else:
@@ -222,6 +231,7 @@ class Games(unittest.TestCase):
             return SimpleNamespace(returncode=code, stdout=out, stderr="boom" if code else stderr)
         with mock.patch.object(check, "PHASE", "phase2"), mock.patch.object(check, "HOST_VIEW", str(host)), \
                 mock.patch.object(check, "run", run), \
+                mock.patch.object(check, "GAMES_REPORT", report or str(ROOT / "payload/migration/wootc-games-report")), \
                 mock.patch.object(check.time, "sleep"):
             found = {r[1]: r for r in results(check.check_games, self.header, account_for(str(home)))}
         self.categories = set(found)
@@ -245,7 +255,20 @@ class Games(unittest.TestCase):
         verdict, store = self.flow(unmount=False)
         self.assertEqual(verdict[0], "FAIL")
         self.assertIn("still mounted", verdict[2])
-        self.assertTrue((store / "wootc-quest-0123456789").exists())  # never delete through a mount
+        self.assertTrue((store / self.game).exists())  # never delete through a mount
+
+    def test_adoption_of_a_game_that_was_not_asked_for_fails(self):
+        verdict, store = self.flow(extra=True)
+        self.assertEqual(verdict[0], "FAIL")
+        self.assertIn("other-0123456789", verdict[2])
+        self.assertEqual(os.listdir(store), ["older-0123456789"])
+
+    def test_without_the_id_from_the_report_nothing_is_adopted(self):
+        verdict, store = self.flow(report="/nonexistent/wootc-games-report")
+        self.assertEqual(verdict[0], "FAIL")
+        self.assertFalse(any(c[0].endswith("wootc-games-adopt") for c in self.calls))
+        for report in ({"groups": {}}, {"groups": {"ready": [{"title": "Wootc Quest", "id": "x", "canAdd": False}]}}):
+            self.assertIsNone(check.addable_id(report, "Wootc Quest"))
 
     def test_the_unit_unmounts_and_mounts_the_game_again(self):
         self.assertEqual(self.flow()[0][0], "PASS")
@@ -277,7 +300,7 @@ class Games(unittest.TestCase):
         self.assertNotIn("stop", [c[1] for c in self.calls if c[0] == "systemctl"])
 
     def test_a_missing_entry_reports_the_end_of_stderr(self):
-        # The command exits 0 when it skips a game; only stderr has the mount error.
+        # The reason of a mount error is only on stderr.
         for skipped in ([{"title": "Wootc Quest", "reason": "could not be mounted"}], []):
             verdict = self.flow(manifest={"entries": [], "skipped": skipped},
                                 stderr="x" * 5000 + " wrong fs type\n")[0]
@@ -304,8 +327,8 @@ class Games(unittest.TestCase):
         self.assertEqual([r[1] for r in found], ["games-page"])
         return found[0]
 
-    def inventory_with_launchers(self, *more):
-        record = self.inventory()
+    def inventory_with_launchers(self, *more, **changes):
+        record = self.inventory(**changes)
         return {**record, "stage": "inventory", "launchers": {}, "games": record["games"] + list(more)}
 
     def test_the_page_that_lists_the_inventory_passes(self):

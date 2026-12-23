@@ -1,7 +1,12 @@
 #!/usr/bin/env python3
 """Heroic sideload entries (stage 4, first part, of issue #79).
 
-    wootc_games_adopt.py <linux-user>
+    wootc_games_adopt.py <linux-user> [<game-id>]
+
+With a game id, only that game is prepared; the games that were adopted before
+stay in the manifest, and a game that was never adopted is not named there. An
+id that cannot be adopted is refused before anything is written. Without an id,
+every game below is prepared.
 
 Reads ~/.config/wootc/bridge-games.json. For each game whose target is
 `heroic-sideload` (itch.io and standalone games) or `heroic-gog` (GOG games are
@@ -43,6 +48,40 @@ safety = overlay.safety
 
 MANIFEST = '.config/wootc/heroic-sideload.json'
 TARGETS = ('heroic-sideload', 'heroic-gog')
+CHANGED = 'the game changed on Windows: set the old Linux layer aside with `wootc-games-overlay fresh`'
+
+
+def can_add(game):
+    """True when the game can be adopted by its id: no store sign-in, and it can move."""
+    return game.get('linuxTarget') in TARGETS and bool(overlay.adoptable(game))
+
+
+def check_request(home, host, only):
+    """Refuse an id that is not a game of the inventory that can be adopted."""
+    if not overlay.IDENTIFIER.fullmatch(only):
+        raise ValueError('not a game id: ' + only)
+    games = (overlay.read_json(home, overlay.RECORD) or {}).get('games') or []
+    game = next((g for g in games if overlay.game_id(g) == only), None)
+    if game is None:
+        raise ValueError('the game is not in the list of Windows games: ' + only)
+    if not overlay.adoptable(game):
+        raise ValueError(overlay.game_lower(host, game)[1])
+    if not can_add(game):
+        raise ValueError('this game needs its store or launcher; it cannot be prepared here yet')
+
+
+def has_state(home, identifier):
+    try:
+        return overlay.read_state(home, identifier) is not None
+    except overlay.Refusal:
+        return True  # it is there, but it cannot be used
+
+
+def windows_changed(lower, saved):
+    try:
+        return overlay.fingerprint(lower) != saved.get('version')
+    except OSError:
+        return False
 
 
 def relative_parts(game, raw, game_folder):
@@ -106,9 +145,16 @@ def manifest_entry(identifier, game, files, view, prefix):
         'needsExecutable': executable is None}
 
 
-def adopt(home_path, host, user, account=None, mounter=overlay.system_mount, mounted=overlay.is_mounted):
+def adopt(home_path, host, user, account=None, mounter=overlay.system_mount, mounted=overlay.is_mounted,
+          only=None):
     host = Path(host)
-    prepared = overlay.prepare(home_path, host, user, account)
+    if only is not None:
+        home = safety.Home(overlay.account_for(home_path, account))
+        try:
+            check_request(home, host, only)
+        finally:
+            home.close()
+    prepared = overlay.prepare(home_path, host, user, account, only)
     by_id = {entry['id']: entry for entry in prepared['games']}
     overlay.mount(home_path, host, account, mounter=mounter, mounted=mounted)
     home = safety.Home(overlay.account_for(home_path, account))
@@ -127,6 +173,14 @@ def adopt(home_path, host, user, account=None, mounter=overlay.system_mount, mou
                 saved = overlay.read_json(home, f'{overlay.GAMES}/{identifier}/state.json')
             except (OSError, overlay.Refusal):
                 saved = None
+            if only is not None and identifier != only:
+                try:
+                    state = overlay.read_state(home, identifier)
+                except overlay.Refusal as error:
+                    result['skipped'].append({'id': identifier, 'title': title, 'reason': str(error)})
+                    continue
+                if state is None:  # never adopted, and not asked for
+                    continue
             if overlay.native_ready(home, f'{overlay.GAMES}/{identifier}', saved):
                 # Native copy made: the launcher uses it and the overlay is no longer mounted.
                 native = root / 'native'
@@ -134,11 +188,14 @@ def adopt(home_path, host, user, account=None, mounter=overlay.system_mount, mou
                 continue
             lower, reason = overlay.game_lower(host, game)
             if lower is None:
-                result['skipped'].append({'title': title, 'reason': reason})
+                result['skipped'].append({'id': identifier, 'title': title, 'reason': reason})
                 continue
-            if state is None or state['status'] != 'ready':
-                result['skipped'].append({'title': title, 'reason': 'the game changed on Windows: '
-                                          'set the old Linux layer aside with `wootc-games-overlay fresh`'})
+            if state is not None and state.get('status') == 'fresh':
+                result['skipped'].append({'id': identifier, 'title': title, 'reason':
+                                          'its old Linux layer was set aside: prepare the game again'})
+                continue
+            if state is None or state.get('status') != 'ready':
+                result['skipped'].append({'id': identifier, 'title': title, 'reason': CHANGED})
                 continue
             merged = root / 'merged'
             try:
@@ -147,24 +204,40 @@ def adopt(home_path, host, user, account=None, mounter=overlay.system_mount, mou
                     up = mounted(base, view)
             except (OSError, overlay.Refusal):
                 up = False
+            if not up and only is not None and windows_changed(lower, state):
+                # prepare() looked only at the requested game.
+                result['skipped'].append({'id': identifier, 'title': title, 'reason': CHANGED})
+                continue
             if not up:
-                result['skipped'].append({'title': title, 'reason': 'the Linux layer for this game '
+                result['skipped'].append({'id': identifier, 'title': title, 'reason': 'the Linux layer for this game '
                                           'could not be mounted (needs root and overlayfs on /run/wootc/host)'})
                 continue
             result['entries'].append(manifest_entry(identifier, game, lower, merged, root / 'prefix'))
+        reason = None
+        requested = [s for s in result['skipped'] if s.pop('id') == only]
+        if only is not None and only not in {entry['id'] for entry in result['entries']}:
+            # The requested game is the only one that prepare() looked at.
+            why = [p.get('error') or p.get('reason') for p in prepared['failed'] + prepared['skipped']]
+            why += [s['reason'] for s in requested]
+            reason = why[0] if why else 'the game could not be prepared'
+            if not has_state(home, only):  # still not adopted: do not name it
+                result['skipped'] = [s for s in result['skipped'] if s not in requested]
         home.record(MANIFEST, result)
+        if reason:
+            raise ValueError(reason)
         return result
     finally:
         home.close()
 
 
 def main(argv):
-    if len(argv) != 1:
-        print('usage: wootc-games-adopt <linux-user>', file=sys.stderr)
+    if len(argv) not in (1, 2):
+        print('usage: wootc-games-adopt <linux-user> [<game-id>]', file=sys.stderr)
         return 2
     account = pwd.getpwnam(argv[0])
     host = Path(os.environ.get('WOOTC_HOST', '/run/wootc/host'))
-    print(json.dumps(adopt(account.pw_dir, host, argv[0], account)))
+    print(json.dumps(adopt(account.pw_dir, host, argv[0], account,
+                           only=argv[1] if len(argv) == 2 else None)))
     return 0
 
 

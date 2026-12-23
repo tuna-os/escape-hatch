@@ -884,19 +884,42 @@ def mounts_below(folder):
     return {target: kind for target, kind in mounts.items() if target.startswith(folder + "/")}
 
 
+GAMES_REPORT = "/var/usrlocal/bin/wootc-games-report"
+
+
+def addable_id(report, title):
+    """The id of a game that the report offers for adoption, or None."""
+    return next((game["id"] for group in report["groups"].values() for game in group
+                 if game["title"] == title and game["canAdd"] is True), None)
+
+
+def read_games_report():
+    """In the user's context: what the installed report prints."""
+    return json.loads(subprocess.run([GAMES_REPORT, "--json"], capture_output=True, text=True, timeout=60,
+                                     check=True).stdout)
+
+
 def adopt_game(title, windows_folder, account, store):
-    """Run the adoption and return what is wrong with the result."""
-    adopted = run(["/var/usrlocal/bin/wootc-games-adopt", account.pw_name], timeout=300,
+    """Adopt this one game by its id, as the Your Games page does, and return
+    what is wrong with the result."""
+    identifier = addable_id(as_user(account, read_games_report), title)
+    if identifier is None:
+        return [f"wootc-games-report does not offer {title!r} for adoption"]
+    before = set(os.listdir(store)) if os.path.isdir(store) else set()
+    adopted = run(["/var/usrlocal/bin/wootc-games-adopt", account.pw_name, identifier], timeout=300,
                   env=dict(os.environ, WOOTC_HOST=HOST_VIEW))
     if adopted.returncode != 0:  # the reason is JSON on stdout, or a traceback on stderr
         return [f"wootc-games-adopt exits {adopted.returncode}: "
                 f"{adopted.stdout.strip()[-200:]} {adopted.stderr.strip()[-300:]}"]
+    others = sorted(set(os.listdir(store) if os.path.isdir(store) else []) - before - {identifier})
+    if others:
+        return [f"wootc-games-adopt also adopted {others}; only {identifier} was asked for"]
 
     def read_json(path):
         with open(path, encoding="utf-8") as stream:
             return json.load(stream)
     entry, problems = judge_games_entry(as_user(account, read_json, os.path.join(account.pw_dir, SIDELOAD)), title)
-    if entry is None and adopted.stderr.strip():  # a skipped game still exits 0
+    if entry is None and adopted.stderr.strip():
         problems.append(f"wootc-games-adopt stderr: {adopted.stderr.strip()[-300:]}")
     if problems:
         return problems

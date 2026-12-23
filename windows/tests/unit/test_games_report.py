@@ -19,6 +19,10 @@ MIGRATION = ROOT / 'payload/migration'
 spec = importlib.util.spec_from_file_location('wootc_games_report', MIGRATION / 'lib/wootc_games_report.py')
 report = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(report)
+overlay_spec = importlib.util.spec_from_file_location(
+    'wootc_games_overlay', MIGRATION / 'lib/wootc_games_overlay.py')
+overlay = importlib.util.module_from_spec(overlay_spec)
+overlay_spec.loader.exec_module(overlay)
 
 
 def entry(launcher, title, state='found', sign_in=True, size=None, anti=(), evidence='manifest'):
@@ -111,6 +115,26 @@ class ReportTest(unittest.TestCase):
         self.assertIsNone(report.build_report(blocked, None)['freeText'])
         self.assertIsNone(report.build_report(blocked, 0)['copySizeText'])  # nothing can move
         self.assertEqual(report.build_report(unknown, 0)['copySizeText'], report.human_size(None))
+
+    def test_each_game_has_the_id_that_the_adoption_uses(self):
+        game = {**entry('itch', 'Café: Déjà Vu!', sign_in=False), 'launcherId': '7', 'path': '/run/wootc/host/x'}
+        built = report.build_report({'games': [game, *RECORD['games']]}, None)
+        ids = {g['id'] for items in built['groups'].values() for g in items}
+        self.assertEqual(ids, {overlay.game_id(g) for g in [game, *RECORD['games']]})
+
+    def test_can_add_follows_the_target_and_the_state(self):
+        def can_add(target, **extra):
+            game = {**entry('gog', 'Game', **extra), 'linuxTarget': target, 'path': '/run/wootc/host/Game'}
+            built = report.build_report({'games': [game]}, None)
+            return next(g['canAdd'] for items in built['groups'].values() for g in items)
+        for target, expected in (('heroic-sideload', True), ('heroic-gog', True), ('heroic-epic', False),
+                                 ('heroic-amazon', False), ('lutris', False), (None, False)):
+            with self.subTest(target=target):
+                self.assertIs(can_add(target), expected)
+        self.assertIs(can_add('heroic-sideload', anti=[('EasyAntiCheat', 'check')]), True)
+        self.assertIs(can_add('heroic-sideload', anti=[('Vanguard', 'blocked')]), False)
+        for state in ('missing', 'other-drive', 'blocked', 'not-movable'):
+            self.assertIs(can_add('heroic-gog', state=state), False)
 
     def test_malformed_records_do_not_crash(self):
         built = report.build_report({'games': [None, 3, {'antiCheat': None}]}, None)
