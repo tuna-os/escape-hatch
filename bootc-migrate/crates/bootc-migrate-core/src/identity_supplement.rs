@@ -12,9 +12,9 @@
 //! `/etc` or `/var`.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
-use std::io::ErrorKind;
-use std::path::Path;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, ErrorKind, Write};
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 
@@ -88,6 +88,18 @@ impl Tables {
         })
     }
 
+    /// `passwd` and `group` in the vendor `/etc` of the deployment `root`. One
+    /// that does not exist is empty: the image can keep its accounts in
+    /// `usr/lib`. Every OSTree deployment has the directory, so a missing one
+    /// means a wrong `root`.
+    fn vendor_etc(root: &Path) -> Result<Self> {
+        let dir = root.join("usr/etc");
+        if !dir.is_dir() {
+            bail!("{} is not a directory", dir.display());
+        }
+        Self::optional(&dir)
+    }
+
     /// `passwd` and `group` in `dir`; one that does not exist is empty.
     fn optional(dir: &Path) -> Result<Self> {
         Ok(Self {
@@ -149,10 +161,10 @@ fn is_system_id(id: u32) -> bool {
     (1..SYSTEM_ID_LIMIT).contains(&id)
 }
 
-/// `content` with `lines` after it, each on its own line.
-fn append(content: &str, lines: &[String]) -> String {
-    let mut out = content.to_string();
-    if !lines.is_empty() && !out.is_empty() && !out.ends_with('\n') {
+/// The text to append to `content` so that each of `lines` is a line in it.
+fn text_to_append(content: &str, lines: &[String]) -> String {
+    let mut out = String::new();
+    if !content.is_empty() && !content.ends_with('\n') {
         out.push('\n');
     }
     for line in lines {
@@ -160,6 +172,53 @@ fn append(content: &str, lines: &[String]) -> String {
         out.push('\n');
     }
     out
+}
+
+/// The text to append to one file.
+struct Addition {
+    path: PathBuf,
+    text: String,
+}
+
+/// Append every addition with `write`, in order. Appending keeps the existing
+/// content safe when a write stops halfway, and the file keeps its owner, mode
+/// and SELinux label. After a failure, every file gets its old length back; the
+/// error names each file for which that failed too.
+fn append_all(
+    additions: &[Addition],
+    write: impl Fn(&mut File, &[u8]) -> io::Result<()>,
+) -> Result<()> {
+    let open = |path: &Path| -> io::Result<(File, u64)> {
+        let file = OpenOptions::new().append(true).open(path)?;
+        let len = file.metadata()?.len();
+        Ok((file, len))
+    };
+    // Open all of them first, so that this cannot fail between two writes.
+    let mut files = Vec::new();
+    for Addition { path, .. } in additions {
+        files.push(open(path).with_context(|| format!("failed to open {}", path.display()))?);
+    }
+    for (i, Addition { path, text }) in additions.iter().enumerate() {
+        let Err(e) = write(&mut files[i].0, text.as_bytes()) else {
+            continue;
+        };
+        let not_restored: Vec<String> = files[..=i]
+            .iter()
+            .zip(additions)
+            .filter(|((file, len), _)| file.set_len(*len).is_err())
+            .map(|(_, addition)| addition.path.display().to_string())
+            .collect();
+        let state = if not_restored.is_empty() {
+            "no account was added".to_string()
+        } else {
+            format!(
+                "new lines could not be removed again from {}",
+                not_restored.join(", ")
+            )
+        };
+        return Err(e).with_context(|| format!("failed to append to {}; {state}", path.display()));
+    }
+    Ok(())
 }
 
 /// Everything that the step reads, before it writes anything.
@@ -177,9 +236,9 @@ struct Inputs {
 impl Inputs {
     fn read(booted_root: &Path, staged_root: &Path, staged_etc: &Path) -> Result<Self> {
         Ok(Self {
-            booted_etc: Tables::required(&booted_root.join("usr/etc"))?,
+            booted_etc: Tables::vendor_etc(booted_root)?,
             booted_lib: Tables::optional(&booted_root.join("usr/lib"))?,
-            target_etc: Tables::required(&staged_root.join("usr/etc"))?,
+            target_etc: Tables::vendor_etc(staged_root)?,
             target_lib: Tables::optional(&staged_root.join("usr/lib"))?,
             staged: Tables::required(staged_etc)?,
             shadow: read_regular(&staged_etc.join("shadow"))?,
@@ -368,8 +427,9 @@ fn keep_system_members(inputs: &Inputs, report: &Report, members: &mut [String])
 /// they are, so an added account whose id is in use gets a free one.
 ///
 /// Every input is read before the first write: an input that cannot be read
-/// is an error that leaves all files unchanged. Run it after the staged
-/// deployment is finalized, because finalization merges the live `/etc`.
+/// is an error that leaves all files unchanged. A failed write is undone. Run
+/// it after the staged deployment is finalized, because finalization merges the
+/// live `/etc`.
 pub fn add_missing_accounts(
     booted_root: &Path,
     staged_root: &Path,
@@ -401,20 +461,26 @@ pub fn add_missing_accounts(
         .map(|u| format!("{}:!*:::::::", u.name))
         .collect();
 
-    for (name, content, lines) in [
+    let additions: Vec<Addition> = [
         ("group", Some(&inputs.staged.group), &group_lines),
         ("gshadow", inputs.gshadow.as_ref(), &gshadow_lines),
         ("passwd", Some(&inputs.staged.passwd), &passwd_lines),
         ("shadow", inputs.shadow.as_ref(), &shadow_lines),
-    ] {
-        let Some(content) = content.filter(|_| !lines.is_empty()) else {
-            continue;
-        };
-        // Written in place: the file keeps its owner, mode and SELinux label.
-        let path = staged_etc.join(name);
-        fs::write(&path, append(content, lines))
-            .with_context(|| format!("failed to rewrite {}", path.display()))?;
-    }
+    ]
+    .into_iter()
+    .filter(|(_, _, lines)| !lines.is_empty())
+    .filter_map(|(name, content, lines)| {
+        Some(Addition {
+            path: staged_etc.join(name),
+            text: text_to_append(content?, lines),
+        })
+    })
+    .collect();
+    append_all(&additions, |file, text| {
+        file.write_all(text)?;
+        // Some file systems report a full disk only here.
+        file.sync_all()
+    })?;
     Ok(report)
 }
 
@@ -777,12 +843,115 @@ mod tests {
             assert!(f.run().is_err(), "link: {path}");
             assert_eq!(f.etc(), before, "link: {path}");
         }
-        for path in ["booted/usr/etc/passwd", "staged/etc/group"] {
+        for path in ["staged/etc/passwd", "staged/etc/group"] {
             let f = Fixture::new(LSM_PASSWD, LSM_GROUP);
             fs::remove_file(f.path(path)).unwrap();
             let before = f.etc();
             assert!(f.run().is_err(), "missing: {path}");
             assert_eq!(f.etc(), before, "missing: {path}");
         }
+        // A wrong root must not look like an image without accounts.
+        for path in ["booted/usr/etc", "staged/usr/etc"] {
+            let f = Fixture::new(LSM_PASSWD, LSM_GROUP);
+            fs::remove_dir_all(f.path(path)).unwrap();
+            let before = f.etc();
+            assert!(f.run().is_err(), "missing: {path}");
+            assert_eq!(f.etc(), before, "missing: {path}");
+        }
+    }
+
+    /// An image can keep its system accounts only in `usr/lib`.
+    #[test]
+    fn an_image_without_account_files_in_usr_etc_is_not_an_error() {
+        for (label, absent, added) in [
+            (
+                "the target has neither",
+                vec!["staged/usr/etc/passwd", "staged/usr/etc/group"],
+                (0, 0),
+            ),
+            (
+                "the target has no passwd",
+                vec!["staged/usr/etc/passwd"],
+                (1, 0),
+            ),
+            // The user's group cannot be resolved, which is one warning.
+            (
+                "the target has no group",
+                vec!["staged/usr/etc/group"],
+                (0, 0),
+            ),
+            (
+                "the booted image has neither",
+                vec!["booted/usr/etc/passwd", "booted/usr/etc/group"],
+                (1, 1),
+            ),
+        ] {
+            let f = Fixture::new(LSM_PASSWD, LSM_GROUP);
+            for path in absent {
+                fs::remove_file(f.path(path)).unwrap();
+            }
+            let before = f.etc();
+            let report = f.run().unwrap_or_else(|e| panic!("{label}: {e:#}"));
+            assert_eq!((report.groups.len(), report.users.len()), added, "{label}");
+            if added == (0, 0) {
+                assert_eq!(f.etc(), before, "{label}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_failed_write_leaves_every_file_unchanged() {
+        const NAMES: [&str; 4] = ["group", "gshadow", "passwd", "shadow"];
+        let additions = |f: &Fixture| {
+            NAMES.map(|name| Addition {
+                path: f.path("staged/etc").join(name),
+                text: format!("new:{name}\n"),
+            })
+        };
+        for failing in NAMES {
+            let f = Fixture::new("", "");
+            let before = f.etc();
+            let error = append_all(&additions(&f), |file, text| {
+                if text.ends_with(format!(":{failing}\n").as_bytes()) {
+                    // A full disk: only a part of the text is written.
+                    file.write_all(&text[..3])?;
+                    return Err(ErrorKind::StorageFull.into());
+                }
+                file.write_all(text)
+            })
+            .unwrap_err();
+            assert_eq!(f.etc(), before, "{failing}");
+            let failed_path = f.path("staged/etc").join(failing);
+            assert!(format!("{error:#}").contains(failed_path.to_str().unwrap()));
+        }
+
+        // A file that cannot be opened stops the step before the first write.
+        let f = Fixture::new("", "");
+        fs::remove_file(f.path("staged/etc/shadow")).unwrap();
+        let before = f.etc();
+        append_all(&additions(&f), |file, text| file.write_all(text)).unwrap_err();
+        assert_eq!(f.etc(), before);
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_restored_is_named() {
+        let f = Fixture::new("", "");
+        let additions = ["group", "passwd"].map(|name| Addition {
+            path: f.path("staged/etc").join(name),
+            text: format!("new:{name}\n"),
+        });
+        let error = append_all(&additions, |file, text| {
+            file.write_all(text)?;
+            if text == b"new:passwd\n" {
+                return Err(ErrorKind::StorageFull.into());
+            }
+            // A read-only handle cannot be truncated.
+            *file = File::open(&additions[0].path)?;
+            Ok(())
+        })
+        .unwrap_err();
+        assert!(f.read("staged/etc/group").ends_with("new:group\n"));
+        assert!(!f.read("staged/etc/passwd").contains("new:"));
+        assert!(format!("{error:#}").contains(additions[0].path.to_str().unwrap()));
     }
 }
