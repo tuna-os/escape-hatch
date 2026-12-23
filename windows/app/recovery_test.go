@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"wootc/internal/privatefile"
 )
 
 func TestEvaluateRecoveryDecisionTable(t *testing.T) {
@@ -467,8 +469,10 @@ func TestRetryBlockedByTheDeployer(t *testing.T) {
 		}
 	}
 	state := filepath.Join(root, "state.json")
-	// As payload/deployer/lifecycle.sh writes it.
-	if err := os.WriteFile(state, []byte(`{"state":"failed","phase":"verification","error":"x","retryBlocked": true}`), 0o600); err != nil {
+	// As payload/deployer/lifecycle.sh writes it: the app's private file, whose
+	// Windows permissions the deployer keeps. os.WriteFile would inherit the
+	// directory's, and an elevated reset refuses to write such a file.
+	if err := privatefile.WriteFile(state, []byte(`{"state":"failed","phase":"verification","error":"x","retryBlocked": true}`)); err != nil {
 		t.Fatal(err)
 	}
 	ls, _ := readStateFrom(state)
