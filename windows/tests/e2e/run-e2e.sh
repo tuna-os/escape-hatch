@@ -126,6 +126,8 @@ STANDARD_USER=false
 # Install the app in the guest as the dev-signed MSIX instead of the preview
 # installer (item 3 of the MSIX checklist, windows/docs/msix.md): see lib/msix.sh.
 MSIX_PACKAGE=false
+# Then install a higher version over it while the move is armed (item 8).
+MSIX_UPDATE=false
 for arg in "$@"; do
     case "$arg" in
         --skip-build)   SKIP_BUILD=true ;;
@@ -138,6 +140,7 @@ for arg in "$@"; do
         --remove-windows) REMOVE_WINDOWS=true ;;  # #35 stage 4: after stage 3, delete Windows; the run ends in Linux
         --mok-miss-first) MOK_MISS_FIRST=true ;;  # #286: let the first MokManager countdown run out, then recover (from Windows, or from Linux on a Fedora-signed kernel)
         --msix-package) MSIX_PACKAGE=true ;;  # install the dev-signed MSIX, not the preview installer; run checklist items 4, 5 and 7
+        --msix-update) MSIX_UPDATE=true ;;  # with --msix-package: update the armed app to a higher version; run checklist item 8
         --standard-user) STANDARD_USER=true ;;  # install from a standard account; type the admin password at UAC
         --fault-inject=*) FAULT_INJECT="${arg#--fault-inject=}" ; RECOVERY_CHECK=true ;;
         --recovery-check) RECOVERY_CHECK=true ;;
@@ -152,6 +155,10 @@ for arg in "$@"; do
     esac
 done
 IMAGE_REF="${IMAGE_REF:-ghcr.io/tuna-os/yellowfin:gnome}"
+if [ "$MSIX_UPDATE" = true ] && [ "$MSIX_PACKAGE" != true ]; then
+    echo "[FAIL] --msix-update needs --msix-package: it updates the installed MSIX" >&2
+    exit 1
+fi
 # The Phase-3 rung is intentionally destructive only to a dedicated blank
 # disk. Make the command-line contract self-contained: `--phase3` must create
 # that disk unless the caller explicitly chose another size. Previously only a
@@ -319,6 +326,10 @@ case "$GUI_FRONTEND" in
                 echo "[FAIL] --msix-package: wootc-files/native-msix must hold EscapeHatch.msix and EscapeHatch-dev.cer (build them with shell/packaging/msix/build-msix.ps1 as e2e-hosted.yml does)" >&2
                 exit 1
             fi
+            if [ "$MSIX_UPDATE" = true ] && { [ ! -s "$MSIX_DIR/EscapeHatch-update.msix" ] || [ ! -s "$MSIX_DIR/EscapeHatch-update-dev.cer" ]; }; then
+                echo "[FAIL] --msix-update: wootc-files/native-msix must also hold EscapeHatch-update.msix and EscapeHatch-update-dev.cer (a higher version of the same bundle)" >&2
+                exit 1
+            fi
             # shellcheck source=tests/e2e/lib/msix.sh
             source "$SCRIPT_DIR/lib/msix.sh"
         elif [ "$NATIVE_INSTALLER" = inno ]; then
@@ -366,6 +377,7 @@ if [ "$GUI_INSTALL" = true ] && [ "$RECOVERY_CHECK" = false ] && [ "$RESULT_SCEN
     if [ "$MSIX_PACKAGE" = true ]; then
         RESULT_REQUIRED="$RESULT_REQUIRED,msix-item-4,msix-item-5"
         if [ "${WOOTC_E2E_UNINSTALL:-0}" = 1 ]; then RESULT_REQUIRED="$RESULT_REQUIRED,msix-item-7"; fi
+        if [ "$MSIX_UPDATE" = true ]; then RESULT_REQUIRED="$RESULT_REQUIRED,msix-item-8"; fi
     fi
     # A standard-account run must prove the account and the prompts, or its
     # green would read exactly like an administrator's run.
@@ -3932,6 +3944,16 @@ if (Test-Path $cfg) { Write-Output "grub.cfg first line:"; Write-Output ("  " + 
     [ -n "$mig_root" ] || mig_root="C:"
     migration_seed_wifi "$mig_root" || warn "Migration Wi-Fi profiles were not staged"
     migration_record_windows_handoff "$mig_root"
+
+    # Checklist item 8 closes the app to update it, so the restart cannot come
+    # from its done screen (lib/msix.sh). The rest of the run is the same.
+    if [ "$MSIX_UPDATE" = true ]; then
+        msix_update_check
+        msix_update_restart || { capture_vm_diagnostics; exit 1; }
+        step "Waiting for Windows to reboot after the MSIX update..."
+        gui_wait_handover 600 || { gui_restart_evidence; capture_vm_diagnostics; exit 1; }
+        return 0
+    fi
 
     # Hand control to the deployer exactly as a user would: the app's own
     # Reboot binding, triggered by the reboot directive on the done screen.

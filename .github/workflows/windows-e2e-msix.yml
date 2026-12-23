@@ -10,7 +10,9 @@ name: E2E MSIX (manual)
 #   4 the elevated engine runs from WindowsApps
 #   5 C:\wootc state, ESP entries, the one-time BCD entry, one deployer boot
 #   7 the uninstall flow, then Remove-AppxPackage (when uninstall_check is set)
-# Items 6 (real USB write) and 8 (update over a step-5 install) print
+#   8 a higher version installed over the first one while the move is armed
+#     (only when update_check is set; it is off by default)
+# Item 6 (real USB write), and item 8 without update_check, print
 # "NOT RUN: manual checklist item N". The dev certificate is made in the run
 # and never ships; no secret is used.
 
@@ -21,6 +23,7 @@ on:
       win_version: { description: 'Dockur version (11, 10, 11e, 11l)', default: '11' }
       use_base_image: { description: 'Restore cached Windows base image (false = full install)', type: boolean, default: true }
       uninstall_check: { description: 'Run the app uninstall flow, then Remove-AppxPackage (checklist item 7)', type: boolean, default: true }
+      update_check: { description: 'Install version 0.0.2 over 0.0.1 while the move is armed (checklist item 8)', type: boolean, default: false }
 
 permissions:
   contents: read
@@ -46,3 +49,4 @@ jobs:
       gui_install: true
       msix_package: true
       uninstall_check: ${{ inputs.uninstall_check }}
+      msix_update: ${{ inputs.update_check }}

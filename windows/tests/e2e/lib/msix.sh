@@ -11,10 +11,12 @@
 #   5  C:\wootc state, the ESP entries, the one-time BCD entry and the
 #      deployer boot: the existing Phase-1 and Phase-2 checks, not copied here
 #   7  uninstall flow, then Remove-AppxPackage (needs --uninstall-check)
+#   8  a higher version installed over the first one while the move is armed
+#      (needs --msix-update)
 #
 # Each line is PASS, FAIL or NOT RUN with its checklist item number, the way
-# shell/packaging/msix/test-msix-install.ps1 prints them. Items 6 and 8 stay
-# manual and print as such. The run id in the workflow log is the evidence
+# shell/packaging/msix/test-msix-install.ps1 prints them. Item 6 stays
+# manual and prints as such; so does item 8 without --msix-update. The run id in the workflow log is the evidence
 # windows/docs/msix.md waits for; nothing is "proven" without it.
 #
 # Needs gui-native.sh, qga_powershell, wootc_annotation_field
@@ -26,6 +28,10 @@ MSIX_GUEST_DIR='C:\ProgramData\wootc-e2e-msix'
 MSIX_BUDGET="${MSIX_BUDGET:-900}"
 MSIX_FAMILY='EscapeHatch.EscapeHatch_fjygz19jrdjsa'
 MSIX_PUBLISHER='CN=00398F6B-4DAD-4526-90A6-2903E9F842C0'
+# The versions e2e-hosted.yml packs: EscapeHatch.msix and, for --msix-update,
+# EscapeHatch-update.msix.
+MSIX_FIRST_VERSION='0.0.1.0'
+MSIX_UPDATE_VERSION='0.0.2.0'
 MSIX_USER_OUT=""
 # shellcheck disable=SC2034 # Read by gui_native_observe_integrity (gui-native.sh).
 MSIX_ITEM4_DONE=false
@@ -144,7 +150,7 @@ msix_readiness_warning() {
 msix_not_run_items() {
     msix_item NOT_RUN 3 "the tunaos-media-writer link is proven by the windows-msix-spike install job on a hosted runner, not repeated in the VM"
     printf 'NOT RUN: manual checklist item 6: the helper writes a real USB device, and the device starts a computer (the VM has no USB stick to sacrifice)\n'
-    printf 'NOT RUN: manual checklist item 8: a higher-version package installed over this one, then the recovery task paths checked (needs a second package and the recovery tasks from item 5; see "Updates and the recovery tasks" under Open problems in windows/docs/msix.md)\n'
+    [ "${MSIX_UPDATE:-false}" = true ] || printf 'NOT RUN: manual checklist item 8: a higher-version package installed over this one, then the recovery task paths checked (needs --msix-update, the update_check input of windows-e2e-msix.yml; see "Updates and the recovery tasks" under Open problems in windows/docs/msix.md)\n'
 }
 
 # PowerShell for the stage script: sets $msix and, for an MSIX install, counts
@@ -256,6 +262,142 @@ Write-Output ("registered: " + $found[0].PackageFullName)'
         return 1
     fi
     msix_item PASS 1 "the dev certificate is trusted in LocalMachine\\TrustedPeople and Add-AppxPackage installed the package for the user"
+}
+
+# Checklist item 8, first half: bring the higher version to the guest, trust
+# its own run-only certificate, then close the app. The install is done at this
+# point, so the engine has nothing left to write; it gets 30 s to end by
+# itself after its shell is gone. "msix-app-closed" is printed only when no
+# process runs from the package folder.
+msix_update_prepare_ps() {
+    # shellcheck disable=SC2016
+    printf '%s\n' '$ErrorActionPreference = "Stop"' '$dir = "'"$MSIX_GUEST_DIR"'"'
+    cat <<'PS'
+Copy-Item "\\host.lan\Data\native-msix\EscapeHatch-update.msix" "$dir\EscapeHatch-update.msix" -Force
+Copy-Item "\\host.lan\Data\native-msix\EscapeHatch-update-dev.cer" "$dir\EscapeHatch-update-dev.cer" -Force
+Write-Output ("msix-digest: " + (Get-FileHash -LiteralPath "$dir\EscapeHatch-update.msix" -Algorithm SHA256).Hash.ToLowerInvariant())
+Write-Output ("cer-digest: " + (Get-FileHash -LiteralPath "$dir\EscapeHatch-update-dev.cer" -Algorithm SHA256).Hash.ToLowerInvariant())
+$cert = Import-Certificate -FilePath "$dir\EscapeHatch-update-dev.cer" -CertStoreLocation Cert:\LocalMachine\TrustedPeople
+if (-not (Test-Path ("Cert:\LocalMachine\TrustedPeople\" + $cert.Thumbprint))) { throw "the certificate is not in the store" }
+Write-Output ("trusted: " + $cert.Thumbprint)
+$root = (Get-AppxPackage -AllUsers -Name EscapeHatch.EscapeHatch | Select-Object -First 1).InstallLocation
+if (-not $root) { throw "the MSIX is not registered" }
+$root = $root.TrimEnd([char]92) + [char]92
+function Get-AppProcess { Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($root, [StringComparison]::OrdinalIgnoreCase) } }
+Stop-Process -Name Wootc.Shell -Force -ErrorAction SilentlyContinue
+$deadline = (Get-Date).AddSeconds(30)
+while (@(Get-AppProcess).Count -gt 0 -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 1 }
+foreach ($p in @(Get-AppProcess)) {
+    Write-Output ("still running, stopping: " + $p.Name)
+    Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue
+}
+Start-Sleep -Seconds 2
+$left = @(Get-AppProcess)
+if ($left.Count -ne 0) { throw ("the app still runs: " + (($left | ForEach-Object { $_.Name }) -join ", ")) }
+Write-Output "msix-app-closed"
+PS
+}
+
+# What the recovery needs after the update, read as SYSTEM. It only observes:
+# msix_update_failures has the expected values.
+msix_update_observe_ps() {
+    cat <<'PS'
+$ErrorActionPreference = "Stop"
+foreach ($p in @(Get-AppxPackage -AllUsers -Name EscapeHatch.EscapeHatch)) { Write-Output ("all-users: " + $p.PackageFullName) }
+foreach ($name in "wootc-recovery","wootc-recovery-prompt") {
+    $task = Get-ScheduledTask -TaskName $name -TaskPath "\" -ErrorAction SilentlyContinue
+    if ($null -eq $task) { Write-Output ("recovery-task-missing: " + $name); continue }
+    $actions = @($task.Actions)
+    Write-Output ("recovery-task: " + $name + " actions=" + $actions.Count + " execute=" + $actions[0].Execute + " arguments=" + $actions[0].Arguments)
+}
+$actual = ""
+$armed = ""
+try { $actual = (Get-FileHash -LiteralPath "C:\wootc\install\wootc.exe" -Algorithm SHA256).Hash.ToLowerInvariant() } catch { Write-Output ("engine copy: " + $_.Exception.Message) }
+try { $armed = [string](Get-Content -LiteralPath "C:\wootc\install\armed.json" -Raw | ConvertFrom-Json).exeHash } catch { Write-Output ("armed.json: " + $_.Exception.Message) }
+Write-Output ("engine-copy: actual=" + $actual + " armed=" + $armed)
+$fw = (bcdedit.exe /enum "{fwbootmgr}") -join " "
+if ($fw -match "bootsequence") { Write-Output "bcd-one-shot: armed" } else { Write-Output "bcd-one-shot: absent" }
+Write-Output "msix-update-observed"
+PS
+}
+
+# The claims of item 8 that the output $1 does not prove, space-separated;
+# nothing when every claim holds.
+msix_update_failures() {
+    local out="${1:-}" failed="" line hash=""
+    out="${out//$'\r'/}"
+    _msix_update_claim() {
+        printf '%s\n' "$out" | grep -qxF -- "$2" || failed+="${failed:+ }$1"
+    }
+    _msix_update_claim first-version "msix-update-from: $MSIX_FIRST_VERSION"
+    _msix_update_claim "one-package-at-$MSIX_UPDATE_VERSION" "msix-update-to: registered=1 version=$MSIX_UPDATE_VERSION"
+    _msix_update_claim startup-task 'recovery-task: wootc-recovery actions=1 execute=C:\wootc\install\wootc.exe arguments=recover --startup'
+    _msix_update_claim logon-task 'recovery-task: wootc-recovery-prompt actions=1 execute=C:\wootc\install\wootc.exe arguments=recover --prompt'
+    while IFS= read -r line; do
+        if [[ "$line" =~ ^engine-copy:\ actual=([0-9a-f]{64})\ armed=([0-9a-f]{64})$ ]] \
+            && [ "${BASH_REMATCH[1]}" = "${BASH_REMATCH[2]}" ]; then hash=match; fi
+    done <<< "$out"
+    [ "$hash" = match ] || failed+="${failed:+ }engine-copy-hash"
+    _msix_update_claim one-shot 'bcd-one-shot: armed'
+    _msix_update_claim done-marker 'msix-update-observed'
+    printf '%s' "$failed"
+}
+
+# Checklist item 8: install the higher version over the first one while the
+# move is armed, before the restart into the deployer. A healthy first boot
+# removes the recovery tasks, so a later update would have none to check.
+# It always returns 0: the failure ledger carries the verdict, and the run
+# goes on to the deployer boot.
+msix_update_check() {
+    local out digest cer_digest user_ps failed
+    step "MSIX checklist item 8: installing $MSIX_UPDATE_VERSION over $MSIX_FIRST_VERSION while the move is armed..."
+    digest=$(sha256sum "$MSIX_DIR/EscapeHatch-update.msix" | cut -d' ' -f1)
+    cer_digest=$(sha256sum "$MSIX_DIR/EscapeHatch-update-dev.cer" | cut -d' ' -f1)
+    out=$(WOOTC_QGA_CALL_TIMEOUT=900 qga_powershell "$(msix_update_prepare_ps)" 2>&1) || true
+    printf '%s\n' "$out" | sed 's/^/    msix-update: /'
+    out="${out//$'\r'/}"
+    if ! printf '%s\n' "$out" | grep -qx "msix-digest: $digest" || ! printf '%s\n' "$out" | grep -qx "cer-digest: $cer_digest" \
+        || ! printf '%s\n' "$out" | grep -q '^trusted: [0-9A-F]\{40\}$' || ! printf '%s\n' "$out" | grep -qx 'msix-app-closed'; then
+        msix_item FAIL 8 "the update was not installed: the second package did not reach the guest whole, its certificate was not trusted, or the app did not close"
+        product_fail "MSIX checklist item 8: the update could not be prepared"
+        return 0
+    fi
+    # shellcheck disable=SC2016
+    user_ps='$ErrorActionPreference = "Stop"
+$before = @(Get-AppxPackage -Name EscapeHatch.EscapeHatch)
+Write-Output ("msix-update-from: " + (($before | ForEach-Object { $_.Version }) -join ","))
+Add-AppxPackage -Path "'"$MSIX_GUEST_DIR"'\EscapeHatch-update.msix"
+$after = @(Get-AppxPackage -Name EscapeHatch.EscapeHatch)
+Write-Output ("msix-update-to: registered=" + $after.Count + " version=" + (($after | ForEach-Object { $_.Version }) -join ","))'
+    if ! msix_user_run update "$user_ps"; then
+        msix_item FAIL 8 "Add-AppxPackage did not install $MSIX_UPDATE_VERSION over $MSIX_FIRST_VERSION for the user"
+        product_fail "MSIX checklist item 8: the package update failed"
+        return 0
+    fi
+    out=$(WOOTC_QGA_CALL_TIMEOUT=120 qga_powershell "$(msix_update_observe_ps)" 2>&1 | tr -d '\r') || true
+    printf '%s\n' "$out" | sed 's/^/    msix-update: /'
+    failed=$(msix_update_failures "$MSIX_USER_OUT"$'\n'"$out")
+    if [ -z "$failed" ]; then
+        msix_item PASS 8 "$MSIX_UPDATE_VERSION replaced $MSIX_FIRST_VERSION while the move was armed: one package is registered, both recovery tasks point at C:\\wootc\\install\\wootc.exe, and the hash of that file matches armed.json"
+        product_pass msix-item-8 "MSIX checklist item 8: the recovery tasks and their engine copy survive the update from $MSIX_FIRST_VERSION to $MSIX_UPDATE_VERSION"
+    else
+        msix_item FAIL 8 "the update is not proven: $failed"
+        product_fail "MSIX checklist item 8: not proven after the update: $failed"
+    fi
+}
+
+# The update closed the app, so its done screen cannot restart Windows. This
+# is the command the engine runs for that button (rebootWindows in
+# app/installer_windows.go).
+msix_update_restart() {
+    local out
+    # shellcheck disable=SC2016
+    out=$(qga_powershell '$r = cmd.exe /d /c "shutdown /r /t 5 /f 2>&1"
+if ($LASTEXITCODE -ne 0) { throw ("shutdown failed: " + ($r -join " ")) }
+Write-Output "msix-restart-scheduled"' 2>&1) || true
+    printf '%s\n' "${out//$'\r'/}" | grep -qx 'msix-restart-scheduled' && return 0
+    infra_fail "MSIX checklist item 8: Windows did not accept the restart after the update"
+    return 1
 }
 
 # The verdict on the removal output: every claim, positively.

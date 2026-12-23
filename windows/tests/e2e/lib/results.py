@@ -31,8 +31,9 @@ REQUIRED = {
 # windows-removed-files and windows-removed-space: the stage 4 proof
 # (lib/remove-windows.sh, run-e2e.sh --remove-windows); windows-removal-notice
 # and windows-removal-notice-quiet: its login notice (#231).
-# msix-item-4, msix-item-5 and msix-item-7: items of the MSIX checklist
-# (windows/docs/msix.md) that a run with --msix-package proves (lib/msix.sh).
+# msix-item-4, msix-item-5, msix-item-7 and msix-item-8: items of the MSIX checklist
+# (windows/docs/msix.md) that a run with --msix-package proves (lib/msix.sh);
+# msix-item-8 also needs --msix-update.
 # standard-account-install: an install from a standard account with an
 # administrator's password at the UAC credential prompt
 # (lib/standard-user.sh, run-e2e.sh --standard-user).
@@ -42,7 +43,7 @@ OPTIONAL = {'gui-install', 'native-shell', 'native-shell-unelevated', 'native-en
             'linux-uninstall-kept',
             'windows-removed', 'windows-removed-boot', 'windows-removed-files', 'windows-removed-space',
             'windows-removal-notice', 'windows-removal-notice-quiet', 'standard-account-install',
-            'msix-item-4', 'msix-item-5', 'msix-item-7'}
+            'msix-item-4', 'msix-item-5', 'msix-item-7', 'msix-item-8'}
 DOMAINS = {'runner', 'infrastructure', 'product'}
 
 

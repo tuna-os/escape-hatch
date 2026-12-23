@@ -25,7 +25,7 @@ in 180 seconds. On 2026-12-22, a later VM dispatch
 ([51162146243](https://github.com/tuna-os/escape-hatch/actions/runs/51162146243))
 got past that stop. It did the move and returned to Windows, and then
 the uninstall in item 7 failed. The cause is not established. Items 4, 5
-and 7 remain unproven. Items 6 and 8 remain manual and not run. The
+and 7 remain unproven. Items 6 and 8 are not run. The
 [test checklist](#test-checklist) gives the status of each step. The MSI
 and the setup program stay the packages that persons install today.
 
@@ -124,7 +124,8 @@ with `msix_package` and `gui_install`. The guest installs the dev-signed
 MSIX from the same bundle instead of the preview installer, starts the
 shell through its package application id, and the engine elevates by
 itself. The run prints one `PASS`, `FAIL` or `NOT RUN` line for each item,
-with its number. The code is `tests/e2e/lib/msix.sh`. The nightly and the
+with its number. Item 8 runs only when the input `update_check` is on.
+The code is `tests/e2e/lib/msix.sh`. The nightly and the
 release gate do not call it.
 
 1. **Trust and install.** Import `EscapeHatch-dev.cer` into Local
@@ -224,11 +225,19 @@ release gate do not call it.
      `root.disk` stays under `C:\wootc\disks`, because the uninstall keeps
      the data of the user by default.
 8. **Update.** Build the package with a higher version. Install it over
-   the package from step 1. Look at the recovery tasks that the engine
-   registered in step 5, and record their path. This step must fail
-   today. See [Updates and the recovery
-   tasks](#open-problems) under "Open problems".
-   - Not run. This step needs the recovery tasks from step 5.
+   the package from step 1. Do this after the engine arms the move in
+   step 5 and before the restart: a healthy first boot removes the
+   recovery tasks. One package must be registered, at the higher version.
+   The recovery tasks must still point at `C:\wootc\install\wootc.exe`,
+   and the hash of that file must match `armed.json`. See [Updates and the
+   recovery tasks](#open-problems) under "Open problems".
+   - Not run by hand.
+   - The update in the VM E2E (`update_check`, off by default): unproven.
+     No run has done it. The run installs version `0.0.2.0` over `0.0.1.0`
+     from the same bundle. Each package has its own run-only certificate.
+     The test closes the app first, so it restarts Windows itself with the
+     command that the engine uses. It does not use the restart button.
+     Without `update_check`, the run prints `NOT RUN` for this item.
 
 ## The package in a release
 
@@ -323,6 +332,13 @@ owner. `RELEASING.md` gives the steps.
   after a change, not at update time. A task that points at a missing
   file cannot start the engine. Its repair waits for the next start of
   the other task, or for a retry from the app.
+- **The recorded app path after an update.** `armed.json` records the path
+  of the app when the engine arms the move. For the MSIX, that path has the
+  package version in it, and an update replaces the folder. The logon task
+  opens the app at that path when it offers Continue. After an update, it
+  cannot find the app there and does not open it. This comes from reading
+  the code (`app/logon_open.go`); no run has shown it. The check of item 8
+  does not cover it.
 - **State outside the package.** The app writes Linux state to
   `C:\wootc`. A full-trust program can write there from a package, but
   removal of the package does not remove that state. The app removes it
