@@ -283,6 +283,20 @@ def test_wolffish_tuna_is_held_out_while_its_kernel_is_unsigned():
     assert keys(out) == []
 
 
+def test_kompassos_dx_hwe_is_held_out_while_its_disk_is_over_the_runner_limit():
+    skip = json.loads((ROOT / "intake-skip.json").read_text())
+    key = "l0g0ff/kompassos-dx-hwe"
+    item = skip["skip"][key]
+    assert "70 GB" in item["reason"]
+    assert f"{ie.MAX_MIN_DISK_GIB} GB" in item["reason"]
+    assert item["evidence"] == "https://github.com/tuna-os/escape-hatch/actions/runs/51371359534"
+    assert item["recheck"] == "2027-03-23"
+    entry = bootables_entry("l0g0ff", "kompassos-dx-hwe", "ghcr.io/l0g0ff/kompassos-dx-hwe:latest")
+    out = run_select([entry], skip)
+    assert codes(out)[key] == "skip-list"
+    assert keys(out) == []
+
+
 # --- gate --------------------------------------------------------------------
 
 PROBE = {"imageRef": "ghcr.io/astrovm/amyos:fedora", "offerable": True, "reason": "ok", "backend": "ostree",
