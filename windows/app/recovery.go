@@ -312,3 +312,15 @@ func EvaluateRecovery(armed ArmedState, startedExists bool, ls LifecycleState, l
 		Timestamp:   now,
 	}
 }
+
+// armThenReboot arms the one-time boot and, unless noReboot is set, restarts
+// into it. A failed arm never restarts the computer.
+func armThenReboot(noReboot bool, arm, reboot func() error) error {
+	if err := arm(); err != nil {
+		return err
+	}
+	if noReboot {
+		return nil
+	}
+	return reboot()
+}

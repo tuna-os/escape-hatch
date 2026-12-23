@@ -4,6 +4,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -107,11 +108,17 @@ func runRecoverStartup() error {
 		return writeVerdictAndLogonStatus(armed, verdict)
 
 	case VerdictNeverBooted, VerdictInterrupted, VerdictFailed:
-		// Disarm the one-shot bootsequence so subsequent boots stay in Windows.
+		// Disarm wootc's one-shot so subsequent boots stay in Windows. A
+		// one-shot that something else set (a firmware update) stays.
 		// D1/D1b rule: keep ESP files intact.
-		_, _ = runCmd("bcdedit", "/deletevalue", "{fwbootmgr}", "bootsequence")
-		_, _ = runCmd("bcdedit", "/enum", "{fwbootmgr}")
-		return writeVerdictAndLogonStatus(armed, verdict)
+		disarmErr := disarmWootcOneShot(bootChainEnv{
+			bcdedit: func(args ...string) (string, error) { return runCmd("bcdedit", args...) },
+		}, armed.BcdGuid)
+		if disarmErr != nil {
+			disarmErr = fmt.Errorf("disarming the one-time boot: %w", disarmErr)
+		}
+		// The person still needs the verdict when the disarm failed.
+		return errors.Join(disarmErr, writeVerdictAndLogonStatus(armed, verdict))
 
 	default:
 		return writeVerdictAndLogonStatus(armed, verdict)
@@ -481,7 +488,7 @@ func tryAgainFromArmed(noReboot bool) error {
 	armed, err := readArmedJSON()
 	if err != nil {
 		// Fallback to persisted GUID if armed.json is missing
-		return armOneShotFromPersistedGUID()
+		return armThenReboot(noReboot, armOneShotFromPersistedGUID, rebootWindows)
 	}
 	if armed.StorageDrive != "" {
 		setStorageDrive(armed.StorageDrive)
