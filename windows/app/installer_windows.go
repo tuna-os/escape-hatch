@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -106,6 +107,15 @@ func getSystemInfo() SystemInfo {
 // ── Pre-flight checks ─────────────────────────────────────────────────────────
 
 func validatePlatformConfig(cfg InstallConfig) error {
+	// Refuse here, before the download; recordPriorPowerState checks again
+	// before the first change (#602).
+	owner, err := observeUninstallEntry()
+	if err != nil {
+		return err
+	}
+	if owner == uninstallEntryForeign {
+		return errors.New(blockingUninstallEntryMessage(uninstallRegKey))
+	}
 	if cfg.Bootloader != "systemd-boot" {
 		return nil
 	}

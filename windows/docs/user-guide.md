@@ -446,9 +446,14 @@ A corrupt/unreadable journal or orphaned armed/deployer marker means
 you explicitly choose otherwise.
 
 The Add/Remove registry entry must carry the engine's ownership marker before
-reuse or removal. The engine refuses an unmarked or foreign same-name entry;
-it does not adopt that entry automatically. Do not delete its marker or state
-to bypass refusal.
+reuse or removal. The engine refuses an unmarked or foreign same-name entry
+before it downloads anything. It never adopts or deletes that entry.
+
+An older installer, such as `TunaOS-Installer.exe`, can have left the entry.
+The error message names the full registry key. If you are sure that the key is
+from such an installer, an administrator can delete that one key in Registry
+Editor. Then check the PC again. If you do not know where the key came from,
+keep it and ask for help. Do not edit the values in the key.
 
 An incomplete cleanup can leave files or boot state behind.
 Read any reported errors before you retry.
@@ -467,6 +472,8 @@ Uninstall does not undo work that you made on a graduated native disk.
   **Keep Windows only** removes the wootc entries from the boot order. It keeps the files, so you can try again later.
   **Repair boot** writes the installer boot files again and sets the next restart to the installer.
   wootc disables a button when it cannot prove that it owns the boot entries or files.
+  Select **Read installation details** first to make these two buttons available.
+  The button that removes Linux needs no such step. It asks for administrator permission and then for your confirmation.
   From a command prompt, `wootc.exe recover --inspect` shows the same report and changes nothing.
   Each check saves its evidence in `C:\wootc\install\repair\`. Attach that folder to a bug report.
 - **An import asks you to sign in:** authenticate again in the destination app.

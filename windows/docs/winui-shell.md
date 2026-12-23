@@ -201,6 +201,11 @@ The Linux GTK tools own first-login import, target verification, and sign-in gui
 The Windows shell does not infer successful migration from a completed Linux install.
 Expose details progressively; keep the default journey short for a casual user.
 
+On the recovery screen, one click on the remove button opens the install session, then asks for the confirmation.
+**Keep Windows only**, **Repair boot** and **Try again** stay disabled until the engine has read the boot configuration.
+The screen never opens the session or asks for administrator permission on its own.
+The boot check lines and the log lines are in a collapsed **Technical details** area.
+
 ### The steps of "Move this PC"
 
 The window shows one page at a time, in the order of the Linux and macOS apps.
@@ -770,7 +775,8 @@ The native shell uses the versioned VM contract (`NativeVMStatus`, `NativeVMPlan
 Each VM action that changes state needs its own engine grant, and each grant is used once.
 The legacy VM methods stay for the legacy app.
 The shell hides its Linux window panel, because [Phase 1 is unproven](status.md#phase-1-linux-inside-windows).
-To show the panel on the review and manage pages, start the shell with `WOOTC_EXPERIMENTAL_VM=1` in its environment.
+To show the panel on the review page and for an existing installation, start the shell with `WOOTC_EXPERIMENTAL_VM=1` in its environment.
+The recovery and interrupted screens never show it.
 
 ### Parameter schemas
 
