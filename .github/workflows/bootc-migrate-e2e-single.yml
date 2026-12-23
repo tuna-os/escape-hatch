@@ -391,6 +391,8 @@ jobs:
       - name: Failure triage into job summary
         if: failure()
         run: |
+          # The last three name the cause of a failed Phase 5 initrd rebuild.
+          causes='FAIL:|ERROR:|Migration Failed|panicked|dracut\[[FE]\]|No space left on device|\[phase5\].*[Ff]ail'
           {
             echo "## E2E failure triage — single cell"
             if [ -f e2e-run.log ]; then
@@ -404,7 +406,7 @@ jobs:
               echo '### Assertions and errors'
               echo '```'
               sed 's/\x1b\[[0-9;]*[a-zA-Z]//g' e2e-run.log \
-                | grep -aE 'FAIL:|ERROR:|Migration Failed|panicked' | tail -20
+                | grep -aE "$causes" | tail -20
               echo '```'
               echo '### Log tail'
               echo '```'
@@ -419,14 +421,14 @@ jobs:
           if [ -f e2e-run.log ]; then
             clean() { sed 's/\x1b\[[0-9;]*[a-zA-Z]//g' e2e-run.log | tr -d '\r'; }
             # Last occurrence of each distinct line, newest 8, in log order.
-            lines=$(clean | grep -aE 'FAIL:|ERROR:|Migration Failed|panicked' \
+            lines=$(clean | grep -aE "$causes" \
               | tac | awk '!seen[$0]++ && ++n <= 8' | tac) || true
             if [ -z "$lines" ]; then
               lines=$(clean | grep -aE '^=== |\[e2e [0-9:]+\] ===' | tail -1) || true
             fi
             while IFS= read -r line; do
               [ -n "$line" ] || continue
-              line=${line:0:300}
+              line=${line:0:1500}
               printf '::error title=E2E assertion::%s\n' "${line//%/%25}"
             done <<<"$lines"
           fi
