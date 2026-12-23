@@ -509,7 +509,7 @@ if ($FaultInject -eq "image-pull") {
 # /host/Users/<name> into the home of the MATCHING Linux account). Without a
 # vault the deployer creates no user at all and the whole data-persistence
 # chain is untestable. Password is "wootc-e2e" as a precomputed $6$ SHA-512
-# hash (test-only credential; the deployer shreds vault.json before install).
+# hash (test-only credential; the deployer shreds vault.json after install).
 Write-Host "[wootc] Writing credential vault (user: wootc)..."
 $vaultJson = @"
 {

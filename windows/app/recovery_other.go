@@ -31,11 +31,7 @@ func runRecoverStartup() error {
 
 	verdict := EvaluateRecovery(armed, startedExists, ls, wootcDir())
 	if verdict.Verdict == VerdictHealthy {
-		_ = os.Remove(armedPath())
-		_ = os.Remove(verdictPath())
-		_ = os.Remove(logonOpenRecordPath())
-		clearFirstBootResumes()
-		return nil
+		return retireHealthyInstallIn(wootcDir(), unregisterRecoveryTasks)
 	}
 	return writeRecoveryVerdict(verdict)
 }
@@ -67,11 +63,9 @@ func unregisterRecoveryTasks() error {
 }
 
 func tryAgainFromArmed(noReboot bool) error {
-	writeState(StateArmed, "", "")
-	clearFirstBootResumes()
-	_ = os.Remove(deployerStartedPath())
-	_ = os.Remove(verdictPath())
-	return nil
+	return tryAgainIn(wootcDir(),
+		func() error { return bootIntoLinux(!noReboot) },
+		func() error { resetForRetryIn(wootcDir()); return nil })
 }
 
 // repairBootFromArmed refuses outside Windows: there is no boot

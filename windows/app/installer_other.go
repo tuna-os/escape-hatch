@@ -107,9 +107,12 @@ func uninstallWith(ctx context.Context, o UninstallOptions) (string, error) { re
 func getUninstallInfo() UninstallInfo                                       { return UninstallInfo{Found: false} }
 func rebootWindows() error                                                  { return fmt.Errorf("reboot not available on %s", runtime.GOOS) }
 
+// devStateDir is the dev build's state root. Tests point it at their own.
+var devStateDir = "/tmp/wootc"
+
 // wootcDir returns the wootc data directory.
 // On non-Windows this points to /tmp/wootc for dev/testing.
-func wootcDir() string { return "/tmp/wootc" }
+func wootcDir() string { return devStateDir }
 
 func setStorageDrive(string) {} // no-op in dev mode
 
