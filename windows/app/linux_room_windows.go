@@ -90,13 +90,8 @@ func readLinuxRoomReceipt() (LinuxRoomReceipt, error) {
 func cDriveBitLockerState() string { return bitlockerState("C:") }
 
 // makeLinuxRoom shrinks C: and creates the two empty Linux partitions of
-// "Replace Windows" (linux_room.go). It reuses the CreateDataPartition
-// pattern: a durable pending marker before any change, PowerShell that stops
-// on the first error, and a receipt of the observed GPT identities. A failed
-// attempt that the script undid and observed removes the pending marker; any
-// other failure keeps it, and a new room is refused until it is inspected.
-//
-// The change to drive C: is reported as runDiskScript does.
+// "Replace Windows" (linux_room.go). makeLinuxRoomWith keeps its records and
+// reports the change to drive C:.
 func makeLinuxRoom(diskSizeGB int, changed func(string)) error {
 	if diskSizeGB < 20 {
 		return fmt.Errorf("the Linux disk size is invalid")
@@ -110,66 +105,11 @@ func makeLinuxRoom(diskSizeGB int, changed func(string)) error {
 	} else if recorded {
 		return linuxRoomAlreadySetAside()
 	}
-	pendingPath := path + ".pending"
-	pending, err := os.OpenFile(pendingPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil {
-		return fmt.Errorf("setting aside space for Linux is already pending or cannot be reserved: %w", err)
-	}
-	if _, err := pending.WriteString("linux-room-pending\n"); err != nil {
-		_ = pending.Close()
-		return err
-	}
-	if err := pending.Sync(); err != nil {
-		_ = pending.Close()
-		return err
-	}
-	if err := pending.Close(); err != nil {
-		return err
-	}
 	rootBytes := uint64(diskSizeGB) * (uint64(1) << 30)
-	out, err := runDiskScript(func() (string, error) {
+	return makeLinuxRoomWith(path, rootBytes, func() (string, error) {
 		return runPowerShellOutput(linuxRoomScript(fmt.Sprintf("New-WootcLinuxRoom -BootBytes %d -RootBytes %d -SlackBytes %d",
 			linuxRoomBootBytes, rootBytes, linuxRoomSlackBytes)))
-	}, changed)
-	if err != nil {
-		return fmt.Errorf("setting aside space for Linux did not finish and could not be undone; the attempt stays recorded: %w (output: %s)", err, strings.TrimSpace(out))
-	}
-	var result struct {
-		RolledBack bool              `json:"rolledBack"`
-		Error      string            `json:"error"`
-		Receipt    *LinuxRoomReceipt `json:"receipt"`
-	}
-	if err := json.Unmarshal([]byte(lastNonEmptyLine(out)), &result); err != nil {
-		return fmt.Errorf("the space set aside for Linux was not confirmed; the attempt stays recorded: %w", err)
-	}
-	if result.RolledBack {
-		if err := os.Remove(pendingPath); err != nil {
-			return fmt.Errorf("could not set aside space for Linux (%s), and the record of the attempt could not be cleared: %w", result.Error, err)
-		}
-		return fmt.Errorf("could not set aside space for Linux, and drive C: kept its size: %s", result.Error)
-	}
-	if result.Receipt == nil {
-		return fmt.Errorf("the space set aside for Linux was not confirmed; the attempt stays recorded")
-	}
-	receipt := *result.Receipt
-	if err := receipt.validate(); err != nil {
-		return fmt.Errorf("the space set aside for Linux has an invalid record; the attempt stays recorded: %w", err)
-	}
-	if receipt.RootSizeBytes != rootBytes {
-		return fmt.Errorf("the space set aside for Linux has the wrong size; the attempt stays recorded")
-	}
-	if err := persistNewLinuxRoomReceipt(path, receipt); err != nil {
-		return fmt.Errorf("space for Linux was set aside but its record could not be saved; the space stays set aside: %w", err)
-	}
-	// Stage 3 reads the GPT identities from the storage volume, which Phase 2
-	// Linux mounts. ProgramData stays the only removal authority.
-	if err := writeLinuxRoomHandoff(receipt); err != nil {
-		return fmt.Errorf("space for Linux was set aside but the copy for Linux could not be saved: %w", err)
-	}
-	if err := os.Remove(pendingPath); err != nil {
-		return fmt.Errorf("the record of space for Linux was saved but the pending marker could not be cleared: %w", err)
-	}
-	return nil
+	}, writeLinuxRoomHandoff, changed)
 }
 
 func writeLinuxRoomHandoff(receipt LinuxRoomReceipt) error {

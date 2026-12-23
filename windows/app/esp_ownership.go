@@ -144,6 +144,16 @@ func ownsFedoraNamespace(espPath string) bool {
 	return err == nil && strings.Contains(string(data), wootcGrubOwnership)
 }
 
+// foreignStartupFilesError is a refusal to replace the startup files of
+// another system. Nothing on the ESP has changed when it is returned.
+type foreignStartupFilesError struct{ message string }
+
+func (e *foreignStartupFilesError) Error() string { return e.message }
+
+func foreignStartupFiles(format string, args ...any) error {
+	return &foreignStartupFilesError{fmt.Sprintf(format, args...)}
+}
+
 // guardESPDestinations refuses to continue if any destination already exists
 // and was not written by wootc. Called BEFORE the first write.
 func guardESPDestinations(espPath string, relPaths []string) error {
@@ -183,7 +193,7 @@ func guardESPDestinations(espPath string, relPaths []string) error {
 		if fresh, ferr := readESPOwnership(espPath); ferr == nil && fresh[normalizeESPPath(rel)] {
 			continue
 		}
-		return fmt.Errorf("this PC's EFI boot partition already contains %s, which %s did not "+
+		return foreignStartupFiles("this PC's EFI boot partition already contains %s, which %s did not "+
 			"put there — it belongs to another operating system. Installing would make that "+
 			"system unbootable, so %s stopped before changing anything", rel, productName(), productName())
 	}
