@@ -26,8 +26,10 @@ different run,
 That run is also not a full pass of the eight steps, and not a pass by a
 person. On 2026-12-24, run
 [51642490883](https://github.com/tuna-os/escape-hatch/actions/runs/51642490883)
-passed item 6 on a virtual USB disk: the write, and the start of a VM from
-that disk. A physical USB device and a physical computer are not run. The
+passed the write of item 6 on a virtual USB disk. The run also reported a
+`PASS` for the start of a VM from that disk. That start is unproven,
+because no one has opened the picture of the screen. A physical USB device
+and a physical computer are not run. The
 [test checklist](#test-checklist) gives the status of each step. The MSI
 and the setup program stay the packages that persons install today.
 
@@ -137,7 +139,8 @@ release gate do not call it. With `usb_write` on, the workflow can also do
 the write of item 6 on a virtual USB disk, and then start a second VM from
 that disk. Run
 [51642490883](https://github.com/tuna-os/escape-hatch/actions/runs/51642490883)
-passed both (see item 6).
+passed the write and reported a `PASS` for the VM start, which is still
+unproven (see item 6).
 
 1. **Trust and install.** Import `EscapeHatch-dev.cer` into Local
    Machine, Trusted People. Install the package with
@@ -209,10 +212,10 @@ passed both (see item 6).
    - A physical USB device: not run. This is a manual check.
    - The write to a virtual USB disk, in the VM E2E: proven, run
      [51642490883](https://github.com/tuna-os/escape-hatch/actions/runs/51642490883)
-     (2026-12-24), with package version `0.0.1.0`. Windows moved the backup
-     GPT, as described below: the run accepted the three changed header
-     fields, and with them set back the hash of the disk was the hash of the
-     image (`usb-gpt-relocated:`). Dispatch
+     (2026-12-24), with package version `0.0.1.0`. The backup GPT was moved to
+     the end of the disk, as described below: the run accepted the three changed
+     header fields, and with them set back the hash of the disk was the hash of
+     the image (`usb-gpt-relocated:`). Dispatch
      `windows-e2e-msix.yml` with `usb_write` on (it is off by default). The
      VM then gets a blank file as a removable USB disk. The installed app
      downloads a small installer that the signed Bootables catalog names, and
@@ -271,11 +274,11 @@ passed both (see item 6).
      read of the helper. An incomplete read is possible, but it is not proven.
      The `written-bytes` claim held in that run, but the item did not pass.
    - The start of a VM from the written virtual USB disk, in the VM E2E:
-     proven, run
+     unproven. Run
      [51642490883](https://github.com/tuna-os/escape-hatch/actions/runs/51642490883)
-     (2026-12-24), with package version `0.0.1.0`. The basis is the
-     `checklist item 6 boot` result of the run. The picture of the screen was
-     not opened for this record. With `usb_write` on, after the disk leaves the Windows VM, a
+     (2026-12-24), with package version `0.0.1.0`, reported a `PASS` for
+     `checklist item 6 boot`. No one has opened the picture of the screen.
+     With `usb_write` on, after the disk leaves the Windows VM, a
      second disposable VM starts with only that disk, as removable USB
      storage. It runs on a snapshot, so the written bytes do not change. It
      has no network and no Secure Boot. The run prints a separate line,
@@ -289,7 +292,8 @@ passed both (see item 6).
      the second VM is killed or crashes, or the check does not finish, the run
      counts it as a runner fault and not as a product fault. The
      serial output and a picture of the screen are in the run artifacts
-     (`msix-usb-boot/`).
+     (`msix-usb-boot/`). Mark the start as proven when a person or an agent
+     has opened the picture of a passed run and it shows the installer.
    - A physical computer that starts from a physical stick: not run. This is a
      manual check.
 7. **Removal.** Remove the package in Settings. The package folder and
