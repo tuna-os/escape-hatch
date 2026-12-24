@@ -20,7 +20,11 @@ of `windows-e2e-msix.yml` on `main` at `6b645671` passed. It used the
 dev-signed package, version `0.0.1.0`. This is an automated VM pass of
 items 1, 2, 4, 5 and 7. It is not a full pass of the eight steps, and it
 is not a pass by a person. Earlier VM runs failed (see
-[Open problems](#open-problems)). Items 6 and 8 are not run. The
+[Open problems](#open-problems)). Item 8 has an automated VM pass in a
+different run,
+[51466762036](https://github.com/tuna-os/escape-hatch/actions/runs/51466762036).
+That run is also not a full pass of the eight steps, and not a pass by a
+person. Item 6 is still unproven. The
 [test checklist](#test-checklist) gives the status of each step. The MSI
 and the setup program stay the packages that persons install today.
 
@@ -113,7 +117,7 @@ checklist item N`.
 Each status below is "proven", "unproven" or "not run". A status is
 "proven" only when a run id shows it.
 
-Items 4, 5 and 7 also have a VM run. The workflow `windows-e2e-msix.yml`
+Items 4, 5, 7 and 8 also have a VM run. The workflow `windows-e2e-msix.yml`
 ("E2E MSIX (manual)", `workflow_dispatch` only) calls the hosted KVM E2E
 with `msix_package` and `gui_install`. The guest installs the dev-signed
 MSIX from the same bundle instead of the preview installer, starts the
@@ -282,7 +286,21 @@ the write of item 6 on a virtual USB disk. No run has passed the item
    See [Updates and the recovery tasks](#open-problems) under "Open
    problems".
    - Not run by hand.
-   - The update in the VM E2E (`update_check`, off by default): unproven.
+   - The update in the VM E2E (`update_check`, off by default): proven, run
+     [51466762036](https://github.com/tuna-os/escape-hatch/actions/runs/51466762036).
+     The run installed version `0.0.2.0` over `0.0.1.0` while the move was
+     armed. A pass of this check requires all of these:
+     - Exactly one package is registered, for the user and for the whole
+       machine, at `0.0.2.0`.
+     - Both recovery tasks point at `C:\wootc\install\wootc.exe`.
+     - The hash of that file matches `armed.json`.
+
+     The run then continued through the deployer boot and the return to
+     Windows (item 5 is also a required result). The basis for "proven" is
+     that the run was green and its package artifact holds the update package.
+     With the update on, the harness cannot be green unless item 8 passed.
+
+     Three earlier runs failed before this pass.
      Run [51313880331](https://github.com/tuna-os/escape-hatch/actions/runs/51313880331)
      (2026-12-23) failed in the install session, before the update check.
      Run [51329034694](https://github.com/tuna-os/escape-hatch/actions/runs/51329034694)
@@ -291,12 +309,11 @@ the write of item 6 on a virtual USB disk. No run has passed the item
      (2026-12-23), on `main`, failed because the scan of the Phase-2 boot
      output reported an unrecoverable error. The annotations of the run did
      not record the line that matched, so the cause is not established.
-     The run installs version `0.0.2.0` over `0.0.1.0`
-     from the same bundle. Each package has its own run-only certificate.
-     The test closes the app first, so it restarts Windows itself with the
-     command that the engine uses. It does not use the restart button.
-     Exactly one package must be registered, for the user and for the whole
-     machine, at `0.0.2.0`.
+
+     Both packages come from the same bundle. Each package has its own
+     run-only certificate. The test closes the app first, so it restarts
+     Windows itself with the command that the engine uses. It does not use
+     the restart button.
      The check reads the recovery tasks only after the update, and it does
      not start the app again. Those parts of the step stay manual.
      Without `update_check`, the run prints `NOT RUN` for this item.
