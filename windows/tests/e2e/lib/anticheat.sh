@@ -34,6 +34,8 @@ anticheat_not_observed() {
 # brackets), sb_state= (mokutil), efi_secureboot= (the firmware variable, 1 is
 # on) and dmesg: (the kernel's own lockdown and Secure Boot lines). A value that
 # the guest could not read is "unreadable", never an error text or an empty value.
+# iommu= lists the IOMMUs that the guest kernel uses, or "none" (#734). With
+# "none", the recipe's IOMMU check measured the VM and not the install.
 anticheat_observe() {
     local image_ref="$1" settled="${2:-}" record="$ARTIFACT_DIR/anticheat.txt" out rc=0 failed verdict=not_observed
     step "Easy Anti-Cheat v2: ujust check-anticheat on the installed system..."
@@ -43,6 +45,8 @@ printf "kernel=%s\n" "$(uname -r)"
 v=$(cat /proc/cmdline 2>/dev/null)
 printf "cmdline=%s\n" "${v:-unreadable}"
 sed -n "s/^\(OSTREE_VERSION\|IMAGE_VERSION\)=/os_release_&/p" /etc/os-release
+if v=$(ls /sys/class/iommu 2>/dev/null); then v=${v:-none}; else v=unreadable; fi
+printf "iommu=%s\n" "$(printf %s "$v" | tr "\n" " ")"
 v=$(cat /sys/kernel/security/lockdown 2>/dev/null)
 printf "lockdown=%s\n" "${v:-unreadable}"
 v=$(mokutil --sb-state 2>/dev/null) || v=

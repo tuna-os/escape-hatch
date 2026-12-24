@@ -24,6 +24,9 @@ wootc_report_failure() {
         [ "$last_failure" != "$first_failure" ] || last_failure=""
         [ "$count" -eq 0 ] || recorded="; failures recorded: $count"
     fi
+    # A checklist PASS is only a notice, so a run that fails for another reason
+    # names the results here too.
+    recorded+=$(wootc_msix_checklist_summary || true)
     step="${step//'%'/'%25'}"
     step="${step//$'\r'/'%0D'}"
     step="${step//$'\n'/'%0A'}"
@@ -36,6 +39,18 @@ wootc_report_failure() {
     if [ -n "$last_failure" ]; then
         printf '::error::run-e2e.sh last failure (%s of %s): %s\n' "$count" "$count" "$(wootc_annotation_field "$last_failure")" >&2
     fi
+}
+
+# "; MSIX checklist: 4=PASS 6=FAIL" from the lines that msix_item recorded
+# (lib/msix.sh), or nothing. A FAIL stays when an item is recorded again.
+wootc_msix_checklist_summary() {
+    [ -f "${WOOTC_MSIX_CHECKLIST:-}" ] || return 0
+    awk -F= '
+        /^[1-9][0-9]?=(PASS|FAIL|NOT_RUN)$/ { if (seen[$1] != "FAIL") seen[$1] = $2 }
+        END {
+            for (i = 1; i < 100; i++) if (i in seen) out = out " " i "=" seen[i]
+            if (out != "") printf "; MSIX checklist:%s", out
+        }' "$WOOTC_MSIX_CHECKLIST" 2>/dev/null || true
 }
 
 # Removes the fixture administrator's password from $1.
@@ -54,6 +69,78 @@ wootc_annotation_field() {
     text="${text//$'\r'/'%0D'}"
     text="${text//$'\n'/'%0A'}"
     printf '%s' "$text"
+}
+
+# Boot output on stdin, readable: no ANSI escape, no control or non-ASCII byte,
+# no password.
+wootc_clean_boot_text() {
+    local text esc=$'\e' bel=$'\a'
+    text=$(LC_ALL=C sed -e "s,${esc}\[[0-?]*[ -/]*[@-~],,g" \
+        -e "s,${esc}\][^${bel}${esc}]*\(${bel}\|${esc}\\\\\),,g" -e "s,${esc}[ -/]*[0-~],,g" \
+        | LC_ALL=C tr '\t' ' ' | LC_ALL=C tr -cd '\n\040-\176') || true
+    wootc_redact_fixture_password "$text"
+}
+
+# Lines on stdin as one line, joined by " | ": each cut to 200 characters, at
+# most $1 distinct ones.
+wootc_join_lines() {
+    local max="$1" line out="" count=0
+    while IFS= read -r line || [ -n "$line" ]; do
+        [ "${#line}" -le 200 ] || line="${line:0:200}..."
+        case " | $out | " in *" | $line | "*) continue ;; esac
+        count=$((count + 1))
+        [ "$count" -le "$max" ] || continue
+        out+="${out:+ | }$line"
+    done
+    printf '%s' "$out"
+}
+
+# The functions below only describe a failure. They give no verdict and
+# always return 0, so that they cannot hide it under set -e and the ERR trap.
+
+# The first distinct lines of the boot output $1 that match the pattern $2, as
+# one line. Each starts at most 60 characters before its match, so that the cut
+# keeps a match far into a long line. Not escaped: wootc_report_failure escapes
+# the ledger entry.
+wootc_boot_fatal_summary() {
+    local text part
+    text=$(wootc_serial_matches "$1" "$2")
+    part=$(grep -oiE -- ".{0,60}($2).*" <<<"$text" || true)
+    wootc_join_lines 3 <<<"${part:-$text}" || true
+}
+
+# The first line of the serial output $1 that matches the pattern $2 (with its
+# case), readable and at most 300 characters. Empty when there is none.
+wootc_first_serial_match() {
+    local line
+    line=$({ grep -aE -m1 -- "$2" <<<"$1" || true; } | wootc_clean_boot_text) || true
+    printf '%s' "${line:0:300}"
+}
+
+# Every line of the boot output $1 that matches the pattern $2, readable.
+wootc_serial_matches() {
+    local text
+    text=$({ grep -aiE -- "$2" <<<"$1" || true; } | wootc_clean_boot_text) || true
+    [ -z "$text" ] || printf '%s\n' "$text"
+}
+
+# The first line of $1 that matches $2, with 5 lines before and 60 after it.
+wootc_boot_fatal_context() {
+    local at from
+    at=$(grep -naiE -m1 -- "$2" <<<"$1" || true)
+    at="${at%%:*}"
+    [ -n "$at" ] || return 0
+    from=$((at > 5 ? at - 5 : 1))
+    { sed -n "${from},$((at + 60))p" <<<"$1" | wootc_clean_boot_text; echo; } || true
+}
+
+# The first Comm and RIP lines of the context $1 and the start of its call
+# trace, as one line. Empty when there are none.
+wootc_boot_trace_summary() {
+    { awk '/Call Trace:/ && !trace { trace = 1; left = 5 }
+        left > 0 { left--; print; next }
+        /RIP:/ && !rip { rip = 1; print; next }
+        /Comm:/ && !comm { comm = 1; print }' <<<"$1" | wootc_join_lines 7; } || true
 }
 
 # Field $2 of the GUI drive report $1, as an annotation field.

@@ -196,6 +196,15 @@ The helpers cover these categories:
   a game to Linux for the removal of Windows, close it. Then run
   `sudo wootc-games-overlay umount <user>`, and after that
   `sudo wootc-games-overlay native <user>`.
+- **Games with Easy Anti-Cheat on Bazzite:** some games, for example Fortnite,
+  need kernel settings that Bazzite does not turn on by default. If
+  `ujust check-anticheat` says **Kexec disabled** or **Kernel lockdown integrity
+  mode** failed, keep Secure Boot on. Run `ujust check-anticheat --set-kargs`,
+  answer `y`, and restart into Bazzite. Then run `ujust check-anticheat` again.
+  These settings turn off hibernation and block some undervolting and fan
+  control tools. `ujust check-anticheat --unset-kargs` and a restart undo them.
+  This step has not been proven on a real installed system. Other checks can
+  still fail, and a passed check does not prove that a game runs.
 - **Office:** the helper copies your selected styles, dictionaries, and preferences for LibreOffice.
 - **Apps:** the Windows installer lists your Windows programs that have a
   Linux Flatpak. The installer installs the apps that you keep selected

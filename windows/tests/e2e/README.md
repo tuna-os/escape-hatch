@@ -137,6 +137,30 @@ keep the stock Dockur firmware, which has both CAs.
   with its Secure Boot message, and `wootc.exe status`, the BCD and the
   drives show that nothing was written.
 
+## Own-kernel boot (#717)
+
+`WOOTC_E2E_OWN_KERNEL=1` starts the "(own kernel, experimental)" menu entry of
+a composefs image, with Secure Boot off. It is off by default. To run it in CI,
+dispatch `windows-e2e-own-kernel.yml`. No schedule, matrix cell or release
+gate starts it. No run exists yet (not run).
+
+- Before QEMU starts, `virt-fw-vars` sets `SecureBootEnable` to false in
+  `storage/windows_secure.vars`. All other variables stay. A later run without
+  the knob discards that file.
+- `Confirm-SecureBootUEFI` in Windows must return `False`, or the run stops.
+- After the first return to Windows, the harness makes the entry the default
+  in the wootc menus on the ESP and starts Phase 2 again. If the menu does not
+  have the entry, the run fails and shows the free space of the ESP.
+- That Linux must run the kernel file of the image, have its module folder,
+  and load one module that was not loaded.
+- `wootc-esp-sync` must then set the menu back to `set default=0`, and Windows
+  must return. The required result is `own-kernel-boot`.
+- The records are the `own-kernel-*` files in the run's artifact directory.
+- The knob does not work with a `db` cell, BitLocker, `--offline`,
+  `--replace-windows`, `--msix-package`, `--engine-install`, `--phase3`,
+  `--mok-miss-first`, a recovery check or a base image build.
+- The VM has no NVIDIA GPU. A pass does not prove the NVIDIA driver.
+
 ## Easy Anti-Cheat v2 readiness (#112)
 
 `WOOTC_E2E_ANTICHEAT=1` runs `ujust check-anticheat` in the installed Bazzite
@@ -162,8 +186,17 @@ on both boots can mean that the menu on the Windows ESP is stale.
   not the exit status.
 - A failed requirement does not fail the run. It is a warning that names the
   requirement. File each one as its own issue.
-- `compose.yml` gives the VM no virtual IOMMU, so expect the IOMMU check to
-  fail here on any install. A failure of that check says nothing about the app.
+- Only this check gives the VM a virtual IOMMU (`virtio-iommu-pci`, #734). The
+  `iommu=` line of the record lists what the guest kernel uses. With
+  `iommu=none`, a failure of the IOMMU check says nothing about the install.
+- With an IOMMU, expect that check to fail on a stock install because
+  `iommu.passthrough=0` and `intel_iommu=on` are not on the command line.
+  Run 51444744706 (2026-12-23) measured this with `iommu=0000:00:07.0`: "EAC
+  needs iommu.passthrough=0 and intel_iommu=on on the kernel command line".
+  Run 51341273492, without the device, said "Enable VT-d in your BIOS".
+- The device is not `intel-iommu`, because Bazzite's kernel leaves that one off
+  until the command line has `intel_iommu=on`. The check would then still say
+  "Enable VT-d in your BIOS".
 - The check needs kernel arguments that Bazzite does not set by default
   (`ujust check-anticheat --set-kargs`). This lane does not set them.
 
@@ -197,18 +230,44 @@ before the output of the recipe:
 `mokutil` is missing or failed. It does not mean "off", and it matches no row:
 a record with an `unreadable` value that a row needs does not prove that row.
 
-The step for a user, with Secure Boot on:
+### Kexec is enabled (#736)
 
-1. Run `ujust check-anticheat --set-kargs` and answer `y`. It also sets the
-   IOMMU and kexec arguments. Lockdown turns off hibernation and blocks some
-   undervolting and fan control tools.
+Expect this failure on a stock Bazzite install too. Escape Hatch does not cause
+it. This comes from the sources, read on 2026-12-23 (Bazzite commit
+`7f9bea0`). No stock install was run, so that comparison is **unproven**.
+
+- The check passes only when `/proc/sys/kernel/kexec_load_disabled` is 1 and the
+  kernel command line has `sysctl.kernel.kexec_load_disabled=1`. The kernel's
+  default is 0.
+- In the Bazzite sources, only the `check-anticheat` recipe names this setting.
+  The sources of its base image (ublue-os/main, `96b423a`) do not name it.
+  It adds the argument when a user runs it with `--set-kargs`. Bazzite's own
+  arguments are `quiet rhgb`.
+- Escape Hatch does not write or remove a kexec argument. `deploy.sh` keeps the
+  arguments of the installed boot entry and adds its own for the disk file, the
+  console and the services. `wootc-esp-sync` copies the arguments of the boot
+  entry to the menu.
+
+In the record, `cmdline=` without `sysctl.kernel.kexec_load_disabled=1` is this
+stock result. The user takes the step below. If the argument is in `cmdline=`
+and the check still fails, the cause is different: file an issue.
+
+### The user step for lockdown and kexec
+
+With Secure Boot on (the recipe refuses to set the arguments when it is off):
+
+1. Run `ujust check-anticheat --set-kargs` and answer `y`. It sets the lockdown,
+   kexec and IOMMU arguments together. Lockdown turns off hibernation and blocks
+   some undervolting and fan control tools.
 2. Restart into Bazzite, then run `ujust check-anticheat` again.
 
 On an Escape Hatch install, `wootc-esp-sync` copies the new arguments to the
-boot menu on the Windows ESP at shutdown. If `lockdown=integrity` is in
+boot menu on the Windows ESP at shutdown. If one of them is in
 `rpm-ostree kargs` but not in `/proc/cmdline` after the restart, that copy
-failed, and it is an Escape Hatch bug. No run has done this step yet, so it is
-**unproven** here. `ujust check-anticheat --unset-kargs` removes the arguments.
+failed, and it is an Escape Hatch bug. `tests/unit/test_esp_chain_refresh.py`
+covers the copy with a fixture. No run has done this step yet, so it is
+**unproven** on an installed system. `ujust check-anticheat --unset-kargs`
+removes the arguments.
 
 See the repository-root [HANDOFF.md](../../HANDOFF.md) for the QGA migration
 design, package cache details, and troubleshooting evidence.

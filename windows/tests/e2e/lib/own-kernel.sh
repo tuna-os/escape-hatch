@@ -1,0 +1,311 @@
+# shellcheck shell=bash
+# Source-only: WOOTC_E2E_OWN_KERNEL=1, the boot of the "(own kernel,
+# experimental)" menu entry (#717).
+#
+# wootc-cfs-boot writes that entry only when Secure Boot is off, and never
+# makes it the default. So this:
+#   - turns Secure Boot off in the VM's firmware variables before the VM
+#     starts, and requires Windows to say that it is off;
+#   - after the first return to Windows, selects the entry in the menu on the
+#     ESP and starts Phase 2 one more time;
+#   - requires that Linux to run the image's own kernel, with a module of
+#     that kernel loaded, and the boot-time sync to reset the menu;
+#   - returns to Windows.
+# Records own-kernel-boot.
+#
+# Callers provide the run's QGA helpers, the result API, snapshot_serial,
+# linux-graduation.sh (the restart helpers), engine-install.sh (the ESP mount),
+# firmware_vars_from_template, SCRIPT_DIR, STORAGE_DIR, ARTIFACT_DIR and PTY.
+# Sourcing this file performs no guest or host action.
+
+# Refuses, before any VM work, whatever would change what this run proves or
+# never reach the boot.
+own_kernel_options_valid() {
+    local why=""
+    [ "$OWN_KERNEL" = true ] || return 0
+    if [ -n "$FIRMWARE_DB" ]; then why="WOOTC_E2E_FIRMWARE_DB: a db cell needs Secure Boot on"
+    elif [ "$MOK_MISS_FIRST" = true ]; then why="--mok-miss-first: it needs Secure Boot on"
+    elif [ "${WOOTC_E2E_BITLOCKER:-off}" = on ]; then why="WOOTC_E2E_BITLOCKER=on"
+    elif [ "$OFFLINE" = true ]; then why="--offline"
+    elif [ "$REPLACE_WINDOWS" = true ] || [ "$REMOVE_WINDOWS" = true ]; then why="--replace-windows: the native system has no such entry"
+    elif [ "$MSIX_PACKAGE" = true ] || [ "${WOOTC_E2E_NATIVE_INSTALLER:-}" = msix ]; then why="--msix-package"
+    elif [ "$ENGINE_INSTALL" = true ]; then why="--engine-install"
+    elif [ "${RUN_PHASE3:-false}" = true ]; then why="--phase3: that run does not return to Windows"
+    elif [ -n "$FAULT_INJECT" ] || [ "$RECOVERY_CHECK" = true ]; then why="--fault-inject or --recovery-check"
+    elif [ -n "${WOOTC_E2E_SNAPSHOT_OUT:-}" ]; then why="WOOTC_E2E_SNAPSHOT_OUT"
+    fi
+    [ -n "$why" ] || return 0
+    echo "[FAIL] WOOTC_E2E_OWN_KERNEL=1 cannot combine with $why" >&2
+    return 1
+}
+
+# ── The firmware ────────────────────────────────────────────────────────────
+
+# A run without the knob must not inherit Secure Boot off. Before
+# seed_firmware_db, which may build its cell on the same file.
+own_kernel_discard_vars() {
+    local vars="$STORAGE_DIR/windows_secure.vars" marker="$STORAGE_DIR/windows_secure.vars.own-kernel"
+    if [ "$OWN_KERNEL" = true ] || [ ! -e "$marker" ]; then return 0; fi
+    info "Own-kernel boot off: discarding the vars with Secure Boot off that a previous run left"
+    rm -f "$vars" "$marker"
+}
+
+# After seed_firmware_db, which discards the db cell of a previous run.
+own_kernel_seed_vars() {
+    local vars="$STORAGE_DIR/windows_secure.vars" marker="$STORAGE_DIR/windows_secure.vars.own-kernel"
+    [ "$OWN_KERNEL" = true ] || return 0
+    command -v virt-fw-vars >/dev/null || {
+        infra_fail "Own-kernel boot needs virt-fw-vars: pip install virt-firmware"
+        return 1
+    }
+    firmware_vars_from_template "$vars" "own-kernel boot" || return 1
+    # The marker first: a half-done edit must not outlive this run either.
+    echo secure-boot-off > "$marker"
+    virt-fw-vars --loglevel warning --inplace "$vars" --set-false SecureBootEnable || {
+        infra_fail "Could not turn Secure Boot off in $vars"
+        return 1
+    }
+    info "Own-kernel boot: Secure Boot is off in $vars (checked again from inside Windows)"
+}
+
+own_kernel_assert_secure_boot_off() {
+    local sb
+    [ "$OWN_KERNEL" = true ] || return 0
+    sb=$(qga_powershell 'try { Confirm-SecureBootUEFI -ErrorAction Stop } catch { "error" }' 2>/dev/null | tr -d '\r\n' || true)
+    if [ "$sb" != False ]; then
+        infra_fail "Own-kernel boot: Secure Boot is not off in the guest (Confirm-SecureBootUEFI: '${sb:-<no answer>}')"
+        return 1
+    fi
+    infra_pass secure-boot-off "Own-kernel boot: Windows says that Secure Boot is off"
+}
+
+# ── The menu on the ESP ─────────────────────────────────────────────────────
+
+# own_kernel_split <label> — the wootc menus of own-kernel-esp-<label>.txt,
+# as artifacts; their list is in own-kernel-esp-<label>.list. Returns 1 when
+# the observation is not complete, 3 when it has no wootc menu.
+own_kernel_split() {
+    local observation="$ARTIFACT_DIR/own-kernel-esp-$1.txt"
+    grep -qx END "$observation" || return 1
+    python3 "$SCRIPT_DIR/own-kernel-check.py" split "$observation" "$ARTIFACT_DIR" "$1" \
+        > "$ARTIFACT_DIR/own-kernel-esp-$1.list"
+}
+
+# own_kernel_check <check> <label> — "entry" or "default" on those menus.
+own_kernel_check() {
+    local files=()
+    mapfile -t files < <(cut -f2 "$ARTIFACT_DIR/own-kernel-esp-$2.list")
+    python3 "$SCRIPT_DIR/own-kernel-check.py" "$1" "${files[@]}"
+}
+
+# own_kernel_read_esp <label> — from Windows. .NET calls only: a drive letter
+# from this same process is not reliably visible to PowerShell's own provider.
+own_kernel_read_esp() {
+    local script
+    # shellcheck disable=SC2016 # PowerShell variables
+    script='$ErrorActionPreference = "Stop"
+'"$(engine_install_esp_ps)"'
+    foreach ($rel in "EFI/fedora/grub.cfg", "EFI/redhat/grub.cfg", "EFI/wootc/grub.cfg") {
+        $path = $espRoot + $rel
+        if ([IO.File]::Exists($path)) {
+            [Console]::Out.WriteLine("CFG $rel " + [Convert]::ToBase64String([IO.File]::ReadAllBytes($path)))
+        }
+    }
+    [Console]::Out.WriteLine("FREE " + (New-Object IO.DriveInfo $espRoot).AvailableFreeSpace)
+    $dir = New-Object IO.DirectoryInfo ($espRoot + "EFI/wootc")
+    if ($dir.Exists) { foreach ($f in $dir.GetFiles()) { [Console]::Out.WriteLine("SIZE " + $f.Length + " " + $f.Name) } }
+    [Console]::Out.WriteLine("END")
+'"$(engine_install_esp_release_ps)"
+    qga_powershell "$script" 2>"$ARTIFACT_DIR/own-kernel-esp-$1.err" | tr -d '\r' \
+        > "$ARTIFACT_DIR/own-kernel-esp-$1.txt" || return 1
+    own_kernel_split "$1"
+}
+
+# own_kernel_select <label> own|0 — from Windows: write the menus of <label>
+# back with another default, then read them again.
+own_kernel_select() {
+    local label="$1" choice="$2" rel file script
+    while IFS=$'\t' read -r rel file <&3; do
+        python3 "$SCRIPT_DIR/own-kernel-check.py" select "$file" "$file.new" "$choice" || return 1
+        # shellcheck disable=SC2016 # PowerShell variables
+        script='$ErrorActionPreference = "Stop"
+'"$(engine_install_esp_ps)"'
+    [IO.File]::WriteAllBytes($espRoot + "'"$rel"'", [Convert]::FromBase64String("'"$(base64 -w0 < "$file.new")"'"))
+'"$(engine_install_esp_release_ps)"
+        qga_powershell "$script" >/dev/null || return 1
+    done 3< "$ARTIFACT_DIR/own-kernel-esp-$label.list"
+    own_kernel_read_esp "$label-written" || return 1
+    while IFS=$'\t' read -r rel file <&3; do
+        cmp -s "$file.new" "$ARTIFACT_DIR/own-kernel-$label-written-${rel//\//-}" || return 1
+    done 3< "$ARTIFACT_DIR/own-kernel-esp-$label.list"
+}
+
+# own_kernel_restore — after a failure: put `set default=0` back when Windows
+# answers. The failure is already recorded, so this only warns.
+own_kernel_restore() {
+    if ! qga_windows_probe; then
+        warn "Own-kernel boot: Windows does not answer, so the boot menu was not put back"
+        return 1
+    fi
+    if own_kernel_read_esp restore && { own_kernel_check default restore 2>/dev/null || own_kernel_select restore 0; }; then
+        info "Own-kernel boot: the boot menu starts its normal entry again"
+    else
+        warn "Own-kernel boot: could not put the default entry of the boot menu back"
+    fi
+    return 0
+}
+
+# ── The boot ────────────────────────────────────────────────────────────────
+
+# own_kernel_no_linux <why> — the entry did not reach Linux: the serial tail
+# is what says why.
+own_kernel_no_linux() {
+    local tail_file="$ARTIFACT_DIR/own-kernel-serial-tail.txt"
+    snapshot_serial || warn "Own-kernel boot: the serial copy is stale"
+    tail -c 8000 "$PTY" 2>/dev/null | LC_ALL=C tr -cd '\11\12\40-\176' | tail -n 30 > "$tail_file" || true
+    sed 's/^/    serial: /' "$tail_file"
+    product_fail "Own-kernel boot: $1; last serial line: $(grep -v '^[[:space:]]*$' "$tail_file" | tail -n 1 | cut -c1-200)"
+}
+
+# own_kernel_linux_checks — the booted system runs the image's own kernel.
+own_kernel_linux_checks() {
+    local facts="$ARTIFACT_DIR/own-kernel-boot.txt" out rc=0
+    # The first module that this kernel ships as a file and that is not loaded.
+    # shellcheck disable=SC2016 # expanded in the guest
+    qga_call exec /bin/sh -c 'r=$(uname -r)
+echo "cmdline=$(cat /proc/cmdline)"
+echo "release=$r"
+if [ -d "/usr/lib/modules/$r" ]; then echo modules_dir=present; else echo modules_dir=absent; fi
+for m in dummy zram nbd ifb veth macvlan vxlan; do
+    grep -q "^$m " /proc/modules && continue
+    f=$(modinfo -k "$r" -F filename "$m" 2>/dev/null | head -n 1)
+    case "$f" in /*.ko|/*.ko.*) ;; *) continue ;; esac
+    echo "module=$m"
+    echo "module_file=$f"
+    out=$(modprobe "$m" 2>&1); echo "modprobe_exit=$?"
+    [ -z "$out" ] || printf "%s\n" "$out" | sed "s/^/modprobe_output=/"
+    if grep -q "^$m " /proc/modules; then echo module_loaded=yes; else echo module_loaded=no; fi
+    break
+done
+echo END' 2>/dev/null | tr -d '\r' > "$facts" || true
+    qga_call exec /bin/sh -c 'lsmod' > "$ARTIFACT_DIR/own-kernel-lsmod.txt" 2>/dev/null || true
+    sed 's/^/    own-kernel: /' "$facts"
+    if ! grep -qx END "$facts"; then
+        infra_fail "Own-kernel boot: could not read the kernel facts from the booted Linux"
+        return 1
+    fi
+    out=$(python3 "$SCRIPT_DIR/own-kernel-check.py" boot "$facts" 2>&1) || rc=$?
+    case "$rc" in
+        0) pass "Own-kernel boot: the image's own kernel runs, and one of its modules loaded" ;;
+        4) infra_fail "Own-kernel boot: no candidate module is a loadable file of this kernel, so module loading is not proven"
+            return 1 ;;
+        *) printf '%s\n' "$out" | sed 's/^/    own-kernel: /'
+            product_fail "Own-kernel boot: Linux does not run the image's own kernel with its modules: $(head -n 1 <<<"$out")"
+            return 1 ;;
+    esac
+}
+
+# own_kernel_menu_reset — wait for this boot's sync, then require
+# `set default=0` on the ESP. Read in Linux: the sync at shutdown would hide a
+# boot-time sync that did nothing.
+own_kernel_menu_reset() {
+    local state ran=false deadline out
+    deadline=$(deadline_in 600)
+    while ! past_deadline "$deadline"; do
+        # A oneshot unit is "inactive" before it ran too; the exit time tells.
+        state=$(qga_call exec /bin/sh -c 'systemctl show -p ActiveState -p Result -p ExecMainExitTimestampMonotonic wootc-esp-sync.service' 2>/dev/null | tr -d '\r' || true)
+        if grep -qE '^ExecMainExitTimestampMonotonic=[1-9]' <<<"$state" && grep -qE '^ActiveState=(inactive|failed)$' <<<"$state"; then
+            ran=true
+            break
+        fi
+        sleep 5
+    done
+    qga_call exec /bin/sh -c 'journalctl -b -u wootc-esp-sync --no-pager 2>&1' \
+        > "$ARTIFACT_DIR/own-kernel-esp-sync.txt" 2>/dev/null || true
+    tail -n 15 "$ARTIFACT_DIR/own-kernel-esp-sync.txt" | sed 's/^/    esp-sync: /'
+    if [ "$ran" != true ]; then
+        product_fail "Own-kernel boot: wootc-esp-sync did not finish within 10 minutes of the boot"
+        return 1
+    fi
+    # Mounted as the sync mounts it: a read-only mount would refuse a sync
+    # that starts meanwhile.
+    # shellcheck disable=SC2016 # expanded in the guest
+    qga_call exec /bin/sh -c 'uuid=$(sed -n "s/^HOST_ESP_UUID=//p" /etc/wootc/host-esp.conf)
+m=$(mktemp -d /run/wootc-e2e-esp.XXXXXX) || exit 1
+mount -t vfat "/dev/disk/by-uuid/$uuid" "$m" || { rmdir "$m"; exit 1; }
+for rel in EFI/fedora/grub.cfg EFI/redhat/grub.cfg EFI/wootc/grub.cfg; do
+    [ ! -f "$m/$rel" ] || echo "CFG $rel $(base64 -w0 < "$m/$rel")"
+done
+echo END
+umount "$m" && rmdir "$m"' 2>/dev/null | tr -d '\r' > "$ARTIFACT_DIR/own-kernel-esp-synced.txt" || true
+    if ! out=$(own_kernel_split synced 2>&1); then
+        infra_fail "Own-kernel boot: could not read the boot menu on the ESP from Linux${out:+: $out}"
+        return 1
+    fi
+    if ! out=$(own_kernel_check default synced 2>&1); then
+        product_fail "Own-kernel boot: the boot-time sync did not reset the default entry: $(head -n 1 <<<"$out")"
+        return 1
+    fi
+    pass "Own-kernel boot: the boot-time sync reset the menu to its normal entry"
+}
+
+# own_kernel_boot_check <bcd-guid> <storage-root> <reset-command>
+# With Windows booted and identified. Returns non-zero only when Windows could
+# not be brought back; every other failure is recorded.
+own_kernel_boot_check() {
+    local guid="$1" root="$2" reset="$3" deadline seen="" ok=true rc=0 out
+    step "Own kernel: booting the '(own kernel, experimental)' menu entry (#717)..."
+
+    out=$(own_kernel_read_esp before 2>&1) || rc=$?
+    if [ "$rc" -eq 0 ]; then out=$(own_kernel_check entry before 2>&1) || rc=$?; fi
+    if [ "$rc" -eq 3 ]; then
+        printf '%s\n' "$out" | sed 's/^/    menu: /'
+        grep -E '^(FREE|SIZE) ' "$ARTIFACT_DIR/own-kernel-esp-before.txt" | sed 's/^/    esp: /'
+        product_fail "Own-kernel boot: the menu does not have one own-kernel entry beside the normal default: $(head -n 1 <<<"$out") (ESP free: $(sed -n 's/^FREE //p' "$ARTIFACT_DIR/own-kernel-esp-before.txt") bytes)"
+        return 0
+    elif [ "$rc" -ne 0 ]; then
+        infra_fail "Own-kernel boot: could not read the boot menu on the ESP from Windows"
+        return 0
+    fi
+
+    if ! own_kernel_select before own; then
+        infra_fail "Own-kernel boot: could not select the entry in the boot menu on the ESP"
+        own_kernel_restore || true
+        return 0
+    fi
+    if ! graduation_restart_into_linux "$guid" "$root"; then
+        infra_fail "Own-kernel boot: BCD bootsequence was not set to $guid"
+        own_kernel_restore || true
+        return 0
+    fi
+
+    # qga_wait_down records its own failure: Windows never left.
+    qga_wait_down "own-kernel boot" 300 || { own_kernel_restore; return $?; }
+    deadline=$(deadline_in 600)
+    while ! past_deadline "$deadline"; do
+        if qga_linux_probe; then seen=linux; break; fi
+        if qga_windows_probe; then seen=windows; break; fi
+        sleep 10
+    done
+    case "$seen" in
+        linux) pass "Own-kernel boot: Linux agent identified" ;;
+        windows)
+            own_kernel_no_linux "Windows answered instead of Linux"
+            own_kernel_restore || true
+            return 0 ;;
+        *)
+            own_kernel_no_linux "no agent identified itself within 10 minutes"
+            own_kernel_restore
+            return $? ;;
+    esac
+
+    own_kernel_linux_checks || ok=false
+    own_kernel_menu_reset || ok=false
+
+    graduation_back_to_windows "Own-kernel boot" "$reset" || return 1
+    if [ "$ok" = true ]; then
+        product_pass own-kernel-boot "Own-kernel boot: the entry started the image's own kernel, the menu was reset, and Windows returned"
+    else
+        own_kernel_restore || true
+    fi
+}
