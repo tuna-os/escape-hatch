@@ -800,6 +800,9 @@ cleanup() {
         keep=false
     fi
     host_stop_vm "$DOCKER" "$CONTAINER_NAME" "$SCRIPT_DIR/compose.yml" "$keep"
+    # Last, so that the tail of a failed job log shows why (#777). Silent
+    # unless an own-kernel boot was diagnosed.
+    own_kernel_print_diagnosis
     exit "$result"
 }
 trap cleanup EXIT

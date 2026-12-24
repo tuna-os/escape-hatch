@@ -164,15 +164,21 @@ mount. It got past the Secure Boot check after a full install. Then the
 own-kernel boot check failed: `the kernel file is 'deployer-vmlinuz', not the
 image's own (bootc_composefs-*-vmlinuz)`. The cause is not known. Run
 51644592873 (`main` at `b200b5cb`) has both steps. Its result is not recorded
-here, so the template mount is unproven.
+here.
 
 Run 51646815457 failed: the harness selected the entry, and the check still did
-not get the image's own kernel. The cause is not proven. One possible cause:
-the harness named the entry by its title in `default`, and GRUB can read a
-title character such as `>` as a submenu path and then start entry 0. The entry
-now has the fixed id `wootc-own-kernel`, and the harness selects it by that id.
-This fix is untested in a VM. The boot of the entry is unproven until a run
-passes.
+not get the image's own kernel. One possible cause: the harness named the entry
+by its title in `default`, and GRUB can read a title character such as `>` as a
+submenu path and then start entry 0. The entry then got the fixed id
+`wootc-own-kernel`, and the harness selects it by that id.
+
+Run 51674103839 passed: in a hosted VM with Secure Boot off, the own-kernel
+entry, selected by the id `wootc-own-kernel`, booted the image's own kernel. One
+of its modules loaded, the menu went back to `set default=0` and Windows
+returned. `Confirm-SecureBootUEFI` returned `False` after the install, before any
+second edit. The pass fits the title explanation above, but the cause was not
+confirmed. Still open: Secure Boot on (not run), the native entries (not run),
+the own kernel as the default (not run) and the check on an NVIDIA PC (not run).
 
 - The answer file gives Windows Setup a 1024 MiB EFI partition. The run does not
   use a base image, because that has the 512 MiB partition. Thus it does a full

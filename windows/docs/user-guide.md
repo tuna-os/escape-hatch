@@ -83,9 +83,9 @@ limit.
 If Secure Boot is already off, the boot menu has one more entry for these
 systems: "(own kernel, experimental)". It starts the image's own kernel. It is
 not the default, and it is missing if the EFI partition has too little space.
-This entry is not known to work. Only one VM test got as far as the check of its
-start, and that check failed. No one has tested it on an NVIDIA PC, so we do not
-know if the NVIDIA driver works with it. Do not turn off Secure Boot for this
+This entry is experimental. It started the image's own kernel in a test VM with
+Secure Boot off. No one has tested it on an NVIDIA PC, so we do not know if the
+NVIDIA driver works with it. Do not turn off Secure Boot for this
 entry.
 
 Missing declared firmware also warns: Windows cannot establish which Linux
@@ -190,11 +190,13 @@ The helpers cover these categories:
 - **Other games:** open **Your Games** to see the games from Epic, GOG, Amazon
   and other launchers that were found on your Windows drive. It shows which ones
   can move to Linux, and why the others cannot. A game that needs no store
-  sign-in has a **Prepare** button. You prepare one game at a time. Linux asks
+  sign-in, and an Epic or Amazon game, has a **Prepare** button when it can
+  move. You prepare one game at a time. Linux asks
   for an administrator password, copies the saves of that game, and makes a
-  folder where the game can write. Then the window shows the program, the prefix
-  folder and the start arguments. Add the game in Heroic by hand with these
-  values. If the window says that Heroic needs access to the prepared games,
+  folder where the game can write. For a game that is not from Epic or Amazon,
+  the window then shows the program, the prefix folder and the start arguments.
+  Add the game in Heroic by hand with these values. If the window says that
+  Heroic needs access to the prepared games,
   select **Allow Access**. Then close Heroic and open it again. Heroic can then
   read and change the prepared games and their saves, in
   `~/.local/share/wootc/games` only. To take the access back, use Flatseal or run
@@ -203,13 +205,18 @@ The helpers cover these categories:
   store. Then select **Prepare**, and then **Import**. Set the prefix folder that
   the window shows as the Wine prefix of the game in Heroic. The Epic and Amazon
   imports are unproven with a real account.
+  A GOG game needs no sign-in. If you want updates and cloud saves from GOG,
+  select **Open Heroic** in the **GOG** group and sign in there. You can then use
+  Heroic's **Import Game** instead of adding the game by hand: follow the steps
+  that the window shows below the prepared game. Use one of the two ways, not
+  both. The GOG sign-in, the import and the Heroic menu names are unproven.
   For EA, Ubisoft Connect, Battle.net and Rockstar games, the window shows a
   list of steps below the game. You set up that launcher in Lutris and sign in
   there. Use of the files on your Windows drive by these launchers is unproven,
   and the app cannot prepare these games yet. If you do not want to download a
   game again, you can wait. Never point a launcher at the Windows drive. The
   steps were not seen in the window on a real installed system.
-  The window does not sign in to a store yet. These parts are unproven:
+  The window itself never signs in to a store. These parts are unproven:
   the window and the password prompt on a real installed system, **Allow Access**
   with the real Heroic Flatpak (it was tested only with a stub), and the start of
   a real game.

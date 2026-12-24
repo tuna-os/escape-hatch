@@ -121,7 +121,8 @@ a check or a sign-in first, and what cannot move. Each game has its launcher,
 its size and a reason. Below the list are the free space on Linux, the size of a
 full copy, and a note that Windows and Linux keep separate saves.
 
-A game that needs no store sign-in has a **Prepare** button. The window first asks
+A game that needs no store sign-in, and an Epic or Amazon game, has a **Prepare**
+button when it can move. The window first asks
 for a confirmation. It says that the Windows files do not change, that the saves
 are copied and are then separate, and that Windows cannot be removed until the
 game is copied to Linux. For a game with anti-cheat, it says that the game may not
@@ -129,10 +130,37 @@ run. Then `wootc-games-adopt <user> <id>` prepares only that game, after an
 administrator password. If you cancel the password prompt, the list stays as it was.
 If the command fails, the window shows the reason.
 
-A prepared game shows its program, its prefix folder and its start arguments. You
-can select and copy them. Add the game in Heroic by hand with these values. If the
-program was not found, the window shows the game folder, and you pick the `.exe`
-there. The window does not change Heroic's files, start Heroic or sign in to a store.
+A prepared game that is not from Epic or Amazon shows its program, its prefix
+folder and its start arguments. You can select and copy them. Add the game in
+Heroic by hand with these values. If the program was not found, the window shows
+the game folder, and you pick the `.exe` there. A prepared Epic or Amazon game
+shows only its prefix folder. After the import, set it as the Wine prefix of the
+game in Heroic, before the first start.
+
+When an Epic or Amazon game can be prepared or is prepared, the window has an
+**Epic Games Store** or **Amazon Games** group above the list. **Open Heroic**
+starts Heroic, and you sign in to the store there. Each prepared game of that
+store has an **Import** button. It asks for a confirmation, with **Cancel** as
+the default, and then runs the import command of Heroic's own `legendary` or
+`nile`. The import needs the network and the access for Heroic (below). If it
+fails, the window shows the reason. Without the Heroic Flatpak, the group says
+so and has no button.
+
+When a GOG game can be prepared or is prepared, also one in the check group, the
+window has a **GOG** group with **Open Heroic**. Signing in to GOG is optional. It
+is only needed for updates, cloud saves and Heroic's **Import Game**. GOG has no
+**Import** button. Without the Heroic Flatpak, the group says so and has no
+button.
+
+A prepared GOG game also has optional numbered steps below its values: sign in to
+GOG in Heroic, open the game in the library, choose **Import Game**, select the
+prepared game folder, and set the Wine prefix to the prefix folder. The steps show
+both folders, and you can select them. Use these steps instead of adding the game
+by hand, not both. The Heroic menu names and these steps are unproven.
+
+The window does not change Heroic's files itself, and it never signs in to a
+store or asks for a password of a store. It starts Heroic only when you select
+**Open Heroic**.
 
 An EA, Ubisoft Connect, Battle.net or Rockstar game that needs a guided setup or
 a check has numbered steps in rows below it. They say to set up the launcher in
@@ -167,7 +195,8 @@ drive could not be read, it says that the list may be incomplete.
 
 There is no screenshot yet. These parts are unproven: the window and the
 password prompt on a real installed system, **Allow Access** with the real Heroic
-Flatpak (the tests use a stub `flatpak`), and the start of a real game.
+Flatpak (the tests use a stub `flatpak`), a store sign-in and a real Epic, Amazon
+or GOG import, and the start of a real game.
 
 ## 9. Move fully to Linux (Phase 3)
 

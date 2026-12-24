@@ -1070,8 +1070,9 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-      # The same for the own-kernel boot (#717): its menus, the facts of the
-      # booted Linux, the esp-sync log and the serial tail are own-kernel-*.
+      # The same for an own-kernel run (#717, #777), text logs only: its menus,
+      # the facts of the booted Linux, the esp-sync log and the serial tail are
+      # own-kernel-*.
       - name: Upload the own-kernel boot logs
         uses: actions/upload-artifact@v7.0.2
         if: always() && inputs.own_kernel && steps.safe_logs.outcome == 'success'

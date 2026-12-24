@@ -67,7 +67,7 @@ drive() {
         deadline_in() { echo 3; }
         T=0; past_deadline() { T=$((T + 1)); [ "$T" -gt "$1" ]; }
         sleep() { :; }
-        snapshot_serial() { echo "Kernel panic - not syncing" > "$PTY"; }
+        snapshot_serial() { printf "%s\n" "${SERIAL-Kernel panic - not syncing}" > "$PTY"; }
         list_esp() {
             local rel
             for rel in EFI/fedora/grub.cfg EFI/redhat/grub.cfg EFI/wootc/grub.cfg; do
@@ -87,7 +87,9 @@ drive() {
                     data=$(sed -n "s/.*FromBase64String(\"\([^\"]*\)\").*/\1/p" <<<"$1")
                     rec "write $rel"
                     base64 -d <<<"$data" > "$ESP/$rel" ;;
-                *ReadAllBytes*) list_esp | sed "s/\$/\r/" ;;
+                *ReadAllBytes*)
+                    [ "$BOOTED" != none ] || return 1
+                    list_esp | sed "s/\$/\r/" ;;
                 *"/enum {fwbootmgr}"*) [ "${BCD:-yes}" = no ] || echo "bootsequence {guid-1}" ;;
                 *shutdown.exe*)
                     rec "windows-reboot"
@@ -97,13 +99,14 @@ drive() {
             esac
             return 0
         }
-        qga_wait_down() { :; }
+        qga_wait_down() { [ "${LEFT:-yes}" = yes ]; }
         qga_linux_probe() { [ "$BOOTED" = linux ]; }
         qga_windows_probe() { [ "$BOOTED" = windows ]; }
         qga_call() {
             case "$*" in
                 *"systemctl reboot"*) rec "linux-reboot"; BOOTED=windows ;;
                 *modprobe*)
+                    [ "${FACTS:-ok}" = ok ] || return 1
                     echo "cmdline=$CMDLINE"
                     echo "release=7.9.1"
                     echo "modules_dir=${MODULES_DIR:-present}"
@@ -129,6 +132,8 @@ drive() {
         qga_wait_windows() { [ "$BOOTED" = windows ]; }
         own_kernel_boot_check "{guid-1}" "C:" true
         echo "rc=$?"
+        echo "--- end of run ---"
+        own_kernel_print_diagnosis
     '
     echo "$output"
     cat "$CALLS"
@@ -265,6 +270,88 @@ missing_entry() {
     grep -q '^product_fail' "$CALLS"
     absent -q '^product_pass' "$CALLS"
     defaults_are_zero
+}
+
+# The diagnosis, as the end of the run prints it again.
+diagnosis() { sed -n '/^--- end of run ---$/,$p' <<<"$output" | grep '^own-kernel-diag: '; }
+
+@test "Windows instead of Linux: the end of the log has the written menu, the menu after that boot and GRUB's lines" {
+    SERIAL=$'\e[0mGRUB version 2.12\r\nerror: no such entry\r\nunrelated noise\n::error::from the guest' drive windows
+    run diagnosis
+    echo "$output"
+    local title="Dakota & Co 1.0 (own kernel, experimental)"
+    grep -qF "written EFI/fedora/grub.cfg: set default=wootc-own-kernel" <<<"$output"
+    grep -qF "written EFI/fedora/grub.cfg: menuentry 'Dakota & Co 1.0' {" <<<"$output"
+    grep -qF "written EFI/wootc/grub.cfg: menuentry '$title' --id wootc-own-kernel {" <<<"$output"
+    # Read before the restore: the default is still the selected entry.
+    grep -qF "after-boot EFI/fedora/grub.cfg: set default=wootc-own-kernel" <<<"$output"
+    grep -qF 'serial: GRUB version 2.12' <<<"$output"
+    grep -qF 'serial: error: no such entry' <<<"$output"
+    absent -qE 'unrelated noise|\[0m|redhat' <<<"$output"
+    # The hook's indented default line is not the menu's default.
+    absent -qF 'set default=0' <<<"$output"
+    defaults_are_zero
+}
+
+@test "a boot of the deployer kernel: the end of the log has the booted command line and the menus" {
+    CMDLINE='BOOT_IMAGE=(hd0,gpt1)/EFI/wootc/deployer-vmlinuz root=UUID=1' drive linux
+    run diagnosis
+    echo "$output"
+    grep -qF 'cmdline: BOOT_IMAGE=(hd0,gpt1)/EFI/wootc/deployer-vmlinuz root=UUID=1' <<<"$output"
+    grep -qF "written EFI/fedora/grub.cfg: set default=wootc-own-kernel" <<<"$output"
+    grep -qF 'after-boot EFI/fedora/grub.cfg: set default=0' <<<"$output"
+}
+
+@test "no agent at all: the end of the log has the written menu and the last serial lines" {
+    SERIAL=$'GRUB version 2.12\r\n\e[0m[drm] Kernel panic - not syncing\r\nwaiting for root device' drive none
+    run diagnosis
+    echo "$output"
+    grep -qF 'booted: no agent identified itself' <<<"$output"
+    grep -qF "written EFI/fedora/grub.cfg: set default=wootc-own-kernel" <<<"$output"
+    grep -qF 'serial: GRUB version 2.12' <<<"$output"
+    grep -qF 'last-serial: [drm] Kernel panic - not syncing' <<<"$output"
+    grep -qF 'last-serial: waiting for root device' <<<"$output"
+}
+
+@test "a Windows that never leaves: the end of the log has the written menu" {
+    LEFT=no drive windows
+    run diagnosis
+    echo "$output"
+    grep -qF 'booted: Windows did not leave' <<<"$output"
+    grep -qF "written EFI/fedora/grub.cfg: set default=wootc-own-kernel" <<<"$output"
+    defaults_are_zero
+}
+
+@test "a Linux whose kernel cannot be read: the end of the log has the menus" {
+    FACTS=none drive linux
+    grep -q '^infra_fail .*kernel facts' "$CALLS"
+    absent -q '^product_' "$CALLS"
+    run diagnosis
+    echo "$output"
+    grep -qF 'booted: Linux, its kernel could not be read' <<<"$output"
+    grep -qF "written EFI/fedora/grub.cfg: set default=wootc-own-kernel" <<<"$output"
+}
+
+@test "a passing boot prints no diagnosis" {
+    drive linux
+    absent -q 'own-kernel-diag' <<<"$output"
+}
+
+# Every exit of a run goes through cleanup, which prints much on its own.
+@test "a failed run prints the diagnosis last, after the cleanup output" {
+    run bash -c '
+        wootc_result_abort() { :; }; wootc_report_failure() { :; }; run_state() { :; }
+        cache_downloaded_iso() { :; }; container() { :; }
+        capture_vm_diagnostics() { echo "vm diagnostics"; }
+        host_stop_vm() { echo "stopping the VM"; }
+        own_kernel_print_diagnosis() { echo DIAGNOSIS; }
+        DOCKER=container VIDEO_STARTED=false KEEP_CONTAINER=false
+        eval "$(sed -n "/^cleanup() {/,/^}/p" "$E2E")"
+        false
+        cleanup'
+    echo "$output"
+    [ "$status" -eq 1 ]
+    [ "${lines[-1]}" = DIAGNOSIS ]
 }
 
 @test "no agent at all fails, and says that Windows did not come back" {
@@ -653,13 +740,14 @@ installed_vm() {
     absent -q 'own.kernel' "$E2E_DIR/matrix.tsv"
 }
 
-@test "an own-kernel run also uploads its records as a small artifact" {
+@test "an own-kernel run also uploads its text logs as a small artifact" {
     local step path
-    step=$(sed -n '/name: Upload the own-kernel boot logs/,/if-no-files-found/p' "$WORKFLOWS/windows-e2e-hosted.yml")
+    step=$(sed -n '/- name: Upload the own-kernel boot logs/,/if-no-files-found/p' "$WORKFLOWS/windows-e2e-hosted.yml")
     grep -qF "if: always() && inputs.own_kernel && steps.safe_logs.outcome == 'success'" <<<"$step"
-    grep -qF 'name: own-kernel-logs-' <<<"$step"
+    grep -qF "name: own-kernel-logs-\${{ inputs.case_name || 'run' }}-\${{ github.run_id }}" <<<"$step"
     for path in '/tmp/evidence/*/own-kernel-*' /tmp/evidence/qemu-serial.log \
                 /tmp/evidence/run-e2e-console.log /tmp/evidence/failure-ledger.txt; do
         grep -qxE " +$(sed 's/[*.]/\\&/g' <<<"$path")" <<<"$step"
     done
+    grep -qF 'retention-days: 14' <<<"$step"
 }

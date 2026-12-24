@@ -283,7 +283,15 @@ native_continue_capture() {
         qga_call read "$NATIVE_PROOF_GUEST\\continue-status.txt" > "$NATIVE_PROOF_DIR/continue-status.txt" 2>/dev/null || true
         sleep 5
     done
-    fail "Windows did not restart after Continue; the screen said: $(tr -d '\r' < "$NATIVE_PROOF_DIR/continue-status.txt" 2>/dev/null | tail -3)"
+    # The counts up to here are measured, so record them. No verdict passes.
+    if [ "${STANDARD_USER:-false}" = true ]; then
+        standard_user_prompts_record reopen "$((prompts_opened - prompts_before))" \
+            continue "$((${STANDARD_USER_PROMPTS:-0} - prompts_opened))"
+        standard_user_prompts_notice
+    fi
+    local said
+    said=$(tr -d '\r' < "$NATIVE_PROOF_DIR/continue-status.txt" 2>/dev/null | tail -3) || said=""
+    fail "Windows did not restart after Continue; the screen said: ${said:-nothing was recorded}"
     return 1
 }
 
