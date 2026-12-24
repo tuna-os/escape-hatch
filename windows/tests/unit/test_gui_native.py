@@ -1289,6 +1289,42 @@ class MsixUsbWriteTests(unittest.TestCase):
         self.assertEqual(self.failures(self.GOOD + self.BYTES), {})
         self.assertRegex(self.verdict(self.REFUTED), r'(?m)^FAIL: checklist item 6: .*written-bytes=refuted')
 
+    RELOCATED = f'usb-gpt-relocated: bytes=2218049536 sha256={SHA}\r\n'
+
+    def test_only_a_relocated_gpt_explains_another_hash(self):
+        self.assertEqual(self.failures(self.REFUTED + self.BYTES + self.RELOCATED), {})
+        no = 'usb-gpt-relocated: no (some reason)\r\n'
+        for lines in (self.RELOCATED.replace(self.SHA, self.OTHER), self.RELOCATED.replace('2218049536', '2218049024'),
+                      self.RELOCATED * 2, self.RELOCATED + self.RELOCATED.replace(self.SHA, self.OTHER), no, self.RELOCATED + no,
+                      self.RELOCATED.replace('\r\n', ' x\r\n'), 'x ' + self.RELOCATED, self.RELOCATED.replace(self.SHA, self.SHA[1:]),
+                      'usb-gpt-relocated: \r\n', self.BYTES):
+            with self.subTest(lines=lines):
+                self.assertEqual(self.failures(self.REFUTED + lines), {'written-bytes': 'refuted'})
+        # The raw hash of the disk and the hash of the image are still necessary.
+        for name in ('usb-image', 'usb-written'):
+            evidence = re.sub(rf'(?m)^{name}: .*$', '', self.REFUTED)
+            self.assertEqual(self.failures(evidence + self.RELOCATED), {'written-bytes': 'not-observed'})
+
+    def test_a_pass_names_the_relocation_only_when_it_rests_on_it(self):
+        out = self.verdict(self.REFUTED + self.BYTES + self.RELOCATED)
+        line = re.search(r'(?m)^PASS: checklist item 6: .*$', out)[0]
+        for part in ('GPT header', 'CRC', 'backup LBA', 'last usable LBA'):
+            self.assertIn(part, line)
+        self.assertNotIn('identical', line)
+        self.assertIn('PRODUCT-PASS: msix-item-6 ', out)
+        self.assertNotIn('FAIL', out)
+        for evidence in (self.GOOD, self.GOOD + self.RELOCATED):
+            self.assertNotIn('GPT', self.verdict(evidence))
+
+    def test_a_refuted_write_says_early_why_it_is_no_relocation(self):
+        out = self.verdict(self.REFUTED + 'usb-ui: result ' + 'x' * 500 + '\r\n' + self.BYTES + 'usb-gpt-relocated: no (the reason)\r\n')
+        for start in ('FAIL: checklist item 6:', 'PRODUCT-FAIL: '):
+            line = next(line for line in out.splitlines() if line.startswith(start))
+            self.assertLess(line.index('no (the reason)'), line.index('differ=8 runs=2'))
+        out = self.verdict(self.REFUTED + self.BYTES + 'usb-gpt-relocated: no (' + 'y' * 5000 + ')\r\n')
+        self.assertLess(max(map(len, out.splitlines())), 1200)
+        self.assertIn('differ=8 runs=2', out)
+
     def full_write(self, tmp, user_out, user_rc=0, diff='echo "usb-diff: chunks=2116 differ=1 first=0 last=1048575"', chunks_rc=0, head_rc=0, head_cp=0):
         """msix_usb_check with a guest that wrote the disk; returns (result, evidence, container calls)."""
         log = '\n'.join(['usb-watching', self.HELPER, f'usb-image: bytes=2218049536 sha256={self.SHA}', 'usb-watch-done'])
@@ -1320,6 +1356,15 @@ class MsixUsbWriteTests(unittest.TestCase):
         self.assertIn('differ=1/2116', result.stdout)
         # On the disk as the run left it: before the detach and the removal.
         self.assertLess(calls.index('python3 /tmp/usb-image-diff.py'), calls.index('qmp-usb-disk.py detach'))
+
+    def test_the_relocation_line_reaches_the_verdict(self):
+        diff = f'echo "usb-diff: chunks=2116 differ=1 first=0 last=1048575"; echo "{self.RELOCATED.strip()}"'
+        with tempfile.TemporaryDirectory() as tmp:
+            result, evidence, _ = self.full_write(tmp, '', diff=diff)
+        self.assertIn(self.RELOCATED.strip(), evidence.splitlines())
+        # The raw hash stays in the evidence.
+        self.assertIn(f'usb-written: bytes=2218049536 sha256={self.OTHER}', evidence.splitlines())
+        self.assertRegex(result.stdout, r'(?m)^PASS: checklist item 6: .*GPT header')
 
     def test_a_drive_script_that_threw_leaves_one_short_error_line(self):
         thrown = ('usb-ui: pressed WriterErase\r\nWriterResultTitle was not ready in 2400 s; the \r\napp shows nothing\r\n'
@@ -1520,9 +1565,9 @@ class UsbImageDiffTests(unittest.TestCase):
         data[1024:1024 + len(entries)] = entries
         return data
 
-    def diff(self, image, disk, digests=None, size=None, head=None):
+    def diff(self, image, disk, digests=None, size=None, head=None, spare=bytes(3 * MIB)):
         lines = [hashlib.sha256(image[at:at + self.MIB]).hexdigest() for at in range(0, len(image), self.MIB)]
-        (self.tmp / 'disk').write_bytes(bytes(disk) + bytes(3 * self.MIB))
+        (self.tmp / 'disk').write_bytes(bytes(disk) + bytes(spare))
         (self.tmp / 'chunks').write_text('\n'.join(lines if digests is None else digests(lines)) + '\n')
         result = subprocess.run(['python3', str(ROOT / 'tests/e2e/usb-image-diff.py'), str(self.tmp / 'disk'),
                                  str(len(image) if size is None else size), str(self.tmp / 'chunks'), *([] if head is None else [str(head)])],
@@ -1539,7 +1584,160 @@ class UsbImageDiffTests(unittest.TestCase):
         # The head adds lines; it changes none of the others.
         plain = self.diff(image, disk)
         self.assertEqual(lines[:len(plain)], plain)
-        return lines[len(plain):]
+        relocated = [line for line in lines if line.startswith('usb-gpt-relocated')]
+        for line in relocated:
+            self.assertRegex(line, self.NOT_RELOCATED)
+        return [line for line in lines[len(plain):] if line not in relocated]
+
+    NOT_RELOCATED = r'^usb-gpt-relocated: no \([^()]{1,100}\)$'
+
+    @staticmethod
+    def seal(disk, at):
+        """Gives the GPT header at the byte AT a correct CRC."""
+        import struct
+        import zlib
+        disk[at + 16:at + 20] = bytes(4)
+        disk[at + 16:at + 20] = struct.pack('<I', zlib.crc32(disk[at:at + 92]))
+
+    def relocated_disk(self, image, spare=3 * MIB):
+        """A larger disk with IMAGE on it, and its backup GPT at the end of the disk."""
+        import struct
+        disk = bytearray(image) + bytes(spare)
+        last = len(disk) // 512 - 1
+        usable, = struct.unpack_from('<Q', image, 560)
+        struct.pack_into('<Q', disk, 544, last)
+        struct.pack_into('<Q', disk, 560, usable + spare // 512)
+        self.seal(disk, 512)
+        end = last * 512
+        disk[end:] = disk[512:1024]
+        struct.pack_into('<QQ', disk, end + 24, last, 1)
+        struct.pack_into('<Q', disk, end + 72, last - 32)
+        self.seal(disk, end)
+        disk[end - 32 * 512:end] = disk[1024:1024 + 32 * 512]
+        return disk
+
+    def relocation(self, image, disk):
+        """The one usb-gpt-relocated line for the whole disk DISK."""
+        import base64
+        path = self.tmp / 'head'
+        path.write_text(base64.b64encode(bytes(image[:self.MIB])).decode())
+        lines = self.diff(image, disk[:len(image)], head=path, spare=disk[len(image):])
+        line, = [line for line in lines if line.startswith('usb-gpt-relocated')]
+        self.assertTrue(lines[0].startswith('usb-diff: chunks='), lines)
+        return line
+
+    @staticmethod
+    def accepted(image):
+        return f'usb-gpt-relocated: bytes={len(image)} sha256={hashlib.sha256(image).hexdigest()}'
+
+    def test_a_relocated_gpt_gives_the_hash_of_the_image(self):
+        image = self.image()
+        disk = self.relocated_disk(image)
+        self.assertNotEqual(disk[:len(image)], image)
+        self.assertEqual(self.relocation(image, disk), self.accepted(image))
+
+    def test_a_relocation_does_not_hide_a_later_change(self):
+        image = self.image()
+        for at in (5 * self.MIB + 9, len(image) - 1):
+            with self.subTest(at=at):
+                disk = self.relocated_disk(image)
+                disk[at] ^= 1
+                line = self.relocation(image, disk)
+                self.assertRegex(line, rf'^usb-gpt-relocated: bytes={len(image)} sha256=[0-9a-f]{{64}}$')
+                self.assertEqual(line.rsplit('=', 1)[1], hashlib.sha256(image[:at] + disk[at:at + 1] + image[at + 1:]).hexdigest())
+                self.assertNotEqual(line, self.accepted(image))
+
+    def test_anything_but_a_whole_relocation_is_refused(self):
+        import struct
+        image = self.image()
+        end = len(image) + 3 * self.MIB - 512
+        both, array = (512, end), end - 32 * 512
+
+        def flip(*places, seal=()):
+            def change(disk):
+                for at in places:
+                    disk[at] ^= 1
+                for at in seal:
+                    self.seal(disk, at)
+            return change
+
+        def put(offset, value, headers=both, form='<Q'):
+            def change(disk):
+                for at in headers:
+                    struct.pack_into(form, disk, at + offset, value)
+                    self.seal(disk, at)
+            return change
+
+        def blank(start, stop):
+            def change(disk):
+                disk[start:stop] = bytes(stop - start)
+            return change
+
+        for name, change, word in (
+                ('MBR byte', flip(440), '440'),
+                ('byte after the tables', flip(600000), '600000'),
+                ('byte after the header', flip(512 + 200), '712'),
+                ('partition entry', flip(1024 + 40), ''),
+                ('partition entry in both arrays', flip(1024 + 40, array + 40), ''),
+                ('disk GUID', flip(512 + 56, seal=(512,)), '568'),
+                ('disk GUID in both headers', flip(512 + 56, end + 56, seal=both), '568'),
+                ('first usable LBA', flip(512 + 40, end + 40, seal=both), '552'),
+                ('primary CRC', flip(512 + 16), 'CRC'),
+                ('primary signature', flip(512), 'signature'),
+                ('backup LBA before the end', put(32, end // 512 - 1, (512,)), 'backup LBA'),
+                ('backup LBA far away', put(32, 2 ** 64 - 1, (512,)), 'backup LBA'),
+                ('last usable LBA with another delta', put(48, 20480 + 6144 - 1), 'last usable'),
+                ('last usable LBA not moved', put(48, 20480), 'last usable'),
+                ('no backup header', blank(end, end + 512), 'backup header'),
+                ('backup CRC', flip(end + 16), 'CRC'),
+                ('backup current LBA', put(24, 1, (end,)), 'backup header'),
+                ('backup alternate LBA', put(32, 2, (end,)), 'backup header'),
+                ('backup disk GUID', flip(end + 56, seal=(end,)), 'backup header'),
+                ('backup first usable LBA', flip(end + 40, seal=(end,)), 'backup header'),
+                ('backup last usable LBA', put(48, 20480, (end,)), 'backup header'),
+                ('backup entry count', put(80, 127, (end,), '<I'), 'backup header'),
+                ('backup entry size', put(84, 256, (end,), '<I'), 'backup header'),
+                ('backup entries CRC', flip(end + 88, seal=(end,)), 'backup header'),
+                ('backup entries are the primary ones', put(72, 2, (end,)), 'array'),
+                ('backup entries over the header', put(72, end // 512 - 31, (end,)), 'array'),
+                ('backup entries far away', put(72, 2 ** 64 - 1, (end,)), 'array'),
+                ('no backup entries', blank(array, end), 'array'),
+                ('one byte of the backup entries', flip(end - 1), 'array')):
+            with self.subTest(name=name):
+                disk = self.relocated_disk(image)
+                change(disk)
+                line = self.relocation(image, disk)
+                self.assertRegex(line, self.NOT_RELOCATED)
+                self.assertIn(word, line)
+
+    def test_a_relocation_needs_a_good_gpt_in_the_image(self):
+        import struct
+        for offset, form, value in ((0, '<Q', 0), (12, '<I', 2 ** 32 - 1), (12, '<I', 20), (24, '<Q', 2), (32, '<Q', 40000),
+                                    (72, '<Q', 2 ** 64 - 1), (80, '<I', 2 ** 32 - 1), (80, '<I', 0), (84, '<I', 2 ** 32 - 1), (84, '<I', 0)):
+            with self.subTest(offset=offset, value=value):
+                image = self.image()
+                struct.pack_into(form, image, 512 + offset, value)
+                self.seal(image, 512)
+                self.assertRegex(self.relocation(image, self.relocated_disk(image)), self.NOT_RELOCATED)
+        image = self.image()
+        image[512 + 16] ^= 1
+        self.assertRegex(self.relocation(image, self.relocated_disk(image)), self.NOT_RELOCATED)
+        # Smaller than its own tables, and with no room for a header.
+        for size in (100 * 512, 700):
+            image = self.image()[:size]
+            disk = self.relocated_disk(self.image())
+            self.assertRegex(self.relocation(image, disk), self.NOT_RELOCATED)
+
+    def test_no_relocation_line_without_a_change_or_a_proven_head(self):
+        image = self.image()
+        self.assertNotIn('usb-gpt', '\n'.join(self.diff(image, image)))
+        path = self.tmp / 'bad-head'
+        path.write_text('aGVhZA==')
+        disk = self.relocated_disk(image)
+        for head in (None, path, self.tmp / 'absent'):
+            lines = self.diff(image, disk[:len(image)], head=head, spare=disk[len(image):])
+            self.assertIn('differ=1 ', lines[0])
+            self.assertNotIn('usb-gpt', '\n'.join(lines))
 
     def test_a_changed_mbr_disk_signature_is_named(self):
         image = self.image()
