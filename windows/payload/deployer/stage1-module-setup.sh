@@ -1,0 +1,40 @@
+#!/bin/bash
+# module-setup.sh of the dracut module wootc-stage1: the small startup
+# initramfs of ADR 0007 (docs/adr/0007-small-esp-first-stage.md). Nothing boots
+# it yet, and it has no boot logic of its own. It holds only the storage drivers
+# that find the Windows volume, ntfs3, and the tools the stage will need.
+
+# Only when asked for by name. The deployer's --no-hostonly build would
+# otherwise include every module whose check passes.
+check() {
+    return 255
+}
+
+depends() {
+    echo "udev-rules"
+    return 0
+}
+
+installkernel() {
+    # hostonly='': one image for every PC, not for the build machine.
+    # SATA/IDE and eMMC/SD by directory; the rest by name, so that the large
+    # SCSI and fabric driver trees stay out.
+    hostonly='' instmods \
+        ntfs3 nls_utf8 \
+        =drivers/ata =drivers/mmc \
+        nvme vmd sd_mod \
+        megaraid_sas mpt3sas mptspi mptsas smartpqi aacraid \
+        hv_vmbus hv_storvsc vmw_pvscsi virtio_pci virtio_blk virtio_scsi \
+        xhci_pci ehci_pci usb_storage uas
+}
+
+install() {
+    inst_multiple \
+        bash sh mount umount modprobe udevadm blkid \
+        cat stat mkdir cp rm sha256sum \
+        cpio zstd gzip xz lz4 dd switch_root
+    # An image initrd can start with an uncompressed microcode cpio; this finds
+    # the compressed archive behind it. dracut defines dracutbasedir.
+    # shellcheck disable=SC2154
+    inst "$dracutbasedir/skipcpio"
+}
