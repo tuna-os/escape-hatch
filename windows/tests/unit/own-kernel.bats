@@ -306,6 +306,7 @@ missing_entry() {
     for args in 'WOOTC_E2E_FIRMWARE_DB=2023 bash RUN' 'WOOTC_E2E_BITLOCKER=on bash RUN' \
                 'bash RUN --offline' 'bash RUN --gui-install --replace-windows' \
                 'bash RUN --gui-install --msix-package' 'bash RUN --gui-install --engine-install' \
+                'WOOTC_E2E_GUI_FRONTEND=native bash RUN --gui-install --small-esp-refusal ghcr.io/projectbluefin/dakota:stable' \
                 'bash RUN --phase3' 'bash RUN --recovery-check' 'bash RUN --mok-miss-first' \
                 'WOOTC_E2E_SNAPSHOT_OUT=/nowhere bash RUN'; do
         # shellcheck disable=SC2086

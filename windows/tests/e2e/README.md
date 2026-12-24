@@ -152,9 +152,10 @@ Thus Dakota does not get this entry on a 512 MiB ESP. The test now uses a
 1024 MiB ESP, and no run with it exists yet (not run). The boot of the entry is
 still unproven.
 
-- The answer file gives Windows Setup a 1024 MiB EFI partition. The run always
-  does a full Windows install, because a base image has the 512 MiB partition.
-
+- The answer file gives Windows Setup a 1024 MiB EFI partition. The run does not
+  use a base image, because that has the 512 MiB partition. Thus it does a full
+  Windows install. `--skip-install` accepts only the disk of an earlier
+  own-kernel run.
 - Before QEMU starts, `virt-fw-vars` sets `SecureBootEnable` to false in
   `storage/windows_secure.vars`. All other variables stay. A later run without
   the knob discards that file.
@@ -171,7 +172,8 @@ still unproven.
 - The records are the `own-kernel-*` files in the run's artifact directory.
 - The knob does not work with a `db` cell, BitLocker, `--offline`,
   `--replace-windows`, `--msix-package`, `--engine-install`, `--phase3`,
-  `--mok-miss-first`, a recovery check or a base image build.
+  `--mok-miss-first`, `--small-esp-refusal` (it needs a 200 MiB ESP), a recovery
+  check or a base image build.
 - The VM has no NVIDIA GPU. A pass does not prove the NVIDIA driver.
 
 ## 200 MiB EFI partition (#715)
@@ -187,8 +189,9 @@ To run it in CI, dispatch `windows-e2e-nightly.yml` with
 `small_esp_refusal=true` and `use_base_image=false`.
 
 - The answer file gives Windows Setup a 200 MiB EFI partition. All other runs
-  keep 512 MiB, except the own-kernel boot (1024 MiB). The run always does a full Windows install, because a base
-  image has the 512 MiB partition. The VM disk is at least 120 GB.
+  keep 512 MiB, except the own-kernel boot (1024 MiB). The run always does a
+  full Windows install, because a base image has the 512 MiB partition. The VM
+  disk is at least 120 GB.
 - Windows must report a partition of 200 MiB, or the run stops as an
   infrastructure failure.
 - `wootc-engine.exe install` downloads the image and must then stop in the
