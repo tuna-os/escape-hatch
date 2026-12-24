@@ -122,9 +122,8 @@ itself. The run prints one `PASS`, `FAIL` or `NOT RUN` line for each item,
 with its number. Item 8 runs only when the input `update_check` is on.
 The code is `tests/e2e/lib/msix.sh`. The nightly and the
 release gate do not call it. With `usb_write` on, the workflow can also do
-the write of item 6 on a virtual USB disk. One run tried this, and the
-bytes on the disk were not the image (see item 6), so item 6 is still
-unproven.
+the write of item 6 on a virtual USB disk. No run has passed the item
+(see item 6), so item 6 is still unproven.
 
 1. **Trust and install.** Import `EscapeHatch-dev.cer` into Local
    Machine, Trusted People. Install the package with
@@ -205,7 +204,13 @@ unproven.
      MiB of each other disk did not change) and `written-bytes` (the bytes on
      the disk are the image, or differ only by the GPT relocation below).
      `refuted` means that the run saw the opposite. `not-observed` means
-     that the run has no result for the claim. Record the run id and the
+     that the run has no result for the claim. For `elevated-helper`,
+     `refuted` means that a value that the run read contradicts the claim.
+     `not-observed` means that no value contradicts it, but the run could
+     not read all of them. The run reads such a helper again for about 10
+     seconds. Both results are a `FAIL`. The `FAIL` line then shows what the
+     run read of the helper: the integrity level, the elevation, the read
+     error, the kind of account and the path. Record the run id and the
      package version here when it passes.
      Run [51290191789](https://github.com/tuna-os/escape-hatch/actions/runs/51290191789)
      tried the write and reported `written-bytes=refuted`. A run now also
@@ -240,7 +245,14 @@ unproven.
      must be at its end. The hash of the disk, with only those three fields set
      back to the values in the image, must be the hash of the image
      (`usb-gpt-relocated:`). The `PASS` line then names the three fields. Any
-     other changed byte is still a `FAIL`. No run has passed with this rule yet.
+     other changed byte is still a `FAIL`.
+     Run [51520560207](https://github.com/tuna-os/escape-hatch/actions/runs/51520560207)
+     (2026-12-24, `main`) is a FAIL: `elevated-helper=refuted`.
+     `only-virtual-disk` and `written-bytes` were not among the failing
+     claims. The cause is not known, because the run did not show what it
+     read of the helper. An incomplete read is possible, but it is not proven.
+     The `written-bytes` claim held in that run, but no run has passed the
+     item.
    - The start of a computer from the written disk: not run. The VM E2E does
      not do this.
 7. **Removal.** Remove the package in Settings. The package folder and
