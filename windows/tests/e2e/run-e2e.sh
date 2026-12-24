@@ -5989,9 +5989,33 @@ FIRSTBOOT_RECORD_FILE="$ARTIFACT_DIR/installed-linux-boot-check.json"
 if qga_call exec /usr/bin/python3 -c "$(cat "$SCRIPT_DIR/lib/firstboot_record_check.py")" \
     > "$FIRSTBOOT_RECORD_FILE" 2> "$ARTIFACT_DIR/installed-linux-boot-check.stderr"; then
     pass "Installed Linux first-boot record matches this boot, disk, image, ESP and bridge"
+    # A first boot that the image stopped too early is measured one boot later
+    # (#733): the check says which boot the record must name.
+    P2_FIRST_BOOT_ID=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["firstBootId"])' \
+        "$FIRSTBOOT_RECORD_FILE" 2>/dev/null || printf '%s' "$P2_FIRST_BOOT_ID")
     native_proof_capture_linux || { capture_vm_diagnostics; exit 1; }
 else
-    fail "Installed Linux first-boot record is absent, incomplete or differs from this boot"
+    # The last line of the traceback names the field; the CI annotation shows
+    # only this message (#733).
+    FIRSTBOOT_RECORD_WHY=$(grep -v '^[[:space:]]*$' "$ARTIFACT_DIR/installed-linux-boot-check.stderr" | tail -n 1 | tr -d '\r' || true)
+    fail "Installed Linux first-boot record is absent, incomplete or differs from this boot: ${FIRSTBOOT_RECORD_WHY:-the check gave no reason}"
+    case "$FIRSTBOOT_RECORD_WHY" in
+        *"wootc units failed: "*)
+            # Say why the ESP sync refused, in an annotation of its own. Best
+            # effort: the failure above is recorded already.
+            ESP_REFUSAL_RC=0
+            WOOTC_QGA_CALL_TIMEOUT=60 qga_call exec /bin/sh -c \
+                'echo "--- previous boot ---"; journalctl -b -1 -o short-monotonic --no-pager -u wootc-esp-sync -u wootc-esp-sync-shutdown 2>&1; echo "--- this boot ---"; journalctl -b -o short-monotonic --no-pager -u wootc-esp-sync -u wootc-esp-sync-shutdown 2>&1; echo "--- unit state ---"; systemctl show wootc-esp-sync.service wootc-esp-sync-shutdown.service -p Id -p Result -p ExecMainStatus 2>&1; true' \
+                > "$ARTIFACT_DIR/esp-sync-refusal.log" 2>&1 || ESP_REFUSAL_RC=$?
+            ESP_REFUSAL_LOG=$(cat "$ARTIFACT_DIR/esp-sync-refusal.log" 2>/dev/null || true)
+            if [ "$ESP_REFUSAL_RC" -eq 0 ]; then
+                ESP_REFUSAL=$(wootc_esp_refusal_summary "$ESP_REFUSAL_LOG" || true)
+            else
+                ESP_REFUSAL="the journal query failed (exit $ESP_REFUSAL_RC): $(tail -n 1 <<<"$ESP_REFUSAL_LOG" || true)"
+            fi
+            printf '::error::ESP sync: %s\n' "$(wootc_annotation_field "$ESP_REFUSAL" 1500)"
+            ;;
+    esac
     cat "$ARTIFACT_DIR/installed-linux-boot-check.stderr"
 fi
 

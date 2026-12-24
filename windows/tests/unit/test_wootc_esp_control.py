@@ -169,18 +169,22 @@ class MenuOnlyTests(unittest.TestCase):
         (self.esp/'EFI/wootc/wootc-owned.txt').write_bytes(raw);(self.root/'manifest').write_bytes(raw)
     def snapshot(self):
         return {str(p.relative_to(self.esp)):p.read_bytes() for p in self.esp.rglob('*') if p.is_file()}
-    def normal_prepare(self,kernel_error=None):
-        """The shipped prepare; only the signature tools and sources are fixtures."""
-        source=self.root/'updates/EFI/fedora';source.mkdir(parents=True,exist_ok=True)
-        for name in control.FILES:(source/name).write_bytes(b'old '+name.encode())
-        (source.parent.parent/'EFI.json').write_text('{"version":"1","timestamp":"2026-12-23T00:00:00Z"}')
+    def normal_prepare(self,kernel_error=None,vendors=('fedora',),refused={}):
+        """The shipped prepare; only the signature tools and sources are fixtures.
+        refused: the reason of verify_transition for each vendor it refuses."""
+        sources={vendor:self.root/'updates/EFI'/vendor for vendor in vendors}
+        for source in sources.values():
+            source.mkdir(parents=True,exist_ok=True)
+            for name in control.FILES:(source/name).write_bytes(b'old '+name.encode())
+        (self.root/'updates/EFI.json').write_text('{"version":"1","timestamp":"2026-12-23T00:00:00Z"}')
         def verified(old,new,*_):
+            if new.name in refused:raise ValueError(refused[new.name])
             return {'verified':True,'current':{n:control.digest(old/n) for n in control.FILES},
                     'candidate':{n:control.digest(new/n) for n in control.FILES}}
         refresh=control.Transaction.refresh
         verifier=MagicMock();verifier.return_value.authenticate.side_effect=kernel_error
         pe=MagicMock();pe.return_value.vendor_trust.return_value=([],[])
-        with patch.multiple(control,freeze_sources=MagicMock(return_value={'fedora':source}),verify_transition=verified,
+        with patch.multiple(control,freeze_sources=MagicMock(return_value=sources),verify_transition=verified,
                             Verifier=verifier,PE=pe,checked_database=MagicMock(return_value=[]),
                             efi_variable=MagicMock(),mok_trust=MagicMock(return_value=[])),\
              patch.object(control.Transaction,'refresh',lambda tx,*a:refresh(tx,*a,verify=verified)):
@@ -226,6 +230,25 @@ class MenuOnlyTests(unittest.TestCase):
         before=self.snapshot();self.publish();self.assert_only_the_menus_changed(before)
         self.assertNotIn('approvedKernelSha256',control.read_json(Path(self.args.receipt)))
         self.normal_prepare()
+
+    def test_no_unique_source_names_each_vendor_and_reason_and_writes_nothing(self):
+        # wootc-esp-sync sends only the last stderr line to the kernel log (#733).
+        two=('fedora','centos')
+        for vendors,refused,shown in (
+                (('fedora',),{'fedora':'SBAT component\n revoked: shim'},['fedora: SBAT component revoked: shim']),
+                (two,{'fedora':'reason one','centos':'reason two'},['fedora: reason one','centos: reason two']),
+                (two,{},['fedora','centos'])):
+            with self.subTest(vendors=vendors,refused=refused):
+                before=self.snapshot()
+                with self.assertRaisesRegex(ValueError,'no unique') as caught:
+                    self.normal_prepare(vendors=vendors,refused=refused)
+                for text in shown:self.assertIn(text,str(caught.exception))
+                self.assertNotIn('\n',str(caught.exception))
+                self.assertEqual(self.snapshot(),before)
+                self.assertFalse(Path(self.args.receipt).exists())
+        # One valid source among refused ones is still accepted.
+        self.normal_prepare(vendors=two,refused={'centos':'reason two'})
+        self.assertEqual(control.read_json(Path(self.args.receipt))['sourceVendor'],'fedora')
 
     def test_a_different_kernel_or_initramfs_writes_nothing(self):
         # The last one has bytes in front that are not the deployer's overlay.

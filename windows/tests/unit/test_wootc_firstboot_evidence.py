@@ -141,6 +141,18 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(record['writtenAt'], '2026-10-17T05:00:00Z')
         self.assertEqual(record['updatedBy'], 'wootc-firstboot')
 
+    def test_a_restart_that_adds_kernel_arguments_changes_only_the_boot_id(self):
+        # Bazzite's first boot (#265, #733): new arguments move the ostree
+        # path, and wootc-boot-hold starts the same boot entry again.
+        first = self.collect()
+        (self.proc / 'cmdline').write_text(
+            'ostree=/ostree/boot.0/default/abc/0 loop=/wootc/disks/root.disk '
+            'wootc.host_uuid=1234567890ABCDEF quiet bluetooth.disable_ertm=1\n')
+        (self.proc / 'sys/kernel/random/boot_id').write_text('b02b9ac2-ee1f-4860-8a96-940823a343ee\n')
+        (self.proc / 'uptime').write_text('60.00 100.00\n')
+        second = self.collect()
+        self.assertEqual({key for key in first if first[key] != second[key]}, {'bootId'})
+
     def test_phase2_grub_entry_repeats_the_root_disk_arguments(self):
         # E2E 38996488933 (bluefin:lts): the Phase-2 grub.cfg line is
         # ${ROOT_OPTIONS} (BLS options, already carrying both arguments) plus
