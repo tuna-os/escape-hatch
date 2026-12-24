@@ -244,6 +244,12 @@ type blobRegistry struct {
 	layer      []byte
 	respond    func(w http.ResponseWriter, n int)
 	authorized func(token string) bool
+	// silent names the request ("/v2/", "/token" or "/manifests/") that
+	// gets no answer; silentBody sends the headers and no body.
+	silent     string
+	silentBody bool
+	// release ends the handlers that stall, when the test is over.
+	release chan struct{}
 
 	requests, tokens int
 }
@@ -255,7 +261,10 @@ func newBlobRegistry(t *testing.T) *blobRegistry {
 		return "sha256:" + hex.EncodeToString(s[:])
 	}
 	// Larger than one read of writeBlob, so a cut body has progress to undo.
-	r := &blobRegistry{layer: []byte(strings.Repeat("layer-bytes-here", 200_000))}
+	r := &blobRegistry{
+		layer:   []byte(strings.Repeat("layer-bytes-here", 200_000)),
+		release: make(chan struct{}),
+	}
 	config := []byte(`{"architecture":"amd64","os":"linux"}`)
 	manifest, err := json.Marshal(map[string]any{
 		"schemaVersion": 2, "mediaType": mtOCIManifest,
@@ -269,6 +278,14 @@ func newBlobRegistry(t *testing.T) *blobRegistry {
 	var srv *httptest.Server
 	srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		token := strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer ")
+		if r.silent != "" && (req.URL.Path == r.silent || r.silent == "/manifests/" && strings.Contains(req.URL.Path, r.silent)) {
+			if r.silentBody {
+				w.WriteHeader(http.StatusOK)
+				w.(http.Flusher).Flush()
+			}
+			<-r.release
+			return
+		}
 		switch {
 		case req.URL.Path == "/v2/":
 			w.Header().Set("Www-Authenticate", `Bearer realm="`+srv.URL+`/token",service="test"`)
@@ -290,6 +307,8 @@ func newBlobRegistry(t *testing.T) *blobRegistry {
 		}
 	}))
 	t.Cleanup(srv.Close)
+	// Cleanups run last first: Close waits for the handlers.
+	t.Cleanup(func() { close(r.release) })
 	r.image = strings.TrimPrefix(srv.URL, "https://") + "/org/img:v1"
 
 	client, pause := ociHTTPClient, blobRetryPause
@@ -456,5 +475,146 @@ func TestBlobDownloadStopsAtOnceWhenCancelled(t *testing.T) {
 	}
 	if r.requests != 1 || time.Since(start) > time.Minute {
 		t.Errorf("layer requested %d times in %s, want once and no pause", r.requests, time.Since(start))
+	}
+}
+
+// stall sends the first half of the layer and then nothing, with the
+// connection left open.
+func (r *blobRegistry) stall(w http.ResponseWriter) {
+	w.Header().Set("Content-Length", strconv.Itoa(len(r.layer)))
+	w.Write(r.layer[:len(r.layer)/2])
+	w.(http.Flusher).Flush()
+	<-r.release
+}
+
+func shortStallLimit(t *testing.T, limit time.Duration) {
+	t.Helper()
+	old := ociStallLimit
+	ociStallLimit = limit
+	t.Cleanup(func() { ociStallLimit = old })
+}
+
+// deadline makes a pull that never gives up fail its test instead of hanging.
+func deadline(t *testing.T) context.Context {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	t.Cleanup(cancel)
+	return ctx
+}
+
+func TestBlobDownloadRetriesAStalledAttempt(t *testing.T) {
+	stalls := map[string]func(*blobRegistry, http.ResponseWriter){
+		"silent in the body": func(r *blobRegistry, w http.ResponseWriter) { r.stall(w) },
+		"silent headers":     func(r *blobRegistry, _ http.ResponseWriter) { <-r.release },
+	}
+	for name, stall := range stalls {
+		t.Run(name, func(t *testing.T) {
+			r := newBlobRegistry(t)
+			shortStallLimit(t, 500*time.Millisecond)
+			r.respond = func(w http.ResponseWriter, n int) {
+				if n == 1 {
+					stall(r, w)
+					return
+				}
+				w.Write(r.layer)
+			}
+			done, err := r.pull(t, deadline(t))
+			if err != nil {
+				t.Fatalf("pull: %v", err)
+			}
+			if done != r.total || r.requests != 2 {
+				t.Errorf("progress %d of %d after %d requests, want all after 2", done, r.total, r.requests)
+			}
+		})
+	}
+}
+
+func TestBlobDownloadFromASilentRegistryEnds(t *testing.T) {
+	for name, silentBody := range map[string]bool{"body": true, "headers": false} {
+		t.Run(name, func(t *testing.T) {
+			r := newBlobRegistry(t)
+			shortStallLimit(t, 200*time.Millisecond)
+			r.respond = func(w http.ResponseWriter, _ int) {
+				if silentBody {
+					r.stall(w)
+					return
+				}
+				<-r.release
+			}
+			_, err := r.pull(t, deadline(t))
+			if err == nil || !strings.Contains(err.Error(), "no data arrived") {
+				t.Fatalf("err = %v, want that no data arrived", err)
+			}
+			// The engine takes this error for a cancel by the user.
+			if errors.Is(err, context.Canceled) {
+				t.Errorf("err = %v reads as a cancel", err)
+			}
+			if r.requests != blobAttempts {
+				t.Errorf("layer requested %d times, want %d", r.requests, blobAttempts)
+			}
+		})
+	}
+}
+
+func TestTokenAndManifestRequestsHaveATimeLimit(t *testing.T) {
+	for _, path := range []string{"/v2/", "/token", "/manifests/"} {
+		for name, silentBody := range map[string]bool{"headers": false, "body": true} {
+			// The probe's body is never read.
+			if path == "/v2/" && silentBody {
+				continue
+			}
+			t.Run(strings.Trim(path, "/")+" silent "+name, func(t *testing.T) {
+				r := newBlobRegistry(t)
+				shortStallLimit(t, 200*time.Millisecond)
+				r.silent, r.silentBody = path, silentBody
+				ctx := deadline(t)
+				if _, err := r.pull(t, ctx); err == nil {
+					t.Fatal("pull succeeded")
+				}
+				if ctx.Err() != nil {
+					t.Fatal("the request had no time limit of its own")
+				}
+			})
+		}
+	}
+}
+
+func TestSlowBlobDownloadIsNotAStall(t *testing.T) {
+	r := newBlobRegistry(t)
+	shortStallLimit(t, 500*time.Millisecond)
+	r.respond = func(w http.ResponseWriter, _ int) {
+		w.Header().Set("Content-Length", strconv.Itoa(len(r.layer)))
+		const parts = 10
+		size := len(r.layer) / parts
+		for i := range parts {
+			time.Sleep(100 * time.Millisecond)
+			w.Write(r.layer[i*size : (i+1)*size])
+			w.(http.Flusher).Flush()
+		}
+	}
+	start := time.Now()
+	done, err := r.pull(t, deadline(t))
+	if err != nil || done != r.total || r.requests != 1 {
+		t.Fatalf("slow pull: %d of %d after %d requests, %v", done, r.total, r.requests, err)
+	}
+	if took := time.Since(start); took <= ociStallLimit {
+		t.Fatalf("took %s, not longer than the stall limit: this proves nothing", took)
+	}
+}
+
+func TestBlobDownloadCancelDuringAStall(t *testing.T) {
+	r := newBlobRegistry(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	r.respond = func(w http.ResponseWriter, _ int) {
+		time.AfterFunc(100*time.Millisecond, cancel)
+		r.stall(w)
+	}
+	start := time.Now()
+	_, err := r.pull(t, ctx)
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v, want context.Canceled", err)
+	}
+	if r.requests != 1 || time.Since(start) > 10*time.Second {
+		t.Errorf("layer requested %d times in %s, want once and at once", r.requests, time.Since(start))
 	}
 }

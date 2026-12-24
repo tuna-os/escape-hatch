@@ -88,6 +88,11 @@ const blobAttempts = 3
 
 var blobRetryPause = 2 * time.Second
 
+// ociStallLimit is how long a registry may send nothing. It cancels one blob
+// attempt; it is also the time limit of a token or manifest request. A blob
+// download has no limit on its total time. Tests shorten it.
+var ociStallLimit = time.Minute
+
 // httpStatusError is a registry answer other than 200.
 type httpStatusError struct {
 	path string
@@ -128,7 +133,9 @@ type ociPuller struct {
 // WWW-Authenticate header naming the token endpoint; a GET there returns a
 // pull-scoped anonymous token. Public images need nothing more.
 func (p *ociPuller) authorize(ctx context.Context) error {
-	req, err := http.NewRequestWithContext(ctx, "GET", "https://"+p.host+"/v2/", nil)
+	probeCtx, cancelProbe := context.WithTimeout(ctx, ociStallLimit)
+	defer cancelProbe()
+	req, err := http.NewRequestWithContext(probeCtx, "GET", "https://"+p.host+"/v2/", nil)
 	if err != nil {
 		return err
 	}
@@ -155,7 +162,9 @@ func (p *ociPuller) authorize(ctx context.Context) error {
 	}
 	tokURL := params["realm"] + "?service=" + params["service"] +
 		"&scope=repository:" + p.repo + ":pull"
-	treq, err := http.NewRequestWithContext(ctx, "GET", tokURL, nil)
+	tokCtx, cancelToken := context.WithTimeout(ctx, ociStallLimit)
+	defer cancelToken()
+	treq, err := http.NewRequestWithContext(tokCtx, "GET", tokURL, nil)
 	if err != nil {
 		return err
 	}
@@ -205,15 +214,22 @@ func (p *ociPuller) get(ctx context.Context, path, accept string) (*http.Respons
 	return resp, nil
 }
 
+// readManifest reads one manifest or index, within ociStallLimit.
+func (p *ociPuller) readManifest(ctx context.Context, ref string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, ociStallLimit)
+	defer cancel()
+	resp, err := p.get(ctx, "manifests/"+ref, manifestAccepts)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	return io.ReadAll(io.LimitReader(resp.Body, 32<<20))
+}
+
 // fetchManifest returns the platform manifest's raw bytes and digest,
 // resolving one level of multi-arch index to linux/amd64.
 func (p *ociPuller) fetchManifest(ctx context.Context, ref string) ([]byte, string, error) {
-	resp, err := p.get(ctx, "manifests/"+ref, manifestAccepts)
-	if err != nil {
-		return nil, "", err
-	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
-	resp.Body.Close()
+	raw, err := p.readManifest(ctx, ref)
 	if err != nil {
 		return nil, "", err
 	}
@@ -296,10 +312,22 @@ func (p *ociPuller) writeBlob(ctx context.Context, blobDir string, d ociDescript
 }
 
 // fetchBlob is one attempt of writeBlob. progress gets the bytes that this
-// attempt has written so far.
+// attempt has written so far. The attempt is cancelled when no data arrives
+// for ociStallLimit, which also covers the wait for the response headers: a
+// connection can go silent without an error.
 func (p *ociPuller) fetchBlob(ctx context.Context, final string, d ociDescriptor, progress func(written int64)) error {
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	limit := ociStallLimit
+	// Not a wrapped context.Canceled: the engine takes that for the user's.
+	errStalled := fmt.Errorf("blob %s: no data arrived for %s", d.Digest, limit)
+	stalled := time.AfterFunc(limit, func() { cancel(errStalled) })
+	defer stalled.Stop()
 	resp, err := p.get(ctx, "blobs/"+d.Digest, "")
 	if err != nil {
+		if context.Cause(ctx) == errStalled {
+			return &bodyError{errStalled}
+		}
 		return err
 	}
 	defer resp.Body.Close()
@@ -313,6 +341,7 @@ func (p *ociPuller) fetchBlob(ctx context.Context, final string, d ociDescriptor
 	var written int64
 	for {
 		n, rerr := resp.Body.Read(buf)
+		stalled.Reset(limit)
 		if n > 0 {
 			h.Write(buf[:n])
 			if _, werr := f.Write(buf[:n]); werr != nil {
@@ -329,6 +358,9 @@ func (p *ociPuller) fetchBlob(ctx context.Context, final string, d ociDescriptor
 		if rerr != nil {
 			f.Close()
 			os.Remove(tmp)
+			if context.Cause(ctx) == errStalled {
+				rerr = errStalled
+			}
 			return &bodyError{rerr}
 		}
 	}

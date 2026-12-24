@@ -134,10 +134,73 @@ engine_install_rc_verdict() {
     if [[ "${1//[$'\r\n']/}" =~ ^rc=-?[0-9]+$ ]]; then echo ok; else echo pending; fi
 }
 
+# The last non-empty line of <file base>.out, or of .err when .out has none:
+# where the engine was. One line, no control characters, no password, at most
+# 300 characters.
+engine_install_last_line() { # <file base>
+    local stream line
+    for stream in out err; do
+        line=$(tr '\t\r' ' \n' < "$1.$stream" 2>/dev/null | tr -d '\000-\011\013-\037\177' \
+            | grep -a '[^[:space:]]' | tail -n 1) || true
+        [ -n "$line" ] || continue
+        # Again: a control character can have split the password.
+        line=$(engine_install_redact "$line")
+        [ "${#line}" -le 300 ] || line="${line:0:297}..."
+        printf 'the last line it printed: %s' "$line"
+        return 0
+    done
+    printf 'the engine printed nothing'
+}
+
+# PowerShell that reads, twice about 20 s apart, whether <process> runs and how
+# large the download is, .part files included. A size is read through an open
+# handle: the directory entry of a file that is being written can be stale.
+engine_install_timeout_ps() { # <process>
+    # shellcheck disable=SC2016 # Literal PowerShell.
+    printf '$process = "%s"\n' "$1"
+    cat <<'PS'
+$blobs = "C:\wootc\bundle\oci\blobs\sha256"
+foreach ($reading in 1, 2) {
+    if ($reading -eq 2) { Start-Sleep -Seconds 20 }
+    $running = @(Get-Process -Name $process -ErrorAction SilentlyContinue).Count
+    $count = 0
+    $bytes = [long]0
+    $state = "absent"
+    try {
+        if (Test-Path -LiteralPath $blobs) {
+            foreach ($file in @(Get-ChildItem -LiteralPath $blobs -File -Force -ErrorAction Stop)) {
+                $count++
+                try {
+                    $s = [IO.File]::Open($file.FullName, "Open", "Read", "ReadWrite, Delete")
+                    try { $bytes += $s.Length } finally { $s.Dispose() }
+                } catch { $bytes += $file.Length }
+            }
+            $state = "read"
+        }
+    } catch { $state = "unreadable" }
+    Write-Output "engine-timeout reading=$reading time=$(Get-Date -Format HH:mm:ss) engine-processes=$running blob-dir=$state blob-files=$count blob-bytes=$bytes"
+}
+PS
+}
+
+# Best effort, after a command without an exit code: tells a slow download from
+# one that stands still. It never records a result.
+engine_install_timeout_reading() { # <host file> <exe>
+    local out
+    out=$(WOOTC_QGA_CALL_TIMEOUT=90 qga_powershell "$(engine_install_timeout_ps "${2%.exe}")" 2>/dev/null) || true
+    out=${out//$'\r'/}
+    [ -n "$out" ] || out="engine-timeout: the guest could not be read"
+    engine_install_redact "$out" > "$1" || return 0
+    printf '\n' >> "$1"
+    # The engine's last line above can be without its newline.
+    printf '\n'
+    sed 's/^/    /' "$1"
+}
+
 # Starts <exe> and waits in short reads: the guest agent cannot hold a long
 # call. Keeps <name>.out and .err in the artifacts and sets ENGINE_INSTALL_RC.
 engine_install_run() { # <name> <budget> <exe> <arg>...
-    local name="$1" budget="$2" dir="$ARTIFACT_DIR/engine-install" script out raw stream
+    local name="$1" budget="$2" exe="$3" dir="$ARTIFACT_DIR/engine-install" script out raw stream
     shift 2
     ENGINE_INSTALL_RC=""
     mkdir -p "$dir"
@@ -162,10 +225,12 @@ engine_install_run() { # <name> <budget> <exe> <arg>...
         engine_install_redact "${out//$'\r'/}" > "$dir/$name.$stream"
         tail -n 8 "$dir/$name.$stream" | sed "s/^/    $name.$stream: /"
     done
+    # While the engine may still run.
+    [ -n "$ENGINE_INSTALL_RC" ] || engine_install_timeout_reading "$dir/$name.timeout.txt" "$exe" || true
     # The batch file holds the password. The task is not needed again.
     qga_powershell "cmd.exe /d /c 'schtasks /Delete /TN wootc-e2e-engine /F >NUL 2>&1'; Remove-Item -LiteralPath '$ENGINE_INSTALL_GUEST\\$name.cmd' -Force -ErrorAction SilentlyContinue" >/dev/null 2>&1 || true
     if [ -z "$ENGINE_INSTALL_RC" ]; then
-        infra_fail "Engine install: $name gave no exit code within $budget s"
+        infra_fail "Engine install: $name gave no exit code within $budget s; $(engine_install_last_line "$dir/$name")"
         return 1
     fi
     info "  $name: exit $ENGINE_INSTALL_RC"
