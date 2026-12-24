@@ -141,12 +141,86 @@ podman() {
         (self.bundle/'bundle.json').write_text(json.dumps({'image':'example.test/os:tag','digest':self.manifest['digest'],'signedBy':'owner/name'}))
         result=run()
         self.assertEqual(result.returncode,1,result.stderr);self.assertNotIn('LATER_LOCAL_IMAGE_PROBE',result.stdout);self.assertIn('signed custom image',result.stdout)
+        # The signed manifest may have no mediaType; its complete bundle deploys.
+        (self.blobs/self.layer['digest'][7:]).write_bytes(b'actual layer bytes')
+        untyped=self.blob({'schemaVersion':2,'config':self.config,'layers':[self.layer]})
+        (self.bundle/'oci/index.json').write_text(json.dumps({'schemaVersion':2,'manifests':[untyped]}))
+        (self.bundle/'bundle.json').write_text(json.dumps({'image':'example.test/os:tag','digest':untyped['digest'],'signedBy':'owner/name'}))
+        result=subprocess.run(['bash','-c',prefix+body+'echo "$WOOTC_OFFLINE"'],env=dict(os.environ,CHECKER=str(self.checker),TAGGED=str(tag),MODE='valid',IDENTITY=json.dumps([{'Id':self.config['digest'],'Digest':untyped['digest']}])),capture_output=True,text=True)
+        self.assertEqual(result.returncode,0,result.stdout+result.stderr);self.assertTrue(result.stdout.endswith('1\n'))
+        (self.blobs/self.layer['digest'][7:]).unlink();tag.unlink()
         # A signer recorded for another image does not bind this one.
         (self.bundle/'bundle.json').write_text(json.dumps({'image':'example.test/other:tag','digest':self.manifest['digest'],'signedBy':'owner/name'}))
         self.assertEqual(run().returncode,0)
         # With no bundle at all, only the cmdline can ask.
         (self.bundle/'oci/index.json').unlink();(self.bundle/'bundle.json').unlink()
         self.assertEqual(run().returncode,0);self.assertEqual(run('1').returncode,1)
+    # A registry may publish a manifest without the optional top-level mediaType
+    # (ghcr.io/hanthor/bst-template-test does). The bundle keeps the signed bytes.
+    INDEX='application/vnd.oci.image.index.v1+json'
+    MANIFEST='application/vnd.oci.image.manifest.v1+json'
+    IDENTITY_PODMAN="""timeout() { shift; "$@"; }; podman() { echo "CALLED $1" >&2; if [[ $1 == pull ]]; then printf '%%064d\\n' 1; elif [[ $1 == image ]]; then printf '%%s' '%s'; fi; }"""
+    def use_manifest(self,**fields):
+        """Make a manifest with exactly these fields the one that the bundle names."""
+        self.manifest=self.blob(dict({'schemaVersion':2},**fields))
+        (self.bundle/'oci/index.json').write_text(json.dumps({'schemaVersion':2,'manifests':[self.manifest]}))
+        self.use_source(self.manifest)
+    def use_source(self,source):
+        (self.bundle/'bundle.json').write_text(json.dumps({'image':'example.test/os:tag','digest':self.manifest['digest'],'sourceDigest':source['digest']}))
+    def ingest(self):
+        identity=json.dumps([{'Id':self.config['digest'],'Digest':self.manifest['digest']}])
+        return self.run_helper('wootc_bundle_ingest',self.IDENTITY_PODMAN%identity)
+    def assert_refused_before_podman(self):
+        result=self.ingest()
+        self.assertEqual(result.returncode,1,result.stderr);self.assertNotIn('CALLED',result.stderr);self.assertEqual(result.stdout,'')
+        # One reason, and no word that ends the harness run on the serial line.
+        self.assertEqual(result.stderr.count('[WARN]'),1,result.stderr)
+        self.assertNotRegex(result.stderr,r'fatal|panic|\[FAIL\]')
+    def test_manifest_without_media_type_validates_and_ingests(self):
+        self.use_manifest(config=self.config,layers=[self.layer])
+        result=self.run_helper(prefix=':');self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual(result.stdout,self.manifest['digest']+'\t'+self.config['digest']+'\n')
+        self.assertEqual(result.stderr,'')
+        result=self.ingest();self.assertEqual(result.returncode,0,result.stderr);self.assertIn('CALLED tag',result.stderr)
+    def test_index_without_media_type_validates(self):
+        self.use_manifest(config=self.config,layers=[self.layer])
+        platform={'os':'linux','architecture':'amd64'}
+        for child in (dict(self.manifest,platform=platform),dict(self.manifest,platform=platform,mediaType=self.MANIFEST)):
+            self.use_source(self.blob({'schemaVersion':2,'manifests':[child]}))
+            result=self.run_helper(prefix=':');self.assertEqual(result.returncode,0,result.stderr);self.assertIn(self.manifest['digest'],result.stdout)
+    def test_ambiguous_or_unknown_manifest_type_refuses(self):
+        image={'config':self.config,'layers':[self.layer]}
+        cases={'both':dict(image,manifests=[]),'null manifests':dict(image,manifests=None),'neither':{},
+               'config only':{'config':self.config},'layers not an array':{'config':self.config,'layers':{}},
+               'index with config':{'manifests':[],'config':self.config},'index with null layers':{'manifests':[],'layers':None}}
+        for value in (None,'',False,7,[self.MANIFEST],{},'application/vnd.example.unknown+json'):
+            cases[f'mediaType {value!r}']=dict(image,mediaType=value)
+        for name,fields in cases.items():
+            with self.subTest(name):
+                self.use_manifest(**fields);self.assert_refused_before_podman()
+    def test_index_shape_with_both_kinds_refuses_as_a_source(self):
+        self.use_manifest(config=self.config,layers=[self.layer])
+        child=dict(self.manifest,platform={'os':'linux','architecture':'amd64'})
+        for extra in ({'config':self.config},{'layers':[self.layer]},{'config':None}):
+            with self.subTest(extra=list(extra)):
+                self.use_source(self.blob(dict({'schemaVersion':2,'manifests':[child]},**extra)));self.assert_refused_before_podman()
+    def test_parent_descriptor_of_another_type_refuses_inferred_child(self):
+        self.use_manifest(config=self.config,layers=[self.layer])
+        for media in ('application/vnd.docker.distribution.manifest.v2+json',self.INDEX):
+            with self.subTest(media=media):
+                child=dict(self.manifest,mediaType=media,platform={'os':'linux','architecture':'amd64'})
+                self.use_source(self.blob({'schemaVersion':2,'mediaType':self.INDEX,'manifests':[child]}));self.assert_refused_before_podman()
+    def test_corrupt_layer_under_manifest_without_media_type_refuses_before_podman(self):
+        self.use_manifest(config=self.config,layers=[self.layer])
+        path=self.blobs/self.layer['digest'][7:];original=path.read_bytes()
+        for raw in (b'x'*len(original),original+b'x',None):
+            path.unlink() if raw is None else path.write_bytes(raw)
+            self.assert_refused_before_podman()
+    def test_failed_import_and_wrong_identity_name_one_reason(self):
+        stub='timeout() { shift; "$@"; }; podman() { %s; }'
+        for body in ('return 7',"if [[ $1 == pull ]]; then printf '%064d\\n' 1; else echo '[{\"Id\":\"x\",\"Digest\":\"x\"}]'; fi"):
+            result=self.run_helper('wootc_bundle_ingest',stub%body)
+            self.assertEqual(result.returncode,1);self.assertEqual(result.stderr.count('[WARN]'),1,result.stderr);self.assertEqual(result.stdout,'')
     def test_imported_wrong_identity_cannot_tag(self):
         prefix='''timeout() { shift; "$@"; }; podman() { if [[ $1 == pull ]]; then printf '%064d\\n' 1; elif [[ $1 == image ]]; then echo '[{"Id":"sha256:wrong","Digest":"sha256:wrong"}]'; else echo TAGGED; fi; }'''
         result=self.run_helper('wootc_bundle_ingest',prefix);self.assertNotEqual(result.returncode,0);self.assertNotIn('TAGGED',result.stdout)

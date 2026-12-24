@@ -489,3 +489,57 @@ BdsDxe: starting Boot0005 "wootc" from HD(1,GPT,646B5A27-5CF0-49D8-94D1-E594DB64
 EOF
     [ "$status" -ne 0 ]
 }
+
+# Runs the deploy monitor's own check of the serial chunk $1 under the
+# harness's shell options. Prints FATAL=<DEPLOYER_FATAL_SEEN> and NEXT when the
+# loop would go on.
+deploy_monitor_scan() {
+    sed -n '/^        if echo "$NEW_OUTPUT" | grep -qE "fatal|panic|/,/^        fi$/p' "$E2E" > "$BATS_TEST_TMPDIR/scan.sh"
+    [ -s "$BATS_TEST_TMPDIR/scan.sh" ]
+    printf '%s' "$1" > "$BATS_TEST_TMPDIR/serial"
+    SERIAL="$BATS_TEST_TMPDIR/serial" \
+        WOOTC_FAILURE_LEDGER="$LEDGER" WOOTC_RESULT_LEDGER="$WOOTC_RESULT_LEDGER" \
+        RUN_ID="$RUN_ID" LIB="$REPO_ROOT/tests/e2e/lib" SCAN="$BATS_TEST_TMPDIR/scan.sh" \
+        run bash -c 'set -Eeuo pipefail
+            RED="" GREEN="" YELLOW="" NC="" DEPLOYER_FATAL_SEEN=false
+            source "$LIB/results.sh"
+            source "$LIB/result-runner.sh"
+            trap '"'"'wootc_report_abort "$?" "$BASH_COMMAND"'"'"' ERR
+            NEW_OUTPUT=$(cat "$SERIAL")
+            for _ in 1; do
+                source "$SCAN"
+                echo NEXT
+            done
+            echo "FATAL=$DEPLOYER_FATAL_SEEN"'
+}
+
+@test "the deployer failure names the first matching serial line, clean and capped" {
+    local long
+    long=$(printf 'x%.0s' {1..900})
+    deploy_monitor_scan $'healthy\n[    9.1] [wootc]   [WARN] bundle rejected: reason-one\r\n\e[1;31m[   10.5]\e[0m [wootc]   [FAIL] \x01first\xff '"$long"$'\r\n[   11.0] [FAIL] second\r\n'
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"FATAL=true"* ]]
+    [[ "$output" != *NEXT* ]]
+    [[ "$output" != *aborted* ]]
+    [ "$(wc -l < "$LEDGER")" -eq 1 ]
+    grep -qF '[   10.5] [wootc]   [FAIL] first xxx' "$LEDGER"
+    ! grep -q second "$LEDGER"
+    ! LC_ALL=C grep -q '[^ -~]' "$LEDGER"
+    [ "$(wc -c < "$LEDGER")" -le 330 ]
+    # Every matching line, and why a bundle was rejected, stay in the log.
+    [[ "$output" == *"[FAIL] second"* ]]
+    [[ "$output" == *"reason-one"* ]]
+}
+
+@test "a serial chunk without a deployer error does not end the monitor" {
+    deploy_monitor_scan $'[wootc] [PASS] fine\n[wootc] [WARN] bundle rejected: metadata\n'
+    [ "$status" -eq 0 ]
+    [[ "$output" == *NEXT* ]]
+    [[ "$output" == *"FATAL=false"* ]]
+    [ ! -s "$LEDGER" ]
+    # The excerpt itself must not abort either when nothing matches.
+    run bash -c 'set -Eeuo pipefail; source "$1"; x=$(wootc_first_serial_match healthy "fatal|panic"); echo "[$x]"' _ \
+        "$REPO_ROOT/tests/e2e/lib/result-runner.sh"
+    [ "$status" -eq 0 ]
+    [ "$output" = "[]" ]
+}
