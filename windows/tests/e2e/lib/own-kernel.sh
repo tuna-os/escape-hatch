@@ -4,8 +4,7 @@
 #
 # wootc-cfs-boot writes that entry only when Secure Boot is off, and never
 # makes it the default. So this:
-#   - gives Windows Setup a larger ESP: on the 512 MiB of the other lanes, the
-#     product leaves the entry of Dakota out for space (run 51558714042);
+#   - gives Windows Setup a larger ESP than the 512 MiB of the other lanes;
 #   - turns Secure Boot off in the VM's firmware variables before the VM
 #     starts, and requires Windows to say that it is off;
 #   - after the first return to Windows, selects the entry in the menu on the
@@ -170,30 +169,18 @@ own_kernel_missing() {
     return 1
 }
 
-# own_kernel_space <label> — why the entry can be missing, from the sizes in
-# the observation. The reserve is that of own_kernel_fits in wootc-cfs-boot:
-# one more initrd plus 16 MiB. The kernel copy needs its own size on top, which
-# is not on the ESP to read.
+# own_kernel_space <label> — whether space explains a missing entry. The reserve
+# is that of own_kernel_fits in wootc-cfs-boot: 16 MiB. The kernel copy needs its
+# own size on top, which is not on the ESP to read.
 own_kernel_space() {
-    local kind size name free="" largest="" need
-    while read -r kind size name; do
-        [[ "$size" =~ ^[0-9]+$ ]] || continue
-        case "$kind $name" in
-            "FREE ") free=$size ;;
-            "SIZE bootc_composefs-"*-initrd) [ "$size" -le "${largest:-0}" ] || largest=$size ;;
-        esac
-    done < "$ARTIFACT_DIR/own-kernel-esp-$1.txt"
-    if [ -z "$largest" ]; then
-        echo "the size of the image's initrd on the ESP is unknown, so space is not ruled out"
-    elif [ -z "$free" ]; then
+    local free need=$((16 * 1024 * 1024))
+    free=$(sed -n 's/^FREE \([0-9][0-9]*\)$/\1/p' "$ARTIFACT_DIR/own-kernel-esp-$1.txt")
+    if [ -z "$free" ]; then
         echo "the free space of the ESP is unknown, so space is not ruled out"
+    elif [ "$free" -lt "$need" ]; then
+        echo "the ESP is too small for the entry: $free bytes free, and the reserve alone is $need bytes"
     else
-        need=$((largest + 16 * 1024 * 1024))
-        if [ "$free" -lt "$need" ]; then
-            echo "the ESP is too small for the entry: $free bytes free, and the reserve alone is $need bytes"
-        else
-            echo "the ESP has room for the reserve ($free bytes free, $need needed before the kernel copy), so look for another cause: the SecureBoot variable as Linux reads it, or the path or the copy of the kernel"
-        fi
+        echo "the ESP has room for the reserve ($free bytes free, $need needed before the kernel copy), so look at the wootc-esp-sync warning (it gives the size that the kernel copy needs), the SecureBoot variable as Linux reads it, or the path or the copy of the kernel"
     fi
 }
 
