@@ -203,9 +203,10 @@ unproven.
      as administrator from the package folder under `WindowsApps`),
      `only-virtual-disk` (each write names the virtual disk, and the first
      MiB of each other disk did not change) and `written-bytes` (the bytes on
-     the disk are the image). `refuted` means that the run saw the opposite.
-     `not-observed` means that the run has no result for the claim. Record
-     the run id and the package version here when it passes.
+     the disk are the image, or differ only by the GPT relocation below).
+     `refuted` means that the run saw the opposite. `not-observed` means
+     that the run has no result for the claim. Record the run id and the
+     package version here when it passes.
      Run [51290191789](https://github.com/tuna-os/escape-hatch/actions/runs/51290191789)
      tried the write and reported `written-bytes=refuted`. A run now also
      records the result that the app showed (`usb-ui:`), and which 1 MiB
@@ -213,7 +214,7 @@ unproven.
      (`usb-diff:`).
      Run [51335372496](https://github.com/tuna-os/escape-hatch/actions/runs/51335372496)
      recorded them: 1 of 2116 chunks differs, the first MiB of the disk, and
-     the app reported a successful write. The cause is still unproven. A run
+     the app reported a successful write. The cause was not known then. A run
      now also records the bytes that differ in the first MiB, with the name of
      the field or the partition (`usb-diff-bytes:`). The `FAIL` line has a
      short form. These lines do not change the verdict.
@@ -221,6 +222,25 @@ unproven.
      (2026-12-23, `main`) failed in the Passthrough check of the boot output.
      The boot line that matched is not known, and the run is not recorded as
      a pass for this item.
+     Run [51453832544](https://github.com/tuna-os/escape-hatch/actions/runs/51453832544)
+     (2026-12-23, `main`) is a FAIL: `written-bytes=refuted`. It showed the
+     cause. In the image range, 10 bytes differ, all in the primary GPT header:
+     - The header CRC (bytes 528-531) became the CRC of the changed header.
+     - The backup LBA (bytes 544-546) was `0x421a5f`, the last sector of the
+       image. It became `0xffffff`, the last sector of the 8 GiB disk.
+     - The last usable LBA (bytes 560-562) was `0x421a20`. It became
+       `0xffffc0`. It moved by the same number of sectors as the backup LBA.
+
+     The helper has no code that edits a GPT, and it compares the disk with
+     the image before it asks Windows to read the partition table again. So
+     the inference is that Windows moved the backup GPT to the end of the
+     larger disk after the write. No run has shown which program did it.
+     The check now accepts this one change and no other. The three fields must
+     agree with the size of the disk, and a valid backup header and entry array
+     must be at its end. The hash of the disk, with only those three fields set
+     back to the values in the image, must be the hash of the image
+     (`usb-gpt-relocated:`). The `PASS` line then names the three fields. Any
+     other changed byte is still a `FAIL`. No run has passed with this rule yet.
    - The start of a computer from the written disk: not run. The VM E2E does
      not do this.
 7. **Removal.** Remove the package in Settings. The package folder and
