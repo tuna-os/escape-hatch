@@ -173,11 +173,37 @@ MSIX_USB_SIZE=8G
 MSIX_USB_SYSTEM="${MSIX_USB_SYSTEM:-arkane-linux}"
 MSIX_USB_WATCH_DIR='C:\ProgramData\wootc-e2e-msix-usb'
 
+# How the bytes on the disk compare with the image, from the evidence $1:
+# "same", "relocated", "refuted" or "not-observed". The image is what the helper
+# was given (hashed in the guest). The other hash is of the file behind the disk
+# (hashed on the host, so not the helper's own read-back).
+# "relocated": the raw hash differs, and usb-image-diff.py proved that the only
+# change is a backup GPT moved to the end of the larger disk. Its line has the
+# hash of the disk without that change. The helper has no code that edits a
+# GPT, and it reads the disk back before Windows reads the new partition table.
+# That Windows moves the backup GPT is an inference (run 51453832544).
+msix_usb_bytes() {
+    local out="${1//$'\r'/}" image written relocated
+    image=$(printf '%s\n' "$out" | sed -n 's/^usb-image: \(bytes=[1-9][0-9]* sha256=[0-9a-f]\{64\}\)$/\1/p')
+    written=$(printf '%s\n' "$out" | sed -n 's/^usb-written: \(bytes=[1-9][0-9]* sha256=[0-9a-f]\{64\}\)$/\1/p')
+    # All lines of that name: with a second one, of any form, none counts.
+    relocated=$(printf '%s\n' "$out" | grep '^usb-gpt-relocated:' || true)
+    if [ -z "$image" ] || [ -z "$written" ]; then
+        printf 'not-observed'
+    elif [ "$image" = "$written" ]; then
+        printf 'same'
+    elif [ "$relocated" = "usb-gpt-relocated: $image" ]; then
+        printf 'relocated'
+    else
+        printf 'refuted'
+    fi
+}
+
 # The claims of item 6 that the evidence $1 does not prove, as space-separated
 # <claim>=<status> entries; nothing when all hold. "refuted" means the
 # evidence shows the opposite, "not-observed" that it has no answer.
 msix_usb_failures() {
-    local out="${1//$'\r'/}" helpers count good target image written before after failed=""
+    local out="${1//$'\r'/}" helpers count good target bytes before after failed=""
     helpers=$(printf '%s\n' "$out" | grep '^usb-helper: ' || true)
     # Without its last line the watcher can have missed a helper.
     printf '%s\n' "$out" | grep -qx 'usb-watch-done' || helpers=""
@@ -203,22 +229,18 @@ msix_usb_failures() {
         failed+=" only-virtual-disk=refuted"
     fi
 
-    # What the helper was given (hashed in the guest) against the file behind
-    # the disk (hashed on the host, so not the helper's own read-back).
-    image=$(printf '%s\n' "$out" | sed -n 's/^usb-image: \(bytes=[1-9][0-9]* sha256=[0-9a-f]\{64\}\)$/\1/p')
-    written=$(printf '%s\n' "$out" | sed -n 's/^usb-written: \(bytes=[1-9][0-9]* sha256=[0-9a-f]\{64\}\)$/\1/p')
-    if [ -z "$image" ] || [ -z "$written" ]; then
-        failed+=" written-bytes=not-observed"
-    elif [ "$image" != "$written" ]; then
-        failed+=" written-bytes=refuted"
-    fi
+    bytes=$(msix_usb_bytes "$out")
+    case "$bytes" in
+        same|relocated) ;;
+        *) failed+=" written-bytes=$bytes" ;;
+    esac
     printf '%s' "${failed# }"
 }
 
 # Why written-bytes is refuted, from the diagnostic lines of the evidence $1:
-# what the app showed, how much differs, the first four runs of changed bytes
-# and the first two ranges. One line of at most 900 characters. The callers
-# escape it for the annotation.
+# what the app showed, why the change is no GPT relocation, how much differs,
+# the first four runs of changed bytes and the first two ranges. One line of at
+# most 900 characters. The callers escape it for the annotation.
 msix_usb_diagnosis() {
     local out="${1//$'\r'/}" app diff line text
     app=$(sed -n '/^usb-ui: result /{s///p;q}' <<< "$out")
@@ -228,6 +250,8 @@ msix_usb_diagnosis() {
         app=$(sed -n '/^usb-ui: error /{s///p;q}' <<< "$out")
         text="the app showed no result${app:+ (${app:0:120})}"
     fi
+    line=$(sed -n '/^usb-gpt-relocated: no (/{s/^usb-gpt-relocated: //p;q}' <<< "$out")
+    [ -z "$line" ] || text+="; GPT relocation: ${line:0:160}"
     diff=$(sed -n '/^usb-diff: /{s///p;q}' <<< "$out")
     if [[ "$diff" =~ ^chunks=([0-9]+)\ differ=([0-9]+)\  ]]; then
         text+="; differ=${BASH_REMATCH[2]}/${BASH_REMATCH[1]} chunks of 1 MiB"
@@ -248,10 +272,12 @@ msix_usb_diagnosis() {
 }
 
 msix_usb_verdict() {
-    local failed
+    local failed bytes="the bytes on it are the image"
     failed=$(msix_usb_failures "$1")
     if [ -z "$failed" ]; then
-        msix_item PASS 6 "on a virtual USB disk: tunaos-media-helper.exe ran elevated from the package folder under WindowsApps, wrote only that disk, and the bytes on it are the image; no computer was started from it, and no physical stick was written"
+        [ "$(msix_usb_bytes "$1")" != relocated ] \
+            || bytes="the bytes on it are the image except for three GPT header fields (CRC, backup LBA, last usable LBA), which were updated for the larger disk after the write"
+        msix_item PASS 6 "on a virtual USB disk: tunaos-media-helper.exe ran elevated from the package folder under WindowsApps, wrote only that disk, and $bytes; no computer was started from it, and no physical stick was written"
         product_pass msix-item-6 "MSIX checklist item 6: the packaged helper wrote the image to the virtual USB disk"
     else
         [[ "$failed" != *written-bytes=refuted* ]] || failed+="; $(msix_usb_diagnosis "$1")"
@@ -335,7 +361,8 @@ msix_usb_disk_sha() {
 }
 
 # Where the first $1 bytes of the disk differ from the image, as the evidence
-# lines of usb-image-diff.py. Diagnostics only: always returns 0.
+# lines of usb-image-diff.py. msix_usb_bytes reads the usb-gpt-relocated line;
+# the usb-diff lines are diagnostics only. Always returns 0.
 msix_usb_diff() {
     local bytes="$1" chunks="$ARTIFACT_DIR/usb-image-chunks.txt" head="$ARTIFACT_DIR/usb-image-head.txt" out=""
     # shellcheck disable=SC2086
@@ -351,7 +378,7 @@ msix_usb_diff() {
         fi
         # The limit keeps a stuck read from holding up the detach.
         out=$($DOCKER exec "$CONTAINER_NAME" timeout 600 python3 /tmp/usb-image-diff.py "$MSIX_USB_FILE" "$bytes" /tmp/usb-image-chunks.txt /tmp/usb-image-head.txt 2>/dev/null \
-            | grep '^usb-diff') || true
+            | grep -E '^usb-(diff|gpt-relocated)') || true
     fi
     printf '%s\n' "${out:-usb-diff: unavailable (the comparison did not run)}"
 }
@@ -407,7 +434,8 @@ $(cat "$SCRIPT_DIR/msix-usb-drive.ps1")" || { drive_rc=1; info "  the app's USB 
     [ -n "$bytes" ] || return 0
     sha=$(msix_usb_disk_sha "$bytes") || return 0
     printf 'usb-written: bytes=%s sha256=%s\n' "$bytes" "$sha" >> "$evidence"
-    # The rest only explains a difference; msix_usb_failures does not read it.
+    # The usb-gpt-relocated line can explain another hash (msix_usb_bytes). The
+    # usb-diff lines and usb-written-again do not affect the verdict.
     msix_usb_diff "$bytes" >> "$evidence"
     # Another hash than usb-written: something still changes the disk.
     sha=$(msix_usb_disk_sha "$bytes") || return 0

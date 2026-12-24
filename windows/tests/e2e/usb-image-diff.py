@@ -8,7 +8,8 @@ Windows container while the disk is still attached. The digest file holds the
 SHA-256 of each 1 MiB chunk of the image, one per line (msix-usb-watch.ps1).
 The head file holds the first MiB of the image as base64. With it, a changed
 first chunk is also compared byte by byte.
-The output is evidence only: the verdict comes from the whole-image hash.
+The usb-diff lines are evidence only. msix_usb_failures reads the
+usb-gpt-relocated line for its verdict, when the whole-image hash differs.
 
   usb-diff: chunks=<total> differ=<n> first=<byte> last=<byte>
   usb-diff-range: <start>-<end> overlaps <regions>; content=<all-zero|data>
@@ -16,10 +17,20 @@ The output is evidence only: the verdict comes from the whole-image hash.
   usb-diff-bytes: compared=<bytes> differ=<bytes> runs=<n>
   usb-diff-bytes-run: <start>-<end> <field or region>; image=<hex> disk=<hex>
   usb-diff-bytes-omitted: <n>
+  usb-gpt-relocated: bytes=<image bytes> sha256=<hash>
+  usb-gpt-relocated: no (<reason>)
 
 Offsets are inclusive. A chunk can overlap more than one region, and the
 digests do not show in which of them the change is. A run of changed bytes
 stops at the end of its field, and the names come from the tables of the image.
+
+A system can move the backup GPT to the end of a disk that is larger than the
+image. That Windows does this after the write is an inference (run 51453832544).
+The change is in three fields of the primary header: the CRC, the backup LBA
+and the last usable LBA. The usb-gpt-relocated line comes only when the first
+chunk differs and the image head is good. Its hash is there only when the disk
+has a whole, valid relocation. It is the hash of the image range of the disk,
+with only those three fields set back to the values in the image.
 """
 import base64
 import hashlib
@@ -48,6 +59,8 @@ GPT_FIELDS = [(0, 8, 'GPT signature'), (8, 4, 'GPT revision'), (12, 4, 'GPT head
               (40, 8, 'GPT first usable LBA'), (48, 8, 'GPT last usable LBA'), (56, 16, 'GPT disk GUID'),
               (72, 8, 'GPT entries LBA'), (80, 4, 'GPT entry count'), (84, 4, 'GPT entry size'),
               (88, 4, 'GPT entries CRC'), (92, SECTOR - 92, 'GPT header reserved')]
+# The fields of the primary header that a relocation of the backup GPT changes.
+MOVED_FIELDS = [(16, 4), (32, 8), (48, 8)]
 GPT_TYPES = {
     'c12a7328-f81f-11d2-ba4b-00a0c93ec93b': 'EFI system',
     'ebd0a0a2-b9e5-4433-87c0-68b6b72699c7': 'Microsoft basic data',
@@ -255,6 +268,97 @@ def report_bytes(disk, digest, head_path, regions):
     return lines
 
 
+def gpt_header(sector, name):
+    """The fields of a GPT header sector, by name."""
+    if len(sector) != SECTOR or sector[:8] != b'EFI PART':
+        raise Unavailable(f'{name}: no GPT signature')
+    size, crc = struct.unpack_from('<II', sector, 12)
+    if not 92 <= size <= SECTOR:
+        raise Unavailable(f'{name}: bad size')
+    if zlib.crc32(sector[:16] + bytes(4) + sector[20:size]) != crc:
+        raise Unavailable(f'{name}: bad CRC')
+    keys = 'current', 'alternate', 'first usable LBA', 'last usable LBA', 'disk GUID', 'table', 'entry count', 'entry size', 'entries CRC'
+    return dict(zip(keys, struct.unpack_from('<QQQQ16sQIII', sector, 24)))
+
+
+def restore_fields(data, head):
+    """DATA with only the moved header fields set back to the values in HEAD."""
+    data = bytearray(data)
+    for start, length in MOVED_FIELDS:
+        start += SECTOR
+        data[start:start + length] = head[start:start + length]
+    return bytes(data)
+
+
+def relocated_sha(disk, size, disk_size, head):
+    """The hash of the image range without the relocation. Unavailable when there is no whole one."""
+    image = gpt_header(head[SECTOR:2 * SECTOR], 'image header')
+    if image['current'] != 1:
+        raise Unavailable('image header: not at LBA 1')
+    if (image['alternate'] + 1) * SECTOR != size:
+        raise Unavailable('image header: the backup LBA is not the end of the image')
+    data = read_at(disk, 0, len(head))
+    primary = gpt_header(data[SECTOR:2 * SECTOR], 'disk header')
+    restored = restore_fields(data, head)
+    if restored != head:
+        at = next(at for at in range(len(head)) if restored[at] != head[at])
+        raise Unavailable(f'byte {at} also differs')
+    backup_lba = primary['alternate']
+    if (backup_lba + 1) * SECTOR != disk_size:
+        raise Unavailable('disk header: the backup LBA is not the end of the disk')
+    moved = backup_lba - image['alternate']
+    if moved <= 0:
+        raise Unavailable('disk header: the backup LBA did not move up')
+    if primary['last usable LBA'] - image['last usable LBA'] != moved:
+        raise Unavailable('disk header: the last usable LBA moved by another distance')
+
+    backup = gpt_header(read_at(disk, backup_lba * SECTOR, SECTOR), 'backup header')
+    if backup['current'] != backup_lba or backup['alternate'] != 1:
+        raise Unavailable('backup header: bad current or alternate LBA')
+    for key in 'disk GUID', 'first usable LBA', 'last usable LBA', 'entry count', 'entry size', 'entries CRC':
+        if backup[key] != primary[key]:
+            raise Unavailable(f'backup header: another {key}')
+
+    length = primary['entry count'] * primary['entry size']
+    if primary['entry size'] < 128 or not 0 < length <= CHUNK:
+        raise Unavailable('disk header: bad entry sizes')
+    if primary['table'] < 2 or primary['table'] * SECTOR + length > size:
+        raise Unavailable('disk header: the entry array is not in the image')
+    if backup['table'] <= primary['last usable LBA'] or backup['table'] * SECTOR + length > backup_lba * SECTOR:
+        raise Unavailable('backup header: the entry array is not between the last usable LBA and the header')
+    entries = read_at(disk, primary['table'] * SECTOR, length)
+    if zlib.crc32(entries) != primary['entries CRC']:
+        raise Unavailable('disk header: bad CRC of the entry array')
+    if read_at(disk, backup['table'] * SECTOR, length) != entries:
+        raise Unavailable('the backup entry array is not the primary one')
+
+    # From the disk, not from the image digests: a later change must show.
+    digest = hashlib.sha256(restored)
+    disk.seek(len(head))
+    left = size - len(head)
+    while left:
+        data = disk.read(min(CHUNK, left))
+        if not data:
+            raise Unavailable('short read of the disk file')
+        digest.update(data)
+        left -= len(data)
+    return digest.hexdigest()
+
+
+def report_relocation(disk, size, disk_size, digest, head_path):
+    """The usb-gpt-relocated line; none without a good image head. Never an error."""
+    try:
+        head = read_head(head_path, digest)
+    except Unavailable:
+        return []  # usb-diff-bytes gives the reason.
+    try:
+        return [f'usb-gpt-relocated: bytes={size} sha256={relocated_sha(disk, size, disk_size, head)}']
+    except Unavailable as error:
+        return [f'usb-gpt-relocated: no ({error})']
+    except (OSError, ValueError, OverflowError, struct.error) as error:
+        return [f'usb-gpt-relocated: no ({type(error).__name__})']
+
+
 def report(path, size, digest_path, head_path=None):
     if not re.fullmatch('[1-9][0-9]{0,15}', size):
         raise Unavailable('the image size is not a byte count')
@@ -266,7 +370,10 @@ def report(path, size, digest_path, head_path=None):
             raise Unavailable('the disk file is not a file that can hold the image')
         runs = compare(disk, size, digests)
         regions = disk_regions(disk) if runs else None
-        changed = report_bytes(disk, digests[0], head_path, regions) if head_path and runs and runs[0][0] == 0 else []
+        changed = []
+        if head_path and runs and runs[0][0] == 0:
+            changed = report_bytes(disk, digests[0], head_path, regions)
+            changed += report_relocation(disk, size, info.st_size, digests[0], head_path)
     first, last = (runs[0][0], runs[-1][1] - 1) if runs else ('none', 'none')
     lines = [f'usb-diff: chunks={len(digests)} differ={sum(run[2] for run in runs)} first={first} last={last}']
     for start, end, chunks, zero in runs[:MAX_RANGES]:
