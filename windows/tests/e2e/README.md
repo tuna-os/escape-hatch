@@ -152,13 +152,20 @@ free, and the space rule of `wootc-cfs-boot` asked for more than that. The rule
 now asks for the kernel and 16 MiB. The test now uses a 1024 MiB ESP and a full
 Windows install.
 
-Runs 51584202281, 51586969563 and 51607343303 failed at the Secure Boot check:
-`Confirm-SecureBootUEFI` returned `True`, so the boot of the entry was not
-tried. All three runs did a full Windows install. When Dockur 6.02 starts one,
-it deletes `*.rom` and `*.vars` from storage and copies the stock variables,
-with Secure Boot on. The harness now mounts a template with Secure Boot off, and
-turns Secure Boot off again after the install if it is still on. No VM run with
-these steps exists (not run). The boot of the entry is still unproven.
+Runs 51584202281, 51605389387, 51586969563 and 51607343303 failed at the Secure
+Boot check: `Confirm-SecureBootUEFI` returned `True`, so the boot of the entry
+was not tried. All four runs did a full Windows install. When Dockur 6.02 starts
+one, it deletes `*.rom` and `*.vars` from storage and copies the stock
+variables, with Secure Boot on. The harness now mounts a template with Secure
+Boot off, and turns Secure Boot off again after the install if it is still on.
+
+Run 51630944388 (`main` at `8d7c5494`) had the second step and no template
+mount. It got past the Secure Boot check after a full install. Then the
+own-kernel boot check failed: `the kernel file is 'deployer-vmlinuz', not the
+image's own (bootc_composefs-*-vmlinuz)`. The cause is not known. Run
+51644592873 (`main` at `b200b5cb`) has both steps. Its result is not recorded
+here, so the template mount is unproven. The boot of the entry is still
+unproven.
 
 - The answer file gives Windows Setup a 1024 MiB EFI partition. The run does not
   use a base image, because that has the 512 MiB partition. Thus it does a full
