@@ -407,5 +407,144 @@ esac
             self.assertIn(word, body)
 
 
+class EpicTest(Fixture):
+    """Sign-in and import of an Epic game, against a stub `flatpak`."""
+
+    def setUp(self):
+        super().setUp()
+        self.log = self.base / 'flatpak.log'
+        self.game = {**entry('epic', 'Hades', sign_in=True), 'linuxTarget': 'heroic-epic',
+                     'path': '/run/wootc/host/Hades', 'launcherId': 'Min'}
+        self.identifier = library.adopt.overlay.game_id(self.game)
+        self.root = self.home / '.local/share/wootc/games' / self.identifier
+        self.merged = self.root / 'merged'
+        self.installed = (self.home / '.var/app' / HEROIC /
+                          'config/heroic/legendaryConfig/legendary/installed.json')
+        self.record(inventory(self.game))
+
+    def prepared_epic(self, app='Min'):
+        self.merged.mkdir(parents=True, exist_ok=True)
+        path = self.home / '.config/wootc/heroic-sideload.json'
+        path.write_text(json.dumps({'version': 1, 'entries': [], 'epic': [
+            {'id': self.identifier, 'title': 'Hades', 'appName': app, 'gameFolder': '/run/wootc/host/Hades',
+             'winePrefix': str(self.root / 'prefix')}]}))
+
+    def engine(self, info='exit 0', grant=True, imports='record', mounted=True):
+        if imports == 'record':  # what legendary leaves behind after an import
+            self.installed.parent.mkdir(parents=True, exist_ok=True)
+            imports = ('for last; do :; done; printf \'{"Min": {"install_path": "%s"}}\' "$last" > '
+                       f'"{self.installed}"')
+        stub = self.base / 'flatpak'
+        filesystems = GAMES if grant else ''
+        stub.write_text(f"""#!/bin/sh
+printf '%s\\037' "$@" >> "{self.log}"; echo >> "{self.log}"
+case "$1" in
+info) {info} ;;
+override) printf '[Context]\\nfilesystems={filesystems};\\n' ;;
+run) case "$*" in *" import "*) {imports} ;; esac ;;
+esac
+""")
+        stub.chmod(0o755)
+        return gui.GamesEngine(str(REPORT), env={**os.environ, 'HOME': str(self.home)}, flatpak=str(stub),
+                               mounted=lambda parent, child: mounted)
+
+    def calls(self):
+        if not self.log.exists():
+            return []
+        return [line.split('\x1f')[:-1] for line in self.log.read_text().splitlines()]
+
+    def runs(self):
+        return [call for call in self.calls() if call[0] == 'run']
+
+    def command(self, folder):
+        config = f'{self.home}/.var/app/{HEROIC}/config/heroic/legendaryConfig/legendary'
+        return ['run', f'--env=LEGENDARY_CONFIG_PATH={config}',
+                '--command=/app/bin/heroic/resources/app.asar.unpacked/build/bin/x64/linux/legendary',
+                HEROIC, 'import', 'Min', str(folder)]
+
+    def row(self, **changes):
+        engine = self.engine(**changes)
+        return engine.epic_row(engine.page())
+
+    def test_the_sign_in_button_needs_heroic(self):
+        row = self.row()
+        self.assertEqual((row['canSignIn'], row['imports']), (True, []))
+        missing = self.row(info='exit 1')
+        self.assertEqual((missing['canSignIn'], missing['imports']), (False, []))
+        self.assertNotEqual(missing['detail'], row['detail'])
+
+    def test_no_row_and_no_command_without_an_epic_game(self):
+        (self.home / '.config/wootc/bridge-games.json').write_text(json.dumps(inventory(self.movable())))
+        engine = self.engine()
+        self.assertIsNone(engine.epic_row(engine.page()))
+        self.assertEqual(self.calls(), [])
+
+    def test_sign_in_only_starts_heroic(self):
+        with mock.patch.object(gui.subprocess, 'Popen') as start:
+            self.assertEqual(self.engine().start_heroic()['state'], 'done')
+        self.assertEqual(start.call_args.args[0][1:], ['run', HEROIC])
+        self.assertFalse(start.call_args.kwargs.get('shell'))
+
+    def test_a_prepared_epic_game_is_offered_for_import_not_for_sideload(self):
+        self.prepared_epic()
+        engine = self.engine()
+        page = engine.page()
+        game = page['groups'][0]['games'][0]
+        self.assertEqual((game['canPrepare'], game['prepared']), (False, None))
+        self.assertEqual(engine.epic_row(page)['imports'], [{'id': self.identifier, 'title': 'Hades'}])
+        self.assertIsNotNone(engine.heroic_row(page))
+        self.assertEqual(self.row(info='exit 1')['imports'], [])
+
+    def test_import_runs_the_exact_command_on_the_merged_view(self):
+        self.prepared_epic()
+        self.assertEqual(self.engine().import_epic(self.identifier), {'state': 'done', 'detail': ''})
+        self.assertEqual(self.runs(), [self.command(self.merged)])
+
+    def test_import_uses_the_native_copy(self):
+        self.prepared_epic()
+        (self.root / 'native').mkdir()
+        (self.root / 'state.json').write_text(json.dumps({'nativeAt': 1}))
+        self.assertEqual(self.engine(mounted=False).import_epic(self.identifier)['state'], 'done')
+        self.assertEqual(self.runs(), [self.command(self.root / 'native')])
+
+    def assert_refused(self, **changes):
+        result = self.engine(**changes).import_epic(self.identifier)
+        self.assertEqual(result['state'], 'failed')
+        self.assertTrue(result['detail'])
+        self.assertEqual(self.runs(), [])
+
+    def test_a_bad_app_name_is_refused(self):
+        for app in ('', None, 7, '-y', '--help', 'a b', 'a/b', 'a;b', 'a\n', 'é'):
+            with self.subTest(app=app):
+                self.prepared_epic(app)
+                self.assert_refused()
+
+    def test_import_needs_the_folder_grant(self):
+        self.prepared_epic()
+        self.assert_refused(grant=False)
+        self.assert_refused(info='exit 1')
+
+    def test_import_needs_the_game_mounted(self):
+        self.prepared_epic()
+        self.assert_refused(mounted=False)
+
+    def test_a_linked_game_folder_is_refused(self):
+        self.prepared_epic()
+        self.merged.rmdir()
+        self.merged.symlink_to(self.base)
+        self.assert_refused()
+
+    def test_a_failed_import_is_not_reported_as_done(self):
+        self.prepared_epic()
+        other = f'printf \'{{"Min": {{"install_path": "/other"}}}}\' > "{self.installed}"'
+        self.installed.parent.mkdir(parents=True)
+        # legendary exits 0 for a missing sign-in or a wrong AppName: nothing is recorded.
+        for imports in ('exit 1', 'exit 127', 'exit 0', other):
+            with self.subTest(imports=imports):
+                result = self.engine(imports=imports).import_epic(self.identifier)
+                self.assertEqual(result['state'], 'failed')
+                self.assertTrue(result['detail'])
+
+
 if __name__ == '__main__':
     unittest.main()

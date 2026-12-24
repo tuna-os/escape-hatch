@@ -2,13 +2,15 @@
 # /usr/local/bin/wootc-games-gui — "Your Games" (issue #79).
 # Shows the list that `wootc-games-report --json` makes from the game inventory:
 # which Windows games can move to Linux, and why the others cannot. A game that
-# needs no store sign-in has a Prepare button. After a confirmation it runs
+# needs no store sign-in, and an Epic game, has a Prepare button. After a confirmation it runs
 # `wootc-games-adopt <user> <id>` for that one game through pkexec. The page then
 # shows the values to add the game in Heroic by hand. This process runs as the
-# normal user. It changes one thing itself, and only when the person asks for it:
-# the user's Flatpak override that lets Heroic open the folder of the prepared
-# games. It never touches Heroic's own files, and it starts no launcher, sign-in
-# or game.
+# normal user. It does more only when the person asks for it: it sets the user's
+# Flatpak override that lets Heroic open the folder of the prepared games, it
+# starts Heroic so that the person signs in to Epic there, and it runs
+# `legendary import` of the Heroic Flatpak for one prepared Epic game. It never
+# asks for, reads or stores a password or token, never writes Heroic's own files,
+# and starts no download or game.
 #
 # The grouping and its wording belong to the report. GamesEngine turns the
 # report into a page and can be tested without a display:
@@ -18,6 +20,7 @@ import gettext
 import json
 import os
 import pwd
+import re
 import shutil
 import subprocess
 import sys
@@ -41,6 +44,15 @@ HEROIC = "com.heroicgameslauncher.hgl"
 # Flatpak expands the "~" itself. This is the only folder that Heroic gets.
 GAMES_FOLDER = "~/.local/share/wootc/games"
 MANIFEST = ".config/wootc/heroic-sideload.json"
+# Inside the Flatpak. Both paths are unproven: they come from a third-party example.
+LEGENDARY = "/app/bin/heroic/resources/app.asar.unpacked/build/bin/x64/linux/legendary"
+LEGENDARY_CONFIG = f".var/app/{HEROIC}/config/heroic/legendaryConfig/legendary"
+# The AppName comes from a file on the Windows drive: it must not read as an option.
+APP_NAME = re.compile(r"[A-Za-z0-9_.][A-Za-z0-9_.-]*")
+GAME_ID = re.compile(r"[a-z0-9][a-z0-9-]*")
+# The read-only and BitLocker views of the Windows drive.
+WINDOWS_VIEWS = ("/run/wootc/host", "/run/wootc/bitlk-tmp")
+IMPORT_TIMEOUT = 600
 # pkexec: the person closed the password dialog, or was not authorized.
 PKEXEC_CANCELLED = (126, 127)
 
@@ -57,12 +69,17 @@ def failure_reason(done):
         code=done.returncode)
 
 
+def is_mounted(parent, child):
+    return os.stat(parent).st_dev != os.stat(child).st_dev
+
+
 class GamesEngine:
-    def __init__(self, report=REPORT, env=None, adopt=ADOPT, flatpak=FLATPAK):
+    def __init__(self, report=REPORT, env=None, adopt=ADOPT, flatpak=FLATPAK, mounted=is_mounted):
         self.report = report
         self.env = env
         self.adopt = adopt
         self.flatpak = flatpak
+        self.mounted = mounted
 
     def _home(self):
         return (os.environ if self.env is None else self.env).get("HOME") or "/"
@@ -84,16 +101,17 @@ class GamesEngine:
         if done.returncode != 0:
             return self._error("unreadable", done.stderr.strip())
         try:
-            return self._from_report(json.loads(done.stdout), self._prepared())
+            return self._from_report(json.loads(done.stdout), self._prepared(), self._prepared("epic"))
         except (ValueError, KeyError, TypeError, AttributeError) as error:
             return self._error("unreadable", f"{type(error).__name__}: {error}")
 
-    def _prepared(self):
-        """{id: entry} of the games that wootc-games-adopt prepared. A missing or
+    def _prepared(self, key="entries"):
+        """{id: entry} of the games that wootc-games-adopt prepared: the sideload
+        "entries" or the "epic" games. A missing or
         malformed manifest, or entry, counts as not prepared."""
         try:
             with open(os.path.join(self._home(), MANIFEST), encoding="utf-8") as stream:
-                entries = json.load(stream)["entries"]
+                entries = json.load(stream)[key]
         except (OSError, ValueError, KeyError, TypeError, RecursionError):
             return {}
         return {entry["id"]: entry for entry in (entries if isinstance(entries, list) else [])
@@ -146,9 +164,9 @@ class GamesEngine:
             return {"state": "cancelled", "detail": ""}
         return {"state": "failed", "detail": failure_reason(done)}
 
-    def _flatpak(self, *arguments):
+    def _flatpak(self, *arguments, timeout=60):
         return subprocess.run([self.flatpak, *arguments], stdin=subprocess.DEVNULL, capture_output=True,
-                              env=self.env, encoding="utf-8", errors="replace", timeout=60)
+                              env=self.env, encoding="utf-8", errors="replace", timeout=timeout)
 
     def heroic_access(self):
         """Can the Heroic Flatpak open the prepared games? One of:
@@ -187,7 +205,7 @@ class GamesEngine:
     def heroic_row(self, page):
         """The one row about Heroic, or None when the page has no prepared game.
         It runs flatpak, so a window must not call it on its main thread."""
-        if not any(game["prepared"] for group in page["groups"] for game in group["games"]):
+        if not any(game["prepared"] or game["epic"] for group in page["groups"] for game in group["games"]):
             return None
         state = self.heroic_access()
         detail = {
@@ -222,6 +240,106 @@ class GamesEngine:
             return {"state": "failed", "detail": _("The command finished, but Heroic still does not have access.")}
         return {"state": "done", "detail": ""}
 
+    def epic_row(self, page):
+        """The sign-in button and the games to import, or None when the page has
+        neither. It runs flatpak, so a window must not call it on its main thread."""
+        games = [game for group in page["groups"] for game in group["games"]]
+        imports = [{"id": game["id"], "title": game["title"]} for game in games if game["epic"]]
+        if not page["epicSignIn"] and not imports:
+            return None
+        try:
+            installed = self._flatpak("info", HEROIC).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            installed = False
+        if installed:
+            detail = _("Sign in to Epic in Heroic. Then prepare an Epic game here and import it.")
+        else:
+            detail = _("Heroic is not installed as a Flatpak, so Epic games cannot be imported here. "
+                       "Install Heroic, then open this window again.")
+        return {"title": "Epic Games Store", "detail": detail,
+                "canSignIn": installed and page["epicSignIn"],
+                "imports": imports if installed else []}
+
+    def start_heroic(self):
+        """Start Heroic as the normal user; the person signs in there."""
+        try:
+            subprocess.Popen([self.flatpak, "run", HEROIC], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, env=self.env, start_new_session=True)
+        except OSError as error:
+            return {"state": "failed", "detail": str(error)}
+        return {"state": "done", "detail": ""}
+
+    @staticmethod
+    def import_confirmation(game):
+        """(heading, body) of the question before an Epic game is imported."""
+        return _("Import {title} into Heroic?").format(title=game["title"]), "\n\n".join([
+            _("Sign in to Epic in Heroic first. Heroic then uses the prepared game folder."),
+            _("The files on your Windows drive are not changed."),
+        ])
+
+    def _game_folder(self, identifier):
+        """The native copy, else the mounted merged view of a prepared game, else
+        None. It is built from the id: no path is taken from a file."""
+        if not GAME_ID.fullmatch(identifier):
+            return None
+        games = os.path.join(self._home(), GAMES_FOLDER[2:])
+        root = os.path.join(games, identifier)
+        try:
+            with open(os.path.join(root, "state.json"), encoding="utf-8") as stream:
+                copied = json.load(stream).get("nativeAt")
+        except (OSError, ValueError, AttributeError, RecursionError):
+            copied = None
+        name = "native" if type(copied) is int and copied > 0 else "merged"
+        if name == "native" and not os.path.isdir(os.path.join(root, name)):
+            name = "merged"  # the copy was deleted
+        folder = os.path.join(root, name)
+        real = os.path.realpath(folder)
+        try:
+            # A link in place of the folder could lead to the Windows drive.
+            if (real != os.path.join(os.path.realpath(games), identifier, name) or not os.path.isdir(real)
+                    or any(real == view or real.startswith(view + "/") for view in WINDOWS_VIEWS)
+                    or (name == "merged" and not self.mounted(root, folder))):
+                return None
+        except OSError:
+            return None
+        return folder
+
+    def _recorded(self, config, app, folder):
+        """True if legendary now lists the game at this folder."""
+        try:
+            with open(os.path.join(config, "installed.json"), encoding="utf-8") as stream:
+                path = json.load(stream)[app]["install_path"]
+            return os.path.realpath(path) == os.path.realpath(folder)
+        except (OSError, ValueError, KeyError, TypeError, RecursionError):
+            return False
+
+    def import_epic(self, identifier):
+        """Import one prepared Epic game with legendary. It uses the network, so a
+        window must not call it on its main thread. `state` is: done | failed"""
+        def failed(detail):
+            return {"state": "failed", "detail": detail}
+
+        app = self._prepared("epic").get(identifier, {}).get("appName")
+        if not isinstance(app, str) or not APP_NAME.fullmatch(app):
+            return failed(_("The Epic name of this game cannot be used, so it was not imported."))
+        if self.heroic_access() != "allowed":
+            return failed(_("Heroic does not have access to the prepared games. Allow access first."))
+        folder = self._game_folder(identifier)
+        if folder is None:
+            return failed(_("The game folder is not ready. Restart Linux, then try again."))
+        config = os.path.join(self._home(), LEGENDARY_CONFIG)
+        message = _("Heroic could not import this game. Check in Heroic that you are signed in to Epic, "
+                    "then try again.")
+        try:
+            done = self._flatpak("run", f"--env=LEGENDARY_CONFIG_PATH={config}", f"--command={LEGENDARY}",
+                                 HEROIC, "import", app, folder, timeout=IMPORT_TIMEOUT)
+        except (OSError, subprocess.SubprocessError) as error:
+            return failed(f"{message}\n\n{error}")
+        # legendary also exits 0 when the sign-in or the name is wrong.
+        if done.returncode != 0 or not self._recorded(config, app, folder):
+            return failed(f"{message}\n\n{done.stderr.strip()[-500:]}".strip())
+        return {"state": "done", "detail": ""}
+
     @staticmethod
     def _error(state, detail):
         if state == "unavailable":
@@ -234,16 +352,17 @@ class GamesEngine:
             message = _("The list of your Windows games could not be read. This does not mean that "
                         "you have no games. Try again later.")
         return {"state": state, "title": title, "message": message, "detail": detail,
-                "incomplete": None, "groups": [], "space": [], "saves": None}
+                "incomplete": None, "groups": [], "space": [], "saves": None, "epicSignIn": False}
 
     @classmethod
-    def _from_report(cls, report, prepared):
+    def _from_report(cls, report, prepared, epic):
         groups = [{
             "title": report["groupTitles"][name],
             "games": [{
                 "id": game["id"],
                 "title": game["title"],
-                "canPrepare": game["canAdd"] is True and game["id"] not in prepared,
+                "canPrepare": game["canAdd"] is True and game["id"] not in prepared and game["id"] not in epic,
+                "epic": game["id"] in epic,
                 "antiCheat": name == "check",
                 "steps": list(game["steps"]),
                 "prepared": cls._heroic_values(prepared[game["id"]]) if game["id"] in prepared else None,
@@ -257,7 +376,8 @@ class GamesEngine:
                              "Prepare makes one game ready to add in Heroic. It does not change your "
                              "Windows files."),
                 "detail": "", "incomplete": report["unreadableNote"], "groups": groups,
-                "space": [], "saves": None}
+                "space": [], "saves": None,
+                "epicSignIn": any(game["launcher"] == "epic" for game in report["groups"].get("sign-in", []))}
         if not groups:
             page.update(state="empty", title=_("No Games Found"), message=report["emptyNote"])
             return page
@@ -326,6 +446,7 @@ def build_gui():
 
             def work():
                 GLib.idle_add(self.show_heroic, self.heroic, engine.heroic_row(page))
+                GLib.idle_add(self.show_epic, self.epic, engine.epic_row(page))
             threading.Thread(target=work, daemon=True).start()
 
         def _text(self, text, *classes):
@@ -393,7 +514,7 @@ def build_gui():
             for button in self.buttons:
                 button.set_sensitive(not busy)
 
-        def tell_failure(self, heading, detail):
+        def tell(self, heading, detail):
             dialog = Adw.AlertDialog(heading=heading, body=detail)
             dialog.add_response("ok", _("OK"))
             dialog.present(self)
@@ -442,7 +563,64 @@ def build_gui():
             self.show_heroic(self.heroic, row)
             self.set_busy(False)
             if result["state"] == "failed":
-                self.tell_failure(_("Could Not Allow Access for Heroic"), result["detail"])
+                self.tell(_("Could Not Allow Access for Heroic"), result["detail"])
+
+        def show_epic(self, box, row):
+            """Fill the place of the Epic rows, unless a new list replaced it."""
+            if box is not self.epic or row is None:
+                return
+            group = Adw.PreferencesGroup(title=row["title"])
+            sign_in = self._row(_("Sign in"), row["detail"])
+            group.add(sign_in)
+            if row["canSignIn"]:
+                self._suffix(sign_in, _("Open Heroic"), _("Open Heroic to sign in to Epic"), self.open_heroic)
+            for game in row["imports"]:
+                widget = self._row(game["title"], _("Prepared. It can be imported into Heroic."))
+                group.add(widget)
+                self._suffix(widget, _("Import"), _("Import {title} into Heroic").format(title=game["title"]),
+                             self.ask_import, game)
+            box.append(group)
+            box.set_visible(True)
+
+        def _suffix(self, row, label, accessible, handler, *arguments):
+            button = Gtk.Button(label=label, valign=Gtk.Align.CENTER, sensitive=not self.busy)
+            button.update_property([Gtk.AccessibleProperty.LABEL], [accessible])
+            button.connect("clicked", handler, *arguments)
+            row.add_suffix(button)
+            self.buttons.append(button)
+
+        def open_heroic(self, _button):
+            result = engine.start_heroic()
+            if result["state"] == "failed":
+                self.tell(_("Could Not Open Heroic"), result["detail"])
+
+        def ask_import(self, button, game):
+            heading, body = engine.import_confirmation(game)
+            dialog = Adw.AlertDialog(heading=heading, body=body)
+            dialog.add_response("cancel", _("Cancel"))
+            dialog.add_response("import", _("Import"))
+            dialog.set_default_response("cancel")
+            dialog.set_close_response("cancel")
+            dialog.connect("response", lambda _dialog, response:
+                           self.import_game(button, game) if response == "import" else None)
+            dialog.present(self)
+
+        def import_game(self, button, game):
+            self.set_busy(True)
+            button.set_label(_("Importing…"))
+
+            def work():
+                GLib.idle_add(self.imported, button, game, engine.import_epic(game["id"]))
+            threading.Thread(target=work, daemon=True).start()
+
+        def imported(self, button, game, result):
+            self.set_busy(False)
+            button.set_label(_("Import"))
+            if result["state"] == "failed":
+                self.tell(_("Could Not Import {title}").format(title=game["title"]), result["detail"])
+            else:
+                self.tell(_("{title} Was Imported").format(title=game["title"]),
+                          _("Open Heroic to see the game. If Heroic was open, close it and open it again."))
 
         def prepare(self, button, game):
             self.set_busy(True)
@@ -452,16 +630,18 @@ def build_gui():
                 result = engine.prepare(game["id"])
                 page = None if result["state"] == "cancelled" else engine.page()
                 heroic = engine.heroic_row(page) if page else None
-                GLib.idle_add(self.prepared, button, game, result, page, heroic)
+                epic = engine.epic_row(page) if page else None
+                GLib.idle_add(self.prepared, button, game, result, page, heroic, epic)
             threading.Thread(target=work, daemon=True).start()
 
-        def prepared(self, button, game, result, page, heroic):
+        def prepared(self, button, game, result, page, heroic, epic):
             self.set_busy(False)
             if page is None:  # not authorized: the list is as it was
                 button.set_label(_("Prepare"))
                 return
             row = self.render(page).get(game["id"])
             self.show_heroic(self.heroic, heroic)
+            self.show_epic(self.epic, epic)
 
             def show_game():
                 if row and row.get_root():
@@ -472,7 +652,7 @@ def build_gui():
                 return False
             GLib.timeout_add(100, show_game)  # the new list needs a layout first
             if result["state"] == "failed":
-                self.tell_failure(_("Could Not Prepare {title}").format(title=game["title"]), result["detail"])
+                self.tell(_("Could Not Prepare {title}").format(title=game["title"]), result["detail"])
 
         def render(self, page):
             """Show the page in place of the old one. Returns {id: row} of the games."""
@@ -487,6 +667,8 @@ def build_gui():
                 self._text(page["incomplete"], "warning")
             self.heroic = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, visible=False)  # show_heroic() fills it
             self.body.append(self.heroic)
+            self.epic = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, visible=False)  # show_epic() fills it
+            self.body.append(self.epic)
             for group in page["groups"]:
                 rows.update(self._games(group["title"], group["games"]))
             if page["space"]:
