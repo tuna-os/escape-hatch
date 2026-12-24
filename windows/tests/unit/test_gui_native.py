@@ -9,6 +9,7 @@ shell running from somewhere other than the installed package.
 """
 import hashlib
 import json
+import importlib.util
 import os
 import re
 import shutil
@@ -299,6 +300,18 @@ class FailureReportingTests(unittest.TestCase):
         # In item order; a FAIL stays when the same item is recorded again.
         self.assertEqual(self.report('6=PASS\n4=FAIL\n4=PASS\n8=NOT_RUN\n::error::x\n'),
                          plain.rstrip('\n') + '; MSIX checklist: 4=FAIL 6=PASS 8=NOT_RUN\n')
+
+    def test_the_annotation_keeps_the_boot_result_of_item_6(self):
+        plain = self.report(None).rstrip('\n')
+        # As msix_item records them: the boot claim is apart from the write.
+        for boot in ('PASS', 'FAIL'):
+            with self.subTest(boot=boot), tempfile.TemporaryDirectory() as tmp:
+                record = Path(tmp) / 'checklist'
+                msix_shell(f'msix_item PASS 6 a; msix_item {boot} "6 boot" b; msix_item NOT_RUN 8 c',
+                           WOOTC_MSIX_CHECKLIST=str(record))
+                self.assertEqual(self.report(record.read_text()),
+                                 plain + f'; MSIX checklist: 6=PASS 6 boot={boot} 8=NOT_RUN\n')
+        self.assertEqual(self.report('6 boot=FAIL\n6 boot=PASS\n'), plain + '; MSIX checklist: 6 boot=FAIL\n')
 
     def test_the_runner_starts_with_no_old_checklist_record(self):
         runner = (ROOT / 'tests/e2e/run-e2e.sh').read_text()
@@ -1570,7 +1583,9 @@ class MsixUsbWriteTests(unittest.TestCase):
 
     def test_no_boot_evidence_is_never_a_pass(self):
         for out, blame in (('', 'INFRA: '), ('usb-boot: vm-failed qemu exited 1\n', 'INFRA: '),
-                           ('usb-boot: vm-started\n', 'PRODUCT-FAIL: '),
+                           # The script was cut off, or the second VM broke: the runner's fault.
+                           ('usb-boot: vm-started\n', 'INFRA: '),
+                           ('usb-boot: vm-started\nusb-boot: vm-failed qemu exited -9 without a report\n', 'INFRA: '),
                            ('usb-boot: vm-started\nusb-boot: no-evidence no report in 720 s\n', 'PRODUCT-FAIL: '),
                            # A report without the VM's own start line is not evidence.
                            ('usb-boot: installer-running pid=812\n', 'INFRA: ')):
@@ -1647,6 +1662,44 @@ class MsixUsbWriteTests(unittest.TestCase):
                 out, _, _ = self.boot_vm(tmp, self.SAY + body, budget=3)
                 self.assertTrue(out.splitlines()[-1].startswith(want), out)
                 self.assertNotIn('installer-running', out)
+
+    def test_a_second_vm_that_breaks_is_not_blamed_on_the_disk(self):
+        for body, want in (
+                ('time.sleep(5)\nos.kill(os.getpid(), 9)\n', 'usb-boot: vm-failed qemu exited -9'),
+                ('time.sleep(5)\nsys.exit(1)\n', 'usb-boot: vm-failed qemu exited 1'),
+                # QEMU exits 0 when another process ends it with SIGTERM.
+                ('print("qemu: terminating on signal 15 from pid 1", file=sys.stderr, flush=True)\ntime.sleep(5)\n',
+                 'usb-boot: vm-failed qemu exited 0'),
+                # The guest rebooted or powered off (-no-reboot).
+                ('time.sleep(5)\n', 'usb-boot: no-evidence qemu exited 0')):
+            with self.subTest(want=want), tempfile.TemporaryDirectory() as tmp:
+                out, _, _ = self.boot_vm(tmp, body)
+                self.assertEqual(out.splitlines()[0], 'usb-boot: vm-started')
+                self.assertTrue(out.splitlines()[-1].startswith(want), out)
+
+    def probe(self, tmp, pgrep):
+        """The guest probe with a fake clock; returns (serial lines, seconds)."""
+        spec = importlib.util.spec_from_file_location('usb_boot_check', ROOT / 'tests/e2e/usb-boot-check.py')
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        uptime, serial = Path(tmp) / 'uptime', Path(tmp) / 'serial'
+        uptime.write_text('100.00 50.00\n')
+        script = module.PROBE.replace('/proc/uptime', str(uptime)).replace('> /dev/ttyS0', f'>> {serial}')
+        # A sleep moves the clock only. A loop without an end stops at 2000 s.
+        stubs = (f'sleep() {{ read -r t _ < {uptime}; t=$((${{t%.*}} + $1)); echo "$t.00 0" > {uptime}; '
+                 '[ "$t" -lt 2100 ] || exit 3; }\n' f'pgrep() {{ {pgrep}; }}\n')
+        subprocess.run(['sh', '-c', stubs + script], timeout=60)
+        return serial.read_text(), int(float(uptime.read_text().split()[0])) - 100
+
+    def test_the_probe_gives_up_in_time_also_when_the_installer_keeps_crashing(self):
+        # Never there, or there and gone before the second look.
+        for pgrep in ('return 1', 'echo 999999999'):
+            with self.subTest(pgrep=pgrep), tempfile.TemporaryDirectory() as tmp:
+                out, seconds = self.probe(tmp, pgrep)
+                self.assertIn('installer-absent', out)
+                self.assertNotIn('installer-running', out)
+                self.assertGreaterEqual(seconds, 480)
+                self.assertLessEqual(seconds, 510)
 
     def test_a_qemu_that_does_not_start_is_reported(self):
         with tempfile.TemporaryDirectory() as tmp:

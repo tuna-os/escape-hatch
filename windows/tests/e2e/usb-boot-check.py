@@ -15,7 +15,8 @@ of the live session (the Arkane Linux installer) and reports on the serial port
 with the nonce of this run. Firmware and boot menu output never counts.
 
 Prints "usb-boot: " lines: vm-started or vm-failed, then installer-running,
-installer-absent or no-evidence. msix_usb_boot_verdict reads them.
+installer-absent, no-evidence or (the second VM broke) vm-failed.
+msix_usb_boot_verdict reads them.
 """
 import base64
 import ctypes
@@ -35,13 +36,15 @@ QEMU = os.environ.get('WOOTC_USB_BOOT_QEMU', 'qemu-system-x86_64')
 CODE = os.environ.get('WOOTC_USB_BOOT_CODE', '/usr/share/OVMF/OVMF_CODE_4M.fd')
 VARS = os.environ.get('WOOTC_USB_BOOT_VARS', '/usr/share/OVMF/OVMF_VARS_4M.fd')
 
-# The probe gives up after 96 rounds of 5 s, inside the budget of the caller.
-# The installer must still run 20 s after it appeared.
+# The probe gives up 480 s after it started, inside the budget of the caller. The
+# limit is a time, not a count of rounds: an installer that keeps crashing makes
+# each round longer. The installer must still run 20 s after it appeared.
 PROBE = '''#!/bin/sh
 say() { echo "wootc-usb-boot: @NONCE@ $*" > /dev/ttyS0; }
+now() { read -r up _ < /proc/uptime; echo "${up%.*}"; }
 say probe-started
-i=0
-while [ "$i" -lt 96 ]; do
+end=$(($(now) + 480))
+while [ "$(now)" -lt "$end" ]; do
     pid=$(pgrep -o -u arkane -f '^([^ ]*python[0-9.]* )?/usr/bin/os-installer( |$)')
     if [ -n "$pid" ]; then
         sleep 20
@@ -50,7 +53,6 @@ while [ "$i" -lt 96 ]; do
         fi
     fi
     sleep 5
-    i=$((i + 1))
 done
 say installer-absent
 '''
@@ -113,6 +115,12 @@ def screendump(work, evidence):
         print(f'no screendump: {error}', file=sys.stderr)
 
 
+def broke(vm, evidence):
+    """True when the QEMU that ended did not end because of its guest."""
+    # QEMU exits 0 on SIGTERM too; only its log tells that from a guest reboot.
+    return vm.returncode != 0 or b'terminating on signal' in (evidence / 'qemu.log').read_bytes()
+
+
 def die_with_parent():
     # PR_SET_PDEATHSIG: no second VM stays when this process is killed.
     ctypes.CDLL(None).prctl(1, signal.SIGKILL)
@@ -142,10 +150,14 @@ def boot(disk, evidence, budget, work):
             if found and (work / 'monitor.sock').exists():
                 time.sleep(15)  # The window draws after the process starts.
             screendump(work, evidence)
+            exited = vm.poll() is not None
+            # The report can arrive just before QEMU ends.
+            found = found or report(evidence / 'serial.log', nonce)
             if found:
                 print(f'usb-boot: {found}')
-            elif vm.poll() is not None:
-                print(f'usb-boot: no-evidence qemu exited {vm.returncode} without a report')
+            elif exited:
+                kind = 'vm-failed' if broke(vm, evidence) else 'no-evidence'
+                print(f'usb-boot: {kind} qemu exited {vm.returncode} without a report')
             else:
                 print(f'usb-boot: no-evidence no report in {budget} s')
         finally:

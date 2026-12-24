@@ -269,7 +269,9 @@ unproven.
      report, and nothing on the disk is edited. The probe knows only the
      Arkane Linux installer. Firmware or boot menu output is not sufficient.
      `installer-start=refuted` means that the system started and the
-     installer did not. `not-observed` means that there is no report. The
+     installer did not. `not-observed` means that there is no report. When
+     the second VM is killed or crashes, or the check does not finish, the run
+     counts it as a runner fault and not as a product fault. The
      serial output and a picture of the screen are in the run artifacts
      (`msix-usb-boot/`). Record the run id here when a run passes.
    - A physical computer that starts from a physical stick: not run. This is a

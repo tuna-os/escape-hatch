@@ -362,21 +362,26 @@ msix_usb_verdict() {
 
 # The boot claim of item 6, from the usb-boot lines $1 of usb-boot-check.py. It
 # has its own line. PASS needs the VM to start and the installer to report from
-# inside it; a timeout or a missing line is never a PASS.
+# inside it; a timeout or a missing line is never a PASS. The disk is blamed only
+# when the check ran to its end; a second VM that broke, or a script that was
+# cut off, is the runner's fault.
 msix_usb_boot_verdict() {
     local out="${1//$'\r'/}" status=not-observed blame=infra why
     why=$(sed -n 's/^usb-boot: \(no-evidence\|vm-failed\|not-run\) //p' <<< "$out" | head -n 1)
     if grep -qx 'usb-boot: vm-started' <<< "$out"; then
-        blame=product
         if grep -qx 'usb-boot: installer-running pid=[0-9]*' <<< "$out"; then
             status=proven
         elif grep -qx 'usb-boot: installer-absent' <<< "$out"; then
             status=refuted
-            why='the system on the disk started, but the installer did not run'
+            blame=product
+            why='the system on the disk started, but the installer did not stay running'
+        elif grep -q '^usb-boot: no-evidence ' <<< "$out"; then
+            blame=product
         fi
     elif grep -q '^usb-boot: not-run ' <<< "$out"; then
         blame=none
     fi
+    why="${why:-the boot check did not finish}"
     if [ "$status" = proven ]; then
         msix_item PASS '6 boot' "on a virtual USB disk: a second VM with only the written disk started from it, and the installer (os-installer) ran in its live session; no physical stick and no physical computer was used"
         product_pass msix-item-6-boot "MSIX checklist item 6: a VM started the installer from the written virtual USB disk"
@@ -385,7 +390,7 @@ msix_usb_boot_verdict() {
     msix_item FAIL '6 boot' "on a virtual USB disk, not proven: installer-start=$status (${why:0:200})"
     case "$blame" in
         product) product_fail "MSIX checklist item 6: the start from the written virtual USB disk is not proven (installer-start=$status)" ;;
-        infra) infra_fail "MSIX checklist item 6: the second VM for the written virtual USB disk did not run" ;;
+        infra) infra_fail "MSIX checklist item 6: the second VM for the written virtual USB disk did not run to the end of its check" ;;
     esac
 }
 
