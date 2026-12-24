@@ -1,7 +1,7 @@
 # ADR 0007 — A small startup stage for a small EFI system partition
 
 - **Date:** 2026-12-24
-- **Status:** Proposed, not implemented, unproven. No code for this stage exists and nothing here was run. Issue: [#715](https://github.com/tuna-os/escape-hatch/issues/715).
+- **Status:** Proposed, unproven. Slice (a) of section 8 is implemented: the deployer build makes the small initramfs and CI reports its size. Nothing boots or uses it, and the stage has no boot logic. Issue: [#715](https://github.com/tuna-os/escape-hatch/issues/715).
 - **Scope:** Composefs images that boot through the signed GRUB chain, and the deployer. Out of scope: ostree images, whose initramfs the deployer builds anew, and the systemd-boot chain, which has its own files on the EFI system partition (ESP).
 
 Paths are relative to `windows/`. "Today" means the code on the date above.
@@ -100,7 +100,8 @@ Let `S` be the size of the small initramfs, **to be measured**. Let `W` be what 
 - The ESP must have `W + 29 MiB + S`. If the small initramfs is replaced safely, with the new copy beside the old one, it needs `W + 29 MiB + 2S`.
 - An image update adds no large file to the ESP.
 - The issue asks for a total of 25 to 35 MiB. That leaves at most 6 MiB for `S`. Whether storage drivers, `ntfs3` and the tools fit in that is not known.
-- This table is not a claim that a 100 or 200 MiB ESP is enough. Slice (a) gives the first number.
+- This table is not a claim that a 100 or 200 MiB ESP is enough. Slice (a) gives the first number: the `build-deployer` CI job writes the compressed and unpacked size of `/out/stage1-initramfs.img` to its summary. No number is recorded here yet.
+- What that image leaves out can change `S`. It has no CPU microcode (GRUB loads the image's initrd today, so the kernel can apply microcode from it; slice (b) must decide how to keep that), and no keyboard drivers for the restart offer of section 5.
 
 ## 8. Slices
 
@@ -108,7 +109,7 @@ Each slice is one pull request. Each is off by default until slice (e).
 
 | Slice | Work | Done when |
 |---|---|---|
-| (a) | Build the small initramfs in the deployer build (`payload/deployer/Containerfile`). Nothing uses it. | CI builds it, checks its required contents and reports its size. Section 7 has the number. |
+| (a), implemented | Build the small initramfs in the deployer build (`payload/deployer/Containerfile`, module `payload/deployer/stage1-module-setup.sh`). Nothing uses it. | CI builds it, checks its required contents and reports its size. Section 7 has the number. |
 | (b) | Phase 2 composefs through the stage, behind an opt-in switch. | In a VM with the normal 512 MiB ESP and Secure Boot on: Linux boots, Windows returns with a clean volume, and a changed or missing file stops with the message. The peak memory is recorded. |
 | (c) | Phase 1 through the stage, behind the same switch. | In the same VM, the deployer completes an install, and a failed one can be tried again from Windows. |
 | (d) | The E2E with a 200 MiB ESP. | Install, boot, update, rollback and return to Windows pass in one recorded run, and its records were opened. |

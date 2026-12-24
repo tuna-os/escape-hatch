@@ -117,6 +117,88 @@ class Adopt(unittest.TestCase):
         return {str(p): (p.lstat().st_mtime_ns, p.read_bytes() if p.is_file() else None)
                 for p in [self.home, *self.home.rglob('*')]}
 
+    def epic_id(self):
+        game = next(g for g in self.record['games'] if g['title'] == 'Epic')
+        game['launcherId'] = 'Fn-App_1.0'
+        (self.home / '.config/wootc/bridge-games.json').write_text(json.dumps(self.record))
+        return adopt.overlay.game_id(game)
+
+    def test_an_epic_game_is_prepared_by_its_id_outside_the_sideload_entries(self):
+        identifier = self.epic_id()
+        result = self.run_adopt(only=identifier)
+        self.assertEqual(result['entries'], [])
+        self.assertEqual([(e['id'], e['appName']) for e in result['epic']], [(identifier, 'Fn-App_1.0')])
+        self.assertEqual(Path(result['epic'][0]['gameFolder']).name, 'merged')
+        self.assertEqual(self.adopted(), {identifier})
+        self.assertEqual(len(self.mounts), 1)
+        self.assertEqual(tree_digest(self.host), self.before)
+
+    def test_a_run_without_an_id_leaves_epic_alone(self):
+        self.epic_id()
+        result = self.run_adopt()
+        self.assertEqual(result['epic'], [])
+        self.assertNotIn('Epic', [e['title'] for e in result['entries'] + result['skipped']])
+
+    def test_a_prepared_epic_game_stays_listed_after_other_runs(self):
+        identifier = self.epic_id()
+        self.run_adopt(only=identifier)
+        for only in (self.id_of('Itch'), None):
+            with self.subTest(only=only):
+                result = self.run_adopt(only=only)
+                self.assertEqual([e['id'] for e in result['epic']], [identifier])
+                self.assertNotIn('Epic', [e['title'] for e in result['entries']])
+
+    def test_a_prepared_epic_game_comes_back_after_a_run_that_skipped_it(self):
+        identifier = self.epic_id()
+        self.run_adopt(only=identifier)
+        self.writable()
+        folder, away = self.host / 'Games/Epic', self.host / 'Games/Epic.away'
+
+        def refuse(options, target):
+            raise OSError(1, 'Operation not permitted')
+        for why in ('no folder', 'changed', 'no mount'):
+            with self.subTest(why=why):
+                if why == 'no folder':
+                    folder.rename(away)
+                elif why == 'changed':
+                    (folder / 'patch.pak').write_bytes(b'new')
+                result = self.run_adopt(refuse if why == 'no mount' else None, only=None if why == 'no mount'
+                                        else self.id_of('Itch'))
+                self.assertEqual(result['epic'], [])
+                self.assertIn('Epic', [s['title'] for s in result['skipped']])
+                if why == 'no folder':
+                    away.rename(folder)
+                elif why == 'changed':
+                    (folder / 'patch.pak').unlink()
+                result = self.run_adopt(only=self.id_of('Itch'))
+                self.assertEqual([e['id'] for e in result['epic']], [identifier])
+
+    def test_an_epic_game_that_was_set_aside_comes_back_when_it_is_prepared_again(self):
+        identifier = self.epic_id()
+        self.run_adopt(only=identifier)
+        adopt.overlay.fresh(self.home, self.host, identifier)
+        self.assertEqual(self.run_adopt(only=self.id_of('Itch'))['epic'], [])
+        self.run_adopt()  # prepares every game again
+        self.assertEqual([e['id'] for e in self.run_adopt()['epic']], [identifier])
+
+    def test_an_epic_request_that_could_not_be_mounted_is_remembered(self):
+        identifier = self.epic_id()
+
+        def refuse(options, target):
+            raise OSError(1, 'Operation not permitted')
+        with self.assertRaises(ValueError):
+            self.run_adopt(refuse, only=identifier)
+        self.assertEqual([e['id'] for e in self.run_adopt()['epic']], [identifier])
+
+    def test_an_epic_request_that_prepared_nothing_is_not_remembered(self):
+        identifier = self.epic_id()
+        self.writable()
+        (self.host / 'Games/Epic').rename(self.host / 'Games/Epic.away')
+        with self.assertRaises(ValueError):
+            self.run_adopt(only=identifier)
+        (self.host / 'Games/Epic.away').rename(self.host / 'Games/Epic')
+        self.assertEqual(self.run_adopt()['epic'], [])
+
     def test_one_id_adopts_only_that_game(self):
         result = self.run_adopt(only=self.id_of('Itch'))
         self.assertEqual([e['title'] for e in result['entries']], ['Itch'])
@@ -145,7 +227,7 @@ class Adopt(unittest.TestCase):
 
     def test_an_id_that_cannot_be_adopted_is_refused_and_changes_nothing(self):
         before = self.home_files()
-        for only in ('unknown-0123456789', '', '../escape', '-x', 'Hades', self.id_of('Epic'),
+        for only in ('unknown-0123456789', '', '../escape', '-x', 'Hades',
                      self.id_of('Blk'), self.id_of('VALORANT'), self.id_of('Xbox')):
             with self.subTest(only=only):
                 with self.assertRaises(ValueError) as caught:

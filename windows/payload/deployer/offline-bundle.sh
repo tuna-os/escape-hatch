@@ -169,4 +169,46 @@ wootc_bundle_ingest() {
     inspected=$(wootc_bundle_capture 1048576 timeout 60 podman image inspect "$selected") || return 2
     printf '%s' "$inspected" | wootc-json-check 1048576 || return 2
     jq -e --arg digest "$digest" --arg config "$config" 'length == 1 and .[0].Digest == $digest and (.[0].Id | sub("^sha256:"; "")) == ($config | sub("^sha256:"; ""))' <<< "$inspected" >/dev/null || return 2
+    # What this boot verified, for wootc_record_installed_digest.
+    # shellcheck disable=SC2034  # deploy.sh reads them.
+    WOOTC_BUNDLE_DIGEST=$digest WOOTC_BUNDLE_CONFIG=$config
+}
+
+# A composefs install re-exports the image from containers-storage, which can
+# rewrite the manifest: bootc then reports another digest than the bundle's.
+# Record the pair only when the manifest that the deployment names, read from
+# its own bytes, has the verified bundle's config digest. The config holds the
+# ordered diff_ids, so equal config digests mean equal content. Anything that
+# cannot be proven records nothing, and Windows then sees the mismatch.
+# The caller's `log` prints the lines. Always returns 0.
+wootc_record_installed_digest() {
+    local sysroot=$1 deploy=$2 source_digest=$3 config=$4
+    local record="$2/etc/wootc/verified-image-digest" installed candidates candidate actual searched=0
+    # An image must not supply its own record.
+    rm -f "$record"
+    [[ "$source_digest" =~ ^sha256:[0-9a-f]{64}$ && "$config" =~ ^sha256:[0-9a-f]{64}$ ]] || return 0
+    installed=$(sed -n 's/^manifest_digest[[:space:]]*=[[:space:]]*//p' "$deploy/${deploy##*/}.origin" 2>/dev/null) || installed=""
+    if [[ ! "$installed" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+        log "  [WARN] image digest: bundle ${source_digest}; the deployment names no composefs manifest, content not compared"
+        return 0
+    fi
+    # composefs keeps a manifest's exact bytes as one object file. Only an
+    # object that names the config can be a manifest with the same content.
+    # find exits 1 when a grep batch has no match. That is normal, so it must
+    # not reach the caller's ERR trap, as it would from a process substitution.
+    candidates=$(timeout 900 find "$sysroot/composefs/objects" -type f -size -1048577c \
+        -exec grep -lF -- "$config" {} + 2>/dev/null) || searched=$?
+    [[ "$searched" != 124 ]] ||
+        log "  [WARN] image digest: the search of the composefs store ran out of time"
+    while IFS= read -r candidate; do
+        [[ -n "$candidate" ]] || continue
+        actual=$(sha256sum "$candidate") || continue
+        [[ "sha256:${actual%% *}" == "$installed" ]] || continue
+        wootc-json-check 1048576 < "$candidate" || continue
+        jq -e --arg config "$config" '.config.digest == $config' "$candidate" >/dev/null || continue
+        printf '%s %s\n' "$source_digest" "$installed" > "$record" || return 0
+        log "  [PASS] image digest: bundle ${source_digest}, installed ${installed}; content matches (same config ${config})"
+        return 0
+    done <<< "$candidates"
+    log "  [WARN] image digest: bundle ${source_digest}, installed ${installed}; content match NOT proven (config ${config})"
 }

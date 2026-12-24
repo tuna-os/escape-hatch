@@ -23,6 +23,7 @@ RUN dnf install -y \
     qemu-guest-agent qemu-img cryptsetup psmisc shadow-utils policycoreutils which \
     efibootmgr \
     mokutil \
+    cpio zstd gzip xz lz4 \
     && dnf clean all
 
 # ── Build fisherman statically ──────────────────────────────────────────────
@@ -118,7 +119,7 @@ RUN printf 'sysloglvl=0\n' > /etc/dracut.conf.d/99-wootc.conf && \
 RUN for bin in wootc-json-check wootc-ntfs-state-write conmon crun podman skopeo fisherman ostree cpio sfdisk mkfs.ext4 resize2fs \
         mkfs.xfs qemu-ga qemu-img qemu-nbd cryptsetup systemd-cryptenroll \
         ntfs-3g efibootmgr mokutil \
-        df sync truncate journalctl jq tee which basename date head mv; do \
+        df sync truncate journalctl jq tee which basename date head mv find; do \
         lsinitrd /out/deployer-initramfs.img | grep -q "bin/${bin}$" || \
             { echo "FATAL: ${bin} missing from initramfs"; exit 1; }; \
     done && \
@@ -158,6 +159,46 @@ RUN for bin in wootc-json-check wootc-ntfs-state-write conmon crun podman skopeo
         { echo "FATAL: Linux-side MOK helper missing from initramfs (a missed blue screen would leave drivers off)"; exit 1; } && \
     lsinitrd /out/deployer-initramfs.img | grep -q "usr/lib/systemd/systemd-cryptsetup" || \
         { echo "FATAL: systemd-cryptsetup missing from initramfs"; exit 1; }
+
+# ── The small startup initramfs (ADR 0007, slice (a)) ───────────────────────
+# Built and checked, but nothing boots, ships or stages it yet. CI reports its
+# size. --modules names the whole module set, so no network module comes in.
+COPY payload/deployer/stage1-module-setup.sh /usr/lib/dracut/modules.d/99wootc-stage1/module-setup.sh
+# Same kernel as the deployer. The assertions are there for the reason above:
+# dracut drops a missing file silently. A storage driver may be built into the
+# kernel instead, which modinfo reports.
+RUN chmod +x /usr/lib/dracut/modules.d/99wootc-stage1/module-setup.sh && \
+    KERNEL_VER=$(ls /lib/modules | head -1) && \
+    dracut \
+        --force \
+        --no-hostonly \
+        --no-hostonly-cmdline \
+        --no-early-microcode \
+        --zstd \
+        --modules "bash base wootc-stage1" \
+        /out/stage1-initramfs.img \
+        "$KERNEL_VER" && \
+    lsinitrd /out/stage1-initramfs.img > /tmp/stage1.list && \
+    for bin in bash sh mount umount modprobe udevadm blkid cat stat mkdir cp rm sha256sum \
+        cpio zstd gzip xz lz4 dd switch_root; do \
+        grep -qE "bin/${bin}( -> .*)?$" /tmp/stage1.list || \
+            { echo "FATAL: ${bin} missing from the stage-1 initramfs"; exit 1; }; \
+    done && \
+    { grep -q "usr/lib/dracut/skipcpio$" /tmp/stage1.list || \
+        { echo "FATAL: skipcpio missing from the stage-1 initramfs"; exit 1; }; } && \
+    { grep -qE "/ntfs3\.ko" /tmp/stage1.list || \
+        { echo "FATAL: ntfs3 module missing from the stage-1 initramfs"; exit 1; }; } && \
+    for module in nvme ahci sd_mod; do \
+        grep -qE "/${module}\.ko" /tmp/stage1.list || \
+            [ "$(modinfo -k "$KERNEL_VER" -F filename "$module")" = "(builtin)" ] || \
+            { echo "FATAL: storage driver ${module} missing from the stage-1 initramfs"; exit 1; }; \
+    done && \
+    for tool in podman skopeo fisherman; do \
+        if grep -qE "/${tool}( -> .*)?$" /tmp/stage1.list; then \
+            echo "FATAL: ${tool} must not be in the stage-1 initramfs"; exit 1; \
+        fi; \
+    done && \
+    rm /tmp/stage1.list
 
 RUN cp /boot/vmlinuz-* /out/deployer-vmlinuz 2>/dev/null || \
     cp /lib/modules/*/vmlinuz /out/deployer-vmlinuz 2>/dev/null || true

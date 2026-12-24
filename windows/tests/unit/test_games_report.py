@@ -127,7 +127,7 @@ class ReportTest(unittest.TestCase):
             game = {**entry('gog', 'Game', **extra), 'linuxTarget': target, 'path': '/run/wootc/host/Game'}
             built = report.build_report({'games': [game]}, None)
             return next(g['canAdd'] for items in built['groups'].values() for g in items)
-        for target, expected in (('heroic-sideload', True), ('heroic-gog', True), ('heroic-epic', False),
+        for target, expected in (('heroic-sideload', True), ('heroic-gog', True), ('heroic-epic', True),
                                  ('heroic-amazon', False), ('lutris', False), (None, False)):
             with self.subTest(target=target):
                 self.assertIs(can_add(target), expected)

@@ -116,6 +116,18 @@ jobs:
             /out/systemd-bootx64.efi > systemd-bootx64.efi
           ls -lah deployer-initramfs.img deployer-vmlinuz systemd-bootx64.efi
 
+      # ADR 0007, slice (a): a measurement only. The image is not uploaded or
+      # released, and nothing boots it.
+      - name: Report the small startup image size
+        run: |
+          set -euo pipefail
+          podman run --rm --entrypoint /bin/cat localhost/wootc-deployer \
+            /out/stage1-initramfs.img > stage1-initramfs.img
+          packed=$(stat -c %s stage1-initramfs.img)
+          unpacked=$(zstd -qdc stage1-initramfs.img | wc -c)
+          printf '### Small startup initramfs (ADR 0007)\n\n- compressed: %s bytes\n- unpacked: %s bytes\n' \
+            "$packed" "$unpacked" | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: Upload deployer artifacts
         uses: actions/upload-artifact@v7.0.2
         with:
