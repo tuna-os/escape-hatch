@@ -479,7 +479,7 @@ if [ "$GUI_INSTALL" = true ] && [ "$RECOVERY_CHECK" = false ] && [ "$RESULT_SCEN
     # uninstall flow to run first (--uninstall-check).
     if [ "$MSIX_PACKAGE" = true ]; then
         RESULT_REQUIRED="$RESULT_REQUIRED,msix-item-4,msix-item-5"
-        if [ "$MSIX_USB_WRITE" = true ]; then RESULT_REQUIRED="$RESULT_REQUIRED,msix-item-6"; fi
+        if [ "$MSIX_USB_WRITE" = true ]; then RESULT_REQUIRED="$RESULT_REQUIRED,msix-item-6,msix-item-6-boot"; fi
         if [ "${WOOTC_E2E_UNINSTALL:-0}" = 1 ]; then RESULT_REQUIRED="$RESULT_REQUIRED,msix-item-7"; fi
         if [ "$MSIX_UPDATE" = true ]; then RESULT_REQUIRED="$RESULT_REQUIRED,msix-item-8"; fi
     fi
