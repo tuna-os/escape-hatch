@@ -165,7 +165,11 @@ gate starts it. No run exists yet (not run).
 
 `--small-esp-refusal` proves that the engine refuses an image whose startup
 files do not fit on the EFI system partition (ESP). It is off by default. No
-schedule, matrix cell or release gate starts it. No run exists yet (not run).
+schedule, matrix cell or release gate starts it.
+
+Status: **unproven**. `windows-e2e-nightly.yml` run 51490455645 on main finished
+with success, but its records have not been opened, so the lane counts as
+unproven until they are. Such an image still cannot be installed on that PC.
 
 `WOOTC_E2E_GUI_FRONTEND=native ./run-e2e.sh --gui-install --small-esp-refusal ghcr.io/projectbluefin/dakota:stable`
 
@@ -190,6 +194,10 @@ To run it in CI, dispatch `windows-e2e-nightly.yml` with
   `engine-install-package`, `small-esp-size`, `small-esp-refused` and
   `small-esp-unchanged`. The records are the `small-esp*` files in
   `engine-install/` in the run's artifact directory.
+- In CI, read the records in the small artifact
+  `small-esp-refusal-<case>-<run id>-<attempt>`. It has `results.jsonl`, the
+  files of `engine-install/` and, if there is one, the last screenshot. Runs
+  from before this artifact, such as 51490455645, have only the full evidence.
 - The option works only with that image and the native frontend. It exits with
   code 2 for each option that cannot reach this proof
   (`small_esp_options_valid` in `lib/small-esp-refusal.sh`).
