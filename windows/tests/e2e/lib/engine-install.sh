@@ -155,10 +155,90 @@ engine_install_rc_verdict() {
     if [[ "${1//[$'\r\n']/}" =~ ^rc=-?[0-9]+$ ]]; then echo ok; else echo pending; fi
 }
 
+# The last non-empty line of <file base>.out, or of .err when .out has none:
+# where the engine was. One line, no control characters, no password, at most
+# 300 characters. A stream that could not be read says nothing about the
+# engine, so it is named as unread and never as empty.
+engine_install_last_line() { # <file base> [<unread streams>]
+    local unread=" ${2:-} " stream line
+    for stream in out err; do
+        [[ "$unread" != *" $stream "* ]] || continue
+        line=$(tr '\t\r' ' \n' < "$1.$stream" 2>/dev/null | tr -d '\000-\011\013-\037\177' \
+            | grep -a '[^[:space:]]' | tail -n 1) || true
+        [ -n "$line" ] || continue
+        # Again: a control character can have split the password.
+        line=$(engine_install_redact "$line")
+        [ "${#line}" -le 300 ] || line="${line:0:297}..."
+        if [ "$stream" = err ] && [[ "$unread" == *" out "* ]]; then
+            printf 'its .out could not be read; the last line of its .err: %s' "$line"
+        else
+            printf 'the last line it printed: %s' "$line"
+        fi
+        return 0
+    done
+    case "$unread" in
+        *" out err "*) printf 'its output could not be read' ;;
+        *" out "*) printf 'its .out could not be read and its .err is empty' ;;
+        *" err "*) printf 'its .out is empty and its .err could not be read' ;;
+        *) printf 'the engine printed nothing' ;;
+    esac
+}
+
+# PowerShell that reads, twice about 20 s apart, whether <process> runs and how
+# large the download is, .part files included. A size is read through an open
+# handle: the directory entry of a file that is being written can be stale.
+engine_install_timeout_ps() { # <process>
+    # shellcheck disable=SC2016 # Literal PowerShell.
+    printf '$process = "%s"\n' "$1"
+    cat <<'PS'
+$blobs = "C:\wootc\bundle\oci\blobs\sha256"
+foreach ($reading in 1, 2) {
+    if ($reading -eq 2) { Start-Sleep -Seconds 20 }
+    $running = "unknown"
+    try { $running = @(Get-Process -ErrorAction Stop | Where-Object { $_.ProcessName -eq $process }).Count } catch { }
+    $count = 0
+    $bytes = [long]0
+    # Files whose size is the directory entry's, which can be stale.
+    $stale = 0
+    $state = "absent"
+    try {
+        if (Test-Path -LiteralPath $blobs -ErrorAction Stop) {
+            foreach ($file in @(Get-ChildItem -LiteralPath $blobs -File -Force -ErrorAction Stop)) {
+                $count++
+                try {
+                    $s = [IO.File]::Open($file.FullName, "Open", "Read", "ReadWrite, Delete")
+                    try { $bytes += $s.Length } finally { $s.Dispose() }
+                } catch { $bytes += $file.Length; $stale++ }
+            }
+            $state = "read"
+        }
+    } catch { $state = "unreadable"; $count = $bytes = $stale = "unknown" }
+    Write-Output "engine-timeout reading=$reading time=$(Get-Date -Format HH:mm:ss) engine-processes=$running blob-dir=$state blob-files=$count blob-bytes=$bytes blob-sizes-stale=$stale"
+}
+PS
+}
+
+# Best effort, after a command without an exit code: tells a slow download from
+# one that stands still. It never records a result.
+engine_install_timeout_reading() { # <host file> <exe>
+    local out read=true
+    out=$(WOOTC_QGA_CALL_TIMEOUT=90 qga_powershell "$(engine_install_timeout_ps "${2%.exe}")" 2>/dev/null) || read=false
+    out=${out//$'\r'/}
+    # A failed call can still have returned the first reading.
+    if [ "$read" = false ] || [ -z "$out" ]; then
+        out="${out:+$out$'\n'}engine-timeout: the guest could not be read"
+    fi
+    engine_install_redact "$out" > "$1" || return 0
+    printf '\n' >> "$1"
+    # The engine's last line above can be without its newline.
+    printf '\n'
+    sed 's/^/    /' "$1"
+}
+
 # Starts <exe> and waits in short reads: the guest agent cannot hold a long
 # call. Keeps <name>.out and .err in the artifacts and sets ENGINE_INSTALL_RC.
 engine_install_run() { # <name> <budget> <exe> <arg>...
-    local name="$1" budget="$2" dir="$ARTIFACT_DIR/engine-install" script out raw stream
+    local name="$1" budget="$2" exe="$3" dir="$ARTIFACT_DIR/engine-install" script out raw stream unread=""
     shift 2
     ENGINE_INSTALL_RC=""
     mkdir -p "$dir"
@@ -176,17 +256,26 @@ engine_install_run() { # <name> <budget> <exe> <arg>...
     # The engine prints one line for each step of the download: keep the end.
     for stream in out err; do
         if [ "$stream" = out ] && [ "$1" = tunaos-media-helper.exe ]; then
-            out=$(qga_read "$ENGINE_INSTALL_GUEST\\$name.out" 2>/dev/null || true)
+            out=$(qga_read "$ENGINE_INSTALL_GUEST\\$name.out" 2>/dev/null) || unread+=" $stream"
         else
-            out=$(qga_powershell "Get-Content -LiteralPath '$ENGINE_INSTALL_GUEST\\$name.$stream' -Tail 100 -Encoding UTF8 -ErrorAction SilentlyContinue" 2>/dev/null || true)
+            out=$(qga_powershell "Get-Content -LiteralPath '$ENGINE_INSTALL_GUEST\\$name.$stream' -Tail 100 -Encoding UTF8 -ErrorAction SilentlyContinue" 2>/dev/null) || unread+=" $stream"
         fi
         engine_install_redact "${out//$'\r'/}" > "$dir/$name.$stream"
         tail -n 8 "$dir/$name.$stream" | sed "s/^/    $name.$stream: /"
+        [[ "$unread " != *" $stream "* ]] || echo "    $name.$stream: could not be read"
     done
+    # While the engine may still run.
+    if [ -z "$ENGINE_INSTALL_RC" ]; then
+        engine_install_timeout_reading "$dir/$name.timeout.txt" "$exe" || true
+        # In the artifact, an unread stream is an empty file.
+        for stream in $unread; do
+            echo "engine-timeout: $name.$stream could not be read" >> "$dir/$name.timeout.txt" || true
+        done
+    fi
     # The batch file holds the password. The task is not needed again.
     qga_powershell "cmd.exe /d /c 'schtasks /Delete /TN wootc-e2e-engine /F >NUL 2>&1'; Remove-Item -LiteralPath '$ENGINE_INSTALL_GUEST\\$name.cmd' -Force -ErrorAction SilentlyContinue" >/dev/null 2>&1 || true
     if [ -z "$ENGINE_INSTALL_RC" ]; then
-        infra_fail "Engine install: $name gave no exit code within $budget s"
+        infra_fail "Engine install: $name gave no exit code within $budget s; $(engine_install_last_line "$dir/$name" "$unread")"
         return 1
     fi
     info "  $name: exit $ENGINE_INSTALL_RC"
