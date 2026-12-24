@@ -1058,9 +1058,8 @@ mount --bind /var/fisherman-tmp/var-tmp /var/tmp
 # plain-file OCI layout (NTFS-safe: no xattrs, no whiteouts, digest-addressed
 # so verification is inherent). Ingesting it into local containers-storage
 # HERE, before anything network-shaped runs, makes every downstream consumer
-# offline for free: the capability probes run the local image, fisherman's
-# CheckImage finds it (no pull), and its skopeo containers-storage → OCI
-# export is pure local I/O.
+# offline for free: the capability probes run the local image, and fisherman
+# installs from this layout (no pull; see the recipe below).
 WOOTC_OFFLINE=0
 BUNDLE_OCI="/mnt/ntfs/wootc/bundle/oci"
 if [[ -f "$BUNDLE_OCI/index.json" ]]; then
@@ -2136,6 +2135,19 @@ if [[ -n "$SETTINGS_JSON" ]]; then
     log "  settings from Windows: $(tr -d '\n' <<<"$SETTINGS_JSON")"
 fi
 
+# The source fisherman installs from (#212). First boot compares the booted
+# digest with the checked bundle's. From containers-storage fisherman exports a
+# new OCI layout, which can change the manifest digest (run 51625765678), so an
+# ingested bundle's image is installed from the checked layout itself, and
+# targetImgref keeps the selected image as the reference for updates. A derived
+# image (NTFS injection) is only in containers-storage and is named as it is.
+RECIPE_IMAGE="$IMAGE"
+TARGET_IMGREF_JSON=""
+if [[ "$WOOTC_OFFLINE" == 1 && "$IMAGE" == "$SOURCE_IMAGE" ]]; then
+    RECIPE_IMAGE="oci:${BUNDLE_OCI}"
+    TARGET_IMGREF_JSON="\"targetImgref\": \"${IMAGE}\","
+fi
+
 RECIPE="/tmp/recipe.json"
 cat > "$RECIPE" << EOF
 {
@@ -2148,7 +2160,8 @@ cat > "$RECIPE" << EOF
   "selinuxDisabled": false,
   ${LUKS_JSON},
   ${SETTINGS_JSON}
-  "image": "${IMAGE}",
+  "image": "${RECIPE_IMAGE}",
+  ${TARGET_IMGREF_JSON}
   "hostname": "${HOSTNAME}",
   "flatpaks": []${USER_JSON}${BUNDLE_JSON}
 }
@@ -3182,7 +3195,7 @@ QGAEOF
     install -m755 /usr/bin/wootc-ntfs-state-write \
         "$DEPLOY_ROOT/var/usrlocal/bin/wootc-ntfs-state-write"
 
-    # Bind boot evidence to the actual image passed to fisherman. This can be
+    # Bind boot evidence to the reference the installed system boots. This can be
     # a local NTFS-injected derivative; the selected registry source remains
     # separate in host-esp.conf for Windows's installation-plan cross-check.
     mkdir -p "$DEPLOY_ROOT/etc/wootc"

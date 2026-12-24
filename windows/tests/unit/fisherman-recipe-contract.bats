@@ -56,7 +56,7 @@ luks_block() {
     heredoc=$(sed -n '/^cat > "\$RECIPE" << EOF$/,/^EOF$/p' "$DEPLOY" | sed '1d;$d')
     [ -n "$heredoc" ]
     LOOP_DEV=/dev/loop0 FILESYSTEM=xfs COMPOSEFS=0 GENERIC_IMAGE=0 BOOTLOADER=grub2
-    IMAGE=ghcr.io/projectbluefin/bluefin:stable HOSTNAME=tunaos
+    RECIPE_IMAGE=ghcr.io/projectbluefin/bluefin:stable HOSTNAME=tunaos
     USER_JSON='' BUNDLE_JSON='' SETTINGS_JSON=''
     LUKS_PASSPHRASE=$'a"b\\c\n$HOME `id`'
     for LUKS_TYPE in luks-passphrase none tpm2-luks; do
@@ -87,7 +87,9 @@ EOF" >"$TMP/recipe.json"
     LOOP_DEV=/dev/loop0 FILESYSTEM=xfs COMPOSEFS=0 GENERIC_IMAGE=0 BOOTLOADER=grub2
     LUKS_TYPE=luks-passphrase LUKS_PASSPHRASE='correct "horse" \battery'
     eval "$(luks_block)"
-    IMAGE=ghcr.io/projectbluefin/bluefin:stable HOSTNAME=tunaos
+    # The offline form: the checked layout, with the update reference (#212).
+    RECIPE_IMAGE=oci:/mnt/ntfs/wootc/bundle/oci HOSTNAME=tunaos
+    TARGET_IMGREF_JSON='"targetImgref": "ghcr.io/projectbluefin/bluefin:stable",'
     FLATPAKS_JSON='["org.mozilla.firefox"]'
     USER_JSON=',"user": { "username": "alex", "password": "$6$saltsalt$Ae0Ld4bIb0k2Q6bUp0sTQ0i7l1bS4q9dQ7g7mX9dDq1cX2e0l9n1lQ1g3zQ0r5Y6hF8vT4w2s1k0j9h8g7f6e5", "groups": ["wheel"] }'
     BUNDLE_JSON=''

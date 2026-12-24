@@ -193,6 +193,19 @@ these steps exists (not run). The boot of the entry is still unproven.
   check or a base image build.
 - The VM has no NVIDIA GPU. A pass does not prove the NVIDIA driver.
 
+## Engine install of a signed custom image (#212)
+
+`--engine-install` installs a signed custom image with the installed engine,
+without the app window.
+[`docs/custom-images.md`](../../docs/custom-images.md#test-it-end-to-end) gives
+the steps and how to start the lane.
+
+Status: **unproven**. `windows-e2e-nightly.yml` run 51625765678 on main
+**failed** in the e2e job. The first-boot verdict was `mismatch`: the PC booted
+`sha256:9bdd4a45...`, but the checked bundle held `sha256:5b980d34...`. The
+deployer now installs an unchanged bundle image from the checked OCI layout. No
+run has confirmed this change.
+
 ## 200 MiB EFI partition (#715)
 
 `--small-esp-refusal` proves that the engine refuses an image whose startup

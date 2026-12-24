@@ -54,7 +54,7 @@ deploy_fn() {
     heredoc=$(sed -n '/^cat > "\$RECIPE" << EOF$/,/^EOF$/p' "$DEPLOY" | sed '1d;$d')
     [ -n "$heredoc" ]
     LOOP_DEV=/dev/loop0 FILESYSTEM=xfs COMPOSEFS=0 GENERIC_IMAGE=0 BOOTLOADER=grub2
-    LUKS_JSON='"encryption": { "type": "none" }' IMAGE=ghcr.io/ublue-os/bluefin:stable HOSTNAME=tunaos
+    LUKS_JSON='"encryption": { "type": "none" }' RECIPE_IMAGE=ghcr.io/ublue-os/bluefin:stable HOSTNAME=tunaos
     SETTINGS_JSON='' BUNDLE_JSON=''
     VAULT_USER=wootc VAULT_PASSWORD_HASH='$6$salt$hash'
 
