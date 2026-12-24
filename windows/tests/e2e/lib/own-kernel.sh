@@ -4,6 +4,8 @@
 #
 # wootc-cfs-boot writes that entry only when Secure Boot is off, and never
 # makes it the default. So this:
+#   - gives Windows Setup a larger ESP: on the 512 MiB of the other lanes, the
+#     product leaves the entry of Dakota out for space (run 51558714042);
 #   - turns Secure Boot off in the VM's firmware variables before the VM
 #     starts, and requires Windows to say that it is off;
 #   - after the first return to Windows, selects the entry in the menu on the
@@ -14,9 +16,13 @@
 # Records own-kernel-boot.
 #
 # Callers provide the run's QGA helpers, the result API, snapshot_serial,
-# linux-graduation.sh (the restart helpers), engine-install.sh (the ESP mount),
+# linux-graduation.sh (the restart helpers), engine-install.sh (the ESP mount and size),
 # firmware_vars_from_template, SCRIPT_DIR, STORAGE_DIR, ARTIFACT_DIR and PTY.
 # Sourcing this file performs no guest or host action.
+
+# Room for the kernel copy and the reserve of own_kernel_fits (wootc-cfs-boot).
+# shellcheck disable=SC2034 # run-e2e.sh renders the answer file with it
+OWN_KERNEL_ESP_MIB=1024
 
 # Refuses, before any VM work, whatever would change what this run proves or
 # never reach the boot.
@@ -155,6 +161,42 @@ own_kernel_restore() {
     return 0
 }
 
+# own_kernel_missing <label> — true when a wootc menu has no such entry.
+own_kernel_missing() {
+    local rel file
+    while IFS=$'\t' read -r rel file; do
+        grep -q "^menuentry '.* (own kernel, experimental)'" "$file" || return 0
+    done < "$ARTIFACT_DIR/own-kernel-esp-$1.list"
+    return 1
+}
+
+# own_kernel_space <label> — why the entry can be missing, from the sizes in
+# the observation. The reserve is that of own_kernel_fits in wootc-cfs-boot:
+# one more initrd plus 16 MiB. The kernel copy needs its own size on top, which
+# is not on the ESP to read.
+own_kernel_space() {
+    local kind size name free="" largest="" need
+    while read -r kind size name; do
+        [[ "$size" =~ ^[0-9]+$ ]] || continue
+        case "$kind $name" in
+            "FREE ") free=$size ;;
+            "SIZE bootc_composefs-"*-initrd) [ "$size" -le "${largest:-0}" ] || largest=$size ;;
+        esac
+    done < "$ARTIFACT_DIR/own-kernel-esp-$1.txt"
+    if [ -z "$largest" ]; then
+        echo "the size of the image's initrd on the ESP is unknown, so space is not ruled out"
+    elif [ -z "$free" ]; then
+        echo "the free space of the ESP is unknown, so space is not ruled out"
+    else
+        need=$((largest + 16 * 1024 * 1024))
+        if [ "$free" -lt "$need" ]; then
+            echo "the ESP is too small for the entry: $free bytes free, and the reserve alone is $need bytes"
+        else
+            echo "the ESP has room for the reserve ($free bytes free, $need needed before the kernel copy), so look for another cause: the SecureBoot variable as Linux reads it, or the path or the copy of the kernel"
+        fi
+    fi
+}
+
 # ── The boot ────────────────────────────────────────────────────────────────
 
 # own_kernel_no_linux <why> — the entry did not reach Linux: the serial tail
@@ -253,7 +295,7 @@ umount "$m" && rmdir "$m"' 2>/dev/null | tr -d '\r' > "$ARTIFACT_DIR/own-kernel-
 # With Windows booted and identified. Returns non-zero only when Windows could
 # not be brought back; every other failure is recorded.
 own_kernel_boot_check() {
-    local guid="$1" root="$2" reset="$3" deadline seen="" ok=true rc=0 out
+    local guid="$1" root="$2" reset="$3" deadline seen="" ok=true rc=0 out why=""
     step "Own kernel: booting the '(own kernel, experimental)' menu entry (#717)..."
 
     out=$(own_kernel_read_esp before 2>&1) || rc=$?
@@ -261,7 +303,8 @@ own_kernel_boot_check() {
     if [ "$rc" -eq 3 ]; then
         printf '%s\n' "$out" | sed 's/^/    menu: /'
         grep -E '^(FREE|SIZE) ' "$ARTIFACT_DIR/own-kernel-esp-before.txt" | sed 's/^/    esp: /'
-        product_fail "Own-kernel boot: the menu does not have one own-kernel entry beside the normal default: $(head -n 1 <<<"$out") (ESP free: $(sed -n 's/^FREE //p' "$ARTIFACT_DIR/own-kernel-esp-before.txt") bytes)"
+        if own_kernel_missing before; then why="; $(own_kernel_space before)"; fi
+        product_fail "Own-kernel boot: the menu does not have one own-kernel entry beside the normal default: $(head -n 1 <<<"$out") (ESP free: $(sed -n 's/^FREE //p' "$ARTIFACT_DIR/own-kernel-esp-before.txt") bytes)$why"
         return 0
     elif [ "$rc" -ne 0 ]; then
         infra_fail "Own-kernel boot: could not read the boot menu on the ESP from Windows"

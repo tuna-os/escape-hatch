@@ -93,20 +93,29 @@ class FlagTests(unittest.TestCase):
         self.assertEqual(seen.get('WOOTC_E2E_SNAPSHOT_IN'), '/nonexistent')
         self.assertNotIn('WOOTC_E2E_DISK_SIZE', seen)
 
+    def test_the_own_kernel_run_drops_the_base_image_and_keeps_its_disk_size(self):
+        result, seen = runner(IMAGE, '--gui-install', WOOTC_E2E_OWN_KERNEL='1', WOOTC_E2E_SNAPSHOT_IN='/nonexistent')
+        self.assertIsNotNone(seen, result.stdout + result.stderr)
+        self.assertNotIn('WOOTC_E2E_SNAPSHOT_IN', seen)
+        self.assertNotIn('WOOTC_E2E_DISK_SIZE', seen)
+        self.assertRegex(result.stderr, r'\[INFO\].*512 MiB')
+
 
 class AnswerFileTests(unittest.TestCase):
     """The lines of run-e2e.sh that render the answer file."""
     KEY = 'AAAAA-BBBBB-CCCCC-DDDDD-EEEEE'
 
-    def render(self, mode, answer=None):
+    def render(self, mode, answer=None, own_kernel='false'):
         source = RUNNER.read_text()
         start = source.index('RENDERED_ANSWER="$STORAGE_DIR/')
         block = source[start:source.index('\n# Name the EDITION', start)]
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / 'autounattend.xml').write_bytes(ANSWER.read_bytes() if answer is None else answer)
-            script = f'set -Eeuo pipefail\nfail() {{ echo "FAIL $*"; }}; info() {{ :; }}\nsource "{LIB}"\n{block}'
+            libs = ''.join(f'source "{lib}"\n' for lib in (E2E / 'lib/engine-install.sh', E2E / 'lib/own-kernel.sh', LIB))
+            script = f'set -Eeuo pipefail\nfail() {{ echo "FAIL $*"; }}; info() {{ :; }}\n{libs}{block}'
             result = subprocess.run(['bash', '-c', script], cwd=tmp, text=True, capture_output=True,
-                                    env=engine.clean_env(STORAGE_DIR=tmp, WIN_KEY=self.KEY, SMALL_ESP_REFUSAL=mode))
+                                    env=engine.clean_env(STORAGE_DIR=tmp, WIN_KEY=self.KEY, SMALL_ESP_REFUSAL=mode,
+                                                         OWN_KERNEL=own_kernel))
             return result, (Path(tmp) / 'autounattend.rendered.xml').read_bytes()
 
     def today(self):
@@ -118,13 +127,18 @@ class AnswerFileTests(unittest.TestCase):
         self.assertEqual(text, self.today())
 
     def test_with_the_option_only_the_size_of_the_efi_partition_differs(self):
-        result, text = self.render('true')
+        self.assertOnlySize(b'200', *self.render('true'))
+
+    def test_the_own_kernel_run_gets_a_larger_efi_partition(self):
+        self.assertOnlySize(b'1024', *self.render('false', own_kernel='true'))
+
+    def assertOnlySize(self, size, result, text):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         before, after = self.today().splitlines(), text.splitlines()
         self.assertEqual(len(before), len(after))
         changed = [i for i, pair in enumerate(zip(before, after)) if pair[0] != pair[1]]
         self.assertEqual([(before[i].strip(), after[i].strip()) for i in changed],
-                         [(b'<Size>512</Size>', b'<Size>200</Size>')])
+                         [(b'<Size>512</Size>', b'<Size>' + size + b'</Size>')])
         self.assertEqual(before[changed[0] - 1].strip(), b'<Type>EFI</Type>')
 
     def test_a_file_without_exactly_one_efi_partition_stops_the_run(self):
@@ -133,9 +147,10 @@ class AnswerFileTests(unittest.TestCase):
                           source, re.S)[0]
         for broken in (source.replace(block, b''), source.replace(block, block + block),
                        source.replace(b'<Size>512</Size>', b'<Extend>true</Extend>')):
-            result, _ = self.render('true', broken)
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn('FAIL', result.stdout)
+            for lane in ({'mode': 'true'}, {'mode': 'false', 'own_kernel': 'true'}):
+                result, _ = self.render(answer=broken, **lane)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('FAIL', result.stdout)
 
 
 def refusal_error(need=285, available=170, image=IMAGE):
