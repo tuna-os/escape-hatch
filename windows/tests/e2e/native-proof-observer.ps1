@@ -101,6 +101,17 @@ function Get-BehindStep($Try, $ProcessName, $Class) {
         $ProcessName -in 'explorer','ApplicationFrameHost') { return 'minimise-blocker' }
     return 'restore-app'
 }
+# #294: a standard account's reopened app shows Continue on the logon-status
+# route, before any engine connects (LogonStatusRoute). A person presses
+# Continue there. 'Read startup status' would start one more engine and ask for
+# one more password.
+function Test-LogonContinueRoute($Controls) {
+    $connection = @($Controls | Where-Object { $_.automationId -eq 'ConnectionStatus' })
+    $continue = @($Controls | Where-Object { $_.automationId -eq 'ContinueSetup' })
+    $administrator = @($Controls | Where-Object { $_.automationId -eq 'ResumeAdministrator' })
+    return $connection.Count -eq 1 -and $connection[0].name -eq 'Offline' -and
+        $continue.Count -eq 1 -and [bool]$continue[0].enabled -and $administrator.Count -eq 1
+}
 function Observe($Journey, $Required) {
     $processes = @(Get-Process -Name Wootc.Shell -ErrorAction SilentlyContinue)
     if ($processes.Count -ne 1) { $script:why = "shell processes: $($processes.Count)"; return $false }
@@ -192,7 +203,10 @@ function Observe($Journey, $Required) {
         }
         $connection = @($controls | Where-Object { $_.automationId -eq 'ConnectionStatus' })
         if ($connection.Count -ne 1) { $script:why = "ConnectionStatus controls: $($connection.Count)"; return $false }
-        if ($connection[0].name -ne 'Ready') {
+        if ($Mode -eq 'continue' -and (Test-LogonContinueRoute $controls)) {
+            # No engine gave this screen, so it has no ResumeMessage.
+            $Required = @('ResumeAdministrator','ContinueSetup')
+        } elseif ($connection[0].name -ne 'Ready') {
             if ($script:startupInvoked) { $script:why = "ConnectionStatus '$($connection[0].name)' after ConnectEngine"; return $false }
             $actionId = 'ConnectEngine'
         } elseif ($Mode -eq 'return' -and -not $script:installationInvoked) {
@@ -272,6 +286,17 @@ function Observe($Journey, $Required) {
     }
     return $true
 }
+# One line of what the screen says after Continue. A refusal on the logon route
+# hides MaintenanceStatus and shows ContinueFailure, so a missing control is
+# named too: the record is never empty.
+function Get-ContinueLine($Names) {
+    $parts = foreach ($id in 'MaintenanceStatus','ContinueFailure','ConnectionStatus') {
+        if (-not $Names.ContainsKey($id)) { "$id missing"; continue }
+        $text = "$($Names[$id])" -replace '[\x00-\x1f]+', ' '
+        "$id '$($text.Substring(0, [Math]::Min(300, $text.Length)))'"
+    }
+    return $parts -join '; '
+}
 # After Continue, record what the screen says until Windows restarts, so a
 # refusal or a failed restart has its words in the evidence.
 function Watch-ContinueStatus {
@@ -280,10 +305,15 @@ function Watch-ContinueStatus {
     while ([DateTime]::UtcNow -lt $until) {
         $processes = @(Get-Process -Name Wootc.Shell -ErrorAction SilentlyContinue)
         if ($processes.Count -eq 1) {
-            $condition = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::AutomationIdProperty, 'MaintenanceStatus')
-            $status = [Windows.Automation.AutomationElement]::RootElement.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
-            if ($status -and $status.Current.Name -ne $last) {
-                $last = $status.Current.Name
+            $names = @{}
+            foreach ($id in 'MaintenanceStatus','ContinueFailure','ConnectionStatus') {
+                $condition = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::AutomationIdProperty, $id)
+                $found = [Windows.Automation.AutomationElement]::RootElement.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
+                if ($found) { $names[$id] = $found.Current.Name }
+            }
+            $text = Get-ContinueLine $names
+            if ($text -ne $last) {
+                $last = $text
                 $line = "$([DateTime]::UtcNow.ToString('o')) $last`r`n"
                 [IO.File]::AppendAllText((Join-Path $Directory 'continue-status.txt'), $line, $utf8)
             }

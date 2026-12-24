@@ -204,6 +204,8 @@ public static class MaintenanceText
 {
     private static string Round(double value) => Math.Round(value, MidpointRounding.AwayFromZero).ToString(System.Globalization.CultureInfo.InvariantCulture);
 
+    public const string PackageUnreadable = "The app could not read its installed files, so it did not continue.";
+
     // Manage (control.js)
     public static string ManageTitle(Branding brand) => $"Manage {brand.Name}";
     public static string ManageSubtitle(Branding brand) => $"An existing {brand.Name} installation was found on this PC.";

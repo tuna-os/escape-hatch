@@ -193,6 +193,38 @@ STANDARD_USER_PROMPTS=$2; standard_user_continue_verdict 1 "$3"' _ "$LIB" "$1" "
     [[ "$body" == *'standard_user_continue_verdict'* ]]
 }
 
+# Run 51631045648 ended with no restart and recorded only the install count.
+@test "no restart after Continue fails, and still records the reopen and Continue counts" {
+    COUNTS="$BATS_TEST_TMPDIR/standard-user-prompts.txt"
+    mkdir -p "$BATS_TEST_TMPDIR/native-continue-1"
+    for recorded in "a refusal" ""; do
+        rm -f "$COUNTS" "$BATS_TEST_TMPDIR/pressed"
+        RECORDED="$recorded" run bash -c '
+set -Eeuo pipefail
+source "$1/lib/native-proof.sh"; source "$1/lib/standard-user.sh"
+info() { :; }; warn() { :; }; sleep() { :; }
+fail() { echo "FAIL $*"; }; product_fail() { fail "$@"; }; product_pass() { echo "PASS $1"; }
+wootc_annotation_field() { printf "%s" "$1"; }
+looks=0; deadline_in() { looks=0; echo 0; }; past_deadline() { looks=$((looks + 1)); [ "$looks" -gt 3 ]; }
+qga_probe() { :; }
+qga_call() { case "$2" in *continue-status.txt) printf "%s" "$RECORDED" ;; esac; }
+python3() { :; }; native_proof_stage_observer() { :; }; native_proof_schedule() { :; }
+native_continue_opened_by_logon() { :; }
+qga_read() { echo "{}"; }
+qga_powershell() { case "$1" in *continue.go*) : > "$ARTIFACT_DIR/pressed" ;; *continue.done*) echo observed ;; esac; }
+standard_user_answer_uac() { [ ! -e "$ARTIFACT_DIR/pressed" ] || STANDARD_USER_PROMPTS=2; }
+ARTIFACT_DIR="$2" SCRIPT_DIR="$1" RUN_ID=run-1 NATIVE_PACKAGE_DIR=pkg NATIVE_BUILD=b STANDARD_USER=true STANDARD_USER_PROMPTS=1
+native_continue_capture 1 C:
+' _ "$BATS_TEST_DIRNAME/../e2e" "$BATS_TEST_TMPDIR"
+        [ "$status" -ne 0 ]
+        grep -q '^FAIL Windows did not restart after Continue' <<< "$output"
+        ! grep -q '^PASS standard-account-continue' <<< "$output" || return 1
+        [ "$(cat "$COUNTS")" = $'install=not-measured\nreopen=0\ncontinue=1' ]
+        grep -q '^::notice title=Standard-account prompts::.*reopen=0 continue=1' <<< "$output"
+        grep -Eq "the screen said: ${recorded:-nothing was recorded}" <<< "$output"
+    done
+}
+
 # Run 50938588740 ended at the first sign-in of the new account, before the
 # app started. Runs $1 with every guest call stubbed. $CALLS records the calls
 # and the PowerShell; $WAIT_EXIT and $DIAG_EXIT end the wait and the
