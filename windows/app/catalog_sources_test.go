@@ -35,6 +35,7 @@ func TestEmbeddedCatalogStatusesAreReviewed(t *testing.T) {
 		"aurora-dx":           "experimental",
 		"razorfin":            "experimental",
 		"razorfin-dx":         "experimental",
+		"kyanite":             "experimental",
 	}
 	if len(embeddedCatalog) != len(wantStatuses) {
 		t.Fatalf("catalog membership changed without wootc review: %d", len(embeddedCatalog))
