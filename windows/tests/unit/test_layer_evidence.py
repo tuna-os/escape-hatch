@@ -15,6 +15,7 @@ class LayerEvidenceTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.folder = Path(self.temp.name)
         self.ledger = self.folder / 'results.jsonl'
+        self.failures = self.folder / 'failures'
         self.started = self.folder / 'started.json'
         self.state = self.folder / 'state.json'
         now = datetime.datetime.now(datetime.timezone.utc)
@@ -31,15 +32,24 @@ class LayerEvidenceTests(unittest.TestCase):
         script = '''set -Eeuo pipefail
 source "$LIB/results.sh"
 source "$LIB/layer-evidence.sh"
+RED="" GREEN="" YELLOW="" NC=""
+source "$LIB/result-runner.sh"
+qga_reconnect_cycle() { echo x >> "$RECONNECTS"; return "${RECONNECT_RC:-1}"; }
 wootc_result_init "$WOOTC_RESULT_LEDGER" "$RUN_ID" full-cycle
 ''' + body
         return subprocess.run(['bash', '-c', script], env={**os.environ, 'LIB': str(LIB),
             'WOOTC_RESULT_LEDGER': str(self.ledger), 'RUN_ID': 'current-run', 'IMAGE_REF': 'image-ref',
             'RUN_STARTED_AT': self.earliest, 'STARTED': str(self.started), 'STATE': str(self.state),
+            'RECONNECTS': str(self.folder / 'reconnects'), 'ARTIFACT_DIR': str(self.folder),
+            'WOOTC_FAILURE_LEDGER': str(self.failures),
             'WOOTC_LAYER_QGA_PAUSE': '0', **environment}, capture_output=True, text=True, timeout=10)
 
     def rows(self):
         return [json.loads(line) for line in self.ledger.read_text().splitlines()]
+
+    def reconnects(self):
+        log = self.folder / 'reconnects'
+        return len(log.read_text().split()) if log.exists() else 0
 
     @staticmethod
     def qga_info():
@@ -92,9 +102,88 @@ qga_call() { echo x >> "$calls"; return 124; }
 wootc_layer_qga
 ''', WORK=str(self.folder))
         self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(len((self.folder / 'calls').read_text().split()), 6)
+        # Six tries, one reconnect, one last question.
+        self.assertEqual(len((self.folder / 'calls').read_text().split()), 7)
+        self.assertEqual(self.reconnects(), 1)
         self.assertEqual(self.rows()[-1]['kind'], 'failure')
         self.assertIn('guest-info-unavailable', self.rows()[-1]['message'])
+
+    def test_guest_info_that_answers_after_one_reconnect_passes_with_a_warning(self):
+        result = self.shell('''qga_call() {
+    [ -e "$RECONNECTS" ] || { echo 'QGA: timed out' >&2; return 124; }
+    printf '%s' "$INFO"
+}
+wootc_layer_qga
+''', INFO=self.qga_info(), RECONNECT_RC='0')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.reconnects(), 1)
+        self.assertRegex(result.stdout, r'\[WARN\].*reconnect')
+        self.assertEqual(self.rows()[-1]['kind'], 'assertion')
+        self.assertEqual(len(self.rows()), 2)
+        self.assertFalse(self.failures.exists())
+        probe = (self.folder / 'guest-info-probe.txt').read_text().splitlines()
+        self.assertEqual(sum('exit 124' in line and 'QGA: timed out' in line for line in probe), 6)
+
+    def test_silent_guest_info_leaves_one_redacted_reason_that_the_report_names(self):
+        key = '-'.join(['123456'] * 8)
+        result = self.shell('''qga_call() {
+    printf '%s' "$INFO"
+    printf 'QGA: cannot open socket\nfixture-secret! %s\n' "$KEY" >&2
+    return 42
+}
+rc=0
+wootc_layer_qga || rc=$?
+[ "$rc" -ne 0 ] || exit 90
+WOOTC_LAST_STEP='Waiting for positive Windows identity...'
+wootc_report_failure 1
+''', INFO=self.qga_info(), KEY=key, WOOTC_E2E_ADMIN_PASSWORD='fixture-secret!')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.reconnects(), 1)
+        failures = [row for row in self.rows() if row.get('kind') == 'failure']
+        self.assertEqual([row['domain'] for row in failures], ['infrastructure'])
+        lines = self.failures.read_text().splitlines()
+        self.assertEqual(len(lines), 1)
+        for part in ('qga-control', 'guest-info-unavailable', '7 attempts', 'exit 42',
+                     'QGA: cannot open socket', 'reconnect'):
+            self.assertIn(part, lines[0])
+        self.assertIn('[FAIL] ' + lines[0], result.stderr)
+        self.assertIn('first failure: ' + lines[0], result.stdout)
+        self.assertNotIn('no failure ledger entry recorded', result.stdout)
+        probe = (self.folder / 'guest-info-probe.txt').read_text()
+        everything = result.stdout + result.stderr + probe + lines[0] + self.ledger.read_text()
+        self.assertNotIn('fixture-secret!', everything)
+        self.assertNotIn(key, everything)
+
+    def test_rejected_guest_info_gets_no_reconnect(self):
+        result = self.shell('''qga_call() { printf '{}'; }
+wootc_layer_qga
+''')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.reconnects(), 0)
+        self.assertIn('guest-info-rejected', self.failures.read_text())
+
+    def test_layer_failure_needs_no_failure_ledger(self):
+        result = self.shell('''unset WOOTC_FAILURE_LEDGER
+wootc_layer_failure deployer product lifecycle-failed
+''')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertRegex(result.stderr, r'\[FAIL\].*deployer.*lifecycle-failed')
+        self.assertEqual(self.rows()[-1]['domain'], 'product')
+
+    def test_runner_names_a_failed_oem_handoff_record(self):
+        runner = (LIB.parent / 'run-e2e.sh').read_text()
+        sites = [line for line in runner.splitlines() if 'wootc_layer_oem "$BARRIER_MARK" ||' in line]
+        self.assertEqual(len(sites), 2)
+        for site in sites:
+            result = self.shell('''capture_vm_diagnostics() { :; }
+wootc_layer_oem() { return 1; }
+BARRIER_MARK=current-run
+''' + site)
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(len(self.failures.read_text().splitlines()), 1)
+            self.assertEqual(self.rows()[-1]['domain'], 'infrastructure')
+            self.failures.unlink()
+            self.ledger.unlink()
 
     def test_ping_or_disabled_command_inventory_is_not_transport_contract(self):
         result = self.shell('''qga_call() { printf '%s' '{"version":"10","supported_commands":[{"name":"guest-ping","enabled":true}]}'; }

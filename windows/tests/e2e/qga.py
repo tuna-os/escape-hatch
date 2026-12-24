@@ -9,8 +9,10 @@ container without adding another dependency.
 import argparse
 import base64
 import json
+import math
 import os
 import random
+import signal
 import socket
 import sys
 import time
@@ -19,6 +21,9 @@ import time
 # process exit codes so callers can retry connection failures without replaying
 # side-effecting guest commands (see #40).
 TRANSPORT_EXIT = 42
+
+# timeout(1)'s exit code: the caller's budget ended and the outcome is unknown.
+DEADLINE_EXIT = 124
 
 SOCKET = "/run/shm/qga.sock"
 
@@ -305,6 +310,33 @@ def powershell(agent, command, exec_timeout=None):
     )
 
 
+def deadline_seconds(text):
+    value = float(text)
+    # 0 would switch the timer off instead of ending the process.
+    if not math.isfinite(value) or value <= 0:
+        raise argparse.ArgumentTypeError("must be a positive number of seconds")
+    return value
+
+
+def arm_deadline(seconds):
+    """End this process after `seconds`, whatever it is waiting for.
+
+    The caller's `timeout` ends only the host side of `podman exec`. A client
+    left in the container keeps the single-client socket until its own 60 s
+    socket timeout, and the next calls wait behind it (#223). The handler exits
+    directly: an exception could be caught by an `except OSError` and reported
+    as a transport failure.
+    """
+    def expire(_signum, _frame):
+        try:
+            os.write(2, b"QGA: no result within the %gs deadline\n" % seconds)
+        finally:
+            os._exit(DEADLINE_EXIT)
+
+    signal.signal(signal.SIGALRM, expire)
+    signal.setitimer(signal.ITIMER_REAL, seconds)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--socket", default=SOCKET)
@@ -312,6 +344,8 @@ def main():
     # 60 s socket timeout. qga_call passes its own budget when it is longer
     # (a give-back uninstall outlasts 60 s: run 47516625850).
     parser.add_argument("--exec-timeout", type=float, default=None)
+    # Wall-clock limit for the whole process: connect, sync and request.
+    parser.add_argument("--deadline", type=deadline_seconds, default=None)
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("ping")
     sub.add_parser("info")
@@ -335,6 +369,8 @@ def main():
     recon.add_argument("--settle", type=float, default=3.0)
     recon.add_argument("--timeout", type=float, default=10.0)
     args = parser.parse_args()
+    if args.deadline is not None:
+        arm_deadline(args.deadline)
 
     if args.command == "reconnect":
         if reconnect(

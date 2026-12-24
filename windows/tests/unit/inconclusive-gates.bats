@@ -8,10 +8,13 @@ setup() {
     CALLS="$BATS_TEST_TMPDIR/calls"
     : > "$CALLS"
     # shellcheck source=/dev/null
+    source "$E2E/lib/result-runner.sh"
+    # shellcheck source=/dev/null
     source "$E2E/lib/gui-session.sh"
     # shellcheck source=/dev/null
     source "$E2E/lib/native-proof.sh"
     fail() { printf '[FAIL] %s\n' "$*"; }
+    product_fail() { printf '[PRODUCT] %s\n' "$*"; }
     infra_fail() { fail "$@"; }
     pass() { printf '[PASS] %s\n' "$*"; }
     info() { printf '[INFO] %s\n' "$*"; }
@@ -37,7 +40,13 @@ load_summary() {
     ARTIFACT_DIR="$BATS_TEST_TMPDIR"
     SCRIPT_DIR="$E2E"
     NATIVE_PACKAGE_DIR=pkg NATIVE_BUILD=b FIRSTBOOT_RECORD_FILE=facts
-    python3() { [ "$2" != "${PYTHON_FAILS:-none}" ]; }
+    mkdir -p "$ARTIFACT_DIR/native-summary"
+    # Only the redaction filter runs for real.
+    python3() {
+        [ "$1" != "$WOOTC_SAFE_LOG" ] || { command python3 "$@"; return; }
+        [ "$2" != summary ] || { printf '%s' "${SUMMARY_SAYS:-}" >&2; return "${SUMMARY_RC:-0}"; }
+        [ "$2" != "${PYTHON_FAILS:-none}" ]
+    }
     native_proof_stage_observer() { return "${STAGE_RC:-0}"; }
     native_proof_observe_return() { echo observed >> "$CALLS"; }
     native_proof_cleanup() { :; }
@@ -58,6 +67,27 @@ load_summary() {
     STAGE_RC=1 run native_summary_capture
     [ "$status" -ne 0 ]
     [[ "$output" == *"[FAIL]"* ]]
+}
+
+@test "a wrong fact in the native summary is a product failure with its reason" {
+    load_summary
+    SUMMARY_RC=3 SUMMARY_SAYS="InstalledBootKernel expected '6.12', got '6.99' wootc-test-123!" run native_summary_capture
+    [ "$status" -ne 0 ]
+    [ "$(grep -c '^\[FAIL\]' <<<"$output")" -eq 0 ]
+    [[ "$output" == *"[PRODUCT] Native installed summary differs from independently observed Linux"*"expected '6.12', got '6.99'"* ]]
+    [[ "$output" != *wootc-test-123* ]]
+    grep -q InstalledBootKernel "$ARTIFACT_DIR/native-summary/summary-check.stderr"
+}
+
+@test "native summary evidence that cannot be judged is no product failure" {
+    load_summary
+    local rc
+    for rc in 1 2 137; do
+        SUMMARY_RC=$rc SUMMARY_SAYS="processPath expected 'a', got 'b'" run native_summary_capture
+        [ "$status" -ne 0 ]
+        [[ "$output" != *"[PRODUCT]"* ]]
+        [[ "$output" == *"[FAIL]"*"processPath expected 'a', got 'b'"* ]]
+    done
 }
 
 @test "the return proof survives one missed identity probe" {
@@ -86,6 +116,7 @@ load_observe() {
     NATIVE_PROOF_DIR="$BATS_TEST_TMPDIR" NATIVE_PROOF_GUEST='C:\proof'
     WOOTC_QGA_TRANSPORT_EXIT=42
     native_proof_schedule() { :; }
+    qga_wait_settled() { :; }
     qga_read() { echo "read $1" >> "$CALLS"; return "${READ_RC:-0}"; }
     qga_call() { return 124; }
     # The first poll ends with MISS_RC, the second one sees the marker.
@@ -132,6 +163,129 @@ load_return_clock() {
     line=$(grep -F '[FAIL]' <<<"$output")
     [ "$(wc -l <<<"$line")" -eq 1 ]
     [[ "$line" == *"InstalledBootSource controls: 0"* ]]
+}
+
+@test "the return observer is scheduled only after the settle wait" {
+    load_observe
+    MISS_RC=42
+    qga_wait_settled() { echo "settle $*" >> "$CALLS"; }
+    native_proof_schedule() { echo "schedule $*" >> "$CALLS"; }
+    run native_proof_observe_return installed-boot-summary
+    [ "$status" -eq 0 ]
+    [ "$(head -2 "$CALLS")" = $'settle 600\nschedule return' ]
+    [ "$(grep -c '^settle' "$CALLS")" -eq 1 ]
+}
+
+@test "a settle wait that gives up does not end the return proof" {
+    load_return_clock
+    # The real wait, on a guest that misses every identity question.
+    # shellcheck source=/dev/null
+    source "$E2E/lib/qga-transport.sh"
+    qga_read() { :; }
+    native_proof_schedule() { echo "schedule $*" >> "$CALLS"; }
+    qga_powershell() {
+        case "$1" in
+            '$env:OS') pass_time 30; return 124 ;;
+            *) echo observed ;;
+        esac
+    }
+    run native_proof_observe_return installed-boot-summary
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"::warning::Guest agent still slow after 600s"* ]]
+    [[ "$output" == *"Native return observer finished"* ]]
+    [ "$(cat "$CALLS")" = "schedule return" ]
+}
+
+# The observer writes return.done DONE_AT seconds after the wait began.
+load_late_observer() {
+    load_return_clock
+    qga_powershell() {
+        if [ "$(date)" -ge $((1000 + DONE_AT)) ]; then echo observed; return; fi
+        case "$1" in *return.state*) printf 'installed-boot-summary: ConnectEngine controls: 1, enabled: False' ;; esac
+    }
+}
+
+@test "an observer that finishes late, but inside the 900 s wait, passes" {
+    load_late_observer
+    for DONE_AT in 500 880; do
+        echo 1000 > "$BATS_TEST_TMPDIR/now"
+        run native_proof_observe_return installed-boot-summary
+        [ "$status" -eq 0 ]
+    done
+}
+
+@test "an observer that never finishes fails with the reason and the seconds waited" {
+    load_late_observer
+    DONE_AT=99999 run native_proof_observe_return installed-boot-summary
+    [ "$status" -ne 0 ]
+    [ "${#lines[@]}" -eq 1 ]
+    [[ "$output" == "[FAIL]"*"timed out after 900s"*"ConnectEngine controls: 1, enabled: False"*"0 of 450 polls missed"*"engine status now:"* ]]
+}
+
+# The observer waits on ${WAITS_ON}; `status` ends with STATUS_RC.
+load_status() {
+    load_return_clock
+    qga_powershell() {
+        case "$1" in
+            *return.state*) printf '%s: InstalledBootSource controls: 0' "${WAITS_ON:-installed-boot-summary}" ;;
+            *'wootc.exe status'*)
+                echo "status ${WOOTC_QGA_CALL_TIMEOUT:-60}" >> "$CALLS"
+                printf '%s' "${STATUS_OUT:-}"
+                printf '%s' "${STATUS_ERR:-}" >&2
+                return "${STATUS_RC:-0}" ;;
+        esac
+    }
+}
+
+@test "a summary timeout adds what the engine says about the first boot" {
+    load_status
+    STATUS_OUT='{"state":"healthy","bootEvidence":{"verdict":"verified"}}' run native_proof_observe_return installed-boot-summary
+    [ "$status" -ne 0 ]
+    [ "${#lines[@]}" -eq 1 ]
+    [[ "$output" == "[FAIL]"*"timed out"*"InstalledBootSource controls: 0"*"polls missed"*"engine status now: verified"* ]]
+    [ "$(cat "$CALLS")" = "status 120" ]
+    grep -q healthy "$NATIVE_PROOF_DIR/status-at-timeout.txt"
+
+    STATUS_RC=1 STATUS_ERR=$'status: boot is unverified:\r\nwootc-test-123!' run native_proof_observe_return installed-boot-summary
+    [ "$status" -ne 0 ]
+    [ "${#lines[@]}" -eq 1 ]
+    [[ "$output" == "[FAIL]"*"InstalledBootSource controls: 0"*"exit 1"*"boot is unverified"* ]]
+    [[ "$output" != *wootc-test-123* ]]
+    grep -q 'exit code: 1' "$NATIVE_PROOF_DIR/status-at-timeout.txt"
+    grep -q 'boot is unverified' "$NATIVE_PROOF_DIR/status-at-timeout.txt"
+    run grep -r wootc-test-123 "$NATIVE_PROOF_DIR"
+    [ "$status" -ne 0 ]
+}
+
+@test "an engine status that is not a verified first boot is not called verified" {
+    load_status
+    STATUS_OUT='{"state":"absent"}' run native_proof_observe_return installed-boot-summary
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"exit 0"*absent* ]]
+    [[ "$output" != *"now: verified"* ]]
+}
+
+@test "an engine status that does not answer keeps the timeout message" {
+    load_status
+    local rc
+    for rc in 42 124; do
+        STATUS_RC=$rc run native_proof_observe_return installed-boot-summary
+        [ "$status" -ne 0 ]
+        [ "${#lines[@]}" -eq 1 ]
+        [[ "$output" == "[FAIL]"*"timed out"*"InstalledBootSource controls: 0"*"status did not answer"* ]]
+    done
+    # Nor can a directory that takes no file change the failure.
+    NATIVE_PROOF_DIR=/nonexistent/dir STATUS_RC=1 run native_proof_observe_return installed-boot-summary
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"[FAIL]"*"InstalledBootSource controls: 0"* ]]
+}
+
+@test "a timeout on another journey does not ask the engine" {
+    load_status
+    WAITS_ON=windows-return run native_proof_observe_return installed-boot-summary windows-return
+    [ "$status" -ne 0 ]
+    [[ "$output" == "[FAIL]"*"windows-return"* ]]
+    [ ! -s "$CALLS" ]
 }
 
 @test "a return timeout with a silent guest agent says so" {
@@ -414,10 +568,23 @@ load_report() {
     fail "last 100% $(printf 'x%.0s' {1..900})" 2>/dev/null
     run wootc_report_failure 1
     [ "$status" -eq 0 ]
-    [ "${#lines[@]}" -eq 2 ]
-    [[ "$output" == *"::error::"*"first failure: first cause"*3* ]]
+    [ "${#lines[@]}" -eq 3 ]
+    [[ "${lines[0]}" == "::error::"*"first failure: first cause"*3* ]]
+    [[ "${lines[1]}" == "::error::"*"2 of 3"*"second cause" ]]
     [[ "$output" == *"::error::"*"last 100%25 xxx"* ]]
     [ "${#output}" -lt 700 ]
+}
+
+@test "the failure report names at most five failures between the first and the last" {
+    local n
+    load_report
+    for n in 1 2 3 4 5 6 7 8 9; do fail "cause-$n 50%" 2>/dev/null; done
+    run wootc_report_failure 1
+    [ "$status" -eq 0 ]
+    [ "${#lines[@]}" -eq 7 ]
+    [[ "${lines[1]}" == "::error::"*"2 of 9"*"cause-2 50%25" ]]
+    [[ "${lines[5]}" == "::error::"*"6 of 9"*"cause-6 50%25" ]]
+    [[ "${lines[6]}" == "::error::"*"9 of 9"*"cause-9 50%25" ]]
 }
 
 @test "the failure report names a repeated or single failure once" {

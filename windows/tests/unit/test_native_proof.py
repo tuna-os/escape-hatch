@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -149,6 +150,121 @@ class NativeProducerTests(unittest.TestCase):
                     native.validate_summary(directory, record_path)
 
 
+class NativeSummaryCommandTests(unittest.TestCase):
+    """The harness reads the exit code and one stderr line of `summary`."""
+
+    def summary(self, change=None, journey='installed-boot-summary', record_change=None):
+        with tempfile.TemporaryDirectory() as name:
+            directory = Path(name)
+            fixture(directory)
+            facts = native.load(directory / 'installed-boot-observation.json')
+            record = dict(current=dict(kernel=facts['kernel'], bootId=facts['bootId'],
+                image={'sourceRef': facts['sourceImage']}, writtenAt=facts['capturedAt'],
+                bridge=dict(boundFolders=2, matchedUsers=1, bitlockerUnlocked=False)))
+            if record_change:
+                record_change(record)
+            native.save(directory / 'live-record.json', record)
+            if change:
+                path = directory / (journey if '.' in journey else journey + '.uia.json')
+                data = native.load(path)
+                change(data)
+                native.save(path, data)
+            result = subprocess.run([sys.executable, str(ROOT / 'tests/e2e/native-proof.py'), 'summary',
+                                     str(directory), str(directory / 'live-record.json')], capture_output=True, text=True)
+        if result.returncode:
+            self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
+            self.assertNotIn('Validated', result.stdout)
+        return result.returncode, result.stderr
+
+    @staticmethod
+    def control(data, control_id):
+        return next(control for control in data['controls'] if control['automationId'] == control_id)
+
+    def test_a_valid_summary_exits_0(self):
+        self.assertEqual(self.summary(), (0, ''))
+
+    def test_a_wrong_fact_names_control_expected_and_observed_and_exits_3(self):
+        code, error = self.summary(lambda data: self.control(data, 'InstalledBootKernel').update(value='6.99'))
+        self.assertEqual(code, 3)
+        for part in ('InstalledBootKernel', "'6.12'", "'6.99'"):
+            self.assertIn(part, error)
+        self.assertNotIn('InstalledBootSource', error)
+
+    def test_two_wrong_facts_are_both_named(self):
+        def change(data):
+            self.control(data, 'InstalledBootSource')['value'] = 'other:image'
+            self.control(data, 'InstalledBootId')['value'] = 'other-boot'
+        code, error = self.summary(change)
+        self.assertEqual(code, 3)
+        for part in ('InstalledBootSource', "'other:image'", 'InstalledBootId', "'other-boot'"):
+            self.assertIn(part, error)
+
+    def test_a_difference_that_is_only_white_space_can_be_seen(self):
+        code, error = self.summary(lambda data: self.control(data, 'InstalledBootKernel').update(value='6.12\r\n'))
+        self.assertEqual(code, 3)
+        self.assertIn("'6.12\\r\\n'", error)
+
+    def test_broken_evidence_exits_1_and_names_the_key(self):
+        def hide(data): self.control(data, 'InstalledBootKernel')['visible'] = False
+        def disable(data): self.control(data, 'InstalledBootKernel')['enabled'] = False
+        def double(data): data['controls'].append(dict(self.control(data, 'InstalledBootKernel')))
+        def remove(data): data['controls'].remove(self.control(data, 'InstalledBootKernel'))
+        def no_text(data): self.control(data, 'InstalledBootKernel')['value'] = None
+        summary, windows = 'installed-boot-summary', 'windows-current-observation.json'
+        cases = [
+            ('hidden', hide, summary, ('InstalledBootKernel', 'visible=False')),
+            ('disabled', disable, summary, ('InstalledBootKernel', 'enabled=False')),
+            ('duplicate', double, summary, ('InstalledBootKernel', 'matches=2')),
+            ('missing', remove, summary, ('InstalledBootKernel', 'matches=0')),
+            ('without text', no_text, summary, ('InstalledBootKernel', 'None')),
+            ('process', lambda data: data.update(processPath='C:\\other\\Wootc.Shell.exe'), summary,
+             ('processPath', "'C:\\other\\Wootc.Shell.exe'", "'C:\\Program Files\\test\\Wootc.Shell.exe'")),
+            ('attempt', lambda data: data.update(runAttempt=1), summary, ('runAttempt', '1', '2')),
+            ('no attempt', lambda data: data.pop('runAttempt'), summary, ('runAttempt', 'missing')),
+            ('frame', lambda data: data.update(framebufferSha256='0' * 64), summary + '.observation.json', ('framebufferSha256', '0' * 64)),
+            ('return', lambda data: self.control(data, 'WindowsReturnStatus').update(name='Not ready'), 'windows-return',
+             ('WindowsReturnStatus', "'Not ready'", "'Windows is ready'")),
+            ('old boot', lambda data: data.update(bootTime='2026-09-20T07:01:00Z'), windows,
+             ('bootTime', '2026-09-20T07:01:00Z', '2026-09-20T07:20:00Z')),
+        ]
+        for name, change, target, parts in cases:
+            with self.subTest(name=name):
+                code, error = self.summary(change, target)
+                self.assertEqual(code, 1)
+                for part in parts:
+                    self.assertIn(part, error)
+
+    def test_a_wrong_fact_in_broken_evidence_is_named_but_gives_no_product_verdict(self):
+        def change(data):
+            self.control(data, 'InstalledBootSource')['value'] = 'other:image'
+            data['sourceSha'] = 'f' * 40
+        code, error = self.summary(change)
+        self.assertEqual(code, 1)
+        for part in ('sourceSha', "'other:image'"):
+            self.assertIn(part, error)
+
+    def test_a_live_bridge_beyond_conversions_exits_1_and_names_the_key(self):
+        def change(record):
+            record['persisted'] = json.loads(json.dumps(record['current']))
+            record['current']['bridge']['matchedUsers'] = 7
+        code, error = self.summary(record_change=change)
+        self.assertEqual(code, 1)
+        self.assertIn('matchedUsers', error)
+        self.assertIn('7', error)
+
+    def test_a_missing_or_empty_linux_fact_exits_1(self):
+        for value in (None, ''):
+            with self.subTest(value=value):
+                code, _ = self.summary(record_change=lambda record: record['current'].update(kernel=value))
+                self.assertEqual(code, 1)
+
+    def test_a_missing_file_exits_1(self):
+        result = subprocess.run([sys.executable, str(ROOT / 'tests/e2e/native-proof.py'), 'summary', '/nonexistent', '/nonexistent'],
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
+
+
 PWSH = shutil.which('pwsh')
 
 
@@ -202,6 +318,93 @@ class ObserverForegroundTests(unittest.TestCase):
         self.assertNotIn('\n', text)
         self.assertNotIn('\r', text)
         self.assertLess(len(text), 220)
+
+
+@unittest.skipUnless(PWSH, 'pwsh not installed')
+class ObserverMissingControlTests(unittest.TestCase):
+    """What the return screen shows instead of the control that is missing."""
+
+    def describe(self, mode, controls, journey='installed-boot-summary', missing='InstalledBootSource', connection=None):
+        source = (ROOT / 'tests/e2e/native-proof-observer.ps1').read_text()
+        functions = re.findall(r'^function Get-(?:ConnectionText|MissingControlText)\b.*?^}', source, re.M | re.S)
+        self.assertEqual(len(functions), 2, 'the observer does not describe a missing control')
+        listed = ','.join("[ordered]@{automationId='%s';name='%s';enabled=$%s}" % control for control in controls)
+        if connection:  # (name, HelpText) of ConnectionStatus, the one control with a recorded HelpText
+            listed += ",[ordered]@{automationId='ConnectionStatus';name='%s';enabled=$true;helpText='%s'}" % connection
+        script = ("$ErrorActionPreference = 'Stop'\n" + '\n'.join(functions) + "\n$controls = New-Object Collections.Generic.List[object]\n"
+                  + f"foreach ($c in @({listed})) {{ $controls.Add($c) }}\n"
+                  + f"Get-MissingControlText '{mode}' '{journey}' '{missing}' $controls\nexit 0")
+        return subprocess.check_output([PWSH, '-NoProfile', '-Command', script], text=True).rstrip('\n')
+
+    ROUTE = ('StartupRoute', 'Manage the existing installation', 'true')
+
+    def test_the_three_states_can_be_told_apart(self):
+        closed = self.describe('return', [self.ROUTE, ('ReadInstallation', 'Read', 'true')])
+        unverified = self.describe('return', [self.ROUTE, ('ReadInstallation', 'Read', 'false'), ('ManageCardTitle', 'disk', 'true')])
+        partly = self.describe('return', [self.ROUTE, ('ManageCardTitle', 'disk', 'true'), ('ManageInstalledTitle', 'verified', 'true'),
+                                          ('ManageBootEvidence', 'evidence', 'true')])
+        for text, shown in ((closed, 'no no no enabled'), (unverified, 'yes no no disabled'), (partly, 'yes yes yes missing')):
+            card, installed, evidence, read = shown.split()
+            for part in (f'ManageCardTitle {card}', f'ManageInstalledTitle {installed}', f'ManageBootEvidence {evidence}', f'ReadInstallation {read}'):
+                self.assertIn(part, text)
+                self.assertLess(text.index(part), text.index('Manage the existing installation'))
+            self.assertIn('InstalledBootSource controls: 0', text)
+
+    def test_the_whole_state_is_one_line_under_the_harness_cut(self):
+        long = [('ManageCardTitle', 'disk', 'true'), ('ManageInstalledTitle', 'x', 'true'), ('ManageBootEvidence', 'x', 'true'),
+                ('ReadInstallation', 'Read', 'false'), self.ROUTE, ('MaintenanceStatus', 'failed\n' * 200, 'true')]
+        text = 'installed-boot-summary: ' + self.describe('return', long)
+        self.assertNotIn('\n', text)
+        self.assertLess(len(text), 300)
+        self.assertIn('ReadInstallation disabled', text)
+        self.assertIn('Manage the existing installation', text)
+
+    def test_other_modes_keep_their_text(self):
+        text = self.describe('continue', [self.ROUTE], 'first-boot-continue')
+        self.assertNotIn('ManageCardTitle', text)
+        self.assertIn('Manage the existing installation', text)
+
+    CONNECTING = 'Requesting administrator permission'
+    WAITING = [('ConnectEngine', 'Read startup status', 'false'),
+               ('StartupRoute', 'Startup status has not been read', 'true')]
+
+    def connecting(self, help_text, name=CONNECTING, mode='return', journey='installed-boot-summary'):
+        return self.describe(mode, self.WAITING, journey, 'ConnectEngine', (name, help_text))
+
+    def test_a_disabled_connect_button_names_the_connection_and_its_stage(self):
+        help_text = 'Stage:pipe-open; Failure:none; HResult:0; NativeCode:0; Engine:retained-running; Cleanup:none; PrimaryRpc:none; PrimaryStartup:none'
+        for mode, journey in (('return', 'installed-boot-summary'), ('continue', 'first-boot-continue')):
+            with self.subTest(mode=mode):
+                text = self.connecting(help_text, mode=mode, journey=journey)
+                self.assertTrue(text.startswith(
+                    f"ConnectEngine controls: 1, enabled: False; ConnectionStatus '{self.CONNECTING}', "
+                    'Stage:pipe-open; Failure:none; HResult:0; NativeCode:0; Engine:retained-running; app says: '), text)
+                self.assertIn('Startup status has not been read', text)
+                for word in ('Manage', 'ReadInstallation', 'Cleanup', 'PrimaryRpc'):
+                    self.assertNotIn(word, text)
+
+    def test_a_long_connection_text_stays_one_line_under_the_harness_cut(self):
+        help_text = 'Stage:rpc-lifecycle-response; Failure:' + 'failed\n' * 200 + '; Engine:exited:1; Cleanup:none'
+        text = 'installed-boot-summary: ' + self.connecting(help_text, 'Unavailable: ' + 'long\n' * 200)
+        self.assertNotIn('\n', text)
+        self.assertLess(len(text), 300)
+        # Only the failure and the name are cut, so the fields around them stay.
+        for part in ("ConnectionStatus 'Unavailable: ", 'Stage:rpc-lifecycle-response; Failure:failed', 'Engine:exited:1', 'app says: StartupRoute'):
+            self.assertIn(part, text)
+
+    def test_a_connection_without_help_text_says_stage_unknown(self):
+        self.assertIn(f"ConnectionStatus '{self.CONNECTING}', stage unknown", self.connecting(''))
+
+    def test_help_text_is_recorded_for_the_connection_status_only(self):
+        source = (ROOT / 'tests/e2e/native-proof-observer.ps1').read_text()
+        # The statements that build one control record, run on stand-in elements.
+        record = re.search(r'^            \$control = \[ordered\].*?(?=^            \$controls\.Add)', source, re.M | re.S)
+        script = ("$ErrorActionPreference = 'Stop'\n$rect = @{X=0;Y=0;Width=1;Height=1}\n"
+                  "foreach ($id in 'ConnectionStatus','ProductName') {\n"
+                  "$current = [pscustomobject]@{AutomationId=$id;Name='n';HelpText='Stage:hello';IsOffscreen=$false;IsEnabled=$true;"
+                  "ProcessId=1;ControlType=@{ProgrammaticName='t'}}\n" + record[0] + "\n\"$id=$($control.helpText)\" }\nexit 0")
+        output = subprocess.check_output([PWSH, '-NoProfile', '-Command', script], text=True).split()
+        self.assertEqual(output, ['ConnectionStatus=Stage:hello', 'ProductName='])
 
 
 @unittest.skipUnless(PWSH, 'pwsh not installed')

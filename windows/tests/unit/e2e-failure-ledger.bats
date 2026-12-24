@@ -71,6 +71,32 @@ setup() {
     grep -A 14 'if \[ -s "\$WOOTC_FAILURE_LEDGER" \]' "$E2E" | grep -q "exit 1"
 }
 
+@test "the final gate exits 1 and the last-failure annotation names a real failure" {
+    local gate
+    # The last ledger gate of the script, run as it is.
+    gate=$(awk '/^if \[ -s "\$WOOTC_FAILURE_LEDGER" \]; then$/{buf=""; on=1} on{buf=buf $0 "\n"} on&&/^fi$/{on=0; last=buf} END{printf "%s", last}' "$E2E")
+    [ -n "$gate" ]
+    fail "first real cause" 2>/dev/null
+    fail "last real cause" 2>/dev/null
+    export WOOTC_FAILURE_LEDGER WOOTC_RESULT_LEDGER RUN_ID
+    run bash -c 'set -Eeuo pipefail; RED=""; NC=""; YELLOW=""; IMAGE_REF=test:image
+        source "$1/results.sh"; source "$1/result-runner.sh"
+        trap '"'"'rc=$?; wootc_report_failure "$rc"; exit "$rc"'"'"' EXIT
+        eval "$2"; echo NOT-REACHED' _ "$REPO_ROOT/tests/e2e/lib" "$gate"
+    [ "$status" -eq 1 ]
+    [[ "$output" != *NOT-REACHED* ]]
+    [[ "$output" == *"TESTS FAILED"* ]]
+    # tools/release/matrix-evidence.py looks for this marker.
+    [[ "$output" == *"2 failure(s) were recorded during this run"* ]]
+    [[ "$output" == *"::error::"*"last failure (2 of 2): last real cause"* ]]
+    [ "$(wc -l < "$LEDGER")" -eq 2 ]
+    # An empty ledger does not stop at the gate.
+    : > "$LEDGER"
+    run bash -c 'eval "$1"; echo REACHED' _ "$gate"
+    [ "$status" -eq 0 ]
+    [ "$output" = REACHED ]
+}
+
 @test "the user-data check records a failure — it is the North Star assertion" {
     # It set PASSTHROUGH_OK=false, which nothing read. It must call fail() so
     # the ledger — which IS read — carries it.

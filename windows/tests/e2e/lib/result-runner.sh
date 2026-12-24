@@ -1,5 +1,6 @@
 # shellcheck shell=bash
 # Logging adapter: caller supplies run paths; this module starts no VM.
+WOOTC_SAFE_LOG="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/safe-log.py"
 wootc_report_abort() {
     local rc="$1" cmd="$2"
     # fail+exit sites have already printed their own reason.
@@ -15,6 +16,7 @@ wootc_report_abort() {
 wootc_report_failure() {
     local rc="${1:-1}" step="${WOOTC_LAST_STEP:-startup}"
     local first_failure="no failure ledger entry recorded" last_failure="" count=0 recorded=""
+    local entry first_entry="" number=0 shown=0
     [ "$rc" -ne 0 ] || return 0
     if [ -n "${WOOTC_FAILURE_LEDGER:-}" ] && [ -r "$WOOTC_FAILURE_LEDGER" ]; then
         IFS= read -r first_failure < "$WOOTC_FAILURE_LEDGER" || true
@@ -34,8 +36,19 @@ wootc_report_failure() {
     first_failure="${first_failure//$'\r'/'%0D'}"
     first_failure="${first_failure//$'\n'/'%0A'}"
     printf '::error::run-e2e.sh failed during %s; first failure: %s%s\n' "$step" "$first_failure" "$recorded"
-    # The first failure can hide a second cause (#223). It gets its own
-    # annotation; the runner reads commands from stderr too.
+    # The first failure can hide a second cause (#223). The next ones, at most
+    # five, and the last one get their own annotations; the runner reads
+    # commands from stderr too.
+    if [ "$count" -gt 2 ]; then
+        while [ "$shown" -lt 5 ] && IFS= read -r entry; do
+            number=$((number + 1))
+            [ "$number" -gt 1 ] || { first_entry="$entry"; continue; }
+            [ "$number" -lt "$count" ] || break
+            [ "$entry" != "$first_entry" ] && [ "$entry" != "$last_failure" ] || continue
+            shown=$((shown + 1))
+            printf '::error::run-e2e.sh failure (%s of %s): %s\n' "$number" "$count" "$(wootc_annotation_field "$entry")" >&2
+        done < "$WOOTC_FAILURE_LEDGER"
+    fi
     if [ -n "$last_failure" ]; then
         printf '::error::run-e2e.sh last failure (%s of %s): %s\n' "$count" "$count" "$(wootc_annotation_field "$last_failure")" >&2
     fi
@@ -57,6 +70,18 @@ wootc_msix_checklist_summary() {
 wootc_redact_fixture_password() {
     local pw="${STANDARD_USER_ADMIN_PASSWORD:-${WOOTC_E2E_ADMIN_PASSWORD:-wootc-test-123!}}"
     printf '%s' "${1//"$pw"/(removed)}"
+}
+
+# Raw diagnostic text on stdin becomes one short line without passwords. Text
+# that cannot be redacted is withheld.
+wootc_safe_reason() {
+    local text
+    text=$(python3 "$WOOTC_SAFE_LOG" 2>/dev/null) || { printf '(text withheld: redaction failed)'; return 0; }
+    text=$(wootc_redact_fixture_password "$text")
+    text=$(printf '%s' "$text" | tr -s '\r\n\t ' ' ')
+    text="${text# }"
+    text="${text% }"
+    printf '%s' "${text:0:300}"
 }
 
 # One free-text field for a ::warning:: line: no password, at most $2 (300)
