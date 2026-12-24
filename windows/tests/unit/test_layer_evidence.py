@@ -227,6 +227,78 @@ wootc_layer_deployer gui '' "$STARTED" "$STATE"
         self.assertEqual(self.rows()[-1]['assertionId'], 'layer-deployer')
         self.assertFalse(any(row.get('assertionId') == 'layer-windows-oem' for row in self.rows()))
 
+    ENGINE_ARMED = '''wootc_result_record "$WOOTC_RESULT_LEDGER" "$RUN_ID" assertion product engine-install-armed '' exited-0
+'''
+    GUI_INSTALLED = '''wootc_result_record "$WOOTC_RESULT_LEDGER" "$RUN_ID" assertion product gui-install '' receipt
+'''
+    RESET = 'wootc_layer_reset_observed\n'
+
+    def deployer(self, route, before, marker=''):
+        """One deployer handoff on fresh ledgers, after the steps in <before>."""
+        self.ledger.unlink(missing_ok=True)
+        self.failures.unlink(missing_ok=True)
+        return self.shell(before + 'wootc_layer_deployer "$ROUTE" "$MARKER" "$STARTED" "$STATE"\n',
+                          ROUTE=route, MARKER=marker)
+
+    def assertRejected(self, result, code, domain='infrastructure'):
+        self.assertNotEqual(result.returncode, 0)
+        lines = self.failures.read_text().splitlines()
+        self.assertEqual(len(lines), 1, lines)
+        self.assertRegex(lines[0], rf'\b{code}$')
+        failures = [row for row in self.rows() if row['kind'] == 'failure']
+        self.assertEqual([(row['domain'], row['assertionId']) for row in failures], [(domain, 'layer-deployer')])
+        self.assertIn(code, failures[0]['message'])
+
+    def test_engine_route_needs_the_current_engine_install(self):
+        result = self.deployer('engine', self.RESET + self.ENGINE_ARMED)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.rows()[-1]['kind'], self.rows()[-1]['assertionId']), ('assertion', 'layer-deployer'))
+        self.assertFalse(any(row.get('assertionId') == 'gui-install' for row in self.rows()))
+        for name, before, marker in (
+                ('no install', self.RESET, ''),
+                ('only the app window', self.RESET + self.GUI_INSTALLED, ''),
+                ('before the last reset', self.RESET + self.ENGINE_ARMED + self.RESET, ''),
+                ('no reset', self.ENGINE_ARMED, ''),
+                ('a marker', self.RESET + self.ENGINE_ARMED, 'current-run')):
+            with self.subTest(name):
+                self.assertRejected(self.deployer('engine', before, marker), 'no-current-handoff')
+
+    def test_the_other_routes_refuse_the_engine_install(self):
+        for route, marker in (('gui', ''), ('oem', 'current-run')):
+            with self.subTest(route):
+                self.assertRejected(self.deployer(route, self.RESET + self.ENGINE_ARMED, marker), 'no-current-handoff')
+
+    def test_a_rejected_handoff_names_a_fixed_reason_and_no_guest_data(self):
+        now = datetime.datetime.now(datetime.timezone.utc)
+        old = (now - datetime.timedelta(days=1)).isoformat()
+        secret = 'do-not-publish'
+        started = {'startedAt': self.began, 'image': 'image-ref'}
+        state = {'state': 'deployed', 'updatedBy': 'wootc-deployer', 'updatedAt': self.updated, 'error': secret}
+        for code, domain, new_started, new_state in (
+                ('image-mismatch', 'infrastructure', {**started, 'image': secret}, state),
+                ('stale-or-misordered-time', 'infrastructure', {**started, 'startedAt': old}, state),
+                ('stale-or-misordered-time', 'infrastructure', started, {**state, 'updatedAt': old}),
+                ('wrong-lifecycle-writer', 'infrastructure', started, {**state, 'updatedBy': secret}),
+                ('no-lifecycle-state', 'infrastructure', started, {**state, 'state': secret}),
+                ('lifecycle-failed', 'product', started, {**state, 'state': 'failed'}),
+                ('evidence-unreadable', 'infrastructure', {**started, 'startedAt': secret}, state),
+                ('evidence-unreadable', 'infrastructure', started, secret),
+                ('evidence-unreadable', 'infrastructure', None, state)):
+            with self.subTest(code=code, started=new_started, state=new_state):
+                self.started.write_text('' if new_started is None else json.dumps(new_started))
+                self.state.write_text(new_state if isinstance(new_state, str) else json.dumps(new_state))
+                result = self.deployer('engine', self.RESET + self.ENGINE_ARMED)
+                self.assertRejected(result, code, domain)
+                self.assertNotIn(secret, result.stdout + result.stderr + self.failures.read_text()
+                                 + self.ledger.read_text())
+
+    def test_a_validator_without_an_answer_is_still_named(self):
+        self.assertRejected(self.deployer('engine', self.RESET + self.ENGINE_ARMED
+                                          + 'python3() { echo do-not-publish; return 1; }\n'
+                                          + 'wootc_result_record() { command python3 "$LIB/results.py" record "$1" "$2"'
+                                          + ' --kind "$3" --domain "$4" --assertion "$5" --message "$7"; }\n'),
+                            'evidence-unreadable')
+
     def test_reset_invalidates_older_handoff(self):
         result = self.shell('''wootc_layer_reset_observed
 wootc_layer_oem "$RUN_ID"

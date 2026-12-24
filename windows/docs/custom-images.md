@@ -108,12 +108,13 @@ An image that the engine downloaded for an earlier install is not on this list.
   the registry. The move off `root.disk` also gets the tag. The app does not
   check these.
 - A full move of a Windows PC to a custom image is unproven until the E2E lane
-  below is green. In run 51400152722 the engine again refused the wrong signer
-  and the unsigned image, and the install of the signed image was armed. Then
-  the deployer stopped. The manifest of the test image does not have the
-  optional `mediaType` field, and the bundle check of the deployer rejected
-  such a manifest. This was reproduced outside the run. The check now accepts
-  it, but no run has confirmed the fix yet.
+  below is green. Run 51400152722 stopped in the deployer, because the manifest
+  of the test image does not have the optional `mediaType` field. Run
+  51482298935 got past the deployer stage. Then the test harness rejected its
+  own handoff: it expected a result that only the app window records. This was
+  reproduced outside the run. The harness now expects the result of the engine
+  command in this lane, but no run has confirmed this yet. No run has shown the
+  first Linux start.
 
 ## Test it end to end
 
