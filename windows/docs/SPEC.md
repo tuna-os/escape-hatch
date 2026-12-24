@@ -747,10 +747,17 @@ The deployer writes these into the fisherman recipe's `encryption`
 field. fisherman handles `luksFormat`, `luksOpen`, `cryptsetup`,
 and injects `rd.luks.name=<UUID>=root` into every BLS boot entry.
 
-The dracut `99wootc-boot` mount hook works transparently with LUKS:
-by the time the mount hook runs, systemd has already activated the
-LUKS volume (via `rd.luks.name` in the kernel cmdline), and the loop
-device exposes the decrypted block device.
+The deployer verifies that argument and the initramfs's
+`systemd-cryptsetup` before the reboot, and stops the install when one is
+missing.
+
+In Phase 2 the dracut `99wootc-boot` hook runs first: it mounts the Windows
+volume and attaches `root.disk` as a loop device. Only then does the LUKS
+container appear. systemd asks for the passphrase (`rd.luks.name` names the
+container) and opens it, and the root filesystem inside becomes visible. So
+the hook takes the locked container, not the root filesystem, as proof that
+the attach worked. A passphrase install waits 900 s for its root
+(`rd.timeout`), because a person has to type; every other install waits 120 s.
 
 For TPM2 modes on loop files: the TPM2 enrollment happens inside the
 deployer initramfs where `/dev/tpm0` is accessible. fisherman's

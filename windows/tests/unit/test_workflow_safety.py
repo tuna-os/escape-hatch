@@ -50,6 +50,18 @@ class WorkflowSafety(unittest.TestCase):
                 self.assertIn("${{ github.event.pull_request.number || (github.event_name == 'schedule' && github.ref) || github.run_id }}", concurrency)
                 self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", concurrency)
 
+    def test_a_queued_anticheat_dispatch_has_its_own_kvm_group(self):
+        # GitHub keeps one pending run per group, so a shared group drops the
+        # queued dispatch (#782). Only the walkthrough lane publishes Pages.
+        source = (WORKFLOWS / 'windows-e2e-kvm.yml').read_text()
+        concurrency = block(source, 'concurrency:')
+        self.assertIn(
+            "group: ${{ inputs.lane == 'walkthrough' && 'e2e-kvm-pages' "
+            "|| format('e2e-kvm-{0}', github.run_id) }}", concurrency)
+        self.assertIn('cancel-in-progress: false', concurrency)
+        # A job-level group would override this split for e2e or deploy-pages.
+        self.assertEqual(source.count('concurrency:'), 1)
+
     def test_write_permissions_are_scoped_to_publishing_and_retry(self):
         allowed = {'windows-release.yml': {'publish:'},
                    'windows-e2e-gui.yml': {'publish:'},
@@ -62,25 +74,6 @@ class WorkflowSafety(unittest.TestCase):
                 for job in re.findall(r'^([\w-]+:)$', jobs, re.M):
                     if job not in allowed.get(name, set()):
                         self.assertNotIn(': write', block(jobs, job))
-
-    def test_the_anticheat_lane_is_not_queued_with_the_walkthrough(self):
-        # A group holds one pending run: a newer dispatch cancels it, even
-        # with cancel-in-progress false (#780).
-        source = (WORKFLOWS / 'windows-e2e-kvm.yml').read_text()
-        concurrency = block(source, 'concurrency:')
-        self.assertIn('cancel-in-progress: false', concurrency)
-        group = re.search(r'^group: (.+)$', concurrency, re.M).group(1)
-
-        def group_of(lane):
-            # ==, && and || on these strings mean the same in Python.
-            return re.sub(r'\$\{\{(.*?)\}\}', lambda m: eval(
-                m[1].strip().replace('inputs.lane', repr(lane))
-                .replace('&&', 'and').replace('||', 'or')), group)
-
-        # deploy-pages has no group of its own, so the run's group serializes it.
-        self.assertEqual(group_of('walkthrough'), 'e2e-kvm-pages')
-        self.assertNotIn('concurrency:', block(source, 'jobs:'))
-        self.assertEqual(group_of('bazzite-anticheat'), 'e2e-kvm-bazzite-anticheat')
 
     def test_free_form_inputs_never_become_shell_source(self):
         sensitive = re.compile(r'\$\{\{[^}]*\b(?:inputs\.(?:image|tag|release_tag|fault_inject)|'
