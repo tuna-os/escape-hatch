@@ -161,6 +161,39 @@ gate starts it. No run exists yet (not run).
   `--mok-miss-first`, a recovery check or a base image build.
 - The VM has no NVIDIA GPU. A pass does not prove the NVIDIA driver.
 
+## 200 MiB EFI partition (#715)
+
+`--small-esp-refusal` proves that the engine refuses an image whose startup
+files do not fit on the EFI system partition (ESP). It is off by default. No
+schedule, matrix cell or release gate starts it. No run exists yet (not run).
+
+`WOOTC_E2E_GUI_FRONTEND=native ./run-e2e.sh --gui-install --small-esp-refusal ghcr.io/projectbluefin/dakota:stable`
+
+To run it in CI, dispatch `windows-e2e-nightly.yml` with
+`image=ghcr.io/projectbluefin/dakota:stable`, `gui_install=true`,
+`small_esp_refusal=true` and `use_base_image=false`.
+
+- The answer file gives Windows Setup a 200 MiB EFI partition. All other runs
+  keep 512 MiB. The run always does a full Windows install, because a base
+  image has the 512 MiB partition. The VM disk is at least 120 GB.
+- Windows must report a partition of 200 MiB, or the run stops as an
+  infrastructure failure.
+- `wootc-engine.exe install` downloads the image and must then stop in the
+  image step. The recorded error must name the image, the space it needs and
+  the space on the ESP. The harness measures that space itself, and the two
+  values must agree.
+- Snapshots from before and after must show no new `root.disk`, ESP file,
+  firmware entry or boot manager value. The downloaded image is expected.
+- If the download does not finish, the run cannot decide. That is an
+  infrastructure failure, not a pass.
+- The run ends there, without a restart. The required results are
+  `engine-install-package`, `small-esp-size`, `small-esp-refused` and
+  `small-esp-unchanged`. The records are the `small-esp*` files in
+  `engine-install/` in the run's artifact directory.
+- The option works only with that image and the native frontend. It exits with
+  code 2 for each option that cannot reach this proof
+  (`small_esp_options_valid` in `lib/small-esp-refusal.sh`).
+
 ## Easy Anti-Cheat v2 readiness (#112)
 
 `WOOTC_E2E_ANTICHEAT=1` runs `ujust check-anticheat` in the installed Bazzite
