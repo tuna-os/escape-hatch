@@ -76,7 +76,7 @@ existing `results.sh` / `results.py` authority. A fresh QGA
 
 Deployer attribution also needs the current run's reset result.
 It then needs the exact OEM `RunId` receipt or an existing authenticated `gui-install`
-assertion, plus the selected image and fresh, ordered deployer-started/lifecycle metadata.
+assertion (`engine-install-armed` in the engine-install lane, which opens no window), plus the selected image and fresh, ordered deployer-started/lifecycle metadata.
 An old receipt, a mismatch in image identity or a guest that responds cannot supply
 that attribution. Even valid attribution never satisfies deployed-system,
 Linux-boot, root-disk or user-data assertions; those retain their independent

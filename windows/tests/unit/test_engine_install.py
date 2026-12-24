@@ -581,6 +581,31 @@ GUI_FRONTEND="$FRONTEND"
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return [l for l in result.stdout.splitlines() if l.isupper() and ' ' not in l]
 
+    def handoff(self, gui, engine, readable='true'):
+        """The Phase 2 step's check of the deployer: which handoff it asks for."""
+        source = RUNNER.read_text()
+        start = source.index('_deployer_started="$ARTIFACT_DIR/')
+        block = source[start:source.index('\n_disk_path=', start)]
+        result = self.bash('''
+_phase2_root=C:
+qga_read() { case "$1" in *e2e-setup-complete.txt) echo "$RUN_ID" ;; *) "$READABLE" ;; esac; }
+capture_vm_diagnostics() { :; }
+wootc_layer_oem() { echo "OEM <$1>"; }
+wootc_layer_deployer() { echo "ROUTE $1 <$2>"; }
+wootc_layer_failure() { echo "LAYER_FAILURE $*"; }
+''' + f'GUI_INSTALL={gui}\n' + block, ENGINE_INSTALL=engine, READABLE=readable)
+        return result.returncode, result.stdout.splitlines()
+
+    def test_the_lane_asks_for_its_own_handoff_and_the_others_keep_theirs(self):
+        self.assertEqual(self.handoff('true', 'true'), (0, ['ROUTE engine <>']))
+        self.assertEqual(self.handoff('true', 'false'), (0, ['ROUTE gui <>']))
+        self.assertEqual(self.handoff('false', 'false'), (0, ['OEM <run-1>', 'ROUTE oem <run-1>']))
+
+    def test_unreadable_deployer_records_are_named_once(self):
+        code, lines = self.handoff('true', 'true', readable='false')
+        self.assertEqual(code, 1)
+        self.assertEqual([line.split()[0] for line in lines], ['LAYER_FAILURE'])
+
     def test_no_shell_is_opened_after_the_return_either(self):
         self.assertEqual(self.summary('true'), [])
 

@@ -4967,7 +4967,10 @@ _deployer_state="$ARTIFACT_DIR/deployer-lifecycle.json"
 if qga_read "${_phase2_root}\\wootc\\install\\deployer-started.json" > "$_deployer_started" \
     && qga_read "${_phase2_root}\\wootc\\state.json" > "$_deployer_state"; then
     if [ "$GUI_INSTALL" = true ]; then
-        wootc_layer_deployer gui '' "$_deployer_started" "$_deployer_state" || { capture_vm_diagnostics; exit 1; }
+        _deployer_route=gui
+        # No app window ran in this lane, so there is no gui-install to ask for.
+        if [ "$ENGINE_INSTALL" = true ]; then _deployer_route=engine; fi
+        wootc_layer_deployer "$_deployer_route" '' "$_deployer_started" "$_deployer_state" || { capture_vm_diagnostics; exit 1; }
     else
         if ! BARRIER_MARK=$(qga_read 'C:\OEM\e2e-setup-complete.txt' 2>/dev/null | tr -d '\r\n') \
             || [ "$BARRIER_MARK" != "$RUN_ID" ]; then
