@@ -5995,10 +5995,11 @@ if qga_call exec /usr/bin/python3 -c "$(cat "$SCRIPT_DIR/lib/firstboot_record_ch
         "$FIRSTBOOT_RECORD_FILE" 2>/dev/null || printf '%s' "$P2_FIRST_BOOT_ID")
     native_proof_capture_linux || { capture_vm_diagnostics; exit 1; }
 else
-    # The last line of the traceback names the field; the CI annotation shows
-    # only this message (#733).
-    FIRSTBOOT_RECORD_WHY=$(grep -v '^[[:space:]]*$' "$ARTIFACT_DIR/installed-linux-boot-check.stderr" | tail -n 1 | tr -d '\r' || true)
-    fail "Installed Linux first-boot record is absent, incomplete or differs from this boot: ${FIRSTBOOT_RECORD_WHY:-the check gave no reason}"
+    # The last line of the traceback names the field, the diagnostics above say
+    # why the product unit wrote no record; the ledger and the CI annotation
+    # show only this message (#604, #733).
+    FIRSTBOOT_RECORD_WHY=$(grep -v '^[[:space:]]*$' "$ARTIFACT_DIR/installed-linux-boot-check.stderr" 2>/dev/null | tail -n 1 | tr -d '\r' || true)
+    fail "Installed Linux first-boot record is absent, incomplete or differs from this boot$(wootc_firstboot_record_reason "$FIRSTBOOT_RECORD_WHY" "${FIRSTBOOT_DIAG:-}")"
     case "$FIRSTBOOT_RECORD_WHY" in
         *"wootc units failed: "*)
             # Say why the ESP sync refused, in an annotation of its own. Best
@@ -6016,7 +6017,7 @@ else
             printf '::error::ESP sync: %s\n' "$(wootc_annotation_field "$ESP_REFUSAL" 1500)"
             ;;
     esac
-    cat "$ARTIFACT_DIR/installed-linux-boot-check.stderr"
+    cat "$ARTIFACT_DIR/installed-linux-boot-check.stderr" || true
 fi
 
 # The data assertions above proved the bridge; now put it on camera while

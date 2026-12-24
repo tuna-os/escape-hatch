@@ -205,6 +205,44 @@ wootc_section_tail() {
         | sed -E 's/^\[ *[0-9.]+\] [^ ]+ //' | tail -n "$3" | wootc_join_lines "$3"; } || true
 }
 
+# Why the first-boot record check failed, as ": <reason>" on one line, or
+# nothing. $1 is the last line of the check's stderr, $2 is FIRSTBOOT_DIAG of
+# run-e2e.sh: the product unit's own result and error, and after a failed wootc
+# unit the last ESP sync error too. At most about 400 characters; a long $1
+# leaves room for the rest.
+wootc_firstboot_record_reason() {
+    local why unit max=400
+    why=$(wootc_clean_boot_text <<<"${1:-}") || true
+    unit=$(wootc_clean_boot_text <<<"${2:-}" | awk -v esp="$([[ "$why" != *"wootc units failed"* ]] || echo 1)" '
+        # The JSON files before a header can end without a newline.
+        /--- [^-].* ---$/ {
+            section = ($0 ~ /--- unit journal ---$/) ? "unit" : (($0 ~ /--- esp-sync unit .*---$/) ? "esp" : "other")
+            next
+        }
+        section == "" && /^Result=/ && $0 != "Result=success" { result = $0 }
+        section != "unit" && section != "esp" { next }
+        / systemd\[[0-9]+\]: / { next }
+        # Without the time, host and process that journalctl puts first.
+        { if (match($0, /\[[0-9]+\]: /)) $0 = substr($0, RSTART + RLENGTH) }
+        section == "unit" && (/^first-boot (evidence unavailable|summary refused): / ||
+                              /^[A-Za-z_][A-Za-z_.]*(Error|Exception|Expired)(:|$)/) { error = $0; at = NR; next }
+        # The ERROR line right after an exception only says that there was one.
+        section == "unit" && /\[wootc-firstboot\] ERROR/ && !(at && NR == at + 1) { error = $0 }
+        section == "esp" && /refusing refresh: / { refusal = $0 }
+        section == "esp" && /NOT refreshed|[Ee]rror|ERROR|[Cc]annot |missing |failed/ { other = $0 }
+        END {
+            if (result != "") out = "wootc-firstboot-evidence.service " result
+            if (error != "") out = out (out == "" ? "" : "; ") substr(error, 1, 160)
+            if (refusal == "") refusal = other
+            if (esp && refusal != "") out = out (out == "" ? "" : "; ") substr(refusal, 1, 160)
+            print substr(out, 1, 240)
+        }') || true
+    [ -z "$unit" ] || max=$((max - ${#unit} - 2))
+    [ "${#why}" -le "$max" ] || why="${why:0:max-3}..."
+    why+="${why:+${unit:+; }}$unit"
+    printf '%s' "${why:+: $why}"
+}
+
 # Field $2 of the GUI drive report $1, as an annotation field.
 wootc_drive_report_field() {
     local value="<no report>"
