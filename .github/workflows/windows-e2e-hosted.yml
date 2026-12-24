@@ -1238,6 +1238,8 @@ jobs:
             /tmp/evidence/*/results.jsonl
             /tmp/evidence/*/msix-usb-evidence.txt
             /tmp/evidence/msix-package-version.txt
+            /tmp/evidence/*/msix-usb-boot/screen.png
+            /tmp/evidence/*/msix-usb-boot/screen.ppm
           retention-days: 90
           if-no-files-found: warn
 

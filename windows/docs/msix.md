@@ -130,7 +130,8 @@ with its number. Item 8 runs only when the input `update_check` is on.
 In CI, read the results in the small artifact
 `msix-results-<case>-<run id>-<attempt>`. It has `msix-checklist.txt`,
 `results.jsonl`, the installed package identity with its version and, with
-`usb_write`, the USB write evidence.
+`usb_write`, the USB write evidence and the picture of the screen of the
+second VM (`screen.png`, or `screen.ppm` when the conversion fails).
 The code is `tests/e2e/lib/msix.sh`. The nightly and the
 release gate do not call it. With `usb_write` on, the workflow can also do
 the write of item 6 on a virtual USB disk, and then start a second VM from
