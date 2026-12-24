@@ -93,6 +93,21 @@ var blobRetryPause = 2 * time.Second
 // download has no limit on its total time. Tests shorten it.
 var ociStallLimit = time.Minute
 
+// withinStallLimit gives one token or manifest request, its body included,
+// ociStallLimit to finish. A request that runs into this limit gets an error
+// that does not wrap context.DeadlineExceeded: the migration diagnostics take
+// that for a cancel. The caller's own cancel or deadline passes through.
+func withinStallLimit(ctx context.Context, what string, request func(context.Context) error) error {
+	limit := ociStallLimit
+	limited, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	err := request(limited)
+	if err != nil && ctx.Err() == nil && limited.Err() == context.DeadlineExceeded {
+		return fmt.Errorf("%s: no complete answer from the registry within %s", what, limit)
+	}
+	return err
+}
+
 // httpStatusError is a registry answer other than 200.
 type httpStatusError struct {
 	path string
@@ -133,16 +148,19 @@ type ociPuller struct {
 // WWW-Authenticate header naming the token endpoint; a GET there returns a
 // pull-scoped anonymous token. Public images need nothing more.
 func (p *ociPuller) authorize(ctx context.Context) error {
-	probeCtx, cancelProbe := context.WithTimeout(ctx, ociStallLimit)
-	defer cancelProbe()
-	req, err := http.NewRequestWithContext(probeCtx, "GET", "https://"+p.host+"/v2/", nil)
+	var resp *http.Response
+	err := withinStallLimit(ctx, "GET /v2/", func(ctx context.Context) error {
+		req, err := http.NewRequestWithContext(ctx, "GET", "https://"+p.host+"/v2/", nil)
+		if err != nil {
+			return err
+		}
+		resp, err = p.client.Do(req)
+		return err
+	})
 	if err != nil {
 		return err
 	}
-	resp, err := p.client.Do(req)
-	if err != nil {
-		return err
-	}
+	// Only the status and the headers are read.
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusUnauthorized {
 		return nil // open registry, no token needed
@@ -162,9 +180,14 @@ func (p *ociPuller) authorize(ctx context.Context) error {
 	}
 	tokURL := params["realm"] + "?service=" + params["service"] +
 		"&scope=repository:" + p.repo + ":pull"
-	tokCtx, cancelToken := context.WithTimeout(ctx, ociStallLimit)
-	defer cancelToken()
-	treq, err := http.NewRequestWithContext(tokCtx, "GET", tokURL, nil)
+	return withinStallLimit(ctx, "registry token", func(ctx context.Context) error {
+		return p.fetchToken(ctx, tokURL, params["realm"])
+	})
+}
+
+// fetchToken gets the anonymous token from the registry's token endpoint.
+func (p *ociPuller) fetchToken(ctx context.Context, tokURL, realm string) error {
+	treq, err := http.NewRequestWithContext(ctx, "GET", tokURL, nil)
 	if err != nil {
 		return err
 	}
@@ -174,7 +197,7 @@ func (p *ociPuller) authorize(ctx context.Context) error {
 	}
 	defer tresp.Body.Close()
 	if tresp.StatusCode != http.StatusOK {
-		return fmt.Errorf("registry token: HTTP %d from %s", tresp.StatusCode, params["realm"])
+		return fmt.Errorf("registry token: HTTP %d from %s", tresp.StatusCode, realm)
 	}
 	var tok struct {
 		Token       string `json:"token"`
@@ -215,15 +238,20 @@ func (p *ociPuller) get(ctx context.Context, path, accept string) (*http.Respons
 }
 
 // readManifest reads one manifest or index, within ociStallLimit.
-func (p *ociPuller) readManifest(ctx context.Context, ref string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, ociStallLimit)
-	defer cancel()
-	resp, err := p.get(ctx, "manifests/"+ref, manifestAccepts)
+func (p *ociPuller) readManifest(ctx context.Context, ref string) (raw []byte, err error) {
+	err = withinStallLimit(ctx, "manifest "+ref, func(ctx context.Context) error {
+		resp, err := p.get(ctx, "manifests/"+ref, manifestAccepts)
+		if err != nil {
+			return err
+		}
+		defer resp.Body.Close()
+		raw, err = io.ReadAll(io.LimitReader(resp.Body, 32<<20))
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
-	return io.ReadAll(io.LimitReader(resp.Body, 32<<20))
+	return raw, nil
 }
 
 // fetchManifest returns the platform manifest's raw bytes and digest,

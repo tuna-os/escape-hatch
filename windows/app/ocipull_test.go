@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -251,7 +252,7 @@ type blobRegistry struct {
 	// release ends the handlers that stall, when the test is over.
 	release chan struct{}
 
-	requests, tokens int
+	requests, tokens atomic.Int32
 }
 
 func newBlobRegistry(t *testing.T) *blobRegistry {
@@ -291,19 +292,19 @@ func newBlobRegistry(t *testing.T) *blobRegistry {
 			w.Header().Set("Www-Authenticate", `Bearer realm="`+srv.URL+`/token",service="test"`)
 			w.WriteHeader(http.StatusUnauthorized)
 		case req.URL.Path == "/token":
-			r.tokens++
-			json.NewEncoder(w).Encode(map[string]string{"token": "tok" + strconv.Itoa(r.tokens)})
+			n := r.tokens.Add(1)
+			json.NewEncoder(w).Encode(map[string]string{"token": "tok" + strconv.Itoa(int(n))})
 		case strings.Contains(req.URL.Path, "/manifests/"):
 			w.Write(manifest)
 		case strings.HasSuffix(req.URL.Path, digestOf(config)):
 			w.Write(config)
 		default:
-			r.requests++
+			n := r.requests.Add(1)
 			if r.authorized != nil && !r.authorized(token) {
 				w.WriteHeader(http.StatusUnauthorized)
 				return
 			}
-			r.respond(w, r.requests)
+			r.respond(w, int(n))
 		}
 	}))
 	t.Cleanup(srv.Close)
@@ -371,8 +372,8 @@ func TestBlobDownloadSurvivesOneNetworkFault(t *testing.T) {
 			if done != r.total {
 				t.Errorf("progress ended at %d, want %d", done, r.total)
 			}
-			if r.requests != 2 {
-				t.Errorf("layer requested %d times, want 2", r.requests)
+			if r.requests.Load() != 2 {
+				t.Errorf("layer requested %d times, want 2", r.requests.Load())
 			}
 		})
 	}
@@ -385,12 +386,13 @@ func TestBlobDownloadStopsAfterThreeAttempts(t *testing.T) {
 		"HTTP 503": func(w http.ResponseWriter, _ int) { w.WriteHeader(http.StatusServiceUnavailable) },
 	} {
 		t.Run(name, func(t *testing.T) {
-			r.requests, r.respond = 0, respond
+			r.requests.Store(0)
+			r.respond = respond
 			if _, err := r.pull(t, context.Background()); err == nil {
 				t.Fatal("pull succeeded without the layer")
 			}
-			if r.requests != 3 {
-				t.Errorf("layer requested %d times, want 3", r.requests)
+			if r.requests.Load() != 3 {
+				t.Errorf("layer requested %d times, want 3", r.requests.Load())
 			}
 		})
 	}
@@ -406,7 +408,8 @@ func TestBlobDownloadDoesNotRepeatAFinalAnswer(t *testing.T) {
 		"HTTP 403": func(w http.ResponseWriter, _ int) { w.WriteHeader(http.StatusForbidden) },
 	} {
 		t.Run(name, func(t *testing.T) {
-			r.requests, r.respond = 0, respond
+			r.requests.Store(0)
+			r.respond = respond
 			_, err := r.pull(t, context.Background())
 			if err == nil {
 				t.Fatal("pull succeeded without the layer")
@@ -414,8 +417,8 @@ func TestBlobDownloadDoesNotRepeatAFinalAnswer(t *testing.T) {
 			if name == "wrong bytes" && !strings.Contains(err.Error(), "refusing") {
 				t.Errorf("err = %v, want the digest refusal", err)
 			}
-			if r.requests != 1 {
-				t.Errorf("layer requested %d times, want 1", r.requests)
+			if r.requests.Load() != 1 {
+				t.Errorf("layer requested %d times, want 1", r.requests.Load())
 			}
 		})
 	}
@@ -431,8 +434,8 @@ func TestBlobDownloadDoesNotRepeatALocalFileError(t *testing.T) {
 	if err := p.writeBlob(context.Background(), missing, d, func(int64) {}); !os.IsNotExist(err) {
 		t.Fatalf("err = %v, want the missing directory", err)
 	}
-	if r.requests != 1 {
-		t.Errorf("layer requested %d times, want 1", r.requests)
+	if r.requests.Load() != 1 {
+		t.Errorf("layer requested %d times, want 1", r.requests.Load())
 	}
 }
 
@@ -444,17 +447,18 @@ func TestBlobDownloadRenewsAnExpiredTokenOnce(t *testing.T) {
 	if done, err := r.pull(t, context.Background()); err != nil || done != r.total {
 		t.Fatalf("pull with an expired token: %d of %d, %v", done, r.total, err)
 	}
-	if r.requests != 2 || r.tokens != 2 {
-		t.Errorf("%d layer requests and %d tokens, want 2 and 2", r.requests, r.tokens)
+	if r.requests.Load() != 2 || r.tokens.Load() != 2 {
+		t.Errorf("%d layer requests and %d tokens, want 2 and 2", r.requests.Load(), r.tokens.Load())
 	}
 
-	r.requests, r.tokens = 0, 0
+	r.requests.Store(0)
+	r.tokens.Store(0)
 	r.authorized = func(string) bool { return false }
 	if _, err := r.pull(t, context.Background()); err == nil {
 		t.Fatal("pull succeeded without access")
 	}
-	if r.requests != 2 || r.tokens != 2 {
-		t.Errorf("%d layer requests and %d tokens, want 2 and 2", r.requests, r.tokens)
+	if r.requests.Load() != 2 || r.tokens.Load() != 2 {
+		t.Errorf("%d layer requests and %d tokens, want 2 and 2", r.requests.Load(), r.tokens.Load())
 	}
 }
 
@@ -473,8 +477,8 @@ func TestBlobDownloadStopsAtOnceWhenCancelled(t *testing.T) {
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("err = %v, want context.Canceled", err)
 	}
-	if r.requests != 1 || time.Since(start) > time.Minute {
-		t.Errorf("layer requested %d times in %s, want once and no pause", r.requests, time.Since(start))
+	if r.requests.Load() != 1 || time.Since(start) > time.Minute {
+		t.Errorf("layer requested %d times in %s, want once and no pause", r.requests.Load(), time.Since(start))
 	}
 }
 
@@ -521,8 +525,8 @@ func TestBlobDownloadRetriesAStalledAttempt(t *testing.T) {
 			if err != nil {
 				t.Fatalf("pull: %v", err)
 			}
-			if done != r.total || r.requests != 2 {
-				t.Errorf("progress %d of %d after %d requests, want all after 2", done, r.total, r.requests)
+			if done != r.total || r.requests.Load() != 2 {
+				t.Errorf("progress %d of %d after %d requests, want all after 2", done, r.total, r.requests.Load())
 			}
 		})
 	}
@@ -548,8 +552,8 @@ func TestBlobDownloadFromASilentRegistryEnds(t *testing.T) {
 			if errors.Is(err, context.Canceled) {
 				t.Errorf("err = %v reads as a cancel", err)
 			}
-			if r.requests != blobAttempts {
-				t.Errorf("layer requested %d times, want %d", r.requests, blobAttempts)
+			if r.requests.Load() != blobAttempts {
+				t.Errorf("layer requested %d times, want %d", r.requests.Load(), blobAttempts)
 			}
 		})
 	}
@@ -567,11 +571,46 @@ func TestTokenAndManifestRequestsHaveATimeLimit(t *testing.T) {
 				shortStallLimit(t, 200*time.Millisecond)
 				r.silent, r.silentBody = path, silentBody
 				ctx := deadline(t)
-				if _, err := r.pull(t, ctx); err == nil {
-					t.Fatal("pull succeeded")
-				}
+				_, err := r.pull(t, ctx)
 				if ctx.Err() != nil {
 					t.Fatal("the request had no time limit of its own")
+				}
+				if err == nil {
+					t.Fatal("pull succeeded")
+				}
+				// The migration diagnostics take either one for a cancel.
+				if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+					t.Errorf("err = %v reads as a cancel", err)
+				}
+			})
+		}
+	}
+}
+
+func TestCallerEndsASilentTokenOrManifestRequest(t *testing.T) {
+	ends := map[string]struct {
+		want    error
+		context func() (context.Context, context.CancelFunc)
+	}{
+		"cancel": {context.Canceled, func() (context.Context, context.CancelFunc) {
+			ctx, cancel := context.WithCancel(context.Background())
+			time.AfterFunc(100*time.Millisecond, cancel)
+			return ctx, cancel
+		}},
+		"deadline": {context.DeadlineExceeded, func() (context.Context, context.CancelFunc) {
+			return context.WithTimeout(context.Background(), 100*time.Millisecond)
+		}},
+	}
+	for _, path := range []string{"/v2/", "/token", "/manifests/"} {
+		for name, end := range ends {
+			t.Run(strings.Trim(path, "/")+" "+name, func(t *testing.T) {
+				r := newBlobRegistry(t)
+				shortStallLimit(t, 10*time.Second)
+				r.silent = path
+				ctx, cancel := end.context()
+				defer cancel()
+				if _, err := r.pull(t, ctx); !errors.Is(err, end.want) {
+					t.Errorf("err = %v, want %v", err, end.want)
 				}
 			})
 		}
@@ -593,8 +632,8 @@ func TestSlowBlobDownloadIsNotAStall(t *testing.T) {
 	}
 	start := time.Now()
 	done, err := r.pull(t, deadline(t))
-	if err != nil || done != r.total || r.requests != 1 {
-		t.Fatalf("slow pull: %d of %d after %d requests, %v", done, r.total, r.requests, err)
+	if err != nil || done != r.total || r.requests.Load() != 1 {
+		t.Fatalf("slow pull: %d of %d after %d requests, %v", done, r.total, r.requests.Load(), err)
 	}
 	if took := time.Since(start); took <= ociStallLimit {
 		t.Fatalf("took %s, not longer than the stall limit: this proves nothing", took)
@@ -614,7 +653,7 @@ func TestBlobDownloadCancelDuringAStall(t *testing.T) {
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("err = %v, want context.Canceled", err)
 	}
-	if r.requests != 1 || time.Since(start) > 10*time.Second {
-		t.Errorf("layer requested %d times in %s, want once and at once", r.requests, time.Since(start))
+	if r.requests.Load() != 1 || time.Since(start) > 10*time.Second {
+		t.Errorf("layer requested %d times in %s, want once and at once", r.requests.Load(), time.Since(start))
 	}
 }
