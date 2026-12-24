@@ -35,5 +35,5 @@ To ensure strict parity between the running kernel and the sealed /usr/lib/modul
 
 ## 3. Progress
 
-- **Secure Boot off (#717)**: `wootc-cfs-boot` adds one extra, non-default menu entry that boots the default Phase 2 deployment with its own kernel. It is experimental and has not been run in a VM or on an NVIDIA PC.
+- **Secure Boot off (#717)**: `wootc-cfs-boot` adds one extra, non-default menu entry that boots the default Phase 2 deployment with its own kernel. It is experimental and its boot is unproven. VM run 51630944388 got to the own-kernel boot check, and the check failed: the kernel file was `deployer-vmlinuz`, not the image's own. The cause is not known. No run on an NVIDIA PC exists (not run).
 - **Still open**: the signed path of section 1. With Secure Boot on or unknown, every entry still boots the deployer's kernel. The native ("Replace Windows") entries do so in all cases.
