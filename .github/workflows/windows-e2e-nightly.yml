@@ -37,6 +37,7 @@ on:
       mok_miss_first: { description: 'Let the first MokManager countdown run out, then recover: through the app on an image whose kernel needs the key (bazzite, #286), from Linux on a Fedora-signed kernel (bluefin, aurora); needs a catalog mokEnroll image', type: boolean, default: false }
       standard_user: { description: 'Install from a standard account; the harness types the administrator password at each UAC prompt; needs gui_install', type: boolean, default: false }
       luks_passphrase: { description: 'Install with a disk passphrase; the harness types it at the unlock prompt and checks that the root is on LUKS (#604); needs gui_install', type: boolean, default: false }
+      small_esp_refusal: { description: 'Prove on a 200 MiB EFI partition that the engine refuses an image whose startup files do not fit, with nothing changed (#715); needs gui_install=true, image=ghcr.io/projectbluefin/dakota:stable and use_base_image=false', type: boolean, default: false }
       engine_install: { description: 'Install a custom image with the engine command, without the app window (#212); needs gui_install=true and an image that the catalog does not list: ghcr.io/hanthor/bst-template-test:latest', type: boolean, default: false }
 
 permissions:
@@ -79,4 +80,5 @@ jobs:
       mok_miss_first: ${{ github.event.inputs.mok_miss_first == 'true' }}
       standard_user: ${{ github.event.inputs.standard_user == 'true' || github.event.schedule == '3 10 * * 4' }}
       luks_passphrase: ${{ github.event.inputs.luks_passphrase == 'true' }}
+      small_esp_refusal: ${{ github.event.inputs.small_esp_refusal == 'true' }}
       engine_install: ${{ github.event.inputs.engine_install == 'true' }}

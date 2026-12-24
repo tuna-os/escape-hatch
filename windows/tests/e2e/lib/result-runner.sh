@@ -95,7 +95,7 @@ wootc_join_lines() {
     printf '%s' "$out"
 }
 
-# The four functions below only describe a failure. They give no verdict and
+# The functions below only describe a failure. They give no verdict and
 # always return 0, so that they cannot hide it under set -e and the ERR trap.
 
 # The first distinct lines of the boot output $1 that match the pattern $2, as
@@ -107,6 +107,14 @@ wootc_boot_fatal_summary() {
     text=$(wootc_serial_matches "$1" "$2")
     part=$(grep -oiE -- ".{0,60}($2).*" <<<"$text" || true)
     wootc_join_lines 3 <<<"${part:-$text}" || true
+}
+
+# The first line of the serial output $1 that matches the pattern $2 (with its
+# case), readable and at most 300 characters. Empty when there is none.
+wootc_first_serial_match() {
+    local line
+    line=$({ grep -aE -m1 -- "$2" <<<"$1" || true; } | wootc_clean_boot_text) || true
+    printf '%s' "${line:0:300}"
 }
 
 # Every line of the boot output $1 that matches the pattern $2, readable.

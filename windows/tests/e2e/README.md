@@ -161,6 +161,39 @@ gate starts it. No run exists yet (not run).
   `--mok-miss-first`, a recovery check or a base image build.
 - The VM has no NVIDIA GPU. A pass does not prove the NVIDIA driver.
 
+## 200 MiB EFI partition (#715)
+
+`--small-esp-refusal` proves that the engine refuses an image whose startup
+files do not fit on the EFI system partition (ESP). It is off by default. No
+schedule, matrix cell or release gate starts it. No run exists yet (not run).
+
+`WOOTC_E2E_GUI_FRONTEND=native ./run-e2e.sh --gui-install --small-esp-refusal ghcr.io/projectbluefin/dakota:stable`
+
+To run it in CI, dispatch `windows-e2e-nightly.yml` with
+`image=ghcr.io/projectbluefin/dakota:stable`, `gui_install=true`,
+`small_esp_refusal=true` and `use_base_image=false`.
+
+- The answer file gives Windows Setup a 200 MiB EFI partition. All other runs
+  keep 512 MiB. The run always does a full Windows install, because a base
+  image has the 512 MiB partition. The VM disk is at least 120 GB.
+- Windows must report a partition of 200 MiB, or the run stops as an
+  infrastructure failure.
+- `wootc-engine.exe install` downloads the image and must then stop in the
+  image step. The recorded error must name the image, the space it needs and
+  the space on the ESP. The harness measures that space itself, and the two
+  values must agree.
+- Snapshots from before and after must show no new `root.disk`, ESP file,
+  firmware entry or boot manager value. The downloaded image is expected.
+- If the download does not finish, the run cannot decide. That is an
+  infrastructure failure, not a pass.
+- The run ends there, without a restart. The required results are
+  `engine-install-package`, `small-esp-size`, `small-esp-refused` and
+  `small-esp-unchanged`. The records are the `small-esp*` files in
+  `engine-install/` in the run's artifact directory.
+- The option works only with that image and the native frontend. It exits with
+  code 2 for each option that cannot reach this proof
+  (`small_esp_options_valid` in `lib/small-esp-refusal.sh`).
+
 ## Easy Anti-Cheat v2 readiness (#112)
 
 `WOOTC_E2E_ANTICHEAT=1` runs `ujust check-anticheat` in the installed Bazzite
@@ -186,8 +219,17 @@ on both boots can mean that the menu on the Windows ESP is stale.
   not the exit status.
 - A failed requirement does not fail the run. It is a warning that names the
   requirement. File each one as its own issue.
-- `compose.yml` gives the VM no virtual IOMMU, so expect the IOMMU check to
-  fail here on any install. A failure of that check says nothing about the app.
+- Only this check gives the VM a virtual IOMMU (`virtio-iommu-pci`, #734). The
+  `iommu=` line of the record lists what the guest kernel uses. With
+  `iommu=none`, a failure of the IOMMU check says nothing about the install.
+- With an IOMMU, expect that check to fail on a stock install because
+  `iommu.passthrough=0` and `intel_iommu=on` are not on the command line.
+  Run 51444744706 (2026-12-23) measured this with `iommu=0000:00:07.0`: "EAC
+  needs iommu.passthrough=0 and intel_iommu=on on the kernel command line".
+  Run 51341273492, without the device, said "Enable VT-d in your BIOS".
+- The device is not `intel-iommu`, because Bazzite's kernel leaves that one off
+  until the command line has `intel_iommu=on`. The check would then still say
+  "Enable VT-d in your BIOS".
 - The check needs kernel arguments that Bazzite does not set by default
   (`ujust check-anticheat --set-kargs`). This lane does not set them.
 

@@ -291,6 +291,40 @@ class WorkflowSafety(unittest.TestCase):
             self.assertIn(line, job)
         self.assertNotIn(': write', job)
 
+    def e2e_qemu_arguments(self, **env):
+        """The ARGUMENTS that compose.yml gives QEMU, after run-e2e.sh's own choice."""
+        harness = (ROOT / 'tests/e2e/run-e2e.sh').read_text()
+        start = harness.index('export WOOTC_E2E_VIOMMU=')
+        choice = harness[start:harness.index('\nfi\n', start) + 4]
+        compose = (ROOT / 'tests/e2e/compose.yml').read_text()
+        arguments = ' '.join(block(compose, 'ARGUMENTS: >-').split())
+        result = subprocess.run(
+            ['bash', '-euc', choice + 'exec bash -uc "$1"', '-', f'printf %s "{arguments}"'],
+            env={'PATH': os.environ['PATH'], **env}, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.split()
+
+    def test_only_the_anticheat_lane_has_a_virtual_iommu(self):
+        plain = self.e2e_qemu_arguments()
+        self.assertIn('virtserialport,chardev=qga0,name=org.qemu.guest_agent.0', plain)
+        self.assertNotIn('iommu', ' '.join(plain))
+        # Neither the off switch nor a stray setting adds one.
+        self.assertEqual(self.e2e_qemu_arguments(WOOTC_E2E_ANTICHEAT='0', WOOTC_E2E_VIOMMU='-device x-iommu'), plain)
+        # Last, so that the other devices keep their PCI slots. virtio-iommu:
+        # Bazzite's kernel leaves intel-iommu off without intel_iommu=on.
+        self.assertEqual(self.e2e_qemu_arguments(WOOTC_E2E_ANTICHEAT='1'),
+                         [*plain, '-device', 'virtio-iommu-pci,bus=pcie.0'])
+
+        hosted = (WORKFLOWS / 'windows-e2e-hosted.yml').read_text()
+        self.assertIn("WOOTC_E2E_ANTICHEAT: ${{ inputs.anticheat_check && '1' || '0' }}", hosted)
+        self.assertIn('anticheat_check: { type: boolean, default: false }', hosted)
+        lanes = [(path.name, name) for path in sorted(WORKFLOWS.glob('*.yml'))
+                 for source in [path.read_text()] if '\njobs:' in source
+                 for jobs in [block(source, 'jobs:')]
+                 for name in re.findall(r'^([\w-]+:)', jobs, re.M)
+                 if re.search(r'^ +anticheat_check: (?!false\b)', block(jobs, name), re.M)]
+        self.assertEqual(lanes, [('windows-e2e-kvm.yml', 'bazzite-anticheat:')])
+
     def test_every_hosted_e2e_caller_grants_the_same_read_scopes(self):
         # A job's own permissions block replaces the workflow's, so a scope it
         # does not list is lost, and the called workflow cannot add it back.

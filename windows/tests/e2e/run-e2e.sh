@@ -134,6 +134,9 @@ STANDARD_USER=false
 # see lib/luks-passphrase.sh. The directive builder reads the variable.
 LUKS_INSTALL=false
 [ "${WOOTC_E2E_LUKS_PASSPHRASE_INSTALL:-0}" = 1 ] && LUKS_INSTALL=true
+# Prove that an image is refused whose startup files do not fit on a 200 MiB
+# ESP (#715): see lib/small-esp-refusal.sh.
+SMALL_ESP_REFUSAL=false
 # Windows-Style Mode of the GUI directive (on|off) and the first Windows
 # language that seed-profile.ps1 sets. With the mode off the engine writes no
 # slurp.json, so locale.json decides the language and keyboard (#665).
@@ -170,6 +173,7 @@ for arg in "$@"; do
         --msix-usb-write) MSIX_USB_WRITE=true ;;  # checklist item 6 on a virtual USB disk; needs --msix-package
         --standard-user) STANDARD_USER=true ;;  # install from a standard account; type the admin password at UAC
         --luks-passphrase) LUKS_INSTALL=true ;;  # #604: install with a disk passphrase; type it at Phase 2's prompt
+        --small-esp-refusal) SMALL_ESP_REFUSAL=true ;;  # #715: with --gui-install: a 200 MiB ESP must refuse Bluefin; no restart
         --fault-inject=*) FAULT_INJECT="${arg#--fault-inject=}" ; RECOVERY_CHECK=true ;;
         --recovery-check) RECOVERY_CHECK=true ;;
         --offline)      OFFLINE=true ;;  # guest has no NIC; deploy from a pre-staged bundle (#217)
@@ -190,6 +194,13 @@ if [ "$OWN_KERNEL" = true ]; then
     # Its ESP mount.
     # shellcheck source=tests/e2e/lib/engine-install.sh
     source "$SCRIPT_DIR/lib/engine-install.sh"
+fi
+if [ "$SMALL_ESP_REFUSAL" = true ]; then
+    # shellcheck source=tests/e2e/lib/engine-install.sh
+    source "$SCRIPT_DIR/lib/engine-install.sh"
+    # shellcheck source=tests/e2e/lib/small-esp-refusal.sh
+    source "$SCRIPT_DIR/lib/small-esp-refusal.sh"
+    small_esp_options_valid || exit 2
 fi
 if [ "$LUKS_INSTALL" = true ]; then
     # shellcheck source=tests/e2e/lib/luks-passphrase.sh
@@ -276,6 +287,18 @@ if [ "$GUI_INSTALL" = true ] && [ "${WOOTC_E2E_BITLOCKER:-off}" = on ]; then
     fi
     export WOOTC_E2E_DISK_SIZE="${WOOTC_E2E_DISK_SIZE:-160G}"
 fi
+# Do a full Windows install although WOOTC_E2E_SNAPSHOT_IN names a base image.
+drop_base_image() {
+    # The hosted workflow pulled the base image only for this run. On
+    # one host volume it costs ~10 GiB that the larger VM disk needs:
+    # aurora-dx run 50008869552 filled the runner's disk during the
+    # deploy ("No space left on device").
+    if [ "${GITHUB_ACTIONS:-}" = true ] && [ -f "$WOOTC_E2E_SNAPSHOT_IN/data.qcow2" ]; then
+        rm -f "$WOOTC_E2E_SNAPSHOT_IN/data.qcow2"
+        printf '[INFO] Removed the unused base image from %s to keep host disk for the VM\n' "$WOOTC_E2E_SNAPSHOT_IN" >&2
+    fi
+    unset WOOTC_E2E_SNAPSHOT_IN
+}
 # An image whose catalog entry sets minDiskGiB (catalog/README.md, "Disk
 # size") gets a Linux disk of at least that size, in both the GUI directive
 # (gui-drive-directive.py) and the script path (RootDiskGiB below). Windows
@@ -296,15 +319,14 @@ if [ "${E2E_MIN_DISK_GIB:-0}" -gt 0 ]; then
         "$IMAGE_REF" "$E2E_MIN_DISK_GIB" "$WOOTC_E2E_DISK_SIZE" >&2
     if [ -n "${WOOTC_E2E_SNAPSHOT_IN:-}" ]; then
         printf '[INFO] Not restoring the Windows base image: its 80G disk cannot hold that Linux disk; doing a full install\n' >&2
-        # The hosted workflow pulled the base image only for this run. On
-        # one host volume it costs ~10 GiB that the larger VM disk needs:
-        # aurora-dx run 50008869552 filled the runner's disk during the
-        # deploy ("No space left on device").
-        if [ "${GITHUB_ACTIONS:-}" = true ] && [ -f "$WOOTC_E2E_SNAPSHOT_IN/data.qcow2" ]; then
-            rm -f "$WOOTC_E2E_SNAPSHOT_IN/data.qcow2"
-            printf '[INFO] Removed the unused base image from %s to keep host disk for the VM\n' "$WOOTC_E2E_SNAPSHOT_IN" >&2
-        fi
-        unset WOOTC_E2E_SNAPSHOT_IN
+        drop_base_image
+    fi
+fi
+if [ "$SMALL_ESP_REFUSAL" = true ]; then
+    small_esp_guest_disk
+    if [ -n "${WOOTC_E2E_SNAPSHOT_IN:-}" ]; then
+        printf '[INFO] Not restoring the Windows base image: its ESP is 512 MiB; doing a full install\n' >&2
+        drop_base_image
     fi
 fi
 if [ "${RUN_PHASE3:-false}" = true ]; then
@@ -312,6 +334,15 @@ if [ "${RUN_PHASE3:-false}" = true ]; then
     # Only phase3 wants a second disk. See compose.yml: dockur keys off the
     # PRESENCE of /storage2, so non-phase3 runs mount it somewhere harmless.
     export WOOTC_E2E_DISK2_MOUNT=/storage2
+fi
+# Only the anti-cheat check wants a virtual IOMMU (#734): the recipe looks in
+# /sys/class/iommu, and without one it measures this VM, not the install.
+# virtio-iommu and not intel-iommu: Bazzite's kernel has
+# CONFIG_INTEL_IOMMU_DEFAULT_ON unset, so intel-iommu stays off, and
+# /sys/class/iommu empty, until the command line has intel_iommu=on.
+export WOOTC_E2E_VIOMMU=""
+if [ "${WOOTC_E2E_ANTICHEAT:-0}" = 1 ]; then
+    WOOTC_E2E_VIOMMU="-device virtio-iommu-pci,bus=pcie.0"
 fi
 
 RED='\033[0;31m'
@@ -426,9 +457,10 @@ case "$FIRMWARE_DB" in
         RESULT_SCENARIO=secure-boot-refusal ;;
     *) echo "[FAIL] WOOTC_E2E_FIRMWARE_DB must be 2011|2023|both|none (got: $FIRMWARE_DB)" >&2; exit 2 ;;
 esac
+if [ "${SMALL_ESP_REFUSAL:-false}" = true ]; then RESULT_SCENARIO=small-esp-refusal; fi
 if [ -n "${WOOTC_E2E_SNAPSHOT_OUT:-}" ]; then RESULT_SCENARIO="snapshot-prime"; fi
 RESULT_REQUIRED=""
-if [ "$GUI_INSTALL" = true ] && [ "$RECOVERY_CHECK" = false ] && [ "$RESULT_SCENARIO" != snapshot-prime ] && [ "$RESULT_SCENARIO" != secure-boot-refusal ]; then
+if [ "$GUI_INSTALL" = true ] && [ "$RECOVERY_CHECK" = false ] && [ "$RESULT_SCENARIO" != snapshot-prime ] && [ "$RESULT_SCENARIO" != secure-boot-refusal ] && [ "$RESULT_SCENARIO" != small-esp-refusal ]; then
     RESULT_REQUIRED=gui-install
     # A native run must prove which frontend drove it, or its green would
     # read exactly like a Wails one.
@@ -1863,6 +1895,10 @@ mkdir -p "$STORAGE_DIR"
 # The default key reproduces the original 11-pro answer file byte-for-byte.
 RENDERED_ANSWER="$STORAGE_DIR/autounattend.rendered.xml"
 sed "s#<Key>[^<]*</Key>#<Key>${WIN_KEY}</Key>#" autounattend.xml > "$RENDERED_ANSWER"
+if [ "$SMALL_ESP_REFUSAL" = true ]; then
+    small_esp_render "$RENDERED_ANSWER" || { fail "The answer file could not get a $SMALL_ESP_MIB MiB EFI partition"; exit 1; }
+    info "Answer file: the EFI partition is $SMALL_ESP_MIB MiB"
+fi
 
 # Name the EDITION explicitly, do not let the product key alone choose it.
 # Windows Setup only proceeds unattended when the key resolves to exactly ONE
@@ -3363,6 +3399,16 @@ gui_install_arm() {
         return 0
     fi
 
+    # The pass is a refusal, so the run ends here, as the Secure Boot refusal
+    # does: no restart and no deployer.
+    if [ "${SMALL_ESP_REFUSAL:-false}" = true ]; then
+        gui_native_stage_package || { capture_vm_diagnostics; exit 1; }
+        small_esp_refusal_run || { capture_vm_diagnostics; exit 1; }
+        wootc_result_finish "$WOOTC_RESULT_LEDGER" "$RUN_ID" "$WOOTC_FAILURE_LEDGER" "" "$IMAGE_REF" || exit 1
+        pass "Small ESP refusal PASSED: $IMAGE_REF was refused, only the download is new"
+        exit 0
+    fi
+
     # What launch-gui.cmd starts. The native shell must run from its protected
     # package (ProtectedPackage refuses any other location), so its path is
     # computed in the guest from the same Program Files root its install used.
@@ -4497,8 +4543,8 @@ while ! past_deadline "$DEPLOY_DEADLINE"; do
         fi
         if echo "$NEW_OUTPUT" | grep -qE "fatal|panic|kernel panic|\[FAIL\]"; then
             DEPLOYER_FATAL_SEEN=true
-            fail "Deployer error:"
-            echo "$NEW_OUTPUT" | grep -E "fatal|panic|kernel panic|\[FAIL\]"
+            fail "Deployer error: $(wootc_first_serial_match "$NEW_OUTPUT" 'fatal|panic|kernel panic|\[FAIL\]')"
+            echo "$NEW_OUTPUT" | grep -aE "fatal|panic|kernel panic|\[FAIL\]|bundle rejected:" || true
             break
         fi
         # Emergency mode during the DEPLOYER boot. Deliberately a warning, not

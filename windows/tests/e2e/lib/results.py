@@ -18,6 +18,9 @@ REQUIRED = {
     # Firmware that trusts no third-party CA (#322): the pass is a refusal in
     # words AND proof that nothing was written, never a completed install.
     'secure-boot-refusal': {'secure-boot-refused', 'secure-boot-untouched'},
+    # An image whose startup files do not fit on a 200 MiB ESP (#715,
+    # lib/small-esp-refusal.sh): the pass is a refusal too.
+    'small-esp-refusal': {'engine-install-package', 'small-esp-size', 'small-esp-refused', 'small-esp-unchanged'},
 }
 # native-shell-unelevated and native-engine-elevated: an unelevated native
 # run's integrity split (tests/e2e/lib/gui-native.sh).
