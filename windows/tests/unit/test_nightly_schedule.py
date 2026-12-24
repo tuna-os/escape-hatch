@@ -57,30 +57,34 @@ class NightlySchedule(unittest.TestCase):
             'replace_windows': False, 'remove_windows': False, 'mok_miss_first': False, 'standard_user': False,
             'luks_passphrase': False, 'engine_install': False}
 
+    def expected(self, **changed):
+        """An input that BASE does not list keeps its declared default in every run."""
+        return {**self.defaults, **self.BASE, **changed}
+
     def test_every_input_is_declared_and_asked_for(self):
-        self.assertEqual(set(self.defaults), set(self.BASE))
-        self.assertEqual(set(self.asked), set(self.BASE))
+        self.assertEqual(set(self.asked), set(self.defaults))
+        self.assertLessEqual(set(self.BASE), set(self.defaults))
 
     def test_the_two_schedules_are_the_ones_declared(self):
         self.assertEqual(self.crons, [MONDAY, THURSDAY])
 
     def test_monday_is_the_documents_run_as_before(self):
         fields, group = self.ask(MONDAY)
-        self.assertEqual(fields, {**self.BASE, 'bitlocker': 'on', 'gui_documents': True})
+        self.assertEqual(fields, self.expected(bitlocker='on', gui_documents=True))
         self.assertEqual(group, 'e2e-nightly-scheduled')
 
     def test_thursday_is_the_standard_account_run(self):
         fields, group = self.ask(THURSDAY)
-        self.assertEqual(fields, {**self.BASE, 'image': 'ghcr.io/ublue-os/bluefin:stable', 'gui_install': True, 'standard_user': True})
+        self.assertEqual(fields, self.expected(image='ghcr.io/ublue-os/bluefin:stable', gui_install=True, standard_user=True))
         self.assertNotIn(group, ('e2e-nightly-scheduled', 'e2e-nightly-ghcr.io/ublue-os/bluefin:stable'))
 
     def test_a_manual_run_is_only_what_it_asks_for(self):
         fields, group = self.ask()
-        self.assertEqual(fields, self.BASE)
+        self.assertEqual(fields, self.expected())
         self.assertEqual(group, 'e2e-nightly-ghcr.io/tuna-os/yellowfin:gnome')
         chosen = {'image': 'example.org/a/b:c', 'bitlocker': 'on', 'gui_install': True, 'standard_user': True}
-        self.assertEqual(self.ask(**chosen)[0], {**self.BASE, **chosen})
-        self.assertEqual(self.ask(gui_documents=True)[0], {**self.BASE, 'gui_documents': True, 'bitlocker': 'on'})
+        self.assertEqual(self.ask(**chosen)[0], self.expected(**chosen))
+        self.assertEqual(self.ask(gui_documents=True)[0], self.expected(gui_documents=True, bitlocker='on'))
 
     def test_no_secret_and_no_write_permission(self):
         self.assertNotIn('secrets', self.text)
