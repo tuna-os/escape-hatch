@@ -156,6 +156,24 @@ func logonOpenTaskSpec(armed ArmedState) (recoveryTaskIdentity, bool) {
 	return spec, true
 }
 
+// registerTaskSet registers the recovery tasks, then the logon-open task
+// through openTask. A recovery task guards the boot, so its failure is
+// returned. The logon-open task only opens the app, and any account can hold
+// its name with a task of its own, so its failure goes to report and never
+// stops an install, Try again or Repair boot. The startup task tries it again
+// at the next Windows start (ensureRecoveryTasks).
+func registerTaskSet(specs []recoveryTaskIdentity, register func(recoveryTaskIdentity) error, openTask func() error, report func(error)) error {
+	for _, spec := range specs {
+		if err := register(spec); err != nil {
+			return err
+		}
+	}
+	if err := openTask(); err != nil {
+		report(err)
+	}
+	return nil
+}
+
 // ownedLogonOpenTask proves from the task alone that this product registered
 // it. A removal can run when armed.json is gone, and a task of an earlier
 // install can name another app folder or another person.

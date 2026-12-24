@@ -8,7 +8,7 @@ import re
 import unittest
 
 WORKFLOW = pathlib.Path(__file__).resolve().parents[3] / '.github/workflows/windows-e2e-nightly.yml'
-MONDAY, THURSDAY = '9 10 * * 1', '9 10 * * 4'
+MONDAY, THURSDAY = '9 10 * * 1', '3 10 * * 4'
 
 
 def evaluate(value, github, inputs):

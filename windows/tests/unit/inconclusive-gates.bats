@@ -229,7 +229,8 @@ load_continue() {
     run native_continue_capture 1 C:
     [ "$status" -eq 0 ]
     grep -Fxq 'read C:\wootc\install\logon-open.json' "$CALLS"
-    ! grep -q '^profile' "$CALLS"
+    run grep '^profile' "$CALLS"
+    [ "$status" -eq 1 ]
 
     : > "$CALLS"
     standard_user_answer_uac() { :; }
@@ -239,7 +240,8 @@ load_continue() {
     [ "$status" -eq 0 ]
     grep -q '^profile .*ProfileList\\S-1-5-21-1-2-3-1002"' "$CALLS"
     grep -Fxq 'read D:\Users\some person\AppData\Local\wootc\logon-open.json' "$CALLS"
-    ! grep -Fq 'install\logon-open.json' "$CALLS"
+    run grep -F 'install\logon-open.json' "$CALLS"
+    [ "$status" -eq 1 ]
 
     # No account or no profile: no path, and never the administrator's.
     for STANDARD_USER_SID in '' 'S-1-5-32-545' 'S-1-5-21-1"; evil'; do

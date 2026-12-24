@@ -48,7 +48,6 @@ func openAppAtLogon() (string, error) {
 			}
 			return armed, err
 		},
-		readArmedNow: readArmedJSON,
 		readVerdict: func() (RecoveryVerdict, time.Time, error) {
 			info, err := os.Stat(verdictPath())
 			if err != nil {

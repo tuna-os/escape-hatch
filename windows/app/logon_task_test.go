@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"slices"
 	"testing"
 )
@@ -133,5 +134,38 @@ func TestTheLogonOpenTaskIsRemovedWithoutAnArmedRecord(t *testing.T) {
 		if ownedLogonOpenTask(foreign) {
 			t.Errorf("%s: a foreign task would be removed", name)
 		}
+	}
+}
+
+// Any account can hold the logon-open name with a task of its own. That must
+// not stop an install, Try again or Repair boot: all three register the tasks
+// through registerTaskSet.
+func TestAFailedLogonOpenTaskDoesNotStopTheRecoveryTasks(t *testing.T) {
+	specs := recoveryTaskSpecs(`C:\wootc\install\wootc.exe`)
+	foreign := errors.New("not this product's task")
+	var registered []string
+	var reported []error
+	register := func(spec recoveryTaskIdentity) error {
+		registered = append(registered, spec.Name)
+		return nil
+	}
+	report := func(err error) { reported = append(reported, err) }
+	if err := registerTaskSet(specs, register, func() error { return foreign }, report); err != nil {
+		t.Fatalf("the logon-open task stopped the registration: %v", err)
+	}
+	if !slices.Equal(registered, []string{"wootc-recovery", "wootc-recovery-prompt"}) {
+		t.Fatalf("registered %v", registered)
+	}
+	if len(reported) != 1 || !errors.Is(reported[0], foreign) {
+		t.Fatalf("reported %v, want the failure once", reported)
+	}
+
+	// The recovery tasks guard the boot: a failure of one still stops.
+	broken := errors.New("scheduler")
+	reported = nil
+	opened := false
+	err := registerTaskSet(specs, func(recoveryTaskIdentity) error { return broken }, func() error { opened = true; return nil }, report)
+	if !errors.Is(err, broken) || opened || len(reported) != 0 {
+		t.Fatalf("a failed recovery task: err %v, logon-open tried %t, reported %v", err, opened, reported)
 	}
 }

@@ -291,7 +291,8 @@ Register-ScheduledTask -TaskName %s -TaskPath '\' -Action $action -Trigger $trig
 // wootc-recovery-prompt (logon) scheduled tasks in Windows Task Scheduler.
 // Existing tasks are reused only when every security- and execution-relevant
 // field matches. In particular, this never force-replaces a same-name task.
-// An install for another person also gets the wootc-logon-open task.
+// An install for another person also gets the wootc-logon-open task, whose
+// failure is only reported (registerTaskSet).
 func registerRecoveryTasks(exePath string, armed ArmedState) error {
 	if exePath == "" {
 		var err error
@@ -300,12 +301,12 @@ func registerRecoveryTasks(exePath string, armed ArmedState) error {
 			return fmt.Errorf("resolving executable path: %w", err)
 		}
 	}
-	for _, spec := range recoveryTaskSpecs(exePath) {
-		if err := registerScheduledTask(spec); err != nil {
-			return err
-		}
-	}
-	return reconcileLogonOpenTask(armed)
+	return registerTaskSet(recoveryTaskSpecs(exePath), registerScheduledTask,
+		func() error { return reconcileLogonOpenTask(armed) }, reportLogonOpenTask)
+}
+
+func reportLogonOpenTask(err error) {
+	fmt.Fprintf(os.Stderr, "[wootc] reconciling the logon-open task: %v\n", err)
 }
 
 // reconcileLogonOpenTask makes the scheduler hold the logon-open task that
@@ -450,7 +451,7 @@ func ensureRecoveryTasks() error {
 	// The logon-open task only opens the app. Without it the person opens the
 	// app by hand, so it never stops the recovery verdict.
 	if err := reconcileLogonOpenTask(armed); err != nil {
-		fmt.Fprintf(os.Stderr, "[wootc] reconciling the logon-open task: %v\n", err)
+		reportLogonOpenTask(err)
 	}
 	if len(failures) > 0 {
 		return fmt.Errorf("recovery task reconciliation incomplete: %s", strings.Join(failures, "; "))

@@ -45,18 +45,15 @@ type LogonOpenRecord struct {
 // logonEnv holds the operating-system effects of the logon decision, so the
 // decision can be tested on any OS.
 type logonEnv struct {
-	readArmed func() (ArmedState, error)
-	// readArmedNow reads the record once, without a wait. The wait for the
-	// verdict uses it to see that the record is gone. Nil means readArmed.
-	readArmedNow func() (ArmedState, error)
-	readVerdict  func() (RecoveryVerdict, time.Time, error)
-	bootTime     time.Time
-	now          func() time.Time
-	sleep        func(time.Duration)
-	hash         func(string) (string, error)
-	running      func(path string) bool
-	open         func(path string) (uint32, error)
-	record       func(LogonOpenRecord) error
+	readArmed   func() (ArmedState, error)
+	readVerdict func() (RecoveryVerdict, time.Time, error)
+	bootTime    time.Time
+	now         func() time.Time
+	sleep       func(time.Duration)
+	hash        func(string) (string, error)
+	running     func(path string) bool
+	open        func(path string) (uint32, error)
+	record      func(LogonOpenRecord) error
 }
 
 // verdictOffersContinue is true when the verdict from this Windows start
@@ -99,10 +96,6 @@ func openAppForFirstBoot(env logonEnv) (string, error) {
 		}
 		return "", fmt.Errorf("reading armed.json: %w", err)
 	}
-	readArmedNow := env.readArmedNow
-	if readArmedNow == nil {
-		readArmedNow = env.readArmed
-	}
 	deadline := env.now().Add(logonVerdictWait)
 	for {
 		v, written, err := env.readVerdict()
@@ -123,14 +116,13 @@ func openAppForFirstBoot(env logonEnv) (string, error) {
 		}
 		// A healthy first boot or an uninstall removes the record and writes
 		// no verdict. Waiting on would keep the staged engine in use.
-		if _, err := readArmedNow(); os.IsNotExist(err) {
+		if _, err := env.readArmed(); os.IsNotExist(err) {
 			return "", nil
 		}
 		env.sleep(5 * time.Second)
 	}
 	// Read the record again: the app named by this start's record is the
-	// one to open. (A standard account reads it from the logon status,
-	// which the startup task rewrites at each start.)
+	// one to open.
 	if current, err := env.readArmed(); err == nil {
 		armed = current
 	} else {

@@ -8,7 +8,11 @@
   08:29 UTC. Paused from daily while the suite is red (#302); restore the
   daily cron once it is green.
 - **Windows GUI Documents canary** (`windows-e2e-nightly.yml`): weekly on
-  Mondays (#299 / #330).
+  Mondays 10:09 UTC (#299 / #330).
+- **Windows standard-account install** (`windows-e2e-nightly.yml`): weekly on
+  Thursdays 10:03 UTC, on `ghcr.io/ublue-os/bluefin:stable`. It counts the
+  administrator password prompts of the install, the logon reopen and
+  Continue (#294).
 
 No gate was removed: PR and push gating is unchanged, and manual
 `workflow_dispatch` still runs the full matrix.
