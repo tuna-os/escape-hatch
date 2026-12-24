@@ -490,10 +490,33 @@ esac
         engine = self.engine()
         page = engine.page()
         game = page['groups'][0]['games'][0]
-        self.assertEqual((game['canPrepare'], game['prepared']), (False, None))
-        self.assertEqual(engine.epic_row(page)['imports'], [{'id': self.identifier, 'title': 'Hades'}])
+        self.assertFalse(game['canPrepare'])
+        self.assertEqual(engine.epic_row(page)['imports'], [
+            {'id': self.identifier, 'title': 'Hades', 'winePrefix': str(self.root / 'prefix')}])
         self.assertIsNotNone(engine.heroic_row(page))
         self.assertEqual(self.row(info='exit 1')['imports'], [])
+
+    def test_a_prepared_epic_game_shows_its_prefix_folder(self):
+        self.prepared_epic()
+        for info in ('exit 0', 'exit 1'):
+            with self.subTest(info=info):
+                shown = self.engine(info=info).page()['groups'][0]['games'][0]['prepared']
+                self.assertEqual([value for _label, value in shown['values']], [str(self.root / 'prefix')])
+                sideload = gui.GamesEngine._heroic_values(
+                    'Hades', {'executable': '/g/a.exe', 'winePrefix': '/p', 'gameFolder': '/g'})
+                self.assertNotEqual(shown['title'], sideload['title'])
+                self.assertNotEqual(shown['instruction'], sideload['instruction'])
+
+    def test_the_import_message_names_the_prefix_folder(self):
+        self.prepared_epic()
+        engine = self.engine()
+        game = engine.epic_row(engine.page())['imports'][0]
+        for detail in ('', 'the DLC note'):
+            with self.subTest(detail=detail):
+                heading, body = engine.imported_message(game, {'state': 'done', 'detail': detail})
+                self.assertIn('Hades', heading)
+                self.assertIn(str(self.root / 'prefix'), body)
+                self.assertIn(detail, body)
 
     def test_import_runs_the_exact_command_on_the_merged_view(self):
         self.prepared_epic()

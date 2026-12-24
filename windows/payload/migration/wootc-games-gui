@@ -4,7 +4,8 @@
 # which Windows games can move to Linux, and why the others cannot. A game that
 # needs no store sign-in, and an Epic game, has a Prepare button. After a confirmation it runs
 # `wootc-games-adopt <user> <id>` for that one game through pkexec. The page then
-# shows the values to add the game in Heroic by hand. This process runs as the
+# shows the values to add the game in Heroic by hand, or, for an Epic game, the
+# prefix folder to set in Heroic after the import. This process runs as the
 # normal user. It does more only when the person asks for it: it sets the user's
 # Flatpak override that lets Heroic open the folder of the prepared games, it
 # starts Heroic so that the person signs in to Epic there, and it runs
@@ -119,8 +120,18 @@ class GamesEngine:
                 and all(isinstance(entry.get(key), str) for key in ("id", "gameFolder", "winePrefix"))}
 
     @staticmethod
-    def _heroic_values(entry):
-        """What the person types in Heroic for a prepared game."""
+    def _epic_values(title, entry):
+        """What the person sets in Heroic for a prepared Epic game. The import does
+        not set the prefix, and the copied saves are only in this one."""
+        return {"title": _("Set up {title} in Heroic").format(title=title),
+                "instruction": _("Prepared. After you import it, open the settings of this game in Heroic "
+                                 "and set its Wine prefix to this folder before you start it the first "
+                                 "time. Saves copied from Windows are in this folder."),
+                "values": [(_("Prefix folder"), entry["winePrefix"])]}
+
+    @staticmethod
+    def _heroic_values(title, entry):
+        """What the person types in Heroic for a prepared sideload game."""
         program, arguments = entry.get("executable"), entry.get("arguments")
         if entry.get("needsExecutable") or not isinstance(program, str):
             instruction = _("Prepared. To play, add this game in Heroic by hand with these values. "
@@ -132,7 +143,8 @@ class GamesEngine:
         values.append((_("Prefix folder"), entry["winePrefix"]))
         if arguments and isinstance(arguments, str):
             values.append((_("Start arguments"), arguments))
-        return {"instruction": instruction, "values": values}
+        return {"title": _("Add {title} in Heroic").format(title=title),
+                "instruction": instruction, "values": values}
 
     @staticmethod
     def confirmation(game):
@@ -244,7 +256,8 @@ class GamesEngine:
         """The sign-in button and the games to import, or None when the page has
         neither. It runs flatpak, so a window must not call it on its main thread."""
         games = [game for group in page["groups"] for game in group["games"]]
-        imports = [{"id": game["id"], "title": game["title"]} for game in games if game["epic"]]
+        imports = [{"id": game["id"], "title": game["title"], "winePrefix": game["winePrefix"]}
+                   for game in games if game["epic"]]
         if not page["epicSignIn"] and not imports:
             return None
         try:
@@ -276,6 +289,18 @@ class GamesEngine:
             _("Sign in to Epic in Heroic first. Heroic then uses the prepared game folder."),
             _("The files on your Windows drive are not changed."),
         ])
+
+    @staticmethod
+    def imported_message(game, result):
+        """(heading, body) of the message after an Epic game was imported."""
+        body = [result["detail"]] if result["detail"] else []
+        body += [
+            _("Open Heroic to see the game. If Heroic was open, close it and open it again."),
+            _("Before you start the game the first time, open its settings in Heroic and set its Wine "
+              "prefix to this folder, or the game does not find the saves copied from Windows:\n{prefix}")
+            .format(prefix=game["winePrefix"]),
+        ]
+        return _("{title} Was Imported").format(title=game["title"]), "\n\n".join(body)
 
     def _game_folder(self, identifier):
         """The native copy, else the mounted merged view of a prepared game, else
@@ -387,9 +412,12 @@ class GamesEngine:
                 "title": game["title"],
                 "canPrepare": game["canAdd"] is True and game["id"] not in prepared and game["id"] not in epic,
                 "epic": game["id"] in epic,
+                "winePrefix": epic[game["id"]]["winePrefix"] if game["id"] in epic else None,
                 "antiCheat": name == "check",
                 "steps": list(game["steps"]),
-                "prepared": cls._heroic_values(prepared[game["id"]]) if game["id"] in prepared else None,
+                "prepared": (cls._epic_values(game["title"], epic[game["id"]]) if game["id"] in epic else
+                             cls._heroic_values(game["title"], prepared[game["id"]]) if game["id"] in prepared
+                             else None),
                 "detail": f"{game['launcherName']} · {game['sizeText']}\n{game['reason']}",
             } for game in games],
         } for name, games in report["groups"].items()]
@@ -513,8 +541,7 @@ def build_gui():
                     group.add(self._row(_("{title}: step {number}").format(
                         title=game["title"], number=number), step))
                 if game["prepared"]:
-                    group.add(self._row(_("Add {title} in Heroic").format(title=game["title"]),
-                                        game["prepared"]["instruction"]))
+                    group.add(self._row(game["prepared"]["title"], game["prepared"]["instruction"]))
                     for name, value in game["prepared"]["values"]:
                         value_row = self._row(name, value, selectable=True)
                         value_row.add_css_class("property")
@@ -645,10 +672,7 @@ def build_gui():
             if result["state"] == "failed":
                 self.tell(_("Could Not Import {title}").format(title=game["title"]), result["detail"])
             else:
-                detail = _("Open Heroic to see the game. If Heroic was open, close it and open it again.")
-                if result["detail"]:
-                    detail = result["detail"] + "\n\n" + detail
-                self.tell(_("{title} Was Imported").format(title=game["title"]), detail)
+                self.tell(*engine.imported_message(game, result))
 
         def prepare(self, button, game):
             self.set_busy(True)
