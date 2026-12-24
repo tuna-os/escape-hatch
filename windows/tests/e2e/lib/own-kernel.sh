@@ -5,10 +5,10 @@
 # wootc-cfs-boot writes that entry only when Secure Boot is off, and never
 # makes it the default. So this:
 #   - gives Windows Setup a larger ESP than the 512 MiB of the other lanes;
-#   - turns Secure Boot off in the VM's firmware variables before the VM
-#     starts, and once more after the Windows install if Secure Boot is on
-#     (Dockur deletes the vars on a fresh install), and requires Windows to
-#     say that it is off;
+#   - turns Secure Boot off in the VM's firmware variables, and in the template
+#     that Dockur makes them from, before the VM starts, and once more after
+#     the Windows install if Secure Boot is on (Dockur deletes the vars on a
+#     fresh install), and requires Windows to say that it is off;
 #   - after the first return to Windows, selects the entry in the menu on the
 #     ESP and starts Phase 2 one more time;
 #   - requires that Linux to run the image's own kernel, with a module of
@@ -58,6 +58,23 @@ own_kernel_discard_vars() {
     rm -f "$vars" "$marker"
 }
 
+# A full Windows install can replace the vars file that own_kernel_seed_vars
+# wrote (run 51607343303), and Dockur then copies the image's template. So
+# compose mounts a copy with Secure Boot off over that template. The copy is
+# outside STORAGE_DIR, and is read from the image again on each run.
+own_kernel_mount_template() {
+    local template="$STORAGE_DIR.own-kernel-template.fd"
+    rm -f "$template"
+    firmware_vars_from_template "$template" "own-kernel boot" || return 1
+    virt-fw-vars --loglevel warning --inplace "$template" --set-false SecureBootEnable || {
+        infra_fail "Could not turn Secure Boot off in $template"
+        return 1
+    }
+    export WOOTC_E2E_OVMF_VARS="$template"
+    # shellcheck disable=SC2034 # wootc_vm_compose_up (vm-start.sh) reads it
+    WOOTC_VM_COMPOSE_OVERRIDE="$SCRIPT_DIR/compose.own-kernel.yml"
+}
+
 # After seed_firmware_db, which discards the db cell of a previous run.
 own_kernel_seed_vars() {
     local vars="$STORAGE_DIR/windows_secure.vars" marker="$STORAGE_DIR/windows_secure.vars.own-kernel"
@@ -66,6 +83,7 @@ own_kernel_seed_vars() {
         infra_fail "Own-kernel boot needs virt-fw-vars: pip install virt-firmware"
         return 1
     }
+    own_kernel_mount_template || return 1
     firmware_vars_from_template "$vars" "own-kernel boot" || return 1
     # The marker first: a half-done edit must not outlive this run either.
     echo secure-boot-off > "$marker"
