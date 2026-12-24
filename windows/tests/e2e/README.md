@@ -149,15 +149,17 @@ said that Secure Boot is off. Run 51560840500 completed the normal Phase 2 cycle
 up to this check. Both runs then failed, because the menu had no own-kernel
 entry. The 512 MiB EFI system partition (ESP) had 187781120 bytes (179 MiB)
 free, and the space rule of `wootc-cfs-boot` asked for more than that. The rule
-now asks for the kernel and 16 MiB. The test now uses a 1024 MiB ESP.
+now asks for the kernel and 16 MiB. The test now uses a 1024 MiB ESP and a full
+Windows install.
 
-Runs 51584202281 and 51586969563 failed at the Secure Boot check:
+Runs 51584202281, 51586969563 and 51607343303 failed at the Secure Boot check:
 `Confirm-SecureBootUEFI` returned `True`, so the boot of the entry was not
-tried. Each run did a full Windows install. When Dockur 6.02 starts one, it
-deletes `*.rom` and `*.vars` from storage and copies the stock variables, with
-Secure Boot on. The harness now turns Secure Boot off again after the install.
-No VM run with this step exists (not run). The boot of the entry is still
-unproven.
+tried. Runs 51584202281 and 51586969563 did a full Windows install. When Dockur
+6.02 starts one, it deletes `*.rom` and `*.vars` from storage and copies the
+stock variables, with Secure Boot on. The harness now mounts a template with
+Secure Boot off, and turns Secure Boot off again after the install if it is
+still on. No VM run with these steps exists (not run). The boot of the entry is
+still unproven.
 
 - The answer file gives Windows Setup a 1024 MiB EFI partition. The run does not
   use a base image, because that has the 512 MiB partition. Thus it does a full
@@ -166,6 +168,11 @@ unproven.
 - Before QEMU starts, `virt-fw-vars` sets `SecureBootEnable` to false in
   `storage/windows_secure.vars`. All other variables stay. A later run without
   the knob discards that file.
+- Dockur makes that file from `/usr/share/OVMF/OVMF_VARS_4M.ms.fd` of the VM
+  image when the file is absent. `compose.own-kernel.yml` mounts a copy with
+  Secure Boot off over that template, read-only. The copy is
+  `storage.own-kernel-template.fd`, beside the storage directory. Only an
+  own-kernel run adds this compose file.
 - If `Confirm-SecureBootUEFI` does not return `False` after the Windows
   install, the harness shuts Windows down, stops the VM container, makes the
   same edit in the same file and starts the VM again. The disk and the boot

@@ -9,6 +9,7 @@ shell running from somewhere other than the installed package.
 """
 import hashlib
 import json
+import importlib.util
 import os
 import re
 import shutil
@@ -299,6 +300,18 @@ class FailureReportingTests(unittest.TestCase):
         # In item order; a FAIL stays when the same item is recorded again.
         self.assertEqual(self.report('6=PASS\n4=FAIL\n4=PASS\n8=NOT_RUN\n::error::x\n'),
                          plain.rstrip('\n') + '; MSIX checklist: 4=FAIL 6=PASS 8=NOT_RUN\n')
+
+    def test_the_annotation_keeps_the_boot_result_of_item_6(self):
+        plain = self.report(None).rstrip('\n')
+        # As msix_item records them: the boot claim is apart from the write.
+        for boot in ('PASS', 'FAIL'):
+            with self.subTest(boot=boot), tempfile.TemporaryDirectory() as tmp:
+                record = Path(tmp) / 'checklist'
+                msix_shell(f'msix_item PASS 6 a; msix_item {boot} "6 boot" b; msix_item NOT_RUN 8 c',
+                           WOOTC_MSIX_CHECKLIST=str(record))
+                self.assertEqual(self.report(record.read_text()),
+                                 plain + f'; MSIX checklist: 6=PASS 6 boot={boot} 8=NOT_RUN\n')
+        self.assertEqual(self.report('6 boot=FAIL\n6 boot=PASS\n'), plain + '; MSIX checklist: 6 boot=FAIL\n')
 
     def test_the_runner_starts_with_no_old_checklist_record(self):
         runner = (ROOT / 'tests/e2e/run-e2e.sh').read_text()
@@ -1174,6 +1187,7 @@ class MsixUpdateWiringTests(unittest.TestCase):
 
 class MsixUsbWriteTests(unittest.TestCase):
     """Checklist item 6 on a virtual USB disk (#672, --msix-usb-write)."""
+    BOOTED = 'usb-boot: vm-started\nusb-boot: installer-running pid=812\n'
     HELPER = (r'usb-helper: pid=77 rid=0x3000 elevated=1 sid=S-1-5-21-1-2-3-1001 device=\\.\PHYSICALDRIVE1|8587192320|WOOTCUSB1 '
               r'path=C:\Program Files\WindowsApps\EscapeHatch.EscapeHatch_0.0.1.0_x64__fjygz19jrdjsa\tunaos-media-helper.exe')
     SHA, OTHER = 'a' * 64, 'b' * 64
@@ -1384,7 +1398,8 @@ class MsixUsbWriteTests(unittest.TestCase):
         self.assertLess(max(map(len, out.splitlines())), 1200)
         self.assertIn('differ=8 runs=2', out)
 
-    def full_write(self, tmp, user_out, user_rc=0, diff='echo "usb-diff: chunks=2116 differ=1 first=0 last=1048575"', chunks_rc=0, head_rc=0, head_cp=0):
+    def full_write(self, tmp, user_out, user_rc=0, diff='echo "usb-diff: chunks=2116 differ=1 first=0 last=1048575"', chunks_rc=0, head_rc=0, head_cp=0,
+                   boot=BOOTED):
         """msix_usb_check with a guest that wrote the disk; returns (result, evidence, container calls)."""
         log = '\n'.join(['usb-watching', self.HELPER, f'usb-image: bytes=2218049536 sha256={self.SHA}', 'usb-watch-done'])
         result = self.item(
@@ -1397,10 +1412,10 @@ class MsixUsbWriteTests(unittest.TestCase):
             'qga_read() { case "$1" in *chunks.txt) echo digest; return "$CHUNKS_RC" ;; *head.txt) echo aGVhZA==; return "$HEAD_RC" ;; *) printf "%s\\n" "$LOG" ;; esac; }; '
             'docker_stub() { echo "$*" >> "$ARTIFACT_DIR/docker"; case "$*" in "exec "*usb-image-diff.py*) ' + diff + ' ;; '
             '"cp "*usb-image-head.txt*) return "$HEAD_CP" ;; '
-            '*sha256sum*) echo "$DISK_SHA  -" ;; esac; }; '
+            '*sha256sum*) echo "$DISK_SHA  -" ;; "exec "*" python3 /tmp/usb-boot-check.py "*) printf "%s" "$BOOT" ;; esac; }; '
             'DOCKER=docker_stub; CONTAINER_NAME=vm; msix_usb_check; echo UNINSTALL',
             MSIX_USB_WRITE='true', ARTIFACT_DIR=tmp, SCRIPT_DIR=str(ROOT / 'tests/e2e'), USER_OUT=user_out, USER_RC=str(user_rc),
-            CHUNKS_RC=str(chunks_rc), HEAD_RC=str(head_rc), HEAD_CP=str(head_cp), LOG=log, HEAD_SHA='c' * 64, DISK_SHA=self.OTHER)
+            CHUNKS_RC=str(chunks_rc), HEAD_RC=str(head_rc), HEAD_CP=str(head_cp), LOG=log, HEAD_SHA='c' * 64, DISK_SHA=self.OTHER, BOOT=boot)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return result, (Path(tmp) / 'msix-usb-evidence.txt').read_text(), (Path(tmp) / 'docker').read_text()
 
@@ -1551,6 +1566,148 @@ class MsixUsbWriteTests(unittest.TestCase):
         self.assertNotIn(manual, on)
         self.assertIn('NOT RUN: manual checklist item 8:', on)
 
+    def boot_verdict(self, out):
+        return self.item('product_pass() { echo "PRODUCT-PASS: $*"; }; product_fail() { echo "PRODUCT-FAIL: $*"; }; '
+                         'infra_fail() { echo "INFRA: $*"; }; msix_usb_boot_verdict "$OUT"', OUT=out).stdout
+
+    def test_the_boot_line_passes_only_when_the_installer_runs(self):
+        out = self.boot_verdict(self.BOOTED)
+        self.assertRegex(out, r'(?m)^PASS: checklist item 6 boot: .*virtual USB disk.*no physical stick')
+        self.assertIn('PRODUCT-PASS: msix-item-6-boot ', out)
+
+    def test_the_boot_line_fails_when_the_installer_did_not_start(self):
+        out = self.boot_verdict('usb-boot: vm-started\nusb-boot: installer-absent\n')
+        self.assertRegex(out, r'(?m)^FAIL: checklist item 6 boot: .*virtual USB disk.*installer-start=refuted')
+        self.assertIn('PRODUCT-FAIL: ', out)
+        self.assertNotRegex(out, r'(?m)^PASS|PRODUCT-PASS')
+
+    def test_no_boot_evidence_is_never_a_pass(self):
+        for out, blame in (('', 'INFRA: '), ('usb-boot: vm-failed qemu exited 1\n', 'INFRA: '),
+                           # The script was cut off, or the second VM broke: the runner's fault.
+                           ('usb-boot: vm-started\n', 'INFRA: '),
+                           ('usb-boot: vm-started\nusb-boot: vm-failed qemu exited -9 without a report\n', 'INFRA: '),
+                           ('usb-boot: vm-started\nusb-boot: no-evidence no report in 720 s\n', 'PRODUCT-FAIL: '),
+                           # A report without the VM's own start line is not evidence.
+                           ('usb-boot: installer-running pid=812\n', 'INFRA: ')):
+            with self.subTest(out=out):
+                got = self.boot_verdict(out)
+                self.assertRegex(got, r'(?m)^FAIL: checklist item 6 boot: .*installer-start=not-observed')
+                self.assertIn(blame, got)
+                self.assertNotRegex(got, r'(?m)^PASS|PRODUCT-PASS')
+
+    def test_the_written_disk_boots_after_the_detach_and_before_its_removal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result, _, calls = self.full_write(tmp, '')
+        self.assertLess(calls.index('qmp-usb-disk.py detach'), calls.index('python3 /tmp/usb-boot-check.py /storage/msix-usb.img'))
+        self.assertLess(calls.index('python3 /tmp/usb-boot-check.py'), calls.index('exec vm rm -f /storage/msix-usb.img'))
+        self.assertIn('wootc-usb-boot-evidence', calls)
+        # One line for the write claims, one for the boot claim.
+        self.assertRegex(result.stdout, r'(?m)^FAIL: checklist item 6: .*written-bytes=refuted')
+        self.assertRegex(result.stdout, r'(?m)^PASS: checklist item 6 boot: ')
+
+    def test_a_disk_without_an_image_or_still_attached_is_not_booted(self):
+        for detach in (0, 1):
+            with self.subTest(detach=detach), tempfile.TemporaryDirectory() as tmp:
+                result = self.usb_check(tmp, detach)
+                self.assertNotIn('usb-boot-check.py /storage', (Path(tmp) / 'docker').read_text())
+                self.assertRegex(result.stdout, r'(?m)^FAIL: checklist item 6 boot: .*installer-start=not-observed')
+
+    def boot_vm(self, tmp, body, budget=20):
+        """usb-boot-check.py with a fake QEMU whose serial file it writes."""
+        tmp = Path(tmp)
+        qemu = tmp / 'qemu'
+        qemu.write_text('#!/usr/bin/env python3\nimport base64, os, re, sys, time\n'
+                        f'open({str(tmp / "pid")!r}, "w").write(str(os.getpid()))\n'
+                        f'open({str(tmp / "args")!r}, "w").write("\\n".join(sys.argv[1:]))\n'
+                        'serial = next(a for a in sys.argv if a.startswith("file:"))[5:]\n'
+                        'creds = dict(a.split("io.systemd.credential.binary:", 1)[1].split("=", 1) for a in sys.argv if "io.systemd.credential" in a)\n'
+                        'probe = base64.b64decode(creds["wootc.probe"]).decode()\n'
+                        'nonce = re.search(r"wootc-usb-boot: (\\w+)", probe).group(1)\n' + body)
+        qemu.chmod(0o755)
+        for name in ('code', 'vars', 'disk.img'):
+            (tmp / name).write_bytes(b'x')
+        env = dict(os.environ, WOOTC_USB_BOOT_QEMU=str(qemu), WOOTC_USB_BOOT_CODE=str(tmp / 'code'),
+                   WOOTC_USB_BOOT_VARS=str(tmp / 'vars'), TMPDIR=str(tmp))
+        result = subprocess.run(['python3', str(ROOT / 'tests/e2e/usb-boot-check.py'), str(tmp / 'disk.img'),
+                                 str(tmp / 'evidence'), str(budget)], env=env, text=True, capture_output=True, timeout=120)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # The second VM and its work files are gone; the disk is as it was.
+        with self.assertRaises(ProcessLookupError):
+            os.kill(int((tmp / 'pid').read_text()), 0)
+        self.assertEqual(list(tmp.glob('wootc-usb-boot-work-*')), [])
+        self.assertEqual((tmp / 'disk.img').read_bytes(), b'x')
+        return result.stdout, (tmp / 'args').read_text(), tmp / 'evidence'
+
+    SAY = 'def say(line):\n    with open(serial, "a") as f: f.write(line + "\\r\\n")\n'
+
+    def test_the_second_vm_has_only_the_usb_disk_on_a_snapshot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out, args, evidence = self.boot_vm(tmp, self.SAY + 'say("wootc-usb-boot: " + nonce + " installer-running pid=812")\ntime.sleep(300)\n')
+            self.assertIn('wootc-usb-boot', (evidence / 'serial.log').read_text())
+        self.assertEqual(out.splitlines(), ['usb-boot: vm-started', 'usb-boot: installer-running pid=812'])
+        drives = [line for line in args.splitlines() if 'disk.img' in line]
+        self.assertEqual(len(drives), 1)
+        self.assertIn('snapshot=on', drives[0])
+        self.assertIn('usb-storage,drive=stick,removable=on,bootindex=1', args)
+        self.assertIn('-nic\nnone', args)
+
+    def test_only_this_runs_report_counts(self):
+        for body, want in (
+                ('say("wootc-usb-boot: " + nonce + " installer-absent")\ntime.sleep(300)\n', 'usb-boot: installer-absent'),
+                # Firmware, a boot menu or another run: no evidence.
+                ('say("BdsDxe: starting Boot0001 UEFI QEMU USB HARDDRIVE")\nsay("wootc-usb-boot: other installer-running pid=1")\n'
+                 'time.sleep(300)\n', 'usb-boot: no-evidence'),
+                ('say("wootc-usb-boot: " + nonce + " probe-started")\ntime.sleep(300)\n', 'usb-boot: no-evidence')):
+            with self.subTest(want=want), tempfile.TemporaryDirectory() as tmp:
+                out, _, _ = self.boot_vm(tmp, self.SAY + body, budget=3)
+                self.assertTrue(out.splitlines()[-1].startswith(want), out)
+                self.assertNotIn('installer-running', out)
+
+    def test_a_second_vm_that_breaks_is_not_blamed_on_the_disk(self):
+        for body, want in (
+                ('time.sleep(5)\nos.kill(os.getpid(), 9)\n', 'usb-boot: vm-failed qemu exited -9'),
+                ('time.sleep(5)\nsys.exit(1)\n', 'usb-boot: vm-failed qemu exited 1'),
+                # QEMU exits 0 when another process ends it with SIGTERM.
+                ('print("qemu: terminating on signal 15 from pid 1", file=sys.stderr, flush=True)\ntime.sleep(5)\n',
+                 'usb-boot: vm-failed qemu exited 0'),
+                # The guest rebooted or powered off (-no-reboot).
+                ('time.sleep(5)\n', 'usb-boot: no-evidence qemu exited 0')):
+            with self.subTest(want=want), tempfile.TemporaryDirectory() as tmp:
+                out, _, _ = self.boot_vm(tmp, body)
+                self.assertEqual(out.splitlines()[0], 'usb-boot: vm-started')
+                self.assertTrue(out.splitlines()[-1].startswith(want), out)
+
+    def probe(self, tmp, pgrep):
+        """The guest probe with a fake clock; returns (serial lines, seconds)."""
+        spec = importlib.util.spec_from_file_location('usb_boot_check', ROOT / 'tests/e2e/usb-boot-check.py')
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        uptime, serial = Path(tmp) / 'uptime', Path(tmp) / 'serial'
+        uptime.write_text('100.00 50.00\n')
+        script = module.PROBE.replace('/proc/uptime', str(uptime)).replace('> /dev/ttyS0', f'>> {serial}')
+        # A sleep moves the clock only. A loop without an end stops at 2000 s.
+        stubs = (f'sleep() {{ read -r t _ < {uptime}; t=$((${{t%.*}} + $1)); echo "$t.00 0" > {uptime}; '
+                 '[ "$t" -lt 2100 ] || exit 3; }\n' f'pgrep() {{ {pgrep}; }}\n')
+        subprocess.run(['sh', '-c', stubs + script], timeout=60)
+        return serial.read_text(), int(float(uptime.read_text().split()[0])) - 100
+
+    def test_the_probe_gives_up_in_time_also_when_the_installer_keeps_crashing(self):
+        # Never there, or there and gone before the second look.
+        for pgrep in ('return 1', 'echo 999999999'):
+            with self.subTest(pgrep=pgrep), tempfile.TemporaryDirectory() as tmp:
+                out, seconds = self.probe(tmp, pgrep)
+                self.assertIn('installer-absent', out)
+                self.assertNotIn('installer-running', out)
+                self.assertGreaterEqual(seconds, 480)
+                self.assertLessEqual(seconds, 510)
+
+    def test_a_qemu_that_does_not_start_is_reported(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out, _, evidence = self.boot_vm(tmp, 'sys.exit("no kvm")\n')
+            self.assertIn('no kvm', (evidence / 'qemu.log').read_text())
+        self.assertNotIn('usb-boot: vm-started', out)
+        self.assertIn('usb-boot: vm-failed', out)
+
     def test_without_the_flag_nothing_touches_the_guest(self):
         result = self.item('step() { echo TOUCHED; }; qga_powershell() { echo TOUCHED; }; DOCKER=echo; msix_usb_check')
         self.assertEqual((result.returncode, result.stdout), (0, ''))
@@ -1636,7 +1793,7 @@ class MsixUsbWriteTests(unittest.TestCase):
     def test_the_write_comes_before_the_uninstall(self):
         runner = MsixWiringTests.RUNNER
         self.assertLess(runner.index('\n        msix_usb_check || '), runner.index('\n    uninstall_check\n'))
-        self.assertIn('RESULT_REQUIRED="$RESULT_REQUIRED,msix-item-6"', runner)
+        self.assertIn('RESULT_REQUIRED="$RESULT_REQUIRED,msix-item-6,msix-item-6-boot"', runner)
 
 
 class UsbImageDiffTests(unittest.TestCase):
