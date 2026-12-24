@@ -87,7 +87,9 @@ drive() {
                     data=$(sed -n "s/.*FromBase64String(\"\([^\"]*\)\").*/\1/p" <<<"$1")
                     rec "write $rel"
                     base64 -d <<<"$data" > "$ESP/$rel" ;;
-                *ReadAllBytes*) list_esp | sed "s/\$/\r/" ;;
+                *ReadAllBytes*)
+                    [ "$BOOTED" != none ] || return 1
+                    list_esp | sed "s/\$/\r/" ;;
                 *"/enum {fwbootmgr}"*) [ "${BCD:-yes}" = no ] || echo "bootsequence {guid-1}" ;;
                 *shutdown.exe*)
                     rec "windows-reboot"
@@ -97,13 +99,14 @@ drive() {
             esac
             return 0
         }
-        qga_wait_down() { :; }
+        qga_wait_down() { [ "${LEFT:-yes}" = yes ]; }
         qga_linux_probe() { [ "$BOOTED" = linux ]; }
         qga_windows_probe() { [ "$BOOTED" = windows ]; }
         qga_call() {
             case "$*" in
                 *"systemctl reboot"*) rec "linux-reboot"; BOOTED=windows ;;
                 *modprobe*)
+                    [ "${FACTS:-ok}" = ok ] || return 1
                     echo "cmdline=$CMDLINE"
                     echo "release=7.9.1"
                     echo "modules_dir=${MODULES_DIR:-present}"
@@ -283,17 +286,54 @@ diagnosis() { sed -n '/^--- end of run ---$/,$p' <<<"$output" | grep '^own-kerne
     grep -qF 'after-boot EFI/fedora/grub.cfg: set default=0' <<<"$output"
 }
 
+@test "no agent at all: the end of the log has the written menu and the last serial lines" {
+    SERIAL=$'GRUB version 2.12\r\n\e[0m[drm] Kernel panic - not syncing\r\nwaiting for root device' drive none
+    run diagnosis
+    echo "$output"
+    grep -qF 'booted: no agent identified itself' <<<"$output"
+    grep -qF "written EFI/fedora/grub.cfg: set default='Dakota & Co 1.0 (own kernel, experimental)'" <<<"$output"
+    grep -qF 'serial: GRUB version 2.12' <<<"$output"
+    grep -qF 'last-serial: [drm] Kernel panic - not syncing' <<<"$output"
+    grep -qF 'last-serial: waiting for root device' <<<"$output"
+}
+
+@test "a Windows that never leaves: the end of the log has the written menu" {
+    LEFT=no drive windows
+    run diagnosis
+    echo "$output"
+    grep -qF 'booted: Windows did not leave' <<<"$output"
+    grep -qF "written EFI/fedora/grub.cfg: set default='Dakota & Co 1.0 (own kernel, experimental)'" <<<"$output"
+    defaults_are_zero
+}
+
+@test "a Linux whose kernel cannot be read: the end of the log has the menus" {
+    FACTS=none drive linux
+    grep -q '^infra_fail .*kernel facts' "$CALLS"
+    absent -q '^product_' "$CALLS"
+    run diagnosis
+    echo "$output"
+    grep -qF 'booted: Linux, its kernel could not be read' <<<"$output"
+    grep -qF "written EFI/fedora/grub.cfg: set default='Dakota & Co 1.0 (own kernel, experimental)'" <<<"$output"
+}
+
 @test "a passing boot prints no diagnosis" {
     drive linux
     absent -q 'own-kernel-diag' <<<"$output"
 }
 
-@test "a failed run prints the diagnosis after its list of failures" {
-    printf 'product: own kernel\n' > "$BATS_TEST_TMPDIR/ledger"
-    run env OWN_KERNEL=true WOOTC_FAILURE_LEDGER="$BATS_TEST_TMPDIR/ledger" bash -c '
-        info() { echo "$*"; }
+# Every exit of a run goes through cleanup, which prints much on its own.
+@test "a failed run prints the diagnosis last, after the cleanup output" {
+    run bash -c '
+        wootc_result_abort() { :; }; wootc_report_failure() { :; }; run_state() { :; }
+        cache_downloaded_iso() { :; }; container() { :; }
+        capture_vm_diagnostics() { echo "vm diagnostics"; }
+        host_stop_vm() { echo "stopping the VM"; }
         own_kernel_print_diagnosis() { echo DIAGNOSIS; }
-        eval "$(sed -n "/^# ── Done ─/,/^fi$/p" "$E2E")"'
+        DOCKER=container VIDEO_STARTED=false KEEP_CONTAINER=false
+        eval "$(sed -n "/^cleanup() {/,/^}/p" "$E2E")"
+        false
+        cleanup'
+    echo "$output"
     [ "$status" -eq 1 ]
     [ "${lines[-1]}" = DIAGNOSIS ]
 }

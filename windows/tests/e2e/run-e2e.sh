@@ -800,6 +800,9 @@ cleanup() {
         keep=false
     fi
     host_stop_vm "$DOCKER" "$CONTAINER_NAME" "$SCRIPT_DIR/compose.yml" "$keep"
+    # Last, so that the tail of a failed job log shows why (#777). Silent
+    # unless an own-kernel boot was diagnosed.
+    own_kernel_print_diagnosis
     exit "$result"
 }
 trap cleanup EXIT
@@ -6310,7 +6313,7 @@ else
         WOOTC_GUEST_ROOT=""
         if _own_root=$(guest_wootc_root); then
             own_kernel_boot_check "$PHASE2_GUID" "$_own_root" phase2_monitor_reset \
-                || { capture_vm_diagnostics; own_kernel_print_diagnosis; exit 1; }
+                || { capture_vm_diagnostics; exit 1; }
         else
             infra_fail "Own-kernel boot: cannot find the unique storage volume holding \\wootc"
         fi
@@ -6364,8 +6367,6 @@ if [ -s "$WOOTC_FAILURE_LEDGER" ]; then
     echo "$_wootc_n failure(s) were recorded during this run:" >&2
     sed 's/^/  - /' "$WOOTC_FAILURE_LEDGER" >&2
     info "Image tested: $IMAGE_REF"
-    # Last, so that the tail of a failed job log shows why (#777).
-    if [ "${OWN_KERNEL:-false}" = true ]; then own_kernel_print_diagnosis; fi
     exit 1
 fi
 
