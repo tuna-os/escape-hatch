@@ -159,38 +159,63 @@ class GamesEngine:
         found = []
         for name in names:
             root = os.path.join(games, name)
-            path = os.path.join(root, "state.json")
-            if not GAME_ID.fullmatch(name) or not os.path.lexists(path):
+            if not GAME_ID.fullmatch(name) or not os.path.lexists(os.path.join(root, "state.json")):
                 continue
-            try:
-                with open(path, encoding="utf-8") as stream:
-                    state = json.load(stream)
-                status, copied = state.get("status"), state.get("nativeAt")
-            except (OSError, ValueError, AttributeError, RecursionError):
-                status = copied = None
-            native = os.path.join(root, "native")
-            there = type(copied) is int and copied > 0 and os.path.isdir(native) and not os.path.islink(native)
-            if status != "fresh" and not there:  # "fresh": set aside, not prepared
+            # "fresh": set aside, not prepared
+            if self._status(root) != "fresh" and not self._has_copy(root):
                 found.append(name)
         return found
 
+    @staticmethod
+    def _state(root):
+        try:
+            with open(os.path.join(root, "state.json"), encoding="utf-8") as stream:
+                state = json.load(stream)
+        except (OSError, ValueError, RecursionError):
+            return {}
+        return state if isinstance(state, dict) else {}
+
+    def _status(self, root):
+        return self._state(root).get("status")
+
+    def _has_copy(self, root):
+        copied, native = self._state(root).get("nativeAt"), os.path.join(root, "native")
+        return type(copied) is int and copied > 0 and os.path.isdir(native) and not os.path.islink(native)
+
+    def _old_entries(self, report):
+        """True when a launcher entry of a copied game still leads to merged/, which
+        is no longer mounted: a copy stopped before it updated the entry."""
+        can_add = {game["id"] for games in report["groups"].values() for game in games if game["canAdd"] is True}
+        for key in ("entries", *STORES):
+            for identifier, entry in self._prepared(key).items():
+                folder = entry["gameFolder"]
+                if (identifier in can_add and os.path.basename(folder) == "merged"
+                        and self._has_copy(os.path.dirname(folder))):
+                    return True
+        return False
+
     def _copy_row(self, report):
-        """The row with "Copy to Linux", or None when no prepared game needs a copy.
-        When a size is unknown the button is there, and the copy decides."""
-        pending = self._without_copy()
-        if not pending:
+        """The row with "Copy to Linux", or None when no prepared game needs a copy
+        or a new launcher entry. When a size is unknown the button is there, and the
+        copy decides."""
+        pending, old = self._without_copy(), self._old_entries(report)
+        if not pending and not old:
             return None
         sizes = {game["id"]: game.get("sizeBytes") for games in report["groups"].values() for game in games}
         known = [sizes.get(name) for name in pending]
         free = report.get("freeBytes")
         row = {"title": _("Copy the prepared games to Linux"), "canCopy": True,
                "detail": _("A copy stays playable after Windows is removed.")}
-        if type(free) is int and all(type(size) is int and size > 0 for size in known):
+        if pending and type(free) is int and all(type(size) is int and size > 0 for size in known):
             needed = int(sum(known) * (1 + NATIVE_MARGIN))
             if sum(known) * (1 + NATIVE_MARGIN) > free:  # the same comparison as native()
                 row.update(canCopy=False, detail=_("There is not enough free space on Linux. Needed: "
                                                    "{needed}. Free: {free}.").format(
                     needed=size_text(needed), free=size_text(free)))
+        if old:
+            update = _("A copied game still points at its old folder. Copy to Linux updates it.")
+            row.update(canCopy=True, detail=update if not pending or row["canCopy"]
+                       else f"{row['detail']} {update}")
         return row
 
     @staticmethod
@@ -232,9 +257,15 @@ class GamesEngine:
         for game in result["copied"]:
             body.append(_("Copied: {title}\nNew folder: {folder}").format(
                 title=game.get("title"), folder=game.get("nativePath")))
+        already = False
         for game in result["skipped"]:
-            body.append(_("Not copied again: {title} ({reason})").format(
-                title=game.get("title"), reason=game.get("reason")))
+            if game.get("reason") == "already native" and game.get("nativePath"):
+                already = True
+                body.append(_("Already copied: {title}\nFolder: {folder}").format(
+                    title=game.get("title"), folder=game["nativePath"]))
+            else:
+                body.append(_("Not copied: {title} ({reason})").format(
+                    title=game.get("title"), reason=game.get("reason")))
         for game in result["no-space"]:
             needed, free = game.get("bytesNeeded"), game.get("bytesFree")
             reason = _("not enough free space")
@@ -246,9 +277,10 @@ class GamesEngine:
             body.append(_("Not copied: {title} ({reason})").format(
                 title=game.get("title"), reason=game.get("error")))
         for game in result["manifest-failed"]:
-            body.append(_("Copied, but its launcher entry was not updated: {title} ({reason})").format(
+            body.append(_("Copied, but its launcher entry was not updated: {title} ({reason})\n"
+                          "Press Copy to Linux again to try again.").format(
                 title=game.get("title"), reason=game.get("error")))
-        if result["copied"]:
+        if result["copied"] or already:
             body.append(_("A game that you added to Heroic by hand, or imported from Epic, Amazon or GOG, "
                           "still points at the old folder. In Heroic, change it to the new folder."))
         heading = _("The Games Were Copied") if result["state"] == "done" else _("Not Everything Was Copied")

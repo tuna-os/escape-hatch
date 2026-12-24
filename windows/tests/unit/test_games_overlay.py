@@ -750,6 +750,155 @@ class Overlay(unittest.TestCase):
                         mock.patch.object(overlay, 'copy', return_value={**empty, **change}):
                     self.assertEqual(overlay.main(['copy', 'ann']), code)
 
+    def second_run_during_a_copy(self, action):
+        """Run `action` while a copy() reads the game folders; its result."""
+        real = overlay.merged_entries
+        seen = []
+
+        def reading(lower, upper):
+            if not seen:
+                seen.append(None)
+                try:
+                    seen[0] = action()
+                except ValueError as error:
+                    seen[0] = error
+            return real(lower, upper)
+        mounted = lambda base, view: any(target == os.readlink(f'/proc/self/fd/{view}')
+                                         for _options, target in self.mounts)
+        with mock.patch.object(overlay, 'merged_entries', reading), contextlib.redirect_stderr(io.StringIO()):
+            result = self.run_copy(mounted=mounted)
+        return result, seen[0]
+
+    def test_a_second_copy_does_not_mount_or_unmount_during_the_first(self):
+        entry, root = self.adopted_root()
+        calls = []
+
+        def second():
+            return overlay.copy(self.home, self.host, 'ann', mounter=lambda *a: calls.append('mount'),
+                                unmounter=lambda *a: calls.append('umount'), mounted=lambda *a: True)
+        result, refused = self.second_run_during_a_copy(second)
+        self.assertIsInstance(refused, ValueError)
+        self.assertIn('running', str(refused))
+        self.assertEqual(calls, [])
+        self.assertEqual([g['id'] for g in result['copied']], [entry['id']])
+        self.assertEqual(result['failed'], [])
+
+    def test_a_mount_during_a_copy_mounts_nothing(self):
+        entry, _root = self.adopted_root()
+        result, mounted = self.second_run_during_a_copy(
+            lambda: overlay.mount(self.home, self.host, mounter=self.record_mount))
+        self.assertEqual(mounted, [])
+        self.assertEqual([g['id'] for g in result['copied']], [entry['id']])
+
+    def test_prepare_fresh_adopt_and_native_are_refused_during_a_copy(self):
+        self.movable()
+        entry, _root = self.adopted_root()
+        adopter_spec = importlib.util.spec_from_file_location(
+            'games_adopt_for_lock', Path(overlay.__file__).parent / 'wootc_games_adopt.py')
+        adopter = importlib.util.module_from_spec(adopter_spec)
+        adopter_spec.loader.exec_module(adopter)
+        commands = {
+            'prepare': self.run_prepare,
+            'fresh': lambda: overlay.fresh(self.home, self.host, entry['id']),
+            'adopt': lambda: adopter.adopt(self.home, self.host, 'ann', mounter=self.record_mount,
+                                           only=entry['id']),
+            'native': lambda: overlay.native(self.home, self.host),
+        }
+        for name, command in commands.items():
+            with self.subTest(command=name):
+                self.mounts.clear()
+                shutil.rmtree(_root / 'native', ignore_errors=True)
+                result, refused = self.second_run_during_a_copy(command)
+                self.assertIsInstance(refused, ValueError)
+                self.assertIn('running', str(refused))
+                self.assertEqual([g['id'] for g in result['copied']], [entry['id']])
+
+    def old_manifest(self):
+        """A manifest entry that leads to merged/, as after Prepare."""
+        self.movable()
+        entry, root = self.adopted_root()
+        (self.home / '.config/wootc/heroic-sideload.json').write_text(json.dumps(
+            {'version': 1, 'entries': [{'id': entry['id'], 'gameFolder': str(root / 'merged')}]}))
+        return entry, root
+
+    def test_a_second_copy_repairs_an_entry_that_the_first_could_not_refresh(self):
+        entry, root = self.old_manifest()
+        with mock.patch.object(overlay.importlib.util, 'module_from_spec', side_effect=OSError('broken')):
+            with self.assertRaises(OSError):
+                self.run_copy()
+        self.assertEqual(self.manifest_entries()[0]['gameFolder'], str(root / 'merged'))
+        result = self.run_copy()
+        self.assertEqual([g['id'] for g in result['skipped']], [entry['id']])
+        self.assertEqual(result['manifest-failed'], [])
+        self.assertEqual(self.manifest_entries()[0]['gameFolder'], str(root / 'native'))
+
+    def test_a_second_copy_repairs_an_entry_after_a_failed_refresh(self):
+        entry, root = self.old_manifest()
+        manifest = self.home / '.config/wootc/heroic-sideload.json'
+        os.link(manifest, self.home / 'second-link')  # a hard-linked manifest is refused
+        first = self.run_copy()
+        self.assertEqual([g['id'] for g in first['manifest-failed']], [entry['id']])
+        self.assertEqual(self.manifest_entries()[0]['gameFolder'], str(root / 'merged'))
+        (self.home / 'second-link').unlink()
+        self.assertEqual(self.run_copy()['manifest-failed'], [])
+        self.assertEqual(self.manifest_entries()[0]['gameFolder'], str(root / 'native'))
+
+    def assert_plain(self, result):
+        self.assertTrue(result['failed'])
+        for game in result['failed']:
+            self.assertNotIn('sudo', game['error'])
+            self.assertNotIn('wootc-games', game['error'])
+            self.assertNotIn('run fresh', game['error'])
+            self.assertNotIn('prepare first', game['error'])
+
+    def test_copy_of_a_game_in_use_names_the_button_and_no_command(self):
+        _entry, _root = self.adopted_root()
+        busy = mock.Mock(side_effect=OSError(errno.EBUSY, 'busy'))
+        with mock.patch.object(overlay, 'is_mounted', return_value=True), contextlib.redirect_stderr(io.StringIO()):
+            result = self.run_copy(mounted=lambda *a: True, unmounter=busy)
+        self.assert_plain(result)
+        self.assertIn('Copy to Linux', result['failed'][0]['error'])
+
+    def test_copy_of_a_game_mounted_during_the_copy_names_no_command(self):
+        _entry, root = self.adopted_root()
+        with mock.patch.object(overlay, 'is_mounted', side_effect=[False, True]), \
+                mock.patch.object(overlay, 'umount', return_value=[]), \
+                mock.patch.object(overlay, 'mount', return_value=[]):
+            result = self.run_copy()
+        self.assert_plain(result)
+        self.assertIn('Copy to Linux', result['failed'][0]['error'])
+        self.assertFalse((root / 'native').exists())
+
+    def test_copy_failures_never_name_a_command(self):
+        entry, root = self.adopted_root()
+        state = (root / 'state.json').read_text()
+        cases = {
+            'changed on Windows': lambda: (root / 'state.json').write_text(
+                json.dumps({**json.loads(state), 'version': 'old'})),
+            'stale': lambda: (root / 'state.json').write_text(json.dumps({**json.loads(state), 'status': 'stale'})),
+            'set aside': lambda: (root / 'state.json').write_text(json.dumps({'status': 'fresh'})),
+            'unusable state': lambda: (root / 'state.json').write_text('['),
+        }
+        for name, make in cases.items():
+            with self.subTest(case=name), contextlib.redirect_stderr(io.StringIO()):
+                make()
+                self.assert_plain(self.run_copy())
+        with self.subTest(case='unusable state of a game that left the list'):
+            (self.home / '.config/wootc/bridge-games.json').write_text(json.dumps({**self.record, 'games': []}))
+            self.assert_plain(self.run_copy())
+        with self.subTest(case='trusted attributes not readable'), \
+                mock.patch.object(overlay, 'can_read_trusted', return_value=False):
+            (self.home / '.config/wootc/bridge-games.json').write_text(json.dumps(self.record))
+            (root / 'state.json').write_text(state)
+            self.assert_plain(self.run_copy())
+
+    def test_copy_does_not_count_a_game_that_was_never_prepared_as_a_failure(self):
+        self.adopted_root()
+        other = self.second_game()
+        result = self.run_copy()
+        self.assertEqual(result['failed'], [])
+        self.assertEqual([g['id'] for g in result['skipped']], [other])
+
     @staticmethod
     def unusable_states():
         """Every kind of state.json that no command can use: name -> how to make it."""

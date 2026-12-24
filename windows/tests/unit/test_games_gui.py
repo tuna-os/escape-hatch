@@ -320,6 +320,36 @@ class CopyTest(Fixture):
         self.assertTrue(self.copy_row(free=1, record=unknown)['canCopy'])
         self.assertTrue(self.copy_row(free=None)['canCopy'])
 
+    def test_shown_again_while_an_entry_of_a_copied_game_leads_to_the_old_folder(self):
+        self.state(nativeAt=5)
+        (self.root / 'native').mkdir()
+        for key in ('entries', 'epic', 'amazon'):
+            with self.subTest(key=key):
+                self.manifest({key: [self.prepared(self.game, gameFolder=str(self.root / 'merged'))]})
+                self.assertTrue(self.copy_row(free=1)['canCopy'])
+                self.manifest({key: [self.prepared(self.game, gameFolder=str(self.root / 'native'))]})
+                self.assertIsNone(self.copy_row())
+
+    def test_an_old_entry_keeps_the_button_when_another_game_does_not_fit(self):
+        other = self.movable('Other', size=10**9)
+        both = inventory(self.game, other)
+        (self.home / '.config/wootc/bridge-games.json').write_text(json.dumps(both))
+        self.state(nativeAt=5)
+        (self.root / 'native').mkdir()
+        big = self.root.parent / library.adopt.overlay.game_id(other)
+        big.mkdir()
+        (big / 'state.json').write_text(json.dumps({'status': 'ready'}))
+        self.assertFalse(self.copy_row(free=2000, record=both)['canCopy'])
+        self.manifest({'entries': [self.prepared(self.game, gameFolder=str(self.root / 'merged'))]})
+        self.assertTrue(self.copy_row(free=2000, record=both)['canCopy'])
+
+    def test_the_result_shows_the_folder_of_a_game_that_was_already_copied(self):
+        result = {'state': 'done', 'copied': [], 'no-space': [], 'failed': [], 'manifest-failed': [],
+                  'skipped': [{'title': 'Celeste', 'reason': 'already native', 'nativePath': '/h/celeste/native'}]}
+        _heading, body = gui.GamesEngine.copy_message(result)
+        for part in ('Celeste', '/h/celeste/native', 'Heroic'):
+            self.assertIn(part, body)
+
     def test_the_confirmation_says_what_to_close_and_what_stays(self):
         heading, body = gui.GamesEngine.copy_confirmation()
         self.assertTrue(heading)
