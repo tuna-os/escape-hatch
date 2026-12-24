@@ -315,9 +315,12 @@ refuses it for real users. The design is in
   The run found no own-kernel entry. The 512 MiB ESP had 187781120 bytes free,
   which is less than the reserve for Dakota. Thus Dakota does not get this entry
   on a 512 MiB ESP. The VM test now uses a 1024 MiB ESP and a full Windows
-  install (not run). The boot of this entry is still unproven. No run on an
-  NVIDIA PC exists (not run). Still open: a new run of the VM test, the same with
-  Secure Boot on, the native entries, and the own kernel as the default.
+  install. Its run 51584202281 failed at the Secure Boot check: Windows said
+  that Secure Boot was on, so the boot of the entry was not tried. The test now
+  turns Secure Boot off again after the install (not run). The boot of this
+  entry is still unproven. No run on an NVIDIA PC exists (not run). Still open:
+  a new run of the VM test, the same with Secure Boot on, the native entries,
+  and the own kernel as the default.
 
 ### BitLocker on C: (#232)
 

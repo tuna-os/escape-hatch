@@ -7,7 +7,9 @@
 #   - gives Windows Setup a larger ESP: on the 512 MiB of the other lanes, the
 #     product leaves the entry of Dakota out for space (run 51558714042);
 #   - turns Secure Boot off in the VM's firmware variables before the VM
-#     starts, and requires Windows to say that it is off;
+#     starts, and once more after the Windows install if Secure Boot is on
+#     (Dockur deletes the vars on a fresh install), and requires Windows to
+#     say that it is off;
 #   - after the first return to Windows, selects the entry in the menu on the
 #     ESP and starts Phase 2 one more time;
 #   - requires that Linux to run the image's own kernel, with a module of
@@ -17,7 +19,8 @@
 #
 # Callers provide the run's QGA helpers, the result API, snapshot_serial,
 # linux-graduation.sh (the restart helpers), engine-install.sh (the ESP mount and size),
-# firmware_vars_from_template, SCRIPT_DIR, STORAGE_DIR, ARTIFACT_DIR and PTY.
+# firmware_vars_from_template, the VM start helpers of vm-start.sh, SCRIPT_DIR,
+# CONTAINER_NAME, STORAGE_DIR, ARTIFACT_DIR and PTY.
 # Sourcing this file performs no guest or host action.
 
 # Room for the kernel copy and the reserve of own_kernel_fits (wootc-cfs-boot).
@@ -74,10 +77,81 @@ own_kernel_seed_vars() {
     info "Own-kernel boot: Secure Boot is off in $vars (checked again from inside Windows)"
 }
 
+# What Confirm-SecureBootUEFI says in Windows: True, False, error or nothing.
+own_kernel_secure_boot_state() {
+    qga_powershell 'try { Confirm-SecureBootUEFI -ErrorAction Stop } catch { "error" }' 2>/dev/null | tr -d '\r\n' || true
+}
+
+# Shuts Windows down and stops the VM container: QEMU must not run while the
+# vars file is edited.
+own_kernel_power_off() {
+    local deadline procs off=false
+    # The entrypoint of the image starts QEMU again as soon as it exits. Hold
+    # it, or the stop would hit a Windows that is booting again.
+    wootc_vm_call exec "$CONTAINER_NAME" pkill -STOP -f '^/bin/sh /usr/local/bin/wootc-entrypoint.sh' >/dev/null 2>&1 || {
+        infra_fail "Own-kernel boot: could not hold the entrypoint of $CONTAINER_NAME, so the VM cannot be stopped cleanly"
+        return 1
+    }
+    qga_powershell 'cmd.exe /c "shutdown.exe /a >NUL 2>&1 & shutdown.exe /s /t 1 /f >NUL 2>&1"' >/dev/null 2>&1 || true
+    # windows.boot is Dockur's "Windows is installed" marker, which it writes at
+    # the latest when QEMU exits. Without it a restart can install Windows again.
+    deadline=$(deadline_in 600)
+    while ! past_deadline "$deadline"; do
+        if procs=$(wootc_vm_call exec "$CONTAINER_NAME" ps -ef 2>/dev/null) &&
+            ! grep -q '[q]emu-system' <<<"$procs" && [ -e "$STORAGE_DIR/windows.boot" ]; then
+            off=true
+            break
+        fi
+        sleep 5
+    done
+    if [ "$off" != true ]; then
+        infra_fail "Own-kernel boot: within 10 minutes of the shutdown, QEMU did not exit or $STORAGE_DIR/windows.boot did not appear"
+        return 1
+    fi
+    wootc_vm_call stop -t 5 "$CONTAINER_NAME" >/dev/null 2>&1 || {
+        infra_fail "Own-kernel boot: could not stop the VM container $CONTAINER_NAME"
+        return 1
+    }
+}
+
+# A new container on the same storage, ready for QGA calls again.
+own_kernel_power_on() {
+    compose_up_windows || { infra_fail "Own-kernel boot: could not start the VM container again"; return 1; }
+    wootc_vm_wait_argv 900 started >/dev/null || { infra_fail "Own-kernel boot: QEMU did not start again"; return 1; }
+    wootc_vm_call cp "$SCRIPT_DIR/qga.py" "$CONTAINER_NAME:/tmp/qga.py" || {
+        infra_fail "Own-kernel boot: could not copy the QGA client into the new container"
+        return 1
+    }
+    qga_wait_windows "${WOOTC_E2E_WINDOWS_QGA_TIMEOUT:-2700}" || return 1
+    # QEMU starts the clock from UTC again; see the first boot in run-e2e.sh.
+    qga_call settime >/dev/null 2>&1 || warn "Could not set the Windows clock over QGA"
+    qga_wait_settled
+}
+
+# A fresh Windows install discards the vars file that own_kernel_seed_vars made:
+# Dockur deletes *.vars when it starts Setup (run 51584202281). So turn Secure
+# Boot off once more in the file of the installed VM, keeping its boot entries.
+own_kernel_turn_secure_boot_off() {
+    local vars="$STORAGE_DIR/windows_secure.vars" sb
+    [ "$OWN_KERNEL" = true ] || return 0
+    sb=$(own_kernel_secure_boot_state)
+    info "Own-kernel boot: Confirm-SecureBootUEFI before the edit: '${sb:-<no answer>}'"
+    [ "$sb" != False ] || return 0
+    step "Own kernel: restarting the VM with Secure Boot off..."
+    own_kernel_power_off || return 1
+    virt-fw-vars --loglevel warning --inplace "$vars" --set-false SecureBootEnable || {
+        infra_fail "Own-kernel boot: could not turn Secure Boot off in $vars"
+        return 1
+    }
+    own_kernel_power_on || return 1
+    sb=$(own_kernel_secure_boot_state)
+    info "Own-kernel boot: Confirm-SecureBootUEFI after the restart: '${sb:-<no answer>}'"
+}
+
 own_kernel_assert_secure_boot_off() {
     local sb
     [ "$OWN_KERNEL" = true ] || return 0
-    sb=$(qga_powershell 'try { Confirm-SecureBootUEFI -ErrorAction Stop } catch { "error" }' 2>/dev/null | tr -d '\r\n' || true)
+    sb=$(own_kernel_secure_boot_state)
     if [ "$sb" != False ]; then
         infra_fail "Own-kernel boot: Secure Boot is not off in the guest (Confirm-SecureBootUEFI: '${sb:-<no answer>}')"
         return 1
