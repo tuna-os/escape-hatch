@@ -66,7 +66,7 @@ The options and the initrds are the same as in the normal entry.
 
 - The entry is never the default. The normal entries do not change.
 - `wootc-cfs-boot` reads the `SecureBoot` EFI variable. If the variable is missing, malformed or not 0, there is no such entry.
-- The kernel is copied to `EFI/wootc/` only if the ESP then still has room for one more initrd and 16 MiB.
+- The kernel is copied to `EFI/wootc/` only if the ESP then still has 16 MiB free. If not, the warning gives the needed and the free size.
 - If a step for this entry fails, the sync writes a warning and the normal menu.
 - If a necessary initrd does not fit, the sync deletes the kernel copy and tries one more time.
 - After an update or a rollback, the entry follows the new default deployment. If Secure Boot is on at a later sync, the entry and the copy go away.

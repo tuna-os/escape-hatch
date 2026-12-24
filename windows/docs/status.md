@@ -310,11 +310,13 @@ refuses it for real users. The design is in
 - With Secure Boot off, the Phase 2 menu of a composefs system has one more
   entry, "(own kernel, experimental)" (#717). It starts the default deployment
   with its own kernel, and it is not the default. A manual VM test of this entry
-  exists (`windows-e2e-own-kernel.yml`). Its run 51454947802 stopped in the
-  harness before Windows started, because the VM image was not built yet. Thus
-  the boot of this entry is still unproven. No run on an NVIDIA PC exists
-  (not run). Still open: a new run of the VM test, the same with Secure Boot on,
-  the native entries, and the own kernel as the default.
+  exists (`windows-e2e-own-kernel.yml`). Its run 51560840500 completed the
+  normal Phase 2 cycle up to this check. It then found no own-kernel entry,
+  with 179 MiB free on the ESP: the space rule asked for more than that. The
+  rule now asks for the kernel and 16 MiB. Thus the boot of this entry is still
+  unproven. No run on an NVIDIA PC exists (not run). Still open: a new run of the
+  VM test, the same with Secure Boot on, the native entries, and the own kernel
+  as the default.
 
 ### BitLocker on C: (#232)
 
