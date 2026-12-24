@@ -1,14 +1,15 @@
 """What each trigger of windows-e2e-nightly.yml asks the hosted E2E for (#294).
 
 The expressions are evaluated, not compared as text: the Monday run and a manual
-run must stay as they were, and only the Thursday run is the standard account.
+run must stay as they were, only the Thursday run is the standard account, and
+only the Saturday run is the engine-install lane (#212).
 """
 import pathlib
 import re
 import unittest
 
 WORKFLOW = pathlib.Path(__file__).resolve().parents[3] / '.github/workflows/windows-e2e-nightly.yml'
-MONDAY, THURSDAY = '9 10 * * 1', '3 10 * * 4'
+MONDAY, THURSDAY, SATURDAY = '9 10 * * 1', '3 10 * * 4', '13 10 * * 6'
 
 
 def evaluate(value, github, inputs):
@@ -65,8 +66,8 @@ class NightlySchedule(unittest.TestCase):
         self.assertEqual(set(self.asked), set(self.defaults))
         self.assertLessEqual(set(self.BASE), set(self.defaults))
 
-    def test_the_two_schedules_are_the_ones_declared(self):
-        self.assertEqual(self.crons, [MONDAY, THURSDAY])
+    def test_the_three_schedules_are_the_ones_declared(self):
+        self.assertEqual(self.crons, [MONDAY, THURSDAY, SATURDAY])
 
     def test_monday_is_the_documents_run_as_before(self):
         fields, group = self.ask(MONDAY)
@@ -78,11 +79,19 @@ class NightlySchedule(unittest.TestCase):
         self.assertEqual(fields, self.expected(image='ghcr.io/ublue-os/bluefin:stable', gui_install=True, standard_user=True))
         self.assertNotIn(group, ('e2e-nightly-scheduled', 'e2e-nightly-ghcr.io/ublue-os/bluefin:stable'))
 
+    def test_saturday_is_the_engine_install_run(self):
+        image = 'ghcr.io/hanthor/bst-template-test:latest'
+        fields, group = self.ask(SATURDAY)
+        self.assertEqual(fields, self.expected(image=image, gui_install=True, engine_install=True))
+        others = [self.ask(MONDAY)[1], self.ask(THURSDAY)[1], self.ask(image=image)[1]]
+        self.assertNotIn(group, others)
+
     def test_a_manual_run_is_only_what_it_asks_for(self):
         fields, group = self.ask()
         self.assertEqual(fields, self.expected())
         self.assertEqual(group, 'e2e-nightly-ghcr.io/tuna-os/yellowfin:gnome')
-        chosen = {'image': 'example.org/a/b:c', 'bitlocker': 'on', 'gui_install': True, 'standard_user': True}
+        chosen = {'image': 'example.org/a/b:c', 'bitlocker': 'on', 'gui_install': True, 'standard_user': True,
+                  'engine_install': True}
         self.assertEqual(self.ask(**chosen)[0], self.expected(**chosen))
         self.assertEqual(self.ask(gui_documents=True)[0], self.expected(gui_documents=True, bitlocker='on'))
 

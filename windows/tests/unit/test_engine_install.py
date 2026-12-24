@@ -411,6 +411,74 @@ if engine_install_arm; then echo ARMED; else echo STOPPED; fi
         self.assertNotIn('PRODUCT_FAIL', out)
         self.assertNotIn('RUN install ', out)
 
+    # The helper gives a network answer to its first $NETWORK checks of the
+    # unsigned image, then $LATER. Snapshots and state removals are counted.
+    FLAKY = r'''
+engine_install_snapshot() { echo "SNAPSHOT $(basename "$1")"; printf '%s\n' "$SNAPSHOT" > "$1"; }
+qga_powershell() { case "$1" in *Remove-Item*state.json*) echo x >> "$ARTIFACT_DIR/removed" ;; esac; }
+engine_install_run() {
+    local name="$1" dir="$ARTIFACT_DIR/engine-install" kind=signature reason=unsigned n; shift 2; mkdir -p "$dir"
+    echo "RUN $name"
+    ENGINE_INSTALL_RC=1
+    case "$name" in
+        other-signer-check) reason=other-signer ;;
+        unsigned-check)
+            echo x >> "$ARTIFACT_DIR/checks"; n=$(wc -l < "$ARTIFACT_DIR/checks")
+            if [ "$n" -le "$NETWORK" ]; then kind=network; else reason="${LATER:-unsigned}"; fi ;;
+        install) ENGINE_INSTALL_RC=0; return 0 ;;
+        *) return 0 ;;
+    esac
+    printf '{"event":"error","kind":"%s","reason":"%s","message":"m-%s"}\n' "$kind" "$reason" "${name%-check}" > "$dir/$name.out"
+}
+'''
+
+    def flaky(self, network, **env):
+        body = self.GUEST.replace('if engine_install_arm', self.FLAKY + 'if engine_install_arm')
+        result = self.bash(body, SNAPSHOT=SNAPSHOT.replace('\r', '').strip(), NETWORK=str(network), **env)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        out = result.stdout
+        runs = [l for l in out.splitlines() if l in ('RUN unsigned', 'RUN unsigned-check')]
+        attempts = len(runs) // 2
+        self.assertEqual(runs, ['RUN unsigned', 'RUN unsigned-check'] * attempts, out)
+        # One snapshot before the first attempt and one after the last one.
+        self.assertEqual([l for l in out.splitlines() if l.startswith('SNAPSHOT unsigned.')],
+                         ['SNAPSHOT unsigned.before', 'SNAPSHOT unsigned.after'], out)
+        self.assertLess(out.index('SNAPSHOT unsigned.before'), out.index('RUN unsigned\n'))
+        self.assertGreater(out.index('SNAPSHOT unsigned.after'), out.rindex('RUN unsigned-check'))
+        # state.json is removed for each attempt, and before the right signer.
+        removed = (self.dir / 'removed').read_text().split()
+        self.assertGreaterEqual(len(removed), 1 + attempts)
+        return out, attempts
+
+    def test_an_unknown_answer_is_tried_again(self):
+        out, attempts = self.flaky(1)
+        self.assertEqual(attempts, 2, out)
+        self.assertEqual(self.passes(out), RESULTS, out)
+        self.assertNotIn('FAIL', out.replace('PRODUCT_PASS', ''))
+        self.assertRegex(out, r'(?m)^WARN .*attempt 1 of 3.*network: ')
+        self.assertIn('ARMED', out)
+
+    def test_three_unknown_answers_fail(self):
+        out, attempts = self.flaky(99)
+        self.assertEqual(attempts, 3, out)
+        failures = [l for l in out.splitlines() if 'FAIL' in l]
+        self.assertEqual(len(failures), 1, out)
+        self.assertRegex(failures[0], r'^INFRA_FAIL engine-install-unsigned: .*network: ')
+        self.assertNotIn('engine-install-unsigned', self.passes(out))
+        self.assertEqual(out.count('\nWARN '), 2, out)
+        self.assertIn('STOPPED', out)
+        self.assertNotIn('RUN install', out)
+
+    def test_a_wrong_answer_is_not_tried_again(self):
+        for network, expected in ((0, 1), (1, 2)):
+            with self.subTest(network=network):
+                (self.dir / 'checks').unlink(missing_ok=True)
+                out, attempts = self.flaky(network, LATER='other-signer')
+                self.assertEqual(attempts, expected, out)
+                self.assertRegex(out, r'(?m)^PRODUCT_FAIL engine-install-unsigned: ')
+                self.assertNotIn('INFRA_FAIL', out)
+                self.assertIn('STOPPED', out)
+
     def test_a_failed_install_or_a_bundle_without_its_signer_is_not_restarted(self):
         for env in (dict(INSTALL_RC='1'), dict(SIGNED_BY='')):
             out = self.lane(**env)
@@ -689,8 +757,9 @@ class WorkflowTests(unittest.TestCase):
     def test_the_input_reaches_the_flag(self):
         self.assertEqual(self.flags('true'), ['--engine-install'])
         self.assertEqual(self.flags('false'), [])
-        # Null on a schedule, so a scheduled run never takes this lane.
-        self.assertRegex(self.NIGHTLY, r"engine_install: \$\{\{ github\.event\.inputs\.engine_install == 'true' \}\}")
+        # Of the schedules, only the Saturday one takes this lane.
+        self.assertIn("engine_install: ${{ github.event.inputs.engine_install == 'true' "
+                      "|| github.event.schedule == '13 10 * * 6' }}", self.NIGHTLY)
 
     def test_the_input_is_off_by_default(self):
         for name, text in (('hosted', self.HOSTED), ('nightly', self.NIGHTLY)):

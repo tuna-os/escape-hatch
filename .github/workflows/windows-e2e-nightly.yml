@@ -9,7 +9,8 @@ name: E2E nightly
 # the gate installs GNOME Text Editor from the image's own Flathub remote and
 # records that as editorSource=fixture-flatpak. A manual dispatch runs the
 # plain canary unless gui_documents is set. The Thursday run is an install from
-# a standard account.
+# a standard account. The Saturday run is the engine-install lane: the engine
+# command installs a signed custom image, without the app window (#212).
 
 on:
   schedule:
@@ -21,6 +22,9 @@ on:
     # a key, so the run reaches the logon reopen and Continue and counts their
     # administrator prompts (#294). The jobs below select it by this exact text.
     - cron: '3 10 * * 4'
+    # Saturdays: the engine-install lane (#212), BitLocker off. The jobs below
+    # select it by this exact text.
+    - cron: '13 10 * * 6'
   workflow_dispatch:
     inputs:
       image:       { description: bootc image, default: 'ghcr.io/tuna-os/yellowfin:gnome' }
@@ -48,9 +52,10 @@ permissions:
 # One group per image: a group holds one running and one pending run, and a
 # newer pending run cancels the older one. A shared group made a batch of
 # dispatches for new catalog candidates cancel each other. The scheduled run
-# keeps its own group, and so does the weekly standard-account run.
+# keeps its own group, and so do the weekly standard-account and engine-install
+# runs.
 concurrency:
-  group: e2e-nightly-${{ github.event.inputs.image || (github.event.schedule == '3 10 * * 4' && 'scheduled-standard-user') || 'scheduled' }}
+  group: e2e-nightly-${{ github.event.inputs.image || (github.event.schedule == '3 10 * * 4' && 'scheduled-standard-user') || (github.event.schedule == '13 10 * * 6' && 'scheduled-engine-install') || 'scheduled' }}
   cancel-in-progress: false
 
 defaults:
@@ -61,16 +66,16 @@ jobs:
   e2e:
     uses: $/.github/workflows/windows-e2e-hosted.yml
     with:
-      image:       ${{ inputs.image       || (github.event.schedule == '3 10 * * 4' && 'ghcr.io/ublue-os/bluefin:stable') || 'ghcr.io/tuna-os/yellowfin:gnome' }}
+      image:       ${{ inputs.image       || (github.event.schedule == '3 10 * * 4' && 'ghcr.io/ublue-os/bluefin:stable') || (github.event.schedule == '13 10 * * 6' && 'ghcr.io/hanthor/bst-template-test:latest') || 'ghcr.io/tuna-os/yellowfin:gnome' }}
       win_version: ${{ inputs.win_version || '11' }}
       # The GUI Documents gate needs the real BitLocker fixture, so it forces
       # BitLocker on; run-e2e.sh refuses the gate without it.
-      bitlocker:   ${{ ((github.event_name == 'schedule' && github.event.schedule != '3 10 * * 4') || github.event.inputs.gui_documents == 'true') && 'on' || inputs.bitlocker || 'off' }}
+      bitlocker:   ${{ ((github.event_name == 'schedule' && github.event.schedule != '3 10 * * 4' && github.event.schedule != '13 10 * * 6') || github.event.inputs.gui_documents == 'true') && 'on' || inputs.bitlocker || 'off' }}
       # Default true for scheduled runs (inputs null); a manual run can force a
       # full install with use_base_image=false.
       use_base_image: ${{ github.event.inputs.use_base_image != 'false' }}
-      gui_documents: ${{ (github.event_name == 'schedule' && github.event.schedule != '3 10 * * 4') || github.event.inputs.gui_documents == 'true' }}
-      gui_install: ${{ github.event.inputs.gui_install == 'true' || github.event.schedule == '3 10 * * 4' }}
+      gui_documents: ${{ (github.event_name == 'schedule' && github.event.schedule != '3 10 * * 4' && github.event.schedule != '13 10 * * 6') || github.event.inputs.gui_documents == 'true' }}
+      gui_install: ${{ github.event.inputs.gui_install == 'true' || github.event.schedule == '3 10 * * 4' || github.event.schedule == '13 10 * * 6' }}
       # Scheduled runs (no inputs) drive the shipped installer.
       gui_frontend: ${{ github.event.inputs.gui_frontend || 'native' }}
       phase3: ${{ github.event.inputs.phase3 == 'true' }}
@@ -81,4 +86,4 @@ jobs:
       standard_user: ${{ github.event.inputs.standard_user == 'true' || github.event.schedule == '3 10 * * 4' }}
       luks_passphrase: ${{ github.event.inputs.luks_passphrase == 'true' }}
       small_esp_refusal: ${{ github.event.inputs.small_esp_refusal == 'true' }}
-      engine_install: ${{ github.event.inputs.engine_install == 'true' }}
+      engine_install: ${{ github.event.inputs.engine_install == 'true' || github.event.schedule == '13 10 * * 6' }}

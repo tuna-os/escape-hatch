@@ -13,6 +13,9 @@
   Thursdays 10:03 UTC, on `ghcr.io/ublue-os/bluefin:stable`. It counts the
   administrator password prompts of the install, the logon reopen and
   Continue (#294).
+- **Windows engine-install lane** (`windows-e2e-nightly.yml`): weekly on
+  Saturdays 10:13 UTC, on `ghcr.io/hanthor/bst-template-test:latest`, BitLocker
+  off. It installs the signed image with the engine command (#212).
 
 No gate was removed: PR and push gating is unchanged, and manual
 `workflow_dispatch` still runs the full matrix.
