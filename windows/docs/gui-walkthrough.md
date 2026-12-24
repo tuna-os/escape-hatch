@@ -121,13 +121,26 @@ a check or a sign-in first, and what cannot move. Each game has its launcher,
 its size and a reason. Below the list are the free space on Linux, the size of a
 full copy, and a note that Windows and Linux keep separate saves.
 
-The window is read-only. It has no buttons to add a game or to sign in to a
-store. It shows a different message when no games were found, when there is no
+A game that needs no store sign-in has a **Prepare** button. The window first asks
+for a confirmation. It says that the Windows files do not change, that the saves
+are copied and are then separate, and that Windows cannot be removed until the
+game is copied to Linux. For a game with anti-cheat, it says that the game may not
+run. Then `wootc-games-adopt <user> <id>` prepares only that game, after an
+administrator password. If you cancel the password prompt, the list stays as it was.
+If the command fails, the window shows the reason.
+
+A prepared game shows its program, its prefix folder and its start arguments. You
+can select and copy them. Add the game in Heroic by hand with these values. If the
+program was not found, the window shows the game folder, and you pick the `.exe`
+there. The window does not change Heroic's files, start Heroic or sign in to a store.
+
+The window shows a different message when no games were found, when there is no
 finished list yet, and when the list cannot be read. If a part of the Windows
 drive could not be read, it says that the list may be incomplete.
 
-There is no screenshot yet. The window has not been proven on a real installed
-system.
+There is no screenshot yet. These parts are unproven: the window and the
+password prompt on a real installed system, the access of the Heroic Flatpak to
+the game folder, and the start of a real game.
 
 ## 9. Move fully to Linux (Phase 3)
 

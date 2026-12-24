@@ -187,12 +187,17 @@ The helpers cover these categories:
   **Settings → Storage → Add Library**. The migration chooser shows this step.
 - **Other games:** open **Your Games** to see the games from Epic, GOG, Amazon
   and other launchers that were found on your Windows drive. It shows which ones
-  can move to Linux, and why the others cannot. The window only shows the list.
-  It does not move a game or sign in to a store yet. It has not been proven on a
-  real installed system.
-  Nothing is adopted automatically. Games that you adopted with the
-  `wootc-games-overlay` and `wootc-games-adopt` commands are mounted again at
-  each Linux start. The Windows game folder is not changed. Before you copy such
+  can move to Linux, and why the others cannot. A game that needs no store
+  sign-in has a **Prepare** button. You prepare one game at a time. Linux asks
+  for an administrator password, copies the saves of that game, and makes a
+  folder where the game can write. Then the window shows the program, the prefix
+  folder and the start arguments. Add the game in Heroic by hand with these
+  values. The window does not sign in to a store yet. These parts are unproven:
+  the window and the password prompt on a real installed system, the access of
+  the Heroic Flatpak to the game folder, and the start of a real game.
+  Nothing is prepared automatically. Prepared games are mounted again at each
+  Linux start. You cannot remove Windows until each prepared game is copied to
+  Linux. The Windows game folder is not changed. Before you copy such
   a game to Linux for the removal of Windows, close it. Then run
   `sudo wootc-games-overlay umount <user>`, and after that
   `sudo wootc-games-overlay native <user>`.

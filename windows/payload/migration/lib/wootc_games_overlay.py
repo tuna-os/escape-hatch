@@ -215,7 +215,8 @@ def copy_saves(game, saves, home, prefix_user, host):
     return copied
 
 
-def prepare(home_path, host, user, account=None):
+def prepare(home_path, host, user, account=None, only=None):
+    """Make the layers and the prefix of each game that can move, or of the game with the id `only`."""
     host = Path(host)
     home = safety.Home(account_for(home_path, account))
     try:
@@ -226,6 +227,8 @@ def prepare(home_path, host, user, account=None):
         for game in record.get('games') or []:
             title = game.get('title')
             identifier = game_id(game)
+            if only is not None and identifier != only:
+                continue
             root = f'{GAMES}/{identifier}'
             try:
                 lower, reason = game_lower(host, game)

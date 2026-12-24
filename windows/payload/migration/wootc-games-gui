@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 # /usr/local/bin/wootc-games-gui — "Your Games" (issue #79).
 # Shows the list that `wootc-games-report --json` makes from the game inventory:
-# which Windows games can move to Linux, and why the others cannot. It only
-# shows. It runs as the normal user, writes nothing, and starts no launcher,
-# sign-in, mount or adoption.
+# which Windows games can move to Linux, and why the others cannot. A game that
+# needs no store sign-in has a Prepare button. After a confirmation it runs
+# `wootc-games-adopt <user> <id>` for that one game through pkexec. The page then
+# shows the values to add the game in Heroic by hand. This process runs as the
+# normal user and writes nothing. It never touches Heroic's own files, and it
+# starts no launcher, sign-in or game.
 #
 # The grouping and its wording belong to the report. GamesEngine turns the
 # report into a page and can be tested without a display:
@@ -11,6 +14,7 @@
 import gettext
 import json
 import os
+import pwd
 import shutil
 import subprocess
 import sys
@@ -28,12 +32,29 @@ def helper_path(name):
 
 
 REPORT = os.environ.get("WOOTC_GAMES_REPORT_BIN", helper_path("wootc-games-report"))
+ADOPT = os.environ.get("WOOTC_GAMES_ADOPT_BIN", helper_path("wootc-games-adopt"))
+MANIFEST = ".config/wootc/heroic-sideload.json"
+# pkexec: the person closed the password dialog, or was not authorized.
+PKEXEC_CANCELLED = (126, 127)
+
+
+def failure_reason(done):
+    """Why wootc-games-adopt failed: its JSON on stdout, else the end of stderr."""
+    try:
+        reason = json.loads(done.stdout)["failed"][0]["error"]
+        if reason and isinstance(reason, str):
+            return reason
+    except (ValueError, KeyError, IndexError, TypeError):
+        pass
+    return done.stderr.strip()[-500:] or _("The command stopped with exit code {code}.").format(
+        code=done.returncode)
 
 
 class GamesEngine:
-    def __init__(self, report=REPORT, env=None):
+    def __init__(self, report=REPORT, env=None, adopt=ADOPT):
         self.report = report
         self.env = env
+        self.adopt = adopt
 
     def page(self):
         """What the window shows. `state` is one of:
@@ -52,9 +73,68 @@ class GamesEngine:
         if done.returncode != 0:
             return self._error("unreadable", done.stderr.strip())
         try:
-            return self._from_report(json.loads(done.stdout))
+            return self._from_report(json.loads(done.stdout), self._prepared())
         except (ValueError, KeyError, TypeError, AttributeError) as error:
             return self._error("unreadable", f"{type(error).__name__}: {error}")
+
+    def _prepared(self):
+        """{id: entry} of the games that wootc-games-adopt prepared. A missing or
+        malformed manifest, or entry, counts as not prepared."""
+        home = (os.environ if self.env is None else self.env).get("HOME") or "/"
+        try:
+            with open(os.path.join(home, MANIFEST), encoding="utf-8") as stream:
+                entries = json.load(stream)["entries"]
+        except (OSError, ValueError, KeyError, TypeError, RecursionError):
+            return {}
+        return {entry["id"]: entry for entry in (entries if isinstance(entries, list) else [])
+                if isinstance(entry, dict)
+                and all(isinstance(entry.get(key), str) for key in ("id", "gameFolder", "winePrefix"))}
+
+    @staticmethod
+    def _heroic_values(entry):
+        """What the person types in Heroic for a prepared game."""
+        program, arguments = entry.get("executable"), entry.get("arguments")
+        if entry.get("needsExecutable") or not isinstance(program, str):
+            instruction = _("Prepared. To play, add this game in Heroic by hand with these values. "
+                            "The program was not found: pick the game's .exe in the game folder.")
+            values = [(_("Game folder"), entry["gameFolder"])]
+        else:
+            instruction = _("Prepared. To play, add this game in Heroic by hand with these values.")
+            values = [(_("Program"), program)]
+        values.append((_("Prefix folder"), entry["winePrefix"]))
+        if arguments and isinstance(arguments, str):
+            values.append((_("Start arguments"), arguments))
+        return {"instruction": instruction, "values": values}
+
+    @staticmethod
+    def confirmation(game):
+        """(heading, body) of the question before a game is prepared."""
+        body = [
+            _("The files on your Windows drive are not changed. Linux keeps the files that the game changes."),
+            _("Your saves are copied. After that, Windows and Linux have separate saves."),
+            _("Windows cannot be removed until this game is copied to Linux."),
+        ]
+        if game["antiCheat"]:
+            body.append(_("This game may not run on Linux because of its anti-cheat."))
+        return _("Prepare {title}?").format(title=game["title"]), "\n\n".join(body)
+
+    def prepare(self, identifier):
+        """Prepare one game as root. It takes as long as the person and the disk
+        need, so a window must not call it on its main thread. `state` is:
+        done | cancelled (the person was not authorized) | failed (see `detail`)"""
+        if not os.path.isabs(self.adopt):
+            return {"state": "failed", "detail": _("{name} is not installed.").format(name=self.adopt)}
+        try:
+            user = pwd.getpwuid(os.getuid()).pw_name
+            done = subprocess.run(["pkexec", self.adopt, user, identifier], stdin=subprocess.DEVNULL,
+                                  capture_output=True, encoding="utf-8", errors="replace")
+        except (OSError, KeyError) as error:
+            return {"state": "failed", "detail": str(error)}
+        if done.returncode == 0:
+            return {"state": "done", "detail": ""}
+        if done.returncode in PKEXEC_CANCELLED:
+            return {"state": "cancelled", "detail": ""}
+        return {"state": "failed", "detail": failure_reason(done)}
 
     @staticmethod
     def _error(state, detail):
@@ -70,12 +150,16 @@ class GamesEngine:
         return {"state": state, "title": title, "message": message, "detail": detail,
                 "incomplete": None, "groups": [], "space": [], "saves": None}
 
-    @staticmethod
-    def _from_report(report):
+    @classmethod
+    def _from_report(cls, report, prepared):
         groups = [{
             "title": report["groupTitles"][name],
             "games": [{
+                "id": game["id"],
                 "title": game["title"],
+                "canPrepare": game["canAdd"] is True and game["id"] not in prepared,
+                "antiCheat": name == "check",
+                "prepared": cls._heroic_values(prepared[game["id"]]) if game["id"] in prepared else None,
                 "detail": f"{game['launcherName']} · {game['sizeText']}\n{game['reason']}",
             } for game in games],
         } for name, games in report["groups"].items()]
@@ -83,7 +167,8 @@ class GamesEngine:
             raise ValueError("the total does not match the list")
         page = {"state": "games", "title": _("Your Windows Games"),
                 "message": _("These are the games outside Steam that were found on your Windows drive. "
-                             "This window only shows them. It does not move or change anything."),
+                             "Prepare makes one game ready to add in Heroic. It does not change your "
+                             "Windows files."),
                 "detail": "", "incomplete": report["unreadableNote"], "groups": groups,
                 "space": [], "saves": None}
         if not groups:
@@ -102,7 +187,8 @@ def self_test():
     import tempfile
     record = {"stage": "inventory", "status": "success", "launchers": {}, "games": [
         {"launcher": "riot", "title": "Blocked", "state": "blocked"},
-        {"launcher": "itch", "title": "Ready", "state": "found", "sizeBytes": 10}]}
+        {"launcher": "itch", "title": "Ready", "state": "found", "sizeBytes": 10,
+         "linuxTarget": "heroic-sideload", "path": "/run/wootc/host/Ready"}]}
     with tempfile.TemporaryDirectory() as home:
         engine = GamesEngine(env={**os.environ, "HOME": home})
         assert engine.page()["state"] == "unavailable"
@@ -115,11 +201,14 @@ def self_test():
             assert page["state"] == state, page
             titles = [g["title"] for group in page["groups"] for g in group["games"]]
             assert titles == (["Ready", "Blocked"] if games else []), page
+            buttons = [g["title"] for group in page["groups"] for g in group["games"] if g["canPrepare"]]
+            assert buttons == (["Ready"] if games else []), page
     print("self-test OK: list, no games, no inventory")
     return 0
 
 
 def build_gui():
+    import threading
     import gi
     gi.require_version("Gtk", "4.0")
     gi.require_version("Adw", "1")
@@ -139,10 +228,11 @@ def build_gui():
             tb.add_top_bar(Adw.HeaderBar())
             self.body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
                                 margin_top=18, margin_bottom=18, margin_start=12, margin_end=12)
-            sc = Gtk.ScrolledWindow(vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
-            sc.set_child(Adw.Clamp(maximum_size=600, child=self.body))
-            tb.set_content(sc)
+            self.scroll = Gtk.ScrolledWindow(vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
+            self.scroll.set_child(Adw.Clamp(maximum_size=600, child=self.body))
+            tb.set_content(self.scroll)
             self.set_content(tb)
+            self.buttons = []
             self.render(engine.page())
 
         def _text(self, text, *classes):
@@ -155,14 +245,91 @@ def build_gui():
         def _group(self, title, rows):
             group = Adw.PreferencesGroup(title=GLib.markup_escape_text(title))
             for name, detail in rows:
-                row = Adw.ActionRow(title=GLib.markup_escape_text(name),
-                                    subtitle=GLib.markup_escape_text(detail))
-                row.update_property(
-                    [Gtk.AccessibleProperty.LABEL, Gtk.AccessibleProperty.DESCRIPTION], [name, detail])
-                group.add(row)
+                group.add(self._row(name, detail))
             self.body.append(group)
 
+        def _row(self, name, detail, selectable=False):
+            row = Adw.ActionRow(title=GLib.markup_escape_text(name),
+                                subtitle=GLib.markup_escape_text(detail), subtitle_selectable=selectable)
+            row.update_property(
+                [Gtk.AccessibleProperty.LABEL, Gtk.AccessibleProperty.DESCRIPTION], [name, detail])
+            return row
+
+        def _games(self, title, games):
+            """One group of games. Returns {id: row}."""
+            group = Adw.PreferencesGroup(title=GLib.markup_escape_text(title))
+            rows = {}
+            for game in games:
+                row = rows[game["id"]] = self._row(game["title"], game["detail"])
+                group.add(row)
+                if game["canPrepare"]:
+                    button = Gtk.Button(label=_("Prepare"), valign=Gtk.Align.CENTER)
+                    button.update_property([Gtk.AccessibleProperty.LABEL],
+                                           [_("Prepare {title}").format(title=game["title"])])
+                    button.connect("clicked", self.ask, game)
+                    row.add_suffix(button)
+                    self.buttons.append(button)
+                if game["prepared"]:
+                    group.add(self._row(_("Add {title} in Heroic").format(title=game["title"]),
+                                        game["prepared"]["instruction"]))
+                    for name, value in game["prepared"]["values"]:
+                        value_row = self._row(name, value, selectable=True)
+                        value_row.add_css_class("property")
+                        group.add(value_row)
+            self.body.append(group)
+            return rows
+
+        def ask(self, button, game):
+            heading, body = engine.confirmation(game)
+            dialog = Adw.AlertDialog(heading=heading, body=body)
+            dialog.add_response("cancel", _("Cancel"))
+            dialog.add_response("prepare", _("Prepare"))
+            dialog.set_response_appearance("prepare", Adw.ResponseAppearance.SUGGESTED)
+            dialog.set_default_response("cancel")
+            dialog.set_close_response("cancel")
+            dialog.connect("response", lambda _dialog, response:
+                           self.prepare(button, game) if response == "prepare" else None)
+            dialog.present(self)
+
+        def prepare(self, button, game):
+            # One at a time: two runs would write the same list of prepared games.
+            for other in self.buttons:
+                other.set_sensitive(False)
+            button.set_label(_("Preparing…"))
+
+            def work():
+                result = engine.prepare(game["id"])
+                page = None if result["state"] == "cancelled" else engine.page()
+                GLib.idle_add(self.prepared, button, game, result, page)
+            threading.Thread(target=work, daemon=True).start()
+
+        def prepared(self, button, game, result, page):
+            if page is None:  # not authorized: the list is as it was
+                button.set_label(_("Prepare"))
+                for other in self.buttons:
+                    other.set_sensitive(True)
+                return
+            row = self.render(page).get(game["id"])
+
+            def show_game():
+                if row and row.get_root():
+                    row.grab_focus()
+                    found, bounds = row.compute_bounds(self.body)
+                    if found:  # at the top, so that the values below it are in view
+                        self.scroll.get_vadjustment().set_value(bounds.get_y())
+                return False
+            GLib.timeout_add(100, show_game)  # the new list needs a layout first
+            if result["state"] == "failed":
+                dialog = Adw.AlertDialog(heading=_("Could Not Prepare {title}").format(title=game["title"]),
+                                         body=result["detail"])
+                dialog.add_response("ok", _("OK"))
+                dialog.present(self)
+
         def render(self, page):
+            """Show the page in place of the old one. Returns {id: row} of the games."""
+            while child := self.body.get_first_child():
+                self.body.remove(child)
+            self.buttons, rows = [], {}
             self._text(page["title"], "title-2")
             self._text(page["message"], "dim-label")
             if page["detail"]:
@@ -170,11 +337,12 @@ def build_gui():
             if page["incomplete"]:
                 self._text(page["incomplete"], "warning")
             for group in page["groups"]:
-                self._group(group["title"], [(g["title"], g["detail"]) for g in group["games"]])
+                rows.update(self._games(group["title"], group["games"]))
             if page["space"]:
                 self._group(_("Space"), page["space"])
             if page["saves"]:
                 self._group(_("Saves"), [(_("Separate on Windows and Linux"), page["saves"])])
+            return rows
 
     class App(Adw.Application):
         def __init__(self):

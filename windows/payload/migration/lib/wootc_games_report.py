@@ -7,12 +7,21 @@ Reads ~/.config/wootc/bridge-games.json (written by wootc-games-bridge) and
 sorts each game into a group with a plain reason. It shows each game's size and
 the free space on Linux. It reads one file and writes nothing: no install, no
 copy, no network, and no write to the Windows drive or to the home.
+
+In the JSON, `id` and `canAdd` belong to `wootc-games-adopt <user> <id>`: canAdd
+is true for a game that the command accepts.
 """
+import importlib.util
 import json
 import os
 from pathlib import Path
 import shutil
 import sys
+
+_spec = importlib.util.spec_from_file_location(
+    'wootc_games_adopt', Path(__file__).resolve().parent / 'wootc_games_adopt.py')
+adopt = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(adopt)
 
 RECORD = '.config/wootc/bridge-games.json'
 
@@ -107,6 +116,8 @@ def build_report(record, free_bytes=None):
     for item in games:
         group, reason = classify(item)
         groups[group].append({
+            'id': adopt.overlay.game_id(item),
+            'canAdd': adopt.can_add(item),
             'title': item.get('title') or '(unknown)',
             'launcher': item.get('launcher'),
             'launcherName': LAUNCHER_NAMES.get(item.get('launcher'), str(item.get('launcher'))),

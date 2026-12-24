@@ -9,10 +9,12 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import pwd
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
@@ -138,6 +140,111 @@ class EngineTest(unittest.TestCase):
     def test_report_that_cannot_run_or_fails_in_another_way(self):
         self.assert_error(self.page(self.base / 'absent'), 'unreadable')
         self.assert_error(self.page(self.fake_report('echo usage >&2\nexit 2\n')), 'unreadable')
+
+    def movable(self, title='Celeste', **extra):
+        return {**entry('itch', title, **extra), 'linuxTarget': 'heroic-sideload', 'path': '/run/wootc/host/' + title}
+
+    def manifest(self, value):
+        path = self.home / '.config/wootc/heroic-sideload.json'
+        path.write_bytes(value if isinstance(value, bytes) else json.dumps(value).encode())
+
+    def prepared(self, game, **changes):
+        return {'id': library.adopt.overlay.game_id(game), 'title': game['title'], 'gameFolder': '/g/merged',
+                'winePrefix': '/g/prefix', 'executable': '/g/merged/Game.exe', 'arguments': '-x "a b"',
+                'needsExecutable': False, **changes}
+
+    def rows(self):
+        page = self.page()
+        self.assertEqual(page['state'], 'games', page)
+        return {g['title']: g for group in page['groups'] for g in group['games']}
+
+    def test_only_games_that_can_be_added_get_a_button(self):
+        games = [self.movable(), self.movable('Shooter', anti=[('EasyAntiCheat', 'check')]),
+                 entry('epic', 'Hades', sign_in=True), entry('riot', 'VALORANT', state='blocked')]
+        self.record(inventory(*games))
+        rows = self.rows()
+        self.assertEqual({t for t, g in rows.items() if g['canPrepare']}, {'Celeste', 'Shooter'})
+        self.assertEqual({t for t, g in rows.items() if g['antiCheat']}, {'Shooter'})
+        self.assertEqual(rows['Celeste']['id'], library.adopt.overlay.game_id(games[0]))
+        self.assertIsNone(rows['Celeste']['prepared'])
+
+    def test_a_prepared_game_shows_its_values_and_no_button(self):
+        game, other = self.movable(), self.movable('Other')
+        self.record(inventory(game, other))
+        self.manifest({'version': 1, 'entries': [self.prepared(game)], 'skipped': []})
+        rows = self.rows()
+        self.assertFalse(rows['Celeste']['canPrepare'])
+        self.assertTrue(rows['Other']['canPrepare'])
+        shown = rows['Celeste']['prepared']
+        self.assertTrue(shown['instruction'])
+        self.assertEqual([value for _label, value in shown['values']],
+                         ['/g/merged/Game.exe', '/g/prefix', '-x "a b"'])
+
+    def test_a_prepared_game_without_a_program_shows_its_folder(self):
+        game = self.movable()
+        self.record(inventory(game))
+        self.manifest({'entries': [self.prepared(game)]})
+        with_program = self.rows()['Celeste']['prepared']
+        self.manifest({'entries': [self.prepared(game, executable=None, arguments=None, needsExecutable=True)]})
+        shown = self.rows()['Celeste']['prepared']
+        self.assertEqual([value for _label, value in shown['values']], ['/g/merged', '/g/prefix'])
+        self.assertNotEqual(shown['instruction'], with_program['instruction'])
+        self.assertIn('.exe', shown['instruction'])
+
+    def test_a_bad_manifest_does_not_break_the_page(self):
+        game = self.movable()
+        self.record(inventory(game))
+        good = self.prepared(game)
+        for bad in (b'', b'not json', b'\xff\xfe', b'[' * 100000, [], {}, {'entries': None}, {'entries': 7},
+                    {'entries': [None, 'x', {}]}, {'entries': [{**good, 'id': ['x']}]},
+                    {'entries': [{**good, 'winePrefix': None}]}, {'entries': [{**good, 'gameFolder': 3}]}):
+            with self.subTest(bad=bad[:20] if isinstance(bad, bytes) else bad):
+                self.manifest(bad)
+                row = self.rows()['Celeste']
+                self.assertTrue(row['canPrepare'])
+                self.assertIsNone(row['prepared'])
+
+    def test_the_confirmation_names_the_game_and_warns_about_anti_cheat(self):
+        self.record(inventory(self.movable(), self.movable('Shooter', anti=[('EasyAntiCheat', 'check')])))
+        rows, engine = self.rows(), gui.GamesEngine(str(REPORT))
+        heading, plain = engine.confirmation(rows['Celeste'])
+        self.assertIn('Celeste', heading)
+        self.assertNotIn('anti-cheat', plain)
+        self.assertIn('anti-cheat', engine.confirmation(rows['Shooter'])[1])
+        for word in ('Windows', 'saves', 'copied'):
+            self.assertIn(word, plain)
+
+    def test_prepare_runs_the_exact_command_as_an_argument_list(self):
+        engine = gui.GamesEngine(str(REPORT), adopt='/opt/wootc-games-adopt')
+        done = subprocess.CompletedProcess([], 0, '{}', '')
+        with mock.patch.object(gui.subprocess, 'run', return_value=done) as run, \
+                mock.patch.dict(os.environ, {'USER': 'someone', 'LOGNAME': 'someone', 'SUDO_USER': 'someone'}):
+            self.assertEqual(engine.prepare('celeste-0123456789')['state'], 'done')
+        self.assertEqual(run.call_args.args[0], ['pkexec', '/opt/wootc-games-adopt',
+                                                 pwd.getpwuid(os.getuid()).pw_name, 'celeste-0123456789'])
+        self.assertFalse(run.call_args.kwargs.get('shell'))
+
+    def test_prepare_tells_cancel_from_failure(self):
+        error = json.dumps({'status': 'failed', 'failed': [{'error': 'no space'}]})
+        for code, out, err, state, detail in (
+                (126, '', 'dismissed', 'cancelled', ''), (127, '', 'not authorized', 'cancelled', ''),
+                (1, error, 'noise', 'failed', 'no space'), (1, '', 'Traceback', 'failed', 'Traceback'),
+                (1, '[]', 'why', 'failed', 'why'), (1, '{"failed": [3]}', 'why', 'failed', 'why'),
+                (2, '', '', 'failed', '2')):
+            with self.subTest(code=code, out=out), mock.patch.object(
+                    gui.subprocess, 'run', return_value=subprocess.CompletedProcess([], code, out, err)):
+                result = gui.GamesEngine(adopt='/opt/adopt').prepare('x')
+                self.assertEqual(result['state'], state)
+                self.assertIn(detail, result['detail'])
+        with mock.patch.object(gui.subprocess, 'run', side_effect=FileNotFoundError('pkexec')):
+            self.assertEqual(gui.GamesEngine(adopt='/opt/adopt').prepare('x')['state'], 'failed')
+
+    def test_prepare_never_asks_for_a_command_that_is_not_installed(self):
+        with mock.patch.object(gui.subprocess, 'run') as run:
+            result = gui.GamesEngine(adopt='wootc-games-adopt').prepare('x')
+        self.assertEqual(result['state'], 'failed')
+        self.assertTrue(result['detail'])
+        run.assert_not_called()
 
     def test_self_test_needs_no_gtk(self):
         (self.base / 'gi.py').write_text('raise SystemExit("gi was imported")\n')

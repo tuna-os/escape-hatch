@@ -5,13 +5,19 @@ Run with: python3 tests/unit/test_games_adopt.py
 A fake host tree stands in for /run/wootc/host and is made read-only. The mount
 command is a recorder: no overlay is really mounted.
 """
+import contextlib
 import hashlib
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
+import pwd
 import shutil
+import subprocess
+import sys
 import tempfile
+import types
 import unittest
 from unittest import mock
 
@@ -89,7 +95,7 @@ class Adopt(unittest.TestCase):
         for path in [self.host, *self.host.rglob('*')]:
             path.chmod(path.stat().st_mode | 0o700)
 
-    def run_adopt(self, mounter=None):
+    def run_adopt(self, mounter=None, only=None):
         def record(options, target):
             self.mounts.append((options, target))
             self.up.add(os.path.realpath(target))
@@ -97,7 +103,115 @@ class Adopt(unittest.TestCase):
         def mounted(parent, child):
             return os.path.realpath(f'/proc/self/fd/{child}') in self.up
         self.up = set()
-        return adopt.adopt(self.home, self.host, 'ann', mounter=mounter or record, mounted=mounted)
+        return adopt.adopt(self.home, self.host, 'ann', mounter=mounter or record, mounted=mounted,
+                           only=only)
+
+    def id_of(self, title):
+        return next(adopt.overlay.game_id(g) for g in self.record['games'] if g['title'] == title)
+
+    def adopted(self):
+        folder = self.home / adopt.overlay.GAMES
+        return {p.name for p in folder.iterdir()} if folder.exists() else set()
+
+    def home_files(self):
+        return {str(p): (p.lstat().st_mtime_ns, p.read_bytes() if p.is_file() else None)
+                for p in [self.home, *self.home.rglob('*')]}
+
+    def test_one_id_adopts_only_that_game(self):
+        result = self.run_adopt(only=self.id_of('Itch'))
+        self.assertEqual([e['title'] for e in result['entries']], ['Itch'])
+        self.assertEqual(result['skipped'], [])
+        self.assertEqual(self.adopted(), {self.id_of('Itch')})
+        self.assertEqual(len(self.mounts), 1)
+        self.assertEqual(json.loads((self.home / adopt.MANIFEST).read_text()), result)
+        self.assertEqual(tree_digest(self.host), self.before)
+
+    def test_a_second_id_keeps_the_first_entry(self):
+        first = self.run_adopt(only=self.id_of('Itch'))['entries']
+        state = self.home / adopt.overlay.GAMES / self.id_of('Itch') / 'state.json'
+        saved = state.read_bytes()
+        result = self.run_adopt(only=self.id_of('Gog'))
+        self.assertEqual({e['title'] for e in result['entries']}, {'Itch', 'Gog'})
+        self.assertIn(first[0], result['entries'])
+        self.assertEqual(state.read_bytes(), saved)  # the first game is not prepared again
+        self.assertEqual(self.adopted(), {self.id_of('Itch'), self.id_of('Gog')})
+
+    def test_a_second_id_keeps_a_native_copy(self):
+        self.run_adopt(only=self.id_of('Hades'))
+        adopt.overlay.native(self.home, self.host)
+        result = self.run_adopt(only=self.id_of('Gog'))
+        folders = {e['title']: Path(e['gameFolder']).name for e in result['entries']}
+        self.assertEqual(folders, {'Hades': 'native', 'Gog': 'merged'})
+
+    def test_an_id_that_cannot_be_adopted_is_refused_and_changes_nothing(self):
+        before = self.home_files()
+        for only in ('unknown-0123456789', '', '../escape', '-x', 'Hades', self.id_of('Epic'),
+                     self.id_of('Blk'), self.id_of('VALORANT'), self.id_of('Xbox')):
+            with self.subTest(only=only):
+                with self.assertRaises(ValueError) as caught:
+                    self.run_adopt(only=only)
+                self.assertTrue(str(caught.exception))
+                self.assertEqual(self.home_files(), before)
+
+    def test_an_id_without_an_entry_fails_with_the_reason(self):
+        self.run_adopt(only=self.id_of('Itch'))
+
+        def refuse(options, target):
+            raise OSError(1, 'Operation not permitted')
+        with self.assertRaisesRegex(ValueError, 'mounted'):
+            self.run_adopt(refuse, only=self.id_of('Hades'))
+        self.writable()
+        shutil.rmtree(self.host / 'Games/Eac')
+        with self.assertRaisesRegex(ValueError, 'not a folder'):
+            self.run_adopt(only=self.id_of('Eac'))
+        self.assertNotIn(self.id_of('Eac'), self.adopted())
+        listed = json.loads((self.home / adopt.MANIFEST).read_text())
+        self.assertNotIn('Eac', json.dumps(listed))  # never adopted, so not listed
+        # Hades kept its layer when the mount failed; this time it is mounted.
+        self.assertEqual({e['title'] for e in listed['entries']}, {'Itch', 'Hades'})
+
+    def test_a_failed_preparation_gives_its_own_reason(self):
+        state = self.home / adopt.overlay.GAMES / self.id_of('Hades') / 'state.json'
+        state.parent.mkdir(parents=True)
+        state.write_text('broken')
+        with self.assertRaisesRegex(ValueError, 'state.json'):
+            self.run_adopt(only=self.id_of('Hades'))
+
+    def test_another_game_that_windows_changed_is_skipped_with_that_reason(self):
+        self.run_adopt(only=self.id_of('Hades'))
+        self.writable()
+        (self.host / 'Games/Hades/patch.pak').write_bytes(b'new')
+        result = self.run_adopt(only=self.id_of('Itch'))
+        self.assertEqual([e['title'] for e in result['entries']], ['Itch'])
+        self.assertEqual([s['title'] for s in result['skipped']], ['Hades'])
+        self.assertIn('changed on Windows', result['skipped'][0]['reason'])
+
+    def test_another_game_that_was_set_aside_is_not_prepared_again(self):
+        self.run_adopt(only=self.id_of('Hades'))
+        adopt.overlay.fresh(self.home, self.host, self.id_of('Hades'))
+        result = self.run_adopt(only=self.id_of('Itch'))
+        self.assertEqual([s['title'] for s in result['skipped']], ['Hades'])
+        self.assertNotEqual(result['skipped'][0]['reason'], adopt.CHANGED)
+        state = json.loads((self.home / adopt.overlay.GAMES / self.id_of('Hades') / 'state.json').read_text())
+        self.assertEqual(state['status'], 'fresh')
+
+    def test_command_line_passes_the_id_and_reports_a_refusal(self):
+        account = types.SimpleNamespace(pw_dir=str(self.home), pw_name='ann',
+                                        pw_uid=os.getuid(), pw_gid=os.getgid())
+        script = ROOT / 'payload/migration/lib/wootc_games_adopt.py'
+        with mock.patch.object(adopt.pwd, 'getpwnam', return_value=account), \
+                mock.patch.object(adopt, 'adopt', return_value={}) as called, \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(adopt.main(['ann']), 0)
+            self.assertIsNone(called.call_args.kwargs['only'])
+            self.assertEqual(adopt.main(['ann', 'game-1']), 0)
+            self.assertEqual(called.call_args.kwargs['only'], 'game-1')
+            for argv in ([], ['ann', 'a', 'b']):
+                self.assertEqual(adopt.main(argv), 2)
+        user = pwd.getpwuid(os.getuid()).pw_name
+        done = subprocess.run([sys.executable, str(script), user, '../x'], capture_output=True, text=True)
+        self.assertEqual(done.returncode, 1)
+        self.assertTrue(json.loads(done.stdout)['failed'][0]['error'])
 
     def test_game_whose_overlay_did_not_mount_is_skipped(self):
         def refuse(options, target):
