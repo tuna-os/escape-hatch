@@ -208,11 +208,12 @@ without the app window.
 [`docs/custom-images.md`](../../docs/custom-images.md#test-it-end-to-end) gives
 the steps and how to start the lane.
 
-Status: **unproven**. `windows-e2e-nightly.yml` run 51625765678 on main
-**failed** in the e2e job. The first-boot verdict was `mismatch`: the PC booted
-`sha256:9bdd4a45...`, but the checked bundle held `sha256:5b980d34...`. For a
-composefs install, the deployer now installs an unchanged bundle image from the
-checked OCI layout. No run has confirmed this change.
+Status: **passed** in `windows-e2e-nightly.yml` run 51654630344 on main at
+`8173addc`. No screenshot of the run was opened.
+[`docs/custom-images.md`](../../docs/custom-images.md#limits) says what the run
+shows and on what basis. The deployer has since changed how it installs a
+composefs image from the bundle. That change is **unproven**: no run has
+confirmed it.
 
 ## 200 MiB EFI partition (#715)
 
