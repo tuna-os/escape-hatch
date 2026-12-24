@@ -462,3 +462,114 @@ seed() {
     absent -qE '^  (schedule|push|pull_request|workflow_run|workflow_call):|: write|secrets' "$WORKFLOWS/windows-e2e-own-kernel.yml"
     absent -q 'own.kernel' "$E2E_DIR/matrix.tsv"
 }
+
+# ── Secure Boot after the Windows install ────────────────────────────────────
+
+# Dockur's full install replaces the seeded vars with the stock ones (run
+# 51586969563). after_install <true|false> runs the step that follows it, with
+# a runtime stub that keeps the state of the container in files.
+after_install() {
+    local vars="$STORAGE_DIR/windows_secure.vars"
+    [ "${VARS:-yes}" = no ] || echo windows-boot-entries > "$vars"
+    cat > "$BATS_TEST_TMPDIR/docker" <<'SH'
+#!/usr/bin/env bash
+case "$1" in
+    exec)
+        case "$3" in
+            pkill) echo hold-loop >> "$CALLS" ;;
+            ps) if [ -e "$ESP/powered-off" ]; then echo tini; else echo qemu-system-x86_64; fi ;;
+        esac ;;
+    stop) echo container-stop >> "$CALLS" ;;
+    start) echo container-start >> "$CALLS" ;;
+esac
+SH
+    chmod +x "$BATS_TEST_TMPDIR/docker"
+    OWN_KERNEL="$1" run bash -c '
+        set -uo pipefail
+        DOCKER="$BATS_TEST_TMPDIR/docker" CONTAINER_NAME=vm
+        rec() { echo "$*" >> "$CALLS"; }
+        info() { :; }; step() { :; }; warn() { echo "warn $*"; }
+        infra_fail() { rec "infra_fail $*"; }
+        sleep() { :; }
+        deadline_in() { echo 3; }
+        polls=0
+        past_deadline() { polls=$((polls + 1)); [ "$polls" -gt "$1" ]; }
+        qga_powershell() {
+            case "$1" in
+                *Confirm-SecureBootUEFI*) printf "%s\r\n" "${SB:-True}" ;;
+                *"shutdown.exe /s"*)
+                    rec windows-shutdown
+                    [ "${POWEROFF:-ok}" != ok ] || : > "$ESP/powered-off"
+                    # Dockur writes its marker when QEMU has exited.
+                    [ "${INSTALLED:-yes}" = no ] || : > "$STORAGE_DIR/windows.boot" ;;
+            esac
+        }
+        qga_wait_windows() { rec qga-wait; [ "${BACK:-yes}" = yes ]; }
+        qga_call() { rec "qga $*"; }
+        qga_wait_settled() { rec qga-settled; }
+        virt-fw-vars() { rec "virt-fw-vars $*"; }
+        source "$E2E_DIR/lib/vm-start.sh"
+        wootc_vm_configure "$DOCKER" "$CONTAINER_NAME" "$E2E_DIR" compose.yml false
+        source "$E2E_DIR/lib/own-kernel.sh"
+        own_kernel_secure_boot_off_after_install
+    '
+    echo "$output"
+    cat "$CALLS"
+}
+
+@test "after the install the VM is stopped, the vars are edited, and it starts again" {
+    after_install true
+    [ "$status" -eq 0 ]
+    local vars="$STORAGE_DIR/windows_secure.vars"
+    printf '%s\n' hold-loop windows-shutdown container-stop \
+        "virt-fw-vars --loglevel warning --inplace $vars --set-false SecureBootEnable" \
+        container-start qga-wait 'qga settime' qga-settled | diff - "$CALLS"
+    # The file that Windows booted from is edited, not replaced.
+    [ "$(cat "$vars")" = windows-boot-entries ]
+    [ -e "$vars.own-kernel" ]
+}
+
+@test "without Dockur's install marker the container is not stopped" {
+    INSTALLED=no after_install true
+    [ "$status" -ne 0 ]
+    grep -q '^infra_fail .*windows\.boot' "$CALLS"
+    absent -qE '^(container-|virt-fw-vars)' "$CALLS"
+}
+
+@test "a Windows that does not power off is not stopped or edited" {
+    POWEROFF=no after_install true
+    [ "$status" -ne 0 ]
+    grep -q '^infra_fail .*did not power off' "$CALLS"
+    absent -qE '^(container-|virt-fw-vars)' "$CALLS"
+}
+
+@test "a missing vars file fails before Windows is shut down" {
+    VARS=no after_install true
+    [ "$status" -ne 0 ]
+    grep -q '^infra_fail .*windows_secure\.vars' "$CALLS"
+    absent -qE '^(windows-shutdown|container-|virt-fw-vars)' "$CALLS"
+}
+
+@test "a VM that does not come back fails" {
+    BACK=no after_install true
+    [ "$status" -ne 0 ]
+    grep -q '^infra_fail .*did not come back' "$CALLS"
+}
+
+@test "without the knob, or with Secure Boot already off, the VM is not touched" {
+    after_install false
+    [ "$status" -eq 0 ]
+    [ ! -s "$CALLS" ]
+    SB=False after_install true
+    [ "$status" -eq 0 ]
+    [ ! -s "$CALLS" ]
+}
+
+@test "run-e2e turns Secure Boot off after Windows settled and before it asserts that" {
+    line() { grep -nE "$1" "$E2E" | head -1 | cut -d: -f1; }
+    local step
+    step=$(line '^own_kernel_secure_boot_off_after_install \|\|')
+    [ "$step" -gt "$(line '^qga_wait_settled$')" ]
+    [ "$step" -lt "$(line '^wootc_layer_qga ')" ]
+    [ "$step" -lt "$(line '^own_kernel_assert_secure_boot_off \|\|')" ]
+}

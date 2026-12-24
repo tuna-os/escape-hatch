@@ -6,7 +6,8 @@
 # makes it the default. So this:
 #   - gives Windows Setup a larger ESP than the 512 MiB of the other lanes;
 #   - turns Secure Boot off in the VM's firmware variables before the VM
-#     starts, and requires Windows to say that it is off;
+#     starts, and again after a full Windows install (which restarts the VM),
+#     and requires Windows to say that it is off;
 #   - after the first return to Windows, selects the entry in the menu on the
 #     ESP and starts Phase 2 one more time;
 #   - requires that Linux to run the image's own kernel, with a module of
@@ -14,7 +15,8 @@
 #   - returns to Windows.
 # Records own-kernel-boot.
 #
-# Callers provide the run's QGA helpers, the result API, snapshot_serial,
+# Callers provide the run's QGA helpers, the VM adapter (vm-start.sh), DOCKER,
+# CONTAINER_NAME, the result API, snapshot_serial,
 # linux-graduation.sh (the restart helpers), engine-install.sh (the ESP mount and size),
 # firmware_vars_from_template, SCRIPT_DIR, STORAGE_DIR, ARTIFACT_DIR and PTY.
 # Sourcing this file performs no guest or host action.
@@ -64,19 +66,87 @@ own_kernel_seed_vars() {
         return 1
     }
     firmware_vars_from_template "$vars" "own-kernel boot" || return 1
+    own_kernel_edit_vars "$vars" "$marker" || return 1
+    info "Own-kernel boot: Secure Boot is off in $vars (checked again from inside Windows)"
+}
+
+# own_kernel_edit_vars <vars> <marker> — only while QEMU does not use the file.
+own_kernel_edit_vars() {
     # The marker first: a half-done edit must not outlive this run either.
-    echo secure-boot-off > "$marker"
-    virt-fw-vars --loglevel warning --inplace "$vars" --set-false SecureBootEnable || {
-        infra_fail "Could not turn Secure Boot off in $vars"
+    echo secure-boot-off > "$2"
+    virt-fw-vars --loglevel warning --inplace "$1" --set-false SecureBootEnable || {
+        infra_fail "Could not turn Secure Boot off in $1"
         return 1
     }
-    info "Own-kernel boot: Secure Boot is off in $vars (checked again from inside Windows)"
+}
+
+own_kernel_secure_boot_answer() {
+    qga_powershell 'try { Confirm-SecureBootUEFI -ErrorAction Stop } catch { "error" }' 2>/dev/null | tr -d '\r\n' || true
+}
+
+# A failed `ps` says nothing about QEMU, so it does not count as gone.
+own_kernel_qemu_gone() {
+    local processes
+    processes=$(wootc_vm_call exec "$CONTAINER_NAME" ps -ef 2>/dev/null) || return 1
+    ! grep -q '[q]emu-system' <<<"$processes"
+}
+
+# A full install of the pinned Dockur deletes *.vars from storage and copies the
+# stock ones, with Secure Boot on (run 51586969563). So turn it off again on the
+# file that Windows booted from, which keeps the Windows boot entries.
+own_kernel_secure_boot_off_after_install() {
+    local vars="$STORAGE_DIR/windows_secure.vars" marker="$STORAGE_DIR/windows_secure.vars.own-kernel"
+    local installed="$STORAGE_DIR/windows.boot" deadline
+    [ "$OWN_KERNEL" = true ] || return 0
+    # A reused disk (--skip-install) keeps the vars of the seeding.
+    [ "$(own_kernel_secure_boot_answer)" != False ] || return 0
+    step "Own kernel: turning Secure Boot off after the Windows install (stops and starts the VM)..."
+    [ -s "$vars" ] || {
+        infra_fail "Own-kernel boot: there is no $vars to turn Secure Boot off in"
+        return 1
+    }
+    # The image's entrypoint starts QEMU again 2 s after Windows powers off:
+    # pause that loop. The plain Dockur image has no such loop.
+    wootc_vm_call exec "$CONTAINER_NAME" pkill -STOP -f '^/bin/sh /usr/local/bin/wootc-entrypoint' ||
+        warn "Own-kernel boot: could not pause the entrypoint loop"
+    # One request, and the answer may be lost: the wait below is what counts.
+    qga_powershell 'cmd.exe /c "shutdown.exe /a >NUL 2>&1 & shutdown.exe /s /f /t 1 >NUL 2>&1"' >/dev/null 2>&1 || true
+    # Dockur 6.02 writes windows.boot only after QEMU exits (power.sh, finish).
+    # A container stopped without it would install Windows again.
+    deadline=$(deadline_in 600)
+    until own_kernel_qemu_gone && [ -f "$installed" ]; do
+        if past_deadline "$deadline"; then
+            if ! own_kernel_qemu_gone; then
+                infra_fail "Own-kernel boot: Windows did not power off within 10 minutes"
+            else
+                infra_fail "Own-kernel boot: Dockur did not mark the install complete (no $installed)"
+            fi
+            return 1
+        fi
+        sleep 5
+    done
+    timeout 60 "$DOCKER" stop -t 10 "$CONTAINER_NAME" >/dev/null || {
+        infra_fail "Own-kernel boot: could not stop the VM container"
+        return 1
+    }
+    own_kernel_edit_vars "$vars" "$marker" || return 1
+    timeout 180 "$DOCKER" start "$CONTAINER_NAME" >/dev/null || {
+        infra_fail "Own-kernel boot: could not start the VM container again"
+        return 1
+    }
+    WOOTC_WINDOWS_WAIT_REPORT=warn qga_wait_windows "${WOOTC_E2E_WINDOWS_QGA_TIMEOUT:-2700}" || {
+        infra_fail "Own-kernel boot: Windows did not come back after the Secure Boot change"
+        return 1
+    }
+    # As after the first boot: QEMU starts the clock at UTC again.
+    qga_call settime >/dev/null 2>&1 || warn "Could not set the Windows clock over QGA"
+    qga_wait_settled
 }
 
 own_kernel_assert_secure_boot_off() {
     local sb
     [ "$OWN_KERNEL" = true ] || return 0
-    sb=$(qga_powershell 'try { Confirm-SecureBootUEFI -ErrorAction Stop } catch { "error" }' 2>/dev/null | tr -d '\r\n' || true)
+    sb=$(own_kernel_secure_boot_answer)
     if [ "$sb" != False ]; then
         infra_fail "Own-kernel boot: Secure Boot is not off in the guest (Confirm-SecureBootUEFI: '${sb:-<no answer>}')"
         return 1
