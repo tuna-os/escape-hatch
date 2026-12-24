@@ -24,7 +24,10 @@ is not a pass by a person. Earlier VM runs failed (see
 different run,
 [51466762036](https://github.com/tuna-os/escape-hatch/actions/runs/51466762036).
 That run is also not a full pass of the eight steps, and not a pass by a
-person. Item 6 is still unproven. The
+person. On 2026-12-24, run
+[51642490883](https://github.com/tuna-os/escape-hatch/actions/runs/51642490883)
+passed item 6 on a virtual USB disk: the write, and the start of a VM from
+that disk. A physical USB device and a physical computer are not run. The
 [test checklist](#test-checklist) gives the status of each step. The MSI
 and the setup program stay the packages that persons install today.
 
@@ -131,8 +134,9 @@ In CI, read the results in the small artifact
 The code is `tests/e2e/lib/msix.sh`. The nightly and the
 release gate do not call it. With `usb_write` on, the workflow can also do
 the write of item 6 on a virtual USB disk, and then start a second VM from
-that disk. No run has passed the item (see item 6), so item 6 is still
-unproven.
+that disk. Run
+[51642490883](https://github.com/tuna-os/escape-hatch/actions/runs/51642490883)
+passed both (see item 6).
 
 1. **Trust and install.** Import `EscapeHatch-dev.cer` into Local
    Machine, Trusted People. Install the package with
@@ -202,7 +206,12 @@ unproven.
    device. The helper must ask for administrator rights, download the
    image and write the device. The device must start a test computer.
    - A physical USB device: not run. This is a manual check.
-   - The write to a virtual USB disk, in the VM E2E: unproven. Dispatch
+   - The write to a virtual USB disk, in the VM E2E: proven, run
+     [51642490883](https://github.com/tuna-os/escape-hatch/actions/runs/51642490883)
+     (2026-12-24), with package version `0.0.1.0`. Windows moved the backup
+     GPT, as described below: the run accepted the three changed header
+     fields, and with them set back the hash of the disk was the hash of the
+     image (`usb-gpt-relocated:`). Dispatch
      `windows-e2e-msix.yml` with `usb_write` on (it is off by default). The
      VM then gets a blank file as a removable USB disk. The installed app
      downloads a small installer that the signed Bootables catalog names, and
@@ -219,8 +228,7 @@ unproven.
      not read all of them. The run reads such a helper again for about 10
      seconds. Both results are a `FAIL`. The `FAIL` line then shows what the
      run read of the helper: the integrity level, the elevation, the read
-     error, the kind of account and the path. Record the run id and the
-     package version here when it passes.
+     error, the kind of account and the path.
      Run [51290191789](https://github.com/tuna-os/escape-hatch/actions/runs/51290191789)
      tried the write and reported `written-bytes=refuted`. A run now also
      records the result that the app showed (`usb-ui:`), and which 1 MiB
@@ -260,10 +268,13 @@ unproven.
      `only-virtual-disk` and `written-bytes` were not among the failing
      claims. The cause is not known, because the run did not show what it
      read of the helper. An incomplete read is possible, but it is not proven.
-     The `written-bytes` claim held in that run, but no run has passed the
-     item.
+     The `written-bytes` claim held in that run, but the item did not pass.
    - The start of a VM from the written virtual USB disk, in the VM E2E:
-     unproven. With `usb_write` on, after the disk leaves the Windows VM, a
+     proven, run
+     [51642490883](https://github.com/tuna-os/escape-hatch/actions/runs/51642490883)
+     (2026-12-24), with package version `0.0.1.0`. The basis is the
+     `checklist item 6 boot` result of the run. The picture of the screen was
+     not opened for this record. With `usb_write` on, after the disk leaves the Windows VM, a
      second disposable VM starts with only that disk, as removable USB
      storage. It runs on a snapshot, so the written bytes do not change. It
      has no network and no Secure Boot. The run prints a separate line,
@@ -277,7 +288,7 @@ unproven.
      the second VM is killed or crashes, or the check does not finish, the run
      counts it as a runner fault and not as a product fault. The
      serial output and a picture of the screen are in the run artifacts
-     (`msix-usb-boot/`). Record the run id here when a run passes.
+     (`msix-usb-boot/`).
    - A physical computer that starts from a physical stick: not run. This is a
      manual check.
 7. **Removal.** Remove the package in Settings. The package folder and
