@@ -202,7 +202,7 @@ class WorkflowSafety(unittest.TestCase):
         self.assertEqual(len(commands), 1, stdout)
         return commands[0].split('::', 2)[2].split(';')
 
-    def show_anticheat(self, record):
+    def show_anticheat(self, record, set_kargs=None):
         """Run the shipped step; return its exit status, stdout and summary."""
         source = (WORKFLOWS / 'windows-e2e-hosted.yml').read_text()
         script = block(block(source, '- name: Show EAC readiness'), 'run: |')
@@ -212,6 +212,8 @@ class WorkflowSafety(unittest.TestCase):
             (evidence / 'run-e2e.current').write_text('run_id=run1\n')
             if record is not None:
                 (evidence / 'run1/anticheat.txt').write_text(record)
+            if set_kargs is not None:
+                (evidence / 'run1/anticheat-set-kargs.txt').write_text(set_kargs)
             summary = Path(tmp) / 'summary'
             summary.touch()
             env = {**os.environ, 'GITHUB_OUTPUT': str(Path(tmp) / 'output'),
@@ -225,7 +227,8 @@ class WorkflowSafety(unittest.TestCase):
             '::error::from the guest\n[FAIL] TPM 2.0\nanticheat_failed=TPM 2.0: 100% missing\n'
             'anticheat_failed=Kexec disabled\nanticheat_verdict=requirements_failed\n')
         self.assertEqual(status, 0)
-        commands = [x for x in stdout.splitlines() if x.lstrip().startswith('::')]
+        commands = [x for x in stdout.splitlines() if x.startswith('::warning title=EAC v2 requirement failed::')]
+        self.assertNotIn('from the guest', stdout)
         self.assertEqual([x.split('::', 2)[2] for x in commands], ['TPM 2.0: 100%25 missing', 'Kexec disabled'])
         self.assertIn('[FAIL] TPM 2.0', summary)
 
@@ -241,6 +244,66 @@ class WorkflowSafety(unittest.TestCase):
         self.assertNotEqual(status, 0)
         self.assertIn('phase2-agent-silent', stdout)
         self.assertEqual(len([x for x in stdout.splitlines() if x.startswith('::error ')]), 1)
+
+    def anticheat_state(self, record):
+        """Return the text of the one guest state notice, or None."""
+        stdout = self.show_anticheat(record)[1]
+        found = [x.split('::', 2)[2] for x in stdout.splitlines() if x.startswith('::notice title=EAC v2 guest state::')]
+        self.assertLessEqual(len(found), 1, stdout)
+        return found[0] if found else None
+
+    def test_anticheat_state_is_one_notice_for_every_verdict(self):
+        state = ('cmdline=quiet lockdown=integrity\nlockdown=none [integrity] confidentiality\n'
+                 'sb_state=SecureBoot enabled 100%\nefi_secureboot=1\n--- ujust check-anticheat ---\n'
+                 'efi_secureboot=0\nlockdown=from the recipe\n')
+        for verdict in ('all_passed', 'requirements_failed', 'not_observed'):
+            with self.subTest(verdict=verdict):
+                self.assertEqual(
+                    self.anticheat_state(state + f'anticheat_verdict={verdict}\n'),
+                    'efi_secureboot=1; sb_state=SecureBoot enabled 100%25; '
+                    'lockdown=none [integrity] confidentiality; cmdline has lockdown=integrity: yes')
+
+    def test_anticheat_state_matches_the_exact_kernel_argument(self):
+        for cmdline, answer in (('lockdown=integrity', 'yes'), ('quiet', 'no'), ('a lockdown=integrity,x', 'no'),
+                                ('xlockdown=integrity b', 'no'), ('unreadable', 'unreadable'), ('', 'unreadable')):
+            with self.subTest(cmdline=cmdline):
+                text = self.anticheat_state(f'cmdline={cmdline}\nanticheat_verdict=all_passed\n')
+                self.assertTrue(text.endswith(f'lockdown=integrity: {answer}'), text)
+
+    def test_anticheat_state_that_is_missing_is_unreadable(self):
+        self.assertEqual(self.anticheat_state('reason=phase2-agent-silent\nanticheat_verdict=not_observed\n'),
+                         'efi_secureboot=unreadable; sb_state=unreadable; lockdown=unreadable; '
+                         'cmdline has lockdown=integrity: unreadable')
+        self.assertIsNone(self.anticheat_state(None))
+
+    def test_set_kargs_verdict_is_annotated_and_never_changes_the_step_result(self):
+        passed = 'anticheat_verdict=all_passed\n'
+        for record, level, text in (
+                ('set_kargs_verdict=lockdown_on\n', 'notice', 'lockdown_on'),
+                ('set_kargs_verdict=karg_lost\n', 'warning', 'karg_lost'),
+                ('set_kargs_verdict=karg_ignored\n', 'warning', 'karg_ignored'),
+                ('reason=windows-answered\nset_kargs_verdict=not_observed\n', 'warning', 'windows-answered'),
+                ('reason=karg-not-in-deployment\nset_kargs_verdict=not_observed\n', 'warning', 'karg-not-in-deployment'),
+                ('set_kargs_verdict=lockdown_on\ncut off', 'warning', 'not_observed'),
+                (None, 'warning', 'not_observed')):
+            with self.subTest(record=record):
+                status, stdout, summary = self.show_anticheat(passed, record)
+                self.assertEqual(status, 0)
+                found = [x for x in stdout.splitlines() if ' title=EAC v2 set-kargs::' in x]
+                self.assertEqual(len(found), 1, stdout)
+                self.assertTrue(found[0].startswith(f'::{level} '), found)
+                self.assertIn(text, found[0])
+                if record:
+                    self.assertIn('    ' + record.splitlines()[0], summary)
+        # A failed first check still reports it.
+        status, stdout, _ = self.show_anticheat(None, 'set_kargs_verdict=lockdown_on\n')
+        self.assertNotEqual(status, 0)
+        self.assertIn('::notice title=EAC v2 set-kargs::', stdout)
+
+    def test_the_eac_artifact_holds_both_records(self):
+        step = block((WORKFLOWS / 'windows-e2e-hosted.yml').read_text(), '- name: Upload EAC readiness')
+        for name in ('anticheat.txt', 'anticheat-set-kargs.txt'):
+            self.assertIn(f'/tmp/evidence/*/{name}', step)
 
     def show_silent_agent(self, record):
         """Run the shipped step; return its stdout and summary."""

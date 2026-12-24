@@ -64,7 +64,9 @@ class Phase3Tests(unittest.TestCase):
     def consumer(self, module=None, **overrides):
         source = (module or ROOT/'tests/e2e/run-e2e.sh').read_text()
         start = source.index('    # A failed guest command cannot establish facts even with plausible stdout.')
-        body = source[start:source.index('\nelse\n    step "Rebooting Phase 2 Linux', start)]
+        # The Phase 3 branch ends at the next `else` in column 0, whatever that
+        # other branch starts with.
+        body = source[start:source.index('\nelse\n', start)]
         prefix = '''set -Eeuo pipefail
 P3_TARGET=/dev/sdb; RUN_ID=current-run; P3_HEALTH_BASELINE=SCHEMA=1
 step() { :; }; fail() { echo "FAIL $*"; }

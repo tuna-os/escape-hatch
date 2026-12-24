@@ -10,6 +10,14 @@ setup() {
     mkdir -p "$T/bin" "$ARTIFACT_DIR"
     cat > "$T/bin/ujust" <<'SH'
 #!/bin/sh
+if [ "$*" = "check-anticheat --set-kargs" ]; then
+    echo asked >> "$GUEST/set-kargs-calls"
+    read -r answer
+    echo "Set them? [y/N] $answer"
+    [ "$answer" = y ] && [ ! -e "$GUEST/refuse-kargs" ] || exit "${SET_KARGS_EXIT:-0}"
+    echo "$(/bin/cat "$GUEST/kargs") lockdown=integrity" > "$GUEST/kargs"
+    exit 0
+fi
 [ "$*" = check-anticheat ] || exit 64
 cat "$UJUST_OUTPUT"
 exit "${UJUST_EXIT:-0}"
@@ -23,6 +31,7 @@ SH
 case "$1" in
     /sys/kernel/security/lockdown) exec /bin/cat "$GUEST/lockdown" ;;
     /proc/cmdline) exec /bin/cat "$GUEST/cmdline" ;;
+    /proc/sys/kernel/random/boot_id) exec /bin/cat "$GUEST/boot_id" ;;
 esac
 exec /bin/cat "$@"
 SH
@@ -33,8 +42,12 @@ exec /bin/ls "$GUEST/iommu"
 SH
     cat > "$T/bin/od" <<'SH'
 #!/bin/bash
-[ "${!#}" = /sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c ] || exit 64
-exec /usr/bin/od "${@:1:$#-1}" "$GUEST/efivar"
+case "${!#}" in
+    /sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c) f=efivar ;;
+    /sys/firmware/efi/efivars/Boot*-8be4df61-93ca-11d2-aa0d-00e098032b8c) f=${!#}; f=${f##*/}; f=${f%%-*} ;;
+    *) exit 64 ;;
+esac
+exec /usr/bin/od "${@:1:$#-1}" "$GUEST/$f"
 SH
     cat > "$T/bin/mokutil" <<'SH'
 #!/bin/sh
@@ -213,4 +226,240 @@ guest_state() {
     anticheat_observe image
     grep -qx 'iommu=0000:00:09.0 dmar0' "$RECORD"
     [ "$(tail -n 1 "$RECORD")" = anticheat_verdict=requirements_failed ]
+}
+
+# ── The user step: --set-kargs, then a restart (#735) ───────────────────────
+# kargs_guest makes a guest whose first check is recorded with Secure Boot on.
+# `systemctl reboot` runs $GUEST/on-restart: what the machine does next.
+OLD_BOOT=11111111-1111-4111-8111-111111111111
+NEW_BOOT=22222222-2222-4222-8222-222222222222
+
+kargs_guest() {
+    KARGS_RECORD="$ARTIFACT_DIR/anticheat-set-kargs.txt"
+    export NEW_BOOT
+    cat > "$T/bin/rpm-ostree" <<'SH'
+#!/bin/sh
+[ "$*" = kargs ] || exit 64
+/bin/cat "$GUEST/kargs" && [ ! -e "$GUEST/kargs-fails" ]
+SH
+    cat > "$T/bin/efibootmgr" <<'SH'
+#!/bin/sh
+case "$*" in
+    "-q -n 000A") [ -e "$GUEST/bootnext-readonly" ] || printf '\007\000\000\000\012\000' > "$GUEST/BootNext" ;;
+    "-q -N") rm "$GUEST/BootNext" ;;
+    *) exit 64 ;;
+esac
+SH
+    cat > "$T/bin/systemctl" <<'SH'
+#!/bin/sh
+case "$*" in
+    reboot)
+        [ -e "$GUEST/BootNext" ] && echo armed >> "$GUEST/reboots" || echo unarmed >> "$GUEST/reboots"
+        . "$GUEST/on-restart" ;;
+    "is-system-running --wait") echo running ;;
+    *) exit 64 ;;
+esac
+SH
+    cat > "$T/bin/journalctl" <<'SH'
+#!/bin/sh
+case "$*" in *"-b -1"*) echo "wootc-esp-sync: menu written" ;; esac
+SH
+    chmod +x "$T/bin/"*
+    printf '\006\000\000\000\012\000' > "$GUEST/BootCurrent"
+    echo "$OLD_BOOT" > "$GUEST/boot_id"
+    echo 'quiet rhgb' > "$GUEST/kargs"
+    echo linux > "$GUEST/os"
+    # The healthy restart: the menu has the arguments and the kernel obeys.
+    cat > "$GUEST/on-restart" <<'SH'
+echo "$NEW_BOOT" > "$GUEST/boot_id"
+rm -f "$GUEST/BootNext"
+cp "$GUEST/kargs" "$GUEST/cmdline"
+echo 'none [integrity] confidentiality' > "$GUEST/lockdown"
+SH
+    CLOCK=1000
+    date() { if [ "$*" = +%s ]; then echo "$CLOCK"; else command date "$@"; fi; }
+    sleep() { CLOCK=$((CLOCK + $1)); }
+    deadline_in() { echo $((CLOCK + $1)); }
+    past_deadline() { [ "$CLOCK" -ge "$1" ]; }
+    snapshot_serial() { :; }
+    phase2_latest_boot_emergency() { [ -e "$GUEST/emergency" ]; }
+    qga_reconnect_cycle() { echo cycle >> "$GUEST/reconnects"; return 1; }
+    qga_windows_probe() { [ "$(cat "$GUEST/os")" = windows ]; }
+    vm_reset() { echo reset >> "$GUEST/resets"; }
+    qga_call() {
+        [ "$1" = exec ] && [ "$2" = /bin/sh ] && [ "$3" = -c ] || return 99
+        [ "$(cat "$GUEST/os")" = linux ] || return 42
+        # An agent that is lost only while the arguments are read again.
+        [[ "$4" != *rpm_ostree_kargs_after* || ! -e "$GUEST/kargs-call-lost" ]] || return 42
+        env PATH="$T/bin:$PATH" "${@:2}"
+    }
+    { result FAIL 'Kernel lockdown integrity mode'; echo '1 of 1 checks failed.'; } > "$UJUST_OUTPUT"
+    guest_state '[none] integrity confidentiality' 'SecureBoot enabled' 001 'quiet rhgb'
+    anticheat_observe image
+    cp "$RECORD" "$T/first-record"
+}
+
+# kargs_verdict <verdict> [<reason>]: runs the step under the options of
+# run-e2e.sh. The first record must stay as it was.
+kargs_verdict() {
+    set -Eeuo pipefail
+    anticheat_set_kargs_observe image "${SETTLED:-true}" vm_reset
+    cat "$KARGS_RECORD"
+    [ "$(tail -n 1 "$KARGS_RECORD")" = "set_kargs_verdict=$1" ]
+    if [ -n "${2:-}" ]; then
+        grep -qx "reason=$2" "$KARGS_RECORD"
+    else
+        ! grep -q '^reason=' "$KARGS_RECORD" || false
+    fi
+    cmp "$RECORD" "$T/first-record"
+}
+
+@test "set-kargs: the restart into Linux turns lockdown on" {
+    kargs_guest
+    kargs_verdict lockdown_on
+    [ "$(cat "$GUEST/reboots")" = armed ]
+    [ ! -e "$GUEST/resets" ]
+    grep -qxF 'Set them? [y/N] y' "$KARGS_RECORD"
+    grep -qx 'set_kargs_exit=0' "$KARGS_RECORD"
+    grep -qx 'rpm_ostree_kargs=quiet rhgb lockdown=integrity' "$KARGS_RECORD"
+    grep -qx "boot_id_before=$OLD_BOOT" "$KARGS_RECORD"
+    grep -qx "boot_id_after=$NEW_BOOT" "$KARGS_RECORD"
+    grep -qx 'boot_next=000A' "$KARGS_RECORD"
+    grep -qx 'cmdline=quiet rhgb lockdown=integrity' "$KARGS_RECORD"
+    grep -qxF 'lockdown=none [integrity] confidentiality' "$KARGS_RECORD"
+    grep -qx 'sb_state=SecureBoot enabled' "$KARGS_RECORD"
+    grep -qx 'efi_secureboot=1' "$KARGS_RECORD"
+    grep -qx 'wootc-esp-sync: menu written' "$KARGS_RECORD"
+    grep -qx 'ujust_exit=0' "$KARGS_RECORD"
+    [ "$ANTICHEAT_GUEST_OS" = linux ]
+}
+
+@test "set-kargs: an argument that the boot menu lost is karg_lost" {
+    kargs_guest
+    # A longer argument is not the argument.
+    echo 'echo "quiet xlockdown=integrity lockdown=integrity,x" > "$GUEST/cmdline"
+          echo "[none] integrity confidentiality" > "$GUEST/lockdown"' >> "$GUEST/on-restart"
+    kargs_verdict karg_lost
+    grep -qx 'rpm_ostree_kargs_after=quiet rhgb lockdown=integrity' "$KARGS_RECORD"
+}
+
+@test "set-kargs: an argument that the deployment lost is not karg_lost" {
+    kargs_guest
+    # The changed deployment did not become the default: the menu is right.
+    echo 'echo "quiet rhgb" | tee "$GUEST/kargs" > "$GUEST/cmdline"
+          echo "[none] integrity confidentiality" > "$GUEST/lockdown"' >> "$GUEST/on-restart"
+    kargs_verdict not_observed karg-not-in-deployment
+    grep -qx 'rpm_ostree_kargs=quiet rhgb lockdown=integrity' "$KARGS_RECORD"
+    grep -qx 'rpm_ostree_kargs_after=quiet rhgb' "$KARGS_RECORD"
+}
+
+@test "set-kargs: deployment arguments that cannot be read after the restart are not karg_lost" {
+    local how
+    kargs_guest
+    { cat "$GUEST/on-restart"; echo 'echo "quiet rhgb" > "$GUEST/cmdline"'; } > "$T/lost"
+    # No output, then output from a command that failed, then no agent.
+    for how in 'rm "$GUEST/kargs"' 'touch "$GUEST/kargs-fails"' 'touch "$GUEST/kargs-call-lost"'; do
+        kargs_guest
+        { cat "$T/lost"; echo "$how"; } > "$GUEST/on-restart"
+        kargs_verdict not_observed kargs-unreadable-after-restart
+        rm -f "$GUEST/kargs-fails"
+        [ -e "$GUEST/kargs-call-lost" ] || grep -qx 'rpm_ostree_kargs_after=unreadable' "$KARGS_RECORD"
+    done
+}
+
+@test "set-kargs: an argument that the kernel ignored is karg_ignored" {
+    kargs_guest
+    echo 'echo "[none] integrity confidentiality" > "$GUEST/lockdown"' >> "$GUEST/on-restart"
+    kargs_verdict karg_ignored
+}
+
+@test "set-kargs: state that cannot be read after the restart is no verdict" {
+    kargs_guest
+    cp "$GUEST/on-restart" "$T/healthy"
+    echo 'rm "$GUEST/cmdline"' >> "$GUEST/on-restart"
+    kargs_verdict not_observed state-unreadable
+
+    kargs_guest
+    { cat "$T/healthy"; echo 'rm "$GUEST/lockdown"'; } > "$GUEST/on-restart"
+    kargs_verdict not_observed state-unreadable
+}
+
+@test "set-kargs: no restart when the argument was not set" {
+    kargs_guest
+    touch "$GUEST/refuse-kargs"
+    kargs_verdict not_observed karg-not-set
+    [ ! -e "$GUEST/reboots" ]
+    [ ! -e "$GUEST/BootNext" ]
+
+    kargs_guest
+    rm "$GUEST/kargs"
+    kargs_verdict not_observed kargs-unreadable
+    [ ! -e "$GUEST/reboots" ]
+
+    # Output of a command that failed is not the arguments.
+    kargs_guest
+    touch "$GUEST/kargs-fails"
+    kargs_verdict not_observed kargs-unreadable
+    [ ! -e "$GUEST/reboots" ]
+}
+
+@test "set-kargs: no restart when BootNext does not read back" {
+    kargs_guest
+    touch "$GUEST/bootnext-readonly"
+    kargs_verdict not_observed bootnext-not-set
+    [ ! -e "$GUEST/reboots" ]
+}
+
+@test "set-kargs: runs only after a settled boot and a complete check with Secure Boot on" {
+    kargs_guest
+    SETTLED=false kargs_verdict not_observed firstboot-not-settled
+
+    guest_state '[none] integrity confidentiality' $'SecureBoot enabled\nSecureBoot validation is disabled in shim' 001 quiet
+    anticheat_observe image; cp "$RECORD" "$T/first-record"
+    kargs_verdict not_observed secure-boot-not-on
+
+    guest_state '[none] integrity confidentiality' 'SecureBoot enabled' 000 quiet
+    # The recipe's own text is not the state.
+    echo 'efi_secureboot=1' >> "$UJUST_OUTPUT"
+    anticheat_observe image; cp "$RECORD" "$T/first-record"
+    kargs_verdict not_observed secure-boot-not-on
+
+    anticheat_not_observed image phase2-agent-silent; cp "$RECORD" "$T/first-record"
+    kargs_verdict not_observed first-check-incomplete
+    [ ! -e "$GUEST/set-kargs-calls" ]
+}
+
+@test "set-kargs: Windows after the restart is not observed, and the caller knows" {
+    kargs_guest
+    echo 'echo windows > "$GUEST/os"' > "$GUEST/on-restart"
+    kargs_verdict not_observed windows-answered
+    [ "$ANTICHEAT_GUEST_OS" = windows ]
+}
+
+@test "set-kargs: a Linux that did not restart gets its next boot back" {
+    kargs_guest
+    echo 'echo "Operation inhibited"; exit 1' > "$GUEST/on-restart"
+    kargs_verdict not_observed linux-did-not-restart
+    grep -qx 'Operation inhibited' "$KARGS_RECORD"
+    # The return to Windows needs the firmware's default order.
+    [ ! -e "$GUEST/BootNext" ]
+    [ ! -e "$GUEST/resets" ]
+    [ "$ANTICHEAT_GUEST_OS" = linux ]
+}
+
+@test "set-kargs: a silent guest is reconnected but never reset" {
+    kargs_guest
+    echo 'echo silent > "$GUEST/os"' > "$GUEST/on-restart"
+    kargs_verdict not_observed no-agent-after-restart
+    [ -s "$GUEST/reconnects" ]
+    [ ! -e "$GUEST/resets" ]
+}
+
+@test "set-kargs: an emergency shell is reset once, and the record says so" {
+    kargs_guest
+    echo 'echo silent > "$GUEST/os"; touch "$GUEST/emergency"' > "$GUEST/on-restart"
+    kargs_verdict not_observed emergency-after-restart
+    grep -qx 'guest_reset=yes' "$KARGS_RECORD"
+    [ "$(cat "$GUEST/resets")" = reset ]
+    [ "$ANTICHEAT_GUEST_OS" = windows ]
 }

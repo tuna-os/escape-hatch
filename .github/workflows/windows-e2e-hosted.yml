@@ -1162,7 +1162,9 @@ jobs:
         uses: actions/upload-artifact@v7.0.2
         with:
           name: eac-readiness-${{ inputs.case_name || 'run' }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: /tmp/evidence/*/anticheat.txt
+          path: |
+            /tmp/evidence/*/anticheat.txt
+            /tmp/evidence/*/anticheat-set-kargs.txt
           retention-days: 90
           if-no-files-found: warn
 
@@ -1174,7 +1176,37 @@ jobs:
           verdict=$(tail -n 1 "$record" 2>/dev/null | sed -n 's/^anticheat_verdict=//p')
           if [ -s "$record" ]; then
             { echo '### ujust check-anticheat'; echo; sed 's/^/    /' "$record"; } >> "$GITHUB_STEP_SUMMARY"
+            # The guest's state is above the recipe's output. A value that is
+            # missing is "unreadable", never "off" or "no".
+            state() {
+              v=$(sed -n "/^--- ujust check-anticheat ---\$/q; s/^$1=//p" "$record" | head -n 1 | tr -d '\r')
+              printf '%s' "${v:-unreadable}"
+            }
+            case " $(state cmdline) " in
+              ' unreadable ') karg=unreadable ;;
+              *' lockdown=integrity '*) karg=yes ;;
+              *) karg=no ;;
+            esac
+            echo "efi_secureboot=$(state efi_secureboot); sb_state=$(state sb_state); lockdown=$(state lockdown); cmdline has lockdown=integrity: $karg" |
+              sed 's/%/%25/g; s/^/::notice title=EAC v2 guest state::/'
           fi
+          # The user step (#735): reported, never gated.
+          kargs_record="/tmp/evidence/$run_id/anticheat-set-kargs.txt"
+          if [ -s "$kargs_record" ]; then
+            { echo; echo '### ujust check-anticheat --set-kargs, then a restart'; echo; sed 's/^/    /' "$kargs_record"; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          case "$(tail -n 1 "$kargs_record" 2>/dev/null)" in
+            set_kargs_verdict=lockdown_on)
+              echo "::notice title=EAC v2 set-kargs::lockdown_on: after the user step, lockdown=integrity is on the kernel command line and integrity mode is active" ;;
+            set_kargs_verdict=karg_lost)
+              echo "::warning title=EAC v2 set-kargs::karg_lost: after the restart, lockdown=integrity is in rpm-ostree kargs but not on the kernel command line (a product bug)" ;;
+            set_kargs_verdict=karg_ignored)
+              echo "::warning title=EAC v2 set-kargs::karg_ignored: lockdown=integrity is on the kernel command line but integrity mode is not active" ;;
+            *)
+              reason=$(sed -n 's/^reason=//p' "$kargs_record" 2>/dev/null | tail -n 1 | tr -cd 'A-Za-z0-9_-' || true)
+              reason=${reason:-no-complete-record}
+              echo "::warning title=EAC v2 set-kargs::not_observed (reason=${reason:0:60})" ;;
+          esac
           case "$verdict" in
             all_passed)
               echo "::notice title=EAC v2 readiness::every requirement passed" ;;
