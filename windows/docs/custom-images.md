@@ -115,7 +115,9 @@ An image that the engine downloaded for an earlier install is not on this list.
   reproduced outside the run. The harness now expects the result of the engine
   command in this lane, but no run has confirmed this yet. Run 51568520187
   refused the wrong signer with nothing changed. Its unsigned-image step ended
-  without a verdict. No run has shown the first Linux start.
+  without a verdict. No run has shown the first Linux start. Run 51565972439 stopped in the engine command, before the
+  deployer: it gave no exit code within 2400 s. The cause is unproven, and so
+  the handoff change (#765) is still unproven.
 
 ## Test it end to end
 
@@ -148,3 +150,7 @@ The lane does these steps in this order:
    the bundle, the boot arguments and the one-time boot entry.
 5. It restarts the PC and follows the same path as the other lanes: the
    installer, the first Linux start and the return to Windows.
+
+The hosted run keeps the engine's output in a small artifact,
+`engine-install-<case>-<run id>-<attempt>`. When a command gives no exit code,
+it also holds two readings of the download.

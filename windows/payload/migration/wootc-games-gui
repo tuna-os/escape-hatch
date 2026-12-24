@@ -245,6 +245,7 @@ class GamesEngine:
                 "title": game["title"],
                 "canPrepare": game["canAdd"] is True and game["id"] not in prepared,
                 "antiCheat": name == "check",
+                "steps": list(game["steps"]),
                 "prepared": cls._heroic_values(prepared[game["id"]]) if game["id"] in prepared else None,
                 "detail": f"{game['launcherName']} · {game['sizeText']}\n{game['reason']}",
             } for game in games],
@@ -361,6 +362,9 @@ def build_gui():
                     button.connect("clicked", self.ask, game)
                     row.add_suffix(button)
                     self.buttons.append(button)
+                for number, step in enumerate(game["steps"], 1):
+                    group.add(self._row(_("{title}: step {number}").format(
+                        title=game["title"], number=number), step))
                 if game["prepared"]:
                     group.add(self._row(_("Add {title} in Heroic").format(title=game["title"]),
                                         game["prepared"]["instruction"]))

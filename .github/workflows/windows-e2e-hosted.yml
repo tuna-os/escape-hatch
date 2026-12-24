@@ -1176,6 +1176,23 @@ jobs:
           retention-days: 30
           if-no-files-found: warn
 
+      # Small, so that the lane's evidence can be read without the whole run's
+      # artifact. Only the files that the harness redacted (engine-install.sh):
+      # the snapshots and the guest's other records are not.
+      - name: Upload engine-install evidence
+        if: always() && inputs.engine_install && steps.safe_logs.outcome == 'success'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: engine-install-${{ inputs.case_name || 'run' }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            /tmp/evidence/*/engine-install/*.out
+            /tmp/evidence/*/engine-install/*.err
+            /tmp/evidence/*/engine-install/*.timeout.txt
+            /tmp/evidence/*/engine-install/install.state.json
+            /tmp/evidence/run-e2e.current
+          retention-days: 14
+          if-no-files-found: warn
+
       # Its own artifact, kept as long as the native proof: the catalog's
       # Bazzite evidence link points at the run that holds it (#112).
       - name: Upload EAC readiness

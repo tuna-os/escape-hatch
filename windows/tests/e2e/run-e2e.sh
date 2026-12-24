@@ -3251,8 +3251,6 @@ else
     warn "Could not set the Windows clock over QGA; deployer timestamps can be off by the Windows zone"
 fi
 qga_wait_settled
-# A full install brought Secure Boot back: off again, with a VM restart (#769).
-own_kernel_secure_boot_off_after_install || { capture_vm_diagnostics; exit 1; }
 wootc_layer_qga || { capture_vm_diagnostics; exit 1; }
 
 # Preflight: inspect Windows C: filesystem dirty status via QGA
@@ -3261,6 +3259,7 @@ if [ -n "$DIRTY_CHECK" ]; then
     info "[PREFLIGHT] Windows C: volume status: $DIRTY_CHECK"
 fi
 assert_firmware_db || { capture_vm_diagnostics; exit 1; }
+own_kernel_turn_secure_boot_off || { capture_vm_diagnostics; exit 1; }
 own_kernel_assert_secure_boot_off || { capture_vm_diagnostics; exit 1; }
 
 # Only a later --skip-install run on this host reads the pristine copy. A
