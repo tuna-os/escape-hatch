@@ -297,6 +297,19 @@ def test_kompassos_dx_hwe_is_held_out_while_its_disk_is_over_the_runner_limit():
     assert keys(out) == []
 
 
+def test_nizho_is_held_out_while_it_replaces_the_hostname():
+    skip = json.loads((ROOT / "intake-skip.json").read_text())
+    key = "nizho-os/nizho"
+    item = skip["skip"][key]
+    assert "hostname" in item["reason"].lower()
+    assert item["evidence"] == "https://github.com/tuna-os/escape-hatch/actions/runs/51615934848"
+    assert item["recheck"] == "2027-03-24"
+    entry = bootables_entry("nizho-os", "nizho", "ghcr.io/nizho-os/nizho:latest")
+    out = run_select([entry], skip)
+    assert codes(out)[key] == "skip-list"
+    assert keys(out) == []
+
+
 # --- gate --------------------------------------------------------------------
 
 PROBE = {"imageRef": "ghcr.io/astrovm/amyos:fedora", "offerable": True, "reason": "ok", "backend": "ostree",

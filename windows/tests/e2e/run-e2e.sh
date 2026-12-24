@@ -3259,6 +3259,7 @@ if [ -n "$DIRTY_CHECK" ]; then
     info "[PREFLIGHT] Windows C: volume status: $DIRTY_CHECK"
 fi
 assert_firmware_db || { capture_vm_diagnostics; exit 1; }
+own_kernel_turn_secure_boot_off || { capture_vm_diagnostics; exit 1; }
 own_kernel_assert_secure_boot_off || { capture_vm_diagnostics; exit 1; }
 
 # Only a later --skip-install run on this host reads the pristine copy. A
