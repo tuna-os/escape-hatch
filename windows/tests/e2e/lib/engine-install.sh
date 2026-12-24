@@ -79,6 +79,14 @@ engine_install_redact() {
     printf '%s' "${text//"$pw"/(removed)}"
 }
 
+# The launcher's environment. ENGINE_INSTALL_PRELOAD=true makes the engine
+# download a catalog image, which the launcher switches off; a signed custom
+# image is always downloaded.
+engine_install_environment() {
+    gui_native_launcher_environment
+    [ "${ENGINE_INSTALL_PRELOAD:-false}" != true ] || printf '%s\n' 'set WOOTC_PRELOAD=1'
+}
+
 # PowerShell that starts <exe> of the installed package and returns at once.
 # A scheduled task runs it as the signed-in person at the highest run level,
 # as an elevated prompt does: the engine refuses an account that is not the
@@ -105,7 +113,7 @@ if (-not (Test-Path -LiteralPath \$dir)) {
 Remove-Item "\$dir\\$name.*" -Force -ErrorAction SilentlyContinue
 @"
 @echo off
-$(gui_native_launcher_environment)
+$(engine_install_environment)
 >"\$dir\\$name.out" 2>"\$dir\\$name.err" <NUL "\$bundle\\$exe" $*
 >"\$dir\\$name.rc" echo rc=%ERRORLEVEL%
 "@ | Set-Content -LiteralPath "\$dir\\$name.cmd" -Encoding ascii

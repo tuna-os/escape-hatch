@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Verdicts of the engine-install lane (lib/engine-install.sh, #212).
+"""Verdicts of the engine-install lane (lib/engine-install.sh, #212) and of the
+200 MiB ESP lane (lib/small-esp-refusal.sh, #715).
 
 usage: engine-install-check.py refusal <reason> <engine-rc> <helper-rc> <helper-out> <state.json>
        engine-install-check.py unchanged <before> <after>
@@ -7,6 +8,9 @@ usage: engine-install-check.py refusal <reason> <engine-rc> <helper-rc> <helper-
        engine-install-check.py cmdline <grub.cfg> <image>
        engine-install-check.py one-shot <boot entries>
        engine-install-check.py failure-reason <state.json> <stderr>
+       engine-install-check.py esp-size <esp reading> <MiB>
+       engine-install-check.py esp-refusal <image> <engine-rc> <state.json> <bundle.json> <esp reading>
+       engine-install-check.py unchanged-but-bundle <before> <after>
 
 Prints what it saw. Exit status: 0 the claim holds, 3 the product did
 something else, 4 the evidence cannot decide (network, no answer), 2 usage.
@@ -21,6 +25,12 @@ import sys
 PROVEN, WRONG, UNKNOWN = 0, 3, 4
 ENGINE_FAILED = '1'  # headless.go: 2 is usage or the channel gate, 10 a policy
 SECTIONS = ('esp', 'firmware', 'bootmgr')
+MIB = 1 << 20
+# The step that downloads and checks the image: its id in payload/steps.tsv.
+IMAGE_STEP = 'Downloading your Linux system'
+# Windows can write a little on the ESP when it is mounted, and the engine
+# rounds its figure down.
+ESP_TOLERANCE_MIB = 2
 
 
 def read(path):
@@ -94,12 +104,67 @@ def snapshot(path):
     return Counter(body)
 
 
-def unchanged(before_path, after_path):
+def unchanged(before_path, after_path, ignored=None):
     before, after = snapshot(before_path), snapshot(after_path)
     if before is None or after is None:
         return UNKNOWN, 'a snapshot is incomplete'
+    if ignored:
+        before, after = (Counter({l: n for l, n in s.items() if not l.startswith(ignored)}) for s in (before, after))
     changes = ['+ ' + l for l in (after - before).elements()] + ['- ' + l for l in (before - after).elements()]
     return (WRONG, '\n'.join(changes)) if changes else (PROVEN, f'{sum(before.values())} items unchanged')
+
+
+def unchanged_but_bundle(before_path, after_path):
+    """unchanged, for a refusal that needs the downloaded image first."""
+    return unchanged(before_path, after_path, ignored='bundle ')
+
+
+def esp_reading(path, key):
+    """A number of bytes that the guest measured, or None."""
+    found = re.search(rf'^{key}=(\d+)\s*$', read(path), re.M)
+    return int(found[1]) if found else None
+
+
+def esp_size(path, mib):
+    size = esp_reading(path, 'esp-size')
+    if size is None:
+        return UNKNOWN, 'the guest gave no size of its ESP'
+    return PROVEN if size == int(mib) * MIB else UNKNOWN, f'{size} bytes'
+
+
+def esp_refusal(image, engine_rc, state_path, bundle_path, esp_path):
+    """The engine refused the image, and for the space on the ESP.
+
+    The error is a sentence for a person, so only its facts count: the image,
+    and the two sizes. The smaller one must be the free space that the harness
+    measured. bundle.json is written when the download is complete: without it
+    the engine never had the image, and the run says nothing about the check.
+    """
+    if not engine_rc:
+        return UNKNOWN, 'no-answer: the engine gave no exit code'
+    if engine_rc == '0':
+        return WRONG, 'accepted: the engine installed the image'
+    if engine_rc != ENGINE_FAILED:
+        return WRONG, f'usage: the engine stopped before the check (exit {engine_rc})'
+    state = read_object(state_path)
+    if state.get('state') != 'failed':
+        return UNKNOWN, 'no-answer: state.json records no failure'
+    step, error = state.get('phaseId'), ' '.join(str(state.get('error') or '').split())
+    if step != IMAGE_STEP:
+        return WRONG, f'other-step: the engine stopped in {step!r}: {error}'
+    if read_object(bundle_path).get('image') != image:
+        return UNKNOWN, f'no-image: the download did not finish: {error}'
+    figures = sorted(int(n) for n in re.findall(r'\b(\d+) MB\b', error))
+    if image not in error or len(figures) != 2:
+        return WRONG, f'other-reason: {error}'
+    free = esp_reading(esp_path, 'esp-free')
+    if free is None:
+        return UNKNOWN, 'no-measurement: the guest gave no free space of its ESP'
+    available, need = figures
+    measured = f'{need} MB needed, {available} MB available, {free // MIB} MB measured'
+    if need == available or abs(available - free // MIB) > ESP_TOLERANCE_MIB:
+        return WRONG, f'figures: {measured}'
+    return PROVEN, f'refused: {measured}'
 
 
 def bundle(path, image, signer):
@@ -139,7 +204,8 @@ def failure_reason(state_path, stderr_path):
 
 COMMANDS = {'refusal': (refusal, 5), 'unchanged': (unchanged, 2), 'bundle': (bundle, 3),
             'cmdline': (cmdline, 2), 'one-shot': (one_shot, 1),
-            'failure-reason': (failure_reason, 2)}
+            'failure-reason': (failure_reason, 2), 'esp-size': (esp_size, 2),
+            'esp-refusal': (esp_refusal, 5), 'unchanged-but-bundle': (unchanged_but_bundle, 2)}
 
 
 def main(argv):
