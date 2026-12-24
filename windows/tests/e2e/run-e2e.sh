@@ -2341,6 +2341,8 @@ fi
 firmware_vars_from_template() {
     local vars="$1" image="${WOOTC_E2E_IMAGE:-localhost/wootc-e2e-windows-ssh:latest}"
     [ ! -s "$vars" ] || return 0
+    # This runs before compose_up_windows: a fresh host has no image yet.
+    ensure_ssh_image || return 1
     "$DOCKER" run --rm --entrypoint cat "$image" /usr/share/OVMF/OVMF_VARS_4M.ms.fd > "$vars.tmp" \
         && [ -s "$vars.tmp" ] && mv "$vars.tmp" "$vars" || {
         rm -f "$vars.tmp"
