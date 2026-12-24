@@ -98,11 +98,12 @@ parsed() {
 }
 
 @test "the switch without the stage image warns and keeps today's entry" {
-    entry "$A" bootc_bluefin-1-1.conf
+    entry "$A" bootc_bluefin-1-1.conf "wootc.stage1=1 wootc.stage.mem=1 wootc.stage.initrd=/old,1,bb"
     rm "$HOST_ESP/EFI/wootc/stage1-initramfs.img"
     run cfs_sync --install
     [ "$status" -eq 0 ]
     [[ "$output" == *WARNING* ]]
+    linux_line | grep -q ' wootc\.stage1=1 '
     cfg | grep -qx "    initrd /EFI/wootc/phase2-overlay.cpio /EFI/wootc/$A-initrd"
     ! cfg | grep -q 'wootc\.stage\.' || false
     [ ! -e "$STAGE_DIR" ]
@@ -145,6 +146,25 @@ parsed() {
     cfs_sync --install
     ! linux_line | grep -q '/old\|stage\.other\|stage\.mem=1 ' || false
     [ "$(linux_line | grep -o 'wootc\.stage\.' | wc -l)" -eq 3 ]
+}
+
+# What bootc copies from a booted stage entry into the next one.
+INHERITED="wootc.stage.mem=1 wootc.stage.overlay=/old,1,aa wootc.stage.initrd=/old,1,bb"
+
+@test "inherited stage words are dropped without the switch too" {
+    entry "$A" bootc_bluefin-1-1.conf "$INHERITED"
+    cfs_sync --install
+    [ "$(cfg | grep -c '^    linux ')" -eq 1 ]
+    ! cfg | grep -q 'wootc\.stage\.' || false
+}
+
+@test "inherited stage words are dropped from native entries" {
+    local root=0f0f0f0f-2222-4222-8222-222222222222 native=0a0a0a0a-1111-4111-8111-111111111111
+    entry "$A" bootc_bluefin-1-1.conf "$INHERITED"
+    sed -i "s/root=UUID=1234/root=UUID=$root/" "$BOOT/loader/entries/bootc_bluefin-1-1.conf"
+    cfs_sync --install --native-root "$root:$native"
+    cfg | grep -q -- '--id wootc-native'
+    ! cfg | grep -q 'wootc\.stage\.' || false
 }
 
 @test "an update and a rollback keep the files that the menu names, then drop the rest" {

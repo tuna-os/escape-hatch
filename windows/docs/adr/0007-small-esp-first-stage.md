@@ -137,7 +137,7 @@ Each slice is one pull request. Each is off by default until slice (e).
 
 ### The writer (b2.1)
 
-- **Switch.** `sync` uses the stage for a Phase 2 entry only when its options carry `wootc.stage1=1` and `EFI/wootc/stage1-initramfs.img` is on the ESP. With the switch and no image it warns and writes today's entry.
+- **Switch.** `sync` uses the stage for a Phase 2 entry only when its options carry `wootc.stage1=1` and `EFI/wootc/stage1-initramfs.img` is on the ESP. With the switch and no image it warns and writes today's entry. Inherited `wootc.stage.*` words are dropped from every Phase 2 and native entry, with or without the switch. "Replace Windows" knows a stage menu by its `wootc.stage.overlay=` word (`app/linux_graduation.go`).
 - **Files.** `\wootc\stage\overlay-<sha256>.cpio` and `initrd-<sha256>.img` on the mounted Windows volume (`/run/initramfs/wootc-host`). Each is written under a temporary name, flushed, read back and checked before `grub.cfg` changes. A file that no menu entry names is deleted after the new menu is on the ESP.
 - **Failure.** An unmounted or full volume, a failed check, an archive that cannot be measured or a command line over 2047 characters is handled as an initrd that does not fit is today: for the default entry the menu stays unchanged; a rollback entry is left out, with the reason.
 - **Not covered.** The native entries of "Replace Windows" still use the files on the ESP, so that step can still run out of ESP space. There is no own-kernel entry when the default entry uses the stage.

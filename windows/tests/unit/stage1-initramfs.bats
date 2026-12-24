@@ -154,7 +154,7 @@ run_build() {
 # image that is already on the ESP. Nothing stages or ships it.
 @test "nothing stages or ships the small image yet" {
     cd "$REPO_ROOT"
-    run grep -rl 'stage1-initramfs' app packaging platform payload \
+    run grep -rl --exclude='*_test.go' 'stage1-initramfs' app packaging platform payload \
         ../.github/workflows/windows-release.yml tests/e2e
     [ "$(sort <<<"$output")" = "payload/deployer/Containerfile
 payload/migration/wootc-cfs-boot" ]

@@ -328,6 +328,25 @@ func TestComposefsPhase2MenuCanGraduate(t *testing.T) {
 	}
 }
 
+// With the small stage (ADR 0007) the overlay is on the Windows volume and
+// only its wootc.stage.overlay= word names it.
+func TestComposefsStageMenuCanGraduate(t *testing.T) {
+	sum := strings.Repeat("a", 64)
+	stage := wootcGrubOwnership + " Phase 2 (composefs): bootc's entries\nset default=0\n" +
+		"if [ -f /EFI/wootc/grubenv ]; then\n    " + grubGraduationHook + " wootc_varmove\nfi\n" +
+		"menuentry 'Bluefin' {\n    linux /EFI/wootc/deployer-vmlinuz root=UUID=x rw loop=/wootc/disks/root.disk wootc.stage1=1" +
+		" wootc.stage.mem=3 wootc.stage.overlay=/wootc/stage/overlay-" + sum + ".cpio,1," + sum +
+		" wootc.stage.initrd=/wootc/stage/initrd-" + sum + ".img,1," + sum + " ${wootc_graduate_args}\n" +
+		"    initrd /EFI/wootc/stage1-initramfs.img\n}\n"
+	if err := espMenusCanGraduate(map[string]string{`E:\EFI\fedora\grub.cfg`: stage}); err != nil {
+		t.Fatalf("the stage menu was refused: %v", err)
+	}
+	old := strings.Replace(stage, " ${wootc_graduate_args}", "", 1)
+	if err := espMenusCanGraduate(map[string]string{`E:\EFI\fedora\grub.cfg`: old}); err == nil {
+		t.Fatal("a stage menu without the hook was accepted")
+	}
+}
+
 // The composefs move copies root only: the record's /boot pair is empty.
 func TestComposefsGraduationRecordDecodes(t *testing.T) {
 	r := testLinuxRoomReceipt()

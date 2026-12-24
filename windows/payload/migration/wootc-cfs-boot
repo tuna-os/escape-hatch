@@ -357,14 +357,16 @@ menu_blocks() {
 }
 
 # entry_options FILE MODE — the options of a bootc entry for a Phase 2 or a
-# native menu entry. Both drop unexpanded BLS variables and what a loader
-# adds. The native options name the root of the move (NATIVE_FROM ->
-# NATIVE_TO), and drop loop= and the one-time arguments; after the bridge
-# is off (DETACHED), also wootc.host_uuid=.
+# native menu entry. Both drop unexpanded BLS variables, what a loader adds
+# and the wootc.stage.* words that bootc copied from the booted entry: they
+# name old files (the wootc.stage1= switch stays). The native options name
+# the root of the move (NATIVE_FROM -> NATIVE_TO), and drop loop= and the
+# one-time arguments; after the bridge is off (DETACHED), also
+# wootc.host_uuid=.
 entry_options() {
-    local drop='^(BOOT_IMAGE=|initrd=)'
+    local drop='^(BOOT_IMAGE=|initrd=|wootc\.stage\.)'
     if [[ "$2" == native ]]; then
-        drop='^(BOOT_IMAGE=|initrd=|loop=|wootc\.graduate=|wootc\.varmove='
+        drop='^(BOOT_IMAGE=|initrd=|wootc\.stage\.|loop=|wootc\.graduate=|wootc\.varmove='
         ((DETACHED == 0)) || drop+='|wootc\.host_uuid='
         drop+=')'
     fi
@@ -528,8 +530,6 @@ render() {
         if [[ "$mode" == phase2 && " $options " == *" wootc.stage1=1 "* ]]; then
             if [[ -f "$ESP/$STAGE_IMAGE" ]]; then
                 stage=1
-                options=$(tr ' ' '\n' <<<"$options" | { grep -v '^wootc\.stage\.' || true; } | tr '\n' ' ')
-                options="${options% }"
             else
                 warn "${entry##*/}: wootc.stage1=1 but $STAGE_IMAGE is not on the ESP; not using the stage"
             fi
