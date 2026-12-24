@@ -267,8 +267,17 @@ install was run on the same firmware, so that comparison is **unproven**.
 The failure of run 51341273492 fits this. When `mokutil` does not report Secure
 Boot as on, the recipe adds "Set up Secure Boot first" to that failure, and the
 text quoted in #735 does not have it. Run 51415428875 repeated the lockdown
-failure, also without that note. The record now has the direct evidence,
-before the output of the recipe:
+failure, also without that note.
+
+Run 51501656916 (2026-12-24, `main` at `4bb44807`) recorded the direct evidence
+on an Escape Hatch install, with kernel `7.3.9-ogc1.1.fc45.x86_64`:
+`efi_secureboot=1`, `sb_state=SecureBoot enabled` with no more text,
+`lockdown=[none] integrity confidentiality`, and no `lockdown=integrity` in
+`cmdline=`. Secure Boot was on and validated in the guest. For lockdown, only
+the argument was missing. That is the third row below. It does not prove the
+comparison with a stock install.
+
+The evidence is in the record before the output of the recipe:
 
 | Record | Meaning |
 |---|---|
@@ -316,9 +325,17 @@ On an Escape Hatch install, `wootc-esp-sync` copies the new arguments to the
 boot menu on the Windows ESP at shutdown. If one of them is in
 `rpm-ostree kargs` but not in `/proc/cmdline` after the restart, that copy
 failed, and it is an Escape Hatch bug. `tests/unit/test_esp_chain_refresh.py`
-covers the copy with a fixture. No run has done this step yet, so it is
-**unproven** on an installed system. `ujust check-anticheat --unset-kargs`
+covers the copy with a fixture. `ujust check-anticheat --unset-kargs`
 removes the arguments.
+
+The step is **unproven** on an installed system. Run 51501656916 took it once.
+The recipe finished (`set_kargs_exit=0`), `rpm-ostree kargs` had
+`lockdown=integrity` and the three other arguments, and Linux came back with a
+new boot ID (`restart=restarted`). The result was not observed: every call to
+the guest agent after that gave no output, so the record has no system state, no
+arguments, no lockdown mode and no journal of that boot. It does not say why the
+agent was lost. That harness gave the reason `state-unreadable`, which the
+reasons below replace.
 
 The `bazzite-anticheat` lane takes this step after its other Linux checks. It
 sets the arguments, points the next boot at Linux (the next boot is Windows
@@ -342,6 +359,22 @@ not have the argument after the restart either (`rpm_ostree_kargs_after=`). The
 changed deployment did not become the default, so the boot menu had nothing to
 copy: read the `ostree-finalize-staged` lines. With
 `reason=kargs-unreadable-after-restart`, the guest could not read that value.
+
+These reasons mean that the state after the restart is not known:
+
+| Reason | Meaning |
+|---|---|
+| `state-call-failed` | The guest agent did not complete the call that reads the state, in three tries. |
+| `cmdline-unreadable` | The agent answered, but without the content of `/proc/cmdline`. |
+| `lockdown-unreadable` | The argument is in `/proc/cmdline`, but the guest could not read `/sys/kernel/security/lockdown`. |
+| `windows-answered` | Windows has the machine, not Linux. |
+
+After the restart, a call that failed leaves its exit status in the record:
+`settle_qga_exit=`, `state_qga_exit=` (one line for each failed try),
+`recipe_qga_exit=` or `journal_qga_exit=`. 42 is a transport failure of `qga.py`
+and 124 is a time limit. `state_qga_exit=0` is an answer without `cmdline=`. Only
+the state call is repeated. The recipe runs in its own call, so its failure does
+not change a verdict that the state proves.
 
 The lane takes the step only when the first boot settled and the first check was
 complete with Secure Boot on. It does not restart when the argument was not set.
