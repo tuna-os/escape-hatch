@@ -192,9 +192,15 @@ The helpers cover these categories:
   for an administrator password, copies the saves of that game, and makes a
   folder where the game can write. Then the window shows the program, the prefix
   folder and the start arguments. Add the game in Heroic by hand with these
-  values. The window does not sign in to a store yet. These parts are unproven:
-  the window and the password prompt on a real installed system, the access of
-  the Heroic Flatpak to the game folder, and the start of a real game.
+  values. If the window says that Heroic needs access to the prepared games,
+  select **Allow Access**. Then close Heroic and open it again. Heroic can then
+  read and change the prepared games and their saves, in
+  `~/.local/share/wootc/games` only. To take the access back, use Flatseal or run
+  `flatpak override --user --nofilesystem=~/.local/share/wootc/games com.heroicgameslauncher.hgl`.
+  The window does not sign in to a store yet. These parts are unproven:
+  the window and the password prompt on a real installed system, **Allow Access**
+  with the real Heroic Flatpak (it was tested only with a stub), and the start of
+  a real game.
   Nothing is prepared automatically. Prepared games are mounted again at each
   Linux start. You cannot remove Windows until each prepared game is copied to
   Linux. The Windows game folder is not changed. Before you copy such
