@@ -392,6 +392,17 @@ class WorkflowTests(unittest.TestCase):
                                     capture_output=True, env=engine.clean_env(**{name: value}))
             self.assertEqual(result.stdout.strip(), wanted)
 
+    def test_the_records_get_an_artifact_of_their_own(self):
+        steps = re.split(r'^ {6}- ', self.HOSTED, flags=re.M)
+        sanitizer = next(i for i, step in enumerate(steps) if re.search(r'^ +id: safe_logs$', step, re.M))
+        own = [i for i, step in enumerate(steps)
+               if 'uses: actions/upload-artifact@' in step and re.search(r'^ +name: small-esp-refusal-', step, re.M)]
+        self.assertEqual(len(own), 1)
+        self.assertGreater(own[0], sanitizer)
+        condition = re.search(r'^ +if: (.*)$', steps[own[0]], re.M)[1]
+        self.assertEqual({part.strip() for part in condition.split('&&')},
+                         {'always()', 'inputs.small_esp_refusal', "steps.safe_logs.outcome == 'success'"})
+
     def test_the_lint_job_checks_the_new_file(self):
         self.assertIn('tests/e2e/lib/small-esp-refusal.sh', (engine.WORKFLOWS / 'windows-ci.yml').read_text())
 

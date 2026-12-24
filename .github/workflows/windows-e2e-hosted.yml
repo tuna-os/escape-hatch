@@ -1168,6 +1168,20 @@ jobs:
           retention-days: 90
           if-no-files-found: warn
 
+      # The verdicts and records of the 200 MiB ESP lane (#715), apart from the
+      # very large evidence artifact, so that a person can open them.
+      - name: Upload the small ESP refusal records
+        if: always() && inputs.small_esp_refusal && steps.safe_logs.outcome == 'success'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: small-esp-refusal-${{ inputs.case_name || 'run' }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            /tmp/evidence/*/results.jsonl
+            /tmp/evidence/*/engine-install/*
+            /tmp/evidence/*/screenshot.png
+          retention-days: 90
+          if-no-files-found: warn
+
       - name: Show EAC readiness
         if: always() && inputs.anticheat_check && steps.safe_logs.outcome == 'success'
         run: |
