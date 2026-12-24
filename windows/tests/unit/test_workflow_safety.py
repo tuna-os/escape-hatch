@@ -63,6 +63,25 @@ class WorkflowSafety(unittest.TestCase):
                     if job not in allowed.get(name, set()):
                         self.assertNotIn(': write', block(jobs, job))
 
+    def test_the_anticheat_lane_is_not_queued_with_the_walkthrough(self):
+        # A group holds one pending run: a newer dispatch cancels it, even
+        # with cancel-in-progress false (#780).
+        source = (WORKFLOWS / 'windows-e2e-kvm.yml').read_text()
+        concurrency = block(source, 'concurrency:')
+        self.assertIn('cancel-in-progress: false', concurrency)
+        group = re.search(r'^group: (.+)$', concurrency, re.M).group(1)
+
+        def group_of(lane):
+            # ==, && and || on these strings mean the same in Python.
+            return re.sub(r'\$\{\{(.*?)\}\}', lambda m: eval(
+                m[1].strip().replace('inputs.lane', repr(lane))
+                .replace('&&', 'and').replace('||', 'or')), group)
+
+        # deploy-pages has no group of its own, so the run's group serializes it.
+        self.assertEqual(group_of('walkthrough'), 'e2e-kvm-pages')
+        self.assertNotIn('concurrency:', block(source, 'jobs:'))
+        self.assertEqual(group_of('bazzite-anticheat'), 'e2e-kvm-bazzite-anticheat')
+
     def test_free_form_inputs_never_become_shell_source(self):
         sensitive = re.compile(r'\$\{\{[^}]*\b(?:inputs\.(?:image|tag|release_tag|fault_inject)|'
                                r'github\.event\.release\.tag_name|steps\.chan\.outputs\.tag)\b[^}]*\}\}')

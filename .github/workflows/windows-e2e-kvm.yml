@@ -5,8 +5,11 @@ name: E2E (KVM)
 permissions:
   contents: read
 
+# One group per lane (#780): a group keeps only one pending run, so in a shared
+# group a newer walkthrough dispatch cancels a queued bazzite-anticheat run.
+# The walkthrough keeps e2e-kvm-pages, which serializes its Pages deployment.
 concurrency:
-  group: e2e-kvm-pages
+  group: e2e-kvm-${{ inputs.lane == 'walkthrough' && 'pages' || 'bazzite-anticheat' }}
   cancel-in-progress: false
 
 # lane=bazzite-anticheat (#112): install bazzite:stable alongside Windows with
