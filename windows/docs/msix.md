@@ -124,6 +124,10 @@ MSIX from the same bundle instead of the preview installer, starts the
 shell through its package application id, and the engine elevates by
 itself. The run prints one `PASS`, `FAIL` or `NOT RUN` line for each item,
 with its number. Item 8 runs only when the input `update_check` is on.
+In CI, read the results in the small artifact
+`msix-results-<case>-<run id>-<attempt>`. It has `msix-checklist.txt`,
+`results.jsonl`, the installed package identity with its version and, with
+`usb_write`, the USB write evidence.
 The code is `tests/e2e/lib/msix.sh`. The nightly and the
 release gate do not call it. With `usb_write` on, the workflow can also do
 the write of item 6 on a virtual USB disk. No run has passed the item
