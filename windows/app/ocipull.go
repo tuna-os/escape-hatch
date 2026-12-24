@@ -102,6 +102,9 @@ var blobRetryPause = 2 * time.Second
 // download has no limit on its total time. Tests shorten it.
 var ociStallLimit = time.Minute
 
+// errBlobStalled marks a blob attempt that ociStallLimit cancelled.
+var errBlobStalled = errors.New("no data arrived")
+
 // withinStallLimit gives one token or manifest request, its body included,
 // ociStallLimit to finish. A request that runs into this limit gets an error
 // that does not wrap context.DeadlineExceeded: the migration diagnostics take
@@ -357,7 +360,7 @@ func (p *ociPuller) fetchBlob(ctx context.Context, final string, d ociDescriptor
 	defer cancel(nil)
 	limit := ociStallLimit
 	// Not a wrapped context.Canceled: the engine takes that for the user's.
-	errStalled := fmt.Errorf("blob %s: no data arrived for %s", d.Digest, limit)
+	errStalled := fmt.Errorf("blob %s: %w for %s", d.Digest, errBlobStalled, limit)
 	stalled := time.AfterFunc(limit, func() { cancel(errStalled) })
 	defer stalled.Stop()
 	resp, err := p.get(ctx, "blobs/"+d.Digest, "")

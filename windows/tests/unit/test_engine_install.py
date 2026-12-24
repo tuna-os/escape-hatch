@@ -210,19 +210,26 @@ echo "RC=<$ENGINE_INSTALL_RC>"
 class TimeoutTests(LibTestCase):
     """An engine command that gives no exit code must say where it stopped."""
     GUEST = r'''
+# The two output reads: stream $1 fails when it is named in $UNREAD.
+guest_stream() {
+    case " ${UNREAD:-} " in *" $1 "*) return 1 ;; esac
+    if [ "$1" = out ]; then printf '%s' "$OUT"; else printf '%s' "$ERR"; fi
+}
+qga_read() { guest_stream out; }
 qga_powershell() {
     case "$1" in
         *schtasks\ /Create*) echo engine-run-started: install ;;
         *engine-timeout*) printf '%s' "$1" > "$ARTIFACT_DIR/reading-script"; [ -z "${READING_FAILS:-}" ] || return 1
             printf 'engine-timeout reading=1 engine-processes=1 blob-files=3 blob-bytes=100\r\n'
+            [ -z "${READING_BREAKS:-}" ] || return 1
             printf 'engine-timeout reading=2 engine-processes=1 blob-files=3 blob-bytes=200\r\n' ;;
-        *install.out*) printf '%s' "$OUT" ;;
-        *install.err*) printf '%s' "$ERR" ;;
+        *install.out*) guest_stream out ;;
+        *install.err*) guest_stream err ;;
         *) echo pending ;;
     esac
 }
 status=0
-engine_install_run install 1 wootc-engine.exe install || status=$?
+engine_install_run install 1 "${EXE:-wootc-engine.exe}" install || status=$?
 echo; echo "STATUS=$status"
 '''
 
@@ -248,9 +255,34 @@ echo; echo "STATUS=$status"
         line, _ = self.run_timeout(' \r\n', err='one\nlast error\n')
         self.assertIn('last error', line)
 
-    def test_an_engine_that_printed_nothing_is_named_as_such(self):
-        line, _ = self.run_timeout()
-        self.assertIn('printed nothing', line)
+    def test_output_that_could_not_be_read_is_not_an_engine_that_printed_nothing(self):
+        for exe in ('wootc-engine.exe', 'tunaos-media-helper.exe'):
+            with self.subTest(exe=exe):
+                silent, _ = self.run_timeout(EXE=exe)
+                lines = [self.run_timeout(EXE=exe, UNREAD=unread)[0] for unread in ('out', 'err', 'out err')]
+                self.assertEqual(len({silent, *lines}), 4, [silent, *lines])
+
+    def test_an_error_line_is_not_the_last_line_when_the_output_could_not_be_read(self):
+        for exe in ('wootc-engine.exe', 'tunaos-media-helper.exe'):
+            with self.subTest(exe=exe):
+                read, _ = self.run_timeout(err='last error\n', EXE=exe)
+                unread, _ = self.run_timeout(err='last error\n', EXE=exe, UNREAD='out')
+                self.assertIn('last error', unread)
+                self.assertNotEqual(read, unread)
+
+    def test_an_unread_stream_is_kept_in_the_evidence(self):
+        kept = self.dir / 'engine-install/install.timeout.txt'
+        self.run_timeout()
+        read = kept.read_text()
+        self.run_timeout(UNREAD='out err')
+        self.assertNotEqual(kept.read_text(), read)
+
+    def test_a_reading_that_breaks_off_says_so(self):
+        kept = self.dir / 'engine-install/install.timeout.txt'
+        self.run_timeout('x', READING_BREAKS='1')
+        lines = kept.read_text().splitlines()
+        self.assertIn('blob-bytes=100', lines[0])
+        self.assertEqual(len(lines), 2, lines)
 
     def test_the_line_holds_no_password_and_is_short(self):
         for lead in (0, 290, 295, 5000):
@@ -273,7 +305,9 @@ echo; echo "STATUS=$status"
     def test_a_failed_reading_leaves_the_original_failure(self):
         line, _ = self.run_timeout('last words', READING_FAILS='1')
         self.assertIn('last words', line)
-        self.assertIn('could not be read', (self.dir / 'engine-install/install.timeout.txt').read_text())
+        kept = (self.dir / 'engine-install/install.timeout.txt').read_text()
+        self.assertTrue(kept.strip())
+        self.assertNotIn('blob-bytes', kept)
 
     def test_a_command_with_an_exit_code_is_not_read(self):
         result = self.bash(self.GUEST.replace('*) echo pending', '*) echo rc=0'), OUT='x', ERR='')

@@ -562,8 +562,8 @@ func TestBlobDownloadFromASilentRegistryEnds(t *testing.T) {
 				<-r.release
 			}
 			_, err := r.pull(t, deadline(t))
-			if err == nil || !strings.Contains(err.Error(), "no data arrived") {
-				t.Fatalf("err = %v, want that no data arrived", err)
+			if !errors.Is(err, errBlobStalled) {
+				t.Fatalf("err = %v, want a stalled download", err)
 			}
 			// The engine takes this error for a cancel by the user.
 			if errors.Is(err, context.Canceled) {
