@@ -1,6 +1,7 @@
 # Runs as SYSTEM in the guest while the app writes the virtual USB disk
 # (item 6 of the MSIX checklist, lib/msix.sh). It logs each media helper that
-# writes: integrity level, elevation, target drive and program path. It also
+# writes: integrity level, elevation, target drive and program path. When Windows
+# does not give all of them, it reads that helper again for a short time. It also
 # hashes the image that the helper was given. The app deletes that image after
 # a good write, so this opens the file when the helper starts and reads it at
 # the end. lib/msix.sh puts the WootcIntegrity type (gui-native.sh) before
@@ -69,22 +70,50 @@ function Write-ImageHead([IO.Stream]$Stream) {
     $have = Read-Chunk $Stream $buffer
     [IO.File]::WriteAllText($head, [Convert]::ToBase64String($buffer, 0, $have))
 }
+# One read of a helper: its log line, and whether each field was readable. A
+# wrong level or path is a complete read too, and so it is final.
+function Read-Helper($Process, [string]$Device) {
+    $token = [WootcIntegrity]::Probe([int]$Process.ProcessId)
+    $path = [string]$Process.ExecutablePath
+    return [pscustomobject]@{
+        Line = 'usb-helper: pid=' + $Process.ProcessId + ' ' + $token + ' device=' + $Device + ' path=' + $path
+        Complete = $token -notmatch '^error=|(^|\s)sid=unknown(\s|$)' -and $path -ne ''
+    }
+}
 $seen = @{}
+# The helpers whose reads were all incomplete: pid -> device, clock, last line.
+$pending = @{}
+$retrySeconds = 10
 $image = $null
 try {
     Write-Evidence 'usb-watching'
     $deadline = (Get-Date).AddHours(2)
     while (-not (Test-Path -LiteralPath $stop)) {
         if ((Get-Date) -gt $deadline) { throw 'no stop file within two hours' }
-        foreach ($p in @(Get-CimInstance Win32_Process -Filter "Name='tunaos-media-helper.exe'")) {
-            if ($seen.ContainsKey($p.ProcessId) -or $p.CommandLine -notmatch '\swrite\s') { continue }
-            $seen[$p.ProcessId] = $true
-            $device = Get-Argument $p.CommandLine 'device'
-            if ($null -eq $image) { $image = Open-Image (Get-Argument $p.CommandLine 'iso') }
-            Write-Evidence ('usb-helper: pid=' + $p.ProcessId + ' ' + [WootcIntegrity]::Probe([int]$p.ProcessId) + ' device=' + $device + ' path=' + $p.ExecutablePath)
+        $running = @(Get-CimInstance Win32_Process -Filter "Name='tunaos-media-helper.exe'")
+        foreach ($p in $running) {
+            if (-not $pending.ContainsKey($p.ProcessId)) {
+                if ($seen.ContainsKey($p.ProcessId) -or $p.CommandLine -notmatch '\swrite\s') { continue }
+                $seen[$p.ProcessId] = $true
+                if ($null -eq $image) { $image = Open-Image (Get-Argument $p.CommandLine 'iso') }
+                $pending[$p.ProcessId] = @{ Device = Get-Argument $p.CommandLine 'device'; Clock = [Diagnostics.Stopwatch]::StartNew(); Line = '' }
+            }
+            $helper = $pending[$p.ProcessId]
+            $read = Read-Helper $p $helper.Device
+            $helper.Line = $read.Line
+            if ($read.Complete -or $helper.Clock.Elapsed.TotalSeconds -ge $retrySeconds) {
+                Write-Evidence $helper.Line
+                $pending.Remove($p.ProcessId)
+            }
+        }
+        $alive = @($running | ForEach-Object { $_.ProcessId })
+        foreach ($id in @($pending.Keys | Where-Object { $alive -notcontains $_ })) {
+            Write-Evidence $pending[$id].Line
+            $pending.Remove($id)
         }
         Start-Sleep -Milliseconds 300
     }
+    foreach ($helper in @($pending.Values)) { Write-Evidence $helper.Line }
     if ($null -ne $image) {
         $sha = [Security.Cryptography.SHA256]::Create()
         $digest = ConvertTo-Hex ($sha.ComputeHash($image))

@@ -1231,6 +1231,65 @@ class MsixUsbWriteTests(unittest.TestCase):
         self.assertNotIn('written-bytes', out)
         self.assertIn('PRODUCT-FAIL: ', out)
 
+    TOKEN = 'rid=0x3000 elevated=1 sid=S-1-5-21-1-2-3-1001'
+    PATH = HELPER.split(' path=')[1]
+
+    def helpers(self, *changes):
+        """GOOD with one helper line for each list of replacements."""
+        lines = []
+        for pid, change in enumerate(changes, 77):
+            line = self.HELPER.replace('pid=77', f'pid={pid}')
+            for old, new in change:
+                self.assertIn(old, line)
+                line = line.replace(old, new)
+            lines.append(line)
+        return self.GOOD.replace(self.HELPER, '\r\n'.join(lines))
+
+    def test_an_unreadable_helper_is_not_a_contradicted_one(self):
+        unread, no_path = (self.TOKEN, 'error=token-5'), (self.PATH, '')
+        medium, outside = ('rid=0x3000 elevated=1', 'rid=0x2000 elevated=0'), (r'C:\Program Files\WindowsApps', r'C:\Temp')
+        no_sid, system = ('S-1-5-21-1-2-3-1001', 'unknown'), ('S-1-5-21-1-2-3-1001', 'S-1-5-18')
+        for status, *lines in (
+                ('not-observed', [unread]), ('not-observed', [no_path]), ('not-observed', [no_sid]),
+                ('not-observed', [unread, no_path]), ('not-observed', [], [unread]), ('not-observed', [no_path], []),
+                ('refuted', [medium]), ('refuted', [outside]), ('refuted', [system]),
+                ('refuted', [('elevated=1', 'elevated=0')]), ('refuted', [('rid=0x3000', 'rid=0x4000')]),
+                ('refuted', [unread, outside]), ('refuted', [medium, no_path]), ('refuted', [medium, no_sid]),
+                ('refuted', [medium], [unread]), ('refuted', [unread], [medium]), ('refuted', [], [outside])):
+            with self.subTest(lines=lines):
+                self.assertEqual(self.failures(self.helpers(*lines)), {'elevated-helper': status})
+
+    def test_a_failed_helper_claim_says_what_the_probe_read(self):
+        evidence = self.helpers([(self.TOKEN, 'error=token-5')], [], [('rid=0x3000 elevated=1', 'rid=0x2000 elevated=0'), (self.PATH, '')],
+                                [('S-1-5-21-1-2-3-1001', 'S-1-5-18')])
+        out = self.verdict(evidence)
+        for start in ('FAIL: checklist item 6:', '::error ', 'PRODUCT-FAIL: '):
+            line = next(line for line in out.splitlines() if line.startswith(start))
+            for part in ('elevated-helper=refuted', 'pid=77', 'error=token-5', self.PATH, 'pid=79 rid=0x2000 elevated=0', 'account=user', 'path=empty'):
+                self.assertIn(part, line)
+            # A good helper needs no reason, and two bad ones are sufficient.
+            self.assertNotIn('pid=78', line)
+            self.assertNotIn('pid=80', line)
+        self.assertNotIn('S-1-5-', out)
+        out = self.verdict(self.helpers([('S-1-5-21-1-2-3-1001', 'S-1-5-18')]))
+        self.assertIn('account=other', out)
+        self.assertNotIn('S-1-5-', out)
+        self.assertIn('account=unknown', self.verdict(self.helpers([('S-1-5-21-1-2-3-1001', 'unknown')])))
+        # The path is the guest's: the annotation has it escaped.
+        self.assertRegex(self.verdict(self.helpers([(self.PATH, r'C:\100%\x.exe')])), r'(?m)^::error .*path=C:\\100%25\\x\.exe')
+
+    def test_both_reasons_fit_on_the_line(self):
+        bad = [(self.TOKEN, 'error=token-5'), (self.PATH, 'C:\\' + 'p' * 3000)]
+        evidence = self.helpers(bad, bad).replace('PHYSICALDRIVE1', 'PHYSICALDRIVE0').replace(
+            f'usb-written: bytes=2218049536 sha256={self.SHA}', f'usb-written: bytes=2218049536 sha256={self.OTHER}')
+        runs = ''.join(f'usb-diff-bytes-run: {n}-{n} x; image={"0" * 64} disk={"f" * 64}\r\n' for n in range(16))
+        out = self.verdict(evidence + 'usb-ui: result ' + 'x' * 500 + '\r\n' + self.BYTES + runs)
+        self.assertLess(max(map(len, out.splitlines())), 1200)
+        for start in ('FAIL: checklist item 6:', 'PRODUCT-FAIL: '):
+            line = next(line for line in out.splitlines() if line.startswith(start))
+            places = [line.index(part) for part in ('written-bytes=refuted', 'pid=77', 'pid=78', 'the app showed', 'differ=1/2116')]
+            self.assertEqual(places, sorted(places))
+
     REFUTED = GOOD.replace(f'usb-written: bytes=2218049536 sha256={SHA}', f'usb-written: bytes=2218049536 sha256={OTHER}')
 
     def test_a_refuted_write_says_what_the_app_showed_and_where_the_bytes_differ(self):
@@ -1441,6 +1500,48 @@ class MsixUsbWriteTests(unittest.TestCase):
                 if blocked != 'usb-image-chunks.txt':
                     self.assertEqual((folder / 'usb-image-chunks.txt').read_text().split(),
                                      [hashlib.sha256(image[at:at + mib]).hexdigest() for at in range(0, size, mib)])
+
+    def watch(self, probes, passes):
+        """The log of the watch: probe N gives PROBES[N] (then the last one), pass N lists the (pid, path) pairs PASSES[N]; the last pass stops it."""
+        quote = lambda text: "'" + text + "'"  # noqa: E731
+        lists = ''.join('[void]$script:passes.Add(@(' + ', '.join(f'[pscustomobject]@{{ ProcessId = {pid}; ExecutablePath = {quote(path)}; '
+                                          'CommandLine = "helper write --iso ""$PSScriptRoot/image"" --device D" }' for pid, path in listed) + '))\n'
+                        for listed in passes)
+        stubs = ("Add-Type -TypeDefinition 'public static class WootcIntegrity { public static string[] Reads; static int n; "
+                 "public static string Probe(int p) { string r = Reads[System.Math.Min(n, Reads.Length - 1)]; n++; return r; } }'\n"
+                 f"[WootcIntegrity]::Reads = [string[]]@({', '.join(map(quote, probes))})\n"
+                 f'$script:pass = 0; $script:passes = New-Object Collections.ArrayList\n{lists}'
+                 'function Get-CimInstance { $listed = $script:passes[$script:pass]; $script:pass++\n'
+                 'if ($script:pass -eq $script:passes.Count) { Set-Content -LiteralPath (Join-Path $PSScriptRoot "usb-watch.stop") -Value stop }\n'
+                 '$listed }\n')
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / 'image').write_bytes(b'image')
+            (folder / 'watch.ps1').write_text(stubs + (ROOT / 'tests/e2e/msix-usb-watch.ps1').read_text())
+            subprocess.run(['pwsh', '-NoProfile', '-File', str(folder / 'watch.ps1')], check=True, capture_output=True, timeout=120)
+            log = (folder / 'usb-watch.log').read_text().splitlines()
+        self.assertEqual(log[-1], 'usb-watch-done')
+        self.assertTrue(log[-2].startswith('usb-image: '), log)
+        return [line for line in log if line.startswith('usb-helper: ')]
+
+    @unittest.skipUnless(shutil.which('pwsh'), 'pwsh not installed')
+    def test_the_watch_reads_an_incomplete_helper_again(self):
+        good, medium = self.TOKEN, 'rid=0x2000 elevated=0 sid=S-1-5-21-1'
+        line = 'usb-helper: pid={} {} device=D path={}'.format
+        here = [(7, 'P')]
+        for name, probes, passes, expected in (
+                ('token', ['error=token-5', 'rid=0x3000 elevated=1 sid=unknown', good, medium], [here] * 5, [line(7, good, 'P')]),
+                ('path', [good], [[(7, '')], here, here], [line(7, good, 'P')]),
+                ('a complete read is final', [medium, good], [here] * 3, [line(7, medium, 'P')]),
+                ('gone', ['error=open-87', good], [here, [], here], [line(7, 'error=open-87', 'P')]),
+                ('another helper', ['error=token-5', 'error=token-6', good], [here, [(7, 'P'), (8, 'Q')], [(7, 'P'), (8, 'Q')]],
+                 [line(8, good, 'Q'), line(7, good, 'P')])):
+            with self.subTest(name):
+                self.assertEqual(self.watch(probes, passes), expected)
+
+    @unittest.skipUnless(shutil.which('pwsh'), 'pwsh not installed')
+    def test_a_stop_during_an_incomplete_read_keeps_its_line(self):
+        self.assertEqual(self.watch(['error=token-5'], [[(7, '')]]), ['usb-helper: pid=7 error=token-5 device=D path='])
 
     def test_the_manual_line_goes_only_when_the_run_has_its_own(self):
         manual = 'NOT RUN: manual checklist item 6:'
