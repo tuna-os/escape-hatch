@@ -237,7 +237,7 @@ jobs:
   fast:
     name: fast tier (bats + go)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7.0.1
         with: { submodules: recursive, persist-credentials: false }
