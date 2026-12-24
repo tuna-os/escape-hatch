@@ -252,20 +252,22 @@ publish_initrd() {
 }
 
 # own_kernel_fits SRC RELATIVE — true when the ESP, with SRC on it, still has
-# room for one more initrd of the current size plus 16 MiB. A copy that is
-# there already takes no more space, but the reserve must be free all the same.
+# 16 MiB free. A copy that is there already takes no more space, but the
+# reserve must be free all the same. No room is kept for a later initrd: the
+# initrds of this sync are on the ESP already, and publish_initrd drops the
+# own-kernel copies first when a later one does not fit. OWN_NEED_MIB (rounded
+# up) and OWN_FREE_MIB (rounded down) are for the warning.
 own_kernel_fits() {
-    local src="$1" rel="$2" need=$((16 * 1024 * 1024)) size free path
-    for path in $OWN_INITRDS; do
-        size=$(stat -Lc %s "$ESP$path") || return 1
-        need=$((need + size))
-    done
+    local src="$1" rel="$2" need=$((16 * 1024 * 1024)) size free
+    OWN_NEED_MIB="?" OWN_FREE_MIB="?"
     if [[ ! -f "$ESP/$rel" ]] || ! cmp -s "$src" "$ESP/$rel" 2>/dev/null; then
         size=$(stat -Lc %s "$src") || return 1
         need=$((need + size))
     fi
+    OWN_NEED_MIB=$(((need + 1048575) / 1048576))
     free=$(df -Pk "$ESP" | awk 'NR == 2 { print $4 }') || return 1
     [[ "$free" =~ ^[0-9]+$ ]] || return 1
+    OWN_FREE_MIB=$((free / 1024))
     ((free * 1024 >= need))
 }
 
@@ -289,7 +291,7 @@ render_own_kernel() {
     # The copy of the deployment that was the default before is no longer
     # needed: it goes first when the space is short.
     if ! own_kernel_fits "$src" "$rel" && ! { drop_own_kernels && own_kernel_fits "$src" "$rel"; }; then
-        warn "${entry##*/}: too little free space on the ESP for its kernel; no own-kernel entry"
+        warn "${entry##*/}: too little free space on the ESP for its kernel (needs ${OWN_NEED_MIB} MiB, has ${OWN_FREE_MIB} MiB); no own-kernel entry"
         return 0
     fi
     if ! publish "$src" "$rel"; then

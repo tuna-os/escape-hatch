@@ -145,11 +145,11 @@ dispatch `windows-e2e-own-kernel.yml`. No schedule, matrix cell or release
 gate starts it.
 
 Run 51558714042 proved the firmware seeding with the real VM image, and Windows
-said that Secure Boot is off. The run then failed, because the menu had no
-own-kernel entry. The 512 MiB EFI system partition (ESP) had 187781120 bytes
-free. That is less than the reserve that `wootc-cfs-boot` keeps for Dakota.
-Thus Dakota does not get this entry on a 512 MiB ESP. The test now uses a
-1024 MiB ESP.
+said that Secure Boot is off. Run 51560840500 completed the normal Phase 2 cycle
+up to this check. Both runs then failed, because the menu had no own-kernel
+entry. The 512 MiB EFI system partition (ESP) had 187781120 bytes (179 MiB)
+free, and the space rule of `wootc-cfs-boot` asked for more than that. The rule
+now asks for the kernel and 16 MiB. The test now uses a 1024 MiB ESP.
 
 Run 51584202281 failed at the Secure Boot check: `Confirm-SecureBootUEFI`
 returned `True`, so the boot of the entry was not tried. That run did a full
@@ -173,8 +173,8 @@ step exists (not run). The boot of the entry is still unproven.
 - After the first return to Windows, the harness makes the entry the default
   in the wootc menus on the ESP and starts Phase 2 again. If the menu does not
   have the entry, the run fails. The message compares the free space of the ESP
-  with the largest initrd of the image plus 16 MiB. It then names a space
-  shortage or says that the cause is something else.
+  with the reserve of 16 MiB. It then names a space shortage or says where to
+  look for the cause.
 - That Linux must run the kernel file of the image, have its module folder,
   and load one module that was not loaded.
 - `wootc-esp-sync` must then set the menu back to `set default=0`, and Windows
