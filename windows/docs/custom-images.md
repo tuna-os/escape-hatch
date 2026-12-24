@@ -121,6 +121,14 @@ An image that the engine downloaded for an earlier install is not on this list.
   Linux start ran another image digest (`sha256:9bdd4a45...`) than the checked
   download (`sha256:5b980d34...`). The deployer now installs from the checked
   download itself. No run has confirmed this yet.
+- Run 51623357616 was dispatched on main with
+  `ghcr.io/hanthor/bst-template-test:latest`, `gui_install` on and
+  `engine_install` on. It failed after the first Linux start: Linux reported
+  another image digest than the digest that the app downloaded. The likely
+  cause, not confirmed, is that the install rewrites the image manifest. The
+  deployer now accepts the other digest only when the installed manifest has
+  the same config digest as the download. This fix is unproven until the lane
+  passes. In that run, the app refused the wrong signer and the unsigned image.
 
 ## Test it end to end
 
