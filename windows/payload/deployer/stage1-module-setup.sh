@@ -1,8 +1,8 @@
 #!/bin/bash
 # module-setup.sh of the dracut module wootc-stage1: the small startup
 # initramfs of ADR 0007 (docs/adr/0007-small-esp-first-stage.md). Nothing boots
-# it yet, and it has no boot logic of its own. It holds only the storage drivers
-# that find the Windows volume, ntfs3, and the tools the stage will need.
+# it yet. It holds the storage drivers that find the Windows volume, ntfs3, the
+# stage's tools, and its /init (stage1-init.sh; init.sh in the module).
 
 # Only when asked for by name. The deployer's --no-hostonly build would
 # otherwise include every module whose check passes.
@@ -32,9 +32,17 @@ install() {
     inst_multiple \
         bash sh mount umount modprobe udevadm blkid \
         cat stat mkdir cp rm sha256sum \
-        cpio zstd gzip xz lz4 dd switch_root
+        cpio zstd gzip xz lz4 dd switch_root \
+        od sleep /usr/lib/systemd/systemd-udevd
     # An image initrd can start with an uncompressed microcode cpio; this finds
     # the compressed archive behind it. dracut defines dracutbasedir.
     # shellcheck disable=SC2154
     inst "$dracutbasedir/skipcpio"
+    # In place of the /init of the base module, which runs before this one.
+    # dracut defines moddir and initdir.
+    # shellcheck disable=SC2154
+    rm -f "$initdir/init"
+    # shellcheck disable=SC2154
+    inst_simple "$moddir/init.sh" /init
+    chmod 0755 "$initdir/init"
 }

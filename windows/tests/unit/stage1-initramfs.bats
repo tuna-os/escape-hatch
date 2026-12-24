@@ -31,12 +31,13 @@ good_listing() {
     local f
     {
         for f in bash mount umount udevadm blkid cat stat mkdir cp rm sha256sum \
-            cpio zstd gzip xz lz4 dd switch_root; do
+            cpio zstd gzip xz lz4 dd switch_root od sleep; do
             echo "-rwxr-xr-x 1 root root 1 Jan 1 00:00 usr/bin/$f"
         done
         echo "lrwxrwxrwx 1 root root 4 Jan 1 00:00 usr/bin/sh -> bash"
         echo "lrwxrwxrwx 1 root root 11 Jan 1 00:00 usr/sbin/modprobe -> ../bin/kmod"
         echo "-rwxr-xr-x 1 root root 1 Jan 1 00:00 usr/lib/dracut/skipcpio"
+        echo "-rwxr-xr-x 1 root root 1 Jan 1 00:00 usr/lib/systemd/systemd-udevd"
         for f in ntfs3 nvme ahci sd_mod; do
             echo "-rw-r--r-- 1 root root 1 Jan 1 00:00 usr/lib/modules/1/kernel/x/$f.ko.xz"
         done
@@ -45,7 +46,9 @@ good_listing() {
 
 run_build() {
     printf '#!/bin/sh\nexit 0\n' > "$STUBS/dracut"
-    printf '#!/bin/sh\ncat "%s"\n' "$LIST" > "$STUBS/lsinitrd"
+    # lsinitrd <image> lists it; lsinitrd -f init <image> prints that file.
+    printf '#!/bin/sh\nif [ "$1" = -f ]; then cat "%s"; else cat "%s"; fi\n' \
+        "${INIT_IN_IMAGE:-$REPO_ROOT/payload/deployer/stage1-init.sh}" "$LIST" > "$STUBS/lsinitrd"
     printf '#!/bin/sh\necho "${MODINFO_ANSWER:-/lib/modules/1/x.ko.xz}"\n' > "$STUBS/modinfo"
     printf '#!/bin/sh\nexit 0\n' > "$STUBS/chmod"
     chmod +x "$STUBS"/*
@@ -64,10 +67,11 @@ run_build() {
 @test "the small image build fails without a required tool or ntfs3" {
     local missing
     for missing in bash /sh mount umount udevadm blkid modprobe stat cp sha256sum \
-        cpio zstd gzip xz lz4 switch_root skipcpio ntfs3 nvme; do
+        cpio zstd gzip xz lz4 switch_root od sleep udevd skipcpio ntfs3 nvme; do
         case "$missing" in
             /sh) good_listing '/sh -> ' ;;
             skipcpio) good_listing 'skipcpio$' ;;
+            udevd) good_listing 'systemd-udevd$' ;;
             ntfs3 | nvme) good_listing "/$missing\.ko" ;;
             *) good_listing "bin/$missing( -> .*)?\$" ;;
         esac
@@ -75,6 +79,14 @@ run_build() {
         [ "$status" -ne 0 ] || { echo "build passed without $missing"; return 1; }
         [[ "$output" == *FATAL* ]]
     done
+}
+
+@test "the small image build fails if /init is not the stage script" {
+    good_listing
+    echo "#!/bin/sh" > "$BATS_TEST_TMPDIR/dracut-init"
+    INIT_IN_IMAGE="$BATS_TEST_TMPDIR/dracut-init" run_build
+    [ "$status" -ne 0 ]
+    [[ "$output" == *FATAL* ]]
 }
 
 @test "a storage driver built into the kernel need not be in the image" {
@@ -105,9 +117,11 @@ run_build() {
         inst_multiple() { printf "%s\n" "$@"; }
         inst() { echo "$1"; }
         instmods() { printf "%s\n" "$@"; }
-        dracutbasedir=/usr/lib/dracut
+        dracutbasedir=/usr/lib/dracut moddir=/module initdir=$2
+        inst_simple() { echo "$1"; }
+        chmod() { :; }
         source "$1"
-        depends; installkernel; install' _ "$MODULE"
+        depends; installkernel; install' _ "$MODULE" "$BATS_TEST_TMPDIR"
     [ "$status" -eq 0 ]
     grep -qx ntfs3 <<<"$output"
     grep -qx udev-rules <<<"$output"

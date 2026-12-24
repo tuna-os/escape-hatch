@@ -164,6 +164,7 @@ RUN for bin in wootc-json-check wootc-ntfs-state-write conmon crun podman skopeo
 # Built and checked, but nothing boots, ships or stages it yet. CI reports its
 # size. --modules names the whole module set, so no network module comes in.
 COPY payload/deployer/stage1-module-setup.sh /usr/lib/dracut/modules.d/99wootc-stage1/module-setup.sh
+COPY payload/deployer/stage1-init.sh /usr/lib/dracut/modules.d/99wootc-stage1/init.sh
 # Same kernel as the deployer. The assertions are there for the reason above:
 # dracut drops a missing file silently. A storage driver may be built into the
 # kernel instead, which modinfo reports.
@@ -180,12 +181,16 @@ RUN chmod +x /usr/lib/dracut/modules.d/99wootc-stage1/module-setup.sh && \
         "$KERNEL_VER" && \
     lsinitrd /out/stage1-initramfs.img > /tmp/stage1.list && \
     for bin in bash sh mount umount modprobe udevadm blkid cat stat mkdir cp rm sha256sum \
-        cpio zstd gzip xz lz4 dd switch_root; do \
+        cpio zstd gzip xz lz4 dd switch_root od sleep; do \
         grep -qE "bin/${bin}( -> .*)?$" /tmp/stage1.list || \
             { echo "FATAL: ${bin} missing from the stage-1 initramfs"; exit 1; }; \
     done && \
     { grep -q "usr/lib/dracut/skipcpio$" /tmp/stage1.list || \
         { echo "FATAL: skipcpio missing from the stage-1 initramfs"; exit 1; }; } && \
+    { grep -qE "systemd/systemd-udevd( -> .*)?$" /tmp/stage1.list || \
+        { echo "FATAL: systemd-udevd missing from the stage-1 initramfs"; exit 1; }; } && \
+    { lsinitrd -f init /out/stage1-initramfs.img | grep -q "^# wootc-stage1-init$" || \
+        { echo "FATAL: /init of the stage-1 initramfs is not the stage script"; exit 1; }; } && \
     { grep -qE "/ntfs3\.ko" /tmp/stage1.list || \
         { echo "FATAL: ntfs3 module missing from the stage-1 initramfs"; exit 1; }; } && \
     for module in nvme ahci sd_mod; do \
