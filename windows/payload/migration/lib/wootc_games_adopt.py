@@ -10,6 +10,8 @@ every game below is prepared.
 
 An Epic game is prepared only by its id. It is listed under "epic", with the
 "appName" that `legendary import` takes, and never among the sideload entries.
+Its id stays in "epicRequested", so that a run that had to skip the game does
+not forget that the person asked for it.
 
 Reads ~/.config/wootc/bridge-games.json. For each game whose target is
 `heroic-sideload` (itch.io and standalone games) or `heroic-gog` (GOG games are
@@ -30,6 +32,7 @@ Manifest, version 1:
       "check": ["<anti-cheat that needs a look>", ...],   # empty when none
       "needsExecutable": true|false}],                   # true: the user picks the .exe
    "epic": [{...an entry..., "appName": "<the launcherId of the inventory>"}],
+   "epicRequested": ["<id of each Epic game that the person asked for>"],
    "skipped": [{"title": "...", "reason": "..."}]}
 
 After `wootc-games-overlay native` the paths are under the game's native/ copy
@@ -65,11 +68,10 @@ def can_add(game):
     return (game.get('linuxTarget') in TARGETS or is_epic(game)) and bool(overlay.adoptable(game))
 
 
-def listed_epic(home):
-    """Ids of the Epic games that an earlier run prepared because the person asked."""
-    entries = (overlay.read_json(home, MANIFEST) or {}).get('epic')
-    return {entry['id'] for entry in (entries if isinstance(entries, list) else [])
-            if isinstance(entry, dict) and isinstance(entry.get('id'), str)}
+def requested_epic(home):
+    """Ids of the Epic games that the person asked for in an earlier run."""
+    requested = (overlay.read_json(home, MANIFEST) or {}).get('epicRequested')
+    return {i for i in (requested if isinstance(requested, list) else []) if isinstance(i, str)}
 
 
 def check_request(home, host, only):
@@ -176,8 +178,14 @@ def adopt(home_path, host, user, account=None, mounter=overlay.system_mount, mou
     home = safety.Home(overlay.account_for(home_path, account))
     try:
         record = overlay.read_json(home, overlay.RECORD) or {}
-        result = {'version': 1, 'entries': [], 'epic': [], 'skipped': []}
-        listed = listed_epic(home)
+        result = {'version': 1, 'entries': [], 'epic': [], 'epicRequested': [], 'skipped': []}
+        requested_before = requested_epic(home)
+        asked = set(requested_before)
+        # A request counts only when it left a layer behind.
+        if only is not None and has_state(home, only) and any(
+                is_epic(g) and overlay.game_id(g) == only for g in record.get('games') or []):
+            asked.add(only)
+        result['epicRequested'] = sorted(asked)
 
         def add(identifier, game, files, view, prefix):
             entry = manifest_entry(identifier, game, files, view, prefix)
@@ -190,7 +198,7 @@ def adopt(home_path, host, user, account=None, mounter=overlay.system_mount, mou
             if game.get('linuxTarget') not in TARGETS and not is_epic(game):
                 continue
             identifier = overlay.game_id(game)
-            if is_epic(game) and identifier != only and identifier not in listed:
+            if is_epic(game) and identifier != only and identifier not in requested_before:
                 continue
             state = by_id.get(identifier)
             root = Path(home.path) / overlay.GAMES / identifier

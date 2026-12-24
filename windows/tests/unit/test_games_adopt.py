@@ -148,6 +148,57 @@ class Adopt(unittest.TestCase):
                 self.assertEqual([e['id'] for e in result['epic']], [identifier])
                 self.assertNotIn('Epic', [e['title'] for e in result['entries']])
 
+    def test_a_prepared_epic_game_comes_back_after_a_run_that_skipped_it(self):
+        identifier = self.epic_id()
+        self.run_adopt(only=identifier)
+        self.writable()
+        folder, away = self.host / 'Games/Epic', self.host / 'Games/Epic.away'
+
+        def refuse(options, target):
+            raise OSError(1, 'Operation not permitted')
+        for why in ('no folder', 'changed', 'no mount'):
+            with self.subTest(why=why):
+                if why == 'no folder':
+                    folder.rename(away)
+                elif why == 'changed':
+                    (folder / 'patch.pak').write_bytes(b'new')
+                result = self.run_adopt(refuse if why == 'no mount' else None, only=None if why == 'no mount'
+                                        else self.id_of('Itch'))
+                self.assertEqual(result['epic'], [])
+                self.assertIn('Epic', [s['title'] for s in result['skipped']])
+                if why == 'no folder':
+                    away.rename(folder)
+                elif why == 'changed':
+                    (folder / 'patch.pak').unlink()
+                result = self.run_adopt(only=self.id_of('Itch'))
+                self.assertEqual([e['id'] for e in result['epic']], [identifier])
+
+    def test_an_epic_game_that_was_set_aside_comes_back_when_it_is_prepared_again(self):
+        identifier = self.epic_id()
+        self.run_adopt(only=identifier)
+        adopt.overlay.fresh(self.home, self.host, identifier)
+        self.assertEqual(self.run_adopt(only=self.id_of('Itch'))['epic'], [])
+        self.run_adopt()  # prepares every game again
+        self.assertEqual([e['id'] for e in self.run_adopt()['epic']], [identifier])
+
+    def test_an_epic_request_that_could_not_be_mounted_is_remembered(self):
+        identifier = self.epic_id()
+
+        def refuse(options, target):
+            raise OSError(1, 'Operation not permitted')
+        with self.assertRaises(ValueError):
+            self.run_adopt(refuse, only=identifier)
+        self.assertEqual([e['id'] for e in self.run_adopt()['epic']], [identifier])
+
+    def test_an_epic_request_that_prepared_nothing_is_not_remembered(self):
+        identifier = self.epic_id()
+        self.writable()
+        (self.host / 'Games/Epic').rename(self.host / 'Games/Epic.away')
+        with self.assertRaises(ValueError):
+            self.run_adopt(only=identifier)
+        (self.host / 'Games/Epic.away').rename(self.host / 'Games/Epic')
+        self.assertEqual(self.run_adopt()['epic'], [])
+
     def test_one_id_adopts_only_that_game(self):
         result = self.run_adopt(only=self.id_of('Itch'))
         self.assertEqual([e['title'] for e in result['entries']], ['Itch'])

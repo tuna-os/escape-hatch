@@ -304,18 +304,21 @@ class GamesEngine:
             return None
         return folder
 
-    def _recorded(self, config, app, folder):
-        """True if legendary now lists the game at this folder."""
+    @staticmethod
+    def _recorded(config, app):
+        """The folder where legendary lists the game, or None."""
         try:
             with open(os.path.join(config, "installed.json"), encoding="utf-8") as stream:
                 path = json.load(stream)[app]["install_path"]
-            return os.path.realpath(path) == os.path.realpath(folder)
         except (OSError, ValueError, KeyError, TypeError, RecursionError):
-            return False
+            return None
+        return path if isinstance(path, str) and path else None
 
     def import_epic(self, identifier):
         """Import one prepared Epic game with legendary. It uses the network, so a
-        window must not call it on its main thread. `state` is: done | failed"""
+        window must not call it on its main thread. `state` is: done | failed. A
+        "done" with a `detail` is a game that was imported by a command that then
+        stopped with an error."""
         def failed(detail):
             return {"state": "failed", "detail": detail}
 
@@ -328,17 +331,38 @@ class GamesEngine:
         if folder is None:
             return failed(_("The game folder is not ready. Restart Linux, then try again."))
         config = os.path.join(self._home(), LEGENDARY_CONFIG)
-        message = _("Heroic could not import this game. Check in Heroic that you are signed in to Epic, "
-                    "then try again.")
+
+        def elsewhere(recorded):
+            # legendary imports nothing for a game that it already lists.
+            return failed(_("Heroic already has this game in another folder:\n{recorded}\n\nIn Heroic, "
+                            "change the folder of this game to the one below without moving files, or "
+                            "remove the game from Heroic and keep its files. Then import it again.\n\n"
+                            "{folder}").format(recorded=recorded, folder=folder))
+
+        def here(recorded):
+            return recorded is not None and os.path.realpath(recorded) == os.path.realpath(folder)
+
+        before = self._recorded(config, app)
+        if before is not None and not here(before):
+            return elsewhere(before)
         try:
             done = self._flatpak("run", f"--env=LEGENDARY_CONFIG_PATH={config}", f"--command={LEGENDARY}",
                                  HEROIC, "import", app, folder, timeout=IMPORT_TIMEOUT)
-        except (OSError, subprocess.SubprocessError) as error:
-            return failed(f"{message}\n\n{error}")
-        # legendary also exits 0 when the sign-in or the name is wrong.
-        if done.returncode != 0 or not self._recorded(config, app, folder):
-            return failed(f"{message}\n\n{done.stderr.strip()[-500:]}".strip())
-        return {"state": "done", "detail": ""}
+            clean, error = done.returncode == 0, done.stderr.strip()[-500:]
+        except (OSError, subprocess.SubprocessError) as problem:
+            clean, error = False, str(problem)
+        # The record decides, not the exit code. legendary exits 0 when the sign-in or the
+        # name is wrong, and fails on its question about DLC after it recorded the game.
+        recorded = self._recorded(config, app)
+        if here(recorded):
+            return {"state": "done", "detail": "" if clean else _(
+                "The game was imported, but the command then stopped with an error. "
+                "Its DLC, if it has any, may not have been imported.")}
+        if recorded is not None:
+            return elsewhere(recorded)
+        message = _("Heroic could not import this game. Check in Heroic that you are signed in to Epic, "
+                    "then try again.")
+        return failed(f"{message}\n\n{error}".strip())
 
     @staticmethod
     def _error(state, detail):
@@ -377,7 +401,9 @@ class GamesEngine:
                              "Windows files."),
                 "detail": "", "incomplete": report["unreadableNote"], "groups": groups,
                 "space": [], "saves": None,
-                "epicSignIn": any(game["launcher"] == "epic" for game in report["groups"].get("sign-in", []))}
+                # By the game, not by its group: anti-cheat puts an Epic game in "check".
+                "epicSignIn": any(game["launcher"] == "epic" and (game["canAdd"] is True or game["id"] in epic)
+                                  for games in report["groups"].values() for game in games)}
         if not groups:
             page.update(state="empty", title=_("No Games Found"), message=report["emptyNote"])
             return page
@@ -619,8 +645,10 @@ def build_gui():
             if result["state"] == "failed":
                 self.tell(_("Could Not Import {title}").format(title=game["title"]), result["detail"])
             else:
-                self.tell(_("{title} Was Imported").format(title=game["title"]),
-                          _("Open Heroic to see the game. If Heroic was open, close it and open it again."))
+                detail = _("Open Heroic to see the game. If Heroic was open, close it and open it again.")
+                if result["detail"]:
+                    detail = result["detail"] + "\n\n" + detail
+                self.tell(_("{title} Was Imported").format(title=game["title"]), detail)
 
         def prepare(self, button, game):
             self.set_busy(True)

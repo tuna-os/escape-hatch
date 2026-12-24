@@ -545,6 +545,67 @@ esac
                 self.assertEqual(result['state'], 'failed')
                 self.assertTrue(result['detail'])
 
+    def test_the_sign_in_button_does_not_depend_on_the_group(self):
+        self.game['antiCheat'] = [{'name': 'EasyAntiCheat', 'linux': 'check'}]
+        (self.home / '.config/wootc/bridge-games.json').write_text(json.dumps(inventory(self.game)))
+        self.assertTrue(self.row()['canSignIn'])
+        self.prepared_epic()
+        row = self.row()
+        self.assertEqual((row['canSignIn'], len(row['imports'])), (True, 1))
+
+    def test_no_sign_in_button_for_an_epic_game_that_cannot_be_added(self):
+        self.game['antiCheat'] = [{'name': 'Vanguard', 'linux': 'blocked'}]
+        (self.home / '.config/wootc/bridge-games.json').write_text(json.dumps(inventory(self.game)))
+        engine = self.engine()
+        self.assertIsNone(engine.epic_row(engine.page()))
+
+    def records(self, folder):
+        """Shell that writes what legendary records for a game at this folder."""
+        self.installed.parent.mkdir(parents=True, exist_ok=True)
+        return f'printf \'{{"Min": {{"install_path": "%s"}}}}\' "{folder}" > "{self.installed}"'
+
+    def test_a_recorded_game_is_imported_whatever_the_exit_code(self):
+        # legendary records the base game, then asks about DLC and has no input.
+        self.prepared_epic()
+        result = self.engine(imports=self.records(self.merged) + '; exit 1').import_epic(self.identifier)
+        self.assertEqual(result['state'], 'done')
+        self.assertTrue(result['detail'])
+
+    def test_a_recorded_game_is_imported_when_the_command_times_out(self):
+        self.prepared_epic()
+        engine, run = self.engine(), subprocess.run
+
+        def slow(command, **options):
+            done = run(command, **options)
+            if 'import' in command:
+                raise subprocess.TimeoutExpired(command, 1)
+            return done
+        with mock.patch.object(gui.subprocess, 'run', slow):
+            result = engine.import_epic(self.identifier)
+        self.assertEqual(result['state'], 'done')
+        self.assertTrue(result['detail'])
+
+    def test_a_game_that_heroic_has_at_another_folder_is_named(self):
+        self.prepared_epic()
+        other = self.base / 'Downloads/Hades'
+        engine = self.engine(imports='exit 0')
+        subprocess.run(['sh', '-c', self.records(other)], check=True)
+        saved = self.installed.read_bytes()
+        result = engine.import_epic(self.identifier)
+        self.assertEqual(result['state'], 'failed')
+        self.assertIn(str(other), result['detail'])
+        self.assertIn(str(self.merged), result['detail'])
+        self.assertEqual(self.runs(), [])
+        self.assertEqual(self.installed.read_bytes(), saved)
+
+    def test_a_record_that_cannot_be_used_does_not_stop_the_import(self):
+        self.prepared_epic()
+        self.installed.parent.mkdir(parents=True)
+        for text in ('not json', '[]', '{}', '{"Min": null}', '{"Min": {"install_path": 7}}'):
+            with self.subTest(text=text):
+                self.installed.write_text(text)
+                self.assertEqual(self.engine().import_epic(self.identifier)['state'], 'done')
+
 
 if __name__ == '__main__':
     unittest.main()
