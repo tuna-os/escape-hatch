@@ -5,8 +5,11 @@ name: E2E (KVM)
 permissions:
   contents: read
 
+# Only the walkthrough lane (e2e and deploy-pages) publishes Pages, so only its
+# runs share a group. GitHub keeps one pending run per group: every other run
+# gets its own, so a newer dispatch cannot cancel a queued one (#782).
 concurrency:
-  group: e2e-kvm-pages
+  group: ${{ inputs.lane == 'walkthrough' && 'e2e-kvm-pages' || format('e2e-kvm-{0}', github.run_id) }}
   cancel-in-progress: false
 
 # lane=bazzite-anticheat (#112): install bazzite:stable alongside Windows with
