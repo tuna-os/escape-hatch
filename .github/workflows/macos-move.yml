@@ -237,7 +237,7 @@ jobs:
           if-no-files-found: warn
 
   ui:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 30
     env:
       MACOSX_DEPLOYMENT_TARGET: "13.0"
