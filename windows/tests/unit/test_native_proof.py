@@ -269,6 +269,69 @@ PWSH = shutil.which('pwsh')
 
 
 @unittest.skipUnless(PWSH, 'pwsh not installed')
+class ObserverContinueRouteTests(unittest.TestCase):
+    """#294: a standard account's reopened app offers Continue before any
+    engine connects. The observer presses what a person presses, no more."""
+
+    def choose(self, connection, controls, mode='continue'):
+        """(action, required) that the observer picks for this screen."""
+        source = (ROOT / 'tests/e2e/native-proof-observer.ps1').read_text()
+        functions = re.findall(r'^function Test-LogonContinueRoute\b.*?^}', source, re.M | re.S)
+        block = re.search(r'^    \$actionId = \$null\n.*?(?=^    foreach \(\$id in \$Required\))', source, re.M | re.S)
+        listed = ','.join("[pscustomobject]@{automationId='%s';name='%s';enabled=$%s}" % control
+                          for control in [('ConnectionStatus', connection, 'true'), *controls])
+        script = '\n'.join(["$ErrorActionPreference = 'Stop'", *functions, f"$Mode = '{mode}'",
+                            f"$controls = @({listed})", '$elements = @{}',
+                            "$Required = @('ResumeMessage','ContinueSetup')", '& {', block[0],
+                            '"$actionId|$($Required -join \',\')"', '}', 'exit 0'])
+        output = subprocess.check_output([PWSH, '-NoProfile', '-Command', script], text=True).strip()
+        action, required = output.split('|')
+        return action, required.split(',')
+
+    CONTINUE = ('ContinueSetup', 'Continue', 'true')
+    ADMINISTRATOR = ('ResumeAdministrator', 'needs a password', 'true')
+
+    def test_continue_on_the_offline_route_connects_nothing_first(self):
+        self.assertEqual(self.choose('Offline', [self.CONTINUE, self.ADMINISTRATOR]),
+                         ('', ['ResumeAdministrator', 'ContinueSetup']))
+
+    def test_any_other_offline_screen_still_connects(self):
+        for controls in ([], [self.CONTINUE], [self.ADMINISTRATOR],
+                         [('ContinueSetup', 'Continue', 'false'), self.ADMINISTRATOR],
+                         [self.CONTINUE, self.CONTINUE, self.ADMINISTRATOR]):
+            with self.subTest(controls=controls):
+                self.assertEqual(self.choose('Offline', controls), ('ConnectEngine', ['ConnectEngine']))
+
+    def test_the_connected_route_and_return_mode_are_unchanged(self):
+        both = [self.CONTINUE, self.ADMINISTRATOR]
+        self.assertEqual(self.choose('Ready', both), ('', ['ResumeMessage', 'ContinueSetup']))
+        self.assertEqual(self.choose('Offline', both, mode='return'), ('ConnectEngine', ['ConnectEngine']))
+
+
+@unittest.skipUnless(PWSH, 'pwsh not installed')
+class ObserverContinueStatusTests(unittest.TestCase):
+    """Run 51631045648: 'the screen said:' with nothing after it."""
+
+    def line(self, names):
+        source = (ROOT / 'tests/e2e/native-proof-observer.ps1').read_text()
+        function = re.search(r'^function Get-ContinueLine\b.*?^}', source, re.M | re.S)
+        self.assertIsNotNone(function, 'the observer records only the maintenance status')
+        script = f"$ErrorActionPreference = 'Stop'\n{function[0]}\nGet-ContinueLine @{{{names}}}\nexit 0"
+        return subprocess.check_output([PWSH, '-NoProfile', '-Command', script], text=True).rstrip('\n')
+
+    def test_the_reason_and_the_connection_are_recorded(self):
+        text = self.line("ContinueFailure=\"refused`r`nbecause\"; ConnectionStatus='Offline'")
+        self.assertNotIn('\n', text)
+        for part in ("ContinueFailure 'refused because'", "ConnectionStatus 'Offline'", 'MaintenanceStatus missing'):
+            self.assertIn(part, text)
+
+    def test_a_screen_without_any_of_them_still_says_so(self):
+        text = self.line('')
+        for part in ('MaintenanceStatus missing', 'ContinueFailure missing', 'ConnectionStatus missing'):
+            self.assertIn(part, text)
+
+
+@unittest.skipUnless(PWSH, 'pwsh not installed')
 class ObserverScrollTests(unittest.TestCase):
     """The observer runs only on Windows; its scroll sweep is plain PowerShell."""
 

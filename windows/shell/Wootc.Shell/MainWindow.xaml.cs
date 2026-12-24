@@ -77,6 +77,8 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     // replaces it once connected.
     private StartupSnapshot? logonRoute;
     private bool logonRouteRead;
+    // Why Continue on that route did not go on (LogonStatusRoute.FailureOf).
+    private string continueFailure = "";
 
     public MainWindow()
     {
@@ -1485,7 +1487,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         RenderMaintenance();
         await preparing;
         RenderMaintenance();
-        if (logonRoute is not null && !LogonStatusRoute.StaysAfter(gate.State)) await LeaveLogonRouteAsync();
+        if (logonRoute is not null && !LogonStatusRoute.StaysAfter(gate.State)) await LeaveLogonRouteAsync(LogonStatusRoute.FailureOf(gate));
         if (!gate.CanConfirm || gate.Grant is not { } grant)
         {
             if (driven && gate.State is MaintenanceGateState.Refused or MaintenanceGateState.Failed)
@@ -1526,21 +1528,22 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         // protected package, which the engine session then authenticates.
         string? brandId = connector.AuthenticatedBrandId;
         if (brandId is null && connector is NativeEngineConnector native) brandId = await native.ReadPackageBrandIdAsync();
-        if (brandId is null) { await LeaveLogonRouteAsync(); return false; }
+        if (brandId is null) { await LeaveLogonRouteAsync(MaintenanceText.PackageUnreadable); return false; }
         maintenanceGate ??= new MaintenanceGate(connector, brandId);
         var opening = maintenanceGate.OpenAsync();
         RenderMaintenance();
         await opening;
         RenderMaintenance();
-        if (logonRoute is not null && !LogonStatusRoute.StaysAfter(maintenanceGate.State)) await LeaveLogonRouteAsync();
+        if (logonRoute is not null && !LogonStatusRoute.StaysAfter(maintenanceGate.State)) await LeaveLogonRouteAsync(LogonStatusRoute.FailureOf(maintenanceGate));
         return maintenanceGate?.State == MaintenanceGateState.Observed;
     }
 
     // The engine refused, failed, or the person chose Reinstall: the stale
     // Continue screen from the status file goes, and the normal flow
-    // (Check this PC) takes over.
-    private async Task LeaveLogonRouteAsync()
+    // (Check this PC) takes over. The page there shows the failure.
+    private async Task LeaveLogonRouteAsync(string failure = "")
     {
+        if (logonRoute is not null) continueFailure = failure;
         logonRoute = null;
         if (maintenanceGate is { } gate) { maintenanceGate = null; await gate.DisposeAsync(); }
         MaintenancePanel.Visibility = Visibility.Collapsed;
@@ -1549,6 +1552,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
 
     private void UpdateConnection()
     {
+        continueFailure = LogonStatusRoute.ShownFailure(continueFailure, controller.Connection);
         ConnectionStatus.Text = controller.Problem is null ? controller.Connection.ToString()
             : $"{controller.Connection}: {controller.Problem}";
         EnableAction(ConnectButton, controller.CanRequestPermission);
@@ -1690,6 +1694,8 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         var status = MigrateFlow.Status(controller.Connection, controller.Problem, configurationError is not null, account);
         StatusTitle.Text = status.Title;
         StatusBody.Text = status.Body;
+        ContinueFailure.Text = LogonStatusRoute.ShownFailure(continueFailure, controller.Connection);
+        Show(ContinueFailure, ContinueFailure.Text.Length != 0);
         Show(StatusBusy, status.Busy);
         Show(StatusRetryButton, status.Retry != MigrateRetry.None);
         StatusRetryButton.Content = status.RetryLabel;
