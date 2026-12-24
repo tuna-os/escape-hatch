@@ -87,7 +87,8 @@ EOF" >"$TMP/recipe.json"
     LOOP_DEV=/dev/loop0 FILESYSTEM=xfs COMPOSEFS=0 GENERIC_IMAGE=0 BOOTLOADER=grub2
     LUKS_TYPE=luks-passphrase LUKS_PASSPHRASE='correct "horse" \battery'
     eval "$(luks_block)"
-    # The offline form: the checked layout, with the update reference (#212).
+    # The offline composefs form: the checked layout, with the update reference (#212).
+    COMPOSEFS=1 BOOTLOADER=systemd FILESYSTEM=ext4
     RECIPE_IMAGE=oci:/mnt/ntfs/wootc/bundle/oci HOSTNAME=tunaos
     TARGET_IMGREF_JSON='"targetImgref": "ghcr.io/projectbluefin/bluefin:stable",'
     FLATPAKS_JSON='["org.mozilla.firefox"]'

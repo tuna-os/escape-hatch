@@ -1059,7 +1059,8 @@ mount --bind /var/fisherman-tmp/var-tmp /var/tmp
 # so verification is inherent). Ingesting it into local containers-storage
 # HERE, before anything network-shaped runs, makes every downstream consumer
 # offline for free: the capability probes run the local image, and fisherman
-# installs from this layout (no pull; see the recipe below).
+# installs without a pull: composefs from this layout, ostree from the imported
+# image (see the recipe below).
 WOOTC_OFFLINE=0
 BUNDLE_OCI="/mnt/ntfs/wootc/bundle/oci"
 if [[ -f "$BUNDLE_OCI/index.json" ]]; then
@@ -2136,14 +2137,17 @@ if [[ -n "$SETTINGS_JSON" ]]; then
 fi
 
 # The source fisherman installs from (#212). First boot compares the booted
-# digest with the checked bundle's. From containers-storage fisherman exports a
-# new OCI layout, which can change the manifest digest (run 51625765678), so an
-# ingested bundle's image is installed from the checked layout itself, and
-# targetImgref keeps the selected image as the reference for updates. A derived
-# image (NTFS injection) is only in containers-storage and is named as it is.
+# digest with the checked bundle's. For composefs, fisherman exports a
+# containers-storage image to a new OCI layout, which can change the manifest
+# digest (run 51625765678), so an ingested bundle's image is installed from the
+# checked layout itself, and targetImgref keeps the selected image as the
+# reference for updates. ostree has no such export, and an oci: source would
+# make fisherman import a second copy of the image into redirected storage, so
+# it keeps the image's name. A derived image (NTFS injection) is only in
+# containers-storage and is named as it is.
 RECIPE_IMAGE="$IMAGE"
 TARGET_IMGREF_JSON=""
-if [[ "$WOOTC_OFFLINE" == 1 && "$IMAGE" == "$SOURCE_IMAGE" ]]; then
+if [[ "$COMPOSEFS" == 1 && "$WOOTC_OFFLINE" == 1 && "$IMAGE" == "$SOURCE_IMAGE" ]]; then
     RECIPE_IMAGE="oci:${BUNDLE_OCI}"
     TARGET_IMGREF_JSON="\"targetImgref\": \"${IMAGE}\","
 fi

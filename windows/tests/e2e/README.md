@@ -202,9 +202,9 @@ the steps and how to start the lane.
 
 Status: **unproven**. `windows-e2e-nightly.yml` run 51625765678 on main
 **failed** in the e2e job. The first-boot verdict was `mismatch`: the PC booted
-`sha256:9bdd4a45...`, but the checked bundle held `sha256:5b980d34...`. The
-deployer now installs an unchanged bundle image from the checked OCI layout. No
-run has confirmed this change.
+`sha256:9bdd4a45...`, but the checked bundle held `sha256:5b980d34...`. For a
+composefs install, the deployer now installs an unchanged bundle image from the
+checked OCI layout. No run has confirmed this change.
 
 ## 200 MiB EFI partition (#715)
 
