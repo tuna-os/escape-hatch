@@ -141,6 +141,21 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(record['writtenAt'], '2026-10-17T05:00:00Z')
         self.assertEqual(record['updatedBy'], 'wootc-firstboot')
 
+    def test_recorded_installed_digest_reports_the_verified_source_digest(self):
+        source = 'sha256:' + 'b' * 64
+        record = self.etc / 'wootc/verified-image-digest'
+        record.write_text('%s %s\n' % (source, DIGEST))
+        self.assertEqual(self.collect()['image']['digest'], source)
+        # A missing record, another booted digest (a later upgrade) and a
+        # malformed record all leave the booted digest for Windows to refuse.
+        for content in (None, '%s %s\n' % (source, 'sha256:' + 'c' * 64),
+                        source + '\n', 'garbage %s\n' % DIGEST):
+            with self.subTest(content=content):
+                record.unlink(missing_ok=True)
+                if content is not None:
+                    record.write_text(content)
+                self.assertEqual(self.collect()['image']['digest'], DIGEST)
+
     def test_a_restart_that_adds_kernel_arguments_changes_only_the_boot_id(self):
         # Bazzite's first boot (#265, #733): new arguments move the ostree
         # path, and wootc-boot-hold starts the same boot entry again.

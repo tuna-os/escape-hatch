@@ -3187,6 +3187,13 @@ QGAEOF
     # separate in host-esp.conf for Windows's installation-plan cross-check.
     mkdir -p "$DEPLOY_ROOT/etc/wootc"
     printf '%s\n' "$IMAGE" > "$DEPLOY_ROOT/etc/wootc/installed-image-ref"
+    # Only a verified offline bundle has a digest to carry over.
+    if [[ "$WOOTC_OFFLINE" == 1 ]]; then
+        wootc_record_installed_digest /mnt/verify "$DEPLOY_ROOT" \
+            "${WOOTC_BUNDLE_DIGEST:-}" "${WOOTC_BUNDLE_CONFIG:-}"
+    else
+        rm -f "$DEPLOY_ROOT/etc/wootc/verified-image-digest"
+    fi
     write_rtc_adjtime /mnt/ntfs/wootc/install/clock.json "$DEPLOY_ROOT/etc"
 
     # Phase-2 first-boot evidence and health marker (§2, §3): updates state.json to healthy.
