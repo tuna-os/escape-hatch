@@ -67,6 +67,8 @@ SH
     qga_call() {
         [ "$1" = exec ] && [ "$2" = /bin/sh ] && [ "$3" = -c ] || return 99
         [ "${QGA_FAIL:-0}" = 1 ] && return 42
+        # An agent that is lost while the recipe runs gives none of its output.
+        [[ "$4" != *"ujust check-anticheat"* || "${QGA_RECIPE_FAIL:-0}" = 0 ]] || return "$QGA_RECIPE_FAIL"
         env PATH="$T/bin:$PATH" "${@:2}"
     }
     step() { :; }
@@ -118,6 +120,45 @@ result() { printf '\033[32m\033[1m[%s]\033(B\033[0m %s\n' "$1" "$2"; }
     QGA_FAIL=1 anticheat_observe image
     grep -qx 'qga_exit=42' "$RECORD"
     [ "$(tail -n 1 "$RECORD")" = anticheat_verdict=not_observed ]
+}
+
+@test "a recipe call that is lost keeps the guest state, without a verdict" {
+    : > "$UJUST_OUTPUT"
+    guest_state '[none] integrity confidentiality' 'SecureBoot enabled' 001 'root=UUID=x quiet'
+    QGA_RECIPE_FAIL=124 anticheat_observe image
+    cat "$RECORD"
+    grep -qx 'cmdline=root=UUID=x quiet' "$RECORD"
+    grep -qxF 'lockdown=[none] integrity confidentiality' "$RECORD"
+    grep -qx 'qga_exit=124' "$RECORD"
+    [ "$(tail -n 1 "$RECORD")" = anticheat_verdict=not_observed ]
+}
+
+@test "the first record has the state, the marker, the recipe and the verdict, in this order" {
+    { result FAIL 'Kexec disabled'; echo '1 of 1 checks failed.'; } > "$UJUST_OUTPUT"
+    guest_state '[none] integrity confidentiality' 'SecureBoot enabled' 001 quiet
+    anticheat_observe image yes
+    cat "$RECORD"
+    # Without the lines of the test machine's own os-release.
+    diff <(sed -E '/^os_release_/d; /^$/d; s/^([a-z_]+)=.*/\1=/' "$RECORD") - <<'EOF'
+date=
+image_ref=
+escape_hatch_commit=
+escape_hatch_ref=
+firstboot_settled=
+kernel=
+cmdline=
+iommu=
+lockdown=
+sb_state=
+efi_secureboot=
+dmesg: unreadable
+--- ujust check-anticheat ---
+[FAIL] Kexec disabled
+1 of 1 checks failed.
+ujust_exit=
+anticheat_failed=
+anticheat_verdict=
+EOF
 }
 
 @test "a check on a boot that did not settle says so and keeps its verdict" {
@@ -291,6 +332,14 @@ SH
         [ "$(cat "$GUEST/os")" = linux ] || return 42
         # An agent that is lost only while the arguments are read again.
         [[ "$4" != *rpm_ostree_kargs_after* || ! -e "$GUEST/kargs-call-lost" ]] || return 42
+        # The state after the restart: that many calls are lost.
+        if [[ "$4" = *security/lockdown* ]] && [ -s "$GUEST/state-calls-lost" ]; then
+            echo lost >> "$GUEST/state-calls"
+            sed -i 1d "$GUEST/state-calls-lost"
+            [ ! -e "$GUEST/windows-next" ] || echo windows > "$GUEST/os"
+            return 42
+        fi
+        [[ "$4" != *"ujust check-anticheat <"* || ! -e "$GUEST/recipe-call-lost" ]] || return 124
         env PATH="$T/bin:$PATH" "${@:2}"
     }
     { result FAIL 'Kernel lockdown integrity mode'; echo '1 of 1 checks failed.'; } > "$UJUST_OUTPUT"
@@ -377,11 +426,59 @@ kargs_verdict() {
     kargs_guest
     cp "$GUEST/on-restart" "$T/healthy"
     echo 'rm "$GUEST/cmdline"' >> "$GUEST/on-restart"
-    kargs_verdict not_observed state-unreadable
+    kargs_verdict not_observed cmdline-unreadable
 
     kargs_guest
     { cat "$T/healthy"; echo 'rm "$GUEST/lockdown"'; } > "$GUEST/on-restart"
-    kargs_verdict not_observed state-unreadable
+    kargs_verdict not_observed lockdown-unreadable
+}
+
+@test "set-kargs: a state call that is lost once is asked again" {
+    kargs_guest
+    echo 'echo 1 > "$GUEST/state-calls-lost"' >> "$GUEST/on-restart"
+    kargs_verdict lockdown_on
+    [ "$(grep -cx 'state_qga_exit=42' "$KARGS_RECORD")" = 1 ]
+    [ "$(wc -l < "$GUEST/reconnects")" = 1 ]
+    # Only the read is repeated.
+    [ "$(wc -l < "$GUEST/set-kargs-calls")" = 1 ]
+    [ "$(wc -l < "$GUEST/reboots")" = 1 ]
+}
+
+@test "set-kargs: a state call that is always lost ends after three tries" {
+    kargs_guest
+    echo 'seq 9 > "$GUEST/state-calls-lost"' >> "$GUEST/on-restart"
+    kargs_verdict not_observed state-call-failed
+    [ "$(wc -l < "$GUEST/state-calls")" = 3 ]
+    [ "$(grep -cx 'state_qga_exit=42' "$KARGS_RECORD")" = 3 ]
+    [ ! -e "$GUEST/resets" ]
+    [ "$ANTICHEAT_GUEST_OS" = linux ]
+}
+
+@test "set-kargs: Windows that answers instead of the state is named" {
+    kargs_guest
+    echo 'echo 1 > "$GUEST/state-calls-lost"; touch "$GUEST/windows-next"' >> "$GUEST/on-restart"
+    kargs_verdict not_observed windows-answered
+    [ "$ANTICHEAT_GUEST_OS" = windows ]
+}
+
+@test "set-kargs: a lost recipe call does not change what the state proves" {
+    kargs_guest
+    echo 'touch "$GUEST/recipe-call-lost"' >> "$GUEST/on-restart"
+    cp "$GUEST/on-restart" "$T/healthy"
+    kargs_verdict lockdown_on
+    grep -qx 'recipe_qga_exit=124' "$KARGS_RECORD"
+
+    rm "$GUEST/recipe-call-lost"
+    kargs_guest
+    { cat "$T/healthy"; echo 'echo "[none] integrity confidentiality" > "$GUEST/lockdown"'; } > "$GUEST/on-restart"
+    kargs_verdict karg_ignored
+}
+
+@test "set-kargs: the other lost calls after the restart are in the record" {
+    kargs_guest
+    echo 'touch "$GUEST/kargs-call-lost"' >> "$GUEST/on-restart"
+    kargs_verdict lockdown_on
+    grep -qx 'settle_qga_exit=42' "$KARGS_RECORD"
 }
 
 @test "set-kargs: no restart when the argument was not set" {
