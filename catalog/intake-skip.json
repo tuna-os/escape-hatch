@@ -16,6 +16,11 @@
       "evidence": "https://github.com/tuna-os/escape-hatch/actions/runs/51371359534",
       "recheck": "2027-03-23"
     },
+    "nizho-os/nizho": {
+      "reason": "The image's nizhod service replaces the hostname chosen on Windows with 'nizho' (E2E hostname check), and the run also found no Phase 2 proof of life in the serial output.",
+      "evidence": "https://github.com/tuna-os/escape-hatch/actions/runs/51615934848",
+      "recheck": "2027-03-24"
+    },
     "secureblue/cosmic-main-hardened": {
       "reason": "The kernel is signed with secureblue's own Secure Boot key (O=secureblue, CN=secureblue secureboot key). The Windows deployer can enroll only the shim/Universal Blue keys, so the probe rejects it as not-offerable.",
       "evidence": "https://github.com/tuna-os/escape-hatch/actions/runs/50256401446",
