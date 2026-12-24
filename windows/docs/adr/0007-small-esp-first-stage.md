@@ -1,7 +1,7 @@
 # ADR 0007 — A small startup stage for a small EFI system partition
 
 - **Date:** 2026-12-24
-- **Status:** Proposed, unproven. Slices (a), (b1) and (b2.1) of section 8 are implemented: the deployer build makes the small initramfs with its boot logic (`payload/deployer/stage1-init.sh`), CI reports its size, and `wootc-cfs-boot sync` can write menu entries that use it. The logic and the writer are **unproven**: they have only run in unit tests and nothing has booted. The writer is off: nothing sets its switch or puts the image on the ESP. Issue: [#715](https://github.com/tuna-os/escape-hatch/issues/715).
+- **Status:** Proposed, unproven. Slices (a), (b1) and (b2.1) of section 8 are implemented: the deployer build makes the small initramfs with its boot logic (`payload/deployer/stage1-init.sh`), CI reports its size, and `wootc-cfs-boot sync` can write menu entries that use it. The logic and the writer are **unproven**: they have only run in unit tests and nothing has booted. The writer is off: nothing sets its switch or puts the image on the ESP. From slice (b2), uninstall handles the files on NTFS, also **unproven**. Issue: [#715](https://github.com/tuna-os/escape-hatch/issues/715).
 - **Scope:** Composefs images that boot through the signed GRUB chain, and the deployer. Out of scope: ostree images, whose initramfs the deployer builds anew, and the systemd-boot chain, which has its own files on the EFI system partition (ESP).
 
 Paths are relative to `windows/`. "Today" means the code on the date above.
@@ -130,10 +130,17 @@ Each slice is one pull request. Each is off by default until slice (e).
 | (a), implemented | Build the small initramfs in the deployer build (`payload/deployer/Containerfile`, module `payload/deployer/stage1-module-setup.sh`). Nothing uses it. | CI builds it, checks its required contents and reports its size. Section 7 has the number. |
 | (b1), implemented, unproven | The boot logic of the stage, inside the stage image (`payload/deployer/stage1-init.sh`, installed as `/init`). Nothing uses it. | Unit tests pass with the outside commands stubbed (`tests/unit/stage1-init.bats`). It has not booted. |
 | (b2.1), implemented, unproven, not enabled | The writer of the arguments above and of the files on NTFS, in `wootc-cfs-boot sync` (details below). | Unit tests pass (`tests/unit/stage1-menu.bats`). Nothing has booted. |
-| (b2), remaining | The first-boot entries in `payload/deployer/deploy.sh`. Delivery of the stage image and its ESP claim. Uninstall handling of the files on NTFS. CPU microcode and input for the restart key (section 7). The VM run. | In a VM with the normal 512 MiB ESP and Secure Boot on: Linux boots, Windows returns with a clean volume, and a changed or missing file stops with the message. The peak memory is recorded. |
+| (b2), remaining | The first-boot entries in `payload/deployer/deploy.sh`. Delivery of the stage image and its ESP claim. CPU microcode and input for the restart key (section 7). The VM run. | In a VM with the normal 512 MiB ESP and Secure Boot on: Linux boots, Windows returns with a clean volume, and a changed or missing file stops with the message. The peak memory is recorded. |
 | (c) | Phase 1 through the stage, behind the same switch. | In the same VM, the deployer completes an install, and a failed one can be tried again from Windows. |
 | (d) | The E2E with a 200 MiB ESP. | Install, boot, update, rollback and return to Windows pass in one recorded run, and its records were opened. |
 | (e) | Change the preflight sizes (`setupSignedChain`, `phase2Need`) and make the stage the default. | The preflight uses the measured sizes, a PC that is still too small gets the refusal, and the cases of section 6 have tests or are refused. |
+
+### Uninstall (part of b2), implemented, unproven
+
+- Every uninstall, also the one that keeps `root.disk`, removes `<drive>:\wootc\stage` on the storage drive and on `C:`. It does so only after the ESP cleanup passed, so a menu that is still there does not name deleted files. The final check reports a folder that is still there (`app/uninstall_stage.go`).
+- "Give the space back" checks every file on the volume first. That check (`app/partition-policy.ps1`) now knows the writer's file names in `\wootc\stage`. Any other file there still stops it.
+- `EFI/wootc/stage1-initramfs.img` is **not** in `phase2ReplacedFiles`, because neither the deployer nor `sync` removes or rewrites it. The ESP cleanup removes it when it is claimed.
+- Only Go and PowerShell tests have run. No uninstall with these files has run on Windows.
 
 ### The writer (b2.1)
 

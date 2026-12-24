@@ -163,7 +163,8 @@ try {
         @("bundle/oci/blobs/sha256/$digest", 'bundle/oci/blobs/sha256/photo.jpg'),
         @('install/repair/20260101T000000Z/report.json', 'install/repair/20260101T000000Z/photo.jpg'),
         @('install/slurp/wallpapers/My-Beach-0123456789ab.jpg', 'install/slurp/wallpapers/beach.jpg'),
-        @('install/mok-request/MokNew.efivar', 'install/mok-request/photo.jpg'))) {
+        @('install/mok-request/MokNew.efivar', 'install/mok-request/photo.jpg'),
+        @("stage/initrd-$digest.img", 'stage/photo.jpg'))) {
         $product=Join-Path $temporary "wootc/$($pair[0])"
         $personal=Join-Path $temporary "wootc/$($pair[1])"
         [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($product)) | Out-Null
