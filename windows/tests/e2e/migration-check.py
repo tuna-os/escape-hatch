@@ -701,6 +701,7 @@ def check_apps(header, rows, account):
 
 RUNTIME_DIRS = "/run/user"
 RUNTIME_DIR_WAIT = 30  # seconds
+LAUNCH_TIMEOUT = 300  # seconds
 
 
 def runtime_dir_state(path):
@@ -715,37 +716,6 @@ def runtime_dir_state(path):
     usable = stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and mode & 0o700 == 0o700 and writable
     return {"usable": usable, "exists": True,
             "text": f"{path} exists=True owner={info.st_uid} mode={mode:04o} writable={writable} usable={usable}"}
-
-
-def launch_flatpak(app):
-    """In the user's context: start the app's sandbox with `true`.
-
-    flatpak makes its instance directory below XDG_RUNTIME_DIR. The user has
-    /run/user/<uid> only while a session or the lingering manager runs, and it
-    goes away soon after the last session (such as the su of check_account)
-    ends. So wait for it; if there is none, use a private directory. A
-    directory that exists but is unusable is a fault of the installed system:
-    launch with it and let that fail."""
-    path = os.path.join(RUNTIME_DIRS, str(os.getuid()))
-    deadline = time.monotonic() + RUNTIME_DIR_WAIT
-    while not (state := runtime_dir_state(path))["usable"] and time.monotonic() < deadline:
-        time.sleep(1)
-    while True:
-        private = None if state["exists"] else tempfile.mkdtemp(prefix="wootc-e2e-runtime-")
-        try:
-            result = subprocess.run(["flatpak", "run", "--command=true", app], capture_output=True, text=True,
-                                    timeout=300, env=dict(os.environ, XDG_RUNTIME_DIR=private or path))
-            code, stderr = result.returncode, result.stderr[-300:]
-        except subprocess.TimeoutExpired:
-            code, stderr = "never (stopped after 300 s)", ""
-        finally:
-            if private:
-                shutil.rmtree(private, ignore_errors=True)
-        before, state = state, runtime_dir_state(path)
-        # Only a directory that went away during the launch earns another one.
-        if code == 0 or not before["usable"] or state["exists"]:
-            return {"code": code, "stderr": stderr, "private": bool(private),
-                    "runtime": f"before: {before['text']}; after: {state['text']}"}
 
 
 def session_state(account):
@@ -763,6 +733,52 @@ def session_state(account):
     return "; ".join(seen)
 
 
+def launch_flatpak(app, account):
+    """In the user's context: start the app's sandbox with `true`, and return
+    every launch, the last one last.
+
+    flatpak makes its instance directory below XDG_RUNTIME_DIR. The user has
+    /run/user/<uid> only while a session or the lingering manager runs, and it
+    goes away soon after the last session (such as the su of check_account)
+    ends. So wait for it; if there is none, use a private directory. A
+    directory that exists but is unusable is a fault of the installed system:
+    launch with it and let that fail."""
+    path = os.path.join(RUNTIME_DIRS, str(os.getuid()))
+    deadline = time.monotonic() + RUNTIME_DIR_WAIT
+    first = state = runtime_dir_state(path)
+    while not state["usable"] and time.monotonic() < deadline:
+        time.sleep(1)
+        state = runtime_dir_state(path)
+    launches = []
+    while True:
+        before, private, used, stderr = state, None, "the user's own directory", ""
+        try:
+            if not before["exists"]:
+                used = "a private directory"
+                private = tempfile.mkdtemp(prefix="wootc-e2e-runtime-")
+                used += f" ({runtime_dir_state(private)['text']})"
+            result = subprocess.run(["flatpak", "run", "--command=true", app], capture_output=True, text=True,
+                                    timeout=LAUNCH_TIMEOUT, env=dict(os.environ, XDG_RUNTIME_DIR=private or path))
+            code, stderr = result.returncode, result.stderr
+        except subprocess.TimeoutExpired as error:  # its stderr is bytes or None
+            code, stderr = f"never (stopped after {LAUNCH_TIMEOUT} s)", (error.stderr or b"").decode(errors="replace")
+        except OSError as error:  # must not lose the launches before it
+            code = f"never ({error})"
+        finally:
+            if private:
+                shutil.rmtree(private, ignore_errors=True)
+        state = runtime_dir_state(path)
+        runtime = f"used {used}; before: {before['text']}; after: {state['text']}"
+        if not launches and first["text"] != before["text"]:
+            runtime = f"before the wait: {first['text']}; " + runtime
+        launches.append({"code": code, "private": not before["exists"], "late": not first["usable"] and before["usable"],
+                         "text": f"exits {code}: {stderr[-300:].strip()} (runtime directory: {runtime}"
+                                 + (f"; session: {session_state(account)})" if code != 0 else ")")})
+        # Only a directory that went away during the launch earns another one.
+        if code == 0 or not before["usable"] or state["exists"]:
+            return launches
+
+
 def check_flatpaks(header, account):
     selected = [x for x in header.get("flatpaksSelected", "").split(",") if x]
     deselected = [x for x in header.get("flatpaksDeselected", "").split(",") if x]
@@ -773,21 +789,24 @@ def check_flatpaks(header, account):
     if not shutil.which("flatpak"):
         emit("FAIL", "apps-flatpak-install", "flatpak is not installed in the image")
         return
-    problems, ok, private = [], [], False
+    problems, ok, notes = [], [], []
     for app in selected:
         info = run(["flatpak", "info", "--system", app])
         if info.returncode != 0:
             problems.append(f"{app} not installed system-wide ({info.stderr.strip()[-120:]})")
             continue
-        launch = as_user(account, launch_flatpak, app)
-        if launch["code"] != 0:
-            used = "a private directory" if launch["private"] else "the user's own"
-            problems.append(f"{app} installed but `flatpak run --command=true` exits {launch['code']}: "
-                            f"{launch['stderr'].strip()} (runtime directory: used {used}; {launch['runtime']}; "
-                            f"session: {session_state(account)})")
-        else:
-            ok.append(app)
-            private = private or launch["private"]
+        launches = as_user(account, launch_flatpak, app, account)
+        texts = "; ".join(f"launch {number} {launch['text']}" for number, launch in enumerate(launches, 1))
+        if launches[-1]["code"] != 0:
+            problems.append(f"{app} installed but `flatpak run --command=true` fails: {texts}")
+            continue
+        ok.append(app)
+        if len(launches) > 1:
+            notes.append(f"{app}: the user's runtime directory went away during a launch: {texts}")
+        elif launches[0]["private"]:
+            notes.append(f"{app}: the user had no runtime directory: {texts}")
+        elif launches[0]["late"]:
+            notes.append(f"{app}: the user's runtime directory became usable only during the wait: {texts}")
     for app in deselected:
         if run(["flatpak", "info", "--system", app]).returncode == 0:
             problems.append(f"{app} was deselected on Windows but is installed")
@@ -802,8 +821,8 @@ def check_flatpaks(header, account):
         except (OSError, ValueError) as error:
             problems.append(f"no install receipt {receipt}: {error}")
     emit("FAIL" if problems else "PASS", "apps-flatpak-install",
-         "; ".join(problems) or f"{ok} installed system-wide and launch headless for the user; deselected {deselected} absent"
-         + (" (the user had no runtime directory; launched with a private one)" if private else ""))
+         "; ".join(problems or [f"{ok} installed system-wide and launch headless for the user; "
+                                f"deselected {deselected} absent"]) + "".join(f"; note: {note}" for note in notes))
 
 
 # ── identity, steam ─────────────────────────────────────────────────────────
