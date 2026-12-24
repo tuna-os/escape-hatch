@@ -256,6 +256,7 @@ class EngineTest(Fixture):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn('self-test OK', done.stdout)
 
+
 HEROIC = 'com.heroicgameslauncher.hgl'
 GAMES = '~/.local/share/wootc/games'
 GRANT = ['override', '--user', '--filesystem=' + GAMES, HEROIC]

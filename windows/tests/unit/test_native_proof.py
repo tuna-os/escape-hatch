@@ -409,7 +409,7 @@ class ObserverMissingControlTests(unittest.TestCase):
 
 @unittest.skipUnless(PWSH, 'pwsh not installed')
 class ObserverBehindTests(unittest.TestCase):
-    """Runs 51298043806 and 51557278531: a method that never works must not be the only one."""
+    """Run 51298043806: one method that never works must not be the only one."""
 
     BLOCKERS = (('explorer', 'ApplicationFrameWindow'), ('ApplicationFrameHost', 'ApplicationFrameWindow'))
 
@@ -434,7 +434,7 @@ class ObserverBehindTests(unittest.TestCase):
             with self.subTest(blocker=blocker):
                 steps = self.steps(*blocker)
                 escalations = [step for step in steps if step != 'ask']
-                self.assertEqual(escalations[:4], ['restore-app', 'minimise-blocker', 'click-app', 'restore-app'])
+                self.assertEqual(escalations[:2], ['restore-app', 'minimise-blocker'])
 
     def test_escalations_are_at_least_twenty_looks_apart(self):
         steps = self.steps(*self.BLOCKERS[0])
@@ -468,17 +468,6 @@ public static class NativeProofDesktop {
     public static List<string> Log = new List<string>();
     public static int Front = 2;
     public static string Class = "";
-    public static int Under = 1;
-    public struct Rect { public int Left, Top, Right, Bottom; }
-    public struct Point { public int X, Y; }
-    public static bool GetWindowRect(IntPtr w, out Rect r) { r = new Rect { Left = -8, Top = -8, Right = 1032, Bottom = 736 }; return true; }
-    // A child of window n is n * 100: only its root is the window itself.
-    public static IntPtr WindowFromPoint(Point p) { Log.Add("at " + p.X + " " + p.Y); return (IntPtr)(Under * 100); }
-    public static IntPtr GetAncestor(IntPtr w, uint f) { return f == 2 ? (IntPtr)((int)w / 100) : IntPtr.Zero; }
-    public static bool SetCursorPos(int x, int y) { Log.Add("cursor " + x + " " + y); return true; }
-    public static void mouse_event(uint f, uint x, uint y, uint d, UIntPtr e) { Log.Add("mouse " + f); }
-    public static bool IsWindowVisible(IntPtr w) { return true; }
-    public static int DwmGetWindowAttribute(IntPtr w, int a, out int v, int size) { v = a == 14 && size == 4 ? 2 : 99; return 0; }
     public static IntPtr GetForegroundWindow() { return (IntPtr)Front; }
     public static uint GetWindowThreadProcessId(IntPtr w, out uint p) { p = (uint)((int)w * 11); return 1; }
     public static int GetClassName(IntPtr w, StringBuilder t, int size) { t.Append(Class); return t.Length; }
@@ -507,7 +496,6 @@ function Get-Process($Name, $Id, $ErrorAction) {
 }
 $script:behindTry = 0
 $script:behindStep = 'ask'
-$script:behindClick = 'none'
 function Look($Front) {
     [NativeProofDesktop]::Front = $Front
     [NativeProofDesktop]::Log.Clear()
@@ -518,19 +506,17 @@ function Look($Front) {
     ASK = 'show 1 3,key 18 0,key 18 2,front 1'
     RESTORE = 'show 1 3,show 1 6,show 1 3,key 18 0,key 18 2,top 1,front 1'
     MINIMISE = 'show 1 3,async 2 6,key 18 0,key 18 2,front 1'
-    CLICK = 'show 1 3,at 512 16,cursor 512 16,mouse 2,mouse 4,key 18 0,key 18 2,front 1'
-    COVERED = 'show 1 3,at 512 16,key 18 0,key 18 2,front 1'
 
-    def looks(self, mode, fronts, blocker='explorer', window_class='ApplicationFrameWindow', under=1):
+    def looks(self, mode, fronts, blocker='explorer', window_class='ApplicationFrameWindow'):
         """(calls, reason) of each look; `fronts` is the window in front at each."""
         source = (ROOT / 'tests/e2e/native-proof-observer.ps1').read_text()
         functions = [re.search(rf'^function {name}\b.*?^}}', source, re.M | re.S)[0]
-                     for name in ('Get-ForegroundText', 'Get-BehindStep', 'Invoke-TitleBarClick')]
+                     for name in ('Get-ForegroundText', 'Get-BehindStep')]
         observe = re.search(r'^function Observe\b.*?(?=^    \$controls = )', source, re.M | re.S)
         self.assertIsNotNone(observe, 'Observe does not start with the look for the window in front')
         script = '\n'.join([self.DESKTOP, *functions, observe[0] + "$script:why = 'reads controls'; return $false }",
                             f"$Mode = '{mode}'; $blocker = '{blocker}'",
-                            f"[NativeProofDesktop]::Class = '{window_class}'; [NativeProofDesktop]::Under = {under}",
+                            f"[NativeProofDesktop]::Class = '{window_class}'",
                             f"{','.join(map(str, fronts))} | ForEach-Object {{ Look $_ }}", 'exit 0'])
         output = subprocess.check_output([PWSH, '-NoProfile', '-Command', script], text=True).splitlines()
         self.assertEqual(len(output), len(fronts), output)
@@ -548,23 +534,9 @@ function Look($Front) {
                 self.assertIn('try 40, last step minimise-blocker', why)
                 self.assertLess(why.index("'explorer'"), why.index('try 40'))
 
-    def test_a_uac_prompt_is_never_minimised_or_clicked_behind(self):
-        looks = self.looks('return', [2] * 120, 'consent', 'Credential Dialog Xaml Host')
-        self.assertEqual([calls for calls, _ in looks if 'async' in calls or 'mouse' in calls], [])
-
-    def test_the_click_goes_only_to_the_app_itself(self):
-        looks = self.looks('return', [2] * 60)
-        self.assertEqual(looks[59][0], self.CLICK)
-        self.assertIn('click done', looks[59][1])
-        looks = self.looks('return', [2] * 60, under=2)
-        self.assertEqual(looks[59][0], self.COVERED)
-        self.assertIn('click covered', looks[59][1])
-
-    def test_the_reason_keeps_the_click_result_and_describes_the_blocker(self):
-        why = self.looks('return', [2] * 80)[-1][1]
-        for part in ('last step restore-app', 'click done', 'visible True', 'cloaked 2', 'asked False'):
-            self.assertIn(part, why)
-        self.assertLess(len('installed-boot-summary: ' + why), 300)
+    def test_a_uac_prompt_is_never_minimised(self):
+        looks = self.looks('return', [2] * 40, 'consent', 'Credential Dialog Xaml Host')
+        self.assertEqual([calls for calls, _ in looks if 'async' in calls], [])
 
     def test_install_only_asks(self):
         for calls, why in self.looks('install', [2] * 40):
