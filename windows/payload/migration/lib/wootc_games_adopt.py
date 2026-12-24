@@ -8,10 +8,11 @@ stay in the manifest, and a game that was never adopted is not named there. An
 id that cannot be adopted is refused before anything is written. Without an id,
 every game below is prepared.
 
-An Epic game is prepared only by its id. It is listed under "epic", with the
-"appName" that `legendary import` takes, and never among the sideload entries.
-Its id stays in "epicRequested", so that a run that had to skip the game does
-not forget that the person asked for it.
+An Epic or Amazon game is prepared only by its id. It is listed under "epic" or
+"amazon", with the "appName" that `legendary import` or `nile import` takes, and
+never among the sideload entries. Its id stays in "epicRequested" or
+"amazonRequested", so that a run that had to skip the game does not forget that
+the person asked for it.
 
 Reads ~/.config/wootc/bridge-games.json. For each game whose target is
 `heroic-sideload` (itch.io and standalone games) or `heroic-gog` (GOG games are
@@ -33,6 +34,8 @@ Manifest, version 1:
       "needsExecutable": true|false}],                   # true: the user picks the .exe
    "epic": [{...an entry..., "appName": "<the launcherId of the inventory>"}],
    "epicRequested": ["<id of each Epic game that the person asked for>"],
+   "amazon": [{...as in "epic"...}],
+   "amazonRequested": ["<id of each Amazon game that the person asked for>"],
    "skipped": [{"title": "...", "reason": "..."}]}
 
 After `wootc-games-overlay native` the paths are under the game's native/ copy
@@ -58,19 +61,24 @@ TARGETS = ('heroic-sideload', 'heroic-gog')
 CHANGED = 'the game changed on Windows: set the old Linux layer aside with `wootc-games-overlay fresh`'
 
 
-def is_epic(game):
-    return game.get('linuxTarget') == 'heroic-epic'
+# Linux target of a game that needs a store sign-in -> its key in the manifest.
+STORES = {'heroic-epic': 'epic', 'heroic-amazon': 'amazon'}
+
+
+def store_of(game):
+    """'epic' or 'amazon' for a game that a store imports, else None."""
+    return STORES.get(game.get('linuxTarget'))
 
 
 def can_add(game):
     """True when the game can be adopted by its id: it can move, and it is a
-    sideload, GOG or Epic game."""
-    return (game.get('linuxTarget') in TARGETS or is_epic(game)) and bool(overlay.adoptable(game))
+    sideload, GOG, Epic or Amazon game."""
+    return (game.get('linuxTarget') in TARGETS or store_of(game) is not None) and bool(overlay.adoptable(game))
 
 
-def requested_epic(home):
-    """Ids of the Epic games that the person asked for in an earlier run."""
-    requested = (overlay.read_json(home, MANIFEST) or {}).get('epicRequested')
+def requested_ids(home, store):
+    """Ids of the games of this store that the person asked for in an earlier run."""
+    requested = (overlay.read_json(home, MANIFEST) or {}).get(store + 'Requested')
     return {i for i in (requested if isinstance(requested, list) else []) if isinstance(i, str)}
 
 
@@ -178,27 +186,31 @@ def adopt(home_path, host, user, account=None, mounter=overlay.system_mount, mou
     home = safety.Home(overlay.account_for(home_path, account))
     try:
         record = overlay.read_json(home, overlay.RECORD) or {}
-        result = {'version': 1, 'entries': [], 'epic': [], 'epicRequested': [], 'skipped': []}
-        requested_before = requested_epic(home)
-        asked = set(requested_before)
-        # A request counts only when it left a layer behind.
-        if only is not None and has_state(home, only) and any(
-                is_epic(g) and overlay.game_id(g) == only for g in record.get('games') or []):
-            asked.add(only)
-        result['epicRequested'] = sorted(asked)
+        result = {'version': 1, 'entries': [], 'skipped': []}
+        requested_before = set()
+        for store in STORES.values():
+            before = requested_ids(home, store)
+            requested_before |= before
+            asked = set(before)
+            # A request counts only when it left a layer behind.
+            if only is not None and has_state(home, only) and any(
+                    store_of(g) == store and overlay.game_id(g) == only for g in record.get('games') or []):
+                asked.add(only)
+            result[store], result[store + 'Requested'] = [], sorted(asked)
 
         def add(identifier, game, files, view, prefix):
             entry = manifest_entry(identifier, game, files, view, prefix)
-            if is_epic(game):
-                result['epic'].append({**entry, 'appName': game.get('launcherId')})
+            store = store_of(game)
+            if store:
+                result[store].append({**entry, 'appName': game.get('launcherId')})
             else:
                 result['entries'].append(entry)
         for game in record.get('games') or []:
             title = game.get('title')
-            if game.get('linuxTarget') not in TARGETS and not is_epic(game):
+            if game.get('linuxTarget') not in TARGETS and not store_of(game):
                 continue
             identifier = overlay.game_id(game)
-            if is_epic(game) and identifier != only and identifier not in requested_before:
+            if store_of(game) and identifier != only and identifier not in requested_before:
                 continue
             state = by_id.get(identifier)
             root = Path(home.path) / overlay.GAMES / identifier
@@ -249,7 +261,8 @@ def adopt(home_path, host, user, account=None, mounter=overlay.system_mount, mou
             add(identifier, game, lower, merged, root / 'prefix')
         reason = None
         requested = [s for s in result['skipped'] if s.pop('id') == only]
-        if only is not None and only not in {entry['id'] for entry in result['entries'] + result['epic']}:
+        listed = [entry for key in ('entries', *STORES.values()) for entry in result[key]]
+        if only is not None and only not in {entry['id'] for entry in listed}:
             # The requested game is the only one that prepare() looked at.
             why = [p.get('error') or p.get('reason') for p in prepared['failed'] + prepared['skipped']]
             why += [s['reason'] for s in requested]

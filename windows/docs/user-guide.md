@@ -197,6 +197,10 @@ The helpers cover these categories:
   read and change the prepared games and their saves, in
   `~/.local/share/wootc/games` only. To take the access back, use Flatseal or run
   `flatpak override --user --nofilesystem=~/.local/share/wootc/games com.heroicgameslauncher.hgl`.
+  For an Epic or Amazon game, first select **Open Heroic** and sign in to that
+  store. Then select **Prepare**, and then **Import**. Set the prefix folder that
+  the window shows as the Wine prefix of the game in Heroic. The Epic and Amazon
+  imports are unproven with a real account.
   For EA, Ubisoft Connect, Battle.net and Rockstar games, the window shows a
   list of steps below the game. You set up that launcher in Lutris and sign in
   there. Use of the files on your Windows drive by these launchers is unproven,
