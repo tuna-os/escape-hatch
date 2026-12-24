@@ -117,7 +117,10 @@ An image that the engine downloaded for an earlier install is not on this list.
   refused the wrong signer with nothing changed. Its unsigned-image step ended
   without a verdict. No run has shown the first Linux start. Run 51565972439 stopped in the engine command, before the
   deployer: it gave no exit code within 2400 s. The cause is unproven, and so
-  the handoff change (#765) is still unproven.
+  the handoff change (#765) is still unproven. Run 51625765678 failed: the first
+  Linux start ran another image digest (`sha256:9bdd4a45...`) than the checked
+  download (`sha256:5b980d34...`). For a composefs image, the deployer now
+  installs from the checked download itself. No run has confirmed this yet.
 - Run 51623357616 was dispatched on main with
   `ghcr.io/hanthor/bst-template-test:latest`, `gui_install` on and
   `engine_install` on. It failed after the first Linux start: Linux reported

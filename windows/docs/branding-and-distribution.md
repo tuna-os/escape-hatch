@@ -243,7 +243,8 @@ images (the deployer stays brand-neutral).
    (`app/ocipull.go`, "Downloading your Linux system" step, fail-closed
    sha256 on every blob, resumable), deployer OCI-bundle ingest before
    anything network-shaped (`podman pull oci:` + tag — probes, injection
-   check, and fisherman's containers-storage export all become local I/O),
+   check, and the install all become local I/O; a composefs install reads the
+   checked OCI layout itself),
    settled-hook start with a bounded, plain-language network wait, and the
    dnf injection skipped offline. Contracts: `tests/unit/offline-first.bats`.
    (Beside-the-exe bundle staging into `C:\wootc\bundle` remains the
