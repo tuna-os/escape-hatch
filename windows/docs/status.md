@@ -328,9 +328,9 @@ refuses it for real users. The design is in
   `deployer-vmlinuz` too. It is not recorded which step turned Secure Boot off,
   so the template mount is unproven. The boot of this entry is still unproven,
   and the cause is unknown. The test now marks the normal entry with
-  `wootc.e2e_menu=own` to show if GRUB read the edited menu, and uploads a small
-  artifact with the records of that boot (not run). No run on an NVIDIA PC
-  exists (not run). Still open: the cause of that failure, a VM test that
+  `wootc.e2e_menu=own` to show if GRUB read the edited menu, and saves the
+  serial of a boot of the wrong kernel (not run). No run on an NVIDIA PC exists
+  (not run). Still open: the cause of that failure, a VM test that
   passes, the same with Secure Boot on, the native entries, and the own kernel
   as the default.
 

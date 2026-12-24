@@ -821,7 +821,10 @@ installed_vm() {
     local block
     block=$(sed -n '/- name: Upload the own-kernel boot logs/,/if-no-files-found/p' "$WORKFLOWS/windows-e2e-hosted.yml")
     grep -qF "if: always() && inputs.own_kernel && steps.safe_logs.outcome == 'success'" <<<"$block"
-    grep -qF "name: own-kernel-logs-\${{ inputs.case_name || 'run' }}-\${{ github.run_id }}" <<<"$block"
+    grep -qF "name: own-kernel-logs-\${{ inputs.case_name || 'run' }}-\${{ github.run_id }}-\${{ github.run_attempt }}" <<<"$block"
     grep -qF '/tmp/evidence/*/own-kernel-*' <<<"$block"
+    grep -qF '/tmp/evidence/*/results.jsonl' <<<"$block"
+    # One upload of these records: a second one would store the same logs twice.
+    [ "$(grep -cF '/tmp/evidence/*/own-kernel-*' "$WORKFLOWS/windows-e2e-hosted.yml")" = 1 ]
     grep -qF 'retention-days: 14' <<<"$block"
 }

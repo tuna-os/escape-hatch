@@ -208,9 +208,10 @@ is unknown.
 - `wootc-esp-sync` must then set the menu back to `set default=0`, and Windows
   must return. The required result is `own-kernel-boot`.
 - The records are the `own-kernel-*` files in the run's artifact directory.
-  CI also uploads them as a small artifact, `own-kernel-<case>-<run>-<attempt>`,
-  with the results, the serial log, the console log and the failure ledger. A
-  failed boot check also gives one error annotation.
+  In CI, read them in the small artifact
+  `own-kernel-logs-<case>-<run id>-<attempt>`. It also has `results.jsonl`, the
+  serial log, the console log and the failure ledger. A failed boot check also
+  gives one error annotation.
 - The knob does not work with a `db` cell, BitLocker, `--offline`,
   `--replace-windows`, `--msix-package`, `--engine-install`, `--phase3`,
   `--mok-miss-first`, `--small-esp-refusal` (it needs a 200 MiB ESP), a recovery

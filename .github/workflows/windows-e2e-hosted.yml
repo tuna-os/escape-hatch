@@ -1045,7 +1045,7 @@ jobs:
           problems=$(python3 tests/e2e/own-kernel-check.py boot "$record" 2>&1) || rc=$?
           [ "$rc" -eq 3 ] || exit 0
           text=$(grep -E '^(cmdline|release)=' "$record" || true)$'\n'$problems
-          { echo '### Own-kernel boot check failed'; echo; sed 's/^/    /' <<<"$text"; } >> "$GITHUB_STEP_SUMMARY"
+          { echo '### Own-kernel boot check failed'; echo; printf '%s\n' "$text" | sed 's/^/    /'; } >> "$GITHUB_STEP_SUMMARY"
           # Cut before escaping, so that no escape is split.
           text=${text:0:3000}
           text=${text//'%'/%25}
@@ -1095,12 +1095,13 @@ jobs:
         uses: actions/upload-artifact@v7.0.2
         if: always() && inputs.own_kernel && steps.safe_logs.outcome == 'success'
         with:
-          name: own-kernel-logs-${{ inputs.case_name || 'run' }}-${{ github.run_id }}
+          name: own-kernel-logs-${{ inputs.case_name || 'run' }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             /tmp/evidence/run-e2e-console.log
             /tmp/evidence/qemu-serial.log
             /tmp/evidence/failure-ledger.txt
             /tmp/evidence/*/own-kernel-*
+            /tmp/evidence/*/results.jsonl
           retention-days: 14
           if-no-files-found: warn
 
@@ -1275,21 +1276,6 @@ jobs:
             /tmp/evidence/*/msix-usb-boot/screen.png
             /tmp/evidence/*/msix-usb-boot/screen.ppm
           retention-days: 90
-          if-no-files-found: warn
-
-      # The own-kernel records (#717), apart from the very large evidence artifact.
-      - name: Upload the own-kernel boot results
-        if: always() && inputs.own_kernel && steps.safe_logs.outcome == 'success'
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: own-kernel-${{ inputs.case_name || 'run' }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            /tmp/evidence/*/own-kernel-*
-            /tmp/evidence/*/results.jsonl
-            /tmp/evidence/qemu-serial.log
-            /tmp/evidence/run-e2e-console.log
-            /tmp/evidence/failure-ledger.txt
-          retention-days: 14
           if-no-files-found: warn
 
       - name: Show EAC readiness
