@@ -77,7 +77,8 @@ VM run 51558714042 proved the firmware seeding with the real VM image, and Secur
 It found no own-kernel entry: the 512 MiB ESP had 187781120 bytes free, which was less than the old reserve for Dakota.
 The rule above replaces that reserve.
 The VM test now uses a 1024 MiB ESP and a full Windows install.
-Run 51586969563 did that install, and Windows then said that Secure Boot was on, because Dockur replaced the firmware variables.
-The harness now turns Secure Boot off again after the install (not run).
+Runs 51584202281, 51586969563 and 51607343303 did that install, and Windows then said that Secure Boot was on.
+Dockur replaces the firmware variables when it starts a Windows install.
+The harness now mounts a template with Secure Boot off, and turns Secure Boot off again after the install if it is still on (not run).
 No run on an NVIDIA PC exists (not run).
 A start of the image's own kernel with Secure Boot on is still open.
