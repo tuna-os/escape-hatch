@@ -113,8 +113,9 @@ An image that the engine downloaded for an earlier install is not on this list.
   51482298935 got past the deployer stage. Then the test harness rejected its
   own handoff: it expected a result that only the app window records. This was
   reproduced outside the run. The harness now expects the result of the engine
-  command in this lane, but no run has confirmed this yet. No run has shown the
-  first Linux start. Run 51565972439 stopped in the engine command, before the
+  command in this lane, but no run has confirmed this yet. Run 51568520187
+  refused the wrong signer with nothing changed. Its unsigned-image step ended
+  without a verdict. No run has shown the first Linux start. Run 51565972439 stopped in the engine command, before the
   deployer: it gave no exit code within 2400 s. The cause is unproven, and so
   the handoff change (#765) is still unproven.
 
@@ -130,6 +131,8 @@ with these inputs:
 - `image`: `ghcr.io/hanthor/bst-template-test:latest`
 - `gui_install`: on
 - `engine_install`: on
+
+The workflow also runs this lane on its own each Saturday.
 
 On a Linux PC with KVM, the same lane is
 `WOOTC_E2E_GUI_FRONTEND=native ./run-e2e.sh --gui-install --engine-install IMAGE`

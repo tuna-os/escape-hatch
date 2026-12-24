@@ -193,27 +193,23 @@ missing_entry() {
 }
 
 @test "a missing entry on an ESP without the reserve fails and names the shortage" {
-    # Run 51558714042. The largest initrd counts, plus 16 MiB.
-    FREE=187781120 INITRDS='1000 224395264 2000' missing_entry
-    grep '^product_fail' "$CALLS" | grep 'too small' | grep 187781120 | grep -q $((224395264 + 16777216))
-    FREE=$((224395264 + 16777215)) INITRDS=224395264 missing_entry
-    grep '^product_fail' "$CALLS" | grep -q 'too small'
+    FREE=16777215 INITRDS=224395264 missing_entry
+    grep '^product_fail' "$CALLS" | grep 'too small' | grep -w 16777215 | grep -qw 16777216
 }
 
-@test "a missing entry on an ESP with the reserve fails for another cause" {
-    FREE=$((224395264 + 16777216)) INITRDS=224395264 missing_entry
-    absent -q 'too small' "$CALLS"
-    grep '^product_fail' "$CALLS" | grep -q SecureBoot
-}
-
-@test "a missing entry without a recorded size fails and guesses no cause" {
-    for args in 'FREE=1 INITRDS=' 'FREE= INITRDS=5'; do
-        local "${args% *}" "${args#* }"
-        export FREE INITRDS
-        missing_entry
-        absent -qE 'too small|SecureBoot' "$CALLS"
-        grep '^product_fail' "$CALLS" | grep -q unknown
+@test "a missing entry on an ESP with the reserve does not blame a later initrd" {
+    # The free space of run 51558714042, less than one more initrd.
+    for free in 16777216 187781120; do
+        FREE=$free INITRDS=224395264 missing_entry
+        absent -q 'too small' "$CALLS"
+        grep '^product_fail' "$CALLS" | grep -q SecureBoot
     done
+}
+
+@test "a missing entry without a recorded free space fails and guesses no cause" {
+    FREE='' missing_entry
+    absent -qE 'too small|SecureBoot' "$CALLS"
+    grep '^product_fail' "$CALLS" | grep -q unknown
 }
 
 @test "a second or an already-default entry is not blamed on the space" {

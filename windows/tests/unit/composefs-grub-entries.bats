@@ -530,18 +530,20 @@ EOF2
     done
 }
 
-@test "the own kernel is copied only when the ESP keeps room for one more initrd" {
+@test "the own kernel is copied only when the ESP keeps 16 MiB free after it" {
     secure_boot "$SB_OFF"
     kernel_entry "$A" bootc_ubuntu-1-1.conf
     truncate -s 20M "$BOOT/$A/vmlinuz"
     truncate -s 30M "$BOOT/$A/initrd"
-    stub_df $(((20 + 30 + 16) * 1024 - 1))
+    stub_df $(((20 + 16) * 1024 - 1))
     run cfs_sync --install
     [ "$status" -eq 0 ]
     [[ "$output" == *WARNING* ]]
+    # The journal has the needed and the free size.
+    grep WARNING <<<"$output" | grep -w '36 MiB' | grep -qw '35 MiB'
     no_own_kernel
     cfg | grep -q "^menuentry 'Grouper GNOME' {"
-    stub_df $(((20 + 30 + 16) * 1024))
+    stub_df $(((20 + 16) * 1024))
     cfs_sync
     [ -n "$(own_entry)" ]
     # The copy that is there already needs no second one.
@@ -555,9 +557,22 @@ EOF2
     own_entry | grep -qF "linux /EFI/wootc/$B-vmlinuz "
     [ ! -e "$HOST_ESP/EFI/wootc/$A-vmlinuz" ]
     # Something else fills the ESP: the reserve comes first.
-    stub_df $(((20 + 30 + 16) * 1024 - 1))
+    stub_df $(((20 + 16) * 1024 - 1))
     cfs_sync
     no_own_kernel
+}
+
+@test "Bluefin Dakota's initrd does not keep the own-kernel entry off a 512 MiB ESP" {
+    # The initrd size of #715 and the free space of E2E run 51560840500.
+    secure_boot "$SB_OFF"
+    kernel_entry "$A" bootc_bluefin-1-1.conf
+    truncate -s 20M "$BOOT/$A/vmlinuz"
+    truncate -s 224791268 "$BOOT/$A/initrd"
+    stub_df $((187781120 / 1024))
+    run cfs_sync --install
+    [ "$status" -eq 0 ]
+    [ "$(cfg | grep -c 'own kernel, experimental')" -eq 1 ]
+    own_entry | grep -qF "linux /EFI/wootc/$A-vmlinuz "
 }
 
 @test "an own kernel that cannot be copied leaves the normal menu" {

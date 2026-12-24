@@ -50,6 +50,18 @@ class WorkflowSafety(unittest.TestCase):
                 self.assertIn("${{ github.event.pull_request.number || (github.event_name == 'schedule' && github.ref) || github.run_id }}", concurrency)
                 self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", concurrency)
 
+    def test_a_queued_anticheat_dispatch_has_its_own_kvm_group(self):
+        # GitHub keeps one pending run per group, so a shared group drops the
+        # queued dispatch (#782). Only the walkthrough lane publishes Pages.
+        source = (WORKFLOWS / 'windows-e2e-kvm.yml').read_text()
+        concurrency = block(source, 'concurrency:')
+        self.assertIn(
+            "group: ${{ inputs.lane == 'walkthrough' && 'e2e-kvm-pages' "
+            "|| format('e2e-kvm-{0}', github.run_id) }}", concurrency)
+        self.assertIn('cancel-in-progress: false', concurrency)
+        # A job-level group would override this split for e2e or deploy-pages.
+        self.assertEqual(source.count('concurrency:'), 1)
+
     def test_write_permissions_are_scoped_to_publishing_and_retry(self):
         allowed = {'windows-release.yml': {'publish:'},
                    'windows-e2e-gui.yml': {'publish:'},

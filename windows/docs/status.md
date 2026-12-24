@@ -312,9 +312,10 @@ refuses it for real users. The design is in
   with its own kernel, and it is not the default. A manual VM test of this entry
   exists (`windows-e2e-own-kernel.yml`). Its run 51558714042 proved the
   firmware seeding with the real VM image, and Secure Boot was off in Windows.
-  The run found no own-kernel entry. The 512 MiB ESP had 187781120 bytes free,
-  which is less than the reserve for Dakota. Thus Dakota does not get this entry
-  on a 512 MiB ESP. The VM test now uses a 1024 MiB ESP and a full Windows
+  Run 51560840500 completed the normal Phase 2 cycle up to this check. Both
+  runs found no own-kernel entry: the 512 MiB ESP had 187781120 bytes (179 MiB)
+  free, and the space rule asked for more than that. The rule now asks for the
+  kernel and 16 MiB. The VM test now uses a 1024 MiB ESP and a full Windows
   install (not run). The boot of this entry is still unproven. No run on an
   NVIDIA PC exists (not run). Still open: a new run of the VM test, the same with
   Secure Boot on, the native entries, and the own kernel as the default.

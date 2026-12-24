@@ -31,6 +31,9 @@ ENGINE_INSTALL_RESULTS+=,engine-install-require-bundle,engine-install-one-shot
 # SYSTEM and Administrators only: the batch files hold the account's password.
 ENGINE_INSTALL_GUEST='C:\ProgramData\wootc-e2e-engine'
 ENGINE_INSTALL_CHECK_BUDGET="${ENGINE_INSTALL_CHECK_BUDGET:-600}"
+# A refusal check without a verdict (a network answer) is tried again.
+ENGINE_INSTALL_ATTEMPTS=3
+ENGINE_INSTALL_RETRY_PAUSE="${ENGINE_INSTALL_RETRY_PAUSE:-30}"
 # The image is downloaded on Windows, about 3.4 GiB.
 ENGINE_INSTALL_BUDGET="${ENGINE_INSTALL_BUDGET:-2400}"
 # The exit code of the last engine_install_run; empty when there was none.
@@ -352,32 +355,50 @@ engine_install_verdict() { # <code> <assertion> <message>
     esac
 }
 
-engine_install_check() { # <assertion> <what holds> <check arg>...
-    local assertion="$1" what="$2" out rc=0
-    shift 2
-    out=$(python3 "$SCRIPT_DIR/engine-install-check.py" "$@") || rc=$?
+# Prints what a failed check saw, and records its verdict.
+engine_install_record() { # <code> <check output> <assertion> <what holds>
+    local rc="$1" out="$2" assertion="$3" what="$4"
     [ "$rc" -eq 0 ] || printf '%s\n' "$out" | head -n 40 | sed 's/^/    check: /'
     engine_install_verdict "$rc" "$assertion" "$what ($(printf '%s' "$out" | head -n 1))"
 }
 
+engine_install_check() { # <assertion> <what holds> <check arg>...
+    local assertion="$1" what="$2" out rc=0
+    shift 2
+    out=$(python3 "$SCRIPT_DIR/engine-install-check.py" "$@") || rc=$?
+    engine_install_record "$rc" "$out" "$assertion" "$what"
+}
+
 # One refusal: install <image> with <signer>, ask the helper for the same
-# pair, and compare the PC with a snapshot from just before.
+# pair, and compare the PC with a snapshot from just before. Exit 4 of the
+# check (no verdict) repeats both commands; exit 3 (wrong) never does. The two
+# snapshots enclose every attempt.
 engine_install_refusal() { # <reason> <image> <signer>
     local reason="$1" image="$2" signer="$3" dir="$ARTIFACT_DIR/engine-install" engine_rc helper_rc
+    local attempt=1 rc out
     local -a args
     step "Engine install: $image signed by $signer must be refused ($reason)..."
     mapfile -t args < <(engine_install_args "$image" "$signer")
-    qga_powershell 'Remove-Item -LiteralPath C:\wootc\state.json -Force -ErrorAction SilentlyContinue' >/dev/null 2>&1 || true
     engine_install_snapshot "$dir/$reason.before"
-    engine_install_run "$reason" "$ENGINE_INSTALL_CHECK_BUDGET" wootc-engine.exe "${args[@]}" || return 1
-    engine_rc="$ENGINE_INSTALL_RC"
+    while :; do
+        qga_powershell 'Remove-Item -LiteralPath C:\wootc\state.json -Force -ErrorAction SilentlyContinue' >/dev/null 2>&1 || true
+        engine_install_run "$reason" "$ENGINE_INSTALL_CHECK_BUDGET" wootc-engine.exe "${args[@]}" || return 1
+        engine_rc="$ENGINE_INSTALL_RC"
+        engine_install_read_state "$dir/$reason.state.json"
+        engine_install_run "$reason-check" "$ENGINE_INSTALL_CHECK_BUDGET" tunaos-media-helper.exe \
+            check-image --image "$image" --signed-by "$signer" || return 1
+        helper_rc="$ENGINE_INSTALL_RC"
+        rc=0
+        out=$(python3 "$SCRIPT_DIR/engine-install-check.py" refusal "$reason" "$engine_rc" "$helper_rc" \
+            "$dir/$reason-check.out" "$dir/$reason.state.json") || rc=$?
+        if [ "$rc" -ne 4 ] || [ "$attempt" -ge "$ENGINE_INSTALL_ATTEMPTS" ]; then break; fi
+        warn "Engine install: $reason, attempt $attempt of $ENGINE_INSTALL_ATTEMPTS gave no verdict (${out%%$'\n'*}); trying again"
+        attempt=$((attempt + 1))
+        sleep "$ENGINE_INSTALL_RETRY_PAUSE"
+    done
     engine_install_snapshot "$dir/$reason.after"
-    engine_install_read_state "$dir/$reason.state.json"
-    engine_install_run "$reason-check" "$ENGINE_INSTALL_CHECK_BUDGET" tunaos-media-helper.exe \
-        check-image --image "$image" --signed-by "$signer" || return 1
-    helper_rc="$ENGINE_INSTALL_RC"
-    engine_install_check "engine-install-$reason" "wootc-engine.exe install refused $image for signer $signer" \
-        refusal "$reason" "$engine_rc" "$helper_rc" "$dir/$reason-check.out" "$dir/$reason.state.json" || return 1
+    engine_install_record "$rc" "$out" "engine-install-$reason" \
+        "wootc-engine.exe install refused $image for signer $signer" || return 1
     engine_install_check "engine-install-$reason-unchanged" \
         "after the refusal: no root.disk, bundle, ESP file or boot entry is new" \
         unchanged "$dir/$reason.before" "$dir/$reason.after"

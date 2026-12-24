@@ -134,13 +134,33 @@ can select and copy them. Add the game in Heroic by hand with these values. If t
 program was not found, the window shows the game folder, and you pick the `.exe`
 there. The window does not change Heroic's files, start Heroic or sign in to a store.
 
+When at least one game is prepared, the window has one **Access for Heroic** row
+above the list. Without this access, the Heroic Flatpak probably cannot open the
+folder of the prepared games. The row shows one of these states:
+
+- Heroic needs access. The row has an **Allow Access** button.
+- Heroic can use the prepared games.
+- Heroic is not installed as a Flatpak. The window does not install it.
+- The access could not be checked. The list of games still works.
+
+**Allow Access** first asks for a confirmation, with **Cancel** as the default. It
+says that Heroic will be able to read and change the prepared games and their
+saves in `~/.local/share/wootc/games`, that the Windows files do not change, and
+that you must close Heroic and open it again. It needs no administrator password.
+If the access did not change, the window shows the reason. The window never gives
+this access automatically. To take it back, use Flatseal or run:
+
+```bash
+flatpak override --user --nofilesystem=~/.local/share/wootc/games com.heroicgameslauncher.hgl
+```
+
 The window shows a different message when no games were found, when there is no
 finished list yet, and when the list cannot be read. If a part of the Windows
 drive could not be read, it says that the list may be incomplete.
 
 There is no screenshot yet. These parts are unproven: the window and the
-password prompt on a real installed system, the access of the Heroic Flatpak to
-the game folder, and the start of a real game.
+password prompt on a real installed system, **Allow Access** with the real Heroic
+Flatpak (the tests use a stub `flatpak`), and the start of a real game.
 
 ## 9. Move fully to Linux (Phase 3)
 
