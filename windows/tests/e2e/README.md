@@ -156,8 +156,12 @@ Runs 51584202281 and 51607343303 failed at the Secure Boot check:
 `Confirm-SecureBootUEFI` returned `True`, so the boot of the entry was not tried.
 Run 51584202281 did a full Windows install, and Dockur deletes the vars file
 when it starts one. The harness now mounts a template with Secure Boot off, and
-turns Secure Boot off again after the install if it is still on. No VM run with
-these steps exists (not run). The boot of the entry is still unproven.
+turns Secure Boot off again after the install if it is still on.
+
+Run 51644592873 on main (`dakota:stable`) got past the Secure Boot check after a
+full Windows install, and the menu had the own-kernel entry. But the Linux that
+booted ran `EFI/wootc/deployer-vmlinuz`. The boot of the own-kernel entry is
+still unproven, and the cause is unknown.
 
 - The answer file gives Windows Setup a 1024 MiB EFI partition. The run does not
   use a base image, because that has the 512 MiB partition. Thus it does a full
@@ -179,14 +183,26 @@ these steps exists (not run). The boot of the entry is still unproven.
 - `Confirm-SecureBootUEFI` in Windows must return `False`, or the run stops.
 - After the first return to Windows, the harness makes the entry the default
   in the wootc menus on the ESP and starts Phase 2 again. If the menu does not
-  have the entry, the run fails. The message compares the free space of the ESP
+  have the entry, the run fails. The same edit adds `wootc.e2e_menu=own` to the
+  `linux` line of the normal entry (the first one), and the edit back removes
+  it. The write is flushed to disk before the ESP is released. The message
+  compares the free space of the ESP
   with the reserve of 16 MiB. It then names a space shortage or says where to
   look for the cause.
 - That Linux must run the kernel file of the image, have its module folder,
   and load one module that was not loaded.
+- If another kernel booted, the first problem line says which case it is. With
+  `wootc.e2e_menu=own` on the command line, GRUB read the edited menu but
+  started the normal entry. Without it, GRUB did not read the edited menu.
+  `own-kernel-serial-boot.txt` then has the serial of that boot, with what GRUB
+  and the firmware printed before the kernel. It says if the serial copy is
+  stale or empty.
 - `wootc-esp-sync` must then set the menu back to `set default=0`, and Windows
   must return. The required result is `own-kernel-boot`.
 - The records are the `own-kernel-*` files in the run's artifact directory.
+  CI also uploads them as a small artifact, `own-kernel-<case>-<run>-<attempt>`,
+  with the results, the serial log, the console log and the failure ledger. A
+  failed boot check also gives one error annotation.
 - The knob does not work with a `db` cell, BitLocker, `--offline`,
   `--replace-windows`, `--msix-package`, `--engine-install`, `--phase3`,
   `--mok-miss-first`, `--small-esp-refusal` (it needs a 200 MiB ESP), a recovery

@@ -319,8 +319,13 @@ refuses it for real users. The design is in
   install. Its runs 51584202281 and 51607343303 failed at the Secure Boot
   check: Windows said that Secure Boot was on, so the boot of the entry was not
   tried. The test now mounts a firmware template with Secure Boot off, and turns
-  Secure Boot off again after the install if it is still on (not run). The boot
-  of this entry is still unproven. No run on an NVIDIA PC exists (not run).
+  Secure Boot off again after the install if it is still on. Run 51644592873 on
+  main got past the Secure Boot check after a full Windows install, and the menu
+  had the own-kernel entry. But the Linux that booted ran `deployer-vmlinuz`.
+  Thus the boot of this entry is still unproven, and the cause is unknown. The
+  test now marks the normal entry with `wootc.e2e_menu=own` to show if GRUB read
+  the edited menu, and uploads a small artifact with the records of that boot
+  (not run). No run on an NVIDIA PC exists (not run).
   Still open: a new run of the VM test, the same with Secure Boot on, the native
   entries, and the own kernel as the default.
 
