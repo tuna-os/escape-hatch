@@ -341,7 +341,9 @@ owner. `RELEASING.md` gives the steps.
   opens the app at that path when it offers Continue. After an update, it
   cannot find the app there and does not open it. This comes from reading
   the code (`app/logon_open.go`); no run has shown it. The check of item 8
-  does not cover it.
+  does not cover it. The task `wootc-logon-open` of an install from a
+  standard account names the same path and has the same limit
+  ([ADR 0006](adr/0006-standard-account-prompt-count.md)).
 - **State outside the package.** The app writes Linux state to
   `C:\wootc`. A full-trust program can write there from a package, but
   removal of the package does not remove that state. The app removes it

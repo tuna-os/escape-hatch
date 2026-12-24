@@ -54,6 +54,9 @@ const (
 	// ownership. It is not this install's task to touch, however it got
 	// the name. Leave it in place and report it.
 	recoveryTaskRepairRefuse
+	// recoveryTaskRepairRemove: the task is ours, and this install has no
+	// use for it. Only the logon-open task can be in this state.
+	recoveryTaskRepairRemove
 )
 
 // recoveryTaskRepairFor decides what reconciliation may do with the task
@@ -91,4 +94,117 @@ func recoveryTaskPrincipalMatches(actual, expected recoveryTaskIdentity) bool {
 	}
 	sid := strings.TrimSpace(actual.PrincipalSID)
 	return sid != "" && strings.EqualFold(sid, strings.TrimSpace(expected.PrincipalSID))
+}
+
+// recoveryTaskSpecs returns the exact task identities wootc is allowed to
+// create, reuse, or remove. A task name by itself is not an ownership proof.
+func recoveryTaskSpecs(exePath string) []recoveryTaskIdentity {
+	return []recoveryTaskIdentity{
+		{
+			Name:         "wootc-recovery",
+			Executable:   exePath,
+			Arguments:    "recover --startup",
+			Principal:    "SYSTEM",
+			PrincipalSID: "S-1-5-18",
+			RunLevel:     "Highest",
+			Trigger:      "MSFT_TaskBootTrigger",
+			ActionCount:  1,
+			TriggerCount: 1,
+		},
+		{
+			Name:         "wootc-recovery-prompt",
+			Executable:   exePath,
+			Arguments:    "recover --prompt",
+			Principal:    `BUILTIN\Users`,
+			PrincipalSID: "S-1-5-32-545",
+			RunLevel:     "Highest",
+			Trigger:      "MSFT_TaskLogonTrigger",
+			ActionCount:  1,
+			TriggerCount: 1,
+		},
+	}
+}
+
+// The logon-open task (#294). A standard account cannot run the staged engine:
+// the state directory is closed to it and the engine asks for administrator
+// rights. So an install for another person registers one more task, which
+// starts the installed app (asInvoker) as that person, without elevation. The
+// app decides by itself whether to show its window (LogonContinue.cs).
+const (
+	logonOpenTaskName = "wootc-logon-open"
+	logonOpenArgument = "--logon-continue"
+)
+
+// logonOpenTaskSpec returns the logon-open task that armed asks for. It is
+// false for an administrator's own install and for a headless one.
+func logonOpenTaskSpec(armed ArmedState) (recoveryTaskIdentity, bool) {
+	spec := recoveryTaskIdentity{
+		Name:         logonOpenTaskName,
+		Executable:   armed.ShellPath,
+		Arguments:    logonOpenArgument,
+		Principal:    armed.PersonSID,
+		PrincipalSID: armed.PersonSID,
+		RunLevel:     "Limited",
+		Trigger:      "MSFT_TaskLogonTrigger",
+		ActionCount:  1,
+		TriggerCount: 1,
+	}
+	// Never expect a task that a removal could not prove to be ours.
+	if !ownedLogonOpenTask(spec) {
+		return recoveryTaskIdentity{}, false
+	}
+	return spec, true
+}
+
+// registerTaskSet registers the recovery tasks, then the logon-open task
+// through openTask. A recovery task guards the boot, so its failure is
+// returned. The logon-open task only opens the app, and any account can hold
+// its name with a task of its own, so its failure goes to report and never
+// stops an install, Try again or Repair boot. The startup task tries it again
+// at the next Windows start (ensureRecoveryTasks).
+func registerTaskSet(specs []recoveryTaskIdentity, register func(recoveryTaskIdentity) error, openTask func() error, report func(error)) error {
+	for _, spec := range specs {
+		if err := register(spec); err != nil {
+			return err
+		}
+	}
+	if err := openTask(); err != nil {
+		report(err)
+	}
+	return nil
+}
+
+// ownedLogonOpenTask proves from the task alone that this product registered
+// it. A removal can run when armed.json is gone, and a task of an earlier
+// install can name another app folder or another person.
+func ownedLogonOpenTask(actual recoveryTaskIdentity) bool {
+	exe := strings.Trim(strings.TrimSpace(actual.Executable), `"`)
+	return strings.EqualFold(strings.TrimSpace(actual.Name), logonOpenTaskName) &&
+		strings.EqualFold(exe[strings.LastIndexAny(exe, `\/`)+1:], logonShellName) &&
+		strings.TrimSpace(actual.Arguments) == logonOpenArgument &&
+		validPersonSID(strings.TrimSpace(actual.PrincipalSID)) &&
+		strings.EqualFold(strings.TrimSpace(actual.RunLevel), "Limited") &&
+		strings.EqualFold(strings.TrimSpace(actual.Trigger), "MSFT_TaskLogonTrigger") &&
+		actual.ActionCount == 1 &&
+		actual.TriggerCount == 1
+}
+
+// logonOpenTaskRepairFor decides what registration and reconciliation do with
+// the task that holds the logon-open name (nil when none does).
+func logonOpenTaskRepairFor(actual *recoveryTaskIdentity, armed ArmedState) recoveryTaskRepair {
+	expected, wanted := logonOpenTaskSpec(armed)
+	switch {
+	case !wanted && actual != nil && ownedLogonOpenTask(*actual):
+		return recoveryTaskRepairRemove
+	case !wanted:
+		return recoveryTaskRepairNone
+	case actual == nil:
+		return recoveryTaskRepairRegister
+	case recoveryTaskIdentityMatches(*actual, expected):
+		return recoveryTaskRepairNone
+	case ownedLogonOpenTask(*actual):
+		return recoveryTaskRepairReregister
+	default:
+		return recoveryTaskRepairRefuse
+	}
 }

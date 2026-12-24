@@ -364,6 +364,77 @@ load_continue() {
     done
 }
 
+# The logon task's own app writes the open record: an administrator's in the
+# state directory, a standard account's in that account's profile (#294).
+@test "the open record is read where the account that opened the app writes it" {
+    load_continue
+    MISS_AT=0
+    PROFILE='D:\Users\some person'
+    qga_read() {
+        echo "read $1" >> "$CALLS"
+        case "$1" in *opened.json) echo '{}' ;; esac
+    }
+    qga_powershell() {
+        case "$1" in
+            *ProfileList*) echo "profile $1" >> "$CALLS"; printf '%s\r\n' "$PROFILE" ;;
+            *continue.done*) echo observed ;;
+        esac
+    }
+    run native_continue_capture 1 C:
+    [ "$status" -eq 0 ]
+    grep -Fxq 'read C:\wootc\install\logon-open.json' "$CALLS"
+    run grep '^profile' "$CALLS"
+    [ "$status" -eq 1 ]
+
+    : > "$CALLS"
+    standard_user_answer_uac() { :; }
+    standard_user_continue_verdict() { :; }
+    STANDARD_USER=true STANDARD_USER_SID=S-1-5-21-1-2-3-1002
+    run native_continue_capture 1 C:
+    [ "$status" -eq 0 ]
+    grep -q '^profile .*ProfileList\\S-1-5-21-1-2-3-1002"' "$CALLS"
+    grep -Fxq 'read D:\Users\some person\AppData\Local\wootc\logon-open.json' "$CALLS"
+    run grep -F 'install\logon-open.json' "$CALLS"
+    [ "$status" -eq 1 ]
+
+    # No account or no profile: no path, and never the administrator's.
+    for STANDARD_USER_SID in '' 'S-1-5-32-545' 'S-1-5-21-1"; evil'; do
+        run native_continue_record_path C:
+        [ "$status" -ne 0 ]
+        [ -z "$output" ]
+    done
+    STANDARD_USER_SID=S-1-5-21-1-2-3-1002 PROFILE=''
+    run native_continue_record_path C:
+    [ "$status" -ne 0 ]
+    [ -z "$output" ]
+}
+
+@test "an app that did not open by itself is explained, and the failure stays the failure" {
+    load_continue
+    MISS_AT=1 MISS_RC=1
+    eval "original_$(declare -f qga_powershell)"
+    qga_powershell() {
+        case "$1" in *LastTaskResult*) ;; *) original_qga_powershell "$1"; return ;; esac
+        printf 'task wootc-logon-open: result=2147942405 ran=x\r\nlogon-status.json: absent\r\n'
+        return "${DIAG_RC:-0}"
+    }
+    for DIAG_RC in 0 1 124; do
+        : > "$CALLS"
+        run native_continue_capture 1 C:
+        [ "$status" -ne 0 ]
+        [[ "$output" == *"[FAIL] Native Continue observer failed"*"result=2147942405"*"logon-status.json: absent"* ]]
+        grep -q 'result=2147942405' "$ARTIFACT_DIR/native-continue-1/logon-diagnostic.txt"
+    done
+    # The app is open, but the logon task did not open it.
+    MISS_AT=0 DIAG_RC=0
+    native_continue_opened_by_logon() { return 1; }
+    product_fail() { echo "[PRODUCT] $*"; }
+    : > "$CALLS"
+    run native_continue_capture 1 C:
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"[PRODUCT]"*"result=2147942405"* ]]
+}
+
 @test "return evidence that cannot be read is a named failure" {
     load_observe
     MISS_RC=42 READ_RC=42 run native_proof_observe_return installed-boot-summary

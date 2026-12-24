@@ -11,9 +11,9 @@ setup() {
 
 @test "GUI Documents dispatch is an explicit BitLocker acceptance gate" {
     grep -Fq "gui_documents: { description: 'Require GNOME editor save and persistence proof (BitLocker on)'" "$ROOT/../.github/workflows/windows-e2e-nightly.yml"
-    grep -Fq "gui_documents: \${{ github.event_name == 'schedule' || github.event.inputs.gui_documents == 'true' }}" "$ROOT/../.github/workflows/windows-e2e-nightly.yml"
-    grep -Fq "bitlocker:   \${{ (github.event_name == 'schedule' || github.event.inputs.gui_documents == 'true') && 'on' ||" "$ROOT/../.github/workflows/windows-e2e-nightly.yml"
-    grep -Eq "^    - cron: '[0-9]+ [0-9]+ \* \* [0-7*]'" "$ROOT/../.github/workflows/windows-e2e-nightly.yml"
+    # Which trigger asks for the gate, and BitLocker with it.
+    run python3 -m unittest discover -s "$ROOT/tests/unit" -p test_nightly_schedule.py
+    [ "$status" -eq 0 ]
     grep -Fq "WOOTC_E2E_GUI_DOCUMENTS: \${{ inputs.gui_documents && '1' || '0' }}" "$ROOT/../.github/workflows/windows-e2e-hosted.yml"
     grep -Fq 'GUI Documents proof requires the real BitLocker on fixture' "$ROOT/tests/e2e/run-e2e.sh"
     grep -Fq 'gui-document-proof.py" edit' "$ROOT/tests/e2e/run-e2e.sh"

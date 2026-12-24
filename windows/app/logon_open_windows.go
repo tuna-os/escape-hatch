@@ -38,14 +38,8 @@ func nativeShellRecord(enginePath string) (string, string) {
 	return shell, h
 }
 
-// openAppAtLogon is the Windows logon task's part of #276.
+// openAppAtLogon is the elevated Windows logon task's part of #276.
 func openAppAtLogon() (string, error) {
-	// The task runs at the highest level of the account that signs in. An
-	// administrator's is elevated and reads armed.json. A standard account's
-	// is not: it reads the logon status the startup task wrote for it.
-	if !windows.GetCurrentProcessToken().IsElevated() {
-		return openAppForFirstBoot(personLogonEnv())
-	}
 	return openAppForFirstBoot(logonEnv{
 		readArmed: func() (ArmedState, error) {
 			armed, err := readArmedJSON()
@@ -54,7 +48,6 @@ func openAppAtLogon() (string, error) {
 			}
 			return armed, err
 		},
-		readArmedNow: readArmedJSON,
 		readVerdict: func() (RecoveryVerdict, time.Time, error) {
 			info, err := os.Stat(verdictPath())
 			if err != nil {
@@ -118,11 +111,7 @@ func shellRunningInThisSession(path string) bool {
 // desktop (Explorer) in this session, which is the same user's unelevated
 // token. The desktop can start after the task, so this waits for it.
 func startUnelevated(path string) (uint32, error) {
-	self := windows.GetCurrentProcessToken()
-	if !self.IsElevated() {
-		return startWithToken(0, path)
-	}
-	selfUser, err := self.GetTokenUser()
+	selfUser, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
 		return 0, err
 	}
@@ -179,8 +168,7 @@ func desktopToken(user *windows.SID) (windows.Token, error) {
 	return primary, nil
 }
 
-// startWithToken starts path in its own folder. A zero token starts it
-// with this process's token.
+// startWithToken starts path with token, in the folder of path.
 func startWithToken(token windows.Token, path string) (uint32, error) {
 	app, err := windows.UTF16PtrFromString(path)
 	if err != nil {
@@ -202,79 +190,19 @@ func startWithToken(token windows.Token, path string) (uint32, error) {
 	startup.Cb = uint32(unsafe.Sizeof(startup))
 	startup.Desktop = desktop // the signed-in user's desktop
 	var info windows.ProcessInformation
-	if token == 0 {
-		err = windows.CreateProcess(app, line, nil, nil, false, 0, nil, dir, &startup, &info)
-	} else {
-		var env *uint16
-		if err := windows.CreateEnvironmentBlock(&env, token, false); err != nil {
-			return 0, err
-		}
-		defer windows.DestroyEnvironmentBlock(env)
-		r, _, callErr := procCreateProcessWithTokenW.Call(uintptr(token), 0,
-			uintptr(unsafe.Pointer(app)), uintptr(unsafe.Pointer(line)),
-			uintptr(windows.CREATE_UNICODE_ENVIRONMENT), uintptr(unsafe.Pointer(env)),
-			uintptr(unsafe.Pointer(dir)), uintptr(unsafe.Pointer(&startup)), uintptr(unsafe.Pointer(&info)))
-		if r == 0 {
-			err = callErr
-		}
-	}
-	if err != nil {
+	var env *uint16
+	if err := windows.CreateEnvironmentBlock(&env, token, false); err != nil {
 		return 0, err
+	}
+	defer windows.DestroyEnvironmentBlock(env)
+	r, _, callErr := procCreateProcessWithTokenW.Call(uintptr(token), 0,
+		uintptr(unsafe.Pointer(app)), uintptr(unsafe.Pointer(line)),
+		uintptr(windows.CREATE_UNICODE_ENVIRONMENT), uintptr(unsafe.Pointer(env)),
+		uintptr(unsafe.Pointer(dir)), uintptr(unsafe.Pointer(&startup)), uintptr(unsafe.Pointer(&info)))
+	if r == 0 {
+		return 0, callErr
 	}
 	windows.CloseHandle(info.Thread)
 	windows.CloseHandle(info.Process)
 	return info.ProcessId, nil
-}
-
-// personLogonEnv is the logon decision for a standard account. The
-// status file stands in for armed.json and the verdict; the decision
-// (openAppForFirstBoot) is the same one an administrator's task takes. A
-// status the account may not read is the same as none.
-func personLogonEnv() logonEnv {
-	bootTime := windowsStartTime()
-	read := func() (ArmedState, RecoveryVerdict, time.Time, error) {
-		status, err := readLogonStatusAsPerson()
-		if err != nil {
-			return ArmedState{}, RecoveryVerdict{}, time.Time{}, err
-		}
-		return logonInputsFromStatus(status)
-	}
-	return logonEnv{
-		readArmed: func() (ArmedState, error) {
-			// The startup task may not have written this start's status
-			// yet: wait for it as for the verdict.
-			deadline := time.Now().Add(logonVerdictWait)
-			for {
-				armed, _, _, err := read()
-				if err == nil || !os.IsNotExist(err) || !time.Now().Before(deadline) {
-					return armed, err
-				}
-				time.Sleep(5 * time.Second)
-			}
-		},
-		readArmedNow: func() (ArmedState, error) {
-			armed, _, _, err := read()
-			return armed, err
-		},
-		readVerdict: func() (RecoveryVerdict, time.Time, error) {
-			_, verdict, written, err := read()
-			return verdict, written, err
-		},
-		bootTime: bootTime,
-		now:      time.Now,
-		sleep:    time.Sleep,
-		hash:     hashFile,
-		running:  shellRunningInThisSession,
-		open:     startUnelevated,
-		record: func(r LogonOpenRecord) error {
-			path, err := personLogonOpenRecordPath()
-			if err != nil {
-				return err
-			}
-			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-				return err
-			}
-			return marshalJSONToFile(path, r)
-		},
-	}
 }

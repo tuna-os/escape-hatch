@@ -247,28 +247,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         logonRouteRead = true;
         try
         {
-            var roots = DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.Fixed).Select(d => d.RootDirectory.FullName);
-            logonRoute = LogonStatusRoute.Read(LogonStatusRoute.CandidatePaths(roots), path =>
-            {
-                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-                // The raw descriptor of the open handle, so the checked file is the read one.
-                // An entry that is not a plain allow or deny entry is Known = false.
-                var security = stream.GetAccessControl();
-                var raw = new System.Security.AccessControl.RawSecurityDescriptor(security.GetSecurityDescriptorBinaryForm(), 0);
-                string? owner = raw.Owner?.Value;
-                List<StatusAce>? dacl = raw.DiscretionaryAcl is null ? null : new List<StatusAce>();
-                foreach (System.Security.AccessControl.GenericAce entry in raw.DiscretionaryAcl ?? new System.Security.AccessControl.RawAcl(2, 0))
-                {
-                    if (entry is System.Security.AccessControl.CommonAce ace && ace.AceType is System.Security.AccessControl.AceType.AccessAllowed or System.Security.AccessControl.AceType.AccessDenied)
-                        dacl!.Add(new StatusAce(ace.SecurityIdentifier.Value, ace.AceType == System.Security.AccessControl.AceType.AccessAllowed, true, ace.AccessMask,
-                            ace.AceFlags.HasFlag(System.Security.AccessControl.AceFlags.InheritOnly)));
-                    else dacl!.Add(new StatusAce("", false, false, 0, false));
-                }
-                if (!LogonStatusProtection.IsProtected(owner, dacl)) return null;
-                if (stream.Length > LogonStatusRoute.MaxBytes) return null;
-                using var reader = new StreamReader(stream);
-                return reader.ReadToEnd();
-            });
+            logonRoute = LogonStatusRoute.Read(ProtectedLogonStatus.CandidatePaths(), ProtectedLogonStatus.Read);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { logonRoute = null; }
         ShowFoundInstallation(logonRoute is not null);

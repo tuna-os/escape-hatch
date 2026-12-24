@@ -1,7 +1,15 @@
+using System.Globalization;
 using System.Text.Json;
 using Wootc.Shell.Engine;
 
 namespace Wootc.Shell.Core;
+
+// What install\logon-status.json says (LogonStatus in app/standard_account.go).
+// WrittenAt is null when the file has no usable date.
+public sealed record LogonStatus(string Verdict, bool CanContinue, DateTimeOffset? WrittenAt, string ShellPath)
+{
+    public bool OffersContinue => Verdict == "deployed" && CanContinue;
+}
 
 // The pre-connection route (ADR 0006). When the app opens at logon after a
 // standard-account install, the shell reads install\logon-status.json
@@ -23,10 +31,8 @@ public static class LogonStatusRoute
     public static IEnumerable<string> CandidatePaths(IEnumerable<string> fixedDriveRoots) =>
         fixedDriveRoots.Select(root => Path.Combine(root, "wootc", "install", FileName));
 
-    // The startup snapshot for the Continue screen, or null when the file is
-    // malformed or says anything but "Continue is offered after a deployed
-    // install". Null means: take today's flow (Check this PC).
-    public static StartupSnapshot? Parse(string? json)
+    // The status in the file, or null when the file is malformed.
+    public static LogonStatus? ParseStatus(string? json)
     {
         if (string.IsNullOrWhiteSpace(json) || System.Text.Encoding.UTF8.GetByteCount(json) > MaxBytes) return null;
         try
@@ -35,30 +41,46 @@ public static class LogonStatusRoute
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object) return null;
             if (!root.TryGetProperty("schemaVersion", out var schema) || schema.ValueKind != JsonValueKind.Number || !schema.TryGetInt32(out int version) || version != 1) return null;
-            if (!root.TryGetProperty("verdict", out var verdict) || verdict.ValueKind != JsonValueKind.String || verdict.GetString() != "deployed") return null;
-            if (!root.TryGetProperty("canContinue", out var canContinue) || canContinue.ValueKind != JsonValueKind.True) return null;
-            return new StartupSnapshot(
-                new InstallStatus { Existing = true },
-                new RecoveryVerdict { Verdict = "deployed", CanContinue = true },
-                new LifecycleState { State = "deployed" });
+            if (!root.TryGetProperty("verdict", out var verdict) || verdict.ValueKind != JsonValueKind.String) return null;
+            bool canContinue = root.TryGetProperty("canContinue", out var offered) && offered.ValueKind == JsonValueKind.True;
+            DateTimeOffset? writtenAt = root.TryGetProperty("writtenAt", out var written) && written.ValueKind == JsonValueKind.String &&
+                DateTimeOffset.TryParse(written.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var date) ? date : null;
+            string shellPath = root.TryGetProperty("shellPath", out var shell) && shell.ValueKind == JsonValueKind.String ? shell.GetString()! : "";
+            return new LogonStatus(verdict.GetString()!, canContinue, writtenAt, shellPath);
         }
         catch (JsonException) { return null; }
     }
 
-    // Reads the first readable candidate. Any failure to read is "no route".
-    public static StartupSnapshot? Read(IEnumerable<string> candidatePaths, Func<string, string?> readFile)
+    // The startup snapshot for the Continue screen, or null when the file is
+    // malformed or says anything but "Continue is offered after a deployed
+    // install". Null means: take today's flow (Check this PC).
+    public static StartupSnapshot? Parse(string? json) => ParseStatus(json) is { OffersContinue: true }
+        ? new StartupSnapshot(
+            new InstallStatus { Existing = true },
+            new RecoveryVerdict { Verdict = "deployed", CanContinue = true },
+            new LifecycleState { State = "deployed" })
+        : null;
+
+    // The Continue screen from the one drive that offers it.
+    public static StartupSnapshot? Read(IEnumerable<string> candidatePaths, Func<string, string?> readFile) => ReadOne(candidatePaths, readFile, Parse);
+
+    // The status from the one drive that holds one, whatever it says.
+    public static LogonStatus? ReadStatus(IEnumerable<string> candidatePaths, Func<string, string?> readFile) => ReadOne(candidatePaths, readFile, ParseStatus);
+
+    // Reads every candidate. Any failure to read is "no route".
+    private static T? ReadOne<T>(IEnumerable<string> candidatePaths, Func<string, string?> readFile, Func<string?, T?> parse) where T : class
     {
-        StartupSnapshot? found = null;
+        T? found = null;
         foreach (string path in candidatePaths)
         {
             string? text;
             try { text = readFile(path); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException) { continue; }
-            var snapshot = Parse(text);
-            if (snapshot is null) continue;
+            var parsed = parse(text);
+            if (parsed is null) continue;
             // Two drives claiming a status is ambiguous: take today's flow.
             if (found is not null) return null;
-            found = snapshot;
+            found = parsed;
         }
         return found;
     }

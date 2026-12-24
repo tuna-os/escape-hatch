@@ -19,7 +19,7 @@ type logonFixture struct {
 	opened     []string
 	records    []LogonOpenRecord
 	slept      time.Duration
-	// armedNow answers the read in the wait loop, after the time slept.
+	// armedNow answers every read after the first one, after the time slept.
 	armedNow func(slept time.Duration) (ArmedState, error)
 }
 
@@ -45,8 +45,14 @@ func (f *logonFixture) run(t *testing.T) (string, error) {
 	t.Helper()
 	boot := time.Date(2026, 12, 17, 9, 0, 0, 0, time.UTC)
 	clock := boot.Add(30 * time.Second)
+	reads := 0
 	env := logonEnv{
-		readArmed: func() (ArmedState, error) { return f.armed, f.armedErr },
+		readArmed: func() (ArmedState, error) {
+			if reads++; reads > 1 && f.armedNow != nil {
+				return f.armedNow(f.slept)
+			}
+			return f.armed, f.armedErr
+		},
 		readVerdict: func() (RecoveryVerdict, time.Time, error) {
 			return f.verdict, f.written, f.verdictErr
 		},
@@ -66,9 +72,6 @@ func (f *logonFixture) run(t *testing.T) (string, error) {
 			f.records = append(f.records, r)
 			return nil
 		},
-	}
-	if f.armedNow != nil {
-		env.readArmedNow = func() (ArmedState, error) { return f.armedNow(f.slept) }
 	}
 	return openAppForFirstBoot(env)
 }

@@ -512,11 +512,12 @@ func configureBCD(cfg InstallConfig, changed func(string)) error {
 
 	// 3. Register the recovery tasks BEFORE the first BCD write, so a power
 	// cut from here on is rolled back by `recover --startup` on the next
-	// Windows start (bootTxnStartupAction). A task conflict or an
-	// unobservable registration is fatal: continuing would create a boot
-	// chain with no trusted recovery guard.
+	// Windows start (bootTxnStartupAction). A conflict or an unobservable
+	// registration of a recovery task is fatal: continuing would create a
+	// boot chain with no trusted recovery guard. The logon-open task guards
+	// nothing, so its failure is only reported (registerTaskSet).
 	changed(HostChangeStartupEntry)
-	if err := registerRecoveryTasks(installExe); err != nil {
+	if err := registerRecoveryTasks(installExe, armed); err != nil {
 		_ = unregisterRecoveryTasks()
 		return fmt.Errorf("registering recovery tasks before boot transaction: %w", err)
 	}

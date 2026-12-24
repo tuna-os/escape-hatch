@@ -61,6 +61,7 @@ func logonStatusPath() string {
 // LogonStatus is what a standard account may read after an install. It holds
 // no secret and nothing that grants control: the verdict word, whether
 // Continue is offered, when it was written and which installed app to open.
+// The app reads it at logon (LogonContinue.cs); no engine code does.
 type LogonStatus struct {
 	SchemaVersion int    `json:"schemaVersion"`
 	Verdict       string `json:"verdict"`
@@ -85,21 +86,6 @@ func logonStatusFor(armed ArmedState, verdict RecoveryVerdict, now time.Time) (L
 		ShellPath:     armed.ShellPath,
 		ShellHash:     armed.ShellHash,
 	}, true
-}
-
-// logonInputsFromStatus turns the status into the inputs of the logon
-// decision (openAppForFirstBoot), so a standard account takes exactly the
-// same decision as an administrator's elevated logon task.
-func logonInputsFromStatus(status LogonStatus) (ArmedState, RecoveryVerdict, time.Time, error) {
-	if status.SchemaVersion != 1 {
-		return ArmedState{}, RecoveryVerdict{}, time.Time{}, fmt.Errorf("logon status has unsupported schema %d", status.SchemaVersion)
-	}
-	written, err := time.Parse(time.RFC3339Nano, status.WrittenAt)
-	if err != nil {
-		return ArmedState{}, RecoveryVerdict{}, time.Time{}, fmt.Errorf("logon status has an invalid date: %w", err)
-	}
-	return ArmedState{ShellPath: status.ShellPath, ShellHash: status.ShellHash},
-		RecoveryVerdict{Verdict: status.Verdict, CanContinue: status.CanContinue}, written, nil
 }
 
 // perUserCollection says which install steps that read one account's own
