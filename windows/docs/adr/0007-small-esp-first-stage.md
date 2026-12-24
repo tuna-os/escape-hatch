@@ -1,7 +1,7 @@
 # ADR 0007 — A small startup stage for a small EFI system partition
 
 - **Date:** 2026-12-24
-- **Status:** Proposed, unproven. Slices (a) and (b1) of section 8 are implemented: the deployer build makes the small initramfs with its boot logic (`payload/deployer/stage1-init.sh`), and CI reports its size. That logic is **unproven**: it has only run in unit tests and has not booted. No boot entry uses the image. Issue: [#715](https://github.com/tuna-os/escape-hatch/issues/715).
+- **Status:** Proposed, unproven. Slices (a), (b1) and (b2.1) of section 8 are implemented: the deployer build makes the small initramfs with its boot logic (`payload/deployer/stage1-init.sh`), CI reports its size, and `wootc-cfs-boot sync` can write menu entries that use it. The logic and the writer are **unproven**: they have only run in unit tests and nothing has booted. The writer is off: nothing sets its switch or puts the image on the ESP. Issue: [#715](https://github.com/tuna-os/escape-hatch/issues/715).
 - **Scope:** Composefs images that boot through the signed GRUB chain, and the deployer. Out of scope: ostree images, whose initramfs the deployer builds anew, and the systemd-boot chain, which has its own files on the EFI system partition (ESP).
 
 Paths are relative to `windows/`. "Today" means the code on the date above.
@@ -86,7 +86,7 @@ wootc.stage.initrd=<path>,<size>,<sha256>
 - `<path>` starts with `/` and is relative to the root of the Windows volume. It holds only `A-Z a-z 0-9 . _ + - /`, with no `..` part.
 - `<size>` is the size in bytes, in decimal, above zero. `<sha256>` is 64 lower-case hex digits.
 - `wootc.stage.initrd=` repeats once for each initrd of the entry. The stage unpacks the overlay first, then the initrds in the order given.
-- `wootc.stage.mem=` is the peak for the copies, the decompressed archives and the unpacked tree. The stage compares it with `MemAvailable`, refuses a value below the sum of the sizes, and uses it as the size limit of its two tmpfs. The value is **to be measured**; the stage holds no number of its own.
+- `wootc.stage.mem=` is the peak for the copies, the decompressed archives and the unpacked tree. The stage compares it with `MemAvailable`, refuses a value below the sum of the sizes, and uses it as the size limit of its two tmpfs. The stage holds no number of its own. The writer uses an **estimate that has not been measured**: the sum of the stored sizes plus twice the sum of the decompressed sizes. The decompressed size of a file is its leading uncompressed cpio archives as stored, plus what the compressed rest expands to.
 - x86 limits the command line to 2047 characters. The wiring must check this.
 - `bootc` copies the booted entry's options into each new entry. `wootc-cfs-boot` must drop `wootc.stage.*` from them and write new ones, or a new entry names old files and hashes.
 
@@ -129,9 +129,17 @@ Each slice is one pull request. Each is off by default until slice (e).
 |---|---|---|
 | (a), implemented | Build the small initramfs in the deployer build (`payload/deployer/Containerfile`, module `payload/deployer/stage1-module-setup.sh`). Nothing uses it. | CI builds it, checks its required contents and reports its size. Section 7 has the number. |
 | (b1), implemented, unproven | The boot logic of the stage, inside the stage image (`payload/deployer/stage1-init.sh`, installed as `/init`). Nothing uses it. | Unit tests pass with the outside commands stubbed (`tests/unit/stage1-init.bats`). It has not booted. |
-| (b2) | Phase 2 composefs through the stage, behind an opt-in switch: the writer of the arguments above, the files on NTFS, and the VM run. Decide the open items of section 7. | In a VM with the normal 512 MiB ESP and Secure Boot on: Linux boots, Windows returns with a clean volume, and a changed or missing file stops with the message. The peak memory is recorded. |
+| (b2.1), implemented, unproven, not enabled | The writer of the arguments above and of the files on NTFS, in `wootc-cfs-boot sync` (details below). | Unit tests pass (`tests/unit/stage1-menu.bats`). Nothing has booted. |
+| (b2), remaining | The first-boot entries in `payload/deployer/deploy.sh`. Delivery of the stage image and its ESP claim. Uninstall handling of the files on NTFS. CPU microcode and input for the restart key (section 7). The VM run. | In a VM with the normal 512 MiB ESP and Secure Boot on: Linux boots, Windows returns with a clean volume, and a changed or missing file stops with the message. The peak memory is recorded. |
 | (c) | Phase 1 through the stage, behind the same switch. | In the same VM, the deployer completes an install, and a failed one can be tried again from Windows. |
 | (d) | The E2E with a 200 MiB ESP. | Install, boot, update, rollback and return to Windows pass in one recorded run, and its records were opened. |
 | (e) | Change the preflight sizes (`setupSignedChain`, `phase2Need`) and make the stage the default. | The preflight uses the measured sizes, a PC that is still too small gets the refusal, and the cases of section 6 have tests or are refused. |
+
+### The writer (b2.1)
+
+- **Switch.** `sync` uses the stage for a Phase 2 entry only when its options carry `wootc.stage1=1` and `EFI/wootc/stage1-initramfs.img` is on the ESP. With the switch and no image it warns and writes today's entry. Inherited `wootc.stage.*` words are dropped from every Phase 2 and native entry, with or without the switch. "Replace Windows" knows a stage menu by its `wootc.stage.overlay=` word (`app/linux_graduation.go`).
+- **Files.** `\wootc\stage\overlay-<sha256>.cpio` and `initrd-<sha256>.img` on the mounted Windows volume (`/run/initramfs/wootc-host`). Each is written under a temporary name, flushed, read back and checked before `grub.cfg` changes. A file that no menu entry names is deleted after the new menu is on the ESP.
+- **Failure.** An unmounted or full volume, a failed check, an archive that cannot be measured or a command line over 2047 characters is handled as an initrd that does not fit is today: for the default entry the menu stays unchanged; a rollback entry is left out, with the reason.
+- **Not covered.** The native entries of "Replace Windows" still use the files on the ESP, so that step can still run out of ESP space. There is no own-kernel entry when the default entry uses the stage.
 
 If (a), (b1) or (b2) shows that `S`, the memory cost or the switch of PID 1 is not acceptable, stop and change this record before the next slice.
