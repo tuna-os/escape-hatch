@@ -785,6 +785,31 @@
           "imageRef": "ghcr.io/razorfinos-org/razorfin-dx:stable"
         }
       }
+    },
+    {
+      "id": "aerinite",
+      "name": "Aerinite",
+      "description": "A minimal desktop with the Niri scrolling window manager and the Noctalia shell, on Universal Blue.",
+      "emoji": "🐧",
+      "base": "Fedora 45",
+      "desktop": "niri",
+      "desktopName": "Niri",
+      "family": "fedora",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/tedohayer/aerinite:latest",
+          "status": "experimental",
+          "bootloader": "grub2",
+          "mokEnroll": "universalblue",
+          "minDiskGiB": 25
+        },
+        "linux": {
+          "imageRef": "ghcr.io/tedohayer/aerinite:latest"
+        }
+      },
+      "logo": "https://raw.githubusercontent.com/tedohayer/aerinite/4eff712ca2d76b187341f5353af15f42ecd6d22e/assets/aerinite-icon.svg",
+      "color": "#007bd8"
     }
   ]
 }
