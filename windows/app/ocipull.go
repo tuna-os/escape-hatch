@@ -78,9 +78,18 @@ func registryRef(imageRef string) (host, repo, ref string, err error) {
 	return host, rest, ref, nil
 }
 
-// ociHTTPClient makes a pull's client, swappable so tests can reach a
-// local TLS registry.
-var ociHTTPClient = func() *http.Client { return &http.Client{Timeout: 0} }
+// ociHTTPClient makes the client for registry requests, swappable so tests
+// can reach a local TLS registry. It has no time limit of its own.
+//
+// Over HTTP/2, a cancelled request ends only its stream: the next request goes
+// to the same connection, even a dead one. So a connection that sends nothing
+// is pinged, and closed when the ping gets no answer. Both waits together are
+// half of ociStallLimit, so a dead connection is gone before a retry.
+var ociHTTPClient = func() *http.Client {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.HTTP2 = &http.HTTP2Config{SendPingTimeout: ociStallLimit / 4, PingTimeout: ociStallLimit / 4}
+	return &http.Client{Transport: transport}
+}
 
 // blobAttempts is how often one blob is requested in total. blobRetryPause is
 // the wait before the second request; it doubles after that. Tests shorten it.

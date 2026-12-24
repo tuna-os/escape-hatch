@@ -6,12 +6,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -253,9 +255,18 @@ type blobRegistry struct {
 	release chan struct{}
 
 	requests, tokens atomic.Int32
+	srv              *httptest.Server
+	// before, when set, sees every request first.
+	before func(*http.Request)
 }
 
 func newBlobRegistry(t *testing.T) *blobRegistry {
+	t.Helper()
+	return startBlobRegistry(t, false)
+}
+
+// startBlobRegistry is newBlobRegistry with a choice of protocol.
+func startBlobRegistry(t *testing.T, http2 bool) *blobRegistry {
 	t.Helper()
 	digestOf := func(b []byte) string {
 		s := sha256.Sum256(b)
@@ -277,8 +288,11 @@ func newBlobRegistry(t *testing.T) *blobRegistry {
 	}
 	r.total = int64(len(config) + len(r.layer))
 	var srv *httptest.Server
-	srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+	srv = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		token := strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer ")
+		if r.before != nil {
+			r.before(req)
+		}
 		if r.silent != "" && (req.URL.Path == r.silent || r.silent == "/manifests/" && strings.Contains(req.URL.Path, r.silent)) {
 			if r.silentBody {
 				w.WriteHeader(http.StatusOK)
@@ -289,7 +303,7 @@ func newBlobRegistry(t *testing.T) *blobRegistry {
 		}
 		switch {
 		case req.URL.Path == "/v2/":
-			w.Header().Set("Www-Authenticate", `Bearer realm="`+srv.URL+`/token",service="test"`)
+			w.Header().Set("Www-Authenticate", `Bearer realm="https://`+req.Host+`/token",service="test"`)
 			w.WriteHeader(http.StatusUnauthorized)
 		case req.URL.Path == "/token":
 			n := r.tokens.Add(1)
@@ -307,6 +321,9 @@ func newBlobRegistry(t *testing.T) *blobRegistry {
 			r.respond(w, int(n))
 		}
 	}))
+	srv.EnableHTTP2 = http2
+	srv.StartTLS()
+	r.srv = srv
 	t.Cleanup(srv.Close)
 	// Cleanups run last first: Close waits for the handlers.
 	t.Cleanup(func() { close(r.release) })
@@ -655,5 +672,183 @@ func TestBlobDownloadCancelDuringAStall(t *testing.T) {
 	}
 	if r.requests.Load() != 1 || time.Since(start) > 10*time.Second {
 		t.Errorf("layer requested %d times in %s, want once and at once", r.requests.Load(), time.Since(start))
+	}
+}
+
+// silencingProxy forwards TCP connections to a server. silence makes the
+// connections that are open now pass no more bytes in either direction, and
+// leaves them open: a connection that went dead without an error.
+type silencingProxy struct {
+	addr  string
+	mu    sync.Mutex
+	open  []*atomic.Bool
+	conns []net.Conn
+}
+
+func newSilencingProxy(t *testing.T, target string) *silencingProxy {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &silencingProxy{addr: l.Addr().String()}
+	t.Cleanup(func() {
+		l.Close()
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		for _, c := range p.conns {
+			c.Close()
+		}
+	})
+	forward := func(dst, src net.Conn, silent *atomic.Bool) {
+		defer dst.Close()
+		buf := make([]byte, 32<<10)
+		for {
+			n, err := src.Read(buf)
+			if n > 0 && !silent.Load() {
+				if _, werr := dst.Write(buf[:n]); werr != nil {
+					return
+				}
+			}
+			if err != nil {
+				return
+			}
+		}
+	}
+	go func() {
+		for {
+			client, err := l.Accept()
+			if err != nil {
+				return
+			}
+			server, err := net.Dial("tcp", target)
+			if err != nil {
+				client.Close()
+				return
+			}
+			silent := new(atomic.Bool)
+			p.mu.Lock()
+			p.open = append(p.open, silent)
+			p.conns = append(p.conns, client, server)
+			p.mu.Unlock()
+			go forward(server, client, silent)
+			go forward(client, server, silent)
+		}
+	}()
+	return p
+}
+
+func (p *silencingProxy) silence() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, silent := range p.open {
+		silent.Store(true)
+	}
+}
+
+func (p *silencingProxy) connections() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.open)
+}
+
+// newHTTP2BlobRegistry is an HTTP/2 registry behind a silencingProxy, reached
+// with the client that a real pull makes; only the test certificate is added.
+func newHTTP2BlobRegistry(t *testing.T) (*blobRegistry, *silencingProxy) {
+	t.Helper()
+	production := ociHTTPClient
+	r := startBlobRegistry(t, true)
+	proxy := newSilencingProxy(t, r.srv.Listener.Addr().String())
+	r.image = proxy.addr + "/org/img:v1"
+	trusted := r.srv.Client().Transport.(*http.Transport).TLSClientConfig
+	ociHTTPClient = func() *http.Client {
+		client := production()
+		transport, ok := client.Transport.(*http.Transport)
+		if !ok {
+			// The default transport, shared: trust the certificate on a copy.
+			transport = http.DefaultTransport.(*http.Transport).Clone()
+			client.Transport = transport
+		}
+		transport.TLSClientConfig = trusted.Clone()
+		return client
+	}
+	return r, proxy
+}
+
+func TestBlobDownloadLeavesADeadHTTP2Connection(t *testing.T) {
+	for _, where := range []string{"headers", "body"} {
+		t.Run(where, func(t *testing.T) {
+			r, proxy := newHTTP2BlobRegistry(t)
+			shortStallLimit(t, 2*time.Second)
+			r.respond = func(w http.ResponseWriter, n int) {
+				if n == 1 {
+					if where == "body" {
+						w.Header().Set("Content-Length", strconv.Itoa(len(r.layer)))
+						w.Write(r.layer[:len(r.layer)/2])
+						w.(http.Flusher).Flush()
+						time.Sleep(200 * time.Millisecond)
+					}
+					proxy.silence()
+					return
+				}
+				w.Write(r.layer)
+			}
+			done, err := r.pull(t, deadline(t))
+			if err != nil {
+				t.Fatalf("pull: %v", err)
+			}
+			if done != r.total || proxy.connections() != 2 {
+				t.Errorf("progress %d of %d over %d connections, want all over 2", done, r.total, proxy.connections())
+			}
+		})
+	}
+}
+
+func TestTokenAndManifestRequestsLeaveADeadHTTP2Connection(t *testing.T) {
+	for _, path := range []string{"/v2/", "/token", "/manifests/"} {
+		t.Run(strings.Trim(path, "/"), func(t *testing.T) {
+			r, proxy := newHTTP2BlobRegistry(t)
+			shortStallLimit(t, 2*time.Second)
+			var silenced, plain atomic.Bool
+			r.before = func(req *http.Request) {
+				if req.ProtoMajor != 2 {
+					plain.Store(true)
+				}
+				if strings.Contains(req.URL.Path, path) && silenced.CompareAndSwap(false, true) {
+					proxy.silence()
+				}
+			}
+			p := &ociPuller{client: ociHTTPClient(), host: proxy.addr, repo: "org/img"}
+			request := func() error {
+				if err := p.authorize(deadline(t)); err != nil {
+					return err
+				}
+				_, _, err := p.fetchManifest(deadline(t), "v1")
+				return err
+			}
+			if err := request(); err == nil {
+				t.Fatal("the request over the silent connection succeeded")
+			}
+			if err := request(); err != nil {
+				t.Fatalf("the next try over the same client: %v", err)
+			}
+			if plain.Load() || proxy.connections() != 2 {
+				t.Errorf("HTTP/1 used: %v; %d connections, want HTTP/2 and 2", plain.Load(), proxy.connections())
+			}
+		})
+	}
+}
+
+// A size lookup is tried again, so it needs the client that drops a dead
+// connection.
+func TestImageSizeLookupUsesTheRegistryClient(t *testing.T) {
+	saved := ociHTTPClient
+	t.Cleanup(func() { ociHTTPClient = saved })
+	stop := errors.New("stop")
+	ociHTTPClient = func() *http.Client {
+		return &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) { return nil, stop })}
+	}
+	if _, err := imageSizeLookup(deadline(t), "registry.invalid/org/img:v1"); !errors.Is(err, stop) {
+		t.Errorf("err = %v, want the registry client's", err)
 	}
 }
