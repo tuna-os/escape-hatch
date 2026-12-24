@@ -136,6 +136,42 @@ class ReportTest(unittest.TestCase):
         for state in ('missing', 'other-drive', 'blocked', 'not-movable'):
             self.assertIs(can_add('heroic-gog', state=state), False)
 
+    def steps(self, *games):
+        built = report.build_report({'games': list(games)}, None)
+        return {g['title']: g['steps'] for items in built['groups'].values() for g in items}
+
+    def test_each_guided_launcher_has_ordered_steps(self):
+        launchers = ('ea', 'ubisoft', 'battlenet', 'rockstar')
+        anti = [('EasyAntiCheat', 'check')]
+        steps = self.steps(*[entry(name, name) for name in launchers],
+                           *[entry(name, name + ' checked', anti=anti) for name in launchers])
+        for title, listed in steps.items():
+            with self.subTest(title=title):
+                self.assertGreaterEqual(len(listed), 3)
+                self.assertTrue(all(isinstance(step, str) and step for step in listed))
+                self.assertIn('Lutris', listed[0])
+                self.assertIn('/run/wootc/host', ' '.join(listed))
+        self.assertEqual(len({tuple(steps[name]) for name in launchers}), len(launchers))
+
+    def test_other_games_have_no_steps(self):
+        steps = self.steps(
+            *RECORD['games'][:1], entry('gog', 'Witcher'), entry('amazon', 'Amazon'),
+            entry('itch', 'Celeste', sign_in=False), entry('itch', 'Signed'),
+            entry('standalone', 'Mystery', sign_in=False),
+            entry('ea', 'Guess', evidence='guess'), entry('ea', 'Free', sign_in=False),
+            entry('ea', 'Battlefield', anti=[('EA Javelin', 'blocked')]),
+            entry('ubisoft', 'Gone', state='missing'), entry('battlenet', 'Far', state='other-drive'),
+            entry('rockstar', 'Blocked', state='blocked'), entry('rockstar', 'Stuck', state='not-movable'))
+        self.assertEqual(len(steps), 13)
+        self.assertEqual(steps, {title: [] for title in steps})
+
+    def test_text_output_carries_the_steps_below_their_game(self):
+        built = report.build_report({'games': [entry('ubisoft', 'Anno')]}, None)
+        text = report.render(built)
+        position = text.index('Anno')
+        for step in built['groups']['guided'][0]['steps']:
+            position = text.index(step, position)
+
     def test_malformed_records_do_not_crash(self):
         built = report.build_report({'games': [None, 3, {'antiCheat': None}]}, None)
         self.assertEqual(built['total'], 1)

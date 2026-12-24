@@ -197,6 +197,12 @@ The helpers cover these categories:
   read and change the prepared games and their saves, in
   `~/.local/share/wootc/games` only. To take the access back, use Flatseal or run
   `flatpak override --user --nofilesystem=~/.local/share/wootc/games com.heroicgameslauncher.hgl`.
+  For EA, Ubisoft Connect, Battle.net and Rockstar games, the window shows a
+  list of steps below the game. You set up that launcher in Lutris and sign in
+  there. Use of the files on your Windows drive by these launchers is unproven,
+  and the app cannot prepare these games yet. If you do not want to download a
+  game again, you can wait. Never point a launcher at the Windows drive. The
+  steps were not seen in the window on a real installed system.
   The window does not sign in to a store yet. These parts are unproven:
   the window and the password prompt on a real installed system, **Allow Access**
   with the real Heroic Flatpak (it was tested only with a stub), and the start of

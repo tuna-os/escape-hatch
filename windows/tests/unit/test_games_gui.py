@@ -170,6 +170,16 @@ class EngineTest(Fixture):
         self.assertEqual(rows['Celeste']['id'], library.adopt.overlay.game_id(games[0]))
         self.assertIsNone(rows['Celeste']['prepared'])
 
+    def test_the_page_carries_the_steps_of_a_guided_game(self):
+        games = [entry('ea', 'Unravel', sign_in=True), entry('itch', 'Celeste')]
+        self.record(inventory(*games))
+        rows = self.rows()
+        built = library.build_report(inventory(*games), None)
+        self.assertEqual(rows['Unravel']['steps'], built['groups']['guided'][0]['steps'])
+        self.assertTrue(rows['Unravel']['steps'])
+        self.assertEqual(rows['Celeste']['steps'], [])
+        self.assertFalse(rows['Unravel']['canPrepare'])
+
     def test_a_prepared_game_shows_its_values_and_no_button(self):
         game, other = self.movable(), self.movable('Other')
         self.record(inventory(game, other))

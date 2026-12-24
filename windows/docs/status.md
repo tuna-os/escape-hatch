@@ -316,11 +316,13 @@ refuses it for real users. The design is in
   runs found no own-kernel entry: the 512 MiB ESP had 187781120 bytes (179 MiB)
   free, and the space rule asked for more than that. The rule now asks for the
   kernel and 16 MiB. The VM test now uses a 1024 MiB ESP and a full Windows
-  install. Its run 51607343303 failed at the Secure Boot check: Windows said
-  that Secure Boot is on. The test now also mounts a firmware template with
-  Secure Boot off (not run). The boot of this entry is still unproven. No run
-  on an NVIDIA PC exists (not run). Still open: a new run of the VM test, the same with
-  Secure Boot on, the native entries, and the own kernel as the default.
+  install. Its runs 51584202281 and 51607343303 failed at the Secure Boot
+  check: Windows said that Secure Boot was on, so the boot of the entry was not
+  tried. The test now mounts a firmware template with Secure Boot off, and turns
+  Secure Boot off again after the install if it is still on (not run). The boot
+  of this entry is still unproven. No run on an NVIDIA PC exists (not run).
+  Still open: a new run of the VM test, the same with Secure Boot on, the native
+  entries, and the own kernel as the default.
 
 ### BitLocker on C: (#232)
 
@@ -604,7 +606,7 @@ It returns to green when a run passes.
 | Root filesystem: `btrfs` (sealed) | ✅ | green cell on bonito via `wootc.filesystem=btrfs` (2026-08-22); blocked on EL10 kernels whose out-of-tree btrfs kmod is rejected under Secure Boot |
 | Encryption: none | ✅ | |
 | Encryption: `tpm2-luks` | 🟡 | [#33](https://github.com/tuna-os/wootc/issues/33) fixed (`bffd284`, 2026-08-10) — Phase-2 dracut regen works; green cell re-verification pending under the failure-ledger harness |
-| Encryption: `luks-passphrase` | ✅ | [#604](https://github.com/tuna-os/escape-hatch/issues/604): the app hands the passphrase to the deployer. Proven in run [51590315569](https://github.com/tuna-os/escape-hatch/actions/runs/51590315569) on main (2026-12-24), for `ghcr.io/tuna-os/yellowfin:gnome` in a hosted VM with BitLocker off (C: plaintext). After a GUI install, Phase 2 asked for the disk passphrase, booted, and had its root on a LUKS mapping inside `root.disk`. The run's picture of the passphrase prompt was opened. The cell is `luks_passphrase=true` with `gui_install=true` in `windows-e2e-nightly.yml` (`run-e2e.sh --luks-passphrase`) |
+| Encryption: `luks-passphrase` | ✅ | [#604](https://github.com/tuna-os/escape-hatch/issues/604): the app hands the passphrase to the deployer. Proven in run [51590315569](https://github.com/tuna-os/escape-hatch/actions/runs/51590315569) on main (2026-12-24), for `ghcr.io/tuna-os/yellowfin:gnome` in a hosted VM with BitLocker off (C: plaintext). After a GUI install, Phase 2 asked for the disk passphrase, booted, and had its root on a LUKS mapping inside `root.disk`. The run's picture of the passphrase prompt was opened. Run [51591857823](https://github.com/tuna-os/escape-hatch/actions/runs/51591857823) on `9b3c7a97` (2026-12-24) passed for the same image on Windows 11 Pro, BitLocker off, GUI install. Its `luks-unlock-prompt` picture shows systemd's `Please enter passphrase for disk root:` prompt in Phase 2. The harness typed the passphrase on the VM keyboard, and the system reached its real root. `luks-root.txt` shows the root source `/dev/mapper/root` as a LUKS2 `crypt` node on a partition of the loop device of `root.disk`. BitLocker on and other images are unproven. The cell is `luks_passphrase=true` with `gui_install=true` in `windows-e2e-nightly.yml` (`run-e2e.sh --luks-passphrase`) |
 | BitLocker FDE (unencrypted-volume path) | ✅ | refusal path green 2026-08-22; full install path is the v0.3.0-beta gate — [#34](https://github.com/tuna-os/wootc/issues/34). Setup carves unencrypted volume E: for `root.disk` while C: stays encrypted |
 | 200 MiB EFI partition: an image that cannot fit is refused | ⚪ | [#715](https://github.com/tuna-os/escape-hatch/issues/715): the app refuses a composefs image whose startup files do not fit on the EFI partition. **Unproven**: the records of `windows-e2e-nightly.yml` run 51584212503 on main were opened, and all four required results passed. They show that on a 200 MiB ESP (209715200 bytes, 169543680 bytes free) the engine refused `ghcr.io/projectbluefin/dakota:stable`, which needs 285 MiB there with 161 MiB available. No new `root.disk`, ESP file or boot entry appeared. The only screenshot of the run is all black, so no picture supports the claim yet. It counts as proven only when a run has a picture that was opened and shows the refusal or its state. To run it, dispatch `windows-e2e-nightly.yml` with `image=ghcr.io/projectbluefin/dakota:stable`, `gui_install=true`, `small_esp_refusal=true` and `use_base_image=false` (`run-e2e.sh --small-esp-refusal`). Such an image still cannot be installed on that PC |
 | Secure Boot `db`: 2011 / 2023 / both / none | ⚪ | harness cells landed for [#322](https://github.com/tuna-os/wootc/issues/322) (`firmware_db=` in `tests/e2e/matrix.tsv`). The VM firmware gets each `db`, and Windows reads it back before the run. 2011, 2023 and both must boot the dual-signed shim. The none cell has no third-party CA, so the app must refuse with nothing written. No hosted run yet |

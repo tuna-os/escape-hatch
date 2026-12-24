@@ -152,11 +152,12 @@ free, and the space rule of `wootc-cfs-boot` asked for more than that. The rule
 now asks for the kernel and 16 MiB. The test now uses a 1024 MiB ESP and a full
 Windows install.
 
-Run 51607343303 on main failed at the Secure Boot check: Windows said that
-Secure Boot is on. The likely cause is that the full Windows install replaced
-the seeded vars file (not proven). The harness now also mounts a template with
-Secure Boot off. No run with that mount exists yet (not run). The boot of the
-entry is still unproven.
+Runs 51584202281 and 51607343303 failed at the Secure Boot check:
+`Confirm-SecureBootUEFI` returned `True`, so the boot of the entry was not tried.
+Run 51584202281 did a full Windows install, and Dockur deletes the vars file
+when it starts one. The harness now mounts a template with Secure Boot off, and
+turns Secure Boot off again after the install if it is still on. No VM run with
+these steps exists (not run). The boot of the entry is still unproven.
 
 - The answer file gives Windows Setup a 1024 MiB EFI partition. The run does not
   use a base image, because that has the 512 MiB partition. Thus it does a full
@@ -170,6 +171,11 @@ entry is still unproven.
   Secure Boot off over that template, read-only. The copy is
   `storage.own-kernel-template.fd`, beside the storage directory. Only an
   own-kernel run adds this compose file.
+- If `Confirm-SecureBootUEFI` does not return `False` after the Windows
+  install, the harness shuts Windows down, stops the VM container, makes the
+  same edit in the same file and starts the VM again. The disk and the boot
+  entries stay. The log has the answer before the edit and after the restart.
+  A failure to stop, edit or start is an infrastructure failure.
 - `Confirm-SecureBootUEFI` in Windows must return `False`, or the run stops.
 - After the first return to Windows, the harness makes the entry the default
   in the wootc menus on the ESP and starts Phase 2 again. If the menu does not
