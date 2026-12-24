@@ -8,6 +8,11 @@ stay in the manifest, and a game that was never adopted is not named there. An
 id that cannot be adopted is refused before anything is written. Without an id,
 every game below is prepared.
 
+An Epic game is prepared only by its id. It is listed under "epic", with the
+"appName" that `legendary import` takes, and never among the sideload entries.
+Its id stays in "epicRequested", so that a run that had to skip the game does
+not forget that the person asked for it.
+
 Reads ~/.config/wootc/bridge-games.json. For each game whose target is
 `heroic-sideload` (itch.io and standalone games) or `heroic-gog` (GOG games are
 DRM-free, so they need no sign-in here; the GOG import is a later stage) and
@@ -26,6 +31,8 @@ Manifest, version 1:
       "winePrefix": "<per-game prefix>",
       "check": ["<anti-cheat that needs a look>", ...],   # empty when none
       "needsExecutable": true|false}],                   # true: the user picks the .exe
+   "epic": [{...an entry..., "appName": "<the launcherId of the inventory>"}],
+   "epicRequested": ["<id of each Epic game that the person asked for>"],
    "skipped": [{"title": "...", "reason": "..."}]}
 
 After `wootc-games-overlay native` the paths are under the game's native/ copy
@@ -51,9 +58,20 @@ TARGETS = ('heroic-sideload', 'heroic-gog')
 CHANGED = 'the game changed on Windows: set the old Linux layer aside with `wootc-games-overlay fresh`'
 
 
+def is_epic(game):
+    return game.get('linuxTarget') == 'heroic-epic'
+
+
 def can_add(game):
-    """True when the game can be adopted by its id: no store sign-in, and it can move."""
-    return game.get('linuxTarget') in TARGETS and bool(overlay.adoptable(game))
+    """True when the game can be adopted by its id: it can move, and it is a
+    sideload, GOG or Epic game."""
+    return (game.get('linuxTarget') in TARGETS or is_epic(game)) and bool(overlay.adoptable(game))
+
+
+def requested_epic(home):
+    """Ids of the Epic games that the person asked for in an earlier run."""
+    requested = (overlay.read_json(home, MANIFEST) or {}).get('epicRequested')
+    return {i for i in (requested if isinstance(requested, list) else []) if isinstance(i, str)}
 
 
 def check_request(home, host, only):
@@ -160,12 +178,28 @@ def adopt(home_path, host, user, account=None, mounter=overlay.system_mount, mou
     home = safety.Home(overlay.account_for(home_path, account))
     try:
         record = overlay.read_json(home, overlay.RECORD) or {}
-        result = {'version': 1, 'entries': [], 'skipped': []}
+        result = {'version': 1, 'entries': [], 'epic': [], 'epicRequested': [], 'skipped': []}
+        requested_before = requested_epic(home)
+        asked = set(requested_before)
+        # A request counts only when it left a layer behind.
+        if only is not None and has_state(home, only) and any(
+                is_epic(g) and overlay.game_id(g) == only for g in record.get('games') or []):
+            asked.add(only)
+        result['epicRequested'] = sorted(asked)
+
+        def add(identifier, game, files, view, prefix):
+            entry = manifest_entry(identifier, game, files, view, prefix)
+            if is_epic(game):
+                result['epic'].append({**entry, 'appName': game.get('launcherId')})
+            else:
+                result['entries'].append(entry)
         for game in record.get('games') or []:
             title = game.get('title')
-            if game.get('linuxTarget') not in TARGETS:
+            if game.get('linuxTarget') not in TARGETS and not is_epic(game):
                 continue
             identifier = overlay.game_id(game)
+            if is_epic(game) and identifier != only and identifier not in requested_before:
+                continue
             state = by_id.get(identifier)
             root = Path(home.path) / overlay.GAMES / identifier
             # Read the saved state: prepare() leaves out a game whose Windows folder is gone.
@@ -184,7 +218,7 @@ def adopt(home_path, host, user, account=None, mounter=overlay.system_mount, mou
             if overlay.native_ready(home, f'{overlay.GAMES}/{identifier}', saved):
                 # Native copy made: the launcher uses it and the overlay is no longer mounted.
                 native = root / 'native'
-                result['entries'].append(manifest_entry(identifier, game, native, native, root / 'prefix'))
+                add(identifier, game, native, native, root / 'prefix')
                 continue
             lower, reason = overlay.game_lower(host, game)
             if lower is None:
@@ -212,10 +246,10 @@ def adopt(home_path, host, user, account=None, mounter=overlay.system_mount, mou
                 result['skipped'].append({'id': identifier, 'title': title, 'reason': 'the Linux layer for this game '
                                           'could not be mounted (needs root and overlayfs on /run/wootc/host)'})
                 continue
-            result['entries'].append(manifest_entry(identifier, game, lower, merged, root / 'prefix'))
+            add(identifier, game, lower, merged, root / 'prefix')
         reason = None
         requested = [s for s in result['skipped'] if s.pop('id') == only]
-        if only is not None and only not in {entry['id'] for entry in result['entries']}:
+        if only is not None and only not in {entry['id'] for entry in result['entries'] + result['epic']}:
             # The requested game is the only one that prepare() looked at.
             why = [p.get('error') or p.get('reason') for p in prepared['failed'] + prepared['skipped']]
             why += [s['reason'] for s in requested]
