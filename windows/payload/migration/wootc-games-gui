@@ -5,7 +5,9 @@
 # needs no store sign-in, and an Epic or Amazon game, has a Prepare button. After a confirmation it runs
 # `wootc-games-adopt <user> <id>` for that one game through pkexec. The page then
 # shows the values to add the game in Heroic by hand, or, for a store game, the
-# prefix folder to set in Heroic after the import. This process runs as the
+# prefix folder to set in Heroic after the import. A prepared GOG game also shows
+# optional steps for Heroic's own Import Game; there is no GOG import command.
+# This process runs as the
 # normal user. It does more only when the person asks for it: it sets the user's
 # Flatpak override that lets Heroic open the folder of the prepared games, it
 # starts Heroic so that the person signs in to the store there, and it runs
@@ -156,6 +158,26 @@ class GamesEngine:
                 "instruction": instruction, "values": values}
 
     @staticmethod
+    def _gog_import(entry):
+        """The optional way to add a prepared GOG game, for a person who signs in:
+        Heroic's own Import Game. The menu names are unproven. None when the
+        folder is on the Windows drive: Heroic must never get that one."""
+        folder = entry["gameFolder"]
+        real = os.path.realpath(folder)
+        if any(real == view or real.startswith(view + "/") for view in WINDOWS_VIEWS):
+            return None
+        return {"title": _("Or import it, if you sign in to GOG"),
+                "instruction": _("Optional. Use these steps instead of adding the game by hand: use one "
+                                 "of the two ways, not both."),
+                "steps": [_("Sign in to GOG in Heroic."),
+                          _("Open the game in your Heroic library."),
+                          _("Choose Import Game."),
+                          _("Select the prepared game folder that is shown below."),
+                          _("Set the Wine prefix of the game to the prefix folder that is shown below, "
+                            "before you start it.")],
+                "values": [(_("Game folder"), folder), (_("Prefix folder"), entry["winePrefix"])]}
+
+    @staticmethod
     def confirmation(game):
         """(heading, body) of the question before a game is prepared."""
         body = [
@@ -270,10 +292,7 @@ class GamesEngine:
                    for game in games if game["store"] == store]
         if store not in page["signIn"] and not imports:
             return None
-        try:
-            installed = self._flatpak("info", HEROIC).returncode == 0
-        except (OSError, subprocess.SubprocessError):
-            installed = False
+        installed = self._heroic_installed()
         if installed:
             detail = _("Sign in to {store} in Heroic. Then prepare an {store} game here and import it.")
         else:
@@ -284,9 +303,30 @@ class GamesEngine:
                 "canSignIn": installed and store in page["signIn"],
                 "imports": imports if installed else []}
 
+    def _heroic_installed(self):
+        try:
+            return self._flatpak("info", HEROIC).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            return False
+
+    def gog_row(self, page):
+        """The optional GOG sign-in, or None when the page has no GOG game that can
+        be added or is prepared. There is no import command for GOG. Like
+        store_row, not for the main thread."""
+        if not page["gog"]:
+            return None
+        installed = self._heroic_installed()
+        if installed:
+            detail = _("Signing in to GOG in Heroic is optional. It is only needed for updates, cloud "
+                       "saves and Heroic's Import Game.")
+        else:
+            detail = _("Heroic is not installed as a Flatpak, so there is no GOG sign-in here. Install "
+                       "Heroic, then open this window again.")
+        return {"store": "gog", "title": "GOG", "detail": detail, "canSignIn": installed, "imports": []}
+
     def store_rows(self, page):
         """{store: its row or None}. As store_row, not for the main thread."""
-        return {store: self.store_row(page, store) for store in STORES}
+        return {**{store: self.store_row(page, store) for store in STORES}, "gog": self.gog_row(page)}
 
     def start_heroic(self):
         """Start Heroic as the normal user; the person signs in there."""
@@ -435,7 +475,8 @@ class GamesEngine:
             message = _("The list of your Windows games could not be read. This does not mean that "
                         "you have no games. Try again later.")
         return {"state": state, "title": title, "message": message, "detail": detail,
-                "incomplete": None, "groups": [], "space": [], "saves": None, "signIn": []}
+                "incomplete": None, "groups": [], "space": [], "saves": None, "signIn": [],
+                "gog": False}
 
     @classmethod
     def _from_report(cls, report, prepared, stores):
@@ -452,8 +493,10 @@ class GamesEngine:
                 "antiCheat": name == "check",
                 "steps": list(game["steps"]),
                 "prepared": (cls._store_values(game["title"], imports[game["id"]][1]) if game["id"] in imports else
-                             cls._heroic_values(game["title"], prepared[game["id"]]) if game["id"] in prepared
-                             else None),
+                             None if game["id"] not in prepared else
+                             {**cls._heroic_values(game["title"], prepared[game["id"]]),
+                              "import": (cls._gog_import(prepared[game["id"]]) if game["launcher"] == "gog"
+                                         else None)}),
                 "detail": f"{game['launcherName']} · {game['sizeText']}\n{game['reason']}",
             } for game in games],
         } for name, games in report["groups"].items()]
@@ -468,7 +511,9 @@ class GamesEngine:
                 # By the game, not by its group: anti-cheat puts a store game in "check".
                 "signIn": [store for store in STORES if any(
                     game["launcher"] == store and (game["canAdd"] is True or game["id"] in imports)
-                    for games in report["groups"].values() for game in games)]}
+                    for games in report["groups"].values() for game in games)],
+                "gog": any(game["launcher"] == "gog" and (game["canAdd"] is True or game["id"] in prepared)
+                           for games in report["groups"].values() for game in games)}
         if not groups:
             page.update(state="empty", title=_("No Games Found"), message=report["emptyNote"])
             return page
@@ -579,12 +624,21 @@ def build_gui():
                         title=game["title"], number=number), step))
                 if game["prepared"]:
                     group.add(self._row(game["prepared"]["title"], game["prepared"]["instruction"]))
-                    for name, value in game["prepared"]["values"]:
-                        value_row = self._row(name, value, selectable=True)
-                        value_row.add_css_class("property")
-                        group.add(value_row)
+                    self._values(group, game["prepared"]["values"])
+                    if steps := game["prepared"].get("import"):
+                        group.add(self._row(steps["title"], steps["instruction"]))
+                        for number, step in enumerate(steps["steps"], 1):
+                            group.add(self._row(_("{title}: import step {number}").format(
+                                title=game["title"], number=number), step))
+                        self._values(group, steps["values"])
             self.body.append(group)
             return rows
+
+        def _values(self, group, values):
+            for name, value in values:
+                row = self._row(name, value, selectable=True)
+                row.add_css_class("property")
+                group.add(row)
 
         def ask(self, button, game):
             heading, body = engine.confirmation(game)
@@ -663,11 +717,11 @@ def build_gui():
                 if row is None:
                     continue
                 group = Adw.PreferencesGroup(title=row["title"])
-                sign_in = self._row(_("Sign in"), row["detail"])
+                sign_in = self._row(_("Sign in (optional)") if store == "gog" else _("Sign in"), row["detail"])
                 group.add(sign_in)
                 if row["canSignIn"]:
                     self._suffix(sign_in, _("Open Heroic"), _("Open Heroic to sign in to {store}").format(
-                        store=STORES[store]["name"]), self.open_heroic)
+                        store="GOG" if store == "gog" else STORES[store]["name"]), self.open_heroic)
                 for game in row["imports"]:
                     widget = self._row(game["title"], _("Prepared. It can be imported into Heroic."))
                     group.add(widget)
@@ -761,7 +815,7 @@ def build_gui():
             self.heroic = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, visible=False)  # show_heroic() fills it
             self.body.append(self.heroic)
             self.stores = {store: Gtk.Box(orientation=Gtk.Orientation.VERTICAL, visible=False)  # show_stores()
-                           for store in STORES}
+                           for store in (*STORES, "gog")}
             for box in self.stores.values():
                 self.body.append(box)
             for group in page["groups"]:

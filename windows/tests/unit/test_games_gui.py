@@ -407,6 +407,105 @@ esac
             self.assertIn(word, body)
 
 
+class GogTest(Fixture):
+    """The optional GOG sign-in and Heroic's Import Game, against a stub `flatpak`."""
+
+    engine = HeroicAccessTest.engine
+    calls = HeroicAccessTest.calls
+
+    def setUp(self):
+        super().setUp()
+        self.log = self.base / 'flatpak.log'
+        self.override = self.base / 'override'
+        self.override.write_text('')
+
+    def gog(self, title='Witcher', **extra):
+        return {**entry('gog', title, sign_in=True, **extra), 'linuxTarget': 'heroic-gog',
+                'path': '/run/wootc/host/' + title}
+
+    def shown(self, **changes):
+        """The prepared values of the only game, with a manifest entry that has these changes."""
+        game = self.gog()
+        (self.home / '.config/wootc').mkdir(parents=True, exist_ok=True)
+        (self.home / '.config/wootc/bridge-games.json').write_text(json.dumps(inventory(game)))
+        self.manifest({'entries': [self.prepared(game, **changes)]})
+        return self.page()['groups'][0]['games'][0]['prepared']
+
+    def row(self, **changes):
+        engine = self.engine(**changes)
+        return engine.store_rows(engine.page()).get('gog')
+
+    def test_a_game_that_can_be_added_has_a_row_with_open_heroic_and_no_import(self):
+        for anti in ((), (('EasyAntiCheat', 'check'),)):
+            with self.subTest(anti=anti):
+                (self.home / '.config/wootc').mkdir(parents=True, exist_ok=True)
+                (self.home / '.config/wootc/bridge-games.json').write_text(
+                    json.dumps(inventory(self.gog(anti=anti))))
+                row = self.row()
+                self.assertEqual((row['title'], row['canSignIn'], row['imports']), ('GOG', True, []))
+                for word in ('optional', 'updates', 'cloud saves', 'Import Game'):
+                    self.assertIn(word, row['detail'])
+
+    def test_a_prepared_game_has_the_row_and_no_import(self):
+        self.shown()
+        row = self.row()
+        self.assertEqual((row['canSignIn'], row['imports']), (True, []))
+
+    def test_without_heroic_the_row_says_so_and_has_no_button(self):
+        self.record(inventory(self.gog()))
+        installed, missing = self.row(), self.row(info='exit 1')
+        self.assertEqual((missing['canSignIn'], missing['imports']), (False, []))
+        self.assertIn('not installed', missing['detail'])
+        self.assertNotEqual(missing['detail'], installed['detail'])
+
+    def test_no_row_and_no_command_without_a_gog_game_that_can_be_added(self):
+        self.record(inventory(self.movable(), self.gog(anti=(('Vanguard', 'blocked'),))))
+        self.assertIsNone(self.row())
+        self.assertEqual(self.calls(), [])
+
+    def test_the_optional_steps_use_the_prepared_folders(self):
+        root = f'{self.home}/.local/share/wootc/games/witcher'
+        for folder in (root + '/merged', root + '/native'):
+            with self.subTest(folder=folder):
+                shown = self.shown(gameFolder=folder, winePrefix=root + '/prefix')
+                # The add-by-hand values stay as they were.
+                self.assertEqual([value for _label, value in shown['values']],
+                                 ['/g/merged/Game.exe', root + '/prefix', '-x "a b"'])
+                steps = shown['import']
+                self.assertEqual([value for _label, value in steps['values']], [folder, root + '/prefix'])
+                for word in ('Optional', 'not both'):
+                    self.assertIn(word, steps['instruction'])
+                self.assertEqual(len(steps['steps']), 5)
+                for step, word in zip(steps['steps'], ('GOG', 'library', 'Import Game', 'game folder',
+                                                       'Wine prefix')):
+                    self.assertIn(word, step)
+
+    def test_the_optional_steps_never_name_the_windows_drive(self):
+        for folder in ('/run/wootc/host', '/run/wootc/host/Witcher', '/run/wootc/bitlk-tmp/Witcher',
+                       '/g/../run/wootc/host/Witcher'):
+            with self.subTest(folder=folder):
+                self.assertIsNone(self.shown(gameFolder=folder)['import'])
+
+    def test_other_games_have_no_import_steps(self):
+        game = self.movable()
+        self.record(inventory(game))
+        self.manifest({'entries': [self.prepared(game)]})
+        self.assertIsNone(self.page()['groups'][0]['games'][0]['prepared'].get('import'))
+
+    def test_the_epic_and_amazon_rows_are_unchanged(self):
+        stores = [{**entry(name, name, sign_in=True), 'linuxTarget': 'heroic-' + name,
+                   'path': '/run/wootc/host/' + name} for name in ('epic', 'amazon')]
+        self.record(inventory(*stores, self.gog()))
+        engine = self.engine()
+        page = engine.page()
+        rows = engine.store_rows(page)
+        self.assertEqual(list(rows), ['epic', 'amazon', 'gog'])
+        for name in ('epic', 'amazon'):
+            self.assertEqual(rows[name], engine.store_row(page, name))
+            self.assertEqual((rows[name]['canSignIn'], rows[name]['imports']), (True, []))
+        self.assertEqual(page['signIn'], ['epic', 'amazon'])
+
+
 class EpicTest(Fixture):
     """Sign-in and import of an Epic game, against a stub `flatpak`.
     AmazonTest runs the same cases with an Amazon game."""
