@@ -9,6 +9,10 @@ import results
 LIMIT = 65536
 
 
+class Rejected(ValueError):
+    """A rejection with a fixed code, which layer-evidence.sh may publish."""
+
+
 def unique(pairs):
     result = {}
     for key, value in pairs:
@@ -59,33 +63,36 @@ def validated_handoff(ledger, run, route, marker):
               and row.get('domain') == 'infrastructure'
               and row.get('assertionId') == 'layer-fixture-reset']
     if not resets:
-        raise ValueError('no current-run fixture reset')
+        raise Rejected('no-current-handoff')
     if route == 'oem' and marker == run:
         assertion, domain = 'layer-windows-oem', 'product'
     elif route == 'gui' and marker == '':
         assertion, domain = 'gui-install', 'product'
+    elif route == 'engine' and marker == '':
+        # The engine-install lane opens no app window (lib/engine-install.sh).
+        assertion, domain = 'engine-install-armed', 'product'
     else:
-        raise ValueError('invalid handoff authority')
+        raise Rejected('no-current-handoff')
     if not any(row.get('kind') == 'assertion' and row.get('domain') == domain
                and row.get('assertionId') == assertion
                and row['sequence'] > max(resets) for row in rows):
-        raise ValueError('no current-run authenticated handoff')
+        raise Rejected('no-current-handoff')
 
 
 def validate_deployer(ledger, run, route, marker, image, not_before, started, state):
     validated_handoff(ledger, run, route, marker)
     if not image or started.get('image') != image:
-        raise ValueError('deployer image does not match')
+        raise Rejected('image-mismatch')
     began = timestamp(started.get('startedAt'))
     updated = timestamp(state.get('updatedAt'))
     earliest = timestamp(not_before)
     now = datetime.datetime.now(datetime.timezone.utc)
     if not earliest <= began <= updated <= now:
-        raise ValueError('deployer evidence is stale or clock order is unknown')
+        raise Rejected('stale-or-misordered-time')
     if state.get('updatedBy') != 'wootc-deployer':
-        raise ValueError('lifecycle writer is not the deployer')
+        raise Rejected('wrong-lifecycle-writer')
     if state.get('state') not in {'deploying', 'deployed', 'failed'}:
-        raise ValueError('no deployer lifecycle observation')
+        raise Rejected('no-lifecycle-state')
     # Even deployed here is not installed-boot/root/user-data proof. That remains
     # the full-cycle assertions and verified first-boot assessment's job.
     return 'deployer-failed' if state['state'] == 'failed' else 'deployer-observed'
@@ -108,8 +115,10 @@ def main():
             raise ValueError('invalid evidence request')
         print(result)
         return 0
-    except (OSError, ValueError, TypeError, KeyError, IndexError):
-        # Never repeat raw guest data, lifecycle errors or source paths.
+    except (OSError, ValueError, TypeError, KeyError, IndexError) as error:
+        # Never repeat raw guest data, lifecycle errors or source paths: only a
+        # Rejected carries text of this file.
+        print(error if isinstance(error, Rejected) else 'evidence-unreadable')
         print('Layer evidence rejected', file=sys.stderr)
         return 2
 

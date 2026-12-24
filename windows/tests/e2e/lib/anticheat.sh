@@ -19,7 +19,7 @@ anticheat_not_observed() {
     warn "check-anticheat was not run: $2"
 }
 
-# The guest's kernel and firmware state, then the check itself.
+# The guest's kernel and firmware state. It only reads, so it can be repeated.
 # shellcheck disable=SC2016  # expanded in the guest
 ANTICHEAT_STATE_SCRIPT='
 printf "kernel=%s\n" "$(uname -r)"
@@ -43,7 +43,12 @@ if v=$(dmesg 2>/dev/null); then
     printf "%s\n" "${v:-no lockdown or Secure Boot line}" | sed "s/^/dmesg: /"
 else
     echo "dmesg: unreadable"
-fi
+fi'
+
+# The check itself, in a call of its own: the agent gives no output of a call
+# that did not finish, so a recipe that hangs must not take the state with it.
+# shellcheck disable=SC2016  # expanded in the guest
+ANTICHEAT_RECIPE_SCRIPT='
 echo "--- ujust check-anticheat ---"
 timeout 240 ujust check-anticheat </dev/null 2>&1
 printf "\nujust_exit=%s\n" "$?"'
@@ -53,13 +58,17 @@ anticheat_plain() {
     tr -d '\r' | sed -E $'s/\x1b(\\[[0-9;]*[A-Za-z]|\\(B)//g'
 }
 
-# anticheat_guest_state — runs the script above; returns the agent's status.
-anticheat_guest_state() {
+# anticheat_guest <seconds> <script> — runs a script in the guest; returns the
+# agent's status.
+anticheat_guest() {
     local out rc=0
-    out=$(WOOTC_QGA_CALL_TIMEOUT=300 qga_call exec /bin/sh -c "$ANTICHEAT_STATE_SCRIPT" 2>/dev/null) || rc=$?
+    out=$(WOOTC_QGA_CALL_TIMEOUT="$1" qga_call exec /bin/sh -c "$2" 2>/dev/null) || rc=$?
     printf '%s\n' "$out" | anticheat_plain
     return "$rc"
 }
+
+anticheat_guest_state() { anticheat_guest 45 "$ANTICHEAT_STATE_SCRIPT"; }
+anticheat_guest_recipe() { anticheat_guest 255 "$ANTICHEAT_RECIPE_SCRIPT"; }
 
 # anticheat_observe <image-ref> [<firstboot-settled>] — runs
 # `ujust check-anticheat` in the booted Phase-2 Linux and keeps the full output
@@ -81,9 +90,13 @@ anticheat_guest_state() {
 # iommu= lists the IOMMUs that the guest kernel uses, or "none" (#734). With
 # "none", the recipe's IOMMU check measured the VM and not the install.
 anticheat_observe() {
-    local image_ref="$1" settled="${2:-}" record="$ARTIFACT_DIR/anticheat.txt" out rc=0 failed verdict=not_observed
+    local image_ref="$1" settled="${2:-}" record="$ARTIFACT_DIR/anticheat.txt" out recipe rc=0 recipe_rc=0 failed verdict=not_observed
     step "Easy Anti-Cheat v2: ujust check-anticheat on the installed system..."
     out=$(anticheat_guest_state) || rc=$?
+    recipe=$(anticheat_guest_recipe) || recipe_rc=$?
+    out+=$'\n'"$recipe"
+    # A result needs both calls.
+    [ "$rc" -ne 0 ] || rc=$recipe_rc
     # The requirement, with the first line of the recipe's explanation.
     failed=$(printf '%s\n' "$out" | awk '
         function flush() { if (name != "") print "anticheat_failed=" name; name = "" }
@@ -203,10 +216,30 @@ anticheat_restart_wait() {
     done
 }
 
+# anticheat_state_after_restart <record>: sets ANTICHEAT_STATE to the guest's
+# state. A call that is lost, or that answers without cmdline=, is written to
+# the record as state_qga_exit= and repeated, at most 3 tries in all. The first
+# lost call also reopens the agent channel. Returns the status of the last
+# call. Sets ANTICHEAT_GUEST_OS=windows and stops when Windows answers instead.
+anticheat_state_after_restart() {
+    local try rc
+    for try in 1 2 3; do
+        rc=0
+        ANTICHEAT_STATE=$(anticheat_guest_state) || rc=$?
+        if [ "$rc" -eq 0 ] && [ -n "$(printf '%s\n' "$ANTICHEAT_STATE" | anticheat_value cmdline)" ]; then return 0; fi
+        echo "state_qga_exit=$rc" >> "$1"
+        if [ "$rc" -ne 0 ] && qga_windows_probe; then ANTICHEAT_GUEST_OS=windows; return "$rc"; fi
+        [ "$try" -lt 3 ] || break
+        if [ "$rc" -ne 0 ] && [ "$try" -eq 1 ]; then qga_reconnect_cycle || true; fi
+        sleep 5
+    done
+    return "$rc"
+}
+
 # The steps of anticheat_set_kargs_observe. Sets its verdict and reason, and
 # writes to its record.
 anticheat_set_kargs_steps() {
-    local settled="$1" reset="$2" first="$ARTIFACT_DIR/anticheat.txt" out rc=0 before next kargs kargs_after cmdline lockdown
+    local settled="$1" reset="$2" first="$ARTIFACT_DIR/anticheat.txt" out rc=0 state_rc=0 before next kargs kargs_after cmdline lockdown
     if [ "$settled" != true ]; then reason="firstboot-not-settled"; return 0; fi
     case "$(tail -n 1 "$first" 2>/dev/null)" in
         anticheat_verdict=all_passed|anticheat_verdict=requirements_failed) ;;
@@ -262,20 +295,34 @@ anticheat_set_kargs_steps() {
         *) reason="no-agent-after-restart"; return 0 ;;
     esac
 
-    out=$(WOOTC_QGA_CALL_TIMEOUT=330 qga_call exec /bin/sh -c "$ANTICHEAT_SETTLE_SCRIPT" 2>/dev/null | anticheat_plain) || true
+    # Each call that is lost from here on leaves its status in the record.
+    rc=0
+    out=$(anticheat_guest 330 "$ANTICHEAT_SETTLE_SCRIPT") || rc=$?
     printf '%s\n' "$out" >> "$record"
+    [ "$rc" -eq 0 ] || echo "settle_qga_exit=$rc" >> "$record"
     kargs_after=$(printf '%s\n' "$out" | anticheat_value rpm_ostree_kargs_after)
-    out=$(anticheat_guest_state) || true
-    printf '%s\n' "$out" >> "$record"
+    anticheat_state_after_restart "$record" || state_rc=$?
+    printf '%s\n' "$ANTICHEAT_STATE" >> "$record"
+    if [ "$ANTICHEAT_GUEST_OS" = windows ]; then reason="windows-answered"; return 0; fi
+    # Not after three lost calls: the recipe's limit is long. Its result is only
+    # recorded; the verdict comes from the state.
+    if [ "$state_rc" -eq 0 ]; then
+        rc=0
+        anticheat_guest_recipe >> "$record" || rc=$?
+        [ "$rc" -eq 0 ] || echo "recipe_qga_exit=$rc" >> "$record"
+    fi
     echo "--- previous boot: wootc-esp-sync, wootc-esp-sync-shutdown, ostree-finalize-staged ---" >> "$record"
-    WOOTC_QGA_CALL_TIMEOUT=60 qga_call exec /bin/sh -c \
+    rc=0
+    anticheat_guest 60 \
         'journalctl -b -1 -o short-monotonic --no-pager -u wootc-esp-sync -u wootc-esp-sync-shutdown -u ostree-finalize-staged 2>&1 | tail -100' \
-        2>/dev/null | anticheat_plain >> "$record" || true
+        >> "$record" || rc=$?
+    [ "$rc" -eq 0 ] || echo "journal_qga_exit=$rc" >> "$record"
 
-    cmdline=$(printf '%s\n' "$out" | anticheat_value cmdline)
-    lockdown=$(printf '%s\n' "$out" | anticheat_value lockdown)
+    if [ "$state_rc" -ne 0 ]; then reason="state-call-failed"; return 0; fi
+    cmdline=$(printf '%s\n' "$ANTICHEAT_STATE" | anticheat_value cmdline)
+    lockdown=$(printf '%s\n' "$ANTICHEAT_STATE" | anticheat_value lockdown)
     if [ -z "$cmdline" ] || [ "$cmdline" = unreadable ]; then
-        reason="state-unreadable"
+        reason="cmdline-unreadable"
     elif ! anticheat_has_karg "$cmdline"; then
         # The boot menu lost it only if the deployment still has it. The value
         # from before the restart cannot say that: finalizing may have failed.
@@ -287,7 +334,7 @@ anticheat_set_kargs_steps() {
             reason="karg-not-in-deployment"
         fi
     elif [ -z "$lockdown" ] || [ "$lockdown" = unreadable ]; then
-        reason="state-unreadable"
+        reason="lockdown-unreadable"
     elif [[ "$lockdown" == *"[integrity]"* ]]; then
         verdict=lockdown_on
     else
