@@ -125,12 +125,28 @@ anticheat_value() {
 
 anticheat_has_karg() { [[ " $1 " == *" $ANTICHEAT_KARG "* ]]; }
 
+# rpm_kargs <key>: the arguments of the default deployment as <key>=. The output
+# of a command that failed is not the arguments: that is "unreadable" too.
 # shellcheck disable=SC2016  # expanded in the guest
-ANTICHEAT_SET_KARGS_SCRIPT='
+ANTICHEAT_RPM_KARGS='
+rpm_kargs() {
+    v=$(timeout 60 rpm-ostree kargs 2>/dev/null) || v=
+    v=$(printf "%s\n" "$v" | tr "\n" " " | sed "s/ *$//")
+    printf "%s=%s\n" "$1" "${v:-unreadable}"
+}'
+
+# shellcheck disable=SC2016  # expanded in the guest
+ANTICHEAT_SET_KARGS_SCRIPT="$ANTICHEAT_RPM_KARGS"'
 printf "y\n" | timeout 240 ujust check-anticheat --set-kargs 2>&1
 printf "\nset_kargs_exit=%s\n" "$?"
-v=$(timeout 60 rpm-ostree kargs 2>/dev/null | tr "\n" " " | sed "s/ *$//")
-printf "rpm_ostree_kargs=%s\n" "${v:-unreadable}"'
+rpm_kargs rpm_ostree_kargs'
+
+# Let the new boot finish: the check and the return to Windows expect that.
+# shellcheck disable=SC2016  # expanded in the guest
+ANTICHEAT_SETTLE_SCRIPT="$ANTICHEAT_RPM_KARGS"'
+v=$(timeout 240 systemctl is-system-running --wait 2>/dev/null)
+printf "system_state=%s\n" "${v:-unreadable}"
+rpm_kargs rpm_ostree_kargs_after'
 
 # Point the one-shot next boot at the entry this boot came from, as
 # wootc-mok-rearm does, and read it back: the next boot is Windows otherwise.
@@ -186,7 +202,7 @@ anticheat_restart_wait() {
 # The steps of anticheat_set_kargs_observe. Sets its verdict and reason, and
 # writes to its record.
 anticheat_set_kargs_steps() {
-    local settled="$1" reset="$2" first="$ARTIFACT_DIR/anticheat.txt" out rc=0 before next kargs cmdline lockdown
+    local settled="$1" reset="$2" first="$ARTIFACT_DIR/anticheat.txt" out rc=0 before next kargs kargs_after cmdline lockdown
     if [ "$settled" != true ]; then reason="firstboot-not-settled"; return 0; fi
     case "$(tail -n 1 "$first" 2>/dev/null)" in
         anticheat_verdict=all_passed|anticheat_verdict=requirements_failed) ;;
@@ -242,17 +258,14 @@ anticheat_set_kargs_steps() {
         *) reason="no-agent-after-restart"; return 0 ;;
     esac
 
-    # Let the boot finish: the check and the return to Windows expect that.
-    # shellcheck disable=SC2016  # expanded in the guest
-    WOOTC_QGA_CALL_TIMEOUT=270 qga_call exec /bin/sh -c '
-printf "system_state=%s\n" "$(timeout 240 systemctl is-system-running --wait 2>/dev/null)"
-printf "rpm_ostree_kargs_after=%s\n" "$(timeout 20 rpm-ostree kargs 2>/dev/null | tr "\n" " ")"' 2>/dev/null \
-        | anticheat_plain >> "$record" || true
+    out=$(WOOTC_QGA_CALL_TIMEOUT=330 qga_call exec /bin/sh -c "$ANTICHEAT_SETTLE_SCRIPT" 2>/dev/null | anticheat_plain) || true
+    printf '%s\n' "$out" >> "$record"
+    kargs_after=$(printf '%s\n' "$out" | anticheat_value rpm_ostree_kargs_after)
     out=$(anticheat_guest_state) || true
     printf '%s\n' "$out" >> "$record"
-    echo "--- previous boot: wootc-esp-sync, wootc-esp-sync-shutdown ---" >> "$record"
+    echo "--- previous boot: wootc-esp-sync, wootc-esp-sync-shutdown, ostree-finalize-staged ---" >> "$record"
     WOOTC_QGA_CALL_TIMEOUT=60 qga_call exec /bin/sh -c \
-        'journalctl -b -1 -o short-monotonic --no-pager -u wootc-esp-sync -u wootc-esp-sync-shutdown 2>&1 | tail -100' \
+        'journalctl -b -1 -o short-monotonic --no-pager -u wootc-esp-sync -u wootc-esp-sync-shutdown -u ostree-finalize-staged 2>&1 | tail -100' \
         2>/dev/null | anticheat_plain >> "$record" || true
 
     cmdline=$(printf '%s\n' "$out" | anticheat_value cmdline)
@@ -260,7 +273,15 @@ printf "rpm_ostree_kargs_after=%s\n" "$(timeout 20 rpm-ostree kargs 2>/dev/null 
     if [ -z "$cmdline" ] || [ "$cmdline" = unreadable ]; then
         reason="state-unreadable"
     elif ! anticheat_has_karg "$cmdline"; then
-        verdict=karg_lost
+        # The boot menu lost it only if the deployment still has it. The value
+        # from before the restart cannot say that: finalizing may have failed.
+        if [ -z "$kargs_after" ] || [ "$kargs_after" = unreadable ]; then
+            reason="kargs-unreadable-after-restart"
+        elif anticheat_has_karg "$kargs_after"; then
+            verdict=karg_lost
+        else
+            reason="karg-not-in-deployment"
+        fi
     elif [ -z "$lockdown" ] || [ "$lockdown" = unreadable ]; then
         reason="state-unreadable"
     elif [[ "$lockdown" == *"[integrity]"* ]]; then
@@ -285,8 +306,8 @@ anticheat_clear_bootnext() {
 # the return to Windows in run-e2e.sh can then fail the run. The last line of the
 # record is set_kargs_verdict=:
 #   lockdown_on   the argument is in /proc/cmdline and [integrity] is active
-#   karg_lost     it is in `rpm-ostree kargs` but not in /proc/cmdline: a
-#                 product bug
+#   karg_lost     after the restart it is in `rpm-ostree kargs` but not in
+#                 /proc/cmdline: a product bug
 #   karg_ignored  it is in /proc/cmdline but integrity is not active
 #   not_observed  no result; the reason= line before it says why
 anticheat_set_kargs_observe() {

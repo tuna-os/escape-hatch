@@ -1190,9 +1190,9 @@ jobs:
           fi
           case "$(tail -n 1 "$kargs_record" 2>/dev/null)" in
             set_kargs_verdict=lockdown_on)
-              echo "::notice title=EAC v2 set-kargs::lockdown_on: the user step turned kernel lockdown on" ;;
+              echo "::notice title=EAC v2 set-kargs::lockdown_on: after the user step, lockdown=integrity is on the kernel command line and integrity mode is active" ;;
             set_kargs_verdict=karg_lost)
-              echo "::warning title=EAC v2 set-kargs::karg_lost: lockdown=integrity is in rpm-ostree kargs but not on the kernel command line (a product bug)" ;;
+              echo "::warning title=EAC v2 set-kargs::karg_lost: after the restart, lockdown=integrity is in rpm-ostree kargs but not on the kernel command line (a product bug)" ;;
             set_kargs_verdict=karg_ignored)
               echo "::warning title=EAC v2 set-kargs::karg_ignored: lockdown=integrity is on the kernel command line but integrity mode is not active" ;;
             *)

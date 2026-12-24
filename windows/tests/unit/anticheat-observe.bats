@@ -222,7 +222,7 @@ kargs_guest() {
     cat > "$T/bin/rpm-ostree" <<'SH'
 #!/bin/sh
 [ "$*" = kargs ] || exit 64
-/bin/cat "$GUEST/kargs"
+/bin/cat "$GUEST/kargs" && [ ! -e "$GUEST/kargs-fails" ]
 SH
     cat > "$T/bin/efibootmgr" <<'SH'
 #!/bin/sh
@@ -271,6 +271,8 @@ SH
     qga_call() {
         [ "$1" = exec ] && [ "$2" = /bin/sh ] && [ "$3" = -c ] || return 99
         [ "$(cat "$GUEST/os")" = linux ] || return 42
+        # An agent that is lost only while the arguments are read again.
+        [[ "$4" != *rpm_ostree_kargs_after* || ! -e "$GUEST/kargs-call-lost" ]] || return 42
         env PATH="$T/bin:$PATH" "${@:2}"
     }
     { result FAIL 'Kernel lockdown integrity mode'; echo '1 of 1 checks failed.'; } > "$UJUST_OUTPUT"
@@ -320,6 +322,31 @@ kargs_verdict() {
     echo 'echo "quiet xlockdown=integrity lockdown=integrity,x" > "$GUEST/cmdline"
           echo "[none] integrity confidentiality" > "$GUEST/lockdown"' >> "$GUEST/on-restart"
     kargs_verdict karg_lost
+    grep -qx 'rpm_ostree_kargs_after=quiet rhgb lockdown=integrity' "$KARGS_RECORD"
+}
+
+@test "set-kargs: an argument that the deployment lost is not karg_lost" {
+    kargs_guest
+    # The changed deployment did not become the default: the menu is right.
+    echo 'echo "quiet rhgb" | tee "$GUEST/kargs" > "$GUEST/cmdline"
+          echo "[none] integrity confidentiality" > "$GUEST/lockdown"' >> "$GUEST/on-restart"
+    kargs_verdict not_observed karg-not-in-deployment
+    grep -qx 'rpm_ostree_kargs=quiet rhgb lockdown=integrity' "$KARGS_RECORD"
+    grep -qx 'rpm_ostree_kargs_after=quiet rhgb' "$KARGS_RECORD"
+}
+
+@test "set-kargs: deployment arguments that cannot be read after the restart are not karg_lost" {
+    local how
+    kargs_guest
+    { cat "$GUEST/on-restart"; echo 'echo "quiet rhgb" > "$GUEST/cmdline"'; } > "$T/lost"
+    # No output, then output from a command that failed, then no agent.
+    for how in 'rm "$GUEST/kargs"' 'touch "$GUEST/kargs-fails"' 'touch "$GUEST/kargs-call-lost"'; do
+        kargs_guest
+        { cat "$T/lost"; echo "$how"; } > "$GUEST/on-restart"
+        kargs_verdict not_observed kargs-unreadable-after-restart
+        rm -f "$GUEST/kargs-fails"
+        [ -e "$GUEST/kargs-call-lost" ] || grep -qx 'rpm_ostree_kargs_after=unreadable' "$KARGS_RECORD"
+    done
 }
 
 @test "set-kargs: an argument that the kernel ignored is karg_ignored" {
@@ -348,6 +375,12 @@ kargs_verdict() {
 
     kargs_guest
     rm "$GUEST/kargs"
+    kargs_verdict not_observed kargs-unreadable
+    [ ! -e "$GUEST/reboots" ]
+
+    # Output of a command that failed is not the arguments.
+    kargs_guest
+    touch "$GUEST/kargs-fails"
     kargs_verdict not_observed kargs-unreadable
     [ ! -e "$GUEST/reboots" ]
 }

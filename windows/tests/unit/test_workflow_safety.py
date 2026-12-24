@@ -283,6 +283,7 @@ class WorkflowSafety(unittest.TestCase):
                 ('set_kargs_verdict=karg_lost\n', 'warning', 'karg_lost'),
                 ('set_kargs_verdict=karg_ignored\n', 'warning', 'karg_ignored'),
                 ('reason=windows-answered\nset_kargs_verdict=not_observed\n', 'warning', 'windows-answered'),
+                ('reason=karg-not-in-deployment\nset_kargs_verdict=not_observed\n', 'warning', 'karg-not-in-deployment'),
                 ('set_kargs_verdict=lockdown_on\ncut off', 'warning', 'not_observed'),
                 (None, 'warning', 'not_observed')):
             with self.subTest(record=record):

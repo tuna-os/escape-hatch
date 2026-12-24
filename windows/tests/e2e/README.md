@@ -270,15 +270,23 @@ sets the arguments, points the next boot at Linux (the next boot is Windows
 otherwise), restarts with a normal shutdown and runs the check again. The record
 is `anticheat-set-kargs.txt`, beside `anticheat.txt` in the artifact and in the
 run's summary. It has the output of the recipe, the arguments, the state after
-the restart, and the `wootc-esp-sync` journal of the boot before it. Its last
-line is `set_kargs_verdict=`, which CI also shows as an annotation:
+the restart, and the `wootc-esp-sync` and `ostree-finalize-staged` journal of
+the boot before it. Its last line is `set_kargs_verdict=`, which CI also shows
+as an annotation:
 
 | Verdict | Meaning |
 |---|---|
-| `lockdown_on` | `lockdown=integrity` is in `/proc/cmdline` and integrity mode is active. The user step works. |
-| `karg_lost` | The argument is in `rpm-ostree kargs` but not in `/proc/cmdline`. This is an Escape Hatch bug: read the journal in the record. |
+| `lockdown_on` | `lockdown=integrity` is in `/proc/cmdline` and integrity mode is active after the user step. |
+| `karg_lost` | After the restart, the argument is in `rpm-ostree kargs` but not in `/proc/cmdline`. This is an Escape Hatch bug: read the journal in the record. |
 | `karg_ignored` | The argument is in `/proc/cmdline`, but integrity mode is not active. |
 | `not_observed` | No result. The `reason=` line says why. |
+
+Two reasons mean that the argument is not in `/proc/cmdline`, but do not show an
+Escape Hatch bug. With `reason=karg-not-in-deployment`, `rpm-ostree kargs` does
+not have the argument after the restart either (`rpm_ostree_kargs_after=`). The
+changed deployment did not become the default, so the boot menu had nothing to
+copy: read the `ostree-finalize-staged` lines. With
+`reason=kargs-unreadable-after-restart`, the guest could not read that value.
 
 The lane takes the step only when the first boot settled and the first check was
 complete with Secure Boot on. It does not restart when the argument was not set.
