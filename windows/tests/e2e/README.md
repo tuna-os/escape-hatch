@@ -182,17 +182,19 @@ still unproven.
 files do not fit on the EFI system partition (ESP). It is off by default. No
 schedule, matrix cell or release gate starts it.
 
-Status: **proven**, for the refusal only. The records of
-`windows-e2e-nightly.yml` run 51584212503 on main show all four required results
-as passed with `ghcr.io/projectbluefin/dakota:stable`:
+Status: **unproven**. The records of `windows-e2e-nightly.yml` run 51584212503
+on main were opened. They show all four required results as passed with
+`ghcr.io/projectbluefin/dakota:stable`:
 
 - ESP size: 209715200 bytes (200 MiB).
 - Free space on the ESP: 169543680 bytes. The engine reported 161 MB available.
 - Space needed: 285 MB, as the engine reported it. Its MB is 1024 x 1024 bytes.
 - No new `root.disk`, ESP file or boot entry. Only the downloaded image is new.
 
-The screenshot of the run is all black, so there is no visual proof. Such an
-image still cannot be installed on that PC.
+The only screenshot of the run is all black, so no picture supports the claim
+yet. The refusal counts as proven only when a run has a picture that was opened
+and shows the refusal or its state. Such an image still cannot be installed on
+that PC.
 
 `WOOTC_E2E_GUI_FRONTEND=native ./run-e2e.sh --gui-install --small-esp-refusal ghcr.io/projectbluefin/dakota:stable`
 
