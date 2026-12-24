@@ -1,0 +1,242 @@
+#!/usr/bin/env bats
+# The opt-in writer of the small startup stage's menu entries in
+# `wootc-cfs-boot sync` (ADR 0007, slice (b2), first part). The Windows volume
+# is a scratch directory and mountpoint(1) is a stub. Nothing here boots.
+
+setup() {
+    REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"
+    CFS="$REPO_ROOT/payload/migration/wootc-cfs-boot"
+    INIT="$REPO_ROOT/payload/deployer/stage1-init.sh"
+    export WOOTC_ESP_OWN="$REPO_ROOT/payload/migration/wootc-esp-own"
+    T="$BATS_TEST_TMPDIR"
+    export WOOTC_SECURE_BOOT_VAR="$T/SecureBoot"
+    BOOT="$T/sysroot/boot"
+    HOST_ESP="$T/windows-esp"
+    export WOOTC_HOST_DIR="$T/host"
+    STAGE_DIR="$WOOTC_HOST_DIR/wootc/stage"
+    mkdir -p "$BOOT/loader/entries" "$HOST_ESP/EFI/wootc" "$WOOTC_HOST_DIR/wootc/disks" "$T/bin"
+    : > "$HOST_ESP/EFI/wootc/wootc-owned.txt"
+    echo kernel > "$HOST_ESP/EFI/wootc/deployer-vmlinuz"
+    echo stage > "$HOST_ESP/EFI/wootc/stage1-initramfs.img"
+    cpio_file "$HOST_ESP/EFI/wootc/phase2-overlay.cpio" overlay
+    A=bootc_composefs-$(printf 'a%.0s' {1..128})
+    B=bootc_composefs-$(printf 'b%.0s' {1..128})
+    stub mountpoint '[[ -z "${NOT_MOUNTED:-}" ]]'
+    PATH="$T/bin:$PATH"
+}
+
+stub() {
+    printf '#!/bin/bash\n%s\n' "$2" > "$T/bin/$1"
+    chmod +x "$T/bin/$1"
+}
+
+# cpio_file <out> <content>: a newc archive of one file and its trailer.
+cpio_file() {
+    python3 -I - "$1" "$2" <<'PY'
+import sys
+def entry(name, data):
+    head = b'070701' + b''.join(b'%08x' % v for v in
+        (0, 0o100644, 0, 0, 1, 0, len(data), 0, 0, 0, 0, len(name) + 1, 0))
+    out = head + name + b'\0'
+    out += b'\0' * (-len(out) % 4) + data
+    return out + b'\0' * (-len(data) % 4)
+with open(sys.argv[1], 'wb') as f:
+    f.write(entry(b'f', sys.argv[2].encode()) + entry(b'TRAILER!!!', b''))
+PY
+}
+
+# entry <dir> <file> [options]: a bootc entry whose initrd is a plain cpio
+# (as microcode is) followed by a gzip stream.
+entry() {
+    local dir="$1" file="$2" extra="${3-wootc.stage1=1}"
+    mkdir -p "$BOOT/$dir"
+    cpio_file "$T/ucode" "ucode"
+    cpio_file "$T/main" "$dir $(printf 'x%.0s' {1..4000})"
+    { cat "$T/ucode"; gzip -nc "$T/main"; } > "$BOOT/$dir/initrd"
+    cat > "$BOOT/loader/entries/$file" <<EOF2
+title Bluefin
+linux /boot/$dir/vmlinuz
+initrd /boot/$dir/initrd
+options root=UUID=1234 rw composefs=${dir#bootc_composefs-} wootc.host_uuid=0123456789ABCDEF loop=/wootc/disks/root.disk $extra
+EOF2
+}
+
+cfs_sync() { bash "$CFS" sync --boot "$BOOT" --esp "$HOST_ESP" "$@"; }
+cfg() { cat "$HOST_ESP/EFI/fedora/grub.cfg"; }
+linux_line() { cfg | grep -m"${1:-1}" '^    linux ' | tail -1; }
+word() { linux_line "${2:-1}" | tr ' ' '\n' | sed -n "s/^$1=//p"; }
+sha() { local s; s=$(sha256sum < "$1"); echo "${s%% *}"; }
+esp_snapshot() { (cd "$HOST_ESP" && find . -type f -exec sha256sum {} + | sort -k2); }
+
+# A current menu that a failed sync must leave as it is.
+old_menu() {
+    mkdir -p "$HOST_ESP/EFI/fedora"
+    echo '# wootc previous menu' > "$HOST_ESP/EFI/fedora/grub.cfg"
+}
+unchanged() {
+    [ "$status" -ne 0 ] || { echo "$output"; return 1; }
+    [ "$(cfg)" = '# wootc previous menu' ]
+}
+
+# parsed: stage1-init.sh's own parser accepts the words of the first entry.
+parsed() {
+    linux_line | sed 's/^    linux [^ ]* //; s/ \${wootc_graduate_args}$//' > "$T/cmdline"
+    bash -c 'source "$1"; CMDLINE="$2"; fail() { echo "$*"; exit 1; }; read_cmdline; printf "%s\n" "${FILES[@]}"' \
+        _ "$INIT" "$T/cmdline"
+}
+
+@test "without the switch the stage image changes nothing" {
+    entry "$A" bootc_bluefin-1-1.conf ""
+    cfs_sync --install
+    esp_snapshot > "$T/with-image"
+    rm -rf "$HOST_ESP/EFI/fedora" "$HOST_ESP/EFI/redhat" "$HOST_ESP/EFI/wootc"/{grub.cfg,"$A-initrd",stage1-initramfs.img}
+    : > "$HOST_ESP/EFI/wootc/wootc-owned.txt"
+    cfs_sync --install
+    diff <(grep -v stage1-initramfs "$T/with-image") <(esp_snapshot)
+    cfg | grep -qx "    initrd /EFI/wootc/phase2-overlay.cpio /EFI/wootc/$A-initrd"
+    [ ! -e "$STAGE_DIR" ]
+}
+
+@test "the switch without the stage image warns and keeps today's entry" {
+    entry "$A" bootc_bluefin-1-1.conf
+    rm "$HOST_ESP/EFI/wootc/stage1-initramfs.img"
+    run cfs_sync --install
+    [ "$status" -eq 0 ]
+    [[ "$output" == *WARNING* ]]
+    cfg | grep -qx "    initrd /EFI/wootc/phase2-overlay.cpio /EFI/wootc/$A-initrd"
+    ! cfg | grep -q 'wootc\.stage\.' || false
+    [ ! -e "$STAGE_DIR" ]
+}
+
+@test "with the switch the files go to the Windows volume and the parser accepts the words" {
+    entry "$A" bootc_bluefin-1-1.conf
+    run cfs_sync --install
+    [ "$status" -eq 0 ] || { echo "$output"; false; }
+    cfg | grep -qx '    initrd /EFI/wootc/stage1-initramfs.img'
+    linux_line | grep -q '^    linux /EFI/wootc/deployer-vmlinuz root=UUID=1234 .*\${wootc_graduate_args}$'
+    [ ! -e "$HOST_ESP/EFI/wootc/$A-initrd" ]
+    run parsed
+    [ "$status" -eq 0 ] || { echo "$output"; false; }
+    [ "${#lines[@]}" -eq 2 ]
+    local i=0 path size sum src
+    for src in "$HOST_ESP/EFI/wootc/phase2-overlay.cpio" "$BOOT/$A/initrd"; do
+        IFS=, read -r path size sum <<< "${lines[i]}"
+        cmp "$WOOTC_HOST_DIR$path" "$src"
+        [ "$size" = "$(stat -c %s "$src")" ]
+        [ "$sum" = "$(sha "$src")" ]
+        i=$((i + 1))
+    done
+    cfg | grep -q "^menuentry 'Windows'"
+}
+
+@test "wootc.stage.mem is the stored sizes plus twice the decompressed sizes" {
+    entry "$A" bootc_bluefin-1-1.conf
+    cfs_sync --install
+    local overlay initrd plain
+    overlay=$(stat -c %s "$HOST_ESP/EFI/wootc/phase2-overlay.cpio")
+    initrd=$(stat -c %s "$BOOT/$A/initrd")
+    plain=$(($(stat -c %s "$T/ucode") + $(stat -c %s "$T/main")))
+    [ "$(word wootc.stage.mem)" -eq $((overlay + initrd + 2 * (overlay + plain))) ]
+}
+
+@test "inherited stage words are dropped" {
+    entry "$A" bootc_bluefin-1-1.conf \
+        "wootc.stage1=1 wootc.stage.mem=1 wootc.stage.overlay=/old,1,aa wootc.stage.initrd=/old,1,bb wootc.stage.other=1"
+    cfs_sync --install
+    ! linux_line | grep -q '/old\|stage\.other\|stage\.mem=1 ' || false
+    [ "$(linux_line | grep -o 'wootc\.stage\.' | wc -l)" -eq 3 ]
+}
+
+@test "an update and a rollback keep the files that the menu names, then drop the rest" {
+    entry "$A" bootc_bluefin-1-1.conf
+    cfs_sync --install
+    local first
+    first=$(word wootc.stage.initrd)
+    mv "$BOOT/loader/entries/bootc_bluefin-1-1.conf" "$BOOT/loader/entries/bootc_bluefin-1-0.conf"
+    entry "$B" bootc_bluefin-2-1.conf
+    cfs_sync
+    [ "$(word wootc.stage.initrd 2)" = "$first" ]
+    [ "$(word wootc.stage.initrd)" != "$first" ]
+    cfg | grep -q "^menuentry 'Bluefin (rollback)'"
+    [ "$(find "$STAGE_DIR" -type f | wc -l)" -eq 3 ]
+    rm "$BOOT/loader/entries/bootc_bluefin-2-1.conf"
+    cfs_sync
+    [ "$(word wootc.stage.initrd)" = "$first" ]
+    [ -f "$WOOTC_HOST_DIR${first%%,*}" ]
+    [ "$(find "$STAGE_DIR" -type f | wc -l)" -eq 2 ]
+}
+
+@test "a read-back mismatch leaves the menu unchanged" {
+    entry "$A" bootc_bluefin-1-1.conf
+    old_menu
+    stub cp 'command -p cp "$@" || exit; [[ "${!#}" != */wootc/stage/* ]] || echo damage >> "${!#}"'
+    run cfs_sync
+    unchanged
+    [ -z "$(find "$STAGE_DIR" -type f)" ]
+}
+
+@test "an unmounted Windows volume leaves the menu unchanged" {
+    entry "$A" bootc_bluefin-1-1.conf
+    old_menu
+    NOT_MOUNTED=1 run cfs_sync
+    unchanged
+    [ ! -e "$STAGE_DIR" ]
+}
+
+@test "a full Windows volume leaves the menu and the named files unchanged" {
+    entry "$A" bootc_bluefin-1-1.conf
+    cfs_sync --install
+    cfg > "$T/before"
+    find "$STAGE_DIR" -type f | sort > "$T/files"
+    mv "$BOOT/loader/entries/bootc_bluefin-1-1.conf" "$BOOT/loader/entries/bootc_bluefin-1-0.conf"
+    entry "$B" bootc_bluefin-2-1.conf
+    stub cp '[[ "${!#}" != */wootc/stage/* ]] || exit 1; command -p cp "$@"'
+    run cfs_sync
+    [ "$status" -ne 0 ]
+    cfg | cmp - "$T/before"
+    find "$STAGE_DIR" -type f | sort | diff - "$T/files"
+}
+
+@test "a command line that is too long leaves the menu unchanged" {
+    entry "$A" bootc_bluefin-1-1.conf "wootc.stage1=1 pad=$(printf 'p%.0s' {1..1500})"
+    old_menu
+    run cfs_sync
+    unchanged
+    [ -z "$(find "$STAGE_DIR" -type f 2>/dev/null)" ]
+}
+
+@test "an entry without the Windows volume UUID leaves the menu unchanged" {
+    entry "$A" bootc_bluefin-1-1.conf
+    sed -i 's/ wootc\.host_uuid=[^ ]*//' "$BOOT/loader/entries/bootc_bluefin-1-1.conf"
+    old_menu
+    run cfs_sync
+    unchanged
+}
+
+@test "an initrd that the stage cannot unpack leaves the menu unchanged" {
+    entry "$A" bootc_bluefin-1-1.conf
+    echo garbage > "$BOOT/$A/initrd"
+    old_menu
+    run cfs_sync
+    unchanged
+}
+
+@test "no own-kernel entry when the default entry uses the stage" {
+    entry "$A" bootc_bluefin-1-1.conf
+    echo vmlinuz > "$BOOT/$A/vmlinuz"
+    printf '\x06\x00\x00\x00\x00' > "$WOOTC_SECURE_BOOT_VAR"
+    cfs_sync --install
+    ! cfg | grep -q 'own kernel' || false
+}
+
+@test "a native boot keeps the files that the Phase 2 entries name" {
+    local root=0f0f0f0f-2222-4222-8222-222222222222 native=0a0a0a0a-1111-4111-8111-111111111111
+    entry "$A" bootc_bluefin-1-1.conf
+    sed -i "s/root=UUID=1234/root=UUID=$root/" "$BOOT/loader/entries/bootc_bluefin-1-1.conf"
+    cfs_sync --install --native-root "$root:$native"
+    find "$STAGE_DIR" -type f | sort > "$T/files"
+    [ -s "$T/files" ]
+    sed -i "s/root=UUID=$root/root=UUID=$native/; s| loop=[^ ]*||" "$BOOT/loader/entries/bootc_bluefin-1-1.conf"
+    cfs_sync --native-root "$root:$native" --booted native
+    find "$STAGE_DIR" -type f | sort | diff - "$T/files"
+}
