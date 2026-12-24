@@ -288,7 +288,50 @@ own_kernel_no_linux() {
     product_fail "Own-kernel boot: $1; last serial line: $(grep -v '^[[:space:]]*$' "$tail_file" | tail -n 1 | cut -c1-200)"
 }
 
+# ── The diagnosis ───────────────────────────────────────────────────────────
+
+# own_kernel_menu_lines <label> — the default line and the top-level entries of
+# the menus of <label>; the indented default of the hook is not one of them.
+own_kernel_menu_lines() {
+    local file files=("$ARTIFACT_DIR/own-kernel-$1-"EFI-*)
+    for file in "${files[@]}"; do
+        [ -f "$file" ] || continue
+        sed -nE "/^(set default=|menuentry )/s|^|${2:-$1} EFI/$(basename "$file" | sed "s/^own-kernel-$1-EFI-//; s|-|/|"): |p" "$file" | cut -c1-240
+    done
+}
+
+# own_kernel_diagnose <what booted> — after a boot that was not the own kernel,
+# and before the restore rewrites the menus: what GRUB was given, what booted,
+# what is on the ESP now and what GRUB said. Printed here, and again at the end
+# of the run, so that the tail of the job log is enough.
+own_kernel_diagnose() {
+    local out="$ARTIFACT_DIR/own-kernel-diagnosis.txt" cmdline after=after-boot label=after
+    # Without Windows, the menus that Linux read after its sync are the latest.
+    if ! own_kernel_read_esp after >/dev/null 2>&1; then
+        label=synced after=synced-in-linux
+    fi
+    cmdline=$(sed -n 's/^cmdline=//p' "$ARTIFACT_DIR/own-kernel-boot.txt" 2>/dev/null | head -n 1)
+    snapshot_serial || warn "Own-kernel boot: the serial copy is stale"
+    {
+        echo "booted: $1"
+        own_kernel_menu_lines before-written written
+        echo "cmdline: ${cmdline:-<not read from a booted Linux>}"
+        own_kernel_menu_lines "$label" "$after"
+        # Without the terminal's escapes; CR ends a line on the serial console.
+        LC_ALL=C sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' "$PTY" 2>/dev/null | LC_ALL=C tr '\r' '\n' |
+            LC_ALL=C tr -cd '\11\12\40-\176' |
+            grep -aiE 'grub|error:|Booting |BdsDxe|Command line:' | tail -n 15 | cut -c1-200 | sed 's/^/serial: /'
+    } | sed 's/^/own-kernel-diag: /' > "$out" || true
+    own_kernel_print_diagnosis
+}
+
+# own_kernel_print_diagnosis — nothing when no boot needed one.
+own_kernel_print_diagnosis() {
+    cat "$ARTIFACT_DIR/own-kernel-diagnosis.txt" 2>/dev/null || true
+}
+
 # own_kernel_linux_checks — the booted system runs the image's own kernel.
+# Returns 3 when it does not, 1 when that could not be told.
 own_kernel_linux_checks() {
     local facts="$ARTIFACT_DIR/own-kernel-boot.txt" out rc=0
     # The first module that this kernel ships as a file and that is not loaded.
@@ -322,7 +365,7 @@ echo END' 2>/dev/null | tr -d '\r' > "$facts" || true
             return 1 ;;
         *) printf '%s\n' "$out" | sed 's/^/    own-kernel: /'
             product_fail "Own-kernel boot: Linux does not run the image's own kernel with its modules: $(head -n 1 <<<"$out")"
-            return 1 ;;
+            return 3 ;;
     esac
 }
 
@@ -374,7 +417,7 @@ umount "$m" && rmdir "$m"' 2>/dev/null | tr -d '\r' > "$ARTIFACT_DIR/own-kernel-
 # With Windows booted and identified. Returns non-zero only when Windows could
 # not be brought back; every other failure is recorded.
 own_kernel_boot_check() {
-    local guid="$1" root="$2" reset="$3" deadline seen="" ok=true rc=0 out why=""
+    local guid="$1" root="$2" reset="$3" deadline seen="" ok=true rc=0 out why="" kernel_rc=0
     step "Own kernel: booting the '(own kernel, experimental)' menu entry (#717)..."
 
     out=$(own_kernel_read_esp before 2>&1) || rc=$?
@@ -413,6 +456,7 @@ own_kernel_boot_check() {
         linux) pass "Own-kernel boot: Linux agent identified" ;;
         windows)
             own_kernel_no_linux "Windows answered instead of Linux"
+            own_kernel_diagnose "Windows answered instead of Linux"
             own_kernel_restore || true
             return 0 ;;
         *)
@@ -421,10 +465,14 @@ own_kernel_boot_check() {
             return $? ;;
     esac
 
-    own_kernel_linux_checks || ok=false
+    own_kernel_linux_checks || { kernel_rc=$?; ok=false; }
     own_kernel_menu_reset || ok=false
 
-    graduation_back_to_windows "Own-kernel boot" "$reset" || return 1
+    if ! graduation_back_to_windows "Own-kernel boot" "$reset"; then
+        [ "$kernel_rc" -ne 3 ] || own_kernel_diagnose "Linux, not on the image's own kernel with its modules"
+        return 1
+    fi
+    [ "$kernel_rc" -ne 3 ] || own_kernel_diagnose "Linux, not on the image's own kernel with its modules"
     if [ "$ok" = true ]; then
         product_pass own-kernel-boot "Own-kernel boot: the entry started the image's own kernel, the menu was reset, and Windows returned"
     else

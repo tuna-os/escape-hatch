@@ -67,7 +67,7 @@ drive() {
         deadline_in() { echo 3; }
         T=0; past_deadline() { T=$((T + 1)); [ "$T" -gt "$1" ]; }
         sleep() { :; }
-        snapshot_serial() { echo "Kernel panic - not syncing" > "$PTY"; }
+        snapshot_serial() { printf "%s\n" "${SERIAL-Kernel panic - not syncing}" > "$PTY"; }
         list_esp() {
             local rel
             for rel in EFI/fedora/grub.cfg EFI/redhat/grub.cfg EFI/wootc/grub.cfg; do
@@ -129,6 +129,8 @@ drive() {
         qga_wait_windows() { [ "$BOOTED" = windows ]; }
         own_kernel_boot_check "{guid-1}" "C:" true
         echo "rc=$?"
+        echo "--- end of run ---"
+        own_kernel_print_diagnosis
     '
     echo "$output"
     cat "$CALLS"
@@ -249,6 +251,51 @@ missing_entry() {
     grep -q '^product_fail' "$CALLS"
     absent -q '^product_pass' "$CALLS"
     defaults_are_zero
+}
+
+# The diagnosis, as the end of the run prints it again.
+diagnosis() { sed -n '/^--- end of run ---$/,$p' <<<"$output" | grep '^own-kernel-diag: '; }
+
+@test "Windows instead of Linux: the end of the log has the written menu, the menu after that boot and GRUB's lines" {
+    SERIAL=$'\e[0mGRUB version 2.12\r\nerror: no such entry\r\nunrelated noise\n::error::from the guest' drive windows
+    run diagnosis
+    echo "$output"
+    local title="Dakota & Co 1.0 (own kernel, experimental)"
+    grep -qF "written EFI/fedora/grub.cfg: set default='$title'" <<<"$output"
+    grep -qF "written EFI/fedora/grub.cfg: menuentry 'Dakota & Co 1.0' {" <<<"$output"
+    grep -qF "written EFI/wootc/grub.cfg: menuentry '$title' {" <<<"$output"
+    # Read before the restore: the default is still the selected entry.
+    grep -qF "after-boot EFI/fedora/grub.cfg: set default='$title'" <<<"$output"
+    grep -qF 'serial: GRUB version 2.12' <<<"$output"
+    grep -qF 'serial: error: no such entry' <<<"$output"
+    absent -qE 'unrelated noise|\[0m|redhat' <<<"$output"
+    # The hook's indented default line is not the menu's default.
+    absent -qF 'set default=0' <<<"$output"
+    defaults_are_zero
+}
+
+@test "a boot of the deployer kernel: the end of the log has the booted command line and the menus" {
+    CMDLINE='BOOT_IMAGE=(hd0,gpt1)/EFI/wootc/deployer-vmlinuz root=UUID=1' drive linux
+    run diagnosis
+    echo "$output"
+    grep -qF 'cmdline: BOOT_IMAGE=(hd0,gpt1)/EFI/wootc/deployer-vmlinuz root=UUID=1' <<<"$output"
+    grep -qF "written EFI/fedora/grub.cfg: set default='Dakota & Co 1.0 (own kernel, experimental)'" <<<"$output"
+    grep -qF 'after-boot EFI/fedora/grub.cfg: set default=0' <<<"$output"
+}
+
+@test "a passing boot prints no diagnosis" {
+    drive linux
+    absent -q 'own-kernel-diag' <<<"$output"
+}
+
+@test "a failed run prints the diagnosis after its list of failures" {
+    printf 'product: own kernel\n' > "$BATS_TEST_TMPDIR/ledger"
+    run env OWN_KERNEL=true WOOTC_FAILURE_LEDGER="$BATS_TEST_TMPDIR/ledger" bash -c '
+        info() { echo "$*"; }
+        own_kernel_print_diagnosis() { echo DIAGNOSIS; }
+        eval "$(sed -n "/^# ── Done ─/,/^fi$/p" "$E2E")"'
+    [ "$status" -eq 1 ]
+    [ "${lines[-1]}" = DIAGNOSIS ]
 }
 
 @test "no agent at all fails, and says that Windows did not come back" {
@@ -635,4 +682,13 @@ installed_vm() {
     [ "$output" = "$WORKFLOWS/windows-e2e-own-kernel.yml" ]
     absent -qE '^  (schedule|push|pull_request|workflow_run|workflow_call):|: write|secrets' "$WORKFLOWS/windows-e2e-own-kernel.yml"
     absent -q 'own.kernel' "$E2E_DIR/matrix.tsv"
+}
+
+@test "an own-kernel run also uploads its text logs as a small artifact" {
+    local block
+    block=$(sed -n '/- name: Upload the own-kernel boot logs/,/if-no-files-found/p' "$WORKFLOWS/windows-e2e-hosted.yml")
+    grep -qF "if: always() && inputs.own_kernel && steps.safe_logs.outcome == 'success'" <<<"$block"
+    grep -qF "name: own-kernel-logs-\${{ inputs.case_name || 'run' }}-\${{ github.run_id }}" <<<"$block"
+    grep -qF '/tmp/evidence/*/own-kernel-*' <<<"$block"
+    grep -qF 'retention-days: 14' <<<"$block"
 }
