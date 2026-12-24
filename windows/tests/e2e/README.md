@@ -186,8 +186,17 @@ on both boots can mean that the menu on the Windows ESP is stale.
   not the exit status.
 - A failed requirement does not fail the run. It is a warning that names the
   requirement. File each one as its own issue.
-- `compose.yml` gives the VM no virtual IOMMU, so expect the IOMMU check to
-  fail here on any install. A failure of that check says nothing about the app.
+- Only this check gives the VM a virtual IOMMU (`virtio-iommu-pci`, #734). The
+  `iommu=` line of the record lists what the guest kernel uses. With
+  `iommu=none`, a failure of the IOMMU check says nothing about the install.
+- With an IOMMU, expect that check to fail on a stock install because
+  `iommu.passthrough=0` and `intel_iommu=on` are not on the command line.
+  Run 51444744706 (2026-12-23) measured this with `iommu=0000:00:07.0`: "EAC
+  needs iommu.passthrough=0 and intel_iommu=on on the kernel command line".
+  Run 51341273492, without the device, said "Enable VT-d in your BIOS".
+- The device is not `intel-iommu`, because Bazzite's kernel leaves that one off
+  until the command line has `intel_iommu=on`. The check would then still say
+  "Enable VT-d in your BIOS".
 - The check needs kernel arguments that Bazzite does not set by default
   (`ujust check-anticheat --set-kargs`). This lane does not set them.
 
