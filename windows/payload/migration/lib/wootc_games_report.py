@@ -45,6 +45,10 @@ GROUP_TITLES = {
 }
 # Launchers that Heroic imports with their own command; the others need a guided list.
 IMPORTABLE = {'epic', 'gog', 'amazon'}
+# Launchers with a guided list, and the name of their own locate function, if known.
+# No path that uses the files on the Windows drive is proven for any of them.
+GUIDED_LOCATE = {'ea': None, 'ubisoft': 'Locate installed game', 'battlenet': 'Locate the game',
+                 'rockstar': None}
 STATE_REASONS = {
     'other-drive': 'The game is on another drive. Only the Windows drive is read.',
     'missing': 'The launcher lists this game, but its folder is not on the drive.',
@@ -85,9 +89,28 @@ def classify(game):
                                'Sign in to GOG on Linux only for updates and cloud saves.')
         return 'sign-in', 'Sign in to ' + LAUNCHER_NAMES.get(launcher, launcher) + ' on Linux, then import it.'
     if game.get('needsSignIn'):
-        return 'guided', ('The launcher is set up in a Linux prefix and then finds the folder. '
-                          'Sign-in is needed.')
+        return 'guided', ('The launcher must be set up in a Linux prefix, and sign-in is needed. '
+                          'Use of the files on the Windows drive is not proven.')
     return 'ready', 'Needs no store sign-in. It can be added from its existing folder.'
+
+
+def guided_steps(launcher, group):
+    """The ordered steps for a game of a launcher without an import command, else []."""
+    if launcher not in GUIDED_LOCATE or group not in ('guided', 'check'):
+        return []
+    name = LAUNCHER_NAMES[launcher]
+    unproven = (f'Use of the files that are already on the Windows drive by {name} is not proven yet, '
+                'and this app cannot prepare this game yet. If you do not want to download it '
+                'again, you can wait.')
+    locate = GUIDED_LOCATE[launcher]
+    if locate:
+        unproven += f' “{locate}” in {name} may be part of a later path, after it is proven.'
+    return [
+        f'Set up {name} in Lutris on Linux, in its own prefix, and sign in there.',
+        unproven,
+        f'Never point {name} at the Windows drive (/run/wootc/host, or /run/wootc/bitlk-tmp for '
+        'BitLocker). That view is read-only and Windows must not change.',
+    ]
 
 
 def human_size(n):
@@ -125,6 +148,7 @@ def build_report(record, free_bytes=None):
             'sizeText': human_size(item.get('sizeBytes')),
             'windowsPath': item.get('windowsPath'),
             'reason': reason,
+            'steps': guided_steps(item.get('launcher'), group),
         })
     for items in groups.values():
         items.sort(key=lambda g: (g['launcherName'], g['title'].casefold()))
@@ -169,6 +193,7 @@ def render(report):
         for g in items:
             lines.append('  %s [%s, %s]' % (g['title'], g['launcherName'], human_size(g['sizeBytes'])))
             lines.append('      ' + g['reason'])
+            lines += [f'      {number}. {step}' for number, step in enumerate(g['steps'], 1)]
     lines += ['', 'Space']
     if report['freeBytes'] is not None:
         lines.append('  Free on Linux: ' + human_size(report['freeBytes']))

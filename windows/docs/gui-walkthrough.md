@@ -134,6 +134,13 @@ can select and copy them. Add the game in Heroic by hand with these values. If t
 program was not found, the window shows the game folder, and you pick the `.exe`
 there. The window does not change Heroic's files, start Heroic or sign in to a store.
 
+An EA, Ubisoft Connect, Battle.net or Rockstar game that needs a guided setup or
+a check has numbered steps in rows below it. They say to set up the launcher in
+Lutris, in its own prefix, and to sign in there. They say that use of the files on
+the Windows drive is not proven, that the app cannot prepare the game yet, and
+that you must never point the launcher at the Windows drive. These rows have no
+button. The launcher paths, and these rows on a real system, are unproven.
+
 When at least one game is prepared, the window has one **Access for Heroic** row
 above the list. Without this access, the Heroic Flatpak probably cannot open the
 folder of the prepared games. The row shows one of these states:
