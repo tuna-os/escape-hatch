@@ -4497,8 +4497,8 @@ while ! past_deadline "$DEPLOY_DEADLINE"; do
         fi
         if echo "$NEW_OUTPUT" | grep -qE "fatal|panic|kernel panic|\[FAIL\]"; then
             DEPLOYER_FATAL_SEEN=true
-            fail "Deployer error:"
-            echo "$NEW_OUTPUT" | grep -E "fatal|panic|kernel panic|\[FAIL\]"
+            fail "Deployer error: $(wootc_first_serial_match "$NEW_OUTPUT" 'fatal|panic|kernel panic|\[FAIL\]')"
+            echo "$NEW_OUTPUT" | grep -aE "fatal|panic|kernel panic|\[FAIL\]|bundle rejected:" || true
             break
         fi
         # Emergency mode during the DEPLOYER boot. Deliberately a warning, not

@@ -107,11 +107,13 @@ An image that the engine downloaded for an earlier install is not on this list.
 - Later updates of the installed system (`bootc upgrade`) get the tag from
   the registry. The move off `root.disk` also gets the tag. The app does not
   check these.
-- A full move of a Windows PC to a custom image is unproven. The E2E lane
-  below ran for the first time in run 51344095444. The engine refused the
-  wrong signer and the unsigned image, and nothing changed on the PC. The
-  install of the signed image then failed with exit code 1. The cause is not
-  yet known.
+- A full move of a Windows PC to a custom image is unproven until the E2E lane
+  below is green. In run 51400152722 the engine again refused the wrong signer
+  and the unsigned image, and the install of the signed image was armed. Then
+  the deployer stopped. The manifest of the test image does not have the
+  optional `mediaType` field, and the bundle check of the deployer rejected
+  such a manifest. This was reproduced outside the run. The check now accepts
+  it, but no run has confirmed the fix yet.
 
 ## Test it end to end
 
