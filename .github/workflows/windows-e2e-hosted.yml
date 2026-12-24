@@ -1220,6 +1220,27 @@ jobs:
           retention-days: 90
           if-no-files-found: warn
 
+      # The MSIX checklist results (#792), apart from the very large evidence
+      # artifact. The installed version is only a line of the console log.
+      - name: Record the MSIX package version
+        if: always() && inputs.msix_package && steps.safe_logs.outcome == 'success'
+        run: |
+          sed -n 's/^ *native: \(msix-identity: [^\r]*\).*/\1/p' /tmp/evidence/run-e2e-console.log \
+            > /tmp/evidence/msix-package-version.txt 2>/dev/null || true
+
+      - name: Upload the MSIX checklist results
+        if: always() && inputs.msix_package && steps.safe_logs.outcome == 'success'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: msix-results-${{ inputs.case_name || 'run' }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            /tmp/evidence/*/msix-checklist.txt
+            /tmp/evidence/*/results.jsonl
+            /tmp/evidence/*/msix-usb-evidence.txt
+            /tmp/evidence/msix-package-version.txt
+          retention-days: 90
+          if-no-files-found: warn
+
       - name: Show EAC readiness
         if: always() && inputs.anticheat_check && steps.safe_logs.outcome == 'success'
         run: |

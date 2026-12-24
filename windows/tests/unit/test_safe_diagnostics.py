@@ -2,6 +2,7 @@
 import importlib.util
 import json
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import unittest
@@ -112,6 +113,40 @@ qga_safe_log missing > '{directory}/stdout' 2> '{directory}/stderr' || true
             (p / 'linked.log').symlink_to(p / 'target')
             result = subprocess.run(['python3', str(ROOT / 'tests/e2e/safe-log.py'), '--tree', directory], capture_output=True)
             self.assertNotEqual(result.returncode, 0)
+
+    def test_msix_results_are_a_small_artifact_of_their_own(self):
+        workflow = (ROOT.parent / '.github/workflows/windows-e2e-hosted.yml').read_text()
+        steps = re.split(r'^ {6}- ', workflow, flags=re.M)
+        sanitizer = next(i for i, step in enumerate(steps) if re.search(r'^ +id: safe_logs$', step, re.M))
+        own = [i for i, step in enumerate(steps)
+               if 'uses: actions/upload-artifact@' in step and re.search(r'^ +name: msix-results-', step, re.M)]
+        self.assertEqual(len(own), 1)
+        upload = steps[own[0]]
+        record = next(i for i, step in enumerate(steps) if step.startswith('name: Record the MSIX package version'))
+        self.assertTrue(sanitizer < record < own[0])
+        for step in (steps[record], upload):
+            condition = re.search(r'^ +if: (.*)$', step, re.M)[1]
+            self.assertEqual({part.strip() for part in condition.split('&&')},
+                             {'always()', 'inputs.msix_package', "steps.safe_logs.outcome == 'success'"})
+        self.assertIn('name: msix-results-${{ inputs.case_name || \'run\' }}-${{ github.run_id }}-${{ github.run_attempt }}', upload)
+        paths = re.search(r'^ +path: \|\n((?: {12}.*\n)+)', upload, re.M)[1].split()
+        self.assertEqual(paths, ['/tmp/evidence/*/msix-checklist.txt', '/tmp/evidence/*/results.jsonl',
+                                 '/tmp/evidence/*/msix-usb-evidence.txt', '/tmp/evidence/msix-package-version.txt'])
+
+    def test_msix_package_version_comes_from_the_console_log(self):
+        workflow = (ROOT.parent / '.github/workflows/windows-e2e-hosted.yml').read_text()
+        start = workflow.index('- name: Record the MSIX package version')
+        script = workflow[start:workflow.index('\n      - ', start)].split('run: |\n', 1)[1]
+        identity = 'msix-identity: EscapeHatch.EscapeHatch Family CN=Publisher 0.0.1.0'
+        for log, expected in ((f'x\n    native: {identity}\r\n    native: uac: y\n', identity + '\n'),
+                              ('no identity\n', ''), (None, '')):
+            with tempfile.TemporaryDirectory() as directory:
+                if log is not None:
+                    (Path(directory) / 'run-e2e-console.log').write_text(log)
+                result = subprocess.run(['bash', '-eo', 'pipefail', '-c', script.replace('/tmp/evidence', directory)],
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual((Path(directory) / 'msix-package-version.txt').read_bytes().decode(), expected)
 
     def shell(self, identity=True, drive='F', root_rc=0):
         with tempfile.TemporaryDirectory() as directory:
