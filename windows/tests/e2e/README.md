@@ -221,18 +221,44 @@ before the output of the recipe:
 `mokutil` is missing or failed. It does not mean "off", and it matches no row:
 a record with an `unreadable` value that a row needs does not prove that row.
 
-The step for a user, with Secure Boot on:
+### Kexec is enabled (#736)
 
-1. Run `ujust check-anticheat --set-kargs` and answer `y`. It also sets the
-   IOMMU and kexec arguments. Lockdown turns off hibernation and blocks some
-   undervolting and fan control tools.
+Expect this failure on a stock Bazzite install too. Escape Hatch does not cause
+it. This comes from the sources, read on 2026-12-23 (Bazzite commit
+`7f9bea0`). No stock install was run, so that comparison is **unproven**.
+
+- The check passes only when `/proc/sys/kernel/kexec_load_disabled` is 1 and the
+  kernel command line has `sysctl.kernel.kexec_load_disabled=1`. The kernel's
+  default is 0.
+- In the Bazzite sources, only the `check-anticheat` recipe names this setting.
+  The sources of its base image (ublue-os/main, `96b423a`) do not name it.
+  It adds the argument when a user runs it with `--set-kargs`. Bazzite's own
+  arguments are `quiet rhgb`.
+- Escape Hatch does not write or remove a kexec argument. `deploy.sh` keeps the
+  arguments of the installed boot entry and adds its own for the disk file, the
+  console and the services. `wootc-esp-sync` copies the arguments of the boot
+  entry to the menu.
+
+In the record, `cmdline=` without `sysctl.kernel.kexec_load_disabled=1` is this
+stock result. The user takes the step below. If the argument is in `cmdline=`
+and the check still fails, the cause is different: file an issue.
+
+### The user step for lockdown and kexec
+
+With Secure Boot on (the recipe refuses to set the arguments when it is off):
+
+1. Run `ujust check-anticheat --set-kargs` and answer `y`. It sets the lockdown,
+   kexec and IOMMU arguments together. Lockdown turns off hibernation and blocks
+   some undervolting and fan control tools.
 2. Restart into Bazzite, then run `ujust check-anticheat` again.
 
 On an Escape Hatch install, `wootc-esp-sync` copies the new arguments to the
-boot menu on the Windows ESP at shutdown. If `lockdown=integrity` is in
+boot menu on the Windows ESP at shutdown. If one of them is in
 `rpm-ostree kargs` but not in `/proc/cmdline` after the restart, that copy
-failed, and it is an Escape Hatch bug. No run has done this step yet, so it is
-**unproven** here. `ujust check-anticheat --unset-kargs` removes the arguments.
+failed, and it is an Escape Hatch bug. `tests/unit/test_esp_chain_refresh.py`
+covers the copy with a fixture. No run has done this step yet, so it is
+**unproven** on an installed system. `ujust check-anticheat --unset-kargs`
+removes the arguments.
 
 See the repository-root [HANDOFF.md](../../HANDOFF.md) for the QGA migration
 design, package cache details, and troubleshooting evidence.

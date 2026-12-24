@@ -270,6 +270,20 @@ else:
         phase2=self.synced_menu()[0];args=self.linux_args(phase2)
         self.assertTrue(phase2.startswith('menuentry "wootc Linux" {'),phase2)
         self.assertIn('quiet',args);self.assertIn('rhgb',args);self.assertNotIn('console=tty1',args)
+    # #736: `ujust check-anticheat --set-kargs` changes only the ostree boot
+    # entry. The check reads /proc/cmdline, so the ESP menu must carry them.
+    def test_easy_anti_cheat_arguments_reach_the_menu(self):
+        eac=['lockdown=integrity','iommu.passthrough=0','intel_iommu=on','sysctl.kernel.kexec_load_disabled=1']
+        for console in ('quiet','verbose'):
+            with self.subTest(console=console):
+                self.deployed_conf('Bazzite',console);self.bls_options('rw rhgb quiet '+' '.join(eac))
+                args=self.linux_args(self.synced_menu()[0])
+                for arg in eac:self.assertEqual(args.count(arg),1,args)
+        self.graduate()
+        self.bls_options('root=UUID='+self.NATIVE+' rw '+' '.join(eac))
+        self.cmd.write_text('root=UUID='+self.NATIVE+' wootc.host_uuid=0123456789ABCDEF\n')
+        native=next(e for e in self.synced_menu() if '--id wootc-native' in e)
+        for arg in eac:self.assertEqual(self.linux_args(native).count(arg),1,native)
     def test_refused_kernel_is_recorded_and_windows_starts(self):
         self.deployed_conf('Bazzite','quiet')
         lines=[line.strip() for line in self.synced_menu()[0].splitlines()]
