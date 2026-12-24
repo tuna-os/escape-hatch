@@ -13,7 +13,8 @@
 # starts Heroic so that the person signs in to the store there, and it runs
 # `legendary import` or `nile import` of the Heroic Flatpak for one prepared game. It never
 # asks for, reads or stores a password or token, never writes Heroic's own files,
-# and starts no download or game.
+# and starts no download or game. When at least one prepared game has no copy in
+# Linux, "Copy to Linux" runs `wootc-games-overlay copy <user>` through pkexec.
 #
 # The grouping and its wording belong to the report. GamesEngine turns the
 # report into a page and can be tested without a display:
@@ -42,6 +43,7 @@ def helper_path(name):
 
 REPORT = os.environ.get("WOOTC_GAMES_REPORT_BIN", helper_path("wootc-games-report"))
 ADOPT = os.environ.get("WOOTC_GAMES_ADOPT_BIN", helper_path("wootc-games-adopt"))
+OVERLAY = os.environ.get("WOOTC_GAMES_OVERLAY_BIN", helper_path("wootc-games-overlay"))
 FLATPAK = os.environ.get("WOOTC_FLATPAK_BIN", "flatpak")
 HEROIC = "com.heroicgameslauncher.hgl"
 # Flatpak expands the "~" itself. This is the only folder that Heroic gets.
@@ -64,6 +66,8 @@ GAME_ID = re.compile(r"[a-z0-9][a-z0-9-]*")
 # The read-only and BitLocker views of the Windows drive.
 WINDOWS_VIEWS = ("/run/wootc/host", "/run/wootc/bitlk-tmp")
 IMPORT_TIMEOUT = 600
+# As in wootc_games_overlay.py: a copy needs this much more free space than the game.
+NATIVE_MARGIN = 0.10
 # pkexec: the person closed the password dialog, or was not authorized.
 PKEXEC_CANCELLED = (126, 127)
 
@@ -84,13 +88,24 @@ def is_mounted(parent, child):
     return os.stat(parent).st_dev != os.stat(child).st_dev
 
 
+def size_text(bytes_):
+    value, unit = float(bytes_), "B"
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if value < 1000 or unit == "TB":
+            break
+        value /= 1000
+    return f"{int(value)} B" if unit == "B" else f"{value:.1f} {unit}"
+
+
 class GamesEngine:
-    def __init__(self, report=REPORT, env=None, adopt=ADOPT, flatpak=FLATPAK, mounted=is_mounted):
+    def __init__(self, report=REPORT, env=None, adopt=ADOPT, flatpak=FLATPAK, mounted=is_mounted,
+                 overlay=OVERLAY):
         self.report = report
         self.env = env
         self.adopt = adopt
         self.flatpak = flatpak
         self.mounted = mounted
+        self.overlay = overlay
 
     def _home(self):
         return (os.environ if self.env is None else self.env).get("HOME") or "/"
@@ -112,8 +127,11 @@ class GamesEngine:
         if done.returncode != 0:
             return self._error("unreadable", done.stderr.strip())
         try:
-            return self._from_report(json.loads(done.stdout), self._prepared(),
+            report = json.loads(done.stdout)
+            page = self._from_report(report, self._prepared(),
                                      {store: self._prepared(store) for store in STORES})
+            page["copy"] = self._copy_row(report)
+            return page
         except (ValueError, KeyError, TypeError, AttributeError) as error:
             return self._error("unreadable", f"{type(error).__name__}: {error}")
 
@@ -129,6 +147,112 @@ class GamesEngine:
         return {entry["id"]: entry for entry in (entries if isinstance(entries, list) else [])
                 if isinstance(entry, dict)
                 and all(isinstance(entry.get(key), str) for key in ("id", "gameFolder", "winePrefix"))}
+
+    def _without_copy(self):
+        """Ids of the prepared games that have no native copy. A state.json that
+        cannot be read counts: the copy says what is wrong with it."""
+        games = os.path.join(self._home(), GAMES_FOLDER[2:])
+        try:
+            names = sorted(os.listdir(games))
+        except OSError:
+            return []
+        found = []
+        for name in names:
+            root = os.path.join(games, name)
+            path = os.path.join(root, "state.json")
+            if not GAME_ID.fullmatch(name) or not os.path.lexists(path):
+                continue
+            try:
+                with open(path, encoding="utf-8") as stream:
+                    state = json.load(stream)
+                status, copied = state.get("status"), state.get("nativeAt")
+            except (OSError, ValueError, AttributeError, RecursionError):
+                status = copied = None
+            native = os.path.join(root, "native")
+            there = type(copied) is int and copied > 0 and os.path.isdir(native) and not os.path.islink(native)
+            if status != "fresh" and not there:  # "fresh": set aside, not prepared
+                found.append(name)
+        return found
+
+    def _copy_row(self, report):
+        """The row with "Copy to Linux", or None when no prepared game needs a copy.
+        When a size is unknown the button is there, and the copy decides."""
+        pending = self._without_copy()
+        if not pending:
+            return None
+        sizes = {game["id"]: game.get("sizeBytes") for games in report["groups"].values() for game in games}
+        known = [sizes.get(name) for name in pending]
+        free = report.get("freeBytes")
+        row = {"title": _("Copy the prepared games to Linux"), "canCopy": True,
+               "detail": _("A copy stays playable after Windows is removed.")}
+        if type(free) is int and all(type(size) is int and size > 0 for size in known):
+            needed = int(sum(known) * (1 + NATIVE_MARGIN))
+            if sum(known) * (1 + NATIVE_MARGIN) > free:  # the same comparison as native()
+                row.update(canCopy=False, detail=_("There is not enough free space on Linux. Needed: "
+                                                   "{needed}. Free: {free}.").format(
+                    needed=size_text(needed), free=size_text(free)))
+        return row
+
+    @staticmethod
+    def copy_confirmation():
+        """(heading, body) of the question before the games are copied."""
+        return _("Copy the Games to Linux?"), "\n\n".join([
+            _("Close the games and the game launchers first."),
+            _("All prepared games are copied. This can take a long time."),
+            _("The files on your Windows drive are not changed."),
+        ])
+
+    def copy(self):
+        """Copy the games as root. Not for the main thread. `state` is: done |
+        partial (some games have no copy, or an old entry) | cancelled | failed
+        (see `detail`). done and partial carry the lists of the command."""
+        if not os.path.isabs(self.overlay):
+            return {"state": "failed", "detail": _("{name} is not installed.").format(name=self.overlay)}
+        try:
+            user = pwd.getpwuid(os.getuid()).pw_name
+            done = subprocess.run(["pkexec", self.overlay, "copy", user], stdin=subprocess.DEVNULL,
+                                  capture_output=True, check=False, encoding="utf-8", errors="replace")
+        except (OSError, KeyError) as error:
+            return {"state": "failed", "detail": str(error)}
+        if done.returncode in PKEXEC_CANCELLED:
+            return {"state": "cancelled", "detail": ""}
+        keys = ("copied", "skipped", "no-space", "failed", "manifest-failed")
+        try:
+            out = json.loads(done.stdout)
+            lists = {key: [item for item in out[key] if isinstance(item, dict)] for key in keys}
+        except (ValueError, KeyError, TypeError):
+            return {"state": "failed", "detail": failure_reason(done)}
+        partial = done.returncode != 0 or lists["no-space"] or lists["failed"] or lists["manifest-failed"]
+        return {"state": "partial" if partial else "done", "detail": "", **lists}
+
+    @staticmethod
+    def copy_message(result):
+        """(heading, body) of the message after a copy."""
+        body = []
+        for game in result["copied"]:
+            body.append(_("Copied: {title}\nNew folder: {folder}").format(
+                title=game.get("title"), folder=game.get("nativePath")))
+        for game in result["skipped"]:
+            body.append(_("Not copied again: {title} ({reason})").format(
+                title=game.get("title"), reason=game.get("reason")))
+        for game in result["no-space"]:
+            needed, free = game.get("bytesNeeded"), game.get("bytesFree")
+            reason = _("not enough free space")
+            if type(needed) is int and type(free) is int:
+                reason = _("not enough free space: the game has {needed}, Linux has {free} free").format(
+                    needed=size_text(needed), free=size_text(free))
+            body.append(_("Not copied: {title} ({reason})").format(title=game.get("title"), reason=reason))
+        for game in result["failed"]:
+            body.append(_("Not copied: {title} ({reason})").format(
+                title=game.get("title"), reason=game.get("error")))
+        for game in result["manifest-failed"]:
+            body.append(_("Copied, but its launcher entry was not updated: {title} ({reason})").format(
+                title=game.get("title"), reason=game.get("error")))
+        if result["copied"]:
+            body.append(_("A game that you added to Heroic by hand, or imported from Epic, Amazon or GOG, "
+                          "still points at the old folder. In Heroic, change it to the new folder."))
+        heading = _("The Games Were Copied") if result["state"] == "done" else _("Not Everything Was Copied")
+        return heading, "\n\n".join(body) or _("No game needed a copy.")
 
     @staticmethod
     def _store_values(title, entry):
@@ -476,7 +600,7 @@ class GamesEngine:
                         "you have no games. Try again later.")
         return {"state": state, "title": title, "message": message, "detail": detail,
                 "incomplete": None, "groups": [], "space": [], "saves": None, "signIn": [],
-                "gog": False}
+                "gog": False, "copy": None}
 
     @classmethod
     def _from_report(cls, report, prepared, stores):
@@ -652,6 +776,50 @@ def build_gui():
                            self.prepare(button, game) if response == "prepare" else None)
             dialog.present(self)
 
+        def _copy_group(self, row):
+            group = Adw.PreferencesGroup(title=GLib.markup_escape_text(_("Copy to Linux")))
+            widget = self._row(row["title"], row["detail"])
+            group.add(widget)
+            if row["canCopy"]:
+                self._suffix(widget, _("Copy to Linux"), _("Copy the prepared games to Linux"), self.ask_copy)
+            self.body.append(group)
+
+        def ask_copy(self, button):
+            heading, body = engine.copy_confirmation()
+            dialog = Adw.AlertDialog(heading=heading, body=body)
+            dialog.add_response("cancel", _("Cancel"))
+            dialog.add_response("copy", _("Copy to Linux"))
+            dialog.set_default_response("cancel")
+            dialog.set_close_response("cancel")
+            dialog.connect("response", lambda _dialog, response:
+                           self.copy_games(button) if response == "copy" else None)
+            dialog.present(self)
+
+        def copy_games(self, button):
+            self.set_busy(True)
+            button.set_label(_("Copying…"))
+
+            def work():
+                result = engine.copy()
+                page = None if result["state"] == "cancelled" else engine.page()
+                heroic = engine.heroic_row(page) if page else None
+                stores = engine.store_rows(page) if page else None
+                GLib.idle_add(self.copied, button, result, page, heroic, stores)
+            threading.Thread(target=work, daemon=True).start()
+
+        def copied(self, button, result, page, heroic, stores):
+            self.set_busy(False)
+            if page is None:  # not authorized: the list is as it was
+                button.set_label(_("Copy to Linux"))
+                return
+            self.render(page)
+            self.show_heroic(self.heroic, heroic)
+            self.show_stores(self.stores, stores)
+            if result["state"] == "failed":
+                self.tell(_("Could Not Copy the Games"), result["detail"])
+            else:
+                self.tell(*engine.copy_message(result))
+
         def set_busy(self, busy):
             # One at a time: two runs would write the same list of prepared games.
             self.busy = busy
@@ -822,6 +990,8 @@ def build_gui():
                 rows.update(self._games(group["title"], group["games"]))
             if page["space"]:
                 self._group(_("Space"), page["space"])
+            if page["copy"]:
+                self._copy_group(page["copy"])
             if page["saves"]:
                 self._group(_("Saves"), [(_("Separate on Windows and Linux"), page["saves"])])
             return rows

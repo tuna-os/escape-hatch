@@ -272,6 +272,99 @@ GAMES = '~/.local/share/wootc/games'
 GRANT = ['override', '--user', '--filesystem=' + GAMES, HEROIC]
 
 
+class CopyTest(Fixture):
+    """The "Copy to Linux" button."""
+
+    def setUp(self):
+        super().setUp()
+        self.game = self.movable(size=1000)
+        self.identifier = library.adopt.overlay.game_id(self.game)
+        self.record(inventory(self.game))
+        self.root = self.home / '.local/share/wootc/games' / self.identifier
+
+    def state(self, **values):
+        self.root.mkdir(parents=True, exist_ok=True)
+        (self.root / 'state.json').write_text(json.dumps({'status': 'ready', **values}))
+
+    def copy_row(self, free=10**9, record=None):
+        report = library.build_report(record or inventory(self.game), free)
+        (self.base / 'report.json').write_text(json.dumps(report))
+        return self.page(self.fake_report(f'cat "{self.base}/report.json"\n'))['copy']
+
+    def test_hidden_without_a_prepared_game_that_needs_a_copy(self):
+        self.assertIsNone(self.copy_row())
+        self.state(status='fresh')
+        self.assertIsNone(self.copy_row())
+        self.state(nativeAt=5)
+        (self.root / 'native').mkdir()
+        self.assertIsNone(self.copy_row())
+
+    def test_shown_for_a_prepared_game_and_again_when_its_copy_was_deleted(self):
+        self.state()
+        self.assertTrue(self.copy_row()['canCopy'])
+        self.state(nativeAt=5)
+        self.assertTrue(self.copy_row()['canCopy'])
+
+    def test_offered_only_with_the_margin_of_the_copy(self):
+        self.assertEqual(gui.NATIVE_MARGIN, library.adopt.overlay.NATIVE_MARGIN)
+        self.state()
+        self.assertTrue(self.copy_row(free=1101)['canCopy'])
+        row = self.copy_row(free=1099)
+        self.assertFalse(row['canCopy'])
+        for part in ('1.1 KB',):
+            self.assertIn(part, row['detail'])
+
+    def test_an_unknown_size_leaves_the_decision_to_the_copy(self):
+        self.state()
+        unknown = inventory({**self.game, 'sizeBytes': None})
+        self.assertTrue(self.copy_row(free=1, record=unknown)['canCopy'])
+        self.assertTrue(self.copy_row(free=None)['canCopy'])
+
+    def test_the_confirmation_says_what_to_close_and_what_stays(self):
+        heading, body = gui.GamesEngine.copy_confirmation()
+        self.assertTrue(heading)
+        for word in ('Close', 'launchers', 'Windows'):
+            self.assertIn(word, body)
+
+    def run_copy(self, code, out, err=''):
+        done = subprocess.CompletedProcess([], code, out if isinstance(out, str) else json.dumps(out), err)
+        with mock.patch.object(gui.subprocess, 'run', return_value=done) as run:
+            result = gui.GamesEngine(overlay='/opt/wootc-games-overlay').copy()
+        self.assertEqual(run.call_args.args[0], ['pkexec', '/opt/wootc-games-overlay', 'copy',
+                                                 pwd.getpwuid(os.getuid()).pw_name])
+        return result
+
+    def test_copy_tells_success_partial_cancel_and_failure_apart(self):
+        empty = {'copied': [], 'skipped': [], 'no-space': [], 'failed': [], 'manifest-failed': []}
+        copied = {**empty, 'copied': [{'title': 'Celeste', 'nativePath': '/h/native'}]}
+        self.assertEqual(self.run_copy(0, copied)['state'], 'done')
+        for key in ('failed', 'no-space'):
+            self.assertEqual(self.run_copy(1, {**empty, key: [{'title': 'X'}]})['state'], 'partial')
+        for code in (126, 127):
+            self.assertEqual(self.run_copy(code, '')['state'], 'cancelled')
+        broken = self.run_copy(1, {'status': 'failed', 'failed': [{'error': 'another copy'}]})
+        self.assertEqual((broken['state'], broken['detail']), ('failed', 'another copy'))
+        self.assertEqual(self.run_copy(1, '', 'Traceback')['state'], 'failed')
+
+    def test_copy_never_asks_for_a_command_that_is_not_installed(self):
+        with mock.patch.object(gui.subprocess, 'run') as run:
+            self.assertEqual(gui.GamesEngine(overlay='wootc-games-overlay').copy()['state'], 'failed')
+        run.assert_not_called()
+
+    def test_the_result_lists_what_was_and_was_not_copied(self):
+        result = {'state': 'partial', 'detail': '',
+                  'copied': [{'title': 'Celeste', 'nativePath': '/h/celeste/native'}],
+                  'skipped': [{'id': 'a', 'title': 'Old', 'reason': 'already native'}],
+                  'no-space': [{'title': 'Big', 'bytesNeeded': 2000, 'bytesFree': 1000}],
+                  'failed': [{'title': 'Busy', 'error': 'unmount the game first'}],
+                  'manifest-failed': [{'title': 'Stuck', 'error': 'manifest reason'}]}
+        _heading, body = gui.GamesEngine.copy_message(result)
+        for part in ('Celeste', '/h/celeste/native', 'Old', 'already native', 'Big', '2.0 KB', '1.0 KB',
+                     'Busy', 'unmount the game first', 'Stuck', 'manifest reason', 'Heroic'):
+            self.assertIn(part, body)
+        self.assertNotEqual(gui.GamesEngine.copy_message({**result, 'state': 'done'})[0], _heading)
+
+
 class HeroicAccessTest(Fixture):
     """The access of the Heroic Flatpak to the prepared games, against a stub `flatpak`."""
 

@@ -3,7 +3,7 @@
 
     wootc_games_overlay.py prepare|mount|umount <linux-user>
     wootc_games_overlay.py fresh <linux-user> <game-id>
-    wootc_games_overlay.py native <linux-user>
+    wootc_games_overlay.py native|copy <linux-user>
     wootc_games_overlay.py mount-all|umount-all
 
 `mount-all` and `umount-all` do `mount` and `umount` for every user. The unit
@@ -14,6 +14,10 @@ only a game that `prepare` made ready before is mounted.
 folder plus upper layer, upper wins) to games/<id>/native/, so that the game
 survives the removal of Windows. It reads the lower layer and never writes it. It
 needs root: only root can see which folders the overlay marked as replaced.
+
+`copy` is the whole job of the "Copy to Linux" button of Your Games, as root:
+`umount`, `native`, a new launcher manifest entry for each copied game, then
+`mount` for the games that have no copy.
 
 Reads ~/.config/wootc/bridge-games.json. For each adoptable game it makes
 ~/.local/share/wootc/games/<id>/ with upper/ and work/ for an overlayfs, and a
@@ -685,17 +689,64 @@ def native(home_path, host, account=None, free=None):
         stack.close()
 
 
+def refresh_manifest(home_path, host, user, identifiers, account, mounter, mounted):
+    """Adopt each of these games again, one by one, so that its launcher manifest
+    entry leads to native/. A game that wootc-games-adopt cannot add has no entry.
+    Returns the games whose entry could not be refreshed."""
+    if not identifiers:
+        return []
+    # Loaded here: wootc_games_adopt loads this file.
+    spec = importlib.util.spec_from_file_location(
+        'wootc_games_adopt', Path(__file__).resolve().parent / 'wootc_games_adopt.py')
+    adopter = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(adopter)
+    home = safety.Home(account_for(home_path, account))
+    try:
+        record = read_json(home, RECORD) or {}
+    finally:
+        home.close()
+    games = {game_id(game): game for game in record.get('games') or []}
+    failed = []
+    for identifier in identifiers:
+        game = games.get(identifier)
+        if game is None or not adopter.can_add(game):
+            continue
+        try:
+            adopter.adopt(home_path, host, user, account, mounter=mounter, mounted=mounted, only=identifier)
+        except Exception as error:  # noqa: BLE001 - the copy is made, and the person must still hear of it
+            failed.append({'id': identifier, 'title': game.get('title'), 'error': str(error)})
+    return failed
+
+
+def copy(home_path, host, user, account=None, free=None, mounter=system_mount, unmounter=system_umount,
+         mounted=is_mounted):
+    """Copy every adopted game of one user to Linux: the result of native(), and
+    "manifest-failed". A game in use stays mounted, so native() reports it as failed.
+    The games without a copy are mounted again, also after a failure."""
+    umount(home_path, account, unmounter, mounted)
+    try:
+        result = native(home_path, host, account, free)
+        result['manifest-failed'] = refresh_manifest(
+            home_path, host, user, [game['id'] for game in result['copied']], account, mounter, mounted)
+        return result
+    finally:
+        try:
+            mount(home_path, host, account, mounter, mounted)
+        except Exception as error:  # noqa: BLE001 - it must not hide the result of the copy
+            say(f'the games were not mounted again: {error}')
+
+
 def main(argv):
     host = Path(os.environ.get('WOOTC_HOST', '/run/wootc/host'))
     if argv in (['mount-all'], ['umount-all']):
         out = mount_all(host) if argv == ['mount-all'] else umount_all()
         print(json.dumps(out))
         return 1 if out['failed'] else 0
-    if len(argv) < 2 or argv[0] not in ('prepare', 'mount', 'umount', 'fresh', 'native') or \
+    if len(argv) < 2 or argv[0] not in ('prepare', 'mount', 'umount', 'fresh', 'native', 'copy') or \
             (argv[0] == 'fresh') != (len(argv) == 3) or len(argv) > 3:
-        print('usage: wootc-games-overlay prepare|mount|umount|native <linux-user> | fresh <linux-user> <game-id>'
+        print('usage: wootc-games-overlay prepare|mount|umount|native|copy <linux-user> | fresh <linux-user> <game-id>'
               ' | mount-all | umount-all\n'
-              '       mount, umount, native, mount-all and umount-all need root',
+              '       mount, umount, native, copy, mount-all and umount-all need root',
               file=sys.stderr)
         return 2
     account = pwd.getpwnam(argv[1])
@@ -706,6 +757,11 @@ def main(argv):
         out = {'mounted': mount(home, host, account)}
     elif argv[0] == 'native':
         out = native(home, host, account)
+    elif argv[0] == 'copy':
+        if os.geteuid() != 0:  # before umount, which a normal user cannot do
+            print(json.dumps({'status': 'failed', 'failed': [{'error': 'run this command as root (sudo)'}]}))
+            return 1
+        out = copy(home, host, argv[1], account)
     elif argv[0] == 'umount':
         out = {'unmounted': umount(home, account)}
     else:
@@ -713,7 +769,7 @@ def main(argv):
         out = {'fresh': argv[2], 'note': 'Run prepare to adopt the current version.'}
     print(json.dumps(out))
     # A caller must not read "some games have no copy" as success.
-    return 1 if out.get('failed') or out.get('no-space') else 0
+    return 1 if out.get('failed') or out.get('no-space') or out.get('manifest-failed') else 0
 
 
 if __name__ == '__main__':

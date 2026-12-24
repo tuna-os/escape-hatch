@@ -646,6 +646,110 @@ class Overlay(unittest.TestCase):
         (self.home / '.config/wootc/bridge-games.json').write_text(json.dumps(self.record))
         return overlay.game_id(self.record['games'][-1])
 
+    def run_copy(self, **options):
+        return overlay.copy(self.home, self.host, 'ann', mounter=self.record_mount, **options)
+
+    def steps(self):
+        """Record the order of the steps of copy(), with the real native()."""
+        order = []
+        real_native = overlay.native
+
+        def native(*args, **kwargs):
+            order.append('native')
+            return real_native(*args, **kwargs)
+        patches = [mock.patch.object(overlay, 'umount', lambda *a, **k: order.append('umount') or []),
+                   mock.patch.object(overlay, 'native', native),
+                   mock.patch.object(overlay, 'refresh_manifest',
+                                     lambda *a, **k: order.append('manifest') or []),
+                   mock.patch.object(overlay, 'mount', lambda *a, **k: order.append('mount') or [])]
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+        return order
+
+    def test_copy_unmounts_copies_refreshes_and_mounts_again_in_this_order(self):
+        entry, _root = self.adopted_root()
+        order = self.steps()
+        result = self.run_copy()
+        self.assertEqual(order, ['umount', 'native', 'manifest', 'mount'])
+        self.assertEqual([g['id'] for g in result['copied']], [entry['id']])
+        self.assertEqual(result['manifest-failed'], [])
+
+    def test_copy_mounts_again_after_a_failed_copy(self):
+        self.adopted_root()
+        order = self.steps()
+        with mock.patch.object(overlay, 'native', side_effect=OSError(errno.EIO, 'read error')), \
+                self.assertRaises(OSError):
+            self.run_copy()
+        self.assertEqual(order, ['umount', 'mount'])
+
+    def test_copy_reports_a_game_in_use_as_failed_and_copies_the_others(self):
+        good = self.second_game()
+        busy, root = self.adopted_root()
+        real = overlay.is_mounted
+        inode = (root / 'merged').stat().st_ino
+
+        def unmounter(target):
+            raise OSError(errno.EBUSY, 'Device or resource busy')
+        mounted = lambda base, view: os.fstat(view).st_ino == inode
+        with mock.patch.object(overlay, 'is_mounted', mounted), contextlib.redirect_stderr(io.StringIO()):
+            result = self.run_copy(unmounter=unmounter, mounted=mounted)
+        self.assertIs(overlay.is_mounted, real)
+        self.assertEqual([g['id'] for g in result['failed']], [busy['id']])
+        self.assertEqual([g['id'] for g in result['copied']], [good])
+        self.assertFalse((root / 'native').exists())
+
+    def test_copy_without_space_copies_nothing_and_mounts_the_game_again(self):
+        entry, root = self.adopted_root()
+        result = self.run_copy(free=10)
+        self.assertEqual([g['id'] for g in result['no-space']], [entry['id']])
+        self.assertEqual(result['copied'], [])
+        self.assertFalse((root / 'native').exists())
+        self.assertIn(str(root / 'merged'), [target for _options, target in self.mounts])
+
+    def manifest_entries(self):
+        return json.loads((self.home / '.config/wootc/heroic-sideload.json').read_text())['entries']
+
+    def movable(self):
+        self.record['games'][0]['linuxTarget'] = 'heroic-sideload'
+        self.record['games'][0]['executable'] = 'Hades.exe'
+        (self.home / '.config/wootc/bridge-games.json').write_text(json.dumps(self.record))
+
+    def test_copy_points_the_manifest_at_the_native_copy(self):
+        self.movable()
+        entry, root = self.adopted_root()
+        result = self.run_copy()
+        self.assertEqual(result['manifest-failed'], [])
+        listed = self.manifest_entries()
+        self.assertEqual([g['id'] for g in listed], [entry['id']])
+        self.assertEqual(listed[0]['gameFolder'], str(root / 'native'))
+        self.assertEqual(listed[0]['executable'], str(root / 'native/Hades.exe'))
+
+    def test_copy_reports_a_manifest_that_could_not_be_refreshed(self):
+        self.movable()
+        entry, root = self.adopted_root()
+        (self.home / '.config/wootc/heroic-sideload.json').mkdir()
+        result = self.run_copy()
+        self.assertEqual([g['id'] for g in result['copied']], [entry['id']])
+        self.assertEqual([g['id'] for g in result['manifest-failed']], [entry['id']])
+        self.assertTrue(result['manifest-failed'][0]['error'])
+
+    def test_copy_command_needs_root_and_exits_nonzero_on_a_partial_result(self):
+        account = mock.Mock(pw_dir=str(self.home))
+        empty = {'copied': [], 'skipped': [], 'no-space': [], 'failed': [], 'manifest-failed': []}
+        with mock.patch.object(overlay.pwd, 'getpwnam', return_value=account), \
+                contextlib.redirect_stdout(io.StringIO()) as printed:
+            with mock.patch.object(overlay.os, 'geteuid', return_value=1000), \
+                    mock.patch.object(overlay, 'copy') as copy:
+                self.assertEqual(overlay.main(['copy', 'ann']), 1)
+            copy.assert_not_called()
+            self.assertIn('root', json.loads(printed.getvalue())['failed'][0]['error'])
+            for change, code in (({}, 0), ({'failed': [{}]}, 1), ({'no-space': [{}]}, 1),
+                                 ({'manifest-failed': [{}]}, 1)):
+                with self.subTest(change=change), mock.patch.object(overlay.os, 'geteuid', return_value=0), \
+                        mock.patch.object(overlay, 'copy', return_value={**empty, **change}):
+                    self.assertEqual(overlay.main(['copy', 'ann']), code)
+
     @staticmethod
     def unusable_states():
         """Every kind of state.json that no command can use: name -> how to make it."""
