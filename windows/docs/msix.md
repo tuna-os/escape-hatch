@@ -27,8 +27,8 @@ That run is also not a full pass of the eight steps, and not a pass by a
 person. On 2026-12-24, run
 [51642490883](https://github.com/tuna-os/escape-hatch/actions/runs/51642490883)
 passed the write of item 6 on a virtual USB disk. The run also reported a
-`PASS` for the start of a VM from that disk. That start is unproven,
-because no one has opened the picture of the screen. A physical USB device
+`PASS` for the start of a VM from that disk. An agent opened the picture of
+that screen, and it shows the installer. A physical USB device
 and a physical computer are not run. The
 [test checklist](#test-checklist) gives the status of each step. The MSI
 and the setup program stay the packages that persons install today.
@@ -139,8 +139,7 @@ release gate do not call it. With `usb_write` on, the workflow can also do
 the write of item 6 on a virtual USB disk, and then start a second VM from
 that disk. Run
 [51642490883](https://github.com/tuna-os/escape-hatch/actions/runs/51642490883)
-passed the write and reported a `PASS` for the VM start, which is still
-unproven (see item 6).
+passed the write and the VM start (see item 6).
 
 1. **Trust and install.** Import `EscapeHatch-dev.cer` into Local
    Machine, Trusted People. Install the package with
@@ -274,10 +273,11 @@ unproven (see item 6).
      read of the helper. An incomplete read is possible, but it is not proven.
      The `written-bytes` claim held in that run, but the item did not pass.
    - The start of a VM from the written virtual USB disk, in the VM E2E:
-     unproven. Run
+     proven. Run
      [51642490883](https://github.com/tuna-os/escape-hatch/actions/runs/51642490883)
      (2026-12-24), with package version `0.0.1.0`, reported a `PASS` for
-     `checklist item 6 boot`. No one has opened the picture of the screen.
+     `checklist item 6 boot`. An agent opened `msix-usb-boot/screen.ppm` of
+     that run: it shows the language page of the installer.
      With `usb_write` on, after the disk leaves the Windows VM, a
      second disposable VM starts with only that disk, as removable USB
      storage. It runs on a snapshot, so the written bytes do not change. It
