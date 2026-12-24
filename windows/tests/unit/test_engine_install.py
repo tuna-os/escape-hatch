@@ -207,6 +207,114 @@ echo "RC=<$ENGINE_INSTALL_RC>"
         self.assertIn('RC=<>', result.stdout)
 
 
+class TimeoutTests(LibTestCase):
+    """An engine command that gives no exit code must say where it stopped."""
+    GUEST = r'''
+# The two output reads: stream $1 fails when it is named in $UNREAD.
+guest_stream() {
+    case " ${UNREAD:-} " in *" $1 "*) return 1 ;; esac
+    if [ "$1" = out ]; then printf '%s' "$OUT"; else printf '%s' "$ERR"; fi
+}
+qga_read() { guest_stream out; }
+qga_powershell() {
+    case "$1" in
+        *schtasks\ /Create*) echo engine-run-started: install ;;
+        *engine-timeout*) printf '%s' "$1" > "$ARTIFACT_DIR/reading-script"; [ -z "${READING_FAILS:-}" ] || return 1
+            printf 'engine-timeout reading=1 engine-processes=1 blob-files=3 blob-bytes=100\r\n'
+            [ -z "${READING_BREAKS:-}" ] || return 1
+            printf 'engine-timeout reading=2 engine-processes=1 blob-files=3 blob-bytes=200\r\n' ;;
+        *install.out*) guest_stream out ;;
+        *install.err*) guest_stream err ;;
+        *) echo pending ;;
+    esac
+}
+status=0
+engine_install_run install 1 "${EXE:-wootc-engine.exe}" install || status=$?
+echo; echo "STATUS=$status"
+'''
+
+    def run_timeout(self, out='', err='', **env):
+        result = self.bash(self.GUEST, OUT=out, ERR=err, **env)
+        self.assertIn('STATUS=1', result.stdout, result.stdout + result.stderr)
+        failures = [l for l in result.stdout.splitlines() if 'FAIL' in l]
+        self.assertEqual(len(failures), 1, result.stdout)
+        self.assertRegex(failures[0], r'^INFRA_FAIL Engine install: install gave no exit code within 1 s\b')
+        self.assertNotIn(PASSWORD, result.stdout + result.stderr)
+        for path in (self.dir / 'engine-install').iterdir():
+            self.assertNotIn(PASSWORD, path.read_text(), path)
+        return failures[0], result.stdout
+
+    def test_the_failure_names_the_last_line_of_the_engine(self):
+        line, _ = self.run_timeout('first\r\nDownloading\t42%\x1b\r\n\r\n  \r\n', err='from stderr\n')
+        self.assertIn('Downloading 42%', line)
+        self.assertNotRegex(line, r'[\x00-\x1f]')
+        self.assertNotIn('first', line)
+        self.assertNotIn('from stderr', line)
+
+    def test_without_output_the_last_error_line_is_named(self):
+        line, _ = self.run_timeout(' \r\n', err='one\nlast error\n')
+        self.assertIn('last error', line)
+
+    def test_output_that_could_not_be_read_is_not_an_engine_that_printed_nothing(self):
+        for exe in ('wootc-engine.exe', 'tunaos-media-helper.exe'):
+            with self.subTest(exe=exe):
+                silent, _ = self.run_timeout(EXE=exe)
+                lines = [self.run_timeout(EXE=exe, UNREAD=unread)[0] for unread in ('out', 'err', 'out err')]
+                self.assertEqual(len({silent, *lines}), 4, [silent, *lines])
+
+    def test_an_error_line_is_not_the_last_line_when_the_output_could_not_be_read(self):
+        for exe in ('wootc-engine.exe', 'tunaos-media-helper.exe'):
+            with self.subTest(exe=exe):
+                read, _ = self.run_timeout(err='last error\n', EXE=exe)
+                unread, _ = self.run_timeout(err='last error\n', EXE=exe, UNREAD='out')
+                self.assertIn('last error', unread)
+                self.assertNotEqual(read, unread)
+
+    def test_an_unread_stream_is_kept_in_the_evidence(self):
+        kept = self.dir / 'engine-install/install.timeout.txt'
+        self.run_timeout()
+        read = kept.read_text()
+        self.run_timeout(UNREAD='out err')
+        self.assertNotEqual(kept.read_text(), read)
+
+    def test_a_reading_that_breaks_off_says_so(self):
+        kept = self.dir / 'engine-install/install.timeout.txt'
+        self.run_timeout('x', READING_BREAKS='1')
+        lines = kept.read_text().splitlines()
+        self.assertIn('blob-bytes=100', lines[0])
+        self.assertEqual(len(lines), 2, lines)
+
+    def test_the_line_holds_no_password_and_is_short(self):
+        for lead in (0, 290, 295, 5000):
+            line, _ = self.run_timeout('x' * lead + PASSWORD + 'y' * 900)
+            self.assertNotIn('wootc-e2e-', line)
+            self.assertLess(len(line), 450)
+
+    def test_the_download_is_read_twice_and_kept(self):
+        _, out = self.run_timeout('x')
+        kept = (self.dir / 'engine-install/install.timeout.txt').read_text()
+        for text in (kept, out):
+            self.assertIn('blob-bytes=100', text)
+            self.assertIn('blob-bytes=200', text)
+        # On its own line in the job log, after the engine's unfinished one.
+        self.assertRegex(out, r'(?m)^ +engine-timeout reading=1 ')
+        script = (self.dir / 'reading-script').read_text()
+        for part in ('C:\\wootc\\bundle\\oci\\blobs\\sha256', 'wootc-engine', 'Start-Sleep -Seconds 20'):
+            self.assertIn(part, script)
+
+    def test_a_failed_reading_leaves_the_original_failure(self):
+        line, _ = self.run_timeout('last words', READING_FAILS='1')
+        self.assertIn('last words', line)
+        kept = (self.dir / 'engine-install/install.timeout.txt').read_text()
+        self.assertTrue(kept.strip())
+        self.assertNotIn('blob-bytes', kept)
+
+    def test_a_command_with_an_exit_code_is_not_read(self):
+        result = self.bash(self.GUEST.replace('*) echo pending', '*) echo rc=0'), OUT='x', ERR='')
+        self.assertIn('STATUS=0', result.stdout, result.stdout + result.stderr)
+        self.assertFalse((self.dir / 'engine-install/install.timeout.txt').exists())
+
+
 def helper_error(kind='signature', reason='other-signer', message='nobody signed "this" & that'):
     event = {'event': 'error', 'kind': kind, 'message': message}
     if reason:
@@ -760,6 +868,19 @@ class WorkflowTests(unittest.TestCase):
         # Of the schedules, only the Saturday one takes this lane.
         self.assertIn("engine_install: ${{ github.event.inputs.engine_install == 'true' "
                       "|| github.event.schedule == '13 10 * * 6' }}", self.NIGHTLY)
+
+    def test_the_lane_has_a_small_artifact_of_redacted_text(self):
+        steps = re.split(r'\n      - ', self.HOSTED)
+        names = [s.splitlines()[0] for s in steps]
+        at = names.index('name: Upload engine-install evidence')
+        self.assertGreater(at, names.index('name: Sanitize diagnostic text before publication'))
+        step = steps[at]
+        self.assertIn("if: always() && inputs.engine_install && steps.safe_logs.outcome == 'success'", step)
+        self.assertIn('name: engine-install-', step)
+        paths = re.findall(r'^ +(/tmp/evidence/\S+)$', step, re.M)
+        self.assertEqual(sorted(paths), sorted(
+            ['/tmp/evidence/run-e2e.current'] + [f'/tmp/evidence/*/engine-install/{n}'
+             for n in ('*.out', '*.err', '*.timeout.txt', 'install.state.json')]))
 
     def test_the_input_is_off_by_default(self):
         for name, text in (('hosted', self.HOSTED), ('nightly', self.NIGHTLY)):
