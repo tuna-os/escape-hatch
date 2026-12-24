@@ -167,13 +167,13 @@ native_proof_observe_return() {
 
 # #270/#276: Windows started after MokManager, before the first Linux boot.
 # The logon task opens the app by itself; nothing here starts it. Wait for
-# the app, check that it is the process the engine opened ($2 is the
-# storage root that holds logon-open.json), then observe the Continue screen
+# the app, check that it is the process the logon task opened ($2 is the
+# storage root that holds the install state), then observe the Continue screen
 # (UIA + framebuffer) and press Continue. The engine arms the one-shot and
 # restarts Windows itself; nothing here touches BCD. $1 tells repeated
 # attempts apart, so each has its own guest directory.
 native_continue_capture() {
-    local attempt="$1" root="$2" state opened engine
+    local attempt="$1" root="$2" state opened engine record
     [[ "$RUN_ID" =~ ^[A-Za-z0-9_-]+$ && "$attempt" =~ ^[0-9]+$ && "$root" =~ ^[A-Za-z]:$ ]] || { fail "Unsafe harness run identity"; return 1; }
     # Local: a soak run's NATIVE_PROOF_* still belong to its own proof.
     local NATIVE_PROOF_DIR="$ARTIFACT_DIR/native-continue-$attempt"
@@ -188,7 +188,7 @@ native_continue_capture() {
     while ! past_deadline "$deadline"; do
         if [ "${STANDARD_USER:-false}" = true ]; then standard_user_answer_uac || true; fi
         state=$(qga_powershell '$d="'"$NATIVE_PROOF_GUEST"'"; if (Test-Path "$d\continue.error") { Get-Content "$d\continue.error" -Raw; exit 1 }' 2>/dev/null) || {
-            native_proof_poll_missed "$?" || { fail "Native Continue observer failed: $state"; return 1; }
+            native_proof_poll_missed "$?" || { fail "Native Continue observer failed: $state; $(native_continue_diagnose "$root")"; return 1; }
             state=""
         }
         opened=$(qga_read "$NATIVE_PROOF_GUEST\\opened.json" 2>/dev/null | tr -d '\r' || true)
@@ -196,12 +196,16 @@ native_continue_capture() {
         sleep 5
     done
     printf '%s\n' "$opened" > "$NATIVE_PROOF_DIR/opened.json"
-    engine=$(qga_read "$root\\wootc\\install\\logon-open.json" 2>/dev/null | tr -d '\r' || true)
+    if record=$(native_continue_record_path "$root"); then
+        engine=$(qga_read "$record" 2>/dev/null | tr -d '\r' || true)
+    else
+        engine="no profile found for the standard account"
+    fi
     printf '%s\n' "$engine" > "$NATIVE_PROOF_DIR/logon-open.json"
     if native_continue_opened_by_logon "$opened" "$engine"; then
         product_pass mok-app-opened-itself "After MokManager the logon task opened the app by itself; the harness started nothing (#276)"
     else
-        product_fail "After MokManager the app did not open by itself (observer: '$(head -c 300 <<<"$opened")'; engine: '$(head -c 300 <<<"$engine")')"
+        product_fail "After MokManager the app did not open by itself (observer: '$(head -c 300 <<<"$opened")'; logon record: '$(head -c 300 <<<"$engine")'; $(native_continue_diagnose "$root"))"
         return 1
     fi
     # A standard account: the app is open and Continue is not pressed yet.
@@ -243,9 +247,53 @@ native_continue_capture() {
     return 1
 }
 
+# Where the logon-open.json of this run is; $1 is the storage root. For an
+# administrator the engine writes it in the state directory. A standard account
+# cannot write there: its app writes the record in its own local app data, so
+# the path comes from that account's profile and never falls back to the other.
+native_continue_record_path() {
+    local root="$1" profile
+    if [ "${STANDARD_USER:-false}" != true ]; then
+        printf '%s\n' "$root\\wootc\\install\\logon-open.json"
+        return 0
+    fi
+    [[ "${STANDARD_USER_SID:-}" =~ ^S-1-5-21-[0-9-]+$ ]] || return 1
+    profile=$(qga_powershell '(Get-ItemProperty -LiteralPath "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\'"$STANDARD_USER_SID"'" -ErrorAction Stop).ProfileImagePath' 2>/dev/null | tr -d '\r\n') || return 1
+    [[ "$profile" =~ ^[A-Za-z]:\\. ]] || return 1
+    printf '%s\n' "$profile\\AppData\\Local\\wootc\\logon-open.json"
+}
+
+# Why the app did not open at logon, in one line for the failure itself: how
+# the two logon tasks ended and what the startup task told the account. It only
+# reads, keeps the full answer in the artifacts, and never fails: the caller
+# reports the failure. $1 is the storage root.
+native_continue_diagnose() {
+    local root="$1" out
+    out=$(WOOTC_QGA_CALL_TIMEOUT=60 qga_powershell '$ErrorActionPreference = "Stop"
+foreach ($name in "wootc-recovery-prompt","wootc-logon-open") {
+    try {
+        $info = Get-ScheduledTask -TaskName $name -TaskPath "\" | Get-ScheduledTaskInfo
+        $ran = "never"
+        if ($info.LastRunTime) { $ran = $info.LastRunTime.ToUniversalTime().ToString("o") }
+        Write-Output "task ${name}: LastTaskResult=$($info.LastTaskResult) LastRunTime=$ran"
+    } catch { Write-Output "task ${name}: absent or unreadable" }
+}
+$path = "'"$root"'\wootc\install\logon-status.json"
+if (-not (Test-Path -LiteralPath $path)) { Write-Output "logon-status.json: absent" } else {
+    try {
+        $status = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+        Write-Output "logon-status.json: verdict=$($status.verdict) canContinue=$($status.canContinue) writtenAt=$($status.writtenAt)"
+    } catch { Write-Output "logon-status.json: unreadable" }
+}' 2>&1) || out+=$'\n(the guest did not finish this diagnostic)'
+    out="${out//$'\r'/}"
+    { printf '%s\n' "$out" > "$NATIVE_PROOF_DIR/logon-diagnostic.txt"; } 2>/dev/null || true
+    out="${out//$'\n'/; }"
+    printf '%s' "${out:0:500}"
+}
+
 # True when the app the observer saw is the process the logon task opened:
 # both records name one process ID, and the observer saw the app. $1 is the
-# observer's opened.json, $2 the engine's logon-open.json.
+# observer's opened.json, $2 the logon-open.json (native_continue_record_path).
 native_continue_opened_by_logon() {
     python3 -c 'import json,sys
 try:

@@ -516,7 +516,7 @@ func configureBCD(cfg InstallConfig, changed func(string)) error {
 	// unobservable registration is fatal: continuing would create a boot
 	// chain with no trusted recovery guard.
 	changed(HostChangeStartupEntry)
-	if err := registerRecoveryTasks(installExe); err != nil {
+	if err := registerRecoveryTasks(installExe, armed); err != nil {
 		_ = unregisterRecoveryTasks()
 		return fmt.Errorf("registering recovery tasks before boot transaction: %w", err)
 	}

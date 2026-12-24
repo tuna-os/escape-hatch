@@ -50,7 +50,7 @@ func runRecoverPrompt() error {
 	return nil
 }
 
-func registerRecoveryTasks(exePath string) error {
+func registerRecoveryTasks(exePath string, armed ArmedState) error {
 	return nil
 }
 

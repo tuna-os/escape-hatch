@@ -2933,7 +2933,7 @@ Write-Output ("ARP=" + (Test-Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersi
     printf '%s' "$files" | grep -q 'ARP=False'     && pass "Uninstall: Add/Remove Programs entry unregistered" || fail "Uninstall: Add/Remove Programs entry survived"
     local tasks
     tasks=$(qga_powershell '$ErrorActionPreference = "SilentlyContinue"
-$ts = Get-ScheduledTask -TaskName "wootc-recovery*"
+$ts = Get-ScheduledTask -TaskName "wootc-recovery*","wootc-logon-open"
 if ($null -ne $ts -and @($ts).Count -gt 0) { Write-Output "TASKS=True" } else { Write-Output "TASKS=False" }' 2>&1 | tr -d '\r' || true)
     printf '%s' "$tasks" | grep -q 'TASKS=False' && pass "Uninstall: recovery scheduled tasks unregistered" || fail "Uninstall: recovery scheduled tasks survived"
     # Claim 4: the machine boots Windows cleanly on its own — the class of

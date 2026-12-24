@@ -167,35 +167,6 @@ func recoverBootTxnAtStartup(startedExists bool, ls LifecycleState) (bool, error
 	return false, nil
 }
 
-// recoveryTaskSpecs returns the exact task identities wootc is allowed to
-// create, reuse, or remove. A task name by itself is not an ownership proof.
-func recoveryTaskSpecs(exePath string) []recoveryTaskIdentity {
-	return []recoveryTaskIdentity{
-		{
-			Name:         "wootc-recovery",
-			Executable:   exePath,
-			Arguments:    "recover --startup",
-			Principal:    "SYSTEM",
-			PrincipalSID: "S-1-5-18",
-			RunLevel:     "Highest",
-			Trigger:      "MSFT_TaskBootTrigger",
-			ActionCount:  1,
-			TriggerCount: 1,
-		},
-		{
-			Name:         "wootc-recovery-prompt",
-			Executable:   exePath,
-			Arguments:    "recover --prompt",
-			Principal:    `BUILTIN\Users`,
-			PrincipalSID: "S-1-5-32-545",
-			RunLevel:     "Highest",
-			Trigger:      "MSFT_TaskLogonTrigger",
-			ActionCount:  1,
-			TriggerCount: 1,
-		},
-	}
-}
-
 func powershellLiteral(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", "''") + "'"
 }
@@ -221,6 +192,14 @@ if ($principal -match '^S-1-[0-9-]+$') {
         $principalSid = (New-Object System.Security.Principal.NTAccount($principal)).Translate([System.Security.Principal.SecurityIdentifier]).Value
     } catch { $principalSid = '' }
 }
+# The scheduler reports an account by its bare name, which can also be the name
+# of the PC. The task's own XML keeps the SID.
+if ($task.TaskName -eq %s) {
+    try {
+        $stored = "$(([xml](Export-ScheduledTask -TaskName $task.TaskName -TaskPath '\')).Task.Principals.Principal.UserId)"
+        if ($stored -match '^S-1-[0-9-]+$') { $principalSid = $stored }
+    } catch { }
+}
 [ordered]@{
     name = "$($task.TaskName)"
     executable = "$($action.Execute)"
@@ -232,7 +211,7 @@ if ($principal -match '^S-1-[0-9-]+$') {
     actionCount = $actions.Count
     triggerCount = $triggers.Count
 } | ConvertTo-Json -Compress
-`, powershellLiteral(name))
+`, powershellLiteral(name), powershellLiteral(logonOpenTaskName))
 	out, err := runPowerShellOutput(script)
 	if err != nil {
 		return nil, fmt.Errorf("querying scheduled task %q: %w (%s)", name, err, strings.TrimSpace(out))
@@ -268,8 +247,15 @@ func registerScheduledTask(spec recoveryTaskIdentity) error {
 	default:
 		return fmt.Errorf("unsupported recovery task trigger %q", spec.Trigger)
 	}
-	switch strings.ToUpper(spec.Principal) {
-	case "SYSTEM":
+	settings := "New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable"
+	switch {
+	case spec.Name == logonOpenTaskName:
+		// The task's process is the app itself: no time limit, and the normal
+		// priority of an app instead of a task's lower one.
+		trigger += " -User " + powershellLiteral(spec.PrincipalSID)
+		principal = fmt.Sprintf("New-ScheduledTaskPrincipal -UserId %s -LogonType Interactive -RunLevel Limited", powershellLiteral(spec.PrincipalSID))
+		settings += " -ExecutionTimeLimit ([TimeSpan]::Zero) -Priority 4"
+	case strings.EqualFold(spec.Principal, "SYSTEM"):
 		principal = fmt.Sprintf("New-ScheduledTaskPrincipal -UserId %s -LogonType ServiceAccount -RunLevel Highest", powershellLiteral(spec.Principal))
 	default:
 		principal = fmt.Sprintf("New-ScheduledTaskPrincipal -GroupId %s -RunLevel Highest", powershellLiteral(spec.Principal))
@@ -279,9 +265,9 @@ $ErrorActionPreference = 'Stop'
 $action = New-ScheduledTaskAction -Execute %s -Argument %s
 $trigger = %s
 $principal = %s
-$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
+$settings = %s
 Register-ScheduledTask -TaskName %s -TaskPath '\' -Action $action -Trigger $trigger -Principal $principal -Settings $settings -ErrorAction Stop | Out-Null
-`, powershellLiteral(spec.Executable), powershellLiteral(spec.Arguments), trigger, principal, powershellLiteral(spec.Name))
+`, powershellLiteral(spec.Executable), powershellLiteral(spec.Arguments), trigger, principal, settings, powershellLiteral(spec.Name))
 	out, err := runPowerShellOutput(script)
 	if err != nil {
 		return fmt.Errorf("registering scheduled task %q: %w (%s)", spec.Name, err, strings.TrimSpace(out))
@@ -305,7 +291,8 @@ Register-ScheduledTask -TaskName %s -TaskPath '\' -Action $action -Trigger $trig
 // wootc-recovery-prompt (logon) scheduled tasks in Windows Task Scheduler.
 // Existing tasks are reused only when every security- and execution-relevant
 // field matches. In particular, this never force-replaces a same-name task.
-func registerRecoveryTasks(exePath string) error {
+// An install for another person also gets the wootc-logon-open task.
+func registerRecoveryTasks(exePath string, armed ArmedState) error {
 	if exePath == "" {
 		var err error
 		exePath, err = os.Executable()
@@ -318,7 +305,32 @@ func registerRecoveryTasks(exePath string) error {
 			return err
 		}
 	}
-	return nil
+	return reconcileLogonOpenTask(armed)
+}
+
+// reconcileLogonOpenTask makes the scheduler hold the logon-open task that
+// armed asks for, or none (logonOpenTaskRepairFor).
+func reconcileLogonOpenTask(armed ArmedState) error {
+	actual, err := queryRecoveryTask(logonOpenTaskName)
+	if err != nil {
+		return err
+	}
+	spec, _ := logonOpenTaskSpec(armed)
+	switch logonOpenTaskRepairFor(actual, armed) {
+	case recoveryTaskRepairNone:
+		return nil
+	case recoveryTaskRepairRegister:
+		return registerScheduledTask(spec)
+	case recoveryTaskRepairReregister:
+		if err := removeScheduledTask(*actual); err != nil {
+			return err
+		}
+		return registerScheduledTask(spec)
+	case recoveryTaskRepairRemove:
+		return removeScheduledTask(*actual)
+	default:
+		return fmt.Errorf("scheduled task %q exists but is not this product's task; leaving it in place", logonOpenTaskName)
+	}
 }
 
 func removeScheduledTask(spec recoveryTaskIdentity) error {
@@ -346,8 +358,9 @@ if ($null -ne (Get-ScheduledTask -TaskName %s -TaskPath '\' -ErrorAction Silentl
 	return fmt.Errorf("unregistering scheduled task %q: %w (%s)", spec.Name, err, strings.TrimSpace(out))
 }
 
-// unregisterRecoveryTasks removes both recovery scheduled tasks. Missing
-// tasks are already clean; foreign same-name tasks are reported and preserved.
+// unregisterRecoveryTasks removes both recovery scheduled tasks and the
+// logon-open task, with or without armed.json. Missing tasks are already
+// clean; foreign same-name tasks are reported and preserved.
 func unregisterRecoveryTasks() error {
 	exePath := filepath.Join(wootcDir(), "install", stagedEngineName)
 	var failures []string
@@ -365,6 +378,18 @@ func unregisterRecoveryTasks() error {
 			continue
 		}
 		if err := removeScheduledTask(spec); err != nil {
+			failures = append(failures, err.Error())
+		}
+	}
+	if actual, err := queryRecoveryTask(logonOpenTaskName); err != nil {
+		failures = append(failures, err.Error())
+	} else if actual != nil && !ownedLogonOpenTask(*actual) {
+		// Not a failure: an administrator's install leaves this name free, and
+		// any account can create a task with it. That must not block an
+		// uninstall, and nothing of ours holds the name.
+		fmt.Fprintf(os.Stderr, "[wootc] scheduled task %q is not this product's task; leaving it in place\n", logonOpenTaskName)
+	} else if actual != nil {
+		if err := removeScheduledTask(*actual); err != nil {
 			failures = append(failures, err.Error())
 		}
 	}
@@ -422,6 +447,11 @@ func ensureRecoveryTasks() error {
 			failures = append(failures, err.Error())
 		}
 	}
+	// The logon-open task only opens the app. Without it the person opens the
+	// app by hand, so it never stops the recovery verdict.
+	if err := reconcileLogonOpenTask(armed); err != nil {
+		fmt.Fprintf(os.Stderr, "[wootc] reconciling the logon-open task: %v\n", err)
+	}
 	if len(failures) > 0 {
 		return fmt.Errorf("recovery task reconciliation incomplete: %s", strings.Join(failures, "; "))
 	}
@@ -455,16 +485,16 @@ func reconcileRecoveryTask(spec recoveryTaskIdentity) error {
 // runRecoverPrompt displays the recovery prompt on user logon when an actionable
 // verdict exists.
 func runRecoverPrompt() error {
+	// Without elevation there is nothing to do: this account can neither
+	// read armed.json nor change a task. A standard account's app opens
+	// through the logon-open task instead.
+	if !windows.GetCurrentProcessToken().IsElevated() {
+		return nil
+	}
 	// The logon entry point reconciles the tasks as well: it can repair a
 	// drifted startup task even when that task can no longer start the
 	// engine itself.
-	//
-	// A standard account's logon task runs unelevated: it cannot read
-	// armed.json or change a task, so only the startup task reconciles.
-	var reconcileErr error
-	if windows.GetCurrentProcessToken().IsElevated() {
-		reconcileErr = ensureRecoveryTasks()
-	}
+	reconcileErr := ensureRecoveryTasks()
 	// #276: open the app when this start offers Continue. Every other
 	// verdict, and every refusal, leaves the desktop as it is.
 	_, openErr := openAppAtLogon()
@@ -513,7 +543,7 @@ func armDeployerAgain(armed ArmedState, armedErr error, noReboot bool) error {
 	if _, err := os.Stat(installExe); err != nil {
 		return fmt.Errorf("recovery executable is unavailable for retry: %w", err)
 	}
-	if err := registerRecoveryTasks(installExe); err != nil {
+	if err := registerRecoveryTasks(installExe, armed); err != nil {
 		return fmt.Errorf("refreshing recovery tasks for retry: %w", err)
 	}
 

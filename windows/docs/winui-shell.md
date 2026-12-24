@@ -156,8 +156,14 @@ runas handle, the session and the protected engine path; the engine checks
 its own elevation. After the install, the startup task (SYSTEM) writes
 `install\logon-status.json`. Only that account may read it, and nothing but
 SYSTEM and Administrators may change it. It holds the verdict word, Continue,
-the time and the app to open. The unelevated logon task reads it and takes the
-same decision as an administrator's task. Continue needs a new elevation.
+the time and the app to open. The logon task that runs the engine cannot run in
+a standard account, so the install registers one more task, `wootc-logon-open`.
+It starts the installed app at that person's logon, as that person, without
+elevation and with the argument `--logon-continue`. The app reads the status
+before it makes a window, and shows the window only when this Windows start
+offers Continue. It never acts by itself. Continue needs a new elevation.
+E2E run 51432141609 failed at this reopen before the task existed; the reopen
+with the task is unproven.
 The prompt counts, the logon route that shows Continue from that file
 without elevation, the rejected standing scheduled task and the one engine
 process that serves the check and the install are in
