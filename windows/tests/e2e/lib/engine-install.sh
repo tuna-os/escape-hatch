@@ -62,6 +62,24 @@ engine_install_options_valid() {
     return 1
 }
 
+# Makes the EFI partition of answer file $1 $2 MiB and changes no other byte.
+# Fails when the file does not have exactly one such partition with a size.
+# For the lanes that need another size than the 512 MiB of autounattend.xml.
+answer_esp_render() {
+    python3 - "$1" "$2" <<'PY'
+import re
+import sys
+path, size = sys.argv[1], sys.argv[2].encode()
+with open(path, 'rb') as f:
+    text = f.read()
+text, count = re.subn(rb'(<Type>EFI</Type>\s*<Size>)\d+(</Size>)', rb'\g<1>' + size + rb'\g<2>', text)
+if count != 1:
+    sys.exit(f'{count} EFI partitions with a size, not 1')
+with open(path, 'wb') as f:
+    f.write(text)
+PY
+}
+
 # The engine's arguments for image $1, one per line; $2 names a signer. The
 # account and the disk size are the GUI lane's, which the later checks expect.
 engine_install_args() {

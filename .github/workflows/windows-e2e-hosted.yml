@@ -706,7 +706,7 @@ jobs:
       # C: stays small when the disk grows. The new volume for Linux needs
       # more free space on C: (run-e2e.sh, WOOTC_E2E_DISK_SIZE).
       - name: Pull pre-installed Windows base image (if present)
-        if: ${{ inputs.use_base_image && !inputs.replace_windows && !(inputs.gui_install && inputs.bitlocker == 'on') }}
+        if: ${{ inputs.use_base_image && !inputs.replace_windows && !(inputs.gui_install && inputs.bitlocker == 'on') && !inputs.own_kernel }}
         continue-on-error: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -1182,6 +1182,20 @@ jobs:
           path: |
             /tmp/evidence/*/anticheat.txt
             /tmp/evidence/*/anticheat-set-kargs.txt
+          retention-days: 90
+          if-no-files-found: warn
+
+      # The verdicts and records of the 200 MiB ESP lane (#715), apart from the
+      # very large evidence artifact, so that a person can open them.
+      - name: Upload the small ESP refusal records
+        if: always() && inputs.small_esp_refusal && steps.safe_logs.outcome == 'success'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: small-esp-refusal-${{ inputs.case_name || 'run' }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            /tmp/evidence/*/results.jsonl
+            /tmp/evidence/*/engine-install/*
+            /tmp/evidence/*/screenshot.png
           retention-days: 90
           if-no-files-found: warn
 

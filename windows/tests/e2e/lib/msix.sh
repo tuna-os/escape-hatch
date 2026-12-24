@@ -199,11 +199,44 @@ msix_usb_bytes() {
     fi
 }
 
+# The value of the field $2 (pid, rid, elevated, sid, error or path) of the
+# usb-helper line $1; nothing when the line does not have it.
+msix_usb_helper_field() {
+    if [ "$2" = path ]; then
+        [[ "$1" != *' path='* ]] || printf '%s' "${1##* path=}"
+    elif [[ "${1%% device=*} " =~ \ $2=([^\ ]+)\  ]]; then
+        printf '%s' "${BASH_REMATCH[1]}"
+    fi
+}
+
+# What the usb-helper line $1 says about the elevated-helper claim: "good",
+# "refuted" (a field that was read contradicts the claim) or "not-observed" (no
+# contradiction, but a field could not be read).
+msix_usb_helper_state() {
+    local path_re rid elevated sid path
+    path_re=$(gui_native_integrity_path_re 'tunaos-media-helper\.exe')
+    if grep -qiE "^usb-helper: pid=[0-9]+ rid=0x3000 elevated=1 sid=S-1-5-21-[0-9-]+ device=.* path=$path_re$" <<< "$1"; then
+        printf 'good'
+        return 0
+    fi
+    rid=$(msix_usb_helper_field "$1" rid)
+    elevated=$(msix_usb_helper_field "$1" elevated)
+    sid=$(msix_usb_helper_field "$1" sid)
+    path=$(msix_usb_helper_field "$1" path)
+    if [ "${rid:-0x3000}" != 0x3000 ] || [ "${elevated:-1}" != 1 ] \
+        || { [ "${sid:-unknown}" != unknown ] && [[ "$sid" != S-1-5-21-* ]]; } \
+        || { [ -n "$path" ] && ! grep -qiE "^$path_re$" <<< "$path"; }; then
+        printf 'refuted'
+    else
+        printf 'not-observed'
+    fi
+}
+
 # The claims of item 6 that the evidence $1 does not prove, as space-separated
 # <claim>=<status> entries; nothing when all hold. "refuted" means the
 # evidence shows the opposite, "not-observed" that it has no answer.
 msix_usb_failures() {
-    local out="${1//$'\r'/}" helpers count good target bytes before after failed=""
+    local out="${1//$'\r'/}" helpers count good target bytes before after states line failed=""
     helpers=$(printf '%s\n' "$out" | grep '^usb-helper: ' || true)
     # Without its last line the watcher can have missed a helper.
     printf '%s\n' "$out" | grep -qx 'usb-watch-done' || helpers=""
@@ -212,8 +245,12 @@ msix_usb_failures() {
     if [ "$count" -eq 0 ]; then
         failed+=" elevated-helper=not-observed"
     else
-        good=$(printf '%s\n' "$helpers" | grep -ciE "^usb-helper: pid=[0-9]+ rid=0x3000 elevated=1 sid=S-1-5-21-[0-9-]+ device=.* path=$(gui_native_integrity_path_re 'tunaos-media-helper\.exe')$" || true)
-        [ "$good" -eq "$count" ] || failed+=" elevated-helper=refuted"
+        states=$(while IFS= read -r line; do msix_usb_helper_state "$line"; echo; done <<< "$helpers")
+        # One contradiction refutes the claim, also next to an unreadable helper.
+        case "$states" in
+            *refuted*) failed+=" elevated-helper=refuted" ;;
+            *not-observed*) failed+=" elevated-helper=not-observed" ;;
+        esac
     fi
 
     # Every write names the one USB disk, and the start of each other disk
@@ -237,12 +274,43 @@ msix_usb_failures() {
     printf '%s' "${failed# }"
 }
 
+# What the watch read of the first two helpers in the evidence $1 that do not
+# prove elevated-helper: one line of at most 400 characters, or nothing. It
+# gives the kind of the account, never the SID. The callers escape it.
+msix_usb_helper_diagnosis() {
+    local out="${1//$'\r'/}" line value account text="" shown=0
+    while IFS= read -r line; do
+        [ -n "$line" ] && [ "$(msix_usb_helper_state "$line")" != good ] || continue
+        value=$(msix_usb_helper_field "$line" sid)
+        case "$value" in
+            S-1-5-21-*) account=user ;;
+            ''|unknown) account=unknown ;;
+            *) account=other ;;
+        esac
+        text+="${text:+; }helper pid=$(msix_usb_helper_field "$line" pid)"
+        value=$(msix_usb_helper_field "$line" rid)
+        text+=" rid=${value:-unknown}"
+        value=$(msix_usb_helper_field "$line" elevated)
+        text+=" elevated=${value:-unknown}"
+        value=$(msix_usb_helper_field "$line" error)
+        text+="${value:+ error=${value:0:20}} account=$account"
+        # A path in the package folder has about 105 characters.
+        value=$(msix_usb_helper_field "$line" path)
+        [ "${#value}" -le 110 ] || value="${value:0:107}..."
+        text+=" path=${value:-empty}"
+        shown=$((shown + 1))
+        [ "$shown" -lt 2 ] || break
+    done < <(grep '^usb-helper: ' <<< "$out")
+    [ "${#text}" -le 400 ] || text="${text:0:397}..."
+    printf '%s' "$text"
+}
+
 # Why written-bytes is refuted, from the diagnostic lines of the evidence $1:
 # what the app showed, why the change is no GPT relocation, how much differs,
 # the first four runs of changed bytes and the first two ranges. One line of at
-# most 900 characters. The callers escape it for the annotation.
+# most $2 characters (900 by default). The callers escape it for the annotation.
 msix_usb_diagnosis() {
-    local out="${1//$'\r'/}" app diff line text
+    local out="${1//$'\r'/}" limit="${2:-900}" app diff line text
     app=$(sed -n '/^usb-ui: result /{s///p;q}' <<< "$out")
     if [ -n "$app" ]; then
         text="the app showed '${app:0:120}'"
@@ -267,12 +335,12 @@ msix_usb_diagnosis() {
     else
         text+="; comparison ${diff:-not recorded}"
     fi
-    [ "${#text}" -le 900 ] || text="${text:0:897}..."
+    [ "${#text}" -le "$limit" ] || text="${text:0:limit-3}..."
     printf '%s' "$text"
 }
 
 msix_usb_verdict() {
-    local failed bytes="the bytes on it are the image"
+    local failed claims helper="" bytes="the bytes on it are the image"
     failed=$(msix_usb_failures "$1")
     if [ -z "$failed" ]; then
         [ "$(msix_usb_bytes "$1")" != relocated ] \
@@ -280,7 +348,11 @@ msix_usb_verdict() {
         msix_item PASS 6 "on a virtual USB disk: tunaos-media-helper.exe ran elevated from the package folder under WindowsApps, wrote only that disk, and $bytes; no computer was started from it, and no physical stick was written"
         product_pass msix-item-6 "MSIX checklist item 6: the packaged helper wrote the image to the virtual USB disk"
     else
-        [[ "$failed" != *written-bytes=refuted* ]] || failed+="; $(msix_usb_diagnosis "$1")"
+        claims="$failed"
+        [[ "$claims" != *elevated-helper=* ]] || helper=$(msix_usb_helper_diagnosis "$1")
+        failed+="${helper:+; $helper}"
+        # Both reasons together keep the limit of one.
+        [[ "$claims" != *written-bytes=refuted* ]] || failed+="; $(msix_usb_diagnosis "$1" "$((900 - ${#helper}))")"
         msix_item FAIL 6 "on a virtual USB disk, not proven: $failed"
         product_fail "MSIX checklist item 6: the USB write is not proven ($failed)"
     fi

@@ -142,17 +142,29 @@ keep the stock Dockur firmware, which has both CAs.
 `WOOTC_E2E_OWN_KERNEL=1` starts the "(own kernel, experimental)" menu entry of
 a composefs image, with Secure Boot off. It is off by default. To run it in CI,
 dispatch `windows-e2e-own-kernel.yml`. No schedule, matrix cell or release
-gate starts it. Run 51454947802 stopped in the harness before Windows started,
-because the VM image was not built yet. Thus the boot of the entry is still
-unproven.
+gate starts it.
 
+Run 51558714042 proved the firmware seeding with the real VM image, and Windows
+said that Secure Boot is off. The run then failed, because the menu had no
+own-kernel entry. The 512 MiB EFI system partition (ESP) had 187781120 bytes
+free. That is less than the reserve that `wootc-cfs-boot` keeps for Dakota.
+Thus Dakota does not get this entry on a 512 MiB ESP. The test now uses a
+1024 MiB ESP, and no run with it exists yet (not run). The boot of the entry is
+still unproven.
+
+- The answer file gives Windows Setup a 1024 MiB EFI partition. The run does not
+  use a base image, because that has the 512 MiB partition. Thus it does a full
+  Windows install. `--skip-install` accepts only the disk of an earlier
+  own-kernel run.
 - Before QEMU starts, `virt-fw-vars` sets `SecureBootEnable` to false in
   `storage/windows_secure.vars`. All other variables stay. A later run without
   the knob discards that file.
 - `Confirm-SecureBootUEFI` in Windows must return `False`, or the run stops.
 - After the first return to Windows, the harness makes the entry the default
   in the wootc menus on the ESP and starts Phase 2 again. If the menu does not
-  have the entry, the run fails and shows the free space of the ESP.
+  have the entry, the run fails. The message compares the free space of the ESP
+  with the largest initrd of the image plus 16 MiB. It then names a space
+  shortage or says that the cause is something else.
 - That Linux must run the kernel file of the image, have its module folder,
   and load one module that was not loaded.
 - `wootc-esp-sync` must then set the menu back to `set default=0`, and Windows
@@ -160,14 +172,19 @@ unproven.
 - The records are the `own-kernel-*` files in the run's artifact directory.
 - The knob does not work with a `db` cell, BitLocker, `--offline`,
   `--replace-windows`, `--msix-package`, `--engine-install`, `--phase3`,
-  `--mok-miss-first`, a recovery check or a base image build.
+  `--mok-miss-first`, `--small-esp-refusal` (it needs a 200 MiB ESP), a recovery
+  check or a base image build.
 - The VM has no NVIDIA GPU. A pass does not prove the NVIDIA driver.
 
 ## 200 MiB EFI partition (#715)
 
 `--small-esp-refusal` proves that the engine refuses an image whose startup
 files do not fit on the EFI system partition (ESP). It is off by default. No
-schedule, matrix cell or release gate starts it. No run exists yet (not run).
+schedule, matrix cell or release gate starts it.
+
+Status: **unproven**. `windows-e2e-nightly.yml` run 51490455645 on main finished
+with success, but its records have not been opened, so the lane counts as
+unproven until they are. Such an image still cannot be installed on that PC.
 
 `WOOTC_E2E_GUI_FRONTEND=native ./run-e2e.sh --gui-install --small-esp-refusal ghcr.io/projectbluefin/dakota:stable`
 
@@ -176,8 +193,9 @@ To run it in CI, dispatch `windows-e2e-nightly.yml` with
 `small_esp_refusal=true` and `use_base_image=false`.
 
 - The answer file gives Windows Setup a 200 MiB EFI partition. All other runs
-  keep 512 MiB. The run always does a full Windows install, because a base
-  image has the 512 MiB partition. The VM disk is at least 120 GB.
+  keep 512 MiB, except the own-kernel boot (1024 MiB). The run always does a
+  full Windows install, because a base image has the 512 MiB partition. The VM
+  disk is at least 120 GB.
 - Windows must report a partition of 200 MiB, or the run stops as an
   infrastructure failure.
 - `wootc-engine.exe install` downloads the image and must then stop in the
@@ -192,6 +210,10 @@ To run it in CI, dispatch `windows-e2e-nightly.yml` with
   `engine-install-package`, `small-esp-size`, `small-esp-refused` and
   `small-esp-unchanged`. The records are the `small-esp*` files in
   `engine-install/` in the run's artifact directory.
+- In CI, read the records in the small artifact
+  `small-esp-refusal-<case>-<run id>-<attempt>`. It has `results.jsonl`, the
+  files of `engine-install/` and, if there is one, the last screenshot. Runs
+  from before this artifact, such as 51490455645, have only the full evidence.
 - The option works only with that image and the native frontend. It exits with
   code 2 for each option that cannot reach this proof
   (`small_esp_options_valid` in `lib/small-esp-refusal.sh`).

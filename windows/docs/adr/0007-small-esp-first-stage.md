@@ -1,0 +1,117 @@
+# ADR 0007 — A small startup stage for a small EFI system partition
+
+- **Date:** 2026-12-24
+- **Status:** Proposed, not implemented, unproven. No code for this stage exists and nothing here was run. Issue: [#715](https://github.com/tuna-os/escape-hatch/issues/715).
+- **Scope:** Composefs images that boot through the signed GRUB chain, and the deployer. Out of scope: ostree images, whose initramfs the deployer builds anew, and the systemd-boot chain, which has its own files on the EFI system partition (ESP).
+
+Paths are relative to `windows/`. "Today" means the code on the date above.
+
+## 1. The problem
+
+The signed GRUB cannot read NTFS, so every file that it loads is on the ESP (`app/installer_esp.go`, `setupSignedChain`). Many PCs have an ESP of 100 or 200 MiB.
+
+| Files on the ESP today | Phase 1 (deployer) | Phase 2 (composefs) |
+|---|---|---|
+| `deployer-vmlinuz` | 18.40 MiB (a) | 19 MiB (b) |
+| Initramfs | 134.68 MiB, the deployer's (a) | 214.38 MiB, the image's own (c) |
+| `phase2-overlay.cpio` | none | 41 MiB (b) |
+| shim, GRUB, MokManager | about 6 MiB (a) | 6 MiB (b) |
+| Slack in the check | 4 MiB | 4 MiB |
+| **Total** | **about 163 MiB** | **about 284 MiB** |
+
+- (a) Release `media-writer-v0.30.6`, as reported in the issue.
+- (b) The constants in `app/esp_phase2.go`: sizes from `media-writer-v0.30.6`, rounded up.
+- (c) `dakota:stable` of 2026-12-22, as reported in the issue.
+
+`checkPhase2ESPSpace` refuses such an image while Windows still runs. That prevents a broken install, but the person cannot install the image.
+
+**Updates need more.** `payload/migration/wootc-cfs-boot sync` copies each boot entry's initrd to `EFI/wootc` and deletes unused ones only at the end. After an update with a changed initrd, the new entry and the rollback each have one: about 284 + 214 = 499 MiB. If an older one is still there during the copy, a third adds 214 MiB for that time. If the default entry's initrd does not fit, the script leaves the boot menu unchanged. If the rollback's does not fit, it leaves that entry out. `phase2Need` counts only one initrd.
+
+## 2. Evaluate first: a small stage, without kexec
+
+Today each normal composefs entry boots the deployer's Fedora kernel, with `phase2-overlay.cpio` and then the image's own initrd. The overlay has that kernel's modules and the hooks that attach `root.disk` (`payload/deployer/deploy.sh`, `payload/deployer/phase2-overlay.sh`).
+
+**Proposal:** put a small initramfs for the same kernel on the ESP. It does this:
+
+1. Find the volume by `wootc.host_uuid=` and mount it read-only with `ntfs3`.
+2. Copy the large files from it to a tmpfs, and check the hash of each copy (section 5).
+3. Unpack the overlay and then the image's initrd into a new tmpfs, in the order that GRUB uses today.
+4. Unmount the volume, and switch root into the new tmpfs. Its `/init` starts as PID 1.
+
+The running kernel does not change, so shim and GRUB need no new trust. The large files stay beside `root.disk`, in `<drive>:\wootc`. Files inside `root.disk` are the second choice: the stage would then need a loop device, the file system of `/boot`, and possibly the LUKS passphrase.
+
+**Phase 1** can use the same stage. The canonical deployer pair is already in `<drive>:\wootc\install`, and `esp_staging_rollback` restores the ESP from there. The stage would load `deployer-initramfs.img` from that folder.
+
+**Memory cost.** The peak is the files as stored plus the unpacked tree. The files alone are about 255 MiB for Phase 2 (overlay and initrd) and 135 MiB for Phase 1. The unpacked sizes are **to be measured**. If each file is unpacked and then deleted before the next one, the peak is lower. The size limit of the tmpfs must fit the tree. The stage must check the free memory first and stop with a message.
+
+**What must be checked:**
+
+- **systemd as PID 1.** The image's systemd must behave as in an initrd after the switch: it must see `/etc/initrd-release`, run its generators and later switch to the real root. `/dev`, `/proc`, `/sys` and `/run` must be as it expects. The deployer never switches root today (`payload/deployer/module-setup.sh`), so it needs its own test.
+- **Handover to `wootc-attach`.** `wootc-attach-loop.sh` mounts the volume at `/run/initramfs/wootc-host` with its own options and attaches `root.disk`. It skips the mount if one is there. The first design passes on no mount and no loop device: the stage releases both, and the hook does all its work as today. A handover of a live mount is an optimisation for later. It would have to keep `rw`, `nosuid`, `nodev` and the private parent directory.
+- **Clean NTFS hand-back.** `wootc-stage-shutdown.sh` copies the running initramfs to `/run/initramfs` before the switch to the real root, and `wootc-umount-host.sh` unmounts NTFS at shutdown. The copy must come from the new tmpfs, not from the small stage. The hook skips the copy below 512 MiB of available memory, so the extra memory must be free by then. The test is a Windows start without a dirty volume.
+
+## 3. Alternative: kexec into the image's own kernel
+
+The stage could instead start the image's own kernel with kexec. That could also help [#717](https://github.com/tuna-os/escape-hatch/issues/717), because the image's modules would match the kernel.
+
+This is **unproven** and not a condition for section 2. Under lockdown, the running kernel must accept the signature of the target kernel. `deploy.sh` records that the composefs `vmlinuz` it handles has no PE signature of its own, and such a kernel would be refused. An image that has a signed kernel still needs its key to be trusted by the running kernel. A command line with `sysctl.kernel.kexec_load_disabled=1`, which the Easy Anti-Cheat check asks for (`tests/e2e/README.md`), also blocks kexec.
+
+## 4. Rejected for now
+
+- **Resize the ESP.** The issue reports that it is in front of the MSR and `C:`, so the change is risky for the person's data.
+- **Turn Secure Boot off.** The product must work with it on.
+- **Read NTFS from the signed GRUB.** The issue reports that this GRUB has no NTFS support, and the code agrees. Our own GRUB with that module has no signature that shim accepts.
+
+## 5. Integrity of the files on NTFS
+
+- The ESP holds the path, size and SHA-256 of each large file. The proposal is to put them in the menu entry in `grub.cfg`, so that one file replacement changes the entry and its hashes together.
+- The stage hashes the copy in memory, not the file on NTFS, and unpacks only that copy.
+- A missing file, a wrong size or a wrong hash stops the boot. The screen says which file failed and that Windows was not changed. It offers a restart, and the menu keeps its "Windows" entry. The stage never falls back to an unchecked file.
+
+**Protects against:** an incomplete copy, disk errors, a file from another version, and a change by someone who can write to the NTFS volume but not to the ESP.
+
+**Does not protect against:** an administrator of Windows, root in Linux, or a person with the disk in hand. Each can change the ESP, and so the hashes. Shim verifies GRUB and the kernel, but `grub.cfg` and the initramfs files on the ESP have no signature that this chain checks. That is true today too. The hashes are not a Secure Boot measure.
+
+## 6. Cases to handle
+
+| Case | Today | What the stage needs |
+|---|---|---|
+| Hibernated or dirty NTFS | The install turns hibernation off (`app/sysprobe_windows.go`, `disableFastStartup`). A person can turn it on again. `wootc-attach-loop.sh` mounts with `rw,force`. | Mount read-only. For a hibernated volume, stop and send the person to Windows for a full shutdown. Decide if a volume that is only dirty may be read; the hashes find damaged files. |
+| BitLocker on `C:` | `root.disk` is on a separate unencrypted volume, such as `wootc-data`, and `wootcDir()` follows it. | Keep the large files on that volume. Never look for them on `C:` by name. |
+| Update | `wootc-cfs-boot sync` runs after boot, and before shutdown by `wootc-esp-sync-shutdown.service`. | Write and flush the new file on NTFS, read it back, and only then change the menu. If the volume is not mounted or is full, keep the old menu. |
+| Rollback | The rollback entry has its own initrd. | Delete a file on NTFS only when no menu entry names it. |
+| Uninstall and ESP ownership | Each ESP path is claimed before it is written (`app/esp_ownership.go`, `payload/migration/wootc-esp-own`). Cleanup uses these claims (`app/esp_cleanup.go`). | Claim the new ESP file in the same way, and add it to `phase2ReplacedFiles`. Remove the ESP entries before the files on NTFS. |
+| Failed staging | `esp_staging_rollback` restores the deployer pair to the ESP. | Restore the small stage instead. The full pair would not fit. |
+| Replace Windows | The native entries still use the kernel, the overlay and the initrd on the ESP (`--native-root`). | Load from NTFS only while that volume is there. Otherwise load from the native `/boot`. |
+| Remove Windows | The bridge goes off first (`--detached`), then `C:` is deleted (`--gone`, `payload/graduate/removewin.go`). | Before the bridge goes off, move the files to the native `/boot`, change the entries and prove one boot from there. After the deletion there is no way back. |
+
+## 7. Target ESP budget
+
+Let `S` be the size of the small initramfs, **to be measured**. Let `W` be what Windows and the PC maker keep on the ESP, measured on each PC.
+
+| File | Size |
+|---|---|
+| `deployer-vmlinuz` | 19 MiB (b) |
+| shim, GRUB, MokManager | 6 MiB (b) |
+| `grub.cfg` and slack | 4 MiB, as in today's check |
+| Small initramfs | `S`, to be measured |
+| **Total** | **29 MiB + `S`** |
+
+- The ESP must have `W + 29 MiB + S`. If the small initramfs is replaced safely, with the new copy beside the old one, it needs `W + 29 MiB + 2S`.
+- An image update adds no large file to the ESP.
+- The issue asks for a total of 25 to 35 MiB. That leaves at most 6 MiB for `S`. Whether storage drivers, `ntfs3` and the tools fit in that is not known.
+- This table is not a claim that a 100 or 200 MiB ESP is enough. Slice (a) gives the first number.
+
+## 8. Slices
+
+Each slice is one pull request. Each is off by default until slice (e).
+
+| Slice | Work | Done when |
+|---|---|---|
+| (a) | Build the small initramfs in the deployer build (`payload/deployer/Containerfile`). Nothing uses it. | CI builds it, checks its required contents and reports its size. Section 7 has the number. |
+| (b) | Phase 2 composefs through the stage, behind an opt-in switch. | In a VM with the normal 512 MiB ESP and Secure Boot on: Linux boots, Windows returns with a clean volume, and a changed or missing file stops with the message. The peak memory is recorded. |
+| (c) | Phase 1 through the stage, behind the same switch. | In the same VM, the deployer completes an install, and a failed one can be tried again from Windows. |
+| (d) | The E2E with a 200 MiB ESP. | Install, boot, update, rollback and return to Windows pass in one recorded run, and its records were opened. |
+| (e) | Change the preflight sizes (`setupSignedChain`, `phase2Need`) and make the stage the default. | The preflight uses the measured sizes, a PC that is still too small gets the refusal, and the cases of section 6 have tests or are refused. |
+
+If (a) or (b) shows that `S`, the memory cost or the switch of PID 1 is not acceptable, stop and change this record before the next slice.
