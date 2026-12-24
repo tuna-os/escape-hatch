@@ -153,6 +153,32 @@ luks_boot_failed_report() {
     fi
 }
 
+# What the serial says about a Phase 2 that did not reach its root, as one short
+# block at the end of the output. It is no verdict: the report above and the
+# required assertions decide. The passphrase never goes into it.
+luks_phase2_diagnostics() {
+    local serial cmdline passphrase luks_arg=no
+    snapshot_serial || true
+    serial=$(phase2_serial)
+    passphrase=$(python3 "$SCRIPT_DIR/gui-drive-directive.py" --luks-passphrase 2>/dev/null) || passphrase=""
+    [ -z "$passphrase" ] || serial=${serial//"$passphrase"/[passphrase]}
+    cmdline=$(grep 'Command line: BOOT_IMAGE=/EFI/wootc/phase2-vmlinuz' <<<"$serial" | tail -n 1 || true)
+    if [ -z "$cmdline" ]; then luks_arg="unknown (no Phase 2 kernel command line on the serial)"
+    elif [[ "$cmdline" == *" rd.luks."* ]]; then luks_arg=yes
+    fi
+    {
+        echo "prompt seen: $([ "$LUKS_PROMPT_SEEN" = true ] && echo yes || echo no)"
+        echo "answer typed: $([ -n "$LUKS_TYPED_BYTE" ] && echo yes || echo no)"
+        echo "rd.luks on the kernel command line: $luks_arg"
+        echo "last lines of the attach hook:"
+        grep 'wootc:' <<<"$serial" | phase2_unique_lines | tail -n 8 | cut -c1-220 || true
+        echo "last lines about the unlock:"
+        grep -iE 'cryptsetup|dm[-_]crypt|Timed out waiting for device|Dependency failed' <<<"$serial" \
+            | phase2_unique_lines | tail -n 12 | cut -c1-220 || true
+        echo "end"
+    } | sed 's/^/luks-diagnostics: /'
+}
+
 # Runs in the installed system: the device of the root filesystem and every
 # device under it. On ostree and composefs / is an overlay, so /sysroot first.
 # shellcheck disable=SC2016 # expanded in the guest

@@ -678,7 +678,17 @@ MGMT_KARG="systemd.wants=qemu-guest-agent.service"
 # dev-disk-by-uuid-<root>.device ("no limit") — an invisible 5-minute wedge in
 # CI and a dead machine for a user. Bound it so the failure is fast and lands
 # in a shell with the actual error instead of a silent spinner.
-TIMEOUT_KARG="rd.timeout=120"
+#
+# A root behind a passphrase appears only after a person has typed it, so the
+# wait includes that person: 120 s would drop somebody who is slow, or who
+# comes back to the PC late, into the emergency shell (#604).
+phase2_timeout_karg() {
+    case "$LUKS_TYPE" in
+        *passphrase) echo "rd.timeout=900" ;;
+        *) echo "rd.timeout=120" ;;
+    esac
+}
+TIMEOUT_KARG="$(phase2_timeout_karg)"
 
 # loop.max_part on the CMDLINE, not via modprobe.
 #
@@ -714,6 +724,61 @@ phase2_lsm_karg() {
     if [[ ! -f "$cfg" ]] || grep -qE '^[[:space:]]*SELINUX[[:space:]]*=[[:space:]]*disabled[[:space:]]*$' "$cfg"; then
         echo "selinux=0"
     fi
+}
+
+# phase2_dracut_modules — the dracut modules that a regenerated Phase-2
+# initramfs must have. An encrypted root names crypt, so that an image that
+# cannot provide it stops the deploy and not the next boot (#604).
+phase2_dracut_modules() {
+    local modules="ostree wootc-boot"
+    [[ "$LUKS_TYPE" == none ]] || modules+=" crypt"
+    echo "$modules"
+}
+
+# phase2_crypt_guard <lsinitrd listing> — whether the Phase-2 initramfs can
+# unlock an encrypted root. Fails when the systemd-cryptsetup program itself
+# (not its generator, not a link to it) is absent. dm-crypt can be built into
+# the kernel, so its absence is only logged. A listing with no entries says
+# nothing about the image: lsinitrd prints its header even when it cannot read
+# the archive.
+phase2_crypt_guard() {
+    [[ "$LUKS_TYPE" != none ]] || return 0
+    local listing="$1"
+    if ! grep -qE '^[-dl][-rwxsStT]{9}' <<<"$listing"; then
+        err "  [WARN] cannot list the Phase-2 initramfs, so its LUKS support is not verified"
+        return 0
+    fi
+    if grep -qE '/dm[-_]crypt\.ko(\.[a-z0-9]+)?$' <<<"$listing"; then
+        log "  guard: dm-crypt module is in the initramfs"
+    else
+        log "  guard: dm-crypt module is not in the initramfs (it can be built into the kernel)"
+    fi
+    if ! grep -qE '^-.*[[:space:]/](bin|sbin|lib/systemd)/systemd-cryptsetup$' <<<"$listing"; then
+        err "  [FAIL] Phase-2 initramfs has no systemd-cryptsetup: nothing would ask for the passphrase or unlock the $LUKS_TYPE root; aborting deploy"
+        return 1
+    fi
+    log "  [PASS] Phase-2 initramfs has systemd-cryptsetup"
+}
+
+# bls_luks_args_check <entries dir> — every boot entry of an encrypted install
+# must name the LUKS container, or the initramfs never unlocks it. fisherman
+# writes the argument; this only verifies it.
+bls_luks_args_check() {
+    [[ "$LUKS_TYPE" != none ]] || return 0
+    local entry checked=0
+    for entry in "$1"/*.conf; do
+        [[ -f "$entry" ]] || continue
+        if ! grep -qE '^options[[:space:]](.*[[:space:]])?rd\.luks\.(name|uuid)=' "$entry"; then
+            err "  [FAIL] boot entry ${entry##*/} has no rd.luks.name= or rd.luks.uuid= argument: Phase 2 would never unlock its root"
+            return 1
+        fi
+        checked=$((checked + 1))
+    done
+    if (( checked == 0 )); then
+        err "  [FAIL] no boot entry in $1 to check for the LUKS argument"
+        return 1
+    fi
+    log "  [PASS] LUKS argument in $checked BLS entries"
 }
 
 # phase2_host_loader — the loader that started this deployer: systemd-boot,
@@ -2623,7 +2688,7 @@ if [[ -n "$VERIFY_ROOT" ]]; then
         log "  verify: regenerating Phase-2 initramfs (dracut, up to 15m)"
         set +e
         timeout 900 chroot "$DEPLOY_ROOT" dracut --force --no-hostonly \
-            --add "ostree wootc-boot" \
+            --add "$(phase2_dracut_modules)" \
             "${DRACUT_INSTALL_ARGS[@]}" \
             "${DRACUT_INCLUDE_ARGS[@]}" \
             --fwdir /run/wootc-nofw \
@@ -2682,7 +2747,7 @@ if [[ -n "$VERIFY_ROOT" ]]; then
             log "  verify: composefs-native → skipping dracut regen (Phase 2 gets an early-cpio overlay instead)"
         else
             log "  verify: regenerating ALL initramfses WITH ostree+wootc-boot (dracut, up to 15m)"
-            if ! timeout 900 chroot "$DEPLOY_ROOT" dracut --force --regenerate-all --add "ostree wootc-boot"; then
+            if ! timeout 900 chroot "$DEPLOY_ROOT" dracut --force --regenerate-all --add "$(phase2_dracut_modules)"; then
                 err "  [FAIL] dracut --regenerate-all failed or timed out"
                 exit 1
             fi
@@ -2759,6 +2824,7 @@ if [[ -n "$VERIFY_ROOT" ]]; then
             err "  [WARN] Phase-2 initramfs has no losetup — root.disk cannot be attached"
             PHASE2_PROBLEMS+=("initramfs missing losetup")
         fi
+        phase2_crypt_guard "$(chroot "$DEPLOY_ROOT" lsinitrd "$INITRD_CHROOT_PATH" 2>/dev/null || true)" || exit 1
         # The clean NTFS hand-back at shutdown needs both dracut hooks IN the
         # archive. dracut-ng does not stop when a module's install() fails, so
         # the regen exits 0 either way (#265: Bazzite's regen dfatal'd, exited
@@ -2779,6 +2845,7 @@ if [[ -n "$VERIFY_ROOT" ]]; then
         fi
     else
         log "  [WARN] lsinitrd unavailable — cannot verify loop-attach hook in the Phase-2 initramfs"
+        phase2_crypt_guard ""
     fi
     # One summary of everything that went wrong in this stretch, so a single run
     # yields the full picture instead of only its first fault.
@@ -3252,6 +3319,7 @@ QGAEOF
         err "  [FAIL] Phase 2 loop-root arguments missing from BLS entries"
         exit 1
     fi
+    bls_luks_args_check "${BLS_DIR:-$DEPLOY_ROOT/boot/loader/entries}" || exit 1
 
     # ── [mixed] ESP kernel-sync for Phase-2 Secure Boot boot ─────────────
     # The *mechanics* (mount ESP, copy kernel pair, write grub.cfg) are
