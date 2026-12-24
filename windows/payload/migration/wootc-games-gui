@@ -2,14 +2,14 @@
 # /usr/local/bin/wootc-games-gui — "Your Games" (issue #79).
 # Shows the list that `wootc-games-report --json` makes from the game inventory:
 # which Windows games can move to Linux, and why the others cannot. A game that
-# needs no store sign-in, and an Epic game, has a Prepare button. After a confirmation it runs
+# needs no store sign-in, and an Epic or Amazon game, has a Prepare button. After a confirmation it runs
 # `wootc-games-adopt <user> <id>` for that one game through pkexec. The page then
-# shows the values to add the game in Heroic by hand, or, for an Epic game, the
+# shows the values to add the game in Heroic by hand, or, for a store game, the
 # prefix folder to set in Heroic after the import. This process runs as the
 # normal user. It does more only when the person asks for it: it sets the user's
 # Flatpak override that lets Heroic open the folder of the prepared games, it
-# starts Heroic so that the person signs in to Epic there, and it runs
-# `legendary import` of the Heroic Flatpak for one prepared Epic game. It never
+# starts Heroic so that the person signs in to the store there, and it runs
+# `legendary import` or `nile import` of the Heroic Flatpak for one prepared game. It never
 # asks for, reads or stores a password or token, never writes Heroic's own files,
 # and starts no download or game.
 #
@@ -45,9 +45,17 @@ HEROIC = "com.heroicgameslauncher.hgl"
 # Flatpak expands the "~" itself. This is the only folder that Heroic gets.
 GAMES_FOLDER = "~/.local/share/wootc/games"
 MANIFEST = ".config/wootc/heroic-sideload.json"
-# Inside the Flatpak. Both paths are unproven: they come from a third-party example.
-LEGENDARY = "/app/bin/heroic/resources/app.asar.unpacked/build/bin/x64/linux/legendary"
-LEGENDARY_CONFIG = f".var/app/{HEROIC}/config/heroic/legendaryConfig/legendary"
+# Inside the Flatpak. All paths are unproven: they come from third-party examples.
+BINARIES = "/app/bin/heroic/resources/app.asar.unpacked/build/bin/x64/linux"
+HEROIC_CONFIG = f".var/app/{HEROIC}/config/heroic"
+# "name" is the store in a sentence. "config" goes in "variable"; the tool writes
+# installed.json below it, in "record".
+STORES = {
+    "epic": {"name": "Epic", "title": "Epic Games Store", "tool": "legendary",
+             "variable": "LEGENDARY_CONFIG_PATH", "config": "legendaryConfig/legendary", "record": ""},
+    "amazon": {"name": "Amazon", "title": "Amazon Games", "tool": "nile",
+               "variable": "NILE_CONFIG_PATH", "config": "nile_config", "record": "nile"},
+}
 # The AppName comes from a file on the Windows drive: it must not read as an option.
 APP_NAME = re.compile(r"[A-Za-z0-9_.][A-Za-z0-9_.-]*")
 GAME_ID = re.compile(r"[a-z0-9][a-z0-9-]*")
@@ -102,13 +110,14 @@ class GamesEngine:
         if done.returncode != 0:
             return self._error("unreadable", done.stderr.strip())
         try:
-            return self._from_report(json.loads(done.stdout), self._prepared(), self._prepared("epic"))
+            return self._from_report(json.loads(done.stdout), self._prepared(),
+                                     {store: self._prepared(store) for store in STORES})
         except (ValueError, KeyError, TypeError, AttributeError) as error:
             return self._error("unreadable", f"{type(error).__name__}: {error}")
 
     def _prepared(self, key="entries"):
         """{id: entry} of the games that wootc-games-adopt prepared: the sideload
-        "entries" or the "epic" games. A missing or
+        "entries" or the games of one store. A missing or
         malformed manifest, or entry, counts as not prepared."""
         try:
             with open(os.path.join(self._home(), MANIFEST), encoding="utf-8") as stream:
@@ -120,8 +129,8 @@ class GamesEngine:
                 and all(isinstance(entry.get(key), str) for key in ("id", "gameFolder", "winePrefix"))}
 
     @staticmethod
-    def _epic_values(title, entry):
-        """What the person sets in Heroic for a prepared Epic game. The import does
+    def _store_values(title, entry):
+        """What the person sets in Heroic for a prepared store game. The import does
         not set the prefix, and the copied saves are only in this one."""
         return {"title": _("Set up {title} in Heroic").format(title=title),
                 "instruction": _("Prepared. After you import it, open the settings of this game in Heroic "
@@ -217,7 +226,7 @@ class GamesEngine:
     def heroic_row(self, page):
         """The one row about Heroic, or None when the page has no prepared game.
         It runs flatpak, so a window must not call it on its main thread."""
-        if not any(game["prepared"] or game["epic"] for group in page["groups"] for game in group["games"]):
+        if not any(game["prepared"] or game["store"] for group in page["groups"] for game in group["games"]):
             return None
         state = self.heroic_access()
         detail = {
@@ -252,26 +261,32 @@ class GamesEngine:
             return {"state": "failed", "detail": _("The command finished, but Heroic still does not have access.")}
         return {"state": "done", "detail": ""}
 
-    def epic_row(self, page):
-        """The sign-in button and the games to import, or None when the page has
-        neither. It runs flatpak, so a window must not call it on its main thread."""
+    def store_row(self, page, store):
+        """The sign-in button and the games to import of one store, or None when the
+        page has neither. It runs flatpak, so a window must not call it on its main
+        thread."""
         games = [game for group in page["groups"] for game in group["games"]]
         imports = [{"id": game["id"], "title": game["title"], "winePrefix": game["winePrefix"]}
-                   for game in games if game["epic"]]
-        if not page["epicSignIn"] and not imports:
+                   for game in games if game["store"] == store]
+        if store not in page["signIn"] and not imports:
             return None
         try:
             installed = self._flatpak("info", HEROIC).returncode == 0
         except (OSError, subprocess.SubprocessError):
             installed = False
         if installed:
-            detail = _("Sign in to Epic in Heroic. Then prepare an Epic game here and import it.")
+            detail = _("Sign in to {store} in Heroic. Then prepare an {store} game here and import it.")
         else:
-            detail = _("Heroic is not installed as a Flatpak, so Epic games cannot be imported here. "
+            detail = _("Heroic is not installed as a Flatpak, so {store} games cannot be imported here. "
                        "Install Heroic, then open this window again.")
-        return {"title": "Epic Games Store", "detail": detail,
-                "canSignIn": installed and page["epicSignIn"],
+        return {"store": store, "title": STORES[store]["title"],
+                "detail": detail.format(store=STORES[store]["name"]),
+                "canSignIn": installed and store in page["signIn"],
                 "imports": imports if installed else []}
+
+    def store_rows(self, page):
+        """{store: its row or None}. As store_row, not for the main thread."""
+        return {store: self.store_row(page, store) for store in STORES}
 
     def start_heroic(self):
         """Start Heroic as the normal user; the person signs in there."""
@@ -283,16 +298,17 @@ class GamesEngine:
         return {"state": "done", "detail": ""}
 
     @staticmethod
-    def import_confirmation(game):
-        """(heading, body) of the question before an Epic game is imported."""
+    def import_confirmation(game, store):
+        """(heading, body) of the question before a store game is imported."""
         return _("Import {title} into Heroic?").format(title=game["title"]), "\n\n".join([
-            _("Sign in to Epic in Heroic first. Heroic then uses the prepared game folder."),
+            _("Sign in to {store} in Heroic first. Heroic then uses the prepared game folder.").format(
+                store=STORES[store]["name"]),
             _("The files on your Windows drive are not changed."),
         ])
 
     @staticmethod
     def imported_message(game, result):
-        """(heading, body) of the message after an Epic game was imported."""
+        """(heading, body) of the message after a store game was imported."""
         body = [result["detail"]] if result["detail"] else []
         body += [
             _("Open Heroic to see the game. If Heroic was open, close it and open it again."),
@@ -330,35 +346,44 @@ class GamesEngine:
         return folder
 
     @staticmethod
-    def _recorded(config, app):
-        """The folder where legendary lists the game, or None."""
+    def _recorded(store, config, app):
+        """The folder where legendary or nile lists the game, or None."""
         try:
-            with open(os.path.join(config, "installed.json"), encoding="utf-8") as stream:
-                path = json.load(stream)[app]["install_path"]
-        except (OSError, ValueError, KeyError, TypeError, RecursionError):
+            with open(os.path.join(config, STORES[store]["record"], "installed.json"), encoding="utf-8") as stream:
+                installed = json.load(stream)
+            if store == "epic":  # legendary: {AppName: {"install_path": ...}}
+                path = installed[app]["install_path"]
+            else:  # nile: [{"id": ..., "path": ...}]
+                path = next(game["path"] for game in installed if game["id"] == app)
+        except (OSError, ValueError, KeyError, TypeError, StopIteration, RecursionError):
             return None
         return path if isinstance(path, str) and path else None
 
-    def import_epic(self, identifier):
-        """Import one prepared Epic game with legendary. It uses the network, so a
-        window must not call it on its main thread. `state` is: done | failed. A
-        "done" with a `detail` is a game that was imported by a command that then
-        stopped with an error."""
+    def import_game(self, identifier):
+        """Import one prepared Epic or Amazon game. It uses the network, so a window
+        must not call it on its main thread. `state` is: done | failed. A "done"
+        with a `detail` is a game that was imported by a command that then stopped
+        with an error."""
         def failed(detail):
             return {"state": "failed", "detail": detail}
 
-        app = self._prepared("epic").get(identifier, {}).get("appName")
+        store, entry = next(((name, found[identifier]) for name in STORES
+                             if identifier in (found := self._prepared(name))), (None, {}))
+        if store is None:
+            return failed(_("This game is not prepared, so it was not imported."))
+        app = entry.get("appName")
         if not isinstance(app, str) or not APP_NAME.fullmatch(app):
-            return failed(_("The Epic name of this game cannot be used, so it was not imported."))
+            return failed(_("The {store} name of this game cannot be used, so it was not imported.").format(
+                store=STORES[store]["name"]))
         if self.heroic_access() != "allowed":
             return failed(_("Heroic does not have access to the prepared games. Allow access first."))
         folder = self._game_folder(identifier)
         if folder is None:
             return failed(_("The game folder is not ready. Restart Linux, then try again."))
-        config = os.path.join(self._home(), LEGENDARY_CONFIG)
+        config = os.path.join(self._home(), HEROIC_CONFIG, STORES[store]["config"])
 
         def elsewhere(recorded):
-            # legendary imports nothing for a game that it already lists.
+            # legendary and nile must not get a game that they already list elsewhere.
             return failed(_("Heroic already has this game in another folder:\n{recorded}\n\nIn Heroic, "
                             "change the folder of this game to the one below without moving files, or "
                             "remove the game from Heroic and keep its files. Then import it again.\n\n"
@@ -367,26 +392,35 @@ class GamesEngine:
         def here(recorded):
             return recorded is not None and os.path.realpath(recorded) == os.path.realpath(folder)
 
-        before = self._recorded(config, app)
+        before = self._recorded(store, config, app)
         if before is not None and not here(before):
             return elsewhere(before)
+        command = ["import", app, folder] if store == "epic" else ["import", "--path", folder, app]
         try:
-            done = self._flatpak("run", f"--env=LEGENDARY_CONFIG_PATH={config}", f"--command={LEGENDARY}",
-                                 HEROIC, "import", app, folder, timeout=IMPORT_TIMEOUT)
+            done = self._flatpak("run", f"--env={STORES[store]['variable']}={config}",
+                                 f"--command={BINARIES}/{STORES[store]['tool']}", HEROIC, *command,
+                                 timeout=IMPORT_TIMEOUT)
             clean, error = done.returncode == 0, done.stderr.strip()[-500:]
         except (OSError, subprocess.SubprocessError) as problem:
             clean, error = False, str(problem)
-        # The record decides, not the exit code. legendary exits 0 when the sign-in or the
-        # name is wrong, and fails on its question about DLC after it recorded the game.
-        recorded = self._recorded(config, app)
+        # The record decides, not the exit code. legendary and nile exit 0 on failures that
+        # they handle. legendary fails on its question about DLC after it recorded the game.
+        recorded = self._recorded(store, config, app)
         if here(recorded):
-            return {"state": "done", "detail": "" if clean else _(
-                "The game was imported, but the command then stopped with an error. "
-                "Its DLC, if it has any, may not have been imported.")}
+            if clean:
+                return {"state": "done", "detail": ""}
+            detail = _("The game was imported, but the command then stopped with an error.")
+            if store == "epic":
+                detail += " " + _("Its DLC, if it has any, may not have been imported.")
+            return {"state": "done", "detail": detail}
         if recorded is not None:
             return elsewhere(recorded)
-        message = _("Heroic could not import this game. Check in Heroic that you are signed in to Epic, "
-                    "then try again.")
+        if store == "epic":
+            message = _("Heroic could not import this game. Check in Heroic that you are signed in to Epic, "
+                        "then try again.")
+        else:
+            message = _("Heroic could not import this game. Sign in to Amazon in Heroic, let your library "
+                        "load, then try again.")
         return failed(f"{message}\n\n{error}".strip())
 
     @staticmethod
@@ -401,21 +435,23 @@ class GamesEngine:
             message = _("The list of your Windows games could not be read. This does not mean that "
                         "you have no games. Try again later.")
         return {"state": state, "title": title, "message": message, "detail": detail,
-                "incomplete": None, "groups": [], "space": [], "saves": None, "epicSignIn": False}
+                "incomplete": None, "groups": [], "space": [], "saves": None, "signIn": []}
 
     @classmethod
-    def _from_report(cls, report, prepared, epic):
+    def _from_report(cls, report, prepared, stores):
+        imports = {identifier: (store, entry) for store, found in stores.items()
+                   for identifier, entry in found.items()}
         groups = [{
             "title": report["groupTitles"][name],
             "games": [{
                 "id": game["id"],
                 "title": game["title"],
-                "canPrepare": game["canAdd"] is True and game["id"] not in prepared and game["id"] not in epic,
-                "epic": game["id"] in epic,
-                "winePrefix": epic[game["id"]]["winePrefix"] if game["id"] in epic else None,
+                "canPrepare": game["canAdd"] is True and game["id"] not in prepared and game["id"] not in imports,
+                "store": imports[game["id"]][0] if game["id"] in imports else None,
+                "winePrefix": imports[game["id"]][1]["winePrefix"] if game["id"] in imports else None,
                 "antiCheat": name == "check",
                 "steps": list(game["steps"]),
-                "prepared": (cls._epic_values(game["title"], epic[game["id"]]) if game["id"] in epic else
+                "prepared": (cls._store_values(game["title"], imports[game["id"]][1]) if game["id"] in imports else
                              cls._heroic_values(game["title"], prepared[game["id"]]) if game["id"] in prepared
                              else None),
                 "detail": f"{game['launcherName']} · {game['sizeText']}\n{game['reason']}",
@@ -429,9 +465,10 @@ class GamesEngine:
                              "Windows files."),
                 "detail": "", "incomplete": report["unreadableNote"], "groups": groups,
                 "space": [], "saves": None,
-                # By the game, not by its group: anti-cheat puts an Epic game in "check".
-                "epicSignIn": any(game["launcher"] == "epic" and (game["canAdd"] is True or game["id"] in epic)
-                                  for games in report["groups"].values() for game in games)}
+                # By the game, not by its group: anti-cheat puts a store game in "check".
+                "signIn": [store for store in STORES if any(
+                    game["launcher"] == store and (game["canAdd"] is True or game["id"] in imports)
+                    for games in report["groups"].values() for game in games)]}
         if not groups:
             page.update(state="empty", title=_("No Games Found"), message=report["emptyNote"])
             return page
@@ -500,7 +537,7 @@ def build_gui():
 
             def work():
                 GLib.idle_add(self.show_heroic, self.heroic, engine.heroic_row(page))
-                GLib.idle_add(self.show_epic, self.epic, engine.epic_row(page))
+                GLib.idle_add(self.show_stores, self.stores, engine.store_rows(page))
             threading.Thread(target=work, daemon=True).start()
 
         def _text(self, text, *classes):
@@ -618,22 +655,26 @@ def build_gui():
             if result["state"] == "failed":
                 self.tell(_("Could Not Allow Access for Heroic"), result["detail"])
 
-        def show_epic(self, box, row):
-            """Fill the place of the Epic rows, unless a new list replaced it."""
-            if box is not self.epic or row is None:
+        def show_stores(self, boxes, rows):
+            """Fill the places of the store rows, unless a new list replaced them."""
+            if boxes is not self.stores:
                 return
-            group = Adw.PreferencesGroup(title=row["title"])
-            sign_in = self._row(_("Sign in"), row["detail"])
-            group.add(sign_in)
-            if row["canSignIn"]:
-                self._suffix(sign_in, _("Open Heroic"), _("Open Heroic to sign in to Epic"), self.open_heroic)
-            for game in row["imports"]:
-                widget = self._row(game["title"], _("Prepared. It can be imported into Heroic."))
-                group.add(widget)
-                self._suffix(widget, _("Import"), _("Import {title} into Heroic").format(title=game["title"]),
-                             self.ask_import, game)
-            box.append(group)
-            box.set_visible(True)
+            for store, row in rows.items():
+                if row is None:
+                    continue
+                group = Adw.PreferencesGroup(title=row["title"])
+                sign_in = self._row(_("Sign in"), row["detail"])
+                group.add(sign_in)
+                if row["canSignIn"]:
+                    self._suffix(sign_in, _("Open Heroic"), _("Open Heroic to sign in to {store}").format(
+                        store=STORES[store]["name"]), self.open_heroic)
+                for game in row["imports"]:
+                    widget = self._row(game["title"], _("Prepared. It can be imported into Heroic."))
+                    group.add(widget)
+                    self._suffix(widget, _("Import"), _("Import {title} into Heroic").format(
+                        title=game["title"]), self.ask_import, game, store)
+                boxes[store].append(group)
+                boxes[store].set_visible(True)
 
         def _suffix(self, row, label, accessible, handler, *arguments):
             button = Gtk.Button(label=label, valign=Gtk.Align.CENTER, sensitive=not self.busy)
@@ -647,8 +688,8 @@ def build_gui():
             if result["state"] == "failed":
                 self.tell(_("Could Not Open Heroic"), result["detail"])
 
-        def ask_import(self, button, game):
-            heading, body = engine.import_confirmation(game)
+        def ask_import(self, button, game, store):
+            heading, body = engine.import_confirmation(game, store)
             dialog = Adw.AlertDialog(heading=heading, body=body)
             dialog.add_response("cancel", _("Cancel"))
             dialog.add_response("import", _("Import"))
@@ -663,7 +704,7 @@ def build_gui():
             button.set_label(_("Importing…"))
 
             def work():
-                GLib.idle_add(self.imported, button, game, engine.import_epic(game["id"]))
+                GLib.idle_add(self.imported, button, game, engine.import_game(game["id"]))
             threading.Thread(target=work, daemon=True).start()
 
         def imported(self, button, game, result):
@@ -682,18 +723,18 @@ def build_gui():
                 result = engine.prepare(game["id"])
                 page = None if result["state"] == "cancelled" else engine.page()
                 heroic = engine.heroic_row(page) if page else None
-                epic = engine.epic_row(page) if page else None
-                GLib.idle_add(self.prepared, button, game, result, page, heroic, epic)
+                stores = engine.store_rows(page) if page else None
+                GLib.idle_add(self.prepared, button, game, result, page, heroic, stores)
             threading.Thread(target=work, daemon=True).start()
 
-        def prepared(self, button, game, result, page, heroic, epic):
+        def prepared(self, button, game, result, page, heroic, stores):
             self.set_busy(False)
             if page is None:  # not authorized: the list is as it was
                 button.set_label(_("Prepare"))
                 return
             row = self.render(page).get(game["id"])
             self.show_heroic(self.heroic, heroic)
-            self.show_epic(self.epic, epic)
+            self.show_stores(self.stores, stores)
 
             def show_game():
                 if row and row.get_root():
@@ -719,8 +760,10 @@ def build_gui():
                 self._text(page["incomplete"], "warning")
             self.heroic = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, visible=False)  # show_heroic() fills it
             self.body.append(self.heroic)
-            self.epic = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, visible=False)  # show_epic() fills it
-            self.body.append(self.epic)
+            self.stores = {store: Gtk.Box(orientation=Gtk.Orientation.VERTICAL, visible=False)  # show_stores()
+                           for store in STORES}
+            for box in self.stores.values():
+                self.body.append(box)
             for group in page["groups"]:
                 rows.update(self._games(group["title"], group["games"]))
             if page["space"]:
