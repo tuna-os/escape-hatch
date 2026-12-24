@@ -183,7 +183,7 @@ wootc_bundle_ingest() {
 # The caller's `log` prints the lines. Always returns 0.
 wootc_record_installed_digest() {
     local sysroot=$1 deploy=$2 source_digest=$3 config=$4
-    local record="$2/etc/wootc/verified-image-digest" installed candidate actual
+    local record="$2/etc/wootc/verified-image-digest" installed candidates candidate actual searched=0
     # An image must not supply its own record.
     rm -f "$record"
     [[ "$source_digest" =~ ^sha256:[0-9a-f]{64}$ && "$config" =~ ^sha256:[0-9a-f]{64}$ ]] || return 0
@@ -194,7 +194,14 @@ wootc_record_installed_digest() {
     fi
     # composefs keeps a manifest's exact bytes as one object file. Only an
     # object that names the config can be a manifest with the same content.
+    # find exits 1 when a grep batch has no match. That is normal, so it must
+    # not reach the caller's ERR trap, as it would from a process substitution.
+    candidates=$(timeout 900 find "$sysroot/composefs/objects" -type f -size -1048577c \
+        -exec grep -lF -- "$config" {} + 2>/dev/null) || searched=$?
+    [[ "$searched" != 124 ]] ||
+        log "  [WARN] image digest: the search of the composefs store ran out of time"
     while IFS= read -r candidate; do
+        [[ -n "$candidate" ]] || continue
         actual=$(sha256sum "$candidate") || continue
         [[ "sha256:${actual%% *}" == "$installed" ]] || continue
         wootc-json-check 1048576 < "$candidate" || continue
@@ -202,7 +209,6 @@ wootc_record_installed_digest() {
         printf '%s %s\n' "$source_digest" "$installed" > "$record" || return 0
         log "  [PASS] image digest: bundle ${source_digest}, installed ${installed}; content matches (same config ${config})"
         return 0
-    done < <(timeout 900 find "$sysroot/composefs/objects" -type f -size -1048577c \
-        -exec grep -lF -- "$config" {} + 2>/dev/null)
+    done <<< "$candidates"
     log "  [WARN] image digest: bundle ${source_digest}, installed ${installed}; content match NOT proven (config ${config})"
 }

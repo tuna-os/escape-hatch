@@ -121,11 +121,11 @@ podman() {
         import os
         for mode in ('tagfail','readfail','malformed','wrong','valid'):
             tag=self.folder/'tagged';tag.unlink(missing_ok=True)
-            result=subprocess.run(['bash','-c',prefix+body+'echo LATER_LOCAL_IMAGE_PROBE; echo "$WOOTC_OFFLINE"'],env=dict(os.environ,CHECKER=str(self.checker),TAGGED=str(tag),MODE=mode,IDENTITY=inspected),capture_output=True,text=True)
+            result=subprocess.run(['bash','-c',prefix+body+'echo "${WOOTC_BUNDLE_DIGEST:-} ${WOOTC_BUNDLE_CONFIG:-}"; echo LATER_LOCAL_IMAGE_PROBE; echo "$WOOTC_OFFLINE"'],env=dict(os.environ,CHECKER=str(self.checker),TAGGED=str(tag),MODE=mode,IDENTITY=inspected),capture_output=True,text=True)
             self.assertTrue(tag.exists(),'test must reach tag attempt')
             self.assertNotIn('FORBIDDEN_REMOVE',result.stdout)
             if mode=='valid':
-                self.assertEqual(result.returncode,0,result.stderr);self.assertIn('LATER_LOCAL_IMAGE_PROBE',result.stdout);self.assertTrue(result.stdout.endswith('1\n'))
+                self.assertEqual(result.returncode,0,result.stderr);self.assertIn('LATER_LOCAL_IMAGE_PROBE',result.stdout);self.assertTrue(result.stdout.endswith('1\n')); self.assertIn(self.manifest['digest']+' '+self.config['digest']+'\n',result.stdout)  # for wootc_record_installed_digest
             else:
                 self.assertEqual(result.returncode,1,result.stderr);self.assertNotIn('LATER_LOCAL_IMAGE_PROBE',result.stdout);self.assertIn('refusing deployment',result.stdout)
         # The unchanged pre-tag bad bundle path remains a network fallback.
