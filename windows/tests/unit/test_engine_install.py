@@ -759,7 +759,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(self.flags('false'), [])
         # Of the schedules, only the Saturday one takes this lane.
         self.assertIn("engine_install: ${{ github.event.inputs.engine_install == 'true' "
-                      "|| github.event.schedule == '9 10 * * 6' }}", self.NIGHTLY)
+                      "|| github.event.schedule == '13 10 * * 6' }}", self.NIGHTLY)
 
     def test_the_input_is_off_by_default(self):
         for name, text in (('hosted', self.HOSTED), ('nightly', self.NIGHTLY)):

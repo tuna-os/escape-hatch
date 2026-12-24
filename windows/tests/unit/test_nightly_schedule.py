@@ -1,15 +1,15 @@
 """What each trigger of windows-e2e-nightly.yml asks the hosted E2E for (#294).
 
 The expressions are evaluated, not compared as text: the Monday run and a manual
-run must stay as they were, only the Thursday run is the standard account, and only the Saturday run is
-the engine-install lane (#212).
+run must stay as they were, only the Thursday run is the standard account, and
+only the Saturday run is the engine-install lane (#212).
 """
 import pathlib
 import re
 import unittest
 
 WORKFLOW = pathlib.Path(__file__).resolve().parents[3] / '.github/workflows/windows-e2e-nightly.yml'
-MONDAY, THURSDAY, SATURDAY = '9 10 * * 1', '3 10 * * 4', '9 10 * * 6'
+MONDAY, THURSDAY, SATURDAY = '9 10 * * 1', '3 10 * * 4', '13 10 * * 6'
 
 
 def evaluate(value, github, inputs):
