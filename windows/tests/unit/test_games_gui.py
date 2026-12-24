@@ -45,7 +45,7 @@ def inventory(*games, unreadable=()):
             'saveFolders': [], 'unreadable': list(unreadable), 'games': list(games)}
 
 
-class EngineTest(unittest.TestCase):
+class Fixture(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -82,6 +82,20 @@ class EngineTest(unittest.TestCase):
         self.assertTrue(page['message'])
         self.assertNotEqual(page['message'], library.EMPTY_NOTE)
 
+    def movable(self, title='Celeste', **extra):
+        return {**entry('itch', title, **extra), 'linuxTarget': 'heroic-sideload', 'path': '/run/wootc/host/' + title}
+
+    def manifest(self, value):
+        path = self.home / '.config/wootc/heroic-sideload.json'
+        path.write_bytes(value if isinstance(value, bytes) else json.dumps(value).encode())
+
+    def prepared(self, game, **changes):
+        return {'id': library.adopt.overlay.game_id(game), 'title': game['title'], 'gameFolder': '/g/merged',
+                'winePrefix': '/g/prefix', 'executable': '/g/merged/Game.exe', 'arguments': '-x "a b"',
+                'needsExecutable': False, **changes}
+
+
+class EngineTest(Fixture):
     def test_groups_come_in_report_order_with_headings_and_full_rows(self):
         self.record(inventory(
             entry('xbox', 'Forza', state='not-movable'),
@@ -140,18 +154,6 @@ class EngineTest(unittest.TestCase):
     def test_report_that_cannot_run_or_fails_in_another_way(self):
         self.assert_error(self.page(self.base / 'absent'), 'unreadable')
         self.assert_error(self.page(self.fake_report('echo usage >&2\nexit 2\n')), 'unreadable')
-
-    def movable(self, title='Celeste', **extra):
-        return {**entry('itch', title, **extra), 'linuxTarget': 'heroic-sideload', 'path': '/run/wootc/host/' + title}
-
-    def manifest(self, value):
-        path = self.home / '.config/wootc/heroic-sideload.json'
-        path.write_bytes(value if isinstance(value, bytes) else json.dumps(value).encode())
-
-    def prepared(self, game, **changes):
-        return {'id': library.adopt.overlay.game_id(game), 'title': game['title'], 'gameFolder': '/g/merged',
-                'winePrefix': '/g/prefix', 'executable': '/g/merged/Game.exe', 'arguments': '-x "a b"',
-                'needsExecutable': False, **changes}
 
     def rows(self):
         page = self.page()
@@ -253,6 +255,145 @@ class EngineTest(unittest.TestCase):
                                    'WOOTC_GAMES_REPORT_BIN': str(REPORT)})
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn('self-test OK', done.stdout)
+
+HEROIC = 'com.heroicgameslauncher.hgl'
+GAMES = '~/.local/share/wootc/games'
+GRANT = ['override', '--user', '--filesystem=' + GAMES, HEROIC]
+
+
+class HeroicAccessTest(Fixture):
+    """The access of the Heroic Flatpak to the prepared games, against a stub `flatpak`."""
+
+    def setUp(self):
+        super().setUp()
+        self.log = self.base / 'flatpak.log'
+        self.override = self.base / 'override'
+        self.override.write_text('')
+
+    def engine(self, info='exit 0', show='cat "$OVERRIDE"',
+               grant='printf "[Context]\\nfilesystems=%s;\\n" "${3#--filesystem=}" > "$OVERRIDE"', **changes):
+        """An engine whose stub logs each argument list and runs these shell lines."""
+        stub = self.base / 'flatpak'
+        stub.write_text(f"""#!/bin/sh
+printf '%s\\037' "$@" >> "$FLATPAK_LOG"; echo >> "$FLATPAK_LOG"
+case "$1 $3" in
+"info ") {info} ;;
+"override --show") {show} ;;
+*) {grant} ;;
+esac
+""")
+        stub.chmod(0o755)
+        env = {**os.environ, 'HOME': str(self.home), 'FLATPAK_LOG': str(self.log), 'OVERRIDE': str(self.override)}
+        return gui.GamesEngine(**{'report': str(REPORT), 'env': env, 'flatpak': str(stub), **changes})
+
+    def calls(self):
+        if not self.log.exists():
+            return []
+        return [line.split('\x1f')[:-1] for line in self.log.read_text().splitlines()]
+
+    def access(self, filesystems):
+        self.override.write_text(f'[Context]\nshared=network;\nfilesystems={filesystems}\n')
+        return self.engine().heroic_access()
+
+    def one_game(self, prepared=True):
+        game = self.movable()
+        self.record(inventory(game))
+        if prepared:
+            self.manifest({'entries': [self.prepared(game)]})
+        return game
+
+    def test_missing_without_flatpak_or_without_heroic(self):
+        self.assertEqual(self.engine(flatpak=str(self.base / 'absent')).heroic_access(), 'missing')
+        self.assertEqual(self.engine(info='exit 1').heroic_access(), 'missing')
+        self.assertEqual(self.calls(), [['info', HEROIC]])
+
+    def test_allowed_needs_the_games_folder_with_write_access(self):
+        for value in (GAMES + ';', GAMES, f'xdg-music:ro;{GAMES}:rw;!host;', GAMES + ':create;', GAMES + '/;',
+                      f'{self.home}/.local/share/wootc/games;'):
+            with self.subTest(value=value):
+                self.assertEqual(self.access(value), 'allowed')
+
+    def test_needed_when_the_entry_is_absent_read_only_or_denied(self):
+        for value in ('', '~/Games;', GAMES + ':ro;', f'!{GAMES};', f'{GAMES}-old;', f'{GAMES}/one;', f'/mnt{GAMES[1:]};',
+                      f'{GAMES};!{self.home}/.local/share/wootc/games;'):
+            with self.subTest(value=value):
+                self.assertEqual(self.access(value), 'needed')
+        for text in ('', '[Context]\nshared=network;\n', f'[Environment]\nfilesystems={GAMES};\n',
+                     f'[Context]\npersistent={GAMES};\n', f'[Context]\n#filesystems={GAMES};\n'):
+            with self.subTest(text=text):
+                self.override.write_text(text)
+                self.assertEqual(self.engine().heroic_access(), 'needed')
+
+    def test_unknown_when_a_command_or_its_output_is_broken(self):
+        for show in ('exit 1', f'echo "filesystems={GAMES};"', 'echo "[Context]"; echo nonsense'):
+            with self.subTest(show=show):
+                self.assertEqual(self.engine(show=show).heroic_access(), 'unknown')
+        plain = self.base / 'not-executable'
+        plain.write_text('')
+        self.assertEqual(self.engine(flatpak=str(plain)).heroic_access(), 'unknown')
+        with mock.patch.object(gui.subprocess, 'run', side_effect=subprocess.TimeoutExpired('flatpak', 1)):
+            self.assertEqual(self.engine().heroic_access(), 'unknown')
+
+    def test_the_grant_is_one_exact_command_and_is_checked(self):
+        engine = self.engine()
+        self.assertEqual(engine.heroic_access(), 'needed')
+        self.assertEqual(engine.allow_heroic(), {'state': 'done', 'detail': ''})
+        self.assertEqual([call for call in self.calls() if '--show' not in call and call[0] != 'info'], [GRANT])
+        self.assertEqual(engine.heroic_access(), 'allowed')
+
+    def test_a_grant_that_changed_nothing_is_a_failure(self):
+        result = self.engine(grant='exit 0').allow_heroic()
+        self.assertEqual(result['state'], 'failed')
+        self.assertTrue(result['detail'])
+
+    def test_a_grant_that_fails_shows_its_reason(self):
+        self.assertEqual(self.engine(grant='echo "no space" >&2; exit 1').allow_heroic(),
+                         {'state': 'failed', 'detail': 'no space'})
+        absent = self.engine(flatpak=str(self.base / 'absent')).allow_heroic()
+        self.assertEqual(absent['state'], 'failed')
+        self.assertIn('absent', absent['detail'])
+
+    def test_the_row_offers_the_button_only_when_access_is_needed(self):
+        self.one_game()
+        details = set()
+        for state, changes in (('needed', {}), ('missing', {'info': 'exit 1'}), ('unknown', {'show': 'exit 1'}),
+                               ('allowed', {'show': f'printf "[Context]\\nfilesystems={GAMES};\\n"'})):
+            with self.subTest(state=state):
+                engine = self.engine(**changes)
+                row = engine.heroic_row(engine.page())
+                self.assertEqual((row['state'], row['canAllow']), (state, state == 'needed'))
+                details.add(row['detail'])
+        self.assertEqual(len(details), 4)
+
+    def test_no_row_and_no_command_when_no_game_is_prepared(self):
+        self.one_game(prepared=False)
+        engine = self.engine()
+        self.assertIsNone(engine.heroic_row(engine.page()))
+        self.assertEqual(self.calls(), [])
+
+    def test_loading_the_page_and_preparing_a_game_grant_nothing(self):
+        self.one_game()
+        bin_dir = self.base / 'bin'
+        bin_dir.mkdir()
+        (bin_dir / 'pkexec').write_text('#!/bin/sh\nexit 0\n')
+        (bin_dir / 'pkexec').chmod(0o755)
+        engine = self.engine(adopt='/opt/adopt')
+        with mock.patch.dict(os.environ, {'PATH': f'{bin_dir}:{os.environ["PATH"]}'}):
+            self.assertEqual(engine.prepare('x')['state'], 'done')
+        engine.heroic_row(engine.page())
+        self.assertEqual(self.calls(), [['info', HEROIC], ['override', '--user', '--show', HEROIC]])
+
+    def test_a_broken_flatpak_leaves_the_list_of_games(self):
+        self.one_game()
+        engine = self.engine(info='kill -9 $$', show='exit 3')
+        page = engine.page()
+        self.assertIsNotNone(engine.heroic_row(page))
+        self.assertEqual([g['title'] for group in page['groups'] for g in group['games']], ['Celeste'])
+
+    def test_the_confirmation_names_the_folder_and_what_changes(self):
+        _heading, body = gui.GamesEngine.heroic_confirmation()
+        for word in (GAMES, 'saves', 'Windows', 'close'):
+            self.assertIn(word, body)
 
 
 if __name__ == '__main__':

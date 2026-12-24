@@ -5,12 +5,15 @@
 # needs no store sign-in has a Prepare button. After a confirmation it runs
 # `wootc-games-adopt <user> <id>` for that one game through pkexec. The page then
 # shows the values to add the game in Heroic by hand. This process runs as the
-# normal user and writes nothing. It never touches Heroic's own files, and it
-# starts no launcher, sign-in or game.
+# normal user. It changes one thing itself, and only when the person asks for it:
+# the user's Flatpak override that lets Heroic open the folder of the prepared
+# games. It never touches Heroic's own files, and it starts no launcher, sign-in
+# or game.
 #
 # The grouping and its wording belong to the report. GamesEngine turns the
 # report into a page and can be tested without a display:
 #   wootc-games-gui --self-test
+import configparser
 import gettext
 import json
 import os
@@ -33,13 +36,17 @@ def helper_path(name):
 
 REPORT = os.environ.get("WOOTC_GAMES_REPORT_BIN", helper_path("wootc-games-report"))
 ADOPT = os.environ.get("WOOTC_GAMES_ADOPT_BIN", helper_path("wootc-games-adopt"))
+FLATPAK = os.environ.get("WOOTC_FLATPAK_BIN", "flatpak")
+HEROIC = "com.heroicgameslauncher.hgl"
+# Flatpak expands the "~" itself. This is the only folder that Heroic gets.
+GAMES_FOLDER = "~/.local/share/wootc/games"
 MANIFEST = ".config/wootc/heroic-sideload.json"
 # pkexec: the person closed the password dialog, or was not authorized.
 PKEXEC_CANCELLED = (126, 127)
 
 
 def failure_reason(done):
-    """Why wootc-games-adopt failed: its JSON on stdout, else the end of stderr."""
+    """Why a command failed: the JSON of wootc-games-adopt on stdout, else the end of stderr."""
     try:
         reason = json.loads(done.stdout)["failed"][0]["error"]
         if reason and isinstance(reason, str):
@@ -51,10 +58,14 @@ def failure_reason(done):
 
 
 class GamesEngine:
-    def __init__(self, report=REPORT, env=None, adopt=ADOPT):
+    def __init__(self, report=REPORT, env=None, adopt=ADOPT, flatpak=FLATPAK):
         self.report = report
         self.env = env
         self.adopt = adopt
+        self.flatpak = flatpak
+
+    def _home(self):
+        return (os.environ if self.env is None else self.env).get("HOME") or "/"
 
     def page(self):
         """What the window shows. `state` is one of:
@@ -80,9 +91,8 @@ class GamesEngine:
     def _prepared(self):
         """{id: entry} of the games that wootc-games-adopt prepared. A missing or
         malformed manifest, or entry, counts as not prepared."""
-        home = (os.environ if self.env is None else self.env).get("HOME") or "/"
         try:
-            with open(os.path.join(home, MANIFEST), encoding="utf-8") as stream:
+            with open(os.path.join(self._home(), MANIFEST), encoding="utf-8") as stream:
                 entries = json.load(stream)["entries"]
         except (OSError, ValueError, KeyError, TypeError, RecursionError):
             return {}
@@ -135,6 +145,82 @@ class GamesEngine:
         if done.returncode in PKEXEC_CANCELLED:
             return {"state": "cancelled", "detail": ""}
         return {"state": "failed", "detail": failure_reason(done)}
+
+    def _flatpak(self, *arguments):
+        return subprocess.run([self.flatpak, *arguments], stdin=subprocess.DEVNULL, capture_output=True,
+                              env=self.env, encoding="utf-8", errors="replace", timeout=60)
+
+    def heroic_access(self):
+        """Can the Heroic Flatpak open the prepared games? One of:
+        missing  there is no flatpak command, or Heroic is not installed with it
+        allowed  the user's override gives Heroic the games folder with write access
+        needed   Heroic is installed without that override
+        unknown  a command did not run, or its output makes no sense
+        """
+        try:
+            if self._flatpak("info", HEROIC).returncode != 0:
+                return "missing"
+            shown = self._flatpak("override", "--user", "--show", HEROIC)
+            if shown.returncode != 0:
+                return "unknown"
+            override = configparser.RawConfigParser(strict=False, delimiters=("=",), comment_prefixes=("#",))
+            override.read_string(shown.stdout)
+            entries = override.get("Context", "filesystems", fallback="").split(";")
+            return "allowed" if self._has_games_folder(entries) else "needed"
+        except FileNotFoundError:
+            return "missing"
+        except (OSError, ValueError, subprocess.SubprocessError, configparser.Error):
+            return "unknown"
+
+    def _has_games_folder(self, entries):
+        """True if an entry gives write access to the games folder, and none that
+        names this folder is read-only or takes it away."""
+        def real(path):
+            return os.path.realpath(self._home() + path[1:] if path.startswith("~/") else path)
+        writable = []
+        for entry in entries:
+            path, _colon, mode = entry.strip().removeprefix("!").partition(":")
+            if path.startswith(("~/", "/")) and real(path) == real(GAMES_FOLDER):
+                writable.append(not entry.strip().startswith("!") and mode in ("", "rw", "create"))
+        return bool(writable) and all(writable)
+
+    def heroic_row(self, page):
+        """The one row about Heroic, or None when the page has no prepared game.
+        It runs flatpak, so a window must not call it on its main thread."""
+        if not any(game["prepared"] for group in page["groups"] for game in group["games"]):
+            return None
+        state = self.heroic_access()
+        detail = {
+            "missing": _("Heroic is not installed as a Flatpak, so there is no access to allow here."),
+            "allowed": _("Heroic can use the prepared games. If Heroic was open when you allowed this, "
+                         "close it and open it again."),
+            "needed": _("Heroic does not have access to the folder of the prepared games yet."),
+            "unknown": _("It could not be checked if Heroic can use the prepared games."),
+        }[state]
+        return {"state": state, "title": _("Access for Heroic"), "detail": detail, "canAllow": state == "needed"}
+
+    @staticmethod
+    def heroic_confirmation():
+        """(heading, body) of the question before Heroic gets access."""
+        return _("Allow Heroic to Use the Prepared Games?"), "\n\n".join([
+            _("Heroic will be able to read and change the prepared games and their saves in this "
+              "folder: {folder}").format(folder=GAMES_FOLDER),
+            _("The files on your Windows drive are not changed."),
+            _("If Heroic is open, close it and open it again after this."),
+        ])
+
+    def allow_heroic(self):
+        """Give the Heroic Flatpak the games folder, as the normal user. Call it only
+        when the person asked for it. `state` is: done | failed (see `detail`)"""
+        try:
+            done = self._flatpak("override", "--user", f"--filesystem={GAMES_FOLDER}", HEROIC)
+        except (OSError, subprocess.SubprocessError) as error:
+            return {"state": "failed", "detail": str(error)}
+        if done.returncode != 0:
+            return {"state": "failed", "detail": failure_reason(done)}
+        if self.heroic_access() != "allowed":  # exit code 0 alone proves nothing
+            return {"state": "failed", "detail": _("The command finished, but Heroic still does not have access.")}
+        return {"state": "done", "detail": ""}
 
     @staticmethod
     def _error(state, detail):
@@ -233,7 +319,13 @@ def build_gui():
             tb.set_content(self.scroll)
             self.set_content(tb)
             self.buttons = []
-            self.render(engine.page())
+            self.busy = False
+            page = engine.page()
+            self.render(page)
+
+            def work():
+                GLib.idle_add(self.show_heroic, self.heroic, engine.heroic_row(page))
+            threading.Thread(target=work, daemon=True).start()
 
         def _text(self, text, *classes):
             # Paths have no spaces: break inside a word so 360 px is enough.
@@ -291,25 +383,81 @@ def build_gui():
                            self.prepare(button, game) if response == "prepare" else None)
             dialog.present(self)
 
-        def prepare(self, button, game):
+        def set_busy(self, busy):
             # One at a time: two runs would write the same list of prepared games.
-            for other in self.buttons:
-                other.set_sensitive(False)
+            self.busy = busy
+            for button in self.buttons:
+                button.set_sensitive(not busy)
+
+        def tell_failure(self, heading, detail):
+            dialog = Adw.AlertDialog(heading=heading, body=detail)
+            dialog.add_response("ok", _("OK"))
+            dialog.present(self)
+
+        def show_heroic(self, box, row):
+            """Fill the place of the Heroic row, unless a new list replaced it."""
+            if box is not self.heroic or row is None:
+                return
+            while child := box.get_first_child():
+                box.remove(child)
+            group = Adw.PreferencesGroup(title="Heroic")
+            widget = self._row(row["title"], row["detail"])
+            group.add(widget)
+            if row["canAllow"]:
+                button = Gtk.Button(label=_("Allow Access"), valign=Gtk.Align.CENTER, sensitive=not self.busy)
+                button.update_property([Gtk.AccessibleProperty.LABEL],
+                                       [_("Allow Access to the prepared games for Heroic")])
+                button.connect("clicked", self.ask_heroic)
+                widget.add_suffix(button)
+                self.buttons.append(button)
+            box.append(group)
+            box.set_visible(True)
+
+        def ask_heroic(self, button):
+            heading, body = engine.heroic_confirmation()
+            dialog = Adw.AlertDialog(heading=heading, body=body)
+            dialog.add_response("cancel", _("Cancel"))
+            dialog.add_response("allow", _("Allow Access"))
+            dialog.set_default_response("cancel")
+            dialog.set_close_response("cancel")
+            dialog.connect("response", lambda _dialog, response:
+                           self.allow_heroic(button) if response == "allow" else None)
+            dialog.present(self)
+
+        def allow_heroic(self, button):
+            self.set_busy(True)
+            page = self.page
+
+            def work():
+                result = engine.allow_heroic()
+                GLib.idle_add(self.heroic_allowed, button, result, engine.heroic_row(page))
+            threading.Thread(target=work, daemon=True).start()
+
+        def heroic_allowed(self, button, result, row):
+            self.buttons.remove(button)
+            self.show_heroic(self.heroic, row)
+            self.set_busy(False)
+            if result["state"] == "failed":
+                self.tell_failure(_("Could Not Allow Access for Heroic"), result["detail"])
+
+        def prepare(self, button, game):
+            self.set_busy(True)
             button.set_label(_("Preparing…"))
 
             def work():
                 result = engine.prepare(game["id"])
                 page = None if result["state"] == "cancelled" else engine.page()
-                GLib.idle_add(self.prepared, button, game, result, page)
+                heroic = engine.heroic_row(page) if page else None
+                GLib.idle_add(self.prepared, button, game, result, page, heroic)
             threading.Thread(target=work, daemon=True).start()
 
-        def prepared(self, button, game, result, page):
+        def prepared(self, button, game, result, page, heroic):
+            self.set_busy(False)
             if page is None:  # not authorized: the list is as it was
                 button.set_label(_("Prepare"))
-                for other in self.buttons:
-                    other.set_sensitive(True)
                 return
             row = self.render(page).get(game["id"])
+            self.show_heroic(self.heroic, heroic)
 
             def show_game():
                 if row and row.get_root():
@@ -320,22 +468,21 @@ def build_gui():
                 return False
             GLib.timeout_add(100, show_game)  # the new list needs a layout first
             if result["state"] == "failed":
-                dialog = Adw.AlertDialog(heading=_("Could Not Prepare {title}").format(title=game["title"]),
-                                         body=result["detail"])
-                dialog.add_response("ok", _("OK"))
-                dialog.present(self)
+                self.tell_failure(_("Could Not Prepare {title}").format(title=game["title"]), result["detail"])
 
         def render(self, page):
             """Show the page in place of the old one. Returns {id: row} of the games."""
             while child := self.body.get_first_child():
                 self.body.remove(child)
-            self.buttons, rows = [], {}
+            self.page, self.buttons, rows = page, [], {}
             self._text(page["title"], "title-2")
             self._text(page["message"], "dim-label")
             if page["detail"]:
                 self._text(page["detail"], "caption", "dim-label")
             if page["incomplete"]:
                 self._text(page["incomplete"], "warning")
+            self.heroic = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, visible=False)  # show_heroic() fills it
+            self.body.append(self.heroic)
             for group in page["groups"]:
                 rows.update(self._games(group["title"], group["games"]))
             if page["space"]:
