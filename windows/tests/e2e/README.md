@@ -142,9 +142,18 @@ keep the stock Dockur firmware, which has both CAs.
 `WOOTC_E2E_OWN_KERNEL=1` starts the "(own kernel, experimental)" menu entry of
 a composefs image, with Secure Boot off. It is off by default. To run it in CI,
 dispatch `windows-e2e-own-kernel.yml`. No schedule, matrix cell or release
-gate starts it. Run 51454947802 stopped in the harness before Windows started,
-because the VM image was not built yet. Thus the boot of the entry is still
-unproven.
+gate starts it.
+
+Run 51558714042 proved the firmware seeding with the real VM image, and Windows
+said that Secure Boot is off. The run then failed, because the menu had no
+own-kernel entry. The 512 MiB EFI system partition (ESP) had 187781120 bytes
+free. That is less than the reserve that `wootc-cfs-boot` keeps for Dakota.
+Thus Dakota does not get this entry on a 512 MiB ESP. The test now uses a
+1024 MiB ESP, and no run with it exists yet (not run). The boot of the entry is
+still unproven.
+
+- The answer file gives Windows Setup a 1024 MiB EFI partition. The run always
+  does a full Windows install, because a base image has the 512 MiB partition.
 
 - Before QEMU starts, `virt-fw-vars` sets `SecureBootEnable` to false in
   `storage/windows_secure.vars`. All other variables stay. A later run without
@@ -152,7 +161,9 @@ unproven.
 - `Confirm-SecureBootUEFI` in Windows must return `False`, or the run stops.
 - After the first return to Windows, the harness makes the entry the default
   in the wootc menus on the ESP and starts Phase 2 again. If the menu does not
-  have the entry, the run fails and shows the free space of the ESP.
+  have the entry, the run fails. The message compares the free space of the ESP
+  with the largest initrd of the image plus 16 MiB. It then names a space
+  shortage or says that the cause is something else.
 - That Linux must run the kernel file of the image, have its module folder,
   and load one module that was not loaded.
 - `wootc-esp-sync` must then set the menu back to `set default=0`, and Windows
@@ -176,7 +187,7 @@ To run it in CI, dispatch `windows-e2e-nightly.yml` with
 `small_esp_refusal=true` and `use_base_image=false`.
 
 - The answer file gives Windows Setup a 200 MiB EFI partition. All other runs
-  keep 512 MiB. The run always does a full Windows install, because a base
+  keep 512 MiB, except the own-kernel boot (1024 MiB). The run always does a full Windows install, because a base
   image has the 512 MiB partition. The VM disk is at least 120 GB.
 - Windows must report a partition of 200 MiB, or the run stops as an
   infrastructure failure.

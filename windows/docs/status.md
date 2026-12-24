@@ -310,10 +310,13 @@ refuses it for real users. The design is in
 - With Secure Boot off, the Phase 2 menu of a composefs system has one more
   entry, "(own kernel, experimental)" (#717). It starts the default deployment
   with its own kernel, and it is not the default. A manual VM test of this entry
-  exists (`windows-e2e-own-kernel.yml`). Its run 51454947802 stopped in the
-  harness before Windows started, because the VM image was not built yet. Thus
-  the boot of this entry is still unproven. No run on an NVIDIA PC exists
-  (not run). Still open: a new run of the VM test, the same with Secure Boot on,
+  exists (`windows-e2e-own-kernel.yml`). Its run 51558714042 proved the
+  firmware seeding with the real VM image, and Secure Boot was off in Windows.
+  The run found no own-kernel entry. The 512 MiB ESP had 187781120 bytes free,
+  which is less than the reserve for Dakota. Thus Dakota does not get this entry
+  on a 512 MiB ESP. The VM test now uses a 1024 MiB ESP and a full Windows
+  install (not run). The boot of this entry is still unproven. No run on an
+  NVIDIA PC exists (not run). Still open: a new run of the VM test, the same with Secure Boot on,
   the native entries, and the own kernel as the default.
 
 ### BitLocker on C: (#232)

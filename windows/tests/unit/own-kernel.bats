@@ -73,8 +73,10 @@ drive() {
             for rel in EFI/fedora/grub.cfg EFI/redhat/grub.cfg EFI/wootc/grub.cfg; do
                 [ ! -f "$ESP/$rel" ] || echo "CFG $rel $(base64 -w0 < "$ESP/$rel")"
             done
-            echo "FREE 1234567"
+            [ "${FREE-1234567}" = "" ] || echo "FREE ${FREE-1234567}"
             echo "SIZE 42 deployer-vmlinuz"
+            local size n=0
+            for size in ${INITRDS:-}; do n=$((n + 1)); echo "SIZE $size bootc_composefs-d$n-initrd"; done
             echo END
         }
         qga_powershell() {
@@ -181,6 +183,46 @@ defaults_are_zero() {
     [[ "$output" == *deployer-vmlinuz* ]]
 }
 
+# missing_entry: the run without the entry must fail and write nothing.
+missing_entry() {
+    : > "$CALLS"
+    menu | sed '/own kernel, experimental/,/^}/d' > "$ESP/EFI/fedora/grub.cfg"
+    drive linux
+    [ "$(grep -c '^product_fail' "$CALLS")" = 1 ]
+    absent -qE '^(product_pass|write|windows-reboot)' "$CALLS"
+}
+
+@test "a missing entry on an ESP without the reserve fails and names the shortage" {
+    # Run 51558714042. The largest initrd counts, plus 16 MiB.
+    FREE=187781120 INITRDS='1000 224395264 2000' missing_entry
+    grep '^product_fail' "$CALLS" | grep 'too small' | grep 187781120 | grep -q $((224395264 + 16777216))
+    FREE=$((224395264 + 16777215)) INITRDS=224395264 missing_entry
+    grep '^product_fail' "$CALLS" | grep -q 'too small'
+}
+
+@test "a missing entry on an ESP with the reserve fails for another cause" {
+    FREE=$((224395264 + 16777216)) INITRDS=224395264 missing_entry
+    absent -q 'too small' "$CALLS"
+    grep '^product_fail' "$CALLS" | grep -q SecureBoot
+}
+
+@test "a missing entry without a recorded size fails and guesses no cause" {
+    for args in 'FREE=1 INITRDS=' 'FREE= INITRDS=5'; do
+        local "${args% *}" "${args#* }"
+        export FREE INITRDS
+        missing_entry
+        absent -qE 'too small|SecureBoot' "$CALLS"
+        grep '^product_fail' "$CALLS" | grep -q unknown
+    done
+}
+
+@test "a second or an already-default entry is not blamed on the space" {
+    menu | sed 's/^set default=0$/set default=1/' > "$ESP/EFI/fedora/grub.cfg"
+    FREE=1 INITRDS=224395264 drive linux
+    grep -q '^product_fail' "$CALLS"
+    absent -q 'too small' "$CALLS"
+}
+
 @test "a boot of the deployer kernel fails" {
     CMDLINE='BOOT_IMAGE=(hd0,gpt1)/EFI/wootc/deployer-vmlinuz root=UUID=1' drive linux
     grep -q '^product_fail' "$CALLS"
@@ -274,6 +316,17 @@ defaults_are_zero() {
     done
     run env WOOTC_E2E_OWN_KERNEL=yes bash "$E2E"
     [ "$status" -eq 2 ]
+}
+
+@test "the knob gives the EFI partition 1024 MiB before the VM starts" {
+    line() { grep -nE "$1" "$E2E" | tail -1 | cut -d: -f1; }
+    cp "$E2E_DIR/autounattend.xml" "$BATS_TEST_TMPDIR/answer.xml"
+    bash -c 'source "$E2E_DIR/lib/engine-install.sh"; source "$E2E_DIR/lib/own-kernel.sh"
+        answer_esp_render "$1" "$OWN_KERNEL_ESP_MIB"' _ "$BATS_TEST_TMPDIR/answer.xml"
+    run diff "$E2E_DIR/autounattend.xml" "$BATS_TEST_TMPDIR/answer.xml"
+    [ "$(grep -c '^[<>]' <<<"$output")" = 2 ]
+    grep -qE '^> +<Size>1024</Size>' <<<"$output"
+    [ "$(line 'answer_esp_render .*OWN_KERNEL_ESP_MIB')" -lt "$(line '^if ! compose_up_windows; then')" ]
 }
 
 @test "own-kernel-boot is required only with the knob" {
@@ -405,6 +458,8 @@ seed() {
     grep -q 'own_kernel: { type: boolean, default: false }' "$WORKFLOWS/windows-e2e-hosted.yml"
     grep -q "WOOTC_E2E_OWN_KERNEL: \${{ inputs.own_kernel && '1' || '0' }}" "$WORKFLOWS/windows-e2e-hosted.yml"
     grep -A1 'Install virt-fw-vars' "$WORKFLOWS/windows-e2e-hosted.yml" | grep -q 'inputs.own_kernel'
+    # Its ESP is 512 MiB: a base image would only be downloaded and dropped.
+    grep -A1 'name: Pull pre-installed Windows base image' "$WORKFLOWS/windows-e2e-hosted.yml" | grep -qF '&& !inputs.own_kernel '
     run grep -lE '^ +own_kernel: true' "$WORKFLOWS"/*.yml
     [ "$output" = "$WORKFLOWS/windows-e2e-own-kernel.yml" ]
     absent -qE '^  (schedule|push|pull_request|workflow_run|workflow_call):|: write|secrets' "$WORKFLOWS/windows-e2e-own-kernel.yml"
