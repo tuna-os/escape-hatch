@@ -1,7 +1,7 @@
 # ADR 0007 — A small startup stage for a small EFI system partition
 
 - **Date:** 2026-12-24
-- **Status:** Proposed, unproven. Slice (a) of section 8 is implemented: the deployer build makes the small initramfs and CI reports its size. Nothing boots or uses it, and the stage has no boot logic. Issue: [#715](https://github.com/tuna-os/escape-hatch/issues/715).
+- **Status:** Proposed, unproven. Slices (a) and (b1) of section 8 are implemented: the deployer build makes the small initramfs with its boot logic (`payload/deployer/stage1-init.sh`), and CI reports its size. That logic is **unproven**: it has only run in unit tests and has not booted. No boot entry uses the image. Issue: [#715](https://github.com/tuna-os/escape-hatch/issues/715).
 - **Scope:** Composefs images that boot through the signed GRUB chain, and the deployer. Out of scope: ostree images, whose initramfs the deployer builds anew, and the systemd-boot chain, which has its own files on the EFI system partition (ESP).
 
 Paths are relative to `windows/`. "Today" means the code on the date above.
@@ -72,11 +72,29 @@ This is **unproven** and not a condition for section 2. Under lockdown, the runn
 
 **Does not protect against:** an administrator of Windows, root in Linux, or a person with the disk in hand. Each can change the ESP, and so the hashes. Shim verifies GRUB and the kernel, but `grub.cfg` and the initramfs files on the ESP have no signature that this chain checks. That is true today too. The hashes are not a Secure Boot measure.
 
+### Kernel command line format
+
+The menu entry in `grub.cfg` carries these words after the usual arguments:
+
+```
+wootc.host_uuid=<UUID of the NTFS volume>
+wootc.stage.mem=<bytes of free memory that this entry needs>
+wootc.stage.overlay=<path>,<size>,<sha256>
+wootc.stage.initrd=<path>,<size>,<sha256>
+```
+
+- `<path>` starts with `/` and is relative to the root of the Windows volume. It holds only `A-Z a-z 0-9 . _ + - /`, with no `..` part.
+- `<size>` is the size in bytes, in decimal, above zero. `<sha256>` is 64 lower-case hex digits.
+- `wootc.stage.initrd=` repeats once for each initrd of the entry. The stage unpacks the overlay first, then the initrds in the order given.
+- `wootc.stage.mem=` is the peak for the copies, the decompressed archives and the unpacked tree. The stage compares it with `MemAvailable`, refuses a value below the sum of the sizes, and uses it as the size limit of its two tmpfs. The value is **to be measured**; the stage holds no number of its own.
+- x86 limits the command line to 2047 characters. The wiring must check this.
+- `bootc` copies the booted entry's options into each new entry. `wootc-cfs-boot` must drop `wootc.stage.*` from them and write new ones, or a new entry names old files and hashes.
+
 ## 6. Cases to handle
 
 | Case | Today | What the stage needs |
 |---|---|---|
-| Hibernated or dirty NTFS | The install turns hibernation off (`app/sysprobe_windows.go`, `disableFastStartup`). A person can turn it on again. `wootc-attach-loop.sh` mounts with `rw,force`. | Mount read-only. For a hibernated volume, stop and send the person to Windows for a full shutdown. Decide if a volume that is only dirty may be read; the hashes find damaged files. |
+| Hibernated or dirty NTFS | The install turns hibernation off (`app/sysprobe_windows.go`, `disableFastStartup`). A person can turn it on again. `wootc-attach-loop.sh` mounts with `rw,force`. | Mount read-only. For a hibernated volume (`hiberfil.sys` on it starts with `hibr`), stop and send the person to Windows for a full shutdown. A volume that is only dirty is read; the hashes find damaged files. With `root.disk` on a separate volume, the stage does not see a `hiberfil.sys` on `C:`. |
 | BitLocker on `C:` | `root.disk` is on a separate unencrypted volume, such as `wootc-data`, and `wootcDir()` follows it. | Keep the large files on that volume. Never look for them on `C:` by name. |
 | Update | `wootc-cfs-boot sync` runs after boot, and before shutdown by `wootc-esp-sync-shutdown.service`. | Write and flush the new file on NTFS, read it back, and only then change the menu. If the volume is not mounted or is full, keep the old menu. |
 | Rollback | The rollback entry has its own initrd. | Delete a file on NTFS only when no menu entry names it. |
@@ -101,7 +119,7 @@ Let `S` be the size of the small initramfs, **to be measured**. Let `W` be what 
 - An image update adds no large file to the ESP.
 - The issue asks for a total of 25 to 35 MiB. That leaves at most 6 MiB for `S`. Whether storage drivers, `ntfs3` and the tools fit in that is not known.
 - This table is not a claim that a 100 or 200 MiB ESP is enough. Slice (a) gives the first number: the `build-deployer` CI job writes the compressed and unpacked size of `/out/stage1-initramfs.img` to its summary. No number is recorded here yet.
-- What that image leaves out can change `S`. It has no CPU microcode (GRUB loads the image's initrd today, so the kernel can apply microcode from it; slice (b) must decide how to keep that), and no keyboard drivers for the restart offer of section 5.
+- What that image leaves out can change `S`. **Open for slice (b2):** CPU microcode, and input for the restart key. The image has no microcode (GRUB loads the image's initrd today, so the kernel applies microcode from it; the stage unpacks that archive too late for this). It has no keyboard drivers chosen for the restart offer of section 5; without input, the person holds the power button.
 
 ## 8. Slices
 
@@ -110,9 +128,10 @@ Each slice is one pull request. Each is off by default until slice (e).
 | Slice | Work | Done when |
 |---|---|---|
 | (a), implemented | Build the small initramfs in the deployer build (`payload/deployer/Containerfile`, module `payload/deployer/stage1-module-setup.sh`). Nothing uses it. | CI builds it, checks its required contents and reports its size. Section 7 has the number. |
-| (b) | Phase 2 composefs through the stage, behind an opt-in switch. | In a VM with the normal 512 MiB ESP and Secure Boot on: Linux boots, Windows returns with a clean volume, and a changed or missing file stops with the message. The peak memory is recorded. |
+| (b1), implemented, unproven | The boot logic of the stage, inside the stage image (`payload/deployer/stage1-init.sh`, installed as `/init`). Nothing uses it. | Unit tests pass with the outside commands stubbed (`tests/unit/stage1-init.bats`). It has not booted. |
+| (b2) | Phase 2 composefs through the stage, behind an opt-in switch: the writer of the arguments above, the files on NTFS, and the VM run. Decide the open items of section 7. | In a VM with the normal 512 MiB ESP and Secure Boot on: Linux boots, Windows returns with a clean volume, and a changed or missing file stops with the message. The peak memory is recorded. |
 | (c) | Phase 1 through the stage, behind the same switch. | In the same VM, the deployer completes an install, and a failed one can be tried again from Windows. |
 | (d) | The E2E with a 200 MiB ESP. | Install, boot, update, rollback and return to Windows pass in one recorded run, and its records were opened. |
 | (e) | Change the preflight sizes (`setupSignedChain`, `phase2Need`) and make the stage the default. | The preflight uses the measured sizes, a PC that is still too small gets the refusal, and the cases of section 6 have tests or are refused. |
 
-If (a) or (b) shows that `S`, the memory cost or the switch of PID 1 is not acceptable, stop and change this record before the next slice.
+If (a), (b1) or (b2) shows that `S`, the memory cost or the switch of PID 1 is not acceptable, stop and change this record before the next slice.

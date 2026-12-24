@@ -152,16 +152,24 @@ free, and the space rule of `wootc-cfs-boot` asked for more than that. The rule
 now asks for the kernel and 16 MiB. The test now uses a 1024 MiB ESP and a full
 Windows install.
 
-Runs 51584202281 and 51607343303 failed at the Secure Boot check:
-`Confirm-SecureBootUEFI` returned `True`, so the boot of the entry was not tried.
-Run 51584202281 did a full Windows install, and Dockur deletes the vars file
-when it starts one. The harness now mounts a template with Secure Boot off, and
-turns Secure Boot off again after the install if it is still on.
+Runs 51584202281, 51605389387, 51586969563 and 51607343303 failed at the Secure
+Boot check: `Confirm-SecureBootUEFI` returned `True`, so the boot of the entry
+was not tried. All four runs did a full Windows install. When Dockur 6.02 starts
+one, it deletes `*.rom` and `*.vars` from storage and copies the stock
+variables, with Secure Boot on. The harness now mounts a template with Secure
+Boot off, and turns Secure Boot off again after the install if it is still on.
 
-Run 51644592873 on main (`dakota:stable`) got past the Secure Boot check after a
-full Windows install, and the menu had the own-kernel entry. But the Linux that
-booted ran `EFI/wootc/deployer-vmlinuz`. The boot of the own-kernel entry is
-still unproven, and the cause is unknown.
+Run 51630944388 (`main` at `8d7c5494`) had the second step and no template
+mount. It got past the Secure Boot check after a full install. Then the
+own-kernel boot check failed: `the kernel file is 'deployer-vmlinuz', not the
+image's own (bootc_composefs-*-vmlinuz)`.
+
+Run 51644592873 (`main` at `b200b5cb`, `dakota:stable`) has both steps. It got
+past the Secure Boot check after a full Windows install, and the menu had the
+own-kernel entry. But the Linux that booted ran `EFI/wootc/deployer-vmlinuz`
+too. It is not recorded which step turned Secure Boot off, so the template mount
+is unproven. The boot of the own-kernel entry is still unproven, and the cause
+is unknown.
 
 - The answer file gives Windows Setup a 1024 MiB EFI partition. The run does not
   use a base image, because that has the 512 MiB partition. Thus it does a full

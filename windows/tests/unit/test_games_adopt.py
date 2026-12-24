@@ -44,6 +44,8 @@ def entry(launcher, title, path, target='heroic-sideload', state='found', anti=(
 
 
 class Adopt(unittest.TestCase):
+    STORE = 'epic'  # AmazonAdopt runs every test with an Amazon game in its place
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -68,7 +70,7 @@ class Adopt(unittest.TestCase):
         self.record = {'games': [
             entry('standalone', 'Hades', games['Hades'], executable='hades.EXE'),
             entry('itch', 'Itch', games['Itch'], executable='bin\\Game.exe'),
-            entry('epic', 'Epic', games['Epic'], target='heroic-epic', executable='E.exe'),
+            entry(self.STORE, 'Epic', games['Epic'], target='heroic-' + self.STORE, executable='E.exe'),
             entry('riot', 'VALORANT', games['Riot'], target=None, state='blocked'),
             entry('xbox', 'Xbox', games['Xbox'], target=None, state='not-movable'),
             entry('standalone', 'Eac', games['Eac'], anti=[eac], executable='Eac.exe'),
@@ -127,8 +129,8 @@ class Adopt(unittest.TestCase):
         identifier = self.epic_id()
         result = self.run_adopt(only=identifier)
         self.assertEqual(result['entries'], [])
-        self.assertEqual([(e['id'], e['appName']) for e in result['epic']], [(identifier, 'Fn-App_1.0')])
-        self.assertEqual(Path(result['epic'][0]['gameFolder']).name, 'merged')
+        self.assertEqual([(e['id'], e['appName']) for e in result[self.STORE]], [(identifier, 'Fn-App_1.0')])
+        self.assertEqual(Path(result[self.STORE][0]['gameFolder']).name, 'merged')
         self.assertEqual(self.adopted(), {identifier})
         self.assertEqual(len(self.mounts), 1)
         self.assertEqual(tree_digest(self.host), self.before)
@@ -136,7 +138,7 @@ class Adopt(unittest.TestCase):
     def test_a_run_without_an_id_leaves_epic_alone(self):
         self.epic_id()
         result = self.run_adopt()
-        self.assertEqual(result['epic'], [])
+        self.assertEqual(result[self.STORE], [])
         self.assertNotIn('Epic', [e['title'] for e in result['entries'] + result['skipped']])
 
     def test_a_prepared_epic_game_stays_listed_after_other_runs(self):
@@ -145,7 +147,7 @@ class Adopt(unittest.TestCase):
         for only in (self.id_of('Itch'), None):
             with self.subTest(only=only):
                 result = self.run_adopt(only=only)
-                self.assertEqual([e['id'] for e in result['epic']], [identifier])
+                self.assertEqual([e['id'] for e in result[self.STORE]], [identifier])
                 self.assertNotIn('Epic', [e['title'] for e in result['entries']])
 
     def test_a_prepared_epic_game_comes_back_after_a_run_that_skipped_it(self):
@@ -164,22 +166,22 @@ class Adopt(unittest.TestCase):
                     (folder / 'patch.pak').write_bytes(b'new')
                 result = self.run_adopt(refuse if why == 'no mount' else None, only=None if why == 'no mount'
                                         else self.id_of('Itch'))
-                self.assertEqual(result['epic'], [])
+                self.assertEqual(result[self.STORE], [])
                 self.assertIn('Epic', [s['title'] for s in result['skipped']])
                 if why == 'no folder':
                     away.rename(folder)
                 elif why == 'changed':
                     (folder / 'patch.pak').unlink()
                 result = self.run_adopt(only=self.id_of('Itch'))
-                self.assertEqual([e['id'] for e in result['epic']], [identifier])
+                self.assertEqual([e['id'] for e in result[self.STORE]], [identifier])
 
     def test_an_epic_game_that_was_set_aside_comes_back_when_it_is_prepared_again(self):
         identifier = self.epic_id()
         self.run_adopt(only=identifier)
         adopt.overlay.fresh(self.home, self.host, identifier)
-        self.assertEqual(self.run_adopt(only=self.id_of('Itch'))['epic'], [])
+        self.assertEqual(self.run_adopt(only=self.id_of('Itch'))[self.STORE], [])
         self.run_adopt()  # prepares every game again
-        self.assertEqual([e['id'] for e in self.run_adopt()['epic']], [identifier])
+        self.assertEqual([e['id'] for e in self.run_adopt()[self.STORE]], [identifier])
 
     def test_an_epic_request_that_could_not_be_mounted_is_remembered(self):
         identifier = self.epic_id()
@@ -188,7 +190,7 @@ class Adopt(unittest.TestCase):
             raise OSError(1, 'Operation not permitted')
         with self.assertRaises(ValueError):
             self.run_adopt(refuse, only=identifier)
-        self.assertEqual([e['id'] for e in self.run_adopt()['epic']], [identifier])
+        self.assertEqual([e['id'] for e in self.run_adopt()[self.STORE]], [identifier])
 
     def test_an_epic_request_that_prepared_nothing_is_not_remembered(self):
         identifier = self.epic_id()
@@ -197,7 +199,13 @@ class Adopt(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.run_adopt(only=identifier)
         (self.host / 'Games/Epic.away').rename(self.host / 'Games/Epic')
-        self.assertEqual(self.run_adopt()['epic'], [])
+        self.assertEqual(self.run_adopt()[self.STORE], [])
+
+    def test_a_manifest_without_the_store_keys_still_works(self):
+        identifier = self.epic_id()
+        (self.home / adopt.MANIFEST).write_text(json.dumps({'version': 1, 'entries': [], 'skipped': []}))
+        self.assertEqual(self.run_adopt()[self.STORE], [])
+        self.assertEqual([e['id'] for e in self.run_adopt(only=identifier)[self.STORE]], [identifier])
 
     def test_one_id_adopts_only_that_game(self):
         result = self.run_adopt(only=self.id_of('Itch'))
@@ -438,6 +446,10 @@ class Adopt(unittest.TestCase):
         result = self.run_adopt()
         self.assertNotIn('Hades', {e['title'] for e in result['entries']})
         self.assertIn('Hades', {s['title'] for s in result['skipped']})
+
+
+class AmazonAdopt(Adopt):
+    STORE = 'amazon'
 
 
 if __name__ == '__main__':

@@ -76,6 +76,12 @@ The boot of this entry is still unproven.
 VM run 51558714042 proved the firmware seeding with the real VM image, and Secure Boot was off in Windows.
 It found no own-kernel entry: the 512 MiB ESP had 187781120 bytes free, which was less than the old reserve for Dakota.
 The rule above replaces that reserve.
-The VM test now uses a 1024 MiB ESP and a full Windows install (not run).
+The VM test now uses a 1024 MiB ESP and a full Windows install.
+Runs 51584202281, 51605389387, 51586969563 and 51607343303 did that install, and Windows then said that Secure Boot was on.
+Dockur replaces the firmware variables when it starts a Windows install.
+The harness now mounts a template with Secure Boot off, and turns Secure Boot off again after the install if it is still on.
+Run 51630944388 had the second step and no template mount, and it got past the Secure Boot check.
+Its own-kernel boot check then failed: the kernel file was `deployer-vmlinuz`, not the image's own. The cause is not known.
+The result of run 51644592873, which has both steps, is not recorded here, so the template mount is unproven.
 No run on an NVIDIA PC exists (not run).
 A start of the image's own kernel with Secure Boot on is still open.
