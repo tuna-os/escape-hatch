@@ -811,5 +811,139 @@ class PrivateSessionBus(unittest.TestCase):
             self.assertNotEqual(gone.returncode, 0)
 
 
+class FlatpakLaunch(unittest.TestCase):
+    """`flatpak run` needs a runtime directory that the user can write to."""
+    APP = "org.audacityteam.Audacity"
+    # Like flatpak, it makes its instance directory below XDG_RUNTIME_DIR. It
+    # looks at the mode itself, because root may write to any directory.
+    FLATPAK = """#!/bin/sh
+[ "$1" = info ] && exit 0
+echo "$XDG_RUNTIME_DIR" >> "$FAKE_LOG"
+eval "$FAKE_BEFORE"
+if [ "$(stat -c %a "$XDG_RUNTIME_DIR")" != 700 ] || ! mkdir "$XDG_RUNTIME_DIR/.flatpak"; then
+    echo "error: Unable to allocate instance id" >&2
+    exit 1
+fi
+exit "$FAKE_EXIT"
+"""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.top = Path(directory.name)
+        self.log = self.top / "log"
+        self.account = pwd.getpwuid(os.getuid())
+        self.runtime = self.top / "run" / str(os.getuid())
+        self.runtime.parent.mkdir()
+        (self.top / "bin").mkdir()
+        fake = self.top / "bin" / "flatpak"
+        fake.write_text(self.FLATPAK)
+        fake.chmod(0o755)
+
+    def verdict(self, exit_code=0, before="", wait=0, sleep=None, apps=APP, timeout=60):
+        env = {"PATH": f"{self.top}/bin:{os.environ['PATH']}", "XDG_RUNTIME_DIR": str(self.top / "of-the-caller"),
+               "FAKE_LOG": str(self.log), "FAKE_EXIT": str(exit_code), "FAKE_BEFORE": before}
+        with mock.patch.dict(os.environ, env), mock.patch.object(check, "PHASE", "native"), \
+                mock.patch.object(check, "RUNTIME_DIRS", str(self.runtime.parent), create=True), \
+                mock.patch.object(check, "RUNTIME_DIR_WAIT", wait, create=True), \
+                mock.patch.object(check, "LAUNCH_TIMEOUT", timeout, create=True), \
+                mock.patch.object(check.time, "sleep", side_effect=sleep):
+            found = results(check.check_flatpaks, {"flatpaksSelected": apps}, self.account)
+        self.assertEqual([row[1] for row in found], ["apps-flatpak-install"])
+        return found[0][0], found[0][2]
+
+    def assert_in_order(self, message, *parts):
+        self.assertRegex(message, ".*".join(map(re.escape, parts)))
+
+    def launched_with(self):
+        return self.log.read_text().split()
+
+    def test_the_runtime_directory_of_the_user_is_used(self):
+        self.runtime.mkdir(mode=0o700)
+        self.assertEqual(self.verdict()[0], "PASS")
+        self.assertEqual(self.launched_with(), [str(self.runtime)])
+
+    def test_a_missing_directory_is_replaced_by_a_private_one(self):
+        verdict, message = self.verdict()
+        self.assertEqual(verdict, "PASS")
+        self.assertIn(f"{self.runtime} exists=False", message)
+        self.assertNotIn(f"{self.runtime} exists=True", message)
+        used, = self.launched_with()
+        self.assertNotIn(used, (str(self.runtime), str(self.top / "of-the-caller")))
+        self.assertFalse(os.path.exists(used), "the private directory stays behind")
+
+    def test_a_directory_that_comes_late_is_waited_for(self):
+        verdict, message = self.verdict(wait=60, sleep=lambda _: self.runtime.mkdir(mode=0o700))
+        self.assertEqual(verdict, "PASS")
+        self.assert_in_order(message, f"{self.runtime} exists=False", f"{self.runtime} exists=True")
+        self.assertEqual(self.launched_with(), [str(self.runtime)])
+
+    def test_a_directory_that_goes_away_during_the_launch_is_replaced(self):
+        self.runtime.mkdir(mode=0o700)
+        verdict, message = self.verdict(before=f'rm -rf "{self.runtime}"')
+        self.assertEqual(verdict, "PASS")
+        self.assertEqual(len(self.launched_with()), 2)
+        self.assert_in_order(message, "exits 1", "Unable to allocate", f"{self.runtime} exists=True",
+                             f"{self.runtime} exists=False", "session:", "exits 0")
+
+    def test_both_launches_are_in_the_failure_when_the_directory_goes_away(self):
+        self.runtime.mkdir(mode=0o700)
+        verdict, message = self.verdict(before=(
+            f'if [ -d "{self.runtime}" ]; then rm -rf "{self.runtime}"; echo first-error >&2; exit 7; fi; '
+            "echo second-error >&2; exit 8"))
+        self.assertEqual(verdict, "FAIL")
+        self.assertEqual(len(self.launched_with()), 2)
+        self.assert_in_order(message, "exits 7", "first-error", f"{self.runtime} exists=True",
+                             f"{self.runtime} exists=False", "session:",
+                             "exits 8", "second-error", f"{self.runtime} exists=False", "session:")
+
+    def test_the_first_launch_is_kept_when_no_private_directory_can_be_made(self):
+        self.runtime.mkdir(mode=0o700)
+        with mock.patch.object(check.tempfile, "mkdtemp", side_effect=OSError(28, "No space left")):
+            verdict, message = self.verdict(before=f'rm -rf "{self.runtime}"')
+        self.assertEqual(verdict, "FAIL")
+        self.assert_in_order(message, "exits 1", f"{self.runtime} exists=True", "No space left")
+
+    def test_a_launch_that_hangs_fails_with_its_error_and_the_state(self):
+        self.runtime.mkdir(mode=0o700)
+        verdict, message = self.verdict(before="echo stuck-here >&2; exec sleep 30", timeout=1)
+        self.assertEqual(verdict, "FAIL")
+        self.assertEqual(len(self.launched_with()), 1)
+        self.assert_in_order(message, "stuck-here", f"{self.runtime} exists=True", "session:")
+
+    def test_a_failure_of_one_app_keeps_the_note_of_another(self):
+        self.runtime.mkdir(mode=0o700)
+        # The first app loses the directory and recovers; the second one fails.
+        verdict, message = self.verdict(apps="org.example.First,org.example.Second", before=(
+            f'rm -rf "{self.runtime}"; [ "$3" = org.example.Second ] && exit 7'))
+        self.assertEqual(verdict, "FAIL")
+        self.assertEqual(len(self.launched_with()), 3)
+        self.assert_in_order(message, "org.example.Second", "exits 7", "org.example.First",
+                             f"{self.runtime} exists=True", "exits 0")
+
+    def test_an_unusable_directory_fails_with_its_state(self):
+        self.runtime.mkdir()
+        self.runtime.chmod(0o500)
+        verdict, message = self.verdict()
+        self.assertEqual(verdict, "FAIL")
+        self.assertEqual(self.launched_with(), [str(self.runtime)])
+        for part in (str(self.runtime), "exists=True", f"owner={os.getuid()}", "mode=0500", "usable=False", "session:"):
+            self.assertIn(part, message)
+
+    def test_a_real_launch_failure_fails_once_with_the_state(self):
+        self.runtime.mkdir(mode=0o700)
+        verdict, message = self.verdict(exit_code=7)
+        self.assertEqual(verdict, "FAIL")
+        self.assertEqual(len(self.launched_with()), 1)
+        for part in ("exits 7", "exists=True", "mode=0700", "usable=True", "session:"):
+            self.assertIn(part, message)
+
+    def test_a_launch_failure_in_the_private_directory_fails(self):
+        verdict, message = self.verdict(exit_code=7)
+        self.assertEqual(verdict, "FAIL")
+        self.assertIn("exits 7", message)
+        self.assertIn("exists=False", message)
+
+
 if __name__ == "__main__":
     unittest.main()
