@@ -126,8 +126,9 @@ itself. The run prints one `PASS`, `FAIL` or `NOT RUN` line for each item,
 with its number. Item 8 runs only when the input `update_check` is on.
 The code is `tests/e2e/lib/msix.sh`. The nightly and the
 release gate do not call it. With `usb_write` on, the workflow can also do
-the write of item 6 on a virtual USB disk. No run has passed the item
-(see item 6), so item 6 is still unproven.
+the write of item 6 on a virtual USB disk, and then start a second VM from
+that disk. No run has passed the item (see item 6), so item 6 is still
+unproven.
 
 1. **Trust and install.** Import `EscapeHatch-dev.cer` into Local
    Machine, Trusted People. Install the package with
@@ -257,8 +258,22 @@ the write of item 6 on a virtual USB disk. No run has passed the item
      read of the helper. An incomplete read is possible, but it is not proven.
      The `written-bytes` claim held in that run, but no run has passed the
      item.
-   - The start of a computer from the written disk: not run. The VM E2E does
-     not do this.
+   - The start of a VM from the written virtual USB disk, in the VM E2E:
+     unproven. With `usb_write` on, after the disk leaves the Windows VM, a
+     second disposable VM starts with only that disk, as removable USB
+     storage. It runs on a snapshot, so the written bytes do not change. It
+     has no network and no Secure Boot. The run prints a separate line,
+     `checklist item 6 boot`, with `PASS` or `FAIL`. A `PASS` needs a report
+     from inside the started system that the installer process
+     (`os-installer`) runs. QEMU gives systemd a small probe unit for this
+     report, and nothing on the disk is edited. The probe knows only the
+     Arkane Linux installer. Firmware or boot menu output is not sufficient.
+     `installer-start=refuted` means that the system started and the
+     installer did not. `not-observed` means that there is no report. The
+     serial output and a picture of the screen are in the run artifacts
+     (`msix-usb-boot/`). Record the run id here when a run passes.
+   - A physical computer that starts from a physical stick: not run. This is a
+     manual check.
 7. **Removal.** Remove the package in Settings. The package folder and
    the link scheme must go. `C:\wootc` stays: the uninstall flow of the
    app removes it, as for the MSI. Run that flow before you remove the

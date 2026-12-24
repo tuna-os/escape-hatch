@@ -10,7 +10,8 @@
 #   4  the elevated engine runs from the package folder (gui-native.sh)
 #   5  C:\wootc state, the ESP entries, the one-time BCD entry and the
 #      deployer boot: the existing Phase-1 and Phase-2 checks, not copied here
-#   6  the USB write, on a virtual USB disk (only with --msix-usb-write)
+#   6  the USB write, on a virtual USB disk, and then the start of a second VM
+#      from that disk, on its own line (only with --msix-usb-write)
 #   7  uninstall flow, then Remove-AppxPackage (needs --uninstall-check)
 #   8  a higher version installed over the first one while the move is armed
 #      (needs --msix-update)
@@ -164,8 +165,9 @@ msix_readiness_warning() {
 # removable USB disk of the VM for this item only. The installed app writes
 # to it in its own USB installer mode: the signed Bootables catalog names the
 # image, the helper downloads it, and the app starts the helper again with
-# administrator rights for the write. Not shown here: a physical stick, and a
-# computer that starts from the disk.
+# administrator rights for the write. After the detach, a second VM starts from
+# the disk (usb-boot-check.py), and its claim has its own line. Not shown here:
+# a physical stick, and a physical computer.
 MSIX_USB_FILE=/storage/msix-usb.img
 MSIX_USB_SIZE=8G
 # The smallest installer in that catalog (2.2 GB on 2026-12-23). The guest and
@@ -345,7 +347,7 @@ msix_usb_verdict() {
     if [ -z "$failed" ]; then
         [ "$(msix_usb_bytes "$1")" != relocated ] \
             || bytes="the bytes on it are the image except for three GPT header fields (CRC, backup LBA, last usable LBA), which were updated for the larger disk after the write"
-        msix_item PASS 6 "on a virtual USB disk: tunaos-media-helper.exe ran elevated from the package folder under WindowsApps, wrote only that disk, and $bytes; no computer was started from it, and no physical stick was written"
+        msix_item PASS 6 "on a virtual USB disk: tunaos-media-helper.exe ran elevated from the package folder under WindowsApps, wrote only that disk, and $bytes; this line does not cover a start from the disk (see the boot line), and no physical stick was written"
         product_pass msix-item-6 "MSIX checklist item 6: the packaged helper wrote the image to the virtual USB disk"
     else
         claims="$failed"
@@ -356,6 +358,53 @@ msix_usb_verdict() {
         msix_item FAIL 6 "on a virtual USB disk, not proven: $failed"
         product_fail "MSIX checklist item 6: the USB write is not proven ($failed)"
     fi
+}
+
+# The boot claim of item 6, from the usb-boot lines $1 of usb-boot-check.py. It
+# has its own line. PASS needs the VM to start and the installer to report from
+# inside it; a timeout or a missing line is never a PASS.
+msix_usb_boot_verdict() {
+    local out="${1//$'\r'/}" status=not-observed blame=infra why
+    why=$(sed -n 's/^usb-boot: \(no-evidence\|vm-failed\|not-run\) //p' <<< "$out" | head -n 1)
+    if grep -qx 'usb-boot: vm-started' <<< "$out"; then
+        blame=product
+        if grep -qx 'usb-boot: installer-running pid=[0-9]*' <<< "$out"; then
+            status=proven
+        elif grep -qx 'usb-boot: installer-absent' <<< "$out"; then
+            status=refuted
+            why='the system on the disk started, but the installer did not run'
+        fi
+    elif grep -q '^usb-boot: not-run ' <<< "$out"; then
+        blame=none
+    fi
+    if [ "$status" = proven ]; then
+        msix_item PASS '6 boot' "on a virtual USB disk: a second VM with only the written disk started from it, and the installer (os-installer) ran in its live session; no physical stick and no physical computer was used"
+        product_pass msix-item-6-boot "MSIX checklist item 6: a VM started the installer from the written virtual USB disk"
+        return 0
+    fi
+    msix_item FAIL '6 boot' "on a virtual USB disk, not proven: installer-start=$status (${why:0:200})"
+    case "$blame" in
+        product) product_fail "MSIX checklist item 6: the start from the written virtual USB disk is not proven (installer-start=$status)" ;;
+        infra) infra_fail "MSIX checklist item 6: the second VM for the written virtual USB disk did not run" ;;
+    esac
+}
+
+# Starts a second VM from the detached disk file, saves its evidence in the
+# artifacts and prints the usb-boot lines. Always returns 0.
+msix_usb_boot() {
+    local out="" remote=/tmp/wootc-usb-boot-evidence local_dir="$ARTIFACT_DIR/msix-usb-boot"
+    # shellcheck disable=SC2086 # DOCKER may carry a runtime prefix.
+    if $DOCKER cp "$SCRIPT_DIR/usb-boot-check.py" "$CONTAINER_NAME:/tmp/usb-boot-check.py" >/dev/null 2>&1; then
+        out=$($DOCKER exec "$CONTAINER_NAME" timeout -k 30 900 python3 /tmp/usb-boot-check.py "$MSIX_USB_FILE" "$remote" 720 \
+            | grep '^usb-boot: ') || true
+        $DOCKER cp "$CONTAINER_NAME:$remote" "$local_dir" >/dev/null 2>&1 || true
+        $DOCKER exec "$CONTAINER_NAME" rm -rf "$remote" >/dev/null 2>&1 || true
+        if command -v ffmpeg >/dev/null 2>&1 && [ -f "$local_dir/screen.ppm" ] \
+            && ffmpeg -y -loglevel error -i "$local_dir/screen.ppm" "$local_dir/screen.png" </dev/null >/dev/null 2>&1; then
+            rm -f "$local_dir/screen.ppm"
+        fi
+    fi
+    printf '%s\n' "$out"
 }
 
 # PowerShell that prints the USB disks of Windows.
@@ -529,6 +578,7 @@ msix_usb_wait_log() { # <ERE> <seconds>
 msix_usb_check() {
     [ "${MSIX_USB_WRITE:-false}" = true ] || return 0
     local evidence="$ARTIFACT_DIR/msix-usb-evidence.txt" tool ready=true detached=true
+    local booted='usb-boot: not-run the app wrote no image to the disk'
     step "MSIX checklist item 6: writing a virtual USB disk from the installed package..."
     : > "$evidence"
     qga_powershell "$(msix_usb_disks_ps)" 2>&1 | tr -d '\r' | sed -n 's/^usb-disks: /usb-disks-before: /p' >> "$evidence" || true
@@ -549,10 +599,19 @@ msix_usb_check() {
     else
         infra_fail "MSIX checklist item 6: the virtual USB disk could not be attached"
     fi
+    # Before the file goes: only a disk that left the Windows VM is booted.
+    if [ "$detached" = false ]; then
+        booted='usb-boot: not-run the disk is still attached to the Windows VM'
+    elif grep -q '^usb-written: ' "$evidence"; then
+        info "  starting a second VM from the written virtual USB disk..."
+        booted=$(msix_usb_boot)
+        printf '%s\n' "$booted" > "$ARTIFACT_DIR/msix-usb-boot.txt"
+    fi
     # shellcheck disable=SC2016,SC2086
     $DOCKER exec "$CONTAINER_NAME" rm -f "$MSIX_USB_FILE" || true
     sed 's/^/    usb: /' "$evidence"
     msix_usb_verdict "$(cat "$evidence")"
+    msix_usb_boot_verdict "$booted"
     [ "$detached" = false ] || return 0
     msix_item NOT_RUN 7 "the written virtual USB disk is still attached, so the uninstall flow, which restarts Windows, did not run"
     msix_not_run_items
