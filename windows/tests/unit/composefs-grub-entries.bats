@@ -453,6 +453,7 @@ EOF2
     [ "$status" -eq 0 ]
     [ "$(cfg | grep -c 'own kernel, experimental')" -eq 1 ]
     cfg | grep -qx 'set default=0'
+    own_entry | head -n 1 | grep -qx "menuentry '.*' --id wootc-own-kernel {"
     [ "$(cfg | grep '^menuentry' | cut -d"'" -f2 | tr '\n' '|')" = "Grouper GNOME|Grouper GNOME (rollback)|Grouper GNOME (own kernel, experimental)|Windows|" ]
     cfg | grep -m1 '^    linux ' | grep -q '/EFI/wootc/deployer-vmlinuz '
     own_entry | grep -qx "    linux /EFI/wootc/$B-vmlinuz root=UUID=1234 rw composefs=${B#bootc_composefs-} loop=/wootc/disks/root.disk"

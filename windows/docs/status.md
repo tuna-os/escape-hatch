@@ -324,8 +324,12 @@ refuses it for real users. The design is in
   past the Secure Boot check, but the own-kernel boot check failed: the kernel
   file was `deployer-vmlinuz`, not the image's own. The cause is not known. The
   result of run 51644592873, which has both steps, is not recorded here, so the
-  template mount is unproven. The boot of this entry is still unproven. No run
-  on an NVIDIA PC exists (not run). Still open: the cause of that failure, a VM
+  template mount is unproven. Run 51646815457 failed: the harness selected the
+  entry, and the check still did not get the image's own kernel. The cause is
+  not proven. The entry now has the fixed id `wootc-own-kernel`, and the test
+  selects it by that id instead of its title. This fix is untested in a VM. The
+  boot of this entry is unproven until a run passes. No run on an NVIDIA PC
+  exists (not run). Still open: the cause of that failure, a VM
   test that passes, the same with Secure Boot on, the native entries, and the
   own kernel as the default.
 

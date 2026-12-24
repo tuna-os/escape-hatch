@@ -10,9 +10,10 @@ usage: own-kernel-check.py split <observation> <directory> <label>
 "split": writes each wootc menu of an ESP observation (lines "CFG <path>
 <base64>") to <directory>, and prints "<path on the ESP><TAB><file>". A menu
 of another system is left out.
-"entry": each menu has exactly one own-kernel entry and starts entry 0.
+"entry": each menu has exactly one own-kernel entry, with its fixed id, and
+starts entry 0.
 "select": copies a menu with another default: the own-kernel entry, by its
-exact title, or 0. Every other byte stays.
+fixed id, or 0. Every other byte stays.
 "default": each menu starts entry 0.
 "boot": what the booted Linux printed about itself (key=value lines) shows
 the image's own kernel, its module tree and a module that loaded.
@@ -25,7 +26,10 @@ from pathlib import Path
 import re
 import sys
 
-ENTRY = re.compile(rb"^menuentry '([^'\n]* \(own kernel, experimental\))'", re.M)
+# The title finds the entry; the group is what stands between it and "{".
+ENTRY = re.compile(rb"^menuentry '[^'\n]* \(own kernel, experimental\)'([^\n]*) \{$", re.M)
+# The id that wootc-cfs-boot gives it, and that `default` names.
+ENTRY_ID = b'wootc-own-kernel'
 # Column 0 only: the graduate hook of the menu has an indented one of its own.
 DEFAULT = re.compile(rb'^set default=(.*)$', re.M)
 
@@ -56,20 +60,27 @@ def default_problems(name, data):
     return []
 
 
+def own_entry_problems(name, data):
+    found = ENTRY.findall(data)
+    if len(found) != 1:
+        return [f'{name}: {len(found)} own-kernel entries, not 1']
+    if found[0] != b' --id ' + ENTRY_ID:
+        return [f"{name}: the own-kernel entry does not have the id {ENTRY_ID.decode()}"]
+    return []
+
+
 def entry_problems(name, data):
-    count = len(ENTRY.findall(data))
-    problems = [] if count == 1 else [f'{name}: {count} own-kernel entries, not 1']
-    return problems + default_problems(name, data)
+    return own_entry_problems(name, data) + default_problems(name, data)
 
 
 def select(source, target, choice):
     data = Path(source).read_bytes()
     value = b'0'
     if choice == 'own':
-        titles = ENTRY.findall(data)
-        if len(titles) != 1:
-            return [f'{source}: {len(titles)} own-kernel entries, not 1']
-        value = b"'" + titles[0] + b"'"
+        problems = own_entry_problems(source, data)
+        if problems:
+            return problems
+        value = ENTRY_ID
     data, count = DEFAULT.subn(lambda _: b'set default=' + value, data)
     if count != 1:
         return [f'{source}: {count} default lines, not 1']
