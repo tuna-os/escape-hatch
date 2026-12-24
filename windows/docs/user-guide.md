@@ -220,8 +220,11 @@ The helpers cover these categories:
   answer `y`, and restart into Bazzite. Then run `ujust check-anticheat` again.
   These settings turn off hibernation and block some undervolting and fan
   control tools. `ujust check-anticheat --unset-kargs` and a restart undo them.
-  This step has not been proven on a real installed system. Other checks can
-  still fail, and a passed check does not prove that a game runs.
+  We tested this step on Bazzite installed by Escape Hatch, in a virtual
+  machine with Secure Boot on: all 10 checks passed after the restart (test run
+  51605902372). We have not tested it on a physical PC, or compared it with a
+  Bazzite installed the usual way. On your PC, other checks can still fail, and
+  a passed check does not prove that a game runs.
 - **Office:** the helper copies your selected styles, dictionaries, and preferences for LibreOffice.
 - **Apps:** the Windows installer lists your Windows programs that have a
   Linux Flatpak. The installer installs the apps that you keep selected

@@ -366,14 +366,25 @@ failed, and it is an Escape Hatch bug. `tests/unit/test_esp_chain_refresh.py`
 covers the copy with a fixture. `ujust check-anticheat --unset-kargs`
 removes the arguments.
 
-The step is **unproven** on an installed system. Run 51501656916 took it once.
-The recipe finished (`set_kargs_exit=0`), `rpm-ostree kargs` had
-`lockdown=integrity` and the three other arguments, and Linux came back with a
-new boot ID (`restart=restarted`). The result was not observed: every call to
-the guest agent after that gave no output, so the record has no system state, no
-arguments, no lockdown mode and no journal of that boot. It does not say why the
-agent was lost. That harness gave the reason `state-unreadable`, which the
-reasons below replace.
+The step is **proven** on an Escape Hatch-installed Bazzite with Secure Boot
+on, in a CI VM with a virtual IOMMU. It was not run on a physical PC, and a
+comparison with a stock Bazzite install was not run. Run 51605902372
+(2026-12-24, `main` at `4fb204c5`, `ghcr.io/ublue-os/bazzite:stable`, kernel
+`7.3.9-ogc1.1.fc45.x86_64`) recorded `set_kargs_verdict=lockdown_on`:
+
+- Before the step, 3 of 10 checks failed: IOMMU, lockdown and kexec.
+- After the restart, `/proc/cmdline` had `lockdown=integrity`,
+  `iommu.passthrough=0`, `intel_iommu=on` and
+  `sysctl.kernel.kexec_load_disabled=1`.
+- The lockdown mode was `none [integrity] confidentiality`, and Secure Boot was
+  still on.
+- `ujust check-anticheat` passed all 10 checks.
+
+The record also has `system_state=degraded` after the restart. It does not name
+the failed unit. The passed check does not prove that a game runs.
+
+An earlier run, 51501656916, lost the guest agent after the restart, so it
+observed no result.
 
 The `bazzite-anticheat` lane takes this step after its other Linux checks. It
 sets the arguments, points the next boot at Linux (the next boot is Windows
