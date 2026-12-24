@@ -118,6 +118,14 @@ An image that the engine downloaded for an earlier install is not on this list.
   without a verdict. No run has shown the first Linux start. Run 51565972439 stopped in the engine command, before the
   deployer: it gave no exit code within 2400 s. The cause is unproven, and so
   the handoff change (#765) is still unproven.
+- Run 51623357616 was dispatched on main with
+  `ghcr.io/hanthor/bst-template-test:latest`, `gui_install` on and
+  `engine_install` on. It failed after the first Linux start: Linux reported
+  another image digest than the digest that the app downloaded. The likely
+  cause, not confirmed, is that the install rewrites the image manifest. The
+  deployer now accepts the other digest only when the installed manifest has
+  the same config digest as the download. This fix is unproven until the lane
+  passes. In that run, the app refused the wrong signer and the unsigned image.
 
 ## Test it end to end
 
