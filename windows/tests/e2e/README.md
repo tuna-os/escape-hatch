@@ -149,9 +149,13 @@ said that Secure Boot is off. Run 51560840500 completed the normal Phase 2 cycle
 up to this check. Both runs then failed, because the menu had no own-kernel
 entry. The 512 MiB EFI system partition (ESP) had 187781120 bytes (179 MiB)
 free, and the space rule of `wootc-cfs-boot` asked for more than that. The rule
-now asks for the kernel and 16 MiB. The test now uses a 1024 MiB ESP. No run
-with the new rule or the new ESP exists yet (not run). The boot of the entry is
-still unproven.
+now asks for the kernel and 16 MiB. The test now uses a 1024 MiB ESP.
+
+Run 51584202281 failed at the Secure Boot check: `Confirm-SecureBootUEFI`
+returned `True`, so the boot of the entry was not tried. That run did a full
+Windows install, and Dockur deletes the vars file when it starts one. The
+harness now turns Secure Boot off again after the install. No VM run with this
+step exists (not run). The boot of the entry is still unproven.
 
 - The answer file gives Windows Setup a 1024 MiB EFI partition. The run does not
   use a base image, because that has the 512 MiB partition. Thus it does a full
@@ -160,6 +164,11 @@ still unproven.
 - Before QEMU starts, `virt-fw-vars` sets `SecureBootEnable` to false in
   `storage/windows_secure.vars`. All other variables stay. A later run without
   the knob discards that file.
+- If `Confirm-SecureBootUEFI` does not return `False` after the Windows
+  install, the harness shuts Windows down, stops the VM container, makes the
+  same edit in the same file and starts the VM again. The disk and the boot
+  entries stay. The log has the answer before the edit and after the restart.
+  A failure to stop, edit or start is an infrastructure failure.
 - `Confirm-SecureBootUEFI` in Windows must return `False`, or the run stops.
 - After the first return to Windows, the harness makes the entry the default
   in the wootc menus on the ESP and starts Phase 2 again. If the menu does not
