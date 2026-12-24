@@ -10,6 +10,15 @@ using System;
 using System.Runtime.InteropServices;
 using System.Text;
 public static class NativeProofDesktop {
+    [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)] public struct Point { public int X, Y; }
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out Rect rect);
+    [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(Point point);
+    [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr window, uint flags);
+    [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint x, uint y, uint data, UIntPtr extra);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr window, int attribute, out int value, int size);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr window, StringBuilder text, int size);
@@ -93,13 +102,33 @@ function Get-MissingControlText($Mode, $Journey, $Id, $Controls) {
 # 51298043806 an explorer ApplicationFrameWindow without a title stayed in front
 # for the whole wait, while the observer only repeated 'ask'. The cause is not
 # known. Every 20th look goes further: first restore our own window, then
-# minimise that one kind of blocker. No other window is ever minimised, above
-# all no UAC or credential prompt.
+# minimise that one kind of blocker, then click our own title bar. The click is
+# there because run 51557278531 made 2512 looks, with the first two steps, and
+# the same kind of window stayed in front. No other window is ever minimised or
+# clicked past, above all no UAC or credential prompt.
 function Get-BehindStep($Try, $ProcessName, $Class) {
     if ($Try % 20 -ne 0) { return 'ask' }
-    if ($Try % 40 -eq 0 -and $Class -eq 'ApplicationFrameWindow' -and
-        $ProcessName -in 'explorer','ApplicationFrameHost') { return 'minimise-blocker' }
+    if ($Class -eq 'ApplicationFrameWindow' -and $ProcessName -in 'explorer','ApplicationFrameHost') {
+        if ($Try % 60 -eq 40) { return 'minimise-blocker' }
+        if ($Try % 60 -eq 0) { return 'click-app' }
+    }
     return 'restore-app'
+}
+# One real click on the empty middle of our own title bar, as a person does to
+# bring a window forward. It presses no control of the app. When another window
+# is on top at that point, nothing is clicked: the answer is 'covered'.
+function Invoke-TitleBarClick($Window) {
+    $rect = New-Object NativeProofDesktop+Rect
+    if (-not [NativeProofDesktop]::GetWindowRect($Window, [ref]$rect)) { return 'no-rect' }
+    $point = New-Object NativeProofDesktop+Point
+    $point.X = [int][Math]::Floor(($rect.Left + $rect.Right) / 2)
+    $point.Y = $rect.Top + 24
+    $under = [NativeProofDesktop]::GetAncestor([NativeProofDesktop]::WindowFromPoint($point), 2)
+    if ($under -ne $Window) { return 'covered' }
+    if (-not [NativeProofDesktop]::SetCursorPos($point.X, $point.Y)) { return 'no-cursor' }
+    [NativeProofDesktop]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+    [NativeProofDesktop]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+    return 'done'
 }
 function Observe($Journey, $Required) {
     $processes = @(Get-Process -Name Wootc.Shell -ErrorAction SilentlyContinue)
@@ -133,8 +162,15 @@ function Observe($Journey, $Required) {
                 [NativeProofDesktop]::ShowWindow($process.MainWindowHandle, 3) | Out-Null
             } elseif ($step -eq 'minimise-blocker') {
                 [NativeProofDesktop]::ShowWindowAsync($foreground, 6) | Out-Null
+            } elseif ($step -eq 'click-app') {
+                $script:behindClick = Invoke-TitleBarClick $process.MainWindowHandle
             }
-            $tries = "; try $script:behindTry, last step $script:behindStep"
+            # A cloaked window is in front but not on the screen: the picture of
+            # the failure does not show it, so the state must say it.
+            $cloaked = 0
+            [NativeProofDesktop]::DwmGetWindowAttribute($foreground, 14, [ref]$cloaked, 4) | Out-Null
+            $tries = "; try $script:behindTry, last step $script:behindStep, click $script:behindClick" +
+                "; blocker visible $([NativeProofDesktop]::IsWindowVisible($foreground)), cloaked $cloaked"
             # #276: the logon task, not this session's input, opened the app,
             # so Windows can refuse to bring it forward. One Alt press gives
             # this process the right to do so; it types nothing into the app.
@@ -144,11 +180,13 @@ function Observe($Journey, $Required) {
             [NativeProofDesktop]::keybd_event(0x12, 0, 2, [UIntPtr]::Zero)
             if ($step -eq 'restore-app') { [NativeProofDesktop]::BringWindowToTop($process.MainWindowHandle) | Out-Null }
         }
-        [NativeProofDesktop]::SetForegroundWindow($process.MainWindowHandle) | Out-Null
+        $asked = [NativeProofDesktop]::SetForegroundWindow($process.MainWindowHandle)
+        if ($tries) { $tries += ", asked $asked" }
         $script:why = "not in front ($(Get-ForegroundText $foregroundProcess $class $title); shell $($process.Id)$tries)"; return $false
     }
     $script:behindTry = 0
     $script:behindStep = 'ask'
+    $script:behindClick = 'none'
     $controls = New-Object Collections.Generic.List[object]
     $elements = @{}
     foreach ($window in $windows) {
@@ -338,6 +376,7 @@ try {
         $script:scrollTry = 0
         $script:behindTry = 0
         $script:behindStep = 'ask'
+        $script:behindClick = 'none'
         while ([DateTime]::UtcNow -lt $deadline) {
             if (Observe $journey $required) { $observed=$true; break }
             # Why it is still waiting, for the harness to print on a timeout.
