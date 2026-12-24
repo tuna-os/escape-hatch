@@ -248,3 +248,56 @@ wait_for_exec() { # <pid> <not-this-argv0> — the cmdline after exec, NUL-split
     run grep -q 'kernel module helper' <<< "$output"
     [ "$status" -ne 0 ]
 }
+
+# ── a root behind a disk passphrase (#604) ──────────────────────────────────
+# root= names the filesystem inside the LUKS container. Its by-uuid link can
+# exist only after the unlock, and the unlock comes after this hook.
+
+ROOT_LOCKED=UUID=99999999-aaaa
+
+luks_sandbox() { # <kernel arguments> — a new sandbox for each call
+    local blk
+    blk=$(block_device) || skip "no block device to stand in for the host NTFS"
+    T=$(mktemp -d "$BATS_TEST_TMPDIR/luks.XXXXXX")
+    make_sandbox "$blk"
+    ln -s "$blk" "$T/by-uuid/c0c0c0c0-1111"
+    printf 'BOOT_IMAGE=/x root=%s loop=/wootc/disks/root.disk wootc.host_uuid=ABCD1234EF %s\n' \
+        "$ROOT_LOCKED" "$1" > "$T/cmdline"
+}
+
+@test "behavioral: a LUKS container that is still locked is a successful attach" {
+    for karg in rd.luks.name=c0c0c0c0-1111=root rd.luks.uuid=c0c0c0c0-1111 \
+        rd.luks.uuid=luks-C0C0C0C0-1111 'rd.luks.uuid=dead-beef rd.luks.name=C0C0C0C0-1111=root'; do
+        luks_sandbox "$karg"
+        run run_hook "$ROOT_LOCKED"
+        [ "$status" -eq 0 ] || { echo "$karg: $output"; return 1; }
+        [ -e "$T/run/wootc-loop-attached" ]
+        echo "$output" | grep -q 'c0c0c0c0-1111'
+    done
+}
+
+@test "behavioral: the locked container is found without dracut-lib.sh too" {
+    luks_sandbox rd.luks.name=c0c0c0c0-1111=root
+    run env PATH="$T/bin:$PATH" dash "$T/hook.sh"
+    [ "$status" -eq 0 ]
+    [ -e "$T/run/wootc-loop-attached" ]
+}
+
+@test "behavioral: no root and no LUKS container fails and names both UUIDs" {
+    luks_sandbox rd.luks.name=dead-beef=root
+    run run_hook "$ROOT_LOCKED"
+    [ "$status" -eq 1 ]
+    [ ! -e "$T/run/wootc-loop-attached" ]
+    echo "$output" | grep 'EXIT:' | grep '99999999-aaaa' | grep -q 'dead-beef'
+}
+
+@test "behavioral: an absent root without a usable LUKS argument is still a failure" {
+    # The container is there in each case; nothing valid on the command line
+    # names it.
+    for karg in quiet 'rd.luks.uuid=c0c0c0c0-1111;x' 'rd.luks.uuid=' 'xrd.luks.uuid=c0c0c0c0-1111'; do
+        luks_sandbox "$karg"
+        run run_hook "$ROOT_LOCKED"
+        [ "$status" -eq 1 ] || { echo "$karg: $output"; return 1; }
+        [ ! -e "$T/run/wootc-loop-attached" ]
+    done
+}

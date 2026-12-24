@@ -5393,7 +5393,7 @@ while ! past_deadline "$BOOT_DEADLINE"; do
             else
                 PHASE2_DIAGNOSED=true; fail "Phase 2 dropped to an emergency shell — root.disk never attached"
             fi
-            echo "$PHASE2_OUTPUT" | grep -aiE "wootc|sysroot|does not exist|mount|root=UUID" | tail -12
+            echo "$PHASE2_OUTPUT" | grep -aiE "wootc|sysroot|does not exist|mount|root=UUID" | tail -12 || true
             break
         fi
         if printf '%s\n' "$NEW_OUTPUT" | grep -E "No bootable device|BOOTMGR is missing|kernel panic" >/dev/null 2>&1; then
@@ -5421,6 +5421,7 @@ mok_miss_summary
         fail "Phase 2 Linux system did not boot within $(elapsed_min_since "$BOOT_STARTED")m (budget $((TIMEOUT/60))m)"
     fi
     tail -30 "$PTY"
+    if [ "$LUKS_INSTALL" = true ]; then luks_phase2_diagnostics || true; fi
     exit 1
 }
 

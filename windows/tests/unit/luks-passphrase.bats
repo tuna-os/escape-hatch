@@ -202,6 +202,77 @@ not() { ! "$@"; }
     [ "$(grep PRODUCT "$LOG")" = 'PRODUCT_PASS linux-root' ]
 }
 
+# ── the diagnostic block of a failed boot ────────────────────────────────────
+
+# The value of one "name: value" line of the block, and the block itself.
+diag() { sed -n "s/^luks-diagnostics: $1: //p" <<<"$output"; }
+diag_block() { sed -n '/^luks-diagnostics: prompt seen/,$p' <<<"$output"; }
+
+LUKS_KERNEL='[    0.000000] Command line: BOOT_IMAGE=/EFI/wootc/phase2-vmlinuz root=UUID=x rd.luks.name=c0c0-1=root'
+HOOK_LINE='[    3.100000] wootc: attached raw root.disk /x as /dev/loop0'
+
+@test "an emergency shell with no prompt says so, and shows the lines that matter" {
+    printf '%s\n%s\n[ TIME ] Timed out waiting for device dev-disk.device\n[    4.0] device-mapper: dm-crypt: x\nEntering emergency mode\n' \
+        "$LUKS_KERNEL" "$HOOK_LINE" > "$T/poll-1"
+    run in_mode boot_wait
+    [ "$status" -eq 1 ]
+    [ "$(diag 'prompt seen')" = no ]
+    [ "$(diag 'answer typed')" = no ]
+    [ "$(diag 'rd.luks on the kernel command line')" = yes ]
+    block=$(diag_block)
+    grep -q 'attached raw root.disk' <<<"$block"
+    grep -q 'Timed out waiting for device' <<<"$block"
+    grep -q 'dm-crypt: x' <<<"$block"
+    # The required assertion stays missing, so the run stays red.
+    not grep -q 'PRODUCT_PASS' "$LOG"
+}
+
+@test "an emergency shell after the answer says that, without the passphrase" {
+    passphrase=$(python3 "$SCRIPT_DIR/gui-drive-directive.py" --luks-passphrase)
+    printf '%s\n%s\n%s' "$LUKS_KERNEL" "$HOOK_LINE" "$PROMPT" > "$T/poll-1"
+    # Text that must not reach the log, on a line that the block prints.
+    printf '\nsystemd-cryptsetup[1]: %s\n' "$passphrase" > "$T/after"
+    answered() {
+        on_keys() { cat "$T/after" >> "$PTY"; printf 'Entering emergency mode\n' > "$T/poll-$((POLL + 2))"; }
+        boot_wait
+    }
+    run in_mode answered
+    [ "$status" -eq 1 ]
+    [ "$(diag 'prompt seen')" = yes ]
+    [ "$(diag 'answer typed')" = yes ]
+    block=$(diag_block)
+    grep -q 'systemd-cryptsetup' <<<"$block"
+    not grep -qF "$passphrase" <<<"$block"
+}
+
+@test "a deadline, and a serial with nothing to match, still print the block" {
+    # Neither a hook line, nor rd.luks, nor a cryptsetup line.
+    for text in 'nothing here' 'Entering emergency mode'; do
+        echo 1000 > "$CLOCK"
+        printf 'old\n' > "$PTY"
+        printf '%s\n%s\n' "$KERNEL" "$text" > "$T/poll-1"
+        run in_mode boot_wait
+        [ "$status" -eq 1 ]
+        [ "$(diag 'prompt seen')" = no ]
+        [ "$(diag 'rd.luks on the kernel command line')" = no ]
+        [ "$(tail -n 1 <<<"$output")" = 'luks-diagnostics: end' ]
+    done
+}
+
+@test "a Phase 2 kernel that never started is not reported as a missing argument" {
+    run in_mode boot_wait
+    [ "$status" -eq 1 ]
+    [[ "$(diag 'rd.luks on the kernel command line')" == unknown* ]]
+}
+
+@test "an ordinary failed run prints no disk passphrase block" {
+    printf '%s\nEntering emergency mode: sysroot\n' "$KERNEL" > "$T/poll-1"
+    ordinary() { ( LUKS_INSTALL=false; load_runner; boot_wait ); }
+    run ordinary
+    [ "$status" -eq 1 ]
+    [[ "$output" != *luks-diagnostics* ]]
+}
+
 # ── the root on LUKS ─────────────────────────────────────────────────────────
 
 root_check() {  # what the guest prints
