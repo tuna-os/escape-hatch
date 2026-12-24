@@ -114,6 +114,11 @@ on:
       # installed system's unlock prompt, and the root must be on LUKS. Needs
       # gui_install. See tests/e2e/lib/luks-passphrase.sh.
       luks_passphrase: { type: boolean, default: false }
+      # A 200 MiB EFI partition (#715): the engine must refuse the image for
+      # that space and change nothing; the run ends without a restart. Needs
+      # gui_install and ghcr.io/projectbluefin/dakota:stable, and always does a
+      # full Windows install. See tests/e2e/lib/small-esp-refusal.sh.
+      small_esp_refusal: { type: boolean, default: false }
       # The locale.json path (#665): off leaves Windows-Style Mode off in the
       # GUI install, so the engine writes no slurp.json. windows_language is
       # the first Windows language of the seeded profile (de-DE or ru-RU);
@@ -840,6 +845,7 @@ jobs:
           WOOTC_E2E_WINDOWS_LANGUAGE: ${{ inputs.windows_language }}
           WOOTC_E2E_ANTICHEAT: ${{ inputs.anticheat_check && '1' || '0' }}
           LUKS_PASSPHRASE_INSTALL: ${{ inputs.luks_passphrase }}
+          SMALL_ESP_REFUSAL_RUN: ${{ inputs.small_esp_refusal }}
         run: |
           cd tests/e2e
           FLAGS=()
@@ -858,6 +864,7 @@ jobs:
           [ "${{ inputs.standard_user }}" = "true" ] && FLAGS+=(--standard-user)
           [ "${{ inputs.engine_install }}" = "true" ] && FLAGS+=(--engine-install)
           [ "$LUKS_PASSPHRASE_INSTALL" = true ] && FLAGS+=(--luks-passphrase)
+          [ "$SMALL_ESP_REFUSAL_RUN" = true ] && FLAGS+=(--small-esp-refusal)
           [ -n "$WOOTC_FAULT_INJECT" ] && FLAGS+=("--fault-inject=$WOOTC_FAULT_INJECT")
           # tee the run's own log. GitHub withholds workflow logs until the
           # ENTIRE matrix finishes, so without this a failing cell cannot be
