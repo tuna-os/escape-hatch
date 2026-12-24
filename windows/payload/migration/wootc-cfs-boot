@@ -48,6 +48,14 @@
 # not been run in a VM or on an NVIDIA PC. There is no such entry with Secure
 # Boot on or unknown, and none for the native system.
 #
+# Opt-in, off by default, UNPROVEN (nothing has booted it): the small startup
+# stage of ADR 0007 (#715). A Phase 2 entry whose options carry wootc.stage1=1,
+# on an ESP that has EFI/wootc/stage1-initramfs.img, loads the deployer kernel
+# and that image. The overlay and the entry's initrds go to \wootc\stage on the
+# Windows volume, with their path, size and SHA-256 on the kernel command line
+# (payload/deployer/stage1-init.sh reads them). Nothing sets the switch or
+# stages the image yet. Native entries do not use the stage.
+#
 #   wootc-cfs-boot adopt --esp DIR --boot DIR [--kargs ARGS] [--drop ARGS]
 #   wootc-cfs-boot sync --boot DIR --esp DIR [--install]
 #                       [--native-root FROM:TO [--booted phase2|native]
@@ -67,6 +75,7 @@
 # without it only the ones that exist and carry the "# wootc" marker are
 # rewritten. WOOTC_ESP_OWN overrides where the ESP ownership helpers are;
 # WOOTC_SECURE_BOOT_VAR overrides the SecureBoot EFI variable (tests).
+# WOOTC_HOST_DIR overrides where the Windows volume is mounted.
 
 set -Eeuo pipefail
 
@@ -80,6 +89,14 @@ TYPE1_DIR_PREFIX=bootc_composefs-
 # The wootc grub.cfg paths: the signed GRUB's prefix and its fallbacks, the
 # same three the deployer writes for every Phase-2 chain.
 GRUB_CONFIGS=(EFI/fedora/grub.cfg EFI/redhat/grub.cfg EFI/wootc/grub.cfg)
+STAGE_IMAGE=EFI/wootc/stage1-initramfs.img
+# The folder of the stage's files, from the root of the Windows volume.
+STAGE_PATH=/wootc/stage
+# x86 limits the kernel command line to 2047 characters. GRUB puts BOOT_IMAGE=
+# in front of the entry's words and expands the one-time variables of "Replace
+# Windows" after them (wootc.graduate= with two GUIDs is the longest, 89).
+CMDLINE_MAX=2047
+CMDLINE_EXTRA=96
 
 # entry_value FILE KEY — a BLS key's value (first occurrence), or nothing.
 entry_value() {
@@ -340,14 +357,16 @@ menu_blocks() {
 }
 
 # entry_options FILE MODE — the options of a bootc entry for a Phase 2 or a
-# native menu entry. Both drop unexpanded BLS variables and what a loader
-# adds. The native options name the root of the move (NATIVE_FROM ->
-# NATIVE_TO), and drop loop= and the one-time arguments; after the bridge
-# is off (DETACHED), also wootc.host_uuid=.
+# native menu entry. Both drop unexpanded BLS variables, what a loader adds
+# and the wootc.stage.* words that bootc copied from the booted entry: they
+# name old files (the wootc.stage1= switch stays). The native options name
+# the root of the move (NATIVE_FROM -> NATIVE_TO), and drop loop= and the
+# one-time arguments; after the bridge is off (DETACHED), also
+# wootc.host_uuid=.
 entry_options() {
-    local drop='^(BOOT_IMAGE=|initrd=)'
+    local drop='^(BOOT_IMAGE=|initrd=|wootc\.stage\.)'
     if [[ "$2" == native ]]; then
-        drop='^(BOOT_IMAGE=|initrd=|loop=|wootc\.graduate=|wootc\.varmove='
+        drop='^(BOOT_IMAGE=|initrd=|wootc\.stage\.|loop=|wootc\.graduate=|wootc\.varmove='
         ((DETACHED == 0)) || drop+='|wootc\.host_uuid='
         drop+=')'
     fi
@@ -356,11 +375,146 @@ entry_options() {
         tr '\n' ' ' | sed 's/  */ /g;s/^ //;s/ $//'
 }
 
+# unpacked_size FILE — the decompressed size of an initrd: the plain cpio
+# archives at its start as they are, then what the compressed rest expands to.
+unpacked_size() {
+    python3 -I - "$1" <<'PY'
+import os, subprocess, sys
+
+TOOLS = ((b'\x1f\x8b', 'gzip'), (b'\x28\xb5\x2f\xfd', 'zstd'), (b'\xfd7zXZ\x00', 'xz'),
+         (b'\x02\x21\x4c\x18', 'lz4'), (b'\x04\x22\x4d\x18', 'lz4'))
+NEWC = (b'070701', b'070702')
+
+def align(n):
+    return (n + 3) & ~3
+
+with open(sys.argv[1], 'rb', buffering=0) as f:
+    end = os.fstat(f.fileno()).st_size
+    pos = 0
+    while pos < end:
+        f.seek(pos)
+        head = f.read(110)
+        if head[:6] in NEWC:
+            start = pos
+            while True:
+                f.seek(pos)
+                head = f.read(110)
+                if len(head) != 110 or head[:6] not in NEWC:
+                    sys.exit('broken cpio archive')
+                size, namesize = int(head[54:62], 16), int(head[94:102], 16)
+                name = f.read(namesize)
+                pos = start + align(align(pos - start + 110 + namesize) + size)
+                if name == b'TRAILER!!!\0':
+                    break
+            # Zero padding between archives.
+            while pos < end:
+                f.seek(pos)
+                block = f.read(4096)
+                rest = block.lstrip(b'\0')
+                pos += len(block) - len(rest)
+                if rest:
+                    break
+            continue
+        tool = next((t for magic, t in TOOLS if head.startswith(magic)), None)
+        if tool is None:
+            sys.exit('archive of an unknown format')
+        f.seek(pos)
+        total = pos
+        with subprocess.Popen([tool, '-dc'], stdin=f, stdout=subprocess.PIPE) as process:
+            for chunk in iter(lambda: process.stdout.read(1 << 20), b''):
+                total += len(chunk)
+        if process.returncode:
+            sys.exit(tool + ' could not decompress it')
+        print(total)
+        break
+    else:
+        print(end)
+PY
+}
+
+# file_matches FILE SIZE SHA256 — read the file back, from the disk where the
+# file system lets the cached pages go.
+file_matches() {
+    local got
+    [[ -f "$1" && ! -L "$1" ]] || return 1
+    got=$(stat -c %s "$1") && [[ "$got" == "$2" ]] || return 1
+    dd if="$1" iflag=nocache count=0 2>/dev/null || true
+    got=$(sha256sum < "$1") && [[ "${got%% *}" == "$3" ]]
+}
+
+# write_stage_file SRC NAME SIZE SHA256 — NAME is derived from the content, so
+# a file that is there and matches is kept, and no other content replaces it.
+write_stage_file() {
+    local dir="$HOST_DIR$STAGE_PATH" file="$HOST_DIR$STAGE_PATH/$2"
+    file_matches "$file" "$3" "$4" && return 0
+    if mkdir -p "$dir" && cp "$1" "$file.new" && sync "$file.new" &&
+        file_matches "$file.new" "$3" "$4" && mv -f "$file.new" "$file" && sync "$dir"; then
+        log "wrote $STAGE_PATH/$2 to the Windows volume"
+        return 0
+    fi
+    rm -f "$file.new"
+    return 1
+}
+
+# stage_entry OPTIONS INITRD... — put the overlay and the initrds of one entry
+# on the Windows volume and set STAGE_WORDS (ADR 0007, section 5). False, with
+# the reason in STAGE_ERROR, when the entry cannot use them.
+stage_entry() {
+    local options="$1" src size sum name kind=overlay unpacked stored=0 expanded=0 i
+    local sources=() names=() sizes=() sums=() words=""
+    shift
+    STAGE_WORDS=""
+    mountpoint -q "$HOST_DIR" && [[ -d "$HOST_DIR/wootc" ]] ||
+        { STAGE_ERROR="the Windows volume is not mounted at $HOST_DIR"; return 1; }
+    [[ " $options " =~ \ wootc\.host_uuid=[A-Fa-f0-9-]+\  ]] ||
+        { STAGE_ERROR="its options have no usable wootc.host_uuid="; return 1; }
+    for src in "$ESP/EFI/wootc/phase2-overlay.cpio" "$@"; do
+        if ! size=$(stat -Lc %s "$src") || ! sum=$(sha256sum < "$src") || ! unpacked=$(unpacked_size "$src"); then
+            STAGE_ERROR="$src cannot be read or measured"
+            return 1
+        fi
+        sum="${sum%% *}"
+        name="$kind-$sum.img"
+        [[ "$kind" != overlay ]] || name="$kind-$sum.cpio"
+        sources+=("$src") names+=("$name") sizes+=("$size") sums+=("$sum")
+        words+=" wootc.stage.$kind=$STAGE_PATH/$name,$size,$sum"
+        stored=$((stored + size))
+        expanded=$((expanded + unpacked))
+        kind=initrd
+    done
+    words="wootc.stage.mem=$((stored + 2 * expanded))$words"
+    local line="BOOT_IMAGE=/EFI/wootc/deployer-vmlinuz $options $words"
+    ((${#line} + CMDLINE_EXTRA <= CMDLINE_MAX)) ||
+        { STAGE_ERROR="the kernel command line would be longer than $CMDLINE_MAX characters"; return 1; }
+    for i in "${!sources[@]}"; do
+        write_stage_file "${sources[i]}" "${names[i]}" "${sizes[i]}" "${sums[i]}" ||
+            { STAGE_ERROR="${names[i]} could not be written and verified on the Windows volume (full?)"; return 1; }
+    done
+    STAGE_WORDS="$words"
+}
+
+# drop_stale_stage_files MENU — the files on the Windows volume that no entry
+# of MENU names. Only call it after MENU is on the ESP.
+drop_stale_stage_files() {
+    local file
+    [[ -d "$HOST_DIR$STAGE_PATH" ]] && mountpoint -q "$HOST_DIR" || return 0
+    shopt -s nullglob
+    for file in "$HOST_DIR$STAGE_PATH"/{overlay,initrd}-*; do
+        grep -qF "=$STAGE_PATH/${file##*/}," <<<"$1" && continue
+        if rm -f "$file"; then
+            log "removed $STAGE_PATH/${file##*/} from the Windows volume"
+        else
+            warn "could not remove $STAGE_PATH/${file##*/} from the Windows volume"
+        fi
+    done
+    shopt -u nullglob
+}
+
 # render MODE — one menu entry for each bootc entry under $BOOT, in bootc's
 # order, into RENDERED. MODE phase2 boots root.disk (the options have
 # loop=); MODE native boots the partition of the move.
 render() {
-    local mode="$1" entry index=0 title options path rel name initrds ok id
+    local mode="$1" entry index=0 title options path rel name initrds ok id stage sources
     RENDERED=""
     for entry in "${ENTRIES[@]}"; do
         title=$(entry_value "$entry" title)
@@ -371,6 +525,15 @@ render() {
         options=$(entry_options "$entry" "$mode")
         initrds=""
         ok=1
+        stage=0
+        sources=()
+        if [[ "$mode" == phase2 && " $options " == *" wootc.stage1=1 "* ]]; then
+            if [[ -f "$ESP/$STAGE_IMAGE" ]]; then
+                stage=1
+            else
+                warn "${entry##*/}: wootc.stage1=1 but $STAGE_IMAGE is not on the ESP; not using the stage"
+            fi
+        fi
         while IFS= read -r path; do
             if [[ "$path" != /boot/* || "$path" == */../* ]] || [[ ! -f "$BOOT/${path#/boot/}" ]]; then
                 warn "${entry##*/}: initrd $path is not a file under $BOOT"
@@ -378,6 +541,10 @@ render() {
                 break
             fi
             rel="${path#/boot/}"
+            if ((stage)); then
+                sources+=("$BOOT/$rel")
+                continue
+            fi
             name="${rel//\//-}"
             if ! publish_initrd "$BOOT/$rel" "EFI/wootc/$name"; then
                 warn "${entry##*/}: could not copy $path to EFI/wootc/$name (ESP full?)"
@@ -386,6 +553,15 @@ render() {
             fi
             initrds+=" /EFI/wootc/$name"
         done < <(entry_paths "$entry" initrd)
+        if ((stage && ok && ${#sources[@]})); then
+            if stage_entry "$options" "${sources[@]}"; then
+                options+=" $STAGE_WORDS"
+                initrds=" /$STAGE_IMAGE"
+            else
+                warn "${entry##*/}: $STAGE_ERROR"
+                ok=0
+            fi
+        fi
         [[ -n "$initrds" ]] || ok=0
         if ((ok == 0)); then
             # Without the default entry nothing would boot: keep the current
@@ -395,11 +571,13 @@ render() {
             continue
         fi
         if [[ "$mode" == phase2 ]]; then
-            ((index > 0)) || OWN_TITLE="$title" OWN_OPTIONS="$options" OWN_INITRDS="$initrds"
+            ((index > 0)) || OWN_TITLE="$title" OWN_OPTIONS="$options" OWN_INITRDS="$initrds" DEFAULT_STAGE=$stage
+            # The stage reads the overlay and the initrds from the Windows volume.
+            ((stage)) || initrds=" /EFI/wootc/phase2-overlay.cpio${initrds}"
             RENDERED+="
 menuentry '${title}' {
     linux /EFI/wootc/deployer-vmlinuz ${options} \${wootc_graduate_args}
-    initrd /EFI/wootc/phase2-overlay.cpio${initrds}
+    initrd${initrds}
 }
 "
         else
@@ -420,6 +598,7 @@ menuentry '${title}' --id ${id} {
 cmd_sync() {
     local install=0 booted=phase2 gone=0 native=""
     BOOT="" ESP="" NATIVE_FROM="" NATIVE_TO="" DETACHED=0
+    HOST_DIR="${WOOTC_HOST_DIR:-/run/initramfs/wootc-host}"
     while (($#)); do
         case "$1" in
             --boot) BOOT="$2"; shift 2 ;;
@@ -468,7 +647,7 @@ cmd_sync() {
     # The own-kernel entry is only for a Phase 2 boot, so a native one does
     # not keep it.
     local phase2="" native_menu="" count=0
-    OWN_MENU=""
+    OWN_MENU="" DEFAULT_STAGE=0
     if [[ "$booted" == phase2 ]]; then
         render phase2
         phase2="$RENDERED" count=$RENDERED_COUNT
@@ -482,7 +661,8 @@ cmd_sync() {
             fi
         fi
         # Last, when every initrd that the normal entries need is there.
-        if secure_boot_off; then render_own_kernel; fi
+        # A default entry on the stage has no initrd on the ESP to boot with.
+        if ((DEFAULT_STAGE == 0)) && secure_boot_off; then render_own_kernel; fi
     else
         render native
         native_menu="$RENDERED" count=$RENDERED_COUNT
@@ -549,6 +729,8 @@ menuentry 'Windows' {
     done
     shopt -u nullglob
     sync
+    # Last: the new menu is on the disk.
+    drop_stale_stage_files "$cfg"
 }
 
 case "${1:-}" in

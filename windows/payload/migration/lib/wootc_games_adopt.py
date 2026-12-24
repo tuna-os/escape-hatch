@@ -16,7 +16,8 @@ the person asked for it.
 
 Reads ~/.config/wootc/bridge-games.json. For each game whose target is
 `heroic-sideload` (itch.io and standalone games) or `heroic-gog` (GOG games are
-DRM-free, so they need no sign-in here; the GOG import is a later stage) and
+DRM-free, so they need no sign-in here; the window also shows optional steps
+for Heroic's Import Game) and
 that can move, it makes sure the stage 3 overlay and prefix exist and are
 mounted, and writes ~/.config/wootc/heroic-sideload.json. Heroic's own config files are never
 touched: the manifest is a plain file for the guided "Add to Heroic" step.

@@ -27,6 +27,16 @@ public static class LogonStatusRoute
     // refused or failed. After that the person takes today's flow (Check this PC).
     public static bool StaysAfter(MaintenanceGateState state) => state is not (MaintenanceGateState.Refused or MaintenanceGateState.Failed);
 
+    // Why the engine refused or failed, or "". Leaving the route disposes the
+    // gate and hides its panel, so the window keeps this text for the page the
+    // person lands on.
+    public static string FailureOf(MaintenanceGate? gate) =>
+        gate is { State: MaintenanceGateState.Refused or MaintenanceGateState.Failed } ? gate.Reason : "";
+
+    // The reason shows until the person checks this PC.
+    public static string ShownFailure(string failure, ConnectionState connection) =>
+        connection == ConnectionState.Offline ? failure : "";
+
     // The file the engine writes on each fixed drive: <drive>:\wootc\install\.
     public static IEnumerable<string> CandidatePaths(IEnumerable<string> fixedDriveRoots) =>
         fixedDriveRoots.Select(root => Path.Combine(root, "wootc", "install", FileName));
