@@ -316,8 +316,10 @@ refuses it for real users. The design is in
   runs found no own-kernel entry: the 512 MiB ESP had 187781120 bytes (179 MiB)
   free, and the space rule asked for more than that. The rule now asks for the
   kernel and 16 MiB. The VM test now uses a 1024 MiB ESP and a full Windows
-  install (not run). The boot of this entry is still unproven. No run on an
-  NVIDIA PC exists (not run). Still open: a new run of the VM test, the same with
+  install. Its run 51607343303 failed at the Secure Boot check: Windows said
+  that Secure Boot is on. The test now also mounts a firmware template with
+  Secure Boot off (not run). The boot of this entry is still unproven. No run
+  on an NVIDIA PC exists (not run). Still open: a new run of the VM test, the same with
   Secure Boot on, the native entries, and the own kernel as the default.
 
 ### BitLocker on C: (#232)

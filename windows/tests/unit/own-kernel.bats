@@ -343,10 +343,21 @@ missing_entry() {
 # seed <true|false>: the calls run-e2e.sh makes before the VM starts. As on a
 # fresh runner, the image can be read only after ensure_ssh_image built it.
 seed() {
+    # Compose, as far as this test needs it: its arguments, and what the
+    # override would mount over the image's vars template.
+    COMPOSE_STUB="$BATS_TEST_TMPDIR/compose"
+    cat > "$COMPOSE_STUB" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" > "$BATS_TEST_TMPDIR/compose-args"
+printf '%s\n' "${WOOTC_E2E_OVMF_VARS:-}" > "$BATS_TEST_TMPDIR/compose-template"
+STUB
+    chmod +x "$COMPOSE_STUB"
+    export COMPOSE_STUB BATS_TEST_TMPDIR
     OWN_KERNEL="$1" run bash -c '
         set -uo pipefail
         SCRIPT_DIR="$E2E_DIR" FIRMWARE_DB="${FIRMWARE_DB:-}" DOCKER=template
         info() { :; }; infra_fail() { echo "infra_fail $*"; }
+        source "$E2E_DIR/lib/vm-start.sh"
         ensure_ssh_image() {
             echo ensure-image >> "$CALLS"
             [ "${BUILD:-ok}" = ok ] || return 1
@@ -357,10 +368,24 @@ seed() {
             [ "${IMAGE_BUILT:-false}" = true ] || return 125
             echo template-vars
         }
-        virt-fw-vars() { echo "virt-fw-vars $*" >> "$CALLS"; }
+        virt-fw-vars() {
+            echo "virt-fw-vars $*" >> "$CALLS"
+            local file="" off=false
+            while [ $# -gt 0 ]; do
+                case "$1" in
+                    --inplace) file="$2"; shift ;;
+                    --set-false) [ "$2" != SecureBootEnable ] || off=true; shift ;;
+                esac
+                shift
+            done
+            [ "$off" != true ] || echo secure-boot-off >> "$file"
+        }
         source "$E2E_DIR/lib/own-kernel.sh"
+        wootc_vm_call() { :; }
+        wootc_vm_configure template ctr "$E2E_DIR" "$E2E_DIR/compose.yml" "$COMPOSE_STUB"
         eval "$(sed -n "/^firmware_vars_from_template() {/,/^}/p;/^seed_firmware_db() {/,/^}/p" "$E2E")"
         eval "$(sed -n "/^own_kernel_discard_vars/p;/^seed_firmware_db ||/p;/^own_kernel_seed_vars ||/p" "$E2E")"
+        wootc_vm_compose_up
     '
     echo "$output"
 }
@@ -369,12 +394,12 @@ seed() {
     local vars="$STORAGE_DIR/windows_secure.vars"
     seed true
     [ "$status" -eq 0 ]
-    [ "$(cat "$vars")" = template-vars ]
+    [ "$(head -n 1 "$vars")" = template-vars ]
     grep -q -- "--inplace $vars .*--set-false SecureBootEnable" "$CALLS"
     # Vars that Windows already booted from are kept, not replaced.
     echo booted > "$vars"
     seed true
-    [ "$(cat "$vars")" = booted ]
+    [ "$(head -n 1 "$vars")" = booted ]
     # The next run without the knob gets Dockur's stock vars.
     seed false
     [ "$status" -eq 0 ]
@@ -385,7 +410,7 @@ seed() {
 @test "the seeding builds the missing VM image before it reads the template" {
     seed true
     [ "$status" -eq 0 ]
-    [ "$(cat "$STORAGE_DIR/windows_secure.vars")" = template-vars ]
+    [ "$(head -n 1 "$STORAGE_DIR/windows_secure.vars")" = template-vars ]
     [ "$(sed -n 1p "$CALLS")" = ensure-image ]
     [[ "$(sed -n 2p "$CALLS")" == "container run "* ]]
 }
@@ -398,12 +423,39 @@ seed() {
     [ -z "$(ls "$STORAGE_DIR")" ]
 }
 
-@test "an existing vars file causes no image build" {
+@test "an existing vars file is kept and only its Secure Boot setting is edited" {
     echo booted > "$STORAGE_DIR/windows_secure.vars"
     seed true
     [ "$status" -eq 0 ]
-    [ "$(cat "$STORAGE_DIR/windows_secure.vars")" = booted ]
-    absent -qE '^(ensure-image|container)' "$CALLS"
+    [ "$(head -n 1 "$STORAGE_DIR/windows_secure.vars")" = booted ]
+    grep -q -- "--inplace $STORAGE_DIR/windows_secure.vars .*--set-false SecureBootEnable" "$CALLS"
+}
+
+# Dockur's full Windows install may replace the vars file in the storage
+# directory (run 51607343303), so the template it copies from is replaced too.
+@test "the knob mounts a template with Secure Boot off over the image's template" {
+    local override="$E2E_DIR/compose.own-kernel.yml" template
+    seed true
+    [ "$status" -eq 0 ]
+    [ "$(cat "$BATS_TEST_TMPDIR/compose-args")" = "-f $E2E_DIR/compose.yml -f $override up -d windows" ]
+    # shellcheck disable=SC2016 # compose expands it
+    grep -qF -- '- ${WOOTC_E2E_OVMF_VARS}:/usr/share/OVMF/OVMF_VARS_4M.ms.fd:ro' "$override"
+    template=$(cat "$BATS_TEST_TMPDIR/compose-template")
+    [[ "$template" == /* && "$template" != "$STORAGE_DIR"/* ]]
+    [ "$(cat "$template")" = $'template-vars\nsecure-boot-off' ]
+    # A template that an earlier run left is read from the image again.
+    echo stale > "$template"
+    seed true
+    [ "$(cat "$template")" = $'template-vars\nsecure-boot-off' ]
+}
+
+@test "without the knob compose gets no override and no template is made" {
+    WOOTC_VM_COMPOSE_OVERRIDE=/inherited seed false
+    [ "$status" -eq 0 ]
+    [ "$(cat "$BATS_TEST_TMPDIR/compose-args")" = "-f $E2E_DIR/compose.yml up -d windows" ]
+    [ -z "$(cat "$BATS_TEST_TMPDIR/compose-template")" ]
+    absent -qE '^(ensure-image|container|virt-fw-vars)' "$CALLS"
+    absent -q 'OVMF_VARS' "$E2E_DIR/compose.yml"
 }
 
 @test "without the knob a vars file that is not ours stays as it is" {
@@ -418,7 +470,7 @@ seed() {
     echo stripped > "$STORAGE_DIR/windows_secure.vars"
     echo none > "$STORAGE_DIR/windows_secure.vars.firmware-db"
     seed true
-    [ "$(cat "$STORAGE_DIR/windows_secure.vars")" = template-vars ]
+    [ "$(head -n 1 "$STORAGE_DIR/windows_secure.vars")" = template-vars ]
 }
 
 @test "only False from Windows counts as Secure Boot off" {
