@@ -85,6 +85,8 @@ The initramfs must be identical too, or be the form that the deployer writes (se
 It does not write the shim, GRUB, MokManager, the kernel or the initramfs.
 If a check fails, it writes nothing, and the old menu stays.
 In both cases the unit fails, and the kernel log has the reason on a line that starts with `wootc-esp-sync:`.
+If no source of signed boot files matches, the reason names each source vendor and why it was refused.
+When the E2E check finds a failed `wootc-` unit, it saves the journal of the ESP sync in `esp-sync-refusal.log` and shows the refusals in an annotation.
 
 The deployer puts its own files in front of the initramfs on the ESP.
 Thus that initramfs is not identical to the one in `/boot` until one normal sync completes.

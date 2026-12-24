@@ -74,14 +74,19 @@ def prepare(args, observation):
             current=Path(temporary)/'current';current.mkdir()
             vendor=observation['loaderVendor']
             for name in FILES:shutil.copyfile(find_owned_path(esp,'EFI/'+vendor+'/'+name),current/name)
-            valid=[]
+            valid=[];refused=[]
             for source_vendor,candidate in candidates.items():
                 try:proof=verify_transition(current,candidate,Path(args.efivars),Path(args.verifier))
-                except ValueError:
+                except ValueError as error:
                     if receipt:raise
+                    refused.append(source_vendor+': '+str(error))
                     continue
                 valid.append((source_vendor,candidate,proof))
-            if len(valid)!=1:raise ValueError('no unique complete authenticated source matches current boot chain')
+            if len(valid)!=1:
+                # One line: wootc-esp-sync sends only the last one to the kernel log.
+                why=(['more than one is valid: '+', '.join(item[0] for item in valid)] if valid else [])+refused
+                raise ValueError(' '.join(('no unique complete authenticated source matches current boot chain: '+
+                                           '; '.join(why)).split()))
             source_vendor,candidate,proof=valid[0]
             kernel_relative=booted_kernel(esp,vendor)
             old_kernel=find_owned_path(esp,kernel_relative)

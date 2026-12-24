@@ -143,6 +143,43 @@ wootc_boot_trace_summary() {
         /Comm:/ && !comm { comm = 1; print }' <<<"$1" | wootc_join_lines 7; } || true
 }
 
+# The ESP sync refusals in the journal query $1 of run-e2e.sh, as one line: each
+# distinct line once with its boots, controller refusals before outcomes (#733).
+# Without one: the state of the units and the last lines of each boot.
+wootc_esp_refusal_summary() {
+    local text refusals
+    text=$(wootc_clean_boot_text <<<"$1") || true
+    refusals=$(awk '
+        function keep(kind, line) {
+            if (!(line in boots)) { boots[line] = boot; order[kind, ++count[kind]] = line }
+            else if (index(boots[line], boot) == 0) boots[line] = boots[line] " and " boot
+        }
+        /^--- .* ---$/ { boot = substr($0, 5, length($0) - 8); next }
+        match($0, /\[wootc-esp-control\] refusing refresh: .*/) { keep(1, substr($0, RSTART)); next }
+        match($0, /signed chain NOT refreshed; .*/) { keep(2, substr($0, RSTART)) }
+        END {
+            for (kind = 1; kind <= 2; kind++) for (i = 1; i <= count[kind]; i++) {
+                line = order[kind, i]
+                printf "%s%s: %s", (out++ ? " | " : ""), boots[line], line
+            }
+        }' <<<"$text") || true
+    if [ -n "$refusals" ]; then
+        printf '%s' "$refusals"
+        return 0
+    fi
+    printf 'the journal has no refusal line; unit state: %s; last lines of this boot: %s; of the previous boot: %s' \
+        "$(wootc_section_tail "$text" 'unit state' 12)" \
+        "$(wootc_section_tail "$text" 'this boot' 6)" \
+        "$(wootc_section_tail "$text" 'previous boot' 4)"
+}
+
+# The last $3 lines of the section "--- $2 ---" of $1 as one line, without the
+# time and host that journalctl puts first.
+wootc_section_tail() {
+    { awk -v want="--- $2 ---" '/^--- .* ---$/ { on = ($0 == want); next } on && NF' <<<"$1" \
+        | sed -E 's/^\[ *[0-9.]+\] [^ ]+ //' | tail -n "$3" | wootc_join_lines "$3"; } || true
+}
+
 # Field $2 of the GUI drive report $1, as an annotation field.
 wootc_drive_report_field() {
     local value="<no report>"
