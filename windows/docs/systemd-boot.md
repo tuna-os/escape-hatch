@@ -72,5 +72,10 @@ The options and the initrds are the same as in the normal entry.
 - After an update or a rollback, the entry follows the new default deployment. If Secure Boot is on at a later sync, the entry and the copy go away.
 - The native system ("Replace Windows") has no such entry.
 
-This entry has not been run in a VM or on an NVIDIA PC (not run).
+The boot of this entry is still unproven.
+VM run 51558714042 proved the firmware seeding with the real VM image, and Secure Boot was off in Windows.
+It found no own-kernel entry: the 512 MiB ESP had 187781120 bytes free, which was less than the old reserve for Dakota.
+The rule above replaces that reserve.
+The VM test now uses a 1024 MiB ESP and a full Windows install (not run).
+No run on an NVIDIA PC exists (not run).
 A start of the image's own kernel with Secure Boot on is still open.

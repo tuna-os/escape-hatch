@@ -191,7 +191,7 @@ IMAGE_REF="${IMAGE_REF:-ghcr.io/tuna-os/yellowfin:gnome}"
 source "$SCRIPT_DIR/lib/own-kernel.sh"
 own_kernel_options_valid || exit 2
 if [ "$OWN_KERNEL" = true ]; then
-    # Its ESP mount.
+    # Its ESP mount and the size of the ESP.
     # shellcheck source=tests/e2e/lib/engine-install.sh
     source "$SCRIPT_DIR/lib/engine-install.sh"
 fi
@@ -328,6 +328,10 @@ if [ "$SMALL_ESP_REFUSAL" = true ]; then
         printf '[INFO] Not restoring the Windows base image: its ESP is 512 MiB; doing a full install\n' >&2
         drop_base_image
     fi
+fi
+if [ "$OWN_KERNEL" = true ] && [ -n "${WOOTC_E2E_SNAPSHOT_IN:-}" ]; then
+    printf '[INFO] Not restoring the Windows base image: its ESP is 512 MiB, too small for the own-kernel entry; doing a full install\n' >&2
+    drop_base_image
 fi
 if [ "${RUN_PHASE3:-false}" = true ]; then
     export WOOTC_E2E_DISK2_SIZE="${WOOTC_E2E_DISK2_SIZE:-64G}"
@@ -1957,8 +1961,12 @@ mkdir -p "$STORAGE_DIR"
 RENDERED_ANSWER="$STORAGE_DIR/autounattend.rendered.xml"
 sed "s#<Key>[^<]*</Key>#<Key>${WIN_KEY}</Key>#" autounattend.xml > "$RENDERED_ANSWER"
 if [ "$SMALL_ESP_REFUSAL" = true ]; then
-    small_esp_render "$RENDERED_ANSWER" || { fail "The answer file could not get a $SMALL_ESP_MIB MiB EFI partition"; exit 1; }
+    answer_esp_render "$RENDERED_ANSWER" "$SMALL_ESP_MIB" || { fail "The answer file could not get a $SMALL_ESP_MIB MiB EFI partition"; exit 1; }
     info "Answer file: the EFI partition is $SMALL_ESP_MIB MiB"
+fi
+if [ "$OWN_KERNEL" = true ]; then
+    answer_esp_render "$RENDERED_ANSWER" "$OWN_KERNEL_ESP_MIB" || { fail "The answer file could not get a $OWN_KERNEL_ESP_MIB MiB EFI partition"; exit 1; }
+    info "Answer file: the EFI partition is $OWN_KERNEL_ESP_MIB MiB"
 fi
 
 # Name the EDITION explicitly, do not let the product key alone choose it.
@@ -5393,7 +5401,7 @@ while ! past_deadline "$BOOT_DEADLINE"; do
             else
                 PHASE2_DIAGNOSED=true; fail "Phase 2 dropped to an emergency shell — root.disk never attached"
             fi
-            echo "$PHASE2_OUTPUT" | grep -aiE "wootc|sysroot|does not exist|mount|root=UUID" | tail -12
+            echo "$PHASE2_OUTPUT" | grep -aiE "wootc|sysroot|does not exist|mount|root=UUID" | tail -12 || true
             break
         fi
         if printf '%s\n' "$NEW_OUTPUT" | grep -E "No bootable device|BOOTMGR is missing|kernel panic" >/dev/null 2>&1; then
@@ -5421,6 +5429,7 @@ mok_miss_summary
         fail "Phase 2 Linux system did not boot within $(elapsed_min_since "$BOOT_STARTED")m (budget $((TIMEOUT/60))m)"
     fi
     tail -30 "$PTY"
+    if [ "$LUKS_INSTALL" = true ]; then luks_phase2_diagnostics || true; fi
     exit 1
 }
 

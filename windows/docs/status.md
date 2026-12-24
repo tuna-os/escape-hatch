@@ -310,13 +310,15 @@ refuses it for real users. The design is in
 - With Secure Boot off, the Phase 2 menu of a composefs system has one more
   entry, "(own kernel, experimental)" (#717). It starts the default deployment
   with its own kernel, and it is not the default. A manual VM test of this entry
-  exists (`windows-e2e-own-kernel.yml`). Its run 51560840500 completed the
-  normal Phase 2 cycle up to this check. It then found no own-kernel entry,
-  with 179 MiB free on the ESP: the space rule asked for more than that. The
-  rule now asks for the kernel and 16 MiB. Thus the boot of this entry is still
-  unproven. No run on an NVIDIA PC exists (not run). Still open: a new run of the
-  VM test, the same with Secure Boot on, the native entries, and the own kernel
-  as the default.
+  exists (`windows-e2e-own-kernel.yml`). Its run 51558714042 proved the
+  firmware seeding with the real VM image, and Secure Boot was off in Windows.
+  Run 51560840500 completed the normal Phase 2 cycle up to this check. Both
+  runs found no own-kernel entry: the 512 MiB ESP had 187781120 bytes (179 MiB)
+  free, and the space rule asked for more than that. The rule now asks for the
+  kernel and 16 MiB. The VM test now uses a 1024 MiB ESP and a full Windows
+  install (not run). The boot of this entry is still unproven. No run on an
+  NVIDIA PC exists (not run). Still open: a new run of the VM test, the same with
+  Secure Boot on, the native entries, and the own kernel as the default.
 
 ### BitLocker on C: (#232)
 
@@ -600,9 +602,9 @@ It returns to green when a run passes.
 | Root filesystem: `btrfs` (sealed) | ✅ | green cell on bonito via `wootc.filesystem=btrfs` (2026-08-22); blocked on EL10 kernels whose out-of-tree btrfs kmod is rejected under Secure Boot |
 | Encryption: none | ✅ | |
 | Encryption: `tpm2-luks` | 🟡 | [#33](https://github.com/tuna-os/wootc/issues/33) fixed (`bffd284`, 2026-08-10) — Phase-2 dracut regen works; green cell re-verification pending under the failure-ledger harness |
-| Encryption: `luks-passphrase` | ⚪ | [#604](https://github.com/tuna-os/escape-hatch/issues/604): the app now hands the passphrase to the deployer. No hosted run yet: no VM has shown the unlock prompt. The cell is `luks_passphrase=true` with `gui_install=true` in `windows-e2e-nightly.yml` (`run-e2e.sh --luks-passphrase`) |
+| Encryption: `luks-passphrase` | ⚪ | [#604](https://github.com/tuna-os/escape-hatch/issues/604): the app now hands the passphrase to the deployer. Unproven: hosted run 51557618661 failed in Phase 2, after `root.disk` was attached, and its exact cause is not known. The boot-side fixes that followed (the attach hook accepts a locked container, a longer `rd.timeout`, crypt support and the `rd.luks` argument checked before the reboot) have no hosted run yet, and the cell stays unproven until one passes. The cell is `luks_passphrase=true` with `gui_install=true` in `windows-e2e-nightly.yml` (`run-e2e.sh --luks-passphrase`) |
 | BitLocker FDE (unencrypted-volume path) | ✅ | refusal path green 2026-08-22; full install path is the v0.3.0-beta gate — [#34](https://github.com/tuna-os/wootc/issues/34). Setup carves unencrypted volume E: for `root.disk` while C: stays encrypted |
-| 200 MiB EFI partition: an image that cannot fit is refused | ⚪ | [#715](https://github.com/tuna-os/escape-hatch/issues/715): the app refuses a composefs image whose startup files do not fit on the EFI partition. No hosted run yet: the refusal is not run on a real Windows partition. To run it, dispatch `windows-e2e-nightly.yml` with `image=ghcr.io/projectbluefin/dakota:stable`, `gui_install=true`, `small_esp_refusal=true` and `use_base_image=false` (`run-e2e.sh --small-esp-refusal`). Such an image still cannot be installed on that PC |
+| 200 MiB EFI partition: an image that cannot fit is refused | ⚪ | [#715](https://github.com/tuna-os/escape-hatch/issues/715): the app refuses a composefs image whose startup files do not fit on the EFI partition. **Unproven**: `windows-e2e-nightly.yml` run 51490455645 on main finished with success, but its records have not been opened, so the lane counts as unproven until they are. To run it, dispatch `windows-e2e-nightly.yml` with `image=ghcr.io/projectbluefin/dakota:stable`, `gui_install=true`, `small_esp_refusal=true` and `use_base_image=false` (`run-e2e.sh --small-esp-refusal`). Such an image still cannot be installed on that PC |
 | Secure Boot `db`: 2011 / 2023 / both / none | ⚪ | harness cells landed for [#322](https://github.com/tuna-os/wootc/issues/322) (`firmware_db=` in `tests/e2e/matrix.tsv`). The VM firmware gets each `db`, and Windows reads it back before the run. 2011, 2023 and both must boot the dual-signed shim. The none cell has no third-party CA, so the app must refuse with nothing written. No hosted run yet |
 | Offline (`-nic none`, pre-downloaded image) | ⚪ | code path shipped (branded builds / `WOOTC_PRELOAD=1`); matrix axis tracked as [#217](https://github.com/tuna-os/wootc/issues/217) |
 

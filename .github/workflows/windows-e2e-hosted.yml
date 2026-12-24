@@ -706,7 +706,7 @@ jobs:
       # C: stays small when the disk grows. The new volume for Linux needs
       # more free space on C: (run-e2e.sh, WOOTC_E2E_DISK_SIZE).
       - name: Pull pre-installed Windows base image (if present)
-        if: ${{ inputs.use_base_image && !inputs.replace_windows && !(inputs.gui_install && inputs.bitlocker == 'on') }}
+        if: ${{ inputs.use_base_image && !inputs.replace_windows && !(inputs.gui_install && inputs.bitlocker == 'on') && !inputs.own_kernel }}
         continue-on-error: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -1049,6 +1049,27 @@ jobs:
           # timelapse: the one file proving it was green had been stripped.
           include-hidden-files: true
 
+      # The artifact above is too large to be the input of a later job. A disk
+      # passphrase run (#604) also gets its few boot logs as a small one.
+      - name: Upload the Phase-2 disk passphrase logs
+        uses: actions/upload-artifact@v7.0.2
+        if: always() && inputs.luks_passphrase && steps.safe_logs.outcome == 'success'
+        with:
+          name: phase2-luks-logs-${{ inputs.case_name || 'run' }}-${{ github.run_id }}
+          # artifacts/<run id>/ becomes /tmp/evidence/<run id>/.
+          path: |
+            /tmp/evidence/qemu-serial.log
+            /tmp/evidence/deployer.log
+            /tmp/evidence/run-e2e-console.log
+            /tmp/evidence/failure-ledger.txt
+            /tmp/evidence/phase2-initramfs-list.txt
+            /tmp/evidence/disk-filesystems.txt
+            /tmp/evidence/*/luks-root.txt
+            /tmp/evidence/*/luks-unlock-prompt*.png
+            /tmp/evidence/*/luks-unlock-prompt*.ppm
+          retention-days: 14
+          if-no-files-found: warn
+
       - name: Show Phase-2 bootc verdict
         id: phase2_bootc
         if: always()
@@ -1165,6 +1186,20 @@ jobs:
           path: |
             /tmp/evidence/*/anticheat.txt
             /tmp/evidence/*/anticheat-set-kargs.txt
+          retention-days: 90
+          if-no-files-found: warn
+
+      # The verdicts and records of the 200 MiB ESP lane (#715), apart from the
+      # very large evidence artifact, so that a person can open them.
+      - name: Upload the small ESP refusal records
+        if: always() && inputs.small_esp_refusal && steps.safe_logs.outcome == 'success'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: small-esp-refusal-${{ inputs.case_name || 'run' }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            /tmp/evidence/*/results.jsonl
+            /tmp/evidence/*/engine-install/*
+            /tmp/evidence/*/screenshot.png
           retention-days: 90
           if-no-files-found: warn
 

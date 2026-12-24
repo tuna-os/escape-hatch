@@ -3,7 +3,7 @@
 # files of Bluefin do not fit on the EFI system partition of a stock PC, so the
 # engine must refuse the image while Windows still runs, and change nothing.
 #
-#   1. Windows Setup makes a 200 MiB ESP (small_esp_render);
+#   1. Windows Setup makes a 200 MiB ESP (answer_esp_render);
 #   2. the guest says how large its ESP is and how much is free;
 #   3. `wootc-engine.exe install` downloads the image and must refuse it with
 #      figures that agree with that measurement;
@@ -60,23 +60,6 @@ small_esp_guest_disk() {
     local have
     have=$(printf '%s' "${WOOTC_E2E_DISK_SIZE:-80G}" | tr -dc '0-9')
     [ "${have:-0}" -ge "$SMALL_ESP_GUEST_GIB" ] || export WOOTC_E2E_DISK_SIZE="${SMALL_ESP_GUEST_GIB}G"
-}
-
-# Makes the EFI partition of answer file $1 200 MiB and changes no other byte.
-# Fails when the file does not have exactly one such partition with a size.
-small_esp_render() {
-    python3 - "$1" "$SMALL_ESP_MIB" <<'PY'
-import re
-import sys
-path, size = sys.argv[1], sys.argv[2].encode()
-with open(path, 'rb') as f:
-    text = f.read()
-text, count = re.subn(rb'(<Type>EFI</Type>\s*<Size>)\d+(</Size>)', rb'\g<1>' + size + rb'\g<2>', text)
-if count != 1:
-    sys.exit(f'{count} EFI partitions with a size, not 1')
-with open(path, 'wb') as f:
-    f.write(text)
-PY
 }
 
 # PowerShell that prints the size of the ESP and its free space, in bytes. It
