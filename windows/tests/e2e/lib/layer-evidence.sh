@@ -86,12 +86,20 @@ wootc_layer_oem() { # <actual e2e-setup-complete.txt content, CRLF normalized>
     wootc_layer_record assertion product windows-oem current-run-staged
 }
 
-wootc_layer_deployer() { # <oem|gui> <actual OEM marker|empty for GUI> <started JSON path> <lifecycle JSON path>
+# The route names the handoff that this run must have recorded since its last
+# reset: oem = layer-windows-oem, gui = gui-install (the app window), engine =
+# engine-install-armed (run-e2e.sh --engine-install, which opens no window).
+wootc_layer_deployer() { # <oem|gui|engine> <actual OEM marker|empty for gui and engine> <started JSON path> <lifecycle JSON path>
     local observation
     if ! observation=$(python3 "$WOOTC_LAYER_EVIDENCE_BACKEND" deployer \
         "${WOOTC_RESULT_LEDGER:?}" "${RUN_ID:?}" "$1" "$2" "${IMAGE_REF:?}" \
         "${RUN_STARTED_AT:?}" "$3" "$4"); then
-        wootc_layer_failure deployer infrastructure unbound-lifecycle-observation || return 1
+        # Only a fixed code is published. A validator that died gave none.
+        case "$observation" in
+            no-current-handoff|image-mismatch|stale-or-misordered-time|wrong-lifecycle-writer|no-lifecycle-state) ;;
+            *) observation=evidence-unreadable ;;
+        esac
+        wootc_layer_failure deployer infrastructure "$observation" || return 1
         return 1
     fi
     if [ "$observation" = deployer-failed ]; then

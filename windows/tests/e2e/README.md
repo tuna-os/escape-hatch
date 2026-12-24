@@ -142,7 +142,9 @@ keep the stock Dockur firmware, which has both CAs.
 `WOOTC_E2E_OWN_KERNEL=1` starts the "(own kernel, experimental)" menu entry of
 a composefs image, with Secure Boot off. It is off by default. To run it in CI,
 dispatch `windows-e2e-own-kernel.yml`. No schedule, matrix cell or release
-gate starts it. No run exists yet (not run).
+gate starts it. Run 51454947802 stopped in the harness before Windows started,
+because the VM image was not built yet. Thus the boot of the entry is still
+unproven.
 
 - Before QEMU starts, `virt-fw-vars` sets `SecureBootEnable` to false in
   `storage/windows_secure.vars`. All other variables stay. A later run without

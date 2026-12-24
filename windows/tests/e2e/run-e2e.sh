@@ -2341,6 +2341,8 @@ fi
 firmware_vars_from_template() {
     local vars="$1" image="${WOOTC_E2E_IMAGE:-localhost/wootc-e2e-windows-ssh:latest}"
     [ ! -s "$vars" ] || return 0
+    # This runs before compose_up_windows: a fresh host has no image yet.
+    ensure_ssh_image || return 1
     "$DOCKER" run --rm --entrypoint cat "$image" /usr/share/OVMF/OVMF_VARS_4M.ms.fd > "$vars.tmp" \
         && [ -s "$vars.tmp" ] && mv "$vars.tmp" "$vars" || {
         rm -f "$vars.tmp"
@@ -3086,7 +3088,30 @@ recovery_check() {
 
     # 3. Retry test (Idempotency)
     step "Recovery Stage 3: Retrying setup to verify idempotent retry (no duplicate BCD/EFI)..."
-    qga_powershell '$c = "C:\OEM\wootc-config.txt"; if (Test-Path $c) { (Get-Content $c) | Where-Object { $_ -notmatch "^FaultInject=" } | Set-Content $c }; powershell.exe -ExecutionPolicy Bypass -File C:\OEM\setup-wootc.ps1' 2>&1 | tee "$evidence/stage3-retry-setup.txt" | sed 's/^/    retry: /' || true
+    # deploy-failure keeps armed.json, so the restart above runs the recovery
+    # tasks from the staged engine, C:\wootc\install\wootc.exe. The setup
+    # replaces that file, and Windows refuses this while a task still runs it.
+    # Stop new starts (the setup registers both tasks again) and let the
+    # running ones end: the logon task waits up to 3 minutes for its verdict.
+    local tasks setup_rc=0
+    # shellcheck disable=SC2016
+    tasks=$(WOOTC_QGA_CALL_TIMEOUT=240 qga_powershell '$deadline = (Get-Date).AddSeconds(200)
+    while ($true) {
+        Get-ScheduledTask -TaskName "wootc-recovery*" -ErrorAction SilentlyContinue | Where-Object { $_.State -ne "Disabled" } | Disable-ScheduledTask | Out-Null
+        $busy = @(Get-CimInstance -ClassName Win32_Process -Filter "Name='\''wootc.exe'\''" | Where-Object { $_.ExecutablePath -eq "C:\wootc\install\wootc.exe" })
+        if ($busy.Count -eq 0) { Write-Output "RECOVERY-TASKS: idle"; break }
+        $names = ($busy | ForEach-Object { "pid=$($_.ProcessId) $($_.CommandLine)" }) -join "; "
+        if ((Get-Date) -ge $deadline) { Write-Output "RECOVERY-TASKS: busy $names"; break }
+        Write-Output "waiting for $names"
+        Start-Sleep -Seconds 2
+    }' 2>&1 || true)
+    tasks=$(printf '%s\n' "$tasks" | tr -d '\r')
+    printf '%s\n' "$tasks" | tee "$evidence/stage3-recovery-tasks.txt" | sed 's/^/    recovery-tasks: /'
+
+    # The default budget of a guest call is 60 s. The setup copies the whole
+    # payload, and one that is cut off goes on in Windows during the assertion.
+    # shellcheck disable=SC2016
+    WOOTC_QGA_CALL_TIMEOUT=600 qga_powershell '$c = "C:\OEM\wootc-config.txt"; if (Test-Path $c) { (Get-Content $c) | Where-Object { $_ -notmatch "^FaultInject=" } | Set-Content $c }; powershell.exe -ExecutionPolicy Bypass -File C:\OEM\setup-wootc.ps1; exit $LASTEXITCODE' 2>&1 | tee "$evidence/stage3-retry-setup.txt" | sed 's/^/    retry: /' || setup_rc=${PIPESTATUS[0]}
 
     local retry_out
     retry_out=$(qga_powershell 'powershell.exe -ExecutionPolicy Bypass -File C:\OEM\assert-recovery.ps1 -Stage retried -Fault "'"$FAULT_INJECT"'"' 2>&1 || true)
@@ -3094,7 +3119,7 @@ recovery_check() {
     if printf '%s' "$retry_out" | grep -q 'RECOVERY-RESULT: PASS'; then
         product_pass recovery-retry "Recovery: Stage 3 (idempotent retry) validated successfully — one BCD entry, no duplicate ESP files, verified blobs reused"
     else
-        product_fail "Recovery: Stage 3 (idempotent retry) assertion failed"
+        product_fail "Recovery: Stage 3 (idempotent retry) assertion failed; setup exit $setup_rc; $(printf '%s\n' "$tasks" | tail -1); $(printf '%s\n' "$retry_out" | tr -d '\r' | sed -n 's/^\[FAIL\] //p' | paste -sd ';' -)"
     fi
 
     # 4. Uninstall test
@@ -4942,7 +4967,10 @@ _deployer_state="$ARTIFACT_DIR/deployer-lifecycle.json"
 if qga_read "${_phase2_root}\\wootc\\install\\deployer-started.json" > "$_deployer_started" \
     && qga_read "${_phase2_root}\\wootc\\state.json" > "$_deployer_state"; then
     if [ "$GUI_INSTALL" = true ]; then
-        wootc_layer_deployer gui '' "$_deployer_started" "$_deployer_state" || { capture_vm_diagnostics; exit 1; }
+        _deployer_route=gui
+        # No app window ran in this lane, so there is no gui-install to ask for.
+        if [ "$ENGINE_INSTALL" = true ]; then _deployer_route=engine; fi
+        wootc_layer_deployer "$_deployer_route" '' "$_deployer_started" "$_deployer_state" || { capture_vm_diagnostics; exit 1; }
     else
         if ! BARRIER_MARK=$(qga_read 'C:\OEM\e2e-setup-complete.txt' 2>/dev/null | tr -d '\r\n') \
             || [ "$BARRIER_MARK" != "$RUN_ID" ]; then
@@ -5995,10 +6023,11 @@ if qga_call exec /usr/bin/python3 -c "$(cat "$SCRIPT_DIR/lib/firstboot_record_ch
         "$FIRSTBOOT_RECORD_FILE" 2>/dev/null || printf '%s' "$P2_FIRST_BOOT_ID")
     native_proof_capture_linux || { capture_vm_diagnostics; exit 1; }
 else
-    # The last line of the traceback names the field; the CI annotation shows
-    # only this message (#733).
-    FIRSTBOOT_RECORD_WHY=$(grep -v '^[[:space:]]*$' "$ARTIFACT_DIR/installed-linux-boot-check.stderr" | tail -n 1 | tr -d '\r' || true)
-    fail "Installed Linux first-boot record is absent, incomplete or differs from this boot: ${FIRSTBOOT_RECORD_WHY:-the check gave no reason}"
+    # The last line of the traceback names the field, the diagnostics above say
+    # why the product unit wrote no record; the ledger and the CI annotation
+    # show only this message (#604, #733).
+    FIRSTBOOT_RECORD_WHY=$(grep -v '^[[:space:]]*$' "$ARTIFACT_DIR/installed-linux-boot-check.stderr" 2>/dev/null | tail -n 1 | tr -d '\r' || true)
+    fail "Installed Linux first-boot record is absent, incomplete or differs from this boot$(wootc_firstboot_record_reason "$FIRSTBOOT_RECORD_WHY" "${FIRSTBOOT_DIAG:-}")"
     case "$FIRSTBOOT_RECORD_WHY" in
         *"wootc units failed: "*)
             # Say why the ESP sync refused, in an annotation of its own. Best
@@ -6016,7 +6045,7 @@ else
             printf '::error::ESP sync: %s\n' "$(wootc_annotation_field "$ESP_REFUSAL" 1500)"
             ;;
     esac
-    cat "$ARTIFACT_DIR/installed-linux-boot-check.stderr"
+    cat "$ARTIFACT_DIR/installed-linux-boot-check.stderr" || true
 fi
 
 # The data assertions above proved the bridge; now put it on camera while

@@ -175,3 +175,132 @@ ExecMainStatus=7
     [ "$(grep -c '^::error::' <<<"$output" || true)" -eq 0 ]
     [ "$(wc -l < "$BATS_TEST_TMPDIR/calls")" -eq 1 ]
 }
+
+# The same block with the runner's real fail() and shell options, and the
+# diagnostics $DIAG that it captured before. $STDERR is what the check prints.
+ledger_section() {
+    set -Eeuo pipefail
+    trap 'echo ABORT' ERR
+    SCRIPT_DIR="$BATS_TEST_DIRNAME/../e2e"
+    ARTIFACT_DIR="$BATS_TEST_TMPDIR"
+    RED="" GREEN="" YELLOW="" NC="" RUN_ID=test-run
+    WOOTC_FAILURE_LEDGER="$BATS_TEST_TMPDIR/ledger"
+    WOOTC_RESULT_LEDGER="$BATS_TEST_TMPDIR/results.jsonl"
+    : > "$WOOTC_FAILURE_LEDGER"
+    source "$SCRIPT_DIR/lib/results.sh"
+    source "$SCRIPT_DIR/lib/result-runner.sh"
+    wootc_result_init "$WOOTC_RESULT_LEDGER" "$RUN_ID" full-cycle
+    P2_FIRST_BOOT_ID=oldest
+    FIRSTBOOT_DIAG="$DIAG"
+    qga_call() { [ "$2" != /usr/bin/python3 ] || { printf '%s' "$STDERR" >&2; return 1; }; }
+    eval "$(sed -n '/^FIRSTBOOT_RECORD_FILE=/,/^fi$/p' "$SCRIPT_DIR/run-e2e.sh")"
+    echo section-finished
+}
+
+# The section recorded one failure, as one clean line of bounded length. The
+# part after the fixed sentence is in $reason.
+ledger_reason() {
+    [ "$status" -eq 0 ]
+    grep -qx section-finished <<<"$output"
+    [ "$(grep -c ABORT <<<"$output" || true)" -eq 0 ]
+    [ "$(wc -l < "$BATS_TEST_TMPDIR/ledger")" -eq 1 ]
+    local entry sentence='Installed Linux first-boot record is absent, incomplete or differs from this boot'
+    entry=$(cat "$BATS_TEST_TMPDIR/ledger")
+    [ "${entry#"$sentence"}" != "$entry" ]
+    reason="${entry#"$sentence"}"
+    [ "$(LC_ALL=C tr -d '\040-\176' <<<"$reason" | wc -c)" -eq 1 ]
+    [ "${#reason}" -le 410 ]
+}
+
+# FIRSTBOOT_DIAG of run-e2e.sh: $1 unit result, $2 its journal, $3 the ESP sync
+# journal. The JSON files end without a newline, as they can on the volume.
+firstboot_diag() {
+    printf 'LoadState=loaded\nActiveState=failed\nResult=%s\nExecMainStatus=1\n' "$1"
+    printf -- '--- unit status ---\nDec 24 02:00:00 host wootc-firstboot-evidence[9]: [wootc-firstboot] ERROR: from the status section\n'
+    printf -- '--- unit journal ---\n%s\n' "$2"
+    printf -- '--- lifecycle state ---\n{"state": "deployed"}--- firstboot marker ---\n{"schema": 1}'
+    printf -- '--- esp-sync unit (runs the ESP controller every Phase-2 boot) ---\nActiveState=failed\nResult=esp-result\n%s\n' "$3"
+    printf -- '--- loop backing files ---\n/sys/block/loop1/loop/backing_file=/wootc/disks/root.disk'
+}
+
+ESP_JOURNAL='Dec 24 02:00:01 host wootc-esp-sync[70]: [wootc-esp-control] refusing refresh: reason one
+Dec 24 02:00:02 host wootc-esp-sync[70]: [wootc-esp-control] refusing refresh: reason two
+Dec 24 02:00:03 host wootc-esp-sync[70]: [wootc-esp-sync] signed chain NOT refreshed; outcome
+Dec 24 02:00:04 host systemd[1]: wootc-esp-sync.service: Failed with result esp-exit.'
+
+@test "the ledger names the exception of the first-boot record check" {
+    STDERR=$'Traceback (most recent call last):\n  File "<string>", line 1\nValueError: fixture reason\r\n\n'
+    DIAG=$(firstboot_diag success 'Dec 24 02:00:00 host wootc-firstboot-evidence[9]: [wootc-firstboot] phase: firstboot-evidence' "$ESP_JOURNAL")
+    run ledger_section
+    ledger_reason
+    [ "$reason" = ': ValueError: fixture reason' ]
+}
+
+@test "a missing record also names why the product unit did not write it" {
+    STDERR=$'Traceback (most recent call last):\nFileNotFoundError: [Errno 2] no record\n'
+    DIAG=$(firstboot_diag exit-code 'Dec 24 02:00:00 host wootc-firstboot-evidence[9]: first-boot evidence unavailable: earlier cause
+Dec 24 02:00:01 host wootc-firstboot-evidence[9]: first-boot evidence unavailable: sysroot cause
+Dec 24 02:00:01 host wootc-firstboot-evidence[8]: [wootc-firstboot] ERROR: generic follow-up
+Dec 24 02:00:02 host systemd[1]: wootc-firstboot-evidence.service: Failed with result exit-code.' "$ESP_JOURNAL")
+    run ledger_section
+    ledger_reason
+    for text in '^: FileNotFoundError: \[Errno 2\] no record; ' 'Result=exit-code' 'sysroot cause'; do
+        grep -q "$text" <<<"$reason"
+    done
+    # Not an earlier attempt, the line that only follows the cause, the status
+    # section or the ESP sync.
+    for text in 'earlier cause' 'generic follow-up' 'status section' 'reason two' 'esp-result' 'Dec 24'; do
+        [ "$(grep -c "$text" <<<"$reason" || true)" -eq 0 ]
+    done
+}
+
+@test "an ERROR line of the product unit is its reason when no exception came with it" {
+    STDERR=''
+    DIAG=$(firstboot_diag exit-code 'Dec 24 02:00:01 host wootc-firstboot-evidence[9]: first-boot evidence unavailable: earlier cause
+Dec 24 02:00:02 host wootc-firstboot-evidence[8]: [wootc-firstboot] phase: firstboot-evidence
+Dec 24 02:00:03 host wootc-firstboot-evidence[8]: [wootc-firstboot] ERROR: host not mounted' "$ESP_JOURNAL")
+    run ledger_section
+    ledger_reason
+    grep -q 'Result=exit-code.*ERROR: host not mounted$' <<<"$reason"
+    [ "$(grep -c 'earlier cause' <<<"$reason" || true)" -eq 0 ]
+}
+
+@test "a failed wootc unit adds the last ESP sync error to the ledger" {
+    STDERR=$'ValueError: wootc units failed: wootc-esp-sync.service (in the running boot)\n'
+    DIAG=$(firstboot_diag success '-- No entries --' "$ESP_JOURNAL")
+    run ledger_section
+    ledger_reason
+    grep -q 'wootc-esp-sync.service (in the running boot); .*reason two$' <<<"$reason"
+    [ "$(grep -c 'reason one' <<<"$reason" || true)" -eq 0 ]
+    # Without a refusal: the last error line, not systemd's own.
+    DIAG=$(firstboot_diag success '-- No entries --' 'Dec 24 02:00:01 host wootc-esp-sync[70]: cp: cannot stat fixture
+Dec 24 02:00:04 host systemd[1]: wootc-esp-sync.service: Failed with result esp-exit.')
+    run ledger_section
+    ledger_reason
+    grep -q 'cannot stat fixture$' <<<"$reason"
+}
+
+@test "without any reason the ledger has the plain sentence and the run goes on" {
+    STDERR='' DIAG=''
+    run ledger_section
+    ledger_reason
+    [ -z "$reason" ]
+    # The function itself, with no arguments at all.
+    source "$BATS_TEST_DIRNAME/../e2e/lib/result-runner.sh"
+    run wootc_firstboot_record_reason
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+}
+
+@test "a long reason with control characters is one bounded line that keeps both parts" {
+    local long
+    long=$(printf 'x%.0s' $(seq 1 3000))
+    STDERR=$'first\r\nsecond line\nValueError: start \e[31mred\e[0m\ttab\a '"$long"$'\r\n\r\n'
+    DIAG=$(firstboot_diag exit-code "Dec 24 02:00:01 host wootc-firstboot-evidence[9]: first-boot evidence unavailable: unit cause $long"$'\r' '')
+    run ledger_section
+    ledger_reason
+    grep -q '^: ValueError: start red tab x' <<<"$reason"
+    grep -q 'Result=exit-code.*unit cause' <<<"$reason"
+    # The console still has the whole text.
+    grep -q "$long" <<<"$output"
+}
