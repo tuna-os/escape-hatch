@@ -290,13 +290,23 @@ defaults_are_zero() {
 
 # ── The firmware ─────────────────────────────────────────────────────────────
 
-# seed <true|false>: the calls run-e2e.sh makes before the VM starts.
+# seed <true|false>: the calls run-e2e.sh makes before the VM starts. As on a
+# fresh runner, the image can be read only after ensure_ssh_image built it.
 seed() {
     OWN_KERNEL="$1" run bash -c '
         set -uo pipefail
         SCRIPT_DIR="$E2E_DIR" FIRMWARE_DB="${FIRMWARE_DB:-}" DOCKER=template
         info() { :; }; infra_fail() { echo "infra_fail $*"; }
-        template() { echo template-vars; }
+        ensure_ssh_image() {
+            echo ensure-image >> "$CALLS"
+            [ "${BUILD:-ok}" = ok ] || return 1
+            IMAGE_BUILT=true
+        }
+        template() {
+            echo "container $*" >> "$CALLS"
+            [ "${IMAGE_BUILT:-false}" = true ] || return 125
+            echo template-vars
+        }
         virt-fw-vars() { echo "virt-fw-vars $*" >> "$CALLS"; }
         source "$E2E_DIR/lib/own-kernel.sh"
         eval "$(sed -n "/^firmware_vars_from_template() {/,/^}/p;/^seed_firmware_db() {/,/^}/p" "$E2E")"
@@ -320,6 +330,30 @@ seed() {
     [ "$status" -eq 0 ]
     [ ! -e "$vars" ]
     [ -z "$(ls "$STORAGE_DIR")" ]
+}
+
+@test "the seeding builds the missing VM image before it reads the template" {
+    seed true
+    [ "$status" -eq 0 ]
+    [ "$(cat "$STORAGE_DIR/windows_secure.vars")" = template-vars ]
+    [ "$(sed -n 1p "$CALLS")" = ensure-image ]
+    [[ "$(sed -n 2p "$CALLS")" == "container run "* ]]
+}
+
+@test "a failed image build stops the seeding and leaves no vars file" {
+    BUILD=failed seed true
+    [ "$status" -ne 0 ]
+    grep -qx ensure-image "$CALLS"
+    absent -qE '^(container|virt-fw-vars)' "$CALLS"
+    [ -z "$(ls "$STORAGE_DIR")" ]
+}
+
+@test "an existing vars file causes no image build" {
+    echo booted > "$STORAGE_DIR/windows_secure.vars"
+    seed true
+    [ "$status" -eq 0 ]
+    [ "$(cat "$STORAGE_DIR/windows_secure.vars")" = booted ]
+    absent -qE '^(ensure-image|container)' "$CALLS"
 }
 
 @test "without the knob a vars file that is not ours stays as it is" {

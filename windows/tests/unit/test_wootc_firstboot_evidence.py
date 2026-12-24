@@ -291,6 +291,38 @@ class CollectorTests(unittest.TestCase):
         self.write_mounts()
         self.assertEqual(self.collect()['rootDisk']['path'], '/wootc/disks/root.disk')
 
+    def luks_on_loop_partition(self):
+        """root.disk as deployed with a passphrase: loop1 > loop1p3 > dm-0."""
+        partition = self.sys / 'block/loop1/loop1p3'
+        partition.mkdir()
+        (partition / 'partition').write_text('3\n')
+        dm = self.sys / 'block/dm-0'
+        (dm / 'slaves').mkdir(parents=True)
+        (dm / 'slaves/loop1p3').symlink_to('../../loop1/loop1p3')
+        (dm / 'dm').mkdir()
+        (dm / 'dm/name').write_text('wootc-test-root\n')
+        (self.sys / 'dev/block/253:0').symlink_to('../../block/dm-0')
+        (self.sys / 'class/block').mkdir(parents=True)
+        for name, target in (('loop1', 'loop1'), ('loop1p3', 'loop1/loop1p3'), ('dm-0', 'dm-0')):
+            (self.sys / 'class/block' / name).symlink_to('../../block/' + target)
+
+    def test_luks_sysroot_on_a_loop_partition(self):
+        # btrfs reports an anonymous device number, so the mapper name leads.
+        for name, row in (('xfs', '9 0 253:0 / /sysroot ro - xfs /dev/mapper/wootc-test-root ro'),
+                          ('btrfs', '9 0 0:38 /root /sysroot ro - btrfs /dev/mapper/wootc-test-root ro')):
+            with self.subTest(name):
+                self.tearDown()
+                self.setUp()
+                self.luks_on_loop_partition()
+                self.mounts[-1] = row
+                self.write_mounts()
+                self.assertEqual(self.collect()['rootDisk']['path'], '/wootc/disks/root.disk')
+                # The same layout over another file is still refused.
+                (self.sys / 'block/loop1/loop/backing_file').write_text(str(self.host / 'wootc/disks/other.disk') + '\n')
+                (self.sys / 'block/loop0/loop/backing_file').write_text(str(self.disk) + '\n')
+                with self.assertRaisesRegex(ValueError, 'installed sysroot is not this root.disk'):
+                    self.collect()
+
     def test_summary_publishes_only_public_facts(self):
         record = self.collect()
         evidence = self.root / 'evidence.json'
