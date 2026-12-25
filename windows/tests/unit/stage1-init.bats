@@ -130,6 +130,23 @@ stopped() {
     done
 }
 
+# A PS/2 keyboard does not depend on udev to load its drivers.
+@test "the PS/2 keyboard drivers are loaded before the first possible stop" {
+    good_cmdline
+    set_arg wootc.stage.mem
+    stage
+    stopped
+    grep -qx 'modprobe -a -q i8042 atkbd' "$LOG"
+}
+
+@test "a keyboard driver that cannot be loaded does not stop" {
+    good_cmdline
+    stub modprobe 'exit 1'
+    stage
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    grep -qx 'modprobe -a -q i8042 atkbd' "$LOG"
+}
+
 @test "a missing volume stops" {
     good_cmdline
     NO_VOLUME=1 stage
