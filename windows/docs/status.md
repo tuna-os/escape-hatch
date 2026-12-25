@@ -361,6 +361,12 @@ refuses it for real users. The design is in
   runs early in userspace, before startup has finished. A service that hangs
   after it, a black screen or a hung desktop does not trigger the fallback. The
   user must select the normal entry in the boot menu at each start.
+  Run 51680274463, which still selected the entry by its title, also booted
+  `deployer-vmlinuz`. The menus that Windows read back after the write named the
+  own-kernel title as the default, but GRUB highlighted the normal entry in its
+  menu. That run does not show which config file GRUB read or what default it
+  saw, so its cause is unproven. The test now also makes GRUB print both values
+  on the serial console. No run has printed them yet (not run).
 
 ### BitLocker on C: (#232)
 

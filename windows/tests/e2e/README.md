@@ -210,8 +210,10 @@ a boot-time sync that ran is a good boot.
   A failure to stop, edit or start is an infrastructure failure.
 - `Confirm-SecureBootUEFI` in Windows must return `False`, or the run stops.
 - After the first return to Windows, the wootc menus on the ESP must have the
-  entry with the id `wootc-own-kernel` as their default. The harness then starts
-  Phase 2 again and does not change a menu. If a menu does not have this, the
+  entry with the id `wootc-own-kernel` as their default. The harness then adds
+  two lines at the end of each menu, which make GRUB print the config file it
+  read and the default it saw, and starts Phase 2 again. It does not change the
+  default. If a menu does not have this entry as its default, the
   run fails. The message compares the free space of the ESP
   with the reserve of 16 MiB. It then names a space shortage or says where to
   look for the cause.
@@ -242,11 +244,14 @@ without the app window.
 [`docs/custom-images.md`](../../docs/custom-images.md#test-it-end-to-end) gives
 the steps and how to start the lane.
 
-Status: **unproven**. `windows-e2e-nightly.yml` run 51654630344 on main at
-`8173addc` succeeded, but no picture of it has been opened.
+Status: **unproven**. `windows-e2e-nightly.yml` run 51677024199 on main at
+`f26f90a2` succeeded on 2026-12-25 with
+`ghcr.io/hanthor/bst-template-test:latest`, `gui_install` on and
+`engine_install` on, but no picture of it has been opened.
 [`docs/custom-images.md`](../../docs/custom-images.md#limits) says what the run
-shows and on what basis. The deployer has since changed how it installs a
-composefs image from the bundle. No run has confirmed that change.
+shows and on what basis. The commit of the run includes the later way to install
+a composefs image from the bundle (`7887b4be`). No deployer log or picture of the
+run has been opened, so that change is still unproven.
 
 ## 200 MiB EFI partition (#715)
 

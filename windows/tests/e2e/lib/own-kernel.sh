@@ -10,8 +10,8 @@
 #     the Windows install if Secure Boot is on (Dockur deletes the vars on a
 #     fresh install), and requires Windows to say that it is off;
 #   - after the first return to Windows, requires the menu on the ESP to make
-#     the entry the default, and starts Phase 2 one more time without a change
-#     to the menu;
+#     the entry the default, adds two lines that make GRUB print what it read,
+#     and starts Phase 2 one more time without selecting an entry;
 #   - requires that Linux to run the image's own kernel, with a module of
 #     that kernel loaded, and the boot-time sync to clear the recorded try;
 #   - returns to Windows.
@@ -222,8 +222,29 @@ own_kernel_read_esp() {
     own_kernel_split "$1"
 }
 
+# own_kernel_probe <label> — from Windows: add to the menus of <label> the lines
+# that make GRUB print what it read, then read them again. The default stays.
+own_kernel_probe() {
+    local label="$1" rel file script
+    while IFS=$'\t' read -r rel file <&3; do
+        python3 "$SCRIPT_DIR/own-kernel-check.py" probe "$file" "$file.new" || return 1
+        # shellcheck disable=SC2016 # PowerShell variables
+        script='$ErrorActionPreference = "Stop"
+'"$(engine_install_esp_ps)"'
+    $bytes = [Convert]::FromBase64String("'"$(base64 -w0 < "$file.new")"'")
+    $stream = New-Object IO.FileStream(($espRoot + "'"$rel"'"), [IO.FileMode]::Create, [IO.FileAccess]::Write)
+    try { $stream.Write($bytes, 0, $bytes.Length); $stream.Flush($true) } finally { $stream.Dispose() }
+'"$(engine_install_esp_release_ps)"
+        qga_powershell "$script" >/dev/null || return 1
+    done 3< "$ARTIFACT_DIR/own-kernel-esp-$label.list"
+    own_kernel_read_esp "$label-written" || return 1
+    while IFS=$'\t' read -r rel file <&3; do
+        cmp -s "$file.new" "$ARTIFACT_DIR/own-kernel-$label-written-${rel//\//-}" || return 1
+    done 3< "$ARTIFACT_DIR/own-kernel-esp-$label.list"
+}
+
 # own_kernel_windows_back — after a failure, with nothing to put back (the
-# menu was not changed): does Windows answer?
+# default of the menu was not changed): does Windows answer?
 own_kernel_windows_back() {
     qga_windows_probe && return 0
     warn "Own-kernel boot: Windows does not answer"
@@ -312,8 +333,9 @@ own_kernel_serial_text() {
 
 # own_kernel_diagnose <what booted> [serial-tail] — after a boot that was not
 # shown to be the own kernel: what
-# GRUB was given, what booted, what is on the ESP now and what GRUB said. Printed here, and again at the end
-# of the run, so that the tail of the job log is enough. With "serial-tail",
+# GRUB was given, what booted, what is on the ESP now, what GRUB said, and the
+# config file and default that it printed (own-kernel-check.py probe).
+# Printed here, and again at the end of the run, so that the tail of the job log is enough. With "serial-tail",
 # also the last serial lines whatever they say: a panic or a hung initramfs.
 own_kernel_diagnose() {
     local out="$ARTIFACT_DIR/own-kernel-diagnosis.txt" cmdline after=after-boot label=after
@@ -329,6 +351,9 @@ own_kernel_diagnose() {
         echo "cmdline: ${cmdline:-<not read from a booted Linux>}"
         own_kernel_menu_lines "$label" "$after"
         own_kernel_try_line "$label" "$after"
+        # Apart from the lines below, whose tail could drop them.
+        own_kernel_serial_text | grep -a 'wootc-e2e-grub:' | tail -n 2 | cut -c1-200 | sed 's/^/grub-saw: /' ||
+            echo "grub-saw: <no probe line on the serial console>"
         own_kernel_serial_text |
             grep -aiE 'grub|error:|Booting |BdsDxe|Command line:' | tail -n 15 | cut -c1-200 | sed 's/^/serial: /'
         if [ "${2:-}" = serial-tail ]; then
@@ -457,6 +482,10 @@ own_kernel_boot_check() {
         return 0
     fi
 
+    if ! own_kernel_probe before; then
+        infra_fail "Own-kernel boot: could not add the probe lines to the boot menu on the ESP"
+        return 0
+    fi
     # Where this boot starts in the serial; a stale copy only moves it earlier.
     snapshot_serial || warn "Own-kernel boot: the serial copy is stale before the restart"
     OWN_KERNEL_SERIAL_START=$(stat -c%s "$PTY" 2>/dev/null || echo 0)

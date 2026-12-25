@@ -3,6 +3,7 @@
 
 usage: own-kernel-check.py split <observation> <directory> <label>
        own-kernel-check.py entry <grub.cfg>...
+       own-kernel-check.py probe <in> <out>
        own-kernel-check.py cleared <facts> <sync journal> <observation>
        own-kernel-check.py default <grub.cfg>...
        own-kernel-check.py boot <facts>
@@ -12,6 +13,8 @@ usage: own-kernel-check.py split <observation> <directory> <label>
 of another system is left out.
 "entry": each menu has exactly one own-kernel entry, with its fixed id, and
 makes it the default; the first default line stays entry 0 (the fallback).
+"probe": copies a menu and adds two lines at the end, which make GRUB print the
+config file it read and the default it saw. Every other byte stays.
 "cleared": the sync said that it cleared the try of the booted kernel, and the
 grubenv of the observation (line "ENV <base64>") has no try on record.
 "default": the first default line of each menu is entry 0.
@@ -34,6 +37,9 @@ ENTRY = re.compile(rb"^menuentry '[^'\n]* \(own kernel, experimental\)'([^\n]*) 
 ENTRY_ID = b'wootc-own-kernel'
 # The indented line of the hook that makes the own kernel the default.
 OWN_DEFAULT = re.compile(rb'^[ \t]+set default=' + ENTRY_ID + rb'$', re.M)
+# At the end of the menu, where no later line changes the default.
+PROBE = (b'echo "wootc-e2e-grub: config=${config_file}"\n'
+         b'echo "wootc-e2e-grub: default=${default}"\n')
 # Column 0 only: the hooks of the menu have indented ones of their own.
 DEFAULT = re.compile(rb'^set default=(.*)$', re.M)
 
@@ -78,6 +84,12 @@ def entry_problems(name, data):
     if not OWN_DEFAULT.search(data):
         problems.append(f'{name}: the own-kernel entry is not the default')
     return problems
+
+
+def probe(source, target):
+    data = Path(source).read_bytes().replace(PROBE, b'')
+    Path(target).write_bytes(data + PROBE)
+    return []
 
 
 def booted_kernel(cmdline):
@@ -137,6 +149,8 @@ def main(argv):
     elif operation in ('entry', 'default') and args:
         check = entry_problems if operation == 'entry' else default_problems
         problems = [p for name in args for p in check(name, Path(name).read_bytes())]
+    elif operation == 'probe' and len(args) == 2:
+        problems = probe(*args)
     elif operation == 'cleared' and len(args) == 3:
         problems = cleared(*args)
     elif operation == 'boot' and len(args) == 1:
