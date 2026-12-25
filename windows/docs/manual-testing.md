@@ -240,13 +240,13 @@ others "not run".
   write down what you saw.
 
 **Check that Windows did not change.** Before you start Linux for the test, run
-this in PowerShell. Set the two variables first. Skip `$saves` if the game has
-no save folder.
+this in PowerShell. Set the paths first. Delete the second line if the game has
+no save folder. The command must finish without an error.
 
 ```powershell
-$game  = 'C:\path\to\the\game'
-$saves = 'C:\path\to\its\saves'
-Get-ChildItem -LiteralPath $game, $saves -Recurse -File -Force |
+$paths = @('C:\path\to\the\game')
+$paths += 'C:\path\to\its\saves'
+Get-ChildItem -LiteralPath $paths -Recurse -File -Force |
   Sort-Object FullName |
   ForEach-Object { "$((Get-FileHash -LiteralPath $_.FullName).Hash)  $($_.FullName)" } |
   Set-Content "$env:USERPROFILE\Desktop\game-before.txt"
@@ -265,13 +265,36 @@ record it. It does not say what made the change.
 
 **Evidence to keep for every case:**
 
-- The date, the Windows version, the output of `cat /etc/os-release` and
-  `bootc status`, and the Heroic version from
-  `flatpak info com.heroicgameslauncher.hgl`.
+- The date, the Windows version, and the output of `cat /etc/os-release` and
+  `sudo bootc status`. On some images `bootc status` exits 1 on a `root.disk`
+  install: keep the error output.
+- The Heroic version from `flatpak info com.heroicgameslauncher.hgl`, and the
+  name and version of the Wine or Proton runner that Heroic used for the game.
+  Heroic shows the runner in the settings of the game (menu names unproven).
 - The output of `wootc-games-report`.
 - A screenshot of each window, question and message.
 - The result of the Windows comparison.
-- For a failure, also `journalctl -b -u wootc-games-overlay.service`.
+- For a failure, also `sudo journalctl -b -u wootc-games-overlay.service`.
+- If the game does not show your saves, the list of user folders in the prefix,
+  from `find '<prefix folder>' -maxdepth 4 -path '*drive_c/users/*'`, and which
+  of them holds the new or copied saves. A runner can use another user folder
+  (often `steamuser`) or a prefix below `pfx/`.
+
+### The save check (cases A and B1 to B3)
+
+The app copies only some save folders. A folder is copied when it is directly in
+`Saved Games`, `Documents\My Games` or `AppData\LocalLow` of your Windows
+profile, and its name is the game title or the name of the game folder (upper
+and lower case do not matter). Other places, such as `AppData\Local` or a
+folder for the publisher in `LocalLow`, are not copied. If the game has no such
+folder, record the save check as "not run" and skip the expected results about
+Windows saves. That is not a failure.
+
+**After Prepare and before the first start**, look in
+`<prefix folder>/drive_c/users/<your Linux user>/` for the save folder, at the
+same relative path as on Windows. *Expected:* it holds the same files as on
+Windows. Do this before the first start, so that a cloud save cannot hide a
+missing copy.
 
 **Before you attach anything to the public issue**, remove account names, e-mail
 addresses and tokens. Also check screenshots and paths for your user name. Do
@@ -282,13 +305,21 @@ Lutris without reading it: it can hold sign-in tokens.
 
 **Preconditions**, in addition to the rules above:
 
-- One of these is installed on Windows: a standalone game with a Start menu or
-  desktop shortcut, an itch.io game installed by the itch app, or a game from a
-  GOG offline installer.
-- To test saves, the game has saved data in `Saved Games`,
-  `Documents\My Games` or `AppData\LocalLow`, in a folder with the same name as
-  the game title or the game folder. Other save places are not copied. Without
-  such a folder, record the saves step as "not run".
+- One of these is installed on Windows:
+  - A standalone game. It is listed only if a Start menu or desktop shortcut
+    points at its `.exe`, and one of these is true: a folder in the path of the
+    `.exe` has the word "games" in its name; the shortcut is in a subfolder
+    named `Games`; or the folder of the `.exe` holds `UnityPlayer.dll`,
+    `GameAssembly.dll`, `steam_api.dll`, `steam_api64.dll`, or an `engine` or
+    `renpy` folder. A game below a launcher folder (for example `Steam` or
+    `Epic Games`) is not listed as standalone.
+  - An itch.io game that the itch app installed in its default location
+    (`%APPDATA%\itch\apps`).
+  - A game from a GOG offline installer, in a `GOG Games` folder at the top of
+    the drive or in `Program Files`.
+- The game has no anti-cheat. A game with anti-cheat is in another group.
+- To run the save check, the game has a save folder that the app copies (see
+  above).
 - The Heroic Flatpak (`com.heroicgameslauncher.hgl`) is installed. The app does
   not install it.
 - You have not yet given Heroic access to `~/.local/share/wootc/games`.
@@ -308,8 +339,7 @@ Lutris without reading it: it can hold sign-in tokens.
    program, it shows the game folder. The game has
    `~/.local/share/wootc/games/<id>/`, and
    `~/.config/wootc/heroic-sideload.json` lists it.
-4. Look in `<prefix folder>/drive_c/users/<user>/` for the save folder.
-   *Expected:* it holds the same files as on Windows.
+4. Do the save check above.
 5. In the **Access for Heroic** row, select **Allow Access**, then **Cancel**.
    *Expected:* the row still says that access is needed.
 6. Select **Allow Access** and confirm it. *Expected:* the row says that Heroic
@@ -319,7 +349,8 @@ Lutris without reading it: it can hold sign-in tokens.
    window. The Heroic menu names for this are unproven: write down the names
    that you use. *Expected:* Heroic can open the game folder and the prefix
    folder.
-8. Start the game. *Expected:* it starts and shows your Windows saves.
+8. Start the game. *Expected:* it starts. If the save check ran, it also shows
+   your Windows saves.
 9. Make a new save and close the game. *Expected:* the new save is in the
    per-game prefix, or in `upper/` if the game saves in its own folder.
 10. Restart Linux, open the game again and load the new save. *Expected:* the
@@ -338,7 +369,8 @@ Then do the Windows comparison. The new save must not be on Windows.
 
 **Preconditions** for each, in addition to the rules above: your own account of
 that store, a game that you own installed on Windows by that store's launcher,
-the Heroic Flatpak, the network, and a known save for the save check.
+without anti-cheat that blocks it, the Heroic Flatpak and the network. To run
+the save check, the game has a save folder that the app copies (see above).
 
 #### Case B1: Epic
 
@@ -346,7 +378,7 @@ the Heroic Flatpak, the network, and a known save for the save check.
    is an **Epic Games Store** group with **Open Heroic**.
 2. Select **Open Heroic** and sign in to Epic in Heroic. Let the library load.
 3. Select **Prepare**, confirm and accept the authorization prompt. *Expected:*
-   the window shows the prefix folder.
+   the window shows the prefix folder. Do the save check above now.
 4. If the **Access for Heroic** row says that access is needed, select **Allow
    Access** and confirm. Close Heroic and open it again.
 5. Select **Import**, then **Import** in the question. *Expected:* "`<title>`
@@ -354,8 +386,9 @@ the Heroic Flatpak, the network, and a known save for the save check.
    report that the DLC may be missing: record it.
 6. Open Heroic again. In the settings of this game, set the Wine prefix to the
    prefix folder, **before the first start**. Record whether Heroic applies it.
-7. Start the game. *Expected:* it starts without a new download and shows your
-   Windows saves. Record whether cloud saves changed them.
+7. Start the game. *Expected:* it starts without a new download. If the save
+   check ran, it also shows your Windows saves. Record whether cloud saves
+   changed them.
 8. Do the Windows comparison.
 
 Unproven: the paths of `legendary` and its config in the Flatpak, the sign-in,
@@ -378,7 +411,7 @@ There is no **Import** button for GOG. The app runs no import command.
 2. Select **Open Heroic** and sign in to GOG.
 3. Select **Prepare**, confirm and accept the authorization prompt. *Expected:*
    the program, prefix folder and start arguments, and below them "Or import it,
-   if you sign in to GOG" with numbered steps.
+   if you sign in to GOG" with numbered steps. Do the save check above now.
 4. If access is needed, select **Allow Access**, confirm, then close Heroic and
    open it again.
 5. Use the import steps, not the add-by-hand way: open the game in your Heroic
@@ -386,14 +419,17 @@ There is no **Import** button for GOG. The app runs no import command.
    Wine prefix to the prefix folder. These Heroic menu names are unproven: write
    down what you see. *Expected:* Heroic records the game at that folder and
    downloads nothing.
-6. Start the game. *Expected:* it starts and shows your Windows saves.
+6. Start the game. *Expected:* it starts. If the save check ran, it also shows
+   your Windows saves.
 7. Do the Windows comparison.
 
 ### Cases C1 to C4: EA, Ubisoft Connect, Battle.net and Rockstar
 
-The app has no import for these. It shows guided steps only. No way for these
-launchers to use the files on the Windows drive is proven. These cases only
-record what a launcher does in its own Lutris prefix.
+The app has no import for these. It shows guided steps only, and none of them
+gives the launcher the files of the game. **These cases only check the guided
+steps** and record what the launcher offers in its own Lutris prefix. They
+cannot show that a launcher can use the existing files, and they do not prove an
+import path. That needs a path that the app does not have yet.
 
 **Preconditions** for each, in addition to the rules above: your own account of
 that launcher, a game that you own installed on Windows, Lutris on Linux (record
@@ -411,9 +447,9 @@ its version and how you installed it), and the network.
 3. Look at the game in the launcher's library. Do not give the launcher any
    Windows folder. Battle.net's "Locate the game" and Ubisoft Connect's "Locate
    installed game" are not proven paths: do not use them on the Windows drive.
-4. Record one result: the launcher **can use** the game without a download (say
-   exactly how it got the files), it **must download** it, or **unclear**. A
-   download is not required for this test.
+4. Record whether the guided steps worked as written, and one result: the
+   launcher **must download** the game (it offers only a download), or
+   **unclear** (say what you saw). A download is not required for this test.
 5. Do the Windows comparison.
 
 ### Results
