@@ -227,7 +227,9 @@ own_kernel_select() {
         # shellcheck disable=SC2016 # PowerShell variables
         script='$ErrorActionPreference = "Stop"
 '"$(engine_install_esp_ps)"'
-    [IO.File]::WriteAllBytes($espRoot + "'"$rel"'", [Convert]::FromBase64String("'"$(base64 -w0 < "$file.new")"'"))
+    $bytes = [Convert]::FromBase64String("'"$(base64 -w0 < "$file.new")"'")
+    $stream = New-Object IO.FileStream(($espRoot + "'"$rel"'"), [IO.FileMode]::Create, [IO.FileAccess]::Write)
+    try { $stream.Write($bytes, 0, $bytes.Length); $stream.Flush($true) } finally { $stream.Dispose() }
 '"$(engine_install_esp_release_ps)"
         qga_powershell "$script" >/dev/null || return 1
     done 3< "$ARTIFACT_DIR/own-kernel-esp-$label.list"
@@ -286,6 +288,27 @@ own_kernel_no_linux() {
     tail -c 8000 "$PTY" 2>/dev/null | LC_ALL=C tr -cd '\11\12\40-\176' | tail -n 30 > "$tail_file" || true
     sed 's/^/    serial: /' "$tail_file"
     product_fail "Own-kernel boot: $1; last serial line: $(grep -v '^[[:space:]]*$' "$tail_file" | tail -n 1 | cut -c1-200)"
+}
+
+# own_kernel_serial_boot — what the serial has of this boot, from the size
+# noted before the restart (OWN_KERNEL_SERIAL_START) to shortly after the
+# kernel's command line, at most 64 KiB: GRUB and the firmware print before
+# that line. Never fails: it only adds evidence to a recorded failure.
+own_kernel_serial_boot() {
+    local file="$ARTIFACT_DIR/own-kernel-serial-boot.txt" start="${OWN_KERNEL_SERIAL_START:-0}" size text="" note=""
+    snapshot_serial || note="the serial copy is stale: it could not be read from the VM again"
+    size=$(stat -c%s "$PTY" 2>/dev/null || echo 0)
+    [ "$size" -ge "$start" ] || start=0
+    text=$(tail -c "+$((start + 1))" "$PTY" 2>/dev/null | LC_ALL=C tr -cd '\11\12\40-\176' |
+        awk '{ line[NR] = $0 } /Command line: / && !/Kernel command line/ { at = NR }
+            END { last = at && at + 20 < NR ? at + 20 : NR
+                  for (i = 1; i <= last; i++) print line[i] }') || true
+    # With a command line, what is before it matters; without one, the start.
+    if grep -q 'Command line: ' <<<"$text"; then text=$(tail -c 65000 <<<"$text")
+    else text=$(head -c 65000 <<<"$text"); fi
+    [ -n "$text" ] || note="${note:+$note; }the serial of this boot is empty"
+    { [ -z "$note" ] || echo "NOTE: $note"; [ -z "$text" ] || printf '%s\n' "$text"; } > "$file" || true
+    sed 's/^/    serial-boot: /' "$file" || true
 }
 
 # ── The diagnosis ───────────────────────────────────────────────────────────
@@ -373,6 +396,7 @@ echo END' 2>/dev/null | tr -d '\r' > "$facts" || true
         4) infra_fail "Own-kernel boot: no candidate module is a loadable file of this kernel, so module loading is not proven"
             return 1 ;;
         *) printf '%s\n' "$out" | sed 's/^/    own-kernel: /'
+            own_kernel_serial_boot
             product_fail "Own-kernel boot: Linux does not run the image's own kernel with its modules: $(head -n 1 <<<"$out")"
             return 3 ;;
     esac
@@ -447,6 +471,9 @@ own_kernel_boot_check() {
         own_kernel_restore || true
         return 0
     fi
+    # Where this boot starts in the serial; a stale copy only moves it earlier.
+    snapshot_serial || warn "Own-kernel boot: the serial copy is stale before the restart"
+    OWN_KERNEL_SERIAL_START=$(stat -c%s "$PTY" 2>/dev/null || echo 0)
     if ! graduation_restart_into_linux "$guid" "$root"; then
         infra_fail "Own-kernel boot: BCD bootsequence was not set to $guid"
         own_kernel_restore || true
