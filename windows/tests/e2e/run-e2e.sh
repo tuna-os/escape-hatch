@@ -156,6 +156,12 @@ case "${WOOTC_E2E_OWN_KERNEL:-0}" in
     1) OWN_KERNEL=true ;;
     *) echo "[FAIL] WOOTC_E2E_OWN_KERNEL must be 0 or 1 (got '$WOOTC_E2E_OWN_KERNEL')" >&2; exit 2 ;;
 esac
+# Boot Phase 2 through the small startup stage (ADR 0007): see lib/stage1.sh.
+case "${WOOTC_E2E_STAGE1:-0}" in
+    0) STAGE1=false ;;
+    1) STAGE1=true ;;
+    *) echo "[FAIL] WOOTC_E2E_STAGE1 must be 0 or 1 (got '$WOOTC_E2E_STAGE1')" >&2; exit 2 ;;
+esac
 for arg in "$@"; do
     case "$arg" in
         --skip-build)   SKIP_BUILD=true ;;
@@ -190,6 +196,9 @@ IMAGE_REF="${IMAGE_REF:-ghcr.io/tuna-os/yellowfin:gnome}"
 # shellcheck source=tests/e2e/lib/own-kernel.sh
 source "$SCRIPT_DIR/lib/own-kernel.sh"
 own_kernel_options_valid || exit 2
+# shellcheck source=tests/e2e/lib/stage1.sh
+source "$SCRIPT_DIR/lib/stage1.sh"
+stage1_options_valid || exit 2
 if [ "$OWN_KERNEL" = true ]; then
     # Its ESP mount and the size of the ESP.
     # shellcheck source=tests/e2e/lib/engine-install.sh
@@ -541,6 +550,14 @@ if [ "${OWN_KERNEL:-false}" = true ]; then
         RESULT_REQUIRED="own-kernel-boot"
     fi
 fi
+# The same for the boot through the small startup stage (ADR 0007).
+if [ "${STAGE1:-false}" = true ]; then
+    if [ -n "$RESULT_REQUIRED" ]; then
+        RESULT_REQUIRED="$RESULT_REQUIRED,stage1-boot"
+    else
+        RESULT_REQUIRED="stage1-boot"
+    fi
+fi
 wootc_result_init "$WOOTC_RESULT_LEDGER" "$RUN_ID" "$RESULT_SCENARIO" "$RESULT_REQUIRED" || exit 2
 export WOOTC_RESULT_LEDGER
 trap 'rc=$?; wootc_result_abort "$WOOTC_RESULT_LEDGER" "$RUN_ID" "$rc" || rc=1; wootc_report_failure "$rc"; exit "$rc"' EXIT
@@ -784,6 +801,9 @@ cleanup() {
     # Capture the final display and logs for successful and failed runs alike.
     if $DOCKER container exists "$CONTAINER_NAME" 2>/dev/null; then
         capture_vm_diagnostics || true
+    fi
+    if [ "$STAGE1" = true ] && [ -n "${ARTIFACT_DIR:-}" ]; then
+        stage1_record_serial
     fi
     if declare -F native_proof_cleanup >/dev/null; then
         native_proof_cleanup || true
@@ -1805,6 +1825,9 @@ if [ -f "$SCRIPT_DIR/assert-recovery.ps1" ]; then
 fi
 cp "$SCRIPT_DIR/wootc-files/deployer-vmlinuz" "$OEM_PAYLOAD/deployer-vmlinuz"
 cp "$SCRIPT_DIR/wootc-files/deployer-initramfs.img" "$OEM_PAYLOAD/deployer-initramfs.img"
+if [ "$STAGE1" = true ]; then
+    cp "$SCRIPT_DIR/wootc-files/stage1-initramfs.img" "$OEM_PAYLOAD/stage1-initramfs.img"
+fi
 cp "$SCRIPT_DIR/wootc-files/shimx64.efi" "$OEM_PAYLOAD/shimx64.efi"
 cp "$SCRIPT_DIR/wootc-files/grubx64.efi" "$OEM_PAYLOAD/grubx64.efi"
 [ -s "$SCRIPT_DIR/wootc-files/wubildr.efi" ] && \
@@ -1908,7 +1931,12 @@ fi
     fi
     e2e_root_disk=$("$PYTHON_BIN" "$SCRIPT_DIR/image_disk.py" linux "$IMAGE_REF" "$e2e_root_disk" 2>/dev/null || echo "$e2e_root_disk")
     printf 'RootDiskGiB=%s\n' "$e2e_root_disk"
+    stage1_config_line "$SCRIPT_DIR/wootc-files/stage1-initramfs.img"
 } > "$OEM_DIR/wootc-config.txt"
+if [ "$STAGE1" = true ]; then
+    mkdir -p "$ARTIFACT_DIR"
+    grep '^Stage1Sha256=' "$OEM_DIR/wootc-config.txt" | tee "$ARTIFACT_DIR/stage1-sha256.txt" >&2
+fi
 printf '[INFO] Deployer config: image=%s bootloader=%s composefs=%s filesystem=%s mok=%s\n' \
     "$IMAGE_REF" "$E2E_BOOTLOADER" "$E2E_COMPOSEFS" "$E2E_FILESYSTEM" "${E2E_MOK_ENROLL:-none}" >&2
 
@@ -6198,6 +6226,8 @@ if [ "${RUN_PHASE3:-false}" = true ]; then
     fi
 
 else
+    # Before anything restarts Linux again: this boot's command line.
+    if [ "$STAGE1" = true ]; then stage1_linux_check; fi
     # The user step for kernel lockdown (#735). It restarts Linux once more, so
     # it comes after every check of the first boot, also when one of them failed.
     if [ "${WOOTC_E2E_ANTICHEAT:-0}" = 1 ]; then
@@ -6261,6 +6291,7 @@ else
     fi
     product_pass windows-return "One-shot Phase 2 boot consumed; Windows returned successfully"
     migration_check_windows_intact
+    if [ "$STAGE1" = true ]; then stage1_windows_check; fi
     # The product's own evidence of the Phase-2 boot, read back from the
     # Windows volume (#332). An extra assertion beside the North Star file:
     # the user-data proof above stays the harness's own observation.

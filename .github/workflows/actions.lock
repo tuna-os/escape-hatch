@@ -171,6 +171,7 @@ workflows:
     '.github/workflows/windows-e2e-snapshot.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/upload-artifact@v7.0.2'
+    '.github/workflows/windows-e2e-stage1.yml': []
     '.github/workflows/windows-linux-package-execute.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/upload-artifact@v7.0.2'

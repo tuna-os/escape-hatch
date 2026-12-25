@@ -38,6 +38,8 @@ param(
     # catalog entries with mokEnroll, so the deployer queues the image's
     # Secure Boot key exactly as it does on the GUI path.
     [switch]$MokEnroll,
+    # ADR 0007, test only: the SHA-256 of stage1-initramfs.img in the payload.
+    [string]$Stage1Sha256 = "",
     # In the E2E image, Dockur copies /oem to C:\OEM. Supplying this path
     # makes setup self-contained and avoids requiring SMB/WinRM to be ready.
     [string]$PayloadDir = "",
@@ -194,6 +196,7 @@ $WootcKargs = "wootc.bootloader=$Bootloader"
 if ($ComposeFs) { $WootcKargs += " wootc.composefs=1" }
 if ($Filesystem -ne "auto") { $WootcKargs += " wootc.filesystem=$Filesystem" }
 if ($MokEnroll) { $WootcKargs += " wootc.mok=enroll" }
+if ($Stage1Sha256) { $WootcKargs += " wootc.stage1_sha256=$Stage1Sha256" }
 # The deployer-side fault. Without it the matrix's deploy-failure cell was
 # refused by the ValidateSet above before any setup ran (run 48867596147).
 if ($FaultInject -eq "deploy-failure") { $WootcKargs += " wootc.fault=deploy-failure" }
@@ -460,6 +463,9 @@ Copy-Item $deployerVmlinuz "$installDir\deployer-vmlinuz" -Force
 
 Write-Host "[wootc] Copying deployer initramfs..."
 Copy-Item $deployerInitramfs "$installDir\deployer-initramfs.img" -Force
+if ($Stage1Sha256) {
+    Copy-Item "$payloadRoot\stage1-initramfs.img" "$installDir\stage1-initramfs.img" -Force
+}
 if ($payloadRoot -and (Test-Path "$payloadRoot\e2e-phase3")) {
     Copy-Item "$payloadRoot\e2e-phase3" "$installDir\e2e-phase3" -Force
 }

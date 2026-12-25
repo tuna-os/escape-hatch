@@ -136,6 +136,10 @@ on:
       # off in the VM's firmware and boot that entry after the full cycle.
       # Needs a composefs image. See tests/e2e/lib/own-kernel.sh.
       own_kernel: { type: boolean, default: false }
+      # Boot Phase 2 through the small startup stage (ADR 0007, #715), with
+      # Secure Boot on. Needs a composefs image on the signed-GRUB chain and
+      # the script path. See tests/e2e/lib/stage1.sh.
+      stage1: { type: boolean, default: false }
       # Run `ujust check-anticheat` on the installed Bazzite and publish its
       # output (#112). A failed requirement is a warning that names it; a run
       # without a complete result fails.
@@ -307,6 +311,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with: { ref: '${{ inputs.ref }}', submodules: recursive, persist-credentials: false }
+      - name: Refuse an image that cannot use the small startup stage
+        if: ${{ inputs.stage1 }}
+        env:
+          WOOTC_TARGET_IMAGE: ${{ inputs.image }}
+          WOOTC_E2E_BOOTLOADER: ${{ inputs.bootloader }}
+        run: bash -c 'source tests/e2e/lib/stage1.sh && stage1_image_valid app/data/images.json "$WOOTC_TARGET_IMAGE"'
       # Never the toolcache: setup-go uses it.
       - name: Reclaim disk (the deployer image build needs the room)
         run: |
@@ -344,6 +354,8 @@ jobs:
               -ldflags "-H windowsgui -X main.nativeBuildID=${{ github.sha }} -X main.brandID=$WOOTC_E2E_BRAND -X main.artifactPublicKey=$public" \
               -o ../out/native-engine/wootc-engine.exe . )
       - name: Build and sign the boot artifacts, then delete the signing seed
+        env:
+          WOOTC_E2E_STAGE1: ${{ inputs.stage1 && '1' || '0' }}
         run: |
           bash tests/e2e/build-boot-artifacts.sh
           cp "$WOOTC_E2E_MANIFEST_PUBLIC" tests/e2e/wootc-files/manifest-public.hex
@@ -841,6 +853,7 @@ jobs:
           WOOTC_FAULT_INJECT: ${{ inputs.fault_inject }}
           WOOTC_E2E_FIRMWARE_DB: ${{ inputs.firmware_db }}
           WOOTC_E2E_OWN_KERNEL: ${{ inputs.own_kernel && '1' || '0' }}
+          WOOTC_E2E_STAGE1: ${{ inputs.stage1 && '1' || '0' }}
           WOOTC_E2E_WINDOWS_STYLE: ${{ inputs.windows_style }}
           WOOTC_E2E_WINDOWS_LANGUAGE: ${{ inputs.windows_language }}
           WOOTC_E2E_ANTICHEAT: ${{ inputs.anticheat_check && '1' || '0' }}
@@ -972,6 +985,8 @@ jobs:
       - name: Disk post-mortem (libguestfs)
         if: always()
         continue-on-error: true
+        env:
+          STAGE1_RUN: ${{ inputs.stage1 && '1' || '0' }}
         run: |
           set +e
           D=tests/e2e/storage/data.qcow2
@@ -999,6 +1014,13 @@ jobs:
           # virt-filesystems -l columns: Name Type VFS Label … — VFS (vfat) is
           # field 3, not 2. (The $2 bug meant this never found the ESP.)
           ESP=$(virt-filesystems -a "$D" -l 2>/dev/null | awk '$3=="vfat"{print $1; exit}')
+          # The menus that name the stage and its files (ADR 0007).
+          if [ "$STAGE1_RUN" = 1 ] && [ -n "$ESP" ]; then
+            for dir in fedora redhat wootc; do
+              out="/tmp/evidence/stage1-esp-$dir-grub.cfg"
+              virt-cat -a "$D" -m "$ESP" "/EFI/$dir/grub.cfg" > "$out" 2>/dev/null || rm -f "$out"
+            done
+          fi
           if [ -n "$ESP" ]; then
             virt-cat -a "$D" -m "$ESP" /EFI/wootc/phase2-initramfs.img > /tmp/p2.img 2>/dev/null
             if [ -s /tmp/p2.img ]; then

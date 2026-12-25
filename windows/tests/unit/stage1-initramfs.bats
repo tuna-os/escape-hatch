@@ -179,16 +179,22 @@ run_build() {
 
 # The menu writer (ADR 0007, b2.1) uses an image on the ESP, and only the
 # deployer's test-only switch wootc.stage1_sha256= puts it there. Nothing in
-# the app, the installer scripts or the release lists names the image or sets
-# that switch.
-@test "only the test-only delivery stages the small image, and nothing sets its switch" {
+# the app, the packaging, the platform, the payload or the release names the
+# image or sets that switch. Only the opt-in E2E harness sets it.
+@test "only the test-only delivery and its E2E harness use the small image and its switch" {
     cd "$REPO_ROOT"
     run grep -rl --exclude='*_test.go' 'stage1-initramfs' app packaging platform payload \
-        ../.github/workflows/windows-release.yml tests/e2e
-    [ "$(sort <<<"$output")" = "payload/deployer/Containerfile
+        ../.github/workflows tests/e2e
+    [ "$(LC_ALL=C sort <<<"$output")" = "../.github/workflows/windows-ci.yml
+payload/deployer/Containerfile
 payload/deployer/deploy.sh
 payload/deployer/phase2-overlay.sh
-payload/migration/wootc-cfs-boot" ]
+payload/migration/wootc-cfs-boot
+tests/e2e/lib/boot-artifacts.sh
+tests/e2e/lib/stage1.sh
+tests/e2e/run-e2e.sh
+tests/e2e/setup-wootc.ps1" ]
     run grep -rl 'wootc\.stage1_sha256' app packaging platform ../.github/workflows tests/e2e
-    [ -z "$output" ]
+    [ "$(LC_ALL=C sort <<<"$output")" = "tests/e2e/lib/stage1.sh
+tests/e2e/setup-wootc.ps1" ]
 }

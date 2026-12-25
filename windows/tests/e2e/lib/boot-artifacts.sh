@@ -80,7 +80,10 @@ build_boot_artifacts() {
     # no deployer kernel or initramfs. Stream each artifact out first and
     # rename it only after podman succeeds so a failed extraction cannot leave
     # a plausible-looking partial payload for the OEM handoff.
-    for artifact in deployer-vmlinuz deployer-initramfs.img; do
+    # The small startup stage (ADR 0007), from the same build, only when asked.
+    local artifacts=(deployer-vmlinuz deployer-initramfs.img)
+    [ "${WOOTC_E2E_STAGE1:-0}" != 1 ] || artifacts+=(stage1-initramfs.img)
+    for artifact in "${artifacts[@]}"; do
         output="$SCRIPT_DIR/wootc-files/$artifact"
         tmp_output="$output.tmp.$$"
         if ! podman run --rm --entrypoint /bin/cat wootc-deployer \
