@@ -526,9 +526,16 @@ func uninstallWith(ctx context.Context, opts UninstallOptions) (string, error) {
 			return "", fmt.Errorf("uninstall refused before deleting install state: %w", err)
 		}
 	}
-	if err := cleanupESP(); err != nil {
+	// The stage folder goes with the boot files, in every kind of uninstall.
+	var wootcDirs []string
+	for _, d := range targetDrives {
+		wootcDirs = append(wootcDirs, d+`:\wootc`)
+	}
+	stageErrs, err := cleanupBootFiles(cleanupESP, wootcDirs)
+	if err != nil {
 		return "", fmt.Errorf("uninstall kept install state after EFI cleanup failed: %w", err)
 	}
+	errs = append(errs, stageErrs...)
 
 	// 3. Remove the install dir, staged files, cache, and logs.
 	// Clean both the active storage drive and C: if distinct.
@@ -677,6 +684,8 @@ func verifyUninstallClean(opts UninstallOptions, storageDrive string) []string {
 			errs = append(errs, fmt.Sprintf("%s was not removed", evidence))
 		}
 	}
+
+	errs = append(errs, leftoverStageFolders([]string{storageDrive + `:\wootc`, `C:\wootc`})...)
 
 	if opts.DeleteRootDisk || opts.RemovePartition {
 		for _, d := range []string{storageDrive, "C"} {

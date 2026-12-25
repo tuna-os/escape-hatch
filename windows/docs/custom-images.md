@@ -107,28 +107,32 @@ An image that the engine downloaded for an earlier install is not on this list.
 - Later updates of the installed system (`bootc upgrade`) get the tag from
   the registry. The move off `root.disk` also gets the tag. The app does not
   check these.
-- A full move of a Windows PC to a custom image is unproven until the E2E lane
-  below is green. Run 51400152722 stopped in the deployer, because the manifest
-  of the test image does not have the optional `mediaType` field. Run
-  51482298935 got past the deployer stage. Then the test harness rejected its
-  own handoff: it expected a result that only the app window records. This was
-  reproduced outside the run. The harness now expects the result of the engine
-  command in this lane, but no run has confirmed this yet. Run 51568520187
-  refused the wrong signer with nothing changed. Its unsigned-image step ended
-  without a verdict. No run has shown the first Linux start. Run 51565972439 stopped in the engine command, before the
-  deployer: it gave no exit code within 2400 s. The cause is unproven, and so
-  the handoff change (#765) is still unproven. Run 51625765678 failed: the first
-  Linux start ran another image digest (`sha256:9bdd4a45...`) than the checked
-  download (`sha256:5b980d34...`). For a composefs image, the deployer now
-  installs from the checked download itself. No run has confirmed this yet.
-- Run 51623357616 was dispatched on main with
-  `ghcr.io/hanthor/bst-template-test:latest`, `gui_install` on and
-  `engine_install` on. It failed after the first Linux start: Linux reported
-  another image digest than the digest that the app downloaded. The likely
-  cause, not confirmed, is that the install rewrites the image manifest. The
-  deployer now accepts the other digest only when the installed manifest has
-  the same config digest as the download. This fix is unproven until the lane
-  passes. In that run, the app refused the wrong signer and the unsigned image.
+- A full move of a Windows PC to a custom image is **unproven**.
+  `windows-e2e-nightly.yml` run 51654630344 of the E2E lane below succeeded, but
+  no picture of it has been opened. The run used a VM. It ran on main at
+  `8173addc` with `ghcr.io/hanthor/bst-template-test:latest`, `gui_install` on
+  and `engine_install` on. It says nothing about physical hardware, a PC with
+  BitLocker on or other images.
+  - The engine output of the run shows these results. The engine refused the
+    wrong signer and the unsigned image for their signature. Then it installed
+    with the default signer, and the PC was ready to restart into the installer.
+  - The output stops before the restart. The later steps follow from the
+    success of the run and the checks of the harness, not from a log that was
+    read. A green run requires that nothing changed after each refusal, that the
+    deployer finished, and that the first Linux start passed the image digest
+    check of the app. It also requires that Windows returned and reported the
+    install as healthy.
+  - The output does not show if the installed image manifest was the same as
+    the download or a rewritten one.
+- After that run, the deployer changed: for a composefs image, it now installs
+  from the checked download itself. No run has confirmed this change.
+- Earlier runs of this lane did not pass. Run 51400152722 stopped in the
+  deployer, because the manifest of the test image does not have the optional
+  `mediaType` field. In run 51482298935 the test harness rejected its own
+  handoff. Run 51568520187 ended without a verdict for the unsigned image. In
+  run 51565972439 the engine command gave no exit code within 2400 s; the cause
+  is unproven. Runs 51623357616 and 51625765678 failed after the first Linux
+  start, because Linux reported another image digest than that of the download.
 
 ## Test it end to end
 

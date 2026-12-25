@@ -408,11 +408,25 @@ func TestPartitionPolicyAcceptsARealInstallAndNothingElse(t *testing.T) {
 	}
 	repair := "wootc/install/repair/" + stamps[0].Name()
 	digest := strings.Repeat("b2", 32)
+	// What wootc-cfs-boot writes for the small startup stage (ADR 0007).
+	stage := []string{
+		"wootc/stage/overlay-" + digest + ".cpio",
+		"wootc/stage/initrd-" + digest + ".img",
+		"wootc/stage/initrd-" + digest + ".img.new",
+	}
+	for _, name := range stage {
+		writePolicyFixture(t, drive, name)
+	}
+	if out, err := runPartitionPolicy(t, shell, drive, audit); err != nil || out != "contents-verified" {
+		t.Fatalf("the audit refuses the files of the startup stage: %v\n%s", err, out)
+	}
 	for _, foreign := range []string{
 		"photo.jpg",
 		"wootc/photo.jpg",
 		"wootc/install/other.txt",
 		"wootc/install/wifi/Home.xml",
+		"wootc/stage/photo.jpg",
+		"wootc/stage/initrd-" + digest + ".bak",
 		"wootc/install/mok-request/other.efivar",
 		"wootc/install/repair/notes.txt",
 		"wootc/install/repair/mine/report.json",
