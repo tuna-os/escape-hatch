@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -265,5 +266,19 @@ func TestESPCleanupRefusesVendorClaimsOutsideTheSignedChain(t *testing.T) {
 				t.Fatalf("claim allowed: %s", rel)
 			}
 		})
+	}
+}
+
+// wootc-cfs-boot claims the early microcode of a stage boot (ADR 0007).
+func TestESPCleanupRemovesClaimedMicrocode(t *testing.T) {
+	root := t.TempDir()
+	rel := "EFI/wootc/bootc_composefs-ucode-" + strings.Repeat("a", 64) + ".img"
+	writeFile(t, filepath.Join(root, filepath.FromSlash(rel)), "ucode")
+	writeFile(t, filepath.Join(root, "EFI", "wootc", "wootc-owned.txt"), strings.ToLower(rel)+"\n")
+	if err := cleanupESPOwnedFiles(root); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(rel))); !os.IsNotExist(err) {
+		t.Fatalf("microcode remains: %v", err)
 	}
 }

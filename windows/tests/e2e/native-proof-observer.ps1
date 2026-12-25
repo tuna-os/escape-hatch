@@ -18,6 +18,7 @@ public static class NativeProofDesktop {
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int command);
     [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr window, int command);
     [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr window);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
 }
 '@
@@ -93,12 +94,18 @@ function Get-MissingControlText($Mode, $Journey, $Id, $Controls) {
 # 51298043806 an explorer ApplicationFrameWindow without a title stayed in front
 # for the whole wait, while the observer only repeated 'ask'. The cause is not
 # known. Every 20th look goes further: first restore our own window, then
-# minimise that one kind of blocker. No other window is ever minimised, above
-# all no UAC or credential prompt.
-function Get-BehindStep($Try, $ProcessName, $Class) {
+# minimise that one kind of blocker. Minimising did not help in run
+# 51834243345, and the cause is still unknown. So from look 200, every 80th look
+# posts WM_CLOSE to that blocker instead, if it still has no title. That closing
+# frees the foreground is unproven. No other window is ever minimised or closed,
+# above all no UAC or credential prompt, and no process is killed.
+function Get-BehindStep($Try, $ProcessName, $Class, $Title) {
     if ($Try % 20 -ne 0) { return 'ask' }
     if ($Try % 40 -eq 0 -and $Class -eq 'ApplicationFrameWindow' -and
-        $ProcessName -in 'explorer','ApplicationFrameHost') { return 'minimise-blocker' }
+        $ProcessName -in 'explorer','ApplicationFrameHost') {
+        if ($Try -ge 200 -and ($Try - 200) % 80 -eq 0 -and $Title -ceq '') { return 'close-blocker' }
+        return 'minimise-blocker'
+    }
     return 'restore-app'
 }
 # #294: a standard account's reopened app shows Continue on the logon-status
@@ -136,7 +143,7 @@ function Observe($Journey, $Required) {
         if ($Mode -in 'return','continue') {
             $script:behindTry++
             $blocker = (Get-Process -Id $foregroundProcess -ErrorAction SilentlyContinue).ProcessName
-            $step = Get-BehindStep $script:behindTry $blocker $class.ToString()
+            $step = Get-BehindStep $script:behindTry $blocker $class.ToString() $title.ToString()
             # Keep the last step beyond 'ask': nearly every look is an 'ask'.
             if ($step -ne 'ask') { $script:behindStep = $step }
             if ($step -eq 'restore-app') {
@@ -144,6 +151,8 @@ function Observe($Journey, $Required) {
                 [NativeProofDesktop]::ShowWindow($process.MainWindowHandle, 3) | Out-Null
             } elseif ($step -eq 'minimise-blocker') {
                 [NativeProofDesktop]::ShowWindowAsync($foreground, 6) | Out-Null
+            } elseif ($step -eq 'close-blocker') {
+                [NativeProofDesktop]::PostMessage($foreground, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
             }
             $tries = "; try $script:behindTry, last step $script:behindStep"
             # #276: the logon task, not this session's input, opened the app,

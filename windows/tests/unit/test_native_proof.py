@@ -476,13 +476,13 @@ class ObserverBehindTests(unittest.TestCase):
 
     BLOCKERS = (('explorer', 'ApplicationFrameWindow'), ('ApplicationFrameHost', 'ApplicationFrameWindow'))
 
-    def steps(self, process, window_class, tries=200):
+    def steps(self, process, window_class, tries=200, title=''):
         """The step for each look, from the first look behind to the last."""
         source = (ROOT / 'tests/e2e/native-proof-observer.ps1').read_text()
         function = re.search(r'^function Get-BehindStep.*?^}', source, re.M | re.S)
         self.assertIsNotNone(function, 'the observer has only one way to bring the app forward')
         script = ("$ErrorActionPreference = 'Stop'\n" + function[0] +
-                  f"\n1..{tries} | ForEach-Object {{ Get-BehindStep $_ '{process}' '{window_class}' }}\nexit 0")
+                  f"\n1..{tries} | ForEach-Object {{ Get-BehindStep $_ '{process}' '{window_class}' '{title}' }}\nexit 0")
         output = subprocess.check_output([PWSH, '-NoProfile', '-Command', script], text=True).split()
         self.assertEqual(len(output), tries)
         return output
@@ -499,20 +499,38 @@ class ObserverBehindTests(unittest.TestCase):
                 escalations = [step for step in steps if step != 'ask']
                 self.assertEqual(escalations[:2], ['restore-app', 'minimise-blocker'])
 
+    def test_closing_comes_only_after_restoring_and_several_minimisings(self):
+        for blocker in self.BLOCKERS:
+            with self.subTest(blocker=blocker):
+                escalations = {look: step for look, step in enumerate(self.steps(*blocker, tries=360), 1)
+                               if step != 'ask'}
+                closes = [look for look, step in escalations.items() if step == 'close-blocker']
+                self.assertEqual(closes, [200, 280, 360])
+                before = [step for look, step in escalations.items() if look < 200]
+                self.assertEqual(before, ['restore-app', 'minimise-blocker'] * 4 + ['restore-app'])
+                self.assertEqual(escalations[240], 'minimise-blocker')
+
+    def test_a_titled_frame_window_is_never_closed(self):
+        for blocker in self.BLOCKERS:
+            for title in ('Settings', ' '):
+                with self.subTest(blocker=blocker, title=title):
+                    self.assertEqual(set(self.steps(*blocker, tries=360, title=title)),
+                                     {'ask', 'restore-app', 'minimise-blocker'})
+
     def test_escalations_are_at_least_twenty_looks_apart(self):
         steps = self.steps(*self.BLOCKERS[0])
         looks = [look for look, step in enumerate(steps, 1) if step != 'ask']
         self.assertGreater(len(looks), 2)
         self.assertTrue(all(b - a >= 20 for a, b in zip(looks, looks[1:])), looks)
 
-    def test_no_other_window_is_ever_minimised(self):
+    def test_no_other_window_is_ever_minimised_or_closed(self):
         for other in (('consent', 'ApplicationFrameWindow'), ('consent.exe', 'ApplicationFrameWindow'),
                       ('consent', 'Credential Dialog Xaml Host'), ('CredentialUIBroker', 'ApplicationFrameWindow'),
                       ('Wootc.Shell', 'ApplicationFrameWindow'), ('Wootc.Shell', 'WinUIDesktopWin32WindowClass'),
                       ('explorer', 'Shell_TrayWnd'), ('explorer', 'Progman'), ('explorer', 'CabinetWClass'),
                       ('explorer', ''), ('', 'ApplicationFrameWindow'), ('', ''), ('notepad', 'ApplicationFrameWindow')):
             with self.subTest(other=other):
-                self.assertEqual(set(self.steps(*other)), {'ask', 'restore-app'})
+                self.assertEqual(set(self.steps(*other, tries=360)), {'ask', 'restore-app'})
 
 
 @unittest.skipUnless(PWSH, 'pwsh not installed')
@@ -531,13 +549,15 @@ public static class NativeProofDesktop {
     public static List<string> Log = new List<string>();
     public static int Front = 2;
     public static string Class = "";
+    public static string Title = "";
     public static IntPtr GetForegroundWindow() { return (IntPtr)Front; }
     public static uint GetWindowThreadProcessId(IntPtr w, out uint p) { p = (uint)((int)w * 11); return 1; }
     public static int GetClassName(IntPtr w, StringBuilder t, int size) { t.Append(Class); return t.Length; }
-    public static int GetWindowText(IntPtr w, StringBuilder t, int size) { return 0; }
+    public static int GetWindowText(IntPtr w, StringBuilder t, int size) { t.Append(Title); return t.Length; }
     public static bool SetForegroundWindow(IntPtr w) { Log.Add("front " + w); return false; }
     public static bool ShowWindow(IntPtr w, int c) { Log.Add("show " + w + " " + c); return true; }
     public static bool ShowWindowAsync(IntPtr w, int c) { Log.Add("async " + w + " " + c); return true; }
+    public static bool PostMessage(IntPtr w, uint m, IntPtr a, IntPtr b) { Log.Add("post " + w + " " + m); return true; }
     public static bool BringWindowToTop(IntPtr w) { Log.Add("top " + w); return true; }
     public static void keybd_event(byte k, byte s, uint f, UIntPtr e) { Log.Add("key " + k + " " + f); }
 }
@@ -569,8 +589,9 @@ function Look($Front) {
     ASK = 'show 1 3,key 18 0,key 18 2,front 1'
     RESTORE = 'show 1 3,show 1 6,show 1 3,key 18 0,key 18 2,top 1,front 1'
     MINIMISE = 'show 1 3,async 2 6,key 18 0,key 18 2,front 1'
+    CLOSE = 'show 1 3,post 2 16,key 18 0,key 18 2,front 1'
 
-    def looks(self, mode, fronts, blocker='explorer', window_class='ApplicationFrameWindow'):
+    def looks(self, mode, fronts, blocker='explorer', window_class='ApplicationFrameWindow', title=''):
         """(calls, reason) of each look; `fronts` is the window in front at each."""
         source = (ROOT / 'tests/e2e/native-proof-observer.ps1').read_text()
         functions = [re.search(rf'^function {name}\b.*?^}}', source, re.M | re.S)[0]
@@ -580,6 +601,7 @@ function Look($Front) {
         script = '\n'.join([self.DESKTOP, *functions, observe[0] + "$script:why = 'reads controls'; return $false }",
                             f"$Mode = '{mode}'; $blocker = '{blocker}'",
                             f"[NativeProofDesktop]::Class = '{window_class}'",
+                            f"[NativeProofDesktop]::Title = '{title}'",
                             f"{','.join(map(str, fronts))} | ForEach-Object {{ Look $_ }}", 'exit 0'])
         output = subprocess.check_output([PWSH, '-NoProfile', '-Command', script], text=True).splitlines()
         self.assertEqual(len(output), len(fronts), output)
@@ -597,9 +619,19 @@ function Look($Front) {
                 self.assertIn('try 40, last step minimise-blocker', why)
                 self.assertLess(why.index("'explorer'"), why.index('try 40'))
 
-    def test_a_uac_prompt_is_never_minimised(self):
-        looks = self.looks('return', [2] * 40, 'consent', 'Credential Dialog Xaml Host')
-        self.assertEqual([calls for calls, _ in looks if 'async' in calls], [])
+    def test_a_blocker_that_stays_is_sent_one_close_message(self):
+        looks = self.looks('return', [2] * 200)
+        self.assertEqual([(i, calls) for i, (calls, _) in enumerate(looks, 1) if 'post' in calls],
+                         [(200, self.CLOSE)])
+        self.assertIn('try 200, last step close-blocker', looks[-1][1])
+
+    def test_a_titled_window_is_never_sent_a_close_message(self):
+        looks = self.looks('return', [2] * 200, title='Settings')
+        self.assertEqual([calls for calls, _ in looks if 'post' in calls], [])
+
+    def test_a_uac_prompt_is_never_minimised_or_closed(self):
+        looks = self.looks('return', [2] * 200, 'consent', 'Credential Dialog Xaml Host')
+        self.assertEqual([calls for calls, _ in looks if 'async' in calls or 'post' in calls], [])
 
     def test_install_only_asks(self):
         for calls, why in self.looks('install', [2] * 40):
