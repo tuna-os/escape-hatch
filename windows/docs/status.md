@@ -317,8 +317,10 @@ refuses it for real users. The design is in
 - Not done: the native system keeps the deployer kernel. A kernel update of
   the image does not get to the native boot. Phase 2 has the same limit.
   Thus the NVIDIA driver of a composefs image may not load (#717). The installer
-  warns about this before the installation. No run on an NVIDIA PC exists
-  (not run).
+  warns about this before the installation. With Secure Boot off and the GRUB
+  chain, the warning says that the system is set to start the image's own kernel
+  (the next item), and when it uses the deployer kernel instead. No run on an
+  NVIDIA PC exists (not run).
 - With Secure Boot off, the Phase 2 menu of a composefs system has one more
   entry, "(own kernel, experimental)" (#717). It starts the default deployment
   with its own kernel. It is now the default, with a fallback to the deployer

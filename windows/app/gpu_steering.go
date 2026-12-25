@@ -101,14 +101,24 @@ func imageRepo(ref string) string {
 	return ref
 }
 
-// startsWithInstallerKernel reports whether the image is a composefs NVIDIA
-// image. wootc-cfs-boot starts an installed composefs system with the deployer
-// kernel, not the image's own, and the NVIDIA driver in the image is built for
-// the image's kernel (#717). No warning may recommend such an image. Remove
-// this when the installed system starts its own kernel.
-func startsWithInstallerKernel(ref string) bool {
+// isComposefsNvidiaImage reports whether the image is a composefs NVIDIA image.
+// The NVIDIA driver in it is built for the image's own kernel, and an installed
+// composefs system does not always start that kernel: see startsOwnKernel
+// (#717). No warning may recommend such an image. Remove this when the
+// installed system always starts its own kernel.
+func isComposefsNvidiaImage(ref string) bool {
 	repo := imageRepo(ref)
 	return repo == dakotaNvidiaRepo || repo == ohioNvidiaRepo
+}
+
+// startsOwnKernel reports whether an installed composefs system is set to start
+// the image's own kernel. wootc-cfs-boot adds that entry, and makes it the
+// default, only when Secure Boot is off and Linux starts through GRUB. The
+// "systemd-boot" plan uses another chain, and "grub2" installs no composefs
+// system. The entry also needs room on the EFI partition, and the deployer
+// kernel stays the fallback.
+func startsOwnKernel(bootloader string, secureBootOn, secureBootKnown bool) bool {
+	return bootloader == "auto" && secureBootKnown && !secureBootOn
 }
 
 // selectableImages lists the images this installer lets the user pick: the
@@ -150,20 +160,20 @@ func nvidiaWarning(subject, detail string) []HardwareFinding {
 // match the NVIDIA GPUs. The base images have no NVIDIA driver; their NVIDIA
 // images need Turing or newer, so an older GPU gets no suggestion. The
 // composefs NVIDIA images warn on every NVIDIA GPU and are never suggested.
-func variantSteeringFindings(ids []uint16, imageRef string, selectable []Image) []HardwareFinding {
+func variantSteeringFindings(ids []uint16, imageRef string, selectable []Image, ownKernel bool) []HardwareFinding {
 	nvidia, isBase := nvidiaVariants[imageRef]
 	if imageRepo(imageRef) == ohioRepo {
 		nvidia, isBase = ohioNvidia, true
 	}
 	if isBase {
 		detail := "this PC has an NVIDIA graphics card, but this image has no NVIDIA driver. The desktop can be slow or fail to start."
-		if openDriverSupports(ids) && !startsWithInstallerKernel(nvidia) {
+		if openDriverSupports(ids) && !isComposefsNvidiaImage(nvidia) {
 			detail += chooseInstead(nvidia, selectable)
 		}
 		return nvidiaWarning("NVIDIA graphics card", detail)
 	}
-	installerKernel := startsWithInstallerKernel(imageRef)
-	isNvidia := installerKernel
+	composefsNvidia := isComposefsNvidiaImage(imageRef)
+	isNvidia := composefsNvidia
 	for _, ref := range nvidiaVariants {
 		isNvidia = isNvidia || imageRef == ref
 	}
@@ -171,7 +181,11 @@ func variantSteeringFindings(ids []uint16, imageRef string, selectable []Image) 
 		return nvidiaWarning("NVIDIA graphics card (older generation)",
 			"this PC has an NVIDIA card older than the RTX 20 and GTX 16 series. The driver in this image does not support it.")
 	}
-	if installerKernel {
+	if composefsNvidia && ownKernel {
+		return nvidiaWarning("NVIDIA graphics card",
+			"the installed system is set to start the kernel of this image when the EFI partition has room for it. This is experimental and not tested on an NVIDIA PC. It uses the installer's kernel after a failed try, without that room, or after \"Replace Windows\". The NVIDIA driver in this image may not load with the installer's kernel.")
+	}
+	if composefsNvidia {
 		return nvidiaWarning("NVIDIA graphics card",
 			"the installed system starts with the installer's kernel, not the kernel of this image. The NVIDIA driver in this image may not load. The desktop can be slow or fail to start.")
 	}
@@ -181,18 +195,18 @@ func variantSteeringFindings(ids []uint16, imageRef string, selectable []Image) 
 // gpuSteeringFindings warns when a Bazzite, Bluefin, Aurora or Ohio image does
 // not match this PC's NVIDIA GPU. It says nothing for other images and for PCs
 // without NVIDIA.
-func gpuSteeringFindings(host HostHardware, imageRef string) []HardwareFinding {
-	return gpuSteeringFindingsFor(host, imageRef, selectableImages())
+func gpuSteeringFindings(host HostHardware, imageRef string, ownKernel bool) []HardwareFinding {
+	return gpuSteeringFindingsFor(host, imageRef, selectableImages(), ownKernel)
 }
 
 // gpuSteeringFindingsFor names another image only when selectable lists it.
-func gpuSteeringFindingsFor(host HostHardware, imageRef string, selectable []Image) []HardwareFinding {
+func gpuSteeringFindingsFor(host HostHardware, imageRef string, selectable []Image, ownKernel bool) []HardwareFinding {
 	ids := nvidiaGPUs(host)
 	if len(ids) == 0 {
 		return nil
 	}
 	if !isBazziteRef(imageRef) {
-		return variantSteeringFindings(ids, imageRef, selectable)
+		return variantSteeringFindings(ids, imageRef, selectable, ownKernel)
 	}
 	want := bazziteNvidiaImage(ids)
 	base := imageRef

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -32,7 +33,7 @@ func TestGPUSteering(t *testing.T) {
 		{"pascal on dx nvidia image", "10DE", "1B80", "ghcr.io/ublue-os/bazzite-dx-nvidia:stable", true},
 	}
 	for _, c := range cases {
-		got := gpuSteeringFindings(gpuHost(c.vendor, c.device), c.ref)
+		got := gpuSteeringFindings(gpuHost(c.vendor, c.device), c.ref, false)
 		if (len(got) > 0) != c.warn {
 			t.Errorf("%s: findings = %v, want warn=%v", c.name, got, c.warn)
 		}
@@ -109,7 +110,7 @@ func TestOhioGPUSteering(t *testing.T) {
 	// kernel (#717), so no warning may recommend it.
 	images := []Image{{Name: ohioNvidiaName, ImageRef: ohioNvidia}}
 	for _, c := range cases {
-		got := gpuSteeringFindingsFor(gpuHost(c.vendor, c.device), c.ref, images)
+		got := gpuSteeringFindingsFor(gpuHost(c.vendor, c.device), c.ref, images, false)
 		if (len(got) > 0) != c.warn {
 			t.Errorf("%s: findings = %v, want warn=%v", c.name, got, c.warn)
 		}
@@ -122,7 +123,7 @@ func TestOhioGPUSteering(t *testing.T) {
 			}
 		}
 	}
-	if len(gpuSteeringFindings(gpuHost("10DE", "2684"), ohio)) == 0 {
+	if len(gpuSteeringFindings(gpuHost("10DE", "2684"), ohio, false)) == 0 {
 		t.Error("the preflight check does not reach the Ohio steering")
 	}
 }
@@ -188,7 +189,7 @@ func TestGPUSteeringActiveBrandCatalog(t *testing.T) {
 	t.Cleanup(func() { brandID = previous })
 	for _, c := range cases {
 		brandID = c.brand
-		got := gpuSteeringFindings(gpuHost(c.vendor, c.device), c.ref)
+		got := gpuSteeringFindings(gpuHost(c.vendor, c.device), c.ref, false)
 		if (len(got) > 0) != c.warn {
 			t.Errorf("%s: findings = %v, want warn=%v", c.name, got, c.warn)
 		}
@@ -217,11 +218,45 @@ func TestGPUSteeringRespectsAllowedImages(t *testing.T) {
 	managedPolicyReader = func() (ManagedPolicy, error) {
 		return ManagedPolicy{AllowedImages: []string{bluefin}}, nil
 	}
-	got := gpuSteeringFindings(gpuHost("10DE", "2684"), bluefin)
+	got := gpuSteeringFindings(gpuHost("10DE", "2684"), bluefin, false)
 	if len(got) != 1 {
 		t.Fatalf("findings = %v, want one warning", got)
 	}
 	if strings.Contains(got[0].Detail, "Bluefin Classic (NVIDIA)") {
 		t.Errorf("names an image the policy does not allow: %s", got[0].Detail)
+	}
+}
+
+// With Secure Boot off, the GRUB chain sets the composefs system to start the
+// image's own kernel (#839), so the warning differs from the one with Secure
+// Boot on or unknown. The other chains write no own-kernel entry.
+func TestGPUSteeringBySecureBootState(t *testing.T) {
+	detail := func(ref, bootloader string, on, known bool) string {
+		t.Helper()
+		got := gpuSteeringFindings(gpuHost("10DE", "2684"), ref, startsOwnKernel(bootloader, on, known))
+		if len(got) != 1 || got[0].Severity != HardwareWarning {
+			t.Fatalf("%s %s on=%v known=%v: want one warning, got %+v", ref, bootloader, on, known, got)
+		}
+		return got[0].Detail
+	}
+	for _, ref := range []string{dakotaNvidiaRepo + ":stable", ohioNvidia} {
+		on := detail(ref, "auto", true, true)
+		if unknown := detail(ref, "auto", false, false); unknown != on {
+			t.Errorf("%s: unknown Secure Boot must warn as Secure Boot on does", ref)
+		}
+		if off := detail(ref, "auto", false, true); off == on {
+			t.Errorf("%s: Secure Boot off must warn differently from on", ref)
+		}
+		for _, bootloader := range []string{"grub2", "systemd-boot"} {
+			if off := detail(ref, bootloader, false, true); off != on {
+				t.Errorf("%s: %s writes no own-kernel entry; its warning must not change", ref, bootloader)
+			}
+		}
+	}
+	// An older GPU keeps its own warning.
+	older := gpuHost("10DE", "1B80")
+	ref := dakotaNvidiaRepo + ":stable"
+	if !reflect.DeepEqual(gpuSteeringFindings(older, ref, true), gpuSteeringFindings(older, ref, false)) {
+		t.Error("the older-GPU warning must not depend on the kernel")
 	}
 }

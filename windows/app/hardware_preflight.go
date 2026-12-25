@@ -79,7 +79,7 @@ func preloadAndCheckImage(ctx context.Context, cfg InstallConfig, emit func(Prog
 		Message: "Checking the Linux image for this PC's hardware support…", Percent: imageCheckPercent,
 	})
 	target, inspectErr := inspectOCIBundle(filepath.Join(bundleDir(), "oci"))
-	if err := enforceHardwareCompatibility(assessStagedHardware(imageRef, target, inspectErr), StepInstallerDownloadingYourLinuxSystem, imageCheckPercent, emit); err != nil {
+	if err := enforceHardwareCompatibility(assessStagedHardware(cfg, target, inspectErr), StepInstallerDownloadingYourLinuxSystem, imageCheckPercent, emit); err != nil {
 		return err
 	}
 	if target == nil {
@@ -101,7 +101,7 @@ func preloadAndCheckImage(ctx context.Context, cfg InstallConfig, emit func(Prog
 // assessStagedHardware compares Windows' active PnP devices with the image
 // already downloaded for offline installation. Failure to inventory either
 // side is an explicit warning, never a false compatibility pass or refusal.
-func assessStagedHardware(imageRef string, target *TargetKernel, err error) HardwareReport {
+func assessStagedHardware(cfg InstallConfig, target *TargetKernel, err error) HardwareReport {
 	if err != nil {
 		return HardwareReport{Findings: []HardwareFinding{{
 			Severity: HardwareWarning,
@@ -111,7 +111,7 @@ func assessStagedHardware(imageRef string, target *TargetKernel, err error) Hard
 	}
 	host := readHostHardware()
 	report := assessHardware(host, *target)
-	report.Findings = append(report.Findings, gpuSteeringFindings(host, imageRef)...)
+	report.Findings = append(report.Findings, gpuSteeringFindings(host, cfg.ImageRef, plansOwnKernel(cfg))...)
 	return report
 }
 
@@ -123,4 +123,15 @@ func enforceHardwareCompatibility(report HardwareReport, step string, percent fl
 		})
 	}
 	return report.blockingError()
+}
+
+// plansOwnKernel applies startsOwnKernel to this install. It asks for the
+// Secure Boot state, which costs a PowerShell start, only for the images whose
+// warning depends on it.
+func plansOwnKernel(cfg InstallConfig) bool {
+	if !isComposefsNvidiaImage(cfg.ImageRef) {
+		return false
+	}
+	on, known := secureBootState()
+	return startsOwnKernel(cfg.Bootloader, on, known)
 }
