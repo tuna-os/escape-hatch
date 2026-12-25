@@ -278,6 +278,14 @@ passed the write and the VM start (see item 6).
      (2026-12-24), with package version `0.0.1.0`, reported a `PASS` for
      `checklist item 6 boot`. An agent opened `msix-usb-boot/screen.ppm` of
      that run: it shows the language page of the installer.
+     Run
+     [51669859323](https://github.com/tuna-os/escape-hatch/actions/runs/51669859323)
+     (2026-12-24, `main`), with package version `0.0.1.0`, also reported a
+     `PASS` for `checklist item 6` and `checklist item 6 boot`. An agent
+     opened `msix-usb-boot/screen.ppm` of that run: it shows the language
+     list of the installer. The run as a whole ended in failure. In its
+     `msix-checklist.txt`, item 5 is `FAIL`, so it is not a pass of item 5.
+     Items 3 and 8 are `NOT_RUN`.
      With `usb_write` on, after the disk leaves the Windows VM, a
      second disposable VM starts with only that disk, as removable USB
      storage. It runs on a snapshot, so the written bytes do not change. It
