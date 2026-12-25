@@ -1,10 +1,11 @@
 # shellcheck shell=bash
 # Source-only: WOOTC_E2E_STAGE1=1, the Phase 2 boot through the small startup
-# stage of ADR 0007 (#715). PROVEN by run 51799757566 on main: Linux booted
-# through the stage on the 512 MiB ESP with Secure Boot on, and Windows
-# returned with C: not dirty. Opened: results.jsonl (stage1-boot passed), the
-# command line, the stage's serial line, the Bluefin desktop and a Windows
-# sign-in screen (expired password). No ESP grub.cfg was in the artifact.
+# stage of ADR 0007 (#715). Run 51799757566 on main passed stage1-boot, and its
+# records and both captures were opened. PROVEN, for this path only: Linux
+# booted through the stage and Windows returned to its sign-in screen (expired
+# password). Secure Boot on and C: not dirty are recorded, and no capture can
+# show them. That run kept no ESP menu. ADR 0007, "VM run harness", has the
+# records.
 # NOT RUN: a changed or missing file, peak memory, CPU microcode, Phase 1
 # through the stage, a 200 MiB ESP, uninstall.
 #
@@ -15,7 +16,8 @@
 # Secure Boot on and a volume that is not dirty.
 #
 # Callers provide the result API, qga_call, qga_powershell,
-# own_kernel_secure_boot_state, IMAGE_REF, REPO_ROOT, ARTIFACT_DIR and PTY.
+# own_kernel_secure_boot_state, engine_install_esp_ps,
+# engine_install_esp_release_ps, IMAGE_REF, REPO_ROOT, ARTIFACT_DIR and PTY.
 # Sourcing this file performs no guest or host action.
 
 # stage1_image_valid <catalog.json> <image-ref> — only a composefs deploy with
@@ -85,9 +87,34 @@ stage1_linux_check() {
     fi
 }
 
+# The ESP menus that name the stage and its files, read by the returned Windows
+# into stage1-esp-<dir>-grub.cfg. Evidence only: never fails. A run that does
+# not get back to Windows keeps no menu.
+stage1_record_menus() {
+    local script dir data
+    # shellcheck disable=SC2016 # PowerShell variables
+    script='$ErrorActionPreference = "Stop"
+'"$(engine_install_esp_ps)"'
+    foreach ($dir in "fedora", "redhat", "wootc") {
+        $path = $espRoot + "EFI/$dir/grub.cfg"
+        if ([IO.File]::Exists($path)) {
+            [Console]::Out.WriteLine("$dir " + [Convert]::ToBase64String([IO.File]::ReadAllBytes($path)))
+        }
+    }
+'"$(engine_install_esp_release_ps)"
+    while read -r dir data; do
+        case "$dir" in
+            fedora | redhat | wootc)
+                printf '%s' "$data" | base64 -d > "$ARTIFACT_DIR/stage1-esp-$dir-grub.cfg" 2>/dev/null || true
+                ;;
+        esac
+    done < <(qga_powershell "$script" 2>/dev/null | tr -d '\r')
+}
+
 # Back in Windows: the stage mounted its volume, so it must not be dirty.
 stage1_windows_check() {
     local dirty sb
+    stage1_record_menus
     sb=$(own_kernel_secure_boot_state)
     dirty=$(qga_powershell 'fsutil dirty query C:' 2>/dev/null | tr -d '\r\n' || true)
     printf 'secure_boot=%s\nvolume=%s\n' "$sb" "$dirty" >> "$ARTIFACT_DIR/stage1-boot.txt"

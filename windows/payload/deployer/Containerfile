@@ -163,7 +163,8 @@ RUN for bin in wootc-json-check wootc-ntfs-state-write conmon crun podman skopeo
 
 # ── The small startup initramfs (ADR 0007, slice (a)) ───────────────────────
 # Not offered to users: the deployer stages it only with the test-only
-# wootc.stage1_sha256= (run 51799757566 booted it). CI reports its size. --modules names the whole module set, so no network module comes in.
+# wootc.stage1_sha256= (run 51799757566 booted it). CI reports its size.
+# --modules names the whole module set, so no network module comes in.
 COPY payload/deployer/stage1-module-setup.sh /usr/lib/dracut/modules.d/99wootc-stage1/module-setup.sh
 COPY payload/deployer/stage1-init.sh /usr/lib/dracut/modules.d/99wootc-stage1/init.sh
 # Same kernel as the deployer. The assertions are there for the reason above:

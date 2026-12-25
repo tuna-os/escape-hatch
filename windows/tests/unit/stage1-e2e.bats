@@ -31,6 +31,8 @@ stage() {
         qga_call() { [ -n "${CMDLINE-}" ] && printf "%s\r\n" "$CMDLINE"; }
         qga_powershell() { printf "%s\r\n" "${DIRTY-Volume - C: is NOT Dirty}"; }
         own_kernel_secure_boot_state() { echo "${SECURE_BOOT:-True}"; }
+        engine_install_esp_ps() { :; }
+        engine_install_esp_release_ps() { :; }
         source "$E2E_DIR/lib/stage1.sh"
         eval "$1"' _ "$1"
 }
@@ -132,6 +134,32 @@ check() { : > "$CALLS"; rm -f "$BATS_TEST_TMPDIR/stage1-boot.txt"; stage 'stage1
     grep -q '^infra_fail' "$CALLS"
 }
 
+@test "the returned Windows gives the ESP menus to the records" {
+    # shellcheck disable=SC2016 # expanded in the inner shell
+    stage 'engine_install_esp_ps() { :; }; engine_install_esp_release_ps() { :; }
+        qga_powershell() { printf "fedora %s\r\nwootc %s\r\n../x eA==\r\n" "$(echo menu-a | base64)" "$(echo menu-b | base64)"; }
+        stage1_record_menus'
+    [ "$status" -eq 0 ]
+    [ "$(cat "$BATS_TEST_TMPDIR/stage1-esp-fedora-grub.cfg")" = menu-a ]
+    [ "$(cat "$BATS_TEST_TMPDIR/stage1-esp-wootc-grub.cfg")" = menu-b ]
+    [ ! -e "$BATS_TEST_TMPDIR/stage1-esp-redhat-grub.cfg" ]
+    # A guest that does not answer never fails the run.
+    stage 'engine_install_esp_ps() { :; }; engine_install_esp_release_ps() { :; }
+        qga_powershell() { return 1; }; stage1_record_menus'
+    [ "$status" -eq 0 ]
+}
+
+# The tests above stub the ESP helpers; the run has to load the real ones.
+@test "a stage run loads the helpers that read the ESP" {
+    # shellcheck disable=SC2016 # expanded in the inner shell
+    run env BLOCK="$(sed -n '/^if \[ "\$OWN_KERNEL" = true \].*; then$/,/^fi$/p' "$E2E_DIR/run-e2e.sh")" \
+        SCRIPT_DIR="$E2E_DIR" bash -c 'set -euo pipefail; OWN_KERNEL=false STAGE1=true
+        eval "$BLOCK"; declare -F engine_install_esp_ps engine_install_esp_release_ps'
+    echo "$output"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *engine_install_esp_release_ps* ]]
+}
+
 @test "the stage's serial lines are recorded" {
     printf 'noise\r\n\033[0mwootc: small startup stage (unproven)\r\nwootc: STOPPED: x\r\n' > "$BATS_TEST_TMPDIR/pty"
     PTY="$BATS_TEST_TMPDIR/pty" stage stage1_record_serial
@@ -214,8 +242,7 @@ for part in ('case_name', 'github.run_id', 'github.run_attempt'):
 paths = re.search(r'^( +)path: \|\n((?:\1 +.*\n)+)', step, re.M)[2].split()
 run_dir = ['results.jsonl', 'stage1-boot.txt', 'stage1-sha256.txt', 'stage1-serial.txt',
            'stage1-linux.png', 'stage1-linux.ppm', 'stage1-windows.png', 'stage1-windows.ppm']
-assert sorted(paths) == sorted(['/tmp/evidence/*/' + n for n in run_dir]
-                               + ['/tmp/evidence/stage1-esp-*-grub.cfg'])
+assert sorted(paths) == sorted('/tmp/evidence/*/' + n for n in run_dir + ['stage1-esp-*-grub.cfg'])
 PY
     echo "$output"
     [ "$status" -eq 0 ]

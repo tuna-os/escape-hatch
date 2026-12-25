@@ -3,11 +3,11 @@ name: E2E small startup stage (manual)
 # Phase 2 through the small startup stage of ADR 0007 (#715): the hosted KVM
 # Windows VM E2E with Secure Boot on and the normal 512 MiB ESP. The installed
 # Linux must boot through the stage, and Windows must return with a clean
-# volume. See windows/tests/e2e/lib/stage1.sh. PROVEN by run 51799757566 on
-# main, for this path only: results.jsonl passed stage1-boot; the Linux command
-# line has wootc.stage.overlay= and wootc.stage.initrd=; Secure Boot True and
-# C: not dirty after the return; the pictures show the Bluefin desktop and a
-# Windows sign-in screen (expired password). The artifact had no ESP grub.cfg.
+# volume. See windows/tests/e2e/lib/stage1.sh. Run 51799757566 on main passed,
+# and its records and both captures were opened. PROVEN, for this path only:
+# Linux booted through the stage and Windows returned to its sign-in screen
+# (expired password). Secure Boot True and C: not dirty are recorded, and no
+# capture can show them. The artifact had no ESP grub.cfg.
 # NOT RUN: a changed or missing file, peak memory, CPU microcode, Phase 1
 # through the stage, a 200 MiB ESP, uninstall.
 #

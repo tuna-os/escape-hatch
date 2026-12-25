@@ -199,8 +199,8 @@ own_kernel_options_valid || exit 2
 # shellcheck source=tests/e2e/lib/stage1.sh
 source "$SCRIPT_DIR/lib/stage1.sh"
 stage1_options_valid || exit 2
-if [ "$OWN_KERNEL" = true ]; then
-    # Its ESP mount and the size of the ESP.
+if [ "$OWN_KERNEL" = true ] || [ "$STAGE1" = true ]; then
+    # The ESP mount (and, for the own kernel, the size of the ESP).
     # shellcheck source=tests/e2e/lib/engine-install.sh
     source "$SCRIPT_DIR/lib/engine-install.sh"
 fi

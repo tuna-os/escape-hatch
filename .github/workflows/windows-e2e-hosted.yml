@@ -985,8 +985,6 @@ jobs:
       - name: Disk post-mortem (libguestfs)
         if: always()
         continue-on-error: true
-        env:
-          STAGE1_RUN: ${{ inputs.stage1 && '1' || '0' }}
         run: |
           set +e
           D=tests/e2e/storage/data.qcow2
@@ -1014,13 +1012,6 @@ jobs:
           # virt-filesystems -l columns: Name Type VFS Label … — VFS (vfat) is
           # field 3, not 2. (The $2 bug meant this never found the ESP.)
           ESP=$(virt-filesystems -a "$D" -l 2>/dev/null | awk '$3=="vfat"{print $1; exit}')
-          # The menus that name the stage and its files (ADR 0007).
-          if [ "$STAGE1_RUN" = 1 ] && [ -n "$ESP" ]; then
-            for dir in fedora redhat wootc; do
-              out="/tmp/evidence/stage1-esp-$dir-grub.cfg"
-              virt-cat -a "$D" -m "$ESP" "/EFI/$dir/grub.cfg" > "$out" 2>/dev/null || rm -f "$out"
-            done
-          fi
           if [ -n "$ESP" ]; then
             virt-cat -a "$D" -m "$ESP" /EFI/wootc/phase2-initramfs.img > /tmp/p2.img 2>/dev/null
             if [ -s /tmp/p2.img ]; then
@@ -1281,7 +1272,7 @@ jobs:
 
       # The small records and captures of the startup stage run (ADR 0007, #715),
       # apart from the very large evidence artifact, so that a person can open
-      # them. The ESP menus are written outside the run's folder.
+      # them.
       - name: Upload the small startup stage records
         if: always() && inputs.stage1 && steps.safe_logs.outcome == 'success'
         uses: actions/upload-artifact@v7.0.2
@@ -1296,7 +1287,7 @@ jobs:
             /tmp/evidence/*/stage1-linux.ppm
             /tmp/evidence/*/stage1-windows.png
             /tmp/evidence/*/stage1-windows.ppm
-            /tmp/evidence/stage1-esp-*-grub.cfg
+            /tmp/evidence/*/stage1-esp-*-grub.cfg
           retention-days: 90
           if-no-files-found: warn
 
