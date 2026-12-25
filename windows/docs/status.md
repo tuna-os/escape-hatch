@@ -324,8 +324,9 @@ refuses it for real users. The design is in
 - With Secure Boot off, the Phase 2 menu of a composefs system has one more
   entry, "(own kernel, experimental)" (#717). It starts the default deployment
   with its own kernel. It is now the default, with a fallback to the deployer
-  kernel after a failed try (unproven, VM run not run). After "Replace Windows"
-  the native entry is the default, with the installer's kernel. A manual VM test
+  kernel after a failed try. Run 51737720245 passed with the default (see below;
+  pictures not looked at). The fallback is unproven (VM run not run). After
+  "Replace Windows" the native entry is the default, with the installer's kernel. A manual VM test
   exists (`windows-e2e-own-kernel.yml`). Its runs up to 51674103839 tested a
   selected entry that was not the default. Its run 51558714042 proved the
   firmware seeding with the real VM image, and Secure Boot was off in Windows.
@@ -358,13 +359,18 @@ refuses it for real users. The design is in
   a title to an entry whose whole title is its first word. A choice by hand in
   the menu does not use the title. The test now also makes GRUB print the config
   file it read and the default it saw on the serial console. Run 51680274463 did
-  not print them, and no run has printed them yet (not run). The test also saves
-  the serial of a boot of the wrong kernel (not run). A run on `main` with the
-  fixed id has not passed yet, so the boot on `main` is unproven. The VM has no
-  NVIDIA GPU, so the pass says nothing about the NVIDIA driver. Still open: a
-  pass on `main`, the same with Secure Boot on (not run), the native entries
-  (not run) and the check on an NVIDIA PC (not run).
-- The default and the fallback are unproven (VM run not run). The entry records
+  not print them. The test also saves the serial of a boot of the wrong kernel
+  (not run).
+  Run 51737720245 (`main` at `83745647`) passed by its logs; pictures were not
+  looked at. In a hosted VM with `dakota:stable`, Windows said that Secure Boot
+  was off, before any second edit. GRUB highlighted the own-kernel entry as the
+  default and started it after its countdown. Kernel 7.3.9 of the image ran, the
+  module `dummy` loaded, the try was cleared, the menu went back to
+  `set default=0` and Windows returned. The serial log of this run does not have
+  the two GRUB lines that the test adds. The VM has no NVIDIA GPU, so the pass
+  says nothing about the NVIDIA driver. Still open: Secure Boot on (not run), the
+  native entries (not run) and the check on an NVIDIA PC (not run).
+- The fallback is unproven (unit tests only, no VM run). The entry records
   `wootc_own_try=<kernel copy>` in `EFI\wootc\grubenv` before it loads the
   kernel. The boot-time sync on a boot of that kernel clears it; the sync at
   shutdown does not. While it stays, the menu
