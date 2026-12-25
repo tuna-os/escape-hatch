@@ -1,7 +1,7 @@
 # ADR 0007 — A small startup stage for a small EFI system partition
 
 - **Date:** 2026-12-24
-- **Status:** Proposed. One VM boot through the stage is recorded; the rest is unproven. Slices (a), (b1), (b2.1) and (b2.2) of section 8 are implemented: the deployer build makes the small initramfs with its boot logic (`payload/deployer/stage1-init.sh`), CI reports its size, and `wootc-cfs-boot sync` can write menu entries that use it. Apart from the one boot below, the logic and the writer have only run in unit tests. The writer is off. Only the test-only deployer argument `wootc.stage1_sha256=` (b2.2, **implemented, unproven**) puts the image on the ESP and sets the writer's switch; nothing in the product passes it. The stage is **not offered to users**, because a stage boot loses CPU microcode (section 7). Run 51799757566 on `main` passed the opt-in E2E harness, and its records and both captures were opened ([VM run harness](#vm-run-harness-part-of-b2)). In that one VM, the installed Linux booted through the stage and Windows returned to its sign-in screen. Nothing else about a boot is proven. From slice (b2), uninstall handles the files on NTFS and the stage has keyboard drivers for its restart offer, both also **unproven**. Issue: [#715](https://github.com/tuna-os/escape-hatch/issues/715).
+- **Status:** Proposed. Slices (a), (b1), (b2.1) and (b2.2) of section 8 are implemented: the deployer build makes the small initramfs with its boot logic (`payload/deployer/stage1-init.sh`), CI reports its size, and `wootc-cfs-boot sync` can write menu entries that use it. The writer is off. Only the test-only deployer argument `wootc.stage1_sha256=` (b2.2) puts the image on the ESP and sets the writer's switch; nothing in the product passes it. The stage is **not offered to users**, because a stage boot loses CPU microcode (section 7). In one VM run of the opt-in E2E harness, run 51799757566 on `main`, a composefs Linux booted through the stage and Windows returned to its sign-in screen. That is **proven** for this one path; its records and both captures were opened ([VM run harness](#vm-run-harness-part-of-b2-implemented)). Everything else stays **unproven** or not run. From slice (b2), uninstall handles the files on NTFS and the stage has keyboard drivers for its restart offer, both also **unproven**. Issue: [#715](https://github.com/tuna-os/escape-hatch/issues/715).
 - **Scope:** Composefs images that boot through the signed GRUB chain, and the deployer. Out of scope: ostree images, whose initramfs the deployer builds anew, and the systemd-boot chain, which has its own files on the EFI system partition (ESP).
 
 Paths are relative to `windows/`. "Today" means the code on the date above.
@@ -120,7 +120,7 @@ Let `S` be the size of the small initramfs, **to be measured**. Let `W` be what 
 - The issue asks for a total of 25 to 35 MiB. That leaves at most 6 MiB for `S`. Whether storage drivers, `ntfs3` and the tools fit in that is not known.
 - This table is not a claim that a 100 or 200 MiB ESP is enough. Slice (a) gives the first number: the `build-deployer` CI job writes the compressed and unpacked size of `/out/stage1-initramfs.img` to its summary. No number is recorded here yet.
 - What that image holds or leaves out can change `S`.
-- **Test delivery, implemented, unproven.** With `wootc.stage1_sha256=` the deployer puts the image on the ESP (b2.2). The preflight sizes do not count it, so the test needs an ESP with room to spare.
+- **Test delivery, implemented.** With `wootc.stage1_sha256=` the deployer puts the image on the ESP (b2.2). Run 51799757566 booted through an image delivered this way; the failure and rollback paths are unproven. The preflight sizes do not count it, so the test needs an ESP with room to spare.
 - **Restart input, implemented, unproven.** For the restart offer of section 5, the image has the drivers for PS/2, USB HID (also Logitech receivers), Hyper-V and virtio keyboards. `/init` loads `i8042` and `atkbd` by name before it reads the command line; the udev triggers that find the volume load the others. A stop before udev starts has no USB or virtual keyboard, and a stop before that load (`/proc`, `/sys`, `/dev` or `/run` cannot be mounted) has no PS/2 keyboard either, unless the driver is built into the kernel; the person then holds the power button. No keyboard has been tried on a boot.
 - **CPU microcode, open.** The image has none. GRUB loads the image's initrd today, so the kernel applies microcode from it; the stage unpacks that archive too late for this. **Ruling:** while a stage boot loses that microcode, the stage must not become the default (slice (e)) and must not be offered to users. How to supply it, and its cost on the ESP, is not decided and must be measured.
 
@@ -130,38 +130,37 @@ Each slice is one pull request. Each is off by default until slice (e).
 
 | Slice | Work | Done when |
 |---|---|---|
-| (a), implemented | Build the small initramfs in the deployer build (`payload/deployer/Containerfile`, module `payload/deployer/stage1-module-setup.sh`). Only the test-only switch of (b2.2) uses it. | CI builds it, checks its required contents and reports its size. Section 7 has the number. |
-| (b1), implemented, unproven | The boot logic of the stage, inside the stage image (`payload/deployer/stage1-init.sh`, installed as `/init`). Only the test-only switch of (b2.2) uses it. | Unit tests pass with the outside commands stubbed (`tests/unit/stage1-init.bats`). Its success path booted in run 51799757566; its failures have not run in a VM. |
-| (b2.1), implemented, unproven, not enabled | The writer of the arguments above and of the files on NTFS, in `wootc-cfs-boot sync` (details below). | Unit tests pass (`tests/unit/stage1-menu.bats`). An entry with the arguments booted in run 51799757566; the menu itself was not saved. |
-| (b2.2), implemented, unproven, test-only | Delivery of the stage image, its ESP claim and the first-boot entries in the deployer (details below). Not offered to users. | Unit tests pass (`tests/unit/phase2-esp-rollback.bats`). The delivery ran in run 51799757566; no capture can show it. |
-| (b2), remaining | CPU microcode (section 7). The VM run: run 51799757566 showed the boot and the return (below). The changed or missing file case is not run, and the peak memory is not recorded. | In a VM with the normal 512 MiB ESP and Secure Boot on: Linux boots, Windows returns with a clean volume, and a changed or missing file stops with the message. The peak memory is recorded. |
+| (a), implemented | Build the small initramfs in the deployer build (`payload/deployer/Containerfile`, module `payload/deployer/stage1-module-setup.sh`). Only the test-only delivery (b2.2) uses it. | CI builds it, checks its required contents and reports its size. Section 7 has the number. |
+| (b1), implemented; the boot that succeeds is proven, the stops are unproven | The boot logic of the stage, inside the stage image (`payload/deployer/stage1-init.sh`, installed as `/init`). Only the test-only delivery (b2.2) uses it. | Unit tests pass with the outside commands stubbed (`tests/unit/stage1-init.bats`). It booted in run 51799757566; no stop has happened on a boot. |
+| (b2.1), implemented, not enabled; updates and rollback unproven | The writer of the arguments above and of the files on NTFS, in `wootc-cfs-boot sync` (details below). | Unit tests pass (`tests/unit/stage1-menu.bats`). An entry from the deployer booted in run 51799757566. |
+| (b2.2), implemented, test-only; failure and rollback unproven | Delivery of the stage image, its ESP claim and the first-boot entries in the deployer (details below). Not offered to users. | Unit tests pass (`tests/unit/phase2-esp-rollback.bats`). Its delivery booted in run 51799757566. |
+| (b2), remaining | CPU microcode (section 7). The VM run: run 51799757566 proves the boot and the clean return (below). The changed or missing file case and the peak memory are not run. (b2) stays open. | In a VM with the normal 512 MiB ESP and Secure Boot on: Linux boots, Windows returns with a clean volume, and a changed or missing file stops with the message. The peak memory is recorded. |
 | (c) | Phase 1 through the stage, behind the same switch. | In the same VM, the deployer completes an install, and a failed one can be tried again from Windows. |
 | (d) | The E2E with a 200 MiB ESP. | Install, boot, update, rollback and return to Windows pass in one recorded run, and its records were opened. |
 | (e) | Only after a stage boot applies CPU microcode (section 7): change the preflight sizes (`setupSignedChain`, `phase2Need`) and make the stage the default. | The preflight uses the measured sizes, a PC that is still too small gets the refusal, and the cases of section 6 have tests or are refused. |
 
-### VM run harness (part of b2)
+### VM run harness (part of b2), implemented
 
-`.github/workflows/windows-e2e-stage1.yml` is dispatch-only. Run 51799757566 on `main` passed with `stage1-boot` as a required result. Opened from its `stage1-records-*` artifact: `results.jsonl`, `stage1-boot.txt`, `stage1-sha256.txt`, `stage1-serial.txt`, and the captures `stage1-linux` and `stage1-windows` (both `.ppm`).
+`.github/workflows/windows-e2e-stage1.yml` is dispatch-only. Run 51799757566 on `main` finished with success, and its `stage1-records-*` artifact was opened:
 
-**Proven, in this one run** (records and a capture):
+| Record | What it shows |
+|---|---|
+| `results.jsonl` | `stage1-boot` and `windows-return` passed. The verdict is passed, with no failure and no missing assertion. |
+| `stage1-boot.txt` | The Linux command line has `wootc.stage1=1`, `wootc.stage.overlay=` and `wootc.stage.initrd=`. After the return, Secure Boot is `True` and `C:` is not dirty. |
+| `stage1-serial.txt` | The line `wootc: small startup stage (unproven)`, twice. There is no `STOPPED` or `did not start` line. The text "unproven" is what the stage prints. |
+| `stage1-sha256.txt` | The SHA-256 of the stage image that the run gave to the deployer. |
+| `stage1-linux.ppm` | The Bluefin desktop with its "Welcome to Bluefin" dialog. |
+| `stage1-windows.ppm` | The Windows sign-in screen of the test account, with "Your password has expired and must be changed." It does not show the Windows desktop. |
 
-- The installed Linux booted through the stage. Its command line has `wootc.stage.initrd=` and `wootc.stage.overlay=`, and the serial record has the stage's start line (twice) with no `STOPPED` and no `did not start`. The capture shows the Bluefin desktop with its welcome dialog.
-- Windows returned. `windows-return` passed, and the capture shows the Windows sign-in screen of the test user. It also says that this user's password has expired; no desktop is shown.
+The command line names an overlay of 59,755,008 bytes and an initramfs of 224,791,268 bytes. Each file name carries the same SHA-256 as its argument. The artifact holds **no ESP `grub.cfg` file**, so the menu entries were **not** compared with the command line. The workflow of that run read the menus from the disk image and discarded the errors, so the cause is not known. The harness now reads them from the returned Windows instead; that reading is **unproven** (unit tests only). The 512 MiB ESP is not in these records; it rests on the harness, which accepts no other size (below).
 
-**Recorded, but no capture can show it, so not called proven:**
-
-- Secure Boot was on (`secure_boot=True`) and `C:` was not dirty, both read in the returned Windows.
-- The command line names an overlay of 59,755,008 bytes and an initramfs of 224,791,268 bytes. Each file name carries the same SHA-256 as its argument. `stage1-sha256.txt` has the SHA-256 of the stage image given to the deployer.
-
-**Not checked:** that these hashes agree with the menu entry. The artifact of this run has no ESP `grub.cfg`. The workflow read the menus from the disk image and discarded the errors, so the cause is not known. The harness now reads them from the returned Windows instead; that reading is **unproven** (unit tests only).
-
-CPU microcode, the changed or missing file case, the peak memory, Phase 1 through the stage, and the install, boot, update and rollback with a 200 MiB ESP stay **unproven** or **not run**. The stage stays off and is not offered to users.
+**Proven** by this run (records and a capture): the boot through the stage, and the return to Windows. Secure Boot on and `C:` not dirty are recorded, but no capture can show them, so they are not called proven. **Not run or unproven:** the changed or missing file case, the peak memory (`wootc.stage.mem=` is the writer's estimate, not a measurement), CPU microcode, Phase 1 through the stage, the install, boot, update and rollback with a 200 MiB ESP, and uninstall on Windows. An earlier run, 51779015340, also finished with success, but its records were not opened.
 
 - **Switch.** `WOOTC_E2E_STAGE1=1` (`tests/e2e/lib/stage1.sh`). It accepts a composefs image on the signed-GRUB chain, installed by the script path, with Secure Boot on and the normal 512 MiB ESP. It refuses other combinations before the VM starts.
 - **Input.** `stage1-initramfs.img` comes from the same deployer build as the deployer pair. The run stages it in `C:\wootc\install` and passes its SHA-256 in `wootc.stage1_sha256=`.
 - **Pass.** The required assertion `stage1-boot`: the installed Linux has `wootc.stage.initrd=` and `wootc.stage.overlay=` on its command line, then Windows returns with Secure Boot on and `C:` not dirty.
 - **Records.** `stage1-boot.txt` (command line, Secure Boot, dirty state), `stage1-sha256.txt`, `stage1-serial.txt`, the whole serial log and the ESP `grub.cfg` files (`stage1-esp-<dir>-grub.cfg`). The menus are read from the returned Windows, so a run that does not get back to Windows keeps none of them. Screen captures of the Linux that booted through the stage (`stage1-linux`) and of the returned Windows (`stage1-windows`) are evidence only and never fail the run. The small files, without the whole serial log, and the captures are also in their own artifact, `stage1-records-*`, kept for 90 days.
-- **Not in this run.** The changed or missing file case and the peak memory. The rest of the "Done when" of (b2) stays open.
+- **Not in the harness.** The changed or missing file case and the peak memory. The rest of the "Done when" of (b2) stays open.
 
 ### Uninstall (part of b2), implemented, unproven
 

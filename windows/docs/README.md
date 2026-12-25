@@ -93,7 +93,7 @@ and plans are context, not current operating instructions.
   [composefs/kernel matching](adr/0004-composefs-kernel-module-matching.md),
   the [VM-first correction](adr/0004-restore-vm-first-product.md),
   [session-envelope unlock](adr/0005-session-envelope-unlock.md) (approval pending), and
-  the [small startup stage for a small ESP](adr/0007-small-esp-first-stage.md) (proposed; partly implemented, off by default; one VM boot recorded).
+  the [small startup stage for a small ESP](adr/0007-small-esp-first-stage.md) (proposed; partly implemented, off by default; one test-only boot path proven, the rest unproven).
 - [`specs/`](specs/) — detailed migration proposals.
   Read [enterprise migration](specs/enterprise-migration.md) and
   [migration extensions](specs/migration-extensions.md) as proposals unless an

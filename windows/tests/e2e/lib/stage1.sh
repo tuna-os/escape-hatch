@@ -1,8 +1,13 @@
 # shellcheck shell=bash
 # Source-only: WOOTC_E2E_STAGE1=1, the Phase 2 boot through the small startup
 # stage of ADR 0007 (#715). Run 51799757566 on main passed stage1-boot, and its
-# records and both captures were opened: ADR 0007, "VM run harness", says what
-# they show and what stays unproven. That run kept no ESP menu.
+# records and both captures were opened. PROVEN, for this path only: Linux
+# booted through the stage and Windows returned to its sign-in screen (expired
+# password). Secure Boot on and C: not dirty are recorded, and no capture can
+# show them. That run kept no ESP menu. ADR 0007, "VM run harness", has the
+# records.
+# NOT RUN: a changed or missing file, peak memory, CPU microcode, Phase 1
+# through the stage, a 200 MiB ESP, uninstall.
 #
 # The run extracts stage1-initramfs.img from the deployer build, stages it in
 # C:\wootc\install and gives the deployer its SHA-256 in
