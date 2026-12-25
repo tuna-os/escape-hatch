@@ -375,6 +375,21 @@ class Overlay(unittest.TestCase):
                 self.assertEqual(overlay.main(['native', 'ann']), code)
             self.assertEqual(json.loads(printed.getvalue()), out)
 
+    def test_prepare_with_a_game_id_adopts_only_that_game(self):
+        second = dict(self.record['games'][0], title='Hades Two')
+        self.record['games'].append(second)
+        (self.home / overlay.RECORD).write_text(json.dumps(self.record))
+        wanted = overlay.game_id(second)
+        account = overlay.account_for(self.home, None)
+        with mock.patch.dict(os.environ, {'WOOTC_HOST': str(self.host)}), \
+                mock.patch.object(overlay.pwd, 'getpwnam', return_value=account), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(overlay.main(['prepare', 'ann', wanted]), 0)
+            self.assertEqual(os.listdir(self.home / overlay.GAMES), [wanted])
+            # An id that is not in the list prepares nothing and says so by its exit code.
+            self.assertEqual(overlay.main(['prepare', 'ann', 'gone-0000000000']), 1)
+            self.assertEqual(os.listdir(self.home / overlay.GAMES), [wanted])
+
     def test_native_can_be_retried_after_fresh(self):
         entry, root = self.adopted_root()
         (root / 'upper/settings.ini').write_text('one')

@@ -217,7 +217,9 @@ goes for good.
   that was reset, that Windows changed or that has a damaged record. For a
   reset, stale or unreadable record, the message names the `umount`, `fresh`
   and `prepare` commands that the game needs. It also gives them for a game
-  that the button says it cannot reset. The engine looks again
+  that the button says it cannot reset. `prepare` names the one game, and the
+  commands apply only while Windows still has the game and it can run on Linux.
+  A folder name that is not a game-id never goes into a command. The engine looks again
   at each step before it deletes the partitions. After the bridge is off, a
   game can no longer be copied. The message then says so. The person can only
   delete the folder of the game to give it up. No E2E run and no real

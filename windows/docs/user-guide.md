@@ -227,10 +227,15 @@ The helpers cover these categories:
   Each user with prepared games must do this after signing in.
   **Copy to Linux** cannot copy every game, and a game that was reset has no
   button. For a game that Windows changed after you prepared it, or a game with
-  a damaged record, close the game and run these commands:
+  a damaged record, close the game and run these commands. Run them only if the
+  game is still installed in Windows and can run on Linux. If not, install it
+  again in Windows, or delete its folder to give it up.
   `sudo wootc-games-overlay umount <user>`, then
   `sudo wootc-games-overlay fresh <user> <game-id>`, then
-  `sudo wootc-games-overlay prepare <user>`. Then select **Copy to Linux**. The
+  `sudo wootc-games-overlay prepare <user> <game-id>`. Then select
+  **Copy to Linux**. Always give the game-id to `prepare`. Without it, `prepare`
+  also prepares every other game that can move, and each one must then be
+  copied. The
   game-id is the name of the game's folder in `~/.local/share/wootc/games`. For
   a game that you already reset, run only the `prepare` command. The reset does
   not use the changes that Linux made to the game. It keeps them in folders

@@ -7,6 +7,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 )
@@ -14,6 +16,10 @@ import (
 // rwGames is where wootc-games-overlay keeps the adopted games of a home,
 // one folder with a state.json for each game (#79).
 const rwGames = ".local/share/wootc/games"
+
+// gameID is IDENTIFIER of wootc_games_overlay.py. A user names the folders: no
+// other name may go into a command that the person pastes.
+var gameID = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 
 // noSuchPath reports that a path is not there: also when a parent of it is a
 // plain file. Any other error means "could not look".
@@ -92,7 +98,11 @@ func homeGamesOnWindows(home, user string, steps bool) []string {
 		title, status, native, err := gameState(filepath.Join(dir, "state.json"))
 		if err != nil {
 			if !noSuchPath(err) || deadLink(home, dir) { // without a state the game is not adopted
-				why := fmt.Sprintf("the game %q of %s cannot be checked (%v)", g.Name(), user, err)
+				cause := err.Error()
+				if !gameID.MatchString(g.Name()) {
+					cause = strconv.Quote(cause) // it holds the folder name
+				}
+				why := fmt.Sprintf("the game %q of %s cannot be checked (%s)", g.Name(), user, cause)
 				// A damaged record can be reset. A reset does not repair access or a link.
 				if steps && !noSuchPath(err) && !errors.Is(err, fs.ErrPermission) {
 					why += resetSteps("", user, g.Name())
@@ -107,9 +117,13 @@ func homeGamesOnWindows(home, user string, steps bool) []string {
 		// The person can delete native/, and a link there can point at the
 		// Windows drive: only a real folder counts.
 		if fi, err := os.Lstat(filepath.Join(dir, "native")); !native || err != nil || !fi.IsDir() {
-			why := fmt.Sprintf("%q (%s) of %s has no copy in Linux", title, g.Name(), user)
-			// Copy to Linux copies only a "ready" game.
-			if steps && !native && status != "ready" {
+			id := g.Name()
+			if !gameID.MatchString(id) {
+				id = strconv.Quote(id)
+			}
+			why := fmt.Sprintf("%q (%s) of %s has no copy in Linux", title, id, user)
+			// Copy to Linux copies only a "ready" game with a game-id.
+			if steps && (status != "ready" || !gameID.MatchString(g.Name())) {
 				why += resetSteps(status, user, g.Name())
 			}
 			out = append(out, why)
@@ -119,13 +133,19 @@ func homeGamesOnWindows(home, user string, steps bool) []string {
 }
 
 // resetSteps is what makes a game with this status ready for the copy again.
-// Your Games cannot do it (#79): a reset game has no button there at all.
+// Your Games cannot do it (#79): a reset game has no button there at all. The
+// commands work only while the game is still in the list of Windows games.
 func resetSteps(status, user, id string) string {
+	if !gameID.MatchString(id) {
+		return " (its folder name is not a game-id, so it cannot be copied: move the folder out of ~/" + rwGames +
+			", or delete it to give the game up)"
+	}
 	reset := ""
 	if status != "fresh" { // "fresh": already reset
 		reset = fmt.Sprintf("`sudo wootc-games-overlay umount %s`, then `sudo wootc-games-overlay fresh %s %s`, then ", user, user, id)
 	}
-	return fmt.Sprintf(" (first run %s`sudo wootc-games-overlay prepare %s`, then press Copy to Linux in Your Games)", reset, user)
+	return fmt.Sprintf(" (if Windows still has this game and it can run on Linux, run %s`sudo wootc-games-overlay prepare %s %s`, "+
+		"then press Copy to Linux in Your Games; if not, install it again in Windows or delete its folder)", reset, user, id)
 }
 
 func gameState(path string) (title, status string, native bool, err error) {
@@ -166,8 +186,9 @@ func (r *removeWindows) gamesReason(driveOpen bool) string {
 			"Windows stays on the disk. To continue, " + giveUp
 	}
 	return why + "; close the games and launchers, sign in as each user named here, open Your Games and press Copy to Linux, or " + giveUp +
-		". If Your Games says that it cannot reset or repair a game, run `sudo wootc-games-overlay umount <user>`, " +
-		"`sudo wootc-games-overlay fresh <user> <game-id>` and `sudo wootc-games-overlay prepare <user>`, " +
+		". If Your Games says that it cannot reset or repair a game, and Windows still has that game, run " +
+		"`sudo wootc-games-overlay umount <user>`, `sudo wootc-games-overlay fresh <user> <game-id>` and " +
+		"`sudo wootc-games-overlay prepare <user> <game-id>`, " +
 		"then press Copy to Linux again; the game-id is in brackets after the title"
 }
 

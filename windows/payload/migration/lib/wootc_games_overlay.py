@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Per-game overlay and prefix (stage 3 of issue #79).
 
-    wootc_games_overlay.py prepare|mount|umount <linux-user>
+    wootc_games_overlay.py prepare <linux-user> [<game-id>]
+    wootc_games_overlay.py mount|umount <linux-user>
     wootc_games_overlay.py fresh <linux-user> <game-id>
     wootc_games_overlay.py native|copy <linux-user>
     wootc_games_overlay.py mount-all|umount-all
@@ -376,11 +377,11 @@ def mount(home_path, host, account=None, mounter=system_mount, mounted=is_mounte
                     continue
                 if state.get('status') not in ('ready', 'stale'):  # set aside with fresh
                     say(f'{identifier} was not mounted: it is not prepared. '
-                        f'Run wootc-games-overlay prepare {account.pw_name}')
+                        f'Run wootc-games-overlay prepare {account.pw_name} {identifier}')
                     continue
                 if state['status'] == 'stale' or fingerprint(lower) != state.get('version'):
                     say(f'{identifier} was not mounted: Windows changed the game. Run wootc-games-overlay '
-                        f'fresh {account.pw_name} {identifier}, then wootc-games-overlay prepare {account.pw_name}')
+                        f'fresh {account.pw_name} {identifier}, then wootc-games-overlay prepare {account.pw_name} {identifier}')
                     continue
                 with contextlib.ExitStack() as stack:
                     base = stack.enter_context(home.directory(root, create=False))
@@ -830,16 +831,20 @@ def main(argv):
         emit(json.dumps(out), sys.stdout)
         return 1 if out['failed'] else 0
     if len(argv) < 2 or argv[0] not in ('prepare', 'mount', 'umount', 'fresh', 'native', 'copy') or \
-            (argv[0] == 'fresh') != (len(argv) == 3) or len(argv) > 3:
-        print('usage: wootc-games-overlay prepare|mount|umount|native|copy <linux-user> | fresh <linux-user> <game-id>'
-              ' | mount-all | umount-all\n'
+            len(argv) > 3 or \
+            (argv[0] != 'prepare' and (argv[0] == 'fresh') != (len(argv) == 3)):
+        print('usage: wootc-games-overlay mount|umount|native|copy <linux-user> | prepare <linux-user> [<game-id>]'
+              ' | fresh <linux-user> <game-id> | mount-all | umount-all\n'
               '       mount, umount, native, copy, mount-all and umount-all need root',
               file=sys.stderr)
         return 2
     account = pwd.getpwnam(argv[1])
     home = account.pw_dir
     if argv[0] == 'prepare':
-        out = prepare(home, host, argv[1], account)
+        only = argv[2] if len(argv) == 3 else None
+        out = prepare(home, host, argv[1], account, only)
+        if only is not None and not (out['games'] or out['skipped'] or out['failed']):
+            out['failed'].append({'id': only, 'error': 'the game is not in the list of Windows games'})
     elif argv[0] == 'mount':
         out = {'mounted': mount(home, host, account)}
     elif argv[0] == 'native':
@@ -853,7 +858,8 @@ def main(argv):
         out = {'unmounted': umount(home, account)}
     else:
         fresh(home, host, argv[2], account)
-        out = {'fresh': argv[2], 'note': 'Run prepare to adopt the current version.'}
+        out = {'fresh': argv[2],
+               'note': f'Run prepare {argv[1]} {argv[2]} to adopt the current version.'}
     emit(json.dumps(out), sys.stdout)
     # A caller must not read "some games have no copy" as success.
     return 1 if out.get('failed') or out.get('no-space') or out.get('manifest-failed') else 0
