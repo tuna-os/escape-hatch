@@ -48,8 +48,10 @@
 # or unknown, and none for the native system. Run 51674103839 booted it as a
 # selected, non-default entry. It has not been run on an NVIDIA PC.
 #
-# That entry is also the default (UNPROVEN, VM run "not run"), except after
-# "Replace Windows" (the native entry is) and on a pending move (entry 0).
+# That entry is also the default, except after "Replace Windows" (the native
+# entry is) and on a pending move (entry 0). Run 51737720245 (main at 83745647)
+# passed with it as the default, by its logs; pictures were not looked at. The
+# fallback below is UNPROVEN (unit tests only, no VM run).
 # Fallback, in EFI/wootc/grubenv: the entry records wootc_own_try=<kernel
 # copy> before it loads the kernel. A sync on a boot of that very kernel
 # (/proc/cmdline) clears it, but not the sync at shutdown. While it is there

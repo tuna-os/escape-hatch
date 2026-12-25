@@ -94,8 +94,8 @@ boot menu. The menu waits 5 seconds. Choose that entry at every start.
 
 The own-kernel entry is missing if the EFI partition has too little space. This
 entry is experimental. It started the image's own kernel in a test VM with
-Secure Boot off, when selected. The automatic start and the fallback have not
-run in a test. No one has tested it on an NVIDIA PC, so we do not know if the
+Secure Boot off, also as the automatic start. The fallback has not run in a
+test. No one has tested it on an NVIDIA PC, so we do not know if the
 NVIDIA driver works with it. Do not turn off Secure Boot for this
 entry.
 

@@ -193,13 +193,18 @@ value, and an entry without `--id` has its title as its id. So that value
 selects the entry `Bluefin`. The fixed id does not depend on the title. A choice
 by hand in the menu does not use the title.
 
-A run on `main` with the fixed id has not passed yet, so the boot on `main` is
-unproven. Still open: a pass on `main`, Secure Boot on (not run), the native
-entries (not run) and the check on an NVIDIA PC (not run).
+Run 51737720245 (`main` at `83745647`, `dakota:stable`) passed by its logs;
+pictures were not looked at. `Confirm-SecureBootUEFI` returned `False` before any
+second edit. GRUB highlighted `*Bluefin (own kernel, experimental)` and started
+it after its countdown, so this run used the default. Kernel 7.3.9 of the image
+ran, the module `dummy` loaded, the try was cleared, the menu went back to
+`set default=0` and Windows returned. The serial log does not have the two GRUB
+lines that the harness adds.
 
-Run 51674103839 proved only the selected, non-default entry. The own kernel as
-the default, and its fallback, are unproven (VM run not run). The steps below
-describe the check of the default. The fallback has unit tests only. The check
+Still open: Secure Boot on (not run), the native entries (not run) and the check
+on an NVIDIA PC (not run). Run 51674103839 passed only with the selected,
+non-default entry. The steps below describe the check of the default. The
+fallback has unit tests only (no VM run). The check
 does not look at the desktop of the own kernel, and the fallback does not either:
 a boot-time sync that ran is a good boot.
 

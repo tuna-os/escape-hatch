@@ -64,7 +64,7 @@ When Secure Boot is off, a sync of the Phase 2 system adds one more entry: `<tit
 It starts the default deployment with that deployment's own kernel.
 The options and the initrds are the same as in the normal entry.
 
-- The normal entries do not change. The entry is the default, except after "Replace Windows" (the native entry is) and on a pending move (entry 0). The default and the fallback are unproven (VM run not run).
+- The normal entries do not change. The entry is the default, except after "Replace Windows" (the native entry is) and on a pending move (entry 0). VM run 51737720245 passed with the default (see below; pictures not looked at). The fallback is unproven (unit tests only, no VM run).
 - Before the entry loads the kernel, it records `wootc_own_try=<kernel copy>` in `EFI/wootc/grubenv`. `wootc-cfs-boot sync` on a boot of that kernel (`/proc/cmdline`) clears it. The sync at shutdown does not clear it, because a start that hung can shut down cleanly.
 - While the record names the current kernel copy, the menu starts entry 0, the deployer kernel. An update or a rollback to another kernel gets one new try.
 - If `grubenv` cannot be created, or GRUB cannot write it, entry 0 stays the default.
@@ -91,4 +91,5 @@ The result of run 51644592873, which has both steps, is not recorded here.
 Run 51646815457 selected the entry by its title, and the check still did not get the image's own kernel.
 Run 51674103839 passed: in a hosted VM with Secure Boot off, the entry, selected by the id `wootc-own-kernel`, booted the image's own kernel.
 The pass fits the title as the cause of that failure, but the cause was not confirmed.
+Run 51737720245 (`main` at `83745647`) passed by its logs; pictures were not looked at. Secure Boot was off, GRUB started the own-kernel entry as the default, one module of the image's kernel loaded, the try was cleared and Windows returned.
 The VM has no NVIDIA GPU. Still open: a check on an NVIDIA PC (not run) and a start of the image's own kernel with Secure Boot on (not run).
