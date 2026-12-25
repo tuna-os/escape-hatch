@@ -67,7 +67,25 @@ drive() {
         deadline_in() { echo 3; }
         T=0; past_deadline() { T=$((T + 1)); [ "$T" -gt "$1" ]; }
         sleep() { :; }
-        snapshot_serial() { printf "%s\n" "${SERIAL-Kernel panic - not syncing}" > "$PTY"; }
+        # The serial grows: an earlier boot, then this one once Windows restarted.
+        # SERIAL is "stale", "empty", or the text that the serial holds.
+        snapshot_serial() {
+            case "${SERIAL-ok}" in
+                stale) return 1 ;;
+                ok|empty) ;;
+                *) printf "%s\n" "$SERIAL" > "$PTY"; return 0 ;;
+            esac
+            {
+                echo "earlier boot: Command line: OLD-BOOT"
+                ! grep -qx windows-reboot "$CALLS" || [ "${SERIAL-ok}" = empty ] || {
+                    echo "BdsDxe: starting Boot0001"
+                    printf "\033[0mGRUB-SAYS error: no such file\r\n"
+                    echo "[    0.000000] Command line: $CMDLINE"
+                    for n in $(seq 1 200); do echo "later line $n"; done
+                    echo "Kernel panic - not syncing"
+                }
+            } > "$PTY"
+        }
         list_esp() {
             local rel
             for rel in EFI/fedora/grub.cfg EFI/redhat/grub.cfg EFI/wootc/grub.cfg; do
@@ -82,7 +100,7 @@ drive() {
         qga_powershell() {
             local rel data
             case "$1" in
-                *WriteAllBytes*)
+                *FileStream*"Flush(\$true)"*)
                     rel=$(grep -oE "EFI/[a-z]+/grub\.cfg" <<<"$1" | head -1)
                     data=$(sed -n "s/.*FromBase64String(\"\([^\"]*\)\").*/\1/p" <<<"$1")
                     rec "write $rel"
@@ -152,6 +170,8 @@ defaults_are_zero() {
     grep -qx 'linux-reboot' "$CALLS"
     # What GRUB read on that boot selected the entry by its fixed id.
     grep -qxF "set default=wootc-own-kernel" "$ARTIFACT_DIR/booted.cfg"
+    [ "$(grep -c 'wootc\.e2e_menu=own' "$ARTIFACT_DIR/booted.cfg")" = 1 ]
+    [ ! -e "$ARTIFACT_DIR/own-kernel-serial-boot.txt" ]
     defaults_are_zero
     absent -q '^write EFI/redhat' "$CALLS"
 }
@@ -160,13 +180,86 @@ defaults_are_zero() {
     menu > "$BATS_TEST_TMPDIR/in.cfg"
     python3 "$CHECK" select "$BATS_TEST_TMPDIR/in.cfg" "$BATS_TEST_TMPDIR/out.cfg" own
     run diff "$BATS_TEST_TMPDIR/in.cfg" "$BATS_TEST_TMPDIR/out.cfg"
-    [ "$(grep -c '^[<>]' <<<"$output")" = 2 ]
+    # Two changed lines: the default, and the marker on the normal entry.
+    [ "$(grep -c '^>' <<<"$output")" = 2 ]
+    [ "$(grep -c '^<' <<<"$output")" = 2 ]
     [[ "$output" == *"> set default=wootc-own-kernel"* ]]
     absent -q $'\r' "$BATS_TEST_TMPDIR/out.cfg"
     [ "$(head -c 7 "$BATS_TEST_TMPDIR/out.cfg")" = '# wootc' ]
     # And back again, byte for byte.
     python3 "$CHECK" select "$BATS_TEST_TMPDIR/out.cfg" "$BATS_TEST_TMPDIR/back.cfg" 0
     cmp "$BATS_TEST_TMPDIR/in.cfg" "$BATS_TEST_TMPDIR/back.cfg"
+}
+
+@test "the marker goes only on the linux line of the first menu entry" {
+    menu > "$BATS_TEST_TMPDIR/in.cfg"
+    python3 "$CHECK" select "$BATS_TEST_TMPDIR/in.cfg" "$BATS_TEST_TMPDIR/out.cfg" own
+    [ "$(grep -c 'wootc\.e2e_menu=own' "$BATS_TEST_TMPDIR/out.cfg")" = 1 ]
+    grep -q '^    linux /EFI/wootc/deployer-vmlinuz .* wootc\.e2e_menu=own$' "$BATS_TEST_TMPDIR/out.cfg"
+    # A second select does not add a second marker.
+    python3 "$CHECK" select "$BATS_TEST_TMPDIR/out.cfg" "$BATS_TEST_TMPDIR/again.cfg" own
+    cmp "$BATS_TEST_TMPDIR/out.cfg" "$BATS_TEST_TMPDIR/again.cfg"
+}
+
+# first_problem <cmdline>: the first line "boot" prints; the check must fail.
+first_problem() {
+    printf 'cmdline=%s\nrelease=7.9.1\nmodules_dir=present\nEND\n' "$1" > "$BATS_TEST_TMPDIR/facts"
+    run python3 "$CHECK" boot "$BATS_TEST_TMPDIR/facts"
+    [ "$status" -eq 3 ]
+    printf '%s\n' "${lines[0]}"
+}
+
+@test "a wrong kernel says whether GRUB read the edited menu" {
+    local normal='BOOT_IMAGE=(hd0,gpt1)/EFI/wootc/deployer-vmlinuz root=UUID=1' read unread
+    read=$(first_problem "$normal wootc.e2e_menu=own")
+    unread=$(first_problem "$normal")
+    [[ "$read" == *"GRUB read the edited menu"*deployer-vmlinuz* ]]
+    [[ "$unread" == *"GRUB did not read the edited menu"*deployer-vmlinuz* ]]
+}
+
+@test "a boot of the wrong kernel saves what GRUB printed on that boot" {
+    local saved="$ARTIFACT_DIR/own-kernel-serial-boot.txt"
+    CMDLINE='BOOT_IMAGE=(hd0,gpt1)/EFI/wootc/deployer-vmlinuz root=UUID=1' drive linux
+    grep -q 'GRUB-SAYS' "$saved"
+    grep -q 'Command line: BOOT_IMAGE' "$saved"
+    [[ "$output" == *"GRUB-SAYS"* ]]
+    absent -qE 'OLD-BOOT|later line 200|Kernel panic' "$saved"
+    [ "$(stat -c%s "$saved")" -le 65536 ]
+}
+
+@test "a stale or empty serial copy is said, and does not change the verdict" {
+    for serial in stale empty; do
+        : > "$CALLS"
+        menu > "$ESP/EFI/fedora/grub.cfg"
+        menu > "$ESP/EFI/wootc/grub.cfg"
+        SERIAL="$serial" CMDLINE='BOOT_IMAGE=/EFI/wootc/deployer-vmlinuz' drive linux
+        grep -qi "$serial" "$ARTIFACT_DIR/own-kernel-serial-boot.txt"
+        [ "$(grep -c '^product_fail' "$CALLS")" = 1 ]
+        absent -q '^infra_fail' "$CALLS"
+    done
+}
+
+@test "the hosted run annotates a failed boot check once, and not a passed one" {
+    local script="$BATS_TEST_TMPDIR/step.sh" evidence="$BATS_TEST_TMPDIR/evidence"
+    python3 - "$WORKFLOWS/windows-e2e-hosted.yml" "$evidence" > "$script" <<'PY'
+import sys, textwrap
+step = open(sys.argv[1]).read().split('- name: Show why the own-kernel boot check failed\n', 1)[1]
+body = step.split('run: |\n', 1)[1].split('\n\n', 1)[0]
+print(textwrap.dedent(body).replace('/tmp/evidence', sys.argv[2]))
+PY
+    mkdir -p "$evidence/r1"
+    echo run_id=r1 > "$evidence/run-e2e.current"
+    annotate() {
+        printf 'cmdline=%s\nrelease=7%%9\nmodules_dir=present\nEND\n' "$1" > "$evidence/r1/own-kernel-boot.txt"
+        cd "$REPO_ROOT" && GITHUB_STEP_SUMMARY="$BATS_TEST_TMPDIR/summary" run bash -eo pipefail "$script"
+    }
+    annotate 'BOOT_IMAGE=/EFI/wootc/deployer-vmlinuz'
+    [ "$status" -eq 0 ]
+    [ "${#lines[@]}" = 1 ]
+    [[ "$output" == '::error title='*'deployer-vmlinuz%0Arelease=7%259%0A'*'GRUB did not read'* ]]
+    annotate "$OWN_CMDLINE"
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
 }
 
 @test "a missing, a second, or an already-default entry fails before anything is written" {
@@ -778,10 +871,12 @@ installed_vm() {
     local step path
     step=$(sed -n '/- name: Upload the own-kernel boot logs/,/if-no-files-found/p' "$WORKFLOWS/windows-e2e-hosted.yml")
     grep -qF "if: always() && inputs.own_kernel && steps.safe_logs.outcome == 'success'" <<<"$step"
-    grep -qF "name: own-kernel-logs-\${{ inputs.case_name || 'run' }}-\${{ github.run_id }}" <<<"$step"
-    for path in '/tmp/evidence/*/own-kernel-*' /tmp/evidence/qemu-serial.log \
+    grep -qF "name: own-kernel-logs-\${{ inputs.case_name || 'run' }}-\${{ github.run_id }}-\${{ github.run_attempt }}" <<<"$step"
+    for path in '/tmp/evidence/*/own-kernel-*' '/tmp/evidence/*/results.jsonl' /tmp/evidence/qemu-serial.log \
                 /tmp/evidence/run-e2e-console.log /tmp/evidence/failure-ledger.txt; do
         grep -qxE " +$(sed 's/[*.]/\\&/g' <<<"$path")" <<<"$step"
     done
+    # One upload of these records: a second one would store the same logs twice.
+    [ "$(grep -cF '/tmp/evidence/*/own-kernel-*' "$WORKFLOWS/windows-e2e-hosted.yml")" = 1 ]
     grep -qF 'retention-days: 14' <<<"$step"
 }
