@@ -163,9 +163,13 @@ Boot off, and turns Secure Boot off again after the install if it is still on.
 Run 51630944388 (`main` at `8d7c5494`) had the second step and no template
 mount. It got past the Secure Boot check after a full install. Then the
 own-kernel boot check failed: `the kernel file is 'deployer-vmlinuz', not the
-image's own (bootc_composefs-*-vmlinuz)`. The cause is not known. Run
-51644592873 (`main` at `b200b5cb`) has both steps. Its result is not recorded
-here.
+image's own (bootc_composefs-*-vmlinuz)`.
+
+Run 51644592873 (`main` at `b200b5cb`, `dakota:stable`) has both steps. It got
+past the Secure Boot check after a full Windows install, and the menu had the
+own-kernel entry. But the Linux that booted ran `EFI/wootc/deployer-vmlinuz`
+too. It is not recorded which step turned Secure Boot off. This run did not
+prove the boot of the own-kernel entry, and the cause of its failure is unknown.
 
 Run 51646815457 failed: the harness selected the entry, and the check still did
 not get the image's own kernel. One possible cause: the harness named the entry
@@ -213,13 +217,18 @@ a sync that ran is a good boot.
   look for the cause.
 - That Linux must run the kernel file of the image, have its module folder,
   and load one module that was not loaded.
+- If another kernel booted, `own-kernel-serial-boot.txt` has the serial of that boot, with what GRUB
+  and the firmware printed before the kernel. It says if the serial copy is
+  stale or empty.
 - `wootc-esp-sync` must then say that it cleared the try of that kernel, and
   `EFI/wootc/grubenv` must have no `wootc_own_try`. The first default line of
   the menu must be `set default=0`, and Windows must return. The required result
   is `own-kernel-boot`.
 - The records are the `own-kernel-*` files in the run's artifact directory.
-  In CI, the small artifact `own-kernel-logs-<case>-<run id>` has them, with
-  the serial log, the console log and the failure ledger.
+  In CI, read them in the small artifact
+  `own-kernel-logs-<case>-<run id>-<attempt>`. It also has `results.jsonl`, the
+  serial log, the console log and the failure ledger. A failed boot check also
+  gives one error annotation.
 - The knob does not work with a `db` cell, BitLocker, `--offline`,
   `--replace-windows`, `--msix-package`, `--engine-install`, `--phase3`,
   `--mok-miss-first`, `--small-esp-refusal` (it needs a 200 MiB ESP), a recovery

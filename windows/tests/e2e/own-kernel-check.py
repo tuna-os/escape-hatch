@@ -16,7 +16,9 @@ makes it the default; the first default line stays entry 0 (the fallback).
 grubenv of the observation (line "ENV <base64>") has no try on record.
 "default": the first default line of each menu is entry 0.
 "boot": what the booted Linux printed about itself (key=value lines) shows
-the image's own kernel, its module tree and a module that loaded.
+the image's own kernel, its module tree and a module that loaded. For another
+kernel, the first problem says by that argument whether GRUB read the edited
+menu.
 Exit 0 passes; exit 3 prints each violated claim; exit 4 ("boot") means that
 only the module claim could not be tested; exit 2 is a usage error.
 """
