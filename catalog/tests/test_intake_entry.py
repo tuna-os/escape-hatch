@@ -323,6 +323,20 @@ def test_icefish_cosmic_is_held_out_while_the_probe_finds_no_kernel():
     assert keys(out) == []
 
 
+def test_brussels_is_held_out_while_its_kernel_is_unsigned():
+    skip = json.loads((ROOT / "intake-skip.json").read_text())
+    key = "tuna-os/brussels"
+    item = skip["skip"][key]
+    assert "unsigned" in item["reason"].lower()
+    assert "secure boot" in item["reason"].lower()
+    assert item["evidence"] == "https://github.com/tuna-os/escape-hatch/actions/runs/51808108555"
+    assert item["recheck"] == "2027-03-25"
+    entry = bootables_entry("tuna-os", "brussels", "ghcr.io/tuna-os/brussels:latest")
+    out = run_select([entry], skip)
+    assert codes(out)[key] == "skip-list"
+    assert keys(out) == []
+
+
 # --- gate --------------------------------------------------------------------
 
 PROBE = {"imageRef": "ghcr.io/astrovm/amyos:fedora", "offerable": True, "reason": "ok", "backend": "ostree",
