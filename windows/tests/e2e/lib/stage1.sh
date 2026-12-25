@@ -23,7 +23,8 @@
 # the file was restored.
 #
 # Callers provide the result API, qga_call, qga_powershell, qga_wait_down,
-# qga_wait_windows, qga_linux_probe, guest_wootc_root_wait, snapshot_serial,
+# qga_wait_windows, qga_linux_probe, qga_windows_probe, guest_wootc_root_wait,
+# snapshot_serial,
 # deadline_in, past_deadline,
 # own_kernel_secure_boot_state, engine_install_esp_ps,
 # engine_install_esp_release_ps, IMAGE_REF, REPO_ROOT, ARTIFACT_DIR and PTY.
@@ -165,42 +166,75 @@ $stream.Close()
 "{0} {1}" -f (Get-Item -LiteralPath $path).Length, (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLower()' | tr -d '\r'
 }
 
-# Boot Linux once more with the changed file. Sets STAGE1_STOP to the stage's
-# STOPPED line from the serial of this boot only, or to nothing, and
-# STAGE1_SAW_LINUX when a Linux agent answered instead.
+# stage1_scan_serial <mark> <expected> — takes a fresh copy of the serial log
+# and reads what follows <mark>. Sets STAGE1_STOP to <expected> when that text
+# is anywhere there, else to the last STOPPED line. Sets STAGE1_SERIAL_READ to
+# false when the copy failed. Returns 0 when the answer is final: the expected
+# text, or a STOPPED line that the stage's next line shows to be complete. The
+# log is copied while it is written, and the console and kernel log copies of a
+# line can mix.
+stage1_scan_serial() {
+    local log
+    STAGE1_SERIAL_READ=true
+    snapshot_serial || STAGE1_SERIAL_READ=false
+    log=$(tail -c +"$(($1 + 1))" "$PTY" 2>/dev/null |
+        LC_ALL=C sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' | LC_ALL=C tr '\r' '\n' |
+        LC_ALL=C tr -cd '\11\12\40-\176') || true
+    if grep -qF -- "$2" <<< "$log"; then
+        STAGE1_STOP="$2"
+        return 0
+    fi
+    STAGE1_STOP=$(grep -oE 'wootc: STOPPED: .*' <<< "$log" | tail -n 1) || true
+    [ -n "$STAGE1_STOP" ] && grep -qF 'wootc: Linux did not start' <<< "$log"
+}
+
+# stage1_boot_changed <bcd-guid> <expected> — boot Linux once more with the
+# changed file. Sets STAGE1_STOP and STAGE1_SERIAL_READ from the serial of this
+# boot only, and STAGE1_SEEN to what was identified: linux or windows (their
+# agent answered), stop (the stage's STOPPED line), or nothing. Returns
+# non-zero when no boot could be made and watched.
 stage1_boot_changed() {
-    local guid="$1" mark deadline
-    STAGE1_STOP="" STAGE1_SAW_LINUX=false
+    local guid="$1" expected="$2" mark deadline
+    STAGE1_STOP="" STAGE1_SEEN=nothing STAGE1_SERIAL_READ=true
     qga_powershell "bcdedit --% /set {fwbootmgr} bootsequence $guid /addfirst" >/dev/null 2>&1 || true
     if ! qga_powershell "bcdedit --% /enum {fwbootmgr}" 2>/dev/null | tr -d '\r' | grep -qiF "$guid"; then
         infra_fail "Changed file: BCD bootsequence was not set to $guid"
         return 1
     fi
-    snapshot_serial || true
+    # A stale copy would give the mark of an earlier boot.
+    if ! snapshot_serial; then
+        infra_fail "Changed file: the serial log could not be read before the reboot"
+        return 1
+    fi
     mark=$(wc -c < "$PTY" 2>/dev/null || echo 0)
     qga_powershell 'cmd.exe /c "shutdown.exe /a >NUL 2>&1 & shutdown.exe /r /t 1 /f >NUL 2>&1"' >/dev/null 2>&1 || true
     qga_wait_down "the boot with a changed file" 300 || return 1
     deadline=$(deadline_in 600)
     while ! past_deadline "$deadline"; do
-        snapshot_serial || true
-        STAGE1_STOP=$(tail -c +"$((mark + 1))" "$PTY" | LC_ALL=C tr '\r' '\n' |
-            LC_ALL=C tr -cd '\11\12\40-\176' | grep -aoE 'wootc: STOPPED: .*' | head -n 1 || true)
-        [ -z "$STAGE1_STOP" ] || return 0
-        if qga_linux_probe; then STAGE1_SAW_LINUX=true; return 0; fi
+        if stage1_scan_serial "$mark" "$expected"; then STAGE1_SEEN=stop; return 0; fi
+        if qga_linux_probe; then STAGE1_SEEN=linux; return 0; fi
+        if qga_windows_probe; then
+            # A line can have arrived since the copy above.
+            stage1_scan_serial "$mark" "$expected" || true
+            STAGE1_SEEN=windows
+            return 0
+        fi
         sleep 5
     done
+    [ -z "$STAGE1_STOP" ] || STAGE1_SEEN=stop
 }
 
 # stage1_changed_file_check <bcd-guid> <reset-command> — only after stage1-boot
 # passed, with Windows up. One byte of the staged initramfs changes, its size
 # does not; the stage must stop and name the file. The stage waits for Enter on
-# the serial console, which the harness cannot type on, so it resets the VM.
-# Records stage1-changed-file. Returns non-zero only when Windows did not come
-# back.
+# the serial console, which the harness cannot type on, so it resets the VM,
+# but only after it saw a STOPPED line: a reset without one could cut the power
+# of a running Windows. Records stage1-changed-file. Returns non-zero only when
+# Windows did not come back.
 stage1_changed_file_check() {
     local guid="$1" reset="$2" record="$ARTIFACT_DIR/stage1-changed-file.txt"
     local re='wootc\.stage\.initrd=(/wootc/stage/initrd-([0-9a-f]{64})\.img),'
-    local path sum root file size byte sha offset changed restored dirty expected booted=false
+    local path sum root file size byte sha offset changed restored dirty expected stopped=false
     [ "${STAGE1_BOOT_PASSED:-false}" = true ] || return 0
     step "Small startup stage: a changed file must stop the boot..."
     if ! [[ "${STAGE1_CMDLINE:-}" =~ $re ]]; then
@@ -227,20 +261,30 @@ stage1_changed_file_check() {
     echo "changed_sha256=$changed" >> "$record"
 
     expected="wootc: STOPPED: $path has the wrong SHA-256"
-    STAGE1_STOP="" STAGE1_SAW_LINUX=false
     if [ "$size" != "$((offset * 2))" ] && [ "$size" != "$((offset * 2 + 1))" ] ||
         [ -z "$changed" ] || [ "$changed" = "$sum" ]; then
         infra_fail "Changed file: the byte of $file was not changed with its size kept"
-    elif stage1_boot_changed "$guid"; then
-        booted=true
-        echo "serial=$STAGE1_STOP" >> "$record"
-        if [ -n "$STAGE1_STOP" ]; then
-            "$reset" || true
-        elif [ "$STAGE1_SAW_LINUX" = true ]; then
-            WOOTC_QGA_CALL_TIMEOUT=5 qga_call exec /bin/sh -c 'systemctl reboot || systemctl reboot -ff' 2>/dev/null || true
+    elif stage1_boot_changed "$guid" "$expected"; then
+        printf 'seen=%s\nserial=%s\n' "$STAGE1_SEEN" "$STAGE1_STOP" >> "$record"
+        # A failed boot is recorded now: the return to Windows can still fail.
+        if [ "$STAGE1_SEEN" = linux ]; then
+            product_fail "Changed file: Linux booted with a changed initramfs"
+        elif [ "$STAGE1_STOP" = "$expected" ]; then
+            stopped=true
+        elif [ "$STAGE1_SEEN" = windows ] && [ -z "$STAGE1_STOP" ]; then
+            product_fail "Changed file: the boot through the stage did not happen: Windows answered after the one-shot reboot"
+        elif [ "$STAGE1_SERIAL_READ" != true ]; then
+            infra_fail "Changed file: the serial console could not be read"
         else
-            "$reset" || true
+            product_fail "Changed file: no '$expected' on the serial console (got '${STAGE1_STOP:-<no STOPPED line>}')"
         fi
+        case "$STAGE1_SEEN" in
+            stop) "$reset" || true ;;
+            linux) WOOTC_QGA_CALL_TIMEOUT=5 qga_call exec /bin/sh -c 'systemctl reboot || systemctl reboot -ff' 2>/dev/null || true ;;
+            windows) ;;
+            # Nothing says what runs, so no reset and no wait for Windows.
+            *) return 1 ;;
+        esac
         qga_wait_windows 600 || return 1
     fi
 
@@ -249,14 +293,10 @@ stage1_changed_file_check() {
     read -r size restored < <(stage1_file_write "$file" "$offset" "$byte") || true
     echo "restored_sha256=$restored" >> "$record"
     [ "$restored" = "$sum" ] || infra_fail "Changed file: $file was not restored"
-    # The failure that stopped the boot from being made is already recorded.
-    [ "$booted" = true ] || return 0
+    # Any other outcome is already recorded.
+    [ "$stopped" = true ] || return 0
 
-    if [ "$STAGE1_SAW_LINUX" = true ]; then
-        product_fail "Changed file: Linux booted with a changed initramfs"
-    elif [ "$STAGE1_STOP" != "$expected" ]; then
-        product_fail "Changed file: no '$expected' on the serial console (got '${STAGE1_STOP:-<no STOPPED line>}')"
-    elif [[ "$dirty" == *"is Dirty"* ]]; then
+    if [[ "$dirty" == *"is Dirty"* ]]; then
         product_fail "Changed file: Windows returned with a dirty volume: $dirty"
     elif [[ "$dirty" != *"is NOT Dirty"* ]]; then
         infra_fail "Changed file: could not read the dirty state of C: ('$dirty')"

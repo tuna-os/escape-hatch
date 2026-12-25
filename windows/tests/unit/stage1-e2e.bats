@@ -171,8 +171,10 @@ wootc: STOPPED: x' ]
 
 # changed <commands>: the changed-file case against a fake volume. The guest
 # keeps one byte and the file's size; the serial grows when Linux is booted.
-# Knobs: SERIAL (the line the boot prints), LINUX, NO_RETURN, DIRTY, ARM_FAIL,
-# BAD_RESTORE.
+# Knobs: SERIAL (the text the boot prints), LATER (text the next copy of the
+# serial log adds), LINUX, WINDOWS (it answers after the reboot), NO_RETURN,
+# DIRTY, ARM_FAIL, BAD_RESTORE, DEAD_SERIAL (no copy after the reboot),
+# STALE_SERIAL (no copy at all).
 changed() {
     export SUM
     SUM=$(printf 'good' | sha256sum | cut -d' ' -f1)
@@ -202,11 +204,21 @@ changed() {
                 *"/enum {fwbootmgr}"*) [ -n "${ARM_FAIL:-}" ] || echo "{g}" ;;
                 *shutdown.exe*)
                     echo "boot with byte $(cat "$fake")" >> "$CALLS"
-                    [ -n "${LINUX:-}" ] ||
-                        printf "%s\r\n" "${SERIAL-wootc: STOPPED: /wootc/stage/initrd-$SUM.img has the wrong SHA-256}" >> "$PTY" ;;
+                    : > "$fake.booted"
+                    [ -n "${LINUX:-}${WINDOWS:-}${DEAD_SERIAL:-}" ] ||
+                        printf "%s" "${SERIAL-wootc: STOPPED: /wootc/stage/initrd-$SUM.img has the wrong SHA-256$nl}" >> "$PTY" ;;
             esac
         }
-        snapshot_serial() { :; }
+        nl=$'\''\r\n'\''
+        rm -f "$fake.booted"
+        snapshot_serial() {
+            [ -z "${STALE_SERIAL:-}" ] || return 1
+            [ -e "$fake.booted" ] || return 0
+            [ -z "${DEAD_SERIAL:-}" ] || return 1
+            copies=$((${copies:-0} + 1))
+            [ "$copies" != 2 ] || printf "%s" "${LATER:-}" >> "$PTY"
+        }
+        qga_windows_probe() { [ -n "${WINDOWS:-}" ]; }
         qga_wait_down() { :; }
         qga_linux_probe() { [ -n "${LINUX:-}" ]; }
         qga_call() { echo "linux reboot" >> "$CALLS"; }
@@ -238,7 +250,7 @@ restored() { [ "$(cat "$BATS_TEST_TMPDIR/byte")" = 7 ]; }
 
 @test "a changed file that does not stop as required records no pass and is restored" {
     local knobs
-    for knobs in 'SERIAL=' 'SERIAL=wootc: STOPPED: Windows is hibernated' LINUX=1 ARM_FAIL=1; do
+    for knobs in 'SERIAL=wootc: STOPPED: Windows is hibernated' LINUX=1 ARM_FAIL=1; do
         export "${knobs?}"
         changed
         unset "${knobs%%=*}"
@@ -247,6 +259,66 @@ restored() { [ "$(cat "$BATS_TEST_TMPDIR/byte")" = 7 ]; }
         grep -qE '^(product|infra)_fail' "$CALLS"
         restored || { echo "$knobs: not restored"; return 1; }
     done
+}
+
+# failed_as <infra|product>: one failure of that kind, no other, and no pass.
+failed_as() {
+    cat "$CALLS"
+    ! changed_passed && [ "$(grep -cE '^(product|infra)_fail' "$CALLS")" = 1 ] &&
+        grep -q "^${1}_fail" "$CALLS"
+}
+
+stop_line() { echo "wootc: STOPPED: /wootc/stage/initrd-$(printf 'good' | sha256sum | cut -d' ' -f1).img has the wrong SHA-256"; }
+
+@test "a stop line that is copied while it is written is read to its end" {
+    local full
+    full=$(stop_line)
+    SERIAL=${full:0:40} LATER="${full:40}"$'\r\n' changed
+    cat "$CALLS"
+    [ "$status" -eq 0 ]
+    changed_passed
+}
+
+@test "a stop line mixed with the kernel log copy still counts its clean copy" {
+    local full mixed
+    full=$(stop_line)
+    mixed="${full:0:40}[    9.1] $full"$'\r\n'"${full:40}"$'\r\n'
+    SERIAL="$mixed"'wootc: Linux did not start. Windows was not changed.' changed
+    cat "$CALLS"
+    [ "$status" -eq 0 ]
+    changed_passed
+    # The mixed copy alone, before the clean one has arrived.
+    SERIAL="${full:0:40}[    9.1] wootc: STOPPED: ${full:40}"$'\r\n' LATER="[    9.2] $full"$'\r\n' changed
+    cat "$CALLS"
+    changed_passed
+}
+
+@test "no reset when Windows answers instead of the stage" {
+    WINDOWS=1 changed
+    [ "$status" -eq 0 ]
+    failed_as product
+    if grep -qx reset "$CALLS"; then return 1; fi
+    restored
+}
+
+@test "no reset when nothing identifies itself and there is no stop line" {
+    SERIAL='' changed
+    [ "$status" -ne 0 ]
+    failed_as product
+    if grep -qx reset "$CALLS"; then return 1; fi
+}
+
+@test "a serial console that cannot be read is not called a product failure" {
+    DEAD_SERIAL=1 changed
+    [ "$status" -ne 0 ]
+    failed_as infra
+    if grep -qx reset "$CALLS"; then return 1; fi
+    # Without a copy from before the reboot, no boot is made.
+    STALE_SERIAL=1 changed
+    [ "$status" -eq 0 ]
+    failed_as infra
+    if grep -q '^boot ' "$CALLS"; then return 1; fi
+    restored
 }
 
 @test "a boot that could not be made is not called a product failure" {
