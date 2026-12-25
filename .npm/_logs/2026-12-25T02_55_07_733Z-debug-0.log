@@ -1,0 +1,30 @@
+0 verbose cli /usr/bin/node-24 /usr/bin/npm
+1 info using npm@11.19.1
+2 info using node@v24.22.3
+3 silly config load:file:/usr/lib/node_modules_24/npm/npmrc
+4 silly config load:file:/tmp/tmp.at0yDA34TM/.npmrc
+5 silly config load:file:/workspace/.npmrc
+6 silly config load:file:/etc/npmrc
+7 verbose title npm install bats
+8 verbose argv "install" "--loglevel" "silent" "bats"
+9 verbose logfile logs-max:10 dir:/workspace/.npm/_logs/2026-12-25T02_55_07_733Z-
+10 verbose logfile /workspace/.npm/_logs/2026-12-25T02_55_07_733Z-debug-0.log
+11 silly logfile done cleaning log files
+12 silly install-scripts no package.json at prefix Could not read package.json: Error: ENOENT: no such file or directory, open '/tmp/tmp.at0yDA34TM/package.json'
+13 silly packumentCache heap:2348810240 maxSize:587202560 maxEntrySize:293601280
+14 silly idealTree buildDeps
+15 silly fetch manifest bats@*
+16 silly packumentCache full:https://registry.npmjs.org/bats cache-miss
+17 http fetch GET 200 https://registry.npmjs.org/bats 205ms (cache miss)
+18 silly packumentCache full:https://registry.npmjs.org/bats set size:undefined disposed:false
+19 silly placeDep ROOT bats@1.13.0 OK for:  want: *
+20 silly reify moves {}
+21 http cache bats@https://registry.npmjs.org/bats/-/bats-1.13.0.tgz 0ms (cache hit)
+22 silly tarball no local data for bats@https://registry.npmjs.org/bats/-/bats-1.13.0.tgz. Extracting by manifest.
+23 http fetch GET 200 https://registry.npmjs.org/bats/-/bats-1.13.0.tgz 49ms (cache miss)
+24 verbose cwd /tmp/tmp.at0yDA34TM
+25 verbose os Linux 7.3.5-200.1.utah1.fc44.x86_64
+26 verbose node v24.22.3
+27 verbose npm  v11.19.1
+28 verbose exit 0
+29 info ok
