@@ -1,8 +1,9 @@
 #!/bin/bash
 # module-setup.sh of the dracut module wootc-stage1: the small startup
 # initramfs of ADR 0007 (docs/adr/0007-small-esp-first-stage.md). Nothing boots
-# it yet. It holds the storage drivers that find the Windows volume, ntfs3, the
-# stage's tools, and its /init (stage1-init.sh; init.sh in the module).
+# it yet. It holds the storage drivers that find the Windows volume, ntfs3,
+# keyboard drivers for the restart offer, the stage's tools, and its /init
+# (stage1-init.sh; init.sh in the module).
 
 # Only when asked for by name. The deployer's --no-hostonly build would
 # otherwise include every module whose check passes.
@@ -25,7 +26,9 @@ installkernel() {
         nvme vmd sd_mod \
         megaraid_sas mpt3sas mptspi mptsas smartpqi aacraid \
         hv_vmbus hv_storvsc vmw_pvscsi virtio_pci virtio_blk virtio_scsi \
-        xhci_pci ehci_pci usb_storage uas
+        xhci_pci ehci_pci usb_storage uas \
+        usbhid hid-generic hid-logitech-dj i8042 atkbd \
+        hyperv-keyboard hid-hyperv virtio_input
 }
 
 install() {

@@ -182,8 +182,20 @@ entry, selected by the id `wootc-own-kernel`, booted the image's own kernel. One
 of its modules loaded, the menu went back to `set default=0` and Windows
 returned. `Confirm-SecureBootUEFI` returned `False` after the install, before any
 second edit. The pass fits the title explanation above, but the cause was not
-confirmed. Still open: Secure Boot on (not run), the native entries (not run)
-and the check on an NVIDIA PC (not run).
+confirmed.
+
+Run 51680274463 (`main` at `9f21eac8`, which still selected the entry by its
+title) failed the check of the selected entry. All three menus read back with `set
+default='Bluefin (own kernel, experimental)'`, but GRUB highlighted `*Bluefin`,
+printed ``Booting `Bluefin'`` and started `deployer-vmlinuz`. Fedora's GRUB
+(`grub-core/normal/menu.c`) first matches the ids up to the first space of the
+value, and an entry without `--id` has its title as its id. So that value
+selects the entry `Bluefin`. The fixed id does not depend on the title. A choice
+by hand in the menu does not use the title.
+
+A run on `main` with the fixed id has not passed yet, so the boot on `main` is
+unproven. Still open: a pass on `main`, Secure Boot on (not run), the native
+entries (not run) and the check on an NVIDIA PC (not run).
 
 Run 51674103839 proved only the selected, non-default entry. The own kernel as
 the default, and its fallback, are unproven (VM run not run). The steps below

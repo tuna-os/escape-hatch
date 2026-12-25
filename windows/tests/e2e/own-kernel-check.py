@@ -12,7 +12,10 @@ usage: own-kernel-check.py split <observation> <directory> <label>
 <base64>") to <directory>, and prints "<path on the ESP><TAB><file>". A menu
 of another system is left out.
 "entry": each menu has exactly one own-kernel entry, with its fixed id, and
-makes it the default; the first default line stays entry 0 (the fallback).
+makes it the default, by that id. Not by title: Fedora's GRUB matches the ids up
+to the first space of the value first, and a title is an entry's id, so
+"Bluefin (own kernel, experimental)" starts the entry "Bluefin". The first
+default line stays entry 0 (the fallback).
 "probe": copies a menu and adds two lines at the end, which make GRUB print the
 config file it read and the default it saw. Every other byte stays.
 "cleared": the sync said that it cleared the try of the booted kernel, and the

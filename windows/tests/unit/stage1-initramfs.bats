@@ -4,6 +4,10 @@
 # Containerfile's build-and-check instruction and the CI size step, each with
 # the outside commands replaced by stubs.
 
+# The drivers for the Enter key of the restart offer, by module file name.
+KEYBOARD="usbhid hid-generic i8042 atkbd hyperv-keyboard hid-hyperv virtio_input
+    hid-logitech-dj"
+
 setup() {
     REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"
     MODULE="$REPO_ROOT/payload/deployer/stage1-module-setup.sh"
@@ -38,7 +42,7 @@ good_listing() {
         echo "lrwxrwxrwx 1 root root 11 Jan 1 00:00 usr/sbin/modprobe -> ../bin/kmod"
         echo "-rwxr-xr-x 1 root root 1 Jan 1 00:00 usr/lib/dracut/skipcpio"
         echo "-rwxr-xr-x 1 root root 1 Jan 1 00:00 usr/lib/systemd/systemd-udevd"
-        for f in ntfs3 nvme ahci sd_mod; do
+        for f in ntfs3 nvme ahci sd_mod $KEYBOARD; do
             echo "-rw-r--r-- 1 root root 1 Jan 1 00:00 usr/lib/modules/1/kernel/x/$f.ko.xz"
         done
     } | grep -vE -- "${1:-^$}" > "$LIST"
@@ -79,6 +83,22 @@ run_build() {
         [ "$status" -ne 0 ] || { echo "build passed without $missing"; return 1; }
         [[ "$output" == *FATAL* ]]
     done
+}
+
+@test "the small image build fails without a keyboard driver" {
+    local module
+    for module in $KEYBOARD; do
+        good_listing "/$module\.ko"
+        run_build
+        [ "$status" -ne 0 ] || { echo "build passed without $module"; return 1; }
+        [[ "$output" == *"FATAL: keyboard driver $module "* ]]
+    done
+}
+
+@test "a keyboard driver built into the kernel need not be in the image" {
+    good_listing '/(usbhid|i8042|atkbd)\.ko'
+    MODINFO_ANSWER='(builtin)' run_build
+    [ "$status" -eq 0 ]
 }
 
 @test "the small image build fails if /init is not the stage script" {
@@ -125,6 +145,13 @@ run_build() {
     [ "$status" -eq 0 ]
     grep -qx ntfs3 <<<"$output"
     grep -qx udev-rules <<<"$output"
+    local module
+    for module in $KEYBOARD; do
+        grep -qx -- "$module" <<<"$output" || { echo "no $module"; return 1; }
+    done
+    # Named drivers only, so that the image stays small.
+    run grep -E '=drivers/(hid|input|usb)' <<<"$output"
+    [ "$status" -ne 0 ]
     run grep -E 'network|podman|skopeo|fisherman|wootc-deploy|curl|NetworkManager' <<<"$output"
     [ "$status" -ne 0 ]
 }
