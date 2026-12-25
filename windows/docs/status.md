@@ -211,13 +211,13 @@ goes for good.
   system are unproven. No E2E run has tried it.
 - It also refuses while an adopted game (#79) has no copy in Linux, or when
   it cannot search a home folder for games. The base files of such a game are
-  only on the Windows drive. The message names the games. Linux mounts adopted
-  games at each boot, and a mounted game cannot be copied. So close the games,
-  run `sudo wootc-games-overlay umount <user>`, and then
-  `sudo wootc-games-overlay native <user>` copies them. The engine looks again
+  only on the Windows drive. The message names the games. It tells the person
+  to close the games and launchers, sign in as each user that it names, open
+  **Your Games** and press **Copy to Linux**. The engine looks again
   at each step before it deletes the partitions. After the bridge is off, a
   game can no longer be copied. The message then says so. The person can only
-  delete the folder of the game to give it up. No E2E run has tried this.
+  delete the folder of the game to give it up. No E2E run and no real
+  installed system has tried this refusal or the button.
 - Linux must have the Windows drive C: itself open. The host volume is not
   enough. On a BitLocker PC, the host volume is the unencrypted volume with
   `root.disk`, and C: can stay locked.

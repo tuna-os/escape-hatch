@@ -125,12 +125,12 @@ for name in names:
     except (OSError, ValueError, RecursionError):
         state = None
     if not isinstance(state, dict):
-        print('%s: %s (%s) — state.json unreadable: run wootc-games-overlay umount, then fresh, then prepare, then native' % (user, name, name))
+        print('%s: %s (%s) — state.json unreadable: run wootc-games-overlay umount, then fresh, then prepare, then press Copy to Linux in Your Games' % (user, name, name))
         continue
     copied = state.get('nativeAt')
     if type(copied) is not int or copied <= 0:
         status = state.get('status')
-        note = '' if status == 'ready' else ' — %s: run wootc-games-overlay %sprepare, then native' % (
+        note = '' if status == 'ready' else ' — %s: run wootc-games-overlay %sprepare, then press Copy to Linux in Your Games' % (
             status, '' if status == 'fresh' else 'umount, then fresh, then ')
         print('%s: %s (%s)%s' % (user, state.get('title') or name, name, note))
     elif os.path.islink(os.path.join(folder, 'native')) or not os.path.isdir(os.path.join(folder, 'native')):
@@ -215,7 +215,7 @@ cmd_check() {
         while IFS= read -r line; do
             echo "[block] adopted games not verified native — $line"
         done <<<"$pending"
-        echo "[block] copy them first: close the games, then sudo wootc-games-overlay umount <linux-user>, then sudo wootc-games-overlay native <linux-user>"
+        echo "[block] copy them first: close the games and launchers, sign in as each user named above, open Your Games and press Copy to Linux"
         echo "[block] or delete a game's folder in ~/.local/share/wootc/games to give it up"
         ok=1
     fi

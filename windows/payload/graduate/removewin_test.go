@@ -1139,13 +1139,8 @@ func TestAGameAdoptedAfterTheConfirmationStopsTheRemoval(t *testing.T) {
 				t.Fatalf("not refused by name: %v", err)
 			}
 			// Once the bridge is off, no command can copy the game.
-			if advised := strings.Contains(ref.msg, "wootc-games-overlay native"); advised != (stage != "detached") {
+			if advised := strings.Contains(ref.msg, "Copy to Linux"); advised != (stage != "detached") {
 				t.Fatalf("at %s, copy advised = %v: %s", stage, advised, ref.msg)
-			}
-			// A game is mounted after each boot, and `native` refuses a mounted game.
-			umount, native := strings.Index(ref.msg, "wootc-games-overlay umount"), strings.Index(ref.msg, "wootc-games-overlay native")
-			if stage != "detached" && (umount < 0 || umount > native) {
-				t.Fatalf("at %s, the unmount step does not come before the copy: %s", stage, ref.msg)
 			}
 			if s := fx.state(); s.Stage != stage || !strings.Contains(s.Reason, "Hades") {
 				t.Fatalf("state %+v", s)
@@ -1177,7 +1172,7 @@ func TestTheCopyIsNotAdvisedWhenARetriedDetachHasNoWindowsDrive(t *testing.T) {
 	fx.adoptedGame("alice", "hades-1", `{"title":"Hades"}`, false)
 	var ref refusal
 	if _, err := fx.r.detachArm(s); !errors.As(err, &ref) || !strings.Contains(ref.msg, "Hades") ||
-		strings.Contains(ref.msg, "wootc-games-overlay native") {
+		strings.Contains(ref.msg, "Copy to Linux") {
 		t.Fatalf("%v", err)
 	}
 }

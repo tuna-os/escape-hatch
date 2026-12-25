@@ -1024,7 +1024,9 @@ game_gate_fixture() {
     WOOTC_GN_FORCE_LOOP=1 run bash "$GN" check
     [ "$status" -ne 0 ]
     [[ "$output" == *"Hades (hades-1)"* ]]
-    [[ "$output" == *"wootc-games-overlay umount"*"wootc-games-overlay native"* ]]
+    [[ "$(grep 'copy them first' <<<"$output")" == *"Copy to Linux"* ]]
+    # A stale game needs a reset first; the button does the copy after that.
+    [[ "$(grep 'Old (stale-3)' <<<"$output")" == *"fresh"*"prepare"*"Copy to Linux"* ]]
     [[ "$output" != *"Done (done-2)"* ]]
     [[ "$output" == *"Old (stale-3)"* ]]
     refute_disk_touched
