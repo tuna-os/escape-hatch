@@ -450,7 +450,8 @@ build_phase2_initrd() {
 }
 
 # ── Test-only delivery of the small startup stage (ADR 0007, slice (b2)) ───
-# UNPROVEN: nothing has booted it, and it is not offered to users.
+# One VM run of this delivery is recorded in ADR 0007; the rest is UNPROVEN, and
+# it is not offered to users.
 
 # deliver_stage1_image <esp> <source> <sha256>: put the stage image on the ESP
 # and check the copy there. Call it inside an open ESP staging: from the first

@@ -169,7 +169,7 @@ rolled_back() {
 }
 
 # ── The test-only switch that delivers the small startup stage (ADR 0007) ──
-# wootc.stage1_sha256= on the deployer's command line. UNPROVEN: nothing boots.
+# wootc.stage1_sha256= on the deployer's command line. These tests boot nothing.
 
 # Real archives, since the writer measures them, and the image on Windows.
 # The deployer has no python3, so it must not be needed.

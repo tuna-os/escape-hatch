@@ -64,8 +64,8 @@
 # finished, and does not see the display. A hung service, a black screen or a
 # hung desktop after it: the user must select the normal entry at each start.
 #
-# Opt-in, off by default, UNPROVEN (nothing has booted it): the small startup
-# stage of ADR 0007 (#715). A Phase 2 entry whose options carry wootc.stage1=1,
+# Opt-in, off by default: the small startup stage of ADR 0007 (#715). One VM
+# boot of such an entry is recorded there; the rest is UNPROVEN. A Phase 2 entry whose options carry wootc.stage1=1,
 # on an ESP that has EFI/wootc/stage1-initramfs.img, loads the deployer kernel
 # and that image. The overlay and the entry's initrds go to \wootc\stage on the
 # Windows volume, with their path, size and SHA-256 on the kernel command line

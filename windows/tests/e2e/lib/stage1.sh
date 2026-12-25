@@ -83,7 +83,8 @@ stage1_linux_check() {
 }
 
 # The ESP menus that name the stage and its files, read by the returned Windows
-# into stage1-esp-<dir>-grub.cfg. Evidence only: never fails.
+# into stage1-esp-<dir>-grub.cfg. Evidence only: never fails. A run that does
+# not get back to Windows keeps no menu.
 stage1_record_menus() {
     local script dir data
     # shellcheck disable=SC2016 # PowerShell variables
