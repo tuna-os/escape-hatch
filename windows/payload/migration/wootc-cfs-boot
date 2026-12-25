@@ -52,14 +52,15 @@
 # "Replace Windows" (the native entry is) and on a pending move (entry 0).
 # Fallback, in EFI/wootc/grubenv: the entry records wootc_own_try=<kernel
 # copy> before it loads the kernel. A sync on a boot of that very kernel
-# (/proc/cmdline) clears it. While it is there for the same kernel, the menu
-# starts entry 0, the deployer kernel; an update or a rollback to another
-# kernel gets one new try. A grubenv that cannot be created or that GRUB
-# cannot write leaves entry 0 as the default, and so does Secure Boot turned
+# (/proc/cmdline) clears it, but not the sync at shutdown. While it is there
+# for the same kernel, the menu starts entry 0, the deployer kernel; an update
+# or a rollback to another kernel gets one new try. A grubenv that cannot be
+# created or that GRUB cannot write leaves entry 0 as the default, and so does Secure Boot turned
 # on after the sync (GRUB then has lockdown=y).
-# Limit: a "good boot" is only a sync that ran, at multi-user.target or at
-# shutdown. It does not see the display. A black screen or a hung desktop after
-# that clears the try too: the user must select the normal entry at each start.
+# Limit: a "good boot" is only a boot-time sync that ran
+# (wootc-esp-sync.service). It runs early in userspace, before startup has
+# finished, and does not see the display. A hung service, a black screen or a
+# hung desktop after it: the user must select the normal entry at each start.
 #
 # Opt-in, off by default, UNPROVEN (nothing has booted it): the small startup
 # stage of ADR 0007 (#715). A Phase 2 entry whose options carry wootc.stage1=1,
@@ -89,7 +90,8 @@
 # rewritten. WOOTC_ESP_OWN overrides where the ESP ownership helpers are;
 # WOOTC_SECURE_BOOT_VAR overrides the SecureBoot EFI variable (tests).
 # WOOTC_HOST_DIR overrides where the Windows volume is mounted, WOOTC_CMDLINE
-# the kernel command line.
+# the kernel command line. WOOTC_ESP_AT_SHUTDOWN, set by
+# wootc-esp-sync-shutdown.service, keeps the record of an own-kernel try.
 
 set -Eeuo pipefail
 
@@ -319,7 +321,8 @@ own_kernel_env() {
 }
 
 # clear_own_try — this boot runs the kernel copy that wootc_own_try names, so
-# that try was good. A boot of any other kernel leaves it.
+# that try was good. A boot of any other kernel leaves it, and so does the sync
+# at shutdown.
 clear_own_try() {
     local env="$ESP/EFI/wootc/grubenv" tried="" line cmdline="" block=$'# GRUB Environment Block\n'
     [[ -f "$env" && ! -L "$env" ]] || return 0
@@ -704,7 +707,7 @@ cmd_sync() {
     [[ -f "$ESP/EFI/wootc/phase2-overlay.cpio" ]] || die "EFI/wootc/phase2-overlay.cpio is missing from the ESP"
     load_esp_own
     # First: a menu that cannot be published must not lose a good boot.
-    [[ "$booted" != phase2 ]] || clear_own_try || warn "could not clear the own-kernel try in EFI/wootc/grubenv"
+    [[ "$booted" != phase2 || -n "${WOOTC_ESP_AT_SHUTDOWN:-}" ]] || clear_own_try || warn "could not clear the own-kernel try in EFI/wootc/grubenv"
 
     # bootc orders GRUB's Type 1 entries by file name, descending
     # (get_sorted_type1_boot_entries); the first is the default.

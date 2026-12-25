@@ -316,7 +316,8 @@ refuses it for real users. The design is in
 - With Secure Boot off, the Phase 2 menu of a composefs system has one more
   entry, "(own kernel, experimental)" (#717). It starts the default deployment
   with its own kernel. It is now the default, with a fallback to the deployer
-  kernel after a failed try (unproven, VM run not run). A manual VM test
+  kernel after a failed try (unproven, VM run not run). After "Replace Windows"
+  the native entry is the default, with the installer's kernel. A manual VM test
   exists (`windows-e2e-own-kernel.yml`). Its runs up to 51674103839 tested a
   selected entry that was not the default. Its run 51558714042 proved the
   firmware seeding with the real VM image, and Secure Boot was off in Windows.
@@ -349,16 +350,17 @@ refuses it for real users. The design is in
   entries (not run) and the check on an NVIDIA PC (not run).
 - The default and the fallback are unproven (VM run not run). The entry records
   `wootc_own_try=<kernel copy>` in `EFI\wootc\grubenv` before it loads the
-  kernel. A sync on a boot of that kernel clears it. While it stays, the menu
+  kernel. The boot-time sync on a boot of that kernel clears it; the sync at
+  shutdown does not. While it stays, the menu
   starts entry 0, the deployer kernel. A new kernel (update or rollback) gets one
   new try. If GRUB cannot write the file, entry 0 stays the default. A kernel
-  that hangs needs a power cycle by the user; the fallback acts on the next
+  that hangs needs a shutdown or a power cycle by the user; the fallback acts on the next
   start. If Secure Boot is turned on after a sync, the old menu starts entry 0
   (`lockdown=y` in GRUB; unit test only).
-- Limit of the fallback: a good boot means only that the sync ran, at
-  `multi-user.target` or at shutdown. A black screen or a hung desktop does not
-  trigger the fallback. The user must select the normal entry in the boot menu
-  at each start.
+- Limit of the fallback: a good boot means only that the boot-time sync ran. It
+  runs early in userspace, before startup has finished. A service that hangs
+  after it, a black screen or a hung desktop does not trigger the fallback. The
+  user must select the normal entry in the boot menu at each start.
 
 ### BitLocker on C: (#232)
 

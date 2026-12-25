@@ -25,6 +25,9 @@ Before=final.target
 [Service]
 Type=oneshot
 RemainAfterExit=yes
+# This run does not count as a good boot of the own kernel (#717): a start
+# that hung shuts down cleanly too. Only the boot-time sync clears the try.
+Environment=WOOTC_ESP_AT_SHUTDOWN=1
 ExecStart=/bin/true
 ExecStop=/var/usrlocal/bin/wootc-esp-sync
 TimeoutStopSec=5m

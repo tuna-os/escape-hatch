@@ -74,16 +74,17 @@ images that do not fit the card give a warning. The warning names a better image
 only when you can choose that image in this installer.
 
 Bluefin (NVIDIA) and Ohio (NVIDIA) have a known limit. With Secure Boot on,
-the installed system starts with the installer's kernel, not the kernel of the image. The NVIDIA
-driver in the image is built for the image's kernel, so it may not load. The
-installer shows a warning for these images on a PC with an NVIDIA card, and it
+the installed system starts with the installer's kernel, not the kernel of the
+image. After "Replace Windows", it starts with the installer's kernel too, also
+with Secure Boot off. The NVIDIA driver in the image is built for the image's
+kernel, so it may not load. The installer shows a warning for these images on a PC with an NVIDIA card, and it
 does not recommend them. Bluefin Classic, Aurora and Bazzite do not have this
 limit.
 
 If Secure Boot is already off, the boot menu has one more entry for these
 systems: "(own kernel, experimental)". It starts the image's own kernel. It is
-the default. If Linux stops early in a start with it, the next start uses the
-installer's kernel. If the screen stays still, turn the PC off and start it
+the default, but not after "Replace Windows". If Linux stops early in a start
+with it, the next start uses the installer's kernel. If the screen stays still, turn the PC off and start it
 again.
 
 This does not catch every failure. A start can count as good although the screen

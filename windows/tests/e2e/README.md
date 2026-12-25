@@ -189,7 +189,7 @@ Run 51674103839 proved only the selected, non-default entry. The own kernel as
 the default, and its fallback, are unproven (VM run not run). The steps below
 describe the check of the default. The fallback has unit tests only. The check
 does not look at the desktop of the own kernel, and the fallback does not either:
-a sync that ran is a good boot.
+a boot-time sync that ran is a good boot.
 
 - The answer file gives Windows Setup a 1024 MiB EFI partition. The run does not
   use a base image, because that has the 512 MiB partition. Thus it does a full

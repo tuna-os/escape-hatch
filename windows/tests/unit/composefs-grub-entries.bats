@@ -816,3 +816,18 @@ own_install() {
     esp_sync
     [ -z "$(marker)" ]
 }
+
+# A hung start that the user ends with the power button shuts down cleanly, and
+# the shutdown unit can be active before the start has got anywhere.
+@test "the shutdown sync keeps the try of a start that the boot-time sync never saw" {
+    own_install
+    grub_boot                    # hangs; a short press of the power button
+    local unit="$REPO_ROOT/payload/migration/wootc-esp-sync-shutdown.service" vars
+    mapfile -t vars < <(sed -n 's/^Environment=//p' "$unit")
+    env "${vars[@]}" WOOTC_ESP_DIR="$HOST_ESP" WOOTC_BOOT_DIR="$BOOT" PHASE2_BOOT=composefs-bls \
+        WOOTC_CFS_BOOT="$CFS" WOOTC_HOST_DIR="$T/nohost" WOOTC_RW_DIR="$T/norw" \
+        WOOTC_CMDLINE="$T/cmdline" bash "$REPO_ROOT/payload/migration/wootc-esp-sync"
+    [ "$(marker)" = "$A-vmlinuz" ]
+    grub_boot
+    [ "$CHOSEN" = 0 ]
+}
