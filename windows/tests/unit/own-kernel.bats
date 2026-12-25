@@ -150,8 +150,8 @@ defaults_are_zero() {
     grep -qx 'product_pass own-kernel-boot' "$CALLS"
     absent -qE '^(product|infra)_fail' "$CALLS"
     grep -qx 'linux-reboot' "$CALLS"
-    # What GRUB read on that boot selected the entry by its exact title.
-    grep -qxF "set default='Dakota & Co 1.0 (own kernel, experimental)'" "$ARTIFACT_DIR/booted.cfg"
+    # What GRUB read on that boot selected the entry by its number.
+    grep -qxF 'set default=1' "$ARTIFACT_DIR/booted.cfg"
     defaults_are_zero
     absent -q '^write EFI/redhat' "$CALLS"
 }
@@ -161,7 +161,7 @@ defaults_are_zero() {
     python3 "$CHECK" select "$BATS_TEST_TMPDIR/in.cfg" "$BATS_TEST_TMPDIR/out.cfg" own
     run diff "$BATS_TEST_TMPDIR/in.cfg" "$BATS_TEST_TMPDIR/out.cfg"
     [ "$(grep -c '^[<>]' <<<"$output")" = 2 ]
-    [[ "$output" == *"> set default='Dakota & Co 1.0 (own kernel, experimental)'"* ]]
+    [[ "$output" == *"> set default=1"* ]]
     absent -q $'\r' "$BATS_TEST_TMPDIR/out.cfg"
     [ "$(head -c 7 "$BATS_TEST_TMPDIR/out.cfg")" = '# wootc' ]
     # And back again, byte for byte.
@@ -264,11 +264,11 @@ diagnosis() { sed -n '/^--- end of run ---$/,$p' <<<"$output" | grep '^own-kerne
     run diagnosis
     echo "$output"
     local title="Dakota & Co 1.0 (own kernel, experimental)"
-    grep -qF "written EFI/fedora/grub.cfg: set default='$title'" <<<"$output"
+    grep -qF "written EFI/fedora/grub.cfg: set default=1" <<<"$output"
     grep -qF "written EFI/fedora/grub.cfg: menuentry 'Dakota & Co 1.0' {" <<<"$output"
     grep -qF "written EFI/wootc/grub.cfg: menuentry '$title' {" <<<"$output"
     # Read before the restore: the default is still the selected entry.
-    grep -qF "after-boot EFI/fedora/grub.cfg: set default='$title'" <<<"$output"
+    grep -qF "after-boot EFI/fedora/grub.cfg: set default=1" <<<"$output"
     grep -qF 'serial: GRUB version 2.12' <<<"$output"
     grep -qF 'serial: error: no such entry' <<<"$output"
     absent -qE 'unrelated noise|\[0m|redhat' <<<"$output"
@@ -282,7 +282,7 @@ diagnosis() { sed -n '/^--- end of run ---$/,$p' <<<"$output" | grep '^own-kerne
     run diagnosis
     echo "$output"
     grep -qF 'cmdline: BOOT_IMAGE=(hd0,gpt1)/EFI/wootc/deployer-vmlinuz root=UUID=1' <<<"$output"
-    grep -qF "written EFI/fedora/grub.cfg: set default='Dakota & Co 1.0 (own kernel, experimental)'" <<<"$output"
+    grep -qF "written EFI/fedora/grub.cfg: set default=1" <<<"$output"
     grep -qF 'after-boot EFI/fedora/grub.cfg: set default=0' <<<"$output"
 }
 
@@ -291,7 +291,7 @@ diagnosis() { sed -n '/^--- end of run ---$/,$p' <<<"$output" | grep '^own-kerne
     run diagnosis
     echo "$output"
     grep -qF 'booted: no agent identified itself' <<<"$output"
-    grep -qF "written EFI/fedora/grub.cfg: set default='Dakota & Co 1.0 (own kernel, experimental)'" <<<"$output"
+    grep -qF "written EFI/fedora/grub.cfg: set default=1" <<<"$output"
     grep -qF 'serial: GRUB version 2.12' <<<"$output"
     grep -qF 'last-serial: [drm] Kernel panic - not syncing' <<<"$output"
     grep -qF 'last-serial: waiting for root device' <<<"$output"
@@ -302,7 +302,7 @@ diagnosis() { sed -n '/^--- end of run ---$/,$p' <<<"$output" | grep '^own-kerne
     run diagnosis
     echo "$output"
     grep -qF 'booted: Windows did not leave' <<<"$output"
-    grep -qF "written EFI/fedora/grub.cfg: set default='Dakota & Co 1.0 (own kernel, experimental)'" <<<"$output"
+    grep -qF "written EFI/fedora/grub.cfg: set default=1" <<<"$output"
     defaults_are_zero
 }
 
@@ -313,7 +313,7 @@ diagnosis() { sed -n '/^--- end of run ---$/,$p' <<<"$output" | grep '^own-kerne
     run diagnosis
     echo "$output"
     grep -qF 'booted: Linux, its kernel could not be read' <<<"$output"
-    grep -qF "written EFI/fedora/grub.cfg: set default='Dakota & Co 1.0 (own kernel, experimental)'" <<<"$output"
+    grep -qF "written EFI/fedora/grub.cfg: set default=1" <<<"$output"
 }
 
 @test "a passing boot prints no diagnosis" {
@@ -367,7 +367,7 @@ diagnosis() { sed -n '/^--- end of run ---$/,$p' <<<"$output" | grep '^own-kerne
 @test "the entry that wootc-cfs-boot really writes is the one this test selects" {
     local boot="$BATS_TEST_TMPDIR/boot" dir=bootc_composefs-abc
     mkdir -p "$boot/loader/entries" "$boot/$dir"
-    printf 'title Dakota 1.0\nlinux /boot/%s/vmlinuz\ninitrd /boot/%s/initrd\noptions root=UUID=1 loop=/wootc/disks/root.disk\n' \
+    printf 'title Bluefin\nlinux /boot/%s/vmlinuz\ninitrd /boot/%s/initrd\noptions root=UUID=1 loop=/wootc/disks/root.disk\n' \
         "$dir" "$dir" > "$boot/loader/entries/a.conf"
     echo kernel > "$boot/$dir/vmlinuz"
     echo initrd > "$boot/$dir/initrd"
@@ -380,6 +380,40 @@ diagnosis() { sed -n '/^--- end of run ---$/,$p' <<<"$output" | grep '^own-kerne
     python3 "$CHECK" entry "$ESP/EFI/fedora/grub.cfg"
     drive linux
     grep -qx 'product_pass own-kernel-boot' "$CALLS"
+    [ "$(grub_default "$ARTIFACT_DIR/booted.cfg")" = 'Bluefin (own kernel, experimental)' ]
+}
+
+# grub_default <grub.cfg> — the title of the entry that Fedora's GRUB starts
+# for the menu's `set default=` (get_entry_number_helper in
+# grub-core/normal/menu.c of rhboot/grub2): first the ids, up to the first
+# space of the value, then the titles, then a number. A menuentry without --id
+# has its title as its id.
+grub_default() {
+    python3 - "$1" <<'PY'
+import re, sys
+data = open(sys.argv[1]).read()
+value = re.search(r"^set default=(.*)$", data, re.M)[1].strip("'")
+entries = re.findall(r"^menuentry '([^']*)'(?: --id (\S+))?", data, re.M)
+word = value.split()[0]
+for match in ([i for i, (t, d) in enumerate(entries) if (d or t) == word],
+              [i for i, (t, d) in enumerate(entries) if t == value]):
+    if match:
+        print(entries[match[0]][0])
+        break
+else:
+    print(entries[int(value) if value.isdigit() else 0][0])
+PY
+}
+
+# Run 51680274463: a title that starts with the whole title of another entry
+# and a space selects that other entry on Fedora's GRUB.
+@test "GRUB starts the own-kernel entry when the normal title is one word" {
+    menu | sed 's/Dakota & Co 1\.0/Bluefin/' > "$ESP/EFI/fedora/grub.cfg"
+    cp "$ESP/EFI/fedora/grub.cfg" "$ESP/EFI/wootc/grub.cfg"
+    drive linux
+    run grub_default "$ARTIFACT_DIR/booted.cfg"
+    echo "GRUB starts: $output"
+    [ "$output" = 'Bluefin (own kernel, experimental)' ]
 }
 
 # ── The knob ─────────────────────────────────────────────────────────────────

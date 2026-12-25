@@ -162,10 +162,18 @@ Boot off, and turns Secure Boot off again after the install if it is still on.
 Run 51630944388 (`main` at `8d7c5494`) had the second step and no template
 mount. It got past the Secure Boot check after a full install. Then the
 own-kernel boot check failed: `the kernel file is 'deployer-vmlinuz', not the
-image's own (bootc_composefs-*-vmlinuz)`. The cause is not known. Run
-51644592873 (`main` at `b200b5cb`) has both steps. Its result is not recorded
-here, so the template mount is unproven. The boot of the entry is still
-unproven.
+image's own (bootc_composefs-*-vmlinuz)`. Run 51644592873 (`main` at
+`b200b5cb`) has both steps. Its result is not recorded here, so the template
+mount is unproven.
+
+Run 51680274463 failed the same check. All three menus read back with `set
+default='Bluefin (own kernel, experimental)'`, but GRUB highlighted `*Bluefin`,
+printed ``Booting `Bluefin'`` and started `deployer-vmlinuz`. The test selected
+the entry by its title. Fedora's GRUB (`grub-core/normal/menu.c`) first matches
+the ids up to the first space of the value, and an entry without `--id` has its
+title as its id. So that value selects the entry `Bluefin`. The test now selects
+the entry by its number. A choice by hand in the menu does not use the title.
+The boot of the entry is still unproven: no VM run has passed with this change.
 
 - The answer file gives Windows Setup a 1024 MiB EFI partition. The run does not
   use a base image, because that has the 512 MiB partition. Thus it does a full

@@ -12,7 +12,9 @@ usage: own-kernel-check.py split <observation> <directory> <label>
 of another system is left out.
 "entry": each menu has exactly one own-kernel entry and starts entry 0.
 "select": copies a menu with another default: the own-kernel entry, by its
-exact title, or 0. Every other byte stays.
+number, or 0. Every other byte stays. Not by title: Fedora's GRUB matches the
+ids up to the first space of the value first, and a title is an entry's id, so
+"Bluefin (own kernel, experimental)" starts the entry "Bluefin".
 "default": each menu starts entry 0.
 "boot": what the booted Linux printed about itself (key=value lines) shows
 the image's own kernel, its module tree and a module that loaded.
@@ -66,10 +68,11 @@ def select(source, target, choice):
     data = Path(source).read_bytes()
     value = b'0'
     if choice == 'own':
-        titles = ENTRY.findall(data)
-        if len(titles) != 1:
-            return [f'{source}: {len(titles)} own-kernel entries, not 1']
-        value = b"'" + titles[0] + b"'"
+        entries = list(ENTRY.finditer(data))
+        if len(entries) != 1:
+            return [f'{source}: {len(entries)} own-kernel entries, not 1']
+        # GRUB counts the top-level entries from 0.
+        value = b'%d' % len(re.findall(rb'^menuentry ', data[:entries[0].start()], re.M))
     data, count = DEFAULT.subn(lambda _: b'set default=' + value, data)
     if count != 1:
         return [f'{source}: {count} default lines, not 1']

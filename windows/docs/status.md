@@ -322,12 +322,16 @@ refuses it for real users. The design is in
   Secure Boot off, and turns Secure Boot off again after the install if it is
   still on. Run 51630944388 had the second step and no template mount. It got
   past the Secure Boot check, but the own-kernel boot check failed: the kernel
-  file was `deployer-vmlinuz`, not the image's own. The cause is not known. The
-  result of run 51644592873, which has both steps, is not recorded here, so the
-  template mount is unproven. The boot of this entry is still unproven. No run
-  on an NVIDIA PC exists (not run). Still open: the cause of that failure, a VM
-  test that passes, the same with Secure Boot on, the native entries, and the
-  own kernel as the default.
+  file was `deployer-vmlinuz`, not the image's own. The result of run
+  51644592873, which has both steps, is not recorded here, so the template mount
+  is unproven. Run 51680274463 failed the same check. Its logs show that the
+  menus had the title of this entry as the default, but GRUB started the entry
+  "Bluefin". Fedora's GRUB matches such a title to an entry whose whole title is
+  its first word. The test now selects the entry by its number. A choice by hand
+  in the menu does not use the title. The boot of this entry is still unproven:
+  no VM run has passed with this change. No run on an NVIDIA PC exists (not
+  run). Still open: a VM test that passes, the same with Secure Boot on, the
+  native entries, and the own kernel as the default.
 
 ### BitLocker on C: (#232)
 
