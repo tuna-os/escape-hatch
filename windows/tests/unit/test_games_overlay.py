@@ -981,6 +981,39 @@ class Overlay(unittest.TestCase):
             (root / 'state.json').write_text(state)
             self.assert_plain(self.run_copy())
 
+    def test_every_prepare_hint_names_the_one_game(self):
+        # `prepare` without a game-id adopts every game, and each of those then
+        # blocks the removal of Windows.
+        entry, root = self.adopted_root()
+        identifier = entry['id']
+        state = json.loads((root / 'state.json').read_text())
+        prepare = f'wootc-games-overlay prepare ann {identifier}'
+        reset = f'wootc-games-overlay fresh ann {identifier}'
+        cases = {  # state.json -> (needs a reset, mount() says it too)
+            'damaged': ('[', True, True),
+            'stale': (json.dumps({**state, 'status': 'stale'}), True, True),
+            'changed on Windows': (json.dumps({**state, 'version': 'old'}), True, True),
+            'set aside': (json.dumps({'status': 'fresh'}), False, True),
+            'never prepared': (None, False, False),
+        }
+        account = overlay.account_for(self.home, None)
+        account.pw_name = 'ann'
+        for name, (text, needs_reset, mount_says) in cases.items():
+            with self.subTest(case=name):
+                (root / 'state.json').unlink(missing_ok=True)
+                if text is not None:
+                    (root / 'state.json').write_text(text)
+                messages = [overlay.native(self.home, self.host, account)['failed'][0]['error']]
+                if mount_says:
+                    err = io.StringIO()
+                    with contextlib.redirect_stderr(err):
+                        overlay.mount(self.home, self.host, account, mounter=self.record_mount)
+                    messages.append(err.getvalue())
+                for message in messages:
+                    self.assertIn(prepare, message)
+                    self.assertEqual(message.count('wootc-games-overlay prepare'), 1, message)
+                    self.assertEqual(reset in message, needs_reset, message)
+
     def test_copy_does_not_count_a_game_that_was_never_prepared_as_a_failure(self):
         self.adopted_root()
         other = self.second_game()
