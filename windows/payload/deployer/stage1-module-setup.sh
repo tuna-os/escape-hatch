@@ -1,7 +1,7 @@
 #!/bin/bash
 # module-setup.sh of the dracut module wootc-stage1: the small startup
-# initramfs of ADR 0007 (docs/adr/0007-small-esp-first-stage.md). Nothing boots
-# it yet. It holds the storage drivers that find the Windows volume, ntfs3,
+# initramfs of ADR 0007 (docs/adr/0007-small-esp-first-stage.md). Only test runs
+# boot it (run 51799757566 did). It holds the storage drivers that find the Windows volume, ntfs3,
 # keyboard drivers for the restart offer, the stage's tools, and its /init
 # (stage1-init.sh; init.sh in the module).
 

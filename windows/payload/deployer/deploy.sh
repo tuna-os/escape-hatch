@@ -17,8 +17,9 @@
 #   wootc.debug                                      (optional, verbose consoles and a shell on failure)
 #   wootc.debug=1                                    (optional, the same, and accepts the staged debug SSH key)
 #   wootc.debug_ssh_key=<base64 pubkey>              (optional, enables root SSH)
-#   wootc.stage1_sha256=<64 hex>                     (test only, UNPROVEN: deliver the
-#                                                     small startup stage, ADR 0007)
+#   wootc.stage1_sha256=<64 hex>                     (test only: deliver the small
+#                                                     startup stage, ADR 0007; its
+#                                                     failure paths are UNPROVEN)
 
 set -Eeuo pipefail
 
@@ -3605,8 +3606,9 @@ SMODSH
                     err "  [FAIL] composefs: Phase-2 overlay build/verify failed — aborting before the ESP advertises an unbootable Phase 2"
                     exit 1
                 fi
-                # Test only (ADR 0007, slice (b2), UNPROVEN): deliver the small
-                # startup stage and have the writer use it. WOOTC_HOST_DIR
+                # Test only (ADR 0007, slice (b2)): deliver the small startup
+                # stage and have the writer use it; the failure paths are
+                # UNPROVEN. WOOTC_HOST_DIR
                 # stays empty without the switch, so the writer touches nothing
                 # on the Windows volume.
                 stage1_karg="" stage1_host=""

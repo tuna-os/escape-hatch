@@ -116,8 +116,8 @@ jobs:
             /out/systemd-bootx64.efi > systemd-bootx64.efi
           ls -lah deployer-initramfs.img deployer-vmlinuz systemd-bootx64.efi
 
-      # ADR 0007, slice (a): a measurement only. The image is not uploaded or
-      # released, and nothing boots it.
+      # ADR 0007, slice (a): a measurement only. This job does not boot,
+      # upload or release the image; windows-e2e-stage1.yml boots it.
       - name: Report the small startup image size
         run: |
           set -euo pipefail
