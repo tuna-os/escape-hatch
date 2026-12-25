@@ -324,10 +324,16 @@ refuses it for real users. The design is in
   past the Secure Boot check, but the own-kernel boot check failed: the kernel
   file was `deployer-vmlinuz`, not the image's own. The cause is not known. The
   result of run 51644592873, which has both steps, is not recorded here, so the
-  template mount is unproven. The boot of this entry is still unproven. No run
-  on an NVIDIA PC exists (not run). Still open: the cause of that failure, a VM
-  test that passes, the same with Secure Boot on, the native entries, and the
-  own kernel as the default.
+  template mount is unproven. The own-kernel check of run 51680274463 also
+  failed on `deployer-vmlinuz`. The menus that Windows read back after the write
+  named the own-kernel title as the default, but GRUB highlighted the normal
+  entry in its menu. The run does not show which config file GRUB read or what
+  default it saw, so the cause is unproven. The entry now has the id
+  `wootc-own-kernel`, the test selects it by that id, and GRUB prints both values
+  on the serial console. No run has these changes (not run). The boot of this
+  entry is still unproven. No run on an NVIDIA PC exists (not run). Still open:
+  the cause of that failure, a VM test that passes, the same with Secure Boot
+  on, the native entries, and the own kernel as the default.
 
 ### BitLocker on C: (#232)
 

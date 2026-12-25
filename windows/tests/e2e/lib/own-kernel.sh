@@ -308,8 +308,9 @@ own_kernel_serial_text() {
 
 # own_kernel_diagnose <what booted> [serial-tail] — after a boot that was not
 # shown to be the own kernel, and before the restore rewrites the menus: what
-# GRUB was given, what booted, what is on the ESP now and what GRUB said. Printed here, and again at the end
-# of the run, so that the tail of the job log is enough. With "serial-tail",
+# GRUB was given, what booted, what is on the ESP now, what GRUB said, and the
+# config file and default that it printed (own-kernel-check.py select).
+# Printed here, and again at the end of the run, so that the tail of the job log is enough. With "serial-tail",
 # also the last serial lines whatever they say: a panic or a hung initramfs.
 own_kernel_diagnose() {
     local out="$ARTIFACT_DIR/own-kernel-diagnosis.txt" cmdline after=after-boot label=after
@@ -324,6 +325,9 @@ own_kernel_diagnose() {
         own_kernel_menu_lines before-written written
         echo "cmdline: ${cmdline:-<not read from a booted Linux>}"
         own_kernel_menu_lines "$label" "$after"
+        # Apart from the lines below, whose tail could drop them.
+        own_kernel_serial_text | grep -a 'wootc-e2e-grub:' | tail -n 2 | cut -c1-200 | sed 's/^/grub-saw: /' ||
+            echo "grub-saw: <no probe line on the serial console>"
         own_kernel_serial_text |
             grep -aiE 'grub|error:|Booting |BdsDxe|Command line:' | tail -n 15 | cut -c1-200 | sed 's/^/serial: /'
         if [ "${2:-}" = serial-tail ]; then

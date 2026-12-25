@@ -43,7 +43,7 @@ menuentry 'Dakota & Co 1.0' {
     linux /EFI/wootc/deployer-vmlinuz root=UUID=1 loop=/wootc/disks/root.disk
 }
 
-menuentry 'Dakota & Co 1.0 (own kernel, experimental)' {
+menuentry 'Dakota & Co 1.0 (own kernel, experimental)' --id wootc-own-kernel {
     linux /EFI/wootc/bootc_composefs-abc-vmlinuz root=UUID=1 loop=/wootc/disks/root.disk
 }
 CFG
@@ -150,18 +150,22 @@ defaults_are_zero() {
     grep -qx 'product_pass own-kernel-boot' "$CALLS"
     absent -qE '^(product|infra)_fail' "$CALLS"
     grep -qx 'linux-reboot' "$CALLS"
-    # What GRUB read on that boot selected the entry by its exact title.
-    grep -qxF "set default='Dakota & Co 1.0 (own kernel, experimental)'" "$ARTIFACT_DIR/booted.cfg"
+    # What GRUB read on that boot selected the entry by its id, and says on the
+    # console which file it read and which default it saw.
+    grep -qxF 'set default=wootc-own-kernel' "$ARTIFACT_DIR/booted.cfg"
+    tail -n 2 "$ARTIFACT_DIR/booted.cfg" | grep -qxF 'echo "wootc-e2e-grub: config=${config_file}"'
+    tail -n 2 "$ARTIFACT_DIR/booted.cfg" | grep -qxF 'echo "wootc-e2e-grub: default=${default}"'
     defaults_are_zero
     absent -q '^write EFI/redhat' "$CALLS"
 }
 
-@test "the default-line edit changes only that line, with LF ends and no BOM" {
+@test "selecting changes only the default line and adds the probe at the end, with LF ends and no BOM" {
     menu > "$BATS_TEST_TMPDIR/in.cfg"
     python3 "$CHECK" select "$BATS_TEST_TMPDIR/in.cfg" "$BATS_TEST_TMPDIR/out.cfg" own
     run diff "$BATS_TEST_TMPDIR/in.cfg" "$BATS_TEST_TMPDIR/out.cfg"
-    [ "$(grep -c '^[<>]' <<<"$output")" = 2 ]
-    [[ "$output" == *"> set default='Dakota & Co 1.0 (own kernel, experimental)'"* ]]
+    [ "$(grep -c '^<' <<<"$output")" = 1 ]
+    [ "$(grep -c '^>' <<<"$output")" = 3 ]
+    [[ "$output" == *"> set default=wootc-own-kernel"* ]]
     absent -q $'\r' "$BATS_TEST_TMPDIR/out.cfg"
     [ "$(head -c 7 "$BATS_TEST_TMPDIR/out.cfg")" = '# wootc' ]
     # And back again, byte for byte.
@@ -172,7 +176,8 @@ defaults_are_zero() {
 @test "a missing, a second, or an already-default entry fails before anything is written" {
     for change in '/own kernel, experimental/,/^}/d' \
                   "s/^menuentry 'Dakota & Co 1.0' {/menuentry 'Two (own kernel, experimental)' {/" \
-                  's/^set default=0$/set default=1/'; do
+                  's/^set default=0$/set default=1/' \
+                  's/ --id wootc-own-kernel//'; do
         : > "$CALLS"
         menu | sed "$change" > "$ESP/EFI/fedora/grub.cfg"
         drive linux
@@ -259,16 +264,32 @@ missing_entry() {
 # The diagnosis, as the end of the run prints it again.
 diagnosis() { sed -n '/^--- end of run ---$/,$p' <<<"$output" | grep '^own-kernel-diag: '; }
 
+@test "the diagnosis keeps what GRUB said it read, even before many later lines" {
+    local later
+    later=$(printf 'Booting line %s\n' {1..30})
+    SERIAL=$'\e[0mwootc-e2e-grub: config=(hd0,gpt1)/EFI/fedora/grub.cfg\r\nwootc-e2e-grub: default=0\r\n'"$later" drive windows
+    run diagnosis
+    echo "$output"
+    grep -qF 'grub-saw: wootc-e2e-grub: config=(hd0,gpt1)/EFI/fedora/grub.cfg' <<<"$output"
+    grep -qF 'grub-saw: wootc-e2e-grub: default=0' <<<"$output"
+}
+
+@test "the diagnosis says when GRUB printed no probe line" {
+    SERIAL='GRUB version 2.12' drive windows
+    run diagnosis
+    grep -qF 'grub-saw: <no probe line on the serial console>' <<<"$output"
+}
+
 @test "Windows instead of Linux: the end of the log has the written menu, the menu after that boot and GRUB's lines" {
     SERIAL=$'\e[0mGRUB version 2.12\r\nerror: no such entry\r\nunrelated noise\n::error::from the guest' drive windows
     run diagnosis
     echo "$output"
     local title="Dakota & Co 1.0 (own kernel, experimental)"
-    grep -qF "written EFI/fedora/grub.cfg: set default='$title'" <<<"$output"
+    grep -qF "written EFI/fedora/grub.cfg: set default=wootc-own-kernel" <<<"$output"
     grep -qF "written EFI/fedora/grub.cfg: menuentry 'Dakota & Co 1.0' {" <<<"$output"
-    grep -qF "written EFI/wootc/grub.cfg: menuentry '$title' {" <<<"$output"
+    grep -qF "written EFI/wootc/grub.cfg: menuentry '$title' --id wootc-own-kernel {" <<<"$output"
     # Read before the restore: the default is still the selected entry.
-    grep -qF "after-boot EFI/fedora/grub.cfg: set default='$title'" <<<"$output"
+    grep -qF "after-boot EFI/fedora/grub.cfg: set default=wootc-own-kernel" <<<"$output"
     grep -qF 'serial: GRUB version 2.12' <<<"$output"
     grep -qF 'serial: error: no such entry' <<<"$output"
     absent -qE 'unrelated noise|\[0m|redhat' <<<"$output"
@@ -282,7 +303,7 @@ diagnosis() { sed -n '/^--- end of run ---$/,$p' <<<"$output" | grep '^own-kerne
     run diagnosis
     echo "$output"
     grep -qF 'cmdline: BOOT_IMAGE=(hd0,gpt1)/EFI/wootc/deployer-vmlinuz root=UUID=1' <<<"$output"
-    grep -qF "written EFI/fedora/grub.cfg: set default='Dakota & Co 1.0 (own kernel, experimental)'" <<<"$output"
+    grep -qF "written EFI/fedora/grub.cfg: set default=wootc-own-kernel" <<<"$output"
     grep -qF 'after-boot EFI/fedora/grub.cfg: set default=0' <<<"$output"
 }
 
@@ -291,7 +312,7 @@ diagnosis() { sed -n '/^--- end of run ---$/,$p' <<<"$output" | grep '^own-kerne
     run diagnosis
     echo "$output"
     grep -qF 'booted: no agent identified itself' <<<"$output"
-    grep -qF "written EFI/fedora/grub.cfg: set default='Dakota & Co 1.0 (own kernel, experimental)'" <<<"$output"
+    grep -qF "written EFI/fedora/grub.cfg: set default=wootc-own-kernel" <<<"$output"
     grep -qF 'serial: GRUB version 2.12' <<<"$output"
     grep -qF 'last-serial: [drm] Kernel panic - not syncing' <<<"$output"
     grep -qF 'last-serial: waiting for root device' <<<"$output"
@@ -302,7 +323,7 @@ diagnosis() { sed -n '/^--- end of run ---$/,$p' <<<"$output" | grep '^own-kerne
     run diagnosis
     echo "$output"
     grep -qF 'booted: Windows did not leave' <<<"$output"
-    grep -qF "written EFI/fedora/grub.cfg: set default='Dakota & Co 1.0 (own kernel, experimental)'" <<<"$output"
+    grep -qF "written EFI/fedora/grub.cfg: set default=wootc-own-kernel" <<<"$output"
     defaults_are_zero
 }
 
@@ -313,7 +334,7 @@ diagnosis() { sed -n '/^--- end of run ---$/,$p' <<<"$output" | grep '^own-kerne
     run diagnosis
     echo "$output"
     grep -qF 'booted: Linux, its kernel could not be read' <<<"$output"
-    grep -qF "written EFI/fedora/grub.cfg: set default='Dakota & Co 1.0 (own kernel, experimental)'" <<<"$output"
+    grep -qF "written EFI/fedora/grub.cfg: set default=wootc-own-kernel" <<<"$output"
 }
 
 @test "a passing boot prints no diagnosis" {

@@ -316,7 +316,7 @@ render_own_kernel() {
         return 0
     fi
     OWN_MENU="
-menuentry '${OWN_TITLE} (own kernel, experimental)' {
+menuentry '${OWN_TITLE} (own kernel, experimental)' --id wootc-own-kernel {
     linux /${rel} ${OWN_OPTIONS}
     initrd /EFI/wootc/phase2-overlay.cpio${OWN_INITRDS}
 }
