@@ -203,6 +203,12 @@ goes for good.
   BitLocker C:, or a failed host bind). In the last case, the copy step also
   stops. Without the drive, it sees no bridged folder and copies nothing.
   The next boot tries again.
+- **Your Games** has a **Copy to Linux** button (#79). It runs
+  `wootc-games-overlay copy <user>`, which unmounts the games, copies them,
+  updates their launcher entries and mounts the others again. While it runs, a
+  per-user lock makes a second copy, Prepare and `fresh` refuse. A later run
+  updates an entry that an earlier run missed. Unit tests cover it. The window, the authorization prompt and a real copy on an installed
+  system are unproven. No E2E run has tried it.
 - It also refuses while an adopted game (#79) has no copy in Linux, or when
   it cannot search a home folder for games. The base files of such a game are
   only on the Windows drive. The message names the games. Linux mounts adopted
