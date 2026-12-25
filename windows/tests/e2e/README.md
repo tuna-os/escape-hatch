@@ -162,9 +162,13 @@ Boot off, and turns Secure Boot off again after the install if it is still on.
 Run 51630944388 (`main` at `8d7c5494`) had the second step and no template
 mount. It got past the Secure Boot check after a full install. Then the
 own-kernel boot check failed: `the kernel file is 'deployer-vmlinuz', not the
-image's own (bootc_composefs-*-vmlinuz)`. The cause is not known. Run
-51644592873 (`main` at `b200b5cb`) has both steps. Its result is not recorded
-here.
+image's own (bootc_composefs-*-vmlinuz)`.
+
+Run 51644592873 (`main` at `b200b5cb`, `dakota:stable`) has both steps. It got
+past the Secure Boot check after a full Windows install, and the menu had the
+own-kernel entry. But the Linux that booted ran `EFI/wootc/deployer-vmlinuz`
+too. It is not recorded which step turned Secure Boot off. This run did not
+prove the boot of the own-kernel entry, and the cause of its failure is unknown.
 
 Run 51646815457 failed: the harness selected the entry, and the check still did
 not get the image's own kernel. One possible cause: the harness named the entry
@@ -201,16 +205,27 @@ the own kernel as the default (not run) and the check on an NVIDIA PC (not run).
 - After the first return to Windows, the harness makes the entry the default
   (`set default=wootc-own-kernel`) in the wootc menus on the ESP and starts
   Phase 2 again. If the menu does not have the entry with that id, the run
-  fails. The message compares the free space of the ESP
+  fails. The same edit adds `wootc.e2e_menu=own` to the `linux` line of the
+  normal entry (the first one), and the edit back removes it. The write is
+  flushed to disk before the ESP is released. The message compares the free
+  space of the ESP
   with the reserve of 16 MiB. It then names a space shortage or says where to
   look for the cause.
 - That Linux must run the kernel file of the image, have its module folder,
   and load one module that was not loaded.
+- If another kernel booted, the first problem line says which case it is. With
+  `wootc.e2e_menu=own` on the command line, GRUB read the edited menu but
+  started the normal entry. Without it, GRUB did not read the edited menu.
+  `own-kernel-serial-boot.txt` then has the serial of that boot, with what GRUB
+  and the firmware printed before the kernel. It says if the serial copy is
+  stale or empty.
 - `wootc-esp-sync` must then set the menu back to `set default=0`, and Windows
   must return. The required result is `own-kernel-boot`.
 - The records are the `own-kernel-*` files in the run's artifact directory.
-  In CI, the small artifact `own-kernel-logs-<case>-<run id>` has them, with
-  the serial log, the console log and the failure ledger.
+  In CI, read them in the small artifact
+  `own-kernel-logs-<case>-<run id>-<attempt>`. It also has `results.jsonl`, the
+  serial log, the console log and the failure ledger. A failed boot check also
+  gives one error annotation.
 - The knob does not work with a `db` cell, BitLocker, `--offline`,
   `--replace-windows`, `--msix-package`, `--engine-install`, `--phase3`,
   `--mok-miss-first`, `--small-esp-refusal` (it needs a 200 MiB ESP), a recovery
@@ -224,11 +239,14 @@ without the app window.
 [`docs/custom-images.md`](../../docs/custom-images.md#test-it-end-to-end) gives
 the steps and how to start the lane.
 
-Status: **unproven**. `windows-e2e-nightly.yml` run 51654630344 on main at
-`8173addc` succeeded, but no picture of it has been opened.
+Status: **unproven**. `windows-e2e-nightly.yml` run 51677024199 on main at
+`f26f90a2` succeeded on 2026-12-25 with
+`ghcr.io/hanthor/bst-template-test:latest`, `gui_install` on and
+`engine_install` on, but no picture of it has been opened.
 [`docs/custom-images.md`](../../docs/custom-images.md#limits) says what the run
-shows and on what basis. The deployer has since changed how it installs a
-composefs image from the bundle. No run has confirmed that change.
+shows and on what basis. The commit of the run includes the later way to install
+a composefs image from the bundle (`7887b4be`). No deployer log or picture of the
+run has been opened, so that change is still unproven.
 
 ## 200 MiB EFI partition (#715)
 
