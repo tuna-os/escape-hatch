@@ -26,6 +26,7 @@ var notInstallProductFiles = map[string]string{
 	"wootc/vm/qemu.log":                       "state of the Linux window feature",
 	"wootc/vm/state.json":                     "state of the Linux window feature",
 	"wootc/install/mirror.txt":                "the image cache address that only the E2E rig stages; the deployer reads it",
+	"wootc/install/stage1-initramfs.img":      "the small startup stage that only a test run stages (ADR 0007); the deployer reads it",
 	"wootc/debian/shimx64.efi":                "a boot file read from beside the app",
 	"wootc/debian/systemd-bootx64.efi.signed": "a boot file read from beside the app",
 }
