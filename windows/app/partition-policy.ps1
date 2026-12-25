@@ -46,15 +46,15 @@ function Get-WootcPartitionProductFiles {
 }
 
 function Get-WootcPartitionProductPatterns {
-    # Names that vary, as whole lower-case paths without free text: ocipull.go,
-    # boot_repair.go and slurp_wallpapers.go write them.
+    # Names that vary, as whole lower-case paths without free text.
     $repair = 'install/repair/[0-9]{8}t[0-9]{6}z'
     $files = @(
         'bundle/oci/blobs/sha256/[0-9a-f]{64}(\.part)?'
         "$repair/((install__(armed|deployer-started|recovery-verdict)|state|observation|report)\.json|(install__bcd-guid|bcdedit-enum-firmware|index)\.txt|(logs__deployer(-last-journal)?|deployer|install)\.log)"
         'install/slurp/wallpapers/[0-9a-z_-]{1,40}-[0-9a-f]{12}\.(jpg|png|bmp|webp)'
+        'stage/(overlay|initrd)-[0-9a-f]{64}\.(cpio|img)(\.new)?'
     ) -join '|'
-    $directories = "bundle/oci/blobs(/sha256)?|install/repair|$repair|install/slurp/wallpapers"
+    $directories = "bundle/oci/blobs(/sha256)?|install/repair|$repair|install/slurp/wallpapers|stage"
     @{ Files = "\Awootc/($files)\z"; Directories = "\Awootc/($directories)\z" }
 }
 
