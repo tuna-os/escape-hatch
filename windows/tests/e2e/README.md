@@ -167,9 +167,22 @@ image's own (bootc_composefs-*-vmlinuz)`.
 Run 51644592873 (`main` at `b200b5cb`, `dakota:stable`) has both steps. It got
 past the Secure Boot check after a full Windows install, and the menu had the
 own-kernel entry. But the Linux that booted ran `EFI/wootc/deployer-vmlinuz`
-too. It is not recorded which step turned Secure Boot off, so the template mount
-is unproven. The boot of the own-kernel entry is still unproven, and the cause
-is unknown.
+too. It is not recorded which step turned Secure Boot off. This run did not
+prove the boot of the own-kernel entry, and the cause of its failure is unknown.
+
+Run 51646815457 failed: the harness selected the entry, and the check still did
+not get the image's own kernel. One possible cause: the harness named the entry
+by its title in `default`, and GRUB can read a title character such as `>` as a
+submenu path and then start entry 0. The entry then got the fixed id
+`wootc-own-kernel`, and the harness selects it by that id.
+
+Run 51674103839 passed: in a hosted VM with Secure Boot off, the own-kernel
+entry, selected by the id `wootc-own-kernel`, booted the image's own kernel. One
+of its modules loaded, the menu went back to `set default=0` and Windows
+returned. `Confirm-SecureBootUEFI` returned `False` after the install, before any
+second edit. The pass fits the title explanation above, but the cause was not
+confirmed. Still open: Secure Boot on (not run), the native entries (not run),
+the own kernel as the default (not run) and the check on an NVIDIA PC (not run).
 
 - The answer file gives Windows Setup a 1024 MiB EFI partition. The run does not
   use a base image, because that has the 512 MiB partition. Thus it does a full
@@ -190,11 +203,12 @@ is unknown.
   A failure to stop, edit or start is an infrastructure failure.
 - `Confirm-SecureBootUEFI` in Windows must return `False`, or the run stops.
 - After the first return to Windows, the harness makes the entry the default
-  in the wootc menus on the ESP and starts Phase 2 again. If the menu does not
-  have the entry, the run fails. The same edit adds `wootc.e2e_menu=own` to the
-  `linux` line of the normal entry (the first one), and the edit back removes
-  it. The write is flushed to disk before the ESP is released. The message
-  compares the free space of the ESP
+  (`set default=wootc-own-kernel`) in the wootc menus on the ESP and starts
+  Phase 2 again. If the menu does not have the entry with that id, the run
+  fails. The same edit adds `wootc.e2e_menu=own` to the `linux` line of the
+  normal entry (the first one), and the edit back removes it. The write is
+  flushed to disk before the ESP is released. The message compares the free
+  space of the ESP
   with the reserve of 16 MiB. It then names a space shortage or says where to
   look for the cause.
 - That Linux must run the kernel file of the image, have its module folder,

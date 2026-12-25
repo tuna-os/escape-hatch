@@ -43,7 +43,7 @@ menuentry 'Dakota & Co 1.0' {
     linux /EFI/wootc/deployer-vmlinuz root=UUID=1 loop=/wootc/disks/root.disk
 }
 
-menuentry 'Dakota & Co 1.0 (own kernel, experimental)' {
+menuentry 'Dakota & Co 1.0 (own kernel, experimental)' --id wootc-own-kernel {
     linux /EFI/wootc/bootc_composefs-abc-vmlinuz root=UUID=1 loop=/wootc/disks/root.disk
 }
 CFG
@@ -168,8 +168,8 @@ defaults_are_zero() {
     grep -qx 'product_pass own-kernel-boot' "$CALLS"
     absent -qE '^(product|infra)_fail' "$CALLS"
     grep -qx 'linux-reboot' "$CALLS"
-    # What GRUB read on that boot selected the entry by its exact title.
-    grep -qxF "set default='Dakota & Co 1.0 (own kernel, experimental)'" "$ARTIFACT_DIR/booted.cfg"
+    # What GRUB read on that boot selected the entry by its fixed id.
+    grep -qxF "set default=wootc-own-kernel" "$ARTIFACT_DIR/booted.cfg"
     [ "$(grep -c 'wootc\.e2e_menu=own' "$ARTIFACT_DIR/booted.cfg")" = 1 ]
     [ ! -e "$ARTIFACT_DIR/own-kernel-serial-boot.txt" ]
     defaults_are_zero
@@ -183,7 +183,7 @@ defaults_are_zero() {
     # Two changed lines: the default, and the marker on the normal entry.
     [ "$(grep -c '^>' <<<"$output")" = 2 ]
     [ "$(grep -c '^<' <<<"$output")" = 2 ]
-    [[ "$output" == *"> set default='Dakota & Co 1.0 (own kernel, experimental)'"* ]]
+    [[ "$output" == *"> set default=wootc-own-kernel"* ]]
     absent -q $'\r' "$BATS_TEST_TMPDIR/out.cfg"
     [ "$(head -c 7 "$BATS_TEST_TMPDIR/out.cfg")" = '# wootc' ]
     # And back again, byte for byte.
@@ -281,6 +281,22 @@ PY
     [[ "$output" == *deployer-vmlinuz* ]]
 }
 
+@test "an own-kernel entry without its fixed id fails before anything is written" {
+    for change in 's/ --id wootc-own-kernel//' 's/--id wootc-own-kernel/--id wootc-own-kernel-old/'; do
+        : > "$CALLS"
+        menu | sed "$change" > "$ESP/EFI/fedora/grub.cfg"
+        run python3 "$CHECK" entry "$ESP/EFI/fedora/grub.cfg"
+        [ "$status" -eq 3 ]
+        run python3 "$CHECK" select "$ESP/EFI/fedora/grub.cfg" "$BATS_TEST_TMPDIR/out.cfg" own
+        [ "$status" -eq 3 ]
+        [ ! -e "$BATS_TEST_TMPDIR/out.cfg" ]
+        drive linux
+        grep -q '^product_fail' "$CALLS"
+        absent -qE '^(product_pass|write|windows-reboot)' "$CALLS"
+        absent -q 'too small' "$CALLS"
+    done
+}
+
 # missing_entry: the run without the entry must fail and write nothing.
 missing_entry() {
     : > "$CALLS"
@@ -357,11 +373,11 @@ diagnosis() { sed -n '/^--- end of run ---$/,$p' <<<"$output" | grep '^own-kerne
     run diagnosis
     echo "$output"
     local title="Dakota & Co 1.0 (own kernel, experimental)"
-    grep -qF "written EFI/fedora/grub.cfg: set default='$title'" <<<"$output"
+    grep -qF "written EFI/fedora/grub.cfg: set default=wootc-own-kernel" <<<"$output"
     grep -qF "written EFI/fedora/grub.cfg: menuentry 'Dakota & Co 1.0' {" <<<"$output"
-    grep -qF "written EFI/wootc/grub.cfg: menuentry '$title' {" <<<"$output"
+    grep -qF "written EFI/wootc/grub.cfg: menuentry '$title' --id wootc-own-kernel {" <<<"$output"
     # Read before the restore: the default is still the selected entry.
-    grep -qF "after-boot EFI/fedora/grub.cfg: set default='$title'" <<<"$output"
+    grep -qF "after-boot EFI/fedora/grub.cfg: set default=wootc-own-kernel" <<<"$output"
     grep -qF 'serial: GRUB version 2.12' <<<"$output"
     grep -qF 'serial: error: no such entry' <<<"$output"
     absent -qE 'unrelated noise|\[0m|redhat' <<<"$output"
@@ -375,7 +391,7 @@ diagnosis() { sed -n '/^--- end of run ---$/,$p' <<<"$output" | grep '^own-kerne
     run diagnosis
     echo "$output"
     grep -qF 'cmdline: BOOT_IMAGE=(hd0,gpt1)/EFI/wootc/deployer-vmlinuz root=UUID=1' <<<"$output"
-    grep -qF "written EFI/fedora/grub.cfg: set default='Dakota & Co 1.0 (own kernel, experimental)'" <<<"$output"
+    grep -qF "written EFI/fedora/grub.cfg: set default=wootc-own-kernel" <<<"$output"
     grep -qF 'after-boot EFI/fedora/grub.cfg: set default=0' <<<"$output"
 }
 
@@ -384,7 +400,7 @@ diagnosis() { sed -n '/^--- end of run ---$/,$p' <<<"$output" | grep '^own-kerne
     run diagnosis
     echo "$output"
     grep -qF 'booted: no agent identified itself' <<<"$output"
-    grep -qF "written EFI/fedora/grub.cfg: set default='Dakota & Co 1.0 (own kernel, experimental)'" <<<"$output"
+    grep -qF "written EFI/fedora/grub.cfg: set default=wootc-own-kernel" <<<"$output"
     grep -qF 'serial: GRUB version 2.12' <<<"$output"
     grep -qF 'last-serial: [drm] Kernel panic - not syncing' <<<"$output"
     grep -qF 'last-serial: waiting for root device' <<<"$output"
@@ -395,7 +411,7 @@ diagnosis() { sed -n '/^--- end of run ---$/,$p' <<<"$output" | grep '^own-kerne
     run diagnosis
     echo "$output"
     grep -qF 'booted: Windows did not leave' <<<"$output"
-    grep -qF "written EFI/fedora/grub.cfg: set default='Dakota & Co 1.0 (own kernel, experimental)'" <<<"$output"
+    grep -qF "written EFI/fedora/grub.cfg: set default=wootc-own-kernel" <<<"$output"
     defaults_are_zero
 }
 
@@ -406,7 +422,7 @@ diagnosis() { sed -n '/^--- end of run ---$/,$p' <<<"$output" | grep '^own-kerne
     run diagnosis
     echo "$output"
     grep -qF 'booted: Linux, its kernel could not be read' <<<"$output"
-    grep -qF "written EFI/fedora/grub.cfg: set default='Dakota & Co 1.0 (own kernel, experimental)'" <<<"$output"
+    grep -qF "written EFI/fedora/grub.cfg: set default=wootc-own-kernel" <<<"$output"
 }
 
 @test "a passing boot prints no diagnosis" {
@@ -818,13 +834,15 @@ installed_vm() {
 }
 
 @test "an own-kernel run also uploads its text logs as a small artifact" {
-    local block
-    block=$(sed -n '/- name: Upload the own-kernel boot logs/,/if-no-files-found/p' "$WORKFLOWS/windows-e2e-hosted.yml")
-    grep -qF "if: always() && inputs.own_kernel && steps.safe_logs.outcome == 'success'" <<<"$block"
-    grep -qF "name: own-kernel-logs-\${{ inputs.case_name || 'run' }}-\${{ github.run_id }}-\${{ github.run_attempt }}" <<<"$block"
-    grep -qF '/tmp/evidence/*/own-kernel-*' <<<"$block"
-    grep -qF '/tmp/evidence/*/results.jsonl' <<<"$block"
+    local step path
+    step=$(sed -n '/- name: Upload the own-kernel boot logs/,/if-no-files-found/p' "$WORKFLOWS/windows-e2e-hosted.yml")
+    grep -qF "if: always() && inputs.own_kernel && steps.safe_logs.outcome == 'success'" <<<"$step"
+    grep -qF "name: own-kernel-logs-\${{ inputs.case_name || 'run' }}-\${{ github.run_id }}-\${{ github.run_attempt }}" <<<"$step"
+    for path in '/tmp/evidence/*/own-kernel-*' '/tmp/evidence/*/results.jsonl' /tmp/evidence/qemu-serial.log \
+                /tmp/evidence/run-e2e-console.log /tmp/evidence/failure-ledger.txt; do
+        grep -qxE " +$(sed 's/[*.]/\\&/g' <<<"$path")" <<<"$step"
+    done
     # One upload of these records: a second one would store the same logs twice.
     [ "$(grep -cF '/tmp/evidence/*/own-kernel-*' "$WORKFLOWS/windows-e2e-hosted.yml")" = 1 ]
-    grep -qF 'retention-days: 14' <<<"$block"
+    grep -qF 'retention-days: 14' <<<"$step"
 }
