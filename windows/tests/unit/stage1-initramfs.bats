@@ -177,12 +177,18 @@ run_build() {
     done
 }
 
-# The one consumer is the opt-in menu writer (ADR 0007, b2.1), which uses an
-# image that is already on the ESP. Nothing stages or ships it.
-@test "nothing stages or ships the small image yet" {
+# The menu writer (ADR 0007, b2.1) uses an image on the ESP, and only the
+# deployer's test-only switch wootc.stage1_sha256= puts it there. Nothing in
+# the app, the installer scripts or the release lists names the image or sets
+# that switch.
+@test "only the test-only delivery stages the small image, and nothing sets its switch" {
     cd "$REPO_ROOT"
     run grep -rl --exclude='*_test.go' 'stage1-initramfs' app packaging platform payload \
         ../.github/workflows/windows-release.yml tests/e2e
     [ "$(sort <<<"$output")" = "payload/deployer/Containerfile
+payload/deployer/deploy.sh
+payload/deployer/phase2-overlay.sh
 payload/migration/wootc-cfs-boot" ]
+    run grep -rl 'wootc\.stage1_sha256' app packaging platform ../.github/workflows tests/e2e
+    [ -z "$output" ]
 }

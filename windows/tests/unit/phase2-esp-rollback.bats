@@ -77,10 +77,14 @@ stage() {
         phase2_host_loader() { echo "${LOADER:-GRUB 2.12}"; }
         stage_wootc_overlay() { :; }; stage_ntfs3g_closure() { :; }
         write_host_esp_conf() { :; }
-        build_phase2_initrd() { echo overlay > "$3"; [[ -z "${BUILD_FAILS:-}" ]]; }
+        build_phase2_initrd() {
+            if [[ -n "${REAL_CPIO:-}" ]]; then cp "$WORK/overlay.cpio" "$3"; else echo overlay > "$3"; fi
+            [[ -z "${BUILD_FAILS:-}" ]]
+        }
         JOURNAL_STREAM_PID= HEARTBEAT_PID= VERIFY_CRYPT= VERIFY_LOOP= SCRATCH_LOOP= LOOP_DEV=
         DEBUG=1 DEPLOY_ROOT="$WORK/root" COMPOSEFS=1 BOOTLOADER="${BL:-systemd}" DISTRO_NAME=T HOST_UUID=1
-        PHASE2_KARGS= PHASE2_CONSOLE_FULL= PHASE2_CONSOLE_BASIC=
+        PHASE2_KARGS="${KARGS:-}" PHASE2_CONSOLE_FULL="${CONSOLE_KARGS:-}" PHASE2_CONSOLE_BASIC=
+        STAGE1_SHA256="${SWITCH--}"
         source "$WORK/block.sh"
         DEPLOY_OK=1
         echo STAGED'
@@ -162,4 +166,147 @@ rolled_back() {
     BUILD_FAILS=1 stage
     [ "$status" -eq 1 ]
     [ "$(jq -r .retryBlocked "$WORK/state.json")" = true ]
+}
+
+# ── The test-only switch that delivers the small startup stage (ADR 0007) ──
+# wootc.stage1_sha256= on the deployer's command line. UNPROVEN: nothing boots.
+
+# Real archives, since the writer measures them, and the image on Windows.
+# The deployer has no python3, so it must not be needed.
+stage1_fixture() {
+    python3 -I - "$WORK/overlay.cpio" <<'PY'
+import sys
+def entry(name, data):
+    head = b'070701' + b''.join(b'%08x' % v for v in
+        (0, 0o100644, 0, 0, 1, 0, len(data), 0, 0, 0, 0, len(name) + 1, 0))
+    out = head + name + bytes(1)
+    out += bytes(-len(out) % 4) + data
+    return out + bytes(-len(data) % 4)
+with open(sys.argv[1], 'wb') as f:
+    f.write(entry(b'f', b'module') + entry(b'TRAILER!!!', b''))
+PY
+    gzip -nc "$WORK/overlay.cpio" > "$TESP/EFI/Linux/$A/initrd"
+    echo "stage image" > "$INSTALL/stage1-initramfs.img"
+    SHA=$(sha256sum < "$INSTALL/stage1-initramfs.img")
+    SHA=${SHA%% *}
+    IMG="$ESP/EFI/wootc/stage1-initramfs.img"
+    mkdir -p "$WORK/mnt/ntfs/wootc"
+    printf '#!/bin/sh\nexit 127\n' > "$WORK/bin/python3"
+    chmod +x "$WORK/bin/python3"
+    export REAL_CPIO=1
+}
+
+menu() { cat "$ESP/EFI/fedora/grub.cfg"; }
+
+@test "no switch: an image on the Windows volume changes nothing" {
+    stage1_fixture
+    stage
+    [ "$status" -eq 0 ]
+    [ ! -e "$IMG" ]
+    ! menu | grep -q 'wootc\.stage' || false
+    [ -s "$ESP/EFI/wootc/$A-initrd" ]
+    [ ! -e "$WORK/mnt/ntfs/wootc/stage" ]
+}
+
+@test "the switch delivers the image and writes the first-boot entries for the stage" {
+    stage1_fixture
+    local uuid=0123456789ABCDEF
+    SWITCH=$SHA CONSOLE_KARGS="console=tty1 console=ttyS0,115200 ignore_loglevel" \
+        KARGS="systemd.wants=sshd.service loop.max_part=16" stage
+    echo "$output"
+    [ "$status" -eq 0 ]
+    cmp "$INSTALL/stage1-initramfs.img" "$IMG"
+    grep -qix 'efi/wootc/stage1-initramfs.img' "$ESP/EFI/wootc/wootc-owned.txt"
+    menu | grep -qx '    initrd /EFI/wootc/stage1-initramfs.img'
+    menu | grep -q '^    linux .* wootc\.stage1=1 .*wootc\.stage\.mem='
+    menu | grep -q 'wootc\.stage\.overlay=/wootc/stage/overlay-.*wootc\.stage\.initrd=/wootc/stage/initrd-'
+    [ "$(ls "$WORK/mnt/ntfs/wootc/stage" | wc -l)" -eq 2 ]
+    [ ! -e "$ESP/EFI/wootc/$A-initrd" ]
+}
+
+@test "the switch replaces the image of an earlier run" {
+    stage1_fixture
+    echo "older stage image" > "$IMG"
+    SWITCH=$SHA stage
+    [ "$status" -eq 0 ]
+    cmp "$INSTALL/stage1-initramfs.img" "$IMG"
+}
+
+# The deploy stops, the deployer is back and no stage image stays.
+stage1_refused() {
+    rolled_back
+    [ ! -e "$IMG" ]
+    [[ "$output" == *"$1"* ]]
+}
+
+@test "the switch with no image on the Windows volume fails the deploy" {
+    stage1_fixture
+    rm "$INSTALL/stage1-initramfs.img"
+    echo "older stage image" > "$IMG"
+    SWITCH=$SHA stage
+    rolled_back
+    [[ "$output" == *stage1-initramfs.img* ]]
+    # Refused before anything was written: the older image is left alone.
+    [ "$(cat "$IMG")" = "older stage image" ]
+}
+
+@test "a wrong hash fails the deploy" {
+    stage1_fixture
+    SWITCH=$(printf '0%.0s' {1..64}) stage
+    stage1_refused SHA-256
+}
+
+@test "a malformed or empty hash fails the deploy" {
+    stage1_fixture
+    local bad
+    for bad in "" abc "${SHA^^}"; do
+        SWITCH=$bad stage
+        stage1_refused wootc.stage1_sha256
+    done
+}
+
+@test "a copy to the ESP that fails restores the deployer" {
+    stage1_fixture
+    SWITCH=$SHA CP_FAILS="*/EFI/wootc/stage1-initramfs.img" stage
+    stage1_refused stage1-initramfs.img
+}
+
+@test "a foreign file at the image's ESP path is refused and kept" {
+    stage1_fixture
+    echo foreign > "$WORK/foreign"
+    ln -s "$WORK/foreign" "$IMG"
+    SWITCH=$SHA stage
+    rolled_back
+    [ -L "$IMG" ]
+    [ "$(cat "$WORK/foreign")" = foreign ]
+}
+
+@test "a failure after delivery removes the image and restores the deployer" {
+    stage1_fixture
+    mkdir -p "$ESP/EFI/redhat/grub.cfg.new"
+    SWITCH=$SHA stage
+    rmdir "$ESP/EFI/redhat/grub.cfg.new" 2>/dev/null || true
+    stage1_refused grub.cfg
+}
+
+@test "the switch is ignored, and says so, on a chain without signed GRUB" {
+    stage1_fixture
+    SWITCH=$SHA LOADER=systemd-boot stage
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"wootc.stage1_sha256 is ignored"* ]]
+    [ ! -e "$IMG" ]
+}
+
+@test "deploy.sh reads the switch: absent is off, empty is not" {
+    local line
+    line=$(grep '^STAGE1_SHA256=' "$DEPLOY")
+    parse() {
+        echo "$1" > "$WORK/cmdline"
+        bash -c "$(sed -n '/^read_cmdline() {/,/^}/p' "$DEPLOY" | sed "s#/proc/cmdline#$WORK/cmdline#")
+            $line
+            printf '%s' \"\$STAGE1_SHA256\""
+    }
+    [ "$(parse 'quiet')" = - ]
+    [ "$(parse 'quiet wootc.stage1_sha256=')" = "" ]
+    [ "$(parse 'wootc.stage1_sha256=abc quiet')" = abc ]
 }

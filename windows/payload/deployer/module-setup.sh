@@ -110,7 +110,8 @@ install() {
         curl dhclient ip NetworkManager \
         mount umount mountpoint reboot sleep cat sed grep cut sync tr \
         shred chroot install mv udevadm jq truncate fallocate dd df awk qemu-ga journalctl \
-        tee which basename date chown cp ln ls mkdir head wc tail stat sha256sum mktemp rm find
+        tee which basename date chown cp ln ls mkdir head wc tail stat sha256sum mktemp rm find \
+        gzip zstd xz lz4
 
     # restorecon (policycoreutils) may not be installed in the build container.
     # ldd is a glibc-common shell script, not a binary pulled in by any

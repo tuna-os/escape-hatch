@@ -449,6 +449,42 @@ build_phase2_initrd() {
     return 0
 }
 
+# ── Test-only delivery of the small startup stage (ADR 0007, slice (b2)) ───
+# UNPROVEN: nothing has booted it, and it is not offered to users.
+
+# deliver_stage1_image <esp> <source> <sha256>: put the stage image on the ESP
+# and check the copy there. Call it inside an open ESP staging: from the first
+# write on, a rollback removes the image (STAGE1_WRITTEN).
+deliver_stage1_image() {
+    local esp="$1" src="$2" want="$3" rel=EFI/wootc/stage1-initramfs.img got=""
+    if [[ ! "$want" =~ ^[0-9a-f]{64}$ ]]; then
+        err "  [FAIL] wootc.stage1_sha256= must be 64 lower-case hex digits"
+        return 1
+    fi
+    if [[ ! -f "$src" ]]; then
+        err "  [FAIL] wootc.stage1_sha256 is set but $src is missing"
+        return 1
+    fi
+    if [[ -e "$esp/$rel" && ! -f "$esp/$rel" ]] || ! esp_claim_before_write "$esp" "$rel"; then
+        err "  [FAIL] ESP path belongs to another owner: $rel"
+        return 1
+    fi
+    STAGE1_WRITTEN=1
+    # An older image goes first: the ESP need not hold both.
+    if ! { rm -f "$esp/$rel" && cp "$src" "$esp/$rel" && sync -f "$esp/$rel"; }; then
+        err "  [FAIL] could not copy the stage image to $rel on the ESP"
+        return 1
+    fi
+    # Read it from the disk where the file system lets the cached pages go.
+    dd if="$esp/$rel" iflag=nocache count=0 2>/dev/null || true
+    got=$(sha256sum < "$esp/$rel") || got=""
+    if [[ "${got%% *}" != "$want" ]]; then
+        err "  [FAIL] $rel on the ESP has SHA-256 ${got%% *}, not the $want of wootc.stage1_sha256="
+        return 1
+    fi
+    log "  [PASS] small startup stage (test only, unproven) on the ESP: $rel"
+}
+
 # ── Rollback of a failed ESP staging (#716) ────────────────────────────────
 # Staging deletes the deployer's own files from the Windows ESP to make room.
 # Try again in Windows boots the deployer from that ESP, so a staging that
@@ -501,6 +537,9 @@ esp_staging_rollback() {
     for rel in phase2-vmlinuz phase2-initramfs.img phase2-overlay.cpio; do
         rm -f "${esp:?}/EFI/wootc/${rel:?}" || true
     done
+    # Only an image that this attempt wrote over: an older one is gone with it,
+    # and the deployer pair needs the room.
+    [[ -z "${STAGE1_WRITTEN:-}" ]] || rm -f "${esp:?}/EFI/wootc/stage1-initramfs.img" || true
     for initrd in "$esp"/EFI/wootc/bootc_composefs-*; do
         grep -qxF -- "${initrd##*/}" "$snapshot/initrds" || rm -f "${initrd:?}" || true
     done
