@@ -226,6 +226,28 @@ menu() { cat "$ESP/EFI/fedora/grub.cfg"; }
     [ ! -e "$ESP/EFI/wootc/$A-initrd" ]
 }
 
+@test "a failure after the microcode copy removes it from the ESP" {
+    stage1_fixture
+    # One archive of early microcode in front of the compressed initrd.
+    python3 -I - "$WORK/ucode.cpio" <<'PY'
+import sys
+def entry(name, data):
+    head = b'070701' + b''.join(b'%08x' % v for v in
+        (0, 0o100644, 0, 0, 1, 0, len(data), 0, 0, 0, 0, len(name) + 1, 0))
+    out = head + name + bytes(1)
+    out += bytes(-len(out) % 4) + data
+    return out + bytes(-len(data) % 4)
+with open(sys.argv[1], 'wb') as f:
+    f.write(entry(b'kernel/x86/microcode/GenuineIntel.bin', b'ucode') + entry(b'TRAILER!!!', b''))
+PY
+    { cat "$WORK/ucode.cpio"; gzip -nc "$WORK/overlay.cpio"; } > "$TESP/EFI/Linux/$A/initrd"
+    mkdir -p "$ESP/EFI/redhat/grub.cfg.new"
+    SWITCH=$SHA stage
+    rmdir "$ESP/EFI/redhat/grub.cfg.new" 2>/dev/null || true
+    [[ "$output" == *"updated EFI/wootc/bootc_composefs-ucode-"* ]]
+    stage1_refused grub.cfg
+}
+
 @test "the switch replaces the image of an earlier run" {
     stage1_fixture
     echo "older stage image" > "$IMG"

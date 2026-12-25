@@ -260,3 +260,136 @@ INHERITED="wootc.stage.mem=1 wootc.stage.overlay=/old,1,aa wootc.stage.initrd=/o
     cfs_sync --native-root "$root:$native" --booted native
     find "$STAGE_DIR" -type f | sort | diff - "$T/files"
 }
+
+# ── Early CPU microcode (ADR 0007, section 7) ──
+
+# cpio_members <out> <name>...: a newc archive of these members and its
+# trailer, padded to 512 bytes as cpio writes it.
+cpio_members() {
+    python3 -I - "$@" <<'PY'
+import sys
+def entry(name, data):
+    head = b'070701' + b''.join(b'%08x' % v for v in
+        (0, 0o100644, 0, 0, 1, 0, len(data), 0, 0, 0, 0, len(name) + 1, 0))
+    out = head + name + b'\0'
+    out += b'\0' * (-len(out) % 4) + data
+    return out + b'\0' * (-len(data) % 4)
+blob = b''.join(entry(n.encode(), b'\x01\0blob' if n.endswith('.bin') else b'')
+                for n in sys.argv[2:]) + entry(b'TRAILER!!!', b'')
+with open(sys.argv[1], 'wb') as f:
+    f.write(blob + b'\0' * (-len(blob) % 512))
+PY
+}
+
+UCODE_MEMBERS=(. early_cpio kernel kernel/x86 kernel/x86/microcode
+    kernel/x86/microcode/GenuineIntel.bin)
+
+# ucode_initrd <dir> <part>...: replace the initrd of the entry.
+ucode_initrd() {
+    local dir="$1"
+    shift
+    cat "$@" > "$BOOT/$dir/initrd"
+}
+
+# The two archives a microcode initrd starts with, and a compressed main one.
+ucode_parts() {
+    cpio_members "$T/intel" "${UCODE_MEMBERS[@]}"
+    cpio_members "$T/amd" . kernel kernel/x86 kernel/x86/microcode kernel/x86/microcode/AuthenticAMD.bin
+    cpio_members "$T/plain" . init usr/bin/sh
+    gzip -nc "$T/plain" > "$T/main.gz"
+}
+
+ucode_files() { find "$HOST_ESP/EFI/wootc" -name 'bootc_composefs-ucode-*' | sort; }
+
+@test "the stage entry loads the microcode archives, byte for byte, before the stage image" {
+    entry "$A" bootc_bluefin-1-1.conf
+    ucode_parts
+    ucode_initrd "$A" "$T/intel" "$T/amd" "$T/main.gz"
+    run cfs_sync --install
+    [ "$status" -eq 0 ] || { echo "$output"; false; }
+    cat "$T/intel" "$T/amd" > "$T/want"
+    local name="bootc_composefs-ucode-$(sha "$T/want").img"
+    cmp "$T/want" "$HOST_ESP/EFI/wootc/$name"
+    cfg | grep -qx "    initrd /EFI/wootc/$name /EFI/wootc/stage1-initramfs.img"
+    grep -qix "efi/wootc/$name" "$HOST_ESP/EFI/wootc/wootc-owned.txt"
+    [[ "$output" == *"$(stat -c %s "$T/want") bytes"* ]]
+    # The full initrd stays on the Windows volume, with its hash.
+    [[ "$(word wootc.stage.initrd)" == *",$(sha "$BOOT/$A/initrd") "* ||
+        "$(word wootc.stage.initrd)" == *",$(sha "$BOOT/$A/initrd")" ]]
+}
+
+@test "the walk stops at the first archive that is not microcode" {
+    entry "$A" bootc_bluefin-1-1.conf
+    ucode_parts
+    ucode_initrd "$A" "$T/intel" "$T/plain" "$T/main.gz"
+    cfs_sync --install
+    cmp "$T/intel" "$(ucode_files)"
+}
+
+@test "an image without microcode gets the stage image alone, and says so" {
+    entry "$A" bootc_bluefin-1-1.conf
+    run cfs_sync --install
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"no early CPU microcode"* ]]
+    cfg | grep -qx '    initrd /EFI/wootc/stage1-initramfs.img'
+    [ -z "$(ucode_files)" ]
+}
+
+@test "a fully uncompressed initrd is not copied to the ESP" {
+    entry "$A" bootc_bluefin-1-1.conf
+    ucode_parts
+    ucode_initrd "$A" "$T/plain"
+    cfs_sync --install
+    cfg | grep -qx '    initrd /EFI/wootc/stage1-initramfs.img'
+    [ -z "$(ucode_files)" ]
+    [ ! -e "$HOST_ESP/EFI/wootc/$A-initrd" ]
+}
+
+@test "microcode in one archive with other files leaves the menu unchanged" {
+    entry "$A" bootc_bluefin-1-1.conf
+    ucode_parts
+    cpio_members "$T/mixed" "${UCODE_MEMBERS[@]}" init
+    ucode_initrd "$A" "$T/mixed"
+    old_menu
+    run cfs_sync
+    unchanged
+    [ -z "$(ucode_files)" ]
+}
+
+@test "an ESP with no room for the microcode leaves the menu unchanged" {
+    entry "$A" bootc_bluefin-1-1.conf
+    ucode_parts
+    ucode_initrd "$A" "$T/intel" "$T/main.gz"
+    old_menu
+    stub cp '[[ "${!#}" != */EFI/wootc/*ucode-* ]] || exit 1; command -p cp "$@"'
+    run cfs_sync
+    unchanged
+    [ -z "$(ucode_files)" ]
+}
+
+@test "a rollback entry whose microcode does not fit is left out" {
+    ucode_parts
+    entry "$A" bootc_bluefin-1-0.conf
+    ucode_initrd "$A" "$T/amd" "$T/main.gz"
+    entry "$B" bootc_bluefin-2-1.conf
+    ucode_initrd "$B" "$T/intel" "$T/main.gz"
+    stub cp "[[ \"\${!#}\" != *ucode-$(sha "$T/amd")* ]] || exit 1; command -p cp \"\$@\""
+    run cfs_sync --install
+    [ "$status" -eq 0 ] || { echo "$output"; false; }
+    [ "$(cfg | grep -c 'composefs=')" -eq 1 ]
+    ! cfg | grep -q "(rollback)" || false
+}
+
+@test "a microcode file that no entry names is removed" {
+    entry "$A" bootc_bluefin-1-1.conf
+    ucode_parts
+    ucode_initrd "$A" "$T/intel" "$T/main.gz"
+    cfs_sync --install
+    local old
+    old=$(ucode_files)
+    [ -n "$old" ]
+    ucode_initrd "$A" "$T/amd" "$T/main.gz"
+    cfs_sync
+    [ ! -e "$old" ]
+    cmp "$T/amd" "$(ucode_files)"
+}
