@@ -224,8 +224,18 @@ The helpers cover these categories:
   Linux start. You cannot remove Windows until each prepared game is copied to
   Linux. The Windows game folder is not changed. To copy the games, close
   the games and launchers, open **Your Games** and select **Copy to Linux**.
-  Each user with prepared games must do this after signing in. The button is
-  unproven on a real installed system.
+  Each user with prepared games must do this after signing in.
+  **Copy to Linux** cannot copy every game, and a game that was reset has no
+  button. For a game that Windows changed after you prepared it, or a game with
+  a damaged record, close the game and run these commands:
+  `sudo wootc-games-overlay umount <user>`, then
+  `sudo wootc-games-overlay fresh <user> <game-id>`, then
+  `sudo wootc-games-overlay prepare <user>`. Then select **Copy to Linux**. The
+  game-id is the name of the game's folder in `~/.local/share/wootc/games`. For
+  a game that you already reset, run only the `prepare` command. The reset does
+  not use the changes that Linux made to the game. It keeps them in folders
+  with `.old-` in the name. The button and these steps are unproven on a real
+  installed system.
 - **Games with Easy Anti-Cheat on Bazzite:** some games, for example Fortnite,
   need kernel settings that Bazzite does not turn on by default. If
   `ujust check-anticheat` says **Kexec disabled** or **Kernel lockdown integrity

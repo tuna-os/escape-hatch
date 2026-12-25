@@ -1026,7 +1026,10 @@ game_gate_fixture() {
     [[ "$output" == *"Hades (hades-1)"* ]]
     [[ "$(grep 'copy them first' <<<"$output")" == *"Copy to Linux"* ]]
     # A stale game needs a reset first; the button does the copy after that.
-    [[ "$(grep 'Old (stale-3)' <<<"$output")" == *"fresh"*"prepare"*"Copy to Linux"* ]]
+    local user; user=$(basename "$WOOTC_GN_HOME")
+    [[ "$(grep 'Old (stale-3)' <<<"$output")" == *"umount $user"*"fresh $user stale-3"*"prepare $user"*"Copy to Linux"* ]]
+    # Windows can change a "ready" game too; only the button finds that out.
+    [[ "$output" == *"fresh <user> <game-id>"*"prepare <user>"* ]]
     [[ "$output" != *"Done (done-2)"* ]]
     [[ "$output" == *"Old (stale-3)"* ]]
     refute_disk_touched
@@ -1041,6 +1044,19 @@ game_gate_fixture() {
     [ "$status" -ne 0 ]
     [[ "$output" == *"bad-4"* ]]
     [[ "$output" == *"unreadable"* ]]
+    [[ "$output" == *"fresh $(basename "$WOOTC_GN_HOME") bad-4"* ]]
+}
+
+@test "check tells the person to prepare a reset game before the copy" {
+    game_gate_fixture
+    local games="$WOOTC_GN_HOME/.local/share/wootc/games" user
+    user=$(basename "$WOOTC_GN_HOME")
+    mkdir -p "$games/reset-6"
+    echo '{"status":"fresh","title":"Reset"}' >"$games/reset-6/state.json"
+    WOOTC_GN_FORCE_LOOP=1 run bash "$GN" check
+    [ "$status" -ne 0 ]
+    [[ "$(grep 'Reset (reset-6)' <<<"$output")" == *"prepare $user"*"Copy to Linux"* ]]
+    [[ "$(grep 'Reset (reset-6)' <<<"$output")" != *"fresh $user"* ]]
 }
 
 @test "check passes the game gate once every adopted game has nativeAt" {

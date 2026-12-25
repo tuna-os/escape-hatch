@@ -213,7 +213,11 @@ goes for good.
   it cannot search a home folder for games. The base files of such a game are
   only on the Windows drive. The message names the games. It tells the person
   to close the games and launchers, sign in as each user that it names, open
-  **Your Games** and press **Copy to Linux**. The engine looks again
+  **Your Games** and press **Copy to Linux**. The button cannot copy a game
+  that was reset, that Windows changed or that has a damaged record. For a
+  reset, stale or unreadable record, the message names the `umount`, `fresh`
+  and `prepare` commands that the game needs. It also gives them for a game
+  that the button says it cannot reset. The engine looks again
   at each step before it deletes the partitions. After the bridge is off, a
   game can no longer be copied. The message then says so. The person can only
   delete the folder of the game to give it up. No E2E run and no real
