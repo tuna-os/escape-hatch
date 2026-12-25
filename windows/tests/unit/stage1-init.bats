@@ -196,6 +196,33 @@ stopped() {
     stopped
 }
 
+# The serial console's copy of each sample; the kernel log goes to /dev/null.
+samples() { grep -o 'memory sample .*' <<< "$output"; }
+
+@test "memory is sampled after the check, after the copies and after each unpack" {
+    good_cmdline
+    stage
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    local rest=": wootc.stage.mem=1048576 bytes, MemAvailable=1000000 kB"
+    [ "$(samples)" = "memory sample after check_memory$rest
+memory sample after copy_files$rest
+memory sample after unpack /wootc/overlay.cpio$rest
+memory sample after unpack /wootc/initrd.img$rest" ]
+}
+
+@test "a memory reading that fails does not stop the boot" {
+    local broken
+    for broken in 'rm -f "$T/meminfo"' 'echo "MemAvailable: x kB" > "$T/meminfo"' ': > "$T/meminfo"'; do
+        good_cmdline
+        echo "MemAvailable:    1000000 kB" > "$T/meminfo"
+        # The first check has passed by the time the files are copied.
+        T="$T" stub cp "/usr/bin/cp \"\$@\"; T='$T'; $broken"
+        stage
+        [ "$status" -eq 0 ] || { echo "$broken: $output"; return 1; }
+        [[ "$(samples)" == *"after copy_files: wootc.stage.mem=1048576 bytes, MemAvailable=not read"* ]]
+    done
+}
+
 @test "a missing file stops and is named" {
     good_cmdline
     rm "$VOL/wootc/initrd.img"

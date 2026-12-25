@@ -1,4 +1,4 @@
-name: E2E small startup stage (manual)
+name: E2E small startup stage
 
 # Phase 2 through the small startup stage of ADR 0007 (#715): the hosted KVM
 # Windows VM E2E with Secure Boot on and the normal 512 MiB ESP. The installed
@@ -8,13 +8,18 @@ name: E2E small startup stage (manual)
 # Linux booted through the stage and Windows returned to its sign-in screen
 # (expired password). Secure Boot True and C: not dirty are recorded, and no
 # capture can show them. The artifact had no ESP grub.cfg.
-# NOT RUN: a changed or missing file, peak memory, CPU microcode, Phase 1
+# IMPLEMENTED, NOT RUN: after that boot, one byte of the staged initramfs
+# changes and the stage must stop (stage1-changed-file); the stage prints memory
+# samples, which are not a measured peak.
+# NOT RUN: a missing file (unit tests only), peak memory, CPU microcode, Phase 1
 # through the stage, a 200 MiB ESP, uninstall.
 #
-# A person or the control plane dispatches it; nothing schedules it, and the
+# It runs once a week, and a person or the control plane can dispatch it. The
 # nightly and the release gate do not call it. No secret is used.
 
 on:
+  schedule:
+    - cron: '43 13 * * 5'        # Fridays; a scheduled run has no inputs
   workflow_dispatch:
     inputs:
       image:       { description: bootc composefs image, default: 'ghcr.io/projectbluefin/dakota:stable' }

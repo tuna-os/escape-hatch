@@ -553,9 +553,9 @@ fi
 # The same for the boot through the small startup stage (ADR 0007).
 if [ "${STAGE1:-false}" = true ]; then
     if [ -n "$RESULT_REQUIRED" ]; then
-        RESULT_REQUIRED="$RESULT_REQUIRED,stage1-boot"
+        RESULT_REQUIRED="$RESULT_REQUIRED,stage1-boot,stage1-changed-file"
     else
-        RESULT_REQUIRED="stage1-boot"
+        RESULT_REQUIRED="stage1-boot,stage1-changed-file"
     fi
 fi
 wootc_result_init "$WOOTC_RESULT_LEDGER" "$RUN_ID" "$RESULT_SCENARIO" "$RESULT_REQUIRED" || exit 2
@@ -6348,6 +6348,12 @@ else
         else
             infra_fail "Own-kernel boot: cannot find the unique storage volume holding \\wootc"
         fi
+    fi
+    # A changed file must stop the stage (ADR 0007). It runs only after
+    # stage1-boot passed.
+    if [ "$STAGE1" = true ]; then
+        stage1_changed_file_check "$PHASE2_GUID" phase2_monitor_reset \
+            || { capture_vm_diagnostics; exit 1; }
     fi
     # Windows is verifiably back — put the untouched machine on camera
     # (video-only, best-effort).

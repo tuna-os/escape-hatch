@@ -148,6 +148,18 @@ check_memory() {
         fail "too little memory: $MEM bytes are needed, $((free * 1024)) are free"
 }
 
+# record_memory <point>: one sample of the free memory, for the serial log. A
+# sample is not the peak. A reading that fails never stops the boot.
+record_memory() {
+    local key value rest free="not read"
+    {
+        while read -r key value rest; do
+            [[ "$key" != MemAvailable: || ! "$value" =~ ^[0-9]+$ ]] || free="$value kB"
+        done < "$MEMINFO"
+    } 2>/dev/null
+    say "memory sample $1: wootc.stage.mem=$MEM bytes, MemAvailable=$free"
+}
+
 # Copy every file to memory and check each copy, before any is unpacked.
 copy_files() {
     local index=0 file path size sum source copy got
@@ -229,7 +241,9 @@ main() {
     find_volume
     mount_volume
     check_memory
+    record_memory "after check_memory"
     copy_files
+    record_memory "after copy_files"
     umount "$HOSTDIR" || fail "the Windows volume could not be unmounted"
     MOUNTED=""
     mkdir -p "$NEWROOT" &&
@@ -237,6 +251,7 @@ main() {
         fail "no memory file system for the new system"
     for index in "${!FILES[@]}"; do
         unpack "$COPIES/$index" "${FILES[index]%%,*}"
+        record_memory "after unpack ${FILES[index]%%,*}"
     done
     umount "$COPIES" || fail "the copies could not be removed from memory"
     switch_to_new_root
