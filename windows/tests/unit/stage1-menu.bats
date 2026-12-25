@@ -318,12 +318,71 @@ ucode_files() { find "$HOST_ESP/EFI/wootc" -name 'bootc_composefs-ucode-*' | sor
         "$(word wootc.stage.initrd)" == *",$(sha "$BOOT/$A/initrd")" ]]
 }
 
-@test "the walk stops at the first archive that is not microcode" {
+@test "the walk takes nothing after the first archive that is not microcode" {
     entry "$A" bootc_bluefin-1-1.conf
     ucode_parts
     ucode_initrd "$A" "$T/intel" "$T/plain" "$T/main.gz"
     cfs_sync --install
     cmp "$T/intel" "$(ucode_files)"
+}
+
+# The kernel finds this microcode today, so it must not be left behind.
+@test "microcode after an archive without microcode leaves the menu unchanged" {
+    entry "$A" bootc_bluefin-1-1.conf
+    ucode_parts
+    ucode_initrd "$A" "$T/intel" "$T/plain" "$T/amd" "$T/main.gz"
+    old_menu
+    run cfs_sync
+    unchanged
+    [[ "$output" != *"no early CPU microcode"* ]]
+    [ -z "$(ucode_files)" ]
+}
+
+@test "microcode behind an ACPI table archive leaves the menu unchanged" {
+    entry "$A" bootc_bluefin-1-1.conf
+    ucode_parts
+    cpio_members "$T/acpi" kernel kernel/firmware kernel/firmware/acpi kernel/firmware/acpi/ssdt.aml
+    ucode_initrd "$A" "$T/acpi" "$T/intel" "$T/main.gz"
+    old_menu
+    run cfs_sync
+    unchanged
+    [[ "$output" != *"no early CPU microcode"* ]]
+    [ -z "$(ucode_files)" ]
+}
+
+# GRUB starts each initrd file on 4 bytes, and the kernel looks for the next
+# archive only there. The joined file must do the same.
+@test "the microcode of several initrds starts each part on 4 bytes" {
+    entry "$A" bootc_bluefin-1-1.conf
+    ucode_parts
+    # An initrd that ends right after its trailer, one byte past alignment.
+    python3 -I - "$T/intel" "$BOOT/$A/ucode.img" <<'PY'
+import sys
+blob = open(sys.argv[1], 'rb').read().rstrip(b'\0')
+blob += b'\0' * (-len(blob) % 4) + b'\0'
+open(sys.argv[2], 'wb').write(blob)
+PY
+    ucode_initrd "$A" "$T/amd" "$T/main.gz"
+    sed -i "s|^initrd |initrd /boot/$A/ucode.img\ninitrd |" "$BOOT/loader/entries/bootc_bluefin-1-1.conf"
+    cfs_sync --install
+    local first
+    first=$(stat -c %s "$BOOT/$A/ucode.img")
+    [ $((first % 4)) -eq 1 ]
+    { cat "$BOOT/$A/ucode.img"; printf '\0\0\0'; cat "$T/amd"; } > "$T/want"
+    cmp "$T/want" "$(ucode_files)"
+}
+
+# A process for each name made a large uncompressed initrd slow to walk.
+@test "the walk reads each cpio member with one dd" {
+    entry "$A" bootc_bluefin-1-1.conf
+    local names=() i
+    for i in {1..200}; do names+=("usr/f$i"); done
+    cpio_members "$T/many" "${names[@]}"
+    ucode_initrd "$A" "$T/many"
+    stub dd 'echo "$*" >> "'"$T"'/dd.log"; command -p dd "$@"'
+    cfs_sync --install
+    # 200 members and the trailer, once, and a few reads around them.
+    [ "$(grep -c "if=$BOOT/$A/initrd " "$T/dd.log")" -lt 215 ]
 }
 
 @test "an image without microcode gets the stage image alone, and says so" {

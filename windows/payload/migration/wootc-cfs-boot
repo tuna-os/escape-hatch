@@ -474,14 +474,17 @@ read_at() {
 # padding. CPIO_UCODE is 1 when a member is under kernel/x86/microcode/,
 # CPIO_OTHER is 1 when a member is not ".", early_cpio, kernel or under kernel/.
 cpio_archive() {
-    local LC_ALL=C file="$1" start="$2" pos="$2" end="$3" head size namesize name block zeros
+    local LC_ALL=C file="$1" start="$2" pos="$2" end="$3" chunk head size namesize name block zeros
     CPIO_UCODE=0 CPIO_OTHER=0
     while :; do
-        head=$(read_at "$file" "$pos" 110 | tr -d '\0') || return 1
+        # The header and the name in one read, each NUL as a space. A longer
+        # name is cut, which changes none of the matches below.
+        chunk=$(read_at "$file" "$pos" 366 | tr '\0' ' ') || return 1
+        head="${chunk:0:110}"
         [[ ${#head} == 110 && "$head" =~ ^07070[12][0-9A-Fa-f]{104}$ ]] ||
             { warn "$file: broken cpio archive"; return 1; }
         size=$((16#${head:54:8})) namesize=$((16#${head:94:8}))
-        name=$(read_at "$file" $((pos + 110)) $((namesize > 0 ? namesize - 1 : 0)) | tr -d '\0') || return 1
+        name="${chunk:110:namesize > 0 ? namesize - 1 : 0}"
         pos=$((start + (((((pos - start + 110 + namesize + 3) & ~3) + size + 3) & ~3))))
         case "$name" in
             'TRAILER!!!') break ;;
@@ -500,38 +503,34 @@ cpio_archive() {
     CPIO_END=$((pos < end ? pos : end))
 }
 
-# append_microcode FILE OUT — append to OUT the archives at the start of FILE
-# that hold early CPU microcode and nothing else, byte for byte with their
-# padding. False when they cannot be read, or when FILE has microcode in an
-# archive with other files, which this cannot take apart.
-append_microcode() {
-    local LC_ALL=C file="$1" out="$2" end pos=0 head
-    end=$(stat -Lc %s "$file") || return 1
-    while ((pos < end)); do
-        head=$(read_at "$file" "$pos" 6 | tr -d '\0') || return 1
-        [[ "$head" == 07070[12] ]] || break
-        cpio_archive "$file" "$pos" "$end" || return 1
-        if ((CPIO_UCODE && CPIO_OTHER)); then
-            warn "$file: CPU microcode in an archive with other files"
-            return 1
-        fi
-        ((CPIO_UCODE)) || break
-        pos=$CPIO_END
-    done
-    ((pos == 0)) || read_at "$file" 0 "$pos" >>"$out"
-}
-
-# unpacked_size FILE — the decompressed size of an initrd: the plain cpio
-# archives at its start as they are, then what the compressed rest expands to.
+# scan_initrd FILE — walk FILE once. INITRD_UNPACKED is its decompressed size:
+# the plain cpio archives at its start as they are, then what the compressed
+# rest expands to. UCODE_POS and UCODE_LEN are the ranges of the archives at
+# its start that hold early CPU microcode and nothing else. False when FILE
+# cannot be read, or has microcode in a plain archive that those ranges leave
+# out: one with other files, which this cannot take apart, or one after an
+# archive without microcode, where the ranges stop. The kernel finds both.
 # In bash, because the deployer's initramfs has no python3.
-unpacked_size() {
-    local LC_ALL=C file="$1" end pos=0 head tool total
+scan_initrd() {
+    local LC_ALL=C file="$1" end pos=0 head tool total stopped=0
+    UCODE_POS=() UCODE_LEN=()
     end=$(stat -Lc %s "$file") || return 1
     while ((pos < end)); do
         # The six bytes of the longest magic; NUL bytes drop out.
         head=$(read_at "$file" "$pos" 6 | tr -d '\0') || return 1
         if [[ "$head" == 07070[12] ]]; then
             cpio_archive "$file" "$pos" "$end" || return 1
+            if ((!CPIO_UCODE)); then
+                stopped=1
+            elif ((CPIO_OTHER)); then
+                warn "$file: CPU microcode in an archive with other files"
+                return 1
+            elif ((stopped)); then
+                warn "$file: CPU microcode after an archive without it"
+                return 1
+            else
+                UCODE_POS+=("$pos") UCODE_LEN+=($((CPIO_END - pos)))
+            fi
             pos=$CPIO_END
             continue
         fi
@@ -544,10 +543,10 @@ unpacked_size() {
         esac
         total=$(dd if="$file" iflag=skip_bytes skip="$pos" bs=1M status=none | "$tool" -dc | wc -c) ||
             { warn "$file: $tool could not decompress it"; return 1; }
-        echo $((pos + total))
+        INITRD_UNPACKED=$((pos + total))
         return 0
     done
-    echo "$end"
+    INITRD_UNPACKED=$end
 }
 
 # file_matches FILE SIZE SHA256 — read the file back, from the disk where the
@@ -574,28 +573,35 @@ write_stage_file() {
     return 1
 }
 
-# publish_microcode INITRD... — the early CPU microcode of the initrds, as one
-# file on the ESP for GRUB to load ahead of the stage image, which unpacks the
-# initrds too late for the kernel to apply it (ADR 0007, section 7). Set
-# STAGE_UCODE to its path, or to nothing when there is none. False, with the
-# reason in STAGE_ERROR, when there is some that cannot be put there.
+# publish_microcode [FILE OFFSET COUNT]... — these ranges of the initrds, the
+# early CPU microcode that scan_initrd found, as one file on the ESP for GRUB to
+# load ahead of the stage image, which unpacks the initrds too late for the
+# kernel to apply it (ADR 0007, section 7). Each range starts on 4 bytes, as
+# each initrd file does when GRUB loads it: the kernel looks for the next
+# archive only there. Set STAGE_UCODE to its path, or to nothing when there is
+# no range. False, with the reason in STAGE_ERROR, when it cannot be put there.
 publish_microcode() {
-    local tmp src size sum name
+    local tmp size=0 sum name
     STAGE_UCODE=""
+    if (($# == 0)); then
+        log "no early CPU microcode in its initrd"
+        return 0
+    fi
     tmp=$(mktemp) || { STAGE_ERROR="no temporary file for the CPU microcode"; return 1; }
-    for src in "$@"; do
-        append_microcode "$src" "$tmp" ||
-            { rm -f "$tmp"; STAGE_ERROR="the CPU microcode of $src cannot be read"; return 1; }
+    while (($#)); do
+        for (( ; size % 4; size++)); do
+            printf '\0' >>"$tmp" ||
+                { rm -f "$tmp"; STAGE_ERROR="the CPU microcode cannot be collected"; return 1; }
+        done
+        read_at "$1" "$2" "$3" >>"$tmp" ||
+            { rm -f "$tmp"; STAGE_ERROR="the CPU microcode of $1 cannot be read"; return 1; }
+        size=$((size + $3))
+        shift 3
     done
     if ! size=$(stat -c %s "$tmp") || ! sum=$(sha256sum < "$tmp"); then
         rm -f "$tmp"
         STAGE_ERROR="the CPU microcode cannot be measured"
         return 1
-    fi
-    if ((size == 0)); then
-        rm -f "$tmp"
-        log "no early CPU microcode in its initrd"
-        return 0
     fi
     name="${TYPE1_DIR_PREFIX}ucode-${sum%% *}.img"
     if ! publish_initrd "$tmp" "EFI/wootc/$name"; then
@@ -613,8 +619,8 @@ publish_microcode() {
 # STAGE_UCODE (ADR 0007, section 5). False, with the reason in STAGE_ERROR, when
 # the entry cannot use them.
 stage_entry() {
-    local options="$1" src size sum name kind=overlay unpacked stored=0 expanded=0 i
-    local sources=() names=() sizes=() sums=() words=""
+    local options="$1" src size sum name kind=overlay stored=0 expanded=0 i
+    local sources=() names=() sizes=() sums=() words="" ucode=()
     shift
     STAGE_WORDS=""
     mountpoint -q "$HOST_DIR" && [[ -d "$HOST_DIR/wootc" ]] ||
@@ -622,7 +628,7 @@ stage_entry() {
     [[ " $options " =~ \ wootc\.host_uuid=[A-Fa-f0-9-]+\  ]] ||
         { STAGE_ERROR="its options have no usable wootc.host_uuid="; return 1; }
     for src in "$ESP/EFI/wootc/phase2-overlay.cpio" "$@"; do
-        if ! size=$(stat -Lc %s "$src") || ! sum=$(sha256sum < "$src") || ! unpacked=$(unpacked_size "$src"); then
+        if ! size=$(stat -Lc %s "$src") || ! sum=$(sha256sum < "$src") || ! scan_initrd "$src"; then
             STAGE_ERROR="$src cannot be read or measured"
             return 1
         fi
@@ -632,7 +638,11 @@ stage_entry() {
         sources+=("$src") names+=("$name") sizes+=("$size") sums+=("$sum")
         words+=" wootc.stage.$kind=$STAGE_PATH/$name,$size,$sum"
         stored=$((stored + size))
-        expanded=$((expanded + unpacked))
+        expanded=$((expanded + INITRD_UNPACKED))
+        # The overlay is wootc's own and holds no microcode.
+        for i in "${!UCODE_POS[@]}"; do
+            ucode+=("$src" "${UCODE_POS[i]}" "${UCODE_LEN[i]}")
+        done
         kind=initrd
     done
     words="wootc.stage.mem=$((stored + 2 * expanded))$words"
@@ -644,7 +654,7 @@ stage_entry() {
             { STAGE_ERROR="${names[i]} could not be written and verified on the Windows volume (full?)"; return 1; }
     done
     # Last, so that a failure above leaves nothing new on the ESP.
-    publish_microcode "$@" || return 1
+    publish_microcode "${ucode[@]}" || return 1
     STAGE_WORDS="$words"
 }
 
