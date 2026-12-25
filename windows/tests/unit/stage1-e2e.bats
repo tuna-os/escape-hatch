@@ -21,8 +21,9 @@ stage() {
         IMAGE_REF=${IMAGE_REF:-ghcr.io/projectbluefin/dakota:stable}
         GUI_INSTALL=${GUI_INSTALL:-false} OWN_KERNEL=${OWN_KERNEL:-false}
         RUN_PHASE3=${RUN_PHASE3:-false} FAULT_INJECT=${FAULT_INJECT:-}
-        RECOVERY_CHECK=false REPLACE_WINDOWS=false ENGINE_INSTALL=false
-        SMALL_ESP_REFUSAL=false FIRMWARE_DB=${FIRMWARE_DB:-}
+        RECOVERY_CHECK=${RECOVERY_CHECK:-false} REPLACE_WINDOWS=${REPLACE_WINDOWS:-false}
+        ENGINE_INSTALL=${ENGINE_INSTALL:-false} SMALL_ESP_REFUSAL=${SMALL_ESP_REFUSAL:-false}
+        FIRMWARE_DB=${FIRMWARE_DB:-}
         REPO_ROOT=${E2E_DIR%/tests/e2e}
         for f in pass info product_pass product_fail infra_fail; do
             eval "$f() { echo \"$f \$*\" >> \"\$CALLS\"; }"
@@ -49,7 +50,8 @@ STAGED='BOOT_IMAGE=/EFI/wootc/deployer-vmlinuz wootc.stage1=1 wootc.stage.mem=3 
     local knob
     for knob in IMAGE_REF=ghcr.io/tuna-os/yellowfin:gnome IMAGE_REF=example.invalid/custom:1 \
                 WOOTC_E2E_COMPOSEFS=0 WOOTC_E2E_BOOTLOADER=grub2 GUI_INSTALL=true OWN_KERNEL=true \
-                RUN_PHASE3=true FAULT_INJECT=pre-reboot FIRMWARE_DB=none WOOTC_E2E_BITLOCKER=on; do
+                RUN_PHASE3=true FAULT_INJECT=pre-reboot FIRMWARE_DB=none WOOTC_E2E_BITLOCKER=on \
+                ENGINE_INSTALL=true SMALL_ESP_REFUSAL=true REPLACE_WINDOWS=true RECOVERY_CHECK=true; do
         export "${knob?}"
         stage stage1_options_valid
         [ "$status" -eq 1 ] || { echo "accepted $knob"; return 1; }
@@ -99,6 +101,8 @@ STAGED='BOOT_IMAGE=/EFI/wootc/deployer-vmlinuz wootc.stage1=1 wootc.stage.mem=3 
 
 # result <commands>: the result check, then the assertions it recorded.
 passed() { grep -q '^product_pass stage1-boot ' "$CALLS"; }
+# A bare "! passed" cannot fail a test unless it is the last command.
+not_passed() { if passed; then echo "stage1-boot was recorded" >&2; return 1; fi; }
 check() { : > "$CALLS"; rm -f "$BATS_TEST_TMPDIR/stage1-boot.txt"; stage 'stage1_linux_check; stage1_windows_check'; [ "$status" -eq 0 ]; }
 
 @test "a boot through the stage with a clean return records stage1-boot" {
@@ -111,20 +115,20 @@ check() { : > "$CALLS"; rm -f "$BATS_TEST_TMPDIR/stage1-boot.txt"; stage 'stage1
     local cmdline
     for cmdline in 'root=UUID=1 wootc.stage1=1' "${STAGED/wootc.stage.initrd=/x=}" "${STAGED/wootc.stage.overlay=/x=}"; do
         CMDLINE="$cmdline" check
-        ! passed
+        not_passed
         grep -q '^product_fail' "$CALLS"
     done
     CMDLINE='' check
-    ! passed
+    not_passed
     grep -q '^infra_fail' "$CALLS"
     DIRTY='Volume - C: is Dirty' CMDLINE="$STAGED" check
-    ! passed
+    not_passed
     grep -q '^product_fail' "$CALLS"
     DIRTY='' CMDLINE="$STAGED" check
-    ! passed
+    not_passed
     grep -q '^infra_fail' "$CALLS"
     SECURE_BOOT=False CMDLINE="$STAGED" check
-    ! passed
+    not_passed
     grep -q '^infra_fail' "$CALLS"
 }
 
@@ -136,9 +140,23 @@ check() { : > "$CALLS"; rm -f "$BATS_TEST_TMPDIR/stage1-boot.txt"; stage 'stage1
 wootc: STOPPED: x' ]
 }
 
+# run-e2e.sh's own lines, from the switch to the required assertions.
+required() {
+    # shellcheck disable=SC2016 # expanded in the inner shell
+    run env BLOCK="$(sed -n '/^# The same for the boot through the small startup stage/,/^fi$/p' "$E2E_DIR/run-e2e.sh")" \
+        STAGE1="$1" RESULT_REQUIRED="$2" bash -c 'set -u; eval "$BLOCK"; echo "$RESULT_REQUIRED"'
+    [ "$status" -eq 0 ]
+}
+
 @test "a run with the switch on cannot pass without stage1-boot" {
-    grep -q "'stage1-boot'" "$E2E_DIR/lib/results.py"
-    grep -qF 'RESULT_REQUIRED="$RESULT_REQUIRED,stage1-boot"' "$E2E_DIR/run-e2e.sh"
+    required true ''
+    [ "$output" = stage1-boot ]
+    required true gui-install
+    [ "$output" = gui-install,stage1-boot ]
+    required false gui-install
+    [ "$output" = gui-install ]
+    # The ledger takes the name only if results.py knows it.
+    python3 -I "$E2E_DIR/lib/results.py" init "$BATS_TEST_TMPDIR/ledger" r --required stage1-boot
 }
 
 @test "only the manual workflow turns the stage on, with Secure Boot and the normal ESP" {
@@ -147,5 +165,6 @@ wootc: STOPPED: x' ]
     [ "$(grep -c "WOOTC_E2E_STAGE1: \${{ inputs.stage1 && '1' || '0' }}" "$WORKFLOWS/windows-e2e-hosted.yml")" = 2 ]
     run grep -lE '^ +stage1: true' "$WORKFLOWS"/*.yml
     [ "$output" = "$manual" ]
-    ! grep -qE '^  (schedule|push|pull_request|workflow_run|workflow_call):|: write|secrets|own_kernel' "$manual"
+    run grep -E '^  (schedule|push|pull_request|pull_request_target|workflow_run|workflow_call):|: write|secrets|own_kernel|small_esp' "$manual"
+    [ "$status" -eq 1 ]
 }
