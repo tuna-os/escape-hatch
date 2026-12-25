@@ -82,9 +82,16 @@ limit.
 
 If Secure Boot is already off, the boot menu has one more entry for these
 systems: "(own kernel, experimental)". It starts the image's own kernel. It is
-the default. If a start with it does not succeed, the next start uses the
+the default. If Linux stops early in a start with it, the next start uses the
 installer's kernel. If the screen stays still, turn the PC off and start it
-again. The entry is missing if the EFI partition has too little space. This
+again.
+
+This does not catch every failure. A start can count as good although the screen
+is black or the desktop hangs. Then the next start uses the image's own kernel
+again. In that case, choose the entry without "(own kernel, experimental)" in the
+boot menu. The menu waits 5 seconds. Choose that entry at every start.
+
+The own-kernel entry is missing if the EFI partition has too little space. This
 entry is experimental. It started the image's own kernel in a test VM with
 Secure Boot off, when selected. The automatic start and the fallback have not
 run in a test. No one has tested it on an NVIDIA PC, so we do not know if the

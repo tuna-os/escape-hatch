@@ -630,6 +630,7 @@ EOF2
 # stubs for the GRUB commands, and set CHOSEN to it ("own" or "0"). "own"
 # selects the own-kernel entry by hand. The kernel command line of the boot
 # goes to $T/cmdline. SAVE_ENV=fail is a grubenv that GRUB cannot write.
+# LOCKDOWN=y is what GRUB sets when it starts with Secure Boot on.
 grub_boot() {
     CHOSEN=$(SELECT="${1:-}" bash -c '
         ENV_FILE="$1/EFI/wootc/grubenv"
@@ -654,6 +655,7 @@ grub_boot() {
             while [ "$(stat -c %s "$ENV_FILE.tmp")" -lt 1024 ]; do printf "#" >> "$ENV_FILE.tmp"; done
             mv "$ENV_FILE.tmp" "$ENV_FILE"
         }
+        lockdown=${LOCKDOWN:-}
         # The script of the menu, without its entries: GRUB `set a=b` is `a=b`.
         script=$(awk "/^menuentry /{skip=1} !skip{print} skip && /^}/{skip=0}" "$2" |
             sed -E "s/^( *)set /\1/; s/-f \/EFI\/wootc\/grubenv \]/-f \"\$ENV_FILE\" ]/")
@@ -747,6 +749,13 @@ own_install() {
     [[ "$output" == *WARNING* ]]
     ! cfg | grep -q 'set default=wootc-own-kernel' || false
     [ -n "$(own_entry)" ]
+}
+
+@test "Secure Boot turned on after the sync: the stale menu starts entry 0" {
+    own_install
+    LOCKDOWN=y grub_boot
+    [ "$CHOSEN" = 0 ]
+    [ -z "$(marker)" ]
 }
 
 @test "Secure Boot on or unknown, no space, or a stage default: entry 0 stays the default" {

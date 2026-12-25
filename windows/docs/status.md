@@ -349,7 +349,12 @@ refuses it for real users. The design is in
   starts entry 0, the deployer kernel. A new kernel (update or rollback) gets one
   new try. If GRUB cannot write the file, entry 0 stays the default. A kernel
   that hangs needs a power cycle by the user; the fallback acts on the next
-  start.
+  start. If Secure Boot is turned on after a sync, the old menu starts entry 0
+  (`lockdown=y` in GRUB; unit test only).
+- Limit of the fallback: a good boot means only that the sync ran, at
+  `multi-user.target` or at shutdown. A black screen or a hung desktop does not
+  trigger the fallback. The user must select the normal entry in the boot menu
+  at each start.
 
 ### BitLocker on C: (#232)
 

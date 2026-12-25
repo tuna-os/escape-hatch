@@ -55,7 +55,11 @@
 # (/proc/cmdline) clears it. While it is there for the same kernel, the menu
 # starts entry 0, the deployer kernel; an update or a rollback to another
 # kernel gets one new try. A grubenv that cannot be created or that GRUB
-# cannot write leaves entry 0 as the default.
+# cannot write leaves entry 0 as the default, and so does Secure Boot turned
+# on after the sync (GRUB then has lockdown=y).
+# Limit: a "good boot" is only a sync that ran, at multi-user.target or at
+# shutdown. It does not see the display. A black screen or a hung desktop after
+# that clears the try too: the user must select the normal entry at each start.
 #
 # Opt-in, off by default, UNPROVEN (nothing has booted it): the small startup
 # stage of ADR 0007 (#715). A Phase 2 entry whose options carry wootc.stage1=1,
@@ -376,12 +380,14 @@ menuentry '${OWN_TITLE} (own kernel, experimental)' --id wootc-own-kernel {
 
 # own_default_hook KERNEL — the menu starts the own-kernel entry unless a try
 # of KERNEL is on record, or GRUB cannot write that record (save_env is the
-# test). fallback: a kernel that GRUB refuses to load goes on to entry 0.
+# test), or Secure Boot is on now (GRUB sets lockdown=y; the menu can be older
+# than that change). fallback: a kernel that GRUB refuses to load goes on to
+# entry 0.
 own_default_hook() {
     cat <<EOF
 # The own kernel is the default until a try of it fails (#717).
 set wootc_own_try=""
-if [ -f /EFI/wootc/grubenv ]; then
+if [ "\${lockdown}" != "y" -a -f /EFI/wootc/grubenv ]; then
     load_env -f /EFI/wootc/grubenv wootc_own_try
     if [ "\${wootc_own_try}" != "$1" ]; then
         if save_env -f /EFI/wootc/grubenv wootc_own_try; then

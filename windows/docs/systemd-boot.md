@@ -68,7 +68,9 @@ The options and the initrds are the same as in the normal entry.
 - Before the entry loads the kernel, it records `wootc_own_try=<kernel copy>` in `EFI/wootc/grubenv`. `wootc-cfs-boot sync` on a boot of that kernel (`/proc/cmdline`) clears it.
 - While the record names the current kernel copy, the menu starts entry 0, the deployer kernel. An update or a rollback to another kernel gets one new try.
 - If `grubenv` cannot be created, or GRUB cannot write it, entry 0 stays the default.
-- A kernel that hangs needs a power cycle by the user. The fallback acts on the next start.
+- If Secure Boot is turned on after a sync, the old menu starts entry 0 (GRUB has `lockdown=y`).
+- A kernel that hangs before the sync needs a power cycle by the user. The fallback acts on the next start.
+- A failure after the sync does not trigger the fallback. The sync runs at `multi-user.target` and at shutdown, and does not see the display. With a black screen or a hung desktop, the user must select the normal entry in the boot menu at each start.
 - `wootc-cfs-boot` reads the `SecureBoot` EFI variable. If the variable is missing, malformed or not 0, there is no such entry.
 - The kernel is copied to `EFI/wootc/` only if the ESP then still has 16 MiB free. If not, the warning gives the needed and the free size.
 - If a step for this entry fails, the sync writes a warning and the normal menu.
