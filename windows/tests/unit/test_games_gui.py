@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import pwd
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -270,6 +271,182 @@ class EngineTest(Fixture):
 HEROIC = 'com.heroicgameslauncher.hgl'
 GAMES = '~/.local/share/wootc/games'
 GRANT = ['override', '--user', '--filesystem=' + GAMES, HEROIC]
+
+
+class CopyTest(Fixture):
+    """The "Copy to Linux" button."""
+
+    def setUp(self):
+        super().setUp()
+        self.game = self.movable(size=1000)
+        self.identifier = library.adopt.overlay.game_id(self.game)
+        self.record(inventory(self.game))
+        self.root = self.home / '.local/share/wootc/games' / self.identifier
+
+    def state(self, **values):
+        self.root.mkdir(parents=True, exist_ok=True)
+        (self.root / 'state.json').write_text(json.dumps({'status': 'ready', **values}))
+
+    def copy_row(self, free=10**9, record=None):
+        report = library.build_report(record or inventory(self.game), free)
+        (self.base / 'report.json').write_text(json.dumps(report))
+        return self.page(self.fake_report(f'cat "{self.base}/report.json"\n'))['copy']
+
+    def test_hidden_without_a_prepared_game_that_needs_a_copy(self):
+        self.assertIsNone(self.copy_row())
+        self.state(status='fresh')
+        self.assertIsNone(self.copy_row())
+        self.state(nativeAt=5)
+        (self.root / 'native').mkdir()
+        self.assertIsNone(self.copy_row())
+
+    def test_shown_for_a_prepared_game_and_again_when_its_copy_was_deleted(self):
+        self.state()
+        self.assertTrue(self.copy_row()['canCopy'])
+        self.state(nativeAt=5)
+        self.assertTrue(self.copy_row()['canCopy'])
+
+    def test_offered_only_with_the_margin_of_the_copy(self):
+        self.assertEqual(gui.NATIVE_MARGIN, library.adopt.overlay.NATIVE_MARGIN)
+        self.state()
+        self.assertTrue(self.copy_row(free=1101)['canCopy'])
+        row = self.copy_row(free=1099)
+        self.assertFalse(row['canCopy'])
+        for part in ('1.1 KB',):
+            self.assertIn(part, row['detail'])
+
+    def two_games(self, big_state='ready', big_size=10**9):
+        """self.game (1000 bytes) and a second prepared game, "Other"."""
+        other = self.movable('Other', size=big_size)
+        both = inventory(self.game, other)
+        (self.home / '.config/wootc/bridge-games.json').write_text(json.dumps(both))
+        self.state()
+        big = self.root.parent / library.adopt.overlay.game_id(other)
+        big.mkdir()
+        (big / 'state.json').write_text(json.dumps({'status': big_state}))
+        return both, big
+
+    def test_a_game_that_does_not_fit_leaves_the_button_for_the_others(self):
+        # "stale" is never copied; its size must not hide the button either.
+        for status in ('ready', 'stale'):
+            with self.subTest(status=status):
+                shutil.rmtree(self.root.parent, ignore_errors=True)
+                both, _big = self.two_games(status)
+                row = self.copy_row(free=2000, record=both)
+                self.assertTrue(row['canCopy'])
+                for part in ('1.1 GB', '2.0 KB'):
+                    self.assertIn(part, row['detail'])
+
+    def test_games_that_fit_alone_but_not_together_keep_the_button_and_a_warning(self):
+        both, _big = self.two_games(big_size=1000)
+        row = self.copy_row(free=1500, record=both)
+        self.assertTrue(row['canCopy'])
+        self.assertIn('1.5 KB', row['detail'])
+        self.assertNotIn('1.5 KB', self.copy_row(free=5000, record=both)['detail'])
+
+    def test_an_unknown_size_keeps_the_button_next_to_a_game_that_does_not_fit(self):
+        both, _big = self.two_games()
+        both['games'][0]['sizeBytes'] = None
+        row = self.copy_row(free=2000, record=both)
+        self.assertTrue(row['canCopy'])
+        self.assertIn('2.0 KB', row['detail'])
+
+    def test_no_button_when_no_pending_game_fits(self):
+        both, _big = self.two_games()
+        row = self.copy_row(free=1000, record=both)
+        self.assertFalse(row['canCopy'])
+        self.assertIn('1.0 KB', row['detail'])
+
+    def test_an_unfinished_copy_leaves_the_free_space_to_the_copy(self):
+        """copy deletes native.partial before it measures: its space is not lost."""
+        self.state()
+        (self.root / 'native.partial').mkdir()
+        self.assertTrue(self.copy_row(free=1)['canCopy'])
+        # Also the one of a game that is not prepared now.
+        both, big = self.two_games('fresh')
+        (self.root / 'native.partial').rmdir()
+        (big / 'native.partial').mkdir()
+        self.assertTrue(self.copy_row(free=1, record=both)['canCopy'])
+
+    def test_an_unknown_size_leaves_the_decision_to_the_copy(self):
+        self.state()
+        unknown = inventory({**self.game, 'sizeBytes': None})
+        self.assertTrue(self.copy_row(free=1, record=unknown)['canCopy'])
+        self.assertTrue(self.copy_row(free=None)['canCopy'])
+
+    def test_shown_again_while_an_entry_of_a_copied_game_leads_to_the_old_folder(self):
+        self.state(nativeAt=5)
+        (self.root / 'native').mkdir()
+        for key in ('entries', 'epic', 'amazon'):
+            with self.subTest(key=key):
+                self.manifest({key: [self.prepared(self.game, gameFolder=str(self.root / 'merged'))]})
+                self.assertTrue(self.copy_row(free=1)['canCopy'])
+                self.manifest({key: [self.prepared(self.game, gameFolder=str(self.root / 'native'))]})
+                self.assertIsNone(self.copy_row())
+
+    def test_an_old_entry_keeps_the_button_when_another_game_does_not_fit(self):
+        other = self.movable('Other', size=10**9)
+        both = inventory(self.game, other)
+        (self.home / '.config/wootc/bridge-games.json').write_text(json.dumps(both))
+        self.state(nativeAt=5)
+        (self.root / 'native').mkdir()
+        big = self.root.parent / library.adopt.overlay.game_id(other)
+        big.mkdir()
+        (big / 'state.json').write_text(json.dumps({'status': 'ready'}))
+        self.assertFalse(self.copy_row(free=2000, record=both)['canCopy'])
+        self.manifest({'entries': [self.prepared(self.game, gameFolder=str(self.root / 'merged'))]})
+        self.assertTrue(self.copy_row(free=2000, record=both)['canCopy'])
+
+    def test_the_result_shows_the_folder_of_a_game_that_was_already_copied(self):
+        result = {'state': 'done', 'copied': [], 'no-space': [], 'failed': [], 'manifest-failed': [],
+                  'skipped': [{'title': 'Celeste', 'reason': 'already native', 'nativePath': '/h/celeste/native'}]}
+        _heading, body = gui.GamesEngine.copy_message(result)
+        for part in ('Celeste', '/h/celeste/native', 'Heroic'):
+            self.assertIn(part, body)
+
+    def test_the_confirmation_says_what_to_close_and_what_stays(self):
+        heading, body = gui.GamesEngine.copy_confirmation()
+        self.assertTrue(heading)
+        for word in ('Close', 'launchers', 'Windows'):
+            self.assertIn(word, body)
+
+    def run_copy(self, code, out, err=''):
+        done = subprocess.CompletedProcess([], code, out if isinstance(out, str) else json.dumps(out), err)
+        with mock.patch.object(gui.subprocess, 'run', return_value=done) as run:
+            result = gui.GamesEngine(overlay='/opt/wootc-games-overlay').copy()
+        self.assertEqual(run.call_args.args[0], ['pkexec', '/opt/wootc-games-overlay', 'copy',
+                                                 pwd.getpwuid(os.getuid()).pw_name])
+        return result
+
+    def test_copy_tells_success_partial_cancel_and_failure_apart(self):
+        empty = {'copied': [], 'skipped': [], 'no-space': [], 'failed': [], 'manifest-failed': []}
+        copied = {**empty, 'copied': [{'title': 'Celeste', 'nativePath': '/h/native'}]}
+        self.assertEqual(self.run_copy(0, copied)['state'], 'done')
+        for key in ('failed', 'no-space'):
+            self.assertEqual(self.run_copy(1, {**empty, key: [{'title': 'X'}]})['state'], 'partial')
+        for code in (126, 127):
+            self.assertEqual(self.run_copy(code, '')['state'], 'cancelled')
+        broken = self.run_copy(1, {'status': 'failed', 'failed': [{'error': 'another copy'}]})
+        self.assertEqual((broken['state'], broken['detail']), ('failed', 'another copy'))
+        self.assertEqual(self.run_copy(1, '', 'Traceback')['state'], 'failed')
+
+    def test_copy_never_asks_for_a_command_that_is_not_installed(self):
+        with mock.patch.object(gui.subprocess, 'run') as run:
+            self.assertEqual(gui.GamesEngine(overlay='wootc-games-overlay').copy()['state'], 'failed')
+        run.assert_not_called()
+
+    def test_the_result_lists_what_was_and_was_not_copied(self):
+        result = {'state': 'partial', 'detail': '',
+                  'copied': [{'title': 'Celeste', 'nativePath': '/h/celeste/native'}],
+                  'skipped': [{'id': 'a', 'title': 'Old', 'reason': 'already native'}],
+                  'no-space': [{'title': 'Big', 'bytesNeeded': 2000, 'bytesFree': 1000}],
+                  'failed': [{'title': 'Busy', 'error': 'unmount the game first'}],
+                  'manifest-failed': [{'title': 'Stuck', 'error': 'manifest reason'}]}
+        _heading, body = gui.GamesEngine.copy_message(result)
+        for part in ('Celeste', '/h/celeste/native', 'Old', 'already native', 'Big', '2.0 KB', '1.0 KB',
+                     'Busy', 'unmount the game first', 'Stuck', 'manifest reason', 'Heroic'):
+            self.assertIn(part, body)
+        self.assertNotEqual(gui.GamesEngine.copy_message({**result, 'state': 'done'})[0], _heading)
 
 
 class HeroicAccessTest(Fixture):
