@@ -108,24 +108,33 @@ An image that the engine downloaded for an earlier install is not on this list.
   the registry. The move off `root.disk` also gets the tag. The app does not
   check these.
 - A full move of a Windows PC to a custom image is **unproven**.
-  `windows-e2e-nightly.yml` run 51654630344 of the E2E lane below succeeded, but
-  no picture of it has been opened. The run used a VM. It ran on main at
-  `8173addc` with `ghcr.io/hanthor/bst-template-test:latest`, `gui_install` on
-  and `engine_install` on. It says nothing about physical hardware, a PC with
+  `windows-e2e-nightly.yml` run 51677024199 of the E2E lane below succeeded on
+  2026-12-24, but no picture of it has been opened. The run used a VM. It ran on
+  main with `ghcr.io/hanthor/bst-template-test:latest`, `gui_install` on and
+  `engine_install` on. It says nothing about physical hardware, a PC with
   BitLocker on or other images.
   - The engine output of the run shows these results. The engine refused the
-    wrong signer and the unsigned image for their signature. Then it installed
-    with the default signer, and the PC was ready to restart into the installer.
-  - The output stops before the restart. The later steps follow from the
-    success of the run and the checks of the harness, not from a log that was
-    read. A green run requires that nothing changed after each refusal, that the
-    deployer finished, and that the first Linux start passed the image digest
-    check of the app. It also requires that Windows returned and reported the
-    install as healthy.
-  - The output does not show if the installed image manifest was the same as
-    the download or a rewritten one.
-- After that run, the deployer changed: for a composefs image, it now installs
-  from the checked download itself. No run has confirmed this change.
+    wrong signer for `ghcr.io/hanthor/bst-template-test:latest`, which it named
+    with the digest
+    `sha256:5b980d34f3656246311d9abf0ed8752e01a1d4510e7767ab46990a3d088e729a`.
+    It refused `ghcr.io/hanthor/bst-template-test/live-iso:latest` as unsigned.
+    Then the install ended with the PC ready to restart into the installer.
+  - The kept install output is only its end. It does not show the command or the
+    signature check. That the install used the default signer follows from the
+    harness, which gives no `--signed-by`.
+  - The output stops before the restart. The later steps rest only on the green
+    result and the checks of the harness, not on a log that was read. A green run
+    requires that nothing changed after each refusal, that the deployer finished,
+    and that the first Linux start passed the image digest check of the app. It
+    also requires that Windows returned and reported the install as healthy.
+  - The output does not show the digest of the installed system, or if the
+    installed image manifest was the same as the download or a rewritten one.
+- Run 51654630344, on main at `8173addc`, also succeeded. No picture of it has
+  been opened.
+- After run 51654630344, the deployer changed: for a composefs image, it now
+  installs from the checked download itself (`7887b4be`). It is not established
+  which commit run 51677024199 used. Thus no run is known to have confirmed this
+  change.
 - Earlier runs of this lane did not pass. Run 51400152722 stopped in the
   deployer, because the manifest of the test image does not have the optional
   `mediaType` field. In run 51482298935 the test harness rejected its own
