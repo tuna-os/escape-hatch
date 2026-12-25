@@ -141,9 +141,9 @@ keep the stock Dockur firmware, which has both CAs.
 
 `WOOTC_E2E_OWN_KERNEL=1` checks that a composefs image with Secure Boot off
 starts its own kernel, from the "(own kernel, experimental)" menu entry, on a
-normal Phase 2 boot. It is off by default. To run it in CI,
-dispatch `windows-e2e-own-kernel.yml`. No schedule, matrix cell or release
-gate starts it.
+normal Phase 2 boot. It is off by default. In CI,
+`windows-e2e-own-kernel.yml` runs it once a week (Wednesday), and you can also
+dispatch it. No matrix cell or release gate starts it.
 
 Run 51558714042 proved the firmware seeding with the real VM image, and Windows
 said that Secure Boot is off. Run 51560840500 completed the normal Phase 2 cycle

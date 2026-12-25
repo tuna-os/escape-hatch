@@ -2,7 +2,8 @@
 
 Every workflow with a cron has a concurrency group that its scheduled runs
 share, never cancels a scheduled run, and starts at a time of its own outside
-02:00-07:59 UTC. No YAML dependency: the runner image need not ship one.
+02:00-07:59 UTC. The schedule policy section of docs/testing.md names it.
+No YAML dependency: the runner image need not ship one.
 """
 
 import re
@@ -10,6 +11,7 @@ import unittest
 from pathlib import Path
 
 WORKFLOWS = Path(__file__).resolve().parents[1] / "workflows"
+TESTING_DOC = WORKFLOWS.parents[1] / "docs" / "testing.md"
 # The policy's "02-08 UTC" is the six hours from 02:00 up to, not including,
 # 08:00. A start at 08:07 is outside it.
 QUIET_HOURS = range(2, 8)
@@ -86,6 +88,13 @@ class ScheduledWorkflows(unittest.TestCase):
                 if "WORKFLOW" not in group:
                     self.assertNotIn(group, groups, f"also the group of {groups.get(group)}")
                     groups[group] = name
+
+    def test_the_schedule_policy_docs_name_every_scheduled_workflow(self):
+        section = re.search(r"(?ms)^## Schedule policy\n(.*?)(?=^## |\Z)", TESTING_DOC.read_text())
+        self.assertIsNotNone(section, "no Schedule policy section")
+        for name in self.scheduled:
+            with self.subTest(workflow=name):
+                self.assertIn(f"`{name}`", section[1])
 
     def test_crons_are_staggered_outside_the_quiet_hours(self):
         starts = {}
