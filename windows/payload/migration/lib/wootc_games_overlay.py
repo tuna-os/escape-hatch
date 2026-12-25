@@ -636,17 +636,22 @@ def native(home_path, host, account=None, free=None, locked=False):
     stack.callback(home.close)
     try:
         stack.enter_context(games_lock(home, locked))
-        record = read_json(home, RECORD) or {}
-        for game in record.get('games') or []:
+        games = (read_json(home, RECORD) or {}).get('games') or []
+        seen = {game_id(game) for game in games}
+        # First, for every game: an interrupted copy must not take the space of any copy.
+        stuck = {}
+        for identifier in [*seen, *(name for name, _, _ in unlisted(home, seen))]:
+            try:
+                discard_partial(home, f'{GAMES}/{identifier}')
+            except (OSError, Refusal) as error:
+                stuck[identifier] = error  # left_inventory() reports one that is not in the list
+        for game in games:
             title = game.get('title')
             identifier = game_id(game)
-            seen.add(identifier)
             root = f'{GAMES}/{identifier}'
-            try:  # first, so that an interrupted copy never takes the space of a retry
-                discard_partial(home, root)
-            except (OSError, Refusal) as error:
-                result['failed'].append({'id': identifier, 'title': title,
-                                         'error': f'cannot delete {home.path / root}/native.partial: {error}'})
+            if identifier in stuck:
+                result['failed'].append({'id': identifier, 'title': title, 'error':
+                                         f'cannot delete {home.path / root}/native.partial: {stuck[identifier]}'})
                 continue
             try:
                 state = read_state(home, identifier)

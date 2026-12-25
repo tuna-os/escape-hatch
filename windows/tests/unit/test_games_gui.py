@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import pwd
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -313,6 +314,59 @@ class CopyTest(Fixture):
         self.assertFalse(row['canCopy'])
         for part in ('1.1 KB',):
             self.assertIn(part, row['detail'])
+
+    def two_games(self, big_state='ready', big_size=10**9):
+        """self.game (1000 bytes) and a second prepared game, "Other"."""
+        other = self.movable('Other', size=big_size)
+        both = inventory(self.game, other)
+        (self.home / '.config/wootc/bridge-games.json').write_text(json.dumps(both))
+        self.state()
+        big = self.root.parent / library.adopt.overlay.game_id(other)
+        big.mkdir()
+        (big / 'state.json').write_text(json.dumps({'status': big_state}))
+        return both, big
+
+    def test_a_game_that_does_not_fit_leaves_the_button_for_the_others(self):
+        # "stale" is never copied; its size must not hide the button either.
+        for status in ('ready', 'stale'):
+            with self.subTest(status=status):
+                shutil.rmtree(self.root.parent, ignore_errors=True)
+                both, _big = self.two_games(status)
+                row = self.copy_row(free=2000, record=both)
+                self.assertTrue(row['canCopy'])
+                for part in ('1.1 GB', '2.0 KB'):
+                    self.assertIn(part, row['detail'])
+
+    def test_games_that_fit_alone_but_not_together_keep_the_button_and_a_warning(self):
+        both, _big = self.two_games(big_size=1000)
+        row = self.copy_row(free=1500, record=both)
+        self.assertTrue(row['canCopy'])
+        self.assertIn('1.5 KB', row['detail'])
+        self.assertNotIn('1.5 KB', self.copy_row(free=5000, record=both)['detail'])
+
+    def test_an_unknown_size_keeps_the_button_next_to_a_game_that_does_not_fit(self):
+        both, _big = self.two_games()
+        both['games'][0]['sizeBytes'] = None
+        row = self.copy_row(free=2000, record=both)
+        self.assertTrue(row['canCopy'])
+        self.assertIn('2.0 KB', row['detail'])
+
+    def test_no_button_when_no_pending_game_fits(self):
+        both, _big = self.two_games()
+        row = self.copy_row(free=1000, record=both)
+        self.assertFalse(row['canCopy'])
+        self.assertIn('1.0 KB', row['detail'])
+
+    def test_an_unfinished_copy_leaves_the_free_space_to_the_copy(self):
+        """copy deletes native.partial before it measures: its space is not lost."""
+        self.state()
+        (self.root / 'native.partial').mkdir()
+        self.assertTrue(self.copy_row(free=1)['canCopy'])
+        # Also the one of a game that is not prepared now.
+        both, big = self.two_games('fresh')
+        (self.root / 'native.partial').rmdir()
+        (big / 'native.partial').mkdir()
+        self.assertTrue(self.copy_row(free=1, record=both)['canCopy'])
 
     def test_an_unknown_size_leaves_the_decision_to_the_copy(self):
         self.state()

@@ -414,6 +414,24 @@ class Overlay(unittest.TestCase):
         self.assertEqual(len(result['no-space']), 1, result)
         self.assertEqual(seen, [[]])
 
+    def test_native_removes_every_partial_copy_before_the_first_free_space_check(self):
+        """A later game, and one that left the list, must not take the space of an earlier one."""
+        later = self.second_game()
+        self.run_prepare()
+        games = self.home / '.local/share/wootc/games'
+        (games / later / 'native.partial').mkdir()
+        gone = games / 'gone-0000000000'
+        (gone / 'native.partial').mkdir(parents=True)
+        (gone / 'state.json').write_text(json.dumps({'status': 'ready'}))
+        seen = []
+
+        def usage(path):
+            seen.append(sorted(p.parent.name for p in games.glob('*/native.partial')))
+            return mock.Mock(free=10**9)
+        with mock.patch.object(overlay.shutil, 'disk_usage', usage):
+            overlay.native(self.home, self.host)
+        self.assertEqual(seen, [[], []])
+
     def test_native_removes_a_partial_link_without_following_it(self):
         entry, root = self.adopted_root()
         outside = self.home / 'keep'
@@ -727,7 +745,7 @@ class Overlay(unittest.TestCase):
 
     def test_copy_reports_a_manifest_that_could_not_be_refreshed(self):
         self.movable()
-        entry, root = self.adopted_root()
+        entry, _root = self.adopted_root()
         (self.home / '.config/wootc/heroic-sideload.json').mkdir()
         result = self.run_copy()
         self.assertEqual([g['id'] for g in result['copied']], [entry['id']])
@@ -770,7 +788,7 @@ class Overlay(unittest.TestCase):
         return result, seen[0]
 
     def test_a_second_copy_does_not_mount_or_unmount_during_the_first(self):
-        entry, root = self.adopted_root()
+        entry, _root = self.adopted_root()
         calls = []
 
         def second():
@@ -823,9 +841,9 @@ class Overlay(unittest.TestCase):
 
     def test_a_second_copy_repairs_an_entry_that_the_first_could_not_refresh(self):
         entry, root = self.old_manifest()
-        with mock.patch.object(overlay.importlib.util, 'module_from_spec', side_effect=OSError('broken')):
-            with self.assertRaises(OSError):
-                self.run_copy()
+        with mock.patch.object(overlay.importlib.util, 'module_from_spec', side_effect=OSError('broken')), \
+                self.assertRaises(OSError):
+            self.run_copy()
         self.assertEqual(self.manifest_entries()[0]['gameFolder'], str(root / 'merged'))
         result = self.run_copy()
         self.assertEqual([g['id'] for g in result['skipped']], [entry['id']])
@@ -870,7 +888,7 @@ class Overlay(unittest.TestCase):
         self.assertFalse((root / 'native').exists())
 
     def test_copy_failures_never_name_a_command(self):
-        entry, root = self.adopted_root()
+        _entry, root = self.adopted_root()
         state = (root / 'state.json').read_text()
         cases = {
             'changed on Windows': lambda: (root / 'state.json').write_text(

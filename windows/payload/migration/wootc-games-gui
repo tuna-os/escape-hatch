@@ -194,28 +194,42 @@ class GamesEngine:
                     return True
         return False
 
+    def _unfinished_copy(self):
+        """True when a game folder holds native.partial. The copy deletes it before
+        it measures, so the free space of the report is too small."""
+        games = os.path.join(self._home(), GAMES_FOLDER[2:])
+        try:
+            names = os.listdir(games)
+        except OSError:
+            return False
+        return any(GAME_ID.fullmatch(name) and os.path.lexists(os.path.join(games, name, "native.partial"))
+                   for name in names)
+
     def _copy_row(self, report):
         """The row with "Copy to Linux", or None when no prepared game needs a copy
-        or a new launcher entry. When a size is unknown the button is there, and the
-        copy decides."""
+        or a new launcher entry. The copy decides per game, so one game that fits,
+        or has no known size, is enough for the button."""
         pending, old = self._without_copy(), self._old_entries(report)
         if not pending and not old:
             return None
         sizes = {game["id"]: game.get("sizeBytes") for games in report["groups"].values() for game in games}
-        known = [sizes.get(name) for name in pending]
+        known = [size for size in (sizes.get(name) for name in pending) if type(size) is int and size > 0]
         free = report.get("freeBytes")
         row = {"title": _("Copy the prepared games to Linux"), "canCopy": True,
                "detail": _("A copy stays playable after Windows is removed.")}
-        if pending and type(free) is int and all(type(size) is int and size > 0 for size in known):
-            needed = int(sum(known) * (1 + NATIVE_MARGIN))
-            if sum(known) * (1 + NATIVE_MARGIN) > free:  # the same comparison as native()
+        total = sum(known) * (1 + NATIVE_MARGIN)
+        if type(free) is int and total > free and not self._unfinished_copy():
+            values = {"needed": size_text(int(total)), "free": size_text(free)}
+            # The same comparison as native(), for each game on its own.
+            if len(known) < len(pending) or any(size * (1 + NATIVE_MARGIN) <= free for size in known):
+                row["detail"] = _("Some games will not be copied: there is not enough free space on Linux "
+                                  "for all of them. Needed: {needed}. Free: {free}.").format(**values)
+            else:
                 row.update(canCopy=False, detail=_("There is not enough free space on Linux. Needed: "
-                                                   "{needed}. Free: {free}.").format(
-                    needed=size_text(needed), free=size_text(free)))
+                                                   "{needed}. Free: {free}.").format(**values))
         if old:
             update = _("A copied game still points at its old folder. Copy to Linux updates it.")
-            row.update(canCopy=True, detail=update if not pending or row["canCopy"]
-                       else f"{row['detail']} {update}")
+            row.update(canCopy=True, detail=update if not pending else f"{row['detail']} {update}")
         return row
 
     @staticmethod
@@ -223,7 +237,7 @@ class GamesEngine:
         """(heading, body) of the question before the games are copied."""
         return _("Copy the Games to Linux?"), "\n\n".join([
             _("Close the games and the game launchers first."),
-            _("All prepared games are copied. This can take a long time."),
+            _("All prepared games are copied, as far as there is free space. This can take a long time."),
             _("The files on your Windows drive are not changed."),
         ])
 
