@@ -109,10 +109,10 @@ An image that the engine downloaded for an earlier install is not on this list.
   check these.
 - A full move of a Windows PC to a custom image is **unproven**.
   `windows-e2e-nightly.yml` run 51677024199 of the E2E lane below succeeded on
-  2026-12-24, but no picture of it has been opened. The run used a VM. It ran on
-  main with `ghcr.io/hanthor/bst-template-test:latest`, `gui_install` on and
-  `engine_install` on. It says nothing about physical hardware, a PC with
-  BitLocker on or other images.
+  2026-12-25, but no picture of it has been opened. The run used a VM. It ran on
+  main at `f26f90a2` with `ghcr.io/hanthor/bst-template-test:latest`,
+  `gui_install` on and `engine_install` on. It says nothing about physical
+  hardware, a PC with BitLocker on or other images.
   - The engine output of the run shows these results. The engine refused the
     wrong signer for `ghcr.io/hanthor/bst-template-test:latest`, which it named
     with the digest
@@ -132,9 +132,9 @@ An image that the engine downloaded for an earlier install is not on this list.
 - Run 51654630344, on main at `8173addc`, also succeeded. No picture of it has
   been opened.
 - After run 51654630344, the deployer changed: for a composefs image, it now
-  installs from the checked download itself (`7887b4be`). It is not established
-  which commit run 51677024199 used. Thus no run is known to have confirmed this
-  change.
+  installs from the checked download itself (`7887b4be`). The commit of run
+  51677024199 includes this change, and the run succeeded. No deployer log or
+  picture of the run has been opened, so the change is still unproven.
 - Earlier runs of this lane did not pass. Run 51400152722 stopped in the
   deployer, because the manifest of the test image does not have the optional
   `mediaType` field. In run 51482298935 the test harness rejected its own

@@ -224,13 +224,14 @@ without the app window.
 [`docs/custom-images.md`](../../docs/custom-images.md#test-it-end-to-end) gives
 the steps and how to start the lane.
 
-Status: **unproven**. `windows-e2e-nightly.yml` run 51677024199 on main
-succeeded on 2026-12-24 with `ghcr.io/hanthor/bst-template-test:latest`,
-`gui_install` on and `engine_install` on, but no picture of it has been opened.
+Status: **unproven**. `windows-e2e-nightly.yml` run 51677024199 on main at
+`f26f90a2` succeeded on 2026-12-25 with
+`ghcr.io/hanthor/bst-template-test:latest`, `gui_install` on and
+`engine_install` on, but no picture of it has been opened.
 [`docs/custom-images.md`](../../docs/custom-images.md#limits) says what the run
-shows and on what basis. It is not established which commit the run used. Thus
-no run is known to have confirmed the later way to install a composefs image
-from the bundle.
+shows and on what basis. The commit of the run includes the later way to install
+a composefs image from the bundle (`7887b4be`). No deployer log or picture of the
+run has been opened, so that change is still unproven.
 
 ## 200 MiB EFI partition (#715)
 
