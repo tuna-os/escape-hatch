@@ -1,4 +1,4 @@
-name: E2E own kernel (manual)
+name: E2E own kernel (weekly)
 
 # The "(own kernel, experimental)" menu entry of a composefs system (#717): the
 # hosted KVM Windows VM E2E with Secure Boot off in the VM's firmware. After
@@ -6,11 +6,14 @@ name: E2E own kernel (manual)
 # the image's own kernel, a loaded module of that kernel, a reset boot menu
 # and the return to Windows. See windows/tests/e2e/lib/own-kernel.sh.
 #
-# A person or the control plane dispatches it; nothing schedules it, and the
-# nightly and the release gate do not call it. A VM has no NVIDIA GPU, so a
+# It runs once a week (Wednesday), with the default image and Windows 11, and a
+# person or the control plane can dispatch it. The nightly and the release gate
+# do not call it, and it is not a required check. A VM has no NVIDIA GPU, so a
 # pass says nothing about the NVIDIA driver. No secret is used.
 
 on:
+  schedule:
+    - cron: '41 13 * * 3'
   workflow_dispatch:
     inputs:
       image:       { description: bootc composefs image, default: 'ghcr.io/projectbluefin/dakota:stable' }
