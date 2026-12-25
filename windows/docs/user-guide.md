@@ -73,8 +73,8 @@ On a PC with an NVIDIA card, Bluefin, Bluefin Classic, Aurora, Bazzite and Ohio
 images that do not fit the card give a warning. The warning names a better image
 only when you can choose that image in this installer.
 
-Bluefin (NVIDIA) and Ohio (NVIDIA) have a known limit. The installed system
-starts with the installer's kernel, not the kernel of the image. The NVIDIA
+Bluefin (NVIDIA) and Ohio (NVIDIA) have a known limit. With Secure Boot on,
+the installed system starts with the installer's kernel, not the kernel of the image. The NVIDIA
 driver in the image is built for the image's kernel, so it may not load. The
 installer shows a warning for these images on a PC with an NVIDIA card, and it
 does not recommend them. Bluefin Classic, Aurora and Bazzite do not have this
@@ -82,9 +82,12 @@ limit.
 
 If Secure Boot is already off, the boot menu has one more entry for these
 systems: "(own kernel, experimental)". It starts the image's own kernel. It is
-not the default, and it is missing if the EFI partition has too little space.
-This entry is experimental. It started the image's own kernel in a test VM with
-Secure Boot off. No one has tested it on an NVIDIA PC, so we do not know if the
+the default. If a start with it does not succeed, the next start uses the
+installer's kernel. If the screen stays still, turn the PC off and start it
+again. The entry is missing if the EFI partition has too little space. This
+entry is experimental. It started the image's own kernel in a test VM with
+Secure Boot off, when selected. The automatic start and the fallback have not
+run in a test. No one has tested it on an NVIDIA PC, so we do not know if the
 NVIDIA driver works with it. Do not turn off Secure Boot for this
 entry.
 

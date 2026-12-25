@@ -43,10 +43,19 @@
 # So the image's own modules (its NVIDIA driver) may not load (#717). When
 # Secure Boot is off, a sync of the Phase 2 system adds one more entry, "(own
 # kernel, experimental)": the default deployment with its own kernel, copied
-# to EFI/wootc. It is never the default, and it gives way to the normal
-# entries: whatever goes wrong with it, only this entry is left out. It has
-# not been run in a VM or on an NVIDIA PC. There is no such entry with Secure
-# Boot on or unknown, and none for the native system.
+# to EFI/wootc. It gives way to the normal entries: whatever goes wrong with
+# it, only this entry is left out. There is no such entry with Secure Boot on
+# or unknown, and none for the native system. Run 51674103839 booted it as a
+# selected, non-default entry. It has not been run on an NVIDIA PC.
+#
+# That entry is also the default (UNPROVEN, VM run "not run"), except after
+# "Replace Windows" (the native entry is) and on a pending move (entry 0).
+# Fallback, in EFI/wootc/grubenv: the entry records wootc_own_try=<kernel
+# copy> before it loads the kernel. A sync on a boot of that very kernel
+# (/proc/cmdline) clears it. While it is there for the same kernel, the menu
+# starts entry 0, the deployer kernel; an update or a rollback to another
+# kernel gets one new try. A grubenv that cannot be created or that GRUB
+# cannot write leaves entry 0 as the default.
 #
 # Opt-in, off by default, UNPROVEN (nothing has booted it): the small startup
 # stage of ADR 0007 (#715). A Phase 2 entry whose options carry wootc.stage1=1,
@@ -75,7 +84,8 @@
 # without it only the ones that exist and carry the "# wootc" marker are
 # rewritten. WOOTC_ESP_OWN overrides where the ESP ownership helpers are;
 # WOOTC_SECURE_BOOT_VAR overrides the SecureBoot EFI variable (tests).
-# WOOTC_HOST_DIR overrides where the Windows volume is mounted.
+# WOOTC_HOST_DIR overrides where the Windows volume is mounted, WOOTC_CMDLINE
+# the kernel command line.
 
 set -Eeuo pipefail
 
@@ -288,8 +298,44 @@ own_kernel_fits() {
     ((free * 1024 >= need))
 }
 
+# own_kernel_env — the 1024-byte GRUB environment block that save_env writes
+# into; create it when there is none. A file that is not such a block stays as
+# it is, and the answer is no.
+own_kernel_env() {
+    local env="$ESP/EFI/wootc/grubenv" block=$'# GRUB Environment Block\n' first=""
+    if [[ -e "$env" || -L "$env" ]]; then
+        [[ -f "$env" && ! -L "$env" ]] || return 1
+        IFS= read -r first < "$env" || true
+        [[ "$first" == '# GRUB Environment Block' && "$(stat -c %s "$env")" == 1024 ]]
+        return
+    fi
+    esp_claim_before_write "$ESP" EFI/wootc/grubenv || return 1
+    while ((${#block} < 1024)); do block+='#'; done
+    printf '%s' "$block" > "$env.new" && mv -f "$env.new" "$env" || { rm -f "$env.new"; return 1; }
+}
+
+# clear_own_try — this boot runs the kernel copy that wootc_own_try names, so
+# that try was good. A boot of any other kernel leaves it.
+clear_own_try() {
+    local env="$ESP/EFI/wootc/grubenv" tried="" line cmdline="" block=$'# GRUB Environment Block\n'
+    [[ -f "$env" && ! -L "$env" ]] || return 0
+    while IFS= read -r line; do
+        case "$line" in
+            wootc_own_try=*) tried="${line#*=}" ;;
+            [a-z]*=*) block+="$line"$'\n' ;;
+        esac
+    done < "$env"
+    [[ -n "$tried" ]] || return 0
+    IFS= read -r cmdline < "${WOOTC_CMDLINE:-/proc/cmdline}" || true
+    [[ " $cmdline " =~ \ BOOT_IMAGE=([^ ]+) ]] || return 0
+    [[ "${BASH_REMATCH[1]##*/}" == "$tried" ]] || return 0
+    while ((${#block} < 1024)); do block+='#'; done
+    printf '%s' "$block" > "$env.new" && mv -f "$env.new" "$env" || return 1
+    log "own-kernel-try cleared: $tried"
+}
+
 # render_own_kernel — the extra entry of the default deployment with its own
-# kernel, into OWN_MENU. Every failure leaves only this entry out. The title,
+# kernel, into OWN_MENU, and the name of the kernel copy into OWN_KERNEL. Every failure leaves only this entry out. The title,
 # options and initrds are those of the first entry render made. The id is fixed,
 # so that the E2E can select the entry without its title (GRUB can read a ">"
 # in `default` as a submenu path).
@@ -317,12 +363,35 @@ render_own_kernel() {
         warn "${entry##*/}: could not copy its kernel to $rel; no own-kernel entry"
         return 0
     fi
+    OWN_KERNEL="${rel##*/}"
     OWN_MENU="
 menuentry '${OWN_TITLE} (own kernel, experimental)' --id wootc-own-kernel {
+    set wootc_own_try=\"${OWN_KERNEL}\"
+    save_env -f /EFI/wootc/grubenv wootc_own_try
     linux /${rel} ${OWN_OPTIONS}
     initrd /EFI/wootc/phase2-overlay.cpio${OWN_INITRDS}
 }
 "
+}
+
+# own_default_hook KERNEL — the menu starts the own-kernel entry unless a try
+# of KERNEL is on record, or GRUB cannot write that record (save_env is the
+# test). fallback: a kernel that GRUB refuses to load goes on to entry 0.
+own_default_hook() {
+    cat <<EOF
+# The own kernel is the default until a try of it fails (#717).
+set wootc_own_try=""
+if [ -f /EFI/wootc/grubenv ]; then
+    load_env -f /EFI/wootc/grubenv wootc_own_try
+    if [ "\${wootc_own_try}" != "$1" ]; then
+        if save_env -f /EFI/wootc/grubenv wootc_own_try; then
+            set default=wootc-own-kernel
+            set fallback=0
+        fi
+    fi
+fi
+# End of the own kernel default.
+EOF
 }
 
 # The one-time variables of "Replace Windows" (#35), the same hook as the
@@ -628,6 +697,8 @@ cmd_sync() {
     [[ -f "$ESP/EFI/wootc/deployer-vmlinuz" ]] || die "EFI/wootc/deployer-vmlinuz is missing from the ESP"
     [[ -f "$ESP/EFI/wootc/phase2-overlay.cpio" ]] || die "EFI/wootc/phase2-overlay.cpio is missing from the ESP"
     load_esp_own
+    # First: a menu that cannot be published must not lose a good boot.
+    [[ "$booted" != phase2 ]] || clear_own_try || warn "could not clear the own-kernel try in EFI/wootc/grubenv"
 
     # bootc orders GRUB's Type 1 entries by file name, descending
     # (get_sorted_type1_boot_entries); the first is the default.
@@ -649,7 +720,7 @@ cmd_sync() {
     # The own-kernel entry is only for a Phase 2 boot, so a native one does
     # not keep it.
     local phase2="" native_menu="" count=0
-    OWN_MENU="" DEFAULT_STAGE=0
+    OWN_MENU="" OWN_KERNEL="" DEFAULT_STAGE=0
     if [[ "$booted" == phase2 ]]; then
         render phase2
         phase2="$RENDERED" count=$RENDERED_COUNT
@@ -682,12 +753,21 @@ cmd_sync() {
     local default=0 header="# wootc Phase 2 (composefs): bootc's entries from /sysroot/boot/loader/entries"
     [[ -z "$NATIVE_TO" ]] || default=wootc-native
     ((gone == 0)) || header="# wootc (composefs): bootc's entries from /sysroot/boot/loader/entries"
+    # Before GRAD_HOOK, which puts entry 0 back for a pending move.
+    local own_hook=""
+    if [[ -n "$OWN_MENU" && -z "$NATIVE_TO" ]]; then
+        if own_kernel_env; then
+            own_hook="$(own_default_hook "$OWN_KERNEL")"$'\n'
+        else
+            warn "EFI/wootc/grubenv is not usable: the own kernel is not the default"
+        fi
+    fi
     local cfg
     cfg="${header}
 # Generated by wootc-cfs-boot; every change is overwritten.
 set default=${default}
 set timeout=5
-${GRAD_HOOK}
+${own_hook}${GRAD_HOOK}
 ${phase2}${native_menu:+
 ${native_menu}}${OWN_MENU}"
     if ((gone == 0)); then

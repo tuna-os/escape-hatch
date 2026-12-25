@@ -3,7 +3,7 @@
 
 usage: own-kernel-check.py split <observation> <directory> <label>
        own-kernel-check.py entry <grub.cfg>...
-       own-kernel-check.py select <in.cfg> <out.cfg> own|0
+       own-kernel-check.py cleared <facts> <sync journal> <observation>
        own-kernel-check.py default <grub.cfg>...
        own-kernel-check.py boot <facts>
 
@@ -11,10 +11,10 @@ usage: own-kernel-check.py split <observation> <directory> <label>
 <base64>") to <directory>, and prints "<path on the ESP><TAB><file>". A menu
 of another system is left out.
 "entry": each menu has exactly one own-kernel entry, with its fixed id, and
-starts entry 0.
-"select": copies a menu with another default: the own-kernel entry, by its
-fixed id, or 0. Every other byte stays.
-"default": each menu starts entry 0.
+makes it the default; the first default line stays entry 0 (the fallback).
+"cleared": the sync said that it cleared the try of the booted kernel, and the
+grubenv of the observation (line "ENV <base64>") has no try on record.
+"default": the first default line of each menu is entry 0.
 "boot": what the booted Linux printed about itself (key=value lines) shows
 the image's own kernel, its module tree and a module that loaded.
 Exit 0 passes; exit 3 prints each violated claim; exit 4 ("boot") means that
@@ -30,7 +30,9 @@ import sys
 ENTRY = re.compile(rb"^menuentry '[^'\n]* \(own kernel, experimental\)'([^\n]*) \{$", re.M)
 # The id that wootc-cfs-boot gives it, and that `default` names.
 ENTRY_ID = b'wootc-own-kernel'
-# Column 0 only: the graduate hook of the menu has an indented one of its own.
+# The indented line of the hook that makes the own kernel the default.
+OWN_DEFAULT = re.compile(rb'^[ \t]+set default=' + ENTRY_ID + rb'$', re.M)
+# Column 0 only: the hooks of the menu have indented ones of their own.
 DEFAULT = re.compile(rb'^set default=(.*)$', re.M)
 
 
@@ -70,34 +72,47 @@ def own_entry_problems(name, data):
 
 
 def entry_problems(name, data):
-    return own_entry_problems(name, data) + default_problems(name, data)
+    problems = own_entry_problems(name, data) + default_problems(name, data)
+    if not OWN_DEFAULT.search(data):
+        problems.append(f'{name}: the own-kernel entry is not the default')
+    return problems
 
 
-def select(source, target, choice):
-    data = Path(source).read_bytes()
-    value = b'0'
-    if choice == 'own':
-        problems = own_entry_problems(source, data)
-        if problems:
-            return problems
-        value = ENTRY_ID
-    data, count = DEFAULT.subn(lambda _: b'set default=' + value, data)
-    if count != 1:
-        return [f'{source}: {count} default lines, not 1']
-    Path(target).write_bytes(data)
-    return []
+def booted_kernel(cmdline):
+    """The name of the kernel file that GRUB says it loaded."""
+    image = re.search(r'(?:^| )BOOT_IMAGE=(\S+)', cmdline)
+    return image[1].rsplit('/', 1)[-1] if image else ''
 
 
-def boot(facts):
-    """Return (problems, whether a module was there to load)."""
+def facts_values(facts):
     values = {}
     for line in Path(facts).read_text(encoding='utf-8', errors='replace').splitlines():
         key, separator, value = line.partition('=')
         if separator:
             values.setdefault(key, value.strip())
+    return values
+
+
+def cleared(facts, journal, observation):
+    kernel = booted_kernel(facts_values(facts).get('cmdline', ''))
     problems = []
-    image = re.search(r'(?:^| )BOOT_IMAGE=(\S+)', values.get('cmdline', ''))
-    kernel = image[1].rsplit('/', 1)[-1] if image else ''
+    said = Path(journal).read_text(encoding='utf-8', errors='replace')
+    if not kernel or not re.search(rf'own-kernel-try cleared: {re.escape(kernel)}$', said, re.M):
+        problems.append(f"the sync did not clear a try of '{kernel}': GRUB recorded none, or the sync kept it")
+    text = Path(observation).read_text(encoding='utf-8', errors='replace')
+    env = re.search(r'^ENV (\S+)$', text, re.M)
+    if not env:
+        problems.append('the ESP has no EFI/wootc/grubenv')
+    elif re.search(rb'^wootc_own_try=.', base64.b64decode(env[1]), re.M):
+        problems.append('EFI/wootc/grubenv still has a try on record')
+    return problems
+
+
+def boot(facts):
+    """Return (problems, whether a module was there to load)."""
+    values = facts_values(facts)
+    problems = []
+    kernel = booted_kernel(values.get('cmdline', ''))
     if not re.match(r'bootc_composefs-.+-vmlinuz', kernel):
         problems.append(f"the kernel file is '{kernel}', not the image's own (bootc_composefs-*-vmlinuz)")
     release = values.get('release', '')
@@ -120,8 +135,8 @@ def main(argv):
     elif operation in ('entry', 'default') and args:
         check = entry_problems if operation == 'entry' else default_problems
         problems = [p for name in args for p in check(name, Path(name).read_bytes())]
-    elif operation == 'select' and len(args) == 3 and args[2] in ('own', '0'):
-        problems = select(*args)
+    elif operation == 'cleared' and len(args) == 3:
+        problems = cleared(*args)
     elif operation == 'boot' and len(args) == 1:
         problems, tested = boot(args[0])
         untested = not tested

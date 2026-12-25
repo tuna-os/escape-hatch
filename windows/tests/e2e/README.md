@@ -139,8 +139,9 @@ keep the stock Dockur firmware, which has both CAs.
 
 ## Own-kernel boot (#717)
 
-`WOOTC_E2E_OWN_KERNEL=1` starts the "(own kernel, experimental)" menu entry of
-a composefs image, with Secure Boot off. It is off by default. To run it in CI,
+`WOOTC_E2E_OWN_KERNEL=1` checks that a composefs image with Secure Boot off
+starts its own kernel, from the "(own kernel, experimental)" menu entry, on a
+normal Phase 2 boot. It is off by default. To run it in CI,
 dispatch `windows-e2e-own-kernel.yml`. No schedule, matrix cell or release
 gate starts it.
 
@@ -177,8 +178,12 @@ entry, selected by the id `wootc-own-kernel`, booted the image's own kernel. One
 of its modules loaded, the menu went back to `set default=0` and Windows
 returned. `Confirm-SecureBootUEFI` returned `False` after the install, before any
 second edit. The pass fits the title explanation above, but the cause was not
-confirmed. Still open: Secure Boot on (not run), the native entries (not run),
-the own kernel as the default (not run) and the check on an NVIDIA PC (not run).
+confirmed. Still open: Secure Boot on (not run), the native entries (not run)
+and the check on an NVIDIA PC (not run).
+
+Run 51674103839 proved only the selected, non-default entry. The own kernel as
+the default, and its fallback, are unproven (VM run not run). The steps below
+describe the check of the default. The fallback has unit tests only.
 
 - The answer file gives Windows Setup a 1024 MiB EFI partition. The run does not
   use a base image, because that has the 512 MiB partition. Thus it does a full
@@ -198,16 +203,18 @@ the own kernel as the default (not run) and the check on an NVIDIA PC (not run).
   entries stay. The log has the answer before the edit and after the restart.
   A failure to stop, edit or start is an infrastructure failure.
 - `Confirm-SecureBootUEFI` in Windows must return `False`, or the run stops.
-- After the first return to Windows, the harness makes the entry the default
-  (`set default=wootc-own-kernel`) in the wootc menus on the ESP and starts
-  Phase 2 again. If the menu does not have the entry with that id, the run
-  fails. The message compares the free space of the ESP
+- After the first return to Windows, the wootc menus on the ESP must have the
+  entry with the id `wootc-own-kernel` as their default. The harness then starts
+  Phase 2 again and does not change a menu. If a menu does not have this, the
+  run fails. The message compares the free space of the ESP
   with the reserve of 16 MiB. It then names a space shortage or says where to
   look for the cause.
 - That Linux must run the kernel file of the image, have its module folder,
   and load one module that was not loaded.
-- `wootc-esp-sync` must then set the menu back to `set default=0`, and Windows
-  must return. The required result is `own-kernel-boot`.
+- `wootc-esp-sync` must then say that it cleared the try of that kernel, and
+  `EFI/wootc/grubenv` must have no `wootc_own_try`. The first default line of
+  the menu must be `set default=0`, and Windows must return. The required result
+  is `own-kernel-boot`.
 - The records are the `own-kernel-*` files in the run's artifact directory.
   In CI, the small artifact `own-kernel-logs-<case>-<run id>` has them, with
   the serial log, the console log and the failure ledger.

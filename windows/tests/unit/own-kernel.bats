@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # own-kernel.bats — WOOTC_E2E_OWN_KERNEL=1 (#717): the E2E boot of the
-# "(own kernel, experimental)" entry with Secure Boot off.
+# "(own kernel, experimental)" entry, the default with Secure Boot off.
 #
 # The guest is a stub around a directory that stands for the Windows ESP: the
 # PowerShell writes really change it, so the tests read what GRUB would read.
@@ -35,6 +35,10 @@ menu() {
 # wootc Phase 2 (composefs): bootc's entries from /sysroot/boot/loader/entries
 set default=0
 set timeout=5
+# The own kernel is the default until a try of it fails (#717).
+if [ "${wootc_own_try}" != "bootc_composefs-abc-vmlinuz" ]; then
+            set default=wootc-own-kernel
+fi
 if [ -n "${wootc_graduate}" ]; then
     set default=0
 fi
@@ -75,6 +79,7 @@ drive() {
             done
             [ "${FREE-1234567}" = "" ] || echo "FREE ${FREE-1234567}"
             echo "SIZE 42 deployer-vmlinuz"
+            [ ! -f "$ESP/EFI/wootc/grubenv" ] || echo "ENV $(base64 -w0 < "$ESP/EFI/wootc/grubenv")"
             local size n=0
             for size in ${INITRDS:-}; do n=$((n + 1)); echo "SIZE $size bootc_composefs-d$n-initrd"; done
             echo END
@@ -94,6 +99,8 @@ drive() {
                 *shutdown.exe*)
                     rec "windows-reboot"
                     cp "$ESP/EFI/fedora/grub.cfg" "$ARTIFACT_DIR/booted.cfg"
+                    # GRUB records the try of the own kernel before it loads it.
+                    printf "# GRUB Environment Block\nwootc_own_try=bootc_composefs-abc-vmlinuz\n" > "$ESP/EFI/wootc/grubenv"
                     BOOTED="$SEEN" ;;
                 *Length*) echo 1024 ;;
             esac
@@ -121,10 +128,13 @@ drive() {
                     if [ "${SYNC:-ok}" = never ]; then
                         printf "ActiveState=inactive\nExecMainExitTimestampMonotonic=0\n"
                     else
-                        [ "${SYNC:-ok}" = broken ] || sed -i "s/^set default=.*/set default=0/" "$ESP/EFI/fedora/grub.cfg" "$ESP/EFI/wootc/grub.cfg"
+                        [ "${SYNC:-ok}" != baddefault ] || sed -i "s/^set default=.*/set default=1/" "$ESP/EFI/fedora/grub.cfg" "$ESP/EFI/wootc/grub.cfg"
+                        [ "${SYNC:-ok}" = broken ] || printf "# GRUB Environment Block\n" > "$ESP/EFI/wootc/grubenv"
                         printf "ActiveState=inactive\nExecMainExitTimestampMonotonic=99\n"
                     fi ;;
                 *HOST_ESP_UUID*) list_esp ;;
+                *journalctl*)
+                    [ "${SYNC:-ok}" = silent ] || echo "[wootc-cfs-boot] own-kernel-try cleared: bootc_composefs-abc-vmlinuz" ;;
             esac
             return 0
         }
@@ -144,34 +154,22 @@ defaults_are_zero() {
     [ "$(grep -c '^set default=0$' "$ESP/EFI/wootc/grub.cfg")" = 1 ]
 }
 
-@test "the own-kernel entry boots, the menu is reset, Windows returns: own-kernel-boot is recorded" {
+@test "a normal boot starts the own kernel and clears the try: own-kernel-boot is recorded" {
+    cp "$ESP/EFI/fedora/grub.cfg" "$BATS_TEST_TMPDIR/before.cfg"
     drive linux
     [[ "$output" == *"rc=0"* ]]
     grep -qx 'product_pass own-kernel-boot' "$CALLS"
     absent -qE '^(product|infra)_fail' "$CALLS"
     grep -qx 'linux-reboot' "$CALLS"
-    # What GRUB read on that boot selected the entry by its fixed id.
-    grep -qxF "set default=wootc-own-kernel" "$ARTIFACT_DIR/booted.cfg"
-    defaults_are_zero
-    absent -q '^write EFI/redhat' "$CALLS"
+    # The harness selected nothing: GRUB read the menu as it was.
+    cmp "$BATS_TEST_TMPDIR/before.cfg" "$ARTIFACT_DIR/booted.cfg"
+    absent -q '^write ' "$CALLS"
 }
 
-@test "the default-line edit changes only that line, with LF ends and no BOM" {
-    menu > "$BATS_TEST_TMPDIR/in.cfg"
-    python3 "$CHECK" select "$BATS_TEST_TMPDIR/in.cfg" "$BATS_TEST_TMPDIR/out.cfg" own
-    run diff "$BATS_TEST_TMPDIR/in.cfg" "$BATS_TEST_TMPDIR/out.cfg"
-    [ "$(grep -c '^[<>]' <<<"$output")" = 2 ]
-    [[ "$output" == *"> set default=wootc-own-kernel"* ]]
-    absent -q $'\r' "$BATS_TEST_TMPDIR/out.cfg"
-    [ "$(head -c 7 "$BATS_TEST_TMPDIR/out.cfg")" = '# wootc' ]
-    # And back again, byte for byte.
-    python3 "$CHECK" select "$BATS_TEST_TMPDIR/out.cfg" "$BATS_TEST_TMPDIR/back.cfg" 0
-    cmp "$BATS_TEST_TMPDIR/in.cfg" "$BATS_TEST_TMPDIR/back.cfg"
-}
-
-@test "a missing, a second, or an already-default entry fails before anything is written" {
+@test "a missing or second entry, or a menu with the wrong default, fails before any boot" {
     for change in '/own kernel, experimental/,/^}/d' \
                   "s/^menuentry 'Dakota & Co 1.0' {/menuentry 'Two (own kernel, experimental)' {/" \
+                  '/set default=wootc-own-kernel/d' \
                   's/^set default=0$/set default=1/'; do
         : > "$CALLS"
         menu | sed "$change" > "$ESP/EFI/fedora/grub.cfg"
@@ -188,15 +186,12 @@ defaults_are_zero() {
     [[ "$output" == *deployer-vmlinuz* ]]
 }
 
-@test "an own-kernel entry without its fixed id fails before anything is written" {
+@test "an own-kernel entry without its fixed id fails before any boot" {
     for change in 's/ --id wootc-own-kernel//' 's/--id wootc-own-kernel/--id wootc-own-kernel-old/'; do
         : > "$CALLS"
         menu | sed "$change" > "$ESP/EFI/fedora/grub.cfg"
         run python3 "$CHECK" entry "$ESP/EFI/fedora/grub.cfg"
         [ "$status" -eq 3 ]
-        run python3 "$CHECK" select "$ESP/EFI/fedora/grub.cfg" "$BATS_TEST_TMPDIR/out.cfg" own
-        [ "$status" -eq 3 ]
-        [ ! -e "$BATS_TEST_TMPDIR/out.cfg" ]
         drive linux
         grep -q '^product_fail' "$CALLS"
         absent -qE '^(product_pass|write|windows-reboot)' "$CALLS"
@@ -263,7 +258,7 @@ missing_entry() {
     absent -q '^product_' "$CALLS"
 }
 
-@test "Windows instead of Linux fails with the serial tail, and the default is put back" {
+@test "Windows instead of Linux fails with the serial tail" {
     drive windows
     [[ "$output" == *"rc=0"* ]]
     [[ "$output" == *"Kernel panic"* ]]
@@ -280,17 +275,16 @@ diagnosis() { sed -n '/^--- end of run ---$/,$p' <<<"$output" | grep '^own-kerne
     run diagnosis
     echo "$output"
     local title="Dakota & Co 1.0 (own kernel, experimental)"
-    grep -qF "written EFI/fedora/grub.cfg: set default=wootc-own-kernel" <<<"$output"
-    grep -qF "written EFI/fedora/grub.cfg: menuentry 'Dakota & Co 1.0' {" <<<"$output"
-    grep -qF "written EFI/wootc/grub.cfg: menuentry '$title' --id wootc-own-kernel {" <<<"$output"
-    # Read before the restore: the default is still the selected entry.
-    grep -qF "after-boot EFI/fedora/grub.cfg: set default=wootc-own-kernel" <<<"$output"
+    grep -qF "before EFI/fedora/grub.cfg: set default=0" <<<"$output"
+    grep -qF "before EFI/fedora/grub.cfg: menuentry 'Dakota & Co 1.0' {" <<<"$output"
+    grep -qF "before EFI/wootc/grub.cfg: menuentry '$title' --id wootc-own-kernel {" <<<"$output"
+    grep -qF "after-boot EFI/fedora/grub.cfg: set default=0" <<<"$output"
+    grep -qF "after-boot grubenv: wootc_own_try=bootc_composefs-abc-vmlinuz" <<<"$output"
     grep -qF 'serial: GRUB version 2.12' <<<"$output"
     grep -qF 'serial: error: no such entry' <<<"$output"
     absent -qE 'unrelated noise|\[0m|redhat' <<<"$output"
     # The hook's indented default line is not the menu's default.
-    absent -qF 'set default=0' <<<"$output"
-    defaults_are_zero
+    absent -qF 'set default=wootc-own-kernel' <<<"$output"
 }
 
 @test "a boot of the deployer kernel: the end of the log has the booted command line and the menus" {
@@ -298,28 +292,27 @@ diagnosis() { sed -n '/^--- end of run ---$/,$p' <<<"$output" | grep '^own-kerne
     run diagnosis
     echo "$output"
     grep -qF 'cmdline: BOOT_IMAGE=(hd0,gpt1)/EFI/wootc/deployer-vmlinuz root=UUID=1' <<<"$output"
-    grep -qF "written EFI/fedora/grub.cfg: set default=wootc-own-kernel" <<<"$output"
+    grep -qF "before EFI/fedora/grub.cfg: set default=0" <<<"$output"
     grep -qF 'after-boot EFI/fedora/grub.cfg: set default=0' <<<"$output"
 }
 
-@test "no agent at all: the end of the log has the written menu and the last serial lines" {
+@test "no agent at all: the end of the log has the menu and the last serial lines" {
     SERIAL=$'GRUB version 2.12\r\n\e[0m[drm] Kernel panic - not syncing\r\nwaiting for root device' drive none
     run diagnosis
     echo "$output"
     grep -qF 'booted: no agent identified itself' <<<"$output"
-    grep -qF "written EFI/fedora/grub.cfg: set default=wootc-own-kernel" <<<"$output"
+    grep -qF "before EFI/fedora/grub.cfg: set default=0" <<<"$output"
     grep -qF 'serial: GRUB version 2.12' <<<"$output"
     grep -qF 'last-serial: [drm] Kernel panic - not syncing' <<<"$output"
     grep -qF 'last-serial: waiting for root device' <<<"$output"
 }
 
-@test "a Windows that never leaves: the end of the log has the written menu" {
+@test "a Windows that never leaves: the end of the log has the menu" {
     LEFT=no drive windows
     run diagnosis
     echo "$output"
     grep -qF 'booted: Windows did not leave' <<<"$output"
-    grep -qF "written EFI/fedora/grub.cfg: set default=wootc-own-kernel" <<<"$output"
-    defaults_are_zero
+    grep -qF "before EFI/fedora/grub.cfg: set default=0" <<<"$output"
 }
 
 @test "a Linux whose kernel cannot be read: the end of the log has the menus" {
@@ -329,7 +322,7 @@ diagnosis() { sed -n '/^--- end of run ---$/,$p' <<<"$output" | grep '^own-kerne
     run diagnosis
     echo "$output"
     grep -qF 'booted: Linux, its kernel could not be read' <<<"$output"
-    grep -qF "written EFI/fedora/grub.cfg: set default=wootc-own-kernel" <<<"$output"
+    grep -qF "before EFI/fedora/grub.cfg: set default=0" <<<"$output"
 }
 
 @test "a passing boot prints no diagnosis" {
@@ -361,26 +354,26 @@ diagnosis() { sed -n '/^--- end of run ---$/,$p' <<<"$output" | grep '^own-kerne
     grep -q '^product_fail' "$CALLS"
 }
 
-@test "an unverified bootsequence does not restart, and the default is put back" {
+@test "an unverified bootsequence does not restart" {
     BCD=no drive linux
     absent -qx 'windows-reboot' "$CALLS"
     grep -q '^infra_fail' "$CALLS"
     defaults_are_zero
 }
 
-@test "a menu that the sync did not reset, or a sync that never ran, fails" {
-    for sync in broken never; do
+@test "a try left on record, a wrong default, no cleared line or no sync fails" {
+    for sync in broken baddefault silent never; do
         : > "$CALLS"
         menu > "$ESP/EFI/fedora/grub.cfg"
         menu > "$ESP/EFI/wootc/grub.cfg"
+        rm -f "$ESP/EFI/wootc/grubenv"
         SYNC="$sync" drive linux
         grep -q '^product_fail' "$CALLS"
         absent -q '^product_pass' "$CALLS"
-        defaults_are_zero
     done
 }
 
-@test "the entry that wootc-cfs-boot really writes is the one this test selects" {
+@test "the menu that wootc-cfs-boot really writes passes this check" {
     local boot="$BATS_TEST_TMPDIR/boot" dir=bootc_composefs-abc
     mkdir -p "$boot/loader/entries" "$boot/$dir"
     printf 'title Dakota 1.0\nlinux /boot/%s/vmlinuz\ninitrd /boot/%s/initrd\noptions root=UUID=1 loop=/wootc/disks/root.disk\n' \
@@ -394,6 +387,7 @@ diagnosis() { sed -n '/^--- end of run ---$/,$p' <<<"$output" | grep '^own-kerne
     WOOTC_SECURE_BOOT_VAR="$BATS_TEST_TMPDIR/sb" \
         bash "$REPO_ROOT/payload/migration/wootc-cfs-boot" sync --boot "$boot" --esp "$ESP"
     python3 "$CHECK" entry "$ESP/EFI/fedora/grub.cfg"
+    # The harness's stub kernel name is that of the menu.
     drive linux
     grep -qx 'product_pass own-kernel-boot' "$CALLS"
 }

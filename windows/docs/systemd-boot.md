@@ -64,7 +64,11 @@ When Secure Boot is off, a sync of the Phase 2 system adds one more entry: `<tit
 It starts the default deployment with that deployment's own kernel.
 The options and the initrds are the same as in the normal entry.
 
-- The entry is never the default. The normal entries do not change.
+- The normal entries do not change. The entry is the default, except after "Replace Windows" (the native entry is) and on a pending move (entry 0). The default and the fallback are unproven (VM run not run).
+- Before the entry loads the kernel, it records `wootc_own_try=<kernel copy>` in `EFI/wootc/grubenv`. `wootc-cfs-boot sync` on a boot of that kernel (`/proc/cmdline`) clears it.
+- While the record names the current kernel copy, the menu starts entry 0, the deployer kernel. An update or a rollback to another kernel gets one new try.
+- If `grubenv` cannot be created, or GRUB cannot write it, entry 0 stays the default.
+- A kernel that hangs needs a power cycle by the user. The fallback acts on the next start.
 - `wootc-cfs-boot` reads the `SecureBoot` EFI variable. If the variable is missing, malformed or not 0, there is no such entry.
 - The kernel is copied to `EFI/wootc/` only if the ESP then still has 16 MiB free. If not, the warning gives the needed and the free size.
 - If a step for this entry fails, the sync writes a warning and the normal menu.

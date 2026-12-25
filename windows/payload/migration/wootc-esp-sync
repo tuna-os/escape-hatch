@@ -233,10 +233,10 @@ clear_graduate_env() {
     local env="$WOOTC_DIR/grubenv"
     [[ -f "$env" && ! -L "$env" ]] || return 0
     grep -q '^wootc_graduate=.' "$env" || return 0
-    # Keep any other variable (the stage 4 /var move).
+    # Keep the other variables: the stage 4 /var move and the own-kernel try.
     local block=$'# GRUB Environment Block\nwootc_graduate=\n' line
     while IFS= read -r line; do
-        case "$line" in wootc_varmove=?*) block+="$line"$'\n' ;; esac
+        case "$line" in wootc_varmove=?* | wootc_own_try=?*) block+="$line"$'\n' ;; esac
     done < "$env"
     while (( ${#block} < 1024 )); do block+='#'; done
     printf '%s' "$block" > "$env.new" && mv -f "$env.new" "$env" &&

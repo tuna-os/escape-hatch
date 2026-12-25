@@ -315,8 +315,10 @@ refuses it for real users. The design is in
   (not run).
 - With Secure Boot off, the Phase 2 menu of a composefs system has one more
   entry, "(own kernel, experimental)" (#717). It starts the default deployment
-  with its own kernel, and it is not the default. A manual VM test of this entry
-  exists (`windows-e2e-own-kernel.yml`). Its run 51558714042 proved the
+  with its own kernel. It is now the default, with a fallback to the deployer
+  kernel after a failed try (unproven, VM run not run). A manual VM test
+  exists (`windows-e2e-own-kernel.yml`). Its runs up to 51674103839 tested a
+  selected entry that was not the default. Its run 51558714042 proved the
   firmware seeding with the real VM image, and Secure Boot was off in Windows.
   Run 51560840500 completed the normal Phase 2 cycle up to this check. Both
   runs found no own-kernel entry: the 512 MiB ESP had 187781120 bytes (179 MiB)
@@ -340,8 +342,14 @@ refuses it for real users. The design is in
   fits the title explanation of the failure in run 51646815457, but the cause
   was not confirmed. The VM has no NVIDIA GPU, so this pass says nothing about
   the NVIDIA driver. Still open: the same with Secure Boot on (not run), the
-  native entries (not run), the own kernel as the default (not run), and the
-  check on an NVIDIA PC (not run).
+  native entries (not run) and the check on an NVIDIA PC (not run).
+- The default and the fallback are unproven (VM run not run). The entry records
+  `wootc_own_try=<kernel copy>` in `EFI\wootc\grubenv` before it loads the
+  kernel. A sync on a boot of that kernel clears it. While it stays, the menu
+  starts entry 0, the deployer kernel. A new kernel (update or rollback) gets one
+  new try. If GRUB cannot write the file, entry 0 stays the default. A kernel
+  that hangs needs a power cycle by the user; the fallback acts on the next
+  start.
 
 ### BitLocker on C: (#232)
 
