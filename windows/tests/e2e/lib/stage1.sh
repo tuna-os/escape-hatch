@@ -1,6 +1,7 @@
 # shellcheck shell=bash
 # Source-only: WOOTC_E2E_STAGE1=1, the Phase 2 boot through the small startup
-# stage of ADR 0007 (#715). UNPROVEN: no run with it has happened.
+# stage of ADR 0007 (#715). UNPROVEN: run 51779015340 on main finished with
+# success, but its records and pictures were not opened.
 #
 # The run extracts stage1-initramfs.img from the deployer build, stages it in
 # C:\wootc\install and gives the deployer its SHA-256 in

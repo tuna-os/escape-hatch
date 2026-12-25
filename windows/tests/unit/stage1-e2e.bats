@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # stage1-e2e.bats — WOOTC_E2E_STAGE1=1 (ADR 0007, #715): the opt-in E2E of the
-# small startup stage. The guest is stubbed; no VM run has happened.
+# small startup stage. The guest is stubbed; these tests do not run a VM.
 
 setup() {
     REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"
@@ -167,4 +167,56 @@ required() {
     [ "$output" = "$manual" ]
     run grep -E '^  (schedule|push|pull_request|pull_request_target|workflow_run|workflow_call):|: write|secrets|own_kernel|small_esp' "$manual"
     [ "$status" -eq 1 ]
+}
+
+@test "the Linux and the returned Windows each get a screen capture after their check" {
+    local linux windows name
+    linux=$(grep -E '^ +if \[ "\$STAGE1" = true \]; then stage1_linux_check' "$E2E_DIR/run-e2e.sh")
+    windows=$(grep -E '^ +if \[ "\$STAGE1" = true \]; then stage1_windows_check' "$E2E_DIR/run-e2e.sh")
+    for name in linux windows; do
+        : > "$CALLS"
+        # shellcheck disable=SC2016 # expanded in the inner shell
+        run env LINE="${!name}" CALLS="$CALLS" bash -c 'set -euo pipefail
+            for f in stage1_linux_check stage1_windows_check vm_screendump; do
+                eval "$f() { echo \"$f \$*\" >> \"\$CALLS\"; }"
+            done
+            STAGE1=true; eval "$LINE"; STAGE1=false; eval "$LINE"'
+        [ "$status" -eq 0 ]
+        [ "$(cat "$CALLS")" = "stage1_${name}_check 
+vm_screendump stage1-$name" ]
+    done
+}
+
+@test "a capture that fails does not fail the run" {
+    # shellcheck disable=SC2016 # expanded in the inner shell
+    run env FUNCTION="$(sed -n '/^vm_screendump() {$/,/^}$/p' "$E2E_DIR/run-e2e.sh")" \
+        ARTIFACT_DIR="$BATS_TEST_TMPDIR" bash -c 'set -euo pipefail; DOCKER=false CONTAINER_NAME=c
+        eval "$FUNCTION"; vm_screendump stage1-linux; echo ran'
+    [ "$status" -eq 0 ]
+    [ "$output" = ran ]
+}
+
+@test "a stage run uploads its small records as an artifact of their own" {
+    run python3 -I - "$WORKFLOWS/windows-e2e-hosted.yml" <<'PY'
+import re, sys
+steps = re.split(r'^ {6}- ', open(sys.argv[1]).read(), flags=re.M)
+sanitizer = next(i for i, s in enumerate(steps) if re.search(r'^ +id: safe_logs$', s, re.M))
+own = [i for i, s in enumerate(steps)
+       if 'uses: actions/upload-artifact@' in s and re.search(r'^ +name: stage1-records-', s, re.M)]
+assert len(own) == 1 and own[0] > sanitizer
+step = steps[own[0]]
+condition = re.search(r'^ +if: (.*)$', step, re.M)[1]
+assert {p.strip() for p in condition.split('&&')} == {
+    'always()', 'inputs.stage1', "steps.safe_logs.outcome == 'success'"}
+assert re.search(r'^ +retention-days: 90$', step, re.M)
+for part in ('case_name', 'github.run_id', 'github.run_attempt'):
+    assert part in re.search(r'^ +name: (stage1-records-.*)$', step, re.M)[1]
+paths = re.search(r'^( +)path: \|\n((?:\1 +.*\n)+)', step, re.M)[2].split()
+run_dir = ['results.jsonl', 'stage1-boot.txt', 'stage1-sha256.txt', 'stage1-serial.txt',
+           'stage1-linux.png', 'stage1-linux.ppm', 'stage1-windows.png', 'stage1-windows.ppm']
+assert sorted(paths) == sorted(['/tmp/evidence/*/' + n for n in run_dir]
+                               + ['/tmp/evidence/stage1-esp-*-grub.cfg'])
+PY
+    echo "$output"
+    [ "$status" -eq 0 ]
 }
