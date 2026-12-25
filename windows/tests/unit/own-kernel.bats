@@ -852,7 +852,7 @@ installed_vm() {
 
 # ── The workflows ────────────────────────────────────────────────────────────
 
-@test "the manual workflow turns the knob on; every other caller leaves it off" {
+@test "the weekly and manual workflow turns the knob on; every other caller leaves it off" {
     grep -q 'own_kernel: { type: boolean, default: false }' "$WORKFLOWS/windows-e2e-hosted.yml"
     grep -q "WOOTC_E2E_OWN_KERNEL: \${{ inputs.own_kernel && '1' || '0' }}" "$WORKFLOWS/windows-e2e-hosted.yml"
     grep -A1 'Install virt-fw-vars' "$WORKFLOWS/windows-e2e-hosted.yml" | grep -q 'inputs.own_kernel'
@@ -860,7 +860,12 @@ installed_vm() {
     grep -A1 'name: Pull pre-installed Windows base image' "$WORKFLOWS/windows-e2e-hosted.yml" | grep -qF '&& !inputs.own_kernel '
     run grep -lE '^ +own_kernel: true' "$WORKFLOWS"/*.yml
     [ "$output" = "$WORKFLOWS/windows-e2e-own-kernel.yml" ]
-    absent -qE '^  (schedule|push|pull_request|workflow_run|workflow_call):|: write|secrets' "$WORKFLOWS/windows-e2e-own-kernel.yml"
+    # One cron line, on one weekday: once a week, and by hand.
+    grep -q '^  schedule:$' "$WORKFLOWS/windows-e2e-own-kernel.yml"
+    grep -q '^  workflow_dispatch:$' "$WORKFLOWS/windows-e2e-own-kernel.yml"
+    [ "$(grep -c -- '- cron:' "$WORKFLOWS/windows-e2e-own-kernel.yml")" = 1 ]
+    grep -qE "^    - cron: '[0-9]+ [0-9]+ \* \* [0-6]'$" "$WORKFLOWS/windows-e2e-own-kernel.yml"
+    absent -qE '^  (push|pull_request|pull_request_target|workflow_run|workflow_call):|: write|secrets' "$WORKFLOWS/windows-e2e-own-kernel.yml"
     absent -q 'own.kernel' "$E2E_DIR/matrix.tsv"
 }
 

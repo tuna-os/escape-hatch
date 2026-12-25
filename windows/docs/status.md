@@ -325,8 +325,9 @@ refuses it for real users. The design is in
   entry, "(own kernel, experimental)" (#717). It starts the default deployment
   with its own kernel. It is now the default, with a fallback to the deployer
   kernel after a failed try (unproven, VM run not run). After "Replace Windows"
-  the native entry is the default, with the installer's kernel. A manual VM test
-  exists (`windows-e2e-own-kernel.yml`). Its runs up to 51674103839 tested a
+  the native entry is the default, with the installer's kernel. A weekly VM test
+  run exists (`windows-e2e-own-kernel.yml`), and it can also be dispatched. Its
+  runs up to 51674103839 tested a
   selected entry that was not the default. Its run 51558714042 proved the
   firmware seeding with the real VM image, and Secure Boot was off in Windows.
   Run 51560840500 completed the normal Phase 2 cycle up to this check. Both
