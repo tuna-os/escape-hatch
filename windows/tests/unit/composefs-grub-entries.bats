@@ -456,6 +456,8 @@ EOF2
     own_entry | head -n 1 | grep -qx "menuentry '.*' --id wootc-own-kernel {"
     [ "$(cfg | grep '^menuentry' | cut -d"'" -f2 | tr '\n' '|')" = "Grouper GNOME|Grouper GNOME (rollback)|Grouper GNOME (own kernel, experimental)|Windows|" ]
     cfg | grep -m1 '^    linux ' | grep -q '/EFI/wootc/deployer-vmlinuz '
+    # A stable id to select it by; the default stays the first entry.
+    own_entry | head -n 1 | grep -qxF "menuentry 'Grouper GNOME (own kernel, experimental)' --id wootc-own-kernel {"
     own_entry | grep -qx "    linux /EFI/wootc/$B-vmlinuz root=UUID=1234 rw composefs=${B#bootc_composefs-} loop=/wootc/disks/root.disk"
     own_entry | grep -qx "    initrd /EFI/wootc/phase2-overlay.cpio /EFI/wootc/$B-initrd"
     [ "$(cat "$HOST_ESP/EFI/wootc/$B-vmlinuz")" = "vmlinuz $B" ]
