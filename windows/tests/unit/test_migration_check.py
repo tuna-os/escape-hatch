@@ -165,13 +165,18 @@ class Games(unittest.TestCase):
             self.assertEqual([r[0] for r in results(check.check_games, self.header, account)], ["SKIP"])
 
     def flow(self, adopt_code=0, unmount=True, mounted=True, private=True, manifest=None, stderr="",
-             unit="active", stop=None, start=None, extra=False, report=None):
+             unit="active", stop=None, start=None, extra=False, report=None, gate="", copy=""):
         """check_games against a stand-in guest. Without root there is no real
         overlay: the merged view is a plain copy of the Windows folder.
         `unit` is the state of wootc-games-overlay.service after the boot; `stop`
         and `start` are what goes wrong with it: "exit", "timeout" or "ignored"
         (exit 0, but the mounts stay as they are). `extra`: the command also
-        adopts a game that was not asked for. The report is the real one."""
+        adopts a game that was not asked for. The report is the real one.
+        `gate` is what goes wrong with `wootc-go-native check`: "open" (never
+        blocks), "stuck" (always blocks) or "silent" (dies before the gate).
+        `copy` is what goes wrong with `wootc-games-overlay copy`: "exit",
+        "nothing" (no native copy), "entry" (the launcher entry stays on merged/)
+        or "unreadable" (no program in native/)."""
         base = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, base)
         home, host = base / "home", base / "host"
@@ -185,7 +190,7 @@ class Games(unittest.TestCase):
         (config / "bridge-games.json").write_text(json.dumps(self.inventory_with_launchers(path=str(windows))))
         self.game = overlay.game_id(self.inventory(path=str(windows))["games"][0])
         view, mounts, calls = store / self.game / "merged", [], []
-        state = {"unit": unit}
+        state = {"unit": unit, "copied": False}
 
         def run(argv, timeout=120, **kwargs):
             calls.append(argv)
@@ -205,10 +210,36 @@ class Games(unittest.TestCase):
                 self.view = str(view)
                 (config / "heroic-sideload.json").write_text(json.dumps(manifest or self.manifest()))
                 code = adopt_code
+            elif argv[0].endswith("wootc-games-overlay") and argv[1] == "copy":
+                self.assertEqual(argv[2:], [account_for(str(home)).pw_name])
+                self.assertEqual(kwargs["env"]["WOOTC_HOST"], str(host))
+                if unmount:
+                    mounts.clear()
+                native = view.parent / "native"
+                if copy == "exit" or not unmount:  # a game in use stays mounted
+                    code = 1
+                elif copy != "nothing":
+                    shutil.copytree(view, native)
+                    state["copied"] = True
+                    if copy == "unreadable":
+                        (native / "DOSBOX/dosbox.exe").unlink()
+                    if copy != "entry":
+                        entry = config / "heroic-sideload.json"
+                        entry.write_text(entry.read_text().replace(str(view), str(native)))
+                out = json.dumps({"copied": [{"id": self.game}] if state["copied"] else [], "failed": []})
             elif argv[0].endswith("wootc-games-overlay"):
                 self.assertEqual(argv[1:], ["umount", account_for(str(home)).pw_name])
                 if unmount:
                     mounts.clear()
+            elif argv[0].endswith("wootc-go-native"):
+                self.assertEqual(argv[1:], ["check"])
+                blocked = gate != "open" and (gate == "stuck" or not state["copied"])
+                out = "[ok]   host layout recorded\n[info] 0 user folder(s) already native\n"
+                if gate == "silent":
+                    out, code = "", 1
+                elif blocked:
+                    out += f"{check.GAMES_BLOCK} \u2014 wootc: Wootc Quest ({self.game})\n"
+                    code = 1
             elif argv[0] == "systemctl":
                 self.assertIn("wootc-games-overlay.service", argv)
                 verb = argv[1]
@@ -236,6 +267,7 @@ class Games(unittest.TestCase):
             found = {r[1]: r for r in results(check.check_games, self.header, account_for(str(home)))}
         self.categories = set(found)
         self.remount, self.unit, self.calls = found["games-remount"], state["unit"], calls
+        self.copied = found["games-copy"]
         self.assertEqual(found["games-inventory"][0], "PASS")
         self.assertTrue(any(c[0].endswith("wootc-games-overlay") for c in calls))
         self.assertEqual([p.name for p in (windows / "DOSBOX").iterdir()], ["dosbox.exe"])
@@ -276,7 +308,7 @@ class Games(unittest.TestCase):
         self.assertEqual(self.unit, "active")
         order = [c[1] for c in self.calls if c[0] == "systemctl" and c[1] != "show"
                  or c[0].endswith("wootc-games-overlay")]
-        self.assertEqual(order, ["stop", "start", "umount"])
+        self.assertEqual(order, ["stop", "start", "copy", "umount"])
 
     def test_failures_of_the_remount_always_clean_up(self):
         for fault, text in (({"unit": "inactive"}, "inactive"), ({"unit": "failed"}, "failed"),
@@ -293,6 +325,53 @@ class Games(unittest.TestCase):
                 self.assertEqual(os.listdir(store), ["older-0123456789"])
                 # Also after a stop that failed: the unit is started again.
                 self.assertIn("start", [c[1] for c in self.calls if c[0] == "systemctl"])
+
+    def test_the_copy_moves_the_entry_and_opens_the_gate(self):
+        verdict, store = self.flow()
+        self.assertEqual(self.copied[0], "PASS", self.copied)
+        order = [c[0].rsplit("-", 1)[-1] + " " + c[1] for c in self.calls
+                 if c[0].endswith(("wootc-go-native", "wootc-games-overlay"))]
+        self.assertEqual(order, ["native check", "overlay copy", "native check", "overlay umount"])
+        self.assertEqual(os.listdir(store), ["older-0123456789"])
+
+    def test_failures_of_the_copy_always_clean_up(self):
+        for fault, text in (({"gate": "open"}, "does not block"), ({"gate": "silent"}, "does not block"),
+                            ({"gate": "stuck"}, "still blocks"), ({"copy": "exit"}, "exits 1"),
+                            ({"copy": "nothing"}, "native"), ({"copy": "entry"}, "merged"),
+                            ({"copy": "unreadable"}, "dosbox.exe")):
+            with self.subTest(fault):
+                verdict, store = self.flow(**fault)
+                self.assertEqual(self.copied[0], "FAIL")
+                self.assertIn(text, self.copied[2])
+                self.assertEqual(verdict[0], "PASS", verdict)
+                self.assertEqual(os.listdir(store), ["older-0123456789"])
+
+    def test_the_copy_is_not_run_when_the_adoption_failed(self):
+        self.flow(mounted=False)
+        self.assertEqual(self.copied[0], "FAIL")
+        self.assertFalse(any(c[1:2] == ["copy"] for c in self.calls))
+
+    def test_the_gate_is_read_from_the_real_go_native_check(self):
+        base = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, base)
+        folder = base / ".local/share/wootc/games/wootc-quest-0123456789"
+        folder.mkdir(parents=True)
+        conf = base / "host-esp.conf"
+        conf.write_text("BOOTLOADER=grub\n")
+        env = {"WOOTC_GN_HOME": str(base), "WOOTC_GN_HOSTCONF": str(conf), "WOOTC_GN_FORCE_LOOP": "1"}
+
+        def gate(**state):
+            (folder / "state.json").write_text(json.dumps(
+                {"id": folder.name, "title": "Wootc Quest", "status": "ready", **state}))
+            with mock.patch.dict(os.environ, env), \
+                    mock.patch.object(check, "GO_NATIVE", str(ROOT / "payload/migration/wootc-go-native")):
+                return check.go_native_gate()
+        code, blocks, output = gate()
+        self.assertEqual(code, 1, output)
+        self.assertTrue(any(f"({folder.name})" in line for line in blocks), output)
+        (folder / "native").mkdir()
+        code, blocks, output = gate(nativeAt=1)
+        self.assertEqual((code, blocks), (0, []), output)
 
     def test_the_remount_is_not_claimed_without_an_adopted_game(self):
         self.flow(mounted=False)
