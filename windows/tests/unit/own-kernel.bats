@@ -168,21 +168,25 @@ defaults_are_zero() {
     grep -qx 'product_pass own-kernel-boot' "$CALLS"
     absent -qE '^(product|infra)_fail' "$CALLS"
     grep -qx 'linux-reboot' "$CALLS"
-    # What GRUB read on that boot selected the entry by its fixed id.
-    grep -qxF "set default=wootc-own-kernel" "$ARTIFACT_DIR/booted.cfg"
+    # What GRUB read on that boot selected the entry by its fixed id, and says on
+    # the console which file it read and which default it saw.
+    grep -qxF 'set default=wootc-own-kernel' "$ARTIFACT_DIR/booted.cfg"
+    tail -n 2 "$ARTIFACT_DIR/booted.cfg" | grep -qxF 'echo "wootc-e2e-grub: config=${config_file}"'
+    tail -n 2 "$ARTIFACT_DIR/booted.cfg" | grep -qxF 'echo "wootc-e2e-grub: default=${default}"'
     [ "$(grep -c 'wootc\.e2e_menu=own' "$ARTIFACT_DIR/booted.cfg")" = 1 ]
     [ ! -e "$ARTIFACT_DIR/own-kernel-serial-boot.txt" ]
     defaults_are_zero
     absent -q '^write EFI/redhat' "$CALLS"
 }
 
-@test "the default-line edit changes only that line, with LF ends and no BOM" {
+@test "selecting changes only the default line and adds the probe at the end, with LF ends and no BOM" {
     menu > "$BATS_TEST_TMPDIR/in.cfg"
     python3 "$CHECK" select "$BATS_TEST_TMPDIR/in.cfg" "$BATS_TEST_TMPDIR/out.cfg" own
     run diff "$BATS_TEST_TMPDIR/in.cfg" "$BATS_TEST_TMPDIR/out.cfg"
-    # Two changed lines: the default, and the marker on the normal entry.
-    [ "$(grep -c '^>' <<<"$output")" = 2 ]
+    # Two changed lines (the default, and the marker on the normal entry) and
+    # the two probe lines at the end.
     [ "$(grep -c '^<' <<<"$output")" = 2 ]
+    [ "$(grep -c '^>' <<<"$output")" = 4 ]
     [[ "$output" == *"> set default=wootc-own-kernel"* ]]
     absent -q $'\r' "$BATS_TEST_TMPDIR/out.cfg"
     [ "$(head -c 7 "$BATS_TEST_TMPDIR/out.cfg")" = '# wootc' ]
@@ -265,7 +269,8 @@ PY
 @test "a missing, a second, or an already-default entry fails before anything is written" {
     for change in '/own kernel, experimental/,/^}/d' \
                   "s/^menuentry 'Dakota & Co 1.0' {/menuentry 'Two (own kernel, experimental)' {/" \
-                  's/^set default=0$/set default=1/'; do
+                  's/^set default=0$/set default=1/' \
+                  's/ --id wootc-own-kernel//'; do
         : > "$CALLS"
         menu | sed "$change" > "$ESP/EFI/fedora/grub.cfg"
         drive linux
@@ -367,6 +372,22 @@ missing_entry() {
 
 # The diagnosis, as the end of the run prints it again.
 diagnosis() { sed -n '/^--- end of run ---$/,$p' <<<"$output" | grep '^own-kernel-diag: '; }
+
+@test "the diagnosis keeps what GRUB said it read, even before many later lines" {
+    local later
+    later=$(printf 'Booting line %s\n' {1..30})
+    SERIAL=$'\e[0mwootc-e2e-grub: config=(hd0,gpt1)/EFI/fedora/grub.cfg\r\nwootc-e2e-grub: default=0\r\n'"$later" drive windows
+    run diagnosis
+    echo "$output"
+    grep -qF 'grub-saw: wootc-e2e-grub: config=(hd0,gpt1)/EFI/fedora/grub.cfg' <<<"$output"
+    grep -qF 'grub-saw: wootc-e2e-grub: default=0' <<<"$output"
+}
+
+@test "the diagnosis says when GRUB printed no probe line" {
+    SERIAL='GRUB version 2.12' drive windows
+    run diagnosis
+    grep -qF 'grub-saw: <no probe line on the serial console>' <<<"$output"
+}
 
 @test "Windows instead of Linux: the end of the log has the written menu, the menu after that boot and GRUB's lines" {
     SERIAL=$'\e[0mGRUB version 2.12\r\nerror: no such entry\r\nunrelated noise\n::error::from the guest' drive windows

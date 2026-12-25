@@ -351,6 +351,12 @@ refuses it for real users. The design is in
   the pass says nothing about the NVIDIA driver. Still open: the same with
   Secure Boot on (not run), the native entries (not run), the own kernel as the
   default (not run), and the check on an NVIDIA PC (not run).
+  Run 51680274463, which still selected the entry by its title, also booted
+  `deployer-vmlinuz`. The menus that Windows read back after the write named the
+  own-kernel title as the default, but GRUB highlighted the normal entry in its
+  menu. That run does not show which config file GRUB read or what default it
+  saw, so its cause is unproven. The test now also makes GRUB print both values
+  on the serial console. No run has printed them yet (not run).
 
 ### BitLocker on C: (#232)
 
