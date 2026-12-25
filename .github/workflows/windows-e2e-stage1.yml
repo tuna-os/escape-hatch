@@ -3,9 +3,9 @@ name: E2E small startup stage (manual)
 # Phase 2 through the small startup stage of ADR 0007 (#715): the hosted KVM
 # Windows VM E2E with Secure Boot on and the normal 512 MiB ESP. The installed
 # Linux must boot through the stage, and Windows must return with a clean
-# volume. See windows/tests/e2e/lib/stage1.sh. UNPROVEN: run
-# 51779015340 on main finished with success, but its records and pictures were
-# not opened.
+# volume. See windows/tests/e2e/lib/stage1.sh. Run 51799757566 on main passed,
+# and its records and both captures were opened: ADR 0007 says what they show
+# and what stays unproven.
 #
 # A person or the control plane dispatches it; nothing schedules it, and the
 # nightly and the release gate do not call it. No secret is used.

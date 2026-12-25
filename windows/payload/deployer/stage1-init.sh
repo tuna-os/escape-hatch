@@ -1,8 +1,9 @@
 #!/bin/bash
 # wootc-stage1-init
 # /init of the small startup initramfs (ADR 0007,
-# docs/adr/0007-small-esp-first-stage.md). UNPROVEN: it has not booted, and no
-# boot entry uses it.
+# docs/adr/0007-small-esp-first-stage.md). Only the test-only switch makes a
+# boot entry use it. One VM boot is recorded there; its failure paths have not
+# run in a VM.
 #
 # It reads large boot files from the Windows volume (mounted read-only), checks
 # a copy of each in memory, unpacks the copies into a new tmpfs and switches
