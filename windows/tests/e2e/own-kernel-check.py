@@ -10,9 +10,10 @@ usage: own-kernel-check.py split <observation> <directory> <label>
 "split": writes each wootc menu of an ESP observation (lines "CFG <path>
 <base64>") to <directory>, and prints "<path on the ESP><TAB><file>". A menu
 of another system is left out.
-"entry": each menu has exactly one own-kernel entry and starts entry 0.
+"entry": each menu has exactly one own-kernel entry, with its fixed id, and
+starts entry 0.
 "select": copies a menu with another default: the own-kernel entry, by its
-number, or 0. Every other byte stays. Not by title: Fedora's GRUB matches the
+fixed id, or 0. Every other byte stays. Not by title: Fedora's GRUB matches the
 ids up to the first space of the value first, and a title is an entry's id, so
 "Bluefin (own kernel, experimental)" starts the entry "Bluefin".
 "default": each menu starts entry 0.
@@ -27,7 +28,10 @@ from pathlib import Path
 import re
 import sys
 
-ENTRY = re.compile(rb"^menuentry '([^'\n]* \(own kernel, experimental\))'", re.M)
+# The title finds the entry; the group is what stands between it and "{".
+ENTRY = re.compile(rb"^menuentry '[^'\n]* \(own kernel, experimental\)'([^\n]*) \{$", re.M)
+# The id that wootc-cfs-boot gives it, and that `default` names.
+ENTRY_ID = b'wootc-own-kernel'
 # Column 0 only: the graduate hook of the menu has an indented one of its own.
 DEFAULT = re.compile(rb'^set default=(.*)$', re.M)
 
@@ -58,21 +62,27 @@ def default_problems(name, data):
     return []
 
 
+def own_entry_problems(name, data):
+    found = ENTRY.findall(data)
+    if len(found) != 1:
+        return [f'{name}: {len(found)} own-kernel entries, not 1']
+    if found[0] != b' --id ' + ENTRY_ID:
+        return [f"{name}: the own-kernel entry does not have the id {ENTRY_ID.decode()}"]
+    return []
+
+
 def entry_problems(name, data):
-    count = len(ENTRY.findall(data))
-    problems = [] if count == 1 else [f'{name}: {count} own-kernel entries, not 1']
-    return problems + default_problems(name, data)
+    return own_entry_problems(name, data) + default_problems(name, data)
 
 
 def select(source, target, choice):
     data = Path(source).read_bytes()
     value = b'0'
     if choice == 'own':
-        entries = list(ENTRY.finditer(data))
-        if len(entries) != 1:
-            return [f'{source}: {len(entries)} own-kernel entries, not 1']
-        # GRUB counts the top-level entries from 0.
-        value = b'%d' % len(re.findall(rb'^menuentry ', data[:entries[0].start()], re.M))
+        problems = own_entry_problems(source, data)
+        if problems:
+            return problems
+        value = ENTRY_ID
     data, count = DEFAULT.subn(lambda _: b'set default=' + value, data)
     if count != 1:
         return [f'{source}: {count} default lines, not 1']

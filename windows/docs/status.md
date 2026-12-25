@@ -323,15 +323,23 @@ refuses it for real users. The design is in
   still on. Run 51630944388 had the second step and no template mount. It got
   past the Secure Boot check, but the own-kernel boot check failed: the kernel
   file was `deployer-vmlinuz`, not the image's own. The result of run
-  51644592873, which has both steps, is not recorded here, so the template mount
-  is unproven. Run 51680274463 failed the same check. Its logs show that the
-  menus had the title of this entry as the default, but GRUB started the entry
-  "Bluefin". Fedora's GRUB matches such a title to an entry whose whole title is
-  its first word. The test now selects the entry by its number. A choice by hand
-  in the menu does not use the title. The boot of this entry is still unproven:
-  no VM run has passed with this change. No run on an NVIDIA PC exists (not
-  run). Still open: a VM test that passes, the same with Secure Boot on, the
-  native entries, and the own kernel as the default.
+  51644592873, which has both steps, is not recorded here. Run 51646815457
+  failed: the harness selected the entry, and the check still did not get the
+  image's own kernel. The entry then got the fixed id `wootc-own-kernel`, and
+  the test selects it by that id instead of its title. Run 51674103839 passed:
+  in a hosted VM with Secure Boot off, the entry selected by that id booted the
+  image's own kernel, one of its modules loaded, the menu went back to `set
+  default=0` and Windows returned. Windows said after the install that Secure
+  Boot was off, before any second edit. Run 51680274463 (`main` at `9f21eac8`,
+  which still selected by title) failed. Its logs show that the menus had the
+  title of this entry as the default, but GRUB started the entry "Bluefin".
+  Fedora's GRUB matches such a title to an entry whose whole title is its first
+  word. A choice by hand in the menu does not use the title. A run on `main`
+  with the fixed id has not passed yet, so the boot on `main` is unproven. The
+  VM has no NVIDIA GPU, so the pass says nothing about the NVIDIA driver. Still
+  open: a pass on `main`, the same with Secure Boot on (not run), the native
+  entries (not run), the own kernel as the default (not run), and the check on
+  an NVIDIA PC (not run).
 
 ### BitLocker on C: (#232)
 

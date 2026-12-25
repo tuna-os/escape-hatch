@@ -162,18 +162,36 @@ Boot off, and turns Secure Boot off again after the install if it is still on.
 Run 51630944388 (`main` at `8d7c5494`) had the second step and no template
 mount. It got past the Secure Boot check after a full install. Then the
 own-kernel boot check failed: `the kernel file is 'deployer-vmlinuz', not the
-image's own (bootc_composefs-*-vmlinuz)`. Run 51644592873 (`main` at
-`b200b5cb`) has both steps. Its result is not recorded here, so the template
-mount is unproven.
+image's own (bootc_composefs-*-vmlinuz)`. The cause is not known. Run
+51644592873 (`main` at `b200b5cb`) has both steps. Its result is not recorded
+here.
 
-Run 51680274463 failed the same check. All three menus read back with `set
+Run 51646815457 failed: the harness selected the entry, and the check still did
+not get the image's own kernel. One possible cause: the harness named the entry
+by its title in `default`, and GRUB can read a title character such as `>` as a
+submenu path and then start entry 0. The entry then got the fixed id
+`wootc-own-kernel`, and the harness selects it by that id.
+
+Run 51674103839 passed: in a hosted VM with Secure Boot off, the own-kernel
+entry, selected by the id `wootc-own-kernel`, booted the image's own kernel. One
+of its modules loaded, the menu went back to `set default=0` and Windows
+returned. `Confirm-SecureBootUEFI` returned `False` after the install, before any
+second edit. The pass fits the title explanation above, but the cause was not
+confirmed.
+
+Run 51680274463 (`main` at `9f21eac8`, which still selected the entry by its
+title) failed the same check. All three menus read back with `set
 default='Bluefin (own kernel, experimental)'`, but GRUB highlighted `*Bluefin`,
-printed ``Booting `Bluefin'`` and started `deployer-vmlinuz`. The test selected
-the entry by its title. Fedora's GRUB (`grub-core/normal/menu.c`) first matches
-the ids up to the first space of the value, and an entry without `--id` has its
-title as its id. So that value selects the entry `Bluefin`. The test now selects
-the entry by its number. A choice by hand in the menu does not use the title.
-The boot of the entry is still unproven: no VM run has passed with this change.
+printed ``Booting `Bluefin'`` and started `deployer-vmlinuz`. Fedora's GRUB
+(`grub-core/normal/menu.c`) first matches the ids up to the first space of the
+value, and an entry without `--id` has its title as its id. So that value
+selects the entry `Bluefin`. The fixed id does not depend on the title. A choice
+by hand in the menu does not use the title.
+
+A run on `main` with the fixed id has not passed yet, so the boot on `main` is
+unproven. Still open: a pass on `main`, Secure Boot on (not run), the native
+entries (not run), the own kernel as the default (not run) and the check on an
+NVIDIA PC (not run).
 
 - The answer file gives Windows Setup a 1024 MiB EFI partition. The run does not
   use a base image, because that has the 512 MiB partition. Thus it does a full
@@ -194,8 +212,9 @@ The boot of the entry is still unproven: no VM run has passed with this change.
   A failure to stop, edit or start is an infrastructure failure.
 - `Confirm-SecureBootUEFI` in Windows must return `False`, or the run stops.
 - After the first return to Windows, the harness makes the entry the default
-  in the wootc menus on the ESP and starts Phase 2 again. If the menu does not
-  have the entry, the run fails. The message compares the free space of the ESP
+  (`set default=wootc-own-kernel`) in the wootc menus on the ESP and starts
+  Phase 2 again. If the menu does not have the entry with that id, the run
+  fails. The message compares the free space of the ESP
   with the reserve of 16 MiB. It then names a space shortage or says where to
   look for the cause.
 - That Linux must run the kernel file of the image, have its module folder,
@@ -203,6 +222,8 @@ The boot of the entry is still unproven: no VM run has passed with this change.
 - `wootc-esp-sync` must then set the menu back to `set default=0`, and Windows
   must return. The required result is `own-kernel-boot`.
 - The records are the `own-kernel-*` files in the run's artifact directory.
+  In CI, the small artifact `own-kernel-logs-<case>-<run id>` has them, with
+  the serial log, the console log and the failure ledger.
 - The knob does not work with a `db` cell, BitLocker, `--offline`,
   `--replace-windows`, `--msix-package`, `--engine-install`, `--phase3`,
   `--mok-miss-first`, `--small-esp-refusal` (it needs a 200 MiB ESP), a recovery
