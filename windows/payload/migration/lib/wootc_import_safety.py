@@ -127,6 +127,7 @@ def exchange(parent, first, second):
 class Home:
     def __init__(self, account):
         self.uid, self.gid = account.pw_uid, account.pw_gid
+        self.user = getattr(account, 'pw_name', None)  # for messages only
         # Fedora uses /home -> /var/home. Resolve that account-level alias once;
         # no imported relative path is resolved through a symlink.
         self.path = Path(account.pw_dir).resolve(strict=True)

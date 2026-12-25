@@ -497,7 +497,7 @@ diagnosis() { sed -n '/^--- end of run ---$/,$p' <<<"$output" | grep '^own-kerne
 @test "the entry that wootc-cfs-boot really writes is the one this test selects" {
     local boot="$BATS_TEST_TMPDIR/boot" dir=bootc_composefs-abc
     mkdir -p "$boot/loader/entries" "$boot/$dir"
-    printf 'title Dakota 1.0\nlinux /boot/%s/vmlinuz\ninitrd /boot/%s/initrd\noptions root=UUID=1 loop=/wootc/disks/root.disk\n' \
+    printf 'title Bluefin\nlinux /boot/%s/vmlinuz\ninitrd /boot/%s/initrd\noptions root=UUID=1 loop=/wootc/disks/root.disk\n' \
         "$dir" "$dir" > "$boot/loader/entries/a.conf"
     echo kernel > "$boot/$dir/vmlinuz"
     echo initrd > "$boot/$dir/initrd"
@@ -510,6 +510,40 @@ diagnosis() { sed -n '/^--- end of run ---$/,$p' <<<"$output" | grep '^own-kerne
     python3 "$CHECK" entry "$ESP/EFI/fedora/grub.cfg"
     drive linux
     grep -qx 'product_pass own-kernel-boot' "$CALLS"
+    [ "$(grub_default "$ARTIFACT_DIR/booted.cfg")" = 'Bluefin (own kernel, experimental)' ]
+}
+
+# grub_default <grub.cfg> — the title of the entry that Fedora's GRUB starts
+# for the menu's `set default=` (get_entry_number_helper in
+# grub-core/normal/menu.c of rhboot/grub2): first the ids, up to the first
+# space of the value, then the titles, then a number. A menuentry without --id
+# has its title as its id.
+grub_default() {
+    python3 - "$1" <<'PY'
+import re, sys
+data = open(sys.argv[1]).read()
+value = re.search(r"^set default=(.*)$", data, re.M)[1].strip("'")
+entries = re.findall(r"^menuentry '([^']*)'(?: --id (\S+))?", data, re.M)
+word = value.split()[0]
+for match in ([i for i, (t, d) in enumerate(entries) if (d or t) == word],
+              [i for i, (t, d) in enumerate(entries) if t == value]):
+    if match:
+        print(entries[match[0]][0])
+        break
+else:
+    print(entries[int(value) if value.isdigit() else 0][0])
+PY
+}
+
+# Run 51680274463: a title that starts with the whole title of another entry
+# and a space selects that other entry on Fedora's GRUB.
+@test "GRUB starts the own-kernel entry when the normal title is one word" {
+    menu | sed 's/Dakota & Co 1\.0/Bluefin/' > "$ESP/EFI/fedora/grub.cfg"
+    cp "$ESP/EFI/fedora/grub.cfg" "$ESP/EFI/wootc/grub.cfg"
+    drive linux
+    run grub_default "$ARTIFACT_DIR/booted.cfg"
+    echo "GRUB starts: $output"
+    [ "$output" = 'Bluefin (own kernel, experimental)' ]
 }
 
 # ── The knob ─────────────────────────────────────────────────────────────────

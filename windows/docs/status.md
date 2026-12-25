@@ -211,13 +211,19 @@ goes for good.
   system are unproven. No E2E run has tried it.
 - It also refuses while an adopted game (#79) has no copy in Linux, or when
   it cannot search a home folder for games. The base files of such a game are
-  only on the Windows drive. The message names the games. Linux mounts adopted
-  games at each boot, and a mounted game cannot be copied. So close the games,
-  run `sudo wootc-games-overlay umount <user>`, and then
-  `sudo wootc-games-overlay native <user>` copies them. The engine looks again
+  only on the Windows drive. The message names the games. It tells the person
+  to close the games and launchers, sign in as each user that it names, open
+  **Your Games** and press **Copy to Linux**. The button cannot copy a game
+  that was reset, that Windows changed or that has a damaged record. For a
+  reset, stale or unreadable record, the message names the `umount`, `fresh`
+  and `prepare` commands that the game needs. It also gives them for a game
+  that the button says it cannot reset. `prepare` names the one game, and the
+  commands apply only while Windows still has the game and it can run on Linux.
+  A folder name that is not a game-id never goes into a command. The engine looks again
   at each step before it deletes the partitions. After the bridge is off, a
   game can no longer be copied. The message then says so. The person can only
-  delete the folder of the game to give it up. No E2E run has tried this.
+  delete the folder of the game to give it up. No E2E run and no real
+  installed system has tried this refusal or the button.
 - Linux must have the Windows drive C: itself open. The host volume is not
   enough. On a BitLocker PC, the host volume is the unencrypted volume with
   `root.disk`, and C: can stay locked.
@@ -341,18 +347,21 @@ refuses it for real users. The design is in
   the menu went back to `set default=0` and Windows returned. Windows said
   after the install that Secure Boot was off, before any second edit. The pass
   fits the title explanation of the failure in run 51646815457, but the cause
-  was not confirmed. The test now also marks the normal entry with
+  was not confirmed. Run 51680274463 (`main` at `9f21eac8`, which still selected
+  by title) failed. Its logs show that the menus had the title of this entry as
+  the default, but GRUB started the entry "Bluefin". Fedora's GRUB matches such
+  a title to an entry whose whole title is its first word. A choice by hand in
+  the menu does not use the title. The test now also marks the normal entry with
   `wootc.e2e_menu=own` to show if GRUB read the edited menu, and saves the
-  serial of a boot of the wrong kernel (not run). The VM has no NVIDIA GPU, so
-  the pass says nothing about the NVIDIA driver. Still open: the same with
-  Secure Boot on (not run), the native entries (not run), the own kernel as the
-  default (not run), and the check on an NVIDIA PC (not run).
-  Run 51680274463, which still selected the entry by its title, also booted
-  `deployer-vmlinuz`. The menus that Windows read back after the write named the
-  own-kernel title as the default, but GRUB highlighted the normal entry in its
-  menu. That run does not show which config file GRUB read or what default it
-  saw, so its cause is unproven. The test now also makes GRUB print both values
-  on the serial console. No run has printed them yet (not run).
+  serial of a boot of the wrong kernel (not run). A run on `main` with the fixed
+  id has not passed yet, so the boot on `main` is unproven. The VM has no NVIDIA
+  GPU, so the pass says nothing about the NVIDIA driver. Still open: a pass on
+  `main`, the same with Secure Boot on (not run), the native entries (not run),
+  the own kernel as the default (not run), and the check on an NVIDIA PC (not
+  run).
+  The test now also makes GRUB print the config file it read and the default it
+  saw on the serial console. Run 51680274463 did not print them, and no run has
+  printed them yet (not run).
 
 ### BitLocker on C: (#232)
 

@@ -82,7 +82,7 @@ adopted_games_not_native() {
     fi
     for h in "${homes[@]}"; do
         python3 -I - "$h" <<'PY' || echo "$(basename "$h"): the game check failed to run"
-import json, os, stat, sys
+import json, os, re, stat, sys
 home = sys.argv[1]
 user = os.path.basename(home.rstrip('/'))
 games = os.path.join(home, '.local/share/wootc/games')
@@ -96,6 +96,24 @@ def dead_link(path):
         if os.path.islink(part) and not os.path.exists(part):
             return True
     return False
+def game_id(name):
+    # IDENTIFIER of wootc_games_overlay.py: no other folder name goes into a command.
+    return re.fullmatch(r'[a-z0-9][a-z0-9-]*', name) is not None
+def shown(text):
+    # A user writes names and titles: none may start a line of its own.
+    text = str(text)
+    return text if text.isprintable() else ascii(text)
+def reset_steps(status, name):
+    # Copy to Linux copies only a "ready" game, and has no button for a reset one.
+    # The commands work only while the game is still in the list of Windows games.
+    if not game_id(name):
+        return ('its folder name is not a game-id, so it cannot be copied: move the folder out of '
+                '~/.local/share/wootc/games, or delete it to give the game up')
+    command = 'sudo wootc-games-overlay'
+    reset = '' if status == 'fresh' else '%s umount %s, then %s fresh %s %s, then ' % (command, user, command, user, name)
+    return ('if Windows still has this game and it can run on Linux, run %s%s prepare %s %s, then press '
+            'Copy to Linux in Your Games; if not, install it again in Windows or delete its folder'
+            % (reset, command, user, name))
 def load(path):
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd) as handle:
@@ -117,7 +135,7 @@ for name in names:
         state = load(os.path.join(folder, 'state.json'))
     except (FileNotFoundError, NotADirectoryError):
         if dead_link(folder):
-            print('%s: %s — its folder is a link that leads nowhere' % (user, name))
+            print('%s: %s — its folder is a link that leads nowhere' % (user, shown(name)))
         continue
     except PermissionError as error:
         unreadable(error)
@@ -125,16 +143,18 @@ for name in names:
     except (OSError, ValueError, RecursionError):
         state = None
     if not isinstance(state, dict):
-        print('%s: %s (%s) — state.json unreadable: run wootc-games-overlay umount, then fresh, then prepare, then native' % (user, name, name))
+        print('%s: %s (%s) — state.json unreadable: %s' % (user, shown(name), shown(name), reset_steps(None, name)))
         continue
     copied = state.get('nativeAt')
-    if type(copied) is not int or copied <= 0:
-        status = state.get('status')
-        note = '' if status == 'ready' else ' — %s: run wootc-games-overlay %sprepare, then native' % (
-            status, '' if status == 'fresh' else 'umount, then fresh, then ')
-        print('%s: %s (%s)%s' % (user, state.get('title') or name, name, note))
-    elif os.path.islink(os.path.join(folder, 'native')) or not os.path.isdir(os.path.join(folder, 'native')):
-        print('%s: %s (%s) — the native copy is missing' % (user, state.get('title') or name, name))
+    native = os.path.join(folder, 'native')
+    copy = type(copied) is int and copied > 0
+    if copy and not os.path.islink(native) and os.path.isdir(native):
+        continue
+    status = state.get('status')
+    note = ' — the native copy is missing' if copy else ''
+    if status != 'ready' or not game_id(name):
+        note += ' — %s: %s' % (shown(status), reset_steps(status, name))
+    print('%s: %s (%s)%s' % (user, shown(state.get('title') or name), shown(name), note))
 PY
     done
 }
@@ -215,8 +235,9 @@ cmd_check() {
         while IFS= read -r line; do
             echo "[block] adopted games not verified native — $line"
         done <<<"$pending"
-        echo "[block] copy them first: close the games, then sudo wootc-games-overlay umount <linux-user>, then sudo wootc-games-overlay native <linux-user>"
+        echo "[block] copy them first: close the games and launchers, sign in as each user named above, open Your Games and press Copy to Linux"
         echo "[block] or delete a game's folder in ~/.local/share/wootc/games to give it up"
+        echo "[block] if Your Games says that it cannot reset or repair a game, and Windows still has that game: run sudo wootc-games-overlay umount <user>, then fresh <user> <game-id>, then prepare <user> <game-id>, then press Copy to Linux again"
         ok=1
     fi
     # Non-destructive NTFS shrink verification (Phase 3-A gate).

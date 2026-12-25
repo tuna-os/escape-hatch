@@ -1092,7 +1092,7 @@ func TestAGameListedThroughTwoHomePathsIsNamedOnce(t *testing.T) {
 	fx := newRWFixture(t)
 	fx.adoptedGame("alice", "hades-1", `{"title":"Hades"}`, false)
 	os.Symlink("var/home", fx.path("home"))
-	if got := fx.r.gamesOnWindows(); len(got) != 1 {
+	if got := fx.r.gamesOnWindows(false); len(got) != 1 {
 		t.Fatalf("%q", got)
 	}
 }
@@ -1139,13 +1139,8 @@ func TestAGameAdoptedAfterTheConfirmationStopsTheRemoval(t *testing.T) {
 				t.Fatalf("not refused by name: %v", err)
 			}
 			// Once the bridge is off, no command can copy the game.
-			if advised := strings.Contains(ref.msg, "wootc-games-overlay native"); advised != (stage != "detached") {
+			if advised := strings.Contains(ref.msg, "Copy to Linux"); advised != (stage != "detached") {
 				t.Fatalf("at %s, copy advised = %v: %s", stage, advised, ref.msg)
-			}
-			// A game is mounted after each boot, and `native` refuses a mounted game.
-			umount, native := strings.Index(ref.msg, "wootc-games-overlay umount"), strings.Index(ref.msg, "wootc-games-overlay native")
-			if stage != "detached" && (umount < 0 || umount > native) {
-				t.Fatalf("at %s, the unmount step does not come before the copy: %s", stage, ref.msg)
 			}
 			if s := fx.state(); s.Stage != stage || !strings.Contains(s.Reason, "Hades") {
 				t.Fatalf("state %+v", s)
@@ -1177,7 +1172,81 @@ func TestTheCopyIsNotAdvisedWhenARetriedDetachHasNoWindowsDrive(t *testing.T) {
 	fx.adoptedGame("alice", "hades-1", `{"title":"Hades"}`, false)
 	var ref refusal
 	if _, err := fx.r.detachArm(s); !errors.As(err, &ref) || !strings.Contains(ref.msg, "Hades") ||
-		strings.Contains(ref.msg, "wootc-games-overlay native") {
+		strings.Contains(ref.msg, "Copy to Linux") {
 		t.Fatalf("%v", err)
+	}
+}
+
+// Your Games has no button for a reset game, and cannot copy a changed or
+// damaged one (#79). The refusal names the commands that do work, for that game
+// only.
+func TestTheRefusalNamesTheStepsForGamesThatTheButtonCannotCopy(t *testing.T) {
+	const reset, prepare = "`sudo wootc-games-overlay fresh alice hades-1`", "`sudo wootc-games-overlay prepare alice hades-1`"
+	const umount = "`sudo wootc-games-overlay umount alice`"
+	for name, c := range map[string]struct {
+		state string
+		steps []string // in this order, for this game
+	}{
+		"reset":                  {`{"title":"Hades","status":"fresh"}`, []string{prepare, "Copy to Linux"}},
+		"changed":                {`{"title":"Hades","status":"stale"}`, []string{umount, reset, prepare, "Copy to Linux"}},
+		"changed, its copy gone": {`{"title":"Hades","status":"stale","nativeAt":5}`, []string{umount, reset, prepare, "Copy to Linux"}},
+		"unreadable":             {`{"title":`, []string{umount, reset, prepare, "Copy to Linux"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fx := newRWFixture(t)
+			fx.adoptedGame("alice", "hades-1", c.state, false)
+			games := fx.r.gamesOnWindows(true)
+			if len(games) != 1 {
+				t.Fatalf("%q", games)
+			}
+			rest := games[0]
+			for _, step := range c.steps {
+				var found bool
+				if _, rest, found = strings.Cut(rest, step); !found {
+					t.Fatalf("%q is missing or out of order: %s", step, games[0])
+				}
+			}
+			if name == "reset" && strings.Contains(games[0], "fresh alice") {
+				t.Fatalf("a reset game is reset again: %s", games[0])
+			}
+			// Without the Windows drive no command can prepare or copy.
+			if why := fx.r.gamesReason(false); strings.Contains(why, "wootc-games-overlay") {
+				t.Fatal(why)
+			}
+		})
+	}
+}
+
+// A user names the folders, and the person who removes Windows pastes the
+// commands. Only a name that is a game-id goes into one.
+func TestAFolderNameThatIsNotAGameIDIsNeverPutInACommand(t *testing.T) {
+	for _, id := range []string{"x;reboot", "hades-1 (copy)", "x\nsudo reboot", "-rf", "Hades"} {
+		for _, state := range []string{`{`, `{"status":"stale"}`, `{"status":"fresh"}`, `{"status":"ready"}`} {
+			fx := newRWFixture(t)
+			fx.adoptedGame("alice", id, state, false)
+			games := fx.r.gamesOnWindows(true)
+			if len(games) != 1 || strings.Contains(games[0], "sudo wootc") || strings.Contains(games[0], "\n") {
+				t.Fatalf("%q %s: %q", id, state, games)
+			}
+			if !strings.Contains(games[0], "delete") {
+				t.Fatalf("%q %s: no way out: %q", id, state, games)
+			}
+		}
+	}
+}
+
+// A game can be "ready" and still not copy: Windows changed it since. Only the
+// button finds that out, so the refusal says what to do then.
+func TestTheRefusalSaysWhatToDoWhenTheButtonCannotCopy(t *testing.T) {
+	fx := newRWFixture(t)
+	fx.adoptedGame("alice", "hades-1", `{"title":"Hades","status":"ready"}`, false)
+	why := fx.r.gamesReason(true)
+	for _, want := range []string{"(hades-1)", "wootc-games-overlay fresh <user> <game-id>", "wootc-games-overlay prepare <user> <game-id>"} {
+		if !strings.Contains(why, want) {
+			t.Fatalf("%q is missing: %s", want, why)
+		}
+	}
+	if strings.Contains(why, "fresh alice") {
+		t.Fatalf("a ready game is not to be reset up front: %s", why)
 	}
 }
