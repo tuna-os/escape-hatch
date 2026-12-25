@@ -12,13 +12,17 @@ usage: own-kernel-check.py split <observation> <directory> <label>
 of another system is left out.
 "entry": each menu has exactly one own-kernel entry, with its fixed id, and
 starts entry 0.
-"select": copies a menu with another default: the own-kernel entry, by its id,
-or 0. With the entry it also adds two lines at the end, which make GRUB print
-the config file it read and the default it saw; with 0 it removes them. Every
-other byte stays.
+"select": copies a menu with another default: the own-kernel entry, by its
+fixed id, or 0. "own" also appends the harmless argument
+wootc.e2e_menu=own to the linux line of the first menu entry (the normal
+default), and adds two lines at the end, which make GRUB print the config file
+it read and the default it saw; 0 removes all of this again. Every other byte
+stays.
 "default": each menu starts entry 0.
 "boot": what the booted Linux printed about itself (key=value lines) shows
-the image's own kernel, its module tree and a module that loaded.
+the image's own kernel, its module tree and a module that loaded. For another
+kernel, the first problem says by that argument whether GRUB read the edited
+menu.
 Exit 0 passes; exit 3 prints each violated claim; exit 4 ("boot") means that
 only the module claim could not be tested; exit 2 is a usage error.
 """
@@ -37,6 +41,11 @@ PROBE = (b'echo "wootc-e2e-grub: config=${config_file}"\n'
          b'echo "wootc-e2e-grub: default=${default}"\n')
 # Column 0 only: the graduate hook of the menu has an indented one of its own.
 DEFAULT = re.compile(rb'^set default=(.*)$', re.M)
+MARKER = b'wootc.e2e_menu=own'
+# The linux line of the first menu entry; group 2 is the marker, if it is there.
+FIRST_LINUX = re.compile(
+    rb'\A((?:(?!menuentry ).*\n)*menuentry .*\n(?:(?!\}).*\n)*?[ \t]*linux [^\n]*?)( '
+    + re.escape(MARKER) + rb')?(?=\n)')
 
 
 def split(observation, directory, label):
@@ -89,6 +98,10 @@ def select(source, target, choice):
     data, count = DEFAULT.subn(lambda _: b'set default=' + value, data)
     if count != 1:
         return [f'{source}: {count} default lines, not 1']
+    suffix = b' ' + MARKER if choice == 'own' else b''
+    data, count = FIRST_LINUX.subn(lambda match: match[1] + suffix, data)
+    if count != 1:
+        return [f'{source}: the first menu entry has no linux line']
     if choice == 'own':
         data += PROBE
     Path(target).write_bytes(data)
@@ -106,7 +119,10 @@ def boot(facts):
     image = re.search(r'(?:^| )BOOT_IMAGE=(\S+)', values.get('cmdline', ''))
     kernel = image[1].rsplit('/', 1)[-1] if image else ''
     if not re.match(r'bootc_composefs-.+-vmlinuz', kernel):
-        problems.append(f"the kernel file is '{kernel}', not the image's own (bootc_composefs-*-vmlinuz)")
+        edited = MARKER.decode() in values.get('cmdline', '').split()
+        case = ('GRUB read the edited menu but started the normal entry' if edited
+                else 'GRUB did not read the edited menu')
+        problems.append(f"{case}: the kernel file is '{kernel}', not the image's own (bootc_composefs-*-vmlinuz)")
     release = values.get('release', '')
     if not release or values.get('modules_dir') != 'present':
         problems.append(f"no /usr/lib/modules/{release or '<unknown>'} in the booted root")
