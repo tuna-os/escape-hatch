@@ -3,7 +3,8 @@
 
 usage: own-kernel-check.py split <observation> <directory> <label>
        own-kernel-check.py entry <grub.cfg>...
-       own-kernel-check.py select <in.cfg> <out.cfg> own|0
+       own-kernel-check.py probe <in> <out>
+       own-kernel-check.py cleared <facts> <sync journal> <observation>
        own-kernel-check.py default <grub.cfg>...
        own-kernel-check.py boot <facts>
 
@@ -11,16 +12,15 @@ usage: own-kernel-check.py split <observation> <directory> <label>
 <base64>") to <directory>, and prints "<path on the ESP><TAB><file>". A menu
 of another system is left out.
 "entry": each menu has exactly one own-kernel entry, with its fixed id, and
-starts entry 0.
-"select": copies a menu with another default: the own-kernel entry, by its
-fixed id, or 0. Not by title: Fedora's GRUB matches the ids up to the first
-space of the value first, and a title is an entry's id, so
-"Bluefin (own kernel, experimental)" starts the entry "Bluefin". "own" also
-appends the harmless argument wootc.e2e_menu=own to the linux line of the first
-menu entry (the normal default), and adds two lines at the end, which make GRUB
-print the config file it read and the default it saw; 0 removes all of this
-again. Every other byte stays.
-"default": each menu starts entry 0.
+makes it the default, by that id. Not by title: Fedora's GRUB matches the ids up
+to the first space of the value first, and a title is an entry's id, so
+"Bluefin (own kernel, experimental)" starts the entry "Bluefin". The first
+default line stays entry 0 (the fallback).
+"probe": copies a menu and adds two lines at the end, which make GRUB print the
+config file it read and the default it saw. Every other byte stays.
+"cleared": the sync said that it cleared the try of the booted kernel, and the
+grubenv of the observation (line "ENV <base64>") has no try on record.
+"default": the first default line of each menu is entry 0.
 "boot": what the booted Linux printed about itself (key=value lines) shows
 the image's own kernel, its module tree and a module that loaded. For another
 kernel, the first problem says by that argument whether GRUB read the edited
@@ -38,16 +38,13 @@ import sys
 ENTRY = re.compile(rb"^menuentry '[^'\n]* \(own kernel, experimental\)'([^\n]*) \{$", re.M)
 # The id that wootc-cfs-boot gives it, and that `default` names.
 ENTRY_ID = b'wootc-own-kernel'
+# The indented line of the hook that makes the own kernel the default.
+OWN_DEFAULT = re.compile(rb'^[ \t]+set default=' + ENTRY_ID + rb'$', re.M)
 # At the end of the menu, where no later line changes the default.
 PROBE = (b'echo "wootc-e2e-grub: config=${config_file}"\n'
          b'echo "wootc-e2e-grub: default=${default}"\n')
-# Column 0 only: the graduate hook of the menu has an indented one of its own.
+# Column 0 only: the hooks of the menu have indented ones of their own.
 DEFAULT = re.compile(rb'^set default=(.*)$', re.M)
-MARKER = b'wootc.e2e_menu=own'
-# The linux line of the first menu entry; group 2 is the marker, if it is there.
-FIRST_LINUX = re.compile(
-    rb'\A((?:(?!menuentry ).*\n)*menuentry .*\n(?:(?!\}).*\n)*?[ \t]*linux [^\n]*?)( '
-    + re.escape(MARKER) + rb')?(?=\n)')
 
 
 def split(observation, directory, label):
@@ -86,45 +83,55 @@ def own_entry_problems(name, data):
 
 
 def entry_problems(name, data):
-    return own_entry_problems(name, data) + default_problems(name, data)
+    problems = own_entry_problems(name, data) + default_problems(name, data)
+    if not OWN_DEFAULT.search(data):
+        problems.append(f'{name}: the own-kernel entry is not the default')
+    return problems
 
 
-def select(source, target, choice):
+def probe(source, target):
     data = Path(source).read_bytes().replace(PROBE, b'')
-    value = b'0'
-    if choice == 'own':
-        problems = own_entry_problems(source, data)
-        if problems:
-            return problems
-        value = ENTRY_ID
-    data, count = DEFAULT.subn(lambda _: b'set default=' + value, data)
-    if count != 1:
-        return [f'{source}: {count} default lines, not 1']
-    suffix = b' ' + MARKER if choice == 'own' else b''
-    data, count = FIRST_LINUX.subn(lambda match: match[1] + suffix, data)
-    if count != 1:
-        return [f'{source}: the first menu entry has no linux line']
-    if choice == 'own':
-        data += PROBE
-    Path(target).write_bytes(data)
+    Path(target).write_bytes(data + PROBE)
     return []
 
 
-def boot(facts):
-    """Return (problems, whether a module was there to load)."""
+def booted_kernel(cmdline):
+    """The name of the kernel file that GRUB says it loaded."""
+    image = re.search(r'(?:^| )BOOT_IMAGE=(\S+)', cmdline)
+    return image[1].rsplit('/', 1)[-1] if image else ''
+
+
+def facts_values(facts):
     values = {}
     for line in Path(facts).read_text(encoding='utf-8', errors='replace').splitlines():
         key, separator, value = line.partition('=')
         if separator:
             values.setdefault(key, value.strip())
+    return values
+
+
+def cleared(facts, journal, observation):
+    kernel = booted_kernel(facts_values(facts).get('cmdline', ''))
     problems = []
-    image = re.search(r'(?:^| )BOOT_IMAGE=(\S+)', values.get('cmdline', ''))
-    kernel = image[1].rsplit('/', 1)[-1] if image else ''
+    said = Path(journal).read_text(encoding='utf-8', errors='replace')
+    if not kernel or not re.search(rf'own-kernel-try cleared: {re.escape(kernel)}$', said, re.M):
+        problems.append(f"the sync did not clear a try of '{kernel}': GRUB recorded none, or the sync kept it")
+    text = Path(observation).read_text(encoding='utf-8', errors='replace')
+    env = re.search(r'^ENV (\S+)$', text, re.M)
+    if not env:
+        problems.append('the ESP has no EFI/wootc/grubenv')
+    elif re.search(rb'^wootc_own_try=.', base64.b64decode(env[1]), re.M):
+        problems.append('EFI/wootc/grubenv still has a try on record')
+    return problems
+
+
+def boot(facts):
+    """Return (problems, whether a module was there to load)."""
+    values = facts_values(facts)
+    problems = []
+    kernel = booted_kernel(values.get('cmdline', ''))
     if not re.match(r'bootc_composefs-.+-vmlinuz', kernel):
-        edited = MARKER.decode() in values.get('cmdline', '').split()
-        case = ('GRUB read the edited menu but started the normal entry' if edited
-                else 'GRUB did not read the edited menu')
-        problems.append(f"{case}: the kernel file is '{kernel}', not the image's own (bootc_composefs-*-vmlinuz)")
+        problems.append(f"the kernel file is '{kernel}', not the image's own (bootc_composefs-*-vmlinuz)")
     release = values.get('release', '')
     if not release or values.get('modules_dir') != 'present':
         problems.append(f"no /usr/lib/modules/{release or '<unknown>'} in the booted root")
@@ -145,8 +152,10 @@ def main(argv):
     elif operation in ('entry', 'default') and args:
         check = entry_problems if operation == 'entry' else default_problems
         problems = [p for name in args for p in check(name, Path(name).read_bytes())]
-    elif operation == 'select' and len(args) == 3 and args[2] in ('own', '0'):
-        problems = select(*args)
+    elif operation == 'probe' and len(args) == 2:
+        problems = probe(*args)
+    elif operation == 'cleared' and len(args) == 3:
+        problems = cleared(*args)
     elif operation == 'boot' and len(args) == 1:
         problems, tested = boot(args[0])
         untested = not tested

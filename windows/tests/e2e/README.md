@@ -139,8 +139,9 @@ keep the stock Dockur firmware, which has both CAs.
 
 ## Own-kernel boot (#717)
 
-`WOOTC_E2E_OWN_KERNEL=1` starts the "(own kernel, experimental)" menu entry of
-a composefs image, with Secure Boot off. It is off by default. To run it in CI,
+`WOOTC_E2E_OWN_KERNEL=1` checks that a composefs image with Secure Boot off
+starts its own kernel, from the "(own kernel, experimental)" menu entry, on a
+normal Phase 2 boot. It is off by default. To run it in CI,
 dispatch `windows-e2e-own-kernel.yml`. No schedule, matrix cell or release
 gate starts it.
 
@@ -184,7 +185,7 @@ second edit. The pass fits the title explanation above, but the cause was not
 confirmed.
 
 Run 51680274463 (`main` at `9f21eac8`, which still selected the entry by its
-title) failed the same check. All three menus read back with `set
+title) failed the check of the selected entry. All three menus read back with `set
 default='Bluefin (own kernel, experimental)'`, but GRUB highlighted `*Bluefin`,
 printed ``Booting `Bluefin'`` and started `deployer-vmlinuz`. Fedora's GRUB
 (`grub-core/normal/menu.c`) first matches the ids up to the first space of the
@@ -194,8 +195,13 @@ by hand in the menu does not use the title.
 
 A run on `main` with the fixed id has not passed yet, so the boot on `main` is
 unproven. Still open: a pass on `main`, Secure Boot on (not run), the native
-entries (not run), the own kernel as the default (not run) and the check on an
-NVIDIA PC (not run).
+entries (not run) and the check on an NVIDIA PC (not run).
+
+Run 51674103839 proved only the selected, non-default entry. The own kernel as
+the default, and its fallback, are unproven (VM run not run). The steps below
+describe the check of the default. The fallback has unit tests only. The check
+does not look at the desktop of the own kernel, and the fallback does not either:
+a boot-time sync that ran is a good boot.
 
 - The answer file gives Windows Setup a 1024 MiB EFI partition. The run does not
   use a base image, because that has the 512 MiB partition. Thus it does a full
@@ -215,25 +221,23 @@ NVIDIA PC (not run).
   entries stay. The log has the answer before the edit and after the restart.
   A failure to stop, edit or start is an infrastructure failure.
 - `Confirm-SecureBootUEFI` in Windows must return `False`, or the run stops.
-- After the first return to Windows, the harness makes the entry the default
-  (`set default=wootc-own-kernel`) in the wootc menus on the ESP and starts
-  Phase 2 again. If the menu does not have the entry with that id, the run
-  fails. The same edit adds `wootc.e2e_menu=own` to the `linux` line of the
-  normal entry (the first one), and the edit back removes it. The write is
-  flushed to disk before the ESP is released. The message compares the free
-  space of the ESP
+- After the first return to Windows, the wootc menus on the ESP must have the
+  entry with the id `wootc-own-kernel` as their default. The harness then adds
+  two lines at the end of each menu, which make GRUB print the config file it
+  read and the default it saw, and starts Phase 2 again. It does not change the
+  default. If a menu does not have this entry as its default, the
+  run fails. The message compares the free space of the ESP
   with the reserve of 16 MiB. It then names a space shortage or says where to
   look for the cause.
 - That Linux must run the kernel file of the image, have its module folder,
   and load one module that was not loaded.
-- If another kernel booted, the first problem line says which case it is. With
-  `wootc.e2e_menu=own` on the command line, GRUB read the edited menu but
-  started the normal entry. Without it, GRUB did not read the edited menu.
-  `own-kernel-serial-boot.txt` then has the serial of that boot, with what GRUB
+- If another kernel booted, `own-kernel-serial-boot.txt` has the serial of that boot, with what GRUB
   and the firmware printed before the kernel. It says if the serial copy is
   stale or empty.
-- `wootc-esp-sync` must then set the menu back to `set default=0`, and Windows
-  must return. The required result is `own-kernel-boot`.
+- `wootc-esp-sync` must then say that it cleared the try of that kernel, and
+  `EFI/wootc/grubenv` must have no `wootc_own_try`. The first default line of
+  the menu must be `set default=0`, and Windows must return. The required result
+  is `own-kernel-boot`.
 - The records are the `own-kernel-*` files in the run's artifact directory.
   In CI, read them in the small artifact
   `own-kernel-logs-<case>-<run id>-<attempt>`. It also has `results.jsonl`, the

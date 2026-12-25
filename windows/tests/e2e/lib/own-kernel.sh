@@ -2,17 +2,18 @@
 # Source-only: WOOTC_E2E_OWN_KERNEL=1, the boot of the "(own kernel,
 # experimental)" menu entry (#717).
 #
-# wootc-cfs-boot writes that entry only when Secure Boot is off, and never
-# makes it the default. So this:
+# wootc-cfs-boot writes that entry only when Secure Boot is off, and makes it
+# the default until a try of it fails. So this:
 #   - gives Windows Setup a larger ESP than the 512 MiB of the other lanes;
 #   - turns Secure Boot off in the VM's firmware variables, and in the template
 #     that Dockur makes them from, before the VM starts, and once more after
 #     the Windows install if Secure Boot is on (Dockur deletes the vars on a
 #     fresh install), and requires Windows to say that it is off;
-#   - after the first return to Windows, selects the entry in the menu on the
-#     ESP and starts Phase 2 one more time;
+#   - after the first return to Windows, requires the menu on the ESP to make
+#     the entry the default, adds two lines that make GRUB print what it read,
+#     and starts Phase 2 one more time without selecting an entry;
 #   - requires that Linux to run the image's own kernel, with a module of
-#     that kernel loaded, and the boot-time sync to reset the menu;
+#     that kernel loaded, and the boot-time sync to clear the recorded try;
 #   - returns to Windows.
 # Records own-kernel-boot.
 #
@@ -208,6 +209,9 @@ own_kernel_read_esp() {
             [Console]::Out.WriteLine("CFG $rel " + [Convert]::ToBase64String([IO.File]::ReadAllBytes($path)))
         }
     }
+    if ([IO.File]::Exists($espRoot + "EFI/wootc/grubenv")) {
+        [Console]::Out.WriteLine("ENV " + [Convert]::ToBase64String([IO.File]::ReadAllBytes($espRoot + "EFI/wootc/grubenv")))
+    }
     [Console]::Out.WriteLine("FREE " + (New-Object IO.DriveInfo $espRoot).AvailableFreeSpace)
     $dir = New-Object IO.DirectoryInfo ($espRoot + "EFI/wootc")
     if ($dir.Exists) { foreach ($f in $dir.GetFiles()) { [Console]::Out.WriteLine("SIZE " + $f.Length + " " + $f.Name) } }
@@ -218,12 +222,12 @@ own_kernel_read_esp() {
     own_kernel_split "$1"
 }
 
-# own_kernel_select <label> own|0 — from Windows: write the menus of <label>
-# back with another default, then read them again.
-own_kernel_select() {
-    local label="$1" choice="$2" rel file script
+# own_kernel_probe <label> — from Windows: add to the menus of <label> the lines
+# that make GRUB print what it read, then read them again. The default stays.
+own_kernel_probe() {
+    local label="$1" rel file script
     while IFS=$'\t' read -r rel file <&3; do
-        python3 "$SCRIPT_DIR/own-kernel-check.py" select "$file" "$file.new" "$choice" || return 1
+        python3 "$SCRIPT_DIR/own-kernel-check.py" probe "$file" "$file.new" || return 1
         # shellcheck disable=SC2016 # PowerShell variables
         script='$ErrorActionPreference = "Stop"
 '"$(engine_install_esp_ps)"'
@@ -239,19 +243,12 @@ own_kernel_select() {
     done 3< "$ARTIFACT_DIR/own-kernel-esp-$label.list"
 }
 
-# own_kernel_restore — after a failure: put `set default=0` back when Windows
-# answers. The failure is already recorded, so this only warns.
-own_kernel_restore() {
-    if ! qga_windows_probe; then
-        warn "Own-kernel boot: Windows does not answer, so the boot menu was not put back"
-        return 1
-    fi
-    if own_kernel_read_esp restore && { own_kernel_check default restore 2>/dev/null || own_kernel_select restore 0; }; then
-        info "Own-kernel boot: the boot menu starts its normal entry again"
-    else
-        warn "Own-kernel boot: could not put the default entry of the boot menu back"
-    fi
-    return 0
+# own_kernel_windows_back — after a failure, with nothing to put back (the
+# default of the menu was not changed): does Windows answer?
+own_kernel_windows_back() {
+    qga_windows_probe && return 0
+    warn "Own-kernel boot: Windows does not answer"
+    return 1
 }
 
 # own_kernel_missing <label> — true when a wootc menu has no such entry.
@@ -314,7 +311,12 @@ own_kernel_serial_boot() {
 # ── The diagnosis ───────────────────────────────────────────────────────────
 
 # own_kernel_menu_lines <label> — the default line and the top-level entries of
-# the menus of <label>; the indented default of the hook is not one of them.
+# the menus of <label>; the indented defaults of the hooks are not among them.
+own_kernel_try_line() {
+    sed -n 's/^ENV //p' "$ARTIFACT_DIR/own-kernel-esp-$1.txt" 2>/dev/null | base64 -d 2>/dev/null |
+        grep -a '^wootc_own_try=' | cut -c1-200 | sed "s/^/$2 grubenv: /"
+}
+
 own_kernel_menu_lines() {
     local file files=("$ARTIFACT_DIR/own-kernel-$1-"EFI-*)
     for file in "${files[@]}"; do
@@ -330,9 +332,9 @@ own_kernel_serial_text() {
 }
 
 # own_kernel_diagnose <what booted> [serial-tail] — after a boot that was not
-# shown to be the own kernel, and before the restore rewrites the menus: what
+# shown to be the own kernel: what
 # GRUB was given, what booted, what is on the ESP now, what GRUB said, and the
-# config file and default that it printed (own-kernel-check.py select).
+# config file and default that it printed (own-kernel-check.py probe).
 # Printed here, and again at the end of the run, so that the tail of the job log is enough. With "serial-tail",
 # also the last serial lines whatever they say: a panic or a hung initramfs.
 own_kernel_diagnose() {
@@ -345,9 +347,10 @@ own_kernel_diagnose() {
     snapshot_serial || warn "Own-kernel boot: the serial copy is stale"
     {
         echo "booted: $1"
-        own_kernel_menu_lines before-written written
+        own_kernel_menu_lines before
         echo "cmdline: ${cmdline:-<not read from a booted Linux>}"
         own_kernel_menu_lines "$label" "$after"
+        own_kernel_try_line "$label" "$after"
         # Apart from the lines below, whose tail could drop them.
         own_kernel_serial_text | grep -a 'wootc-e2e-grub:' | tail -n 2 | cut -c1-200 | sed 's/^/grub-saw: /' ||
             echo "grub-saw: <no probe line on the serial console>"
@@ -406,11 +409,12 @@ echo END' 2>/dev/null | tr -d '\r' > "$facts" || true
     esac
 }
 
-# own_kernel_menu_reset — wait for this boot's sync, then require
-# `set default=0` on the ESP. Read in Linux: the sync at shutdown would hide a
-# boot-time sync that did nothing.
+# own_kernel_menu_reset <kernel-rc> — wait for this boot's sync, then require
+# `set default=0` on the ESP and, after a boot of the own kernel, its try
+# cleared. Read in Linux: the sync at shutdown would hide a boot-time sync that
+# did nothing.
 own_kernel_menu_reset() {
-    local state ran=false deadline out
+    local kernel_rc="$1" state ran=false deadline out
     deadline=$(deadline_in 600)
     while ! past_deadline "$deadline"; do
         # A oneshot unit is "inactive" before it ran too; the exit time tells.
@@ -437,6 +441,7 @@ mount -t vfat "/dev/disk/by-uuid/$uuid" "$m" || { rmdir "$m"; exit 1; }
 for rel in EFI/fedora/grub.cfg EFI/redhat/grub.cfg EFI/wootc/grub.cfg; do
     [ ! -f "$m/$rel" ] || echo "CFG $rel $(base64 -w0 < "$m/$rel")"
 done
+[ ! -f "$m/EFI/wootc/grubenv" ] || echo "ENV $(base64 -w0 < "$m/EFI/wootc/grubenv")"
 echo END
 umount "$m" && rmdir "$m"' 2>/dev/null | tr -d '\r' > "$ARTIFACT_DIR/own-kernel-esp-synced.txt" || true
     if ! out=$(own_kernel_split synced 2>&1); then
@@ -447,7 +452,14 @@ umount "$m" && rmdir "$m"' 2>/dev/null | tr -d '\r' > "$ARTIFACT_DIR/own-kernel-
         product_fail "Own-kernel boot: the boot-time sync did not reset the default entry: $(head -n 1 <<<"$out")"
         return 1
     fi
-    pass "Own-kernel boot: the boot-time sync reset the menu to its normal entry"
+    # rc 0 and 1: the own kernel runs.
+    if [ "$kernel_rc" -le 1 ] && ! out=$(python3 "$SCRIPT_DIR/own-kernel-check.py" cleared \
+        "$ARTIFACT_DIR/own-kernel-boot.txt" "$ARTIFACT_DIR/own-kernel-esp-sync.txt" \
+        "$ARTIFACT_DIR/own-kernel-esp-synced.txt" 2>&1); then
+        product_fail "Own-kernel boot: the boot-time sync did not clear the try: $(head -n 1 <<<"$out")"
+        return 1
+    fi
+    pass "Own-kernel boot: the boot-time sync left the menu and grubenv ready for the next boot"
 }
 
 # own_kernel_boot_check <bcd-guid> <storage-root> <reset-command>
@@ -455,7 +467,7 @@ umount "$m" && rmdir "$m"' 2>/dev/null | tr -d '\r' > "$ARTIFACT_DIR/own-kernel-
 # not be brought back; every other failure is recorded.
 own_kernel_boot_check() {
     local guid="$1" root="$2" reset="$3" deadline seen="" ok=true rc=0 out why="" kernel_rc=0 booted=""
-    step "Own kernel: booting the '(own kernel, experimental)' menu entry (#717)..."
+    step "Own kernel: a normal Phase 2 boot, which starts the '(own kernel, experimental)' entry (#717)..."
 
     out=$(own_kernel_read_esp before 2>&1) || rc=$?
     if [ "$rc" -eq 0 ]; then out=$(own_kernel_check entry before 2>&1) || rc=$?; fi
@@ -463,16 +475,15 @@ own_kernel_boot_check() {
         printf '%s\n' "$out" | sed 's/^/    menu: /'
         grep -E '^(FREE|SIZE) ' "$ARTIFACT_DIR/own-kernel-esp-before.txt" | sed 's/^/    esp: /'
         if own_kernel_missing before; then why="; $(own_kernel_space before)"; fi
-        product_fail "Own-kernel boot: the menu does not have one own-kernel entry beside the normal default: $(head -n 1 <<<"$out") (ESP free: $(sed -n 's/^FREE //p' "$ARTIFACT_DIR/own-kernel-esp-before.txt") bytes)$why"
+        product_fail "Own-kernel boot: the menu does not have one own-kernel entry as its default: $(head -n 1 <<<"$out") (ESP free: $(sed -n 's/^FREE //p' "$ARTIFACT_DIR/own-kernel-esp-before.txt") bytes)$why"
         return 0
     elif [ "$rc" -ne 0 ]; then
         infra_fail "Own-kernel boot: could not read the boot menu on the ESP from Windows"
         return 0
     fi
 
-    if ! own_kernel_select before own; then
-        infra_fail "Own-kernel boot: could not select the entry in the boot menu on the ESP"
-        own_kernel_restore || true
+    if ! own_kernel_probe before; then
+        infra_fail "Own-kernel boot: could not add the probe lines to the boot menu on the ESP"
         return 0
     fi
     # Where this boot starts in the serial; a stale copy only moves it earlier.
@@ -480,14 +491,13 @@ own_kernel_boot_check() {
     OWN_KERNEL_SERIAL_START=$(stat -c%s "$PTY" 2>/dev/null || echo 0)
     if ! graduation_restart_into_linux "$guid" "$root"; then
         infra_fail "Own-kernel boot: BCD bootsequence was not set to $guid"
-        own_kernel_restore || true
         return 0
     fi
 
     # qga_wait_down records its own failure: Windows never left.
     if ! qga_wait_down "own-kernel boot" 300; then
         own_kernel_diagnose "Windows did not leave"
-        own_kernel_restore
+        own_kernel_windows_back
         return $?
     fi
     deadline=$(deadline_in 600)
@@ -501,17 +511,16 @@ own_kernel_boot_check() {
         windows)
             own_kernel_no_linux "Windows answered instead of Linux"
             own_kernel_diagnose "Windows answered instead of Linux"
-            own_kernel_restore || true
             return 0 ;;
         *)
             own_kernel_no_linux "no agent identified itself within 10 minutes"
             own_kernel_diagnose "no agent identified itself" serial-tail
-            own_kernel_restore
+            own_kernel_windows_back
             return $? ;;
     esac
 
     own_kernel_linux_checks || { kernel_rc=$?; ok=false; }
-    own_kernel_menu_reset || ok=false
+    own_kernel_menu_reset "$kernel_rc" || ok=false
 
     case "$kernel_rc" in
         3) booted="Linux, not on the image's own kernel with its modules" ;;
@@ -523,8 +532,6 @@ own_kernel_boot_check() {
     [ -z "$booted" ] || own_kernel_diagnose "$booted"
     [ "$rc" -eq 0 ] || return 1
     if [ "$ok" = true ]; then
-        product_pass own-kernel-boot "Own-kernel boot: the entry started the image's own kernel, the menu was reset, and Windows returned"
-    else
-        own_kernel_restore || true
+        product_pass own-kernel-boot "Own-kernel boot: a normal boot started the image's own kernel, its try was cleared, and Windows returned"
     fi
 }

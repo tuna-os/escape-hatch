@@ -6308,7 +6308,7 @@ else
             infra_fail "Second Phase 2 boot: cannot find the unique storage volume holding \\wootc: $(guest_wootc_root_reason)"
         fi
     fi
-    # The image's own kernel, from its experimental menu entry (#717).
+    # The image's own kernel, the default with Secure Boot off (#717).
     if [ "$OWN_KERNEL" = true ]; then
         WOOTC_GUEST_ROOT=""
         if _own_root=$(guest_wootc_root); then

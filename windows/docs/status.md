@@ -321,8 +321,11 @@ refuses it for real users. The design is in
   (not run).
 - With Secure Boot off, the Phase 2 menu of a composefs system has one more
   entry, "(own kernel, experimental)" (#717). It starts the default deployment
-  with its own kernel, and it is not the default. A manual VM test of this entry
-  exists (`windows-e2e-own-kernel.yml`). Its run 51558714042 proved the
+  with its own kernel. It is now the default, with a fallback to the deployer
+  kernel after a failed try (unproven, VM run not run). After "Replace Windows"
+  the native entry is the default, with the installer's kernel. A manual VM test
+  exists (`windows-e2e-own-kernel.yml`). Its runs up to 51674103839 tested a
+  selected entry that was not the default. Its run 51558714042 proved the
   firmware seeding with the real VM image, and Secure Boot was off in Windows.
   Run 51560840500 completed the normal Phase 2 cycle up to this check. Both
   runs found no own-kernel entry: the 512 MiB ESP had 187781120 bytes (179 MiB)
@@ -351,17 +354,27 @@ refuses it for real users. The design is in
   by title) failed. Its logs show that the menus had the title of this entry as
   the default, but GRUB started the entry "Bluefin". Fedora's GRUB matches such
   a title to an entry whose whole title is its first word. A choice by hand in
-  the menu does not use the title. The test now also marks the normal entry with
-  `wootc.e2e_menu=own` to show if GRUB read the edited menu, and saves the
-  serial of a boot of the wrong kernel (not run). A run on `main` with the fixed
-  id has not passed yet, so the boot on `main` is unproven. The VM has no NVIDIA
-  GPU, so the pass says nothing about the NVIDIA driver. Still open: a pass on
-  `main`, the same with Secure Boot on (not run), the native entries (not run),
-  the own kernel as the default (not run), and the check on an NVIDIA PC (not
-  run).
-  The test now also makes GRUB print the config file it read and the default it
-  saw on the serial console. Run 51680274463 did not print them, and no run has
-  printed them yet (not run).
+  the menu does not use the title. The test now also makes GRUB print the config
+  file it read and the default it saw on the serial console. Run 51680274463 did
+  not print them, and no run has printed them yet (not run). The test also saves
+  the serial of a boot of the wrong kernel (not run). A run on `main` with the
+  fixed id has not passed yet, so the boot on `main` is unproven. The VM has no
+  NVIDIA GPU, so the pass says nothing about the NVIDIA driver. Still open: a
+  pass on `main`, the same with Secure Boot on (not run), the native entries
+  (not run) and the check on an NVIDIA PC (not run).
+- The default and the fallback are unproven (VM run not run). The entry records
+  `wootc_own_try=<kernel copy>` in `EFI\wootc\grubenv` before it loads the
+  kernel. The boot-time sync on a boot of that kernel clears it; the sync at
+  shutdown does not. While it stays, the menu
+  starts entry 0, the deployer kernel. A new kernel (update or rollback) gets one
+  new try. If GRUB cannot write the file, entry 0 stays the default. A kernel
+  that hangs needs a shutdown or a power cycle by the user; the fallback acts on the next
+  start. If Secure Boot is turned on after a sync, the old menu starts entry 0
+  (`lockdown=y` in GRUB; unit test only).
+- Limit of the fallback: a good boot means only that the boot-time sync ran. It
+  runs early in userspace, before startup has finished. A service that hangs
+  after it, a black screen or a hung desktop does not trigger the fallback. The
+  user must select the normal entry in the boot menu at each start.
 
 ### BitLocker on C: (#232)
 
