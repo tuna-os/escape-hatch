@@ -274,14 +274,17 @@ class Adopt(unittest.TestCase):
         result = self.run_adopt(only=self.id_of('Itch'))
         self.assertEqual([e['title'] for e in result['entries']], ['Itch'])
         self.assertEqual([s['title'] for s in result['skipped']], ['Hades'])
-        self.assertIn('changed on Windows', result['skipped'][0]['reason'])
+        reason = result['skipped'][0]['reason']
+        self.assertIn('changed on Windows', reason)
+        for command in ('fresh', 'prepare'):
+            self.assertIn(f"wootc-games-overlay {command} ann {self.id_of('Hades')}", reason)
 
     def test_another_game_that_was_set_aside_is_not_prepared_again(self):
         self.run_adopt(only=self.id_of('Hades'))
         adopt.overlay.fresh(self.home, self.host, self.id_of('Hades'))
         result = self.run_adopt(only=self.id_of('Itch'))
         self.assertEqual([s['title'] for s in result['skipped']], ['Hades'])
-        self.assertNotEqual(result['skipped'][0]['reason'], adopt.CHANGED)
+        self.assertNotIn('changed on Windows', result['skipped'][0]['reason'])
         state = json.loads((self.home / adopt.overlay.GAMES / self.id_of('Hades') / 'state.json').read_text())
         self.assertEqual(state['status'], 'fresh')
 

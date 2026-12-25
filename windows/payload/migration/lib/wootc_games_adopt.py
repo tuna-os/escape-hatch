@@ -59,7 +59,6 @@ safety = overlay.safety
 
 MANIFEST = '.config/wootc/heroic-sideload.json'
 TARGETS = ('heroic-sideload', 'heroic-gog')
-CHANGED = 'the game changed on Windows: set the old Linux layer aside with `wootc-games-overlay fresh`'
 
 
 # Linux target of a game that needs a store sign-in -> its key in the manifest.
@@ -95,6 +94,10 @@ def check_request(home, host, only):
         raise ValueError(overlay.game_lower(host, game)[1])
     if not can_add(game):
         raise ValueError('this game needs its store or launcher; it cannot be prepared here yet')
+
+
+def changed(user, identifier):
+    return f'the game changed on Windows: set the old Linux layer aside with {overlay.reset_commands(user, identifier)}'
 
 
 def has_state(home, identifier):
@@ -249,7 +252,7 @@ def _adopt(home_path, host, user, account, mounter, mounted, only):
                                           'its old Linux layer was set aside: prepare the game again'})
                 continue
             if state is None or state.get('status') != 'ready':
-                result['skipped'].append({'id': identifier, 'title': title, 'reason': CHANGED})
+                result['skipped'].append({'id': identifier, 'title': title, 'reason': changed(user, identifier)})
                 continue
             merged = root / 'merged'
             try:
@@ -260,7 +263,7 @@ def _adopt(home_path, host, user, account, mounter, mounted, only):
                 up = False
             if not up and only is not None and windows_changed(lower, state):
                 # prepare() looked only at the requested game.
-                result['skipped'].append({'id': identifier, 'title': title, 'reason': CHANGED})
+                result['skipped'].append({'id': identifier, 'title': title, 'reason': changed(user, identifier)})
                 continue
             if not up:
                 result['skipped'].append({'id': identifier, 'title': title, 'reason': 'the Linux layer for this game '

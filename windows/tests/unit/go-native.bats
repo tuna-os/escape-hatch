@@ -1024,7 +1024,13 @@ game_gate_fixture() {
     WOOTC_GN_FORCE_LOOP=1 run bash "$GN" check
     [ "$status" -ne 0 ]
     [[ "$output" == *"Hades (hades-1)"* ]]
-    [[ "$output" == *"wootc-games-overlay umount"*"wootc-games-overlay native"* ]]
+    # The button is also named apart from the lines of the games themselves.
+    grep -vF -e '(hades-1)' -e '(stale-3)' <<<"$output" | grep -qF 'Copy to Linux'
+    # A stale game needs a reset first; the button does the copy after that.
+    local user; user=$(basename "$WOOTC_GN_HOME")
+    [[ "$(grep 'Old (stale-3)' <<<"$output")" == *"umount $user"*"fresh $user stale-3"*"prepare $user stale-3"*"Copy to Linux"* ]]
+    # Windows can change a "ready" game too; only the button finds that out.
+    [[ "$output" == *"fresh <user> <game-id>"*"prepare <user> <game-id>"* ]]
     [[ "$output" != *"Done (done-2)"* ]]
     [[ "$output" == *"Old (stale-3)"* ]]
     refute_disk_touched
@@ -1039,6 +1045,47 @@ game_gate_fixture() {
     [ "$status" -ne 0 ]
     [[ "$output" == *"bad-4"* ]]
     [[ "$output" == *"unreadable"* ]]
+    [[ "$output" == *"fresh $(basename "$WOOTC_GN_HOME") bad-4"* ]]
+}
+
+@test "check tells the person to prepare a reset game before the copy" {
+    game_gate_fixture
+    local games="$WOOTC_GN_HOME/.local/share/wootc/games" user
+    user=$(basename "$WOOTC_GN_HOME")
+    mkdir -p "$games/reset-6"
+    echo '{"status":"fresh","title":"Reset"}' >"$games/reset-6/state.json"
+    WOOTC_GN_FORCE_LOOP=1 run bash "$GN" check
+    [ "$status" -ne 0 ]
+    [[ "$(grep 'Reset (reset-6)' <<<"$output")" == *"prepare $user reset-6"*"Copy to Linux"* ]]
+    [[ "$(grep 'Reset (reset-6)' <<<"$output")" != *"fresh $user"* ]]
+}
+
+@test "check never puts a folder name that is not a game-id into a command" {
+    game_gate_fixture
+    local games="$WOOTC_GN_HOME/.local/share/wootc/games" name
+    for name in 'x;reboot' 'hades-1 (copy)' $'x\nsudo reboot'; do
+        mkdir -p "$games/$name"
+        printf '{' >"$games/$name/state.json"
+    done
+    mkdir -p "$games/Ready"
+    echo '{"status":"ready","title":"T\nsudo reboot"}' >"$games/Ready/state.json"
+    WOOTC_GN_FORCE_LOOP=1 run bash "$GN" check
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"x;reboot"* ]]
+    # No command names one of them, and no name or title starts a line of its own.
+    [ -z "$(grep -E 'wootc-games-overlay [a-z]+ [^<]' <<<"$output")" ]
+    [ -z "$(grep -v '^\[' <<<"$output" | grep -F reboot)" ]
+}
+
+@test "check gives the reset steps for a changed game whose native copy is gone" {
+    game_gate_fixture
+    local games="$WOOTC_GN_HOME/.local/share/wootc/games" user
+    user=$(basename "$WOOTC_GN_HOME")
+    mkdir -p "$games/gone-7"
+    echo '{"status":"stale","title":"Gone","nativeAt":5}' >"$games/gone-7/state.json"
+    WOOTC_GN_FORCE_LOOP=1 run bash "$GN" check
+    [ "$status" -ne 0 ]
+    [[ "$(grep 'Gone (gone-7)' <<<"$output")" == *"fresh $user gone-7"*"prepare $user gone-7"* ]]
 }
 
 @test "check passes the game gate once every adopted game has nativeAt" {
