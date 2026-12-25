@@ -290,7 +290,9 @@ own_kernel_fits() {
 
 # render_own_kernel — the extra entry of the default deployment with its own
 # kernel, into OWN_MENU. Every failure leaves only this entry out. The title,
-# options and initrds are those of the first entry render made.
+# options and initrds are those of the first entry render made. The id is fixed,
+# so that the E2E can select the entry without its title (GRUB can read a ">"
+# in `default` as a submenu path).
 render_own_kernel() {
     local entry="${ENTRIES[0]}" path src rel
     OWN_MENU=""
@@ -316,7 +318,7 @@ render_own_kernel() {
         return 0
     fi
     OWN_MENU="
-menuentry '${OWN_TITLE} (own kernel, experimental)' {
+menuentry '${OWN_TITLE} (own kernel, experimental)' --id wootc-own-kernel {
     linux /${rel} ${OWN_OPTIONS}
     initrd /EFI/wootc/phase2-overlay.cpio${OWN_INITRDS}
 }

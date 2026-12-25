@@ -72,7 +72,6 @@ The options and the initrds are the same as in the normal entry.
 - After an update or a rollback, the entry follows the new default deployment. If Secure Boot is on at a later sync, the entry and the copy go away.
 - The native system ("Replace Windows") has no such entry.
 
-The boot of this entry is still unproven.
 VM run 51558714042 proved the firmware seeding with the real VM image, and Secure Boot was off in Windows.
 It found no own-kernel entry: the 512 MiB ESP had 187781120 bytes free, which was less than the old reserve for Dakota.
 The rule above replaces that reserve.
@@ -82,6 +81,8 @@ Dockur replaces the firmware variables when it starts a Windows install.
 The harness now mounts a template with Secure Boot off, and turns Secure Boot off again after the install if it is still on.
 Run 51630944388 had the second step and no template mount, and it got past the Secure Boot check.
 Its own-kernel boot check then failed: the kernel file was `deployer-vmlinuz`, not the image's own. The cause is not known.
-The result of run 51644592873, which has both steps, is not recorded here, so the template mount is unproven.
-No run on an NVIDIA PC exists (not run).
-A start of the image's own kernel with Secure Boot on is still open.
+The result of run 51644592873, which has both steps, is not recorded here.
+Run 51646815457 selected the entry by its title, and the check still did not get the image's own kernel.
+Run 51674103839 passed: in a hosted VM with Secure Boot off, the entry, selected by the id `wootc-own-kernel`, booted the image's own kernel.
+The pass fits the title as the cause of that failure, but the cause was not confirmed.
+The VM has no NVIDIA GPU. Still open: a check on an NVIDIA PC (not run) and a start of the image's own kernel with Secure Boot on (not run).

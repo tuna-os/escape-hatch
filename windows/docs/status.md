@@ -323,11 +323,19 @@ refuses it for real users. The design is in
   still on. Run 51630944388 had the second step and no template mount. It got
   past the Secure Boot check, but the own-kernel boot check failed: the kernel
   file was `deployer-vmlinuz`, not the image's own. The cause is not known. The
-  result of run 51644592873, which has both steps, is not recorded here, so the
-  template mount is unproven. The boot of this entry is still unproven. No run
-  on an NVIDIA PC exists (not run). Still open: the cause of that failure, a VM
-  test that passes, the same with Secure Boot on, the native entries, and the
-  own kernel as the default.
+  result of run 51644592873, which has both steps, is not recorded here. Run
+  51646815457 failed: the harness selected the entry, and the check still did
+  not get the image's own kernel. The entry then got the fixed id
+  `wootc-own-kernel`, and the test selects it by that id instead of its title.
+  Run 51674103839 passed: in a hosted VM with Secure Boot off, the entry
+  selected by that id booted the image's own kernel, one of its modules loaded,
+  the menu went back to `set default=0` and Windows returned. Windows said
+  after the install that Secure Boot was off, before any second edit. The pass
+  fits the title explanation of the failure in run 51646815457, but the cause
+  was not confirmed. The VM has no NVIDIA GPU, so this pass says nothing about
+  the NVIDIA driver. Still open: the same with Secure Boot on (not run), the
+  native entries (not run), the own kernel as the default (not run), and the
+  check on an NVIDIA PC (not run).
 
 ### BitLocker on C: (#232)
 
