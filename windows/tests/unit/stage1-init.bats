@@ -131,7 +131,7 @@ stopped() {
 }
 
 # A PS/2 keyboard does not depend on udev to load its drivers.
-@test "the PS/2 keyboard drivers are loaded before the first possible stop" {
+@test "the PS/2 keyboard drivers are loaded before the command line is read" {
     good_cmdline
     set_arg wootc.stage.mem
     stage
