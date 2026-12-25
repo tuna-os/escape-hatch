@@ -96,6 +96,13 @@ mount_pseudo() {
         mount -t tmpfs -o mode=755,nosuid,nodev tmpfs /run
 }
 
+# The PS/2 and laptop keyboard, for the restart offer of fail(). Loaded by
+# name and early: udev has not started yet. USB and virtual keyboards come with
+# the udev triggers of find_volume.
+load_keyboard() {
+    modprobe -a -q i8042 atkbd || true
+}
+
 # Load the storage drivers for this PC and wait for the Windows volume.
 find_volume() {
     local tries
@@ -216,6 +223,7 @@ main() {
         exec < "$CONSOLE" > "$CONSOLE" 2>&1
     fi
     say "small startup stage (unproven)"
+    load_keyboard
     read_cmdline
     find_volume
     mount_volume

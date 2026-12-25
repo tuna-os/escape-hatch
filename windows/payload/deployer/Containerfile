@@ -166,8 +166,8 @@ RUN for bin in wootc-json-check wootc-ntfs-state-write conmon crun podman skopeo
 COPY payload/deployer/stage1-module-setup.sh /usr/lib/dracut/modules.d/99wootc-stage1/module-setup.sh
 COPY payload/deployer/stage1-init.sh /usr/lib/dracut/modules.d/99wootc-stage1/init.sh
 # Same kernel as the deployer. The assertions are there for the reason above:
-# dracut drops a missing file silently. A storage driver may be built into the
-# kernel instead, which modinfo reports.
+# dracut drops a missing file silently. A storage or keyboard driver may be
+# built into the kernel instead, which modinfo reports.
 RUN chmod +x /usr/lib/dracut/modules.d/99wootc-stage1/module-setup.sh && \
     KERNEL_VER=$(ls /lib/modules | head -1) && \
     dracut \
@@ -197,6 +197,12 @@ RUN chmod +x /usr/lib/dracut/modules.d/99wootc-stage1/module-setup.sh && \
         grep -qE "/${module}\.ko" /tmp/stage1.list || \
             [ "$(modinfo -k "$KERNEL_VER" -F filename "$module")" = "(builtin)" ] || \
             { echo "FATAL: storage driver ${module} missing from the stage-1 initramfs"; exit 1; }; \
+    done && \
+    for module in usbhid hid-generic i8042 atkbd hyperv-keyboard hid-hyperv virtio_input \
+        hid-logitech-dj; do \
+        grep -qE "/${module}\.ko" /tmp/stage1.list || \
+            [ "$(modinfo -k "$KERNEL_VER" -F filename "$module")" = "(builtin)" ] || \
+            { echo "FATAL: keyboard driver ${module} missing from the stage-1 initramfs"; exit 1; }; \
     done && \
     for tool in podman skopeo fisherman; do \
         if grep -qE "/${tool}( -> .*)?$" /tmp/stage1.list; then \
