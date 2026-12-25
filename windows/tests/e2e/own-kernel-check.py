@@ -17,7 +17,9 @@ fixed id, or 0. Not by title: Fedora's GRUB matches the ids up to the first
 space of the value first, and a title is an entry's id, so
 "Bluefin (own kernel, experimental)" starts the entry "Bluefin". "own" also
 appends the harmless argument wootc.e2e_menu=own to the linux line of the first
-menu entry (the normal default), and 0 removes it again. Every other byte stays.
+menu entry (the normal default), and adds two lines at the end, which make GRUB
+print the config file it read and the default it saw; 0 removes all of this
+again. Every other byte stays.
 "default": each menu starts entry 0.
 "boot": what the booted Linux printed about itself (key=value lines) shows
 the image's own kernel, its module tree and a module that loaded. For another
@@ -36,6 +38,9 @@ import sys
 ENTRY = re.compile(rb"^menuentry '[^'\n]* \(own kernel, experimental\)'([^\n]*) \{$", re.M)
 # The id that wootc-cfs-boot gives it, and that `default` names.
 ENTRY_ID = b'wootc-own-kernel'
+# At the end of the menu, where no later line changes the default.
+PROBE = (b'echo "wootc-e2e-grub: config=${config_file}"\n'
+         b'echo "wootc-e2e-grub: default=${default}"\n')
 # Column 0 only: the graduate hook of the menu has an indented one of its own.
 DEFAULT = re.compile(rb'^set default=(.*)$', re.M)
 MARKER = b'wootc.e2e_menu=own'
@@ -85,7 +90,7 @@ def entry_problems(name, data):
 
 
 def select(source, target, choice):
-    data = Path(source).read_bytes()
+    data = Path(source).read_bytes().replace(PROBE, b'')
     value = b'0'
     if choice == 'own':
         problems = own_entry_problems(source, data)
@@ -99,6 +104,8 @@ def select(source, target, choice):
     data, count = FIRST_LINUX.subn(lambda match: match[1] + suffix, data)
     if count != 1:
         return [f'{source}: the first menu entry has no linux line']
+    if choice == 'own':
+        data += PROBE
     Path(target).write_bytes(data)
     return []
 

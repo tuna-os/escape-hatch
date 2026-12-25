@@ -353,6 +353,9 @@ refuses it for real users. The design is in
   `main`, the same with Secure Boot on (not run), the native entries (not run),
   the own kernel as the default (not run), and the check on an NVIDIA PC (not
   run).
+  The test now also makes GRUB print the config file it read and the default it
+  saw on the serial console. Run 51680274463 did not print them, and no run has
+  printed them yet (not run).
 
 ### BitLocker on C: (#232)
 
