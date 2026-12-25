@@ -67,8 +67,11 @@
 # on an ESP that has EFI/wootc/stage1-initramfs.img, loads the deployer kernel
 # and that image. The overlay and the entry's initrds go to \wootc\stage on the
 # Windows volume, with their path, size and SHA-256 on the kernel command line
-# (payload/deployer/stage1-init.sh reads them). Nothing sets the switch or
-# stages the image yet. Native entries do not use the stage.
+# (payload/deployer/stage1-init.sh reads them). Native entries do not use the
+# stage. Only the test-only deployer argument wootc.stage1_sha256= sets the
+# switch and stages the image (payload/deployer/deploy.sh); nothing in the
+# product passes it. It is not offered to users: a stage boot loses CPU
+# microcode (ADR 0007, section 7).
 #
 #   wootc-cfs-boot adopt --esp DIR --boot DIR [--kargs ARGS] [--drop ARGS]
 #   wootc-cfs-boot sync --boot DIR --esp DIR [--install]
@@ -455,61 +458,54 @@ entry_options() {
         tr '\n' ' ' | sed 's/  */ /g;s/^ //;s/ $//'
 }
 
+# read_at FILE OFFSET COUNT — COUNT bytes of FILE from OFFSET.
+read_at() {
+    dd if="$1" iflag=skip_bytes,count_bytes skip="$2" count="$3" bs=64K status=none
+}
+
 # unpacked_size FILE — the decompressed size of an initrd: the plain cpio
 # archives at its start as they are, then what the compressed rest expands to.
+# In bash, because the deployer's initramfs has no python3.
 unpacked_size() {
-    python3 -I - "$1" <<'PY'
-import os, subprocess, sys
-
-TOOLS = ((b'\x1f\x8b', 'gzip'), (b'\x28\xb5\x2f\xfd', 'zstd'), (b'\xfd7zXZ\x00', 'xz'),
-         (b'\x02\x21\x4c\x18', 'lz4'), (b'\x04\x22\x4d\x18', 'lz4'))
-NEWC = (b'070701', b'070702')
-
-def align(n):
-    return (n + 3) & ~3
-
-with open(sys.argv[1], 'rb', buffering=0) as f:
-    end = os.fstat(f.fileno()).st_size
-    pos = 0
-    while pos < end:
-        f.seek(pos)
-        head = f.read(110)
-        if head[:6] in NEWC:
-            start = pos
-            while True:
-                f.seek(pos)
-                head = f.read(110)
-                if len(head) != 110 or head[:6] not in NEWC:
-                    sys.exit('broken cpio archive')
-                size, namesize = int(head[54:62], 16), int(head[94:102], 16)
-                name = f.read(namesize)
-                pos = start + align(align(pos - start + 110 + namesize) + size)
-                if name == b'TRAILER!!!\0':
-                    break
-            # Zero padding between archives.
-            while pos < end:
-                f.seek(pos)
-                block = f.read(4096)
-                rest = block.lstrip(b'\0')
-                pos += len(block) - len(rest)
-                if rest:
-                    break
+    local LC_ALL=C file="$1" end pos=0 start head size namesize name block zeros tool total
+    end=$(stat -Lc %s "$file") || return 1
+    while ((pos < end)); do
+        # The six bytes of the longest magic; NUL bytes drop out.
+        head=$(read_at "$file" "$pos" 6 | tr -d '\0') || return 1
+        if [[ "$head" == 07070[12] ]]; then
+            start=$pos
+            while :; do
+                head=$(read_at "$file" "$pos" 110 | tr -d '\0') || return 1
+                [[ ${#head} == 110 && "$head" =~ ^07070[12][0-9A-Fa-f]{104}$ ]] ||
+                    { warn "$file: broken cpio archive"; return 1; }
+                size=$((16#${head:54:8})) namesize=$((16#${head:94:8}))
+                name=""
+                ((namesize != 11)) || name=$(read_at "$file" $((pos + 110)) 10) || return 1
+                pos=$((start + (((((pos - start + 110 + namesize + 3) & ~3) + size + 3) & ~3))))
+                [[ "$name" != 'TRAILER!!!' ]] || break
+            done
+            # Zero padding between archives: 0 for NUL, x for every other byte.
+            while ((pos < end)); do
+                block=$(read_at "$file" "$pos" 4096 | tr '\000\001-\377' '0[x*]') || return 1
+                zeros="${block%%x*}"
+                pos=$((pos + ${#zeros}))
+                ((${#zeros} == ${#block})) || break
+            done
             continue
-        tool = next((t for magic, t in TOOLS if head.startswith(magic)), None)
-        if tool is None:
-            sys.exit('archive of an unknown format')
-        f.seek(pos)
-        total = pos
-        with subprocess.Popen([tool, '-dc'], stdin=f, stdout=subprocess.PIPE) as process:
-            for chunk in iter(lambda: process.stdout.read(1 << 20), b''):
-                total += len(chunk)
-        if process.returncode:
-            sys.exit(tool + ' could not decompress it')
-        print(total)
-        break
-    else:
-        print(end)
-PY
+        fi
+        case "$head" in
+            $'\x1f\x8b'*) tool=gzip ;;
+            $'\x28\xb5\x2f\xfd'*) tool=zstd ;;
+            $'\xfd7zXZ'*) tool=xz ;;
+            $'\x02\x21\x4c\x18'* | $'\x04\x22\x4d\x18'*) tool=lz4 ;;
+            *) warn "$file: archive of an unknown format"; return 1 ;;
+        esac
+        total=$(dd if="$file" iflag=skip_bytes skip="$pos" bs=1M status=none | "$tool" -dc | wc -c) ||
+            { warn "$file: $tool could not decompress it"; return 1; }
+        echo $((pos + total))
+        return 0
+    done
+    echo "$end"
 }
 
 # file_matches FILE SIZE SHA256 — read the file back, from the disk where the

@@ -1,7 +1,7 @@
 # ADR 0007 — A small startup stage for a small EFI system partition
 
 - **Date:** 2026-12-24
-- **Status:** Proposed, unproven. Slices (a), (b1) and (b2.1) of section 8 are implemented: the deployer build makes the small initramfs with its boot logic (`payload/deployer/stage1-init.sh`), CI reports its size, and `wootc-cfs-boot sync` can write menu entries that use it. The logic and the writer are **unproven**: they have only run in unit tests and nothing has booted. The writer is off: nothing sets its switch or puts the image on the ESP. From slice (b2), uninstall handles the files on NTFS and the stage has keyboard drivers for its restart offer, both also **unproven**. Issue: [#715](https://github.com/tuna-os/escape-hatch/issues/715).
+- **Status:** Proposed, unproven. Slices (a), (b1), (b2.1) and (b2.2) of section 8 are implemented: the deployer build makes the small initramfs with its boot logic (`payload/deployer/stage1-init.sh`), CI reports its size, and `wootc-cfs-boot sync` can write menu entries that use it. The logic and the writer are **unproven**: they have only run in unit tests and nothing has booted. The writer is off. Only the test-only deployer argument `wootc.stage1_sha256=` (b2.2, **implemented, unproven**) puts the image on the ESP and sets the writer's switch; nothing in the product passes it. The stage is **not offered to users**, because a stage boot loses CPU microcode (section 7). **The VM run is still to do.** From slice (b2), uninstall handles the files on NTFS and the stage has keyboard drivers for its restart offer, both also **unproven**. Issue: [#715](https://github.com/tuna-os/escape-hatch/issues/715).
 - **Scope:** Composefs images that boot through the signed GRUB chain, and the deployer. Out of scope: ostree images, whose initramfs the deployer builds anew, and the systemd-boot chain, which has its own files on the EFI system partition (ESP).
 
 Paths are relative to `windows/`. "Today" means the code on the date above.
@@ -86,8 +86,8 @@ wootc.stage.initrd=<path>,<size>,<sha256>
 - `<path>` starts with `/` and is relative to the root of the Windows volume. It holds only `A-Z a-z 0-9 . _ + - /`, with no `..` part.
 - `<size>` is the size in bytes, in decimal, above zero. `<sha256>` is 64 lower-case hex digits.
 - `wootc.stage.initrd=` repeats once for each initrd of the entry. The stage unpacks the overlay first, then the initrds in the order given.
-- `wootc.stage.mem=` is the peak for the copies, the decompressed archives and the unpacked tree. The stage compares it with `MemAvailable`, refuses a value below the sum of the sizes, and uses it as the size limit of its two tmpfs. The stage holds no number of its own. The writer uses an **estimate that has not been measured**: the sum of the stored sizes plus twice the sum of the decompressed sizes. The decompressed size of a file is its leading uncompressed cpio archives as stored, plus what the compressed rest expands to.
-- x86 limits the command line to 2047 characters. The wiring must check this.
+- `wootc.stage.mem=` is the peak for the copies, the decompressed archives and the unpacked tree. The stage compares it with `MemAvailable`, refuses a value below the sum of the sizes, and uses it as the size limit of its two tmpfs. The stage holds no number of its own. The writer uses an **estimate that has not been measured**: the sum of the stored sizes plus twice the sum of the decompressed sizes. The decompressed size of a file is its leading uncompressed cpio archives as stored, plus what the compressed rest expands to. The writer measures it in bash, because the deployer has no `python3`; the deployer initramfs carries `gzip`, `zstd`, `xz` and `lz4` for this.
+- x86 limits the command line to 2047 characters. The writer checks this, also when the deployer runs it, and keeps 96 characters free.
 - `bootc` copies the booted entry's options into each new entry. `wootc-cfs-boot` must drop `wootc.stage.*` from them and write new ones, or a new entry names old files and hashes.
 
 ## 6. Cases to handle
@@ -120,6 +120,7 @@ Let `S` be the size of the small initramfs, **to be measured**. Let `W` be what 
 - The issue asks for a total of 25 to 35 MiB. That leaves at most 6 MiB for `S`. Whether storage drivers, `ntfs3` and the tools fit in that is not known.
 - This table is not a claim that a 100 or 200 MiB ESP is enough. Slice (a) gives the first number: the `build-deployer` CI job writes the compressed and unpacked size of `/out/stage1-initramfs.img` to its summary. No number is recorded here yet.
 - What that image holds or leaves out can change `S`.
+- **Test delivery, implemented, unproven.** With `wootc.stage1_sha256=` the deployer puts the image on the ESP (b2.2). The preflight sizes do not count it, so the test needs an ESP with room to spare.
 - **Restart input, implemented, unproven.** For the restart offer of section 5, the image has the drivers for PS/2, USB HID (also Logitech receivers), Hyper-V and virtio keyboards. `/init` loads `i8042` and `atkbd` by name before it reads the command line; the udev triggers that find the volume load the others. A stop before udev starts has no USB or virtual keyboard, and a stop before that load (`/proc`, `/sys`, `/dev` or `/run` cannot be mounted) has no PS/2 keyboard either, unless the driver is built into the kernel; the person then holds the power button. No keyboard has been tried on a boot.
 - **CPU microcode, open.** The image has none. GRUB loads the image's initrd today, so the kernel applies microcode from it; the stage unpacks that archive too late for this. **Ruling:** while a stage boot loses that microcode, the stage must not become the default (slice (e)) and must not be offered to users. How to supply it, and its cost on the ESP, is not decided and must be measured.
 
@@ -132,7 +133,8 @@ Each slice is one pull request. Each is off by default until slice (e).
 | (a), implemented | Build the small initramfs in the deployer build (`payload/deployer/Containerfile`, module `payload/deployer/stage1-module-setup.sh`). Nothing uses it. | CI builds it, checks its required contents and reports its size. Section 7 has the number. |
 | (b1), implemented, unproven | The boot logic of the stage, inside the stage image (`payload/deployer/stage1-init.sh`, installed as `/init`). Nothing uses it. | Unit tests pass with the outside commands stubbed (`tests/unit/stage1-init.bats`). It has not booted. |
 | (b2.1), implemented, unproven, not enabled | The writer of the arguments above and of the files on NTFS, in `wootc-cfs-boot sync` (details below). | Unit tests pass (`tests/unit/stage1-menu.bats`). Nothing has booted. |
-| (b2), remaining | The first-boot entries in `payload/deployer/deploy.sh`. Delivery of the stage image and its ESP claim. CPU microcode (section 7). The VM run. | In a VM with the normal 512 MiB ESP and Secure Boot on: Linux boots, Windows returns with a clean volume, and a changed or missing file stops with the message. The peak memory is recorded. |
+| (b2.2), implemented, unproven, test-only | Delivery of the stage image, its ESP claim and the first-boot entries in the deployer (details below). Not offered to users. | Unit tests pass (`tests/unit/phase2-esp-rollback.bats`). Nothing has booted. |
+| (b2), remaining | CPU microcode (section 7). The VM run, which is still to do. | In a VM with the normal 512 MiB ESP and Secure Boot on: Linux boots, Windows returns with a clean volume, and a changed or missing file stops with the message. The peak memory is recorded. |
 | (c) | Phase 1 through the stage, behind the same switch. | In the same VM, the deployer completes an install, and a failed one can be tried again from Windows. |
 | (d) | The E2E with a 200 MiB ESP. | Install, boot, update, rollback and return to Windows pass in one recorded run, and its records were opened. |
 | (e) | Only after a stage boot applies CPU microcode (section 7): change the preflight sizes (`setupSignedChain`, `phase2Need`) and make the stage the default. | The preflight uses the measured sizes, a PC that is still too small gets the refusal, and the cases of section 6 have tests or are refused. |
@@ -141,8 +143,17 @@ Each slice is one pull request. Each is off by default until slice (e).
 
 - Every uninstall, also the one that keeps `root.disk`, removes `<drive>:\wootc\stage` on the storage drive and on `C:`. It does so only after the ESP cleanup passed, so a menu that is still there does not name deleted files. The final check reports a folder that is still there (`app/uninstall_stage.go`).
 - "Give the space back" checks every file on the volume first. That check (`app/partition-policy.ps1`) now knows the writer's file names in `\wootc\stage`. Any other file there still stops it.
-- `EFI/wootc/stage1-initramfs.img` is **not** in `phase2ReplacedFiles`, because neither the deployer nor `sync` removes or rewrites it. The ESP cleanup removes it when it is claimed.
+- `EFI/wootc/stage1-initramfs.img` is **not** in `phase2ReplacedFiles`. Only the test-only delivery (b2.2) rewrites it, and `sync` does not. The ESP cleanup removes it when it is claimed.
 - Only Go and PowerShell tests have run. No uninstall with these files has run on Windows.
+
+### Test delivery by the deployer (b2.2)
+
+- **Switch.** `wootc.stage1_sha256=<64 lower-case hex digits>` on the deployer's command line. The app, the installer scripts and the release lists do not set it. Without it the deploy does what it did before.
+- **Chain.** Only composefs with signed GRUB. Any other chain logs that the argument is ignored.
+- **Delivery.** Inside the ESP staging, before `adopt` and `sync`: `<drive>:\wootc\install\stage1-initramfs.img` is claimed and copied to `EFI/wootc/stage1-initramfs.img`, and the SHA-256 of the copy on the ESP must equal the argument. The person who runs the test puts the image in that folder.
+- **Entries.** `adopt` adds `wootc.stage1=1`, and `sync --install` writes the entry and the files in `\wootc\stage` through the deployer's mount of the Windows volume.
+- **Failure.** A missing file, a malformed or wrong hash, a failed copy or a refused path fails the deploy. There is no fallback to an entry without the stage.
+- **Rollback.** A failed staging removes the image that this attempt wrote over, also one from an earlier run, so that the deployer pair fits again. An image that the attempt did not touch stays. Files that `sync` already wrote to `\wootc\stage` stay; the next `sync` or uninstall removes them.
 
 ### The writer (b2.1)
 

@@ -17,6 +17,8 @@
 #   wootc.debug                                      (optional, verbose consoles and a shell on failure)
 #   wootc.debug=1                                    (optional, the same, and accepts the staged debug SSH key)
 #   wootc.debug_ssh_key=<base64 pubkey>              (optional, enables root SSH)
+#   wootc.stage1_sha256=<64 hex>                     (test only, UNPROVEN: deliver the
+#                                                     small startup stage, ADR 0007)
 
 set -Eeuo pipefail
 
@@ -375,6 +377,9 @@ LUKS_TYPE="$(read_cmdline wootc.luks none)"
 LUKS_PASSPHRASE="$(read_cmdline wootc.luks-passphrase)"
 VAULT_PATH="$(read_cmdline wootc.vault)"
 FAULT="$(read_cmdline wootc.fault)"
+# Test only (ADR 0007): "-" means no switch. Nothing in the product sets it. An
+# empty or malformed value is not "-", so it fails the deploy at delivery.
+STAGE1_SHA256="$(read_cmdline wootc.stage1_sha256 -)"
 
 # ── Observed vs product mode ────────────────────────────────────────────────
 # The E2E harness arms the deployer with console=ttyS0 so it can watch the
@@ -3439,6 +3444,7 @@ QGAEOF
             # of falling back to /dev/gpt-auto-root (which emergency'd on run
             # 29785623612 — no wootc-attach ran, root never appeared).
             CFS_HANDLED=0
+            CFS_GRUB=0
             if [[ "$COMPOSEFS" == 1 && "$BOOTLOADER" == systemd ]]; then
                 TESP="$DEPLOY_ROOT/boot/efi"
                 shopt -s nullglob
@@ -3599,13 +3605,23 @@ SMODSH
                     err "  [FAIL] composefs: Phase-2 overlay build/verify failed — aborting before the ESP advertises an unbootable Phase 2"
                     exit 1
                 fi
+                # Test only (ADR 0007, slice (b2), UNPROVEN): deliver the small
+                # startup stage and have the writer use it. WOOTC_HOST_DIR
+                # stays empty without the switch, so the writer touches nothing
+                # on the Windows volume.
+                stage1_karg="" stage1_host=""
+                if [[ "$STAGE1_SHA256" != - ]]; then
+                    deliver_stage1_image /mnt/esp /mnt/ntfs/wootc/install/stage1-initramfs.img \
+                        "$STAGE1_SHA256" || exit 1
+                    stage1_karg="wootc.stage1=1" stage1_host=/mnt/ntfs
+                fi
                 # The entries carry this machine's Phase-2 arguments from here
                 # on: bootc copies the booted entry's options into each new one.
                 mkdir -p /mnt/verify/boot
                 if ! /usr/lib/wootc/migration/wootc-cfs-boot adopt --esp "$TESP" --boot /mnt/verify/boot \
-                        --kargs "loop=/wootc/disks/root.disk wootc.host_uuid=${HOST_UUID} ${PHASE2_CONSOLE_FULL} ${PHASE2_KARGS}" \
+                        --kargs "loop=/wootc/disks/root.disk wootc.host_uuid=${HOST_UUID} ${PHASE2_CONSOLE_FULL} ${PHASE2_KARGS} ${stage1_karg}" \
                         --drop "quiet rhgb" ||
-                   ! /usr/lib/wootc/migration/wootc-cfs-boot sync --install --boot /mnt/verify/boot --esp /mnt/esp; then
+                   ! WOOTC_HOST_DIR="$stage1_host" /usr/lib/wootc/migration/wootc-cfs-boot sync --install --boot /mnt/verify/boot --esp /mnt/esp; then
                     err "  [FAIL] composefs: could not move bootc's entries to /boot or write the GRUB menu of them"
                     exit 1
                 fi
@@ -3942,6 +3958,9 @@ GRUBEOF
             fi
             fi
             fi   # close CFS_HANDLED guard (generic ostree/BLS staging path)
+            if [[ "$STAGE1_SHA256" != - && "${CFS_GRUB:-0}" != 1 ]]; then
+                log "  wootc.stage1_sha256 is ignored: only the composefs signed-GRUB chain can use the small startup stage"
+            fi
             install -D -m644 /mnt/esp/EFI/wootc/wootc-owned.txt \
                 "$DEPLOY_ROOT/etc/wootc/esp-manifest"
             sync -f "$DEPLOY_ROOT/etc/wootc/esp-manifest"
