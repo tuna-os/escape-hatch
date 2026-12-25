@@ -150,8 +150,8 @@ defaults_are_zero() {
     grep -qx 'product_pass own-kernel-boot' "$CALLS"
     absent -qE '^(product|infra)_fail' "$CALLS"
     grep -qx 'linux-reboot' "$CALLS"
-    # What GRUB read on that boot selected the entry by its id, and says on the
-    # console which file it read and which default it saw.
+    # What GRUB read on that boot selected the entry by its fixed id, and says on
+    # the console which file it read and which default it saw.
     grep -qxF 'set default=wootc-own-kernel' "$ARTIFACT_DIR/booted.cfg"
     tail -n 2 "$ARTIFACT_DIR/booted.cfg" | grep -qxF 'echo "wootc-e2e-grub: config=${config_file}"'
     tail -n 2 "$ARTIFACT_DIR/booted.cfg" | grep -qxF 'echo "wootc-e2e-grub: default=${default}"'
@@ -191,6 +191,22 @@ defaults_are_zero() {
     drive linux
     [[ "$output" == *1234567* ]]
     [[ "$output" == *deployer-vmlinuz* ]]
+}
+
+@test "an own-kernel entry without its fixed id fails before anything is written" {
+    for change in 's/ --id wootc-own-kernel//' 's/--id wootc-own-kernel/--id wootc-own-kernel-old/'; do
+        : > "$CALLS"
+        menu | sed "$change" > "$ESP/EFI/fedora/grub.cfg"
+        run python3 "$CHECK" entry "$ESP/EFI/fedora/grub.cfg"
+        [ "$status" -eq 3 ]
+        run python3 "$CHECK" select "$ESP/EFI/fedora/grub.cfg" "$BATS_TEST_TMPDIR/out.cfg" own
+        [ "$status" -eq 3 ]
+        [ ! -e "$BATS_TEST_TMPDIR/out.cfg" ]
+        drive linux
+        grep -q '^product_fail' "$CALLS"
+        absent -qE '^(product_pass|write|windows-reboot)' "$CALLS"
+        absent -q 'too small' "$CALLS"
+    done
 }
 
 # missing_entry: the run without the entry must fail and write nothing.
@@ -746,10 +762,13 @@ installed_vm() {
 }
 
 @test "an own-kernel run also uploads its text logs as a small artifact" {
-    local block
-    block=$(sed -n '/- name: Upload the own-kernel boot logs/,/if-no-files-found/p' "$WORKFLOWS/windows-e2e-hosted.yml")
-    grep -qF "if: always() && inputs.own_kernel && steps.safe_logs.outcome == 'success'" <<<"$block"
-    grep -qF "name: own-kernel-logs-\${{ inputs.case_name || 'run' }}-\${{ github.run_id }}" <<<"$block"
-    grep -qF '/tmp/evidence/*/own-kernel-*' <<<"$block"
-    grep -qF 'retention-days: 14' <<<"$block"
+    local step path
+    step=$(sed -n '/- name: Upload the own-kernel boot logs/,/if-no-files-found/p' "$WORKFLOWS/windows-e2e-hosted.yml")
+    grep -qF "if: always() && inputs.own_kernel && steps.safe_logs.outcome == 'success'" <<<"$step"
+    grep -qF "name: own-kernel-logs-\${{ inputs.case_name || 'run' }}-\${{ github.run_id }}" <<<"$step"
+    for path in '/tmp/evidence/*/own-kernel-*' /tmp/evidence/qemu-serial.log \
+                /tmp/evidence/run-e2e-console.log /tmp/evidence/failure-ledger.txt; do
+        grep -qxE " +$(sed 's/[*.]/\\&/g' <<<"$path")" <<<"$step"
+    done
+    grep -qF 'retention-days: 14' <<<"$step"
 }

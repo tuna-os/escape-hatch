@@ -10,8 +10,8 @@ usage: own-kernel-check.py split <observation> <directory> <label>
 "split": writes each wootc menu of an ESP observation (lines "CFG <path>
 <base64>") to <directory>, and prints "<path on the ESP><TAB><file>". A menu
 of another system is left out.
-"entry": each menu has exactly one own-kernel entry, with its --id, and starts
-entry 0.
+"entry": each menu has exactly one own-kernel entry, with its fixed id, and
+starts entry 0.
 "select": copies a menu with another default: the own-kernel entry, by its id,
 or 0. With the entry it also adds two lines at the end, which make GRUB print
 the config file it read and the default it saw; with 0 it removes them. Every
@@ -28,8 +28,9 @@ from pathlib import Path
 import re
 import sys
 
-ENTRY = re.compile(rb"^menuentry '[^'\n]* \(own kernel, experimental\)'(.*)$", re.M)
-# The id that wootc-cfs-boot gives that entry.
+# The title finds the entry; the group is what stands between it and "{".
+ENTRY = re.compile(rb"^menuentry '[^'\n]* \(own kernel, experimental\)'([^\n]*) \{$", re.M)
+# The id that wootc-cfs-boot gives it, and that `default` names.
 ENTRY_ID = b'wootc-own-kernel'
 # At the end of the menu, where no later line changes the default.
 PROBE = (b'echo "wootc-e2e-grub: config=${config_file}"\n'
@@ -65,11 +66,11 @@ def default_problems(name, data):
 
 
 def own_entry_problems(name, data):
-    options = ENTRY.findall(data)
-    if len(options) != 1:
-        return [f'{name}: {len(options)} own-kernel entries, not 1']
-    if options[0].split()[:2] != [b'--id', ENTRY_ID]:
-        return [f"{name}: the own-kernel entry has no --id {ENTRY_ID.decode()}"]
+    found = ENTRY.findall(data)
+    if len(found) != 1:
+        return [f'{name}: {len(found)} own-kernel entries, not 1']
+    if found[0] != b' --id ' + ENTRY_ID:
+        return [f"{name}: the own-kernel entry does not have the id {ENTRY_ID.decode()}"]
     return []
 
 

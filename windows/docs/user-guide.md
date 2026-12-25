@@ -83,9 +83,9 @@ limit.
 If Secure Boot is already off, the boot menu has one more entry for these
 systems: "(own kernel, experimental)". It starts the image's own kernel. It is
 not the default, and it is missing if the EFI partition has too little space.
-This entry is not known to work. Only one VM test got as far as the check of its
-start, and that check failed. No one has tested it on an NVIDIA PC, so we do not
-know if the NVIDIA driver works with it. Do not turn off Secure Boot for this
+This entry is experimental. It started the image's own kernel in a test VM with
+Secure Boot off. No one has tested it on an NVIDIA PC, so we do not know if the
+NVIDIA driver works with it. Do not turn off Secure Boot for this
 entry.
 
 Missing declared firmware also warns: Windows cannot establish which Linux
