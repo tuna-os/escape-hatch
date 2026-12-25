@@ -1,7 +1,7 @@
 # ADR 0007 — A small startup stage for a small EFI system partition
 
 - **Date:** 2026-12-24
-- **Status:** Proposed, unproven. Slices (a), (b1) and (b2.1) of section 8 are implemented: the deployer build makes the small initramfs with its boot logic (`payload/deployer/stage1-init.sh`), CI reports its size, and `wootc-cfs-boot sync` can write menu entries that use it. The logic and the writer are **unproven**: they have only run in unit tests and nothing has booted. The writer is off: nothing sets its switch or puts the image on the ESP. From slice (b2), uninstall handles the files on NTFS, also **unproven**. Issue: [#715](https://github.com/tuna-os/escape-hatch/issues/715).
+- **Status:** Proposed, unproven. Slices (a), (b1) and (b2.1) of section 8 are implemented: the deployer build makes the small initramfs with its boot logic (`payload/deployer/stage1-init.sh`), CI reports its size, and `wootc-cfs-boot sync` can write menu entries that use it. The logic and the writer are **unproven**: they have only run in unit tests and nothing has booted. The writer is off: nothing sets its switch or puts the image on the ESP. From slice (b2), uninstall handles the files on NTFS and the stage has keyboard drivers for its restart offer, both also **unproven**. Issue: [#715](https://github.com/tuna-os/escape-hatch/issues/715).
 - **Scope:** Composefs images that boot through the signed GRUB chain, and the deployer. Out of scope: ostree images, whose initramfs the deployer builds anew, and the systemd-boot chain, which has its own files on the EFI system partition (ESP).
 
 Paths are relative to `windows/`. "Today" means the code on the date above.
@@ -119,7 +119,9 @@ Let `S` be the size of the small initramfs, **to be measured**. Let `W` be what 
 - An image update adds no large file to the ESP.
 - The issue asks for a total of 25 to 35 MiB. That leaves at most 6 MiB for `S`. Whether storage drivers, `ntfs3` and the tools fit in that is not known.
 - This table is not a claim that a 100 or 200 MiB ESP is enough. Slice (a) gives the first number: the `build-deployer` CI job writes the compressed and unpacked size of `/out/stage1-initramfs.img` to its summary. No number is recorded here yet.
-- What that image leaves out can change `S`. **Open for slice (b2):** CPU microcode, and input for the restart key. The image has no microcode (GRUB loads the image's initrd today, so the kernel applies microcode from it; the stage unpacks that archive too late for this). It has no keyboard drivers chosen for the restart offer of section 5; without input, the person holds the power button.
+- What that image holds or leaves out can change `S`.
+- **Restart input, implemented, unproven.** For the restart offer of section 5, the image has the drivers for PS/2, USB HID (also Logitech receivers), Hyper-V and virtio keyboards. `/init` loads `i8042` and `atkbd` by name before it reads the command line; the udev triggers that find the volume load the others. A stop before udev starts has no USB or virtual keyboard, and a stop before that load (`/proc`, `/sys`, `/dev` or `/run` cannot be mounted) has no PS/2 keyboard either, unless the driver is built into the kernel; the person then holds the power button. No keyboard has been tried on a boot.
+- **CPU microcode, open.** The image has none. GRUB loads the image's initrd today, so the kernel applies microcode from it; the stage unpacks that archive too late for this. **Ruling:** while a stage boot loses that microcode, the stage must not become the default (slice (e)) and must not be offered to users. How to supply it, and its cost on the ESP, is not decided and must be measured.
 
 ## 8. Slices
 
@@ -130,10 +132,10 @@ Each slice is one pull request. Each is off by default until slice (e).
 | (a), implemented | Build the small initramfs in the deployer build (`payload/deployer/Containerfile`, module `payload/deployer/stage1-module-setup.sh`). Nothing uses it. | CI builds it, checks its required contents and reports its size. Section 7 has the number. |
 | (b1), implemented, unproven | The boot logic of the stage, inside the stage image (`payload/deployer/stage1-init.sh`, installed as `/init`). Nothing uses it. | Unit tests pass with the outside commands stubbed (`tests/unit/stage1-init.bats`). It has not booted. |
 | (b2.1), implemented, unproven, not enabled | The writer of the arguments above and of the files on NTFS, in `wootc-cfs-boot sync` (details below). | Unit tests pass (`tests/unit/stage1-menu.bats`). Nothing has booted. |
-| (b2), remaining | The first-boot entries in `payload/deployer/deploy.sh`. Delivery of the stage image and its ESP claim. CPU microcode and input for the restart key (section 7). The VM run. | In a VM with the normal 512 MiB ESP and Secure Boot on: Linux boots, Windows returns with a clean volume, and a changed or missing file stops with the message. The peak memory is recorded. |
+| (b2), remaining | The first-boot entries in `payload/deployer/deploy.sh`. Delivery of the stage image and its ESP claim. CPU microcode (section 7). The VM run. | In a VM with the normal 512 MiB ESP and Secure Boot on: Linux boots, Windows returns with a clean volume, and a changed or missing file stops with the message. The peak memory is recorded. |
 | (c) | Phase 1 through the stage, behind the same switch. | In the same VM, the deployer completes an install, and a failed one can be tried again from Windows. |
 | (d) | The E2E with a 200 MiB ESP. | Install, boot, update, rollback and return to Windows pass in one recorded run, and its records were opened. |
-| (e) | Change the preflight sizes (`setupSignedChain`, `phase2Need`) and make the stage the default. | The preflight uses the measured sizes, a PC that is still too small gets the refusal, and the cases of section 6 have tests or are refused. |
+| (e) | Only after a stage boot applies CPU microcode (section 7): change the preflight sizes (`setupSignedChain`, `phase2Need`) and make the stage the default. | The preflight uses the measured sizes, a PC that is still too small gets the refusal, and the cases of section 6 have tests or are refused. |
 
 ### Uninstall (part of b2), implemented, unproven
 

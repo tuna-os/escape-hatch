@@ -13,11 +13,13 @@ of another system is left out.
 "entry": each menu has exactly one own-kernel entry, with its fixed id, and
 starts entry 0.
 "select": copies a menu with another default: the own-kernel entry, by its
-fixed id, or 0. "own" also appends the harmless argument
-wootc.e2e_menu=own to the linux line of the first menu entry (the normal
-default), and adds two lines at the end, which make GRUB print the config file
-it read and the default it saw; 0 removes all of this again. Every other byte
-stays.
+fixed id, or 0. Not by title: Fedora's GRUB matches the ids up to the first
+space of the value first, and a title is an entry's id, so
+"Bluefin (own kernel, experimental)" starts the entry "Bluefin". "own" also
+appends the harmless argument wootc.e2e_menu=own to the linux line of the first
+menu entry (the normal default), and adds two lines at the end, which make GRUB
+print the config file it read and the default it saw; 0 removes all of this
+again. Every other byte stays.
 "default": each menu starts entry 0.
 "boot": what the booted Linux printed about itself (key=value lines) shows
 the image's own kernel, its module tree and a module that loaded. For another
