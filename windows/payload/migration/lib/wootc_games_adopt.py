@@ -174,8 +174,8 @@ def manifest_entry(identifier, game, files, view, prefix):
 
 def adopt(home_path, host, user, account=None, mounter=overlay.system_mount, mounted=overlay.is_mounted,
           only=None, locked=False):
-    """Write the manifest for the games of one user. Refused while a copy of the
-    games runs; `locked`: the caller is that copy."""
+    """Write the manifest for the games of one user. Refused while another command
+    holds the lock of the user's games; `locked`: the caller holds it."""
     host = Path(host)
     home = safety.Home(overlay.account_for(home_path, account))
     try:
@@ -291,8 +291,8 @@ def main(argv):
         return 2
     account = pwd.getpwnam(argv[0])
     host = Path(os.environ.get('WOOTC_HOST', '/run/wootc/host'))
-    print(json.dumps(adopt(account.pw_dir, host, argv[0], account,
-                           only=argv[1] if len(argv) == 2 else None)))
+    overlay.emit(json.dumps(adopt(account.pw_dir, host, argv[0], account,
+                                  only=argv[1] if len(argv) == 2 else None)), sys.stdout)
     return 0
 
 
@@ -300,5 +300,5 @@ if __name__ == '__main__':
     try:
         sys.exit(main(sys.argv[1:]))
     except (OSError, ValueError, KeyError) as error:
-        print(json.dumps({'status': 'failed', 'failed': [{'error': str(error)}]}))
+        overlay.emit(json.dumps({'status': 'failed', 'failed': [{'error': str(error)}]}), sys.stdout)
         sys.exit(1)

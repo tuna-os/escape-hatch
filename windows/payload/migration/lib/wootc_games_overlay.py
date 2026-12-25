@@ -17,9 +17,10 @@ needs root: only root can see which folders the overlay marked as replaced.
 
 `copy` is the whole job of the "Copy to Linux" button of Your Games, as root:
 `umount`, `native`, a new launcher manifest entry for each game with a copy, then
-`mount` for the games that have none. It holds a per-user lock the whole time:
-meanwhile `prepare`, `mount`, `fresh`, `native`, a second `copy` and
-wootc-games-adopt change nothing.
+`mount` for the games that have none.
+
+`prepare`, `mount`, `fresh`, `native`, `copy` and wootc-games-adopt share a
+per-user lock: while one of them runs for a user, the others change nothing.
 
 Reads ~/.config/wootc/bridge-games.json. For each adoptable game it makes
 ~/.local/share/wootc/games/<id>/ with upper/ and work/ for an overlayfs, and a
@@ -66,7 +67,7 @@ BAD_OPTION = re.compile(r'[,:\\\n\x00]')
 NATIVE_MARGIN = 0.10
 NATIVE_LOCK = '.games-native.lock'
 FIRST_USER_UID = 1000  # below it are system accounts
-BUSY = 'a copy of the games is running; try again when it has ended'
+BUSY = 'another task is working on your games; try again when it has ended'
 # Why native() could not copy a game -> what copy() says. The button exists so that
 # no terminal is needed: none of these names a command.
 PLAIN = {
@@ -144,9 +145,16 @@ def account_for(home, account):
                                  pw_dir=str(home))
 
 
+def emit(text, stream):
+    """Print a line, also when nothing reads it: the window that ran this command
+    may be closed, and the work must still be done."""
+    with contextlib.suppress(OSError):
+        print(text, file=stream, flush=True)
+
+
 def say(message):
     """Tell the person or the journal. stdout is JSON only."""
-    print(f'[wootc-games-overlay] {message}', file=sys.stderr)
+    emit(f'[wootc-games-overlay] {message}', sys.stderr)
 
 
 def unmount_first(user):
@@ -338,7 +346,8 @@ def mount(home_path, host, account=None, mounter=system_mount, mounted=is_mounte
 
     The launcher entries of an adopted game lead to merged/. When it stays empty,
     say() tells why. A game that was never adopted, or has a native copy, is skipped
-    without a message. Nothing is mounted while a copy runs: it mounts at its end."""
+    without a message. Nothing is mounted while another command holds the lock
+    of the user's games."""
     host = Path(host)
     account = account_for(home_path, account)
     home = safety.Home(account)
@@ -818,7 +827,7 @@ def main(argv):
     host = Path(os.environ.get('WOOTC_HOST', '/run/wootc/host'))
     if argv in (['mount-all'], ['umount-all']):
         out = mount_all(host) if argv == ['mount-all'] else umount_all()
-        print(json.dumps(out))
+        emit(json.dumps(out), sys.stdout)
         return 1 if out['failed'] else 0
     if len(argv) < 2 or argv[0] not in ('prepare', 'mount', 'umount', 'fresh', 'native', 'copy') or \
             (argv[0] == 'fresh') != (len(argv) == 3) or len(argv) > 3:
@@ -837,7 +846,7 @@ def main(argv):
         out = native(home, host, account)
     elif argv[0] == 'copy':
         if os.geteuid() != 0:  # before umount, which a normal user cannot do
-            print(json.dumps({'status': 'failed', 'failed': [{'error': 'run this command as root (sudo)'}]}))
+            emit(json.dumps({'status': 'failed', 'failed': [{'error': 'run this command as root (sudo)'}]}), sys.stdout)
             return 1
         out = copy(home, host, argv[1], account)
     elif argv[0] == 'umount':
@@ -845,7 +854,7 @@ def main(argv):
     else:
         fresh(home, host, argv[2], account)
         out = {'fresh': argv[2], 'note': 'Run prepare to adopt the current version.'}
-    print(json.dumps(out))
+    emit(json.dumps(out), sys.stdout)
     # A caller must not read "some games have no copy" as success.
     return 1 if out.get('failed') or out.get('no-space') or out.get('manifest-failed') else 0
 
@@ -854,5 +863,5 @@ if __name__ == '__main__':
     try:
         sys.exit(main(sys.argv[1:]))
     except (OSError, ValueError, KeyError) as error:
-        print(json.dumps({'status': 'failed', 'failed': [{'error': str(error)}]}))
+        emit(json.dumps({'status': 'failed', 'failed': [{'error': str(error)}]}), sys.stdout)
         sys.exit(1)

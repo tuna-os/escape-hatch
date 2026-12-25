@@ -796,7 +796,7 @@ class Overlay(unittest.TestCase):
                                 unmounter=lambda *a: calls.append('umount'), mounted=lambda *a: True)
         result, refused = self.second_run_during_a_copy(second)
         self.assertIsInstance(refused, ValueError)
-        self.assertIn('running', str(refused))
+        self.assertEqual(str(refused), overlay.BUSY)
         self.assertEqual(calls, [])
         self.assertEqual([g['id'] for g in result['copied']], [entry['id']])
         self.assertEqual(result['failed'], [])
@@ -828,8 +828,64 @@ class Overlay(unittest.TestCase):
                 shutil.rmtree(_root / 'native', ignore_errors=True)
                 result, refused = self.second_run_during_a_copy(command)
                 self.assertIsInstance(refused, ValueError)
-                self.assertIn('running', str(refused))
+                self.assertEqual(str(refused), overlay.BUSY)
                 self.assertEqual([g['id'] for g in result['copied']], [entry['id']])
+
+    def test_the_busy_lock_does_not_claim_that_a_copy_runs(self):
+        # Prepare and the boot mount take the same lock as a copy.
+        self.assertNotIn('copy', overlay.BUSY)
+
+    def broken_pipe(self):
+        """A stream as after the window was closed: nothing reads its pipe."""
+        read, write = os.pipe()
+        os.close(read)
+        stream = os.fdopen(write, 'w', buffering=1)
+
+        def close():
+            with contextlib.suppress(OSError):
+                stream.close()
+        self.addCleanup(close)
+        return stream
+
+    def test_copy_finishes_when_nothing_reads_its_messages(self):
+        self.movable()
+        self.writable()
+        hades = self.record['games'][0]
+        for title, target in (('Celeste', 'Celeste'), ('Braid', 'Braid')):
+            folder = self.host / 'Games' / target
+            folder.mkdir()
+            (folder / 'Hades.exe').write_bytes(b'MZ')
+            self.record['games'].append({**hades, 'title': title, 'path': str(folder)})
+        os.symlink('Hades.exe', self.host / 'Games/Braid/link')  # not copied: it is mounted again
+        (self.home / '.config/wootc/bridge-games.json').write_text(json.dumps(self.record))
+        changed, good, unmovable = [g['id'] for g in self.run_prepare()['games']]
+        (self.game / 'data.pak').write_bytes(b'patched by Windows')  # the first game cannot be mounted
+        with mock.patch.object(overlay.sys, 'stderr', self.broken_pipe()):
+            result = self.run_copy()
+        self.assertEqual([g['id'] for g in result['copied']], [good])
+        self.assertEqual([g['id'] for g in result['failed']], [changed, unmovable])
+        self.assertEqual(result['manifest-failed'], [])
+        root = self.home / '.local/share/wootc/games'
+        self.assertIn(str(root / good / 'native'), [g['gameFolder'] for g in self.manifest_entries()])
+        self.assertIn(str(root / unmovable / 'merged'), [target for _, target in self.mounts])
+
+    def test_a_command_returns_normally_when_nothing_reads_its_result(self):
+        account = mock.Mock(pw_dir=str(self.home))
+        empty = {key: [] for key in ('copied', 'skipped', 'no-space', 'failed', 'manifest-failed')}
+        with mock.patch.object(overlay.pwd, 'getpwnam', return_value=account), \
+                mock.patch.object(overlay.os, 'geteuid', return_value=0), \
+                mock.patch.object(overlay, 'copy', return_value=empty), \
+                mock.patch.object(overlay.sys, 'stdout', self.broken_pipe()):
+            self.assertEqual(overlay.main(['copy', 'ann']), 0)
+
+        spec = importlib.util.spec_from_file_location(
+            'games_adopt_for_pipe', Path(overlay.__file__).parent / 'wootc_games_adopt.py')
+        adopter = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(adopter)
+        with mock.patch.object(adopter.pwd, 'getpwnam', return_value=account), \
+                mock.patch.object(adopter, 'adopt', return_value={'entries': []}), \
+                mock.patch.object(adopter.overlay.sys, 'stdout', self.broken_pipe()):
+            self.assertEqual(adopter.main(['ann']), 0)
 
     def old_manifest(self):
         """A manifest entry that leads to merged/, as after Prepare."""
