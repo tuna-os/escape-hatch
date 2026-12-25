@@ -1281,6 +1281,7 @@ jobs:
           path: |
             /tmp/evidence/*/results.jsonl
             /tmp/evidence/*/stage1-boot.txt
+            /tmp/evidence/*/stage1-changed-file.txt
             /tmp/evidence/*/stage1-sha256.txt
             /tmp/evidence/*/stage1-serial.txt
             /tmp/evidence/*/stage1-linux.png
