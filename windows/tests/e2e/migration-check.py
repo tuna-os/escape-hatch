@@ -1087,6 +1087,54 @@ def drop_adopted_games(account, store, before):
     return []
 
 
+GO_NATIVE = "/var/usrlocal/bin/wootc-go-native"
+GAMES_BLOCK = "[block] adopted games not verified native"
+
+
+def go_native_gate():
+    """`wootc-go-native check`: its exit status, the lines of its adopted-games
+    gate, and the end of its output."""
+    result = run([GO_NATIVE, "check"], timeout=300)
+    blocks = [line for line in result.stdout.splitlines() if line.startswith(GAMES_BLOCK)]
+    return result.returncode, blocks, f"{result.stdout.strip()[-300:]} {result.stderr.strip()[-200:]}"
+
+
+def copy_game(title, account, store):
+    """Copy the adopted game to Linux with the command of the Copy to Linux
+    button, and return what is wrong with the removal gate before and after,
+    with the copy, and with the launcher entry."""
+    def read_entry():
+        with open(os.path.join(account.pw_dir, SIDELOAD), encoding="utf-8") as stream:
+            return judge_games_entry(json.load(stream), title)
+    entry, problems = as_user(account, read_entry)
+    if entry is None:
+        return problems
+    identifier = os.path.basename(os.path.dirname(entry["gameFolder"]))
+    code, blocks, output = go_native_gate()
+    if code == 0 or not any(f"({identifier})" in line for line in blocks):
+        problems.append(f"before the copy `wootc-go-native check` does not block on {identifier} "
+                        f"(exit {code}): {output}")
+    copied = run(["/var/usrlocal/bin/wootc-games-overlay", "copy", account.pw_name], timeout=300,
+                 env=dict(os.environ, WOOTC_HOST=HOST_VIEW))
+    if copied.returncode != 0:
+        return problems + [f"wootc-games-overlay copy exits {copied.returncode}: "
+                           f"{copied.stdout.strip()[-300:]} {copied.stderr.strip()[-200:]}"]
+    entry, wrong = as_user(account, read_entry)
+    problems += wrong
+    if entry is not None:
+        native = os.path.join(store, identifier, "native")
+        if os.path.realpath(entry["gameFolder"]) != native:
+            problems.append(f"after the copy the launcher entry leads to {entry['gameFolder']!r}, not to {native!r}")
+        elif entry["executable"]:
+            seen = as_user(account, observe_files, [entry["executable"]])[entry["executable"]]
+            if "error" in seen:
+                problems.append(f"the user cannot read {entry['executable']}: {seen['error']}")
+    code, blocks, output = go_native_gate()
+    if code != 0 or blocks:
+        problems.append(f"after the copy `wootc-go-native check` still blocks or fails (exit {code}): {output}")
+    return problems
+
+
 # The "Your Games" window. This check runs before a graphical login, so it does
 # not open the window: it runs the installed window's own engine as the user and
 # loads the libraries that the window needs.
@@ -1172,6 +1220,7 @@ def check_games(header, account):
     store = os.path.join(os.path.realpath(account.pw_dir), GAMES_STORE)
     before = set(os.listdir(store)) if os.path.isdir(store) else set()
     problems, remount = [], ["not run: the adoption gave no game folder that works"]
+    copy = list(remount)
     try:
         problems += adopt_game(title, game["path"], account, store)
         if not problems:
@@ -1179,6 +1228,10 @@ def check_games(header, account):
                 remount = remount_games(store)
             except (OSError, RuntimeError, subprocess.SubprocessError) as error:
                 remount = [f"{type(error).__name__}: {error}"]
+            try:
+                copy = copy_game(title, account, store)
+            except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+                copy = [f"{type(error).__name__}: {error}"]
     except (OSError, RuntimeError, subprocess.SubprocessError) as error:
         problems.append(f"{type(error).__name__}: {error}")
     finally:
@@ -1192,6 +1245,9 @@ def check_games(header, account):
     emit("FAIL" if remount else "PASS", "games-remount",
          "; ".join(remount) or f"a stop of {GAMES_UNIT} released the overlay of {title!r} and a start mounted it "
          "again; this simulates the boot step, it is not a reboot")
+    emit("FAIL" if copy else "PASS", "games-copy",
+         "; ".join(copy) or f"`wootc-go-native check` blocked while {title!r} had no native copy; the copy moved its "
+         "launcher entry to native/, and the check then passed")
 
 
 # ── browsers ────────────────────────────────────────────────────────────────
