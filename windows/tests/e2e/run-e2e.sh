@@ -6227,7 +6227,7 @@ if [ "${RUN_PHASE3:-false}" = true ]; then
 
 else
     # Before anything restarts Linux again: this boot's command line.
-    if [ "$STAGE1" = true ]; then stage1_linux_check; fi
+    if [ "$STAGE1" = true ]; then stage1_linux_check; vm_screendump stage1-linux; fi
     # The user step for kernel lockdown (#735). It restarts Linux once more, so
     # it comes after every check of the first boot, also when one of them failed.
     if [ "${WOOTC_E2E_ANTICHEAT:-0}" = 1 ]; then
@@ -6291,7 +6291,7 @@ else
     fi
     product_pass windows-return "One-shot Phase 2 boot consumed; Windows returned successfully"
     migration_check_windows_intact
-    if [ "$STAGE1" = true ]; then stage1_windows_check; fi
+    if [ "$STAGE1" = true ]; then stage1_windows_check; vm_screendump stage1-windows; fi
     # The product's own evidence of the Phase-2 boot, read back from the
     # Windows volume (#332). An extra assertion beside the North Star file:
     # the user-data proof above stays the harness's own observation.

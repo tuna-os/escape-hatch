@@ -1279,6 +1279,27 @@ jobs:
           retention-days: 90
           if-no-files-found: warn
 
+      # The small records and captures of the startup stage run (ADR 0007, #715),
+      # apart from the very large evidence artifact, so that a person can open
+      # them. The ESP menus are written outside the run's folder.
+      - name: Upload the small startup stage records
+        if: always() && inputs.stage1 && steps.safe_logs.outcome == 'success'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: stage1-records-${{ inputs.case_name || 'run' }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            /tmp/evidence/*/results.jsonl
+            /tmp/evidence/*/stage1-boot.txt
+            /tmp/evidence/*/stage1-sha256.txt
+            /tmp/evidence/*/stage1-serial.txt
+            /tmp/evidence/*/stage1-linux.png
+            /tmp/evidence/*/stage1-linux.ppm
+            /tmp/evidence/*/stage1-windows.png
+            /tmp/evidence/*/stage1-windows.ppm
+            /tmp/evidence/stage1-esp-*-grub.cfg
+          retention-days: 90
+          if-no-files-found: warn
+
       # The MSIX checklist results (#792), apart from the very large evidence
       # artifact. The installed version is only a line of the console log.
       - name: Record the MSIX package version
