@@ -1,7 +1,12 @@
 # shellcheck shell=bash
 # Source-only: WOOTC_E2E_STAGE1=1, the Phase 2 boot through the small startup
-# stage of ADR 0007 (#715). UNPROVEN: run 51779015340 on main finished with
-# success, but its records and pictures were not opened.
+# stage of ADR 0007 (#715). PROVEN by run 51799757566 on main: Linux booted
+# through the stage on the 512 MiB ESP with Secure Boot on, and Windows
+# returned with C: not dirty. Opened: results.jsonl (stage1-boot passed), the
+# command line, the stage's serial line, the Bluefin desktop and a Windows
+# sign-in screen (expired password). No ESP grub.cfg was in the artifact.
+# NOT RUN: a changed or missing file, peak memory, CPU microcode, Phase 1
+# through the stage, a 200 MiB ESP, uninstall.
 #
 # The run extracts stage1-initramfs.img from the deployer build, stages it in
 # C:\wootc\install and gives the deployer its SHA-256 in

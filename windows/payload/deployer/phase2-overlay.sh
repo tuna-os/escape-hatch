@@ -450,7 +450,8 @@ build_phase2_initrd() {
 }
 
 # ── Test-only delivery of the small startup stage (ADR 0007, slice (b2)) ───
-# UNPROVEN: nothing has booted it, and it is not offered to users.
+# Test only, not offered to users. Run 51799757566 proves a delivery that
+# succeeds and boots; the failure and rollback paths are UNPROVEN.
 
 # deliver_stage1_image <esp> <source> <sha256>: put the stage image on the ESP
 # and check the copy there. Call it inside an open ESP staging: from the first
