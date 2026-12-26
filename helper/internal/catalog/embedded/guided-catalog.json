@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "kind": "guided-image-catalog",
   "catalogId": "stock",
-  "generatedAt": "2026-12-16T01:32:44Z",
-  "snapshotDigest": "sha256:f88769b599fb07b72f17198a82e73e0ba938af59e1a76c659ddff6c8a9fa6503",
+  "generatedAt": "2026-12-26T16:41:07Z",
+  "snapshotDigest": "sha256:90821aa9231ea5660c721b163f58959b9f8547c58b7583712b04800f5e06db61",
   "leaves": [
     {
       "id": "albacore:base-hwe:linux/amd64",
@@ -3156,6 +3156,31 @@
       "notices": []
     },
     {
+      "id": "marlin:cosmic:linux/arm64",
+      "source": {
+        "kind": "target",
+        "targetKey": "marlin:cosmic:linux/arm64"
+      },
+      "facets": {
+        "base": [
+          "marlin"
+        ],
+        "desktop": [
+          "cosmic"
+        ],
+        "hardware": [
+          "generic"
+        ],
+        "platform": [
+          "linux/arm64"
+        ],
+        "edition": [
+          "standard"
+        ]
+      },
+      "notices": []
+    },
+    {
       "id": "marlin:gnome-cachyos:linux/amd64",
       "source": {
         "kind": "target",
@@ -3331,6 +3356,31 @@
       "notices": []
     },
     {
+      "id": "marlin:kde:linux/arm64",
+      "source": {
+        "kind": "target",
+        "targetKey": "marlin:kde:linux/arm64"
+      },
+      "facets": {
+        "base": [
+          "marlin"
+        ],
+        "desktop": [
+          "kde"
+        ],
+        "hardware": [
+          "generic"
+        ],
+        "platform": [
+          "linux/arm64"
+        ],
+        "edition": [
+          "standard"
+        ]
+      },
+      "notices": []
+    },
+    {
       "id": "marlin:niri-cachyos:linux/amd64",
       "source": {
         "kind": "target",
@@ -3406,6 +3456,31 @@
       "notices": []
     },
     {
+      "id": "marlin:niri:linux/arm64",
+      "source": {
+        "kind": "target",
+        "targetKey": "marlin:niri:linux/arm64"
+      },
+      "facets": {
+        "base": [
+          "marlin"
+        ],
+        "desktop": [
+          "niri"
+        ],
+        "hardware": [
+          "generic"
+        ],
+        "platform": [
+          "linux/arm64"
+        ],
+        "edition": [
+          "standard"
+        ]
+      },
+      "notices": []
+    },
+    {
       "id": "marlin:pantheon:linux/amd64",
       "source": {
         "kind": "target",
@@ -3448,6 +3523,31 @@
         ],
         "platform": [
           "linux/amd64"
+        ],
+        "edition": [
+          "standard"
+        ]
+      },
+      "notices": []
+    },
+    {
+      "id": "marlin:tuna:linux/arm64",
+      "source": {
+        "kind": "target",
+        "targetKey": "marlin:tuna:linux/arm64"
+      },
+      "facets": {
+        "base": [
+          "marlin"
+        ],
+        "desktop": [
+          "tuna"
+        ],
+        "hardware": [
+          "generic"
+        ],
+        "platform": [
+          "linux/arm64"
         ],
         "edition": [
           "standard"
@@ -3523,6 +3623,31 @@
         ],
         "platform": [
           "linux/amd64"
+        ],
+        "edition": [
+          "standard"
+        ]
+      },
+      "notices": []
+    },
+    {
+      "id": "marlin:xfce:linux/arm64",
+      "source": {
+        "kind": "target",
+        "targetKey": "marlin:xfce:linux/arm64"
+      },
+      "facets": {
+        "base": [
+          "marlin"
+        ],
+        "desktop": [
+          "xfce"
+        ],
+        "hardware": [
+          "generic"
+        ],
+        "platform": [
+          "linux/arm64"
         ],
         "edition": [
           "standard"
@@ -3798,31 +3923,6 @@
         ],
         "platform": [
           "linux/amd64"
-        ],
-        "edition": [
-          "standard"
-        ]
-      },
-      "notices": []
-    },
-    {
-      "id": "sailfin:tuna:linux/arm64",
-      "source": {
-        "kind": "target",
-        "targetKey": "sailfin:tuna:linux/arm64"
-      },
-      "facets": {
-        "base": [
-          "sailfin"
-        ],
-        "desktop": [
-          "tuna"
-        ],
-        "hardware": [
-          "generic"
-        ],
-        "platform": [
-          "linux/arm64"
         ],
         "edition": [
           "standard"
@@ -4548,6 +4648,31 @@
         ],
         "platform": [
           "linux/arm64"
+        ],
+        "edition": [
+          "standard"
+        ]
+      },
+      "notices": []
+    },
+    {
+      "id": "stingray:cosmic:linux/amd64",
+      "source": {
+        "kind": "target",
+        "targetKey": "stingray:cosmic:linux/amd64"
+      },
+      "facets": {
+        "base": [
+          "stingray"
+        ],
+        "desktop": [
+          "cosmic"
+        ],
+        "hardware": [
+          "generic"
+        ],
+        "platform": [
+          "linux/amd64"
         ],
         "edition": [
           "standard"
