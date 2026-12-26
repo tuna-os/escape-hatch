@@ -218,7 +218,7 @@ jobs:
       - uses: actions/setup-python@v7.1.0
         with:
           python-version: "3.15"
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: 26
       # The justfile/recipe/cleanup contract tests drive the real `just`;
@@ -244,7 +244,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: 26
       - name: install just
@@ -653,7 +653,7 @@ jobs:
           name: engine
           path: iso-builder/app/public/
 
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: 26
           cache: "npm"
@@ -841,7 +841,7 @@ jobs:
           name: engine
           path: iso-builder/app/public/
 
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@v7.2.0
         timeout-minutes: 5
         with:
           node-version: 26
@@ -1151,7 +1151,7 @@ jobs:
           name: engine
           path: iso-builder/app/public/
 
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@v7.2.0
         if: needs.full-gpu-build.result != 'success'
         timeout-minutes: 5
         with:
@@ -1667,7 +1667,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: 26
       - name: report clones touching this change
@@ -1704,7 +1704,7 @@ jobs:
       # wrangler comes from the committed lockfiles, never from a version
       # range resolved at deploy time. The installs run without the Cloudflare
       # credentials; only the two deploy steps get them.
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@v7.2.0
         timeout-minutes: 3
         with:
           node-version: 26
