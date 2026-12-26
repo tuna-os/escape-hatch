@@ -25,7 +25,7 @@
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
   IgnorableNamespaces="uap rescap">
   <Identity Name="EscapeHatch.EscapeHatch"
-            Publisher="CN=00398F6B-4DAD-4526-90A6-2903E9F842C0"
+            Publisher="CN=4EFAE3FA-9E71-49F1-9D25-DF5E3F9F1B37"
             Version="0.0.0.0"
             ProcessorArchitecture="x64" />
   <Properties>
