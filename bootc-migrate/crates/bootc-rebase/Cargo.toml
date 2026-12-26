@@ -19,7 +19,7 @@ tempfile.workspace = true
 ratatui.workspace = true
 crossterm.workspace = true
 # Remove the scan's scratch files on SIGTERM. crossterm already pulls it in.
-signal-hook = "0.3"
+signal-hook = "0.4"
 
 [lints]
 workspace = true
