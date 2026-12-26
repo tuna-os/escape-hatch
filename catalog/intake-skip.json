@@ -46,6 +46,11 @@
       "evidence": "https://github.com/tuna-os/escape-hatch/actions/runs/51808108555",
       "recheck": "2027-03-25"
     },
+    "tuna-os/icefish-kde": {
+      "reason": "The probe found no kernel at /usr/lib/modules/*/vmlinuz in the image, so it rejects the image as not-offerable.",
+      "evidence": "https://github.com/tuna-os/escape-hatch/actions/runs/51963422913",
+      "recheck": "2027-03-26"
+    },
     "tuna-os/brussels": {
       "reason": "The kernel is unsigned, so Secure Boot refuses it.",
       "evidence": "https://github.com/tuna-os/escape-hatch/actions/runs/51808108555",
