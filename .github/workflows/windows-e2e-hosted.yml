@@ -1228,7 +1228,9 @@ jobs:
 
       # Small, so that the lane's evidence can be read without the whole run's
       # artifact. Only the files that the harness redacted (engine-install.sh):
-      # the snapshots and the guest's other records are not.
+      # the snapshots and the guest's other records are not. The four pictures
+      # of the VM screen are PNG, or PPM on a host without ffmpeg; the harness
+      # fails the run when one is missing (engine_install_picture).
       - name: Upload engine-install evidence
         if: always() && inputs.engine_install && steps.safe_logs.outcome == 'success'
         uses: actions/upload-artifact@v7.0.2
@@ -1240,9 +1242,10 @@ jobs:
             /tmp/evidence/*/engine-install/*.timeout.txt
             /tmp/evidence/*/engine-install/install.state.json
             /tmp/evidence/*/engine-install-*.png
+            /tmp/evidence/*/engine-install-*.ppm
             /tmp/evidence/run-e2e.current
           retention-days: 14
-          if-no-files-found: warn
+          if-no-files-found: error
 
       # Its own artifact, kept as long as the native proof: the catalog's
       # Bazzite evidence link points at the run that holds it (#112).

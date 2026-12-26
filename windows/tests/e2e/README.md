@@ -272,9 +272,10 @@ shows and on what basis. Run 51677024199 (2026-12-25, `f26f90a2`) also
 succeeded; its commit includes the later way to install a composefs image from
 the bundle (`7887b4be`).
 
-The lane keeps `engine-install-*.png` pictures (after each refusal, after the
-install, at the first Linux start) in the artifact
-`engine-install-<case>-<run id>-<attempt>`. The next scheduled run, on
+The lane keeps four pictures, `engine-install-*.png` (`.ppm` without ffmpeg),
+after each refusal, after the install and at the first Linux start, in the
+artifact `engine-install-<case>-<run id>-<attempt>`. A missing picture makes the
+run red (`engine_install_picture`). The next scheduled run, on
 2027-01-02, is the one whose pictures can prove the lane.
 
 ## 200 MiB EFI partition (#715)

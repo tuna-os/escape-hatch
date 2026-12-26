@@ -6058,7 +6058,7 @@ FIRSTBOOT_RECORD_FILE="$ARTIFACT_DIR/installed-linux-boot-check.json"
 if qga_call exec /usr/bin/python3 -c "$(cat "$SCRIPT_DIR/lib/firstboot_record_check.py")" \
     > "$FIRSTBOOT_RECORD_FILE" 2> "$ARTIFACT_DIR/installed-linux-boot-check.stderr"; then
     pass "Installed Linux first-boot record matches this boot, disk, image, ESP and bridge"
-    if [ "$ENGINE_INSTALL" = true ]; then vm_screendump engine-install-first-linux-start; fi
+    if [ "$ENGINE_INSTALL" = true ]; then engine_install_picture engine-install-first-linux-start; fi
     # A first boot that the image stopped too early is measured one boot later
     # (#733): the check says which boot the record must name.
     P2_FIRST_BOOT_ID=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["firstBootId"])' \

@@ -31,11 +31,16 @@ OTHER = 'tuna-os/bst-image-template'
 PASSWORD = 'wootc-e2e-pass'
 RESULTS = [
     'engine-install-package',
+    'engine-install-other-signer-refused-picture',
     'engine-install-other-signer', 'engine-install-other-signer-unchanged',
+    'engine-install-unsigned-refused-picture',
     'engine-install-unsigned', 'engine-install-unsigned-unchanged',
-    'engine-install-armed', 'engine-install-bundle',
+    'engine-install-armed', 'engine-install-installed-picture', 'engine-install-bundle',
     'engine-install-require-bundle', 'engine-install-one-shot',
 ]
+# The fourth picture is taken by run-e2e.sh, at the first Linux start.
+PICTURES = [r for r in RESULTS if r.endswith('-picture')] + ['engine-install-first-linux-start-picture']
+REQUIRED = RESULTS + ['engine-install-first-linux-start-picture']
 
 
 def clean_env(**extra):
@@ -78,6 +83,16 @@ NATIVE_BRAND=wootc; NATIVE_INSTALLER=inno; NATIVE_UNELEVATED=1; GUI_FRONTEND=nat
 step() { echo "STEP $*"; }; info() { echo "INFO $*"; }; pass() { echo "PASS $*"; }; warn() { echo "WARN $*"; }
 fail() { echo "FAIL $*"; }; infra_fail() { echo "INFRA_FAIL $*"; }; product_fail() { echo "PRODUCT_FAIL $*"; }
 product_pass() { echo "PRODUCT_PASS $1"; }
+# What vm_screendump leaves: a PNG, a PPM (no ffmpeg), or nothing (it never fails).
+vm_screendump() {
+    case "${PICTURE:-png}" in
+        png) printf '\211PNG\r\n\032\nx' > "$ARTIFACT_DIR/$1.png" ;;
+        ppm) printf 'P6\n1 1\n255\nabc' > "$ARTIFACT_DIR/$1.ppm" ;;
+        torn) : > "$ARTIFACT_DIR/$1.png" ;;
+        text) echo not a picture > "$ARTIFACT_DIR/$1.png" ;;
+    esac
+    return 0
+}
 deadline_in() { echo $(( $(date +%s) + $1 )); }; past_deadline() { [ "$(date +%s)" -ge "$1" ]; }
 sleep() { :; }
 wootc_redact_fixture_password() { printf '%s' "$1"; }
@@ -454,6 +469,46 @@ class StagedTests(LibTestCase):
         self.assertEqual(self.check('one-shot', good.replace(f'entry={guid}', 'entry=')), 3)
 
 
+class PictureTests(LibTestCase):
+    """engine_install_picture: the run says whether the capture exists."""
+
+    def picture(self, kind):
+        result = self.bash('engine_install_picture engine-install-installed', PICTURE=kind)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result.stdout
+
+    def test_a_png_or_the_ppm_fallback_is_a_result(self):
+        for kind in ('png', 'ppm'):
+            with self.subTest(kind=kind):
+                out = self.picture(kind)
+                self.assertEqual(out.count('PRODUCT_PASS engine-install-installed-picture'), 1, out)
+                self.assertNotIn('FAIL', out.replace('PRODUCT_PASS', ''))
+
+    def test_no_picture_an_empty_file_or_another_format_is_a_failure(self):
+        for kind in ('none', 'torn', 'text'):
+            with self.subTest(kind=kind):
+                out = self.picture(kind)
+                self.assertRegex(out, r'(?m)^INFRA_FAIL .*engine-install-installed')
+                self.assertNotIn('PRODUCT_PASS', out)
+
+    def test_every_picture_is_a_required_and_known_result(self):
+        result = self.bash('echo "$ENGINE_INSTALL_RESULTS"')
+        required = result.stdout.strip().split(',')
+        for name in PICTURES:
+            self.assertIn(name, required)
+        sys.path.insert(0, str(E2E / 'lib'))
+        try:
+            import results
+        finally:
+            sys.path.remove(str(E2E / 'lib'))
+        self.assertTrue(set(required) <= results.OPTIONAL, set(required) - results.OPTIONAL)
+
+    def test_the_runner_takes_the_picture_of_the_first_linux_start(self):
+        source = RUNNER.read_text()
+        self.assertIn('engine_install_picture engine-install-first-linux-start', source)
+        self.assertNotIn('vm_screendump engine-install-', source)
+
+
 class LaneTests(LibTestCase):
     """engine_install_arm against a stub guest: the order and the verdicts."""
     GUEST = r'''
@@ -809,7 +864,8 @@ class RequiredResultTests(unittest.TestCase):
         return run
 
     def test_the_lane_requires_each_result_and_no_shell_result(self):
-        self.assertEqual(self.required()('true'), RESULTS)
+        self.assertEqual(sorted(self.required()('true')),
+                         sorted(REQUIRED))
 
     def test_the_gui_lane_requires_what_it_did_before(self):
         self.assertEqual(self.required()('false'),
@@ -818,15 +874,15 @@ class RequiredResultTests(unittest.TestCase):
     def test_a_run_that_skips_one_is_red(self):
         backend = E2E / 'lib/results.py'
         core = ['deployed', 'linux-root', 'linux-proof', 'user-data', 'windows-return', 'healthy']
-        for skipped in [None, *RESULTS]:
+        for skipped in [None, *REQUIRED]:
             with tempfile.TemporaryDirectory() as tmp:
                 ledger, legacy = Path(tmp) / 'l', Path(tmp) / 'legacy'
                 legacy.write_text('')
 
                 def call(*args):
                     return subprocess.run(['python3', str(backend), *args], text=True, capture_output=True)
-                self.assertEqual(call('init', str(ledger), 'r', '--required', ','.join(RESULTS)).returncode, 0)
-                for name in core + RESULTS:
+                self.assertEqual(call('init', str(ledger), 'r', '--required', ','.join(REQUIRED)).returncode, 0)
+                for name in core + REQUIRED:
                     if name != skipped:
                         call('record', str(ledger), 'r', '--kind', 'assertion', '--domain', 'product', '--assertion', name)
                 done = call('finish', str(ledger), 'r', '--legacy', str(legacy))
@@ -880,7 +936,10 @@ class WorkflowTests(unittest.TestCase):
         paths = re.findall(r'^ +(/tmp/evidence/\S+)$', step, re.M)
         self.assertEqual(sorted(paths), sorted(
             ['/tmp/evidence/run-e2e.current'] + [f'/tmp/evidence/*/engine-install/{n}'
-             for n in ('*.out', '*.err', '*.timeout.txt', 'install.state.json')]))
+             for n in ('*.out', '*.err', '*.timeout.txt', 'install.state.json')]
+            + [f'/tmp/evidence/*/engine-install-*.{n}' for n in ('png', 'ppm')]))
+        # A lane that kept nothing must not look like a green upload.
+        self.assertIn('if-no-files-found: error', step)
 
     def test_the_input_is_off_by_default(self):
         for name, text in (('hosted', self.HOSTED), ('nightly', self.NIGHTLY)):

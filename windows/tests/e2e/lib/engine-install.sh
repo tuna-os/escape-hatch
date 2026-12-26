@@ -28,6 +28,9 @@ ENGINE_INSTALL_RESULTS+=,engine-install-other-signer,engine-install-other-signer
 ENGINE_INSTALL_RESULTS+=,engine-install-unsigned,engine-install-unsigned-unchanged
 ENGINE_INSTALL_RESULTS+=,engine-install-armed,engine-install-bundle
 ENGINE_INSTALL_RESULTS+=,engine-install-require-bundle,engine-install-one-shot
+# One for each picture of the VM screen (engine_install_picture).
+ENGINE_INSTALL_RESULTS+=,engine-install-other-signer-refused-picture,engine-install-unsigned-refused-picture
+ENGINE_INSTALL_RESULTS+=,engine-install-installed-picture,engine-install-first-linux-start-picture
 # SYSTEM and Administrators only: the batch files hold the account's password.
 ENGINE_INSTALL_GUEST='C:\ProgramData\wootc-e2e-engine'
 ENGINE_INSTALL_CHECK_BUDGET="${ENGINE_INSTALL_CHECK_BUDGET:-600}"
@@ -393,6 +396,27 @@ engine_install_check() { # <assertion> <what holds> <check arg>...
     engine_install_record "$rc" "$out" "$assertion" "$what"
 }
 
+# A picture of the VM screen for the lane's small artifact. vm_screendump never
+# fails a run, so this says whether the capture exists: a PNG, or the PPM that
+# vm_screendump leaves when this host has no ffmpeg, with the header of its
+# format. A run without it is red (<name>-picture is in ENGINE_INSTALL_RESULTS).
+# It does not stop the lane. It does not say that anyone has opened the picture.
+engine_install_picture() { # <name>
+    local name="$1" file head
+    vm_screendump "$name"
+    for file in "$ARTIFACT_DIR/$name.png" "$ARTIFACT_DIR/$name.ppm"; do
+        [ -s "$file" ] || continue
+        head=$(head -c 8 "$file" | od -An -tx1 | tr -d ' \n')
+        case "$file:$head" in
+            *.png:89504e470d0a1a0a | *.ppm:5036*)
+                product_pass "$name-picture" "Engine install: the picture $(basename "$file") of the VM screen was captured"
+                return 0 ;;
+        esac
+    done
+    infra_fail "Engine install: no picture of the VM screen was captured as $name.png or $name.ppm"
+    return 0
+}
+
 # One refusal: install <image> with <signer>, ask the helper for the same
 # pair, and compare the PC with a snapshot from just before. Exit 4 of the
 # check (no verdict) repeats both commands; exit 3 (wrong) never does. The two
@@ -421,7 +445,7 @@ engine_install_refusal() { # <reason> <image> <signer>
         sleep "$ENGINE_INSTALL_RETRY_PAUSE"
     done
     engine_install_snapshot "$dir/$reason.after"
-    vm_screendump "engine-install-$reason-refused"
+    engine_install_picture "engine-install-$reason-refused"
     engine_install_record "$rc" "$out" "engine-install-$reason" \
         "wootc-engine.exe install refused $image for signer $signer" || return 1
     engine_install_check "engine-install-$reason-unchanged" \
@@ -513,7 +537,7 @@ if (-not (Test-Path -LiteralPath C:\wootc\state.json)) { Write-Output "state-rem
         return 1
     fi
     product_pass engine-install-armed "wootc-engine.exe install of $IMAGE_REF exited 0 with the default signer"
-    vm_screendump engine-install-installed
+    engine_install_picture engine-install-installed
     engine_install_staged_evidence "$dir"
     engine_install_check engine-install-bundle "bundle.json names the image, its digest and its signer" \
         bundle "$dir/bundle.json" "$IMAGE_REF" "$ENGINE_INSTALL_OWNER" || failed=1

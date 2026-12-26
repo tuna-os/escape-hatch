@@ -189,4 +189,8 @@ The same artifact holds a few pictures of the VM screen, named
 `engine-install-other-signer-refused.png`, `engine-install-unsigned-refused.png`,
 `engine-install-installed.png` (the install has ended, before the restart) and
 `engine-install-first-linux-start.png` (after the first-start check passed).
-A picture counts as evidence only when a person has opened it.
+A host without ffmpeg keeps a `.ppm` file instead of the `.png`. The run is red
+when one of the four is missing or is not a picture, and the upload step fails
+when it finds no file. A green run therefore means that the four files were
+captured and uploaded. It does not mean that they show the right screen: a
+picture counts as evidence only when a person has opened it.
