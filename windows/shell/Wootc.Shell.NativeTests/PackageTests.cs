@@ -10,26 +10,26 @@ namespace Wootc.Shell.NativeTests;
 
 public sealed class PackageTests
 {
-    private const string StorePackage = @"C:\Program Files\WindowsApps\EscapeHatch.EscapeHatch_0.0.1.0_x64__jj7yhavnm4tr8";
+    private const string StorePackage = @"C:\Program Files\WindowsApps\EscapeHatch.EscapeHatch_0.0.1.0_x64__fjygz19jrdjsa";
     private const string OtherPackage = @"C:\Program Files\wootc Native\tunaos\bundle";
 
     // The same cases as app/native_package_store_test.go: the engine and the
     // shell must agree about every folder.
     [Theory]
     [InlineData(StorePackage, "C:", true)]
-    [InlineData(@"c:\PROGRAM FILES\windowsapps\escapehatch.escapehatch_0.0.1.0_x64__JJ7YHAVNM4TR8", "C:", true)]
-    [InlineData(@"D:\Program Files\WindowsApps\EscapeHatch.EscapeHatch_0.0.1.0_x64__jj7yhavnm4tr8", "D:", true)]
-    [InlineData(@"D:\Program Files\WindowsApps\EscapeHatch.EscapeHatch_0.0.1.0_x64__jj7yhavnm4tr8", "C:", false)]
-    [InlineData(@"\Program Files\WindowsApps\EscapeHatch.EscapeHatch_0.0.1.0_x64__jj7yhavnm4tr8", "", false)]
+    [InlineData(@"c:\PROGRAM FILES\windowsapps\escapehatch.escapehatch_0.0.1.0_x64__FJYGZ19JRDJSA", "C:", true)]
+    [InlineData(@"D:\Program Files\WindowsApps\EscapeHatch.EscapeHatch_0.0.1.0_x64__fjygz19jrdjsa", "D:", true)]
+    [InlineData(@"D:\Program Files\WindowsApps\EscapeHatch.EscapeHatch_0.0.1.0_x64__fjygz19jrdjsa", "C:", false)]
+    [InlineData(@"\Program Files\WindowsApps\EscapeHatch.EscapeHatch_0.0.1.0_x64__fjygz19jrdjsa", "", false)]
     [InlineData(StorePackage + @"\Assets", "C:", false)]
-    [InlineData(@"C:\Program Files\WindowsApps\x\EscapeHatch.EscapeHatch_0.0.1.0_x64__jj7yhavnm4tr8", "C:", false)]
+    [InlineData(@"C:\Program Files\WindowsApps\x\EscapeHatch.EscapeHatch_0.0.1.0_x64__fjygz19jrdjsa", "C:", false)]
     [InlineData(@"C:\Program Files\WindowsApps", "C:", false)]
-    [InlineData(@"C:\ProgramData\EscapeHatch.EscapeHatch_0.0.1.0_x64__jj7yhavnm4tr8", "C:", false)]
-    [InlineData(@"C:\Program Files\WindowsApps2\EscapeHatch.EscapeHatch_0.0.1.0_x64__jj7yhavnm4tr8", "C:", false)]
+    [InlineData(@"C:\ProgramData\EscapeHatch.EscapeHatch_0.0.1.0_x64__fjygz19jrdjsa", "C:", false)]
+    [InlineData(@"C:\Program Files\WindowsApps2\EscapeHatch.EscapeHatch_0.0.1.0_x64__fjygz19jrdjsa", "C:", false)]
     [InlineData(@"C:\Program Files\WindowsApps\EscapeHatch.EscapeHatch_0.0.1.0_x64__aaaaaaaaaaaaa", "C:", false)]
-    [InlineData(@"C:\Program Files\WindowsApps\Other.App_0.0.1.0_x64__jj7yhavnm4tr8", "C:", false)]
-    [InlineData(@"C:\Program Files\WindowsApps\EscapeHatch.EscapeHatch__jj7yhavnm4tr8", "C:", false)]
-    [InlineData("C:\\Program File\u017f\\WindowsApps\\EscapeHatch.EscapeHatch_0.0.1.0_x64__jj7yhavnm4tr8", "C:", false)]
+    [InlineData(@"C:\Program Files\WindowsApps\Other.App_0.0.1.0_x64__fjygz19jrdjsa", "C:", false)]
+    [InlineData(@"C:\Program Files\WindowsApps\EscapeHatch.EscapeHatch__fjygz19jrdjsa", "C:", false)]
+    [InlineData("C:\\Program File\u017f\\WindowsApps\\EscapeHatch.EscapeHatch_0.0.1.0_x64__fjygz19jrdjsa", "C:", false)]
     public void StorePackageDirectoryIsExact(string directory, string drive, bool expected) =>
         Assert.Equal(expected, ProtectedPackage.IsStorePackageDirectory(directory, drive));
 
@@ -65,12 +65,12 @@ public sealed class PackageTests
 
     // A conditional allow rule counts as if its condition were always true.
     [Theory]
-    [InlineData("(XA;;0x1200a9;;;BU;(WIN://SYSAPPID Contains \"ESCAPEHATCH.ESCAPEHATCH_JJ7YHAVNM4TR8\"))", true)]
-    [InlineData("(XA;;FA;;;BA;(WIN://SYSAPPID Contains \"ESCAPEHATCH.ESCAPEHATCH_JJ7YHAVNM4TR8\"))", true)]
-    [InlineData("(XA;;FW;;;BU;(WIN://SYSAPPID Contains \"ESCAPEHATCH.ESCAPEHATCH_JJ7YHAVNM4TR8\"))", false)]
-    [InlineData("(XA;;SD;;;BU;(WIN://SYSAPPID Contains \"ESCAPEHATCH.ESCAPEHATCH_JJ7YHAVNM4TR8\"))", false)]
-    [InlineData("(XA;OICIIO;FW;;;BU;(WIN://SYSAPPID Contains \"ESCAPEHATCH.ESCAPEHATCH_JJ7YHAVNM4TR8\"))", false)]
-    [InlineData("(XD;;FW;;;BU;(WIN://SYSAPPID Contains \"ESCAPEHATCH.ESCAPEHATCH_JJ7YHAVNM4TR8\"))", false)]
+    [InlineData("(XA;;0x1200a9;;;BU;(WIN://SYSAPPID Contains \"ESCAPEHATCH.ESCAPEHATCH_FJYGZ19JRDJSA\"))", true)]
+    [InlineData("(XA;;FA;;;BA;(WIN://SYSAPPID Contains \"ESCAPEHATCH.ESCAPEHATCH_FJYGZ19JRDJSA\"))", true)]
+    [InlineData("(XA;;FW;;;BU;(WIN://SYSAPPID Contains \"ESCAPEHATCH.ESCAPEHATCH_FJYGZ19JRDJSA\"))", false)]
+    [InlineData("(XA;;SD;;;BU;(WIN://SYSAPPID Contains \"ESCAPEHATCH.ESCAPEHATCH_FJYGZ19JRDJSA\"))", false)]
+    [InlineData("(XA;OICIIO;FW;;;BU;(WIN://SYSAPPID Contains \"ESCAPEHATCH.ESCAPEHATCH_FJYGZ19JRDJSA\"))", false)]
+    [InlineData("(XD;;FW;;;BU;(WIN://SYSAPPID Contains \"ESCAPEHATCH.ESCAPEHATCH_FJYGZ19JRDJSA\"))", false)]
     [InlineData("(OA;;0x1200a9;00000000-0000-0000-0000-000000000001;;BU)", false)]
     public void ConditionalRulesAreAcceptedOnlyReadOnlyAndOnlyForTheStorePackage(string rule, bool accepted)
     {

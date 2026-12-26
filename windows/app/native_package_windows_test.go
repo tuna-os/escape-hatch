@@ -15,7 +15,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-const conditionalRead = `(XA;;0x1200a9;;;BU;(WIN://SYSAPPID Contains "ESCAPEHATCH.ESCAPEHATCH_JJ7YHAVNM4TR8"))`
+const conditionalRead = `(XA;;0x1200a9;;;BU;(WIN://SYSAPPID Contains "ESCAPEHATCH.ESCAPEHATCH_FJYGZ19JRDJSA"))`
 
 // A conditional allow rule counts as if its condition were always true, and
 // only for the installed Store package. Installer state never accepts one.
@@ -26,12 +26,12 @@ func TestConditionalPackageRules(t *testing.T) {
 		accept     bool
 	}{
 		{"read", base + conditionalRead, true},
-		{"trusted write", base + `(XA;;FA;;;BA;(WIN://SYSAPPID Contains "ESCAPEHATCH.ESCAPEHATCH_JJ7YHAVNM4TR8"))`, true},
-		{"write", base + `(XA;;FW;;;BU;(WIN://SYSAPPID Contains "ESCAPEHATCH.ESCAPEHATCH_JJ7YHAVNM4TR8"))`, false},
-		{"delete", base + `(XA;;SD;;;BU;(WIN://SYSAPPID Contains "ESCAPEHATCH.ESCAPEHATCH_JJ7YHAVNM4TR8"))`, false},
-		{"inherited write", base + `(XA;OICIIO;FW;;;BU;(WIN://SYSAPPID Contains "ESCAPEHATCH.ESCAPEHATCH_JJ7YHAVNM4TR8"))`, false},
+		{"trusted write", base + `(XA;;FA;;;BA;(WIN://SYSAPPID Contains "ESCAPEHATCH.ESCAPEHATCH_FJYGZ19JRDJSA"))`, true},
+		{"write", base + `(XA;;FW;;;BU;(WIN://SYSAPPID Contains "ESCAPEHATCH.ESCAPEHATCH_FJYGZ19JRDJSA"))`, false},
+		{"delete", base + `(XA;;SD;;;BU;(WIN://SYSAPPID Contains "ESCAPEHATCH.ESCAPEHATCH_FJYGZ19JRDJSA"))`, false},
+		{"inherited write", base + `(XA;OICIIO;FW;;;BU;(WIN://SYSAPPID Contains "ESCAPEHATCH.ESCAPEHATCH_FJYGZ19JRDJSA"))`, false},
 		{"plain write", base + `(A;;FW;;;BU)`, false},
-		{"conditional deny", base + `(XD;;FW;;;BU;(WIN://SYSAPPID Contains "ESCAPEHATCH.ESCAPEHATCH_JJ7YHAVNM4TR8"))`, false},
+		{"conditional deny", base + `(XD;;FW;;;BU;(WIN://SYSAPPID Contains "ESCAPEHATCH.ESCAPEHATCH_FJYGZ19JRDJSA"))`, false},
 		{"object rule", base + `(OA;;0x1200a9;00000000-0000-0000-0000-000000000001;;BU)`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

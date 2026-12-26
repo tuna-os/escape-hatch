@@ -10,7 +10,7 @@ import "strings"
 const (
 	storePackagesFolder = `\Program Files\WindowsApps`
 	storePackagePrefix  = "EscapeHatch.EscapeHatch_"
-	storePackageSuffix  = "__jj7yhavnm4tr8"
+	storePackageSuffix  = "__fjygz19jrdjsa"
 )
 
 // storeOwnedFiles are the only files that a Store package may hold without a
