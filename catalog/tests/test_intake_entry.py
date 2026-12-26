@@ -323,6 +323,21 @@ def test_icefish_cosmic_is_held_out_while_the_probe_finds_no_kernel():
     assert keys(out) == []
 
 
+def test_icefish_gnome_is_held_out_while_the_probe_finds_no_kernel():
+    skip = json.loads((ROOT / "intake-skip.json").read_text())
+    key = "tuna-os/icefish-gnome"
+    item = skip["skip"][key]
+    assert "/usr/lib/modules/*/vmlinuz" in item["reason"]
+    assert item["evidence"] == "https://github.com/tuna-os/escape-hatch/actions/runs/51963422913"
+    assert item["recheck"] == "2027-03-26"
+    entry = bootables_entry("tuna-os", "icefish-gnome", "ghcr.io/tuna-os/icefish:gnome")
+    out = run_select([entry], skip)
+    assert codes(out)[key] == "skip-list"
+    assert keys(out) == []
+    later = ie.select({"schemaVersion": 1, "entries": [entry]}, CATALOG, skip, [], 2, None, dt.date(2027, 3, 26))
+    assert keys(later) == [key]
+
+
 def test_brussels_is_held_out_while_its_kernel_is_unsigned():
     skip = json.loads((ROOT / "intake-skip.json").read_text())
     key = "tuna-os/brussels"
