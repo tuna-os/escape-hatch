@@ -202,7 +202,7 @@ gui_native_installed_proven() {
         msix)
             # The identity the Store reserved, as Get-AppxPackage reports it.
             printf '%s\n' "$out" | grep -qx 'install-method: msix' || return 1
-            printf '%s\n' "$out" | grep -qE '^msix-identity: EscapeHatch\.EscapeHatch EscapeHatch\.EscapeHatch_fjygz19jrdjsa CN=00398F6B-4DAD-4526-90A6-2903E9F842C0 [0-9]+(\.[0-9]+){3}$' || return 1
+            printf '%s\n' "$out" | grep -qE '^msix-identity: EscapeHatch\.EscapeHatch EscapeHatch\.EscapeHatch_jj7yhavnm4tr8 CN=4EFAE3FA-9E71-49F1-9D25-DF5E3F9F1B37 [0-9]+(\.[0-9]+){3}$' || return 1
             ;;
         *) return 1 ;;
     esac
