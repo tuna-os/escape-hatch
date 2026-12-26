@@ -5,7 +5,7 @@
   The Identity below is the one Partner Center issued for the reserved
   product name "Escape Hatch" (tuna-os/media-writer, 2026-12-04). The
   Package Family Name Partner Center derives from it is
-  EscapeHatch.EscapeHatch_fjygz19jrdjsa; the family name is not a manifest
+  EscapeHatch.EscapeHatch_jj7yhavnm4tr8; the family name is not a manifest
   field and appears nowhere in this file.
 
   Version stays 0.0.0.0 in the tree. shell/packaging/msix/build-msix.ps1
