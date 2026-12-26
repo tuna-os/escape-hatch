@@ -10,7 +10,7 @@ func TestStorePackageDirectoryIsExact(t *testing.T) {
 		want                   bool
 	}{
 		{"installed package", storeTestPackage, "C:", true},
-		{"other letter case", `c:\PROGRAM FILES\windowsapps\escapehatch.escapehatch_0.0.1.0_x64__FJYGZ19JRDJSA`, "C:", true},
+		{"other letter case", `c:\PROGRAM FILES\windowsapps\escapehatch.escapehatch_0.0.1.0_x64__JJ7YHAVNM4TR8`, "C:", true},
 		{"other system drive", `D:` + storeTestPackage[2:], "D:", true},
 		{"not the system drive", `D:` + storeTestPackage[2:], "C:", false},
 		{"no system drive", storeTestPackage[2:], "", false},
