@@ -292,6 +292,13 @@ run red (`engine_install_picture`), but a black picture does not. The lane count
 as proven when a run has an `engine-install-installed` picture that is not black
 and the later steps have a log or picture that someone has opened.
 
+The artifact also keeps `results.jsonl`, the deployer logs,
+`installed-linux-boot-check.json`, `installed-linux-boot.json`, and in
+`engine-install/` the redacted `*.args.txt`, `*.state.json`, `bundle.json`,
+`grub.cfg` and `one-shot.txt`. The stage step turns off the display and standby
+timeouts, and each picture is preceded by a key press, so the screen is awake.
+The lane stays unproven until a new run produces these and someone opens them.
+
 ## 200 MiB EFI partition (#715)
 
 `--small-esp-refusal` proves that the engine refuses an image whose startup

@@ -936,8 +936,11 @@ class WorkflowTests(unittest.TestCase):
         paths = re.findall(r'^ +(/tmp/evidence/\S+)$', step, re.M)
         self.assertEqual(sorted(paths), sorted(
             ['/tmp/evidence/run-e2e.current'] + [f'/tmp/evidence/*/engine-install/{n}'
-             for n in ('*.out', '*.err', '*.timeout.txt', 'install.state.json')]
-            + [f'/tmp/evidence/*/engine-install-*.{n}' for n in ('png', 'ppm')]))
+             for n in ('*.out', '*.err', '*.timeout.txt')]
+            + [f'/tmp/evidence/*/engine-install-*.{n}' for n in ('png', 'ppm')]
+            + ['/tmp/evidence/*/results.jsonl', '/tmp/evidence/deployer.log', '/tmp/evidence/*/deployer.log',
+               '/tmp/evidence/*/installed-linux-boot-check.json', '/tmp/evidence/*/installed-linux-boot.json']
+            + [f'/tmp/evidence/*/engine-install/{n}' for n in ('*.args.txt', '*.state.json', 'bundle.json', 'grub.cfg', 'one-shot.txt')]))
         # A lane that kept nothing must not look like a green upload.
         self.assertIn('if-no-files-found: error', step)
 

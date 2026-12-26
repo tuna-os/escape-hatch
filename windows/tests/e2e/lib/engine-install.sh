@@ -245,6 +245,7 @@ engine_install_run() { # <name> <budget> <exe> <arg>...
     shift 2
     ENGINE_INSTALL_RC=""
     mkdir -p "$dir"
+    engine_install_redact "$exe $*" > "$dir/$name.args.txt"
     script=$(engine_install_run_ps "$name" "$@") || { infra_fail "Engine install: unsafe command for $name"; return 1; }
     info "$(engine_install_redact "  $name: $*")"
     out=$(qga_powershell "$script" 2>&1) || true
@@ -370,7 +371,9 @@ engine_install_snapshot() { # <host file>
 
 # The engine's own record of a refusal, to <host file>.
 engine_install_read_state() { # <host file>
-    qga_read 'C:\wootc\state.json' > "$1" 2>/dev/null || : > "$1"
+    local raw
+    raw=$(qga_read 'C:\wootc\state.json' 2>/dev/null) || raw=""
+    engine_install_redact "$raw" > "$1"
 }
 
 # Records verdict $1 (engine-install-check.py) of assertion $2.
@@ -403,6 +406,11 @@ engine_install_check() { # <assertion> <what holds> <check arg>...
 # It does not stop the lane. It does not say that anyone has opened the picture.
 engine_install_picture() { # <name>
     local name="$1" file head
+    # Wakes a sleeping display; the unit tests stub only vm_screendump.
+    if declare -F demo_sendkeys > /dev/null 2>&1; then
+        demo_sendkeys shift || true
+        sleep 2
+    fi
     vm_screendump "$name"
     for file in "$ARTIFACT_DIR/$name.png" "$ARTIFACT_DIR/$name.ppm"; do
         [ -s "$file" ] || continue
@@ -483,6 +491,8 @@ engine_install_stage() {
     out=$(qga_powershell '$ErrorActionPreference = "Stop"
 '"$(gui_phase1_files_ps)"'
 Set-Content -LiteralPath C:\wootc\channel.txt -Value "beta" -Encoding ascii
+powercfg.exe /change monitor-timeout-ac 0 | Out-Null
+powercfg.exe /change standby-timeout-ac 0 | Out-Null
 Write-Output "engine-install-staged"' 2>&1 | tr -d '\r') || true
     printf '%s\n' "$out" | grep -qx engine-install-staged && return 0
     printf '%s\n' "$out" | sed 's/^/    stage: /'
@@ -537,6 +547,7 @@ if (-not (Test-Path -LiteralPath C:\wootc\state.json)) { Write-Output "state-rem
         return 1
     fi
     product_pass engine-install-armed "wootc-engine.exe install of $IMAGE_REF exited 0 with the default signer"
+    engine_install_read_state "$dir/install.state.json"
     engine_install_picture engine-install-installed
     engine_install_staged_evidence "$dir"
     engine_install_check engine-install-bundle "bundle.json names the image, its digest and its signer" \

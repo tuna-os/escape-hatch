@@ -204,6 +204,11 @@ The lane does these steps in this order:
 The hosted run keeps the engine's output in a small artifact,
 `engine-install-<case>-<run id>-<attempt>`. When a command gives no exit code,
 it also holds two readings of the download.
+Runs after this change also keep the redacted command line of each step
+(`*.args.txt`, which shows whether `--signed-by` was given), `*.state.json`,
+`bundle.json`, `grub.cfg`, `one-shot.txt`, `results.jsonl`, the deployer logs
+and the first-start digest check records. No run has produced them yet, so
+every item they would prove stays unproven.
 
 The same artifact holds a few pictures of the VM screen, named
 `engine-install-other-signer-refused.png`, `engine-install-unsigned-refused.png`,
