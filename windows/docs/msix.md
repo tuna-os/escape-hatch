@@ -148,7 +148,7 @@ passed the write and the VM start (see item 6).
    `CN=4EFAE3FA-9E71-49F1-9D25-DF5E3F9F1B37`.
    - Trust, install and the identity on a hosted runner: proven, run
      [47474207180](https://github.com/tuna-os/media-writer/actions/runs/47474207180). The family name is
-     `EscapeHatch.EscapeHatch_fjygz19jrdjsa`.
+     `EscapeHatch.EscapeHatch_jj7yhavnm4tr8`.
    - Trust in Local Machine, Trusted People, and install for the user, in
      the VM E2E: proven, run
      [51233403302](https://github.com/tuna-os/escape-hatch/actions/runs/51233403302).
