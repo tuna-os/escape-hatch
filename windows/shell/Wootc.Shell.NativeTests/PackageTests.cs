@@ -17,7 +17,7 @@ public sealed class PackageTests
     // shell must agree about every folder.
     [Theory]
     [InlineData(StorePackage, "C:", true)]
-    [InlineData(@"c:\PROGRAM FILES\windowsapps\escapehatch.escapehatch_0.0.1.0_x64__FJYGZ19JRDJSA", "C:", true)]
+    [InlineData(@"c:\PROGRAM FILES\windowsapps\escapehatch.escapehatch_0.0.1.0_x64__JJ7YHAVNM4TR8", "C:", true)]
     [InlineData(@"D:\Program Files\WindowsApps\EscapeHatch.EscapeHatch_0.0.1.0_x64__jj7yhavnm4tr8", "D:", true)]
     [InlineData(@"D:\Program Files\WindowsApps\EscapeHatch.EscapeHatch_0.0.1.0_x64__jj7yhavnm4tr8", "C:", false)]
     [InlineData(@"\Program Files\WindowsApps\EscapeHatch.EscapeHatch_0.0.1.0_x64__jj7yhavnm4tr8", "", false)]
@@ -65,12 +65,12 @@ public sealed class PackageTests
 
     // A conditional allow rule counts as if its condition were always true.
     [Theory]
-    [InlineData("(XA;;0x1200a9;;;BU;(WIN://SYSAPPID Contains \"ESCAPEHATCH.ESCAPEHATCH_FJYGZ19JRDJSA\"))", true)]
-    [InlineData("(XA;;FA;;;BA;(WIN://SYSAPPID Contains \"ESCAPEHATCH.ESCAPEHATCH_FJYGZ19JRDJSA\"))", true)]
-    [InlineData("(XA;;FW;;;BU;(WIN://SYSAPPID Contains \"ESCAPEHATCH.ESCAPEHATCH_FJYGZ19JRDJSA\"))", false)]
-    [InlineData("(XA;;SD;;;BU;(WIN://SYSAPPID Contains \"ESCAPEHATCH.ESCAPEHATCH_FJYGZ19JRDJSA\"))", false)]
-    [InlineData("(XA;OICIIO;FW;;;BU;(WIN://SYSAPPID Contains \"ESCAPEHATCH.ESCAPEHATCH_FJYGZ19JRDJSA\"))", false)]
-    [InlineData("(XD;;FW;;;BU;(WIN://SYSAPPID Contains \"ESCAPEHATCH.ESCAPEHATCH_FJYGZ19JRDJSA\"))", false)]
+    [InlineData("(XA;;0x1200a9;;;BU;(WIN://SYSAPPID Contains \"ESCAPEHATCH.ESCAPEHATCH_JJ7YHAVNM4TR8\"))", true)]
+    [InlineData("(XA;;FA;;;BA;(WIN://SYSAPPID Contains \"ESCAPEHATCH.ESCAPEHATCH_JJ7YHAVNM4TR8\"))", true)]
+    [InlineData("(XA;;FW;;;BU;(WIN://SYSAPPID Contains \"ESCAPEHATCH.ESCAPEHATCH_JJ7YHAVNM4TR8\"))", false)]
+    [InlineData("(XA;;SD;;;BU;(WIN://SYSAPPID Contains \"ESCAPEHATCH.ESCAPEHATCH_JJ7YHAVNM4TR8\"))", false)]
+    [InlineData("(XA;OICIIO;FW;;;BU;(WIN://SYSAPPID Contains \"ESCAPEHATCH.ESCAPEHATCH_JJ7YHAVNM4TR8\"))", false)]
+    [InlineData("(XD;;FW;;;BU;(WIN://SYSAPPID Contains \"ESCAPEHATCH.ESCAPEHATCH_JJ7YHAVNM4TR8\"))", false)]
     [InlineData("(OA;;0x1200a9;00000000-0000-0000-0000-000000000001;;BU)", false)]
     public void ConditionalRulesAreAcceptedOnlyReadOnlyAndOnlyForTheStorePackage(string rule, bool accepted)
     {
