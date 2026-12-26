@@ -108,27 +108,33 @@ An image that the engine downloaded for an earlier install is not on this list.
   the registry. The move off `root.disk` also gets the tag. The app does not
   check these.
 - A full move of a Windows PC to a custom image is **unproven**.
-  `windows-e2e-nightly.yml` run 51677024199 of the E2E lane below succeeded on
-  2026-12-25, but no picture of it has been opened. The run used a VM. It ran on
-  main at `f26f90a2` with `ghcr.io/hanthor/bst-template-test:latest`,
-  `gui_install` on and `engine_install` on. It says nothing about physical
-  hardware, a PC with BitLocker on or other images.
-  - The engine output of the run shows these results. The engine refused the
-    wrong signer for `ghcr.io/hanthor/bst-template-test:latest`, which it named
-    with the digest
-    `sha256:5b980d34f3656246311d9abf0ed8752e01a1d4510e7767ab46990a3d088e729a`.
-    It refused `ghcr.io/hanthor/bst-template-test/live-iso:latest` as unsigned.
-    Then the install ended with the PC ready to restart into the installer.
-  - The kept install output is only its end. It does not show the command or the
-    signature check. That the install used the default signer follows from the
-    harness, which gives no `--signed-by`.
+  `windows-e2e-nightly.yml` run 51974962645 of the E2E lane below succeeded on
+  2026-12-26. It was the scheduled Saturday run, on main at `13be3420`, with
+  `ghcr.io/hanthor/bst-template-test:latest`, `gui_install` on and
+  `engine_install` on. No picture of it has been opened: its pictures are in the
+  very large `e2e-run-<id>` artifact. The run used a VM. It says nothing about
+  physical hardware, a PC with BitLocker on or other images.
+  - The files of its small engine-install artifact show these results. The
+    engine refused the wrong signer, `tuna-os/bst-image-template`, for
+    `ghcr.io/hanthor/bst-template-test:latest`. The helper check named the
+    digest `sha256:d6d8a151404e5560b7f01b65f3a43e9d342c0c8557e999d005f3dac154f4fe1f`
+    and the signer it found, `hanthor/bst-template-test`. The engine refused
+    `ghcr.io/hanthor/bst-template-test/live-iso:latest` as unsigned. Then the
+    install ended with "install complete: system is armed to boot the deployer
+    on next restart".
+  - The kept install output does not show the command or a signature check, and
+    no digest of the install. That the install used the default signer follows
+    from the harness, which gives no `--signed-by`.
   - The output stops before the restart. The later steps rest only on the green
-    result and the checks of the harness, not on a log that was read. A green run
-    requires that nothing changed after each refusal, that the deployer finished,
-    and that the first Linux start passed the image digest check of the app. It
-    also requires that Windows returned and reported the install as healthy.
-  - The output does not show the digest of the installed system, or if the
-    installed image manifest was the same as the download or a rewritten one.
+    result and the checks of the harness, not on a log that was read: that
+    nothing changed after each refusal, that the deployer finished, that the
+    first Linux start passed the image digest check of the app, and that
+    Windows returned and reported the install as healthy.
+  - The next engine-install run keeps its own pictures (see the lane below). The
+    next scheduled run, on 2027-01-02, is the one whose pictures can prove the
+    lane, once someone has opened them.
+- Run 51677024199, on main at `f26f90a2` (2026-12-25), also succeeded. No
+  picture of it has been opened.
 - Run 51654630344, on main at `8173addc`, also succeeded. No picture of it has
   been opened.
 - After run 51654630344, the deployer changed: for a composefs image, it now
@@ -178,3 +184,9 @@ The lane does these steps in this order:
 The hosted run keeps the engine's output in a small artifact,
 `engine-install-<case>-<run id>-<attempt>`. When a command gives no exit code,
 it also holds two readings of the download.
+
+The same artifact holds a few pictures of the VM screen, named
+`engine-install-other-signer-refused.png`, `engine-install-unsigned-refused.png`,
+`engine-install-installed.png` (the install has ended, before the restart) and
+`engine-install-first-linux-start.png` (after the first-start check passed).
+A picture counts as evidence only when a person has opened it.

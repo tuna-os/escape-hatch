@@ -1239,6 +1239,7 @@ jobs:
             /tmp/evidence/*/engine-install/*.err
             /tmp/evidence/*/engine-install/*.timeout.txt
             /tmp/evidence/*/engine-install/install.state.json
+            /tmp/evidence/*/engine-install-*.png
             /tmp/evidence/run-e2e.current
           retention-days: 14
           if-no-files-found: warn

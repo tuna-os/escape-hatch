@@ -421,6 +421,7 @@ engine_install_refusal() { # <reason> <image> <signer>
         sleep "$ENGINE_INSTALL_RETRY_PAUSE"
     done
     engine_install_snapshot "$dir/$reason.after"
+    vm_screendump "engine-install-$reason-refused"
     engine_install_record "$rc" "$out" "engine-install-$reason" \
         "wootc-engine.exe install refused $image for signer $signer" || return 1
     engine_install_check "engine-install-$reason-unchanged" \
@@ -512,6 +513,7 @@ if (-not (Test-Path -LiteralPath C:\wootc\state.json)) { Write-Output "state-rem
         return 1
     fi
     product_pass engine-install-armed "wootc-engine.exe install of $IMAGE_REF exited 0 with the default signer"
+    vm_screendump engine-install-installed
     engine_install_staged_evidence "$dir"
     engine_install_check engine-install-bundle "bundle.json names the image, its digest and its signer" \
         bundle "$dir/bundle.json" "$IMAGE_REF" "$ENGINE_INSTALL_OWNER" || failed=1
