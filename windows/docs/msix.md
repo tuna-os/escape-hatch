@@ -5,7 +5,7 @@ the name "Escape Hatch". Partner Center gave this identity to the
 package:
 
 - Package name: `EscapeHatch.EscapeHatch`
-- Publisher: `CN=00398F6B-4DAD-4526-90A6-2903E9F842C0`
+- Publisher: `CN=4EFAE3FA-9E71-49F1-9D25-DF5E3F9F1B37`
 
 The package is a spike. On 2026-12-05, no person had installed it on a
 test machine, and the Store had not accepted it. On the same day, a
@@ -145,7 +145,7 @@ passed the write and the VM start (see item 6).
    Machine, Trusted People. Install the package with
    `Add-AppxPackage .\EscapeHatch.msix`. The package must show in
    Settings, Apps, with the name Escape Hatch and the publisher
-   `CN=00398F6B-4DAD-4526-90A6-2903E9F842C0`.
+   `CN=4EFAE3FA-9E71-49F1-9D25-DF5E3F9F1B37`.
    - Trust, install and the identity on a hosted runner: proven, run
      [47474207180](https://github.com/tuna-os/media-writer/actions/runs/47474207180). The family name is
      `EscapeHatch.EscapeHatch_fjygz19jrdjsa`.
