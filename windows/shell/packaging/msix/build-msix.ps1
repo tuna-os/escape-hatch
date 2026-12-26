@@ -47,7 +47,7 @@ if ($Unsigned -and $CertificatePfx) { throw '-Unsigned and -CertificatePfx exclu
 # package whose manifest names anything else, so a fork or a rebrand
 # cannot silently submit under this identity.
 $expectedName='EscapeHatch.EscapeHatch'
-$expectedPublisher='CN=4EFAE3FA-9E71-49F1-9D25-DF5E3F9F1B37'
+$expectedPublisher='CN=00398F6B-4DAD-4526-90A6-2903E9F842C0'
 
 $package=[IO.Path]::GetFullPath($PackageDirectory)
 $output=[IO.Path]::GetFullPath($OutputDirectory)

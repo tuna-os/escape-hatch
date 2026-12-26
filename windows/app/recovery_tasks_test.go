@@ -132,7 +132,7 @@ func TestRecoveryTaskRepairFor(t *testing.T) {
 		{
 			name: "a task left pointing at a previous package folder is reregistered",
 			mutate: func(actual *recoveryTaskIdentity) {
-				actual.Executable = `C:\Program Files\WindowsApps\EscapeHatch.EscapeHatch_0.4.0.0_x64__jj7yhavnm4tr8\wootc.exe`
+				actual.Executable = `C:\Program Files\WindowsApps\EscapeHatch.EscapeHatch_0.4.0.0_x64__fjygz19jrdjsa\wootc.exe`
 			},
 			want: recoveryTaskRepairReregister,
 		},
