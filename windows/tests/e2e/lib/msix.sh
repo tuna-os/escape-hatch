@@ -29,7 +29,7 @@
 
 MSIX_GUEST_DIR='C:\ProgramData\wootc-e2e-msix'
 MSIX_BUDGET="${MSIX_BUDGET:-900}"
-MSIX_FAMILY='EscapeHatch.EscapeHatch_fjygz19jrdjsa'
+MSIX_FAMILY='EscapeHatch.EscapeHatch_jj7yhavnm4tr8'
 MSIX_PUBLISHER='CN=4EFAE3FA-9E71-49F1-9D25-DF5E3F9F1B37'
 # The versions e2e-hosted.yml packs: EscapeHatch.msix and, for --msix-update,
 # EscapeHatch-update.msix.
