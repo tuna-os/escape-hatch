@@ -20,7 +20,7 @@ $ErrorActionPreference='Stop'
 Set-StrictMode -Version 3
 
 $expectedName='EscapeHatch.EscapeHatch'
-$expectedPublisher='CN=00398F6B-4DAD-4526-90A6-2903E9F842C0'
+$expectedPublisher='CN=4EFAE3FA-9E71-49F1-9D25-DF5E3F9F1B37'
 # Partner Center derives the family name from the publisher. A match
 # proves the package carries the publisher the Store reserved.
 $expectedFamily='EscapeHatch.EscapeHatch_fjygz19jrdjsa'
