@@ -30,7 +30,7 @@ function Get-Argument([string]$CommandLine, [string]$Name) {
 # Windows can redirect the app data of a packaged app to its package folder,
 # which another account sees only at the real place.
 function Open-Image([string]$Path) {
-    $real = $Path -replace '\\AppData\\Local\\', '\AppData\Local\Packages\EscapeHatch.EscapeHatch_fjygz19jrdjsa\LocalCache\Local\'
+    $real = $Path -replace '\\AppData\\Local\\', '\AppData\Local\Packages\EscapeHatch.EscapeHatch_jj7yhavnm4tr8\LocalCache\Local\'
     foreach ($candidate in $real, $Path) {
         if (Test-Path -LiteralPath $candidate -PathType Leaf) {
             $share = [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete
