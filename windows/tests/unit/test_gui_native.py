@@ -183,7 +183,7 @@ qga_powershell() {
         'package-digests: Wootc.Shell.exe wootc-engine.exe' \
         'package-brand: bluefin' \
         'install-method: msix' \
-        'msix-identity: EscapeHatch.EscapeHatch EscapeHatch.EscapeHatch_fjygz19jrdjsa CN=00398F6B-4DAD-4526-90A6-2903E9F842C0 0.0.1.0' \
+        'msix-identity: EscapeHatch.EscapeHatch EscapeHatch.EscapeHatch_fjygz19jrdjsa CN=4EFAE3FA-9E71-49F1-9D25-DF5E3F9F1B37 0.0.1.0' \
         'machine-env: WOOTC_E2E_DRIVE=1 WOOTC_PRELOAD=0' \
         'machine-filesystem: btrfs' \
         'uac: ConsentPromptBehaviorAdmin=0' \
@@ -651,7 +651,7 @@ class WorkflowTests(unittest.TestCase):
 
 PACKAGE_ROOT = 'C:\\Program Files\\WindowsApps\\EscapeHatch.EscapeHatch_0.0.1.0_x64__fjygz19jrdjsa\\'
 FAMILY = 'EscapeHatch.EscapeHatch_fjygz19jrdjsa'
-PUBLISHER = 'CN=00398F6B-4DAD-4526-90A6-2903E9F842C0'
+PUBLISHER = 'CN=4EFAE3FA-9E71-49F1-9D25-DF5E3F9F1B37'
 
 
 class MsixInstallTests(unittest.TestCase):
