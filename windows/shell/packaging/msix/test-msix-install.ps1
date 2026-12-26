@@ -23,7 +23,7 @@ $expectedName='EscapeHatch.EscapeHatch'
 $expectedPublisher='CN=4EFAE3FA-9E71-49F1-9D25-DF5E3F9F1B37'
 # Partner Center derives the family name from the publisher. A match
 # proves the package carries the publisher the Store reserved.
-$expectedFamily='EscapeHatch.EscapeHatch_fjygz19jrdjsa'
+$expectedFamily='EscapeHatch.EscapeHatch_jj7yhavnm4tr8'
 $scheme='tunaos-media-writer'
 $link='tunaos-media-writer://build?target=yellowfin%3Agnome%3Alinux%2Famd64'
 
