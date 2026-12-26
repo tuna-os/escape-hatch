@@ -30,7 +30,7 @@ internal sealed record ProtectedPackage(string Directory, PackageManifest Manife
     // change both together.
     private const string StorePackagesFolder = @"\Program Files\WindowsApps";
     private const string StorePackagePrefix = "EscapeHatch.EscapeHatch_";
-    private const string StorePackageSuffix = "__fjygz19jrdjsa";
+    private const string StorePackageSuffix = "__jj7yhavnm4tr8";
 
     // The only files a Store package may hold without a record. A listed file
     // skips the digest lookup and no other check.
