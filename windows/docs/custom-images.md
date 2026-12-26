@@ -108,31 +108,51 @@ An image that the engine downloaded for an earlier install is not on this list.
   the registry. The move off `root.disk` also gets the tag. The app does not
   check these.
 - A full move of a Windows PC to a custom image is **unproven**.
-  `windows-e2e-nightly.yml` run 51974962645 of the E2E lane below succeeded on
-  2026-12-26. It was the scheduled Saturday run, on main at `13be3420`, with
-  `ghcr.io/hanthor/bst-template-test:latest`, `gui_install` on and
-  `engine_install` on. No picture of it has been opened: its pictures are in the
-  very large `e2e-run-<id>` artifact. The run used a VM. It says nothing about
-  physical hardware, a PC with BitLocker on or other images.
-  - The files of its small engine-install artifact show these results. The
-    engine refused the wrong signer, `tuna-os/bst-image-template`, for
-    `ghcr.io/hanthor/bst-template-test:latest`. The helper check named the
-    digest `sha256:d6d8a151404e5560b7f01b65f3a43e9d342c0c8557e999d005f3dac154f4fe1f`
-    and the signer it found, `hanthor/bst-template-test`. The engine refused
-    `ghcr.io/hanthor/bst-template-test/live-iso:latest` as unsigned. Then the
-    install ended with "install complete: system is armed to boot the deployer
-    on next restart".
-  - The kept install output does not show the command or a signature check, and
-    no digest of the install. That the install used the default signer follows
-    from the harness, which gives no `--signed-by`.
-  - The output stops before the restart. The later steps rest only on the green
-    result and the checks of the harness, not on a log that was read: that
-    nothing changed after each refusal, that the deployer finished, that the
-    first Linux start passed the image digest check of the app, and that
-    Windows returned and reported the install as healthy.
-  - The next engine-install run keeps its own pictures (see the lane below). The
-    next scheduled run, on 2027-01-02, is the one whose pictures can prove the
-    lane, once someone has opened them.
+  `windows-e2e-nightly.yml` run 51999479087 of the E2E lane below succeeded on
+  2026-12-26 (started 20:04 UTC, `engine_install` on, with
+  `ghcr.io/hanthor/bst-template-test:latest`). Someone opened its four
+  engine-install pictures (converted from `.ppm`) and read every file of its
+  small `engine-install-run-51999479087-1` artifact. The run used a VM. It says
+  nothing about physical hardware, a PC with BitLocker on or other images.
+  - Proven by the opened files: the engine refused the wrong signer,
+    `tuna-os/bst-image-template`, for `ghcr.io/hanthor/bst-template-test:latest`
+    (digest
+    `sha256:d6d8a151404e5560b7f01b65f3a43e9d342c0c8557e999d005f3dac154f4fe1f`;
+    the helper check found the signer `hanthor/bst-template-test`). It refused
+    `ghcr.io/hanthor/bst-template-test/live-iso:latest` as unsigned. Both
+    installs failed in "Downloading your Linux system", about 5 s after they
+    started. The next install ran 20:12:13 to 20:32:55 UTC (1242 s), went
+    through every phase to `commit`, and ended with "install complete: system
+    is armed to boot the deployer on next restart".
+  - What each picture shows:
+    - `engine-install-other-signer-refused` and `engine-install-unsigned-refused`:
+      the Windows 11 desktop (Recycle Bin, Microsoft Edge, the `wootc-e2e...`
+      folder, `Daily_Tasks`), with the run id on the wallpaper and the clock at
+      5:10 AM and 5:11 AM. The clocks match the refusal times in the logs
+      (20:10 and 20:11 UTC). Windows
+      was still running after each refusal. The pictures show no error and no
+      Linux entry, because the engine has no window. The refusals rest on the
+      engine output, not on the pictures. That nothing changed on disk after each
+      refusal has no opened evidence: the snapshot comparison is not in the
+      artifact.
+    - `engine-install-installed`: all black (every pixel is 0). It shows nothing
+      and proves nothing. The reason is unproven.
+    - `engine-install-first-linux-start`: the Bluefin login screen, with the
+      user `wootc`, in German ("Nicht aufgeführt?"), at 05:48 on 27 December.
+      Linux started from the disk and reached its login screen. The picture does
+      not show which image digest booted.
+  - Still unproven: that the deployer finished (its log is not in the small
+    artifact), that the first Linux start passed the image digest check of the
+    app, that Windows returned and reported the install as healthy, and that the
+    install used the default signer (the kept output does not show the command;
+    the harness gives no `--signed-by`). The artifact has no `install.state.json`
+    and no `*.timeout.txt`. `run-e2e.current` ends with "exited (status 0)".
+  - The lane stays unproven until a run has an `engine-install-installed`
+    picture that is not black, and the later steps above have a log or a picture
+    that someone has opened.
+- Run 51974962645, on main at `13be3420` (2026-12-26), the scheduled run,
+  succeeded. Its engine output shows the same refusals and the same armed
+  install. None of its pictures has been opened.
 - Run 51677024199, on main at `f26f90a2` (2026-12-25), also succeeded. No
   picture of it has been opened.
 - Run 51654630344, on main at `8173addc`, also succeeded. No picture of it has
