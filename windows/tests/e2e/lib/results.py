@@ -66,6 +66,8 @@ OPTIONAL = {'gui-install', 'native-shell', 'native-shell-unelevated', 'native-en
             'engine-install-package', 'engine-install-other-signer', 'engine-install-other-signer-unchanged',
             'engine-install-unsigned', 'engine-install-unsigned-unchanged', 'engine-install-armed',
             'engine-install-bundle', 'engine-install-require-bundle', 'engine-install-one-shot',
+            'engine-install-other-signer-refused-picture', 'engine-install-unsigned-refused-picture',
+            'engine-install-installed-picture', 'engine-install-first-linux-start-picture',
             'windows-removed', 'windows-removed-boot', 'windows-removed-files', 'windows-removed-space',
             'windows-removal-notice', 'windows-removal-notice-quiet', 'standard-account-install',
             'standard-account-continue',

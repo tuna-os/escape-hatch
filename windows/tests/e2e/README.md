@@ -261,14 +261,22 @@ without the app window.
 [`docs/custom-images.md`](../../docs/custom-images.md#test-it-end-to-end) gives
 the steps and how to start the lane.
 
-Status: **unproven**. `windows-e2e-nightly.yml` run 51677024199 on main at
-`f26f90a2` succeeded on 2026-12-25 with
+Status: **unproven**. `windows-e2e-nightly.yml` run 51974962645, the scheduled
+Saturday run on main at `13be3420`, succeeded on 2026-12-26 with
 `ghcr.io/hanthor/bst-template-test:latest`, `gui_install` on and
-`engine_install` on, but no picture of it has been opened.
+`engine_install` on. Its engine output shows the other-signer refusal, the
+unsigned refusal and the install ending armed for the deployer. No picture of it
+has been opened, and the steps after the restart rest only on the green result.
 [`docs/custom-images.md`](../../docs/custom-images.md#limits) says what the run
-shows and on what basis. The commit of the run includes the later way to install
-a composefs image from the bundle (`7887b4be`). No deployer log or picture of the
-run has been opened, so that change is still unproven.
+shows and on what basis. Run 51677024199 (2026-12-25, `f26f90a2`) also
+succeeded; its commit includes the later way to install a composefs image from
+the bundle (`7887b4be`).
+
+The lane keeps four pictures, `engine-install-*.png` (`.ppm` without ffmpeg),
+after each refusal, after the install and at the first Linux start, in the
+artifact `engine-install-<case>-<run id>-<attempt>`. A missing picture makes the
+run red (`engine_install_picture`). The next scheduled run, on
+2027-01-02, is the one whose pictures can prove the lane.
 
 ## 200 MiB EFI partition (#715)
 
