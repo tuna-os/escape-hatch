@@ -183,7 +183,7 @@ qga_powershell() {
         'package-digests: Wootc.Shell.exe wootc-engine.exe' \
         'package-brand: bluefin' \
         'install-method: msix' \
-        'msix-identity: EscapeHatch.EscapeHatch EscapeHatch.EscapeHatch_fjygz19jrdjsa CN=4EFAE3FA-9E71-49F1-9D25-DF5E3F9F1B37 0.0.1.0' \
+        'msix-identity: EscapeHatch.EscapeHatch EscapeHatch.EscapeHatch_jj7yhavnm4tr8 CN=4EFAE3FA-9E71-49F1-9D25-DF5E3F9F1B37 0.0.1.0' \
         'machine-env: WOOTC_E2E_DRIVE=1 WOOTC_PRELOAD=0' \
         'machine-filesystem: btrfs' \
         'uac: ConsentPromptBehaviorAdmin=0' \
@@ -649,8 +649,8 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(result.stdout.strip(), brand, result.stderr)
 
 
-PACKAGE_ROOT = 'C:\\Program Files\\WindowsApps\\EscapeHatch.EscapeHatch_0.0.1.0_x64__fjygz19jrdjsa\\'
-FAMILY = 'EscapeHatch.EscapeHatch_fjygz19jrdjsa'
+PACKAGE_ROOT = 'C:\\Program Files\\WindowsApps\\EscapeHatch.EscapeHatch_0.0.1.0_x64__jj7yhavnm4tr8\\'
+FAMILY = 'EscapeHatch.EscapeHatch_jj7yhavnm4tr8'
 PUBLISHER = 'CN=4EFAE3FA-9E71-49F1-9D25-DF5E3F9F1B37'
 
 
@@ -1035,7 +1035,7 @@ class MsixUpdateTests(unittest.TestCase):
     first one while the move is armed (windows/docs/msix.md)."""
     HASH = 'ab' * 32
     USER = ['msix-update-from: 0.0.1.0', 'msix-update-to: registered=1 version=0.0.2.0']
-    ALL_USERS = 'all-users: EscapeHatch.EscapeHatch_0.0.2.0_x64__fjygz19jrdjsa'
+    ALL_USERS = 'all-users: EscapeHatch.EscapeHatch_0.0.2.0_x64__jj7yhavnm4tr8'
     SYSTEM = [ALL_USERS,
               r'recovery-task: wootc-recovery actions=1 execute=C:\wootc\install\wootc.exe arguments=recover --startup',
               r'recovery-task: wootc-recovery-prompt actions=1 execute=C:\wootc\install\wootc.exe arguments=recover --prompt',
@@ -1099,7 +1099,7 @@ class MsixUpdateTests(unittest.TestCase):
                             ('old version left, listed last', [self.ALL_USERS, old]),
                             ('two at the new version', [self.ALL_USERS, self.ALL_USERS]),
                             ('second architecture', [self.ALL_USERS, self.ALL_USERS.replace('_x64_', '_arm64_')]),
-                            ('other publisher', [self.ALL_USERS.replace('fjygz19jrdjsa', 'aaaaaaaaaaaaa')])):
+                            ('other publisher', [self.ALL_USERS.replace('jj7yhavnm4tr8', 'aaaaaaaaaaaaa')])):
             with self.subTest(name):
                 self.assertEqual(self.failures(self.USER + lines + self.SYSTEM[1:]), ['one-package-machine-wide'])
                 result = self.check(system=lines + self.SYSTEM[1:])
@@ -1189,7 +1189,7 @@ class MsixUsbWriteTests(unittest.TestCase):
     """Checklist item 6 on a virtual USB disk (#672, --msix-usb-write)."""
     BOOTED = 'usb-boot: vm-started\nusb-boot: installer-running pid=812\n'
     HELPER = (r'usb-helper: pid=77 rid=0x3000 elevated=1 sid=S-1-5-21-1-2-3-1001 device=\\.\PHYSICALDRIVE1|8587192320|WOOTCUSB1 '
-              r'path=C:\Program Files\WindowsApps\EscapeHatch.EscapeHatch_0.0.1.0_x64__fjygz19jrdjsa\tunaos-media-helper.exe')
+              r'path=C:\Program Files\WindowsApps\EscapeHatch.EscapeHatch_0.0.1.0_x64__jj7yhavnm4tr8\tunaos-media-helper.exe')
     SHA, OTHER = 'a' * 64, 'b' * 64
     GOOD = '\r\n'.join([
         'usb-disks-before: 0', 'usb-target: 1', 'disk-head-before: 0 ' + 'c' * 64, HELPER,
