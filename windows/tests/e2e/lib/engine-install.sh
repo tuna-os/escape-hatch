@@ -245,7 +245,7 @@ engine_install_run() { # <name> <budget> <exe> <arg>...
     shift 2
     ENGINE_INSTALL_RC=""
     mkdir -p "$dir"
-    engine_install_redact "$exe $*" > "$dir/$name.args.txt"
+    engine_install_redact "$*" > "$dir/$name.args.txt"
     script=$(engine_install_run_ps "$name" "$@") || { infra_fail "Engine install: unsafe command for $name"; return 1; }
     info "$(engine_install_redact "  $name: $*")"
     out=$(qga_powershell "$script" 2>&1) || true
