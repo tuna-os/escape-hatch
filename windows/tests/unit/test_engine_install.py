@@ -509,6 +509,64 @@ class PictureTests(LibTestCase):
         self.assertNotIn('vm_screendump engine-install-', source)
 
 
+class EvidenceTests(LibTestCase):
+    """What the lane keeps for the small artifact, and the display it keeps awake."""
+
+    def test_the_command_line_is_kept_once_and_without_the_password(self):
+        result = self.bash('''
+qga_powershell() { case "$1" in *schtasks\\ /Create*) echo engine-run-started: case ;; *.rc*) echo rc=0 ;; esac; }
+qga_read() { :; }
+engine_install_run case 60 wootc-engine.exe install --image "$IMAGE" --password wootc-e2e-pass
+''')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((self.dir / 'engine-install/case.args.txt').read_text().strip(),
+                         f'wootc-engine.exe install --image {IMAGE} --password (removed)')
+
+    def test_the_state_is_written_without_the_password(self):
+        result = self.bash('''
+qga_read() { echo '{"error":"bad wootc-e2e-pass"}'; }
+engine_install_read_state "$ARTIFACT_DIR/x.state.json"
+''')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        text = (self.dir / 'x.state.json').read_text()
+        self.assertNotIn(PASSWORD, text)
+        self.assertIn('(removed)', text)
+
+    def test_a_sleeping_display_is_woken_before_the_picture(self):
+        result = self.bash('''
+demo_sendkeys() { echo "KEYS $*"; }
+vm_screendump() { echo SHOT; printf '\\211PNG\\r\\n\\032\\nx' > "$ARTIFACT_DIR/$1.png"; }
+engine_install_picture engine-install-installed
+''')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertRegex(result.stdout, r'KEYS shift\nSHOT\n')
+        self.assertIn('PRODUCT_PASS engine-install-installed-picture', result.stdout)
+
+    def test_the_guest_is_told_to_keep_the_display_and_the_pc_awake(self):
+        result = self.bash('''
+gui_phase1_files_ps() { :; }
+qga_powershell() { printf '%s\\n' "$1" > "$ARTIFACT_DIR/script"; echo engine-install-staged; }
+engine_install_stage
+''')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        script = (self.dir / 'script').read_text()
+        self.assertIn('powercfg.exe /change monitor-timeout-ac 0', script)
+        self.assertIn('powercfg.exe /change standby-timeout-ac 0', script)
+
+    def test_a_successful_install_keeps_its_state(self):
+        result = self.bash('''
+engine_install_read_state() { echo "STATE $(basename "$1")"; }
+qga_powershell() { echo state-removed; }
+engine_install_run() { ENGINE_INSTALL_RC=0; }
+engine_install_picture() { :; }
+engine_install_staged_evidence() { :; }
+engine_install_check() { :; }
+engine_install_right_signer
+''')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('STATE install.state.json', result.stdout)
+
+
 class LaneTests(LibTestCase):
     """engine_install_arm against a stub guest: the order and the verdicts."""
     GUEST = r'''
@@ -936,8 +994,11 @@ class WorkflowTests(unittest.TestCase):
         paths = re.findall(r'^ +(/tmp/evidence/\S+)$', step, re.M)
         self.assertEqual(sorted(paths), sorted(
             ['/tmp/evidence/run-e2e.current'] + [f'/tmp/evidence/*/engine-install/{n}'
-             for n in ('*.out', '*.err', '*.timeout.txt', 'install.state.json')]
-            + [f'/tmp/evidence/*/engine-install-*.{n}' for n in ('png', 'ppm')]))
+             for n in ('*.out', '*.err', '*.timeout.txt')]
+            + [f'/tmp/evidence/*/engine-install-*.{n}' for n in ('png', 'ppm')]
+            + ['/tmp/evidence/*/results.jsonl', '/tmp/evidence/deployer.log', '/tmp/evidence/*/deployer.log',
+               '/tmp/evidence/*/installed-linux-boot-check.json', '/tmp/evidence/*/installed-linux-boot.json']
+            + [f'/tmp/evidence/*/engine-install/{n}' for n in ('*.args.txt', '*.state.json', 'bundle.json', 'grub.cfg', 'one-shot.txt')]))
         # A lane that kept nothing must not look like a green upload.
         self.assertIn('if-no-files-found: error', step)
 

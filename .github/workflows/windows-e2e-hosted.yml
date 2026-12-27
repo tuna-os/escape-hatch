@@ -1240,7 +1240,16 @@ jobs:
             /tmp/evidence/*/engine-install/*.out
             /tmp/evidence/*/engine-install/*.err
             /tmp/evidence/*/engine-install/*.timeout.txt
-            /tmp/evidence/*/engine-install/install.state.json
+            /tmp/evidence/*/results.jsonl
+            /tmp/evidence/deployer.log
+            /tmp/evidence/*/deployer.log
+            /tmp/evidence/*/installed-linux-boot-check.json
+            /tmp/evidence/*/installed-linux-boot.json
+            /tmp/evidence/*/engine-install/*.args.txt
+            /tmp/evidence/*/engine-install/*.state.json
+            /tmp/evidence/*/engine-install/bundle.json
+            /tmp/evidence/*/engine-install/grub.cfg
+            /tmp/evidence/*/engine-install/one-shot.txt
             /tmp/evidence/*/engine-install-*.png
             /tmp/evidence/*/engine-install-*.ppm
             /tmp/evidence/run-e2e.current
