@@ -162,7 +162,7 @@ def heroic_processes():
             p = process(pid)
             if p["uid"] == uid and flatpak_app(pid) == HEROIC_APP:
                 found.append(p)
-        except (OSError, ProcessLookupError, RuntimeError):
+        except (OSError, ProcessLookupError, RuntimeError, configparser.Error):
             pass
     return found
 
@@ -385,7 +385,7 @@ class Accessibility:
             why = []
             try:
                 p_gui = games_gui_identity(pid, uid, why)
-            except (OSError, ProcessLookupError) as error:
+            except (OSError, ProcessLookupError, RuntimeError) as error:
                 p_gui, why = None, why + [f"{type(error).__name__}: {error}"]
             if p_gui:
                 windows, buttons, texts = [], [], []
@@ -419,7 +419,7 @@ class Accessibility:
 
             try:
                 p_shell = gnome_shell_identity(pid, uid)
-            except (OSError, ProcessLookupError):
+            except (OSError, ProcessLookupError, RuntimeError):
                 p_shell = None
             if p_shell:
                 for node in self._walk(app, 2048, deadline):
@@ -556,9 +556,11 @@ def state(title="Wootc Quest"):
     ]).splitlines() if "=" in line)
 
     overlay_mounts = {}
-    mount_lines = run(["findmnt", "-rn", "-t", "overlay", "-o", "TARGET,FSTYPE"])
+    mount_res = run_result(["findmnt", "-rn", "-o", "TARGET,FSTYPE"], timeout=30)
+    if mount_res["returncode"] != 0:
+        raise RuntimeError(f"findmnt exited {mount_res['returncode']}: {mount_res['stderr'].strip()}")
     prefix_str = str(games_dir) + "/"
-    for line in mount_lines.splitlines():
+    for line in mount_res["stdout"].splitlines():
         if " " not in line:
             continue
         target, fstype = line.rsplit(" ", 1)
@@ -595,8 +597,11 @@ def heroic_sandbox(game_dir, prefix_dir, save_rel, marker_rel, marker_text):
         raise RuntimeError("Sandbox check paths must reside inside the user's games store")
     script = (
         'set -e; '
-        'test -r "$1/quest.conf" && test -r "$1/DOSBOX/dosbox.exe" && echo "GAME_READ=ok"; '
-        'test -r "$2/$3" && printf "SAVE_READ=%s\\n" "$(cat "$2/$3")"; '
+        'test -r "$1/quest.conf" || { echo "unreadable: $1/quest.conf" >&2; exit 1; }; '
+        'test -r "$1/DOSBOX/dosbox.exe" || { echo "unreadable: $1/DOSBOX/dosbox.exe" >&2; exit 1; }; '
+        'echo "GAME_READ=ok"; '
+        'test -r "$2/$3" || { echo "unreadable: $2/$3" >&2; exit 1; }; '
+        'printf "SAVE_READ=%s\\n" "$(cat "$2/$3")"; '
         'mkdir -p "$(dirname "$2/$4")"; '
         'printf "%s\\n" "$5" > "$2/$4"; '
         'printf "MARKER_WRITE=%s\\n" "$(cat "$2/$4")"'
@@ -607,9 +612,10 @@ def heroic_sandbox(game_dir, prefix_dir, save_rel, marker_rel, marker_text):
     ]), timeout=120)
 
 
-def windows_save(save_rel, marker_rel):
+def windows_save(save_rel, marker_rel, windows_user=USER):
+    win_user = windows_user or USER
     for view in ("/run/wootc/bitlk-tmp", "/run/wootc/host"):
-        profile = Path(view) / "Users" / USER
+        profile = Path(view) / "Users" / win_user
         if not profile.is_dir():
             continue
         save_path = profile / save_rel
@@ -661,6 +667,7 @@ def main():
     parser.add_argument("--save-rel", default="Documents/My Games/Wootc Quest/save01.sav")
     parser.add_argument("--marker-rel", default="")
     parser.add_argument("--marker-text", default="")
+    parser.add_argument("--windows-user", default=USER)
     args = parser.parse_args()
     actions = {
         "tooling": tooling,
@@ -675,7 +682,7 @@ def main():
         "state": lambda: state(args.title),
         "heroic-sandbox": lambda: heroic_sandbox(
             args.game_dir, args.prefix_dir, args.save_rel, args.marker_rel, args.marker_text),
-        "windows-save": lambda: windows_save(args.save_rel, args.marker_rel),
+        "windows-save": lambda: windows_save(args.save_rel, args.marker_rel, args.windows_user),
         "go-native-check": go_native_check,
         "heroic-probe": heroic_probe,
         "heroic-stop": heroic_stop,

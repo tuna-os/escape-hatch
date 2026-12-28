@@ -222,8 +222,15 @@ class FakeGamesDesktop:
                 'prefixSaves': saves,
             }
         if action == 'heroic-sandbox':
-            if not self.override_allowed or self.defect == 'sandbox-fails':
-                return {'returncode': 1, 'stdout': '', 'stderr': 'Permission denied'}
+            expected_prefix = self._prefix_dir()
+            if (not self.override_allowed or self.defect == 'sandbox-fails'
+                    or kwargs.get('game_dir') != self._game_folder()
+                    or kwargs.get('prefix_dir') != expected_prefix
+                    or kwargs.get('save_rel') != SAVE_REL
+                    or kwargs.get('marker_rel') != MARKER_REL
+                    or kwargs.get('marker_text') != MARKER_TEXT):
+                return {'returncode': 1, 'stdout': '',
+                        'stderr': f"unreadable: {kwargs.get('prefix_dir')}/{kwargs.get('save_rel')}"}
             self.has_marker = True
             return {'returncode': 0,
                     'stdout': f'GAME_READ=ok\nSAVE_READ={SAVE_TEXT.strip()}\nMARKER_WRITE={MARKER_TEXT}\n',
@@ -409,6 +416,25 @@ class TransportTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             mod.password_keys('bad pass')
 
+    def test_qga_passes_exec_timeout_for_long_guest_actions(self):
+        mod = load_module('gui_games_proof', PROOF_SOURCE)
+        transport = mod.Transport('podman', 'wootc-e2e-windows', RUN_ID, Path('/tmp'))
+        calls = []
+
+        def fake_command(args, seconds=45):
+            calls.append((args, seconds))
+            return '{"returncode": 0, "stdout": "", "stderr": ""}'
+
+        transport.command = fake_command
+        transport.observe('heroic-sandbox', game_dir='g', prefix_dir='p',
+                          save_rel=SAVE_REL, marker_rel=MARKER_REL, marker_text=MARKER_TEXT)
+        transport.observe('go-native-check')
+        self.assertEqual(calls[0][1], 180)
+        self.assertIn('--exec-timeout', calls[0][0])
+        self.assertEqual(calls[0][0][calls[0][0].index('--exec-timeout') + 1], '150')
+        self.assertEqual(calls[1][1], 360)
+        self.assertEqual(calls[1][0][calls[1][0].index('--exec-timeout') + 1], '330')
+
 
 class GuestIdentityTests(unittest.TestCase):
     def test_every_observed_action_is_accepted_by_the_guest(self):
@@ -447,12 +473,48 @@ class GuestIdentityTests(unittest.TestCase):
         self.assertFalse(mod.has_games_override('[Context]\nfilesystems=!~/.local/share/wootc/games;\n'))
         self.assertFalse(mod.has_games_override('[Context]\nfilesystems=home;\n'))
 
+    def test_heroic_sandbox_exits_on_unreadable_save_and_state_handles_no_overlay(self):
+        guest = load_module('gui_games_guest', GUEST_SOURCE)
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / 'home' / 'wootc'
+            game = home / '.local/share/wootc/games' / GAME_ID
+            (game / 'merged').mkdir(parents=True)
+            (game / 'prefix/drive_c/users/wootc').mkdir(parents=True)
+            acct = type('Acct', (), {'pw_name': 'wootc', 'pw_uid': 1000, 'pw_dir': str(home)})()
+            seen_cmds = []
+
+            def fake_run_result(args, timeout=60):
+                seen_cmds.append(args)
+                if args[0] == 'findmnt':
+                    return {'returncode': 0, 'stdout': '/ overlay\n', 'stderr': ''}
+                return {'returncode': 1, 'stdout': '', 'stderr': 'unreadable'}
+
+            with patch.object(guest.pwd, 'getpwnam', return_value=acct), \
+                 patch.object(guest, 'run_result', side_effect=fake_run_result):
+                res = guest.heroic_sandbox(
+                    str(game / 'merged'),
+                    str(game / 'prefix/drive_c/users/wootc'),
+                    SAVE_REL, MARKER_REL, MARKER_TEXT)
+                self.assertEqual(res['returncode'], 1)
+                shell_script = seen_cmds[0][seen_cmds[0].index('-c') + 1]
+                self.assertIn('test -r "$2/$3" || {', shell_script)
+                self.assertIn('exit 1', shell_script)
+
+                with patch.object(guest, 'run', return_value='ActiveState=inactive\n'):
+                    st = guest.state()
+                self.assertEqual(st['overlayMounts'], {})
+            self.assertNotIn('-t', seen_cmds[1])
+
 
 class SeedAndHarnessTests(unittest.TestCase):
-    def test_seed_profile_creates_save_under_my_games_and_records_it(self):
-        seed = SEED_SOURCE.read_text(encoding='utf-8')
+    def test_seed_profile_has_no_bom_and_creates_save_under_my_games(self):
+        raw = SEED_SOURCE.read_bytes()
+        self.assertFalse(raw.startswith(b'\xef\xbb\xbf'), 'seed-profile.ps1 must not carry a UTF-8 BOM; migration_seed prepends it')
+        self.assertNotIn(b'\r', raw)
+        seed = raw.decode('utf-8')
         self.assertIn(r'My Games\Wootc Quest', seed)
-        self.assertIn('#gogSave=Documents/My Games/Wootc Quest/', seed)
+        self.assertIn('$corpusFiles.Add($gogSaveFile)', seed)
+        self.assertNotIn('#gogSave=', seed)
         games = load_module('wootc_games', ROOT / 'payload' / 'migration' / 'lib' / 'wootc_games.py')
         overlay = load_module('wootc_games_overlay', ROOT / 'payload' / 'migration' / 'lib' / 'wootc_games_overlay.py')
         safety = load_module('wootc_import_safety', ROOT / 'payload' / 'migration' / 'lib' / 'wootc_import_safety.py')

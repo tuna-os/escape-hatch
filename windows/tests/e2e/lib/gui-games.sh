@@ -27,11 +27,13 @@ gui_games_options_valid() {
 }
 
 gui_games_first_boot() {
-    local pw
+    local pw win_user
     pw=$(migration_password)
+    win_user=$(declare -F guest_windows_user >/dev/null && guest_windows_user || printf '%s' "${WOOTC_GUEST_USER:-wootc}")
     step "GUI Games (Case A): running Your Games prepare, polkit, Heroic access and sandbox proof..."
     if ! WOOTC_E2E_GUI_GAMES_PASSWORD="$pw" python3 "$SCRIPT_DIR/gui-games-proof.py" first-boot \
         --runtime "$DOCKER" --container "$CONTAINER_NAME" --run-id "$RUN_ID" \
+        --windows-user "$win_user" \
         --output "$ARTIFACT_DIR/gui-games/first-boot" \
         > "$ARTIFACT_DIR/gui-games-first.json"; then
         product_fail "GUI Games: Your Games prepare, polkit, Heroic access or sandbox proof failed"
@@ -42,11 +44,13 @@ gui_games_first_boot() {
 }
 
 gui_games_second_boot() {
-    local pw
+    local pw win_user
     pw=$(migration_password)
+    win_user=$(declare -F guest_windows_user >/dev/null && guest_windows_user || printf '%s' "${WOOTC_GUEST_USER:-wootc}")
     step "GUI Games (Case A): verifying real reboot remount and Copy to Linux..."
     if ! WOOTC_E2E_GUI_GAMES_PASSWORD="$pw" python3 "$SCRIPT_DIR/gui-games-proof.py" copy \
         --runtime "$DOCKER" --container "$CONTAINER_NAME" --run-id "$RUN_ID" \
+        --windows-user "$win_user" \
         --output "$ARTIFACT_DIR/gui-games/second-boot" \
         > "$ARTIFACT_DIR/gui-games-second.json"; then
         product_fail "GUI Games: second-boot overlay remount or Copy to Linux proof failed"

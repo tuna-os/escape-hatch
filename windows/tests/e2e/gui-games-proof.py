@@ -80,13 +80,15 @@ def has_text(probe_data, substring):
 
 
 class Proof:
-    def __init__(self, transport, run_id, password, evidence, pause=time.sleep, clock=time.monotonic):
+    def __init__(self, transport, run_id, password, evidence, pause=time.sleep, clock=time.monotonic,
+                 windows_user="wootc"):
         self.transport = transport
         self.run_id = run_id
         self.password = password
         self.evidence = evidence
         self.pause = pause
         self.clock = clock
+        self.windows_user = windows_user or "wootc"
         self.heroic_installed = False
         self.heroic_source = None
         self.save_text = f"wootc-quest-save {run_id}\n"
@@ -161,7 +163,8 @@ class Proof:
                 raise RuntimeError(f"Linux save marker {self.marker_rel} missing or changed in prefix: {saves}")
 
     def _check_windows_unchanged(self, stage):
-        ws = self.transport.observe("windows-save", save_rel=SAVE_REL, marker_rel=self.marker_rel)
+        ws = self.transport.observe("windows-save", save_rel=SAVE_REL, marker_rel=self.marker_rel,
+                                    windows_user=self.windows_user)
         self.record(stage, ws)
         if not ws.get("savePresent") or ws.get("saveText", "").replace("\r\n", "\n") != self.save_text:
             raise RuntimeError(f"Windows save {SAVE_REL} missing or altered: {ws}")
@@ -210,6 +213,7 @@ class Proof:
                   lambda v: not (v.get("polkit") or {}).get("showing")
                   and has_button(v, "Allow Access to the prepared games for Heroic", sensitive=True)
                   and has_button(v, "Copy the prepared games to Linux", sensitive=True)
+                  and has_button(v, "Open Heroic to sign in to GOG", sensitive=True)
                   and has_text(v, f"Add {GAME_TITLE} in Heroic"), 120)
         self.transport.screenshot("prepared")
 
@@ -221,7 +225,8 @@ class Proof:
         if (prepared.get("stateJson") or {}).get("status") != "ready" or prepared.get("nativeDirExists"):
             raise RuntimeError(f"Prepared state.json unexpected: {prepared.get('stateJson')}")
         entry = self._find_entry(prepared)
-        if not entry or not entry.get("gameFolder", "").endswith(f"/{game_id}/merged"):
+        if (not entry or not entry.get("gameFolder", "").endswith(f"/{game_id}/merged")
+                or not entry.get("winePrefix", "").endswith(f"/{game_id}/prefix")):
             raise RuntimeError(f"heroic-sideload.json missing prepared merged/ entry: {prepared.get('sideload')}")
         mounts = prepared.get("overlayMounts") or {}
         if mounts.get(entry["gameFolder"]) != "overlay":
@@ -259,10 +264,11 @@ class Proof:
             raise RuntimeError(f"flatpak override --user --show missing {GAMES_FOLDER}: {after_allow.get('heroicOverride')!r}")
 
         # 2b: Verify inside real Heroic Flatpak sandbox + write Linux save marker.
+        prefix_user = f"{entry['winePrefix'].rstrip('/')}/drive_c/users/wootc"
         sandbox = self.transport.observe(
             "heroic-sandbox",
             game_dir=entry["gameFolder"],
-            prefix_dir=entry["winePrefix"],
+            prefix_dir=prefix_user,
             save_rel=SAVE_REL,
             marker_rel=self.marker_rel,
             marker_text=self.marker_text,
@@ -419,8 +425,12 @@ class Transport:
             raise RuntimeError(f"command exited {result.returncode}: {result.stderr.strip()}")
         return result.stdout
 
-    def qga(self, *args):
-        return self.command([self.runtime, "exec", self.container, "python3", "/tmp/qga.py", *args], seconds=120)
+    def qga(self, *args, timeout=120):
+        return self.command(
+            [self.runtime, "exec", self.container, "python3", "/tmp/qga.py",
+             "--exec-timeout", str(timeout), *args],
+            seconds=timeout + 30,
+        )
 
     def stage(self):
         identity = self.qga("exec", "/usr/bin/uname", "-s").strip()
@@ -440,7 +450,8 @@ class Transport:
             args = ["/usr/sbin/runuser", "-u", "wootc", "--", "/bin/sh", "-c",
                     'u=$(id -u); exec env "XDG_RUNTIME_DIR=/run/user/$u" "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$u/bus" "$@"',
                     "sh", *args]
-        return json.loads(self.qga("exec", *args))
+        timeout = {"heroic-sandbox": 150, "go-native-check": 330}.get(action, 120)
+        return json.loads(self.qga("exec", *args, timeout=timeout))
 
     def hmp(self, commands):
         code = ('import socket,time,json,sys; s=socket.socket(socket.AF_UNIX); s.settimeout(3); '
@@ -471,6 +482,7 @@ def main():
     parser.add_argument("--container", default="wootc-e2e-windows")
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--password-env", default="WOOTC_E2E_GUI_GAMES_PASSWORD")
+    parser.add_argument("--windows-user", default="wootc")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if not re.fullmatch(r"[a-zA-Z0-9-]+", args.run_id):
@@ -480,7 +492,8 @@ def main():
         raise RuntimeError(f"Missing polkit password in environment variable {args.password_env}")
     args.output.mkdir(parents=True, exist_ok=True)
     transport = Transport(args.runtime, args.container, args.run_id, args.output)
-    proof = Proof(transport, args.run_id, password, args.output / "observations.jsonl")
+    proof = Proof(transport, args.run_id, password, args.output / "observations.jsonl",
+                  windows_user=args.windows_user)
     try:
         transport.stage()
         summary = proof.run(args.phase)

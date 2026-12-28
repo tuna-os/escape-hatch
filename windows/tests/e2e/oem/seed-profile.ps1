@@ -1,4 +1,4 @@
-﻿# seed-profile.ps1
+# seed-profile.ps1
 # Populates a comprehensive, realistic "typical" Windows user profile for testing wootc.
 #
 # Covers:
@@ -657,7 +657,6 @@ $header = @(
     "#wallpaperSource=$wallpaper",
     "#steamLibraries=Program Files (x86)/Steam/steamapps,Games/SteamLibrary/steamapps",
     "#gogGame=Wootc Quest",
-    "#gogSave=Documents/My Games/Wootc Quest/save01.sav",
     "#sshPrivate=.ssh/id_ed25519",
     "#sshHostAlias=$sshHostAlias",
     "#sshHostName=$sshHostName",
