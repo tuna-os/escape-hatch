@@ -24,6 +24,11 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
 
 ## [Unreleased]
 
+### Fixed (#438)
+
+- Phase 5 dry runs now exit before mounting the ESP or target image, including
+  first migrations with no existing boot entries.
+
 ### Security
 
 - The target image's keyless cosign signature is checked in Phase 2, before
