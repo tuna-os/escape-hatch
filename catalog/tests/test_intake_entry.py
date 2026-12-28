@@ -381,6 +381,21 @@ def test_icefish_pantheon_is_held_out_while_the_probe_finds_no_kernel():
     assert keys(later) == [key]
 
 
+def test_icefish_xfce_is_held_out_while_the_probe_finds_no_kernel():
+    skip = json.loads((ROOT / "intake-skip.json").read_text())
+    key = "tuna-os/icefish-xfce"
+    item = skip["skip"][key]
+    assert "/usr/lib/modules/*/vmlinuz" in item["reason"]
+    assert item["evidence"] == "https://github.com/tuna-os/escape-hatch/actions/runs/52361880249"
+    assert item["recheck"] == "2027-03-28"
+    entry = bootables_entry("tuna-os", "icefish-xfce", "ghcr.io/tuna-os/icefish:xfce")
+    out = run_select([entry], skip)
+    assert codes(out)[key] == "skip-list"
+    assert keys(out) == []
+    later = ie.select({"schemaVersion": 1, "entries": [entry]}, CATALOG, skip, [], 2, None, dt.date(2027, 3, 28))
+    assert keys(later) == [key]
+
+
 def test_brussels_is_held_out_while_its_kernel_is_unsigned():
     skip = json.loads((ROOT / "intake-skip.json").read_text())
     key = "tuna-os/brussels"
