@@ -15,6 +15,7 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::app_mapping;
 use crate::source_host::{self, HostKind, PackageDb};
 
 pub const STATE_DIR: &str = "/var/lib/bootc-rebase";
@@ -41,6 +42,7 @@ pub struct TargetInventory {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostInventory {
+    pub package_db: PackageDb,
     pub packages: Vec<InstalledPackage>,
     pub repositories: Vec<Repository>,
     pub enabled_services: Vec<String>,
@@ -106,6 +108,7 @@ pub struct SoftwareReport {
     /// of the comparison outcome below (bootc-migrate#371).
     pub installed_package_count: usize,
     pub target_package_db: Option<String>,
+    pub host_package_db: Option<String>,
     pub comparison_complete: bool,
     pub missing_packages: Vec<MissingPackage>,
     pub repositories: Vec<Repository>,
@@ -170,7 +173,9 @@ impl SoftwareReport {
             }
             derived.push_str(&package.name);
         }
-        if !derived.is_empty() {
+        // Package names do not translate between package formats, so an
+        // install line is only valid when both sides use the same one.
+        if !derived.is_empty() && self.host_package_db == self.target_package_db {
             let _ = writeln!(out, "### Derived-image `Containerfile`\n");
             let _ = writeln!(out, "```Dockerfile");
             let _ = writeln!(out, "FROM {}", self.target_image);
@@ -254,11 +259,13 @@ pub fn build(host: HostInventory, target: &TargetInventory, target_image: &str) 
         warnings.push(warning.clone());
     }
 
+    let host_db = host.package_db;
+    let same_format = target.package_db == Some(host_db);
     let missing_packages = if target.complete {
         host.packages
             .iter()
             .filter(|package| !target.packages.contains(&package.name))
-            .map(classify)
+            .map(|package| classify(package, host_db, same_format))
             .collect()
     } else {
         warnings.push(
@@ -296,6 +303,7 @@ pub fn build(host: HostInventory, target: &TargetInventory, target_image: &str) 
         target_image: target_image.to_string(),
         installed_package_count,
         target_package_db: target.package_db.map(|package_db| package_db.to_string()),
+        host_package_db: Some(host_db.to_string()),
         comparison_complete: target.complete && host.enabled_services_complete,
         missing_packages,
         repositories: host.repositories,
@@ -304,10 +312,10 @@ pub fn build(host: HostInventory, target: &TargetInventory, target_image: &str) 
     }
 }
 
-fn classify(package: &InstalledPackage) -> MissingPackage {
+fn classify(package: &InstalledPackage, host_db: PackageDb, same_format: bool) -> MissingPackage {
     let kind = package_kind(package);
     let (replacement_kind, replacement) = match kind {
-        PackageKind::DesktopApplication => flatpak_id(package)
+        PackageKind::DesktopApplication => flatpak_id(package, host_db)
             .map(|id| {
                 (
                     ReplacementKind::Flatpak,
@@ -336,7 +344,11 @@ fn classify(package: &InstalledPackage) -> MissingPackage {
             }),
         PackageKind::SystemService | PackageKind::KernelModule => (
             ReplacementKind::DerivedImage,
-            "add to a derived image (see the Containerfile snippet below)".to_string(),
+            if same_format {
+                "add to a derived image (see the Containerfile snippet below)".to_string()
+            } else {
+                "find the target's equivalent package and add it to a derived image".to_string()
+            },
         ),
         PackageKind::Other => (
             ReplacementKind::ToolboxOrDistrobox,
@@ -389,25 +401,35 @@ fn desktop_file_id(path: &str) -> Option<&str> {
     (!filename.is_empty()).then_some(filename)
 }
 
-fn flatpak_id(package: &InstalledPackage) -> Option<&'static str> {
+fn flatpak_id(package: &InstalledPackage, host_db: PackageDb) -> Option<&'static str> {
+    if let Some(app) = app_mapping::bundled().find_package(host_db, &package.name) {
+        return Some(&app.flatpak);
+    }
     const KNOWN: &[(&str, &str)] = &[
         ("baobab", "org.gnome.baobab"),
+        ("bazaar", "io.github.kolunmi.Bazaar"),
         ("cheese", "org.gnome.Cheese"),
         ("discord", "com.discordapp.Discord"),
+        ("decibels", "org.gnome.Decibels"),
         ("evince", "org.gnome.Evince"),
         ("file-roller", "org.gnome.FileRoller"),
         ("firefox", "org.mozilla.firefox"),
+        ("g4music", "com.github.neithern.g4music"),
         ("gimp", "org.gimp.GIMP"),
         ("gnome-calculator", "org.gnome.Calculator"),
         ("gnome-calendar", "org.gnome.Calendar"),
         ("gnome-clocks", "org.gnome.Clocks"),
+        ("gnome-contacts", "org.gnome.Contacts"),
         ("gnome-maps", "org.gnome.Maps"),
         ("gnome-text-editor", "org.gnome.TextEditor"),
+        ("gnome-weather", "org.gnome.Weather"),
         ("inkscape", "org.inkscape.Inkscape"),
         ("libreoffice", "org.libreoffice.LibreOffice"),
         ("loupe", "org.gnome.Loupe"),
         ("obs-studio", "com.obsproject.Studio"),
+        ("papers", "org.gnome.Papers"),
         ("rhythmbox", "org.gnome.Rhythmbox3"),
+        ("showtime", "org.gnome.Showtime"),
         ("snapshot", "org.gnome.Snapshot"),
         ("spotify-client", "com.spotify.Client"),
         ("steam", "com.valvesoftware.Steam"),
@@ -484,6 +506,7 @@ fn gather_host(root: &Path, package_db: PackageDb) -> Result<HostInventory> {
         ),
     };
     Ok(HostInventory {
+        package_db,
         packages,
         repositories,
         enabled_services,
@@ -1237,7 +1260,7 @@ mod tests {
         ];
 
         for (package, kind, replacement_kind, replacement_text) in cases {
-            let classified = classify(&package);
+            let classified = classify(&package, PackageDb::Rpm, true);
             assert_eq!(classified.kind, kind, "{} kind", package.name);
             assert_eq!(
                 classified.replacement_kind, replacement_kind,
@@ -1256,6 +1279,7 @@ mod tests {
     #[test]
     fn package_and_desktop_report_includes_suggestions() {
         let host = HostInventory {
+            package_db: PackageDb::Rpm,
             packages: vec![
                 package("bash", &["/usr/bin/bash"]),
                 package("ripgrep", &["/usr/bin/rg"]),
@@ -1358,6 +1382,7 @@ mod tests {
     #[test]
     fn incomplete_target_never_claims_software_is_missing() {
         let host = HostInventory {
+            package_db: PackageDb::Dpkg,
             packages: vec![package("ripgrep", &["/usr/bin/rg"])],
             repositories: Vec::new(),
             enabled_services: vec!["example.service".to_string()],
@@ -1543,6 +1568,7 @@ mod tests {
         ];
         for (package_db, expected) in cases {
             let report = SoftwareReport {
+                host_package_db: Some(package_db.to_string()),
                 target_image: "example.invalid/image:latest".to_string(),
                 installed_package_count: 1,
                 target_package_db: Some(package_db.to_string()),
@@ -1565,10 +1591,41 @@ mod tests {
     }
 
     #[test]
+    fn apk_host_gets_catalog_flatpaks_and_no_foreign_install_line() {
+        let host = HostInventory {
+            package_db: PackageDb::Apk,
+            packages: vec![
+                package(
+                    "firefox-esr",
+                    &["/usr/share/applications/firefox-esr.desktop"],
+                ),
+                package(
+                    "tailscale-systemd",
+                    &["/usr/lib/systemd/system/tailscaled.service"],
+                ),
+            ],
+            repositories: Vec::new(),
+            enabled_services: Vec::new(),
+            enabled_services_complete: true,
+            warnings: Vec::new(),
+        };
+        let target = TargetInventory {
+            package_db: Some(PackageDb::Rpm),
+            complete: true,
+            ..Default::default()
+        };
+        let markdown = build(host, &target, "example.invalid/image:latest").to_markdown();
+        assert!(markdown.contains("flatpak install flathub org.mozilla.firefox"));
+        assert!(markdown.contains("find the target's equivalent package"));
+        assert!(!markdown.contains("Containerfile"));
+    }
+
+    #[test]
     fn report_files_are_json_and_markdown_twins() {
         let directory = tempfile::tempdir().unwrap();
         let report = SoftwareReport {
             target_package_db: Some("rpm".to_string()),
+            host_package_db: Some("rpm".to_string()),
             target_image: "example.invalid/image:latest".to_string(),
             installed_package_count: 0,
             comparison_complete: true,
