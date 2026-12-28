@@ -238,10 +238,10 @@ pub fn assess(facts: &PackageHostFacts, compressed_image_bytes: Option<u64>) -> 
                 "ext4 fs-verity",
                 Warning,
                 "root ext4 filesystem does not have the verity feature enabled, so composefs \
-                 cannot seal its images with fs-verity; an OSTree migration still works. Do not \
-                 enable the feature unless /sys/fs/ext4/features/verity exists: a kernel \
-                 without fs-verity support cannot mount such a filesystem for writing, so \
-                 this system would no longer start normally",
+                 cannot seal its images with fs-verity; an OSTree migration still works. Enable \
+                 it only if /sys/fs/ext4/features/verity exists, with `tune2fs -O verity \
+                 <device>` offline from a live image: a kernel without fs-verity support \
+                 cannot mount such a filesystem for writing",
             ),
             None => check(
                 "ext4 fs-verity",
