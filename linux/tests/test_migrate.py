@@ -10,7 +10,7 @@ import pytest
 from gi.repository import GLib
 
 from conftest import HERE
-from tunaos_media_writer import migrate, strings
+from tunaos_media_writer import catalog, migrate, strings
 from tunaos_media_writer.host import FLATPAK_INFO, PCI_DEVICES, Host
 from tunaos_media_writer.migrate import (
     RUN_STAGE_COUNT,
@@ -52,6 +52,13 @@ CHECKOUT_COPY = os.path.join(os.path.dirname(HERE), "tunaos_media_writer", "data
 BOOTC_MIGRATE_SOURCES = os.path.join(REPO, "bootc-migrate", "catalog", "sources.json")
 BLUEFIN = "ghcr.io/ublue-os/bluefin:stable"
 DAKOTA = "ghcr.io/projectbluefin/dakota:stable"
+
+
+@pytest.fixture(autouse=True)
+def x86_computer(monkeypatch):
+    """The sample offers are amd64 only, so CI's arm64 runner must see x86_64."""
+    monkeypatch.setattr(migrate, "host_platform",
+                        lambda machine=None: catalog.host_platform(machine or "x86_64"))
 
 
 # -- the embedded catalog ----------------------------------------------
