@@ -31,6 +31,7 @@ from dataclasses import dataclass
 from typing import Callable
 
 from . import strings
+from .catalog import host_platform
 
 CATALOG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "catalog.json")
 CONFIRM_WORD = "migrate"
@@ -265,19 +266,22 @@ class PlanResult:
 
 
 # -- parsers ---------------------------------------------------------
-def load_offers(path: str = CATALOG_PATH) -> list[Offer]:
-    """Every catalog entry that has a `linux` platform block and is not
-    `held`, in catalog order. Raises OSError/ValueError when the file is
+def load_offers(path: str = CATALOG_PATH, machine: str | None = None) -> list[Offer]:
+    """Every catalog entry that has a `linux` platform block for this
+    computer's architecture and is not `held`, in catalog order. Raises OSError/ValueError when the file is
     missing or malformed."""
     with open(path, encoding="utf-8") as fh:
         data = json.load(fh)
     entries = data.get("entries") if isinstance(data, dict) else None
     if not isinstance(entries, list):
         raise ValueError("catalog has no entries")
+    arch = host_platform(machine).removeprefix("linux/")
     offers = []
     for entry in entries:
         linux = entry.get("platforms", {}).get("linux") if isinstance(entry, dict) else None
         if not isinstance(linux, dict) or not isinstance(linux.get("imageRef"), str) or "held" in entry:
+            continue
+        if arch not in linux.get("architectures", ["amd64"]):
             continue
         offers.append(Offer(
             id=str(entry.get("id", "")),

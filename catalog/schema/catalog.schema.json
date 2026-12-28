@@ -105,7 +105,14 @@
       "additionalProperties": false,
       "required": ["imageRef"],
       "properties": {
-        "imageRef": { "$ref": "#/$defs/imageRef" }
+        "imageRef": { "$ref": "#/$defs/imageRef" },
+        "architectures": {
+          "description": "The CPU architectures that the image publishes, as OCI names. Absent means amd64 only.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "enum": ["amd64", "arm64"] }
+        }
       }
     },
     "entry": {

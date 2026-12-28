@@ -954,3 +954,16 @@ def test_go_back_and_remove_exclude_each_other():
     flow.go_back_started()
     with pytest.raises(InvalidTransition):
         flow.remove_started()
+
+
+@pytest.mark.parametrize("machine,arch", [("x86_64", "amd64"), ("aarch64", "arm64")])
+def test_offers_fit_the_computer(tmp_path, machine, arch):
+    entries = [
+        {"id": "plain", "platforms": {"linux": {"imageRef": "ghcr.io/o/plain:1"}}},
+        {"id": "both", "platforms": {"linux": {"imageRef": "ghcr.io/o/both:1",
+                                              "architectures": ["amd64", "arm64"]}}},
+    ]
+    path = tmp_path / "catalog.json"
+    path.write_text(json.dumps({"entries": entries}))
+    ids = [offer.id for offer in migrate.load_offers(str(path), machine)]
+    assert ids == (["plain", "both"] if arch == "amd64" else ["both"])

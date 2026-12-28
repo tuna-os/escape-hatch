@@ -28,6 +28,13 @@ pip install -r requirements.txt
 just check        # validate + tests
 ```
 
+## Architectures
+
+A `linux` block lists the OCI architectures of its image in `architectures`.
+Without the list, the image is amd64 only. The Linux app offers an image only
+on a computer of a listed architecture. Read the list from the registry
+manifest (`skopeo inspect --raw`), not from the image name.
+
 ## The offer gate
 
 An image is offered only when its platform block carries evidence:
