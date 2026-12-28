@@ -26,10 +26,22 @@ gui_games_options_valid() {
     return 1
 }
 
+# Name of the Windows account that owns the seeded profile. Read it from the
+# #windowsUser= header the seed recorded in the host manifest: both gates run
+# while Phase 2 Linux is up, so Windows cannot be asked, and the Enterprise and
+# LTSC images log on as docker, not wootc. wootc only when the header is absent.
+gui_games_windows_user() {
+    local name=""
+    if [ -n "${MIGRATION_EXPECTED:-}" ] && [ -s "$MIGRATION_EXPECTED" ]; then
+        name=$(sed -n 's/^#windowsUser=//p' "$MIGRATION_EXPECTED" | head -1 | tr -d '[:space:]')
+    fi
+    printf '%s' "${name:-wootc}"
+}
+
 gui_games_first_boot() {
     local pw win_user
     pw=$(migration_password)
-    win_user=$(declare -F guest_windows_user >/dev/null && guest_windows_user || printf '%s' "${WOOTC_GUEST_USER:-wootc}")
+    win_user=$(gui_games_windows_user)
     step "GUI Games (Case A): running Your Games prepare, polkit, Heroic access and sandbox proof..."
     if ! WOOTC_E2E_GUI_GAMES_PASSWORD="$pw" python3 "$SCRIPT_DIR/gui-games-proof.py" first-boot \
         --runtime "$DOCKER" --container "$CONTAINER_NAME" --run-id "$RUN_ID" \
@@ -46,7 +58,7 @@ gui_games_first_boot() {
 gui_games_second_boot() {
     local pw win_user
     pw=$(migration_password)
-    win_user=$(declare -F guest_windows_user >/dev/null && guest_windows_user || printf '%s' "${WOOTC_GUEST_USER:-wootc}")
+    win_user=$(gui_games_windows_user)
     step "GUI Games (Case A): verifying real reboot remount and Copy to Linux..."
     if ! WOOTC_E2E_GUI_GAMES_PASSWORD="$pw" python3 "$SCRIPT_DIR/gui-games-proof.py" copy \
         --runtime "$DOCKER" --container "$CONTAINER_NAME" --run-id "$RUN_ID" \

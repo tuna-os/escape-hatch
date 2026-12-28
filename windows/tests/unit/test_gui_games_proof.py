@@ -31,8 +31,9 @@ def load_module(name, path):
 
 
 class FakeGamesDesktop:
-    def __init__(self, defect=None):
+    def __init__(self, defect=None, windows_user='wootc'):
         self.defect = defect
+        self.windows_user = windows_user
         self.events = []
         self.installed = defect not in ('install', 'install-fails', 'install-fails-listed', 'install-lies',
                                          'install-running', 'tooling-heroic')
@@ -236,8 +237,11 @@ class FakeGamesDesktop:
                     'stdout': f'GAME_READ=ok\nSAVE_READ={SAVE_TEXT.strip()}\nMARKER_WRITE={MARKER_TEXT}\n',
                     'stderr': ''}
         if action == 'windows-save':
-            return {'savePresent': self.defect != 'windows-save-missing',
-                    'saveText': SAVE_TEXT,
+            # The Windows profile lives under the account the seed recorded.
+            # Any other name finds no profile, as on a real guest.
+            found = kwargs.get('windows_user') == self.windows_user
+            return {'savePresent': found and self.defect != 'windows-save-missing',
+                    'saveText': SAVE_TEXT if found else '',
                     'markerPresent': self.defect == 'windows-mutated'}
         if action == 'go-native-check':
             if not self.prepared or (not self.native_copied or self.defect == 'gonative-blocks'):
@@ -276,13 +280,14 @@ class FakeGamesDesktop:
 
 
 class GateTests(unittest.TestCase):
-    def run_phase(self, desktop, phase='first-boot', password=PASSWORD):
+    def run_phase(self, desktop, phase='first-boot', password=PASSWORD, windows_user='wootc'):
         mod = load_module('gui_games_proof', PROOF_SOURCE)
         with tempfile.TemporaryDirectory() as directory:
             now = [0]
             def pause(seconds):
                 now[0] += 15
-            proof = mod.Proof(desktop, RUN_ID, password, Path(directory) / 'observations.jsonl', pause, lambda: now[0])
+            proof = mod.Proof(desktop, RUN_ID, password, Path(directory) / 'observations.jsonl', pause, lambda: now[0],
+                              windows_user=windows_user)
             result = proof.run(phase)
             evidence = (Path(directory) / 'observations.jsonl').read_text()
             return result, evidence
@@ -351,6 +356,25 @@ class GateTests(unittest.TestCase):
                        'windows-mutated', 'windows-save-missing'):
             with self.subTest(defect=defect), self.assertRaises(RuntimeError):
                 self.run_phase(FakeGamesDesktop(defect), 'first-boot')
+
+    def test_windows_account_name_reaches_the_windows_save_check(self):
+        # Enterprise and LTSC guests log on as docker, not wootc.
+        for phase in ('first-boot', 'copy'):
+            with self.subTest(phase=phase):
+                desktop = FakeGamesDesktop(windows_user='docker')
+                if phase == 'copy':
+                    desktop.prepared = True
+                    desktop.override_allowed = True
+                    desktop.overlay_mounted = True
+                    desktop.has_marker = True
+                self.run_phase(desktop, phase, windows_user='docker')
+                sent = [e[1].get('windows_user') for e in desktop.events if e[0] == 'windows-save']
+                self.assertTrue(sent)
+                self.assertEqual(set(sent), {'docker'})
+
+    def test_wrong_windows_account_name_fails_the_gate(self):
+        with self.assertRaises(RuntimeError):
+            self.run_phase(FakeGamesDesktop(windows_user='docker'), 'first-boot')
 
     def test_heroic_crash_is_recorded_without_faking_game_start(self):
         desktop = FakeGamesDesktop('heroic-crashes')

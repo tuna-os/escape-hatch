@@ -105,3 +105,42 @@ setup() {
     [[ "$output" != *"second-boot-hook"* ]]
     [[ "$output" != *"linux-reboot"* ]]
 }
+
+@test "gui_games_windows_user reads the seeded #windowsUser header and falls back to wootc" {
+    run bash -c '
+        set -uo pipefail
+        source "$1/tests/e2e/lib/gui-games.sh"
+        MIGRATION_EXPECTED="$BATS_TEST_TMPDIR/expected.tsv"
+        printf "#schema=1\r\n#runId=X\r\n#windowsUser=docker\r\n#profileRoot=C:/Users/docker\r\n" > "$MIGRATION_EXPECTED"
+        echo "header=$(gui_games_windows_user)"
+        printf "#schema=1\n" > "$MIGRATION_EXPECTED"
+        echo "absent=$(gui_games_windows_user)"
+        MIGRATION_EXPECTED="$BATS_TEST_TMPDIR/missing.tsv"
+        echo "nofile=$(gui_games_windows_user)"
+    ' adapter "$ROOT"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"header=docker"* ]]
+    [[ "$output" == *"absent=wootc"* ]]
+    [[ "$output" == *"nofile=wootc"* ]]
+}
+
+@test "gui_games_first_boot and gui_games_second_boot pass the #windowsUser header to --windows-user" {
+    run bash -c '
+        set -uo pipefail
+        source "$1/tests/e2e/lib/gui-games.sh"
+        MIGRATION_EXPECTED="$BATS_TEST_TMPDIR/expected.tsv"
+        printf "#schema=1\n#windowsUser=docker\n" > "$MIGRATION_EXPECTED"
+        ARTIFACT_DIR="$BATS_TEST_TMPDIR"; mkdir -p "$ARTIFACT_DIR/gui-games"
+        SCRIPT_DIR="$BATS_TEST_TMPDIR/e2e"; mkdir -p "$SCRIPT_DIR"
+        printf "import sys\nprint(sys.argv[1:])\n" > "$SCRIPT_DIR/gui-games-proof.py"
+        DOCKER=docker; CONTAINER_NAME=c; RUN_ID=R1
+        migration_password() { echo pw; }
+        step() { :; }; product_pass() { :; }; product_fail() { echo "product_fail $*"; }
+        gui_games_first_boot || exit 1
+        gui_games_second_boot || exit 1
+        cat "$ARTIFACT_DIR/gui-games-first.json" "$ARTIFACT_DIR/gui-games-second.json"
+    ' adapter "$ROOT"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"'first-boot'"*"'--windows-user', 'docker'"* ]]
+    [[ "$output" == *"'copy'"*"'--windows-user', 'docker'"* ]]
+}
