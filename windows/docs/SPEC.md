@@ -399,17 +399,18 @@ populate root.disk with the chosen bootc image.
      wootc.hostname=tunaos                           (optional)
      wootc.filesystem=xfs|btrfs|ext4                 (optional, per-distro default)
      wootc.luks=none|tpm2-luks|luks-passphrase       (optional)
-     wootc.luks-passphrase=...                        (optional)
+     wootc.luks-passphrase=...                        (optional, manual runs only; the app uses vault.json)
      wootc.vault=/wootc/install/vault.json          (optional, secure credentials)
 5. Find NTFS partition containing /wootc/disks/root.disk
 6. Mount NTFS read-write at /mnt/ntfs (in-kernel ntfs3 driver, Linux 5.15+)
-7. If wootc.vault= is set: ingest vault.json, shred it from NTFS
+7. If wootc.vault= is set: ingest vault.json. Stop if it is missing or
+   has no usable account, or no passphrase for a passphrase LUKS mode
 8. losetup -fP /mnt/ntfs/wootc/disks/root.disk
 9. Write fisherman recipe JSON → /tmp/recipe.json
 10. Run: fisherman /tmp/recipe.json
 11. If /wootc/install/apps.json lists Flatpaks: install them into the
     target (§4.3)
-12. losetup -d, umount
+12. losetup -d, shred vault.json from NTFS, umount
 13. reboot
 ```
 
@@ -419,6 +420,9 @@ Passing user credentials from Windows to the non-interactive Linux
 deployer requires care: plain-text passwords must never appear in
 `/proc/cmdline` (readable by unprivileged processes and captured in
 logs) or persist on the unencrypted NTFS partition after deployment.
+Only the password hash is on NTFS, and only until a deploy succeeds. The
+one exception is the disk passphrase of `luks-passphrase` (§2.6): the
+deployer needs it in plain text, so it is in the same file for the same time.
 
 wootc uses a **transient host-file payload with client-side hashing**:
 
@@ -434,19 +438,20 @@ wootc uses a **transient host-file payload with client-side hashing**:
 │ DEPLOYER INITRAMFS                                     │
 │ 3. Mount NTFS, read vault.json                         │
 │ 4. Merge credentials into fisherman recipe             │
-│ 5. shred -u vault.json                                 │
+│ 5. Run fisherman, verify the installed system          │
+│ 6. shred -u vault.json                                 │
 └───────────────────────────┬────────────────────────────┘
-                            │ fisherman runs
+                            │ Reboot
                             ▼
 ┌────────────────────────────────────────────────────────┐
 │ TARGET SYSTEM                                          │
-│ 6. User account, hostname, timezone injected           │
+│ 7. User account, hostname, timezone injected           │
 └────────────────────────────────────────────────────────┘
 ```
 
 #### Windows Side: Hash Before Storage
 
-wootc.exe does not store or forward raw passwords. It uses a bundled
+wootc.exe does not store or forward raw account passwords. It uses a bundled
 native `libcrypt` implementation to hash credentials before they leave
 the process:
 
@@ -464,9 +469,13 @@ Windows ACLs restricting read access to `SYSTEM` and `Administrators`:
   "full_name": "Zoë O'Brien-Åberg",
   "password_hash": "$y$j9T$RlhOWV...$v9zZ291aEF...",
   "timezone": "America/New_York",
-  "locale": "en_US.UTF-8"
+  "locale": "en_US.UTF-8",
+  "luks_passphrase": "correct horse battery"
 }
 ```
+
+`luks_passphrase` is the disk passphrase in plain text. It is there only for
+`luks-passphrase` (§2.6).
 
 #### Bootloader Link
 
@@ -484,7 +493,10 @@ The deployer initramfs handles the vault in three steps:
 1. **Mount NTFS** — the host partition is already mounted at
    `/run/initramfs/wootc-host`.
 2. **Locate vault** — reads `wootc.vault` from `/proc/cmdline`,
-   confirms the file exists, parses JSON into in-memory variables.
+   parses JSON into in-memory variables. If the file is missing, or has
+   no username or password hash, the deployer stops with an error. It never
+   installs a system without a user account. It also stops if a passphrase
+   LUKS mode is selected and there is no `luks_passphrase`.
 3. **Merge into recipe** — injects credentials into the fisherman
    recipe's `user` field:
 
@@ -504,15 +516,35 @@ The deployer initramfs handles the vault in three steps:
 
 #### Self-Destruct
 
-Before fisherman begins deployment, the vault file is securely erased:
+The deployer erases the vault file at the end, just before it unmounts the
+NTFS volume and reboots:
 
 ```bash
-shred -u /run/initramfs/wootc-host/wootc/install/vault.json
+shred -u /mnt/ntfs/wootc/install/vault.json
 ```
 
-This runs **before** a single OCI layer is extracted. Even if the
-machine loses power mid-installation, no authentication metadata
-persists on the unencrypted NTFS partition.
+This runs only **after** fisherman, the accounts for the other Windows
+profiles, the profile map, the verification and the scratch cleanup are
+done. Windows no longer
+has the password, so it cannot make the vault again. If a deploy fails or
+loses power, the vault stays, and **Try again** creates the same account
+(#612). Until then the password hash, and the disk passphrase if there is
+one, stay on NTFS, with an ACL for `SYSTEM` and `Administrators` only.
+Uninstall overwrites and removes the file.
+
+A failure after the verification, for example of the reboot, keeps the
+`deployed` state, so Windows can still start the finished system. If the
+deployer could not erase the vault, the Windows startup task scrubs it after
+the first healthy Linux boot. If that fails too, the task and its record stay,
+and the next Windows start tries again.
+
+When the vault is absent and the system is not deployed, Windows recovery
+disables **Try again** and **Repair boot**. It tells the user to remove the
+installation and install again.
+
+When the system is deployed, **Try again** does the same as **Continue**: it
+starts the installed system one time and keeps the `deployed` state. The same
+limit applies. After the limit, recovery offers neither.
 
 #### Target Provisioning
 
@@ -554,17 +586,23 @@ Phase 3 (`wootc-go-native`) takes the first comma subfield of the Phase-2
 account's GECOS field, applies the same rule and copies it to the native
 install's account.
 
-The installer also reads the Windows time zone, UI language and keyboard
-layout into `\wootc\install\slurp\slurp.json` (`timezone`, `language`,
-`keyboardLayout`). The deployer gives them to fisherman as the recipe
+The installer also reads the Windows UI language and keyboard layout into
+`\wootc\install\locale.json` (`schemaVersion`, `language`,
+`keyboardLayout`) and the time zone into `clock.json` (below), on every
+install. With Windows-Style Mode on, `\wootc\install\slurp\slurp.json` has
+the same three values, and they win. The deployer gives them to fisherman as the recipe
 fields `timezone`, `locale` and `keyboard`. It changes the BCP-47 language
 tag to a glibc locale: `en-US` becomes `en_US.UTF-8`, and a tag without a
 region gets the main region of its language (`ja` becomes `ja_JP.UTF-8`).
+A keyboard layout that types no Latin letters gets `us` before it (`ru`
+becomes `us,ru`), so that a Latin password can be typed at the login screen.
+`us` is first because fisherman takes the console keymap, which the disk
+passphrase prompt uses, from the first layout.
 fisherman writes `/etc/localtime`, `/etc/locale.conf`, `/etc/vconsole.conf`
 and the X11 keyboard file in the deployment's `/etc`. The deployer leaves
 out a value that fisherman's recipe rules refuse, and logs it, because one
-refused value stops the whole install. Without `slurp.json`, the time zone
-comes from `clock.json` (below) and the image's other settings stay.
+refused value stops the whole install. The image's setting stays for a value
+that Windows did not name.
 
 When the user moves to a native disk (Phase 3), `wootc-go-native` gives
 fisherman the settings of the Phase-2 system. These are its hostname
@@ -692,18 +730,34 @@ and the volume stays locked.
 **Deployer cmdline for LUKS:**
 
 ```
-wootc.luks=tpm2-luks
-wootc.luks-passphrase=hunter2    # only for passphrase modes
+wootc.luks=luks-passphrase
 ```
+
+The passphrase is never on the command line of an app install. The app
+writes it to `vault.json` (§2.3) as `luks_passphrase`, only for
+`luks-passphrase`. If Windows cannot restrict the file to `SYSTEM` and
+`Administrators`, the install stops and the passphrase is not saved. A manual
+deployer run can use `wootc.luks-passphrase=` instead.
+
+The wizard and the engine refuse a passphrase with a control character, such
+as a line break or a tab, before the download. It cannot be typed at the boot
+prompt, and fisherman refuses it.
 
 The deployer writes these into the fisherman recipe's `encryption`
 field. fisherman handles `luksFormat`, `luksOpen`, `cryptsetup`,
 and injects `rd.luks.name=<UUID>=root` into every BLS boot entry.
 
-The dracut `99wootc-boot` mount hook works transparently with LUKS:
-by the time the mount hook runs, systemd has already activated the
-LUKS volume (via `rd.luks.name` in the kernel cmdline), and the loop
-device exposes the decrypted block device.
+The deployer verifies that argument and the initramfs's
+`systemd-cryptsetup` before the reboot, and stops the install when one is
+missing.
+
+In Phase 2 the dracut `99wootc-boot` hook runs first: it mounts the Windows
+volume and attaches `root.disk` as a loop device. Only then does the LUKS
+container appear. systemd asks for the passphrase (`rd.luks.name` names the
+container) and opens it, and the root filesystem inside becomes visible. So
+the hook takes the locked container, not the root filesystem, as proof that
+the attach worked. A passphrase install waits 900 s for its root
+(`rd.timeout`), because a person has to type; every other install waits 120 s.
 
 For TPM2 modes on loop files: the TPM2 enrollment happens inside the
 deployer initramfs where `/dev/tpm0` is accessible. fisherman's
@@ -863,37 +917,15 @@ manage-bde -status C:
 └──────────────────────────────────────────────────────┘
 ```
 
-**Auto-create implementation** — the installer suspends BitLocker
-(if active), shrinks C:, creates D:, then resumes protection:
+**Auto-create implementation** (`app/partition-policy-data-volume.ps1`):
 
-```powershell
-# 1. Check and suspend BitLocker if active
-$bitlocker = Get-BitLockerVolume -MountPoint "C:" -ErrorAction SilentlyContinue
-if ($bitlocker -and $bitlocker.ProtectionStatus -eq "On") {
-    Suspend-BitLocker -MountPoint "C:" -RebootCount 1
-    Write-Host "BitLocker suspended for resize"
-}
-
-# 2. Query maximum shrink size
-$partition = Get-Partition -DriveLetter C
-$maxShrink = Get-PartitionSupportedSize -DriveLetter C
-$targetSize = 60GB
-
-# 3. Shrink C: and create D:
-if ($maxShrink.SizeMax - $maxShrink.SizeMin -gt ($targetSize * 1.1GB)) {
-    Resize-Partition -DriveLetter C -Size ($maxShrink.SizeMax - ($targetSize * 1GB))
-    $newPart = New-Partition -DiskNumber $partition.DiskNumber `
-        -UseMaximumSize -DriveLetter D
-    Format-Volume -DriveLetter D -FileSystem NTFS `
-        -NewFileSystemLabel "wootc-data" -Confirm:$false
-    Write-Host "Created D: ($targetSize GB) for wootc"
-}
-
-# 4. Resume BitLocker (or let it auto-resume on reboot)
-if ($bitlocker -and $bitlocker.ProtectionStatus -eq "On") {
-    Resume-BitLocker -MountPoint "C:"
-}
-```
+1. Check that C: can give the space: its size minus the new volume must not be
+   below `SizeMin` of `Get-PartitionSupportedSize`. If it is, stop. Nothing
+   changed, and the person can free space and try again.
+2. Suspend BitLocker for one restart, if it is active.
+3. Shrink C:, make the new volume and format it as NTFS (`wootc-data`).
+4. If the shrink fails and C: still has its earlier size, resume BitLocker at
+   once. Otherwise protection resumes on the next restart.
 
 **Why this is safe:** `Suspend-BitLocker -RebootCount 1` writes the
 encryption key to the volume metadata in the clear — the disk stays
@@ -1561,7 +1593,7 @@ The dashboard can offer the following independent, reversible import actions:
 | Browser | Import bookmarks by default; offer history, extensions, and password migration only with separate consent. |
 | Cloud folders | Detect OneDrive, Dropbox, Google Drive, Syncthing, and Nextcloud; reconnect a Linux client rather than sharing or copying sync databases. |
 | Developer setup | Detect VS Code, WSL, Git, containers, language toolchains, and repositories; generate an install/open plan. Copy public SSH keys and Git identity only by consent; never copy private keys or credential stores. **Implemented (Windows-native `%USERPROFILE%\.ssh` and `.gitconfig`):** on every Phase-2 boot `wootc-mount-user-dirs` runs `wootc-developer-bridge <winprofile> <linuxuser>` for each mapped account unless the chooser's **Developer setup** category is off. It copies, byte for byte and owned by the user, `~/.ssh/*.pub` and `known_hosts` (0644), `config` and `authorized_keys` (0600) into `~/.ssh` (0700). It never copies a private key: a file whose first line contains `PRIVATE KEY`, a file with a matching `.pub`, an `id_*` file without an extension, or a PuTTY `.ppk` is listed under `leftOnWindows`. Other `.ssh` files and subdirectories are listed under `notCarried`. From `.gitconfig` it writes `~/.gitconfig` (0644) holding only `user.name`, `user.email`, `user.signingkey` and `init.defaultBranch`, and only when neither `~/.gitconfig` nor `~/.config/git/config` exists. Every other key is listed under `notCarried` by name, never by value: `credential.*`, `core.autocrlf`, `core.sshCommand`, includes, and any identity value that is a Windows drive or UNC path. Existing Linux files are never overwritten: identical files count as `alreadyPresent`, different ones as `preserved`. As root, the wrapper then runs `restorecon -RF` on `~/.ssh` and `~/.gitconfig` when SELinux is enabled. The result is `~/.config/wootc/bridge-developer.json`. Limits: `Include`d SSH config fragments in subdirectories, Git `include` targets, GPG keyrings and Windows credential stores are not carried, and BitLocker-only profile roots are not read. |
-| Gaming | Discover Steam libraries, common save locations, and controllers; reuse libraries where compatible and show Proton guidance. **Implemented (inventory only, [#79](https://github.com/tuna-os/media-writer/issues/79) stage 1):** on every Phase-2 boot `wootc-mount-user-dirs` runs `wootc-games-bridge <winprofile> <linuxuser>` for each mapped account unless the chooser's **games** category is off. It reads launcher files on the Windows drive: Epic `.item` manifests, GOG `goggame-*.info` files and the Galaxy database, the Amazon Games database, EA `installerdata.xml`, Ubisoft game folders, Battle.net `.build.info`, Rockstar and Riot folders, itch.io receipts, Xbox `MicrosoftGame.config`, and Start-menu and desktop shortcuts to games. It writes `~/.config/wootc/bridge-games.json`: each game with its launcher, path, Linux target, sign-in need, anti-cheat markers and state (`found`, `blocked`, `not-movable`, `other-drive`, `missing`), and the common save folders. It installs, copies and downloads nothing. It does not read the registry. It refuses links and junctions on the Windows drive. **Report ([#79](https://github.com/tuna-os/media-writer/issues/79) stage 2):** `wootc-games-report` reads that file and groups each game: can move now, can move after sign-in, guided setup, check first, found by a guess, cannot move, Xbox and Microsoft Store, other drive. Each game has a reason, a size and the launcher. The report shows the free space on Linux and what a full copy would need, and says that Windows and Linux keep separate saves. `--json` prints the same data for a screen. It reads one file and writes nothing. The chooser and dashboard screens that show it are not built yet. **Overlay and prefix ([#79](https://github.com/tuna-os/media-writer/issues/79) stage 3, first part):** `wootc-games-overlay prepare <user>` reads the inventory and, for each game that can move, makes `~/.local/share/wootc/games/<id>/` with `upper/` and `work/` and a per-game Wine/Proton prefix that holds a copy of the game's save folders (never linked, never overwritten). `mount` mounts an overlayfs with the read-only game folder as the lower layer, so Windows is never written; `umount` removes it. The game version is recorded at adoption. If Windows changes the lower layer, the old upper layer is not mounted until `fresh <user> <id>` sets it aside. `wootc-games-overlay@.service` orders the mounts after `wootc-host-bind.service` and stops them before it. Not wired into boot yet; launcher import and the copy before Windows is removed are later stages. |
+| Gaming | Discover Steam libraries, common save locations, and controllers; reuse libraries where compatible and show Proton guidance. **Implemented (inventory only, [#79](https://github.com/tuna-os/media-writer/issues/79) stage 1):** on every Phase-2 boot `wootc-mount-user-dirs` runs `wootc-games-bridge <winprofile> <linuxuser>` for each mapped account unless the chooser's **games** category is off. It reads launcher files on the Windows drive: Epic `.item` manifests, GOG `goggame-*.info` files and the Galaxy database, the Amazon Games database, EA `installerdata.xml`, Ubisoft game folders, Battle.net `.build.info`, Rockstar and Riot folders, itch.io receipts, Xbox `MicrosoftGame.config`, and Start-menu and desktop shortcuts to games. It writes `~/.config/wootc/bridge-games.json`: each game with its launcher, path, Linux target, sign-in need, anti-cheat markers and state (`found`, `blocked`, `not-movable`, `other-drive`, `missing`), and the common save folders. It installs, copies and downloads nothing. It does not read the registry. It refuses links and junctions on the Windows drive. The inventory records paths below the read-only view `/run/wootc/host` (or the unlocked BitLocker mount `/run/wootc/bitlk-tmp`), never below the private read-write mount. **Report ([#79](https://github.com/tuna-os/media-writer/issues/79) stage 2):** `wootc-games-report` reads that file and groups each game: can move now, can move after sign-in, guided setup, check first, found by a guess, cannot move, Xbox and Microsoft Store, other drive. Each game has a reason, a size and the launcher. An EA, Ubisoft Connect, Battle.net or Rockstar game in the guided or check group also has a guided list of ordered steps (`steps`): set the launcher up in Lutris in its own prefix and sign in there; use of the files on the Windows drive by that launcher is not proven and this app cannot prepare the game yet; never point the launcher at the Windows drive. Every other game has an empty list. The text output and the **Your Games** window show the steps below the game. They add no button and run nothing. None of these launcher paths is proven, and the steps were not seen in the window on a real system. The report shows the free space on Linux and what a full copy would need, and says that Windows and Linux keep separate saves. `--json` prints the same data for a screen. It reads one file and writes nothing. **Page ([#79](https://github.com/tuna-os/media-writer/issues/79), first version):** the **Your Games** window (`wootc-games-gui`, `wootc-games.desktop`) shows this report on the installed Linux system: the groups with a reason for each game, the free space, the size of a full copy and the note about saves. It tells apart no games, no finished inventory, and a report that cannot be read. It runs as the normal user. A game that needs no store sign-in, and an Epic or Amazon game (`canAdd` in the report), has a **Prepare** button. After a confirmation, the window runs `pkexec wootc-games-adopt <user> <id>` for that one game. Then, for a game that is not an Epic or Amazon game, it shows the program, the prefix folder and the start arguments from `heroic-sideload.json`, and the person adds the game in Heroic by hand (the Epic and Amazon imports are below). A cancelled authorization changes nothing. When at least one game is prepared, the window shows one row for the Heroic Flatpak: access is needed, is allowed, could not be checked, or Heroic is not installed as a Flatpak. When access is needed, **Allow Access** asks for a confirmation and then runs `flatpak override --user --filesystem=~/.local/share/wootc/games com.heroicgameslauncher.hgl` as the normal user. It gives only that folder. The window reads the override again and reports success only when the folder is there with write access. Nothing gives this access automatically. To take it back, run `flatpak override --user --nofilesystem=~/.local/share/wootc/games com.heroicgameslauncher.hgl`, or use Flatseal. The unit tests use a stub `flatpak`. The window does not write Heroic's files, and it never asks for, reads or stores a store password or token. The E2E migration suite has a check for the installed page (`games-page`): its list, its menu entry and its GTK libraries. It does not open the window. These parts are unproven: the window on a real installed system, the authorization prompt, the grant with the real Heroic Flatpak and its access to the game folder, and a real game start. The chooser and dashboard do not show the report. **Overlay and prefix ([#79](https://github.com/tuna-os/media-writer/issues/79) stage 3, first part):** `wootc-games-overlay prepare <user>` reads the inventory and, for each game that can move, makes `~/.local/share/wootc/games/<id>/` with `upper/` and `work/` and a per-game Wine/Proton prefix that holds a copy of the game's save folders (never linked, never overwritten). `mount` mounts an overlayfs with the read-only game folder as the lower layer, so Windows is never written; `umount` removes it. The game version is recorded at adoption. If Windows changes the lower layer, the old upper layer is not mounted until `fresh <user> <id>` sets it aside. `fresh` leaves a `state.json` with status `fresh`, so the game keeps blocking the removal of Windows until `prepare` and `native` ran or its folder is deleted. `fresh` also repairs a `state.json` that cannot be used. At each boot, `wootc-games-overlay.service` runs `mount-all`: it mounts the games of every user that were adopted before. Nothing adopts a game at boot. It skips a game with a native copy. For each other adopted game that it cannot mount, the journal has one line with the reason: Windows changed the game, its folder is gone, its drive is not open, it can no longer be adopted, it is not in `bridge-games.json`, its `state.json` cannot be used, or it was set aside with `fresh`. The unit starts after `wootc-host-bind.service` and `wootc-passthrough.service` (which opens a BitLocker C:), and its stop (`umount-all`) releases the games before both. `wootc-graduate remove-windows` turns this unit off together with the bridge units. The E2E migration suite has a check that stops and starts this unit with an adopted mock game (`games-remount`). A real reboot with an adopted game is unproven. `native <user>` copies the merged view (game folder plus upper layer, upper wins) of each ready game to `games/<id>/native/` when it fits with a 10% margin (otherwise reported as `no-space`), refuses while the game is mounted (run `sudo wootc-games-overlay umount <user>` first), needs root (only root can see which folders the overlay marked as replaced; without it the game is `failed`), copies into `native.partial` and renames it into place, and records `nativeAt`/`nativePath`; a failed or interrupted copy is deleted, at the latest before the first free-space check of the next run, for every game; `fresh` sets `native/` aside. `wootc-go-native check` fails while any adopted game has no `nativeAt` or its `native/` folder is missing, while a `state.json` is not a regular file with a JSON object, and while a home cannot be searched (run it as root). `migrate --reclaim` refuses and `status` reports `canReclaim: false` for the same reasons. `wootc-graduate remove-windows`, which deletes Windows, is not offered and does not start for the same reasons. It names the games, and looks again at each step before it deletes the partitions. If `native/` was deleted, `native` copies the game again. A game that is not ready, that has a `state.json` that cannot be used, or that left `bridge-games.json`, is reported as `failed`; the other games are still copied. A game whose folder or upper layer holds a link or special file is reported as `failed` with the paths and is not copied, so it keeps blocking the removal of Windows. `native` exits 1 when a game is `failed` or `no-space`. **Heroic sideload ([#79](https://github.com/tuna-os/media-writer/issues/79) stage 4, first part):** `wootc-games-adopt <user> [<id>]` writes `~/.config/wootc/heroic-sideload.json` for standalone, itch.io and GOG games. With an `id` from `wootc-games-report --json` it prepares only that game and keeps the entries of the games that were adopted before; an id that cannot be adopted is refused and changes nothing. Without an id it prepares every such game. Each entry has the launcher, the executable, the start arguments, the working folder, the game folder (the overlay view, or `native/` after a copy) and the prefix. GOG games need no sign-in and no network for this; their arguments and working folder come from the primary play task in `goggame-*.info`. It does not write Heroic's own files. It is not run at boot. The **Your Games** window runs it for one game at a time. The E2E migration suite adopts a mock GOG game by its id and checks its entry and its overlay mount. Starting a real GOG game from this manifest in Heroic is unproven. **Epic import ([#79](https://github.com/tuna-os/media-writer/issues/79) stage 4, Epic only):** `wootc-games-adopt <user> <id>` also prepares an Epic game, with the same overlay, prefix, save copy and version checks. It lists the game under `epic` in the manifest, with its `appName`, never among the sideload `entries`. A run without an id adds no Epic game. A game that the person asked for stays in `epicRequested`: when a run has to skip it (its folder is gone, Windows changed it, its layer does not mount), a later run lists it again. When an Epic game can be added or is prepared, also one in the check group, **Your Games** has an **Open Heroic** button that runs `flatpak run com.heroicgameslauncher.hgl` as the normal user; the person signs in to Epic in Heroic. A prepared Epic game has an **Import** button. The window shows its prefix folder, without the steps to add a game by hand. The import does not set the prefix, so the window, also in the message after an import, tells the person to set it as the game's Wine prefix in Heroic's game settings before the first start; the copied saves are there. After a confirmation, and only when Heroic has the folder access and the game is mounted or has its `native/` copy, it runs `legendary import <AppName> <folder>` inside the Heroic Flatpak, with Heroic's legendary config folder in `LEGENDARY_CONFIG_PATH`. An AppName that starts with `-` or has a character outside `A-Z a-z 0-9 _ . -` is refused. The window reports success when `installed.json` in that config folder lists the game at that folder, whatever the exit code: `legendary` also exits 0 when the import did nothing, and it can fail at its question about DLC after it recorded the game. The window then says that the DLC may be missing. When `installed.json` already lists the game at another folder (after a `native` copy, or a download in Heroic), the window runs nothing, names both folders and says what to change in Heroic. It starts no download or install. Without the Heroic Flatpak there is no sign-in button and no import. The unit tests use a stub `flatpak`. These parts are unproven: that Heroic applies this prefix and that the game finds the copied saves in it, the paths of the `legendary` binary and its config inside the Flatpak (from a third-party example, not from a run here), a real import (also of a game with DLC, where `legendary` asks a question that gets no answer), the steps in Heroic to change the folder of a game or to remove it and keep its files, the Epic sign-in, a game start, and what happens to the folder that Heroic recorded after a `native` copy or a reboot. **Amazon import ([#79](https://github.com/tuna-os/media-writer/issues/79) stage 4):** Amazon games follow the Epic rules above, with `nile` in place of `legendary`. `wootc-games-adopt <user> <id>` lists the game under `amazon`, with its `appName`, never among the sideload `entries`, and remembers the request in `amazonRequested`. A run without an id adds no Amazon game. **Your Games** has an **Open Heroic** button to sign in to Amazon, and an **Import** button for a prepared Amazon game. The window shows its prefix folder, which the person sets in Heroic. The folder access, mounted or `native/` folder and AppName rules are those of the Epic import. After a confirmation it runs `nile import --path <folder> <AppName>` inside the Heroic Flatpak, with `NILE_CONFIG_PATH` set to Heroic's `nile_config` folder. It reports success only when `nile_config/nile/installed.json`, a list of objects with `id` and `path`, lists the game at that folder: `nile` exits 0 on failures that it handles. A missing, broken or unexpected record is not success. When the record lists the game at another folder, the window runs nothing. `nile` imports only games in its cached library, so the failure message says to sign in to Amazon in Heroic and let the library load. It starts no download or install and writes no file of Heroic or `nile`. The unit tests use a stub `flatpak`. These parts are unproven: the path of the `nile` binary and of its config inside the Flatpak, `NILE_CONFIG_PATH`, the format of the record, a real Amazon sign-in, a real import, a game start, and that Heroic applies the prefix. Some titles may need the Amazon launcher at run time; that is not checked. **GOG import ([#79](https://github.com/tuna-os/media-writer/issues/79) stage 4):** a guided step, not a command. The app runs no `gogdl` and does not read, change or create a file of Heroic or `gogdl` for it; this assumes that `gogdl import` only prints information and that Heroic records the game itself, which is unproven. When a GOG game can be added or is prepared, also one in the check group, **Your Games** shows a GOG row with **Open Heroic**. Signing in is optional: it is only needed for updates, cloud saves and Heroic's **Import Game**. There is no **Import** button for GOG, and without the Heroic Flatpak there is no button. A prepared GOG game keeps the values to add it by hand, which need no sign-in and no network. It also shows optional steps for a signed-in person, to use instead of adding it by hand: sign in to GOG in Heroic, open the game in the library, choose **Import Game**, select the prepared game folder (the overlay view or `native/`), and set the Wine prefix to the prepared prefix folder. The steps are not shown for a folder on the Windows drive. Heroic needs the same folder access for both ways. The unit tests use a stub `flatpak`. These parts are unproven: the Heroic menu names and steps, a real GOG sign-in, a real import and a game start. Nothing of this was run on a real installed system. **Copy to Linux button ([#79](https://github.com/tuna-os/media-writer/issues/79)):** **Your Games** shows **Copy to Linux** when at least one prepared game has no native copy, or when a launcher entry of a copied game still leads to `merged/`. The button for a copy is offered when at least one of those games fits in the free space on Linux with the 10% margin of `native`, by the sizes of the report, when a size is unknown, or when an unfinished copy (`native.partial`, which the copy deletes first) is there; `native` decides for each game. When not all of them fit, the window shows the needed and the free space; when none fits, there is no button for a copy. After a confirmation (close the games and launchers, all adopted games are copied, it can take long, Windows is not changed) the window runs `pkexec wootc-games-overlay copy <user>` off its main thread and disables the other actions. `copy` needs root and runs `umount`, `native`, `wootc-games-adopt` for each game with a native copy that it can add, also one copied earlier (so that the manifest entry leads to `native/`), and `mount`, also after a failure. It prints `copied`, `skipped`, `no-space`, `failed` and `manifest-failed`, and exits 1 when one of the last three is not empty. A game in use cannot be unmounted and is `failed`. A game that was never prepared is `skipped`. No failure that `copy` words itself names a command. `copy` holds a per-user lock from the unmount to the last mount: meanwhile `prepare`, `fresh`, `native`, `wootc-games-adopt` and a second `copy` refuse, and `mount` mounts nothing. The window lists what was copied, with the new folder, and what was not, with the reason. A game added to Heroic by hand, or imported from Epic, Amazon or GOG, still points at the old folder; the window says so and changes no file of Heroic. A cancelled authorization changes nothing. The unit tests use a mount recorder and a stubbed `pkexec`. Unproven: the window, the authorization prompt and a real copy on an installed system. The E2E migration suite has a check of the `copy` command and of the removal gate before and after it (`games-copy`); it has not run in a VM yet, and it does not press the button. Tester protocol: [games on an installed system](manual-testing.md#games-outside-steam-on-an-installed-system). |
 | Media | Offer portable music/photo library locations and compatible Plex/Jellyfin or OBS configuration exports. |
 | Desktop hardware | Offer display layout/scaling, preferred audio device, dock/monitor names, terminal fonts, color schemes, and Windows Terminal profiles as Linux suggestions. |
 | Scheduled tasks | Show user-created tasks as a reviewable conversion proposal for systemd timers; never enable a converted command automatically. |

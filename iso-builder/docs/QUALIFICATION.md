@@ -42,8 +42,7 @@ Synthetic metadata exists only in UI fixtures, never as runtime evidence.
 
 ## Strict harness handoff
 
-The tunaOS harness that the `ref:` lines in `.github/workflows/iso-builder-ci.yml` pin
-rejects `TBOX_E2E_IMAGE` in strict mode because it enables the generic CLI install
+The strict harness ([`harness/`](../harness/README.md)) rejects `TBOX_E2E_IMAGE` in strict mode because it enables the generic CLI install
 fallback. Pass it only to the upstream-reference LUKS path. Explicitly unset it
 for strict GUI qualification. Keep the harness guard.
 
@@ -53,7 +52,7 @@ Issue #270 still needs these steps:
 - Support isolated candidate builds before any public claim of qualification.
 - Preserve each sample outside the output directory that Playwright clears.
 - Run the cold/warm pair protocol below and review its evidence.
-- Review the harness pin against the newer strict contract in
+- Review the harness against the newer strict contract in
   [tunaOS #3431](https://github.com/tuna-os/tunaOS/pull/3431).
 
 The benchmark (`benchmark=true`) uses three cold profiles. It does not prove warm reuse.
@@ -89,7 +88,9 @@ document and then writes the web copy, the native copy, the fallback in
 
 The workflow `.github/workflows/iso-builder-catalog-refresh.yml` does this
 every day, and you can also start it by hand. It runs the generator on tunaOS
-`main` with the current snapshot as `--prior`, then runs the import and
+`main` with the current snapshot as `--prior`. The generator does not write
+the installer-image pins (`installer`), so `scripts/carry-installer-pins.py`
+copies them from the current snapshot. Then the workflow runs the import and
 refreshes the helper's embedded copy. If the snapshot entries change, it opens
 or updates a pull request from the branch `iso-builder/catalog-refresh`. The
 generator reads only public data, so the workflow needs no secrets.
@@ -97,6 +98,14 @@ generator reads only public data, so the workflow needs no secrets.
 GitHub does not start CI for a pull request that `GITHUB_TOKEN` opens. Close
 and reopen that pull request to run CI before you merge it. The repository
 setting "Allow GitHub Actions to create and approve pull requests" must be on.
+
+After the refresh, `.github/workflows/iso-builder-strict-runs.yml` starts strict
+runs for the targets whose live overlay has another installer than their newest
+receipt (`scripts/start-strict-runs.py`). At most three run at a time, one of
+them on karnataka, and the newest overlay goes first. After two failed runs on
+one overlay it stops for that target and gives a warning. Start it by hand to
+print the plan; it starts runs only with `dry_run` off. A run that passes
+changes nothing here until tunaOS has committed its receipt.
 
 A target is `qualified` only if a committed receipt names its variant and
 flavor. The receipt image digest must also be the current digest of the
@@ -137,6 +146,25 @@ cites the digest of the `linux/amd64` entry in the same snapshot. The gate
 does not verify the attestation. tunaOS
 `scripts/collect-qualification-receipt.py` does that before it commits the
 receipt.
+
+## Targets on hold
+
+`scripts/held-targets.json` lists targets that must have no browser download
+although they have a valid receipt, with the reason and the issue.
+`scripts/hold-targets.py` marks them unqualified in a snapshot, and the refresh
+workflow runs it before the import. So a refresh cannot offer them again. The
+page shows such a target as "No download yet" and offers no other way to build
+it.
+
+To bring one target back:
+
+1. Its live overlay is rebuilt with an installer that has the fix.
+2. The strict browser build qualifies it again, and tunaOS commits the receipt.
+3. Delete its line from `held-targets.json`. The next refresh takes the new
+   receipt.
+
+A diagnostic or strict run still reaches a target on hold. The hold is for the
+website only: Escape Hatch offers each available image, qualified or not.
 
 ## Cold/warm pair protocol
 
@@ -358,11 +386,15 @@ gh workflow run ci.yml -f run_full=true -f only=skipjack-gnome -f diagnostic_unq
   2026-11-07 snapshot. An overlay is bound to one base. Run 42894083700
   refreshed only the image (`80f53cbc` to `5edcb582`), and the engine refused
   the pair: `liveOverlayBaseDigest ... does not match platformManifestDigest`.
-  For such a target, the refresh now also reads
-  `live-overlay:<variant>-<flavor>`. It takes the platform manifest and the
+  Run 50549295477 of the old repository (guppy-gnome) pinned no overlay, so
+  nothing looked at the published one. The engine refused it as stale about 20
+  minutes into the build.
+  Thus the refresh reads `live-overlay:<variant>-<flavor>` for every target,
+  pinned or not. It takes the platform manifest and the
   `org.tunaos.live-overlay.base-digest` annotation. If that base is not the
-  live image, the cell fails before the build starts and names the stale
-  overlay.
+  live image, the cell fails before the build starts, and the job summary names
+  the target and both digests. A target with no published overlay (no tag, or
+  not for this platform) still builds. Any other registry error fails the cell.
 - If the gate refuses a target, the `@full` cell now fails in seconds. It prints
   the gate reason and writes it to the job summary. Before, the cell waited for
   the inspect watchdog of five minutes.

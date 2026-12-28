@@ -71,6 +71,7 @@ jobs:
           - '.github/workflows/catalog.yml'
         govulncheck:
           - 'helper/**'
+          - 'iso-builder/native/**'
           - 'iso-builder/safedrives/**'
           - 'windows/app/**'
           - 'windows/slurp/**'
@@ -185,6 +186,7 @@ jobs:
           - 'windows/app/go.sum'
           - 'windows/tests/native_original_user_controls.py'
           - 'windows/app/native_install_session*'
+          - 'windows/tests/unit/fixtures/native-install-plan/**'
           - 'windows/app/native_install_progress*'
           - 'windows/tests/unit/fixtures/install-progress/**'
           - 'windows/app/native_maintenance*'
@@ -254,6 +256,7 @@ jobs:
           - 'windows/tests/unit/release-pipeline.bats'
           - 'windows/tests/unit/fixtures/e2e-drive/**'
           - 'windows/app/native_install*'
+          - 'windows/tests/unit/fixtures/native-install-plan/**'
           - 'windows/tests/unit/fixtures/install-progress/**'
           - 'windows/app/native_maintenance*'
           - 'windows/tests/unit/fixtures/native-maintenance/**'
@@ -267,6 +270,8 @@ jobs:
           - 'windows/app/serve*'
           - 'windows/app/native_peer*'
           - 'windows/app/native_pipe*'
+          - 'windows/app/logon_open*'
+          - 'windows/app/recovery_processes*'
           - 'windows/app/native_handshake*'
           - 'windows/app/native_package*'
           - 'windows/app/native_serve*'
@@ -363,7 +368,7 @@ jobs:
       (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
       (needs.changes.outputs.detected != 'true' || contains(needs.changes.outputs.changes, '"iso-builder-ci"'))
     permissions:
-      # The ceiling for the called workflow: native-linux and full-matrix
+      # The ceiling for the called workflow: native-coverage and full-matrix
       # declare these. full-matrix is dispatch-only and never runs here.
       contents: read
       id-token: write

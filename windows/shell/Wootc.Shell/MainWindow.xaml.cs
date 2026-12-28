@@ -61,8 +61,10 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     private readonly MigrateRequest? migrateLink;
     // The step the person went to with Next or Back; MigrateFlow.Page
     // decides which page shows.
-    private MigratePage requestedPage = MigratePage.System;
+    private MigratePage requestedPage;
     private MigratePage? shownPage;
+    // The last key or pointer press on the page was in the Details area.
+    private bool detailsInput;
     // The image on the done screen, and the one its MOK guide was built for.
     private ConfigurationImage? doneImage;
     private string? mokGuideImageId;
@@ -75,6 +77,8 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     // replaces it once connected.
     private StartupSnapshot? logonRoute;
     private bool logonRouteRead;
+    // Why Continue on that route did not go on (LogonStatusRoute.FailureOf).
+    private string continueFailure = "";
 
     public MainWindow()
     {
@@ -91,6 +95,10 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         // A wheel turn that no scrolling control took scrolls the page, so
         // the wheel keeps working wherever the pointer is (#311).
         WindowRoot.AddHandler(UIElement.PointerWheelChangedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler(PageWheel), false);
+        // Tab counts where it arrives (its key up), every other key where it is pressed.
+        WindowRoot.AddHandler(UIElement.KeyDownEvent, new Microsoft.UI.Xaml.Input.KeyEventHandler((_, args) => detailsInput = InDetails(args.OriginalSource)), true);
+        WindowRoot.AddHandler(UIElement.KeyUpEvent, new Microsoft.UI.Xaml.Input.KeyEventHandler((_, args) => { if (args.Key == Windows.System.VirtualKey.Tab) detailsInput = InDetails(args.OriginalSource); }), true);
+        WindowRoot.AddHandler(UIElement.PointerPressedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((_, args) => detailsInput = InDetails(args.OriginalSource)), true);
         AppsDisclosure.Text = ConsumerConfiguration.AppsDisclosure;
         PreviewStatus.Text = MigrateFlow.Intro;
         SystemIntro.Text = MigrateFlow.SystemIntro;
@@ -102,18 +110,26 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         LinuxReplaceWindows.Content = MigrateFlow.ReplaceWindowsChoice;
         AutomationProperties.SetName(LinuxReplaceWindows, MigrateFlow.ReplaceWindowsChoice);
         LinuxReplaceWindowsDetail.Text = MigrateFlow.ReplaceWindowsDetail;
-        foreach (var (step, title, page) in new[] { (SystemStep, SystemTitle, MigratePage.System), (AccountStep, AccountTitle, MigratePage.Account), (ReviewStep, ReviewTitle, MigratePage.Review) })
+        foreach (var (step, title, page) in new[] { (SystemStep, SystemTitle, MigratePage.System), (AppsStep, AppsTitle, MigratePage.Apps), (AccountStep, AccountTitle, MigratePage.Account), (ReviewStep, ReviewTitle, MigratePage.Review) })
         { step.Text = MigrateFlow.Step(page); title.Text = MigrateFlow.Title(page); }
-        SystemNextButton.Content = MigrateFlow.Next;
-        PrepareInstallButton.Content = MigrateFlow.Next;
-        foreach (var back in new[] { SystemBackButton, AccountBackButton, ReviewBackButton }) back.Content = MigrateFlow.Back;
+        ModeChoice.Header = MigrateFlow.Title(MigratePage.Mode);
+        AutomationProperties.SetName(ModeChoice, MigrateFlow.Title(MigratePage.Mode));
+        foreach (var next in new[] { ModeNextButton, SystemNextButton, AppsNextButton, PrepareInstallButton }) next.Content = MigrateFlow.Next;
+        foreach (var back in new[] { ModeBackButton, SystemBackButton, AppsBackButton, AccountBackButton, ReviewBackButton, ProgressBackButton }) back.Content = MigrateFlow.Back;
         RecheckButton.Content = MigrateFlow.CheckAgain;
         RebootLaterButton.Content = InstallProgressText.RebootLater;
         RebootNowButton.Content = InstallProgressText.RebootNow;
+        RebootFailure.Title = InstallProgressText.RebootFailedTitle;
         // A focused engine action in the Details area scrolls into view, for
         // a keyboard user and for UI Automation focus alike.
         foreach (var action in new[] { ConnectButton, DisconnectButton, ConfigurationButton })
             action.GotFocus += (_, _) => action.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
+        // Back of a failed install gets focus in the same turn that shows it
+        // and rebuilds the notes above it: scroll after the layout.
+        ProgressBackButton.GotFocus += (_, _) => DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+        {
+            if (!closing && ProgressBackButton.FocusState != FocusState.Unfocused) ProgressBackButton.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
+        });
         if (observeFixtureInput)
         {
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(LinuxPassword,"InputChangeSequence:0");
@@ -127,7 +143,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         if (string.IsNullOrWhiteSpace(brand.ProductName) || string.IsNullOrWhiteSpace(brand.Name))
             throw new InvalidDataException("Preview branding has no product or distribution identity");
         WindowsReturnStatus.Visibility = OperatingSystem.IsWindows() ? Visibility.Visible : Visibility.Collapsed;
-        Title = $"{brand.ProductName} — Preview";
+        Title = brand.ProductName;
         ProductName.Text = brand.ProductName;
         // Windows names the window by what its title bar shows, so the title
         // bar carries the whole window title.
@@ -148,6 +164,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         // list of systems has loaded.
         modes = ModeDecision.Decide(policy, LaunchLink.FromArguments(Environment.GetCommandLineArgs().Skip(1).ToArray()));
         migrateLink = modes.Launch?.Migrate;
+        requestedPage = MigrateFlow.First(modeChosen: driveMode || modes.Launch is { Refusal: null });
 #if NATIVE_GALLERY
         // Screen gallery build: recorded engine answers, no engine process.
         connector = Wootc.Shell.Gallery.GalleryConnector.FromEnvironment(AppContext.BaseDirectory);
@@ -203,6 +220,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         return new MediaWriterFlow(helper, cache, MediaWriterFlow.HostPlatform(), bootablesRefusal);
     }
 
+    // "Move this PC" is the selected mode, on the mode page and after it.
     private bool MigrateShown => modes.Initial != ShellMode.TurnedOff && ModeChoice.SelectedIndex != 1;
 
     private void ShowMode()
@@ -210,8 +228,10 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         bool turnedOff = modes.Initial == ShellMode.TurnedOff;
         bool write = !turnedOff && ModeChoice.SelectedIndex == 1;
         MigratePanel.Visibility = turnedOff || write ? Visibility.Collapsed : Visibility.Visible;
-        WriterView.Visibility = write ? Visibility.Visible : Visibility.Collapsed;
-        if (write) WriterView.Start(writer);
+        // The writer has its own page, after Next on the mode page.
+        bool writing = write && requestedPage != MigratePage.Mode;
+        WriterView.Visibility = writing ? Visibility.Visible : Visibility.Collapsed;
+        if (writing) WriterView.Start(writer);
         // The status reads by itself; the person does not start it.
         // A standard account first reads that an administrator's password is
         // needed, then starts the read with Check this PC.
@@ -229,30 +249,16 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         logonRouteRead = true;
         try
         {
-            var roots = DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.Fixed).Select(d => d.RootDirectory.FullName);
-            logonRoute = LogonStatusRoute.Read(LogonStatusRoute.CandidatePaths(roots), path =>
-            {
-                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-                // The raw descriptor of the open handle, so the checked file is the read one.
-                // An entry that is not a plain allow or deny entry is Known = false.
-                var security = stream.GetAccessControl();
-                var raw = new System.Security.AccessControl.RawSecurityDescriptor(security.GetSecurityDescriptorBinaryForm(), 0);
-                string? owner = raw.Owner?.Value;
-                List<StatusAce>? dacl = raw.DiscretionaryAcl is null ? null : new List<StatusAce>();
-                foreach (System.Security.AccessControl.GenericAce entry in raw.DiscretionaryAcl ?? new System.Security.AccessControl.RawAcl(2, 0))
-                {
-                    if (entry is System.Security.AccessControl.CommonAce ace && ace.AceType is System.Security.AccessControl.AceType.AccessAllowed or System.Security.AccessControl.AceType.AccessDenied)
-                        dacl!.Add(new StatusAce(ace.SecurityIdentifier.Value, ace.AceType == System.Security.AccessControl.AceType.AccessAllowed, true, ace.AccessMask,
-                            ace.AceFlags.HasFlag(System.Security.AccessControl.AceFlags.InheritOnly)));
-                    else dacl!.Add(new StatusAce("", false, false, 0, false));
-                }
-                if (!LogonStatusProtection.IsProtected(owner, dacl)) return null;
-                if (stream.Length > LogonStatusRoute.MaxBytes) return null;
-                using var reader = new StreamReader(stream);
-                return reader.ReadToEnd();
-            });
+            logonRoute = LogonStatusRoute.Read(ProtectedLogonStatus.CandidatePaths(), ProtectedLogonStatus.Read);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { logonRoute = null; }
+        ShowFoundInstallation(logonRoute is not null);
+    }
+
+    // The manage page opens by itself, unless the person picked the writer.
+    private void ShowFoundInstallation(bool found)
+    {
+        if (MigrateShown) requestedPage = MigrateFlow.AfterRead(requestedPage, found);
     }
 
     private Task EnsureStartupReadAsync() => startupRead ??= ConnectAsync();
@@ -270,7 +276,6 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         bool turnedOff = modes.Initial == ShellMode.TurnedOff;
         PolicyTurnedOff.Text = turnedOff ? PolicyText.AppTurnedOff(brand.ProductName) : "";
         PolicyTurnedOff.Visibility = turnedOff ? Visibility.Visible : Visibility.Collapsed;
-        ModeChoice.Visibility = turnedOff ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private static void ShowModeChoice(RadioButton choice, string label, bool available)
@@ -561,7 +566,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
             BrandCard.Background = Brush(theme.Card!.Value);
             var text = Brush(theme.Text!.Value);
             foreach (var block in new[] { ProductName, DistributionName, PolicyTurnedOff, PreviewStatus, StatusTitle, StatusBody,
-                SystemStep, SystemTitle, SystemIntro, SystemProblem, AccountStep, AccountTitle, AccountIntro, LinuxReplaceWindowsDetail, InstallBlockedReason, ReviewStep, ReviewTitle, InstallGateStatus,
+                SystemStep, SystemTitle, SystemIntro, SystemProblem, AppsStep, AppsTitle, AccountStep, AccountTitle, AccountIntro, LinuxReplaceWindowsDetail, InstallBlockedReason, ReviewStep, ReviewTitle, InstallGateStatus,
                 ManageNote, InstallRecoveryText, ConnectionStatus, StartupRouteText, StartupObservations })
                 block.Foreground = text;
         }
@@ -590,6 +595,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         var requesting = controller.RequestPermissionAsync();
         RenderPage();
         await requesting;
+        ShowFoundInstallation(controller.Connection == ConnectionState.Ready && controller.Route != StartupRoute.Assessment);
         UpdateConnection();
         if (controller.Connection == ConnectionState.Ready && controller.Route == StartupRoute.Assessment && configuration is null && configurationRead is null)
             await ReadConfigurationAsync();
@@ -652,7 +658,8 @@ public sealed partial class MainWindow : Window, IE2EDriveView
             if (migrateLink is { } link) observed.SetMigrateLink(link);
             updatingConfiguration = true;
             configuration = observed;
-            requestedPage = MigratePage.System;
+            // The list waits behind the mode page until Next.
+            if (requestedPage != MigratePage.Mode) requestedPage = MigratePage.System;
             // The engine's snapshot offers only the images policy allows; a
             // DefaultImage it offers starts selected. A migrate link it does
             // not offer is refused here, visibly, and selects nothing.
@@ -662,7 +669,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
                 PolicyLinkRefusal.Message = observed.LinkNotice;
                 PolicyLinkRefusal.IsOpen = true;
             }
-            StorageChoice.ItemsSource = snapshot.Storage;
+            ShowStorage(observed);
             LinuxDiskSize.Value = observed.DiskSizeGb;
             // A size the organization fixed replaces the size control.
             LinuxDiskSize.Visibility = observed.FixedDiskSizeGb is null ? Visibility.Visible : Visibility.Collapsed;
@@ -671,11 +678,6 @@ public sealed partial class MainWindow : Window, IE2EDriveView
             LinuxEncryption.SelectedItem = LinuxEncryption.Items.OfType<Microsoft.UI.Xaml.Controls.ComboBoxItem>().Single(item => (string)item.Tag == observed.Encryption);
             LinuxWindowsLook.IsChecked = observed.WindowsLook;
             LinuxReplaceWindows.IsChecked = false;
-            // The engine offers "Replace Windows" only where its policy allows
-            // it (install_policy.go); it refuses the plan otherwise.
-            var replaceOffered = snapshot.Policy.ReplaceWindowsOffered ? Visibility.Visible : Visibility.Collapsed;
-            LinuxReplaceWindows.Visibility = replaceOffered;
-            LinuxReplaceWindowsDetail.Visibility = replaceOffered;
             RenderApps(observed);
             ConfigurationObservation.Text = $"Catalogue: {snapshot.CatalogueSource}; channel: {snapshot.Policy.Channel}; storage: {snapshot.StorageStatus}; installation authorization: unavailable";
             ConfigurationObservation.Visibility = Visibility.Visible;
@@ -718,7 +720,8 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         AppChoices.Children.Clear();
         AppsPanel.Visibility = Visibility.Collapsed;
         ImageChoice.SelectedItem = null; StorageChoice.SelectedItem = null;
-        ImageChoice.Items.Clear(); StorageChoice.ItemsSource = null;
+        ImageChoice.Items.Clear(); StorageChoice.Items.Clear();
+        StorageProblem.Text = ""; StorageProblem.Visibility = Visibility.Collapsed;
         LinuxUsername.Text = ""; LinuxHostname.Text = "";
         LinuxPassword.Password = ""; LinuxPasswordConfirmation.Password = ""; LinuxLuksPassphrase.Password = "";
 
@@ -743,7 +746,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         if (updatingConfiguration || configuration is null) return;
         configuration.SelectImage(ChosenImage?.Id ?? "");
         ShowIdentity(configuration.SelectedImage);
-        configuration.SelectStorage((StorageChoice.SelectedItem as NativeConfigurationStorage)?.Id ?? "");
+        configuration.SelectStorage((StorageChoice.SelectedItem as ComboBoxItem)?.Tag as string ?? "");
         configuration.Username = LinuxUsername.Text;
         configuration.Password = LinuxPassword.Password;
 
@@ -754,11 +757,12 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         configuration.LuksPassphrase = LinuxLuksPassphrase.Password;
         configuration.WindowsLook = LinuxWindowsLook.IsChecked == true;
         configuration.ReplaceWindows = LinuxReplaceWindows.IsChecked == true;
+        ShowReplaceWindows(configuration);
         foreach (var box in AppChoices.Children.OfType<CheckBox>())
             configuration.SelectApp((string)box.Tag, box.IsChecked == true);
         ImageFacts.Text = configuration.SelectedImage is null ? "Choose an observed image" :
             $"{configuration.SelectedImage.ImageRef}; admission: {configuration.SelectedImage.Admitted}; content verified: {configuration.SelectedImage.ContentVerified}; MOK enrollment required: {configuration.SelectedImage.RequiresMokEnrollment}";
-        StorageFacts.Text = configuration.SelectedStorage is null ? "Choose an assessed volume; no drive is selected automatically" :
+        StorageFacts.Text = configuration.SelectedStorage is null ? "No drive is selected" :
             configuration.SelectedStorage.NewVolume ? $"The install makes a new drive for Linux from free space on drive {configuration.SelectedStorage.DriveLetter}:. Drive {configuration.SelectedStorage.DriveLetter}: stays encrypted. The Linux disk can be up to {configuration.SelectedStorage.MaximumRootDiskSizeGb} GB." :
             $"{configuration.SelectedStorage.DriveLetter}: {configuration.SelectedStorage.FreeBytes} available bytes; partition: {configuration.SelectedStorage.PartitionGuid}; NTFS: {configuration.SelectedStorage.NtfsSerial}";
         InstallBlockedReason.Text = configuration.InstallationBlockedReason;
@@ -769,6 +773,33 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         // Any change to the plan on screen discards an earlier grant and its
         // install session; the new plan needs its own engine check.
         _ = DiscardInstallGrantAsync();
+    }
+
+    // The drives the engine offers, and why none can be used.
+    private void ShowStorage(ConsumerConfiguration model)
+    {
+        StorageChoice.Items.Clear();
+        foreach (var volume in model.ObservedStorage ?? Array.Empty<ConfigurationStorage>())
+            StorageChoice.Items.Add(new ComboBoxItem { Content = ConsumerConfiguration.StorageLabel(volume), Tag = volume.Id });
+        SelectStorageItem(model.PreselectedStorage);
+        StorageProblem.Text = model.StorageProblem;
+        StorageProblem.Visibility = model.StorageProblem.Length != 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void SelectStorageItem(ConfigurationStorage? volume) => StorageChoice.SelectedItem = volume is null ? null
+        : StorageChoice.Items.OfType<ComboBoxItem>().Single(item => (string)item.Tag == volume.Id);
+
+    // "Replace Windows" shows only where the engine accepts it for the chosen
+    // system; where it is hidden, it is also off.
+    private void ShowReplaceWindows(ConsumerConfiguration model)
+    {
+        var offered = model.OffersReplaceWindows ? Visibility.Visible : Visibility.Collapsed;
+        LinuxReplaceWindows.Visibility = offered;
+        LinuxReplaceWindowsDetail.Visibility = offered;
+        // The checkbox reports its change, which would refresh the form again.
+        updatingConfiguration = true;
+        try { LinuxReplaceWindows.IsChecked = model.ReplaceWindows; }
+        finally { updatingConfiguration = false; }
     }
 
     // The Apps section (SPEC §4.3): one checkbox per app the engine detected,
@@ -954,13 +985,12 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         var image = configuration?.Images.FirstOrDefault(candidate => candidate.ImageRef == grant?.ImageRef);
         if (installing)
         {
-            ProgressTitle.Text = InstallProgressText.Title(brand, image);
+            bool failed = installGate.CanLeaveFailure;
+            (ProgressTitle.Text, ProgressStep.Text, ProgressMessage.Text) = InstallProgressText.Head(installGate, brand, image);
             ProgressSubtitle.Text = InstallProgressText.Subtitle(image);
-            ProgressStep.Text = progress.StepLabel;
-            ProgressMessage.Text = progress.Message;
             InstallProgressBar.Value = progress.Percent;
             ProgressNotes.Children.Clear();
-            var notes = InstallProgressText.Notes(progress, grant?.StorageDrive ?? "", brand, string.IsNullOrEmpty(grant?.WindowsDriveClosed));
+            var notes = InstallProgressText.Notes(progress, grant?.StorageDrive ?? "", brand, string.IsNullOrEmpty(grant?.WindowsDriveClosed), state == InstallGateState.Failed ? installGate.Reason : null);
             for (int index = 0; index < notes.Count; index++)
             {
                 var note = new TextBlock { Text = notes[index], TextWrapping = TextWrapping.Wrap };
@@ -970,16 +1000,27 @@ public sealed partial class MainWindow : Window, IE2EDriveView
             ProgressSteps.Children.Clear();
             foreach (var step in progress.Steps)
             {
-                var item = new TextBlock { Text = step.Label, Style = TextStyle(step.State switch
+                var item = new TextBlock { Text = InstallProgressText.StepLine(step), Style = TextStyle(step.State switch
                 {
                     InstallStepState.Pending => "SecondaryBodyTextBlockStyle",
-                    InstallStepState.Active => "BodyStrongTextBlockStyle",
+                    InstallStepState.Active or InstallStepState.Error => "BodyStrongTextBlockStyle",
                     _ => "BodyTextBlockStyle",
                 }) };
                 AutomationProperties.SetHelpText(item, step.State.ToString());
                 ProgressSteps.Children.Add(item);
             }
-            CancelInstallButton.IsEnabled = state == InstallGateState.Started;
+            // Back takes the place of Cancel, and its keyboard focus, once the
+            // install stopped. Until then Cancel stays (InstallGate.CanCancel).
+            bool moveFocus = failed && ProgressBackButton.Visibility != Visibility.Visible && shownPage == MigratePage.Progress && !WorkingInDetails();
+            Show(ProgressBackButton, failed);
+            ProgressBackButton.IsEnabled = failed;
+            if (moveFocus) ProgressBackButton.Focus(FocusState.Programmatic);
+            Show(CancelInstallButton, !failed);
+            // Cancel can be disabled when the page opens, and then cannot take
+            // focus: it takes it once it can be used.
+            bool focusCancel = !failed && installGate.CanCancel && !CancelInstallButton.IsEnabled && shownPage == MigratePage.Progress && !WorkingInDetails();
+            CancelInstallButton.IsEnabled = installGate.CanCancel;
+            if (focusCancel) CancelInstallButton.Focus(FocusState.Programmatic);
         }
         if (finished)
         {
@@ -1096,6 +1137,17 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         UpdateInstallGate();
     }
 
+    // Back from a failed install to the review page, where the plan can be checked again.
+    private async void ProgressBack_Click(object sender, RoutedEventArgs args)
+    {
+        if (installGate is null) return;
+        // Back stays enabled, so it keeps its focus until the review page
+        // shows. A second click does nothing (InstallGate.LeaveFailureAsync).
+        requestedPage = MigratePage.Review;
+        await installGate.LeaveFailureAsync();
+        UpdateInstallGate();
+    }
+
     // Reboot Later leaves the prepared restart in place, as the legacy app does.
     private void RebootLater_Click(object sender, RoutedEventArgs args) => Close();
 
@@ -1108,9 +1160,15 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         if (installGate is null) return "There is no install session to restart from.";
         if (!MokGuide.RestartAllowed(doneImage, MokReady.IsChecked == true)) return "Check \"I'm ready\" in the blue screen steps first.";
         RebootNowButton.IsEnabled = false;
+        RebootFailure.IsOpen = false;
         string? failure = null;
         try { await installGate.RebootAsync(); }
-        catch (Exception error) { failure = error.Message; InstallGateStatus.Text = error.Message; }
+        catch (Exception error)
+        {
+            failure = error.Message;
+            RebootFailure.Message = InstallProgressText.RebootFailed(error.Message);
+            RebootFailure.IsOpen = true;
+        }
         UpdateInstallGate();
         return failure;
     }
@@ -1123,10 +1181,18 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         await PrepareInstallAsync();
     }
 
-    private void SystemNext_Click(object sender, RoutedEventArgs args) { requestedPage = MigratePage.Account; RenderPage(); }
-    private void SystemBack_Click(object sender, RoutedEventArgs args) { requestedPage = MigratePage.Manage; RenderPage(); }
-    private void AccountBack_Click(object sender, RoutedEventArgs args) { requestedPage = MigratePage.System; RenderPage(); }
-    private void ReviewBack_Click(object sender, RoutedEventArgs args) { requestedPage = MigratePage.Account; RenderPage(); }
+    private void ModeNext_Click(object sender, RoutedEventArgs args) => GoNext(MigratePage.Mode);
+    private void SystemNext_Click(object sender, RoutedEventArgs args) => GoNext(MigratePage.System);
+    private void AppsNext_Click(object sender, RoutedEventArgs args) => GoNext(MigratePage.Apps);
+    private void ModeBack_Click(object sender, RoutedEventArgs args) { requestedPage = MigratePage.Mode; ShowMode(); }
+    private void SystemBack_Click(object sender, RoutedEventArgs args) => GoBack(MigratePage.System);
+    private void AppsBack_Click(object sender, RoutedEventArgs args) => GoBack(MigratePage.Apps);
+    private void AccountBack_Click(object sender, RoutedEventArgs args) => GoBack(MigratePage.Account);
+    private void ReviewBack_Click(object sender, RoutedEventArgs args) => GoBack(MigratePage.Review);
+
+    // ShowMode, not RenderPage alone: the mode page is a page of both modes.
+    private void GoNext(MigratePage from) { requestedPage = MigrateFlow.After(from, controller.Route); ShowMode(); }
+    private void GoBack(MigratePage from) { requestedPage = MigrateFlow.Before(from, controller.Route); ShowMode(); }
 
     private async Task PrepareInstallAsync()
     {
@@ -1317,6 +1383,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         MaintenancePanel.Visibility = view is null ? Visibility.Collapsed : Visibility.Visible;
         if (view is null) return;
         MaintenanceLines.Children.Clear();
+        MaintenanceTechnicalLines.Children.Clear();
         foreach (var line in view.Lines)
         {
             if (line.ReadOnlyValue)
@@ -1337,8 +1404,9 @@ public sealed partial class MainWindow : Window, IE2EDriveView
             if (line.Id is "ManageTitle" or "RecoveryTitle" or "ResumeTitle") { block.Style = TextStyle("SubtitleTextBlockStyle"); AutomationProperties.SetHeadingLevel(block, AutomationHeadingLevel.Level2); }
             else if (line.Id is "ManageCardTitle" or "ManageInstalledTitle" or "RecoverySafe" or "RecoveryBootState") block.Style = TextStyle("BodyStrongTextBlockStyle");
             AutomationProperties.SetAutomationId(block, line.Id);
-            MaintenanceLines.Children.Add(block);
+            (line.Technical ? MaintenanceTechnicalLines : MaintenanceLines).Children.Add(block);
         }
+        Show(MaintenanceTechnical, MaintenanceTechnicalLines.Children.Count != 0);
         var info = maintenanceGate?.Info;
         DeleteLinuxData.Visibility = view.OfferDeleteData ? Visibility.Visible : Visibility.Collapsed;
         DeleteLinuxData.Content = $"{MaintenanceText.DeleteData}\n{MaintenanceText.DeleteDataDetail}";
@@ -1346,6 +1414,10 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         GiveSpaceBack.Visibility = view.OfferPartition && info is not null ? Visibility.Visible : Visibility.Collapsed;
         GiveSpaceBack.Content = info is null ? "" : $"{MaintenanceText.GiveBack(info)}\n{MaintenanceText.GiveBackDetail(info)}";
         if (!view.OfferPartition) GiveSpaceBack.IsChecked = false;
+        var shownBrand = BrandIdentity.ForScreens(brand, null);
+        RemoveMovedLinux.Visibility = view.OfferRemoveLinux && info is not null ? Visibility.Visible : Visibility.Collapsed;
+        RemoveMovedLinux.Content = info is null || !view.OfferRemoveLinux ? "" : $"{MaintenanceText.RemoveLinux(shownBrand, info)}\n{MaintenanceText.RemoveLinuxDetail(shownBrand, info)}";
+        if (!view.OfferRemoveLinux) RemoveMovedLinux.IsChecked = false;
         MaintenanceStatus.Text = view.Status;
         MaintenanceButtons.Children.Clear();
         foreach (var action in view.Buttons)
@@ -1370,7 +1442,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         switch (id)
         {
             case "CloseWindow": Close(); return false;
-            case "Reinstall":
+            case "Reinstall" or "ResumeInstall":
                 if (logonRoute is not null)
                 {
                     // No engine is connected on the logon route: take today's flow.
@@ -1384,19 +1456,25 @@ public sealed partial class MainWindow : Window, IE2EDriveView
             case "ReadInstallation":
                 await OpenMaintenanceAsync();
                 return false;
-            case "ContinueSetup":
-                // Windows started before the first boot (#270): one click
-                // reads the installation and restarts into it.
+            case "ContinueSetup" or "RemoveLinux":
+                // One click reads the installation, then restarts into it
+                // when Windows started before the first boot (#270), or asks
+                // for the removal confirmation below (#602).
                 if (maintenanceGate?.State != MaintenanceGateState.Observed && !await OpenMaintenanceAsync()) return false;
                 break;
         }
         var gate = maintenanceGate;
         if (gate is null || gate.State != MaintenanceGateState.Observed) return false;
-        var plan = new NativeMaintenancePlan
+        // A choice that the screen does not offer is hidden and unchecked, so
+        // the Recovery screen's Remove keeps the Linux data, as the legacy one did.
+        var plan = id is "UninstallLinux" or "RemoveLinux" && gate.Info is { } installed
+            ? MaintenanceText.UninstallPlan(installed, DeleteLinuxData.IsChecked == true,
+                giveBack: GiveSpaceBack.IsChecked == true && GiveSpaceBack.Visibility == Visibility.Visible,
+                removeLinux: RemoveMovedLinux.IsChecked == true && RemoveMovedLinux.Visibility == Visibility.Visible)
+            : new NativeMaintenancePlan
         {
             Action = id switch
             {
-                "UninstallLinux" or "RemoveLinux" => MaintenanceActions.Uninstall,
                 "KeepWindowsOnly" => MaintenanceActions.RestoreWindowsBoot,
                 "RepairBoot" => MaintenanceActions.RepairBoot,
                 "TryAgain" => MaintenanceActions.TryAgain,
@@ -1404,15 +1482,12 @@ public sealed partial class MainWindow : Window, IE2EDriveView
                 "MoveLinux" => MaintenanceActions.MoveLinux,
                 _ => throw new InvalidDataException("Unsupported maintenance action"),
             },
-            // The Recovery screen's Remove keeps the Linux data, as the legacy one did.
-            DeleteRootDisk = id == "UninstallLinux" && DeleteLinuxData.IsChecked == true,
-            RemovePartition = id == "UninstallLinux" && GiveSpaceBack.IsChecked == true && GiveSpaceBack.Visibility == Visibility.Visible,
         };
         var preparing = gate.PrepareAsync(plan);
         RenderMaintenance();
         await preparing;
         RenderMaintenance();
-        if (logonRoute is not null && !LogonStatusRoute.StaysAfter(gate.State)) await LeaveLogonRouteAsync();
+        if (logonRoute is not null && !LogonStatusRoute.StaysAfter(gate.State)) await LeaveLogonRouteAsync(LogonStatusRoute.FailureOf(gate));
         if (!gate.CanConfirm || gate.Grant is not { } grant)
         {
             if (driven && gate.State is MaintenanceGateState.Refused or MaintenanceGateState.Failed)
@@ -1453,21 +1528,22 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         // protected package, which the engine session then authenticates.
         string? brandId = connector.AuthenticatedBrandId;
         if (brandId is null && connector is NativeEngineConnector native) brandId = await native.ReadPackageBrandIdAsync();
-        if (brandId is null) { await LeaveLogonRouteAsync(); return false; }
+        if (brandId is null) { await LeaveLogonRouteAsync(MaintenanceText.PackageUnreadable); return false; }
         maintenanceGate ??= new MaintenanceGate(connector, brandId);
         var opening = maintenanceGate.OpenAsync();
         RenderMaintenance();
         await opening;
         RenderMaintenance();
-        if (logonRoute is not null && !LogonStatusRoute.StaysAfter(maintenanceGate.State)) await LeaveLogonRouteAsync();
+        if (logonRoute is not null && !LogonStatusRoute.StaysAfter(maintenanceGate.State)) await LeaveLogonRouteAsync(LogonStatusRoute.FailureOf(maintenanceGate));
         return maintenanceGate?.State == MaintenanceGateState.Observed;
     }
 
     // The engine refused, failed, or the person chose Reinstall: the stale
     // Continue screen from the status file goes, and the normal flow
-    // (Check this PC) takes over.
-    private async Task LeaveLogonRouteAsync()
+    // (Check this PC) takes over. The page there shows the failure.
+    private async Task LeaveLogonRouteAsync(string failure = "")
     {
+        if (logonRoute is not null) continueFailure = failure;
         logonRoute = null;
         if (maintenanceGate is { } gate) { maintenanceGate = null; await gate.DisposeAsync(); }
         MaintenancePanel.Visibility = Visibility.Collapsed;
@@ -1476,6 +1552,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
 
     private void UpdateConnection()
     {
+        continueFailure = LogonStatusRoute.ShownFailure(continueFailure, controller.Connection);
         ConnectionStatus.Text = controller.Problem is null ? controller.Connection.ToString()
             : $"{controller.Connection}: {controller.Problem}";
         EnableAction(ConnectButton, controller.CanRequestPermission);
@@ -1496,8 +1573,8 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         var observed = controller.Snapshot;
         StartupObservations.Text = observed is null ? "No authenticated startup observations" :
             $"Running: {observed.Status.Running}; Existing: {observed.Status.Existing}; Lifecycle: {observed.LastRun?.State ?? ""}; Recovery: {observed.Recovery?.Verdict ?? ""}; Install: {observed.InstallRecovery?.Class ?? ""}";
-        // The engine's own text for the interrupted attempt. No action runs
-        // from this preview; the safe actions need the install route.
+        // The engine's own text for the interrupted attempt. The maintenance
+        // panel below it offers the engine's safe actions (#610).
         var interrupted = controller.Connection == ConnectionState.Ready && controller.Route == StartupRoute.Interrupted ? observed?.InstallRecovery : null;
         InstallRecoveryText.Text = interrupted is null ? "" : $"{interrupted.Title} {interrupted.Message}";
         InstallRecoveryText.Visibility = interrupted is null ? Visibility.Collapsed : Visibility.Visible;
@@ -1522,29 +1599,30 @@ public sealed partial class MainWindow : Window, IE2EDriveView
 
     private static void Show(UIElement element, bool shown) => element.Visibility = shown ? Visibility.Visible : Visibility.Collapsed;
 
-    // Linux in a window belongs to a chosen plan or to an installation.
-    private bool VMShown => controller.Connection == ConnectionState.Ready && shownPage is MigratePage.Review or MigratePage.Manage;
+    private readonly bool vmOptedIn = VMScreen.OptedIn(Environment.GetEnvironmentVariable(VMScreen.OptInVariable));
+    private bool VMShown => VMScreen.Shown(vmOptedIn, controller.Connection, shownPage, controller.Route);
 
-    // One page of the move at a time (MigrateFlow.Page). The mode chooser
-    // shows only while no step of a move is open.
+    // One page at a time (MigrateFlow.Page).
     private void RenderPage()
     {
         var page = MigrateFlow.Page(new(controller.Connection, controller.Route, configuration is not null,
             installGate?.State ?? InstallGateState.Idle, installGate?.Progress is not null, requestedPage, logonRoute is not null));
+        bool turnedOff = modes.Initial == ShellMode.TurnedOff;
+        Show(ModePage, !turnedOff && page == MigratePage.Mode);
+        // Every other page without a Back of its own; an install has none.
+        Show(ModeBackButton, !turnedOff && page != MigratePage.Mode && (!MigrateShown || page is MigratePage.Status or MigratePage.Manage));
         Show(StatusPage, page == MigratePage.Status);
         Show(SystemPage, page == MigratePage.System);
+        Show(AppsPage, page == MigratePage.Apps);
         Show(AccountPage, page == MigratePage.Account);
         Show(ReviewPage, page == MigratePage.Review);
         Show(ManagePage, page == MigratePage.Manage);
         Show(ProgressPanel, page == MigratePage.Progress);
         Show(DonePanel, page == MigratePage.Done);
-        Show(PreviewStatus, page is MigratePage.Status or MigratePage.System);
-        bool midMove = MigrateShown && page is MigratePage.Account or MigratePage.Review or MigratePage.Progress or MigratePage.Done;
-        Show(ModeChoice, modes.Initial != ShellMode.TurnedOff && !midMove);
+        Show(PreviewStatus, page is MigratePage.Mode or MigratePage.Status or MigratePage.System);
         RenderStatus();
         SystemProblem.Text = configuration is null ? "" : MigrateFlow.SystemProblem(configuration);
         SystemNextButton.IsEnabled = configuration is not null && SystemProblem.Text.Length == 0;
-        Show(SystemBackButton, controller.Route != StartupRoute.Assessment);
         ManageNote.Text = MigrateFlow.ManageNote(controller.Route);
         Show(ManageNote, ManageNote.Text.Length != 0);
         if (page == MigratePage.Review && configuration is not null)
@@ -1560,19 +1638,22 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         }
         if (shownPage == page) return;
         bool vmWasShown = VMPanel.Visibility == Visibility.Visible;
+        bool install = page == MigratePage.Progress || shownPage == MigratePage.Progress;
         shownPage = page;
         if (VMShown != vmWasShown) RenderVM();
         // A new page starts at its top, with keyboard focus on its first or
         // safe control, unless the person works in the Details area: moving
         // focus or scrolling there would leave the focused action out of view.
-        if (!loaded || !MigrateShown || FocusInDetails()) return;
+        if (!loaded || !MigrateShown || (install ? WorkingInDetails() : FocusInDetails())) return;
         RootScroll.ChangeView(null, 0, null, true);
         Control? focus = page switch
         {
+            MigratePage.Mode => MigrateModeChoice,
             MigratePage.System => ImageChoice,
+            MigratePage.Apps => LinuxWindowsLook,
             MigratePage.Account => LinuxUsername,
             MigratePage.Review => ReviewBackButton,
-            MigratePage.Progress => CancelInstallButton,
+            MigratePage.Progress => ProgressBackButton.Visibility == Visibility.Visible ? ProgressBackButton : CancelInstallButton,
             MigratePage.Done => RebootLaterButton,
             _ => null,
         };
@@ -1593,10 +1674,17 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         action.IsEnabled = enabled;
     }
 
-    private bool FocusInDetails()
+    private bool FocusInDetails() =>
+        Content?.XamlRoot is { } root && InDetails(Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(root));
+
+    // The buttons of an install are disabled and hidden while they have focus,
+    // and WinUI then moves focus on its own, also to the Details header. Only
+    // focus that a key or a pointer left there is the person's.
+    private bool WorkingInDetails() => detailsInput && FocusInDetails();
+
+    private bool InDetails(object? source)
     {
-        if (Content?.XamlRoot is not { } root) return false;
-        for (var element = Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(root) as DependencyObject; element is not null; element = VisualTreeHelper.GetParent(element))
+        for (DependencyObject? element = source as UIElement; element is not null; element = VisualTreeHelper.GetParent(element))
             if (ReferenceEquals(element, DetailsExpander)) return true;
         return false;
     }
@@ -1606,6 +1694,8 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         var status = MigrateFlow.Status(controller.Connection, controller.Problem, configurationError is not null, account);
         StatusTitle.Text = status.Title;
         StatusBody.Text = status.Body;
+        ContinueFailure.Text = LogonStatusRoute.ShownFailure(continueFailure, controller.Connection);
+        Show(ContinueFailure, ContinueFailure.Text.Length != 0);
         Show(StatusBusy, status.Busy);
         Show(StatusRetryButton, status.Retry != MigrateRetry.None);
         StatusRetryButton.Content = status.RetryLabel;
@@ -1708,8 +1798,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         try
         {
             SelectImageItem(model.SelectedImage);
-            var volumes = StorageChoice.ItemsSource as IEnumerable<NativeConfigurationStorage> ?? throw new InvalidOperationException("No observed storage is on the form");
-            StorageChoice.SelectedItem = volumes.Single(volume => volume.Id == model.SelectedStorage!.Id);
+            SelectStorageItem(model.SelectedStorage);
             LinuxUsername.Text = model.Username;
             LinuxHostname.Text = model.Hostname;
             LinuxPassword.Password = mapping.Password;

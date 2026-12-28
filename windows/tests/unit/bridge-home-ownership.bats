@@ -4,11 +4,13 @@
 # `mkdir -p ~/.config/gtk-3.0` and chowned only gtk-3.0, so ~/.config stayed
 # root-owned. Every per-user import after it then failed: apps, Office, fonts,
 # SSH, picture, browsers and apply-look. Each directory the unit creates in a
-# home must be given to the home's owner.
+# home must belong to the home's owner. The owner must create it: a chown by
+# root in a home that the account controls can be sent to another file.
 #
-# The test runs unprivileged, so a chown stub records what the unit hands
-# over. The Windows profile name (Docker) differs from the Linux account, as
-# in the E2E run that found the bug.
+# The test runs unprivileged, so stubs record each chown in the home, and
+# whether each directory was created through setpriv. The Windows profile name
+# (Docker) differs from the Linux account, as in the E2E run that found the
+# bug.
 
 setup() {
     ROOT="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"
@@ -31,7 +33,7 @@ setup() {
     printf '#!/bin/bash\n' >"$STUBDIR/umount"
     printf '#!/bin/bash\n[[ "${*: -1}" == */wootc-host ]]\n' >"$STUBDIR/mountpoint"
     printf '#!/bin/bash\n[[ "$1 $2" == "passwd $ME" ]] && echo "$ME:x:$(id -u):$(id -g)::$HOMEDIR:/bin/bash"\n' >"$STUBDIR/getent"
-    # Record every path the unit hands to the home's owner.
+    # Record every path in the home that the unit changes the owner of.
     cat >"$STUBDIR/chown" <<'EOF'
 #!/bin/bash
 for a in "$@"; do
@@ -47,33 +49,6 @@ teardown() {
     chmod -R u+rwx "$T" 2>/dev/null || true
     [[ "$STUBDIR" == "$HOME"/.cache/* ]] && rm -rf "$STUBDIR"
     return 0
-}
-
-@test "every directory the bridge creates in a home without ~/.config goes to the home's owner" {
-    [ "$(id -u)" -ge 1000 ] || skip "needs a uid >= 1000 account"
-    [ ! -e "$HOMEDIR/.config" ]
-    run bash "$ROOT/payload/migration/wootc-mount-user-dirs"
-    [ "$status" -eq 0 ]
-    # The bookmark parents exist, so the bookmark code ran.
-    [ -d "$HOMEDIR/.config" ]
-    [ -d "$HOMEDIR/.local/share" ]
-    local d rel missing=""
-    while IFS= read -r d; do
-        rel="${d#"$HOMEDIR"/}"
-        # The known folders are bind-mount points: the Windows folder covers them.
-        case "$rel" in Documents|Pictures|Downloads|Music|Videos|Desktop) continue ;; esac
-        grep -qxF "$d" "$CHOWNED" 2>/dev/null || missing+=" $rel"
-    done < <(find "$HOMEDIR" -mindepth 1 -type d)
-    [ -z "$missing" ] || { echo "left with the creator's owner:$missing"; return 1; }
-}
-
-@test "a directory that already exists in the home is not handed over again" {
-    [ "$(id -u)" -ge 1000 ] || skip "needs a uid >= 1000 account"
-    mkdir -p "$HOMEDIR/.config"
-    run bash "$ROOT/payload/migration/wootc-mount-user-dirs"
-    [ "$status" -eq 0 ]
-    ! grep -qxF "$HOMEDIR/.config" "$CHOWNED"
-    grep -qxF "$HOMEDIR/.config/gtk-3.0" "$CHOWNED"
 }
 
 # The bookmark files are in the home, and the account can put a symlink at
@@ -97,19 +72,52 @@ opts=()
 while [[ "$1" == --* && "$1" != -- ]]; do opts+=("$1"); shift; done
 shift
 printf '%s\n' "${opts[*]} $1" >>"$SETPRIV_LOG"
-exec "$@"
+AS_OWNER=1 exec "$@"
 STUB
-    chmod +x "$STUBDIR/stat" "$STUBDIR/setpriv"
+    # Record each directory that is created with the owner's uid.
+    cat >"$STUBDIR/mkdir" <<STUB
+#!/bin/bash
+[[ -z "\${AS_OWNER:-}" ]] || printf '%s\n' "\${*: -1}" >>"\$OWNER_MKDIR_LOG"
+exec "$(PATH="${PATH#"$STUBDIR":}" command -v mkdir)" "\$@"
+STUB
+    chmod +x "$STUBDIR/stat" "$STUBDIR/setpriv" "$STUBDIR/mkdir"
+    export OWNER_MKDIR_LOG="$T/owner-mkdir.log"
     export SETPRIV_LOG="$T/setpriv.log"
 }
 
-@test "the unit never gives a bookmark file to the account with chown" {
+@test "the home's owner creates every directory in a home without ~/.config" {
+    [ "$(id -u)" -ge 1000 ] || skip "needs a uid >= 1000 account"
+    [ ! -e "$HOMEDIR/.config" ]
+    other_owner 4242:4343
+    run bash "$ROOT/payload/migration/wootc-mount-user-dirs"
+    [ "$status" -eq 0 ]
+    # The bookmark parents exist, so the bookmark code ran.
+    [ -d "$HOMEDIR/.config" ]
+    [ -d "$HOMEDIR/.local/share" ]
+    local d rel missing=""
+    while IFS= read -r d; do
+        rel="${d#"$HOMEDIR"/}"
+        # The known folders are bind-mount points: the Windows folder covers them.
+        case "$rel" in Documents|Pictures|Downloads|Music|Videos|Desktop) continue ;; esac
+        grep -qxF "$d" "$OWNER_MKDIR_LOG" 2>/dev/null || missing+=" $rel"
+    done < <(find "$HOMEDIR" -mindepth 1 -type d)
+    [ -z "$missing" ] || { echo "not created by the home's owner:$missing"; return 1; }
+}
+
+@test "the unit never runs chown on a path in the home" {
+    [ "$(id -u)" -ge 1000 ] || skip "needs a uid >= 1000 account"
+    run bash "$ROOT/payload/migration/wootc-mount-user-dirs"
+    [ "$status" -eq 0 ]
+    [ -d "$HOMEDIR/.config/gtk-3.0" ]
+    [ ! -s "$CHOWNED" ] || { echo "chown ran on:"; cat "$CHOWNED"; return 1; }
+}
+
+@test "the bookmark files are written in a home without ~/.config" {
     [ "$(id -u)" -ge 1000 ] || skip "needs a uid >= 1000 account"
     run bash "$ROOT/payload/migration/wootc-mount-user-dirs"
     [ "$status" -eq 0 ]
     [ -s "$HOMEDIR/.config/gtk-3.0/bookmarks" ]
     [ -s "$HOMEDIR/.local/share/user-places.xbel" ]
-    ! grep -E '/(bookmarks|user-places\.xbel)$' "$CHOWNED"
 }
 
 @test "the bookmarks are written with the uid and gid of the home's owner and no other group" {

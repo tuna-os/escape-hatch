@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"math"
 	"os"
 	"runtime"
 	"time"
@@ -37,10 +38,17 @@ func readPlanSystemInfo() SystemInfo { return getSystemInfo() }
 func checkSystem() error                         { return nil }
 func validatePlatformConfig(InstallConfig) error { return nil }
 func defragDrive() error                         { return fmt.Errorf("defragmentation is only available on Windows") }
-func disableFastStartup() error                  { return nil }
-func recordKnownFolders()                        {}
-func createDirectories() error                   { return os.MkdirAll("/tmp/wootc/install", 0o755) }
-func requireNewInstallRootDisk() error           { return nil }
+
+// disableFastStartup, setupESP, configureBCD and registerUninstallEntry change
+// nothing here, but report the changes that the Windows code makes, so the
+// event stream has the same shape.
+func disableFastStartup(changed func(string)) error {
+	changed(HostChangeAppsEntry)
+	changed(HostChangePower)
+	return nil
+}
+func recordKnownFolders()      {}
+func createDirectories() error { return os.MkdirAll("/tmp/wootc/install", 0o755) }
 func createRootDisk(sizeGB int) error {
 	// Create a small placeholder file for dev testing
 	path := "/tmp/wootc/disks/root.vhdx"
@@ -68,9 +76,18 @@ func downloadDeployer(ctx context.Context, progress func(float64)) error {
 }
 
 func writeGrubConfig(cfg InstallConfig) error { return nil }
-func setupESP(cfg InstallConfig) error        { return nil }
-func configureBCD(cfg InstallConfig) error    { return nil }
-func armBootChain() error                     { return nil }
+func setupESP(cfg InstallConfig, changed func(string)) error {
+	changed(HostChangeStartupFiles)
+	return nil
+}
+
+// The dev build has no EFI system partition to measure: the check is off.
+func espSpaceForPhase2() (int64, error) { return math.MaxInt64, nil }
+func configureBCD(cfg InstallConfig, changed func(string)) error {
+	changed(HostChangeStartupEntry)
+	return nil
+}
+func armBootChain() error { return nil }
 
 func writeVault(cfg InstallConfig) error {
 	vault := map[string]string{
@@ -99,17 +116,20 @@ func collectPrograms() error { return nil }
 // uninstallDisplayNames reads the Windows uninstall keys; elsewhere there are none.
 func uninstallDisplayNames() []string { return nil }
 
-func collectSessions() ([]SessionCandidate, error)                { return nil, nil }
-func sessionCandidates() ([]SessionCandidate, error)              { return nil, nil }
-func exportSession(string, string, bool) error                    { return nil }
-func uninstall(ctx context.Context) error                         { return nil }
-func uninstallWith(ctx context.Context, o UninstallOptions) error { return nil }
-func getUninstallInfo() UninstallInfo                             { return UninstallInfo{Found: false} }
-func rebootWindows() error                                        { return fmt.Errorf("reboot not available on %s", runtime.GOOS) }
+func collectSessions() ([]SessionCandidate, error)                          { return nil, nil }
+func sessionCandidates() ([]SessionCandidate, error)                        { return nil, nil }
+func exportSession(string, string, bool) error                              { return nil }
+func uninstall(ctx context.Context) (string, error)                         { return "", nil }
+func uninstallWith(ctx context.Context, o UninstallOptions) (string, error) { return "", nil }
+func getUninstallInfo() UninstallInfo                                       { return UninstallInfo{Found: false} }
+func rebootWindows() error                                                  { return fmt.Errorf("reboot not available on %s", runtime.GOOS) }
+
+// devStateDir is the dev build's state root. Tests point it at their own.
+var devStateDir = "/tmp/wootc"
 
 // wootcDir returns the wootc data directory.
 // On non-Windows this points to /tmp/wootc for dev/testing.
-func wootcDir() string { return "/tmp/wootc" }
+func wootcDir() string { return devStateDir }
 
 func setStorageDrive(string) {} // no-op in dev mode
 
@@ -127,7 +147,10 @@ func disarmOneShot() {}
 func armOneShotFromPersistedGUID() error {
 	return fmt.Errorf("boot arming is only available on Windows")
 }
-func registerUninstallEntry() error { return nil }
+func registerUninstallEntry(changed func(string)) error {
+	changed(HostChangeAppsEntry)
+	return nil
+}
 
 // The dev build has no Windows drives to measure: the space preflight is off.
 func storageFreeBytes(string) (uint64, bool) { return 0, false }
@@ -139,7 +162,7 @@ func armLinuxGraduation() error {
 	return fmt.Errorf("moving Linux into the space set aside for it is only available on Windows")
 }
 func cDriveBitLockerState() string { return "off" }
-func makeLinuxRoom(int) error {
+func makeLinuxRoom(int, func(string)) error {
 	return fmt.Errorf("setting aside space for Linux is only available on Windows")
 }
 

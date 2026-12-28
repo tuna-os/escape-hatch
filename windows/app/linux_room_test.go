@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -335,13 +337,14 @@ func TestCheckLinuxRoomCountsTheNewVolume(t *testing.T) {
 func TestReplaceWindowsWithTheNewVolume(t *testing.T) {
 	var roomChecks int
 	policy := installPolicy{
+		policyCatalog: listedTestImages,
 		systemInfo:    func() SystemInfo { return SystemInfo{BitLockerOn: true, BitLockerState: "on"} },
 		checkPlatform: func(InstallConfig) error { return nil },
 		checkSpace:    func(context.Context, InstallConfig) error { return nil },
 		checkRoom:     func(context.Context, InstallConfig) error { roomChecks++; return nil },
 		profiles:      func(string, []ProfileAccount) ([]ProfileAccount, error) { return nil, nil },
 	}
-	cfg := InstallConfig{Username: "alice", StorageDrive: "C", ReplaceWindows: true, newVolume: true}
+	cfg := InstallConfig{ImageRef: testImage, Username: "alice", StorageDrive: "C", ReplaceWindows: true, newVolume: true}
 	policy.support = supportPolicyFor("beta", Branding{}, true)
 	validated, err := policy.validate(context.Background(), cfg)
 	if err != nil || roomChecks != 1 {
@@ -370,6 +373,7 @@ func TestInstallPolicyChecksTheRoomOnlyForReplaceWindows(t *testing.T) {
 	var roomChecks int
 	refused := errors.New("room refused")
 	policy := installPolicy{
+		policyCatalog: listedTestImages,
 		support:       SupportPolicy{ExperimentalImages: true, BitLockerSupported: true, ReplaceWindowsOffered: true},
 		systemInfo:    func() SystemInfo { return SystemInfo{} },
 		checkPlatform: func(InstallConfig) error { return nil },
@@ -377,14 +381,14 @@ func TestInstallPolicyChecksTheRoomOnlyForReplaceWindows(t *testing.T) {
 		checkRoom:     func(context.Context, InstallConfig) error { roomChecks++; return refused },
 		profiles:      func(string, []ProfileAccount) ([]ProfileAccount, error) { return nil, nil },
 	}
-	if _, err := policy.validate(context.Background(), InstallConfig{Username: "alice"}); err != nil || roomChecks != 0 {
+	if _, err := policy.validate(context.Background(), InstallConfig{ImageRef: testImage, Username: "alice"}); err != nil || roomChecks != 0 {
 		t.Fatalf("beside-Windows plan: err=%v room checks=%d", err, roomChecks)
 	}
-	if _, err := policy.validate(context.Background(), InstallConfig{Username: "alice", ReplaceWindows: true}); !errors.Is(err, refused) || roomChecks != 1 {
+	if _, err := policy.validate(context.Background(), InstallConfig{ImageRef: testImage, Username: "alice", ReplaceWindows: true}); !errors.Is(err, refused) || roomChecks != 1 {
 		t.Fatalf("replace-Windows plan: err=%v room checks=%d", err, roomChecks)
 	}
 	policy.checkRoom = nil
-	if _, err := policy.validate(context.Background(), InstallConfig{Username: "alice", ReplaceWindows: true}); err == nil {
+	if _, err := policy.validate(context.Background(), InstallConfig{ImageRef: testImage, Username: "alice", ReplaceWindows: true}); err == nil {
 		t.Fatal("replace-Windows plan accepted without a room check")
 	}
 }
@@ -397,11 +401,20 @@ func TestReplaceWindowsIsOfferedOnlyForTheProvenCase(t *testing.T) {
 			if !supportPolicyFor(channel, Branding{}, drive).ReplaceWindowsOffered {
 				t.Fatalf("%s (drive mode %v) does not offer Replace Windows", channel, drive)
 			}
+			// The shell hides the choice for a composefs image by this field.
+			wire, err := json.Marshal(supportPolicyFor(channel, Branding{}, drive))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := fmt.Sprintf(`"replaceWindowsComposefs":%v`, drive); !strings.Contains(string(wire), want) {
+				t.Fatalf("%s (drive mode %v): the policy does not tell the shell %s: %s", channel, drive, want, wire)
+			}
 		}
 	}
 	var roomChecks int
 	si := SystemInfo{}
 	policy := installPolicy{
+		policyCatalog: listedTestImages,
 		support:       supportPolicyFor("stable", Branding{}, false),
 		systemInfo:    func() SystemInfo { return si },
 		checkPlatform: func(InstallConfig) error { return nil },
@@ -409,12 +422,12 @@ func TestReplaceWindowsIsOfferedOnlyForTheProvenCase(t *testing.T) {
 		checkRoom:     func(context.Context, InstallConfig) error { roomChecks++; return nil },
 		profiles:      func(string, []ProfileAccount) ([]ProfileAccount, error) { return nil, nil },
 	}
-	ok := InstallConfig{Username: "alice", ReplaceWindows: true}
+	ok := InstallConfig{ImageRef: testImage, Username: "alice", ReplaceWindows: true}
 	if _, err := policy.validate(context.Background(), ok); err != nil || roomChecks != 1 {
 		t.Fatalf("the proven case was refused: err=%v room checks=%d", err, roomChecks)
 	}
 	for name, cfg := range map[string]InstallConfig{
-		"Linux encrypted": {Username: "alice", ReplaceWindows: true, Encryption: "luks-passphrase"},
+		"Linux encrypted": {ImageRef: testImage, Username: "alice", ReplaceWindows: true, Encryption: "luks-passphrase"},
 		"composefs":       {Username: "alice", ReplaceWindows: true, ComposeFS: true},
 		"systemd-boot":    {Username: "alice", ReplaceWindows: true, Bootloader: "systemd-boot"},
 		"other drive":     {Username: "alice", ReplaceWindows: true, StorageDrive: "D"},
@@ -427,21 +440,21 @@ func TestReplaceWindowsIsOfferedOnlyForTheProvenCase(t *testing.T) {
 	// E2E cell may replace Windows with it.
 	drive := installPolicy{support: supportPolicyFor("stable", Branding{}, true), systemInfo: policy.systemInfo,
 		checkPlatform: policy.checkPlatform, checkSpace: policy.checkSpace, checkRoom: func(context.Context, InstallConfig) error { return nil },
-		profiles: policy.profiles}
+		profiles: policy.profiles, policyCatalog: policy.policyCatalog}
 	for _, cfg := range []InstallConfig{
-		{Username: "alice", ReplaceWindows: true, ComposeFS: true, Bootloader: "systemd-boot"},
-		{Username: "alice", ReplaceWindows: true, Bootloader: "systemd-boot"},
+		{ImageRef: testImage, Username: "alice", ReplaceWindows: true, ComposeFS: true, Bootloader: "systemd-boot"},
+		{ImageRef: testImage, Username: "alice", ReplaceWindows: true, Bootloader: "systemd-boot"},
 	} {
 		if _, err := drive.validate(context.Background(), cfg); err != nil {
 			t.Errorf("E2E drive mode refused composefs %+v: %v", cfg, err)
 		}
 	}
-	if _, err := drive.validate(context.Background(), InstallConfig{Username: "alice", ReplaceWindows: true, ComposeFS: true, Encryption: "luks-passphrase"}); err == nil {
+	if _, err := drive.validate(context.Background(), InstallConfig{ImageRef: testImage, Username: "alice", ReplaceWindows: true, ComposeFS: true, Encryption: "luks-passphrase"}); err == nil {
 		t.Error("E2E drive mode accepted an encrypted composefs Linux")
 	}
 	// A BitLocker C: (#232) is not proven yet: refused for real users.
 	si = SystemInfo{BitLockerOn: true, BitLockerState: "on"}
-	if _, err := policy.validate(context.Background(), InstallConfig{Username: "alice", ReplaceWindows: true, StorageDrive: "D"}); err == nil {
+	if _, err := policy.validate(context.Background(), InstallConfig{ImageRef: testImage, Username: "alice", ReplaceWindows: true, StorageDrive: "D"}); err == nil {
 		t.Error("BitLocker C: accepted outside E2E drive mode")
 	}
 	// In E2E drive mode: only with Linux stored on another drive, and only
@@ -450,13 +463,13 @@ func TestReplaceWindowsIsOfferedOnlyForTheProvenCase(t *testing.T) {
 	if _, err := policy.validate(context.Background(), ok); err == nil {
 		t.Error("BitLocker C: accepted with Linux stored on C:")
 	}
-	if _, err := policy.validate(context.Background(), InstallConfig{Username: "alice", ReplaceWindows: true, StorageDrive: "C:"}); err == nil {
+	if _, err := policy.validate(context.Background(), InstallConfig{ImageRef: testImage, Username: "alice", ReplaceWindows: true, StorageDrive: "C:"}); err == nil {
 		t.Error("BitLocker C: accepted with Linux stored on C:")
 	}
 	if roomChecks != 1 {
 		t.Fatalf("a refused plan reached the room check (%d)", roomChecks)
 	}
-	other := InstallConfig{Username: "alice", ReplaceWindows: true, StorageDrive: "D"}
+	other := InstallConfig{ImageRef: testImage, Username: "alice", ReplaceWindows: true, StorageDrive: "D"}
 	if _, err := policy.validate(context.Background(), other); err != nil || roomChecks != 2 {
 		t.Fatalf("BitLocker C: with Linux on D: refused: err=%v room checks=%d", err, roomChecks)
 	}
@@ -472,6 +485,86 @@ func TestReplaceWindowsIsOfferedOnlyForTheProvenCase(t *testing.T) {
 	}
 	if roomChecks != 2 {
 		t.Fatalf("a refused plan reached the room check (%d)", roomChecks)
+	}
+}
+
+// The shell sends the catalogue defaults (bootloader "auto", composeFs false)
+// for every image, so the engine must refuse from the image's own catalogue
+// entry, whichever of its catalogues lists it (#547).
+func TestReplaceWindowsReadsTheBootStackOfTheCatalogueImage(t *testing.T) {
+	catalog, err := policyCatalogAt(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := func(images ...Image) func() ([]Image, error) {
+		return func() ([]Image, error) { return images, nil }
+	}
+	newPolicy := func(driveMode bool) installPolicy {
+		return installPolicy{
+			support: supportPolicyFor("stable", Branding{}, driveMode),
+			images:  list(), optInImages: list(), policyCatalog: list(),
+			systemInfo:    func() SystemInfo { return SystemInfo{} },
+			checkPlatform: func(InstallConfig) error { return nil },
+			checkSpace:    func(context.Context, InstallConfig) error { return nil },
+			checkRoom:     func(context.Context, InstallConfig) error { return nil },
+			profiles:      func(string, []ProfileAccount) ([]ProfileAccount, error) { return nil, nil },
+		}
+	}
+	plan := func(ref string) InstallConfig {
+		return InstallConfig{ImageRef: ref, Username: "alice", Bootloader: "auto", ReplaceWindows: true}
+	}
+	images := append([]Image{
+		{ID: "only-composefs", ImageRef: "ghcr.io/example/composefs:1", ComposeFS: true, Bootloader: "auto"},
+		{ID: "only-systemd-boot", ImageRef: "ghcr.io/example/sdboot:1", Bootloader: "systemd-boot"},
+	}, catalog...)
+	var dakota, grub bool
+	for _, img := range images {
+		unproven := img.ComposeFS || img.Bootloader == "systemd-boot"
+		dakota = dakota || (img.ID == "dakota" && unproven)
+		grub = grub || !unproven
+		for source, place := range map[string]func(*installPolicy){
+			"images":         func(p *installPolicy) { p.images = list(img) },
+			"opt-in images":  func(p *installPolicy) { p.optInImages = list(img) },
+			"policy catalog": func(p *installPolicy) { p.policyCatalog = list(img) },
+		} {
+			for _, driveMode := range []bool{false, true} {
+				policy := newPolicy(driveMode)
+				place(&policy)
+				got, err := policy.validate(context.Background(), plan(img.ImageRef))
+				if refused := err != nil; refused != (unproven && !driveMode) {
+					t.Errorf("%s from %s (drive mode %v): err=%v", img.ID, source, driveMode, err)
+				}
+				// The deployer still picks the backend itself.
+				if err == nil && (got.Bootloader != "auto" || got.ComposeFS) {
+					t.Errorf("%s: validation changed the boot stack of the plan: %+v", img.ID, got)
+				}
+			}
+			policy := newPolicy(false)
+			place(&policy)
+			beside := plan(img.ImageRef)
+			beside.ReplaceWindows = false
+			if _, err := policy.validate(context.Background(), beside); err != nil {
+				t.Errorf("%s beside Windows: %v", img.ID, err)
+			}
+		}
+	}
+	if !dakota || !grub {
+		t.Fatalf("the catalogue must cover both cases: dakota=%v grub=%v", dakota, grub)
+	}
+	// A custom image is in no catalogue: the plan's own values decide.
+	custom := plan("ghcr.io/example/custom:1")
+	if _, err := newPolicy(false).validate(context.Background(), custom); err != nil {
+		t.Errorf("custom image: %v", err)
+	}
+	custom.ComposeFS = true
+	if _, err := newPolicy(false).validate(context.Background(), custom); err == nil {
+		t.Error("custom composefs image accepted")
+	}
+	// Without its catalogue the engine cannot know the boot stack.
+	unreadable := newPolicy(false)
+	unreadable.policyCatalog = func() ([]Image, error) { return nil, errors.New("unreadable") }
+	if _, err := unreadable.validate(context.Background(), plan("ghcr.io/example/custom:1")); err == nil {
+		t.Error("accepted with an unreadable catalogue")
 	}
 }
 
@@ -581,22 +674,24 @@ func TestLinuxRoomHandoffIsAKnownInstallFile(t *testing.T) {
 
 // Windows passes the embedded policy on the powershell.exe command line,
 // which holds at most 32767 characters.
-func TestLinuxRoomPolicyFitsTheWindowsCommandLine(t *testing.T) {
-	total := 0
-	for _, name := range []string{"partition-policy.ps1", "partition-policy-linux-room.ps1"} {
-		data, err := os.ReadFile(name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, b := range data {
-			if b > 0x7e || (b < 0x20 && b != '\n' && b != '\r' && b != '\t') {
-				t.Fatalf("%s holds a byte that is not printable ASCII", name)
+func TestPartitionPoliciesFitTheWindowsCommandLine(t *testing.T) {
+	for _, policy := range []string{"partition-policy-linux-room.ps1", "partition-policy-data-volume.ps1"} {
+		total := 0
+		for _, name := range []string{"partition-policy.ps1", policy} {
+			data, err := os.ReadFile(name)
+			if err != nil {
+				t.Fatal(err)
 			}
+			for _, b := range data {
+				if b > 0x7e || (b < 0x20 && b != '\n' && b != '\r' && b != '\t') {
+					t.Fatalf("%s holds a byte that is not printable ASCII", name)
+				}
+			}
+			total += len(data)
 		}
-		total += len(data)
-	}
-	if total > 28000 {
-		t.Fatalf("policy scripts are %d bytes; the command line leaves too little room", total)
+		if total > 28000 {
+			t.Fatalf("policy scripts with %s are %d bytes; the command line leaves too little room", policy, total)
+		}
 	}
 }
 
@@ -611,5 +706,109 @@ func TestLinuxRoomBootHoldsTheRootDiskBoot(t *testing.T) {
 	old.BootSizeBytes = testGiB
 	if err := old.validate(); err == nil {
 		t.Fatal("a 1 GiB /boot room validated")
+	}
+}
+
+func createdLinuxRoomOutput(t *testing.T, receipt LinuxRoomReceipt) string {
+	t.Helper()
+	data, err := json.Marshal(map[string]any{"rolledBack": false, "error": "", "receipt": receipt})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return "WARNING: a warning line\r\n" + string(data) + "\r\n"
+}
+
+// A room that the script undid changed nothing: no disk change is reported
+// (#614), the marker goes, and a retry succeeds and reports its change.
+func TestLinuxRoomRolledBackReportsNoChangeAndCanBeRetried(t *testing.T) {
+	path := filepath.Join(t.TempDir(), linuxRoomReceiptName)
+	var changes []string
+	changed := func(change string) { changes = append(changes, change) }
+	var handedOff []LinuxRoomReceipt
+	handoff := func(receipt LinuxRoomReceipt) error { handedOff = append(handedOff, receipt); return nil }
+	err := makeLinuxRoomWith(path, 40*testGiB, func() (string, error) {
+		if _, err := os.Lstat(path + ".pending"); err != nil {
+			t.Errorf("storage work started without the pending marker: %v", err)
+		}
+		return `{"rolledBack":true,"error":"reason from Windows","receipt":null}` + "\r\n", nil
+	}, handoff, changed)
+	if err == nil || !strings.Contains(err.Error(), "reason from Windows") {
+		t.Fatalf("the refusal does not carry its reason: %v", err)
+	}
+	if len(changes) != 0 || len(handedOff) != 0 {
+		t.Errorf("an attempt that changed nothing reported %v and handed off %v", changes, handedOff)
+	}
+	for _, name := range []string{path, path + ".pending"} {
+		if _, err := os.Lstat(name); !os.IsNotExist(err) {
+			t.Errorf("%s is left after an attempt that changed nothing: %v", filepath.Base(name), err)
+		}
+	}
+
+	want := testLinuxRoomReceipt()
+	if err := makeLinuxRoomWith(path, 40*testGiB, func() (string, error) { return createdLinuxRoomOutput(t, want), nil }, handoff, changed); err != nil {
+		t.Fatalf("retry refused: %v", err)
+	}
+	if !slices.Equal(changes, []string{HostChangeDisk}) {
+		t.Errorf("the created room reported %v", changes)
+	}
+	if !slices.Equal(handedOff, []LinuxRoomReceipt{want}) {
+		t.Errorf("handed off %v", handedOff)
+	}
+	if data, err := os.ReadFile(path); err != nil {
+		t.Error(err)
+	} else if saved, err := decodeLinuxRoomReceipt(data); err != nil || saved != want {
+		t.Errorf("saved receipt = %+v, %v", saved, err)
+	}
+	if _, err := os.Lstat(path + ".pending"); !os.IsNotExist(err) {
+		t.Errorf("the pending marker is left after a finished creation: %v", err)
+	}
+}
+
+// Anything but a verified "nothing changed" reports a disk change and keeps
+// the marker: C: may be smaller, or hold partitions that no receipt names.
+func TestLinuxRoomUnverifiedFailureReportsAChangeAndKeepsTheMarker(t *testing.T) {
+	created := createdLinuxRoomOutput(t, testLinuxRoomReceipt())
+	invalid := testLinuxRoomReceipt()
+	invalid.PartitionType = ""
+	saved := func(LinuxRoomReceipt) error { return nil }
+	for name, tc := range map[string]struct {
+		out       string
+		err       error
+		rootBytes uint64
+		handoff   func(LinuxRoomReceipt) error
+	}{
+		"script error":                  {"Mock shrink failure", errors.New("exit status 1"), 40 * testGiB, saved},
+		"rollback claimed by a failure": {`{"rolledBack":true,"error":"x"}`, errors.New("exit status 1"), 40 * testGiB, saved},
+		"unparsable output":             {"not JSON", nil, 40 * testGiB, saved},
+		"no output":                     {"", nil, 40 * testGiB, saved},
+		"no receipt":                    {`{"rolledBack":false,"error":"","receipt":null}`, nil, 40 * testGiB, saved},
+		"invalid receipt":               {createdLinuxRoomOutput(t, invalid), nil, 40 * testGiB, saved},
+		"wrong size":                    {created, nil, 41 * testGiB, saved},
+		"failed copy for Linux":         {created, nil, 40 * testGiB, func(LinuxRoomReceipt) error { return errors.New("disk full") }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), linuxRoomReceiptName)
+			var changes []string
+			changed := func(change string) { changes = append(changes, change) }
+			if err := makeLinuxRoomWith(path, tc.rootBytes, func() (string, error) { return tc.out, tc.err }, tc.handoff, changed); err == nil {
+				t.Fatal("an unverified room was reported as done")
+			}
+			if !slices.Equal(changes, []string{HostChangeDisk}) {
+				t.Errorf("an unverified room reported %v, want one disk change", changes)
+			}
+			if _, err := os.Lstat(path + ".pending"); err != nil {
+				t.Fatalf("the pending marker is gone: %v", err)
+			}
+			changes = nil
+			if err := makeLinuxRoomWith(path, tc.rootBytes, func() (string, error) {
+				t.Error("storage work ran again before the first attempt was inspected")
+				return "", nil
+			}, tc.handoff, changed); err == nil {
+				t.Fatal("a second room was accepted")
+			}
+			if len(changes) != 0 {
+				t.Errorf("the refused second room reported %v", changes)
+			}
+		})
 	}
 }

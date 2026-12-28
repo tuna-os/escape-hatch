@@ -16,6 +16,10 @@ on:
       bitlocker:   { type: string, default: 'off' }
       # Names this cell's evidence artifact so parallel cells do not collide.
       case_name:   { type: string, default: '' }
+      # Exploratory matrix cells whose current failure mode includes a known
+      # intermittent Windows OOBE hang. The evidence still uploads; it does
+      # not gate unrelated nightly coverage.
+      non_blocking: { type: boolean, default: false }
       # #71 triage only: stop in seconds unless the runner drew this podman
       # major. Empty (the default) means take whatever arm we land on, so the
       # nightly is never gated by it.
@@ -72,8 +76,15 @@ on:
       # the guest as the dev-signed MSIX (built from the same shell and engine
       # bundle) instead of the preview installer. Needs gui_install and the
       # native frontend; it adds checklist items 4, 5 and 7 to the run's
-      # evidence and prints NOT RUN for the manual items 6 and 8.
+      # evidence and prints NOT RUN for item 6 without msix_usb_write, and for
+      # item 8 without msix_update.
       msix_package: { type: boolean, default: false }
+      # Item 8 of the same checklist: also pack version 0.0.2 of the bundle and
+      # install it over 0.0.1 while the move is armed. Needs msix_package.
+      msix_update: { type: boolean, default: false }
+      # Item 6 of that checklist on a virtual USB disk: the installed package
+      # downloads a small installer and writes it. Needs msix_package.
+      msix_usb_write: { type: boolean, default: false }
       # "Replace Windows" stage 1 proof (media-writer#35). Needs gui_install:
       # the drive directive sets replaceWindows, so the engine makes the room
       # through the same plan check as a person. run-e2e.sh then asserts the
@@ -88,11 +99,32 @@ on:
       # kernel and starts Windows, Continue writes the key request again,
       # the blue screen returns and is enrolled. See tests/e2e/lib/mok.sh.
       mok_miss_first: { type: boolean, default: false }
+      # Install with the engine's command, `wootc-engine.exe install`, on a
+      # custom image, not through the shell (#212). Needs gui_install=true and
+      # an image that the catalog does not list; run-e2e.sh accepts only
+      # ghcr.io/hanthor/bst-template-test:latest. See
+      # tests/e2e/lib/engine-install.sh.
+      engine_install: { type: boolean, default: false }
       # Install from a standard account: the harness creates one,
       # signs in to it, and types the fixture administrator's password at
       # each UAC credential prompt. Needs gui_install. See
       # tests/e2e/lib/standard-user.sh.
       standard_user: { type: boolean, default: false }
+      # Install with a disk passphrase (#604): the harness types it at the
+      # installed system's unlock prompt, and the root must be on LUKS. Needs
+      # gui_install. See tests/e2e/lib/luks-passphrase.sh.
+      luks_passphrase: { type: boolean, default: false }
+      # A 200 MiB EFI partition (#715): the engine must refuse the image for
+      # that space and change nothing; the run ends without a restart. Needs
+      # gui_install and ghcr.io/projectbluefin/dakota:stable, and always does a
+      # full Windows install. See tests/e2e/lib/small-esp-refusal.sh.
+      small_esp_refusal: { type: boolean, default: false }
+      # The locale.json path (#665): off leaves Windows-Style Mode off in the
+      # GUI install, so the engine writes no slurp.json. windows_language is
+      # the first Windows language of the seeded profile (de-DE or ru-RU);
+      # empty is de-DE.
+      windows_style: { type: string, default: 'on' }
+      windows_language: { type: string, default: '' }
       # Fault-injection axis (#288): injects simulated failure or cancellation
       # at an install boundary: "root-disk", "image-pull", "efi-staging", "bcd-arming", "pre-reboot", "deploy-failure".
       fault_inject: { type: string, default: '' }
@@ -100,15 +132,28 @@ on:
       # Secure Boot db holds — 2011, 2023, both, or none. Empty keeps
       # Dockur's stock vars. "none" needs gui_install: its pass is a refusal.
       firmware_db: { type: string, default: '' }
+      # The "(own kernel, experimental)" menu entry (#717): turn Secure Boot
+      # off in the VM's firmware and boot that entry after the full cycle.
+      # Needs a composefs image. See tests/e2e/lib/own-kernel.sh.
+      own_kernel: { type: boolean, default: false }
+      # Boot Phase 2 through the small startup stage (ADR 0007, #715), with
+      # Secure Boot on. Needs a composefs image on the signed-GRUB chain and
+      # the script path. See tests/e2e/lib/stage1.sh.
+      stage1: { type: boolean, default: false }
+      # Run `ujust check-anticheat` on the installed Bazzite and publish its
+      # output (#112). A failed requirement is a warning that names it; a run
+      # without a complete result fails.
+      anticheat_check: { type: boolean, default: false }
       # The commit to build and test. Empty means the caller's commit. The
       # catalog intake (catalog-intake-candidate.yml) tests the intake branch
       # that it pushed in the same run, before any pull request exists.
       ref: { type: string, default: '' }
     outputs:
       # Non-empty ONLY when run-e2e.sh classified its own failure as a known
-      # infrastructure flake (qga-channel-lost, serial-feed-lost). Callers may
-      # use it to re-dispatch the same run once; an unclassified failure must
-      # never be retried automatically — the day this was added, two real bugs
+      # infrastructure flake (qga-channel-lost, serial-feed-lost). It
+      # permits one automatic rerun (.github/scripts/e2e_rerun.py, which reads
+      # the verdict steps of the job); an unclassified failure must never be
+      # retried automatically — the day this was added, two real bugs
       # wore flake-shaped symptoms until a human read the serial.
       flake_verdict:
         value: ${{ jobs.e2e.outputs.flake_verdict }}
@@ -116,9 +161,6 @@ on:
 permissions:
   contents: read
   packages: read                 # pull the pre-installed Windows base image
-  # List this run's artifacts: the native-shell and e2e jobs hand the native
-  # package to each other while both run (.github/scripts/wait-run-artifact.sh).
-  actions: read
 
 defaults:
   run:
@@ -128,44 +170,42 @@ jobs:
   # The native shell for gui_frontend=native: the shipped preview build
   # (never the -p:NativeGallery=true screen gallery, which replays recorded
   # fixtures and starts no engine). Its build and brand identity are compiled
-  # in here; the engine the e2e job builds must carry the same two.
+  # in here; the engine that native-engine builds must carry the same two.
   #
-  # This job and e2e run side by side and hand files to each other through
-  # this run's artifacts, because the handoff goes both ways: the shell goes
-  # to e2e, which builds the engine with the run's manifest-signing key (its
-  # seed never leaves that job) and writes native-package.json; the engine and
-  # manifest come back here, where the real Inno production setup and
-  # preview installers are compiled for the brand, as winui-preview.yml
-  # compiles them; both go back to e2e for the OEM and GUI paths. Each side
-  # status-only artifact under the name the other waits for if it fails
-  # first, so neither waits out its budget for a job that has stopped.
+  # The package goes one way through four jobs, each joined by `needs:`, so no
+  # job holds a runner while it waits for another (#361):
   #
-  # The names carry the run ATTEMPT. A rerun keeps the earlier attempts'
-  # artifacts in the run, and every attempt of e2e makes a new signing key:
-  # release run 44920191678's "re-run failed jobs" e2e took attempt 1's
-  # installer (an engine with attempt 1's key) and refused its own staged
-  # manifest as "signature is invalid". Each wait names its peer job, so a
-  # peer carried over un-run from an earlier attempt stops the wait at once
-  # with "re-run all jobs" (.github/scripts/wait-run-artifact.sh).
+  #   native-shell  (Windows)  the shell ───────────────┐
+  #   native-engine (Linux)    the run's signing key,   ├─► native-installer ─► e2e
+  #                            engine, wootc.exe, boot ─┘   (Windows: manifest,
+  #                            artifacts                     Inno setups, MSIX)
+  #
+  # native-engine signs the boot artifacts and deletes the seed, so the seed
+  # never leaves that job. e2e holds only the public half and verifies them.
+  #
+  # Each producer outputs the artifact names it published, and a consumer
+  # downloads by that output. "Re-run failed jobs" carries a green producer
+  # over with its outputs, so a re-run e2e gets the earlier attempt's shell,
+  # engine, installers and signed boot artifacts, which belong together.
+  # Release run 44920191678 paired two attempts with two keys and refused its
+  # own manifest as "signature is invalid".
   #
   # A scripted (OEM) Phase-2 cell needs the package too: wootc.exe is the
   # headless engine since #817, so the first-boot summary is observed in the
   # shell that the production setup installs (tests/e2e/lib/oem-native-summary.sh).
   # A Phase-3 or fault-injection OEM cell never reaches that summary and
-  # skips this job.
+  # skips the native jobs.
   native-shell:
     if: ${{ inputs.gui_frontend == 'native' && (inputs.gui_install || (!inputs.phase3 && inputs.fault_inject == '')) }}
     runs-on: windows-latest
-    # Mostly waiting: the e2e job may sit in the runner queue long after this
-    # job starts, and its engine comes only after its own setup. A failed e2e
-    # job uploads a failure marker and a cancelled run cancels both jobs, so
-    # the wide budget is only ever spent on a queue.
-    timeout-minutes: 280
+    continue-on-error: ${{ inputs.non_blocking }}
+    timeout-minutes: 45
+    outputs:
+      # Empty unless published. A non_blocking cell's failed job can count as
+      # a success for `needs:`, so consumers go by this and not by the result.
+      artifact: ${{ steps.upload.outcome == 'success' && env.NATIVE_SHELL_ARTIFACT || '' }}
     env:
       NATIVE_SHELL_ARTIFACT: e2e-native-shell-${{ inputs.case_name || 'run' }}-${{ github.run_id }}-${{ github.run_attempt }}
-      NATIVE_ENGINE_ARTIFACT: e2e-native-engine-${{ inputs.case_name || 'run' }}-${{ github.run_id }}-${{ github.run_attempt }}
-      NATIVE_INSTALLER_ARTIFACT: e2e-native-installer-${{ inputs.case_name || 'run' }}-${{ github.run_id }}-${{ github.run_attempt }}
-      NATIVE_MSIX_ARTIFACT: e2e-native-msix-${{ inputs.case_name || 'run' }}-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -191,7 +231,8 @@ jobs:
           BRAND: ${{ steps.brand.outputs.brand }}
         run: dotnet publish Wootc.Shell/Wootc.Shell.csproj --configuration Release --runtime win-x64 -p:Platform=x64 -p:NativeBuildId=${{ github.sha }} "-p:NativeBrandId=$env:BRAND" --output ../out/native-shell
       # The writer mode runs tunaos-media-helper.exe beside the shell, and the
-      # helper runs tunaos-media-engine.exe beside itself. Both go into the
+      # helper runs tunaos-media-engine.exe and tunaos-media-write-medium.exe
+      # beside itself. All three go into the
       # shell artifact, so the e2e job's manifest records them and setup.iss
       # (which refuses a package without them) compiles.
       # One Go module download cache per OS and arch, shared by every workflow
@@ -219,6 +260,8 @@ jobs:
             Remove-Item env:GOOS, env:GOARCH
             go run ./cmd/build-engine -goos windows -goarch amd64 -o "$out/tunaos-media-engine.exe"
             if ($LASTEXITCODE -ne 0) { throw 'Media image engine build refused' }
+            go run ./cmd/build-engine -goos windows -goarch amd64 -pkg ./cmd/tacklebox -o "$out/tunaos-media-write-medium.exe"
+            if ($LASTEXITCODE -ne 0) { throw 'Installer-image fetcher build refused' }
           } finally { Pop-Location }
       - name: Refuse a gallery build
         shell: bash
@@ -227,46 +270,159 @@ jobs:
           if [ -e out/native-shell/Fixtures ] || compgen -G 'out/native-shell/Wootc.Shell.Gallery.*' >/dev/null; then
             echo "::error::the published shell is the screen gallery build; E2E never drives it"; exit 1
           fi
-          ls -l out/native-shell/Wootc.Shell.exe out/native-shell/Branding/brand.json out/native-shell/tunaos-media-helper.exe out/native-shell/tunaos-media-engine.exe
-      - uses: actions/upload-artifact@v7.0.2
+          ls -l out/native-shell/Wootc.Shell.exe out/native-shell/Branding/brand.json out/native-shell/tunaos-media-helper.exe out/native-shell/tunaos-media-engine.exe out/native-shell/tunaos-media-write-medium.exe
+      - id: upload
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: ${{ env.NATIVE_SHELL_ARTIFACT }}
           path: windows/out/native-shell/
           if-no-files-found: error
           retention-days: 3
-          # The manifest is written over the downloaded copy and checked here
-          # against this directory: both must hold the same set of files.
+          # The manifest names every file, and e2e checks its own copy of this
+          # directory against it: both must hold the same set of files.
           include-hidden-files: true
-      - name: Wait for the e2e job's engine and manifest
+      # Save only from main so PR and tag refs do not each store a copy. Download
+      # all three modules first so the saved cache is complete, not just this job's.
+      - name: Download every Go module for the shared cache
+        if: github.ref == 'refs/heads/main' && (inputs.ref == '' || inputs.ref == 'main' || inputs.ref == 'refs/heads/main') && steps.go-mod.outputs.cache-hit != 'true'
+        working-directory: .
         shell: bash
+        run: |
+          (cd helper && go mod download)
+          (cd windows/app && go mod download)
+          (cd iso-builder/native && go mod download)
+      - uses: actions/cache/save@v6.1.0
+        if: github.ref == 'refs/heads/main' && (inputs.ref == '' || inputs.ref == 'main' || inputs.ref == 'refs/heads/main') && steps.go-mod.outputs.cache-hit != 'true'
+        with:
+          path: ~/go/pkg/mod
+          key: ${{ steps.go-mod.outputs.cache-primary-key }}
+
+  native-engine:
+    if: ${{ inputs.gui_frontend == 'native' && (inputs.gui_install || (!inputs.phase3 && inputs.fault_inject == '')) }}
+    runs-on: ubuntu-latest
+    continue-on-error: ${{ inputs.non_blocking }}
+    timeout-minutes: 60
+    outputs:
+      artifact: ${{ steps.engine.outcome == 'success' && env.NATIVE_ENGINE_ARTIFACT || '' }}
+      boot: ${{ steps.boot.outcome == 'success' && env.NATIVE_BOOT_ARTIFACT || '' }}
+    env:
+      NATIVE_ENGINE_ARTIFACT: e2e-native-engine-${{ inputs.case_name || 'run' }}-${{ github.run_id }}-${{ github.run_attempt }}
+      NATIVE_BOOT_ARTIFACT: e2e-native-boot-${{ inputs.case_name || 'run' }}-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with: { ref: '${{ inputs.ref }}', submodules: recursive, persist-credentials: false }
+      - name: Refuse an image that cannot use the small startup stage
+        if: ${{ inputs.stage1 }}
         env:
-          GH_TOKEN: ${{ github.token }}
-          WAIT_RUN_ARTIFACT_PEER: ${{ inputs.native_proof && 'native-shell GUI acceptance' || 'e2e' }}
-        run: bash .github/scripts/wait-run-artifact.sh 14400 "$NATIVE_ENGINE_ARTIFACT"
-      - uses: actions/download-artifact@v8.0.2
+          WOOTC_TARGET_IMAGE: ${{ inputs.image }}
+          WOOTC_E2E_BOOTLOADER: ${{ inputs.bootloader }}
+        run: bash -c 'source tests/e2e/lib/stage1.sh && stage1_image_valid app/data/images.json "$WOOTC_TARGET_IMAGE"'
+      # Never the toolcache: setup-go uses it.
+      - name: Reclaim disk (the deployer image build needs the room)
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+                      /usr/local/share/boost /usr/share/swift || true
+          df -h /
+          sudo apt-get update -qq
+      - uses: $/windows/.github/actions/podman-runtime
+      # One Go module download cache per OS and arch, shared by every workflow
+      # that builds helper, windows/app or iso-builder/native. Only main saves it.
+      - uses: actions/cache/restore@v6.1.0 # zizmor: ignore[cache-poisoning] Go module download cache only; Go verifies every module against go.sum
+        id: go-mod
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('helper/go.sum', 'windows/app/go.sum', 'iso-builder/native/go.sum') }}
+          restore-keys: go-mod-${{ runner.os }}-${{ runner.arch }}-
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version: '1.27.x'
+          cache: false
+      - name: Build wootc.exe with a new signing key for this run
+        env:
+          WOOTC_TARGET_IMAGE: ${{ inputs.image }}
+        run: bash tests/e2e/build-cli.sh "$WOOTC_TARGET_IMAGE"
+      # The engine is the same Go program as wootc.exe, built the way
+      # winui-preview.yml builds the preview engine, plus this run's
+      # manifest-signing public key. Its build and brand identity must equal
+      # the shell's or both peers refuse the session.
+      - name: Build the native engine
+        run: |
+          set -euo pipefail
+          public=$(tr -d ' \n' < "$WOOTC_E2E_MANIFEST_PUBLIC")
+          mkdir -p out/native-engine
+          ( cd app && GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build \
+              -ldflags "-H windowsgui -X main.nativeBuildID=${{ github.sha }} -X main.brandID=$WOOTC_E2E_BRAND -X main.artifactPublicKey=$public" \
+              -o ../out/native-engine/wootc-engine.exe . )
+      - name: Build and sign the boot artifacts, then delete the signing seed
+        env:
+          WOOTC_E2E_STAGE1: ${{ inputs.stage1 && '1' || '0' }}
+        run: |
+          bash tests/e2e/build-boot-artifacts.sh
+          cp "$WOOTC_E2E_MANIFEST_PUBLIC" tests/e2e/wootc-files/manifest-public.hex
+      - id: engine
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: ${{ env.NATIVE_ENGINE_ARTIFACT }}
-          path: windows/out/native-engine
-      # The manifest was written on Linux over the shell this job published;
-      # checking it here proves both jobs hold the same bytes before the
-      # installer is compiled around them.
-      - name: Complete the package with the e2e job's engine and manifest
+          path: windows/out/native-engine/
+          if-no-files-found: error
+          retention-days: 3
+      - id: boot
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: ${{ env.NATIVE_BOOT_ARTIFACT }}
+          path: windows/tests/e2e/wootc-files/
+          if-no-files-found: error
+          retention-days: 3
+          # The kernel and the initramfs are compressed already.
+          compression-level: 0
+
+  # The real Inno production setup and preview installers for the brand, as
+  # winui-preview.yml compiles them, for the OEM and GUI paths of e2e.
+  native-installer:
+    needs: [native-shell, native-engine]
+    # Skipped with the native jobs, and when either of them published nothing.
+    if: ${{ needs.native-shell.outputs.artifact != '' && needs.native-engine.outputs.artifact != '' }}
+    runs-on: windows-latest
+    continue-on-error: ${{ inputs.non_blocking }}
+    timeout-minutes: 45
+    outputs:
+      artifact: ${{ steps.upload.outcome == 'success' && env.NATIVE_INSTALLER_ARTIFACT || '' }}
+      msix: ${{ steps.msix.outcome == 'success' && env.NATIVE_MSIX_ARTIFACT || '' }}
+    env:
+      NATIVE_INSTALLER_ARTIFACT: e2e-native-installer-${{ inputs.case_name || 'run' }}-${{ github.run_id }}-${{ github.run_attempt }}
+      NATIVE_MSIX_ARTIFACT: e2e-native-msix-${{ inputs.case_name || 'run' }}-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - id: brand
+        shell: bash
+        env:
+          WOOTC_TARGET_IMAGE: ${{ inputs.image }}
+        run: echo "brand=$(bash tests/e2e/e2e-brand.sh "$WOOTC_TARGET_IMAGE")" | tee -a "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: ${{ needs.native-shell.outputs.artifact }}
+          path: windows/out/native-shell
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: ${{ needs.native-engine.outputs.artifact }}
+          path: windows/out/native-shell
+      # write compares the shell's Branding/brand.json with this brand's
+      # source, so a shell published for another brand is refused here.
+      - name: Complete the package with its manifest
         shell: bash
         env:
           BRAND: ${{ steps.brand.outputs.brand }}
         run: |
           set -euo pipefail
-          status=$(tr -d '\r\n' < out/native-engine/status.txt)
-          [ "$status" = ok ] || { echo "::error::the e2e job did not build the native engine (status: $status)"; exit 1; }
-          cp out/native-engine/wootc-engine.exe out/native-engine/native-package.json out/native-shell/
-          identity=$(python tests/e2e/native-package.py check out/native-shell)
-          echo "$identity"
-          [ "${identity%% files=*}" = "buildId=${{ github.sha }} brandId=$BRAND" ] || { echo "::error::the package identity is not this run's build and brand"; exit 1; }
+          python tests/e2e/native-package.py write out/native-shell "${{ github.sha }}" "$BRAND" "app/branding/$BRAND/brand.json"
+          python tests/e2e/native-package.py check out/native-shell
       # The MSIX is packed from the very bundle the installers are compiled
       # around, and dev-signed with a one-run certificate as the spike
-      # workflow does it. It reaches the e2e job as this run's own artifact,
-      # before the installer artifact the e2e job waits for. Nothing here
-      # touches a secret or a Store.
+      # workflow does it. It reaches the e2e job as this run's own artifact.
+      # Nothing here touches a secret or a Store.
       - name: Pack and development-sign the MSIX from the same bundle
         if: ${{ inputs.msix_package }}
         shell: pwsh
@@ -279,7 +435,22 @@ jobs:
           foreach ($f in 'EscapeHatch.msix','EscapeHatch-dev.cer') {
             if (-not (Test-Path -LiteralPath "out/native-msix/$f" -PathType Leaf)) { throw "build-msix.ps1 wrote no $f" }
           }
+      # The same bundle with a higher version and its own one-run certificate,
+      # which the guest trusts beside the first one.
+      - name: Pack the higher-version MSIX for the update check
+        if: ${{ inputs.msix_package && inputs.msix_update }}
+        shell: pwsh
+        env:
+          BRAND: ${{ steps.brand.outputs.brand }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          ./shell/packaging/msix/build-msix.ps1 -BrandId $env:BRAND -PackageDirectory out/native-shell -OutputDirectory out/native-msix -Version 0.0.2 -FileName EscapeHatch-update.msix
+          foreach ($f in 'EscapeHatch-update.msix','EscapeHatch-update-dev.cer') {
+            if (-not (Test-Path -LiteralPath "out/native-msix/$f" -PathType Leaf)) { throw "build-msix.ps1 wrote no $f" }
+          }
+      # The two update files exist only when msix_update is set.
       - name: Hand the MSIX and its certificate to the e2e job
+        id: msix
         if: ${{ inputs.msix_package }}
         uses: actions/upload-artifact@v7.0.2
         with:
@@ -287,6 +458,8 @@ jobs:
           path: |
             windows/out/native-msix/EscapeHatch.msix
             windows/out/native-msix/EscapeHatch-dev.cer
+            windows/out/native-msix/EscapeHatch-update.msix
+            windows/out/native-msix/EscapeHatch-update-dev.cer
           if-no-files-found: error
           retention-days: 3
       - name: Compile the preview and production setup installers for the brand (pinned Inno Setup)
@@ -296,6 +469,8 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force out/native-installer | Out-Null
+          # The e2e job checks its copy of the package against this manifest.
+          Copy-Item -LiteralPath out/native-shell/native-package.json -Destination out/native-installer/
           $scratch = Join-Path $env:RUNNER_TEMP 'wootc-native-inno'
           $previewScratch = Join-Path $scratch 'preview'
           $releaseScratch = Join-Path $scratch 'release'
@@ -314,58 +489,48 @@ jobs:
             Get-ChildItem out/native-installer -Filter *.exe | Remove-Item -Force
             Set-Content -LiteralPath out/native-installer/status.txt -Value 'inno-unavailable' -Encoding ascii
           }
-      - id: installer
+      - id: upload
         uses: actions/upload-artifact@v7.0.2
         with:
           name: ${{ env.NATIVE_INSTALLER_ARTIFACT }}
           path: windows/out/native-installer/
           if-no-files-found: error
           retention-days: 3
-      - name: Tell the e2e job this job failed
-        if: ${{ failure() && steps.installer.outcome != 'success' }}
-        shell: bash
-        run: mkdir -p out/native-failed && echo failed > out/native-failed/status.txt
-      - if: ${{ failure() && steps.installer.outcome != 'success' }}
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: ${{ env.NATIVE_INSTALLER_ARTIFACT }}
-          path: windows/out/native-failed/
-          retention-days: 3
-      # Save only from main so PR and tag refs do not each store a copy. Download
-      # all three modules first so the saved cache is complete, not just this job's.
-      - name: Download every Go module for the shared cache
-        if: github.ref == 'refs/heads/main' && (inputs.ref == '' || inputs.ref == 'main' || inputs.ref == 'refs/heads/main') && steps.go-mod.outputs.cache-hit != 'true'
-        working-directory: .
-        shell: bash
-        run: |
-          (cd helper && go mod download)
-          (cd windows/app && go mod download)
-          (cd iso-builder/native && go mod download)
-      - uses: actions/cache/save@v6.1.0
-        if: github.ref == 'refs/heads/main' && (inputs.ref == '' || inputs.ref == 'main' || inputs.ref == 'refs/heads/main') && steps.go-mod.outputs.cache-hit != 'true'
-        with:
-          path: ~/go/pkg/mod
-          key: ${{ steps.go-mod.outputs.cache-primary-key }}
 
   e2e:
     name: ${{ inputs.native_proof && 'native-shell GUI acceptance' || 'e2e' }}
-    # No needs: native-shell. A native cell runs both jobs side by side and
-    # hands the package over through artifacts (see native-shell above).
+    needs: [native-shell, native-engine, native-installer]
+    # Not the default success(): a cell that skips the native jobs still runs,
+    # and a cell whose native job failed still reports a red e2e, in seconds.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
-    timeout-minutes: 330          # under the 6 h hard cap, with headroom
+    continue-on-error: ${{ inputs.non_blocking }}
+    # p95 92 min (223 nightly, GUI and matrix jobs, 2026-11-22..2026-12-22).
+    timeout-minutes: 140
     env:
-      # Must match the native-shell job's condition: this job waits for it.
+      # Must match the native-shell and native-engine conditions.
       NATIVE: ${{ inputs.gui_frontend == 'native' && (inputs.gui_install || (!inputs.phase3 && inputs.fault_inject == '')) }}
       WOOTC_E2E_NATIVE_PROOF: ${{ inputs.native_proof && '1' || '0' }}
-      NATIVE_SHELL_ARTIFACT: e2e-native-shell-${{ inputs.case_name || 'run' }}-${{ github.run_id }}-${{ github.run_attempt }}
-      NATIVE_ENGINE_ARTIFACT: e2e-native-engine-${{ inputs.case_name || 'run' }}-${{ github.run_id }}-${{ github.run_attempt }}
-      NATIVE_INSTALLER_ARTIFACT: e2e-native-installer-${{ inputs.case_name || 'run' }}-${{ github.run_id }}-${{ github.run_attempt }}
-      NATIVE_MSIX_ARTIFACT: e2e-native-msix-${{ inputs.case_name || 'run' }}-${{ github.run_id }}-${{ github.run_attempt }}
     outputs:
       flake_verdict: ${{ steps.flake.outputs.verdict }}
     steps:
       - uses: actions/checkout@v7.0.1
         with: { ref: '${{ inputs.ref }}', submodules: recursive, persist-credentials: false }
+
+      # An empty name means that job did not publish: it failed or was skipped.
+      # download-artifact would take an empty name as "every artifact".
+      - name: Refuse a native run without its package
+        if: ${{ env.NATIVE == 'true' }}
+        env:
+          SHELL_ARTIFACT: ${{ needs.native-shell.outputs.artifact }}
+          ENGINE_ARTIFACT: ${{ needs.native-engine.outputs.artifact }}
+          BOOT_ARTIFACT: ${{ needs.native-engine.outputs.boot }}
+          INSTALLER_ARTIFACT: ${{ needs.native-installer.outputs.artifact }}
+        run: |
+          for name in SHELL ENGINE BOOT INSTALLER; do
+            artifact="${name}_ARTIFACT"
+            [ -n "${!artifact}" ] || { echo "::error::no $name artifact: see the native-shell, native-engine and native-installer jobs of this run"; exit 1; }
+          done
 
       - name: Validate native proof lane
         if: ${{ inputs.native_proof }}
@@ -391,17 +556,17 @@ jobs:
           # is the pre-#58 behaviour. qemu-system-x86 + qemu-utils: Ubuntu 26.04
           # (ubuntu-latest since 2026-11) dropped the qemu-kvm transitional package.
           sudo apt-get install -y -qq qemu-system-x86 qemu-utils podman podman-compose python3-pip wimtools p7zip-full
-          pip install --quiet podman-compose || true
           # let the unprivileged runner user open /dev/kvm
           sudo usermod -aG kvm "$USER" || true
           sudo chmod 0666 /dev/kvm
           kvm-ok || true
 
-      # virt-fw-vars writes the firmware db cell into the OVMF vars (#322).
+      # virt-fw-vars writes the firmware db cell into the OVMF vars (#322), or
+      # turns Secure Boot off there for the own-kernel boot (#717).
       # Its own venv, linked onto PATH as a command: the harness's python3
       # stays the system one, and the step costs nothing on other cells.
-      - name: Install virt-fw-vars for the firmware db axis
-        if: ${{ inputs.firmware_db != '' }}
+      - name: Install virt-fw-vars for the VM's firmware variables
+        if: ${{ inputs.firmware_db != '' || inputs.own_kernel }}
         run: |
           python3 -m venv "$RUNNER_TEMP/virt-firmware"
           "$RUNNER_TEMP/virt-firmware/bin/pip" install --quiet 'virt-firmware==26.9'
@@ -491,80 +656,59 @@ jobs:
           go-version: '1.27.x'
           cache: false
 
-      - name: Build wootc.exe for lifecycle and GUI checks
+      # Cells without the native package (Phase 3 and fault injection from the
+      # OEM path) build the CLI here, and run-e2e.sh builds the boot artifacts.
+      - name: Build wootc.exe for lifecycle checks
+        if: ${{ env.NATIVE != 'true' }}
         env:
           WOOTC_TARGET_IMAGE: ${{ inputs.image }}
-        run: |
-          set -euo pipefail
-          sudo apt-get install -y -qq librsvg2-bin
-          # Wear the brand that matches the image under test (see the
-          # script). Preload is separately forced off in the guest via
-          # WOOTC_PRELOAD=0 until the offline axis (#217) is green.
-          BRAND_ID=$(bash tests/e2e/e2e-brand.sh "$WOOTC_TARGET_IMAGE")
-          echo "WOOTC_E2E_BRAND=$BRAND_ID" >> "$GITHUB_ENV"
-          # Use the release build path so the walkthrough proves the same
-          # icon, Windows metadata, elevation manifest, and runtime brand.
-          # Omit --version: E2E uses the locally staged boot artifacts.
-          key_dir=$(mktemp -d "$RUNNER_TEMP/wootc-e2e-signing.XXXXXX")
-          (cd app && go run ./tools/signmanifest generate "$key_dir/seed" "$key_dir/public.hex")
-          echo "WOOTC_E2E_MANIFEST_KEY=$key_dir/seed" >> "$GITHUB_ENV"
-          python3 packaging/build-windows.py --brand "$BRAND_ID" \
-              --manifest-public-key "$key_dir/public.hex" \
-              --output tests/e2e/wootc-files/wootc.exe
-          ls -lh tests/e2e/wootc-files/wootc.exe
-          echo "WOOTC_E2E_MANIFEST_PUBLIC=$key_dir/public.hex" >> "$GITHUB_ENV"
+        run: bash tests/e2e/build-cli.sh "$WOOTC_TARGET_IMAGE"
 
-      - name: Wait for the native shell
+      - name: Download wootc.exe and the signed boot artifacts
         if: ${{ env.NATIVE == 'true' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          WAIT_RUN_ARTIFACT_PEER: native-shell
-        run: |
-          set -euo pipefail
-          # The installer artifact appears first only as the native-shell
-          # job's failure marker: it failed before publishing the shell.
-          got=$(bash .github/scripts/wait-run-artifact.sh 2400 "$NATIVE_SHELL_ARTIFACT" "$NATIVE_INSTALLER_ARTIFACT")
-          [ "$got" = "$NATIVE_SHELL_ARTIFACT" ] || { echo "::error::the native-shell job failed before it published the shell"; exit 1; }
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: ${{ needs.native-engine.outputs.boot }}
+          path: windows/tests/e2e/wootc-files
 
       - name: Download the native shell
         if: ${{ env.NATIVE == 'true' }}
         uses: actions/download-artifact@v8.0.2
         with:
-          name: ${{ env.NATIVE_SHELL_ARTIFACT }}
+          name: ${{ needs.native-shell.outputs.artifact }}
           path: windows/tests/e2e/wootc-files/native-shell
 
-      # The engine is the same Go program as wootc.exe, built the way
-      # winui-preview.yml builds the preview engine, plus this run's
-      # manifest-signing public key (the staged SHA256SUMS.sig is signed with
-      # its seed, which never leaves this job). Its build and brand identity
-      # must equal the shell's or both peers refuse the session.
-      - name: Assemble the native package (shell + engine + manifest)
+      - name: Download the native engine
         if: ${{ env.NATIVE == 'true' }}
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: ${{ needs.native-engine.outputs.artifact }}
+          path: windows/tests/e2e/wootc-files/native-shell
+
+      - name: Download the native installers and the package manifest
+        if: ${{ env.NATIVE == 'true' }}
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: ${{ needs.native-installer.outputs.artifact }}
+          path: ${{ runner.temp }}/native-installer
+
+      # The manifest was written on Windows, over the bytes the installers were
+      # compiled around. Checking it here proves this job holds the same bytes.
+      - name: Check the native package (shell + engine + manifest)
+        if: ${{ env.NATIVE == 'true' }}
+        env:
+          WOOTC_TARGET_IMAGE: ${{ inputs.image }}
         run: |
           set -euo pipefail
+          brand=$(bash tests/e2e/e2e-brand.sh "$WOOTC_TARGET_IMAGE")
           pkg=tests/e2e/wootc-files/native-shell
-          public=$(tr -d ' \n' < "$WOOTC_E2E_MANIFEST_PUBLIC")
-          ( cd app && GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build \
-              -ldflags "-H windowsgui -X main.nativeBuildID=${{ github.sha }} -X main.brandID=$WOOTC_E2E_BRAND -X main.artifactPublicKey=$public" \
-              -o "../$pkg/wootc-engine.exe" . )
-          # write compares the shell's Branding/brand.json with this brand's
-          # source, so a shell published for another brand is refused here.
-          python3 tests/e2e/native-package.py write "$pkg" "${{ github.sha }}" "$WOOTC_E2E_BRAND" "app/branding/$WOOTC_E2E_BRAND/brand.json"
-          python3 tests/e2e/native-package.py check "$pkg"
+          cp "$RUNNER_TEMP/native-installer/native-package.json" "$pkg/"
+          identity=$(python3 tests/e2e/native-package.py check "$pkg")
+          echo "$identity"
+          [ "${identity%% files=*}" = "buildId=${{ github.sha }} brandId=$brand" ] || { echo "::error::the package identity is not this run's build and brand"; exit 1; }
+          echo "WOOTC_E2E_BRAND=$brand" >> "$GITHUB_ENV"
+          echo "WOOTC_E2E_PRESIGNED_PUBLIC=$PWD/tests/e2e/wootc-files/manifest-public.hex" >> "$GITHUB_ENV"
           du -sh "$pkg"
-          # The native-shell job compiles the installer around these two.
-          mkdir -p "$RUNNER_TEMP/native-engine"
-          cp "$pkg/wootc-engine.exe" "$pkg/native-package.json" "$RUNNER_TEMP/native-engine/"
-          echo ok > "$RUNNER_TEMP/native-engine/status.txt"
-
-      - id: native_engine
-        if: ${{ env.NATIVE == 'true' }}
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: ${{ env.NATIVE_ENGINE_ARTIFACT }}
-          path: ${{ runner.temp }}/native-engine/
-          if-no-files-found: error
-          retention-days: 3
 
       # Best-effort: pull a pre-installed Windows base image (primed by
       # e2e-snapshot.yml) so run-e2e.sh restores it instead of reinstalling
@@ -574,7 +718,7 @@ jobs:
       # C: stays small when the disk grows. The new volume for Linux needs
       # more free space on C: (run-e2e.sh, WOOTC_E2E_DISK_SIZE).
       - name: Pull pre-installed Windows base image (if present)
-        if: ${{ inputs.use_base_image && !inputs.replace_windows && !(inputs.gui_install && inputs.bitlocker == 'on') }}
+        if: ${{ inputs.use_base_image && !inputs.replace_windows && !(inputs.gui_install && inputs.bitlocker == 'on') && !inputs.own_kernel }}
         continue-on-error: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -592,6 +736,7 @@ jobs:
           VERSION=1.2.0
           curl -fsSL -o oras.tar.gz \
             "https://github.com/oras-project/oras/releases/download/v${VERSION}/oras_${VERSION}_linux_amd64.tar.gz"
+          echo "5b3f1cbb86d869eee68120b9b45b9be983f3738442f87ee5f06b00edd0bab336  oras.tar.gz" | sha256sum -c -
           tar -xzf oras.tar.gz oras && sudo install -m 0755 oras /usr/local/bin/oras
           PKG="ghcr.io/${{ github.repository_owner }}/wootc-winbase"
           # Tag includes the EDITION: the product key selects the edition inside the
@@ -608,20 +753,6 @@ jobs:
             echo "No base image ${PKG}:${TAG}; run-e2e.sh will do a full install"
           fi
 
-      - name: Wait for the native installers
-        if: ${{ env.NATIVE == 'true' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          WAIT_RUN_ARTIFACT_PEER: native-shell
-        run: bash .github/scripts/wait-run-artifact.sh 3600 "$NATIVE_INSTALLER_ARTIFACT"
-
-      - name: Download the native installers
-        if: ${{ env.NATIVE == 'true' }}
-        uses: actions/download-artifact@v8.0.2
-        with:
-          name: ${{ env.NATIVE_INSTALLER_ARTIFACT }}
-          path: ${{ runner.temp }}/native-installer
-
       # inno: the guest runs the production setup silently from the OEM payload
       # and the preview installer from the native GUI path. inno-unavailable:
       # the runner gets a robocopy of the package, loudly. Anything else stops
@@ -635,7 +766,7 @@ jobs:
           case "$status" in
             inno)
               setup_name="$(jq -er 'if .exeName == "wootc" then "wootc-Installer-Setup.exe" else (.exeName + "-Setup.exe") end' "app/branding/$WOOTC_E2E_BRAND/brand.json")"
-              [ -s "$got/$setup_name" ] || { echo "::error::native-shell job did not produce $setup_name"; exit 1; }
+              [ -s "$got/$setup_name" ] || { echo "::error::the native-installer job did not produce $setup_name"; exit 1; }
               mkdir -p tests/e2e/wootc-files/native-installer
               cp "$got/$setup_name" tests/e2e/wootc-files/
               cp "$got/$WOOTC_E2E_BRAND-native-preview-${{ github.sha }}.exe" tests/e2e/wootc-files/native-installer/
@@ -648,16 +779,14 @@ jobs:
               echo "::warning::the pinned Inno compiler was unavailable; this run copies the package with robocopy and does NOT prove the setup or preview installers"
               echo "WOOTC_E2E_NATIVE_INSTALLER=robocopy" >> "$GITHUB_ENV" ;;
             *)
-              echo "::error::the native-shell job did not produce the preview installer or production setup (status: $status)"; exit 1 ;;
+              echo "::error::the native-installer job did not produce the preview installer or production setup (status: $status)"; exit 1 ;;
           esac
 
-      # The installer artifact is uploaded after the MSIX, so once the step
-      # above found it, the MSIX is already there.
       - name: Download the MSIX and its development certificate
         if: ${{ env.NATIVE == 'true' && inputs.msix_package }}
         uses: actions/download-artifact@v8.0.2
         with:
-          name: ${{ env.NATIVE_MSIX_ARTIFACT }}
+          name: ${{ needs.native-installer.outputs.msix }}
           path: windows/tests/e2e/wootc-files/native-msix
 
       - name: Run the E2E (restores base image if pulled, else full install)
@@ -723,18 +852,32 @@ jobs:
           WOOTC_TARGET_IMAGE: ${{ inputs.image }}
           WOOTC_FAULT_INJECT: ${{ inputs.fault_inject }}
           WOOTC_E2E_FIRMWARE_DB: ${{ inputs.firmware_db }}
+          WOOTC_E2E_OWN_KERNEL: ${{ inputs.own_kernel && '1' || '0' }}
+          WOOTC_E2E_STAGE1: ${{ inputs.stage1 && '1' || '0' }}
+          WOOTC_E2E_WINDOWS_STYLE: ${{ inputs.windows_style }}
+          WOOTC_E2E_WINDOWS_LANGUAGE: ${{ inputs.windows_language }}
+          WOOTC_E2E_ANTICHEAT: ${{ inputs.anticheat_check && '1' || '0' }}
+          LUKS_PASSPHRASE_INSTALL: ${{ inputs.luks_passphrase }}
+          SMALL_ESP_REFUSAL_RUN: ${{ inputs.small_esp_refusal }}
         run: |
           cd tests/e2e
           FLAGS=()
+          # native-engine built and signed the boot artifacts.
+          [ "$NATIVE" = true ] && FLAGS+=(--skip-build)
           [ "${{ inputs.phase3 }}" = "true" ] && FLAGS+=(--phase3)
           [ "${{ inputs.offline }}" = "true" ] && FLAGS+=(--offline)
           [ "${{ inputs.gui_install }}" = "true" ] && FLAGS+=(--gui-install)
           [ "${{ inputs.uninstall_check }}" = "true" ] && FLAGS+=(--uninstall-check)
           [ "${{ inputs.msix_package }}" = "true" ] && FLAGS+=(--msix-package)
+          [ "${{ inputs.msix_update }}" = "true" ] && FLAGS+=(--msix-update)
+          [ "${{ inputs.msix_usb_write }}" = "true" ] && FLAGS+=(--msix-usb-write)
           [ "${{ inputs.replace_windows }}" = "true" ] && FLAGS+=(--replace-windows)
           [ "${{ inputs.remove_windows }}" = "true" ] && FLAGS+=(--remove-windows)
           [ "${{ inputs.mok_miss_first }}" = "true" ] && FLAGS+=(--mok-miss-first)
           [ "${{ inputs.standard_user }}" = "true" ] && FLAGS+=(--standard-user)
+          [ "${{ inputs.engine_install }}" = "true" ] && FLAGS+=(--engine-install)
+          [ "$LUKS_PASSPHRASE_INSTALL" = true ] && FLAGS+=(--luks-passphrase)
+          [ "$SMALL_ESP_REFUSAL_RUN" = true ] && FLAGS+=(--small-esp-refusal)
           [ -n "$WOOTC_FAULT_INJECT" ] && FLAGS+=("--fault-inject=$WOOTC_FAULT_INJECT")
           # tee the run's own log. GitHub withholds workflow logs until the
           # ENTIRE matrix finishes, so without this a failing cell cannot be
@@ -781,7 +924,7 @@ jobs:
 
       # Surface the harness's own flake classification (written ONLY when the
       # failure matched a known infra signature — see note_flake in
-      # run-e2e.sh). Callers gate a single automated re-dispatch on this;
+      # run-e2e.sh). A single automatic rerun is gated on this;
       # empty means real failure, never retried.
       - name: Read flake verdict
         id: flake
@@ -791,22 +934,35 @@ jobs:
           echo "verdict=$v" >> "$GITHUB_OUTPUT"
           [ -n "$v" ] && echo "::notice::run-e2e.sh classified this failure as a flake: $v" || true
 
-      - name: Tell the native-shell job this job failed
-        if: ${{ failure() && env.NATIVE == 'true' && steps.native_engine.outcome != 'success' }}
-        run: mkdir -p "$RUNNER_TEMP/native-failed" && echo failed > "$RUNNER_TEMP/native-failed/status.txt"
-      - if: ${{ failure() && env.NATIVE == 'true' && steps.native_engine.outcome != 'success' }}
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: ${{ env.NATIVE_ENGINE_ARTIFACT }}
-          path: ${{ runner.temp }}/native-failed/
-          retention-days: 3
+      # The jobs API shows steps but not outputs. .github/scripts/e2e_rerun.py
+      # reads the verdict from the one of these steps that ran.
+      - name: Infrastructure failure - qga-channel-lost
+        if: ${{ always() && steps.flake.outputs.verdict == 'qga-channel-lost' }}
+        run: 'true'
+      - name: Infrastructure failure - serial-feed-lost
+        if: ${{ always() && steps.flake.outputs.verdict == 'serial-feed-lost' }}
+        run: 'true'
 
       - name: Collect evidence
         if: always()
+        env:
+          E2E_IMAGE: ${{ inputs.image }}
         run: |
           mkdir -p /tmp/evidence
           cp -r tests/e2e/storage/artifacts/. /tmp/evidence/ 2>/dev/null || true
           cp tests/e2e/storage/run-e2e.current /tmp/evidence/ 2>/dev/null || true
+          if [[ "$E2E_IMAGE" == ghcr.io/projectbluefin/dakota:* ]]; then
+            run_id=$(sed -n 's/^run_id=//p' /tmp/evidence/run-e2e.current 2>/dev/null | head -1)
+            if [ -n "$run_id" ]; then
+              phase2_record="/tmp/evidence/$run_id/phase2-bootc.txt"
+              mkdir -p "/tmp/evidence/$run_id"
+            else
+              phase2_record=/tmp/evidence/phase2-bootc.txt
+            fi
+            if [ ! -f "$phase2_record" ]; then
+              printf '%s\n' 'phase2_bootc_verdict=not_observed' > "$phase2_record"
+            fi
+          fi
           cp /tmp/run-e2e-console.log /tmp/evidence/ 2>/dev/null || true
           # The failure ledger names exactly which assertions failed. Without it
           # a run that "exited 1" after a Phase-2 boot that LOOKED healthy gives
@@ -873,6 +1029,43 @@ jobs:
         if: always()
         run: python3 tests/e2e/safe-log.py --tree /tmp/evidence
 
+      # The record exists only when Phase 2's first boot did not settle or its
+      # guest agent never answered. It is guest text: one escaped annotation.
+      - name: Show why the Phase-2 guest agent was silent
+        if: always() && steps.safe_logs.outcome == 'success'
+        run: |
+          run_id=$(sed -n 's/^run_id=//p' /tmp/evidence/run-e2e.current 2>/dev/null | head -1 || true)
+          record="/tmp/evidence/$run_id/phase2-agent-silent.txt"
+          [ -s "$record" ] || exit 0
+          { echo '### Phase 2 guest agent silent'; echo; sed 's/^/    /' "$record"; } >> "$GITHUB_STEP_SUMMARY"
+          text=$(cat "$record")
+          # Cut before escaping, so that no escape is split.
+          text=${text:0:3000}
+          text=${text//'%'/%25}
+          text=${text//$'\r'/%0D}
+          text=${text//$'\n'/%0A}
+          printf '::error title=Phase 2 guest agent silent::%s\n' "$text"
+
+      # The own-kernel boot check (#717): which kernel ran, and why it is wrong.
+      # It is guest text: one escaped annotation.
+      - name: Show why the own-kernel boot check failed
+        if: always() && inputs.own_kernel && steps.safe_logs.outcome == 'success'
+        run: |
+          run_id=$(sed -n 's/^run_id=//p' /tmp/evidence/run-e2e.current 2>/dev/null | head -1 || true)
+          record="/tmp/evidence/$run_id/own-kernel-boot.txt"
+          [ -s "$record" ] || exit 0
+          rc=0
+          problems=$(python3 tests/e2e/own-kernel-check.py boot "$record" 2>&1) || rc=$?
+          [ "$rc" -eq 3 ] || exit 0
+          text=$(grep -E '^(cmdline|release)=' "$record" || true)$'\n'$problems
+          { echo '### Own-kernel boot check failed'; echo; printf '%s\n' "$text" | sed 's/^/    /'; } >> "$GITHUB_STEP_SUMMARY"
+          # Cut before escaping, so that no escape is split.
+          text=${text:0:3000}
+          text=${text//'%'/%25}
+          text=${text//$'\r'/%0D}
+          text=${text//$'\n'/%0A}
+          printf '::error title=Own-kernel boot check failed::%s\n' "$text"
+
       - uses: actions/upload-artifact@v7.0.2
         if: always() && steps.safe_logs.outcome == 'success'
         with:
@@ -888,6 +1081,303 @@ jobs:
           # three phases, uploaded 1410 files, and still could not publish its
           # timelapse: the one file proving it was green had been stripped.
           include-hidden-files: true
+
+      # The artifact above is too large to be the input of a later job. A disk
+      # passphrase run (#604) also gets its few boot logs as a small one.
+      - name: Upload the Phase-2 disk passphrase logs
+        uses: actions/upload-artifact@v7.0.2
+        if: always() && inputs.luks_passphrase && steps.safe_logs.outcome == 'success'
+        with:
+          name: phase2-luks-logs-${{ inputs.case_name || 'run' }}-${{ github.run_id }}
+          # artifacts/<run id>/ becomes /tmp/evidence/<run id>/.
+          path: |
+            /tmp/evidence/qemu-serial.log
+            /tmp/evidence/deployer.log
+            /tmp/evidence/run-e2e-console.log
+            /tmp/evidence/failure-ledger.txt
+            /tmp/evidence/phase2-initramfs-list.txt
+            /tmp/evidence/disk-filesystems.txt
+            /tmp/evidence/*/luks-root.txt
+            /tmp/evidence/*/luks-unlock-prompt*.png
+            /tmp/evidence/*/luks-unlock-prompt*.ppm
+          retention-days: 14
+          if-no-files-found: warn
+
+      # The same for an own-kernel run (#717, #777), text logs only: its menus,
+      # the facts of the booted Linux, the esp-sync log and the serial tail are
+      # own-kernel-*.
+      - name: Upload the own-kernel boot logs
+        uses: actions/upload-artifact@v7.0.2
+        if: always() && inputs.own_kernel && steps.safe_logs.outcome == 'success'
+        with:
+          name: own-kernel-logs-${{ inputs.case_name || 'run' }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            /tmp/evidence/*/own-kernel-*
+            /tmp/evidence/*/results.jsonl
+            /tmp/evidence/qemu-serial.log
+            /tmp/evidence/run-e2e-console.log
+            /tmp/evidence/failure-ledger.txt
+          retention-days: 14
+          if-no-files-found: warn
+
+      - name: Show Phase-2 bootc verdict
+        id: phase2_bootc
+        if: always()
+        env:
+          E2E_IMAGE: ${{ inputs.image }}
+          SAFE_LOGS: ${{ steps.safe_logs.outcome }}
+        run: |
+          run_id=$(sed -n 's/^run_id=//p' /tmp/evidence/run-e2e.current 2>/dev/null | head -1)
+          if [ -n "$run_id" ]; then
+            phase2_record="/tmp/evidence/$run_id/phase2-bootc.txt"
+          else
+            phase2_record=/tmp/evidence/phase2-bootc.txt
+          fi
+          if [ -f "$phase2_record" ]; then
+            cat "$phase2_record"
+            cat "$phase2_record" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          # Evidence only, never a gate (#417): the annotation and the artifact
+          # name below carry the verdict out of this step's log.
+          if [[ "$E2E_IMAGE" == ghcr.io/projectbluefin/dakota:* ]]; then
+            verdict=$(sed -n 's/^phase2_bootc_verdict=//p' "$phase2_record" 2>/dev/null | tail -1)
+            level=warning
+            case "$verdict" in
+              no_esp_error) level=notice ;;
+              esp_error_seen|inconclusive|not_observed) ;;
+              *) verdict=not_observed ;;
+            esac
+            details=
+            if [ -s "$phase2_record" ]; then
+              # The exit lines carry a fixed "esp_uuid_error=no", so drop it and
+              # name the ESP result of each command instead.
+              esp_result() {
+                sed -nE "s/^$1_full_log_esp_uuid_error=(yes|no)\r?$/\1/p" "$phase2_record" | tail -1
+              }
+              # One log line: the first with the ESP error, else the last one.
+              log_line() {
+                local line
+                line=$(sed -nE "/^$1=.*esp_uuid_error=yes\r?$/{p;q}" "$phase2_record")
+                [ -n "$line" ] || line=$(sed -n "/^$1=/p" "$phase2_record" | tail -1)
+                [ -z "$line" ] || printf '%s\n' "${line:0:300}"
+              }
+              status_esp=no
+              if [ -n "$(sed -nE '/^status_err=.*esp_uuid_error=yes\r?$/p' "$phase2_record")" ]; then
+                status_esp=yes
+              fi
+              upgrade_esp=$(esp_result upgrade)
+              switch_esp=$(esp_result switch_check)
+              if grep -q '^switch_check=unsupported' "$phase2_record"; then
+                switch_esp=not_run
+              fi
+              details=$({
+                sed -nE 's/^((status_exit|upgrade_exit|switch_check(_exit)?)=[^ ]*).*/\1/p' "$phase2_record"
+                echo "status_esp_error=$status_esp"
+                echo "upgrade_esp_error=${upgrade_esp:-unknown}"
+                echo "switch_esp_error=${switch_esp:-unknown}"
+                if [ "$SAFE_LOGS" = success ]; then
+                  log_line status_err
+                  log_line upgrade_log
+                fi
+              } | tr -d '\r' | sed 's/%/%25/g' | paste -sd ';' -)
+            fi
+            echo "::$level title=Phase-2 bootc verdict::phase2_bootc_verdict=$verdict;${details:-no exit lines recorded}"
+            {
+              echo "verdict=$verdict"
+              echo "record=$phase2_record"
+            } >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload Phase-2 bootc verdict
+        # The verdict output is empty for images other than Dakota.
+        if: always() && steps.safe_logs.outcome == 'success' && steps.phase2_bootc.outputs.verdict != ''
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: phase2-bootc-verdict-${{ steps.phase2_bootc.outputs.verdict }}-${{ inputs.case_name || 'run' }}-${{ github.run_id }}
+          path: ${{ steps.phase2_bootc.outputs.record }}
+          retention-days: 14
+          if-no-files-found: warn
+
+      # The prompt counts of #294 and their captures, apart from the very large
+      # evidence artifact. The counts are only digits or not-measured, because
+      # they become part of the artifact's name.
+      - name: Read the standard-account prompt counts
+        id: standard_prompts
+        if: always() && inputs.standard_user && steps.safe_logs.outcome == 'success'
+        run: |
+          run_id=$(sed -n 's/^run_id=//p' /tmp/evidence/run-e2e.current 2>/dev/null | head -1 || true)
+          [[ "$run_id" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "::warning::no standard-account prompt counts: the run has no usable id"; exit 0; }
+          record="/tmp/evidence/$run_id/standard-user-prompts.txt"
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+          for moment in install reopen continue; do
+            count=$(sed -n "s/^$moment=//p" "$record" 2>/dev/null | head -1 || true)
+            [[ "$count" =~ ^[0-9]+$ ]] || count=not-measured
+            echo "$moment=$count" >> "$GITHUB_OUTPUT"
+          done
+
+      - name: Upload the standard-account prompt captures
+        if: always() && inputs.standard_user && steps.safe_logs.outcome == 'success' && steps.standard_prompts.outputs.run_id != ''
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: standard-account-prompts-install-${{ steps.standard_prompts.outputs.install }}-reopen-${{ steps.standard_prompts.outputs.reopen }}-continue-${{ steps.standard_prompts.outputs.continue }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            /tmp/evidence/${{ steps.standard_prompts.outputs.run_id }}/standard-user-prompts.txt
+            /tmp/evidence/${{ steps.standard_prompts.outputs.run_id }}/standard-user-uac-*.png
+          retention-days: 30
+          if-no-files-found: warn
+
+      # Small, so that the lane's evidence can be read without the whole run's
+      # artifact. Only the files that the harness redacted (engine-install.sh):
+      # the snapshots and the guest's other records are not. The four pictures
+      # of the VM screen are PNG, or PPM on a host without ffmpeg; the harness
+      # fails the run when one is missing (engine_install_picture).
+      - name: Upload engine-install evidence
+        if: always() && inputs.engine_install && steps.safe_logs.outcome == 'success'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: engine-install-${{ inputs.case_name || 'run' }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            /tmp/evidence/*/engine-install/*.out
+            /tmp/evidence/*/engine-install/*.err
+            /tmp/evidence/*/engine-install/*.timeout.txt
+            /tmp/evidence/*/results.jsonl
+            /tmp/evidence/deployer.log
+            /tmp/evidence/*/deployer.log
+            /tmp/evidence/*/installed-linux-boot-check.json
+            /tmp/evidence/*/installed-linux-boot.json
+            /tmp/evidence/*/engine-install/*.args.txt
+            /tmp/evidence/*/engine-install/*.state.json
+            /tmp/evidence/*/engine-install/bundle.json
+            /tmp/evidence/*/engine-install/grub.cfg
+            /tmp/evidence/*/engine-install/one-shot.txt
+            /tmp/evidence/*/engine-install-*.png
+            /tmp/evidence/*/engine-install-*.ppm
+            /tmp/evidence/run-e2e.current
+          retention-days: 14
+          if-no-files-found: error
+
+      # Its own artifact, kept as long as the native proof: the catalog's
+      # Bazzite evidence link points at the run that holds it (#112).
+      - name: Upload EAC readiness
+        if: always() && inputs.anticheat_check && steps.safe_logs.outcome == 'success'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: eac-readiness-${{ inputs.case_name || 'run' }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            /tmp/evidence/*/anticheat.txt
+            /tmp/evidence/*/anticheat-set-kargs.txt
+          retention-days: 90
+          if-no-files-found: warn
+
+      # The verdicts and records of the 200 MiB ESP lane (#715), apart from the
+      # very large evidence artifact, so that a person can open them.
+      - name: Upload the small ESP refusal records
+        if: always() && inputs.small_esp_refusal && steps.safe_logs.outcome == 'success'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: small-esp-refusal-${{ inputs.case_name || 'run' }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            /tmp/evidence/*/results.jsonl
+            /tmp/evidence/*/engine-install/*
+            /tmp/evidence/*/screenshot.png
+          retention-days: 90
+          if-no-files-found: warn
+
+      # The small records and captures of the startup stage run (ADR 0007, #715),
+      # apart from the very large evidence artifact, so that a person can open
+      # them.
+      - name: Upload the small startup stage records
+        if: always() && inputs.stage1 && steps.safe_logs.outcome == 'success'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: stage1-records-${{ inputs.case_name || 'run' }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            /tmp/evidence/*/results.jsonl
+            /tmp/evidence/*/stage1-boot.txt
+            /tmp/evidence/*/stage1-changed-file.txt
+            /tmp/evidence/*/stage1-sha256.txt
+            /tmp/evidence/*/stage1-serial.txt
+            /tmp/evidence/*/stage1-linux.png
+            /tmp/evidence/*/stage1-linux.ppm
+            /tmp/evidence/*/stage1-windows.png
+            /tmp/evidence/*/stage1-windows.ppm
+            /tmp/evidence/*/stage1-esp-*-grub.cfg
+          retention-days: 90
+          if-no-files-found: warn
+
+      # The MSIX checklist results (#792), apart from the very large evidence
+      # artifact. The installed version is only a line of the console log.
+      - name: Record the MSIX package version
+        if: always() && inputs.msix_package && steps.safe_logs.outcome == 'success'
+        run: |
+          sed -n 's/^ *native: \(msix-identity: [^\r]*\).*/\1/p' /tmp/evidence/run-e2e-console.log \
+            > /tmp/evidence/msix-package-version.txt 2>/dev/null || true
+
+      - name: Upload the MSIX checklist results
+        if: always() && inputs.msix_package && steps.safe_logs.outcome == 'success'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: msix-results-${{ inputs.case_name || 'run' }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            /tmp/evidence/*/msix-checklist.txt
+            /tmp/evidence/*/results.jsonl
+            /tmp/evidence/*/msix-usb-evidence.txt
+            /tmp/evidence/msix-package-version.txt
+            /tmp/evidence/*/msix-usb-boot/screen.png
+            /tmp/evidence/*/msix-usb-boot/screen.ppm
+          retention-days: 90
+          if-no-files-found: warn
+
+      - name: Show EAC readiness
+        if: always() && inputs.anticheat_check && steps.safe_logs.outcome == 'success'
+        run: |
+          run_id=$(sed -n 's/^run_id=//p' /tmp/evidence/run-e2e.current 2>/dev/null | head -1)
+          record="/tmp/evidence/$run_id/anticheat.txt"
+          verdict=$(tail -n 1 "$record" 2>/dev/null | sed -n 's/^anticheat_verdict=//p')
+          if [ -s "$record" ]; then
+            { echo '### ujust check-anticheat'; echo; sed 's/^/    /' "$record"; } >> "$GITHUB_STEP_SUMMARY"
+            # The guest's state is above the recipe's output. A value that is
+            # missing is "unreadable", never "off" or "no".
+            state() {
+              v=$(sed -n "/^--- ujust check-anticheat ---\$/q; s/^$1=//p" "$record" | head -n 1 | tr -d '\r')
+              printf '%s' "${v:-unreadable}"
+            }
+            case " $(state cmdline) " in
+              ' unreadable ') karg=unreadable ;;
+              *' lockdown=integrity '*) karg=yes ;;
+              *) karg=no ;;
+            esac
+            echo "efi_secureboot=$(state efi_secureboot); sb_state=$(state sb_state); lockdown=$(state lockdown); cmdline has lockdown=integrity: $karg" |
+              sed 's/%/%25/g; s/^/::notice title=EAC v2 guest state::/'
+          fi
+          # The user step (#735): reported, never gated.
+          kargs_record="/tmp/evidence/$run_id/anticheat-set-kargs.txt"
+          if [ -s "$kargs_record" ]; then
+            { echo; echo '### ujust check-anticheat --set-kargs, then a restart'; echo; sed 's/^/    /' "$kargs_record"; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          case "$(tail -n 1 "$kargs_record" 2>/dev/null)" in
+            set_kargs_verdict=lockdown_on)
+              echo "::notice title=EAC v2 set-kargs::lockdown_on: after the user step, lockdown=integrity is on the kernel command line and integrity mode is active" ;;
+            set_kargs_verdict=karg_lost)
+              echo "::warning title=EAC v2 set-kargs::karg_lost: after the restart, lockdown=integrity is in rpm-ostree kargs but not on the kernel command line (a product bug)" ;;
+            set_kargs_verdict=karg_ignored)
+              echo "::warning title=EAC v2 set-kargs::karg_ignored: lockdown=integrity is on the kernel command line but integrity mode is not active" ;;
+            *)
+              reason=$(sed -n 's/^reason=//p' "$kargs_record" 2>/dev/null | tail -n 1 | tr -cd 'A-Za-z0-9_-' || true)
+              reason=${reason:-no-complete-record}
+              echo "::warning title=EAC v2 set-kargs::not_observed (reason=${reason:0:60})" ;;
+          esac
+          case "$verdict" in
+            all_passed)
+              echo "::notice title=EAC v2 readiness::every requirement passed" ;;
+            requirements_failed)
+              # Named, not gated: the install is proven or not by the steps above.
+              sed -n 's/%/%25/g; s/^anticheat_failed=/::warning title=EAC v2 requirement failed::/p' "$record" ;;
+            *)
+              reason=$(sed -n 's/^reason=//p' "$record" 2>/dev/null | tail -n 1 | tr -cd 'A-Za-z0-9_-' || true)
+              echo "::error title=EAC v2 readiness::ujust check-anticheat gave no complete result${reason:+ (reason=${reason:0:60})}"
+              exit 1 ;;
+          esac
 
       - name: Tear down
         if: always()

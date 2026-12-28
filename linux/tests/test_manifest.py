@@ -67,3 +67,13 @@ def test_mirrors_are_https_with_same_file_name():
 def test_sha256_still_pinned():
     for s in _archive_sources():
         assert s["sha256"] and re.fullmatch(r"[0-9a-f]{64}", s["sha256"]), s["url"]
+
+
+def test_the_app_ships_the_helper_and_both_engines():
+    # The helper runs its engines from beside itself. Without the fetcher every
+    # target with a pinned installer image fails (#527).
+    commands = [l for l in MANIFEST.read_text().splitlines() if re.match(r"^\s+- cd helper && go ", l)]
+    built = {m.group(1) for l in commands if (m := re.search(r" -o /app/bin/(\S+)", l))}
+    assert built == {"tunaos-media-helper", "tunaos-media-engine", "tunaos-media-write-medium"}
+    # Nothing may be built after the module cache is gone.
+    assert "go clean -modcache" in commands[-1]

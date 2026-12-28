@@ -70,7 +70,12 @@ var (
 // Listing names one catalog entry.
 type Listing struct{ Owner, ID string }
 
-func (l Listing) String() string { return l.Owner + "/" + l.ID }
+func (l Listing) String() string {
+	if l.Owner == "" { // a system that is not a bootc image (systems.go)
+		return l.ID
+	}
+	return l.Owner + "/" + l.ID
+}
 
 // ParseListing reads OWNER/ID. Anything else is refused: there is no
 // prefix, no URL and no other separator.
@@ -353,7 +358,12 @@ func parseSigner(s *rawSigner) (imagesig.Signer, error) {
 // cleanText drops control and format characters (bidirectional overrides
 // among them) and cuts the text short, so that a name from the catalog is
 // shown as plain text.
-func cleanText(s string) string {
+func cleanText(s string) string { return clean(s, maxNameRunes) }
+
+// cleanLine is cleanText for a sentence.
+func cleanLine(s string) string { return clean(s, maxTextRunes) }
+
+func clean(s string, limit int) string {
 	if !utf8.ValidString(s) {
 		s = strings.ToValidUTF8(s, "")
 	}
@@ -363,7 +373,7 @@ func cleanText(s string) string {
 		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
 			continue
 		}
-		if n == maxNameRunes {
+		if n == limit {
 			break
 		}
 		b.WriteRune(r)

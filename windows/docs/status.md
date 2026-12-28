@@ -156,7 +156,10 @@ below.
 - Every uninstall refuses with exit code 3 while the record says
   "graduated", also one without `-remove-partition`. A plain uninstall would
   delete the boot entry and `EFI\wootc`, so Linux would no longer start.
-  `-remove-linux` is the explicit choice to delete Linux.
+  `-remove-linux` is the explicit choice to delete Linux. The Manage screen
+  has the same choice: a check box that deletes Linux and gives its space back
+  to C:. It shows only after the move, and the confirmation names the deletion.
+  Only tests ran for this check box. No run on a Windows PC has used it.
 - Status: proven on one cell, yellowfin:gnome (ostree, ext4 `/boot`, xfs
   root), in run 47547302394 with 100 checks passed. That run graduated,
   booted natively from `/dev/sda5` and returned to Windows. Uninstall refused
@@ -200,6 +203,27 @@ goes for good.
   BitLocker C:, or a failed host bind). In the last case, the copy step also
   stops. Without the drive, it sees no bridged folder and copies nothing.
   The next boot tries again.
+- **Your Games** has a **Copy to Linux** button (#79). It runs
+  `wootc-games-overlay copy <user>`, which unmounts the games, copies them,
+  updates their launcher entries and mounts the others again. While it runs, a
+  per-user lock makes a second copy, Prepare and `fresh` refuse. A later run
+  updates an entry that an earlier run missed. Unit tests cover it. The window, the authorization prompt and a real copy on an installed
+  system are unproven. No E2E run has tried it.
+- It also refuses while an adopted game (#79) has no copy in Linux, or when
+  it cannot search a home folder for games. The base files of such a game are
+  only on the Windows drive. The message names the games. It tells the person
+  to close the games and launchers, sign in as each user that it names, open
+  **Your Games** and press **Copy to Linux**. The button cannot copy a game
+  that was reset, that Windows changed or that has a damaged record. For a
+  reset, stale or unreadable record, the message names the `umount`, `fresh`
+  and `prepare` commands that the game needs. It also gives them for a game
+  that the button says it cannot reset. `prepare` names the one game, and the
+  commands apply only while Windows still has the game and it can run on Linux.
+  A folder name that is not a game-id never goes into a command. The engine looks again
+  at each step before it deletes the partitions. After the bridge is off, a
+  game can no longer be copied. The message then says so. The person can only
+  delete the folder of the game to give it up. No E2E run and no real
+  installed system has tried this refusal or the button.
 - Linux must have the Windows drive C: itself open. The host volume is not
   enough. On a BitLocker PC, the host volume is the unencrypted volume with
   `root.disk`, and C: can stay locked.
@@ -210,8 +234,9 @@ goes for good.
   Documents. It does not change Linux files. If the copy fails,
   the removal stops, and Windows stays.
 - After the confirmation, it copies each bridged folder into Linux. It turns
-  off the bridge, drops `wootc.host_uuid=` from the native entry, and puts the
-  Linux firmware entry first. Then the computer restarts.
+  off the bridge and the units that need it (the mounts of adopted games and
+  the first-boot evidence), drops `wootc.host_uuid=` from the native entry, and
+  puts the Linux firmware entry first. Then the computer restarts.
 - On a boot without Windows, it deletes C: and the MSR in one GPT write. This
   is the commit point. It identifies each partition by the room receipt and
   by its GPT type. It refuses a partition that is in use.
@@ -235,7 +260,9 @@ goes for good.
   - BitLocker on C: (only the E2E cell can run it, see below);
   - root.disk on a drive other than C:, if C: does not use BitLocker;
   - an encrypted Linux root;
-  - composefs or systemd-boot (see the next section).
+  - composefs or systemd-boot (see the next section). The app hides the
+    choice when the person selects such a system. The engine also refuses
+    it from the catalogue entry of the image.
 
 ### A composefs system: Bluefin Dakota (#232)
 
@@ -265,17 +292,98 @@ refuses it for real users. The design is in
   `bootc-root-setup.service`. If this mount fails, the boot stops.
 - The E2E cell records `bootc status` and `bootc upgrade` on the native boot
   (`linux-native-bootc.txt`). This record is not a gate.
-- The Dakota E2E records bootc status on the Phase-2 root.disk boot
-  (`phase2-bootc.txt`). It runs `upgrade --check` and `switch --check` only
-  after status reports the ESP error: composefs bootc loads status before
-  either operation, so both checks stop before staging. Otherwise the checks
-  are skipped because these flags can reach deployment code. This is a record,
-  not a gate, and remains unproven until a Dakota matrix run shows it.
-- Refs #417; this does not close it. The Dakota artifact, a verdict for real
-  `bootc upgrade`/`bootc switch`, and an owner-approved upstream report/fix if
-  the ESP error appears are still outstanding.
+- The Dakota E2E records bootc status and always runs `upgrade --check` plus
+  `switch --check` when supported on the Phase-2 root.disk boot
+  (`phase2-bootc.txt`), even when status succeeds. Each operation has a
+  600-second timeout. Whether these check-only operations are read-only on
+  Dakota's composefs backend is unverified. Non-zero check exits without an
+  ESP-error marker produce an inconclusive verdict; the probe is not a gate.
+  #417 remains unproven until a Dakota matrix run exposes a conclusive verdict.
+- Refs #417; this does not close it. A live Dakota run must still determine
+  whether real `bootc upgrade`/`bootc switch` hit the ESP error; an
+  owner-approved upstream report/fix is still required if it appears.
+- The hosted Dakota run now shows the verdict as a run annotation: a notice for
+  `no_esp_error`, a warning for each other verdict. The verdict is also in the
+  name of an artifact, `phase2-bootc-verdict-<verdict>-<case>-<run id>`.
+  The probe is still not a gate. Run 50998827681 (`bluefin-dakota-win11pro`)
+  showed the annotation with the verdict `esp_error_seen`. In that run,
+  `bootc upgrade --check` exited 1, and `bootc switch --check` is unsupported
+  on that image. Which command printed the ESP error is still unproven. The
+  named artifact is also unproven until someone has looked at it.
+- The annotation now also gives the ESP result of each command
+  (`status_esp_error`, `upgrade_esp_error`, `switch_esp_error`) and, if the log
+  sanitizer succeeded, one log line each from `bootc status` and
+  `bootc upgrade --check`. No run has shown these fields yet (unproven).
 - Not done: the native system keeps the deployer kernel. A kernel update of
   the image does not get to the native boot. Phase 2 has the same limit.
+  Thus the NVIDIA driver of a composefs image may not load (#717). The installer
+  warns about this before the installation. With Secure Boot off and the GRUB
+  chain, the warning says that the system is set to start the image's own kernel
+  (the next item), and when it uses the deployer kernel instead. No run on an
+  NVIDIA PC exists (not run).
+- With Secure Boot off, the Phase 2 menu of a composefs system has one more
+  entry, "(own kernel, experimental)" (#717). It starts the default deployment
+  with its own kernel. It is now the default, with a fallback to the deployer
+  kernel after a failed try. Run 51737720245 passed with the default (see below;
+  pictures not looked at). The fallback is unproven (VM run not run). After
+  "Replace Windows" the native entry is the default, with the installer's kernel. A weekly VM test
+  run exists (`windows-e2e-own-kernel.yml`), and it can also be dispatched. Its
+  runs up to 51674103839 tested a
+  selected entry that was not the default. Its run 51558714042 proved the
+  firmware seeding with the real VM image, and Secure Boot was off in Windows.
+  Run 51560840500 completed the normal Phase 2 cycle up to this check. Both
+  runs found no own-kernel entry: the 512 MiB ESP had 187781120 bytes (179 MiB)
+  free, and the space rule asked for more than that. The rule now asks for the
+  kernel and 16 MiB. The VM test now uses a 1024 MiB ESP and a full Windows
+  install. Its runs 51584202281, 51605389387, 51586969563 and 51607343303
+  failed at the Secure Boot check: Windows said that Secure Boot was on, so the
+  boot of the entry was not tried. The test now mounts a firmware template with
+  Secure Boot off, and turns Secure Boot off again after the install if it is
+  still on. Run 51630944388 had the second step and no template mount. It got
+  past the Secure Boot check, but the own-kernel boot check failed: the kernel
+  file was `deployer-vmlinuz`, not the image's own. Run 51644592873 on main has
+  both steps. It got past the Secure Boot check after a full Windows install,
+  and the menu had the own-kernel entry, but the Linux that booted ran
+  `deployer-vmlinuz` too. It is not recorded which step turned Secure Boot off.
+  This run did not prove the boot of the entry, and the cause of its failure is
+  unknown. Run 51646815457 failed: the harness selected the entry, and the check
+  still did not get the image's own kernel. The entry then got the fixed id
+  `wootc-own-kernel`, and the test selects it by that id instead of its title.
+  Run 51674103839 passed: in a hosted VM with Secure Boot off, the entry
+  selected by that id booted the image's own kernel, one of its modules loaded,
+  the menu went back to `set default=0` and Windows returned. Windows said
+  after the install that Secure Boot was off, before any second edit. The pass
+  fits the title explanation of the failure in run 51646815457, but the cause
+  was not confirmed. Run 51680274463 (`main` at `9f21eac8`, which still selected
+  by title) failed. Its logs show that the menus had the title of this entry as
+  the default, but GRUB started the entry "Bluefin". Fedora's GRUB matches such
+  a title to an entry whose whole title is its first word. A choice by hand in
+  the menu does not use the title. The test now also makes GRUB print the config
+  file it read and the default it saw on the serial console. Run 51680274463 did
+  not print them. The test also saves the serial of a boot of the wrong kernel
+  (not run).
+  Run 51737720245 (`main` at `83745647`) passed by its logs; pictures were not
+  looked at. In a hosted VM with `dakota:stable`, Windows said that Secure Boot
+  was off, before any second edit. GRUB highlighted the own-kernel entry as the
+  default and started it after its countdown. Kernel 7.3.9 of the image ran, the
+  module `dummy` loaded, the try was cleared, the menu went back to
+  `set default=0` and Windows returned. The serial log of this run does not have
+  the two GRUB lines that the test adds. The VM has no NVIDIA GPU, so the pass
+  says nothing about the NVIDIA driver. Still open: Secure Boot on (not run), the
+  native entries (not run) and the check on an NVIDIA PC (not run).
+- The fallback is unproven (unit tests only, no VM run). The entry records
+  `wootc_own_try=<kernel copy>` in `EFI\wootc\grubenv` before it loads the
+  kernel. The boot-time sync on a boot of that kernel clears it; the sync at
+  shutdown does not. While it stays, the menu
+  starts entry 0, the deployer kernel. A new kernel (update or rollback) gets one
+  new try. If GRUB cannot write the file, entry 0 stays the default. A kernel
+  that hangs needs a shutdown or a power cycle by the user; the fallback acts on the next
+  start. If Secure Boot is turned on after a sync, the old menu starts entry 0
+  (`lockdown=y` in GRUB; unit test only).
+- Limit of the fallback: a good boot means only that the boot-time sync ran. It
+  runs early in userspace, before startup has finished. A service that hangs
+  after it, a black screen or a hung desktop does not trigger the fallback. The
+  user must select the normal entry in the boot menu at each start.
 
 ### BitLocker on C: (#232)
 
@@ -322,7 +430,12 @@ the script path proves (`el10-gnome-win11pro-bitlocker`):
 
 - The engine makes the offer only when BitLocker has fully encrypted C: and
   no other volume can hold Linux. The offer shows as drive C:, the drive that gives
-  the space. Linux is never stored on C:.
+  the space, with the words "create new Linux drive". Linux is never stored on C:.
+- When the install cannot use any drive, the account page gives the reason
+  above the drive list. The reason is BitLocker on C:, a BitLocker conversion
+  that runs or is paused, too little free space, or no suitable drive. On the
+  alpha channel, BitLocker on C: gives this reason also when a second drive is
+  in the list. This text is not proven in a real install run.
 - The engine keeps 20 GB free on C: for Windows. It refuses before any
   change when C: has less room.
 - Before any change, the engine reads the recovery key of C: and stores it.
@@ -554,7 +667,9 @@ It returns to green when a run passes.
 | Root filesystem: `btrfs` (sealed) | ✅ | green cell on bonito via `wootc.filesystem=btrfs` (2026-08-22); blocked on EL10 kernels whose out-of-tree btrfs kmod is rejected under Secure Boot |
 | Encryption: none | ✅ | |
 | Encryption: `tpm2-luks` | 🟡 | [#33](https://github.com/tuna-os/wootc/issues/33) fixed (`bffd284`, 2026-08-10) — Phase-2 dracut regen works; green cell re-verification pending under the failure-ledger harness |
+| Encryption: `luks-passphrase` | ✅ | [#604](https://github.com/tuna-os/escape-hatch/issues/604): the app hands the passphrase to the deployer. Proven in run [51590315569](https://github.com/tuna-os/escape-hatch/actions/runs/51590315569) on main (2026-12-24), for `ghcr.io/tuna-os/yellowfin:gnome` in a hosted VM with BitLocker off (C: plaintext). After a GUI install, Phase 2 asked for the disk passphrase, booted, and had its root on a LUKS mapping inside `root.disk`. The run's picture of the passphrase prompt was opened. Run [51591857823](https://github.com/tuna-os/escape-hatch/actions/runs/51591857823) on `9b3c7a97` (2026-12-24) passed for the same image on Windows 11 Pro, BitLocker off, GUI install. Its `luks-unlock-prompt` picture shows systemd's `Please enter passphrase for disk root:` prompt in Phase 2. The harness typed the passphrase on the VM keyboard, and the system reached its real root. `luks-root.txt` shows the root source `/dev/mapper/root` as a LUKS2 `crypt` node on a partition of the loop device of `root.disk`. BitLocker on and other images are unproven. The cell is `luks_passphrase=true` with `gui_install=true` in `windows-e2e-nightly.yml` (`run-e2e.sh --luks-passphrase`) |
 | BitLocker FDE (unencrypted-volume path) | ✅ | refusal path green 2026-08-22; full install path is the v0.3.0-beta gate — [#34](https://github.com/tuna-os/wootc/issues/34). Setup carves unencrypted volume E: for `root.disk` while C: stays encrypted |
+| 200 MiB EFI partition: an image that cannot fit is refused | ⚪ | [#715](https://github.com/tuna-os/escape-hatch/issues/715): the app refuses a composefs image whose startup files do not fit on the EFI partition. **Unproven**: the records of `windows-e2e-nightly.yml` run 51584212503 on main were opened, and all four required results passed. They show that on a 200 MiB ESP (209715200 bytes, 169543680 bytes free) the engine refused `ghcr.io/projectbluefin/dakota:stable`, which needs 285 MiB there with 161 MiB available. No new `root.disk`, ESP file or boot entry appeared. The only screenshot of the run is all black, so no picture supports the claim yet. It counts as proven only when a run has a picture that was opened and shows the refusal or its state. To run it, dispatch `windows-e2e-nightly.yml` with `image=ghcr.io/projectbluefin/dakota:stable`, `gui_install=true`, `small_esp_refusal=true` and `use_base_image=false` (`run-e2e.sh --small-esp-refusal`). Such an image still cannot be installed on that PC |
 | Secure Boot `db`: 2011 / 2023 / both / none | ⚪ | harness cells landed for [#322](https://github.com/tuna-os/wootc/issues/322) (`firmware_db=` in `tests/e2e/matrix.tsv`). The VM firmware gets each `db`, and Windows reads it back before the run. 2011, 2023 and both must boot the dual-signed shim. The none cell has no third-party CA, so the app must refuse with nothing written. No hosted run yet |
 | Offline (`-nic none`, pre-downloaded image) | ⚪ | code path shipped (branded builds / `WOOTC_PRELOAD=1`); matrix axis tracked as [#217](https://github.com/tuna-os/wootc/issues/217) |
 

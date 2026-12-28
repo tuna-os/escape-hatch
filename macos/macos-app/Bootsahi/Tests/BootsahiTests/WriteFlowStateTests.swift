@@ -283,10 +283,31 @@ final class WriteFlowStateTests: XCTestCase {
 
         state.step = .progress
         state.request = nil
-        state.reduce(.openBootables(listing: "a/b", displayName: "B", signedBy: "a/b"))
+        state.reduce(.openBootables(listing: "a/bb", displayName: "B", signedBy: "a/bb"))
         XCTAssertEqual(state.step, .progress)
         XCTAssertNil(state.request)
         XCTAssertEqual(state.linkError, Strings.linkBusy)
+    }
+
+    func testAStickTooSmallForTheSystemCannotBeErased() {
+        var state = FlowState()
+        state.reduce(.openSystem(OtherSystem(id: "big", name: "Big", from: "example.org", file: "big.iso", bytes: usb.sizeBytes + 1)))
+        XCTAssertEqual(state.step, .destination)
+        state.reduce(.drivesUpdated([usb]))
+        XCTAssertEqual(state.selectedDriveID, usb.id)
+        XCTAssertFalse(state.canWrite)
+        state.reduce(.requestErase)
+        XCTAssertNil(state.pendingErase)
+
+        state.reduce(.openSystem(OtherSystem(id: "fits", name: "Fits", from: "example.org", file: "fits.iso", bytes: usb.sizeBytes)))
+        XCTAssertTrue(state.canWrite)
+        XCTAssertTrue(state.canSaveISO)
+        state.reduce(.requestErase)
+        XCTAssertEqual(state.pendingErase, usb)
+
+        state.reduce(.openSystem(OtherSystem(id: "raw", name: "Raw", from: "example.org", file: "raw.img")))
+        XCTAssertFalse(state.canSaveISO)
+        XCTAssertNil(state.reduce(.saveISO(URL(fileURLWithPath: "/tmp/raw.iso"))))
     }
 
     func testRefusedBootablesLinkSelectsNothing() {
@@ -364,6 +385,16 @@ final class WriteFlowStateTests: XCTestCase {
         XCTAssertEqual(state.linkError, Strings.linkInvalid)
         XCTAssertEqual(state.step, .choose)
         XCTAssertEqual(state.selectedTarget?.id, "yellowfin:gnome:linux/amd64")
+    }
+
+    /// A cell outside the registry and organization of the catalog image is
+    /// refused at once, before the user picks a drive.
+    func testForeignCellIsRefusedBeforeTheDrivePick() throws {
+        var state = try loaded()
+        state.reduce(link("yellowfin:kde:linux/amd64", cell: "evil.example/x/y:1"))
+        XCTAssertEqual(state.step, .choose)
+        XCTAssertNil(state.request)
+        XCTAssertEqual(state.linkError, Strings.linkInvalid)
     }
 
     func testLinkNeverInterruptsAJob() throws {

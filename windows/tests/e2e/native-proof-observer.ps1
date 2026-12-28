@@ -8,11 +8,17 @@ Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,System.Drawing,Syste
 Add-Type @'
 using System;
 using System.Runtime.InteropServices;
+using System.Text;
 public static class NativeProofDesktop {
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr window, StringBuilder text, int size);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr window, StringBuilder text, int size);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int command);
+    [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr window, int command);
+    [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr window);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
 }
 '@
@@ -20,6 +26,98 @@ $config = Get-Content -LiteralPath (Join-Path $Directory 'context.json') -Raw | 
 $utf8 = New-Object Text.UTF8Encoding($false)
 function Write-Json($Name, $Value) {
     [IO.File]::WriteAllText((Join-Path $Directory $Name), ($Value | ConvertTo-Json -Depth 16), $utf8)
+}
+# Where to scroll on the nth try. One fixed percent never shows a control that
+# is on screen at neither end of the page, so sweep the page in steps of 10.
+# Start at the end where the control is expected.
+function Get-ScrollPercent($Journey, $Try) {
+    $step = ($Try % 11) * 10
+    if ($Journey -in 'windows-return','first-boot-continue') { return [double]$step }
+    return [double](100 - $step)
+}
+# Names the window that is in front instead of the app. A process ID alone says
+# nothing after the run, when the VM is gone. One line, bounded: the harness
+# prints at most 300 characters of the state.
+function Get-ForegroundText($ForegroundProcess, $Class, $Title) {
+    $name = (Get-Process -Id $ForegroundProcess -ErrorAction SilentlyContinue).ProcessName
+    $parts = foreach ($part in $name, $Class, $Title) {
+        $line = "$part" -replace '[\x00-\x1f]+', ' '
+        $line.Substring(0, [Math]::Min(50, $line.Length))
+    }
+    return "foreground pid $ForegroundProcess '$($parts[0])', class '$($parts[1])', title '$($parts[2])'"
+}
+# What the engine connection is doing, in one line. The shell writes the HelpText
+# of ConnectionStatus as 'Stage:<stage>; <failure>; Engine:<process>; ...'
+# (NativeDiagnosticState.cs). Keep these three parts in at most 110 characters.
+# Only the failure is cut, so the engine process stays readable.
+function Get-ConnectionText($Controls) {
+    $connection = @($Controls | Where-Object { $_.automationId -eq 'ConnectionStatus' })
+    if (-not $connection.Count) { return 'ConnectionStatus missing' }
+    $name = "$($connection[0].name)" -replace '[\x00-\x1f]+', ' '
+    $name = $name.Substring(0, [Math]::Min(50, $name.Length))
+    $doing = 'stage unknown'
+    $help = "$($connection[0].helpText)" -replace '[\x00-\x1f]+', ' '
+    if ($help -match '^(Stage:[^;]{1,40})[^;]*; (.*?); (Engine:[^;]{1,30})') {
+        $stage, $failure, $engine = $Matches[1], $Matches[2], $Matches[3]
+        $room = 110 - "$stage; ; $engine".Length
+        $doing = "$stage; $($failure.Substring(0, [Math]::Min($room, $failure.Length))); $engine"
+    }
+    return "ConnectionStatus '$name', $doing"
+}
+# Why a required control cannot be used, in one line. On the return screen it
+# also says what the installation details show, which tells three cases apart:
+# the read never opened, it found no verified first boot, or only a part of the
+# facts is there. The app's own words come last, because only they are cut: with
+# the journey name the state stays under the 300 characters the harness prints.
+# Before the connection is ready those details say nothing. The shell disables
+# ConnectEngine while it connects, so for that control name the connection.
+function Get-MissingControlText($Mode, $Journey, $Id, $Controls) {
+    $found = @($Controls | Where-Object { $_.automationId -eq $Id })
+    $text = "$Id controls: $($found.Count), enabled: $($found | ForEach-Object { $_.enabled })"
+    if ($Id -eq 'ConnectEngine') {
+        $text += "; $(Get-ConnectionText $Controls)"
+    } elseif ($Mode -eq 'return') {
+        foreach ($shown in 'ManageCardTitle','ManageInstalledTitle','ManageBootEvidence') {
+            $answer = if (@($Controls | Where-Object { $_.automationId -eq $shown }).Count) { 'yes' } else { 'no' }
+            $text += "; $shown $answer"
+        }
+        $read = @($Controls | Where-Object { $_.automationId -eq 'ReadInstallation' })
+        $answer = if (-not $read.Count) { 'missing' } elseif ($read[0].enabled) { 'enabled' } else { 'disabled' }
+        $text += "; ReadInstallation $answer"
+    }
+    # What the app says itself: a refused or failed read stays on screen.
+    $says = @($Controls | Where-Object { $_.automationId -in 'StartupRoute','MaintenanceStatus' -and $_.name } | ForEach-Object { "$($_.automationId) '$($_.name)'" }) -join ', '
+    $text = "$text; app says: $says" -replace '[\x00-\x1f]+', ' '
+    return $text.Substring(0, [Math]::Min(290 - "$Journey".Length, $text.Length))
+}
+# What to do on the nth look in a row that finds the app behind. In run
+# 51298043806 an explorer ApplicationFrameWindow without a title stayed in front
+# for the whole wait, while the observer only repeated 'ask'. The cause is not
+# known. Every 20th look goes further: first restore our own window, then
+# minimise that one kind of blocker. Minimising did not help in run
+# 51834243345, and the cause is still unknown. So from look 200, every 80th look
+# posts WM_CLOSE to that blocker instead, if it still has no title. That closing
+# frees the foreground is unproven. No other window is ever minimised or closed,
+# above all no UAC or credential prompt, and no process is killed.
+function Get-BehindStep($Try, $ProcessName, $Class, $Title) {
+    if ($Try % 20 -ne 0) { return 'ask' }
+    if ($Try % 40 -eq 0 -and $Class -eq 'ApplicationFrameWindow' -and
+        $ProcessName -in 'explorer','ApplicationFrameHost') {
+        if ($Try -ge 200 -and ($Try - 200) % 80 -eq 0 -and $Title -ceq '') { return 'close-blocker' }
+        return 'minimise-blocker'
+    }
+    return 'restore-app'
+}
+# #294: a standard account's reopened app shows Continue on the logon-status
+# route, before any engine connects (LogonStatusRoute). A person presses
+# Continue there. 'Read startup status' would start one more engine and ask for
+# one more password.
+function Test-LogonContinueRoute($Controls) {
+    $connection = @($Controls | Where-Object { $_.automationId -eq 'ConnectionStatus' })
+    $continue = @($Controls | Where-Object { $_.automationId -eq 'ContinueSetup' })
+    $administrator = @($Controls | Where-Object { $_.automationId -eq 'ResumeAdministrator' })
+    return $connection.Count -eq 1 -and $connection[0].name -eq 'Offline' -and
+        $continue.Count -eq 1 -and [bool]$continue[0].enabled -and $administrator.Count -eq 1
 }
 function Observe($Journey, $Required) {
     $processes = @(Get-Process -Name Wootc.Shell -ErrorAction SilentlyContinue)
@@ -34,9 +132,29 @@ function Observe($Journey, $Required) {
     if ($process.MainWindowHandle -eq [IntPtr]::Zero) { $script:why = 'shell has no main window'; return $false }
     [NativeProofDesktop]::ShowWindow($process.MainWindowHandle, 3) | Out-Null
     [uint32]$foregroundProcess = 0
-    [NativeProofDesktop]::GetWindowThreadProcessId([NativeProofDesktop]::GetForegroundWindow(), [ref]$foregroundProcess) | Out-Null
+    $foreground = [NativeProofDesktop]::GetForegroundWindow()
+    [NativeProofDesktop]::GetWindowThreadProcessId($foreground, [ref]$foregroundProcess) | Out-Null
     if ($foregroundProcess -ne $process.Id) {
+        $class = New-Object Text.StringBuilder 256
+        $title = New-Object Text.StringBuilder 256
+        [NativeProofDesktop]::GetClassName($foreground, $class, $class.Capacity) | Out-Null
+        [NativeProofDesktop]::GetWindowText($foreground, $title, $title.Capacity) | Out-Null
+        $tries = ''
         if ($Mode -in 'return','continue') {
+            $script:behindTry++
+            $blocker = (Get-Process -Id $foregroundProcess -ErrorAction SilentlyContinue).ProcessName
+            $step = Get-BehindStep $script:behindTry $blocker $class.ToString() $title.ToString()
+            # Keep the last step beyond 'ask': nearly every look is an 'ask'.
+            if ($step -ne 'ask') { $script:behindStep = $step }
+            if ($step -eq 'restore-app') {
+                [NativeProofDesktop]::ShowWindow($process.MainWindowHandle, 6) | Out-Null
+                [NativeProofDesktop]::ShowWindow($process.MainWindowHandle, 3) | Out-Null
+            } elseif ($step -eq 'minimise-blocker') {
+                [NativeProofDesktop]::ShowWindowAsync($foreground, 6) | Out-Null
+            } elseif ($step -eq 'close-blocker') {
+                [NativeProofDesktop]::PostMessage($foreground, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+            }
+            $tries = "; try $script:behindTry, last step $script:behindStep"
             # #276: the logon task, not this session's input, opened the app,
             # so Windows can refuse to bring it forward. One Alt press gives
             # this process the right to do so; it types nothing into the app.
@@ -44,10 +162,13 @@ function Observe($Journey, $Required) {
             # prompts close (run 50264514414 timed out on return here).
             [NativeProofDesktop]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero)
             [NativeProofDesktop]::keybd_event(0x12, 0, 2, [UIntPtr]::Zero)
+            if ($step -eq 'restore-app') { [NativeProofDesktop]::BringWindowToTop($process.MainWindowHandle) | Out-Null }
         }
         [NativeProofDesktop]::SetForegroundWindow($process.MainWindowHandle) | Out-Null
-        $script:why = "not in front (foreground pid $foregroundProcess, shell $($process.Id))"; return $false
+        $script:why = "not in front ($(Get-ForegroundText $foregroundProcess $class $title); shell $($process.Id)$tries)"; return $false
     }
+    $script:behindTry = 0
+    $script:behindStep = 'ask'
     $controls = New-Object Collections.Generic.List[object]
     $elements = @{}
     foreach ($window in $windows) {
@@ -67,6 +188,7 @@ function Observe($Journey, $Required) {
                 visible=(-not $current.IsOffscreen -and $rect.Width -gt 0 -and $rect.Height -gt 0); enabled=$current.IsEnabled;
                 controlType=$current.ControlType.ProgrammaticName; processId=$current.ProcessId;
                 bounds=@{x=$rect.X;y=$rect.Y;width=$rect.Width;height=$rect.Height}}
+            if ($current.AutomationId -eq 'ConnectionStatus') { $control.helpText = $current.HelpText }
             $controls.Add($control)
             if ($current.AutomationId) {
                 if (-not $elements.ContainsKey($current.AutomationId)) { $elements[$current.AutomationId] = @() }
@@ -90,7 +212,10 @@ function Observe($Journey, $Required) {
         }
         $connection = @($controls | Where-Object { $_.automationId -eq 'ConnectionStatus' })
         if ($connection.Count -ne 1) { $script:why = "ConnectionStatus controls: $($connection.Count)"; return $false }
-        if ($connection[0].name -ne 'Ready') {
+        if ($Mode -eq 'continue' -and (Test-LogonContinueRoute $controls)) {
+            # No engine gave this screen, so it has no ResumeMessage.
+            $Required = @('ResumeAdministrator','ContinueSetup')
+        } elseif ($connection[0].name -ne 'Ready') {
             if ($script:startupInvoked) { $script:why = "ConnectionStatus '$($connection[0].name)' after ConnectEngine"; return $false }
             $actionId = 'ConnectEngine'
         } elseif ($Mode -eq 'return' -and -not $script:installationInvoked) {
@@ -100,7 +225,9 @@ function Observe($Journey, $Required) {
     }
     foreach ($id in $Required) {
         $matches = @($controls | Where-Object { $_.automationId -eq $id })
-        if ($matches.Count -ne 1 -or -not $matches[0].enabled) { $script:why = "$id controls: $($matches.Count), enabled: $($matches | ForEach-Object { $_.enabled })"; return $false }
+        if ($matches.Count -ne 1 -or -not $matches[0].enabled) {
+            $script:why = Get-MissingControlText $Mode $Journey $id $controls; return $false
+        }
         if (-not $matches[0].visible) {
             # Real UIA scrolling, never marking an offscreen control visible.
             # Re-observe the full tree and framebuffer on the next iteration.
@@ -113,8 +240,8 @@ function Observe($Journey, $Required) {
                 while ($ancestor -and $ancestor.Current.ProcessId -eq $process.Id) {
                     $scroll = $null
                     if ($ancestor.TryGetCurrentPattern([Windows.Automation.ScrollPattern]::Pattern, [ref]$scroll) -and $scroll.Current.VerticallyScrollable) {
-                        $percent = if ($Journey -in 'windows-return','first-boot-continue') { 0.0 } else { 100.0 }
-                        $scroll.SetScrollPercent([Windows.Automation.ScrollPattern]::NoScroll, $percent)
+                        $scroll.SetScrollPercent([Windows.Automation.ScrollPattern]::NoScroll, (Get-ScrollPercent $Journey $script:scrollTry))
+                        $script:scrollTry++
                         break
                     }
                     $ancestor = [Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($ancestor)
@@ -129,6 +256,7 @@ function Observe($Journey, $Required) {
         $elements[$actionId][0].GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
         if ($actionId -eq 'ConnectEngine') { $script:startupInvoked = $true }
         if ($actionId -eq 'ReadInstallation') { $script:installationInvoked = $true }
+        $script:scrollTry = 0
         $script:why = "invoked $actionId"; return $false
     }
     if ($Journey -eq 'install-confirmation' -and $elements.InstallConfirmation[0].Current.Name -ne 'Ready to install') { throw 'Unexpected install dialog' }
@@ -167,6 +295,17 @@ function Observe($Journey, $Required) {
     }
     return $true
 }
+# One line of what the screen says after Continue. A refusal on the logon route
+# hides MaintenanceStatus and shows ContinueFailure, so a missing control is
+# named too: the record is never empty.
+function Get-ContinueLine($Names) {
+    $parts = foreach ($id in 'MaintenanceStatus','ContinueFailure','ConnectionStatus') {
+        if (-not $Names.ContainsKey($id)) { "$id missing"; continue }
+        $text = "$($Names[$id])" -replace '[\x00-\x1f]+', ' '
+        "$id '$($text.Substring(0, [Math]::Min(300, $text.Length)))'"
+    }
+    return $parts -join '; '
+}
 # After Continue, record what the screen says until Windows restarts, so a
 # refusal or a failed restart has its words in the evidence.
 function Watch-ContinueStatus {
@@ -175,10 +314,15 @@ function Watch-ContinueStatus {
     while ([DateTime]::UtcNow -lt $until) {
         $processes = @(Get-Process -Name Wootc.Shell -ErrorAction SilentlyContinue)
         if ($processes.Count -eq 1) {
-            $condition = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::AutomationIdProperty, 'MaintenanceStatus')
-            $status = [Windows.Automation.AutomationElement]::RootElement.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
-            if ($status -and $status.Current.Name -ne $last) {
-                $last = $status.Current.Name
+            $names = @{}
+            foreach ($id in 'MaintenanceStatus','ContinueFailure','ConnectionStatus') {
+                $condition = New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::AutomationIdProperty, $id)
+                $found = [Windows.Automation.AutomationElement]::RootElement.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
+                if ($found) { $names[$id] = $found.Current.Name }
+            }
+            $text = Get-ContinueLine $names
+            if ($text -ne $last) {
+                $last = $text
                 $line = "$([DateTime]::UtcNow.ToString('o')) $last`r`n"
                 [IO.File]::AppendAllText((Join-Path $Directory 'continue-status.txt'), $line, $utf8)
             }
@@ -230,6 +374,9 @@ try {
         }
         $observed = $false
         $script:why = ''
+        $script:scrollTry = 0
+        $script:behindTry = 0
+        $script:behindStep = 'ask'
         while ([DateTime]::UtcNow -lt $deadline) {
             if (Observe $journey $required) { $observed=$true; break }
             # Why it is still waiting, for the harness to print on a timeout.

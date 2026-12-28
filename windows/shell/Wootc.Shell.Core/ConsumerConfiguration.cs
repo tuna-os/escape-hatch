@@ -13,7 +13,9 @@ public sealed record ConfigurationImage(string Id, string Name, string ImageRef,
     string Logo = "", string LogoDark = "", string Color = "",
     // Not tested yet: offered only after the person turns on "Show
     // experimental" (#313). Never Admitted; the plan then opts in.
-    bool Experimental = false);
+    bool Experimental = false,
+    // The boot stack: "Replace Windows" depends on it (OffersReplaceWindows).
+    bool ComposeFs = false, string Bootloader = "");
 public sealed record ConfigurationDefaults(int DiskSizeGb, string Encryption, string Bootloader, bool ComposeFs, bool WindowsLook);
 // NewVolume: the install makes a new, unencrypted drive for Linux from free
 // space on the BitLocker drive C: (the engine's new-volume offer).
@@ -24,7 +26,11 @@ public sealed record ConfigurationStorage(string Id, string DriveLetter, string 
 public sealed record ConfigurationApp(string Flatpak, string Name, string DisplayName);
 public sealed record ConfigurationCatalogue(int SchemaVersion, string BrandId, string Source, string MetadataSha256,
     IReadOnlyList<ConfigurationImage> Images, string Channel, bool ExperimentalImages,
-    ConfigurationDefaults Defaults, IReadOnlyList<ConfigurationStorage> Storage, IReadOnlyList<ConfigurationApp>? Apps = null);
+    ConfigurationDefaults Defaults, IReadOnlyList<ConfigurationStorage> Storage, IReadOnlyList<ConfigurationApp>? Apps = null,
+    // The engine's policy: is "Replace Windows" offered, and also for a composefs image?
+    bool ReplaceWindowsOffered = true, bool ReplaceWindowsComposefs = false,
+    // The engine's plain-language reason why no drive can be used.
+    string StorageBlockedReason = "");
 
 public sealed class InstallDriveMapping
 {
@@ -94,7 +100,14 @@ public sealed class ConsumerConfiguration
     // "Replace Windows" (media-writer#35, stage 1): also set aside space on
     // C: for Linux now. Windows stays until the person is sure. Never chosen
     // for the person; the engine checks the space.
-    public bool ReplaceWindows { get; set; }
+    // It stays off where the form does not offer it.
+    public bool ReplaceWindows { get => replaceWindows; set => replaceWindows = value && OffersReplaceWindows; }
+    private bool replaceWindows;
+    // The engine offers "Replace Windows" by its policy, and for a composefs
+    // or systemd-boot image only when the session allows that too (the
+    // engine's replaceWindowsRefusal).
+    public bool OffersReplaceWindows => catalogue is { ReplaceWindowsOffered: true } &&
+        (catalogue.ReplaceWindowsComposefs || selected is not ({ ComposeFs: true } or { Bootloader: "systemd-boot" }));
     public bool ImageMismatch { get; private set; }
     public ConfigurationImage? SelectedImage => selected;
     public ConfigurationStorage? SelectedStorage => storage;
@@ -259,6 +272,8 @@ public sealed class ConsumerConfiguration
         selected = catalogue?.Images.SingleOrDefault(image => image.Id == id);
         ImageMismatch = false;
         RaiseToImageMinimum();
+        // Another image may not allow the choice made for the last one.
+        if (!OffersReplaceWindows) ReplaceWindows = false;
         if (LinkedImage is not null && selected?.Id != LinkedImage.Id) ClearLink();
         return selected is not null;
     }
@@ -268,6 +283,25 @@ public sealed class ConsumerConfiguration
         storage = catalogue?.Storage.SingleOrDefault(volume => volume.Id == id);
         return storage is not null;
     }
+
+    // The drive the form selects at the start: the only one, if usable. The
+    // person picks between several. The model itself selects none, so a drive
+    // directive without a target stays refused (E2EDriveTarget).
+    public ConfigurationStorage? PreselectedStorage => catalogue is { Storage.Count: 1 } && StorageProblem.Length == 0 ? catalogue.Storage[0] : null;
+
+    // What the drive list shows for one drive. The free space is rounded down.
+    public static string StorageLabel(ConfigurationStorage volume)
+    {
+        string free = $"{volume.FreeBytes / (1L << 30)} GB free";
+        return volume.NewVolume ? $"{volume.DriveLetter}: \u2014 create new Linux drive ({free})" : $"{volume.DriveLetter}: \u2014 {free}";
+    }
+
+    // Why the install cannot use any drive, or "" while one can be chosen. The
+    // engine can give a reason for a list that is not empty: it then refuses
+    // each drive in it.
+    public string StorageProblem => catalogue is null ? "" :
+        !string.IsNullOrWhiteSpace(catalogue.StorageBlockedReason) ? catalogue.StorageBlockedReason :
+        catalogue.Storage.Count == 0 ? "No assessed storage location on this PC can hold Linux." : "";
 
     public bool IsAppSelected(string flatpak) => selectedApps.Contains(flatpak);
 
@@ -338,6 +372,9 @@ public sealed class ConsumerConfiguration
             DiskSizeGb = Math.Max(floor, largest / 5 * 5);
     }
 
+    // The same names as reservedProfileAccount in app/profiles.go.
+    private static bool ReservedAccount(string name) => name is "root" or "nobody" or "daemon" or "bin" or "sys";
+
     public string FormProblem
     {
         get
@@ -350,11 +387,12 @@ public sealed class ConsumerConfiguration
             {
                 var names = new HashSet<string>(StringComparer.Ordinal) { Username };
                 foreach (var account in profileAccounts)
-                    if (!Regex.IsMatch(account.LinuxUser, "^[a-z_][a-z0-9_-]{0,31}$") || !names.Add(account.LinuxUser))
-                        return "Each Windows profile needs a unique Linux username (up to 32 lowercase letters, digits, - or _), different from your primary account.";
+                    if (!Regex.IsMatch(account.LinuxUser, "^[a-z_][a-z0-9_-]{0,31}$") || ReservedAccount(account.LinuxUser) || !names.Add(account.LinuxUser))
+                        return "Each Windows profile needs a unique Linux username (up to 32 lowercase letters, digits, - or _, starting with a letter or _), different from your primary account and from system names such as root.";
             }
             if (Username.Length == 0) return "Enter a Linux username.";
-            if (!Regex.IsMatch(Username, "^[a-z_][a-z0-9_-]*$")) return "Username must be lowercase letters, digits, - or _.";
+            if (!Regex.IsMatch(Username, "^[a-z_][a-z0-9_-]{0,31}$")) return "Username must be lowercase letters, digits, - or _, start with a letter or _, and have up to 32 characters.";
+            if (ReservedAccount(Username)) return $"Linux keeps the name {Username} for itself. Choose another username.";
             if (Password.Length == 0) return "Set a password.";
             if (Password != PasswordConfirmation) return "Passwords do not match.";
             if (Hostname.Length != 0 && !Regex.IsMatch(Hostname, "^[a-zA-Z0-9][a-zA-Z0-9-]{0,62}$")) return "Choose a computer name with letters, digits, or hyphens.";
@@ -363,7 +401,9 @@ public sealed class ConsumerConfiguration
                 return $"{selected.Name} needs a Linux disk of at least {MinimumDiskSizeGb} GB. Choose {MinimumDiskSizeGb} GB or more.";
             if (Encryption is not ("none" or "tpm2-luks" or "luks-passphrase")) return "Choose a supported encryption option.";
             if (Encryption == "luks-passphrase" && LuksPassphrase.Length == 0) return "Set a LUKS passphrase, or switch to TPM or no encryption.";
-            if (storage is null) return "Choose an assessed storage location for Linux.";
+            if (Encryption == "luks-passphrase" && LuksPassphrase.Any(char.IsControl)) return "The LUKS passphrase must not contain control characters, such as a line break or a tab. They cannot be typed when the PC starts.";
+            if (StorageProblem.Length != 0) return StorageProblem;
+            if (storage is null) return "Choose a drive for Linux.";
             // A disk at the image's own minimum that the volume cannot hold
             // gets the refusal below, which says how much to free (scheduled
             // run 50040009733: Bazzite's 40 GB on a C: with 23 GB free).

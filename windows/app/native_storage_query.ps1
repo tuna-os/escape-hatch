@@ -27,7 +27,12 @@ Import-Module -Name "$PSHOME\Modules\Storage\Storage.psd1" -ErrorAction Stop
 $stage = 'import-bitlocker'
 [Console]::Error.WriteLine("storage-phase|$stage")
 [Console]::Error.WriteLine("storage-cost|$stage|$($clock.ElapsedMilliseconds)")
+# Windows Home can lack this module. Win32_EncryptableVolume then gives the state.
+$bitLockerModule = [System.IO.File]::Exists("$PSHOME\Modules\BitLocker\BitLocker.psd1")
+if ($bitLockerModule) {
 Import-Module -Name "$PSHOME\Modules\BitLocker\BitLocker.psd1" -ErrorAction Stop
+}
+$conversionStates = @('FullyDecrypted', 'FullyEncrypted', 'EncryptionInProgress', 'DecryptionInProgress', 'EncryptionPaused', 'DecryptionPaused')
 $ErrorActionPreference = 'Stop'
 $nonce = [string]$env:WOOTC_NATIVE_STORAGE_SESSION
 $paired = -not [string]::IsNullOrEmpty($nonce)
@@ -46,29 +51,47 @@ $stage = 'read-volumes'
 [Console]::Error.WriteLine("storage-cost|$stage|$($clock.ElapsedMilliseconds)")
 $volumes = @(Storage\Get-Volume -ErrorAction Stop | Where-Object { $_.DriveType -eq 'Fixed' -and $_.DriveLetter -and $_.FileSystem -eq 'NTFS' })
 foreach ($volume in $volumes) {
+# A volume that is not one partition on one disk, or whose encryption state is
+# unknown, cannot hold Linux. Leave it out and keep the other volumes.
+try {
     $drive = [string]$volume.DriveLetter
     $stage = 'read-partition'
     [Console]::Error.WriteLine("storage-phase|$stage")
 [Console]::Error.WriteLine("storage-cost|$stage|$($clock.ElapsedMilliseconds)")
     $parts = @(Storage\Get-Partition -DriveLetter $drive -ErrorAction Stop)
-    if ($parts.Count -ne 1) { throw 'Storage partition observation refused' }
+    if ($parts.Count -ne 1) { continue }
     $part = $parts[0]
     $stage = 'read-disk'
     [Console]::Error.WriteLine("storage-phase|$stage")
 [Console]::Error.WriteLine("storage-cost|$stage|$($clock.ElapsedMilliseconds)")
     $disks = @(Storage\Get-Disk -Number $part.DiskNumber -ErrorAction Stop)
-    if ($disks.Count -ne 1) { throw 'Storage disk observation refused' }
+    if ($disks.Count -ne 1) { continue }
     $disk = $disks[0]
     if ($disk.PartitionStyle -ne 'GPT' -or $disk.IsOffline -or $disk.IsReadOnly -or $part.IsReadOnly -or $part.IsHidden -or $part.GptType -ne '{ebd0a0a2-b9e5-4433-87c0-68b6b72699c7}') { continue }
+    # Only Windows can assemble a Storage Space or open a mounted VHD.
+    if ([string]$disk.BusType -in @('Spaces', 'File Backed Virtual')) { continue }
     $mount = "$drive`:"
     $stage = 'read-protection'
     [Console]::Error.WriteLine("storage-phase|$stage")
 [Console]::Error.WriteLine("storage-cost|$stage|$($clock.ElapsedMilliseconds)")
-    $protection = @(BitLocker\Get-BitLockerVolume -MountPoint $mount -ErrorAction Stop)
-    if ($protection.Count -ne 1) { throw 'Storage protection observation refused' }
-    $state = $protection[0]
-    if ($null -eq $state.EncryptionPercentage -or $null -eq $state.VolumeStatus -or $null -eq $state.ProtectionStatus) { throw 'Storage protection properties absent' }
+    if ($bitLockerModule) {
+        $protection = @(BitLocker\Get-BitLockerVolume -MountPoint $mount -ErrorAction Stop)
+        if ($protection.Count -ne 1) { continue }
+        $state = $protection[0]
+    } else {
+        $encryptable = @(CimCmdlets\Get-CimInstance -Namespace 'root\cimv2\Security\MicrosoftVolumeEncryption' -ClassName 'Win32_EncryptableVolume' -Filter "DriveLetter='$mount'" -ErrorAction Stop)
+        if ($encryptable.Count -ne 1) { continue }
+        $conversion = CimCmdlets\Invoke-CimMethod -InputObject $encryptable[0] -MethodName 'GetConversionStatus' -ErrorAction Stop
+        $guard = CimCmdlets\Invoke-CimMethod -InputObject $encryptable[0] -MethodName 'GetProtectionStatus' -ErrorAction Stop
+        if ($conversion.ReturnValue -ne 0 -or $guard.ReturnValue -ne 0 -or $conversion.ConversionStatus -notin 0..5 -or $guard.ProtectionStatus -notin 0..1) { continue }
+        $state = [pscustomobject]@{ VolumeStatus=$conversionStates[[int]$conversion.ConversionStatus]; ProtectionStatus=@('Off', 'On')[[int]$guard.ProtectionStatus]; EncryptionPercentage=$conversion.EncryptionPercentage }
+    }
+    if ($null -eq $state.EncryptionPercentage -or [string]$state.VolumeStatus -notin $conversionStates -or [string]$state.ProtectionStatus -notin @('Off', 'On')) { continue }
     $rows += [pscustomobject]@{ driveLetter=$drive; diskGuid=[string]$disk.Guid; partitionGuid=[string]$part.Guid; volumeStatus=[string]$state.VolumeStatus; protectionStatus=[string]$state.ProtectionStatus; encryptionPercentage=[int]$state.EncryptionPercentage }
+} catch {
+    # A missing command is a fault of this helper, not a fact about the volume.
+    if ([string]$_.FullyQualifiedErrorId -like 'CommandNotFoundException*') { throw }
+}
 }
 $stage = 'serialize'
 [Console]::Error.WriteLine("storage-phase|$stage")

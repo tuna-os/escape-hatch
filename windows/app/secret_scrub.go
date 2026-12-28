@@ -6,12 +6,13 @@ import (
 )
 
 // installSecretFiles lists the credential files wootc stages under
-// <drive>:\wootc\install: the BitLocker recovery password (#279) and the
-// re-wrapped browser session envelopes (#281). They are removed by
+// <drive>:\wootc\install: the BitLocker recovery password (#279), the
+// account vault with its password hash (it stays after a failed deploy, for a
+// retry, #612) and the re-wrapped browser session envelopes (#281). They are removed by
 // scrubbing, not only by deleting the directory, because NTFS keeps a
 // deleted file's clusters readable until they are reused.
 func installSecretFiles(installDir string) []string {
-	files := []string{filepath.Join(installDir, "bitlocker-key.txt")}
+	files := []string{filepath.Join(installDir, "bitlocker-key.txt"), filepath.Join(installDir, "vault.json")}
 	envelopes, _ := filepath.Glob(filepath.Join(installDir, "slurp", "session", "*.enc"))
 	return append(files, envelopes...)
 }

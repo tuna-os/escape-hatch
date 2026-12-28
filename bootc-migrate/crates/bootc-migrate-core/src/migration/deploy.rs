@@ -134,6 +134,12 @@ pub fn phase4_stage_deploy(
         .context("cross-family post-merge steps failed")?;
     }
 
+    // With or without another base: the new OS lists its own flatpaks.
+    crate::flatpak_preinstall::keep_preinstalled_apps(&deploy_layout::staged_var_path(
+        var_staging,
+        std::path::Path::new("/var"),
+    ))?;
+
     // Migration report for `status` (L2). /var was already staged above,
     // so a copied /var needs the report in the stateroot copy, or the
     // migrated system has no report to read.

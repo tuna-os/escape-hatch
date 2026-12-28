@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -28,7 +29,7 @@ func readPlanSystemInfo() SystemInfo {
 	var info SystemInfo
 	// BitLocker: detailed C: state (SPEC §3.5).
 	info.BitLockerState = bitlockerState(`C:`)
-	info.BitLockerOn = info.BitLockerState == "on" || info.BitLockerState == "encrypting"
+	info.BitLockerOn = bitLockerStateOn(info.BitLockerState)
 
 	// Fast Startup: HKLM\...\Power HiberbootEnabled != 0
 	info.FastStartupOn = fastStartupEnabled()
@@ -106,6 +107,15 @@ func getSystemInfo() SystemInfo {
 // ── Pre-flight checks ─────────────────────────────────────────────────────────
 
 func validatePlatformConfig(cfg InstallConfig) error {
+	// Refuse here, before the download; recordPriorPowerState checks again
+	// before the first change (#602).
+	owner, err := observeUninstallEntry()
+	if err != nil {
+		return err
+	}
+	if owner == uninstallEntryForeign {
+		return errors.New(blockingUninstallEntryMessage(uninstallRegKey))
+	}
 	if cfg.Bootloader != "systemd-boot" {
 		return nil
 	}
@@ -184,7 +194,7 @@ func createDirectories() error {
 	return nil
 }
 
-func uninstall(ctx context.Context) error {
+func uninstall(ctx context.Context) (string, error) {
 	// Default: remove boot entry + ESP + install dir, keep root.disk.
 	return uninstallWith(ctx, UninstallOptions{})
 }
@@ -313,11 +323,12 @@ func hasWootcESPArtifacts() bool {
 	return owned || err != nil
 }
 
-// hasUninstallRegistryEntry reports whether the Add/Remove Programs key exists.
+// hasUninstallRegistryEntry reports whether our Add/Remove Programs key exists.
+// A key that is not ours is no evidence of an installation, and removal keeps
+// it. A failed observation counts as present.
 func hasUninstallRegistryEntry() bool {
-	out, err := runPowerShellOutput(fmt.Sprintf(
-		`$ErrorActionPreference='Stop'; if (Test-Path -LiteralPath %s) { Write-Output 'EXISTS' }`, powershellLiteral(uninstallRegKey)))
-	return err != nil || strings.TrimSpace(out) == "EXISTS"
+	owner, err := observeUninstallEntry()
+	return err != nil || owner == uninstallEntryOwned
 }
 
 // cleanupESP deletes only attributable regular files, preserving neighbours,
@@ -371,7 +382,9 @@ func armOneShotFromPersistedGUID() error {
 // migrated nor restored: a boot entry pointing at files that are gone is worse
 // than either end state. If cancellation is ever wanted here it needs an
 // explicit rollback story, not a ctx check dropped between steps.
-func uninstallWith(ctx context.Context, opts UninstallOptions) error {
+//
+// The string is a notice for the person after a successful removal, or "".
+func uninstallWith(ctx context.Context, opts UninstallOptions) (string, error) {
 	_ = ctx
 	info := getUninstallInfo()
 
@@ -385,7 +398,7 @@ func uninstallWith(ctx context.Context, opts UninstallOptions) error {
 	if err := guardLinuxInRoom(readLinuxRoomReceipt, func(room LinuxRoomReceipt) error {
 		return checkLinuxRoomGiveBack(room, []string{drive, "C"}, opts.RemoveLinux)
 	}, opts.RemoveLinux); err != nil {
-		return err
+		return "", err
 	}
 	// "Give the space back" covers two receipts: the wootc data partition and
 	// the "Replace Windows" space after C: (linux_room.go). Each is removed
@@ -401,7 +414,7 @@ func uninstallWith(ctx context.Context, opts UninstallOptions) error {
 				opts.RemovePartition = false
 			}
 		} else if !os.IsNotExist(err) {
-			return fmt.Errorf("giving space back refused; the record of space set aside for Linux is unsafe: %w", err)
+			return "", fmt.Errorf("giving space back refused; the record of space set aside for Linux is unsafe: %w", err)
 		}
 	}
 	var partitionReceipt StoragePartitionReceipt
@@ -409,42 +422,42 @@ func uninstallWith(ctx context.Context, opts UninstallOptions) error {
 		var err error
 		partitionReceipt, err = readStoragePartitionReceipt()
 		if err != nil {
-			return fmt.Errorf("partition removal refused; creation ownership is missing or unsafe: %w", err)
+			return "", fmt.Errorf("partition removal refused; creation ownership is missing or unsafe: %w", err)
 		}
 		boundDrive, present, err := createdPartitionLocation(partitionReceipt)
 		if err != nil {
-			return err
+			return "", err
 		}
 		if err := verifyPartitionRemovalMarker(partitionReceipt, ".complete"); err == nil {
 			if present {
-				return fmt.Errorf("completed removal identity unexpectedly exists again; preserving partition")
+				return "", fmt.Errorf("completed removal identity unexpectedly exists again; preserving partition")
 			}
-			return clearCompletedStoragePartitionRemoval(partitionReceipt)
+			return "", clearCompletedStoragePartitionRemoval(partitionReceipt)
 		} else if !os.IsNotExist(err) {
-			return err
+			return "", err
 		}
 		if !present {
 			if err := verifyPartitionRemovalMarker(partitionReceipt, ".deleted"); err != nil {
-				return fmt.Errorf("partition absent without recorded prior deletion observation: %w", err)
+				return "", fmt.Errorf("partition absent without recorded prior deletion observation: %w", err)
 			}
 			// Retry only the pending extension. Never clean a replacement installation.
 			if err := removePartitionAndExtendC("", partitionReceipt); err != nil {
-				return err
+				return "", err
 			}
-			return clearCompletedStoragePartitionRemoval(partitionReceipt)
+			return "", clearCompletedStoragePartitionRemoval(partitionReceipt)
 		}
 		if info.Found && info.StorageDrive != boundDrive {
-			return fmt.Errorf("partition receipt identifies a different installation than the selected uninstall")
+			return "", fmt.Errorf("partition receipt identifies a different installation than the selected uninstall")
 		}
 		drive = boundDrive
 		if _, err := assessCreatedPartition(drive, partitionReceipt); err != nil {
-			return err
+			return "", err
 		}
 		if err := verifyCompanionInstallerContents(); err != nil {
-			return err
+			return "", err
 		}
 		if err := markStoragePartitionRemoval(partitionReceipt); err != nil {
-			return fmt.Errorf("record explicit partition removal: %w", err)
+			return "", fmt.Errorf("record explicit partition removal: %w", err)
 		}
 	}
 	if removeRoom {
@@ -452,12 +465,12 @@ func uninstallWith(ctx context.Context, opts UninstallOptions) error {
 		// person's system: refuse before anything changes, unless they chose
 		// to remove Linux too.
 		if err := checkLinuxRoomGiveBack(roomReceipt, []string{drive, "C"}, opts.RemoveLinux); err != nil {
-			return err
+			return "", err
 		}
 		// Verified and recorded before any file, boot entry or partition goes.
 		var err error
 		if roomDone, err = prepareLinuxRoomRemoval(roomReceipt); err != nil {
-			return err
+			return "", err
 		}
 	}
 	setStorageDrive(drive)
@@ -470,33 +483,59 @@ func uninstallWith(ctx context.Context, opts UninstallOptions) error {
 		disk := filepath.Join(d+`:\wootc`, "disks", "root.disk")
 		release, err := acquireVMLock(disk)
 		if err != nil {
-			return err
+			return "", err
 		}
 		defer release()
 		if err := verifyVMDiskReleased(disk); err != nil {
-			return err
+			return "", err
 		}
 	}
 
 	var errs []string
-	if err := verifyUninstallRegistryOwnership(); err != nil {
-		return fmt.Errorf("uninstall preserved an unowned Add/Remove Programs key: %w", err)
+	// A registry that cannot be read stops the removal before it changes
+	// anything. An entry that is not ours does not (#602): it is kept, and
+	// nothing below reads from it or writes to it.
+	if _, err := observeUninstallEntry(); err != nil {
+		return "", fmt.Errorf("uninstall refused before any cleanup: %w", err)
 	}
 
 	// Prove boot rollback before removing the executable recovery path, EFI
 	// files, or the journal needed to retry an interrupted cleanup.
 	if err := rollbackBootChain(); err != nil {
-		return fmt.Errorf("uninstall kept recovery state because boot cleanup could not be verified: %w", err)
+		return "", fmt.Errorf("uninstall kept recovery state because boot cleanup could not be verified: %w", err)
 	}
 	if err := restorePriorPowerState(); err != nil {
-		return fmt.Errorf("uninstall kept saved power settings for a retry: %w", err)
+		return "", fmt.Errorf("uninstall kept saved power settings for a retry: %w", err)
 	}
 	if err := unregisterRecoveryTasks(); err != nil {
-		return fmt.Errorf("uninstall refused before deleting install state: %w", err)
+		return "", fmt.Errorf("uninstall refused before deleting install state: %w", err)
 	}
-	if err := cleanupESP(); err != nil {
-		return fmt.Errorf("uninstall kept install state after EFI cleanup failed: %w", err)
+	// Removing a task does not end its running process, and Windows does not
+	// delete the staged engine while a process runs it.
+	var stagedEngines []string
+	for _, d := range targetDrives {
+		stagedEngines = append(stagedEngines, filepath.Join(d+`:\wootc`, "install", stagedEngineName))
 	}
+	ended, err := endLeftoverRecoveryProcesses(stagedEngines, leftoverRecoveryGrace)
+	if err != nil {
+		return "", fmt.Errorf("uninstall kept the install state for a retry: %w", err)
+	}
+	if ended {
+		// A running recovery start can register the tasks again.
+		if err := unregisterRecoveryTasks(); err != nil {
+			return "", fmt.Errorf("uninstall refused before deleting install state: %w", err)
+		}
+	}
+	// The stage folder goes with the boot files, in every kind of uninstall.
+	var wootcDirs []string
+	for _, d := range targetDrives {
+		wootcDirs = append(wootcDirs, d+`:\wootc`)
+	}
+	stageErrs, err := cleanupBootFiles(cleanupESP, wootcDirs)
+	if err != nil {
+		return "", fmt.Errorf("uninstall kept install state after EFI cleanup failed: %w", err)
+	}
+	errs = append(errs, stageErrs...)
 
 	// 3. Remove the install dir, staged files, cache, and logs.
 	// Clean both the active storage drive and C: if distinct.
@@ -509,7 +548,7 @@ func uninstallWith(ctx context.Context, opts UninstallOptions) error {
 		}
 	}
 	if err := moveRunningImageAside(removedDirs); err != nil {
-		return err
+		return "", err
 	}
 	for _, d := range targetDrives {
 		if opts.RemovePartition {
@@ -586,10 +625,13 @@ func uninstallWith(ctx context.Context, opts UninstallOptions) error {
 			errs = append(errs, fmt.Sprintf("removing data partition %s: %v", drive, err))
 		}
 	}
+	notice := ""
 	if len(errs) == 0 {
-		if err := unregisterUninstallEntry(); err != nil {
+		owner, err := unregisterUninstallEntry()
+		if err != nil {
 			errs = append(errs, err.Error())
 		}
+		notice = keptUninstallEntryNotice(owner, uninstallRegKey)
 	}
 
 	// 6. Verification pass: ensure all wootc-owned boot artifacts and installer
@@ -599,17 +641,17 @@ func uninstallWith(ctx context.Context, opts UninstallOptions) error {
 	}
 
 	if len(errs) > 0 {
-		return fmt.Errorf("uninstall cleanup incomplete:\n- %s", strings.Join(errs, "\n- "))
+		return "", fmt.Errorf("uninstall cleanup incomplete:\n- %s", strings.Join(errs, "\n- "))
 	}
 	if removeRoom {
 		if err := clearCompletedLinuxRoomRemoval(roomReceipt); err != nil {
-			return err
+			return "", err
 		}
 	}
 	if opts.RemovePartition {
-		return clearCompletedStoragePartitionRemoval(partitionReceipt)
+		return notice, clearCompletedStoragePartitionRemoval(partitionReceipt)
 	}
-	return nil
+	return notice, nil
 }
 
 // verifyUninstallClean inspects the system to ensure that all wootc-owned
@@ -643,6 +685,8 @@ func verifyUninstallClean(opts UninstallOptions, storageDrive string) []string {
 		}
 	}
 
+	errs = append(errs, leftoverStageFolders([]string{storageDrive + `:\wootc`, `C:\wootc`})...)
+
 	if opts.DeleteRootDisk || opts.RemovePartition {
 		for _, d := range []string{storageDrive, "C"} {
 			wDir := d + `:\wootc`
@@ -663,7 +707,8 @@ func verifyUninstallClean(opts UninstallOptions, storageDrive string) []string {
 // could find. One Uninstall registry entry fixes that; the string points at
 // the documented headless `wootc.exe uninstall` (keep-root.disk default).
 
-const uninstallRegKey = `HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\wootc`
+// A variable only so that the Windows tests can use a key of their own.
+var uninstallRegKey = `HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\wootc`
 
 // Registry metadata is authority for restoring power settings and executing
 // uninstall. Never overwrite or remove a same-name key belonging to anything
@@ -687,7 +732,25 @@ func verifyUninstallRegistryOwnership() error {
 	return runPowerShell(uninstallRegistryOwnershipScript(false))
 }
 
-func registerUninstallEntry() error {
+// uninstallEntryScript prints "absent" or "foreign", or runs owned for a key
+// that carries our marker. Only owned may use the key's values ($saved).
+func uninstallEntryScript(owned string) string {
+	key := powershellLiteral(uninstallRegKey)
+	return fmt.Sprintf(`$ErrorActionPreference='Stop'; if (-not (Test-Path -LiteralPath %s)) { 'absent' } else { `+
+		`$saved = Get-ItemProperty -LiteralPath %s -ErrorAction Stop; `+
+		`if ([string]$saved.WootcOwner -cne 'wootc-install-v1') { 'foreign' } else { %s } }`, key, key, owned)
+}
+
+func observeUninstallEntry() (uninstallEntryOwner, error) {
+	out, err := runPowerShellReporting(uninstallEntryScript(`'owned'`))
+	if err != nil {
+		return "", fmt.Errorf("observe the Apps entry: %w", err)
+	}
+	return parseUninstallEntryOwner(out)
+}
+
+// changed is called just before the key is written.
+func registerUninstallEntry(changed func(string)) error {
 	exe, err := os.Executable()
 	if err != nil {
 		return err
@@ -706,6 +769,7 @@ func registerUninstallEntry() error {
 	}
 	script += "Set-ItemProperty -Path " + quote(uninstallRegKey) + " -Name NoModify -Value 1 -Type DWord; "
 	script += "Set-ItemProperty -Path " + quote(uninstallRegKey) + " -Name NoRepair -Value 1 -Type DWord"
+	changed(HostChangeAppsEntry)
 	return runPowerShell(script)
 }
 
@@ -733,10 +797,16 @@ func moveRunningImageAside(removed []string) error {
 	return nil
 }
 
-func unregisterUninstallEntry() error {
-	return runPowerShell(uninstallRegistryOwnershipScript(false) + fmt.Sprintf(
-		`if (Test-Path -LiteralPath %s) { Remove-Item -LiteralPath %s -Recurse -Force }; if (Test-Path -LiteralPath %s) { throw 'Uninstall registry entry remains' }`,
-		powershellLiteral(uninstallRegKey), powershellLiteral(uninstallRegKey), powershellLiteral(uninstallRegKey)))
+// unregisterUninstallEntry removes our Apps entry and reports what is left:
+// "absent", or "foreign" for an entry that is not ours and stays unchanged.
+func unregisterUninstallEntry() (uninstallEntryOwner, error) {
+	key := powershellLiteral(uninstallRegKey)
+	out, err := runPowerShellReporting(uninstallEntryScript(fmt.Sprintf(
+		`Remove-Item -LiteralPath %s -Recurse -Force; if (Test-Path -LiteralPath %s) { throw 'Uninstall registry entry remains' }; 'absent'`, key, key)))
+	if err != nil {
+		return "", fmt.Errorf("remove the Apps entry: %w", err)
+	}
+	return parseUninstallEntryOwner(out)
 }
 
 // ── Reboot ────────────────────────────────────────────────────────────────────

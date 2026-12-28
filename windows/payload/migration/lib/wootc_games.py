@@ -31,6 +31,9 @@ Refusal = safety.Refusal
 
 RECORD = '.config/wootc/bridge-games.json'
 SYSTEM_DRIVE = 'C'
+# Two mounts of the same Windows drive: root's read-write one, and its read-only bind.
+HOST_PRIVATE = '/run/initramfs/wootc-host'
+HOST_VIEW = '/run/wootc/host'
 SMALL = 4 * 1024 * 1024
 DATABASE = 256 * 1024 * 1024
 
@@ -334,6 +337,15 @@ def gog_info(folder):
     return None
 
 
+def gog_start(info):
+    """executable, arguments and workingDir of the primary play task (null when absent)."""
+    task = next((t for t in info.get('playTasks') or [] if isinstance(t, dict) and t.get('isPrimary')), {})
+    if task.get('type') not in (None, 'FileTask'):  # a URLTask opens a web page
+        task = {}
+    return {field: task[key] if isinstance(task.get(key), str) else None
+            for field, key in (('executable', 'path'), ('arguments', 'arguments'), ('workingDir', 'workingDir'))}
+
+
 def gog(host, profile, note):
     folders = set()
     for root in (('Program Files (x86)', 'GOG Galaxy', 'Games'), ('Program Files', 'GOG Galaxy', 'Games'),
@@ -360,10 +372,9 @@ def gog(host, profile, note):
             continue
         if not info:
             continue
-        tasks = info.get('playTasks') or []
-        primary = next((t for t in tasks if isinstance(t, dict) and t.get('isPrimary')), None)
-        games.append(game(host, 'gog', info.get('name') or folder.name, folder,
-                          launcher_id=info.get('gameId'), executable=(primary or {}).get('path')))
+        record = game(host, 'gog', info.get('name') or folder.name, folder, launcher_id=info.get('gameId'))
+        record.update(gog_start(info))
+        games.append(record)
     return games
 
 
@@ -649,12 +660,22 @@ def inventory(home, host, winuser):
     return result
 
 
+def source_view(host):
+    """The folder to read the Windows drive from, given WOOTC_HOST.
+
+    The boot service gives its helpers the private mount. The recorded paths become
+    the lower layers of the overlays, which must be the read-only view. If the view
+    is not mounted the inventory fails: a private path would never be adopted."""
+    host = Path(host)
+    return Path(HOST_VIEW) if host == Path(HOST_PRIVATE) else host
+
+
 def main(argv):
     if not argv or argv[0] in ('', '.', '..') or '/' in argv[0] or len(argv) > 2:
         raise Refusal('usage: wootc-games-bridge <windows-profile> [linux-user]')
     winuser = argv[0]
     account = pwd.getpwnam(argv[1] if len(argv) > 1 else winuser)
-    host = Path(os.environ.get('WOOTC_HOST', '/run/wootc/host'))
+    host = source_view(os.environ.get('WOOTC_HOST', HOST_VIEW))
     with safety.target_home(account) as home:
         with home.lock('.games-inventory.lock'):
             home.record(RECORD, {**safety.outcome(), 'status': 'partial', 'stage': 'inventory',

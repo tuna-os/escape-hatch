@@ -187,6 +187,12 @@ func TestProfileAccountEdits(t *testing.T) {
 	if err != nil || len(got) != 2 || got[1] != edited[1] {
 		t.Fatalf("editable name not preserved: %v, %v", got, err)
 	}
+	// The form accepts these names, so the engine must too.
+	for _, name := range []string{"tanaka-", "ta--naka"} {
+		if _, err := applyProfileAccountEdits(discovered, []ProfileAccount{{"alice", "alice"}, {"田中", name}}, "owner"); err != nil {
+			t.Errorf("refused %q: %v", name, err)
+		}
+	}
 	for _, edits := range [][]ProfileAccount{
 		{},
 		{{"田中", "tanaka"}},

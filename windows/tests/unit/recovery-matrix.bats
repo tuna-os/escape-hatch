@@ -152,3 +152,61 @@ MATRIX_WF="$ROOT/../.github/workflows/windows-e2e-matrix.yml"
     ! printf '%s\n' "$body" | grep -q 'qga_restart_windows .* || return 1'
     printf '%s\n' "$body" | grep -q 'tee "$evidence/stage3-retried.txt"'
 }
+
+# recover: the real recovery_check on a guest that is only answers. GUEST_BUSY
+# is what the wait for the recovery tasks prints, SETUP_EXIT what the retry of
+# the setup returns, RETRIED what the retried stage prints.
+recover() {
+    CALLS="$BATS_TEST_TMPDIR/calls" STORAGE_DIR="$BATS_TEST_TMPDIR" E2E="$RUN_E2E" run bash -c '
+        set -uo pipefail
+        RUN_ID=run FAULT_INJECT=deploy-failure
+        step() { :; }; pass() { :; }; info() { echo "info $*"; }
+        product_pass() { echo "product_pass $1"; }
+        product_fail() { echo "product_fail $*"; }
+        recovery_evidence() { :; }
+        qga_restart_windows() { echo restart >> "$CALLS"; }
+        qga_powershell() {
+            case "$1" in
+                *setup-wootc.ps1*)
+                    echo "setup budget=${WOOTC_QGA_CALL_TIMEOUT:-60}" >> "$CALLS"
+                    return "${SETUP_EXIT:-0}" ;;
+                *Win32_Process*)
+                    echo wait-recovery-tasks >> "$CALLS"
+                    printf "%s\r\n" "${GUEST_BUSY:-RECOVERY-TASKS: idle}" ;;
+                *"-Stage retried"*) printf "%b" "${RETRIED:-RECOVERY-RESULT: PASS\r\n}" ;;
+                *assert-recovery.ps1*) echo "RECOVERY-RESULT: PASS" ;;
+            esac
+        }
+        eval "$(sed -n "/^recovery_check() {/,/^}/p" "$E2E")"
+        recovery_check
+    '
+}
+
+@test "the retry starts only after the recovery tasks of the restart released the staged engine" {
+    recover
+    [ "$status" -eq 0 ]
+    [ "$(sed -n 1,3p "$BATS_TEST_TMPDIR/calls" | cut -d' ' -f1 | paste -sd,)" = restart,wait-recovery-tasks,setup ]
+    [[ "$output" == *"product_pass recovery-retry"* ]]
+    [[ "$output" != *product_fail* ]]
+}
+
+@test "the retry of the setup gets more than the 60 s default of one guest call" {
+    recover
+    budget=$(sed -n 's/^setup budget=//p' "$BATS_TEST_TMPDIR/calls")
+    [ "$budget" -ge 300 ]
+}
+
+@test "a failed retry names its failed checks and the exit code of the setup" {
+    SETUP_EXIT=7 RETRIED='[PASS] root disk exists\r\n[FAIL] state.json reports armed on retry\r\nRECOVERY-RESULT: FAIL (1 failures)\r\n' recover
+    line=$(printf '%s\n' "$output" | grep '^product_fail')
+    [ "$(printf '%s\n' "$line" | wc -l)" -eq 1 ]
+    [[ "$line" == *"7"* ]]
+    [[ "$line" == *"state.json reports armed on retry"* ]]
+    [[ "$line" != *"root disk exists"* ]]
+    [[ "$line" != *$'\r'* ]]
+}
+
+@test "a guest that keeps the staged engine in use is named in the failure" {
+    GUEST_BUSY='RECOVERY-TASKS: busy pid=42' RETRIED='RECOVERY-RESULT: FAIL (1 failures)\r\n' recover
+    printf '%s\n' "$output" | grep '^product_fail' | grep -q 'busy pid=42'
+}

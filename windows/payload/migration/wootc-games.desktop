@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Your Games
+GenericName=Windows games
+Comment=See which of your Windows games can move to Linux, and why the others cannot
+Exec=/var/usrlocal/bin/wootc-games-gui
+Icon=applications-games
+Terminal=false
+Categories=System;Utility;
+Keywords=windows;games;migrate;epic;gog;amazon;launcher;
+StartupNotify=true

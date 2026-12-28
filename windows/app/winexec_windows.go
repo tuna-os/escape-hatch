@@ -5,6 +5,7 @@ package main
 import (
 	"os/exec"
 	"strings"
+	"sync"
 	"syscall"
 )
 
@@ -18,8 +19,15 @@ func runCmd(name string, args ...string) (string, error) {
 }
 
 func runPowerShell(script string) error {
-	_, err := runPowerShellOutput(script)
+	_, err := runPowerShellReporting(script)
 	return err
+}
+
+// runPowerShellReporting is runPowerShellOutput for a script that stops on its
+// first error: the returned error carries PowerShell's own message.
+func runPowerShellReporting(script string) (string, error) {
+	out, err := runPowerShellOutput(powerShellReportingScript(script))
+	return out, powerShellFailure(out, err)
 }
 
 func runPowerShellOutput(script string) (string, error) {
@@ -41,14 +49,21 @@ func restrictFileACL(path string) error {
 // storageDrive is the drive letter (no colon) where root.disk + vault
 // live; empty means C:. Set from InstallConfig.StorageDrive so BitLocker
 // installs can place them on an unencrypted volume (SPEC §3.5).
-var storageDrive = ""
+var (
+	storageDriveMu sync.RWMutex
+	storageDrive   = ""
+)
 
 func setStorageDrive(letter string) {
+	storageDriveMu.Lock()
+	defer storageDriveMu.Unlock()
 	storageDrive = strings.TrimSuffix(strings.ToUpper(strings.TrimSpace(letter)), ":")
 }
 
 func wootcDir() string {
+	storageDriveMu.RLock()
 	d := storageDrive
+	storageDriveMu.RUnlock()
 	if d == "" {
 		d = "C"
 	}

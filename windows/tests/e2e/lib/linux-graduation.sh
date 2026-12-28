@@ -277,8 +277,8 @@ ls /sysroot/boot/loader/entries 2>/dev/null | sed "s/^/entry=/"' 2>/dev/null | t
 }
 
 # phase2_bootc_observe <image-ref> — records the Dakota composefs root.disk
-# boot. Its check flags can reach deployment code, so only run them after the
-# ESP status error makes both operations exit before staging anything.
+# boot. Whether check-only operations are read-only on this backend is
+# unverified; this probe is non-gating.
 phase2_bootc_observe() {
     local image_ref="$1" out rc=0 record="$ARTIFACT_DIR/phase2-bootc.txt"
     case "$image_ref" in
@@ -312,26 +312,22 @@ fi
 case "$image_ref" in *"ESP with uuid"*) esp=yes ;; *) esp=no ;; esac
 printf "switch_target_ref=%s esp_uuid_error=%s\n" "$image_ref" "$esp"
 
-if grep -qF "ESP with uuid" /run/wootc-e2e-phase2-bootc-status.err; then
-    timeout 600 bootc upgrade --check > /run/wootc-e2e-phase2-bootc-upgrade.log 2>&1
-    upgrade_rc=$?
-    printf "upgrade_exit=%s esp_uuid_error=no\n" "$upgrade_rc"
-    tail -n 8 /run/wootc-e2e-phase2-bootc-upgrade.log | record_lines upgrade_log
-else
-    printf "upgrade_check=not-run-check-may-stage esp_uuid_error=no\n"
-fi
+timeout 600 bootc upgrade --check > /run/wootc-e2e-phase2-bootc-upgrade.log 2>&1
+upgrade_rc=$?
+printf "upgrade_exit=%s esp_uuid_error=no\n" "$upgrade_rc"
+tail -n 8 /run/wootc-e2e-phase2-bootc-upgrade.log | record_lines upgrade_log
+if grep -q "ESP with uuid" /run/wootc-e2e-phase2-bootc-upgrade.log; then upgrade_esp=yes; else upgrade_esp=no; fi
+printf "upgrade_full_log_esp_uuid_error=%s\n" "$upgrade_esp"
 
 bootc switch --help >/run/wootc-e2e-phase2-bootc-switch-help.txt 2>&1
 help_rc=$?
 if [ "$help_rc" -eq 0 ] && grep -q -- "--check" /run/wootc-e2e-phase2-bootc-switch-help.txt; then
-    if grep -qF "ESP with uuid" /run/wootc-e2e-phase2-bootc-status.err; then
-        timeout 600 bootc switch --check "$image_ref" > /run/wootc-e2e-phase2-bootc-switch.log 2>&1
-        switch_rc=$?
-        printf "switch_check_exit=%s esp_uuid_error=no\n" "$switch_rc"
-        tail -n 8 /run/wootc-e2e-phase2-bootc-switch.log | record_lines switch_check_log
-    else
-        printf "switch_check=not-run-check-may-stage esp_uuid_error=no\n"
-    fi
+    timeout 600 bootc switch --check "$image_ref" > /run/wootc-e2e-phase2-bootc-switch.log 2>&1
+    switch_rc=$?
+    printf "switch_check_exit=%s esp_uuid_error=no\n" "$switch_rc"
+    tail -n 8 /run/wootc-e2e-phase2-bootc-switch.log | record_lines switch_check_log
+    if grep -q "ESP with uuid" /run/wootc-e2e-phase2-bootc-switch.log; then switch_esp=yes; else switch_esp=no; fi
+    printf "switch_check_full_log_esp_uuid_error=%s\n" "$switch_esp"
 else
     printf "switch_check=unsupported esp_uuid_error=no\n"
 fi
@@ -349,6 +345,19 @@ exit 0' phase2-bootc-observe "$image_ref" 2>/dev/null) || rc=$?
     fi
     if [ ! -s "$record" ]; then
         printf '%s\n' 'observation_output=unavailable esp_uuid_error=no' >> "$record"
+    fi
+    if [ "$rc" -ne 0 ]; then
+        printf '%s\n' 'phase2_bootc_verdict=not_observed' >> "$record"
+    elif printf '%s\n' "$out" | grep -q 'esp_uuid_error=yes'; then
+        printf '%s\n' 'phase2_bootc_verdict=esp_error_seen' >> "$record"
+    elif printf '%s\n' "$out" | grep -Eq '^(status|upgrade|switch_check)_exit=[1-9][0-9]* esp_uuid_error=no$' \
+        || ! printf '%s\n' "$out" | grep -qx 'status_exit=0 esp_uuid_error=no' \
+        || ! printf '%s\n' "$out" | grep -qx 'upgrade_exit=0 esp_uuid_error=no' \
+        || { ! printf '%s\n' "$out" | grep -qx 'switch_check=unsupported esp_uuid_error=no' \
+            && ! printf '%s\n' "$out" | grep -qx 'switch_check_exit=0 esp_uuid_error=no'; }; then
+        printf '%s\n' 'phase2_bootc_verdict=inconclusive' >> "$record"
+    else
+        printf '%s\n' 'phase2_bootc_verdict=no_esp_error' >> "$record"
     fi
     while IFS= read -r out; do
         info "Phase 2 bootc: $out"

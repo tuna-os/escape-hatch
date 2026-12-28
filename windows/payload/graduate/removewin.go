@@ -515,6 +515,9 @@ func (r *removeWindows) offerReasons(s *rwState, ms []mountEntry, st *rwStatus) 
 	if n, err := r.free(r.p("/")); err == nil && n < rwFreeNeeded {
 		reasons = append(reasons, fmt.Sprintf("Linux has %s free; it needs %s", sizeText(n), sizeText(rwFreeNeeded)))
 	}
+	if why := r.gamesReason(true); why != "" {
+		reasons = append(reasons, why)
+	}
 	return reasons
 }
 
@@ -681,7 +684,8 @@ func partNumbers(ps []rwPart) []int {
 }
 
 // convert copies every bridged user folder into Linux with
-// wootc-convert-dir, and refuses while any other mount from Windows remains.
+// wootc-convert-dir, and refuses while any other mount from Windows remains
+// or an adopted game has no copy in Linux.
 func (r *removeWindows) convert(s *rwState) (string, error) {
 	ms, err := r.mounts()
 	if err != nil {
@@ -696,6 +700,9 @@ func (r *removeWindows) convert(s *rwState) (string, error) {
 		// nothing copied. Refuse; the next boot retries. On a BitLocker PC
 		// the host volume is mounted even while C: stays locked.
 		return "", refuse("the Windows drive is not open on this start, so the files on it cannot be copied")
+	}
+	if err := r.refuseForGames(true); err != nil {
+		return "", err
 	}
 	devs := hostDevices(ms)
 	for k := range cdevs {
@@ -877,11 +884,35 @@ func contains(xs []string, x string) bool {
 	return false
 }
 
+// bridgeUnits need the Windows drive and are turned off for good at detach. A
+// unit that requires another one comes before it: it could never start again
+// once the other one is masked.
+var bridgeUnits = []string{
+	"wootc-games-overlay.service",
+	"wootc-firstboot-evidence.service",
+	"wootc-passthrough.service",
+	"wootc-host-bind.service",
+}
+
 // detachArm turns off the bridge, lets wootc-esp-sync write a native entry
 // without wootc.host_uuid= (it reads the stage), and puts the Linux entry
 // first in the firmware boot order. Windows stays bootable.
 func (r *removeWindows) detachArm(s *rwState) (string, error) {
-	for _, unit := range []string{"wootc-passthrough.service", "wootc-host-bind.service"} {
+	// Again: the copies of convert take time, and this step can be retried
+	// on a later boot, where the bridge can be off already. After it, a game
+	// can no longer be copied.
+	ms, err := r.mounts()
+	if err != nil {
+		return "", err
+	}
+	open, err := r.windowsOpen(ms, s.Room)
+	if err != nil {
+		return "", err
+	}
+	if err := r.refuseForGames(len(open) > 0); err != nil {
+		return "", err
+	}
+	for _, unit := range bridgeUnits {
 		if err := r.retireUnit(unit); err != nil {
 			return "", fmt.Errorf("turn off %s: %w", unit, err)
 		}
@@ -1036,6 +1067,11 @@ func (r *removeWindows) deleteWindows(s *rwState) (string, error) {
 	}
 	if !samePlan(win, s.Windows) {
 		return "", refuse("the Windows partitions changed since the confirmation")
+	}
+	// The last look before the commit point. The bridge is off for good here
+	// (verifyDetached), so a game can no longer be copied.
+	if err := r.refuseForGames(false); err != nil {
+		return "", err
 	}
 	if err := r.varFits(ri.Table, win); err != nil {
 		return "", err
@@ -1337,6 +1373,9 @@ func (r *removeWindows) verifyVar(s *rwState) (string, error) {
 		s.VarArms = 0
 	}
 	s.VarArms++
+	// The reason belongs to the try that just failed. Clear it, so a later
+	// try that fails before it can record one does not show this one's.
+	s.VarMoveError = ""
 	if err := r.saveState(s); err != nil {
 		return "", err
 	}

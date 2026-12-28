@@ -16,7 +16,7 @@ $parts=$Version.Split('.') | ForEach-Object { [int]$_ }
 if ($parts[0] -gt 255 -or $parts[1] -gt 255 -or $parts[2] -gt 65535) { throw "Version $Version is outside the Windows Installer range" }
 $package=[IO.Path]::GetFullPath($PackageDirectory)
 $output=[IO.Path]::GetFullPath($OutputDirectory)
-foreach ($required in @('native-package.json','Wootc.Shell.exe','wootc-engine.exe','tunaos-media-helper.exe','tunaos-media-engine.exe')) {
+foreach ($required in @('native-package.json','Wootc.Shell.exe','wootc-engine.exe','tunaos-media-helper.exe','tunaos-media-engine.exe','tunaos-media-write-medium.exe')) {
     if (-not (Test-Path -LiteralPath (Join-Path $package $required) -PathType Leaf)) { throw "The package lacks $required" }
 }
 $windows=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))

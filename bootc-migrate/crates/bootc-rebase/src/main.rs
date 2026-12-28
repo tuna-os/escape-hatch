@@ -6,7 +6,7 @@
 //! is planned. See issues #30 and #45 in tuna-os/bootc-migrate for
 //! the roadmap.
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 
 use bootc_migrate_core::preflight;
 use bootc_migrate_core::rebase_controller::{
@@ -466,7 +466,27 @@ fn run_core_migration(args: &Args) -> Result<()> {
     .run()
 }
 
+/// Remove the downloaded layers when a signal stops a command that changes
+/// nothing (`scan`, `--dry-run`). A frontend stops a check with SIGTERM, and
+/// one check can hold gigabytes in `/var/tmp`. A real run keeps the default
+/// behavior of the signals.
+fn clean_up_on_signal() -> Result<()> {
+    use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
+    let mut signals = signal_hook::iterator::Signals::new([SIGHUP, SIGINT, SIGTERM])
+        .context("failed to watch for signals")?;
+    std::thread::spawn(move || {
+        if let Some(signal) = signals.forever().next() {
+            bootc_migrate_core::registry::remove_scratch_dirs();
+            std::process::exit(128 + signal);
+        }
+    });
+    Ok(())
+}
+
 fn execute_rebase(args: &Args) -> Result<()> {
+    if args.dry_run {
+        clean_up_on_signal()?;
+    }
     let from = if args.source_backend == "auto" {
         detect_source_backend()?
     } else {
@@ -661,7 +681,10 @@ fn run() -> Result<()> {
     }
 
     match cli.command {
-        Some(Commands::Scan(ref scan_args)) => scan_command::run(scan_args),
+        Some(Commands::Scan(ref scan_args)) => {
+            clean_up_on_signal()?;
+            scan_command::run(scan_args)
+        }
         Some(Commands::Rollback(ref rollback_args)) => {
             check_root_privilege()?;
             bootc_migrate_core::migration::rollback::run_rollback(

@@ -51,12 +51,6 @@ const (
 	// Fedora-Cloud-44-1.7-x86_64-CHECKSUM file.
 	fedoraCloudImageSHA256 = "28680fe5b371a5a82ebf43a31926e086a168e59949d03969c5093e7071f90b7f"
 	vmRootDiskSize         = "30G" // headroom for podman's layer storage — see native/README.md, undersizing this produces confusing corrupted-layer errors, not a clean "out of space"
-	// tackleboxRef is the tacklebox commit built inside the guest.
-	// Pinned to a commit SHA (not a branch) so a build today and a build
-	// next month behave the same way — a moving branch would execute
-	// whatever the upstream pushed last (iso-builder#115). Update by
-	// review when a new tacklebox release should be shipped.
-	tackleboxRef = "abd698c1f643ae7890a9f4d8ce3cd6ea49fb7f71"
 )
 
 // installQEMU tries `brew install qemu` if Homebrew is present. If it
@@ -209,19 +203,7 @@ func bootHelperVM(drivePath string, onLine func(string)) (client *ssh.Client, cl
 	vncDisplay := vncPort - 5900
 
 	onLine("Starting helper VM (this takes a few minutes on first run)...")
-	qemuArgs := []string{
-		"-machine", "q35",
-		"-cpu", "max", // TCG default (qemu64) lacks x86-64-v3, which both the guest OS and the tacklebox binary itself need — see native/README.md
-		"-m", "4096",
-		"-smp", "2",
-		"-drive", "if=virtio,file=" + vmDisk + ",format=qcow2",
-		"-drive", "if=virtio,file=" + seedISO + ",format=raw",
-		"-drive", "if=virtio,file=" + rawDrive + ",format=raw",
-		"-netdev", fmt.Sprintf("user,id=net0,hostfwd=tcp::%d-:22", sshPort),
-		"-device", "virtio-net,netdev=net0",
-		"-display", "none",
-		"-vnc", fmt.Sprintf("127.0.0.1:%d", vncDisplay),
-	}
+	qemuArgs := helperVMArgs(vmDisk, seedISO, rawDrive, sshPort, vncDisplay)
 	ctx, cancel := context.WithCancel(context.Background())
 	qemuCmd := exec.CommandContext(ctx, "qemu-system-x86_64", qemuArgs...)
 	qemuExited := make(chan error, 1)
@@ -262,15 +244,40 @@ func bootHelperVM(drivePath string, onLine func(string)) (client *ssh.Client, cl
 	return sshClient, cleanup, nil
 }
 
+// helperVMArgs is the QEMU command line for the helper VM.
+//
+// Nothing here listens beyond loopback. hostfwd with an empty host address
+// binds every interface, which would put the guest's SSH server on the local
+// network; waitForSSH only ever dials 127.0.0.1. The VNC listener has no
+// password, and by default QEMU puts its monitor on a virtual console of a
+// graphical display, where it can read and write host files as this user.
+// So the monitor is disabled and the console shows only the guest.
+func helperVMArgs(vmDisk, seedISO, rawDrive string, sshPort, vncDisplay int) []string {
+	return []string{
+		"-machine", "q35",
+		"-cpu", "max", // TCG default (qemu64) lacks x86-64-v3, which both the guest OS and the tacklebox binary itself need; see native/README.md
+		"-m", "4096",
+		"-smp", "2",
+		"-drive", "if=virtio,file=" + vmDisk + ",format=qcow2",
+		"-drive", "if=virtio,file=" + seedISO + ",format=raw",
+		"-drive", "if=virtio,file=" + rawDrive + ",format=raw",
+		"-netdev", fmt.Sprintf("user,id=net0,hostfwd=tcp:127.0.0.1:%d-:22", sshPort),
+		"-device", "virtio-net,netdev=net0",
+		"-display", "none",
+		"-monitor", "none",
+		"-vnc", fmt.Sprintf("127.0.0.1:%d", vncDisplay),
+	}
+}
+
 // tackleboxCloneAndBuild is the shell fragment every remote command needs
 // first: clone tacklebox at the pinned ref and build the same binary the
 // Linux path already runs directly.
-const tackleboxCloneAndBuild = `set -e
+func tackleboxCloneAndBuild() string {
+	return `set -e
 sudo dnf install -y --setopt=install_weak_deps=False git golang podman skopeo gdisk dosfstools systemd-boot-unsigned wayland-devel >/dev/null
-git clone --depth 1 --branch ` + tackleboxRef + ` https://github.com/tuna-os/tacklebox.git
-cd tacklebox
-go build -o tacklebox ./cmd/tacklebox
+` + tackleboxCloneScript(tackleboxRef, "https://github.com/tuna-os/tacklebox.git") + `go build -o tacklebox ./cmd/tacklebox
 `
+}
 
 // executeTacklebox on macOS boots a helper VM, raw-attaches drivePath, and
 // runs tacklebox build/add/update inside it (all three take the same
@@ -290,7 +297,7 @@ func executeTacklebox(subcommand, recipePath, drivePath string, onLine func(stri
 		return fmt.Errorf("copy recipe into VM: %w", err)
 	}
 
-	script := tackleboxCloneAndBuild + fmt.Sprintf("sudo ./tacklebox %s --yes /home/tbox/recipe.json /dev/vdc\n", subcommand)
+	script := tackleboxCloneAndBuild() + fmt.Sprintf("sudo ./tacklebox %s --yes /home/tbox/recipe.json /dev/vdc\n", subcommand)
 	return runRemote(client, script, onLine)
 }
 
@@ -312,7 +319,7 @@ func runTackleboxArgs(drivePath string, argsForDevice func(device string) []stri
 	}
 	defer cleanup()
 
-	script := tackleboxCloneAndBuild + "sudo ./tacklebox"
+	script := tackleboxCloneAndBuild() + "sudo ./tacklebox"
 	for _, a := range argsForDevice("/dev/vdc") {
 		script += " " + a
 	}

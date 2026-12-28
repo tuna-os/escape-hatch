@@ -110,7 +110,8 @@ install() {
         curl dhclient ip NetworkManager \
         mount umount mountpoint reboot sleep cat sed grep cut sync tr \
         shred chroot install mv udevadm jq truncate fallocate dd df awk qemu-ga journalctl \
-        tee which basename date chown cp ln ls mkdir head wc tail stat sha256sum mktemp rm
+        tee which basename date chown cp ln ls mkdir head wc tail stat sha256sum mktemp rm find \
+        gzip zstd xz lz4
 
     # restorecon (policycoreutils) may not be installed in the build container.
     # ldd is a glibc-common shell script, not a binary pulled in by any
@@ -209,7 +210,10 @@ install() {
     inst /usr/lib/wootc/migration/wootc-developer-bridge
     inst /usr/lib/wootc/migration/wootc-games-bridge
     inst /usr/lib/wootc/migration/wootc-games-report
+    inst /usr/lib/wootc/migration/wootc-games-gui
+    inst /usr/lib/wootc/migration/wootc-games.desktop
     inst /usr/lib/wootc/migration/wootc-games-overlay
+    inst /usr/lib/wootc/migration/wootc-games-overlay.service
     inst /usr/lib/wootc/migration/wootc-games-adopt
     inst /usr/lib/wootc/migration/wootc-wifi-bridge
     inst /usr/lib/wootc/migration/wootc-wifi-import.service

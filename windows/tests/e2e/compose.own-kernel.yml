@@ -1,0 +1,10 @@
+# Added to compose.yml only for WOOTC_E2E_OWN_KERNEL=1 (#717), by
+# own_kernel_seed_vars (lib/own-kernel.sh).
+#
+# Dockur creates /storage/windows_secure.vars from this template when the file
+# is absent, and a full Windows install can replace a seeded one. So the
+# template itself has Secure Boot off.
+services:
+  windows:
+    volumes:
+      - ${WOOTC_E2E_OVMF_VARS}:/usr/share/OVMF/OVMF_VARS_4M.ms.fd:ro

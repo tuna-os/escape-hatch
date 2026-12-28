@@ -10,7 +10,7 @@ on:
   workflow_call:
   workflow_dispatch: {}
   schedule:
-    - cron: '17 3 * * *'
+    - cron: '19 8 * * *'
 
 permissions:
   contents: read
@@ -26,6 +26,7 @@ defaults:
 jobs:
   compose:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -47,6 +48,7 @@ jobs:
     if: github.ref == 'refs/heads/main'
     needs: compose
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
     steps:

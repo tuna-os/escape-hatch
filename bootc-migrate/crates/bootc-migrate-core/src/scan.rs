@@ -181,6 +181,8 @@ pub struct ProbeFiles {
     pub kernel: Option<crate::hardware::TargetKernel>,
     /// Packages and system units extracted from the target's package database.
     pub software: std::sync::Arc<crate::software_report::TargetInventory>,
+    /// The desktop the image starts, or why it could not be read (#68).
+    pub desktop: Option<Result<crate::de_detect::DesktopDetection, String>>,
 }
 
 /// What the target image supports, assembled from [`ProbeFiles`].
@@ -235,6 +237,10 @@ pub struct Capabilities {
     /// instead of thousands of raw target package names.
     #[serde(skip)]
     pub software: std::sync::Arc<crate::software_report::TargetInventory>,
+    /// The desktop the image starts ([`crate::de_detect`]), or why it could
+    /// not be read. Not serialized: `scan` reports the change from this host.
+    #[serde(skip)]
+    pub desktop: Option<Result<crate::de_detect::DesktopDetection, String>>,
 }
 
 impl Capabilities {
@@ -435,6 +441,7 @@ pub fn assemble(probe: &ProbeFiles) -> Capabilities {
         kernel_version: probe.kernel.as_ref().map(|k| k.kver.clone()),
         kernel: probe.kernel.clone(),
         software: probe.software.clone(),
+        desktop: probe.desktop.clone(),
     }
 }
 
@@ -493,6 +500,37 @@ pub fn is_cross_base(host: &BaseInfo, target: &BaseInfo) -> bool {
             .unwrap_or(false)
     };
     !(like_contains(&host.id_like, &target.id) || like_contains(&target.id_like, &host.id))
+}
+
+/// How the base of a target differs from this host, for a frontend that must
+/// ask before the move: every value but `None` needs `--accept-cross-base` on
+/// at least one route, and the run refuses without it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BaseChange {
+    /// The same base: no route asks.
+    None,
+    /// Another base of the same family. Only the ostree re-base asks (#67).
+    Base,
+    /// Another family, for example Fedora to openSUSE. Every route asks (#256).
+    Family,
+    /// The identity of one side is unreadable.
+    Unknown,
+}
+
+/// The [`BaseChange`] from `host` to `target`, from the same two tests that
+/// the routes' own gates use.
+pub fn base_change(host: Option<&BaseInfo>, target: Option<&BaseInfo>) -> BaseChange {
+    let (Some(host), Some(target)) = (host, target) else {
+        return BaseChange::Unknown;
+    };
+    if lineage(host, target) == Lineage::CrossFamily {
+        BaseChange::Family
+    } else if is_cross_base(host, target) {
+        BaseChange::Base
+    } else {
+        BaseChange::None
+    }
 }
 
 /// How two bases relate, at the granularity the composefs conversion route
@@ -625,6 +663,30 @@ pub fn scan_target_image(image_ref: &str) -> anyhow::Result<Capabilities> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn base_change_names_what_the_gates_ask_about() {
+        let base = |id: &str, like: Option<&str>, family| BaseInfo {
+            id: id.into(),
+            id_like: like.map(str::to_string),
+            version_id: None,
+            pkg_family: family,
+        };
+        let fedora = base("fedora", None, Some(PkgFamily::Dnf));
+        let bluefin = base("bluefin", Some("fedora"), Some(PkgFamily::Dnf));
+        let aurora = base("aurora", Some("fedora"), Some(PkgFamily::Dnf));
+        let suse = base("opensuse", Some("suse"), Some(PkgFamily::Zypp));
+        for (host, target, want) in [
+            (Some(&fedora), Some(&fedora), BaseChange::None),
+            (Some(&fedora), Some(&bluefin), BaseChange::None),
+            (Some(&bluefin), Some(&aurora), BaseChange::Base),
+            (Some(&fedora), Some(&suse), BaseChange::Family),
+            (None, Some(&fedora), BaseChange::Unknown),
+            (Some(&fedora), None, BaseChange::Unknown),
+        ] {
+            assert_eq!(base_change(host, target), want, "{host:?} -> {target:?}");
+        }
+    }
 
     #[test]
     fn read_base_info_from_prefers_primary() {

@@ -17,9 +17,9 @@ test('busy operation disables switching and handler refuses forged change',async
  await page.evaluate(()=>{const e=document.querySelector('#experience');e.value='bluefin';e.dispatchEvent(new Event('change'));});await expect(page.locator('#experience')).toHaveValue('tunaos');await expect(page).toHaveTitle('TunaOS ISO Builder');
  await page.evaluate(()=>window.setOperationBusy(false));await expect(page.locator('#experience')).toBeEnabled();
 });
-test('Bluefin shows Classic Dakota and Utah cards with truthful status',async({page})=>{
+test('Bluefin shows Bluefin Classic, Bluefin and Utah cards with truthful status',async({page})=>{
  await page.goto('/?experience=bluefin');
- for(const name of ['Classic','Dakota','Utah'])await expect(page.getByRole('radio',{name:new RegExp(name)})).toBeVisible();
+ await expect(page.locator('.guided-choice-copy strong')).toHaveText(['Bluefin Classic','Bluefin','Utah']);for(const radio of await page.getByRole('radio').all())await expect(radio).toBeVisible();
  await expect(page.locator('.guided-card-badge')).toContainText(['For everyone','Alpha','Coming soon']);
  await page.getByRole('radio',{name:/Utah/}).check();await page.getByRole('button',{name:'Review images',exact:true}).click();await expect(page.locator('.guided-leaf')).toContainText('testing');await expect(page.locator('.guided-leaf')).toContainText('Preview only');await expect(page.locator('#introspect')).toBeDisabled();
 });

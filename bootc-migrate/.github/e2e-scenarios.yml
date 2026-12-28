@@ -2,8 +2,8 @@
 #
 # Cells without `allow_failure: true` are gating. Pull requests and pushes to
 # main run a round-robin slice of the gating cells (E2E_ROUND_ROBIN_SIZE,
-# default 2, rotated by the CI run number), so every gating cell is exercised
-# every few runs. TUI changes also require the existing tui-migrate cell.
+# default 2, rotated by the CI run number), so successive runs cover every
+# gating cell. TUI changes also require the existing tui-migrate cell.
 # The nightly schedule runs alternate cells (index + days-since-epoch even), so each
 # cell runs every other night; workflow_dispatch runs every cell, exploratory ones included.
 #
@@ -18,9 +18,10 @@
 # nfs-server.service and fixes both paths. Remove these entries when
 # dakota:stable contains it.
 #
-# geoclue.service: tests/e2e-health.sh does not count it when it timed out on
-# a Dakota image (the lock-order bug tuna-os/bootc-migrate#368); it prints a
-# WARNING line instead. Any other geoclue failure still fails the cell.
+# podman-clean-transient.service: tests/e2e-health.sh does not count an
+# exit-code failure whose journal shows podman's busy metacopy-check unlinkat
+# (projectbluefin/media-writer#529); it prints a WARNING line instead. Any
+# other failure of the unit still fails the cell.
 - name: bluefin -> dakota (systemd-boot + composefs)
   base: ghcr.io/ublue-os/bluefin:stable
   target: ghcr.io/projectbluefin/dakota:stable
@@ -35,8 +36,18 @@
   # about 33 GB free, and a 40G disk has 32.7 GB.
   disk_size: 60G
 # #167 A2-A7: the other images Bluefin users run, through the same
-# composefs migration as the cell above. Non-gating until each has three
-# green nightly runs in a row.
+# composefs migration as the cell above. A3 and A5 are gating; A2, A6 and A7
+# are not, and each says why.
+#
+# The record behind the #167 cells that became gating on 2026-12-22:
+# - A5, B2, B3, C2, C3 and E4 were green in the six nightlies of their half
+#   from 2026-12-12 to 2026-12-22.
+# - A3, B4, B6, C2 with the missed screen, C4 and E3 were green in the five
+#   nightlies of their half from 2026-12-11 to 2026-12-19. They failed on
+#   2026-12-21, in a nightly where the already gating composefs Dakota cells
+#   failed too, and passed again in run 51069946214 on 2026-12-22. The likely
+#   cause of that night, not a proven one, is the signature-gate bug that
+#   b6deeade (#521) describes: it refused every move to a composefs image.
 - name: "bluefin gts -> dakota (#167 A2)"
   # On 2026-12-10 :gts had the same digest as :stable. The cell catches the
   # day the two streams part.
@@ -46,6 +57,8 @@
   # dakota:stable's own NFS failures; see the top of this file.
   allowed_failed_units: nfs-idmapd.service rpc-statd.service nfs-mountd.service
   disk_size: 60G
+  # Non-gating: :gts had the digest of :stable when this cell was added, so
+  # gating it would only repeat the A1 cell.
   allow_failure: true
 - name: "bluefin latest -> dakota (#167 A3)"
   base: ghcr.io/ublue-os/bluefin:latest
@@ -54,7 +67,6 @@
   # dakota:stable's own NFS failures; see the top of this file.
   allowed_failed_units: nfs-idmapd.service rpc-statd.service nfs-mountd.service
   disk_size: 60G
-  allow_failure: true
 - name: "bluefin-dx -> dakota (#167 A5)"
   base: ghcr.io/ublue-os/bluefin-dx:stable
   target: ghcr.io/projectbluefin/dakota:stable
@@ -62,7 +74,6 @@
   # dakota:stable's own NFS failures; see the top of this file.
   allowed_failed_units: nfs-idmapd.service rpc-statd.service nfs-mountd.service
   disk_size: 60G
-  allow_failure: true
 - name: "bluefin-nvidia-open -> dakota-nvidia (#167 A6)"
   # The VM has no NVIDIA GPU: the target must still boot to GDM.
   base: ghcr.io/ublue-os/bluefin-nvidia-open:stable
@@ -76,6 +87,12 @@
   # migration itself passed. These belong to the image.
   allowed_failed_units: nfs-idmapd.service rpc-statd.service nfs-mountd.service systemd-modules-load.service nvidia-cdi-refresh.service nvidia-cdi-refresh.path
   disk_size: 60G
+  # Non-gating: this cell failed in every nightly from 2026-12-11 to
+  # 2026-12-22 and in dispatch run 51069946214. Dispatch run 51230171067
+  # failed in the Phase 5 initrd rebuild; the log line that names the cause
+  # was cut off. The rebuild now leaves out the source's GPU force_drivers,
+  # which is unproven as the fix. The cell stays non-gating until it has
+  # three green nightly runs in a row.
   allow_failure: true
 - name: "bluefin-dx-nvidia-open -> dakota-nvidia (#167 A7)"
   base: ghcr.io/ublue-os/bluefin-dx-nvidia-open:stable
@@ -89,6 +106,12 @@
   # migration itself passed. These belong to the image.
   allowed_failed_units: nfs-idmapd.service rpc-statd.service nfs-mountd.service systemd-modules-load.service nvidia-cdi-refresh.service nvidia-cdi-refresh.path
   disk_size: 60G
+  # Non-gating: this cell failed in every nightly from 2026-12-11 to
+  # 2026-12-22 and in dispatch run 51069946214. Dispatch run 51230171067
+  # failed in the Phase 5 initrd rebuild; the log line that names the cause
+  # was cut off. The rebuild now leaves out the source's GPU force_drivers,
+  # which is unproven as the fix. The cell stays non-gating until it has
+  # three green nightly runs in a row.
   allow_failure: true
 - name: bluefin LTS -> dakota (systemd-boot + composefs)
   base: ghcr.io/ublue-os/bluefin:lts
@@ -126,15 +149,15 @@
   # dakota:stable's own NFS failures; see the top of this file.
   allowed_failed_units: nfs-idmapd.service rpc-statd.service nfs-mountd.service
   filesystem: xfs+lvm+crypt
-  # Was 40G — still ENOSPC'd during Phase-2 image pull twice (#42).
+  # 60G still ENOSPC'd during Phase-2 image pulls; use 80G for headroom (#42).
   # The BIOS-boot + ESP + separate /boot partitions and the fixed
   # 4G /var LV all come out of this before root sees any of it.
-  disk_size: 60G
+  disk_size: 80G
 # #167 B2-B4: the disk layout the Bluefin ISO's Anaconda installs, which is
 # what nearly every Bluefin user has: ESP + ext4 /boot + btrfs with the
 # subvolumes root, home and var, mounted by fstab (run-e2e.sh
-# build_anaconda_layout has the sources). Non-gating until each has three
-# green nightly runs in a row.
+# build_anaconda_layout has the sources). Gating, with B6; the record is
+# above the A2 cell.
 - name: "bluefin -> dakota (Anaconda btrfs layout, #167 B2)"
   base: ghcr.io/ublue-os/bluefin:stable
   target: ghcr.io/projectbluefin/dakota:stable
@@ -145,7 +168,6 @@
   # #167 D3-D12: the lived-in Bluefin fixture (tests/lived-in.sh).
   lived_in: true
   disk_size: 60G
-  allow_failure: true
 - name: "bluefin -> dakota (Anaconda layout with a separate ext4 /home, #167 B6)"
   base: ghcr.io/ublue-os/bluefin:stable
   target: ghcr.io/projectbluefin/dakota:stable
@@ -154,7 +176,6 @@
   allowed_failed_units: nfs-idmapd.service rpc-statd.service nfs-mountd.service
   filesystem: anaconda-btrfs-home
   disk_size: 60G
-  allow_failure: true
 - name: "bluefin -> dakota (Anaconda btrfs layout + LUKS2, #167 B3)"
   base: ghcr.io/ublue-os/bluefin:stable
   target: ghcr.io/projectbluefin/dakota:stable
@@ -165,7 +186,6 @@
   # #167 D3-D12: the lived-in Bluefin fixture (tests/lived-in.sh).
   lived_in: true
   disk_size: 60G
-  allow_failure: true
 - name: "bluefin -> dakota (Anaconda btrfs layout + LUKS2 + TPM2 unlock, #167 B4)"
   base: ghcr.io/ublue-os/bluefin:stable
   target: ghcr.io/projectbluefin/dakota:stable
@@ -175,10 +195,9 @@
   filesystem: anaconda-btrfs+crypt
   tpm_unlock: true
   disk_size: 60G
-  allow_failure: true
 # #167 C2-C4, B7, E3, E4: firmware, a full disk, power loss and a second
 # run, each in its own cell (tests/run-e2e.sh documents the knobs).
-# Non-gating until each has three green nightly runs in a row.
+# Gating, except B7; the record is above the A2 cell.
 # C2 boots the OVMF build and Microsoft-key VARS that the Windows E2E boots
 # (dockurr/windows; tests/run-e2e.sh).
 - name: "bluefin -> dakota with Secure Boot on (#167 C2)"
@@ -186,7 +205,6 @@
   target: ghcr.io/projectbluefin/dakota:stable
   firmware: secureboot
   disk_size: 60G
-  allow_failure: true
 # The same, with the first MokManager screen missed: the old system must
 # start, the key is queued again, and the next restart enrolls it.
 - name: "bluefin -> dakota with Secure Boot on, MokManager missed once (#167 C2)"
@@ -195,13 +213,11 @@
   firmware: secureboot
   mok_miss: true
   disk_size: 60G
-  allow_failure: true
 - name: "bluefin on legacy BIOS refuses (#167 C3)"
   base: ghcr.io/ublue-os/bluefin:stable
   target: ghcr.io/projectbluefin/dakota:stable
   firmware: bios
   disk_size: 60G
-  allow_failure: true
 - name: "bluefin -> dakota keeps a Windows dual boot (#167 C4)"
   base: ghcr.io/ublue-os/bluefin:stable
   target: ghcr.io/projectbluefin/dakota:stable
@@ -209,12 +225,14 @@
   allowed_failed_units: nfs-idmapd.service rpc-statd.service nfs-mountd.service
   windows_esp: true
   disk_size: 60G
-  allow_failure: true
 - name: "bluefin on a full disk refuses (#167 B7)"
   base: ghcr.io/ublue-os/bluefin:stable
   target: ghcr.io/projectbluefin/dakota:stable
   fill_disk: true
   disk_size: 60G
+  # Non-gating: it failed in nightly run 51034481926 (2026-12-22) and passed
+  # in the later dispatch run 51069946214. It needs three new green nightly
+  # runs in a row.
   allow_failure: true
 - name: "bluefin -> dakota after power loss in Phases 3-5 (#167 E3)"
   base: ghcr.io/ublue-os/bluefin:stable
@@ -225,7 +243,6 @@
   # Three interrupted runs before the full one.
   timeout_minutes: 150
   disk_size: 60G
-  allow_failure: true
 - name: "bluefin -> dakota, then a second run changes nothing (#167 E4)"
   base: ghcr.io/ublue-os/bluefin:stable
   target: ghcr.io/projectbluefin/dakota:stable
@@ -233,7 +250,6 @@
   allowed_failed_units: nfs-idmapd.service rpc-statd.service nfs-mountd.service
   rerun: true
   disk_size: 60G
-  allow_failure: true
 - name: bluefin ostree re-base (OstreeDeploy)
   base: ghcr.io/ublue-os/bluefin:stable
   # Genuinely distinct built image, same GNOME family — this is
@@ -285,8 +301,11 @@
   # useful signal, but not a reason to block the OstreeDeploy
   # strategy itself.
   target: ghcr.io/ublue-os/aurora:stable
-  # Display manager tests/e2e-health.sh requires after the reboot.
-  expect_dm: sddm
+  # Aurora moved from sddm to Plasma's own login manager.
+  expect_dm: plasmalogin
+  # mcelog exits on the AMD family 25 CPU of the runner: run 51003512012
+  # failed on this unit alone, and run 51062258528 passed with it allowed.
+  allowed_failed_units: mcelog.service
   mode: ostree-rebase
   disk_size: 40G
   # #188: this is the only genuinely cross-DE pair in the matrix, so
@@ -530,15 +549,24 @@
   # to settle while it is itself still starting, and timed out
   # here with every migration check passing. It judges the image,
   # not the migration.
-  allowed_failed_units: tunaos-base-contract.service
+  # mcelog.service: mcelog exits on the AMD family 25 CPU of the
+  # runner ("mcelog does not support this processor", run
+  # 50784732196). It judges the runner, not the migration.
+  # tunaos-branding-contract.service: it also fails on the unmigrated
+  # albacore:gnome (run 51157438457). It judges the image.
+  # Not allowed: libstoragemgmt.service. The re-base dropped its
+  # account (#531), so it is the regression check for that fix.
+  allowed_failed_units: tunaos-base-contract.service tunaos-branding-contract.service mcelog.service
   # albacore:gnome's own policy is inconsistent: its
   # file_contexts.subs_dist maps /var/home to /home, but its
   # file_contexts.homedirs is written for /var/home, so it labels
   # every home default_t (niri, cosmic and xfce map /home to
   # /var/home and label homes user_home_t). /var/home labels then
   # differ across this pair whichever way the migration goes.
-  # /etc stays fully checked.
-  allowed_mislabeled: "/var/home/*"
+  # /etc/foomatic/hashes.d/hashes.new: the unmigrated albacore:gnome
+  # has the same wrong label (run 51157438457, #531). Everything else
+  # in /etc is still checked.
+  allowed_mislabeled: "/var/home/* /etc/foomatic/hashes.d/hashes.new"
   # Forward the journal to the serial console on one ring cell, so
   # an EL10 base that cannot start D-Bus (and so never reaches
   # SSH) leaves the reason in qemu.log. This is how tunaOS#2485

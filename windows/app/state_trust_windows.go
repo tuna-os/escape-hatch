@@ -15,6 +15,9 @@ import (
 // Creation must never have an interval with an inherited, permissive DACL.
 const stateDirectorySDDL = "O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"
 
+// ACCESS_ALLOWED_CALLBACK_ACE_TYPE: an allow rule with a condition ("XA").
+const accessAllowedCallbackACEType = 9
+
 func trustedStateSID(sid *windows.SID) bool {
 	if sid == nil {
 		return false
@@ -32,6 +35,13 @@ func validateStateDescriptor(sd *windows.SECURITY_DESCRIPTOR, allowSiblingCreati
 }
 
 func validateStateDescriptorAt(sd *windows.SECURITY_DESCRIPTOR, allowSiblingCreation, literalVolumeRoot bool) error {
+	return validateDescriptorRules(sd, allowSiblingCreation, literalVolumeRoot, false)
+}
+
+// judgeConditional is for the installed Store package only: a conditional
+// allow rule then counts as if its condition were always true. Installer state
+// refuses every conditional rule.
+func validateDescriptorRules(sd *windows.SECURITY_DESCRIPTOR, allowSiblingCreation, literalVolumeRoot, judgeConditional bool) error {
 	owner, _, err := sd.Owner()
 	if err != nil {
 		return err
@@ -65,7 +75,12 @@ func validateStateDescriptorAt(sd *windows.SECURITY_DESCRIPTOR, allowSiblingCrea
 		if allowSiblingCreation && inheritOnly {
 			continue // the new state root gets a protected, explicit DACL
 		}
-		switch ace.Header.AceType {
+		aceType := ace.Header.AceType
+		if judgeConditional && aceType == accessAllowedCallbackACEType {
+			// The same layout; the condition follows the SID.
+			aceType = windows.ACCESS_ALLOWED_ACE_TYPE
+		}
+		switch aceType {
 		case windows.ACCESS_DENIED_ACE_TYPE:
 			continue
 		case windows.ACCESS_ALLOWED_ACE_TYPE:
@@ -88,6 +103,11 @@ func validateStateDescriptorAt(sd *windows.SECURITY_DESCRIPTOR, allowSiblingCrea
 // including the volume root's DELETE_CHILD rights: an ordinary user cannot
 // substitute an already-validated component while its descendants are read.
 func inspectStateObject(path string, volumeRoot bool) error {
+	return inspectObject(path, volumeRoot, false)
+}
+
+// judgeConditional: see validateDescriptorRules.
+func inspectObject(path string, volumeRoot, judgeConditional bool) error {
 	p, err := windows.UTF16PtrFromString(path)
 	if err != nil {
 		return err
@@ -112,7 +132,7 @@ func inspectStateObject(path string, volumeRoot bool) error {
 	}
 	volume := filepath.VolumeName(path)
 	literalVolumeRoot := volumeRoot && len(volume) == 2 && volume[1] == ':' && filepath.Clean(path) == volume+`\`
-	return validateStateDescriptorAt(sd, volumeRoot, literalVolumeRoot)
+	return validateDescriptorRules(sd, volumeRoot, literalVolumeRoot, judgeConditional)
 }
 
 func ensureTrustedStateDirectory(root string) error {

@@ -13,13 +13,14 @@ on:
   workflow_call: {}
   workflow_dispatch: {}
   schedule:
-    - cron: '23 3 * * *'
+    - cron: '37 8 * * *'
 
 # Cancel superseded runs on the same ref so PR pushes don't queue up redundant
-# jobs. The event name keeps a push to main from cancelling the nightly run.
+# jobs. The event name keeps a push to main from cancelling the nightly run,
+# and a nightly run is never cancelled.
 concurrency:
   group: bootc-migrate-e2e-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name != 'schedule' }}
 
 defaults:
   run:
@@ -109,6 +110,9 @@ jobs:
     continue-on-error: ${{ matrix.scenario.allow_failure || false }}
     strategy:
       fail-fast: false
+      # Limits how many runner slots one nightly or dispatched matrix holds at
+      # once. It does not reduce job-minutes.
+      max-parallel: 6
       matrix:
         scenario: ${{ fromJSON(needs.plan.outputs.scenarios) }}
     steps:
@@ -271,6 +275,17 @@ jobs:
           sudo rm -f disk.raw.pre-migration
           sudo -E PATH="$PATH" ./tests/run-e2e.sh 2>&1 | tee e2e-run.log
 
+      # Only the known-flake retry above creates this file, so the artifact
+      # shows a retry even on a green cell.
+      - name: Upload the first attempt of a retried cell
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: geoclue-retry-${{ strategy.job-index }}
+          path: bootc-migrate/e2e-run.attempt-1.log
+          if-no-files-found: ignore
+          retention-days: 14
+
       - name: Disk space after E2E
         if: always()
         run: df -h /
@@ -340,6 +355,22 @@ jobs:
               echo 'e2e-run.log was never created — failure predates the harness.'
             fi
           } >> "$GITHUB_STEP_SUMMARY"
+          # The same assertions as annotations, so the check run shows the cause
+          # without the log. GitHub keeps 10 error annotations per step.
+          if [ -f e2e-run.log ]; then
+            clean() { sed 's/\x1b\[[0-9;]*[a-zA-Z]//g' e2e-run.log | tr -d '\r'; }
+            # Last occurrence of each distinct line, newest 8, in log order.
+            lines=$(clean | grep -aE 'FAIL:|ERROR:|Migration Failed|panicked' \
+              | tac | awk '!seen[$0]++ && ++n <= 8' | tac) || true
+            if [ -z "$lines" ]; then
+              lines=$(clean | grep -aE '^=== |\[e2e [0-9:]+\] ===' | tail -1) || true
+            fi
+            while IFS= read -r line; do
+              [ -n "$line" ] || continue
+              line=${line:0:300}
+              printf '::error title=E2E assertion::%s\n' "${line//%/%25}"
+            done <<<"$lines"
+          fi
 
       - name: Upload logs on failure
         if: failure()

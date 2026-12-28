@@ -38,6 +38,8 @@ param(
     # catalog entries with mokEnroll, so the deployer queues the image's
     # Secure Boot key exactly as it does on the GUI path.
     [switch]$MokEnroll,
+    # ADR 0007, test only: the SHA-256 of stage1-initramfs.img in the payload.
+    [string]$Stage1Sha256 = "",
     # In the E2E image, Dockur copies /oem to C:\OEM. Supplying this path
     # makes setup self-contained and avoids requiring SMB/WinRM to be ready.
     [string]$PayloadDir = "",
@@ -194,6 +196,7 @@ $WootcKargs = "wootc.bootloader=$Bootloader"
 if ($ComposeFs) { $WootcKargs += " wootc.composefs=1" }
 if ($Filesystem -ne "auto") { $WootcKargs += " wootc.filesystem=$Filesystem" }
 if ($MokEnroll) { $WootcKargs += " wootc.mok=enroll" }
+if ($Stage1Sha256) { $WootcKargs += " wootc.stage1_sha256=$Stage1Sha256" }
 # The deployer-side fault. Without it the matrix's deploy-failure cell was
 # refused by the ValidateSet above before any setup ran (run 48867596147).
 if ($FaultInject -eq "deploy-failure") { $WootcKargs += " wootc.fault=deploy-failure" }
@@ -460,6 +463,9 @@ Copy-Item $deployerVmlinuz "$installDir\deployer-vmlinuz" -Force
 
 Write-Host "[wootc] Copying deployer initramfs..."
 Copy-Item $deployerInitramfs "$installDir\deployer-initramfs.img" -Force
+if ($Stage1Sha256) {
+    Copy-Item "$payloadRoot\stage1-initramfs.img" "$installDir\stage1-initramfs.img" -Force
+}
 if ($payloadRoot -and (Test-Path "$payloadRoot\e2e-phase3")) {
     Copy-Item "$payloadRoot\e2e-phase3" "$installDir\e2e-phase3" -Force
 }
@@ -509,7 +515,7 @@ if ($FaultInject -eq "image-pull") {
 # /host/Users/<name> into the home of the MATCHING Linux account). Without a
 # vault the deployer creates no user at all and the whole data-persistence
 # chain is untestable. Password is "wootc-e2e" as a precomputed $6$ SHA-512
-# hash (test-only credential; the deployer shreds vault.json before install).
+# hash (test-only credential; the deployer shreds vault.json after install).
 Write-Host "[wootc] Writing credential vault (user: wootc)..."
 $vaultJson = @"
 {
@@ -822,7 +828,9 @@ $armedObj = @{
     exeHash          = $exeHash
 }
 $armedJson = $armedObj | ConvertTo-Json -Depth 4
-Set-Content -Force -Path "$installDir\armed.json" -Value $armedJson -Encoding UTF8
+# No byte-order mark: PowerShell 5.1's -Encoding UTF8 adds one, the engine's JSON
+# reader rejects it, and the startup check then writes no verdict (#223).
+[System.IO.File]::WriteAllText("$installDir\armed.json", $armedJson, (New-Object System.Text.UTF8Encoding $false))
 
 if (Test-Path $exeCopy) {
     try {

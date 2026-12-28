@@ -264,6 +264,12 @@ def make_entry(item: dict, probe: dict, catalog: dict) -> dict:
     # README.md "Disk size": only when the probe read every layer.
     if isinstance(probe.get("minDiskGiB"), int) and probe["minDiskGiB"] >= 20:
         offer["minDiskGiB"] = probe["minDiskGiB"]
+    platforms = {PLATFORM: offer}
+    # The Linux app moves a computer to the same image, and `bootc-rebase scan`
+    # checks the host first. A composefs image also needs a signer that
+    # image_signature.rs accepts, and a listing cannot add one.
+    if probe["backend"] == "ostree":
+        platforms["linux"] = {"imageRef": item["ref"]}
     entry = {
         "id": ident,
         "name": entry_name(item, {e["name"] for e in entries}),
@@ -274,7 +280,7 @@ def make_entry(item: dict, probe: dict, catalog: dict) -> dict:
         "desktopName": item["desktopName"] or item["desktop"],
         "family": family(item["base"]),
         "backend": probe["backend"],
-        "platforms": {PLATFORM: offer},
+        "platforms": platforms,
     }
     entry.update(listing_branding(item))
     return entry

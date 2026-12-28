@@ -1,7 +1,7 @@
 # Filesystem Support: btrfs vs XFS
 
 This document explains how the tool supports two root filesystems:
-btrfs (Bluefin stable) and XFS (Bluefin LTS). It describes where the two
+btrfs (Bluefin Classic) and XFS (Bluefin LTS). It describes where the two
 paths diverge.
 
 ## Background: what composefs needs
@@ -19,7 +19,7 @@ a Merkle-tree hash over file contents to detect corruption.
 | ext4       | ✅ yes    | ❌ no              |
 | XFS        | ❌ no     | ✅ yes (on some)   |
 
-Bluefin **stable** (Fedora-based) ships btrfs by default.  
+Bluefin **Classic** (Fedora-based) ships btrfs by default.  
 Bluefin **LTS** (CentOS Stream 10-based) ships XFS by default.
 
 ---
@@ -33,7 +33,7 @@ fs-verity descriptor. It makes storage corruption fail during migration.
 A failure stops migration before it stages a boot entry. The check does not
 wait for first boot.
 
-## btrfs path (Bluefin stable → Dakota stable)
+## btrfs path (Bluefin Classic → Bluefin)
 
 The standard path needs no workarounds.
 
@@ -70,13 +70,13 @@ subvolume. The tool copies `/var` data into `/sysroot/state/os/default/var`
 (the composefs state path) with `copy_dir_all_with_xattrs`. The composefs
 initramfs bind-mounts this path at `/var` after the switch root to preserve user data.
 
-A non-gating `OstreeDeploy` cell (Bluefin → openSUSE) tests the cross-family
+A non-gating `OstreeDeploy` cell (Bluefin Classic → openSUSE) tests the cross-family
 `/etc` policy. After finalization, it also tests the ownership remap of the
 shared `/var`.
 
 ---
 
-## XFS path (Bluefin LTS → Dakota stable)
+## XFS path (Bluefin LTS → Bluefin)
 
 XFS lacks fs-verity support, so the tool uses a workaround before it seals
 composefs objects. Also, Bluefin LTS uses LVM for the root volume, which needs
@@ -121,7 +121,7 @@ where `ioctl(FS_IOC_ENABLE_VERITY)` succeeds.
 
 ### Phase 5 — LVM initrd rebuild
 
-Bluefin LTS installs root on LVM (`/dev/mapper/<vg>-<lv>`). The Dakota initrd
+Bluefin LTS installs root on LVM (`/dev/mapper/<vg>-<lv>`). The Bluefin initrd
 from the OCI registry has no LVM modules. It cannot activate the volume group
 at boot and enters an emergency shell.
 
@@ -132,8 +132,8 @@ at boot and enters an emergency shell.
 
 2. **`rebuild_initrd_with_lvm_if_needed(kver, mount_path, initrd_dst)`**:
    - Locates `dracut` on the host (`/usr/bin/dracut` or `/usr/sbin/dracut`).
-     Bluefin LTS ships dracut; Bluefin stable does not need this step.
-   - The Dakota kernel modules are available at
+     Bluefin LTS ships dracut; Bluefin Classic does not need this step.
+   - The kernel modules of the target image are available at
      `<composefs_mount>/usr/lib/modules/<kver>/` through the composefs overlay mount.
    - Creates a temporary symlink: `/lib/modules/<kver>` → composefs mount path.
      On Fedora and CentOS, `/lib` links to `/usr/lib`.

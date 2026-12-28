@@ -76,6 +76,40 @@ func TestCheckImage(t *testing.T) {
 	}
 }
 
+// Without a signer flag, the repository with the image's own name must have
+// signed it: the default is a check, never a way around one.
+func TestCustomImageDefaultSigner(t *testing.T) {
+	seen := fakeEngine(t)
+	ca, reg, d := fakeCustomRegistry(t)
+	dir := t.TempDir()
+	build := []string{"build", "--image", customRef, "--out", filepath.Join(dir, "custom.iso"), "--workdir", dir, "--base-url", offline}
+	refused := func(reason string) {
+		t.Helper()
+		for _, args := range [][]string{{"check-image", "--image", customRef}, build} {
+			code, evs := call(t, args...)
+			if e := last(evs); code != protocol.ExitFailure || e["kind"] != "signature" || e["reason"] != reason || e["signedBy"] != imagesigtest.Repo {
+				t.Fatalf("%s, want %s: %d %v", args[0], reason, code, evs)
+			}
+		}
+		if _, err := os.Stat(seen); !os.IsNotExist(err) {
+			t.Fatalf("an image refused as %s reached the engine", reason)
+		}
+	}
+
+	refused("unsigned")
+	reg.Attach(d, ca.Signature(t, imagesigtest.CertFor("someone/else"), d))
+	refused("other-signer")
+
+	reg.Attach(d, ca.Signature(t, imagesigtest.GoodCert(), d))
+	code, evs := call(t, "check-image", "--image", customRef)
+	if e := last(evs); code != 0 || e["event"] != "signature" || e["signedBy"] != imagesigtest.Repo || e["branch"] != "main" || e["platformDigest"] != d {
+		t.Fatalf("signed: %d %v", code, evs)
+	}
+	if code, evs = call(t, build...); code != 0 || last(evs)["event"] != "done" {
+		t.Fatalf("signed build: %d %v", code, evs)
+	}
+}
+
 // A fault in the helper's own check is an engine error, not a wrong signer.
 func TestCheckImageSetupFault(t *testing.T) {
 	ca, reg, d := fakeCustomRegistry(t)
@@ -95,11 +129,13 @@ func TestCheckImageSetupFault(t *testing.T) {
 func TestCustomImageUsageErrors(t *testing.T) {
 	for _, args := range [][]string{
 		{"check-image"},
-		{"check-image", "--image", customRef},
 		{"check-image", "--signed-by", "a/b"},
+		// Only ghcr.io/owner/name has a default signer.
+		{"check-image", "--image", "quay.io/" + imagesigtest.Repo + ":latest"},
+		{"check-image", "--image", "ghcr.io/" + imagesigtest.Repo + "/nested:latest"},
+		{"build", "--image", "quay.io/" + imagesigtest.Repo + ":latest", "--out", "x.iso"},
 		{"check-image", "--image", "docker.io/library/fedora:43", "--signed-by", "a/b"},
 		{"check-image", "--image", customRef, "--signed-by", "not a repo"},
-		{"build", "--image", customRef, "--out", "x.iso"},
 		{"build", "--signed-by", "a/b", "--target", "x", "--out", "x.iso"},
 		{"build", "--image", customRef, "--signed-by", "a/b", "--target", "x", "--out", "x.iso"},
 		{"build", "--image", customRef, "--signed-by", "a/b"},

@@ -52,6 +52,7 @@ env:
 jobs:
   payload:
     runs-on: ubuntu-26.04-arm
+    # p95 unknown: no completed run of this job 2026-11-22..2026-12-22.
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7.0.1

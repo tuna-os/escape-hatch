@@ -87,21 +87,38 @@ func TestTunaOSSnapshotProvenance(t *testing.T) {
 	}
 }
 
-// The TunaOS brand shows only green entries of the shared catalog, unchanged.
-// catalog_sync.py --check proves each one also has an install run.
-func TestTunaOSBrandCatalogShowsOnlyGreenSharedImages(t *testing.T) {
+// The TunaOS brand lists entries of the shared catalog unchanged, the
+// experimental ones after the green ones, so "Show experimental" (#313) has
+// something to show (#605). catalog_sync.py --check proves each green TunaOS
+// one also has an install run.
+func TestTunaOSBrandCatalogListsSharedImagesGreenFirst(t *testing.T) {
 	brand, err := catalogForBrand(brandFS, "tunaos")
-	if err != nil || len(brand) == 0 {
-		t.Fatalf("TunaOS brand catalog: %v (%d images)", err, len(brand))
+	if err != nil {
+		t.Fatalf("TunaOS brand catalog: %v", err)
 	}
 	shared := map[string]Image{}
 	for _, image := range embeddedCatalog {
 		shared[image.ID] = image
 	}
+	green, experimental := 0, 0
 	for _, image := range brand {
-		if image.Status != "green" || !reflect.DeepEqual(image, shared[image.ID]) {
-			t.Errorf("TunaOS brand offers %q that is not a green shared entry: %+v", image.ID, image)
+		if !reflect.DeepEqual(image, shared[image.ID]) {
+			t.Errorf("TunaOS brand offers %q that is not a shared entry: %+v", image.ID, image)
 		}
+		switch image.Status {
+		case "green":
+			green++
+			if experimental != 0 {
+				t.Errorf("tested image %q is listed after an experimental one", image.ID)
+			}
+		case "experimental":
+			experimental++
+		default:
+			t.Errorf("%q has status %q", image.ID, image.Status)
+		}
+	}
+	if green == 0 || experimental == 0 {
+		t.Fatalf("TunaOS brand lists %d green and %d experimental images", green, experimental)
 	}
 }
 

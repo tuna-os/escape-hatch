@@ -78,6 +78,7 @@ type BootObservation struct {
 	LifecyclePresent bool           `json:"lifecyclePresent"`
 	Lifecycle        LifecycleState `json:"lifecycle"`
 	DeployerStarted  bool           `json:"deployerStarted"`
+	VaultMissing     bool           `json:"vaultMissing,omitempty"` // install\vault.json, which a new deployer run needs
 }
 
 // BootRepairReport is what the user (GUI or `recover --inspect`) sees.
@@ -116,7 +117,8 @@ var bcdHeaderUnderline = regexp.MustCompile(`^-+$`)
 
 // parseBCDEntries splits a bcdedit /enum dump into objects. Each object
 // starts with a title line followed by a dashed underline; values that span
-// several lines (displayorder, bootsequence) continue on indented lines.
+// several lines (displayorder, bootsequence) continue on indented lines. The
+// identifier is stored under "identifier" in every Windows language.
 func parseBCDEntries(out string) []bcdEntry {
 	var entries []bcdEntry
 	var cur *bcdEntry
@@ -146,15 +148,20 @@ func parseBCDEntries(out string) []bcdEntry {
 			}
 			continue
 		}
+		if len(cur.Fields) == 0 {
+			if id := bcdIdentifier(trimmed); id != "" {
+				cur.ID = strings.ToLower(id)
+				cur.Fields["identifier"] = []string{id}
+				lastKey = "identifier"
+				continue
+			}
+		}
 		parts := strings.Fields(trimmed)
 		key := strings.ToLower(parts[0])
 		val := strings.TrimSpace(strings.TrimPrefix(trimmed, parts[0]))
 		cur.Fields[key] = append(cur.Fields[key], val)
 		lastKey = key
-		switch key {
-		case "identifier":
-			cur.ID = strings.ToLower(val)
-		case "description":
+		if key == "description" {
 			cur.Description = val
 		}
 	}
@@ -347,17 +354,19 @@ func planBootRepair(obs BootObservation) BootRepairReport {
 	needsRestore := len(r.BootSequence) > 0 || wootcInOrder || winIdx < 0
 	r.CanRestoreWindows = bcdTrusted && needsRestore && !foreignNext
 
-	healthyOrDeployed := obs.Lifecycle.State == StateHealthy || obs.Lifecycle.State == StateDeployed
+	healthyOrDeployed := installFinished(obs.Lifecycle)
 	switch {
 	case !obs.ArmedPresent:
 		r.Refusals = append(r.Refusals, "repair needs the install record (armed.json); without it the boot chain cannot be attributed to an install — use Remove or reinstall")
 	case healthyOrDeployed:
 		r.Refusals = append(r.Refusals, fmt.Sprintf("the install reached %q; re-staging the installer would overwrite the installed system's boot files", obs.Lifecycle.State))
+	case obs.VaultMissing:
+		r.Refusals = append(r.Refusals, "repair starts the Linux installer again, and the account details it needs (vault.json) are no longer on this PC; remove the installation, then install again")
 	case !espOK:
 		r.Refusals = append(r.Refusals, "repair re-stages ESP files, and the ESP cannot be verified")
 	}
 	r.CanRepairBoot = bcdTrusted && r.Ownership != OwnershipUncertain && !foreignNext &&
-		obs.ArmedPresent && !healthyOrDeployed && espOK && obs.ArmedErr == ""
+		obs.ArmedPresent && !healthyOrDeployed && !obs.VaultMissing && espOK && obs.ArmedErr == ""
 
 	switch {
 	case r.CanRestoreWindows:
@@ -471,6 +480,7 @@ func observeLocalState(obs *BootObservation) {
 	obs.Lifecycle, obs.LifecyclePresent = readState()
 	_, err := os.Stat(deployerStartedPath())
 	obs.DeployerStarted = err == nil
+	obs.VaultMissing = vaultMissingIn(wootcDir())
 }
 
 // observeESP fills the ESP fields from a mounted ESP root.

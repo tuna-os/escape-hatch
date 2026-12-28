@@ -50,9 +50,11 @@ shim.
 
 - `tunaos-media-write-medium[.exe]` — tacklebox's full CLI, which carries the
   `write-medium` subcommand the helper's `medium` step drives. It is built
-  from a checkout at the same pin: `go run ./cmd/build-engine -pkg
-  ./cmd/tacklebox -mod <tacklebox checkout> -shim=false -o
-  DIR/tunaos-media-write-medium`. The pinned module in the module cache
+  from a git checkout at the same pin: `go run ./cmd/build-engine -pkg
+  ./cmd/tacklebox -o DIR/tunaos-media-write-medium`. `build-engine` makes the
+  checkout; `-mod DIR` names an existing one. For Windows it builds only the
+  files that `write-medium` needs, because the other commands use Linux
+  system calls. The pinned module in the module cache
   cannot build it (macos/scripts/build-media-helper.sh says why). The pin
   must carry the signer checks of tuna-os/tacklebox#556, which `medium`
   passes.
@@ -126,12 +128,21 @@ darwin/amd64, windows/amd64, linux/amd64 and linux/arm64 as
   signature from that GitHub repository. The signature is keyless from a
   workflow on the main branch, or on the branch that `@BRANCH` names. Or
   it is made with the cosign key in the repository, from
-  `--signed-by-key OWNER/REPO@BRANCH:PATH --key-sha256 HEX`. Then the
+  `--signed-by-key OWNER/REPO@BRANCH:PATH --key-sha256 HEX`. Without these
+  flags, `ghcr.io/OWNER/REPO` must be signed by `OWNER/REPO`. Then the
   helper builds the digest that it checked (`internal/imagesig`,
   `PROTOCOL.md` item 7, tuna-os/escape-hatch#212 and #236). TunaOS did not
   build or qualify such an image; the signature says only who did.
   `check-image` does the check alone. CI job `custom-image-ghcr` runs it
-  against real images on ghcr.io and quay.io.
+  against real images on ghcr.io and quay.io. CI job `custom-image-smoke`
+  uses `build`. It checks that a wrong signer and an unsigned image are
+  refused with nothing written. Then it builds a real ISO from
+  `ghcr.io/hanthor/bst-template-test`, writes it to a file-backed device and
+  verifies it. It runs only when someone starts the `media-writer-helper`
+  workflow (`helper.yml`) by hand with `custom_image_smoke` on.
+  It passed in run 51195327544 on 2026-12-22: the wrong signer and the
+  unsigned image were refused with nothing written, then the ISO was built,
+  written to the file-backed device and verified.
 
 - **Bootables listings.** `check-image --bootables OWNER/ID` and
   `build --bootables OWNER/ID` take the image and its signer from the
@@ -139,6 +150,13 @@ darwin/amd64, windows/amd64, linux/amd64 and linux/arm64 as
   uses the catalog only when the `publish.yml` workflow of tuna-os/bootables
   on main signed it. Then it checks the image signature as for `--image`
   (`internal/bootables`, `PROTOCOL.md` item 8, tuna-os/escape-hatch#226).
+
+- **Other image-based systems.** `systems` and `system --id ID` read the
+  systems of the Bootables catalog that are not bootc images, from the same
+  signed catalog. `system --out PATH` downloads the project's own USB
+  installer and compares it with the project's checksum
+  (`internal/installer`, `PROTOCOL.md` item 9). A checksum is weaker than an
+  image signature; item 9 says how.
 
 ## How the helper writes
 

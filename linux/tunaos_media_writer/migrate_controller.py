@@ -6,19 +6,23 @@ results into MigrateFlow. The window only calls the public methods here.
   without bootc fails both without a password prompt. A host with no booted
   deployment then asks `bootc-rebase rebase --target-image IMAGE
   --plan-json` (unprivileged, offline) whether it is a package host.
-- check: `bootc-rebase scan IMAGE` (a package host: `rebase --target-image
-  IMAGE --dry-run`, its readiness report) and `bootc-rebase rebase
-  --target-image IMAGE --plan`, unprivileged, side by side.
+  The NVIDIA graphics cards come from /sys, without a command.
+- check: `bootc-rebase scan --json IMAGE` (a package host: `rebase
+  --target-image IMAGE --dry-run`, its readiness report) and `bootc-rebase
+  rebase --target-image IMAGE --plan`, unprivileged, side by side.
 - migrate: `pkexec bootc-rebase rebase --target-image IMAGE`, output
-  streamed line by line. A package host adds `--accept-cross-base`: no
-  installed package moves over on that route, so a different family (Ubuntu
-  to Fedora) loses nothing more, and the review says so.
+  streamed line by line, with the flags that the review settled
+  (MigrateFlow.move_flags).
+- The plan and the move name the backend of the picked system
+  (`--target-backend`). The tool cannot tell it from the image: without the
+  flag it turns every bootc host into a composefs one.
 - reboot: `systemctl reboot`.
 - way back: on a booted bootc system, `bootc-rebase status` (unprivileged:
   it reads report files) says whether a package host switched to it and
   left a "Previous system". Going back runs `pkexec bootc-rebase undo
   --reboot`, which makes that entry the default and restarts. Removing it
-  runs `pkexec bootc-rebase commit --apply --yes`.
+  runs `pkexec bootc-rebase commit --apply --yes`. After a change from
+  ostree to composefs, going back runs `rollback --reboot` instead.
 """
 
 from __future__ import annotations
@@ -41,13 +45,17 @@ from .migrate import (
     PlanResult,
     ScanResult,
     booted_image,
+    failure_reason,
     last_line,
     load_offers,
+    nvidia_gpus,
     package_source,
     parse_package_readiness,
     parse_scan,
     parse_way_back,
     plan_implemented,
+    plan_route,
+    scan_progress,
 )
 
 
@@ -70,14 +78,20 @@ class MigrateController:
         self._job: LineProcess | None = None
 
     # -- plumbing ----------------------------------------------------
-    def _run(self, argv: list[str], on_exit: Callable[[int, list[str], list[str]], None]) -> LineProcess | None:
-        """Start argv; on_exit(code, stdout lines, stderr lines). Returns
-        None (and logs why) when it could not be started."""
+    def _run(self, argv: list[str], on_exit: Callable[[int, list[str], list[str]], None],
+             on_progress: Callable[[int], None] | None = None) -> LineProcess | None:
+        """Start argv; on_exit(code, stdout lines, stderr lines).
+        on_progress(percent) runs for each scan progress line. Returns None
+        (and logs why) when it could not be started."""
         out: list[str] = []
         err: list[str] = []
 
         def on_line(stream: str, line: str) -> None:
-            (out if stream == "stdout" else err).append(line)
+            percent = scan_progress(line) if stream == "stderr" else None
+            if percent is None:
+                (out if stream == "stdout" else err).append(line)
+            elif on_progress is not None:
+                on_progress(percent)
 
         def exited(code: int) -> None:
             self.details.extend(proc.log)
@@ -94,8 +108,18 @@ class MigrateController:
     def _rebase(self, *args: str) -> list[str]:
         return [self.host.rebase_binary(), *args]
 
-    def _package_flags(self) -> tuple[str, ...]:
-        return ("--accept-cross-base",) if self.flow.host_kind is HostKind.PACKAGE else ()
+    def _target(self, offer: Offer) -> tuple[str, ...]:
+        """`rebase` with the image of this offer and the backend it needs."""
+        backend = ("--target-backend", offer.backend) if offer.backend else ()
+        return ("rebase", "--target-image", self.flow.effective_image_ref(offer), *backend)
+
+    # -- link --------------------------------------------------------
+    def open_link(self, image: str, switch: str) -> None:
+        """A migrate link: leave the pages of another system, so that the
+        list shows with the linked system marked."""
+        while self.flow.step in (MigrateStep.CHECKING, MigrateStep.REVIEW, MigrateStep.CONFIRM, MigrateStep.FAILED):
+            self.back()
+        self.flow.set_link(image, switch)
 
     # -- probe -------------------------------------------------------
     def enter(self) -> None:
@@ -149,7 +173,7 @@ class MigrateController:
 
         def on_exit(code: int, out: list[str], _err: list[str]) -> None:
             if code == 0 and package_source("\n".join(out)):
-                self.flow.probed(None, offers, package_host=True)
+                self.flow.probed(None, offers, package_host=True, nvidia_gpus=self._nvidia_gpus())
             else:
                 self._finish_probe(None)
 
@@ -158,8 +182,8 @@ class MigrateController:
             self._finish_probe(None)
 
     def _probe_way_back(self, booted: str) -> None:
-        """A booted bootc system: did a package host switch to it and keep
-        a "Previous system"? Any failure means no way back is offered."""
+        """A booted bootc system: did a move keep the old system beside it?
+        Any failure means no way back is offered."""
 
         def on_exit(code: int, out: list[str], _err: list[str]) -> None:
             self._finish_probe(booted, way_back=parse_way_back("\n".join(out)) if code == 0 else None)
@@ -169,7 +193,11 @@ class MigrateController:
 
     def _finish_probe(self, booted: str | None, denied: bool = False, way_back=None) -> None:
         offers = self._load_offers() if booted is not None else []
-        self.flow.probed(booted, offers, permission_denied=denied, way_back=way_back)
+        self.flow.probed(booted, offers, permission_denied=denied, way_back=way_back,
+                         nvidia_gpus=self._nvidia_gpus())
+
+    def _nvidia_gpus(self) -> tuple[int, ...]:
+        return nvidia_gpus(self.host.pci_devices)
 
     # -- check -------------------------------------------------------
     def select(self, offer: Offer) -> None:
@@ -204,16 +232,20 @@ class MigrateController:
             elif not plan_implemented(text):
                 self.flow.planned(PlanResult(text, False, strings.MIGRATE_ROUTE_NOT_READY))
             else:
-                self.flow.planned(PlanResult(text, True))
+                self.flow.planned(PlanResult(text, True, route=plan_route(text)))
+
+        def progressed(percent: int) -> None:
+            if current():
+                self.flow.scan_progressed(percent)
 
         self._checks = []
-        check = (("rebase", "--target-image", self.flow.effective_image_ref(offer), "--dry-run", *self._package_flags())
-                 if package else ("scan", self.flow.effective_image_ref(offer)))
+        check = ((*self._target(offer), "--dry-run", *self.flow.move_flags) if package
+                 else ("scan", "--json", self.flow.effective_image_ref(offer)))
         for args, done in (
             (check, scanned),
-            (("rebase", "--target-image", self.flow.effective_image_ref(offer), "--plan"), planned),
+            ((*self._target(offer), "--plan"), planned),
         ):
-            proc = self._run(self.host.argv(self._rebase(*args)), done)
+            proc = self._run(self.host.argv(self._rebase(*args)), done, progressed)
             if proc is None:
                 if not current():
                     return
@@ -260,10 +292,9 @@ class MigrateController:
             elif code == PKEXEC_DISMISSED:
                 self.flow.finished(False, last_line(stderr), Failure.PERMISSION)
             else:
-                self.flow.finished(False, last_line(stderr))
+                self.flow.finished(False, failure_reason(stderr))
 
-        argv = self.host.argv(self._rebase("rebase", "--target-image", self.flow.effective_image_ref(offer),
-                                           *self._package_flags()), privileged=True)
+        argv = self.host.argv(self._rebase(*self._target(offer), *self.flow.move_flags), privileged=True)
         proc = LineProcess(argv, on_exit, on_line, null_stdin=True)
         try:
             proc.start()
@@ -275,8 +306,10 @@ class MigrateController:
 
     # -- way back ----------------------------------------------------
     def go_back(self) -> None:
-        """Make "Previous system" the default and restart into it."""
+        """Make the previous system the default and restart into it."""
         self.flow.go_back_started()
+        way_back = self.flow.way_back_to
+        failed = strings.MIGRATE_GO_BACK_FAILED if way_back.command == "undo" else strings.MIGRATE_ROLLBACK_FAILED
 
         def on_exit(code: int, _out: list[str], err: list[str]) -> None:
             if code == 0:
@@ -284,10 +317,10 @@ class MigrateController:
             if _denied(code, err):
                 self.flow.go_back_failed(strings.MIGRATE_GO_BACK_PERMISSION)
             else:
-                self.flow.go_back_failed(strings.MIGRATE_GO_BACK_FAILED)
+                self.flow.go_back_failed(failed)
 
-        if self._run(self.host.argv(self._rebase("undo", "--reboot"), privileged=True), on_exit) is None:
-            self.flow.go_back_failed(strings.MIGRATE_GO_BACK_FAILED)
+        if self._run(self.host.argv(self._rebase(way_back.command, "--reboot"), privileged=True), on_exit) is None:
+            self.flow.go_back_failed(failed)
 
     def remove_previous(self) -> None:
         """Delete the previous system for good."""

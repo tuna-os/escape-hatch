@@ -46,6 +46,13 @@ The app checks your PC at startup. Its current requirements include:
 
   VM preparation has a separate conservative gate: 88 GiB of free space on the
   host. See [managed VM](managed-vm.md).
+- **Enough free space on the EFI system partition.** The files that start Linux
+  go there. Some images, such as Bluefin (`dakota`), need about 285 MiB, and many
+  PCs have a partition of only 100 to 200 MiB. For these images the app compares
+  the two sizes after the image download. If the files do not fit, it stops
+  before it changes the startup files or the boot entry, and it tells you the
+  space that is necessary and the space that is available. Then choose another
+  image. For other images, the app checks only the files of the installer.
 - **Secure Boot can remain on.** The installer checks whether your firmware trusts its Microsoft-signed loader before it changes boot configuration.
   It stops if it cannot confirm that trust.
 - **BitLocker off for the alpha install path.** The released alpha refuses an encrypted Windows drive.
@@ -61,6 +68,36 @@ disk or boot changes. A proven lack of an important PCI driver can stop the plan
 This refusal needs complete inventories from Windows and from one target kernel.
 Nouveau-only graphics or firmware-framebuffer support gives a warning, not a
 promise of an accelerated desktop.
+
+On a PC with an NVIDIA card, Bluefin, Bluefin Classic, Aurora, Bazzite and Ohio
+images that do not fit the card give a warning. The warning names a better image
+only when you can choose that image in this installer.
+
+Bluefin (NVIDIA) and Ohio (NVIDIA) have a known limit. With Secure Boot on,
+the installed system starts with the installer's kernel, not the kernel of the
+image. After "Replace Windows", it starts with the installer's kernel too, also
+with Secure Boot off. The NVIDIA driver in the image is built for the image's
+kernel, so it may not load. The installer shows a warning for these images on a PC with an NVIDIA card, and it
+does not recommend them. Bluefin Classic, Aurora and Bazzite do not have this
+limit.
+
+If Secure Boot is already off, the boot menu has one more entry for these
+systems: "(own kernel, experimental)". It starts the image's own kernel. It is
+the default, but not after "Replace Windows". If Linux stops early in a start
+with it, the next start uses the installer's kernel. If the screen stays still, turn the PC off and start it
+again.
+
+This does not catch every failure. A start can count as good although the screen
+is black or the desktop hangs. Then the next start uses the image's own kernel
+again. In that case, choose the entry without "(own kernel, experimental)" in the
+boot menu. The menu waits 5 seconds. Choose that entry at every start.
+
+The own-kernel entry is missing if the EFI partition has too little space. This
+entry is experimental. It started the image's own kernel in a test VM with
+Secure Boot off, also as the automatic start. The fallback has not run in a
+test. No one has tested it on an NVIDIA PC, so we do not know if the
+NVIDIA driver works with it. Do not turn off Secure Boot for this
+entry.
 
 Missing declared firmware also warns: Windows cannot establish which Linux
 firmware variant the device uses. USB PnP identifiers do not supply a complete
@@ -120,6 +157,10 @@ screenshots need their own retained evidence.*
 
 Restart when you are ready. The one-time boot starts the deployer.
 Windows remains the default after that entry expires.
+If the install fails, the app names the step that stopped and what it changed outside the installation folder.
+The step list marks that step with ✖.
+**Back** returns to the review page, where you can check the plan again.
+If a cancel does not finish, the install may still run. The page then keeps **Cancel** and shows no **Back** until the install stops.
 A failed install can need recovery or cleanup. A one-time entry does not guarantee every failure returns safely.
 
 <a id="3-first-boot-into-linux-phase-2"></a>
@@ -157,6 +198,72 @@ The helpers cover these categories:
 - **Steam:** your Windows games play in place, without another download.
   Open Steam on Linux once. Then add each Windows library in Steam
   **Settings → Storage → Add Library**. The migration chooser shows this step.
+- **Other games:** open **Your Games** to see the games from Epic, GOG, Amazon
+  and other launchers that were found on your Windows drive. It shows which ones
+  can move to Linux, and why the others cannot. A game that needs no store
+  sign-in, and an Epic or Amazon game, has a **Prepare** button when it can
+  move. You prepare one game at a time. Linux asks
+  for an administrator password, copies the saves of that game, and makes a
+  folder where the game can write. For a game that is not from Epic or Amazon,
+  the window then shows the program, the prefix folder and the start arguments.
+  Add the game in Heroic by hand with these values. If the window says that
+  Heroic needs access to the prepared games,
+  select **Allow Access**. Then close Heroic and open it again. Heroic can then
+  read and change the prepared games and their saves, in
+  `~/.local/share/wootc/games` only. To take the access back, use Flatseal or run
+  `flatpak override --user --nofilesystem=~/.local/share/wootc/games com.heroicgameslauncher.hgl`.
+  For an Epic or Amazon game, first select **Open Heroic** and sign in to that
+  store. Then select **Prepare**, and then **Import**. Set the prefix folder that
+  the window shows as the Wine prefix of the game in Heroic. The Epic and Amazon
+  imports are unproven with a real account.
+  A GOG game needs no sign-in. If you want updates and cloud saves from GOG,
+  select **Open Heroic** in the **GOG** group and sign in there. You can then use
+  Heroic's **Import Game** instead of adding the game by hand: follow the steps
+  that the window shows below the prepared game. Use one of the two ways, not
+  both. The GOG sign-in, the import and the Heroic menu names are unproven.
+  For EA, Ubisoft Connect, Battle.net and Rockstar games, the window shows a
+  list of steps below the game. You set up that launcher in Lutris and sign in
+  there. Use of the files on your Windows drive by these launchers is unproven,
+  and the app cannot prepare these games yet. If you do not want to download a
+  game again, you can wait. Never point a launcher at the Windows drive. The
+  steps were not seen in the window on a real installed system.
+  The window itself never signs in to a store. These parts are unproven:
+  the window and the password prompt on a real installed system, **Allow Access**
+  with the real Heroic Flatpak (it was tested only with a stub), and the start of
+  a real game.
+  Nothing is prepared automatically. Prepared games are mounted again at each
+  Linux start. You cannot remove Windows until each prepared game is copied to
+  Linux. The Windows game folder is not changed. To copy the games, close
+  the games and launchers, open **Your Games** and select **Copy to Linux**.
+  Each user with prepared games must do this after signing in.
+  **Copy to Linux** cannot copy every game, and a game that was reset has no
+  button. For a game that Windows changed after you prepared it, or a game with
+  a damaged record, close the game and run these commands. Run them only if the
+  game is still installed in Windows and can run on Linux. If not, install it
+  again in Windows, or delete its folder to give it up.
+  `sudo wootc-games-overlay umount <user>`, then
+  `sudo wootc-games-overlay fresh <user> <game-id>`, then
+  `sudo wootc-games-overlay prepare <user> <game-id>`. Then select
+  **Copy to Linux**. Always give the game-id to `prepare`. Without it, `prepare`
+  also prepares every other game that can move, and each one must then be
+  copied. The
+  game-id is the name of the game's folder in `~/.local/share/wootc/games`. For
+  a game that you already reset, run only the `prepare` command. The reset does
+  not use the changes that Linux made to the game. It keeps them in folders
+  with `.old-` in the name. The button and these steps are unproven on a real
+  installed system.
+- **Games with Easy Anti-Cheat on Bazzite:** some games, for example Fortnite,
+  need kernel settings that Bazzite does not turn on by default. If
+  `ujust check-anticheat` says **Kexec disabled** or **Kernel lockdown integrity
+  mode** failed, keep Secure Boot on. Run `ujust check-anticheat --set-kargs`,
+  answer `y`, and restart into Bazzite. Then run `ujust check-anticheat` again.
+  These settings turn off hibernation and block some undervolting and fan
+  control tools. `ujust check-anticheat --unset-kargs` and a restart undo them.
+  We tested this step on Bazzite installed by Escape Hatch, in a virtual
+  machine with Secure Boot on: all 10 checks passed after the restart (test run
+  51605902372). We have not tested it on a physical PC, or compared it with a
+  Bazzite installed the usual way. On your PC, other checks can still fail, and
+  a passed check does not prove that a game runs.
 - **Office:** the helper copies your selected styles, dictionaries, and preferences for LibreOffice.
 - **Apps:** the Windows installer lists your Windows programs that have a
   Linux Flatpak. The installer installs the apps that you keep selected
@@ -271,6 +378,8 @@ states. Current source can prepare a persistent VM disk with a selected Linux
 account, then stop/start that disk through the managed QEMU/WHPX runtime.
 It does not yet establish the complete desktop journey for consumers:
 `desktopReady` remains false without independent guest evidence.
+The app hides this path. To test it, start the app with the environment
+variable `WOOTC_EXPERIMENTAL_VM=1`.
 
 Use only a matching signed runtime and an explicitly admitted image.
 See [managed VM requirements and lifecycle](managed-vm.md) before you try it.
@@ -311,7 +420,12 @@ A partition change needs a separate safety review; it does not have the same sco
 **Your BitLocker recovery key.** Linux uses your recovery key to open the Windows drive on each start.
 It needs the key to show your Windows folders until you convert them to Linux folders.
 The installer writes a copy to the installer folder, which only administrators can read.
-The Linux installer moves that copy into the Linux disk and erases the copy on the Windows side.
+The Linux installer puts the key on the Linux disk.
+It erases the copy on the Windows side at the end, when the installation is finished.
+If the installation fails before that, the copy stays, so that **Try again** can use it.
+The copy also stays if it could not be put on the Linux disk, because Linux then reads it from the installer folder.
+In rare cases, such as a power loss at the very end, a copy can stay that Linux does not need.
+When you remove the installation, the app erases any copy that is left.
 
 The TPM path tries to seal the copy to this PC. On a TPM machine, it refuses
 a downgrade to default PCRs. It keeps root-only plaintext for a retry and does
@@ -333,12 +447,13 @@ Linux disk encryption is a separate choice:
 - **TPM auto-unlock:** a planned LUKS/TPM path; current install admission refuses
   `tpm2-luks` until it meets all safety gates. A UI default or option does not
   prove that encryption works.
-- **Passphrase:** Linux disk encryption that needs a password at boot;
+- **Passphrase:** Linux disk encryption that needs a password at boot.
+  It cannot contain a line break, a tab or another control character;
   verify qualification of the selected image/path.
 - **None:** anyone with access to the disk can read its contents.
 
 **One-time MOK enrollment.** Some distributions sign their kernel or drivers with their own key.
-Universal Blue images such as Bazzite, Bluefin and Aurora do, so Secure Boot rejects those drivers until you enroll the key.
+Universal Blue images such as Bazzite, Bluefin Classic and Aurora do, so Secure Boot rejects those drivers until you enroll the key.
 In the list of systems, these images have a note about a blue screen at the first start.
 Choose an image without this note if you do not want this step.
 
@@ -361,7 +476,7 @@ The PC did not enroll the key, so the new system cannot start yet.
 A black screen says so, and after a few seconds Windows starts.
 When the installer opens, click **Continue**, and the blue screen comes back.
 
-**If you miss the blue screen on Bluefin or Aurora.** These systems start anyway, but some drivers wait for the key, for example a virtual camera, an Xbox controller or an NVIDIA graphics card.
+**If you miss the blue screen on Bluefin Classic or Aurora.** These systems start anyway, but some drivers wait for the key, for example a virtual camera, an Xbox controller or an NVIDIA graphics card.
 After you sign in, a message says that one more restart finishes setting up drivers.
 Click **Restart now** in the message, or restart the PC. The blue screen comes back; do the steps above.
 After **Reboot**, Windows starts. Open the installer and click **Restart into** your system.
@@ -435,9 +550,14 @@ A corrupt/unreadable journal or orphaned armed/deployer marker means
 you explicitly choose otherwise.
 
 The Add/Remove registry entry must carry the engine's ownership marker before
-reuse or removal. The engine refuses an unmarked or foreign same-name entry;
-it does not adopt that entry automatically. Do not delete its marker or state
-to bypass refusal.
+reuse or removal. The engine refuses an unmarked or foreign same-name entry
+before it downloads anything. It never adopts or deletes that entry.
+
+An older installer, such as `TunaOS-Installer.exe`, can have left the entry.
+The error message names the full registry key. If you are sure that the key is
+from such an installer, an administrator can delete that one key in Registry
+Editor. Then check the PC again. If you do not know where the key came from,
+keep it and ask for help. Do not edit the values in the key.
 
 An incomplete cleanup can leave files or boot state behind.
 Read any reported errors before you retry.
@@ -455,7 +575,14 @@ Uninstall does not undo work that you made on a graduated native disk.
   The recovery screen shows the boot configuration that wootc reads now.
   **Keep Windows only** removes the wootc entries from the boot order. It keeps the files, so you can try again later.
   **Repair boot** writes the installer boot files again and sets the next restart to the installer.
+  It keeps the disk encryption, computer name and signed-image choices of the install.
+  An install started by an older version did not record these choices. For it, **Repair boot** stops and changes nothing.
+  Use **Keep Windows only**, or remove the installation and start again.
   wootc disables a button when it cannot prove that it owns the boot entries or files.
+  Select **Read installation details** first to make these two buttons available.
+  The button that removes Linux needs no such step. It asks for administrator permission and then for your confirmation.
+  wootc also disables **Try again** and **Repair boot** when the account details for Linux are no longer on the PC.
+  Then remove the installation and install again.
   From a command prompt, `wootc.exe recover --inspect` shows the same report and changes nothing.
   Each check saves its evidence in `C:\wootc\install\repair\`. Attach that folder to a bug report.
 - **An import asks you to sign in:** authenticate again in the destination app.
@@ -505,6 +632,8 @@ Whoever set the PC up has an administrator account.
 Start the app in your own standard account.
 When the app must read or change this PC, Windows will ask for the password of an administrator on this PC (the person who set it up).
 That person types the password, and the app moves your files, not theirs.
+One password covers the check of this PC and the install.
+If you change your choices after the app checked them, Windows asks for the password again.
 Your Windows look, signed-in apps and cloud drive settings are not copied from a standard account.
 If drive C: uses BitLocker, Linux won't be able to open the Windows drive, because this was set up from a standard account.
 The app does not save the BitLocker recovery key for Linux. Linux gets only what the app copies for you during setup.

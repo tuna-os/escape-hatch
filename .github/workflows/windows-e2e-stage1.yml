@@ -1,0 +1,48 @@
+name: E2E small startup stage
+
+# Phase 2 through the small startup stage of ADR 0007 (#715): the hosted KVM
+# Windows VM E2E with Secure Boot on and the normal 512 MiB ESP. The installed
+# Linux must boot through the stage, and Windows must return with a clean
+# volume. See windows/tests/e2e/lib/stage1.sh. Run 51799757566 on main passed,
+# and its records and both captures were opened. PROVEN, for this path only:
+# Linux booted through the stage and Windows returned to its sign-in screen
+# (expired password). Secure Boot True and C: not dirty are recorded, and no
+# capture can show them. The artifact had no ESP grub.cfg.
+# IMPLEMENTED, NOT RUN: after that boot, one byte of the staged initramfs
+# changes and the stage must stop (stage1-changed-file); the stage prints memory
+# samples, which are not a measured peak.
+# NOT RUN: a missing file (unit tests only), peak memory, CPU microcode, Phase 1
+# through the stage, a 200 MiB ESP, uninstall.
+#
+# It runs once a week, and a person or the control plane can dispatch it. The
+# nightly and the release gate do not call it. No secret is used.
+
+on:
+  schedule:
+    - cron: '43 13 * * 5'        # Fridays; a scheduled run has no inputs
+  workflow_dispatch:
+    inputs:
+      image:       { description: bootc composefs image, default: 'ghcr.io/projectbluefin/dakota:stable' }
+      win_version: { description: 'Dockur version (11, 10, 11e, 11l)', default: '11' }
+
+permissions:
+  contents: read
+  packages: read                 # granted through to the reusable e2e-hosted (base-image pull)
+  actions: read                  # e2e-hosted's native jobs list this run's artifacts
+
+concurrency:
+  group: e2e-stage1-${{ github.event.inputs.image || 'default' }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    working-directory: windows
+
+jobs:
+  e2e:
+    uses: $/.github/workflows/windows-e2e-hosted.yml
+    with:
+      image:       ${{ inputs.image || 'ghcr.io/projectbluefin/dakota:stable' }}
+      win_version: ${{ inputs.win_version || '11' }}
+      case_name: stage1
+      stage1: true

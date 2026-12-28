@@ -56,12 +56,15 @@ public sealed partial class MediaWriterView : UserControl
             // in the tooltip and the help text for those who look for them.
             WriterSourceText.Text = model.SelectedImage is null ? "Choose an installer image." : model.SourceCell.Length != 0
                 ? "The app downloads a ready-made installer, checks it, then writes it to the USB stick."
+                : model.SelectedImage.System is { } system
+                ? MediaWriterText.SystemAbout(system)
                 : model.SelectedImage.Bootables is { } listed
                 ? $"{MediaWriterText.BootablesSigner(listed)} The app makes the installer on this PC, then writes it to the USB stick."
                 : "The app makes the installer on this PC, then writes it to the USB stick.";
             string source = model.SelectedImage is null ? "" : model.SourceCell.Length != 0
                 ? $"{model.SourceCell}{(model.SourceDigest.Length != 0 ? $" ({model.SourceDigest})" : "")}"
                 : model.SelectedImage.Bootables is { } pinned ? $"{pinned.Image} ({pinned.Digest})"
+                : model.SelectedImage.System is { } other ? $"{other.File} ({other.From})"
                 : model.SelectedImage.Target.Image;
             ToolTipService.SetToolTip(WriterSourceText, source.Length == 0 ? null : source);
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(WriterSourceText, source);
@@ -70,7 +73,8 @@ public sealed partial class MediaWriterView : UserControl
             WriterDriveStatus.Text = model.ReadingDrives ? "Looking for USB sticks…"
                 : model.Problem.Length != 0 ? model.Problem
                 : model.Drives.Count == 0 ? "No USB stick found. Plug one in, then choose Refresh drives."
-                : model.SelectedDrive is null ? "Choose a USB stick." : "";
+                : model.SelectedDrive is null ? "Choose a USB stick."
+                : model.DriveTooSmall ? MediaWriterText.DriveTooSmall(model.SelectedImage!.System!) : "";
             WriterRefreshDrivesButton.IsEnabled = !model.ReadingDrives;
             WriterContinueButton.IsEnabled = model.CanContinue;
 

@@ -284,7 +284,11 @@ type SupportPolicy struct {
 	BitLockerSupported    bool   `json:"bitlockerSupported"`    // is the FDE path green yet? (#34)
 	CustomImageAllowed    bool   `json:"customImageAllowed"`    // arbitrary OCI ref?
 	ReplaceWindowsOffered bool   `json:"replaceWindowsOffered"` // offer "Replace Windows" (#35)?
-	Reason                string `json:"reason"`                // one-liner for the UI
+	// ReplaceWindowsComposefs allows "Replace Windows" for a composefs
+	// image (Bluefin Dakota, #232). Only E2E drive mode sets it until an
+	// E2E run proves the case. The shell hides the choice by it (#323).
+	ReplaceWindowsComposefs bool   `json:"replaceWindowsComposefs"`
+	Reason                  string `json:"reason"` // one-liner for the UI
 	// replaceWindowsBitLocker allows "Replace Windows" on a BitLocker C:
 	// (#232). Only E2E drive mode sets it until an E2E run proves the case.
 	replaceWindowsBitLocker bool
@@ -292,10 +296,6 @@ type SupportPolicy struct {
 	// space on a BitLocker C: when no other volume can hold Linux. Only E2E
 	// drive mode sets it until an E2E run proves the case.
 	bitLockerNewVolume bool
-	// replaceWindowsComposefs allows "Replace Windows" for a composefs
-	// image (Bluefin Dakota, #232). Only E2E drive mode sets it until an
-	// E2E run proves the case.
-	replaceWindowsComposefs bool
 }
 
 // supportChannel resolves the active release channel. Default is the
@@ -438,6 +438,7 @@ func (a *App) installPolicy(systemInfo func() SystemInfo) installPolicy {
 		profiles: resolveProfileAccounts, detectedApps: detectInstalledApps,
 		managed:       managedPolicyReader,
 		policyCatalog: func() ([]Image, error) { return policyCatalogAt(wootcDir()) },
+		bundle:        readBundleInfo,
 	}
 }
 
@@ -644,7 +645,7 @@ func (a *App) ExistingInstallFound() bool {
 
 // Uninstall removes the BCD entry and C:\wootc\ (except root.vhdx which the
 // user must delete separately to avoid accidental data loss).
-func (a *App) Uninstall() error {
+func (a *App) Uninstall() (string, error) {
 	return uninstall(a.ctx)
 }
 
@@ -752,8 +753,9 @@ type UninstallOptions struct {
 	RemoveLinux bool `json:"removeLinux,omitempty"`
 }
 
-// UninstallWith performs a configurable uninstall.
-func (a *App) UninstallWith(opts UninstallOptions) error {
+// UninstallWith performs a configurable uninstall. The string is a notice for
+// the person after a successful removal, or "".
+func (a *App) UninstallWith(opts UninstallOptions) (string, error) {
 	return uninstallWith(a.ctx, opts)
 }
 

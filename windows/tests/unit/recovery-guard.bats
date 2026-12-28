@@ -48,3 +48,14 @@ E2E="tests/e2e/run-e2e.sh"
     grep -q 'VerdictDeployed' "$RECOVERY_GO"
     grep -q 'VerdictHealthy' "$RECOVERY_GO"
 }
+
+@test "the script-mode fixture writes armed.json without a byte-order mark (#223)" {
+    # Windows PowerShell 5.1 puts a BOM in front with -Encoding UTF8, and Go's
+    # encoding/json rejects it. Only the source shows this: PowerShell 7 writes
+    # no BOM, so running the line there would pass either way.
+    local writes
+    writes=$(grep -v '^[[:space:]]*#' "$SETUP_PS1" | grep -E 'armed\.json|\$armedJson')
+    run grep -Ei 'Set-Content|Add-Content|Out-File|>[[:space:]]*"' <<<"$writes"
+    [ "$status" -ne 0 ]
+    grep -Eq '\[System\.IO\.File\]::WriteAllText\("\$installDir\\armed\.json", *\$armedJson, *\(New-Object System\.Text\.UTF8Encoding \$false\)\)' <<<"$writes"
+}

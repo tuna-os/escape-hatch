@@ -5,6 +5,34 @@ from wootc_esp_transaction import digest, write_bytes, sync_directory
 from wootc_chain_verify import FILES
 
 
+def installed_versions(root):
+    """The real version directories of one component in the versioned layout."""
+    if not root.is_dir():return []
+    return sorted(folder.name for folder in root.iterdir()
+                  if not folder.is_symlink() and (folder/'EFI').is_dir())
+
+
+def resolve_version(root, recorded):
+    """The recorded version, or the only installed one when that is absent.
+
+    An image can ship bootupd metadata older than its packages: Bazzite recorded
+    grub2 -83 and installed only -84 (#733). Several versions are never guessed at.
+    """
+    if (root/recorded).is_dir():return recorded
+    found=installed_versions(root)
+    return found[0] if len(found)==1 else None
+
+
+def missing_trio(versions, versioned):
+    """One short line: wootc-esp-sync cuts the reason for the kernel log."""
+    facts=['%s recorded %s, installed %s'%(name,versions.get(name,'none'),
+                                           ' '.join(installed_versions(versioned/name)) or 'none')
+           for name in ('shim','grub2')]
+    detail=' '.join('; '.join(facts).split())
+    if len(detail)>200:detail=detail[:197]+'...'
+    return 'no complete same-vendor bootupd signed trio: '+detail
+
+
 def freeze_sources(destination, vendor=None, updates=Path('/usr/lib/bootupd/updates'),
                    versioned=Path('/usr/lib/efi')):
     metadata=updates/'EFI.json'
@@ -20,7 +48,7 @@ def freeze_sources(destination, vendor=None, updates=Path('/usr/lib/bootupd/upda
         for folder in direct.iterdir():
             if folder.is_dir() and all((folder/n).is_file() for n in FILES):
                 candidates[folder.name]={n:folder/n for n in FILES}
-    versions={}
+    versions={};resolved={};versioned_vendors=set()
     entries=info.get('versions',[])
     if not isinstance(entries,list):raise ValueError('invalid bootupd package versions')
     for entry in entries:
@@ -32,9 +60,10 @@ def freeze_sources(destination, vendor=None, updates=Path('/usr/lib/bootupd/upda
     if 'shim' in versions and 'grub2' in versions:
         for value in versions.values():
             if '/' in value or value in ('.','..'):raise ValueError('invalid bootupd package version')
-        shim_root=versioned/'shim'/versions['shim']/'EFI'
-        grub_root=versioned/'grub2'/versions['grub2']/'EFI'
-        if shim_root.is_dir():
+        resolved={name:resolve_version(versioned/name,versions[name]) for name in ('shim','grub2')}
+        shim_root=versioned/'shim'/resolved['shim']/'EFI' if all(resolved.values()) else None
+        if shim_root is not None and shim_root.is_dir():
+            grub_root=versioned/'grub2'/resolved['grub2']/'EFI'
             for folder in shim_root.iterdir():
                 paths={'shimx64.efi':folder/'shimx64.efi','mmx64.efi':folder/'mmx64.efi',
                        'grubx64.efi':grub_root/folder.name/'grubx64.efi'}
@@ -42,10 +71,15 @@ def freeze_sources(destination, vendor=None, updates=Path('/usr/lib/bootupd/upda
                     if folder.name in candidates and any(digest(paths[n])!=digest(candidates[folder.name][n]) for n in FILES):
                         raise ValueError('ambiguous bootupd source layouts for '+folder.name)
                     candidates[folder.name]=paths
+                    versioned_vendors.add(folder.name)
     if vendor is not None:candidates={name:paths for name,paths in candidates.items() if name==vendor}
-    if not candidates:raise ValueError('no complete same-vendor bootupd signed trio')
+    if not candidates:raise ValueError(missing_trio(versions,versioned))
+    fallback=(not versioned_vendors.isdisjoint(candidates) and
+              any(resolved[name]!=versions[name] for name in resolved))
     destination=Path(destination);destination.mkdir(parents=True,exist_ok=True)
-    write_bytes(destination/'EFI.json',raw,exclusive=True)
+    # The receipt keeps this record, so it must name the versions really used.
+    frozen=json.dumps({**info,'resolvedVersions':resolved}).encode() if fallback else raw
+    write_bytes(destination/'EFI.json',frozen,exclusive=True)
     result={}
     for name,paths in candidates.items():
         if name in ('.','..') or '/' in name:raise ValueError('invalid source vendor')
@@ -58,6 +92,8 @@ def freeze_sources(destination, vendor=None, updates=Path('/usr/lib/bootupd/upda
             raise ValueError('bootupd bundle changed while freezing')
         sync_directory(target);sync_directory(target.parent)
         result[name]=target
+    if fallback and any(resolve_version(versioned/name,versions[name])!=resolved[name] for name in resolved):
+        raise ValueError('bootupd bundle changed while freezing')
     sync_directory(destination)
     return result
 

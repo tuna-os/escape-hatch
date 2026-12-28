@@ -177,6 +177,10 @@ func wrongSigner(err error) bool {
 	var fe *imagesig.FetchError
 	var se *imagesig.SetupError
 	var ke *imagesig.KeyError
+	var me *imagesig.MalformedError
+	if errors.As(err, &me) {
+		return false
+	}
 	return err != nil && !errors.Is(err, imagesig.ErrNoSignature) && !errors.As(err, &fe) && !errors.As(err, &se) && !errors.As(err, &ke)
 }
 
@@ -247,6 +251,13 @@ func TestResolveKeySignedRefuses(t *testing.T) {
 		if _, err := f.resolve(t, "latest", s); keyReason(err) != imagesig.KeyMissing {
 			t.Fatalf("%s: %v", spec, err)
 		}
+	}
+
+	// A payload that cannot be read is malformed data, not another signer.
+	f.signClassic(t, other, d, []byte("not json"))
+	var me *imagesig.MalformedError
+	if _, err := f.resolve(t, "latest", f.signer(t)); !errors.As(err, &me) {
+		t.Fatalf("payload not JSON: %v, want a MalformedError", err)
 	}
 
 	// Now the right signature: accepted next to all the bad ones.

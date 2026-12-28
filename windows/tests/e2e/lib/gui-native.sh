@@ -11,7 +11,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/msix.sh"
 #
 # Installation (NATIVE_INSTALLER):
 #   inno      the default. The real preview installer (shell/packaging/preview.iss),
-#             compiled for this run's brand by e2e-hosted.yml's native-shell job,
+#             compiled for this run's brand by e2e-hosted.yml's native-installer job,
 #             runs silently in the guest. It puts the package at
 #             {autopf}\wootc Native Preview\<brand>\bundle and registers its
 #             uninstaller, which the verification below observes.
@@ -19,7 +19,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/msix.sh"
 #             obtain the pinned Inno compiler, and never silently: the run says
 #             so and the native-shell assertion names the method.
 #   msix      --msix-package (lib/msix.sh): the dev-signed EscapeHatch.msix that
-#             e2e-hosted.yml's native-shell job packs from the same bundle,
+#             e2e-hosted.yml's native-installer job packs from the same bundle,
 #             installed for the autologged user. Windows owns the folder
 #             (C:\Program Files\WindowsApps\EscapeHatch.EscapeHatch_*), so the
 #             path assertions below follow it. Checklist item 3 of
@@ -29,9 +29,10 @@ source "$(dirname "${BASH_SOURCE[0]}")/msix.sh"
 #   1  the default. launch-gui.cmd runs from a /RL LIMITED task as the
 #      autologged administrator, so the shell starts at medium integrity, as a
 #      real user's does. The shell asks for the engine with ShellExecute
-#      "runas" once per session (startup, then one install-purpose session per
-#      plan check); ConsentPromptBehaviorAdmin=0 elevates each of those without
-#      a prompt. gui_native_observe_integrity records both levels.
+#      "runas" at startup. That engine also serves the first plan check and
+#      install (engine-handoff below); a later plan check starts a new one.
+#      ConsentPromptBehaviorAdmin=0 elevates each of those without a prompt.
+#      gui_native_observe_integrity records both levels.
 #   0  the earlier mode: a /RL HIGHEST task, so the shell itself is elevated.
 # Neither mode proves interactive consent on the secure desktop.
 #
@@ -47,6 +48,10 @@ GUI_NATIVE_COPY_BUDGET="${GUI_NATIVE_COPY_BUDGET:-900}"
 GUI_NATIVE_SHELL_UNELEVATED_PROVEN=false
 GUI_NATIVE_ENGINE_ELEVATED_PROVEN=false
 GUI_NATIVE_INTEGRITY_LAST=""
+# What the last read of the engine's exit record gave, for the timeout warning:
+# not read (no report went stale), absent, unreadable, or its stage.
+# shellcheck disable=SC2034 # read by lib/result-runner.sh
+GUI_NATIVE_EXIT_RECORD="not read"
 
 # Where launch-gui.cmd lives. C:\wootc carries the installer-state ACL
 # (SYSTEM and Administrators only, tests/e2e/state-trust.ps1). A /RL LIMITED
@@ -311,9 +316,14 @@ Write-Output "native-installer-started"' 2>&1) || true
 }
 
 gui_native_stage_package() {
-    local bundle_ps out
+    local bundle_ps out filesystem_ps filesystem="${WOOTC_E2E_FILESYSTEM:-}"
     bundle_ps=$(gui_native_bundle_ps) || { fail "native package brand is invalid: '${NATIVE_BRAND:-}'"; return 1; }
     gui_native_options_valid || { fail "native options are invalid: installer '${NATIVE_INSTALLER:-}', unelevated '${NATIVE_UNELEVATED:-}'"; return 1; }
+    case "$filesystem" in
+        ""|auto) filesystem_ps='Remove-ItemProperty -LiteralPath $envKey -Name WOOTC_E2E_FILESYSTEM -ErrorAction SilentlyContinue' ;;
+        xfs|ext4|btrfs) filesystem_ps="Set-ItemProperty -LiteralPath \$envKey -Name WOOTC_E2E_FILESYSTEM -Value '$filesystem' -Type String" ;;
+        *) fail "unsupported E2E filesystem: $filesystem"; return 1 ;;
+    esac
     step "Installing the native shell package (brand $NATIVE_BRAND, by $NATIVE_INSTALLER) in the guest..."
     # The MSIX has no destination to clear: Windows owns its folder, and
     # msix_install replaces any earlier registration.
@@ -372,8 +382,10 @@ if ($msix) { Write-Output "inno-uninstallers: 0" } else { Write-Output ("inno-un
 $envKey = "HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment"
 Set-ItemProperty -LiteralPath $envKey -Name WOOTC_E2E_DRIVE -Value "1" -Type String
 Set-ItemProperty -LiteralPath $envKey -Name WOOTC_PRELOAD -Value "0" -Type String
+'"$filesystem_ps"'
 $e = Get-ItemProperty -LiteralPath $envKey
 Write-Output ("machine-env: WOOTC_E2E_DRIVE=" + $e.WOOTC_E2E_DRIVE + " WOOTC_PRELOAD=" + $e.WOOTC_PRELOAD)
+if ($e.WOOTC_E2E_FILESYSTEM) { Write-Output ("machine-filesystem: " + $e.WOOTC_E2E_FILESYSTEM) }
 $uacKey = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System"
 Set-ItemProperty -LiteralPath $uacKey -Name ConsentPromptBehaviorAdmin -Value 0 -Type DWord
 $u = Get-ItemProperty -LiteralPath $uacKey
@@ -385,6 +397,11 @@ Write-Output "native-package-installed"' 2>&1) || true
         infra_fail "the native shell package is not provably installed (by $NATIVE_INSTALLER) and provisioned in the guest"
         return 1
     fi
+    if [ "$filesystem" != "" ] && [ "$filesystem" != auto ] &&
+        ! printf '%s\n' "$out" | grep -qx "machine-filesystem: $filesystem"; then
+        infra_fail "the GUI installer process was not provisioned with the requested E2E filesystem"
+        return 1
+    fi
     if [ "$NATIVE_INSTALLER" = msix ]; then
         pass "Native shell installed as the dev-signed MSIX under the package folder Windows owns (brand $NATIVE_BRAND); engine switches machine-wide; UAC non-interactive"
     elif [ "$NATIVE_INSTALLER" = inno ]; then
@@ -394,11 +411,9 @@ Write-Output "native-package-installed"' 2>&1) || true
     fi
 }
 
-# PowerShell that prints one line per Wootc.Shell.exe and wootc-engine.exe:
-#   native-integrity: role=<shell|engine-install|engine-config> pid=N rid=0x2000 elevated=0 sid=S-... path=...
-# rid is the token's mandatory integrity level (0x2000 medium, 0x3000 high);
-# elevated is TokenElevation. An unreadable token prints error=... instead.
-gui_native_integrity_ps() {
+# PowerShell that defines [WootcIntegrity]::Probe(pid), which prints the rid,
+# elevated and sid fields of the lines below.
+gui_native_integrity_type_ps() {
     cat <<'PS'
 $ErrorActionPreference = "Stop"
 if (-not ("WootcIntegrity" -as [type])) {
@@ -452,11 +467,24 @@ public static class WootcIntegrity {
 }
 '@
 }
+PS
+}
+
+# PowerShell that prints one line per Wootc.Shell.exe and wootc-engine.exe:
+#   native-integrity: role=<shell|engine-install|engine-handoff|engine-config> pid=N rid=0x2000 elevated=0 sid=S-... path=...
+# rid is the token's mandatory integrity level (0x2000 medium, 0x3000 high);
+# engine-handoff is the check's engine, which also serves one install session
+# (--then-install, ADR 0006).
+# elevated is TokenElevation. An unreadable token prints error=... instead.
+gui_native_integrity_ps() {
+    gui_native_integrity_type_ps
+    cat <<'PS'
 foreach ($p in @(Get-CimInstance Win32_Process | Where-Object { $_.Name -eq "Wootc.Shell.exe" -or $_.Name -eq "wootc-engine.exe" })) {
     $role = "shell"
     if ($p.Name -eq "wootc-engine.exe") {
         $role = "engine-config"
         if ($p.CommandLine -match "--purpose\s+install(\s|$)") { $role = "engine-install" }
+        elseif ($p.CommandLine -match "--then-install(\s|$)") { $role = "engine-handoff" }
     }
     Write-Output ("native-integrity: role=" + $role + " pid=" + $p.ProcessId + " " + [WootcIntegrity]::Probe([int]$p.ProcessId) + " path=" + $p.ExecutablePath)
 }
@@ -491,14 +519,16 @@ gui_native_shell_unelevated_proven() {
         | grep -qiE "^native-integrity: role=shell pid=[0-9]+ rid=0x2000 elevated=0 sid=S-1-5-21-[0-9-]+ path=$(gui_native_integrity_path_re 'Wootc\.Shell\.exe')$"
 }
 
-# Positive evidence only: an install-purpose engine from the installed
-# package, at high integrity (0x3000), elevated, for the shell's own user.
+# Positive evidence only: an engine that serves, or can serve, the install
+# session, from the installed package, at high integrity (0x3000), elevated,
+# for the shell's own user. engine-handoff has that role from the check on, so
+# it does not prove that the install session is open.
 gui_native_engine_elevated_proven() {
     local out="${1//$'\r'/}" sid
     printf '%s\n' "$out" | grep -qx 'native-integrity-done' || return 1
     sid=$(gui_native_integrity_shell_sid "$out") || return 1
-    printf '%s\n' "$out" | grep '^native-integrity: role=engine-install ' \
-        | grep -qiE "^native-integrity: role=engine-install pid=[0-9]+ rid=0x3000 elevated=1 sid=${sid} path=$(gui_native_integrity_path_re 'wootc-engine\.exe')$"
+    printf '%s\n' "$out" | grep -E '^native-integrity: role=engine-(install|handoff) ' \
+        | grep -qiE "^native-integrity: role=engine-(install|handoff) pid=[0-9]+ rid=0x3000 elevated=1 sid=${sid} path=$(gui_native_integrity_path_re 'wootc-engine\.exe')$"
 }
 
 # Samples the shell's and the install engine's integrity until each is
@@ -526,7 +556,7 @@ gui_native_observe_integrity() {
         fi
     elif [ "$GUI_NATIVE_ENGINE_ELEVATED_PROVEN" = false ] && gui_native_engine_elevated_proven "$out"; then
         GUI_NATIVE_ENGINE_ELEVATED_PROVEN=true
-        product_pass native-engine-elevated "The install-session wootc-engine.exe runs elevated at high integrity (0x3000) for the shell's own user, through runas with ConsentPromptBehaviorAdmin=0"
+        product_pass native-engine-elevated "The wootc-engine.exe that serves, or can serve, the install session runs elevated at high integrity (0x3000) for the shell's own user, through runas with ConsentPromptBehaviorAdmin=0"
     fi
     # Checklist item 4: the path regex above already demands the package
     # folder under WindowsApps, so the same proof is the item's proof.
@@ -535,4 +565,144 @@ gui_native_observe_integrity() {
         msix_item PASS 4 "wootc-engine.exe ran elevated (high integrity) from the package folder under C:\\Program Files\\WindowsApps\\EscapeHatch.EscapeHatch_*; the shell started unelevated"
         product_pass msix-item-4 "MSIX checklist item 4: the elevated engine runs from the package folder (runas, ConsentPromptBehaviorAdmin=0; no secure-desktop prompt)"
     fi
+}
+
+# PowerShell that removes the exit record of an earlier run. It runs before the
+# app starts, and so before the install directive: a failure this run's engine
+# records in between is kept.
+gui_native_exit_record_clear_ps() {
+    printf '%s\n' 'Remove-Item -LiteralPath C:\wootc\e2e-engine-exit.json -Force -ErrorAction SilentlyContinue'
+}
+
+# Validates the engine's exit record (app/native_exit_record.go) on stdin.
+# Prints its stage and, on a second line, its error text in one line.
+gui_native_exit_record_parse() {
+    python3 -c 'import json, re, sys
+raw = sys.stdin.buffer.read(16385)
+value = json.loads(raw.decode("utf-8")) if len(raw) <= 16384 else None
+fields = {"schemaVersion", "session", "stage", "error", "at"}
+stages = {"waiting", "connected", "handshake", "ready", "plan-refused", "plan-granted", "confirmed", "ended"}
+if (not isinstance(value, dict) or set(value) != fields
+        or type(value["schemaVersion"]) is not int or value["schemaVersion"] != 1
+        or any(type(value[key]) is not str for key in fields - {"schemaVersion"})
+        or not re.fullmatch("[0-9a-f]{32}", value["session"]) or value["stage"] not in stages):
+    sys.exit(1)
+text = "".join(c if c.isprintable() else " " for c in value["error"])
+if value["stage"] == "plan-refused" and not text.strip():
+    text = "no reason recorded"
+sys.stdout.buffer.write((value["stage"] + "\n" + " ".join(text.split())[:1000]).encode("utf-8"))' 2>/dev/null
+}
+
+# Reads the exit record of the --then-install engine. Returns 1 only when it
+# holds a refusal or a failure; GUI_NATIVE_EXIT_STAGE and GUI_NATIVE_EXIT_TEXT
+# then say which. No record, or one that cannot be read, is no verdict: the
+# caller goes on to its own deadline.
+gui_native_exit_record_ok() {
+    local raw parsed rc=0
+    GUI_NATIVE_EXIT_STAGE="" GUI_NATIVE_EXIT_TEXT=""
+    raw=$(WOOTC_QGA_CALL_TIMEOUT=15 qga_read 'C:\wootc\e2e-engine-exit.json' 2>/dev/null) || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        # A timeout or a dead channel says nothing about the file.
+        case "$rc" in
+            124|"${WOOTC_QGA_TRANSPORT_EXIT:-42}") GUI_NATIVE_EXIT_RECORD=unreadable ;;
+            *) GUI_NATIVE_EXIT_RECORD=absent ;;
+        esac
+        return 0
+    fi
+    if ! parsed=$(printf '%s' "$raw" | gui_native_exit_record_parse); then
+        GUI_NATIVE_EXIT_RECORD=unreadable
+        return 0
+    fi
+    GUI_NATIVE_EXIT_STAGE="${parsed%%$'\n'*}"
+    # shellcheck disable=SC2034 # read by lib/result-runner.sh
+    GUI_NATIVE_EXIT_RECORD="stage=$GUI_NATIVE_EXIT_STAGE"
+    [ "$parsed" != "$GUI_NATIVE_EXIT_STAGE" ] || return 0
+    GUI_NATIVE_EXIT_TEXT=$(wootc_redact_fixture_password "${parsed#*$'\n'}")
+    return 1
+}
+
+# Fails the run with what gui_native_exit_record_ok found.
+gui_native_exit_record_report() {
+    fail "the engine's install session ended at stage $GUI_NATIVE_EXIT_STAGE: $GUI_NATIVE_EXIT_TEXT"
+    printf '::warning::Engine exit record: stage=%s; error=%s\n' "$GUI_NATIVE_EXIT_STAGE" "$(wootc_annotation_field "$GUI_NATIVE_EXIT_TEXT")"
+    vm_screendump "native-engine-exit" || true
+}
+
+# PowerShell that says what the guest runs when the drive loop times out.
+# Read-only. Engine roles are those of gui_native_integrity_ps; the command
+# line itself is never printed. A query that fails says so: it must not read
+# as "not running" or "no events".
+gui_native_drive_timeout_ps() {
+    cat <<'PS'
+$ErrorActionPreference = "Stop"
+$now = (Get-Date).ToUniversalTime().ToString("s")
+Write-Output "guest time ${now}Z"
+try {
+    $all = @(Get-CimInstance Win32_Process)
+    foreach ($name in "Wootc.Shell.exe", "wootc-engine.exe", "consent.exe") {
+        $found = @($all | Where-Object { $_.Name -eq $name })
+        if ($found.Count -eq 0) { Write-Output "$name not running" }
+        foreach ($p in $found) {
+            $role = ""
+            if ($name -eq "wootc-engine.exe") {
+                $role = " role=engine-config"
+                if ($p.CommandLine -match "--purpose\s+install(\s|$)") { $role = " role=engine-install" }
+                elseif ($p.CommandLine -match "--then-install(\s|$)") { $role = " role=engine-handoff" }
+            }
+            $started = "unknown"
+            if ($p.CreationDate) { $started = $p.CreationDate.ToUniversalTime().ToString("s") + "Z" }
+            $id = $p.ProcessId
+            Write-Output "$name pid=$id started=$started$role"
+        }
+    }
+} catch { Write-Output "processes unreadable: $_" }
+try {
+    $path = "C:\wootc\e2e-drive-state.json"
+    if (Test-Path -LiteralPath $path) {
+        $file = Get-Item -LiteralPath $path -Force
+        $size = $file.Length
+        $written = $file.LastWriteTimeUtc.ToString("s")
+        Write-Output "drive report $size bytes, written ${written}Z"
+    } else { Write-Output "drive report absent" }
+} catch { Write-Output "drive report unreadable: $_" }
+try {
+    $since = (Get-Date).AddHours(-1)
+    $log = @(Get-WinEvent -FilterHashtable @{ LogName = "Application"; Level = 2; StartTime = $since } -MaxEvents 200)
+    $shown = 0
+    foreach ($e in $log) {
+        if ($e.ProviderName -ne "Application Error" -and $e.ProviderName -ne ".NET Runtime") { continue }
+        $text = $e.Message
+        if (-not $text) { $text = ($e.Properties | ForEach-Object { $_.Value }) -join " " }
+        if ($text -notmatch "Wootc\.Shell|wootc-engine") { continue }
+        $text = $text -replace "\s+", " "
+        $at = $e.TimeCreated.ToUniversalTime().ToString("s")
+        $provider = $e.ProviderName
+        Write-Output "event ${at}Z ${provider}: $text"
+        $shown++
+        if ($shown -ge 3) { break }
+    }
+    if ($shown -eq 0) { Write-Output "no crash events" }
+} catch {
+    if ($_.FullyQualifiedErrorId -like "NoMatchingEventsFound*") { Write-Output "no crash events" }
+    else { Write-Output "events unreadable: $_" }
+}
+PS
+}
+
+# Logs that answer and repeats it in one ::warning:: line. One bounded call,
+# best effort: it always returns 0, so the caller's own failure stands.
+gui_native_drive_timeout_guest() {
+    local out line text="" lines=0
+    out=$(WOOTC_QGA_CALL_TIMEOUT=30 qga_powershell "$(gui_native_drive_timeout_ps)" 2>&1) \
+        || out="${out:+$out$'\n'}the guest call failed"
+    out=$(wootc_redact_fixture_password "${out//$'\r'/}")
+    while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        printf '    guest: %s\n' "$line"
+        # Nine lines are normal; an error text could have many more.
+        lines=$((lines + 1))
+        [ "$lines" -gt 12 ] || text+="${text:+; }$(wootc_annotation_field "$line")"
+    done <<< "$out"
+    printf '::warning::GUI drive timeout, guest: %s\n' "${text:-no answer}"
+    return 0
 }

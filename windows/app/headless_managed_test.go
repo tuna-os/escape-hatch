@@ -181,6 +181,21 @@ func TestManagedInstallArmsFromPolicyWithStdinPassword(t *testing.T) {
 	}
 }
 
+// The form and the plan check accept these names too (#623).
+func TestManagedInstallAcceptsEveryHyphenPosition(t *testing.T) {
+	for _, username := range []string{"alice-", "a--b"} {
+		probe := &managedProbe{}
+		m := managedTestPolicy()
+		m.ManagedInstall.Username = username
+		d := eligibleDeps(m, probe)
+		d.stdin = strings.NewReader("pw\n")
+		result, code := runManagedJSON(t, d, managedInstallFlags{passwordStdin: true})
+		if code != exitManagedOK || result.State != "armed" || len(probe.ran) != 1 || probe.ran[0].Username != username {
+			t.Errorf("username %q: exit %d result %+v probe %+v", username, code, result, probe)
+		}
+	}
+}
+
 func TestManagedInstallRebootsNowAndReadsPasswordFile(t *testing.T) {
 	probe := &managedProbe{}
 	m := managedTestPolicy()
@@ -210,6 +225,15 @@ func TestManagedInstallRefusals(t *testing.T) {
 		{"migrate-disabled", func(m *ManagedPolicy, _ *managedDeps) { m.DisableMigrate = true }, managedInstallFlags{}, exitManagedPolicy, "blocked", reasonPolicyMigrateDisabled},
 		{"image-not-allowed", func(m *ManagedPolicy, _ *managedDeps) { m.ManagedInstall.Image = "bluefin" }, managedInstallFlags{}, exitManagedPolicy, "blocked", reasonPolicyImageNotAllowed},
 		{"bad-username", func(m *ManagedPolicy, _ *managedDeps) { m.ManagedInstall.Username = "Alice Smith" }, managedInstallFlags{}, exitManagedPolicy, "blocked", "policy-managed-username-invalid"},
+		// With a password, so that only the username can stop these.
+		{"reserved-username", func(m *ManagedPolicy, d *managedDeps) {
+			m.ManagedInstall.Username = "root"
+			d.stdin = strings.NewReader("pw\n")
+		}, managedInstallFlags{passwordStdin: true}, exitManagedPolicy, "blocked", "policy-managed-username-invalid"},
+		{"overlong-username", func(m *ManagedPolicy, d *managedDeps) {
+			m.ManagedInstall.Username = strings.Repeat("a", 33)
+			d.stdin = strings.NewReader("pw\n")
+		}, managedInstallFlags{passwordStdin: true}, exitManagedPolicy, "blocked", "policy-managed-username-invalid"},
 		{"no-password", nil, managedInstallFlags{}, exitManagedPolicy, "blocked", "policy-password-missing"},
 		{"empty-stdin", nil, managedInstallFlags{passwordStdin: true}, exitManagedPolicy, "blocked", "policy-password-missing"},
 		{"password-file-acl", func(m *ManagedPolicy, d *managedDeps) {
@@ -370,5 +394,31 @@ func TestManagedInstallRaisesTheDefaultDiskToTheImageMinimum(t *testing.T) {
 	runManagedJSON(t, d, managedInstallFlags{passwordStdin: true})
 	if len(probe.ran) != 1 || probe.ran[0].DiskSizeGB != 50 {
 		t.Errorf("the policy size was changed: %+v", probe.ran)
+	}
+}
+
+// A change report repeats the event that the view shows (installHostChange).
+// The console prints that line once.
+func TestManagedInstallPrintsAChangeReportOnce(t *testing.T) {
+	probe := &managedProbe{}
+	d := eligibleDeps(managedTestPolicy(), probe)
+	d.stdin = strings.NewReader("s3cret\n")
+	started := installStepProgress(StepInstallerPreparingWindows, 5)
+	next := installStepProgress(StepInstallerSettingThingsUp, 8)
+	d.run = func(_ context.Context, _ InstallConfig, emit func(ProgressEvent)) error {
+		for _, event := range []ProgressEvent{started, installHostChange(started, HostChangeAppsEntry), installHostChange(started, HostChangePower), next} {
+			emit(event)
+		}
+		return nil
+	}
+	var out, errOut strings.Builder
+	if code := runManagedInstall(d, managedInstallFlags{passwordStdin: true}, &out, &errOut); code != exitManagedOK {
+		t.Fatalf("exit %d: %s%s", code, out.String(), errOut.String())
+	}
+	printed := out.String() + errOut.String()
+	for _, event := range []ProgressEvent{started, next} {
+		if got := strings.Count(printed, event.Message); got != 1 {
+			t.Errorf("%q printed %d times in %q", event.Message, got, printed)
+		}
 	}
 }

@@ -252,7 +252,7 @@ func TestHeadlessInstallRefusesBeforeTouchingAnything(t *testing.T) {
 	os.Stderr = w
 	var code int
 	stdout := captureStdout(t, func() {
-		code = headlessInstall([]string{"-image", "ghcr.io/example/image:latest",
+		code = headlessInstall([]string{"-image", "ghcr.io/tuna-os/yellowfin:gnome",
 			"-username", "user", "-password", "pw"})
 	})
 	os.Stderr = oldErr

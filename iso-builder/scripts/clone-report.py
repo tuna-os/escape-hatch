@@ -28,10 +28,14 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def changed_files(base, head='HEAD', cwd=ROOT):
-    """Paths changed between base and head, or None when that is unknown."""
+    """Paths changed between base and head, or None when that is unknown.
+
+    They are relative to cwd, like the names in the jscpd report; a change
+    outside cwd is left out.
+    """
     if not base or set(base) == {'0'}:
         return None
-    r = subprocess.run(['git', 'diff', '--no-renames', '--name-only', f'{base}...{head}'],
+    r = subprocess.run(['git', 'diff', '--no-renames', '--name-only', '--relative', f'{base}...{head}'],
                        cwd=cwd, text=True, capture_output=True)
     if r.returncode != 0:
         return None

@@ -95,7 +95,7 @@ jobs:
           - arch: aarch64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    timeout-minutes: 60
     env:
       BUNDLE: TunaOS-Media-Writer-Linux-${{ matrix.arch }}.flatpak
       APP: org.tunaos.MediaWriter
@@ -117,6 +117,9 @@ jobs:
             done
             return 1
           }
+          # Nothing here comes from the runner's Microsoft sources: an outage there
+          # must not fail the update.
+          sudo find /etc/apt/sources.list.d -type f -exec grep -qF packages.microsoft.com {} \; -delete
           retry sudo apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update -q
           retry sudo apt-get -o Acquire::Retries=3 install -y -q flatpak xvfb dbus-x11 python3-pip
           retry flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
@@ -132,10 +135,35 @@ jobs:
           events = [json.loads(line) for line in sys.stdin if line.strip()]
           catalog = next(e for e in events if e["event"] == "catalog")
           print(len(catalog["targets"]), "targets; default", catalog["defaultTarget"])'
+          # The installer-image fetcher of this architecture starts.
+          flatpak run --command=tunaos-media-write-medium "$APP" write-medium --help > /dev/null
+      # The installed app fetches and verifies a pinned installer image with
+      # its own fetcher (#527). The image is about 4 GB, so one architecture
+      # does it. The digest must name a published image, as in helper.yml.
+      - name: The installed app stages a pinned installer image
+        if: matrix.arch == 'x86_64'
+        env:
+          # albacore:gnome
+          CELL: ghcr.io/tuna-os/installer@sha256:59ee42caf0efee9aa867babb4c8cbe0154ff306522839d6fc1ebd98e637a4f0a
+        run: |
+          unset TUNAOS_MEDIA_WRITE_MEDIUM
+          stage="$RUNNER_TEMP/stage"; mkdir -p "$stage"
+          # --resume keeps the verified chunks when the registry drops a try.
+          for attempt in 1 2 3; do
+            rc=0
+            flatpak run --filesystem="$stage" --command=tunaos-media-helper "$APP" \
+              medium --cell "$CELL" --out "$stage/cell.img" --resume > "$RUNNER_TEMP/events.jsonl" || rc=$?
+            [ "$rc" != 0 ] || break
+            echo "attempt $attempt exited $rc: $(tail -n 1 "$RUNNER_TEMP/events.jsonl")" >&2
+          done
+          [ "$rc" = 0 ] || { echo "::error::the installed app could not fetch $CELL"; exit 1; }
+          tail -n 1 "$RUNNER_TEMP/events.jsonl" | tee "$RUNNER_TEMP/done.json"
+          jq -e --arg m "${CELL#*@}" '.event == "done" and .verified == true and .manifest == $m' "$RUNNER_TEMP/done.json"
+          rm -rf "$stage"
       - name: Unit tests on the shipped runtime and code
         run: |
           # pytest is pure Python; vendor it so it imports inside the sandbox.
-          python3 -m pip install -q --retries 5 --timeout 30 --break-system-packages --target "$RUNNER_TEMP/pytest" pytest
+          python3 -m pip install -q --retries 5 --timeout 30 --break-system-packages --target "$RUNNER_TEMP/pytest" pytest==9.2.0
           dbus-run-session -- flatpak run --filesystem="$GITHUB_WORKSPACE" --filesystem="$RUNNER_TEMP" \
             --env=PYTHONPATH="/app/share/tunaos-media-writer:$RUNNER_TEMP/pytest" \
             --command=python3 "$APP" -m pytest -v -p no:cacheprovider linux/tests

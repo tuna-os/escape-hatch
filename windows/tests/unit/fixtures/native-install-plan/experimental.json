@@ -1,0 +1,1 @@
+{"imageRef":"ghcr.io/tuna-os/untested:gnome","diskSizeGB":40,"username":"linux_user","password":"public synthetic password","hostname":"linux-pc","bootloader":"auto","composeFs":false,"storageDrive":"D","encryption":"none","luksPassphrase":"","windowsLook":false,"flatpaks":[],"allowExperimental":true}

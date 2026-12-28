@@ -36,6 +36,46 @@ def test_shipped_catalog_is_valid():
     assert errors(copy.deepcopy(CATALOG)) == []
 
 
+def test_bluefin_names_follow_upstream():
+    """Upstream calls the Dakota image Bluefin and the Fedora image Bluefin
+    Classic. The ids stay: links and evidence use them."""
+    names = {e["id"]: e["name"] for e in CATALOG["entries"]}
+    assert {i: names[i] for i in ("bluefin", "bluefin-nvidia-open", "dakota", "dakota-nvidia")} == {
+        "bluefin": "Bluefin Classic",
+        "bluefin-nvidia-open": "Bluefin Classic (NVIDIA)",
+        "dakota": "Bluefin",
+        "dakota-nvidia": "Bluefin (NVIDIA)",
+    }
+    assert [e["id"] for e in CATALOG["entries"] if "Dakota" in e["name"] + e["description"]] == []
+
+
+def test_dakota_images_do_not_claim_a_fedora_base():
+    """Dakota is built on GNOME OS, as Ohio is. Every picker shows `base`."""
+    bases = {e["id"]: e["base"] for e in CATALOG["entries"]}
+    assert bases["dakota"] == bases["dakota-nvidia"] == bases["ohio"]
+    assert "Fedora" not in bases["dakota"]
+
+
+@pytest.mark.parametrize("path", [
+    "bootc-migrate/README.md",
+    "bootc-migrate/CONTRIBUTING.md",
+    "bootc-migrate/docs/filesystem-support.md",
+    "bootc-migrate/justfile",
+    "docs/migrators.md",
+    "macos/README.md",
+    "macos/docs/gui-walkthrough.md",
+    "windows/README.md",
+    "windows/docs/user-guide.md",
+    "windows/pages/mok/index.html",
+    "macos/macos-app/Bootsahi/Sources/Bootsahi/Views/WelcomeView.swift",
+])
+def test_user_docs_do_not_name_a_system_the_pickers_lack(path):
+    """No picker shows "Dakota", so a guide that names it sends users to a
+    row that does not exist. Image references (lower case) stay."""
+    lines = (ROOT.parent / path).read_text(encoding="utf-8").splitlines()
+    assert [n for n, line in enumerate(lines, 1) if "Dakota" in line] == []
+
+
 def test_shipped_catalog_serves_every_platform_from_shared_entries():
     platforms = [set(e["platforms"]) for e in CATALOG["entries"]]
     assert any("windows-x86_64" in p for p in platforms)
@@ -198,3 +238,21 @@ def test_windows_min_disk_out_of_range_or_not_an_integer_is_rejected(doc, value)
 def test_min_disk_belongs_to_the_windows_offer_only(doc):
     entry(doc, "bazzite")["platforms"]["linux"]["minDiskGiB"] = 45
     assert any("minDiskGiB" in e for e in errors(doc))
+
+
+def test_held_entry_needs_a_reason(doc):
+    entry(doc, "ohio-nvidia")["held"] = ""
+    assert any("held" in e for e in errors(doc))
+
+
+def test_held_entry_cannot_claim_proof(doc):
+    # A proven image is not one that waits for its first tag.
+    entry(doc, "bluefin")["held"] = "waits for a tag"
+    assert vc.rule_errors(doc)
+
+
+def test_ohio_nvidia_is_an_experimental_twin_of_ohio():
+    base, nvidia = entry(CATALOG, "ohio"), entry(CATALOG, "ohio-nvidia")
+    assert {o["imageRef"] for o in nvidia["platforms"].values()} == {"ghcr.io/tuna-os/ohio-nvidia:stable"}
+    assert nvidia["platforms"]["windows-x86_64"]["status"] == "experimental"
+    assert (nvidia["backend"], nvidia["desktop"]) == (base["backend"], base["desktop"])

@@ -1,0 +1,1058 @@
+#!/usr/bin/env python3
+# /usr/local/bin/wootc-games-gui — "Your Games" (issue #79).
+# Shows the list that `wootc-games-report --json` makes from the game inventory:
+# which Windows games can move to Linux, and why the others cannot. A game that
+# needs no store sign-in, and an Epic or Amazon game, has a Prepare button. After a confirmation it runs
+# `wootc-games-adopt <user> <id>` for that one game through pkexec. The page then
+# shows the values to add the game in Heroic by hand, or, for a store game, the
+# prefix folder to set in Heroic after the import. A prepared GOG game also shows
+# optional steps for Heroic's own Import Game; there is no GOG import command.
+# This process runs as the
+# normal user. It does more only when the person asks for it: it sets the user's
+# Flatpak override that lets Heroic open the folder of the prepared games, it
+# starts Heroic so that the person signs in to the store there, and it runs
+# `legendary import` or `nile import` of the Heroic Flatpak for one prepared game. It never
+# asks for, reads or stores a password or token, never writes Heroic's own files,
+# and starts no download or game. When at least one prepared game has no copy in
+# Linux, "Copy to Linux" runs `wootc-games-overlay copy <user>` through pkexec.
+#
+# The grouping and its wording belong to the report. GamesEngine turns the
+# report into a page and can be tested without a display:
+#   wootc-games-gui --self-test
+import configparser
+import gettext
+import json
+import os
+import pwd
+import re
+import shutil
+import subprocess
+import sys
+
+_ = gettext.translation("wootc", fallback=True).gettext
+
+
+def helper_path(name):
+    """Find an installed wootc helper: PATH first, then the directory the
+    deployer installs helpers in. /usr/local is not always a link to
+    /var/usrlocal (yellowfin ships a real /usr/local directory)."""
+    directory = os.environ.get("WOOTC_HELPER_DIR", "/var/usrlocal/bin")
+    search = os.pathsep.join(p for p in (os.environ.get("PATH", os.defpath), directory) if p)
+    return shutil.which(name, path=search) or name
+
+
+REPORT = os.environ.get("WOOTC_GAMES_REPORT_BIN", helper_path("wootc-games-report"))
+ADOPT = os.environ.get("WOOTC_GAMES_ADOPT_BIN", helper_path("wootc-games-adopt"))
+OVERLAY = os.environ.get("WOOTC_GAMES_OVERLAY_BIN", helper_path("wootc-games-overlay"))
+FLATPAK = os.environ.get("WOOTC_FLATPAK_BIN", "flatpak")
+HEROIC = "com.heroicgameslauncher.hgl"
+# Flatpak expands the "~" itself. This is the only folder that Heroic gets.
+GAMES_FOLDER = "~/.local/share/wootc/games"
+MANIFEST = ".config/wootc/heroic-sideload.json"
+# Inside the Flatpak. All paths are unproven: they come from third-party examples.
+BINARIES = "/app/bin/heroic/resources/app.asar.unpacked/build/bin/x64/linux"
+HEROIC_CONFIG = f".var/app/{HEROIC}/config/heroic"
+# "name" is the store in a sentence. "config" goes in "variable"; the tool writes
+# installed.json below it, in "record".
+STORES = {
+    "epic": {"name": "Epic", "title": "Epic Games Store", "tool": "legendary",
+             "variable": "LEGENDARY_CONFIG_PATH", "config": "legendaryConfig/legendary", "record": ""},
+    "amazon": {"name": "Amazon", "title": "Amazon Games", "tool": "nile",
+               "variable": "NILE_CONFIG_PATH", "config": "nile_config", "record": "nile"},
+}
+# The AppName comes from a file on the Windows drive: it must not read as an option.
+APP_NAME = re.compile(r"[A-Za-z0-9_.][A-Za-z0-9_.-]*")
+GAME_ID = re.compile(r"[a-z0-9][a-z0-9-]*")
+# The read-only and BitLocker views of the Windows drive.
+WINDOWS_VIEWS = ("/run/wootc/host", "/run/wootc/bitlk-tmp")
+IMPORT_TIMEOUT = 600
+# As in wootc_games_overlay.py: a copy needs this much more free space than the game.
+NATIVE_MARGIN = 0.10
+# pkexec: the person closed the password dialog, or was not authorized.
+PKEXEC_CANCELLED = (126, 127)
+
+
+def failure_reason(done):
+    """Why a command failed: the JSON of wootc-games-adopt on stdout, else the end of stderr."""
+    try:
+        reason = json.loads(done.stdout)["failed"][0]["error"]
+        if reason and isinstance(reason, str):
+            return reason
+    except (ValueError, KeyError, IndexError, TypeError):
+        pass
+    return done.stderr.strip()[-500:] or _("The command stopped with exit code {code}.").format(
+        code=done.returncode)
+
+
+def is_mounted(parent, child):
+    return os.stat(parent).st_dev != os.stat(child).st_dev
+
+
+def size_text(bytes_):
+    value, unit = float(bytes_), "B"
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if value < 1000 or unit == "TB":
+            break
+        value /= 1000
+    return f"{int(value)} B" if unit == "B" else f"{value:.1f} {unit}"
+
+
+class GamesEngine:
+    def __init__(self, report=REPORT, env=None, adopt=ADOPT, flatpak=FLATPAK, mounted=is_mounted,
+                 overlay=OVERLAY):
+        self.report = report
+        self.env = env
+        self.adopt = adopt
+        self.flatpak = flatpak
+        self.mounted = mounted
+        self.overlay = overlay
+
+    def _home(self):
+        return (os.environ if self.env is None else self.env).get("HOME") or "/"
+
+    def page(self):
+        """What the window shows. `state` is one of:
+        games        there is a list
+        empty        the inventory finished and found no games
+        unavailable  there is no finished inventory (the report exits 1)
+        unreadable   the report did not run, or its output makes no sense
+        """
+        try:
+            done = subprocess.run([self.report, "--json"], capture_output=True, env=self.env,
+                                  encoding="utf-8", errors="replace")
+        except OSError as error:
+            return self._error("unreadable", str(error))
+        if done.returncode == 1:
+            return self._error("unavailable", done.stderr.strip())
+        if done.returncode != 0:
+            return self._error("unreadable", done.stderr.strip())
+        try:
+            report = json.loads(done.stdout)
+            page = self._from_report(report, self._prepared(),
+                                     {store: self._prepared(store) for store in STORES})
+            page["copy"] = self._copy_row(report)
+            return page
+        except (ValueError, KeyError, TypeError, AttributeError) as error:
+            return self._error("unreadable", f"{type(error).__name__}: {error}")
+
+    def _prepared(self, key="entries"):
+        """{id: entry} of the games that wootc-games-adopt prepared: the sideload
+        "entries" or the games of one store. A missing or
+        malformed manifest, or entry, counts as not prepared."""
+        try:
+            with open(os.path.join(self._home(), MANIFEST), encoding="utf-8") as stream:
+                entries = json.load(stream)[key]
+        except (OSError, ValueError, KeyError, TypeError, RecursionError):
+            return {}
+        return {entry["id"]: entry for entry in (entries if isinstance(entries, list) else [])
+                if isinstance(entry, dict)
+                and all(isinstance(entry.get(key), str) for key in ("id", "gameFolder", "winePrefix"))}
+
+    def _without_copy(self):
+        """Ids of the prepared games that have no native copy. A state.json that
+        cannot be read counts: the copy says what is wrong with it."""
+        games = os.path.join(self._home(), GAMES_FOLDER[2:])
+        try:
+            names = sorted(os.listdir(games))
+        except OSError:
+            return []
+        found = []
+        for name in names:
+            root = os.path.join(games, name)
+            if not GAME_ID.fullmatch(name) or not os.path.lexists(os.path.join(root, "state.json")):
+                continue
+            # "fresh": set aside, not prepared
+            if self._status(root) != "fresh" and not self._has_copy(root):
+                found.append(name)
+        return found
+
+    @staticmethod
+    def _state(root):
+        try:
+            with open(os.path.join(root, "state.json"), encoding="utf-8") as stream:
+                state = json.load(stream)
+        except (OSError, ValueError, RecursionError):
+            return {}
+        return state if isinstance(state, dict) else {}
+
+    def _status(self, root):
+        return self._state(root).get("status")
+
+    def _has_copy(self, root):
+        copied, native = self._state(root).get("nativeAt"), os.path.join(root, "native")
+        return type(copied) is int and copied > 0 and os.path.isdir(native) and not os.path.islink(native)
+
+    def _old_entries(self, report):
+        """True when a launcher entry of a copied game still leads to merged/, which
+        is no longer mounted: a copy stopped before it updated the entry."""
+        can_add = {game["id"] for games in report["groups"].values() for game in games if game["canAdd"] is True}
+        for key in ("entries", *STORES):
+            for identifier, entry in self._prepared(key).items():
+                folder = entry["gameFolder"]
+                if (identifier in can_add and os.path.basename(folder) == "merged"
+                        and self._has_copy(os.path.dirname(folder))):
+                    return True
+        return False
+
+    def _unfinished_copy(self):
+        """True when a game folder holds native.partial. The copy deletes it before
+        it measures, so the free space of the report is too small."""
+        games = os.path.join(self._home(), GAMES_FOLDER[2:])
+        try:
+            names = os.listdir(games)
+        except OSError:
+            return False
+        return any(GAME_ID.fullmatch(name) and os.path.lexists(os.path.join(games, name, "native.partial"))
+                   for name in names)
+
+    def _copy_row(self, report):
+        """The row with "Copy to Linux", or None when no prepared game needs a copy
+        or a new launcher entry. The copy decides per game, so one game that fits,
+        or has no known size, is enough for the button."""
+        pending, old = self._without_copy(), self._old_entries(report)
+        if not pending and not old:
+            return None
+        sizes = {game["id"]: game.get("sizeBytes") for games in report["groups"].values() for game in games}
+        known = [size for size in (sizes.get(name) for name in pending) if type(size) is int and size > 0]
+        free = report.get("freeBytes")
+        row = {"title": _("Copy the prepared games to Linux"), "canCopy": True,
+               "detail": _("A copy stays playable after Windows is removed.")}
+        total = sum(known) * (1 + NATIVE_MARGIN)
+        if type(free) is int and total > free and not self._unfinished_copy():
+            values = {"needed": size_text(int(total)), "free": size_text(free)}
+            # The same comparison as native(), for each game on its own.
+            if len(known) < len(pending) or any(size * (1 + NATIVE_MARGIN) <= free for size in known):
+                row["detail"] = _("Some games will not be copied: there is not enough free space on Linux "
+                                  "for all of them. Needed: {needed}. Free: {free}.").format(**values)
+            else:
+                row.update(canCopy=False, detail=_("There is not enough free space on Linux. Needed: "
+                                                   "{needed}. Free: {free}.").format(**values))
+        if old:
+            update = _("A copied game still points at its old folder. Copy to Linux updates it.")
+            row.update(canCopy=True, detail=update if not pending else f"{row['detail']} {update}")
+        return row
+
+    @staticmethod
+    def copy_confirmation():
+        """(heading, body) of the question before the games are copied."""
+        return _("Copy the Games to Linux?"), "\n\n".join([
+            _("Close the games and the game launchers first."),
+            _("All prepared games are copied, as far as there is free space. This can take a long time."),
+            _("The files on your Windows drive are not changed."),
+        ])
+
+    def copy(self):
+        """Copy the games as root. Not for the main thread. `state` is: done |
+        partial (some games have no copy, or an old entry) | cancelled | failed
+        (see `detail`). done and partial carry the lists of the command."""
+        if not os.path.isabs(self.overlay):
+            return {"state": "failed", "detail": _("{name} is not installed.").format(name=self.overlay)}
+        try:
+            user = pwd.getpwuid(os.getuid()).pw_name
+            done = subprocess.run(["pkexec", self.overlay, "copy", user], stdin=subprocess.DEVNULL,
+                                  capture_output=True, check=False, encoding="utf-8", errors="replace")
+        except (OSError, KeyError) as error:
+            return {"state": "failed", "detail": str(error)}
+        if done.returncode in PKEXEC_CANCELLED:
+            return {"state": "cancelled", "detail": ""}
+        keys = ("copied", "skipped", "no-space", "failed", "manifest-failed")
+        try:
+            out = json.loads(done.stdout)
+            lists = {key: [item for item in out[key] if isinstance(item, dict)] for key in keys}
+        except (ValueError, KeyError, TypeError):
+            return {"state": "failed", "detail": failure_reason(done)}
+        partial = done.returncode != 0 or lists["no-space"] or lists["failed"] or lists["manifest-failed"]
+        return {"state": "partial" if partial else "done", "detail": "", **lists}
+
+    @staticmethod
+    def copy_message(result):
+        """(heading, body) of the message after a copy."""
+        body = []
+        for game in result["copied"]:
+            body.append(_("Copied: {title}\nNew folder: {folder}").format(
+                title=game.get("title"), folder=game.get("nativePath")))
+        already = False
+        for game in result["skipped"]:
+            if game.get("reason") == "already native" and game.get("nativePath"):
+                already = True
+                body.append(_("Already copied: {title}\nFolder: {folder}").format(
+                    title=game.get("title"), folder=game["nativePath"]))
+            else:
+                body.append(_("Not copied: {title} ({reason})").format(
+                    title=game.get("title"), reason=game.get("reason")))
+        for game in result["no-space"]:
+            needed, free = game.get("bytesNeeded"), game.get("bytesFree")
+            reason = _("not enough free space")
+            if type(needed) is int and type(free) is int:
+                reason = _("not enough free space: the game has {needed}, Linux has {free} free").format(
+                    needed=size_text(needed), free=size_text(free))
+            body.append(_("Not copied: {title} ({reason})").format(title=game.get("title"), reason=reason))
+        for game in result["failed"]:
+            body.append(_("Not copied: {title} ({reason})").format(
+                title=game.get("title"), reason=game.get("error")))
+        for game in result["manifest-failed"]:
+            body.append(_("Copied, but its launcher entry was not updated: {title} ({reason})\n"
+                          "Press Copy to Linux again to try again.").format(
+                title=game.get("title"), reason=game.get("error")))
+        if result["copied"] or already:
+            body.append(_("A game that you added to Heroic by hand, or imported from Epic, Amazon or GOG, "
+                          "still points at the old folder. In Heroic, change it to the new folder."))
+        heading = _("The Games Were Copied") if result["state"] == "done" else _("Not Everything Was Copied")
+        return heading, "\n\n".join(body) or _("No game needed a copy.")
+
+    @staticmethod
+    def _store_values(title, entry):
+        """What the person sets in Heroic for a prepared store game. The import does
+        not set the prefix, and the copied saves are only in this one."""
+        return {"title": _("Set up {title} in Heroic").format(title=title),
+                "instruction": _("Prepared. After you import it, open the settings of this game in Heroic "
+                                 "and set its Wine prefix to this folder before you start it the first "
+                                 "time. Saves copied from Windows are in this folder."),
+                "values": [(_("Prefix folder"), entry["winePrefix"])]}
+
+    @staticmethod
+    def _heroic_values(title, entry):
+        """What the person types in Heroic for a prepared sideload game."""
+        program, arguments = entry.get("executable"), entry.get("arguments")
+        if entry.get("needsExecutable") or not isinstance(program, str):
+            instruction = _("Prepared. To play, add this game in Heroic by hand with these values. "
+                            "The program was not found: pick the game's .exe in the game folder.")
+            values = [(_("Game folder"), entry["gameFolder"])]
+        else:
+            instruction = _("Prepared. To play, add this game in Heroic by hand with these values.")
+            values = [(_("Program"), program)]
+        values.append((_("Prefix folder"), entry["winePrefix"]))
+        if arguments and isinstance(arguments, str):
+            values.append((_("Start arguments"), arguments))
+        return {"title": _("Add {title} in Heroic").format(title=title),
+                "instruction": instruction, "values": values}
+
+    @staticmethod
+    def _gog_import(entry):
+        """The optional way to add a prepared GOG game, for a person who signs in:
+        Heroic's own Import Game. The menu names are unproven. None when the
+        folder is on the Windows drive: Heroic must never get that one."""
+        folder = entry["gameFolder"]
+        real = os.path.realpath(folder)
+        if any(real == view or real.startswith(view + "/") for view in WINDOWS_VIEWS):
+            return None
+        return {"title": _("Or import it, if you sign in to GOG"),
+                "instruction": _("Optional. Use these steps instead of adding the game by hand: use one "
+                                 "of the two ways, not both."),
+                "steps": [_("Sign in to GOG in Heroic."),
+                          _("Open the game in your Heroic library."),
+                          _("Choose Import Game."),
+                          _("Select the prepared game folder that is shown below."),
+                          _("Set the Wine prefix of the game to the prefix folder that is shown below, "
+                            "before you start it.")],
+                "values": [(_("Game folder"), folder), (_("Prefix folder"), entry["winePrefix"])]}
+
+    @staticmethod
+    def confirmation(game):
+        """(heading, body) of the question before a game is prepared."""
+        body = [
+            _("The files on your Windows drive are not changed. Linux keeps the files that the game changes."),
+            _("Your saves are copied. After that, Windows and Linux have separate saves."),
+            _("Windows cannot be removed until this game is copied to Linux."),
+        ]
+        if game["antiCheat"]:
+            body.append(_("This game may not run on Linux because of its anti-cheat."))
+        return _("Prepare {title}?").format(title=game["title"]), "\n\n".join(body)
+
+    def prepare(self, identifier):
+        """Prepare one game as root. It takes as long as the person and the disk
+        need, so a window must not call it on its main thread. `state` is:
+        done | cancelled (the person was not authorized) | failed (see `detail`)"""
+        if not os.path.isabs(self.adopt):
+            return {"state": "failed", "detail": _("{name} is not installed.").format(name=self.adopt)}
+        try:
+            user = pwd.getpwuid(os.getuid()).pw_name
+            done = subprocess.run(["pkexec", self.adopt, user, identifier], stdin=subprocess.DEVNULL,
+                                  capture_output=True, encoding="utf-8", errors="replace")
+        except (OSError, KeyError) as error:
+            return {"state": "failed", "detail": str(error)}
+        if done.returncode == 0:
+            return {"state": "done", "detail": ""}
+        if done.returncode in PKEXEC_CANCELLED:
+            return {"state": "cancelled", "detail": ""}
+        return {"state": "failed", "detail": failure_reason(done)}
+
+    def _flatpak(self, *arguments, timeout=60):
+        return subprocess.run([self.flatpak, *arguments], stdin=subprocess.DEVNULL, capture_output=True,
+                              env=self.env, encoding="utf-8", errors="replace", timeout=timeout)
+
+    def heroic_access(self):
+        """Can the Heroic Flatpak open the prepared games? One of:
+        missing  there is no flatpak command, or Heroic is not installed with it
+        allowed  the user's override gives Heroic the games folder with write access
+        needed   Heroic is installed without that override
+        unknown  a command did not run, or its output makes no sense
+        """
+        try:
+            if self._flatpak("info", HEROIC).returncode != 0:
+                return "missing"
+            shown = self._flatpak("override", "--user", "--show", HEROIC)
+            if shown.returncode != 0:
+                return "unknown"
+            override = configparser.RawConfigParser(strict=False, delimiters=("=",), comment_prefixes=("#",))
+            override.read_string(shown.stdout)
+            entries = override.get("Context", "filesystems", fallback="").split(";")
+            return "allowed" if self._has_games_folder(entries) else "needed"
+        except FileNotFoundError:
+            return "missing"
+        except (OSError, ValueError, subprocess.SubprocessError, configparser.Error):
+            return "unknown"
+
+    def _has_games_folder(self, entries):
+        """True if an entry gives write access to the games folder, and none that
+        names this folder is read-only or takes it away."""
+        def real(path):
+            return os.path.realpath(self._home() + path[1:] if path.startswith("~/") else path)
+        writable = []
+        for entry in entries:
+            path, _colon, mode = entry.strip().removeprefix("!").partition(":")
+            if path.startswith(("~/", "/")) and real(path) == real(GAMES_FOLDER):
+                writable.append(not entry.strip().startswith("!") and mode in ("", "rw", "create"))
+        return bool(writable) and all(writable)
+
+    def heroic_row(self, page):
+        """The one row about Heroic, or None when the page has no prepared game.
+        It runs flatpak, so a window must not call it on its main thread."""
+        if not any(game["prepared"] or game["store"] for group in page["groups"] for game in group["games"]):
+            return None
+        state = self.heroic_access()
+        detail = {
+            "missing": _("Heroic is not installed as a Flatpak, so there is no access to allow here."),
+            "allowed": _("Heroic can use the prepared games. If Heroic was open when you allowed this, "
+                         "close it and open it again."),
+            "needed": _("Heroic does not have access to the folder of the prepared games yet."),
+            "unknown": _("It could not be checked if Heroic can use the prepared games."),
+        }[state]
+        return {"state": state, "title": _("Access for Heroic"), "detail": detail, "canAllow": state == "needed"}
+
+    @staticmethod
+    def heroic_confirmation():
+        """(heading, body) of the question before Heroic gets access."""
+        return _("Allow Heroic to Use the Prepared Games?"), "\n\n".join([
+            _("Heroic will be able to read and change the prepared games and their saves in this "
+              "folder: {folder}").format(folder=GAMES_FOLDER),
+            _("The files on your Windows drive are not changed."),
+            _("If Heroic is open, close it and open it again after this."),
+        ])
+
+    def allow_heroic(self):
+        """Give the Heroic Flatpak the games folder, as the normal user. Call it only
+        when the person asked for it. `state` is: done | failed (see `detail`)"""
+        try:
+            done = self._flatpak("override", "--user", f"--filesystem={GAMES_FOLDER}", HEROIC)
+        except (OSError, subprocess.SubprocessError) as error:
+            return {"state": "failed", "detail": str(error)}
+        if done.returncode != 0:
+            return {"state": "failed", "detail": failure_reason(done)}
+        if self.heroic_access() != "allowed":  # exit code 0 alone proves nothing
+            return {"state": "failed", "detail": _("The command finished, but Heroic still does not have access.")}
+        return {"state": "done", "detail": ""}
+
+    def store_row(self, page, store):
+        """The sign-in button and the games to import of one store, or None when the
+        page has neither. It runs flatpak, so a window must not call it on its main
+        thread."""
+        games = [game for group in page["groups"] for game in group["games"]]
+        imports = [{"id": game["id"], "title": game["title"], "winePrefix": game["winePrefix"]}
+                   for game in games if game["store"] == store]
+        if store not in page["signIn"] and not imports:
+            return None
+        installed = self._heroic_installed()
+        if installed:
+            detail = _("Sign in to {store} in Heroic. Then prepare an {store} game here and import it.")
+        else:
+            detail = _("Heroic is not installed as a Flatpak, so {store} games cannot be imported here. "
+                       "Install Heroic, then open this window again.")
+        return {"store": store, "title": STORES[store]["title"],
+                "detail": detail.format(store=STORES[store]["name"]),
+                "canSignIn": installed and store in page["signIn"],
+                "imports": imports if installed else []}
+
+    def _heroic_installed(self):
+        try:
+            return self._flatpak("info", HEROIC).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            return False
+
+    def gog_row(self, page):
+        """The optional GOG sign-in, or None when the page has no GOG game that can
+        be added or is prepared. There is no import command for GOG. Like
+        store_row, not for the main thread."""
+        if not page["gog"]:
+            return None
+        installed = self._heroic_installed()
+        if installed:
+            detail = _("Signing in to GOG in Heroic is optional. It is only needed for updates, cloud "
+                       "saves and Heroic's Import Game.")
+        else:
+            detail = _("Heroic is not installed as a Flatpak, so there is no GOG sign-in here. Install "
+                       "Heroic, then open this window again.")
+        return {"store": "gog", "title": "GOG", "detail": detail, "canSignIn": installed, "imports": []}
+
+    def store_rows(self, page):
+        """{store: its row or None}. As store_row, not for the main thread."""
+        return {**{store: self.store_row(page, store) for store in STORES}, "gog": self.gog_row(page)}
+
+    def start_heroic(self):
+        """Start Heroic as the normal user; the person signs in there."""
+        try:
+            subprocess.Popen([self.flatpak, "run", HEROIC], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, env=self.env, start_new_session=True)
+        except OSError as error:
+            return {"state": "failed", "detail": str(error)}
+        return {"state": "done", "detail": ""}
+
+    @staticmethod
+    def import_confirmation(game, store):
+        """(heading, body) of the question before a store game is imported."""
+        return _("Import {title} into Heroic?").format(title=game["title"]), "\n\n".join([
+            _("Sign in to {store} in Heroic first. Heroic then uses the prepared game folder.").format(
+                store=STORES[store]["name"]),
+            _("The files on your Windows drive are not changed."),
+        ])
+
+    @staticmethod
+    def imported_message(game, result):
+        """(heading, body) of the message after a store game was imported."""
+        body = [result["detail"]] if result["detail"] else []
+        body += [
+            _("Open Heroic to see the game. If Heroic was open, close it and open it again."),
+            _("Before you start the game the first time, open its settings in Heroic and set its Wine "
+              "prefix to this folder, or the game does not find the saves copied from Windows:\n{prefix}")
+            .format(prefix=game["winePrefix"]),
+        ]
+        return _("{title} Was Imported").format(title=game["title"]), "\n\n".join(body)
+
+    def _game_folder(self, identifier):
+        """The native copy, else the mounted merged view of a prepared game, else
+        None. It is built from the id: no path is taken from a file."""
+        if not GAME_ID.fullmatch(identifier):
+            return None
+        games = os.path.join(self._home(), GAMES_FOLDER[2:])
+        root = os.path.join(games, identifier)
+        try:
+            with open(os.path.join(root, "state.json"), encoding="utf-8") as stream:
+                copied = json.load(stream).get("nativeAt")
+        except (OSError, ValueError, AttributeError, RecursionError):
+            copied = None
+        name = "native" if type(copied) is int and copied > 0 else "merged"
+        if name == "native" and not os.path.isdir(os.path.join(root, name)):
+            name = "merged"  # the copy was deleted
+        folder = os.path.join(root, name)
+        real = os.path.realpath(folder)
+        try:
+            # A link in place of the folder could lead to the Windows drive.
+            if (real != os.path.join(os.path.realpath(games), identifier, name) or not os.path.isdir(real)
+                    or any(real == view or real.startswith(view + "/") for view in WINDOWS_VIEWS)
+                    or (name == "merged" and not self.mounted(root, folder))):
+                return None
+        except OSError:
+            return None
+        return folder
+
+    @staticmethod
+    def _recorded(store, config, app):
+        """The folder where legendary or nile lists the game, or None."""
+        try:
+            with open(os.path.join(config, STORES[store]["record"], "installed.json"), encoding="utf-8") as stream:
+                installed = json.load(stream)
+            if store == "epic":  # legendary: {AppName: {"install_path": ...}}
+                path = installed[app]["install_path"]
+            else:  # nile: [{"id": ..., "path": ...}]
+                path = next(game["path"] for game in installed if game["id"] == app)
+        except (OSError, ValueError, KeyError, TypeError, StopIteration, RecursionError):
+            return None
+        return path if isinstance(path, str) and path else None
+
+    def import_game(self, identifier):
+        """Import one prepared Epic or Amazon game. It uses the network, so a window
+        must not call it on its main thread. `state` is: done | failed. A "done"
+        with a `detail` is a game that was imported by a command that then stopped
+        with an error."""
+        def failed(detail):
+            return {"state": "failed", "detail": detail}
+
+        store, entry = next(((name, found[identifier]) for name in STORES
+                             if identifier in (found := self._prepared(name))), (None, {}))
+        if store is None:
+            return failed(_("This game is not prepared, so it was not imported."))
+        app = entry.get("appName")
+        if not isinstance(app, str) or not APP_NAME.fullmatch(app):
+            return failed(_("The {store} name of this game cannot be used, so it was not imported.").format(
+                store=STORES[store]["name"]))
+        if self.heroic_access() != "allowed":
+            return failed(_("Heroic does not have access to the prepared games. Allow access first."))
+        folder = self._game_folder(identifier)
+        if folder is None:
+            return failed(_("The game folder is not ready. Restart Linux, then try again."))
+        config = os.path.join(self._home(), HEROIC_CONFIG, STORES[store]["config"])
+
+        def elsewhere(recorded):
+            # legendary and nile must not get a game that they already list elsewhere.
+            return failed(_("Heroic already has this game in another folder:\n{recorded}\n\nIn Heroic, "
+                            "change the folder of this game to the one below without moving files, or "
+                            "remove the game from Heroic and keep its files. Then import it again.\n\n"
+                            "{folder}").format(recorded=recorded, folder=folder))
+
+        def here(recorded):
+            return recorded is not None and os.path.realpath(recorded) == os.path.realpath(folder)
+
+        before = self._recorded(store, config, app)
+        if before is not None and not here(before):
+            return elsewhere(before)
+        command = ["import", app, folder] if store == "epic" else ["import", "--path", folder, app]
+        try:
+            done = self._flatpak("run", f"--env={STORES[store]['variable']}={config}",
+                                 f"--command={BINARIES}/{STORES[store]['tool']}", HEROIC, *command,
+                                 timeout=IMPORT_TIMEOUT)
+            clean, error = done.returncode == 0, done.stderr.strip()[-500:]
+        except (OSError, subprocess.SubprocessError) as problem:
+            clean, error = False, str(problem)
+        # The record decides, not the exit code. legendary and nile exit 0 on failures that
+        # they handle. legendary fails on its question about DLC after it recorded the game.
+        recorded = self._recorded(store, config, app)
+        if here(recorded):
+            if clean:
+                return {"state": "done", "detail": ""}
+            detail = _("The game was imported, but the command then stopped with an error.")
+            if store == "epic":
+                detail += " " + _("Its DLC, if it has any, may not have been imported.")
+            return {"state": "done", "detail": detail}
+        if recorded is not None:
+            return elsewhere(recorded)
+        if store == "epic":
+            message = _("Heroic could not import this game. Check in Heroic that you are signed in to Epic, "
+                        "then try again.")
+        else:
+            message = _("Heroic could not import this game. Sign in to Amazon in Heroic, let your library "
+                        "load, then try again.")
+        return failed(f"{message}\n\n{error}".strip())
+
+    @staticmethod
+    def _error(state, detail):
+        if state == "unavailable":
+            title = _("Your Games Are Not Listed Yet")
+            message = _("There is no finished list of your Windows games. Linux makes the list when it "
+                        "starts with the Windows drive connected and Games is on in Bring Over From "
+                        "Windows. Restart Linux, then open this window again.")
+        else:
+            title = _("Could Not Show Your Games")
+            message = _("The list of your Windows games could not be read. This does not mean that "
+                        "you have no games. Try again later.")
+        return {"state": state, "title": title, "message": message, "detail": detail,
+                "incomplete": None, "groups": [], "space": [], "saves": None, "signIn": [],
+                "gog": False, "copy": None}
+
+    @classmethod
+    def _from_report(cls, report, prepared, stores):
+        imports = {identifier: (store, entry) for store, found in stores.items()
+                   for identifier, entry in found.items()}
+        groups = [{
+            "title": report["groupTitles"][name],
+            "games": [{
+                "id": game["id"],
+                "title": game["title"],
+                "canPrepare": game["canAdd"] is True and game["id"] not in prepared and game["id"] not in imports,
+                "store": imports[game["id"]][0] if game["id"] in imports else None,
+                "winePrefix": imports[game["id"]][1]["winePrefix"] if game["id"] in imports else None,
+                "antiCheat": name == "check",
+                "steps": list(game["steps"]),
+                "prepared": (cls._store_values(game["title"], imports[game["id"]][1]) if game["id"] in imports else
+                             None if game["id"] not in prepared else
+                             {**cls._heroic_values(game["title"], prepared[game["id"]]),
+                              "import": (cls._gog_import(prepared[game["id"]]) if game["launcher"] == "gog"
+                                         else None)}),
+                "detail": f"{game['launcherName']} · {game['sizeText']}\n{game['reason']}",
+            } for game in games],
+        } for name, games in report["groups"].items()]
+        if sum(len(group["games"]) for group in groups) != report["total"]:
+            raise ValueError("the total does not match the list")
+        page = {"state": "games", "title": _("Your Windows Games"),
+                "message": _("These are the games outside Steam that were found on your Windows drive. "
+                             "Prepare makes one game ready to add in Heroic. It does not change your "
+                             "Windows files."),
+                "detail": "", "incomplete": report["unreadableNote"], "groups": groups,
+                "space": [], "saves": None,
+                # By the game, not by its group: anti-cheat puts a store game in "check".
+                "signIn": [store for store in STORES if any(
+                    game["launcher"] == store and (game["canAdd"] is True or game["id"] in imports)
+                    for games in report["groups"].values() for game in games)],
+                "gog": any(game["launcher"] == "gog" and (game["canAdd"] is True or game["id"] in prepared)
+                           for games in report["groups"].values() for game in games)}
+        if not groups:
+            page.update(state="empty", title=_("No Games Found"), message=report["emptyNote"])
+            return page
+        page["space"] = [
+            (_("Free space on Linux"), report["freeText"] or _("Unknown")),
+            (_("Full copy of the games that can move"), report["copySizeText"] or _("No game can move")),
+        ]
+        page["saves"] = report["savesNote"]
+        return page
+
+
+def self_test():
+    """Run the engine against the real report with a throwaway home."""
+    import tempfile
+    record = {"stage": "inventory", "status": "success", "launchers": {}, "games": [
+        {"launcher": "riot", "title": "Blocked", "state": "blocked"},
+        {"launcher": "itch", "title": "Ready", "state": "found", "sizeBytes": 10,
+         "linuxTarget": "heroic-sideload", "path": "/run/wootc/host/Ready"}]}
+    with tempfile.TemporaryDirectory() as home:
+        engine = GamesEngine(env={**os.environ, "HOME": home})
+        assert engine.page()["state"] == "unavailable"
+        path = os.path.join(home, ".config", "wootc", "bridge-games.json")
+        os.makedirs(os.path.dirname(path))
+        for games, state in ((record["games"], "games"), ([], "empty")):
+            with open(path, "w") as handle:
+                json.dump({**record, "games": games}, handle)
+            page = engine.page()
+            assert page["state"] == state, page
+            titles = [g["title"] for group in page["groups"] for g in group["games"]]
+            assert titles == (["Ready", "Blocked"] if games else []), page
+            buttons = [g["title"] for group in page["groups"] for g in group["games"] if g["canPrepare"]]
+            assert buttons == (["Ready"] if games else []), page
+    print("self-test OK: list, no games, no inventory")
+    return 0
+
+
+def build_gui():
+    import threading
+    import gi
+    gi.require_version("Gtk", "4.0")
+    gi.require_version("Adw", "1")
+    from gi.repository import Adw, GLib, Gtk, Pango  # noqa: E402
+    # Register a real program name: this is what the AT-SPI bus and
+    # screen readers show — without it every wootc GUI is "python3".
+    GLib.set_prgname("wootc-games-gui")
+
+    engine = GamesEngine()
+
+    class Win(Adw.ApplicationWindow):
+        def __init__(self, app):
+            super().__init__(application=app, title=_("Your Games"),
+                             default_width=560, default_height=640,
+                             width_request=360, height_request=294)
+            tb = Adw.ToolbarView()
+            tb.add_top_bar(Adw.HeaderBar())
+            self.body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
+                                margin_top=18, margin_bottom=18, margin_start=12, margin_end=12)
+            self.scroll = Gtk.ScrolledWindow(vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
+            self.scroll.set_child(Adw.Clamp(maximum_size=600, child=self.body))
+            tb.set_content(self.scroll)
+            self.set_content(tb)
+            self.buttons = []
+            self.busy = False
+            page = engine.page()
+            self.render(page)
+
+            def work():
+                GLib.idle_add(self.show_heroic, self.heroic, engine.heroic_row(page))
+                GLib.idle_add(self.show_stores, self.stores, engine.store_rows(page))
+            threading.Thread(target=work, daemon=True).start()
+
+        def _text(self, text, *classes):
+            # Paths have no spaces: break inside a word so 360 px is enough.
+            label = Gtk.Label(label=text, xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR)
+            for name in classes:
+                label.add_css_class(name)
+            self.body.append(label)
+
+        def _group(self, title, rows):
+            group = Adw.PreferencesGroup(title=GLib.markup_escape_text(title))
+            for name, detail in rows:
+                group.add(self._row(name, detail))
+            self.body.append(group)
+
+        def _row(self, name, detail, selectable=False):
+            row = Adw.ActionRow(title=GLib.markup_escape_text(name),
+                                subtitle=GLib.markup_escape_text(detail), subtitle_selectable=selectable)
+            row.update_property(
+                [Gtk.AccessibleProperty.LABEL, Gtk.AccessibleProperty.DESCRIPTION], [name, detail])
+            return row
+
+        def _games(self, title, games):
+            """One group of games. Returns {id: row}."""
+            group = Adw.PreferencesGroup(title=GLib.markup_escape_text(title))
+            rows = {}
+            for game in games:
+                row = rows[game["id"]] = self._row(game["title"], game["detail"])
+                group.add(row)
+                if game["canPrepare"]:
+                    button = Gtk.Button(label=_("Prepare"), valign=Gtk.Align.CENTER)
+                    button.update_property([Gtk.AccessibleProperty.LABEL],
+                                           [_("Prepare {title}").format(title=game["title"])])
+                    button.connect("clicked", self.ask, game)
+                    row.add_suffix(button)
+                    self.buttons.append(button)
+                for number, step in enumerate(game["steps"], 1):
+                    group.add(self._row(_("{title}: step {number}").format(
+                        title=game["title"], number=number), step))
+                if game["prepared"]:
+                    group.add(self._row(game["prepared"]["title"], game["prepared"]["instruction"]))
+                    self._values(group, game["prepared"]["values"])
+                    if steps := game["prepared"].get("import"):
+                        group.add(self._row(steps["title"], steps["instruction"]))
+                        for number, step in enumerate(steps["steps"], 1):
+                            group.add(self._row(_("{title}: import step {number}").format(
+                                title=game["title"], number=number), step))
+                        self._values(group, steps["values"])
+            self.body.append(group)
+            return rows
+
+        def _values(self, group, values):
+            for name, value in values:
+                row = self._row(name, value, selectable=True)
+                row.add_css_class("property")
+                group.add(row)
+
+        def ask(self, button, game):
+            heading, body = engine.confirmation(game)
+            dialog = Adw.AlertDialog(heading=heading, body=body)
+            dialog.add_response("cancel", _("Cancel"))
+            dialog.add_response("prepare", _("Prepare"))
+            dialog.set_response_appearance("prepare", Adw.ResponseAppearance.SUGGESTED)
+            dialog.set_default_response("cancel")
+            dialog.set_close_response("cancel")
+            dialog.connect("response", lambda _dialog, response:
+                           self.prepare(button, game) if response == "prepare" else None)
+            dialog.present(self)
+
+        def _copy_group(self, row):
+            group = Adw.PreferencesGroup(title=GLib.markup_escape_text(_("Copy to Linux")))
+            widget = self._row(row["title"], row["detail"])
+            group.add(widget)
+            if row["canCopy"]:
+                self._suffix(widget, _("Copy to Linux"), _("Copy the prepared games to Linux"), self.ask_copy)
+            self.body.append(group)
+
+        def ask_copy(self, button):
+            heading, body = engine.copy_confirmation()
+            dialog = Adw.AlertDialog(heading=heading, body=body)
+            dialog.add_response("cancel", _("Cancel"))
+            dialog.add_response("copy", _("Copy to Linux"))
+            dialog.set_default_response("cancel")
+            dialog.set_close_response("cancel")
+            dialog.connect("response", lambda _dialog, response:
+                           self.copy_games(button) if response == "copy" else None)
+            dialog.present(self)
+
+        def copy_games(self, button):
+            self.set_busy(True)
+            button.set_label(_("Copying…"))
+
+            def work():
+                result = engine.copy()
+                page = None if result["state"] == "cancelled" else engine.page()
+                heroic = engine.heroic_row(page) if page else None
+                stores = engine.store_rows(page) if page else None
+                GLib.idle_add(self.copied, button, result, page, heroic, stores)
+            threading.Thread(target=work, daemon=True).start()
+
+        def copied(self, button, result, page, heroic, stores):
+            self.set_busy(False)
+            if page is None:  # not authorized: the list is as it was
+                button.set_label(_("Copy to Linux"))
+                return
+            self.render(page)
+            self.show_heroic(self.heroic, heroic)
+            self.show_stores(self.stores, stores)
+            if result["state"] == "failed":
+                self.tell(_("Could Not Copy the Games"), result["detail"])
+            else:
+                self.tell(*engine.copy_message(result))
+
+        def set_busy(self, busy):
+            # One at a time: two runs would write the same list of prepared games.
+            self.busy = busy
+            for button in self.buttons:
+                button.set_sensitive(not busy)
+
+        def tell(self, heading, detail):
+            dialog = Adw.AlertDialog(heading=heading, body=detail)
+            dialog.add_response("ok", _("OK"))
+            dialog.present(self)
+
+        def show_heroic(self, box, row):
+            """Fill the place of the Heroic row, unless a new list replaced it."""
+            if box is not self.heroic or row is None:
+                return
+            while child := box.get_first_child():
+                box.remove(child)
+            group = Adw.PreferencesGroup(title="Heroic")
+            widget = self._row(row["title"], row["detail"])
+            group.add(widget)
+            if row["canAllow"]:
+                button = Gtk.Button(label=_("Allow Access"), valign=Gtk.Align.CENTER, sensitive=not self.busy)
+                button.update_property([Gtk.AccessibleProperty.LABEL],
+                                       [_("Allow Access to the prepared games for Heroic")])
+                button.connect("clicked", self.ask_heroic)
+                widget.add_suffix(button)
+                self.buttons.append(button)
+            box.append(group)
+            box.set_visible(True)
+
+        def ask_heroic(self, button):
+            heading, body = engine.heroic_confirmation()
+            dialog = Adw.AlertDialog(heading=heading, body=body)
+            dialog.add_response("cancel", _("Cancel"))
+            dialog.add_response("allow", _("Allow Access"))
+            dialog.set_default_response("cancel")
+            dialog.set_close_response("cancel")
+            dialog.connect("response", lambda _dialog, response:
+                           self.allow_heroic(button) if response == "allow" else None)
+            dialog.present(self)
+
+        def allow_heroic(self, button):
+            self.set_busy(True)
+            page = self.page
+
+            def work():
+                result = engine.allow_heroic()
+                GLib.idle_add(self.heroic_allowed, button, result, engine.heroic_row(page))
+            threading.Thread(target=work, daemon=True).start()
+
+        def heroic_allowed(self, button, result, row):
+            self.buttons.remove(button)
+            self.show_heroic(self.heroic, row)
+            self.set_busy(False)
+            if result["state"] == "failed":
+                self.tell(_("Could Not Allow Access for Heroic"), result["detail"])
+
+        def show_stores(self, boxes, rows):
+            """Fill the places of the store rows, unless a new list replaced them."""
+            if boxes is not self.stores:
+                return
+            for store, row in rows.items():
+                if row is None:
+                    continue
+                group = Adw.PreferencesGroup(title=row["title"])
+                sign_in = self._row(_("Sign in (optional)") if store == "gog" else _("Sign in"), row["detail"])
+                group.add(sign_in)
+                if row["canSignIn"]:
+                    self._suffix(sign_in, _("Open Heroic"), _("Open Heroic to sign in to {store}").format(
+                        store="GOG" if store == "gog" else STORES[store]["name"]), self.open_heroic)
+                for game in row["imports"]:
+                    widget = self._row(game["title"], _("Prepared. It can be imported into Heroic."))
+                    group.add(widget)
+                    self._suffix(widget, _("Import"), _("Import {title} into Heroic").format(
+                        title=game["title"]), self.ask_import, game, store)
+                boxes[store].append(group)
+                boxes[store].set_visible(True)
+
+        def _suffix(self, row, label, accessible, handler, *arguments):
+            button = Gtk.Button(label=label, valign=Gtk.Align.CENTER, sensitive=not self.busy)
+            button.update_property([Gtk.AccessibleProperty.LABEL], [accessible])
+            button.connect("clicked", handler, *arguments)
+            row.add_suffix(button)
+            self.buttons.append(button)
+
+        def open_heroic(self, _button):
+            result = engine.start_heroic()
+            if result["state"] == "failed":
+                self.tell(_("Could Not Open Heroic"), result["detail"])
+
+        def ask_import(self, button, game, store):
+            heading, body = engine.import_confirmation(game, store)
+            dialog = Adw.AlertDialog(heading=heading, body=body)
+            dialog.add_response("cancel", _("Cancel"))
+            dialog.add_response("import", _("Import"))
+            dialog.set_default_response("cancel")
+            dialog.set_close_response("cancel")
+            dialog.connect("response", lambda _dialog, response:
+                           self.import_game(button, game) if response == "import" else None)
+            dialog.present(self)
+
+        def import_game(self, button, game):
+            self.set_busy(True)
+            button.set_label(_("Importing…"))
+
+            def work():
+                GLib.idle_add(self.imported, button, game, engine.import_game(game["id"]))
+            threading.Thread(target=work, daemon=True).start()
+
+        def imported(self, button, game, result):
+            self.set_busy(False)
+            button.set_label(_("Import"))
+            if result["state"] == "failed":
+                self.tell(_("Could Not Import {title}").format(title=game["title"]), result["detail"])
+            else:
+                self.tell(*engine.imported_message(game, result))
+
+        def prepare(self, button, game):
+            self.set_busy(True)
+            button.set_label(_("Preparing…"))
+
+            def work():
+                result = engine.prepare(game["id"])
+                page = None if result["state"] == "cancelled" else engine.page()
+                heroic = engine.heroic_row(page) if page else None
+                stores = engine.store_rows(page) if page else None
+                GLib.idle_add(self.prepared, button, game, result, page, heroic, stores)
+            threading.Thread(target=work, daemon=True).start()
+
+        def prepared(self, button, game, result, page, heroic, stores):
+            self.set_busy(False)
+            if page is None:  # not authorized: the list is as it was
+                button.set_label(_("Prepare"))
+                return
+            row = self.render(page).get(game["id"])
+            self.show_heroic(self.heroic, heroic)
+            self.show_stores(self.stores, stores)
+
+            def show_game():
+                if row and row.get_root():
+                    row.grab_focus()
+                    found, bounds = row.compute_bounds(self.body)
+                    if found:  # at the top, so that the values below it are in view
+                        self.scroll.get_vadjustment().set_value(bounds.get_y())
+                return False
+            GLib.timeout_add(100, show_game)  # the new list needs a layout first
+            if result["state"] == "failed":
+                self.tell(_("Could Not Prepare {title}").format(title=game["title"]), result["detail"])
+
+        def render(self, page):
+            """Show the page in place of the old one. Returns {id: row} of the games."""
+            while child := self.body.get_first_child():
+                self.body.remove(child)
+            self.page, self.buttons, rows = page, [], {}
+            self._text(page["title"], "title-2")
+            self._text(page["message"], "dim-label")
+            if page["detail"]:
+                self._text(page["detail"], "caption", "dim-label")
+            if page["incomplete"]:
+                self._text(page["incomplete"], "warning")
+            self.heroic = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, visible=False)  # show_heroic() fills it
+            self.body.append(self.heroic)
+            self.stores = {store: Gtk.Box(orientation=Gtk.Orientation.VERTICAL, visible=False)  # show_stores()
+                           for store in (*STORES, "gog")}
+            for box in self.stores.values():
+                self.body.append(box)
+            for group in page["groups"]:
+                rows.update(self._games(group["title"], group["games"]))
+            if page["space"]:
+                self._group(_("Space"), page["space"])
+            if page["copy"]:
+                self._copy_group(page["copy"])
+            if page["saves"]:
+                self._group(_("Saves"), [(_("Separate on Windows and Linux"), page["saves"])])
+            return rows
+
+    class App(Adw.Application):
+        def __init__(self):
+            super().__init__(application_id="org.tunaos.wootc.Games")
+
+        def do_activate(self):
+            (self.get_active_window() or Win(self)).present()
+
+    return App().run(None)
+
+
+if __name__ == "__main__":
+    if "--self-test" in sys.argv:
+        sys.exit(self_test())
+    sys.exit(build_gui())

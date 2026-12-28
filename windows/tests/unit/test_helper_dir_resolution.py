@@ -132,6 +132,7 @@ class GuiEngines(unittest.TestCase):
     def test_every_gui_resolves_its_engine_through_the_helper_directory(self):
         for gui, helper in (("wootc-import-gui", "wootc-import"),
                             ("wootc-manifest-gui", "wootc-manifest"),
+                            ("wootc-games-gui", "wootc-games-report"),
                             ("wootc-user-gui", "wootc-identity"),
                             ("wootc-go-native-gui", "wootc-go-native")):
             with self.subTest(gui=gui):

@@ -68,7 +68,7 @@ jobs:
       - name: Install test tools
         run: |
           set -euo pipefail
-          python3 -m pip install --quiet -r target/catalog/requirements.txt
+          python3 -m pip install --quiet --require-hashes -r target/catalog/requirements.txt
           sudo apt-get update -qq && sudo apt-get install -y -qq bats
 
       - name: Check the listing

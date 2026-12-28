@@ -77,8 +77,31 @@ A kernel argument change moves the ostree boot path, so the old entry on the ESP
 The record of the ESP contents is in `/var/lib/wootc/esp-chain.json`, because all deployments share `/var`.
 Each deployment has its own `/etc`, so a record there does not show a change made at shutdown.
 
+`wootc-esp-control` can refuse to refresh the signed boot files.
+Then `wootc-esp-sync` can still update `grub.cfg`, so that the menu has the new ostree boot path.
+It does this only when the boot identity and the ownership of the ESP files pass their checks.
+The kernel of the default boot entry must also be identical to the kernel on the ESP.
+The initramfs must be identical too, or be the form that the deployer writes (see below).
+It does not write the shim, GRUB, MokManager, the kernel or the initramfs.
+If a check fails, it writes nothing, and the old menu stays.
+In both cases the unit fails, and the kernel log has the reason on a line that starts with `wootc-esp-sync:`.
+If no source of signed boot files matches, the reason names each source vendor and why it was refused.
+The bootupd metadata of an image can name an older package than the image contains.
+Bazzite 45.20261221.0 recorded GRUB `1:2.12-83.fc45`, but contained only `1:2.12-84.fc45` ([#733](https://github.com/tuna-os/escape-hatch/issues/733)).
+When the recorded version is absent and exactly one version is installed, the sync uses the installed version.
+All signature and revocation checks still apply to it, and `resolvedVersions` in the receipt names the versions used.
+When no version or more than one version is installed, the sync does not guess: it refuses, and the reason lists the recorded and the installed versions.
+When the E2E check finds a failed `wootc-` unit, it saves the journal of the ESP sync in `esp-sync-refusal.log` and shows the refusals in an annotation.
+
+The deployer puts its own files in front of the initramfs on the ESP.
+Thus that initramfs is not identical to the one in `/boot` until one normal sync completes.
+The menu update accepts that form: the files of the deployer, then the exact bytes of the initramfs in `/boot`.
+It refuses all other differences.
+
 The first-boot record names the first boot, also when the image restarts after it.
 The E2E check compares `bootId` with the oldest boot in the journal of the installed system.
+If the restart stops the first boot before the service measures it, the service measures the next boot.
+The record then names that boot, and the E2E check reads it from the journal of the service.
 
 ## Windows and the UI
 

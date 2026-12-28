@@ -176,6 +176,17 @@ func reservedProfileAccount(name string) bool {
 	return false
 }
 
+// linuxUsernameRule completes "... must be" in the refusals of a name that
+// validLinuxUsername rejects.
+const linuxUsernameRule = "up to 32 lowercase letters, digits, underscores or hyphens, beginning with a letter or underscore, and not a reserved system name (root, nobody, daemon, bin or sys)"
+
+// validLinuxUsername reports whether a person may choose name for a Linux
+// account. It is the rule of the form and of the VM path. sanitizeUsername is
+// stricter: it only makes suggestions, and tidies hyphens that are legal.
+func validLinuxUsername(name string) bool {
+	return vmUsernamePattern.MatchString(name) && !reservedProfileAccount(name)
+}
+
 // applyProfileAccountEdits accepts a complete mapping, not a partial overlay:
 // a profile appearing or disappearing after review requires another review.
 func applyProfileAccountEdits(discovered, edits []ProfileAccount, primary string) ([]ProfileAccount, error) {
@@ -205,8 +216,8 @@ func applyProfileAccountEdits(discovered, edits []ProfileAccount, primary string
 		}
 		delete(known, account.WindowsDir)
 		name := account.LinuxUser
-		if name == "" || sanitizeUsername(name) != name || reservedProfileAccount(name) {
-			return nil, fmt.Errorf("choose a non-system Linux account name of up to 32 lowercase letters, digits, underscores or hyphens for %q", account.WindowsDir)
+		if !validLinuxUsername(name) {
+			return nil, fmt.Errorf("the Linux account name for %q must be %s", account.WindowsDir, linuxUsernameRule)
 		}
 		if seen[name] {
 			return nil, fmt.Errorf("Linux account %q is assigned more than once; every Windows profile needs its own account", name)

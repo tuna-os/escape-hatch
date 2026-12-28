@@ -2,6 +2,7 @@
 import importlib.util
 import json
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import unittest
@@ -14,7 +15,41 @@ SPEC.loader.exec_module(SAFE)
 SYNTHETIC = '-'.join(['000000'] * 8)
 
 
+RUNNER = (ROOT / 'tests/e2e/run-e2e.sh').read_text()
+
+
+def runner_function(name):
+    start = RUNNER.index(f'\n{name}() {{\n') + 1
+    return RUNNER[start:RUNNER.index('\n}\n', start) + 3]
+
+
+def storage_wait_script(directory):
+    """The runner's storage wait on a fake clock: sleep advances it."""
+    return f'''set -Eeuo pipefail
+SCRIPT_DIR='{ROOT}/tests/e2e'; ARTIFACT_DIR='{directory}'
+RED=''; GREEN=''; YELLOW=''; NC=''
+source "$SCRIPT_DIR/lib/result-runner.sh"
+source "$SCRIPT_DIR/lib/diagnostics.sh"
+WOOTC_GUEST_ROOT=''
+echo 1000 > "$ARTIFACT_DIR/clock"
+date() {{ cat "$ARTIFACT_DIR/clock"; }}
+sleep() {{ echo "$(( $(cat "$ARTIFACT_DIR/clock") + $1 ))" > "$ARTIFACT_DIR/clock"; }}
+''' + ''.join(runner_function(name) for name in (
+        'guest_wootc_root', 'guest_wootc_root_wait', 'guest_wootc_root_reason'))
+
+
 class SafeDiagnosticsTests(unittest.TestCase):
+    def test_workflow_annotations_pass_through_the_log_filter(self):
+        annotations = (
+            '::error title=MSIX checklist item 4::diagnostic\n'
+            '::notice title=MSIX checklist item 7::diagnostic\n'
+        )
+        result = subprocess.run(
+            ['python3', str(ROOT / 'tests/e2e/safe-log.py')],
+            input=annotations.encode(), capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.decode(), annotations)
+
     def test_actual_mixed_transcript_and_stream_refuse_password(self):
         raw = b'UTF8 OEM header\n' + ('native recovery ' + SYNTHETIC + '\r\nnext line\r\n').encode('utf-16le')
         result = subprocess.run(['python3', str(ROOT / 'tests/e2e/safe-log.py')], input=raw, capture_output=True)
@@ -79,6 +114,42 @@ qga_safe_log missing > '{directory}/stdout' 2> '{directory}/stderr' || true
             result = subprocess.run(['python3', str(ROOT / 'tests/e2e/safe-log.py'), '--tree', directory], capture_output=True)
             self.assertNotEqual(result.returncode, 0)
 
+    def test_msix_results_are_a_small_artifact_of_their_own(self):
+        workflow = (ROOT.parent / '.github/workflows/windows-e2e-hosted.yml').read_text()
+        steps = re.split(r'^ {6}- ', workflow, flags=re.M)
+        sanitizer = next(i for i, step in enumerate(steps) if re.search(r'^ +id: safe_logs$', step, re.M))
+        own = [i for i, step in enumerate(steps)
+               if 'uses: actions/upload-artifact@' in step and re.search(r'^ +name: msix-results-', step, re.M)]
+        self.assertEqual(len(own), 1)
+        upload = steps[own[0]]
+        record = next(i for i, step in enumerate(steps) if step.startswith('name: Record the MSIX package version'))
+        self.assertTrue(sanitizer < record < own[0])
+        for step in (steps[record], upload):
+            condition = re.search(r'^ +if: (.*)$', step, re.M)[1]
+            self.assertEqual({part.strip() for part in condition.split('&&')},
+                             {'always()', 'inputs.msix_package', "steps.safe_logs.outcome == 'success'"})
+        self.assertIn('name: msix-results-${{ inputs.case_name || \'run\' }}-${{ github.run_id }}-${{ github.run_attempt }}', upload)
+        paths = re.search(r'^ +path: \|\n((?: {12}.*\n)+)', upload, re.M)[1].split()
+        self.assertEqual(paths, ['/tmp/evidence/*/msix-checklist.txt', '/tmp/evidence/*/results.jsonl',
+                                 '/tmp/evidence/*/msix-usb-evidence.txt', '/tmp/evidence/msix-package-version.txt',
+                                 '/tmp/evidence/*/msix-usb-boot/screen.png',
+                                 '/tmp/evidence/*/msix-usb-boot/screen.ppm'])
+
+    def test_msix_package_version_comes_from_the_console_log(self):
+        workflow = (ROOT.parent / '.github/workflows/windows-e2e-hosted.yml').read_text()
+        start = workflow.index('- name: Record the MSIX package version')
+        script = workflow[start:workflow.index('\n      - ', start)].split('run: |\n', 1)[1]
+        identity = 'msix-identity: EscapeHatch.EscapeHatch Family CN=Publisher 0.0.1.0'
+        for log, expected in ((f'x\n    native: {identity}\r\n    native: uac: y\n', identity + '\n'),
+                              ('no identity\n', ''), (None, '')):
+            with tempfile.TemporaryDirectory() as directory:
+                if log is not None:
+                    (Path(directory) / 'run-e2e-console.log').write_text(log)
+                result = subprocess.run(['bash', '-eo', 'pipefail', '-c', script.replace('/tmp/evidence', directory)],
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual((Path(directory) / 'msix-package-version.txt').read_bytes().decode(), expected)
+
     def shell(self, identity=True, drive='F', root_rc=0):
         with tempfile.TemporaryDirectory() as directory:
             p = Path(directory)
@@ -141,24 +212,96 @@ if value=$(guest_wootc_root); then exit 19; fi
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_actual_phase2_consumer_refuses_before_vdl_or_bcd_mutation(self):
-        runner = (ROOT / 'tests/e2e/run-e2e.sh').read_text()
-        start = runner.index('_phase2_root=$(guest_wootc_root)')
-        end = runner.index('# PowerShell parses a bare', start)
-        body = runner[start:end]
+        start = RUNNER.index('_phase2_root=$(guest_wootc_root_wait 120)')
+        end = RUNNER.index('# PowerShell parses a bare', start)
+        body = RUNNER[start:end]
         for output, status in [('CF', 0), ('F', 42), ('', 0)]:
-            script = f'''set -euo pipefail
-SCRIPT_DIR='{ROOT}/tests/e2e'
-source "$SCRIPT_DIR/lib/diagnostics.sh"
-WOOTC_GUEST_ROOT=''
+            with tempfile.TemporaryDirectory() as directory:
+                script = storage_wait_script(directory) + f'''
 qga_current_storage_root() {{ printf '%s' '{output}'; return {status}; }}
-infra_fail() {{ echo 'REFUSED'; }}
+infra_fail() {{ echo 'REFUSED' "$@"; }}
 fail() {{ echo 'REFUSED'; }}
+qga_read() {{ echo 'UNSAFE_READ' >&2; }}
 qga_powershell() {{ echo 'UNSAFE_MUTATION' >&2; }}
-''' + runner[runner.index('guest_wootc_root() {'):runner.index('\n}\n', runner.index('guest_wootc_root() {')) + 3] + '\n' + body
-            result = subprocess.run(['bash', '-c', script], capture_output=True, text=True)
+''' + body
+                result = subprocess.run(['bash', '-c', script], capture_output=True, text=True)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn('REFUSED', result.stdout)
-            self.assertNotIn('UNSAFE_MUTATION', result.stderr)
+            self.assertIn(f'(exit {status})', result.stdout)
+            self.assertNotIn('UNSAFE', result.stderr)
+
+    def storage_wait(self, stub, tail):
+        with tempfile.TemporaryDirectory() as directory:
+            result = subprocess.run(['bash', '-c', storage_wait_script(directory) + stub + tail],
+                                    capture_output=True, text=True)
+            files = {f.name: f.read_text() for f in Path(directory).iterdir()}
+        return result, files
+
+    def test_one_missed_storage_answer_is_asked_again(self):
+        result, files = self.storage_wait('''
+qga_powershell() {
+ echo "$WOOTC_QGA_CALL_TIMEOUT" >> "$ARTIFACT_DIR/calls"
+ [ "$(wc -l < "$ARTIFACT_DIR/calls")" -gt 1 ] || { echo 'QGA: no reply' >&2; return 42; }
+ echo F
+}
+''', 'guest_wootc_root_wait 120\n')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, 'F:')
+        self.assertEqual(files['calls'].split(), ['30', '30'])
+        self.assertEqual(files['clock'].strip(), '1005')
+        self.assertIn('did not answer (exit 42): QGA: no reply', files['storage-root-probe.txt'])
+
+    def test_storage_wait_refuses_within_its_budget_and_keeps_the_reason(self):
+        cases = [
+            ('echo CF', 'unavailable or ambiguous', '(exit 0)'),
+            ('echo F:', 'unavailable or ambiguous', '(exit 0)'),
+            (':', 'unavailable or ambiguous', '(exit 0)'),
+            ('echo F; echo "Actual storage root is unavailable" >&2; return 1', 'query failed', '(exit 1)'),
+            ('return 124', 'did not answer', '(exit 124)'),
+        ]
+        for command, words, code in cases:
+            with self.subTest(command=command):
+                result, files = self.storage_wait(f'''
+qga_powershell() {{ echo "$WOOTC_QGA_CALL_TIMEOUT" >> "$ARTIFACT_DIR/calls"; {command}; }}
+''', '''
+if value=$(WOOTC_STORAGE_ROOT_PAUSE_S=20 guest_wootc_root_wait 50); then exit 17; fi
+[ -z "$value" ]
+guest_wootc_root_reason
+''')
+                self.assertEqual(result.returncode, 0, result.stderr)
+                # 50, 30 and 10 seconds are left at the three attempts.
+                self.assertEqual(files['calls'].split(), ['30', '30', '10'])
+                self.assertEqual(files['clock'].strip(), '1050')
+                self.assertIn('3 attempts', result.stdout)
+                self.assertIn(words, result.stdout)
+                self.assertIn(code, result.stdout)
+                self.assertNotIn('\n', result.stdout.strip())
+
+    def test_storage_wait_removes_secrets_from_the_reason(self):
+        result, files = self.storage_wait(f'''
+STANDARD_USER_ADMIN_PASSWORD=synthetic-pw
+qga_powershell() {{ printf 'key {SYNTHETIC}\\r\\npw synthetic-pw end\\n' >&2; return 1; }}
+''', '''
+guest_wootc_root_wait 5 || true
+guest_wootc_root_reason
+''')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for text in (result.stdout, files['storage-root-probe.txt']):
+            self.assertNotIn(SYNTHETIC, text)
+            self.assertNotIn('synthetic-pw', text)
+            self.assertIn('pw (removed) end', text)
+
+    def test_seed_failure_names_the_attempts_and_the_last_reason(self):
+        result, _ = self.storage_wait('''
+step() { :; }
+fail() { echo "FAIL $*"; }
+migration_seed() { echo SEEDED; }
+qga_powershell() { echo 'QGA: no reply' >&2; return 42; }
+''' + runner_function('seed_user_data'), 'seed_user_data || echo "status $?"\n')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertRegex(result.stdout, r'FAIL .*24 attempts.*did not answer \(exit 42\): QGA: no reply')
+        self.assertIn('status 1', result.stdout)
+        self.assertNotIn('SEEDED', result.stdout)
 
     def test_wrong_identity_or_ambiguous_drives_cannot_use_cached_c(self):
         wrong = self.shell(identity=False)

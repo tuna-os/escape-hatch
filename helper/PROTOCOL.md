@@ -97,6 +97,19 @@ Error kinds with extra fields:
                 "cosignIdentity":"https://github.com/tuna-os/tunaOS/.github/workflows/image-installer.yml@<sha>"}
    ```
 
+   Tuna Desktop and Pantheon have no entry in `builder-config.json`: the ISO
+   builder cannot make them. A target with one of these desktops is in the
+   list only when it has a valid pin and its base is in the base facet. The
+   helper supplies the label and the description, and lists these desktops
+   after the configured ones. An entry in `builder-config.json` wins.
+
+   An image built in its own repository (Ohio, base `ohio`) is not in the
+   website's documents. The helper adds it from its own list
+   (`helper/internal/catalog/siblings.go`) to the live and to the embedded
+   documents, on a base after the configured ones. `snapshotDigest` does not
+   cover that list. Its `ref` names the manifest digest, not a tag. Its base
+   label says "(alpha)". When the website lists the target, its entry wins.
+
    The pin is the exact image CI qualified, by digest. A missing or
    malformed pin reads as no pin: no installer medium for that cell, never
    a guessed reference. The apps fetch a pinned image with `medium`
@@ -109,7 +122,7 @@ Error kinds with extra fields:
    (`catalog/README.md`, "Display names"). The `id` is the code name in lower
    case; apps do not show it as a name.
 
-3. `build (--target ID | --request build-request.json | --image REF SIGNER | --bootables OWNER/ID) --out PATH [--workdir DIR] [--flatpaks default|none|id,id] [--base-url URL] [--clean]`
+3. `build (--target ID | --request build-request.json | --image REF [SIGNER] | --bootables OWNER/ID) --out PATH [--workdir DIR] [--flatpaks default|none|id,id] [--base-url URL] [--clean]`
    → builds the ISO with the tacklebox engine exactly as the browser does for
    that catalog target (BuildRequest v1 constructed the same way as
    `buildRequestFromForm` in `app/public/app.js`: pinned resolvedInputs,
@@ -130,7 +143,10 @@ Error kinds with extra fields:
      `catalog/catalog.json`). A signature on the index that lists the
      digest also counts. Nothing is built from an image that fails. The
      failure is a `signature` error with the same `reason` values as
-     `--image` (`unsigned`, `other-signer`); a registry fault is `network`.
+     `--image` (`unsigned`, `other-signer`); a registry fault is `network`,
+     and so is a signature that the helper cannot read. This applies to
+     the index and its signatures too, also when the registry does not have
+     the index that the request pins.
      When the live overlay check below moves the base, the base that is
      built is checked too. A `--request` file with `"customImage": true` and
      no `cell` is refused with a `usage` error: a request file cannot name
@@ -155,7 +171,7 @@ Error kinds with extra fields:
      1.25 GiB. Downloads kept from an earlier try are already on the disk,
      so the helper subtracts them. The website shows the same number.
 
-   `--image REF SIGNER` builds a custom image, one that is not in the
+   `--image REF [SIGNER]` builds a custom image, one that is not in the
    catalog. `REF` and `SIGNER` are as for `check-image` (item 7). First the
    helper does the `check-image` check and emits the same `signature`
    event. Then it logs an `info` line that says that the image does not
@@ -227,7 +243,7 @@ Error kinds with extra fields:
    `Block.OpenDevice("w")` with polkit and passes it). Emits
    `{"event":"done","device":"...","bytes":N,"verified":true}`.
 
-7. `check-image (--image REF SIGNER | --bootables OWNER/ID)` → checks that `SIGNER` signed the
+7. `check-image (--image REF [SIGNER] | --bootables OWNER/ID)` → checks that `SIGNER` signed the
    image `REF`. `REF` is `ghcr.io/owner/name[:tag]` or
    `quay.io/owner/name[:tag]`; the tag defaults to `latest`. The helper
    reads no other registry. It downloads only manifests, signatures and the
@@ -242,6 +258,10 @@ Error kinds with extra fields:
      signature made with the key pair whose public key is the file `PATH`
      on the branch `BRANCH` of `OWNER/REPO`. `HEX` is the SHA-256 of that
      file, 64 hex digits.
+
+   Without `SIGNER`, the image `ghcr.io/OWNER/REPO` must have the signature
+   that `--signed-by OWNER/REPO` asks for. An image on `quay.io`, or with
+   a longer path, has no default: the helper gives a `usage` error.
 
    A branch is one name of letters, digits, `.`, `_` and `-`, with no `/`.
    A path is names of the same letters, with `/` between them. `.` and
@@ -314,7 +334,10 @@ Error kinds with extra fields:
    signature does not pass for a key signer, and a key signature does not
    pass for a keyless signer. An image that is not found or not public is a
    `usage` error. When the helper cannot read the registry or the key file,
-   it reports a `network` error, never a `signature` error. A fault in the
+   it reports a `network` error, never a `signature` error. The same applies
+   when no signature passes and the registry sent signature data that is
+   malformed (it cannot be read, or differs from its digest): such data
+   does not tell who signed the image. A fault in the
    helper's own check, such as a trust root that does not load, is an
    `engine` error.
 
@@ -418,11 +441,55 @@ Error kinds with extra fields:
      checks the image signature, and the key file must have the hash that
      the catalog names.
 
+9. `systems` and `system --id ID [--out PATH]`: systems of the Bootables
+   catalog that are not bootc images, such as Ubuntu Core Desktop and
+   Vanilla OS. bootc cannot install them, so there is nothing to build. The
+   helper downloads the project's own USB installer instead.
+
+   The helper reads the catalog as in item 8, with the same check of the
+   catalog's signature and the same errors. `ID` is the `id` of an item in
+   the catalog's `systems`. `systems` emits every system with an installer
+   that the helper takes:
+
+   ```
+   {"event":"systems","systems":[{"id":"vanilla-os","name":"Vanilla OS","summary":"...",
+    "desktop":"gnome","base":"Debian","experimental":false,"note":"","from":"github.com/Vanilla-OS/live-iso",
+    "file":"Vanilla-OS-3-stable-amd64.iso","bytes":1756446720}]}
+   ```
+
+   `from` is who serves the installer. `note` is what to tell the user
+   before they start from the stick, or `""`. `bytes` is about the size of
+   the download; 0 means that the catalog does not say.
+
+   `system --id ID` emits one of them as a `system` event with the same
+   fields. With `--out` it then downloads the installer (`progress` events,
+   phase `download`) and emits
+   `{"event":"done","path":"/abs/file.iso","bytes":N,"sha256":"...","verified":true}`.
+   Pass the file to `write --iso`.
+
+   The helper refuses a system with a `usage` error, with `reason` and
+   `listing` (the id): `unknown`, or `not-offered` when the catalog has no
+   amd64 installer for it that the helper takes. Every address must be
+   https, also after a redirect, and the installer and its checksum must
+   come from the same place.
+
+   The checksum of the whole file must match. The signed catalog has it when
+   the project's address names one version. When the address always means the
+   newest build, the helper reads the checksum from the project's own
+   checksum file. A file that does not match, or that has no boot record, is
+   deleted, and the error is `verify-mismatch`.
+
+   Security note: this is weaker than an image signature. It proves that the
+   file is the one that the project's site publishes. It does not prove who
+   built it: a person who controls the project's site can replace the file
+   and, for an address that means the newest build, its checksum. Say where
+   the installer comes from before you write it.
+
 ## Opening the app on a target
 
 The website opens Escape Hatch on the image the visitor picked. That is a
 GUI contract, not a helper subcommand; all three apps implement it the same
-way.
+way, except where this section names a difference.
 
 ```
 tunaos-media-writer://build?target=yellowfin%3Agnome%3Alinux%2Famd64
@@ -451,8 +518,52 @@ tunaos-media-writer://build?target=yellowfin%3Agnome%3Alinux%2Famd64
   `tunaos-media-writer://build` with exactly one `target`; an id not shaped
   `base:desktop:os/arch[/variant]` (lower-case `a-z 0-9 . _ -`); an id the
   catalog does not offer; any link while a build or write is running.
-- Cell links add three refusals: more than one `cell` or `digest`; a
-  `digest` without `cell`; a `digest` that is not `sha256:` plus 64 hex digits.
+- Cell links add these refusals: more than one `cell` or `digest`; a
+  `digest` without `cell`; a `digest` that is not `sha256:` plus 64 hex digits;
+  a `cell` that is not a registry reference (`host/path:tag` or
+  `host/path@sha256:...`, at most 1024 characters, so a folder, an option of
+  the engine or a path with `..` is refused); and a `cell` outside the
+  registry and organization of the catalog image of the target (`ghcr.io/tuna-os/`
+  for `ghcr.io/tuna-os/yellowfin:gnome`). The app refuses the last one as soon
+  as the target is known, before step 2: a link is not a source of trust.
+  The helper still checks the signer, and it is the trust boundary.
+- The 64 hex digits in a `cell` (`host/path@sha256:...`) are lower-case. The
+  `digest` parameter may also use upper-case, and the app keeps its case.
+- The target id has one pattern in all three apps:
+  `[a-z0-9][a-z0-9._-]*:[a-z0-9][a-z0-9._-]*:[a-z0-9]+(/[a-z0-9._-]+)+`.
+- The apps differ on a blank parameter (`cell=`) and on a bare one (`cell`,
+  with no `=`). This applies to `target`, `cell`, `digest`, `image` and
+  `switch`:
+
+  | App | Blank (`name=`) | Bare (`name`) |
+  |---|---|---|
+  | Linux | ignored | ignored |
+  | macOS | counted as a value | ignored |
+  | Windows | counted as a value | counted as a blank value |
+
+  A counted value makes a second `target`, `cell`, `digest`, `image` or
+  `switch` a repeat, which is refused. When it is the only one, a blank
+  `target`, `image` or `switch` is refused. A blank `cell` or `digest` then
+  means none on macOS, and Windows refuses it. An ignored parameter is as if
+  absent, so a link without another `target` or `image` is still refused.
+  Two rules are the same in all three apps: `bootables` refuses a `target`,
+  `cell` or `digest` next to it, and a migrate link refuses a `digest`, also
+  when that parameter is blank or bare.
+- The action is `build` or `migrate` as written. All three apps refuse a user
+  name or a port around it, also an empty one (`//user@build`, `//build:80`,
+  `//@build`, `//build:`), and a percent-encoded action (`//b%75ild`).
+- This contract covers only links that are valid URLs and whose percent-escapes
+  decode to UTF-8. For other text (a raw space, a control character, a
+  character outside ASCII, a `%` without two hex digits, an escape that is not
+  UTF-8 such as `%FF`) the apps may differ. For example, macOS ignores
+  `cell=%FF` as if it were bare, and Linux and Windows refuse it.
+- The contract is the case table `helper/testdata/launch-links.json`: each
+  link with its outcome (`accept` with its fields, or `refuse`), and the
+  platforms a case applies to when the apps differ. The Linux
+  (`linux/tests/test_launch.py`), macOS (`LaunchLinkTests.swift`) and Windows
+  (`LaunchLinkTests.cs`) suites each run every case against their own parser.
+  The table records the outcome, never the text of a message. Change the
+  grammar by changing the table first.
 
 ### A Bootables listing
 
@@ -479,7 +590,9 @@ tunaos-media-writer://build?bootables=ublue-os%2Fbazzite
   nothing:
   - a link with `bootables` and `target`, or with `cell` or `digest`;
   - a link with more than one `bootables`;
-  - a listing that is not `OWNER/ID`;
+  - a listing that is not `OWNER/ID`: `OWNER` is 1 to 39 of `A-Z a-z 0-9 -`,
+    does not start with `-` and has no `--`; `ID` is 2 to 63 of `a-z 0-9 -`
+    and does not start with `-`;
   - a listing that the helper refuses (item 8);
   - a listing whose image signature does not pass;
   - any link during a build or a write;
@@ -498,6 +611,23 @@ This proves who built the image. It does not prove that the image is safe or
 that it starts on a computer. Thus the app says that the image does not come
 from TunaOS.
 
+### Another image-based system
+
+All three apps also accept this link:
+
+```
+tunaos-media-writer://build?system=vanilla-os
+```
+
+- `system` is the `ID` of item 9 of "Subcommands": 2 to 63 of `a-z 0-9 -`,
+  not starting with `-`. It goes alone: a link with another `system`, or
+  with a `target`, `cell`, `digest` or `bootables`, is refused.
+- The app runs `system --id ID`, then shows step 2. It says that the system
+  does not come from TunaOS, where the installer comes from, and the `note`.
+  The user still picks the drive and confirms the erase.
+- An app whose choice of systems is limited by policy or by its brand refuses
+  this link, like a `bootables` link, and does not list these systems.
+
 | | Scheme registration | A link while the app runs |
 |---|---|---|
 | Linux | `MimeType=x-scheme-handler/tunaos-media-writer;` and `Exec=tunaos-media-writer %u` in the desktop file (Flatpak exports it) | `GApplication` is unique: the second launch forwards its command line to the running window and exits |
@@ -512,7 +642,9 @@ registers anything more for it.
 
 The website opens Escape Hatch on the system the visitor wants to move
 to. That is a GUI contract, not a helper subcommand; all three apps
-implement it the same way.
+implement it the same way, except for the blank and bare parameters that
+"Opening the app on a target" describes. The rules there for the action and
+for valid URLs apply here too.
 
 ```
 tunaos-media-writer://migrate?image=ohio
@@ -547,8 +679,9 @@ tunaos-media-writer://migrate?image=ohio
     one `image`;
   - an entry id the migrate catalog does not offer, or an OCI ref that
     names no offered system;
-  - any `digest`, and any OCI ref with `@sha256:`;
-  - an unknown `switch` value;
+  - any `digest`, also a blank one, and any OCI ref with `@sha256:`;
+  - more than one `switch`, or an unknown `switch` value (for a blank or
+    bare parameter, see "Opening the app on a target");
   - any link while a build, write or migration runs;
   - a migrate link on a managed device with migration disabled.
 

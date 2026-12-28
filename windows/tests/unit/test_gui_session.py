@@ -136,6 +136,35 @@ gui_wait_interactive_session; echo "SCHEDULED probes=$n"''',
                 self.assertIn("autologon-no-session", result.stdout)
                 self.assertIn("query user", calls)
 
+    def test_timeout_message_carries_the_last_observation(self):
+        # Run 50938588740 said only that no session was paired. The reader
+        # could not tell a dead probe from an account that never signed in.
+        user = "interactive-user=DESKTOP\\wootc\r\n"
+        cases = [
+            ("empty UserName", dict(SESSION_REPLY=""), ["UserName was empty"]),
+            ("malformed UserName", dict(SESSION_REPLY="odd\r\nreply"), ["malformed", "odd", "reply"]),
+            ("failed probe", dict(REPLY="", REPLY_RC="42"), ["probe call failed", "42"]),
+            ("no listed session", dict(SESSION_REPLY=user, QUERY_REPLY="No User exists\r\nfor *"),
+             ["DESKTOP\\wootc", "query user", "No User exists", "for *"]),
+            ("long text", dict(SESSION_REPLY=user, QUERY_REPLY="No User exists " + "x" * 900), ["No User exists"]),
+        ]
+        prefix = ("FAIL autologon-no-session: Win32_ComputerSystem.UserName never paired with a "
+                  "query-user session within 120 s; GUI was not scheduled")
+        for name, env, wanted in cases:
+            with self.subTest(name):
+                result, _ = self.shell('gui_wait_interactive_session; echo SCHEDULED', **env)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn("SCHEDULED", result.stdout)
+                self.assertNotIn("\r", result.stdout)
+                # One line: the CI annotation shows only the first.
+                lines = result.stdout.splitlines()
+                self.assertEqual(len(lines), 1, result.stdout)
+                self.assertTrue(lines[0].startswith(prefix), lines[0])
+                observed = lines[0][len(prefix):]
+                for text in wanted:
+                    self.assertIn(text, observed)
+                self.assertLessEqual(len(observed), 230)
+
     def test_paired_username_and_session_allows_launch(self):
         result, calls = self.shell('gui_wait_interactive_session; echo SCHEDULED',
                                    SESSION_REPLY="interactive-user=DESKTOP\\wootc\r\n",
@@ -218,10 +247,13 @@ gui_prepare_account
             self.assertEqual(failures[0]['domain'], 'infrastructure')
             self.assertIn('Windows identity', failures[0]['message'])
 
+    # Upstream-PR: projectbluefin/media-writer#457
     def test_actual_blocking_qga_is_bounded_by_short_session_deadline(self):
         with tempfile.TemporaryDirectory() as tmp:
             runtime = Path(tmp) / 'runtime'
             calls = Path(tmp) / 'calls'
+            ticks = Path(tmp) / 'ticks'
+            ticks.write_text('0')
             runtime.write_text('#!/bin/bash\nprintf call >> "$CALLS"\nsleep 20\necho interactive-user=DESKTOP\\\\wootc\n')
             runtime.chmod(0o755)
             script = f"""set -Eeuo pipefail
@@ -232,14 +264,16 @@ qga_windows_probe() {{ return 0; }}
 qga_wait_reboot() {{ return 0; }}
 infra_fail() {{ echo "$*" >&2; }}
 pass() {{ echo "$*"; }}
-deadline_in() {{ echo "$(( $(date +%s) + $1 ))"; }}
-past_deadline() {{ [ "$(date +%s)" -ge "$1" ]; }}
+date() {{ cat "$TICKS"; }}
+deadline_in() {{ echo "$(( $(cat "$TICKS") + $1 ))"; }}
+past_deadline() {{ [ "$(cat "$TICKS")" -ge "$1" ]; }}
+sleep() {{ echo "$(( $(cat "$TICKS") + 1 ))" > "$TICKS"; }}
 wootc_gui_configure '{RUNNER.parent}' qga_powershell qga_windows_probe qga_restart_windows
 gui_wait_interactive_session 1
 echo SCHEDULED
 """
             result = subprocess.run(['bash', '-c', script], capture_output=True, text=True,
-                                    env={**os.environ, 'CALLS':str(calls)}, timeout=3)
+                                    env={**os.environ, 'CALLS':str(calls), 'TICKS':str(ticks)}, timeout=3)
             self.assertNotEqual(result.returncode, 0)
             self.assertNotIn('SCHEDULED', result.stdout)
             self.assertEqual(calls.read_text(), 'call')
@@ -249,6 +283,8 @@ echo SCHEDULED
         with tempfile.TemporaryDirectory() as tmp:
             runtime = Path(tmp) / 'runtime'
             calls = Path(tmp) / 'calls'
+            ticks = Path(tmp) / 'ticks'
+            ticks.write_text('0')
             runtime.write_text('#!/bin/bash\nprintf call >> "$CALLS"\nsleep 20\necho Windows_NT\n')
             runtime.chmod(0o755)
             script = f"""set -Eeuo pipefail
@@ -258,14 +294,16 @@ wootc_qga_configure '{runtime}' owned-vm /private/qga.py
 qga_wait_reboot() {{ return 0; }}
 infra_fail() {{ echo "$*" >&2; }}
 pass() {{ echo "$*"; }}
-deadline_in() {{ echo "$(( $(date +%s) + $1 ))"; }}
-past_deadline() {{ [ "$(date +%s)" -ge "$1" ]; }}
+date() {{ cat "$TICKS"; }}
+deadline_in() {{ echo "$(( $(cat "$TICKS") + $1 ))"; }}
+past_deadline() {{ [ "$(cat "$TICKS")" -ge "$1" ]; }}
+sleep() {{ echo "$(( $(cat "$TICKS") + 1 ))" > "$TICKS"; }}
 wootc_gui_configure '{RUNNER.parent}' qga_powershell qga_windows_probe qga_restart_windows
 gui_wait_interactive_session 1
 echo SCHEDULED
 """
             result = subprocess.run(['bash', '-c', script], capture_output=True, text=True,
-                                    env={**os.environ, 'CALLS':str(calls)}, timeout=3)
+                                    env={**os.environ, 'CALLS':str(calls), 'TICKS':str(ticks)}, timeout=3)
             self.assertNotEqual(result.returncode, 0)
             self.assertNotIn('SCHEDULED', result.stdout)
             self.assertEqual(calls.read_text(), 'call')

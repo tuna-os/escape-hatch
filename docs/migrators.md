@@ -33,27 +33,43 @@ engines therefore need two parts: a direct switch, and a finish step.
 
 | Part | Windows (`windows/`) | Linux (`linux/`, `bootc-migrate/`) | macOS (`macos/`) |
 |---|---|---|---|
-| Check | Proven. Refusal codes in `app/headless_managed.go`. | Unproven for package hosts. The engine has the checks; the app refuses every host without bootc. | Partial. Model gate only. FileVault and power checks absent. |
-| Try first | Proven: VM, then a one-time native start. Hosted run 46935387773. | Unproven: composefs to ostree only. Absent for package hosts. | Absent. |
-| Switch now, keep | Proven: the one-time deployer start. Run 38844455285 in tuna-os/wootc. The Windows default stays. | Unproven: `bootc install to-existing-root` with a "Previous system" entry. The e2e cells fail in the harness before the switch. | Unproven: Bootsahi installs beside macOS. No run on a Mac yet. |
-| Switch now, replace | Absent. `wootc-go-native --reclaim` refuses. | Absent ([#378](https://github.com/tuna-os/bootc-migrate/issues/378)). | Absent. |
-| Undo before step 6 | Proven: the one-time start returns to Windows. Manage page in the app. | Unproven: `bootc-rebase undo`. No undo in the app. | Absent. |
+| Check | Proven. Refusal codes in `app/headless_managed.go`. | Unproven in the app. `bootc-rebase scan --json` gives one verdict, the base and desktop changes, and the hardware that stops working. | Partial. Model gate only. FileVault and power checks absent. |
+| Try first | Proven: VM, then a one-time native start. Hosted run 46935387773. | Absent in the app. For a link with `switch=try` or `switch=replace`, the app says that it keeps the old system. | Absent. |
+| Switch now, keep | Proven: the one-time deployer start. Run 38844455285 in tuna-os/wootc. The Windows default stays. | Engine proven for package hosts (run 51010625060), ostree to composefs (run 50968727538), composefs to ostree (run 50983380292), ostree to ostree and niri to COSMIC (run 50784732196), GNOME to KDE (Bluefin to Aurora, run 51062258528) and composefs to composefs (Bluefin to Ohio, runs 51031090479 and 51039441319). Started from the app: a package host (run 51075593520) and ostree to composefs (run 51095260478). XFCE to GNOME is unproven (#531). | Unproven: Bootsahi installs beside macOS. No run on a Mac yet. |
+| Switch now, replace | Absent. `wootc-go-native --reclaim` refuses. | The "Remove" row after the move runs `bootc-rebase commit`. Proven from the app for a package host: run 51049630284. The choice before the move is absent. | Absent. |
+| Undo before step 6 | Proven: the one-time start returns to Windows. Manage page in the app. | "Go back" runs `bootc-rebase undo` for a package host and `bootc-rebase rollback` after ostree to composefs. Proven for a package host, engine (run 51010625060) and app (run 51025108156). Unproven from the app after ostree to composefs. | Absent. |
 | Account | A new account, with name and full name from Windows | The existing accounts carry over | A new account |
 | Files | Folders, browsers, Wi-Fi, Office, Steam and WSL | `/home` and `/var` stay in place | Absent |
 | Secure Boot | Shim check; MOK request from Windows (run 46959737137) | Shim check; MOK absent | Apple boot policy, set by the person in recoveryOS |
 | Admin rights | UAC for each change | `pkexec` | Absent in install mode; Asahi needs root |
-| Progress | JSON-RPC events with percent | Text, read with patterns | JSON lines |
+| Progress | JSON-RPC events with percent | Text and `[scan] N%` lines, read with patterns | JSON lines |
+
+## From older Universal Blue Bluefin systems
+
+You can migrate from an older Universal Blue Bluefin system. These are the
+systems that run a `ghcr.io/ublue-os/bluefin*` image. The engine in
+`bootc-migrate/` does the work.
+
+| Source image | Status |
+|---|---|
+| `bluefin:stable` (btrfs) and `bluefin:lts` (ext4, or XFS on LUKS), to today's Bluefin (`dakota:stable`) | Proven for the engine: run 33891928677 in tuna-os/bootc-migrate. |
+| `bluefin:lts` with LVM on LUKS and a separate `/var` | Unproven: the cell failed in that run. |
+| `bluefin:gts`, `bluefin:latest`, `bluefin-dx`, `bluefin-nvidia-open` and `bluefin-dx-nvidia-open` | Unproven: CI has cells for them, and this page has no passed run to name. |
+| Any of these images, moved with the Linux app | Unproven: the CI cells run the engine, not the app. |
+
+[`bootc-migrate/docs/support-matrix.md`](../bootc-migrate/docs/support-matrix.md)
+has the proof for each route.
 
 ## Work to align the apps
 
 The list follows the order of the work. Each item is one PR.
 
-1. Linux: fix the package-install e2e harness, so that the cells reach the
-   switch.
-2. Linux: offer package hosts in the app, with "Switch now, keep" through the
-   `bootc-rebase` package route.
-3. Linux: add the finish step for package hosts (#378). Then offer "Switch
-   now, replace".
+1. Linux: prove the app's own steps, "Go back" and "Remove", in a VM (the
+   `app_flatpak_run` input of `bootc-migrate-e2e-single.yml`), and the move
+   itself from a bootables.org link (the same input with the
+   `E2E_APP_MOVE=1` knob).
+2. Linux: offer "Switch now, replace" as a choice before the move.
+3. Linux: prove GNOME to KDE and composefs to composefs in the nightly run.
 4. All: one format for progress events. The Linux engine gets JSON line events with
    `step`, `percent` and `message`, as the macOS backend already has.
 5. All: the three mode names and their help text come from one shared file, so

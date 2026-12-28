@@ -1,17 +1,20 @@
 using System.Runtime.InteropServices;
 using Microsoft.UI.Dispatching;
 using Wootc.Shell.Core;
+using Wootc.Shell.Native;
 
 namespace Wootc.Shell;
 
 public static class Program
 {
-    // Replaces the XAML-generated entry point only to refuse an unsupported
-    // Windows before any WinUI or engine work. The rest mirrors the generated
-    // Main, so startup and resource failures behave exactly as before.
+    // Replaces the XAML-generated entry point only to end a logon start that has
+    // nothing to show, and to refuse an unsupported Windows, before any WinUI
+    // or engine work. The rest mirrors the generated Main, so startup and
+    // resource failures behave exactly as before.
     [STAThread]
     public static int Main(string[] args)
     {
+        if (LogonContinue.Requested(args) && !LogonContinueStart.ShouldOpen()) return 0;
         var observed = Environment.OSVersion.Version;
         if (!MinimumOs.IsSupported(observed))
         {

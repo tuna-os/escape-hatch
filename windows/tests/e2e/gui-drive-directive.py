@@ -2,8 +2,9 @@
 """Build this run's GUI install directive for the frontend being driven.
 
 usage: gui-drive-directive.py <wails|native> <run-id> <directive-id> <image>
-       gui-drive-directive.py --manifest <wails|native>
+       gui-drive-directive.py --manifest <wails|native|engine>
        gui-drive-directive.py --disk-gb [<image>]
+       gui-drive-directive.py --luks-passphrase
 Prints the directive as base64 so the guest write can verify it byte for byte;
 --manifest prints the migration-manifest header lines (tests/e2e/lib/
 migration.sh) that record what this frontend's directive chose.
@@ -26,12 +27,22 @@ and Inkscape and unchecks GIMP, so the installed system must carry exactly
 the kept apps. The shared golden tests/unit/fixtures/e2e-drive/
 directive-install.json is these bytes.
 
+With WOOTC_E2E_WINDOWS_STYLE=off the native directive leaves Windows-Style
+Mode off, as the shell's default does. The engine then writes no slurp.json,
+so the installed system gets its language, keyboard and time zone from
+locale.json and clock.json, which every install writes.
+
 With WOOTC_E2E_REPLACE_WINDOWS=1 (run-e2e.sh --replace-windows) the native
 directive also sets replaceWindows: the "Replace Windows" proof of
 media-writer#35. The engine then makes the room through the same plan check
 as a person's choice. --disk-gb prints the Linux disk size for <image> (the
 default image when none is named), which is also the size of the root
 partition that the proof asserts.
+
+With WOOTC_E2E_LUKS_PASSPHRASE_INSTALL=1 (run-e2e.sh --luks-passphrase) the
+native directive also asks for passphrase encryption (#604).
+--luks-passphrase prints the passphrase, which the harness types at the unlock
+prompt of the installed system.
 
 On the BitLocker axis C: is encrypted and is the only drive, so the shell
 offers a new volume made from free space on C:, under the drive letter C:.
@@ -51,13 +62,18 @@ import image_disk  # noqa: E402
 FRONTENDS = ('wails', 'native')
 NATIVE_TARGET = 'C:'
 NATIVE_DISK_GB = 30
+WINDOWS_STYLE_OFF = os.environ.get('WOOTC_E2E_WINDOWS_STYLE') == 'off'
 # A standard account's install runs as the administrator, who cannot
 # read that account's look: the shell does not offer it, and neither does the
 # directive.
-NATIVE_WINDOWS_LOOK = os.environ.get('WOOTC_E2E_NATIVE_STANDARD_USER') != '1'
+NATIVE_WINDOWS_LOOK = os.environ.get('WOOTC_E2E_NATIVE_STANDARD_USER') != '1' and not WINDOWS_STYLE_OFF
 NATIVE_FLATPAKS = ('org.audacityteam.Audacity', 'org.inkscape.Inkscape')
 # Detected on Windows (seed-profile.ps1 registers GIMP) and left unchecked.
 NATIVE_DESELECTED = ('org.gimp.GIMP',)
+
+# A synthetic value for a disposable VM. Lowercase letters and digits, without
+# y and z: a German keyboard types these the same as a US one.
+LUKS_PASSPHRASE = 'wootc2disk604'
 
 
 def native_target():
@@ -93,17 +109,27 @@ def install_directive(frontend, run_id, directive_id, image):
         value['flatpaks'] = list(NATIVE_FLATPAKS)
         if os.environ.get('WOOTC_E2E_REPLACE_WINDOWS') == '1':
             value['replaceWindows'] = True
+        if os.environ.get('WOOTC_E2E_LUKS_PASSPHRASE_INSTALL') == '1':
+            value['encryption'] = 'luks-passphrase'
+            value['luksPassphrase'] = LUKS_PASSPHRASE
     return json.dumps(value, separators=(',', ':'))
 
 
 def manifest_headers(frontend):
     """What the directive chose, as migration-manifest headers. The Wails
-    directive sets neither key, so it records nothing."""
+    directive sets neither key, so it records nothing. `engine` is the
+    engine's install command (lib/engine-install.sh): it has no look option and
+    is given no apps, so none of the detected apps may be installed."""
+    if frontend == 'engine':
+        return ['#windowsLook=0', '#flatpaksSelected=',
+                '#flatpaksDeselected=' + ','.join(NATIVE_FLATPAKS + NATIVE_DESELECTED)]
     if frontend not in FRONTENDS:
         raise ValueError('unknown GUI frontend')
     if frontend != 'native':
         return []
-    return [f'#windowsLook={1 if NATIVE_WINDOWS_LOOK else 0}',
+    # settingsPath makes migration-check.py hold the system to locale.json.
+    path = ['#settingsPath=handoff'] if WINDOWS_STYLE_OFF else []
+    return [f'#windowsLook={1 if NATIVE_WINDOWS_LOOK else 0}', *path,
             '#flatpaksSelected=' + ','.join(NATIVE_FLATPAKS),
             '#flatpaksDeselected=' + ','.join(NATIVE_DESELECTED)]
 
@@ -112,6 +138,9 @@ if __name__ == '__main__':
     try:
         if len(sys.argv) in (2, 3) and sys.argv[1] == '--disk-gb':
             print(native_disk_gb(sys.argv[2]) if len(sys.argv) == 3 else NATIVE_DISK_GB)
+            sys.exit(0)
+        if sys.argv[1:] == ['--luks-passphrase']:
+            print(LUKS_PASSPHRASE)
             sys.exit(0)
         if len(sys.argv) == 3 and sys.argv[1] == '--manifest':
             headers = manifest_headers(sys.argv[2])

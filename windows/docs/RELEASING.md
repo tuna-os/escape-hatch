@@ -27,7 +27,7 @@ The statuses are in the monorepo's shared catalog, `../catalog/catalog.json`,
 in the `windows-x86_64` block of each image. A `green` block needs
 `"evidence": {"ref": "<run URL>"}`. For a TunaOS image, the URL must name the
 install run (`https://github.com/tuna-os/media-writer/actions/runs/<ID>`).
-The TunaOS brand shows only entries with such a run (see
+The TunaOS brand shows a TunaOS image as tested only with such a run (see
 [architecture-boundary.md](architecture-boundary.md)). Then run
 `python3 app/catalog_sync.py`. Use a run whose job log still shows the pass
 banner of `run-e2e.sh`.
@@ -39,7 +39,7 @@ else the built-in default (`alpha`).
 
 | Channel | Bar to enter | Offers |
 |---|---|---|
-| **alpha** | one image green end-to-end (incl. GUI-driven) | green images only; encryption off; no BitLocker; no custom refs |
+| **alpha** | one image green end-to-end (incl. GUI-driven) | green images, and the experimental ones only after the person turns on **Show experimental**; encryption off; no BitLocker; no custom refs |
 | **beta** | the **full matrix** green | all images; custom refs; still gates any axis whose issue is open |
 | **stable** | full matrix green + a soak period with no data-safety regressions | everything |
 
@@ -212,9 +212,10 @@ A green from an earlier commit does not count. [#240] records this set.
    `E2E matrix (full, gui)`.
 2. If a cell fails, read its flake notice. The harness writes this notice only
    for a known infra signature. Re-dispatch that cell with `grep=<cell>`, or
-   re-run it. For a native GUI cell, use **Re-run all jobs**.
-   Each e2e run signs with a new key. Thus it cannot use a native-shell job
-   from an earlier run of the cell. Its wait stops with that message.
+   re-run it. **Re-run failed jobs** is sufficient for a native GUI cell too.
+   The e2e job then uses the package and the signed boot artifacts of the
+   earlier attempt. If these artifacts are more than 3 days old, use
+   **Re-run all jobs**.
    Do not re-run a red cell that has no flake notice.
    Diagnose it, because it is a real failure.
 3. Grade the run set and paste the output into [#240] and the release notes:
@@ -554,7 +555,7 @@ sets the decision order and verification steps for a bad release.
    off** (alpha) and free space on `C:`. It needs at least 42 GB free for the
    smallest image (a 20 GB Linux disk plus a 22 GB install reserve). Larger
    images need more.
-3. Run the setup, pick Bluefin, set a username + password, and choose
+3. Run the setup, pick Bluefin Classic, set a username + password, and choose
    **Restart and install**. The install creates the Linux disk file and changes
    the boot setup before you choose **Restart now**. Save your work before you restart.
 4. The one-time deployer boot prepares Linux. Windows normally returns after

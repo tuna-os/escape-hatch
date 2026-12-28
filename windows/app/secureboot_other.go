@@ -6,3 +6,6 @@ package main
 // goes through the SecureBoot PowerShell module. The dev stub reports
 // "unknown" (not read), which gates nothing.
 func trustedUefiAuthorities() ([]string, bool) { return nil, false }
+
+// secureBootState is Windows-only too: the stub reports "unknown".
+func secureBootState() (bool, bool) { return false, false }

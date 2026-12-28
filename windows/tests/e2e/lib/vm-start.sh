@@ -8,6 +8,8 @@ wootc_vm_configure() {
     WOOTC_VM_SCRIPT_DIR="$3"; WOOTC_VM_COMPOSE_FILE="$4"
     shift 4
     WOOTC_VM_COMPOSE=("$@")
+    # A second compose file, for a scenario that sets one after this.
+    WOOTC_VM_COMPOSE_OVERRIDE=""
 }
 wootc_vm_call() {
     timeout 15 "${WOOTC_VM_RUNTIME:?Configure VM first}" "$@"
@@ -22,7 +24,8 @@ wootc_vm_remove_owned() {
     esac
 }
 wootc_vm_compose_up() {
-    timeout 180 "${WOOTC_VM_COMPOSE[@]}" -f "${WOOTC_VM_COMPOSE_FILE:?Configure VM first}" up -d windows || return $?
+    timeout 180 "${WOOTC_VM_COMPOSE[@]}" -f "${WOOTC_VM_COMPOSE_FILE:?Configure VM first}" \
+        ${WOOTC_VM_COMPOSE_OVERRIDE:+-f "$WOOTC_VM_COMPOSE_OVERRIDE"} up -d windows || return $?
     wootc_vm_call container exists "$WOOTC_VM_CONTAINER" >/dev/null 2>&1 || {
         infra_fail "Infrastructure: compose reported success but the configured container does not exist"
         return 1

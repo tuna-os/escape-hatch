@@ -11,9 +11,13 @@ permissions:
 
 on:
   schedule:
-    # Mondays and Thursdays, 06:23 UTC (odd minute to dodge cron herds).
-    - cron: '23 6 * * 1,4'
+    # Mondays and Thursdays, 11:39 UTC (odd minute to dodge cron herds).
+    - cron: '39 11 * * 1,4'
   workflow_dispatch: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 
 defaults:
   run:

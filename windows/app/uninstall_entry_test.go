@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // The Apps entry must not depend on the program that happened to start the
 // install. A native install starts from the preview engine under Program
@@ -85,5 +88,39 @@ func TestUninstallRemovesImageUsesOnlyTheSuppliedRoot(t *testing.T) {
 		if got := uninstallRemovesImage(c.self, removed); got != c.want {
 			t.Errorf("uninstallRemovesImage(%q, %q) = %v, want %v", c.self, removed, got, c.want)
 		}
+	}
+}
+
+func TestUninstallEntryOwnerAcceptsOnlyKnownObservations(t *testing.T) {
+	for _, owner := range []uninstallEntryOwner{uninstallEntryAbsent, uninstallEntryOwned, uninstallEntryForeign} {
+		if got, err := parseUninstallEntryOwner(string(owner) + "\r\n"); err != nil || got != owner {
+			t.Errorf("%s: got %q, %v", owner, got, err)
+		}
+	}
+	for _, output := range []string{"", "Owned", "owned foreign", "synthetic"} {
+		if got, err := parseUninstallEntryOwner(output); err == nil {
+			t.Errorf("%q accepted as %q", output, got)
+		}
+	}
+}
+
+func TestOnlyAForeignUninstallEntryIsReportedAsKept(t *testing.T) {
+	const key = `HKLM:\synthetic\key`
+	for _, owner := range []uninstallEntryOwner{uninstallEntryAbsent, uninstallEntryOwned} {
+		if notice := keptUninstallEntryNotice(owner, key); notice != "" {
+			t.Errorf("%s: %q", owner, notice)
+		}
+	}
+	if notice := keptUninstallEntryNotice(uninstallEntryForeign, key); !strings.Contains(notice, key) {
+		t.Errorf("the kept entry is not named: %q", notice)
+	}
+}
+
+// #602: the person reads this before anything is downloaded, so it has to
+// name the key in the form that Registry Editor accepts.
+func TestABlockingUninstallEntryIsNamedForRegistryEditor(t *testing.T) {
+	message := blockingUninstallEntryMessage(`HKLM:\synthetic\key`)
+	if !strings.Contains(message, `HKLM\synthetic\key`) {
+		t.Errorf("the blocking entry is not named: %q", message)
 	}
 }

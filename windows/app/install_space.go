@@ -129,7 +129,7 @@ var imageSizeCache = struct {
 
 // imageSizeLookup is swapped by tests; production reads the registry.
 var imageSizeLookup = func(ctx context.Context, imageRef string) (int64, error) {
-	return registryCompressedBytes(ctx, &http.Client{}, imageRef)
+	return registryCompressedBytes(ctx, ociHTTPClient(), imageRef)
 }
 
 // imageCompressedBytes returns the image's layer total and where it came

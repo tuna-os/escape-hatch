@@ -3,6 +3,8 @@
 //! Re-orders UEFI `BootOrder` so the OSTree shim/GRUB boot entry takes priority over systemd-boot.
 //! Does not delete the composefs deployment — just changes the default boot entry.
 
+use super::shim_chain;
+use crate::tpm_bridge;
 use anyhow::{Context, Result, bail};
 use std::path::Path;
 use std::process::Command;
@@ -171,6 +173,207 @@ pub fn build_new_boot_order(current_order: &str, target_id: &str) -> String {
     ids.join(",")
 }
 
+/// The note for a target whose signing key is still in the MOK list after a
+/// rollback. Removing the key needs a MokManager confirmation on the next
+/// start, and the user may come back to the target later, so rollback tells
+/// them how instead of removing it.
+///
+/// `test_key_output` is what `mokutil --ignore-keyring --test-key` said;
+/// `None` means the key file is absent or mokutil is missing, and then there
+/// is nothing to say and nothing to fail the rollback over. Its exit codes
+/// differ between versions, so its message decides, not its status.
+pub fn mok_rollback_note(
+    layout: &shim_chain::ShimLayout,
+    key_present: bool,
+    test_key_output: Option<&str>,
+) -> Option<String> {
+    if !key_present {
+        return None;
+    }
+    if !test_key_output.is_some_and(shim_chain::test_key_says_enrolled) {
+        return None;
+    }
+    let cert = layout.image_file(layout.cert);
+    Some(format!(
+        "Secure Boot: {}'s signing key is still in the MOK list, so shim on this \
+         computer still trusts software signed by {}. To remove it, run `sudo mokutil \
+         --delete {}` before you reboot. The next start then shows the blue MokManager \
+         screen once: choose \"Delete MOK\" and confirm.",
+        layout.label,
+        layout.label,
+        cert.display()
+    ))
+}
+
+/// Print [`mok_rollback_note`] for each layout whose key is still enrolled.
+/// A missing mokutil or an absent key prints nothing.
+fn print_mok_rollback_notes() {
+    for layout in shim_chain::SHIM_LAYOUTS {
+        let cert = layout.image_file(layout.cert);
+        let key_present = cert.exists();
+        let test_key_output = if key_present {
+            Command::new("mokutil")
+                .args(["--ignore-keyring", "--test-key"])
+                .arg(&cert)
+                .output()
+                .ok()
+                // mokutil's exit codes differ between versions, so read the
+                // message even when it exits non-zero.
+                .map(|out| {
+                    format!(
+                        "{}{}",
+                        String::from_utf8_lossy(&out.stdout),
+                        String::from_utf8_lossy(&out.stderr)
+                    )
+                })
+        } else {
+            None
+        };
+        if let Some(note) = mok_rollback_note(layout, key_present, test_key_output.as_deref()) {
+            println!("{note}");
+        }
+    }
+}
+
+fn set_boot_order_and_report(
+    target_id: &str,
+    new_order: &str,
+    dry_run: bool,
+    set_boot_order: impl FnOnce(&str) -> Result<()>,
+    report_mok_notes: impl FnOnce(),
+) -> Result<()> {
+    println!("Reordering UEFI BootOrder to prioritize entry {target_id} (Fedora/OSTree)...");
+    if dry_run {
+        println!("[DRY RUN] Would execute: efibootmgr --bootorder {new_order}");
+    } else {
+        set_boot_order(new_order)?;
+        println!("Successfully set UEFI BootOrder to: {new_order}");
+    }
+
+    report_mok_notes();
+    Ok(())
+}
+
+/// The output of `efibootmgr -v`: every boot entry and the boot order.
+fn read_boot_entries() -> Result<String> {
+    let output = Command::new("efibootmgr")
+        .arg("-v")
+        .output()
+        .context("failed to invoke efibootmgr")?;
+    if !output.status.success() {
+        bail!(
+            "efibootmgr failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// Remove the temporary TPM2 key slots that the first-boot unit did not
+/// ([`crate::tpm_bridge`]): after a rollback the unit does not run, and such
+/// a slot unlocks the disk for any boot chain.
+///
+/// Only a slot that a deployment's record names by number, and that the LUKS
+/// metadata proves is still the temporary one, is wiped. Any other slot stays.
+/// A failure never stops the rollback. The record line goes with its slot.
+fn remove_temporary_slots(
+    deploy_root: &Path,
+    dry_run: bool,
+    read_metadata: impl Fn(&str) -> Result<String>,
+    mut wipe: impl FnMut(&str, &str) -> Result<()>,
+) {
+    let Ok(deployments) = std::fs::read_dir(deploy_root) else {
+        return;
+    };
+    for deployment in deployments.flatten() {
+        let record = deployment
+            .path()
+            .join("etc")
+            .join(tpm_bridge::BRIDGE_STATE_REL);
+        let Ok(text) = std::fs::read_to_string(&record) else {
+            continue;
+        };
+        let mut left = String::new();
+        for line in text.lines() {
+            let removed = match line.split_whitespace().collect::<Vec<_>>()[..] {
+                [uuid, slot] => {
+                    let dev = format!("/dev/disk/by-uuid/{uuid}");
+                    remove_temporary_slot(&dev, slot, dry_run, &read_metadata, &mut wipe)
+                }
+                _ => false,
+            };
+            if !removed {
+                left.push_str(line);
+                left.push('\n');
+            }
+        }
+        if left == text {
+            continue;
+        }
+        let saved = if left.is_empty() {
+            std::fs::remove_file(&record)
+        } else {
+            std::fs::write(&record, left)
+        };
+        if let Err(e) = saved {
+            // Harmless: a later run checks the slot again and finds it gone.
+            eprintln!("Warning: could not update {}: {e}", record.display());
+        }
+    }
+}
+
+/// Whether `slot` was the temporary one and is now gone from `dev`.
+fn remove_temporary_slot(
+    dev: &str,
+    slot: &str,
+    dry_run: bool,
+    read_metadata: impl Fn(&str) -> Result<String>,
+    mut wipe: impl FnMut(&str, &str) -> Result<()>,
+) -> bool {
+    match read_metadata(dev) {
+        Err(e) => {
+            eprintln!("Warning: cannot read the key slots of {dev} ({e:#}); slot {slot} stays.");
+            false
+        }
+        Ok(json) if !tpm_bridge::is_temporary_slot(&json, slot) => {
+            println!(
+                "Key slot {slot} on {dev} is not the temporary TPM2 slot of the migration; it stays."
+            );
+            false
+        }
+        Ok(_) if dry_run => {
+            println!("[DRY RUN] Would remove the temporary TPM2 key slot {slot} from {dev}");
+            false
+        }
+        Ok(_) => match wipe(dev, slot) {
+            Ok(()) => {
+                println!("Removed the temporary TPM2 key slot {slot} from {dev}.");
+                true
+            }
+            Err(e) => {
+                eprintln!(
+                    "Warning: could not remove the temporary TPM2 key slot {slot} from {dev} \
+                     ({e:#}). It unlocks the disk for any system on this computer. To remove \
+                     it, run `sudo systemd-cryptenroll --wipe-slot={slot} {dev}`."
+                );
+                false
+            }
+        },
+    }
+}
+
+fn wipe_slot(dev: &str, slot: &str) -> Result<()> {
+    let status = Command::new("systemd-cryptenroll")
+        .arg(format!("--wipe-slot={slot}"))
+        .arg(dev)
+        .status()
+        .context("failed to execute systemd-cryptenroll")?;
+    if !status.success() {
+        bail!("systemd-cryptenroll failed: {status}");
+    }
+    Ok(())
+}
+
 /// Execute rollback: re-orders UEFI BootOrder to prioritize OSTree deployment.
 pub fn run_rollback(reboot: bool, dry_run: bool) -> Result<()> {
     if !dry_run {
@@ -185,19 +388,7 @@ pub fn run_rollback(reboot: bool, dry_run: bool) -> Result<()> {
 
     println!("Checking UEFI NVRAM boot entries...");
 
-    let output = Command::new("efibootmgr")
-        .arg("-v")
-        .output()
-        .context("failed to invoke efibootmgr")?;
-
-    if !output.status.success() {
-        bail!(
-            "efibootmgr failed: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        );
-    }
-
-    let txt = String::from_utf8_lossy(&output.stdout);
+    let mut txt = read_boot_entries()?;
     let target_id = parse_ostree_boot_entry_id(&txt);
 
     let target_id = match target_id {
@@ -218,31 +409,49 @@ pub fn run_rollback(reboot: bool, dry_run: bool) -> Result<()> {
                 if !status.success() {
                     bail!("Failed to re-register Fedora boot entry in UEFI NVRAM via efibootmgr.");
                 }
+                // The firmware picks the number of the new entry, and
+                // efibootmgr puts it into the boot order: read both again.
+                txt = read_boot_entries()?;
+                parse_ostree_boot_entry_id(&txt).context(
+                    "the firmware did not keep the new Fedora boot entry; the boot order is unchanged",
+                )?
             } else {
                 println!(
                     "[DRY RUN] Would execute: efibootmgr --create --label Fedora --loader \\EFI\\fedora\\shimx64.efi"
                 );
+                "(new entry)".to_string()
             }
-            "0000".to_string()
         }
     };
 
     let current_order = parse_boot_order(&txt).unwrap_or_default();
     let new_order = build_new_boot_order(&current_order, &target_id);
 
-    println!("Reordering UEFI BootOrder to prioritize entry {target_id} (Fedora/OSTree)...");
-    if dry_run {
-        println!("[DRY RUN] Would execute: efibootmgr --bootorder {new_order}");
-    } else {
-        let status = Command::new("efibootmgr")
-            .args(["--bootorder", &new_order])
-            .status()
-            .context("failed to execute efibootmgr --bootorder")?;
-        if !status.success() {
-            bail!("Failed to set UEFI BootOrder via efibootmgr.");
-        }
-        println!("Successfully set UEFI BootOrder to: {new_order}");
-    }
+    set_boot_order_and_report(
+        &target_id,
+        &new_order,
+        dry_run,
+        |new_order| {
+            let status = Command::new("efibootmgr")
+                .args(["--bootorder", new_order])
+                .status()
+                .context("failed to execute efibootmgr --bootorder")?;
+            if !status.success() {
+                bail!("Failed to set UEFI BootOrder via efibootmgr.");
+            }
+            Ok(())
+        },
+        print_mok_rollback_notes,
+    )?;
+
+    // After the boot order: if that fails, the new system still starts next
+    // and still needs the slot.
+    remove_temporary_slots(
+        Path::new(crate::rebase_controller::COMPOSEFS_DEPLOY_ROOT),
+        dry_run,
+        tpm_bridge::luks_json,
+        wipe_slot,
+    );
 
     if reboot {
         println!("Triggering reboot into OSTree deployment...");
@@ -259,7 +468,7 @@ pub fn run_rollback(reboot: bool, dry_run: bool) -> Result<()> {
         }
     } else {
         println!(
-            "Reboot now to return to Bluefin OSTree. \
+            "Reboot now to return to the old OSTree system. \
              Run bootc-migrate commit when ready to finalize."
         );
     }
@@ -316,6 +525,136 @@ Boot0000* Dakota\tHD(1,GPT,123)/File(\\EFI\\dakota\\shimx64.efi)\n\
 Boot0003* Fedora\tHD(1,GPT,123)/File(\\EFI\\fedora\\shimx64.efi)\n\
 ";
         assert_eq!(parse_ostree_boot_entry_id(sample), Some("0003".to_string()));
+    }
+
+    #[test]
+    fn mok_rollback_note_needs_the_key_and_an_enrolled_test() {
+        let layout = &shim_chain::SHIM_LAYOUTS[0];
+        let cert = layout.image_file(layout.cert);
+        let note = mok_rollback_note(layout, true, Some("... is already enrolled"))
+            .expect("an enrolled key gets a note");
+        assert!(note.contains("mokutil --delete"));
+        assert!(note.contains(&cert.display().to_string()));
+        assert!(note.contains(layout.label));
+
+        assert_eq!(mok_rollback_note(layout, true, Some("not enrolled")), None);
+        assert_eq!(
+            mok_rollback_note(layout, false, Some("already enrolled")),
+            None
+        );
+        assert_eq!(mok_rollback_note(layout, true, None), None);
+    }
+
+    #[test]
+    fn rollback_reports_an_enrolled_key_after_reordering_succeeds() {
+        use std::cell::RefCell;
+
+        let events = RefCell::new(Vec::new());
+        let layout = &shim_chain::SHIM_LAYOUTS[0];
+        set_boot_order_and_report(
+            "0000",
+            "0000,0001",
+            false,
+            |order| {
+                events.borrow_mut().push(format!("boot-order:{order}"));
+                Ok(())
+            },
+            || {
+                let note = mok_rollback_note(layout, true, Some("already enrolled"))
+                    .expect("enrolled key gets a rollback note");
+                events.borrow_mut().push(format!("notice:{note}"));
+            },
+        )
+        .unwrap();
+
+        let events = events.into_inner();
+        assert!(events[0].starts_with("boot-order:"));
+        assert!(events[1].starts_with("notice:Secure Boot:"));
+        assert!(events[1].contains("mokutil --delete"));
+
+        let notice_printed = RefCell::new(false);
+        let result = set_boot_order_and_report(
+            "0000",
+            "0000,0001",
+            false,
+            |_| anyhow::bail!("efibootmgr failed"),
+            || *notice_printed.borrow_mut() = true,
+        );
+        assert!(result.is_err());
+        assert!(!notice_printed.into_inner());
+    }
+
+    /// Slot 1 is the source's PCR 7 slot, slot 2 the temporary one.
+    const LUKS: &str = r#"{"keyslots":{"0":{},"1":{},"2":{}},"tokens":{"0":{"type":"systemd-tpm2","keyslots":["1"],"tpm2-pcrs":[7]},"1":{"type":"systemd-tpm2","keyslots":["2"],"tpm2-pcrs":[]}}}"#;
+
+    /// Run the slot removal over one deployment with `record`. Returns the
+    /// `(device, slot)` wipes and the record that is left.
+    fn remove_slots(
+        record: Option<&str>,
+        dry_run: bool,
+        metadata: Option<&str>,
+        wipe_works: bool,
+    ) -> (Vec<(String, String)>, Option<String>) {
+        let dir = tempfile::tempdir().unwrap();
+        let etc = dir.path().join("0123abcd/etc");
+        std::fs::create_dir_all(etc.join("bootc-migrate")).unwrap();
+        let state = etc.join(tpm_bridge::BRIDGE_STATE_REL);
+        if let Some(record) = record {
+            std::fs::write(&state, record).unwrap();
+        }
+        let mut wiped = Vec::new();
+        remove_temporary_slots(
+            dir.path(),
+            dry_run,
+            |_| metadata.map(str::to_string).context("unreadable"),
+            |dev, slot| {
+                wiped.push((dev.to_string(), slot.to_string()));
+                anyhow::ensure!(wipe_works, "wipe failed");
+                Ok(())
+            },
+        );
+        (wiped, std::fs::read_to_string(&state).ok())
+    }
+
+    #[test]
+    fn rollback_removes_the_recorded_temporary_slot() {
+        let wipe = |uuid: &str| (format!("/dev/disk/by-uuid/{uuid}"), "2".to_string());
+        assert_eq!(
+            remove_slots(Some("uuid-1 2\nuuid-2 2\n"), false, Some(LUKS), true),
+            (vec![wipe("uuid-1"), wipe("uuid-2")], None)
+        );
+        // A failed wipe keeps the record, for the next rollback or boot.
+        assert_eq!(
+            remove_slots(Some("uuid-1 2\n"), false, Some(LUKS), false),
+            (vec![wipe("uuid-1")], Some("uuid-1 2\n".to_string()))
+        );
+    }
+
+    /// #504: the source's PCR 7 slot and passphrases always stay.
+    #[test]
+    fn rollback_wipes_nothing_without_proof() {
+        // (what, record, dry run, metadata)
+        let cases = [
+            ("no record", None, false, Some(LUKS)),
+            ("empty record", Some(""), false, Some(LUKS)),
+            ("no slot in the record", Some("uuid-1\n"), false, Some(LUKS)),
+            (
+                "a type, not a slot",
+                Some("uuid-1 tpm2\n"),
+                false,
+                Some(LUKS),
+            ),
+            ("a passphrase", Some("uuid-1 0\n"), false, Some(LUKS)),
+            ("the source's slot", Some("uuid-1 1\n"), false, Some(LUKS)),
+            ("a slot that is gone", Some("uuid-1 3\n"), false, Some(LUKS)),
+            ("unreadable metadata", Some("uuid-1 2\n"), false, None),
+            ("dry run", Some("uuid-1 2\n"), true, Some(LUKS)),
+        ];
+        for (what, record, dry_run, metadata) in cases {
+            let (wiped, left) = remove_slots(record, dry_run, metadata, true);
+            assert!(wiped.is_empty(), "{what}: {wiped:?}");
+            assert_eq!(left.as_deref(), record, "{what}: the record stays");
+        }
     }
 
     #[test]

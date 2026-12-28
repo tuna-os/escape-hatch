@@ -55,13 +55,14 @@ Paths are relative to the repository. "P2" = Phase 2 (loop-mounted root.disk),
 | Per-user fonts | same `office()` | P2 every boot | a real TrueType copy | `fonts` (bytes), `fonts-usable` (fontconfig lists it for the user) | same |
 | App detection → Flathub IDs | `wootc-detect-apps` (AppData + `programs.json`) | P2 every boot | HKLM uninstall keys + AppData footprints | `apps-detected` (11 mapped IDs) | same report |
 | App data: VS Code, Telegram, OBS | `wootc-detect-apps` `migrate()` | P2 every boot | settings/snippets/tdata/scenes | `apps-vscode`, `apps-vscode-extensions`, `apps-telegram`, `apps-obs` | same |
-| Windows apps → Flatpak install | claimed SPEC §4.3; being implemented (deployer installs the user-confirmed IDs; shell opt-out) | deployer; P3 carries `/var/lib/flatpak` | Audacity, Inkscape selected; GIMP deselected | `apps-flatpak-install`: `flatpak info --system`, `flatpak run --command=true` as the user, deselected absent, receipt | same (no receipt) |
+| Windows apps → Flatpak install | claimed SPEC §4.3; being implemented (deployer installs the user-confirmed IDs; shell opt-out) | deployer; P3 carries `/var/lib/flatpak` | Audacity, Inkscape selected; GIMP deselected | `apps-flatpak-install`: `flatpak info --system`, `flatpak run --command=true` as the user (waits up to 30 s for `/run/user/<uid>`, then uses a private runtime directory when there is none; a directory that goes away during a failed launch earns one more launch; the message gives the runtime directory state of every failed launch), deselected absent, receipt | same (no receipt) |
 | Steam libraries | `wootc-steam-bridge` | P2 every boot | two libraries + VDF | `steam` (both found); GAP `steam-registered` until Linux Steam initialised | `steam` |
+| Games outside Steam (#79) | `wootc-games-bridge`, `wootc-games-gui`, `wootc-games-adopt`, `wootc-games-overlay.service` | inventory and mounts of adopted games: P2 every boot (nothing adopts a game at boot); page and adoption: on demand | a mock GOG game | `games-inventory`; `games-page` (the installed page lists the inventory for the user, the menu entry starts it, GTK loads; the window is not opened, and the authorization prompt is not tested); `games-adopt` (only the game with the id from the installed report is adopted; Heroic entry, overlay mount); `games-remount` (a stop and a start of the unit release and mount the adopted game; a real reboot, the access of the Heroic Flatpak to the game folder and a real start in Heroic are unproven); `games-copy` (`wootc-go-native check` blocks on the adopted game, `wootc-games-overlay copy` runs, the launcher entry leads to `native/`, the check passes; then the copy is deleted; no VM run yet, so unproven; the Copy to Linux window and its authorization prompt are not tested) | — |
 | Browsers (Chrome, Edge, Firefox) | `payload/migration/wootc-import-browser` | on demand only; no deployed UI reaches it for the internal disk (`wootc-import scan` excludes the boot disk) | Chrome/Edge Bookmarks+History, Firefox profile | `browsers-chrome`, `browsers-edge`, `browsers-firefox` after running the importer | same files |
 | Wi-Fi | `app/slurp_windows.go` `collectWifi` → `deploy.sh` ~2474 → `wootc-wifi-import.service` → `wootc-wifi-bridge` | P1 export, P2 first boot | 4 netsh-format exports (WPA2-PSK, WPA3-SAE with unicode SSID, open, enterprise) at the collector's output (QEMU has no WLAN device for `netsh` to export from) | `wifi` (keyfile per network, key-mgmt, passphrase, 0600, NM loaded it, enterprise not imported), `wifi-cleartext` (no cleartext export left on Linux or NTFS), `wifi-connect` SKIP without `mac80211_hwsim` | `wifi` |
-| Time zone | `collectLook` (only when Windows-Style Mode is on) → `deploy.sh` ~2612 | P1 + deployer | Tokyo Standard Time | `timezone` | `timezone` |
-| Locale | collected (`slurp.json language`), never applied | — | de-DE language list | `locale` | `locale` |
-| Keyboard | `wootc-apply-look` per user (GNOME/KDE/niri) | first login | de-DE | `keyboard` (system), `look-applied` (user input sources) | `keyboard` |
+| Time zone | `slurp.json` (`collectLook`) with Windows-Style Mode on, else `clock.json` (every install) → `deploy.sh` `slurp_recipe_settings` | P1 + deployer | Tokyo Standard Time | `timezone`, on the `slurp.json` path. The `clock.json` path has a check in the `locale` cells: not run (note below) | `timezone`, on the `slurp.json` path only |
+| Locale | `slurp.json` (`collectLook`) with Windows-Style Mode on, else `locale.json` (every install) → `deploy.sh` `slurp_recipe_settings` | P1 + deployer | de-DE language list; ru-RU in one `locale` cell | `locale`, on the `slurp.json` path. The `locale.json` path has `locale-handoff` and `locale` in the `locale` cells: not run (note below) | `locale`, on the `slurp.json` path only |
+| Keyboard | system: the same two paths as Locale; `wootc-apply-look` per user (GNOME/KDE/niri) when Windows-Style Mode is on | P1 + deployer, first login | de-DE; ru-RU in one `locale` cell | `keyboard` (system), on the `slurp.json` path; `look-applied` (user input sources). The `locale.json` path, and `us` before a layout without Latin letters, have a check in the `locale` cells: not run (note below) | `keyboard`, on the `slurp.json` path only |
 | Wallpaper, dark mode, accent | `collectLook` → `/usr/share/wootc/slurp` → `wootc-apply-look` autostart | P1 + first login | real JPEG wallpaper, dark, ColorizationColor 0xC4E62D42 | `look-collected` (Windows side), `look-applied` (autostart Exec run in the user's manager, gsettings read back) | — |
 | User-added wallpapers (history, custom themes, slideshow, cached copies) | `collectLook` → `slurp/wallpapers/` → `wootc-apply-look` → `wootc_import_safety.py wallpapers` | P1 + first login | a PNG in `BackgroundHistoryPath1` and a JPEG in a custom theme's `DesktopBackground` folder | `wallpaper-gallery` (ADVISORY: the seeded images are in `~/.local/share/gnome-background-properties/wootc-windows.xml`). Not run on a Windows VM yet. | — |
 | Printers | claimed SPEC §4.6; no code | — | — | GAP `printers` | GAP |
@@ -72,6 +73,35 @@ Paths are relative to the repository. "P2" = Phase 2 (loop-mounted root.disk),
 | Windows coexistence | binds are read-write into the Windows profile | P2 | corpus | `migration-windows-intact` re-hashes every seeded file on Windows after the return (non-Phase-3 cells) | not re-entered after P3 |
 | Uninstall / rollback | `installer_windows.go` `uninstallWith` | Windows | — | existing opt-in `uninstall_check` (non-Phase-3) | — |
 | Upgrades | `wootc-esp-sync` after `bootc upgrade`; no app self-update | P2 | — | not covered | not covered |
+
+With Windows-Style Mode on, the values in `slurp.json` win, so `clock.json` and
+`locale.json` do not decide the result. Two cells of `tests/e2e/matrix.tsv`
+(full tier) turn the mode off in the GUI install, so the engine itself writes
+the two records and no `slurp.json`:
+
+| Cell | Windows language | Expected locale | Expected system keyboard |
+|---|---|---|---|
+| `el10-gnome-win11pro-locale-de` | de-DE | `de_DE.UTF-8` | `de` |
+| `el10-gnome-win11pro-locale-ru` | ru-RU | `ru_RU.UTF-8` | `us,ru` |
+
+`locale-handoff` checks the record that the engine wrote, and it fails when
+there is a `slurp.json`. Then `timezone`, `locale` and `keyboard` check the
+installed system. The run needs `locale-handoff`, `locale` and `keyboard` to
+pass; a missing check is a failure. No run has done these cells yet, so this
+path is unproven. To start them, dispatch `windows-e2e-matrix.yml` with
+`tier=full` and `grep=locale`.
+
+These gaps remain:
+
+- The two cells do not run Phase 3, so no cell checks this path on the native
+  disk.
+- `migration-check.py` skips the three checks for an install from a standard
+  account, where the mode is off too.
+- The OEM harness (`run-wootc-e2e.ps1`) writes `clock.json` but not
+  `locale.json`.
+
+The unit tests of the two paths are `tests/unit/settings-carry.bats`,
+`tests/unit/deployer-rtc-clock.bats` and `app/locale_handoff_test.go`.
 
 ## Gate runs
 

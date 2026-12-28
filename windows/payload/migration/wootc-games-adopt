@@ -1,6 +1,8 @@
 #!/bin/bash
 # Heroic sideload entries (issue #79, stage 4, first slice).
-#   wootc-games-adopt <linux-user>
+#   wootc-games-adopt <linux-user> [<game-id>]
+# With a game id (the "id" in `wootc-games-report --json`) only that game is
+# prepared. Without one, every game that needs no store sign-in is prepared.
 # Writes ~/.config/wootc/heroic-sideload.json; never Heroic's own files.
 set -Eeuo pipefail
 base="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"

@@ -16,6 +16,7 @@ Run inside the Flatpak to test the installed code instead of the checkout:
 
 import argparse
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -36,20 +37,22 @@ import fake_host  # noqa: E402
 
 _host_dir = tempfile.mkdtemp(prefix="mw-smoke-host-")
 FAKE_HOST_INFO = fake_host.install(_host_dir)
+FAKE_LOGO = (b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40">'
+             b'<circle cx="20" cy="20" r="18" fill="#3550ec"/></svg>')
 os.environ["PATH"] = os.path.join(_host_dir, "bin") + os.pathsep + os.environ["PATH"]
 for _name in ("BOOTC", "BOOTED", "PKEXEC", "SCAN", "REBASE", "REBOOT", "DELAY", "ROOT", "LOG"):
     os.environ.pop(f"FAKE_HOST_{_name}", None)
 
 import tunaos_media_writer  # noqa: E402
-from tunaos_media_writer import strings  # noqa: E402
+from tunaos_media_writer import logos, strings  # noqa: E402
 from tunaos_media_writer.app import Application  # noqa: E402
-from tunaos_media_writer.flow import Stage, Step  # noqa: E402
+from tunaos_media_writer.flow import Part, Stage, Step  # noqa: E402
 from tunaos_media_writer.host import Host  # noqa: E402
 from tunaos_media_writer.migrate import MigrateStep, WayBack  # noqa: E402
 from tunaos_media_writer.modes import Mode  # noqa: E402
 from tunaos_media_writer.window import Gtk  # noqa: E402
 
-from gi.repository import GLib, Graphene  # noqa: E402
+from gi.repository import Gdk, GLib, Graphene  # noqa: E402
 
 TIMEOUT = 60
 LAUNCH_TARGET = "yellowfin:gnome:linux/amd64"  # the catalog default: step 1 looks as without a link
@@ -83,7 +86,17 @@ def capture(window: Gtk.Window, path: str) -> None:
     print(f"screenshot {path} ({width}x{height})", flush=True)
 
 
+def assert_icons_exist() -> None:
+    """An icon that the theme does not have shows as a broken image."""
+    source = os.path.join(os.path.dirname(tunaos_media_writer.__file__), "window.py")
+    with open(source, encoding="utf-8") as fh:
+        names = set(re.findall(r'"([a-z0-9-]+-symbolic)"', fh.read()))
+    theme = Gtk.IconTheme.get_for_display(Gdk.Display.get_default())
+    assert names and not [name for name in names if not theme.has_icon(name)], sorted(names)
+
+
 def scenario(app: Application, out: str):
+    assert_icons_exist()
     win = app.window
     flow = win.flow
     shot = lambda name: capture(win, os.path.join(out, name + ".png"))  # noqa: E731
@@ -228,10 +241,106 @@ def scenario(app: Application, out: str):
     for toast in shown:
         toast.dismiss()
 
+    # An image that the user types, with the repository that signed it.
+    assert not win.lookup_action("own-image").get_enabled()  # step 1 only
+    flow.back()
+    yield lambda: flow.step is Step.CHOOSE
+    win.lookup_action("own-image").activate(None)
+    yield lambda: win.image_dialog is not None
+    win.image_row.set_text("quay.io/fake/own-os")
+    assert win.signer_row.get_text() == ""  # quay.io does not say who built it
+    win.image_row.set_text("ghcr.io/fake/own-os")
+    assert win.signer_row.get_text() == "fake/own-os"
+    yield None
+    shot("6-own-image")
+    # Another repository: the helper refuses, and the dialog says why.
+    win.signer_row.set_text("someone/else")
+    win.image_row.set_text("ghcr.io/fake/own-os:latest")
+    assert win.signer_row.get_text() == "someone/else"  # what the user typed stays
+    win.image_check_button.emit("clicked")
+    assert not win.image_check_button.get_sensitive()
+    assert win.image_message.get_label() == strings.IMAGE_CHECKING
+    yield lambda: win.image_check_button.get_sensitive()
+    assert "someone/else" in win.image_message.get_label() and flow.step is Step.CHOOSE
+    yield None
+    shot("6-own-image-refused")
+    # Closing the dialog stops its check.
+    win.image_check_button.emit("clicked")
+    win.image_dialog.close()
+    yield lambda: win.image_dialog is None
+    assert flow.step is Step.CHOOSE and win.controller._bootables_check is None
+    win.show_own_image()
+    win.image_row.set_text("ghcr.io/fake/own-os")
+    win.image_check_button.emit("clicked")
+    yield lambda: flow.step is Step.DESTINATION and win._drive_rows
+    assert win.image_dialog is None and flow.source.image == "ghcr.io/fake/own-os:latest", flow.source
+    assert win.drives_group.get_description() == strings.BOOTABLES_IMAGE.format(signer="fake/own-os")
+    yield None
+    shot("6-own-image-destination")
+    win.confirm_erase(win.controller.drives[0])
+    assert strings.ERASE_BOOTABLES.format(signer="fake/own-os") in win.confirm_dialog.get_body()
+    yield None
+    shot("6-own-image-erase")
+    win.confirm_dialog.force_close()
+    # The tag moved after the check: nothing is kept, and step 1 is the way on.
+    os.environ["FAKE_HELPER_DIGEST"] = "sha256:" + "0" * 64
+    win.save_to(iso + ".own")
+    yield lambda: flow.step is Step.ERROR
+    del os.environ["FAKE_HELPER_DIGEST"]
+    assert flow.error.kind == "image-changed" and not os.path.exists(iso + ".own"), flow.error
+    assert win.choose_another_button.get_visible() and not win.retry_button.get_visible()
+    shot("6-own-image-changed")
+    win.choose_another_button.emit("clicked")
+
+    # A system that is not a bootc image: picked from the list on step 1.
+    yield lambda: flow.step is Step.CHOOSE
+    win.show_systems()
+    yield lambda: win.system_rows
+    assert [row.get_title() for row in win.system_rows] == ["Fake Core Desktop", "Large OS"]
+    yield None
+    shot("6-systems")
+    win.system_rows[1].emit("activated")
+    yield lambda: flow.step is Step.DESTINATION and win._drive_rows
+    # Its installer does not fit the stick: say so before the download.
+    assert flow.source.system.id == "large-os" and not win._drive_rows[0].get_sensitive()
+    yield None
+    shot("6-system-stick-too-small")
+    # The same from a link.
+    second = launch_again("tunaos-media-writer://build?system=fake-core")
+    yield lambda: second.poll() is not None and flow.source.system.id == "fake-core"
+    assert win._drive_rows[0].get_sensitive() and flow.destination is None
+    for toast in shown:
+        toast.dismiss()
+    shot("6-system-link")
+    win.confirm_erase(win.controller.drives[0])
+    dialog = win.confirm_dialog
+    dialog.emit("response", "erase")
+    dialog.force_close()
+    yield lambda: flow.stage is Stage.DOWNLOADING and (flow.fraction or 0) > 0.3
+    assert not win.part_items[Part.BUILD].get_visible()
+    shot("6-system-downloading")
+    yield lambda: flow.step is Step.DONE
+    assert flow.result.verified and not win.docs_link.get_visible()
+    shot("6-system-done")
+    flow.start_over()
+
     # Move this computer to TunaOS, on the fake host. Not a bootc system:
     # the way out is the USB installer.
     migrate = win.migrate
-    migrate.controller.host = Host(flatpak_info=FAKE_HOST_INFO)
+    # No PCI devices: the pictures must not depend on this computer's card.
+    migrate.controller.host = Host(flatpak_info=FAKE_HOST_INFO, pci_devices=os.path.join(_host_dir, "no-pci"))
+    # A logo of our own: the test needs no network. The first list has none.
+    offline = True
+
+    fake_png = logos.texture("logo.svg", FAKE_LOGO).save_to_png_bytes().get_data()
+
+    def fetch(link: str) -> bytes:
+        if offline:
+            raise OSError("offline")
+        return fake_png if link.endswith(".png") else FAKE_LOGO
+
+    migrate.logos.fetch = fetch
+    migrate.logos._folder = os.path.join(_host_dir, "logos")
     os.environ["FAKE_HOST_BOOTC"] = "missing"
     win.modes.set(Mode.START)
     yield None
@@ -243,7 +352,7 @@ def scenario(app: Application, out: str):
     migrate.write_instead_button.emit("clicked")
     yield lambda: win.mode_stack.get_visible_child_name() == Mode.WRITE.value
 
-    # A bootc host (Bluefin): Bluefin itself is not offered.
+    # A bootc host (Bluefin Classic): Bluefin Classic itself is not offered.
     del os.environ["FAKE_HOST_BOOTC"]
     win.modes.set(Mode.MIGRATE)
     migrate.controller.probe()
@@ -253,7 +362,16 @@ def scenario(app: Application, out: str):
     # Desktop first for TunaOS images, the product name for any other.
     titles = [row.get_title() for row in migrate.offer_rows]
     assert titles == [GLib.markup_escape_text(o.title) for o in migrate.flow.visible_offers], titles
-    assert any(title.startswith("TunaOS GNOME") for title in titles) and "Dakota" in titles, titles
+    assert any(title.startswith("TunaOS GNOME") for title in titles) and "Bluefin" in titles, titles
+    # Letters while no logo loads, then the logos.
+    assert len(migrate._offer_logos) == len(titles)
+    yield lambda: not migrate.logos._waiting
+    assert {tile.get_visible_child_name() for tile in migrate._offer_logos} == {"letter"}
+    offline = False
+    migrate._rendered_offers = None  # fill the list again
+    migrate.flow._changed()
+    yield lambda: {tile.get_visible_child_name() for tile in migrate._offer_logos} == {"logo"}
+    assert migrate._brand == ""  # nothing is picked
     shot("7-migrate-choose")
     # After a package host switched: go back, or remove the old system.
     assert not migrate.go_back_group.get_visible()
@@ -265,16 +383,68 @@ def scenario(app: Application, out: str):
     shot("7-migrate-way-back")
     migrate.flow.way_back_to = None
     migrate.flow._changed()
+    # An NVIDIA card (RTX 4090): Ohio, which has no driver for it, says so in
+    # the list and again on the review page.
+    ohio = [o.id for o in migrate.flow.visible_offers].index("ohio")
+    before = migrate.offer_rows[ohio].get_subtitle()
+    migrate.flow.nvidia_gpus = (0x2684,)
+    migrate.flow._changed()
+    ohio = [o.id for o in migrate.flow.visible_offers].index("ohio")
+    assert migrate.offer_rows[ohio].get_subtitle() != before
+    migrate.offer_rows[ohio].emit("activated")
+    yield lambda: migrate.flow.step is MigrateStep.REVIEW
+    assert migrate.gpu_row.get_visible() and migrate.gpu_row.get_subtitle()
+    assert migrate.review_continue.get_sensitive()  # a warning, not a refusal
+    shot("7-migrate-nvidia")
+    migrate.nav.pop()
+    yield lambda: migrate.flow.step is MigrateStep.CHOOSE
+    migrate.flow.nvidia_gpus = ()
+    migrate.flow._changed()
     dakota = [o.id for o in migrate.flow.visible_offers].index("dakota")
 
     os.environ["FAKE_HOST_SCAN"] = "no"
     migrate.offer_rows[dakota].emit("activated")
     yield lambda: migrate.flow.step is MigrateStep.REVIEW
     assert not migrate.review_continue.get_sensitive()
+    # The picked system's logo and colour, until the user goes back.
+    assert migrate.picked_logos[0].get_visible_child_name() == "logo"
+    assert migrate._brand
     shot("7-migrate-incompatible")
     migrate.nav.pop()
     yield lambda: migrate.flow.step is MigrateStep.CHOOSE
     del os.environ["FAKE_HOST_SCAN"]
+    assert migrate._brand == ""
+
+    # Another desktop on another base, and a device without a driver: the
+    # review explains it, and waits until the user accepts the lost hardware.
+    os.environ["FAKE_HOST_CHANGES"] = "base,desktop,hardware"
+    os.environ["FAKE_HOST_DELAY"] = "0.4"
+    migrate.controller.open_link("aurora", "keep")
+    assert migrate.linked_group.get_visible()
+    shot("7-migrate-link")
+    linked = migrate.flow.visible_offers.index(migrate.flow.linked_offer)
+    migrate.offer_rows[linked].emit("activated")
+    yield lambda: migrate.flow.scan_percent == 50
+    assert migrate.checking_bar.get_visible()
+    shot("7-migrate-checking")
+    yield lambda: migrate.flow.step is MigrateStep.REVIEW
+    del os.environ["FAKE_HOST_DELAY"]
+    assert migrate.desktop_row.get_visible() and migrate.reset_row.get_visible() and migrate.base_row.get_visible()
+    assert not migrate.review_continue.get_sensitive()
+    migrate.hardware_accept.set_active(True)
+    assert migrate.review_continue.get_sensitive()
+    migrate.reset_row.set_active(True)
+    assert "--de-migrate" in migrate.flow.move_flags
+    shot("7-migrate-differences")
+    migrate.review_stack.get_visible_child().get_vadjustment().set_value(10000)
+    yield None
+    shot("7-migrate-differences-end")
+    migrate.nav.pop()
+    yield lambda: migrate.flow.step is MigrateStep.CHOOSE
+    del os.environ["FAKE_HOST_CHANGES"]
+    migrate.flow.clear_link()
+    migrate.flow._changed()
+    assert not migrate.linked_group.get_visible()
 
     def to_confirm():
         migrate.offer_rows[dakota].emit("activated")
@@ -283,11 +453,12 @@ def scenario(app: Application, out: str):
         migrate.review_continue.emit("clicked")
         yield lambda: migrate.flow.step is MigrateStep.CONFIRM
         assert not migrate.start_button.get_sensitive()
-        migrate.confirm_entry.set_text("Dakota")
+        migrate.confirm_entry.set_text("Bluefin")
         assert migrate.start_button.get_sensitive()
 
     migrate.offer_rows[dakota].emit("activated")
     yield lambda: migrate.flow.step is MigrateStep.REVIEW
+    assert not migrate.gpu_row.get_visible()
     shot("7-migrate-review")
     migrate.technical.set_expanded(True)
     yield None
@@ -300,7 +471,7 @@ def scenario(app: Application, out: str):
     os.environ["FAKE_HOST_REBASE"] = "fail"
     migrate.start_button.emit("clicked")
     yield lambda: migrate.flow.step is MigrateStep.FAILED
-    assert migrate.flow.error == "No space left on device (os error 28)"
+    assert migrate.flow.error.endswith("No space left on device (os error 28)")
     assert migrate.failed_retry.get_visible()
     shot("7-migrate-failed")
     del os.environ["FAKE_HOST_REBASE"]
@@ -378,7 +549,10 @@ def main() -> int:
                 "3-progress-building", "3-quit-confirm", "3-progress-writing",
                 "4-done-usb", "5-error-storage", "5-error-image-mismatch", "5-error", "5-error-details",
                 "4-done-file", "6-link-forwarded", "6-link-rejected",
-                "7-start", "7-migrate-unavailable", "7-migrate-choose", "7-migrate-incompatible",
+                "6-own-image", "6-own-image-refused", "6-own-image-destination", "6-own-image-erase",
+                "6-own-image-changed",
+                "7-start", "7-migrate-unavailable", "7-migrate-choose", "7-migrate-nvidia",
+                "7-migrate-incompatible",
                 "7-migrate-review", "7-migrate-review-details", "7-migrate-confirm", "7-migrate-failed",
                 "7-migrate-running", "7-migrate-running-details", "7-migrate-quit-confirm", "7-migrate-done"}
     missing = expected - {os.path.splitext(f)[0] for f in os.listdir(out)}

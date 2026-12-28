@@ -141,6 +141,35 @@ func TestOlderWootcInstallIsRecognisedByItsMarker(t *testing.T) {
 	}
 }
 
+// The grub.cfg marker proves ownership of EFI\fedora only. A reinstall that
+// switches to systemd-boot must still refuse another OS's EFI\systemd files
+// (#621).
+func TestFedoraMarkerDoesNotClaimOtherVendorDirectories(t *testing.T) {
+	esp := t.TempDir()
+	fedora := filepath.Join("EFI", "fedora", "shimx64.efi")
+	writeFile(t, filepath.Join(esp, "EFI", "fedora", "grub.cfg"), wootcGrubMarker+"\nmenuentry ...")
+	writeFile(t, filepath.Join(esp, fedora), "staged by an older wootc")
+	for _, name := range []string{"shimx64.efi", "grubx64.efi", "systemd-bootx64.efi"} {
+		foreign := filepath.Join("EFI", "systemd", name)
+		writeFile(t, filepath.Join(esp, foreign), "another OS's bootloader")
+		err := guardESPDestinations(esp, []string{fedora, foreign})
+		if err == nil {
+			t.Errorf("a wootc marker in EFI/fedora must not grant ownership of %s", foreign)
+		} else if !contains(err.Error(), foreign) {
+			t.Errorf("refusal must name %s, got: %v", foreign, err)
+		}
+		if err := os.Remove(filepath.Join(esp, foreign)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The legacy tree itself stays replaceable, however the path is spelled.
+	for _, rel := range []string{fedora, "efi/FEDORA/shimx64.efi"} {
+		if err := guardESPDestinations(esp, []string{rel}); err != nil {
+			t.Errorf("an older wootc's %s must stay replaceable, got: %v", rel, err)
+		}
+	}
+}
+
 // A COMPLETED deploy leaves the deployer's Phase-2 menu in grub.cfg — a
 // different header ("# wootc Phase 2 — ...") from this app's own. That ESP is
 // ours, and a reinstall over it must not be refused as a foreign Linux

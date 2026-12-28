@@ -159,6 +159,32 @@ def test_secureblue_cosmic_is_held_out_until_the_deployer_can_enroll_its_key():
     assert keys(out) == []
 
 
+def test_secureblue_sericea_is_held_out_until_the_deployer_can_enroll_its_key():
+    skip = json.loads((ROOT / "intake-skip.json").read_text())
+    key = "secureblue/sericea-main-hardened"
+    item = skip["skip"][key]
+    assert item["reason"]
+    assert item["evidence"] == "https://github.com/tuna-os/escape-hatch/actions/runs/50462646982"
+    assert item["recheck"] == "2027-03-19"
+    entry = bootables_entry("secureblue", "sericea-main-hardened", "ghcr.io/secureblue/sericea-main-hardened:latest")
+    out = run_select([entry], skip)
+    assert codes(out)[key] == "skip-list"
+    assert keys(out) == []
+
+
+def test_secureblue_silverblue_is_held_out_until_the_deployer_can_enroll_its_key():
+    skip = json.loads((ROOT / "intake-skip.json").read_text())
+    key = "secureblue/silverblue-main-hardened"
+    item = skip["skip"][key]
+    assert item["reason"]
+    assert item["evidence"] == "https://github.com/tuna-os/escape-hatch/actions/runs/50462646982"
+    assert item["recheck"] == "2027-03-19"
+    entry = bootables_entry("secureblue", "silverblue-main-hardened", "ghcr.io/secureblue/silverblue-main-hardened:latest")
+    out = run_select([entry], skip)
+    assert codes(out)[key] == "skip-list"
+    assert keys(out) == []
+
+
 def test_wolffish_gnome_is_held_out_while_its_kernel_is_unsigned():
     skip = json.loads((ROOT / "intake-skip.json").read_text())
     key = "tuna-os/wolffish-gnome"
@@ -182,6 +208,203 @@ def test_wolffish_kde_is_held_out_while_its_kernel_is_unsigned():
     assert item["evidence"] == "https://github.com/tuna-os/escape-hatch/actions/runs/50765553510"
     assert item["recheck"] == "2027-03-19"
     entry = bootables_entry("tuna-os", "wolffish-kde", "ghcr.io/tuna-os/wolffish:kde")
+    out = run_select([entry], skip)
+    assert codes(out)[key] == "skip-list"
+    assert keys(out) == []
+
+
+def test_tromso_is_held_out_while_its_kernel_is_unsigned():
+    skip = json.loads((ROOT / "intake-skip.json").read_text())
+    key = "tuna-os/tromso"
+    item = skip["skip"][key]
+    assert "unsigned" in item["reason"].lower()
+    assert "secure boot" in item["reason"].lower()
+    assert item["evidence"] == "https://github.com/tuna-os/escape-hatch/actions/runs/50600836765"
+    assert item["recheck"] == "2027-03-21"
+    entry = bootables_entry("tuna-os", "tromso", "ghcr.io/tuna-os/tromso:latest")
+    out = run_select([entry], skip)
+    assert codes(out)[key] == "skip-list"
+    assert keys(out) == []
+
+
+def test_wolffish_cosmic_is_held_out_while_its_kernel_is_unsigned():
+    skip = json.loads((ROOT / "intake-skip.json").read_text())
+    key = "tuna-os/wolffish-cosmic"
+    item = skip["skip"][key]
+    assert "unsigned" in item["reason"].lower()
+    assert "secure boot" in item["reason"].lower()
+    assert item["evidence"] == "https://github.com/tuna-os/escape-hatch/actions/runs/50600836765"
+    assert item["recheck"] == "2027-03-21"
+    entry = bootables_entry("tuna-os", "wolffish-cosmic", "ghcr.io/tuna-os/wolffish:cosmic")
+    out = run_select([entry], skip)
+    assert codes(out)[key] == "skip-list"
+    assert keys(out) == []
+
+
+def test_wolffish_niri_is_held_out_while_its_kernel_is_unsigned():
+    skip = json.loads((ROOT / "intake-skip.json").read_text())
+    key = "tuna-os/wolffish-niri"
+    item = skip["skip"][key]
+    assert "unsigned" in item["reason"].lower()
+    assert "secure boot" in item["reason"].lower()
+    assert item["evidence"] == "https://github.com/tuna-os/escape-hatch/actions/runs/51016874268"
+    assert item["recheck"] == "2027-03-21"
+    entry = bootables_entry("tuna-os", "wolffish-niri", "ghcr.io/tuna-os/wolffish:niri")
+    out = run_select([entry], skip)
+    assert codes(out)[key] == "skip-list"
+    assert keys(out) == []
+
+
+def test_apollo_is_held_out_while_its_kernel_is_unsigned():
+    skip = json.loads((ROOT / "intake-skip.json").read_text())
+    key = "apollo-linux/apollo"
+    item = skip["skip"][key]
+    assert "unsigned" in item["reason"].lower()
+    assert "secure boot" in item["reason"].lower()
+    assert item["evidence"] == "https://github.com/tuna-os/escape-hatch/actions/runs/50010941563"
+    assert item["recheck"] == "2027-03-21"
+    entry = bootables_entry("apollo-linux", "apollo", "ghcr.io/apollo-linux/apollo:latest")
+    out = run_select([entry], skip)
+    assert codes(out)[key] == "skip-list"
+    assert keys(out) == []
+
+
+def test_wolffish_tuna_is_held_out_while_its_kernel_is_unsigned():
+    skip = json.loads((ROOT / "intake-skip.json").read_text())
+    key = "tuna-os/wolffish-tuna"
+    item = skip["skip"][key]
+    assert "unsigned" in item["reason"].lower()
+    assert "secure boot" in item["reason"].lower()
+    assert item["evidence"] == "https://github.com/tuna-os/escape-hatch/actions/runs/51016874268"
+    assert item["recheck"] == "2027-03-22"
+    entry = bootables_entry("tuna-os", "wolffish-tuna", "ghcr.io/tuna-os/wolffish:tuna")
+    out = run_select([entry], skip)
+    assert codes(out)[key] == "skip-list"
+    assert keys(out) == []
+
+
+def test_kompassos_dx_hwe_is_held_out_while_its_disk_is_over_the_runner_limit():
+    skip = json.loads((ROOT / "intake-skip.json").read_text())
+    key = "l0g0ff/kompassos-dx-hwe"
+    item = skip["skip"][key]
+    assert "70 GB" in item["reason"]
+    assert f"{ie.MAX_MIN_DISK_GIB} GB" in item["reason"]
+    assert item["evidence"] == "https://github.com/tuna-os/escape-hatch/actions/runs/51371359534"
+    assert item["recheck"] == "2027-03-23"
+    entry = bootables_entry("l0g0ff", "kompassos-dx-hwe", "ghcr.io/l0g0ff/kompassos-dx-hwe:latest")
+    out = run_select([entry], skip)
+    assert codes(out)[key] == "skip-list"
+    assert keys(out) == []
+
+
+def test_nizho_is_held_out_while_it_replaces_the_hostname():
+    skip = json.loads((ROOT / "intake-skip.json").read_text())
+    key = "nizho-os/nizho"
+    item = skip["skip"][key]
+    assert "hostname" in item["reason"].lower()
+    assert item["evidence"] == "https://github.com/tuna-os/escape-hatch/actions/runs/51615934848"
+    assert item["recheck"] == "2027-03-24"
+    entry = bootables_entry("nizho-os", "nizho", "ghcr.io/nizho-os/nizho:latest")
+    out = run_select([entry], skip)
+    assert codes(out)[key] == "skip-list"
+    assert keys(out) == []
+
+
+def test_icefish_cosmic_is_held_out_while_the_probe_finds_no_kernel():
+    skip = json.loads((ROOT / "intake-skip.json").read_text())
+    key = "tuna-os/icefish-cosmic"
+    item = skip["skip"][key]
+    assert "/usr/lib/modules/*/vmlinuz" in item["reason"]
+    assert item["evidence"] == "https://github.com/tuna-os/escape-hatch/actions/runs/51808108555"
+    assert item["recheck"] == "2027-03-25"
+    entry = bootables_entry("tuna-os", "icefish-cosmic", "ghcr.io/tuna-os/icefish:cosmic")
+    out = run_select([entry], skip)
+    assert codes(out)[key] == "skip-list"
+    assert keys(out) == []
+
+
+def test_icefish_gnome_is_held_out_while_the_probe_finds_no_kernel():
+    skip = json.loads((ROOT / "intake-skip.json").read_text())
+    key = "tuna-os/icefish-gnome"
+    item = skip["skip"][key]
+    assert "/usr/lib/modules/*/vmlinuz" in item["reason"]
+    assert item["evidence"] == "https://github.com/tuna-os/escape-hatch/actions/runs/51963422913"
+    assert item["recheck"] == "2027-03-26"
+    entry = bootables_entry("tuna-os", "icefish-gnome", "ghcr.io/tuna-os/icefish:gnome")
+    out = run_select([entry], skip)
+    assert codes(out)[key] == "skip-list"
+    assert keys(out) == []
+    later = ie.select({"schemaVersion": 1, "entries": [entry]}, CATALOG, skip, [], 2, None, dt.date(2027, 3, 26))
+    assert keys(later) == [key]
+
+
+def test_icefish_kde_is_held_out_while_the_probe_finds_no_kernel():
+    skip = json.loads((ROOT / "intake-skip.json").read_text())
+    key = "tuna-os/icefish-kde"
+    item = skip["skip"][key]
+    assert "/usr/lib/modules/*/vmlinuz" in item["reason"]
+    assert item["evidence"] == "https://github.com/tuna-os/escape-hatch/actions/runs/51963422913"
+    assert item["recheck"] == "2027-03-26"
+    entry = bootables_entry("tuna-os", "icefish-kde", "ghcr.io/tuna-os/icefish:kde")
+    out = run_select([entry], skip)
+    assert codes(out)[key] == "skip-list"
+    assert keys(out) == []
+
+
+def test_icefish_niri_is_held_out_while_the_probe_finds_no_kernel():
+    skip = json.loads((ROOT / "intake-skip.json").read_text())
+    key = "tuna-os/icefish-niri"
+    item = skip["skip"][key]
+    assert "/usr/lib/modules/*/vmlinuz" in item["reason"]
+    assert item["evidence"] == "https://github.com/tuna-os/escape-hatch/actions/runs/52128351982"
+    assert item["recheck"] == "2027-03-27"
+    entry = bootables_entry("tuna-os", "icefish-niri", "ghcr.io/tuna-os/icefish:niri")
+    out = run_select([entry], skip)
+    assert codes(out)[key] == "skip-list"
+    assert keys(out) == []
+    later = ie.select({"schemaVersion": 1, "entries": [entry]}, CATALOG, skip, [], 2, None, dt.date(2027, 3, 27))
+    assert keys(later) == [key]
+
+
+def test_icefish_pantheon_is_held_out_while_the_probe_finds_no_kernel():
+    skip = json.loads((ROOT / "intake-skip.json").read_text())
+    key = "tuna-os/icefish-pantheon"
+    item = skip["skip"][key]
+    assert "/usr/lib/modules/*/vmlinuz" in item["reason"]
+    assert item["evidence"] == "https://github.com/tuna-os/escape-hatch/actions/runs/52128351982"
+    assert item["recheck"] == "2027-03-27"
+    entry = bootables_entry("tuna-os", "icefish-pantheon", "ghcr.io/tuna-os/icefish:pantheon")
+    out = run_select([entry], skip)
+    assert codes(out)[key] == "skip-list"
+    assert keys(out) == []
+    later = ie.select({"schemaVersion": 1, "entries": [entry]}, CATALOG, skip, [], 2, None, dt.date(2027, 3, 27))
+    assert keys(later) == [key]
+
+
+def test_icefish_xfce_is_held_out_while_the_probe_finds_no_kernel():
+    skip = json.loads((ROOT / "intake-skip.json").read_text())
+    key = "tuna-os/icefish-xfce"
+    item = skip["skip"][key]
+    assert "/usr/lib/modules/*/vmlinuz" in item["reason"]
+    assert item["evidence"] == "https://github.com/tuna-os/escape-hatch/actions/runs/52361880249"
+    assert item["recheck"] == "2027-03-28"
+    entry = bootables_entry("tuna-os", "icefish-xfce", "ghcr.io/tuna-os/icefish:xfce")
+    out = run_select([entry], skip)
+    assert codes(out)[key] == "skip-list"
+    assert keys(out) == []
+    later = ie.select({"schemaVersion": 1, "entries": [entry]}, CATALOG, skip, [], 2, None, dt.date(2027, 3, 28))
+    assert keys(later) == [key]
+
+
+def test_brussels_is_held_out_while_its_kernel_is_unsigned():
+    skip = json.loads((ROOT / "intake-skip.json").read_text())
+    key = "tuna-os/brussels"
+    item = skip["skip"][key]
+    assert "unsigned" in item["reason"].lower()
+    assert "secure boot" in item["reason"].lower()
+    assert item["evidence"] == "https://github.com/tuna-os/escape-hatch/actions/runs/51808108555"
+    assert item["recheck"] == "2027-03-25"
+    entry = bootables_entry("tuna-os", "brussels", "ghcr.io/tuna-os/brussels:latest")
     out = run_select([entry], skip)
     assert codes(out)[key] == "skip-list"
     assert keys(out) == []
@@ -221,8 +444,17 @@ def test_make_entry_is_a_valid_experimental_catalog_entry():
     assert entry["id"] == "amyos"
     assert entry["platforms"] == {"windows-x86_64": {
         "imageRef": "ghcr.io/astrovm/amyos:fedora", "status": "experimental", "bootloader": "grub2",
-        "mokEnroll": "universalblue"}}
+        "mokEnroll": "universalblue"}, "linux": {"imageRef": "ghcr.io/astrovm/amyos:fedora"}}
     assert entry["family"] == "fedora"
+    doc["entries"].append(entry)
+    assert vc.validate(doc, SCHEMA) == []
+
+
+def test_make_entry_leaves_a_composefs_listing_off_linux():
+    """The Linux engine refuses a composefs image with no accepted signer."""
+    doc = copy.deepcopy(CATALOG)
+    entry = ie.make_entry(item(), {**PROBE, "backend": "composefs", "bootloader": "systemd-boot"}, doc)
+    assert set(entry["platforms"]) == {"windows-x86_64"}
     doc["entries"].append(entry)
     assert vc.validate(doc, SCHEMA) == []
 

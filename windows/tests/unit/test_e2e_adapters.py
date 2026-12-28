@@ -61,7 +61,7 @@ source '{LIB}/retention.sh'
             result = self.shell('qga_call powershell "mutate BCD"', FIRST_RC=status)
             self.assertEqual(result.returncode, int(status), result.stderr)
             self.assertEqual(self.count(), 1)
-        self.assertIn('exec dedicated-vm python3 /private/client.py powershell mutate BCD',
+        self.assertIn('exec dedicated-vm python3 /private/client.py --deadline 60 powershell mutate BCD',
                       (self.directory / 'calls').read_text())
 
     def test_idempotent_retry_preserves_transport_and_guest_status(self):

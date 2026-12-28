@@ -1,0 +1,42 @@
+name: E2E own kernel (weekly)
+
+# The "(own kernel, experimental)" menu entry of a composefs system (#717): the
+# hosted KVM Windows VM E2E with Secure Boot off in the VM's firmware. After
+# the full cycle it starts Phase 2 one more time from that entry, and requires
+# the image's own kernel, a loaded module of that kernel, a reset boot menu
+# and the return to Windows. See windows/tests/e2e/lib/own-kernel.sh.
+#
+# It runs once a week (Wednesday), with the default image and Windows 11, and a
+# person or the control plane can dispatch it. The nightly and the release gate
+# do not call it, and it is not a required check. A VM has no NVIDIA GPU, so a
+# pass says nothing about the NVIDIA driver. No secret is used.
+
+on:
+  schedule:
+    - cron: '41 13 * * 3'
+  workflow_dispatch:
+    inputs:
+      image:       { description: bootc composefs image, default: 'ghcr.io/projectbluefin/dakota:stable' }
+      win_version: { description: 'Dockur version (11, 10, 11e, 11l)', default: '11' }
+
+permissions:
+  contents: read
+  packages: read                 # granted through to the reusable e2e-hosted (base-image pull)
+  actions: read                  # e2e-hosted's native jobs list this run's artifacts
+
+concurrency:
+  group: e2e-own-kernel-${{ github.event.inputs.image || 'default' }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    working-directory: windows
+
+jobs:
+  e2e:
+    uses: $/.github/workflows/windows-e2e-hosted.yml
+    with:
+      image:       ${{ inputs.image || 'ghcr.io/projectbluefin/dakota:stable' }}
+      win_version: ${{ inputs.win_version || '11' }}
+      case_name: own-kernel
+      own_kernel: true

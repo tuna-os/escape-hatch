@@ -90,6 +90,21 @@ func ParseRef(ref string) (host, repo, tag string, err error) {
 	return host, repo, tag, nil
 }
 
+// DefaultSigner is the signer of an image for which the caller names none:
+// the GitHub repository with the image's own name, keyless on main. Only
+// ghcr.io/owner/name has one. A quay.io owner is not a GitHub owner, and a
+// longer path does not say which repository built it.
+func DefaultSigner(ref string) (Signer, error) {
+	host, repo, _, err := ParseRef(ref)
+	if err != nil {
+		return Signer{}, err
+	}
+	if host != "ghcr.io" {
+		return Signer{}, fmt.Errorf("an image on %s does not name a GitHub repository", host)
+	}
+	return ParseSigner(repo)
+}
+
 // Resolve reads the tag once, checks the signature of what it names, and
 // returns the digests to build from. An index is accepted when the index is
 // signed or, failing that, its amd64 entry is. cl reads the registry that
@@ -147,7 +162,7 @@ func (c *Checker) resolve(ctx context.Context, cl *registry.Client, ref, pin str
 	r.IndexDigest, r.PlatformDigest = top, pick.Digest
 	pm, _, err := cl.Manifest(ctx, repo, pick.Digest)
 	if err != nil {
-		return nil, &FetchError{err}
+		return nil, RegistryFault("platform manifest", pick.Digest, err)
 	}
 	if len(pm.Manifests) > 0 {
 		return nil, fmt.Errorf("%s@%s is an index, not a platform manifest: %w", repo, pick.Digest, registry.PlatformNotFound)
@@ -167,11 +182,21 @@ func (c *Checker) resolve(ctx context.Context, cl *registry.Client, ref, pin str
 		if errors.As(err, &fe) || errors.As(err, &se) {
 			return nil, err
 		}
-		if errors.Is(indexErr, ErrNoSignature) && errors.Is(err, ErrNoSignature) {
-			return nil, ErrNoSignature
-		}
-		return nil, errors.Join(indexErr, err)
+		return nil, JoinFailures(indexErr, err)
 	}
 	r.SignedDigest = pick.Digest
 	return r, nil
+}
+
+// JoinFailures is the failure of an image of which neither the index nor the
+// platform manifest passed. The image has no signature (ErrNoSignature) only
+// when neither has one; otherwise the other failure is the cause.
+func JoinFailures(index, platform error) error {
+	switch {
+	case errors.Is(index, ErrNoSignature):
+		return platform
+	case errors.Is(platform, ErrNoSignature):
+		return index
+	}
+	return errors.Join(index, platform)
 }

@@ -36,22 +36,24 @@ The Bluefin sources are `ghcr.io/ublue-os/bluefin:stable` (Fedora 45) and `:lts`
 | Cell | Proves | Status |
 |---|---|---|
 | bluefin stable → dakota (btrfs) | new-gen host path: probe → delegation ladder → builder | active |
-| bluefin gts, latest, dx, nvidia-open and dx-nvidia-open → dakota (NVIDIA images → dakota-nvidia) | the other images Bluefin users run (#167 A2-A7). The NVIDIA cells boot with no GPU | added, non-gating |
+| bluefin latest and dx → dakota | the other images Bluefin users run (#167 A3, A5) | active, gating |
+| bluefin gts → dakota | the same for `:gts` (#167 A2), which had the digest of `:stable` when the cell was added | added, non-gating |
+| bluefin nvidia-open and dx-nvidia-open → dakota-nvidia | the NVIDIA images (#167 A6, A7), booted with no GPU | red in the nightlies, cause not identified; non-gating |
 | bluefin LTS → dakota (ext4) | legacy fast path, ext4 fs-verity | active |
 | bluefin LTS → dakota (xfs+LUKS) | loopback store, passphrase injection | active |
 | bluefin LTS → dakota (xfs+LVM+LUKS, split /var) | worst-case storage stack | active |
 | bluefin LTS → dakota (xfs+LUKS, `bootloader-trial`) | GRUB2 source → systemd-boot one-boot trial, OVMF `BootOrder` swap, kernel-install ESP resync, guarded promotion and undo | added for #382; pending first green run |
-| ublue-os bluefin stable → dakota (`anaconda-btrfs`) | the layout the Bluefin ISO installs (#167 B2): ESP + ext4 `/boot` 2 GiB + btrfs with the subvolumes `root`, `home` and `var`, and an Anaconda fstab. Homes stay on the `home` subvolume and `/var` on the `var` subvolume after the migration | added, non-gating |
-| `lived_in: true` on the two Anaconda cells (`tests/lived-in.sh`) | a lived-in Bluefin (#167 D3-D12): an rpm-ostree layered package that the preflight snapshot must name as not carried over, an administrator with UID 1000 and a second one with UID 1500, rootless podman and distrobox containers, Wi-Fi and WireGuard profiles, hostname, time zone, locale and keymap, a `chrony.conf` edit, dconf settings and a user extension, a CUPS printer, the SSH host keys and Homebrew. The seed writes its expectations to the host, and the check after the migration reads them from there | added, non-gating |
-| ublue-os bluefin stable → dakota (`anaconda-btrfs-home`) | Anaconda custom partitioning with `/home` on its own ext4 partition (#167 B6): homes stay on that partition and `/var` on the var subvolume after the migration | added, non-gating |
-| ublue-os bluefin stable → dakota (`anaconda-btrfs+crypt`) | the same layout in LUKS2 with `rd.luks.uuid` and a crypttab line, as the ISO's "encrypt my data" makes it (#167 B3) | added, non-gating |
-| ublue-os bluefin stable → dakota (`anaconda-btrfs+crypt`, `E2E_TPM_UNLOCK=1`) | B3, plus a TPM2 key slot bound to PCR 7 as `ujust setup-luks-tpm-unlock` enrolls it. The source and the migrated system must unlock with no passphrase prompt (#167 B4) | added, non-gating |
-| ublue-os bluefin stable → dakota, `E2E_FIRMWARE=secureboot` | OVMF with the Microsoft keys and Secure Boot on (#167 C2), with the OVMF build and VARS of the Windows E2E's dockurr/windows image. The migration starts Dakota through its shim and queues Dakota's key; the harness confirms the key in MokManager over the serial console. Dakota boots with Secure Boot on, and the rollback boots Bluefin | added, non-gating |
-| ublue-os bluefin stable, `E2E_FIRMWARE=bios` | legacy BIOS (#167 C3): the migration refuses, and the deployments, BLS entries, GRUB environment, ESP files, NVRAM and composefs state are the same before and after, also after a reboot | added, non-gating |
-| ublue-os bluefin stable → dakota, `E2E_WINDOWS_ESP=1` | a Windows Boot Manager on the same ESP and in the NVRAM (#167 C4): its files and entry stay, and systemd-boot lists Windows | added, non-gating |
+| ublue-os bluefin stable → dakota (`anaconda-btrfs`) | the layout the Bluefin ISO installs (#167 B2): ESP + ext4 `/boot` 2 GiB + btrfs with the subvolumes `root`, `home` and `var`, and an Anaconda fstab. Homes stay on the `home` subvolume and `/var` on the `var` subvolume after the migration | active, gating |
+| `lived_in: true` on the two Anaconda cells (`tests/lived-in.sh`) | a lived-in Bluefin (#167 D3-D12): an rpm-ostree layered package that the preflight snapshot must name as not carried over, an administrator with UID 1000 and a second one with UID 1500, rootless podman and distrobox containers, Wi-Fi and WireGuard profiles, hostname, time zone, locale and keymap, a `chrony.conf` edit, dconf settings and a user extension, a CUPS printer, a fingerprint enrolment (the stored file only: the VM has no reader), the SSH host keys and Homebrew. The seed writes its expectations to the host, and the check after the migration reads them from there | active, gating |
+| ublue-os bluefin stable → dakota (`anaconda-btrfs-home`) | Anaconda custom partitioning with `/home` on its own ext4 partition (#167 B6): homes stay on that partition and `/var` on the var subvolume after the migration | active, gating |
+| ublue-os bluefin stable → dakota (`anaconda-btrfs+crypt`) | the same layout in LUKS2 with `rd.luks.uuid` and a crypttab line, as the ISO's "encrypt my data" makes it (#167 B3) | active, gating |
+| ublue-os bluefin stable → dakota (`anaconda-btrfs+crypt`, `E2E_TPM_UNLOCK=1`) | B3, plus a TPM2 key slot bound to PCR 7 as `ujust setup-luks-tpm-unlock` enrolls it. The source and the migrated system must unlock with no passphrase prompt (#167 B4) | active, gating |
+| ublue-os bluefin stable → dakota, `E2E_FIRMWARE=secureboot` | OVMF with the Microsoft keys and Secure Boot on (#167 C2), with the OVMF build and VARS of the Windows E2E's dockurr/windows image. The migration starts Dakota through its shim and queues Dakota's key; the harness confirms the key in MokManager over the serial console. Dakota boots with Secure Boot on, and the rollback boots Bluefin | active, gating |
+| ublue-os bluefin stable, `E2E_FIRMWARE=bios` | legacy BIOS (#167 C3): the migration refuses, and the deployments, BLS entries, GRUB environment, ESP files, NVRAM and composefs state are the same before and after, also after a reboot | active, gating |
+| ublue-os bluefin stable → dakota, `E2E_WINDOWS_ESP=1` | a Windows Boot Manager on the same ESP and in the NVRAM (#167 C4): its files and entry stay, and systemd-boot lists Windows | active, gating |
 | ublue-os bluefin stable, `E2E_FILL_DISK=1` | a disk with 2 GiB free (#167 B7): the same refusal checks as the BIOS cell | added, non-gating |
-| ublue-os bluefin stable → dakota, `E2E_POWER_LOSS="3 4 5"` | the power goes off (sysrq b) as Phases 3, 4 and 5 start (#167 E3): each next boot is the same Bluefin and healthy, then a full run over what the cuts left succeeds | added, non-gating |
-| ublue-os bluefin stable → dakota, `E2E_RERUN=1` | a second run on the migrated system (#167 E4) stages nothing and changes no boot state | added, non-gating |
+| ublue-os bluefin stable → dakota, `E2E_POWER_LOSS="3 4 5"` | the power goes off (sysrq b) as Phases 3, 4 and 5 start (#167 E3): each next boot is the same Bluefin and healthy, then a full run over what the cuts left succeeds | active, gating |
+| ublue-os bluefin stable → dakota, `E2E_RERUN=1` | a second run on the migrated system (#167 E4) stages nothing and changes no boot state | active, gating |
 | bluefin stable → bluefin gts (ostree-rebase mode) | OstreeDeploy strategy + rollback presence | PR #69/#70 |
 | bluefin stable → aurora (ostree-rebase mode) | cross-DE native `/etc` merge probe (#80) | active, non-gating |
 | bluefin stable → dakota (tui-migrate mode) | TUI wizard + Config Drift Review event loops on a pty (`tests/tui-e2e-driver.py`), then the full composefs pipeline + all default-mode assertions | active, gating |
@@ -72,6 +74,11 @@ The Bluefin sources are `ghcr.io/ublue-os/bluefin:stable` (Fedora 45) and `:lts`
 | Fedora Cloud → `fedora-bootc:43` (`package-install`) | official Fedora Cloud btrfs image → package host → OSTree target, `/home` + `/var` fixtures and Previous system | exploratory (#380) |
 | Fedora Workstation → Bluefin (`package-install`) | Fedora Workstation package layout with separate `/boot`, GNOME/GDM, desktop state and Flatpak fixtures | exploratory (#380) |
 | Ubuntu Cloud → `fedora-bootc:43` (`package-install`) | official Ubuntu ext4/dpkg cloud image, `--accept-cross-base`, and cross-family `/etc` policy | exploratory (#380) |
+
+The TUI driver aborts a screen wait when `Migration Failed` appears or the
+child exits, reporting its exit status instead of waiting for the timeout.
+The `wizard-expect-failure` self-test explicitly expects the failure screen
+and still passes.
 
 ### Package-based base images (`E2E_MODE=package-install`)
 
@@ -181,17 +188,40 @@ the host system functions. Issue #267 showed D-Bus failures on Dakota → Utah m
 After every reboot into a migrated system, `tests/e2e-health.sh` runs inside the VM:
 
 - The boot must complete with a valid state (`running` or `degraded`).
+  The check waits 5 minutes. If then only the first-boot app install
+  (`flatpak-preinstall.service`) runs, the check waits 5 more minutes. An
+  install that still runs after that gives a WARNING and does not fail the
+  cell, and `graphical.target` can wait for it. An install that fails, or any
+  other unit that holds up the boot, still fails the cell.
 - No unit must fail, except patterns in `E2E_ALLOWED_FAILED_UNITS`. A cell
   sets them in `allowed_failed_units`. The reason for each unit is in
-  `.github/e2e-scenarios.yml`.
+  `.github/e2e-scenarios.yml`. For one known failure, the check
+  prints a WARNING and does not count it: the busy metacopy probe in
+  `podman-clean-transient.service` (projectbluefin/media-writer#529). Any
+  other failure of that unit still fails the cell.
+- A geoclue timeout fails the check. If nothing else failed, the workflow
+  retries the cell once. It uploads the log of the first attempt as the
+  `geoclue-retry-<cell index>` artifact, also when the retry passes. The cause
+  is a deadlock in GLib. GLib 2.90.2 fixes it (GNOME/glib#4078).
 - The system bus and logind must answer.
 - For graphical targets, `graphical.target` must be active and the display
   manager must run.
 - Every user and group in the target's `sysusers.d` must resolve.
+- systemd must not report an ordering loop through a `bootc-migrate` unit.
 - On SELinux targets, no denial against `unlabeled_t` files must occur.
   `restorecon -n` must find no new paths to relabel under `/etc` or `/var/home`.
   The harness records existing mislabeled paths before migration.
   Cells can list globs in `allowed_mislabeled` with a reason.
+
+To tell a migration bug from an image's own bug, dispatch
+`bootc-migrate-e2e-single.yml` with mode `ostree-rebase-plan` and the cell's
+target as `base`. This run checks the image with no migration and does not fail
+on health findings. Read the `[baseline]` lines at the end of the log.
+They are a short summary, with the failures last. The `[health]` lines earlier
+in the log have the details, with at most 20 relabel lines. The
+`mislabeled /etc directories` line counts every new path by directory.
+The `lsm:` lines, in both places, show the state of `libstoragemgmt.service`,
+its directories and its account, and never change the result (#531).
 
 Before each migration, the harness masks `uupd.timer` and
 `fwupd-refresh.timer` on the source. These timers start network updates at
@@ -236,6 +266,18 @@ Planned items per milestone:
 Design rules: create new cells for new capabilities.
 Use `E2E_MODE` flags in the shared harness. Run cells locally with `just e2e*`.
 
+Phase 2 refuses an image that no trusted signer signed. These targets always
+take the strict check:
+
+- all images in `ghcr.io/tuna-os/`
+- `ghcr.io/projectbluefin/dakota` and `ghcr.io/projectbluefin/dakota-nvidia`,
+  with a tag or a digest.
+
+For every other target, `tests/run-e2e.sh` sets
+`BOOTC_MIGRATE_ALLOW_UNSIGNED=1` in the VM. You do not have to export it.
+If the check refuses a Dakota image, it also refuses that image for users. Do
+not add the opt-out to make the cell pass.
+
 ## TUI testing (three layers)
 
 Interactive code splits into three layers:
@@ -258,6 +300,21 @@ cargo build
 python3 tests/tui-e2e-driver.py --mode wizard-expect-failure \
   --binary target/debug/bootc-migrate --target-image quay.io/x/y:z
 ```
+
+### TUI driver unit tests
+
+Run `just test-tui-driver` after a change to `tests/tui-e2e-driver.py`.
+`just check` also runs these tests. They need only Python: no build, terminal
+or VM. `tests/test_tui_e2e_driver.py` gives the driver a prepared screen and a
+simulated child process, and checks that:
+
+- a wait stops when `Migration Failed` appears, unless the caller expects
+  that screen;
+- a wait reports the exit status of a child that ended, also when the pty
+  closes before the status is available;
+- the driver does not send a signal to a child that already ended.
+
+They do not start the TUI. The self-test above and the `tui-migrate` cell do.
 
 ## KVM runner options
 
@@ -309,6 +366,10 @@ PRs compare the merge base with the head. Pushes compare `before` with `after`.
 A failed diff stops the plan. Tests run with `just test-ci-selection`.
 The nightly schedule runs alternate cells, so each cell runs every other night.
 `workflow_dispatch` runs every cell.
+The matrix runs at most 6 cells at once (`max-parallel`). The pull-request slice
+is normally smaller than that, so the cap mainly affects nightly and dispatched
+runs. Those runs take longer in wall-clock time, while total job-minutes stay
+about the same.
 
 ### Timeouts, and why they are what they are
 
@@ -328,6 +389,7 @@ gh workflow run bootc-migrate-e2e-single.yml -R tuna-os/media-writer -f filesyst
 ```
 
 This tests one scenario without the full matrix.
+A failed run also shows its failing assertions as annotations on the check run.
 
 ## Coverage floor
 
@@ -361,7 +423,7 @@ docs updated), update `canary-baseline.tsv` in the same PR that absorbs it.
 - Cancelled runs show as failed checks.
 - Disk sizing affects guest behavior. A lack of disk space creates false errors.
 - Mount errors on new-gen hosts are expected in phases 4 and 5 until PR #76 lands.
-- The LVM-on-LUKS cell uses tight disk space (60 GB). Check for disk space
+- The LVM-on-LUKS cell uses tight disk space (80 GB). Check for disk space
   exhaustion before you diagnose regressions.
 
 - **Retry taxonomy:** Retry a cell after a GHCR connection reset or ENOSPC
@@ -375,7 +437,7 @@ docs updated), update `canary-baseline.tsv` in the same PR that absorbs it.
   The cells explain their disk sizes in bootc-migrate-e2e-tests.yml.
 - **Mount errors on new-gen hosts:** Phases 4/5 use podman fallbacks until
   PR #76 lands. Do not treat those expected mount errors as the failure signal.
-- **The LVM-on-LUKS cell has the least free space.** Its disk is 60G. It
+- **The LVM-on-LUKS cell has the least free space.** Its disk is 80G. It
   contains a BIOS-boot partition, an ESP, separate `/boot`, and a fixed 4G
   `/var` LV before root. Check for ENOSPC first. Then investigate other regressions.
 

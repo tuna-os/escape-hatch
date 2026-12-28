@@ -50,6 +50,13 @@ class BrandExampleTests(unittest.TestCase):
         badges = {v['id']: v['card']['badge'] for v in family['values']}
         self.assertEqual(badges['dakota'], 'Alpha')
         self.assertEqual(badges['utah'], 'Coming soon')
+        # The ids stay; the labels are the names that the shared catalog uses.
+        self.assertEqual({v['id']: v['label'] for v in family['values']},
+                         {'classic': 'Bluefin Classic', 'dakota': 'Bluefin', 'utah': 'Utah'})
+        shown = [c['presentation']['intro']]
+        shown += [t for v in family['values'] for t in (v['label'], v['description'], v['card']['image_alt'])]
+        shown += [n['text'] for l in read('bluefin/guided-catalog.json')['leaves'] for n in l['notices']]
+        self.assertEqual([t for t in shown if 'Dakota' in t], [])
         utah = next(l for l in read('bluefin/guided-catalog.json')['leaves'] if l['facets']['family'] == ['utah'])
         self.assertEqual(utah['source']['ref'], 'ghcr.io/projectbluefin/utah:testing')
         self.assertNotIn(':stable', utah['source']['ref'])

@@ -108,6 +108,42 @@ public sealed class E2EDriveTests
         Assert.Throws<InvalidDataException>(() => E2EDriveDirective.Parse(node.ToJsonString()));
     }
 
+    // The passphrase lane of tests/e2e/run-e2e.sh (--luks-passphrase, #604).
+    [Fact]
+    public void ADiskPassphraseReachesTheMappingAndIsNeverPrinted()
+    {
+        const string passphrase = "synthetic1disk2phrase";
+        var node = System.Text.Json.Nodes.JsonNode.Parse(Golden("directive-install.json"))!.AsObject();
+        node["encryption"] = "luks-passphrase";
+        node["luksPassphrase"] = passphrase;
+        var directive = E2EDriveDirective.Parse(node.ToJsonString());
+        var mapping = directive.ToInstallMapping();
+        Assert.Equal(("luks-passphrase", passphrase), (mapping.Encryption, mapping.LuksPassphrase));
+        Assert.DoesNotContain(passphrase, directive.ToString());
+        Assert.DoesNotContain(passphrase, mapping.ToString());
+        // Not public, as the account password is not: a serializer or a log
+        // of the directive's properties cannot carry it.
+        Assert.DoesNotContain(typeof(E2EDriveDirective).GetProperties(), property => property.Name == "LuksPassphrase");
+
+        var model = Model();
+        Assert.True(model.ApplyDriveMapping(mapping, Run).Mapped);
+        model.ApplyInstallSpace(new(Reference, "C", ConsumerConfiguration.MinimumInstallReserveGb, "registry"));
+        Assert.Empty(model.FormProblem);
+
+        node["luksPassphrase"] = 7;
+        Assert.Throws<InvalidDataException>(() => E2EDriveDirective.Parse(node.ToJsonString()));
+    }
+
+    [Fact]
+    public void ADirectiveWithoutADiskPassphraseInstallsUnencrypted()
+    {
+        var mapping = E2EDriveDirective.Parse(Golden("directive-install.json")).ToInstallMapping();
+        Assert.Equal(("", ""), (mapping.Encryption, mapping.LuksPassphrase));
+        var model = Model();
+        Assert.True(model.ApplyDriveMapping(mapping, Run).Mapped);
+        Assert.Equal("none", model.Encryption);
+    }
+
     [Fact]
     public void RefusesAnOversizedDirective()
     {

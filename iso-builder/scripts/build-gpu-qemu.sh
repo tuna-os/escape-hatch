@@ -9,7 +9,7 @@
 # 1.2.0 finished the whole plain install on the same runner (probe run
 # 43663348488, yellowfin-xfce). The build takes about two minutes on that host.
 #
-# The tunaOS strict harness (scripts/iso-e2e.sh) prefers
+# The strict harness (harness/scripts/iso-e2e.sh) prefers
 # /opt/tunaos-qemu/bin/qemu-system-x86_64 when it exists. A failed build is a
 # warning, not a failure: the harness then uses the distribution QEMU.
 set -euo pipefail

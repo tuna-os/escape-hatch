@@ -250,15 +250,16 @@ fn diff_by_name<'a>(
 /// is kept verbatim across the switch. So a system account the target
 /// declares via `sysusers.d` (e.g. `messagebus` for a classic-dbus target
 /// switching from a dbus-broker source) will very likely **not** be added
-/// by the switch, even though the target's own factory `/etc/passwd` has
+/// by the switch itself, even though the target's own factory `/etc/passwd` has
 /// it.
 ///
-/// This is advisory only — it does not gate anything, matching the "warn,
-/// don't auto-add" scope decided on #80 (auto-adding accounts pre-switch
-/// would itself be exactly the kind of compensating `/etc` mutation the
-/// module doc on `OstreeDeploy` avoids by design, deferring to `bootc
-/// switch`). Returns names sorted and deduplicated; empty when nothing is
-/// missing (the common case).
+/// This list is advisory only — it does not gate anything, and nothing is
+/// added to the live `/etc`. On a same-lineage re-base,
+/// [`crate::identity_supplement`] adds the missing accounts that the target
+/// ships in its own `/etc` to the *staged* `/etc`, after finalization (#531).
+/// It compares the account files and not `sysusers.d`, so it also finds an
+/// account that this list cannot see. Returns names sorted and deduplicated;
+/// empty when nothing is missing (the common case).
 pub fn missing_target_sysusers(
     target_sysusers: &[crate::scan::SysusersEntry],
     host_passwd: &[PasswdEntry],

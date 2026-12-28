@@ -21,9 +21,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -76,9 +78,74 @@ func registryRef(imageRef string) (host, repo, ref string, err error) {
 	return host, rest, ref, nil
 }
 
-// ociHTTPClient makes a pull's client, swappable so tests can reach a
-// local TLS registry.
-var ociHTTPClient = func() *http.Client { return &http.Client{Timeout: 0} }
+// ociHTTPClient makes the client for registry requests, swappable so tests
+// can reach a local TLS registry. It has no time limit of its own.
+//
+// Over HTTP/2, a cancelled request ends only its stream: the next request goes
+// to the same connection, even a dead one. So a connection that sends nothing
+// is pinged, and closed when the ping gets no answer. Both waits together are
+// half of ociStallLimit, so a dead connection is gone before a retry.
+var ociHTTPClient = func() *http.Client {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.HTTP2 = &http.HTTP2Config{SendPingTimeout: ociStallLimit / 4, PingTimeout: ociStallLimit / 4}
+	return &http.Client{Transport: transport}
+}
+
+// blobAttempts is how often one blob is requested in total. blobRetryPause is
+// the wait before the second request; it doubles after that. Tests shorten it.
+const blobAttempts = 3
+
+var blobRetryPause = 2 * time.Second
+
+// ociStallLimit is how long a registry may send nothing. It cancels one blob
+// attempt; it is also the time limit of a token or manifest request. A blob
+// download has no limit on its total time. Tests shorten it.
+var ociStallLimit = time.Minute
+
+// errBlobStalled marks a blob attempt that ociStallLimit cancelled.
+var errBlobStalled = errors.New("no data arrived")
+
+// withinStallLimit gives one token or manifest request, its body included,
+// ociStallLimit to finish. A request that runs into this limit gets an error
+// that does not wrap context.DeadlineExceeded: the migration diagnostics take
+// that for a cancel. The caller's own cancel or deadline passes through.
+func withinStallLimit(ctx context.Context, what string, request func(context.Context) error) error {
+	limit := ociStallLimit
+	limited, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	err := request(limited)
+	if err != nil && ctx.Err() == nil && limited.Err() == context.DeadlineExceeded {
+		return fmt.Errorf("%s: no complete answer from the registry within %s", what, limit)
+	}
+	return err
+}
+
+// httpStatusError is a registry answer other than 200.
+type httpStatusError struct {
+	path string
+	code int
+}
+
+func (e *httpStatusError) Error() string { return fmt.Sprintf("GET %s: HTTP %d", e.path, e.code) }
+
+// bodyError is a blob body that broke off: the rest never arrived.
+type bodyError struct{ err error }
+
+func (e *bodyError) Error() string { return e.err.Error() }
+func (e *bodyError) Unwrap() error { return e.err }
+
+// transientBlobError reports whether another request can succeed: a transport
+// error, a body that ended early, HTTP 429 or HTTP 5xx. A digest mismatch,
+// any other answer and a local file error are final.
+func transientBlobError(err error) bool {
+	var status *httpStatusError
+	if errors.As(err, &status) {
+		return status.code == http.StatusTooManyRequests || status.code >= 500
+	}
+	var transport *url.Error
+	var body *bodyError
+	return errors.As(err, &transport) || errors.As(err, &body)
+}
 
 // ociPuller carries one pull's registry session (anonymous bearer token).
 type ociPuller struct {
@@ -93,14 +160,19 @@ type ociPuller struct {
 // WWW-Authenticate header naming the token endpoint; a GET there returns a
 // pull-scoped anonymous token. Public images need nothing more.
 func (p *ociPuller) authorize(ctx context.Context) error {
-	req, err := http.NewRequestWithContext(ctx, "GET", "https://"+p.host+"/v2/", nil)
+	var resp *http.Response
+	err := withinStallLimit(ctx, "GET /v2/", func(ctx context.Context) error {
+		req, err := http.NewRequestWithContext(ctx, "GET", "https://"+p.host+"/v2/", nil)
+		if err != nil {
+			return err
+		}
+		resp, err = p.client.Do(req)
+		return err
+	})
 	if err != nil {
 		return err
 	}
-	resp, err := p.client.Do(req)
-	if err != nil {
-		return err
-	}
+	// Only the status and the headers are read.
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusUnauthorized {
 		return nil // open registry, no token needed
@@ -120,6 +192,13 @@ func (p *ociPuller) authorize(ctx context.Context) error {
 	}
 	tokURL := params["realm"] + "?service=" + params["service"] +
 		"&scope=repository:" + p.repo + ":pull"
+	return withinStallLimit(ctx, "registry token", func(ctx context.Context) error {
+		return p.fetchToken(ctx, tokURL, params["realm"])
+	})
+}
+
+// fetchToken gets the anonymous token from the registry's token endpoint.
+func (p *ociPuller) fetchToken(ctx context.Context, tokURL, realm string) error {
 	treq, err := http.NewRequestWithContext(ctx, "GET", tokURL, nil)
 	if err != nil {
 		return err
@@ -130,7 +209,7 @@ func (p *ociPuller) authorize(ctx context.Context) error {
 	}
 	defer tresp.Body.Close()
 	if tresp.StatusCode != http.StatusOK {
-		return fmt.Errorf("registry token: HTTP %d from %s", tresp.StatusCode, params["realm"])
+		return fmt.Errorf("registry token: HTTP %d from %s", tresp.StatusCode, realm)
 	}
 	var tok struct {
 		Token       string `json:"token"`
@@ -165,20 +244,32 @@ func (p *ociPuller) get(ctx context.Context, path, accept string) (*http.Respons
 	}
 	if resp.StatusCode != http.StatusOK {
 		resp.Body.Close()
-		return nil, fmt.Errorf("GET %s: HTTP %d", path, resp.StatusCode)
+		return nil, &httpStatusError{path: path, code: resp.StatusCode}
 	}
 	return resp, nil
+}
+
+// readManifest reads one manifest or index, within ociStallLimit.
+func (p *ociPuller) readManifest(ctx context.Context, ref string) (raw []byte, err error) {
+	err = withinStallLimit(ctx, "manifest "+ref, func(ctx context.Context) error {
+		resp, err := p.get(ctx, "manifests/"+ref, manifestAccepts)
+		if err != nil {
+			return err
+		}
+		defer resp.Body.Close()
+		raw, err = io.ReadAll(io.LimitReader(resp.Body, 32<<20))
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return raw, nil
 }
 
 // fetchManifest returns the platform manifest's raw bytes and digest,
 // resolving one level of multi-arch index to linux/amd64.
 func (p *ociPuller) fetchManifest(ctx context.Context, ref string) ([]byte, string, error) {
-	resp, err := p.get(ctx, "manifests/"+ref, manifestAccepts)
-	if err != nil {
-		return nil, "", err
-	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
-	resp.Body.Close()
+	raw, err := p.readManifest(ctx, ref)
 	if err != nil {
 		return nil, "", err
 	}
@@ -207,7 +298,8 @@ func (p *ociPuller) fetchManifest(ctx context.Context, ref string) ([]byte, stri
 // writeBlob streams one blob into blobs/sha256/<hex>, verifying the digest as
 // it writes. An existing file of the right size is trusted (its name IS its
 // checksum — an earlier verified download) so an interrupted pull resumes
-// instead of starting over.
+// instead of starting over. A network fault is retried from byte zero, at most
+// blobAttempts requests in total; tick never counts a byte twice.
 func (p *ociPuller) writeBlob(ctx context.Context, blobDir string, d ociDescriptor, tick func(delta int64)) error {
 	hexPart, ok := strings.CutPrefix(d.Digest, "sha256:")
 	if !ok {
@@ -218,8 +310,64 @@ func (p *ociPuller) writeBlob(ctx context.Context, blobDir string, d ociDescript
 		tick(d.Size)
 		return nil
 	}
+	// The furthest byte that tick knows of, over all attempts.
+	var ticked int64
+	progress := func(written int64) {
+		if written > ticked {
+			tick(written - ticked)
+			ticked = written
+		}
+	}
+	pause, renewed := blobRetryPause, false
+	for attempt := 1; ; attempt++ {
+		err := p.fetchBlob(ctx, final, d, progress)
+		if err == nil {
+			return nil
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if attempt == blobAttempts {
+			return err
+		}
+		// A registry token can expire during a long download.
+		var status *httpStatusError
+		if errors.As(err, &status) && status.code == http.StatusUnauthorized && !renewed {
+			renewed = true
+			if err := p.authorize(ctx); err != nil {
+				return err
+			}
+			continue
+		}
+		if !transientBlobError(err) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(pause):
+		}
+		pause *= 2
+	}
+}
+
+// fetchBlob is one attempt of writeBlob. progress gets the bytes that this
+// attempt has written so far. The attempt is cancelled when no data arrives
+// for ociStallLimit, which also covers the wait for the response headers: a
+// connection can go silent without an error.
+func (p *ociPuller) fetchBlob(ctx context.Context, final string, d ociDescriptor, progress func(written int64)) error {
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	limit := ociStallLimit
+	// Not a wrapped context.Canceled: the engine takes that for the user's.
+	errStalled := fmt.Errorf("blob %s: %w for %s", d.Digest, errBlobStalled, limit)
+	stalled := time.AfterFunc(limit, func() { cancel(errStalled) })
+	defer stalled.Stop()
 	resp, err := p.get(ctx, "blobs/"+d.Digest, "")
 	if err != nil {
+		if context.Cause(ctx) == errStalled {
+			return &bodyError{errStalled}
+		}
 		return err
 	}
 	defer resp.Body.Close()
@@ -233,6 +381,7 @@ func (p *ociPuller) writeBlob(ctx context.Context, blobDir string, d ociDescript
 	var written int64
 	for {
 		n, rerr := resp.Body.Read(buf)
+		stalled.Reset(limit)
 		if n > 0 {
 			h.Write(buf[:n])
 			if _, werr := f.Write(buf[:n]); werr != nil {
@@ -241,7 +390,7 @@ func (p *ociPuller) writeBlob(ctx context.Context, blobDir string, d ociDescript
 				return werr
 			}
 			written += int64(n)
-			tick(int64(n))
+			progress(written)
 		}
 		if rerr == io.EOF {
 			break
@@ -249,7 +398,10 @@ func (p *ociPuller) writeBlob(ctx context.Context, blobDir string, d ociDescript
 		if rerr != nil {
 			f.Close()
 			os.Remove(tmp)
-			return rerr
+			if context.Cause(ctx) == errStalled {
+				rerr = errStalled
+			}
+			return &bodyError{rerr}
 		}
 	}
 	if err := f.Close(); err != nil {
@@ -258,7 +410,12 @@ func (p *ociPuller) writeBlob(ctx context.Context, blobDir string, d ociDescript
 	}
 	if got := "sha256:" + hex.EncodeToString(h.Sum(nil)); got != d.Digest {
 		os.Remove(tmp)
-		return fmt.Errorf("blob %s downloaded as %s — refusing corrupted or tampered content", d.Digest, got)
+		err := fmt.Errorf("blob %s downloaded as %s — refusing corrupted or tampered content", d.Digest, got)
+		if written < d.Size {
+			// A body without a length can end early without a read error.
+			return &bodyError{err}
+		}
+		return err
 	}
 	if d.Size >= 0 && written != d.Size {
 		os.Remove(tmp)
@@ -416,14 +573,14 @@ func reusePinnedBundleAt(dir, imageRef, digest string) (bool, error) {
 // gigabytes.
 //
 // pin, when set, is the digest a signature check approved (#212): the
-// download is that digest and nothing else, and bundle.json records signedBy
-// so the deployer refuses any other source for this image.
-func stageImageBundle(ctx context.Context, imageRef, pin, signedBy string, progress func(done, total int64)) error {
-	return stageImageBundleAt(ctx, bundleDir(), imageRef, pin, signedBy, progress)
+// download is that digest and nothing else, and bundle.json records the full
+// signer so the deployer refuses any other source for this image.
+func stageImageBundle(ctx context.Context, imageRef, pin string, signer customImageSigner, progress func(done, total int64)) error {
+	return stageImageBundleAt(ctx, bundleDir(), imageRef, pin, signer, progress)
 }
 
 // stageImageBundleAt is stageImageBundle at dir, for tests.
-func stageImageBundleAt(ctx context.Context, dir, imageRef, pin, signedBy string, progress func(done, total int64)) error {
+func stageImageBundleAt(ctx context.Context, dir, imageRef, pin string, signer customImageSigner, progress func(done, total int64)) error {
 	ociDir := filepath.Join(dir, "oci")
 	pullRef := imageRef
 	if pin != "" {
@@ -437,7 +594,7 @@ func stageImageBundleAt(ctx context.Context, dir, imageRef, pin, signedBy string
 		return fmt.Errorf("cleaning incomplete image download: %w", err)
 	}
 	if reused {
-		if b := readBundleInfoAt(dir); pin == "" || b.SignedBy == signedBy {
+		if b := readBundleInfoAt(dir); pin == "" || bundleHasSigner(b, signer) {
 			return nil
 		}
 		// Same bytes, checked for another signer: record this signer.
@@ -453,13 +610,20 @@ func stageImageBundleAt(ctx context.Context, dir, imageRef, pin, signedBy string
 			Image: imageRef, Digest: digest, StoreBytes: size,
 			CreatedAt: time.Now().UTC().Format(time.RFC3339),
 			Source:    "predownload",
-			SignedBy:  signedBy,
+			SignedBy:  signer.SignedBy, SignedByKey: signer.SignedByKey, KeySHA256: strings.ToLower(signer.KeySHA256),
 		}
 		return writeBundleInfoAt(dir, info)
 	}
 	b := readBundleInfoAt(dir)
-	b.SignedBy = signedBy
+	b.SignedBy = signer.SignedBy
+	b.SignedByKey = signer.SignedByKey
+	b.KeySHA256 = strings.ToLower(signer.KeySHA256)
 	return writeBundleInfoAt(dir, *b)
+}
+
+func bundleHasSigner(info *BundleInfo, signer customImageSigner) bool {
+	return info != nil && info.SignedBy == signer.SignedBy && info.SignedByKey == signer.SignedByKey &&
+		info.KeySHA256 == strings.ToLower(signer.KeySHA256)
 }
 
 func writeBundleInfoAt(dir string, info BundleInfo) error {

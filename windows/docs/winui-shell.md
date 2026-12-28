@@ -156,12 +156,22 @@ runas handle, the session and the protected engine path; the engine checks
 its own elevation. After the install, the startup task (SYSTEM) writes
 `install\logon-status.json`. Only that account may read it, and nothing but
 SYSTEM and Administrators may change it. It holds the verdict word, Continue,
-the time and the app to open. The unelevated logon task reads it and takes the
-same decision as an administrator's task. Continue needs a new elevation.
+the time and the app to open. The logon task that runs the engine cannot run in
+a standard account, so the install registers one more task, `wootc-logon-open`.
+It starts the installed app at that person's logon, as that person, without
+elevation and with the argument `--logon-continue`. The app reads the status
+before it makes a window, and shows the window only when this Windows start
+offers Continue. It never acts by itself. Continue needs a new elevation.
+E2E run 51432141609 failed at this reopen before the task existed; the reopen
+with the task is unproven.
 The prompt counts, the logon route that shows Continue from that file
-without elevation, the rejected standing scheduled task and the design for one
-engine process that serves the check and the install are in
+without elevation, the rejected standing scheduled task and the one engine
+process that serves the check and the install are in
 [ADR 0006](adr/0006-standard-account-prompt-count.md).
+The shell starts the assessment engine with `--then-install`, for a standard
+account and for an administrator. That process also serves one new install
+session, so the check and the first install cost one prompt by design. A
+changed plan needs a new engine and a new prompt.
 A standard-account install stages no BitLocker recovery key. With the key,
 the Linux root the person gets could open all of drive C:, other accounts
 included. Without it, Linux cannot open the Windows drive. The engine takes
@@ -198,13 +208,24 @@ The Linux GTK tools own first-login import, target verification, and sign-in gui
 The Windows shell does not infer successful migration from a completed Linux install.
 Expose details progressively; keep the default journey short for a casual user.
 
+On the recovery screen, one click on the remove button opens the install session, then asks for the confirmation.
+**Keep Windows only**, **Repair boot** and **Try again** stay disabled until the engine has read the boot configuration.
+The screen never opens the session or asks for administrator permission on its own.
+The boot check lines and the log lines are in a collapsed **Technical details** area.
+
+The interrupted screen offers only the actions that `GetInstallRecovery` reports.
+**Resume installation** goes back to the install form.
+If the stopped attempt made a `root.disk` that no deployer used, the new install deletes that file first.
+**Try again** and **Repair boot** need the installation details first. The remove button opens the install session itself.
+
 ### The steps of "Move this PC"
 
 The window shows one page at a time, in the order of the Linux and macOS apps.
 `Wootc.Shell.Core/MigrateFlow.cs` selects the page and holds its words.
 `MigrateFlowTests` tests them.
 
-1. Mode: "Install Linux beside Windows" or "Write a USB installer".
+1. Mode: "Install Linux beside Windows" or "Write a USB installer", on a page
+   of its own. A link that names a mode, and the E2E drive, start after it.
 2. System: the list of systems from the engine, with stable systems first.
    The window does not choose a system. Only the `DefaultImage` policy can.
    On a channel that offers only tested systems, the engine also lists the
@@ -216,20 +237,28 @@ The window shows one page at a time, in the order of the Linux and macOS apps.
    `gateScenario` takes only the brand's own untested entries. A trusted
    `images.json`, an organization's image list or a bundled image offers no
    switch.
-3. Account and disk: user name, password, computer name, drive, disk size
+3. Apps and appearance: the familiar Windows appearance, and the apps that
+   the engine detected on this PC.
+4. Account and disk: user name, password, computer name, drive, disk size
    and encryption. Next asks the engine to check the plan.
-4. Review: the plan in plain words, the result of the check, and
+5. Review: the plan in plain words, the result of the check, and
    **Restart and install**. The confirmation dialog has the same button.
-5. Progress: the engine steps, from its `install:progress` events.
-6. Done: **Restart now** or **Restart later**, and the way back to Windows.
+6. Progress: the engine steps, from its `install:progress` events.
+7. Done: **Restart now** or **Restart later**, and the way back to Windows.
+   If the restart fails, the page shows the error and how to restart Windows by hand.
 
-The window reads this PC by itself when the mode shows. The read is one
+The steps of a move are numbered 1 to 4, from the system to the review.
+
+The window reads this PC by itself when the mode shows. The read goes on
+behind the mode page, and Next shows its result. The read is one
 elevation, then the startup status, then the list of systems for a new
 installation. These are the calls of the old buttons, in the same order.
 The E2E drive uses the same read.
 
 The status page shows the read. When Windows refuses the elevation, the page
-offers **Try again**. When the engine finds an installation, the manage page opens.
+offers **Try again**. When the engine finds an installation, the manage page opens, also from the
+mode page. **Back** on the status page, the manage page and the USB writer
+returns to the mode page.
 
 The **Details** area at the bottom starts closed. It holds the engine status
 lines and the buttons **Read startup status**, **Disconnect engine** and
@@ -267,16 +296,22 @@ select the writer mode and its image under the protocol's refusal rules.
 The production setup (`shell/packaging/setup.iss`) registers the scheme under
 `HKLM\Software\Classes\tunaos-media-writer` and removes it on uninstall while
 it still names that package's shell. The setup refuses to compile unless the
-package directory holds `tunaos-media-helper.exe` and the image engine it runs
-from beside itself, `tunaos-media-engine.exe` (ISO builds). The cell fetcher
-`tunaos-media-write-medium.exe` has no pinned build source until
-tuna-os/tacklebox#512 merges. The package ships it only when it is present.
-Without it, a cell link fails with the helper's own error.
+package directory holds `tunaos-media-helper.exe` and the two engines it runs
+from beside itself: `tunaos-media-engine.exe` (ISO builds) and
+`tunaos-media-write-medium.exe` (prepared installer images). `build-msi.ps1`
+and `build-msix.ps1` refuse the same package.
 
 `tunaos-media-writer://build?bootables=OWNER/ID` runs
 `check-image --bootables OWNER/ID` first. When the check passes, the window
 selects the listing and names the repository that signed it. The build is
 `build --bootables OWNER/ID`.
+
+The image list ends with the systems that are not bootc images, such as
+Vanilla OS (`systems`). `tunaos-media-writer://build?system=ID` selects one of
+them (`system --id ID`). The app downloads the project's own installer with
+`system --id ID --out PATH` and writes it only when the helper reports
+`"verified":true`. The window says where the installer comes from. A stick that
+is too small for it cannot be written.
 
 Testable logic lives in `Wootc.Shell.Core/MediaWriter`, with tests in
 `Wootc.Shell.Tests` (`MediaHelperClientTests`, `MediaWriterFlowTests`,
@@ -297,7 +332,8 @@ changes what the window offers.
 - With `DisableWriteMedia` set, the window refuses a `tunaos-media-writer://`
   link or `--target` with the same text and selects nothing.
 - With `AllowedImages` set, or with `hideCustomImage` in the brand, the
-  window refuses a `bootables` link and selects nothing.
+  window refuses a `bootables` or `system` link and selects nothing. The list
+  has none of the other systems.
 - The engine's configuration snapshot holds only the images that match
   `AllowedImages`. The shell shows that list and selects `DefaultImage` when
   the list holds it.
@@ -358,6 +394,7 @@ It keeps its name, logo and palette on every screen, as before.
 
 The window uses the WinUI `TitleBar` control with `ExtendsContentIntoTitleBar`.
 Its title is the whole window title, because Windows names the window by what the title bar shows.
+It is the brand's `productName`; the screen gallery build adds its own suffix.
 The card is centred with a maximum width of 760 epx, and the main action of each step sits at the right.
 
 - The window opens wide enough for the card at the display's scale, centred in the work area (`WindowPlacement`).
@@ -456,18 +493,22 @@ It does not qualify an RC or start or complete a thirty-day soak.
 The gallery is a separate build of the shell (`-p:NativeGallery=true`).
 It uses recorded fixtures in `shell/Wootc.Shell.Gallery` in place of the engine, and it starts no engine process.
 It cannot install, remove, repair, restart Windows, or run a VM.
-A confirmed install in the gallery only replays the recorded `install:progress` stream.
+A confirmed install in the gallery only replays a recorded `install:progress` stream: a success, or a failure in the `install-failed` scene.
 The shipped preview never references the gallery project or its fixtures.
 
 The `native-build` job drives the gallery with UI Automation through each screen.
 The test reaches each screen and starts each action with the keyboard only.
 Each control that gets focus must have an accessible name.
 One screen is also shown with the Windows high-contrast setting on.
-The screens are `startup` (the system step), `system`, `account`, `review`,
-`linux-window`, `install-confirm`, `progress`, `done`, `interrupted` (with
-Details open), `manage`, `manage-uninstall-confirm`, `recovery` and
-`startup-high-contrast`.
+The screens are `startup` (the mode page), `system`, `apps`, `account`, `review`,
+`install-confirm`, `progress`, `done-mok-guide`, `done`,
+`done-restart-failed` (the gallery refuses the restart),
+`install-failed` (the install stopped with an error, with ✖ at the failed step and Back in place of Cancel), `interrupted` (with Details open),
+`manage`, `manage-uninstall-confirm`, `linux-window` (the manage page with
+`WOOTC_EXPERIMENTAL_VM=1`), `recovery` and
+`startup-high-contrast` (the system step).
 The screenshots and `gallery.json` are in the `winui-native-gallery` artifact, not in git.
+After a failed run, `failure.png` in the same artifact shows the window at the failure.
 
 ## Native shell E2E
 
@@ -476,17 +517,19 @@ The screenshots and `gallery.json` are in the `winui-native-gallery` artifact, n
 
 1. A Windows job publishes the shell with the run's commit as `NativeBuildId` and the image's brand as `NativeBrandId`.
    It is the preview build. Each step refuses the gallery build (`-p:NativeGallery=true`).
-2. The Linux E2E job builds `wootc-engine.exe` with the same build and brand identity.
-   The engine also carries the public half of the run's manifest key. The harness signs the staged `SHA256SUMS.sig` with that key.
-   `tests/e2e/native-package.py` then writes `native-package.json`, as `shell/packaging/write-manifest.ps1` does for the preview installer.
-3. The Windows job compiles both Inno packages around that engine and manifest.
+2. At the same time, a Linux job (`native-engine`) builds `wootc-engine.exe` with the same build and brand identity.
+   The engine also carries the public half of the run's manifest key.
+   The job builds the boot artifacts, signs their `SHA256SUMS` with that key, and deletes the seed (`tests/e2e/build-boot-artifacts.sh`).
+   Thus the seed of the manifest key stays in this job.
+3. A second Windows job (`native-installer`) puts the shell and the engine together.
+   `tests/e2e/native-package.py` writes `native-package.json`, as `shell/packaging/write-manifest.ps1` does for the preview installer.
+   The job then compiles both Inno packages around them.
    The production `setup.iss` output is `<Product>-Installer-Setup.exe`.
    The `preview.iss` output remains the disposable GUI-package proof. It uses
    the pinned compiler through `shell/packaging/compile-preview.ps1`, the same
-   script that `winui-preview.yml` uses. The two jobs run at the same time.
-   They give the shell, engine, and both installers to each other as artifacts.
-   Thus the seed of the manifest key stays in the Linux job
-   (`.github/scripts/wait-run-artifact.sh`).
+   script that `winui-preview.yml` uses.
+   The E2E job starts after these three jobs (`needs:`), so no job holds a runner while it waits.
+   It checks its copy of the package against the manifest, and the signature of the boot artifacts.
 4. Before reboot, `setup-wootc.ps1` silently runs the production setup from
    the OEM payload. It stages the protected engine for recovery and status.
    The GUI path copies the preview installer separately. It compares the digest
@@ -500,11 +543,11 @@ The screenshots and `gallery.json` are in the `winui-native-gallery` artifact, n
    compiler. We do not claim the production setup in that fallback. The run
    then shows a warning and names the method.
 5. `WOOTC_E2E_DRIVE=1` and `WOOTC_PRELOAD=0` are set machine-wide, because the engine starts through `runas` and need not inherit the shell's environment.
-   `ConsentPromptBehaviorAdmin=0` makes each engine elevation non-interactive: startup, then one install session per plan check.
+   `ConsentPromptBehaviorAdmin=0` makes each engine elevation non-interactive: startup, whose engine also serves the first plan check and install, then one for each later plan check.
 6. The shell starts unelevated: from a `/RL LIMITED` task as the autologged administrator (`WOOTC_E2E_NATIVE_UNELEVATED=1`, the default; `0` restores `/RL HIGHEST`).
    A guest probe reads each token's integrity level and elevation.
    The ledger then needs `native-shell-unelevated` (shell at medium, 0x2000, not elevated, from the package).
-   It also needs `native-engine-elevated` (the `--purpose install` engine at high, 0x3000, elevated, for the shell's own user, from the package).
+   It also needs `native-engine-elevated` (the engine that serves, or can serve, the install session: `--then-install` or `--purpose install`, at high, 0x3000, elevated, for the shell's own user, from the package).
    The single-instance check must find exactly one `Wootc.Shell.exe` from that package directory and no Wails app.
    A native run also needs a `native-shell` assertion, so the ledger never records a native green as a Wails one.
 
@@ -592,7 +635,7 @@ That time is too much for each branded package job.
 | Transport | Native authenticated-peer tests; refusal of wrong SID/session/process; cancellation during mutation |
 | Build | Windows CI builds and packages every eligible brand; generated DTOs remain current |
 | UI parity | Real controls, screenshots, accessible names, keyboard flow, truthful blocked reasons |
-| Drive contract | Existing `e2e-drive.json` directives operate view-models; image mismatch fails closed; an install directive must name its target volume (`storageId`: an engine storage id or a drive letter such as `C:`), and a missing, unknown or ambiguous target is refused as a drive error. Optional `windowsLook` (boolean) sets the Windows look checkbox; absent keeps the engine default. Optional `flatpaks` (array of at most 64 Flatpak IDs) is the exact set of checked apps; absent keeps every detected app checked. An ID the engine did not detect, or an ID named two times, is refused as a drive error that names the ID |
+| Drive contract | Existing `e2e-drive.json` directives operate view-models; image mismatch fails closed; an install directive must name its target volume (`storageId`: an engine storage id or a drive letter such as `C:`), and a missing, unknown or ambiguous target is refused as a drive error. Optional `windowsLook` (boolean) sets the Windows look checkbox; absent keeps the engine default. Optional `flatpaks` (array of at most 64 Flatpak IDs) is the exact set of checked apps; absent keeps every detected app checked. An ID the engine did not detect, or an ID named two times, is refused as a drive error that names the ID. Optional `luksPassphrase` goes with `encryption` `luks-passphrase`; it is private, as `password` is |
 | Migration | Same plan/result fixtures on native Windows and GTK; partial results and retry stay visible |
 | Deployment | Shell-driven Windows → deployer → Linux → Windows cycle, including offline and BitLocker cohorts |
 | Recovery | Kill shell at safe test points; cancel; restart; inspect durable state; repair; uninstall |
@@ -716,10 +759,10 @@ consumer automation API.
 | `Reboot` | — | `null` |
 | `ExistingInstallFound` | — | `bool` |
 | `GetUninstallInfo` | — | `UninstallInfo` |
-| `UninstallWith` | `UninstallOptions` | `null` |
+| `UninstallWith` | `UninstallOptions` | `null`, or a notice string for the person (an Apps entry that was kept) |
 | `InspectBoot` | — | `BootRepairReport` (install session only; saves an evidence bundle, changes no boot entry) |
 | `PrepareNativeMaintenance` | `NativeMaintenancePlan` | `NativeMaintenanceGrant` (install session only; one plan for each session) |
-| `ConfirmNativeMaintenance` | intent confirmation | `null` or error (install session only; the first attempt uses the intent) |
+| `ConfirmNativeMaintenance` | intent confirmation | `null`, a notice string for the person, or error (install session only; the first attempt uses the intent) |
 | `GetNativeVMStatus` | — | `NativeVMStatus` (install session only; no paths, process IDs or runtime hashes) |
 | `PrepareNativeVMAction` | `NativeVMPlan` | `NativeVMGrant` (install session only; one pending VM action at a time) |
 | `ConfirmNativeVMAction` | intent confirmation | `null` or error (install session only; the first attempt uses the intent) |
@@ -745,6 +788,9 @@ Notifications use `install:progress` and `vm:progress`.
 The native shell uses the versioned VM contract (`NativeVMStatus`, `NativeVMPlan` and `NativeVMGrant`) in an install session.
 Each VM action that changes state needs its own engine grant, and each grant is used once.
 The legacy VM methods stay for the legacy app.
+The shell hides its Linux window panel, because [Phase 1 is unproven](status.md#phase-1-linux-inside-windows).
+To show the panel on the review page and for an existing installation, start the shell with `WOOTC_EXPERIMENTAL_VM=1` in its environment.
+The recovery and interrupted screens never show it.
 
 ### Parameter schemas
 
@@ -753,12 +799,12 @@ booleans JSON booleans, and passwords strings. Never log request payloads.
 
 | Type/call | JSON object fields and constraints |
 |---|---|
-| `InstallConfig` / `StartInstall` | `imageRef:string`, `diskSizeGB:integer`, `username:string`, `password:string`, `hostname:string`, `bootloader:string` (`auto`, `grub2`, `systemd-boot`), `composeFs:boolean`, `storageDrive:string` (letter without colon; legacy empty means C), `encryption:string` (`none`, `luks-passphrase`, or currently refused `tpm2-luks`), `luksPassphrase:string`, `windowsLook:boolean`, `flatpaks:array<string>` (checked detected apps; each must be in the engine's own detection, no duplicates, at most 64; empty installs none); optional `sessionConsent:object<string,boolean>` is per-app opt-in, optional `profileAccounts:array<ProfileAccount>` is the reviewed complete mapping, optional `faultInject:string` is a test-only boundary |
-| `PrepareNativeInstall` | Same install object **except** `sessionConsent` and `faultInject` are forbidden. Object only, at most 16 KiB; unknown/duplicate/null fields refused. Nonempty image, username, password and storage drive and positive disk size required. Admission further checks policy, image and physical storage observations |
+| `InstallConfig` / `StartInstall` | `imageRef:string`, `diskSizeGB:integer`, `username:string`, `password:string`, `hostname:string`, `bootloader:string` (`auto`, `grub2`, `systemd-boot`), `composeFs:boolean`, `storageDrive:string` (letter without colon; legacy empty means C), `encryption:string` (`none`, `luks-passphrase`, or currently refused `tpm2-luks`), `luksPassphrase:string` (required for `luks-passphrase`; no control characters), `windowsLook:boolean`, `flatpaks:array<string>` (checked detected apps; each must be in the engine's own detection, no duplicates, at most 64; empty installs none); optional `replaceWindows:boolean` is the "Replace Windows" choice (absent means false: install beside Windows); optional `allowExperimental:boolean` is the **Show experimental** choice (absent means false), and lets the plan name an image that the engine marked `experimental`; optional `sessionConsent:object<string,boolean>` is per-app opt-in, optional `profileAccounts:array<ProfileAccount>` is the reviewed complete mapping, optional `faultInject:string` is a test-only boundary |
+| `PrepareNativeInstall` | Same install object **except** `sessionConsent` and `faultInject` are forbidden. Object only, at most 16 KiB; unknown/duplicate/null fields and values of the wrong type refused. The shell sends `replaceWindows` and `allowExperimental` only when true. Nonempty image, username, password and storage drive and positive disk size required. Admission further checks policy, image and physical storage observations |
 | `ProfileAccount` | `{"windowsDir":"<observed raw profile directory>","linuxUser":"<reviewed account name>"}`; only Linux account names are editable, all discovered profiles must remain represented, and duplicates/invalid/reserved names refuse |
 | `GetNativeInstallSpace` | `{"imageRef":"<observed ref>","storageDrive":"C"}`; must name one admitted image/drive from the last configuration read |
 | `UninstallOptions` | `{"deleteRootDisk":false,"removePartition":false}`; destructive choices remain subject to engine ownership and safety checks |
-| `NativeMaintenancePlan` | `action:string`: `uninstall`, `repair-boot`, `restore-windows-boot`, `try-again`, or `boot-linux`; `deleteRootDisk:boolean`, `removePartition:boolean` apply only to uninstall |
+| `NativeMaintenancePlan` | `action:string`: `uninstall`, `repair-boot`, `restore-windows-boot`, `try-again`, `boot-linux`, or `move-linux`; `deleteRootDisk:boolean`, `removePartition:boolean`, `removeLinux:boolean` apply only to uninstall; `removeLinux` needs `removePartition` and a Linux that moved into its own space (`linuxInRoom`) |
 | `VMInstallConfig` / `PrepareVM` | `{"imageRef":"<ref>","username":"<Linux user>","password":"<secret>"}`; no implied encryption, Windows-look or session-migration options |
 | `NativeVMPlan` | `action:string`: `install-runtime`, `prepare`, `boot`, `stop`, `force-stop`; only `prepare` includes `imageRef:string`, `username:string`, `password:string` |
 | `TryInVMFresh`, `E2EDriveReport`, `E2EDriveReady` | String params; report/ready accept serialized report text, not an arbitrary JSON report object |
@@ -771,7 +817,8 @@ native plan/confirmation contracts do **not** accept positional arrays.
 The native install grant returns `schemaVersion`, `session`, `brandId`,
 `intentId`, admitted `imageRef`, `storageDrive`, `diskSizeGB`, `encryption`,
 `bitLockerOn`, `bitLockerRecoveryKeyWarning`, `fastStartupOn`, and
-`secureBootChainWarning`, `profileAccounts` and `profileWarnings`. Display the
+`secureBootChainWarning`, `profileAccounts` and `profileWarnings`. It adds
+`replaceWindows` and `windowsDriveClosed` only when they apply. Display the
 engine's grant and mapping before confirmation; do not manufacture a grant
 from the form. Confirmation is:
 
@@ -809,7 +856,7 @@ This map covers every result and nested schema used by the methods above:
 | `Image`, `InstallConfig`, `InstallStatus`, `ProgressEvent`, `ProfileAccount` | [`install_contract.go`](../app/install_contract.go), [`profiles.go`](../app/profiles.go), [golden DTO JSON](../app/testdata/dto/) |
 | `StepDefinition` (`id`, `owner`, `label`, all strings) | [`steps_gen.go`](../app/steps_gen.go); generated phase vocabulary, not prose matching |
 | `SessionCandidate` (`app`, `kind`, `portable`, `recommend`, `note`, `consentRequired`) | [`session.go`](../app/session.go), [candidate example](../app/testdata/dto/session_candidate.json) |
-| `NativeConfigurationSnapshot`, image/default/bundle/storage records, `DetectedApp` (`flatpak`, `name`, `displayName`; `detectedApps` is never null) | [`native_configuration.go`](../app/native_configuration.go), [`app_flatpaks.go`](../app/app_flatpaks.go), [configuration fixture](../tests/unit/fixtures/native-gallery/configuration.json) |
+| `NativeConfigurationSnapshot`, image/default/bundle/storage records, `DetectedApp` (`flatpak`, `name`, `displayName`; `detectedApps` is never null; `storageBlockedReason` says why the install cannot use any drive, also when `storage` lists one, else `""`) | [`native_configuration.go`](../app/native_configuration.go), [`app_flatpaks.go`](../app/app_flatpaks.go), [configuration fixture](../tests/unit/fixtures/native-gallery/configuration.json) |
 | `InstallSpace` (`imageRef`, `compressedBytes`, `sizeSource`, `scratchGiB`, `bundleGiB`, `reserveGiB`) | [`install_space.go`](../app/install_space.go); reserve is space **beside** the Linux disk |
 | `NativeInstallGrant` | [`native_install_session.go`](../app/native_install_session.go) |
 | `NativeMaintenancePlan`, `NativeMaintenanceGrant` | [`native_maintenance.go`](../app/native_maintenance.go), [maintenance exchanges](../tests/unit/fixtures/native-maintenance/responses.ndjson) |
@@ -835,7 +882,12 @@ Notifications omit `id`. Install progress carries `ProgressEvent`:
 {"jsonrpc":"2.0","method":"install:progress","params":{"phaseId":"image-pull","step":"Downloading Linux","message":"Downloading Linux…","percent":50,"done":false}}
 ```
 
-`phaseId` and `error` may be absent. The example is a shape illustration, not
+`phaseId`, `error` and `hostChanges` may be absent. `hostChanges` names what the
+install just changed, or began to change, outside the installation folder:
+`disk`, `power`, `startup-files`, `startup-entry` or `apps-entry`. Such an event
+repeats the step, the message and the percent on screen. The shell keeps every one, and a failed install
+says that nothing outside the folder changed only when there was none. An event with an
+`error` does not move the progress bar: it stays where the install stopped. The example is a shape illustration, not
 an observed run. `vm:progress` carries `VMEvent` (`stage:string`,
 `percent:number`, `message:string`). A progress
 percentage, helper exit or active QEMU process does not establish login,

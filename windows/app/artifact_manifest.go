@@ -35,6 +35,13 @@ func validateArtifactURL(raw string) error {
 	return nil
 }
 
+// deployerArtifacts are the release files that every install downloads into
+// \wootc\install. The signed shim+grub pair carries the Secure Boot chain;
+// mmx64.efi (MokManager) lets shim complete the MOK enrollment that Universal
+// Blue images queue during deploy (#248); wubildr.efi remains only for the
+// legacy NTFS fallback path.
+var deployerArtifacts = []string{"deployer-vmlinuz", "deployer-initramfs.img", "shimx64.efi", "grubx64.efi", "mmx64.efi", "wubildr.efi"}
+
 func downloadBootArtifact(ctx context.Context, source, dest string, progress func(float64)) error {
 	if err := validateArtifactURL(source); err != nil {
 		return err

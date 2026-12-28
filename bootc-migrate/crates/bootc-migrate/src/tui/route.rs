@@ -310,6 +310,7 @@ mod tests {
             initramfs_has_composefs_module: true,
             filesystem_expectation: None,
             kernel_version: None,
+            desktop: None,
             kernel: None,
             software: Default::default(),
             target_bootloaders: Vec::new(),

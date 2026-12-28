@@ -20,7 +20,7 @@ func (authorization *nativeInstallAuthorization) confirmIntent(data []byte, acti
 // image the engine observed, and grants an intent only through
 // prepareNativeInstallAuthorization, whose revalidation re-observes that
 // volume before the plan is granted and again before it runs.
-func newWindowsNativeInstallPrepare(ctx context.Context, app *App, user *nativeOriginalUser, session, brand string, observe func(context.Context) (NativeConfigurationSnapshot, error), selection func(context.Context) error) nativeInstallPrepare {
+func newWindowsNativeInstallPrepare(ctx context.Context, app *App, user *nativeOriginalUser, session, brand string, observe func(context.Context) (NativeConfigurationSnapshot, error), selection func(context.Context) error, exit *nativeExitRecorder) nativeInstallPrepare {
 	return func(plan InstallConfig) (nativeInstallAuthority, NativeInstallGrant, error) {
 		if user == nil {
 			return nil, NativeInstallGrant{}, fmt.Errorf("native install preparation unavailable")
@@ -46,7 +46,11 @@ func newWindowsNativeInstallPrepare(ctx context.Context, app *App, user *nativeO
 			fmt.Fprintf(os.Stderr, "native-install: plan check refused: %v\n", err)
 			return nil, NativeInstallGrant{}, err
 		}
-		revalidate := func() error {
+		// The authorization answers a failed validation or observation with
+		// one general sentence, here and again at the confirmation. The exit
+		// record also keeps the cause.
+		revalidate := func() (err error) {
+			defer func() { exit.because(err) }()
 			readCtx, cancel := context.WithTimeout(ctx, nativeConfigurationBudget)
 			defer cancel()
 			if err := selection(readCtx); err != nil {
@@ -60,6 +64,7 @@ func newWindowsNativeInstallPrepare(ctx context.Context, app *App, user *nativeO
 		}
 		validate := func(config InstallConfig) error {
 			_, err := app.validateInstallConfigWith(config, systemInfo)
+			exit.because(err)
 			return err
 		}
 		authority, err := prepareNativeInstallAuthorization(user, session, brand, validated, validate, revalidate)
@@ -87,18 +92,19 @@ func newWindowsNativeInstallPrepare(ctx context.Context, app *App, user *nativeO
 func newWindowsNativeMaintenanceHost(app *App, user *nativeOriginalUser, session, brand string) *nativeMaintenanceHost {
 	return &nativeMaintenanceHost{
 		session: session, brand: brand,
-		running: func() bool { return app.GetStatus().Running },
-		info:    getUninstallInfo,
-		boot:    func() BootRepairReport { return planBootRepair(observeBoot()) },
-		inspect: app.InspectBoot,
-		verdict: app.GetRecoveryVerdict,
+		running:     func() bool { return app.GetStatus().Running },
+		info:        getUninstallInfo,
+		boot:        func() BootRepairReport { return planBootRepair(observeBoot()) },
+		inspect:     app.InspectBoot,
+		verdict:     app.GetRecoveryVerdict,
+		retryDeploy: func() bool { return app.GetInstallRecovery().Actions.RetryDeploy },
 		revalidateUser: func() error {
 			if user == nil {
 				return fmt.Errorf("native maintenance captured user unavailable")
 			}
 			return user.revalidateToken()
 		},
-		run: func(plan NativeMaintenancePlan) error { return runNativeMaintenance(app, plan) },
+		run: func(plan NativeMaintenancePlan) (string, error) { return runNativeMaintenance(app, plan) },
 	}
 }
 

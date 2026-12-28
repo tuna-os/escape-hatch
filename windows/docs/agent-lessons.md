@@ -798,7 +798,7 @@ log to find out the red was not real.
   finished, stalled or failed; the harness cannot tell, so it does not guess.
 - **Name the class in the ledger.** `note_flake` writes the machine-readable
   verdict the retry gate reads, and the ledger line names the same class, so
-  the re-dispatch decision needs no human in it.
+  the rerun decision needs no human in it.
 - **Exit 1 from a socket that will not open was the same mistake in miniature.**
   `qga.py` connected outside its own error handler, so ENOENT on a dead channel
   exited 1 — indistinguishable from a guest command that ran and returned 1,

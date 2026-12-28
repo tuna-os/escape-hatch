@@ -7,8 +7,8 @@ with a buildId and brandId that match the ones compiled into the shell and the
 engine (shell/Wootc.Shell.Native/ProtectedPackage.cs, app/native_package_windows.go).
 shell/packaging/write-manifest.ps1 writes that manifest for the preview
 installer; this is the same contract for the E2E, which builds the engine on
-the Linux runner (it must embed the run's manifest-signing public key) beside
-a shell published on Windows.
+a Linux runner (it must embed the run's manifest-signing public key) and puts
+it beside a shell published on Windows.
 
   write DIR BUILD_ID BRAND BRAND_JSON   record DIR's files in DIR/native-package.json
   check DIR                             verify DIR against its manifest; print its identity

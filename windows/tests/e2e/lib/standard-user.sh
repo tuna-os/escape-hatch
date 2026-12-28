@@ -17,12 +17,18 @@
 #   4. Each prompt is captured before and after the password, so the
 #      artifact shows what Windows asked.
 #
-# What this does not prove: the logon reopen after MokManager (#276) for a
-# standard account, which needs an image that enrolls a key, and a person
-# choosing No. See the PR that added this cell.
+# What this does not prove: a person choosing No. The logon reopen after
+# MokManager (#276) and Continue are measured only on an image with a catalog
+# mokEnroll key (for example ghcr.io/ublue-os/bluefin:stable), where
+# standard-account-continue is a required assertion; on any other image their
+# counts are "not-measured". The counts are in standard-user-prompts.txt. They
+# prove nothing until someone has opened the standard-user-uac-*.png captures.
 #
-# Needs qga_powershell, qga_restart_windows, gui_wait_interactive_session,
-# vm_screendump, demo_sendkeys, info/pass/warn/fail/infra_fail/product_pass.
+# Needs qga_powershell, qga_restart_windows, gui_prepare_account,
+# gui_settle_pending_servicing, gui_wait_interactive_session,
+# capture_vm_diagnostics, vm_screendump, demo_sendkeys,
+# info/pass/warn/fail/infra_fail/product_pass, wootc_redact_fixture_password,
+# wootc_annotation_field.
 
 STANDARD_USER_NAME="wootcperson"
 # gui_prepare_account (lib/gui-session.sh) accepts this autologon account.
@@ -32,6 +38,11 @@ STANDARD_USER_SID=""
 STANDARD_USER_PROMPTS=0
 STANDARD_USER_LAST_CONSENT=""
 STANDARD_USER_LAST_TYPED=0
+# The prompt counts of #294, each a number or not-measured.
+STANDARD_USER_COUNT_INSTALL=not-measured
+STANDARD_USER_COUNT_REOPEN=not-measured
+STANDARD_USER_COUNT_CONTINUE=not-measured
+STANDARD_USER_LAST_NOTICE=""
 # The fixture administrator's password: Dockur's PASSWORD (compose.yml).
 STANDARD_USER_ADMIN_PASSWORD="${WOOTC_E2E_ADMIN_PASSWORD:-wootc-test-123!}"
 
@@ -95,6 +106,47 @@ standard_user_focus_shell() {
     return 0
 }
 
+# Says what the guest showed when the sign-in to the standard account failed.
+# Read-only and best effort: one bounded guest call, and it always returns 0,
+# so the caller's own failure stands. It asks only whether the autologon
+# password exists; $1, the account's password, is removed from the output in
+# case a guest error repeats it.
+standard_user_signin_diagnostic() {
+    local pw="$1" out
+    vm_screendump "standard-user-signin-failed" >/dev/null 2>&1 || true
+    # shellcheck disable=SC2016 # PowerShell variables are literal.
+    out=$(WOOTC_QGA_CALL_TIMEOUT=30 qga_powershell '$ErrorActionPreference = "SilentlyContinue"
+$name = "'"$STANDARD_USER_NAME"'"
+$key = Get-Item -LiteralPath "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"
+foreach ($v in "AutoAdminLogon","DefaultUserName","DefaultDomainName","AutoLogonCount") {
+  $value = $key.GetValue($v)
+  if ($null -eq $value) { $value = "(absent)" }
+  Write-Output "$v=$value"
+}
+$hasPassword = $key.GetValueNames() -contains "DefaultPassword"
+Write-Output "DefaultPasswordExists=$hasPassword"
+$u = Get-LocalUser -Name $name
+if ($u) {
+  $expires = $u.PasswordExpires
+  if ($null -eq $expires) { $expires = "never" }
+  Write-Output "account=$name Enabled=$($u.Enabled) PasswordExpires=$expires"
+} else { Write-Output "account=$name not found" }
+foreach ($p in "LogonUI","explorer","WWAHost") {
+  $running = [bool](Get-Process -Name $p)
+  Write-Output "$p=$running"
+}
+$cbs = Test-Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending"
+$wu = Test-Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired"
+Write-Output "RebootPending=$cbs"
+Write-Output "RebootRequired=$wu"' 2>&1) || out="${out:+$out$'\n'}the diagnostic guest call failed"
+    out="${out//$'\r'/}"
+    [ -z "$pw" ] || out="${out//"$pw"/(removed)}"
+    [ -z "$STANDARD_USER_ADMIN_PASSWORD" ] || out="${out//"$STANDARD_USER_ADMIN_PASSWORD"/(removed)}"
+    printf '%s\n' "$out" | sed 's/^/    /' || true
+    printf '::warning::standard-account sign-in failed; the guest showed: %s\n' "${out//$'\n'/; }" || true
+    return 0
+}
+
 # Creates the standard account, makes it the autologon account and restarts
 # Windows into it.
 standard_user_prepare() {
@@ -142,6 +194,13 @@ $edge = "HKLM:\SOFTWARE\Policies\Microsoft\Edge"
 New-Item -Path $edge -Force | Out-Null
 Set-ItemProperty -LiteralPath $edge -Name HideFirstRunExperience -Value 1 -Type DWord
 Set-ItemProperty -LiteralPath $edge -Name StartupBoostEnabled -Value 0 -Type DWord
+# Run 50938588740 saw no session within 300 s of the restart into the new
+# account. Its cause is not known: turning off the first-sign-in animation and
+# the privacy screens is a precaution, not a proven fix.
+Set-ItemProperty -LiteralPath $sys -Name EnableFirstLogonAnimation -Value 0 -Type DWord
+$oobe = "HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE"
+if (-not (Test-Path -LiteralPath $oobe)) { New-Item -Path $oobe -Force | Out-Null }
+Set-ItemProperty -LiteralPath $oobe -Name DisablePrivacyExperience -Value 1 -Type DWord
 $wl = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"
 Set-ItemProperty -LiteralPath $wl -Name AutoAdminLogon -Value "1"
 Set-ItemProperty -LiteralPath $wl -Name DefaultUserName -Value $name
@@ -160,7 +219,8 @@ Write-Output ("standard-user-ready sid=" + $u.SID.Value)' 2>&1 | tr -d '\r') || 
     STANDARD_USER_SID=$(printf '%s\n' "$out" | sed -n 's/^standard-user-ready sid=\(S-1-5-21-[0-9-]*\)$/\1/p')
     [ -n "$STANDARD_USER_SID" ] || { infra_fail "standard-account: the guest did not report the account"; return 1; }
     qga_restart_windows "Windows into the standard account" 600 || return 1
-    gui_wait_interactive_session 300 || return 1
+    # The first sign-in also creates the profile, so it gets more time.
+    gui_wait_interactive_session 600 || { standard_user_signin_diagnostic "$pw"; return 1; }
     out=$(qga_powershell '(Get-CimInstance Win32_ComputerSystem).UserName' 2>/dev/null | tr -d '\r')
     case "$out" in
         *"\\$STANDARD_USER_NAME") pass "Windows signed in to the standard account $out ($STANDARD_USER_SID)" ;;
@@ -220,7 +280,63 @@ standard_user_answer_uac() {
     return 0
 }
 
-# Positive evidence only: an install-purpose engine from the installed
+# #294: one password for the check and the install together. One engine
+# process serves both sessions (ADR 0006, decision 2).
+standard_user_install_prompts_ok() {
+    [ "${STANDARD_USER_PROMPTS:-0}" -eq 1 ]
+}
+
+# Keeps prompt counts and writes all three to standard-user-prompts.txt.
+# Arguments are pairs: install|reopen|continue, then the count. Evidence only:
+# it always returns 0.
+standard_user_prompts_record() {
+    local count
+    while [ $# -ge 2 ]; do
+        count="$2"
+        [[ "$count" =~ ^[0-9]+$ ]] || count=not-measured
+        case "$1" in
+            install) STANDARD_USER_COUNT_INSTALL="$count" ;;
+            reopen) STANDARD_USER_COUNT_REOPEN="$count" ;;
+            continue) STANDARD_USER_COUNT_CONTINUE="$count" ;;
+        esac
+        shift 2
+    done
+    [ -n "${ARTIFACT_DIR:-}" ] || return 0
+    { printf 'install=%s\nreopen=%s\ncontinue=%s\n' "$STANDARD_USER_COUNT_INSTALL" \
+        "$STANDARD_USER_COUNT_REOPEN" "$STANDARD_USER_COUNT_CONTINUE" \
+        > "$ARTIFACT_DIR/standard-user-prompts.txt"; } 2>/dev/null \
+        || warn "  standard-account: could not write standard-user-prompts.txt"
+    return 0
+}
+
+# One annotation with the three counts: at a failed verdict and at the end of
+# the run (the exit trap). The same counts are not said twice.
+standard_user_prompts_notice() {
+    [ "${STANDARD_USER:-false}" = true ] || return 0
+    # Also writes the file for a run that ended before the done screen.
+    standard_user_prompts_record
+    local line="install=$STANDARD_USER_COUNT_INSTALL reopen=$STANDARD_USER_COUNT_REOPEN continue=$STANDARD_USER_COUNT_CONTINUE"
+    [ "$line" != "$STANDARD_USER_LAST_NOTICE" ] || return 0
+    STANDARD_USER_LAST_NOTICE="$line"
+    printf '::notice title=Standard-account prompts::%s image=%s\n' "$line" "$(wootc_annotation_field "${IMAGE_REF:-unknown}")"
+}
+
+# #294: no prompt for the logon reopen, at most one for Continue. $1 is the
+# prompt count when Windows came back, $2 the count when the app had opened
+# by itself and Continue was not pressed yet.
+standard_user_continue_verdict() {
+    local reopen=$(($2 - $1)) continue_prompts=$((STANDARD_USER_PROMPTS - $2))
+    standard_user_prompts_record reopen "$reopen" continue "$continue_prompts"
+    if [ "$reopen" -eq 0 ] && [ "$continue_prompts" -le 1 ]; then
+        product_pass standard-account-continue "The logon reopen asked for no password and Continue asked $continue_prompts time(s) (captures standard-user-uac-*.png)"
+        return 0
+    fi
+    product_fail "standard-account Continue asked too often: logon reopen $reopen (want 0), Continue $continue_prompts (want at most 1)"
+    standard_user_prompts_notice
+    return 1
+}
+
+# Positive evidence only: an engine that serves the install session, from the installed
 # package, at high integrity (0x3000), elevated, as another account than the
 # standard account's shell (the administrator who typed the password).
 gui_native_engine_elevated_for_standard_user() {
@@ -228,14 +344,21 @@ gui_native_engine_elevated_for_standard_user() {
     printf '%s\n' "$out" | grep -qx 'native-integrity-done' || return 1
     sid=$(gui_native_integrity_shell_sid "$out") || return 1
     [ -n "$STANDARD_USER_SID" ] && [ "$sid" = "$STANDARD_USER_SID" ] || return 1
-    printf '%s\n' "$out" | grep '^native-integrity: role=engine-install ' \
-        | grep -iE "^native-integrity: role=engine-install pid=[0-9]+ rid=0x3000 elevated=1 sid=S-1-5-21-[0-9-]+ path=$(gui_native_integrity_path_re 'wootc-engine\.exe')$" \
+    printf '%s\n' "$out" | grep -E '^native-integrity: role=engine-(install|handoff) ' \
+        | grep -iE "^native-integrity: role=engine-(install|handoff) pid=[0-9]+ rid=0x3000 elevated=1 sid=S-1-5-21-[0-9-]+ path=$(gui_native_integrity_path_re 'wootc-engine\.exe')$" \
         | grep -vq "sid=${sid} "
 }
 
-# gui_install_arm's first step on a standard-account run: sign in to the
-# standard account; the seed then goes to that account, not the fixture's.
+# gui_install_arm's first step on a standard-account run: settle Windows, then
+# sign in to the standard account; the seed then goes to that account, not the
+# fixture's.
 standard_user_arm() {
+    # Settle pending servicing first, or the restart into the new account
+    # applies it and uses up the sign-in time. An expired administrator
+    # password would block a servicing restart, so repair that before it.
+    # GUI_ACCOUNT_RESTART needs no restart here: standard_user_prepare does one.
+    gui_prepare_account || { capture_vm_diagnostics; exit 1; }
+    gui_settle_pending_servicing || { capture_vm_diagnostics; exit 1; }
     standard_user_prepare || { capture_vm_diagnostics; exit 1; }
     # Nothing else may hold the foreground when the shell asks for elevation:
     # close an Edge window the first sign-in opened before the policy applied.

@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -114,6 +115,22 @@ def validate(directory, section):
     print('Validated native proof: ' + section)
 
 
+class WrongFact(ValueError):
+    """Valid evidence shows the app with a text that differs from the Linux fact."""
+
+
+def shown(value):
+    """One line, bounded; a difference in white space stays visible."""
+    text = repr(value).replace('\\\\', '\\')
+    return text if len(text) <= 160 else text[:160] + '...'
+
+
+def differing(observed, expected):
+    """'key expected X, got Y' for each key that is absent or has another value."""
+    return ['{} expected {}, got {}'.format(key, shown(value), shown(observed[key]) if key in observed else 'missing')
+            for key, value in expected.items() if key not in observed or observed[key] != value]
+
+
 def summary_bridge(record):
     """The bridge facts the first-boot summary must show.
 
@@ -128,15 +145,20 @@ def summary_bridge(record):
     if persisted is None:
         return current
     first = persisted['bridge']
-    if (first['matchedUsers'] != current['matchedUsers']
-            or first['bitlockerUnlocked'] != current['bitlockerUnlocked']
-            or not 0 <= current['boundFolders'] <= first['boundFolders']):
-        raise ValueError('Live Linux bridge differs from the first-boot record beyond conversions')
+    differences = differing(current, {key: first[key] for key in ('matchedUsers', 'bitlockerUnlocked')})
+    if not 0 <= current['boundFolders'] <= first['boundFolders']:
+        differences.append('boundFolders expected 0 to {}, got {}'.format(first['boundFolders'], current['boundFolders']))
+    if differences:
+        raise ValueError('Live Linux bridge differs from the first-boot record beyond conversions: ' + '; '.join(differences))
     return first
 
 
 def validate_summary(directory, record_path):
-    """Non-soak native acceptance: actual UIA against retained live Linux facts."""
+    """Non-soak native acceptance: actual UIA against retained live Linux facts.
+
+    Raises WrongFact only when all the evidence is valid and the app shows a
+    wrong text. Any other error means the evidence cannot judge the app.
+    """
     context = load(directory / 'context.json')
     record = load(record_path)
     current = record['current']
@@ -150,29 +172,54 @@ def validate_summary(directory, record_path):
         # image that restarts itself during it (#265) runs a later one now.
         'InstalledBootId': record.get('firstBootId') or current['bootId'],
     }
+    broken = ['the Linux record has no text for ' + control_id
+              for control_id, value in expected.items() if not isinstance(value, str) or not value]
+    wrong = {}
+    run = {key: context[key] for key in ('runId', 'runAttempt', 'sourceSha')}
     for journey in ('installed-boot-summary', 'windows-return'):
         observation = load(directory / (journey + '.observation.json'))
         raw = load(directory / (journey + '.uia.json'))
         frame = (directory / (journey + '.png')).read_bytes()
-        if (not frame.startswith(b'\x89PNG\r\n\x1a\n') or ledger.digest(frame) != observation['framebufferSha256']
-                or observation['journey'] != journey or raw['capturedAt'] != observation['capturedAt']):
-            raise ValueError('Native framebuffer/UIA observation differs')
-        if (any(raw[key] != context[key] for key in ('runId', 'runAttempt', 'sourceSha'))
-                or raw['processImageSha256'] != context['identity']['artifactSha256']
-                or raw['processPath'] != context['packagePath'] or raw['processName'] != 'Wootc.Shell.exe'):
-            raise ValueError('Native summary process/run identity differs')
-        required = expected if journey == 'installed-boot-summary' else {'WindowsReturnStatus': 'Windows is ready'}
-        for control_id, value in required.items():
+        frame_errors = [] if frame.startswith(b'\x89PNG\r\n\x1a\n') else ['the framebuffer is not a PNG']
+        frame_errors += differing(observation, dict(framebufferSha256=ledger.digest(frame), journey=journey, capturedAt=raw['capturedAt']))
+        if frame_errors:
+            broken.append('Native framebuffer/UIA observation differs in {}: {}'.format(journey, '; '.join(frame_errors)))
+        identity_errors = differing(raw, dict(run, processImageSha256=context['identity']['artifactSha256'],
+                                              processPath=context['packagePath'], processName='Wootc.Shell.exe'))
+        if identity_errors:
+            broken.append('Native summary process/run identity differs in {}: {}'.format(journey, '; '.join(identity_errors)))
+        facts = journey == 'installed-boot-summary'
+        prop = 'value' if facts else 'name'
+        for control_id, value in (expected if facts else {'WindowsReturnStatus': 'Windows is ready'}).items():
             matches = [control for control in raw['controls'] if control['automationId'] == control_id]
-            prop = 'value' if journey == 'installed-boot-summary' else 'name'
-            if len(matches) != 1 or not matches[0]['visible'] or not matches[0]['enabled'] or matches[0].get(prop) != value:
-                raise ValueError('Native summary does not render current Linux fact: ' + control_id)
+            usable = len(matches) == 1 and matches[0]['visible'] and matches[0]['enabled']
+            if usable and matches[0].get(prop) == value:
+                continue
+            text = '{} expected {}, got {} (matches={}, visible={}, enabled={})'.format(
+                control_id, shown(value), ', '.join(shown(control.get(prop)) for control in matches) or 'no control', len(matches),
+                *(','.join(str(control[key]) for control in matches) or '-' for key in ('visible', 'enabled')))
+            # A control without a text was not read: that is no wrong fact.
+            if facts and usable and isinstance(matches[0].get(prop), str):
+                wrong[control_id] = text
+            else:
+                broken.append('Native summary control: ' + text)
     windows = load(directory / 'windows-current-observation.json')
-    if (windows['observer'] != 'windows-cim' or not windows['version']
-            or any(windows[key] != context[key] for key in ('runId', 'runAttempt', 'sourceSha'))
-            or dt.datetime.fromisoformat(windows['bootTime'].replace('Z', '+00:00')) <=
-               dt.datetime.fromisoformat(current['writtenAt'].replace('Z', '+00:00'))):
-        raise ValueError('Native summary lacks the actual subsequent Windows boot')
+    windows_errors = differing(windows, dict(run, observer='windows-cim'))
+    if not windows['version']:
+        windows_errors.append('version is empty')
+    if (dt.datetime.fromisoformat(windows['bootTime'].replace('Z', '+00:00')) <=
+            dt.datetime.fromisoformat(current['writtenAt'].replace('Z', '+00:00'))):
+        windows_errors.append('bootTime expected after {}, got {}'.format(current['writtenAt'], windows['bootTime']))
+    if windows_errors:
+        broken.append('Native summary lacks the actual subsequent Windows boot: ' + '; '.join(windows_errors))
+    facts_text = '; '.join(wrong.values())
+    if len(wrong) > 1:
+        # All the names first: the harness cuts a long reason.
+        facts_text = ', '.join(wrong) + ' differ: ' + facts_text
+    if broken:
+        raise ValueError('; '.join(broken + ([facts_text] if wrong else [])))
+    if wrong:
+        raise WrongFact(facts_text)
     print('Validated native summary against live Linux observation (not soak proof)')
 
 
@@ -207,7 +254,14 @@ def main():
     elif args.command == 'assemble':
         assemble(args.directory)
     elif args.command == 'summary':
-        validate_summary(args.directory, args.record_path)
+        # The harness records exit 3 as a product failure, so only a wrong fact
+        # may give it. Everything else that stops the check is exit 1.
+        try:
+            validate_summary(args.directory, args.record_path)
+        except Exception as error:  # noqa: BLE001 - one line, never a traceback
+            kind = '' if type(error) in (ValueError, WrongFact) else type(error).__name__ + ': '
+            print(kind + ' '.join(str(error).split()), file=sys.stderr)
+            sys.exit(3 if isinstance(error, WrongFact) else 1)
     else:
         validate(args.directory, args.command)
 

@@ -63,6 +63,7 @@ jobs:
   resolve:
     name: Resolve release tag
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       tag: ${{ steps.r.outputs.tag }}
       version: ${{ steps.r.outputs.version }}
@@ -135,6 +136,8 @@ jobs:
     needs: resolve
     if: needs.resolve.outputs.build == 'true'
     runs-on: ${{ matrix.runner }}
+    # Provisional: p95 unknown, no completed run 2026-11-22..2026-12-22.
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -183,6 +186,8 @@ jobs:
     needs: [resolve, build]
     if: needs.resolve.outputs.publish == 'true'
     runs-on: ubuntu-latest
+    # Provisional: p95 unknown, no completed run 2026-11-22..2026-12-22.
+    timeout-minutes: 60
     permissions:
       contents: write
     steps:
@@ -218,6 +223,8 @@ jobs:
     needs: [resolve, build]
     if: needs.resolve.outputs.build == 'true'
     runs-on: ubuntu-latest
+    # Provisional: p95 unknown, no completed run 2026-11-22..2026-12-22.
+    timeout-minutes: 60
     permissions:
       contents: read
       packages: write

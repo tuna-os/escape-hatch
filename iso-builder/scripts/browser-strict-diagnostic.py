@@ -2,7 +2,7 @@
 """Run the retained browser LUKS leg through the pinned diagnostic containment.
 
 No native-producer conversion, root harness, raw service output, or qualification.
-The immutable tunaOS module owns process identity, signaling and cgroup cleanup.
+The module in harness/, at this run's own commit, owns process identity, signaling and cgroup cleanup.
 """
 from __future__ import annotations
 
@@ -18,7 +18,6 @@ import sys
 import threading
 import time
 
-HARNESS_SHA = '9dabdc783e68b120ca5ef1bc8db6ccaa8c91d79b'
 IDENTITIES = ('source', 'overlay', 'installer', 'engine', 'media')
 PROFILE = ('PLATFORM', 'CPU_BASELINE', 'HARDWARE_SCOPE', 'BROWSER_NAME',
            'BROWSER_VERSION', 'BROWSER_MEMORY_GIB', 'BROWSER_FREE_DISK_GIB')
@@ -29,12 +28,12 @@ def require(condition, reason):
         raise ValueError(reason)
 
 
-def load_supervisor(root):
+def load_supervisor(root, revision):
     root = Path(root).absolute()
     require(not any(p.is_symlink() for p in (root, *root.parents)), 'harness_symlink')
     head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=root, text=True).strip()
-    require(head == HARNESS_SHA, 'harness_revision')
-    require(not subprocess.check_output(['git', 'status', '--porcelain'], cwd=root), 'harness_dirty')
+    require(revision and head == revision, 'harness_revision')
+    require(not subprocess.check_output(['git', 'status', '--porcelain', '--', '.'], cwd=root), 'harness_dirty')
     sys.path.insert(0, str(root / 'scripts'))
     spec = importlib.util.spec_from_file_location('browser_pinned_diagnostic', root / 'scripts/diagnose-installed-luks.py')
     module = importlib.util.module_from_spec(spec)
@@ -209,7 +208,7 @@ def main(argv=None):
     parser.add_argument('--binding', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args(argv)
-    module = load_supervisor(args.harness_root)
+    module = load_supervisor(args.harness_root, os.environ.get('GITHUB_SHA'))
     require(args.binding.is_file() and not args.binding.is_symlink() and args.binding.stat().st_size <= 1024**2,
             'binding_file')
     binding = json.loads(args.binding.read_bytes())

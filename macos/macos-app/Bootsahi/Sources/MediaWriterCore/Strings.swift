@@ -59,6 +59,21 @@ public enum Strings {
         String(localized: "The system changed after the app checked it. \(signer) no longer signs it. Nothing was written. Open the link again.")
     }
 
+    // Systems that are not bootc images (Vanilla OS, …build?system=ID)
+    public static let otherSystemsLabel = String(localized: "Other image-based systems")
+    public static let otherSystemsButton = String(localized: "Choose a System")
+    public static let otherSystemsNote = String(localized: "These systems do not come from TunaOS. The app writes the project's own installer to the USB stick.")
+    public static func systemSource(name: String, from: String) -> String {
+        String(localized: "\(name) does not come from TunaOS. Its installer comes from \(from).")
+    }
+    public static let systemChecksum = String(localized: "The app compares it with the checksum that the project publishes.")
+    public static func systemNotChecked(name: String) -> String {
+        String(localized: "The app could not check the installer of \(name). Nothing was written.")
+    }
+    public static func driveTooSmall(name: String, size: String) -> String {
+        String(localized: "Too small: \(name) needs \(size)")
+    }
+
     public static func platformLabel(_ platform: String) -> String {
         switch platform {
         case "linux/amd64", "linux/amd64/v2": return String(localized: "Intel or AMD PC")
@@ -104,6 +119,9 @@ public enum Strings {
     // "Start … from" rather than "boot": plain words for a first-time user.
     public static let doneTitleUSB = String(localized: "Your USB stick is ready")
     public static let doneMessageUSB = String(localized: "Restart your computer and start it from the USB stick.")
+    public static func doneMessageUSB(name: String) -> String {
+        String(localized: "To install \(name), start your computer from the USB stick.")
+    }
     public static let doneTitleISO = String(localized: "Your ISO file is saved")
     public static let doneMessageISO = String(localized: "Write it to a USB stick, then restart your computer and start it from the USB stick.")
     public static let showInFinder = String(localized: "Show in Finder")

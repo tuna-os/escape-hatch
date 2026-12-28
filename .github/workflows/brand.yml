@@ -21,9 +21,10 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - run: python3 brand/apply.py --check
-      - run: python3 -m pip install pytest && python3 -m pytest -q brand
+      - run: python3 -m pip install pytest==9.2.0 && python3 -m pytest -q brand

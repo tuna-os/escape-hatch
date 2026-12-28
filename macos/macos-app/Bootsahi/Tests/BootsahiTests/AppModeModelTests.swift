@@ -141,6 +141,12 @@ final class AppModeModelTests: XCTestCase {
                        "This link cannot be opened. This app offers only the systems that your organization or the app's publisher chose.")
         XCTAssertEqual(writer.state.step, .choose)
 
+        app.linkRefusal = nil
+        app.open(link: URL(string: "tunaos-media-writer://build?system=vanilla-os")!,
+                 writer: writer, install: InstallFlowViewModel(), installStep: .welcome)
+        XCTAssertEqual(app.screen, .chooser)
+        XCTAssertEqual(app.linkRefusal, ManagedPolicy.bootablesRefused)
+
         let open = AppModeModel(screen: .chooser, policy: ManagedPolicy(allowedImages: []))
         open.open(link: bootables, writer: try makeWriter(), install: InstallFlowViewModel(), installStep: .welcome)
         XCTAssertEqual(open.screen, .write)

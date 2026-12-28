@@ -1,3 +1,5 @@
+import json
+from pathlib import Path
 from urllib.parse import quote
 
 import pytest
@@ -111,6 +113,23 @@ def test_action_from_uri(uri, expected):
 def test_action_from_uri_invalid(uri):
     with pytest.raises(LinkError):
         action_from_uri(uri)
+
+
+# urlsplit itself refuses these with a plain ValueError. The app catches only
+# LinkError, its subclass, so the exact type matters.
+@pytest.mark.parametrize("parse", [action_from_uri, link_from_uri, migrate_from_uri, target_from_uri, cell_and_digest])
+@pytest.mark.parametrize(
+    "uri",
+    [
+        "tunaos-media-writer://[build]?target=a%3Ab%3Alinux%2Famd64",
+        "tunaos-media-writer://[migrate]?image=ohio",
+        "tunaos-media-writer://[build?target=a%3Ab%3Alinux%2Famd64",
+    ],
+)
+def test_malformed_action_is_a_link_error(parse, uri):
+    with pytest.raises(ValueError) as caught:
+        parse(uri)
+    assert caught.type is LinkError
 
 
 @pytest.mark.parametrize(
@@ -275,3 +294,57 @@ def test_link_from_uri_keeps_target_links():
 def test_bootables_listing_limits(value):
     with pytest.raises(LinkError):
         bootables_listing(value)
+
+
+# helper/testdata/launch-links.json is the contract for the link grammar. The
+# macOS and Windows suites run the same cases (a case with `platforms` that
+# omits "linux" is not this app's).
+_TABLE = json.loads(
+    (Path(__file__).resolve().parents[2] / "helper" / "testdata" / "launch-links.json").read_text("utf-8")
+)
+
+
+def _mine(cases):
+    return [c for c in cases if "linux" in c.get("platforms", ["linux"])]
+
+
+def _id(case):
+    return case["link"][:100]
+
+
+@pytest.mark.parametrize("section", ["build", "migrate"])
+def test_table_gives_every_app_one_outcome(section):
+    """Without this, a wrong `platforms` skips an app and no suite fails."""
+    apps = {}
+    for case in _TABLE[section]:
+        apps.setdefault(case["link"], []).extend(case.get("platforms", ["linux", "macos", "windows"]))
+    assert {link: names for link, names in apps.items() if sorted(names) != ["linux", "macos", "windows"]} == {}
+
+
+@pytest.mark.parametrize("case", _mine(_TABLE["build"]), ids=_id)
+def test_table_build_links(case):
+    if case["outcome"] == "refuse":
+        with pytest.raises(LinkError):
+            link_from_uri(case["link"])
+        return
+    assert link_from_uri(case["link"]) == Link(
+        target=case["target"], cell=case["cell"], digest=case["digest"], bootables=case["bootables"],
+        system=case.get("system", ""),
+    )
+
+
+@pytest.mark.parametrize("case", _mine(_TABLE["migrate"]), ids=_id)
+def test_table_migrate_links(case):
+    if case["outcome"] == "refuse":
+        with pytest.raises(LinkError):
+            if action_from_uri(case["link"]) != "migrate":
+                raise LinkError("not a migrate link")
+            migrate_from_uri(case["link"])
+        return
+    assert action_from_uri(case["link"]) == "migrate"
+    assert migrate_from_uri(case["link"]) == MigrateLink(case["image"], case["switch"])
+
+
+@pytest.mark.parametrize("case", _TABLE["namespace"], ids=lambda c: c["cell"][:80])
+def test_table_cell_namespace(case):
+    assert cell_in_namespace(case["cell"], case["image"]) is case["inside"]

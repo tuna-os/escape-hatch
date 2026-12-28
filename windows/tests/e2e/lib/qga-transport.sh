@@ -17,6 +17,8 @@ WOOTC_QGA_TRANSPORT_EXIT=42
 WOOTC_QGA_RECONNECT_ATTEMPTS="${WOOTC_QGA_RECONNECT_ATTEMPTS:-3}"
 WOOTC_QGA_RECONNECT_SETTLE_S="${WOOTC_QGA_RECONNECT_SETTLE_S:-3}"
 
+# `timeout` ends only the host side of `podman exec`. --deadline ends the client
+# in the container too, so it cannot keep the single-client socket (#223).
 qga_call() {
     local timeout_s="${WOOTC_QGA_CALL_TIMEOUT-60}"
     wootc_qga_valid_timeout "$timeout_s" || return 2
@@ -36,7 +38,7 @@ qga_call() {
     # the guest process is abandoned at 60 s while the budget runs on.
     local exec_args=()
     if [ "$timeout_s" -gt 60 ]; then exec_args=(--exec-timeout "$((timeout_s - 5))"); fi
-    if timeout "$timeout_s" "${WOOTC_QGA_RUNTIME:?Configure QGA first}" exec "${WOOTC_QGA_CONTAINER:?Configure QGA first}" python3 "${WOOTC_QGA_CLIENT:?Configure QGA first}" "${exec_args[@]}" "$@"; then
+    if timeout "$timeout_s" "${WOOTC_QGA_RUNTIME:?Configure QGA first}" exec "${WOOTC_QGA_CONTAINER:?Configure QGA first}" python3 "${WOOTC_QGA_CLIENT:?Configure QGA first}" --deadline "$timeout_s" "${exec_args[@]}" "$@"; then
         return 0
     else
         rc=$?
@@ -52,7 +54,7 @@ qga_call_retry() {
     if [ "$timeout_s" -le 5 ]; then tries=1; fi
     # shellcheck disable=SC2034
     for try in $(seq 1 $tries); do
-        if timeout "$timeout_s" "${WOOTC_QGA_RUNTIME:?Configure QGA first}" exec "${WOOTC_QGA_CONTAINER:?Configure QGA first}" python3 "${WOOTC_QGA_CLIENT:?Configure QGA first}" "$@"; then
+        if timeout "$timeout_s" "${WOOTC_QGA_RUNTIME:?Configure QGA first}" exec "${WOOTC_QGA_CONTAINER:?Configure QGA first}" python3 "${WOOTC_QGA_CLIENT:?Configure QGA first}" --deadline "$timeout_s" "$@"; then
             return 0
         else
             rc=$?
@@ -315,33 +317,45 @@ qga_read() {
 # 48862698637). Every guest call in that window raced a 60 s budget. This
 # gate waits that window out before the run's first side effects. It is
 # read-only (`$env:OS` through guest-exec, the same probe as identity) and
-# never fails the run: when the budget runs out it warns and the calls'
-# own budgets decide.
+# never fails the run: when the budget runs out it says why in an annotation
+# and the calls' own budgets decide.
 qga_wait_settled() {
     local budget="${1:-${WOOTC_E2E_SETTLE_TIMEOUT:-900}}"
     local need="${WOOTC_E2E_SETTLE_PROMPT:-6}" slow="${WOOTC_E2E_SETTLE_SLOW_S:-5}"
     local pause="${WOOTC_E2E_SETTLE_PAUSE_S:-10}"
-    local started deadline streak=0 stalls=0 t0 elapsed os
+    local started deadline streak=0 stalls=0 t0 elapsed os rc last="none" errors
     wootc_qga_valid_timeout "$budget" || return 2
+    errors=$(mktemp "${TMPDIR:-/tmp}/wootc-qga-settle.XXXXXX") || errors=/dev/null
     started=$(date +%s)
     deadline=$((started + budget))
     while [ "$(date +%s)" -lt "$deadline" ]; do
         t0=$(date +%s)
+        rc=0
         # shellcheck disable=SC2016 # PowerShell variable, not shell.
-        os=$(WOOTC_QGA_CALL_TIMEOUT=30 qga_powershell '$env:OS' 2>/dev/null) || os=""
+        os=$(WOOTC_QGA_CALL_TIMEOUT=30 qga_powershell '$env:OS' 2>"$errors") || { rc=$?; os=""; }
         elapsed=$(( $(date +%s) - t0 ))
         if [ "$(printf '%s' "$os" | tr -d '\r\n')" = Windows_NT ] && [ "$elapsed" -le "$slow" ]; then
             streak=$((streak + 1))
             if [ "$streak" -ge "$need" ]; then
                 info "Guest agent settled: $need prompt answers in a row after $(( $(date +%s) - started ))s ($stalls slow or missed)"
+                [ "$errors" = /dev/null ] || rm -f "$errors"
                 return 0
             fi
         else
             streak=0
             stalls=$((stalls + 1))
+            if [ "$rc" -ne 0 ]; then
+                last="exit $rc after ${elapsed}s: $(wootc_safe_reason < "$errors")"
+            elif [ "$elapsed" -gt "$slow" ]; then
+                last="exit 0, slow answer after ${elapsed}s"
+            else
+                last="exit 0, the answer was not Windows_NT"
+            fi
         fi
         if [ "$pause" -gt 0 ]; then sleep "$pause"; fi
     done
-    warn "Guest agent still slow after ${budget}s ($stalls slow or missed answers); continuing on the calls' own budgets"
+    [ "$errors" = /dev/null ] || rm -f "$errors"
+    printf '::warning::Guest agent still slow after %ss (%s slow or missed answers; last: %s); continuing on the budgets of the calls\n' \
+        "$budget" "$stalls" "$(wootc_annotation_field "$last" 400)"
     return 0
 }

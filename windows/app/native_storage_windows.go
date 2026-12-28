@@ -37,24 +37,6 @@ func (b *boundedNativeOutput) Write(p []byte) (int, error) {
 	return b.buffer.Write(p)
 }
 
-type nativeStorageObservationFailure struct {
-	PreparedParentExited, PreparedJobDrained, PreparedStreamsDrained, PreparedForcedCleanup bool
-	ExitCode                                                                                int
-	Stdout, Stderr                                                                          []byte
-	Phase, AuditStage, ContextState                                                         string
-	CommandAttempted, CommandStarted, WaitCompleted                                         bool
-	CommandPID                                                                              int
-	DeadlineExceeded                                                                        bool
-	AuditMilliseconds, CommandMilliseconds                                                  int64
-	CallPhase                                                                               string
-	CallMilliseconds                                                                        int64
-	PhaseTimings                                                                            map[string]int64
-}
-
-func (e *nativeStorageObservationFailure) Error() string {
-	return "storage observation command refused"
-}
-
 // Only fixed enums and bounded process/timing facts cross the authenticated
 // current-response boundary. Captured command text/streams never leave here.
 func (e *nativeStorageObservationFailure) nativeConfigurationDiagnostic() any {
@@ -122,6 +104,18 @@ func queryNativeStorage(ctx context.Context) ([]nativeStorageRow, error) {
 	return rows, nil
 }
 
+// nativeStorageModules names the system modules the query imports. Windows Home
+// can lack the BitLocker module; the query then asks Win32_EncryptableVolume.
+func nativeStorageModules(directory string) ([]string, error) {
+	modules := []string{"Storage", "Microsoft.PowerShell.Utility", "CimCmdlets"}
+	if _, err := os.Lstat(filepath.Join(directory, "BitLocker")); err == nil {
+		modules = append(modules, "BitLocker")
+	} else if !os.IsNotExist(err) {
+		return nil, err
+	}
+	return modules, nil
+}
+
 func prepareNativeStorageCommand(ctx context.Context) (*exec.Cmd, int64, error) {
 	started := time.Now()
 	auditStage := "kernel-directories"
@@ -162,7 +156,12 @@ func prepareNativeStorageCommand(ctx context.Context) (*exec.Cmd, int64, error) 
 	if err := auditNativePackagePath(shellPath); err != nil {
 		return nil, 0, auditFailure()
 	}
-	for _, name := range []string{"Storage", "BitLocker", "Microsoft.PowerShell.Utility", "CimCmdlets"} {
+	auditStage = "bitlocker-module"
+	modules, err := nativeStorageModules(filepath.Join(shellDirectory, "Modules"))
+	if err != nil {
+		return nil, 0, auditFailure()
+	}
+	for _, name := range modules {
 		auditStage = map[string]string{"Storage": "storage-module", "BitLocker": "bitlocker-module", "Microsoft.PowerShell.Utility": "utility-module", "CimCmdlets": "cim-module"}[name]
 		module := filepath.Join(shellDirectory, "Modules", name)
 		if err := auditNativePackagePath(module); err != nil {
@@ -254,9 +253,9 @@ func observeNativeNtfsSerial(letter string) (string, error) {
 }
 
 func observeNativeStorage(ctx context.Context, between func() error) ([]NativeConfigurationStorage, error) {
-	return observeNativeStorageTimed(ctx, between, nil)
+	return observeNativeStorageTimed(ctx, between, nil, nil)
 }
-func observeNativeStorageTimed(ctx context.Context, between func() error, mark func(string)) (result []NativeConfigurationStorage, resultErr error) {
+func observeNativeStorageTimed(ctx context.Context, between func() error, mark func(string), drops *nativeStorageDrops) (result []NativeConfigurationStorage, resultErr error) {
 	ctx, cancel := context.WithTimeout(ctx, nativeStorageQueryBudget)
 	defer cancel()
 	if mark != nil {
@@ -277,13 +276,18 @@ func observeNativeStorageTimed(ctx context.Context, between func() error, mark f
 		var available, total uint64
 		err := windows.GetDiskFreeSpaceEx(path, &available, &total, nil)
 		return available, total, err
-	}, mark)
+	}, mark, drops)
 }
 
 func observeNativeStorageWith(ctx context.Context, between func() error, query func(context.Context) ([]nativeStorageRow, error), serialRead func(string) (string, error), capacityRead func(string) (uint64, uint64, error)) ([]NativeConfigurationStorage, error) {
-	return observeNativeStorageWithTiming(ctx, between, query, serialRead, capacityRead, nil)
+	return observeNativeStorageWithTiming(ctx, between, query, serialRead, capacityRead, nil, nil)
 }
-func observeNativeStorageWithTiming(ctx context.Context, between func() error, query func(context.Context) ([]nativeStorageRow, error), serialRead func(string) (string, error), capacityRead func(string) (uint64, uint64, error), mark func(string)) ([]NativeConfigurationStorage, error) {
+
+// drops, when not nil, receives what the observation left out of its list.
+func observeNativeStorageWithTiming(ctx context.Context, between func() error, query func(context.Context) ([]nativeStorageRow, error), serialRead func(string) (string, error), capacityRead func(string) (uint64, uint64, error), mark func(string), drops *nativeStorageDrops) ([]NativeConfigurationStorage, error) {
+	if drops == nil {
+		drops = &nativeStorageDrops{}
+	}
 	if mark != nil {
 		mark("storage-first-query")
 	}
@@ -303,9 +307,12 @@ func observeNativeStorageWithTiming(ctx context.Context, between func() error, q
 		// Encrypted, paused and in-progress volumes are never offered as an
 		// unencrypted host for root.disk. This observation grants no operation.
 		if row.VolumeStatus != "FullyDecrypted" || row.ProtectionStatus != "Off" || row.EncryptionPercentage != 0 {
-			if row.DriveLetter == "C" && bitLockerFullyEncrypted(row) {
+			if row.DriveLetter == "C" {
 				encrypted := row
-				encryptedC = &encrypted
+				drops.encryptedC = &encrypted
+				if bitLockerFullyEncrypted(row) {
+					encryptedC = &encrypted
+				}
 			}
 			continue
 		}
@@ -321,7 +328,8 @@ func observeNativeStorageWithTiming(ctx context.Context, between func() error, q
 			return nil, fmt.Errorf("storage capacity refused")
 		}
 		size := available / (1 << 30)
-		if size < 20 {
+		if size < rootDiskFloorGiB {
+			drops.lowSpace = append(drops.lowSpace, row.DriveLetter)
 			continue
 		}
 		if size > 2048 {

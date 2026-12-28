@@ -28,7 +28,8 @@ the test filenames to Node: `node --test tests/ worker/` fails with
 
 `just check` runs `python3 -m pytest -q tests` first. CI runs the same suite as
 the `qualification-contract` check. Then it runs the Node suites in
-`tests/*.test.cjs` and the relay suite in `worker/*.test.js`. Before you run it,
+`tests/*.test.cjs` and the relay suite in `worker/*.test.js`, which CI runs as
+the `node-tests` check. Before you run it,
 install `just`, Node.js, and Python 3 with the PyPI packages `pytest` and
 `PyYAML`:
 
@@ -102,7 +103,8 @@ Test user actions in the browser. Do not test the exact text in HTML.
 2. **Pull Requests**: Open a pull request against the `main` branch. Provide a clear description of the changes and link any related issues.
 3. **CI Pipeline**: Make three checks pass. They are `qualification-contract`
    (`python -m pytest -q tests`, the same as `just test`), `native-linux` (`go vet` + `go test -race`)
-   and `wasm` (the engine build). `native-windows`, `native-macos` and the `e2e` inspect tier also run.
+   and `wasm` (the engine build). `native-windows`, `native-macos`, the `e2e` inspect tier,
+   `node-tests` (`just test-node`) and `safedrives` (its Go tests on each OS) also run.
    Make them pass too. `main` needs no status check today, so a red check does not block a
    merge: read the results before you merge. Each job runs only when its paths change, so a
    pull request that changes only Markdown, `docs/`, `examples/` or `desktop/` skips them. The

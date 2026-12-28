@@ -344,9 +344,9 @@ func managedInstall(ctx context.Context, d managedDeps, flags managedInstallFlag
 	if !m.allowsRef(img.ImageRef, catalog) {
 		return blockedResult(reasonPolicyImageNotAllowed), exitManagedPolicy, "the AllowedImages policy does not allow the ManagedInstall image"
 	}
-	if mi.Username == "" || sanitizeUsername(mi.Username) != mi.Username {
+	if !validLinuxUsername(mi.Username) {
 		return blockedResult("policy-managed-username-invalid"), exitManagedPolicy,
-			"ManagedInstall Username must be a Linux user name: lowercase letters, digits, - and _"
+			"ManagedInstall Username must be " + linuxUsernameRule
 	}
 	hostname := mi.Hostname
 	if hostname == "" {
@@ -390,12 +390,15 @@ func managedInstall(ctx context.Context, d managedDeps, flags managedInstallFlag
 		return r, exitManagedNotEligible, reasons[0].Message
 	}
 
+	newLine := newProgressLine()
 	err = d.run(ctx, cfg, func(e ProgressEvent) {
 		if e.Error != "" {
 			fmt.Fprintf(out, "[%3.0f%%] ERROR %s: %s\n", e.Percent, e.Step, e.Error)
 			return
 		}
-		fmt.Fprintf(out, "[%3.0f%%] %s\n", e.Percent, e.Message)
+		if newLine(e) {
+			fmt.Fprintf(out, "[%3.0f%%] %s\n", e.Percent, e.Message)
+		}
 	})
 	if err != nil {
 		code := "install-failed"

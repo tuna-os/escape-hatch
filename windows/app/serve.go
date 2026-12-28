@@ -330,6 +330,7 @@ func (s *Server) dispatch(ctx context.Context, req jsonrpcRequest) (any, *jsonrp
 		case "PrepareNativeInstall", "ConfirmNativeInstall", "PrepareNativeMaintenance", "ConfirmNativeMaintenance", "PrepareNativeVMAction", "ConfirmNativeVMAction":
 			if s.startupValidate != nil {
 				if err := s.startupValidate(ctx); err != nil {
+					s.installSession.startupRefused(err)
 					return nil, &jsonrpcError{Code: errCodeInternal, Message: "native startup observation refused"}
 				}
 			}
@@ -476,10 +477,11 @@ func (s *Server) dispatch(ctx context.Context, req jsonrpcRequest) (any, *jsonrp
 		if err := unmarshalParams(req.Params, &opts); err != nil {
 			return nil, &jsonrpcError{Code: errCodeInvalidParams, Message: fmt.Sprintf("invalid UninstallWith params: %v", err)}
 		}
-		if err := s.app.UninstallWith(opts); err != nil {
+		notice, err := s.app.UninstallWith(opts)
+		if err != nil {
 			return nil, &jsonrpcError{Code: errCodeInternal, Message: err.Error()}
 		}
-		return nil, nil
+		return noticeResult(notice), nil
 
 	case "BootIntoLinux":
 		if err := s.app.BootIntoLinux(); err != nil {

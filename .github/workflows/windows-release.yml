@@ -56,6 +56,8 @@ jobs:
     name: fast + integration
     if: ${{ github.event_name != 'workflow_run' }}
     runs-on: ubuntu-latest
+    # Provisional: p95 unknown, no completed run 2026-11-22..2026-12-22.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7.0.1
         with: { submodules: recursive, persist-credentials: false }
@@ -118,6 +120,8 @@ jobs:
           (needs.e2e-gate.result == 'success' || inputs.skip_e2e))
       ) }}
     runs-on: ubuntu-latest
+    # Provisional: p95 unknown, no completed run 2026-11-22..2026-12-22.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -217,16 +221,22 @@ jobs:
           # when a numbered Fedora ships a dual-signed shim of its own — the
           # --require check below holds the line either way.
           SHIM_NVR="shim-x64-16.1-7.x86_64"
+          SHIM_SHA256="0a119f3488e5da27ca55c1864ee8e131afa5ecf27689385ba09b805eb00dd608"
           SHIM_RPM="https://kojipkgs.fedoraproject.org/packages/shim/16.1/7/x86_64/${SHIM_NVR}.rpm"
+          # dnf checks no signature on a package it gets by URL: check the bytes
+          # here, then install the local file.
+          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/$SHIM_NVR.rpm" "$SHIM_RPM"
+          echo "$SHIM_SHA256  $RUNNER_TEMP/$SHIM_NVR.rpm" | sha256sum -c -
           # Copy out of /usr/lib/efi/shim/<ver>/ (where the package owns the
           # files at every version seen so far), with the /boot/efi path the
           # post-install scriptlet populates as the fallback.
           CID=$(podman create quay.io/fedora/fedora:44 \
-            bash -c "dnf install -y -q '$SHIM_RPM' grub2-efi-x64 2>/dev/null && \
+            bash -c "dnf install -y -q /tmp/shim.rpm grub2-efi-x64 2>/dev/null && \
               for f in shimx64.efi mmx64.efi; do \
                 cp /usr/lib/efi/shim/*/EFI/fedora/\$f /tmp/ 2>/dev/null || \
                 cp /boot/efi/EFI/fedora/\$f /tmp/; done && \
               cp /boot/efi/EFI/fedora/grubx64.efi /tmp/ && echo DONE")
+          podman cp "$RUNNER_TEMP/$SHIM_NVR.rpm" "$CID:/tmp/shim.rpm"
           podman start -a "$CID"
           podman cp "$CID:/tmp/shimx64.efi" release-assets/shimx64.efi
           podman cp "$CID:/tmp/grubx64.efi" release-assets/grubx64.efi
@@ -317,7 +327,7 @@ jobs:
           if [ -n "$WOOTC_SIGN_STORETYPE" ]; then
             sudo apt-get install -y -qq osslsigncode
             jar="$RUNNER_TEMP/jsign.jar"
-            curl -fsSL -o "$jar" \
+            curl -fsSL --retry 5 --retry-all-errors -o "$jar" \
               "https://github.com/ebourg/jsign/releases/download/$JSIGN_VERSION/jsign-$JSIGN_VERSION.jar"
             echo "$JSIGN_SHA256  $jar" | sha256sum -c -
             printf '#!/bin/sh\nexec java -jar %s "$@"\n' "$jar" > "$RUNNER_TEMP/jsign"

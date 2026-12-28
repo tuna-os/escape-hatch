@@ -3,3 +3,5 @@ storage/
 wootc-files/
 oem/wootc-config.txt
 build-ssh-image.log
+# The own-kernel vars template, beside the storage directory.
+storage*.own-kernel-template.fd

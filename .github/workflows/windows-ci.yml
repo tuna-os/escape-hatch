@@ -19,13 +19,14 @@ on:
   workflow_dispatch:
   # The full set once a day, whatever changed: the backstop for path scoping.
   schedule:
-    - cron: '23 3 * * *'
+    - cron: '53 8 * * *'
 
 permissions:
   contents: read
 concurrency:
   # Keep every main/dispatch verdict, including queued runs (#363).
-  group: windows-ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  # Scheduled runs share one group: a run_id there limits nothing (#358).
+  group: windows-ci-${{ github.event_name }}-${{ github.event.pull_request.number || (github.event_name == 'schedule' && github.ref) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
@@ -56,7 +57,7 @@ jobs:
       - id: scope
         env:
           EVENT: ${{ github.event_name }}
-          BEFORE: ${{ github.event.before }}
+          BEFORE: ${{ github.event.before || github.event.merge_group.base_sha }}
         # Paths under windows/ are passed relative to it (the sed); this
         # workflow's own root file keeps its repository path.
         run: |
@@ -65,8 +66,8 @@ jobs:
           case "$EVENT" in
             pull_request)
               scope_paths HEAD^1 HEAD | tee /dev/stderr | .github/scripts/ci-scope.sh >> "$GITHUB_OUTPUT" ;;
-            push)
-              # The pushed range only. Every main commit still gets its own
+            push | merge_group)
+              # The pushed range only (in the merge queue: the queued group's). Every main commit still gets its own
               # run (#363), and a commit that touches a job's inputs runs
               # that job on the combined tree. A range that cannot be read
               # (new branch, force push) runs everything.
@@ -85,6 +86,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.deployer == 'true'
     runs-on: ubuntu-latest
+    # Provisional: 15 minutes is too tight when a Fedora mirror is slow (#359).
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -93,6 +96,9 @@ jobs:
 
       - name: Install podman
         run: |
+          # Nothing here comes from the runner's Microsoft sources: an outage there
+          # must not fail the update.
+          sudo find /etc/apt/sources.list.d -type f -exec grep -qF packages.microsoft.com {} \; -delete
           sudo apt-get update -qq && sudo apt-get install -y -qq podman
       - uses: $/windows/.github/actions/podman-runtime
 
@@ -110,6 +116,18 @@ jobs:
             /out/systemd-bootx64.efi > systemd-bootx64.efi
           ls -lah deployer-initramfs.img deployer-vmlinuz systemd-bootx64.efi
 
+      # ADR 0007, slice (a): a measurement only. This job does not boot,
+      # upload or release the image; windows-e2e-stage1.yml boots it.
+      - name: Report the small startup image size
+        run: |
+          set -euo pipefail
+          podman run --rm --entrypoint /bin/cat localhost/wootc-deployer \
+            /out/stage1-initramfs.img > stage1-initramfs.img
+          packed=$(stat -c %s stage1-initramfs.img)
+          unpacked=$(zstd -qdc stage1-initramfs.img | wc -c)
+          printf '### Small startup initramfs (ADR 0007)\n\n- compressed: %s bytes\n- unpacked: %s bytes\n' \
+            "$packed" "$unpacked" | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: Upload deployer artifacts
         uses: actions/upload-artifact@v7.0.2
         with:
@@ -124,6 +142,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.app == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -194,6 +213,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.recipe == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -229,6 +249,7 @@ jobs:
   fast:
     name: fast tier (bats + go)
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7.0.1
         with: { submodules: recursive, persist-credentials: false }
@@ -243,7 +264,11 @@ jobs:
       - uses: actions/setup-go@v7.1.0
         with: {go-version: '1.27', cache: false}
       - name: Install native fast-tier fixture dependencies
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq bats rsync qemu-system-common qemu-system-gui binutils
+        run: |
+          # Nothing here comes from the runner's Microsoft sources: an outage there
+          # must not fail the update.
+          sudo find /etc/apt/sources.list.d -type f -exec grep -qF packages.microsoft.com {} \; -delete
+          sudo apt-get update -qq && sudo apt-get install -y -qq bats rsync qemu-system-common qemu-system-gui binutils
       - name: Fetch coverage comparison base
         if: github.event_name == 'pull_request'
         env:
@@ -287,6 +312,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.migration == 'true'
     runs-on: ubuntu-latest
+    # Provisional: 15 minutes is too tight when a Fedora mirror is slow (#359).
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7.0.1
         with: { submodules: recursive, persist-credentials: false }
@@ -303,6 +330,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.partition == 'true'
     runs-on: windows-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -310,10 +338,11 @@ jobs:
       - name: Validate PowerShell policy and execute mocked storage controls
         shell: powershell
         run: |
-          & ./tests/lint-ps1.ps1 -Files @('app/partition-policy.ps1', 'app/partition-policy.tests.ps1', 'app/partition-policy-linux-room.ps1', 'app/partition-policy-linux-room.tests.ps1')
+          & ./tests/lint-ps1.ps1 -Files @('app/partition-policy.ps1', 'app/partition-policy.tests.ps1', 'app/partition-policy-linux-room.ps1', 'app/partition-policy-linux-room.tests.ps1', 'app/partition-policy-data-volume.ps1', 'app/partition-policy-data-volume.tests.ps1')
           if ($LASTEXITCODE -ne 0) { throw 'PowerShell policy lint failed' }
           & ./app/partition-policy.tests.ps1
           & ./app/partition-policy-linux-room.tests.ps1
+          & ./app/partition-policy-data-volume.tests.ps1
 
   release-first-run-unit:
     name: Windows release first-run script (mocked)
@@ -332,6 +361,7 @@ jobs:
   lint:
     name: lint (shellcheck + yamllint)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -355,9 +385,10 @@ jobs:
             tests/e2e/steps.sh tests/e2e/e2e-brand.sh \
             tests/e2e/phase-ledger.sh tests/e2e/phase3-snapshot.sh \
             tests/e2e/lib/results.sh \
-            tests/e2e/lib/qga-transport.sh tests/e2e/lib/host-runtime.sh tests/e2e/lib/retention.sh tests/e2e/lib/vm-start.sh tests/e2e/lib/gui-session.sh tests/e2e/lib/gui-observations.sh tests/e2e/lib/gui-native.sh tests/e2e/lib/msix.sh tests/e2e/lib/standard-user.sh tests/e2e/lib/oem-native-summary.sh tests/e2e/lib/mok.sh tests/e2e/lib/phase2-second-boot.sh tests/e2e/lib/linux-graduation.sh tests/e2e/lib/remove-windows.sh \
+            tests/e2e/lib/qga-transport.sh tests/e2e/lib/host-runtime.sh tests/e2e/lib/retention.sh tests/e2e/lib/vm-start.sh tests/e2e/lib/gui-session.sh tests/e2e/lib/gui-observations.sh tests/e2e/lib/gui-native.sh tests/e2e/lib/msix.sh tests/e2e/lib/standard-user.sh tests/e2e/lib/engine-install.sh tests/e2e/lib/luks-passphrase.sh tests/e2e/lib/small-esp-refusal.sh tests/e2e/lib/oem-native-summary.sh tests/e2e/lib/mok.sh tests/e2e/lib/anticheat.sh tests/e2e/lib/phase2-agent.sh tests/e2e/lib/phase2-second-boot.sh tests/e2e/lib/own-kernel.sh tests/e2e/lib/stage1.sh tests/e2e/lib/linux-graduation.sh tests/e2e/lib/remove-windows.sh \
             tests/e2e/lib/result-runner.sh tests/e2e/lib/migration.sh tests/e2e/lib/phase2-units.sh \
             tests/e2e/lib/snapshot-prime.sh tests/e2e/lib/offline-bundle.sh \
+            tests/e2e/lib/boot-artifacts.sh tests/e2e/build-boot-artifacts.sh tests/e2e/build-cli.sh \
             payload/steps.sh
 
       - name: ShellCheck migration scripts
@@ -375,7 +406,7 @@ jobs:
 
       - name: yamllint
         run: |
-          pip install --break-system-packages yamllint
+          pip install --break-system-packages yamllint==1.38.0
           yamllint tests/e2e/compose.yml
           # The release workflow holds the signing and OIDC wiring; a YAML or
           # expression mistake there only shows on a tag push. Relaxed rules:
@@ -394,7 +425,7 @@ jobs:
         run: |
           set -euo pipefail
           tgz="$RUNNER_TEMP/actionlint.tar.gz"
-          curl -fsSL -o "$tgz" \
+          curl -fsSL --retry 5 --retry-all-errors -o "$tgz" \
             "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
           echo "$ACTIONLINT_SHA256  $tgz" | sha256sum -c -
           tar -xzf "$tgz" -C "$RUNNER_TEMP" actionlint
@@ -402,7 +433,7 @@ jobs:
 
       - name: Validate autounattend.xml
         run: |
-          pip install --break-system-packages xmlschema
+          pip install --break-system-packages xmlschema==4.3.2
           python3 -c "
           import xml.etree.ElementTree as ET
           tree = ET.parse('tests/e2e/autounattend.xml')

@@ -243,7 +243,9 @@ func snapshotTargetMetadata(doc *catalogSnapshotDoc, variantID, desktopID string
 //     dedicated org (projectbluefin.io), confirmed via its package
 //     listing; "stable" is a real, currently-published tag there. No
 //     "dx" tag exists on this org's bluefin package — the DX variant is
-//     only published under ublue-os, not mirrored here yet.
+//     only published under ublue-os, not mirrored here yet. Upstream calls
+//     this Fedora-based image "Bluefin Classic"; "Bluefin" is the Dakota
+//     image, which this list does not offer.
 //   - ghcr.io/ublue-os/{bluefin-dx,aurora,aurora-dx,bazzite}:latest —
 //     confirmed present in ublue-os's package listing. Aurora and
 //     Bazzite don't have their own dedicated orgs the way Bluefin does,
@@ -259,10 +261,10 @@ func snapshotTargetMetadata(doc *catalogSnapshotDoc, variantID, desktopID string
 func buildExternalCatalog() []curatedImage {
 	return []curatedImage{
 		{
-			Name:                "Bluefin (GNOME)",
+			Name:                "Bluefin Classic (GNOME)",
 			Image:               "ghcr.io/projectbluefin/bluefin:stable",
 			Org:                 "Project Bluefin",
-			Description:         "The next-generation Linux workstation, from the project's own dedicated org (projectbluefin.io).",
+			Description:         "The older, Fedora-based version of Bluefin, from the project's own dedicated org (projectbluefin.io).",
 			LogoAsset:           "projectbluefin.png",
 			Base:                "fedora",
 			Desktop:             "gnome",
@@ -274,7 +276,7 @@ func buildExternalCatalog() []curatedImage {
 			Name:                "Bluefin DX (GNOME, developer-focused)",
 			Image:               "ghcr.io/ublue-os/bluefin-dx:latest",
 			Org:                 "Universal Blue",
-			Description:         "Bluefin's developer-focused variant — container toolboxes, dev tooling preinstalled.",
+			Description:         "The developer-focused variant of Bluefin Classic — container toolboxes, dev tooling preinstalled.",
 			LogoAsset:           "ublue-os.png",
 			Base:                "fedora",
 			Desktop:             "gnome",
@@ -286,7 +288,7 @@ func buildExternalCatalog() []curatedImage {
 			Name:                "Aurora (KDE Plasma)",
 			Image:               "ghcr.io/ublue-os/aurora:latest",
 			Org:                 "Universal Blue",
-			Description:         "Universal Blue's KDE Plasma desktop image — Bluefin's KDE sibling.",
+			Description:         "Universal Blue's KDE Plasma desktop image — Bluefin Classic's KDE sibling.",
 			LogoAsset:           "ublue-os.png",
 			Base:                "fedora",
 			Desktop:             "kde",

@@ -121,6 +121,37 @@ public sealed class StartupTests
         Assert.Equal(2, connector.Requests.Count);
     }
 
+    // An install session that ends takes the shared engine process with it.
+    // The next configuration read finds no engine: the person can check again.
+    [Fact]
+    public async Task AConfigurationReadWithoutItsEngineOffersANewCheck()
+    {
+        var lost = new LostEngineSession(new EndOfStreamException("The authenticated engine disconnected"));
+        var connector = new FakeConnector { Result = new(ConnectionOutcome.Connected, lost) };
+        var controller = new StartupController(Brand, connector);
+        await controller.RequestPermissionAsync();
+        await Assert.ThrowsAsync<EndOfStreamException>(() => controller.ReadConfigurationAsync());
+        Assert.Equal(ConnectionState.Unavailable, controller.Connection);
+        Assert.True(lost.Disposed);
+        Assert.True(controller.CanRequestPermission);
+        // A refused read is an answer: the engine is still there.
+        var refusing = new LostEngineSession(new InvalidDataException("refused"));
+        connector.Result = new(ConnectionOutcome.Connected, refusing);
+        await controller.RequestPermissionAsync();
+        await Assert.ThrowsAsync<InvalidDataException>(() => controller.ReadConfigurationAsync());
+        Assert.Equal(ConnectionState.Ready, controller.Connection);
+        Assert.False(refusing.Disposed);
+    }
+
+    private sealed class LostEngineSession(Exception failure) : IConfigurationEngineSession
+    {
+        public bool Disposed { get; private set; }
+        public Task<StartupSnapshot> ReadStartupAsync(CancellationToken token) => Task.FromResult(new StartupSnapshot(new(), null));
+        public Task<NativeConfigurationSnapshot> ReadConfigurationAsync(CancellationToken token, Action<long>? requestFlushed = null) => Task.FromException<NativeConfigurationSnapshot>(failure);
+        public Task<ConfigurationInstallSpace> ReadInstallSpaceAsync(string imageRef, string storageDrive, CancellationToken token) => Task.FromException<ConfigurationInstallSpace>(failure);
+        public ValueTask DisposeAsync() { Disposed = true; return ValueTask.CompletedTask; }
+    }
+
     private sealed class FaultingDisconnectSession : IEngineSession
     {
         public bool AllowCleanup { get; set; }

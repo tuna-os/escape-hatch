@@ -162,6 +162,68 @@ print(str(v).lower() if isinstance(v, bool) else ("" if v is None else v))
 ' "$1" "$2" 2>/dev/null || true
 }
 
+# mok_verdict_diagnose <storage-root> <continue-number>: why no startup verdict
+# was read (#223). Read-only, best effort, about two minutes at most. Saves
+# the facts, puts them on one line in MOK_VERDICT_DIAGNOSIS, and succeeds only
+# when Windows answers the identity probe.
+mok_verdict_diagnose() {
+    local root="$1" out="$ARTIFACT_DIR/mok-continue-verdict-diagnosis-$2.txt" facts="" answers=false rc=0
+    for _ in 1 2 3; do
+        if qga_windows_probe; then answers=true; break; fi
+        sleep 5
+    done
+    if [ "$answers" = true ]; then
+        # shellcheck disable=SC2016 # PowerShell variables are literal.
+        facts=$(WOOTC_QGA_CALL_TIMEOUT=60 qga_powershell '$install = "'"$root"'\wootc\install"
+foreach ($name in "recovery-verdict.json", "armed.json") {
+    $found = "absent"
+    if (Test-Path -LiteralPath "$install\$name") { $found = "present" }
+    Write-Output "$name=$found"
+}
+try {
+    $stream = [System.IO.File]::Open("$install\armed.json", "Open", "Read", "ReadWrite")
+    try {
+        $head = New-Object byte[] 3
+        $count = $stream.Read($head, 0, 3)
+    } finally { $stream.Dispose() }
+    $bom = [System.BitConverter]::ToString($head, 0, $count) -eq "EF-BB-BF"
+    Write-Output "armed.json-bom=$bom"
+} catch { Write-Output "armed.json-bom=unknown" }
+try {
+    $task = Get-ScheduledTask -TaskName "wootc-recovery" -ErrorAction Stop | Get-ScheduledTaskInfo -ErrorAction Stop
+    Write-Output "LastTaskResult=$($task.LastTaskResult)"
+    $ran = "never"
+    if ($task.LastRunTime) { $ran = $task.LastRunTime.ToUniversalTime().ToString("s") + "Z" }
+    Write-Output "LastRunTime=$ran"
+} catch { Write-Output "wootc-recovery-task=unreadable" }' 2>&1) || rc=$?
+        [ "$rc" -eq 0 ] || facts+=$'\n'"facts incomplete (exit $rc)"
+    fi
+    facts=$(printf 'windows-answers=%s\n%s\n' "$answers" "$facts" | tr -d '\r' | sed '/^[[:space:]]*$/d') || true
+    { printf '%s\n' "$facts" > "$out"; } 2>/dev/null || true
+    MOK_VERDICT_DIAGNOSIS="${facts//$'\n'/; }"
+    MOK_VERDICT_DIAGNOSIS="${MOK_VERDICT_DIAGNOSIS:0:400}"
+    [ "$answers" = true ]
+}
+
+# mok_judge_verdict <verdict> <storage-root> <continue-number>: records
+# whether the startup verdict offers Continue. No verdict from a Windows that
+# does not answer says nothing about the product.
+mok_judge_verdict() {
+    local verdict="$1" got
+    if grep -q '"canContinue"[[:space:]]*:[[:space:]]*true' <<<"$verdict"; then
+        product_pass mok-continue-offered "Windows after MokManager: the startup verdict offers Continue (#270)"
+        return
+    fi
+    got="${verdict//$'\n'/}"
+    if [ -n "$got" ]; then
+        product_fail "Windows after MokManager: the startup verdict does not offer Continue (got: '${got:0:400}')"
+    elif mok_verdict_diagnose "$2" "$3"; then
+        product_fail "Windows after MokManager: the startup verdict does not offer Continue (got: ''; $MOK_VERDICT_DIAGNOSIS)"
+    else
+        infra_fail "Windows after MokManager: no startup verdict could be read ($MOK_VERDICT_DIAGNOSIS)"
+    fi
+}
+
 # mok_miss_after_verdict <storage-root> <continue-number> <serial-since-miss>:
 # called by mok_continue_phase2 once Windows answers and the verdict is read.
 # The first return after the deliberate miss must show the refusal and the

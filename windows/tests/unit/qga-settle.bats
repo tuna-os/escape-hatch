@@ -4,6 +4,9 @@
 
 setup() {
     REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"
+    RED=""; GREEN=""; YELLOW=""; NC=""
+    # shellcheck source=/dev/null
+    source "$REPO_ROOT/tests/e2e/lib/result-runner.sh"
     # shellcheck source=/dev/null
     source "$REPO_ROOT/tests/e2e/lib/qga-transport.sh"
     info() { printf 'INFO %s\n' "$*"; }
@@ -37,7 +40,30 @@ setup() {
     qga_powershell() { return 42; }
     run qga_wait_settled 1
     [ "$status" -eq 0 ]
-    [[ "$output" == *"WARN Guest agent still slow after 1s"* ]]
+    [[ "$output" == "::warning::Guest agent still slow after 1s"* ]]
+    [[ "$output" == *"exit 42"* ]]
+}
+
+@test "the give-up annotation says why, on one line and without secrets" {
+    export WOOTC_E2E_ADMIN_PASSWORD='fixture-secret!'
+    qga_powershell() {
+        printf 'QGA: 100%% deaf\nfixture-secret! 111111-222222-333333-444444-555555-666666-777777-888888\n' >&2
+        return 124
+    }
+    run qga_wait_settled 1
+    [ "$status" -eq 0 ]
+    [ "${#lines[@]}" -eq 1 ]
+    [[ "$output" == "::warning::"*"exit 124"*"QGA: 100%25 deaf"* ]]
+    [[ "$output" != *fixture-secret* ]]
+    [[ "$output" != *111111* ]]
+}
+
+@test "the give-up annotation tells a slow answer from a missed one" {
+    export WOOTC_E2E_SETTLE_SLOW_S=0
+    qga_powershell() { sleep 1.1; printf 'Windows_NT\n'; }
+    run qga_wait_settled 1
+    [ "$status" -eq 0 ]
+    [[ "$output" == "::warning::"*"exit 0"*"slow answer"* ]]
 }
 
 @test "the runner settles the guest before its first layer check" {

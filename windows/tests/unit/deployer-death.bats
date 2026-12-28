@@ -120,9 +120,13 @@ setup() {
     # A mounted root UUID is insufficient for an OSTree deployment. In a
     # foreign chroot dracut omitted 50ostree unless explicitly requested, then
     # initrd-switch-root failed after /sysroot mounted successfully.
+    # phase2-luks-deploy.bats runs both commands and reads their --add value.
     local n
-    n=$(grep -c -- '--add "ostree wootc-boot"' "$DEPLOY")
+    n=$(grep -c -- '--add "$(phase2_dracut_modules)"' "$DEPLOY")
     [ "$n" -eq 2 ]
+    eval "$(sed -n '/^phase2_dracut_modules() {/,/^}/p' "$DEPLOY")"
+    LUKS_TYPE=none
+    [ "$(phase2_dracut_modules)" = "ostree wootc-boot" ]
 }
 
 @test "the generated initramfs guard requires wired OSTree prepare-root" {

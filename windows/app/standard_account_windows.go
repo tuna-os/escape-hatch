@@ -15,20 +15,36 @@ var migratingPerson struct {
 	sync.Mutex
 	foreign bool
 	user    *nativeOriginalUser
+	// held is every captured account a live session holds, oldest first.
+	// The assessment and the install session run in one process at once, so
+	// one closing must not clear the other's account.
+	held []*nativeOriginalUser
 }
 
 func setMigratingPerson(user *nativeOriginalUser) {
 	migratingPerson.Lock()
 	defer migratingPerson.Unlock()
 	migratingPerson.foreign = true
+	migratingPerson.held = append(migratingPerson.held, user)
 	migratingPerson.user = user
 }
 
-// releaseMigratingPerson runs before the captured account's token closes.
-func releaseMigratingPerson() {
+// releaseMigratingPerson runs before the captured account's token closes. It
+// drops only this session's account; another live session keeps its own.
+func releaseMigratingPerson(user *nativeOriginalUser) {
 	migratingPerson.Lock()
 	defer migratingPerson.Unlock()
+	kept := migratingPerson.held[:0]
+	for _, held := range migratingPerson.held {
+		if held != user {
+			kept = append(kept, held)
+		}
+	}
+	migratingPerson.held = kept
 	migratingPerson.user = nil
+	if len(kept) > 0 {
+		migratingPerson.user = kept[len(kept)-1]
+	}
 }
 
 func engineActsForAnotherPerson() bool {

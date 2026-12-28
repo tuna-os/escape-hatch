@@ -157,6 +157,7 @@ struct LaunchOptions: Equatable {
             stagingDirectory: caches.appendingPathComponent("org.tunaos.MediaWriter", isDirectory: true)
         )
         writer.catalogBaseURL = catalogBaseURL
+        writer.offersOtherSystems = ManagedPolicy.read().allowedImages.isEmpty
         return writer
     }
 }

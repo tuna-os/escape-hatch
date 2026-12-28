@@ -10,10 +10,10 @@
   "entries": [
     {
       "id": "bluefin",
-      "name": "Bluefin",
-      "description": "The next generation Linux workstation — Bluefin's current release.",
+      "name": "Bluefin Classic",
+      "description": "The older, Fedora-based version of Bluefin.",
       "emoji": "🐟",
-      "logo": "https://raw.githubusercontent.com/projectbluefin/documentation/27a15aa6ba2b650f6e620661288ac4a14c9b092b/static/img/logo.svg",
+      "logo": "https://raw.githubusercontent.com/projectbluefin/common/cc74c4edd754ab269c6be49e6265a42f690e30e7/system_files/bluefin/usr/share/pixmaps/fedora-logo-icon.png",
       "color": "#3550ec",
       "base": "Universal Blue (Fedora)",
       "desktop": "gnome",
@@ -180,6 +180,9 @@
           "evidence": {
             "ref": "https://github.com/tuna-os/wootc/actions/runs/44673316081"
           }
+        },
+        "linux": {
+          "imageRef": "ghcr.io/tuna-os/yellowfin:xfce"
         }
       }
     },
@@ -204,6 +207,9 @@
           "evidence": {
             "ref": "https://github.com/tuna-os/wootc/actions/runs/44673333510"
           }
+        },
+        "linux": {
+          "imageRef": "ghcr.io/tuna-os/bonito:niri"
         }
       }
     },
@@ -381,20 +387,23 @@
           "evidence": {
             "ref": "https://github.com/tuna-os/wootc/actions/runs/44798653922"
           }
+        },
+        "linux": {
+          "imageRef": "ghcr.io/tuna-os/flounder:gnome-sid"
         }
       }
     },
     {
       "id": "dakota",
-      "name": "Dakota",
-      "description": "The next version of Bluefin.",
+      "name": "Bluefin",
+      "description": "The next generation Linux workstation — the current version of Bluefin.",
       "emoji": "🐬",
-      "logo": "https://raw.githubusercontent.com/projectbluefin/documentation/27a15aa6ba2b650f6e620661288ac4a14c9b092b/static/img/logo.svg",
+      "logo": "https://raw.githubusercontent.com/projectbluefin/common/cc74c4edd754ab269c6be49e6265a42f690e30e7/system_files/bluefin/usr/share/pixmaps/fedora-logo-icon.png",
       "color": "#3550ec",
-      "base": "Universal Blue (Fedora, composefs)",
+      "base": "GNOME OS (composefs)",
       "desktop": "gnome",
       "desktopName": "GNOME",
-      "family": "fedora",
+      "family": "custom",
       "backend": "composefs",
       "platforms": {
         "windows-x86_64": {
@@ -413,15 +422,15 @@
     },
     {
       "id": "dakota-nvidia",
-      "name": "Dakota (NVIDIA)",
-      "description": "Dakota for NVIDIA graphics cards, with the NVIDIA driver. Experimental: not fully tested yet.",
+      "name": "Bluefin (NVIDIA)",
+      "description": "Bluefin for NVIDIA graphics cards, with the NVIDIA driver. Experimental: not fully tested yet.",
       "emoji": "🐬",
-      "logo": "https://raw.githubusercontent.com/projectbluefin/documentation/27a15aa6ba2b650f6e620661288ac4a14c9b092b/static/img/logo.svg",
+      "logo": "https://raw.githubusercontent.com/projectbluefin/common/cc74c4edd754ab269c6be49e6265a42f690e30e7/system_files/bluefin/usr/share/pixmaps/fedora-logo-icon.png",
       "color": "#3550ec",
-      "base": "Universal Blue (Fedora, composefs)",
+      "base": "GNOME OS (composefs)",
       "desktop": "gnome",
       "desktopName": "GNOME",
-      "family": "fedora",
+      "family": "custom",
       "backend": "composefs",
       "platforms": {
         "windows-x86_64": {
@@ -438,7 +447,7 @@
     {
       "id": "ohio",
       "name": "Ohio",
-      "description": "Dakota with Tuna Desktop instead of GNOME Shell.",
+      "description": "Bluefin with Tuna Desktop instead of GNOME Shell.",
       "emoji": "🐟",
       "logo": "https://raw.githubusercontent.com/tuna-os/tunaOS/d12a9bc6b393793ade6caffdf4616086c916cf78/installer-medium/frontends/gnome/app-icon/fish.svg",
       "color": "#2f9e8f",
@@ -455,6 +464,31 @@
           "imageRef": "ghcr.io/tuna-os/ohio:stable",
           "status": "experimental",
           "bootloader": "systemd-boot"
+        }
+      }
+    },
+    {
+      "id": "ohio-nvidia",
+      "name": "Ohio (NVIDIA)",
+      "description": "Ohio for NVIDIA RTX 20-series, GTX 16-series and newer, with the NVIDIA driver. Experimental: not fully tested yet.",
+      "emoji": "🐟",
+      "logo": "https://raw.githubusercontent.com/tuna-os/tunaOS/d12a9bc6b393793ade6caffdf4616086c916cf78/installer-medium/frontends/gnome/app-icon/fish.svg",
+      "color": "#2f9e8f",
+      "base": "GNOME OS (composefs)",
+      "desktop": "tuna",
+      "desktopName": "Tuna Desktop (NVIDIA)",
+      "family": "custom",
+      "backend": "composefs",
+      "held": "ghcr.io/tuna-os/ohio-nvidia has no :stable tag yet. Delete this field when it does.",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/tuna-os/ohio-nvidia:stable",
+          "status": "experimental",
+          "bootloader": "systemd-boot",
+          "minDiskGiB": 40
+        },
+        "linux": {
+          "imageRef": "ghcr.io/tuna-os/ohio-nvidia:stable"
         }
       }
     },
@@ -476,6 +510,9 @@
           "imageRef": "ghcr.io/tuna-os/bonito:xfce",
           "status": "experimental",
           "bootloader": "grub2"
+        },
+        "linux": {
+          "imageRef": "ghcr.io/tuna-os/bonito:xfce"
         }
       }
     },
@@ -497,6 +534,9 @@
           "imageRef": "ghcr.io/tuna-os/marlin:niri",
           "status": "experimental",
           "bootloader": "systemd-boot"
+        },
+        "linux": {
+          "imageRef": "ghcr.io/tuna-os/marlin:niri"
         }
       }
     },
@@ -543,6 +583,9 @@
           "bootloader": "grub2",
           "mokEnroll": "universalblue",
           "minDiskGiB": 45
+        },
+        "linux": {
+          "imageRef": "ghcr.io/ublue-os/bazzite-nvidia-open:stable"
         }
       }
     },
@@ -565,6 +608,9 @@
           "bootloader": "grub2",
           "mokEnroll": "universalblue",
           "minDiskGiB": 45
+        },
+        "linux": {
+          "imageRef": "ghcr.io/ublue-os/bazzite-nvidia:stable"
         }
       }
     },
@@ -587,6 +633,9 @@
           "bootloader": "grub2",
           "mokEnroll": "universalblue",
           "minDiskGiB": 40
+        },
+        "linux": {
+          "imageRef": "ghcr.io/ublue-os/bazzite-deck:stable"
         }
       }
     },
@@ -595,6 +644,8 @@
       "name": "Flounder",
       "description": "Rock-solid GNOME on Debian Stable.",
       "emoji": "🐡",
+      "logo": "https://raw.githubusercontent.com/tuna-os/tunaOS/d12a9bc6b393793ade6caffdf4616086c916cf78/installer-medium/frontends/gnome/app-icon/fish.svg",
+      "color": "#2f9e8f",
       "base": "Debian 13 Trixie",
       "desktop": "gnome",
       "desktopName": "GNOME",
@@ -617,7 +668,7 @@
       "name": "Bluefin LTS",
       "description": "Bluefin on CentOS Stream 10, with long-term support and few changes.",
       "emoji": "🐟",
-      "logo": "https://raw.githubusercontent.com/projectbluefin/documentation/27a15aa6ba2b650f6e620661288ac4a14c9b092b/static/img/logo.svg",
+      "logo": "https://raw.githubusercontent.com/projectbluefin/common/cc74c4edd754ab269c6be49e6265a42f690e30e7/system_files/bluefin/usr/share/pixmaps/fedora-logo-icon.png",
       "color": "#3550ec",
       "base": "Universal Blue (CentOS Stream 10)",
       "desktop": "gnome",
@@ -630,15 +681,18 @@
           "status": "experimental",
           "bootloader": "grub2",
           "mokEnroll": "universalblue"
+        },
+        "linux": {
+          "imageRef": "ghcr.io/ublue-os/bluefin:lts"
         }
       }
     },
     {
       "id": "bluefin-nvidia-open",
-      "name": "Bluefin (NVIDIA)",
-      "description": "Bluefin for NVIDIA RTX 20-series, GTX 16-series and newer, with the open driver.",
+      "name": "Bluefin Classic (NVIDIA)",
+      "description": "Bluefin Classic for NVIDIA RTX 20-series, GTX 16-series and newer, with the open driver.",
       "emoji": "🐧",
-      "logo": "https://raw.githubusercontent.com/projectbluefin/documentation/27a15aa6ba2b650f6e620661288ac4a14c9b092b/static/img/logo.svg",
+      "logo": "https://raw.githubusercontent.com/projectbluefin/common/cc74c4edd754ab269c6be49e6265a42f690e30e7/system_files/bluefin/usr/share/pixmaps/fedora-logo-icon.png",
       "color": "#3550ec",
       "base": "Fedora",
       "desktop": "gnome",
@@ -651,6 +705,9 @@
           "status": "experimental",
           "bootloader": "grub2",
           "mokEnroll": "universalblue"
+        },
+        "linux": {
+          "imageRef": "ghcr.io/ublue-os/bluefin-nvidia-open:stable"
         }
       }
     },
@@ -673,6 +730,9 @@
           "bootloader": "grub2",
           "mokEnroll": "universalblue",
           "minDiskGiB": 55
+        },
+        "linux": {
+          "imageRef": "ghcr.io/ublue-os/aurora-dx:stable"
         }
       }
     },
@@ -695,6 +755,9 @@
           "bootloader": "grub2",
           "mokEnroll": "universalblue",
           "minDiskGiB": 45
+        },
+        "linux": {
+          "imageRef": "ghcr.io/razorfinos-org/razorfin:stable"
         }
       }
     },
@@ -717,6 +780,9 @@
           "bootloader": "grub2",
           "mokEnroll": "universalblue",
           "minDiskGiB": 45
+        },
+        "linux": {
+          "imageRef": "ghcr.io/razorfinos-org/razorfin-dx:stable"
         }
       }
     }

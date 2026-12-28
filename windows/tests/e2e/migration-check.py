@@ -12,7 +12,8 @@ them" are one observation.
 The manifest is written on Windows by tests/e2e/oem/seed-profile.ps1
 ("#key=value" header, then category<TAB>profile path<TAB>size<TAB>sha256<TAB>
 mtime rows); the harness appends the keys only it knows (linuxUser, password,
-hostname, wifi, flatpaksSelected/Deselected, windowsLook, slurp,
+hostname, wifi, flatpaksSelected/Deselected, windowsLook, settingsPath,
+localeHandoff, slurp,
 slurpWallpaperSha256, renderedWallpaperSha256/Source, seededBeforeInstall,
 ippResponder, actions it ran).
 
@@ -30,6 +31,8 @@ import ctypes
 import ctypes.util
 import grp
 import hashlib
+import importlib.machinery
+import importlib.util
 import json
 import os
 import pty
@@ -38,6 +41,7 @@ import re
 import select
 import shutil
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -72,6 +76,14 @@ def read_manifest(path):
             rows.append({"category": category, "path": relative, "size": int(size),
                          "sha256": digest, "mtime": int(mtime)})
     return {k: v[-1] for k, v in header.items()}, header, rows
+
+
+def read_text(path):
+    """The text of a file, or "" when it does not exist."""
+    if not os.path.exists(path):
+        return ""
+    with open(path, encoding="utf-8", errors="replace") as stream:
+        return stream.read()
 
 
 def sha256(path):
@@ -687,6 +699,86 @@ def check_apps(header, rows, account):
     check_flatpaks(header, account)
 
 
+RUNTIME_DIRS = "/run/user"
+RUNTIME_DIR_WAIT = 30  # seconds
+LAUNCH_TIMEOUT = 300  # seconds
+
+
+def runtime_dir_state(path):
+    """The runtime directory as the calling user sees it."""
+    try:
+        info = os.stat(path)
+    except OSError as error:
+        return {"usable": False, "exists": not isinstance(error, FileNotFoundError),
+                "text": f"{path} exists={not isinstance(error, FileNotFoundError)} ({error.strerror})"}
+    mode = stat.S_IMODE(info.st_mode)
+    writable = os.access(path, os.W_OK | os.X_OK)
+    usable = stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and mode & 0o700 == 0o700 and writable
+    return {"usable": usable, "exists": True,
+            "text": f"{path} exists=True owner={info.st_uid} mode={mode:04o} writable={writable} usable={usable}"}
+
+
+def session_state(account):
+    """What logind and systemd say about the user's session, on one line."""
+    uid = account.pw_uid
+    seen = []
+    for argv in (["loginctl", "show-user", account.pw_name, "-p", "State", "-p", "Sessions", "-p", "Linger"],
+                 ["systemctl", "show", f"user-runtime-dir@{uid}.service", f"user@{uid}.service",
+                  "-p", "Id", "-p", "ActiveState"]):
+        try:
+            result = run(argv, timeout=30)
+            seen.append(f"{argv[0]}: " + " ".join((result.stdout + result.stderr[-160:]).split()))
+        except (OSError, subprocess.TimeoutExpired) as error:
+            seen.append(f"{argv[0]}: {error}")
+    return "; ".join(seen)
+
+
+def launch_flatpak(app, account):
+    """In the user's context: start the app's sandbox with `true`, and return
+    every launch, the last one last.
+
+    flatpak makes its instance directory below XDG_RUNTIME_DIR. The user has
+    /run/user/<uid> only while a session or the lingering manager runs, and it
+    goes away soon after the last session (such as the su of check_account)
+    ends. So wait for it; if there is none, use a private directory. A
+    directory that exists but is unusable is a fault of the installed system:
+    launch with it and let that fail."""
+    path = os.path.join(RUNTIME_DIRS, str(os.getuid()))
+    deadline = time.monotonic() + RUNTIME_DIR_WAIT
+    first = state = runtime_dir_state(path)
+    while not state["usable"] and time.monotonic() < deadline:
+        time.sleep(1)
+        state = runtime_dir_state(path)
+    launches = []
+    while True:
+        before, private, used, stderr = state, None, "the user's own directory", ""
+        try:
+            if not before["exists"]:
+                used = "a private directory"
+                private = tempfile.mkdtemp(prefix="wootc-e2e-runtime-")
+                used += f" ({runtime_dir_state(private)['text']})"
+            result = subprocess.run(["flatpak", "run", "--command=true", app], capture_output=True, text=True,
+                                    timeout=LAUNCH_TIMEOUT, env=dict(os.environ, XDG_RUNTIME_DIR=private or path))
+            code, stderr = result.returncode, result.stderr
+        except subprocess.TimeoutExpired as error:  # its stderr is bytes or None
+            code, stderr = f"never (stopped after {LAUNCH_TIMEOUT} s)", (error.stderr or b"").decode(errors="replace")
+        except OSError as error:  # must not lose the launches before it
+            code = f"never ({error})"
+        finally:
+            if private:
+                shutil.rmtree(private, ignore_errors=True)
+        state = runtime_dir_state(path)
+        runtime = f"used {used}; before: {before['text']}; after: {state['text']}"
+        if not launches and first["text"] != before["text"]:
+            runtime = f"before the wait: {first['text']}; " + runtime
+        launches.append({"code": code, "private": not before["exists"], "late": not first["usable"] and before["usable"],
+                         "text": f"exits {code}: {stderr[-300:].strip()} (runtime directory: {runtime}"
+                                 + (f"; session: {session_state(account)})" if code != 0 else ")")})
+        # Only a directory that went away during the launch earns another one.
+        if code == 0 or not before["usable"] or state["exists"]:
+            return launches
+
+
 def check_flatpaks(header, account):
     selected = [x for x in header.get("flatpaksSelected", "").split(",") if x]
     deselected = [x for x in header.get("flatpaksDeselected", "").split(",") if x]
@@ -697,24 +789,24 @@ def check_flatpaks(header, account):
     if not shutil.which("flatpak"):
         emit("FAIL", "apps-flatpak-install", "flatpak is not installed in the image")
         return
-    problems, ok = [], []
+    problems, ok, notes = [], [], []
     for app in selected:
         info = run(["flatpak", "info", "--system", app])
         if info.returncode != 0:
             problems.append(f"{app} not installed system-wide ({info.stderr.strip()[-120:]})")
             continue
-
-        def launch(app_id):
-            uid = os.getuid()
-            env = dict(os.environ, XDG_RUNTIME_DIR=f"/run/user/{uid}") if os.path.isdir(f"/run/user/{uid}") else dict(os.environ)
-            result = subprocess.run(["flatpak", "run", "--command=true", app_id], capture_output=True,
-                                    text=True, timeout=300, env=env)
-            return [result.returncode, result.stderr[-300:]]
-        code, stderr = as_user(account, launch, app)
-        if code != 0:
-            problems.append(f"{app} installed but `flatpak run --command=true` exits {code}: {stderr.strip()}")
-        else:
-            ok.append(app)
+        launches = as_user(account, launch_flatpak, app, account)
+        texts = "; ".join(f"launch {number} {launch['text']}" for number, launch in enumerate(launches, 1))
+        if launches[-1]["code"] != 0:
+            problems.append(f"{app} installed but `flatpak run --command=true` fails: {texts}")
+            continue
+        ok.append(app)
+        if len(launches) > 1:
+            notes.append(f"{app}: the user's runtime directory went away during a launch: {texts}")
+        elif launches[0]["private"]:
+            notes.append(f"{app}: the user had no runtime directory: {texts}")
+        elif launches[0]["late"]:
+            notes.append(f"{app}: the user's runtime directory became usable only during the wait: {texts}")
     for app in deselected:
         if run(["flatpak", "info", "--system", app]).returncode == 0:
             problems.append(f"{app} was deselected on Windows but is installed")
@@ -729,7 +821,8 @@ def check_flatpaks(header, account):
         except (OSError, ValueError) as error:
             problems.append(f"no install receipt {receipt}: {error}")
     emit("FAIL" if problems else "PASS", "apps-flatpak-install",
-         "; ".join(problems) or f"{ok} installed system-wide and launch headless for the user; deselected {deselected} absent")
+         "; ".join(problems or [f"{ok} installed system-wide and launch headless for the user; "
+                                f"deselected {deselected} absent"]) + "".join(f"; note: {note}" for note in notes))
 
 
 # ── identity, steam ─────────────────────────────────────────────────────────
@@ -792,6 +885,369 @@ def check_steam(header, account):
     emit("FAIL" if problems else "PASS", "steam-guidance",
          "; ".join(problems) or f"Steam not initialised yet: the bridge record and the migration chooser tell the user "
          f"to add the {len(failed)} Windows libraries in Steam Settings > Storage")
+
+
+# ── games outside Steam (#79) ───────────────────────────────────────────────
+# What oem/seed-profile.ps1 puts in the primary play task of the mock GOG game.
+GOG_GAME = {"executable": "DOSBOX\\dosbox.exe", "arguments": '-conf "..\\quest.conf" -c exit', "workingDir": "DOSBOX"}
+# Where wootc-mount-user-dirs mounts an unlocked BitLocker C:.
+BITLOCKER_VIEW = "/run/wootc/bitlk-tmp"
+GAMES_STORE = ".local/share/wootc/games"
+SIDELOAD = ".config/wootc/heroic-sideload.json"
+
+
+def mismatches(got, want):
+    return [f"{key} {got.get(key)!r} != {value!r}" for key, value in want.items() if got.get(key) != value]
+
+
+def judge_games_inventory(record, title):
+    """The seeded game in bridge-games.json (or None), and what is wrong with it."""
+    game = next((g for g in record.get("games") or [] if g.get("title") == title), None)
+    if game is None:
+        return None, [f"{title!r} is not in bridge-games.json (status {record.get('status')}, "
+                      f"unreadable {json.dumps(record.get('unreadable'))[:200]})"]
+    problems = mismatches(game, {"launcher": "gog", "linuxTarget": "heroic-gog", "state": "found", **GOG_GAME})
+    if game.get("path") not in [f"{view}/GOG Games/{title}" for view in (HOST_VIEW, BITLOCKER_VIEW)]:
+        problems.append(f"path {game.get('path')!r} is not the seeded folder on the Windows drive")
+    return game, problems
+
+
+def judge_games_entry(manifest, title):
+    """The game's entry in heroic-sideload.json (or None), and what is wrong with it."""
+    entry = next((e for e in manifest.get("entries") or [] if e.get("title") == title), None)
+    if entry is None:
+        reasons = [s.get("reason") for s in manifest.get("skipped") or [] if s.get("title") == title]
+        return None, [f"{title!r} was skipped: {reasons[0]}" if reasons else f"{title!r} is not in heroic-sideload.json"]
+    folder = entry.get("gameFolder")
+    if not isinstance(folder, str) or not os.path.isabs(folder):
+        return None, [f"gameFolder is {folder!r}"]
+    return entry, mismatches(entry, {
+        "launcher": "gog", "arguments": GOG_GAME["arguments"], "needsExecutable": False,
+        "executable": os.path.join(folder, *GOG_GAME["executable"].split("\\")),
+        "workingFolder": os.path.join(folder, GOG_GAME["workingDir"])})
+
+
+def judge_games_layer(seen):
+    """The game folder must be a writable layer that keeps Windows unchanged."""
+    if seen["fstype"] != "overlay":
+        return [f"gameFolder is not an overlay mount (found {seen['fstype'] or 'no mount'})"]
+    problems = list(seen["errors"])
+    if not seen["inMerged"]:
+        problems.append("a file written as the user does not appear in the game folder")
+    if seen["inWindows"]:
+        problems.append("a file written on Linux appeared in the Windows game folder")
+    return problems
+
+
+def observe_game(executable, folder, probe):
+    """In the user's context: open the executable, write a file, list it."""
+    errors = []
+    try:
+        with open(executable, "rb") as stream:
+            stream.read(1)
+        with open(probe, "x", encoding="utf-8") as stream:
+            stream.write("wootc-e2e\n")
+    except OSError as error:
+        errors.append(f"{type(error).__name__}: {error}")
+    try:
+        listed = os.path.basename(probe) in os.listdir(folder)
+    except OSError as error:
+        listed = False
+        errors.append(f"{type(error).__name__}: {error}")
+    return {"errors": errors, "inMerged": listed}
+
+
+def mounts_below(folder):
+    """{mount point: filesystem type} below a folder."""
+    result = run(["findmnt", "-rn", "-o", "TARGET,FSTYPE"])
+    if result.returncode != 0:
+        raise RuntimeError(f"findmnt exits {result.returncode}: {result.stderr.strip()[-200:]}")
+    mounts = dict(line.rsplit(" ", 1) for line in result.stdout.splitlines() if " " in line)
+    return {target: kind for target, kind in mounts.items() if target.startswith(folder + "/")}
+
+
+GAMES_REPORT = "/var/usrlocal/bin/wootc-games-report"
+
+
+def addable_id(report, title):
+    """The id of a game that the report offers for adoption, or None."""
+    return next((game["id"] for group in report["groups"].values() for game in group
+                 if game["title"] == title and game["canAdd"] is True), None)
+
+
+def read_games_report():
+    """In the user's context: what the installed report prints."""
+    return json.loads(subprocess.run([GAMES_REPORT, "--json"], capture_output=True, text=True, timeout=60,
+                                     check=True).stdout)
+
+
+def adopt_game(title, windows_folder, account, store):
+    """Adopt this one game by its id, as the Your Games page does, and return
+    what is wrong with the result."""
+    identifier = addable_id(as_user(account, read_games_report), title)
+    if identifier is None:
+        return [f"wootc-games-report does not offer {title!r} for adoption"]
+    before = set(os.listdir(store)) if os.path.isdir(store) else set()
+    adopted = run(["/var/usrlocal/bin/wootc-games-adopt", account.pw_name, identifier], timeout=300,
+                  env=dict(os.environ, WOOTC_HOST=HOST_VIEW))
+    if adopted.returncode != 0:  # the reason is JSON on stdout, or a traceback on stderr
+        return [f"wootc-games-adopt exits {adopted.returncode}: "
+                f"{adopted.stdout.strip()[-200:]} {adopted.stderr.strip()[-300:]}"]
+    others = sorted(set(os.listdir(store) if os.path.isdir(store) else []) - before - {identifier})
+    if others:
+        return [f"wootc-games-adopt also adopted {others}; only {identifier} was asked for"]
+
+    def read_json(path):
+        with open(path, encoding="utf-8") as stream:
+            return json.load(stream)
+    entry, problems = judge_games_entry(as_user(account, read_json, os.path.join(account.pw_dir, SIDELOAD)), title)
+    if entry is None and adopted.stderr.strip():
+        problems.append(f"wootc-games-adopt stderr: {adopted.stderr.strip()[-300:]}")
+    if problems:
+        return problems
+    folder, working = entry["gameFolder"], entry["workingFolder"]
+    seen = {"fstype": mounts_below(store).get(folder, ""), "errors": [], "inMerged": False, "inWindows": False}
+    if seen["fstype"] == "overlay":  # never write into anything else
+        windows_working = os.path.join(windows_folder, GOG_GAME["workingDir"])
+        probe = os.path.join(working, f"wootc-e2e-{os.getpid()}.tmp")
+        try:
+            seen.update(as_user(account, observe_game, entry["executable"], working, probe))
+            # A listing, not exists(): an unreadable Windows folder proves nothing.
+            seen["inWindows"] = os.path.basename(probe) in os.listdir(windows_working)
+        finally:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(probe)
+    return judge_games_layer(seen)
+
+
+GAMES_UNIT = "wootc-games-overlay.service"
+
+
+def games_unit_state(wait=0):
+    """ActiveState of the unit. Waits up to `wait` seconds while the boot has not finished it."""
+    deadline = time.monotonic() + wait
+    while True:
+        state = run(["systemctl", "show", "-p", "ActiveState", "--value", GAMES_UNIT]).stdout.strip()
+        if state in ("active", "failed") or time.monotonic() >= deadline:
+            return state
+        time.sleep(3)
+
+
+def remount_games(store):
+    """Stop and start the unit that mounts adopted games at boot, and return
+    what is wrong. This simulates the boot step; it is not a reboot."""
+    def overlays():
+        return {target for target, kind in mounts_below(store).items() if kind == "overlay"}
+    problems = []
+
+    def systemctl(verb, timeout):
+        try:
+            result = run(["systemctl", verb, GAMES_UNIT], timeout=timeout)
+        except subprocess.TimeoutExpired as error:
+            problems.append(str(error))
+            return
+        if result.returncode != 0:
+            problems.append(f"systemctl {verb} exits {result.returncode}: {result.stderr.strip()[-200:]}")
+    adopted = overlays()
+    if not adopted:
+        return ["no overlay is mounted before the test"]
+    state = games_unit_state(wait=60)
+    if state != "active":
+        problems.append(f"the boot left {GAMES_UNIT} {state!r}")
+    try:
+        systemctl("stop", 120)
+        left = sorted(overlays())
+        if left:
+            problems.append(f"still mounted after the stop: {left}")
+    finally:  # the unit must be active when the check ends
+        systemctl("start", 330)  # longer than its own TimeoutStartSec=
+    missing = sorted(adopted - overlays())
+    if missing:
+        problems.append(f"not mounted again after the start: {missing}")
+    state = games_unit_state()
+    if state != "active":
+        problems.append(f"{GAMES_UNIT} is {state!r} after the start")
+    return problems
+
+
+def drop_adopted_games(account, store, before):
+    """Unmount, then delete what this check adopted. wootc-go-native and
+    wootc-graduate refuse to remove Windows while an adopted game has no
+    native copy, so a game left here would stop the later stages of the run."""
+    result = run(["/var/usrlocal/bin/wootc-games-overlay", "umount", account.pw_name])
+    # The command names a mount that it could not release only on stderr.
+    left = sorted(mounts_below(store))
+    if result.returncode != 0 or left:
+        return [f"wootc-games-overlay umount exits {result.returncode}, still mounted: {left} "
+                f"{result.stderr.strip()[-200:]}"]
+    for name in sorted(set(os.listdir(store) if os.path.isdir(store) else []) - before):
+        shutil.rmtree(os.path.join(store, name))
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(os.path.join(account.pw_dir, SIDELOAD))
+    return []
+
+
+GO_NATIVE = "/var/usrlocal/bin/wootc-go-native"
+GAMES_BLOCK = "[block] adopted games not verified native"
+
+
+def go_native_gate():
+    """`wootc-go-native check`: its exit status, the lines of its adopted-games
+    gate, and the end of its output."""
+    result = run([GO_NATIVE, "check"], timeout=300)
+    blocks = [line for line in result.stdout.splitlines() if line.startswith(GAMES_BLOCK)]
+    return result.returncode, blocks, f"{result.stdout.strip()[-300:]} {result.stderr.strip()[-200:]}"
+
+
+def copy_game(title, account, store):
+    """Copy the adopted game to Linux with the command of the Copy to Linux
+    button, and return what is wrong with the removal gate before and after,
+    with the copy, and with the launcher entry."""
+    def read_entry():
+        with open(os.path.join(account.pw_dir, SIDELOAD), encoding="utf-8") as stream:
+            return judge_games_entry(json.load(stream), title)
+    entry, problems = as_user(account, read_entry)
+    if entry is None:
+        return problems
+    identifier = os.path.basename(os.path.dirname(entry["gameFolder"]))
+    code, blocks, output = go_native_gate()
+    if code == 0 or not any(f"({identifier})" in line for line in blocks):
+        problems.append(f"before the copy `wootc-go-native check` does not block on {identifier} "
+                        f"(exit {code}): {output}")
+    copied = run(["/var/usrlocal/bin/wootc-games-overlay", "copy", account.pw_name], timeout=300,
+                 env=dict(os.environ, WOOTC_HOST=HOST_VIEW))
+    if copied.returncode != 0:
+        return problems + [f"wootc-games-overlay copy exits {copied.returncode}: "
+                           f"{copied.stdout.strip()[-300:]} {copied.stderr.strip()[-200:]}"]
+    entry, wrong = as_user(account, read_entry)
+    problems += wrong
+    if entry is not None:
+        native = os.path.join(store, identifier, "native")
+        if os.path.realpath(entry["gameFolder"]) != native:
+            problems.append(f"after the copy the launcher entry leads to {entry['gameFolder']!r}, not to {native!r}")
+        elif entry["executable"]:
+            seen = as_user(account, observe_files, [entry["executable"]])[entry["executable"]]
+            if "error" in seen:
+                problems.append(f"the user cannot read {entry['executable']}: {seen['error']}")
+    code, blocks, output = go_native_gate()
+    if code != 0 or blocks:
+        problems.append(f"after the copy `wootc-go-native check` still blocks or fails (exit {code}): {output}")
+    return problems
+
+
+# The "Your Games" window. This check runs before a graphical login, so it does
+# not open the window: it runs the installed window's own engine as the user and
+# loads the libraries that the window needs.
+GAMES_GUI = "/var/usrlocal/bin/wootc-games-gui"
+GAMES_DESKTOP = "/var/usrlocal/share/applications/wootc-games.desktop"
+GTK_PROBE = ("import gi; gi.require_version('Gtk', '4.0'); gi.require_version('Adw', '1'); "
+             "from gi.repository import Adw, GLib, Gtk, Pango")
+
+
+def gtk_problem():
+    """Why the window's libraries do not load, or "" when they do."""
+    probe = subprocess.run([sys.executable, "-c", GTK_PROBE], capture_output=True, text=True, timeout=60)
+    return "" if probe.returncode == 0 else f"exit {probe.returncode}: {probe.stderr.strip()[-200:]}"
+
+
+def observe_games_page(gui):
+    """In the user's context: what the window would show, and if GTK loads."""
+    sys.dont_write_bytecode = True  # leave nothing beside the installed program
+    loader = importlib.machinery.SourceFileLoader("wootc_games_gui", gui)
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(module)
+    return {"executable": os.access(gui, os.X_OK), "page": module.GamesEngine().page(), "gtk": gtk_problem()}
+
+
+def judge_games_page(seen, record, title):
+    """The page must list exactly the games of the inventory, with the seeded one."""
+    page, problems = seen["page"], []
+    if not seen["executable"]:
+        problems.append(f"the user cannot run {GAMES_GUI}")
+    if seen["gtk"]:
+        problems.append(f"GTK 4 and libadwaita do not load ({seen['gtk']})")
+    if page["state"] != "games":
+        return problems + [f"the page state is {page['state']!r}: {page['detail'][-200:]}"]
+    shown = sorted(game["title"] for group in page["groups"] for game in group["games"])
+    listed = sorted(game.get("title") or "(unknown)" for game in record.get("games") or [])
+    if shown != listed:
+        problems.append(f"the page shows {shown[:10]}, the inventory lists {listed[:10]}")
+    if title not in shown:
+        problems.append(f"the page does not show {title!r}")
+    return problems
+
+
+def check_games_page(record, title, account):
+    try:
+        problems = judge_games_page(as_user(account, observe_games_page, GAMES_GUI), record, title)
+    except RuntimeError as error:
+        problems = [str(error)]
+    entry = configparser.RawConfigParser(interpolation=None, strict=False)
+    entry.read(GAMES_DESKTOP, encoding="utf-8")  # a missing file reads as empty
+    command = entry.get("Desktop Entry", "Exec", fallback=None)
+    if command != GAMES_GUI:
+        problems.append(f"the menu entry {GAMES_DESKTOP} starts {command!r}")
+    emit("FAIL" if problems else "PASS", "games-page",
+         "; ".join(problems) or f"the Your Games page lists the inventory with {title!r} for the user, its menu entry "
+         "starts it, and GTK 4 and libadwaita load; the window itself was not opened")
+
+
+def check_games(header, account):
+    title = header.get("gogGame")
+    if not title:
+        emit("SKIP", "games", "the seed recorded no GOG game")
+        return
+    if PHASE == "native":
+        emit("SKIP", "games", "the native disk is checked without the Windows drive that holds the game")
+        return
+
+    def read_json(path):
+        with open(path, encoding="utf-8") as stream:
+            return json.load(stream)
+    try:
+        record = as_user(account, read_json, os.path.join(account.pw_dir, ".config/wootc/bridge-games.json"))
+    except RuntimeError as error:
+        emit("FAIL", "games-inventory", f"no game inventory: {error}")
+        return
+    game, problems = judge_games_inventory(record, title)
+    emit("FAIL" if problems else "PASS", "games-inventory",
+         "; ".join(problems) or f"the GOG game {title!r} is listed with its start arguments and working folder")
+    check_games_page(record, title, account)
+    if game is None or not game.get("path"):
+        emit("FAIL", "games-adopt", "not run: the inventory does not give the folder of the game")
+        return
+    # Fedora's /home is a link to /var/home; mounts and the manifest use the real path.
+    store = os.path.join(os.path.realpath(account.pw_dir), GAMES_STORE)
+    before = set(os.listdir(store)) if os.path.isdir(store) else set()
+    problems, remount = [], ["not run: the adoption gave no game folder that works"]
+    copy = list(remount)
+    try:
+        problems += adopt_game(title, game["path"], account, store)
+        if not problems:
+            try:
+                remount = remount_games(store)
+            except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+                remount = [f"{type(error).__name__}: {error}"]
+            try:
+                copy = copy_game(title, account, store)
+            except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+                copy = [f"{type(error).__name__}: {error}"]
+    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+        problems.append(f"{type(error).__name__}: {error}")
+    finally:
+        try:
+            problems += drop_adopted_games(account, store, before)
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            problems.append(f"clean-up: {type(error).__name__}: {error}")
+    emit("FAIL" if problems else "PASS", "games-adopt",
+         "; ".join(problems) or f"{title!r} has a Heroic entry with its arguments; its game folder is an overlay where "
+         "the user can write, the Windows folder stayed unchanged, and the overlay was unmounted")
+    emit("FAIL" if remount else "PASS", "games-remount",
+         "; ".join(remount) or f"a stop of {GAMES_UNIT} released the overlay of {title!r} and a start mounted it "
+         "again; this simulates the boot step, it is not a reboot")
+    emit("FAIL" if copy else "PASS", "games-copy",
+         "; ".join(copy) or f"`wootc-go-native check` blocked while {title!r} had no native copy; the copy moved its "
+         "launcher entry to native/, and the check then passed")
 
 
 # ── browsers ────────────────────────────────────────────────────────────────
@@ -900,6 +1356,12 @@ def wallpaper_reference(header, rows):
 
 
 def check_look(header, rows, account):
+    if header.get("settingsPath") == "handoff":
+        # The windows_style=off cell: no look, but the language, keyboard and
+        # time zone still arrive, from locale.json and clock.json.
+        check_locale_handoff(header)
+        check_system_settings(header)
+        return
     if header.get("windowsLook") != "1":
         emit("SKIP", "look", "Windows-Style Mode was not selected on Windows (native shell default: off)")
         return
@@ -921,6 +1383,52 @@ def check_look(header, rows, account):
     if PHASE == "phase2":
         emit("FAIL" if problems else "PASS", "look-collected",
              "; ".join(problems) or "Windows time zone, language, dark mode, accent and wallpaper collected")
+    check_system_settings(header)
+    if PHASE == "phase2":
+        check_apply_look(header, rows, account, slurp)
+
+
+# Layouts that type no Latin letters get us first (deploy.sh
+# slurp_recipe_settings); the seed offers one of them, ru-RU.
+SYSTEM_LAYOUTS = {"ru": "us,ru"}
+
+
+def check_locale_handoff(header):
+    """What the engine handed over with Windows-Style Mode off. A slurp.json
+    would win over locale.json, so with one the checks after this would prove
+    the other path."""
+    if PHASE != "phase2":
+        return
+    language = header.get("language", "")
+    problems = []
+    if header.get("slurp"):
+        problems.append("the installer wrote slurp.json with Windows-Style Mode off")
+    try:
+        record = json.loads(base64.b64decode(header.get("localeHandoff", "")))
+    except ValueError:
+        record = None
+    wanted = {"schemaVersion": 1, "language": language, "keyboardLayout": language.split("-")[0].lower()}
+    if record is None:
+        problems.append("the installer wrote no readable locale.json")
+    elif record != wanted:
+        problems.append(f"locale.json is {record!r}, Windows had {wanted!r}")
+    emit("FAIL" if problems else "PASS", "locale-handoff",
+         "; ".join(problems) or f"locale.json names {language}, and there is no slurp.json")
+
+
+def system_keyboard_is(layout, localectl, vconsole):
+    """Whether the installed system's X11 layout list is exactly layout. The
+    console keymap alone counts only for one layout: of two it names the
+    first, which is the default of every image."""
+    found = re.search(r"X11 Layout:\s*(\S+)", localectl) or re.search(r'^XKBLAYOUT="?([^"\s]+)', vconsole, re.M)
+    if found and found[1] == layout:
+        return True
+    return "," not in layout and bool(re.search(r'KEYMAP="?' + re.escape(layout), vconsole))
+
+
+def check_system_settings(header):
+    """Time zone, locale and keyboard of the installed system, whichever
+    record the deployer took them from."""
     zone = os.path.realpath("/etc/localtime")
     wanted = header.get("timezone", "")
     emit("PASS" if zone.endswith("/" + wanted) else "FAIL", "timezone",
@@ -928,21 +1436,17 @@ def check_look(header, rows, account):
     language = header.get("language", "")
     lang = language.replace("-", "_") + ".UTF-8" if language else ""
     current = ""
-    if os.path.exists("/etc/locale.conf"):
-        with open("/etc/locale.conf") as stream:
-            for line in stream:
-                if line.startswith("LANG="):
-                    current = line.split("=", 1)[1].strip().strip('"')
+    for line in read_text("/etc/locale.conf").splitlines():
+        if line.startswith("LANG="):
+            current = line.split("=", 1)[1].strip().strip('"')
     emit("PASS" if current == lang else "FAIL", "locale",
          f"LANG={current!r}" + ("" if current == lang else f", Windows language {language} wants {lang}"))
     layout = language.split("-")[0].lower() if language else ""
+    layout = SYSTEM_LAYOUTS.get(layout, layout)
     keyboard = run(["localectl", "status"]).stdout if shutil.which("localectl") else ""
-    vconsole = open("/etc/vconsole.conf").read() if os.path.exists("/etc/vconsole.conf") else ""
-    has = re.search(r"X11 Layout:\s*" + re.escape(layout) + r"\b", keyboard) or re.search(r"KEYMAP=\"?" + re.escape(layout), vconsole)
+    has = system_keyboard_is(layout, keyboard, read_text("/etc/vconsole.conf"))
     emit("PASS" if has else "FAIL", "keyboard",
          f"system keyboard layout {layout}" if has else f"system keyboard is not {layout!r}: {' '.join(keyboard.split())[:160]}")
-    if PHASE == "phase2":
-        check_apply_look(header, rows, account, slurp)
 
 
 def check_apply_look(header, rows, account, slurp):
@@ -1238,6 +1742,7 @@ def main():
                         ("apps", lambda: check_apps(header, rows, account)),
                         ("identity", lambda: check_identity(rows, account)),
                         ("steam", lambda: check_steam(header, account)),
+                        ("games", lambda: check_games(header, account)),
                         ("browsers", lambda: check_browsers(header, rows, account)),
                         ("wifi", lambda: check_wifi(header, raw_header)),
                         ("look", lambda: check_look(header, rows, account)),

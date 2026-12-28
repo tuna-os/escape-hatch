@@ -75,6 +75,13 @@ public sealed class UacRefusalTests
             // chooses Check this PC. The second request is Try again.
             await DetailsArea.OpenAsync(window);
             await Expect("ConnectionStatus", "Offline");
+            Find("ModeNext").AsButton().Invoke();
+            using (var statusDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(10)))
+                while (window.FindFirstDescendant(cf => cf.ByAutomationId("StatusRetry")) is null)
+                {
+                    if (statusDeadline.IsCancellationRequested) throw new InvalidOperationException("The status page did not appear after Next");
+                    await Task.Delay(100);
+                }
             Assert.Contains("administrator", Find("StatusBody").Name);
             Assert.True(Find("StatusRetry").IsEnabled);
             Assert.Empty(Process.GetProcessesByName("wootc-engine"));
@@ -90,7 +97,7 @@ public sealed class UacRefusalTests
                 Assert.True(retry.IsEnabled);
                 Assert.False(Find("DisconnectEngine").IsEnabled);
                 Assert.Equal(product, Find("ProductName").Name);
-                Assert.Equal(product + " — Preview", window.Title);
+                Assert.Equal(product, window.Title);
                 Assert.Equal("Startup status has not been read", Find("StartupRoute").Name);
                 Assert.Equal("No authenticated startup observations", Find("StartupObservations").Name);
                 Assert.Contains("Engine:not-launched", Find("ConnectionStatus").Properties.HelpText.ValueOrDefault);

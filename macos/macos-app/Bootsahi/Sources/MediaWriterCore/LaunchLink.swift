@@ -17,6 +17,7 @@ import Foundation
 ///     Bootsahi --target yellowfin:gnome:linux/amd64
 ///     tunaos-media-writer://build?target=yellowfin%3Agnome%3Alinux%2Famd64
 ///     tunaos-media-writer://build?target=…&cell=REF&digest=sha256:…
+///     tunaos-media-writer://build?system=vanilla-os
 ///     Bootsahi --migrate ohio
 ///     tunaos-media-writer://migrate?image=ohio
 ///     tunaos-media-writer://migrate?image=…&switch=replace
@@ -47,18 +48,24 @@ public enum LaunchLink {
         case invalidSwitch
         /// `bootables` with a `target`, `cell` or `digest`.
         case bootablesWithOther
+        /// `system` with a `target`, `cell`, `digest` or `bootables`.
+        case systemWithOther
+        /// Not exactly one `system`, or one that is not an id.
+        case invalidSystem
         /// Not exactly one `bootables`, or one that is not OWNER/ID.
         case invalidBootables
     }
 
     /// A parsed build link: a catalog target (with the optional `cell` and
     /// `digest`, "" when absent) or a Bootables listing (`bootables`
-    /// OWNER/ID, with `target` ""). Never both.
+    /// OWNER/ID, with `target` ""), or a system that is not a bootc image
+    /// (`system`, its id). Never two of them.
     public struct Link: Equatable, Sendable {
         public var target: String
         public var cell: String
         public var digest: String
         public var bootables: String
+        public var system = ""
 
         public init(target: String, cell: String = "", digest: String = "") {
             self.target = target
@@ -74,11 +81,20 @@ public enum LaunchLink {
             self.digest = ""
             self.bootables = bootables
         }
+
+        /// A link that names a system by its id, never an installer.
+        public init(system: String) {
+            self.init(target: "")
+            self.system = system
+        }
     }
 
-    /// The whole link: a Bootables listing, or the target with the optional
-    /// cell and digest.
+    /// The whole link: a system, a Bootables listing, or the target with
+    /// the optional cell and digest.
     public static func parse(_ url: URL) throws -> Link {
+        if let id = try system(from: url) {
+            return Link(system: id)
+        }
         if let listing = try bootables(from: url) {
             return Link(bootables: listing)
         }
@@ -87,12 +103,22 @@ public enum LaunchLink {
         return Link(target: target, cell: cell, digest: digest)
     }
 
+    /// The action as the link spells it, in lower case: all of the text
+    /// between `//` and the next `/`, `?` or `#`. `URLComponents.host` drops
+    /// a user name and a port and decodes `b%75ild`; the Linux and Windows
+    /// apps refuse such links, so this app does too.
+    private static func spelledAction(of url: URL) -> String? {
+        let rest = url.absoluteString.dropFirst(scheme.count)
+        guard rest.hasPrefix("://") else { return nil }
+        return rest.dropFirst(3).prefix { !"/?#".contains($0) }.lowercased()
+    }
+
     /// `build` or `migrate`, from the action of a tunaos-media-writer://
     /// link; nil when it is not such a link, or the action is unknown.
     public static func action(from url: URL) -> String? {
         guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
               parts.scheme?.lowercased() == scheme,
-              let host = parts.host?.lowercased(),
+              let host = spelledAction(of: url),
               host == action || host == migrateAction,
               parts.path.isEmpty || parts.path == "/"
         else { return nil }
@@ -141,7 +167,7 @@ public enum LaunchLink {
         guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
               parts.scheme?.lowercased() == scheme
         else { throw Failure.notALink }
-        guard parts.host?.lowercased() == migrateAction, parts.path.isEmpty || parts.path == "/" else {
+        guard spelledAction(of: url) == migrateAction, parts.path.isEmpty || parts.path == "/" else {
             throw Failure.unknownAction
         }
         let items = parts.queryItems ?? []
@@ -249,7 +275,7 @@ public enum LaunchLink {
         let items = parts.queryItems ?? []
         let listings = items.filter { $0.name == "bootables" }
         guard !listings.isEmpty else { return nil }
-        guard parts.host?.lowercased() == action, parts.path.isEmpty || parts.path == "/" else {
+        guard spelledAction(of: url) == action, parts.path.isEmpty || parts.path == "/" else {
             throw Failure.unknownAction
         }
         guard !items.contains(where: { ["target", "cell", "digest"].contains($0.name) }) else {
@@ -259,13 +285,60 @@ public enum LaunchLink {
         return try bootablesListing(value)
     }
 
-    /// A Bootables listing `OWNER/ID`, each part `[a-z0-9][a-z0-9._-]*`.
+    /// The id of a `tunaos-media-writer://build?system=ID` link, or nil when
+    /// the link has no `system`. Exactly one is allowed, and nothing else
+    /// that names what to write.
+    public static func system(from url: URL) throws -> String? {
+        guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              parts.scheme?.lowercased() == scheme
+        else { throw Failure.notALink }
+        let items = parts.queryItems ?? []
+        let systems = items.filter { $0.name == "system" }
+        guard !systems.isEmpty else { return nil }
+        guard spelledAction(of: url) == action, parts.path.isEmpty || parts.path == "/" else {
+            throw Failure.unknownAction
+        }
+        guard !items.contains(where: { ["target", "cell", "digest", "bootables"].contains($0.name) }) else {
+            throw Failure.systemWithOther
+        }
+        guard systems.count == 1, let value = systems[0].value, isBootablesID(value[...]) else {
+            throw Failure.invalidSystem
+        }
+        return value
+    }
+
+    /// A Bootables listing `OWNER/ID`, matching the Linux and Windows grammar.
     public static func bootablesListing(_ value: String) throws -> String {
         let parts = value.split(separator: "/", omittingEmptySubsequences: false)
-        guard value.count <= 200, parts.count == 2, isName(parts[0]), isName(parts[1]) else {
+        guard value.count <= 200, parts.count == 2,
+              isBootablesOwner(parts[0]), isBootablesID(parts[1]) else {
             throw Failure.invalidBootables
         }
         return value
+    }
+
+    private static func isBootablesOwner(_ value: Substring) -> Bool {
+        let scalars = value.unicodeScalars
+        guard let first = scalars.first, isASCIIAlnum(first), scalars.count <= 39 else { return false }
+        var previousWasHyphen = false
+        for scalar in scalars.dropFirst() {
+            if isASCIIAlnum(scalar) {
+                previousWasHyphen = false
+            } else if scalar.value == 0x2D, !previousWasHyphen {
+                previousWasHyphen = true
+            } else {
+                return false
+            }
+        }
+        return true
+    }
+
+    private static func isBootablesID(_ value: Substring) -> Bool {
+        let scalars = value.unicodeScalars
+        guard let first = scalars.first, isLowerAlnum(first), (2...63).contains(scalars.count) else {
+            return false
+        }
+        return scalars.dropFirst().allSatisfy { isLowerAlnum($0) || $0.value == 0x2D }
     }
 
     /// The `--target` value, checked for the shape of a catalog target id:
@@ -298,6 +371,10 @@ public enum LaunchLink {
         (0x61...0x7A).contains(scalar.value) || (0x30...0x39).contains(scalar.value) // a-z 0-9
     }
 
+    private static func isASCIIAlnum(_ scalar: Unicode.Scalar) -> Bool {
+        isLowerAlnum(scalar) || (0x41...0x5A).contains(scalar.value) // A-Z
+    }
+
     private static func isNameScalar(_ scalar: Unicode.Scalar) -> Bool {
         isLowerAlnum(scalar) || scalar.value == 0x2E || scalar.value == 0x5F || scalar.value == 0x2D // . _ -
     }
@@ -307,12 +384,34 @@ public enum LaunchLink {
         guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
               parts.scheme?.lowercased() == scheme
         else { throw Failure.notALink }
-        guard parts.host?.lowercased() == action, parts.path.isEmpty || parts.path == "/" else {
+        guard spelledAction(of: url) == action, parts.path.isEmpty || parts.path == "/" else {
             throw Failure.unknownAction
         }
         let values = (parts.queryItems ?? []).filter { $0.name == "target" }.compactMap(\.value)
         guard values.count == 1, !values[0].isEmpty else { throw Failure.missingTarget }
         return try targetID(values[0])
+    }
+
+    /// Is the value a registry reference, `host/path:tag` or `host/path@sha256:…`,
+    /// of at most 1024 characters? A folder, an option of the engine and a
+    /// path with ".." are not. Mirrors the Linux app's `_CELL_REF`.
+    static func isCellReference(_ value: String) -> Bool {
+        guard value.count <= 1024, let parts = ociParts(value),
+              parts.tag.isEmpty != parts.digest.isEmpty,
+              !parts.digest.contains(where: \.isUppercase)
+        else { return false }
+        return true
+    }
+
+    /// Is the cell in the registry and organization of the catalog image?
+    /// A link is not a source of trust: the catalog is. So a link can name a
+    /// prepared image only where the catalog's own image of that target comes
+    /// from. Mirrors the Linux app's `launch.cell_in_namespace`.
+    public static func cell(_ cell: String, isIn image: String?) -> Bool {
+        guard let image else { return false }
+        let parts = image.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count >= 3, !parts[0].isEmpty, !parts[1].isEmpty else { return false }
+        return cell.hasPrefix("\(parts[0])/\(parts[1])/")
     }
 
     /// The optional `cell` and `digest` of a build link ("" when absent).
@@ -328,9 +427,7 @@ public enum LaunchLink {
         let digests = (parts.queryItems ?? []).filter { $0.name == "digest" }.compactMap(\.value)
         guard cells.count <= 1, digests.count <= 1 else { throw Failure.invalidCell }
         let cell = cells.first ?? "", digest = digests.first ?? ""
-        if cell.contains(where: \.isWhitespace) || cell.contains("?") || cell.contains("#") || cell.count > 1024 {
-            throw Failure.invalidCell
-        }
+        if !cell.isEmpty, !isCellReference(cell) { throw Failure.invalidCell }
         if !digest.isEmpty {
             guard digest.hasPrefix("sha256:"),
                   digest.count == 7 + 64,

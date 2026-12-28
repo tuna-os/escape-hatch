@@ -20,8 +20,13 @@
 # rw and dirty. fisherman's leftover target lives at /mnt/fisherman-target,
 # outside /mnt/ntfs, so nothing in the teardown ever unmounted it.
 #
-# These tests run the REAL teardown block from deploy.sh against a fake
-# /proc/mounts and record what it does.
+# These tests run the REAL teardown block and the REAL cleanup() of deploy.sh
+# against a fake /proc/mounts and record what they do.
+
+ntfs_helpers() {
+    sed -n -e '/^unmount_source()/,/^}/p' -e '/^unmount_ntfs()/,/^}/p' \
+        -e '/^report_ntfs_holders()/,/^}/p' "$DEPLOY"
+}
 
 setup() {
     REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/../.." && pwd)"
@@ -31,12 +36,23 @@ setup() {
     export CALLS="$WORK/calls" MOUNTS="$WORK/mounts" LOOPS="$WORK/loops"
     : > "$CALLS"
 
-    # The block between the first sync of the NTFS teardown and the reboot.
-    awk '/^# Robustly unmount the host NTFS/ {on=1}
-         on && /^sleep 3$/ {exit}
-         on {print}' "$DEPLOY" \
-        | sed "s#/proc/mounts#$MOUNTS#g" > "$WORK/teardown.sh"
-    [ -s "$WORK/teardown.sh" ]
+    export SYS="$WORK/sys"
+    mkdir -p "$SYS"
+    # The helpers, with the block between the start of the NTFS teardown and
+    # the reboot, or with the EXIT trap that a failed deploy runs.
+    {
+        ntfs_helpers
+        awk '/^# Robustly unmount the host NTFS/ {on=1}
+             on && /^sleep 3$/ {exit}
+             on {print}' "$DEPLOY"
+    } | sed "s#/proc/mounts#$MOUNTS#g; s#/sys/class/block#$SYS#g" > "$WORK/teardown.sh"
+    grep -q '^# Robustly unmount' "$WORK/teardown.sh"
+    {
+        ntfs_helpers
+        sed -n '/^cleanup()/,/^}/p' "$DEPLOY"
+    } | sed "s#/proc/mounts#$MOUNTS#g; s#/sys/class/block#$SYS#g; s#/mnt/ntfs/wootc/logs#$WORK/logs#g" \
+        > "$WORK/cleanup.sh"
+    grep -q '^cleanup()' "$WORK/cleanup.sh"
 
     mkdir -p "$WORK/bin"
     # Stubs record each call. A loop is "busy" while any mount in $MOUNTS is
@@ -51,6 +67,12 @@ for a in "$@"; do case "$a" in -R|-Rl|-lR) recursive=true ;; esac; done
 if [ "$target" = /mnt/ntfs ]; then
     # Busy while a loop backed by a /mnt/ntfs file is still attached.
     grep -q '/mnt/ntfs/' "$LOOPS" 2>/dev/null && exit 32
+    # Busy once more while a stopped writer still has its file open.
+    [ -e "$LOOPS.writer" ] && { rm -f "$LOOPS.writer"; exit 32; }
+fi
+# A mount with another mount below it is busy without -R.
+if ! $recursive && awk -v t="$target" 'index($2, t "/") == 1 {f=1} END {exit !f}' "$MOUNTS"; then
+    exit 32
 fi
 if $recursive; then
     awk -v t="$target" '$2 != t && index($2, t "/") != 1' "$MOUNTS" > "$MOUNTS.new"
@@ -69,10 +91,29 @@ case "$1" in
         if awk -v lp="$lp" '$1 == lp || index($1, lp "p") == 1 {f=1} END {exit !f}' "$MOUNTS"; then
             exit 0   # busy: autoclear only, still attached
         fi
+        # A mapping on the loop or on a partition of it holds it too.
+        for h in "$SYS/${lp##*/}"/holders/* "$SYS/${lp##*/}"p*/holders/*; do
+            [ -e "$h" ] && exit 0
+        done
         awk -v lp="$lp" '$1 != lp' "$LOOPS" > "$LOOPS.new"; mv "$LOOPS.new" "$LOOPS"
         ;;
 esac
 EOF
+    cat > "$WORK/bin/cryptsetup" <<'EOF'
+#!/bin/bash
+echo "cryptsetup $*" >> "$CALLS"
+[ "$1" = close ] || exit 1
+awk -v d="/dev/mapper/$2" '$1 == d {f=1} END {exit !f}' "$MOUNTS" && exit 5
+for h in "$SYS"/*/holders/dm-*; do
+    [ "$(cat "$h/dm/name" 2>/dev/null)" = "$2" ] && rm -rf "$h"
+done
+exit 0
+EOF
+    cat > "$WORK/bin/mountpoint" <<'EOF'
+#!/bin/bash
+awk -v t="$2" '$2 == t {f=1} END {exit !f}' "$MOUNTS"
+EOF
+    printf '#!/bin/sh\necho journal\n' > "$WORK/bin/journalctl"
     printf '#!/bin/sh\nexit 0\n' > "$WORK/bin/sync"
     printf '#!/bin/sh\nexit 0\n' > "$WORK/bin/sleep"
     chmod +x "$WORK/bin/"*
@@ -88,6 +129,105 @@ run_teardown() {
         . "$1"
         echo "ntfs_umounted=$_ntfs_umounted"
     ' _ "$WORK/teardown.sh"
+}
+
+# failed_deploy [VAR=value...]: the EXIT trap of a deploy that failed with
+# these variables of deploy.sh set.
+failed_deploy() {
+    PATH="$WORK/bin:$PATH" bash -c '
+        set -Eeuo pipefail
+        err() { printf "%s\n" "$*" >&2; }
+        wootc_diagnostic_finish() { :; }; write_ntfs_state() { :; }; splash_stop() { :; }
+        SPLASH_TTY=/dev/null PERSIST_LOG="" JOURNAL_STREAM_PID="" HEARTBEAT_PID=""
+        VERIFY_CRYPT="" VERIFY_LOOP="" SCRATCH_LOOP="" LOOP_DEV=""
+        . "$1"; shift
+        for v in "$@"; do declare "$v"; done
+        trap cleanup EXIT
+        exit 1
+    ' _ "$WORK/cleanup.sh" "$@"
+}
+
+# The Windows volume came off, and not by a lazy detach.
+volume_released() {
+    if grep -q ' /mnt/ntfs ' "$MOUNTS" || grep -q '^umount -l /mnt/ntfs$' "$CALLS"; then
+        cat "$CALLS" "$MOUNTS" "$LOOPS"
+        return 1
+    fi
+}
+
+@test "a failure with the scratch attached unmounts the Windows volume" {
+    echo '/dev/loop0 /mnt/ntfs/wootc/cache/deployer-scratch.img' > "$LOOPS"
+    # podman leaves a bind mount and an overlay below its storage.
+    cat > "$MOUNTS" <<'EOF'
+/dev/sda3 /mnt/ntfs ntfs3 rw 0 0
+/dev/loop0 /var/fisherman-tmp ext4 rw 0 0
+/dev/loop0 /var/lib/containers ext4 rw 0 0
+/dev/loop0 /var/lib/containers/storage/overlay ext4 rw 0 0
+overlay /var/lib/containers/storage/overlay/x/merged overlay rw 0 0
+/dev/loop0 /var/tmp ext4 rw 0 0
+EOF
+    run failed_deploy SCRATCH_LOOP=/dev/loop0
+    [ "$status" -eq 1 ]
+    volume_released
+    [[ "$output" != *"still busy"* ]]
+}
+
+@test "a failure in fisherman unmounts the Windows volume, also with LUKS" {
+    cat > "$LOOPS" <<'EOF'
+/dev/loop0 /mnt/ntfs/wootc/cache/deployer-scratch.img
+/dev/loop1 /mnt/ntfs/wootc/disks/root.disk
+EOF
+    cat > "$MOUNTS" <<'EOF'
+/dev/sda3 /mnt/ntfs ntfs3 rw 0 0
+/dev/loop0 /var/fisherman-tmp ext4 rw 0 0
+/dev/mapper/target-root /mnt/fisherman-target xfs rw 0 0
+/dev/loop1p2 /mnt/fisherman-target/boot ext4 rw 0 0
+EOF
+    mkdir -p "$SYS/loop1p3/holders/dm-0/dm"
+    echo target-root > "$SYS/loop1p3/holders/dm-0/dm/name"
+    run failed_deploy SCRATCH_LOOP=/dev/loop0 LOOP_DEV=/dev/loop1
+    [ "$status" -eq 1 ]
+    volume_released
+}
+
+@test "a failure in verification unmounts the Windows volume, also with LUKS" {
+    cat > "$LOOPS" <<'EOF'
+/dev/loop0 /mnt/ntfs/wootc/cache/deployer-scratch.img
+/dev/loop1 /mnt/ntfs/wootc/disks/root.disk
+EOF
+    cat > "$MOUNTS" <<'EOF'
+/dev/sda3 /mnt/ntfs ntfs3 rw 0 0
+/dev/loop0 /var/fisherman-tmp ext4 rw 0 0
+/dev/mapper/wootc-verify-root /mnt/verify xfs rw 0 0
+/dev/loop1p2 /mnt/verify/boot ext4 rw 0 0
+/dev/loop1p1 /mnt/esp vfat rw 0 0
+EOF
+    mkdir -p "$SYS/loop1p3/holders/dm-0/dm"
+    echo wootc-verify-root > "$SYS/loop1p3/holders/dm-0/dm/name"
+    run failed_deploy SCRATCH_LOOP=/dev/loop0 VERIFY_LOOP=/dev/loop1 VERIFY_CRYPT=wootc-verify-root
+    [ "$status" -eq 1 ]
+    volume_released
+}
+
+@test "a failure retries the unmount while the stopped journal stream lets go" {
+    : > "$LOOPS"
+    : > "$LOOPS.writer"
+    echo '/dev/sda3 /mnt/ntfs ntfs3 rw 0 0' > "$MOUNTS"
+    run failed_deploy
+    [ "$status" -eq 1 ]
+    volume_released
+}
+
+@test "a failure that cannot unmount the Windows volume names the holder" {
+    echo '/dev/loop5 /mnt/ntfs/wootc/disks/root.disk' > "$LOOPS"
+    echo '/dev/sda3 /mnt/ntfs ntfs3 rw 0 0' > "$MOUNTS"
+    mkdir -p "$SYS/loop5/holders/md0"
+    run failed_deploy
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"[WARN]"* ]]
+    [[ "$output" == *"holder: loop /dev/loop5 /mnt/ntfs/wootc/disks/root.disk"* ]]
+    # A lazy detach would hide the mount from the debug shell.
+    ! grep -q '^umount -l /mnt/ntfs$' "$CALLS"
 }
 
 @test "teardown block was extracted and is valid bash" {

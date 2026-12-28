@@ -146,7 +146,7 @@ mod tests {
             "Bazzite",
             "Aurora",
             "Bluefin",
-            "Dakota",
+            "Bluefin Classic",
             "Utah",
             "Skipjack",
             "Marlin",
@@ -161,6 +161,8 @@ mod tests {
         ] {
             assert!(rows.iter().any(|r| r.label.starts_with(name)), "{name}");
         }
+        let dakota = rows.iter().find(|r| r.label == "Bluefin").unwrap();
+        assert_eq!(dakota.image, "ghcr.io/projectbluefin/dakota:stable");
         let utah = rows.iter().find(|r| r.label.starts_with("Utah")).unwrap();
         assert!(utah.published);
         assert_eq!(utah.image, "ghcr.io/projectbluefin/utah:testing");

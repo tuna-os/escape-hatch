@@ -9,9 +9,10 @@
 # BitLocker recovery key file found" and every unconverted folder vanished.
 #
 # The contract these tests pin:
-#   - the deployer moves the key from NTFS into the installed root
-#     (/etc/wootc/bitlocker-key, 0600) and shreds the NTFS copy only after the
-#     move is verified;
+#   - the deployer copies the key from NTFS into the installed root
+#     (/etc/wootc/bitlocker-key, 0600) and shreds the NTFS copy only at the
+#     end of a finished deploy, and only if this run verified the copy: a
+#     retry after a failed deploy needs the NTFS key again (#683);
 #   - the bridge reads the /etc copy first, the NTFS copy only as a fallback
 #     for deployments made before the move;
 #   - shutdown never deletes the key;
@@ -55,7 +56,7 @@ key48=013574062458099132038016086790025795074679720885
 
 # ── deployer ────────────────────────────────────────────────────────────────
 
-@test "deployer moves the key into the installed root, 0600, then shreds the NTFS copy" {
+@test "deployer copies the key into the installed root, 0600, and leaves the NTFS copy for a retry" {
     log() { echo "LOG $*"; }; err() { echo "ERR $*"; }
     load_fn "$DEPLOY" persist_bitlocker_key
     mkdir -p "$T/ntfs/wootc/install" "$T/root"
@@ -65,11 +66,75 @@ key48=013574062458099132038016086790025795074679720885
     [ "$status" -eq 0 ]
     [ "$(cat "$T/root/etc/wootc/bitlocker-key")" = "$key48" ]
     [ "$(stat -c %a "$T/root/etc/wootc/bitlocker-key")" = 600 ]
-    [ ! -e "$T/ntfs/wootc/install/bitlocker-key.txt" ]
+    [ "$(cat "$T/ntfs/wootc/install/bitlocker-key.txt")" = "$key48" ]
     [ ! -e "$T/root/etc/wootc/bitlocker-key.partial" ]
 }
 
-@test "deployer keeps the NTFS copy when the move cannot be completed" {
+# deploy_tail <commands> — run the real key copy, then <commands> (stub
+# overrides, or a failure), then the real end of deploy.sh from the MOK step to
+# the reboot, under the real EXIT trap. Everything that touches the machine is
+# stubbed.
+deploy_tail() {
+    NTFS_KEY="$T/ntfs/wootc/install/bitlocker-key.txt"
+    mkdir -p "${NTFS_KEY%/*}" "$T/root"
+    printf '%s\n' "$key48" > "$NTFS_KEY"
+    { echo 'set -Eeuo pipefail; log() { echo "LOG $*"; }; err() { echo "ERR $*"; }; splash_set() { :; }'
+      printf 'T=%q; NTFS_KEY=%q; DEPLOY_ROOT=%q; SCRATCH_IMG=%q\n' "$T" "$NTFS_KEY" "$T/root" "$T/scratch.img"
+      cat <<'STUBS'
+VAULT_PATH=""; VAULT_FILE=""; SCRATCH_LOOP=""; MOK_QUEUED=0; WOOTC_OBSERVED=1; DISTRO_NAME=Linux; DEBUG=1
+JOURNAL_STREAM_PID=""; HEARTBEAT_PID=""; VERIFY_CRYPT=""; VERIFY_LOOP=""; LOOP_DEV=""
+phase() { :; }; queue_mok_enrollment() { :; }; rearm_bootnext() { :; }; splash_stop() { :; }
+sleep() { :; }; sync() { :; }; umount() { :; }; losetup() { :; }; report_ntfs_holders() { :; }
+unmount_ntfs() { if [ -e "$NTFS_KEY" ]; then echo "UNMOUNT with key"; else echo "UNMOUNT without key"; fi; }
+mountpoint() { [ "${*: -1}" = "$T/ntfs" ]; }; journalctl() { :; }; wootc_diagnostic_finish() { :; }
+write_ntfs_state() { echo "$1" > "$T/state"; }
+reboot() { echo REBOOT; exit 0; }
+STUBS
+      sed -n '/^cleanup() {/,/^trap cleanup EXIT/p' "$DEPLOY"
+      grep '^BITLOCKER_KEY_COPIED=' "$DEPLOY" || true
+      for f in persist_bitlocker_key shred_vault shred_bitlocker_key; do sed -n "/^$f() {/,/^}/p" "$DEPLOY"; done
+      sed -n '/^    _vault_ntfs=/,/^    persist_bitlocker_key /p' "$DEPLOY"
+      echo "$1"
+      sed -n '/^queue_mok_enrollment || true/,$p' "$DEPLOY"
+    } | sed "s#/mnt/ntfs#$T/ntfs#g" > "$T/tail.sh"
+    grep -q '^    persist_bitlocker_key ' "$T/tail.sh"
+    grep -q '^trap cleanup EXIT' "$T/tail.sh"
+    run bash "$T/tail.sh"
+}
+
+@test "a verification failure after the copy keeps the NTFS key for Try again" {
+    deploy_tail 'exit 1'
+    [ "$status" -ne 0 ]
+    [ "$(cat "$T/state")" = failed ]
+    [ "$(cat "$T/root/etc/wootc/bitlocker-key")" = "$key48" ]
+    [ "$(cat "$NTFS_KEY")" = "$key48" ]
+}
+
+@test "a finished deploy shreds the NTFS key before it unmounts the volume" {
+    deploy_tail ''
+    [ "$status" -eq 0 ]
+    [ "$(cat "$T/root/etc/wootc/bitlocker-key")" = "$key48" ]
+    [ ! -e "$NTFS_KEY" ]
+    [[ "$output" == *"UNMOUNT without key"*REBOOT* ]]
+}
+
+@test "a finished deploy whose key copy failed keeps the NTFS key for the bridge" {
+    mkdir -p "$T/root/etc"
+    : > "$T/root/etc/wootc"   # a file where the directory must go
+    deploy_tail ''
+    [ "$status" -eq 0 ]
+    [ "$(cat "$NTFS_KEY")" = "$key48" ]
+    [[ "$output" == *"UNMOUNT with key"*REBOOT* ]]
+}
+
+@test "a failed shred of the NTFS key is a warning, not a failed deploy" {
+    deploy_tail 'shred() { return 1; }; rm() { case "$*" in *bitlocker-key.txt*) return 1 ;; esac; command rm "$@"; }'
+    [ "$status" -eq 0 ]
+    [ -e "$NTFS_KEY" ]
+    [[ "$output" == *"ERR"*"[WARN]"*REBOOT* ]]
+}
+
+@test "deployer keeps the NTFS copy when the copy cannot be completed" {
     log() { echo "LOG $*"; }; err() { echo "ERR $*"; }
     load_fn "$DEPLOY" persist_bitlocker_key
     mkdir -p "$T/ntfs" "$T/root/etc"
@@ -103,15 +168,15 @@ key48=013574062458099132038016086790025795074679720885
     sed -n "${call}p" "$DEPLOY" | grep -q '"\$DEPLOY_ROOT" || true$'
 }
 
-@test "the key move uses only binaries the deployer initramfs ships" {
+@test "the key copy and shred use only binaries the deployer initramfs ships" {
     # module-setup.sh's inst_multiple has no cmp, id or dirname; a missing
     # binary under set -e kills the deploy (run 20260723T1331 was dirname).
     local body
-    body=$(sed -n '/^persist_bitlocker_key() {/,/^}/p' "$DEPLOY" | grep -v '^[[:space:]]*#')
-    [ -n "$body" ]
+    body=$(sed -n '/^persist_bitlocker_key() {/,/^}/p;/^shred_bitlocker_key() {/,/^}/p' "$DEPLOY" | grep -v '^[[:space:]]*#')
+    [[ "$body" == *"persist_bitlocker_key() {"*"shred_bitlocker_key() {"* ]]
     run grep -nwE 'cmp|id|dirname' <<< "$body"
     [ "$status" -ne 0 ]
-    for tool in install chown mv shred sync sha256sum; do
+    for tool in install chown mv rm shred sync sha256sum; do
         grep -qw "$tool" "$REPO_ROOT/payload/deployer/module-setup.sh"
     done
 }

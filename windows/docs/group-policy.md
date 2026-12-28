@@ -28,7 +28,7 @@ The engine takes the key from the brand in its own binary.
 |---|---|---|
 | `DisableMigrate` | `REG_DWORD` 1 | The app shows "Move this computer" as "Turned off by your organization." The engine refuses every install with `policy-migrate-disabled`. |
 | `DisableWriteMedia` | `REG_DWORD` 1 | The app shows "Write a USB installer" as "Turned off by your organization." It also refuses `tunaos-media-writer://` links. |
-| `AllowedImages` | subkey with `REG_SZ` values | Each value is a catalog ID or an exact image reference. The value names do not matter. The app offers only the matching images and hides the custom image field. It also refuses `tunaos-media-writer://build?bootables=` links. The engine refuses other images with `policy-image-not-allowed`. If no value has the right type, the engine offers no image. |
+| `AllowedImages` | subkey with `REG_SZ` values | Each value is a catalog ID or an exact image reference. The value names do not matter. The app offers only the matching images and hides the custom image field. It also refuses `tunaos-media-writer://build?bootables=` and `?system=` links. The engine refuses other images with `policy-image-not-allowed`. If no value has the right type, the engine offers no image. |
 | `DefaultImage` | `REG_SZ` | The app selects this catalog ID first. It ignores an image that it does not offer. |
 | `DiskSizeGB` | `REG_DWORD` 20 to 2048 | The app hides the disk size control. The engine uses this size and refuses other sizes with `policy-disk-size`. |
 | `ManagedInstall` | subkey | The settings for `install --managed`. See the next table. |
@@ -39,7 +39,7 @@ Values in the `ManagedInstall` subkey:
 |---|---|---|
 | `Enabled` | `REG_DWORD` 1 | Lets `install --managed` run. |
 | `Image` | `REG_SZ` | A catalog ID or an exact image reference. It must pass `AllowedImages`. |
-| `Username` | `REG_SZ` | The first Linux user name. |
+| `Username` | `REG_SZ` | The first Linux user name: up to 32 lowercase letters, digits, `-` or `_`, starting with a letter or `_`. The engine refuses `root`, `nobody`, `daemon`, `bin` and `sys` with `policy-managed-username-invalid`. |
 | `Hostname` | `REG_SZ` | The Linux host name. Leave it empty to use the brand default. |
 | `PasswordFile` | `REG_SZ` | The full path of a file with the first password on its first line. |
 | `RebootPolicy` | `REG_SZ` | `defer` (the default) arms the move for the next restart. `now` restarts at once. |
@@ -131,7 +131,10 @@ Progress lines go to standard error when you use `--json`.
 
 The older command, `install --image … --username … --password …`, still works.
 It also obeys `DisableMigrate`, `AllowedImages` and `DiskSizeGB`.
-To install a custom image that your GitHub repository signed, add `--signed-by owner/name`.
+To install a custom image signed by your GitHub repository, use
+`--signed-by owner/name[@branch]` for a keyless signature or
+`--signed-by-key owner/name@branch:path --key-sha256 HEX` for a pinned cosign key.
+Without these flags, an image that is not in the catalog and that `AllowedImages` does not allow must have the signature of the GitHub repository with its own name.
 See [Custom images on Windows](custom-images.md).
 
 ## Exit codes

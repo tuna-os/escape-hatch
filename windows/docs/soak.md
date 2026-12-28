@@ -41,7 +41,8 @@ The two classes are `qga-channel-lost` and `serial-feed-lost`. Such a red
   `"42:1": {"issue": 501, "infraClass": "qga-channel-lost"}`.
   The ledger then shows the class in the row.
 - The collector refuses other class names.
-- The automatic flake retry is a `workflow_dispatch` run. It cannot count.
+- The automatic retry is one rerun of the same run, after classification. See
+  [the rerun policy](../../docs/testing.md#reruns-of-the-windows-gui-e2e).
 - A green rerun try of the same scheduled run can count that day as
   day 1 of a new streak. It cannot erase the red.
 

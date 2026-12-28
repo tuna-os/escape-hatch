@@ -18,6 +18,9 @@ REQUIRED = {
     # Firmware that trusts no third-party CA (#322): the pass is a refusal in
     # words AND proof that nothing was written, never a completed install.
     'secure-boot-refusal': {'secure-boot-refused', 'secure-boot-untouched'},
+    # An image whose startup files do not fit on a 200 MiB ESP (#715,
+    # lib/small-esp-refusal.sh): the pass is a refusal too.
+    'small-esp-refusal': {'engine-install-package', 'small-esp-size', 'small-esp-refused', 'small-esp-unchanged'},
 }
 # native-shell-unelevated and native-engine-elevated: an unelevated native
 # run's integrity split (tests/e2e/lib/gui-native.sh).
@@ -31,18 +34,46 @@ REQUIRED = {
 # windows-removed-files and windows-removed-space: the stage 4 proof
 # (lib/remove-windows.sh, run-e2e.sh --remove-windows); windows-removal-notice
 # and windows-removal-notice-quiet: its login notice (#231).
-# msix-item-4, msix-item-5 and msix-item-7: items of the MSIX checklist
-# (windows/docs/msix.md) that a run with --msix-package proves (lib/msix.sh).
+# msix-item-4, msix-item-5, msix-item-7 and msix-item-8: items of the MSIX checklist
+# (windows/docs/msix.md) that a run with --msix-package proves (lib/msix.sh);
+# msix-item-8 also needs --msix-update.
+# msix-item-6 (run-e2e.sh --msix-usb-write): its USB write, on a virtual USB
+# disk; msix-item-6-boot: a second VM starts the installer from that disk.
+# migration-phase2-locale-handoff, -locale and -keyboard: the cell with
+# Windows-Style Mode off (WOOTC_E2E_WINDOWS_STYLE=off, lib/migration.sh).
 # standard-account-install: an install from a standard account with an
 # administrator's password at the UAC credential prompt
 # (lib/standard-user.sh, run-e2e.sh --standard-user).
+# standard-account-continue: the same run on an image that enrolls a key
+# (catalog mokEnroll): the logon reopen costs no password and Continue at most
+# one (#294).
+# engine-install-*: the engine's install command on a custom image
+# (lib/engine-install.sh, run-e2e.sh --engine-install, #212).
+# own-kernel-boot: the "(own kernel, experimental)" menu entry with Secure
+# Boot off (lib/own-kernel.sh, WOOTC_E2E_OWN_KERNEL=1, #717).
+# stage1-boot: Phase 2 through the small startup stage and back to Windows
+# (lib/stage1.sh, WOOTC_E2E_STAGE1=1, #715).
+# stage1-changed-file: the same run then changes one byte of the staged
+# initramfs, and the stage must stop.
+# luks-unlock-prompt and luks-root: an install with a disk passphrase asks for
+# it at boot and runs from a root on LUKS (lib/luks-passphrase.sh,
+# run-e2e.sh --luks-passphrase, #604).
 OPTIONAL = {'gui-install', 'native-shell', 'native-shell-unelevated', 'native-engine-elevated',
-            'user-data-second-boot', 'linux-room-made', 'linux-room-returned',
+            'user-data-second-boot', 'own-kernel-boot', 'stage1-boot', 'stage1-changed-file',
+            'linux-room-made', 'linux-room-returned',
             'linux-graduated', 'linux-graduated-windows-return', 'linux-native-boot', 'linux-room-kept',
             'linux-uninstall-kept',
+            'engine-install-package', 'engine-install-other-signer', 'engine-install-other-signer-unchanged',
+            'engine-install-unsigned', 'engine-install-unsigned-unchanged', 'engine-install-armed',
+            'engine-install-bundle', 'engine-install-require-bundle', 'engine-install-one-shot',
+            'engine-install-other-signer-refused-picture', 'engine-install-unsigned-refused-picture',
+            'engine-install-installed-picture', 'engine-install-first-linux-start-picture',
             'windows-removed', 'windows-removed-boot', 'windows-removed-files', 'windows-removed-space',
             'windows-removal-notice', 'windows-removal-notice-quiet', 'standard-account-install',
-            'msix-item-4', 'msix-item-5', 'msix-item-7'}
+            'standard-account-continue',
+            'luks-unlock-prompt', 'luks-root',
+            'msix-item-4', 'msix-item-5', 'msix-item-6', 'msix-item-6-boot', 'msix-item-7', 'msix-item-8',
+            'migration-phase2-locale-handoff', 'migration-phase2-locale', 'migration-phase2-keyboard'}
 DOMAINS = {'runner', 'infrastructure', 'product'}
 
 

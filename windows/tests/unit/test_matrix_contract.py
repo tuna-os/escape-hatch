@@ -24,6 +24,22 @@ def rows(text):
 
 
 class MatrixContract(unittest.TestCase):
+    def test_replace_windows_matrix_covers_other_image_and_btrfs(self):
+        matrix = rows((ROOT / "e2e/matrix.tsv").read_text(encoding="utf-8"))
+        scenarios = {row["name"]: row for row in matrix}
+        image_case = scenarios["replace-windows-fedora-gnome-win11pro"]
+        btrfs_case = scenarios["replace-windows-fedora-gnome-win11pro-btrfs"]
+        yellowfin = scenarios["el10-gnome-win11pro"]
+
+        self.assertNotEqual(image_case["image"], "ghcr.io/tuna-os/yellowfin:gnome")
+        self.assertEqual(yellowfin["tier"], "smoke")
+        self.assertEqual(yellowfin["image"], "ghcr.io/tuna-os/yellowfin:gnome")
+        self.assertIn("gui_install=on", image_case["options"])
+        self.assertIn("replace_windows=on", image_case["options"])
+        self.assertIn("gui_install=on", btrfs_case["options"])
+        self.assertIn("replace_windows=on", btrfs_case["options"])
+        self.assertIn("filesystem=btrfs", btrfs_case["options"])
+
     def test_repository_matrix_covers_green_catalog(self):
         result = contract.validate(
             contract.load(ROOT.parent / "app/data/images.json"),

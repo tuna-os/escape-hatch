@@ -119,6 +119,16 @@ E2E_RERUN="${E2E_RERUN:-0}"
 #   start, the key must be queued again, and the next restart must enroll it
 #   and start Dakota with Secure Boot on.
 E2E_MOK_MISS="${E2E_MOK_MISS:-0}"
+# E2E_APP_MOVE=1 (with E2E_APP_FLATPAK): the installed app starts the move,
+# from the link that a bootables.org button opens, instead of the command.
+E2E_APP_MOVE="${E2E_APP_MOVE:-0}"
+if [ "$E2E_APP_MOVE" = 1 ]; then
+    case "$E2E_MODE" in
+        package-install|composefs-migrate) ;;
+        *) echo "ERROR: E2E_APP_MOVE=1 needs E2E_MODE=package-install or composefs-migrate"; exit 1 ;;
+    esac
+    [ -n "${E2E_APP_FLATPAK:-}" ] || { echo "ERROR: E2E_APP_MOVE=1 needs E2E_APP_FLATPAK"; exit 1; }
+fi
 if [ "$E2E_MOK_MISS" = 1 ] && [ "$E2E_FIRMWARE" != secureboot ]; then
     echo "ERROR: E2E_MOK_MISS=1 needs E2E_FIRMWARE=secureboot"
     exit 1
@@ -247,24 +257,144 @@ serial_failure_lines() {
       | grep -E '\[FAILED\]|DEPEND\]'
 }
 
+# The machine started, but SSH refused the login or never answered, so nothing
+# inside it can be asked. Read the stopped VM's disk instead: sshd's own
+# reason, what sshd's StrictModes looks at, and whether the merged /etc holds
+# the accounts of the old system. Read-only, prints only, and never fails the
+# caller. An encrypted or LVM root is left alone.
+dump_unreachable_disk() {
+    step "=== reading the stopped VM's disk ==="
+    if [ -n "${QEMU_PID:-}" ]; then
+        sudo kill "$QEMU_PID" 2>/dev/null || true
+        wait "$QEMU_PID" 2>/dev/null || true
+        QEMU_PID=""
+    fi
+    local loop part mnt found=0
+    loop=$(sudo losetup --show -f -r -P disk.raw) || return 0
+    mnt=$(mktemp -d)
+    sudo udevadm settle 2>/dev/null || true
+    for part in "$loop"p*; do
+        case "$(sudo blkid -o value -s TYPE "$part" 2>/dev/null)" in
+            # The VM did not shut down, so the log must not be replayed.
+            btrfs) sudo mount -o ro,rescue=nologreplay "$part" "$mnt" 2>/dev/null || continue ;;
+            xfs) sudo mount -o ro,norecovery "$part" "$mnt" 2>/dev/null || continue ;;
+            ext4) sudo mount -o ro,noload "$part" "$mnt" 2>/dev/null || continue ;;
+            *) continue ;;
+        esac
+        if [ -d "$mnt/state/deploy" ] || [ -d "$mnt/ostree/deploy" ]; then
+            found=1
+            sudo bash -s "$mnt" <<'DISKDUMP' || true
+set +e
+shopt -s nullglob
+cd "$1" || exit 0
+for var in state/os/*/var ostree/deploy/*/var; do
+    echo "--- $var: root's home ---"
+    stat -c '%A %u:%g %n' "$var" "$var"/roothome "$var"/roothome/.ssh "$var"/roothome/.ssh/* 2>&1
+    if [ -d "$var/log/journal" ]; then
+        echo "--- $var: sshd in the last start ---"
+        journalctl -D "$var/log/journal" -b --no-pager -o short-monotonic -t sshd -t sshd-session -t sshd-auth 2>&1 | tail -20
+        echo "--- $var: errors in the last start ---"
+        journalctl -D "$var/log/journal" -b --no-pager -o short-monotonic -p err 2>&1 | tail -40
+        echo "--- $var: units that failed or were dropped in the last start ---"
+        journalctl -D "$var/log/journal" -b --no-pager -o short-monotonic _PID=1 2>&1 \
+            | grep -E 'Failed|failed|cycle|root\.mount|roothome' | tail -30
+    fi
+done
+for etc in state/deploy/*/etc ostree/deploy/*/deploy/*/etc; do
+    echo "--- $etc ---"
+    # The password field is dropped: only whether one is set matters here.
+    awk -F: '$1=="root"||$1=="realuser"{print $1": password "($2 ~ /^[!*]/ ? "locked" : $2=="" ? "empty" : "set")", changed "$3", expires "$8}' "$etc/shadow" 2>&1
+    grep -E '^(root|sshd|realuser):' "$etc/passwd" 2>&1
+    stat -c '%A %u:%g %n' "$etc" "$etc"/{passwd,shadow,machine-id,ssh,ssh/sshd_config,rebase-test} 2>&1
+    grep -hvE '^\s*(#|$)' "$etc"/ssh/sshd_config "$etc"/ssh/sshd_config.d/*.conf 2>&1
+done
+DISKDUMP
+        fi
+        sudo umount "$mnt" || true
+    done
+    [ "$found" = 1 ] || echo "no readable bootc root partition on disk.raw"
+    rmdir "$mnt" 2>/dev/null || true
+    sudo losetup -d "$loop" || true
+}
+
 # assert_system_healthy <label>: run tests/e2e-health.sh inside the VM. It
 # checks that the migrated system works, not only that data survived: boot
 # completed, no unexpected failed unit, D-Bus and logind answer, the display
 # manager runs, the target's declared accounts exist, and SELinux labels are
 # correct. Exits the run on any failure, unless the second argument is
-# "report": then it only prints, for a baseline of an unmigrated image.
+# "report": then it only prints, for a baseline of an unmigrated image, and
+# keeps the output and status for print_health_baseline.
 assert_system_healthy() {
     step "=== $1: system health ==="
-    local rc=0
-    # pipefail: rc is the remote script's status, not sed's.
+    local rc=0 copy=/dev/null
+    if [ "${2:-}" = "report" ]; then
+        HEALTH_REPORT=$(mktemp)
+        copy=$HEALTH_REPORT
+    fi
+    # pipefail: rc is the remote script's status, not tee's or sed's.
+    # Save the script first and run it with no stdin. With `bash -s`, ausearch
+    # read the rest of the script as its input, and the check ended early with
+    # status 0, whatever it had found.
     ssh $SSH_OPTS root@localhost \
-        "E2E_EXPECT_DM='$E2E_EXPECT_DM' E2E_ALLOWED_FAILED_UNITS='$E2E_ALLOWED_FAILED_UNITS' E2E_ALLOWED_MISLABELED='$E2E_ALLOWED_MISLABELED' bash -s" \
-        < "$(dirname "$0")/e2e-health.sh" 2>&1 | sed 's/^/[health] /' || rc=$?
+        "f=\$(mktemp) && cat > \"\$f\" && E2E_EXPECT_DM='$E2E_EXPECT_DM' E2E_ALLOWED_FAILED_UNITS='$E2E_ALLOWED_FAILED_UNITS' E2E_ALLOWED_MISLABELED='$E2E_ALLOWED_MISLABELED' bash \"\$f\" </dev/null" \
+        < "$(dirname "$0")/e2e-health.sh" 2>&1 | tee "$copy" | sed 's/^/[health] /' || rc=$?
+    if [ "${2:-}" = "report" ]; then HEALTH_REPORT_RC=$rc; fi
     if [ "$rc" != 0 ] && [ "${2:-}" = "report" ]; then
         echo "NOTE: baseline health findings above are reported, not asserted"
     elif [ "$rc" != 0 ]; then
         echo "FAIL: the migrated system is not healthy (see the [health] lines above)"
         exit 1
+    fi
+}
+
+# print_health_baseline: repeat the findings of the last "report" health check
+# in a few [baseline] lines, so that they show at the end of a long log. The
+# lines that decide a question come last: a reader may see only the end.
+# Report only: it never fails the run.
+print_health_baseline() {
+    local max_relabels=3 max_fails=10 max_dirs_length=300 max_fail_length=200
+    local home dirs label line
+    local -a relabels fails lsm
+    echo "[baseline] health findings of $BASE_IMAGE with no migration:"
+    label=$(sed -n 's/^  \(label of \/etc\/foomatic\/hashes\.d\/hashes\.new: .*\)/\1/p' "$HEALTH_REPORT")
+    # The facts about libstoragemgmt.service (#531), to compare with the
+    # [health] lines of a migrated system. e2e-health.sh has the same limits.
+    mapfile -t lsm < <(grep -a '^lsm: ' "$HEALTH_REPORT" | head -n 12 | cut -c1-200)
+    if [ "$HEALTH_REPORT_RC" = 0 ]; then
+        echo "[baseline] no findings"
+        [ "${#lsm[@]}" = 0 ] || printf '[baseline] %s\n' "${lsm[@]}"
+        [ -z "$label" ] || echo "[baseline] $label"
+        return 0
+    fi
+    mapfile -t relabels < <(sed -n 's/^ *\(Would relabel \/etc\/.* from .* to .*\)/\1/p' "$HEALTH_REPORT")
+    # Only the check's own lines start with FAIL:. Quoted journals are indented.
+    mapfile -t fails < <(grep -a '^FAIL:' "$HEALTH_REPORT")
+    if [ "${#relabels[@]}" -gt 0 ]; then
+        printf '[baseline] %s\n' "${relabels[@]:0:max_relabels}"
+    fi
+    if [ "${#relabels[@]}" -gt "$max_relabels" ]; then
+        echo "[baseline] $((${#relabels[@]} - max_relabels)) more relabel line(s) in the [health] lines above"
+    fi
+    home=$(grep -ac '^ *Would relabel /var/home' "$HEALTH_REPORT" || true)
+    if [ "$home" != 0 ]; then
+        echo "[baseline] $home relabel line(s) under /var/home not shown"
+    fi
+    dirs=$(sed -n 's/^  \(mislabeled \/etc directories: .*\)/\1/p' "$HEALTH_REPORT")
+    if [ "${#dirs}" -gt "$max_dirs_length" ]; then dirs="${dirs:0:max_dirs_length}..."; fi
+    [ -z "$dirs" ] || echo "[baseline] $dirs"
+    [ "${#lsm[@]}" = 0 ] || printf '[baseline] %s\n' "${lsm[@]}"
+    for line in "${fails[@]:0:max_fails}"; do
+        if [ "${#line}" -gt "$max_fail_length" ]; then line="${line:0:max_fail_length}..."; fi
+        echo "[baseline] $line"
+    done
+    if [ "${#fails[@]}" -gt "$max_fails" ]; then
+        echo "[baseline] $((${#fails[@]} - max_fails)) more FAIL line(s) in the [health] lines above"
+    fi
+    [ -z "$label" ] || echo "[baseline] $label"
+    # e2e-health.sh exits 1 after at least one FAIL line. Anything else means
+    # that it did not run to its end, for example because ssh broke.
+    if [ "$HEALTH_REPORT_RC" != 1 ] || [ "${#fails[@]}" = 0 ]; then
+        echo "[baseline] incomplete: the health check ended with status $HEALTH_REPORT_RC and ${#fails[@]} FAIL line(s)"
     fi
 }
 
@@ -455,19 +585,18 @@ wait_for_package_ssh() {
     return 1
 }
 
-# The installed app drives the way back (E2E_APP_FLATPAK): install the
-# Flatpak in the migrated system and run tests/app-way-back-driver.py on a
-# GTK Broadway display, as root (pkexec then needs no agent). Prints the
-# driver's output; the caller reads its RESULT line.
-app_way_back() {
-    local action="$1" display
-    case "$action" in probe) display=5 ;; go-back) display=6 ;; *) display=7 ;; esac
+# The installed app does the step (E2E_APP_FLATPAK): install the Flatpak and
+# run tests/app-way-back-driver.py on a GTK Broadway display, as root (pkexec
+# then needs no agent). Prints the driver's output; the caller reads its
+# RESULT line.
+app_drive() {
+    local action="$1" args="${2:-}" display
+    case "$action" in probe) display=5 ;; go-back) display=6 ;; move) display=8 ;; *) display=7 ;; esac
     if ! ssh $SSH_OPTS root@localhost "flatpak info org.tunaos.MediaWriter >/dev/null 2>&1"; then
         ssh $SSH_OPTS root@localhost "cat > /var/tmp/app.flatpak" < "$E2E_APP_FLATPAK"
-        ssh $SSH_OPTS root@localhost "cat > /var/tmp/app-way-back-driver.py" < tests/app-way-back-driver.py
         ssh $SSH_OPTS root@localhost \
             "flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo; flatpak install --system -y --noninteractive /var/tmp/app.flatpak" 2>&1 \
-            | tail -5 | sed 's/^/  [app] /'
+            | tail -5
     fi
     ssh $SSH_OPTS root@localhost "cat > /var/tmp/app-way-back-driver.py" < tests/app-way-back-driver.py
     ssh $SSH_OPTS root@localhost 'set -u
@@ -484,11 +613,20 @@ app_way_back() {
             broadway=\$!
             sleep 3
             flatpak run --filesystem=/var/tmp --env=GDK_BACKEND=broadway --env=BROADWAY_DISPLAY=:'"$display"' \
-                --command=python3 org.tunaos.MediaWriter /var/tmp/app-way-back-driver.py '"$action"' --out /var/tmp/app-shots
+                --command=python3 org.tunaos.MediaWriter /var/tmp/app-way-back-driver.py '"$action $args"' --out /var/tmp/app-shots
             status=\$?
             kill \$broadway 2>/dev/null
             exit \$status"' \
-        2>&1 | grep -v -E '^(Gdk|Gtk|dbus-daemon)' | sed 's/^/  [app] /' || true
+        2>&1 | grep --line-buffered -v -E '^(Gdk|Gtk|dbus-daemon)' || true
+}
+
+app_way_back() {
+    app_drive "$1" | sed 's/^/  [app] /'
+}
+
+fetch_app_shots() {
+    mkdir -p app-shots
+    ssh $SSH_OPTS root@localhost "tar -C /var/tmp/app-shots -cf - ." | tar -xf - -C app-shots || true
 }
 
 assert_package_install() {
@@ -610,8 +748,7 @@ assert_package_install() {
             APP_OUT=$(app_way_back remove)
             echo "$APP_OUT"
             echo "$APP_OUT" | grep -q "RESULT ok" || soft_fail "the app's Remove row did not remove the previous system"
-            mkdir -p app-shots
-            ssh $SSH_OPTS root@localhost "tar -C /var/tmp/app-shots -cf - ." | tar -xf - -C app-shots || true
+            fetch_app_shots
         else
             ssh $SSH_OPTS root@localhost "/var/tmp/bootc-rebase commit --apply --yes" \
                 | sed 's/^/  [commit] /' \
@@ -659,8 +796,7 @@ assert_package_install() {
             APP_OUT=$(app_way_back probe)
             echo "$APP_OUT"
             echo "$APP_OUT" | grep -q "RESULT ok" || soft_fail "the app on the switched system offers no way back"
-            mkdir -p app-shots
-            ssh $SSH_OPTS root@localhost "tar -C /var/tmp/app-shots -cf - ." | tar -xf - -C app-shots || true
+            fetch_app_shots
             APP_OUT=$(app_way_back go-back)
             echo "$APP_OUT"
             echo "$APP_OUT" | grep -q "go-back started" || soft_fail "the app's Go back row did not start the way back"
@@ -1042,7 +1178,7 @@ cleanup() {
     exec 9>&- 2>/dev/null || true
     rm -f /tmp/e2e-qemu-stdin 2>/dev/null || true
     rm -f ./test_key ./test_key.pub
-    rm -f "${PACKAGE_CLOUD_INIT_ISO:-}" 2>/dev/null || true
+    rm -f "${PACKAGE_CLOUD_INIT_ISO:-}" "${HEALTH_REPORT:-}" 2>/dev/null || true
 }
 trap cleanup EXIT
 
@@ -1950,6 +2086,7 @@ reboot_vm_and_wait() {
     done
     echo "FAIL: SSH did not answer after the $label (attempt $attempt)"
     tail -100 qemu.log
+    dump_unreachable_disk
     exit 1
 }
 
@@ -2158,6 +2295,7 @@ if [ "$E2E_MODE" = "ostree-rebase-plan" ]; then
         echo "FAIL: expected 'Route: ostree -> ostree via OstreeDeploy' in plan output"
         exit 1
     fi
+    print_health_baseline
     step "=== ostree-rebase-plan PASSED ==="
     exit 0
 fi
@@ -2573,11 +2711,19 @@ CROSSFIX
         REMAP_SPEC=$(echo "$GATE_OUT" | sed -nE \
             's/^[[:space:]]*([^[:space:]]+)[[:space:]]+(uid|gid)[[:space:]]+([0-9]+)[[:space:]]+->[[:space:]]+([0-9]+)$/\1 \2 \3 \4/p' \
             | head -1)
-        if [ -z "$REMAP_SPEC" ]; then
+        if [ -z "$REMAP_SPEC" ] && [ "${E2E_DE_MIGRATE:-0}" = "1" ]; then
+            # Bluefin and Aurora can agree on every system account. This cell
+            # is about the desktop, so go on; the cells without --de-migrate
+            # still have to find an account and prove the remap.
+            echo "NOTE: no divergent system account; the remap is NOT exercised here."
+            CROSS_BASE_EXECUTED=0
+        elif [ -z "$REMAP_SPEC" ]; then
             echo "FAIL: cross-base pair has no divergent system account to seed."
             echo "      The remap apply path would remain untested."
             exit 1
         fi
+    fi
+    if [ "${CROSS_BASE_EXECUTED:-0}" = "1" ]; then
         read -r REMAP_NAME REMAP_KIND REMAP_OLD REMAP_NEW <<<"$REMAP_SPEC"
         step "=== ostree-rebase: seeding remap + /etc conflict fixtures (#187) ==="
         ssh $SSH_OPTS root@localhost \
@@ -3202,7 +3348,9 @@ echo "OK: /etc + /var preserved, rollback deployment present"
 # survives even when old==cur locally). A divergent system-user set between
 # source and target images (different DE spins, different dbus stack) could
 # in principle drop an account the merge doesn't know is load-bearing, which
-# manifests as dbus/logind failing to start post-reboot. Assert the bus
+# manifests as dbus/logind failing to start post-reboot. When both images have
+# one OS lineage, bootc-rebase now adds the missing accounts to the staged /etc
+# after finalization (#531); it does not touch the live /etc. Assert the bus
 # actually works rather than just checking the deployment staged/booted.
 if systemctl is-active --quiet dbus.service || systemctl is-active --quiet dbus-broker.service; then
     echo "OK: system dbus is active."
@@ -3518,6 +3666,7 @@ REVSSH
         echo "ERROR: SSH did not answer within $((SECONDS - WAIT_START))s after the composefs -> ostree re-base reboot (after $MAX_ATTEMPTS attempts)."
         serial_failure_lines | tail -40 || true
         tail -120 qemu.log
+        dump_unreachable_disk
         exit 1
     fi
     assert_boot_id_changed "$PRE_OSTREE_INSTALL_BOOT_ID" "composefs-to-ostree reboot"
@@ -3681,6 +3830,7 @@ COMMITCHECK
         echo "ERROR: SSH did not answer within $((SECONDS - WAIT_START))s after the bootc-rebase commit reboot (after $MAX_ATTEMPTS attempts)."
         serial_failure_lines | tail -40 || true
         tail -120 qemu.log
+        dump_unreachable_disk
         exit 1
     fi
     assert_boot_id_changed "$PRE_OSTREE_COMMIT_BOOT_ID" "bootc-rebase commit reboot"
@@ -3908,6 +4058,7 @@ SWAPSSH
         echo "ERROR: SSH did not answer within $((SECONDS - WAIT_START))s after the image-swap reboot (after $MAX_ATTEMPTS attempts)."
         serial_failure_lines | tail -40 || true
         tail -120 qemu.log
+        dump_unreachable_disk
         exit 1
     fi
     assert_boot_id_changed "$PRE_IMAGE_SWAP_BOOT_ID" "image-swap reboot"
@@ -4290,6 +4441,19 @@ else
     MIGRATE_CMD="/var/tmp/bootc-migrate --debug-boot --target-image $VM_TARGET_IMAGE --force --skip-import"
 fi
 
+# Phase 2 refuses an image that no trusted signer signed (#485). TunaOS and
+# the two Dakota repositories have accepted signers (REPOSITORY_SIGNERS in
+# image_signature.rs), so they always take the strict check that users get
+# (#656). If it refuses one, users are refused too: do not opt out to hide it.
+# For any other third-party image, opt out on the guest command, as a user
+# would. This script decides from the target, so no caller has to export
+# anything.
+case "$VM_TARGET_IMAGE" in
+    ghcr.io/tuna-os/*) ;;
+    ghcr.io/projectbluefin/dakota[:@]* | ghcr.io/projectbluefin/dakota-nvidia[:@]*) ;;
+    *) MIGRATE_CMD="BOOTC_MIGRATE_ALLOW_UNSIGNED=1 $MIGRATE_CMD" ;;
+esac
+
 # #256: the gate must REFUSE a cross-family target without an explicit
 # opt-in — and --force is deliberately not one (it waives warnings; this
 # selects a policy). The early gate refuses when the registry scan can see
@@ -4379,15 +4543,31 @@ for phase in $E2E_POWER_LOSS; do
     echo "OK: the power cut at Phase $phase left Bluefin booting."
 done
 
+if [ "$E2E_APP_MOVE" = 1 ] && [ "$IS_PACKAGE_INSTALL" = true ]; then
+    # What a desktop already has and a cloud image lacks.
+    step "=== installing what the app needs on a cloud image ==="
+    ssh $SSH_OPTS root@localhost "if command -v dnf >/dev/null; then dnf -y install flatpak polkit dbus-daemon; else DEBIAN_FRONTEND=noninteractive apt-get install -y flatpak pkexec polkitd dbus; fi" 2>&1 \
+        | tail -5 | sed 's/^/  [app] /'
+fi
+
 MIGRATE_START=$SECONDS
 {
     # errexit would end this subshell on a failed migration before the rc
     # is written, and the refusal cells (#167) need that rc.
     set +e
-    ssh $SSH_OPTS root@localhost "$MIGRATE_CMD" 2>&1 \
-      | tee /tmp/e2e-migrate.log \
-      | awk '{ print "[migrate] " $0; fflush() }'
-    echo "MIGRATE_RC=${PIPESTATUS[0]}" > /tmp/e2e-migrate.rc
+    if [ "$E2E_APP_MOVE" = 1 ]; then
+        app_drive move "--image $VM_TARGET_IMAGE" \
+          | tee /tmp/e2e-migrate.log \
+          | awk '{ print "[migrate] " $0; fflush() }'
+        fetch_app_shots
+        grep -q '^RESULT ok' /tmp/e2e-migrate.log
+        echo "MIGRATE_RC=$?" > /tmp/e2e-migrate.rc
+    else
+        ssh $SSH_OPTS root@localhost "$MIGRATE_CMD" 2>&1 \
+          | tee /tmp/e2e-migrate.log \
+          | awk '{ print "[migrate] " $0; fflush() }'
+        echo "MIGRATE_RC=${PIPESTATUS[0]}" > /tmp/e2e-migrate.rc
+    fi
 } &
 MIGRATE_BG=$!
 heartbeat "$MIGRATE_BG" 20 "migration in progress" &
@@ -4658,19 +4838,22 @@ REPAIR_SABOTAGE
 # route, the new system has its own copy of the binary for `rollback`, and
 # the boot entry has the diagnostics that --debug-boot asked for.
 step "=== staged state before reboot: status, rollback copy, boot diagnostics ==="
-ssh $SSH_OPTS root@localhost bash <<'STAGED_CHECK'
+# The app never asks for boot diagnostics.
+ssh $SSH_OPTS root@localhost "E2E_APP_MOVE=$E2E_APP_MOVE bash -s" <<'STAGED_CHECK'
 set -e
 STATUS=$(/var/tmp/bootc-migrate status)
 echo "$STATUS" | sed 's/^/[status] /'
 echo "$STATUS" | grep -qF "ostree -> composefs via CoreMigration" || { echo "FAIL: status does not name the staged migration"; exit 1; }
+# The copy keeps the name of the program that ran the move.
+BIN=bootc-migrate; [ "$E2E_APP_MOVE" != 1 ] || BIN=bootc-rebase
 for V in /sysroot/state/os/default/var /var; do
-    [ -x "$V/lib/bootc-migrate/bin/bootc-migrate" ] && break
+    [ -x "$V/lib/bootc-migrate/bin/$BIN" ] && break
 done
-"$V/lib/bootc-migrate/bin/bootc-migrate" --version || { echo "FAIL: no rollback copy of bootc-migrate under $V/lib/bootc-migrate/bin"; exit 1; }
+"$V/lib/bootc-migrate/bin/$BIN" --help >/dev/null || { echo "FAIL: no rollback copy of $BIN under $V/lib/bootc-migrate/bin"; exit 1; }
 ENTRY=$(grep -l composefs= /boot/loader/entries/*.conf /boot/efi/loader/entries/*.conf /run/bootc-migrate/esp-migration/loader/entries/*.conf 2>/dev/null | head -n1 || true)
 if [ -n "$ENTRY" ]; then
     grep -E '^options' "$ENTRY"
-    grep -E '^options' "$ENTRY" | grep -qw 'systemd.show_status=1' || { echo "FAIL: --debug-boot did not reach $ENTRY"; exit 1; }
+    [ "$E2E_APP_MOVE" = 1 ] || grep -E '^options' "$ENTRY" | grep -qw 'systemd.show_status=1' || { echo "FAIL: --debug-boot did not reach $ENTRY"; exit 1; }
 else
     echo "NOTE: composefs BLS entry not readable from here; boot diagnostics not checked"
 fi
@@ -4797,6 +4980,7 @@ if [ $ATTEMPT -gt $MAX_ATTEMPTS ]; then
     echo ""
     echo "--- Last 150 lines of full QEMU log ---"
     tail -150 qemu.log
+    dump_unreachable_disk
     exit 1
 fi
 assert_boot_id_changed "$PRE_MIGRATION_BOOT_ID" "migration reboot"
@@ -4902,7 +5086,7 @@ if [ ! -e "$STATE/e2e-repair-var-in-place" ]; then
 fi
 journalctl -b -u bootc-migrate-repair-firstboot.service --no-pager | grep -q "File check after the system migration" || {
     echo "FAIL: the repair showed no progress"; exit 1; }
-test -x /var/lib/bootc-migrate/bin/bootc-migrate || { echo "FAIL: no rollback copy at /var/lib/bootc-migrate/bin/bootc-migrate"; exit 1; }
+test -x /var/lib/bootc-migrate/bin/bootc-migrate || test -x /var/lib/bootc-migrate/bin/bootc-rebase || { echo "FAIL: no rollback copy in /var/lib/bootc-migrate/bin"; exit 1; }
 echo "OK: canary owner and mtime are as recorded after the first-boot repair."
 REPAIR_ASSERT
 

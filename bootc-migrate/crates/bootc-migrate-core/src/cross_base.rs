@@ -9,7 +9,7 @@
 use anyhow::{Context, Result, bail};
 use std::path::{Path, PathBuf};
 
-use crate::{etc_conflict, registry, remap, scan};
+use crate::{etc_conflict, identity_supplement, registry, remap, scan};
 
 /// Scan `target_image`'s capabilities, retrying on transient registry
 /// failures — early-boot E2E runs have raced the guest's own network coming
@@ -103,6 +103,14 @@ pub enum CrossBaseVerdict {
 }
 
 impl CrossBaseVerdict {
+    /// The remap plan, when the re-base is known to be cross-base.
+    pub fn plan(&self) -> Option<&remap::RemapPlan> {
+        match self {
+            CrossBaseVerdict::CrossBase(plan) => Some(plan),
+            CrossBaseVerdict::SameLineage | CrossBaseVerdict::Unknown(_) => None,
+        }
+    }
+
     /// The refusal message this verdict warrants, or `None` to proceed.
     ///
     /// Split from [`gate_cross_base`] so the decision is testable without a
@@ -190,9 +198,10 @@ pub fn build_cross_base_plan(target_image: &str) -> Result<CrossBaseVerdict> {
 }
 
 /// Print the remap report and, unless `accept_cross_base` (or `force`) was
-/// passed, refuse with the blast radius already visible. Returns the plan
-/// so the caller can apply it after staging succeeds — `None` when no remap
-/// is needed.
+/// passed, refuse with the blast radius already visible. Returns the verdict
+/// so the caller can apply its plan after staging succeeds. An accepted
+/// `Unknown` stays distinct from `SameLineage`: it has no plan either, but
+/// nothing showed that the lineages match.
 ///
 /// Refuses in **two** cases, not one:
 ///
@@ -210,7 +219,7 @@ pub fn gate_cross_base(
     target_image: &str,
     accept_cross_base: bool,
     force: bool,
-) -> Result<Option<remap::RemapPlan>> {
+) -> Result<CrossBaseVerdict> {
     let accepted = accept_cross_base || force;
     let verdict = build_cross_base_plan(target_image)?;
 
@@ -224,23 +233,23 @@ pub fn gate_cross_base(
         bail!(message);
     }
 
-    match verdict {
-        CrossBaseVerdict::CrossBase(plan) => Ok(Some(*plan)),
+    match &verdict {
+        CrossBaseVerdict::CrossBase(_) => {}
         CrossBaseVerdict::Unknown(reason) => {
             eprintln!(
                 "Warning: proceeding without cross-base checks — {reason}. \
-                 No UID/GID remap or /etc conflict policy will be applied."
+                 No UID/GID remap or /etc conflict policy will be applied, and \
+                 system accounts that only the target has will not be added."
             );
-            Ok(None)
         }
         CrossBaseVerdict::SameLineage => {
             // Say so: a silent pass is indistinguishable from the #191 bug
             // (a gate that stopped gating), for the operator and for the E2E
             // harness alike.
             println!("{SAME_LINEAGE_NOTE}");
-            Ok(None)
         }
     }
+    Ok(verdict)
 }
 
 /// Printed when the gate checked the pair and found one lineage.
@@ -251,7 +260,11 @@ pub const SAME_LINEAGE_NOTE: &str =
 /// image's `sysusers.d` declares that this host's live identity DB lacks —
 /// `bootc switch`'s native `/etc` merge has no key-level reconciliation for
 /// them (see `remap::missing_target_sysusers`'s doc for the confirmed
-/// mechanism). Advisory only; never refuses the re-base. Degrades silently
+/// mechanism). Advisory only; never refuses the re-base. It reads only
+/// `sysusers.d`, so it cannot see an account that the target ships only in its
+/// own `/etc`. On a same-lineage re-base,
+/// [`add_missing_accounts_to_staged_etc`] adds those to the staged `/etc`
+/// after finalization; the live `/etc` is not touched. Degrades silently
 /// (via `scan_target_capabilities_with_retries`'s own warning) when the
 /// target can't be scanned — this is a courtesy heads-up, not a gate.
 pub fn warn_identity_merge_gap(target_image: &str) {
@@ -278,13 +291,53 @@ pub fn warn_identity_merge_gap(target_image: &str) {
     println!(
         "Note (#80): the target image expects system account(s) not present in this \
          host's live /etc/passwd or /etc/group: {}. `bootc switch`'s native /etc merge \
-         does not reconcile identity databases (unlike this tool's own composefs-conversion \
-         merge) — if a locally-modified /etc/passwd is kept verbatim across the switch, \
-         these accounts won't be added, and any service depending on them (e.g. dbus \
-         needing a `messagebus` user) may fail to start after reboot. This is informational; \
-         the re-base is not blocked.",
+         does not reconcile identity databases. When host and target share an OS lineage, \
+         this tool adds the missing accounts that the target ships in its own /etc to the \
+         staged /etc after finalization. The live /etc is not changed. An account that is \
+         still missing after the reboot can stop a service that needs it (e.g. dbus needing \
+         a `messagebus` user). This is informational; the re-base is not blocked.",
         missing.join(", ")
     );
+}
+
+/// #531: add the system accounts that only the target image has to the staged
+/// deployment's `/etc`, and print the result. For the same-lineage route,
+/// after finalization. A failure is a warning: the re-base is already staged,
+/// and without this step it has `bootc switch`'s own merge result.
+pub fn add_missing_accounts_to_staged_etc(booted_root: &Path, staged_root: &Path) {
+    let messages = missing_accounts_messages(booted_root, staged_root);
+    for warning in &messages.warnings {
+        eprintln!("Warning: {warning}");
+    }
+    if let Some(summary) = &messages.summary {
+        println!("{summary}");
+    }
+}
+
+/// What [`add_missing_accounts_to_staged_etc`] prints.
+struct MissingAccountsMessages {
+    warnings: Vec<String>,
+    summary: Option<String>,
+}
+
+/// Add the accounts, and turn the report or the error into messages.
+fn missing_accounts_messages(booted_root: &Path, staged_root: &Path) -> MissingAccountsMessages {
+    let staged_etc = staged_root.join("etc");
+    match identity_supplement::add_missing_accounts(booted_root, staged_root, &staged_etc) {
+        Ok(report) => MissingAccountsMessages {
+            summary: report.summary(),
+            warnings: report.warnings,
+        },
+        Err(e) => MissingAccountsMessages {
+            warnings: vec![format!(
+                "could not add the target image's missing system accounts to {}: {e:#}. \
+                 The re-base continues, but a service that needs such an account may fail \
+                 after the reboot.",
+                staged_etc.display()
+            )],
+            summary: None,
+        },
+    }
 }
 
 /// `ostree admin status` stdout, or an error naming why it could not be
@@ -638,6 +691,41 @@ mod tests {
                 "explicit acceptance must always proceed: {v:?}"
             );
         }
+    }
+
+    /// The step's result must reach the operator, and an error must not stop
+    /// a re-base that is already staged.
+    #[test]
+    fn missing_accounts_report_and_error_become_messages() {
+        let dir = tempfile::tempdir().unwrap();
+        let (booted, staged) = (dir.path().join("booted"), dir.path().join("staged"));
+        let write = |path: PathBuf, content: &str| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, content).unwrap();
+        };
+        let root = ("root:x:0:0::/root:/bin/sh\n", "root:x:0:\n");
+        write(booted.join("usr/etc/passwd"), root.0);
+        write(booted.join("usr/etc/group"), root.1);
+        write(
+            staged.join("usr/etc/passwd"),
+            "lsm:x:976:976::/:/sbin/nologin\norphan:x:972:555::/:/sbin/nologin\n",
+        );
+        write(staged.join("usr/etc/group"), "lsm:x:976:\n");
+
+        // No staged /etc/passwd: the error is one warning that names the place.
+        let messages = missing_accounts_messages(&booted, &staged);
+        assert_eq!((messages.warnings.len(), &messages.summary), (1, &None));
+        assert!(messages.warnings[0].contains(staged.join("etc").to_str().unwrap()));
+
+        write(staged.join("etc/passwd"), root.0);
+        write(staged.join("etc/group"), root.1);
+        let messages = missing_accounts_messages(&booted, &staged);
+        assert_eq!(messages.warnings.len(), 1);
+        assert!(messages.warnings[0].contains("orphan"));
+        assert!(messages.summary.unwrap().contains("lsm"));
+
+        // Nothing left to add: no summary line.
+        assert_eq!(missing_accounts_messages(&booted, &staged).summary, None);
     }
 
     /// The refusal has to be actionable: name the cause, and say that this is

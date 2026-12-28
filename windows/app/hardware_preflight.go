@@ -6,39 +6,64 @@ import (
 	"path/filepath"
 )
 
-// preloadAndCheckImageHardware runs before any power-state, disk or boot
+// The image step of the install starts at imageStepPercent, the download takes
+// it to imageCheckPercent, and the next step starts at 5.
+const (
+	imageStepPercent  = 3.0
+	imageCheckPercent = 4.5
+)
+
+// preloadAndCheckImage runs before any power-state, disk or boot
 // change. Offline-first (docs/branding-and-distribution.md §3): it pulls the
 // selected image to C:\wootc\bundle\oci while the user's working Windows
 // network still exists, because the deployer initramfs has no Wi-Fi. A
 // failed pull is fatal on purpose, so the user sees an error while Windows
 // can still show one. It then compares this PC's hardware with the staged
-// image. WOOTC_PRELOAD=0 (and an unbranded build) skips the pull; a shipped
-// offline bundle for the same image is still checked.
-func preloadAndCheckImageHardware(ctx context.Context, imageRef, signedBy string, emit func(ProgressEvent)) error {
+// image, and the room on the ESP with the image's startup files (#715).
+// WOOTC_PRELOAD=0 (and an unbranded build) skips the pull; a shipped offline
+// bundle for the same image is still checked.
+func preloadAndCheckImage(ctx context.Context, cfg InstallConfig, emit func(ProgressEvent)) error {
+	imageRef, signer := cfg.ImageRef, cfg.customImageSigner()
 	// A signed custom image (#212): check the signature first, then download
 	// only the digest that was checked. The deployer installs only that
 	// download, so the download is not optional here.
 	pin := ""
-	if signedBy != "" {
+	if signer.SignedBy != "" || signer.SignedByKey != "" || signer.KeySHA256 != "" {
+		repository, ok := signer.repository()
+		if !ok {
+			return fmt.Errorf("checking the signature of %s: invalid custom image signer", imageRef)
+		}
+		message := fmt.Sprintf("Checking that %s signed this image…", repository)
+		if signer.SignedByKey != "" {
+			message = fmt.Sprintf("Checking that %s's pinned cosign key signed this image…", repository)
+		}
 		emit(ProgressEvent{
 			Step: StepInstallerDownloadingYourLinuxSystem, PhaseID: StepInstallerDownloadingYourLinuxSystem,
-			Message: fmt.Sprintf("Checking that %s signed this image…", signedBy), Percent: 2,
+			Message: message, Percent: imageStepPercent,
 		})
-		checked, err := runCustomImageCheck(ctx, imageRef, signedBy)
+		checked, err := runCustomImageCheck(ctx, imageRef, signer)
 		if err != nil {
 			return fmt.Errorf("checking the signature of %s: %w", imageRef, err)
 		}
 		pin = checked.PlatformDigest
+		notice := "This image does not come from TunaOS: %s built and signed it."
+		if signer.SignedByKey != "" {
+			notice = "This image does not come from TunaOS: the key of %s signed it."
+		}
+		emit(ProgressEvent{
+			Step: StepInstallerDownloadingYourLinuxSystem, PhaseID: StepInstallerDownloadingYourLinuxSystem,
+			Message: fmt.Sprintf(notice, repository) + " The check does not show that the image is safe or that it starts.", Percent: imageStepPercent,
+		})
 	}
 	if pin == "" && !shouldPreloadImage(effectiveBranding()) {
 		if bundle := readBundleInfo(); bundle == nil || bundle.Image != imageRef {
 			return nil
 		}
-	} else if err := stageImageBundle(ctx, imageRef, pin, signedBy, func(done, total int64) {
-		pct := 2.0
+	} else if err := stageImageBundle(ctx, imageRef, pin, signer, func(done, total int64) {
+		pct := imageStepPercent
 		msg := displayStepLabel(StepInstallerDownloadingYourLinuxSystem) + "…"
 		if total > 0 {
-			pct += 2 * float64(done) / float64(total)
+			pct += (imageCheckPercent - imageStepPercent) * float64(done) / float64(total)
 			msg = fmt.Sprintf("%s… %.1f of %.1f GB", displayStepLabel(StepInstallerDownloadingYourLinuxSystem),
 				float64(done)/1e9, float64(total)/1e9)
 		}
@@ -51,16 +76,32 @@ func preloadAndCheckImageHardware(ctx context.Context, imageRef, signedBy string
 	}
 	emit(ProgressEvent{
 		Step: StepInstallerDownloadingYourLinuxSystem, PhaseID: StepInstallerDownloadingYourLinuxSystem,
-		Message: "Checking the Linux image for this PC's hardware support…", Percent: 4,
+		Message: "Checking the Linux image for this PC's hardware support…", Percent: imageCheckPercent,
 	})
-	return enforceHardwareCompatibility(assessStagedHardware(imageRef), StepInstallerDownloadingYourLinuxSystem, 4, emit)
+	target, inspectErr := inspectOCIBundle(filepath.Join(bundleDir(), "oci"))
+	if err := enforceHardwareCompatibility(assessStagedHardware(cfg, target, inspectErr), StepInstallerDownloadingYourLinuxSystem, imageCheckPercent, emit); err != nil {
+		return err
+	}
+	if target == nil {
+		return nil // the hardware report just warned that the image is not readable
+	}
+	warning, err := checkPhase2ESPSpace(cfg, target)
+	if err != nil {
+		return err
+	}
+	if warning != "" {
+		emit(ProgressEvent{
+			Step: StepInstallerDownloadingYourLinuxSystem, PhaseID: StepInstallerDownloadingYourLinuxSystem,
+			Message: "The size of the startup files could not be checked.", Percent: imageCheckPercent, Warnings: []string{warning},
+		})
+	}
+	return nil
 }
 
 // assessStagedHardware compares Windows' active PnP devices with the image
 // already downloaded for offline installation. Failure to inventory either
 // side is an explicit warning, never a false compatibility pass or refusal.
-func assessStagedHardware(imageRef string) HardwareReport {
-	target, err := inspectOCIBundle(filepath.Join(bundleDir(), "oci"))
+func assessStagedHardware(cfg InstallConfig, target *TargetKernel, err error) HardwareReport {
 	if err != nil {
 		return HardwareReport{Findings: []HardwareFinding{{
 			Severity: HardwareWarning,
@@ -70,7 +111,7 @@ func assessStagedHardware(imageRef string) HardwareReport {
 	}
 	host := readHostHardware()
 	report := assessHardware(host, *target)
-	report.Findings = append(report.Findings, gpuSteeringFindings(host, imageRef)...)
+	report.Findings = append(report.Findings, gpuSteeringFindings(host, cfg.ImageRef, plansOwnKernel(cfg))...)
 	return report
 }
 
@@ -82,4 +123,15 @@ func enforceHardwareCompatibility(report HardwareReport, step string, percent fl
 		})
 	}
 	return report.blockingError()
+}
+
+// plansOwnKernel applies startsOwnKernel to this install. It asks for the
+// Secure Boot state, which costs a PowerShell start, only for the images whose
+// warning depends on it.
+func plansOwnKernel(cfg InstallConfig) bool {
+	if !isComposefsNvidiaImage(cfg.ImageRef) {
+		return false
+	}
+	on, known := secureBootState()
+	return startsOwnKernel(cfg.Bootloader, on, known)
 }

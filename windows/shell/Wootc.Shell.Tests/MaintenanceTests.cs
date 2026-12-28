@@ -17,7 +17,7 @@ public sealed class MaintenanceGateTests
         public Func<NativeMaintenancePlan, string, NativeMaintenanceGrant> Grant = (plan, session) => new NativeMaintenanceGrant
         {
             SchemaVersion = 1, Session = session, BrandId = Brand, IntentId = Intent, Action = plan.Action,
-            DeleteRootDisk = plan.DeleteRootDisk, RemovePartition = plan.RemovePartition, DiskPath = @"D:\wootc\disks\root.disk", StorageDrive = "D", VolumeLabel = "wootc-data",
+            DeleteRootDisk = plan.DeleteRootDisk, RemovePartition = plan.RemovePartition, RemoveLinux = plan.RemoveLinux, DiskPath = @"D:\wootc\disks\root.disk", StorageDrive = "D", VolumeLabel = "wootc-data",
         };
         public Exception? Refusal, ConfirmFailure;
         public readonly List<NativeMaintenancePlan> Plans = new();
@@ -30,10 +30,11 @@ public sealed class MaintenanceGateTests
             Plans.Add(plan);
             return Refusal is null ? Task.FromResult(Grant(plan, SessionId)) : Task.FromException<NativeMaintenanceGrant>(Refusal);
         }
-        public Task ConfirmMaintenanceAsync(NativeMaintenanceGrant grant, CancellationToken token)
+        public string? Notice;
+        public Task<string?> ConfirmMaintenanceAsync(NativeMaintenanceGrant grant, CancellationToken token)
         {
             Confirmed.Add(grant);
-            return ConfirmFailure is null ? Task.CompletedTask : Task.FromException(ConfirmFailure);
+            return ConfirmFailure is null ? Task.FromResult(Notice) : Task.FromException<string?>(ConfirmFailure);
         }
         public Task<StartupSnapshot> ReadStartupAsync(CancellationToken token) => throw new InvalidOperationException("A maintenance session has no startup read");
         public ValueTask DisposeAsync() { Disposed++; return ValueTask.CompletedTask; }
@@ -87,7 +88,7 @@ public sealed class MaintenanceGateTests
         Assert.NotEqual(connector.Requests[0].SessionId, connector.Requests[1].SessionId);
     }
 
-    public static TheoryData<string> Mismatches() => new() { "session", "brand", "intent", "schema", "action", "delete", "partition" };
+    public static TheoryData<string> Mismatches() => new() { "session", "brand", "intent", "schema", "action", "delete", "partition", "linux" };
 
     [Theory]
     [MemberData(nameof(Mismatches))]
@@ -110,6 +111,7 @@ public sealed class MaintenanceGateTests
                         case "action": grant.Action = MaintenanceActions.RepairBoot; break;
                         case "delete": grant.DeleteRootDisk = true; break;
                         case "partition": grant.RemovePartition = true; break;
+                        case "linux": grant.RemoveLinux = true; break;
                     }
                     return grant;
                 };
@@ -264,6 +266,31 @@ public sealed class MaintenanceScreenTests
         Assert.Equal("", MaintenanceText.Outcome(MaintenanceActions.MoveLinux, false, Brand, null));
     }
 
+    // #609: once Linux runs from the space, one choice deletes it and gives
+    // the space back. It replaces the plain give-back, which the engine refuses.
+    [Fact]
+    public async Task ManageOffersToRemoveALinuxThatMoved()
+    {
+        await using var gate = await Opened(session => { session.Info.LinuxRoom = true; session.Info.LinuxRoomGB = 41; session.Info.LinuxInRoom = true; });
+        var view = MaintenanceScreen.For(StartupRoute.Manage, Snapshot(), gate, Brand, id => id)!;
+        Assert.True(view.OfferRemoveLinux);
+        Assert.False(view.OfferPartition);
+        var unchosen = MaintenanceText.UninstallPlan(gate.Info!, deleteData: false, giveBack: false, removeLinux: false);
+        Assert.False(unchosen.RemoveLinux || unchosen.RemovePartition);
+        await gate.PrepareAsync(MaintenanceText.UninstallPlan(gate.Info!, deleteData: false, giveBack: false, removeLinux: true));
+        Assert.True(gate.CanConfirm);
+        Assert.True(gate.Grant!.RemoveLinux && gate.Grant.RemovePartition);
+
+        await using var waiting = await Opened(session => { session.Info.LinuxRoom = true; session.Info.LinuxRoomGB = 41; });
+        var before = MaintenanceScreen.For(StartupRoute.Manage, Snapshot(), waiting, Brand, id => id)!;
+        Assert.False(before.OfferRemoveLinux);
+        Assert.True(before.OfferPartition);
+        // A choice the screen does not offer never reaches the plan.
+        Assert.False(MaintenanceText.UninstallPlan(waiting.Info!, deleteData: false, giveBack: true, removeLinux: true).RemoveLinux);
+        await using var unverified = await Opened(session => session.Info.LinuxInRoom = true);
+        Assert.False(MaintenanceScreen.For(StartupRoute.Manage, Snapshot(), unverified, Brand, id => id)!.OfferRemoveLinux);
+    }
+
     // #270: Windows started before the installed system's first boot (the
     // MokManager return). Manage shows the engine's words and one Continue
     // button that works before the install session is open.
@@ -345,7 +372,10 @@ public sealed class MaintenanceScreenTests
         Assert.Equal("Stage: synthetic-phase", Line(before, "RecoveryStage"));
         Assert.StartsWith("line 3\n", Line(before, "RecoveryLog"));
         Assert.DoesNotContain(before.Lines, line => line.Id == "RecoveryBootState");
-        Assert.All(before.Buttons.Where(button => button.Id != "ReadInstallation"), button => Assert.False(button.Enabled));
+        // Removal opens the session itself on one click (#602); the engine decides the others.
+        Assert.Equal(["ReadInstallation", "RemoveLinux"], before.Buttons.Where(button => button.Enabled).Select(button => button.Id));
+        Assert.Equal(["KeepWindowsOnly", "RepairBoot", "TryAgain"], before.Buttons.Where(button => !button.Enabled).Select(button => button.Id));
+        Assert.Equal(["RecoveryLogDetails", "RecoveryLog"], before.Lines.Where(line => line.Technical).Select(line => line.Id));
 
         await using var gate = await Opened(session => session.Boot = new BootRepairReport { BootState = "wootc-default", CanRepairBoot = true, Findings = ["synthetic finding"], Refusals = ["synthetic refusal"], BundlePath = @"C:\wootc\install\repair\synthetic" });
         var view = MaintenanceScreen.For(StartupRoute.Recovery, Snapshot(verdict: new RecoveryVerdict()), gate, Brand, id => id)!;
@@ -353,11 +383,116 @@ public sealed class MaintenanceScreenTests
         Assert.Equal(MaintenanceText.NoDetails, Line(view, "RecoveryNoDetails"));
         Assert.Equal("A startup entry from Fixture Installer is ahead of Windows in the boot order.", Line(view, "RecoveryBootState"));
         Assert.Equal(["synthetic finding", "Not offered: synthetic refusal", @"Details saved to C:\wootc\install\repair\synthetic"], view.Lines.Where(line => line.Id.StartsWith("RecoveryBootLine")).Select(line => line.Text));
+        Assert.Equal(["RecoveryBootLine0", "RecoveryBootLine1", "RecoveryBootLine2"], view.Lines.Where(line => line.Technical).Select(line => line.Id));
         Assert.True(Enabled(view, "RepairBoot"));
         Assert.False(Enabled(view, "KeepWindowsOnly"));
         Assert.True(Enabled(view, "RemoveLinux"));
         Assert.False(Enabled(view, "TryAgain"));
         Assert.True(Enabled(MaintenanceScreen.For(StartupRoute.Recovery, Snapshot(verdict: new RecoveryVerdict { Verdict = "failed", CanTryAgain = true }), gate, Brand, id => id)!, "TryAgain"));
+    }
+
+    // #602: removal keeps an Apps entry that is not ours, and says so.
+    [Fact]
+    public async Task ACompletedRemovalShowsTheEnginesNotice()
+    {
+        await using var gate = await Opened(session => session.Notice = "synthetic notice");
+        await gate.PrepareAsync(new NativeMaintenancePlan { Action = MaintenanceActions.Uninstall });
+        await gate.ConfirmAsync();
+        string status = MaintenanceScreen.For(StartupRoute.Recovery, Snapshot(), gate, Brand, id => id)!.Status;
+        Assert.Contains(MaintenanceText.Removed(Brand), status);
+        Assert.Contains("synthetic notice", status);
+        // The next session starts without it.
+        await gate.OpenAsync();
+        Assert.Null(gate.Notice);
+    }
+
+    // #602: a failed attempt that no restart followed. Only a recovery verdict
+    // (written after Windows started again) may speak of a restart.
+    [Fact]
+    public void AFailedAttemptWithoutAVerdictShowsItsRecordAndClaimsNoRestart()
+    {
+        static StartupSnapshot Failed(string? phaseId, string? phase, string? error, RecoveryVerdict? verdict = null) =>
+            new(new InstallStatus { Existing = true }, verdict, new LifecycleState { State = "failed", PhaseId = phaseId, Phase = phase, Error = error });
+        static MaintenanceView View(StartupSnapshot snapshot) =>
+            MaintenanceScreen.For(StartupRoute.Recovery, snapshot, null, Brand, id => id == "installer.synthetic" ? "Synthetic step" : id)!;
+
+        // The engine sends an empty verdict when it recorded none.
+        foreach (var none in new RecoveryVerdict?[] { null, new RecoveryVerdict() })
+        {
+            var view = View(Failed("installer.synthetic", "Legacy step", "synthetic error", none));
+            Assert.DoesNotContain(view.Lines, line => line.Text.Contains("restart", StringComparison.OrdinalIgnoreCase));
+            Assert.NotEqual("", Line(view, "RecoveryMessage"));
+            Assert.Contains("Synthetic step", Line(view, "RecoveryStage"));
+            Assert.Contains("synthetic error", Line(view, "RecoveryError"));
+            Assert.DoesNotContain(view.Lines, line => line.Id == "RecoveryNoDetails");
+        }
+        Assert.Contains("Legacy step", Line(View(Failed(null, "Legacy step", null)), "RecoveryStage"));
+        var bare = View(Failed(null, null, null));
+        Assert.DoesNotContain(bare.Lines, line => line.Id is "RecoveryStage" or "RecoveryError");
+        Assert.Contains(bare.Lines, line => line.Id == "RecoveryNoDetails");
+
+        // A recorded verdict keeps its own words and stage.
+        var recorded = View(Failed("installer.synthetic", null, "synthetic error", new RecoveryVerdict { Verdict = "failed", Title = "Engine title", Message = "Engine message", Phase = "engine-phase" }));
+        Assert.Equal("Engine message", Line(recorded, "RecoveryMessage"));
+        Assert.Contains("engine-phase", Line(recorded, "RecoveryStage"));
+        Assert.DoesNotContain(recorded.Lines, line => line.Id == "RecoveryError");
+    }
+
+    // #610: an interrupted install offers exactly the engine's actions.
+    private static StartupSnapshot Interrupted(bool resume = false, bool retry = false, bool repair = false, bool remove = false, bool discards = false) =>
+        new(new InstallStatus { Existing = true }, new RecoveryVerdict(), new LifecycleState { State = "staged" }, new InstallRecoverySummary
+        {
+            Class = "resumable", Title = "Engine title", Message = "Engine message", DiscardsRootDisk = discards,
+            Actions = new InstallRecoveryActions { ResumeInstall = resume, RetryDeploy = retry, RepairBoot = repair, Remove = remove },
+        });
+
+    [Fact]
+    public async Task InterruptedOffersExactlyTheEnginesActions()
+    {
+        await using var open = await Opened(session => session.Boot = new BootRepairReport { BootState = "windows-only", CanRepairBoot = true });
+        await using var refused = await Opened(session => session.Boot = new BootRepairReport { BootState = "windows-only", CanRepairBoot = false });
+        for (int mask = 0; mask < 16; mask++)
+        {
+            bool resume = (mask & 1) != 0, retry = (mask & 2) != 0, repair = (mask & 4) != 0, remove = (mask & 8) != 0;
+            var snapshot = Interrupted(resume, retry, repair, remove);
+            Assert.Equal(StartupRoute.Interrupted, StartupController.SelectRoute(snapshot));
+            string[] actions = [.. new[] { resume ? "ResumeInstall" : "", retry ? "TryAgain" : "", repair ? "RepairBoot" : "", remove ? "RemoveLinux" : "" }.Where(id => id.Length != 0)];
+            string[] Offered(MaintenanceView view, bool onlyEnabled = false) =>
+                [.. view.Buttons.Where(button => button.Id != "ReadInstallation" && (!onlyEnabled || button.Enabled)).Select(button => button.Id)];
+
+            // Resume needs no session, and Remove opens it itself.
+            var before = MaintenanceScreen.For(StartupRoute.Interrupted, snapshot, null, Brand, id => id)!;
+            Assert.Equal(actions, Offered(before));
+            Assert.Equal(actions.Where(id => id is "ResumeInstall" or "RemoveLinux"), Offered(before, onlyEnabled: true));
+            Assert.Equal(retry || repair || remove, before.Buttons.Any(button => button.Id == "ReadInstallation"));
+
+            var after = MaintenanceScreen.For(StartupRoute.Interrupted, snapshot, open, Brand, id => id)!;
+            Assert.Equal(actions, Offered(after, onlyEnabled: true));
+            Assert.Equal(remove, after.OfferDeleteData);
+            Assert.Equal(actions.Where(id => id != "RepairBoot"), Offered(MaintenanceScreen.For(StartupRoute.Interrupted, snapshot, refused, Brand, id => id)!, onlyEnabled: true));
+        }
+    }
+
+    [Fact]
+    public void InterruptedWithoutARecoveryRecordOffersNothing() =>
+        Assert.Null(MaintenanceScreen.For(StartupRoute.Interrupted, Snapshot("staged"), null, Brand, id => id));
+
+    [Fact]
+    public async Task InterruptedOffersNoDataChoiceWhenThereIsNoDisk()
+    {
+        await using var gate = await Opened(session => session.Info = new UninstallInfo { Found = true, Orphaned = true });
+        var view = MaintenanceScreen.For(StartupRoute.Interrupted, Interrupted(remove: true), gate, Brand, id => id)!;
+        Assert.True(Enabled(view, "RemoveLinux"));
+        Assert.False(view.OfferDeleteData);
+    }
+
+    [Fact]
+    public void InterruptedSaysWhenResumeDeletesTheUnfinishedDisk()
+    {
+        static bool Says(StartupSnapshot snapshot) => MaintenanceScreen.For(StartupRoute.Interrupted, snapshot, null, Brand, id => id)!.Lines.Any(line => line.Id == "ResumeDiscardsDisk");
+        Assert.True(Says(Interrupted(resume: true, discards: true)));
+        Assert.False(Says(Interrupted(resume: true)));
+        Assert.False(Says(Interrupted(remove: true, discards: true)));
     }
 
     [Fact]
@@ -385,6 +520,23 @@ public sealed class MaintenanceTextTests
         Assert.Equal(MaintenanceText.ConfirmUninstallHead(Brand) + MaintenanceText.ConfirmDeleteData + MaintenanceText.ConfirmRemovePartition(grant), MaintenanceText.Confirmation(grant, recovery: false, Brand));
         Assert.Equal(MaintenanceText.ConfirmRemove(Brand), MaintenanceText.Confirmation(grant, recovery: true, Brand));
         Assert.Null(MaintenanceText.Confirmation(new NativeMaintenanceGrant { Action = MaintenanceActions.RepairBoot }, recovery: true, Brand));
+    }
+
+    // #609: the question discloses the deletion of a moved Linux, and never
+    // says that its files stay.
+    [Fact]
+    public void TheConfirmationDisclosesTheRemovalOfAMovedLinux()
+    {
+        var grant = new NativeMaintenanceGrant { Action = MaintenanceActions.Uninstall, RemovePartition = true, RemoveLinux = true, StorageDrive = "C", LinuxRoomGB = 41 };
+        foreach (bool recovery in new[] { false, true })
+        {
+            string question = MaintenanceText.Confirmation(grant, recovery, Brand)!;
+            Assert.Contains(MaintenanceText.ConfirmRemoveLinux(Brand), question);
+            Assert.Contains(MaintenanceText.ConfirmRemovePartition(grant), question);
+            Assert.DoesNotContain(MaintenanceText.ConfirmKeepData, question);
+        }
+        grant.RemoveLinux = false;
+        Assert.DoesNotContain(MaintenanceText.ConfirmRemoveLinux(Brand), MaintenanceText.Confirmation(grant, false, Brand)!);
     }
 
     // The space set aside to replace Windows (media-writer#35) is offered

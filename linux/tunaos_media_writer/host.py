@@ -13,6 +13,8 @@ import os
 import shutil
 
 FLATPAK_INFO = "/.flatpak-info"
+# Readable inside the Flatpak too: the sandbox shows /sys/bus and /sys/devices.
+PCI_DEVICES = "/sys/bus/pci/devices"
 REBASE_NAME = "bootc-rebase"
 REBASE_ENV = "TUNAOS_BOOTC_REBASE"
 # pkexec exits 126 when the password dialog was dismissed, and 127 when the
@@ -22,7 +24,8 @@ PKEXEC_NOT_AUTHORIZED = 127
 
 
 class Host:
-    def __init__(self, flatpak_info: str = FLATPAK_INFO) -> None:
+    def __init__(self, flatpak_info: str = FLATPAK_INFO, pci_devices: str = PCI_DEVICES) -> None:
+        self.pci_devices = pci_devices
         self.in_flatpak = os.path.exists(flatpak_info)
         self.app_path = ""
         if self.in_flatpak:

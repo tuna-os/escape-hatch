@@ -8,7 +8,12 @@ probing → (unavailable | choose) → checking → review → confirm → runni
 A system that a package host switched to keeps a way back: `bootc-rebase
 status` names the old system and its "Previous system" entry, and the
 choose page then also offers to go back to it (`bootc-rebase undo`), or
-to remove it for good (`bootc-rebase commit`).
+to remove it for good (`bootc-rebase commit`). A system that changed from
+ostree to composefs offers the way back too (`bootc-rebase rollback`).
+
+The check finds everything that the engine would refuse, so the review asks
+for it: another base, hardware that stops working (the user must accept it),
+and another desktop (the user can put the old desktop's settings aside).
 
 Two kinds of host can move. A booted bootc system re-bases. A package host
 (Fedora, Ubuntu, Arch: no bootc deployment, a package database) switches
@@ -85,6 +90,7 @@ class Failure(enum.Enum):
     NETWORK = "network"
     PERMISSION = "permission"
     INCOMPLETE = "incomplete"  # the bundled tool is missing
+    SIGNATURE = "signature"  # nobody that the tool trusts signed the image
     OTHER = "other"
 
 
@@ -96,8 +102,23 @@ _NETWORK = re.compile(
 )
 
 
+_SIGNATURE = re.compile(r"is not signed by a trusted signer", re.IGNORECASE)
+
+
+def failure_reason(stderr: list[str]) -> str:
+    """The tool's own report of a failure: from its last "Error:" line to the
+    end. The lines after it name the causes, the deepest last, so one line
+    alone can miss the point. Without an "Error:" line: the last line."""
+    for index in reversed(range(len(stderr))):
+        if stderr[index].startswith("Error:"):
+            return "\n".join(line.strip() for line in stderr[index:] if line.strip())
+    return last_line(stderr)
+
+
 def classify_failure(error: str) -> Failure:
-    """The kind of a failed move, from the last line the tool printed."""
+    """The kind of a failed move, from failure_reason()."""
+    if _SIGNATURE.search(error):
+        return Failure.SIGNATURE
     if _NO_SPACE.search(error):
         return Failure.NO_SPACE
     if _NETWORK.search(error):
@@ -130,7 +151,22 @@ def run_stage(line: str) -> int | None:
     return None
 
 
+_SCAN_PROGRESS = re.compile(r"\[scan\] ([0-9]{1,3})%")
+
+
+def scan_progress(line: str) -> int | None:
+    """The percentage of a `[scan] 42%` line: how much of the image the tool
+    has read. None for any other line."""
+    match = _SCAN_PROGRESS.fullmatch(line.strip())
+    return min(int(match.group(1)), 100) if match else None
+
+
+# The names of the desktops that bootc-rebase detects.
+DESKTOP_NAMES = {"gnome": "GNOME", "kde": "KDE Plasma", "cosmic": "COSMIC", "niri": "Niri", "xfce": "XFCE"}
+
 TUNAOS_REGISTRY = "ghcr.io/tuna-os/"
+OHIO_REPO = "ghcr.io/tuna-os/ohio"  # no NVIDIA driver
+OHIO_NVIDIA_REPO = "ghcr.io/tuna-os/ohio-nvidia"  # the open driver: Turing and newer
 
 
 @dataclass(frozen=True)
@@ -140,13 +176,21 @@ class Offer:
     id: str
     name: str
     description: str
-    emoji: str
     image_ref: str
     desktop_name: str = ""
     base: str = ""
     status: Status = Status.EXPERIMENTAL
     distinguisher: str = ""  # "Fedora" when another TunaOS image has the same desktop
     backend: str = ""  # "ostree" or "composefs"; a package host can move to ostree only
+    logo: str = ""  # a link; logos.py checks and loads it
+    logo_dark: str = ""  # for a dark background, when the logo is dark itself
+    color: str = ""  # the brand colour, "#rrggbb"
+
+    @property
+    def repo(self) -> str:
+        """The image without its tag or digest."""
+        parts = _oci_parts(self.image_ref)
+        return parts[0] + parts[1] if parts else self.image_ref
 
     @property
     def tunaos(self) -> bool:
@@ -189,13 +233,24 @@ class Offer:
 
 
 @dataclass(frozen=True)
+class DesktopChange:
+    """The desktops that a move changes between, by their shown names."""
+
+    old: str
+    new: str
+
+
+@dataclass(frozen=True)
 class ScanResult:
-    """`bootc-rebase scan IMAGE`: compatible is None when no verdict was
-    printed (the scan failed); error is then the last stderr line."""
+    """`bootc-rebase scan --json IMAGE`: compatible is None when no verdict
+    was printed (the scan failed); error is then the last stderr line."""
 
     compatible: bool | None
     reasons: tuple[str, ...] = ()
     error: str = ""
+    base_change: bool = False  # another base: the run needs --accept-cross-base
+    desktop_change: DesktopChange | None = None
+    hardware: tuple[str, ...] = ()  # hardware that stops working: needs --accept-hardware-gaps
 
 
 @dataclass(frozen=True)
@@ -206,12 +261,14 @@ class PlanResult:
     ok: bool
     error: str = ""  # a plain sentence when not ok
     detail: str = ""  # the tool's own reason (last stderr line) for "Technical details"
+    route: tuple[str, str] | None = None  # plan_route()
 
 
 # -- parsers ---------------------------------------------------------
 def load_offers(path: str = CATALOG_PATH) -> list[Offer]:
-    """Every catalog entry that has a `linux` platform block, in catalog
-    order. Raises OSError/ValueError when the file is missing or malformed."""
+    """Every catalog entry that has a `linux` platform block and is not
+    `held`, in catalog order. Raises OSError/ValueError when the file is
+    missing or malformed."""
     with open(path, encoding="utf-8") as fh:
         data = json.load(fh)
     entries = data.get("entries") if isinstance(data, dict) else None
@@ -220,19 +277,21 @@ def load_offers(path: str = CATALOG_PATH) -> list[Offer]:
     offers = []
     for entry in entries:
         linux = entry.get("platforms", {}).get("linux") if isinstance(entry, dict) else None
-        if not isinstance(linux, dict) or not isinstance(linux.get("imageRef"), str):
+        if not isinstance(linux, dict) or not isinstance(linux.get("imageRef"), str) or "held" in entry:
             continue
         offers.append(Offer(
             id=str(entry.get("id", "")),
             name=str(entry.get("name", "")),
             description=str(entry.get("description", "")),
-            emoji=str(entry.get("emoji", "")),
             image_ref=linux["imageRef"],
             desktop_name=str(entry.get("desktopName", "")),
             base=str(entry.get("base", "")),
             status=entry_status(entry),
             backend=str(entry.get("backend", "")),
             distinguisher=str(entry.get("distinguisher", "")),
+            logo=str(entry.get("logo", "")),
+            logo_dark=str(entry.get("logoDark", "")),
+            color=str(entry.get("color", "")),
         ))
     return offers
 
@@ -294,31 +353,46 @@ def booted_image(status_json: str) -> str | None:
     return ref if isinstance(ref, str) else ""
 
 
-_VERDICT = re.compile(r"Compatible:\s+(YES|NO)\b")
-
-
 def parse_scan(stdout: str) -> ScanResult:
-    """The verdict of `bootc-rebase scan IMAGE` (text output): the
-    `Compatible: YES|NO` line and the `  - reason` lines under it. `--json`
-    does not carry the verdict, so the table is what the tool decides on."""
-    lines = stdout.splitlines()
-    for i, line in enumerate(lines):
-        match = _VERDICT.match(line.strip())
-        if match is None:
-            continue
-        reasons = []
-        for reason in lines[i + 1:]:
-            if not reason.startswith("  - "):
-                break
-            reasons.append(reason[4:].strip())
-        return ScanResult(match.group(1) == "YES", tuple(reasons))
-    return ScanResult(None)
+    """The verdict of `bootc-rebase scan --json IMAGE`, and what the move
+    changes on this computer."""
+    try:
+        data = json.loads(stdout)
+    except ValueError:
+        return ScanResult(None)
+    if not isinstance(data, dict) or not isinstance(data.get("compatible"), bool):
+        return ScanResult(None)
+    issues = data.get("issues")
+    change = data.get("desktop_change")
+    desktop = None
+    if isinstance(change, dict) and change.get("from") and change.get("to"):
+        old, new = str(change["from"]), str(change["to"])
+        desktop = DesktopChange(DESKTOP_NAMES.get(old, old), DESKTOP_NAMES.get(new, new))
+    hardware = data.get("hardware")
+    findings = hardware.get("findings") if isinstance(hardware, dict) else None
+    return ScanResult(
+        data["compatible"],
+        tuple(str(issue) for issue in issues) if isinstance(issues, list) else (),
+        base_change=data.get("base_change") in ("base", "family"),
+        desktop_change=desktop,
+        hardware=tuple(f"{f.get('subject', '')}: {f.get('detail', '')}" for f in findings or []
+                       if isinstance(f, dict) and f.get("severity") == "blocking"),
+    )
 
 
 def plan_implemented(stdout: str) -> bool:
     """The `Route:` line of `rebase --plan` names an implemented route."""
     routes = [line for line in stdout.splitlines() if line.startswith("Route:")]
     return bool(routes) and all("not yet implemented" not in line for line in routes)
+
+
+_ROUTE = re.compile(r"^Route:\s+(\w+) -> (\w+)\b", re.MULTILINE)
+
+
+def plan_route(stdout: str) -> tuple[str, str] | None:
+    """The backends of the `Route:` line: ("ostree", "composefs")."""
+    match = _ROUTE.search(stdout)
+    return (match.group(1), match.group(2)) if match else None
 
 
 def package_source(stdout: str) -> bool:
@@ -336,6 +410,7 @@ def package_source(stdout: str) -> bool:
 
 _PACKAGE_DECISION = re.compile(r"^Package host decision:\s+(ready|refused)", re.IGNORECASE)
 _PACKAGE_FINDING = re.compile(r"^\s*\[(REFUSED|WARNING)\]\s+(.*)$")
+_HARDWARE_FINDING = re.compile(r"^\[BLOCKING\]\s+(.*)$")
 
 
 def parse_package_readiness(stdout: str) -> ScanResult:
@@ -345,7 +420,12 @@ def parse_package_readiness(stdout: str) -> ScanResult:
     decision = None
     refused: list[str] = []
     warnings: list[str] = []
+    hardware: list[str] = []
     for line in stdout.splitlines():
+        blocking = _HARDWARE_FINDING.match(line)
+        if blocking:
+            hardware.append(blocking.group(1).strip())
+            continue
         finding = _PACKAGE_FINDING.match(line)
         if finding:
             (refused if finding.group(1) == "REFUSED" else warnings).append(finding.group(2).strip())
@@ -355,29 +435,69 @@ def parse_package_readiness(stdout: str) -> ScanResult:
             decision = match.group(1).lower() == "ready"
     if decision is None:
         return ScanResult(None)
-    return ScanResult(decision, tuple(warnings if decision else refused))
+    return ScanResult(decision, tuple(warnings if decision else refused), hardware=tuple(hardware))
 
 
 @dataclass(frozen=True)
 class WayBack:
-    """The old system that this computer can go back to: `bootc-rebase
-    status` after a package host switched. name is "" when the status does
-    not say what the old system was."""
+    """The old system that this computer can go back to, from `bootc-rebase
+    status`. name is "" when the status does not say what it was. command:
+    the bootc-rebase command that goes back. removable: the app can also
+    delete the old system."""
 
     name: str = ""
+    command: str = "undo"
+    removable: bool = True
 
 
 def parse_way_back(stdout: str) -> WayBack | None:
-    """`bootc-rebase status`: a way back exists when it reports a
-    `Rollback entry:`; `Migrated from:` names the old system."""
+    """`bootc-rebase status`: a package host that switched reports a
+    `Rollback entry:`, and `Migrated from:` names the old system. After a
+    change from ostree to composefs, the old system is there until the
+    `Commit:` step removed it."""
     fields = {}
     for line in stdout.splitlines():
         key, sep, value = line.strip().partition(":")
         if sep:
             fields.setdefault(key.strip(), value.strip())
-    if not fields.get("Rollback entry"):
-        return None
-    return WayBack(fields.get("Migrated from", ""))
+    name = fields.get("Migrated from", "")
+    if fields.get("Route", "").endswith("composefs via CoreMigration"):
+        # Not booted yet, or the old system runs: `Commit: not applicable`.
+        available = fields.get("Commit", "").startswith("available") and "State" not in fields
+        return WayBack(name, command="rollback", removable=False) if available else None
+    return WayBack(name) if fields.get("Rollback entry") else None
+
+
+PCI_VENDOR_NVIDIA = 0x10DE
+PCI_CLASS_DISPLAY = 0x03
+# The first PCI device id of the Turing family (RTX 20, GTX 16). The open
+# kernel module supports Turing and newer; older cards are below this id.
+# windows/app/gpu_steering.go and bootc-migrate's hardware.rs use the same one.
+NVIDIA_OPEN_FIRST_DEVICE_ID = 0x1E00
+
+
+def nvidia_gpus(pci_devices: str) -> tuple[int, ...]:
+    """The PCI device ids of the NVIDIA display controllers under
+    pci_devices (/sys/bus/pci/devices). Empty when nothing can be read: no
+    steering is better than no list of systems."""
+
+    def read(device: str, name: str) -> int:
+        with open(os.path.join(pci_devices, device, name), encoding="ascii") as fh:
+            return int(fh.read(), 16)
+
+    ids = []
+    try:
+        devices = sorted(os.listdir(pci_devices))
+    except OSError:
+        return ()
+    for device in devices:
+        try:
+            if (read(device, "vendor") == PCI_VENDOR_NVIDIA
+                    and read(device, "class") >> 16 == PCI_CLASS_DISPLAY):
+                ids.append(read(device, "device"))
+        except (OSError, ValueError):
+            continue
+    return tuple(ids)
 
 
 def last_line(lines: list[str]) -> str:
@@ -397,13 +517,17 @@ class MigrateFlow:
         self.plan: PlanResult | None = None
         self.log: list[str] = []
         self.run_stage = 0  # index into strings.MIGRATE_STAGES while running
-        self.error = ""  # the raw reason of a failure (last line the tool printed)
+        self.scan_percent: int | None = None  # how much of the image the tool has read
+        self.accept_hardware = False  # the user accepts that some hardware stops working
+        self.reset_desktop = False  # put the old desktop's settings aside
+        self.error = ""  # the raw reason of a failure (failure_reason())
         self.failure: Failure | None = None
         self.way_back_to: WayBack | None = None  # the old system this computer can go back to
         self.going_back = False  # `bootc-rebase undo` is running
         self.removing = False  # `bootc-rebase commit` is running
+        self.nvidia_gpus: tuple[int, ...] = ()  # PCI device ids, see nvidia_gpus()
         self.linked_image: str = ""  # the image value of a migrate link, until it resolves
-        self.linked_switch: str = "keep"  # the link's switch mode (no Linux control shows it yet)
+        self.linked_switch: str = "keep"  # the link's switch mode; only "keep" exists here
         self.linked_offer: Offer | None = None  # the offer the link resolved to
         self.linked_ref: str = ""  # the exact ref the move pulls for the linked offer
         self._notice: str | None = None
@@ -445,23 +569,76 @@ class MigrateFlow:
     def visible_offers(self) -> list[Offer]:
         """The offers, minus the image this computer already runs, best
         proven first (catalog order within the same status). A package host
-        can move to an ostree image only."""
+        can move to an ostree image only. When Ohio (NVIDIA) fits the
+        graphics card, it comes before Ohio."""
         offers = [offer for offer in self.offers if offer.image_ref != self.booted]
         if self.host_kind is HostKind.PACKAGE:
             offers = [offer for offer in offers if offer.backend == "ostree"]
-        return sorted(offers, key=lambda offer: offer.status)
+        offers.sort(key=lambda offer: offer.status)
+        repos = [offer.repo for offer in offers]
+        if self._ohio_nvidia_fits and OHIO_REPO in repos and OHIO_NVIDIA_REPO in repos:
+            ohio, nvidia = repos.index(OHIO_REPO), repos.index(OHIO_NVIDIA_REPO)
+            if ohio < nvidia and offers[ohio].status is offers[nvidia].status:
+                offers.insert(ohio, offers.pop(nvidia))
+        return offers
+
+    @property
+    def _ohio_nvidia_fits(self) -> bool:
+        """This computer has NVIDIA graphics, and the driver in Ohio
+        (NVIDIA) supports every card."""
+        return bool(self.nvidia_gpus) and min(self.nvidia_gpus) >= NVIDIA_OPEN_FIRST_DEVICE_ID
+
+    def gpu_warning(self, offer: Offer) -> str:
+        """Why an Ohio system does not match the NVIDIA graphics of this
+        computer, or "". It names Ohio (NVIDIA) only when that system is in
+        the list and fits. A warning, not a refusal: the user can go on."""
+        if not self.nvidia_gpus:
+            return ""
+        if offer.repo == OHIO_NVIDIA_REPO and not self._ohio_nvidia_fits:
+            return strings.MIGRATE_NVIDIA_TOO_OLD
+        if offer.repo != OHIO_REPO:
+            return ""
+        better = next((o for o in self.visible_offers if o.repo == OHIO_NVIDIA_REPO), None)
+        if better is None or not self._ohio_nvidia_fits:
+            return strings.MIGRATE_NO_NVIDIA_DRIVER
+        return f"{strings.MIGRATE_NO_NVIDIA_DRIVER} {strings.MIGRATE_NVIDIA_CHOOSE.format(name=better.title)}"
+
+    @property
+    def can_reset_desktop(self) -> bool:
+        """The move changes the desktop, on a route that can put the settings
+        of the old one aside (`--de-migrate`)."""
+        return (self.host_kind is HostKind.BOOTC and self.scan is not None and self.scan.desktop_change is not None
+                and self.plan is not None and self.plan.route != ("composefs", "ostree"))
+
+    @property
+    def move_flags(self) -> tuple[str, ...]:
+        """What the review settled, as `bootc-rebase rebase` flags."""
+        flags = []
+        # No package moves over on the package route, so another family
+        # (Ubuntu to Fedora) loses nothing more.
+        if self.host_kind is HostKind.PACKAGE or (self.scan is not None and self.scan.base_change):
+            flags.append("--accept-cross-base")
+        if self.scan is not None and self.scan.hardware and self.accept_hardware:
+            flags.append("--accept-hardware-gaps")
+        if self.can_reset_desktop and self.reset_desktop:
+            flags.append("--de-migrate")
+        return tuple(flags)
 
     @property
     def summary(self) -> tuple[str, ...]:
         """What happens to this computer, in plain words, for the review."""
         if self.host_kind is HostKind.PACKAGE:
             return strings.MIGRATE_SUMMARY_PACKAGE
+        if self.plan is not None and self.plan.route == ("ostree", "composefs"):
+            return strings.MIGRATE_SUMMARY_COMPOSEFS
         return strings.MIGRATE_SUMMARY
 
     @property
     def way_back(self) -> str:
         if self.host_kind is HostKind.PACKAGE:
             return strings.MIGRATE_WAY_BACK_PACKAGE
+        if self.plan is not None and self.plan.route == ("ostree", "composefs"):
+            return strings.MIGRATE_WAY_BACK_COMPOSEFS
         return strings.MIGRATE_WAY_BACK
 
     @property
@@ -495,6 +672,8 @@ class MigrateFlow:
             return title, strings.MIGRATE_PERMISSION
         if self.failure is Failure.INCOMPLETE:
             return title, strings.ERROR_HELPER_MISSING
+        if self.failure is Failure.SIGNATURE:
+            return title, strings.MIGRATE_SIGNATURE.format(name=name)
         return title, strings.MIGRATE_FAILED_FALLBACK
 
     @property
@@ -504,7 +683,7 @@ class MigrateFlow:
     @property
     def can_continue(self) -> bool:
         return (self.step is MigrateStep.REVIEW and self.scan is not None and self.scan.compatible is True
-                and self.plan is not None and self.plan.ok)
+                and self.plan is not None and self.plan.ok and (self.accept_hardware or not self.scan.hardware))
 
     @property
     def busy(self) -> bool:
@@ -519,12 +698,14 @@ class MigrateFlow:
         self._changed()
 
     def probed(self, booted: str | None, offers: list[Offer], permission_denied: bool = False,
-               package_host: bool = False, way_back: WayBack | None = None) -> None:
+               package_host: bool = False, way_back: WayBack | None = None,
+               nvidia_gpus: tuple[int, ...] = ()) -> None:
         """booted: see booted_image(); None = not a bootc system.
         package_host: not a bootc system, but bootc-rebase found a package
         database, so the direct install is open. way_back: see
-        parse_way_back()."""
+        parse_way_back(). nvidia_gpus: see nvidia_gpus()."""
         self._require(MigrateStep.PROBING)
+        self.nvidia_gpus = nvidia_gpus
         if permission_denied or (booted is None and not package_host):
             self.unavailable = Unavailable.PERMISSION if permission_denied else Unavailable.NOT_BOOTC
             self.step = MigrateStep.UNAVAILABLE
@@ -539,7 +720,11 @@ class MigrateFlow:
 
     def set_link(self, image: str, switch: str = "keep") -> None:
         """A migrate link arrived: remember it; resolve once the offers
-        are known (now, when the choose step is already showing)."""
+        are known (now, when the choose step is already showing). The
+        controller leaves the pages of another system first."""
+        if self.step is MigrateStep.DONE:
+            self.notify(strings.MIGRATE_LINK_AFTER_MOVE)
+            return
         self.linked_image = image
         self.linked_switch = switch
         self.linked_offer = None
@@ -548,20 +733,35 @@ class MigrateFlow:
             self._resolve_link()
 
     def _resolve_link(self) -> None:
-        """Match the stored link against the offers on the choose step.
-        Unknown image: clear the link and say so; the user picks by hand."""
+        """Match the stored link against the offers on the choose step. No
+        match: clear the link and say why; the user picks by hand."""
         if not self.linked_image or self.step is not MigrateStep.CHOOSE:
             return
         resolved = resolve_linked_image(self.visible_offers, self.linked_image)
         if resolved is None:
+            reason = self._link_refusal(self.linked_image)
             self.linked_image = ""
             self.linked_switch = "keep"
-            self.notify(strings.LINK_UNKNOWN_TARGET)
+            self.notify(reason)
             return
         offer, ref = resolved
         self.linked_offer = offer
         self.linked_ref = ref
+        if self.linked_switch != "keep":
+            # The app has one way to move: say so, a link must not promise another.
+            self.linked_switch = "keep"
+            self.notify(strings.MIGRATE_LINK_KEEPS_OLD)
         self._changed()
+
+    def _link_refusal(self, image: str) -> str:
+        """Why the linked system is not one to pick on this computer."""
+        known = resolve_linked_image(self.offers, image)
+        if known is None:
+            return strings.LINK_UNKNOWN_TARGET
+        offer = known[0]
+        if offer.image_ref == self.booted:
+            return strings.MIGRATE_LINK_RUNNING.format(name=offer.title)
+        return strings.MIGRATE_LINK_USB_ONLY.format(name=offer.title)
 
     def clear_link(self) -> None:
         """The user picked a different system: the link no longer marks one."""
@@ -584,7 +784,27 @@ class MigrateFlow:
         self.selected = offer
         self.scan = None
         self.plan = None
+        self.scan_percent = None
+        self.accept_hardware = False
+        self.reset_desktop = False
         self.step = MigrateStep.CHECKING
+        self._changed()
+
+    def scan_progressed(self, percent: int) -> None:
+        """The tool has read this much of the image, in the check or at the
+        start of the move."""
+        self._require(MigrateStep.CHECKING, MigrateStep.RUNNING)
+        self.scan_percent = percent
+        self._changed()
+
+    def set_accept_hardware(self, accepted: bool) -> None:
+        self._require(MigrateStep.REVIEW)
+        self.accept_hardware = accepted
+        self._changed()
+
+    def set_reset_desktop(self, reset: bool) -> None:
+        self._require(MigrateStep.REVIEW)
+        self.reset_desktop = reset
         self._changed()
 
     def scanned(self, result: ScanResult) -> None:
@@ -623,6 +843,7 @@ class MigrateFlow:
             raise InvalidTransition("confirmation does not match")
         self.log = []
         self.run_stage = 0
+        self.scan_percent = None
         self.error = ""
         self.failure = None
         self.step = MigrateStep.RUNNING
@@ -630,6 +851,10 @@ class MigrateFlow:
 
     def output(self, line: str) -> None:
         self._require(MigrateStep.RUNNING)
+        percent = scan_progress(line)
+        if percent is not None:
+            self.scan_progressed(percent)
+            return
         self.log.append(line)
         for listener in list(self._line_listeners):
             listener(line)
@@ -640,7 +865,7 @@ class MigrateFlow:
 
     def finished(self, ok: bool, error: str = "", failure: Failure | None = None) -> None:
         """failure: the kind when the caller knows it; else it is read from
-        error, the last line the tool printed."""
+        error, the tool's own report (failure_reason())."""
         self._require(MigrateStep.RUNNING)
         if ok:
             self.step = MigrateStep.DONE

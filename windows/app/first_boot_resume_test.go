@@ -59,8 +59,8 @@ func TestContinueStopsAtTheResumeLimit(t *testing.T) {
 		t.Fatal("a resume past the limit was allowed")
 	}
 	v := EvaluateRecovery(ArmedState{}, true, LifecycleState{State: StateDeployed}, root)
-	if v.CanContinue {
-		t.Fatal("the verdict still offers Continue past the limit")
+	if v.CanContinue || v.CanTryAgain {
+		t.Fatalf("the verdict still offers a restart past the limit: continue=%t tryAgain=%t", v.CanContinue, v.CanTryAgain)
 	}
 	if !v.CanRemove {
 		t.Fatal("the verdict past the limit does not keep the way out")

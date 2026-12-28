@@ -186,6 +186,8 @@ public sealed class ConsumerConfigurationTests
 
     [Theory]
     [InlineData("linux_user")]
+    [InlineData("root")]
+    [InlineData("nobody")]
     [InlineData("Root")]
     [InlineData("../escape")]
     [InlineData("")]
@@ -437,6 +439,50 @@ public sealed class ConsumerConfigurationTests
         Assert.Throws<InvalidOperationException>(() => model.CreateDraft());
     }
 
+    // The engine refuses the same names (TestInstallPolicyChecksPrimaryUsername).
+    [Theory]
+    [InlineData("root")]
+    [InlineData("nobody")]
+    [InlineData("daemon")]
+    [InlineData("bin")]
+    [InlineData("sys")]
+    [InlineData("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")] // 33 characters
+    public void PrimaryUsernameThatUseraddWouldRefuseBlocksTheForm(string username)
+    {
+        var model = Complete();
+        model.Username = username;
+        Assert.NotEmpty(model.FormProblem);
+        Assert.False(model.CanInstall);
+    }
+
+    [Theory]
+    [InlineData("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")] // 32 characters
+    [InlineData("alice-")]
+    [InlineData("a--b")]
+    public void PrimaryUsernameThatTheEngineAcceptsPassesTheForm(string username)
+    {
+        var model = Complete();
+        model.Username = username;
+        Assert.Empty(model.FormProblem);
+    }
+
+    // The engine applies the same rule (TestInstallPolicyChecksDiskPassphrase).
+    [Theory]
+    [InlineData("luks-passphrase", "correct \"horse\" \\battery \u00e9", true)]
+    [InlineData("luks-passphrase", "a\nb", false)]
+    [InlineData("luks-passphrase", "secret\r\n", false)]
+    [InlineData("luks-passphrase", "a\tb", false)]
+    [InlineData("luks-passphrase", "a\u007f", false)]
+    [InlineData("luks-passphrase", "a\u0085b", false)]
+    [InlineData("none", "a\nb", true)]
+    public void DiskPassphraseWithAControlCharacterBlocksTheForm(string encryption, string passphrase, bool accepted)
+    {
+        var model = Complete();
+        model.Encryption = encryption;
+        model.LuksPassphrase = passphrase;
+        Assert.Equal(accepted, model.FormProblem.Length == 0);
+    }
+
     [Fact]
     public void MatchingDriveIdentityMapsExactImageAndConfigurationWithoutInstallReceipt()
     {
@@ -479,8 +525,64 @@ public sealed class ConsumerConfigurationTests
         model.ApplyCatalogue(Catalogue() with { Storage = Array.Empty<ConfigurationStorage>() });
         model.SelectImage("yellowfin");
         Assert.False(model.SelectStorage(StorageId));
-        Assert.Contains("assessed storage", model.FormProblem);
+        Assert.Equal(model.StorageProblem, model.FormProblem);
         Assert.Throws<InvalidOperationException>(() => model.CreateDraft());
+    }
+
+    [Fact]
+    public void EmptyStorageShowsTheEngineReason()
+    {
+        const string reason = "public fixture reason";
+        var model = Complete();
+        model.ApplyCatalogue(Catalogue() with { Storage = Array.Empty<ConfigurationStorage>(), StorageBlockedReason = reason });
+        model.SelectImage("yellowfin");
+        Assert.Equal(reason, model.StorageProblem);
+        Assert.Equal(reason, model.FormProblem);
+        // An engine that names no cause still leaves no silent empty list.
+        model.ApplyCatalogue(Catalogue() with { Storage = Array.Empty<ConfigurationStorage>() });
+        Assert.NotEqual("", model.StorageProblem);
+        // A list with a choice has nothing to explain.
+        model.ApplyCatalogue(Catalogue());
+        Assert.Equal("", model.StorageProblem);
+    }
+
+    // The engine can refuse each install while it still lists a drive: the
+    // alpha channel with BitLocker on C: and an unencrypted second drive.
+    [Fact]
+    public void AnEngineReasonBlocksAListedDrive()
+    {
+        const string reason = "public fixture reason";
+        var model = Complete();
+        Assert.Equal("", model.FormProblem);
+        model.ApplyCatalogue(Catalogue() with { StorageBlockedReason = reason });
+        model.SelectImage("yellowfin");
+        Assert.Null(model.PreselectedStorage);
+        Assert.True(model.SelectStorage(StorageId));
+        Assert.Equal(reason, model.StorageProblem);
+        Assert.Equal(reason, model.FormProblem);
+        Assert.Throws<InvalidOperationException>(() => model.CreateDraft());
+    }
+
+    [Fact]
+    public void OnlyASingleEligibleDriveIsPreselected()
+    {
+        var model = new ConsumerConfiguration("wootc");
+        var only = Catalogue().Storage[0];
+        model.ApplyCatalogue(Catalogue());
+        Assert.Equal(StorageId, model.PreselectedStorage?.Id);
+        model.ApplyCatalogue(Catalogue() with { Storage = new[] { only, only with { Id = "another-volume", DriveLetter = "G" } } });
+        Assert.Null(model.PreselectedStorage);
+        model.ApplyCatalogue(Catalogue() with { Storage = Array.Empty<ConfigurationStorage>() });
+        Assert.Null(model.PreselectedStorage);
+    }
+
+    [Fact]
+    public void DriveOptionShowsLetterFreeSpaceAndNewDrive()
+    {
+        // Whole GB, rounded down: never more than the drive has.
+        var volume = Catalogue().Storage[0] with { DriveLetter = "C", FreeBytes = (185L << 30) - 1 };
+        Assert.Equal("C: \u2014 184 GB free", ConsumerConfiguration.StorageLabel(volume));
+        Assert.Equal("C: \u2014 create new Linux drive (184 GB free)", ConsumerConfiguration.StorageLabel(volume with { NewVolume = true }));
     }
 
     [Fact]
@@ -518,6 +620,57 @@ public sealed class ConsumerConfigurationTests
         Assert.True(model.CreateDraft().ReplaceWindows);
         model.ApplyCatalogue(Catalogue());
         Assert.False(model.ReplaceWindows);
+    }
+
+    // The engine refuses "Replace Windows" for a composefs or systemd-boot
+    // image unless the session allows it (replaceWindowsRefusal), so the form
+    // does not offer it, and lets go of a choice made for another image.
+    [Theory]
+    [InlineData(false, "grub2", true, false, true)]
+    [InlineData(true, "grub2", true, false, false)]
+    [InlineData(false, "systemd-boot", true, false, false)]
+    [InlineData(true, "systemd-boot", true, false, false)]
+    [InlineData(true, "systemd-boot", true, true, true)]
+    [InlineData(false, "grub2", false, false, false)]
+    [InlineData(true, "systemd-boot", false, true, false)]
+    public void ReplaceWindowsIsOfferedOnlyForAnImageTheEngineAccepts(bool composeFs, string bootloader, bool policyOffers, bool composefsAllowed, bool offered)
+    {
+        var first = TwoImageCatalogue().Images[0];
+        var model = new ConsumerConfiguration("wootc");
+        model.ApplyCatalogue(TwoImageCatalogue() with
+        {
+            Images = new[] { first, TwoImageCatalogue().Images[1] with { ComposeFs = composeFs, Bootloader = bootloader } },
+            ReplaceWindowsOffered = policyOffers, ReplaceWindowsComposefs = composefsAllowed,
+        });
+        Assert.True(model.SelectImage(first.Id));
+        model.ReplaceWindows = true;
+        Assert.Equal(policyOffers, model.ReplaceWindows);
+
+        Assert.True(model.SelectImage("dakota"));
+        Assert.Equal(offered, model.OffersReplaceWindows);
+        Assert.Equal(offered, model.ReplaceWindows);
+        // A checkbox read back late does not set it again.
+        model.ReplaceWindows = true;
+        Assert.Equal(offered, model.ReplaceWindows);
+
+        // Going back offers it again, but does not choose it again.
+        Assert.True(model.SelectImage(first.Id));
+        Assert.Equal(policyOffers, model.OffersReplaceWindows);
+        Assert.Equal(offered, model.ReplaceWindows);
+    }
+
+    // The rule reads what the engine's snapshot says about each image.
+    [Fact]
+    public void TheProjectionCarriesWhatReplaceWindowsNeeds()
+    {
+        var snapshot = new NativeConfigurationSnapshot { Policy = new() { ReplaceWindowsOffered = true, ReplaceWindowsComposefs = true } };
+        snapshot.Images.Add(new NativeConfigurationImage { Image = new() { Id = "dakota", Bootloader = "systemd-boot", ComposeFs = true } });
+        var catalogue = ConfigurationProjection.ToCatalogue(snapshot);
+        Assert.True(catalogue.ReplaceWindowsOffered);
+        Assert.True(catalogue.ReplaceWindowsComposefs);
+        Assert.Equal("systemd-boot", catalogue.Images[0].Bootloader);
+        Assert.True(catalogue.Images[0].ComposeFs);
+        Assert.False(ConfigurationProjection.ToCatalogue(new NativeConfigurationSnapshot()).ReplaceWindowsOffered);
     }
 
     // A drive directive sets "Replace Windows" as a person's checkbox does,

@@ -56,29 +56,31 @@ var SpaceCheck = CheckSpace
 func CheckSpace(workDir, outDir string, compressed, cached int64) error {
 	work, out := Requirement(compressed)
 	work = max(work-cached, 0)
-	check := func(dir string, need int64) error {
-		free, err := freeBytes(dir)
-		if err != nil {
-			return nil // unknown: let the build try rather than refuse
-		}
-		if free >= uint64(need) {
-			return nil
-		}
-		if abs, err := filepath.Abs(dir); err == nil {
-			dir = abs
-		}
-		return &protocol.Error{
-			Kind: protocol.KindStorage,
-			Message: fmt.Sprintf("This needs about %d GB free in %s; there is %d GB. Free up some space and try again.",
-				int64(math.Ceil(float64(need)/1e9)), dir, int64(math.Floor(float64(free)/1e9))),
-			Extra: map[string]any{"requiredBytes": need, "availableBytes": free, "path": dir},
-		}
-	}
 	if sameVolume(workDir, outDir) {
-		return check(workDir, work+out)
+		return CheckFree(workDir, work+out)
 	}
-	if err := check(workDir, work); err != nil {
+	if err := CheckFree(workDir, work); err != nil {
 		return err
 	}
-	return check(outDir, out)
+	return CheckFree(outDir, out)
+}
+
+// CheckFree fails with a `storage` error when dir has less than need bytes free.
+func CheckFree(dir string, need int64) error {
+	free, err := freeBytes(dir)
+	if err != nil {
+		return nil // unknown: let the job try rather than refuse
+	}
+	if free >= uint64(need) {
+		return nil
+	}
+	if abs, err := filepath.Abs(dir); err == nil {
+		dir = abs
+	}
+	return &protocol.Error{
+		Kind: protocol.KindStorage,
+		Message: fmt.Sprintf("This needs about %d GB free in %s; there is %d GB. Free up some space and try again.",
+			int64(math.Ceil(float64(need)/1e9)), dir, int64(math.Floor(float64(free)/1e9))),
+		Extra: map[string]any{"requiredBytes": need, "availableBytes": free, "path": dir},
+	}
 }

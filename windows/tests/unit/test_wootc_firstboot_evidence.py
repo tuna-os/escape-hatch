@@ -141,6 +141,33 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(record['writtenAt'], '2026-10-17T05:00:00Z')
         self.assertEqual(record['updatedBy'], 'wootc-firstboot')
 
+    def test_recorded_installed_digest_reports_the_verified_source_digest(self):
+        source = 'sha256:' + 'b' * 64
+        record = self.etc / 'wootc/verified-image-digest'
+        record.write_text('%s %s\n' % (source, DIGEST))
+        self.assertEqual(self.collect()['image']['digest'], source)
+        # A missing record, another booted digest (a later upgrade) and a
+        # malformed record all leave the booted digest for Windows to refuse.
+        for content in (None, '%s %s\n' % (source, 'sha256:' + 'c' * 64),
+                        source + '\n', 'garbage %s\n' % DIGEST):
+            with self.subTest(content=content):
+                record.unlink(missing_ok=True)
+                if content is not None:
+                    record.write_text(content)
+                self.assertEqual(self.collect()['image']['digest'], DIGEST)
+
+    def test_a_restart_that_adds_kernel_arguments_changes_only_the_boot_id(self):
+        # Bazzite's first boot (#265, #733): new arguments move the ostree
+        # path, and wootc-boot-hold starts the same boot entry again.
+        first = self.collect()
+        (self.proc / 'cmdline').write_text(
+            'ostree=/ostree/boot.0/default/abc/0 loop=/wootc/disks/root.disk '
+            'wootc.host_uuid=1234567890ABCDEF quiet bluetooth.disable_ertm=1\n')
+        (self.proc / 'sys/kernel/random/boot_id').write_text('b02b9ac2-ee1f-4860-8a96-940823a343ee\n')
+        (self.proc / 'uptime').write_text('60.00 100.00\n')
+        second = self.collect()
+        self.assertEqual({key for key in first if first[key] != second[key]}, {'bootId'})
+
     def test_phase2_grub_entry_repeats_the_root_disk_arguments(self):
         # E2E 38996488933 (bluefin:lts): the Phase-2 grub.cfg line is
         # ${ROOT_OPTIONS} (BLS options, already carrying both arguments) plus
@@ -278,6 +305,38 @@ class CollectorTests(unittest.TestCase):
         self.mounts[-1] = '9 0 253:1 / /sysroot ro - xfs /dev/mapper/root ro'
         self.write_mounts()
         self.assertEqual(self.collect()['rootDisk']['path'], '/wootc/disks/root.disk')
+
+    def luks_on_loop_partition(self):
+        """root.disk as deployed with a passphrase: loop1 > loop1p3 > dm-0."""
+        partition = self.sys / 'block/loop1/loop1p3'
+        partition.mkdir()
+        (partition / 'partition').write_text('3\n')
+        dm = self.sys / 'block/dm-0'
+        (dm / 'slaves').mkdir(parents=True)
+        (dm / 'slaves/loop1p3').symlink_to('../../loop1/loop1p3')
+        (dm / 'dm').mkdir()
+        (dm / 'dm/name').write_text('wootc-test-root\n')
+        (self.sys / 'dev/block/253:0').symlink_to('../../block/dm-0')
+        (self.sys / 'class/block').mkdir(parents=True)
+        for name, target in (('loop1', 'loop1'), ('loop1p3', 'loop1/loop1p3'), ('dm-0', 'dm-0')):
+            (self.sys / 'class/block' / name).symlink_to('../../block/' + target)
+
+    def test_luks_sysroot_on_a_loop_partition(self):
+        # btrfs reports an anonymous device number, so the mapper name leads.
+        for name, row in (('xfs', '9 0 253:0 / /sysroot ro - xfs /dev/mapper/wootc-test-root ro'),
+                          ('btrfs', '9 0 0:38 /root /sysroot ro - btrfs /dev/mapper/wootc-test-root ro')):
+            with self.subTest(name):
+                self.tearDown()
+                self.setUp()
+                self.luks_on_loop_partition()
+                self.mounts[-1] = row
+                self.write_mounts()
+                self.assertEqual(self.collect()['rootDisk']['path'], '/wootc/disks/root.disk')
+                # The same layout over another file is still refused.
+                (self.sys / 'block/loop1/loop/backing_file').write_text(str(self.host / 'wootc/disks/other.disk') + '\n')
+                (self.sys / 'block/loop0/loop/backing_file').write_text(str(self.disk) + '\n')
+                with self.assertRaisesRegex(ValueError, 'installed sysroot is not this root.disk'):
+                    self.collect()
 
     def test_summary_publishes_only_public_facts(self):
         record = self.collect()

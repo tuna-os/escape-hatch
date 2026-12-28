@@ -4,6 +4,7 @@ import configparser
 import os
 import subprocess
 import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 
@@ -12,7 +13,225 @@ BASE = (ROOT / "tests/package-base.sh").read_text()
 HARNESS = (ROOT / "tests/run-e2e.sh").read_text()
 
 
+def albacore_xfce_to_gnome(key):
+    """The value of one key of the albacore xfce -> gnome cell."""
+    scenarios = (ROOT / ".github/e2e-scenarios.yml").read_text()
+    name = '- name: "tunaOS albacore xfce -> gnome (OstreeDeploy, --de-migrate)"\n'
+    cell = scenarios.split(name, 1)[1].split("\n- name:", 1)[0]
+    (value,) = [
+        line.split(":", 1)[1].strip().strip('"')
+        for line in cell.splitlines()
+        if line.startswith(f"  {key}:")
+    ]
+    return value
+
+
 class HarnessRegressions(unittest.TestCase):
+    def test_a_move_that_the_app_did_not_finish_fails_the_cell(self):
+        # app_drive always exits 0, so the app's own RESULT line decides.
+        start = HARNESS.index('    if [ "$E2E_APP_MOVE" = 1 ]; then\n        app_drive move')
+        block = HARNESS[start : HARNESS.index("\n    fi\n", start) + 8]
+        for output, expected in (
+            ("RESULT ok moved to Bonito", 0),
+            ("RESULT fail the move ended at failed", 1),
+            ("error: no display", 1),
+        ):
+            with self.subTest(output), tempfile.TemporaryDirectory() as directory:
+                script = block.replace("/tmp/", f"{directory}/")
+                subprocess.run(
+                    ["bash", "-c", "app_drive() { echo \"$OUTPUT\"; }\nfetch_app_shots() { :; }\n" + script],
+                    env={**os.environ, "E2E_APP_MOVE": "1", "VM_TARGET_IMAGE": "x", "OUTPUT": output},
+                    check=True,
+                    capture_output=True,
+                )
+                self.assertEqual(Path(directory, "e2e-migrate.rc").read_text(), f"MIGRATE_RC={expected}\n")
+
+    def test_a_tool_that_reads_stdin_cannot_end_the_health_check(self):
+        # The real assert_system_healthy, with ssh replaced by a local shell
+        # and a health script whose first command drains stdin, as ausearch does.
+        start = HARNESS.index("assert_system_healthy() {")
+        function = HARNESS[start : HARNESS.index("\n}\n", start) + 3]
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, "e2e-health.sh").write_text("cat >/dev/null\necho reached\nexit 1\n")
+            script = Path(directory, "run.sh")
+            script.write_text(
+                "set -euo pipefail\n"
+                "SSH_OPTS= E2E_EXPECT_DM= E2E_ALLOWED_FAILED_UNITS= E2E_ALLOWED_MISLABELED=\n"
+                'step() { :; }\nssh() { bash -c "${@: -1}"; }\n'
+                + function
+                + "assert_system_healthy test\necho PASSED\n"
+            )
+            result = subprocess.run(["bash", str(script)], capture_output=True, text=True, check=False)
+        self.assertIn("[health] reached", result.stdout)
+        self.assertNotIn("PASSED", result.stdout)
+        self.assertEqual(result.returncode, 1)
+
+    def run_health_check(self, health, *calls):
+        # The real health functions, with ssh replaced by a local shell and
+        # e2e-health.sh by the given script. Returns the exit status, the
+        # [baseline] lines and the whole output.
+        functions = ""
+        for name in ("assert_system_healthy", "print_health_baseline"):
+            start = HARNESS.index(f"{name}() {{")
+            functions += HARNESS[start : HARNESS.index("\n}\n", start) + 3]
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, "e2e-health.sh").write_text(health)
+            script = Path(directory, "run.sh")
+            script.write_text(
+                "set -euo pipefail\n"
+                "SSH_OPTS= E2E_EXPECT_DM= E2E_ALLOWED_FAILED_UNITS= E2E_ALLOWED_MISLABELED=\n"
+                "BASE_IMAGE=example/base:gnome\n"
+                'step() { :; }\nssh() { bash -c "${@: -1}"; }\n'
+                + functions
+                + "\n".join(calls)
+                + "\necho PASSED\n"
+            )
+            env = {**os.environ, "TMPDIR": directory}
+            result = subprocess.run(
+                ["bash", str(script)], env=env, capture_output=True, text=True, check=False
+            )
+        output = result.stdout + result.stderr
+        baseline = [line for line in output.splitlines() if line.startswith("[baseline]")]
+        return result.returncode, baseline, output
+
+    def run_baseline(self, health):
+        rc, baseline, output = self.run_health_check(
+            health, "assert_system_healthy test report", "print_health_baseline"
+        )
+        self.assertEqual(rc, 0, output)
+        self.assertTrue(output.endswith("PASSED\n"), output)
+        self.assertIn("example/base:gnome", baseline[0])
+        return baseline, output
+
+    def test_baseline_summary_repeats_the_findings(self):
+        relabel = (
+            "Would relabel /etc/foomatic/hashes.d/hashes.new"
+            " from system_u:object_r:etc_runtime_t:s0 to system_u:object_r:etc_t:s0"
+        )
+        baseline, output = self.run_baseline(
+            "echo 'OK: fine'\n"
+            "echo 'FAIL: unit failed: libstoragemgmt.service'\n"
+            "echo '    journal: FAIL: not a finding of the check'\n"
+            "echo 'FAIL: 2 path(s) are mislabeled'\n"
+            f"echo '    {relabel}'\n"
+            "echo '    Would relabel /var/home/user/x from a to b'\n"
+            "exit 1\n"
+        )
+        text = "\n".join(baseline)
+        self.assertIn("FAIL: unit failed: libstoragemgmt.service", text)
+        self.assertIn(relabel, text)
+        self.assertNotIn("/var/home/user/x", text)
+        self.assertNotIn("not a finding", text)
+        self.assertNotIn("no findings", text)
+        self.assertNotIn("incomplete", text)
+        # The full output is still printed live.
+        self.assertIn("[health] OK: fine", output)
+
+    def test_baseline_summary_of_a_clean_image(self):
+        baseline, _ = self.run_baseline("echo 'OK: fine'\nexit 0\n")
+        self.assertEqual(baseline[1:], ["[baseline] no findings"])
+
+    def test_baseline_summary_of_a_broken_check_is_incomplete(self):
+        for label, health in [
+            ("no finding", "echo 'OK: fine'\nexit 1\n"),
+            ("no output", "exit 255\n"),
+            ("ssh broke after a finding", "echo 'FAIL: unit failed: a.service'\nexit 255\n"),
+        ]:
+            with self.subTest(label):
+                text = "\n".join(self.run_baseline(health)[0])
+                self.assertIn("incomplete", text)
+                self.assertNotIn("no findings", text)
+                self.assertEqual("a.service" in text, "a.service" in health)
+
+    def test_baseline_summary_is_limited_and_says_so(self):
+        baseline, _ = self.run_baseline(
+            'for i in $(seq 40); do echo "FAIL: unit failed: u$i.service"; done\nexit 1\n'
+        )
+        shown = sum("FAIL:" in line for line in baseline)
+        self.assertEqual(shown, 10)
+        self.assertIn(f"{40 - shown} more", baseline[-1])
+
+    def test_baseline_summary_ends_with_the_deciding_lines(self):
+        # Run 51104588358 (#531): 20 relabel lines hid the failed units.
+        directories = "mislabeled /etc directories: /etc/foomatic/hashes.d=1 /etc/systemd/system=40"
+        label = "label of /etc/foomatic/hashes.d/hashes.new: mislabeled"
+        baseline, _ = self.run_baseline(
+            "echo 'FAIL: unit failed: libstoragemgmt.service'\n"
+            "echo 'FAIL: 41 path(s) under /etc or /var/home are mislabeled'\n"
+            f"echo '  {directories}'\n"
+            f"echo '  {label}'\n"
+            "for i in $(seq 20); do"
+            ' echo "    Would relabel /etc/systemd/system/u$i from a to b"; done\n'
+            "echo '    Would relabel /var/home/user/x from a to b'\n"
+            "exit 1\n"
+        )
+        kinds = [
+            next(
+                (
+                    kind
+                    for kind in ("Would relabel", "17 more", "/var/home not", directories, "FAIL:")
+                    if kind in line
+                ),
+                line,
+            )
+            for line in baseline[1:]
+        ]
+        self.assertEqual(
+            kinds,
+            ["Would relabel"] * 3
+            + ["17 more", "/var/home not", directories]
+            + ["FAIL:"] * 2
+            + [f"[baseline] {label}"],
+        )
+        self.assertIn("libstoragemgmt.service", "\n".join(baseline))
+
+    def test_baseline_summary_cuts_long_lines_visibly(self):
+        for prefix, limit in [("FAIL: ", 200), ("  mislabeled /etc directories: ", 300)]:
+            for length in (limit, limit + 1):
+                with self.subTest(prefix=prefix, length=length):
+                    text = prefix.strip() + " "
+                    text += "x" * (length - len(text))
+                    baseline, _ = self.run_baseline(
+                        f"echo '{prefix[: len(prefix) - len(prefix.lstrip())]}{text}'\nexit 1\n"
+                    )
+                    expected = text if length == limit else text[:limit] + "..."
+                    self.assertIn(f"[baseline] {expected}", baseline)
+
+    def test_clean_and_incomplete_baselines_keep_the_label_line(self):
+        label = "label of /etc/foomatic/hashes.d/hashes.new: as the policy says"
+        baseline, _ = self.run_baseline(f"echo '  {label}'\nexit 0\n")
+        self.assertEqual(baseline[1:], ["[baseline] no findings", f"[baseline] {label}"])
+        baseline, _ = self.run_baseline(f"echo '  {label}'\nexit 255\n")
+        self.assertEqual(baseline[1], f"[baseline] {label}")
+        self.assertIn("incomplete", baseline[-1])
+
+    def test_baseline_summary_repeats_the_lsm_lines(self):
+        label = "label of /etc/foomatic/hashes.d/hashes.new: mislabeled"
+        lsm = "echo 'lsm: one'\necho 'lsm: two'\necho '    journal: lsm: quoted'\n"
+        shown = ["[baseline] lsm: one", "[baseline] lsm: two"]
+        baseline, _ = self.run_baseline(f"echo '  {label}'\n{lsm}exit 0\n")
+        self.assertEqual(
+            baseline[1:], ["[baseline] no findings", *shown, f"[baseline] {label}"]
+        )
+        fail = "FAIL: unit failed: a.service"
+        baseline, _ = self.run_baseline(f"echo '{fail}'\necho '  {label}'\n{lsm}exit 1\n")
+        self.assertEqual(
+            baseline[1:], [*shown, f"[baseline] {fail}", f"[baseline] {label}"]
+        )
+
+    def test_a_finding_still_fails_without_report_mode(self):
+        rc, _, output = self.run_health_check(
+            "echo 'FAIL: unit failed: a.service'\nexit 1\n", "assert_system_healthy test"
+        )
+        self.assertEqual(rc, 1, output)
+        self.assertIn("[health] FAIL: unit failed: a.service", output)
+        self.assertNotIn("PASSED", output)
+
+    def test_plan_mode_prints_the_baseline_just_before_it_passes(self):
+        lines = [line.strip() for line in HARNESS.splitlines()]
+        passed = lines.index('step "=== ostree-rebase-plan PASSED ==="')
+        self.assertEqual(lines[passed - 1], "print_health_baseline")
+
     def test_cloud_init_package_names_match_the_base(self):
         # Execute the real distro selection and real cloud-config heredoc,
         # without downloading or modifying a disk.
@@ -188,6 +407,37 @@ uname() { echo fixture-kernel; }
                     self.assertIn("fixture-kernel", result.stdout)
                     self.assertIn("title test fixture", result.stdout)
 
+    def test_disk_dump_shows_the_login_state_without_a_password_hash(self):
+        # A swapped VM started and refused every login (run 50989016549), and
+        # the log could not say why. Run the real dump on a disk tree.
+        start = HARNESS.index("<<'DISKDUMP'")
+        script = HARNESS[HARNESS.index("\n", start) + 1 : HARNESS.index("\nDISKDUMP\n", start)]
+        with tempfile.TemporaryDirectory() as directory:
+            disk = Path(directory)
+            ssh = disk / "state/os/default/var/roothome/.ssh"
+            ssh.mkdir(parents=True)
+            (ssh / "authorized_keys").write_text("ssh-ed25519 TEST\n")
+            etc = disk / "state/deploy/abc/etc"
+            (etc / "ssh/sshd_config.d").mkdir(parents=True)
+            (etc / "shadow").write_text(
+                "root:!unprovisioned:15289::::::\nrealuser:$6$SECRETHASH:20000::::::\n"
+            )
+            (etc / "passwd").write_text("root:x:0:0::/root:/bin/bash\n")
+            (etc / "ssh/sshd_config").write_text("# note\nUsePAM yes\n")
+            (etc / "ssh/sshd_config.d/90-e2e.conf").write_text("PermitRootLogin yes\n")
+            out = subprocess.run(
+                ["bash", "-s", directory], input=script, capture_output=True, text=True, check=True
+            ).stdout
+        for expected in (
+            "roothome/.ssh/authorized_keys",
+            "root: password locked",
+            "realuser: password set",
+            "UsePAM yes",
+            "PermitRootLogin yes",
+        ):
+            self.assertIn(expected, out)
+        self.assertNotIn("SECRETHASH", out)
+
     def test_remote_setup_propagates_failed_executable_staging(self):
         setup = HARNESS.split("<<'TRIAL_BIN_SETUP'\n", 1)[1].split("\nTRIAL_BIN_SETUP", 1)[0]
         with tempfile.TemporaryDirectory() as directory:
@@ -228,6 +478,51 @@ GEOCLUE_TIMEOUT_LOG = """\
 [health]   ok: system D-Bus is active
 FAIL: the migrated system is not healthy (see the [health] lines above)
 """
+
+
+class LivedInFingerprints(unittest.TestCase):
+    """#167 D11: the lived-in fixture enrols a fingerprint and checks it."""
+
+    def run_fixture(self, damage):
+        # The real functions of lived-in.sh on a scratch directory: seed, then
+        # `damage` in place of the migration, then assert.
+        script = (ROOT / "tests/lived-in.sh").read_text()
+        functions = script[script.index("fail() {") : script.index('case "$MODE" in')]
+        with tempfile.TemporaryDirectory() as directory:
+            return subprocess.run(
+                ["bash", "-c", "set -euo pipefail\n" + functions
+                 + "seed_fingerprint\n" + damage + "\nassert_fingerprint\n"],
+                env={**os.environ, "ADMIN": "e2eadmin",
+                     "FPRINT_DIR": f"{directory}/fprint",
+                     "EXPECT": f"{directory}/expect",
+                     "EXPECT_FILE": f"{directory}/expect"},
+                capture_output=True, text=True, check=False,
+            )
+
+    def test_a_kept_enrolment_passes(self):
+        result = self.run_fixture(":")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("OK:", result.stdout)
+
+    def test_a_lost_or_changed_enrolment_fails(self):
+        for damage in (
+            'rm -r "$FPRINT_DIR"',
+            'find "$FPRINT_DIR" -type f -delete',
+            'find "$FPRINT_DIR" -type f -exec sh -c \'echo x >> "$1"\' _ {} +',
+            'find "$FPRINT_DIR" -type f -exec chmod 644 {} +',
+            'chmod 755 "$FPRINT_DIR/$ADMIN"',
+        ):
+            with self.subTest(damage=damage):
+                result = self.run_fixture(damage)
+                self.assertIn("FAIL:", result.stdout, result.stderr)
+                self.assertNotEqual(result.returncode, 0)
+
+    def test_the_fixture_runs_both_halves(self):
+        script = (ROOT / "tests/lived-in.sh").read_text()
+        seed = script[script.index("\nseed() {") : script.index("\nassert_lived_in() {")]
+        check = script[script.index("\nassert_lived_in() {") : script.index('case "$MODE" in')]
+        self.assertRegex(seed, r"(?m)^    seed_fingerprint$")
+        self.assertRegex(check, r"(?m)^    assert_fingerprint$")
 
 
 class KnownFlakeSignature(unittest.TestCase):
@@ -330,23 +625,787 @@ class KnownFlakeSignature(unittest.TestCase):
             retry.index(f"rm -f {checkpoint}"), retry.index("./tests/run-e2e.sh")
         )
 
+    def test_harness_decides_the_signature_opt_out_from_the_target(self):
+        # The matrix, the single-cell workflow and the `just e2e*` recipes all
+        # run run-e2e.sh. It decides alone, so no caller can forget to opt out.
+        migration_step = HARNESS.index('step "=== Running migration inside VM ==="')
+        start = HARNESS.index('if [ "$IS_PACKAGE_INSTALL" = true ]; then', migration_step)
+        end = HARNESS.index("\n# #256:", start)
+        command_builder = HARNESS[start:end]
+        self.assertIn('ssh $SSH_OPTS root@localhost "$MIGRATE_CMD"', HARNESS[end:])
 
-if __name__ == "__main__":
-    unittest.main()
+        opt_out = "BOOTC_MIGRATE_ALLOW_UNSIGNED"
+        script = "\n".join(
+            [
+                "IS_PACKAGE_INSTALL=false",
+                "E2E_PACKAGE_CROSS_FAMILY=0",
+                'VM_TARGET_IMAGE="$1"',
+                'E2E_MODE="$2"',
+                command_builder,
+                'printf "%s\\n" "$MIGRATE_CMD"',
+            ]
+        )
+        clean_env = {k: v for k, v in os.environ.items() if k != opt_out}
+        digest = "sha256:" + "0" * 64
+        for target, opted_out in [
+            ("ghcr.io/projectbluefin/dakota:stable", False),
+            (f"ghcr.io/projectbluefin/dakota@{digest}", False),
+            ("ghcr.io/projectbluefin/dakota-nvidia:stable", False),
+            (f"ghcr.io/projectbluefin/dakota-nvidia@{digest}", False),
+            ("ghcr.io/projectbluefin/dakota-evil:stable", True),
+            (f"ghcr.io/projectbluefin/dakota-evil@{digest}", True),
+            ("ghcr.io/projectbluefin/dakota-nvidia-evil:stable", True),
+            ("ghcr.io/projectbluefin/dakota/evil:stable", True),
+            ("ghcr.io/projectbluefin-evil/dakota:stable", True),
+            ("example.com/ghcr.io/projectbluefin/dakota:stable", True),
+            ("ghcr.io/projectbluefin/utah:testing", True),
+            ("ghcr.io/bootcrew/opensuse-bootc:latest", True),
+            ("ghcr.io/tuna-os-fork/marlin:gnome", True),
+            ("ghcr.io/tuna-os/marlin:gnome", False),
+        ]:
+            for mode in ["composefs-migrate", "tui-migrate"]:
+                # An exported variable must not weaken the check either.
+                for env in [clean_env, {**clean_env, opt_out: "1"}]:
+                    with self.subTest(target=target, mode=mode, exported=opt_out in env):
+                        command = subprocess.run(
+                            ["bash", "-euc", script, "bash", target, mode],
+                            env=env,
+                            capture_output=True,
+                            text=True,
+                            check=True,
+                        ).stdout
+                        self.assertEqual(command.startswith(f"{opt_out}=1 "), opted_out)
+                        self.assertEqual(command.count(opt_out), int(opted_out))
+                        self.assertIn(f"--target-image {target} ", command)
 
 
-class DakotaGeoclueAllowance(unittest.TestCase):
-    """#167: geoclue's timeout on Dakota is reported, not counted, and only that."""
+class MislabeledPaths(unittest.TestCase):
+    """The real SELinux section of e2e-health.sh, with the SELinux tools stubbed."""
+
+    HEALTH = (ROOT / "tests/e2e-health.sh").read_text()
+    HASHES = "/etc/foomatic/hashes.d/hashes.new"
+
+    def run_selinux_section(self, paths, base=(), allowed="", hashes_exists=None):
+        # hashes_exists: None keeps the real path in the script. True or False
+        # moves it into the fixture, and the output names the real path again.
+        section = self.HEALTH[
+            self.HEALTH.index("# ---- 6. SELinux") : self.HEALTH.index("# ---- 7. /var")
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Path(directory)
+            hashes = self.HASHES
+            if hashes_exists is not None:
+                hashes = str(fixture / "hashes.new")
+                section = section.replace(self.HASHES, hashes)
+                if hashes_exists:
+                    Path(hashes).touch()
+            section = section.replace(
+                "/var/lib/e2e-health/label-baseline", str(fixture / "label-baseline")
+            )
+            (fixture / "label-baseline").write_text("".join(f"{path}\n" for path in sorted(base)))
+            (fixture / "relabel").write_text(
+                "".join(
+                    f"Would relabel {path.replace(self.HASHES, hashes)} from a to b\n"
+                    for path in paths
+                )
+            )
+            stubs = f"""set -u
+export LC_ALL=C
+fail=0
+bad() {{ echo "FAIL: $*"; fail=1; }}
+ok() {{ echo "OK: $*"; }}
+getenforce() {{ echo Enforcing; }}
+journalctl() {{ :; }}
+ausearch() {{ :; }}
+matchpathcon() {{ :; }}
+restorecon() {{ cat "{fixture}/relabel"; }}
+E2E_ALLOWED_MISLABELED="{allowed}"
+"""
+            result = subprocess.run(
+                ["bash", "-c", stubs + section + 'exit "$fail"\n'],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        self.assertEqual(result.stderr, "")
+        return result.returncode, result.stdout.replace(hashes, self.HASHES).splitlines()
+
+    def test_every_new_etc_path_is_counted_by_directory(self):
+        # The foomatic path sorts after the 20 paths that the sample shows.
+        paths = [f"/etc/alternatives/a{i:02}" for i in range(30)]
+        paths += [self.HASHES, "/etc/top", "/etc/base/old", "/var/home/user/x"]
+        rc, lines = self.run_selinux_section(paths, base=["/etc/base/old"])
+        self.assertEqual(rc, 1)
+        self.assertEqual(sum("Would relabel" in line for line in lines), 20)
+        self.assertIn(
+            "  mislabeled /etc directories: /etc=1 /etc/alternatives=30 /etc/foomatic/hashes.d=1",
+            lines,
+        )
+
+    def test_no_directory_line_without_a_new_etc_path(self):
+        for label, paths, expected_rc in [
+            ("none", [], 0),
+            ("only home", ["/var/home/user/x"], 1),
+        ]:
+            with self.subTest(label):
+                rc, lines = self.run_selinux_section(paths)
+                self.assertEqual(rc, expected_rc)
+                self.assertFalse([line for line in lines if "directories:" in line])
+
+    def test_the_label_line_says_what_the_policy_says(self):
+        for label, kwargs, expected, expected_rc in [
+            ("mislabeled", {"paths": [self.HASHES], "hashes_exists": True}, "mislabeled", 1),
+            # Decided before the base and the allow list are taken out.
+            (
+                "on the base",
+                {"paths": [self.HASHES], "base": [self.HASHES]},
+                "mislabeled",
+                0,
+            ),
+            ("allowed", {"paths": [self.HASHES], "allowed": self.HASHES}, "mislabeled", 0),
+            ("correct", {"paths": [], "hashes_exists": True}, "as the policy says", 0),
+            # A longer path with the same start is another file.
+            (
+                "other file",
+                {"paths": [self.HASHES + ".bak"], "hashes_exists": True},
+                "as the policy says",
+                1,
+            ),
+            ("absent", {"paths": [], "hashes_exists": False}, "no such file", 0),
+        ]:
+            with self.subTest(label):
+                rc, lines = self.run_selinux_section(**kwargs)
+                self.assertEqual(rc, expected_rc, lines)
+                self.assertEqual(
+                    [line for line in lines if line.startswith("  label of ")],
+                    [f"  label of {self.HASHES}: {expected}"],
+                )
+
+    def test_albacore_xfce_to_gnome_allows_only_the_hashes_file_in_etc(self):
+        # #531: the unmigrated image has the wrong label on this one file.
+        allowed = albacore_xfce_to_gnome("allowed_mislabeled")
+        for path, expected_rc in [
+            (self.HASHES, 0),
+            ("/var/home/user/x", 0),
+            ("/etc/foomatic/hashes.d/other", 1),
+            (self.HASHES + ".bak", 1),
+            ("/etc/passwd", 1),
+        ]:
+            with self.subTest(path):
+                rc, lines = self.run_selinux_section([path], allowed=allowed)
+                self.assertEqual(rc, expected_rc, lines)
+
+
+class LsmDiagnostic(unittest.TestCase):
+    """The libstoragemgmt block at the end of e2e-health.sh only informs (#531)."""
 
     HEALTH = (ROOT / "tests/e2e-health.sh").read_text()
 
-    def test_the_exception_is_narrow(self):
-        block = self.HEALTH[self.HEALTH.index("target_id=$(") : self.HEALTH.index("permitted=0")]
-        # Only geoclue, only a timeout, only a Dakota image, and it says so.
-        self.assertIn('[ "$unit" = geoclue.service ]', block)
-        self.assertIn("systemctl show -p Result --value geoclue.service", block)
-        self.assertIn("= timeout ]", block)
-        self.assertIn("*dakota*)", block)
-        self.assertIn("WARNING:", block)
-        self.assertIn("#368", block)
-        self.assertNotIn("DEFAULT_ALLOWED_FAILED_UNITS=\"geoclue", self.HEALTH)
+    def run_block(self, fail, unit=True, files=None, journal="", run_dirs=False):
+        """Run the real end of the script, its exit included, on a fixture root."""
+        block = self.HEALTH[self.HEALTH.index("# ---- 9. ") :]
+        stubs = f"""set -u
+fail={fail}
+systemctl() {{
+    case "$1" in
+        cat) return {0 if unit else 1} ;;
+        is-enabled) echo enabled ;;
+        show) printf 'Result=exit-code\\nActiveState=failed\\n' ;;
+    esac
+}}
+journalctl() {{ cat "$STUB/journal"; }}
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            for path in (
+                "/etc/passwd",
+                "/usr/lib/passwd",
+                "/etc/group",
+                "/usr/lib/group",
+                "/etc/tmpfiles.d",
+                "/run/tmpfiles.d",
+                "/usr/lib/tmpfiles.d",
+                " /run/lsm",
+            ):
+                self.assertIn(path, block)
+                lead = path[: len(path) - len(path.lstrip())]
+                block = block.replace(path, f"{lead}{directory}{path.lstrip()}")
+            for path, text in (files or {}).items():
+                target = Path(directory + path)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(text)
+            if run_dirs:
+                Path(directory, "run/lsm/ipc").mkdir(parents=True)
+                Path(directory, "run/lsm/ipc").chmod(0o750)
+            Path(directory, "journal").write_text(journal)
+            result = subprocess.run(
+                ["bash", "-c", stubs + block],
+                env={**os.environ, "STUB": directory},
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        self.assertEqual(result.stderr, "")
+        return result.returncode, result.stdout.replace(directory, "").splitlines()
+
+    def test_the_exit_status_stays_and_no_unit_prints_nothing(self):
+        for fail in (0, 1):
+            for unit in (True, False):
+                with self.subTest(fail=fail, unit=unit):
+                    # No account, directory, tmpfiles.d line or journal exists.
+                    rc, lines = self.run_block(fail, unit=unit)
+                    self.assertEqual(rc, fail)
+                    self.assertEqual(bool(lines), unit)
+                    self.assertTrue(all(line.startswith("lsm: ") for line in lines), lines)
+                    if unit:
+                        text = "\n".join(lines)
+                        self.assertIn("/run/lsm/ipc: missing", text)
+                        self.assertIn("/etc/passwd=absent", text)
+
+    def test_it_prints_the_facts_and_only_the_id_fields(self):
+        rc, lines = self.run_block(
+            1,
+            files={
+                "/etc/passwd": "root:x:0:0:root:/root:/bin/sh\n",
+                "/usr/lib/passwd": "libstoragemgmt:x:991:990:secret gecos:/:/sbin/nologin\n",
+                "/etc/group": "libstoragemgmt:x:985:member\n",
+                "/usr/lib/tmpfiles.d/libstoragemgmt.conf": (
+                    "# comment about /run/lsm\n"
+                    "d /run/lsm 0755 libstoragemgmt libstoragemgmt -\n"
+                    "d /run/lsmother 0755 root root -\n"
+                ),
+                "/etc/tmpfiles.d/old.conf": "d /var/run/lsm/ipc 0755 root root -\n",
+            },
+            journal="Failed to resolve user 'libstoragemgmt'\nunrelated\n",
+            run_dirs=True,
+        )
+        self.assertEqual(rc, 1)
+        text = "\n".join(lines)
+        for expected in (
+            "enabled",
+            "ActiveState=failed",
+            "Result=exit-code",
+            "/usr/lib/passwd=991:990",
+            "/etc/passwd=absent",
+            "/etc/group=985",
+            "/usr/lib/group=absent",
+            "/usr/lib/tmpfiles.d/libstoragemgmt.conf:d /run/lsm 0755",
+            "/etc/tmpfiles.d/old.conf:d /var/run/lsm/ipc",
+            "Failed to resolve user",
+        ):
+            self.assertIn(expected, text)
+        (ipc,) = [line for line in lines if line.startswith("lsm: /run/lsm/ipc: ")]
+        self.assertTrue(ipc.endswith(" 750"), ipc)
+        for unexpected in ("secret", "member", "comment", "lsmother", "unrelated"):
+            self.assertNotIn(unexpected, text)
+
+    def test_it_is_limited_in_lines_and_width(self):
+        rc, lines = self.run_block(
+            0,
+            files={"/etc/tmpfiles.d/a.conf": ("d /run/lsm/" + "x" * 400 + "\n") * 30},
+            journal=("lsm " + "y" * 400 + "\n") * 30,
+        )
+        self.assertEqual(rc, 0)
+        self.assertLessEqual(len(lines), 12)
+        self.assertLessEqual(max(map(len, lines)), 200)
+        self.assertEqual(sum("yyy" in line for line in lines), 3)
+
+
+class FailedUnitAllowances(unittest.TestCase):
+    """The health check reports a known failure without counting it."""
+
+    HEALTH = (ROOT / "tests/e2e-health.sh").read_text()
+
+    def test_the_failed_units_block_has_no_geoclue_exception(self):
+        # A geoclue timeout must fail the cell, or green cells cannot show
+        # that the GLib deadlock behind it is gone (GNOME/glib#4078).
+        block = self.HEALTH[
+            self.HEALTH.index("for unit in $failed_units; do") : self.HEALTH.index("permitted=0")
+        ]
+        self.assertNotIn("geoclue", block)
+        self.assertNotIn('DEFAULT_ALLOWED_FAILED_UNITS="geoclue', self.HEALTH)
+
+    def run_failed_units_check(
+        self, os_release_text, unit_results, unit_journals=None, allowed_units=""
+    ):
+        """Run the real failed-units check block from e2e-health.sh with stubs."""
+        start = self.HEALTH.index('allowed="$DEFAULT_ALLOWED_FAILED_UNITS')
+        end = self.HEALTH.index('[ "$unexpected" = 0 ] && ok "no unexpected failed units"')
+        end = self.HEALTH.index("\n", end) + 1
+        loop = self.HEALTH[start:end]
+        with tempfile.TemporaryDirectory() as directory:
+            os_release = Path(directory) / "os-release"
+            if os_release_text is not None:
+                os_release.write_text(os_release_text)
+            script = loop.replace("/etc/os-release", str(os_release))
+            journal_dir = Path(directory) / "journals"
+            journal_dir.mkdir()
+            for unit, text in (unit_journals or {}).items():
+                (journal_dir / unit).write_text(text)
+            list_lines = "\n".join(
+                f"{unit} loaded failed failed" for unit in unit_results
+            )
+            result_cases = "\n".join(
+                f'            {unit}) echo "{res}" ;;'
+                for unit, res in unit_results.items()
+            )
+            preamble = f"""set -u
+fail=0
+bad() {{ echo "FAIL: $*"; fail=1; }}
+ok() {{ echo "OK: $*"; }}
+describe_failed_unit() {{ :; }}
+DEFAULT_ALLOWED_FAILED_UNITS=""
+E2E_ALLOWED_FAILED_UNITS="{allowed_units}"
+systemctl() {{
+    case "$1" in
+        list-units)
+            cat <<'UNITS'
+{list_lines}
+UNITS
+            ;;
+        show)
+            case "$5" in
+{result_cases}
+            esac
+            ;;
+        status) : ;;
+    esac
+}}
+journalctl() {{
+    unit=
+    while [ $# -gt 0 ]; do
+        if [ "$1" = -u ]; then shift; unit=$1; fi
+        shift
+    done
+    [ -n "$unit" ] && cat "{journal_dir}/$unit" 2>/dev/null
+    return 0
+}}
+"""
+            proc = subprocess.run(
+                ["bash", "-c", preamble + script + 'exit "$fail"\n'],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            return proc.returncode, proc.stdout
+
+    def test_albacore_xfce_to_gnome_allows_image_failures_but_not_libstoragemgmt(self):
+        # #531: mcelog fails because of the runner's CPU, and the branding
+        # contract fails on the unmigrated image too. libstoragemgmt did not
+        # fail there, so it must still fail the cell.
+        allowed = albacore_xfce_to_gnome("allowed_failed_units")
+        for unit, expected_rc in [
+            ("mcelog.service", 0),
+            ("tunaos-branding-contract.service", 0),
+            ("libstoragemgmt.service", 1),
+        ]:
+            with self.subTest(unit):
+                rc, out = self.run_failed_units_check(
+                    "ID=albacore\n", {unit: "exit-code"}, allowed_units=allowed
+                )
+                self.assertEqual(rc, expected_rc, out)
+
+    def test_failed_units_behavior_across_images_units_and_results(self):
+        metacopy_busy = (
+            'Dec 13 04:10:10 bluefin podman[698]: level=warning msg="Failed to '
+            "unmount check directory /var/lib/containers/storage/overlay/"
+            'metacopy-check1119490977/merged: device or resource busy"\n'
+            "Dec 13 04:10:21 bluefin podman[698]: Error: unlinkat "
+            "/var/lib/containers/storage/overlay/"
+            "metacopy-check1119490977/merged: device or resource busy\n"
+        )
+        cases = [
+            # label, os-release, {unit: Result}, {unit: journal}, expected_rc,
+            # expect_warning, expected_fail_units
+            (
+                "dakota geoclue timeout fails",
+                'ID="bluefin-dakota"\n',
+                {"geoclue.service": "timeout"},
+                {},
+                1,
+                False,
+                ["geoclue.service"],
+            ),
+            (
+                "dakota geoclue core-dump still fails",
+                'ID="bluefin-dakota"\n',
+                {"geoclue.service": "core-dump"},
+                {},
+                1,
+                False,
+                ["geoclue.service"],
+            ),
+            (
+                "dakota geoclue exit-code still fails",
+                'ID="bluefin-dakota"\n',
+                {"geoclue.service": "exit-code"},
+                {},
+                1,
+                False,
+                ["geoclue.service"],
+            ),
+            (
+                "non-dakota bluefin geoclue timeout still fails",
+                'ID=bluefin\n',
+                {"geoclue.service": "timeout"},
+                {},
+                1,
+                False,
+                ["geoclue.service"],
+            ),
+            (
+                "fedora geoclue timeout still fails",
+                'ID=fedora\n',
+                {"geoclue.service": "timeout"},
+                {},
+                1,
+                False,
+                ["geoclue.service"],
+            ),
+            (
+                "missing os-release geoclue timeout still fails",
+                None,
+                {"geoclue.service": "timeout"},
+                {},
+                1,
+                False,
+                ["geoclue.service"],
+            ),
+            (
+                "dakota other unit timeout still fails",
+                'ID="bluefin-dakota"\n',
+                {"power-profiles-daemon.service": "timeout"},
+                {},
+                1,
+                False,
+                ["power-profiles-daemon.service"],
+            ),
+            (
+                "dakota geoclue timeout alongside another failed unit fails for both",
+                'ID="bluefin-dakota"\n',
+                {"geoclue.service": "timeout", "gdm.service": "exit-code"},
+                {},
+                1,
+                False,
+                ["geoclue.service", "gdm.service"],
+            ),
+            (
+                "podman busy metacopy probe is warned and not counted",
+                'ID="bluefin-dakota"\n',
+                {"podman-clean-transient.service": "exit-code"},
+                {"podman-clean-transient.service": metacopy_busy},
+                0,
+                True,
+                [],
+            ),
+            (
+                "podman busy metacopy probe is warned on any image",
+                'ID=bluefin\n',
+                {"podman-clean-transient.service": "exit-code"},
+                {"podman-clean-transient.service": metacopy_busy},
+                0,
+                True,
+                [],
+            ),
+            (
+                "another podman-clean-transient failure still fails",
+                'ID="bluefin-dakota"\n',
+                {"podman-clean-transient.service": "exit-code"},
+                {"podman-clean-transient.service": "Error: reading storage failed\n"},
+                1,
+                False,
+                ["podman-clean-transient.service"],
+            ),
+            (
+                "the probe warning without the fatal unlinkat still fails",
+                'ID="bluefin-dakota"\n',
+                {"podman-clean-transient.service": "exit-code"},
+                {"podman-clean-transient.service": metacopy_busy.splitlines()[0]},
+                1,
+                False,
+                ["podman-clean-transient.service"],
+            ),
+            (
+                "a busy unlinkat outside the probe directory still fails",
+                'ID="bluefin-dakota"\n',
+                {"podman-clean-transient.service": "exit-code"},
+                {
+                    "podman-clean-transient.service": metacopy_busy.replace(
+                        "metacopy-check", "layer"
+                    )
+                },
+                1,
+                False,
+                ["podman-clean-transient.service"],
+            ),
+            (
+                "a probe unlinkat with another error still fails",
+                'ID="bluefin-dakota"\n',
+                {"podman-clean-transient.service": "exit-code"},
+                {
+                    "podman-clean-transient.service": metacopy_busy.replace(
+                        "device or resource busy", "permission denied"
+                    )
+                },
+                1,
+                False,
+                ["podman-clean-transient.service"],
+            ),
+            (
+                "the probe text with a timeout result still fails",
+                'ID="bluefin-dakota"\n',
+                {"podman-clean-transient.service": "timeout"},
+                {"podman-clean-transient.service": metacopy_busy},
+                1,
+                False,
+                ["podman-clean-transient.service"],
+            ),
+            (
+                "another unit with the probe text still fails",
+                'ID="bluefin-dakota"\n',
+                {"systemd-journald.service": "exit-code"},
+                {"systemd-journald.service": metacopy_busy},
+                1,
+                False,
+                ["systemd-journald.service"],
+            ),
+        ]
+        for (
+            label,
+            os_release,
+            unit_results,
+            unit_journals,
+            expected_rc,
+            expect_warning,
+            fail_units,
+        ) in cases:
+            with self.subTest(label):
+                rc, out = self.run_failed_units_check(
+                    os_release, unit_results, unit_journals
+                )
+                self.assertEqual(rc, expected_rc, out)
+                self.assertEqual("WARNING:" in out, expect_warning, out)
+                for unit in fail_units:
+                    self.assertIn(f"FAIL: unit failed: {unit}", out)
+                if not fail_units:
+                    self.assertNotIn("FAIL:", out)
+
+
+class FailureTriageAnnotations(unittest.TestCase):
+    """The triage step shows the failing assertions on the check run."""
+
+    PREFIX = "::error title=E2E assertion::"
+    WORKFLOWS = ("bootc-migrate-e2e-tests.yml", "bootc-migrate-e2e-single.yml")
+
+    def run_triage(self, workflow_name, log):
+        workflow = (ROOT.parent / ".github/workflows" / workflow_name).read_text()
+        step = workflow.split("- name: Failure triage into job summary\n", 1)[1]
+        step = step.split("\n      - name:", 1)[0]
+        script = textwrap.dedent(step.split("run: |\n", 1)[1])
+        script = script.replace("${{ matrix.scenario.name }}", "cell")
+        # Any other expression would put workflow data inside the script.
+        self.assertNotIn("${{", script)
+        with tempfile.TemporaryDirectory() as directory:
+            if log is not None:
+                Path(directory, "e2e-run.log").write_bytes(log)
+            summary = Path(directory, "summary.md")
+            # The shell GitHub uses for a step that names none.
+            proc = subprocess.run(
+                ["bash", "-e", "-c", script],
+                cwd=directory,
+                env={**os.environ, "GITHUB_STEP_SUMMARY": str(summary)},
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            return proc.stdout.splitlines(), summary.read_text()
+
+    def test_assertions_become_bounded_escaped_annotations(self):
+        cases = [
+            (
+                "colour, carriage returns and percent signs",
+                b"\x1b[31mFAIL: disk 100% full%0A::x\x1b[0m\r\nok\n",
+                ["FAIL: disk 100%25 full%250A::x"],
+            ),
+            (
+                "every kind of failure line",
+                b"FAIL: a\nERROR: b\nMigration Failed: c\nthread panicked at d\n",
+                ["FAIL: a", "ERROR: b", "Migration Failed: c", "thread panicked at d"],
+            ),
+            (
+                "the last eight distinct lines, in log order",
+                b"".join(b"FAIL: %d\n" % n for n in range(10)) + b"FAIL: 3\n" * 9,
+                [f"FAIL: {n}" for n in (2, 4, 5, 6, 7, 8, 9, 3)],
+            ),
+            (
+                "no assertion: the last phase banner",
+                b"=== Phase 1 ===\n\x1b[1m[e2e 10:00:01]\x1b[0m === Phase 2 ===\nhung\n",
+                ["[e2e 10:00:01] === Phase 2 ==="],
+            ),
+            ("neither", b"hung\n", []),
+            ("no log", None, []),
+        ]
+        for workflow in self.WORKFLOWS:
+            for label, log, expected in cases:
+                with self.subTest(label, workflow=workflow):
+                    out, summary = self.run_triage(workflow, log)
+                    self.assertEqual(out, [self.PREFIX + line for line in expected])
+                    self.assertIn("cell", summary)
+                    self.assertNotIn(self.PREFIX, summary)
+
+    def test_long_lines_are_cut(self):
+        for workflow, limit in zip(self.WORKFLOWS, (300, 1500), strict=True):
+            with self.subTest(workflow=workflow):
+                out, _ = self.run_triage(workflow, b"FAIL: " + b"x" * 5000 + b"\n")
+                self.assertEqual(out, [self.PREFIX + "FAIL: " + "x" * (limit - 6)])
+
+    def test_single_cell_shows_why_the_initrd_rebuild_failed(self):
+        causes = [
+            "dracut[E]: FAILED: dracut-install",
+            "dracut[F]: Creation of /esp/initrd failed",
+            "cp: error writing '/var/tmp/x': No space left on device",
+            "[phase5] initrd rebuild failed; free space now: /var/tmp 1 MiB",
+        ]
+        noise = ["dracut[I]: *** Creating image file ***", "[phase5] Rebuilding initrd"]
+        log = "\n".join(noise + causes + noise) + "\n"
+        out, summary = self.run_triage(self.WORKFLOWS[1], log.encode())
+        self.assertEqual(out, [self.PREFIX + line for line in causes])
+        assertions = summary.split("### Assertions and errors", 1)[1]
+        assertions = assertions.split("### Log tail", 1)[0]
+        for line in causes:
+            self.assertIn(line, assertions)
+        for line in noise:
+            self.assertNotIn(line, assertions)
+
+
+class SlowAppInstall(unittest.TestCase):
+    """A first-boot app install that is still running is not a broken boot."""
+
+    HEALTH = (ROOT / "tests/e2e-health.sh").read_text()
+    INSTALL = "flatpak-preinstall.service"
+    QUEUED = "11 multi-user.target start waiting\n12 graphical.target start waiting\n"
+
+    def section(self, number):
+        start = self.HEALTH.index(f"# ---- {number}. ")
+        return self.HEALTH[start : self.HEALTH.index("\n# ---- ", start) + 1]
+
+    def run_boot_checks(self, waits, jobs="", failed=(), inactive=()):
+        """Run the real boot, failed-unit and graphical checks with stubs.
+
+        waits: the answer of each `is-system-running --wait`; "" is a wait
+        that ran out. Returns the exit status, the output and the number of
+        waits.
+        """
+        stubs = """set -u
+fail=0
+bad() { echo "FAIL: $*"; fail=1; }
+ok() { echo "OK: $*"; }
+timeout() { shift; "$@"; }
+sleep() { command sleep 0.05; }
+DEFAULT_ALLOWED_FAILED_UNITS=""
+systemctl() {
+    case "$*" in
+        "is-system-running --wait")
+            echo x >> "$STUB/waits"
+            n=$(wc -l < "$STUB/waits")
+            state=$(sed -n "${n}p" "$STUB/states")
+            [ -n "$state" ] || return 124
+            echo "$state" ;;
+        is-system-running) echo starting ;;
+        list-jobs*) cat "$STUB/jobs" ;;
+        list-units*failed*) cat "$STUB/failed" ;;
+        get-default) echo graphical.target ;;
+        "show -p Id --value display-manager.service") echo gdm.service ;;
+        is-active*) ! grep -qxF "${*: -1}" "$STUB/inactive" ;;
+    esac
+}
+journalctl() { :; }
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            for name, lines in (
+                ("states", waits),
+                ("failed", [f"{unit} loaded failed failed" for unit in failed]),
+                ("inactive", inactive),
+            ):
+                Path(directory, name).write_text("".join(f"{line}\n" for line in lines))
+            Path(directory, "jobs").write_text(jobs)
+            script = Path(directory, "run.sh")
+            script.write_text(
+                stubs + self.section(1) + self.section(2) + self.section(4) + 'exit "$fail"\n'
+            )
+            proc = subprocess.run(
+                ["bash", str(script)],
+                env={**os.environ, "STUB": directory, "TMPDIR": directory},
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=60,
+            )
+            count = len(Path(directory, "waits").read_text().splitlines())
+        return proc.returncode, proc.stdout + proc.stderr, count
+
+    def test_a_slow_install_passes_and_the_wait_is_bounded(self):
+        installing = f"10 {self.INSTALL} start running\n" + self.QUEUED
+        for label, waits, inactive, warns in [
+            ("it ends in the second wait", ["", "running"], [], False),
+            ("it never ends", [""] * 9, ["graphical.target"], True),
+        ]:
+            with self.subTest(label):
+                rc, out, count = self.run_boot_checks(waits, installing, inactive=inactive)
+                self.assertEqual(rc, 0, out)
+                self.assertNotIn("FAIL:", out)
+                self.assertEqual("WARNING:" in out, warns, out)
+                self.assertEqual(count, 2, out)
+
+    def test_a_real_failure_is_still_reported(self):
+        installing = f"10 {self.INSTALL} start running\n" + self.QUEUED
+        slow = ["graphical.target"]
+        for label, kwargs, expected in [
+            (
+                "the install fails",
+                {"waits": ["", "degraded"], "jobs": installing, "failed": [self.INSTALL]},
+                self.INSTALL,
+            ),
+            (
+                "another unit fails during the install",
+                {"waits": ["", ""], "jobs": installing, "failed": ["a.service"], "inactive": slow},
+                "a.service",
+            ),
+            (
+                "another unit is stuck too",
+                {"waits": ["", ""], "jobs": installing + "13 a.service start running\n"},
+                "is-system-running",
+            ),
+            (
+                "only another unit is stuck",
+                {"waits": ["", ""], "jobs": "13 a.service start running\n"},
+                "is-system-running",
+            ),
+            (
+                "the display manager is down during the install",
+                {
+                    "waits": ["", ""],
+                    "jobs": installing,
+                    "inactive": [*slow, "display-manager.service"],
+                },
+                "gdm.service",
+            ),
+            (
+                "graphical.target does not wait for the install",
+                {
+                    "waits": ["", ""],
+                    "jobs": f"10 {self.INSTALL} start running\n",
+                    "inactive": slow,
+                },
+                "graphical.target",
+            ),
+        ]:
+            with self.subTest(label):
+                rc, out, _ = self.run_boot_checks(**kwargs)
+                self.assertEqual(rc, 1, out)
+                fails = [line for line in out.splitlines() if line.startswith("FAIL:")]
+                self.assertTrue(any(expected in line for line in fails), out)
+
+
+if __name__ == "__main__":
+    unittest.main()

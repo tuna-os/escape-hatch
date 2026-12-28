@@ -41,6 +41,22 @@ An image is offered only when its platform block carries evidence:
 
 Never set `green` or `verified` from tag enumeration or a green build. Link the run.
 
+## Hold an entry
+
+An entry with a `held` field is in the catalog, but no app offers it. Use it
+when the image is reviewed but its tag is not published yet. The value is the
+reason. The generators and the Linux app skip a held entry on every platform.
+The validator refuses a held entry that is `green` or `verified`.
+
+To offer the entry:
+
+1. Delete `held`.
+2. Copy `catalog.json` to `linux/tunaos_media_writer/data/catalog.json`.
+3. Run `python3 app/catalog_sync.py` in `windows/`.
+4. Add the entry to `wantStatuses` in `windows/app/catalog_sources_test.go`.
+5. If `bootc-migrate/catalog/` lists the image, set `published` to `true` in
+   `sources.json` and `images.json`.
+
 ## Probe an image
 
 Set `mokEnroll` and `bootloader` from the image, not from its name:
@@ -155,7 +171,8 @@ Measured on 2026-12-17:
 | `ublue-os/bluefin:stable` | 3.20 GiB | 6.47 GiB | 30 | No field |
 | `ublue-os/bluefin:lts` | 3.49 GiB | 6.40 GiB | 25 | No field |
 
-We did not measure the TunaOS images. The catalog intake probes with
+`tuna-os/ohio-nvidia:testing` had 4.26 GiB compressed and U = 10.84 GiB on
+2026-12-22, so its value is 40. We did not measure the other TunaOS images. The catalog intake probes with
 `--all-layers`, so a new entry gets the field from the probe.
 
 ## Intake from bootables.org
@@ -220,7 +237,7 @@ other products.
 |---|---|---|---|
 | TunaOS (`imageRef` starts with `ghcr.io/tuna-os/`) | "TunaOS `desktopName` (`distinguisher` base)" | "Based on `base`" | "TunaOS GNOME (Fedora base)", "Based on Fedora 44" |
 | TunaOS, the only image with its desktop | "TunaOS `desktopName`" | "Based on `base`" | "TunaOS Tuna Desktop", "Based on GNOME OS (composefs)" |
-| Other products (Bluefin, Aurora, Bazzite, Dakota) | "`name`" | "`desktopName`, based on `base`" | "Bluefin", "GNOME, based on Universal Blue (Fedora)" |
+| Other products (Bluefin, Bluefin Classic, Aurora, Bazzite) | "`name`" | "`desktopName`, based on `base`" | "Bluefin Classic", "GNOME, based on Universal Blue (Fedora)" |
 
 - `name` is the code name of a TunaOS image, for example "Bonito". It is never
   in the title or the subtitle. An app can show it as small detail text, for
@@ -231,7 +248,9 @@ other products.
   desktop has none.
 - No entry is "recommended". The apps show all entries in the same way.
 - "Write a USB installer" uses the same order: "TunaOS GNOME · based on Fedora 44".
-  The desktop and base labels come from the helper's `catalog` event.
+  The desktop and base labels come from the helper's `catalog` event. A base
+  that is not ready for everyone has its stage in the label: "TunaOS Tuna
+  Desktop · based on GNOME OS (alpha)".
 - Each projection keeps `name`, `desktopName`, `distinguisher` and `base`, so
   that each app can apply the rule.
 
@@ -245,10 +264,11 @@ listing records (tuna-os/bootables, `docs/logos.md`):
 - `logoDark` links the version for dark backgrounds, when the project has one.
 - `color` is the project's brand colour as `#rrggbb`.
 
-Escape Hatch ships no logo. The Windows app loads each logo from its link and
-shows the letter tile when the link fails to load. The window's accent follows
-the picked system's colour, shaded so that labels stay readable in light and
-dark mode. A system with no colour keeps the person's Windows accent.
+Escape Hatch ships no logo. The Windows and Linux apps load each logo from its
+link and show the letter tile when the link fails to load. The window's accent
+follows the picked system's colour, shaded so that labels stay readable in light
+and dark mode. A system with no colour, and high contrast, keep the person's own
+accent. The Linux app stores each loaded logo in its cache folder.
 
 New entries take these fields from the listing at intake. To bring every
 entry in line with bootables.org, run:
@@ -263,7 +283,11 @@ The command updates `catalog.json` and its generated copies.
 ## Notes
 
 - Linux blocks need no gate field: `bootc-rebase scan` checks the host
-  against the image before anything changes.
+  against the image before anything changes. A system offered on Windows is
+  offered on Linux too. The bootables.org intake adds both blocks for an
+  ostree image. For a composefs image it adds only the Windows block: the
+  Linux engine refuses one whose signer is not in
+  `../bootc-migrate/crates/bootc-migrate-core/src/image_signature.rs`.
 - Windows blocks were seeded from wootc `app/data/catalog-policy.json` at
   tuna-os/wootc@7e93328: its `evidence.run` IDs became wootc run URLs. wootc
   kept `bluefin`, `aurora` and `bazzite` green with no recorded run; their

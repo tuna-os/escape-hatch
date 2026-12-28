@@ -19,6 +19,11 @@ adds kernel arguments and reboots; wootc-boot-hold brings it back to Linux).
 The running boot is then the second one, so bootId is compared with the
 oldest boot in this installed system's journal. Without a restart that is the
 running boot.
+
+That restart can also stop the first boot before it is measured: the collector
+waits for the sysroot lock, which `rpm-ostree kargs` holds. The unit then
+measures the next boot (docs/firstboot-evidence.md). The journal of the unit
+says which boot reported first, and only that boot is accepted instead.
 """
 import importlib.util
 import json
@@ -29,6 +34,11 @@ import sys
 
 HOST = pathlib.Path("/run/initramfs/wootc-host")
 HELPER = pathlib.Path("/var/usrlocal/lib/wootc/wootc_firstboot_evidence.py")
+UNIT = "wootc-firstboot-evidence.service"
+# What wootc-firstboot-evidence logs when it has published a record, and when
+# it publishes the record of an earlier boot instead of measuring this one.
+REPORTED = "Phase-2 first-boot health reported"
+RESUMED = "first-boot evidence already recorded; completing its publication"
 
 
 def converted_marker(binding):
@@ -70,23 +80,60 @@ def read_first_boot_id():
     return first_boot_id(listing)
 
 
+def recorded_boot_id(first_boot, journal):
+    """The boot the record must name, from the unit's `journalctl -o json`.
+
+    That is the first boot, unless a later boot was the first to report and it
+    did not take over a record that was already there.
+    """
+    resumed = set()
+    for line in journal.splitlines():
+        entry = json.loads(line)
+        message = entry.get("MESSAGE")
+        if not isinstance(message, str):
+            continue
+        if RESUMED in message:
+            resumed.add(entry["_BOOT_ID"])
+        elif REPORTED in message:
+            return first_boot if entry["_BOOT_ID"] in resumed else dashed(entry["_BOOT_ID"])
+    return first_boot
+
+
+def read_recorded_boot_id():
+    journal = subprocess.run(["journalctl", "-u", UNIT, "-o", "json", "--output-fields=MESSAGE", "--no-pager"],
+                             capture_output=True, text=True, check=True, timeout=60).stdout
+    return recorded_boot_id(read_first_boot_id(), journal)
+
+
+def shown(value):
+    """One value for the failure line, short enough for a CI annotation."""
+    text = json.dumps(value, sort_keys=True)
+    return text if len(text) <= 160 else text[:160] + "..."
+
+
 def compare(persisted, current, converted=converted_marker, first_boot=None):
+    problems, differing = [], []
     for key in current:
         if key in ("writtenAt", "failedUnits"):
             continue
+        wanted, found = persisted.get(key), current[key]
         if key == "bootId" and first_boot:
-            if persisted.get(key) != first_boot:
-                raise ValueError("persisted firstboot record does not name this installation's first boot")
+            if wanted != first_boot:
+                problems.append("persisted firstboot record does not name this installation's first measured boot: "
+                                "recorded %s, expected %s" % (shown(wanted), shown(first_boot)))
             continue
-        wanted = persisted.get(key)
         if key == "bridge" and isinstance(wanted, dict):
             wanted = bridge_after_conversions(wanted, converted)
-        if wanted != current[key]:
-            raise ValueError("persisted firstboot record differs from current boot: " + key)
-    for record in (persisted, current):
+        if wanted != found:
+            differing.append("%s (recorded %s, now %s)" % (key, shown(wanted), shown(found)))
+    if differing:
+        problems.append("persisted firstboot record differs from current boot: " + ", ".join(differing))
+    for record, where in ((persisted, "recorded boot"), (current, "running boot")):
         failed = [unit for unit in record.get("failedUnits", []) if unit.startswith("wootc-")]
         if failed:
-            raise ValueError("wootc units failed: " + ", ".join(failed))
+            problems.append("wootc units failed: %s (in the %s)" % (", ".join(failed), where))
+    if problems:
+        raise ValueError("; ".join(problems))
 
 
 def main():
@@ -101,7 +148,7 @@ def main():
     if len(raw) > 65536:
         raise ValueError("oversized firstboot record")
     persisted = json.loads(raw)
-    first_boot = read_first_boot_id()
+    first_boot = read_recorded_boot_id()
     compare(persisted, current, first_boot=first_boot)
     state = json.loads((HOST / "wootc/state.json").read_text(encoding="utf-8-sig"))
     if state.get("state") != "healthy":

@@ -8,15 +8,18 @@
 # Kernel cmdline args:
 #   wootc.image=ghcr.io/tuna-os/yellowfin:gnome   (required)
 #   wootc.hostname=myhost                          (optional, default: tunaos)
-#   wootc.debug                                     (optional, drops to shell)
 #   wootc.filesystem=xfs|btrfs|ext4                (optional, default: xfs for EL10, btrfs for Fedora)
 #   wootc.luks=none|luks-passphrase|tpm2-luks       (optional)
-#   wootc.luks-passphrase=...                        (optional)
+#   wootc.luks-passphrase=...                        (optional, manual runs only: the app puts it in vault.json)
 #   wootc.bootloader=grub2|systemd                   (optional)
 #   wootc.composefs=0|1                              (optional)
 #   wootc.require_bundle=1                           (optional, signed custom image: install only the app's checked bundle)
-#   wootc.debug                                      (optional, drops to shell)
+#   wootc.debug                                      (optional, verbose consoles and a shell on failure)
+#   wootc.debug=1                                    (optional, the same, and accepts the staged debug SSH key)
 #   wootc.debug_ssh_key=<base64 pubkey>              (optional, enables root SSH)
+#   wootc.stage1_sha256=<64 hex>                     (test only: deliver the small
+#                                                     startup stage, ADR 0007; its
+#                                                     failure paths are UNPROVEN)
 
 set -Eeuo pipefail
 
@@ -164,6 +167,59 @@ SCRATCH_LOOP=""
 SCRATCH_IMG=""
 JOURNAL_STREAM_PID=""
 HEARTBEAT_PID=""
+
+# unmount_source <device> [partition prefix]: unmount every mount of the device
+# (or of its partitions), with its children, deepest first.
+unmount_source() {
+    local target
+    awk -v d="$1" -v p="${2:-}" '$1 == d || (p != "" && index($1, p) == 1) {print $2}' /proc/mounts 2>/dev/null \
+        | sort -r | while read -r target; do
+            umount -R "$target" 2>/dev/null || umount -Rl "$target" 2>/dev/null || true
+        done
+}
+
+# unmount_ntfs: release everything that holds a file on /mnt/ntfs open, then
+# unmount it. An attached loop (scratch, root.disk) keeps the volume busy, and
+# a loop that is still mounted or still under a LUKS mapping does not detach.
+# The retries are for a writer that was just stopped (the journal stream).
+# Returns 1 when the volume is still busy; the caller decides what then.
+unmount_ntfs() {
+    local loop holder name target
+    sync || true
+    for loop in $(losetup -ln -O NAME,BACK-FILE 2>/dev/null | awk '$2 ~ /\/mnt\/ntfs\// {print $1}'); do
+        unmount_source "$loop" "${loop}p"
+        for holder in "/sys/class/block/${loop##*/}"/holders/dm-* "/sys/class/block/${loop##*/}"p*/holders/dm-*; do
+            name=$(cat "$holder/dm/name" 2>/dev/null) || continue
+            unmount_source "/dev/mapper/$name"
+            cryptsetup close "$name" 2>/dev/null || true
+        done
+        losetup -d "$loop" 2>/dev/null || true
+    done
+    awk '$2 ~ /^\/mnt\/ntfs\// {print $2}' /proc/mounts 2>/dev/null | sort -r | while read -r target; do
+        umount "$target" 2>/dev/null || umount -l "$target" 2>/dev/null || true
+    done
+    for _ in 1 2 3 4 5; do
+        if umount /mnt/ntfs 2>/dev/null; then return 0; fi
+        sync || true
+        sleep 2
+    done
+    return 1
+}
+
+# Name the holder ON THE SERIAL. The disk post-mortem that could have
+# said what pinned the volume lived in a 14-day artifact and expired
+# before #218 was read; the job log keeps the serial for 90 days.
+report_ntfs_holders() {
+    local line
+    losetup -ln -O NAME,BACK-FILE 2>/dev/null | while read -r line; do
+        err "    holder: loop $line"
+    done
+    awk '$1 ~ /^\/dev\/loop/ || $2 ~ /^\/mnt\/(ntfs|fisherman-target|verify)/ {print $1" on "$2" ("$3")"}' \
+        /proc/mounts 2>/dev/null | while read -r line; do
+        err "    holder: mount $line"
+    done
+}
+
 cleanup() {
     local _rc=$? mount
     wootc_diagnostic_finish "$_rc"
@@ -184,6 +240,18 @@ cleanup() {
         done
         err "──── end deployer log ────"
     fi
+    # An unfinished ESP staging took the deployer off the ESP. Undo it while
+    # both volumes are mounted, and before the state below offers a retry.
+    local retry_blocked="" retry_note=""
+    if [[ -n "${ESP_STAGING_SNAPSHOT:-}" ]]; then
+        if esp_staging_rollback /mnt/esp /mnt/ntfs/wootc/install; then
+            log "  ESP staging undone: the deployer can start again"
+        else
+            err "  [WARN] the deployer's boot files are not back on the ESP; a retry is blocked"
+            retry_blocked=retry-blocked
+            retry_note="; its boot files could not be put back on the EFI partition, so it cannot start again until the boot files are repaired"
+        fi
+    fi
     # Persist the boot journal and lifecycle state to NTFS while it is still mounted: the VM has
     # no console input, so this is the only way to read fisherman/podman
     # errors after the fail-path reboot to Windows.
@@ -192,9 +260,12 @@ cleanup() {
         { journalctl -b --no-pager 2>&1 | tail -c 2000000; } \
             > /mnt/ntfs/wootc/logs/deployer-last-journal.log || true
         cat /proc/mounts > /mnt/ntfs/wootc/logs/deployer-last-mounts.log 2>&1 || true
-        if [[ "$_rc" -ne 0 || "${DEPLOY_OK:-0}" -ne 1 ]]; then
+        # Once DEPLOY_OK is set the system is verified and "deployed" is on
+        # record. A later failure (the reboot) must not overrule that: the
+        # vault may be gone, and "failed" would refuse a retry (#612).
+        if [[ "${DEPLOY_OK:-0}" -ne 1 ]]; then
             _fail_phase=$(cat /run/wootc-phase 2>/dev/null || echo "unknown")
-            write_ntfs_state "failed" "$_fail_phase" "Deployer failed in phase $_fail_phase (exit $_rc)"
+            write_ntfs_state "failed" "$_fail_phase" "Deployer failed in phase $_fail_phase (exit $_rc)$retry_note" "$retry_blocked"
         fi
         # reboot -f follows an unmount failure here; without an explicit sync
         # the log data never reaches the NTFS volume (observed as a
@@ -206,13 +277,18 @@ cleanup() {
     for mount in $(awk '$2 ~ "^/mnt/verify" {print $2}' /proc/mounts 2>/dev/null | sort -r); do
         umount "$mount" 2>/dev/null || true
     done
-    for mount in /mnt/verify /mnt/esp /var/tmp /var/lib/containers /var/fisherman-tmp /mnt/ntfs; do
+    for mount in /mnt/verify /mnt/esp /var/tmp /var/lib/containers /var/fisherman-tmp; do
         mountpoint -q "$mount" 2>/dev/null && umount "$mount" 2>/dev/null || true
     done
     [[ -n "$VERIFY_CRYPT" ]] && cryptsetup close "$VERIFY_CRYPT" 2>/dev/null || true
     [[ -n "$VERIFY_LOOP" ]] && losetup -d "$VERIFY_LOOP" 2>/dev/null || true
     [[ -n "$SCRATCH_LOOP" ]] && losetup -d "$SCRATCH_LOOP" 2>/dev/null || true
     [[ -n "$LOOP_DEV" ]] && losetup -d "$LOOP_DEV" 2>/dev/null || true
+    # Last: the scratch and root.disk loops hold files on this volume open.
+    if mountpoint -q /mnt/ntfs 2>/dev/null && ! unmount_ntfs; then
+        err "  [WARN] /mnt/ntfs is still busy and mounted read-write"
+        report_ntfs_holders || true
+    fi
     splash_stop
     # On any failure the user must not be left on a frozen "installing"
     # screen. Show the recovery path; technical detail remains in the log.
@@ -227,6 +303,9 @@ cleanup() {
         sleep 6 2>/dev/null || true
     fi
 }
+# Fail with `exit`, never `exec` a shell: exec skips this trap, which records
+# the failure and unmounts the Windows volume. In a debug run deploy-hook.sh
+# opens the shell after this script ends.
 trap cleanup EXIT
 
 # Name the command that aborts the deploy. `set -e` here is silent, and the
@@ -259,6 +338,17 @@ read_cmdline() {
     echo "$default"
 }
 
+# debug_flag [cmdline file]: the value of wootc.debug=<value>, or 1 for the
+# bare word wootc.debug that the debug menu entry passes. An observed run
+# ignores the bare word: the E2E debug entry carries it too, and that run
+# must not change.
+debug_flag() {
+    local source="${1:-/proc/cmdline}" bare=""
+    if [[ -z "$WOOTC_OBSERVED" ]] && grep -qE '(^|[[:space:]])wootc\.debug([[:space:]]|$)' "$source"; then
+        bare=1
+    fi
+    read_cmdline wootc.debug "$bare" "$source"
+}
 
 check_fault_injection() {
     local stage="$1"
@@ -287,8 +377,10 @@ HOSTNAME="$(read_cmdline wootc.hostname tunaos)"
 LUKS_TYPE="$(read_cmdline wootc.luks none)"
 LUKS_PASSPHRASE="$(read_cmdline wootc.luks-passphrase)"
 VAULT_PATH="$(read_cmdline wootc.vault)"
-DEBUG="$(read_cmdline wootc.debug)"
 FAULT="$(read_cmdline wootc.fault)"
+# Test only (ADR 0007): "-" means no switch. Nothing in the product sets it. An
+# empty or malformed value is not "-", so it fails the deploy at delivery.
+STAGE1_SHA256="$(read_cmdline wootc.stage1_sha256 -)"
 
 # ── Observed vs product mode ────────────────────────────────────────────────
 # The E2E harness arms the deployer with console=ttyS0 so it can watch the
@@ -299,6 +391,10 @@ FAULT="$(read_cmdline wootc.fault)"
 # calmer product behavior below applies only to real users.
 WOOTC_OBSERVED=""
 grep -q 'console=ttyS0' /proc/cmdline 2>/dev/null && WOOTC_OBSERVED=1
+
+DEBUG="$(debug_flag)"
+# Only the explicit wootc.debug=1 accepts the staged root SSH key.
+DEBUG_SSH_OPT_IN="$(read_cmdline wootc.debug)"
 
 # Product: the VGA console is the splash's screen. Tool output (podman,
 # fisherman, dracut) inherits this script's stdout, and on a serial-less
@@ -318,9 +414,11 @@ fi
 if [[ -n "$WOOTC_OBSERVED" || "${DEBUG:-}" == 1 ]]; then
     PHASE2_CONSOLE_FULL="console=tty1 console=ttyS0,115200 earlycon=uart8250,io,0x3f8,115200n8 ignore_loglevel"
     PHASE2_CONSOLE_BASIC="console=tty1 console=ttyS0,115200"
+    PHASE2_CONSOLE=verbose
 else
     PHASE2_CONSOLE_FULL="quiet"
     PHASE2_CONSOLE_BASIC="quiet"
+    PHASE2_CONSOLE=quiet
 fi
 
 # After a verified deploy, arm ONE more one-shot so the next boot actually
@@ -379,13 +477,14 @@ fi
 DEBUG_SSH_KEY_FILE="/mnt/ntfs/wootc/install/debug_authorized_keys"
 
 # staged_debug_ssh_key <file>: print the first public key of a staged key
-# file, in a debug run (wootc.debug) or an observed run only. The key gives
-# root on the installed system through SSH, and the file is on the Windows
-# volume. A normal install must not take a root login from a file there.
+# file, only with wootc.debug=1 or in an observed run. The key gives root on
+# the installed system through SSH, and the file is on the Windows volume. A
+# normal install must not take a root login from a file there, and neither
+# must the debug menu entry, which passes the bare wootc.debug.
 staged_debug_ssh_key() {
     [[ -f "$1" ]] || return 0
-    if [[ -z "$WOOTC_OBSERVED" && "${DEBUG:-}" != 1 ]]; then
-        log "debug SSH key file $1 ignored: it needs wootc.debug or an observed run" >&2
+    if [[ -z "$WOOTC_OBSERVED" && "$DEBUG_SSH_OPT_IN" != 1 ]]; then
+        log "debug SSH key file $1 ignored: it needs wootc.debug=1 or an observed run" >&2
         return 0
     fi
     grep -E '^(ssh-|ecdsa-|sk-)' "$1" 2>/dev/null | head -1 || true
@@ -398,15 +497,12 @@ case "$LUKS_TYPE" in
     none|luks-passphrase|tpm2-luks|tpm2-luks-passphrase) ;;
     *) err "unsupported wootc.luks type: $LUKS_TYPE"; exit 1 ;;
 esac
-if [[ "$LUKS_TYPE" == *passphrase && -z "$LUKS_PASSPHRASE" ]]; then
-    err "$LUKS_TYPE requires wootc.luks-passphrase"
-    exit 1
-fi
+# The passphrase itself is checked after the vault is read (#604).
 
 if [[ -z "$IMAGE" ]]; then
     err "wootc.image= not set on kernel command line"
     err "Add wootc.image=ghcr.io/tuna-os/yellowfin:gnome to the GRUB menu entry"
-    if [[ "$DEBUG" ]]; then exec /bin/bash; else exit 1; fi
+    exit 1
 fi
 
 ROOT_DISK_PATH="/wootc/disks/root.disk"
@@ -523,7 +619,7 @@ if [[ -z "$NTFS_PART" ]]; then
     err "scan verdict per device: ${SCAN_REPORT:-<none scanned>}"
     err "final /proc/partitions:"
     cat /proc/partitions >&2 || true
-    if [[ "$DEBUG" ]]; then exec /bin/bash; else exit 1; fi
+    exit 1
 fi
 
 # ── Mount NTFS read-write ───────────────────────────────────────────────────
@@ -532,7 +628,7 @@ if ! mount -t ntfs3 -o rw,force "$NTFS_PART" /mnt/ntfs 2>/dev/null && ! mount -t
     err "cannot mount ${NTFS_PART} read-write — the NTFS volume is likely dirty"
     err "(Windows hibernated, Fast Startup, or an unclean shutdown)."
     err "Boot Windows once, perform a full shutdown, and retry."
-    if [[ "$DEBUG" ]]; then exec /bin/bash; else exit 1; fi
+    exit 1
 fi
 DISK="/mnt/ntfs/wootc/disks/root.disk"
 
@@ -588,7 +684,17 @@ MGMT_KARG="systemd.wants=qemu-guest-agent.service"
 # dev-disk-by-uuid-<root>.device ("no limit") — an invisible 5-minute wedge in
 # CI and a dead machine for a user. Bound it so the failure is fast and lands
 # in a shell with the actual error instead of a silent spinner.
-TIMEOUT_KARG="rd.timeout=120"
+#
+# A root behind a passphrase appears only after a person has typed it, so the
+# wait includes that person: 120 s would drop somebody who is slow, or who
+# comes back to the PC late, into the emergency shell (#604).
+phase2_timeout_karg() {
+    case "$LUKS_TYPE" in
+        *passphrase) echo "rd.timeout=900" ;;
+        *) echo "rd.timeout=120" ;;
+    esac
+}
+TIMEOUT_KARG="$(phase2_timeout_karg)"
 
 # loop.max_part on the CMDLINE, not via modprobe.
 #
@@ -624,6 +730,61 @@ phase2_lsm_karg() {
     if [[ ! -f "$cfg" ]] || grep -qE '^[[:space:]]*SELINUX[[:space:]]*=[[:space:]]*disabled[[:space:]]*$' "$cfg"; then
         echo "selinux=0"
     fi
+}
+
+# phase2_dracut_modules — the dracut modules that a regenerated Phase-2
+# initramfs must have. An encrypted root names crypt, so that an image that
+# cannot provide it stops the deploy and not the next boot (#604).
+phase2_dracut_modules() {
+    local modules="ostree wootc-boot"
+    [[ "$LUKS_TYPE" == none ]] || modules+=" crypt"
+    echo "$modules"
+}
+
+# phase2_crypt_guard <lsinitrd listing> — whether the Phase-2 initramfs can
+# unlock an encrypted root. Fails when the systemd-cryptsetup program itself
+# (not its generator, not a link to it) is absent. dm-crypt can be built into
+# the kernel, so its absence is only logged. A listing with no entries says
+# nothing about the image: lsinitrd prints its header even when it cannot read
+# the archive.
+phase2_crypt_guard() {
+    [[ "$LUKS_TYPE" != none ]] || return 0
+    local listing="$1"
+    if ! grep -qE '^[-dl][-rwxsStT]{9}' <<<"$listing"; then
+        err "  [WARN] cannot list the Phase-2 initramfs, so its LUKS support is not verified"
+        return 0
+    fi
+    if grep -qE '/dm[-_]crypt\.ko(\.[a-z0-9]+)?$' <<<"$listing"; then
+        log "  guard: dm-crypt module is in the initramfs"
+    else
+        log "  guard: dm-crypt module is not in the initramfs (it can be built into the kernel)"
+    fi
+    if ! grep -qE '^-.*[[:space:]/](bin|sbin|lib/systemd)/systemd-cryptsetup$' <<<"$listing"; then
+        err "  [FAIL] Phase-2 initramfs has no systemd-cryptsetup: nothing would ask for the passphrase or unlock the $LUKS_TYPE root; aborting deploy"
+        return 1
+    fi
+    log "  [PASS] Phase-2 initramfs has systemd-cryptsetup"
+}
+
+# bls_luks_args_check <entries dir> — every boot entry of an encrypted install
+# must name the LUKS container, or the initramfs never unlocks it. fisherman
+# writes the argument; this only verifies it.
+bls_luks_args_check() {
+    [[ "$LUKS_TYPE" != none ]] || return 0
+    local entry checked=0
+    for entry in "$1"/*.conf; do
+        [[ -f "$entry" ]] || continue
+        if ! grep -qE '^options[[:space:]](.*[[:space:]])?rd\.luks\.(name|uuid)=' "$entry"; then
+            err "  [FAIL] boot entry ${entry##*/} has no rd.luks.name= or rd.luks.uuid= argument: Phase 2 would never unlock its root"
+            return 1
+        fi
+        checked=$((checked + 1))
+    done
+    if (( checked == 0 )); then
+        err "  [FAIL] no boot entry in $1 to check for the LUKS argument"
+        return 1
+    fi
+    log "  [PASS] LUKS argument in $checked BLS entries"
 }
 
 # phase2_host_loader — the loader that started this deployer: systemd-boot,
@@ -777,7 +938,6 @@ scratch_too_small() {  # <need GiB> <free bytes on the Windows drive>
     err "         Free up space on the Windows drive and run the installer again."
     splash_set "Not enough free space on the Windows drive to unpack the system. Restarting into Windows - free up ${need} GB and try again."
     sleep 5 2>/dev/null || true
-    if [[ "${DEBUG:-}" ]]; then exec /bin/bash; fi
     exit 1
 }
 
@@ -833,7 +993,6 @@ acquire_image() {  # <who is asking>
             err "         fisherman would pull it into the same store and fail the same way."
             splash_set "Not enough free space to unpack the system. Restarting into Windows - free up disk space and try again."
             sleep 5 2>/dev/null || true
-            if [[ "${DEBUG:-}" ]]; then exec /bin/bash; fi
             exit 1
         fi
         [[ "$attempt" -lt 3 ]] && sleep $(( attempt * 10 ))
@@ -905,9 +1064,9 @@ mount --bind /var/fisherman-tmp/var-tmp /var/tmp
 # plain-file OCI layout (NTFS-safe: no xattrs, no whiteouts, digest-addressed
 # so verification is inherent). Ingesting it into local containers-storage
 # HERE, before anything network-shaped runs, makes every downstream consumer
-# offline for free: the capability probes run the local image, fisherman's
-# CheckImage finds it (no pull), and its skopeo containers-storage → OCI
-# export is pure local I/O.
+# offline for free: the capability probes run the local image, and fisherman
+# installs without a pull: composefs from this layout, ostree from the imported
+# image (see the recipe below).
 WOOTC_OFFLINE=0
 BUNDLE_OCI="/mnt/ntfs/wootc/bundle/oci"
 if [[ -f "$BUNDLE_OCI/index.json" ]]; then
@@ -950,7 +1109,6 @@ if [[ "$REQUIRE_BUNDLE" == 1 && "$WOOTC_OFFLINE" != 1 ]]; then
     err "  Refusing to download it again here, where its signature cannot be checked."
     splash_set "The checked download of this system is missing. Restarting into Windows - run the installer again."
     sleep 5 2>/dev/null || true
-    if [[ "$DEBUG" ]]; then exec /bin/bash; fi
     exit 1
 fi
 
@@ -973,7 +1131,7 @@ if [[ "$WOOTC_OFFLINE" != 1 ]]; then
             err "Connect a network cable and try again — or reinstall using an installer that downloads the system on Windows first."
             splash_set "No internet connection. Restarting into Windows - connect a network cable and try again."
             sleep 5 2>/dev/null || true
-            if [[ "$DEBUG" ]]; then exec /bin/bash; else exit 1; fi
+            exit 1
         fi
     done
 fi
@@ -1001,7 +1159,7 @@ if ! skopeo inspect --retry-times 3 "docker://${IMAGE}" >/dev/null; then
     log "resolv.conf fallback: $(cat /etc/resolv.conf)"
     if ! skopeo inspect --retry-times 3 "docker://${IMAGE}" >/dev/null; then
         err "cannot reach registry for ${IMAGE} (see skopeo error above)"
-        if [[ "$DEBUG" ]]; then exec /bin/bash; else exit 1; fi
+        exit 1
     fi
 fi
 # Before the first pull: grow the scratch to fit this image, or refuse with
@@ -1043,13 +1201,19 @@ log "Attached raw image ${DISK} as ${LOOP_DEV}"
 # The bridge needs it on EVERY Phase-2 boot: it unlocks C: and bind-mounts the
 # profile folders live, it never copies them. So the key cannot just be
 # shredded after first use (that made unconverted folders vanish on the second
-# boot). It moves instead: into the deployment's /etc/wootc (root:root 0600),
-# then the NTFS copy is shredded, so "no credentials persist on NTFS" holds.
+# boot). It moves instead: a copy goes into the deployment's /etc/wootc
+# (root:root 0600) here, while the deployment is mounted, and
+# shred_bitlocker_key destroys the NTFS copy at the end of a finished deploy,
+# so "no credentials persist on NTFS" holds.
 # wootc-convert-dir retires it once nothing is bridged from C: any more.
 #
-# The NTFS copy is shredded only after the deployment copy is verified
-# byte-for-byte. A failure keeps the NTFS copy, which the bridge still reads as
-# its legacy fallback: losing the user's folders is worse than a late shred.
+# Not earlier: Windows does not stage the key again, so "Try again" after a
+# later verification failure needs the NTFS copy for its new target (#683).
+# And only when this run verified the deployment copy byte-for-byte, which
+# BITLOCKER_KEY_COPIED (the NTFS path) records. Otherwise the NTFS copy stays,
+# and the bridge still reads it as its legacy fallback: losing the user's
+# folders is worse than a late shred.
+BITLOCKER_KEY_COPIED=""
 persist_bitlocker_key() {
     local src="$1" root="$2" dst tmp
     [[ -f "$src" ]] || return 0
@@ -1066,13 +1230,26 @@ persist_bitlocker_key() {
        [[ "$(sha256sum < "$tmp")" == "$want" ]] && mv -f "$tmp" "$dst" &&
        [[ "$(sha256sum < "$dst")" == "$want" ]]; then
         sync -f "$dst" 2>/dev/null || sync
-        shred -u "$src" 2>/dev/null || rm -f "$src"
-        log "  [PASS] BitLocker recovery key moved to /etc/wootc/bitlocker-key (root 0600); NTFS copy shredded (#279)"
+        BITLOCKER_KEY_COPIED="$src"
+        log "  [PASS] BitLocker recovery key copied to /etc/wootc/bitlocker-key (root 0600); the NTFS copy goes when the deploy is finished (#279)"
         return 0
     fi
     rm -f "$tmp" 2>/dev/null || true
-    err "  could not move the BitLocker recovery key into the installed system — keeping the NTFS copy so the bridge can still unlock C: (#279)"
+    err "  could not copy the BitLocker recovery key into the installed system — keeping the NTFS copy so the bridge can still unlock C: (#279)"
     return 1
+}
+
+# shred_bitlocker_key <file> — destroy the NTFS copy of the recovery key, or do
+# nothing when <file> is empty (no verified copy in this run). Best-effort,
+# like shred_vault: a file that stays does not fail a finished deploy.
+shred_bitlocker_key() {
+    [[ -n "$1" && -e "$1" ]] || return 0
+    if shred -u "$1" 2>/dev/null || rm -f "$1"; then
+        sync -f "${1%/*}" 2>/dev/null || sync || true
+        log "Shredded the NTFS copy of the BitLocker recovery key"
+    else
+        err "  [WARN] could not remove bitlocker-key.txt; the BitLocker recovery key stays on the Windows volume"
+    fi
 }
 
 # sanitize_full_name <name> — the account full name made safe for GECOS and
@@ -1099,7 +1276,24 @@ vault_full_name() {
     sanitize_full_name "$(jq -r '.full_name | strings' "$1" 2>/dev/null || true)"
 }
 
+# shred_vault <vault.json> — destroy the credential file once nothing needs it
+# for a retry. Best-effort: the system is installed and staged by then, so a
+# file that stays is reported and does not fail the deploy.
+shred_vault() {
+    [[ -n "$1" && -e "$1" ]] || return 0
+    if shred -u "$1" 2>/dev/null || rm -f "$1"; then
+        sync -f "${1%/*}" 2>/dev/null || sync || true
+        log "Shredded vault.json"
+    else
+        err "  [WARN] could not remove vault.json; the password hash and any disk passphrase stay on the Windows volume"
+    fi
+}
+
 # ── Ingest vault.json (secure credential handoff) ───────────────────────────
+# Read it here, but keep it: Windows cannot make it again (it no longer has
+# the password), so "Try again" after any later failure needs this file.
+# shred_vault runs at the end of this script (#612).
+VAULT_FILE=""
 VAULT_USER=""
 VAULT_PASSWORD_HASH=""
 VAULT_SECONDARY_USERS=""
@@ -1113,8 +1307,7 @@ if [[ -n "$VAULT_PATH" ]]; then
         VAULT_USER=$(jq -r '.username // empty' "$VAULT_FILE" 2>/dev/null || true)
         VAULT_PASSWORD_HASH=$(jq -r '.password_hash // empty' "$VAULT_FILE" 2>/dev/null || true)
         VAULT_HOSTNAME=$(jq -r '.hostname // empty' "$VAULT_FILE" 2>/dev/null || true)
-        # Other Windows profiles (#16). Read HERE, before the shred below —
-        # this is the only moment the vault exists.
+        # Other Windows profiles (#16).
         VAULT_SECONDARY_USERS=$(jq -r '.secondary_users[]? // empty' "$VAULT_FILE" 2>/dev/null || true)
         # Windows profile directory → Linux account map, one "dir<TAB>user"
         # line per profile (the primary included). Persisted into the target
@@ -1126,14 +1319,25 @@ if [[ -n "$VAULT_PATH" ]]; then
         VAULT_DISTRO_NAME=$(jq -r '.distro_name // empty' "$VAULT_FILE" 2>/dev/null || true)
         # The Windows account's full name, for the account's GECOS field.
         VAULT_FULL_NAME=$(vault_full_name "$VAULT_FILE")
+        # The disk passphrase (#604). The "x" keeps trailing newlines, which
+        # $(...) strips.
+        VAULT_LUKS_PASSPHRASE=$(jq -j '.luks_passphrase // empty' "$VAULT_FILE" 2>/dev/null || true; printf x)
+        VAULT_LUKS_PASSPHRASE=${VAULT_LUKS_PASSPHRASE%x}
+        if [[ -n "$VAULT_LUKS_PASSPHRASE" ]]; then
+            LUKS_PASSPHRASE="$VAULT_LUKS_PASSPHRASE"
+        fi
         if [[ -n "$VAULT_HOSTNAME" ]]; then
             HOSTNAME="$VAULT_HOSTNAME"
         fi
-        # Shred before deployment — no credentials persist on NTFS
-        log "Shredding vault.json..."
-        shred -u "$VAULT_FILE" 2>/dev/null || rm -f "$VAULT_FILE"
-    else
-        log "vault.json not found at ${VAULT_FILE} — using cmdline defaults"
+    fi
+    # Fail closed (#612): without the account this deploys a Linux that nobody
+    # can sign in to. An unreadable vault is the same as a missing one.
+    if [[ -z "$VAULT_USER" || -z "$VAULT_PASSWORD_HASH" ]]; then
+        err "vault.json at ${VAULT_FILE} is missing or has no usable account; refusing to install a system without a user account."
+        err "Remove the installation in Windows, then install again."
+        splash_set "The account details for Linux are missing. Restarting into Windows - remove the installation and install again."
+        sleep 5 2>/dev/null || true
+        exit 1
     fi
 
     # ── Optional registry mirror (E2E bandwidth relief) ─────────────────────
@@ -1167,6 +1371,14 @@ MIRRORCONF
     fi
 fi
 
+if [[ "$LUKS_TYPE" == *passphrase && -z "$LUKS_PASSPHRASE" ]]; then
+    err "$LUKS_TYPE needs a disk passphrase, and vault.json has none; refusing to install."
+    err "Remove the installation in Windows, then install again."
+    splash_set "The disk passphrase for Linux is missing. Restarting into Windows - remove the installation and install again."
+    sleep 5 2>/dev/null || true
+    exit 1
+fi
+
 # What the Phase-2 boot menu calls the installed system. Branded installers
 # pass their distribution's name through the vault; everything else (older
 # vaults, headless runs) keeps the TunaOS default. grub.cfg menu titles have
@@ -1176,6 +1388,57 @@ fi
 DISTRO_NAME="${VAULT_DISTRO_NAME:-TunaOS}"
 DISTRO_NAME=$(printf '%s' "$DISTRO_NAME" | tr -d '"$`\\')
 [[ -n "$DISTRO_NAME" ]] || DISTRO_NAME="TunaOS"
+
+# write_host_esp_conf [KEY=VALUE...] — what wootc-esp-sync needs to refresh the
+# Windows ESP from the installed system: the ESP, and the name and console
+# policy of the menu written here, so its menu stays this one (#617). The
+# installed system sources the file, hence %q for the free-text name.
+write_host_esp_conf() {
+    mkdir -p "$DEPLOY_ROOT/etc/wootc"
+    {
+        printf 'HOST_ESP_UUID=%s\n' "$ESP_UUID"
+        (( $# == 0 )) || printf '%s\n' "$@"
+        printf 'SOURCE_IMAGE_REF=%s\nSOURCE_FILESYSTEM=%s\n' "$SOURCE_IMAGE" "$FILESYSTEM"
+        printf 'DISTRO_NAME=%q\nPHASE2_CONSOLE=%s\n' "$DISTRO_NAME" "$PHASE2_CONSOLE"
+    } > "$DEPLOY_ROOT/etc/wootc/host-esp.conf"
+}
+
+# find_phase2_esp — set ESP_DEV to the EFI System Partition Phase 1 staged.
+# Windows records its GPT partition GUID next to root.disk. Nothing else names
+# it: root.disk can be on another disk, and partition 1 can be WinRE (#606).
+# A recorded GUID is binding: when it does not resolve, another ESP is the
+# wrong one. Only an install without a record gets the partition-1 guess. The
+# GPT type must match either way; the caller checks the contents once mounted.
+find_phase2_esp() {
+    local record guid="" type
+    ESP_DEV=""
+    for record in installation.json armed.json; do
+        guid=$(jq -r '.espPartitionGuid // empty' "/mnt/ntfs/wootc/install/$record" 2>/dev/null) || guid=""
+        guid="${guid#\{}"
+        guid="${guid%\}}"
+        guid="${guid,,}"
+        [[ "$guid" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] && break
+        guid=""
+    done
+    if [[ -n "$guid" ]]; then
+        ESP_DEV="/dev/disk/by-partuuid/$guid"
+        log "  ESP_DEV=${ESP_DEV} (recorded by Windows in ${record})"
+        udevadm settle --timeout=10 2>/dev/null || true
+    else
+        # /dev/sda3 → /dev/sda1, /dev/nvme0n1p3 → /dev/nvme0n1p1
+        ESP_DEV=$(printf '%s' "$NTFS_PART" | sed -E 's/(p?)[0-9]+$/\11/')
+        log "  ESP_DEV=${ESP_DEV} (no recorded ESP; guessed from NTFS_PART=${NTFS_PART})"
+    fi
+    if [[ ! -b "$ESP_DEV" ]]; then
+        err "  ESP device ${ESP_DEV} not found"
+        return 1
+    fi
+    type=$(blkid -p -s PART_ENTRY_TYPE -o value "$ESP_DEV" 2>/dev/null) || type=""
+    if [[ "${type,,}" != c12a7328-f81f-11d2-ba4b-00a0c93ec93b ]]; then
+        err "  ${ESP_DEV} is not an EFI System Partition (GPT type ${type:-unknown})"
+        return 1
+    fi
+}
 
 # ╔═══════════════════════════════════════════════════════════════════════════
 # ║ PROVISIONER: bootc/fisherman — begins here.
@@ -1790,14 +2053,19 @@ locale_from_language_tag() {
     printf '%s_%s.UTF-8\n' "$lang" "$region"
 }
 
-# slurp_recipe_settings <slurp.json> [clock.json] — the recipe members for the
-# time zone, language and keyboard layout the installer read from Windows
-# (slurp.json: timezone, language, keyboardLayout). slurp.json exists only
-# with Windows-Style Mode; clock.json is written on every install, and its
-# zone is the time zone when slurp.json has none (write_rtc_adjtime relies on
-# it). Nothing when neither names a value: the image's settings stay.
+# slurp_recipe_settings <slurp.json> [clock.json] [locale.json] — the recipe
+# members for the time zone, language and keyboard layout the installer read
+# from Windows (slurp.json: timezone, language, keyboardLayout). slurp.json
+# exists only with Windows-Style Mode; clock.json and locale.json are written
+# on every install. When slurp.json has none, the time zone is clock.json's
+# (write_rtc_adjtime relies on it) and the language and keyboard layout are
+# locale.json's. Nothing when none names a value: the image's settings stay.
+# A layout that types no Latin letters gets us before it: the account name,
+# the password and the disk passphrase usually are Latin. us is the first of
+# the two because fisherman takes the console keymap, which the passphrase
+# prompt uses, from the first layout. jp, kr, cn and vn type Latin letters.
 slurp_recipe_settings() {
-    local slurp=$1 clock=${2:-} tz="" lang="" layout=""
+    local slurp=$1 clock=${2:-} locale=${3:-} tz="" lang="" layout=""
     if [[ -f "$slurp" ]]; then
         tz=$(jq -r '.timezone | strings' "$slurp" 2>/dev/null || true)
         lang=$(jq -r '.language | strings' "$slurp" 2>/dev/null || true)
@@ -1806,6 +2074,13 @@ slurp_recipe_settings() {
     if [[ -z "$tz" && -n "$clock" && -f "$clock" ]]; then
         tz=$(jq -r 'select(.schemaVersion == 1) | .timezone | strings' "$clock" 2>/dev/null || true)
     fi
+    if [[ -z "$lang" && -n "$locale" && -f "$locale" ]]; then
+        lang=$(jq -r 'select(.schemaVersion == 1) | .language | strings' "$locale" 2>/dev/null || true)
+        layout=$(jq -r 'select(.schemaVersion == 1) | .keyboardLayout | strings' "$locale" 2>/dev/null || true)
+    fi
+    case "$layout" in
+        ru | ua | gr | il | ara | ir | th | in | bg | rs) layout="us,$layout" ;;
+    esac
     fisherman_settings_members "$tz" "$(locale_from_language_tag "$lang")" "$layout" "" ""
 }
 
@@ -1819,14 +2094,10 @@ slurp_recipe_settings() {
 # (install_selected_flatpaks, SPEC §4.3).
 
 # Build LUKS encryption JSON
-LUKS_JSON='"encryption": { "type": "none" }'
-if [[ "$LUKS_TYPE" != "none" ]]; then
-    if [[ -n "$LUKS_PASSPHRASE" ]]; then
-        LUKS_JSON="\"encryption\": { \"type\": \"${LUKS_TYPE}\", \"passphrase\": \"${LUKS_PASSPHRASE}\" }"
-    else
-        LUKS_JSON="\"encryption\": { \"type\": \"${LUKS_TYPE}\" }"
-    fi
-fi
+# jq builds the object so a quote or backslash in the passphrase cannot break
+# the recipe.
+LUKS_JSON="\"encryption\": $(jq -cn --arg t "$LUKS_TYPE" --arg p "$LUKS_PASSPHRASE" \
+    '{type: $t} + (if $t == "none" or $p == "" then {} else {passphrase: $p} end)')"
 
 # Build user JSON if vault provided credentials.
 # groups: wheel ONLY. useradd --root consults just the target's /etc/group; on
@@ -1865,10 +2136,26 @@ fi
 # automatically): fisherman writes them into the deployment's /etc, where
 # a composefs /usr is no obstacle.
 SETTINGS_ERR="${TMPDIR:-/tmp}/wootc-settings.err"
-SETTINGS_JSON=$(slurp_recipe_settings /mnt/ntfs/wootc/install/slurp/slurp.json /mnt/ntfs/wootc/install/clock.json 2>"$SETTINGS_ERR")
+SETTINGS_JSON=$(slurp_recipe_settings /mnt/ntfs/wootc/install/slurp/slurp.json /mnt/ntfs/wootc/install/clock.json /mnt/ntfs/wootc/install/locale.json 2>"$SETTINGS_ERR")
 while IFS= read -r _line; do err "  [WARN] $_line"; done <"$SETTINGS_ERR"
 if [[ -n "$SETTINGS_JSON" ]]; then
     log "  settings from Windows: $(tr -d '\n' <<<"$SETTINGS_JSON")"
+fi
+
+# The source fisherman installs from (#212). First boot compares the booted
+# digest with the checked bundle's. For composefs, fisherman exports a
+# containers-storage image to a new OCI layout, which can change the manifest
+# digest (run 51625765678), so an ingested bundle's image is installed from the
+# checked layout itself, and targetImgref keeps the selected image as the
+# reference for updates. ostree has no such export, and an oci: source would
+# make fisherman import a second copy of the image into redirected storage, so
+# it keeps the image's name. A derived image (NTFS injection) is only in
+# containers-storage and is named as it is.
+RECIPE_IMAGE="$IMAGE"
+TARGET_IMGREF_JSON=""
+if [[ "$COMPOSEFS" == 1 && "$WOOTC_OFFLINE" == 1 && "$IMAGE" == "$SOURCE_IMAGE" ]]; then
+    RECIPE_IMAGE="oci:${BUNDLE_OCI}"
+    TARGET_IMGREF_JSON="\"targetImgref\": \"${IMAGE}\","
 fi
 
 RECIPE="/tmp/recipe.json"
@@ -1883,7 +2170,8 @@ cat > "$RECIPE" << EOF
   "selinuxDisabled": false,
   ${LUKS_JSON},
   ${SETTINGS_JSON}
-  "image": "${IMAGE}",
+  "image": "${RECIPE_IMAGE}",
+  ${TARGET_IMGREF_JSON}
   "hostname": "${HOSTNAME}",
   "flatpaks": []${USER_JSON}${BUNDLE_JSON}
 }
@@ -2423,7 +2711,7 @@ if [[ -n "$VERIFY_ROOT" ]]; then
         log "  verify: regenerating Phase-2 initramfs (dracut, up to 15m)"
         set +e
         timeout 900 chroot "$DEPLOY_ROOT" dracut --force --no-hostonly \
-            --add "ostree wootc-boot" \
+            --add "$(phase2_dracut_modules)" \
             "${DRACUT_INSTALL_ARGS[@]}" \
             "${DRACUT_INCLUDE_ARGS[@]}" \
             --fwdir /run/wootc-nofw \
@@ -2482,7 +2770,7 @@ if [[ -n "$VERIFY_ROOT" ]]; then
             log "  verify: composefs-native → skipping dracut regen (Phase 2 gets an early-cpio overlay instead)"
         else
             log "  verify: regenerating ALL initramfses WITH ostree+wootc-boot (dracut, up to 15m)"
-            if ! timeout 900 chroot "$DEPLOY_ROOT" dracut --force --regenerate-all --add "ostree wootc-boot"; then
+            if ! timeout 900 chroot "$DEPLOY_ROOT" dracut --force --regenerate-all --add "$(phase2_dracut_modules)"; then
                 err "  [FAIL] dracut --regenerate-all failed or timed out"
                 exit 1
             fi
@@ -2559,6 +2847,7 @@ if [[ -n "$VERIFY_ROOT" ]]; then
             err "  [WARN] Phase-2 initramfs has no losetup — root.disk cannot be attached"
             PHASE2_PROBLEMS+=("initramfs missing losetup")
         fi
+        phase2_crypt_guard "$(chroot "$DEPLOY_ROOT" lsinitrd "$INITRD_CHROOT_PATH" 2>/dev/null || true)" || exit 1
         # The clean NTFS hand-back at shutdown needs both dracut hooks IN the
         # archive. dracut-ng does not stop when a module's install() fails, so
         # the regen exits 0 either way (#265: Bazzite's regen dfatal'd, exited
@@ -2579,6 +2868,7 @@ if [[ -n "$VERIFY_ROOT" ]]; then
         fi
     else
         log "  [WARN] lsinitrd unavailable — cannot verify loop-attach hook in the Phase-2 initramfs"
+        phase2_crypt_guard ""
     fi
     # One summary of everything that went wrong in this stretch, so a single run
     # yields the full picture instead of only its first fault.
@@ -2793,10 +3083,20 @@ QGAEOF
     mig_opt 755 wootc-games-report "$DEPLOY_ROOT/var/usrlocal/bin/wootc-games-report"
     install -D -m644 /usr/lib/wootc/migration/lib/wootc_games_report.py \
         "$DEPLOY_ROOT/var/usrlocal/lib/wootc/wootc_games_report.py"
-    # Stage 3: per-game overlay and prefix. The unit that mounts it is not enabled yet.
+    # The "Your Games" window that shows the report. Read-only, no autostart.
+    mig_opt 755 wootc-games-gui "$DEPLOY_ROOT/var/usrlocal/bin/wootc-games-gui"
+    mig_opt 644 wootc-games.desktop "$DEPLOY_ROOT/var/usrlocal/share/applications/wootc-games.desktop"
+    # Stage 3: per-game overlay and prefix. The unit mounts the games that were
+    # adopted before at each boot. It adopts nothing.
     mig_opt 755 wootc-games-overlay "$DEPLOY_ROOT/var/usrlocal/bin/wootc-games-overlay"
     install -D -m644 /usr/lib/wootc/migration/lib/wootc_games_overlay.py \
         "$DEPLOY_ROOT/var/usrlocal/lib/wootc/wootc_games_overlay.py"
+    mig_opt 644 wootc-games-overlay.service "$DEPLOY_ROOT/etc/systemd/system/wootc-games-overlay.service"
+    if [[ -f "$DEPLOY_ROOT/etc/systemd/system/wootc-games-overlay.service" ]]; then
+        mkdir -p "$DEPLOY_ROOT/etc/systemd/system/multi-user.target.wants"
+        ln -sf ../wootc-games-overlay.service \
+            "$DEPLOY_ROOT/etc/systemd/system/multi-user.target.wants/wootc-games-overlay.service"
+    fi
     # Stage 4 (first slice): Heroic sideload manifest. Not run at boot yet.
     mig_opt 755 wootc-games-adopt "$DEPLOY_ROOT/var/usrlocal/bin/wootc-games-adopt"
     install -D -m644 /usr/lib/wootc/migration/lib/wootc_games_adopt.py \
@@ -2905,11 +3205,18 @@ QGAEOF
     install -m755 /usr/bin/wootc-ntfs-state-write \
         "$DEPLOY_ROOT/var/usrlocal/bin/wootc-ntfs-state-write"
 
-    # Bind boot evidence to the actual image passed to fisherman. This can be
+    # Bind boot evidence to the reference the installed system boots. This can be
     # a local NTFS-injected derivative; the selected registry source remains
     # separate in host-esp.conf for Windows's installation-plan cross-check.
     mkdir -p "$DEPLOY_ROOT/etc/wootc"
     printf '%s\n' "$IMAGE" > "$DEPLOY_ROOT/etc/wootc/installed-image-ref"
+    # Only a verified offline bundle has a digest to carry over.
+    if [[ "$WOOTC_OFFLINE" == 1 ]]; then
+        wootc_record_installed_digest /mnt/verify "$DEPLOY_ROOT" \
+            "${WOOTC_BUNDLE_DIGEST:-}" "${WOOTC_BUNDLE_CONFIG:-}"
+    else
+        rm -f "$DEPLOY_ROOT/etc/wootc/verified-image-digest"
+    fi
     write_rtc_adjtime /mnt/ntfs/wootc/install/clock.json "$DEPLOY_ROOT/etc"
 
     # Phase-2 first-boot evidence and health marker (§2, §3): updates state.json to healthy.
@@ -3042,6 +3349,7 @@ QGAEOF
         err "  [FAIL] Phase 2 loop-root arguments missing from BLS entries"
         exit 1
     fi
+    bls_luks_args_check "${BLS_DIR:-$DEPLOY_ROOT/boot/loader/entries}" || exit 1
 
     # ── [mixed] ESP kernel-sync for Phase-2 Secure Boot boot ─────────────
     # The *mechanics* (mount ESP, copy kernel pair, write grub.cfg) are
@@ -3062,17 +3370,22 @@ QGAEOF
         log "  installed OS has no SELinux configuration: Phase 2 boots with $PHASE2_LSM_KARG"
     fi
 
-    # ESP is partition 1 of the disk containing the NTFS partition.
-    # /dev/sda3 → /dev/sda1, /dev/nvme0n1p3 → /dev/nvme0n1p1
-    ESP_DEV=$(printf '%s' "$NTFS_PART" | sed -E 's/(p?)[0-9]+$/\11/')
-    log "  ESP_DEV=${ESP_DEV} (derived from NTFS_PART=${NTFS_PART})"
-    if [[ ! -b "$ESP_DEV" ]]; then
-        err "  [WARN] ESP device ${ESP_DEV} not found; Phase-2 boot will fail"
+    # FAIL CLOSED (#606): without the Phase-2 files on the ESP the next boot is
+    # the old deployer entry, so never go on to state=deployed.
+    if ! find_phase2_esp; then
+        err "  [FAIL] cannot find the Windows ESP; Phase 2 cannot be staged"
+        exit 1
     else
         mkdir -p /mnt/esp
         if mount -t vfat "$ESP_DEV" /mnt/esp 2>/dev/null; then
             # shellcheck source=payload/migration/wootc-esp-own
             source /usr/lib/wootc/migration/wootc-esp-own
+            # Phase 1 left its manifest here, or (scripted Phase 1) its marked
+            # grub.cfg. An ESP with neither is not the one this PC booted from.
+            if [[ ! -e /mnt/esp/EFI/wootc/wootc-owned.txt ]] && ! esp_fedora_tree_is_wootc /mnt/esp; then
+                err "  [FAIL] ESP ${ESP_DEV} has no wootc files from Windows; refusing to write to it"
+                exit 1
+            fi
             esp_ensure_manifest /mnt/esp || {
                 err "  [FAIL] ESP ownership manifest EFI/wootc/wootc-owned.txt is not a regular file"
                 exit 1
@@ -3097,6 +3410,12 @@ QGAEOF
                 esp_claim_before_write /mnt/esp "$owned_path" || exit 1
             done
             mkdir -p /mnt/esp/EFI/wootc
+            # From here to esp_staging_end, any exit makes cleanup() put the
+            # ESP back as Windows left it (#716).
+            esp_staging_begin /mnt/esp || {
+                err "  [FAIL] could not save the ESP boot files before staging Phase 2"
+                exit 1
+            }
             # The deployer kernel+initramfs (~153M) are dead weight on the
             # ESP after deployment, and a 256M ESP cannot hold both them and
             # the Phase-2 pair (canonical copies remain in C:\wootc\install).
@@ -3126,6 +3445,7 @@ QGAEOF
             # of falling back to /dev/gpt-auto-root (which emergency'd on run
             # 29785623612 — no wootc-attach ran, root never appeared).
             CFS_HANDLED=0
+            CFS_GRUB=0
             if [[ "$COMPOSEFS" == 1 && "$BOOTLOADER" == systemd ]]; then
                 TESP="$DEPLOY_ROOT/boot/efi"
                 shopt -s nullglob
@@ -3286,13 +3606,24 @@ SMODSH
                     err "  [FAIL] composefs: Phase-2 overlay build/verify failed — aborting before the ESP advertises an unbootable Phase 2"
                     exit 1
                 fi
+                # Test only (ADR 0007, slice (b2)): deliver the small startup
+                # stage and have the writer use it; the failure paths are
+                # UNPROVEN. WOOTC_HOST_DIR
+                # stays empty without the switch, so the writer touches nothing
+                # on the Windows volume.
+                stage1_karg="" stage1_host=""
+                if [[ "$STAGE1_SHA256" != - ]]; then
+                    deliver_stage1_image /mnt/esp /mnt/ntfs/wootc/install/stage1-initramfs.img \
+                        "$STAGE1_SHA256" || exit 1
+                    stage1_karg="wootc.stage1=1" stage1_host=/mnt/ntfs
+                fi
                 # The entries carry this machine's Phase-2 arguments from here
                 # on: bootc copies the booted entry's options into each new one.
                 mkdir -p /mnt/verify/boot
                 if ! /usr/lib/wootc/migration/wootc-cfs-boot adopt --esp "$TESP" --boot /mnt/verify/boot \
-                        --kargs "loop=/wootc/disks/root.disk wootc.host_uuid=${HOST_UUID} ${PHASE2_CONSOLE_FULL} ${PHASE2_KARGS}" \
+                        --kargs "loop=/wootc/disks/root.disk wootc.host_uuid=${HOST_UUID} ${PHASE2_CONSOLE_FULL} ${PHASE2_KARGS} ${stage1_karg}" \
                         --drop "quiet rhgb" ||
-                   ! /usr/lib/wootc/migration/wootc-cfs-boot sync --install --boot /mnt/verify/boot --esp /mnt/esp; then
+                   ! WOOTC_HOST_DIR="$stage1_host" /usr/lib/wootc/migration/wootc-cfs-boot sync --install --boot /mnt/verify/boot --esp /mnt/esp; then
                     err "  [FAIL] composefs: could not move bootc's entries to /boot or write the GRUB menu of them"
                     exit 1
                 fi
@@ -3309,9 +3640,7 @@ SMODSH
                 ln -sf ../wootc-esp-sync-shutdown.service \
                     "$DEPLOY_ROOT/etc/systemd/system/multi-user.target.wants/wootc-esp-sync-shutdown.service"
                 if [[ -n "$ESP_UUID" ]]; then
-                    mkdir -p "$DEPLOY_ROOT/etc/wootc"
-                    printf 'HOST_ESP_UUID=%s\nBOOTLOADER=grub2\nPHASE2_BOOT=composefs-bls\nSOURCE_IMAGE_REF=%s\nSOURCE_FILESYSTEM=%s\n' \
-                        "$ESP_UUID" "$SOURCE_IMAGE" "$FILESYSTEM" > "$DEPLOY_ROOT/etc/wootc/host-esp.conf"
+                    write_host_esp_conf BOOTLOADER=grub2 PHASE2_BOOT=composefs-bls
                 else
                     err "  [WARN] no UUID for the Windows ESP $ESP_DEV: updates will not reach the boot menu"
                 fi
@@ -3372,9 +3701,7 @@ GRUBCFGEOF
                 done
 
                 if [[ -n "$ESP_UUID" ]]; then
-                    mkdir -p "$DEPLOY_ROOT/etc/wootc"
-                    printf 'HOST_ESP_UUID=%s\nBOOTLOADER=systemd\nSOURCE_IMAGE_REF=%s\nSOURCE_FILESYSTEM=%s\n' \
-                        "$ESP_UUID" "$SOURCE_IMAGE" "$FILESYSTEM" > "$DEPLOY_ROOT/etc/wootc/host-esp.conf"
+                    write_host_esp_conf BOOTLOADER=systemd
                 fi
                 log "  [PASS] Phase-2 composefs/systemd-boot entry written (root+composefs+loop kargs)"
                 fi   # close CFS_GRUB (systemd-boot chain)
@@ -3429,9 +3756,7 @@ BLSEOF
                 fi
                 ESP_UUID=$(blkid -s UUID -o value "$ESP_DEV" 2>/dev/null || true)
                 if [[ -n "$ESP_UUID" ]]; then
-                    mkdir -p "$DEPLOY_ROOT/etc/wootc"
-                    printf 'HOST_ESP_UUID=%s\nBOOTLOADER=systemd\nSOURCE_IMAGE_REF=%s\nSOURCE_FILESYSTEM=%s\n' \
-                        "$ESP_UUID" "$SOURCE_IMAGE" "$FILESYSTEM" > "$DEPLOY_ROOT/etc/wootc/host-esp.conf"
+                    write_host_esp_conf BOOTLOADER=systemd
                 fi
             else
 
@@ -3618,10 +3943,7 @@ GRUBEOF
                 # refresh this pair after OS updates inside the target.
                 ESP_UUID=$(blkid -s UUID -o value "$ESP_DEV" 2>/dev/null || true)
                 if [[ -n "$ESP_UUID" ]]; then
-                    mkdir -p "$DEPLOY_ROOT/etc/wootc" 2>/dev/null || true
-                    printf 'HOST_ESP_UUID=%s\nSOURCE_IMAGE_REF=%s\nSOURCE_FILESYSTEM=%s\n' \
-                        "$ESP_UUID" "$SOURCE_IMAGE" "$FILESYSTEM" \
-                        > "$DEPLOY_ROOT/etc/wootc/host-esp.conf" 2>/dev/null || true
+                    write_host_esp_conf 2>/dev/null || true
                     log "  [PASS] host-esp.conf written (UUID $ESP_UUID)"
                     # Sync again at shutdown, after ostree finalizes a staged
                     # deployment: a karg change flips the bootversion, and the
@@ -3633,24 +3955,22 @@ GRUBEOF
                         "$DEPLOY_ROOT/etc/systemd/system/multi-user.target.wants/wootc-esp-sync-shutdown.service"
                 fi
             else
-                # Never leave the ESP kernel-less: the deployer pair was
-                # removed above to make room, so restore it from the
-                # canonical NTFS copies before failing.
                 err "  [FAIL] Phase-2 ESP sync failed (missing or unwritable kernel/initramfs)"
-                rm -f /mnt/esp/EFI/wootc/phase2-vmlinuz /mnt/esp/EFI/wootc/phase2-initramfs.img
-                cp /mnt/ntfs/wootc/install/deployer-vmlinuz /mnt/esp/EFI/wootc/deployer-vmlinuz 2>/dev/null || true
-                cp /mnt/ntfs/wootc/install/deployer-initramfs.img /mnt/esp/EFI/wootc/deployer-initramfs.img 2>/dev/null || true
-                umount /mnt/esp 2>/dev/null || true
                 exit 1
             fi
             fi
             fi   # close CFS_HANDLED guard (generic ostree/BLS staging path)
+            if [[ "$STAGE1_SHA256" != - && "${CFS_GRUB:-0}" != 1 ]]; then
+                log "  wootc.stage1_sha256 is ignored: only the composefs signed-GRUB chain can use the small startup stage"
+            fi
             install -D -m644 /mnt/esp/EFI/wootc/wootc-owned.txt \
                 "$DEPLOY_ROOT/etc/wootc/esp-manifest"
             sync -f "$DEPLOY_ROOT/etc/wootc/esp-manifest"
+            esp_staging_end
             umount /mnt/esp 2>/dev/null || err "  [WARN] could not unmount /mnt/esp (busy?) — continuing"
         else
-            err "  [WARN] Could not mount ESP ${ESP_DEV}; Phase-2 boot will fail"
+            err "  [FAIL] could not mount ESP ${ESP_DEV}; Phase 2 cannot be staged"
+            exit 1
         fi
     fi
 
@@ -3917,7 +4237,10 @@ rearm_bootnext
 if [[ "$MOK_QUEUED" == 1 ]]; then
     # The next boot shows firmware's blue "MOK management" screen — scary if
     # unannounced, routine if explained. Hold this screen long enough to read.
-    splash_set "One more one-time step: a blue 'MOK management' screen appears next. Choose Enroll MOK, then Continue, then Yes, and type the password: ${MOK_PASSWORD}"
+    MOK_STEPS="One more one-time step: a blue 'MOK management' screen appears next. Choose Enroll MOK, then Continue, then Yes, and type the password: ${MOK_PASSWORD}"
+    splash_set "$MOK_STEPS"
+    # A debug run has no splash, and nothing else shows these steps.
+    [[ "${DEBUG:-}" != 1 ]] || log "$MOK_STEPS"
     sleep 18 2>/dev/null || true
 elif [[ -n "$WOOTC_OBSERVED" || -n "$WOOTC_REARMED" ]]; then
     splash_set "All set! Starting your new Linux system..."
@@ -3936,7 +4259,8 @@ umount /var/lib/containers 2>/dev/null || true
 umount /var/fisherman-tmp 2>/dev/null || true
 [[ -n "$SCRATCH_LOOP" ]] && losetup -d "$SCRATCH_LOOP" 2>/dev/null || true
 SCRATCH_LOOP=""
-rm -f "$SCRATCH_IMG"
+# Best-effort: a scratch file that stays must not fail a finished deploy.
+rm -f "$SCRATCH_IMG" || err "  [WARN] could not remove ${SCRATCH_IMG}"
 
 # Robustly unmount the host NTFS. (The verify path that reached here having
 # failed to mount the installed root is now fatal — #45 — but a loop device or
@@ -3962,35 +4286,23 @@ rm -f "$SCRATCH_IMG"
 # /mnt/fisherman-target is not under /mnt/ntfs, so nothing below ever
 # unmounted it. Unmount every mount sourced from an NTFS-backed loop (the
 # whole device or a partition of it), with its children, BEFORE detaching.
-sync || true
-for _lp in $(losetup -ln -O NAME,BACK-FILE 2>/dev/null | awk '$2 ~ /\/mnt\/ntfs\// {print $1}'); do
-    awk -v lp="$_lp" '$1 == lp || index($1, lp "p") == 1 {print $2}' /proc/mounts 2>/dev/null \
-        | sort -r | while read -r _m; do
-            umount -R "$_m" 2>/dev/null || umount -Rl "$_m" 2>/dev/null || true
-        done
-    losetup -d "$_lp" 2>/dev/null || true
-done
-awk '$2 ~ /^\/mnt\/ntfs\// {print $2}' /proc/mounts 2>/dev/null | sort -r | while read -r _m; do
-    umount "$_m" 2>/dev/null || umount -l "$_m" 2>/dev/null || true
-done
+# unmount_ntfs does all of this; cleanup() uses it on every failure too.
+#
+# The vault and the BitLocker recovery key go last, while the volume is still
+# mounted: until DEPLOY_OK a failure records "failed", and that retry needs
+# both. After it, cleanup() keeps "deployed", so a failed reboot leaves a
+# system that Windows can start (#612, #683).
+shred_vault "$VAULT_FILE"
+shred_bitlocker_key "$BITLOCKER_KEY_COPIED"
 _ntfs_umounted=false
-for _ in 1 2 3 4 5; do umount /mnt/ntfs 2>/dev/null && { _ntfs_umounted=true; break; }; sync; sleep 2; done
+unmount_ntfs && _ntfs_umounted=true
 if [ "$_ntfs_umounted" != true ]; then
     err "  [WARN] /mnt/ntfs still busy after retries; lazy-detaching so the deploy can reboot into Phase 2"
-    # Name the holder ON THE SERIAL. The disk post-mortem that could have
-    # said what pinned the volume lived in a 14-day artifact and expired
-    # before #218 was read; the job log keeps the serial for 90 days.
-    losetup -ln -O NAME,BACK-FILE 2>/dev/null | while read -r _l; do
-        err "    holder: loop $_l"
-    done
-    awk '$1 ~ /^\/dev\/loop/ || $2 ~ /^\/mnt\/(ntfs|fisherman-target|verify)/ {print $1" on "$2" ("$3")"}' \
-        /proc/mounts 2>/dev/null | while read -r _l; do
-        err "    holder: mount $_l"
-    done
+    report_ntfs_holders || true
     umount -l /mnt/ntfs 2>/dev/null || true
 fi
 
-sleep 3
+sleep 3 || true
 sync || true
 # reboot -f is systemctl reboot -f and hangs under emergency mode; use the
 # direct syscall (everything is unmounted by this point).

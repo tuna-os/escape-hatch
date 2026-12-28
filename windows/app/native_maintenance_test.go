@@ -21,9 +21,11 @@ type fakeMaintenanceMachine struct {
 	info        UninstallInfo
 	boot        BootRepairReport
 	verdict     RecoveryVerdict
+	retryDeploy bool
 	userErr     error
 	ran         []NativeMaintenancePlan
 	runErr      error
+	notice      string
 	inspections int
 }
 
@@ -40,10 +42,11 @@ func (machine *fakeMaintenanceMachine) host() *nativeMaintenanceHost {
 			return report
 		},
 		verdict:        func() RecoveryVerdict { return machine.verdict },
+		retryDeploy:    func() bool { return machine.retryDeploy },
 		revalidateUser: func() error { return machine.userErr },
-		run: func(plan NativeMaintenancePlan) error {
+		run: func(plan NativeMaintenancePlan) (string, error) {
 			machine.ran = append(machine.ran, plan)
-			return machine.runErr
+			return machine.notice, machine.runErr
 		},
 	}
 }
@@ -54,6 +57,11 @@ func installedMachine() *fakeMaintenanceMachine {
 		boot:    BootRepairReport{BootState: BootStateWootcListed, Ownership: "owned", WootcEntries: []string{"{synthetic}"}, CanRestoreWindows: true, CanRepairBoot: true, Refusals: []string{"synthetic refusal"}},
 		verdict: RecoveryVerdict{Verdict: "failed", CanTryAgain: true, Timestamp: "2026-10-15T00:00:00Z"},
 	}
+}
+
+// linuxMoved is the PC after "Replace Windows" stage 3.
+func linuxMoved(machine *fakeMaintenanceMachine) {
+	machine.info.LinuxRoom, machine.info.LinuxRoomGB, machine.info.LinuxInRoom = true, 41, true
 }
 
 func maintenanceServer(machine *fakeMaintenanceMachine) *Server {
@@ -79,6 +87,7 @@ func maintenanceConfirmation(grant NativeMaintenanceGrant) string {
 func TestNativeMaintenancePlanAcceptsOnlyItsExactShape(t *testing.T) {
 	for _, plan := range []string{
 		`{"action":"uninstall"}`, `{"action":"uninstall","deleteRootDisk":true,"removePartition":true}`,
+		`{"action":"uninstall","removePartition":true,"removeLinux":true}`,
 		`{"action":"repair-boot"}`, `{"action":"restore-windows-boot","deleteRootDisk":false}`, `{"action":"try-again"}`, `{"action":"boot-linux"}`, `{"action":"move-linux"}`,
 	} {
 		if _, err := decodeNativeMaintenancePlan(json.RawMessage(plan)); err != nil {
@@ -90,6 +99,7 @@ func TestNativeMaintenancePlanAcceptsOnlyItsExactShape(t *testing.T) {
 		`{"action":"uninstall","deleteRootDisk":null}`, `{"action":"uninstall","action":"repair-boot"}`,
 		`{"action":"uninstall","storageDrive":"C"}`, `{"action":"uninstall"} {}`, `{"action":"uninstall","deleteRootDisk":"yes"}`,
 		`{"action":"repair-boot","deleteRootDisk":true}`, `{"action":"boot-linux","removePartition":true}`, `{"action":"move-linux","deleteRootDisk":true}`,
+		`{"action":"move-linux","removeLinux":true}`, `{"action":"repair-boot","removeLinux":true}`, `{"action":"uninstall","removeLinux":null}`,
 		`{"action":"uninstall","pad":"` + strings.Repeat("x", 1100) + `"}`,
 	} {
 		if _, err := decodeNativeMaintenancePlan(json.RawMessage(plan)); err == nil {
@@ -120,6 +130,7 @@ func TestNativeMaintenanceAdmissionFollowsTheEngineObservations(t *testing.T) {
 		{"restore refused", func(m *fakeMaintenanceMachine) { m.boot.CanRestoreWindows = false }, NativeMaintenancePlan{Action: "restore-windows-boot"}, "cannot be restored from here"},
 		{"try again", nil, NativeMaintenancePlan{Action: "try-again"}, ""},
 		{"no attempt", func(m *fakeMaintenanceMachine) { m.verdict = RecoveryVerdict{} }, NativeMaintenancePlan{Action: "try-again"}, "no recorded installation attempt"},
+		{"interrupted without a verdict", func(m *fakeMaintenanceMachine) { m.verdict, m.retryDeploy = RecoveryVerdict{}, true }, NativeMaintenancePlan{Action: "try-again"}, ""},
 		{"boot linux", nil, NativeMaintenancePlan{Action: "boot-linux"}, ""},
 		{"not deployed", func(m *fakeMaintenanceMachine) { m.info.Deployed = false }, NativeMaintenancePlan{Action: "boot-linux"}, "has not finished"},
 		{"move linux", func(m *fakeMaintenanceMachine) { m.info.LinuxRoom, m.info.LinuxRoomGB = true, 41 }, NativeMaintenancePlan{Action: "move-linux"}, ""},
@@ -131,6 +142,14 @@ func TestNativeMaintenanceAdmissionFollowsTheEngineObservations(t *testing.T) {
 		{"moved already", func(m *fakeMaintenanceMachine) {
 			m.info.LinuxRoom, m.info.LinuxRoomGB, m.info.LinuxInRoom = true, 41, true
 		}, NativeMaintenancePlan{Action: "move-linux"}, "already runs"},
+		{"uninstall a moved Linux", linuxMoved, NativeMaintenancePlan{Action: "uninstall", RemovePartition: true, RemoveLinux: true}, ""},
+		{"uninstall a moved Linux without the choice", linuxMoved, NativeMaintenancePlan{Action: "uninstall"}, ErrLinuxInRoom.Error()},
+		{"give back a moved Linux without the choice", linuxMoved, NativeMaintenancePlan{Action: "uninstall", RemovePartition: true}, ErrLinuxInRoom.Error()},
+		{"remove a moved Linux but keep its space", linuxMoved, NativeMaintenancePlan{Action: "uninstall", RemoveLinux: true}, "space"},
+		{"remove a Linux that did not move", func(m *fakeMaintenanceMachine) { m.info.LinuxRoom, m.info.LinuxRoomGB = true, 41 }, NativeMaintenancePlan{Action: "uninstall", RemovePartition: true, RemoveLinux: true}, "has not moved"},
+		{"remove a moved Linux from an unverified room", func(m *fakeMaintenanceMachine) {
+			m.info.LinuxInRoom, m.info.LinuxRoomReason = true, "synthetic room reason"
+		}, NativeMaintenancePlan{Action: "uninstall", RemovePartition: true, RemoveLinux: true}, "synthetic room reason"},
 	}
 	for _, c := range cases {
 		machine := installedMachine()
@@ -219,6 +238,43 @@ func TestNativeInstallSessionMaintenanceRunsTheGrantedPlanOnce(t *testing.T) {
 	}
 }
 
+// #609: the choice to delete a moved Linux reaches the grant and the
+// uninstall, and a Linux that moved after the plan was checked stops it.
+func TestNativeInstallSessionMaintenanceCarriesTheRemoveLinuxChoice(t *testing.T) {
+	machine := installedMachine()
+	linuxMoved(machine)
+	server := maintenanceServer(machine)
+	result, failure := maintenanceCall(server, "PrepareNativeMaintenance", `{"action":"uninstall","removePartition":true,"removeLinux":true}`)
+	if failure != nil {
+		t.Fatalf("plan refused: %+v", failure)
+	}
+	grant := result.(NativeMaintenanceGrant)
+	if !grant.RemoveLinux || !grant.RemovePartition || grant.LinuxRoomGB != 41 {
+		t.Fatalf("grant does not disclose the removal of Linux: %+v", grant)
+	}
+	if _, failure = maintenanceCall(server, "ConfirmNativeMaintenance", maintenanceConfirmation(grant)); failure != nil {
+		t.Fatalf("confirmation refused: %+v", failure)
+	}
+	want := NativeMaintenancePlan{Action: "uninstall", RemovePartition: true, RemoveLinux: true}
+	if len(machine.ran) != 1 || machine.ran[0] != want {
+		t.Fatalf("ran %+v", machine.ran)
+	}
+	if options := want.uninstallOptions(); options != (UninstallOptions{RemovePartition: true, RemoveLinux: true}) {
+		t.Fatalf("uninstall options %+v", options)
+	}
+
+	machine = installedMachine()
+	server = maintenanceServer(machine)
+	result, failure = maintenanceCall(server, "PrepareNativeMaintenance", `{"action":"uninstall"}`)
+	if failure != nil {
+		t.Fatalf("plan refused: %+v", failure)
+	}
+	linuxMoved(machine)
+	if _, failure = maintenanceCall(server, "ConfirmNativeMaintenance", maintenanceConfirmation(result.(NativeMaintenanceGrant))); failure == nil || len(machine.ran) != 0 {
+		t.Fatalf("an uninstall ran after Linux moved: %+v", machine.ran)
+	}
+}
+
 func TestNativeInstallSessionMaintenanceConsumesTheIntentOnAnyFirstAttempt(t *testing.T) {
 	grantFor := func(machine *fakeMaintenanceMachine, server *Server, plan string) NativeMaintenanceGrant {
 		t.Helper()
@@ -301,6 +357,28 @@ func TestNativeInstallSessionMaintenanceRevalidatesBeforeItRuns(t *testing.T) {
 	}
 }
 
+// #602: a removal that kept an Apps entry says so; any other finished action
+// answers null, as before.
+func TestNativeInstallSessionMaintenanceReportsTheRemovalNotice(t *testing.T) {
+	for _, notice := range []string{"", "synthetic notice"} {
+		machine := installedMachine()
+		machine.notice = notice
+		server := maintenanceServer(machine)
+		result, failure := maintenanceCall(server, "PrepareNativeMaintenance", `{"action":"uninstall"}`)
+		if failure != nil {
+			t.Fatalf("plan refused: %+v", failure)
+		}
+		result, failure = maintenanceCall(server, "ConfirmNativeMaintenance", maintenanceConfirmation(result.(NativeMaintenanceGrant)))
+		var want any
+		if notice != "" {
+			want = notice
+		}
+		if failure != nil || result != want {
+			t.Errorf("notice %q: got %#v, %+v", notice, result, failure)
+		}
+	}
+}
+
 func TestNativeInstallSessionMaintenanceRefusalsRunNothing(t *testing.T) {
 	machine := installedMachine()
 	machine.boot.CanRepairBoot = false
@@ -326,17 +404,21 @@ func TestNativeMaintenanceAuthorizationIsSingleUse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if authority.confirm([]byte(`{}`)) == nil {
+	confirm := func(data string) error {
+		_, err := authority.confirm([]byte(data))
+		return err
+	}
+	if confirm(`{}`) == nil {
 		t.Fatal("a malformed confirmation was accepted")
 	}
-	if authority.confirm([]byte(maintenanceConfirmation(grant))) == nil || len(machine.ran) != 0 {
+	if confirm(maintenanceConfirmation(grant)) == nil || len(machine.ran) != 0 {
 		t.Fatal("the intent survived its first attempt")
 	}
 	authority, grant, _ = machine.host().prepare(NativeMaintenancePlan{Action: "restore-windows-boot"})
-	if err := authority.confirm([]byte(maintenanceConfirmation(grant))); err != nil || len(machine.ran) != 1 {
+	if err := confirm(maintenanceConfirmation(grant)); err != nil || len(machine.ran) != 1 {
 		t.Fatalf("a fresh intent was refused: %v", err)
 	}
-	if authority.confirm([]byte(maintenanceConfirmation(grant))) == nil || len(machine.ran) != 1 {
+	if confirm(maintenanceConfirmation(grant)) == nil || len(machine.ran) != 1 {
 		t.Fatal("a used intent ran again")
 	}
 }
@@ -378,11 +460,22 @@ func TestNativeMaintenanceRecordedResponses(t *testing.T) {
 		return report
 	})
 	machine.info = installedMachine().info
-	record("PrepareNativeMaintenance", `{"action":"uninstall","deleteRootDisk":true,"removePartition":true}`, func(result any) any {
+	fixIntent := func(result any) any {
 		grant := result.(NativeMaintenanceGrant)
 		grant.IntentID = "fedcba9876543210fedcba9876543210"
 		return grant
-	})
+	}
+	record("PrepareNativeMaintenance", `{"action":"uninstall","deleteRootDisk":true,"removePartition":true}`, fixIntent)
+	// "Replace Windows" stage 3 (#609): the move, then the PC after it. A
+	// session takes one plan, so each plan has its own. New lines go at the
+	// end: the gallery reads the first ones by position.
+	machine.info.LinuxRoom, machine.info.LinuxRoomGB = true, 41
+	server = maintenanceServer(machine)
+	record("PrepareNativeMaintenance", `{"action":"move-linux"}`, fixIntent)
+	linuxMoved(machine)
+	server = maintenanceServer(machine)
+	record("GetUninstallInfo", "", nil)
+	record("PrepareNativeMaintenance", `{"action":"uninstall","removePartition":true,"removeLinux":true}`, fixIntent)
 	path := filepath.Join("..", "tests", "unit", "fixtures", "native-maintenance", "responses.ndjson")
 	if os.Getenv("WOOTC_UPDATE_NATIVE_MAINTENANCE_GOLDENS") == "1" {
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {

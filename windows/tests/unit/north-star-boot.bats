@@ -89,7 +89,8 @@ MODSETUP="payload/deployer/module-setup.sh"
     # harness stages the artifacts itself, so it must stage the manifest
     # beside them — and the app must prefer that pre-staged manifest (the
     # offline-bundle contract) over a release fetch that 404s in E2E.
-    grep -q 'sha256sum "$f" >> SHA256SUMS' tests/e2e/run-e2e.sh
+    grep -q 'sha256sum "$f" >> SHA256SUMS' tests/e2e/lib/boot-artifacts.sh
+    grep -q '^write_boot_manifest' tests/e2e/run-e2e.sh
     grep -q '"SHA256SUMS","SHA256SUMS.sig","shim-authorities.json") { if (Test-Path' tests/e2e/run-e2e.sh
     grep -q 'fetchArtifactChecksums(ctx, installDir)' app/deployer_windows.go
     grep -q 'filepath.Join(installDir, "SHA256SUMS")' app/artifact_manifest.go

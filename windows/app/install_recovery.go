@@ -61,6 +61,7 @@ type InstallObservation struct {
 	ArmedFile       bool            `json:"armedFile"`
 	DeployerStarted bool            `json:"deployerStarted"`
 	VerdictFile     bool            `json:"verdictFile"`
+	VaultMissing    bool            `json:"vaultMissing,omitempty"` // a new deployer run needs install\vault.json
 	Bundle          BundleEvidence  `json:"bundle"`
 	RootDisk        bool            `json:"rootDisk"`
 	RootDiskModTime string          `json:"rootDiskModTime,omitempty"`
@@ -154,10 +155,22 @@ func classifyInstall(o InstallObservation) InstallRecovery {
 		stateName = o.State.State
 	}
 	armedActions := func() {
-		r.Actions.RetryDeploy = o.ArmedFile
-		r.Actions.RepairBoot = o.ArmedFile
 		r.Actions.Remove = true
 		r.Recommended = "remove"
+		if o.VaultMissing {
+			r.Message = "Windows is still the default system. " + vaultGoneAdvice
+			return
+		}
+		r.Actions.RepairBoot = o.ArmedFile
+		if o.State != nil && o.State.RetryBlocked {
+			// Repair boot stages the missing files again.
+			r.Message = "Windows is still the default system. " + retryBlockedAdvice
+			if o.ArmedFile {
+				r.Recommended = "repair-boot"
+			}
+			return
+		}
+		r.Actions.RetryDeploy = o.ArmedFile
 		if o.ArmedFile {
 			r.Recommended = "retry-deploy"
 		}
@@ -251,7 +264,7 @@ func classifyInstall(o InstallObservation) InstallRecovery {
 		// offered only when armed.json records a chain to re-stage.
 		r.Class = InstallClassNeedsRepair
 		r.Actions.Remove = true
-		r.Actions.RepairBoot = o.ArmedFile
+		r.Actions.RepairBoot = o.ArmedFile && !o.VaultMissing
 		r.Recommended = "remove"
 		r.Title = "Setup stopped while changing the startup files"
 		switch r.Cause {
@@ -275,7 +288,7 @@ func classifyInstall(o InstallObservation) InstallRecovery {
 			r.DiscardsRootDisk = true
 		} else {
 			// A root.disk wootc cannot prove is this attempt's own blocks
-			// a new install (requireNewInstallRootDisk), and it is never
+			// a new install (leaseNewInstall), and it is never
 			// deleted on a guess.
 			r.Actions.ResumeInstall = false
 			r.Recommended = "remove"
@@ -462,6 +475,7 @@ func observeInstallAt(dir string, alive func(pid int) bool) InstallObservation {
 	o.ArmedFile = pathExists(filepath.Join(install, "armed.json"))
 	o.DeployerStarted = pathExists(filepath.Join(install, "deployer-started.json"))
 	o.VerdictFile = pathExists(filepath.Join(install, "recovery-verdict.json"))
+	o.VaultMissing = vaultMissingIn(dir)
 	imageRef := ""
 	if o.Journal != nil {
 		imageRef = o.Journal.ImageRef

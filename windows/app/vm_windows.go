@@ -7,7 +7,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -310,7 +309,9 @@ func resolveVMImage(ctx context.Context, image string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	puller := &ociPuller{client: &http.Client{Timeout: 60 * time.Second}, host: host, repo: repo}
+	client := ociHTTPClient()
+	client.Timeout = 60 * time.Second
+	puller := &ociPuller{client: client, host: host, repo: repo}
 	if err = puller.authorize(ctx); err != nil {
 		return "", err
 	}

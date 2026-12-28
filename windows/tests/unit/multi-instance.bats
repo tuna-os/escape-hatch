@@ -43,9 +43,10 @@ setup() {
 }
 
 @test "concurrent deployer builds are serialized, artifacts written atomically" {
-    grep -q '.build.lock' "$E2E"
-    grep -qE 'flock 8' "$E2E"
-    grep -q 'mv -f "\$tmp_output" "\$output"' "$E2E"
+    local boot="$REPO_ROOT/tests/e2e/lib/boot-artifacts.sh"
+    grep -q '.build.lock' "$boot"
+    grep -qE 'flock 8' "$boot"
+    grep -q 'mv -f "\$tmp_output" "\$output"' "$boot"
 }
 
 @test "GUI-driven install path: seeds, drives the live form, rejoins normal flow" {

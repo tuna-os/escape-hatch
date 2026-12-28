@@ -51,11 +51,18 @@ source "$SCRIPT_DIR/lib/results.sh"
 source "$SCRIPT_DIR/lib/layer-evidence.sh"
 # shellcheck source=tests/e2e/lib/result-runner.sh
 source "$SCRIPT_DIR/lib/result-runner.sh"
+# Before the flags and the result ledger: mok_catalog_enroll decides which
+# assertions a run requires. Sourcing it only defines functions and defaults.
+# shellcheck source=tests/e2e/lib/mok.sh
+source "$SCRIPT_DIR/lib/mok.sh"
 # shellcheck source=tests/e2e/lib/snapshot-prime.sh
 source "$SCRIPT_DIR/lib/snapshot-prime.sh"
 # shellcheck source=tests/e2e/lib/offline-bundle.sh
 source "$SCRIPT_DIR/lib/offline-bundle.sh"
+# shellcheck source=tests/e2e/lib/boot-artifacts.sh
+source "$SCRIPT_DIR/lib/boot-artifacts.sh"
 trap 'wootc_report_abort "$?" "$BASH_COMMAND"' ERR
+trap 'rc=$?; wootc_report_failure "$rc"; exit "$rc"' EXIT
 # IMAGE_REF is the first NON-FLAG positional (set in the parse loop below), not
 # blindly $1 — otherwise `run-e2e.sh --skip-install <image>` treats the flag as
 # the image (this silently produced wootc.image=--skip-install once the deployer
@@ -116,13 +123,45 @@ REMOVE_WINDOWS=false
 # Let the first MokManager countdown run out (#286): see lib/mok.sh.
 MOK_MISS_FIRST=false
 [ "${WOOTC_E2E_MOK_MISS_FIRST:-0}" = 1 ] && MOK_MISS_FIRST=true
+# Install with `wootc-engine.exe install`, not through the shell (#212):
+# see lib/engine-install.sh.
+ENGINE_INSTALL=false
 # Install from a standard account with an administrator's password:
 # see lib/standard-user.sh.
 STANDARD_USER=false
 [ "${WOOTC_E2E_NATIVE_STANDARD_USER:-0}" = 1 ] && STANDARD_USER=true
+# Install with a disk passphrase and answer Phase 2's unlock prompt (#604):
+# see lib/luks-passphrase.sh. The directive builder reads the variable.
+LUKS_INSTALL=false
+[ "${WOOTC_E2E_LUKS_PASSPHRASE_INSTALL:-0}" = 1 ] && LUKS_INSTALL=true
+# Prove that an image is refused whose startup files do not fit on a 200 MiB
+# ESP (#715): see lib/small-esp-refusal.sh.
+SMALL_ESP_REFUSAL=false
+# Windows-Style Mode of the GUI directive (on|off) and the first Windows
+# language that seed-profile.ps1 sets. With the mode off the engine writes no
+# slurp.json, so locale.json decides the language and keyboard (#665).
+WINDOWS_STYLE="${WOOTC_E2E_WINDOWS_STYLE:-on}"
+WINDOWS_LANGUAGE="${WOOTC_E2E_WINDOWS_LANGUAGE:-de-DE}"
 # Install the app in the guest as the dev-signed MSIX instead of the preview
 # installer (item 3 of the MSIX checklist, windows/docs/msix.md): see lib/msix.sh.
 MSIX_PACKAGE=false
+# Then install a higher version over it while the move is armed (item 8).
+MSIX_UPDATE=false
+# Item 6 of that checklist: the installed package writes a virtual USB disk.
+MSIX_USB_WRITE=false
+# Boot the "(own kernel, experimental)" menu entry with Secure Boot off
+# (#717): see lib/own-kernel.sh.
+case "${WOOTC_E2E_OWN_KERNEL:-0}" in
+    0) OWN_KERNEL=false ;;
+    1) OWN_KERNEL=true ;;
+    *) echo "[FAIL] WOOTC_E2E_OWN_KERNEL must be 0 or 1 (got '$WOOTC_E2E_OWN_KERNEL')" >&2; exit 2 ;;
+esac
+# Boot Phase 2 through the small startup stage (ADR 0007): see lib/stage1.sh.
+case "${WOOTC_E2E_STAGE1:-0}" in
+    0) STAGE1=false ;;
+    1) STAGE1=true ;;
+    *) echo "[FAIL] WOOTC_E2E_STAGE1 must be 0 or 1 (got '$WOOTC_E2E_STAGE1')" >&2; exit 2 ;;
+esac
 for arg in "$@"; do
     case "$arg" in
         --skip-build)   SKIP_BUILD=true ;;
@@ -133,9 +172,14 @@ for arg in "$@"; do
         --uninstall-check) WOOTC_E2E_UNINSTALL=1 ;;  # after Windows returns: prove leaving works
         --replace-windows) REPLACE_WINDOWS=true ;;  # #35 stage 1: make room after C:, then give it back
         --remove-windows) REMOVE_WINDOWS=true ;;  # #35 stage 4: after stage 3, delete Windows; the run ends in Linux
+        --engine-install) ENGINE_INSTALL=true ;;  # with --gui-install: run the engine's install command on a custom image, without the shell
         --mok-miss-first) MOK_MISS_FIRST=true ;;  # #286: let the first MokManager countdown run out, then recover (from Windows, or from Linux on a Fedora-signed kernel)
         --msix-package) MSIX_PACKAGE=true ;;  # install the dev-signed MSIX, not the preview installer; run checklist items 4, 5 and 7
+        --msix-update) MSIX_UPDATE=true ;;  # with --msix-package: update the armed app to a higher version; run checklist item 8
+        --msix-usb-write) MSIX_USB_WRITE=true ;;  # checklist item 6 on a virtual USB disk; needs --msix-package
         --standard-user) STANDARD_USER=true ;;  # install from a standard account; type the admin password at UAC
+        --luks-passphrase) LUKS_INSTALL=true ;;  # #604: install with a disk passphrase; type it at Phase 2's prompt
+        --small-esp-refusal) SMALL_ESP_REFUSAL=true ;;  # #715: with --gui-install: a 200 MiB ESP must refuse Bluefin; no restart
         --fault-inject=*) FAULT_INJECT="${arg#--fault-inject=}" ; RECOVERY_CHECK=true ;;
         --recovery-check) RECOVERY_CHECK=true ;;
         --offline)      OFFLINE=true ;;  # guest has no NIC; deploy from a pre-staged bundle (#217)
@@ -149,6 +193,59 @@ for arg in "$@"; do
     esac
 done
 IMAGE_REF="${IMAGE_REF:-ghcr.io/tuna-os/yellowfin:gnome}"
+# shellcheck source=tests/e2e/lib/own-kernel.sh
+source "$SCRIPT_DIR/lib/own-kernel.sh"
+own_kernel_options_valid || exit 2
+# shellcheck source=tests/e2e/lib/stage1.sh
+source "$SCRIPT_DIR/lib/stage1.sh"
+stage1_options_valid || exit 2
+if [ "$OWN_KERNEL" = true ] || [ "$STAGE1" = true ]; then
+    # The ESP mount (and, for the own kernel, the size of the ESP).
+    # shellcheck source=tests/e2e/lib/engine-install.sh
+    source "$SCRIPT_DIR/lib/engine-install.sh"
+fi
+if [ "$SMALL_ESP_REFUSAL" = true ]; then
+    # shellcheck source=tests/e2e/lib/engine-install.sh
+    source "$SCRIPT_DIR/lib/engine-install.sh"
+    # shellcheck source=tests/e2e/lib/small-esp-refusal.sh
+    source "$SCRIPT_DIR/lib/small-esp-refusal.sh"
+    small_esp_options_valid || exit 2
+fi
+if [ "$LUKS_INSTALL" = true ]; then
+    # shellcheck source=tests/e2e/lib/luks-passphrase.sh
+    source "$SCRIPT_DIR/lib/luks-passphrase.sh"
+    luks_options_valid || exit 2
+    export WOOTC_E2E_LUKS_PASSPHRASE_INSTALL=1
+fi
+if [ "$MSIX_UPDATE" = true ] && [ "$MSIX_PACKAGE" != true ]; then
+    echo "[FAIL] --msix-update needs --msix-package: it updates the installed MSIX" >&2
+    exit 1
+fi
+if [ "$MSIX_USB_WRITE" = true ] && [ "$MSIX_PACKAGE" != true ]; then
+    echo "[FAIL] --msix-usb-write needs --msix-package: item 6 is about the packaged helper" >&2
+    exit 2
+fi
+case "$WINDOWS_LANGUAGE" in
+    de-DE|ru-RU) ;;
+    *) echo "[FAIL] WOOTC_E2E_WINDOWS_LANGUAGE must be de-DE or ru-RU (got '$WINDOWS_LANGUAGE')" >&2; exit 2 ;;
+esac
+case "$WINDOWS_STYLE" in
+    on) ;;
+    off)
+        # The scripted path has no such mode, and a standard account's run
+        # has it off already.
+        if [ "$GUI_INSTALL" != true ] || [ "$STANDARD_USER" = true ]; then
+            echo "[FAIL] WOOTC_E2E_WINDOWS_STYLE=off needs --gui-install and an administrator's account" >&2
+            exit 2
+        fi ;;
+    *) echo "[FAIL] WOOTC_E2E_WINDOWS_STYLE must be on or off (got '$WINDOWS_STYLE')" >&2; exit 2 ;;
+esac
+export WOOTC_E2E_WINDOWS_STYLE="$WINDOWS_STYLE" WOOTC_E2E_WINDOWS_LANGUAGE="$WINDOWS_LANGUAGE"
+if [ "$ENGINE_INSTALL" = true ]; then
+    # shellcheck source=tests/e2e/lib/engine-install.sh
+    source "$SCRIPT_DIR/lib/engine-install.sh"
+    engine_install_options_valid || exit 2
+fi
 # The Phase-3 rung is intentionally destructive only to a dedicated blank
 # disk. Make the command-line contract self-contained: `--phase3` must create
 # that disk unless the caller explicitly chose another size. Previously only a
@@ -199,6 +296,18 @@ if [ "$GUI_INSTALL" = true ] && [ "${WOOTC_E2E_BITLOCKER:-off}" = on ]; then
     fi
     export WOOTC_E2E_DISK_SIZE="${WOOTC_E2E_DISK_SIZE:-160G}"
 fi
+# Do a full Windows install although WOOTC_E2E_SNAPSHOT_IN names a base image.
+drop_base_image() {
+    # The hosted workflow pulled the base image only for this run. On
+    # one host volume it costs ~10 GiB that the larger VM disk needs:
+    # aurora-dx run 50008869552 filled the runner's disk during the
+    # deploy ("No space left on device").
+    if [ "${GITHUB_ACTIONS:-}" = true ] && [ -f "$WOOTC_E2E_SNAPSHOT_IN/data.qcow2" ]; then
+        rm -f "$WOOTC_E2E_SNAPSHOT_IN/data.qcow2"
+        printf '[INFO] Removed the unused base image from %s to keep host disk for the VM\n' "$WOOTC_E2E_SNAPSHOT_IN" >&2
+    fi
+    unset WOOTC_E2E_SNAPSHOT_IN
+}
 # An image whose catalog entry sets minDiskGiB (catalog/README.md, "Disk
 # size") gets a Linux disk of at least that size, in both the GUI directive
 # (gui-drive-directive.py) and the script path (RootDiskGiB below). Windows
@@ -219,22 +328,34 @@ if [ "${E2E_MIN_DISK_GIB:-0}" -gt 0 ]; then
         "$IMAGE_REF" "$E2E_MIN_DISK_GIB" "$WOOTC_E2E_DISK_SIZE" >&2
     if [ -n "${WOOTC_E2E_SNAPSHOT_IN:-}" ]; then
         printf '[INFO] Not restoring the Windows base image: its 80G disk cannot hold that Linux disk; doing a full install\n' >&2
-        # The hosted workflow pulled the base image only for this run. On
-        # one host volume it costs ~10 GiB that the larger VM disk needs:
-        # aurora-dx run 50008869552 filled the runner's disk during the
-        # deploy ("No space left on device").
-        if [ "${GITHUB_ACTIONS:-}" = true ] && [ -f "$WOOTC_E2E_SNAPSHOT_IN/data.qcow2" ]; then
-            rm -f "$WOOTC_E2E_SNAPSHOT_IN/data.qcow2"
-            printf '[INFO] Removed the unused base image from %s to keep host disk for the VM\n' "$WOOTC_E2E_SNAPSHOT_IN" >&2
-        fi
-        unset WOOTC_E2E_SNAPSHOT_IN
+        drop_base_image
     fi
+fi
+if [ "$SMALL_ESP_REFUSAL" = true ]; then
+    small_esp_guest_disk
+    if [ -n "${WOOTC_E2E_SNAPSHOT_IN:-}" ]; then
+        printf '[INFO] Not restoring the Windows base image: its ESP is 512 MiB; doing a full install\n' >&2
+        drop_base_image
+    fi
+fi
+if [ "$OWN_KERNEL" = true ] && [ -n "${WOOTC_E2E_SNAPSHOT_IN:-}" ]; then
+    printf '[INFO] Not restoring the Windows base image: its ESP is 512 MiB, too small for the own-kernel entry; doing a full install\n' >&2
+    drop_base_image
 fi
 if [ "${RUN_PHASE3:-false}" = true ]; then
     export WOOTC_E2E_DISK2_SIZE="${WOOTC_E2E_DISK2_SIZE:-64G}"
     # Only phase3 wants a second disk. See compose.yml: dockur keys off the
     # PRESENCE of /storage2, so non-phase3 runs mount it somewhere harmless.
     export WOOTC_E2E_DISK2_MOUNT=/storage2
+fi
+# Only the anti-cheat check wants a virtual IOMMU (#734): the recipe looks in
+# /sys/class/iommu, and without one it measures this VM, not the install.
+# virtio-iommu and not intel-iommu: Bazzite's kernel has
+# CONFIG_INTEL_IOMMU_DEFAULT_ON unset, so intel-iommu stays off, and
+# /sys/class/iommu empty, until the command line has intel_iommu=on.
+export WOOTC_E2E_VIOMMU=""
+if [ "${WOOTC_E2E_ANTICHEAT:-0}" = 1 ]; then
+    WOOTC_E2E_VIOMMU="-device virtio-iommu-pci,bus=pcie.0"
 fi
 
 RED='\033[0;31m'
@@ -316,6 +437,10 @@ case "$GUI_FRONTEND" in
                 echo "[FAIL] --msix-package: wootc-files/native-msix must hold EscapeHatch.msix and EscapeHatch-dev.cer (build them with shell/packaging/msix/build-msix.ps1 as e2e-hosted.yml does)" >&2
                 exit 1
             fi
+            if [ "$MSIX_UPDATE" = true ] && { [ ! -s "$MSIX_DIR/EscapeHatch-update.msix" ] || [ ! -s "$MSIX_DIR/EscapeHatch-update-dev.cer" ]; }; then
+                echo "[FAIL] --msix-update: wootc-files/native-msix must also hold EscapeHatch-update.msix and EscapeHatch-update-dev.cer (a higher version of the same bundle)" >&2
+                exit 1
+            fi
             # shellcheck source=tests/e2e/lib/msix.sh
             source "$SCRIPT_DIR/lib/msix.sh"
         elif [ "$NATIVE_INSTALLER" = inno ]; then
@@ -345,9 +470,10 @@ case "$FIRMWARE_DB" in
         RESULT_SCENARIO=secure-boot-refusal ;;
     *) echo "[FAIL] WOOTC_E2E_FIRMWARE_DB must be 2011|2023|both|none (got: $FIRMWARE_DB)" >&2; exit 2 ;;
 esac
+if [ "${SMALL_ESP_REFUSAL:-false}" = true ]; then RESULT_SCENARIO=small-esp-refusal; fi
 if [ -n "${WOOTC_E2E_SNAPSHOT_OUT:-}" ]; then RESULT_SCENARIO="snapshot-prime"; fi
 RESULT_REQUIRED=""
-if [ "$GUI_INSTALL" = true ] && [ "$RECOVERY_CHECK" = false ] && [ "$RESULT_SCENARIO" != snapshot-prime ] && [ "$RESULT_SCENARIO" != secure-boot-refusal ]; then
+if [ "$GUI_INSTALL" = true ] && [ "$RECOVERY_CHECK" = false ] && [ "$RESULT_SCENARIO" != snapshot-prime ] && [ "$RESULT_SCENARIO" != secure-boot-refusal ] && [ "$RESULT_SCENARIO" != small-esp-refusal ]; then
     RESULT_REQUIRED=gui-install
     # A native run must prove which frontend drove it, or its green would
     # read exactly like a Wails one.
@@ -362,11 +488,31 @@ if [ "$GUI_INSTALL" = true ] && [ "$RECOVERY_CHECK" = false ] && [ "$RESULT_SCEN
     # uninstall flow to run first (--uninstall-check).
     if [ "$MSIX_PACKAGE" = true ]; then
         RESULT_REQUIRED="$RESULT_REQUIRED,msix-item-4,msix-item-5"
+        if [ "$MSIX_USB_WRITE" = true ]; then RESULT_REQUIRED="$RESULT_REQUIRED,msix-item-6,msix-item-6-boot"; fi
         if [ "${WOOTC_E2E_UNINSTALL:-0}" = 1 ]; then RESULT_REQUIRED="$RESULT_REQUIRED,msix-item-7"; fi
+        if [ "$MSIX_UPDATE" = true ]; then RESULT_REQUIRED="$RESULT_REQUIRED,msix-item-8"; fi
+    fi
+    # The locale.json cell must observe its record and both settings: a
+    # skipped check would read as green.
+    if [ "$WINDOWS_STYLE" = off ]; then
+        RESULT_REQUIRED="$RESULT_REQUIRED,migration-phase2-locale-handoff,migration-phase2-locale,migration-phase2-keyboard"
     fi
     # A standard-account run must prove the account and the prompts, or its
     # green would read exactly like an administrator's run.
-    if [ "$STANDARD_USER" = true ]; then RESULT_REQUIRED="$RESULT_REQUIRED,standard-account-install"; fi
+    if [ "$STANDARD_USER" = true ]; then
+        RESULT_REQUIRED="$RESULT_REQUIRED,standard-account-install"
+        # An image that enrolls a key goes through MokManager, the logon
+        # reopen and Continue; a run that skipped them would read as green
+        # (#294). mok_continue_phase2 records it on every native run, whether
+        # or not WOOTC_E2E_NATIVE_PROOF is set, so do not require that here.
+        # A deliberately missed countdown returns by another way.
+        if [ "$MOK_MISS_FIRST" != true ] && [ -n "$(mok_catalog_enroll "$REPO_ROOT/app/data/images.json" "$IMAGE_REF")" ]; then
+            RESULT_REQUIRED="$RESULT_REQUIRED,standard-account-continue"
+        fi
+    fi
+    # A passphrase run must see the prompt and the encrypted root, or its
+    # green would read exactly like an unencrypted install.
+    if [ "$LUKS_INSTALL" = true ]; then RESULT_REQUIRED="$RESULT_REQUIRED,luks-unlock-prompt,luks-root"; fi
     # The "Replace Windows" proof must observe both halves, or a run that
     # skipped them would read as green.
     # Stage 3 rides on the same run: the move into the partitions, the way
@@ -382,6 +528,8 @@ if [ "$GUI_INSTALL" = true ] && [ "$RECOVERY_CHECK" = false ] && [ "$RESULT_SCEN
             RESULT_REQUIRED="$RESULT_REQUIRED,linux-room-returned"
         fi
     fi
+    # No shell runs in the engine-install lane, so it proves none of the above.
+    if [ "$ENGINE_INSTALL" = true ]; then RESULT_REQUIRED="$ENGINE_INSTALL_RESULTS"; fi
 fi
 # The BitLocker cell boots Phase 2 twice: the bridge unlocks C: on every boot,
 # and a key that does not survive the first shutdown is invisible to one boot
@@ -393,9 +541,26 @@ if [ "$RESULT_SCENARIO" = full-cycle ] && [ "${WOOTC_E2E_BITLOCKER:-off}" = on ]
         RESULT_REQUIRED="user-data-second-boot"
     fi
 fi
+# The own-kernel boot (#717) is what this run exists for: a skipped one must
+# not read as a pass.
+if [ "${OWN_KERNEL:-false}" = true ]; then
+    if [ -n "$RESULT_REQUIRED" ]; then
+        RESULT_REQUIRED="$RESULT_REQUIRED,own-kernel-boot"
+    else
+        RESULT_REQUIRED="own-kernel-boot"
+    fi
+fi
+# The same for the boot through the small startup stage (ADR 0007).
+if [ "${STAGE1:-false}" = true ]; then
+    if [ -n "$RESULT_REQUIRED" ]; then
+        RESULT_REQUIRED="$RESULT_REQUIRED,stage1-boot,stage1-changed-file"
+    else
+        RESULT_REQUIRED="stage1-boot,stage1-changed-file"
+    fi
+fi
 wootc_result_init "$WOOTC_RESULT_LEDGER" "$RUN_ID" "$RESULT_SCENARIO" "$RESULT_REQUIRED" || exit 2
 export WOOTC_RESULT_LEDGER
-trap 'rc=$?; wootc_result_abort "$WOOTC_RESULT_LEDGER" "$RUN_ID" "$rc" || rc=1; exit "$rc"' EXIT
+trap 'rc=$?; wootc_result_abort "$WOOTC_RESULT_LEDGER" "$RUN_ID" "$rc" || rc=1; wootc_report_failure "$rc"; exit "$rc"' EXIT
 WOOTC_FAILURE_LEDGER="${TMPDIR:-/tmp}/wootc-e2e-failures.$$"
 : > "$WOOTC_FAILURE_LEDGER" || exit 2
 export WOOTC_FAILURE_LEDGER
@@ -419,7 +584,7 @@ prepare_status_cli || exit 1
 # 32631919777: last serial byte at 85s of deployer uptime, guest CPU still
 # pulling blobs). Re-running those by hand costs a human round-trip per
 # flake. note_flake records a MACHINE-READABLE verdict beside the artifacts;
-# the workflow reads it and re-dispatches the SAME run ONCE — a retry is a
+# the workflow reads it and the SAME run is rerun ONCE — a retry is a
 # fresh full run that must go green on its own merits. Real failures write
 # no verdict and are never retried: the day this classifier was written,
 # two genuine bugs (a MOK cert ordering bug and a firmware boot-order
@@ -492,7 +657,7 @@ fi
 mkdir -p "$STORAGE_DIR"
 # A previous run's flake verdict must never speak for this run: the retry
 # gate reads this file after the run ends, and a stale one would let a REAL
-# failure inherit a flake classification and get silently re-dispatched.
+# failure inherit a flake classification and get silently rerun.
 rm -f "$STORAGE_DIR/flake-verdict.txt"
 exec 9>"$STORAGE_DIR/.run-e2e.lock"
 if ! flock -n 9; then
@@ -515,6 +680,9 @@ mkdir -p "$ARTIFACT_DIR"
 cp -- "$WOOTC_RESULT_LEDGER" "$ARTIFACT_DIR/results.jsonl"
 WOOTC_RESULT_LEDGER="$ARTIFACT_DIR/results.jsonl"
 export WOOTC_RESULT_LEDGER
+# The MSIX checklist results for the failure annotation (msix_record, lib/msix.sh).
+WOOTC_MSIX_CHECKLIST="$ARTIFACT_DIR/msix-checklist.txt"
+rm -f -- "$WOOTC_MSIX_CHECKLIST" || WOOTC_MSIX_CHECKLIST=""
 
 # ── artifact retention ──────────────────────────────────────────────────────
 # Each run writes a full artifact set — container logs, screenshots, video, a
@@ -573,7 +741,7 @@ run_state "started"
 # preflight abort leaves stage=started forever, indistinguishable from a live
 # run — the remote launch guard then refuses to start the next run. Replaced
 # by `trap cleanup EXIT` further down.
-trap 'rc=$?; wootc_result_abort "$WOOTC_RESULT_LEDGER" "$RUN_ID" "$rc" || rc=1; run_state "exited (status $rc) during: ${WOOTC_LAST_STEP:-startup}"; exit "$rc"' EXIT
+trap 'rc=$?; wootc_result_abort "$WOOTC_RESULT_LEDGER" "$RUN_ID" "$rc" || rc=1; wootc_report_failure "$rc"; run_state "exited (status $rc) during: ${WOOTC_LAST_STEP:-startup}"; exit "$rc"' EXIT
 info "Run ID: $RUN_ID (status: $RUN_STATE_FILE)"
 printf '%s\n' "$RUN_ID" > "$ARTIFACT_DIR/run-id.txt"
 uname -a > "$ARTIFACT_DIR/host-uname.txt" 2>&1 || true
@@ -617,6 +785,11 @@ PYTHON_BIN="${PYTHON_BIN:-python3}"
 cleanup() {
     local result=$?
     wootc_result_abort "$WOOTC_RESULT_LEDGER" "$RUN_ID" "$result" || result=1
+    wootc_report_failure "$result"
+    # lib/standard-user.sh is loaded only on standard-account runs.
+    if declare -F standard_user_prompts_notice >/dev/null; then
+        standard_user_prompts_notice || true
+    fi
     run_state "exited (status $result) during: ${WOOTC_LAST_STEP:-startup}"
     # Whatever happened, keep the installer media: the next run on this host can
     # then read its image names before Setup starts (#58) and skips a multi-GB
@@ -628,6 +801,9 @@ cleanup() {
     # Capture the final display and logs for successful and failed runs alike.
     if $DOCKER container exists "$CONTAINER_NAME" 2>/dev/null; then
         capture_vm_diagnostics || true
+    fi
+    if [ "$STAGE1" = true ] && [ -n "${ARTIFACT_DIR:-}" ]; then
+        stage1_record_serial
     fi
     if declare -F native_proof_cleanup >/dev/null; then
         native_proof_cleanup || true
@@ -644,6 +820,9 @@ cleanup() {
         keep=false
     fi
     host_stop_vm "$DOCKER" "$CONTAINER_NAME" "$SCRIPT_DIR/compose.yml" "$keep"
+    # Last, so that the tail of a failed job log shows why (#777). Silent
+    # unless an own-kernel boot was diagnosed.
+    own_kernel_print_diagnosis
     exit "$result"
 }
 trap cleanup EXIT
@@ -759,7 +938,8 @@ if [ "$DOCKER" = "podman" ] && ! command -v podman-compose &>/dev/null; then
         :  # found after PATH fix
     elif command -v python3 &>/dev/null; then
         info "Installing podman-compose via pip..."
-        python3 -m pip install --user podman-compose 2>/dev/null || true
+        python3 -m pip install --user --require-hashes -r "$SCRIPT_DIR/requirements-podman-compose.txt" \
+            || warn "podman-compose was not installed (pip error above); using '$DOCKER compose'"
         hash -r 2>/dev/null || true
     fi
 fi
@@ -784,7 +964,10 @@ qga_wait_screen() {
         "$ARTIFACT_DIR/identity-wait-$(printf '%05d' "$elapsed")s.png" 2>/dev/null || true
 }
 
+# WOOTC_WINDOWS_WAIT_REPORT=warn: a caller that can still recover reports the
+# final failure itself.
 qga_wait_windows() {
+    local report="${WOOTC_WINDOWS_WAIT_REPORT:-infra_fail}"
     local budget="$1" started deadline remaining pause now cpu idle_hits=0 next_idle_check
     wootc_qga_valid_timeout "$budget" || { infra_fail "Invalid Windows identity deadline"; return 2; }
     wootc_phase_boundary
@@ -816,7 +999,7 @@ qga_wait_windows() {
                     idle_hits=$((idle_hits + 1))
                     warn "Windows identity unavailable; observed guest CPU ${cpu}% (${idle_hits}/3 samples)"
                     if [ "$idle_hits" -ge 3 ]; then
-                        infra_fail "Windows identity unavailable with repeated low CPU; startup observation refused"
+                        "$report" "Windows identity unavailable with repeated low CPU; startup observation refused"
                         return 1
                     fi
                 else
@@ -833,7 +1016,7 @@ qga_wait_windows() {
         [ "$remaining" -ge "$pause" ] || pause="$remaining"
         sleep "$pause"
     done
-    infra_fail "Windows identity unavailable within the deadline"
+    "$report" "Windows identity unavailable within the deadline"
     return 1
 }
 
@@ -843,8 +1026,10 @@ qga_wait_windows() {
 # password and autologon configuration intact. Never change machine-wide policy.
 # shellcheck source=tests/e2e/lib/gui-session.sh
 source "$SCRIPT_DIR/lib/gui-session.sh"
-# shellcheck source=tests/e2e/lib/mok.sh
-source "$SCRIPT_DIR/lib/mok.sh"
+# shellcheck source=tests/e2e/lib/anticheat.sh
+source "$SCRIPT_DIR/lib/anticheat.sh"
+# shellcheck source=tests/e2e/lib/phase2-agent.sh
+source "$SCRIPT_DIR/lib/phase2-agent.sh"
 # shellcheck source=tests/e2e/lib/phase2-second-boot.sh
 source "$SCRIPT_DIR/lib/phase2-second-boot.sh"
 # shellcheck source=tests/e2e/lib/linux-graduation.sh
@@ -915,8 +1100,9 @@ source "$SCRIPT_DIR/lib/oem-native-summary.sh"
 # then failed outright — 39 minutes after a deploy that had actually SUCCEEDED
 # and passed both FDE assertions.
 #
-# Ask the guest rather than inferring: the answer is only cached once found, so
-# an early call before setup has created the tree cannot pin the wrong letter.
+# Ask the guest rather than inferring. Callers use $(...), so an answer found
+# here does not reach the parent shell: each call asks again, unless
+# collect_windows_diagnostic_metadata has set WOOTC_GUEST_ROOT in the parent.
 WOOTC_GUEST_ROOT=""
 guest_wootc_root() {
     if [ -z "$WOOTC_GUEST_ROOT" ]; then
@@ -928,6 +1114,63 @@ guest_wootc_root() {
         esac
     fi
     printf '%s' "$WOOTC_GUEST_ROOT"
+}
+
+# guest_wootc_root_wait <seconds>: guest_wootc_root for the callers where one
+# missed answer decides the run (#223). It repeats the read-only query until the
+# guest names one drive or the budget ends. It never guesses a drive and never
+# resets the VM. Only the drive goes to stdout. Each miss goes to
+# storage-root-probe.txt: a variable would be lost with the $(...) subshell.
+guest_wootc_root_wait() {
+    local budget="$1" pause="${WOOTC_STORAGE_ROOT_PAUSE_S:-5}"
+    local log="$ARTIFACT_DIR/storage-root-probe.txt"
+    local errors deadline remaining call_timeout found rc attempt=0 reason detail
+    if [ -n "$WOOTC_GUEST_ROOT" ]; then
+        printf '%s' "$WOOTC_GUEST_ROOT"
+        return 0
+    fi
+    # Also keeps an earlier wait's reason from being read as this one's.
+    echo "storage query started, budget ${budget} s; no result recorded" >> "$log"
+    errors=$(mktemp "${TMPDIR:-/tmp}/wootc-storage-root.XXXXXX") || return 1
+    deadline=$(($(date +%s) + budget))
+    while remaining=$((deadline - $(date +%s))); [ "$remaining" -gt 0 ]; do
+        call_timeout=30
+        [ "$remaining" -ge "$call_timeout" ] || call_timeout="$remaining"
+        attempt=$((attempt + 1))
+        rc=0
+        found=$(WOOTC_QGA_CALL_TIMEOUT="$call_timeout" qga_current_storage_root 2> "$errors") || rc=$?
+        case "$rc:$found" in
+            0:[A-Za-z])
+                echo "attempt $attempt: ${found}:" >> "$log"
+                rm -f "$errors"
+                printf '%s:' "$found"
+                return 0
+                ;;
+            0:*) reason="unavailable or ambiguous, the answer is not one drive letter (exit 0)" ;;
+            # 42 is qga.py's transport failure, 124 is timeout(1).
+            42:*|124:*) reason="the guest agent did not answer (exit $rc)" ;;
+            *) reason="the storage query failed (exit $rc)" ;;
+        esac
+        # The raw text stays private: redact it, then keep one short line.
+        detail=$({ printf '%s\n' "$found"; cat "$errors"; } | python3 "$SCRIPT_DIR/safe-log.py" | tr -s '\r\n\t ' ' ') \
+            || detail="(text withheld: redaction failed)"
+        detail=$(wootc_redact_fixture_password "$detail")
+        detail="${detail# }"
+        reason="$reason: ${detail:0:300}"
+        echo "attempt $attempt: $reason" >> "$log"
+        remaining=$((deadline - $(date +%s)))
+        [ "$remaining" -gt 0 ] || break
+        [ "$remaining" -ge "$pause" ] || pause="$remaining"
+        sleep "$pause"
+    done
+    rm -f "$errors"
+    echo "$attempt attempts in ${budget} s; last: ${reason:-none}" >> "$log"
+    return 1
+}
+
+# Why the last guest_wootc_root_wait gave up, for the caller's failure message.
+guest_wootc_root_reason() {
+    tail -n 1 "$ARTIFACT_DIR/storage-root-probe.txt" 2>/dev/null || printf 'no reason recorded'
 }
 
 # Advisory guest-side progress sample for long quiet deploys. This deliberately
@@ -1105,6 +1348,30 @@ qga_sync_oem() {
         return 1
     fi
     pass "OEM payload refreshed through QGA (RunId $want_run_id confirmed in guest)"
+}
+
+# Clear the old barrier markers and start the setup, on the freshly booted
+# guest. Both calls were bare, with the default 60 s. Run 48860901034 ended
+# el10-gnome-win10pro with only `return $?` (exit 124) at the payload refresh,
+# whose own calls are all guarded, so one of these two timed out (#223). Give
+# them the reset's budget and name the call that stops. Neither is replayed: a
+# start that timed out may have started, and a second setup would write the
+# same files.
+oem_setup_start() {
+    local budget="${WOOTC_E2E_RESET_TIMEOUT:-300}" rc=0
+    step "Clearing the old OEM barrier markers..."
+    WOOTC_QGA_CALL_TIMEOUT="$budget" qga_powershell '@("C:\OEM\e2e-setup-complete.txt","C:\OEM\e2e-setup-failed.txt","C:\OEM\e2e-snapshot-complete.txt") | Where-Object { Test-Path -LiteralPath $_ } | ForEach-Object { Remove-Item -LiteralPath $_ -Force }' >/dev/null || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        infra_fail "OEM start: could not clear the old barrier markers in Windows (exit $rc, budget ${budget}s)"
+        return 1
+    fi
+    step "Launching the OEM setup in Windows..."
+    WOOTC_QGA_CALL_TIMEOUT="$budget" qga_powershell "Start-Process -FilePath 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe' -ArgumentList @('-NoLogo','-NoProfile','-ExecutionPolicy','Bypass','-File','C:\\OEM\\run-wootc-e2e.ps1') -WindowStyle Hidden" >/dev/null || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        infra_fail "OEM start: Windows did not confirm that the setup process started (exit $rc, budget ${budget}s)"
+        return 1
+    fi
+    pass "OEM setup process started through QGA as SYSTEM"
 }
 
 # `--skip-install` is a new deployment attempt on an existing disposable
@@ -1296,7 +1563,7 @@ seed_user_data() {
         drive="C:"
         info "BitLocker fixture: seeding the Windows profile on encrypted C:"
     else
-        drive=$(guest_wootc_root) || { fail "Cannot seed user data without unique actual storage"; return 1; }
+        drive=$(guest_wootc_root_wait 120) || { fail "Cannot seed user data without unique actual storage: $(guest_wootc_root_reason)"; return 1; }
     fi
     local guser; guser=$(guest_windows_user)
     local seed_dir="${drive}\\Users\\${guser}\\Documents"
@@ -1371,10 +1638,13 @@ snapshot_before_deployer() {
     seed_user_data || true
     # The installer has run its collectors; add what it cannot collect on a
     # VM (saved Wi-Fi) and record what it collected.
-    _mig_root=$(guest_wootc_root || true)
-    if [ -n "$_mig_root" ]; then
+    # The guest waits 10 minutes for the marker below, so this wait and the
+    # one in seed_user_data stay short.
+    if _mig_root=$(guest_wootc_root_wait 60); then
         migration_seed_wifi "$_mig_root" || warn "Migration Wi-Fi profiles were not staged"
         migration_record_windows_handoff "$_mig_root"
+    else
+        warn "Migration handoff not recorded, no unique actual storage: $(guest_wootc_root_reason)"
     fi
 
     if [ "$WOOTC_E2E_SNAPSHOT" != "1" ]; then
@@ -1444,179 +1714,11 @@ snapshot_before_deployer() {
     pass "Pre-deployer snapshot saved: $snapshot ($(du -h "$snapshot" | cut -f1))"
 }
 
-# A registry blob copy can die mid-transfer for reasons that have nothing to do
-# with this checkout: run 31078332031's bluefin-dakota cell lost the quay.io CDN
-# three seconds in (`writing blob ... happened during read: unexpected EOF`
-# fetching quay.io/fedora/fedora:45) and burned the whole cell before a single
-# VM booted. podman does not retry a broken blob stream, so retry the build here.
-# The retry is gated on the output actually naming a transport failure, so a real
-# Containerfile or dracut error still fails on the first attempt instead of being
-# repeated three times over five minutes.
-WOOTC_BUILD_TRANSIENT_RE='unexpected EOF|happened during read|TLS handshake timeout|i/o timeout|connection reset by peer|no such host|[Tt]emporary failure in name resolution|net/http: request canceled|dial tcp|unexpected HTTP status: 5[0-9][0-9]|Bad Gateway|Service Unavailable|Gateway Time|Internal Server Error|toomanyrequests|Too Many Requests|unable to retrieve auth token'
-
-# podman_build_retry <tag> <podman build args...>
-podman_build_retry() {
-    local tag="$1"; shift
-    local log attempt rc
-    log="${TMPDIR:-/tmp}/wootc-build-${tag}.$$.log"
-    for attempt in 1 2 3; do
-        rc=0
-        podman build -t "$tag" "$@" 2>&1 | tee "$log" || rc=$?
-        if [ "$rc" -eq 0 ]; then
-            rm -f "$log"
-            return 0
-        fi
-        if ! grep -qE "$WOOTC_BUILD_TRANSIENT_RE" "$log"; then
-            warn "$tag build failed with no registry/transport error in its output; not retrying"
-            break
-        fi
-        if [ "$attempt" -eq 3 ]; then
-            warn "$tag build still hitting registry/transport errors after 3 attempts"
-            break
-        fi
-        warn "$tag build hit a registry/transport error (attempt $attempt/3); retrying in $((attempt * 10))s"
-        sleep $((attempt * 10))
-    done
-    rm -f "$log"
-    return 1
-}
-
 # ── Step 0: Build deployer initramfs ─────────────────────────────────────────
 if [ "$SKIP_BUILD" = false ]; then
-    step "Building deployer initramfs..."
-    cd "$REPO_ROOT"
-
-    # Serialize concurrent-instance builds (run-matrix --jobs): same checkout
-    # → identical artifacts; the waiting slot then rebuilds from a hot podman
-    # cache in seconds instead of racing a duplicate multi-minute build.
-    exec 8>"$SCRIPT_DIR/.build.lock"
-    flock 8
-
-    podman_build_retry wootc-deployer -f payload/deployer/Containerfile . || {
-        fail "Deployer build failed"
-        exit 1
-    }
-
-    mkdir -p "$SCRIPT_DIR/wootc-files"
-    printf '\xEF\xBB\xBF' > "$SCRIPT_DIR/wootc-files/setup-wootc.ps1"
-    sed 's/$/\r/' "$SCRIPT_DIR/setup-wootc.ps1" >> "$SCRIPT_DIR/wootc-files/setup-wootc.ps1"
-    # The image keeps its generated artifacts under /out. Do not bind-mount
-    # wootc-files there: that hides the image's /out and leaves the host with
-    # no deployer kernel or initramfs. Stream each artifact out first and
-    # rename it only after podman succeeds so a failed extraction cannot leave
-    # a plausible-looking partial payload for the OEM handoff.
-    for artifact in deployer-vmlinuz deployer-initramfs.img; do
-        output="$SCRIPT_DIR/wootc-files/$artifact"
-        tmp_output="$output.tmp.$$"
-        if ! podman run --rm --entrypoint /bin/cat wootc-deployer \
-            "/out/$artifact" > "$tmp_output"; then
-            rm -f "$tmp_output"
-            fail "Deployer extraction failed: $artifact"
-            exit 1
-        fi
-        mv -f "$tmp_output" "$output"
-    done
-
-    podman_build_retry wootc-wubildr -f payload/wubildr/Containerfile . || {
-        info "wubildr EFI build failed (non-fatal — using signed shim chain instead)"
-    }
-    if podman image exists wootc-wubildr 2>/dev/null; then
-        podman run --rm --entrypoint /bin/cat wootc-wubildr /out/wubildr.efi \
-            > "$SCRIPT_DIR/wootc-files/wubildr.efi" 2>/dev/null || true
-    fi
-
-    for f in deployer-vmlinuz deployer-initramfs.img; do
-        if [ ! -f "$SCRIPT_DIR/wootc-files/$f" ]; then
-            fail "Deployer output missing: wootc-files/$f"
-            exit 1
-        fi
-    done
-
-    mkdir -p "$SCRIPT_DIR/wootc-files/grub"
-    # Stage the same GRUB configs embedded in the production installer. Keeping
-    # E2E on this path prevents the boot contract from acquiring a test-only
-    # copy that can drift from the application binary.
-    cp "$REPO_ROOT/app/grub/"*.cfg "$SCRIPT_DIR/wootc-files/grub/" 2>/dev/null || true
-
-    # Extract signed shim + GRUB from a Fedora container. These are
-    # Microsoft/Fedora-signed and form the Secure Boot chain:
-    #   firmware → shimx64.efi → grubx64.efi → grub.cfg
-    # setup-wootc.ps1 copies them to the ESP via the Samba share.
-    if [ ! -f "$SCRIPT_DIR/wootc-files/shimx64.efi" ] || \
-       [ ! -f "$SCRIPT_DIR/wootc-files/grubx64.efi" ] || \
-       [ ! -f "$SCRIPT_DIR/wootc-files/mmx64.efi" ]; then
-        info "Extracting signed shim + GRUB from Fedora container..."
-        # Keep the stopped container until after podman cp. With `--rm`, the
-        # previous `podman wait` deleted it before either signed EFI binary
-        # could be extracted.
-        # The SAME pinned, dual-signed shim the release stages (#322). A
-        # harness that proves a 2011-only chain while the release ships a
-        # dual-signed one is testing a different product; keep this NVR in
-        # step with .github/workflows/release.yml.
-        _shim_rpm="https://kojipkgs.fedoraproject.org/packages/shim/16.1/7/x86_64/shim-x64-16.1-7.x86_64.rpm"
-        CID=$(podman create quay.io/fedora/fedora:44 \
-            bash -c "dnf install -y -q '$_shim_rpm' grub2-efi-x64 2>/dev/null && \
-              for f in shimx64.efi mmx64.efi; do \
-                cp /usr/lib/efi/shim/*/EFI/fedora/\$f /tmp/ 2>/dev/null || \
-                cp /boot/efi/EFI/fedora/\$f /tmp/; done && \
-              cp /boot/efi/EFI/fedora/grubx64.efi /tmp/ && echo DONE")
-        # The dnf install fetches from koji and the Fedora mirrors. One
-        # transient fetch failure ended nightly 49479596684 before the
-        # install, so retry the whole container a few times.
-        for _attempt in 1 2 3; do
-            podman start -a "$CID" 2>&1 | grep -q DONE && break
-            warn "Fetch of signed shim + GRUB failed (attempt $_attempt of 3); retrying in 20s"
-            sleep 20
-        done
-        podman cp "$CID:/tmp/shimx64.efi" "${SCRIPT_DIR}/wootc-files/shimx64.efi" 2>/dev/null || true
-        podman cp "$CID:/tmp/grubx64.efi" "${SCRIPT_DIR}/wootc-files/grubx64.efi" 2>/dev/null || true
-        # MokManager: shim launches it for the MOK enrollment custom-kernel
-        # images queue (#248); same signed package as shim itself.
-        podman cp "$CID:/tmp/mmx64.efi" "${SCRIPT_DIR}/wootc-files/mmx64.efi" 2>/dev/null || true
-        podman rm "$CID" >/dev/null 2>&1 || true
-        if [ -s "$SCRIPT_DIR/wootc-files/shimx64.efi" ]; then
-            info "shimx64.efi: $(du -sh "$SCRIPT_DIR/wootc-files/shimx64.efi" | cut -f1)"
-        fi
-        if [ -s "$SCRIPT_DIR/wootc-files/grubx64.efi" ]; then
-            info "grubx64.efi: $(du -sh "$SCRIPT_DIR/wootc-files/grubx64.efi" | cut -f1)"
-        fi
-    else
-        info "Signed shim + GRUB already cached in wootc-files/"
-    fi
-
-    # Fail if signed EFI chain is missing — Secure Boot needs it.
-    [ -s "$SCRIPT_DIR/wootc-files/shimx64.efi" ] || {
-        fail "Missing wootc-files/shimx64.efi (signed Fedora shim required for Secure Boot)"
-        exit 1
-    }
-    [ -s "$SCRIPT_DIR/wootc-files/grubx64.efi" ] || {
-        fail "Missing wootc-files/grubx64.efi (signed Fedora GRUB required for Secure Boot)"
-        exit 1
-    }
-
-    pass "Deployer built: $(du -sh "$SCRIPT_DIR/wootc-files/deployer-vmlinuz" | cut -f1) kernel, $(du -sh "$SCRIPT_DIR/wootc-files/deployer-initramfs.img" | cut -f1) initramfs"
-    cd "$SCRIPT_DIR"
-    flock -u 8
+    build_boot_artifacts
 fi
-
-# Manifest for the app's fail-closed artifact verification (#53/#194): the
-# GUI/headless installer refuses boot artifacts it cannot check against a
-# SHA256SUMS. E2E stages the artifacts itself, so it stages their manifest
-# beside them (the app prefers a pre-staged install\SHA256SUMS over the
-# release fetch — the offline-bundle contract). Without this, every
-# GUI-driven cell died at 'SHA256SUMS manifest unavailable: HTTP 404'
-# the moment #194 landed (run 32549251225).
-(
-    cd "$SCRIPT_DIR/wootc-files"
-    : > SHA256SUMS
-    for f in deployer-vmlinuz deployer-initramfs.img shimx64.efi grubx64.efi mmx64.efi wubildr.efi; do
-        [ -f "$f" ] && sha256sum "$f" >> SHA256SUMS
-    done
-)
-[ -s "$SCRIPT_DIR/wootc-files/SHA256SUMS" ] || {
-    fail "wootc-files/SHA256SUMS is empty — no boot artifacts to checksum"
-    exit 1
-}
+write_boot_manifest
 # Which Microsoft CA signed the shim we stage (#322), read off the binary the
 # way release.yml does. The app prefers a pre-staged install\shim-authorities.json
 # over its build stamp, and an E2E exe carries no stamp, so without this file
@@ -1634,11 +1736,18 @@ info "Staged shim authorities: $(tr -d ' \n' < "$SCRIPT_DIR/wootc-files/shim-aut
 # GUI fixtures use the same signature verifier as releases, with a key whose
 # public half was embedded when this test executable was built. Never stage
 # the private seed into the guest or the artifact directory.
-if $GUI_INSTALL; then
+#
+# A native hosted run gets its artifacts built and signed by an earlier job
+# (build-boot-artifacts.sh), which deleted the seed. The manifest above was
+# written from the files that arrived here, so this check covers their bytes.
+if [ -n "${WOOTC_E2E_PRESIGNED_PUBLIC:-}" ]; then
+    verify_boot_manifest "$WOOTC_E2E_PRESIGNED_PUBLIC" || {
+        fail "The boot artifacts are not the ones this run's key signed"
+        exit 1
+    }
+elif $GUI_INSTALL; then
     WOOTC_E2E_MANIFEST_KEY=$(bash "$REPO_ROOT/packaging/e2e-manifest-key.sh") || exit 1
-    (cd "$REPO_ROOT/app" && go run ./tools/signmanifest sign \
-        "$WOOTC_E2E_MANIFEST_KEY" "$SCRIPT_DIR/wootc-files/SHA256SUMS" \
-        "$SCRIPT_DIR/wootc-files/SHA256SUMS.sig") || exit 1
+    sign_boot_manifest "$WOOTC_E2E_MANIFEST_KEY" || exit 1
 fi
 info "Boot-artifact manifest staged: $(wc -l < "$SCRIPT_DIR/wootc-files/SHA256SUMS") entries"
 
@@ -1716,6 +1825,9 @@ if [ -f "$SCRIPT_DIR/assert-recovery.ps1" ]; then
 fi
 cp "$SCRIPT_DIR/wootc-files/deployer-vmlinuz" "$OEM_PAYLOAD/deployer-vmlinuz"
 cp "$SCRIPT_DIR/wootc-files/deployer-initramfs.img" "$OEM_PAYLOAD/deployer-initramfs.img"
+if [ "$STAGE1" = true ]; then
+    cp "$SCRIPT_DIR/wootc-files/stage1-initramfs.img" "$OEM_PAYLOAD/stage1-initramfs.img"
+fi
 cp "$SCRIPT_DIR/wootc-files/shimx64.efi" "$OEM_PAYLOAD/shimx64.efi"
 cp "$SCRIPT_DIR/wootc-files/grubx64.efi" "$OEM_PAYLOAD/grubx64.efi"
 [ -s "$SCRIPT_DIR/wootc-files/wubildr.efi" ] && \
@@ -1774,6 +1886,10 @@ E2E_COMPOSEFS="${WOOTC_E2E_COMPOSEFS:-auto}"
 # ext4 sealed); WOOTC_E2E_FILESYSTEM=btrfs forces wootc.filesystem=btrfs so the
 # matrix can prove the btrfs Phase-2 path.
 E2E_FILESYSTEM="${WOOTC_E2E_FILESYSTEM:-auto}"
+case "$E2E_FILESYSTEM" in
+    auto|xfs|ext4|btrfs) ;;
+    *) fail "Unsupported E2E filesystem: $E2E_FILESYSTEM"; exit 2 ;;
+esac
 # MOK enrollment axis (#248): the GUI path gets wootc.mok=enroll from the app's
 # catalog (imageNeedsMok); the script path asks the SAME catalog field here so
 # setup-wootc.ps1 queues the enrollment for the same images. Keyed on the
@@ -1815,7 +1931,12 @@ fi
     fi
     e2e_root_disk=$("$PYTHON_BIN" "$SCRIPT_DIR/image_disk.py" linux "$IMAGE_REF" "$e2e_root_disk" 2>/dev/null || echo "$e2e_root_disk")
     printf 'RootDiskGiB=%s\n' "$e2e_root_disk"
+    stage1_config_line "$SCRIPT_DIR/wootc-files/stage1-initramfs.img"
 } > "$OEM_DIR/wootc-config.txt"
+if [ "$STAGE1" = true ]; then
+    mkdir -p "$ARTIFACT_DIR"
+    grep '^Stage1Sha256=' "$OEM_DIR/wootc-config.txt" | tee "$ARTIFACT_DIR/stage1-sha256.txt" >&2
+fi
 printf '[INFO] Deployer config: image=%s bootloader=%s composefs=%s filesystem=%s mok=%s\n' \
     "$IMAGE_REF" "$E2E_BOOTLOADER" "$E2E_COMPOSEFS" "$E2E_FILESYSTEM" "${E2E_MOK_ENROLL:-none}" >&2
 
@@ -1870,6 +1991,14 @@ mkdir -p "$STORAGE_DIR"
 # The default key reproduces the original 11-pro answer file byte-for-byte.
 RENDERED_ANSWER="$STORAGE_DIR/autounattend.rendered.xml"
 sed "s#<Key>[^<]*</Key>#<Key>${WIN_KEY}</Key>#" autounattend.xml > "$RENDERED_ANSWER"
+if [ "$SMALL_ESP_REFUSAL" = true ]; then
+    answer_esp_render "$RENDERED_ANSWER" "$SMALL_ESP_MIB" || { fail "The answer file could not get a $SMALL_ESP_MIB MiB EFI partition"; exit 1; }
+    info "Answer file: the EFI partition is $SMALL_ESP_MIB MiB"
+fi
+if [ "$OWN_KERNEL" = true ]; then
+    answer_esp_render "$RENDERED_ANSWER" "$OWN_KERNEL_ESP_MIB" || { fail "The answer file could not get a $OWN_KERNEL_ESP_MIB MiB EFI partition"; exit 1; }
+    info "Answer file: the EFI partition is $OWN_KERNEL_ESP_MIB MiB"
+fi
 
 # Name the EDITION explicitly, do not let the product key alone choose it.
 # Windows Setup only proceeds unattended when the key resolves to exactly ONE
@@ -2246,6 +2375,21 @@ if [ "${RUN_PHASE3:-false}" = true ]; then
     rm -f "$STORAGE_DIR/phase3/data2.qcow2"
 fi
 
+# firmware_vars_from_template <vars> <who> — the image's own template, unless
+# there is a vars file already.
+firmware_vars_from_template() {
+    local vars="$1" image="${WOOTC_E2E_IMAGE:-localhost/wootc-e2e-windows-ssh:latest}"
+    [ ! -s "$vars" ] || return 0
+    # This runs before compose_up_windows: a fresh host has no image yet.
+    ensure_ssh_image || return 1
+    "$DOCKER" run --rm --entrypoint cat "$image" /usr/share/OVMF/OVMF_VARS_4M.ms.fd > "$vars.tmp" \
+        && [ -s "$vars.tmp" ] && mv "$vars.tmp" "$vars" || {
+        rm -f "$vars.tmp"
+        infra_fail "Could not read OVMF_VARS_4M.ms.fd from $image for the $2"
+        return 1
+    }
+}
+
 # ── Firmware db axis (#322) ─────────────────────────────────────────────────
 # Dockur copies OVMF_VARS_4M.ms.fd to /storage/windows_secure.vars only when
 # that file is absent, and QEMU then writes Secure Boot state there. So the
@@ -2267,15 +2411,7 @@ seed_firmware_db() {
         infra_fail "Firmware db axis needs virt-fw-vars: pip install virt-firmware"
         return 1
     }
-    if [ ! -s "$vars" ]; then
-        local image="${WOOTC_E2E_IMAGE:-localhost/wootc-e2e-windows-ssh:latest}"
-        "$DOCKER" run --rm --entrypoint cat "$image" /usr/share/OVMF/OVMF_VARS_4M.ms.fd > "$vars.tmp" \
-            && [ -s "$vars.tmp" ] && mv "$vars.tmp" "$vars" || {
-            rm -f "$vars.tmp"
-            infra_fail "Could not read OVMF_VARS_4M.ms.fd from $image for the firmware db axis"
-            return 1
-        }
-    fi
+    firmware_vars_from_template "$vars" "firmware db axis" || return 1
     python3 "$SCRIPT_DIR/firmware-db.py" build --cell "$FIRMWARE_DB" "$vars" || {
         infra_fail "Could not build the '$FIRMWARE_DB' firmware db"
         return 1
@@ -2339,7 +2475,9 @@ while ! past_deadline "$RAM_WAIT_DEADLINE"; do
     sleep 15
 done
 
+own_kernel_discard_vars
 seed_firmware_db || exit 1
+own_kernel_seed_vars || exit 1
 
 if ! compose_up_windows; then
     infra_fail "Could not start the Windows container (all recovery paths exhausted)"
@@ -2843,7 +2981,9 @@ linux_room_returned_check() {
 uninstall_check() {
     [ "${WOOTC_E2E_UNINSTALL:-0}" = "1" ] || return 0
     step "Uninstall: running the documented uninstaller and holding it to its claims..."
-    local un_out
+    local un_out un_rc=0 un_why
+    # $(($?)), not $?: the assignment scan in e2e-failure-ledger.bats reads up
+    # to a line that ends in a parenthesis.
     if [ "$REPLACE_WINDOWS" = true ]; then
         # "Give the space back": the Linux room goes, root.disk stays. Linux
         # moved into the room (stage 3), so the person also chooses to
@@ -2851,13 +2991,21 @@ uninstall_check() {
         # Deleting two partitions and extending C: can take minutes: the 60 s
         # default QGA budget cut this call off while the uninstall went on in
         # the guest (run 47516625850). The verdict is "uninstalled" anyway.
-        un_out=$(WOOTC_QGA_CALL_TIMEOUT=900 qga_powershell 'cmd.exe /d /c "C:\wootc\wootc.exe uninstall -remove-partition -remove-linux 2>&1"' 2>&1 || true)
+        un_out=$(WOOTC_QGA_CALL_TIMEOUT=900 qga_powershell 'cmd.exe /d /c "C:\wootc\wootc.exe uninstall -remove-partition -remove-linux 2>&1"' 2>&1) || un_rc=$(($?))
     else
-        un_out=$(qga_powershell 'cmd.exe /d /c "C:\wootc\wootc.exe uninstall 2>&1"' 2>&1 || true)
+        # The same budget as a precaution. It is not a proven cause of the
+        # uninstall failure in run 51162146243. No retry: uninstall has side
+        # effects.
+        un_out=$(WOOTC_QGA_CALL_TIMEOUT=900 qga_powershell 'cmd.exe /d /c "C:\wootc\wootc.exe uninstall 2>&1"' 2>&1) || un_rc=$(($?))
     fi
     printf '%s\n' "$un_out" | tail -4 | sed 's/^/    uninstall: /'
     if ! printf '%s' "$un_out" | grep -q 'uninstalled'; then
         fail "Uninstall: wootc.exe uninstall did not report success"
+        # The reason, where the run page shows it. The exit code matters when
+        # the outer timeout (124) kills the client, which then prints nothing.
+        un_why=$(printf '%s\n' "$un_out" | tr -d '\r' | sed '/^[[:space:]]*$/d' | tail -n 8)
+        printf '::error::Uninstall: no success report from the guest call: exit=%s reason=%s\n' \
+            "$un_rc" "$(wootc_annotation_field "${un_why:-no output from the guest}" 1500)"
         return 0
     fi
     linux_room_returned_check
@@ -2923,7 +3071,7 @@ Write-Output ("ARP=" + (Test-Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersi
     printf '%s' "$files" | grep -q 'ARP=False'     && pass "Uninstall: Add/Remove Programs entry unregistered" || fail "Uninstall: Add/Remove Programs entry survived"
     local tasks
     tasks=$(qga_powershell '$ErrorActionPreference = "SilentlyContinue"
-$ts = Get-ScheduledTask -TaskName "wootc-recovery*"
+$ts = Get-ScheduledTask -TaskName "wootc-recovery*","wootc-logon-open"
 if ($null -ne $ts -and @($ts).Count -gt 0) { Write-Output "TASKS=True" } else { Write-Output "TASKS=False" }' 2>&1 | tr -d '\r' || true)
     printf '%s' "$tasks" | grep -q 'TASKS=False' && pass "Uninstall: recovery scheduled tasks unregistered" || fail "Uninstall: recovery scheduled tasks survived"
     # Claim 4: the machine boots Windows cleanly on its own — the class of
@@ -2979,7 +3127,30 @@ recovery_check() {
 
     # 3. Retry test (Idempotency)
     step "Recovery Stage 3: Retrying setup to verify idempotent retry (no duplicate BCD/EFI)..."
-    qga_powershell '$c = "C:\OEM\wootc-config.txt"; if (Test-Path $c) { (Get-Content $c) | Where-Object { $_ -notmatch "^FaultInject=" } | Set-Content $c }; powershell.exe -ExecutionPolicy Bypass -File C:\OEM\setup-wootc.ps1' 2>&1 | tee "$evidence/stage3-retry-setup.txt" | sed 's/^/    retry: /' || true
+    # deploy-failure keeps armed.json, so the restart above runs the recovery
+    # tasks from the staged engine, C:\wootc\install\wootc.exe. The setup
+    # replaces that file, and Windows refuses this while a task still runs it.
+    # Stop new starts (the setup registers both tasks again) and let the
+    # running ones end: the logon task waits up to 3 minutes for its verdict.
+    local tasks setup_rc=0
+    # shellcheck disable=SC2016
+    tasks=$(WOOTC_QGA_CALL_TIMEOUT=240 qga_powershell '$deadline = (Get-Date).AddSeconds(200)
+    while ($true) {
+        Get-ScheduledTask -TaskName "wootc-recovery*" -ErrorAction SilentlyContinue | Where-Object { $_.State -ne "Disabled" } | Disable-ScheduledTask | Out-Null
+        $busy = @(Get-CimInstance -ClassName Win32_Process -Filter "Name='\''wootc.exe'\''" | Where-Object { $_.ExecutablePath -eq "C:\wootc\install\wootc.exe" })
+        if ($busy.Count -eq 0) { Write-Output "RECOVERY-TASKS: idle"; break }
+        $names = ($busy | ForEach-Object { "pid=$($_.ProcessId) $($_.CommandLine)" }) -join "; "
+        if ((Get-Date) -ge $deadline) { Write-Output "RECOVERY-TASKS: busy $names"; break }
+        Write-Output "waiting for $names"
+        Start-Sleep -Seconds 2
+    }' 2>&1 || true)
+    tasks=$(printf '%s\n' "$tasks" | tr -d '\r')
+    printf '%s\n' "$tasks" | tee "$evidence/stage3-recovery-tasks.txt" | sed 's/^/    recovery-tasks: /'
+
+    # The default budget of a guest call is 60 s. The setup copies the whole
+    # payload, and one that is cut off goes on in Windows during the assertion.
+    # shellcheck disable=SC2016
+    WOOTC_QGA_CALL_TIMEOUT=600 qga_powershell '$c = "C:\OEM\wootc-config.txt"; if (Test-Path $c) { (Get-Content $c) | Where-Object { $_ -notmatch "^FaultInject=" } | Set-Content $c }; powershell.exe -ExecutionPolicy Bypass -File C:\OEM\setup-wootc.ps1; exit $LASTEXITCODE' 2>&1 | tee "$evidence/stage3-retry-setup.txt" | sed 's/^/    retry: /' || setup_rc=${PIPESTATUS[0]}
 
     local retry_out
     retry_out=$(qga_powershell 'powershell.exe -ExecutionPolicy Bypass -File C:\OEM\assert-recovery.ps1 -Stage retried -Fault "'"$FAULT_INJECT"'"' 2>&1 || true)
@@ -2987,7 +3158,7 @@ recovery_check() {
     if printf '%s' "$retry_out" | grep -q 'RECOVERY-RESULT: PASS'; then
         product_pass recovery-retry "Recovery: Stage 3 (idempotent retry) validated successfully — one BCD entry, no duplicate ESP files, verified blobs reused"
     else
-        product_fail "Recovery: Stage 3 (idempotent retry) assertion failed"
+        product_fail "Recovery: Stage 3 (idempotent retry) assertion failed; setup exit $setup_rc; $(printf '%s\n' "$tasks" | tail -1); $(printf '%s\n' "$retry_out" | tr -d '\r' | sed -n 's/^\[FAIL\] //p' | paste -sd ';' -)"
     fi
 
     # 4. Uninstall test
@@ -3119,6 +3290,8 @@ if [ -n "$DIRTY_CHECK" ]; then
     info "[PREFLIGHT] Windows C: volume status: $DIRTY_CHECK"
 fi
 assert_firmware_db || { capture_vm_diagnostics; exit 1; }
+own_kernel_turn_secure_boot_off || { capture_vm_diagnostics; exit 1; }
+own_kernel_assert_secure_boot_off || { capture_vm_diagnostics; exit 1; }
 
 # Only a later --skip-install run on this host reads the pristine copy. A
 # GitHub Actions runner never makes one, and the copy (a full copy on ext4,
@@ -3259,6 +3432,33 @@ Write-Output ("root-disk=" + ($disks -join ","))' 2>/dev/null | tr -d '\r' || tr
     exit 0
 }
 
+# PowerShell that stages C:\wootc: its directory, the status CLI and the signed
+# boot artifacts. The caller sets $ErrorActionPreference.
+gui_phase1_files_ps() {
+    cat <<'PS'
+. "\\host.lan\Data\state-trust.ps1"
+Initialize-WootcStateDirectory -Path C:\wootc
+New-Item -ItemType Directory -Force -Path C:\wootc\install | Out-Null
+. "\\host.lan\Data\stage-status-cli.ps1"
+Copy-WootcStatusCLI -SourceDirectory "\\host.lan\Data" -Destination "C:\wootc\wootc.exe"
+foreach ($f in "deployer-vmlinuz","deployer-initramfs.img","shimx64.efi","grubx64.efi","mmx64.efi","wubildr.efi","mirror.txt","SHA256SUMS","SHA256SUMS.sig","shim-authorities.json") { if (Test-Path "\\host.lan\Data\$f") { Copy-Item "\\host.lan\Data\$f" "C:\wootc\install\$f" -Force } }
+PS
+}
+
+# After the return: the first-boot summary, in the app that this run drove.
+first_boot_summary_check() {
+    step "Verifying the real Windows control-panel first-boot summary..."
+    if [ "$ENGINE_INSTALL" = true ]; then
+        info "Not run: the engine-install lane opens no shell, so it says nothing about this summary"
+    elif native_proof_enabled; then
+        native_proof_capture_return || { capture_vm_diagnostics; exit 1; }
+    elif [ "$GUI_FRONTEND" = native ]; then
+        native_summary_capture || { capture_vm_diagnostics; exit 1; }
+    else
+        verify_oem_native_summary || { capture_vm_diagnostics; exit 1; }
+    fi
+}
+
 gui_install_arm() {
     # A standard-account run first signs in to that account (seed and install are its).
     if [ "$STANDARD_USER" = true ]; then standard_user_arm; fi
@@ -3319,6 +3519,22 @@ gui_install_arm() {
     # makes the volume for Linux from free space on C: (#232).
     gui_bitlocker_prepare_storage || { capture_vm_diagnostics; exit 1; }
 
+    if [ "$ENGINE_INSTALL" = true ]; then
+        gui_native_stage_package || { capture_vm_diagnostics; exit 1; }
+        engine_install_arm || { capture_vm_diagnostics; exit 1; }
+        return 0
+    fi
+
+    # The pass is a refusal, so the run ends here, as the Secure Boot refusal
+    # does: no restart and no deployer.
+    if [ "${SMALL_ESP_REFUSAL:-false}" = true ]; then
+        gui_native_stage_package || { capture_vm_diagnostics; exit 1; }
+        small_esp_refusal_run || { capture_vm_diagnostics; exit 1; }
+        wootc_result_finish "$WOOTC_RESULT_LEDGER" "$RUN_ID" "$WOOTC_FAILURE_LEDGER" "" "$IMAGE_REF" || exit 1
+        pass "Small ESP refusal PASSED: $IMAGE_REF was refused, only the download is new"
+        exit 0
+    fi
+
     # What launch-gui.cmd starts. The native shell must run from its protected
     # package (ProtectedPackage refuses any other location), so its path is
     # computed in the guest from the same Program Files root its install used.
@@ -3347,13 +3563,9 @@ Set-Content -LiteralPath "$probeDir\shell-environment.request" -Value "capture" 
     fi
 
     qga_powershell '$ErrorActionPreference = "Stop"
-. "\\host.lan\Data\state-trust.ps1"
-Initialize-WootcStateDirectory -Path C:\wootc
-New-Item -ItemType Directory -Force -Path C:\wootc\install | Out-Null
-. "\\host.lan\Data\stage-status-cli.ps1"
-Copy-WootcStatusCLI -SourceDirectory "\\host.lan\Data" -Destination "C:\wootc\wootc.exe"
-foreach ($f in "deployer-vmlinuz","deployer-initramfs.img","shimx64.efi","grubx64.efi","mmx64.efi","wubildr.efi","mirror.txt","SHA256SUMS","SHA256SUMS.sig","shim-authorities.json") { if (Test-Path "\\host.lan\Data\$f") { Copy-Item "\\host.lan\Data\$f" "C:\wootc\install\$f" -Force } }
+'"$(gui_phase1_files_ps)"'
 Remove-Item C:\wootc\e2e-drive.json,C:\wootc\e2e-drive-state.json,C:\wootc\e2e-ready.json -Force -ErrorAction SilentlyContinue
+'"$(gui_native_exit_record_clear_ps)"'
 '"$(gui_storage_stage_ps)"'
 '"$gui_launch_ps"'
 Write-Output ("launch target: " + $launch)
@@ -3453,6 +3665,7 @@ Write-Output "task-scheduled"' 2>&1 | sed 's/^/    stage: /' || {
         done
     fi
     if ! qga_read 'C:\wootc\e2e-ready.json' >/dev/null 2>&1; then
+        if [ "$NATIVE_INSTALLER" = msix ]; then msix_readiness_warning; fi
         if [ "$NATIVE_INSTALLER" = msix ] && ! msix_drive_mode_check true; then
             capture_vm_diagnostics
             exit 1
@@ -3692,8 +3905,8 @@ Write-Output 'gui-install-directive-written'" 2>/dev/null); then
     #
     # So: keep the last state we actually saw, log every screen transition, and
     # when reads come back empty, probe QGA liveness and say which one broke.
-    local drive_deadline drive_state="" driven=false
-    local last_good="" last_screen="" last_hint="" empty_reads=0 total_empty=0 blocked_reads=0
+    local drive_deadline drive_state="" last_report="" driven=false
+    local last_good="" last_screen="" last_hint="" last_step="" empty_reads=0 total_empty=0 blocked_reads=0
     local dead_app_checks=0
     # One reconnect cycle per run, not per stall: the second time the channel
     # goes deaf we already know reopening is on the table, and the answer is a
@@ -3723,10 +3936,32 @@ Write-Output 'gui-install-directive-written'" 2>/dev/null); then
                 drive_raw_len=${#drive_raw}
                 drive_reject=$(printf '%s' "$drive_raw" | python3 "$SCRIPT_DIR/gui-drive-receipt.py" "$RUN_ID" "$drive_directive_id" "$IMAGE_REF" 2>&1 >/dev/null) || true
                 drive_state=$(printf '%s' "$drive_raw" | python3 "$SCRIPT_DIR/gui-drive-receipt.py" "$RUN_ID" "$drive_directive_id" "$IMAGE_REF" 2>/dev/null) || drive_state=""
+                # An accepted report has no rejected bytes to report.
+                [ -z "$drive_state" ] || drive_raw_len=0
+            else
+                drive_raw_len=0 drive_reject=""
             fi
             [ -n "$drive_state" ] && break
             sleep 2
         done
+
+        # The shared engine takes the drive channel with it when its install
+        # session ends, so the last report goes stale. Its own
+        # record says why: stop on a refusal or a failure (run 51102368044
+        # waited 30 minutes). A new report came through that engine, so the
+        # record is read only when there is none. gui-drive-receipt.py writes
+        # canonical JSON, so this text can only be the screen field.
+        if [ -n "$drive_state" ] && [ "$drive_state" != "$last_report" ]; then
+            last_report="$drive_state"
+        elif [[ "$drive_state" != *'"screen":"done"'* ]] && ! gui_native_exit_record_ok; then
+            # Firmware db cell 'none': the refused plan is the pass.
+            if [ "$FIRMWARE_DB" = none ] && [ "$GUI_NATIVE_EXIT_STAGE" = plan-refused ]; then
+                secure_boot_refusal_verdict "$GUI_NATIVE_EXIT_TEXT"
+            fi
+            gui_native_exit_record_report
+            capture_vm_diagnostics
+            exit 1
+        fi
 
         if [ -z "$drive_state" ]; then
             empty_reads=$((empty_reads + 1))
@@ -3840,6 +4075,14 @@ Write-Output 'gui-install-directive-written'" 2>/dev/null); then
             info "  GUI screen: ${last_screen:-<start>} -> $screen"
             last_screen="$screen"
         fi
+        # The install's own step: a slow install keeps changing it, a stopped
+        # one does not.
+        local step_now
+        step_now=$(printf '%s' "$drive_state" | python3 -c 'import json,sys; print(json.load(sys.stdin)["progressStep"])')
+        if [ -n "$step_now" ] && [ "$step_now" != "$last_step" ]; then
+            info "  GUI step: ${last_step:-<start>} -> $step_now"
+            last_step="$step_now"
+        fi
         # What the form says before the install starts. The native shell's
         # plan check can take minutes (runs 38923119161, 38931058878); its
         # reports carry the check's elapsed time here, with installBtnDisabled
@@ -3852,8 +4095,9 @@ Write-Output 'gui-install-directive-written'" 2>/dev/null); then
             fi
             last_hint="$hint_now"
         fi
-        # A standard account's install session asks for the administrator's
-        # password again.
+        # The first plan check uses the engine that the first password
+        # started (#294). Answer a second prompt all the same: the
+        # count then fails the run instead of a timeout.
         if [ "$STANDARD_USER" = true ]; then standard_user_answer_uac; fi
         # Until both are proven: the shell at medium integrity and the
         # install-session engine elevated (no-op once both are recorded).
@@ -3918,10 +4162,12 @@ Write-Output 'gui-install-directive-written'" 2>/dev/null); then
         if [ "$screen" = "done" ]; then
             product_pass gui-install "GUI-driven install completed — real pipeline reached the done screen"
             if [ "$STANDARD_USER" = true ]; then
-                if [ "$STANDARD_USER_PROMPTS" -ge 1 ] && [ "$GUI_NATIVE_SHELL_UNELEVATED_PROVEN" = true ] && [ "$GUI_NATIVE_ENGINE_ELEVATED_PROVEN" = true ]; then
+                standard_user_prompts_record install "$STANDARD_USER_PROMPTS"
+                if standard_user_install_prompts_ok && [ "$GUI_NATIVE_SHELL_UNELEVATED_PROVEN" = true ] && [ "$GUI_NATIVE_ENGINE_ELEVATED_PROVEN" = true ]; then
                     product_pass standard-account-install "The standard account $STANDARD_USER_NAME ($STANDARD_USER_SID) installed through the native shell; $STANDARD_USER_PROMPTS UAC credential prompt(s) on the secure desktop were answered with the administrator's password (captures standard-user-uac-*.png)"
                 else
-                    product_fail "standard-account install reached done without proof: prompts=$STANDARD_USER_PROMPTS shell-medium=$GUI_NATIVE_SHELL_UNELEVATED_PROVEN engine-elevated-as-admin=$GUI_NATIVE_ENGINE_ELEVATED_PROVEN"
+                    product_fail "standard-account install reached done without proof: prompts=$STANDARD_USER_PROMPTS (want exactly 1, #294) shell-medium=$GUI_NATIVE_SHELL_UNELEVATED_PROVEN engine-elevated-as-admin=$GUI_NATIVE_ENGINE_ELEVATED_PROVEN"
+                    standard_user_prompts_notice
                 fi
             fi
             if [ "$GUI_FRONTEND" = native ]; then
@@ -3979,13 +4225,19 @@ if (Test-Path $cfg) { Write-Output "grub.cfg first line:"; Write-Output ("  " + 
             exit 1
         fi
         infra_fail "GUI-driven completion was not observed within 30m"
+        # The failure annotation carries only that sentence. These lines say
+        # where the run stopped; they are evidence and change no verdict.
+        wootc_report_drive_timeout "$last_screen" "$driven" "$last_good" "$last_hint" \
+            "$total_empty" "${drive_raw_len:-0}" "${drive_reject:-}" || true
+        if [ "$GUI_FRONTEND" = native ]; then gui_native_drive_timeout_guest || true; fi
         info "  last screen reached: ${last_screen:-<none>} (install clicked: $driven)"
-        info "  last readable state: ${last_good:-<never read one>}"
+        info "  last readable state: $(wootc_redact_fixture_password "${last_good:-<never read one>}")"
         info "  unreadable reads: $total_empty of ~180"
         if [ "$drive_raw_len" -gt 0 ]; then
             info "  rejected content: ${drive_raw_len} bytes, last reason: ${drive_reject:-unknown reason}"
         fi
         info "  QGA ping answers; this does not establish GUI identity or progress"
+        if [ "$STANDARD_USER" = true ]; then vm_screendump "standard-user-drive-timeout" || true; fi
         capture_vm_diagnostics
         exit 1
     }
@@ -4015,6 +4267,16 @@ if (Test-Path $cfg) { Write-Output "grub.cfg first line:"; Write-Output ("  " + 
     [ -n "$mig_root" ] || mig_root="C:"
     migration_seed_wifi "$mig_root" || warn "Migration Wi-Fi profiles were not staged"
     migration_record_windows_handoff "$mig_root"
+
+    # Checklist item 8 closes the app to update it, so the restart cannot come
+    # from its done screen (lib/msix.sh). The rest of the run is the same.
+    if [ "$MSIX_UPDATE" = true ]; then
+        msix_update_check
+        msix_update_restart || { capture_vm_diagnostics; exit 1; }
+        step "Waiting for Windows to reboot after the MSIX update..."
+        gui_wait_handover 600 || { gui_restart_evidence; capture_vm_diagnostics; exit 1; }
+        return 0
+    fi
 
     # Hand control to the deployer exactly as a user would: the app's own
     # Reboot binding, triggered by the reboot directive on the done screen.
@@ -4078,9 +4340,7 @@ if [ "$OFFLINE" = true ]; then
     offline_stage_bundle || { capture_vm_diagnostics; exit 1; }
 fi
 
-qga_powershell '@("C:\OEM\e2e-setup-complete.txt","C:\OEM\e2e-setup-failed.txt","C:\OEM\e2e-snapshot-complete.txt") | Where-Object { Test-Path -LiteralPath $_ } | ForEach-Object { Remove-Item -LiteralPath $_ -Force }' >/dev/null
-qga_powershell "Start-Process -FilePath 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe' -ArgumentList @('-NoLogo','-NoProfile','-ExecutionPolicy','Bypass','-File','C:\\OEM\\run-wootc-e2e.ps1') -WindowStyle Hidden" >/dev/null
-pass "OEM setup process started through QGA as SYSTEM"
+oem_setup_start || { capture_vm_diagnostics; exit 1; }
 
 # The OEM wrapper deliberately pauses after staging BootNext. Do not permit
 # its first deployer reboot until a reusable, crash-consistent VM snapshot is
@@ -4108,7 +4368,7 @@ BARRIER_REACHED=false
 while ! past_deadline "$BARRIER_DEADLINE"; do
     BARRIER_MARK=$(qga_read 'C:\OEM\e2e-setup-complete.txt' 2>/dev/null | tr -d '\r\n' || true)
     if [ -n "$BARRIER_MARK" ] && [ "$BARRIER_MARK" = "$RUN_ID" ]; then
-        wootc_layer_oem "$BARRIER_MARK" || { capture_vm_diagnostics; exit 1; }
+        wootc_layer_oem "$BARRIER_MARK" || { infra_fail "Could not record the OEM handoff of this run"; capture_vm_diagnostics; exit 1; }
         # Best-effort snapshot: releases the barrier and continues even if the
         # host-side crash-consistent copy had to be skipped.
         snapshot_before_deployer
@@ -4409,8 +4669,8 @@ while ! past_deadline "$DEPLOY_DEADLINE"; do
         fi
         if echo "$NEW_OUTPUT" | grep -qE "fatal|panic|kernel panic|\[FAIL\]"; then
             DEPLOYER_FATAL_SEEN=true
-            fail "Deployer error:"
-            echo "$NEW_OUTPUT" | grep -E "fatal|panic|kernel panic|\[FAIL\]"
+            fail "Deployer error: $(wootc_first_serial_match "$NEW_OUTPUT" 'fatal|panic|kernel panic|\[FAIL\]')"
+            echo "$NEW_OUTPUT" | grep -aE "fatal|panic|kernel panic|\[FAIL\]|bundle rejected:" || true
             break
         fi
         # Emergency mode during the DEPLOYER boot. Deliberately a warning, not
@@ -4741,13 +5001,16 @@ step "Scheduling one-shot Phase 2 Linux boot..."
 # must not be trusted across a reboot that could re-letter volumes, and this is
 # exactly where a stale letter would do damage.
 WOOTC_GUEST_ROOT=""
-_phase2_root=$(guest_wootc_root) || { infra_fail "Cannot schedule Phase 2 without unique actual storage"; exit 1; }
+_phase2_root=$(guest_wootc_root_wait 120) || { infra_fail "Cannot schedule Phase 2 without unique actual storage: $(guest_wootc_root_reason)"; exit 1; }
 _deployer_started="$ARTIFACT_DIR/deployer-started.json"
 _deployer_state="$ARTIFACT_DIR/deployer-lifecycle.json"
 if qga_read "${_phase2_root}\\wootc\\install\\deployer-started.json" > "$_deployer_started" \
     && qga_read "${_phase2_root}\\wootc\\state.json" > "$_deployer_state"; then
     if [ "$GUI_INSTALL" = true ]; then
-        wootc_layer_deployer gui '' "$_deployer_started" "$_deployer_state" || { capture_vm_diagnostics; exit 1; }
+        _deployer_route=gui
+        # No app window ran in this lane, so there is no gui-install to ask for.
+        if [ "$ENGINE_INSTALL" = true ]; then _deployer_route=engine; fi
+        wootc_layer_deployer "$_deployer_route" '' "$_deployer_started" "$_deployer_state" || { capture_vm_diagnostics; exit 1; }
     else
         if ! BARRIER_MARK=$(qga_read 'C:\OEM\e2e-setup-complete.txt' 2>/dev/null | tr -d '\r\n') \
             || [ "$BARRIER_MARK" != "$RUN_ID" ]; then
@@ -4755,7 +5018,7 @@ if qga_read "${_phase2_root}\\wootc\\install\\deployer-started.json" > "$_deploy
             capture_vm_diagnostics
             exit 1
         fi
-        wootc_layer_oem "$BARRIER_MARK" || { capture_vm_diagnostics; exit 1; }
+        wootc_layer_oem "$BARRIER_MARK" || { infra_fail "Could not record the OEM handoff of this run"; capture_vm_diagnostics; exit 1; }
         wootc_layer_deployer oem "${BARRIER_MARK:-}" "$_deployer_started" "$_deployer_state" || { capture_vm_diagnostics; exit 1; }
     fi
 else
@@ -4944,11 +5207,7 @@ mok_continue_phase2() {
         sleep 10
     done
     printf '%s\n' "$_verdict" > "$ARTIFACT_DIR/mok-continue-verdict-$MOK_CONTINUES.json"
-    if grep -q '"canContinue"[[:space:]]*:[[:space:]]*true' <<<"$_verdict"; then
-        product_pass mok-continue-offered "Windows after MokManager: the startup verdict offers Continue (#270)"
-    else
-        product_fail "Windows after MokManager: the startup verdict does not offer Continue (got: '$(printf '%s' "$_verdict" | tr -d '\n' | head -c 400)')"
-    fi
+    mok_judge_verdict "$_verdict" "$_phase2_root" "$MOK_CONTINUES"
     mok_miss_after_verdict "$_phase2_root" "$MOK_CONTINUES" "$(tail -c +"$((MOK_DELIBERATE_MISS_BYTE + 1))" "$PTY" 2>/dev/null || true)"
     # Windows is up and writes nothing to the serial, so everything after
     # this byte is the boot that Continue starts. The callers read on from
@@ -5120,7 +5379,19 @@ while ! past_deadline "$BOOT_DEADLINE"; do
         # that the initramfs started. "ostree=" matches the kernel cmdline echo
         # inside the initramfs, so it fired even when the boot then dropped to an
         # emergency shell — reporting PASS for a system with no root at all.
-        if printf '%s\n' "$NEW_OUTPUT" | grep -E "Reached target (multi-user|graphical)|login:|Welcome to" >/dev/null 2>&1; then
+        ROOT_OUTPUT=$NEW_OUTPUT
+        # With a disk passphrase the boot stops at a prompt, after the
+        # initramfs's own "Welcome to": only what follows the answer counts.
+        if [ "$LUKS_INSTALL" = true ]; then
+            luks_unlock_poll
+            if luks_root_without_prompt; then
+                PHASE2_DIAGNOSED=true
+                product_fail "Phase 2 reached its root without asking for the disk passphrase"
+                break
+            fi
+            ROOT_OUTPUT=$(luks_root_output)
+        fi
+        if printf '%s\n' "$ROOT_OUTPUT" | grep -E "Reached target (multi-user|graphical)|login:|Welcome to" >/dev/null 2>&1; then
             BOOT_SUCCESS=true
             product_pass linux-root "Phase 2 Linux system booted (reached its real root)"
             break
@@ -5162,7 +5433,7 @@ while ! past_deadline "$BOOT_DEADLINE"; do
             else
                 PHASE2_DIAGNOSED=true; fail "Phase 2 dropped to an emergency shell — root.disk never attached"
             fi
-            echo "$PHASE2_OUTPUT" | grep -aiE "wootc|sysroot|does not exist|mount|root=UUID" | tail -12
+            echo "$PHASE2_OUTPUT" | grep -aiE "wootc|sysroot|does not exist|mount|root=UUID" | tail -12 || true
             break
         fi
         if printf '%s\n' "$NEW_OUTPUT" | grep -E "No bootable device|BOOTMGR is missing|kernel panic" >/dev/null 2>&1; then
@@ -5183,12 +5454,14 @@ mok_miss_summary
     # "did not boot within 2m (budget 5m)" directly under
     # "dropped to an emergency shell — root.disk never attached" — a
     # self-contradicting verdict that buries the actual cause one line up.
+    if [ "$LUKS_INSTALL" = true ] && [ "${PHASE2_DIAGNOSED:-false}" != true ]; then luks_boot_failed_report; fi
     if [ "${PHASE2_DIAGNOSED:-false}" = true ]; then
         fail "Phase 2 FAILED after $(elapsed_min_since "$BOOT_STARTED")m — see the diagnosed cause above; this is NOT a timeout"
     else
         fail "Phase 2 Linux system did not boot within $(elapsed_min_since "$BOOT_STARTED")m (budget $((TIMEOUT/60))m)"
     fi
     tail -30 "$PTY"
+    if [ "$LUKS_INSTALL" = true ]; then luks_phase2_diagnostics || true; fi
     exit 1
 }
 
@@ -5200,40 +5473,46 @@ mok_miss_summary
 # again — so wait for the release record, through a Linux→Linux restart, and
 # fail as a product fault if the PC came back in Windows instead.
 step "Waiting for Phase 2's first boot to settle (an image may restart once on its own)..."
-FIRSTBOOT_SETTLED=false
-FIRSTBOOT_DEADLINE=$(deadline_in "${WOOTC_E2E_FIRSTBOOT_SETTLE_SECS:-1200}")
-FIRSTBOOT_HOLD=""
-while ! past_deadline "$FIRSTBOOT_DEADLINE"; do
-    FIRSTBOOT_HOLD=$(WOOTC_QGA_CALL_TIMEOUT=20 qga_call exec /bin/sh -c \
-        'cat /var/lib/wootc/boot-hold.json 2>/dev/null; echo; systemctl is-system-running 2>/dev/null || true' \
-        2>/dev/null) || FIRSTBOOT_HOLD=""
-    if grep -q '"released": true' <<<"$FIRSTBOOT_HOLD"; then
-        FIRSTBOOT_SETTLED=true
-        break
-    fi
-    if [ -z "$FIRSTBOOT_HOLD" ] && qga_windows_probe; then
-        break
-    fi
-    sleep 10
-done
+phase2_settle_wait "$(deadline_in "${WOOTC_E2E_FIRSTBOOT_SETTLE_SECS:-1200}")"
 snapshot_serial || true
-FIRSTBOOT_KERNELS=$(tail -c +"$((PHASE2_BYTE0 + 1))" "$PTY" 2>/dev/null \
-    | grep -ac 'Command line: BOOT_IMAGE=/EFI/wootc/phase2-vmlinuz' || true)
+FIRSTBOOT_KERNELS=$(phase2_kernel_boots)
 printf '%s\n' "$FIRSTBOOT_HOLD" > "$ARTIFACT_DIR/phase2-boot-hold.txt" 2>/dev/null || true
 info "Phase-2 kernel boots on the serial since the one-shot: ${FIRSTBOOT_KERNELS:-0}"
+[ "$FIRSTBOOT_SETTLED" = true ] || phase2_agent_silent_record
 if [ "$FIRSTBOOT_SETTLED" = true ]; then
     pass "Phase 2 first boot settled in Linux; the next boot is Windows again (boot-hold released)"
+    # The boot before a restart too: a refused signed-chain refresh is there (#112).
     WOOTC_QGA_CALL_TIMEOUT=60 qga_call exec /bin/sh -c \
-        'journalctl -b -o short-monotonic --no-pager -u wootc-boot-hold -u wootc-boot-hold-release -u wootc-esp-sync -u bootloader-update 2>&1 | tail -200; journalctl --list-boots --no-pager 2>&1 | tail -5' \
+        'echo "--- previous boot ---"; journalctl -b -1 -o short-monotonic --no-pager -u wootc-esp-sync -u wootc-esp-sync-shutdown 2>&1 | tail -100; echo "--- this boot ---"; journalctl -b -o short-monotonic --no-pager -u wootc-boot-hold -u wootc-boot-hold-release -u wootc-esp-sync -u wootc-esp-sync-shutdown -u bootloader-update 2>&1 | tail -200; journalctl --list-boots --no-pager 2>&1 | tail -5' \
         > "$ARTIFACT_DIR/phase2-firstboot-units.log" 2>/dev/null || true
     case "$IMAGE_REF" in
         ghcr.io/projectbluefin/dakota:*) phase2_bootc_observe "$IMAGE_REF" ;;
     esac
+    if [ "${WOOTC_E2E_ANTICHEAT:-0}" = 1 ]; then anticheat_observe "$IMAGE_REF"; fi
+elif [ "$FIRSTBOOT_EMERGENCY" = true ]; then
+    if [ "${FIRSTBOOT_KERNELS:-0}" -gt 1 ]; then
+        emergency_reason=phase2-emergency-after-restart
+        emergency_text="Linux restarted during its first boot, and that restart failed: it stopped in emergency mode (#112)"
+    else
+        emergency_reason=phase2-emergency
+        emergency_text="Linux stopped in emergency mode during its first boot"
+    fi
+    if [ "${WOOTC_E2E_ANTICHEAT:-0}" = 1 ]; then anticheat_not_observed "$IMAGE_REF" "$emergency_reason"; fi
+    product_fail "$emergency_text; see phase2-agent-silent.txt"
+    exit 1
 elif qga_windows_probe; then
+    if [ "${WOOTC_E2E_ANTICHEAT:-0}" = 1 ]; then anticheat_not_observed "$IMAGE_REF" returned-to-windows; fi
     product_fail "Linux restarted during its first boot and the PC came back in Windows (#265)"
     exit 1
 else
     warn "Phase 2's first boot did not report settled within ${WOOTC_E2E_FIRSTBOOT_SETTLE_SECS:-1200}s; the checks below decide"
+    if [ "${WOOTC_E2E_ANTICHEAT:-0}" = 1 ]; then
+        if qga_linux_probe; then
+            anticheat_observe "$IMAGE_REF" no
+        else
+            anticheat_not_observed "$IMAGE_REF" phase2-agent-silent
+        fi
+    fi
 fi
 
 # ── Step 8a': the Secure Boot key, from Linux ──────────────────────────────
@@ -5246,6 +5525,9 @@ if [ "$MOK_MISS_LINUX" = true ]; then
 elif [ "$MOK_QUEUED_AT_DEPLOY" = true ]; then
     mok_linux_enrolled_check
 fi
+
+# ── Step 8a'': the disk passphrase cell's root (#604) ───────────────────────
+if [ "$LUKS_INSTALL" = true ]; then luks_root_check; fi
 
 # ── Step 8b (rung 3): graduate Phase 2 → a native disk ──────────────────────
 # Only with --phase3. Phase-2 enables qemu-guest-agent (MGMT_KARG), so we can
@@ -5508,10 +5790,24 @@ fi
 # bare "panic" pattern matched it — turning every fedora/bonito cell red the
 # moment failures became binding (fedora-gnome/kde/niri, run 30230608430).
 # A kernel panic announces itself as "Kernel panic - not syncing".
-if echo "$PASSTHROUGH_MARKERS" | grep -qiE "Kernel panic - not syncing|kernel BUG at|ntfs3.*refus"; then
-    fail "Passthrough: unrecoverable errors detected in boot output:"
-    echo "$PASSTHROUGH_MARKERS" | grep -iE "Kernel panic - not syncing|kernel BUG at|ntfs3.*refus"
+PASSTHROUGH_FATAL_RE='Kernel panic - not syncing|kernel BUG at|ntfs3.*refus'
+if echo "$PASSTHROUGH_MARKERS" | grep -qiE "$PASSTHROUGH_FATAL_RE"; then
     PASSTHROUGH_OK=false
+    # The message names the line: run 51377714202 did not, so nobody could tell
+    # a real kernel BUG from a false match.
+    fail "Passthrough: unrecoverable errors detected in boot output: $(wootc_boot_fatal_summary "$PASSTHROUGH_MARKERS" "$PASSTHROUGH_FATAL_RE")"
+    # Best effort from here: the failure is recorded.
+    # The bar keeps a guest line from being read as a workflow command.
+    wootc_serial_matches "$PASSTHROUGH_MARKERS" "$PASSTHROUGH_FATAL_RE" | sed 's/^/    | /' || true
+    PASSTHROUGH_CONTEXT=$(wootc_boot_fatal_context "$PASSTHROUGH_MARKERS" "$PASSTHROUGH_FATAL_RE")
+    { printf '%s\n' "$PASSTHROUGH_CONTEXT" > "$ARTIFACT_DIR/passthrough-fatal.txt"; } 2>/dev/null \
+        || info "Could not write passthrough-fatal.txt"
+    printf '  serial lines around the first match:\n'
+    printf '%s\n' "$PASSTHROUGH_CONTEXT" | sed 's/^/    | /' || true
+    PASSTHROUGH_TRACE=$(wootc_boot_trace_summary "$PASSTHROUGH_CONTEXT")
+    if [ -n "$PASSTHROUGH_TRACE" ]; then
+        printf '::warning::Passthrough: kernel trace in boot output: %s\n' "$(wootc_annotation_field "$PASSTHROUGH_TRACE" 1500)"
+    fi
 elif echo "$PASSTHROUGH_MARKERS" | grep -qiE "failed.*host|host.*failed|ntfs3.*error"; then
     warn "Passthrough: mount errors in boot output (a fallback may have recovered these):"
     echo "$PASSTHROUGH_MARKERS" | grep -iE "failed.*host|host.*failed|ntfs3.*error" | sed 's/^/    /'
@@ -5590,6 +5886,7 @@ if ! printf '%s' "$USERDATA_PROBE" | grep -q WOOTC_AGENT_OK; then
     else
         info "  The serial console never mentions the guest agent or its virtio port"
     fi
+    [ -f "$ARTIFACT_DIR/phase2-agent-silent.txt" ] || phase2_agent_silent_record
 elif printf '%s' "$USERDATA_HOME" | grep -q "$RUN_ID"; then
     product_pass user-data "User data: Windows Documents file readable at $USERDATA_PATH with this run's ID"
 else
@@ -5761,10 +6058,36 @@ FIRSTBOOT_RECORD_FILE="$ARTIFACT_DIR/installed-linux-boot-check.json"
 if qga_call exec /usr/bin/python3 -c "$(cat "$SCRIPT_DIR/lib/firstboot_record_check.py")" \
     > "$FIRSTBOOT_RECORD_FILE" 2> "$ARTIFACT_DIR/installed-linux-boot-check.stderr"; then
     pass "Installed Linux first-boot record matches this boot, disk, image, ESP and bridge"
+    if [ "$ENGINE_INSTALL" = true ]; then engine_install_picture engine-install-first-linux-start; fi
+    # A first boot that the image stopped too early is measured one boot later
+    # (#733): the check says which boot the record must name.
+    P2_FIRST_BOOT_ID=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["firstBootId"])' \
+        "$FIRSTBOOT_RECORD_FILE" 2>/dev/null || printf '%s' "$P2_FIRST_BOOT_ID")
     native_proof_capture_linux || { capture_vm_diagnostics; exit 1; }
 else
-    fail "Installed Linux first-boot record is absent, incomplete or differs from this boot"
-    cat "$ARTIFACT_DIR/installed-linux-boot-check.stderr"
+    # The last line of the traceback names the field, the diagnostics above say
+    # why the product unit wrote no record; the ledger and the CI annotation
+    # show only this message (#604, #733).
+    FIRSTBOOT_RECORD_WHY=$(grep -v '^[[:space:]]*$' "$ARTIFACT_DIR/installed-linux-boot-check.stderr" 2>/dev/null | tail -n 1 | tr -d '\r' || true)
+    fail "Installed Linux first-boot record is absent, incomplete or differs from this boot$(wootc_firstboot_record_reason "$FIRSTBOOT_RECORD_WHY" "${FIRSTBOOT_DIAG:-}")"
+    case "$FIRSTBOOT_RECORD_WHY" in
+        *"wootc units failed: "*)
+            # Say why the ESP sync refused, in an annotation of its own. Best
+            # effort: the failure above is recorded already.
+            ESP_REFUSAL_RC=0
+            WOOTC_QGA_CALL_TIMEOUT=60 qga_call exec /bin/sh -c \
+                'echo "--- previous boot ---"; journalctl -b -1 -o short-monotonic --no-pager -u wootc-esp-sync -u wootc-esp-sync-shutdown 2>&1; echo "--- this boot ---"; journalctl -b -o short-monotonic --no-pager -u wootc-esp-sync -u wootc-esp-sync-shutdown 2>&1; echo "--- unit state ---"; systemctl show wootc-esp-sync.service wootc-esp-sync-shutdown.service -p Id -p Result -p ExecMainStatus 2>&1; true' \
+                > "$ARTIFACT_DIR/esp-sync-refusal.log" 2>&1 || ESP_REFUSAL_RC=$?
+            ESP_REFUSAL_LOG=$(cat "$ARTIFACT_DIR/esp-sync-refusal.log" 2>/dev/null || true)
+            if [ "$ESP_REFUSAL_RC" -eq 0 ]; then
+                ESP_REFUSAL=$(wootc_esp_refusal_summary "$ESP_REFUSAL_LOG" || true)
+            else
+                ESP_REFUSAL="the journal query failed (exit $ESP_REFUSAL_RC): $(tail -n 1 <<<"$ESP_REFUSAL_LOG" || true)"
+            fi
+            printf '::error::ESP sync: %s\n' "$(wootc_annotation_field "$ESP_REFUSAL" 1500)"
+            ;;
+    esac
+    cat "$ARTIFACT_DIR/installed-linux-boot-check.stderr" || true
 fi
 
 # The data assertions above proved the bridge; now put it on camera while
@@ -5904,6 +6227,13 @@ if [ "${RUN_PHASE3:-false}" = true ]; then
     fi
 
 else
+    # Before anything restarts Linux again: this boot's command line.
+    if [ "$STAGE1" = true ]; then stage1_linux_check; vm_screendump stage1-linux; fi
+    # The user step for kernel lockdown (#735). It restarts Linux once more, so
+    # it comes after every check of the first boot, also when one of them failed.
+    if [ "${WOOTC_E2E_ANTICHEAT:-0}" = 1 ]; then
+        anticheat_set_kargs_observe "$IMAGE_REF" "$FIRSTBOOT_SETTLED" phase2_monitor_reset
+    fi
     step "Rebooting Phase 2 Linux and verifying return to Windows..."
     # A guest-exec RPC accepting the request only proves a process SPAWNED —
     # not that the guest rebooted. On bonito the request was accepted and
@@ -5925,7 +6255,10 @@ else
     # agent. A timeout of 5s or less keeps the request to a single attempt,
     # and guest-exec spawns asynchronously, so the request lands
     # whether or not we linger for an exit status we never read.
-    WOOTC_QGA_CALL_TIMEOUT=5 qga_call exec /bin/sh -c 'systemctl reboot || systemctl reboot -ff' 2>/dev/null || true
+    # Windows may already be back from the restart of the lockdown step.
+    if [ "$ANTICHEAT_GUEST_OS" != windows ]; then
+        WOOTC_QGA_CALL_TIMEOUT=5 qga_call exec /bin/sh -c 'systemctl reboot || systemctl reboot -ff' 2>/dev/null || true
+    fi
     # "An agent answers" is NOT "Phase 2 is still up" — guest-ping answers for
     # whoever is home, and after this reboot that is increasingly Windows. The
     # old loop only looked for the ping to FAIL, so a Windows that returned
@@ -5953,16 +6286,22 @@ else
     esac
     # Assert WINDOWS answered, not merely "some agent": a Phase 2 that never
     # went down would satisfy a bare QGA wait instantly and fake the return.
-    qga_wait_windows 600
+    # A wait that a reconnect can still save must not record a failure.
+    if ! WOOTC_WINDOWS_WAIT_REPORT=warn qga_wait_windows 600 && ! phase2_windows_return_recover; then
+        exit 1
+    fi
     product_pass windows-return "One-shot Phase 2 boot consumed; Windows returned successfully"
     migration_check_windows_intact
+    if [ "$STAGE1" = true ]; then stage1_windows_check; vm_screendump stage1-windows; fi
     # The product's own evidence of the Phase-2 boot, read back from the
     # Windows volume (#332). An extra assertion beside the North Star file:
     # the user-data proof above stays the harness's own observation.
     step "Asserting the installed system's first-boot evidence on Windows..."
     _ev_status=2
-    if _ev_root=$(guest_wootc_root) \
-        && qga_read "${_ev_root}\\wootc\\install\\installed-linux-boot.json" \
+    _ev_reason=""
+    if ! _ev_root=$(guest_wootc_root_wait 120); then
+        _ev_reason="; storage volume not found: $(guest_wootc_root_reason)"
+    elif qga_read "${_ev_root}\\wootc\\install\\installed-linux-boot.json" \
             > "$ARTIFACT_DIR/installed-linux-boot.json" 2> "$ARTIFACT_DIR/installed-linux-boot.stderr"; then
         _ev_status=0
         python3 "$SCRIPT_DIR/firstboot-evidence-check.py" "$ARTIFACT_DIR/installed-linux-boot.json" \
@@ -5971,7 +6310,7 @@ else
     case "$_ev_status" in
         0) product_pass firstboot-evidence "installed-linux-boot.json names this Phase-2 boot and the selected image" ;;
         3) product_fail "installed-linux-boot.json does not describe this Phase-2 boot of the selected image" ;;
-        *) product_fail "installed-linux-boot.json was not written to \\wootc\\install by the Phase-2 first boot (or is unreadable)" ;;
+        *) product_fail "installed-linux-boot.json was not written to \\wootc\\install by the Phase-2 first boot (or is unreadable)$_ev_reason" ;;
     esac
     step "Asserting Phase-2 first boot lifecycle state on Windows..."
     # shellcheck disable=SC2016
@@ -5984,14 +6323,7 @@ else
         product_fail "wootc.exe status did not report healthy after Phase-2 first boot (got: '$_state_raw')"
     fi
 
-    step "Verifying the real Windows control-panel first-boot summary..."
-    if native_proof_enabled; then
-        native_proof_capture_return || { capture_vm_diagnostics; exit 1; }
-    elif [ "$GUI_FRONTEND" = native ]; then
-        native_summary_capture || { capture_vm_diagnostics; exit 1; }
-    else
-        verify_oem_native_summary || { capture_vm_diagnostics; exit 1; }
-    fi
+    first_boot_summary_check
 
     # BitLocker cell: the bridge must unlock C: again on the next boot, with
     # the recovery key it sealed to this machine (#279). The verdict is the
@@ -6001,12 +6333,28 @@ else
     # there and the encrypted Windows original must still be unchanged.
     if [ "${WOOTC_E2E_BITLOCKER:-off}" = on ]; then
         WOOTC_GUEST_ROOT=""
-        if _second_root=$(guest_wootc_root); then
+        if _second_root=$(guest_wootc_root_wait 120); then
             phase2_second_boot_check "$PHASE2_GUID" "$_second_root" phase2_monitor_reset \
                 "$USERDATA_PATH" bitlocker_documents_second_boot || true
         else
-            infra_fail "Second Phase 2 boot: cannot find the unique storage volume holding \\wootc"
+            infra_fail "Second Phase 2 boot: cannot find the unique storage volume holding \\wootc: $(guest_wootc_root_reason)"
         fi
+    fi
+    # The image's own kernel, the default with Secure Boot off (#717).
+    if [ "$OWN_KERNEL" = true ]; then
+        WOOTC_GUEST_ROOT=""
+        if _own_root=$(guest_wootc_root); then
+            own_kernel_boot_check "$PHASE2_GUID" "$_own_root" phase2_monitor_reset \
+                || { capture_vm_diagnostics; exit 1; }
+        else
+            infra_fail "Own-kernel boot: cannot find the unique storage volume holding \\wootc"
+        fi
+    fi
+    # A changed file must stop the stage (ADR 0007). It runs only after
+    # stage1-boot passed.
+    if [ "$STAGE1" = true ]; then
+        stage1_changed_file_check "$PHASE2_GUID" phase2_monitor_reset \
+            || { capture_vm_diagnostics; exit 1; }
     fi
     # Windows is verifiably back — put the untouched machine on camera
     # (video-only, best-effort).
@@ -6017,7 +6365,7 @@ else
     # space back with -remove-linux.
     if [ "$REPLACE_WINDOWS" = true ]; then
         WOOTC_GUEST_ROOT=""
-        if _grad_root=$(guest_wootc_root); then
+        if _grad_root=$(guest_wootc_root_wait 120); then
             linux_graduation_check "$PHASE2_GUID" "$_grad_root" phase2_monitor_reset \
                 || { capture_vm_diagnostics; exit 1; }
             # Stage 4: from here the run ends in Linux.
@@ -6026,12 +6374,15 @@ else
                     || { capture_vm_diagnostics; exit 1; }
             fi
         else
-            infra_fail "Replace Windows: cannot find the unique storage volume holding \\wootc"
+            infra_fail "Replace Windows: cannot find the unique storage volume holding \\wootc: $(guest_wootc_root_reason)"
         fi
     fi
     # Reversibility is half the promise: prove leaving works too (opt-in,
     # after the demo — the timelapse keeps its untouched-Windows ending).
-    if [ "$MSIX_PACKAGE" = true ]; then msix_item5_check; fi
+    if [ "$MSIX_PACKAGE" = true ]; then
+        msix_item5_check
+        msix_usb_check || { capture_vm_diagnostics; exit 1; }
+    fi
     uninstall_check
     if [ "$MSIX_PACKAGE" = true ]; then
         msix_removal_check
@@ -6049,7 +6400,9 @@ if [ -s "$WOOTC_FAILURE_LEDGER" ]; then
     echo -e "${RED}║   wootc E2E test: TESTS FAILED       ║${NC}"
     echo -e "${RED}╚══════════════════════════════════════╝${NC}"
     echo ""
-    fail "$_wootc_n failure(s) were recorded during this run:"
+    # Not fail(): in the ledger this summary became the "last failure" and hid
+    # the real one (#223). matrix-evidence.py looks for these words.
+    echo "$_wootc_n failure(s) were recorded during this run:" >&2
     sed 's/^/  - /' "$WOOTC_FAILURE_LEDGER" >&2
     info "Image tested: $IMAGE_REF"
     exit 1

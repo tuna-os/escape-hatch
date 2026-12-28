@@ -14,6 +14,8 @@ setup() {
     DEPLOY="$REPO_ROOT/payload/deployer/deploy.sh"
     export WOOTC_ESP_OWN="$REPO_ROOT/payload/migration/wootc-esp-own"
     T="$BATS_TEST_TMPDIR"
+    # Never the host's own variable: without it there is no own-kernel entry.
+    export WOOTC_SECURE_BOOT_VAR="$T/SecureBoot"
     IMG_ESP="$T/image-esp"     # root.disk's ESP, as bootc installed it
     BOOT="$T/sysroot/boot"     # the physical root's /boot
     HOST_ESP="$T/windows-esp"  # the Windows ESP
@@ -406,4 +408,428 @@ cfg() { cat "$HOST_ESP/EFI/fedora/grub.cfg"; }
     [ "$status" -eq 0 ]
     ! cfg | grep -q "^menuentry 'Windows'" || false
     ! cfg | grep -q 'wootc.host_uuid=' || false
+}
+
+# The own-kernel entry (#717): with Secure Boot off, one extra entry boots the
+# default deployment's own kernel, and it is the default until a try fails.
+
+# secure_boot <printf bytes>: the SecureBoot variable as efivarfs presents it.
+secure_boot() { printf "$1" > "$WOOTC_SECURE_BOOT_VAR"; }
+SB_OFF='\x06\x00\x00\x00\x00'
+SB_ON='\x06\x00\x00\x00\x01'
+
+# kernel_entry <dir> <file>: boot_entry with the deployment's kernel.
+kernel_entry() {
+    boot_entry "$1" "$2"
+    echo "vmlinuz $1" > "$BOOT/$1/vmlinuz"
+}
+
+cfs_sync() { bash "$CFS" sync --boot "$BOOT" --esp "$HOST_ESP" "$@"; }
+own_entry() { cfg | sed -n '/^menuentry .*own kernel/,/^}/p'; }
+no_own_kernel() {  # neither an entry nor a copy
+    [ -z "$(own_entry)" ] && [ -z "$(find "$HOST_ESP/EFI/wootc" -name '*-vmlinuz*' ! -name deployer-vmlinuz)" ]
+}
+
+# stub_df <KiB>: the ESP's free space. Each kernel copy on it takes 20 MiB.
+stub_df() {
+    mkdir -p "$T/bin"
+    cat > "$T/bin/df" <<EOF2
+#!/bin/bash
+copies=\$(find "$HOST_ESP/EFI/wootc" -name 'bootc_composefs-*-vmlinuz' | wc -l)
+printf 'Filesystem 1024-blocks Used Available Capacity Mounted\nesp 1 1 %s 1%% /esp\n' "\$(($1 - copies * 20480))"
+EOF2
+    chmod +x "$T/bin/df"
+    PATH="$T/bin:$PATH"
+}
+
+@test "Secure Boot off adds one own-kernel entry before Windows and changes nothing else" {
+    kernel_entry "$A" bootc_ubuntu-1-0.conf
+    kernel_entry "$B" bootc_ubuntu-2-1.conf
+    cfs_sync --install
+    no_own_kernel
+    cfg > "$T/normal"
+    secure_boot "$SB_OFF"
+    run cfs_sync
+    [ "$status" -eq 0 ]
+    [ "$(cfg | grep -c 'own kernel, experimental')" -eq 1 ]
+    cfg | grep -qx 'set default=0'
+    own_entry | head -n 1 | grep -qx "menuentry '.*' --id wootc-own-kernel {"
+    [ "$(cfg | grep '^menuentry' | cut -d"'" -f2 | tr '\n' '|')" = "Grouper GNOME|Grouper GNOME (rollback)|Grouper GNOME (own kernel, experimental)|Windows|" ]
+    cfg | grep -m1 '^    linux ' | grep -q '/EFI/wootc/deployer-vmlinuz '
+    # A stable id to select it by; the default stays the first entry.
+    own_entry | head -n 1 | grep -qxF "menuentry 'Grouper GNOME (own kernel, experimental)' --id wootc-own-kernel {"
+    own_entry | grep -qx "    linux /EFI/wootc/$B-vmlinuz root=UUID=1234 rw composefs=${B#bootc_composefs-} loop=/wootc/disks/root.disk"
+    own_entry | grep -qx "    initrd /EFI/wootc/phase2-overlay.cpio /EFI/wootc/$B-initrd"
+    [ "$(cat "$HOST_ESP/EFI/wootc/$B-vmlinuz")" = "vmlinuz $B" ]
+    [ ! -e "$HOST_ESP/EFI/wootc/$A-vmlinuz" ]
+    # Uninstall removes what the ownership list names.
+    grep -qx "efi/wootc/$B-vmlinuz" "$HOST_ESP/EFI/wootc/wootc-owned.txt"
+    # Without the extra entry and its default the menu is the normal one.
+    diff <(cfg | sed '/^# The own kernel/,/^# End of the own kernel/d;/^menuentry .*own kernel/,/^}/d' | cat -s) <(cat -s "$T/normal")
+}
+
+@test "Secure Boot on, missing or malformed adds no own-kernel entry" {
+    kernel_entry "$A" bootc_ubuntu-1-1.conf
+    cfs_sync --install
+    cfg > "$T/normal"
+    local value
+    for value in "$SB_ON" '\x06\x00\x00\x00' '' '\x06\x00\x00\x00\x02' '\x06\x00\x00\x000' '\x06\x00\x00\x00\x00\x00'; do
+        secure_boot "$value"
+        cfs_sync
+        no_own_kernel
+        cfg | cmp - "$T/normal"
+    done
+    rm "$WOOTC_SECURE_BOOT_VAR"
+    mkdir "$WOOTC_SECURE_BOOT_VAR"   # there, but not readable as a file
+    cfs_sync
+    no_own_kernel
+    cfg | cmp - "$T/normal"
+}
+
+@test "the own-kernel entry follows an update and a rollback, and the old copy goes" {
+    secure_boot "$SB_OFF"
+    kernel_entry "$A" bootc_ubuntu-1-1.conf
+    cfs_sync --install
+    own_entry | grep -qF "linux /EFI/wootc/$A-vmlinuz "
+    mv "$BOOT/loader/entries/bootc_ubuntu-1-1.conf" "$BOOT/loader/entries/bootc_ubuntu-1-0.conf"
+    kernel_entry "$B" bootc_ubuntu-2-1.conf
+    cfs_sync
+    own_entry | grep -qF "linux /EFI/wootc/$B-vmlinuz "
+    [ -f "$HOST_ESP/EFI/wootc/$B-vmlinuz" ]
+    [ ! -e "$HOST_ESP/EFI/wootc/$A-vmlinuz" ]
+    rm "$BOOT/loader/entries/"*.conf
+    kernel_entry "$A" bootc_bootc-2-1.conf
+    kernel_entry "$B" bootc_bootc-2-0.conf
+    cfs_sync
+    own_entry | grep -qF "linux /EFI/wootc/$A-vmlinuz "
+    [ -f "$HOST_ESP/EFI/wootc/$A-vmlinuz" ]
+    [ ! -e "$HOST_ESP/EFI/wootc/$B-vmlinuz" ]
+}
+
+@test "turning Secure Boot on removes the own-kernel entry and its copy" {
+    secure_boot "$SB_OFF"
+    kernel_entry "$A" bootc_ubuntu-1-1.conf
+    cfs_sync --install
+    [ -f "$HOST_ESP/EFI/wootc/$A-vmlinuz" ]
+    secure_boot "$SB_ON"
+    cfs_sync
+    no_own_kernel
+    [ -f "$HOST_ESP/EFI/wootc/$A-initrd" ]
+}
+
+@test "an own kernel that is missing or not under /boot leaves only its entry out" {
+    secure_boot "$SB_OFF"
+    boot_entry "$A" bootc_ubuntu-1-1.conf
+    local entry="$BOOT/loader/entries/bootc_ubuntu-1-1.conf" line
+    echo kernel > "$T/sysroot/vmlinuz"
+    for line in "linux /boot/$A/vmlinuz" "linux /boot/$A/../../vmlinuz" "linux /vmlinuz" ""; do
+        sed -i '/^linux/d' "$entry"
+        echo "$line" >> "$entry"
+        run cfs_sync --install
+        [ "$status" -eq 0 ]
+        [[ "$output" == *WARNING* ]]
+        no_own_kernel
+        cfg | grep -q "^menuentry 'Grouper GNOME' {"
+    done
+}
+
+@test "the own kernel is copied only when the ESP keeps 16 MiB free after it" {
+    secure_boot "$SB_OFF"
+    kernel_entry "$A" bootc_ubuntu-1-1.conf
+    truncate -s 20M "$BOOT/$A/vmlinuz"
+    truncate -s 30M "$BOOT/$A/initrd"
+    stub_df $(((20 + 16) * 1024 - 1))
+    run cfs_sync --install
+    [ "$status" -eq 0 ]
+    [[ "$output" == *WARNING* ]]
+    # The journal has the needed and the free size.
+    grep WARNING <<<"$output" | grep -w '36 MiB' | grep -qw '35 MiB'
+    no_own_kernel
+    cfg | grep -q "^menuentry 'Grouper GNOME' {"
+    stub_df $(((20 + 16) * 1024))
+    cfs_sync
+    [ -n "$(own_entry)" ]
+    # The copy that is there already needs no second one.
+    cfs_sync
+    [ -n "$(own_entry)" ]
+    # The next deployment's kernel fits once the old copy is gone.
+    kernel_entry "$B" bootc_ubuntu-2-1.conf
+    truncate -s 20M "$BOOT/$B/vmlinuz"
+    truncate -s 30M "$BOOT/$B/initrd"
+    cfs_sync
+    own_entry | grep -qF "linux /EFI/wootc/$B-vmlinuz "
+    [ ! -e "$HOST_ESP/EFI/wootc/$A-vmlinuz" ]
+    # Something else fills the ESP: the reserve comes first.
+    stub_df $(((20 + 16) * 1024 - 1))
+    cfs_sync
+    no_own_kernel
+}
+
+@test "Bluefin Dakota's initrd does not keep the own-kernel entry off a 512 MiB ESP" {
+    # The initrd size of #715 and the free space of E2E run 51560840500.
+    secure_boot "$SB_OFF"
+    kernel_entry "$A" bootc_bluefin-1-1.conf
+    truncate -s 20M "$BOOT/$A/vmlinuz"
+    truncate -s 224791268 "$BOOT/$A/initrd"
+    stub_df $((187781120 / 1024))
+    run cfs_sync --install
+    [ "$status" -eq 0 ]
+    [ "$(cfg | grep -c 'own kernel, experimental')" -eq 1 ]
+    own_entry | grep -qF "linux /EFI/wootc/$A-vmlinuz "
+}
+
+@test "an own kernel that cannot be copied leaves the normal menu" {
+    secure_boot "$SB_OFF"
+    kernel_entry "$A" bootc_ubuntu-1-1.conf
+    mkdir -p "$T/bin"
+    printf '#!/bin/bash\n[[ "$1" != */vmlinuz ]] || exit 1\nexec %s "$@"\n' "$(command -v cp)" > "$T/bin/cp"
+    chmod +x "$T/bin/cp"
+    PATH="$T/bin:$PATH" run cfs_sync --install
+    [ "$status" -eq 0 ]
+    [[ "$output" == *WARNING* ]]
+    no_own_kernel
+    cfg | grep -q "^menuentry 'Grouper GNOME' {"
+}
+
+@test "an own-kernel copy makes room for an initrd that does not fit" {
+    secure_boot "$SB_OFF"
+    kernel_entry "$A" bootc_ubuntu-1-1.conf
+    cfs_sync --install
+    [ -f "$HOST_ESP/EFI/wootc/$A-vmlinuz" ]
+    kernel_entry "$B" bootc_ubuntu-2-1.conf
+    # The ESP is full for as long as A's kernel is on it.
+    mkdir -p "$T/bin"
+    printf '#!/bin/bash\n[[ "$1" != */initrd || ! -e "%s" ]] || exit 1\nexec %s "$@"\n' \
+        "$HOST_ESP/EFI/wootc/$A-vmlinuz" "$(command -v cp)" > "$T/bin/cp"
+    chmod +x "$T/bin/cp"
+    PATH="$T/bin:$PATH" run cfs_sync
+    [ "$status" -eq 0 ]
+    [ "$(cat "$HOST_ESP/EFI/wootc/$B-initrd")" = "initrd $B" ]
+    [ ! -e "$HOST_ESP/EFI/wootc/$A-vmlinuz" ]
+    [ "$(menu_composefs | head -1)" = b ]
+}
+
+@test "after the move only a Phase 2 boot has the own-kernel entry" {
+    secure_boot "$SB_OFF"
+    graduated_entry "$A" bootc_bluefin-1-1.conf "$PHASE2_ROOT"
+    echo kernel > "$BOOT/$A/vmlinuz"
+    cfs_sync --install --native-root "$PHASE2_ROOT:$NATIVE"
+    cfg | grep -qx 'set default=wootc-native'
+    [ "$(cfg | grep '^menuentry' | tail -2 | cut -d"'" -f2 | head -1)" = "Bluefin (from the Windows drive) (own kernel, experimental)" ]
+    own_entry | grep -qF "root=UUID=$PHASE2_ROOT "
+    rm -rf "$BOOT"; mkdir -p "$BOOT"
+    graduated_entry "$A" bootc_bluefin-1-1.conf "$NATIVE"
+    echo kernel > "$BOOT/$A/vmlinuz"
+    cfs_sync --native-root "$PHASE2_ROOT:$NATIVE" --booted native
+    no_own_kernel
+    cfg | grep -q "^menuentry 'Bluefin (from the Windows drive)' {"
+    cfg | grep -q "^menuentry 'Bluefin' --id wootc-native {"
+}
+
+# ── The own kernel as the default, and its fallback (#717) ───────────────────
+
+# grub_boot [own] — run the generated menu up to the entry that it starts, with
+# stubs for the GRUB commands, and set CHOSEN to it ("own" or "0"). "own"
+# selects the own-kernel entry by hand. The kernel command line of the boot
+# goes to $T/cmdline. SAVE_ENV=fail is a grubenv that GRUB cannot write.
+# LOCKDOWN=y is what GRUB sets when it starts with Secure Boot on.
+grub_boot() {
+    CHOSEN=$(SELECT="${1:-}" bash -c '
+        ENV_FILE="$1/EFI/wootc/grubenv"
+        load_env() {
+            shift 2
+            local name value
+            for name in "$@"; do
+                value=$(sed -n "s/^$name=//p" "$ENV_FILE")
+                [ -z "$value" ] || eval "$name=\$value"
+            done
+        }
+        save_env() {
+            [ "${SAVE_ENV:-ok}" = ok ] && [ -f "$ENV_FILE" ] || return 1
+            shift 2
+            local body name
+            body=$(grep -E "^[a-z_]+=" "$ENV_FILE")
+            for name in "$@"; do
+                body=$(grep -v "^$name=" <<<"$body")
+                body+=$'"'"'\n'"'"'"$name=${!name}"
+            done
+            { echo "# GRUB Environment Block"; grep . <<<"$body"; } > "$ENV_FILE.tmp"
+            while [ "$(stat -c %s "$ENV_FILE.tmp")" -lt 1024 ]; do printf "#" >> "$ENV_FILE.tmp"; done
+            mv "$ENV_FILE.tmp" "$ENV_FILE"
+        }
+        lockdown=${LOCKDOWN:-}
+        # The script of the menu, without its entries: GRUB `set a=b` is `a=b`.
+        script=$(awk "/^menuentry /{skip=1} !skip{print} skip && /^}/{skip=0}" "$2" |
+            sed -E "s/^( *)set /\1/; s/-f \/EFI\/wootc\/grubenv \]/-f \"\$ENV_FILE\" ]/")
+        eval "$script"
+        chosen=0
+        [ "$default" != wootc-own-kernel ] || chosen=own
+        [ "$SELECT" != own ] || chosen=own
+        kernel=/EFI/wootc/deployer-vmlinuz
+        if [ "$chosen" = own ]; then
+            entry=$(sed -n "/^menuentry .*--id wootc-own-kernel {/,/^}/p" "$2" | sed "1d;\$d")
+            kernel=$(sed -n "s/^ *linux \([^ ]*\) .*/\1/p" <<<"$entry")
+            eval "$(grep -vE "^ *(linux|initrd) " <<<"$entry" | sed -E "s/^( *)set /\1/")"
+        fi
+        echo "BOOT_IMAGE=(hd0,gpt1)$kernel root=UUID=1234 loop=/wootc/disks/root.disk" > "$3"
+        echo "$chosen"
+    ' _ "$HOST_ESP" "$HOST_ESP/EFI/fedora/grub.cfg" "$T/cmdline")
+    echo "GRUB started: $CHOSEN"
+}
+
+# The sync of the system that booted last, with its kernel command line.
+booted_sync() { WOOTC_CMDLINE="$T/cmdline" cfs_sync "$@"; }
+marker() { sed -n 's/^wootc_own_try=//p' "$HOST_ESP/EFI/wootc/grubenv"; }
+
+own_install() {
+    secure_boot "$SB_OFF"
+    kernel_entry "$A" bootc_ubuntu-1-1.conf
+    cfs_sync --install
+}
+
+@test "Secure Boot off: the own kernel is the default, and the try is recorded" {
+    own_install
+    [ "$(stat -c %s "$HOST_ESP/EFI/wootc/grubenv")" -eq 1024 ]
+    grep -qx 'efi/wootc/grubenv' "$HOST_ESP/EFI/wootc/wootc-owned.txt"
+    grub_boot
+    [ "$CHOSEN" = own ]
+    [ "$(marker)" = "$A-vmlinuz" ]
+    # The record is written before the kernel is loaded.
+    [ "$(own_entry | grep -n 'save_env' | cut -d: -f1)" -lt "$(own_entry | grep -n '^    linux ' | cut -d: -f1)" ]
+    # A load that GRUB itself refuses goes on to the normal entry.
+    cfg | grep -qx ' *set fallback=0'
+}
+
+@test "a try that did not end in a good boot: the default is entry 0, also after deployer boots" {
+    own_install
+    grub_boot                    # the own kernel panics: no sync runs
+    local i
+    for i in 1 2 3; do
+        grub_boot
+        [ "$CHOSEN" = 0 ]
+        booted_sync              # the deployer kernel is up
+        [ "$(marker)" = "$A-vmlinuz" ]
+    done
+}
+
+@test "a good boot of the own kernel clears the try, and it stays the default" {
+    own_install
+    grub_boot
+    booted_sync
+    [ -z "$(marker)" ]
+    [ "$(stat -c %s "$HOST_ESP/EFI/wootc/grubenv")" -eq 1024 ]
+    grub_boot
+    [ "$CHOSEN" = own ]
+}
+
+@test "an update and a rollback get one new try after a failed one" {
+    own_install
+    grub_boot                    # A fails
+    mv "$BOOT/loader/entries/bootc_ubuntu-1-1.conf" "$BOOT/loader/entries/bootc_ubuntu-1-0.conf"
+    kernel_entry "$B" bootc_ubuntu-2-1.conf
+    booted_sync
+    grub_boot
+    [ "$CHOSEN" = own ]
+    [ "$(marker)" = "$B-vmlinuz" ]
+    grub_boot                    # B fails too
+    [ "$CHOSEN" = 0 ]
+    rm "$BOOT/loader/entries/"*.conf
+    kernel_entry "$A" bootc_bootc-2-1.conf
+    booted_sync                  # rollback to A
+    grub_boot
+    [ "$CHOSEN" = own ]
+}
+
+@test "a grubenv that GRUB cannot write, or that cannot be created, leaves entry 0" {
+    own_install
+    SAVE_ENV=fail grub_boot
+    [ "$CHOSEN" = 0 ]
+    rm "$HOST_ESP/EFI/wootc/grubenv"
+    mkdir "$HOST_ESP/EFI/wootc/grubenv"
+    run cfs_sync
+    [ "$status" -eq 0 ]
+    [[ "$output" == *WARNING* ]]
+    ! cfg | grep -q 'set default=wootc-own-kernel' || false
+    [ -n "$(own_entry)" ]
+}
+
+@test "Secure Boot turned on after the sync: the stale menu starts entry 0" {
+    own_install
+    LOCKDOWN=y grub_boot
+    [ "$CHOSEN" = 0 ]
+    [ -z "$(marker)" ]
+}
+
+@test "Secure Boot on or unknown, no space, or a stage default: entry 0 stays the default" {
+    own_install
+    local value
+    for value in "$SB_ON" ''; do
+        secure_boot "$value"
+        cfs_sync
+        ! cfg | grep -q 'wootc-own-kernel' || false
+        cfg | grep -qx 'set default=0'
+    done
+    secure_boot "$SB_OFF"
+    stub_df 1
+    cfs_sync
+    ! cfg | grep -q 'wootc-own-kernel' || false
+    rm "$T/bin/df"
+    printf 'title S\nlinux /boot/%s/vmlinuz\ninitrd /boot/%s/initrd\noptions root=UUID=1 wootc.stage1=1\n' \
+        "$A" "$A" > "$BOOT/loader/entries/bootc_ubuntu-1-1.conf"
+    echo image > "$HOST_ESP/EFI/wootc/stage1-initramfs.img"
+    mkdir -p "$T/host/wootc"
+    printf '#!/bin/bash\nexit 0\n' > "$T/bin/mountpoint"
+    chmod +x "$T/bin/mountpoint"
+    sed -i 's/wootc.stage1=1/wootc.stage1=1 wootc.host_uuid=0123456789ABCDEF/' "$BOOT/loader/entries/bootc_ubuntu-1-1.conf"
+    printf 'x' | gzip > "$HOST_ESP/EFI/wootc/phase2-overlay.cpio"
+    gzip -c <<<initrd > "$BOOT/$A/initrd"
+    WOOTC_HOST_DIR="$T/host" cfs_sync
+    cfg | grep -q "initrd /EFI/wootc/stage1-initramfs.img"
+    ! cfg | grep -q 'wootc-own-kernel' || false
+}
+
+@test "a pending move and the native default are not changed by the own kernel" {
+    own_install
+    printf '# GRUB Environment Block\nwootc_graduate=x,y\n' > "$HOST_ESP/EFI/wootc/grubenv"
+    grub_boot
+    [ "$CHOSEN" = 0 ]
+    graduated_entry "$A" bootc_ubuntu-1-1.conf "$PHASE2_ROOT"
+    echo kernel > "$BOOT/$A/vmlinuz"
+    cfs_sync --native-root "$PHASE2_ROOT:$NATIVE"
+    [ -n "$(own_entry)" ]
+    cfg | grep -qx 'set default=wootc-native'
+    ! cfg | grep -q 'set default=wootc-own-kernel' || false
+}
+
+@test "wootc-esp-sync keeps the try when it clears the move request, and clears it after a good boot" {
+    own_install
+    local grubenv="$HOST_ESP/EFI/wootc/grubenv"
+    printf '# GRUB Environment Block\nwootc_graduate=x,y\nwootc_own_try=%s-vmlinuz\n' "$A" > "$grubenv"
+    esp_sync() {
+        env WOOTC_ESP_DIR="$HOST_ESP" WOOTC_BOOT_DIR="$BOOT" PHASE2_BOOT=composefs-bls WOOTC_CFS_BOOT="$CFS" \
+            WOOTC_HOST_DIR="$T/nohost" WOOTC_RW_DIR="$T/norw" WOOTC_CMDLINE="$T/cmdline" \
+            bash "$REPO_ROOT/payload/migration/wootc-esp-sync"
+    }
+    echo "BOOT_IMAGE=(hd0,gpt1)/EFI/wootc/deployer-vmlinuz loop=/wootc/disks/root.disk" > "$T/cmdline"
+    esp_sync
+    ! grep -q '^wootc_graduate=.' "$grubenv" || false
+    [ "$(marker)" = "$A-vmlinuz" ]
+    echo "BOOT_IMAGE=(hd0,gpt1)/EFI/wootc/$A-vmlinuz loop=/wootc/disks/root.disk" > "$T/cmdline"
+    esp_sync
+    [ -z "$(marker)" ]
+}
+
+# A hung start that the user ends with the power button shuts down cleanly, and
+# the shutdown unit can be active before the start has got anywhere.
+@test "the shutdown sync keeps the try of a start that the boot-time sync never saw" {
+    own_install
+    grub_boot                    # hangs; a short press of the power button
+    local unit="$REPO_ROOT/payload/migration/wootc-esp-sync-shutdown.service" vars
+    mapfile -t vars < <(sed -n 's/^Environment=//p' "$unit")
+    env "${vars[@]}" WOOTC_ESP_DIR="$HOST_ESP" WOOTC_BOOT_DIR="$BOOT" PHASE2_BOOT=composefs-bls \
+        WOOTC_CFS_BOOT="$CFS" WOOTC_HOST_DIR="$T/nohost" WOOTC_RW_DIR="$T/norw" \
+        WOOTC_CMDLINE="$T/cmdline" bash "$REPO_ROOT/payload/migration/wootc-esp-sync"
+    [ "$(marker)" = "$A-vmlinuz" ]
+    grub_boot
+    [ "$CHOSEN" = 0 ]
 }

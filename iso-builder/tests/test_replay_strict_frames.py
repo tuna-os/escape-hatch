@@ -1,6 +1,8 @@
 """The strict-frame replay feeds recorded frames to the harness driver and compares states."""
 import importlib.util
 import json
+import subprocess
+import sys
 import textwrap
 from pathlib import Path
 
@@ -88,3 +90,14 @@ def test_private_password_frames_stop_the_replay_without_failing_it(tmp_path, ca
 def test_nothing_to_replay_is_an_input_error(tmp_path):
     harness, _ = artifact(tmp_path, ['welcome'])
     assert replay.main([str(tmp_path / 'empty'), '--harness-root', str(harness)]) == 2
+
+
+def test_the_real_driver_loads_from_outside_the_harness():
+    """The replay tool runs from iso-builder/scripts, where the harness's `lib` is not importable."""
+    code = ('import importlib.util, sys; from pathlib import Path; '
+            's = importlib.util.spec_from_file_location("r", sys.argv[1]); '
+            'm = importlib.util.module_from_spec(s); s.loader.exec_module(m); '
+            'assert m.load_driver(Path(sys.argv[2])).MEASURED_BUNDLES')
+    root = Path(__file__).parents[1]
+    subprocess.run([sys.executable, '-c', code, str(root / 'scripts/replay-strict-frames.py'),
+                    str(root / 'harness')], check=True, cwd='/')

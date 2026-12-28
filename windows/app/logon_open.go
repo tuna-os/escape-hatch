@@ -114,11 +114,15 @@ func openAppForFirstBoot(env logonEnv) (string, error) {
 		if !env.now().Before(deadline) {
 			return "", nil // the startup task wrote nothing for this start
 		}
+		// A healthy first boot or an uninstall removes the record and writes
+		// no verdict. Waiting on would keep the staged engine in use.
+		if _, err := env.readArmed(); os.IsNotExist(err) {
+			return "", nil
+		}
 		env.sleep(5 * time.Second)
 	}
 	// Read the record again: the app named by this start's record is the
-	// one to open. (A standard account reads it from the logon status,
-	// which the startup task rewrites at each start.)
+	// one to open.
 	if current, err := env.readArmed(); err == nil {
 		armed = current
 	} else {

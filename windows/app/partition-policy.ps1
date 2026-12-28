@@ -14,7 +14,10 @@ function Get-WootcPartitionProductFiles {
         'wootc/disks/root.disk', 'wootc/disks/root.vhdx', 'wootc/state.json',
         'wootc/channel.txt', 'wootc/brand.json', 'wootc/brand.css', 'wootc/images.json',
         'wootc/known-folders.json', 'wootc/cloud-drives.json', 'wootc/wootc.exe',
-        'wootc/e2e-drive.json', 'wootc/e2e-drive-state.json',
+        'wootc/e2e-drive.json', 'wootc/e2e-drive-state.json', 'wootc/e2e-ready.json',
+        'wootc/e2e-restart.json', 'wootc/e2e-engine-exit.json',
+        'wootc/bundle/bundle.json', 'wootc/bundle/oci/index.json', 'wootc/bundle/oci/oci-layout',
+        'wootc/cache/deployer-scratch.img', 'wootc/cache/native-scratch.img',
         'wootc/install/vault.json', 'wootc/install/prior-power.txt', 'wootc/install/bcd-before.bak',
         'wootc/install/bcd-guid.txt', 'wootc/install/wootc.exe', 'wootc/install/armed.json',
         'wootc/install/deployer-started.json', 'wootc/install/recovery-verdict.json',
@@ -23,25 +26,48 @@ function Get-WootcPartitionProductFiles {
         'wootc/install/SHA256SUMS', 'wootc/install/SHA256SUMS.sig',
         'wootc/install/deployer-vmlinuz', 'wootc/install/deployer-initramfs.img',
         'wootc/install/shimx64.efi', 'wootc/install/grubx64.efi', 'wootc/install/mmx64.efi',
-        'wootc/install/systemd-bootx64.efi', 'wootc/install/shim-authorities.json',
+        'wootc/install/systemd-bootx64.efi', 'wootc/install/wubildr.efi', 'wootc/install/shim-authorities.json',
         'wootc/install/grub.install.cfg', 'wootc/install/wubildr.cfg', 'wootc/install/wubildr-bootstrap.cfg',
         'wootc/install/programs.json', 'wootc/install/linux-room.json', 'wootc/install/slurp/slurp.json',
+        'wootc/install/apps.json', 'wootc/install/flatpak-install.json', 'wootc/install/clock.json', 'wootc/install/locale.json',
+        'wootc/install/printers.json', 'wootc/install/journal.json', 'wootc/install/boot-txn.json',
+        'wootc/install/esp-letter-assigned.txt', 'wootc/install/first-boot-resume.json',
+        'wootc/install/logon-open.json', 'wootc/install/logon-status.json',
+        'wootc/install/mok-observation.json', 'wootc/install/mok-retries.json',
+        'wootc/install/mok-request/MokNew.efivar', 'wootc/install/mok-request/MokAuth.efivar',
+        'wootc/install/linux-graduation.json', 'wootc/install/linux-graduation.log',
         'wootc/install/slurp/wallpaper.jpg', 'wootc/install/slurp/wallpaper.jpeg',
         'wootc/install/slurp/wallpaper.png', 'wootc/install/slurp/wallpaper.bmp',
-        'wootc/install/slurp/session/exports.json', 'wootc/logs/deployer.log',
-        'wootc/logs/deployer-last-journal.log',
+        'wootc/install/slurp/session/exports.json', 'wootc/install/slurp/session/candidates.json', 'wootc/logs/deployer.log',
+        'wootc/logs/live-journal.log', 'wootc/logs/live-journal.log.tmp', 'wootc/logs/deployer-last-journal.log', 'wootc/logs/deployer-last-mounts.log',
         'system volume information/mountpointmanagerremotedatabase',
         'system volume information/wpsettings.dat', '$recycle.bin/desktop.ini'
     )
 }
 
+function Get-WootcPartitionProductPatterns {
+    # Names that vary, as whole lower-case paths without free text.
+    $repair = 'install/repair/[0-9]{8}t[0-9]{6}z'
+    $files = @(
+        'bundle/oci/blobs/sha256/[0-9a-f]{64}(\.part)?'
+        "$repair/((install__(armed|deployer-started|recovery-verdict)|state|observation|report)\.json|(install__bcd-guid|bcdedit-enum-firmware|index)\.txt|(logs__deployer(-last-journal)?|deployer|install)\.log)"
+        'install/slurp/wallpapers/[0-9a-z_-]{1,40}-[0-9a-f]{12}\.(jpg|png|bmp|webp)'
+        'stage/(overlay|initrd)-[0-9a-f]{64}\.(cpio|img)(\.new)?'
+    ) -join '|'
+    $directories = "bundle/oci/blobs(/sha256)?|install/repair|$repair|install/slurp/wallpapers|stage"
+    @{ Files = "\Awootc/($files)\z"; Directories = "\Awootc/($directories)\z" }
+}
+
 function Assert-WootcPartitionContents {
-    param([string]$Drive, [switch]$InstallerTreeOnly, [string]$Root)
+    param([string]$Drive, [switch]$InstallerTreeOnly, [string]$Root, [switch]$PassThru)
     if (-not $Root) { $Root = "${Drive}:/" }
     $root = [IO.Path]::GetFullPath($Root).TrimEnd('\', '/')
     $root = "$root$([IO.Path]::DirectorySeparatorChar)"
     $files = @(Get-WootcPartitionProductFiles)
-    $directories = @('wootc', '$recycle.bin', 'system volume information')
+    $patterns = Get-WootcPartitionProductPatterns
+    # Every install makes the Wi-Fi export directory. Only an empty one passes:
+    # the exported profiles in it are not product files.
+    $directories = @('wootc', '$recycle.bin', 'system volume information', 'wootc/install/wifi')
     foreach ($file in $files) {
         $parts = $file.Split('/')
         for ($i = 1; $i -lt $parts.Count; $i++) {
@@ -69,11 +95,12 @@ function Assert-WootcPartitionContents {
             if ($null -eq $item.Attributes -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'Volume contains an unsafe reparse point' }
             if ($null -eq $item.PSIsContainer) { throw 'Volume enumeration returned an unknown object type' }
             if ($item.PSIsContainer) {
-                if ($relative -notin $directories) { throw "Partition contains an unattributed directory: $relative" }
+                if ($relative -notin $directories -and $relative -cnotmatch $patterns.Directories) { throw "Partition contains an unattributed directory: $relative" }
                 $queue.Enqueue($full)
-            } elseif ($relative -notin $files) {
+            } elseif ($relative -notin $files -and $relative -cnotmatch $patterns.Files) {
                 throw "Partition contains an unattributed file: $relative"
             }
+            if ($PassThru) { $item }
         }
     }
 }
@@ -174,16 +201,15 @@ function Remove-WootcCreatedPartition {
 function Remove-WootcInstallerFiles {
     param([string]$Root)
     $ErrorActionPreference = 'Stop'
-    Assert-WootcPartitionContents -Root $Root -InstallerTreeOnly
+    $verified = @(Assert-WootcPartitionContents -Root $Root -InstallerTreeOnly -PassThru)
     $root = [IO.Path]::GetFullPath($Root).TrimEnd('\', '/')
     $root = "$root$([IO.Path]::DirectorySeparatorChar)"
-    $directories = @{}
-    foreach ($relative in @(Get-WootcPartitionProductFiles)) {
-        if (-not $relative.StartsWith('wootc/')) { continue }
-        $path = Join-Path $root $relative
+    $directories = @{ (Join-Path $root 'wootc') = $true }
+    foreach ($entry in $verified) {
+        $path = $entry.FullName
+        if ($entry.PSIsContainer) { $directories[$path] = $true; continue }
         $parent = [IO.Path]::GetDirectoryName($path)
         while ($parent -and $parent.TrimEnd('\', '/') -ne $root.TrimEnd('\', '/')) {
-            $directories[$parent] = $true
             if (Test-Path -LiteralPath $parent -ErrorAction Stop) {
                 $item = Get-Item -LiteralPath $parent -Force -ErrorAction Stop
                 if (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw 'Companion path became unsafe' }

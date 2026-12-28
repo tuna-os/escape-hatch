@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -43,15 +44,34 @@ func (windowsInstallPlatform) prepare(storageDrive string) (func(), error) {
 	if err := prepareInstallState(storageDrive); err != nil {
 		return nil, err
 	}
-	release, err := acquireNativeInstallLease(wootcDir())
+	release, err := leaseNewInstall(wootcDir())
 	if err != nil {
 		return nil, err
 	}
-	if err := requireNewInstallRootDisk(); err != nil {
+	if err := discardStaleFirstBootEvidence(wootcDir()); err != nil {
 		release()
 		return nil, err
 	}
-	if err := discardStaleFirstBootEvidence(wootcDir()); err != nil {
+	return release, nil
+}
+
+// leaseNewInstall takes the install lease for a data directory and refuses
+// one that already holds a Linux disk. The one exception is the unfinished
+// root.disk of an interrupted attempt (#610): the classification proves that
+// the attempt made it and that no deployer ran, so it holds no Linux. The lease
+// is held first, so no other install or VM uses the disk.
+func leaseNewInstall(dir string) (func(), error) {
+	release, err := acquireNativeInstallLease(dir)
+	if err != nil {
+		return nil, err
+	}
+	if classifyInstall(observeInstallAt(dir, processAlive)).DiscardsRootDisk {
+		if _, err := prepareResumeAt(dir, processAlive); err != nil {
+			release()
+			return nil, err
+		}
+	}
+	if err := requireNewRootDiskPath(filepath.Join(dir, "disks", "root.disk")); err != nil {
 		release()
 		return nil, err
 	}
@@ -78,6 +98,9 @@ func (windowsInstallPlatform) disarmOneShot() {
 	disarmOneShot()
 }
 
+// installPipelineStep is one step of the install. percent is where it starts.
+// A step that reports its own progress stays at or above that and below the
+// next step's percent, so the bar never goes backwards (#620).
 type installPipelineStep struct {
 	name    string
 	percent float64
@@ -86,19 +109,28 @@ type installPipelineStep struct {
 
 // Build the real ordered pipeline without executing its operations.
 func productionInstallSteps(ctx context.Context, cfg InstallConfig, emit func(ProgressEvent)) []installPipelineStep {
+	// The code that makes a change calls this, so a step that fails before
+	// its change reports none.
+	changed := func(step string, percent float64) func(string) {
+		return func(change string) { emit(installHostChange(installStepProgress(step, percent), change)) }
+	}
 	return []installPipelineStep{
 		{StepInstallerCheckingYourPC, 2, func() error { return checkSystem() }},
 		// The image must be inspected before any power-state, disk or boot
 		// changes. This also owns offline preloading, once, on Windows.
-		{StepInstallerDownloadingYourLinuxSystem, 3, func() error { return preloadAndCheckImageHardware(ctx, cfg.ImageRef, cfg.SignedBy, emit) }},
-		{StepInstallerPreparingWindows, 5, func() error { return disableFastStartup() }},
+		{StepInstallerDownloadingYourLinuxSystem, imageStepPercent, func() error {
+			return preloadAndCheckImage(ctx, cfg, emit)
+		}},
+		{StepInstallerPreparingWindows, 5, func() error {
+			return disableFastStartup(changed(StepInstallerPreparingWindows, 5))
+		}},
 		{StepInstallerSettingThingsUp, 8, func() error { return createDirectories() }},
 		// Resolve where the user's files ACTUALLY live while Windows is still
 		// running and can read its own registry (#64). Best-effort: on a machine
 		// with no redirection nothing is lost if this fails, and the Phase-2
 		// bridge falls back to the literal profile layout.
 		{StepInstallerFindingYourFiles, 9, func() error { recordKnownFolders(); return nil }},
-		{StepInstallerMakingRoomForLinux, 15, func() error {
+		{StepInstallerMakingRoomForLinux, 12, func() error {
 			// "Replace Windows" (#35 stage 1): shrink C: and leave the empty
 			// Linux partitions first, so a refusal changes nothing else.
 			if cfg.ReplaceWindows {
@@ -110,25 +142,29 @@ func productionInstallSteps(ctx context.Context, cfg InstallConfig, emit func(Pr
 				if err := keepRoomRecoveryKey(state, captureBitLockerRecoveryKey, writeBitLockerKey); err != nil {
 					return err
 				}
-				if err := makeLinuxRoom(cfg.DiskSizeGB); err != nil {
+				if err := makeLinuxRoom(cfg.DiskSizeGB, changed(StepInstallerMakingRoomForLinux, 12)); err != nil {
 					return err
 				}
 			}
 			return createRootDisk(cfg.DiskSizeGB)
 		}},
-		{StepInstallerDownloadingLinux, 50, func() error {
+		{StepInstallerDownloadingLinux, 15, func() error {
 			return downloadDeployer(ctx, func(p float64) {
 				emit(ProgressEvent{
 					Step:    StepInstallerDownloadingLinux,
 					PhaseID: StepInstallerDownloadingLinux,
-					Message: fmt.Sprintf("%s… %.0f%%", displayStepLabel(StepInstallerDownloadingLinux), p*35),
+					Message: fmt.Sprintf("%s… %.0f%%", displayStepLabel(StepInstallerDownloadingLinux), p*100),
 					Percent: 15 + p*35,
 				})
 			})
 		}},
 		{StepInstallerPreparingTheStartupMenu, 55, func() error { return writeGrubConfig(cfg) }},
-		{StepInstallerGettingLinuxPrepared, 65, func() error { return setupESP(cfg) }},
-		{StepInstallerMakingLinuxBootableOnYourMachine, 80, func() error { return configureBCD(cfg) }},
+		{StepInstallerGettingLinuxPrepared, 65, func() error {
+			return setupESP(cfg, changed(StepInstallerGettingLinuxPrepared, 65))
+		}},
+		{StepInstallerMakingLinuxBootableOnYourMachine, 80, func() error {
+			return configureBCD(cfg, changed(StepInstallerMakingLinuxBootableOnYourMachine, 80))
+		}},
 		{StepInstallerSavingYourSettings, 85, func() error {
 			if err := writeVault(cfg); err != nil {
 				return err
@@ -158,7 +194,7 @@ func productionInstallSteps(ctx context.Context, cfg InstallConfig, emit func(Pr
 				capture: captureBitLockerRecoveryKey, write: writeBitLockerKey, discard: discardBitLockerKey,
 			})
 		}},
-		{StepInstallerLookingAtYourInstalledApps, 82, func() error {
+		{StepInstallerLookingAtYourInstalledApps, 88, func() error {
 			// Registry-based program inventory (§4.3): enumerate HKLM/HKCU
 			// uninstall keys before Windows goes away, so the migration
 			// dashboard can show the complete picture — not just apps with
@@ -197,7 +233,7 @@ func productionInstallSteps(ctx context.Context, cfg InstallConfig, emit func(Pr
 			}
 			return nil
 		}},
-		{StepInstallerLookingForYourCloudDrives, 88, func() error {
+		{StepInstallerLookingForYourCloudDrives, 91, func() error {
 			// Cloud-storage detection (#66): OneDrive, Google Drive and
 			// Dropbox. Google Drive lives at a virtual drive letter (G:)
 			// produced by DriveFS at runtime — from Linux, reading the
@@ -230,8 +266,13 @@ func productionInstallSteps(ctx context.Context, cfg InstallConfig, emit func(Pr
 			if err := collectPrinters(); err != nil {
 				fmt.Fprintf(os.Stderr, "[wootc] printer inventory skipped: %v\n", err)
 			}
-			// Windows-Style Mode (SPEC §4.4) is on by default and opt-out in
-			// the GUI. When declined we collect nothing and the deployed
+			// The language and keyboard layout are recorded unconditionally
+			// too: they are how the person reads and types, not a look.
+			if err := writeLocaleHandoff(wootcDir(), windowsLocale()); err != nil {
+				fmt.Fprintf(os.Stderr, "[wootc] language and keyboard skipped: %v\n", err)
+			}
+			// Windows-Style Mode (SPEC §4.4) is off by default and opt-in in
+			// the GUI. When it is off we collect no look and the deployed
 			// system keeps the image maker's desktop defaults — no slurp data
 			// means apply-look no-ops on first login.
 			if cfg.WindowsLook && !perUserCollectionFor(!engineActsForAnotherPerson()).Look {
@@ -246,7 +287,7 @@ func productionInstallSteps(ctx context.Context, cfg InstallConfig, emit func(Pr
 		{StepInstallerFinishingUp, 96, func() error {
 			// Register removal before committing the one-shot boot, so a
 			// failed registration never leaves an undiscoverable installation.
-			if err := registerUninstallEntry(); err != nil {
+			if err := registerUninstallEntry(changed(StepInstallerFinishingUp, 96)); err != nil {
 				return err
 			}
 			// Small deliberate pause so the user sees "done"
@@ -362,6 +403,13 @@ func (e *installEngine) Run(ctx context.Context, cfg InstallConfig, emit func(Pr
 		if err := s.fn(); err != nil {
 			if armed {
 				e.platform.disarmOneShot()
+			}
+			// A download returns the person's cancel inside its own error.
+			// That is a cancel, as at a step boundary, not a failed install.
+			if ctx.Err() != nil && errors.Is(err, context.Canceled) {
+				e.platform.writeState(StateStaged, "cancelled", "")
+				journal.end(JournalCancelled, "")
+				return ctx.Err()
 			}
 			e.platform.writeState(StateFailed, s.name, err.Error())
 			journal.end(JournalFailed, err.Error())

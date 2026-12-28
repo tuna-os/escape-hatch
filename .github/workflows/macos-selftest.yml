@@ -35,6 +35,7 @@ concurrency:
 jobs:
   lint:
     runs-on: ubuntu-26.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -61,6 +62,7 @@ jobs:
         run: python3 scripts/test_make_mobileconfig.py
   selftest:
     runs-on: ubuntu-26.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -80,7 +82,7 @@ jobs:
       # between them rots, and the failure only shows up on real hardware as a
       # refusal to install — or a resolution to the wrong partition.
       - name: Install backend-contract dependencies
-        run: pip install --quiet pytest
+        run: pip install --quiet pytest==9.2.0
       - name: Backend contract (pinned asahi-installer --json)
         run: ./scripts/test-backend-contract.sh
       - name: bootsahi-agent selftest (install-config.json -> recipe.json contract)

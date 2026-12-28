@@ -48,7 +48,9 @@ func writeGrubConfig(cfg InstallConfig) error {
 
 // ── ESP setup ─────────────────────────────────────────────────────────────────
 
-func setupESP(cfg InstallConfig) error {
+// changed is called just before the first write to the ESP: every guard above
+// it can still refuse with nothing changed.
+func setupESP(cfg InstallConfig, changed func(string)) error {
 	espPath, err := findESP()
 	if err != nil {
 		return err
@@ -57,21 +59,43 @@ func setupESP(cfg InstallConfig) error {
 
 	switch cfg.Bootloader {
 	case "systemd-boot":
-		return setupSystemdBoot(espPath, cfg)
+		return setupSystemdBoot(espPath, cfg, changed)
 	default:
-		return setupSignedChain(espPath, cfg)
+		return setupSignedChain(espPath, cfg, changed)
 	}
+}
+
+// espSpaceForPhase2 measures the ESP for checkPhase2ESPSpace. It writes nothing
+// there; a drive letter that findESP had to assign is removed again.
+func espSpaceForPhase2() (int64, error) {
+	espPath, err := findESP()
+	if err != nil {
+		return 0, err
+	}
+	defer releaseESPLetter()
+	espPtr, err := syscall.UTF16PtrFromString(espPath)
+	if err != nil {
+		return 0, err
+	}
+	var free uint64
+	if err := windows.GetDiskFreeSpaceEx(espPtr, &free, nil, nil); err != nil {
+		return 0, fmt.Errorf("reading the free space of %s: %w", espPath, err)
+	}
+	return phase2Available(espPath, int64(free)), nil
 }
 
 // setupSignedChain stages the E2E-proven Secure Boot chain:
 // BCD → EFI\fedora\shimx64.efi (MS-signed) → grubx64.efi (embedded prefix
 // \EFI\fedora) → grub.cfg → deployer kernel+initramfs on the ESP (the
 // signed GRUB cannot read NTFS, so the pair must live on FAT32).
-func setupSignedChain(espPath string, cfg InstallConfig) error {
+func setupSignedChain(espPath string, cfg InstallConfig, changed func(string)) error {
 	installDir := filepath.Join(wootcDir(), "install")
 	fedoraEFI := filepath.Join(espPath, "EFI", "fedora")
 	wootcEFI := filepath.Join(espPath, "EFI", "wootc")
 	grubCfg := filepath.Join(fedoraEFI, "grub.cfg")
+	if _, err := e2eFilesystemCmdline(); err != nil {
+		return err
+	}
 
 	// D1 guard: a machine dual-booting a real Fedora-family install owns
 	// EFI\fedora — overwriting its grub.cfg would break that Linux. Refuse
@@ -81,7 +105,7 @@ func setupSignedChain(espPath string, cfg InstallConfig) error {
 	// state must not be refused as a foreign Linux.
 	if data, err := os.ReadFile(grubCfg); err == nil {
 		if !strings.Contains(string(data), wootcGrubOwnership) {
-			return fmt.Errorf("this PC already has a Linux bootloader at EFI\\fedora — "+
+			return foreignStartupFiles("this PC already has a Linux bootloader at EFI\\fedora — "+
 				"installing with %s would break it. Dual-boot alongside an existing "+
 				"Linux install is not supported yet", productName())
 		}
@@ -110,7 +134,7 @@ func setupSignedChain(espPath string, cfg InstallConfig) error {
 	redhatGrubCfg := filepath.Join(espPath, "EFI", "redhat", "grub.cfg")
 	if data, err := os.ReadFile(redhatGrubCfg); err == nil {
 		if !strings.Contains(string(data), wootcGrubOwnership) {
-			return fmt.Errorf("this PC already has a Linux bootloader at EFI\\redhat — "+
+			return foreignStartupFiles("this PC already has a Linux bootloader at EFI\\redhat — "+
 				"installing with %s would break it. Dual-boot alongside an existing "+
 				"Linux install is not supported yet", productName())
 		}
@@ -143,6 +167,7 @@ func setupSignedChain(espPath string, cfg InstallConfig) error {
 		}
 	}
 
+	changed(HostChangeStartupFiles)
 	for _, dir := range []string{fedoraEFI, wootcEFI} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return err
@@ -197,10 +222,7 @@ func setupSignedChain(espPath string, cfg InstallConfig) error {
 	// LUKS type on the cmdline (never the passphrase — that travels in the
 	// ACL-restricted vault.json). tpm2-luks auto-unlocks; passphrase mode
 	// prompts at boot (SPEC §2.6).
-	luks := ""
-	if cfg.Encryption != "" && cfg.Encryption != "none" {
-		luks = " wootc.luks=" + cfg.Encryption
-	}
+	luks := luksCmdline(cfg)
 	// Default to auto: the deployer probes the image and picks the backend
 	// definitively (this is the configuration that took dakota/composefs
 	// green — run 30710282014). Explicit values are an advanced override.
@@ -236,8 +258,10 @@ func setupSignedChain(espPath string, cfg InstallConfig) error {
 	installMode += requireBundleCmdline(cfg)
 
 	// Deployer menu at the signed GRUB's embedded prefix.
-	menu := deployerGrubMenu(bootMenuLabel(effectiveBranding()), cfg.ImageRef, cfg.Hostname, luks+installMode)
-
+	menu, err := deployerGrubMenu(bootMenuLabel(effectiveBranding()), cfg.ImageRef, cfg.Hostname, luks+installMode)
+	if err != nil {
+		return err
+	}
 	// Same vendor-dir spread as setup-wootc.ps1 (EFI/{fedora,redhat,wootc}):
 	// different signed GRUB builds embed different prefixes; covering all
 	// three keeps the menu findable regardless of which pair was bundled.
@@ -252,8 +276,19 @@ func setupSignedChain(espPath string, cfg InstallConfig) error {
 	return nil
 }
 
-func setupSystemdBoot(espPath string, cfg InstallConfig) error {
+func setupSystemdBoot(espPath string, cfg InstallConfig, changed func(string)) error {
 	asset, err := systemdBootAsset()
+	if err != nil {
+		return err
+	}
+	if _, err := e2eFilesystemCmdline(); err != nil {
+		return err
+	}
+	compose := ""
+	if cfg.ComposeFS {
+		compose = " wootc.composefs=1"
+	}
+	entry, err := deployerLoaderEntry(bootMenuLabel(effectiveBranding()), cfg.ImageRef, cfg.Hostname, luksCmdline(cfg)+compose+requireBundleCmdline(cfg))
 	if err != nil {
 		return err
 	}
@@ -267,93 +302,7 @@ func setupSystemdBoot(espPath string, cfg InstallConfig) error {
 		}
 	}
 
-	// D3 guard (#52): a machine with an existing systemd-boot installation
-	// owns loader/loader.conf and EFI/systemd/. Overwriting them would break
-	// that OS. Refuse unless the existing config is ours (reinstall).
-	loaderConf := filepath.Join(espPath, "loader", "loader.conf")
-	if data, err := os.ReadFile(loaderConf); err == nil {
-		if !strings.Contains(string(data), wootcGrubOwnership) {
-			return fmt.Errorf("this PC already has a systemd-boot installation — "+
-				"installing with %s would break it. Dual-boot is not supported yet", productName())
-		}
-	}
-	if err := guardESPDestinations(espPath, []string{
-		filepath.Join("EFI", "systemd", "shimx64.efi"),
-		filepath.Join("EFI", "systemd", "grubx64.efi"),
-		filepath.Join("EFI", "systemd", "systemd-bootx64.efi"),
-		filepath.Join("EFI", "wootc", "deployer-vmlinuz"),
-		filepath.Join("EFI", "wootc", "deployer-initramfs.img"),
-	}); err != nil {
-		return err
-	}
-
-	sdEFI := filepath.Join(espPath, "EFI", "systemd")
-	if err := os.MkdirAll(sdEFI, 0o755); err != nil {
-		return err
-	}
-	loaderEntries := filepath.Join(espPath, "loader", "entries")
-	if err := os.MkdirAll(loaderEntries, 0o755); err != nil {
-		return err
-	}
-	wootcEFI := filepath.Join(espPath, "EFI", "wootc")
-	if err := os.MkdirAll(wootcEFI, 0o755); err != nil {
-		return err
-	}
-	installDir := filepath.Join(wootcDir(), "install")
-
-	// EFI\wootc is our own namespace — copy directly.
-	for _, name := range []string{"deployer-vmlinuz", "deployer-initramfs.img"} {
-		if err := copyFile(filepath.Join(installDir, name), filepath.Join(wootcEFI, name)); err != nil {
-			return fmt.Errorf("stage %s: %w", name, err)
-		}
-	}
-
-	// EFI\systemd is a shared vendor directory. Stage through the ownership
-	// guard so the manifest is written before the file (#52).
-	if asset.trustedChain {
-		// Debian shim's built-in next-stage filename is grubx64.efi. The
-		// Debian-signed systemd-boot binary is deliberately staged under that
-		// name so shim verifies it with its embedded Debian certificate.
-		for _, s := range []struct{ src, rel string }{
-			{asset.shim, filepath.Join("EFI", "systemd", "shimx64.efi")},
-			{asset.loader, filepath.Join("EFI", "systemd", "grubx64.efi")},
-		} {
-			if err := stageESPFile(espPath, s.rel, func() error {
-				return copyFile(s.src, filepath.Join(espPath, s.rel))
-			}); err != nil {
-				return err
-			}
-		}
-	} else {
-		rel := filepath.Join("EFI", "systemd", "systemd-bootx64.efi")
-		if err := stageESPFile(espPath, rel, func() error {
-			return copyFile(asset.loader, filepath.Join(espPath, rel))
-		}); err != nil {
-			return err
-		}
-	}
-	if err := os.WriteFile(filepath.Join(espPath, "loader", "loader.conf"), []byte("# wootc\ndefault wootc-deployer.conf\ntimeout 5\nconsole-mode keep\n"), 0o644); err != nil {
-		return err
-	}
-	compose := ""
-	if cfg.ComposeFS {
-		compose = " wootc.composefs=1"
-	}
-	entry := deployerLoaderEntry(bootMenuLabel(effectiveBranding()), cfg.ImageRef, cfg.Hostname, luksCmdline(cfg)+compose+requireBundleCmdline(cfg))
-	return os.WriteFile(filepath.Join(loaderEntries, "wootc-deployer.conf"), []byte(entry), 0o644)
-}
-
-func luksCmdline(cfg InstallConfig) string {
-	if cfg.Encryption == "" || cfg.Encryption == "none" {
-		return ""
-	}
-	return " wootc.luks=" + cfg.Encryption
-}
-
-type systemdBootAssets struct {
-	loader       string
-	shim         string
-	trustedChain bool
+	return stageSystemdBoot(espPath, filepath.Join(wootcDir(), "install"), asset, entry, changed)
 }
 
 func validAuthenticode(path string) bool {
@@ -426,7 +375,8 @@ func backupBCD() error {
 // The one-shot that makes it boot is set later by armBootChain, the last
 // change before reboot, so an interruption anywhere in between returns to
 // Windows. Any failure here rolls back what this step changed.
-func configureBCD(cfg InstallConfig) error {
+// changed is called just before the recovery tasks and the entry are made.
+func configureBCD(cfg InstallConfig, changed func(string)) error {
 	var efiRelPath string
 
 	switch cfg.Bootloader {
@@ -548,6 +498,7 @@ func configureBCD(cfg InstallConfig) error {
 		Bootloader:       cfg.Bootloader,
 		Timestamp:        time.Now().UTC().Format(time.RFC3339),
 		ExeHash:          exeHash,
+		BootParams:       armedBootParams(cfg),
 	}
 	armed.ShellPath, armed.ShellHash = nativeShellRecord(curExe)
 	// the standard account the install is for, so the startup task
@@ -561,10 +512,12 @@ func configureBCD(cfg InstallConfig) error {
 
 	// 3. Register the recovery tasks BEFORE the first BCD write, so a power
 	// cut from here on is rolled back by `recover --startup` on the next
-	// Windows start (bootTxnStartupAction). A task conflict or an
-	// unobservable registration is fatal: continuing would create a boot
-	// chain with no trusted recovery guard.
-	if err := registerRecoveryTasks(installExe); err != nil {
+	// Windows start (bootTxnStartupAction). A conflict or an unobservable
+	// registration of a recovery task is fatal: continuing would create a
+	// boot chain with no trusted recovery guard. The logon-open task guards
+	// nothing, so its failure is only reported (registerTaskSet).
+	changed(HostChangeStartupEntry)
+	if err := registerRecoveryTasks(installExe, armed); err != nil {
 		_ = unregisterRecoveryTasks()
 		return fmt.Errorf("registering recovery tasks before boot transaction: %w", err)
 	}

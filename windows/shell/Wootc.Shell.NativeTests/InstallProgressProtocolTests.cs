@@ -51,14 +51,24 @@ public sealed class InstallProgressProtocolTests
     [Fact]
     public void RecordedEventsDecodeAndForeignShapesAreRefused()
     {
-        foreach (string frame in Frames("success.ndjson").Concat(Frames("failure-after-arm.ndjson")))
+        foreach (string frame in new[] { "success.ndjson", "failure-after-arm.ndjson", "failure-at-arm.ndjson", "failure-at-finish.ndjson" }.SelectMany(Frames))
         {
             using var document = JsonDocument.Parse(frame);
             NativeProtocol.DecodeProgress(document.RootElement.GetProperty("params"));
         }
         string Mutate(Action<JsonObject> change) { var node = JsonNode.Parse(Frames("success.ndjson")[0])!["params"]!.AsObject(); change(node); return node.ToJsonString(); }
+        // Each list is accepted at its limits and refused just above them.
+        JsonArray List(int entries, int length) => new(Enumerable.Range(0, entries).Select(_ => (JsonNode)JsonValue.Create(new string('x', length))).ToArray());
+        ProgressEvent Decode(string text) { using var document = JsonDocument.Parse(text); return NativeProtocol.DecodeProgress(document.RootElement); }
+        Assert.Equal(new[] { "power", "disk" }, Decode(Mutate(node => node["hostChanges"] = new JsonArray("power", "disk"))).HostChanges);
+        Assert.Equal(32, Decode(Mutate(node => node["hostChanges"] = List(32, 256))).HostChanges!.Count);
+        Assert.Equal(32, Decode(Mutate(node => node["warnings"] = List(32, 4096))).Warnings!.Count);
         foreach (string refused in new[]
         {
+            Mutate(node => node["hostChanges"] = List(33, 1)),
+            Mutate(node => node["hostChanges"] = List(1, 257)),
+            Mutate(node => node["warnings"] = List(33, 1)),
+            Mutate(node => node["warnings"] = List(1, 4097)),
             Mutate(node => node["path"] = "C:\\private"),
             Mutate(node => node.Remove("step")),
             Mutate(node => node.Remove("percent")),
@@ -68,6 +78,8 @@ public sealed class InstallProgressProtocolTests
             Mutate(node => node["error"] = 7),
             Mutate(node => node["warnings"] = "not-an-array"),
             Mutate(node => node["warnings"] = new JsonArray(JsonValue.Create(7))),
+            Mutate(node => node["hostChanges"] = "power"),
+            Mutate(node => node["hostChanges"] = new JsonArray(JsonValue.Create(7))),
             Frames("success.ndjson")[0].Split("\"params\":")[1].TrimEnd('}').Replace("\"done\":false", "\"done\":false,\"done\":true") + "}",
             "[]",
         })

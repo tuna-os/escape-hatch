@@ -21,10 +21,10 @@ Never post account credentials or API keys in issues or pull requests.
 
 ## Screenshots
 
-<img src="https://raw.githubusercontent.com/tuna-os/media-writer/refs/heads/screenshots/website/01-home.png" width="480" alt="The download page of iso.tunaos.org">
+<img src="https://raw.githubusercontent.com/tuna-os/escape-hatch/refs/heads/screenshots/website/01-home.png" width="480" alt="The download page of iso.tunaos.org">
 
 The Playwright tests take a screenshot of each page. The
-[screenshots branch](https://github.com/tuna-os/media-writer/tree/screenshots#website-browser-iso-builder)
+[screenshots branch](https://github.com/tuna-os/escape-hatch/tree/screenshots#website-browser-iso-builder)
 has the newest set from `main`.
 
 ## The Intended Experience
@@ -37,7 +37,7 @@ For step-by-step browser instructions and current limits, see the [browser quick
 
 **Customize settings** (or `?customize=1`) opens the full builder. It offers any image and platform, system packages ([remora](https://github.com/tuna-os/remora)), custom repos and a custom registry relay. It also has the build-on-your-computer fallback. The app planner stays hidden until the engine applies the chosen Flatpaks. Today the engine only writes them to `/LiveOS/flatpak-preload.json`, and no live session or installer reads that file.
 
-**Escape Hatch** is the native app for macOS, Windows and Linux; it lives in [tuna-os/media-writer](https://github.com/tuna-os/media-writer). Besides moving a computer to TunaOS, it writes the installer image to a USB stick with the same tacklebox engine. Downloads: the latest [`media-writer-v*` release](https://github.com/tuna-os/media-writer/releases); `downloads.json` links them from iso.tunaos.org at deploy time.
+**[Escape Hatch](https://github.com/tuna-os/escape-hatch)** (formerly TunaOS Media Writer) is the native app for macOS, Windows and Linux. Besides moving a computer to TunaOS, it writes the installer image to a USB stick with the same tacklebox engine. Downloads: the [latest release](https://github.com/tuna-os/escape-hatch/releases/latest); `downloads.json` links them from iso.tunaos.org at deploy time.
 
 ---
 
@@ -128,7 +128,7 @@ CI's opt-in `strict_roundtrip_test` route needs `run_full=true`,
 For example, dispatch an observed plain run with:
 
 ```sh
-gh workflow run ci.yml \
+gh workflow run iso-builder-ci.yml \
   -f run_full=true -f only=skipjack-gnome -f retain_iso_artifact=true \
   -f strict_roundtrip_test=true -f strict_install_mode=plain \
   -f diagnostic_unqualified=false -f benchmark=false -f pair=false
@@ -146,6 +146,50 @@ and artifact identities for the strict invocation. Only LUKS with diagnostics
 sets `TUNAOS_INSTALLED_BOOT_DIAGNOSTIC=1`. Neither single-mode result is full
 qualification evidence.
 
+#### Where the guest runs (`runner`)
+
+The `runner` input sets the host for the `full-matrix` cells:
+
+| `runner` | Host | Use it for |
+|---|---|---|
+| `github` (default) | GitHub-hosted `ubuntu-24.04`, software rendering only | GNOME cells with an ISO of less than about 16 GB |
+| `karnataka-gpu` | Self-hosted `tuna-iso-gpu` scale set, with KVM and a DRM render node | Pantheon, niri, KDE, XFCE and COSMIC cells, and ISOs of more than about 16 GB |
+
+On `github`, only GNOME cells can qualify: without a GPU, the other desktops
+show a black screen. On `karnataka-gpu`, `just gpu-host-preflight` fails the
+cell closed if the host has no KVM, no render node or no QEMU with GL. With
+`strict_roundtrip_test=true`, the `full-gpu-build` job builds and uploads the
+ISO on a GitHub-hosted runner. The `karnataka-gpu` cell only downloads the ISO
+and runs the guest.
+
+The joined ISO and the guest install disk must fit on the disk at the same
+time. The strict route never holds a second full copy of the ISO: the split
+removes the ISO as it writes the chunks, and the round trip removes each
+downloaded chunk after its check. Before the download, a strict cell on a
+hosted runner removes preinstalled toolchains. Then it compares the free space
+with the ISO size plus 6 GiB. If the space is too small, the cell fails before
+the download. Then dispatch it again with `-f runner=karnataka-gpu`
+(tuna-os/iso-builder#447).
+
+#### Test a retained ISO again (`iso-builder-strict-reuse.yml`)
+
+The `Strict reuse` workflow runs the strict guest again on an ISO that an
+earlier `iso-builder-ci.yml` dispatch built and retained. It does not build the ISO again,
+so use it when only the harness (`harness/`) changed. It never gives a qualification: it
+writes no receipt.
+
+The run that built the ISO must have used `retain_iso_artifact=true` (3-day
+default retention). Its browser-evidence artifact (kept 90 days) must also
+still exist. Give the run ID, the run try (`reuse_iso_attempt`) and the one
+`only=` slug of that run. Set `diagnostic_unqualified` to the value that run
+used:
+
+```sh
+gh workflow run iso-builder-strict-reuse.yml \
+  -f reuse_iso_run_id=<run-id> -f reuse_iso_attempt=1 -f only=skipjack-gnome \
+  -f strict_install_mode=plain -f diagnostic_unqualified=false -f runner=github
+```
+
 #### Qualification receipts (`strict_install_mode=both`)
 
 `both` runs the strict harness once with `--strict-offline-gui=plain,luks`
@@ -153,8 +197,9 @@ against the round-tripped ISO. When that job passes on `refs/heads/main`,
 `scripts/build-qualification-receipt.py` writes a
 `BrowserIsoQualificationReceipt/v1`. Its inputs are the harness's
 `strict-qual-plain.json` and `strict-qual-luks.json` (copied verbatim), the
-same-byte binding, the harness revision pinned in `ci.yml` and the run's
-`GITHUB_*` identity. The receipt is canonical JSON
+same-byte binding and the run's `GITHUB_*` identity. The harness is
+[`harness/`](harness/README.md) in this repository, so its revision is the
+run's own commit. The receipt is canonical JSON
 (`sort_keys`, `(",", ":")` separators, no trailing newline), so
 `sha256(receipt.json)` is the receipt digest.
 

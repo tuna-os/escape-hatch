@@ -7,8 +7,11 @@ public enum ConnectionState { Offline, RequestingPermission, Ready, PermissionDe
 public enum ConnectionOutcome { Connected, PermissionDeclined, Incompatible, Unavailable }
 public sealed record StartupSnapshot(InstallStatus Status, RecoveryVerdict? Recovery, LifecycleState? LastRun = null, InstallRecoverySummary? InstallRecovery = null);
 // Install selects a separate install-purpose engine session. The assessment
-// connection never becomes one; a new elevation and session are required.
-public sealed record ConnectRequest(string SessionId, bool Install = false);
+// connection never becomes one; a new session is always required.
+// FromAssessment lets the connector ask the elevated engine process of the
+// assessment for that session, once, instead of a new elevation (ADR 0006,
+// decision 2). Only the install plan asks for it.
+public sealed record ConnectRequest(string SessionId, bool Install = false, bool FromAssessment = false);
 public sealed record ConnectionAttempt(ConnectionOutcome Outcome, IEngineSession? Session = null, string? Reason = null);
 
 // Implementations must authenticate the actual operating-system peer before
@@ -157,7 +160,15 @@ public sealed class StartupController : IAsyncDisposable, IE2EDriveChannel
         {
             if (Connection != ConnectionState.Ready || session is not IConfigurationEngineSession reader)
                 throw new InvalidOperationException("Authenticated configuration session is unavailable");
-            return await reader.ReadConfigurationAsync(cancellationToken, requestFlushed);
+            try { return await reader.ReadConfigurationAsync(cancellationToken, requestFlushed); }
+            catch (EndOfStreamException error)
+            {
+                // The engine is gone, for example with the install session that
+                // shared its process. Offer a new check, not the same read.
+                try { await DisconnectAsync(); Connection = ConnectionState.Unavailable; Problem = error.Message; }
+                catch (Exception cleanupError) { Problem = $"The engine has not completed disconnect: {cleanupError.Message}"; }
+                throw;
+            }
         }
         finally { connectionGate.Release(); }
     }

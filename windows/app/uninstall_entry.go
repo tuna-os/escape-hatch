@@ -63,3 +63,42 @@ func uninstallRemovesImage(self string, removed []string) bool {
 	}
 	return false
 }
+
+// uninstallEntryOwner says whose the Apps entry (uninstallRegKey) is. Only
+// the WootcOwner marker makes it ours; an entry without it, for example from
+// an old TunaOS-Installer.exe, is foreign.
+type uninstallEntryOwner string
+
+const (
+	uninstallEntryAbsent  uninstallEntryOwner = "absent"
+	uninstallEntryOwned   uninstallEntryOwner = "owned"
+	uninstallEntryForeign uninstallEntryOwner = "foreign"
+)
+
+// parseUninstallEntryOwner accepts only the three answers of
+// uninstallEntryScript; anything else is a failed observation.
+func parseUninstallEntryOwner(output string) (uninstallEntryOwner, error) {
+	switch owner := uninstallEntryOwner(strings.TrimSpace(output)); owner {
+	case uninstallEntryAbsent, uninstallEntryOwned, uninstallEntryForeign:
+		return owner, nil
+	}
+	return "", fmt.Errorf("unexpected Apps entry observation %q", strings.TrimSpace(output))
+}
+
+// keptUninstallEntryNotice tells the person that removal left an Apps entry
+// that is not ours, or "" when there is nothing to tell.
+func keptUninstallEntryNotice(owner uninstallEntryOwner, key string) string {
+	if owner != uninstallEntryForeign {
+		return ""
+	}
+	return fmt.Sprintf("One entry in the Windows list of installed apps was kept, because this version of %s did not create it: %s", productName(), key)
+}
+
+// blockingUninstallEntryMessage refuses an install plan because of an Apps
+// entry that is not ours, and says what a person can do about it. The key is
+// in PowerShell's notation; Registry Editor takes it without the colon.
+func blockingUninstallEntryMessage(key string) string {
+	return fmt.Sprintf("Nothing was changed. An entry in the Windows list of installed apps blocks the install, because this version of %s did not create it: %s. "+
+		"An older installer, such as TunaOS-Installer.exe, can have left it. If that is the case, an administrator can delete that one key in Registry Editor and check again",
+		productName(), strings.Replace(key, `:\`, `\`, 1))
+}

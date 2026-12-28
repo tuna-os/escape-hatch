@@ -12,8 +12,7 @@ import (
 )
 
 // The status file is created with the person's read ACE and keeps it after
-// the rename; the reader accepts it and refuses a file an ordinary account
-// could change.
+// the rename, and no ordinary account can change it.
 func TestTheLogonStatusFileKeepsItsDescriptor(t *testing.T) {
 	if !windows.GetCurrentProcessToken().IsElevated() {
 		t.Skip("creating a file owned by Administrators needs an elevated test")
@@ -37,15 +36,12 @@ func TestTheLogonStatusFileKeepsItsDescriptor(t *testing.T) {
 	if got := sd.String(); !strings.Contains(got, "D:P") || !strings.Contains(got, testPersonSID) {
 		t.Fatalf("descriptor after rename: %s", got)
 	}
-	status, err := readLogonStatusFile(path)
-	if err != nil || !status.CanContinue {
+	if err := validateStateDescriptor(sd, false); err != nil {
+		t.Fatalf("the person could change the status: %v", err)
+	}
+	var status LogonStatus
+	if written, err := os.ReadFile(path); err != nil || unmarshalJSON(written, &status) != nil || !status.CanContinue {
 		t.Fatalf("read %+v, %v", status, err)
-	}
-	if err := writeFileWithSDDL(path, data, "O:BAG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FW;;;"+testPersonSID+")"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := readLogonStatusFile(path); err == nil {
-		t.Fatal("a status the person could change was accepted")
 	}
 	if _, err := os.Stat(path + ".tmp"); !os.IsNotExist(err) {
 		t.Fatalf("temporary file left: %v", err)

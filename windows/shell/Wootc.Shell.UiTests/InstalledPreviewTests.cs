@@ -37,7 +37,7 @@ public sealed class InstalledPreviewTests
             var window = application.GetMainWindow(automation, TimeSpan.FromSeconds(30));
             Assert.NotNull(window);
             AutomationElement Find(string id) => window.FindFirstDescendant(cf => cf.ByAutomationId(id)) ?? throw new InvalidOperationException($"Installed preview element {id} absent");
-            Assert.Equal(product + " — Preview", window.Title);
+            Assert.Equal(product, window.Title);
             Assert.Equal(product, Find("ProductName").Name);
             if (neutral) Assert.False(string.IsNullOrWhiteSpace(Find("DistributionName").Name));
             else Assert.Equal(distribution, Find("DistributionName").Name);
@@ -108,6 +108,14 @@ public sealed class InstalledPreviewTests
                 {if(firstCompletion.IsCancellationRequested)throw new InvalidOperationException("First configuration view appeared without completed consumer");await Task.Delay(50);}
             }
             string initialGeneration=Find("ReadConfiguration").Properties.HelpText.Value;
+            // The window counts its configuration reads and never resets the
+            // count, not even for a new engine: no two reads share a number.
+            const string generationPrefix="ConfigurationGeneration:";
+            long Generation(string read)
+            {
+                Assert.StartsWith(generationPrefix,read);
+                return long.Parse(read[generationPrefix.Length..].Split(';')[0],System.Globalization.CultureInfo.InvariantCulture);
+            }
             async Task TypePublicPassword(string id)
             {
                 const string publicPassword="public component fixture password";
@@ -150,6 +158,9 @@ public sealed class InstalledPreviewTests
                 }
                 return Find("SystemNext").IsEnabled;
             }
+            // The mode page: moving this PC is selected at start.
+            Find("ModeNext").AsButton().Invoke();
+            await Shown("SystemNext");
             // Step 1: no system is chosen at start.
             Assert.False(Find("SystemNext").IsEnabled);
             Assert.Equal("Choose a system.",Text("SystemProblem"));
@@ -162,16 +173,18 @@ public sealed class InstalledPreviewTests
             while(!offeredImage&&++image<imageCount)offeredImage=await Offered(image);
             if(!offeredImage)throw new InvalidOperationException($"No observed image is offered: {Text("SystemProblem")}");
             Find("SystemNext").AsButton().Invoke();
-            // Step 2: the account and the disk.
+            // Step 2: the apps.
+            (await Shown("AppsNext")).AsButton().Invoke();
+            // Step 3: the account and the disk.
             (await Shown("LinuxUsername")).AsTextBox().Text="fixture_user";
             await TypePublicPassword("LinuxPassword");
             await TypePublicPassword("LinuxPasswordConfirmation");
             var selectedEncryption=Find("LinuxEncryption").AsComboBox().SelectedItem;
             Assert.NotNull(selectedEncryption);
             Assert.Equal("No encryption",selectedEncryption.Text);
-            // A separate install-purpose engine checks this plan (a second
-            // elevation, original-user capture, the plan over the pipe) when
-            // Next is chosen. The test never confirms an accepted intent, so it cannot install.
+            // A separate install-purpose session of the same engine process
+            // checks this plan (original-user capture, the plan over its own
+            // pipe) when Next is chosen. The test never confirms an accepted intent, so it cannot install.
             Assert.False(Find("PrepareInstall").IsEnabled);
             // The engine's default size can exceed what a hosted volume holds.
             // Every observed volume holds at least 20 GB, the form's minimum.
@@ -192,7 +205,7 @@ public sealed class InstalledPreviewTests
             storageChoice.Expand();int volumes=storageChoice.Items.Length;
             // The engine's eligible volumes (GPT basic data, NTFS, fixed, unencrypted),
             // with each drive's real free space, for the log of this run.
-            string observedVolumes=string.Join(", ",storageChoice.Items.Select(item=>{string letter=item.Text.TrimEnd(':');try{return $"{letter}: {new DriveInfo(letter).AvailableFreeSpace>>30} GB free";}catch(ArgumentException){return letter;}}));
+            string observedVolumes=string.Join(", ",storageChoice.Items.Select(item=>{string letter=item.Text[..1];try{return $"{letter}: {new DriveInfo(letter).AvailableFreeSpace>>30} GB free";}catch(ArgumentException){return letter;}}));
             storageChoice.Collapse();
             Console.WriteLine($"Observed storage volumes: {observedVolumes}");
             Assert.True(volumes>0,"No observed storage volume");
@@ -226,12 +239,14 @@ public sealed class InstalledPreviewTests
                 }
                 if(Find("PrepareInstall").IsEnabled||image+1>=imageCount)break;
                 Find("AccountBack").AsButton().Invoke();
+                (await Shown("AppsBack")).AsButton().Invoke();
                 bool next=false;
                 while(!next&&++image<imageCount)next=await Offered(image);
-                // No other offered image: step 2 again with the last one, for its refusal below.
+                // No other offered image: step 3 again with the last one, for its refusal below.
                 if(!next)await Offered(lastOffered);
                 else lastOffered=image;
                 Find("SystemNext").AsButton().Invoke();
+                (await Shown("AppsNext")).AsButton().Invoke();
                 await Shown("StorageChoice");
                 if(!next)break;
             }
@@ -288,12 +303,31 @@ public sealed class InstalledPreviewTests
             Assert.True(accepted||new[]{"Secure Boot","BitLocker","tested set"}.Any(text=>gateStatus.Contains(text,StringComparison.Ordinal)),
                 $"The plan did not reach the engine's own validation: {gateStatus}");
             Assert.Equal(accepted,Find("InstallLinux").IsEnabled);
-            // Back to step 2: the plan can be checked again.
+            // Back to step 3: the plan can be checked again.
             Find("ReviewBack").AsButton().Invoke();
             Assert.True((await Shown("PrepareInstall")).IsEnabled);
             Assert.Null(window.FindFirstDescendant(cf=>cf.ByAutomationId("InstallConfirmation")));
             Assert.Equal(stateRootBefore,Directory.Exists(stateRoot));
             Console.WriteLine($"Install plan check outcome: {gateStatus}");
+            // The plan check used the engine's one install session, and the
+            // process ends with it (ADR 0006, decision 2). Connect again: the
+            // new engine reads the startup status and the configuration.
+            long sharedGeneration=Generation(Find("ReadConfiguration").Properties.HelpText.Value);
+            Find("DisconnectEngine").AsButton().Invoke();
+            await Expect("ConnectionStatus","Offline");
+            Find("ConnectEngine").AsButton().Invoke();
+            await Expect("ConnectionStatus","Ready");
+            using(var reconnected=new CancellationTokenSource(TimeSpan.FromSeconds(60)))
+            {
+                string read;
+                while(Generation(read=Find("ReadConfiguration").Properties.HelpText.Value)<=sharedGeneration||!read.EndsWith("; State:completed",StringComparison.Ordinal))
+                {
+                    if(reconnected.IsCancellationRequested)throw new InvalidOperationException($"No configuration from the new engine; {read}; {Find("ConnectionStatus").Name}; {Find("ConnectionStatus").Properties.HelpText.Value}");
+                    await Task.Delay(100);
+                }
+                // A failed read completes too, with its reason in this text.
+                Assert.Contains("installation authorization: unavailable",Text("ConfigurationObservation"));
+            }
             }
             // Drive a real second configuration RPC, then disconnect while its
             // consumer is pending. A late response must not restore the form.
@@ -320,9 +354,7 @@ public sealed class InstalledPreviewTests
                 }
             }
             string completedRead = secondRead.Properties.HelpText.Value;
-            string generationPrefix = "ConfigurationGeneration:";
-            Assert.StartsWith(generationPrefix, completedRead);
-            long completedGeneration = long.Parse(completedRead[generationPrefix.Length..].Split(';')[0], System.Globalization.CultureInfo.InvariantCulture);
+            long completedGeneration = Generation(completedRead);
             long completedRequest = long.Parse(completedRead.Split(';')[1].Trim()["Request:".Length..], System.Globalization.CultureInfo.InvariantCulture);
             Assert.True(completedRequest > 0);
             bool CurrentRequestPending()

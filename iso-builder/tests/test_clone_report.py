@@ -53,6 +53,24 @@ def test_changed_files_reads_the_three_dot_diff(tmp_path):
     assert cr.changed_files(base, cwd=tmp_path) == {'b.go'}
 
 
+def test_changed_files_are_relative_to_a_subdirectory(tmp_path):
+    # jscpd runs in iso-builder/ and names files relative to it.
+    def git(*args):
+        return subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.invalid',
+                               '-c', 'commit.gpgsign=false', *args],
+                              cwd=tmp_path, check=True, text=True, capture_output=True).stdout.strip()
+    git('init', '-q')
+    git('commit', '-q', '--allow-empty', '-m', 'base')
+    base = git('rev-parse', 'HEAD')
+    tree = tmp_path / 'iso-builder'
+    (tree / 'native').mkdir(parents=True)
+    (tree / 'native/a.go').write_text('a\n')
+    (tmp_path / 'outside.go').write_text('b\n')
+    git('add', '.')
+    git('commit', '-qm', 'change')
+    assert cr.changed_files(base, cwd=tree) == {'native/a.go'}
+
+
 def test_render_lists_both_sides():
     text = cr.render(REPORT['duplicates'][:1], {'native/blockdev_linux.go'})
     assert 'touching the 1 changed file(s): 1' in text

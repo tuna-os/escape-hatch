@@ -35,7 +35,7 @@
         "extraRun": [],
         "outputFilename": "tunaos-skipjack-gnome-amd64.iso"
       },
-      "catalogVersion": "sha256:aa8049356310161f0de2a6260395f37e9e99a442c17ec7b5943505d3506d53fa",
+      "catalogVersion": "sha256:f88769b599fb07b72f17198a82e73e0ba938af59e1a76c659ddff6c8a9fa6503",
       "qualificationId": "sha256:5017c5b42e6a3749919c5fdc384992876e9ed274fbdf13240454df7f9a2dab72"
     }
   },
@@ -74,7 +74,7 @@
         "extraRun": [],
         "outputFilename": "tunaos-flounder-xfce-amd64.iso"
       },
-      "catalogVersion": "sha256:aa8049356310161f0de2a6260395f37e9e99a442c17ec7b5943505d3506d53fa",
+      "catalogVersion": "sha256:f88769b599fb07b72f17198a82e73e0ba938af59e1a76c659ddff6c8a9fa6503",
       "qualificationId": "sha256:87f6f220fd66e96c9282ab460bec7c252fb0d3a372c1f495d1986f2c19e88ad3"
     }
   },
@@ -114,7 +114,7 @@
         "extraRun": [],
         "outputFilename": "tunaos-albacore-gnome-hwe-amd64-v2.iso"
       },
-      "catalogVersion": "sha256:aa8049356310161f0de2a6260395f37e9e99a442c17ec7b5943505d3506d53fa"
+      "catalogVersion": "sha256:f88769b599fb07b72f17198a82e73e0ba938af59e1a76c659ddff6c8a9fa6503"
     }
   },
   {
@@ -152,7 +152,7 @@
         "extraRun": [],
         "outputFilename": "tunaos-albacore-kde-arm64.iso"
       },
-      "catalogVersion": "sha256:aa8049356310161f0de2a6260395f37e9e99a442c17ec7b5943505d3506d53fa"
+      "catalogVersion": "sha256:f88769b599fb07b72f17198a82e73e0ba938af59e1a76c659ddff6c8a9fa6503"
     }
   }
 ]

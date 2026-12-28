@@ -34,15 +34,76 @@ const legacyLoaderEntry = "title wootc installer\nlinux /EFI/wootc/deployer-vmli
 
 func TestDeployerMenus_GenericBuildIsUnchanged(t *testing.T) {
 	asBrandBuild(t, "wootc")
+	t.Setenv("WOOTC_E2E_DRIVE", "")
+	t.Setenv("WOOTC_E2E_FILESYSTEM", "")
 	label := bootMenuLabel(effectiveBrandingAt(t.TempDir()))
 	if label != "wootc" {
 		t.Fatalf("generic build menu label = %q, want wootc", label)
 	}
-	if got := deployerGrubMenu(label, "IMG", "HOST", " ARGS"); got != legacyDeployerGrubMenu {
-		t.Errorf("generic GRUB menu changed:\n%s", got)
+	grub, err := deployerGrubMenu(label, "IMG", "HOST", " ARGS")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got := deployerLoaderEntry(label, "IMG", "HOST", " ARGS"); got != legacyLoaderEntry {
-		t.Errorf("generic loader entry changed:\n%q", got)
+	if grub != legacyDeployerGrubMenu {
+		t.Errorf("generic GRUB menu changed:\n%s", grub)
+	}
+	entry, err := deployerLoaderEntry(label, "IMG", "HOST", " ARGS")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if entry != legacyLoaderEntry {
+		t.Errorf("generic loader entry changed:\n%q", entry)
+	}
+}
+
+func TestDeployerMenus_E2EFilesystemIntegration(t *testing.T) {
+	tests := []struct {
+		name       string
+		setE2E     func(*testing.T)
+		wantCounts map[string]int
+	}{
+		{
+			name: "default",
+			setE2E: func(t *testing.T) {
+				t.Setenv("WOOTC_E2E_DRIVE", "")
+				t.Setenv("WOOTC_E2E_FILESYSTEM", "")
+			},
+		},
+		{
+			name: "btrfs in E2E drive mode",
+			setE2E: func(t *testing.T) {
+				t.Setenv("WOOTC_E2E_DRIVE", "1")
+				t.Setenv("WOOTC_E2E_FILESYSTEM", "btrfs")
+			},
+			wantCounts: map[string]int{
+				"GRUB config":        2,
+				"systemd-boot entry": 1,
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.setE2E(t)
+
+			grub, err := deployerGrubMenu("wootc", "IMG", "HOST", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			entry, err := deployerLoaderEntry("wootc", "IMG", "HOST", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for name, content := range map[string]string{
+				"GRUB config":        grub,
+				"systemd-boot entry": entry,
+			} {
+				gotCount := strings.Count(content, "wootc.filesystem=btrfs")
+				if gotCount != tt.wantCounts[name] {
+					t.Errorf("%s contains %d btrfs options, want %d:\n%s", name, gotCount, tt.wantCounts[name], content)
+				}
+			}
+		})
 	}
 }
 
@@ -52,8 +113,14 @@ func TestDeployerMenus_BazziteBuildSaysBazzite(t *testing.T) {
 	if label != "Bazzite" {
 		t.Fatalf("bazzite menu label = %q, want Bazzite", label)
 	}
+	t.Setenv("WOOTC_E2E_DRIVE", "")
+	t.Setenv("WOOTC_E2E_FILESYSTEM", "")
+	grub, err := deployerGrubMenu(label, "ghcr.io/ublue-os/bazzite:stable", "pc", "")
+	if err != nil {
+		t.Fatal(err)
+	}
 	for name, menu := range map[string]string{
-		"ESP grub.cfg":     deployerGrubMenu(label, "ghcr.io/ublue-os/bazzite:stable", "pc", ""),
+		"ESP grub.cfg":     grub,
 		"grub.install.cfg": deployerInstallMenu(label, "ghcr.io/ublue-os/bazzite:stable", "pc"),
 	} {
 		for _, want := range []string{`menuentry "Install Bazzite (automatic)" {`, `menuentry "Install Bazzite (debug)" {`} {
@@ -65,7 +132,11 @@ func TestDeployerMenus_BazziteBuildSaysBazzite(t *testing.T) {
 			t.Errorf("%s still says Install wootc", name)
 		}
 	}
-	if entry := deployerLoaderEntry(label, "x", "y", ""); !strings.HasPrefix(entry, "title Bazzite installer\n") {
+	entry, err := deployerLoaderEntry(label, "x", "y", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(entry, "title Bazzite installer\n") {
 		t.Errorf("loader entry title = %q", strings.SplitN(entry, "\n", 2)[0])
 	}
 }
@@ -76,7 +147,12 @@ func TestDeployerMenus_BazziteBuildSaysBazzite(t *testing.T) {
 // cleanup match, boot by index, and boot the same deployer paths.
 func TestDeployerMenus_LookupsDoNotDependOnTheTitle(t *testing.T) {
 	asBrandBuild(t, "bazzite")
-	branded := deployerGrubMenu(bootMenuLabel(effectiveBrandingAt(t.TempDir())), "IMG", "HOST", " ARGS")
+	t.Setenv("WOOTC_E2E_DRIVE", "")
+	t.Setenv("WOOTC_E2E_FILESYSTEM", "")
+	branded, err := deployerGrubMenu(bootMenuLabel(effectiveBrandingAt(t.TempDir())), "IMG", "HOST", " ARGS")
+	if err != nil {
+		t.Fatal(err)
+	}
 	for name, menu := range map[string]string{"older install": legacyDeployerGrubMenu, "branded install": branded} {
 		if !strings.HasPrefix(menu, wootcGrubMarker) || !strings.Contains(menu, wootcGrubOwnership) {
 			t.Errorf("%s: menu lacks the %q ownership marker the ESP guards match", name, wootcGrubOwnership)

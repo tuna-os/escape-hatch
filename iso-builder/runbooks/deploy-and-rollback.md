@@ -22,7 +22,8 @@ runs it with your Cloudflare token.
 ## What the deploy gate does and does not prove
 
 `e2e` runs Playwright against `http://127.0.0.1:8931` — a local static server over
-`app/public/` — with the freshly built engine dropped in. It proves the committed
+`app/public/` that applies `app/public/_headers` (`e2e/serve.py`) — with the
+freshly built engine dropped in. It proves the committed
 source works when served locally, against the live relay and live GHCR.
 
 It proves nothing about production. A `wrangler deploy` that exits 0 means the
@@ -141,7 +142,7 @@ fires on a push to `main`, so a roll-forward carries the full `wasm` + `e2e` wai
 - Production is verified only once, at deploy time, by the `verify production`
   step. A failure there does not roll back by itself; a person must roll back.
 - No external monitoring polls `/healthz`, so relay downtime between deploys is
-  detected only by the weekly scheduled CI run (Mondays, 05:40 UTC) — and that
+  detected only by the weekly scheduled CI run (Mondays, 10:33 UTC) — and that
   run exercises the relay through a local copy of the app, so it would not catch
   a broken `iso.tunaos.org` at all.
 - The `deploy` job deploys the app before the relay. If the relay step fails,

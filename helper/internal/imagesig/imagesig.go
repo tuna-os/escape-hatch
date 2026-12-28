@@ -215,6 +215,15 @@ type SetupError struct{ Err error }
 func (e *SetupError) Error() string { return e.Err.Error() }
 func (e *SetupError) Unwrap() error { return e.Err }
 
+// MalformedError is signature data from the registry that cannot be read as
+// a signature. It says nothing about who signed the image, so a caller
+// reports it as a network fault, as a FetchError. It is not a FetchError
+// because it does not end the search: another signature can still pass.
+type MalformedError struct{ Err error }
+
+func (e *MalformedError) Error() string { return e.Err.Error() }
+func (e *MalformedError) Unwrap() error { return e.Err }
+
 // VerifyBundle checks one Sigstore bundle: it signs digest, and a run of
 // signer's branch made it. For a key signer it checks the bundle with the
 // key instead (see verifyKeyBundle).
@@ -229,14 +238,60 @@ func (c *Checker) VerifyBundle(raw []byte, digest string, signer Signer) error {
 	if err != nil {
 		return &FetchError{err}
 	}
-	var b bundle.Bundle
-	if err := b.UnmarshalJSON(raw); err != nil {
-		return fmt.Errorf("signature bundle: %w", err)
-	}
-	if err := c.verifyKeyless(&b, verify.WithArtifactDigest("sha256", sum), signer, c.options()); err != nil {
+	b, err := parseBundle(raw)
+	if err != nil {
 		return err
 	}
-	return checkPredicate(&b)
+	if err := c.verifyKeyless(b, verify.WithArtifactDigest("sha256", sum), signer, c.options()); err != nil {
+		return err
+	}
+	return checkPredicate(b)
+}
+
+// parseBundle reads a Sigstore bundle. An error is a MalformedError.
+func parseBundle(raw []byte) (*bundle.Bundle, error) {
+	var b bundle.Bundle
+	if err := b.UnmarshalJSON(raw); err != nil {
+		return nil, &MalformedError{fmt.Errorf("signature bundle: %w", err)}
+	}
+	if err := checkReadable(&b); err != nil {
+		return nil, err
+	}
+	return &b, nil
+}
+
+// checkReadable refuses a bundle whose certificate, signature or signed
+// statement cannot be read, which the verifier would report like a signature
+// that does not pass.
+func checkReadable(b *bundle.Bundle) error {
+	if _, err := b.VerificationContent(); err != nil {
+		return &MalformedError{fmt.Errorf("signature bundle: %w", err)}
+	}
+	sc, err := b.SignatureContent()
+	if err != nil {
+		return &MalformedError{fmt.Errorf("signature bundle: %w", err)}
+	}
+	if len(sc.Signature()) == 0 {
+		return &MalformedError{errors.New("signature bundle: the signature is empty")}
+	}
+	if m := sc.MessageSignatureContent(); m != nil && len(m.Digest()) == 0 {
+		return &MalformedError{errors.New("signature bundle: the message has no digest")}
+	}
+	if b.GetDsseEnvelope() == nil {
+		return nil
+	}
+	env, err := b.Envelope()
+	if err != nil {
+		return &MalformedError{fmt.Errorf("signature bundle: %w", err)}
+	}
+	st, err := env.Statement()
+	if err != nil {
+		return &MalformedError{fmt.Errorf("signed statement: %w", err)}
+	}
+	if st.GetPredicateType() == "" {
+		return &MalformedError{errors.New("signed statement: it has no predicate type")}
+	}
+	return nil
 }
 
 // verifyKeyless checks a keyless signature against the trust root with
@@ -302,24 +357,39 @@ func checkPredicate(b *bundle.Bundle) error {
 // A keyless signature is read from the Sigstore bundles first, then from the
 // classic sha256-<hex>.sig tag (tuna-os/escape-hatch#254), which is read
 // only when no bundle passes. Both are held to the same certificate rules.
+//
+// Signature data that cannot be read does not end the search. When nothing
+// passes, the error is then a MalformedError and never ErrNoSignature.
 func (c *Checker) Verify(ctx context.Context, cl *registry.Client, host, repo, digest string, signer Signer) error {
-	bundles, err := FetchBundles(ctx, cl, repo, digest)
+	bundles, malformed, err := FetchBundles(ctx, cl, repo, digest)
 	if err != nil {
 		return err
 	}
+	var errs []error
+	if malformed != nil {
+		errs = append(errs, malformed)
+	}
 	var classic []ClassicSignature
+	fetchClassic := func() error {
+		if classic, malformed, err = FetchClassic(ctx, cl, repo, digest); err != nil {
+			return err
+		}
+		if malformed != nil {
+			errs = append(errs, malformed)
+		}
+		if len(bundles) == 0 && len(classic) == 0 && len(errs) == 0 {
+			return ErrNoSignature
+		}
+		return nil
+	}
 	if signer.Key != nil {
 		if signer.Key.public == nil {
 			return &SetupError{errors.New("the signing key was not loaded")}
 		}
-		if classic, err = FetchClassic(ctx, cl, repo, digest); err != nil {
+		if err := fetchClassic(); err != nil {
 			return err
 		}
-		if len(bundles) == 0 && len(classic) == 0 {
-			return ErrNoSignature
-		}
 	}
-	var errs []error
 	// try reports whether err ends the search: a pass, or a fault that is
 	// not a statement about the signer.
 	try := func(err error) bool {
@@ -347,11 +417,8 @@ func (c *Checker) Verify(ctx context.Context, cl *registry.Client, host, repo, d
 		}
 	}
 	if signer.Key == nil {
-		if classic, err = FetchClassic(ctx, cl, repo, digest); err != nil {
+		if err := fetchClassic(); err != nil {
 			return err
-		}
-		if len(bundles) == 0 && len(classic) == 0 {
-			return ErrNoSignature
 		}
 		for _, sig := range classic {
 			if err := c.VerifyClassic(sig, digest, host+"/"+repo, signer); try(err) {
@@ -366,9 +433,13 @@ func (c *Checker) Verify(ctx context.Context, cl *registry.Client, host, repo, d
 // repo@digest: through the referrers API, or the fallback tag sha256-<hex>
 // that cosign writes where the registry has no referrers API (ghcr.io).
 // Manifests and blobs are checked against their digests.
-func FetchBundles(ctx context.Context, cl *registry.Client, repo, digest string) ([][]byte, error) {
+//
+// malformed is the first referrer or bundle that differs from its digest or
+// cannot be read, or nil. It is apart from the bundles, so that it does not
+// use up maxCandidates and hide a good signature.
+func FetchBundles(ctx context.Context, cl *registry.Client, repo, digest string) (bundles [][]byte, malformed *MalformedError, err error) {
 	if _, err := digestBytes(digest); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	const index = "application/vnd.oci.image.index.v1+json"
 	raw, err := getSmall(ctx, cl, repo, "referrers/"+digest, index)
@@ -376,10 +447,10 @@ func FetchBundles(ctx context.Context, cl *registry.Client, repo, digest string)
 		raw, err = getSmall(ctx, cl, repo, "manifests/"+strings.Replace(digest, ":", "-", 1), index)
 	}
 	if registry.IsNotFound(err) {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if err != nil {
-		return nil, &FetchError{fmt.Errorf("referrers of %s: %w", digest, err)}
+		return nil, nil, RegistryFault("referrers of", digest, err)
 	}
 	var idx struct {
 		Manifests []registry.Descriptor `json:"manifests"`
@@ -387,25 +458,27 @@ func FetchBundles(ctx context.Context, cl *registry.Client, repo, digest string)
 	if err := json.Unmarshal(raw, &idx); err != nil {
 		// The registry sent something that is not a referrers index: a
 		// fault in what it served, never a statement about the signer.
-		return nil, &FetchError{fmt.Errorf("referrers of %s: %w", digest, err)}
+		return nil, nil, &FetchError{fmt.Errorf("referrers of %s: %w", digest, err)}
 	}
-	var out [][]byte
 	for _, d := range idx.Manifests {
-		if len(out) >= maxCandidates {
+		if len(bundles) >= maxCandidates {
 			break
 		}
-		// A referrer or bundle that does not match its digest is skipped:
-		// it can prove nothing. Any other failure is reported, so that a
-		// network fault is never mistaken for a missing signature.
+		// A referrer or bundle that does not match its digest can prove
+		// nothing, but the image is not unsigned. Any other failure ends
+		// the search, so that a network fault is never mistaken for a
+		// missing signature.
 		raw, err := byDigest(ctx, cl, repo, "manifests/", d.Digest, "application/vnd.oci.image.manifest.v1+json")
 		if errors.Is(err, errDigestMismatch) {
+			malformed = firstMalformed(malformed, "referrer", d.Digest, err)
 			continue
 		}
 		if err != nil {
-			return nil, &FetchError{fmt.Errorf("referrer %s: %w", d.Digest, err)}
+			return nil, nil, RegistryFault("referrer", d.Digest, err)
 		}
 		var m registry.Manifest
-		if json.Unmarshal(raw, &m) != nil {
+		if err := json.Unmarshal(raw, &m); err != nil {
+			malformed = firstMalformed(malformed, "referrer", d.Digest, err)
 			continue
 		}
 		for _, l := range m.Layers {
@@ -414,17 +487,40 @@ func FetchBundles(ctx context.Context, cl *registry.Client, repo, digest string)
 			}
 			b, err := byDigest(ctx, cl, repo, "blobs/", l.Digest, "*/*")
 			if errors.Is(err, errDigestMismatch) {
+				malformed = firstMalformed(malformed, "signature bundle", l.Digest, err)
 				continue
 			}
 			if err != nil {
-				return nil, &FetchError{fmt.Errorf("signature bundle %s: %w", l.Digest, err)}
+				return nil, nil, RegistryFault("signature bundle", l.Digest, err)
 			}
-			if isSignatureBundle(b) {
-				out = append(out, b)
+			if !isSignatureBundle(b) {
+				continue
 			}
+			if _, err := parseBundle(b); err != nil {
+				malformed = firstMalformed(malformed, "signature bundle", l.Digest, err)
+				continue
+			}
+			bundles = append(bundles, b)
 		}
 	}
-	return out, nil
+	return bundles, malformed, nil
+}
+
+// firstMalformed keeps the first piece of malformed signature data: one is
+// enough to tell the cause, and a registry can list any number.
+func firstMalformed(first *MalformedError, what, digest string, err error) *MalformedError {
+	if first != nil {
+		return first
+	}
+	return &MalformedError{fmt.Errorf("%s %s: %w", what, digest, err)}
+}
+
+// RegistryFault is a failure to read what a digest names: a manifest that the
+// request or an index pins, or the signatures of one. It hides the HTTP
+// status: a 404 or 403 here is a fault of the registry and does not say that
+// the image was not found. Only the manifest that the user named can say that.
+func RegistryFault(what, digest string, err error) *FetchError {
+	return &FetchError{fmt.Errorf("%s %s: %v", what, digest, err)}
 }
 
 func getSmall(ctx context.Context, cl *registry.Client, repo, path, accept string) ([]byte, error) {
@@ -461,33 +557,36 @@ func byDigest(ctx context.Context, cl *registry.Client, repo, kind, digest, acce
 }
 
 // isSignatureBundle reports, without verifying, whether raw is a message
-// signature or a DSSE envelope with the cosign signature predicate.
+// signature or a DSSE envelope with the cosign signature predicate. Only a
+// bundle that names another predicate, such as an SBOM attestation, is not
+// one: a malformed bundle counts, so that it is reported (parseBundle) and
+// the image does not pass for unsigned.
 func isSignatureBundle(raw []byte) bool {
 	var top map[string]json.RawMessage
 	if json.Unmarshal(raw, &top) != nil {
-		return false
-	}
-	if _, ok := top["messageSignature"]; ok {
 		return true
 	}
 	envRaw, ok := top["dsseEnvelope"]
 	if !ok {
-		return false
+		return true
 	}
 	var env struct {
 		Payload string `json:"payload"`
 	}
 	if json.Unmarshal(envRaw, &env) != nil {
-		return false
+		return true
 	}
 	payload, err := base64.StdEncoding.DecodeString(env.Payload)
 	if err != nil {
-		return false
+		return true
 	}
 	var st struct {
 		PredicateType string `json:"predicateType"`
 	}
-	return json.Unmarshal(payload, &st) == nil && st.PredicateType == SignPredicateType
+	if json.Unmarshal(payload, &st) != nil {
+		return true
+	}
+	return st.PredicateType == "" || st.PredicateType == SignPredicateType
 }
 
 func digestBytes(d string) ([]byte, error) {

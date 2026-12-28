@@ -63,6 +63,14 @@ public class NativeConfigurationSnapshot
     public List<NativeConfigurationStorage> Storage { get; set; } = new();
 
     /// <summary>
+    /// StorageBlockedReason says in plain words why the install cannot use any
+    /// drive (storageBlockFor); "" when a drive can be chosen. Storage can still
+    /// list a drive: the BitLocker gate refuses each one.
+    /// </summary>
+    [JsonPropertyName("storageBlockedReason")]
+    public string StorageBlockedReason { get; set; } = string.Empty;
+
+    /// <summary>
     /// DetectedApps are the Windows programs with a Flathub counterpart
     /// (app-flatpaks.json), one per Flatpak. The engine fills it on Windows
     /// after the storage observation; it is never null on the wire.
@@ -361,6 +369,14 @@ public class SupportPolicy
     /// </summary>
     [JsonPropertyName("replaceWindowsOffered")]
     public bool ReplaceWindowsOffered { get; set; }
+
+    /// <summary>
+    /// ReplaceWindowsComposefs allows "Replace Windows" for a composefs
+    /// image (Bluefin Dakota, #232). Only E2E drive mode sets it until an
+    /// E2E run proves the case. The shell hides the choice by it (#323).
+    /// </summary>
+    [JsonPropertyName("replaceWindowsComposefs")]
+    public bool ReplaceWindowsComposefs { get; set; }
 
     /// <summary>
     /// one-liner for the UI
@@ -899,14 +915,20 @@ public class InstallConfig
     public string? FaultInject { get; set; }
 
     /// <summary>
-    /// SignedBy names the GitHub repository (owner/name) whose main branch
-    /// must have signed ImageRef, for a custom image (#212). Empty installs
-    /// as before. When set, the engine checks the signature with the bundled
-    /// helper before any change to the PC, downloads only the digest that it
-    /// checked, and the deployer installs only that download.
+    /// SignedBy names the GitHub repository (owner/name[@branch]) whose
+    /// keyless signature must cover ImageRef. SignedByKey and KeySHA256 name
+    /// a repository key file and its pinned hash instead. At most one signer
+    /// form may be set; the engine verifies it before changing the PC, then
+    /// downloads only the verified digest.
     /// </summary>
     [JsonPropertyName("signedBy")]
     public string? SignedBy { get; set; }
+
+    [JsonPropertyName("signedByKey")]
+    public string? SignedByKey { get; set; }
+
+    [JsonPropertyName("keySha256")]
+    public string? KeySha256 { get; set; }
 }
 
 /// <summary>
@@ -952,6 +974,14 @@ public class ProgressEvent
     /// </summary>
     [JsonPropertyName("warnings")]
     public List<string>? Warnings { get; set; }
+
+    /// <summary>
+    /// HostChanges names what the install just changed, or began to change,
+    /// outside the installation folder (a HostChange value). The view keeps
+    /// every one, so a failed install says what it really changed.
+    /// </summary>
+    [JsonPropertyName("hostChanges")]
+    public List<string>? HostChanges { get; set; }
 }
 
 public class StepDefinition
@@ -1175,6 +1205,13 @@ public class NativeMaintenancePlan
 
     [JsonPropertyName("removePartition")]
     public bool RemovePartition { get; set; }
+
+    /// <summary>
+    /// RemoveLinux deletes the Linux that moved into the "Replace Windows"
+    /// space (stage 3). It needs RemovePartition, which gives that space back.
+    /// </summary>
+    [JsonPropertyName("removeLinux")]
+    public bool RemoveLinux { get; set; }
 }
 
 /// <summary>
@@ -1203,6 +1240,9 @@ public class NativeMaintenanceGrant
 
     [JsonPropertyName("removePartition")]
     public bool RemovePartition { get; set; }
+
+    [JsonPropertyName("removeLinux")]
+    public bool RemoveLinux { get; set; }
 
     [JsonPropertyName("diskPath")]
     public string DiskPath { get; set; } = string.Empty;
@@ -1813,10 +1853,16 @@ public class BundleInfo
     public string? Source { get; set; }
 
     /// <summary>
-    /// SignedBy is the GitHub repository whose signature on Digest the app
-    /// checked, for a custom image (#212). The deployer installs such an
-    /// image only from this bundle, never from the network.
+    /// These fields retain the full custom-image signer checked for Digest
+    /// (#212, #236). The deployer installs such an image only from this
+    /// bundle, never from the network.
     /// </summary>
     [JsonPropertyName("signedBy")]
     public string? SignedBy { get; set; }
+
+    [JsonPropertyName("signedByKey")]
+    public string? SignedByKey { get; set; }
+
+    [JsonPropertyName("keySha256")]
+    public string? KeySha256 { get; set; }
 }

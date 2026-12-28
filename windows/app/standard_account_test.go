@@ -1,8 +1,6 @@
 package main
 
 import (
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -121,62 +119,6 @@ func TestTheLogonStatusRefusesAnythingButAnAccountSID(t *testing.T) {
 func TestAnAdministratorsOwnInstallWritesNoLogonStatus(t *testing.T) {
 	if _, ok := logonStatusFor(ArmedState{ShellPath: `C:\app\Wootc.Shell.exe`}, RecoveryVerdict{Verdict: VerdictDeployed, CanContinue: true}, time.Now()); ok {
 		t.Fatal("an install without a person wrote a logon status")
-	}
-}
-
-// The status a standard account reads takes the same logon decision as the
-// administrator's elevated task: the app opens only for this start's
-// Continue, and only when it is still the recorded app.
-func TestAStandardAccountOpensTheAppFromItsLogonStatus(t *testing.T) {
-	shell := filepath.Join(t.TempDir(), logonShellName)
-	if err := os.WriteFile(shell, []byte("app"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	h, err := hashFile(shell)
-	if err != nil {
-		t.Fatal(err)
-	}
-	boot := time.Date(2026, 12, 17, 9, 0, 0, 0, time.UTC)
-	armed := ArmedState{ShellPath: shell, ShellHash: h, PersonSID: testPersonSID, ExeHash: "secret-free"}
-	run := func(verdict RecoveryVerdict, written time.Time, mutate func(*LogonStatus)) ([]string, error) {
-		status, ok := logonStatusFor(armed, verdict, written)
-		if !ok {
-			t.Fatal("no status for a standard-account install")
-		}
-		if mutate != nil {
-			mutate(&status)
-		}
-		var opened []string
-		clock := boot.Add(30 * time.Second)
-		read := func() (ArmedState, RecoveryVerdict, time.Time, error) { return logonInputsFromStatus(status) }
-		_, err := openAppForFirstBoot(logonEnv{
-			readArmed:   func() (ArmedState, error) { a, _, _, err := read(); return a, err },
-			readVerdict: func() (RecoveryVerdict, time.Time, error) { _, v, w, err := read(); return v, w, err },
-			bootTime:    boot,
-			now:         func() time.Time { return clock },
-			sleep:       func(d time.Duration) { clock = clock.Add(d) },
-			hash:        hashFile,
-			running:     func(string) bool { return false },
-			open:        func(path string) (uint32, error) { opened = append(opened, path); return 7, nil },
-			record:      func(LogonOpenRecord) error { return nil },
-		})
-		return opened, err
-	}
-	continueVerdict := RecoveryVerdict{Verdict: VerdictDeployed, CanContinue: true}
-	if opened, err := run(continueVerdict, boot.Add(10*time.Second), nil); err != nil || len(opened) != 1 || opened[0] != shell {
-		t.Fatalf("Continue offered: opened %v, err %v", opened, err)
-	}
-	if opened, _ := run(RecoveryVerdict{Verdict: VerdictDeployed}, boot.Add(10*time.Second), nil); len(opened) != 0 {
-		t.Fatalf("no Continue: opened %v", opened)
-	}
-	if opened, _ := run(continueVerdict, boot.Add(-time.Hour), nil); len(opened) != 0 {
-		t.Fatalf("an earlier start's status opened %v", opened)
-	}
-	if opened, err := run(continueVerdict, boot.Add(10*time.Second), func(s *LogonStatus) { s.ShellHash = strings.Repeat("0", 64) }); err == nil || len(opened) != 0 {
-		t.Fatalf("a changed app opened %v, err %v", opened, err)
-	}
-	if opened, err := run(continueVerdict, boot.Add(10*time.Second), func(s *LogonStatus) { s.SchemaVersion = 2 }); err == nil || len(opened) != 0 {
-		t.Fatalf("an unknown schema opened %v, err %v", opened, err)
 	}
 }
 

@@ -88,7 +88,7 @@ jobs:
           go-version-file: windows/app/go.mod
           cache: false
       # The same publish the branded preview packages: shell first, then
-      # the engine beside it, then the media helper and its image engine.
+      # the engine beside it, then the media helper and its two engines.
       # build-msix.ps1 consumes the result exactly as build-msi.ps1 does.
       - name: Publish the tunaos shell
         working-directory: windows/shell
@@ -116,6 +116,8 @@ jobs:
             Remove-Item env:GOOS, env:GOARCH
             go run ./cmd/build-engine -goos windows -goarch amd64 -o "$out/tunaos-media-engine.exe"
             if ($LASTEXITCODE -ne 0) { throw 'Media image engine build refused' }
+            go run ./cmd/build-engine -goos windows -goarch amd64 -pkg ./cmd/tacklebox -o "$out/tunaos-media-write-medium.exe"
+            if ($LASTEXITCODE -ne 0) { throw 'Installer-image fetcher build refused' }
           } finally { Pop-Location }
       - name: Write the native package manifest
         shell: pwsh

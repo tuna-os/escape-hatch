@@ -16,8 +16,8 @@
 # native GUI cell's native_summary_capture.
 #
 # Needs SCRIPT_DIR, NATIVE_PACKAGE_DIR, NATIVE_SETUP_ASSET, NATIVE_SETUP_BRAND,
-# FIRSTBOOT_RECORD_FILE, fail, qga_windows_probe, qga_restart_windows,
-# qga_wait_windows, gui_prepare_account (gui-session.sh),
+# FIRSTBOOT_RECORD_FILE, fail, qga_restart_windows, qga_wait_windows,
+# gui_prepare_account (gui-session.sh),
 # native_summary_capture (native-proof.sh) and gui-native.sh.
 
 # Before any VM work: the staged setup must carry this run's native package,
@@ -46,7 +46,7 @@ oem_native_package_identity() {
 # After the Phase-2 return to Windows: the installed Wootc.Shell.exe must
 # render this boot's kernel, source image, bridge counts and boot ID.
 verify_oem_native_summary() {
-    qga_windows_probe || { fail "Control-panel proof requires positive Windows identity"; return 1; }
+    qga_wait_windows 120 || { fail "Control-panel proof requires positive Windows identity"; return 1; }
     if [ -z "${NATIVE_SETUP_ASSET:-}" ] || [ "${NATIVE_BUNDLE_PARENT:-}" != "wootc Native" ]; then
         fail "Control-panel proof: this OEM run installed no native setup package (WOOTC_E2E_SETUP_EXE), so it has no control panel to observe; wootc.exe is the headless engine since #817"
         return 1

@@ -512,7 +512,9 @@ def test_karnataka_strict_cell_builds_and_uploads_on_hosted_and_only_tests_on_gp
     assert by_id['iso-artifact-upload']['with']['name'] == 'iso-${{ matrix.edition.slug }}-run${{ github.run_id }}-a${{ github.run_attempt }}'
     assert names['upload browser evidence (survives guest failure)']['with']['name'] == \
         'browser-evidence-${{ matrix.edition.slug }}-run${{ github.run_id }}-a${{ github.run_attempt }}'
-    assert build['steps'][-1]['name'].startswith('cleanup')
+    # Only the failure() report may follow cleanup (tuna-os/iso-builder#447).
+    assert build['steps'][-1]['name'] == 'report failure summary'
+    assert build['steps'][-2]['name'].startswith('cleanup')
 
     assert 'full-gpu-build' in full['needs']
     assert "needs.full-gpu-build.result == 'success' || needs.full-gpu-build.result == 'skipped'" in full['if']
@@ -538,3 +540,19 @@ def test_kvm_udev_rule_is_skipped_when_kvm_is_already_accessible():
     text = (ROOT / 'justfile').read_text()
     assert text.count('if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then') == 2
     assert text.count('sudo udevadm control --reload-rules') == 2
+
+
+def test_vncdotool_is_installed_by_hash():
+    """full-strict-inputs runs beside write tokens, and no pull request reaches its GPU block (#118)."""
+    recipe = re.search(r'(?m)^full-strict-inputs:\n((?:[ \t]+.*\n|\n)+)', (ROOT / 'justfile').read_text())[1]
+    installs = [line.split() for line in recipe.splitlines() if re.search(r'\bpip install\b', line)]
+    assert len(installs) == 1
+    assert '--require-hashes' in installs[0]
+    requirements = installs[0][installs[0].index('-r') + 1]
+    assert requirements == 'scripts/requirements-vncdotool.txt'
+
+    text = re.sub(r'(?m)^\s*#.*\n', '', (ROOT / requirements).read_text()).replace('\\\n', ' ')
+    pins = text.splitlines()
+    assert any(pin.startswith('vncdotool==') for pin in pins)
+    for pin in pins:
+        assert re.match(r'[\w.-]+==[\w.!+]+(?: ; [^#]*?)?(?:\s+--hash=sha256:[0-9a-f]{64})+\s*$', pin), pin

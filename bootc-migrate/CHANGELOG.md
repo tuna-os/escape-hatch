@@ -36,6 +36,61 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
   by anyone but the tuna-os build workflow. Set `BOOTC_MIGRATE_ALLOW_UNSIGNED=1`
   to migrate to a third-party image. Port of the check in
   projectbluefin/media-writer#421 (Upstream-PR: projectbluefin/media-writer#421).
+- The signature check also reads Sigstore bundles, the format that cosign 3
+  writes. The TunaOS images carry only bundles, so the check refused every one
+  of them. It also accepts the workflow that signs Dakota, and the one that
+  signs Ohio, each for its own repository only.
+- The first-boot repair of container labels works on a user's podman storage
+  with the file access of the user who owns it, not as root. Before, a user
+  could put a symbolic link in that storage and make the repair change a file
+  that only root can write. The repair also no longer follows a link at the
+  name of its temporary file (Upstream-PR: projectbluefin/media-writer#535).
+
+### Changed
+
+- The image list uses the names that upstream uses. `dakota:stable` is now
+  "Bluefin", `dakota-nvidia:stable` is "Bluefin NVIDIA" and the Fedora-based
+  `bluefin:stable` is "Bluefin Classic". The image references are the same.
+  The messages and the guides use these names too.
+
+### Added
+
+- `scan --json` carries the verdict (`compatible`, `issues`) and what the move
+  changes on this host: `base_change` (a run asks for `--accept-cross-base`)
+  and `desktop_change` (`--de-migrate` has something to do). The table shows a
+  `Desktop change:` line.
+- `scan` prints its progress on stderr as `[scan] 42%`.
+
+### Fixed (rollback)
+
+- `rollback` reads the number of the boot entry that it creates when the old
+  one is gone. It took `0000`, which could be any other entry, and so could put
+  the wrong system first.
+
+### Fixed (scan)
+
+- `scan` fetches up to six layers at a time and no longer forces each unpacked
+  layer to the disk. A scan reads the whole image, and a 3.9 GB image took more
+  than ten minutes.
+- `--de-migrate` finds the desktop of the target in the same pass. It read the
+  whole image a second time.
+- A `scan` or a `--dry-run` that a signal stops removes its files from
+  `/var/tmp`, and its downloads end. It left up to 2 GB there each time.
+- A failed layer download is tried three times, and a connection that sends
+  nothing for a minute counts as failed.
+### Fixed (composefs to ostree)
+- A system account that only the target has now belongs to a group that
+  exists. The source's groups keep their ids in the /etc merge, so the
+  account's group id could name no group, or another one. Dakota to Utah left
+  `adm` in group 4, which did not exist.
+
+### Fixed (re-base within one OS lineage, #531)
+- `bootc-rebase` adds the system accounts that only the target image has to
+  the new deployment's `/etc`. `bootc switch` keeps a changed `/etc/passwd` and
+  `/etc/group` whole, so an account that the target ships only there was lost.
+  Albacore XFCE to GNOME lost `libstoragemgmt`, and its service failed. The
+  existing accounts keep their ids, and the running system's `/etc` does not
+  change.
 
 ### Fixed (composefs store on btrfs, #167)
 - On btrfs without LUKS the kernel also reported fs-verity failures
@@ -49,6 +104,31 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
 - The Phase 3 check now drops each object's cached pages before it reads
   the object, and it fails when the kernel logged any fs-verity failure
   since the migration started. Both happen before the boot path changes.
+
+### Added (Ohio NVIDIA, #336)
+- The catalog lists Ohio NVIDIA (`ghcr.io/tuna-os/ohio-nvidia:stable`) as
+  unavailable until its first `:stable` tag. A host that has an NVIDIA card or
+  runs an NVIDIA image sees it before Ohio, and the Ohio row says that it has
+  no NVIDIA driver. With a card older than RTX 20 and GTX 16, the Ohio NVIDIA
+  row says that it needs a newer one.
+
+### Fixed (disk unlock keys, #504)
+- The first-boot unit and `rollback` remove the temporary TPM2 key slot of the
+  migration only when the LUKS metadata proves that the recorded slot is still
+  that one: a TPM2 token names it, with no PCRs, no PIN, no signed PCR policy
+  and no pcrlock policy. Before, the unit wiped the recorded slot number
+  without a check, so it could remove a key that the owner had put there
+  since. The source's PCR 7 slot and passphrases stay.
+- `rollback` now removes a temporary slot that the first-boot unit left.
+  Before, the slot stayed on the disk and unlocked it for any boot chain.
+  Upstream-PR: projectbluefin/media-writer#519.
+
+### Fixed (Secure Boot key screen, #503)
+- After a missed MokManager screen, the unit in the old system took the
+  "MokNew is empty" message of older mokutil versions for a queued key, so it
+  did not queue the key again and the screen did not come back. It now
+  ignores that message.
+  Upstream-PR: projectbluefin/media-writer#518.
 
 ### Changed (Secure Boot key screen, #167 C2)
 - With Secure Boot on, the end of the migration and the TUI's last screen
@@ -78,9 +158,17 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
   when mokutil is missing.
 - `rollback` no longer takes the target's own shim entry for the way back
   to the OSTree system.
+- `rollback` tells the user when the target's key is still in the MOK list,
+  which keeps shim trusting software signed with it, and gives the
+  `mokutil --delete` command that removes it at the next start. It does not
+  remove the key itself.
 - The Secure Boot preflight now reads the firmware `db`. It looked for it
   under the global variable GUID, where firmware never puts it, so it
   reported "UEFI db unreadable" and checked no loader's signer.
+
+### Fixed (terminal wizard)
+- The wizard shows why a move failed. Long log lines wrapped and pushed the
+  last line, the reason, below the panel.
 
 ### Fixed (containers after the migration, #167 D6)
 - On a target with SELinux disabled, such as Dakota, the first-boot repair
@@ -90,6 +178,9 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
   repair class is `container-labels`. It changes podman's `db.sql`, and
   containers/storage's `containers.json` and `layers.json`, for the system
   storage and each user's storage. A BoltDB podman database is reported, not changed.
+- The first-boot repair no longer fails when a user's container storage is a
+  link to a folder of another owner. It leaves that folder alone and names
+  the link in the log.
 
 ### Fixed (btrfs on LUKS, #167 B3/B4)
 - On btrfs on dm-crypt (LUKS), the composefs store lives in an ext4
@@ -124,12 +215,25 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
   and exits with success. Before, a second run after the migration ended
   with "no staged deployment found after bootc switch".
 
+### Fixed (preinstalled apps)
+- The Flatpak apps that the old system preinstalled stay after every move.
+  Only a move to another distribution family kept them. After Dakota to
+  Bluefin, the first start removed Firefox and 27 other apps.
+
 ### Fixed (legacy BIOS, #167 C3)
 - The OSTree to composefs migration refuses a computer that starts with
   legacy BIOS, before it changes anything. Before, it added a composefs
   entry to the source's GRUB, which a composefs target such as Dakota never
   updates, because it ships no GRUB. `--force` keeps the old behaviour. The
   OSTree re-base (`bootc-rebase`) is not affected.
+
+### Fixed (composefs to composefs)
+- A mount could be missing after a move, a different one at each start. The
+  first-boot unit started after the mounts and before a service that the
+  mounts wait for, so systemd dropped a job to break the loop. After Dakota to
+  Ohio that was `/root`. A system that an older version moved keeps the loop.
+  To remove it, run
+  `sudo systemctl disable bootc-migrate-cross-family-firstboot.service`.
 
 ### Fixed (TUI targets, #167 A6)
 - The catalog's Bluefin and Bluefin LTS targets are the images that users

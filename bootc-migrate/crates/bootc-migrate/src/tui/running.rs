@@ -69,7 +69,7 @@ fn render_phase_list(f: &mut ratatui::Frame, app: &App, area: Rect) {
             )
         } else {
             Span::styled(
-                " ✗ Failed ",
+                " ✗ Failed — press Enter ",
                 Style::default().fg(DANGER).add_modifier(Modifier::BOLD),
             )
         }
@@ -88,6 +88,39 @@ fn render_phase_list(f: &mut ratatui::Frame, app: &App, area: Rect) {
         height: 1,
     };
     f.render_widget(Paragraph::new(Line::from(footer_text)), footer_area);
+}
+
+/// The first log line to draw so that the last one ends inside `height` rows.
+fn tail_start(lines: &[LogLine], width: usize, height: usize) -> usize {
+    let mut rows = 0;
+    for (i, line) in lines.iter().enumerate().rev() {
+        rows += wrapped_rows(&line.text, width);
+        if rows > height {
+            // A last line taller than the panel still shows from its start.
+            return (i + 1).min(lines.len() - 1);
+        }
+    }
+    0
+}
+
+/// How many rows `text` takes when it wraps at word ends in `width` columns.
+fn wrapped_rows(text: &str, width: usize) -> usize {
+    let width = width.max(1);
+    let (mut rows, mut column) = (1, 0);
+    for word in text.split_inclusive(' ') {
+        let shown = word.trim_end().chars().count();
+        if column > 0 && column + shown > width {
+            rows += 1;
+            column = 0;
+        }
+        rows += shown.saturating_sub(1) / width;
+        column = if shown > width {
+            shown % width
+        } else {
+            column + word.chars().count()
+        };
+    }
+    rows
 }
 
 fn render_log_panel(f: &mut ratatui::Frame, app: &mut App, area: Rect) {
@@ -111,10 +144,12 @@ fn render_log_panel(f: &mut ratatui::Frame, app: &mut App, area: Rect) {
         app.log_scroll = total - 1;
     }
 
-    let start = if total > visible_height {
-        app.log_scroll.min(total - visible_height)
+    let start = if app.log_scroll + 1 >= total {
+        // Following the end: long lines wrap, so fewer of them fit, and the
+        // last one is the reason when the move failed.
+        tail_start(&app.log_lines, inner.width as usize, visible_height)
     } else {
-        0
+        app.log_scroll.min(total.saturating_sub(visible_height))
     };
     let end = (start + visible_height).min(total);
 

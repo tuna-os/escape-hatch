@@ -22,5 +22,7 @@
     <None Include="../../tests/unit/fixtures/native-gallery/*.json" LinkBase="Fixtures/native-gallery" CopyToOutputDirectory="PreserveNewest" />
     <!-- Recorded engine event streams from app/native_install_progress_test.go. -->
     <None Include="../../tests/unit/fixtures/install-progress/*.ndjson" LinkBase="Fixtures/install-progress" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The case table for links, shared with linux/tests/test_launch.py and the macOS LaunchLinkTests. -->
+    <None Include="../../../helper/testdata/launch-links.json" LinkBase="Fixtures/launch-links" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

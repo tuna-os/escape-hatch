@@ -40,6 +40,45 @@
 # for that kernel) loaded ahead of the entry's own initrd. GRUB concatenates
 # the two exactly as the overlay used to be prepended to one file.
 #
+# So the image's own modules (its NVIDIA driver) may not load (#717). When
+# Secure Boot is off, a sync of the Phase 2 system adds one more entry, "(own
+# kernel, experimental)": the default deployment with its own kernel, copied
+# to EFI/wootc. It gives way to the normal entries: whatever goes wrong with
+# it, only this entry is left out. There is no such entry with Secure Boot on
+# or unknown, and none for the native system. Run 51674103839 booted it as a
+# selected, non-default entry. It has not been run on an NVIDIA PC.
+#
+# That entry is also the default, except after "Replace Windows" (the native
+# entry is) and on a pending move (entry 0). Run 51737720245 (main at 83745647)
+# passed with it as the default, by its logs; pictures were not looked at. The
+# fallback below is UNPROVEN (unit tests only, no VM run).
+# Fallback, in EFI/wootc/grubenv: the entry records wootc_own_try=<kernel
+# copy> before it loads the kernel. A sync on a boot of that very kernel
+# (/proc/cmdline) clears it, but not the sync at shutdown. While it is there
+# for the same kernel, the menu starts entry 0, the deployer kernel; an update
+# or a rollback to another kernel gets one new try. A grubenv that cannot be
+# created or that GRUB cannot write leaves entry 0 as the default, and so does Secure Boot turned
+# on after the sync (GRUB then has lockdown=y).
+# Limit: a "good boot" is only a boot-time sync that ran
+# (wootc-esp-sync.service). It runs early in userspace, before startup has
+# finished, and does not see the display. A hung service, a black screen or a
+# hung desktop after it: the user must select the normal entry at each start.
+#
+# Opt-in, off by default: the small startup stage of ADR 0007 (#715). Run
+# 51799757566 booted a first entry; updates and rollback are UNPROVEN.
+# A Phase 2 entry whose options carry wootc.stage1=1, on an ESP that has
+# EFI/wootc/stage1-initramfs.img, loads the deployer kernel and that image. The
+# overlay and the entry's initrds go to \wootc\stage on the Windows volume,
+# with their path, size and SHA-256 on the kernel command line
+# (payload/deployer/stage1-init.sh reads them). Native entries do not use the
+# stage. Only the test-only deployer argument wootc.stage1_sha256= sets the
+# switch and stages the image (payload/deployer/deploy.sh); nothing in the
+# product passes it. It is not offered to users. The early CPU microcode of the
+# entry's initrds goes to the ESP (EFI/wootc/bootc_composefs-ucode-<sha256>.img),
+# and GRUB loads it ahead of the stage image: implemented, UNPROVEN. No VM run
+# has used it, its size on a real image is not measured, and nothing shows that
+# the CPU applies it (ADR 0007, section 7).
+#
 #   wootc-cfs-boot adopt --esp DIR --boot DIR [--kargs ARGS] [--drop ARGS]
 #   wootc-cfs-boot sync --boot DIR --esp DIR [--install]
 #                       [--native-root FROM:TO [--booted phase2|native]
@@ -57,7 +96,11 @@
 #
 # --install (the deployer) claims and writes all three wootc grub.cfg paths;
 # without it only the ones that exist and carry the "# wootc" marker are
-# rewritten. WOOTC_ESP_OWN overrides where the ESP ownership helpers are.
+# rewritten. WOOTC_ESP_OWN overrides where the ESP ownership helpers are;
+# WOOTC_SECURE_BOOT_VAR overrides the SecureBoot EFI variable (tests).
+# WOOTC_HOST_DIR overrides where the Windows volume is mounted, WOOTC_CMDLINE
+# the kernel command line. WOOTC_ESP_AT_SHUTDOWN, set by
+# wootc-esp-sync-shutdown.service, keeps the record of an own-kernel try.
 
 set -Eeuo pipefail
 
@@ -71,6 +114,14 @@ TYPE1_DIR_PREFIX=bootc_composefs-
 # The wootc grub.cfg paths: the signed GRUB's prefix and its fallbacks, the
 # same three the deployer writes for every Phase-2 chain.
 GRUB_CONFIGS=(EFI/fedora/grub.cfg EFI/redhat/grub.cfg EFI/wootc/grub.cfg)
+STAGE_IMAGE=EFI/wootc/stage1-initramfs.img
+# The folder of the stage's files, from the root of the Windows volume.
+STAGE_PATH=/wootc/stage
+# x86 limits the kernel command line to 2047 characters. GRUB puts BOOT_IMAGE=
+# in front of the entry's words and expands the one-time variables of "Replace
+# Windows" after them (wootc.graduate= with two GUIDs is the longest, 89).
+CMDLINE_MAX=2047
+CMDLINE_EXTRA=96
 
 # entry_value FILE KEY — a BLS key's value (first occurrence), or nothing.
 entry_value() {
@@ -210,6 +261,157 @@ publish() {
     log "updated $rel"
 }
 
+# secure_boot_off — true only when the firmware says that Secure Boot is off.
+# A variable that is missing, unreadable or malformed is "not off".
+secure_boot_off() {
+    local var="${WOOTC_SECURE_BOOT_VAR:-/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c}" data
+    # efivarfs: 4 attribute bytes, then 1 data byte. Bash drops NUL bytes, so
+    # tr spells them: 0 for NUL, x for every other byte.
+    [[ -f "$var" && -r "$var" ]] || return 1
+    data=$(tail -c +5 "$var" 2>/dev/null | LC_ALL=C tr '\000\001-\377' '0[x*]') || return 1
+    [[ "$data" == 0 ]]
+}
+
+# drop_own_kernels — delete every own-kernel copy from the ESP; false when
+# there was none. The initrds (bootc_composefs-*-initrd) stay.
+drop_own_kernels() {
+    local copy dropped=1
+    for copy in "$ESP/EFI/wootc/$TYPE1_DIR_PREFIX"*-vmlinuz*; do
+        [[ -f "$copy" ]] || continue
+        rm -f "$copy" || continue
+        log "removed ${copy#"$ESP"/} to make room"
+        dropped=0
+    done
+    return "$dropped"
+}
+
+# publish_initrd SRC RELATIVE — publish, and if that fails, once more without
+# the own-kernel copies: the normal entries need the space first.
+publish_initrd() {
+    publish "$1" "$2" && return 0
+    drop_own_kernels || return 1
+    publish "$1" "$2"
+}
+
+# own_kernel_fits SRC RELATIVE — true when the ESP, with SRC on it, still has
+# 16 MiB free. A copy that is there already takes no more space, but the
+# reserve must be free all the same. No room is kept for a later initrd: the
+# initrds of this sync are on the ESP already, and publish_initrd drops the
+# own-kernel copies first when a later one does not fit. OWN_NEED_MIB (rounded
+# up) and OWN_FREE_MIB (rounded down) are for the warning.
+own_kernel_fits() {
+    local src="$1" rel="$2" need=$((16 * 1024 * 1024)) size free
+    OWN_NEED_MIB="?" OWN_FREE_MIB="?"
+    if [[ ! -f "$ESP/$rel" ]] || ! cmp -s "$src" "$ESP/$rel" 2>/dev/null; then
+        size=$(stat -Lc %s "$src") || return 1
+        need=$((need + size))
+    fi
+    OWN_NEED_MIB=$(((need + 1048575) / 1048576))
+    free=$(df -Pk "$ESP" | awk 'NR == 2 { print $4 }') || return 1
+    [[ "$free" =~ ^[0-9]+$ ]] || return 1
+    OWN_FREE_MIB=$((free / 1024))
+    ((free * 1024 >= need))
+}
+
+# own_kernel_env — the 1024-byte GRUB environment block that save_env writes
+# into; create it when there is none. A file that is not such a block stays as
+# it is, and the answer is no.
+own_kernel_env() {
+    local env="$ESP/EFI/wootc/grubenv" block=$'# GRUB Environment Block\n' first=""
+    if [[ -e "$env" || -L "$env" ]]; then
+        [[ -f "$env" && ! -L "$env" ]] || return 1
+        IFS= read -r first < "$env" || true
+        [[ "$first" == '# GRUB Environment Block' && "$(stat -c %s "$env")" == 1024 ]]
+        return
+    fi
+    esp_claim_before_write "$ESP" EFI/wootc/grubenv || return 1
+    while ((${#block} < 1024)); do block+='#'; done
+    printf '%s' "$block" > "$env.new" && mv -f "$env.new" "$env" || { rm -f "$env.new"; return 1; }
+}
+
+# clear_own_try — this boot runs the kernel copy that wootc_own_try names, so
+# that try was good. A boot of any other kernel leaves it, and so does the sync
+# at shutdown.
+clear_own_try() {
+    local env="$ESP/EFI/wootc/grubenv" tried="" line cmdline="" block=$'# GRUB Environment Block\n'
+    [[ -f "$env" && ! -L "$env" ]] || return 0
+    while IFS= read -r line; do
+        case "$line" in
+            wootc_own_try=*) tried="${line#*=}" ;;
+            [a-z]*=*) block+="$line"$'\n' ;;
+        esac
+    done < "$env"
+    [[ -n "$tried" ]] || return 0
+    IFS= read -r cmdline < "${WOOTC_CMDLINE:-/proc/cmdline}" || true
+    [[ " $cmdline " =~ \ BOOT_IMAGE=([^ ]+) ]] || return 0
+    [[ "${BASH_REMATCH[1]##*/}" == "$tried" ]] || return 0
+    while ((${#block} < 1024)); do block+='#'; done
+    printf '%s' "$block" > "$env.new" && mv -f "$env.new" "$env" || return 1
+    log "own-kernel-try cleared: $tried"
+}
+
+# render_own_kernel — the extra entry of the default deployment with its own
+# kernel, into OWN_MENU, and the name of the kernel copy into OWN_KERNEL. Every failure leaves only this entry out. The title,
+# options and initrds are those of the first entry render made. The id is fixed,
+# so that the E2E can select the entry without its title (GRUB can read a ">"
+# in `default` as a submenu path).
+render_own_kernel() {
+    local entry="${ENTRIES[0]}" path src rel
+    OWN_MENU=""
+    path=$(entry_value "$entry" linux)
+    # bootc names the kernel "vmlinuz"; drop_own_kernels and the stale-file
+    # cleanup know the copy by this name.
+    if [[ ! "$path" =~ ^/boot/${TYPE1_DIR_PREFIX}[A-Za-z0-9._+-]+/vmlinuz[A-Za-z0-9._+-]*$ ]] ||
+        [[ ! -f "$BOOT/${path#/boot/}" ]]; then
+        warn "${entry##*/}: kernel ${path:-(no linux line)} is not a bootc kernel under $BOOT; no own-kernel entry"
+        return 0
+    fi
+    src="$BOOT/${path#/boot/}"
+    path="${path#/boot/}"
+    rel="EFI/wootc/${path//\//-}"
+    # The copy of the deployment that was the default before is no longer
+    # needed: it goes first when the space is short.
+    if ! own_kernel_fits "$src" "$rel" && ! { drop_own_kernels && own_kernel_fits "$src" "$rel"; }; then
+        warn "${entry##*/}: too little free space on the ESP for its kernel (needs ${OWN_NEED_MIB} MiB, has ${OWN_FREE_MIB} MiB); no own-kernel entry"
+        return 0
+    fi
+    if ! publish "$src" "$rel"; then
+        warn "${entry##*/}: could not copy its kernel to $rel; no own-kernel entry"
+        return 0
+    fi
+    OWN_KERNEL="${rel##*/}"
+    OWN_MENU="
+menuentry '${OWN_TITLE} (own kernel, experimental)' --id wootc-own-kernel {
+    set wootc_own_try=\"${OWN_KERNEL}\"
+    save_env -f /EFI/wootc/grubenv wootc_own_try
+    linux /${rel} ${OWN_OPTIONS}
+    initrd /EFI/wootc/phase2-overlay.cpio${OWN_INITRDS}
+}
+"
+}
+
+# own_default_hook KERNEL — the menu starts the own-kernel entry unless a try
+# of KERNEL is on record, or GRUB cannot write that record (save_env is the
+# test), or Secure Boot is on now (GRUB sets lockdown=y; the menu can be older
+# than that change). fallback: a kernel that GRUB refuses to load goes on to
+# entry 0.
+own_default_hook() {
+    cat <<EOF
+# The own kernel is the default until a try of it fails (#717).
+set wootc_own_try=""
+if [ "\${lockdown}" != "y" -a -f /EFI/wootc/grubenv ]; then
+    load_env -f /EFI/wootc/grubenv wootc_own_try
+    if [ "\${wootc_own_try}" != "$1" ]; then
+        if save_env -f /EFI/wootc/grubenv wootc_own_try; then
+            set default=wootc-own-kernel
+            set fallback=0
+        fi
+    fi
+fi
+# End of the own kernel default.
+EOF
+}
+
 # The one-time variables of "Replace Windows" (#35), the same hook as the
 # ostree menu of wootc-esp-sync: wootc_graduate (stage 3, set by
 # `wootc.exe graduate`) boots the first Phase 2 entry with wootc.graduate=;
@@ -244,14 +446,16 @@ menu_blocks() {
 }
 
 # entry_options FILE MODE — the options of a bootc entry for a Phase 2 or a
-# native menu entry. Both drop unexpanded BLS variables and what a loader
-# adds. The native options name the root of the move (NATIVE_FROM ->
-# NATIVE_TO), and drop loop= and the one-time arguments; after the bridge
-# is off (DETACHED), also wootc.host_uuid=.
+# native menu entry. Both drop unexpanded BLS variables, what a loader adds
+# and the wootc.stage.* words that bootc copied from the booted entry: they
+# name old files (the wootc.stage1= switch stays). The native options name
+# the root of the move (NATIVE_FROM -> NATIVE_TO), and drop loop= and the
+# one-time arguments; after the bridge is off (DETACHED), also
+# wootc.host_uuid=.
 entry_options() {
-    local drop='^(BOOT_IMAGE=|initrd=)'
+    local drop='^(BOOT_IMAGE=|initrd=|wootc\.stage\.)'
     if [[ "$2" == native ]]; then
-        drop='^(BOOT_IMAGE=|initrd=|loop=|wootc\.graduate=|wootc\.varmove='
+        drop='^(BOOT_IMAGE=|initrd=|wootc\.stage\.|loop=|wootc\.graduate=|wootc\.varmove='
         ((DETACHED == 0)) || drop+='|wootc\.host_uuid='
         drop+=')'
     fi
@@ -260,11 +464,222 @@ entry_options() {
         tr '\n' ' ' | sed 's/  */ /g;s/^ //;s/ $//'
 }
 
+# read_at FILE OFFSET COUNT — COUNT bytes of FILE from OFFSET.
+read_at() {
+    dd if="$1" iflag=skip_bytes,count_bytes skip="$2" count="$3" bs=64K status=none
+}
+
+# cpio_archive FILE POS END — walk the uncompressed cpio archive at POS of
+# FILE (END bytes long). CPIO_END is the offset after its trailer and the zero
+# padding. CPIO_UCODE is 1 when a member is under kernel/x86/microcode/,
+# CPIO_OTHER is 1 when a member is not ".", early_cpio, kernel or under kernel/.
+cpio_archive() {
+    local LC_ALL=C file="$1" start="$2" pos="$2" end="$3" chunk head size namesize name block zeros
+    CPIO_UCODE=0 CPIO_OTHER=0
+    while :; do
+        # The header and the name in one read, each NUL as a space. A longer
+        # name is cut, which changes none of the matches below.
+        chunk=$(read_at "$file" "$pos" 366 | tr '\0' ' ') || return 1
+        head="${chunk:0:110}"
+        [[ ${#head} == 110 && "$head" =~ ^07070[12][0-9A-Fa-f]{104}$ ]] ||
+            { warn "$file: broken cpio archive"; return 1; }
+        size=$((16#${head:54:8})) namesize=$((16#${head:94:8}))
+        name="${chunk:110:namesize > 0 ? namesize - 1 : 0}"
+        pos=$((start + (((((pos - start + 110 + namesize + 3) & ~3) + size + 3) & ~3))))
+        case "$name" in
+            'TRAILER!!!') break ;;
+            kernel/x86/microcode/*) CPIO_UCODE=1 ;;
+            . | early_cpio | kernel | kernel/*) ;;
+            *) CPIO_OTHER=1 ;;
+        esac
+    done
+    # Zero padding between archives: 0 for NUL, x for every other byte.
+    while ((pos < end)); do
+        block=$(read_at "$file" "$pos" 4096 | tr '\000\001-\377' '0[x*]') || return 1
+        zeros="${block%%x*}"
+        pos=$((pos + ${#zeros}))
+        ((${#zeros} == ${#block})) || break
+    done
+    CPIO_END=$((pos < end ? pos : end))
+}
+
+# scan_initrd FILE — walk FILE once. INITRD_UNPACKED is its decompressed size:
+# the plain cpio archives at its start as they are, then what the compressed
+# rest expands to. UCODE_POS and UCODE_LEN are the ranges of the archives at
+# its start that hold early CPU microcode and nothing else. False when FILE
+# cannot be read, or has microcode in a plain archive that those ranges leave
+# out: one with other files, which this cannot take apart, or one after an
+# archive without microcode, where the ranges stop. The kernel finds both.
+# In bash, because the deployer's initramfs has no python3.
+scan_initrd() {
+    local LC_ALL=C file="$1" end pos=0 head tool total stopped=0
+    UCODE_POS=() UCODE_LEN=()
+    end=$(stat -Lc %s "$file") || return 1
+    while ((pos < end)); do
+        # The six bytes of the longest magic; NUL bytes drop out.
+        head=$(read_at "$file" "$pos" 6 | tr -d '\0') || return 1
+        if [[ "$head" == 07070[12] ]]; then
+            cpio_archive "$file" "$pos" "$end" || return 1
+            if ((!CPIO_UCODE)); then
+                stopped=1
+            elif ((CPIO_OTHER)); then
+                warn "$file: CPU microcode in an archive with other files"
+                return 1
+            elif ((stopped)); then
+                warn "$file: CPU microcode after an archive without it"
+                return 1
+            else
+                UCODE_POS+=("$pos") UCODE_LEN+=($((CPIO_END - pos)))
+            fi
+            pos=$CPIO_END
+            continue
+        fi
+        case "$head" in
+            $'\x1f\x8b'*) tool=gzip ;;
+            $'\x28\xb5\x2f\xfd'*) tool=zstd ;;
+            $'\xfd7zXZ'*) tool=xz ;;
+            $'\x02\x21\x4c\x18'* | $'\x04\x22\x4d\x18'*) tool=lz4 ;;
+            *) warn "$file: archive of an unknown format"; return 1 ;;
+        esac
+        total=$(dd if="$file" iflag=skip_bytes skip="$pos" bs=1M status=none | "$tool" -dc | wc -c) ||
+            { warn "$file: $tool could not decompress it"; return 1; }
+        INITRD_UNPACKED=$((pos + total))
+        return 0
+    done
+    INITRD_UNPACKED=$end
+}
+
+# file_matches FILE SIZE SHA256 — read the file back, from the disk where the
+# file system lets the cached pages go.
+file_matches() {
+    local got
+    [[ -f "$1" && ! -L "$1" ]] || return 1
+    got=$(stat -c %s "$1") && [[ "$got" == "$2" ]] || return 1
+    dd if="$1" iflag=nocache count=0 2>/dev/null || true
+    got=$(sha256sum < "$1") && [[ "${got%% *}" == "$3" ]]
+}
+
+# write_stage_file SRC NAME SIZE SHA256 — NAME is derived from the content, so
+# a file that is there and matches is kept, and no other content replaces it.
+write_stage_file() {
+    local dir="$HOST_DIR$STAGE_PATH" file="$HOST_DIR$STAGE_PATH/$2"
+    file_matches "$file" "$3" "$4" && return 0
+    if mkdir -p "$dir" && cp "$1" "$file.new" && sync "$file.new" &&
+        file_matches "$file.new" "$3" "$4" && mv -f "$file.new" "$file" && sync "$dir"; then
+        log "wrote $STAGE_PATH/$2 to the Windows volume"
+        return 0
+    fi
+    rm -f "$file.new"
+    return 1
+}
+
+# publish_microcode [FILE OFFSET COUNT]... — these ranges of the initrds, the
+# early CPU microcode that scan_initrd found, as one file on the ESP for GRUB to
+# load ahead of the stage image, which unpacks the initrds too late for the
+# kernel to apply it (ADR 0007, section 7). Each range starts on 4 bytes, as
+# each initrd file does when GRUB loads it: the kernel looks for the next
+# archive only there. Set STAGE_UCODE to its path, or to nothing when there is
+# no range. False, with the reason in STAGE_ERROR, when it cannot be put there.
+publish_microcode() {
+    local tmp size=0 sum name
+    STAGE_UCODE=""
+    if (($# == 0)); then
+        log "no early CPU microcode in its initrd"
+        return 0
+    fi
+    tmp=$(mktemp) || { STAGE_ERROR="no temporary file for the CPU microcode"; return 1; }
+    while (($#)); do
+        for (( ; size % 4; size++)); do
+            printf '\0' >>"$tmp" ||
+                { rm -f "$tmp"; STAGE_ERROR="the CPU microcode cannot be collected"; return 1; }
+        done
+        read_at "$1" "$2" "$3" >>"$tmp" ||
+            { rm -f "$tmp"; STAGE_ERROR="the CPU microcode of $1 cannot be read"; return 1; }
+        size=$((size + $3))
+        shift 3
+    done
+    if ! size=$(stat -c %s "$tmp") || ! sum=$(sha256sum < "$tmp"); then
+        rm -f "$tmp"
+        STAGE_ERROR="the CPU microcode cannot be measured"
+        return 1
+    fi
+    name="${TYPE1_DIR_PREFIX}ucode-${sum%% *}.img"
+    if ! publish_initrd "$tmp" "EFI/wootc/$name"; then
+        rm -f "$tmp"
+        STAGE_ERROR="its CPU microcode ($size bytes) could not be copied to EFI/wootc/$name (ESP full?)"
+        return 1
+    fi
+    rm -f "$tmp"
+    log "early CPU microcode: $size bytes in EFI/wootc/$name"
+    STAGE_UCODE="/EFI/wootc/$name"
+}
+
+# stage_entry OPTIONS INITRD... — put the overlay and the initrds of one entry
+# on the Windows volume, its CPU microcode on the ESP, and set STAGE_WORDS and
+# STAGE_UCODE (ADR 0007, section 5). False, with the reason in STAGE_ERROR, when
+# the entry cannot use them.
+stage_entry() {
+    local options="$1" src size sum name kind=overlay stored=0 expanded=0 i
+    local sources=() names=() sizes=() sums=() words="" ucode=()
+    shift
+    STAGE_WORDS=""
+    mountpoint -q "$HOST_DIR" && [[ -d "$HOST_DIR/wootc" ]] ||
+        { STAGE_ERROR="the Windows volume is not mounted at $HOST_DIR"; return 1; }
+    [[ " $options " =~ \ wootc\.host_uuid=[A-Fa-f0-9-]+\  ]] ||
+        { STAGE_ERROR="its options have no usable wootc.host_uuid="; return 1; }
+    for src in "$ESP/EFI/wootc/phase2-overlay.cpio" "$@"; do
+        if ! size=$(stat -Lc %s "$src") || ! sum=$(sha256sum < "$src") || ! scan_initrd "$src"; then
+            STAGE_ERROR="$src cannot be read or measured"
+            return 1
+        fi
+        sum="${sum%% *}"
+        name="$kind-$sum.img"
+        [[ "$kind" != overlay ]] || name="$kind-$sum.cpio"
+        sources+=("$src") names+=("$name") sizes+=("$size") sums+=("$sum")
+        words+=" wootc.stage.$kind=$STAGE_PATH/$name,$size,$sum"
+        stored=$((stored + size))
+        expanded=$((expanded + INITRD_UNPACKED))
+        # The overlay is wootc's own and holds no microcode.
+        for i in "${!UCODE_POS[@]}"; do
+            ucode+=("$src" "${UCODE_POS[i]}" "${UCODE_LEN[i]}")
+        done
+        kind=initrd
+    done
+    words="wootc.stage.mem=$((stored + 2 * expanded))$words"
+    local line="BOOT_IMAGE=/EFI/wootc/deployer-vmlinuz $options $words"
+    ((${#line} + CMDLINE_EXTRA <= CMDLINE_MAX)) ||
+        { STAGE_ERROR="the kernel command line would be longer than $CMDLINE_MAX characters"; return 1; }
+    for i in "${!sources[@]}"; do
+        write_stage_file "${sources[i]}" "${names[i]}" "${sizes[i]}" "${sums[i]}" ||
+            { STAGE_ERROR="${names[i]} could not be written and verified on the Windows volume (full?)"; return 1; }
+    done
+    # Last, so that a failure above leaves nothing new on the ESP.
+    publish_microcode "${ucode[@]}" || return 1
+    STAGE_WORDS="$words"
+}
+
+# drop_stale_stage_files MENU — the files on the Windows volume that no entry
+# of MENU names. Only call it after MENU is on the ESP.
+drop_stale_stage_files() {
+    local file
+    [[ -d "$HOST_DIR$STAGE_PATH" ]] && mountpoint -q "$HOST_DIR" || return 0
+    shopt -s nullglob
+    for file in "$HOST_DIR$STAGE_PATH"/{overlay,initrd}-*; do
+        grep -qF "=$STAGE_PATH/${file##*/}," <<<"$1" && continue
+        if rm -f "$file"; then
+            log "removed $STAGE_PATH/${file##*/} from the Windows volume"
+        else
+            warn "could not remove $STAGE_PATH/${file##*/} from the Windows volume"
+        fi
+    done
+    shopt -u nullglob
+}
+
 # render MODE — one menu entry for each bootc entry under $BOOT, in bootc's
 # order, into RENDERED. MODE phase2 boots root.disk (the options have
 # loop=); MODE native boots the partition of the move.
 render() {
-    local mode="$1" entry index=0 title options path rel name initrds ok id
+    local mode="$1" entry index=0 title options path rel name initrds ok id stage sources
     RENDERED=""
     for entry in "${ENTRIES[@]}"; do
         title=$(entry_value "$entry" title)
@@ -275,6 +690,15 @@ render() {
         options=$(entry_options "$entry" "$mode")
         initrds=""
         ok=1
+        stage=0
+        sources=()
+        if [[ "$mode" == phase2 && " $options " == *" wootc.stage1=1 "* ]]; then
+            if [[ -f "$ESP/$STAGE_IMAGE" ]]; then
+                stage=1
+            else
+                warn "${entry##*/}: wootc.stage1=1 but $STAGE_IMAGE is not on the ESP; not using the stage"
+            fi
+        fi
         while IFS= read -r path; do
             if [[ "$path" != /boot/* || "$path" == */../* ]] || [[ ! -f "$BOOT/${path#/boot/}" ]]; then
                 warn "${entry##*/}: initrd $path is not a file under $BOOT"
@@ -282,27 +706,43 @@ render() {
                 break
             fi
             rel="${path#/boot/}"
+            if ((stage)); then
+                sources+=("$BOOT/$rel")
+                continue
+            fi
             name="${rel//\//-}"
-            if ! publish "$BOOT/$rel" "EFI/wootc/$name"; then
+            if ! publish_initrd "$BOOT/$rel" "EFI/wootc/$name"; then
                 warn "${entry##*/}: could not copy $path to EFI/wootc/$name (ESP full?)"
                 ok=0
                 break
             fi
             initrds+=" /EFI/wootc/$name"
         done < <(entry_paths "$entry" initrd)
+        if ((stage && ok && ${#sources[@]})); then
+            if stage_entry "$options" "${sources[@]}"; then
+                options+=" $STAGE_WORDS"
+                initrds="${STAGE_UCODE:+ $STAGE_UCODE} /$STAGE_IMAGE"
+            else
+                warn "${entry##*/}: $STAGE_ERROR"
+                ok=0
+            fi
+        fi
         [[ -n "$initrds" ]] || ok=0
         if ((ok == 0)); then
             # Without the default entry nothing would boot: keep the current
             # configuration rather than publish one that cannot.
-            ((index > 0)) || die "the default entry ${entry##*/} cannot be published; ESP left unchanged"
+            ((index > 0)) || die "the default entry ${entry##*/} cannot be published; the boot menu was not changed"
             warn "leaving ${entry##*/} out of the boot menu"
             continue
         fi
         if [[ "$mode" == phase2 ]]; then
+            ((index > 0)) || OWN_TITLE="$title" OWN_OPTIONS="$options" OWN_INITRDS="$initrds" DEFAULT_STAGE=$stage
+            # The stage reads the overlay and the initrds from the Windows volume.
+            ((stage)) || initrds=" /EFI/wootc/phase2-overlay.cpio${initrds}"
             RENDERED+="
 menuentry '${title}' {
     linux /EFI/wootc/deployer-vmlinuz ${options} \${wootc_graduate_args}
-    initrd /EFI/wootc/phase2-overlay.cpio${initrds}
+    initrd${initrds}
 }
 "
         else
@@ -323,6 +763,7 @@ menuentry '${title}' --id ${id} {
 cmd_sync() {
     local install=0 booted=phase2 gone=0 native=""
     BOOT="" ESP="" NATIVE_FROM="" NATIVE_TO="" DETACHED=0
+    HOST_DIR="${WOOTC_HOST_DIR:-/run/initramfs/wootc-host}"
     while (($#)); do
         case "$1" in
             --boot) BOOT="$2"; shift 2 ;;
@@ -350,6 +791,8 @@ cmd_sync() {
     [[ -f "$ESP/EFI/wootc/deployer-vmlinuz" ]] || die "EFI/wootc/deployer-vmlinuz is missing from the ESP"
     [[ -f "$ESP/EFI/wootc/phase2-overlay.cpio" ]] || die "EFI/wootc/phase2-overlay.cpio is missing from the ESP"
     load_esp_own
+    # First: a menu that cannot be published must not lose a good boot.
+    [[ "$booted" != phase2 || -n "${WOOTC_ESP_AT_SHUTDOWN:-}" ]] || clear_own_try || warn "could not clear the own-kernel try in EFI/wootc/grubenv"
 
     # bootc orders GRUB's Type 1 entries by file name, descending
     # (get_sorted_type1_boot_entries); the first is the default.
@@ -368,7 +811,10 @@ cmd_sync() {
     # The entries of the system that booted come from $BOOT; the entries of
     # the other one stay as they are on the menu, since its /boot is not
     # mounted here. Each kind is rendered again when it boots.
+    # The own-kernel entry is only for a Phase 2 boot, so a native one does
+    # not keep it.
     local phase2="" native_menu="" count=0
+    OWN_MENU="" OWN_KERNEL="" DEFAULT_STAGE=0
     if [[ "$booted" == phase2 ]]; then
         render phase2
         phase2="$RENDERED" count=$RENDERED_COUNT
@@ -381,11 +827,14 @@ cmd_sync() {
                 native_menu="$RENDERED"
             fi
         fi
+        # Last, when every initrd that the normal entries need is there.
+        # A default entry on the stage has no initrd on the ESP to boot with.
+        if ((DEFAULT_STAGE == 0)) && secure_boot_off; then render_own_kernel; fi
     else
         render native
         native_menu="$RENDERED" count=$RENDERED_COUNT
         if ((gone == 0)); then
-            [[ -z "$current" ]] || phase2=$(menu_blocks "$current" '^[[:space:]]*linux .* loop=')
+            [[ -z "$current" ]] || phase2=$(menu_blocks "$current" '^[[:space:]]*linux /EFI/wootc/deployer-vmlinuz .* loop=')
             if [[ -z "$phase2" ]]; then
                 # Keep the way back exactly as it is; do not write a menu
                 # without it.
@@ -398,14 +847,23 @@ cmd_sync() {
     local default=0 header="# wootc Phase 2 (composefs): bootc's entries from /sysroot/boot/loader/entries"
     [[ -z "$NATIVE_TO" ]] || default=wootc-native
     ((gone == 0)) || header="# wootc (composefs): bootc's entries from /sysroot/boot/loader/entries"
+    # Before GRAD_HOOK, which puts entry 0 back for a pending move.
+    local own_hook=""
+    if [[ -n "$OWN_MENU" && -z "$NATIVE_TO" ]]; then
+        if own_kernel_env; then
+            own_hook="$(own_default_hook "$OWN_KERNEL")"$'\n'
+        else
+            warn "EFI/wootc/grubenv is not usable: the own kernel is not the default"
+        fi
+    fi
     local cfg
     cfg="${header}
 # Generated by wootc-cfs-boot; every change is overwritten.
 set default=${default}
 set timeout=5
-${GRAD_HOOK}
+${own_hook}${GRAD_HOOK}
 ${phase2}${native_menu:+
-${native_menu}}"
+${native_menu}}${OWN_MENU}"
     if ((gone == 0)); then
         cfg+="
 menuentry 'Windows' {
@@ -436,8 +894,8 @@ menuentry 'Windows' {
     done
     ((written)) || die "no wootc grub.cfg on the ESP to update"
 
-    # Initrds that no menu entry boots any more (bootc deleted the
-    # deployment). An entry that was kept as it is keeps its initrd.
+    # Initrds and own kernels that no menu entry boots any more (bootc deleted
+    # the deployment, or Secure Boot is no longer off). An entry that was kept as it is keeps its initrd.
     local stale
     shopt -s nullglob
     for stale in "$ESP/EFI/wootc/$TYPE1_DIR_PREFIX"*; do
@@ -447,6 +905,8 @@ menuentry 'Windows' {
     done
     shopt -u nullglob
     sync
+    # Last: the new menu is on the disk.
+    drop_stale_stage_files "$cfg"
 }
 
 case "${1:-}" in

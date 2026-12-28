@@ -3,6 +3,8 @@ package engine
 import (
 	"regexp"
 	"testing"
+
+	"github.com/tuna-os/media-writer/helper/internal/catalog"
 )
 
 // The signer a cell must carry is the run that published it. Ohio builds
@@ -46,5 +48,30 @@ func TestSignerForSiblings(t *testing.T) {
 	}
 	if _, err := signerFor("ghcr.io/example/other-installer:stable"); err == nil {
 		t.Fatal("unknown installer repository accepted")
+	}
+}
+
+// Every target the picker offers with a pinned image must have a known signer,
+// or its fetch is refused after the person chose it.
+func TestOfferedPinsHaveASigner(t *testing.T) {
+	c, err := catalog.EmbeddedCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pins := 0
+	for _, tg := range c.Model().Targets {
+		if tg.Installer == nil {
+			continue
+		}
+		pins++
+		s, err := signerFor(tg.Installer.Ref)
+		if err != nil {
+			t.Errorf("%s: %v", tg.ID, err)
+		} else if !regexp.MustCompile(s.IdentityRegexp).MatchString(tg.Installer.CosignIdentity) {
+			t.Errorf("%s: signer policy %s does not match the pinned identity %s", tg.ID, s.IdentityRegexp, tg.Installer.CosignIdentity)
+		}
+	}
+	if pins == 0 {
+		t.Fatal("no pinned target offered")
 	}
 }

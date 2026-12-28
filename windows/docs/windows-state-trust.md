@@ -57,6 +57,13 @@ Restore must observe its result and retain retry authority if it fails.
 Only `WootcOwner=wootc-install-v1` establishes ownership of the Add/Remove key.
 The installer refuses to change or remove an unmarked or foreign key with the same name.
 There is no ownership-adoption shim.
+The plan check refuses such a key, or a registry that it cannot read, before the download and before any change.
+The error names the key and what a person can do about it.
+The install checks the key again before it records the power settings.
+Removal does not stop: it keeps the key unchanged, never reads power settings from it,
+completes the other verified cleanup and tells the person that it kept the key.
+Such a key alone is not evidence of an installation.
+If the registry cannot be read, removal stops before the cleanup starts.
 
 Recovery-password preparation validates all eight groups/checksums and retains
 canonical hyphens, without the secret in errors.

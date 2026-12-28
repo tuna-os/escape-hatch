@@ -72,7 +72,7 @@ def compose(source, probe=False):
         with ThreadPoolExecutor(max_workers=12) as pool:
             results = list(pool.map(inspect_published, (item["image"] for item in candidates)))
         if not results[0]:
-            raise RuntimeError("Dakota stable registry probe failed; refusing to publish an empty feed")
+            raise RuntimeError("Bluefin (dakota:stable) registry probe failed; refusing to publish an empty feed")
         core = [{**item, "published": bool(item["published"] and result)}
                 for item, result in zip(core, results[:len(core)])]
         extras = [item for item, result in zip(extras, results[len(core):]) if result]

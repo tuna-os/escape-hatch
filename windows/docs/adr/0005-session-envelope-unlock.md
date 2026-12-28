@@ -7,7 +7,7 @@
 ## Context
 
 Windows will export envelopes with app-bound AES-256-GCM and the password for Linux installation.
-The vault retains only a password hash.
+The vault retains only a hash of that password.
 Neither that hash nor the new Linux session can recover the original plaintext.
 A separate, durable, reversible password/key for automatic unlock would add a credential and change the threat model.
 

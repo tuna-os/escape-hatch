@@ -203,7 +203,8 @@ printf '%s\\n' "$WOOTC_E2E_NOVNC_PORT" "$WOOTC_E2E_RDP_PORT" "$WOOTC_E2E_VNC_POR
     def test_settling_requires_current_successful_accelerated_sample(self):
         for status, expected in [('0', 0), ('7', 1)]:
             self.runtime.write_text('#!/bin/bash\necho qemu-system-x86_64 -accel=kvm -enable-kvm\nexit ' + status + '\n')
-            result = self.shell("wootc_vm_wait_argv 1 accelerated 'qemu-system-x86_64 -accel=kvm'")
+            # The clock has whole seconds: a budget of 1 can end before the first sample.
+            result = self.shell("wootc_vm_wait_argv 3 accelerated 'qemu-system-x86_64 -accel=kvm'")
             self.assertEqual(result.returncode, expected)
             if expected:
                 self.assertEqual(result.stdout, '')

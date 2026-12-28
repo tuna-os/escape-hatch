@@ -10,6 +10,77 @@ namespace Wootc.Shell.NativeTests;
 
 public sealed class PackageTests
 {
+    private const string StorePackage = @"C:\Program Files\WindowsApps\EscapeHatch.EscapeHatch_0.0.1.0_x64__fjygz19jrdjsa";
+    private const string OtherPackage = @"C:\Program Files\wootc Native\tunaos\bundle";
+
+    // The same cases as app/native_package_store_test.go: the engine and the
+    // shell must agree about every folder.
+    [Theory]
+    [InlineData(StorePackage, "C:", true)]
+    [InlineData(@"c:\PROGRAM FILES\windowsapps\escapehatch.escapehatch_0.0.1.0_x64__FJYGZ19JRDJSA", "C:", true)]
+    [InlineData(@"D:\Program Files\WindowsApps\EscapeHatch.EscapeHatch_0.0.1.0_x64__fjygz19jrdjsa", "D:", true)]
+    [InlineData(@"D:\Program Files\WindowsApps\EscapeHatch.EscapeHatch_0.0.1.0_x64__fjygz19jrdjsa", "C:", false)]
+    [InlineData(@"\Program Files\WindowsApps\EscapeHatch.EscapeHatch_0.0.1.0_x64__fjygz19jrdjsa", "", false)]
+    [InlineData(StorePackage + @"\Assets", "C:", false)]
+    [InlineData(@"C:\Program Files\WindowsApps\x\EscapeHatch.EscapeHatch_0.0.1.0_x64__fjygz19jrdjsa", "C:", false)]
+    [InlineData(@"C:\Program Files\WindowsApps", "C:", false)]
+    [InlineData(@"C:\ProgramData\EscapeHatch.EscapeHatch_0.0.1.0_x64__fjygz19jrdjsa", "C:", false)]
+    [InlineData(@"C:\Program Files\WindowsApps2\EscapeHatch.EscapeHatch_0.0.1.0_x64__fjygz19jrdjsa", "C:", false)]
+    [InlineData(@"C:\Program Files\WindowsApps\EscapeHatch.EscapeHatch_0.0.1.0_x64__aaaaaaaaaaaaa", "C:", false)]
+    [InlineData(@"C:\Program Files\WindowsApps\Other.App_0.0.1.0_x64__fjygz19jrdjsa", "C:", false)]
+    [InlineData(@"C:\Program Files\WindowsApps\EscapeHatch.EscapeHatch__fjygz19jrdjsa", "C:", false)]
+    [InlineData("C:\\Program File\u017f\\WindowsApps\\EscapeHatch.EscapeHatch_0.0.1.0_x64__fjygz19jrdjsa", "C:", false)]
+    public void StorePackageDirectoryIsExact(string directory, string drive, bool expected) =>
+        Assert.Equal(expected, ProtectedPackage.IsStorePackageDirectory(directory, drive));
+
+    [Fact]
+    public void StoreOwnedFilesAreAcceptedOnlyInTheStorePackage()
+    {
+        foreach (string name in new[] { "AppxManifest.xml", "AppxBlockMap.xml", "AppxSignature.p7x", "[Content_Types].xml", "AppxMetadata/CodeIntegrity.cat" })
+        {
+            Assert.True(ProtectedPackage.MayBeUnrecorded(StorePackage, "C:", name), name);
+            Assert.False(ProtectedPackage.MayBeUnrecorded(OtherPackage, "C:", name), name);
+        }
+        foreach (string name in new[] { "foreign.dll", "appxmanifest.xml", "Assets/AppxManifest.xml", "AppxMetadata/other.cat", "CodeIntegrity.cat", "" })
+        {
+            Assert.False(ProtectedPackage.MayBeUnrecorded(StorePackage, "C:", name), name);
+            Assert.False(ProtectedPackage.MayBeUnrecorded(OtherPackage, "C:", name), name);
+        }
+    }
+
+    [Theory]
+    [InlineData(@"C:\", false)]
+    [InlineData(@"C:\Program Files", false)]
+    [InlineData(@"C:\Program Files\WindowsApps", true)]
+    [InlineData(StorePackage, true)]
+    [InlineData(StorePackage + @"\Assets", true)]
+    [InlineData(StorePackage + "2", false)]
+    [InlineData(@"C:\Program Files\WindowsApps\Other.App_1_x64__a", false)]
+    [InlineData(@"C:\wootc", false)]
+    public void ConditionalRulesAreJudgedOnlyFromWindowsAppsDown(string path, bool expected)
+    {
+        Assert.Equal(expected, ProtectedPackage.JudgesConditionalRules(StorePackage, path, "C:"));
+        Assert.False(ProtectedPackage.JudgesConditionalRules(OtherPackage, path, "C:"));
+    }
+
+    // A conditional allow rule counts as if its condition were always true.
+    [Theory]
+    [InlineData("(XA;;0x1200a9;;;BU;(WIN://SYSAPPID Contains \"ESCAPEHATCH.ESCAPEHATCH_FJYGZ19JRDJSA\"))", true)]
+    [InlineData("(XA;;FA;;;BA;(WIN://SYSAPPID Contains \"ESCAPEHATCH.ESCAPEHATCH_FJYGZ19JRDJSA\"))", true)]
+    [InlineData("(XA;;FW;;;BU;(WIN://SYSAPPID Contains \"ESCAPEHATCH.ESCAPEHATCH_FJYGZ19JRDJSA\"))", false)]
+    [InlineData("(XA;;SD;;;BU;(WIN://SYSAPPID Contains \"ESCAPEHATCH.ESCAPEHATCH_FJYGZ19JRDJSA\"))", false)]
+    [InlineData("(XA;OICIIO;FW;;;BU;(WIN://SYSAPPID Contains \"ESCAPEHATCH.ESCAPEHATCH_FJYGZ19JRDJSA\"))", false)]
+    [InlineData("(XD;;FW;;;BU;(WIN://SYSAPPID Contains \"ESCAPEHATCH.ESCAPEHATCH_FJYGZ19JRDJSA\"))", false)]
+    [InlineData("(OA;;0x1200a9;00000000-0000-0000-0000-000000000001;;BU)", false)]
+    public void ConditionalRulesAreAcceptedOnlyReadOnlyAndOnlyForTheStorePackage(string rule, bool accepted)
+    {
+        var descriptor = new RawSecurityDescriptor("O:SYD:P(A;;FA;;;SY)(A;;FA;;;BA)" + rule);
+        void Judge(bool conditional) => ProtectedPackage.InspectRules(descriptor, ancestor: false, conditional);
+        if (accepted) Judge(conditional: true);
+        else Assert.Throws<InvalidDataException>(() => Judge(conditional: true));
+        Assert.Throws<InvalidDataException>(() => Judge(conditional: false));
+    }
+
     [Fact]
     public void ActualProtectedPackageRequiresMatchingManagedBytesAndAccessRules()
     {
@@ -46,6 +117,16 @@ public sealed class PackageTests
             File.WriteAllText(foreign, "Unrecorded dependency");
             Assert.Throws<InvalidDataException>(() => ProtectedPackage.Read(root));
             File.Delete(foreign);
+            foreach (string owned in ProtectedPackage.StoreOwnedFiles)
+            {
+                // The files Windows adds to an MSIX are foreign in any other folder.
+                string path = Path.Combine(root, owned.Replace('/', Path.DirectorySeparatorChar));
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                File.WriteAllText(path, "Store");
+                Assert.Throws<InvalidDataException>(() => ProtectedPackage.Read(root));
+                File.Delete(path);
+            }
+            Assert.Equal(manifest.BuildId, ProtectedPackage.Read(root).Manifest.BuildId);
             manifest.Files.Add("../outside", new string('a', 64)); WriteManifest();
             Assert.Throws<InvalidDataException>(() => ProtectedPackage.Read(root));
             manifest.Files.Remove("../outside"); WriteManifest();

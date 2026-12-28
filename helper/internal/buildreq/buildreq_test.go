@@ -250,6 +250,26 @@ func TestFromTargetSetsCellForPinnedTarget(t *testing.T) {
 	}
 }
 
+// Ohio is offered from the helper's own sibling list, not the snapshot: its
+// target stages the pinned image, while the Ohio system image itself stays an
+// image `build --image` and `build --bootables` accept.
+func TestFromTargetStagesOhio(t *testing.T) {
+	c, err := catalog.EmbeddedCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, tg, err := FromTarget(c, "ohio:tuna:linux/amd64", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tg.Installer == nil || req.Cell != tg.Installer.Ref || req.Cell == "" {
+		t.Fatalf("Ohio does not stage its pinned image: %+v %+v", req, tg)
+	}
+	if r := FromForm(c, Form{Image: "ghcr.io/tuna-os/ohio:stable", Platform: "linux/amd64"}); !r.CustomImage {
+		t.Fatalf("ohio:stable is no longer a custom image: %+v", r)
+	}
+}
+
 // The tacklebox pin must equal ../iso-builder/native/go.mod's: the engine
 // shipped with the Media Writer is the one the website and the Fyne app use.
 func TestTackleboxPinMatchesNative(t *testing.T) {

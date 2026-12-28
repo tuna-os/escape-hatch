@@ -82,6 +82,15 @@ const (
 	mBridge = "8:3 /var/home/alice/Documents ntfs3 /dev/vda3"
 )
 
+// rwBridgeUnits are the units that deploy.sh enables and that cannot start
+// without the Windows drive, with the target that wants each one.
+var rwBridgeUnits = map[string]string{
+	"wootc-games-overlay.service":      "multi-user.target",
+	"wootc-firstboot-evidence.service": "multi-user.target",
+	"wootc-passthrough.service":        "multi-user.target",
+	"wootc-host-bind.service":          "local-fs.target",
+}
+
 func newRWFixture(t *testing.T) *rwFixture {
 	fx := &rwFixture{t: t, root: t.TempDir(), now: time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)}
 	fx.parts = []part{
@@ -112,7 +121,7 @@ func newRWFixture(t *testing.T) *rwFixture {
 	writeFile(t, fx.path("esp/EFI/wootc/phase2-vmlinuz"), []byte("k"))
 	writeFile(t, fx.path("esp/EFI/wootc/native-vmlinuz"), []byte("k"))
 	// The deployer installs the bridge units as files in /etc (deploy.sh).
-	for unit, target := range map[string]string{"wootc-passthrough.service": "multi-user.target", "wootc-host-bind.service": "local-fs.target"} {
+	for unit, target := range rwBridgeUnits {
 		writeFile(t, fx.path("etc/systemd/system/"+unit), []byte("[Unit]\n"))
 		os.MkdirAll(fx.path("etc/systemd/system/"+target+".wants"), 0o755)
 		os.Symlink("../"+unit, fx.path("etc/systemd/system/"+target+".wants/"+unit))
@@ -553,6 +562,41 @@ func TestTheBootServiceStopsArmingTheVarMove(t *testing.T) {
 	}
 }
 
+// The reason a /var copy refused belongs to that try. Arming the next try
+// clears it, so the final refusal does not show an earlier try's reason when
+// a later try failed before the copy could record one.
+func TestArmingTheVarMoveClearsTheLastTrysReason(t *testing.T) {
+	fx := newRWFixture(t)
+	fx.r.Drive = true
+	if err := fx.r.run(true); !errors.Is(err, errRebootRequired) {
+		t.Fatal(err)
+	}
+	writeFile(t, fx.path("proc/cmdline"), []byte("root=UUID=x rw\n"))
+	fx.mountinfo(mRoot)
+	if err := fx.r.run(false); !errors.Is(err, errRebootRequired) {
+		t.Fatalf("to var-armed: %v", err)
+	}
+	fx.r.Auto = true
+	for i := 1; i <= rwVarArmsMax; i++ {
+		s := fx.state()
+		s.VarMoveError = fmt.Sprintf("old reason %d", i)
+		if err := fx.r.saveState(s); err != nil {
+			t.Fatal(err)
+		}
+		if err := fx.r.run(false); !errors.Is(err, errRebootRequired) {
+			t.Fatalf("restart %d: %v", i, err)
+		}
+		if s := fx.state(); s.VarMoveError != "" {
+			t.Fatalf("restart %d kept the reason %q", i, s.VarMoveError)
+		}
+	}
+	err := fx.r.run(false)
+	var ref refusal
+	if !errors.As(err, &ref) || strings.Contains(ref.msg, "old reason") {
+		t.Fatalf("refusal %v", err)
+	}
+}
+
 func TestConversionMustLeaveNothingFromWindows(t *testing.T) {
 	fx := newRWFixture(t)
 	fx.r.Drive = true
@@ -619,9 +663,9 @@ func TestRemoveWindowsMasksBridgeUnitsInstalledInEtc(t *testing.T) {
 	if err := fx.r.run(true); !errors.Is(err, errRebootRequired) {
 		t.Fatalf("first run: %v", err)
 	}
-	for _, unit := range []string{"wootc-passthrough.service", "wootc-host-bind.service"} {
+	for unit := range rwBridgeUnits {
 		if dst, err := os.Readlink(fx.path("etc/systemd/system/" + unit)); err != nil || dst != "/dev/null" {
-			t.Fatalf("%s not masked: %q %v", unit, dst, err)
+			t.Errorf("%s not masked: %q %v", unit, dst, err)
 		}
 	}
 	if links, _ := filepath.Glob(fx.path("etc/systemd/system/*.wants/wootc-*")); len(links) != 0 {
@@ -630,6 +674,52 @@ func TestRemoveWindowsMasksBridgeUnitsInstalledInEtc(t *testing.T) {
 	// Retiring again (a retried run) is harmless.
 	if err := fx.r.retireUnit("wootc-passthrough.service"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A unit that requires a masked unit can never start again. So detach must
+// also retire each unit that needs a bridge unit, and must do it first: the
+// unit then never depends on a masked one, also when detach stops halfway.
+func TestDetachRetiresEveryUnitThatNeedsABridgeUnit(t *testing.T) {
+	fx := newRWFixture(t)
+	fx.r.Drive = true
+	if err := fx.r.run(true); !errors.Is(err, errRebootRequired) {
+		t.Fatalf("first run: %v", err)
+	}
+	masked := map[string]int{}
+	for i, c := range callsOf(fx, "systemctl mask") {
+		masked[strings.TrimPrefix(c, "systemctl mask ")] = i
+	}
+	files, err := filepath.Glob("../migration/*.service")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no units to check: %v %v", files, err)
+	}
+	needs := 0
+	for _, file := range files {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		unit := filepath.Base(file)
+		for _, line := range strings.Split(string(data), "\n") {
+			key, value, _ := strings.Cut(line, "=")
+			if key != "Requires" && key != "Requisite" && key != "BindsTo" {
+				continue
+			}
+			for _, dep := range strings.Fields(value) {
+				at, gone := masked[dep]
+				if !gone {
+					continue
+				}
+				needs++
+				if own, ok := masked[unit]; !ok || own > at {
+					t.Errorf("%s has %s, but is not retired before %s", unit, line, dep)
+				}
+			}
+		}
+	}
+	if needs == 0 {
+		t.Fatal("found no unit that needs a bridge unit")
 	}
 }
 
@@ -892,5 +982,271 @@ func TestOfferCommandRepublishesWithinTheSession(t *testing.T) {
 	}
 	if s := fx.state(); s.Stage != "confirmed" || len(s.Converted) != 0 {
 		t.Fatalf("the offer command continued the removal: %+v", s)
+	}
+}
+
+// adoptedGame writes the state of one game that wootc-games-overlay adopted
+// for user, and its native/ folder when native is set.
+func (fx *rwFixture) adoptedGame(user, id, state string, native bool) {
+	dir := "var/home/" + user + "/.local/share/wootc/games/" + id
+	writeFile(fx.t, fx.path(dir+"/state.json"), []byte(state))
+	if native {
+		if err := os.MkdirAll(fx.path(dir+"/native"), 0o755); err != nil {
+			fx.t.Fatal(err)
+		}
+	}
+}
+
+// An adopted game reads its files from the Windows drive until
+// `wootc-games-overlay native` copied it (#79). Without that copy, Windows
+// must stay.
+func TestRemoveWindowsIsNotOfferedWhileAGameNeedsWindows(t *testing.T) {
+	cases := map[string]struct {
+		change func(fx *rwFixture)
+		want   string // named in the reason; "" when the removal is offered
+	}{
+		"no adopted game": {func(fx *rwFixture) {
+			os.MkdirAll(fx.path("var/home/alice/.local/share/wootc/games/left"), 0o755)
+			writeFile(t, fx.path("var/home/a-file"), nil)
+		}, ""},
+		"copied": {func(fx *rwFixture) {
+			fx.adoptedGame("alice", "hades-1", `{"status":"ready","title":"Hades","nativeAt":5}`, true)
+		}, ""},
+		"not copied": {func(fx *rwFixture) {
+			fx.adoptedGame("alice", "hades-1", `{"status":"ready","title":"Hades"}`, false)
+		}, "Hades"},
+		"a second person's game": {func(fx *rwFixture) {
+			fx.adoptedGame("alice", "hades-1", `{"title":"Hades","nativeAt":5}`, true)
+			fx.adoptedGame("bob", "itch-2", `{"title":"Celeste"}`, false)
+		}, "Celeste"},
+		"a copy that did not finish": {func(fx *rwFixture) {
+			fx.adoptedGame("alice", "hades-1", `{"title":"Hades"}`, true)
+		}, "Hades"},
+		"the copy was deleted": {func(fx *rwFixture) {
+			fx.adoptedGame("alice", "hades-1", `{"title":"Hades","nativeAt":5}`, false)
+		}, "Hades"},
+		"the copy is a link": {func(fx *rwFixture) {
+			fx.adoptedGame("alice", "hades-1", `{"title":"Hades","nativeAt":5}`, false)
+			os.Symlink(fx.root, fx.path("var/home/alice/.local/share/wootc/games/hades-1/native"))
+		}, "Hades"},
+		"the state is damaged": {func(fx *rwFixture) {
+			fx.adoptedGame("alice", "hades-1", `{"title":`, true)
+		}, "hades-1"},
+		"the state is not a file": {func(fx *rwFixture) {
+			os.MkdirAll(fx.path("var/home/alice/.local/share/wootc/games/hades-1/state.json"), 0o755)
+		}, "hades-1"},
+		"set aside with fresh": {func(fx *rwFixture) {
+			fx.adoptedGame("alice", "hades-1", `{"status":"fresh","title":"Hades"}`, false)
+			writeFile(t, fx.path("var/home/alice/.local/share/wootc/games/hades-1/upper.old-1/save.dat"), nil)
+		}, "Hades"},
+		"the state is a link to nowhere": {func(fx *rwFixture) {
+			fx.adoptedGame("alice", "hades-1", `{}`, true)
+			state := fx.path("var/home/alice/.local/share/wootc/games/hades-1/state.json")
+			os.Remove(state)
+			os.Symlink("nowhere", state)
+		}, "hades-1"},
+		"the game folder is a link to nowhere": {func(fx *rwFixture) {
+			os.MkdirAll(fx.path("var/home/alice/.local/share/wootc/games"), 0o755)
+			os.Symlink("/nonexistent/disk", fx.path("var/home/alice/.local/share/wootc/games/hades-1"))
+		}, "hades-1"},
+		"the games are behind a link to nowhere": {func(fx *rwFixture) {
+			os.MkdirAll(fx.path("var/home/bob/.local/share"), 0o755)
+			os.Symlink("/nonexistent/disk", fx.path("var/home/bob/.local/share/wootc"))
+		}, "bob"},
+		// A link to itself fails for root too, unlike a mode of 0.
+		"the home cannot be searched": {func(fx *rwFixture) {
+			os.MkdirAll(fx.path("var/home/bob/.local/share/wootc"), 0o755)
+			os.Symlink("games", fx.path("var/home/bob/.local/share/wootc/games"))
+		}, "bob"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			fx := newRWFixture(t)
+			fx.r.Drive = true
+			c.change(fx)
+			st, err := fx.r.status()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.want == "" {
+				if !st.Offered {
+					t.Fatalf("not offered: %v", st.Reasons)
+				}
+				return
+			}
+			if st.Offered || len(st.Reasons) != 1 || !strings.Contains(st.Reasons[0], c.want) {
+				t.Fatalf("offered=%v reasons=%q, want one that names %s", st.Offered, st.Reasons, c.want)
+			}
+			var ref refusal
+			if err := fx.r.run(true); !errors.As(err, &ref) || !strings.Contains(ref.msg, c.want) {
+				t.Fatalf("not refused by name: %v", err)
+			}
+			if s := fx.state(); s != nil || len(fx.sys.calls) != 0 {
+				t.Fatalf("the removal started: %+v %v", s, fx.sys.calls)
+			}
+		})
+	}
+}
+
+func TestAGameListedThroughTwoHomePathsIsNamedOnce(t *testing.T) {
+	fx := newRWFixture(t)
+	fx.adoptedGame("alice", "hades-1", `{"title":"Hades"}`, false)
+	os.Symlink("var/home", fx.path("home"))
+	if got := fx.r.gamesOnWindows(false); len(got) != 1 {
+		t.Fatalf("%q", got)
+	}
+}
+
+// A game can be adopted after the confirmation. Each step up to the commit
+// point looks again, and continues once the game has its copy.
+func TestAGameAdoptedAfterTheConfirmationStopsTheRemoval(t *testing.T) {
+	const pending, copied = `{"title":"Hades"}`, `{"title":"Hades","nativeAt":5}`
+	for stage, setup := range map[string]func(t *testing.T, fx *rwFixture){
+		"confirmed": func(t *testing.T, fx *rwFixture) {
+			if _, err := fx.r.start(); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"converted": func(t *testing.T, fx *rwFixture) {
+			s, err := fx.r.start()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if s.Stage, err = fx.r.convert(s); err != nil {
+				t.Fatal(err)
+			}
+			if err := fx.r.saveState(s); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"detached": func(t *testing.T, fx *rwFixture) {
+			if err := fx.r.run(true); !errors.Is(err, errRebootRequired) {
+				t.Fatal(err)
+			}
+			writeFile(t, fx.path("proc/cmdline"), []byte("root=UUID=x rw\n"))
+			fx.mountinfo(mRoot)
+		},
+	} {
+		t.Run(stage, func(t *testing.T) {
+			fx := newRWFixture(t)
+			fx.r.Drive = true
+			setup(t, fx)
+			fx.sys.calls = nil
+			fx.adoptedGame("alice", "hades-1", pending, false)
+			err := fx.r.run(false)
+			var ref refusal
+			if !errors.As(err, &ref) || !strings.Contains(ref.msg, "Hades") {
+				t.Fatalf("not refused by name: %v", err)
+			}
+			// Once the bridge is off, no command can copy the game.
+			if advised := strings.Contains(ref.msg, "Copy to Linux"); advised != (stage != "detached") {
+				t.Fatalf("at %s, copy advised = %v: %s", stage, advised, ref.msg)
+			}
+			if s := fx.state(); s.Stage != stage || !strings.Contains(s.Reason, "Hades") {
+				t.Fatalf("state %+v", s)
+			}
+			if len(fx.sys.calls) != 0 {
+				t.Fatalf("something changed: %v", fx.sys.calls)
+			}
+			fx.adoptedGame("alice", "hades-1", copied, true)
+			if err := fx.r.run(false); !errors.Is(err, errRebootRequired) {
+				t.Fatalf("did not continue after the copy: %v", err)
+			}
+		})
+	}
+}
+
+// A detach that failed halfway is retried on a later boot, where the bridge is
+// already off: the copy cannot work there either.
+func TestTheCopyIsNotAdvisedWhenARetriedDetachHasNoWindowsDrive(t *testing.T) {
+	fx := newRWFixture(t)
+	fx.r.Drive = true
+	s, err := fx.r.start()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Stage, err = fx.r.convert(s); err != nil {
+		t.Fatal(err)
+	}
+	fx.mountinfo(mRoot)
+	fx.adoptedGame("alice", "hades-1", `{"title":"Hades"}`, false)
+	var ref refusal
+	if _, err := fx.r.detachArm(s); !errors.As(err, &ref) || !strings.Contains(ref.msg, "Hades") ||
+		strings.Contains(ref.msg, "Copy to Linux") {
+		t.Fatalf("%v", err)
+	}
+}
+
+// Your Games has no button for a reset game, and cannot copy a changed or
+// damaged one (#79). The refusal names the commands that do work, for that game
+// only.
+func TestTheRefusalNamesTheStepsForGamesThatTheButtonCannotCopy(t *testing.T) {
+	const reset, prepare = "`sudo wootc-games-overlay fresh alice hades-1`", "`sudo wootc-games-overlay prepare alice hades-1`"
+	const umount = "`sudo wootc-games-overlay umount alice`"
+	for name, c := range map[string]struct {
+		state string
+		steps []string // in this order, for this game
+	}{
+		"reset":                  {`{"title":"Hades","status":"fresh"}`, []string{prepare, "Copy to Linux"}},
+		"changed":                {`{"title":"Hades","status":"stale"}`, []string{umount, reset, prepare, "Copy to Linux"}},
+		"changed, its copy gone": {`{"title":"Hades","status":"stale","nativeAt":5}`, []string{umount, reset, prepare, "Copy to Linux"}},
+		"unreadable":             {`{"title":`, []string{umount, reset, prepare, "Copy to Linux"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fx := newRWFixture(t)
+			fx.adoptedGame("alice", "hades-1", c.state, false)
+			games := fx.r.gamesOnWindows(true)
+			if len(games) != 1 {
+				t.Fatalf("%q", games)
+			}
+			rest := games[0]
+			for _, step := range c.steps {
+				var found bool
+				if _, rest, found = strings.Cut(rest, step); !found {
+					t.Fatalf("%q is missing or out of order: %s", step, games[0])
+				}
+			}
+			if name == "reset" && strings.Contains(games[0], "fresh alice") {
+				t.Fatalf("a reset game is reset again: %s", games[0])
+			}
+			// Without the Windows drive no command can prepare or copy.
+			if why := fx.r.gamesReason(false); strings.Contains(why, "wootc-games-overlay") {
+				t.Fatal(why)
+			}
+		})
+	}
+}
+
+// A user names the folders, and the person who removes Windows pastes the
+// commands. Only a name that is a game-id goes into one.
+func TestAFolderNameThatIsNotAGameIDIsNeverPutInACommand(t *testing.T) {
+	for _, id := range []string{"x;reboot", "hades-1 (copy)", "x\nsudo reboot", "-rf", "Hades"} {
+		for _, state := range []string{`{`, `{"status":"stale"}`, `{"status":"fresh"}`, `{"status":"ready"}`} {
+			fx := newRWFixture(t)
+			fx.adoptedGame("alice", id, state, false)
+			games := fx.r.gamesOnWindows(true)
+			if len(games) != 1 || strings.Contains(games[0], "sudo wootc") || strings.Contains(games[0], "\n") {
+				t.Fatalf("%q %s: %q", id, state, games)
+			}
+			if !strings.Contains(games[0], "delete") {
+				t.Fatalf("%q %s: no way out: %q", id, state, games)
+			}
+		}
+	}
+}
+
+// A game can be "ready" and still not copy: Windows changed it since. Only the
+// button finds that out, so the refusal says what to do then.
+func TestTheRefusalSaysWhatToDoWhenTheButtonCannotCopy(t *testing.T) {
+	fx := newRWFixture(t)
+	fx.adoptedGame("alice", "hades-1", `{"title":"Hades","status":"ready"}`, false)
+	why := fx.r.gamesReason(true)
+	for _, want := range []string{"(hades-1)", "wootc-games-overlay fresh <user> <game-id>", "wootc-games-overlay prepare <user> <game-id>"} {
+		if !strings.Contains(why, want) {
+			t.Fatalf("%q is missing: %s", want, why)
+		}
+	}
+	if strings.Contains(why, "fresh alice") {
+		t.Fatalf("a ready game is not to be reset up front: %s", why)
 	}
 }

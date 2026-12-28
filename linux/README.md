@@ -6,7 +6,8 @@ Its start page offers two modes:
 
 - **Write a USB Installer**: a front end for `tunaos-media-helper`
   ([`../helper/PROTOCOL.md`](../helper/PROTOCOL.md)), which the Flatpak bundles
-  together with its sibling engine `tunaos-media-engine`.
+  together with its sibling engines `tunaos-media-engine` and
+  `tunaos-media-write-medium`.
 - **Move This Computer to TunaOS**: re-bases a running bootc system onto a
   TunaOS image with `bootc-rebase` from
   [`../bootc-migrate/`](../bootc-migrate/), run on the host.
@@ -26,13 +27,15 @@ has the newest set from `main`.
 | `tunaos_media_writer/protocol.py` | JSONL event parser (protocol v1) |
 | `tunaos_media_writer/catalog.py` | `catalog` event model, host-arch standard/generic defaults |
 | `tunaos_media_writer/flow.py` | the four-step write flow as a pure state machine |
-| `tunaos_media_writer/launch.py` | `--target ID` / `tunaos-media-writer://build?target=ID` / `?bootables=OWNER/ID` parsing |
+| `tunaos_media_writer/launch.py` | `--target ID` / `tunaos-media-writer://build?target=ID` / `?bootables=OWNER/ID` / `?system=ID` parsing |
+| `tunaos_media_writer/custom_image.py` | the form of a typed image and of the repository that must have signed it |
 | `tunaos_media_writer/helper.py` | `Gio.Subprocess` line reader; `HelperProcess`: events from stdout, stderr kept for "Show Details" |
 | `tunaos_media_writer/udisks.py` | udisks2 over GDBus: hotplug, unmount/lock, `Block.OpenDevice` |
 | `tunaos_media_writer/controller.py` | runs helper subcommands and udisks2 calls, feeds the flow |
 | `tunaos_media_writer/modes.py` | the start page's choice: write or migrate |
 | `tunaos_media_writer/migrate.py` | the migrate flow as a pure state machine, catalog offers, `bootc status`/`scan`/`--plan` parsers |
 | `tunaos_media_writer/host.py` | host command lines: `flatpak-spawn --host`, `pkexec`, the bundled `bootc-rebase` path |
+| `tunaos_media_writer/logos.py` | each system's official logo and brand colour: checks the link and the file, loads, stores and draws it |
 | `tunaos_media_writer/migrate_controller.py` | runs `bootc status`, `bootc-rebase` and `systemctl reboot` on the host, feeds the migrate flow |
 | `tunaos_media_writer/window.py` | `AdwApplicationWindow`: start page, then one `AdwNavigationView` per mode, one page per step |
 | `tunaos_media_writer/strings.py` | every user-visible string (gettext-ready) |
@@ -116,30 +119,57 @@ host's polkit agent asks for the administrator password.
    to the write mode. A dismissed password prompt shows "Try Again"
    instead.
 2. **Choose**: every entry of `tunaos_media_writer/data/catalog.json` with a
-   `linux` platform block, minus the one whose `imageRef` is the booted image.
+   `linux` platform block and no `held` field, minus the one whose
+   `imageRef` is the booted image.
    The best-proven entries come first: green on Windows, then verified on
    macOS, then the rest. The rest are in a separate "Experimental" group at
    the end, and each one has an "Experimental" tag. A package host sees the
    entries with `"backend": "ostree"` only: the engine has no direct route
-   from a package host to composefs.
-3. **Check**, unprivileged and side by side: `bootc-rebase scan IMAGE` and
-   `bootc-rebase rebase --target-image IMAGE --plan`. The page shows the
-   verdict as a plain sentence. When the move can go ahead, a "What Will
-   Happen" list follows. It tells the user that files, settings and Flathub
-   apps stay. It also tells that a restart finishes the move, and that the
-   current system stays in the boot menu.
-   The scan reasons and the plan text are under "Technical Details". The
-   verdict is read from the scan's table: `scan --json` (bootc-migrate
-   9803b28) does not carry it. Continue is disabled unless the verdict is
-   YES and the plan's `Route:` is implemented. On a package host, the dry
-   run `rebase --target-image IMAGE --dry-run --accept-cross-base` takes
-   the place of the scan. Its `Package host decision:` line gives the
-   verdict, and its REFUSED or WARNING lines give the reasons. The "What
-   Will Happen" list then adds that programs from the package manager do
-   not move over.
+   from a package host to composefs. On a computer with an NVIDIA card (read
+   from `/sys/bus/pci/devices`), Ohio has a warning, here and on the next
+   page: it has no NVIDIA driver. The warning names Ohio (NVIDIA), and the
+   list puts that system before Ohio, only when the app offers it and the card is
+   RTX 20, GTX 16 or newer. With an older card, Ohio (NVIDIA) has the
+   warning too. The user can go on in each case.
+   A link (`tunaos-media-writer://migrate?image=ID`, from the Bootables
+   site) puts its system on top, in a group of its own. When this computer
+   already runs that system, or cannot move to it directly, a message says
+   so. A link that arrives on the check, review or confirm page of another
+   system goes back to the list.
+3. **Check**, unprivileged and side by side: `bootc-rebase scan --json IMAGE`
+   and `bootc-rebase rebase --target-image IMAGE --target-backend BACKEND
+   --plan`. BACKEND is the `backend` of the catalog entry. Without it the
+   engine takes composefs for every bootc host, and an ostree image such as
+   Aurora goes the wrong route. The scan reads the whole image, so the page
+   shows how much it has read (`[scan] 42%` on stderr).
+   The page shows the verdict as a plain sentence. When the move can go
+   ahead, a "What Will Happen" list follows. It tells the user that files,
+   settings and Flathub apps stay. It also tells that a restart finishes the
+   move, and that the current system stays.
+   "What Is Different" shows what the scan found for this computer:
+   - `desktop_change`: the desktop changes, for example from GNOME to KDE
+     Plasma. A switch puts the settings of the old desktop aside
+     (`--de-migrate`). It is off at first, because the settings are then also
+     missing after a way back. The route from composefs to ostree cannot do
+     it, so the switch does not show there.
+   - `base_change`: the system has another base. The move then gets
+     `--accept-cross-base`; the engine refuses without it.
+   - A `blocking` hardware finding: a part of this computer that works now
+     has no driver in the new system. Continue stays off until the user turns
+     on "Move Anyway" (`--accept-hardware-gaps`).
+
+   The scan reasons and the plan text are under "Technical Details".
+   Continue is disabled unless `compatible` is true and the plan's `Route:`
+   is implemented. On a package host, the dry run `rebase --target-image
+   IMAGE --target-backend ostree --dry-run --accept-cross-base` takes the
+   place of the scan. Its `Package host decision:` line gives the verdict,
+   its REFUSED or WARNING lines give the reasons, and its `[BLOCKING]` lines
+   give the hardware. The "What Will Happen" list then adds that programs
+   from the package manager do not move over.
 4. **Confirm**: the user types the system's name or `migrate`.
-5. **Migrate**: `pkexec bootc-rebase rebase --target-image IMAGE`, stdin
-   `/dev/null`. A package host adds `--accept-cross-base`. No package moves
+5. **Migrate**: `pkexec bootc-rebase rebase --target-image IMAGE
+   --target-backend BACKEND`, stdin `/dev/null`, with the flags from the
+   review. A package host always adds `--accept-cross-base`. No package moves
    over on that route, so Ubuntu to Fedora loses nothing more. A progress
    bar shows four stages (check, download, install, boot menu), which the
    app reads from the tool's output markers (`Pulling`, `[phaseN]`,
@@ -149,9 +179,9 @@ host's polkit agent asks for the administrator password.
    logind). The page also says that the current system stays in the boot
    menu as the previous entry. Any other exit shows a plain reason and the
    next step. The app knows these reasons: no space ("Free up space and try
-   again"), network, and a dismissed password prompt. "Try Again" checks
-   the same system again. The last stderr line is under "Technical
-   Details". When the user quits during the move, the app asks first.
+   again"), network, a missing or unknown signature, and a dismissed password
+   prompt. "Try Again" checks the same system again. The report of the tool,
+   from its last `Error:` line on, is under "Technical Details". When the user quits during the move, the app asks first.
 6. **Go back**: after a package host switched, the app on the new system
    offers the old system again. The probe runs `bootc-rebase status`,
    unprivileged, on a booted bootc system. A `Rollback entry:` line means
@@ -163,6 +193,10 @@ host's polkit agent asks for the administrator password.
    computer. The files in `/home` stay, because both systems use the same
    `/home`. If the command fails, a message tells the user to pick "Previous
    system" in the boot menu.
+   After a move from ostree to composefs, the app offers "Go back" too. It
+   runs `pkexec bootc-rebase rollback --reboot`, which puts the old system
+   first in the boot order of the firmware. The app does not offer to remove
+   the old system there.
    Under it, "Remove NAME" deletes the old system permanently. After a
    confirmation dialog, the app runs `pkexec bootc-rebase commit --apply
    --yes`. That command deletes the old system's own folders and its
@@ -197,6 +231,36 @@ and skips udisks2; the fake helper's "drives" are image files under
 put `tests/fake_host.py` first on `PATH` as `flatpak-spawn`, `pkexec`,
 `bootc` and `systemctl`, and as `bootc-rebase` under a fake `app-path`.
 
+## Your own image
+
+"Use Your Own Image…" in the menu of the first USB step makes an installer
+from an image that somebody else built. The user types two things:
+
+- The image: `ghcr.io/owner/name:tag` or `quay.io/owner/name:tag`. Without a
+  tag it is `latest`. A digest is not accepted.
+- The GitHub repository that must have signed it: `owner/name`, or
+  `owner/name@branch` for a branch other than `main`. For
+  `ghcr.io/owner/name` the app fills in `owner/name`. For quay.io or a longer
+  path the user must type it.
+
+The app runs `check-image --image REF --signed-by SIGNER`. It shows the
+USB-stick step only when a keyless signature of that repository passes. A
+refusal shows the helper's message and selects nothing. Then the step and the
+"Erase?" prompt say that the system does not come from TunaOS, and which
+repository built and signed it. The signature shows only who built the image,
+not that it is safe or that it starts.
+
+`build --image REF --signed-by SIGNER` checks the signature again. If the
+signer or the digest is not the one of the first check, the app deletes the
+ISO, writes nothing and asks for a new check.
+
+No link and no command-line argument of the app can name an image or a
+signer. An image signed with a key needs the helper on the command line
+(`--signed-by-key`, [`../helper/PROTOCOL.md`](../helper/PROTOCOL.md)).
+
+The tests use a fake helper. An ISO of a real custom image, built and written
+with this app, is unproven (#212).
+
 ## Links from iso.tunaos.org
 
 `tunaos-media-writer://build?target=ID` (the desktop file registers the
@@ -216,6 +280,14 @@ python3 -m tunaos_media_writer 'tunaos-media-writer://build?target=yellowfin%3Ag
 `check-image --bootables OWNER/ID`. The helper verifies the signed catalog
 and the image signature. Then the app shows the USB-stick step, and says who
 signed the image. A refusal shows the helper's message and selects nothing.
+
+`tunaos-media-writer://build?system=ID` opens a system that is not a bootc
+image, such as Vanilla OS or Ubuntu Core Desktop. "Other Image-Based Systems"
+on the first USB step lists all of them. The app writes the project's own
+installer to the stick: the helper downloads it and compares it with the
+project's checksum. The app says that the system does not come from TunaOS and
+where its installer comes from. "Move this computer" does not offer these
+systems, because bootc cannot install them.
 
 ## Tests
 

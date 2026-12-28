@@ -134,4 +134,31 @@ public sealed class LogonStatusRouteTests
         var view = new MigrateView(ConnectionState.Offline, StartupRoute.Assessment, false, InstallGateState.Idle, false, MigratePage.Status, stays);
         Assert.Equal(stays ? MigratePage.Manage : MigratePage.Status, MigrateFlow.Page(view));
     }
+
+    // #294: leaving the logon route disposes the gate and hides its panel, so
+    // the reason has to move to the page the person lands on.
+    [Fact]
+    public async Task ARefusedContinueKeepsItsReasonAfterTheGateIsGone()
+    {
+        var gate = new MaintenanceGate(new RefusingConnector("the engine said no"), "brand");
+        Assert.Equal("", LogonStatusRoute.FailureOf(gate));
+        await gate.OpenAsync();
+        string failure = LogonStatusRoute.FailureOf(gate);
+        await gate.DisposeAsync();
+        Assert.Equal("the engine said no", failure);
+        Assert.Equal(failure, LogonStatusRoute.ShownFailure(failure, ConnectionState.Offline));
+    }
+
+    [Theory]
+    [InlineData(ConnectionState.RequestingPermission)]
+    [InlineData(ConnectionState.Ready)]
+    public void TheReasonGoesOnceThePersonChecksThisPc(ConnectionState connection) =>
+        Assert.Equal("", LogonStatusRoute.ShownFailure("the engine said no", connection));
+
+    private sealed class RefusingConnector(string reason) : IEngineConnector
+    {
+        public string? AuthenticatedBrandId => null;
+        public Task<ConnectionAttempt> ConnectAsync(ConnectRequest request, CancellationToken cancellationToken) =>
+            Task.FromResult(new ConnectionAttempt(ConnectionOutcome.Unavailable, Reason: reason));
+    }
 }

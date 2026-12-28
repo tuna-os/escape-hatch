@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -152,6 +153,7 @@ func (o bcdObject) first(key string) string {
 
 var (
 	bcdFieldLine = regexp.MustCompile(`^(\S+)\s{2,}(\S.*)$`)
+	bcdIDLine    = regexp.MustCompile(`^\S.*?\s+(\{[^{}\s]+\})$`)
 	bcdGUIDRe    = regexp.MustCompile(`\{[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\}`)
 	bcdGUIDExact = regexp.MustCompile(`^` + bcdGUIDRe.String() + `$`)
 )
@@ -160,12 +162,26 @@ var (
 // as {bootmgr}: cleanup must not be able to delete something that is not ours.
 func validBCDGUID(g string) bool { return bcdGUIDExact.MatchString(g) }
 
+// bcdIdentifier returns the braced identifier in the first line of a bcdedit
+// section, or "". Windows translates that line's label ("Bezeichner",
+// "identificateur", ...), so only its position and value identify it (#607).
+// The caller must pass only the first line after a dash underline: other
+// elements, such as default and resumeobject, hold a braced identifier too.
+func bcdIdentifier(line string) string {
+	if m := bcdIDLine.FindStringSubmatch(line); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
 // parseBCDEnum parses bcdedit's two-column listing. Headings and their dash
-// underlines are skipped; an indented line continues the previous field.
+// underlines are skipped; an indented line continues the previous field. The
+// identifier is stored under "identifier" in every Windows language.
 func parseBCDEnum(out string) []bcdObject {
 	var objs []bcdObject
 	cur := -1
 	lastKey := ""
+	sectionStart := false // the previous line was a dash underline
 	for _, raw := range strings.Split(strings.ReplaceAll(out, "\r\n", "\n"), "\n") {
 		line := strings.TrimRight(raw, " \t\r")
 		if strings.TrimSpace(line) == "" {
@@ -173,7 +189,16 @@ func parseBCDEnum(out string) []bcdObject {
 			continue
 		}
 		if strings.Trim(line, "-") == "" {
+			cur, lastKey, sectionStart = -1, "", true
 			continue
+		}
+		if sectionStart {
+			sectionStart = false
+			if id := bcdIdentifier(line); id != "" {
+				objs = append(objs, bcdObject{ID: id, Fields: map[string][]string{"identifier": {id}}})
+				cur, lastKey = len(objs)-1, "identifier"
+				continue
+			}
 		}
 		if line[0] == ' ' || line[0] == '\t' {
 			if cur >= 0 && lastKey != "" {
@@ -186,14 +211,10 @@ func parseBCDEnum(out string) []bcdObject {
 			cur, lastKey = -1, "" // a heading starts the next object
 			continue
 		}
-		key, val := strings.ToLower(m[1]), strings.TrimSpace(m[2])
-		if key == "identifier" {
-			objs = append(objs, bcdObject{ID: val, Fields: map[string][]string{}})
-			cur = len(objs) - 1
-		}
 		if cur < 0 {
 			continue
 		}
+		key, val := strings.ToLower(m[1]), strings.TrimSpace(m[2])
 		objs[cur].Fields[key] = append(objs[cur].Fields[key], val)
 		lastKey = key
 	}
@@ -366,6 +387,38 @@ func stagedRels(staged map[string]string) []string {
 	return rels
 }
 
+// removeFromBootSequence takes ids out of the one-shot bootsequence and leaves
+// every foreign element in it. The value is deleted only when all of it is ours.
+func removeFromBootSequence(env bootChainEnv, objs []bcdObject, ids []string) error {
+	fw := findBCDObject(objs, "{fwbootmgr}")
+	if fw == nil {
+		return nil
+	}
+	var ours []string
+	seq := fw.Fields["bootsequence"]
+	for _, s := range seq {
+		if containsID(ids, s) {
+			ours = append(ours, s)
+		}
+	}
+	if len(ours) == 0 {
+		return nil
+	}
+	if len(ours) == len(seq) {
+		if out, err := env.bcdedit("/deletevalue", "{fwbootmgr}", "bootsequence"); err != nil {
+			return fmt.Errorf("bcdedit /deletevalue bootsequence: %w (output: %s)", err, tail(out, 400))
+		}
+		return nil
+	}
+	var errs []error
+	for _, s := range ours {
+		if out, err := env.bcdedit("/set", "{fwbootmgr}", "bootsequence", s, "/remove"); err != nil {
+			errs = append(errs, fmt.Errorf("bcdedit bootsequence %s /remove: %w (output: %s)", s, err, tail(out, 400)))
+		}
+	}
+	return errors.Join(errs...)
+}
+
 // sweepWootcEntries removes every wootc entry from the one-shot, the boot
 // order, and the store. It touches only wootc GUIDs: a bootsequence that also
 // names a foreign entry loses only our element. Command errors are ignored on
@@ -382,28 +435,37 @@ func sweepWootcEntries(env bootChainEnv, guid string) {
 		return
 	}
 	ids := wootcEntryIDs(objs, guid)
-	if fw := findBCDObject(objs, "{fwbootmgr}"); fw != nil {
-		seq := fw.Fields["bootsequence"]
-		onlyOurs := len(seq) > 0
-		for _, s := range seq {
-			if !containsID(ids, s) {
-				onlyOurs = false
-			}
-		}
-		if onlyOurs {
-			env.bcdedit("/deletevalue", "{fwbootmgr}", "bootsequence") //nolint:errcheck
-		} else {
-			for _, s := range seq {
-				if containsID(ids, s) {
-					env.bcdedit("/set", "{fwbootmgr}", "bootsequence", s, "/remove") //nolint:errcheck
-				}
-			}
-		}
-	}
+	_ = removeFromBootSequence(env, objs, ids)
 	for _, id := range ids {
 		env.bcdedit("/set", "{fwbootmgr}", "displayorder", id, "/remove") //nolint:errcheck
 		env.bcdedit("/delete", id)                                        //nolint:errcheck
 	}
+}
+
+// disarmWootcOneShot takes wootc's entries out of the one-shot bootsequence and
+// then looks. Unlike sweepWootcEntries it keeps the entries themselves, because
+// Try again and Repair boot arm them again. Success is the observed state: a
+// listing it cannot read, or an entry that is still armed, is an error.
+func disarmWootcOneShot(env bootChainEnv, guid string) error {
+	objs, err := observeFirmware(env)
+	if err != nil {
+		// Without a listing, still try the recorded GUID, as sweepWootcEntries does.
+		if validBCDGUID(guid) {
+			env.bcdedit("/set", "{fwbootmgr}", "bootsequence", guid, "/remove") //nolint:errcheck
+		}
+		return err
+	}
+	ids := wootcEntryIDs(objs, guid)
+	removeErr := removeFromBootSequence(env, objs, ids)
+	if objs, err = observeFirmware(env); err != nil {
+		return errors.Join(removeErr, err)
+	}
+	for _, id := range findBCDObject(objs, "{fwbootmgr}").Fields["bootsequence"] {
+		if containsID(ids, id) {
+			return errors.Join(removeErr, fmt.Errorf("entry %s is still in the one-shot bootsequence", id))
+		}
+	}
+	return nil
 }
 
 // buildBootEntry creates one inert entry and proves it by observation.

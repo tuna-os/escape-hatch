@@ -66,6 +66,22 @@ pub fn forget_preinstalled(var_root: &Path) -> Result<Vec<String>> {
     Ok(refs)
 }
 
+/// [`forget_preinstalled`], and say which apps stay. Every route that takes
+/// the user's `/var` to another image calls it. A second call finds no
+/// record and prints nothing.
+pub fn keep_preinstalled_apps(var_root: &Path) -> Result<()> {
+    let refs =
+        forget_preinstalled(var_root).context("failed to clear flatpak's preinstall record")?;
+    if !refs.is_empty() {
+        println!(
+            "[var] flatpak: {} app(s) the old OS preinstalled stay installed: {}",
+            refs.len(),
+            refs.join(", ")
+        );
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -36,8 +36,30 @@ LINK_BUSY = _("Finish or cancel the current job, then open the link again.")
 # Links from the Bootables site (tunaos-media-writer://build?bootables=OWNER/ID)
 LINK_BOOTABLES_CHECKING = _("Checking the system from Bootables…")
 LINK_BOOTABLES_FAILED = _("The app could not check the system in that link.")
-# Step 2 for a Bootables listing: "ublue-os/bazzite" is the repository.
+# Step 2 for a Bootables listing or a typed image: "ublue-os/bazzite" is the repository.
 BOOTABLES_IMAGE = _("This system does not come from TunaOS. {signer} built and signed it.")
+
+# Step 1: an image that the user names, with the repository that signed it
+IMAGE_OPEN = _("Use Your Own Image…")
+IMAGE_TITLE = _("Use Your Own Image")
+IMAGE_INTRO = _("Write the image as ghcr.io/owner/name:tag or quay.io/owner/name:tag. Then write the GitHub repository that must have signed it, as owner/name or owner/name@branch.")
+IMAGE_WARNING = _("The image does not come from TunaOS. The signature shows only who built it, not that it is safe or that it starts.")
+IMAGE_ROW = _("Image")
+IMAGE_SIGNER_ROW = _("Signed by GitHub repository")
+IMAGE_CHECK = _("Check the Image")
+IMAGE_FORM = _("Write the image as ghcr.io/owner/name:tag or quay.io/owner/name:tag, in lowercase and without a digest.")
+IMAGE_SIGNER_FORM = _("Write the GitHub repository that must have signed the image as owner/name or owner/name@branch.")
+IMAGE_CHECKING = _("Checking who signed the image…")
+IMAGE_CHECK_FAILED = _("The app could not confirm that {signer} signed this image.")
+IMAGE_BUSY = _("Finish or cancel the current job, then check the image again.")
+
+# Step 1: image-based systems that are not bootc images (Vanilla OS, ...)
+SYSTEMS_ROW = _("Other Image-Based Systems")
+SYSTEMS_ROW_SUBTITLE = _("Put another project's own installer on a USB stick")
+SYSTEMS_INTRO = _("These systems do not come from TunaOS. The app downloads the installer from the project and compares it with the checksum that the project publishes.")
+SYSTEMS_EMPTY = _("No systems are available now")
+SYSTEMS_FAILED = _("Could not load the list")
+SYSTEM_SIZE = _("{size} download")
 
 # Step 2: destination
 DESTINATION_TITLE = _("Choose a USB Stick")
@@ -46,6 +68,10 @@ DRIVES_GROUP = _("USB Sticks")
 DRIVES_GROUP_DESCRIPTION = _("Everything on the USB stick you pick will be erased")
 NO_DRIVES_TITLE = _("Plug In a USB Stick")
 NO_DRIVES_SUBTITLE = _("It will show up here. 8 GB or larger works best.")
+NO_DRIVES_SUBTITLE_SIZE = _("It will show up here. It must hold at least {size}.")
+DRIVE_TOO_SMALL = _("Too small: {name} needs {size}")
+# "github.com/canonical/ubuntu-core-desktop" is the place.
+SYSTEM_IMAGE = _("{name} does not come from TunaOS. Its installer comes from {place}. The app compares it with the checksum that the project publishes.")
 SAVE_GROUP = _("Or")
 SAVE_ISO = _("Save the Installer as a File…")
 SAVE_ISO_SUBTITLE = _("An ISO file. Write it to a USB stick later with a different app.")
@@ -55,6 +81,7 @@ ERASE_BODY = _("Everything on it will be deleted.")
 ERASE_BODY_CONTENTS = _("{summary}. Everything on it will be deleted.")
 ERASE_CELL = _("The installer image is {digest}.")
 ERASE_BOOTABLES = _("The system does not come from TunaOS. {signer} built and signed it.")
+ERASE_SYSTEM = _("{name} does not come from TunaOS. Its installer comes from {place}.")
 ERASE = _("Erase")
 CANCEL = _("Cancel")
 DRIVE_FALLBACK_NAME = _("USB drive")
@@ -78,6 +105,7 @@ def drive_contains_more(first: str, others: int) -> str:
 # Step 3: progress
 STAGE_PREPARING = _("Getting ready")
 STAGE_DOWNLOADING = _("Downloading TunaOS")
+STAGE_DOWNLOADING_NAMED = _("Downloading {name}")
 STAGE_BUILDING = _("Making the installer")
 STAGE_WAITING_PERMISSION = _("Waiting for permission")
 STAGE_WRITING = _("Writing to the USB stick")
@@ -115,6 +143,7 @@ CANCELLED = _("Canceled")
 # Step 4: done
 DONE_DRIVE_TITLE = _("Your USB stick is ready")
 DONE_DRIVE_BODY = _("To install TunaOS, start your computer from the USB stick")
+DONE_DRIVE_BODY_NAMED = _("To install {name}, start your computer from the USB stick")
 DONE_FILE_TITLE = _("The installer file is saved")
 DONE_FILE_BODY = _("Saved to {path}")
 SHOW_IN_FILES = _("Show in Files")
@@ -129,10 +158,14 @@ ERROR_TITLE = {
     "device-changed": _("The USB stick changed"),
     "verify-mismatch": _("The USB stick did not verify"),
     "image-mismatch": _("This system is being updated"),
+    "image-changed": _("The image changed"),
     "engine": _("Could not make the installer"),
     "usage": _("Something went wrong"),
 }
 ERROR_TITLE_FALLBACK = _("Something went wrong")
+ERROR_DOWNLOAD_NAMED = _("Could not download {name}")
+ERROR_DOWNLOAD_DIFFERS = _("The download is not what it should be")
+SYSTEM_NOT_CHECKED = _("The app could not check the installer of {name}. Nothing was written.")
 ERROR_STORAGE_AMOUNTS = _("This needs about {required} GB free; you have {available} GB.")
 ERROR_STORAGE_NEXT = _("Free up some space, then try again.")
 ERROR_IMAGE_MISMATCH_NEXT = _("Try again later, or choose a different system.")
@@ -143,6 +176,7 @@ ERROR_DRIVE_GONE = _("The USB stick was removed. Plug it back in and try again."
 ERROR_OPEN_DEVICE = _("Could not open the USB stick for writing.")
 CELL_DIGEST_CHANGED = _("The installer image changed since the link was made. Ask for a fresh link and try again.")
 BOOTABLES_SIGNER_CHANGED = _("The system changed after the app checked it. {signer} no longer signs it. Nothing was written. Open the link again.")
+IMAGE_CHANGED = _("The image changed after the app checked it. Nothing was written. Check the image again.")
 CELL_FETCHED = _("Fetched installer image {manifest}.")
 TRY_AGAIN = _("Try Again")
 CHOOSE_ANOTHER = _("Choose a Different System")
@@ -177,6 +211,13 @@ MIGRATE_PROBE_PERMISSION = _("Checking this computer needs your permission. Try 
 MIGRATE_CHOOSE_TITLE = _("Choose a system")
 MIGRATE_CHOOSE_DESCRIPTION = _("This computer switches to the system you pick the next time it restarts.")
 MIGRATE_LINKED = _("From a link")
+MIGRATE_LINKED_GROUP = _("The System You Picked")
+MIGRATE_OTHERS_GROUP = _("Other Systems")
+# A link to a system that is not in the list on this computer.
+MIGRATE_LINK_RUNNING = _("This computer already runs {name}.")
+MIGRATE_LINK_KEEPS_OLD = _("This app always keeps your current system, so that you can go back to it.")
+MIGRATE_LINK_USB_ONLY = _("This computer cannot move to {name} directly. Make a USB installer instead.")
+MIGRATE_LINK_AFTER_MOVE = _("Restart to finish the move first. Then open the link again.")
 # One system in the list (catalog/README.md "Display names"). A TunaOS
 # image: "TunaOS GNOME (Fedora base)" over "Based on Fedora 44", with the
 # code name in small print. Any other product: "Bluefin" over "GNOME,
@@ -190,7 +231,14 @@ OFFER_PRODUCT_SUBTITLE = _("{desktop}, based on {base}")
 MIGRATE_NO_OFFERS = _("No Other Systems Available")
 MIGRATE_EXPERIMENTAL = _("Experimental")
 MIGRATE_EXPERIMENTAL_DESCRIPTION = _("Nobody has tested these systems from start to finish yet")
+# On a computer with an NVIDIA card (MigrateFlow.gpu_warning).
+MIGRATE_NO_NVIDIA_DRIVER = _("This computer has an NVIDIA graphics card, but this system has no NVIDIA driver. The desktop can be slow or fail to start.")
+MIGRATE_NVIDIA_CHOOSE = _("Choose {name} instead.")
+MIGRATE_NVIDIA_TOO_OLD = _("This computer has an NVIDIA graphics card older than the RTX 20 and GTX 16 series. The driver in this system does not support it.")
+MIGRATE_GPU_TITLE = _("Does Not Match Your Graphics Card")
 MIGRATE_CHECKING = _("Checking {name}…")
+MIGRATE_CHECKING_HINT = _("The app reads the whole system to compare it with this computer. This can take some minutes. Nothing changes yet.")
+MIGRATE_CHECKING_PERCENT = _("{percent} % read")
 MIGRATE_COMPATIBLE = _("Compatible With This Computer")
 MIGRATE_INCOMPATIBLE = _("Not Compatible With This Computer")
 MIGRATE_INCOMPATIBLE_BODY = _("{name} cannot replace the system on this computer. Choose a different system.")
@@ -204,6 +252,8 @@ MIGRATE_SUMMARY = (
     _("{name} downloads now. Then you restart the computer to finish."),
     _("Your current system stays in the boot menu, so you can go back to it"),
 )
+# From ostree to composefs: the old system is not in the new boot menu.
+MIGRATE_SUMMARY_COMPOSEFS = (*MIGRATE_SUMMARY[:3], _("Your current system stays on this computer, so you can go back to it"))
 # The same four lines for a package host (Fedora, Ubuntu, Arch), which
 # switches directly and keeps its old system as "Previous system".
 MIGRATE_SUMMARY_PACKAGE = (
@@ -212,6 +262,18 @@ MIGRATE_SUMMARY_PACKAGE = (
     _("{name} downloads now. Then you restart the computer to finish."),
     _("Your current system stays in the boot menu as “Previous system”, so you can go back to it"),
 )
+# The review rows that depend on this computer and the picked system.
+MIGRATE_DIFFERENCES_TITLE = _("What Is Different")
+MIGRATE_BASE_CHANGE = _("This system has a different base")
+MIGRATE_BASE_CHANGE_BODY = _("Settings that you changed for the whole computer may not all move over.")
+MIGRATE_DESKTOP_CHANGE = _("The desktop changes from {old} to {new}")
+MIGRATE_DESKTOP_CHANGE_BODY = _("Menus, windows and settings look different.")
+MIGRATE_RESET_DESKTOP = _("Put your {old} settings aside")
+MIGRATE_RESET_DESKTOP_BODY = _("The app keeps them for a later move to a system with {old}. They are also missing if you go back to the current system.")
+MIGRATE_HARDWARE = _("Some hardware may stop working")
+MIGRATE_HARDWARE_BODY = _("These parts work on this computer now. The new system has no driver for them. Another system may support them.")
+MIGRATE_HARDWARE_ACCEPT = _("Move Anyway")
+MIGRATE_HARDWARE_ACCEPT_BODY = _("Turn this on to continue without these parts.")
 MIGRATE_ROUTE_NOT_READY = _("Moving this computer to that system is not supported yet.")
 MIGRATE_CONFIRM_TITLE = _("Confirm the Move")
 MIGRATE_CONFIRM_BODY = _("This computer will switch to {name}. Type “{word}” or “migrate” to continue. You will be asked for your password.")
@@ -229,6 +291,8 @@ MIGRATE_STAGES = (
 MIGRATE_DONE_TITLE = _("Restart to finish")
 MIGRATE_DONE_BODY = _("{name} starts the next time this computer restarts.")
 MIGRATE_WAY_BACK = _("Your current system stays in the boot menu as the previous entry. Pick it there to go back.")
+# From ostree to composefs, the old system starts through the firmware.
+MIGRATE_WAY_BACK_COMPOSEFS = _("Your current system stays on this computer. To go back, open this app in the new system and choose “Go Back”.")
 MIGRATE_WAY_BACK_PACKAGE = _("Your current system stays in the boot menu as “Previous system”. Pick it there to go back.")
 MIGRATE_REBOOT = _("Restart Now")
 MIGRATE_RESTART_LATER = _("Restart Later")
@@ -238,6 +302,7 @@ MIGRATE_FAILED_FALLBACK = _("The move stopped before it finished.")
 MIGRATE_NO_SPACE_TITLE = _("Not enough space")
 MIGRATE_NO_SPACE = _("This computer does not have enough free space for {name}. Free up space and try again.")
 MIGRATE_NETWORK = _("Could not download {name}. Check your internet connection and try again.")
+MIGRATE_SIGNATURE = _("The app could not confirm who made {name}, so it did not install it. Try again later, or choose a different system.")
 MIGRATE_PERMISSION = _("Moving this computer needs your permission. Try again and confirm when asked.")
 # After a package host switched: the way back to the old system.
 MIGRATE_GO_BACK = _("Go Back to {name}")
@@ -246,6 +311,7 @@ MIGRATE_GO_BACK_SUBTITLE = _("Use the system that this computer had before the m
 MIGRATE_GO_BACK_CONFIRM_BODY = _("This computer restarts now and starts the previous system from then on. Save your work first. You will be asked for your password.")
 MIGRATE_GO_BACK_CONFIRM = _("Restart and Go Back")
 MIGRATE_GO_BACK_FAILED = _("Could not go back. When the computer starts, pick “Previous system” in the boot menu.")
+MIGRATE_ROLLBACK_FAILED = _("Could not go back. Open the boot menu of the computer when it starts, and pick the previous system there.")
 MIGRATE_GO_BACK_PERMISSION = _("Going back needs your password. Try again and confirm when asked.")
 # ... or remove the old system for good (`bootc-rebase commit`).
 MIGRATE_REMOVE_PREVIOUS = _("Remove {name}")

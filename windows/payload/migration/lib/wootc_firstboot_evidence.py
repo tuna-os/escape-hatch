@@ -265,6 +265,14 @@ def image(etc, run=command, plan=None, proc=Path('/proc'), sysroot=Path('/sysroo
         except (OSError, UnicodeDecodeError) as error:
             raise ValueError('missing installed image reference: %s' % error) from error
         require(normalize_image(ref) == normalize_image(installed), 'booted image does not match installed image')
+        # The install may have rewritten the manifest. The deployer records
+        # (verified source digest, installed digest) only for equal content.
+        try:
+            pair = read(etc / 'wootc/verified-image-digest', 256).decode('ascii').split()
+        except (OSError, ValueError, UnicodeDecodeError):
+            pair = []
+        if len(pair) == 2 and all(DIGEST.fullmatch(d) for d in pair) and pair[1] == digest:
+            result['digest'] = digest = pair[0]
         if '@sha256:' in installed:
             require(installed.rsplit('@', 1)[1] == digest, 'booted image digest differs from pinned install')
     return result

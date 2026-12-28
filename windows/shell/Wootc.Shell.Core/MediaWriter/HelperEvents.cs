@@ -28,6 +28,11 @@ public sealed record HelperSignature(string Image, string SignedBy, string Metho
 // check-image --bootables and build --bootables: the listing the signed
 // Bootables catalog offers, before its image is checked.
 public sealed record HelperBootables(string Listing, string Name, string Variant, string DisplayName, string Image, string Digest) : HelperEvent;
+// A system of the signed Bootables catalog that is not a bootc image: its
+// project's own installer goes on the stick. From is who serves that
+// installer; Bytes is about its size, 0 when unknown.
+public sealed record HelperSystem(string Id, string Name, string Note, string From, string File, long Bytes) : HelperEvent;
+public sealed record HelperSystems(IReadOnlyList<HelperSystem> Systems) : HelperEvent;
 
 public static class HelperEventParser
 {
@@ -57,6 +62,8 @@ public static class HelperEventParser
                     Objects(root, "targets").Select(Target).Where(target => target.Id.Length != 0).ToArray()),
                 "signature" => new HelperSignature(Text(root, "image"), Text(root, "signedBy"), Text(root, "method"), Text(root, "keyPath"), Text(root, "platformDigest")),
                 "bootables" => new HelperBootables(Text(root, "listing"), Text(root, "name"), Text(root, "variant"), Text(root, "displayName"), Text(root, "image"), Text(root, "digest")),
+                "system" => OtherSystem(root),
+                "systems" => new HelperSystems(Objects(root, "systems").Select(OtherSystem).Where(system => system.Id.Length != 0).ToArray()),
                 "version" => new HelperVersion(Text(root, "helper"), Text(root, "engine"), (int)Math.Clamp(Number(root, "protocol"), 0, int.MaxValue)),
                 _ => null,
             };
@@ -69,6 +76,9 @@ public static class HelperEventParser
             ? mounted.EnumerateArray().Where(item => item.ValueKind == JsonValueKind.String).Select(item => item.GetString()!).ToArray()
             : Array.Empty<string>(),
         Flag(drive, "systemDisk"));
+
+    private static HelperSystem OtherSystem(JsonElement system) => new(Text(system, "id"), Optional(system, "name") is { Length: > 0 } name ? name : Text(system, "id"),
+        Text(system, "note"), Text(system, "from"), Text(system, "file"), Math.Max(0, Number(system, "bytes")));
 
     private static CatalogLabel Label(JsonElement label) => new(Text(label, "id"), Text(label, "label"));
 

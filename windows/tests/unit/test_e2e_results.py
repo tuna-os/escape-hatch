@@ -208,7 +208,12 @@ false
         self.assertNotEqual(self.rows()[-1]['kind'], 'terminal')
 
     def test_actual_prime_branch_passes_job_without_product_or_gui_claim(self):
-        for case in ['success', 'convert-failure', 'wrong-identity']:
+        # One digit for each identity probe: 1 is answered, 0 is missed. Every
+        # later probe is missed. #223: one miss is neither a refusal before the
+        # capture nor a power-off after it.
+        cases = {'success': '1', 'convert-failure': '1', 'wrong-identity': '',
+                 'missed-identity': '01', 'missed-during-shutdown': '1101'}
+        for case, answers in cases.items():
             fail_convert = case == 'convert-failure'
             if self.ledger.exists():
                 self.ledger.unlink()
@@ -220,16 +225,22 @@ false
             answer = self.dir / 'answer.xml'
             answer.write_text('disposable answer')
             output = self.dir / ('snapshot-' + case)
-            body = f"""source "{ROOT}/tests/e2e/lib/snapshot-prime.sh"
+            body = f"""source "{ROOT}/tests/e2e/lib/gui-session.sh"
+source "{ROOT}/tests/e2e/lib/snapshot-prime.sh"
 STORAGE_DIR="{storage}"; SNAPSHOT_OUT="{output}"; RENDERED_ANSWER="{answer}"
-WIN_VERSION=11; IMAGE_REF=test:image; CONTAINER_NAME=mock; COMPOSE=true; DOCKER=true
-identity_calls=0
-qga_windows_probe() {{ identity_calls=$((identity_calls+1)); [ "$identity_calls" -eq 1 ] && {'false' if case == 'wrong-identity' else 'true'}; }}
-gui_prepare_account() {{ [ "$identity_calls" -eq 1 ] && touch "{self.dir}/account-{case}"; }}
+WIN_VERSION=11; IMAGE_REF=test:image; CONTAINER_NAME=mock; COMPOSE=compose_mock; DOCKER=true
+identity_calls=0; answers={answers}; now=1000
+qga_windows_probe() {{ identity_calls=$((identity_calls+1)); [ "${{answers:identity_calls-1:1}}" = 1 ]; }}
+qga_restart_windows() {{ :; }}
+gui_prepare_account() {{ [ "${{answers:identity_calls-1:1}}" = 1 ] && touch "{self.dir}/account-{case}"; }}
+compose_mock() {{ echo "$identity_calls" > "{self.dir}/down-{case}"; }}
 qga_powershell() {{ :; }}
 qga_call() {{ :; }}
-deadline_in() {{ echo 1; }}
-past_deadline() {{ return 1; }}
+wootc_gui_configure "{ROOT}/tests/e2e" qga_powershell qga_windows_probe qga_restart_windows
+date() {{ echo "$now"; }}
+sleep() {{ now=$((now+$1)); }}
+deadline_in() {{ echo $((now+$1)); }}
+past_deadline() {{ [ "$now" -ge "$1" ]; }}
 step() {{ :; }}
 capture_vm_diagnostics() {{ :; }}
 qemu-img() {{ {'return 1' if fail_convert else 'cp "${@: -2:1}" "${@: -1}"'}; }}
@@ -239,14 +250,19 @@ exit 0
 """
             result = self.shell(body)
             with self.subTest(case=case):
-                self.assertEqual(result.returncode == 0, case == 'success', result.stderr)
+                passes = case not in ('convert-failure', 'wrong-identity')
+                self.assertEqual(result.returncode == 0, passes, result.stderr)
                 terminal = self.rows()[-1]
-                self.assertEqual(terminal['verdict'], 'passed' if case == 'success' else 'inconclusive')
+                self.assertEqual(terminal['verdict'], 'passed' if passes else 'inconclusive')
                 self.assertEqual(terminal['productVerdict'], 'unknown')
                 self.assertFalse(self.marker.exists())
                 self.assertEqual((self.dir / ('account-' + case)).exists(), case != 'wrong-identity')
                 if case == 'wrong-identity':
                     self.assertFalse((output / 'data.qcow2').exists())
+                else:
+                    # The container goes down only after the last answer.
+                    downs = int((self.dir / ('down-' + case)).read_text())
+                    self.assertGreater(downs, len(answers) + 1)
                 self.assertTrue(all(r.get('domain') != 'product' for r in self.rows()))
 
     def test_marker_race_cannot_overwrite_competing_proof(self):

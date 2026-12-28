@@ -3,8 +3,13 @@
 # Uses the descriptor-preserving wootc-ntfs-state-write executable; never
 # publishes state when the host volume is absent. Callers own mount lifetime.
 
+# write_ntfs_state <state> [phase] [error] [retry-blocked]
+# retry-blocked tells the Windows app that the ESP cannot start the deployer
+# again as it is, so Try again must not be offered (app/recovery.go).
 write_ntfs_state() {
-    local state="$1" phase="${2:-}" err_msg="${3:-}"
+    local state="$1" phase="${2:-}" err_msg="${3:-}" blocked=""
+    [ "${4:-}" != retry-blocked ] || blocked='
+  "retryBlocked": true,'
     mountpoint -q /mnt/ntfs 2>/dev/null || return 0
     mkdir -p /mnt/ntfs/wootc /mnt/ntfs/wootc/install 2>/dev/null || true
     local now
@@ -15,7 +20,7 @@ write_ntfs_state() {
 {
   "state": "$state",
   "phase": "$phase",
-  "error": "$err_msg",
+  "error": "$err_msg",$blocked
   "updatedAt": "$now",
   "updatedBy": "wootc-deployer"
 }

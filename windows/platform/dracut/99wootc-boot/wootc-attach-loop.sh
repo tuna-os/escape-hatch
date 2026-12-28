@@ -55,6 +55,29 @@ lower() {
     printf '%s\n' "$1" | sed 'y/ABCDEFGHIJKLMNOPQRSTUVWXYZ/abcdefghijklmnopqrstuvwxyz/'
 }
 
+# luks_uuids — the LUKS containers that the kernel command line asks systemd to
+# unlock (rd.luks.name=<uuid>=<name>, rd.luks.uuid=<uuid>), one per line, in
+# lower case and without a "luks-" prefix. Read from /proc/cmdline and not with
+# getarg, which returns only the last of several arguments.
+# Call it as $(luks_uuids): set -f must stay in that subshell.
+luks_uuids() {
+    set -f
+    # shellcheck disable=SC2013  # one word per kernel argument is wanted
+    for _arg in $(cat /proc/cmdline 2>/dev/null); do
+        case "$_arg" in
+            rd.luks.name=*) _luks="${_arg#rd.luks.name=}"; _luks="${_luks%%=*}" ;;
+            rd.luks.uuid=*) _luks="${_arg#rd.luks.uuid=}" ;;
+            *) continue ;;
+        esac
+        _luks="${_luks#luks-}"
+        # The same characters as ROOT_UUID below.
+        case "$_luks" in
+            ''|*[!a-fA-F0-9-]*) continue ;;
+        esac
+        lower "$_luks"
+    done
+}
+
 say "attach-loop hook entered (initqueue)"
 
 [ -e /run/wootc-loop-attached ] && exit 0
@@ -362,6 +385,21 @@ if [ -n "$ROOT_UUID" ]; then
         say "requested root UUID $ROOT_UUID confirmed present at $ROOT_BY_UUID"
         : > /run/wootc-loop-attached
         exit 0
+    fi
+    # An encrypted root (#604): ROOT_UUID is the filesystem INSIDE the LUKS
+    # container, so it cannot be there before the unlock, and the unlock waits
+    # for this attach. The observable here is the container itself.
+    LUKS_UUIDS=$(luks_uuids)
+    for _uuid in $LUKS_UUIDS; do
+        if [ -b "/dev/disk/by-uuid/$_uuid" ]; then
+            say "root UUID $ROOT_UUID is encrypted: its LUKS container $_uuid is present and waits for the unlock"
+            : > /run/wootc-loop-attached
+            exit 0
+        fi
+    done
+    if [ -n "$LUKS_UUIDS" ]; then
+        say "EXIT: neither root UUID $ROOT_UUID nor LUKS container $(echo $LUKS_UUIDS) found in /dev/disk/by-uuid after attach — loop attached but there is nothing to unlock"
+        exit 1
     else
         say "EXIT: requested root UUID $ROOT_UUID NOT found in /dev/disk/by-uuid after attach — loop attached but no root device for sysroot.mount"
         exit 1

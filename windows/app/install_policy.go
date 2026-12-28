@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"unicode"
 )
 
 // installPolicy consumes observed facts and explicit platform gates. It owns
@@ -26,9 +27,12 @@ type installPolicy struct {
 	// Flatpaks it found on this computer; nil means none were detected.
 	detectedApps func() []DetectedApp
 	// managed is the organization's Group Policy (managed_policy.go); nil
-	// means none. policyCatalog maps the policy's catalog ids to refs.
+	// means none. policyCatalog maps the policy's catalog ids to refs,
+	// and lists the images that need no signature (withDefaultSigner).
 	managed       func() (ManagedPolicy, error)
 	policyCatalog func() ([]Image, error)
+	// bundle is the offline image bundle on this computer; nil means none.
+	bundle func() *BundleInfo
 }
 
 // normalizeBootloader validates the requested boot chain and fills in the
@@ -101,7 +105,7 @@ func supportPolicyFor(channel string, brand Branding, driveMode bool) SupportPol
 		// The composefs case of "Replace Windows" (Bluefin Dakota, #232)
 		// is built, but no E2E run has carried it through yet. Only the
 		// E2E cell may run it until one does.
-		pol.replaceWindowsComposefs = true
+		pol.ReplaceWindowsComposefs = true
 	}
 	return pol
 }
@@ -169,6 +173,14 @@ func (p installPolicy) validate(ctx context.Context, cfg InstallConfig) (Install
 	if err := p.gateScenario(cfg); err != nil {
 		return InstallConfig{}, err
 	}
+	// An image that this installer does not list needs a signature (#212).
+	cfg, err = withDefaultSigner(cfg, imageSources{catalog: p.policyCatalog, bundle: p.bundle, managed: p.managed})
+	if err != nil {
+		return InstallConfig{}, err
+	}
+	if err := customImageGate(cfg, p.support); err != nil {
+		return InstallConfig{}, err
+	}
 	if err := newVolumeRefusal(cfg, p.support); err != nil {
 		return InstallConfig{}, err
 	}
@@ -195,8 +207,17 @@ func (p installPolicy) validate(ctx context.Context, cfg InstallConfig) (Install
 		if cfg.LuksPassphrase == "" {
 			return InstallConfig{}, fmt.Errorf("a LUKS passphrase is required for passphrase encryption")
 		}
+		// fisherman refuses these only after the download and the restart.
+		if strings.ContainsFunc(cfg.LuksPassphrase, unicode.IsControl) {
+			return InstallConfig{}, fmt.Errorf("the LUKS passphrase must not contain control characters, " +
+				"such as a line break or a tab: they cannot be typed when the PC starts")
+		}
 	default:
 		return InstallConfig{}, fmt.Errorf("unsupported Linux disk encryption mode %q", cfg.Encryption)
+	}
+	// useradd would refuse this name only after the download and the restart.
+	if !validLinuxUsername(cfg.Username) {
+		return InstallConfig{}, fmt.Errorf("the Linux username must be %s", linuxUsernameRule)
 	}
 	if err := p.checkPlatform(cfg); err != nil {
 		return InstallConfig{}, err
@@ -212,7 +233,11 @@ func (p installPolicy) validate(ctx context.Context, cfg InstallConfig) (Install
 			return InstallConfig{}, fmt.Errorf("replacing Windows is not offered in the %s yet", p.support.Channel)
 		}
 		si := p.systemInfo()
-		if err := replaceWindowsRefusal(cfg, si, p.support.replaceWindowsBitLocker, p.support.replaceWindowsComposefs); err != nil {
+		observed, err := p.withCatalogueBootStack(cfg)
+		if err != nil {
+			return InstallConfig{}, err
+		}
+		if err := replaceWindowsRefusal(observed, si, p.support.replaceWindowsBitLocker, p.support.ReplaceWindowsComposefs); err != nil {
 			return InstallConfig{}, err
 		}
 		// A standard-account install gives Linux no key to drive C:.
@@ -268,6 +293,34 @@ func (p installPolicy) gatePolicy(cfg InstallConfig) (InstallConfig, error) {
 		}
 	}
 	return m.gateInstall(cfg, catalog)
+}
+
+// withCatalogueBootStack returns the plan with the boot stack that the
+// catalogues record for its image. The shell sends the defaults ("auto",
+// composeFs false) for every image, so the plan alone does not tell (#547).
+// The result is for replaceWindowsRefusal only: the install keeps the plan's
+// own values, and the deployer probes the image. An image in no catalogue
+// keeps the plan's values.
+func (p installPolicy) withCatalogueBootStack(cfg InstallConfig) (InstallConfig, error) {
+	for _, read := range []func() ([]Image, error){p.images, p.optInImages, p.policyCatalog} {
+		if read == nil {
+			continue
+		}
+		images, err := read()
+		if err != nil {
+			return cfg, fmt.Errorf("read image catalogue: %w", err)
+		}
+		for _, img := range images {
+			if img.ImageRef != cfg.ImageRef {
+				continue
+			}
+			cfg.ComposeFS = cfg.ComposeFS || img.ComposeFS
+			if img.Bootloader == "systemd-boot" {
+				cfg.Bootloader = img.Bootloader
+			}
+		}
+	}
+	return cfg, nil
 }
 
 // replaceWindowsRefusal refuses "Replace Windows" for the cases no E2E has

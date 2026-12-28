@@ -56,8 +56,9 @@ setup() {
 @test "the harness proves the same shim the release ships" {
     # A harness on a 2011-only chain while the release ships dual-signed is
     # testing a different product.
-    grep -q 'shim-x64-16.1-7' "$E2E"
-    run grep -E 'dnf install -y -q shim-x64 ' "$E2E"
+    local boot="$REPO_ROOT/tests/e2e/lib/boot-artifacts.sh"
+    grep -q 'shim-x64-16.1-7' "$boot"
+    run grep -E 'dnf install -y -q shim-x64 ' "$boot" "$E2E"
     [ "$status" -ne 0 ]
 }
 

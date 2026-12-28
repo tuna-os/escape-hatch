@@ -71,7 +71,8 @@ func headlessUninstall(args []string) int {
 		RemovePartition: *removePartition,
 		RemoveLinux:     *removeLinux,
 	}
-	if err := uninstallWith(context.Background(), opts); err != nil {
+	notice, err := uninstallWith(context.Background(), opts)
+	if err != nil {
 		fmt.Fprintf(os.Stderr, "uninstall: %v\n", err)
 		if errors.Is(err, ErrLinuxInRoom) {
 			return exitLinuxInRoom
@@ -79,6 +80,9 @@ func headlessUninstall(args []string) int {
 		return 1
 	}
 	fmt.Println("uninstalled")
+	if notice != "" {
+		fmt.Println(notice)
+	}
 	return 0
 }
 
@@ -119,6 +123,10 @@ var headlessSupportPolicy = func() SupportPolicy { return supportPolicyAt(wootcD
 // in Windows programs the build host does not have.
 var headlessDetectedApps = detectInstalledApps
 
+// headlessInstallEngine makes the engine of a plain `install`, swappable so
+// tests can stand in the steps that change this computer.
+var headlessInstallEngine = newInstallEngine
+
 // parseFlatpakFlag splits -flatpaks: comma-separated IDs, blanks ignored.
 func parseFlatpakFlag(value string) []string {
 	ids := []string{}
@@ -145,7 +153,9 @@ func headlessInstall(args []string) int {
 	fs.StringVar(&cfg.Password, "password", "", "initial user password (required; hashed before persisting)")
 	fs.StringVar(&cfg.Hostname, "hostname", "tunaos", "target hostname")
 	fs.StringVar(&cfg.Bootloader, "bootloader", "auto", "bootloader chain (auto|grub2|systemd-boot; auto lets the deployer detect the image's backend)")
-	fs.StringVar(&cfg.SignedBy, "signed-by", "", "custom image only: the GitHub repository (owner/name) whose main branch must have signed -image")
+	fs.StringVar(&cfg.SignedBy, "signed-by", "", "custom image only: the GitHub repository (owner/name[@branch]) whose keyless signature must cover -image")
+	fs.StringVar(&cfg.SignedByKey, "signed-by-key", "", "custom image only: the repository key (owner/name@branch:path) that must have signed -image")
+	fs.StringVar(&cfg.KeySHA256, "key-sha256", "", "SHA-256 (hex) of the -signed-by-key public key file")
 	fs.StringVar(&cfg.FaultInject, "fault-inject", "", "inject simulated fault at boundary (root-disk|image-pull|efi-staging|bcd-arming|pre-reboot)")
 	noReboot := fs.Bool("no-reboot", true, "do not reboot after arming (default true; pass -no-reboot=false to reboot)")
 	flatpaks := fs.String("flatpaks", "", "comma-separated Flathub IDs of detected Windows apps to pre-install (default none)")
@@ -175,9 +185,16 @@ func headlessInstall(args []string) int {
 		fs.Usage()
 		return 2
 	}
+	// headless bypasses StartInstall and its plan check. useradd would refuse
+	// this name only after the download and the restart (#623).
+	if !validLinuxUsername(cfg.Username) {
+		fmt.Fprintf(os.Stderr, "install: -username must be %s\n", linuxUsernameRule)
+		return 2
+	}
 	diskSizeSet := false
 	fs.Visit(func(f *flag.Flag) { diskSizeSet = diskSizeSet || f.Name == "disk-size" })
-	gated, code := headlessPolicyGate(cfg, diskSizeSet, managedPolicyReader, func() ([]Image, error) { return policyCatalogAt(wootcDir()) })
+	catalog := func() ([]Image, error) { return policyCatalogAt(wootcDir()) }
+	gated, code := headlessPolicyGate(cfg, diskSizeSet, managedPolicyReader, catalog)
 	if code != 0 {
 		return code
 	}
@@ -188,7 +205,14 @@ func headlessInstall(args []string) int {
 	if !diskSizeSet && cfg.DiskSizeGB == defaultHeadlessDiskSizeGB {
 		cfg.DiskSizeGB = defaultDiskSizeFor(cfg.ImageRef, cfg.DiskSizeGB)
 	}
-	// A signed custom image (#212) only where custom images are offered.
+	// An image that this installer does not list needs a signature (#212):
+	// by default, from the repository with the image's own name.
+	cfg, err := withDefaultSigner(cfg, imageSources{catalog: catalog, bundle: readBundleInfo, managed: managedPolicyReader})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "install: %v\n", err)
+		return 2
+	}
+	// A signed custom image only where custom images are offered.
 	// The signature itself is checked by the engine's first download step,
 	// before any change to this PC.
 	if err := customImageGate(cfg, headlessSupportPolicy()); err != nil {
@@ -229,12 +253,15 @@ func headlessInstall(args []string) int {
 		return 1
 	}
 
-	err = newInstallEngine().Run(ctx, cfg, func(e ProgressEvent) {
+	newLine := newProgressLine()
+	err = headlessInstallEngine().Run(ctx, cfg, func(e ProgressEvent) {
 		if e.Error != "" {
 			fmt.Fprintf(os.Stderr, "[wootc %3.0f%%] ERROR %s: %s\n", e.Percent, e.Step, e.Error)
 			return
 		}
-		fmt.Printf("[wootc %3.0f%%] %s\n", e.Percent, e.Message)
+		if newLine(e) {
+			fmt.Printf("[wootc %3.0f%%] %s\n", e.Percent, e.Message)
+		}
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "install failed: %v\n", err)
@@ -436,11 +463,15 @@ func headlessRecover(args []string) int {
 	}
 
 	if *remove {
-		if err := uninstall(context.Background()); err != nil {
+		notice, err := uninstall(context.Background())
+		if err != nil {
 			fmt.Fprintf(os.Stderr, "recover remove: %v\n", err)
 			return 1
 		}
 		fmt.Println("removed")
+		if notice != "" {
+			fmt.Println(notice)
+		}
 		return 0
 	}
 
