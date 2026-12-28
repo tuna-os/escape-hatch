@@ -1082,6 +1082,8 @@ def drop_adopted_games(account, store, before):
                 f"{result.stderr.strip()[-200:]}"]
     for name in sorted(set(os.listdir(store) if os.path.isdir(store) else []) - before):
         shutil.rmtree(os.path.join(store, name))
+    if not before and os.path.isdir(store) and not os.listdir(store):
+        os.rmdir(store)
     with contextlib.suppress(FileNotFoundError):
         os.unlink(os.path.join(account.pw_dir, SIDELOAD))
     return []

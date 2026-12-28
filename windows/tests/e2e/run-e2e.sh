@@ -162,6 +162,12 @@ case "${WOOTC_E2E_STAGE1:-0}" in
     1) STAGE1=true ;;
     *) echo "[FAIL] WOOTC_E2E_STAGE1 must be 0 or 1 (got '$WOOTC_E2E_STAGE1')" >&2; exit 2 ;;
 esac
+# Your Games Case A GUI acceptance gate (issue #842): see lib/gui-games.sh.
+case "${WOOTC_E2E_GUI_GAMES:-0}" in
+    0) GUI_GAMES=false ;;
+    1) GUI_GAMES=true ;;
+    *) echo "[FAIL] WOOTC_E2E_GUI_GAMES must be 0 or 1 (got '$WOOTC_E2E_GUI_GAMES')" >&2; exit 2 ;;
+esac
 for arg in "$@"; do
     case "$arg" in
         --skip-build)   SKIP_BUILD=true ;;
@@ -199,6 +205,9 @@ own_kernel_options_valid || exit 2
 # shellcheck source=tests/e2e/lib/stage1.sh
 source "$SCRIPT_DIR/lib/stage1.sh"
 stage1_options_valid || exit 2
+# shellcheck source=tests/e2e/lib/gui-games.sh
+source "$SCRIPT_DIR/lib/gui-games.sh"
+gui_games_options_valid || exit 2
 if [ "$OWN_KERNEL" = true ] || [ "$STAGE1" = true ]; then
     # The ESP mount (and, for the own kernel, the size of the ESP).
     # shellcheck source=tests/e2e/lib/engine-install.sh
@@ -557,6 +566,12 @@ if [ "${STAGE1:-false}" = true ]; then
     else
         RESULT_REQUIRED="stage1-boot,stage1-changed-file"
     fi
+fi
+# Opt-in Your Games Case A GUI gate (#842): prepare, Heroic access, reboot remount, Copy to Linux.
+if [ "${GUI_GAMES:-false}" = true ]; then
+    for _req in gui-games-prepare gui-games-heroic-access gui-games-remount gui-games-copy; do
+        RESULT_REQUIRED="${RESULT_REQUIRED:+$RESULT_REQUIRED,}$_req"
+    done
 fi
 wootc_result_init "$WOOTC_RESULT_LEDGER" "$RUN_ID" "$RESULT_SCENARIO" "$RESULT_REQUIRED" || exit 2
 export WOOTC_RESULT_LEDGER
@@ -1075,6 +1090,9 @@ bitlocker_documents_second_boot() {
         fail "BitLocker Documents: Windows source changed or is unavailable after restart"
         info "  encrypted source readback: ${SECOND_SOURCE:-<empty>}"
         exit 1
+    fi
+    if [ "${GUI_GAMES:-false}" = true ]; then
+        gui_games_second_boot || exit 1
     fi
 }
 wootc_gui_configure "$SCRIPT_DIR" qga_powershell qga_windows_probe qga_restart_windows
@@ -5975,6 +5993,10 @@ if [ "${WOOTC_E2E_BITLOCKER:-off}" = "on" ]; then
     fi
 fi
 
+if [ "${GUI_GAMES:-false}" = true ]; then
+    gui_games_first_boot || { capture_vm_diagnostics; exit 1; }
+fi
+
 # ── HARD GATE: prove Phase 2 actually ran ───────────────────────────────────
 # Everything above passes on the ABSENCE of error strings, and the reboot step
 # below sends ctrl-alt-delete — which an emergency shell obeys just as happily
@@ -6336,8 +6358,20 @@ else
         if _second_root=$(guest_wootc_root_wait 120); then
             phase2_second_boot_check "$PHASE2_GUID" "$_second_root" phase2_monitor_reset \
                 "$USERDATA_PATH" bitlocker_documents_second_boot || true
+            if [ "${GUI_GAMES:-false}" = true ]; then
+                migration_check_windows_intact
+            fi
         else
             infra_fail "Second Phase 2 boot: cannot find the unique storage volume holding \\wootc: $(guest_wootc_root_reason)"
+        fi
+    elif [ "${GUI_GAMES:-false}" = true ]; then
+        WOOTC_GUEST_ROOT=""
+        if _games_root=$(guest_wootc_root_wait 120); then
+            gui_games_second_boot_run "$PHASE2_GUID" "$_games_root" phase2_monitor_reset \
+                || { capture_vm_diagnostics; exit 1; }
+            migration_check_windows_intact
+        else
+            infra_fail "GUI Games second Phase 2 boot: cannot find the unique storage volume holding \\wootc: $(guest_wootc_root_reason)"
         fi
     fi
     # The image's own kernel, the default with Secure Boot off (#717).

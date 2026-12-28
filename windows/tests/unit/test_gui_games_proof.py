@@ -1,0 +1,507 @@
+#!/usr/bin/env python3
+"""Exercise the GUI Games Case A acceptance gate with observable failures."""
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[2]
+PROOF_SOURCE = ROOT / 'tests' / 'e2e' / 'gui-games-proof.py'
+GUEST_SOURCE = ROOT / 'tests' / 'e2e' / 'gui-games-guest.py'
+SEED_SOURCE = ROOT / 'tests' / 'e2e' / 'oem' / 'seed-profile.ps1'
+
+RUN_ID = 'run-games-1'
+PASSWORD = 'wootc-e2e-pass'
+GAME_ID = 'wootc-quest-1234567890'
+SAVE_REL = 'Documents/My Games/Wootc Quest/save01.sav'
+SAVE_TEXT = f'wootc-quest-save {RUN_ID}\n'
+MARKER_REL = f'Documents/My Games/Wootc Quest/linux-save-{RUN_ID}.sav'
+MARKER_TEXT = f'wootc-linux-save-{RUN_ID}'
+
+
+def load_module(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class FakeGamesDesktop:
+    def __init__(self, defect=None):
+        self.defect = defect
+        self.events = []
+        self.installed = defect not in ('install', 'install-fails', 'install-fails-listed', 'install-lies',
+                                         'install-running', 'tooling-heroic')
+        self.installs = 0
+        self.polls = 0
+        self.gui_open = False
+        self.dialog = None  # None | 'prepare-confirm' | 'allow-confirm' | 'copy-confirm' | 'copied-ok'
+        self.polkit = None  # None | 'prepare' | 'copy'
+        self.polkit_focused = True
+        self.prepared = False
+        self.override_allowed = False
+        self.native_copied = False
+        self.overlay_mounted = False
+        self.overlay_service_active = True
+        self.has_marker = False
+        self.windows_has_marker = False
+        self.heroic_running = False
+        self.heroic_probes = 0
+        self.pid_seq = 100
+        self.typed = []
+
+    def _game_root(self):
+        return f'/home/wootc/.local/share/wootc/games/{GAME_ID}'
+
+    def _game_folder(self):
+        return f'{self._game_root()}/{"native" if self.native_copied else "merged"}'
+
+    def _prefix_dir(self):
+        return f'{self._game_root()}/prefix/drive_c/users/wootc'
+
+    def _buttons(self):
+        if self.dialog == 'prepare-confirm':
+            return [{'name': 'Cancel', 'showing': True, 'visible': True, 'enabled': True, 'sensitive': True},
+                    {'name': 'Prepare', 'showing': True, 'visible': True, 'enabled': True, 'sensitive': True}]
+        if self.dialog == 'allow-confirm':
+            return [{'name': 'Cancel', 'showing': True, 'visible': True, 'enabled': True, 'sensitive': True},
+                    {'name': 'Allow Access', 'showing': True, 'visible': True, 'enabled': True, 'sensitive': True}]
+        if self.dialog == 'copy-confirm':
+            return [{'name': 'Cancel', 'showing': True, 'visible': True, 'enabled': True, 'sensitive': True},
+                    {'name': 'Copy to Linux', 'showing': True, 'visible': True, 'enabled': True, 'sensitive': True}]
+        if self.dialog == 'copied-ok':
+            return [{'name': 'OK', 'showing': True, 'visible': True, 'enabled': True, 'sensitive': True}]
+        buttons = []
+        if not self.prepared:
+            buttons.append({'name': 'Prepare Wootc Quest', 'showing': True, 'visible': True,
+                            'enabled': True, 'sensitive': self.polkit is None})
+        else:
+            if not self.override_allowed:
+                buttons.append({'name': 'Allow Access to the prepared games for Heroic', 'showing': True,
+                                'visible': True, 'enabled': True, 'sensitive': True})
+            if not self.native_copied:
+                buttons.append({'name': 'Copy the prepared games to Linux', 'showing': True,
+                                'visible': True, 'enabled': True, 'sensitive': self.polkit is None})
+            buttons.append({'name': 'Open Heroic to sign in to GOG', 'showing': True,
+                            'visible': True, 'enabled': True, 'sensitive': True})
+        return buttons
+
+    def _texts(self):
+        texts = [{'role': 'label', 'name': 'Your Windows Games', 'description': '', 'text': 'Your Windows Games', 'showing': True}]
+        if self.dialog == 'copied-ok':
+            texts.append({'role': 'label', 'name': 'The Games Were Copied', 'description': '', 'text': 'The Games Were Copied', 'showing': True})
+            texts.append({'role': 'label', 'name': f'Copied: Wootc Quest\nNew folder: {self._game_root()}/native', 'description': '', 'text': f'Copied: Wootc Quest\nNew folder: {self._game_root()}/native', 'showing': True})
+        if self.prepared:
+            texts.append({'role': 'list item', 'name': 'Add Wootc Quest in Heroic', 'description': 'Prepared.', 'text': '', 'showing': True})
+            texts.append({'role': 'list item', 'name': 'Access for Heroic',
+                          'description': 'Heroic can use the prepared games.' if self.override_allowed
+                          else 'Heroic does not have access to the folder of the prepared games yet.',
+                          'text': '', 'showing': True})
+        return texts
+
+    def observe(self, action, **kwargs):
+        self.events.append((action, kwargs))
+        if action == 'tooling':
+            return {
+                'gamesGui': self.defect != 'tooling-gui',
+                'heroicInstalled': self.installed,
+                'systemFlatpaks': ['com.heroicgameslauncher.hgl'] if self.installed else [],
+                'libatspi': self.defect != 'tooling-accessibility',
+                'gdm': self.defect != 'tooling-gdm',
+                'bridgeGames': self.defect != 'tooling-bridge',
+            }
+        if action == 'provision':
+            self.installs += 1
+            return {'started': True, 'unit': 'wootc-e2e-heroic-install'}
+        if action == 'provisioned':
+            self.polls += 1
+            if self.defect == 'install-running' and self.polls < 3:
+                return {'finished': False, 'installed': True, 'unit': {'Result': 'success', 'ActiveState': 'activating'}}
+            self.installed = self.defect in ('install', 'install-running', 'install-fails-listed')
+            return {'finished': True, 'installed': self.installed or self.defect == 'install-lies',
+                    'unit': {'Result': 'exit-code' if self.defect in ('install-fails', 'install-fails-listed') else 'success'}}
+        if action == 'prepare':
+            return {'prepared': True}
+        if action == 'desktop':
+            return {'Active': 'no' if self.defect == 'desktop' else 'yes', 'Type': 'wayland', 'Name': 'wootc', 'uid': 1000}
+        if action == 'leave-overview':
+            return {'before': True, 'after': False}
+        if action == 'launch':
+            if self.gui_open:
+                raise RuntimeError('Existing wootc-games-gui process')
+            self.gui_open = True
+            self.pid_seq += 1
+            return {'launched': ['/var/usrlocal/bin/wootc-games-gui'], 'unit': 'wootc-gui-games-1'}
+        if action == 'closed':
+            return {'processes': [{'pid': self.pid_seq}] if self.gui_open else []}
+        if action == 'probe':
+            if self.defect == 'accessibility':
+                raise RuntimeError('No accessibility bus')
+            gui = None
+            if self.gui_open:
+                gui = {
+                    'process': {'pid': self.pid_seq, 'startTicks': str(self.pid_seq),
+                                'uid': 0 if self.defect == 'root' else 1000,
+                                'exe': '/usr/bin/python3',
+                                'command': '/usr/bin/python3 /var/usrlocal/bin/wootc-games-gui'},
+                    'windows': ['Your Games'],
+                    'buttons': self._buttons(),
+                    'texts': self._texts(),
+                }
+            polkit = {'showing': self.polkit is not None, 'focused': self.polkit_focused and self.polkit is not None,
+                      'editable': self.polkit is not None, 'pkexecRunning': self.polkit is not None}
+            return {'gui': gui, 'polkit': polkit, 'rejected': []}
+        if action == 'click':
+            target = kwargs['target']
+            if not any(b['name'] == target and b['sensitive'] and b['enabled'] for b in self._buttons()):
+                raise RuntimeError(f'Button {target!r} not clickable')
+            if target == 'Prepare Wootc Quest':
+                self.dialog = 'prepare-confirm'
+            elif target == 'Prepare':
+                self.dialog = None
+                if self.defect != 'no-polkit':
+                    self.polkit = 'prepare'
+            elif target == 'Allow Access to the prepared games for Heroic':
+                self.dialog = 'allow-confirm'
+            elif target == 'Cancel':
+                if self.dialog == 'allow-confirm' and self.defect == 'allow-cancel-grants':
+                    self.override_allowed = True
+                self.dialog = None
+            elif target == 'Allow Access':
+                self.dialog = None
+                self.override_allowed = True
+            elif target == 'Open Heroic to sign in to GOG':
+                self.heroic_running = self.defect != 'heroic-crashes'
+            elif target == 'Copy the prepared games to Linux':
+                self.dialog = 'copy-confirm'
+            elif target == 'Copy to Linux':
+                self.dialog = None
+                self.polkit = 'copy'
+            elif target == 'OK':
+                self.dialog = None
+            return {'clicked': target}
+        if action == 'state':
+            games_present = self.prepared or (self.defect == 'prepare-cancel-leaks' and ('click', {'target': 'Prepare'}) in self.events)
+            saves = {}
+            if self.prepared and self.defect != 'missing-save':
+                saves[SAVE_REL] = {'text': SAVE_TEXT, 'size': len(SAVE_TEXT)}
+            if self.has_marker and self.defect != 'lost-marker':
+                saves[MARKER_REL] = {'text': MARKER_TEXT + '\n', 'size': len(MARKER_TEXT) + 1}
+            sideload = None
+            if self.prepared:
+                folder = self._game_folder()
+                if self.defect == 'sideload-still-merged':
+                    folder = f'{self._game_root()}/merged'
+                sideload = {'entries': [{'id': GAME_ID, 'title': 'Wootc Quest', 'launcher': 'gog',
+                                         'gameFolder': folder,
+                                         'executable': f'{folder}/DOSBOX/dosbox.exe',
+                                         'winePrefix': f'{self._game_root()}/prefix'}]}
+            mounts = {}
+            if self.overlay_mounted and self.defect != 'no-overlay':
+                mounts[f'{self._game_root()}/merged'] = 'overlay'
+            override_lines = '[Context]\n'
+            if self.override_allowed:
+                override_lines += 'filesystems=~/.local/share/wootc/games;\n'
+            return {
+                'gamesDirExists': games_present,
+                'gamesEntries': [GAME_ID] if games_present else [],
+                'gameId': GAME_ID,
+                'stateJson': {'id': GAME_ID, 'title': 'Wootc Quest', 'status': 'ready',
+                              **({'nativeAt': 12345, 'nativePath': f'{self._game_root()}/native'}
+                                 if self.native_copied and self.defect != 'no-native-state' else {})} if games_present else None,
+                'nativeDirExists': self.native_copied and self.defect != 'no-native-dir',
+                'nativeFiles': ['DOSBOX/dosbox.exe', 'quest.conf'] if self.native_copied and self.defect != 'no-native-dir' else [],
+                'sideload': sideload,
+                'overlayService': {'ActiveState': 'failed' if self.defect == 'service-failed' else ('active' if self.overlay_service_active else 'inactive')},
+                'overlayMounts': mounts,
+                'heroicOverride': override_lines,
+                'prefixSaves': saves,
+            }
+        if action == 'heroic-sandbox':
+            if not self.override_allowed or self.defect == 'sandbox-fails':
+                return {'returncode': 1, 'stdout': '', 'stderr': 'Permission denied'}
+            self.has_marker = True
+            return {'returncode': 0,
+                    'stdout': f'GAME_READ=ok\nSAVE_READ={SAVE_TEXT.strip()}\nMARKER_WRITE={MARKER_TEXT}\n',
+                    'stderr': ''}
+        if action == 'windows-save':
+            return {'savePresent': self.defect != 'windows-save-missing',
+                    'saveText': SAVE_TEXT,
+                    'markerPresent': self.defect == 'windows-mutated'}
+        if action == 'go-native-check':
+            if not self.prepared or (not self.native_copied or self.defect == 'gonative-blocks'):
+                return {'returncode': 1, 'stdout': f'[block] adopted games not verified native — wootc: Wootc Quest ({GAME_ID})\n', 'stderr': ''}
+            return {'returncode': 0, 'stdout': '[ok] running from root.disk\n', 'stderr': ''}
+        if action == 'heroic-probe':
+            self.heroic_probes += 1
+            return {'started': self.heroic_running, 'processes': [{'pid': 555}] if self.heroic_running else []}
+        if action == 'heroic-stop':
+            self.heroic_running = False
+            return {'stopped': True}
+        raise AssertionError(f'Unknown action {action}')
+
+    def keys(self, keys):
+        self.events.append(('keys', keys))
+        if keys == ['alt-f4']:
+            self.gui_open = False
+            return
+        if self.polkit is not None:
+            if keys == ['esc']:
+                self.polkit = None
+                return
+            self.typed.extend(keys)
+            if keys[-1] == 'ret':
+                if self.polkit == 'prepare':
+                    self.prepared = True
+                    self.overlay_mounted = True
+                elif self.polkit == 'copy':
+                    self.native_copied = True
+                    self.overlay_mounted = False
+                    self.dialog = 'copied-ok'
+                self.polkit = None
+
+    def screenshot(self, stage):
+        self.events.append(('screenshot', stage))
+
+
+class GateTests(unittest.TestCase):
+    def run_phase(self, desktop, phase='first-boot', password=PASSWORD):
+        mod = load_module('gui_games_proof', PROOF_SOURCE)
+        with tempfile.TemporaryDirectory() as directory:
+            now = [0]
+            def pause(seconds):
+                now[0] += 15
+            proof = mod.Proof(desktop, RUN_ID, password, Path(directory) / 'observations.jsonl', pause, lambda: now[0])
+            result = proof.run(phase)
+            evidence = (Path(directory) / 'observations.jsonl').read_text()
+            return result, evidence
+
+    def test_first_boot_and_second_boot_copy_pass(self):
+        desktop = FakeGamesDesktop()
+        first, first_ev = self.run_phase(desktop, 'first-boot')
+        self.assertEqual(first['phase'], 'first-boot')
+        self.assertEqual(first['gameId'], GAME_ID)
+        self.assertTrue(first['heroicProbe']['started'])
+        self.assertFalse(desktop.gui_open)
+        self.assertFalse(desktop.heroic_running)
+        self.assertTrue(desktop.prepared)
+        self.assertTrue(desktop.override_allowed)
+        self.assertTrue(desktop.has_marker)
+        self.assertNotIn(PASSWORD, first_ev)
+
+        # Simulate real reboot: overlay remounted by wootc-games-overlay.service,
+        # native not copied yet, save marker survived.
+        desktop.overlay_mounted = True
+        desktop.overlay_service_active = True
+        second, second_ev = self.run_phase(desktop, 'copy')
+        self.assertEqual(second['phase'], 'copy')
+        self.assertTrue(second['goNativePassed'])
+        self.assertTrue(second['markerIntact'])
+        self.assertFalse(desktop.gui_open)
+        self.assertIn('copied-dialog', second_ev)
+        self.assertNotIn(PASSWORD, second_ev)
+
+    def test_missing_heroic_is_installed_then_held_to_every_observation(self):
+        desktop = FakeGamesDesktop('install')
+        mod = load_module('gui_games_proof', PROOF_SOURCE)
+        with tempfile.TemporaryDirectory() as directory:
+            proof = mod.Proof(desktop, RUN_ID, PASSWORD, Path(directory) / 'obs.jsonl', lambda s: None, lambda: 0)
+            res = proof.run('first-boot')
+        self.assertEqual(res['heroicSource'], 'fixture-flatpak')
+        self.assertEqual(desktop.installs, 1)
+
+    def test_launch_waits_for_install_unit_not_listing(self):
+        desktop = FakeGamesDesktop('install-running')
+        mod = load_module('gui_games_proof', PROOF_SOURCE)
+        with tempfile.TemporaryDirectory() as directory:
+            proof = mod.Proof(desktop, RUN_ID, PASSWORD, Path(directory) / 'obs.jsonl', lambda s: None, lambda: 0)
+            proof.run('first-boot')
+        self.assertEqual(desktop.polls, 3)
+
+    def test_failed_or_unconfirmed_install_fails_the_gate(self):
+        for defect in ('install-fails', 'install-fails-listed', 'install-lies'):
+            with self.subTest(defect=defect), self.assertRaisesRegex(RuntimeError, 'Heroic'):
+                self.run_phase(FakeGamesDesktop(defect), 'first-boot')
+
+    def test_second_boot_never_reinstalls_lost_heroic(self):
+        desktop = FakeGamesDesktop('install')
+        desktop.prepared = True
+        desktop.override_allowed = True
+        desktop.overlay_mounted = True
+        desktop.has_marker = True
+        with self.assertRaisesRegex(RuntimeError, 'Heroic'):
+            self.run_phase(desktop, 'copy')
+        self.assertEqual(desktop.installs, 0)
+
+    def test_defects_in_first_boot_fail_honestly(self):
+        for defect in ('tooling-gui', 'tooling-accessibility', 'tooling-gdm', 'tooling-bridge',
+                       'desktop', 'accessibility', 'root', 'prepare-cancel-leaks', 'no-polkit',
+                       'no-overlay', 'missing-save', 'allow-cancel-grants', 'sandbox-fails',
+                       'windows-mutated', 'windows-save-missing'):
+            with self.subTest(defect=defect), self.assertRaises(RuntimeError):
+                self.run_phase(FakeGamesDesktop(defect), 'first-boot')
+
+    def test_heroic_crash_is_recorded_without_faking_game_start(self):
+        desktop = FakeGamesDesktop('heroic-crashes')
+        first, ev = self.run_phase(desktop, 'first-boot')
+        self.assertFalse(first['heroicProbe']['started'])
+        self.assertIn('heroic-probe', ev)
+
+    def test_defects_in_second_boot_copy_fail_honestly(self):
+        for defect in ('service-failed', 'no-overlay', 'lost-marker', 'gonative-blocks',
+                       'no-native-dir', 'no-native-state', 'sideload-still-merged',
+                       'windows-mutated'):
+            with self.subTest(defect=defect):
+                desktop = FakeGamesDesktop(defect)
+                desktop.prepared = True
+                desktop.override_allowed = True
+                desktop.overlay_mounted = True
+                desktop.has_marker = True
+                with self.assertRaises(RuntimeError):
+                    self.run_phase(desktop, 'copy')
+
+
+class TransportTests(unittest.TestCase):
+    def test_hmp_key_input_ends_in_newline_and_monitor_error_is_fatal(self):
+        mod = load_module('gui_games_proof', PROOF_SOURCE)
+        class Monitor:
+            def __init__(self, response):
+                self.response, self.sent, self.reads = response, [], 0
+            def settimeout(self, seconds): pass
+            def connect(self, path): self.path = path
+            def recv(self, count):
+                self.reads += 1
+                return b'(qemu)' if self.reads == 1 else self.response
+            def sendall(self, data): self.sent.append(data)
+            def close(self): pass
+        transport = mod.Transport('podman', 'wootc-e2e-windows', RUN_ID, Path('/tmp'))
+        for failed in (False, True):
+            monitor = Monitor(b'Error: unsupported command' if failed else b'(qemu)')
+            def command(args, seconds=45):
+                with patch('socket.socket', return_value=monitor), patch('time.sleep'), patch('sys.argv', ['hmp', args[6]]):
+                    exec(compile(args[5], 'hmp-proof', 'exec'), {})
+            transport.command = command
+            if failed:
+                with self.assertRaisesRegex(RuntimeError, 'unsupported'):
+                    transport.keys(['esc'])
+            else:
+                transport.keys(['esc'])
+            self.assertEqual(monitor.sent, [b'sendkey esc 40\n'])
+
+    def test_positive_linux_identity_is_required(self):
+        mod = load_module('gui_games_proof', PROOF_SOURCE)
+        transport = mod.Transport('podman', 'wootc-e2e-windows', RUN_ID, Path('/tmp'))
+        transport.command = lambda args, seconds=45: ''
+        transport.qga = lambda *args: 'Windows_NT' if '/usr/bin/uname' in args else ''
+        with self.assertRaisesRegex(RuntimeError, 'positive Linux'):
+            transport.stage()
+
+    def test_password_keys_mapping(self):
+        mod = load_module('gui_games_proof', PROOF_SOURCE)
+        self.assertEqual(mod.password_keys('wootc-e2e-pass'),
+                         ['w', 'o', 'o', 't', 'c', 'minus', 'e', '2', 'e', 'minus', 'p', 'a', 's', 's'])
+        self.assertEqual(mod.password_keys('Ab!_1.'),
+                         ['shift-a', 'b', 'shift-1', 'shift-minus', '1', 'dot'])
+        with self.assertRaises(RuntimeError):
+            mod.password_keys('bad pass')
+
+
+class GuestIdentityTests(unittest.TestCase):
+    def test_every_observed_action_is_accepted_by_the_guest(self):
+        proof = PROOF_SOURCE.read_text()
+        guest = GUEST_SOURCE.read_text()
+        observed = set(re.findall(r'observe\("([a-z-]+)"', proof)) | set(re.findall(r'self\.wait\("[^"]+", "([a-z-]+)"', proof))
+        choices = set(re.findall(r'"([a-z-]+)"', re.search(r'add_argument\("action", choices=\[([^\]]+)\]', guest).group(1)))
+        self.assertTrue(observed)
+        self.assertLessEqual(observed, choices, f'guest rejects {sorted(observed - choices)}')
+
+    def test_games_gui_and_gnome_shell_identity(self):
+        guest = load_module('gui_games_guest', GUEST_SOURCE)
+        gui_proc = {'pid': 50, 'startTicks': '50', 'uid': 1000, 'exe': '/usr/bin/python3.12',
+                    'command': '/usr/bin/python3 /var/usrlocal/bin/wootc-games-gui'}
+        other_py = {'pid': 51, 'startTicks': '51', 'uid': 1000, 'exe': '/usr/bin/python3.12',
+                    'command': '/usr/bin/python3 /tmp/other.py'}
+        shell_proc = {'pid': 60, 'startTicks': '60', 'uid': 1000, 'exe': '/usr/bin/gnome-shell',
+                      'command': '/usr/bin/gnome-shell'}
+        with patch.object(guest, 'process', return_value=gui_proc):
+            self.assertEqual(guest.games_gui_identity(50, 1000)['pid'], 50)
+            self.assertIsNone(guest.games_gui_identity(50, 0))
+        with patch.object(guest, 'process', return_value=other_py):
+            self.assertIsNone(guest.games_gui_identity(51, 1000))
+        with patch.object(guest, 'process', side_effect=[gui_proc, {**gui_proc, 'startTicks': 'reused'}]):
+            with self.assertRaisesRegex(RuntimeError, 'changed during'):
+                guest.games_gui_identity(50, 1000)
+        with patch.object(guest, 'process', return_value=shell_proc):
+            self.assertEqual(guest.gnome_shell_identity(60, 1000)['pid'], 60)
+            self.assertIsNone(guest.gnome_shell_identity(60, 0))
+
+    def test_has_games_override_parser(self):
+        mod = load_module('gui_games_proof', PROOF_SOURCE)
+        self.assertTrue(mod.has_games_override('[Context]\nfilesystems=~/.local/share/wootc/games;\n'))
+        self.assertTrue(mod.has_games_override('[Context]\nfilesystems=/home/wootc/.local/share/wootc/games:rw;\n'))
+        self.assertFalse(mod.has_games_override('[Context]\nfilesystems=~/.local/share/wootc/games:ro;\n'))
+        self.assertFalse(mod.has_games_override('[Context]\nfilesystems=!~/.local/share/wootc/games;\n'))
+        self.assertFalse(mod.has_games_override('[Context]\nfilesystems=home;\n'))
+
+
+class SeedAndHarnessTests(unittest.TestCase):
+    def test_seed_profile_creates_save_under_my_games_and_records_it(self):
+        seed = SEED_SOURCE.read_text(encoding='utf-8')
+        self.assertIn(r'My Games\Wootc Quest', seed)
+        self.assertIn('#gogSave=Documents/My Games/Wootc Quest/', seed)
+        games = load_module('wootc_games', ROOT / 'payload' / 'migration' / 'lib' / 'wootc_games.py')
+        overlay = load_module('wootc_games_overlay', ROOT / 'payload' / 'migration' / 'lib' / 'wootc_games_overlay.py')
+        safety = load_module('wootc_import_safety', ROOT / 'payload' / 'migration' / 'lib' / 'wootc_import_safety.py')
+        with tempfile.TemporaryDirectory() as tmp:
+            host = Path(tmp) / 'host'
+            home = Path(tmp) / 'home'
+            home.mkdir()
+            profile = host / 'Users' / 'wootc'
+            save_dir = profile / 'Documents' / 'My Games' / 'Wootc Quest'
+            save_dir.mkdir(parents=True)
+            (save_dir / 'save01.sav').write_text(SAVE_TEXT, encoding='utf-8')
+            game_dir = host / 'GOG Games' / 'Wootc Quest'
+            (game_dir / 'DOSBOX').mkdir(parents=True)
+            (game_dir / 'DOSBOX' / 'dosbox.exe').write_text('MOCK', encoding='utf-8')
+            found_saves = games.save_folders(host, profile)
+            self.assertEqual(len(found_saves), 1)
+            self.assertEqual(found_saves[0]['windowsPath'], r'C:\Users\wootc\Documents\My Games\Wootc Quest')
+            with safety.target_home(overlay.account_for(home, None)) as safe_home:
+                copied = overlay.copy_saves(
+                    {'title': 'Wootc Quest', 'path': str(game_dir)},
+                    found_saves, safe_home, 'prefix/drive_c/users/wootc', host)
+            self.assertEqual(copied, ['prefix/drive_c/users/wootc/Documents/My Games/Wootc Quest'])
+            self.assertEqual((home / copied[0] / 'save01.sav').read_text(encoding='utf-8'), SAVE_TEXT)
+
+    def test_drop_adopted_games_removes_empty_store_when_before_was_empty(self):
+        check = load_module('migration_check', ROOT / 'tests' / 'e2e' / 'migration-check.py')
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            store = home / '.local/share/wootc/games'
+            game = store / GAME_ID
+            game.mkdir(parents=True)
+            (home / '.config/wootc').mkdir(parents=True)
+            (home / '.config/wootc/heroic-sideload.json').write_text('{}')
+            acct = type('Acct', (), {'pw_name': 'wootc', 'pw_dir': str(home)})()
+            with patch.object(check, 'run', return_value=type('R', (), {'returncode': 0, 'stdout': '', 'stderr': ''})()):
+                problems = check.drop_adopted_games(acct, str(store), set())
+            self.assertEqual(problems, [])
+            self.assertFalse(store.exists())
+
+    def test_workflow_and_harness_wiring(self):
+        nightly = (ROOT.parent / '.github/workflows/windows-e2e-nightly.yml').read_text()
+        hosted = (ROOT.parent / '.github/workflows/windows-e2e-hosted.yml').read_text()
+        self.assertIn('gui_games:', nightly)
+        self.assertIn('gui_games:', hosted)
+        self.assertIn("WOOTC_E2E_GUI_GAMES: ${{ inputs.gui_games && '1' || '0' }}", hosted)
+        run_e2e = (ROOT / 'tests/e2e/run-e2e.sh').read_text()
+        self.assertIn('WOOTC_E2E_GUI_GAMES', run_e2e)
+        self.assertIn('lib/gui-games.sh', run_e2e)
+
+
+if __name__ == '__main__':
+    unittest.main()
