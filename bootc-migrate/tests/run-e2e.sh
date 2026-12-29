@@ -353,8 +353,9 @@ assert_system_healthy() {
 # Report only: it never fails the run.
 print_health_baseline() {
     local max_relabels=3 max_fails=10 max_dirs_length=300 max_fail_length=200
+    local max_contracts=5 max_contract_length=500
     local home dirs label line
-    local -a relabels fails lsm
+    local -a relabels fails lsm contracts
     echo "[baseline] health findings of $BASE_IMAGE with no migration:"
     label=$(sed -n 's/^  \(label of \/etc\/foomatic\/hashes\.d\/hashes\.new: .*\)/\1/p' "$HEALTH_REPORT")
     # The facts about libstoragemgmt.service (#531), to compare with the
@@ -390,6 +391,13 @@ print_health_baseline() {
     if [ "${#fails[@]}" -gt "$max_fails" ]; then
         echo "[baseline] $((${#fails[@]} - max_fails)) more FAIL line(s) in the [health] lines above"
     fi
+    # The check IDs that a failed contract unit wrote to its journal.
+    mapfile -t contracts < <(grep -ao 'TUNAOS_[A-Z0-9_]*_FAIL.*' "$HEALTH_REPORT" \
+        | awk -v max="$max_contracts" '!seen[$0]++ && ++n <= max')
+    for line in "${contracts[@]}"; do
+        if [ "${#line}" -gt "$max_contract_length" ]; then line="${line:0:max_contract_length}..."; fi
+        echo "[baseline] $line"
+    done
     [ -z "$label" ] || echo "[baseline] $label"
     # e2e-health.sh exits 1 after at least one FAIL line. Anything else means
     # that it did not run to its end, for example because ssh broke.
