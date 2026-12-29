@@ -83,7 +83,7 @@ run() {
 sbs_shrink_fs() {
     step "shrink the old filesystem to ${SBS_FS_MIB} MiB"
     sbs_open_old
-    run e2fsck -f -y "/dev/mapper/$MAPPER_OLD"
+    run e2fsck -f -y "/dev/mapper/$MAPPER_OLD" || [ $? -le 1 ]
     run resize2fs "/dev/mapper/$MAPPER_OLD" "${SBS_FS_MIB}M"
     sbs_close_old
 }
@@ -130,7 +130,8 @@ sbs_install_beside() {
         "$TARGET_INSTALL_IMAGE" \
         bootc install to-filesystem --composefs-backend --bootloader systemd \
         --generic-image --skip-fetch-check \
-        --karg "rd.luks.name=$luks_uuid=root" --karg rd.plymouth=0 \
+        --karg "rd.luks.name=$luks_uuid=root" --karg rd.plymouth=0 --karg "plymouth.enable=0" \
+        --karg "console=ttyS0,115200n8" --karg "console=tty0" \
         --root-ssh-authorized-keys /workspace/test_key.pub /target
     run umount "$mnt/boot" "$mnt"
     run cryptsetup luksClose "$MAPPER_NEW"
@@ -178,8 +179,13 @@ sbs_ssh_image() {
     podman build -q -t "$2" --build-arg "IMAGE=$1" -f - . >/dev/null <<'CONTAINERFILE'
 ARG IMAGE
 FROM ${IMAGE}
-RUN mkdir -p /etc/ssh /etc/systemd/system/sockets.target.wants && \
+RUN mkdir -p /etc/ssh /etc/systemd/system/sockets.target.wants /etc/systemd/system/sshd-keygen.target.wants && \
     printf '%s\n' 'PermitRootLogin yes' 'PasswordAuthentication no' >> /etc/ssh/sshd_config && \
+    (systemctl disable firewalld ufw SuSEfirewall2 2>/dev/null || true) && \
+    for key in rsa ecdsa ed25519; do \
+        ln -sf /usr/lib/systemd/system/sshd-keygen@.service \
+            "/etc/systemd/system/sshd-keygen.target.wants/sshd-keygen@${key}.service"; \
+    done && \
     printf '%s\n' '[Unit]' 'Description=E2E SSH socket' '[Socket]' 'ListenStream=22' 'Accept=yes' \
         '[Install]' 'WantedBy=sockets.target' > /etc/systemd/system/e2e-sshd.socket && \
     printf '%s\n' '[Unit]' 'Description=E2E SSH per connection' 'Wants=sshd-keygen.target' \
@@ -238,7 +244,7 @@ SFDISK
         bootupctl backend install --write-uuid --component EFI --device "$LOOP" /target
     for bls in "$mnt"/boot/loader/entries/*.conf; do
         [ -f "$bls" ] || continue
-        sed -i "s|^\(options .*\)|\1 rd.luks.name=$luks_uuid=root rd.plymouth=0 plymouth.enable=0|" "$bls"
+        sed -i "s|^\(options .*\)|\1 rd.luks.name=$luks_uuid=root rd.plymouth=0 plymouth.enable=0 console=ttyS0,115200n8 console=tty0|" "$bls"
     done
     date -u >"$mnt/sbs-marker"
     umount "$mnt/boot/efi" "$mnt/boot" "$mnt"

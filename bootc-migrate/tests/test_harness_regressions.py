@@ -1539,6 +1539,109 @@ sbs_build_old
             bootupctl_cmd,
         )
 
+    def test_sbs_shrink_fs_tolerates_e2fsck_repaired_exit_code_1_and_aborts_on_error(self):
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "calls.log"
+            for e2fsck_rc, expect_rc, expect_resize in ((1, 0, True), (4, 1, False)):
+                with self.subTest(e2fsck_rc=e2fsck_rc):
+                    log.write_text("")
+                    body = f"""
+MAPPER_OLD=old SBS_FS_MIB=100
+sbs_open_old() {{ :; }}
+sbs_close_old() {{ :; }}
+e2fsck() {{ printf 'e2fsck %s\\n' "$*" >> "{log}"; return {e2fsck_rc}; }}
+resize2fs() {{ printf 'resize2fs %s\\n' "$*" >> "{log}"; }}
+sbs_shrink_fs
+"""
+                    result = self.bash(body)
+                    if expect_rc == 0:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                    else:
+                        self.assertNotEqual(result.returncode, 0)
+                    calls = log.read_text().splitlines()
+                    self.assertEqual(any(c.startswith("resize2fs ") for c in calls), expect_resize, calls)
+
+    def test_sbs_install_beside_passes_serial_console_and_plymouth_kargs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "calls.log"
+            body = f"""
+LOOP=/dev/loop9 MAPPER_NEW=new PASSPHRASE=p TARGET_IMAGE=t TARGET_INSTALL_IMAGE=target-img:latest
+cryptsetup() {{ if [ "$1" = luksUUID ]; then echo 1111-2222; fi; }}
+mkfs.vfat() {{ :; }}
+mkfs.btrfs() {{ :; }}
+mkdir() {{ :; }}
+mount() {{ :; }}
+umount() {{ :; }}
+podman() {{ printf '%s\\n' "$*" >> "{log}"; }}
+sbs_install_beside
+"""
+            result = self.bash(body)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            calls = log.read_text()
+            for expected in (
+                "--karg rd.luks.name=1111-2222=root",
+                "--karg rd.plymouth=0",
+                "--karg plymouth.enable=0",
+                "--karg console=ttyS0,115200n8",
+                "--karg console=tty0",
+            ):
+                self.assertIn(expected, calls)
+
+    def test_sbs_build_old_patches_bls_options_with_luks_and_serial_console(self):
+        text = self.SCRIPT.read_text()
+        start = text.index("sbs_build_old() {")
+        fn = text[start : text.index("\n}\n", start) + 3]
+        with tempfile.TemporaryDirectory() as directory:
+            mnt = Path(directory) / "mnt"
+            entries = mnt / "boot/loader/entries"
+            entries.mkdir(parents=True)
+            bls = entries / "ostree-1.conf"
+            bls.write_text("title Test\noptions root=UUID=aaaa rw\n")
+            fn = fn.replace("/var/tmp/sbs-old-root", str(mnt))
+            body = f"""
+cd "{directory}"
+DISK_SIZE=40G PASSPHRASE=p MAPPER_OLD=old BASE_INSTALL_IMAGE=base-img:latest
+losetup() {{ echo /dev/loop9; }}
+sfdisk() {{ cat >/dev/null; }}
+partx() {{ :; }}
+udevadm() {{ :; }}
+cryptsetup() {{ if [ "$1" = luksUUID ]; then echo 1111-2222; fi; }}
+mkfs.ext4() {{ :; }}
+mkfs.vfat() {{ :; }}
+umount() {{ :; }}
+mount() {{ :; }}
+podman() {{ :; }}
+{fn}
+sbs_build_old
+"""
+            result = self.bash(body)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            options_line = [line for line in bls.read_text().splitlines() if line.startswith("options ")][0]
+            for expected in (
+                "rd.luks.name=1111-2222=root",
+                "rd.plymouth=0",
+                "plymouth.enable=0",
+                "console=ttyS0,115200n8",
+                "console=tty0",
+            ):
+                self.assertIn(expected, options_line)
+
+    def test_sbs_ssh_image_disables_firewalls_and_links_sshd_keygen_wants(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cf = Path(directory) / "Containerfile"
+            body = f"""
+podman() {{ cat > "{cf}"; }}
+sbs_ssh_image base:latest out:latest
+"""
+            result = self.bash(body)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            containerfile = cf.read_text()
+            self.assertIn("systemctl disable firewalld ufw SuSEfirewall2 2>/dev/null || true", containerfile)
+            self.assertIn("/etc/systemd/system/sshd-keygen.target.wants", containerfile)
+            self.assertIn("sshd-keygen@", containerfile)
+            for key in ("rsa", "ecdsa", "ed25519"):
+                self.assertIn(key, containerfile)
+
 
 if __name__ == "__main__":
     unittest.main()
