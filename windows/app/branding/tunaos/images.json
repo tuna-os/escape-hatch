@@ -479,5 +479,23 @@
     "status": "experimental",
     "mokEnroll": "universalblue",
     "minDiskGiB": 45
+  },
+  {
+    "id": "bazzite-dx",
+    "name": "Bazzite (Developer)",
+    "emoji": "🐧",
+    "logo": "https://raw.githubusercontent.com/ublue-os/bazzite/90e2611e76215e414593646712c655e1b0fe5392/system_files/desktop/shared/usr/share/ublue-os/bazzite/logo.svg",
+    "color": "#8a2be2",
+    "base": "Fedora",
+    "desktop": "kde",
+    "desktopName": "KDE Plasma",
+    "imageRef": "ghcr.io/ublue-os/bazzite-dx:stable",
+    "description": "Bazzite with developer tools added: containers, VS Code and virtual machines.",
+    "bootloader": "grub2",
+    "composeFs": false,
+    "family": "fedora",
+    "status": "experimental",
+    "mokEnroll": "universalblue",
+    "minDiskGiB": 50
   }
 ]

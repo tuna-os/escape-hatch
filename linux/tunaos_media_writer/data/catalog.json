@@ -785,6 +785,31 @@
           "imageRef": "ghcr.io/razorfinos-org/razorfin-dx:stable"
         }
       }
+    },
+    {
+      "id": "bazzite-dx",
+      "name": "Bazzite (Developer)",
+      "description": "Bazzite with developer tools added: containers, VS Code and virtual machines.",
+      "emoji": "🐧",
+      "base": "Fedora",
+      "desktop": "kde",
+      "desktopName": "KDE Plasma",
+      "family": "fedora",
+      "backend": "ostree",
+      "platforms": {
+        "windows-x86_64": {
+          "imageRef": "ghcr.io/ublue-os/bazzite-dx:stable",
+          "status": "experimental",
+          "bootloader": "grub2",
+          "mokEnroll": "universalblue",
+          "minDiskGiB": 50
+        },
+        "linux": {
+          "imageRef": "ghcr.io/ublue-os/bazzite-dx:stable"
+        }
+      },
+      "logo": "https://raw.githubusercontent.com/ublue-os/bazzite/90e2611e76215e414593646712c655e1b0fe5392/system_files/desktop/shared/usr/share/ublue-os/bazzite/logo.svg",
+      "color": "#8a2be2"
     }
   ]
 }
