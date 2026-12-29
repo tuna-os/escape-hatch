@@ -24,6 +24,15 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
 
 ## [Unreleased]
 
+## [v0.7.0] — 2026-12-29
+
+### Scope
+
+`bootc-migrate` is the stable OSTree → ComposeFS migrator, covered by the
+gating E2E matrix. `bootc-rebase` is packaged for testing and remains
+experimental. [`ROADMAP.md`](ROADMAP.md) lists its unvalidated paths under
+"Unvalidated paths".
+
 ### Fixed (#438)
 
 - Phase 5 dry runs now exit before mounting the ESP or target image, including
@@ -973,7 +982,8 @@ _(Section previously dated 2026-04; the tag was created 2026-07-04. #171.)_
 - E2E CI: btrfs scenario on every push to `main`.
 - `justfile` with build, test, E2E, lint, and cleanup recipes.
 
-[Unreleased]: https://github.com/tuna-os/bootc-migrate/compare/v0.6.0...main
+[Unreleased]: https://github.com/tuna-os/escape-hatch/compare/bootc-migrate-v0.7.0...main
+[v0.7.0]: https://github.com/tuna-os/escape-hatch/releases/tag/bootc-migrate-v0.7.0
 [v0.6.0]: https://github.com/tuna-os/bootc-migrate/releases/tag/v0.6.0
 [v0.2.0]: https://github.com/tuna-os/bootc-migrate/releases/tag/v0.2.0
 <!-- v0.1.0, v0.3.0 and v0.4.0 were never tagged; linking them to
