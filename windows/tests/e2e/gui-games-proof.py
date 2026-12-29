@@ -108,7 +108,7 @@ class Proof:
                 if predicate(last):
                     self.record(stage, last)
                     return last
-            except (RuntimeError, ValueError) as error:
+            except (RuntimeError, ValueError, subprocess.TimeoutExpired) as error:
                 last = str(error)
             self.pause(1)
         self.record(stage + "-failed", last)
@@ -299,6 +299,11 @@ class Proof:
         self.record("heroic-probe", heroic_probe)
         self.transport.screenshot("heroic-probe")
         self.record("heroic-stop", self.transport.observe("heroic-stop"))
+
+        post_heroic = self.wait("heroic-post-probe", "probe", lambda v: bool(v.get("gui")), 30)
+        if has_button(post_heroic, "OK"):
+            self.record("heroic-error-ok-click", self.transport.observe("click", target="OK"))
+            self.wait("heroic-error-dismissed", "probe", lambda v: not has_button(v, "OK"), 30)
 
         self.close_gui("first-boot-closed")
         return {

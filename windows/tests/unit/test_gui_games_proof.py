@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -40,7 +41,7 @@ class FakeGamesDesktop:
         self.installs = 0
         self.polls = 0
         self.gui_open = False
-        self.dialog = None  # None | 'prepare-confirm' | 'allow-confirm' | 'copy-confirm' | 'copied-ok'
+        self.dialog = None  # None | 'prepare-confirm' | 'allow-confirm' | 'copy-confirm' | 'copied-ok' | 'heroic-error'
         self.polkit = None  # None | 'prepare' | 'copy'
         self.polkit_focused = True
         self.prepared = False
@@ -76,6 +77,8 @@ class FakeGamesDesktop:
                     {'name': 'Copy to Linux', 'showing': True, 'visible': True, 'enabled': True, 'sensitive': True}]
         if self.dialog == 'copied-ok':
             return [{'name': 'OK', 'showing': True, 'visible': True, 'enabled': True, 'sensitive': True}]
+        if self.dialog == 'heroic-error':
+            return [{'name': 'OK', 'showing': True, 'visible': True, 'enabled': True, 'sensitive': True}]
         buttons = []
         if not self.prepared:
             buttons.append({'name': 'Prepare Wootc Quest', 'showing': True, 'visible': True,
@@ -96,6 +99,9 @@ class FakeGamesDesktop:
         if self.dialog == 'copied-ok':
             texts.append({'role': 'label', 'name': 'The Games Were Copied', 'description': '', 'text': 'The Games Were Copied', 'showing': True})
             texts.append({'role': 'label', 'name': f'Copied: Wootc Quest\nNew folder: {self._game_root()}/native', 'description': '', 'text': f'Copied: Wootc Quest\nNew folder: {self._game_root()}/native', 'showing': True})
+        if self.dialog == 'heroic-error':
+            texts.append({'role': 'label', 'name': 'Could Not Open Heroic', 'description': '', 'text': 'Could Not Open Heroic', 'showing': True})
+            texts.append({'role': 'label', 'name': 'Heroic exited immediately', 'description': '', 'text': 'Heroic exited immediately', 'showing': True})
         if self.prepared:
             texts.append({'role': 'list item', 'name': 'Add Wootc Quest in Heroic', 'description': 'Prepared.', 'text': '', 'showing': True})
             texts.append({'role': 'list item', 'name': 'Access for Heroic',
@@ -177,6 +183,8 @@ class FakeGamesDesktop:
                 self.override_allowed = True
             elif target == 'Open Heroic to sign in to GOG':
                 self.heroic_running = self.defect != 'heroic-crashes'
+                if self.defect == 'heroic-crashes':
+                    self.dialog = 'heroic-error'
             elif target == 'Copy the prepared games to Linux':
                 self.dialog = 'copy-confirm'
             elif target == 'Copy to Linux':
@@ -258,7 +266,10 @@ class FakeGamesDesktop:
     def keys(self, keys):
         self.events.append(('keys', keys))
         if keys == ['alt-f4']:
-            self.gui_open = False
+            if self.dialog is not None:
+                self.dialog = None
+            else:
+                self.gui_open = False
             return
         if self.polkit is not None:
             if keys == ['esc']:
@@ -303,6 +314,7 @@ class GateTests(unittest.TestCase):
         self.assertTrue(desktop.prepared)
         self.assertTrue(desktop.override_allowed)
         self.assertTrue(desktop.has_marker)
+        self.assertNotIn('heroic-error-ok-click', first_ev)
         self.assertNotIn(PASSWORD, first_ev)
 
         # Simulate real reboot: overlay remounted by wootc-games-overlay.service,
@@ -380,7 +392,48 @@ class GateTests(unittest.TestCase):
         desktop = FakeGamesDesktop('heroic-crashes')
         first, ev = self.run_phase(desktop, 'first-boot')
         self.assertFalse(first['heroicProbe']['started'])
+        self.assertFalse(desktop.gui_open)
         self.assertIn('heroic-probe', ev)
+        self.assertIn('heroic-post-probe', ev)
+        self.assertIn('Could Not Open Heroic', ev)
+        self.assertIn('heroic-error-ok-click', ev)
+        self.assertIn('heroic-error-dismissed', ev)
+
+    def test_wait_retries_subprocess_timeout_expired_until_deadline(self):
+        mod = load_module('gui_games_proof', PROOF_SOURCE)
+        attempts = [0]
+        now = [0]
+
+        class TimeoutTransport:
+            def observe(self, action, **kwargs):
+                attempts[0] += 1
+                if attempts[0] < 3:
+                    raise subprocess.TimeoutExpired(['podman', 'exec'], 45)
+                return {'ready': True}
+
+        with tempfile.TemporaryDirectory() as directory:
+            proof = mod.Proof(TimeoutTransport(), RUN_ID, PASSWORD, Path(directory) / 'obs.jsonl',
+                              lambda s: now.__setitem__(0, now[0] + s), lambda: now[0])
+            observed = proof.wait('slow-call', 'probe', lambda v: v.get('ready'), seconds=10)
+        self.assertEqual(observed, {'ready': True})
+        self.assertEqual(attempts[0], 3)
+
+        attempts[0] = 0
+        now[0] = 0
+
+        class AlwaysTimeoutTransport:
+            def observe(self, action, **kwargs):
+                attempts[0] += 1
+                raise subprocess.TimeoutExpired(['podman', 'exec'], 45)
+
+        with tempfile.TemporaryDirectory() as directory:
+            evidence = Path(directory) / 'obs.jsonl'
+            proof = mod.Proof(AlwaysTimeoutTransport(), RUN_ID, PASSWORD, evidence,
+                              lambda s: now.__setitem__(0, now[0] + s), lambda: now[0])
+            with self.assertRaisesRegex(RuntimeError, 'slow-call: required observation absent'):
+                proof.wait('slow-call', 'probe', lambda v: v.get('ready'), seconds=3)
+            self.assertEqual(attempts[0], 3)
+            self.assertIn('slow-call-failed', evidence.read_text())
 
     def test_defects_in_second_boot_copy_fail_honestly(self):
         for defect in ('service-failed', 'no-overlay', 'lost-marker', 'gonative-blocks',
@@ -458,6 +511,25 @@ class TransportTests(unittest.TestCase):
         self.assertEqual(calls[0][0][calls[0][0].index('--exec-timeout') + 1], '150')
         self.assertEqual(calls[1][1], 360)
         self.assertEqual(calls[1][0][calls[1][0].index('--exec-timeout') + 1], '330')
+
+    def test_wait_retries_transport_command_timeout_expired(self):
+        mod = load_module('gui_games_proof', PROOF_SOURCE)
+        transport = mod.Transport('podman', 'wootc-e2e-windows', RUN_ID, Path('/tmp'))
+        calls = [0]
+        now = [0]
+
+        def fake_run(args, text=True, capture_output=True, timeout=45):
+            calls[0] += 1
+            if calls[0] == 1:
+                raise subprocess.TimeoutExpired(args, timeout)
+            return type('Proc', (), {'returncode': 0, 'stdout': '{"ready": true}', 'stderr': ''})()
+
+        with tempfile.TemporaryDirectory() as directory, patch.object(mod.subprocess, 'run', side_effect=fake_run):
+            proof = mod.Proof(transport, RUN_ID, PASSWORD, Path(directory) / 'obs.jsonl',
+                              lambda s: now.__setitem__(0, now[0] + s), lambda: now[0])
+            observed = proof.wait('slow-qga', 'tooling', lambda v: v.get('ready'), seconds=10)
+        self.assertEqual(observed, {'ready': True})
+        self.assertEqual(calls[0], 2)
 
 
 class GuestIdentityTests(unittest.TestCase):
@@ -578,15 +650,145 @@ class SeedAndHarnessTests(unittest.TestCase):
             self.assertEqual(problems, [])
             self.assertFalse(store.exists())
 
-    def test_workflow_and_harness_wiring(self):
-        nightly = (ROOT.parent / '.github/workflows/windows-e2e-nightly.yml').read_text()
-        hosted = (ROOT.parent / '.github/workflows/windows-e2e-hosted.yml').read_text()
-        self.assertIn('gui_games:', nightly)
-        self.assertIn('gui_games:', hosted)
-        self.assertIn("WOOTC_E2E_GUI_GAMES: ${{ inputs.gui_games && '1' || '0' }}", hosted)
-        run_e2e = (ROOT / 'tests/e2e/run-e2e.sh').read_text()
-        self.assertIn('WOOTC_E2E_GUI_GAMES', run_e2e)
-        self.assertIn('lib/gui-games.sh', run_e2e)
+    def _run_bash(self, script, **env_overrides):
+        env = dict(os.environ)
+        env.update(env_overrides)
+        return subprocess.run(['bash', '-c', script], text=True, capture_output=True, env=env)
+
+    def test_gui_games_options_valid_refuses_incompatible_and_allows_bitlocker_and_gui_install(self):
+        gui_games_sh = ROOT / 'tests' / 'e2e' / 'lib' / 'gui-games.sh'
+        script = f'set -euo pipefail; source "{gui_games_sh}"; gui_games_options_valid'
+        refused = [
+            {'LUKS_INSTALL': 'true'},
+            {'MOK_MISS_FIRST': 'true'},
+            {'MSIX_PACKAGE': 'true'},
+            {'MSIX_UPDATE': 'true'},
+            {'MSIX_USB_WRITE': 'true'},
+            {'WOOTC_E2E_NATIVE_INSTALLER': 'msix'},
+            {'RUN_PHASE3': 'true'},
+            {'OFFLINE': 'true'},
+            {'REPLACE_WINDOWS': 'true'},
+            {'REMOVE_WINDOWS': 'true'},
+            {'ENGINE_INSTALL': 'true'},
+            {'SMALL_ESP_REFUSAL': 'true'},
+            {'OWN_KERNEL': 'true'},
+            {'STAGE1': 'true'},
+            {'FAULT_INJECT': 'pre-reboot'},
+            {'RECOVERY_CHECK': 'true'},
+            {'FIRMWARE_DB': 'none'},
+            {'WOOTC_E2E_SNAPSHOT_OUT': '/tmp/snapshot'},
+        ]
+        for combo in refused:
+            with self.subTest(refused=combo):
+                res = self._run_bash(script, GUI_GAMES='true', **combo)
+                self.assertEqual(res.returncode, 1, f'{combo} unexpectedly passed: stdout={res.stdout!r} stderr={res.stderr!r}')
+                self.assertIn('[FAIL] WOOTC_E2E_GUI_GAMES=1', res.stderr)
+
+        allowed = [
+            {'GUI_GAMES': 'true'},
+            {'GUI_GAMES': 'true', 'WOOTC_E2E_BITLOCKER': 'on'},
+            {'GUI_GAMES': 'true', 'GUI_INSTALL': 'true'},
+            {'GUI_GAMES': 'true', 'WOOTC_E2E_BITLOCKER': 'on', 'GUI_INSTALL': 'true'},
+            {'GUI_GAMES': 'true', 'FIRMWARE_DB': '2023'},
+            {'GUI_GAMES': 'false', 'LUKS_INSTALL': 'true', 'MOK_MISS_FIRST': 'true', 'MSIX_PACKAGE': 'true'},
+        ]
+        for combo in allowed:
+            with self.subTest(allowed=combo):
+                res = self._run_bash(script, **combo)
+                self.assertEqual(res.returncode, 0, f'{combo} unexpectedly failed: stderr={res.stderr!r}')
+                self.assertEqual(res.stderr, '')
+
+    def test_run_e2e_result_required_adds_gui_games_assertions_only_when_enabled(self):
+        run_e2e = (ROOT / 'tests' / 'e2e' / 'run-e2e.sh').read_text()
+        parse_match = re.search(
+            r'case "\$\{WOOTC_E2E_GUI_GAMES:-0\}" in.*?esac',
+            run_e2e,
+            re.S,
+        )
+        req_match = re.search(
+            r'if \[ "\$\{GUI_GAMES:-false\}" = true \]; then\n(?:    .*\n)+?fi',
+            run_e2e,
+        )
+        self.assertIsNotNone(parse_match)
+        self.assertIsNotNone(req_match)
+        snippet = f'set -euo pipefail\n{parse_match.group(0)}\n{req_match.group(0)}\nprintf "%s" "$RESULT_REQUIRED"\n'
+        expected = ['gui-games-prepare', 'gui-games-heroic-access', 'gui-games-remount', 'gui-games-copy']
+
+        for initial in ('', 'gui-install,user-data-second-boot'):
+            res_on = self._run_bash(snippet, WOOTC_E2E_GUI_GAMES='1', RESULT_REQUIRED=initial)
+            self.assertEqual(res_on.returncode, 0, res_on.stderr)
+            got_on = [x for x in res_on.stdout.split(',') if x]
+            prefix = [x for x in initial.split(',') if x]
+            self.assertEqual(got_on, prefix + expected)
+
+            res_off = self._run_bash(snippet, WOOTC_E2E_GUI_GAMES='0', RESULT_REQUIRED=initial)
+            self.assertEqual(res_off.returncode, 0, res_off.stderr)
+            self.assertEqual(res_off.stdout, initial)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            init = subprocess.run(
+                ['python3', str(ROOT / 'tests' / 'e2e' / 'lib' / 'results.py'),
+                 'init', str(Path(tmp) / 'ledger.jsonl'), RUN_ID,
+                 '--scenario', 'full-cycle', '--required', ','.join(expected)],
+                text=True, capture_output=True,
+            )
+            self.assertEqual(init.returncode, 0, init.stderr)
+
+        res_bad = self._run_bash(snippet, WOOTC_E2E_GUI_GAMES='2', RESULT_REQUIRED='')
+        self.assertEqual(res_bad.returncode, 2)
+
+    def test_bitlocker_documents_second_boot_invokes_gui_games_second_boot_and_propagates_failure(self):
+        run_e2e = (ROOT / 'tests' / 'e2e' / 'run-e2e.sh').read_text()
+        fn_match = re.search(
+            r'bitlocker_documents_second_boot\(\) \{\n.*?\n\}',
+            run_e2e,
+            re.S,
+        )
+        self.assertIsNotNone(fn_match)
+        fn_def = fn_match.group(0)
+
+        def invoke(gui_games, second_boot_rc):
+            script = f'''set -euo pipefail
+{fn_def}
+RUN_ID="run-1"
+EDIT_MARKER="marker-1"
+USERDATA_PATH="/home/wootc/Documents/f"
+WOOTC_E2E_GUI_DOCUMENTS=0
+GUI_GAMES="{gui_games}"
+CALLS="$1"
+: > "$CALLS"
+pass() {{ echo "pass $*" >> "$CALLS"; }}
+fail() {{ echo "fail $*" >> "$CALLS"; }}
+info() {{ :; }}
+qga_call() {{
+    if [[ "$*" == *"runuser"* ]]; then
+        echo "$EDIT_MARKER"
+    else
+        echo "wootc-e2e-userdata $RUN_ID"
+    fi
+}}
+gui_games_second_boot() {{
+    echo "gui_games_second_boot" >> "$CALLS"
+    return {second_boot_rc}
+}}
+bitlocker_documents_second_boot
+'''
+            with tempfile.TemporaryDirectory() as tmp:
+                calls = Path(tmp) / 'calls'
+                res = subprocess.run(['bash', '-c', script, '_', str(calls)], text=True, capture_output=True)
+                return res.returncode, calls.read_text()
+
+        rc_ok, calls_ok = invoke('true', 0)
+        self.assertEqual(rc_ok, 0)
+        self.assertIn('gui_games_second_boot', calls_ok)
+
+        rc_fail, calls_fail = invoke('true', 1)
+        self.assertEqual(rc_fail, 1)
+        self.assertIn('gui_games_second_boot', calls_fail)
+
+        rc_off, calls_off = invoke('false', 1)
+        self.assertEqual(rc_off, 0)
+        self.assertNotIn('gui_games_second_boot', calls_off)
 
 
 if __name__ == '__main__':

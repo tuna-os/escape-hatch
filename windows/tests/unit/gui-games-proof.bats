@@ -144,3 +144,24 @@ setup() {
     [[ "$output" == *"'first-boot'"*"'--windows-user', 'docker'"* ]]
     [[ "$output" == *"'copy'"*"'--windows-user', 'docker'"* ]]
 }
+
+@test "gui_games_options_valid refuses incompatible options and allows BitLocker and --gui-install" {
+    run bash -c '
+        set -euo pipefail
+        source "$1/tests/e2e/lib/gui-games.sh"
+        for var in LUKS_INSTALL MOK_MISS_FIRST MSIX_PACKAGE MSIX_UPDATE MSIX_USB_WRITE \
+                   RUN_PHASE3 OFFLINE REPLACE_WINDOWS REMOVE_WINDOWS ENGINE_INSTALL \
+                   SMALL_ESP_REFUSAL OWN_KERNEL STAGE1 RECOVERY_CHECK; do
+            rc=0
+            ( export GUI_GAMES=true "$var=true"; gui_games_options_valid ) 2>/dev/null || rc=$?
+            [ "$rc" -eq 1 ] || { echo "accepted $var=true"; exit 1; }
+        done
+        for pair in WOOTC_E2E_NATIVE_INSTALLER=msix FIRMWARE_DB=none FAULT_INJECT=broken WOOTC_E2E_SNAPSHOT_OUT=/tmp/s; do
+            rc=0
+            ( export GUI_GAMES=true "$pair"; gui_games_options_valid ) 2>/dev/null || rc=$?
+            [ "$rc" -eq 1 ] || { echo "accepted $pair"; exit 1; }
+        done
+        ( export GUI_GAMES=true WOOTC_E2E_BITLOCKER=on GUI_INSTALL=true; gui_games_options_valid )
+    ' adapter "$ROOT"
+    [ "$status" -eq 0 ]
+}

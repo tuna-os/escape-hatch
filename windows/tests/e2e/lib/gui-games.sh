@@ -20,6 +20,11 @@ gui_games_options_valid() {
     elif [ -n "${FAULT_INJECT:-}" ] || [ "${RECOVERY_CHECK:-false}" = true ]; then why="cannot combine with --fault-inject or --recovery-check"
     elif [ "${FIRMWARE_DB:-}" = none ]; then why="cannot combine with WOOTC_E2E_FIRMWARE_DB=none"
     elif [ -n "${WOOTC_E2E_SNAPSHOT_OUT:-}" ]; then why="cannot prepare a base image"
+    elif [ "${LUKS_INSTALL:-false}" = true ]; then why="cannot combine with --luks-passphrase: the second Phase-2 boot does not answer the disk passphrase prompt"
+    elif [ "${MOK_MISS_FIRST:-false}" = true ]; then why="cannot combine with --mok-miss-first"
+    elif [ "${MSIX_UPDATE:-false}" = true ]; then why="cannot combine with --msix-update"
+    elif [ "${MSIX_USB_WRITE:-false}" = true ]; then why="cannot combine with --msix-usb-write"
+    elif [ "${MSIX_PACKAGE:-false}" = true ] || [ "${WOOTC_E2E_NATIVE_INSTALLER:-}" = msix ]; then why="cannot combine with --msix-package"
     fi
     [ -n "$why" ] || return 0
     echo "[FAIL] WOOTC_E2E_GUI_GAMES=1 $why" >&2
