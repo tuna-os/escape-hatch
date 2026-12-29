@@ -9,8 +9,9 @@ contract, not ceremony.
 ## What ships
 
 `bootc-migrate-release.yml` packages both workspace binaries. `bootc-migrate` is the stable
-OSTree → ComposeFS migrator covered end to end by the E2E matrix. `bootc-rebase`
-is included for package-host and backend re-base testing, but remains
+OSTree → ComposeFS migrator; the gating E2E cells cover some of its moves from
+Bluefin images to Dakota, and `docs/support-matrix.md` records what is proven.
+`bootc-rebase` is included for package-host and backend re-base testing, but remains
 experimental: `ROADMAP.md`'s "Unvalidated paths" table lists the routes that
 still lack live or real-hardware proof.
 
