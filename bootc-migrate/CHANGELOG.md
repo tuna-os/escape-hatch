@@ -31,8 +31,12 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
 - **Stable:** `bootc-migrate`, the OSTree → ComposeFS migrator, for the moves
   that the gating E2E cells cover: `bluefin:stable`, `bluefin:latest`,
   `bluefin:lts` and `bluefin-dx:stable` to `dakota:stable`. These cells run in
-  virtual machines, on the disk layouts and firmware that
-  [`e2e-scenarios.yml`](.github/e2e-scenarios.yml) lists.
+  virtual machines with UEFI firmware, Secure Boot included, on btrfs, ext4,
+  XFS on LUKS and the btrfs layout of the Bluefin ISO (also with a separate
+  ext4 `/home`, or with LUKS2). Not every move runs on every layout.
+- **Not yet proven:** LVM-on-LUKS with a separate `/var`. It has a gating cell,
+  but [`docs/support-matrix.md`](docs/support-matrix.md) records it red on
+  `main`.
 - **Unproven in `bootc-migrate`:** the NVIDIA images
   (`bluefin-nvidia-open` and `bluefin-dx-nvidia-open` to `dakota-nvidia`),
   `bluefin:gts`, a move to another distribution family (openSUSE, Debian,
@@ -400,7 +404,7 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
   `bootc-rebase` runs directly on postmarketOS-family ARM64 hosts (#461).
 - The TUI catalog lists Utah as "Utah (pre-alpha)" with
   `ghcr.io/projectbluefin/utah:testing`. The picker offers it on a
-  composefs host, where its routes have E2E coverage, and as the first
+  composefs host, where its routes have non-gating E2E cells, and as the first
   choice on a Utah host that boots OSTree: the conversion keeps the same
   image and only changes the backend (`bootc-migrate --target-image
   ghcr.io/projectbluefin/utah:testing`). A new non-gating cell,
@@ -827,6 +831,8 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
   `libz-sys` to 1.1.33 (RUSTSEC-2026-0418), `zstd` 0.13 to 0.13.5
   (RUSTSEC-2026-0391) and `zstd-safe` 7 to 7.4.1 (RUSTSEC-2026-0395,
   RUSTSEC-2026-0396).
+- The lockfile moves `serde_json` to 1.0.157 (RUSTSEC-2026-0649,
+  RUSTSEC-2026-0650).
 
 ---
 
