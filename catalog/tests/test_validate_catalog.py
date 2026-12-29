@@ -253,6 +253,7 @@ def test_held_entry_cannot_claim_proof(doc):
 
 def test_ohio_nvidia_is_an_experimental_twin_of_ohio():
     base, nvidia = entry(CATALOG, "ohio"), entry(CATALOG, "ohio-nvidia")
+    assert "held" not in nvidia
     assert {o["imageRef"] for o in nvidia["platforms"].values()} == {"ghcr.io/tuna-os/ohio-nvidia:stable"}
     assert nvidia["platforms"]["windows-x86_64"]["status"] == "experimental"
     assert (nvidia["backend"], nvidia["desktop"]) == (base["backend"], base["desktop"])
