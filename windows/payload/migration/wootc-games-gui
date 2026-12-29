@@ -775,6 +775,12 @@ def build_gui():
                 [Gtk.AccessibleProperty.LABEL, Gtk.AccessibleProperty.DESCRIPTION], [name, detail])
             return row
 
+        def _name(self, button, name):
+            # The name for screen readers. GTK prefers the visible label (LABELLED_BY)
+            # over LABEL. set_label() may set that relation again: call this after each one.
+            button.reset_relation(Gtk.AccessibleRelation.LABELLED_BY)
+            button.update_property([Gtk.AccessibleProperty.LABEL], [name])
+
         def _games(self, title, games):
             """One group of games. Returns {id: row}."""
             group = Adw.PreferencesGroup(title=GLib.markup_escape_text(title))
@@ -784,8 +790,7 @@ def build_gui():
                 group.add(row)
                 if game["canPrepare"]:
                     button = Gtk.Button(label=_("Prepare"), valign=Gtk.Align.CENTER)
-                    button.update_property([Gtk.AccessibleProperty.LABEL],
-                                           [_("Prepare {title}").format(title=game["title"])])
+                    self._name(button, _("Prepare {title}").format(title=game["title"]))
                     button.connect("clicked", self.ask, game)
                     row.add_suffix(button)
                     self.buttons.append(button)
@@ -844,6 +849,7 @@ def build_gui():
         def copy_games(self, button):
             self.set_busy(True)
             button.set_label(_("Copying…"))
+            self._name(button, _("Copying the prepared games to Linux…"))
 
             def work():
                 result = engine.copy()
@@ -857,6 +863,7 @@ def build_gui():
             self.set_busy(False)
             if page is None:  # not authorized: the list is as it was
                 button.set_label(_("Copy to Linux"))
+                self._name(button, _("Copy the prepared games to Linux"))
                 return
             self.render(page)
             self.show_heroic(self.heroic, heroic)
@@ -888,8 +895,7 @@ def build_gui():
             group.add(widget)
             if row["canAllow"]:
                 button = Gtk.Button(label=_("Allow Access"), valign=Gtk.Align.CENTER, sensitive=not self.busy)
-                button.update_property([Gtk.AccessibleProperty.LABEL],
-                                       [_("Allow Access to the prepared games for Heroic")])
+                self._name(button, _("Allow Access to the prepared games for Heroic"))
                 button.connect("clicked", self.ask_heroic)
                 widget.add_suffix(button)
                 self.buttons.append(button)
@@ -946,7 +952,7 @@ def build_gui():
 
         def _suffix(self, row, label, accessible, handler, *arguments):
             button = Gtk.Button(label=label, valign=Gtk.Align.CENTER, sensitive=not self.busy)
-            button.update_property([Gtk.AccessibleProperty.LABEL], [accessible])
+            self._name(button, accessible)
             button.connect("clicked", handler, *arguments)
             row.add_suffix(button)
             self.buttons.append(button)
@@ -970,6 +976,7 @@ def build_gui():
         def import_game(self, button, game):
             self.set_busy(True)
             button.set_label(_("Importing…"))
+            self._name(button, _("Importing {title} into Heroic…").format(title=game["title"]))
 
             def work():
                 GLib.idle_add(self.imported, button, game, engine.import_game(game["id"]))
@@ -978,6 +985,7 @@ def build_gui():
         def imported(self, button, game, result):
             self.set_busy(False)
             button.set_label(_("Import"))
+            self._name(button, _("Import {title} into Heroic").format(title=game["title"]))
             if result["state"] == "failed":
                 self.tell(_("Could Not Import {title}").format(title=game["title"]), result["detail"])
             else:
@@ -986,6 +994,7 @@ def build_gui():
         def prepare(self, button, game):
             self.set_busy(True)
             button.set_label(_("Preparing…"))
+            self._name(button, _("Preparing {title}…").format(title=game["title"]))
 
             def work():
                 result = engine.prepare(game["id"])
@@ -999,6 +1008,7 @@ def build_gui():
             self.set_busy(False)
             if page is None:  # not authorized: the list is as it was
                 button.set_label(_("Prepare"))
+                self._name(button, _("Prepare {title}").format(title=game["title"]))
                 return
             row = self.render(page).get(game["id"])
             self.show_heroic(self.heroic, heroic)

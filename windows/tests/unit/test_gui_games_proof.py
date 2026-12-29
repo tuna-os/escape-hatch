@@ -629,6 +629,96 @@ class GuestIdentityTests(unittest.TestCase):
             self.assertNotIn('-t', seen_cmds[1])
 
 
+class DiagnosticTests(unittest.TestCase):
+    def test_both_button_role_names_are_probed_and_clicked(self):
+        guest = load_module('gui_games_guest', GUEST_SOURCE)
+        for reported in ('push button', 'button'):
+            with self.subTest(role=reported):
+                acc = guest.Accessibility.__new__(guest.Accessibility)
+                acc._desktop_apps = lambda: (1000, ['app'])
+                acc._walk = lambda root, limit, deadline: ['node']
+                acc._flags = lambda node: dict.fromkeys(
+                    ('editable', 'enabled', 'focused', 'sensitive', 'showing', 'visible'), True)
+                acc.string = lambda name, *args, reported=reported: (
+                    reported if name.endswith('role_name') else 'OK' if name == 'atspi_accessible_get_name' else '')
+                acc.call = lambda name, *args: 1
+                acc.lib = type('Lib', (), {
+                    'atspi_accessible_get_component_iface': lambda self, node: None,
+                    'atspi_accessible_get_action_iface': lambda self, node: 'action'})()
+                proc = {'pid': 1}
+                with patch.object(guest, 'games_gui_identity', return_value=proc), \
+                     patch.object(guest, 'verify_process'), \
+                     patch.object(guest, 'pkexec_running', return_value=False):
+                    self.assertEqual([b['name'] for b in acc.probe()['gui']['buttons']], ['OK'])
+                    self.assertEqual(acc.click('OK')['clicked'], 'OK')
+                    self.assertEqual(acc.click('OK', 'button')['clicked'], 'OK')
+                    with self.assertRaises(RuntimeError):
+                        acc.click('OK', 'toggle button')
+
+    def _timeout_error(self, observed):
+        mod = load_module('gui_games_proof', PROOF_SOURCE)
+
+        class Stuck:
+            def observe(self, action, **kwargs):
+                if isinstance(observed, Exception):
+                    raise observed
+                return observed
+
+        now = [0]
+        with tempfile.TemporaryDirectory() as directory:
+            evidence = Path(directory) / 'obs.jsonl'
+            proof = mod.Proof(Stuck(), RUN_ID, PASSWORD, evidence,
+                              lambda s: now.__setitem__(0, now[0] + s), lambda: now[0])
+            with self.assertRaises(RuntimeError) as caught:
+                proof.wait('stage', 'probe', lambda v: False, seconds=2)
+            return str(caught.exception), evidence.read_text()
+
+    def test_probe_timeout_error_leads_with_the_diagnosis_and_is_bounded(self):
+        button = {'name': 'Prepare Wootc Quest', 'visible': True}
+        hidden = {'name': 'Hidden', 'visible': False}
+        observed = {'gui': {'process': {}, 'texts': [{'text': 'x' * 9000}], 'windows': ['Your Games'],
+                            'buttons': [button, hidden]},
+                    'polkit': {'showing': False}, 'rejected': [{'app': 'other-app', 'why': ['y' * 9000]}]}
+        message, evidence = self._timeout_error(observed)
+        self.assertLess(len(message), 1400)
+        for wanted in ('Prepare Wootc Quest', 'Your Games', 'showing', 'other-app'):
+            self.assertIn(wanted, message)
+        self.assertNotIn('Hidden', message)
+        self.assertIn('x' * 9000, evidence)
+
+    def test_transport_timeout_error_keeps_the_end_of_a_long_traceback(self):
+        message, _ = self._timeout_error(RuntimeError('frame\n' * 2000 + 'RuntimeError: the cause'))
+        self.assertLess(len(message), 1400)
+        self.assertNotIn('\n', message)
+        self.assertTrue(message.endswith('RuntimeError: the cause'))
+
+    def test_screenshot_becomes_png_and_failed_conversion_keeps_the_ppm(self):
+        mod = load_module('gui_games_proof', PROOF_SOURCE)
+        for outcome in ('ok', 'fails', 'raises', 'absent'):
+            with self.subTest(outcome=outcome), tempfile.TemporaryDirectory() as directory:
+                output = Path(directory)
+                transport = mod.Transport('podman', 'c', RUN_ID, output)
+                transport.hmp = lambda commands: None
+
+                def command(args, seconds=45, output=output):
+                    if args[1] == 'cp':
+                        (output / 'shot.ppm').write_bytes(b'P6')
+
+                def ffmpeg(args, outcome=outcome, **kwargs):
+                    if outcome == 'raises':
+                        raise subprocess.TimeoutExpired(args, 1)
+                    Path(args[-1]).write_bytes(b'png')
+                    return subprocess.CompletedProcess(args, 0 if outcome == 'ok' else 1)
+
+                transport.command = command
+                found = None if outcome == 'absent' else '/usr/bin/ffmpeg'
+                with patch.object(mod.shutil, 'which', return_value=found), \
+                     patch.object(mod.subprocess, 'run', side_effect=ffmpeg):
+                    transport.screenshot('shot')
+                self.assertEqual(sorted(p.name for p in output.iterdir()),
+                                 ['shot.png'] if outcome == 'ok' else ['shot.ppm'])
+
+
 class SeedAndHarnessTests(unittest.TestCase):
     def test_seed_profile_has_no_bom_and_creates_save_under_my_games(self):
         raw = SEED_SOURCE.read_bytes()

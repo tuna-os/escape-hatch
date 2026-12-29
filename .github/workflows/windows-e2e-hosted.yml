@@ -1276,6 +1276,23 @@ jobs:
 
       # The verdicts and records of the 200 MiB ESP lane (#715), apart from the
       # very large evidence artifact, so that a person can open them.
+      # Small enough to read as an input, unlike the whole evidence artifact.
+      # The harness's artifacts/<run id>/ becomes /tmp/evidence/<run id>/.
+      - name: Upload the GUI Games evidence
+        if: always() && inputs.gui_games && steps.safe_logs.outcome == 'success'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: gui-games-${{ inputs.case_name || 'run' }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            /tmp/evidence/*/gui-games/**
+            /tmp/evidence/*/gui-games-first.json
+            /tmp/evidence/*/gui-games-second.json
+            /tmp/evidence/*/results.jsonl
+            /tmp/evidence/run-e2e-console.log
+            /tmp/evidence/failure-ledger.txt
+          retention-days: 30
+          if-no-files-found: warn
+
       - name: Upload the small ESP refusal records
         if: always() && inputs.small_esp_refusal && steps.safe_logs.outcome == 'success'
         uses: actions/upload-artifact@v7.0.2
