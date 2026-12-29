@@ -310,6 +310,21 @@ def test_nizho_is_held_out_while_it_replaces_the_hostname():
     assert keys(out) == []
 
 
+def test_wolffish_xfce_is_held_out_while_its_kernel_is_unsigned():
+    skip = json.loads((ROOT / "intake-skip.json").read_text())
+    key = "tuna-os/wolffish-xfce"
+    item = skip["skip"][key]
+    assert "unsigned" in item["reason"]
+    assert item["evidence"] == "https://github.com/tuna-os/escape-hatch/actions/runs/52562614119"
+    assert item["recheck"] == "2027-03-29"
+    entry = bootables_entry("tuna-os", "wolffish-xfce", "ghcr.io/tuna-os/wolffish:xfce")
+    out = run_select([entry], skip)
+    assert codes(out)[key] == "skip-list"
+    assert keys(out) == []
+    later = ie.select({"schemaVersion": 1, "entries": [entry]}, CATALOG, skip, [], 2, None, dt.date(2027, 3, 29))
+    assert keys(later) == [key]
+
+
 def test_icefish_cosmic_is_held_out_while_the_probe_finds_no_kernel():
     skip = json.loads((ROOT / "intake-skip.json").read_text())
     key = "tuna-os/icefish-cosmic"
