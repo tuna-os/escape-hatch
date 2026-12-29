@@ -403,32 +403,44 @@ The summary contains the last phase banner, failed assertions, and log tails.
 
 ### E2E runs of 2026-12-28 and 2026-12-29 (#899)
 
-All three runs were on `main`. This record is not complete. It comes from
-issue #899, its triage comment and #902, not from a new read of the job logs.
-The dates of runs 52368262120 and 52412698486 follow the order in which the
-triage comment lists them.
+All three runs were on `main`. The symptoms below come from the job annotations,
+as collected in the review of this record. The full job logs were not read for
+it. The annotations give the failing assertion, not the root cause. The two
+causes given for run 52440730114 come from #902. Start times are those the
+GitHub API reports.
 
-| Run | Start (UTC) | Result |
-|---|---|---|
-| 52368262120 | 12-28 19:25, schedule | cancelled: a gating cell reached its 90-minute job timeout |
-| 52412698486 | 12-28 23:57, dispatch | cancelled: the 03:24 dispatch replaced it. Both are in one `cancel-in-progress` concurrency group, so this is expected |
-| 52440730114 | 12-29 03:24, dispatch | failed |
+| Run | Start (UTC) | Event | Result |
+|---|---|---|---|
+| 52368262120 | 2026-12-28T19:25:26Z | schedule | cancelled: a gating cell reached its 90-minute job timeout |
+| 52412698486 | 2026-12-28T23:57:24Z | dispatch | cancelled: the 03:24 dispatch replaced it. Both are in one `cancel-in-progress` concurrency group, so this is expected |
+| 52440730114 | 2026-12-29T03:24:50Z | dispatch | failed |
 
-| Cell | Seen in | Kind | Gating | Cause |
+The scheduled run takes only an alternate-night half of the matrix: 23 jobs with
+`plan`, against 46 in a dispatch. A cell that is absent from 52368262120 may not
+have run there.
+
+| Cell | Failed in | Gating | Symptom | Kind and cause |
 |---|---|---|---|---|
-| `bluefin -> dakota, then a second run changes nothing (#167 E4)` | 52440730114 | harness flake | yes | The second run passed. The next SSH command ran out of its 2 s `ConnectTimeout`. Fixed in #902 |
-| `bluefin on a full disk refuses (#167 B7)` | 52440730114 | harness flake | no | Only the `grubenv` hash differed. Fixed in #902. The writer of `grubenv` is unproven |
-| the gating cell that timed out, name not recorded | 52368262120 | runner/timeout | yes | unproven |
-| `bluefin -> openSUSE Tumbleweed` (the record does not say which route) | all three | not classified | no, both routes | not read |
-| `dakota -> fedora-bootc (composefs -> ostree, OstreeInstall)` | all three | not classified | no | not read |
-| the `dakota -> fedora-bootc` boot transaction recovery cases | not recorded | not classified | no | not read |
-| `dakota -> utah` (the record does not say which route) | not recorded | not classified | no, both routes | not read |
-| `tunaOS albacore gnome -> niri` | not recorded | not classified | no | not read |
-| `tunaOS marlin gnome -> utah` (the record does not say which route) | not recorded | not classified | no, both routes | not read |
+| `bluefin -> dakota, then a second run changes nothing (#167 E4)` | 52440730114 | yes | The second run passed. The next SSH command ran out of its 2 s `ConnectTimeout` | harness flake, fixed in #902 |
+| `bluefin on a full disk refuses (#167 B7)` | 52412698486, 52440730114 | no | `the refused migration changed the boot state (diff above)` | 52440730114: harness flake, only the `grubenv` hash differed, fixed in #902. The writer of `grubenv` is unproven. 52412698486: same annotation, cause not read |
+| `bluefin LTS -> dakota (LUKS + systemd-boot + composefs)` | 52368262120 (cancelled, job 161977578169, 19:25:41 to 20:55:58) | yes | In `Run E2E test suite`: `The job has exceeded the maximum execution time of 1h30m0s` | runner/timeout. Why it was slow is unproven |
+| `bluefin -> openSUSE Tumbleweed (cross-family ostree re-base, OstreeDeploy)` | all three | no | `FAIL: bootc-rebase exited nonzero` | not classified |
+| `dakota -> fedora-bootc (composefs -> ostree, OstreeInstall)` | all three | no | `FAIL: bootc-rebase commit (dry run) exited 1` | not classified |
+| `dakota -> fedora-bootc boot transaction recovery after ESP wipe` | 52412698486, 52440730114 | no | `FAIL: restart did not report an observed rollback` | not classified |
+| `dakota -> fedora-bootc boot transaction resume before BootNext` | all three | no | `FAIL: prepared transaction did not resume` | not classified |
+| `dakota -> utah (composefs -> ostree, OstreeInstall)` | 52412698486, 52440730114 | no | `FAIL: bootc-rebase commit (dry run) exited 1` | not classified |
+| `dakota -> utah (composefs -> composefs, ImageSwap)` | all three | no | Health check: 1 mislabeled path under `/etc` or `/var/home`, and `SELinux denied access to unlabeled files (a migrated tree was not labelled)` | not classified |
+| `tunaOS albacore gnome -> niri (OstreeDeploy, --de-migrate)` | all three | no | Health check: `2 path(s) under /etc or /var/home are mislabeled for the target's policy and were not on the base` | not classified |
+| `tunaOS marlin gnome -> utah (cross-family composefs -> ostree, OstreeInstall)` | all three | no | `FAIL: BootNext=, target=0007` | not classified |
+| `tunaOS marlin gnome -> utah (cross-family composefs, ImageSwap)` | 52412698486, 52440730114 | no | Exit 1. Last phase banner: `image-swap: running bootc-rebase --target-backend composefs --accept-cross-base` | not classified |
+| `utah -> utah (ostree -> composefs, btrfs on LUKS)` | 52412698486, 52440730114 | no | `failed to rebuild the composefs initrd ... dracut failed (exit status: 1): cp: error writing '/run/bootc-migrate/esp-migration/EFI/Linux/bootc_composefs-...` (cut off before the errno) | not classified |
+| `Fedora Workstation -> Bluefin (package install)` | 52368262120, 52440730114. Cancelled in 52412698486 | no | Health check: `first-boot verify probe reported: FINDINGS 20`, and about 6,190 mislabeled paths | not classified. The cancellation is the concurrency effect above |
+| `utah -> ohio (ostree -> composefs, btrfs on LUKS)` | none. Cancelled in 52412698486 | no | Cancelled by the 03:24 dispatch | concurrency |
 
-A cell that is "not classified" can be a product bug. `allow_failure` only
-keeps it from gating. The B7 and E4 fixes are unproven until those cells run
-green with KVM.
+The two `OstreeInstall` cells from `dakota` fail with the same dry-run message.
+They may share a cause; this is unproven. A cell that is "not classified" can be
+a product bug. `allow_failure` only keeps it from gating. The B7 and E4 fixes are
+unproven until those cells run green with KVM.
 
 ## Upstream drift canary
 
