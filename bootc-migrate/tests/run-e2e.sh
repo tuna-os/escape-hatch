@@ -48,6 +48,11 @@ FILESYSTEM="${FILESYSTEM:-btrfs}"
 # "package-install" boots an official cloud image with cloud-init, creates
 # package-managed fixtures, and runs bootc-rebase's package -> OSTree route.
 E2E_MODE="${E2E_MODE:-composefs-migrate}"
+# "side-by-side-prototype" (#889) is its own script: shrink a LUKS ext4 root,
+# install the target beside it and boot both (tests/side-by-side-proto.sh).
+if [ "$E2E_MODE" = "side-by-side-prototype" ]; then
+    exec "$(dirname "${BASH_SOURCE[0]}")/side-by-side-proto.sh"
+fi
 E2E_PACKAGE_BASE="${E2E_PACKAGE_BASE:-}"
 E2E_PACKAGE_CROSS_FAMILY="${E2E_PACKAGE_CROSS_FAMILY:-0}"
 IS_PACKAGE_INSTALL=false

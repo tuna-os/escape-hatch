@@ -148,6 +148,19 @@ report. The normal gating cell no longer needs that flag. Its dry-run scan
 identifies a cross-base pair. The harness then runs all remap and policy
 checks for conflicts.
 
+### Side-by-side prototype (`E2E_MODE=side-by-side-prototype`, #889)
+
+Dispatch-only through `bootc-migrate-e2e-single.yml`. `tests/side-by-side-proto.sh`
+installs `base` on a LUKS2 ext4 root, shrinks it (filesystem, then LUKS mapping,
+then partition), adds a second ESP and a LUKS2 btrfs root, installs `target`
+there with `bootc install to-filesystem --composefs-backend`, then boots the old
+system and the new one. After every step it opens the old root read only and
+checks `e2fsck` and a marker file. The new system is booted by hiding the old
+ESP from the firmware, and the ESP is restored after. Production routes are not
+touched. Status: **not run**. A power loss inside a step, the setup environment
+and a devicetree machine are not covered; `docs/side-by-side.md` lists them as
+open questions.
+
 ### Desktop migration (`E2E_DE_MIGRATE=1`)
 
 The `bluefin -> aurora` cell (GNOME → KDE) passes `--de-migrate`.

@@ -64,7 +64,7 @@ on:
         required: false
         default: composefs-migrate
         type: choice
-        options: [composefs-migrate, package-install, ostree-rebase-plan, ostree-rebase, bootloader-trial, tui-migrate, composefs-to-ostree, image-swap]
+        options: [composefs-migrate, package-install, ostree-rebase-plan, ostree-rebase, bootloader-trial, tui-migrate, composefs-to-ostree, image-swap, side-by-side-prototype]
       cross_base:
         description: >-
           Pass --accept-cross-base and assert the cross-base remap report is
@@ -442,6 +442,7 @@ jobs:
             bootc-migrate/e2e-run.log
             bootc-migrate/app-shots/
             bootc-migrate/qemu.log
+            bootc-migrate/qemu-*.log
             bootc-migrate/ovmf_vars.fd
           if-no-files-found: warn
           retention-days: 7

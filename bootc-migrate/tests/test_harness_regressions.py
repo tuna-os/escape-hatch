@@ -1407,5 +1407,86 @@ journalctl() { :; }
                 self.assertTrue(any(expected in line for line in fails), out)
 
 
+class SideBySidePrototype(unittest.TestCase):
+    """tests/side-by-side-proto.sh (#889): the parts that need no disk or VM."""
+
+    SCRIPT = ROOT / "tests/side-by-side-proto.sh"
+
+    def bash(self, body, **env):
+        return subprocess.run(
+            ["bash", "-c", f'source "{self.SCRIPT}"\n{body}'],
+            env={**os.environ, **env},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def test_the_shrink_plan_keeps_the_filesystem_inside_the_mapping_inside_the_partition(self):
+        # 10 GiB minimum: 11 GiB with the 10% margin, plus the 2 GiB headroom.
+        result = self.bash("sbs_shrink_plan $((10 * 1024 * 1024 * 1024))")
+        self.assertEqual(result.stdout.split(), ["13312", str(13312 * 2048), str((13312 + 16) * 2048)], result.stderr)
+        result = self.bash("sbs_shrink_plan 1", SBS_HEADROOM_MIB="0")
+        self.assertEqual(result.stdout.split()[0], "1")
+
+    def test_the_shrink_plan_refuses_a_size_it_cannot_read(self):
+        for value in ("", "0", "abc", "-5"):
+            with self.subTest(value):
+                result = self.bash(f"sbs_shrink_plan '{value}'")
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.stdout, "")
+
+    def test_the_move_needs_room_for_the_new_esp_and_root(self):
+        need = (512 + 8192) * 2048
+        for current, new, expected in (
+            (100 * 2048 * 1024, 20 * 2048 * 1024, 0),
+            (new_ := 20 * 2048 * 1024, new_, 1),
+            (30 * 2048 * 1024, 30 * 2048 * 1024 - need + 1, 1),
+            (30 * 2048 * 1024, 30 * 2048 * 1024 - need, 0),
+        ):
+            with self.subTest(current=current, new=new):
+                self.assertEqual(self.bash(f"sbs_check_room {current} {new}").returncode, expected)
+
+    def test_the_old_system_is_shrunk_inside_out_and_checked_after_each_step(self):
+        # A stop between two steps must leave the old system whole: the
+        # filesystem shrinks before the mapping, the mapping before the
+        # partition, and nothing is added before the partition is smaller.
+        steps = self.bash('echo "${SBS_STEPS[*]}"').stdout.split()
+        self.assertEqual(
+            steps,
+            ["shrink-fs", "shrink-mapping", "shrink-partition", "add-partitions", "install-beside"],
+        )
+        body = (
+            'LOOP=/dev/loop9 MAPPER_OLD=old MAPPER_NEW=new PASSPHRASE=p TARGET_IMAGE=t TARGET_INSTALL_IMAGE=t\n'
+            "SBS_FS_MIB=100 SBS_MAPPING_SECTORS=204800 SBS_PARTITION_SECTORS=237568\n"
+            'for n in "${SBS_STEPS[@]}"; do "sbs_${n//-/_}"; done'
+        )
+        result = self.bash(body, SBS_DRY_RUN="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        commands = [line[2:] for line in result.stdout.splitlines() if line.startswith("+ ")]
+        order = [
+            "resize2fs /dev/mapper/old 100M",
+            "cryptsetup resize --size 204800 old",
+            "sfdisk --no-reread -N 3 /dev/loop9",
+            "sfdisk --no-reread --append /dev/loop9",
+            "mkfs.btrfs -f /dev/mapper/new",
+        ]
+        positions = [next(i for i, c in enumerate(commands) if c.startswith(want)) for want in order]
+        self.assertEqual(positions, sorted(positions), commands)
+        # Nothing formats or re-encrypts the old root (partition 3 and its mapping).
+        for command in commands:
+            if command.startswith(("mkfs", "cryptsetup luksFormat")):
+                self.assertNotRegex(command, r"/dev/mapper/old|loop9p3\b")
+
+    def test_the_prototype_is_dispatched_through_the_single_cell_workflow_only(self):
+        self.assertIn(
+            'if [ "$E2E_MODE" = "side-by-side-prototype" ]; then\n    exec "$(dirname "${BASH_SOURCE[0]}")/side-by-side-proto.sh"',
+            HARNESS,
+        )
+        workflows = ROOT.parent / ".github/workflows"
+        single = (workflows / "bootc-migrate-e2e-single.yml").read_text()
+        self.assertIn("image-swap, side-by-side-prototype]", single)
+        self.assertNotIn("side-by-side-prototype", (workflows / "bootc-migrate-e2e-tests.yml").read_text())
+
+
 if __name__ == "__main__":
     unittest.main()
