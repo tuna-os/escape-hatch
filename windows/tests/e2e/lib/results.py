@@ -73,7 +73,8 @@ OPTIONAL = {'gui-install', 'native-shell', 'native-shell-unelevated', 'native-en
             'standard-account-continue',
             'luks-unlock-prompt', 'luks-root',
             'msix-item-4', 'msix-item-5', 'msix-item-6', 'msix-item-6-boot', 'msix-item-7', 'msix-item-8',
-            'migration-phase2-locale-handoff', 'migration-phase2-locale', 'migration-phase2-keyboard'}
+            'migration-phase2-locale-handoff', 'migration-phase2-locale', 'migration-phase2-keyboard',
+            'gui-games-prepare', 'gui-games-heroic-access', 'gui-games-remount', 'gui-games-copy'}
 DOMAINS = {'runner', 'infrastructure', 'product'}
 
 
