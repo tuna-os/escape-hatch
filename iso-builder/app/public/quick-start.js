@@ -385,16 +385,20 @@
     if (leaf?.selectable && !busy && guidedPicker && guidedPicker.getSelection()?.id !== leaf.id) guidedPicker.select(leaf.id);
   }
 
-  // Next to Download ISO and the app: the free disk space a build needs.
-  // Routes that build nothing (installer image, ready-made ISO) say their
-  // file size in the meta line instead.
+  // Next to Download ISO and the app: the free disk space a build needs. An
+  // image with an installer pin is not built: the app downloads it, and needs
+  // its size. Routes that build nothing here (installer image, ready-made ISO)
+  // say their file size in the meta line instead.
   function renderSpace(leaf, r) {
     const line = $q('quick-space');
     const compressed = leaf?.entry.facts?.compressedSize;
     line.hidden = !(compressed > 0) || !['browser', 'app', 'local'].includes(r.kind);
     if (line.hidden) return;
-    const need = buildSpaceGB(compressed);
-    line.textContent = r.kind === 'app'
+    const installer = installerForLeaf(leaf);
+    const need = installer ? Math.ceil(installer.sizeBytes / 1e9) : buildSpaceGB(compressed);
+    line.textContent = installer
+      ? `The app needs about ${need} GB of free disk space to download it.`
+      : r.kind === 'app'
       ? `The app needs about ${need} GB of free disk space to build it.`
       : r.kind === 'browser' && appAsset()
         ? `Building it needs about ${need} GB of free disk space, in this tab or in the app.`
@@ -412,8 +416,9 @@
       `sha256 ${installer.sha256} · ${gb(installer.sizeBytes)} · receipt ${installer.receiptDigest} · signed ${installer.cosignIdentity}. ` +
       `The tab verifies the digest and receipt before it saves.`;
     const ids = (BUILDER_CONFIG.desktops.find((d) => d.id === leaf?.facets.desktop?.[0])?.default_flatpaks) || [];
-    // A sibling image is built elsewhere: its app set is not known here.
-    flats.hidden = Boolean(leaf.entry.sibling);
+    // No app set is known for an image built elsewhere, or for a desktop the
+    // builder config does not configure.
+    flats.hidden = Boolean(leaf.entry.sibling) || Boolean(globalThis.TboxSiblings?.appsUnknown(leaf.facets.desktop?.[0]));
     flats.textContent = ids.length
       ? `Fixed apps for this desktop: ${ids.join(', ')}. Add more from Flathub after you install.`
       : 'This desktop ships no extra apps. Add more from Flathub after you install.';

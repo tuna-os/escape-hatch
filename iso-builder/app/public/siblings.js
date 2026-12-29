@@ -30,8 +30,10 @@
     },
   }];
 
-  // Only the TunaOS deployment offers these, not another brand's.
-  const isTunaOs = (config, catalog) => config?.brand?.name === 'TunaOS' && catalog?.catalogId === 'stock';
+  // Only the TunaOS deployment offers these, not another brand's. A v1 builder
+  // config has no facets to add a base or a desktop to.
+  const takesSiblings = (config, catalog) => config?.schema_version === 2 &&
+    config.brand?.name === 'TunaOS' && catalog?.catalogId === 'stock';
 
   function withSnapshot(snapshot) {
     const listed = new Set(snapshot.targets.map((t) => t.targetKey));
@@ -39,17 +41,40 @@
     return extra.length ? { ...snapshot, targets: [...snapshot.targets, ...extra] } : snapshot;
   }
 
+  const facet = (config, id) => config.selection.facets.find((f) => f.id === id).values;
+
   // The builder config, guided catalog and flavor map with each sibling's
   // base, desktop and leaf added.
+  //
+  // A sibling's desktop that the builder config does not configure also covers
+  // tunaOS's own images of that desktop. The ISO builder cannot make them, so,
+  // as in the helper (helper/PROTOCOL.md), only siblings and images with a
+  // valid installer pin are offered (`offered`), and the desktop's app set is
+  // unknown (`appsUnknown`).
   function withDeployment(config, catalog, flavorMetadata) {
-    if (!isTunaOs(config, catalog)) return { config, catalog, flavorMetadata };
+    const pinnedOnly = new Set();
+    const appsUnknown = (desktop) => pinnedOnly.has(desktop);
+    // The snapshot and guided catalog without the images that are not offered.
+    // Call it after write-medium.js has loaded.
+    const offered = (snapshot, guided) => {
+      if (!pinnedOnly.size) return { snapshot, catalog: guided };
+      const dropped = new Set(snapshot.targets.filter((t) => !t.sibling &&
+        pinnedOnly.has(flavorMetadata?.[t.target.flavor]?.desktop ?? t.target.flavor) &&
+        !root.TboxWriteMedium.installerForEntry(t)).map((t) => t.targetKey));
+      return {
+        snapshot: { ...snapshot, targets: snapshot.targets.filter((t) => !dropped.has(t.targetKey)) },
+        catalog: guided && { ...guided, leaves: guided.leaves.filter((l) => !dropped.has(l.id)) },
+      };
+    };
+    if (!takesSiblings(config, catalog)) return { config, catalog, flavorMetadata, offered, appsUnknown };
     const next = structuredClone(config);
     const leaves = [...catalog.leaves];
     const flavors = { ...flavorMetadata };
     const add = (list, item) => { if (!list.some((v) => v.id === item.id)) list.push({ ...item }); };
     for (const { base, desktop, entry } of SIBLINGS) {
-      add(next.selection.facets.find((f) => f.id === 'base').values, base);
-      add(next.selection.facets.find((f) => f.id === 'desktop').values, desktop);
+      if (!config.desktops.some((d) => d.id === desktop.id)) pinnedOnly.add(desktop.id);
+      add(facet(next, 'base'), base);
+      add(facet(next, 'desktop'), desktop);
       add(next.desktops, { id: desktop.id, default_flatpaks: [] });
       flavors[entry.target.flavor] ??= { desktop: desktop.id, edition: 'standard' };
       if (!leaves.some((l) => l.id === entry.targetKey)) {
@@ -61,17 +86,10 @@
         });
       }
     }
-    return { config: next, catalog: { ...catalog, leaves }, flavorMetadata: flavors };
+    return { config: next, catalog: { ...catalog, leaves }, flavorMetadata: flavors, offered, appsUnknown };
   }
 
-  // A sibling's published image (ohio:stable) is not named after its target
-  // (ohio:tuna), so look it up by publication ref.
-  function entryForImage(snapshot, { variant, flavor }, platform) {
-    return snapshot.targets.find((t) => t.sibling && t.target.platform === platform &&
-      t.publication.ref === `ghcr.io/tuna-os/${variant}:${flavor}`) || null;
-  }
-
-  const api = { withSnapshot, withDeployment, entryForImage };
+  const api = { withSnapshot, withDeployment };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.TboxSiblings = api;
 
@@ -80,5 +98,7 @@
     root.TBOX_BUILDER_CONFIG = deployed.config;
     root.TBOX_GUIDED_CATALOG = deployed.catalog;
     root.TBOX_FLAVOR_METADATA = deployed.flavorMetadata;
+    api.offered = deployed.offered;
+    api.appsUnknown = deployed.appsUnknown;
   }
 })(globalThis);

@@ -816,7 +816,10 @@ const DESKTOPS = Object.fromEntries(BUILDER_CONFIG.desktops.map(d => {
 const DDI_CHANNELS = BUILDER_CONFIG.ddi_channels || [];
 let selectedDdi = null;
 let selectionWasExplicit = false;
-let VARIANTS = globalThis.TboxBuilderConfig.variants(BUILDER_CONFIG, catalogSnapshot);
+function offeredVariants() {
+  return globalThis.TboxBuilderConfig.variants(BUILDER_CONFIG, globalThis.TboxSiblings.offered(catalogSnapshot).snapshot);
+}
+let VARIANTS = offeredVariants();
 
 const NATIVE_V3_VARIANTS = new Set(["skipjack", "wahoo"]);
 const VALID_PLATFORMS = new Set(["linux/amd64", "linux/amd64/v2", "linux/amd64/v3", "linux/arm64"]);
@@ -1012,8 +1015,7 @@ function buildRequestFromForm(existingOp = null) {
     ? normalizePlatformForVariant(parsedTuna.variant, currentPlatform())
     : currentPlatform();
   const catalogEntry = (parsedTuna && !isBaseFlavor)
-    ? findCatalogEntry(parsedTuna.variant, parsedTuna.flavor, plat) ||
-      globalThis.TboxSiblings.entryForImage(catalogSnapshot, parsedTuna, plat)
+    ? findCatalogEntry(parsedTuna.variant, parsedTuna.flavor, plat)
     : null;
 
   let customImage = true;
@@ -1570,8 +1572,9 @@ function renderMediumCard() {
   const leaf = leaves?.find((l) => l.entry === currentOp?.catalogEntry);
   const desktop = leaf?.facets.desktop?.[0] || currentOp?.catalogEntry?.facts?.desktop;
   const ids = (BUILDER_CONFIG.desktops.find((d) => d.id === desktop)?.default_flatpaks) || [];
-  // A sibling image is built elsewhere: its app set is not known here.
-  $("medium-flatpaks").hidden = Boolean(currentOp?.catalogEntry?.sibling);
+  // No app set is known for an image built elsewhere, or for a desktop the
+  // builder config does not configure.
+  $("medium-flatpaks").hidden = Boolean(currentOp?.catalogEntry?.sibling) || Boolean(globalThis.TboxSiblings?.appsUnknown(desktop));
   $("medium-flatpaks").textContent = ids.length
     ? `Fixed apps for this desktop: ${ids.join(", ")}. Add more from Flathub after you install. No app or setting here changes the image.`
     : "This desktop ships no extra apps. Add more from Flathub after you install.";
@@ -2072,7 +2075,7 @@ function refreshGuidedPicker() {
   if($("base-options").parentElement!==advanced) advanced.appendChild($("base-options"));
   $("choose-heading").textContent="Choose your image";
   try {
-    const model=globalThis.TboxGuidedCatalog.createModel(globalThis.TBOX_GUIDED_CATALOG,catalogSnapshot,BUILDER_CONFIG,{
+    const model=globalThis.TboxGuidedCatalog.createModel(globalThis.TboxSiblings.offered(catalogSnapshot,globalThis.TBOX_GUIDED_CATALOG).catalog,catalogSnapshot,BUILDER_CONFIG,{
       flavorMetadata:globalThis.TBOX_FLAVOR_METADATA,
       isOffered:entry=>Boolean(entry.scheduled||entry.availability?.available),
       heldReason:heldText,
@@ -2169,7 +2172,7 @@ function renderEditions() {
 function refreshConfiguredChoices() {
   const picker = $("variant");
   const previous = picker.value;
-  VARIANTS = globalThis.TboxBuilderConfig.variants(BUILDER_CONFIG, catalogSnapshot);
+  VARIANTS = offeredVariants();
   picker.innerHTML = "";
   for (const v of VARIANTS) {
     const o = document.createElement("option");
