@@ -563,10 +563,10 @@
   # every home default_t (niri, cosmic and xfce map /home to
   # /var/home and label homes user_home_t). /var/home labels then
   # differ across this pair whichever way the migration goes.
-  # /etc/foomatic/hashes.d/hashes.new: the unmigrated albacore:gnome
-  # has the same wrong label (run 51157438457, #531). Everything else
-  # in /etc is still checked.
-  allowed_mislabeled: "/var/home/* /etc/foomatic/hashes.d/hashes.new"
+  # Only /var/home is allowed. Everything in /etc is checked,
+  # /etc/foomatic/hashes.d/hashes.new included: tunaOS#6361 relabels it
+  # on albacore:gnome.
+  allowed_mislabeled: "/var/home/*"
   # Forward the journal to the serial console on one ring cell, so
   # an EL10 base that cannot start D-Bus (and so never reaches
   # SSH) leaves the reason in qemu.log. This is how tunaOS#2485
