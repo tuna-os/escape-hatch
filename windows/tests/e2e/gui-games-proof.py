@@ -369,7 +369,7 @@ class Proof:
 
         gate_after = self.transport.observe("go-native-check")
         self.record("go-native-after-copy", gate_after)
-        if gate_after.get("returncode") != 0 or "[block] adopted games not verified native" in gate_after.get("stdout", ""):
+        if gate_after.get("returncode") != 0 or f"({game_id})" in gate_after.get("stdout", ""):
             raise RuntimeError(f"wootc-go-native check still blocked or failed after Copy to Linux: {gate_after}")
 
         self._check_windows_unchanged("windows-save-second-boot")

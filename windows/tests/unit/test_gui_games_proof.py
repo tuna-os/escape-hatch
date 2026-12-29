@@ -254,9 +254,15 @@ class FakeGamesDesktop:
                     'saveText': SAVE_TEXT if found else '',
                     'markerPresent': self.defect == 'windows-mutated'}
         if action == 'go-native-check':
-            if not self.prepared or (not self.native_copied or self.defect == 'gonative-blocks'):
-                return {'returncode': 1, 'stdout': f'[block] adopted games not verified native — wootc: Wootc Quest ({GAME_ID})\n', 'stderr': ''}
-            return {'returncode': 0, 'stdout': '[ok] running from root.disk\n', 'stderr': ''}
+            reworded = self.defect in ('reworded-ui', 'gonative-blocks-reworded', 'gonative-zero-with-game-id')
+            if not self.prepared or not self.native_copied or self.defect in ('gonative-blocks', 'gonative-blocks-reworded'):
+                msg = (f'[reworded-block] pending migration ({GAME_ID})\n'
+                       if reworded else
+                       f'[block] adopted games not verified native — wootc: Wootc Quest ({GAME_ID})\n')
+                return {'returncode': 1, 'stdout': msg, 'stderr': ''}
+            if self.defect == 'gonative-zero-with-game-id':
+                return {'returncode': 0, 'stdout': f'[reworded-ok] pending migration ({GAME_ID})\n', 'stderr': ''}
+            return {'returncode': 0, 'stdout': '[reworded-ok] running from root.disk\n' if reworded else '[ok] running from root.disk\n', 'stderr': ''}
         if action == 'heroic-probe':
             self.heroic_probes += 1
             return {'started': self.heroic_running, 'processes': [{'pid': 555}] if self.heroic_running else []}
@@ -411,11 +417,13 @@ class GateTests(unittest.TestCase):
 
         desktop.overlay_mounted = True
         desktop.overlay_service_active = True
-        second, _ = self.run_phase(desktop, 'copy')
+        second, second_ev = self.run_phase(desktop, 'copy')
         self.assertEqual(second['phase'], 'copy')
         self.assertTrue(desktop.native_copied)
         self.assertTrue(second['goNativePassed'])
         self.assertFalse(desktop.gui_open)
+        self.assertIn('[reworded-block]', second_ev)
+        self.assertIn('[reworded-ok]', second_ev)
 
     def test_wait_retries_subprocess_timeout_expired_until_deadline(self):
         mod = load_module('gui_games_proof', PROOF_SOURCE)
@@ -455,6 +463,7 @@ class GateTests(unittest.TestCase):
 
     def test_defects_in_second_boot_copy_fail_honestly(self):
         for defect in ('service-failed', 'no-overlay', 'lost-marker', 'gonative-blocks',
+                       'gonative-blocks-reworded', 'gonative-zero-with-game-id',
                        'no-native-dir', 'no-native-state', 'sideload-still-merged',
                        'windows-mutated'):
             with self.subTest(defect=defect):
