@@ -412,7 +412,8 @@
       `sha256 ${installer.sha256} · ${gb(installer.sizeBytes)} · receipt ${installer.receiptDigest} · signed ${installer.cosignIdentity}. ` +
       `The tab verifies the digest and receipt before it saves.`;
     const ids = (BUILDER_CONFIG.desktops.find((d) => d.id === leaf?.facets.desktop?.[0])?.default_flatpaks) || [];
-    flats.hidden = false;
+    // A sibling image is built elsewhere: its app set is not known here.
+    flats.hidden = Boolean(leaf.entry.sibling);
     flats.textContent = ids.length
       ? `Fixed apps for this desktop: ${ids.join(', ')}. Add more from Flathub after you install.`
       : 'This desktop ships no extra apps. Add more from Flathub after you install.';
