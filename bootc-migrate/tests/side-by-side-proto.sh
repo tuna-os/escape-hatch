@@ -225,13 +225,21 @@ SFDISK
         --mount "type=bind,src=$mnt,dst=/target,bind-propagation=rslave" \
         "$BASE_INSTALL_IMAGE" \
         bootc install to-filesystem --generic-image --skip-fetch-check \
+        --bootloader=none \
         --root-ssh-authorized-keys /workspace/test_key.pub /target
     mount -o remount,rw "$mnt/boot" 2>/dev/null || true
+    mount -o remount,rw "$mnt/boot/efi" 2>/dev/null || true
+    mount -o remount,rw "$mnt" 2>/dev/null || true
+    # UEFI-only GPT (no BIOS boot partition): install only the EFI bootloader.
+    podman run --privileged --pid=host --rm --security-opt label=disable \
+        -v /dev:/dev \
+        --mount "type=bind,src=$mnt,dst=/target,bind-propagation=rslave" \
+        "$BASE_INSTALL_IMAGE" \
+        bootupctl backend install --write-uuid --component EFI --device "$LOOP" /target
     for bls in "$mnt"/boot/loader/entries/*.conf; do
         [ -f "$bls" ] || continue
         sed -i "s|^\(options .*\)|\1 rd.luks.name=$luks_uuid=root rd.plymouth=0 plymouth.enable=0|" "$bls"
     done
-    mount -o remount,rw "$mnt" 2>/dev/null || true
     date -u >"$mnt/sbs-marker"
     umount "$mnt/boot/efi" "$mnt/boot" "$mnt"
     sbs_close_old

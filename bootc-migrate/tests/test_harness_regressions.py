@@ -1487,6 +1487,58 @@ class SideBySidePrototype(unittest.TestCase):
         self.assertIn("image-swap, side-by-side-prototype]", single)
         self.assertNotIn("side-by-side-prototype", (workflows / "bootc-migrate-e2e-tests.yml").read_text())
 
+    def test_sbs_build_old_installs_efi_only_bootloader_on_3_partition_gpt(self):
+        text = self.SCRIPT.read_text()
+        start = text.index("sbs_build_old() {")
+        fn = text[start : text.index("\n}\n", start) + 3]
+        with tempfile.TemporaryDirectory() as directory:
+            mnt = f"{directory}/mnt"
+            fn = fn.replace("/var/tmp/sbs-old-root", mnt)
+            log = Path(directory) / "calls.log"
+            body = f"""
+cd "{directory}"
+DISK_SIZE=40G PASSPHRASE=p MAPPER_OLD=old BASE_INSTALL_IMAGE=base-img:latest
+losetup() {{ echo /dev/loop9; }}
+sfdisk() {{ printf 'sfdisk %s\\n' "$*" >> "{log}"; cat >> "{log}"; }}
+partx() {{ :; }}
+udevadm() {{ :; }}
+cryptsetup() {{ if [ "$1" = luksUUID ]; then echo 1111-2222; fi; }}
+mkfs.ext4() {{ :; }}
+mkfs.vfat() {{ :; }}
+umount() {{ :; }}
+mount() {{ printf 'mount %s\\n' "$*" >> "{log}"; }}
+podman() {{ printf 'podman %s\\n' "$*" >> "{log}"; }}
+{fn}
+sbs_build_old
+"""
+            result = self.bash(body)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            calls = log.read_text().splitlines()
+
+        # Keep the 3-partition UEFI GPT layout (no BIOS boot partition).
+        self.assertIn('size=512MiB, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B, name="EFI-SYSTEM"', calls)
+        self.assertIn('size=1GiB, type=linux, name="boot"', calls)
+        self.assertIn('type=linux, name="root"', calls)
+        self.assertFalse(any("21686148" in line for line in calls), calls)
+
+        podman_calls = [(i, c) for i, c in enumerate(calls) if c.startswith("podman ")]
+        self.assertEqual(len(podman_calls), 2, calls)
+        install_idx, install_cmd = podman_calls[0]
+        bootupctl_idx, bootupctl_cmd = podman_calls[1]
+        self.assertIn("bootc install to-filesystem", install_cmd)
+        self.assertIn("--bootloader=none", install_cmd)
+
+        remounts = calls[install_idx + 1 : bootupctl_idx]
+        self.assertIn(f"mount -o remount,rw {mnt}/boot", remounts)
+        self.assertIn(f"mount -o remount,rw {mnt}/boot/efi", remounts)
+        self.assertIn(f"mount -o remount,rw {mnt}", remounts)
+
+        self.assertIn(
+            f"--mount type=bind,src={mnt},dst=/target,bind-propagation=rslave "
+            "base-img:latest bootupctl backend install --write-uuid --component EFI --device /dev/loop9 /target",
+            bootupctl_cmd,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
