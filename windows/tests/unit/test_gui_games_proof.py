@@ -94,6 +94,8 @@ class FakeGamesDesktop:
         return buttons
 
     def _texts(self):
+        if self.defect == 'reworded-ui':
+            return [{'role': 'label', 'name': 'Reworded Heading', 'description': '', 'text': 'Reworded Heading', 'showing': True}]
         texts = [{'role': 'label', 'name': 'Your Windows Games', 'description': '', 'text': 'Your Windows Games', 'showing': True}]
         if self.dialog == 'copied-ok':
             texts.append({'role': 'label', 'name': 'The Games Were Copied', 'description': '', 'text': 'The Games Were Copied', 'showing': True})
@@ -179,7 +181,8 @@ class FakeGamesDesktop:
                 self.dialog = None
             elif target == 'Allow Access':
                 self.dialog = None
-                self.override_allowed = True
+                if self.defect != 'allow-does-not-grant':
+                    self.override_allowed = True
             elif target == 'Open Heroic to sign in to GOG':
                 self.heroic_running = self.defect != 'heroic-crashes'
                 if self.defect == 'heroic-crashes':
@@ -363,8 +366,8 @@ class GateTests(unittest.TestCase):
     def test_defects_in_first_boot_fail_honestly(self):
         for defect in ('tooling-gui', 'tooling-accessibility', 'tooling-gdm', 'tooling-bridge',
                        'desktop', 'accessibility', 'root', 'prepare-cancel-leaks', 'no-polkit',
-                       'no-overlay', 'missing-save', 'allow-cancel-grants', 'sandbox-fails',
-                       'windows-mutated', 'windows-save-missing'):
+                       'no-overlay', 'missing-save', 'allow-cancel-grants', 'allow-does-not-grant',
+                       'sandbox-fails', 'windows-mutated', 'windows-save-missing'):
             with self.subTest(defect=defect), self.assertRaises(RuntimeError):
                 self.run_phase(FakeGamesDesktop(defect), 'first-boot')
 
@@ -397,6 +400,22 @@ class GateTests(unittest.TestCase):
         self.assertIn('Could Not Open Heroic', ev)
         self.assertIn('heroic-error-ok-click', ev)
         self.assertIn('heroic-error-dismissed', ev)
+
+    def test_proof_does_not_pin_app_sentence_wording(self):
+        desktop = FakeGamesDesktop('reworded-ui')
+        first, _ = self.run_phase(desktop, 'first-boot')
+        self.assertEqual(first['phase'], 'first-boot')
+        self.assertTrue(desktop.prepared)
+        self.assertTrue(desktop.override_allowed)
+        self.assertFalse(desktop.gui_open)
+
+        desktop.overlay_mounted = True
+        desktop.overlay_service_active = True
+        second, _ = self.run_phase(desktop, 'copy')
+        self.assertEqual(second['phase'], 'copy')
+        self.assertTrue(desktop.native_copied)
+        self.assertTrue(second['goNativePassed'])
+        self.assertFalse(desktop.gui_open)
 
     def test_wait_retries_subprocess_timeout_expired_until_deadline(self):
         mod = load_module('gui_games_proof', PROOF_SOURCE)

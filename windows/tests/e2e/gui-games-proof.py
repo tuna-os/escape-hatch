@@ -70,15 +70,6 @@ def has_button(probe_data, name, *, sensitive=None):
     return False
 
 
-def has_text(probe_data, substring):
-    gui = probe_data.get("gui") or {}
-    for item in gui.get("texts") or []:
-        for field in ("name", "description", "text"):
-            if substring in (item.get(field) or ""):
-                return True
-    return False
-
-
 class Proof:
     def __init__(self, transport, run_id, password, evidence, pause=time.sleep, clock=time.monotonic,
                  windows_user="wootc"):
@@ -213,8 +204,7 @@ class Proof:
                   lambda v: not (v.get("polkit") or {}).get("showing")
                   and has_button(v, "Allow Access to the prepared games for Heroic", sensitive=True)
                   and has_button(v, "Copy the prepared games to Linux", sensitive=True)
-                  and has_button(v, "Open Heroic to sign in to GOG", sensitive=True)
-                  and has_text(v, f"Add {GAME_TITLE} in Heroic"), 120)
+                  and has_button(v, "Open Heroic to sign in to GOG", sensitive=True), 120)
         self.transport.screenshot("prepared")
 
         prepared = self.transport.observe("state", title=GAME_TITLE)
@@ -254,8 +244,10 @@ class Proof:
                   lambda v: has_button(v, "Allow Access") and has_button(v, "Cancel"), 30)
         self.record("allow-accept-click", self.transport.observe("click", target="Allow Access"))
         self.wait("heroic-allowed-ui", "probe",
-                  lambda v: not has_button(v, "Allow Access to the prepared games for Heroic")
-                  and has_text(v, "Heroic can use the prepared games."), 60)
+                  lambda v: bool(v.get("gui"))
+                  and not has_button(v, "Allow Access to the prepared games for Heroic")
+                  and not has_button(v, "Allow Access")
+                  and has_button(v, "Copy the prepared games to Linux", sensitive=True), 60)
         self.transport.screenshot("heroic-allowed")
 
         after_allow = self.transport.observe("state", title=GAME_TITLE)
@@ -303,7 +295,8 @@ class Proof:
         post_heroic = self.wait("heroic-post-probe", "probe", lambda v: bool(v.get("gui")), 30)
         if has_button(post_heroic, "OK"):
             self.record("heroic-error-ok-click", self.transport.observe("click", target="OK"))
-            self.wait("heroic-error-dismissed", "probe", lambda v: not has_button(v, "OK"), 30)
+            self.wait("heroic-error-dismissed", "probe",
+                      lambda v: bool(v.get("gui")) and not has_button(v, "OK"), 30)
 
         self.close_gui("first-boot-closed")
         return {
@@ -351,12 +344,11 @@ class Proof:
 
         self.wait("copied-dialog", "probe",
                   lambda v: not (v.get("polkit") or {}).get("showing")
-                  and has_text(v, "The Games Were Copied")
-                  and has_text(v, f"Copied: {GAME_TITLE}")
-                  and has_button(v, "OK"), 180)
+                  and has_button(v, "OK", sensitive=True), 180)
         self.transport.screenshot("copied-dialog")
         self.record("copied-ok-click", self.transport.observe("click", target="OK"))
-        self.wait("copied-dialog-closed", "probe", lambda v: not has_button(v, "OK"), 30)
+        self.wait("copied-dialog-closed", "probe",
+                  lambda v: bool(v.get("gui")) and not has_button(v, "OK"), 30)
         self.transport.screenshot("copied-done")
 
         after_copy = self.transport.observe("state", title=GAME_TITLE)
