@@ -106,9 +106,8 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
   since the migration started. Both happen before the boot path changes.
 
 ### Added (Ohio NVIDIA, #336)
-- The catalog lists Ohio NVIDIA (`ghcr.io/tuna-os/ohio-nvidia:stable`) as
-  unavailable until its first `:stable` tag. A host that has an NVIDIA card or
-  runs an NVIDIA image sees it before Ohio, and the Ohio row says that it has
+- The catalog lists Ohio NVIDIA (`ghcr.io/tuna-os/ohio-nvidia:stable`). A host
+  that has an NVIDIA card or runs an NVIDIA image sees it before Ohio, and the Ohio row says that it has
   no NVIDIA driver. With a card older than RTX 20 and GTX 16, the Ohio NVIDIA
   row says that it needs a newer one.
 
