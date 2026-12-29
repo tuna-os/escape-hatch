@@ -193,6 +193,27 @@ sha256sum() { case "$1" in */grubenv) command sha256sum "$GRUBENV" ;; esac; }
         baseline, _ = self.run_baseline("echo 'OK: fine'\nexit 0\n")
         self.assertEqual(baseline[1:], ["[baseline] no findings"])
 
+    def test_baseline_summary_repeats_the_contract_fail_lines(self):
+        fail = "TUNAOS_BRANDING_FAIL image=example failed=os-release,logo"
+        long = "TUNAOS_BASE_FAIL failed=" + "x" * 600
+        others = [f"TUNAOS_C{i}_FAIL failed=a" for i in range(6)]
+        journal = "".join(
+            f"echo '      [ 12.3] host check[1]: {line}'\n"
+            for line in [fail, fail, long, *others]
+        )
+        baseline, _ = self.run_baseline(
+            f"echo 'FAIL: unit failed: a.service'\n{journal}exit 1\n"
+        )
+        self.assertEqual(
+            baseline[1:],
+            [
+                "[baseline] FAIL: unit failed: a.service",
+                f"[baseline] {fail}",
+                f"[baseline] {long[:500]}...",
+                *[f"[baseline] {line}" for line in others[:3]],
+            ],
+        )
+
     def test_baseline_summary_of_a_broken_check_is_incomplete(self):
         for label, health in [
             ("no finding", "echo 'OK: fine'\nexit 1\n"),
