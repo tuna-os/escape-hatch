@@ -569,9 +569,11 @@ if [ "${STAGE1:-false}" = true ]; then
 fi
 # Opt-in Your Games Case A GUI gate (#842): prepare, Heroic access, reboot remount, Copy to Linux.
 if [ "${GUI_GAMES:-false}" = true ]; then
-    for _req in gui-games-prepare gui-games-heroic-access gui-games-remount gui-games-copy; do
-        RESULT_REQUIRED="${RESULT_REQUIRED:+$RESULT_REQUIRED,}$_req"
-    done
+    if [ -n "$RESULT_REQUIRED" ]; then
+        RESULT_REQUIRED="$RESULT_REQUIRED,gui-games-prepare,gui-games-heroic-access,gui-games-remount,gui-games-copy"
+    else
+        RESULT_REQUIRED="gui-games-prepare,gui-games-heroic-access,gui-games-remount,gui-games-copy"
+    fi
 fi
 wootc_result_init "$WOOTC_RESULT_LEDGER" "$RUN_ID" "$RESULT_SCENARIO" "$RESULT_REQUIRED" || exit 2
 export WOOTC_RESULT_LEDGER
