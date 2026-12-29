@@ -82,10 +82,11 @@ test('a Tuna Desktop image with a malformed pin is not offered', () => {
   assert.equal(cells(variants).includes('bonito:tuna'), false);
 });
 
-test('only an introduced desktop has an unknown app set', () => {
+test('only an image with no configured build is installer-only', () => {
   const { withDeployment } = load();
   const stock = withDeployment(config, catalog, flavors);
-  assert.deepEqual([stock.appsUnknown('tuna'), stock.appsUnknown('gnome')], [true, false]);
+  const only = (flavor, sibling) => stock.installerOnly({ sibling, target: { flavor } });
+  assert.deepEqual([only('tuna'), only('gnome'), only('gnome', true)], [true, false, true]);
 });
 
 test('a desktop that the builder config configures is left alone', () => {
@@ -98,7 +99,7 @@ test('a desktop that the builder config configures is left alone', () => {
   const offered = stock.offered(doc, stock.catalog);
   assert.equal(offered.snapshot, doc);
   assert.equal(offered.catalog, stock.catalog);
-  assert.equal(stock.appsUnknown('tuna'), false);
+  assert.equal(stock.installerOnly({ target: { flavor: 'tuna' } }), false);
 });
 
 test('a listed target wins, and other deployments are untouched', () => {

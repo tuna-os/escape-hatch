@@ -49,24 +49,26 @@
   // A sibling's desktop that the builder config does not configure also covers
   // tunaOS's own images of that desktop. The ISO builder cannot make them, so,
   // as in the helper (helper/PROTOCOL.md), only siblings and images with a
-  // valid installer pin are offered (`offered`), and the desktop's app set is
-  // unknown (`appsUnknown`).
+  // valid installer pin are offered (`offered`). Those are installer-only
+  // (`installerOnly`): no app set is known for them, and the page offers no
+  // build request and no local build, which the app or the engine cannot use.
   function withDeployment(config, catalog, flavorMetadata) {
     const pinnedOnly = new Set();
-    const appsUnknown = (desktop) => pinnedOnly.has(desktop);
+    const desktopOf = (target) => flavorMetadata?.[target.flavor]?.desktop ?? target.flavor;
+    const installerOnly = (entry) => Boolean(entry) && (Boolean(entry.sibling) || pinnedOnly.has(desktopOf(entry.target)));
     // The snapshot and guided catalog without the images that are not offered.
     // Call it after write-medium.js has loaded.
     const offered = (snapshot, guided) => {
       if (!pinnedOnly.size) return { snapshot, catalog: guided };
       const dropped = new Set(snapshot.targets.filter((t) => !t.sibling &&
-        pinnedOnly.has(flavorMetadata?.[t.target.flavor]?.desktop ?? t.target.flavor) &&
+        pinnedOnly.has(desktopOf(t.target)) &&
         !root.TboxWriteMedium.installerForEntry(t)).map((t) => t.targetKey));
       return {
         snapshot: { ...snapshot, targets: snapshot.targets.filter((t) => !dropped.has(t.targetKey)) },
         catalog: guided && { ...guided, leaves: guided.leaves.filter((l) => !dropped.has(l.id)) },
       };
     };
-    if (!takesSiblings(config, catalog)) return { config, catalog, flavorMetadata, offered, appsUnknown };
+    if (!takesSiblings(config, catalog)) return { config, catalog, flavorMetadata, offered, installerOnly };
     const next = structuredClone(config);
     const leaves = [...catalog.leaves];
     const flavors = { ...flavorMetadata };
@@ -86,7 +88,7 @@
         });
       }
     }
-    return { config: next, catalog: { ...catalog, leaves }, flavorMetadata: flavors, offered, appsUnknown };
+    return { config: next, catalog: { ...catalog, leaves }, flavorMetadata: flavors, offered, installerOnly };
   }
 
   const api = { withSnapshot, withDeployment };
@@ -99,6 +101,6 @@
     root.TBOX_GUIDED_CATALOG = deployed.catalog;
     root.TBOX_FLAVOR_METADATA = deployed.flavorMetadata;
     api.offered = deployed.offered;
-    api.appsUnknown = deployed.appsUnknown;
+    api.installerOnly = deployed.installerOnly;
   }
 })(globalThis);

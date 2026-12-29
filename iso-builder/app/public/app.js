@@ -905,7 +905,22 @@ function parseCuratedTunaRef(raw) {
   const variant = stripped.slice(0, idx);
   const flavor = stripped.slice(idx + 1);
   if (!/^[a-z0-9-]+$/.test(variant) || !/^[a-z0-9-]+$/.test(flavor)) return null;
+  // A published ref can differ from its target's name (ohio:stable is
+  // ohio:tuna, flounder:gnome-sid is flounder-sid:gnome).
+  const targets = catalogSnapshot?.targets || [];
+  if (!targets.some((e) => e.target?.variant === variant && e.target.flavor === flavor)) {
+    const published = targets.find((e) => e.publication?.ref === `ghcr.io/tuna-os/${variant}:${flavor}`);
+    if (published?.target) return { variant: published.target.variant, flavor: published.target.flavor };
+  }
   return { variant, flavor };
+}
+
+// The image to request for `raw`: a curated `variant:flavor` name of a target
+// that is published under another ref becomes that ref.
+function publishedImage(raw, platform = currentPlatform()) {
+  const named = parseCuratedTunaRef(raw);
+  const ref = named && findCatalogEntry(named.variant, named.flavor, platform)?.publication?.ref;
+  return ref && ref !== `ghcr.io/tuna-os/${named.variant}:${named.flavor}` ? ref : raw;
 }
 
 function deepFreeze(obj) {
@@ -1001,7 +1016,7 @@ function buildRequestFromForm(existingOp = null) {
   updateShim();
   const rawInput = ($("image")?.value || "").trim();
   const vSel = ($("variant")?.value || "").replace(/^ddi:/, "");
-  const defaultRef = rawInput;
+  const defaultRef = publishedImage(rawInput);
   const { registry, image } = parseImage(defaultRef);
   const installImage = canonicalInstallRef(defaultRef, registry, image);
   const label = (($("label")?.value || BUILDER_CONFIG.output.volume_label).toUpperCase().replace(/[^A-Z0-9_]/g, "_")) || BUILDER_CONFIG.output.volume_label;
@@ -1123,7 +1138,7 @@ function operationMatchesForm(op) {
   if (!op || !op.request) return false;
   const rawInput = ($("image")?.value || "").trim();
   if (!rawInput) return false;
-  const { registry, image } = parseImage(rawInput);
+  const { registry, image } = parseImage(publishedImage(rawInput));
   if (!sameImageRef(op.request.image, image) || op.request.registry !== registry) return false;
   const parsedTuna = parseCuratedTunaRef(rawInput);
   const wantPlat = parsedTuna
@@ -1159,6 +1174,10 @@ function renderFallbackCard(op = currentOp, reasonText = "") {
   const card = $("fallbackcard");
   if (!card) return;
   const activeOp = op || rebuildCurrentOperation("idle");
+  if (globalThis.TboxSiblings?.installerOnly?.(activeOp.catalogEntry)) {
+    card.classList.add("hidden");
+    return;
+  }
   const reqJson = JSON.stringify(activeOp.request, null, 2);
   const cmd = PUREBUILD_COMMAND;
   if ($("fallbackcmd")) $("fallbackcmd").textContent = cmd;
@@ -1574,7 +1593,7 @@ function renderMediumCard() {
   const ids = (BUILDER_CONFIG.desktops.find((d) => d.id === desktop)?.default_flatpaks) || [];
   // No app set is known for an image built elsewhere, or for a desktop the
   // builder config does not configure.
-  $("medium-flatpaks").hidden = Boolean(currentOp?.catalogEntry?.sibling) || Boolean(globalThis.TboxSiblings?.appsUnknown(desktop));
+  $("medium-flatpaks").hidden = Boolean(globalThis.TboxSiblings?.installerOnly?.(currentOp?.catalogEntry));
   $("medium-flatpaks").textContent = ids.length
     ? `Fixed apps for this desktop: ${ids.join(", ")}. Add more from Flathub after you install. No app or setting here changes the image.`
     : "This desktop ships no extra apps. Add more from Flathub after you install.";
@@ -2159,7 +2178,7 @@ function renderEditions() {
       if (isOperationBusy()) return;
       selectedDdi = null;
       selectionWasExplicit = true;
-      $("image").value = `${v.id}:${de}`;
+      $("image").value = publishedImage(`${v.id}:${de}`);
       syncEditionSelection();
       invalidateOperation("edition-selected");
       updateShare();
@@ -2229,7 +2248,7 @@ $("variant").addEventListener("change", () => {
     selectedDdi = null;
     const variant = currentVariant();
     const flavor = variant.des.includes(previous?.flavor) ? previous.flavor : variant.des[0];
-    $("image").value = `${variant.id}:${flavor}`;
+    $("image").value = publishedImage(`${variant.id}:${flavor}`);
   } else {
     selectedDdi = DDI_CHANNELS.find(c => `ddi:${c.id}` === $("variant").value);
     $("image").value = "";
@@ -2283,7 +2302,7 @@ function applyUrlParams(q) {
   } else {
     const entry=findCatalogEntry(configured.variant,configured.flavor,configured.platform);
     const admitted=entry && (entry.scheduled || entry.availability?.available) && VARIANTS.find(v=>v.id===configured.variant && v.des.includes(configured.flavor));
-    if(admitted) { $("variant").value=admitted.id; $("image").value=`${admitted.id}:${configured.flavor}`; $("platform").value=configured.platform; }
+    if(admitted) { $("variant").value=admitted.id; $("image").value=publishedImage(`${admitted.id}:${configured.flavor}`, configured.platform); $("platform").value=configured.platform; }
     else if($("selection-summary")) $("selection-summary").textContent="The configured default is not available in this catalog. Choose an image to continue.";
   }
   let imageRejected = false;
@@ -2305,7 +2324,7 @@ function applyUrlParams(q) {
   if (q.get("image")) {
     if (urlImageUsesDefaultRegistry(q.get("image"))) {
       selectionWasExplicit = true;
-      $("image").value = q.get("image");
+      $("image").value = publishedImage(q.get("image"));
     } else {
       imageRejected = true;
       $("image").value = "";
@@ -2314,7 +2333,7 @@ function applyUrlParams(q) {
   } else if (urlFlavor && /^[a-z0-9-]+$/.test(urlFlavor)) {
     selectionWasExplicit = true;
     const vId = $("variant").value.replace(/^ddi:/, "");
-    $("image").value = `${vId}:${urlFlavor}`;
+    $("image").value = publishedImage(`${vId}:${urlFlavor}`);
   }
   if (q.has("flatpaks")) fpDefaults.edit([]);
   if (q.get("flatpaks")) for (const id of q.get("flatpaks").split(",").filter(Boolean)) {
