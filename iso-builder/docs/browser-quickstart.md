@@ -13,8 +13,9 @@ depends on evidence, not preference (`app/public/quick-start.js`):
    also works with `dd`. The browser needs WebAssembly and private browser
    storage. It needs free space for the file size, twice without the save
    dialog. There is no device-memory gate and no 9.5 GB build gate. The save
-   dialog opens first. The page shows the digest, the receipt and the fixed
-   app set before it downloads. When this browser can also build the image
+   dialog opens first. The page shows the digest and the receipt before it
+   downloads. It also shows the fixed app set, except for installer-only
+   images (see below). When this browser can also build the image
    (route 2), a **Fallback** line under the button offers the old live ISO
    build.
 2. **Download ISO, built in your browser.** The page uses this route only for
@@ -32,12 +33,24 @@ depends on evidence, not preference (`app/public/quick-start.js`):
 4. **Get Escape Hatch.** The page uses this route when the native app
    (`desktop/`) has a release. The app writes the USB stick on your computer.
 5. **Build on your computer.** The page shows the local instructions of the
-   full builder.
+   full builder. Installer-only images have no local build.
 
-Routes 2, 4 and 5 build the image, so the page states the free disk space
-that a build needs. The estimate is 16 times the size of the compressed
-image, plus 1.25 GiB, rounded up to whole GB. The app uses the same estimate
-before it downloads (`helper/internal/engine/space.go`).
+Routes 2 and 5 build the image, and so does route 4 for a cell with no
+installer pin. The page then states the free disk space that a build needs.
+The estimate is 16 times the size of the compressed image, plus 1.25 GiB,
+rounded up to whole GB. The app uses the same estimate before it downloads
+(`helper/internal/engine/space.go`). On route 4, the app downloads the
+installer image of a pinned cell and builds nothing. The page states the size
+of that file, rounded up to whole GB.
+
+### Installer-only images
+
+Ohio and Tuna Desktop come from `app/public/siblings.js`, which adds them at
+runtime to the TunaOS deployment. `catalog-snapshot.json` and
+`builder-config.json` do not show this. Ohio is built in its own repository.
+`builder-config.json` does not configure Tuna Desktop, so only its images with
+an installer pin are listed. For these images the page shows no fixed app set,
+and offers no build request and no local build.
 
 On a phone, the page does not use these routes and offers no ISO. It says
 that you need a Windows, Mac or Linux PC and a USB stick of 32 GB or larger.
@@ -54,7 +67,8 @@ with Escape Hatch**. Two links follow the download button:
   confirm.
 - **Download this image's build request** saves `build-request.json` for the
   image, with the default apps of its desktop. In the app, choose
-  **Open build request…** and select that file.
+  **Open build request…** and select that file. Installer-only images do not
+  have this link.
 
 On macOS 15 and newer, an unsigned app opens only after you choose
 **Open Anyway** in **System Settings → Privacy & Security**. The app writes a
@@ -102,7 +116,7 @@ the link opens the full builder.
 the same image. Cells with a pin hide this link: CI bakes
 the desktop's fixed Flatpak set into the image, so there is nothing to
 customize. The page lists that set and says to add more apps from Flathub
-after install.
+after install. It lists no set for an installer-only image.
 
 ## The full builder
 
@@ -113,7 +127,8 @@ and saves one file. The file boots as an ISO and also works with `dd`.
 **Advanced settings** stays hidden for that cell: CI bakes the fixed app set
 into the image. **Build ISO** becomes **Build the old live ISO (fallback)**. It
 turns on after the image check, under the same conditions as before. Cells with no pin
-keep the check-and-build flow below.
+keep the check-and-build flow below. An installer-only image shows no app set
+and no **Build on your own machine** card.
 
 ## Choose and check an image
 

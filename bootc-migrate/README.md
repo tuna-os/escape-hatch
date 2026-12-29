@@ -491,7 +491,7 @@ have issued its certificate. The accepted signers are:
 | Image | Signer |
 |---|---|
 | `ghcr.io/projectbluefin/dakota`, `dakota-nvidia` | `publish.yml` of `projectbluefin/dakota`, on `testing` or `main` |
-| `ghcr.io/tuna-os/ohio` | `build-ohio.yml` of `tuna-os/ohio`, on `testing` |
+| `ghcr.io/tuna-os/ohio`, `ohio-nvidia` | `build-ohio.yml` of `tuna-os/ohio`, on `testing` |
 | Every other image | `reusable-build-image.yml` of `tuna-os/tunaOS`, on `main` (the `trustedSigners` of `catalog/catalog.json`) |
 
 The signed payload must name the manifest digest of the image. A missing or

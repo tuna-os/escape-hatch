@@ -28,7 +28,7 @@ func TestEmbeddedCatalogStatusesAreReviewed(t *testing.T) {
 		"bazzite-nvidia-open": "experimental", "bazzite-nvidia": "experimental", "flounder-gnome": "experimental",
 		"dakota-nvidia": "experimental",
 		"grouper-gnome": "green", "flounder-gnome-sid": "green",
-		"ohio": "experimental",
+		"ohio": "experimental", "ohio-nvidia": "experimental",
 		// Added from bootables.org with probe_image.py.
 		"bluefin-lts":         "experimental",
 		"bluefin-nvidia-open": "experimental",
