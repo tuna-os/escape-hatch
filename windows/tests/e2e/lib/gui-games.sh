@@ -43,17 +43,31 @@ gui_games_windows_user() {
     printf '%s' "${name:-wootc}"
 }
 
+# The last reason in a proof's stderr file, as one bounded line.
+gui_games_failure_reason() { # <stderr file>
+    local line=""
+    if [ -s "$1" ]; then
+        line=$(tr -d '\r' < "$1" | grep -a '^GUI Games proof failed:' | tail -n 1) || true
+        [ -n "$line" ] || line=$(tr -d '\r' < "$1" | grep -a '[^[:space:]]' | tail -n 1) || true
+    fi
+    [ -n "$line" ] || line="no reason was recorded"
+    printf '%s' "${line:0:1500}"
+}
+
 gui_games_first_boot() {
-    local pw win_user
+    local pw win_user rc=0 errors="$ARTIFACT_DIR/gui-games/first-boot.stderr"
     pw=$(migration_password)
     win_user=$(gui_games_windows_user)
+    mkdir -p "$ARTIFACT_DIR/gui-games"
     step "GUI Games (Case A): running Your Games prepare, polkit, Heroic access and sandbox proof..."
-    if ! WOOTC_E2E_GUI_GAMES_PASSWORD="$pw" python3 "$SCRIPT_DIR/gui-games-proof.py" first-boot \
+    WOOTC_E2E_GUI_GAMES_PASSWORD="$pw" python3 "$SCRIPT_DIR/gui-games-proof.py" first-boot \
         --runtime "$DOCKER" --container "$CONTAINER_NAME" --run-id "$RUN_ID" \
         --windows-user "$win_user" \
         --output "$ARTIFACT_DIR/gui-games/first-boot" \
-        > "$ARTIFACT_DIR/gui-games-first.json"; then
-        product_fail "GUI Games: Your Games prepare, polkit, Heroic access or sandbox proof failed"
+        > "$ARTIFACT_DIR/gui-games-first.json" 2> "$errors" || rc=$?
+    cat "$errors" >&2 || true
+    if [ "$rc" -ne 0 ]; then
+        product_fail "GUI Games: Your Games prepare, polkit, Heroic access or sandbox proof failed: $(gui_games_failure_reason "$errors")"
         return 1
     fi
     product_pass gui-games-prepare "GUI Games: Your Games prepared Wootc Quest after polkit cancel and accept, mounted overlay and copied saves"
@@ -61,16 +75,19 @@ gui_games_first_boot() {
 }
 
 gui_games_second_boot() {
-    local pw win_user
+    local pw win_user rc=0 errors="$ARTIFACT_DIR/gui-games/second-boot.stderr"
     pw=$(migration_password)
     win_user=$(gui_games_windows_user)
+    mkdir -p "$ARTIFACT_DIR/gui-games"
     step "GUI Games (Case A): verifying real reboot remount and Copy to Linux..."
-    if ! WOOTC_E2E_GUI_GAMES_PASSWORD="$pw" python3 "$SCRIPT_DIR/gui-games-proof.py" copy \
+    WOOTC_E2E_GUI_GAMES_PASSWORD="$pw" python3 "$SCRIPT_DIR/gui-games-proof.py" copy \
         --runtime "$DOCKER" --container "$CONTAINER_NAME" --run-id "$RUN_ID" \
         --windows-user "$win_user" \
         --output "$ARTIFACT_DIR/gui-games/second-boot" \
-        > "$ARTIFACT_DIR/gui-games-second.json"; then
-        product_fail "GUI Games: second-boot overlay remount or Copy to Linux proof failed"
+        > "$ARTIFACT_DIR/gui-games-second.json" 2> "$errors" || rc=$?
+    cat "$errors" >&2 || true
+    if [ "$rc" -ne 0 ]; then
+        product_fail "GUI Games: second-boot overlay remount or Copy to Linux proof failed: $(gui_games_failure_reason "$errors")"
         return 1
     fi
     product_pass gui-games-remount "GUI Games: wootc-games-overlay.service remounted Wootc Quest after real reboot with save marker intact"

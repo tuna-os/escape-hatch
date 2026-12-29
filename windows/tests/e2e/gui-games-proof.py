@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -70,6 +71,23 @@ def has_button(probe_data, name, *, sensitive=None):
     return False
 
 
+def one_line(value):
+    return " ".join(str(value).split())
+
+
+def timeout_detail(last, limit=1200):
+    """Bounded text for a wait that timed out; observations.jsonl keeps the whole value."""
+    if isinstance(last, str):
+        # A transport error is often a traceback: the cause is at its end.
+        return one_line(last)[-limit:]
+    if isinstance(last, dict) and "polkit" in last:
+        gui = last.get("gui") or {}
+        last = {"buttons": [b.get("name") for b in gui.get("buttons") or [] if b.get("visible")],
+                "windows": gui.get("windows"), "polkit": last.get("polkit"),
+                "rejected": last.get("rejected")}
+    return one_line(last)[:limit]
+
+
 class Proof:
     def __init__(self, transport, run_id, password, evidence, pause=time.sleep, clock=time.monotonic,
                  windows_user="wootc"):
@@ -103,7 +121,7 @@ class Proof:
                 last = str(error)
             self.pause(1)
         self.record(stage + "-failed", last)
-        raise RuntimeError(f"{stage}: required observation absent: {last}")
+        raise RuntimeError(f"{stage}: required observation absent: {timeout_detail(last)}")
 
     def install_heroic(self):
         self.record("fixture-heroic-install", self.transport.observe("provision"))
@@ -470,6 +488,22 @@ class Transport:
                       "import os,sys; p=sys.argv[1]; os.path.exists(p) and os.unlink(p)", remote])
         self.hmp([f"screendump {remote}"])
         self.command([self.runtime, "cp", f"{self.container}:{remote}", str(self.output / f"{stage}.ppm")])
+        self.convert_to_png(self.output / f"{stage}.ppm")
+
+    def convert_to_png(self, ppm):
+        """Shrink a capture when the host has ffmpeg; keep the PPM otherwise. Never fails the gate."""
+        if not shutil.which("ffmpeg"):
+            return
+        png = ppm.with_suffix(".png")
+        try:
+            done = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(ppm), str(png)],
+                                  stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+            if done.returncode == 0 and png.is_file():
+                ppm.unlink()
+            else:
+                png.unlink(missing_ok=True)
+        except (OSError, subprocess.SubprocessError) as error:
+            print(f"GUI Games screenshot kept as PPM: {error}", file=sys.stderr)
 
 
 def main():
@@ -508,5 +542,5 @@ if __name__ == "__main__":
     try:
         main()
     except Exception as failure:
-        print(f"GUI Games proof failed: {failure}", file=sys.stderr)
+        print(f"GUI Games proof failed: {one_line(failure)}", file=sys.stderr)
         sys.exit(1)

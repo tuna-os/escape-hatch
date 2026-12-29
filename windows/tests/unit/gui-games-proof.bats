@@ -165,3 +165,56 @@ setup() {
     ' adapter "$ROOT"
     [ "$status" -eq 0 ]
 }
+
+# Runs one gate phase against a stub proof that writes $2 to stderr and exits 1.
+run_failing_gate() {
+    run bash -c '
+        set -euo pipefail
+        source "$1/tests/e2e/lib/gui-games.sh"
+        ARTIFACT_DIR="$BATS_TEST_TMPDIR/artifacts"; mkdir -p "$ARTIFACT_DIR"
+        SCRIPT_DIR="$BATS_TEST_TMPDIR/e2e"; mkdir -p "$SCRIPT_DIR"
+        printf "import sys\nsys.stderr.write(%s)\nsys.exit(1)\n" "$3" > "$SCRIPT_DIR/gui-games-proof.py"
+        DOCKER=docker; CONTAINER_NAME=c; RUN_ID=R1
+        migration_password() { echo s3cret-pw; }
+        step() { :; }; product_pass() { :; }; product_fail() { printf "product_fail<%s>\n" "$*"; }
+        rc=0; "$2" || rc=$?
+        exit "$rc"
+    ' adapter "$ROOT" "$1" "$2"
+}
+
+@test "a failed GUI Games phase reports the proof's last reason and keeps its stderr" {
+    for phase in first second; do
+        run_failing_gate "gui_games_${phase}_boot" \
+            '"GUI Games proof failed: old\nGUI Games proof failed: the cause\ntrailing\n"'
+        [ "$status" -eq 1 ]
+        [[ "$output" == *"product_fail<GUI Games: "*"failed: GUI Games proof failed: the cause>"* ]]
+        [[ "$output" == *"trailing"* ]]
+        [[ "$output" != *"s3cret-pw"* ]]
+        grep -q "the cause" "$BATS_TEST_TMPDIR/artifacts/gui-games/${phase}-boot.stderr"
+    done
+}
+
+@test "a failed GUI Games phase without a proof line reports the last line, cut short, or none" {
+    run_failing_gate gui_games_first_boot '"Traceback\nboom\n\n"'
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"failed: boom>"* ]]
+    run_failing_gate gui_games_first_boot '""'
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"failed: no reason was recorded>"* ]]
+    run_failing_gate gui_games_second_boot '"x" * 4000 + "\n"'
+    [ "$status" -eq 1 ]
+    line=$(printf '%s\n' "$output" | grep '^product_fail')
+    [ "${#line}" -lt 1700 ]
+}
+
+@test "the small GUI Games evidence artifact is gated and carries the gui-games directory" {
+    run python3 - "$ROOT/../.github/workflows/windows-e2e-hosted.yml" <<'PY'
+import re, sys
+text = open(sys.argv[1]).read()
+step = re.search(r"- name: Upload the GUI Games evidence\n.*?(?=\n      - |\Z)", text, re.S).group(0)
+assert "if: always() && inputs.gui_games && steps.safe_logs.outcome == 'success'\n" in step
+assert "/tmp/evidence/*/gui-games/**\n" in step
+assert text.index("id: safe_logs") < text.index(step)
+PY
+    [ "$status" -eq 0 ]
+}

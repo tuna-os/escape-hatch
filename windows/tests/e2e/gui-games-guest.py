@@ -21,6 +21,8 @@ GO_NATIVE_BIN = "/var/usrlocal/bin/wootc-go-native"
 GAMES_STORE_REL = ".local/share/wootc/games"
 SIDELOAD_REL = ".config/wootc/heroic-sideload.json"
 BRIDGE_GAMES_REL = ".config/wootc/bridge-games.json"
+# AT-SPI names one button role "push button"; GTK 4 and newer at-spi2 can say "button".
+BUTTON_ROLES = ("push button", "button")
 
 
 def run(args, timeout=30):
@@ -399,7 +401,7 @@ class Accessibility:
                         continue
                     if role in ("frame", "window", "dialog", "alert") and flags["showing"] and name:
                         windows.append(name)
-                    elif role == "push button" and flags["visible"]:
+                    elif role in BUTTON_ROLES and flags["visible"]:
                         buttons.append({"name": name, "description": desc, **flags})
                     elif flags["showing"]:
                         text_content = ""
@@ -439,6 +441,7 @@ class Accessibility:
         return {"gui": gui, "polkit": polkit, "rejected": rejected[:16]}
 
     def click(self, target, role="push button"):
+        roles = BUTTON_ROLES if role in BUTTON_ROLES else (role,)
         uid, apps = self._desktop_apps()
         deadline = time.monotonic() + 15
         matches = []
@@ -461,7 +464,7 @@ class Accessibility:
                     flags = self._flags(node)
                 except RuntimeError:
                     continue
-                if n_role == role and flags["visible"]:
+                if n_role in roles and flags["visible"]:
                     seen_buttons.append({"name": name, **flags})
                     if name == target and flags["enabled"] and flags["sensitive"]:
                         matches.append((node, flags))
