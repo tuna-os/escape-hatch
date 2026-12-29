@@ -2,9 +2,12 @@
 
 import configparser
 import os
+import socket
 import subprocess
 import tempfile
 import textwrap
+import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -45,6 +48,65 @@ class HarnessRegressions(unittest.TestCase):
                     capture_output=True,
                 )
                 self.assertEqual(Path(directory, "e2e-migrate.rc").read_text(), f"MIGRATE_RC={expected}\n")
+
+    def boot_state(self, grubenv):
+        # The real boot_state_snapshot (#167), with ssh replaced by a local
+        # shell and the guest's tools by stubs that read the given GRUB env.
+        start = HARNESS.index("boot_state_snapshot() {")
+        function = HARNESS[start : HARNESS.index("\n}\n", start) + 3]
+        stubs = """
+ostree() { :; }; lsblk() { :; }; efibootmgr() { :; }; find() { :; }
+grub2-editenv() { cat "$GRUBENV"; }
+sha256sum() { case "$1" in */grubenv) command sha256sum "$GRUBENV" ;; esac; }
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            env_file = Path(directory, "grubenv")
+            env_file.write_text(grubenv)
+            result = subprocess.run(
+                ["bash", "-c", 'SSH_OPTS=\nssh() { { echo "$STUBS"; cat; } | bash; }\n' + function + "boot_state_snapshot"],
+                env={**os.environ, "STUBS": stubs, "GRUBENV": str(env_file)},
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+        return result.stdout
+
+    def test_grub_marking_the_boot_good_is_not_a_boot_state_change(self):
+        # Run 52440730114, B7: only grubenv differed after a refusal that took
+        # two minutes. A user session's grub-boot-success.timer writes it.
+        before = self.boot_state("saved_entry=ostree-1\nboot_success=0\nboot_indeterminate=1\n")
+        self.assertEqual(self.boot_state("saved_entry=ostree-1\nboot_success=1\n"), before)
+        for changed in ("saved_entry=other\n", "saved_entry=ostree-1\nnext_entry=other\n"):
+            with self.subTest(changed):
+                self.assertNotEqual(self.boot_state(changed), before)
+
+    def test_a_busy_guest_that_is_slow_to_greet_is_not_a_lost_guest(self):
+        # Run 52440730114, E4: the first command after the second migration
+        # gave up after 2 s without an SSH banner. The real SSH options, against
+        # a server that sends its banner after 5 s.
+        (options,) = [line for line in HARNESS.splitlines() if line.startswith("SSH_OPTS=")]
+        with socket.create_server(("127.0.0.1", 0)) as server:
+
+            def greet_late():
+                connection, _ = server.accept()
+                with connection:
+                    time.sleep(5)
+                    try:
+                        connection.sendall(b"SSH-2.0-late\r\n")
+                    except OSError:
+                        pass
+
+            thread = threading.Thread(target=greet_late)
+            thread.start()
+            result = subprocess.run(
+                ["bash", "-c", f"SSH_PORT={server.getsockname()[1]}\n{options}\nssh $SSH_OPTS -o BatchMode=yes root@127.0.0.1 true"],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=60,
+            )
+            thread.join()
+        self.assertNotIn("timed out", result.stderr)
 
     def test_a_tool_that_reads_stdin_cannot_end_the_health_check(self):
         # The real assert_system_healthy, with ssh replaced by a local shell

@@ -2047,8 +2047,10 @@ else
     MAX_ATTEMPTS=60
 fi
 ATTEMPT=1
-SSH_OPTS="-i ./test_key -p $SSH_PORT -o ConnectTimeout=2 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
-SCP_OPTS="-i ./test_key -P $SSH_PORT -o ConnectTimeout=2 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
+# ConnectTimeout also bounds the wait for sshd's banner, and a guest that is
+# busy after a migration can take more than a few seconds to send it.
+SSH_OPTS="-i ./test_key -p $SSH_PORT -o ConnectTimeout=20 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
+SCP_OPTS="-i ./test_key -P $SSH_PORT -o ConnectTimeout=20 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
 
 # A reachable SSH socket after `reboot` does not prove that a reboot happened:
 # systemctl can refuse or a reconnect can land on the old boot.  Every reboot
@@ -2138,13 +2140,15 @@ ANAMOUNTS
 # #167: everything a refused migration must leave as it was, printed in a
 # stable order so that two captures compare with diff: the OSTree
 # deployments, the BLS entries, the GRUB environment, every file on the ESP,
-# the NVRAM boot entries and the composefs state.
+# the NVRAM boot entries and the composefs state. The GRUB environment leaves
+# out boot_success and boot_indeterminate: the guest writes them by itself
+# (grub-boot-success.timer, and grub.cfg on each boot).
 boot_state_snapshot() {
     ssh $SSH_OPTS root@localhost bash <<'BOOTSTATE'
 set -u
 echo "## ostree"; ostree admin status 2>&1
 echo "## bls"; sha256sum /boot/loader/entries/*.conf 2>/dev/null
-echo "## grubenv"; sha256sum /boot/grub2/grubenv 2>/dev/null
+echo "## grubenv"; grub2-editenv /boot/grub2/grubenv list 2>&1 | grep -Ev '^boot_(success|indeterminate)=' | sort
 echo "## esp"
 esp=$(lsblk -lnpo NAME,PARTTYPE | awk 'tolower($2)=="c12a7328-f81f-11d2-ba4b-00a0c93ec93b" {print $1; exit}')
 if [ -n "$esp" ]; then
