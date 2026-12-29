@@ -781,11 +781,12 @@ E2E_ALLOWED_MISLABELED="{allowed}"
                     [f"  label of {self.HASHES}: {expected}"],
                 )
 
-    def test_albacore_xfce_to_gnome_allows_only_the_hashes_file_in_etc(self):
-        # #531: the unmigrated image has the wrong label on this one file.
+    def test_albacore_xfce_to_gnome_allows_no_path_in_etc(self):
+        # #531 allowed the hashes file. The relabel fix is on albacore:gnome
+        # (tunaOS#6361), so only /var/home is allowed now.
         allowed = albacore_xfce_to_gnome("allowed_mislabeled")
         for path, expected_rc in [
-            (self.HASHES, 0),
+            (self.HASHES, 1),
             ("/var/home/user/x", 0),
             ("/etc/foomatic/hashes.d/other", 1),
             (self.HASHES + ".bak", 1),
