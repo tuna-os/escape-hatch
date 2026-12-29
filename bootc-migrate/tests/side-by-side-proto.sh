@@ -91,7 +91,7 @@ sbs_shrink_fs() {
 sbs_shrink_mapping() {
     step "shrink the old LUKS mapping to ${SBS_MAPPING_SECTORS} sectors"
     sbs_open_old
-    run cryptsetup resize --size "$SBS_MAPPING_SECTORS" "$MAPPER_OLD"
+    printf '%s' "$PASSPHRASE" | run cryptsetup resize --key-file - --size "$SBS_MAPPING_SECTORS" "$MAPPER_OLD"
     sbs_close_old
 }
 

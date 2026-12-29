@@ -1465,7 +1465,7 @@ class SideBySidePrototype(unittest.TestCase):
         commands = [line[2:] for line in result.stdout.splitlines() if line.startswith("+ ")]
         order = [
             "resize2fs /dev/mapper/old 100M",
-            "cryptsetup resize --size 204800 old",
+            "cryptsetup resize --key-file - --size 204800 old",
             "sfdisk --no-reread -N 3 /dev/loop9",
             "sfdisk --no-reread --append /dev/loop9",
             "mkfs.btrfs -f /dev/mapper/new",
@@ -1641,6 +1641,25 @@ sbs_ssh_image base:latest out:latest
             self.assertIn("sshd-keygen@", containerfile)
             for key in ("rsa", "ecdsa", "ed25519"):
                 self.assertIn(key, containerfile)
+
+    def test_sbs_shrink_mapping_feeds_passphrase_on_stdin_with_key_file_dash(self):
+        with tempfile.TemporaryDirectory() as directory:
+            args_log = Path(directory) / "args.log"
+            stdin_log = Path(directory) / "stdin.log"
+            body = f"""
+MAPPER_OLD=old SBS_MAPPING_SECTORS=204800 PASSPHRASE=secret-pass
+sbs_open_old() {{ :; }}
+sbs_close_old() {{ :; }}
+cryptsetup() {{
+    printf '%s\\n' "$*" > "{args_log}"
+    cat > "{stdin_log}"
+}}
+sbs_shrink_mapping </dev/null
+"""
+            result = self.bash(body)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(args_log.read_text().strip(), "resize --key-file - --size 204800 old")
+            self.assertEqual(stdin_log.read_text(), "secret-pass")
 
 
 if __name__ == "__main__":
