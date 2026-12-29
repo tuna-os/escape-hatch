@@ -28,18 +28,69 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
 
 ### Scope
 
-`bootc-migrate` is the stable OSTree → ComposeFS migrator, covered by the
-gating E2E matrix. `bootc-rebase` is packaged for testing and remains
-experimental. [`ROADMAP.md`](ROADMAP.md) lists its unvalidated paths under
-"Unvalidated paths".
+- **Stable:** `bootc-migrate`, the OSTree → ComposeFS migrator, for the moves
+  that the gating E2E cells cover: `bluefin:stable`, `bluefin:latest`,
+  `bluefin:lts` and `bluefin-dx:stable` to `dakota:stable`. These cells run in
+  virtual machines, on the disk layouts and firmware that
+  [`e2e-scenarios.yml`](.github/e2e-scenarios.yml) lists.
+- **Unproven in `bootc-migrate`:** the NVIDIA images
+  (`bluefin-nvidia-open` and `bluefin-dx-nvidia-open` to `dakota-nvidia`),
+  `bluefin:gts`, a move to another distribution family (openSUSE, Debian,
+  Ubuntu, Arch), a Utah source, `--bootloader grub2`, and every other source
+  and target pair. No gating cell covers them.
+- **Experimental:** `bootc-rebase`, which this release archive ships for the
+  first time.
+- [`ROADMAP.md`](ROADMAP.md) lists the unvalidated paths of both binaries
+  under "Unvalidated paths".
 
 ### Fixed (#438)
 
 - Phase 5 dry runs now exit before mounting the ESP or target image, including
   first migrations with no existing boot entries.
 
+### Fixed (NVIDIA initrd rebuild, #167 A6/A7)
+- The Phase 5 initrd rebuild no longer puts the source's GPU `force_drivers`
+  (i915, amdgpu, nvidia) into the target's initrd. This is the likely cause of
+  the failed NVIDIA runs, not a proven one.
+- A failed rebuild now names dracut's own error first.
+- The move from an NVIDIA Bluefin image to Dakota NVIDIA is still unproven.
+
+### Fixed (image references)
+- A reference with both a tag and a digest (`repo:tag@sha256:…`) no longer
+  keeps the tag in the repository name.
+
+### Fixed (copying `/var`)
+- The copy keeps the btrfs no-copy-on-write flag. A swapfile arrived as a
+  copy-on-write file, and swap failed to start.
+
+### Fixed (`/etc` and accounts)
+- A link in `/etc` that reaches its file through further links is checked in
+  the new system, not on the running host. A move from Bluefin to Ubuntu
+  removed 121 certificate links and `vtrgb`.
+- A move to another family leaves out an account or group of the target image
+  that has the id of one of your own. Ubuntu's `ubuntu` user took the id of
+  the first Bluefin user.
+
+### Fixed (boot entry cleanup)
+- `boot-entries` no longer refuses to clean up dead entries with "ESP
+  evidence implausible" because of firmware's own entries, such as the EFI
+  shell, or on a computer that started from the firmware's fallback path.
+
 ### Security
 
+- The copy of the live `/var`, which runs as root, reaches each file through
+  an open folder and follows no link. Before, a user who owned a folder on the
+  way could swap a file or a link in during the copy, and make root read or
+  write outside it.
+- `de-migrate` keeps the desktop settings it moves inside the user's home. A
+  link in the home could make root move files of the system or of another
+  user.
+- Every layer and manifest asked for by digest is checked against that digest.
+- A remote registry is reached over HTTPS only, with no retry over plain HTTP.
+- A crafted file name in a target image can no longer pass as an option to
+  `tar` and run a command as root while the image is scanned.
+- The ESP is mounted in a folder under `/run` that only root can open, not at
+  a fixed path in `/var/tmp`.
 - The target image's keyless cosign signature is checked in Phase 2, before
   anything is imported. The migration refuses an unsigned image, or one signed
   by anyone but the tuna-os build workflow. Set `BOOTC_MIGRATE_ALLOW_UNSIGNED=1`
@@ -332,6 +383,19 @@ experimental. [`ROADMAP.md`](ROADMAP.md) lists its unvalidated paths under
   filesystem layout with LUKS/LVM, boot mode, Secure Boot, and SELinux — what
   the `package → ostree` migration will see, independent of the target image
   `scan` also probes. `--json` nests it under `host`.
+- A first-boot repair on the new system restores the owners of home folders
+  and fixes other known damage before any user logs in (#309). A check then
+  runs once, and `status` shows its result, the route taken and whether
+  `commit` is available.
+- Each preflight report is saved under `/var/log/bootc-migrate/`, and
+  `bootc-rebase` keeps a log in `/var/log/bootc-rebase.log`.
+- composefs → ostree on a host whose `/boot` is on its encrypted root puts the
+  new kernel on the ESP with a systemd-boot entry (#305). Unproven.
+- The package → OSTree route carries `/home` and selected `/var` data, and
+  `status` and `commit` work on it. `commit` removes the previous package
+  system. This route is experimental.
+- The TUI reads its image list from a feed that CI updates.
+- The application catalog can match macOS bundle IDs.
 - Releases include a static `aarch64-unknown-linux-musl` archive so
   `bootc-rebase` runs directly on postmarketOS-family ARM64 hosts (#461).
 - The TUI catalog lists Utah as "Utah (pre-alpha)" with
@@ -427,7 +491,7 @@ experimental. [`ROADMAP.md`](ROADMAP.md) lists its unvalidated paths under
   It keeps target conflicts as `.rebase-new` files. It merges identity
   databases with target records first, then adds human accounts and resolves
   numeric collisions. It rewrites `fstab` for the bootc `/var/home` layout.
-  The `PackageInstall` engine in #373 will call this code.
+  The `PackageInstall` engine calls this code.
 - Package host readiness report (#372): `bootc-rebase --dry-run` on a
   package-managed system checks boot mode, root filesystem, LUKS and LVM,
   the btrfs subvolume layout, `/boot` and `/home`, free space against the
@@ -455,7 +519,7 @@ experimental. [`ROADMAP.md`](ROADMAP.md) lists its unvalidated paths under
   and ostree from a package host (#371, part of #370).
 - The TUI now shows a read-only preview for package-managed hosts.
   It limits the target picker to OSTree images and runs the readiness and hardware reports.
-  Live `PackageInstall` waits for #373. Guidance, evidence rows, and the roadmap entry define the #381 boundary.
+  The TUI does not start a live `PackageInstall`. Guidance, evidence rows, and the roadmap entry define the #381 boundary.
 - Hardware and firmware check before every migration, on every route of
   `bootc-rebase` and in `bootc-migrate`, and in `bootc-rebase scan`. It
   compares today's devices and out-of-tree drivers (NVIDIA, VirtualBox, ZFS) with
