@@ -401,6 +401,35 @@ The floor prevents unintended drops in test coverage. Run `just coverage` locall
 E2E workflows write failure summaries to `$GITHUB_STEP_SUMMARY`.
 The summary contains the last phase banner, failed assertions, and log tails.
 
+### E2E runs of 2026-12-28 and 2026-12-29 (#899)
+
+All three runs were on `main`. This record is not complete. It comes from
+issue #899, its triage comment and #902, not from a new read of the job logs.
+The dates of runs 52368262120 and 52412698486 follow the order in which the
+triage comment lists them.
+
+| Run | Start (UTC) | Result |
+|---|---|---|
+| 52368262120 | 12-28 19:25, schedule | cancelled: a gating cell reached its 90-minute job timeout |
+| 52412698486 | 12-28 23:57, dispatch | cancelled: the 03:24 dispatch replaced it. Both are in one `cancel-in-progress` concurrency group, so this is expected |
+| 52440730114 | 12-29 03:24, dispatch | failed |
+
+| Cell | Seen in | Kind | Gating | Cause |
+|---|---|---|---|---|
+| `bluefin -> dakota, then a second run changes nothing (#167 E4)` | 52440730114 | harness flake | yes | The second run passed. The next SSH command ran out of its 2 s `ConnectTimeout`. Fixed in #902 |
+| `bluefin on a full disk refuses (#167 B7)` | 52440730114 | harness flake | no | Only the `grubenv` hash differed. Fixed in #902. The writer of `grubenv` is unproven |
+| the gating cell that timed out, name not recorded | 52368262120 | runner/timeout | yes | unproven |
+| `bluefin -> openSUSE Tumbleweed` (the record does not say which route) | all three | not classified | no, both routes | not read |
+| `dakota -> fedora-bootc (composefs -> ostree, OstreeInstall)` | all three | not classified | no | not read |
+| the `dakota -> fedora-bootc` boot transaction recovery cases | not recorded | not classified | no | not read |
+| `dakota -> utah` (the record does not say which route) | not recorded | not classified | no, both routes | not read |
+| `tunaOS albacore gnome -> niri` | not recorded | not classified | no | not read |
+| `tunaOS marlin gnome -> utah` (the record does not say which route) | not recorded | not classified | no, both routes | not read |
+
+A cell that is "not classified" can be a product bug. `allow_failure` only
+keeps it from gating. The B7 and E4 fixes are unproven until those cells run
+green with KVM.
+
 ## Upstream drift canary
 
 `.github/workflows/bootc-migrate-upstream-drift-canary.yml` (monorepo root) runs twice a week and on dispatch.
