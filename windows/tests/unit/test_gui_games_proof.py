@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Exercise the GUI Games Case A acceptance gate with observable failures."""
 import importlib.util
-import json
 import os
 from pathlib import Path
 import re

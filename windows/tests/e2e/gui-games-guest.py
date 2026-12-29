@@ -607,7 +607,7 @@ def heroic_sandbox(game_dir, prefix_dir, save_rel, marker_rel, marker_text):
         'printf "MARKER_WRITE=%s\\n" "$(cat "$2/$4")"'
     )
     return run_result(user_command([
-        "flatpak", "run", f"--command=/bin/sh", HEROIC_APP, "-c", script, "sh",
+        "flatpak", "run", "--command=/bin/sh", HEROIC_APP, "-c", script, "sh",
         str(g_real), str(p_real), save_rel, marker_rel, marker_text
     ]), timeout=120)
 
