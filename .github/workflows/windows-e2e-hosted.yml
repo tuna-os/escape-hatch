@@ -1342,6 +1342,7 @@ jobs:
           name: msix-results-${{ inputs.case_name || 'run' }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             /tmp/evidence/*/msix-checklist.txt
+            /tmp/evidence/*/msix-checklist-reasons.txt
             /tmp/evidence/*/results.jsonl
             /tmp/evidence/*/msix-usb-evidence.txt
             /tmp/evidence/msix-package-version.txt
