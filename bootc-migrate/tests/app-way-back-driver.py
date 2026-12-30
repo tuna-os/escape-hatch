@@ -73,13 +73,22 @@ def settled():
     return lambda: time.monotonic() > end
 
 
-def dialog_drawn(win):
-    """Waits that end when the window's picture shows its open dialog. With no
-    browser on the display, opening one alone does not draw it (run
-    52783029080: the picture was the page behind it)."""
-    yield settled()
-    win.queue_draw()
-    yield settled()
+def dialog_shot(win, out: str, name: str):
+    """Capture the window with its open dialog as `name`. With no browser on
+    the display, a frame can be seconds late (run 52783029080: the picture was
+    the page behind the dialog), so wait until it differs from app-choose.png."""
+    path = os.path.join(out, name)
+    with open(os.path.join(out, "app-choose.png"), "rb") as page:
+        behind = page.read()
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        win.queue_draw()
+        yield settled()
+        capture(win, path)
+        with open(path, "rb") as picture:
+            if picture.read() != behind:
+                return
+    print(f"{name} does not show the dialog", flush=True)
 
 
 def move(app, out: str, result: dict):
@@ -165,8 +174,7 @@ def scenario(app, action: str, out: str, result: dict):
         # the old system may not see the files of this one.
         migrate.go_back_row.emit("activated")
         yield lambda: getattr(migrate, "go_back_dialog", None) is not None
-        yield from dialog_drawn(win)
-        capture(win, os.path.join(out, "app-go-back-dialog.png"))
+        yield from dialog_shot(win, out, "app-go-back-dialog.png")
         migrate.go_back_dialog.force_close()
         yield settled()
         if flow.going_back:
@@ -193,11 +201,10 @@ def scenario(app, action: str, out: str, result: dict):
     if action == "remove":
         migrate.remove_row.emit("activated")
         yield lambda: getattr(migrate, "remove_dialog", None) is not None
-        yield from dialog_drawn(win)
-        capture(win, os.path.join(out, "app-remove-dialog.png"))
+        yield from dialog_shot(win, out, "app-remove-dialog.png")
         migrate.remove_dialog.emit("response", "remove")
         migrate.remove_dialog.force_close()
-        yield lambda: flow.removing
+        yield lambda: flow.removing or notices
         yield lambda: not flow.removing
         capture(win, os.path.join(out, "app-after-remove.png"))
         if flow.way_back_to is None and not migrate.go_back_group.get_visible():
