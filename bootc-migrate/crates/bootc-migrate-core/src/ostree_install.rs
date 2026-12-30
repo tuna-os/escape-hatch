@@ -50,6 +50,7 @@ use std::process::Command;
 
 use crate::cross_family;
 use crate::hardware;
+use crate::image_signature::VerifiedTarget;
 use crate::mergetc::{self, IdentityMergePolicy, MergePolicy};
 use crate::migration::rollback;
 use crate::migration::{MountGuard, PodmanImageMount, acquire_lock, find_esp_or_mount};
@@ -309,6 +310,7 @@ fn install_command_for_root(
     let mut argv: Vec<String> = vec![
         "podman".into(),
         "run".into(),
+        NEVER_PULL.into(),
         "--rm".into(),
         "--privileged".into(),
         "--pid=host".into(),
@@ -364,6 +366,7 @@ fn seed_var_command_for(target_image: &str, stateroot_var: &str) -> Vec<String> 
     vec![
         "podman".into(),
         "run".into(),
+        NEVER_PULL.into(),
         "--rm".into(),
         "--privileged".into(),
         "--security-opt".into(),
@@ -1348,9 +1351,22 @@ impl PackageInstallConfig<'_> {
 
 impl InstallConfig<'_> {
     /// Run the shared alongside-install route.
-    #[allow(clippy::too_many_lines)]
     fn run(&self) -> Result<()> {
         validate_target_image(self.target_image)?;
+        // The checked build gets this name in podman's store, which has no
+        // transport prefix.
+        let config = Self {
+            target_image: self
+                .target_image
+                .strip_prefix("docker://")
+                .unwrap_or(self.target_image),
+            ..*self
+        };
+        config.run_checked_target()
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn run_checked_target(&self) -> Result<()> {
         if self.dry_run {
             println!("*** DRY RUN MODE — no changes will be made ***");
         }
@@ -1398,6 +1414,9 @@ impl InstallConfig<'_> {
             );
         }
         refuse_existing_deploy(self.source, self.force)?;
+
+        // Before any change, and in a dry run too: who signed the image?
+        let target = crate::image_signature::verify_target(self.target_image)?;
 
         // One registry scan serves the lineage gate and the capability
         // checks below — previously each scanned the target again, which
@@ -1549,7 +1568,7 @@ impl InstallConfig<'_> {
         }
 
         if self.dry_run {
-            println!("[DRY RUN] Would pull {} with podman.", self.target_image);
+            println!("[DRY RUN] Would pull {} with podman.", target.pinned);
             match self.source {
                 InstallSource::Composefs => println!(
                     "[DRY RUN] Would snapshot composefs ESP artifacts from {esp} to \
@@ -1614,7 +1633,7 @@ impl InstallConfig<'_> {
         let carry_root_containers =
             self.source == InstallSource::Package && root_store_has_images();
         println!("[pull] streaming `podman pull` progress below…");
-        pull_target(self.target_image)?;
+        pull_target(&target)?;
 
         // ---- Source boot snapshot ----
         let snapshot_kind = if self.source == InstallSource::Package {
@@ -2282,6 +2301,7 @@ fn target_efibootmgr_prefix(target_image: &str) -> Vec<String> {
     [
         "podman",
         "run",
+        NEVER_PULL,
         "--rm",
         "--privileged",
         "--security-opt",
@@ -2511,6 +2531,7 @@ fn relabel_command_for_root(
             vec![
                 "podman".to_string(),
                 "run".into(),
+                NEVER_PULL.into(),
                 "--rm".into(),
                 "--privileged".into(),
                 "--security-opt".into(),
@@ -2802,10 +2823,31 @@ fn which(tool: &str) -> Option<PathBuf> {
     })
 }
 
-/// `podman pull` the target. A registry that refuses the ranged blob reads
+/// `podman pull` the checked build of `target` and give it the name that the
+/// person used. The later steps run the image and `bootc install` records it
+/// by that name, so the new system follows the tag, and what they find under
+/// the tag is the checked build. They never pull ([`NEVER_PULL`]).
+pub(crate) fn pull_target(target: &VerifiedTarget) -> Result<()> {
+    // A digest has no tag to give, and names the checked bytes by itself.
+    if target.follow.contains('@') || target.pinned == target.follow {
+        return podman_pull(&target.follow);
+    }
+    podman_pull(&target.pinned)?;
+    run_checked(
+        Command::new("podman").args(["tag", &target.pinned, &target.follow]),
+        "podman tag",
+    )
+}
+
+/// For every `podman run` of the target image: use the local image that
+/// [`pull_target`] stored, and fail when it is gone. Podman's default would
+/// pull the tag again, and that build was never checked.
+const NEVER_PULL: &str = "--pull=never";
+
+/// `podman pull` an image. A registry that refuses the ranged blob reads
 /// of a zstd:chunked partial pull (ghcr.io answers `501 Unsupported client
 /// range`) fails the whole pull, so one retry turns partial pulls off.
-fn pull_target(target_image: &str) -> Result<()> {
+fn podman_pull(target_image: &str) -> Result<()> {
     let pull = |conf: Option<&Path>| {
         let mut cmd = Command::new("podman");
         // `podman pull` always contacts the registry; podman 4 (Ubuntu)
@@ -3760,7 +3802,10 @@ mod tests {
     fn efibootmgr_falls_back_to_the_target_image_when_the_host_has_none() {
         assert_eq!(efibootmgr_prefix("img", true), ["efibootmgr"]);
         let argv = efibootmgr_prefix("ghcr.io/projectbluefin/utah:testing", false);
-        assert_eq!(argv[..4], ["podman", "run", "--rm", "--privileged"]);
+        assert_eq!(
+            argv[..5],
+            ["podman", "run", NEVER_PULL, "--rm", "--privileged"]
+        );
         assert!(
             argv.join(" ").contains(
                 "-v /dev:/dev -v /sys:/sys ghcr.io/projectbluefin/utah:testing efibootmgr"
@@ -3933,7 +3978,7 @@ mod tests {
     fn register_entry_command_shape() {
         let argv = register_entry_command("quay.io/fedora/fedora-bootc:44", "/dev/vda", "2");
         let joined = argv.join(" ");
-        assert!(joined.starts_with("podman run --rm --privileged"));
+        assert!(joined.starts_with("podman run --pull=never --rm --privileged"));
         assert!(joined.contains("-v /dev:/dev -v /sys:/sys quay.io/fedora/fedora-bootc:44 efibootmgr --create --disk /dev/vda --part 2 --loader"));
         assert_eq!(argv[argv.len() - 1], "Linux Boot Manager");
         assert_eq!(argv[argv.len() - 3], "\\EFI\\systemd\\systemd-bootx64.efi");

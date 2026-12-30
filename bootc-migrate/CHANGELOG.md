@@ -24,6 +24,28 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
 
 ## [Unreleased]
 
+### Security
+
+- Every move now checks who signed the target image before it downloads the
+  system or changes anything (#940). Before, only the move from OSTree to
+  ComposeFS did. `bootc-rebase` moved to any image on its other four routes:
+  the switch between OSTree images, the switch between ComposeFS images, the
+  move back to OSTree, and the move from a package system.
+- The accepted signers come from the signed Bootables catalog, and images that
+  are signed with a key work too. Universal Blue images and other images of the
+  catalog no longer need the opt-out.
+- A keyless signature must also come from the repository and the branch that
+  the catalog names, as for USB sticks.
+- Every move installs the digest that was checked. The new system still follows
+  the tag.
+
+### Changed
+
+- **Upgrade note:** `BOOTC_MIGRATE_ALLOW_UNSIGNED=1` now applies to every
+  route. If you use `bootc-rebase` with an image that is not in the catalog,
+  such as your own, set it for that command, dry runs included.
+- A move needs to reach `tuna-os.github.io`, where the catalog is.
+
 ## [v0.7.0] — 2026-12-29
 
 ### Scope

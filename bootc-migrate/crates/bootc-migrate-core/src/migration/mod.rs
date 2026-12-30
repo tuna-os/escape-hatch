@@ -151,6 +151,12 @@ pub fn run_migration(
         }
     }
 
+    // Check who signed the image before the first change. Everything below
+    // installs the digest that this returns; `target_image` stays the
+    // reference that the new system follows for its updates.
+    let target = crate::image_signature::verify_target(target_image)?;
+    let target_image = target.follow.as_str();
+
     // Hold the mutation guards for the whole run; a dry run holds none.
     let _lifecycle = MigrationLifecycle::acquire(dry_run)?;
 
@@ -196,7 +202,7 @@ pub fn run_migration(
     let store = crate::composefs::TargetStore::new(target_image);
     #[cfg(not(feature = "composefs-native"))]
     let store = crate::composefs::BootcCliStore::default();
-    let pulled_image = phase2_pull_image(&store, target_image, dry_run)?;
+    let pulled_image = phase2_pull_image(&store, &target, dry_run)?;
 
     // ---- Phase 3: Create and seal EROFS image ----
     let (verity, sealed_config) =

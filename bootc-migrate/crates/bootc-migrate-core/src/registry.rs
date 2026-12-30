@@ -1066,8 +1066,8 @@ pub struct RawCosignSignature {
 }
 
 /// Fetch the classic cosign signatures stored beside `image_ref` for
-/// `manifest_digest`, under the tag `sha256-<hex>.sig`. An image without
-/// signatures is an error: the caller refuses what it cannot verify.
+/// `manifest_digest`, under the tag `sha256-<hex>.sig`. The list is empty
+/// when the registry has none; an error means that it could not be read.
 pub fn fetch_cosign_signatures(
     image_ref: &str,
     manifest_digest: &str,
@@ -1075,9 +1075,12 @@ pub fn fetch_cosign_signatures(
     let hex = sha256_digest_hex(manifest_digest)?;
     let (host, repo, _) = parse_image_ref(image_ref)?;
     let endpoint = RegistryEndpoint::resolve(&format!("{host}/{repo}:sha256-{hex}.sig"))?;
-    let manifest = endpoint
-        .fetch_manifest(&endpoint.reference)
-        .with_context(|| format!("no cosign signature found for {repo}@{manifest_digest}"))?;
+    let Some(manifest) = endpoint
+        .fetch_manifest_if_present(&endpoint.reference)
+        .with_context(|| format!("reading the signatures of {repo}@{manifest_digest}"))?
+    else {
+        return Ok(Vec::new());
+    };
     let layers = manifest
         .get("layers")
         .and_then(|v| v.as_array())
@@ -1124,14 +1127,18 @@ const MAX_SIGNATURE_REFERRERS: usize = 16;
 /// `sha256-<hex>`, an index of the referrers, because ghcr.io has no
 /// referrers API. Nothing is verified here except the blob digests. Bundles
 /// that are attestations (an SBOM, provenance) are returned too; the
-/// signature check tells them apart.
+/// signature check tells them apart. The list is empty when the registry has
+/// none; an error means that it could not be read.
 pub fn fetch_sigstore_bundles(image_ref: &str, manifest_digest: &str) -> Result<Vec<Vec<u8>>> {
     let hex = sha256_digest_hex(manifest_digest)?;
     let (host, repo, _) = parse_image_ref(image_ref)?;
     let endpoint = RegistryEndpoint::resolve(&format!("{host}/{repo}:sha256-{hex}"))?;
-    let index = endpoint
-        .fetch_manifest(&endpoint.reference)
-        .with_context(|| format!("no Sigstore bundle found for {repo}@{manifest_digest}"))?;
+    let Some(index) = endpoint
+        .fetch_manifest_if_present(&endpoint.reference)
+        .with_context(|| format!("reading the signature bundles of {repo}@{manifest_digest}"))?
+    else {
+        return Ok(Vec::new());
+    };
     let scratch = tempfile::tempdir_in(LAYER_SCRATCH_DIR)
         .or_else(|_| tempfile::tempdir())
         .context("failed to create a scratch directory for signatures")?;
@@ -1179,29 +1186,94 @@ fn bundle_layers(manifest: &serde_json::Value) -> Vec<&str> {
         .collect()
 }
 
-/// The digest of the manifest podman selects for `image_ref` on this
-/// architecture.
-#[cfg(test)]
-pub(crate) fn platform_manifest_digest(image_ref: &str) -> Result<String> {
+/// What an image reference names in its registry at one moment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImageDigests {
+    /// The manifest that the reference names: an index, or a single image.
+    pub top: String,
+    /// The image for this computer's architecture: an entry of the index, or
+    /// `top` again. The index holds this digest, so a signature of `top`
+    /// covers it.
+    pub platform: String,
+}
+
+/// Read once what `image_ref` names. The digests come from the bytes that the
+/// registry sent, never from a header.
+pub fn resolve_image_digests(image_ref: &str) -> Result<ImageDigests> {
     let endpoint = RegistryEndpoint::resolve(image_ref)?;
-    let body = endpoint.fetch_manifest_bytes(&endpoint.reference)?;
-    let manifest: serde_json::Value = serde_json::from_slice(&body)?;
-    if endpoint.is_manifest_index(&manifest) {
-        let arch = if cfg!(target_arch = "aarch64") {
-            "arm64"
-        } else {
-            "amd64"
-        };
-        return manifest["manifests"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|m| m["platform"]["architecture"] == arch)
-            .and_then(|m| m["digest"].as_str())
-            .map(str::to_string)
-            .ok_or_else(|| anyhow!("{image_ref} has no image for {arch}"));
+    let body = endpoint
+        .fetch_manifest_bytes(&endpoint.reference)
+        .with_context(|| format!("failed to fetch the manifest of {image_ref}"))?;
+    image_digests(&body, host_oci_arch()).with_context(|| format!("reading {image_ref}"))
+}
+
+/// This computer's architecture as an OCI index names it.
+fn host_oci_arch() -> &'static str {
+    match std::env::consts::ARCH {
+        "x86_64" => "amd64",
+        "aarch64" => "arm64",
+        other => other,
     }
-    Ok(format!("sha256:{}", sha256_hex(&body)))
+}
+
+/// [`ImageDigests`] of a manifest's bytes, for the architecture `arch`.
+fn image_digests(body: &[u8], arch: &str) -> Result<ImageDigests> {
+    let manifest: serde_json::Value =
+        serde_json::from_slice(body).context("failed to parse manifest JSON")?;
+    let top = format!("sha256:{}", sha256_hex(body));
+    if !is_manifest_index(&manifest) {
+        return Ok(ImageDigests {
+            platform: top.clone(),
+            top,
+        });
+    }
+    let platform = manifest["manifests"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|m| m["platform"]["architecture"] == arch)
+        .and_then(|m| m["digest"].as_str())
+        .ok_or_else(|| anyhow!("the index has no image for {arch}"))?;
+    sha256_digest_hex(platform)?;
+    Ok(ImageDigests {
+        platform: platform.to_string(),
+        top,
+    })
+}
+
+/// Download a small file over HTTPS. At most `max_bytes` are accepted. With
+/// `redirects` false, an answer that points elsewhere is an error.
+pub(crate) fn fetch_https_file(url: &str, max_bytes: usize, redirects: bool) -> Result<Vec<u8>> {
+    let mut command = registry_curl(false);
+    command.args(["-sS", "--fail", "--max-time", "120", "--max-filesize"]);
+    command.arg(max_bytes.to_string());
+    if redirects {
+        command.args(["--location", "--max-redirs", "5"]);
+    }
+    // Without --location a redirect ends as a success with its own body, so
+    // the status is written after the body and checked here.
+    let out = command
+        .args(["--write-out", "%{http_code}", "--url", url])
+        .output()
+        .with_context(|| format!("failed to invoke curl for {url}"))?;
+    if !out.status.success() {
+        bail!(
+            "failed to fetch {url}: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        );
+    }
+    let mut body = out.stdout;
+    let status = body.split_off(body.len().saturating_sub(3));
+    if status != b"200" {
+        bail!(
+            "failed to fetch {url}: HTTP {}",
+            String::from_utf8_lossy(&status)
+        );
+    }
+    if body.len() > max_bytes {
+        bail!("{url} is larger than {max_bytes} bytes");
+    }
+    Ok(body)
 }
 
 /// Resolved registry endpoint: base URL (scheme + host), repository, reference, and
@@ -1255,7 +1327,28 @@ impl RegistryEndpoint {
         serde_json::from_slice(&body).context("failed to parse manifest JSON")
     }
 
+    /// [`Self::fetch_manifest`], or `None` when the registry answers that it
+    /// has no such manifest. Every other failure is an error.
+    fn fetch_manifest_if_present(&self, reference: &str) -> Result<Option<serde_json::Value>> {
+        let Some(body) = self.request_manifest(reference)? else {
+            return Ok(None);
+        };
+        serde_json::from_slice(&body)
+            .map(Some)
+            .context("failed to parse manifest JSON")
+    }
+
     fn fetch_manifest_bytes(&self, reference: &str) -> Result<Vec<u8>> {
+        self.request_manifest(reference)?.ok_or_else(|| {
+            anyhow!(
+                "curl manifest fetch failed: the registry has no {}:{reference} (HTTP 404)",
+                self.repo
+            )
+        })
+    }
+
+    /// The bytes of a manifest, or `None` for HTTP 404.
+    fn request_manifest(&self, reference: &str) -> Result<Option<Vec<u8>>> {
         let url = format!("{}/v2/{}/manifests/{}", self.base_url, self.repo, reference);
         let mut args: Vec<String> = vec![
             "-sSL".into(),
@@ -1274,10 +1367,11 @@ impl RegistryEndpoint {
             .output()
             .context("failed to invoke curl for manifest fetch")?;
         if !out.status.success() {
-            return Err(anyhow!(
-                "curl manifest fetch failed: {}",
-                String::from_utf8_lossy(&out.stderr)
-            ));
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            if out.status.code() == Some(CURL_HTTP_ERROR) && is_not_found(&stderr) {
+                return Ok(None);
+            }
+            return Err(anyhow!("curl manifest fetch failed: {stderr}"));
         }
         // A digest reference (every index -> manifest hop, and any
         // `image@sha256:...` ref) is content-addressed: check the body
@@ -1286,14 +1380,11 @@ impl RegistryEndpoint {
             verify_sha256(reference, &sha256_hex(&out.stdout))
                 .with_context(|| format!("manifest {reference} failed integrity check"))?;
         }
-        Ok(out.stdout)
+        Ok(Some(out.stdout))
     }
 
     fn is_manifest_index(&self, m: &serde_json::Value) -> bool {
-        match m.get("mediaType").and_then(|v| v.as_str()) {
-            Some(mt) => mt.contains("manifest.list") || mt.contains("image.index"),
-            None => m.get("manifests").is_some(),
-        }
+        is_manifest_index(m)
     }
 
     /// Fetch one blob and verify it against `digest` before returning. The
@@ -1393,6 +1484,25 @@ impl RegistryEndpoint {
             .ok_or_else(|| anyhow!("manifest index entry has no digest"))?;
         self.fetch_manifest(digest)
     }
+}
+
+fn is_manifest_index(m: &serde_json::Value) -> bool {
+    match m.get("mediaType").and_then(|v| v.as_str()) {
+        Some(mt) => mt.contains("manifest.list") || mt.contains("image.index"),
+        None => m.get("manifests").is_some(),
+    }
+}
+
+/// curl's exit code for an HTTP error status under `--fail`.
+const CURL_HTTP_ERROR: i32 = 22;
+
+/// Whether curl's message for [`CURL_HTTP_ERROR`] is about a 404.
+fn is_not_found(stderr: &str) -> bool {
+    stderr
+        .trim_end()
+        .rsplit(' ')
+        .next()
+        .is_some_and(|status| status == "404")
 }
 
 /// The hex part of an OCI `sha256:<64 lowercase hex>` digest.
@@ -2199,6 +2309,49 @@ lrwxrwxrwx root/root         0 2026-09-01 00:00 etc/os-release -> ../usr/lib/os-
     fn unreachable_registry_message_is_explicit_when_nothing_was_tried() {
         let msg = unreachable_registry_message("example.test", &[]);
         assert!(msg.contains("no scheme was attempted"), "{msg}");
+    }
+
+    #[test]
+    fn only_a_404_means_that_a_manifest_is_absent() {
+        for (stderr, want) in [
+            ("curl: (22) The requested URL returned error: 404\n", true),
+            ("curl: (22) The requested URL returned error: 403\n", false),
+            ("curl: (22) The requested URL returned error: 500", false),
+            ("", false),
+        ] {
+            assert_eq!(is_not_found(stderr), want, "{stderr:?}");
+        }
+    }
+
+    #[test]
+    fn image_digests_pick_the_entry_of_this_architecture() {
+        let hex = |c: char| format!("sha256:{}", c.to_string().repeat(64));
+        let single = br#"{"mediaType":"application/vnd.oci.image.manifest.v1+json"}"#;
+        let own = format!("sha256:{}", sha256_hex(single));
+        assert_eq!(
+            image_digests(single, "amd64").unwrap(),
+            ImageDigests {
+                top: own.clone(),
+                platform: own
+            }
+        );
+        let index = |digest: &str| {
+            serde_json::json!({
+                "mediaType": "application/vnd.oci.image.index.v1+json",
+                "manifests": [
+                    {"digest": hex('a'), "platform": {"architecture": "arm64"}},
+                    {"digest": digest, "platform": {"architecture": "amd64"}},
+                ],
+            })
+            .to_string()
+            .into_bytes()
+        };
+        let body = index(&hex('b'));
+        let got = image_digests(&body, "amd64").unwrap();
+        assert_eq!(got.platform, hex('b'));
+        assert_eq!(got.top, format!("sha256:{}", sha256_hex(&body)));
+        assert!(image_digests(&body, "riscv64").is_err());
+        assert!(image_digests(&index("sha256:short"), "amd64").is_err());
     }
 
     #[test]
