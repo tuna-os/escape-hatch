@@ -182,11 +182,17 @@ sbs_cleanup() {
 
 # A Containerfile that makes the image answer SSH on port 22 as root, the way
 # the other E2E cells do (their comments say why a socket-activated sshd).
+# The host keys are made here, because a fresh install has none to carry over
+# and `sshd -i` fails without them. The journal goes to the serial console, so
+# the log of a failed boot shows what sshd and its units said.
 sbs_ssh_image() {
     podman build -q -t "$2" --build-arg "IMAGE=$1" -f - . >/dev/null <<'CONTAINERFILE'
 ARG IMAGE
 FROM ${IMAGE}
-RUN mkdir -p /etc/ssh /etc/systemd/system/sockets.target.wants /etc/systemd/system/sshd-keygen.target.wants && \
+RUN mkdir -p /etc/ssh /etc/systemd/system/sockets.target.wants /etc/systemd/system/sshd-keygen.target.wants /etc/systemd/journald.conf.d && \
+    ssh-keygen -A && \
+    printf '%s\n' '[Journal]' 'ForwardToConsole=yes' 'TTYPath=/dev/ttyS0' 'MaxLevelConsole=info' \
+        > /etc/systemd/journald.conf.d/90-e2e-console.conf && \
     printf '%s\n' 'PermitRootLogin yes' 'PasswordAuthentication no' >> /etc/ssh/sshd_config && \
     (systemctl disable firewalld ufw SuSEfirewall2 2>/dev/null || true) && \
     for key in rsa ecdsa ed25519; do \
@@ -305,6 +311,9 @@ sbs_boot() {
     mkfifo "$FIFO"
     exec 9<>"$FIFO"
     : >"$log"
+    # A forwarded journal line can repeat the prompt after the unlock. The extra
+    # input then reaches the serial login prompt as a user name that fails,
+    # which does not touch the SSH check.
     (
         injected=0
         while sleep 2; do
@@ -348,9 +357,9 @@ sbs_boot() {
         echo "SSH answer: ${answer:-<none>}"
         echo "--- last ssh error ---"
         echo "$ssh_error"
-        echo "--- last 80 lines of $log ---"
+        echo "--- last 200 lines of $log ---"
         # Without the escape sequences, which would clear or recolour the job log.
-        tail -n 80 "$log" | sed 's/\x1b\[[0-9;?]*[a-zA-Z]//g; s/\r//g'
+        tail -n 200 "$log" | sed 's/\x1b\[[0-9;?]*[a-zA-Z]//g; s/\r//g'
         return 1
     fi
     echo "OK: the $label system answered as ID=$want_id on $want_fs"

@@ -1824,6 +1824,17 @@ sbs_ssh_image base:latest out:latest
             for key in ("rsa", "ecdsa", "ed25519"):
                 self.assertIn(key, containerfile)
 
+    def test_sbs_ssh_image_makes_host_keys_and_forwards_the_journal_to_serial(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cf = Path(directory) / "Containerfile"
+            result = self.bash(f'podman() {{ cat > "{cf}"; }}\nsbs_ssh_image base:latest out:latest')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            containerfile = cf.read_text()
+        self.assertIn("ssh-keygen -A", containerfile)
+        self.assertIn("/etc/systemd/journald.conf.d/90-e2e-console.conf", containerfile)
+        for setting in ("[Journal]", "ForwardToConsole=yes", "TTYPath=/dev/ttyS0", "MaxLevelConsole=info"):
+            self.assertIn(f"'{setting}'", containerfile)
+
     def test_a_failed_boot_check_prints_the_ssh_answer_and_the_end_of_the_serial_log(self):
         with tempfile.TemporaryDirectory() as directory:
             Path(directory, "vars.fd").write_text("")
@@ -1833,7 +1844,7 @@ OVMF_CODE=code.fd OVMF_VARS_TEMPLATE=vars.fd SSH_PORT=2222 PASSPHRASE=p
 seq() {{ echo 1; }}
 sleep() {{ command sleep 0.05; }}
 ssh() {{ echo "ssh: banner exchange timed out" >&2; return 255; }}
-qemu-system-x86_64() {{ printf '\\033[0;32mserial line %s\\033[0m\\n' {{1..200}}; }}
+qemu-system-x86_64() {{ printf '\\033[0;32mserial line %s\\033[0m\\n' {{1..300}}; }}
 sbs_boot new bluefin-dakota btrfs
 """
             result = self.bash(body)
@@ -1841,10 +1852,10 @@ sbs_boot new bluefin-dakota btrfs
         output = result.stdout.splitlines()
         self.assertIn("SSH answer: <none>", output)
         self.assertIn("ssh: banner exchange timed out", output)
-        # The last 80 lines only, without the colour codes.
-        self.assertIn("serial line 200", output)
-        self.assertIn("serial line 121", output)
-        self.assertNotIn("serial line 120", output)
+        # The last 200 lines only, without the colour codes.
+        self.assertIn("serial line 300", output)
+        self.assertIn("serial line 101", output)
+        self.assertNotIn("serial line 100", output)
 
     def test_the_install_lists_the_new_esp_before_unmounting_it(self):
         body = (

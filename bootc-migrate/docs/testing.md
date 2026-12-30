@@ -165,7 +165,9 @@ attribute NoBlockIOProtocol on the old ESP, and the attribute is cleared after. 
 touched. Status: **unproven**. In run 52684005435 the move finished and the old
 system booted before and after it. The new system reached a login prompt and
 never answered SSH; the cause is not known. A failed boot check prints the SSH
-answer, the last `ssh` error and the end of the serial log. A power loss inside a step, the setup environment
+answer, the last `ssh` error and the end of the serial log. The test images now
+make their SSH host keys at build time and send the journal to the serial
+console; neither change has run in a VM. A power loss inside a step, the setup environment
 and a devicetree machine are not covered; `docs/side-by-side.md` lists them as
 open questions.
 
