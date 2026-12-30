@@ -684,7 +684,9 @@ tunaos-media-writer://migrate?image=ohio
 
 - `image` is a migrate-catalog entry id (the `id` of a
   `catalog/catalog.json` entry, e.g. `ohio`, `bazzite`,
-  `yellowfin-gnome`) or a full OCI ref with a tag
+  `yellowfin-gnome`), the entry's Bootables `listing` (`OWNER/ID` in the
+  form `--bootables` takes, e.g. `ublue-os/bazzite`; the Linux and Windows
+  apps) or a full OCI ref with a tag
   (`ghcr.io/tuna-os/ohio:stable`), URL-encoded in the link. An entry id
   matches `[a-z0-9][a-z0-9._-]*`. An OCI ref has the shape `cell` takes
   above, with a tag and no `@sha256:`, at most 1024 characters, no `..`,
@@ -708,8 +710,8 @@ tunaos-media-writer://migrate?image=ohio
 - Refused, with a visible message and nothing selected:
   - anything that is not `tunaos-media-writer://migrate` with exactly
     one `image`;
-  - an entry id the migrate catalog does not offer, or an OCI ref that
-    names no offered system;
+  - an entry id or listing the migrate catalog does not offer, or an OCI
+    ref that names no offered system;
   - any `digest`, also a blank one, and any OCI ref with `@sha256:`;
   - more than one `switch`, or an unknown `switch` value (for a blank or
     bare parameter, see "Opening the app on a target");

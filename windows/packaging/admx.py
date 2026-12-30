@@ -60,13 +60,15 @@ def strings_for(product):
         'AllowedImages': 'Allow only these Linux images',
         'AllowedImages_Help': (
             'Type one entry on each line. An entry is a catalog ID, such as "bluefin", '
+            'its Bootables listing, such as "ublue-os/bluefin", '
             'or an exact image reference, such as "ghcr.io/ublue-os/bluefin:stable".\n\n'
             'If you enable this policy and add entries, the app offers only the matching images. '
             'It hides the custom image field. The engine refuses every other image.\n\n'
             'If you disable this policy, or enable it with no entries, every offered image stays available.'),
         'DefaultImage': 'Preselect a Linux image',
         'DefaultImage_Help': (
-            'Type a catalog ID or an exact image reference. The app selects that image first. '
+            'Type a catalog ID, a Bootables listing or an exact image reference. '
+            'The app selects that image first. '
             'The app ignores this value when the image is not offered or not allowed.'),
         'DiskSizeGB': 'Set the Linux disk size',
         'DiskSizeGB_Help': (
@@ -79,7 +81,7 @@ def strings_for(product):
             'This policy gives the settings for the "install --managed" command. '
             'The command takes the image, user name, host name and restart choice from this policy. '
             'Command-line flags cannot change them.\n\n'
-            'Image: a catalog ID or an exact image reference. It must pass "Allow only these Linux images".\n'
+            'Image: a catalog ID, a Bootables listing or an exact image reference. It must pass "Allow only these Linux images".\n'
             'User name: the first Linux user name. Use up to 32 lowercase letters, digits, - or _. '
             'Do not use a system name such as root.\n'
             'Host name: the Linux host name. Leave it empty to use the default.\n'
