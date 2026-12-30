@@ -1,6 +1,6 @@
 """The main window: a start page that picks a mode, then one
 AdwNavigationView page per step of that mode, rendered from Flow (write a
-USB installer) or MigrateFlow (move this computer to TunaOS)."""
+USB installer) or MigrateFlow (move this computer to a new system)."""
 
 from __future__ import annotations
 
@@ -523,8 +523,8 @@ class MainWindow(Adw.ApplicationWindow):
     def _render_progress(self) -> None:
         flow = self.flow
         stage = _STAGE_LABELS[flow.stage]
-        if flow.stage is Stage.DOWNLOADING and flow.source is not None and not flow.source.from_tunaos:
-            stage = strings.STAGE_DOWNLOADING_NAMED.format(name=flow.source.label)
+        if flow.stage is Stage.DOWNLOADING and flow.source is not None:
+            stage = strings.STAGE_DOWNLOADING_NAMED.format(name=flow.source.os_name)
         self.stage_label.set_label(stage)
         self.source_label.set_label(flow.source.label if flow.source else "")
         fraction = flow.fraction
@@ -601,11 +601,10 @@ class MainWindow(Adw.ApplicationWindow):
         else:
             self.done_status.set_title(strings.DONE_DRIVE_TITLE)
             source = self.flow.source
-            ours = source is None or source.from_tunaos
-            body = strings.DONE_DRIVE_BODY if ours else strings.DONE_DRIVE_BODY_NAMED.format(name=source.label)
-            note = source.system.note if source is not None and source.system is not None else ""
+            body = strings.DONE_DRIVE_BODY.format(name=source.os_name)
+            note = source.system.note if source.system is not None else ""
             self.done_status.set_description(GLib.markup_escape_text("\n\n".join(filter(None, (body, note)))))
-            self.docs_link.set_visible(ours)
+            self.docs_link.set_visible(source.from_tunaos)
             self.show_file_button.set_visible(False)
 
     def _render_error(self) -> None:
@@ -965,7 +964,7 @@ class LogoTile(Gtk.Stack):
 
 
 class MigratePages:
-    """The "Move this computer to TunaOS" pages, rendered from MigrateFlow.
+    """The "Move this computer to a new system" pages, rendered from MigrateFlow.
     Tool output stays under "Technical details" and "Show details"."""
 
     def __init__(self, window: MainWindow, flow: MigrateFlow, controller: MigrateController) -> None:

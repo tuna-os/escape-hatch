@@ -125,6 +125,11 @@ class Source:
         return not self.bootables and not self.image and self.system is None
 
     @property
+    def os_name(self) -> str:
+        """The picked system in a sentence: "Downloading {os_name}"."""
+        return strings.TUNAOS if self.from_tunaos else self.label
+
+    @property
     def cell_text(self) -> str:
         """The prepared image as the pages show it: where it comes from,
         and its digest when the link or the request pins one."""
@@ -237,8 +242,8 @@ def error_text(error: protocol.Error | None, source: Source | None = None,
     if error is None:
         return strings.ERROR_TITLE_FALLBACK, ""
     title = strings.ERROR_TITLE.get(error.kind, strings.ERROR_TITLE_FALLBACK)
-    if error.kind == "network" and source is not None and not source.from_tunaos:
-        title = strings.ERROR_DOWNLOAD_NAMED.format(name=source.label)
+    if error.kind == "network" and source is not None:
+        title = strings.ERROR_DOWNLOAD_NAMED.format(name=source.os_name)
     if error.kind == "verify-mismatch" and downloading:
         title = strings.ERROR_DOWNLOAD_DIFFERS
     if error.kind == "storage" and error.required_bytes > 0:

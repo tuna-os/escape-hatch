@@ -1,6 +1,6 @@
 # Shared Migrate catalog
 
-One catalog for the "Move this computer to TunaOS" mode of every TunaOS Media
+One catalog for the "Move this computer" mode of every TunaOS Media
 Writer app: one logical image per entry, offered per platform.
 
 | Platform key | App | Consumes it through |

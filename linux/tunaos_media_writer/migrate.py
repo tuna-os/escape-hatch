@@ -1,4 +1,4 @@
-""""Move this computer to TunaOS" as a pure state machine, plus the parsers
+""""Move this computer to a new system" as a pure state machine, plus the parsers
 for what the host tools print. No GTK and no processes here; the
 MigrateController runs `bootc status` and `bootc-rebase` and feeds this.
 

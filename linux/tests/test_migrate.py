@@ -1,4 +1,4 @@
-""""Move this computer to TunaOS": parsers, MigrateFlow, and the
+""""Move this computer to a new system": parsers, MigrateFlow, and the
 MigrateController against a fake host (tests/fake_host.py) on a real GLib
 main loop. The controller runs its real command lines; only the host
 programs are fake."""
