@@ -30,10 +30,12 @@ from .host import Host
 POLICY_PATH = "/etc/tunaos-media-writer/policy.json"
 # Prints "<owner uid> <raw mode in hex>" of the path itself, or "missing" when
 # there is no such file. Any other failure exits 1: `[ -e ]` would call a path
-# in a folder the user cannot search missing too.
+# in a folder the user cannot search missing too. GNU stat ends the message
+# for a missing file with the error's name; some uutils versions add its number.
 _STAT = (
     'out=$(LC_ALL=C stat -c "%u %f" -- "$1" 2>&1) && echo "$out" && exit; '
-    'case $out in *": No such file or directory") echo missing;; *) exit 1;; esac'
+    'case $out in *": No such file or directory"|*": No such file or directory (os error 2)") '
+    'echo missing;; *) exit 1;; esac'
 )
 _MAX_LINKS = 40
 _TIMEOUT = 20

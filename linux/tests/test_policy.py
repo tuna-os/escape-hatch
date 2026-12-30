@@ -42,8 +42,11 @@ class Admin:
             out = uid + b" " + mode
         return done.returncode, out
 
-    def load(self):
-        return policy.load(path=self.path, run=self.run)
+    def load(self, run=None):
+        # CI runs these tests inside the Flatpak, where the default Host would
+        # send the commands to a host that cannot see tmp_path.
+        host = Host(flatpak_info=os.path.join(self.root, "no-flatpak-info"))
+        return policy.load(host=host, path=self.path, run=run or self.run)
 
 
 @pytest.fixture
@@ -139,6 +142,23 @@ def test_symlinks_are_followed_and_every_step_checked(admin, bad):
     assert admin.load().disable_migrate is (bad is None)
 
 
+@pytest.mark.parametrize("error, missing", [
+    ("No such file or directory", True),  # GNU
+    ("No such file or directory (os error 2)", True),  # some uutils versions
+    ("Permission denied", False),
+    ("Permission denied (os error 13)", False),
+])
+def test_each_stat_wording_of_a_failure(admin, tmp_path, monkeypatch, error, missing):
+    """A fake `stat`, so the result does not depend on this machine's own."""
+    fake = tmp_path / "bin" / "stat"
+    fake.parent.mkdir()
+    fake.write_text(f"#!/bin/sh\necho \"stat: cannot stat '/x': {error}\" >&2\nexit 1\n")
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{fake.parent}{os.pathsep}{os.environ['PATH']}")
+    p = admin.load()
+    assert no_limit(p) if missing else all_off(p)
+
+
 def test_dangling_link_sets_no_limit(admin):
     os.symlink("nowhere", admin.path)
     assert no_limit(admin.load())
@@ -178,7 +198,7 @@ def test_a_broken_admin_file_turns_both_modes_off(admin, text):
     (1, b""), (0, b""), (0, b"0"), (0, b"0 41ed 0"), (0, b"root dir"),
 ])
 def test_a_host_that_does_not_answer_turns_both_modes_off(admin, code, out):
-    assert all_off(policy.load(path=admin.path, run=lambda argv: (code, out)))
+    assert all_off(admin.load(run=lambda argv: (code, out)))
 
 
 @pytest.mark.parametrize("out", [b"", b"\n", b"real.js"])
@@ -189,7 +209,7 @@ def test_a_short_link_target_turns_both_modes_off(admin, out):
     def run(argv):
         return (0, out) if "readlink" in argv else admin.run(argv)
 
-    assert all_off(policy.load(path=admin.path, run=run))
+    assert all_off(admin.load(run=run))
 
 
 def test_the_flatpak_asks_the_host(tmp_path):
