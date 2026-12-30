@@ -122,7 +122,7 @@ Error kinds with extra fields:
    (`catalog/README.md`, "Display names"). The `id` is the code name in lower
    case; apps do not show it as a name.
 
-3. `build (--target ID | --request build-request.json | --image REF [SIGNER] | --bootables OWNER/ID) --out PATH [--workdir DIR] [--flatpaks default|none|id,id] [--base-url URL] [--clean]`
+3. `build (--target ID | --request build-request.json | --image REF [SIGNER] | --bootables OWNER/ID) --out PATH [--platform linux/amd64|linux/arm64] [--workdir DIR] [--flatpaks default|none|id,id] [--base-url URL] [--clean]`
    → builds the ISO with the tacklebox engine exactly as the browser does for
    that catalog target (BuildRequest v1 constructed the same way as
    `buildRequestFromForm` in `app/public/app.js`: pinned resolvedInputs,
@@ -177,7 +177,10 @@ Error kinds with extra fields:
    event. Then it logs an `info` line that says that the image does not
    come from TunaOS, and names the repository.
 
-   Then the helper builds a `customImage` request for `linux/amd64`.
+   Then the helper builds a `customImage` request for `linux/amd64`, or
+   for the processor type of `--platform` (item 7). With `--platform`, the
+   engine gets the same `--platform`. `--platform` goes only with `--image`
+   and `--bootables`.
    The request sets `resolvedInputs.platformManifestDigest` to the digest
    that the helper checked, and `indexDigest` for an index. The engine
    fetches that manifest by digest and does not read the tag again.
@@ -243,7 +246,7 @@ Error kinds with extra fields:
    `Block.OpenDevice("w")` with polkit and passes it). Emits
    `{"event":"done","device":"...","bytes":N,"verified":true}`.
 
-7. `check-image (--image REF [SIGNER] | --bootables OWNER/ID)` → checks that `SIGNER` signed the
+7. `check-image (--image REF [SIGNER] | --bootables OWNER/ID) [--platform linux/amd64|linux/arm64]` → checks that `SIGNER` signed the
    image `REF`. `REF` is `ghcr.io/owner/name[:tag]` or
    `quay.io/owner/name[:tag]`; the tag defaults to `latest`. The helper
    reads no other registry. It downloads only manifests, signatures and the
@@ -262,6 +265,14 @@ Error kinds with extra fields:
    Without `SIGNER`, the image `ghcr.io/OWNER/REPO` must have the signature
    that `--signed-by OWNER/REPO` asks for. An image on `quay.io`, or with
    a longer path, has no default: the helper gives a `usage` error.
+
+   `--platform linux/amd64|linux/arm64` names the processor type of the
+   computer that the stick is for (tuna-os/escape-hatch#946). Without it
+   the helper uses `linux/amd64`. Any other value is a `usage` error. With
+   it, the helper checks the signature for that entry of an index. For an
+   image that is one manifest, the helper also reads the image
+   configuration and checks the processor type. An image without that
+   build is a `usage` error with `reason` `no-amd64` or `no-arm64`.
 
    A branch is one name of letters, digits, `.`, `_` and `-`, with no `/`.
    A path is names of the same letters, with `/` between them. `.` and
@@ -291,7 +302,8 @@ Error kinds with extra fields:
    The check for each signer:
 
    - The helper reads the tag once. It checks the manifest that the tag
-     names: an index, or its `linux/amd64` entry when only that is signed.
+     names: an index, or its entry for the processor type (`linux/amd64`
+     without `--platform`) when only that is signed.
    - Keyless: the helper takes the Sigstore bundles that cosign stores as
      referrers of that digest (the referrers API, or the `sha256-<hex>`
      tag). A bundle passes only when it verifies against the Sigstore
@@ -401,7 +413,8 @@ Error kinds with extra fields:
    - `unknown`: the catalog has no such entry, or has it two times.
    - `hidden`: the entry has `hidden` true.
    - `check-failed`: the entry has no `check`, or `check.ok` is false.
-   - `no-amd64`: `architectures` does not have `amd64`.
+   - `no-amd64` or `no-arm64`: `architectures` does not have the processor
+     type of `--platform` (`amd64` without it, item 7).
    - `not-offered`: `escapeHatch.signer` is missing or is not a signer that
      the helper accepts, or `escapeHatch.imageRef` is not
      `IMAGE@sha256:DIGEST` for the entry's own `image`.
@@ -441,8 +454,8 @@ Error kinds with extra fields:
      checks the image signature, and the key file must have the hash that
      the catalog names.
 
-   `listings` emits every listing that this item does not refuse, project by
-   project in the order of the site:
+   `listings` emits every listing that this item does not refuse without
+   `--platform`, project by project in the order of the site:
 
    ```
    {"event":"listings","listings":[{"listing":"ublue-os/bazzite","name":"Bazzite","variant":"",

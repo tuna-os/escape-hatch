@@ -117,6 +117,7 @@ const (
 	ReasonHidden      = "hidden"       // Bootables hides it: its check has failed for a long time
 	ReasonCheckFailed = "check-failed" // its latest check did not pass
 	ReasonNoAMD64     = "no-amd64"     // it has no amd64 image
+	ReasonNoARM64     = "no-arm64"     // it has no arm64 image
 	ReasonNotOffered  = "not-offered"  // the catalog names no signer or image that the helper takes
 )
 
@@ -305,8 +306,9 @@ type rawSigner struct {
 	KeySHA256 string `json:"keySha256"`
 }
 
-// Find returns the listing from a catalog that Verify accepted.
-func Find(catalog []byte, l Listing) (*Entry, error) {
+// Find returns the listing from a catalog that Verify accepted. The listing
+// must have a build for arch, "amd64" or "arm64".
+func Find(catalog []byte, l Listing, arch string) (*Entry, error) {
 	c, err := parseCatalog(catalog)
 	if err != nil {
 		return nil, err
@@ -325,7 +327,7 @@ func Find(catalog []byte, l Listing) (*Entry, error) {
 	if match == nil {
 		return nil, &RefusedError{l, ReasonUnknown, nil}
 	}
-	return match.entry(l)
+	return match.entry(l, arch)
 }
 
 func parseCatalog(catalog []byte) (*rawCatalog, error) {
@@ -339,16 +341,17 @@ func parseCatalog(catalog []byte) (*rawCatalog, error) {
 	return &c, nil
 }
 
-// entry checks that the catalog offers this listing for Escape Hatch.
-func (match *rawEntry) entry(l Listing) (*Entry, error) {
+// entry checks that the catalog offers this listing for Escape Hatch, with a
+// build for arch.
+func (match *rawEntry) entry(l Listing, arch string) (*Entry, error) {
 	refuse := func(reason string, err error) (*Entry, error) { return nil, &RefusedError{l, reason, err} }
 	switch {
 	case match.Hidden:
 		return refuse(ReasonHidden, nil)
 	case match.Check == nil || !match.Check.OK:
 		return refuse(ReasonCheckFailed, nil)
-	case !slices.Contains(match.Architectures, "amd64"):
-		return refuse(ReasonNoAMD64, nil)
+	case !slices.Contains(match.Architectures, arch):
+		return refuse("no-"+arch, nil)
 	case match.EscapeHatch == nil || match.EscapeHatch.Signer == nil:
 		return refuse(ReasonNotOffered, errors.New("the catalog names no signer"))
 	}

@@ -50,7 +50,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     private bool driveTicking, driveConnectRequested;
     // Refreshes the plan check's elapsed time once a second while it runs.
     private DispatcherQueueTimer? checkTimer;
-    // The "Write a USB installer" mode; its helper runs only once the mode is shown.
+    // The "Write a USB Installer" mode; its helper runs only once the mode is shown.
     private readonly MediaWriterFlow writer;
     // Machine policy, read once at start. The shell only presents it; the
     // engine reads and enforces the same policy on its own.
@@ -69,7 +69,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     private ConfigurationImage? doneImage;
     private string? mokGuideImageId;
     private readonly Dictionary<string, BitmapImage> mokPictures = new(StringComparer.Ordinal);
-    // The automatic startup read: once, when "Move this PC" first shows.
+    // The automatic startup read: once, when "Move This Computer" first shows.
     private Task? startupRead;
     private bool loaded;
     // The Continue screen read from install\logon-status.json without
@@ -160,7 +160,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         // A tunaos-media-writer:// link (the setup registers the scheme and
         // passes the link as the only argument) or --target/--migrate opens
         // its mode, unless policy turns that mode off. A build link opens the
-        // writer; a migrate link opens "Move this PC" on its system once the
+        // writer; a migrate link opens "Move This Computer" on its system once the
         // list of systems has loaded.
         modes = ModeDecision.Decide(policy, LaunchLink.FromArguments(Environment.GetCommandLineArgs().Skip(1).ToArray()));
         migrateLink = modes.Launch?.Migrate;
@@ -220,7 +220,7 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         return new MediaWriterFlow(helper, cache, MediaWriterFlow.HostPlatform(), bootablesRefusal);
     }
 
-    // "Move this PC" is the selected mode, on the mode page and after it.
+    // "Move This Computer" is the selected mode, on the mode page and after it.
     private bool MigrateShown => modes.Initial != ShellMode.TurnedOff && ModeChoice.SelectedIndex != 1;
 
     private void ShowMode()
@@ -267,8 +267,8 @@ public sealed partial class MainWindow : Window, IE2EDriveView
     // With both off, the window says the organization turned off the app.
     private void ShowPolicy()
     {
-        ShowModeChoice(MigrateModeChoice, MediaWriterText.MigrateMode, modes.MigrateAvailable);
-        ShowModeChoice(WriteModeChoice, MediaWriterText.WriteMode, modes.WriteAvailable);
+        ShowModeChoice(MigrateModeChoice, MediaWriterText.MigrateMode, MediaWriterText.MigrateModeDetail, modes.MigrateAvailable);
+        ShowModeChoice(WriteModeChoice, MediaWriterText.WriteMode, MediaWriterText.WriteModeDetail, modes.WriteAvailable);
         PolicyNotice.Message = PolicyText.Managed;
         PolicyNotice.IsOpen = policy.IsManaged;
         PolicyLinkRefusal.Message = modes.LinkRefusal;
@@ -278,15 +278,17 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         PolicyTurnedOff.Visibility = turnedOff ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private static void ShowModeChoice(RadioButton choice, string label, bool available)
+    private void ShowModeChoice(RadioButton choice, string label, string detail, bool available)
     {
         choice.IsEnabled = available;
-        if (available) { choice.Content = label; return; }
+        var second = new TextBlock { Text = available ? detail : PolicyText.TurnedOff, TextWrapping = TextWrapping.Wrap };
+        // A disabled choice keeps the disabled text colour of the control.
+        if (available) second.Style = (Style)RootScroll.Resources["SecondaryBodyTextBlockStyle"];
         var content = new StackPanel { Spacing = 2 };
-        content.Children.Add(new TextBlock { Text = label });
-        content.Children.Add(new TextBlock { Text = PolicyText.TurnedOff, TextWrapping = TextWrapping.Wrap });
+        content.Children.Add(new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap });
+        content.Children.Add(second);
         choice.Content = content;
-        AutomationProperties.SetName(choice, $"{label}. {PolicyText.TurnedOff}");
+        AutomationProperties.SetName(choice, $"{label}. {second.Text}");
     }
 
     // The first size fits the card at the display's scale (WindowPlacement),
@@ -1291,12 +1293,14 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         if (VMPanel.Visibility != Visibility.Visible) return;
         var image = ChosenImage;
         string blocked = VMText.PrepareBlockedReason(image?.ImageRef, LinuxUsername.Text, LinuxPassword.Password, LinuxPasswordConfirmation.Password);
-        var view = VMScreen.For(vmGate, BrandIdentity.ForScreens(brand, null), image?.Name, blocked);
+        var view = VMScreen.For(vmGate, BrandIdentity.ForScreens(brand, null), image?.Name, blocked, noSystemYet: VMScreen.NoSystemYet(shownPage, controller.Route));
         VMLines.Children.Clear();
+        bool headed = view.Lines.Any(line => line.Id == "VMHeading");
         foreach (var line in view.Lines)
         {
             var block = new TextBlock { Text = line.Text, TextWrapping = TextWrapping.Wrap };
-            if (line.Id == "VMTitle") { block.Style = TextStyle("SubtitleTextBlockStyle"); AutomationProperties.SetHeadingLevel(block, AutomationHeadingLevel.Level2); }
+            if (line.Id == "VMHeading") { block.Style = TextStyle("SubtitleTextBlockStyle"); AutomationProperties.SetHeadingLevel(block, AutomationHeadingLevel.Level2); }
+            if (line.Id == "VMTitle") { block.Style = TextStyle(headed ? "BodyStrongTextBlockStyle" : "SubtitleTextBlockStyle"); AutomationProperties.SetHeadingLevel(block, headed ? AutomationHeadingLevel.Level3 : AutomationHeadingLevel.Level2); }
             AutomationProperties.SetAutomationId(block, line.Id);
             VMLines.Children.Add(block);
         }
@@ -1640,7 +1644,8 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         bool vmWasShown = VMPanel.Visibility == Visibility.Visible;
         bool install = page == MigratePage.Progress || shownPage == MigratePage.Progress;
         shownPage = page;
-        if (VMShown != vmWasShown) RenderVM();
+        // The panel differs between the review and manage pages.
+        if (VMShown || vmWasShown) RenderVM();
         // A new page starts at its top, with keyboard focus on its first or
         // safe control, unless the person works in the Details area: moving
         // focus or scrolling there would leave the focused action out of view.

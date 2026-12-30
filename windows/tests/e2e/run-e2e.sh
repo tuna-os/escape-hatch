@@ -699,7 +699,7 @@ WOOTC_RESULT_LEDGER="$ARTIFACT_DIR/results.jsonl"
 export WOOTC_RESULT_LEDGER
 # The MSIX checklist results for the failure annotation (msix_record, lib/msix.sh).
 WOOTC_MSIX_CHECKLIST="$ARTIFACT_DIR/msix-checklist.txt"
-rm -f -- "$WOOTC_MSIX_CHECKLIST" || WOOTC_MSIX_CHECKLIST=""
+rm -f -- "$WOOTC_MSIX_CHECKLIST" "${WOOTC_MSIX_CHECKLIST%.txt}-reasons.txt" || WOOTC_MSIX_CHECKLIST=""
 
 # ── artifact retention ──────────────────────────────────────────────────────
 # Each run writes a full artifact set — container logs, screenshots, video, a
@@ -6417,6 +6417,7 @@ else
     # after the demo — the timelapse keeps its untouched-Windows ending).
     if [ "$MSIX_PACKAGE" = true ]; then
         msix_item5_check
+        msix_gui_checks
         msix_usb_check || { capture_vm_diagnostics; exit 1; }
     fi
     uninstall_check

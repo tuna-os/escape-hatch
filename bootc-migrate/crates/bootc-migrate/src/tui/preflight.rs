@@ -432,20 +432,28 @@ fn render_package_preview(f: &mut ratatui::Frame, area: Rect) {
             Style::default().fg(TEXT),
         )),
         Line::from(Span::styled(
-            "  Choose an OSTree target, then run the dry-run to see the package-host",
+            "  Choose an OSTree target, then run the dry-run to see the readiness,",
             Style::default().fg(TEXT),
         )),
         Line::from(Span::styled(
-            "  readiness and hardware reports. No system changes are made.",
+            "  software and hardware reports. No system changes are made.",
             Style::default().fg(TEXT),
         )),
         Line::raw(""),
         Line::from(Span::styled(
-            "  Live install (#373), software report (#377), rollback (#374), and",
+            "  To install, run bootc-rebase. The install is proven only for some",
+            Style::default().fg(AMBER),
+        )),
+        Line::from(Span::styled(
+            "  sources, in VMs. It changes this system and empties /boot: back up first.",
+            Style::default().fg(AMBER),
+        )),
+        Line::from(Span::styled(
+            "  `bootc-rebase undo` (go back) and `bootc-rebase commit` (permanently",
             Style::default().fg(MUTED),
         )),
         Line::from(Span::styled(
-            "  guided commit (#378) are not implemented yet.",
+            "  deletes the old system) are unproven. See docs/support-matrix.md.",
             Style::default().fg(MUTED),
         )),
         Line::raw(""),

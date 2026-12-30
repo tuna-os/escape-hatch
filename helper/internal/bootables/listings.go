@@ -52,7 +52,8 @@ func Offers(catalog []byte) ([]Offer, error) {
 		if err != nil || seen[l] > 1 {
 			continue
 		}
-		e, err := r.entry(l)
+		// The apps build the Intel and AMD version: they pass no --platform.
+		e, err := r.entry(l, "amd64")
 		if err != nil {
 			continue
 		}

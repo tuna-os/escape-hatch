@@ -218,14 +218,14 @@ The interrupted screen offers only the actions that `GetInstallRecovery` reports
 If the stopped attempt made a `root.disk` that no deployer used, the new install deletes that file first.
 **Try again** and **Repair boot** need the installation details first. The remove button opens the install session itself.
 
-### The steps of "Move this PC"
+### The steps of "Move This Computer"
 
 The window shows one page at a time, in the order of the Linux and macOS apps.
 `Wootc.Shell.Core/MigrateFlow.cs` selects the page and holds its words.
 `MigrateFlowTests` tests them.
 
-1. Mode: "Install Linux beside Windows" or "Write a USB installer", on a page
-   of its own. A link that names a mode, and the E2E drive, start after it.
+1. Mode: "Move This Computer to a New System" or "Write a USB Installer", on a
+   page of its own, in the words of the Mac and Linux apps. A link that names a mode, and the E2E drive, start after it.
 2. System: the list of systems from the engine, with stable systems first.
    The window does not choose a system. Only the `DefaultImage` policy can.
    On a channel that offers only tested systems, the engine also lists the
@@ -271,8 +271,8 @@ Each control keeps its AutomationId.
 
 ## Write a USB installer
 
-The first screen offers two modes: "Install Linux beside Windows" (the
-migration flow above, selected at start) and "Write a USB installer". Every
+The first screen offers two modes: "Move This Computer to a New System" (the
+migration flow above, selected at start) and "Write a USB Installer". Every
 brand has both; the TunaOS build is named "Escape Hatch".
 
 The writer never writes anything itself. It runs `tunaos-media-helper.exe`
