@@ -9,8 +9,9 @@
 #   3. adds a second ESP and a new LUKS2 btrfs root in the freed space and
 #      installs the target image there with `bootc install to-filesystem
 #      --composefs-backend`,
-#   4. boots the old system, then the new one (by hiding the old ESP from the
-#      firmware, which is undone after), and checks which one answered.
+#   4. boots the old system, then the new one (by setting the GPT attribute
+#      NoBlockIOProtocol on the old ESP, so the firmware does not see it, which
+#      is undone after), and checks which one answered.
 #
 # It changes nothing outside its own disk image. It is dispatched through
 # E2E_MODE=side-by-side-prototype of tests/run-e2e.sh (workflow
@@ -35,9 +36,8 @@ LUKS_HEADER_MIB=16
 # Sizes of what is added beside the old system.
 NEW_ESP_MIB=512
 NEW_ROOT_MIN_MIB=8192
-# Partition types.
+# Partition type.
 TYPE_ESP=C12A7328-F81F-11D2-BA4B-00A0C93EC93B
-TYPE_DATA=0FC63DAF-8483-4772-8E79-3D69D8477DE4
 # Partition numbers of the disk: the old ESP, /boot and root, then the new ESP and root.
 OLD_ESP=1 OLD_BOOT=2 OLD_ROOT=3 NEW_ESP=4 NEW_ROOT=5
 # The order of the steps. A stop between two of them leaves the old system
@@ -123,6 +123,9 @@ sbs_install_beside() {
     run mount "${LOOP}p$NEW_ESP" "$mnt/boot"
     local luks_uuid
     luks_uuid=$(run cryptsetup luksUUID "${LOOP}p$NEW_ROOT")
+    # bootupd installs to the first ESP of the disk, which is the old one, so
+    # the kernel forgets it for the install. The GPT on the disk is unchanged.
+    run partx -d --nr "$OLD_ESP" "$LOOP"
     run podman run --privileged --pid=host --rm --security-opt label=disable \
         -v /dev:/dev -v /sys:/sys -v /var/tmp:/var/tmp \
         -v "$PWD":/workspace \
@@ -133,6 +136,8 @@ sbs_install_beside() {
         --karg "rd.luks.name=$luks_uuid=root" --karg rd.plymouth=0 --karg "plymouth.enable=0" \
         --karg "console=ttyS0,115200n8" --karg "console=tty0" \
         --root-ssh-authorized-keys /workspace/test_key.pub /target
+    run partx -a --nr "$OLD_ESP" "$LOOP"
+    run udevadm settle
     run umount "$mnt/boot" "$mnt"
     run cryptsetup luksClose "$MAPPER_NEW"
 }
@@ -375,9 +380,9 @@ sbs_main() {
     LOOP=""
     sbs_boot "old, after the move" "$old_id" ext4
     # The new system starts when the firmware cannot see the old ESP.
-    sfdisk --part-type disk.raw "$OLD_ESP" "$TYPE_DATA"
+    sfdisk --part-attrs disk.raw "$OLD_ESP" NoBlockIOProtocol
     sbs_boot "new" "$new_id" btrfs
-    sfdisk --part-type disk.raw "$OLD_ESP" "$TYPE_ESP"
+    sfdisk --part-attrs disk.raw "$OLD_ESP" ""
     step "=== SIDE-BY-SIDE PROTOTYPE PASSED: both systems start ==="
 }
 

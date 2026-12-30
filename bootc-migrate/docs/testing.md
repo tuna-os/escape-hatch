@@ -156,9 +156,12 @@ Dispatch-only through `bootc-migrate-e2e-single.yml`. `tests/side-by-side-proto.
 installs `base` on a LUKS2 ext4 root, shrinks it (filesystem, then LUKS mapping,
 then partition), adds a second ESP and a LUKS2 btrfs root, installs `target`
 there with `bootc install to-filesystem --composefs-backend`, then boots the old
-system and the new one. After every step it opens the old root read only and
-checks `e2fsck` and a marker file. The new system is booted by hiding the old
-ESP from the firmware, and the ESP is restored after. Production routes are not
+system and the new one. bootc installs to the first ESP on the disk, so a second
+ESP needs the old one hidden during the install (`partx -d`, the kernel's view
+only); this bears on the open question about a second ESP in
+`docs/side-by-side.md`. After every step it opens the old root read only and
+checks `e2fsck` and a marker file. The new system is started by setting the GPT
+attribute NoBlockIOProtocol on the old ESP, and the attribute is cleared after. Production routes are not
 touched. Status: **not run**. A power loss inside a step, the setup environment
 and a devicetree machine are not covered; `docs/side-by-side.md` lists them as
 open questions.

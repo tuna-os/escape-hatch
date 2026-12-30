@@ -1734,7 +1734,9 @@ mkfs.btrfs() {{ :; }}
 mkdir() {{ :; }}
 mount() {{ :; }}
 umount() {{ :; }}
-podman() {{ printf '%s\\n' "$*" >> "{log}"; }}
+podman() {{ printf 'podman %s\\n' "$*" >> "{log}"; }}
+partx() {{ printf 'partx %s\\n' "$*" >> "{log}"; }}
+udevadm() {{ printf 'udevadm %s\\n' "$*" >> "{log}"; }}
 sbs_install_beside
 """
             result = self.bash(body)
@@ -1748,6 +1750,24 @@ sbs_install_beside
                 "--karg console=tty0",
             ):
                 self.assertIn(expected, calls)
+            # bootc installs to the first ESP of the disk, so the old one is
+            # hidden from the kernel for the install and brought back after.
+            lines = calls.splitlines()
+            install = next(i for i, c in enumerate(lines) if c.startswith("podman "))
+            self.assertEqual(lines[install - 1], "partx -d --nr 1 /dev/loop9", lines)
+            self.assertEqual(lines[install + 1 : install + 3], ["partx -a --nr 1 /dev/loop9", "udevadm settle"], lines)
+
+    def test_the_new_system_is_booted_with_the_old_esp_hidden_from_the_firmware(self):
+        # A changed partition type does not stop OVMF from loading the fallback
+        # loader of an ESP; the NoBlockIOProtocol GPT attribute does.
+        text = self.SCRIPT.read_text()
+        main = text[text.index("sbs_main() {") :]
+        hide = main.index('sfdisk --part-attrs disk.raw "$OLD_ESP" NoBlockIOProtocol\n')
+        boot = main.index('sbs_boot "new" ')
+        restore = main.index('sfdisk --part-attrs disk.raw "$OLD_ESP" ""\n')
+        self.assertLess(hide, boot)
+        self.assertLess(boot, restore)
+        self.assertNotIn("--part-type", main)
 
     def test_sbs_build_old_patches_bls_options_with_luks_and_serial_console(self):
         text = self.SCRIPT.read_text()
