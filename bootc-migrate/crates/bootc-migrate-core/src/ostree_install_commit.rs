@@ -73,6 +73,9 @@ pub const VOLATILE_VAR_PATHS: &[&str] = &[
     // the copy (at the shutdown before the reboot); the live system
     // regenerates it.
     "lib/NetworkManager/NetworkManager.state",
+    // ALSA's saved mixer state. `alsa-state`/`alsa-restore` store it when
+    // they stop, so it can first appear after the copy (#912).
+    "lib/alsa/asound.state",
     // Flatpak metadata caches, downloaded again from the remotes. A
     // metadata refresh on either side checks out a new appstream commit
     // and removes the old one, and ostree's `repo/tmp` is scratch space.
@@ -1086,6 +1089,21 @@ mod tests {
 
         let diff = diff_var(&old, &live).unwrap();
         assert!(diff.missing.is_empty(), "missing: {:?}", diff.missing);
+        assert_eq!(diff.volatile_missing, 1);
+    }
+
+    /// ALSA's saved mixer state can first appear after the route copied
+    /// `/var`; anything else beside it stays checked.
+    #[test]
+    fn diff_var_ignores_late_alsa_state_only() {
+        let d = tempdir().unwrap();
+        let (old, live) = (d.path().join("old"), d.path().join("live"));
+        write(&old.join("lib/alsa/asound.state"), "x");
+        write(&old.join("lib/alsa/card0.conf"), "x");
+        fs::create_dir_all(live.join("lib/alsa")).unwrap();
+
+        let diff = diff_var(&old, &live).unwrap();
+        assert_eq!(diff.missing, vec!["lib/alsa/card0.conf".to_string()]);
         assert_eq!(diff.volatile_missing, 1);
     }
 

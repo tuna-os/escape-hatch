@@ -427,10 +427,10 @@ have run there.
 | `bluefin on a full disk refuses (#167 B7)` | 52412698486, 52440730114 | no | `the refused migration changed the boot state (diff above)` | 52440730114: harness flake, only the `grubenv` hash differed, fixed in #902. The writer of `grubenv` is unproven. 52412698486: same annotation, cause not read |
 | `bluefin LTS -> dakota (LUKS + systemd-boot + composefs)` | 52368262120 (cancelled, job 161977578169, 19:25:41 to 20:55:58) | yes | In `Run E2E test suite`: `The job has exceeded the maximum execution time of 1h30m0s` | runner/timeout. Why it was slow is unproven |
 | `bluefin -> openSUSE Tumbleweed (cross-family ostree re-base, OstreeDeploy)` | all three | no | `FAIL: bootc-rebase exited nonzero` | not classified |
-| `dakota -> fedora-bootc (composefs -> ostree, OstreeInstall)` | all three | no | `FAIL: bootc-rebase commit (dry run) exited 1` | cause unproven, see below (#912) |
+| `dakota -> fedora-bootc (composefs -> ostree, OstreeInstall)` | all three | no | `FAIL: bootc-rebase commit (dry run) exited 1` | product bug: the commit refused on a file written after the `/var` copy. Fix unproven, see below (#912) |
 | `dakota -> fedora-bootc boot transaction recovery after ESP wipe` | 52412698486, 52440730114 | no | `FAIL: restart did not report an observed rollback` | not classified |
 | `dakota -> fedora-bootc boot transaction resume before BootNext` | all three | no | `FAIL: prepared transaction did not resume` | not classified |
-| `dakota -> utah (composefs -> ostree, OstreeInstall)` | 52412698486, 52440730114 | no | `FAIL: bootc-rebase commit (dry run) exited 1` | cause unproven, see below (#912) |
+| `dakota -> utah (composefs -> ostree, OstreeInstall)` | 52412698486, 52440730114 | no | `FAIL: bootc-rebase commit (dry run) exited 1` | product bug: the commit refused on a file written after the `/var` copy. Fix unproven, see below (#912) |
 | `dakota -> utah (composefs -> composefs, ImageSwap)` | all three | no | Health check: 1 mislabeled path under `/etc` or `/var/home`, and `SELinux denied access to unlabeled files (a migrated tree was not labelled)` | not classified |
 | `tunaOS albacore gnome -> niri (OstreeDeploy, --de-migrate)` | all three | no | Health check: `2 path(s) under /etc or /var/home are mislabeled for the target's policy and were not on the base` | not classified |
 | `tunaOS marlin gnome -> utah (cross-family composefs -> ostree, OstreeInstall)` | all three | no | `FAIL: BootNext=, target=0007` | not classified |
@@ -439,11 +439,20 @@ have run there.
 | `Fedora Workstation -> Bluefin (package install)` | 52368262120, 52440730114. Cancelled in 52412698486 | no | Health check: `first-boot verify probe reported: FINDINGS 20`, and about 6,190 mislabeled paths | not classified. The cancellation is the concurrency effect above |
 | `utah -> ohio (ostree -> composefs, btrfs on LUKS)` | none. Cancelled in 52412698486 | no | Cancelled by the 03:24 dispatch | concurrency |
 
-The two `OstreeInstall` cells from `dakota` fail with the same dry-run message.
-Their cause is unproven (#912): the annotation gives only the exit code, and the
-job logs have not been read. They may share a cause; this is unproven too. The
-harness now also puts the error, each failed check and the first missing `/var`
-paths in `FAIL:` lines, so the annotations of the next run show them. A cell that is "not classified" can be
+The two `OstreeInstall` cells from `dakota` share a cause (#912). It was read
+from the job logs of run 52678696683 on `main`. In both, the migration, the
+reboot and the health check passed, and the commit dry run then refused:
+
+    FAIL: commit dry run, missing from /var: lib/alsa/asound.state
+
+It was the only missing path that blocked. The `/var` copy reported one skipped
+file, a socket. So the file was probably written on the composefs side after the
+copy, by `alsactl store` when `alsa-state` or `alsa-restore` stopped before the
+reboot. The logs do not show the writer or the time of the write. The commit now
+allows that one path to be missing. This fix is unproven until both cells run
+green with KVM. Later steps of these cells, from `commit --apply` on, did not run.
+
+A cell that is "not classified" can be
 a product bug. `allow_failure` only keeps it from gating. The B7 and E4 fixes are
 unproven until those cells run green with KVM.
 
