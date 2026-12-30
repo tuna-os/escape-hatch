@@ -28,6 +28,12 @@ final class WriterScreenshotTests: XCTestCase {
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         NSApplication.shared.setActivationPolicy(.regular)
         NSApplication.shared.activate(ignoringOtherApps: true)
+        // The erase question shows the app's icon. A test bundle has none, so
+        // take the picture that build-app.sh makes the app's icon from.
+        var root = Fixture.fakeHelper
+        for _ in 0..<5 { root.deleteLastPathComponent() }
+        NSApplication.shared.applicationIconImage = try XCTUnwrap(
+            NSImage(contentsOf: root.appendingPathComponent("brand/icon-192.png")))
 
         let client = Fixture.client()
         let drives = try await client.drives(exclude: nil)
@@ -105,7 +111,7 @@ final class WriterScreenshotTests: XCTestCase {
             .environmentObject(writer))
         // The title, the Back button and the search field live in the title bar.
         if #available(macOS 14.0, *) { host.sceneBridgingOptions = .all }
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 720),
+        let window = ActiveWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 720),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable],
                               backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -133,6 +139,14 @@ final class WriterScreenshotTests: XCTestCase {
         let png = try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
         try png.write(to: out.appendingPathComponent("\(name).png"))
         if eraseDrive != nil { writer.send(.back) } // stops the drive poll
+    }
+
+    /// A test bundle may not become the active app, and then the window draws
+    /// its main button grey, as if it were disabled. This one says that it is
+    /// the key window, as the app's window is for the person who reads it.
+    private final class ActiveWindow: NSWindow {
+        override var isKeyWindow: Bool { true }
+        override var isMainWindow: Bool { true }
     }
 
     private static func picture(of windows: [NSWindow]) -> CGImage? {
