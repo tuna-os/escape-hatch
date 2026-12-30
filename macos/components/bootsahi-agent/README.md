@@ -63,7 +63,8 @@ disk-auto-partition path.
   ([`bootsahi-agent-bootc.sh`](bootsahi-agent-bootc.sh),
   [ADR 0001](../../../docs/adr/0001-replace-fisherman-recipe-path.md)). It
   accepts only ext4 and needs `podman`, `skopeo`, `mkfs.ext4`, `useradd` and
-  `chpasswd`. An Intel Mac always uses fisherman. No bootstrap image or unit
+  `chpasswd`. It copies the bootstrap's Wi-Fi profiles into the installed
+  system. The ADR lists the fisherman steps it leaves out. An Intel Mac always uses fisherman. No bootstrap image or unit
   sets the switch, and `install-config.json` cannot. The path is unproven until
   a run of it passes.
 - Shreds the generated recipe.json after a successful install (it carries the

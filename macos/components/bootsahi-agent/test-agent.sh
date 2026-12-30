@@ -771,6 +771,10 @@ EOF
 cat >"$BB/podman" <<EOF
 #!/bin/sh
 echo "podman \$*" >>"$CALLS"
+if [ "\$1" = pull ]; then
+	[ "\$(grep -c '^podman pull' "$CALLS")" -gt "\${STUB_PULL_FAILURES:-0}" ]
+	exit
+fi
 [ "\$1" = run ] || exit 0
 [ "\${STUB_PODMAN_FAIL:-0}" = 1 ] && exit 1
 for a in "\$@"; do
@@ -789,7 +793,15 @@ for a in "\$@"; do u="\$a"; done
 echo "\$u:x:1000:1000::/var/home/\$u:/bin/bash" >>"\$2/etc/passwd"
 EOF
 printf '#!/bin/sh\necho "chpasswd $*" >>"%s"\ncat >>"%s"\n' "$CALLS" "$CALLS" >"$BB/chpasswd"
+printf '#!/bin/sh\necho "sleep $*" >>"%s"\n' "$CALLS" >"$BB/sleep"
 chmod +x "$BB"/*
+
+# The NetworkManager profiles of the bootstrap. connect_wifi's nmcli writes one.
+NM="$WORK/nm-connections"
+mkdir -p "$NM"
+printf '[wifi-security]\npsk=stub\n' >"$NM/Home Net.nmconnection"
+echo other >"$NM/not-a-profile.conf"
+chmod 0644 "$NM/Home Net.nmconnection"
 
 HASH='$6$salt$hash'
 jq --arg h "$HASH" '.filesystem = "ext4"
@@ -799,7 +811,8 @@ jq --arg h "$HASH" '.filesystem = "ext4"
 run_bootc() { # config [extra_env...]
 	: >"$CALLS"
 	run_agent "$1" "$STUBS/fisherman-dump" BOOTSAHI_INSTALL_BACKEND=bootc \
-		BOOTSAHI_SCRATCH_PARENT="$WORK" PATH="$BB:$PATH" "${@:2}"
+		BOOTSAHI_SCRATCH_PARENT="$WORK" BOOTSAHI_NM_CONNECTIONS_DIR="$NM" \
+		PATH="$BB:$PATH" "${@:2}"
 }
 called() { # description pattern
 	if grep -qF -- "$2" "$CALLS"; then
@@ -846,8 +859,37 @@ check "installed paths are readable by the installed system" "755 755 755 644 64
 	"$(cd "$r/target" && stat -c %a boot state/os/default/var/home \
 		state/deploy/abc123/etc/tmpfiles.d state/deploy/abc123/etc/tmpfiles.d/bootsahi-home-tuna.conf \
 		state/deploy/abc123/etc/hostname state/os/default/var/home/tuna | paste -sd' ')"
+wifi="$r/target/state/deploy/abc123/etc/NetworkManager/system-connections"
+check "Wi-Fi profile copied, readable by its owner only" "600 psk=stub" \
+	"$(stat -c %a "$wifi/Home Net.nmconnection" 2>/dev/null) $(grep psk "$wifi/Home Net.nmconnection" 2>/dev/null)"
+check "only NetworkManager profiles are copied" "Home Net.nmconnection" "$(ls "$wifi" 2>/dev/null)"
+check "first boot relabels the Wi-Fi profiles" "Z /etc/NetworkManager/system-connections - - - -" \
+	"$(cat "$r/target/state/deploy/abc123/etc/tmpfiles.d/bootsahi-wifi.conf" 2>/dev/null)"
+called "the OCI export goes to the scratch directory" "oci:$WORK/bootsahi-tmp."
 check "scratch removed" "" "$(find "$WORK" -maxdepth 1 -name 'bootsahi-tmp.*')"
 check "install-config.json removed after success" "" "$(ls "$r/install-config.json" 2>/dev/null || true)"
+
+echo "==> install backend: no Wi-Fi profile, or one that cannot be copied"
+mkdir -p "$WORK/nm-empty" "$WORK/nm-broken/dir.nmconnection"
+r=$(run_bootc "$WORK/bootc.json" BOOTSAHI_NM_CONNECTIONS_DIR="$WORK/nm-empty")
+check_exit "exit code (no profile)" 0 "$r"
+check "no profile: nothing written" "" \
+	"$(find "$r/target/state/deploy/abc123/etc" -name '*wifi*' -o -name NetworkManager)"
+r=$(run_bootc "$WORK/bootc.json" BOOTSAHI_NM_CONNECTIONS_DIR="$WORK/nm-broken")
+check_exit "exit code (copy fails)" 0 "$r"
+check "a failed Wi-Fi copy warns" "yes" \
+	"$(grep -q 'warning: could not copy the Wi-Fi profile' "$r/install.log" && echo yes)"
+
+echo "==> install backend: a failed pull is tried again"
+r=$(run_bootc "$WORK/bootc.json" STUB_PULL_FAILURES=1)
+check_exit "exit code (first pull fails)" 0 "$r"
+check "pulled twice" "2" "$(grep -c '^podman pull' "$CALLS")"
+called "waits 15 s before the second try" "sleep 15"
+r=$(run_bootc "$WORK/bootc.json" STUB_PULL_FAILURES=3)
+check_exit "exit code (every pull fails)" 1 "$r"
+check "gives up after three pulls" "3" "$(grep -c '^podman pull' "$CALLS")"
+called "waits 30 s before the third try" "sleep 30"
+not_called "failed pull: nothing formatted or mounted" '^(mkfs|mount)'
 
 echo "==> install backend: a containers-storage: ref is not pulled and is stripped"
 jq '.targetImgref = "containers-storage:localhost/stand-in:42"' "$WORK/bootc.json" >"$WORK/bootc-local.json"

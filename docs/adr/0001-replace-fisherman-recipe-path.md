@@ -89,7 +89,7 @@ The deployer also expands `BUNDLE_JSON`, which is always empty.
 | User | `useradd` in the deployment (also composefs `state/deploy`), `--comment` from `fullname`, a `$` hash goes to `chpasswd -e`. A `useradd` error stops the install. | `wheel` only for the deployer and graduate. Home directory creation and its labels. |
 | Hostname | Written to the target. | |
 | Time zone, locale, keyboard | `/etc/localtime`, `/etc/locale.conf`, `/etc/vconsole.conf` and the X11 keyboard file. The console keymap follows the first layout. | The value rules in `fisherman_settings_members`: drop a bad value, do not stop the install. |
-| Network profiles | Graduate: `copyNetworkProfiles` copies the NetworkManager profiles. | The Mac connects Wi-Fi only in the bootstrap and asks for no copy. |
+| Network profiles | Graduate: `copyNetworkProfiles` copies the NetworkManager profiles. | Mac: the recipe asks for no copy, but fisherman at the Mac pin copies the bootstrap's `.nmconnection` files on every install (`CopyWiFiConnections`). Without them a Mac with no Ethernet starts offline. |
 | Flatpaks | Graduate: a non-empty list copies the whole system installation, runtimes included. | Graduate reports missing apps. The deployer installs apps itself (`install_selected_flatpaks`). |
 | Target image reference | `targetImgref` is the update source. fisherman removes a `containers-storage:` prefix (`macos-selftest.yml`). | An `oci:` path, an injected `localhost/` tag or a digest pin never becomes the update source. |
 | SELinux labels | A tmpfiles `Z` line restores labels in the graduated home on first boot (conditions unproven). | Graduate's `setfiles` pass. The Intel bootstrap's `relabel_installed_files`. Labels on Apple silicon are unproven. |
@@ -130,6 +130,22 @@ One PR for each call site:
 The Mac Apple silicon path is implemented behind
 `BOOTSAHI_INSTALL_BACKEND=bootc`, off by default. It stays unproven until a run
 passes. Intel Macs still use fisherman.
+
+fisherman at the Mac pin (`205e07d`) runs some steps whatever the recipe says.
+The bootc path keeps the pull retries (three tries) and the Wi-Fi profile copy.
+It leaves these out on purpose:
+
+| Left out | Effect on the installed system |
+|---|---|
+| Plymouth kernel args (`rhgb quiet`) | The image's own kernel args decide whether there is a boot splash. |
+| Bluetooth pairing copy | A device paired in the bootstrap must be paired again. |
+| WirePlumber audio rules | Audio devices keep the image's names, and none is hidden. |
+| Flatpak copy | For an empty list, fisherman still copies the bootstrap's system Flatpaks, if it has any. Whether it has any is unproven. |
+| Wallpaper thumbnails | None are made in advance. |
+| OEM setup (menu icon, vendor packages) | No menu icon for the architecture. The vendor packages are for ASUS and Framework only. |
+| Print services (`cups-browsed`, `avahi-daemon`, `ipp-usb`) | The image's own defaults apply. |
+| Cache warming | No cache is made during the install. |
+| Scratch on the target disk when `/var` is tmpfs or overlay | The bootc path always uses `/var`. |
 
 `windows/fisherman` and `macos/bootstrap-image/fisherman.rev` stay unchanged
 until the new path has a passed run. Both bootstraps and the Windows build use

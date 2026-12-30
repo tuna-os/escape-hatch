@@ -80,6 +80,42 @@ bootc_source_ref() {
     printf '%s\n' "$ref"
 }
 
+# bootc_pull ref: three tries, as fisherman has. The download is large and the
+# Wi-Fi has often only just connected.
+bootc_pull() {
+    local attempt
+    for attempt in 1 2 3; do
+        TMPDIR="$BOOTC_SCRATCH" bootc_run podman pull "$1" && return 0
+        [ "$attempt" = 3 ] && break
+        log "image pull failed (try $attempt of 3); trying again"
+        sleep $((attempt * 15))
+    done
+    log "image pull failed three times"
+    return 1
+}
+
+# bootc_copy_wifi deploy: the installed system joins the network the user joined
+# in the bootstrap, as fisherman arranges. The profiles hold the PSK, so only
+# root may read them. A failure only warns: the system still starts.
+bootc_copy_wifi() {
+    local src="${BOOTSAHI_NM_CONNECTIONS_DIR:-/etc/NetworkManager/system-connections}"
+    local dst="$1/etc/NetworkManager/system-connections" profile copied=0
+    for profile in "$src"/*.nmconnection; do
+        [ -e "$profile" ] || continue
+        if mkdir -p "$dst" && bootc_run install -m 0600 "$profile" "$dst/"; then
+            copied=1
+        else
+            log "warning: could not copy the Wi-Fi profile $profile"
+        fi
+    done
+    [ "$copied" = 1 ] || return 0
+    # Offline writes carry no SELinux labels. The first boot restores them.
+    { mkdir -p "$1/etc/tmpfiles.d" &&
+        echo 'Z /etc/NetworkManager/system-connections - - - -' \
+            >"$1/etc/tmpfiles.d/bootsahi-wifi.conf"; } ||
+        log "warning: could not arrange the relabel of the Wi-Fi profiles"
+}
+
 # bootc_create_user cfg deploy var: the account in the composefs deployment.
 bootc_create_user() {
     local cfg="$1" deploy="$2" var="$3"
@@ -135,7 +171,7 @@ bootc_install() {
 
     # Fetch and export first: a network failure then leaves the disk untouched.
     if [ "$local_image" = 0 ]; then
-        TMPDIR="$BOOTC_SCRATCH" bootc_run podman pull "$src" || return 1
+        bootc_pull "$src" || return 1
     fi
     # The composefs backend needs the raw OCI blobs.
     TMPDIR="$BOOTC_SCRATCH" bootc_run skopeo copy "containers-storage:$src" "oci:$oci" || return 1
@@ -175,6 +211,7 @@ bootc_install() {
         log "user creation failed"
         return 1
     }
+    bootc_copy_wifi "$deploy"
 
     bootc_run fstrim --quiet-unsupported "$BOOTC_TARGET" || log "warning: fstrim failed"
     umask 077

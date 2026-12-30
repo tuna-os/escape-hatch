@@ -235,8 +235,9 @@ cat >"$WORK/stub_info.json" <<EOF
  ]}
 EOF
 
-# The bootc path also creates an account. The hash is a fixed test value.
-USER_HASH='$6$selftestsalt$notARealHashOnlyComparedByTheSelftest'
+# The bootc path also creates an account. The hash is a fixed SHA-512 crypt of
+# the throwaway password "selftest-throwaway": chpasswd refuses a malformed one.
+USER_HASH='$6$bootsahiselftest$VQVeT2MYM8/L7EMZ6N60VMjjaVcSJStBLihyiEhUvvinApgVgVnZKoeJllSEDCpKE7LU8mQTJFNIUcDX4g9Tf.'
 if [ "$BACKEND" = "bootc" ]; then
 	jq --arg h "$USER_HASH" '.user = {username: "selftest", fullname: "Self Test",
 		password: $h, groups: ["wheel"]}' "$WORK/install-config.json" >"$WORK/with-user.json"
@@ -248,6 +249,10 @@ echo
 echo "==> Running the agent with the $BACKEND backend (this performs a REAL install)"
 RUNDIR="$WORK/run"
 mkdir -p "$RUNDIR"
+# A stand-in for the profile that joining a Wi-Fi network leaves in the
+# bootstrap. Only the bootc path reads this directory.
+mkdir -p "$WORK/nm-connections"
+printf '[connection]\nid=selftest\ntype=wifi\n' >"$WORK/nm-connections/selftest.nmconnection"
 cp "$WORK/install-config.json" "$RUNDIR/install-config.json"
 set +e
 # BOOTSAHI_ALLOW_UNVERIFIED is deliberate here, and the agent drops an
@@ -263,6 +268,7 @@ env BOOTSAHI_RUN_DIR="$RUNDIR" BOOTSAHI_NO_REBOOT=1 \
 	BOOTSAHI_SKIP_HW_CHECK=1 \
 	BOOTSAHI_ALLOW_UNVERIFIED=1 \
 	BOOTSAHI_INSTALL_BACKEND="$BACKEND" \
+	BOOTSAHI_NM_CONNECTIONS_DIR="$WORK/nm-connections" \
 	BOOTSAHI_FISHERMAN_BIN="$FISHERMAN_BIN" \
 	bash "$AGENT" >"$RUNDIR/stdout" 2>&1
 agent_rc=$?
@@ -427,24 +433,34 @@ if mount -o ro "$TARGET_DEV" "$WORK/mnt-target" 2>/dev/null; then
 	# The settings the bootc path writes itself, which fisherman wrote before.
 	if [ "$BACKEND" = "bootc" ]; then
 		t="$WORK/mnt-target"
-		deploy=$(find "$t/state/deploy" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | head -1)
-		check "installed hostname" "install-selftest" "$(cat "$deploy/etc/hostname" 2>/dev/null)"
-		check "user has the password hash" "$USER_HASH" \
-			"$(awk -F: '$1 == "selftest" { print $2 }' "$deploy/etc/shadow" 2>/dev/null)"
-		check "user has the full name" "Self Test" \
-			"$(awk -F: '$1 == "selftest" { print $5 }' "$deploy/etc/passwd" 2>/dev/null)"
-		check "user is in wheel" "yes" \
-			"$(awk -F: '$1 == "wheel" && $4 ~ /(^|,)selftest(,|$)/ { print "yes" }' "$deploy/etc/group" 2>/dev/null)"
-		ids=$(awk -F: '$1 == "selftest" { print $3 ":" $4 }' "$deploy/etc/passwd" 2>/dev/null)
-		check "home directory exists and belongs to the user" "$ids" \
-			"$(stat -c '%u:%g' "$t/state/os/default/var/home/selftest" 2>/dev/null)"
-		origin=$(cat "$deploy"/*.origin 2>/dev/null | grep '^container-image-reference' || true)
-		want="${TARGET_IMAGE#containers-storage:}"
-		case "$origin" in
-			*containers-storage:*) check "recorded update source" "$want" "$origin" ;;
-			*"$want"*) echo "ok: recorded update source is $want" ;;
-			*) check "recorded update source" "$want" "${origin:-<no .origin entry>}" ;;
-		esac
+		# `|| true`: a failed install leaves no state/deploy or no passwd, and
+		# the checks after these must still run.
+		deploy=$(find "$t/state/deploy" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | head -1 || true)
+		# With an empty $deploy the paths below would read this host's /etc.
+		if [ -z "$deploy" ]; then
+			echo "FAIL: no composefs deployment under state/deploy"
+			fail=1
+		else
+			check "installed hostname" "install-selftest" "$(cat "$deploy/etc/hostname" 2>/dev/null)"
+			check "user has the password hash" "$USER_HASH" \
+				"$(awk -F: '$1 == "selftest" { print $2 }' "$deploy/etc/shadow" 2>/dev/null)"
+			check "user has the full name" "Self Test" \
+				"$(awk -F: '$1 == "selftest" { print $5 }' "$deploy/etc/passwd" 2>/dev/null)"
+			check "user is in wheel" "yes" \
+				"$(awk -F: '$1 == "wheel" && $4 ~ /(^|,)selftest(,|$)/ { print "yes" }' "$deploy/etc/group" 2>/dev/null)"
+			ids=$(awk -F: '$1 == "selftest" { print $3 ":" $4 }' "$deploy/etc/passwd" 2>/dev/null || true)
+			check "home directory exists and belongs to the user" "${ids:-<no such user>}" \
+				"$(stat -c '%u:%g' "$t/state/os/default/var/home/selftest" 2>/dev/null)"
+			check "Wi-Fi profile copied, for root only" "600 0:0" \
+				"$(stat -c '%a %u:%g' "$deploy/etc/NetworkManager/system-connections/selftest.nmconnection" 2>/dev/null)"
+			origin=$(cat "$deploy"/*.origin 2>/dev/null | grep '^container-image-reference' || true)
+			want="${TARGET_IMAGE#containers-storage:}"
+			case "$origin" in
+				*containers-storage:*) check "recorded update source" "$want" "$origin" ;;
+				*"$want"*) echo "ok: recorded update source is $want" ;;
+				*) check "recorded update source" "$want" "${origin:-<no .origin entry>}" ;;
+			esac
+		fi
 		check "install-config.json removed after success" "" \
 			"$(ls "$RUNDIR/install-config.json" 2>/dev/null || true)"
 	fi
