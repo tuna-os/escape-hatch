@@ -224,6 +224,9 @@ MIGRATE_OTHERS_GROUP = _("Other Systems")
 MIGRATE_LINK_RUNNING = _("This computer already runs {name}.")
 MIGRATE_LINK_KEEPS_OLD = _("This app always keeps your current system, so that you can go back to it.")
 MIGRATE_LINK_USB_ONLY = _("This computer cannot move to {name} directly. Make a USB installer instead.")
+MIGRATE_USB_ONLY_TITLE = _("This computer cannot move to {name} directly")
+MIGRATE_PACKAGE_OSTREE_ONLY = _("This computer runs a package-based system. It can move only to a system that is an ostree image, and {name} is not one.")
+MIGRATE_MAKE_USB = _("Make a USB Installer")
 MIGRATE_LINK_AFTER_MOVE = _("Restart to finish the move first. Then open the link again.")
 # One system in the list (catalog/README.md "Display names"). A TunaOS
 # image: "TunaOS GNOME (Fedora base)" over "Based on Fedora 44", with the

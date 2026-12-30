@@ -1,7 +1,7 @@
 import pytest
 
 from tunaos_media_writer import protocol, strings
-from tunaos_media_writer.catalog import Catalog
+from tunaos_media_writer.catalog import Base, Catalog, Desktop, Target
 from tunaos_media_writer.flow import (
     BUILD_PHASE_ORDER,
     DriveDestination,
@@ -437,3 +437,53 @@ def test_bootables_refused_selects_nothing(catalog_event):
     flow.bootables_refused("Bootables has no listing a/bb.")
     assert flow.step is Step.CHOOSE and flow.source is None
     assert flow.take_notice() is Notice.LINK_REFUSED and flow.link_message == "Bootables has no listing a/bb."
+
+
+# -- "Make a USB installer" from "Move this computer" -------------------------
+YELLOWFIN = "ghcr.io/tuna-os/yellowfin:gnome"
+
+
+def usb_catalog():
+    return Catalog(
+        [Desktop("gnome", "GNOME")], [Base("yellowfin", "Kitten")],
+        [Target("yellowfin:gnome:linux/arm64", "yellowfin", "gnome", "linux/arm64", image=YELLOWFIN),
+         Target("yellowfin:gnome:linux/amd64", "yellowfin", "gnome", "linux/amd64", image=YELLOWFIN)])
+
+
+def test_usb_installer_preselects_the_target_of_the_image():
+    flow = Flow()
+    flow.catalog_loaded(usb_catalog())
+    flow.open_image_target(YELLOWFIN, "linux/amd64")
+    assert flow.step is Step.DESTINATION and flow.source.target_id == "yellowfin:gnome:linux/amd64"
+    assert flow.destination is None  # no job starts
+
+
+@pytest.mark.parametrize("state", ["choose", "destination", "done", "error"])
+def test_usb_installer_opens_step_1_without_a_matching_target(state):
+    flow = Flow()
+    flow.catalog_loaded(usb_catalog())
+    if state != "choose":
+        flow.choose(SOURCE)
+    if state == "done":
+        flow.start(FileDestination("/x.iso"))
+        flow.build_done(protocol.Done(path="/x.iso"))
+    elif state == "error":
+        flow.start(FileDestination("/x.iso"))
+        flow.fail("network", "offline")
+    flow.open_image_target("ghcr.io/projectbluefin/dakota:stable", "linux/amd64")
+    assert flow.step is Step.CHOOSE and flow.source is None and flow.destination is None
+
+
+def test_usb_installer_waits_for_the_catalog():
+    flow = Flow()
+    flow.open_target("yellowfin:gnome:linux/arm64")  # an earlier link: the last request wins
+    flow.open_image_target(YELLOWFIN, "linux/amd64")
+    flow.catalog_loaded(usb_catalog())
+    assert flow.step is Step.DESTINATION and flow.source.target_id == "yellowfin:gnome:linux/amd64"
+
+
+def test_usb_installer_leaves_a_running_job_alone():
+    flow = at_destination()
+    flow.start(DriveDestination(DRIVE, "Stick"))
+    flow.open_image_target(YELLOWFIN, "linux/amd64")
+    assert flow.step is Step.PROGRESS and flow.source is SOURCE
