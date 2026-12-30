@@ -236,3 +236,27 @@ func TestDedupeLinksEqualFiles(t *testing.T) {
 		t.Fatalf("cache copy lost: %q", got)
 	}
 }
+
+// A quay.io request keeps the host in its repository path.
+func TestUpstreamRepoDropsTheRegistryHost(t *testing.T) {
+	var asked string
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked = r.URL.Path
+		_, _ = w.Write([]byte("{}"))
+	}))
+	defer up.Close()
+	host := strings.TrimPrefix(up.URL, "http://")
+	url, stop, err := New(t.TempDir(), registry.New(up.URL)).Start()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	resp, err := http.Get(url + "/v2/" + host + "/org/name/manifests/latest")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if asked != "/v2/org/name/manifests/latest" {
+		t.Errorf("upstream was asked for %s", asked)
+	}
+}

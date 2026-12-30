@@ -259,7 +259,7 @@ func readNativeConfigurationTimed(ctx context.Context, roots []string, selectedR
 	}
 	if managed.DefaultImage != "" {
 		for _, offered := range images {
-			if offered.Image.ID == managed.DefaultImage || offered.Image.ImageRef == managed.DefaultImage {
+			if offered.Image.namedBy(managed.DefaultImage) || offered.Image.ImageRef == managed.DefaultImage {
 				brand.DefaultImage = offered.Image.ID
 				break
 			}

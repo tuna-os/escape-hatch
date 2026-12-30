@@ -122,8 +122,8 @@ def system_id(value: str) -> str:
 
 
 def migrate_image(value: str) -> str:
-    """The `--migrate` value: a migrate-catalog entry id or an OCI ref with
-    a tag. A ref with @sha256: is refused: the catalog, not the link,
+    """The `--migrate` value: a migrate-catalog entry id, its Bootables
+    listing (OWNER/ID) or an OCI ref with a tag. A ref with @sha256: is refused: the catalog, not the link,
     decides which build is installed."""
     if len(value) > 1024:
         raise LinkError(f"{value!r} is too long for a migrate image")
@@ -131,7 +131,10 @@ def migrate_image(value: str) -> str:
         raise LinkError(f"{value!r}: a migrate link names a system, never a digest")
     if _ENTRY_ID.fullmatch(value) or _CELL_REF.fullmatch(value):
         return value
-    raise LinkError(f"{value!r} is not a migrate-catalog entry id or an image reference")
+    try:
+        return bootables_listing(value)
+    except LinkError:
+        raise LinkError(f"{value!r} is not a migrate-catalog entry id, a listing or an image reference") from None
 
 
 def _split(uri: str) -> SplitResult:

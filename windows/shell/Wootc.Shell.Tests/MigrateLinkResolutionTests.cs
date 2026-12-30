@@ -8,6 +8,22 @@ namespace Wootc.Shell.Tests;
 // pulls: the resolution behind ConsumerConfiguration.SetMigrateLink.
 public sealed class MigrateLinkResolutionTests
 {
+    [Fact]
+    public void AListingFindsTheSameImageAsItsId()
+    {
+        var images = new[]
+        {
+            new ConfigurationImage("dakota", "Dakota", "ghcr.io/projectbluefin/dakota:latest", "green", true, "", false, "", false,
+                Listing: "projectbluefin/dakota"),
+        };
+        Assert.True(LaunchLink.IsMigrateImage("projectbluefin/dakota"));
+        Assert.Equal(MigrateLinkResolution.Resolve(new MigrateRequest("dakota"), images),
+            MigrateLinkResolution.Resolve(new MigrateRequest("projectbluefin/dakota"), images));
+        Assert.Null(MigrateLinkResolution.Resolve(new MigrateRequest("projectbluefin/unknown"), images));
+        // An image without a listing is not named by an empty value.
+        Assert.Null(MigrateLinkResolution.Resolve(new MigrateRequest(""), [images[0] with { Listing = "" }]));
+    }
+
     private const string Digest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
     private const string Dakota = "ghcr.io/projectbluefin/dakota:stable";
     private const string Bluefin = "ghcr.io/ublue-os/bluefin:stable";

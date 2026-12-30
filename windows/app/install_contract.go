@@ -6,9 +6,12 @@ package main
 
 // Image is one bootable variant from the catalog.
 type Image struct {
-	ID    string `json:"id"`
-	Name  string `json:"name"`
-	Emoji string `json:"emoji"`
+	ID string `json:"id"`
+	// Listing is the Bootables OWNER/ID of this system. Links and policy
+	// accept it where they accept ID. Empty when Bootables has no listing.
+	Listing string `json:"listing,omitempty"`
+	Name    string `json:"name"`
+	Emoji   string `json:"emoji"`
 	// Logo and LogoDark link the project's official logo (LogoDark for dark
 	// backgrounds), and Color is its brand colour as #rrggbb, all from its
 	// bootables.org listing (catalog/README.md, "Logos and colours"). The

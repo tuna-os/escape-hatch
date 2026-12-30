@@ -384,6 +384,26 @@ def test_linked_image_refuses_what_no_offer_names():
     assert resolve_linked_image(OFFERS, "ghcr.io/projectbluefin/dakota:other") is None
 
 
+def test_linked_listing_finds_the_same_system_as_its_id():
+    offers = load_offers(ROOT_CATALOG)
+    by_id = resolve_linked_image(offers, "bazzite")
+    assert by_id is not None
+    assert resolve_linked_image(offers, "ublue-os/bazzite") == by_id
+    assert resolve_linked_image(offers, "ublue-os/no-such-system") is None
+
+
+def test_an_empty_listing_never_matches():
+    assert resolve_linked_image(OFFERS, "") is None
+
+
+def test_flow_refuses_an_unknown_listing_as_it_does_an_unknown_id():
+    flow = MigrateFlow()
+    flow.probed(BLUEFIN, OFFERS)
+    flow.set_link("ublue-os/no-such-system")
+    assert flow.linked_offer is None
+    assert flow.take_notice() == strings.LINK_UNKNOWN_TARGET
+
+
 def test_flow_marks_the_linked_offer_once_probed():
     flow = MigrateFlow()
     flow.set_link("dakota")
