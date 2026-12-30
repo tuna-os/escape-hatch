@@ -49,6 +49,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::cross_family;
+use crate::firmware_name;
 use crate::hardware;
 use crate::image_signature::VerifiedTarget;
 use crate::mergetc::{self, IdentityMergePolicy, MergePolicy};
@@ -1217,7 +1218,6 @@ fn resume_package_transaction(txn: &mut BootTransaction) -> Result<()> {
         println!("[esp] {} artifact(s) restored", restored.len());
     }
     drive_journaled_package_rollback(txn)?;
-    let grub_entry = put_grub_first(&txn.target_image)?;
     let staging = txn
         .package_rollback
         .clone()
@@ -1226,6 +1226,13 @@ fn resume_package_transaction(txn: &mut BootTransaction) -> Result<()> {
         Path::new(STATE_DIR).join(PACKAGE_REPORT_FILE),
         carried_report_path(InstallSource::Package),
     ];
+    let deployment = match txn.deployment.clone() {
+        Some(deployment) => deployment,
+        None => newest_deployment(&deployment_entries(InstallSource::Package)?)
+            .context("no OSTree deployment found for the interrupted cutover")?,
+    };
+    let deploy_root = Path::new(InstallSource::Package.deploy_dir()).join(deployment);
+    let grub_entry = put_grub_first(&txn.target_image, &deploy_root, &txn.esp)?;
     for path in &report_paths {
         let Ok(data) = fs::read(path) else {
             continue;
@@ -2172,7 +2179,7 @@ impl InstallConfig<'_> {
                 boot_on_luks.then_some(rollback_id.clone()),
             )
         } else {
-            (put_grub_first(self.target_image)?, None)
+            (put_grub_first(self.target_image, &deploy_root, &esp)?, None)
         };
 
         let rendered = if self.source == InstallSource::Package {
@@ -3782,23 +3789,71 @@ fn seed_var_from_target(target_image: &str, stateroot_var: &str) {
     }
 }
 
-/// Put the shim/GRUB entry bootupd registered first in `BootOrder`, keeping
-/// every other entry (the composefs "Linux Boot Manager" included) behind
-/// it. Returns the entry id, or `None` with a warning when no such entry
-/// exists — the firmware's removable-media fallback (`EFI/BOOT/BOOTX64.EFI`,
-/// which bootupd also writes) then boots GRUB.
-fn put_grub_first(target_image: &str) -> Result<Option<String>> {
-    let out = efibootmgr(target_image)
-        .arg("-v")
-        .output()
-        .context("running efibootmgr")?;
-    if !out.status.success() {
-        bail!(
-            "efibootmgr failed: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        );
+/// Put the target's entry first in `BootOrder`, keeping every other entry
+/// (the old system's included, for `undo`) behind it. That entry is labelled
+/// with the target's `NAME` and is created when bootupd left none (#975).
+/// When that is not possible, the first shim/GRUB entry goes first. Returns
+/// the entry id, or `None` with a warning when there is no such entry — the
+/// firmware's removable-media fallback (`EFI/BOOT/BOOTX64.EFI`, which bootupd
+/// also writes) then boots GRUB.
+fn put_grub_first(target_image: &str, deploy_root: &Path, esp: &str) -> Result<Option<String>> {
+    let read = || -> Result<String> {
+        let out = efibootmgr(target_image)
+            .arg("-v")
+            .output()
+            .context("running efibootmgr")?;
+        if !out.status.success() {
+            bail!(
+                "efibootmgr failed: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            );
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    };
+    let order = |new_order: &str| -> Result<()> {
+        run_checked(
+            efibootmgr(target_image).args(["--bootorder", new_order]),
+            "efibootmgr --bootorder",
+        )?;
+        println!("[nvram] BootOrder: {new_order}");
+        Ok(())
+    };
+    match firmware_name::wanted(deploy_root, Path::new(esp), esp_partuuid(esp)) {
+        Some(wanted) => {
+            let mut create = |wanted: &firmware_name::Wanted| -> Result<()> {
+                let (disk, part) = crate::migration::boot::get_esp_disk_and_part(esp)
+                    .context("cannot find the ESP's disk and partition")?;
+                run_checked(
+                    efibootmgr(target_image).args([
+                        "--create",
+                        "--disk",
+                        &disk,
+                        "--part",
+                        &part,
+                        "--loader",
+                        &wanted.loader,
+                        "--label",
+                        &wanted.name,
+                    ]),
+                    "efibootmgr --create",
+                )
+            };
+            match firmware_name::start_named_entry(&wanted, &mut &read, &mut create, &mut &order) {
+                Ok(id) => {
+                    println!("[nvram] '{}' (Boot{id}) starts first", wanted.name);
+                    return Ok(Some(id));
+                }
+                Err(e) => eprintln!(
+                    "Warning: no firmware entry named '{}' ({e:#}); using an existing one.",
+                    wanted.name
+                ),
+            }
+        }
+        None => eprintln!(
+            "Warning: no name or shim found for the new system; its firmware entry is not named."
+        ),
     }
-    let txt = String::from_utf8_lossy(&out.stdout);
+    let txt = read()?;
     let Some(id) = rollback::parse_ostree_boot_entry_id(&txt) else {
         eprintln!(
             "Warning: no shim/GRUB firmware entry found; the new deployment boots through the \
@@ -3806,14 +3861,19 @@ fn put_grub_first(target_image: &str) -> Result<Option<String>> {
         );
         return Ok(None);
     };
-    let order = rollback::parse_boot_order(&txt).unwrap_or_default();
-    let new_order = rollback::build_new_boot_order(&order, &id);
-    run_checked(
-        efibootmgr(target_image).args(["--bootorder", &new_order]),
-        "efibootmgr --bootorder",
-    )?;
-    println!("[nvram] BootOrder: {new_order} (GRUB entry Boot{id} first)");
+    let current = rollback::parse_boot_order(&txt).unwrap_or_default();
+    order(&rollback::build_new_boot_order(&current, &id))?;
     Ok(Some(id))
+}
+
+/// The ESP's partition GUID, to tell its firmware entries from another disk's.
+fn esp_partuuid(esp: &str) -> Option<String> {
+    let out = Command::new("findmnt")
+        .args(["-n", "-o", "PARTUUID", "-T", esp])
+        .output()
+        .ok()?;
+    let uuid = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    (out.status.success() && !uuid.is_empty()).then_some(uuid)
 }
 #[cfg(test)]
 mod tests {

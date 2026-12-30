@@ -15,11 +15,12 @@
 //!   rollback snapshot, which proves that the package route installed it.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Context, Result, bail};
 
+use crate::firmware_name;
 use crate::ostree_install_commit::{format_bytes, remount_command, tree_usage};
 use crate::package_rollback::{self, ROLLBACK_DIR, ROLLBACK_ENTRY, ROLLBACK_ENTRY_ID};
 
@@ -80,6 +81,7 @@ impl Plan {
             println!("  keep   /{name}: {why}");
         }
         println!("  delete the \"Previous system\" boot entry and its kernel copies");
+        println!("  delete the old system's firmware boot entry");
         println!("Total: {}", format_bytes(self.total_bytes()));
     }
 }
@@ -328,6 +330,33 @@ fn run(argv: &[String]) -> Result<bool> {
         .success())
 }
 
+/// Delete the old system's firmware entry, once the running system has one
+/// of its own (#975). `before` is `efibootmgr -v` from before the install.
+fn remove_old_entries(before: &str, source_id: &str) -> Result<()> {
+    let name = crate::migration::os_release::read_os_release(Path::new("/"))?.name;
+    let now = crate::boot_audit::read_efibootmgr_verbose()?;
+    let Some(removal) = firmware_name::old_entries(before, &now, source_id, &name) else {
+        println!("[commit] no firmware entry is named '{name}'; the old entries stay");
+        return Ok(());
+    };
+    if removal.remove.is_empty() {
+        return Ok(());
+    }
+    // The named entry goes first before the other one goes away.
+    let order = crate::migration::rollback::parse_boot_order(&now).unwrap_or_default();
+    let order = crate::migration::rollback::build_new_boot_order(&order, &removal.keep);
+    if !run(&["efibootmgr", "--bootorder", &order].map(String::from))? {
+        bail!("efibootmgr --bootorder {order} failed");
+    }
+    for id in &removal.remove {
+        if !run(&["efibootmgr", "-b", id, "-B"].map(String::from))? {
+            bail!("efibootmgr -b {id} -B failed");
+        }
+        println!("[commit] deleted the old system's firmware entry Boot{id}");
+    }
+    Ok(())
+}
+
 /// `bootc-rebase commit` on a package host that switched. Without `apply`
 /// it only prints the plan. `confirm` gets the total size and says whether
 /// to go ahead.
@@ -357,9 +386,18 @@ pub fn run_host(apply: bool, confirm: &dyn Fn(&str) -> Result<bool>) -> Result<(
     // /boot is read-only on some OSTree systems; a failure here shows up as
     // a failed delete below.
     let _ = run(&remount_command("/boot", false));
+    // Read before `execute` deletes the rollback state.
+    let old_nvram = package_rollback::read_snapshot(&layout.state_dir)
+        .ok()
+        .and_then(|s| Some((s.nvram?.efibootmgr_v, s.source.id)));
     let result = execute(&layout, &plan);
     let _ = run(&remount_command(&physical, true));
     let outcome = result?;
+    if let Some((before, source_id)) = old_nvram
+        && let Err(e) = remove_old_entries(&before, &source_id)
+    {
+        eprintln!("Warning: the old system's firmware entry may remain: {e:#}");
+    }
     println!(
         "Commit complete: {} old-system path(s) deleted, {} reclaimed. The previous system \
          is gone, and this system is the only one installed.",
@@ -372,7 +410,6 @@ pub fn run_host(apply: bool, confirm: &dyn Fn(&str) -> Result<bool>) -> Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
     use tempfile::tempdir;
 
     const OSTREE_CMDLINE: &str =

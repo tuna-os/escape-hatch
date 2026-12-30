@@ -24,6 +24,12 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
 
 ## [Unreleased]
 
+### Fixed
+
+- A move from a package system now starts through a firmware entry with the
+  new system's `NAME`, not the old system's (for example "Fedora" after a move
+  to Bonito, #975). `commit --apply` deletes the old system's entry.
+
 ### Security
 
 - Every move now checks who signed the target image before it downloads the
