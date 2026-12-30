@@ -175,6 +175,47 @@ apps show the date of the results.
 
 A diagnostic or strict run still reaches a target that is not offered.
 
+## Automatic TPM disk unlock
+
+Status: **unproven** (not run). The live overlays of the systems on the old
+hold list were rebuilt on 2026-12-26 with a newer installer
+(tuna-os/escape-hatch#1007). No run shows that the disk then unlocks by itself.
+
+This dispatch tests one TunaOS cell:
+
+```sh
+gh workflow run iso-builder-ci.yml -R tuna-os/escape-hatch -f run_full=true \
+  -f only=skipjack-gnome -f tpm_autounlock=true
+```
+
+Add `-f diagnostic_unqualified=true` when the catalog gate refuses the target.
+The run builds the ISO in the browser. It installs with the `fisherman` of that
+ISO, with `tpm2-luks-passphrase` and a virtual TPM. It starts the disk once with
+the passphrase, and then again with the same TPM state and no passphrase. It
+does not drive the installer's windows. The desktop and pixel gates are
+advisory in this run.
+
+The `full-<slug>-diag` artifact holds the result:
+
+| Line in the harness evidence | Result |
+| --- | --- |
+| `TUNAOS_LUKS_E2E_TPM_AUTOUNLOCK_CONFIRMED` | proven: the disk unlocked |
+| `TUNAOS_LUKS_E2E_TPM_AUTOUNLOCK_FAILED reason=...` | the disk did not unlock (a red run, and a valid result) |
+| neither line | not run: the run stopped before the last start |
+
+Record the run id, the image and installer digests from the
+`browser-evidence-<slug>-*` artifact, and the result here.
+
+| Systems (`linux/amd64`) | Automatic unlock |
+| --- | --- |
+| `albacore:gnome`, `albacore:gnome-hwe`, `albacore:gnome-nvidia` | unproven |
+| `bonito:gnome`, `bonito:gnome-hwe`, `bonito-rawhide:gnome` | unproven |
+| `flounder-sid:gnome`, `flounder-sid:gnome-nvidia` | unproven |
+| `grouper:gnome`, `sailfin:gnome` | unproven |
+| `marlin:gnome`, `marlin:gnome-nvidia` | unproven |
+| `skipjack:gnome`, `skipjack:gnome-hwe`, `skipjack:gnome-nvidia` | unproven |
+| `yellowfin:gnome`, `yellowfin:gnome-hwe`, `yellowfin:gnome-nvidia` | unproven |
+
 ## Cold/warm pair protocol
 
 The existing `ci.yml` route accepts `run_full=true`, `pair=true` and one

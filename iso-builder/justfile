@@ -224,7 +224,11 @@ full-guest-verify:
     set -euo pipefail
     # The workflow step is capped at 25 minutes. Give the harness an absolute
     # deadline inside that cap, so it stops and prints its own diagnosis.
-    deadline=$(( $(date +%s) + 22 * 60 ))
+    # A tpm_autounlock run installs and then starts the disk twice: its step is
+    # capped at 60 minutes.
+    budget=22
+    if [ "${TPM_AUTOUNLOCK:-false}" = "true" ]; then budget=55; fi
+    deadline=$(( $(date +%s) + budget * 60 ))
     ISO="${RUNNER_TEMP}/${SLUG}.iso"
     if [ ! -f "$ISO" ]; then
       echo "::error::ISO file $ISO was not produced by Playwright build"
@@ -272,7 +276,17 @@ full-guest-verify:
         --timeout 900
     else
       echo "Running LUKS installation and reboot verification..."
-      sudo TBOX_E2E_IMAGE="$TBOX_E2E_IMAGE" E2E_WALL_CLOCK_DEADLINE="$deadline" \
+      # tpm_autounlock: a TunaOS medium with its own installer. The image is
+      # empty, so an ISO without that installer fails instead of using plain
+      # bootc. The desktop gates are advisory, so that a desktop fault does not
+      # stop the run before the start that answers the TPM question.
+      tpm_env=()
+      if [ "${TPM_AUTOUNLOCK:-false}" = "true" ]; then
+        TBOX_E2E_IMAGE=""
+        tpm_env=(TUNAOS_E2E_VERIFY_TPM_AUTOUNLOCK=1 TUNAOS_PIXEL_GATE=0 TUNAOS_DESKTOP_CONTRACT=0
+          VARIANT="${EDITION_REF%%:*}" FLAVOR="${EDITION_REF#*:}")
+      fi
+      sudo TBOX_E2E_IMAGE="$TBOX_E2E_IMAGE" "${tpm_env[@]}" E2E_WALL_CLOCK_DEADLINE="$deadline" \
         "${GITHUB_WORKSPACE}/iso-builder/harness/scripts/iso-e2e.sh" "$ISO" --luks \
         --output "${RUNNER_TEMP}/luks-verify-${SLUG}" \
         --timeout 900
