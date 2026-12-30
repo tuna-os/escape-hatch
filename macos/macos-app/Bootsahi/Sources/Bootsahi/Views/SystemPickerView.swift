@@ -8,6 +8,8 @@ import SwiftUI
 struct SystemPickerView: View {
     @EnvironmentObject private var app: AppModeModel
     @EnvironmentObject private var writer: FlowController
+    @EnvironmentObject private var flow: InstallFlowViewModel
+    @Environment(\.hardware) private var hardware
     @State private var search = ""
     @State private var desktop = ""
     @State private var showingSystems = false
@@ -46,6 +48,8 @@ struct SystemPickerView: View {
         }
         return WizardPage(title: Text(Strings.pickTitle), subtitle: Text(Strings.pickSubtitle), back: back) {
             VStack(alignment: .leading, spacing: Metrics.groupSpacing) {
+                if search.isEmpty, desktop.isEmpty { thisMac }
+                otherComputerHeading
                 if found.isEmpty {
                     Text(Strings.pickNoMatch)
                         .foregroundStyle(.secondary)
@@ -73,6 +77,11 @@ struct SystemPickerView: View {
                     .frame(maxWidth: .infinity)
             }
         }
+        .onAppear {
+            if flow.catalog == nil, let url = AppResources.url(forResource: "catalog", withExtension: "json") {
+                flow.loadCatalog(from: url)
+            }
+        }
         .searchable(text: $search, prompt: Text(Strings.pickSearch))
         .toolbar {
             ToolbarItem {
@@ -86,6 +95,46 @@ struct SystemPickerView: View {
         }
         .sheet(isPresented: $showingSystems) {
             OtherSystemsSheet(systems: state.systems) { writer.send(.openSystem($0)) }
+        }
+    }
+
+    /// The systems that install on the Mac in use. A row opens the check of
+    /// this Mac, whose caution nobody may skip.
+    @ViewBuilder private var thisMac: some View {
+        if app.installChoice(hardware: hardware) == .available {
+            let offered = flow.offeredEntries
+            if !offered.isEmpty {
+                RowGroup(title: Text(Strings.forThisMac), description: Text(Strings.forThisMacBody)) {
+                    ForEach(Array(offered.enumerated()), id: \.element.id) { index, entry in
+                        if index > 0 { Divider() }
+                        NavigationRow(title: Text(entry.title), lines: [entry.subtitle, entry.description],
+                                      action: {
+                                          flow.selectedEntry = entry
+                                          app.leaveWrite(writer: writer)
+                                          app.openInstallCheck()
+                                      }) {
+                            SystemLogo(name: entry.name ?? entry.title, listing: entry.listing(in: state.listings))
+                        }
+                    }
+                }
+            }
+        } else if case .unsupported = hardware, !app.policy.disableMigrate {
+            RowGroup(title: Text(Strings.forThisMac)) {
+                RowLabel(title: Text(Strings.thisMacCannot)) {
+                    RowIcon(symbol: "laptopcomputer")
+                } trailing: { EmptyView() }
+            }
+        }
+    }
+
+    private var otherComputerHeading: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(Strings.forOtherComputer)
+                .font(.title2.weight(.bold))
+                .accessibilityAddTraits(.isHeader)
+            Text(hardware.isIntel ? Strings.otherComputerBodyIntel : Strings.otherComputerBody)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -131,6 +180,9 @@ private struct SystemPage: View {
                         .font(.largeTitle.weight(.bold))
                         .accessibilityAddTraits(.isHeader)
                     Text(listing.summary)
+                        .foregroundStyle(.secondary)
+                    Label(Strings.forOtherComputer, systemImage: "pc")
+                        .font(.callout)
                         .foregroundStyle(.secondary)
                     if listing.recommended || listing.experimental {
                         Tag(text: Text(listing.recommended ? Strings.goodFirstDesktop : Strings.experimental),

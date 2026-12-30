@@ -64,6 +64,18 @@ public enum Strings {
     /// The guide the recovery steps continue in, on a phone.
     public static let macRecoveryURL = URL(string: "https://tunaos.org/docs/bootc-installer-asahi/gui-walkthrough#6-finish-in-recoveryos")!
 
+    // This computer and a different one: each list of systems says which
+    // computer it is for, and leads to the other list.
+    public static let forThisMac = String(localized: "For This Mac")
+    public static let forThisMacBody = String(localized: "These go beside macOS on this Mac.")
+    public static let forOtherComputer = String(localized: "For a Different Computer")
+    public static let otherComputerBody = String(localized: "These systems are for an Intel or AMD PC. They do not start on a Mac with Apple silicon. You put one on a USB stick here.")
+    /// On an Intel Mac, where nobody has tried these systems.
+    public static let otherComputerBodyIntel = String(localized: "These systems are for an Intel or AMD PC. They are not tested on Macs. You put one on a USB stick here.")
+    public static let thisMacCannot = String(localized: "This app cannot install a new system on this Mac.")
+    public static let otherComputerRow = String(localized: "Make a USB Stick")
+    public static let otherComputerRowSubtitle = String(localized: "More systems, for a different computer. They do not start on this Mac.")
+
     // 1. Choose: the words of bootables.org, where the systems come from
     public static let pickTitle = String(localized: "Try a new desktop")
     public static let pickSubtitle = String(localized: "These are complete Linux desktops. Pick one you like. Each one is signed by the people who build it.")

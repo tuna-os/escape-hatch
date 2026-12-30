@@ -35,8 +35,11 @@ primary button can look paler here than on your Mac.
 
 The start page has two rows, the same as in the Linux app. Select **Move This
 Computer to a New System**. **Write a USB Installer** makes a USB stick for a
-different computer. Its first page lists the desktops of the
-[Bootables](https://bootables.org) catalog. When you pick one, the window
+different computer. Its first page has two parts. **For This Mac** shows the
+systems that go beside macOS, and appears only on a supported Mac. **For a
+Different Computer** lists the desktops of the
+[Bootables](https://bootables.org) catalog. Those are for an Intel or AMD PC
+and do not start on a Mac with Apple silicon. When you pick one, the window
 takes the logo and the color of that system.
 
 The next page, **What Will Happen**, lists the steps. macOS stays installed.
@@ -54,7 +57,9 @@ is `macos-app/Bootsahi/Sources/Bootsahi/Resources/supported-models.json`.
 
 ![Choosing a system](screenshots/02-choose-image.png)
 
-Each row is a system that passed our tests for Apple Silicon Macs. A
+Each row under **For This Mac** is a system that passed our tests for Apple
+Silicon Macs. The row under **For a Different Computer** opens the USB writer,
+whose systems do not start on this Mac. A
 `Testing` tag means that the system gets new versions sooner and changes
 faster. Select a row to continue. The next page shows the image name under
 **Technical Details**. The app installs this image. Copy it into a bug report.
