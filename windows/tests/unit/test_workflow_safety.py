@@ -81,6 +81,27 @@ class WorkflowSafety(unittest.TestCase):
         self.assertIn("- 'windows/payload/builder/**'",
                       block(block(pr, 'filters: |'), 'windows-vm-runtime:'))
 
+    def test_the_vm_runtime_lane_probes_the_bundle_on_windows(self):
+        # #953: TCG must pass on a hosted Windows runner. WHPX is only recorded.
+        source = (WORKFLOWS / 'windows-vm-runtime.yml').read_text()
+        probe = block(block(source, 'jobs:'), 'windows-probe:')
+        self.assertIn('needs: build', probe)
+        self.assertIn('runs-on: windows-latest', probe)
+        self.assertEqual(block(probe, 'permissions:').strip(), 'contents: read')
+        self.assertIn('persist-credentials: false', probe)
+        self.assertIn('actions/download-artifact@', probe)
+        self.assertIn('WOOTC_TEST_RUNTIME_INSTALL_DIR', probe)
+        self.assertIn("-run '^TestVMExecutionProbeRealQEMU$'", probe)
+        self.assertIn("-run '^TestVMExecutionProbeRealQEMUWHPX$'", probe)
+        # A skipped test also passes.
+        for test in ('TestRealArchive', 'TestVMExecutionProbeRealQEMU', 'TestVMExecutionProbeRealQEMUWHPX'):
+            self.assertIn(f"'--- PASS: {test} '", probe)
+        self.assertNotIn('continue-on-error', probe)
+        self.assertNotIn('Enable-WindowsOptionalFeature', probe)
+        self.assertIn('retention-days: 14', probe)
+        filters = block(block((WORKFLOWS / 'pr.yml').read_text(), 'filters: |'), 'windows-vm-runtime:')
+        self.assertIn("- 'windows/app/vm_probe*.go'", filters)
+
     def test_write_permissions_are_scoped_to_publishing_and_retry(self):
         allowed = {'windows-release.yml': {'publish:'},
                    'windows-e2e-gui.yml': {'publish:'},

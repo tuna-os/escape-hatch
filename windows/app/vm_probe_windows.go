@@ -52,7 +52,7 @@ func (a *App) executeVMProbe(cap VMCapability) vmExecutionProbeResult {
 		return failed
 	}
 	serial := filepath.Join(dir, "serial.log")
-	accelerator := "whpx,kernel-irqchip=off"
+	accelerator := vmWHPXAccelerator
 	cmd := newVMProbeCommand(cap.QEMUPath, dir, "-machine", "q35", "-accel", accelerator, "-cpu", "max", "-smp", "1", "-m", "128", "-display", "none", "-monitor", "none", "-serial", "file:"+serial, "-drive", "file="+qemuEscape(disk)+",format=raw,if=floppy,readonly=on", "-boot", "a")
 	cmd.Env = vmProcessEnvironment(qemuDir(), dir)
 	cmd.SysProcAttr = vmProcessAttributes()
