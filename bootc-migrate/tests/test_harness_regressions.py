@@ -764,6 +764,8 @@ class KnownFlakeSignature(unittest.TestCase):
     def test_harness_decides_the_signature_opt_out_from_the_target(self):
         # The matrix, the single-cell workflow and the `just e2e*` recipes all
         # run run-e2e.sh. It decides alone, so no caller can forget to opt out.
+        decision_start = HARNESS.index('\ncase "$VM_TARGET_IMAGE" in\n    ghcr.io/tuna-os/')
+        decision_end = HARNESS.index("\nesac\n", decision_start) + len("\nesac\n")
         migration_step = HARNESS.index('step "=== Running migration inside VM ==="')
         start = HARNESS.index('if [ "$IS_PACKAGE_INSTALL" = true ]; then', migration_step)
         end = HARNESS.index("\n# #256:", start)
@@ -777,6 +779,7 @@ class KnownFlakeSignature(unittest.TestCase):
                 "E2E_PACKAGE_CROSS_FAMILY=0",
                 'VM_TARGET_IMAGE="$1"',
                 'E2E_MODE="$2"',
+                HARNESS[decision_start:decision_end],
                 command_builder,
                 'printf "%s\\n" "$MIGRATE_CMD"',
             ]
@@ -795,7 +798,10 @@ class KnownFlakeSignature(unittest.TestCase):
             ("ghcr.io/projectbluefin-evil/dakota:stable", True),
             ("example.com/ghcr.io/projectbluefin/dakota:stable", True),
             ("ghcr.io/projectbluefin/utah:testing", True),
-            ("ghcr.io/bootcrew/opensuse-bootc:latest", True),
+            ("ghcr.io/bootcrew/opensuse-bootc:latest", False),
+            ("ghcr.io/bootcrew/ubuntu-bootc:latest", True),
+            ("ghcr.io/ublue-os/bluefin:gts", False),
+            ("quay.io/fedora/fedora-bootc:44", True),
             ("ghcr.io/tuna-os-fork/marlin:gnome", True),
             ("ghcr.io/tuna-os/marlin:gnome", False),
         ]:
@@ -813,6 +819,35 @@ class KnownFlakeSignature(unittest.TestCase):
                         self.assertEqual(command.startswith(f"{opt_out}=1 "), opted_out)
                         self.assertEqual(command.count(opt_out), int(opted_out))
                         self.assertIn(f"--target-image {target} ", command)
+
+
+    def test_every_route_uses_the_signature_opt_out(self):
+        # A command that installs $VM_TARGET_IMAGE and leaves the opt-out away
+        # fails on every third-party target. --plan checks no signature.
+        commands = [
+            line
+            for line in HARNESS.splitlines()
+            if "--target-image '$VM_TARGET_IMAGE' --target-backend" in line
+            and "--plan" not in line
+        ]
+        self.assertEqual(len(commands), 6)
+        for line in commands:
+            self.assertRegex(line.strip(), r'^"\$\{?SIGNATURE_ENV\}?')
+
+    def test_every_route_refuses_before_its_real_run(self):
+        real_runs = [
+            'step "=== ostree-rebase: running bootc-rebase',
+            'step "=== composefs-to-ostree: running bootc-rebase',
+            'step "=== image-swap: running bootc-rebase',
+        ]
+        for real_run in real_runs:
+            before = HARNESS[: HARNESS.index(real_run)].rstrip().splitlines()[-1]
+            with self.subTest(route=real_run):
+                self.assertIn("assert_signer_refusals ", before)
+        shared = HARNESS[HARNESS.index('step "=== Running migration inside VM ==="') :]
+        shared = shared[: shared.index('root@localhost "$MIGRATE_CMD"')]
+        self.assertIn("bootc-rebase --source-backend package", shared.split("assert_signer_refusals ")[1])
+        self.assertIn("bootc-migrate --force", shared.split("assert_signer_refusals ")[2])
 
 
 class MislabeledPaths(unittest.TestCase):

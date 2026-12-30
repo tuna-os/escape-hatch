@@ -12,7 +12,7 @@ public sealed record ConfigurationImage(string Id, string Name, string ImageRef,
     // The official logo links and brand colour from its Bootables listing (ImageLook).
     string Logo = "", string LogoDark = "", string Color = "",
     // Not tested yet: offered only after the person turns on "Show
-    // experimental" (#313). Never Admitted; the plan then opts in.
+    // untested systems" (#313). Never Admitted; the plan then opts in.
     bool Experimental = false,
     // The boot stack: "Replace Windows" depends on it (OffersReplaceWindows).
     bool ComposeFs = false, string Bootloader = "");
@@ -124,7 +124,7 @@ public sealed class ConsumerConfiguration
     public string LinkNotice { get; private set; } = "";
     private MigrateRequest? pendingMigrate;
     public IReadOnlyList<ConfigurationImage> Images => catalogue?.Images ?? Array.Empty<ConfigurationImage>();
-    // "Show experimental" (#313): the engine lists systems that have not
+    // "Show untested systems" (#313): the engine lists systems that have not
     // passed an install test, and the person chooses whether to see and
     // pick them. Off until the person turns it on.
     public bool HasExperimental => Images.Any(image => image.Experimental);
@@ -144,7 +144,7 @@ public sealed class ConsumerConfiguration
     public IReadOnlyList<ConfigurationImage> OfferedImages =>
         Images.Where(image => !image.Experimental || showExperimental || image.Id == LinkedImage?.Id).ToArray();
     // Whether the plan may name this system: admitted, or untested and
-    // the person turned on Show experimental.
+    // the person turned on Show untested systems.
     public bool CanChoose(ConfigurationImage image) => image.Admitted || (image.Experimental && showExperimental);
     // Null until the authenticated configuration has been read.
     public IReadOnlyList<ConfigurationStorage>? ObservedStorage => catalogue?.Storage;

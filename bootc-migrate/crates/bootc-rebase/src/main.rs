@@ -544,15 +544,20 @@ fn execute_rebase(args: &Args) -> Result<()> {
         return Ok(());
     }
 
-    if from == Backend::Package {
-        return run_package_install_preflight(args);
-    }
-
     if !r.implemented {
         bail!(
             "the {from} -> {to} route is not implemented yet; \
              see https://github.com/tuna-os/bootc-migrate/issues/30"
         );
+    }
+
+    // Who signed the image? Every route, dry runs included, before the scans
+    // below unpack any of it.
+    bootc_migrate_core::rebase_controller::validate_target_image(&args.target_image)?;
+    bootc_migrate_core::image_signature::verify_target(&args.target_image)?;
+
+    if from == Backend::Package {
+        return run_package_install_preflight(args);
     }
 
     if to == Backend::Composefs

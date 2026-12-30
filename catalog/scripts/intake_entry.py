@@ -174,6 +174,7 @@ def select(bootables: dict, catalog: dict, skip: dict, issues: list[dict], limit
     if bootables.get("schemaVersion") != 1 or not isinstance(bootables.get("entries"), list):
         raise ValueError("unsupported bootables.org catalog")
     refs = catalog_refs(catalog)
+    listed = {entry.get("listing") for entry in catalog["entries"]}
     open_keys = open_issue_keys(issues)
     eligible, rejected, in_catalog = [], [], 0
     for entry in bootables["entries"]:
@@ -183,7 +184,7 @@ def select(bootables: dict, catalog: dict, skip: dict, issues: list[dict], limit
             continue
         if only and item["key"] != only:
             continue
-        if item["ref"] in refs:
+        if item["ref"] in refs or item["key"] in listed:
             in_catalog += 1
             continue
         why = ineligible(entry, item)
@@ -272,6 +273,7 @@ def make_entry(item: dict, probe: dict, catalog: dict) -> dict:
         platforms["linux"] = {"imageRef": item["ref"]}
     entry = {
         "id": ident,
+        "listing": item["key"],
         "name": entry_name(item, {e["name"] for e in entries}),
         "description": item["summary"] or f"{item['name'] or item['id']}, listed on bootables.org.",
         "emoji": DEFAULT_EMOJI,

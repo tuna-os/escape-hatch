@@ -99,6 +99,9 @@ on:
       # its 80G C:, which cannot hold the room beside root.disk.
       replace_windows: { type: boolean, default: false }
       remove_windows: { type: boolean, default: false }
+      # none | cancel (#949): with remove_windows, first start the removal
+      # without a confirmation and check that nothing changed.
+      interrupt_removal: { type: string, default: 'none' }
       # Let the first MokManager countdown run out (#286): GRUB refuses the
       # kernel and starts Windows, Continue writes the key request again,
       # the blue screen returns and is enrolled. See tests/e2e/lib/mok.sh.
@@ -864,6 +867,7 @@ jobs:
           WOOTC_E2E_ANTICHEAT: ${{ inputs.anticheat_check && '1' || '0' }}
           LUKS_PASSPHRASE_INSTALL: ${{ inputs.luks_passphrase }}
           SMALL_ESP_REFUSAL_RUN: ${{ inputs.small_esp_refusal }}
+          WOOTC_E2E_INTERRUPT_REMOVAL: ${{ inputs.interrupt_removal }}
         run: |
           cd tests/e2e
           FLAGS=()
@@ -1342,6 +1346,7 @@ jobs:
           name: msix-results-${{ inputs.case_name || 'run' }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             /tmp/evidence/*/msix-checklist.txt
+            /tmp/evidence/*/msix-checklist-reasons.txt
             /tmp/evidence/*/results.jsonl
             /tmp/evidence/*/msix-usb-evidence.txt
             /tmp/evidence/msix-package-version.txt

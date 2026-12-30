@@ -486,26 +486,45 @@ and the target image ships Plymouth, the tool adds `splash`.
 
 ### Image signature check
 
-Phase 2 checks that the target image was signed before it imports anything. The
-signature is the keyless cosign signature stored beside the image: a Sigstore
-bundle (the tag `sha256-<hex>`, cosign 3) or a classic signature (the tag
-`sha256-<hex>.sig`). It must chain to the vendored Sigstore trusted root
-(`crates/bootc-migrate-core/src/sigstore-trusted-root.json`), be recorded in
-the Rekor log, and name an accepted signer by exact match. GitHub Actions must
-have issued its certificate. The accepted signers are:
+Every move checks who signed the target image before it downloads the system
+or changes anything. This applies to `bootc-migrate`, to every `bootc-rebase`
+route and to dry runs. The accepted signers of an image come from the signed
+[Bootables catalog](https://github.com/tuna-os/bootables), the same list that
+Escape Hatch uses for USB sticks:
 
-| Image | Signer |
-|---|---|
-| `ghcr.io/projectbluefin/dakota`, `dakota-nvidia` | `publish.yml` of `projectbluefin/dakota`, on `testing` or `main` |
-| `ghcr.io/tuna-os/ohio`, `ohio-nvidia` | `build-ohio.yml` of `tuna-os/ohio`, on `testing` |
-| Every other image | `reusable-build-image.yml` of `tuna-os/tunaOS`, on `main` (the `trustedSigners` of `catalog/catalog.json`) |
+- **The catalog lists the image.** The signer that the catalog names must have
+  signed it: a GitHub Actions workflow (keyless cosign), or a key. A
+  workflow must have run in the repository and on the branch that the catalog
+  names. The tool downloads a key from the address in the catalog, and
+  compares its SHA-256 with the catalog.
+- **The catalog does not list the image.** The TunaOS build workflow
+  (`reusable-build-image.yml` of `tuna-os/tunaOS`, on `main`) must have signed
+  it. `ghcr.io/tuna-os/ohio-nvidia` has its own workflow, `build-ohio.yml`.
 
-The signed payload must name the manifest digest of the image. A missing or
-invalid signature, or any other signer, stops the migration before the system
-changes.
+The catalog itself must carry the signature of its publish workflow. The tool
+reads both signature formats that cosign writes: a Sigstore bundle (the tag
+`sha256-<hex>`, cosign 3) and a classic signature (the tag `sha256-<hex>.sig`).
+A keyless signature must chain to the vendored Sigstore trusted root
+(`crates/bootc-migrate-core/src/sigstore-trusted-root.json`) and be recorded in
+the Rekor log. The signed payload must name the manifest digest of the image.
 
-To migrate to a third-party image that these signers did not sign, set
-`BOOTC_MIGRATE_ALLOW_UNSIGNED=1`. The migration then warns and skips the check.
+A missing or invalid signature, or any other signer, stops the move. If the
+tool cannot read the catalog or a signature, it also stops, and says that.
+
+The move installs the digest that was checked, also when the tag moves
+meanwhile. The new system follows the tag, so `bootc upgrade` works as usual.
+
+To use an image that these signers did not sign, for example one that you
+built, set `BOOTC_MIGRATE_ALLOW_UNSIGNED=1` for that command. The tool then
+warns and skips the signature check, and only that check. It still installs one
+digest if it can read the image in its registry. `sudo` drops the variable, so
+write it after `sudo`:
+
+```bash
+sudo BOOTC_MIGRATE_ALLOW_UNSIGNED=1 bootc-migrate --target-image <image>
+```
+
+The Escape Hatch app never sets it.
 
 ### Hardware and firmware check
 

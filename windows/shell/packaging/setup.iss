@@ -23,7 +23,7 @@
   #error OutputBaseName is required
 #endif
 
-; The "Write a USB installer" mode runs the media helper beside
+; The "Write a USB Installer" mode runs the media helper beside
 ; Wootc.Shell.exe, and the helper runs its two engines from beside
 ; itself: tunaos-media-engine.exe (ISO builds) and
 ; tunaos-media-write-medium.exe (prepared installer images). The package job
