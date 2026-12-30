@@ -1824,6 +1824,42 @@ sbs_ssh_image base:latest out:latest
             for key in ("rsa", "ecdsa", "ed25519"):
                 self.assertIn(key, containerfile)
 
+    def test_a_failed_boot_check_prints_the_ssh_answer_and_the_end_of_the_serial_log(self):
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, "vars.fd").write_text("")
+            body = f"""
+cd "{directory}"
+OVMF_CODE=code.fd OVMF_VARS_TEMPLATE=vars.fd SSH_PORT=2222 PASSPHRASE=p
+seq() {{ echo 1; }}
+sleep() {{ command sleep 0.05; }}
+ssh() {{ echo "ssh: banner exchange timed out" >&2; return 255; }}
+qemu-system-x86_64() {{ printf '\\033[0;32mserial line %s\\033[0m\\n' {{1..200}}; }}
+sbs_boot new bluefin-dakota btrfs
+"""
+            result = self.bash(body)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        output = result.stdout.splitlines()
+        self.assertIn("SSH answer: <none>", output)
+        self.assertIn("ssh: banner exchange timed out", output)
+        # The last 80 lines only, without the colour codes.
+        self.assertIn("serial line 200", output)
+        self.assertIn("serial line 121", output)
+        self.assertNotIn("serial line 120", output)
+
+    def test_the_install_lists_the_new_esp_before_unmounting_it(self):
+        body = (
+            "LOOP=/dev/loop9 MAPPER_NEW=new PASSPHRASE=p TARGET_IMAGE=t TARGET_INSTALL_IMAGE=t\n"
+            "sbs_install_beside"
+        )
+        result = self.bash(body, SBS_DRY_RUN="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        commands = [line[2:] for line in result.stdout.splitlines() if line.startswith("+ ")]
+        listing = commands.index("find /var/tmp/sbs-new-root/boot -maxdepth 3 -printf %P\\n")
+        install = next(i for i, c in enumerate(commands) if c.startswith("podman run"))
+        unmount = next(i for i, c in enumerate(commands) if c.startswith("umount "))
+        self.assertLess(install, listing)
+        self.assertLess(listing, unmount)
+
     def test_sbs_shrink_mapping_feeds_passphrase_on_stdin_with_key_file_dash(self):
         with tempfile.TemporaryDirectory() as directory:
             args_log = Path(directory) / "args.log"

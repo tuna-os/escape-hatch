@@ -138,6 +138,8 @@ sbs_install_beside() {
         --root-ssh-authorized-keys /workspace/test_key.pub /target
     run partx -a --nr "$OLD_ESP" "$LOOP"
     run udevadm settle
+    # Names only: the job log shows whether a loader and an entry were written.
+    run find "$mnt/boot" -maxdepth 3 -printf '%P\n' || true
     run umount "$mnt/boot" "$mnt"
     run cryptsetup luksClose "$MAPPER_NEW"
 }
@@ -290,6 +292,8 @@ sbs_find_ovmf() {
 # check, and shut it down.
 sbs_boot() {
     local label=$1 want_id=$2 want_fs=$3 log="qemu-${1//[^a-z0-9]/-}.log" answer=""
+    local ssh_error=""
+    local ssh_error_file=/tmp/sbs-ssh-error
     local ssh_opts=(-i ./test_key -p "$SSH_PORT" -o ConnectTimeout=2 -o StrictHostKeyChecking=no
         -o UserKnownHostsFile=/dev/null -o BatchMode=yes)
     step "boot the $label system"
@@ -322,13 +326,16 @@ sbs_boot() {
     QEMU_PID=$!
     for _ in $(seq 1 120); do
         if answer=$(ssh "${ssh_opts[@]}" root@localhost \
-            '. /etc/os-release; echo "ID=$ID"; echo "VAR_FS=$(findmnt -no FSTYPE --target /var)"' 2>/dev/null); then
+            '. /etc/os-release; echo "ID=$ID"; echo "VAR_FS=$(findmnt -no FSTYPE --target /var)"' 2>"$ssh_error_file"); then
             break
         fi
         kill -0 "$QEMU_PID" 2>/dev/null || break
         sleep 5
     done
     echo "$answer"
+    # Read now: the poweroff below would add its own error.
+    ssh_error=$(cat "$ssh_error_file" 2>/dev/null || true)
+    rm -f "$ssh_error_file"
     ssh "${ssh_opts[@]}" root@localhost systemctl poweroff 2>/dev/null || true
     for _ in $(seq 1 30); do kill -0 "$QEMU_PID" 2>/dev/null || break; sleep 2; done
     kill "$QEMU_PID" 2>/dev/null || true
@@ -338,6 +345,12 @@ sbs_boot() {
     QEMU_PID="" INJECTOR_PID=""
     if ! grep -qx "ID=$want_id" <<<"$answer" || ! grep -qx "VAR_FS=$want_fs" <<<"$answer"; then
         echo "FAIL: the $label system should be ID=$want_id on $want_fs (see $log)"
+        echo "SSH answer: ${answer:-<none>}"
+        echo "--- last ssh error ---"
+        echo "$ssh_error"
+        echo "--- last 80 lines of $log ---"
+        # Without the escape sequences, which would clear or recolour the job log.
+        tail -n 80 "$log" | sed 's/\x1b\[[0-9;?]*[a-zA-Z]//g; s/\r//g'
         return 1
     fi
     echo "OK: the $label system answered as ID=$want_id on $want_fs"
