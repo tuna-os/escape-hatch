@@ -1,0 +1,74 @@
+name: Windows VM runtime (test-signed)
+
+# Builds wootc-vm-runtime.zip, the QEMU and helper bundle that the app needs to
+# open the Linux window (#953). It signs with a key made for this run and keeps
+# the ZIP as a short-lived artifact. It publishes nothing: no release ships it.
+
+on:
+  # Pull requests reach this workflow through pr.yml.
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-vm-runtime-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    working-directory: windows
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: windows/app/go.mod
+          cache: false
+      - uses: $/windows/.github/actions/podman-runtime
+      # Root, so the files in the initramfs belong to root inside the VM.
+      - name: Build the VM helper
+        run: |
+          set -euo pipefail
+          sudo payload/builder/build-builder.sh "$RUNNER_TEMP/helper"
+          sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/helper"
+          (cd "$RUNNER_TEMP/helper" &&
+            sha256sum builder-vmlinuz builder-initramfs.img builder-protocol.json |
+            tee "$RUNNER_TEMP/helper-SHA256SUMS")
+          ls -l "$RUNNER_TEMP/helper"
+      - name: Make a throwaway signing key
+        working-directory: windows/app
+        run: go run ./tools/signmanifest generate "$RUNNER_TEMP/seed" "$RUNNER_TEMP/public.hex"
+      - name: Build the runtime bundle
+        run: |
+          python3 packaging/build-vm-runtime.py --helper-dir "$RUNNER_TEMP/helper" \
+            --signing-seed "$RUNNER_TEMP/seed" --output "$RUNNER_TEMP/wootc-vm-runtime.zip"
+      - name: Remove the private signing seed
+        if: always()
+        run: rm -f "$RUNNER_TEMP/seed"
+      - name: Install the bundle with the app's own installer
+        working-directory: windows/app
+        run: |
+          set -euo pipefail
+          WOOTC_TEST_RUNTIME_PUBLIC_KEY="$(cat "$RUNNER_TEMP/public.hex")"
+          export WOOTC_TEST_RUNTIME_PUBLIC_KEY
+          export WOOTC_TEST_RUNTIME_ARCHIVE="$RUNNER_TEMP/wootc-vm-runtime.zip"
+          go test ./internal/runtimebundle -run '^TestRealArchive$' -count=1 -v | tee "$RUNNER_TEMP/real-archive.log"
+          # A skipped test also passes.
+          grep -q -- '--- PASS: TestRealArchive' "$RUNNER_TEMP/real-archive.log"
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: wootc-vm-runtime-test-signed-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/wootc-vm-runtime.zip
+            ${{ runner.temp }}/public.hex
+            ${{ runner.temp }}/helper-SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7

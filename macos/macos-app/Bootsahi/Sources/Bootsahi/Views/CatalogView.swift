@@ -41,14 +41,26 @@ struct CatalogView: View {
                         let others = offered.filter { $0 != linked }
                         if !others.isEmpty { group(others, title: Strings.moveOthersGroup) }
                     } else {
-                        group(offered, title: nil)
+                        group(offered, title: Strings.forThisMac)
                     }
+                    if app.writeChoice == .available { otherComputer }
                 }
             }
         }
     }
 
     private func back() { app.leaveInstall(flow: flow) }
+
+    /// The way to the systems that this Mac cannot run.
+    private var otherComputer: some View {
+        RowGroup(title: Text(Strings.forOtherComputer)) {
+            NavigationRow(title: Text(Strings.otherComputerRow), lines: [Strings.otherComputerRowSubtitle],
+                          action: {
+                              back()
+                              app.chooseWrite()
+                          }) { RowIcon(symbol: "externaldrive") }
+        }
+    }
 
     private func group(_ entries: [CatalogEntry], title: String?) -> some View {
         RowGroup(title: title.map { Text($0) }) {

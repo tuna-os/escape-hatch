@@ -5718,9 +5718,23 @@ ROLLBACK_BOOTORDER="$FEDORA_BOOTNUM,$SDBOOT_BOOTNUM"
 for entry in $(echo "$ORIG_BOOTORDER" | tr ',' ' '); do
     case ",$ROLLBACK_BOOTORDER," in *",$entry,"*) ;; *) ROLLBACK_BOOTORDER="$ROLLBACK_BOOTORDER,$entry" ;; esac
 done
-step "rollback: reordering BootOrder to $ROLLBACK_BOOTORDER (was $ORIG_BOOTORDER)"
 PRE_ROLLBACK_BOOT_ID=$(capture_boot_id)
-ssh $SSH_OPTS root@localhost "efibootmgr --bootorder $ROLLBACK_BOOTORDER >/dev/null && systemctl reboot" || true
+if [ -n "${E2E_APP_FLATPAK:-}" ]; then
+    # The app's own "Go back" row and dialog. It runs `bootc-rebase rollback
+    # --reboot`, which sets BootOrder and restarts the system itself.
+    step "rollback: the app goes back (BootOrder was $ORIG_BOOTORDER)"
+    APP_OUT=$(app_way_back probe)
+    echo "$APP_OUT"
+    fetch_app_shots
+    echo "$APP_OUT" | grep -q "RESULT ok" || { echo "FAIL: the app on the migrated system offers no way back"; exit 1; }
+    APP_OUT=$(app_way_back go-back)
+    echo "$APP_OUT"
+    echo "$APP_OUT" | grep -q "go-back started" || { echo "FAIL: the app's Go back row did not start the way back"; exit 1; }
+    if echo "$APP_OUT" | grep -q "RESULT fail"; then echo "FAIL: the app did not go back"; exit 1; fi
+else
+    step "rollback: reordering BootOrder to $ROLLBACK_BOOTORDER (was $ORIG_BOOTORDER)"
+    ssh $SSH_OPTS root@localhost "efibootmgr --bootorder $ROLLBACK_BOOTORDER >/dev/null && systemctl reboot" || true
+fi
 
 sleep 3
 wait_for_ssh_with_msg "OSTree rollback boot SSH" 360 "vm-rollback" || {
@@ -5747,6 +5761,23 @@ if [ -z "$WP_AFTER_ROLLBACK" ] || [ "$WP_AFTER_ROLLBACK" = "0" ]; then
     echo "FAIL: Bluefin /var wallpaper missing after rollback ($WP_AFTER_ROLLBACK bytes)"; exit 1
 fi
 echo "OK: Bluefin /var preserved through rollback ($WP_AFTER_ROLLBACK bytes)."
+
+if [ -n "${E2E_APP_FLATPAK:-}" ]; then
+    # Going back is permanent: one more restart must stay on the old system.
+    PRE_AGAIN_BOOT_ID=$(capture_boot_id)
+    ssh $SSH_OPTS root@localhost "systemctl reboot" || true
+    sleep 3
+    wait_for_ssh_with_msg "second OSTree boot SSH" 360 "vm-rollback" || {
+        echo "FAIL: SSH did not answer after the second restart on the old system"
+        exit 1
+    }
+    assert_boot_id_changed "$PRE_AGAIN_BOOT_ID" "second restart after Go back"
+    AGAIN_CMDLINE=$(ssh $SSH_OPTS root@localhost "cat /proc/cmdline")
+    if echo "$AGAIN_CMDLINE" | grep -qE "$CFS_KARG_RE" || ! echo "$AGAIN_CMDLINE" | grep -q 'ostree='; then
+        echo "FAIL: the second restart left the old system (cmdline: $AGAIN_CMDLINE)"; exit 1
+    fi
+    echo "OK: the second restart stays on the old system."
+fi
 
 # #266: Inspect base system state on rollback before return trip
 step "rollback: inspecting OSTree base system state before return trip (#266)"

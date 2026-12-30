@@ -123,7 +123,9 @@ final class WriterScreenshotTests: XCTestCase {
         let host = NSHostingView(rootView: AppRootView()
             .environmentObject(InstallFlowViewModel.fixture(step: .welcome))
             .environmentObject(AppModeModel(screen: .write))
-            .environmentObject(writer))
+            .environmentObject(writer)
+            // A listed Mac, not the build machine: the list shows both groups.
+            .environment(\.hardware, .supported(try XCTUnwrap(SupportedModels.bundled()?.models.first))))
         // The title, the Back button and the search field live in the title bar.
         if #available(macOS 14.0, *) { host.sceneBridgingOptions = .all }
         let window = ActiveWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 720),

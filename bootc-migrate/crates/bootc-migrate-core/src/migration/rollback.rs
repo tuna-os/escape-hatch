@@ -47,6 +47,84 @@ pub fn stage_rollback_binary(binary: &Path, dest: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Whether `boot_root` has a boot entry of an OSTree deployment.
+fn has_ostree_entry(boot_root: &Path) -> bool {
+    std::fs::read_dir(boot_root.join("loader/entries")).is_ok_and(|entries| {
+        entries.flatten().any(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            name.starts_with("ostree-") && name.ends_with(".conf")
+        })
+    })
+}
+
+/// The device that an fstab mounts at `/boot`, if it has its own.
+fn separate_boot_device(fstab: &str) -> Option<&str> {
+    fstab.lines().find_map(|line| {
+        let mut fields = line.split_whitespace();
+        let device = fields.next().filter(|device| !device.starts_with('#'))?;
+        (fields.next()?.trim_end_matches('/') == "/boot").then_some(device)
+    })
+}
+
+/// Mount `device` read-only at a private place and look for an OSTree entry.
+fn device_has_ostree_entry(device: &str) -> Result<bool> {
+    let dir = tempfile::tempdir().context("failed to create a temporary mount point")?;
+    let output = Command::new("mount")
+        .args(["-o", "ro", "--", device])
+        .arg(dir.path())
+        .output()
+        .context("failed to execute mount")?;
+    if !output.status.success() {
+        bail!(
+            "cannot read the old system's /boot partition {device}: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+    let found = has_ostree_entry(dir.path());
+    let unmounted = Command::new("umount").arg(dir.path()).status();
+    if !unmounted.is_ok_and(|status| status.success()) {
+        eprintln!("Warning: could not unmount {}.", dir.path().display());
+    }
+    Ok(found)
+}
+
+/// Whether the old system can still start from its own `/boot`.
+///
+/// The new system may mount something else at `/boot`: Dakota mounts the ESP
+/// there. Then the old `/boot` is a directory of the root filesystem
+/// (`/sysroot/boot`), or a partition that only the fstab of the old
+/// deployment names.
+fn old_system_has_boot_entry(
+    boot_roots: &[&Path],
+    deploy_root: &Path,
+    device_has_entry: impl Fn(&str) -> Result<bool>,
+) -> Result<bool> {
+    if boot_roots.iter().any(|root| has_ostree_entry(root)) {
+        return Ok(true);
+    }
+    let subdirs = |dir: &Path| {
+        std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .collect::<Vec<_>>()
+    };
+    for stateroot in subdirs(deploy_root) {
+        for deployment in subdirs(&stateroot.join("deploy")) {
+            let Ok(fstab) = std::fs::read_to_string(deployment.join("etc/fstab")) else {
+                continue;
+            };
+            if let Some(device) = separate_boot_device(&fstab)
+                && device_has_entry(device)?
+            {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
 /// Check prerequisites for rolling back to OSTree.
 pub fn verify_rollback_prerequisites() -> Result<()> {
     // 1. UEFI firmware check
@@ -68,24 +146,16 @@ pub fn verify_rollback_prerequisites() -> Result<()> {
         bail!("already booted on OSTree — nothing to rollback.");
     }
 
-    // 4. OSTree BLS entry check: /boot/loader/entries/ostree-*.conf must exist
-    let bls_dir = Path::new("/boot/loader/entries");
-    let has_ostree_bls = if bls_dir.is_dir() {
-        std::fs::read_dir(bls_dir)
-            .ok()
-            .map(|entries| {
-                entries.flatten().any(|e| {
-                    let name = e.file_name().to_string_lossy().into_owned();
-                    name.starts_with("ostree-") && name.ends_with(".conf")
-                })
-            })
-            .unwrap_or(false)
-    } else {
-        false
-    };
-
-    if !has_ostree_bls {
-        bail!("No OSTree BLS entry found under /boot/loader/entries/ostree-*.conf.");
+    // 4. OSTree BLS entry check: the old system's /boot must still list it
+    if !old_system_has_boot_entry(
+        &[Path::new("/boot"), Path::new("/sysroot/boot")],
+        Path::new("/sysroot/ostree/deploy"),
+        device_has_ostree_entry,
+    )? {
+        bail!(
+            "No OSTree boot entry (loader/entries/ostree-*.conf) found in /boot, \
+             /sysroot/boot or the old system's own /boot partition."
+        );
     }
 
     Ok(())
@@ -479,6 +549,56 @@ pub fn run_rollback(reboot: bool, dry_run: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_old_boot_entry_is_found_wherever_the_old_boot_is() {
+        // Run 52783076497: Dakota mounts the ESP at /boot, so the entry of the
+        // old system is under /sysroot/boot, and rollback refused.
+        let entry = "loader/entries/ostree-1.conf";
+        let fstab = "# /boot is separate\nUUID=root / btrfs subvol=root 0 0\n\
+                     UUID=esp /boot/efi vfat umask=0077 0 2\nUUID=boot /boot ext4 defaults 1 2\n";
+        // (the file with the entry, the old fstab, the device with one, found)
+        for (file, fstab, device, expected) in [
+            (Some("boot"), "", None, true),
+            (Some("sysroot-boot"), "", None, true),
+            (None, fstab, Some("UUID=boot"), true),
+            (None, fstab, None, false),
+            (
+                None,
+                "UUID=esp /boot/efi vfat defaults 0 2\n",
+                Some("UUID=esp"),
+                false,
+            ),
+            (None, "", None, false),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let etc = dir.path().join("deploy/default/deploy/abc.0/etc");
+            std::fs::create_dir_all(&etc).unwrap();
+            std::fs::write(etc.join("fstab"), fstab).unwrap();
+            if let Some(boot) = file {
+                let path = dir.path().join(boot).join(entry);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, "").unwrap();
+            }
+            let roots = [dir.path().join("boot"), dir.path().join("sysroot-boot")];
+            let found = old_system_has_boot_entry(
+                &[&roots[0], &roots[1]],
+                &dir.path().join("deploy"),
+                |asked| Ok(Some(asked) == device),
+            )
+            .unwrap();
+            assert_eq!(found, expected, "{file:?} {fstab:?} {device:?}");
+        }
+    }
+
+    #[test]
+    fn an_old_boot_partition_that_cannot_be_read_stops_the_rollback() {
+        let dir = tempfile::tempdir().unwrap();
+        let etc = dir.path().join("default/deploy/abc.0/etc");
+        std::fs::create_dir_all(&etc).unwrap();
+        std::fs::write(etc.join("fstab"), "UUID=boot /boot ext4 defaults 1 2\n").unwrap();
+        assert!(old_system_has_boot_entry(&[], dir.path(), |_| bail!("no device")).is_err());
+    }
 
     #[test]
     fn rollback_binary_is_staged_executable_and_idempotent() {

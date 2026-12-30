@@ -24,8 +24,9 @@
  *                stick, has a release for this operating system.
  *   5. local:    none of the above; the full builder's build-on-your-computer
  *                instructions.
- * An image on hold (heldText in app.js) has no route. The page says so and
- * offers no app: Escape Hatch would build it with the same installer.
+ * An image that failed its test (heldText in app.js) has no route. The page
+ * says so and offers no app. An image without a test that counts keeps its
+ * route and gets the label "Not tested" (untestedText).
  * On a phone there is no route: it says a PC and a USB stick are needed and
  * offers to send the link to that computer.
  * For an installer cell there is no "Customize settings": CI bakes
@@ -387,9 +388,26 @@
         ? `${blocked} You can build it on your computer instead.`
         : 'Not available as a one-click download yet. You can build it on your computer.';
     }
+    const untested = r.kind === 'held' || r.kind === 'mobile' ? null : untestedText(leaf?.entry);
+    $q('quick-untested').hidden = !untested;
+    $q('quick-untested-why').textContent = untested || '';
     renderSpace(leaf, r);
+    renderCatalogDate();
     // Keep the full builder on the same image, so Customize starts from it.
     if (leaf?.selectable && !busy && guidedPicker && guidedPicker.getSelection()?.id !== leaf.id) guidedPicker.select(leaf.id);
+  }
+
+  // How old the test results are that decide what is offered. The refresh
+  // keeps the last good catalog when it cannot read them.
+  const LATE_AFTER_DAYS = 3;
+  function renderCatalogDate() {
+    const line = $q('quick-catalog-date');
+    const read = Date.parse(catalogSnapshot?.generatedAt);
+    line.hidden = !Number.isFinite(read) || !catalogSnapshot.targets.some((e) => e.offer?.app);
+    if (line.hidden) return;
+    const day = new Date(read).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+    const late = Date.now() - read > LATE_AFTER_DAYS * 86400000;
+    line.textContent = `Test results from ${day}.${late ? ' Newer results have not arrived.' : ''}`;
   }
 
   // Next to Download ISO and the app: the free disk space a build needs. The

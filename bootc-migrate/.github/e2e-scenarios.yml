@@ -683,6 +683,12 @@
   disk_size: 60G
   expect_os_id: bluefin
   expect_dm: gdm
+  # Bluefin's brew-setup.service unpacks Homebrew into /home/linuxbrew
+  # on a host that had none, as Fedora Workstation has none, with mkdir,
+  # tar, cp and chown and no restorecon. All of it inherits home_root_t
+  # from /var/home (#972). Bluefin writes these files after the
+  # migration is done. /etc and every other home stay fully checked.
+  allowed_mislabeled: "/var/home/linuxbrew /var/home/linuxbrew/*"
   allow_failure: true
 - name: Ubuntu Cloud -> fedora-bootc (cross-family package install)
   # Ubuntu's official ext4/dpkg cloud image exercises the explicit
