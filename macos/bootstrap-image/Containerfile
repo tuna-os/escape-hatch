@@ -28,8 +28,10 @@ COPY fisherman /usr/bin/fisherman
 # util-linux/gdisk provide blkid and partition handling; NetworkManager provides
 # nmcli for the Wi-Fi handoff. Missing any of these turns into a first-boot
 # failure on hardware, which is the most expensive place to discover a missing
-# package.
-RUN dnf install -y jq util-linux gdisk NetworkManager curl skopeo && \
+# package. podman, e2fsprogs and shadow-utils serve the bootc install backend
+# (docs/adr/0001), which is off by default.
+RUN dnf install -y jq util-linux gdisk NetworkManager curl skopeo \
+        podman e2fsprogs shadow-utils && \
     dnf clean all
 
 # cosign is NOT in Fedora's repositories (checked), so it is fetched as a
@@ -54,6 +56,7 @@ RUN curl -fsSL -o /tmp/cosign \
 
 COPY bootsahi-agent /usr/libexec/bootsahi-agent
 COPY bootsahi-agent-recipe.sh /usr/libexec/bootsahi-agent-recipe.sh
+COPY bootsahi-agent-bootc.sh /usr/libexec/bootsahi-agent-bootc.sh
 COPY bootsahi-agent-policy.sh /usr/libexec/bootsahi-agent-policy.sh
 COPY bootsahi-agent-device.sh /usr/libexec/bootsahi-agent-device.sh
 COPY asahi-bootbin-sync /usr/libexec/asahi-bootbin-sync
@@ -69,7 +72,7 @@ COPY trusted-signers.json /usr/share/bootsahi/trusted-signers.json
 # /usr/lib/systemd/system/<target>.wants are part of the image itself, so every
 # deployment of it starts the agent on first boot.
 RUN chmod 0755 /usr/libexec/bootsahi-agent /usr/libexec/asahi-bootbin-sync /usr/bin/fisherman && \
-    chmod 0644 /usr/libexec/bootsahi-agent-recipe.sh /usr/libexec/bootsahi-agent-policy.sh /usr/libexec/bootsahi-agent-device.sh && \
+    chmod 0644 /usr/libexec/bootsahi-agent-recipe.sh /usr/libexec/bootsahi-agent-policy.sh /usr/libexec/bootsahi-agent-device.sh /usr/libexec/bootsahi-agent-bootc.sh && \
     mkdir -p /usr/lib/systemd/system/multi-user.target.wants && \
     ln -sf ../bootsahi-agent.service /usr/lib/systemd/system/multi-user.target.wants/bootsahi-agent.service && \
     ln -sf ../asahi-bootbin-sync.service /usr/lib/systemd/system/multi-user.target.wants/asahi-bootbin-sync.service

@@ -1,6 +1,6 @@
 # ADR 0001: replace fisherman's recipe path with `bootc install to-filesystem`
 
-- Status: accepted, not implemented (2026-12-30)
+- Status: accepted, partly implemented (2026-12-30)
 - Issue: [#952](https://github.com/tuna-os/escape-hatch/issues/952), part of #937
 - Ruled on the maintainer's behalf in the discussion of #952
 
@@ -127,13 +127,17 @@ One PR for each call site:
    can then remove fisherman from the deployer image and the installed system.
    It needs its own refusal before the pull in place of `fisherman validate`.
 
+The Mac Apple silicon path is implemented behind
+`BOOTSAHI_INSTALL_BACKEND=bootc`, off by default. It stays unproven until a run
+passes. Intel Macs still use fisherman.
+
 `windows/fisherman` and `macos/bootstrap-image/fisherman.rev` stay unchanged
 until the new path has a passed run. Both bootstraps and the Windows build use
 them until then.
 
 ## Proof for each move
 
-A move counts only with a run id. No run of a new path exists yet.
+A move counts only with a run id. No passed run of a new path is recorded yet.
 
 | Move | Run | Does not prove |
 |---|---|---|

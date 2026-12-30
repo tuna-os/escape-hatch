@@ -57,6 +57,15 @@ disk-auto-partition path.
   pre-partitioned), `bootloader: "systemd"` (per fisherman's own docs, this
   is the setting for Bluefin/Dakota-style systemd-boot images — which is
   every TunaOS/Dakota/Bluefin Asahi target), and `imageType: "bootc"`.
+- `BOOTSAHI_INSTALL_BACKEND` selects the install path: `fisherman` (default) or
+  `bootc`. Any other value is refused. With `bootc` on Apple silicon the agent
+  writes no recipe and runs `bootc install to-filesystem` itself
+  ([`bootsahi-agent-bootc.sh`](bootsahi-agent-bootc.sh),
+  [ADR 0001](../../../docs/adr/0001-replace-fisherman-recipe-path.md)). It
+  accepts only ext4 and needs `podman`, `skopeo`, `mkfs.ext4`, `useradd` and
+  `chpasswd`. An Intel Mac always uses fisherman. No bootstrap image or unit
+  sets the switch, and `install-config.json` cannot. The path is unproven until
+  a run of it passes.
 - Shreds the generated recipe.json after a successful install (it carries the
   LUKS passphrase / user password in the clear); `BOOTSAHI_RUN_DIR` is
   tmpfs-backed in production, so this is belt-and-braces.
@@ -105,6 +114,7 @@ on Apple silicon.
 - main orchestrator → `/usr/libexec/bootsahi-agent`
 - policy library → `/usr/libexec/bootsahi-agent-policy.sh`
 - recipe adapter library → `/usr/libexec/bootsahi-agent-recipe.sh`
+- bootc install library → `/usr/libexec/bootsahi-agent-bootc.sh`
 - device resolution library → `/usr/libexec/bootsahi-agent-device.sh`
 - unit → `/usr/lib/systemd/system/bootsahi-agent.service` (+ preset enable,
   `WantedBy=multi-user.target`)

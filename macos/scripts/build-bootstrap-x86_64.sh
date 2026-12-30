@@ -26,7 +26,7 @@ echo "==> output:    $OUT ($TAG)"
 
 install -m 0755 "$HERE/components/bootsahi-agent/bootsahi-agent.sh" "$CTX/bootsahi-agent"
 for f in bootsahi-agent-recipe.sh bootsahi-agent-policy.sh bootsahi-agent-device.sh \
-	install-config.schema.json trusted-signers.json; do
+	bootsahi-agent-bootc.sh install-config.schema.json trusted-signers.json; do
 	install -m 0644 "$HERE/components/bootsahi-agent/$f" "$CTX/$f"
 done
 
