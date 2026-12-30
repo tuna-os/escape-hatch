@@ -1291,12 +1291,14 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         if (VMPanel.Visibility != Visibility.Visible) return;
         var image = ChosenImage;
         string blocked = VMText.PrepareBlockedReason(image?.ImageRef, LinuxUsername.Text, LinuxPassword.Password, LinuxPasswordConfirmation.Password);
-        var view = VMScreen.For(vmGate, BrandIdentity.ForScreens(brand, null), image?.Name, blocked);
+        var view = VMScreen.For(vmGate, BrandIdentity.ForScreens(brand, null), image?.Name, blocked, noSystemYet: VMScreen.NoSystemYet(shownPage, controller.Route));
         VMLines.Children.Clear();
+        bool headed = view.Lines.Any(line => line.Id == "VMHeading");
         foreach (var line in view.Lines)
         {
             var block = new TextBlock { Text = line.Text, TextWrapping = TextWrapping.Wrap };
-            if (line.Id == "VMTitle") { block.Style = TextStyle("SubtitleTextBlockStyle"); AutomationProperties.SetHeadingLevel(block, AutomationHeadingLevel.Level2); }
+            if (line.Id == "VMHeading") { block.Style = TextStyle("SubtitleTextBlockStyle"); AutomationProperties.SetHeadingLevel(block, AutomationHeadingLevel.Level2); }
+            if (line.Id == "VMTitle") { block.Style = TextStyle(headed ? "BodyStrongTextBlockStyle" : "SubtitleTextBlockStyle"); AutomationProperties.SetHeadingLevel(block, headed ? AutomationHeadingLevel.Level3 : AutomationHeadingLevel.Level2); }
             AutomationProperties.SetAutomationId(block, line.Id);
             VMLines.Children.Add(block);
         }
@@ -1640,7 +1642,8 @@ public sealed partial class MainWindow : Window, IE2EDriveView
         bool vmWasShown = VMPanel.Visibility == Visibility.Visible;
         bool install = page == MigratePage.Progress || shownPage == MigratePage.Progress;
         shownPage = page;
-        if (VMShown != vmWasShown) RenderVM();
+        // The panel differs between the review and manage pages.
+        if (VMShown || vmWasShown) RenderVM();
         // A new page starts at its top, with keyboard focus on its first or
         // safe control, unless the person works in the Details area: moving
         // focus or scrolling there would leave the focused action out of view.
