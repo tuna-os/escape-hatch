@@ -107,9 +107,9 @@ and precedence for the target vendor's `/etc` files. Then it selects the
 generated `Previous system` entry, verifies the old distribution and data,
 and returns to the target.
 The package route (#373–#379) has landed, and the three cells are still
-non-gating. On `main`, the Fedora Cloud and Ubuntu Cloud cells are green and the
-Fedora Workstation cell is red (run 52616253091, 2026-12-29). Making the Fedora
-Cloud cell a required gate is still to do.
+non-gating. Each has a green `main` run: the Fedora Cloud and Ubuntu Cloud cells
+in 52616253091 (2026-12-29), and the Fedora Workstation cell in 52846261707
+(2026-12-30). Making the Fedora Cloud cell a required gate is still to do.
 
 ### Cross-base OstreeDeploy coverage — active, gating
 

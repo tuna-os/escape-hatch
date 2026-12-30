@@ -185,8 +185,9 @@ The TUI shows the same route, limits the image picker to OSTree targets, and kee
 
 > **Current status: proven only for some sources, in VMs.** `bootc-rebase` can run the `PackageInstall` engine; the TUI only previews it.
 > On `main`, non-gating VM cells pass for Fedora Cloud (btrfs) and Ubuntu Cloud (ext4) to `fedora-bootc:43`.
-> Fedora Workstation to Bluefin currently fails. Every other source and target is unproven, and so are
-> `undo` and `commit` (see the [support matrix](docs/support-matrix.md#package-based-source-hosts)).
+> The Fedora Workstation (btrfs) to Bluefin cell passed once, with Homebrew's SELinux mislabels allowed.
+> `undo` and `commit` have no VM cell. They passed only from the Linux app, on Fedora Cloud to Bonito.
+> Every other source and target is unproven (see the [support matrix](docs/support-matrix.md#package-based-source-hosts)).
 > A live run changes the installed system and empties `/boot`. Do not run it on a computer that you
 > cannot lose. Back up your data first. Run the readiness preview before anything else:
 
