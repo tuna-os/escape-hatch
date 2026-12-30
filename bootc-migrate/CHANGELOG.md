@@ -692,6 +692,12 @@ The binary embeds the git SHA at build time (`bootc-migrate --version`).
   either system replaces the appstream checkout, so the check refused every
   Marlin → Utah commit. Installed apps and runtimes stay checked.
 
+- `bootc-rebase commit` no longer refuses after a Flatpak update or cleanup
+  on the new system (#971). It does not compare the system installation's
+  repository objects, repository state and per-commit deploy directories.
+  Instead, every app and runtime deployed in the old `/var` must still be
+  deployed in the live `/var`.
+
 - `OstreeInstall` no longer tries the host's `efibootmgr` when the host has
   none. It goes straight to the target image's `efibootmgr`, without the
   "failed to invoke efibootmgr" warning.
