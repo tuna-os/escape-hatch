@@ -5,9 +5,9 @@ go 1.27.5
 require (
 	fyne.io/fyne/v2 v2.8.3
 	github.com/tuna-os/iso-builder/safedrives v0.0.0
-	github.com/tuna-os/tacklebox v0.2.1-0.20261205072050-6c77538bc970
-	golang.org/x/crypto v0.59.0
-	golang.org/x/net v0.63.0
+	github.com/tuna-os/tacklebox v0.2.1-0.20261230223537-209006fb5208
+	golang.org/x/crypto v0.61.0
+	golang.org/x/net v0.64.0
 )
 
 replace github.com/tuna-os/iso-builder/safedrives => ../safedrives
@@ -43,8 +43,8 @@ require (
 	github.com/stretchr/testify v1.11.1 // indirect
 	github.com/yuin/goldmark v1.8.2 // indirect
 	golang.org/x/image v0.43.0 // indirect
-	golang.org/x/sys v0.50.0 // indirect
-	golang.org/x/text v0.44.0 // indirect
+	golang.org/x/sys v0.51.0 // indirect
+	golang.org/x/text v0.45.0 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 	howett.net/plist v1.0.1 // indirect
 )

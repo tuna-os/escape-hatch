@@ -1,0 +1,136 @@
+#!/usr/bin/env bash
+# Build the stick of one Bootables listing, boot it in a VM with no network,
+# install with the installer on it to an empty virtual disk, boot that disk,
+# and check that it runs the listed image (tuna-os/escape-hatch#1000).
+#
+# Usage: install-proof.sh HELPER LISTING WORKDIR OUTDIR EVIDENCE
+# Needs KVM, /dev/vhost-vsock, qemu, OVMF, socat, jq and ssh. It touches only
+# files under the three folders.
+set -euo pipefail
+
+helper=$1 listing=$2 work=$3 out=$4 ev=$5
+here=$(cd "$(dirname "$0")" && pwd)
+cid=$((100 + RANDOM % 900))
+mon="$ev/monitor.sock"
+qemu=""
+trap '[ -z "$qemu" ] || kill "$qemu" 2>/dev/null || true' EXIT
+
+"$helper" build --bootables "$listing" --out "$out/stick.iso" --workdir "$work" \
+  --events "$ev/build.jsonl" 2> "$ev/build.log" ||
+  { tail -n 30 "$ev/build.log"; tail -n 1 "$ev/build.jsonl"; exit 1; }
+rm -rf "${work:?}"/*
+# What the helper checked and put on the stick: the image the stick starts,
+# or the payload of a stick that starts the TunaOS installer.
+sed -n '/^request:$/,/^}/p' "$ev/build.log" | grep -v '^request:$' |
+  jq -s 'last | if .payload then .payload else {image, platformManifestDigest: .resolvedInputs.platformManifestDigest, indexDigest: .resolvedInputs.indexDigest} end' > "$ev/payload.json"
+jq -e '.image and .platformManifestDigest' "$ev/payload.json"
+image=$(jq -r .image "$ev/payload.json")
+digest=$(jq -r .platformManifestDigest "$ev/payload.json")
+index=$(jq -r '.indexDigest // ""' "$ev/payload.json")
+
+ssh-keygen -q -t ed25519 -N '' -f "$ev/key"
+cred=$(base64 -w0 < "$ev/key.pub")
+cp /usr/share/OVMF/OVMF_VARS_4M.fd "$ev/vars.fd"
+qemu-img create -q -f qcow2 "$out/disk.qcow2" 64G
+
+# boot NAME [stick]: start the VM with the empty or installed disk.
+boot() {
+  local name=$1 stick=()
+  if [ "${2:-}" = stick ]; then
+    stick=(-drive "if=none,id=stick,format=raw,snapshot=on,file=$out/stick.iso"
+      -device "usb-storage,drive=stick,removable=on,bootindex=0")
+  fi
+  rm -f "$mon"
+  qemu-system-x86_64 -machine q35 -enable-kvm -cpu host -smp 4 -m 8192 \
+    -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
+    -drive "if=pflash,format=raw,file=$ev/vars.fd" \
+    -drive "if=none,id=disk,format=qcow2,file=$out/disk.qcow2" \
+    -device virtio-blk-pci,drive=disk,bootindex=1 \
+    -device qemu-xhci "${stick[@]}" -nic none -device virtio-vga -display none \
+    -device "vhost-vsock-pci,guest-cid=$cid" \
+    -smbios "type=11,value=io.systemd.credential.binary:ssh.authorized_keys.root=$cred" \
+    -serial "file:$ev/serial-$name.log" \
+    -monitor "unix:$mon,server=on,wait=off" 2> "$ev/qemu-$name.log" &
+  qemu=$!
+}
+
+guest() {
+  ssh -i "$ev/key" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+    -o LogLevel=ERROR -o ConnectTimeout=10 \
+    -o "ProxyCommand=socat - VSOCK-CONNECT:$cid:22" root@vm "$@"
+}
+
+shot() {
+  echo "screendump $ev/$1.png -f png" | socat -t 30 - "UNIX-CONNECT:$mon" > /dev/null || true
+}
+
+wait_guest() {
+  local end=$((SECONDS + $1))
+  until guest true 2>/dev/null; do
+    if [ "$SECONDS" -ge "$end" ] || ! kill -0 "$qemu" 2>/dev/null; then
+      shot "$2-unreachable"
+      tail -n 40 "$ev/serial-$2.log" "$ev/qemu-$2.log" || true
+      return 1
+    fi
+    sleep 10
+  done
+}
+
+boot live stick
+wait_guest 900 live || { echo "::error::$listing: the stick gave no live system"; exit 1; }
+as_user() { guest systemd-run --user -M liveuser@ --quiet "$@"; }
+end=$((SECONDS + 600))
+until as_user --wait true 2>/dev/null; do
+  [ "$SECONDS" -lt "$end" ] || { echo "::error::no desktop session for liveuser"; exit 1; }
+  sleep 10
+done
+sleep 60
+shot live-desktop
+guest cat /etc/bootc-installer/recipe.json > "$ev/live-recipe.json"
+guest cat /etc/bootc-installer/images.json > "$ev/live-images.json"
+
+app=org.bootcinstaller.Installer
+cache=/var/home/liveuser/.var/app/$app/cache
+guest "install -d -o liveuser -g liveuser $cache"
+guest "cat > $cache/install-recipe.py" < "$here/install-recipe.py"
+as_user --wait --pipe flatpak run --command=python3 "$app" "$cache/install-recipe.py" > "$ev/recipe.json"
+jq 'del(.user.password)' "$ev/recipe.json"
+guest "cat > $cache/proof.json" < "$ev/recipe.json"
+as_user --wait flatpak kill "$app" 2>/dev/null || true
+as_user --unit=install-proof flatpak run "$app" --autoinstall "$cache/proof.json"
+
+started="" n=0 end=$((SECONDS + 3600))
+while [ "$SECONDS" -lt "$end" ]; do
+  if guest pgrep -x fisherman > /dev/null 2>&1; then
+    started=1
+  elif [ -n "$started" ]; then
+    break
+  fi
+  n=$((n + 1))
+  [ $((n % 6)) != 0 ] || shot "installing-$((n / 6))"
+  sleep 20
+done
+sleep 15
+shot installed
+guest "journalctl -b --no-pager | grep -i -e fisherman -e installer | tail -n 400" > "$ev/install.log" || true
+[ -n "$started" ] || { tail -n 40 "$ev/install.log"; echo "::error::the install never started"; exit 1; }
+guest systemctl poweroff || true
+timeout 300 tail --pid="$qemu" -f /dev/null || kill "$qemu"
+qemu=""
+
+boot installed
+wait_guest 900 installed ||
+  { tail -n 40 "$ev/install.log"; echo "::error::$listing: the installed disk gave no system"; exit 1; }
+sleep 90
+shot installed-boot
+guest bootc status --format json > "$ev/bootc-status.json"
+guest getent passwd proof
+jq '.status.booted.image' "$ev/bootc-status.json"
+got=$(jq -r .status.booted.image.imageDigest "$ev/bootc-status.json")
+tracks=$(jq -r .status.booted.image.image.image "$ev/bootc-status.json")
+[ "$tracks" = "$image" ] || { echo "::error::installed system tracks $tracks, not $image"; exit 1; }
+[ "$got" = "$digest" ] || [ "$got" = "$index" ] ||
+  { echo "::error::installed system is $got, not $digest"; exit 1; }
+guest systemctl poweroff || true
+echo "$listing: installed $image at $got, offline" | tee "$ev/result.txt"
+rm -f "$ev/key" "$ev/key.pub" "$ev/vars.fd" "$mon"

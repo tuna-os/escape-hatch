@@ -133,7 +133,11 @@ darwin/amd64, windows/amd64, linux/amd64 and linux/arm64 as
   helper builds the digest that it checked (`internal/imagesig`,
   `PROTOCOL.md` item 7, tuna-os/escape-hatch#212 and #236). TunaOS did not
   build or qualify such an image; the signature says only who did.
-  `check-image` does the check alone. CI job `custom-image-ghcr` runs it
+  `check-image` does the check alone. The stick starts the image's own
+  desktop, with the TunaOS installer added, so you can try it and then
+  install it with no network. The computer then updates from the image's own
+  tag. A system with no desktop gets a stick that starts the TunaOS installer
+  instead (tuna-os/escape-hatch#1000). CI job `custom-image-ghcr` runs it
   against real images on ghcr.io and quay.io. CI job `custom-image-smoke`
   uses `build`. It checks that a wrong signer and an unsigned image are
   refused with nothing written. Then it builds a real ISO from
@@ -154,6 +158,11 @@ darwin/amd64, windows/amd64, linux/amd64 and linux/arm64 as
   uses the catalog only when the `publish.yml` workflow of tuna-os/bootables
   on main signed it. Then it checks the image signature as for `--image`
   (`internal/bootables`, `PROTOCOL.md` item 8, tuna-os/escape-hatch#226).
+  CI job `install-proof` (by hand, `install_proof` on) boots a stick in a
+  VM with no network, installs with `--autoinstall` and the recipe that the
+  installer's own code makes, and boots the installed disk
+  (`e2e/install-proof.sh`). It does not click through the installer's pages.
+  Not run yet.
   `--platform linux/arm64` builds the ARM version of a listing or of a
   `--image` image (`PROTOCOL.md` item 7, tuna-os/escape-hatch#946). No app
   passes it yet, and an ARM boot of such a stick is unproven.

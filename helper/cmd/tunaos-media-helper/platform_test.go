@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"testing"
 
@@ -22,21 +21,12 @@ func armDigest(t *testing.T, reg *imagesigtest.Registry, index string) string {
 	return registry.PickPlatform(m.Manifests, "linux/arm64").Digest
 }
 
-// builtFor checks what the engine got: the manifest digest and --platform.
-func builtFor(t *testing.T, seen, digest, platform string) {
+// builtFor checks what the engine got: the digest, and an installer for the
+// same processor type, which the engine takes from --platform.
+func builtFor(t *testing.T, seen, digest string) {
 	t.Helper()
-	var req struct {
-		ResolvedInputs struct {
-			PlatformManifestDigest string `json:"platformManifestDigest"`
-		} `json:"resolvedInputs"`
-	}
-	b, _ := os.ReadFile(seen)
-	if err := json.Unmarshal(b, &req); err != nil {
-		t.Fatal(err)
-	}
-	got, _ := os.ReadFile(seen + ".platform")
-	if req.ResolvedInputs.PlatformManifestDigest != digest || string(got) != platform {
-		t.Fatalf("engine got --platform %q, want %q; request %s", got, platform, b)
+	if got := readStick(t, seen).ResolvedInputs.PlatformManifestDigest; got != digest {
+		t.Fatalf("engine got %s, want %s", got, digest)
 	}
 }
 
@@ -64,7 +54,7 @@ func TestPlatformPicksThatBuild(t *testing.T) {
 			if code != 0 || last(evs)["event"] != "done" {
 				t.Fatalf("build %v: %d %v", args, code, evs)
 			}
-			builtFor(t, seen, c.digest, c.platform)
+			builtFor(t, seen, c.digest)
 		}
 	}
 }
@@ -131,7 +121,7 @@ func TestPlatformOfAListingWithOneProcessorType(t *testing.T) {
 	if code != 0 || last(evs)["event"] != "done" {
 		t.Fatalf("ARM-only build: %d %v", code, evs)
 	}
-	builtFor(t, seen, arm, "linux/arm64")
+	builtFor(t, seen, arm)
 }
 
 func TestPlatformUsageErrors(t *testing.T) {

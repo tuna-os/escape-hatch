@@ -489,15 +489,15 @@ func TestScanLinesSplitsCarriageReturns(t *testing.T) {
 }
 
 func TestRequirement(t *testing.T) {
-	w, o := Requirement(1 << 30)
+	w, o := Requirement(1<<30, 0)
 	if w != 8<<30+1<<30 || o != 8<<30+256<<20 {
 		t.Fatalf("work %d out %d", w, o)
 	}
-	if w2, _ := Requirement(0); w2 <= 0 {
+	if w2, _ := Requirement(0, 0); w2 <= 0 {
 		t.Fatal("unknown size must still require space")
 	}
 	// The website shows the same number: ceil((16 × compressed + 1.25 GiB) / 1e9).
-	w, o = Requirement(1123773934) // flounder:xfce, measured peak 14.52 GB
+	w, o = Requirement(1123773934, 0) // flounder:xfce, measured peak 14.52 GB
 	if gb := math.Ceil(float64(w+o) / 1e9); gb != 20 {
 		t.Fatalf("flounder:xfce needs %v GB, want 20", gb)
 	}

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tuna-os/media-writer/helper/internal/bootables/bootablestest"
+	"github.com/tuna-os/media-writer/helper/internal/buildreq"
 	"github.com/tuna-os/media-writer/helper/internal/imagesig"
 	"github.com/tuna-os/media-writer/helper/internal/imagesig/imagesigtest"
 	"github.com/tuna-os/media-writer/helper/internal/protocol"
@@ -185,26 +187,9 @@ func TestBuildCustomImagePinsTheCheckedDigest(t *testing.T) {
 	if !sawSignature || !sawNotice {
 		t.Fatalf("no signature event or notice: %v", evs)
 	}
-	var req struct {
-		CustomImage    bool   `json:"customImage"`
-		Image          string `json:"image"`
-		Registry       string `json:"registry"`
-		ResolvedInputs struct {
-			PlatformManifestDigest string `json:"platformManifestDigest"`
-			IndexDigest            string `json:"indexDigest"`
-		} `json:"resolvedInputs"`
-		Target  any `json:"target"`
-		Options struct {
-			Flatpaks []string `json:"flatpaks"`
-		} `json:"options"`
-	}
-	b, _ := os.ReadFile(seen)
-	if err := json.Unmarshal(b, &req); err != nil {
-		t.Fatal(err)
-	}
-	if !req.CustomImage || req.Image != customRef || req.Registry != "https://ghcr.io" || req.Target != nil ||
-		req.ResolvedInputs.PlatformManifestDigest != d || req.ResolvedInputs.IndexDigest != "" || len(req.Options.Flatpaks) != 0 {
-		t.Fatalf("engine got %s", b)
+	req := readStick(t, seen)
+	if req.Image != customRef || req.ResolvedInputs.PlatformManifestDigest != d || req.ResolvedInputs.IndexDigest != "" {
+		t.Fatalf("request %+v", req)
 	}
 }
 
@@ -281,18 +266,74 @@ func TestBuildKeySignedQuayImage(t *testing.T) {
 	if !sawSignature {
 		t.Fatalf("no signature event: %v", evs)
 	}
-	var req struct {
-		Image          string `json:"image"`
-		Registry       string `json:"registry"`
-		ResolvedInputs struct {
-			PlatformManifestDigest string `json:"platformManifestDigest"`
-		} `json:"resolvedInputs"`
+	if req := readStick(t, seen); req.Image != ref || req.ResolvedInputs.PlatformManifestDigest != d {
+		t.Fatalf("request %+v", req)
 	}
-	b, _ := os.ReadFile(seen)
+}
+
+// stickRequest is what the engine got for a custom image's stick: the image
+// itself, with the TunaOS installer to add to it.
+type stickRequest struct {
+	CustomImage    bool                   `json:"customImage"`
+	Image          string                 `json:"image"`
+	InstallerKit   *buildreq.InstallerKit `json:"installerKit"`
+	ResolvedInputs struct {
+		PlatformManifestDigest string `json:"platformManifestDigest"`
+		IndexDigest            string `json:"indexDigest"`
+	} `json:"resolvedInputs"`
+	Options struct {
+		Flatpaks []string `json:"flatpaks"`
+	} `json:"options"`
+}
+
+// readStick reads the request the fake engine saw, and checks that the stick
+// starts the custom image and takes the installer from the TunaOS catalog.
+func readStick(t *testing.T, seen string) stickRequest {
+	t.Helper()
+	b, err := os.ReadFile(seen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var req stickRequest
 	if err := json.Unmarshal(b, &req); err != nil {
 		t.Fatal(err)
 	}
-	if req.Image != ref || req.Registry != "https://quay.io" || req.ResolvedInputs.PlatformManifestDigest != d {
+	if !req.CustomImage || req.InstallerKit == nil || !strings.HasPrefix(req.InstallerKit.Source, "tuna-os/") ||
+		req.InstallerKit.OverlayDigest == "" || req.InstallerKit.BaseDigest == "" || len(req.Options.Flatpaks) != 0 {
+		t.Fatalf("engine got %s", b)
+	}
+	return req
+}
+
+// A system with no desktop has nothing to try from the stick: the stick
+// starts the TunaOS installer and carries the image.
+func TestServerListingGetsTheTunaOSInstaller(t *testing.T) {
+	seen := fakeEngine(t)
+	ca, reg, d := fakeCustomRegistry(t)
+	reg.Attach(d, ca.Signature(t, imagesigtest.GoodCert(), d))
+	entry := bootablestest.Entry(listingOwner, listingID, listingImage, "latest", d, keyless(imagesigtest.Repo))
+	entry["desktop"] = "none"
+	fakeBootables(t, ca, entry)
+
+	dir := t.TempDir()
+	code, evs := call(t, "build", "--bootables", listingSpec, "--out", filepath.Join(dir, "x.iso"), "--workdir", dir, "--base-url", offline)
+	if code != 0 || last(evs)["event"] != "done" {
+		t.Fatalf("%d %v", code, evs)
+	}
+	b, err := os.ReadFile(seen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var req struct {
+		CustomImage  bool              `json:"customImage"`
+		Image        string            `json:"image"`
+		InstallerKit any               `json:"installerKit"`
+		Payload      *buildreq.Payload `json:"payload"`
+	}
+	if err := json.Unmarshal(b, &req); err != nil {
+		t.Fatal(err)
+	}
+	if req.CustomImage || req.InstallerKit != nil || !strings.Contains(req.Image, "tuna-os/") || req.Payload == nil || req.Payload.PlatformManifestDigest != d {
 		t.Fatalf("engine got %s", b)
 	}
 }

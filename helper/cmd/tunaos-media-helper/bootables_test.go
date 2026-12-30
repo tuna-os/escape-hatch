@@ -1,8 +1,6 @@
 package main
 
 import (
-	"encoding/json"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -206,20 +204,9 @@ func TestBuildBootablesPinsTheCatalogDigest(t *testing.T) {
 	if s := eventNamed(evs, "signature"); s == nil || s["signedDigest"] != index || s["platformDigest"] != amd64 {
 		t.Fatalf("signature event: %v", evs)
 	}
-	var req struct {
-		CustomImage    bool   `json:"customImage"`
-		Image          string `json:"image"`
-		ResolvedInputs struct {
-			PlatformManifestDigest string `json:"platformManifestDigest"`
-			IndexDigest            string `json:"indexDigest"`
-		} `json:"resolvedInputs"`
-	}
-	b, _ := os.ReadFile(seen)
-	if err := json.Unmarshal(b, &req); err != nil {
-		t.Fatal(err)
-	}
 	// The installed system follows the tag; the build uses the checked digest.
-	if !req.CustomImage || req.Image != listingImage+":stable" || req.ResolvedInputs.IndexDigest != index || req.ResolvedInputs.PlatformManifestDigest != amd64 {
-		t.Fatalf("engine got %s", b)
+	req := readStick(t, seen)
+	if ri := req.ResolvedInputs; req.Image != listingImage+":stable" || ri.IndexDigest != index || ri.PlatformManifestDigest != amd64 || req.InstallerKit.Name == "" {
+		t.Fatalf("request %+v", req)
 	}
 }
