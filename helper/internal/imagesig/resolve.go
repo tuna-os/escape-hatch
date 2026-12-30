@@ -2,6 +2,7 @@ package imagesig
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -9,8 +10,8 @@ import (
 	"github.com/tuna-os/media-writer/helper/internal/registry"
 )
 
-// Platform is the only platform a custom image is built for. The engine
-// builds a custom image for amd64; it has no target to name another.
+// Platform is the platform a custom image is built for when the caller names
+// none.
 const Platform = "linux/amd64"
 
 // Hosts are the registries a custom image may come from. The helper reads
@@ -34,7 +35,7 @@ type Resolved struct {
 	SignedDigest string
 	// IndexDigest is the index the tag named, or "" for a single manifest.
 	IndexDigest string
-	// PlatformDigest is the amd64 manifest to build. It is SignedDigest or
+	// PlatformDigest is the platform manifest to build. It is SignedDigest or
 	// an entry of the signed index, so the signature covers it.
 	PlatformDigest string
 	Signer         Signer
@@ -107,7 +108,7 @@ func DefaultSigner(ref string) (Signer, error) {
 
 // Resolve reads the tag once, checks the signature of what it names, and
 // returns the digests to build from. An index is accepted when the index is
-// signed or, failing that, its amd64 entry is. cl reads the registry that
+// signed or, failing that, its entry for c.Platform is. cl reads the registry that
 // ref names. For a key signer, the key is fetched and checked first.
 func (c *Checker) Resolve(ctx context.Context, cl *registry.Client, ref string, signer Signer) (*Resolved, error) {
 	return c.resolve(ctx, cl, ref, "", signer)
@@ -152,12 +153,21 @@ func (c *Checker) resolve(ctx context.Context, cl *registry.Client, ref, pin str
 		if err := c.Verify(ctx, cl, host, repo, top, signer); err != nil {
 			return nil, err
 		}
+		if c.Platform != "" {
+			if err := checkArchitecture(ctx, cl, repo, m, c.Platform); err != nil {
+				return nil, fmt.Errorf("%s: %w", r.Image, err)
+			}
+		}
 		r.SignedDigest, r.PlatformDigest, r.CompressedSize = top, top, layerBytes(m)
 		return r, nil
 	}
-	pick := registry.PickPlatform(m.Manifests, Platform)
+	platform := c.Platform
+	if platform == "" {
+		platform = Platform
+	}
+	pick := registry.PickPlatform(m.Manifests, platform)
 	if pick == nil {
-		return nil, fmt.Errorf("%s has no %s image: %w", r.Image, Platform, registry.PlatformNotFound)
+		return nil, fmt.Errorf("%s has no %s image: %w", r.Image, platform, registry.PlatformNotFound)
 	}
 	r.IndexDigest, r.PlatformDigest = top, pick.Digest
 	pm, _, err := cl.Manifest(ctx, repo, pick.Digest)
@@ -186,6 +196,25 @@ func (c *Checker) resolve(ctx context.Context, cl *registry.Client, ref, pin str
 	}
 	r.SignedDigest = pick.Digest
 	return r, nil
+}
+
+// checkArchitecture reads the configuration of a single manifest, which the
+// signed digest covers, and refuses one that is not for platform.
+func checkArchitecture(ctx context.Context, cl *registry.Client, repo string, m *registry.Manifest, platform string) error {
+	b, err := byDigest(ctx, cl, repo, "blobs/", m.Config.Digest, "*/*")
+	if err != nil {
+		return RegistryFault("image configuration", m.Config.Digest, err)
+	}
+	var cfg struct {
+		Architecture string `json:"architecture"`
+	}
+	if err := json.Unmarshal(b, &cfg); err != nil {
+		return RegistryFault("image configuration", m.Config.Digest, err)
+	}
+	if "linux/"+cfg.Architecture != platform {
+		return fmt.Errorf("the image is for %q, not %s: %w", cfg.Architecture, platform, registry.PlatformNotFound)
+	}
+	return nil
 }
 
 // JoinFailures is the failure of an image of which neither the index nor the
