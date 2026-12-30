@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>org.tunaos.MediaWriter.InstallHelper</string>
+	<key>BundleProgram</key>
+	<string>Contents/MacOS/EscapeHatchInstallHelper</string>
+	<key>AssociatedBundleIdentifiers</key>
+	<array>
+		<string>org.tunaos.MediaWriter</string>
+	</array>
+	<key>MachServices</key>
+	<dict>
+		<key>org.tunaos.MediaWriter.InstallHelper</key>
+		<true/>
+	</dict>
+</dict>
+</plist>

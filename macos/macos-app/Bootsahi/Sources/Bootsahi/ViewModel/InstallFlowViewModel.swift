@@ -1,4 +1,5 @@
 import Foundation
+import InstallHelperCore
 import Combine
 import MediaWriterCore
 
@@ -67,7 +68,17 @@ final class InstallFlowViewModel: ObservableObject {
         self.policy = policy
     }
 
-    private var process: InstallerProcess?
+    private var process: BackendSession?
+    /// Why the installation has not started yet: macOS waits for approval of
+    /// the helper, or an administrator did not agree. The person can retry.
+    @Published private(set) var startNotice: StartNotice?
+    /// The helper is starting: a second start must wait.
+    @Published private(set) var isStarting = false
+
+    enum StartNotice: Equatable {
+        case needsApproval
+        case refused(String)
+    }
     private var e2eTimer: Timer?
     private var logWriter: InstallLogWriter?
 
@@ -278,6 +289,10 @@ final class InstallFlowViewModel: ObservableObject {
             step = .failed("The installer needs administrator rights, and this version of the app cannot ask for them. Nothing was changed.")
             return
         }
+        if backend.isBundled, geteuid() != 0, let requirement = InstallHelper.requirement() {
+            startWithHelper(requirement: requirement)
+            return
+        }
         do {
             startBackend(pythonPath: backend.pythonPath, mainPyPath: backend.mainPath,
                          workingDirectory: try backend.makeWorkingDirectory(),
@@ -296,6 +311,57 @@ final class InstallFlowViewModel: ObservableObject {
         let proc = InstallerProcess(pythonPath: pythonPath, mainPyPath: mainPyPath,
                                      workingDirectory: workingDirectory,
                                      pythonArguments: pythonArguments, environment: environment)
+        attach(proc)
+        step = .installing
+        do {
+            try proc.start()
+        } catch {
+            step = .failed("failed to launch installer backend: \(error)")
+        }
+    }
+
+    /// Asks the install helper to run the backend as root. The flow stays on
+    /// its screen until the backend runs: before that, nothing has changed.
+    private func startWithHelper(requirement: String) {
+        guard !isStarting else { return }
+        startNotice = nil
+        switch InstallHelper.prepare() {
+        case .ready: break
+        case .needsApproval: startNotice = .needsApproval; return
+        case .failed(let reason): startNotice = .refused(reason); return
+        }
+        isStarting = true
+        Task {
+            defer { isStarting = false }
+            // Waits for the password dialog, so not on the main thread.
+            let proof = await Task.detached { InstallAuthorization.request() }.value
+            guard let proof else {
+                startNotice = .refused(String(localized: "An administrator must allow the installation. Nothing was changed."))
+                return
+            }
+            defer { InstallAuthorization.release(proof) }
+            await start(HelperSession(requirement: requirement), authorization: proof.form)
+        }
+    }
+
+    /// Internal, so that tests can use a helper without launchd.
+    func start(_ session: HelperSession, authorization: Data) async {
+        attach(session)
+        let problem = await withCheckedContinuation { done in
+            session.start(authorization: authorization) { done.resume(returning: $0) }
+        }
+        if let problem {
+            // The backend did not start. Drop the session and its callbacks.
+            session.onTerminate = nil
+            process = nil
+            startNotice = .refused(problem)
+        } else if step == .diskSlider {
+            // A backend that ended at once has already set its own step.
+            step = .installing
+        }
+    }
+
+    private func attach(_ proc: BackendSession) {
         logWriter = InstallLogWriter.makeDefault()
         proc.onEvent = { [weak self] event in self?.handle(event) }
         proc.onLog = { [weak self] text in
@@ -310,12 +376,6 @@ final class InstallFlowViewModel: ObservableObject {
         }
         process = proc
         backendResult = nil
-        step = .installing
-        do {
-            try proc.start()
-        } catch {
-            step = .failed("failed to launch installer backend: \(error)")
-        }
     }
 
     /// Test/dry-run seam: callers can exercise the exact config handoff with
@@ -342,11 +402,10 @@ final class InstallFlowViewModel: ObservableObject {
             step = .failed("installer reported success without an EFI partition UUID")
             return
         }
-        do {
-            try InstallConfigWriter.write(config, efiPartUUID: uuid)
-            step = .recoveryWalkthrough
-        } catch {
-            step = .failed("installer completed, but the install configuration could not be written: \(error)")
+        process?.writeConfig(config, efiPartUUID: uuid) { [weak self] error in
+            self?.step = error.map {
+                .failed("installer completed, but the install configuration could not be written: \($0.localizedDescription)")
+            } ?? .recoveryWalkthrough
         }
     }
 

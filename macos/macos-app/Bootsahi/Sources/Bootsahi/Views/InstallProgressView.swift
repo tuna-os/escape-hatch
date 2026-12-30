@@ -23,6 +23,8 @@ struct InstallProgressView: View {
                         .padding(Metrics.margin)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .wizardSurface()
+                } else if let notice = flow.startNotice {
+                    startNotice(notice)
                 } else {
                     activity
                 }
@@ -45,8 +47,32 @@ struct InstallProgressView: View {
                     flow.startBundledBackend()
                 }
                 .primaryAction()
+                .disabled(flow.isStarting)
             }
         }
+    }
+
+    /// Nothing has started yet, and the person has something to do first.
+    private func startNotice(_ notice: InstallFlowViewModel.StartNotice) -> some View {
+        VStack(alignment: .leading, spacing: Metrics.itemSpacing) {
+            switch notice {
+            case .needsApproval:
+                Text("Allow Escape Hatch to install")
+                    .font(.headline)
+                Text("macOS asks you to allow this once. In System Settings, open General > Login Items & Extensions and turn on Escape Hatch. Then select Start Installation again.")
+                    .fixedSize(horizontal: false, vertical: true)
+                Button("Open System Settings") { InstallHelper.openSettings() }
+            case .refused(let reason):
+                Text("The installation hasn't started")
+                    .font(.headline)
+                Text(reason)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(Metrics.margin)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .wizardSurface()
     }
 
     /// The current step in plain words, given prominence, with an

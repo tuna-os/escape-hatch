@@ -1,15 +1,16 @@
 import Foundation
+import InstallHelperCore
 
 /// Spawns the forked asahi-installer (`python3 main.py --json`, see
 /// hanthor/asahi-installer@json-machine-mode) and speaks the newline-JSON
 /// protocol documented in that fork's docs/json-mode.md over its stdio.
 ///
 /// InstallBackend says which Python and which main.py to run.
-final class InstallerProcess {
+final class InstallerProcess: BackendSession {
     private let process = Process()
     private let stdinPipe = Pipe()
     private let stdoutPipe = Pipe()
-    private var buffer = Data()
+    private var splitter = LineSplitter()
     private var terminationStatus: Int32?
     private var stdoutEOF = false
     private var didNotifyTermination = false
@@ -85,19 +86,11 @@ final class InstallerProcess {
             // nil result and incorrectly reports a successful run as failed.
             stdoutEOF = true
             stdoutPipe.fileHandleForReading.readabilityHandler = nil
-            if !buffer.isEmpty {
-                handleLine(buffer)
-                buffer.removeAll(keepingCapacity: false)
-            }
+            if let rest = splitter.finish() { handleLine(rest) }
             notifyTerminationIfDrained()
             return
         }
-        buffer.append(data)
-        while let newlineRange = buffer.range(of: Data([0x0A])) {
-            let lineData = buffer.subdata(in: buffer.startIndex..<newlineRange.lowerBound)
-            buffer.removeSubrange(buffer.startIndex..<newlineRange.upperBound)
-            handleLine(lineData)
-        }
+        for line in splitter.add(data) { handleLine(line) }
     }
 
     private func notifyTerminationIfDrained() {
@@ -109,15 +102,11 @@ final class InstallerProcess {
         DispatchQueue.main.async { [weak self] in self?.onTerminate?(status) }
     }
 
-    private func handleLine(_ lineData: Data) {
-        // Blank lines are expected noise: several TTY code paths in main.py
-        // do a bare print() for vertical spacing that JSON mode doesn't
-        // suppress (see json-mode.md).
-        guard !lineData.isEmpty else { return }
-        if let event = try? JSONDecoder().decode(BackendEvent.self, from: lineData) {
-            DispatchQueue.main.async { [weak self] in self?.onEvent?(event) }
-        } else if let text = String(data: lineData, encoding: .utf8) {
-            DispatchQueue.main.async { [weak self] in self?.onLog?(text) }
-        }
+    private func handleLine(_ line: Data) {
+        DispatchQueue.main.async { [weak self] in self?.deliver(line: line) }
+    }
+
+    func writeConfig(_ config: InstallConfig, efiPartUUID: String, completion: @escaping (Error?) -> Void) {
+        do { try InstallConfigWriter.write(config, efiPartUUID: efiPartUUID); completion(nil) } catch { completion(error) }
     }
 }
