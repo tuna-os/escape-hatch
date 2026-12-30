@@ -234,24 +234,24 @@ def game_lower(host, game):
     return lower, None
 
 
-def copy_saves(game, saves, home, prefix_user, host, skipped=None):
+def copy_saves(game, saves, home, prefix_user, host, skipped=None, incomplete=None):
     """Copy matching save folders into the prefix. Never overwrites a Linux save.
 
     Returns the folders in the prefix. A matching folder that is not copied adds
-    its reason to the list `skipped`.
+    its reason to the list `skipped`. A folder that was copied only in part is also
+    kept in `incomplete` (folder -> reason): pass the same dict again, and the
+    folder is not reported as copied while it is there.
     prefix_user is relative to the home; every write goes through the home's
     no-symlink directory fds and creates user-owned files."""
     names = {str(game.get('title') or '').casefold(), Path(game['path']).name.casefold()}
     copied = []
     skipped = [] if skipped is None else skipped
+    incomplete = {} if incomplete is None else incomplete
 
     def skip(save, reason):
         if len(skipped) < SKIP_LIMIT:
             skipped.append({'path': str(save.get('windowsPath') or save.get('path'))[:SKIP_TEXT],
                             'reason': reason[:SKIP_TEXT]})
-
-    def fail(error):  # os.walk drops a folder it cannot list unless this raises
-        raise error
     for save in saves:
         source = Path(save.get('path') or '')
         parts = PureWindowsPath(save.get('windowsPath') or '').parts
@@ -266,17 +266,22 @@ def copy_saves(game, saves, home, prefix_user, host, skipped=None):
         destination = str(Path(prefix_user).joinpath(*parts[3:]))
         try:
             with home.directory(destination, create=False):
-                copied.append(destination)
+                if destination in incomplete:
+                    skip(save, str(incomplete[destination]))
+                else:
+                    copied.append(destination)
                 continue
         except FileNotFoundError:
-            pass
+            incomplete.pop(destination, None)  # deleted since: copy it again
         except Refusal as error:
             skip(save, f'destination refused: {error}')
             continue
+        created, unlisted_folders = False, []
         try:
             with home.directory(destination):
-                pass
-            for folder, directories, files in os.walk(source, onerror=fail):
+                created = True
+            # os.walk drops a folder it cannot list: collect it and copy the rest.
+            for folder, directories, files in os.walk(source, onerror=unlisted_folders.append):
                 relative = Path(folder).relative_to(source)
                 directories[:] = sorted(d for d in directories if not (Path(folder) / d).is_symlink())
                 for name in sorted(directories):
@@ -286,8 +291,13 @@ def copy_saves(game, saves, home, prefix_user, host, skipped=None):
                     path = Path(folder) / name
                     if not path.is_symlink():
                         home.publish(str(Path(destination) / relative / name), source=path)
+            if unlisted_folders:
+                raise unlisted_folders[0]
         except (Refusal, OSError) as error:
-            skip(save, f'copy failed: {type(error).__name__}: {error}')
+            reason = f'copy failed: {type(error).__name__}: {error}'[:SKIP_TEXT]
+            skip(save, reason)
+            if created:
+                incomplete[destination] = reason
             continue
         copied.append(destination)
     return copied
@@ -326,13 +336,20 @@ def prepare(home_path, host, user, account=None, only=None, locked=False):
                     status = 'stale'
                 entry = {'id': identifier, 'title': title, 'lower': str(lower),
                          'version': state.get('version') or version, 'currentVersion': version, 'status': status}
+                # Not bounded by SKIP_LIMIT: a folder left out here would count as copied.
+                incomplete = state.get('savesIncomplete')  # the user can edit state.json
+                incomplete = dict(incomplete) if isinstance(incomplete, dict) else {}
                 if status == 'ready':
                     prefix_user = f'{root}/prefix/drive_c/users/{user}'
                     with home.directory(prefix_user):
                         pass
                     entry['savesSkipped'] = []
                     entry['saves'] = copy_saves(game, record.get('saveFolders') or [], home, prefix_user, host,
-                                                entry['savesSkipped'])
+                                                entry['savesSkipped'], incomplete)
+                elif 'savesSkipped' in state:
+                    entry['savesSkipped'] = state['savesSkipped']
+                if incomplete:
+                    entry['savesIncomplete'] = incomplete
                 entry['adoptedAt'] = state.get('adoptedAt') or int(time.time())
                 if native_ready(home, root, state):
                     for key in ('nativeAt', 'nativePath'):
@@ -537,6 +554,8 @@ def fresh(home_path, host, identifier, account=None):
             # Last, and in one step: a run that stops earlier keeps the old state,
             # and at no moment is there no state.json.
             state = {'id': identifier, 'title': entry.get('title') or identifier, 'status': 'fresh'}
+            # The prefix stays, and so does what is known about its saves.
+            state.update({key: entry[key] for key in ('savesSkipped', 'savesIncomplete') if key in entry})
             if usable:
                 home.record(f'{root}/state.json', state)
             else:
