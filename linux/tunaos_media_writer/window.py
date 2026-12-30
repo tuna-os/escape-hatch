@@ -527,7 +527,7 @@ class MainWindow(Adw.ApplicationWindow):
         previous = self._base_ids[index] if index < len(self._base_ids) else None
         bases = catalog.bases_for(desktop, self.platform)
         self._base_ids = [b.id for b in bases]
-        labels = [strings.BASE_NOT_TESTED.format(base=b.label)
+        labels = [strings.base_not_tested(b.label)
                   if catalog.target_for(b.id, desktop, self.platform).untested else b.label for b in bases]
         self.base_row.set_model(Gtk.StringList.new(labels))
         keep = catalog.default_base_for(desktop, self.platform, keep=previous)

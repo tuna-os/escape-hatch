@@ -112,8 +112,9 @@ public enum Strings {
     public static let baseLabel = String(localized: "Based on")
     // A system that no test has installed.
     public static let notTested = SwitchStrings.notTested
-    public static func baseNotTested(_ base: String) -> String {
-        String(localized: "\(base) (not tested)")
+    // The shared label, in lower case: it shows inside the brackets.
+    public static func baseNotTested(_ base: String, label: String = Strings.notTested) -> String {
+        String(localized: "\(base) (\(label.lowercased()))")
     }
     public static func testedOn(_ date: String) -> String {
         String(localized: "Test results from \(date)")

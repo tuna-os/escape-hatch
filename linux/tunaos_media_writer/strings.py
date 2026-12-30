@@ -33,7 +33,6 @@ BASE_GROUP = _("System")
 BASE_ROW = _("Based on")
 # NOT_TESTED shows next to a system that no test has installed, PREVIEW next
 # to a system that its own project calls a preview.
-BASE_NOT_TESTED = _("{base} (not tested)")
 TESTED_ON = _("Test results from {date}")
 CONTINUE = _("Continue")
 # A menu item: a file that iso.tunaos.org saves with the choices made there.
@@ -115,6 +114,12 @@ DRIVE_BUS = {
 DRIVE_SUMMARY = _("{labels} — {contents}")
 DRIVE_CONTAINS_NOTHING = _("contains no files")
 DRIVE_CONTAINS_ONE = _("contains {first}")
+
+
+def base_not_tested(base: str) -> str:
+    """A choice in the base picker that no test has installed, with the shared
+    label in lower case."""
+    return _("{base} ({label})").format(base=base, label=NOT_TESTED.lower())
 
 
 def drive_contains_more(first: str, others: int) -> str:
