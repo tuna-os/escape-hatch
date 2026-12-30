@@ -7,7 +7,9 @@ const path = require('node:path');
 const pub = path.join(__dirname, '../app/public');
 const read = (name) => JSON.parse(fs.readFileSync(path.join(pub, name), 'utf8'));
 const config = read('builder-config.json');
-const catalog = read('guided-catalog.json');
+// The page gets every leaf (guided-catalog-data.js), also the withheld ones.
+const { withheldLeaves = [], ...served } = read('guided-catalog.json');
+const catalog = { ...served, leaves: [...served.leaves, ...withheldLeaves] };
 const snapshot = read('catalog-snapshot.json');
 require(path.join(pub, 'guided-catalog-data.js'));
 const flavors = globalThis.TBOX_FLAVOR_METADATA;

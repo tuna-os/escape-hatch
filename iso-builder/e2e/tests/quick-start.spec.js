@@ -2,11 +2,10 @@
 // single button takes, and that a browser build carries each desktop's
 // default apps. The engine and registry are stubbed; catalog admission is real.
 const { test, expect } = require("@playwright/test");
-const { qualifiedCatalogFixture, serveCatalog } = require("./qualified-catalog-fixture");
+const { qualifiedCatalogFixture, serveCatalog, withoutResults } = require("./qualified-catalog-fixture");
 const config = require("../../app/public/builder-config.json");
 const snapshot = require("../../app/public/catalog-snapshot.json");
-// A GNOME target with its real, complete receipt, as the catalog had it before
-// the target went on hold (scripts/held-targets.json).
+// A GNOME target with its real, complete receipt, as the catalog had it.
 const qualifiedTarget = require("./fixtures/qualified-gnome-target.json");
 
 // The deployment default is builder-config's default_selection. The deployed
@@ -24,7 +23,7 @@ if (DEFAULT_DESKTOP !== "gnome" || qualifiedTarget.targetKey !== QUALIFIED_FOR_S
 // The quick view's desktop cards (the full builder repeats the names).
 const pickDesktop = (page, name) => page.locator("#quick-desktops").getByText(name, { exact: true }).click();
 async function unqualifiedCatalog(page) {
-  const doc = structuredClone(snapshot);
+  const doc = withoutResults(structuredClone(snapshot));
   for (const entry of doc.targets) {
     if (entry.targetKey === QUALIFIED_FOR_SPECS) { Object.assign(entry, structuredClone(qualifiedTarget)); continue; }
     entry.qualification = { browser: null, qualifiedAt: null, reason: "no-qualification-receipt",
