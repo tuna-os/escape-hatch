@@ -49,6 +49,7 @@ boot() {
     -device qemu-xhci "${stick[@]}" -nic none -device virtio-vga -display none \
     -device "vhost-vsock-pci,guest-cid=$cid" \
     -smbios "type=11,value=io.systemd.credential.binary:ssh.authorized_keys.root=$cred" \
+    -smbios "type=11,value=io.systemd.credential.binary:ssh.ephemeral-authorized_keys-all=$cred" \
     -serial "file:$ev/serial-$name.log" \
     -monitor "unix:$mon,server=on,wait=off" 2> "$ev/qemu-$name.log" &
   qemu=$!
@@ -69,6 +70,8 @@ wait_guest() {
   until guest true 2>/dev/null; do
     if [ "$SECONDS" -ge "$end" ] || ! kill -0 "$qemu" 2>/dev/null; then
       shot "$2-unreachable"
+      guest -v true > "$ev/$2-ssh.log" 2>&1 || true
+      tail -n 30 "$ev/$2-ssh.log"
       tail -n 40 "$ev/serial-$2.log" "$ev/qemu-$2.log" || true
       return 1
     fi
