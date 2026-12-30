@@ -156,24 +156,34 @@ class DeployTests(unittest.TestCase):
     """The option on the deployer's command line reaches the installed system."""
 
     def stage(self, cmdline):
+        """Run the part of deploy.sh that installs the boot units."""
         deploy = (ROOT / 'payload/deployer/deploy.sh').read_text()
-        functions = [re.search(r'^%s\(\) \{.*?^\}' % name, deploy, re.M | re.S).group(0)
-                     for name in ('read_cmdline', 'stage_keep_default')]
+        parts = [re.search(pattern, deploy, re.M | re.S).group(0) for pattern in (
+            r'^read_cmdline\(\) \{.*?^\}', r'^stage_keep_default\(\) \{.*?^\}',
+            r'^    # First-boot hold .*?(?=^    # Preserve Windows descriptors)')]
         with tempfile.TemporaryDirectory() as temp:
             target = Path(temp) / 'target'
-            (target / 'var/usrlocal/bin').mkdir(parents=True)
+            # deploy.sh made these before it gets to the boot units.
+            for made in ('var/usrlocal/bin', 'etc/systemd/system/multi-user.target.wants'):
+                (target / made).mkdir(parents=True)
             proc_cmdline = Path(temp) / 'cmdline'
             proc_cmdline.write_text(cmdline + '\n')
-            body = '\n'.join(functions).replace('/proc/cmdline', str(proc_cmdline))
-            subprocess.run(['bash', '-euo', 'pipefail', '-c', body + '\nstage_keep_default "$1" "$2"',
-                            'bash', str(target), str(MIGRATION)], check=True)
-            return sorted(str(p.relative_to(target)) for p in target.rglob('*') if not p.is_dir())
+            body = ('\n'.join(parts).replace('/proc/cmdline', str(proc_cmdline))
+                    .replace('/usr/lib/wootc/migration', str(MIGRATION)))
+            subprocess.run(['bash', '-euo', 'pipefail', '-c', body],
+                           env=dict(os.environ, DEPLOY_ROOT=str(target)), check=True)
+            return sorted(str(p.relative_to(target)) for p in target.rglob('*')
+                          if not p.is_dir() and 'keep-default' in p.name)
 
     def test_the_option_installs_and_enables_the_unit(self):
-        self.assertEqual(self.stage('wootc.image=x wootc.switch=keep quiet'), [
+        staged = self.stage('wootc.image=x wootc.switch=keep quiet')
+        self.assertEqual(staged, [
             'etc/systemd/system/multi-user.target.wants/wootc-keep-default.service',
             'etc/systemd/system/wootc-keep-default.service',
             'var/usrlocal/bin/wootc-keep-default'])
+        unit = (MIGRATION / 'wootc-keep-default.service').read_text().splitlines()
+        start = [line.split('=/', 1)[1] for line in unit if line.startswith('ExecStart=')]
+        self.assertIn(start[0], staged)  # the unit starts what was installed
 
     def test_without_the_option_nothing_is_installed(self):
         self.assertEqual(self.stage('wootc.image=x quiet'), [])

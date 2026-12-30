@@ -219,46 +219,8 @@ func setupSignedChain(espPath string, cfg InstallConfig, changed func(string)) e
 		}
 	}
 
-	// LUKS type on the cmdline (never the passphrase — that travels in the
-	// ACL-restricted vault.json). tpm2-luks auto-unlocks; passphrase mode
-	// prompts at boot (SPEC §2.6).
-	luks := luksCmdline(cfg)
-	// Default to auto: the deployer probes the image and picks the backend
-	// definitively (this is the configuration that took dakota/composefs
-	// green — run 30710282014). Explicit values are an advanced override.
-	installMode := " wootc.bootloader=auto"
-	switch cfg.Bootloader {
-	case "grub2":
-		installMode = " wootc.bootloader=grub2"
-	case "systemd-boot":
-		installMode = " wootc.bootloader=systemd"
-	}
-	if cfg.ComposeFS {
-		installMode += " wootc.composefs=1"
-	}
-	// MOK enrollment is OPT-IN per image (#248): catalog entries whose image
-	// carries the distribution's signing key (mokEnroll) need the one-time
-	// MokManager step — for a kernel the Fedora shim cannot verify
-	// (Bazzite's fsync) or for akmods-signed modules a Fedora-signed kernel
-	// refuses under lockdown (bluefin's v4l2loopback, run 39886118219).
-	// Images without such a key are never handed a firmware prompt. The
-	// deployer only queues the enrollment when this flag rides the cmdline.
-	if imageNeedsMok(cfg.ImageRef) {
-		installMode += " wootc.mok=enroll"
-	}
-	// E2E parity with setup-wootc.ps1: the harness diagnoses the deployer
-	// from the QEMU SERIAL console. console=ttyS0 sends kernel + deploy logs
-	// there (off-screen), which also leaves the VGA free for the deployer's
-	// friendly full-screen splash (deploy.sh draws it on /dev/tty1 — the
-	// nervous-user reassurance UI, never raw console). Product installs stay
-	// clean.
-	if os.Getenv("WOOTC_E2E_DRIVE") == "1" {
-		installMode += " console=ttyS0"
-	}
-	installMode += requireBundleCmdline(cfg) + switchCmdline(cfg)
-
 	// Deployer menu at the signed GRUB's embedded prefix.
-	menu, err := deployerGrubMenu(bootMenuLabel(effectiveBranding()), cfg.ImageRef, cfg.Hostname, luks+installMode)
+	menu, err := signedChainMenu(cfg)
 	if err != nil {
 		return err
 	}
@@ -284,11 +246,7 @@ func setupSystemdBoot(espPath string, cfg InstallConfig, changed func(string)) e
 	if _, err := e2eFilesystemCmdline(); err != nil {
 		return err
 	}
-	compose := ""
-	if cfg.ComposeFS {
-		compose = " wootc.composefs=1"
-	}
-	entry, err := deployerLoaderEntry(bootMenuLabel(effectiveBranding()), cfg.ImageRef, cfg.Hostname, luksCmdline(cfg)+compose+requireBundleCmdline(cfg)+switchCmdline(cfg))
+	entry, err := systemdBootEntry(cfg)
 	if err != nil {
 		return err
 	}

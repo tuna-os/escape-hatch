@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"strings"
 )
 
@@ -97,6 +98,60 @@ func switchCmdline(cfg InstallConfig) string {
 		return ""
 	}
 	return " wootc.switch=keep"
+}
+
+// signedChainMenu is the deployer's GRUB menu for this install, and
+// systemdBootEntry is its systemd-boot entry. setupESP writes what they
+// return. They are here, not beside it, so that tests on any OS can check
+// which choices reach the deployer's command line.
+func signedChainMenu(cfg InstallConfig) (string, error) {
+	// LUKS type on the cmdline (never the passphrase — that travels in the
+	// ACL-restricted vault.json). tpm2-luks auto-unlocks; passphrase mode
+	// prompts at boot (SPEC §2.6).
+	luks := luksCmdline(cfg)
+	// Default to auto: the deployer probes the image and picks the backend
+	// definitively (this is the configuration that took dakota/composefs
+	// green — run 30710282014). Explicit values are an advanced override.
+	installMode := " wootc.bootloader=auto"
+	switch cfg.Bootloader {
+	case "grub2":
+		installMode = " wootc.bootloader=grub2"
+	case "systemd-boot":
+		installMode = " wootc.bootloader=systemd"
+	}
+	if cfg.ComposeFS {
+		installMode += " wootc.composefs=1"
+	}
+	// MOK enrollment is OPT-IN per image (#248): catalog entries whose image
+	// carries the distribution's signing key (mokEnroll) need the one-time
+	// MokManager step — for a kernel the Fedora shim cannot verify
+	// (Bazzite's fsync) or for akmods-signed modules a Fedora-signed kernel
+	// refuses under lockdown (bluefin's v4l2loopback, run 39886118219).
+	// Images without such a key are never handed a firmware prompt. The
+	// deployer only queues the enrollment when this flag rides the cmdline.
+	if imageNeedsMok(cfg.ImageRef) {
+		installMode += " wootc.mok=enroll"
+	}
+	// E2E parity with setup-wootc.ps1: the harness diagnoses the deployer
+	// from the QEMU SERIAL console. console=ttyS0 sends kernel + deploy logs
+	// there (off-screen), which also leaves the VGA free for the deployer's
+	// friendly full-screen splash (deploy.sh draws it on /dev/tty1 — the
+	// nervous-user reassurance UI, never raw console). Product installs stay
+	// clean.
+	if os.Getenv("WOOTC_E2E_DRIVE") == "1" {
+		installMode += " console=ttyS0"
+	}
+	installMode += requireBundleCmdline(cfg) + switchCmdline(cfg)
+
+	return deployerGrubMenu(bootMenuLabel(effectiveBranding()), cfg.ImageRef, cfg.Hostname, luks+installMode)
+}
+
+func systemdBootEntry(cfg InstallConfig) (string, error) {
+	compose := ""
+	if cfg.ComposeFS {
+		compose = " wootc.composefs=1"
+	}
+	return deployerLoaderEntry(bootMenuLabel(effectiveBranding()), cfg.ImageRef, cfg.Hostname, luksCmdline(cfg)+compose+requireBundleCmdline(cfg)+switchCmdline(cfg))
 }
 
 // deployerInstallMenu is install\grub.install.cfg, the first-boot menu kept
