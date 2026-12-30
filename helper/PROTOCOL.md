@@ -454,6 +454,24 @@ Error kinds with extra fields:
      checks the image signature, and the key file must have the hash that
      the catalog names.
 
+   `listings` emits every listing that this item does not refuse without
+   `--platform`, project by project in the order of the site:
+
+   ```
+   {"event":"listings","listings":[{"listing":"ublue-os/bazzite","name":"Bazzite","variant":"",
+    "displayName":"Bazzite","summary":"...","variantNote":"...","desktop":"kde","desktopName":"KDE Plasma",
+    "base":"Fedora","family":"universal-blue","familyName":"Universal Blue","familySummary":"...",
+    "experimental":false,"recommended":true,"logo":"https://raw.githubusercontent.com/...",
+    "logoDark":"","color":"#8a2be2"}]}
+   ```
+
+   The catalog gets the same check, with the same errors. Servers and base
+   images have the desktop `none`. `logo` and `logoDark` (for a dark
+   background) are `""` unless they are https links to an `.svg` or `.png` on
+   `raw.githubusercontent.com`; an app still checks what it downloads. `color`
+   is `#rrggbb` or `""`. The list only shows what there is: when the user
+   picks a listing, run `check-image --bootables` before step 2.
+
 9. `systems` and `system --id ID [--out PATH]`: systems of the Bootables
    catalog that are not bootc images, such as Ubuntu Core Desktop and
    Vanilla OS. bootc cannot install them, so there is nothing to build. The
@@ -592,8 +610,8 @@ tunaos-media-writer://build?bootables=ublue-os%2Fbazzite
   signer.
 - The app runs `check-image --bootables OWNER/ID`. When the check passes,
   the app shows step 2, as for a `target` link. The app shows the
-  `displayName` of the `bootables` event. It says that the image does not
-  come from TunaOS. It names the repository that signed the image (the
+  `displayName` of the `bootables` event. On Linux and Windows it says that
+  the image does not come from TunaOS. It names the repository that signed the image (the
   `signedBy` of the `signature` event). The app never starts a build or a
   write. The user still picks the drive and confirms the erase.
 - The build is `build --bootables OWNER/ID`. The helper reads the catalog

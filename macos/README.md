@@ -41,9 +41,9 @@ by hand. CI does not generate it from harness results
 harness sweep itself ([#41](https://github.com/tuna-os/bootc-installer-asahi/issues/41))
 produced the two verified entries above, and a maintainer closed it.
 
-The shipped app is **Escape Hatch**. After the welcome screen, the
-user picks one of two modes. **Install TunaOS on this Mac** is the Bootsahi
-flow that this page describes. **Write a USB installer** writes a qualified
+The shipped app is **Escape Hatch**. On the start page, the
+user picks one of two modes. **Move This Computer to a New System** is the Bootsahi
+flow that this page describes. **Write a USB Installer** writes a qualified
 installer image to a stick through the shared helper. See
 [`macos-app/Bootsahi/README.md`](macos-app/Bootsahi/README.md) for both modes.
 

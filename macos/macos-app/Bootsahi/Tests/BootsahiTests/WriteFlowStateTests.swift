@@ -32,6 +32,13 @@ final class WriteFlowStateTests: XCTestCase {
 
     // MARK: Choose
 
+    /// The picker lists each platform by its label, so two with one label
+    /// are a choice the user cannot make.
+    func testEveryPlatformHasItsOwnLabel() {
+        let platforms = ["linux/amd64", "linux/amd64/v2", "linux/arm64"]
+        XCTAssertEqual(Set(platforms.map(Strings.platformLabel)).count, platforms.count)
+    }
+
     func testDefaultsComeFromCatalogDefaultTarget() throws {
         let state = try loaded()
         XCTAssertEqual(state.step, .choose)

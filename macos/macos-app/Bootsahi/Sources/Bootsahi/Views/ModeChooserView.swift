@@ -1,218 +1,123 @@
+import MediaWriterCore
 import SwiftUI
 
-/// The screen after the welcome: install TunaOS on this Mac (the Bootsahi
-/// flow), or write a USB installer.
+/// The first screen: pick a mode. The same two rows, in the same words, as
+/// the Linux app's start page; one click opens the mode.
 ///
-/// The install choice carries the hardware gate that used to sit on the
-/// welcome screen, unchanged: an unlisted model gets the gate's refusal text
-/// and cannot choose it; a listed model must acknowledge its caution first.
-/// The organization's policy (ManagedPolicy) can turn off either choice; its
-/// text then replaces the gate's.
+/// The hardware gate is on the next page (`InstallCheckView`), like the check
+/// that the Linux app runs. Only the organization's policy (ManagedPolicy)
+/// turns off a row here.
 struct ModeChooserView: View {
+    @EnvironmentObject var app: AppModeModel
+
+    var body: some View {
+        WizardPage(title: Text(Strings.startTitle)) {
+            VStack(spacing: Metrics.groupSpacing) {
+                RowGroup {
+                    row(Strings.modeMove, Strings.modeMoveSubtitle, symbol: "laptopcomputer",
+                        enabled: !app.policy.disableMigrate) { app.openInstallCheck() }
+                    Divider()
+                    row(Strings.modeWrite, Strings.modeWriteSubtitle, symbol: "externaldrive",
+                        enabled: app.writeChoice == .available) { app.chooseWrite() }
+                }
+                if app.policy.isManaged {
+                    ManagedNote()
+                }
+            }
+        }
+    }
+
+    private func row(_ title: String, _ subtitle: String, symbol: String, enabled: Bool,
+                     action: @escaping () -> Void) -> some View {
+        NavigationRow(title: Text(title), lines: [enabled ? subtitle : ManagedPolicy.turnedOffText],
+                      action: action) {
+            RowIcon(symbol: enabled ? symbol : "lock")
+        }
+        .disabled(!enabled)
+    }
+}
+
+/// Can this Mac do it, and what will happen: between the start page and the
+/// list of systems. A Mac that can't gets the reason and the other mode,
+/// never a form that ends in a failure.
+struct InstallCheckView: View {
     @EnvironmentObject var app: AppModeModel
     @EnvironmentObject var flow: InstallFlowViewModel
 
-    enum Choice {
-        case install
-        case write
-    }
-
     private let hardware: HardwareGate.Status
-    @State private var choice: Choice?
-    /// The user's acknowledgement of this model's caution text. The install
-    /// choice stays disabled until it is set, and is never enabled on an
-    /// unlisted model.
+    /// The user's acknowledgement of this model's caution text. Continue
+    /// stays disabled until it is set.
     @State private var cautionAcknowledged = false
 
     init(hardware: HardwareGate.Status = HardwareGate.current()) {
         self.hardware = hardware
     }
 
-    private var installChoice: AppModeModel.Choice { app.installChoice(hardware: hardware) }
-
-    private var canContinue: Bool {
-        switch choice {
-        case .install?:
-            return installChoice == .available
-                && HardwareGate.canContinue(hardware, acknowledged: cautionAcknowledged)
-        case .write?: return app.writeChoice == .available
-        case nil: return false
-        }
-    }
-
     var body: some View {
-        WizardPage(
-            symbol: "square.split.2x1",
-            title: "What would you like to do?",
-            subtitle: "You can come back here and choose the other one later."
-        ) {
-            VStack(alignment: .leading, spacing: Metrics.sectionSpacing) {
-                ModeCard(
-                    symbol: "laptopcomputer",
-                    title: "Install TunaOS on this Mac",
-                    detail: "Shares this disk with macOS. A small starter system goes on the disk now. The desktop you pick downloads the first time it starts, so keep your Wi-Fi details handy.",
-                    selected: choice == .install,
-                    action: { choice = .install }
-                )
-                .disabled(installChoice != .available)
-
-                switch installChoice {
-                case .turnedOff: TurnedOffNotice()
-                case .missingBackend: refusal(AppModeModel.missingBackendText)
-                case .available, .unsupportedHardware: hardwareNotice
-                }
-
-                ModeCard(
-                    symbol: "externaldrive",
-                    title: "Write a USB installer",
-                    detail: "Erases a USB stick of 8 GB or more and writes the TunaOS installer to it, for a PC.",
-                    selected: choice == .write,
-                    action: { choice = .write }
-                )
-                .disabled(app.writeChoice != .available)
-
-                if app.writeChoice == .turnedOff {
-                    TurnedOffNotice()
-                }
-
-                if app.policy.isManaged {
-                    ManagedNote()
-                }
-            }
-            .frame(maxWidth: 560, alignment: .leading)
-            // A migrate link selects the install; the user still has to
-            // read the caution and continue.
-            .onReceive(app.$installLinkWaiting) { waiting in
-                if waiting, installChoice == .available { choice = .install }
-            }
-        } actions: {
-            Button("Back") { app.backToWelcome() }
-                .secondaryAction()
-            Button("Continue", action: proceed)
-                .primaryAction()
-                .disabled(!canContinue)
-        }
-    }
-
-    /// The gate's own text: the refusal for an unlisted model, or the
-    /// listed model's caution and its acknowledgement.
-    @ViewBuilder private var hardwareNotice: some View {
-        switch hardware {
-        case .unsupported(_, let reason):
+        switch (app.installChoice(hardware: hardware), hardware) {
+        case (.available, .supported(let model)):
+            review(model)
+        case (.turnedOff, _):
+            unavailable(ManagedPolicy.turnedOffText)
+        case (.missingBackend, _):
+            unavailable(AppModeModel.missingBackendText)
+        case (_, .unsupported(_, let reason)):
             // The reason alone: a model identifier such as "Mac15,3" means
             // nothing to the person reading it.
-            refusal(reason)
-        case .supported(let entry):
-            VStack(alignment: .leading, spacing: Metrics.rowSpacing) {
-                Label {
-                    Text(verbatim: "\(entry.name): \(entry.caution)")
-                } icon: {
-                    Image(systemName: "exclamationmark.triangle")
-                        .foregroundStyle(.orange)
-                }
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                Toggle("I have read this and want to continue", isOn: $cautionAcknowledged)
-            }
-            .padding(.leading, 12)
-            .accessibilityElement(children: .contain)
+            unavailable(reason)
+        case (.unsupportedHardware, .supported):
+            unavailable(AppModeModel.missingBackendText)
         }
     }
 
-    /// Why the install choice is off.
-    private func refusal(_ reason: String) -> some View {
-        Label {
-            Text(reason)
-        } icon: {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(.orange)
+    private func unavailable(_ reason: String) -> some View {
+        StatusPage(windowTitle: Strings.movePageTitle, symbol: "laptopcomputer",
+                   title: Text(Strings.moveUnavailableTitle), message: Text(reason),
+                   back: { app.backToStart() }) {
+            if app.writeChoice == .available {
+                Button(Strings.modeWrite) { app.chooseWrite() }
+                    .primaryAction()
+            }
         }
-        .font(.callout)
-        .foregroundStyle(.secondary)
-        .fixedSize(horizontal: false, vertical: true)
-        .accessibilityElement(children: .combine)
     }
+
+    private func review(_ model: SupportedModel) -> some View {
+        WizardPage(windowTitle: Strings.movePageTitle, title: Text(Strings.movePlanTitle), back: { app.backToStart() }) {
+            VStack(spacing: Metrics.groupSpacing) {
+                RowGroup {
+                    ForEach(Array(Strings.movePlan.enumerated()), id: \.offset) { index, line in
+                        if index > 0 { Divider() }
+                        RowLabel(title: Text(line)) {
+                            RowIcon(symbol: Self.planSymbols[index])
+                        } trailing: { EmptyView() }
+                    }
+                }
+                RowGroup(title: Text(verbatim: model.name)) {
+                    RowLabel(title: Text(verbatim: model.caution)) {
+                        RowIcon(symbol: "exclamationmark.triangle", tint: .orange)
+                    } trailing: { EmptyView() }
+                    Divider()
+                    Toggle("I have read this and want to continue", isOn: $cautionAcknowledged)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, Metrics.sectionSpacing)
+                        .padding(.vertical, Metrics.itemSpacing)
+                }
+            }
+        } actions: {
+            Button(Strings.continueButton, action: proceed)
+                .primaryAction()
+                .disabled(!HardwareGate.canContinue(hardware, acknowledged: cautionAcknowledged))
+        }
+    }
+
+    /// One for each line of `Strings.movePlan`.
+    private static let planSymbols = ["folder", "internaldrive", "arrow.down.circle", "power"]
 
     private func proceed() {
-        switch choice {
-        case .install?:
-            guard app.chooseInstall(gate: hardware, acknowledged: cautionAcknowledged) else { return }
-            if let url = AppResources.url(forResource: "catalog", withExtension: "json") {
-                flow.loadCatalog(from: url)
-            }
-            flow.advanceToCatalog()
-        case .write?:
-            app.chooseWrite()
-        case nil:
-            break
+        guard app.chooseInstall(gate: hardware, acknowledged: cautionAcknowledged) else { return }
+        if let url = AppResources.url(forResource: "catalog", withExtension: "json") {
+            flow.loadCatalog(from: url)
         }
-    }
-}
-
-/// The organization's text under a mode its policy turns off.
-private struct TurnedOffNotice: View {
-    var body: some View {
-        Label {
-            Text(ManagedPolicy.turnedOffText)
-        } icon: {
-            Image(systemName: "lock.fill")
-                .foregroundStyle(.secondary)
-        }
-        .font(.callout)
-        .foregroundStyle(.secondary)
-        .fixedSize(horizontal: false, vertical: true)
-        .accessibilityElement(children: .combine)
-    }
-}
-
-/// One selectable mode: a large, plain button that shows its selection the
-/// way the catalog's list does.
-private struct ModeCard: View {
-    let symbol: String
-    let title: LocalizedStringKey
-    let detail: LocalizedStringKey
-    let selected: Bool
-    let action: () -> Void
-
-    @Environment(\.isEnabled) private var isEnabled
-
-    var body: some View {
-        Button(action: action) {
-            HStack(alignment: .top, spacing: Metrics.itemSpacing) {
-                Image(systemName: symbol)
-                    .font(.title)
-                    .symbolRenderingMode(.hierarchical)
-                    .foregroundStyle(.tint)
-                    .frame(width: 34)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(title).font(.headline)
-                    Text(detail)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .multilineTextAlignment(.leading)
-                }
-                Spacer(minLength: 0)
-                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                    .font(.title3)
-                    .foregroundStyle(selected ? Color.accentColor : Color.secondary)
-                    .accessibilityHidden(true)
-            }
-            .padding(Metrics.sectionSpacing)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: Metrics.cornerRadius, style: .continuous)
-                    .fill(selected ? Color.accentColor.opacity(0.10) : Color(nsColor: .controlBackgroundColor)))
-            .overlay(
-                RoundedRectangle(cornerRadius: Metrics.cornerRadius, style: .continuous)
-                    .strokeBorder(selected ? Color.accentColor : Color(nsColor: .separatorColor),
-                                  lineWidth: selected ? 2 : 1))
-            .contentShape(RoundedRectangle(cornerRadius: Metrics.cornerRadius, style: .continuous))
-            .opacity(isEnabled ? 1 : 0.5)
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
+        flow.advanceToCatalog()
     }
 }

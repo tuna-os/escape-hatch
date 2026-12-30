@@ -29,7 +29,7 @@ struct ManagedPolicy: Equatable {
     // User-visible text. A mode the policy turns off says this beside it.
     static let turnedOffText = "Turned off by your organization."
     static let appTurnedOffTitle = "Your organization turned off this app"
-    static let appTurnedOffDetail = "Installing TunaOS on this Mac and writing a USB installer "
+    static let appTurnedOffDetail = "Installing a new system on this Mac and writing a USB installer "
                                   + "are both turned off. Ask your IT department for help."
     static let bootablesRefused = "This link cannot be opened. This app offers only the systems "
                                 + "that your organization or the app's publisher chose."

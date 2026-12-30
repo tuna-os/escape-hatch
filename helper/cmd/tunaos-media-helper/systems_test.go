@@ -71,3 +71,25 @@ func TestSystems(t *testing.T) {
 		}
 	}
 }
+
+func TestListings(t *testing.T) {
+	ca, _, _ := fakeCustomRegistry(t)
+	digest := "sha256:" + hex.EncodeToString(make([]byte, 32))
+	cat := bootablestest.Catalog(t, bootablestest.Entry("ublue-os", "bazzite", "ghcr.io/ublue-os/bazzite", "stable", digest,
+		map[string]any{"keyless": "ublue-os/bazzite"}))
+	site := bootablestest.NewSite(t, cat, bootablestest.Sign(t, ca, bootablestest.PublishCert(), cat))
+	saved := bootablesFetcher
+	bootablesFetcher = func() bootables.Fetcher { return site.Fetcher("tunaos-media-helper/test") }
+	defer func() { bootablesFetcher = saved }()
+
+	code, evs := call(t, "listings")
+	if items, _ := last(evs)["listings"].([]any); code != 0 || len(items) != 1 || items[0].(map[string]any)["listing"] != "ublue-os/bazzite" {
+		t.Fatalf("listings: %d %v", code, evs)
+	}
+	// A catalog that Bootables did not sign: nothing from it is used.
+	site.Catalog = append(cat, ' ')
+	code, evs = call(t, "listings")
+	if e := last(evs); code != protocol.ExitFailure || e["kind"] != "signature" || len(evs) != 1 {
+		t.Errorf("unsigned: %d %v", code, evs)
+	}
+}
